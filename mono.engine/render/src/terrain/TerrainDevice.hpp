@@ -396,10 +396,13 @@ namespace engine::render {
 			uint64_t World = 0;
 			core::Name Name;
 			uint64_t Seen = 0;
-			SDL_GPUTexture *Colours = nullptr, *Reliefs = nullptr;
+			// `Scatters` is there while a layer has a map of what it scatters.
+			SDL_GPUTexture *Colours = nullptr, *Reliefs = nullptr, *Scatters = nullptr;
 			uint32_t Side = 0;
 			// What each slice was made of.
 			std::vector<uint64_t> Slices;
+			// The same of `Scatters`, zero for a layer without one.
+			std::vector<uint64_t> ScatterSlices;
 		};
 
 		bool Load(RendererAccess::Impl &state);
@@ -473,6 +476,15 @@ namespace engine::render {
 			size_t look,
 			const PassClip &fromEye
 		);
+		// Fills `cover.Scatters` with the layers' maps of what they scatter, those that arrived, and
+		// tells the shaders which there are.
+		void CoverScatter(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			Cover &cover,
+			const TerrainView &ground,
+			const View &view
+		);
 		// Makes the smaller levels of some slices of `cover.Reliefs`.
 		void ShrinkReliefs(
 			RendererAccess::Impl &state,
@@ -486,12 +498,13 @@ namespace engine::render {
 					  *LayerFragment = nullptr, *ReliefFragment = nullptr, *MaskFragment = nullptr,
 					  *TurfVertex = nullptr, *TurfFragment = nullptr;
 		TargetPipeline Surface, Shadow, Picture, Mask, TurfSurface;
-		SDL_GPUGraphicsPipeline *LayerPipeline = nullptr, *ReliefPipeline = nullptr;
+		SDL_GPUGraphicsPipeline *LayerPipeline = nullptr, *ReliefPipeline = nullptr,
+								*ScatterPipeline = nullptr;
 		SDL_GPUSampler *Tiled = nullptr;
-		// For ground without maps, which reads neither.
+		// For ground without maps, which reads none.
 		SDL_GPUTexture *Blank = nullptr;
 		// What the passes of the view prepared last read.
-		std::array<SDL_GPUTexture *, 2> Maps{};
+		std::array<SDL_GPUTexture *, 3> Maps{};
 		SDL_GPUBuffer *RiverRows = nullptr;
 		// `scene::RiverSwitchMetres` of the ground prepared last, or zero without rivers.
 		float RiverMetres = 0.0f;

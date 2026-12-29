@@ -59,7 +59,8 @@ The importer follows [LabPBR 1.3](https://shaderlabs.org/wiki/LabPBR_Material_St
 | `<block>_n.png`, blue and alpha | Occlusion and height. |
 | `<block>_s.png`, red | Roughness, `(1 - smoothness)²` in LabPBR's terms, stored as the engine's perceptual roughness. |
 | `<block>_s.png`, green | Reflectance up to 229. From 230 the block is a metal, and the eight numbered metals get their measured colour. |
-| `<block>_s.png`, blue | Porosity and subsurface scattering. The engine has no map for them: the importer reports the mean and does not use it. |
+| `<block>_s.png`, blue from 65 | Subsurface scattering: a [`ScatterMap`](LIGHT_SCATTERING.md) with `Scattering` at 1, so light shines through leaves and wax. |
+| `<block>_s.png`, blue up to 64 | Porosity. The engine has no map for it: the importer reports the mean and does not use it. |
 | `<block>_s.png`, alpha | Emission up to 254. 255 means none. |
 
 One material has one reflectance, so a block that mixes dielectrics gets their mean. An animated block

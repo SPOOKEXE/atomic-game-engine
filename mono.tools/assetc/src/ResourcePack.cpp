@@ -33,7 +33,9 @@ namespace assetc {
 		// The first line of a material this importer wrote. Only such files are ever removed.
 		constexpr std::string_view MARK = "# read from a block pack; the next import replaces it\n";
 		// The endings of the maps beside it.
-		constexpr std::array<std::string_view, 4> MAPS{".png", "_normal.png", "_pbr.png", "_emissive.png"};
+		constexpr std::array<std::string_view, 5> MAPS{
+			".png", "_normal.png", "_pbr.png", "_emissive.png", "_scatter.png"
+		};
 
 		double Linear(uint8_t value) {
 			const double encoded = value / 255.0;
@@ -129,7 +131,8 @@ namespace assetc {
 		// What a texel is decides what its colour means, so colour and emission are worked at the
 		// colour's own size.
 		TextureData glow = Blank(colour.Width, colour.Height);
-		bool glows = false;
+		TextureData scatter = Blank(colour.Width, colour.Height);
+		bool glows = false, bleeds = false;
 		double reflectance = 0, porosity = 0, scattering = 0;
 		size_t dielectric = 0;
 		for (uint32_t y = 0; y < colour.Height; ++y)
@@ -148,10 +151,17 @@ namespace assetc {
 					reflectance += shine[1] / 255.0;
 					++dielectric;
 				}
+				double bleed = 0;
 				if (shine[2] <= 64)
 					porosity += shine[2] / 64.0;
 				else
-					scattering += (shine[2] - 65) / 190.0;
+					bleed = (shine[2] - 65) / 190.0;
+				scattering += bleed;
+				// Nothing goes into a metal.
+				if (shine[1] >= FIRST_METAL) bleed = 0;
+				bleeds = bleeds || bleed > 0;
+				scatter.Pixels[at] = scatter.Pixels[at + 3] = std::byte{255};
+				scatter.Pixels[at + 1] = Unit(bleed);
 				const double emission = shine[3] == 255 ? 0 : shine[3] / 254.0;
 				glows = glows || emission > 0;
 				for (size_t channel = 0; channel < 3; ++channel)
@@ -160,6 +170,7 @@ namespace assetc {
 				glow.Pixels[at + 3] = std::byte{255};
 			}
 		if (glows) maps.Emissive = std::move(glow);
+		if (bleeds) maps.Scatter = std::move(scatter);
 		const double texels = double(colour.Width) * colour.Height;
 		if (dielectric > 0) maps.Specular = float(std::min(reflectance / double(dielectric) / 0.04, 1.0));
 		maps.Porosity = float(porosity / texels);
@@ -614,7 +625,7 @@ namespace assetc {
 		const auto emit = [&](const std::string &path, const std::string &name, const Pictures &pictures) {
 			const BlockMaps maps = ConvertLabPbr(pictures.Colour, pictures.Normal, pictures.Specular);
 			const std::array<const TextureData *, MAPS.size()> images{
-				&maps.Colour, &maps.Normal, &maps.Packed, &maps.Emissive
+				&maps.Colour, &maps.Normal, &maps.Packed, &maps.Emissive, &maps.Scatter
 			};
 			std::vector<std::string> own{name + ".mat"};
 			for (size_t map = 0; map < MAPS.size(); ++map)
@@ -643,6 +654,8 @@ namespace assetc {
 														 : "packed_occlusion = g\npacked_height = a\n";
 			}
 			if (!maps.Emissive.Pixels.empty()) source += "emissive = " + name + "_emissive.png\n";
+			if (!maps.Scatter.Pixels.empty())
+				source += "scatter = " + name + "_scatter.png\nscattering = 1\n";
 			if (!pictures.Specular.Pixels.empty())
 				source += "specular = " + std::to_string(maps.Specular) + "\n";
 			// The material goes last, so one that stands has every map it names.

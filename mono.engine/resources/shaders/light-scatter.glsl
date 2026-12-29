@@ -126,6 +126,12 @@ const float SCATTER_LEAN = 0.2;
 // The same of the strongest grains, which are flakes of glitter and lie any way.
 const float SCATTER_FLAKE_LEAN = 0.6;
 
+// How far the grains of a surface of this roughness lean. Smooth ones lie flat, as frost on ice
+// does, and at 0.9, where sand is, it is `SCATTER_LEAN`.
+float ScatterLean(float roughness) {
+	return SCATTER_LEAN * (0.37 + 0.7 * clamp(roughness, 0.0, 1.0));
+}
+
 // Which way a grain points on a surface of this normal, where grains lean as far as `most`.
 vec3 ScatterFacet(vec3 normal, uint facet, float most) {
 	// Even steps along a spiral, each as far out as that share of the grains leans.
@@ -152,23 +158,24 @@ const float SCATTER_GRAZING = 12.0;
 const float SCATTER_SHEEN = 0.5;
 
 // What the grain of a pixel sends to the eye of one light, times that light's colour. Light goes
-// in and out of the grain, so it brings some of the colour of what the grains are.
-vec3 ScatterFlash(SurfaceScatter scatter, vec3 normal, vec3 view, vec3 toLight, vec3 matte) {
+// in and out of the grain, so it brings some of the colour of what the grains are, and flakes of a
+// metal shine in that metal's colour.
+vec3 ScatterFlash(SurfaceScatter scatter, vec3 normal, vec3 view, vec3 toLight, vec3 albedo, float roughness) {
 	if (scatter.Spark <= 0.0) return vec3(0.0);
 	float facing = dot(normal, toLight);
 	if (facing <= 0.0) return vec3(0.0);
-	vec3 halfway = normalize(view + toLight), hue = matte / max(max(matte.r, max(matte.g, matte.b)), 1e-3);
+	vec3 halfway = normalize(view + toLight), hue = albedo / max(max(albedo.r, max(albedo.g, albedo.b)), 1e-3);
 	hue = mix(vec3(1.0), hue, 0.8) * min(facing * 6.0, 1.0);
 	// Grains mirror more of the light that only grazes them: a low sun lays a path of glints.
 	float grazing = 1.0 - max(dot(view, halfway), 0.0), twice = grazing * grazing;
 	hue *= 1.0 + SCATTER_GRAZING * twice * twice * grazing;
 	// As many grains lie each way as `ScatterFacet` spreads.
-	float upright = max(dot(normal, halfway), 0.01), square = upright * upright;
-	float sheen = SCATTER_SHEEN * exp((square - 1.0) / (square * SCATTER_LEAN * SCATTER_LEAN));
+	float upright = max(dot(normal, halfway), 0.01), square = upright * upright, lean = ScatterLean(roughness);
+	float sheen = SCATTER_SHEEN * exp((square - 1.0) / (square * lean * lean));
 	if (scatter.Spark < 1.5 * SCATTER_DUST)
 		return hue * (sheen * float(scatter.Facet) / float(SCATTER_FACETS - 1u));
 	bool flake = scatter.Spark > 2.5 * SCATTER_DUST;
-	float lined = dot(ScatterFacet(normal, scatter.Facet, flake ? SCATTER_FLAKE_LEAN : SCATTER_LEAN), halfway);
+	float lined = dot(ScatterFacet(normal, scatter.Facet, flake ? SCATTER_FLAKE_LEAN : lean), halfway);
 	// Few grains line up fully. The rest glimmer, down to the sheen of the dust at fourteen
 	// degrees off, so a grain that is turned away leaves no dark speck.
 	float share = clamp((lined - 0.9703) / (0.9998 - 0.9703), 0.0, 1.0);
@@ -207,21 +214,27 @@ float ScatterGlow(float bleed, vec3 view, vec3 toLight) {
 	return 0.9 * bleed * against * against * against;
 }
 
-// What a lamp adds by scattering, for each light of white that arrives.
-vec3 LampScatter(SurfaceScatter scatter, vec3 normal, vec3 view, vec3 toLight, vec3 matte) {
+// What a lamp adds by scattering, for each light of white that arrives. No light bleeds through
+// a metal.
+vec3 LampScatter(
+	SurfaceScatter scatter, vec3 normal, vec3 view, vec3 toLight, vec3 albedo, float metalness, float roughness
+) {
+	vec3 matte = albedo * (1.0 - metalness);
 	return matte * ScatterBleed(ScatterReach(scatter.Bleed, matte), dot(normal, toLight)) +
-		ScatterFlash(scatter, normal, view, toLight, matte);
+		ScatterFlash(scatter, normal, view, toLight, albedo, roughness);
 }
 
 // What the sun adds by scattering, for each light of white. On the lit side its shade decides,
 // `shadow`, and past the edge how much comes `through` the body.
 vec3 SunScatterSeen(
-	SurfaceScatter scatter, vec3 normal, vec3 view, vec3 toLight, vec3 matte, float shadow, float through
+	SurfaceScatter scatter, vec3 normal, vec3 view, vec3 toLight, vec3 albedo, float metalness, float roughness,
+	float shadow, float through
 ) {
+	vec3 matte = albedo * (1.0 - metalness);
 	float facing = dot(normal, toLight);
 	vec3 bled = ScatterBleed(ScatterReach(scatter.Bleed, matte), facing) * (facing > 0.0 ? max(shadow, through) : through);
 	return matte * (bled + ScatterGlow(scatter.Bleed, view, toLight) * through) +
-		ScatterFlash(scatter, normal, view, toLight, matte) * shadow;
+		ScatterFlash(scatter, normal, view, toLight, albedo, roughness) * shadow;
 }
 
 #endif

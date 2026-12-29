@@ -608,7 +608,9 @@ namespace {
 			   R"("occlusionTexture":{"index":1,"strength":0.5},"normalTexture":{"index":2,"texCoord":1},)"
 			   R"("emissiveFactor":[1,0.5,0],"emissiveTexture":{"index":0},"alphaMode":"MASK",)"
 			   R"("extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":2},)"
-			   R"("KHR_materials_ior":{"ior":1.33},"KHR_materials_transmission":{"transmissionFactor":0.75}}},)"
+			   R"("KHR_materials_ior":{"ior":1.33},"KHR_materials_transmission":{"transmissionFactor":0.75},)"
+			   R"("KHR_materials_diffuse_transmission":{"diffuseTransmissionFactor":0.5,)"
+			   R"("diffuseTransmissionTexture":{"index":1}}}},)"
 			   R"({"emissiveTexture":{"index":0}}],)"
 			   R"("textures":[{"source":0},{"source":1},{"source":2}],)"
 			   R"("images":[{"uri":"maps/old%20wood.png"},{"name":"surface","uri":"data:image/png;base64,AAEC"},)"
@@ -652,6 +654,9 @@ TEST_CASE("glTF materials come across whole, each under a name of its own", "[ba
 	CHECK(dressed.EmissiveMap == "maps/old wood.png");
 	CHECK(dressed.IndexOfRefraction == 1.33f);
 	CHECK(dressed.Transmission == 0.75f);
+	CHECK(dressed.DiffuseTransmission == 0.5f);
+	CHECK(dressed.DiffuseTransmissionMap.Image == "surface");
+	CHECK(dressed.DiffuseTransmissionMap.Channel == 3);
 	CHECK(dressed.Alpha == engine::bake::ImportedAlpha::Cutout);
 	// A black factor switches its map off.
 	CHECK(model.Materials[2].EmissiveMap.empty());

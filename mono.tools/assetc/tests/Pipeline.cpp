@@ -496,6 +496,8 @@ TEST_CASE("a model's materials become maps the engine can sample", "[assetc][mat
 		out.Materials[2].Occlusion = {"rough.bmp", 0};
 		out.Materials[2].Roughness = {"rough.bmp", 1};
 		out.Materials[2].RoughnessFactor = 1.0f;
+		out.Materials[2].DiffuseTransmission = 0.5f;
+		out.Materials[2].DiffuseTransmissionMap = {"rough.bmp", 1};
 		// A map nobody has.
 		out.Materials[3].NormalMap = "gone.bmp";
 		return true;
@@ -549,6 +551,17 @@ TEST_CASE("a model's materials become maps the engine can sample", "[assetc][mat
 	CHECK(chrome.OcclusionChannel == 0);
 	CHECK(chrome.RoughnessChannel == 1);
 	CHECK(chrome.MetalnessChannel == 255);
+	// Light that comes through is what the engine scatters, with the grains left whole.
+	CHECK(chrome.Scattering == 0.5f);
+	CHECK(chrome.ScatterMap == "cars/car.Chrome-scatter.atex");
+	const auto scatter = LoadTexture(files.at(chrome.ScatterMap));
+	CHECK(scatter.Format == TextureFormat::RGBA8_LINEAR);
+	for (size_t at = 0; at < scatter.Pixels.size(); at += 4) {
+		CHECK(scatter.Pixels[at] == std::byte{255});
+		CHECK(scatter.Pixels[at + 1] == rough.Pixels[at + 1]);
+	}
+	CHECK(paint.Scattering == 0.0f);
+	CHECK(paint.ScatterMap.empty());
 	CHECK(LoadMaterial(files.at("cars/car.Broken.amat")).NormalMap.empty());
 
 	// A copy of a picture's pixels does make the model depend on them.

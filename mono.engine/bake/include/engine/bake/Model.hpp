@@ -65,6 +65,11 @@ namespace engine::bake {
 
 		float IndexOfRefraction = 1.5f;
 		float Transmission = 0.0f;
+		// Light that comes out of the far side, spread: a leaf, wax, thin cloth.
+		//@{
+		float DiffuseTransmission = 0.0f;
+		ImportedMap DiffuseTransmissionMap;
+		//@}
 		ImportedAlpha Alpha = ImportedAlpha::Opaque;
 	};
 

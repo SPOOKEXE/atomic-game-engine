@@ -140,7 +140,7 @@ LampLight LampOnto(
 	if (Scatters(scatter)) {
 		vec3 matte = albedo * (1.0 - SurfaceMetalness(packed.a, material.g));
 		lamp.Matte += matte * arriving * ScatterBleed(ScatterReach(scatter.Bleed, matte), dot(normal, toLight));
-		lamp.Shine += arriving * ScatterFlash(scatter, normal, view, toLight, matte);
+		lamp.Shine += arriving * ScatterFlash(scatter, normal, view, toLight, albedo, clamp(material.r, 0.045, 1.0));
 	}
 	return lamp;
 }
@@ -239,7 +239,9 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	if (Scatters(scatter)) {
 		float through = scatter.Bleed > 0.0 ? SunThrough(world, scatter.Bleed) : 0.0;
 		lit += pass.Direct.rgb * WeatherShadowFactor(world) *
-			SunScatterSeen(scatter, normal, viewDirection, toLight, albedo.rgb * (1.0 - metalness), shadowVisibility, through);
+			SunScatterSeen(
+				scatter, normal, viewDirection, toLight, albedo.rgb, metalness, roughness, shadowVisibility, through
+			);
 	}
 	float fog = FogShare(pass.Fog.xy, distance(world, pass.Eye.xyz));
 	// Fog attenuates the directional term; its own colour does not change with shadows.

@@ -178,6 +178,93 @@ TEST_CASE("grains flash in light alone and light bleeds past the edge of shade",
 	}
 }
 
+TEST_CASE("what a surface scatters follows its colour, normal, roughness and scatter maps", "[render][gpu][.]") {
+	Stage stage(320, 240);
+	stage.View.Camera.FieldOfViewRadians = 0.6f;
+	stage.Use(Raster());
+	// Numbers, the left half of the picture and the right one.
+	const auto map = [&stage](const char *name, glm::u8vec4 left, glm::u8vec4 right) {
+		assets::TextureData made;
+		made.Width = made.Height = 64;
+		made.Format = assets::TextureFormat::RGBA8_LINEAR;
+		for (uint32_t texel = 0; texel < 64 * 64; ++texel)
+			for (int channel = 0; channel < 4; ++channel)
+				made.Pixels.push_back(std::byte{(texel % 64 < 32 ? left : right)[channel]});
+		REQUIRE(stage.Fixture.Render.AddTexture(core::Name(name), made));
+		return core::Name(name);
+	};
+	const glm::u8vec4 none{0, 0, 0, 255}, full{255, 255, 255, 255};
+	const core::Name zero = map("scatter.zero", none, none), one = map("scatter.one", full, full);
+	const core::Name leans = map("scatter.leans", {128, 128, 255, 255}, {128, 20, 194, 255});
+	const core::Name half = map("scatter.half", none, full);
+
+	stage.Add({0, 0, -6}, glm::angleAxis(-0.9f, glm::vec3(1, 0, 0)), {5, 5}, core::Color3{0.9f, 0.55f, 0.1f});
+	scene::DrawInstance &wall = stage.Rows.front();
+	wall.SparkleGrains = 512.0f;
+	const core::Vector3 mirrored = core::Vector3{0.2f, -0.6f, 0.5f}.Unit();
+	stage.View.Lighting.Direction = mirrored;
+	stage.View.Lighting.Direct = {1.0f, 1.0f, 1.0f};
+	stage.View.Lighting.Ambient = stage.View.Lighting.OutdoorAmbient = {};
+	// What the grains add to the picture between two columns.
+	const auto added = [&](const std::string &name, uint32_t left, uint32_t right, float sparkle = 1.0f) {
+		wall.Sparkle = 0.0f;
+		stage.Draw();
+		const HdrImage plain = stage.Capture("image-export");
+		wall.Sparkle = sparkle;
+		stage.Draw();
+		const HdrImage strewn = stage.Capture("image-export");
+		strewn.Save("follows-" + name);
+		glm::dvec3 sum{0.0};
+		for (uint32_t y = 0; y < plain.Height; ++y)
+			for (uint32_t x = left; x < right; ++x)
+				sum += glm::dvec3(strewn.At(x, y) - plain.At(x, y));
+		return sum;
+	};
+	for (const float transparency : {0.0f, 0.02f}) {
+		wall.Transparency = transparency;
+		const std::string pass = transparency > 0.0f ? "-forward" : "-deferred";
+		INFO(pass);
+		wall.MetalnessMap = wall.NormalMap = wall.RoughnessMap = wall.ScatterMap = {};
+		const glm::dvec3 paint = added("paint" + pass, 0, 320);
+		REQUIRE(paint.r > 100.0);
+
+		// Flakes of a metal shine in its own colour, as paint of that colour does.
+		wall.MetalnessMap = one;
+		wall.MetalnessChannel = 0;
+		const glm::dvec3 metal = added("metal" + pass, 0, 320);
+		INFO("metal " << metal.r << " red and " << metal.b << " blue, paint " << paint.r << " and " << paint.b);
+		CHECK(metal.r > paint.r * 0.8);
+		CHECK(metal.r > metal.b * 2.0);
+		wall.MetalnessMap = {};
+
+		// The right half leans away from the sun's mirror.
+		wall.NormalMap = leans;
+		const glm::dvec3 flat = added("normal" + pass, 0, 150), leaning = added("normal" + pass, 170, 320);
+		INFO("flat " << flat.r << ", leaning " << leaning.r);
+		CHECK(flat.r > leaning.r * 2.0);
+		wall.NormalMap = {};
+
+		wall.ScatterMap = half;
+		const glm::dvec3 masked = added("map" + pass, 0, 150), shown = added("map" + pass, 170, 320);
+		INFO("masked " << masked.r << ", shown " << shown.r);
+		CHECK(std::abs(masked.r) < 0.02 * shown.r);
+		CHECK(shown.r > 50.0);
+		wall.ScatterMap = {};
+
+		// Aside of the mirror smooth ground has less of them than rough ground. Flakes of glitter,
+		// which more sparkle brings, lie any way on both.
+		stage.View.Lighting.Direction = core::Vector3{0.75f, -0.5f, 0.3f}.Unit();
+		wall.RoughnessChannel = 0;
+		wall.RoughnessMap = one;
+		const glm::dvec3 rough = added("rough" + pass, 0, 320, 0.5f);
+		wall.RoughnessMap = zero;
+		const glm::dvec3 smooth = added("smooth" + pass, 0, 320, 0.5f);
+		INFO("rough " << rough.r << ", smooth " << smooth.r);
+		CHECK(rough.r > smooth.r * 2.0);
+		stage.View.Lighting.Direction = mirrored;
+	}
+}
+
 TEST_CASE("a fog volume that spreads light glows toward the sun and around a lamp", "[render][gpu][.]") {
 	Stage stage(160, 120);
 	stage.View.Camera.FieldOfViewRadians = 0.9f;

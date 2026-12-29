@@ -13,7 +13,7 @@ layout(location = 7) flat in float inAbove;
 #include "terrain-weights.glsl"
 #define TERRAIN_COLOURS 1
 #define TERRAIN_MAPS 0
-#define TERRAIN_RIVERS 2
+#define TERRAIN_RIVERS 3
 #include "terrain-cover.glsl"
 #define TERRAIN_TURF 2
 #include "terrain-turf.glsl"

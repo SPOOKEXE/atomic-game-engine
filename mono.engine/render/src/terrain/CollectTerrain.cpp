@@ -13,7 +13,13 @@ namespace engine::render {
 		uint64_t
 		LayerSignature(uint64_t key, const scene::TerrainLayer &layer, const scene::MaterialMaps &maps) {
 			for (const core::Name &name :
-				 {maps.Colour, maps.Normal, maps.Roughness, maps.Occlusion, maps.Height, maps.PackedPbr})
+				 {maps.Colour,
+				  maps.Normal,
+				  maps.Roughness,
+				  maps.Occlusion,
+				  maps.Height,
+				  maps.PackedPbr,
+				  maps.Scatter})
 				key = scene::TerrainMix(key, name.Id());
 			for (const float value :
 				 {layer.Colour.R,	   layer.Colour.G,	   layer.Colour.B,		layer.Roughness,

@@ -897,6 +897,61 @@ TEST_CASE("ground reflects as strongly as its material says", "[render][terrain]
 	}
 }
 
+TEST_CASE("a layer scatters light where its scatter map says", "[render][terrain][gpu]") {
+	GroundWorld world(320, 180);
+	REQUIRE(
+		scene::EditTerrain(
+			world.Store,
+			{.Shape = scene::TerrainBrushShape::Box, .Centre = {0, -8, 0}, .Extent = {100, 8, 60}}
+		)
+	);
+	const core::Name sand("terrain_picture.sand");
+	world.AddLayer("Floor", {.Material = sand, .TileSize = 4.0f, .Index = 0});
+	// The low sun lies before the eye, so all of the floor glints.
+	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 2.0f, 10.0f}, {0.0f, 0.0f, 0.0f});
+	world.Seen.Lighting.Direction = core::Vector3{0.0f, -0.4f, 1.0f}.Unit();
+	const auto map = [&](const char *name, uint8_t left, uint8_t right) {
+		assets::TextureData made;
+		made.Width = made.Height = 64;
+		made.Format = assets::TextureFormat::RGBA8_LINEAR;
+		for (uint32_t texel = 0; texel < 64 * 64; ++texel) {
+			const std::byte share{texel % 64 < 32 ? left : right};
+			made.Pixels.insert(made.Pixels.end(), {share, share, std::byte{0}, std::byte{255}});
+		}
+		REQUIRE(world.Device.Render.AddTexture(core::Name(name), made));
+		return core::Name(name);
+	};
+	const core::Name grey = map("terrain_picture.even", 128, 128);
+	const auto take = [&](const char *name, const core::Name &scatter, float sparkle) {
+		scene::MaterialMaps maps;
+		maps.Colour = grey;
+		maps.Scatter = scatter;
+		maps.Sparkle = sparkle;
+		maps.SparkleGrains = 200.0f;
+		scene::RecordMaterial(world.Store, sand, maps);
+		world.Settle();
+		return world.Take(name);
+	};
+	const auto apart = [](const std::vector<uint8_t> &one, const std::vector<uint8_t> &other) {
+		double sum = 0.0;
+		for (size_t at = 0; at < one.size(); ++at)
+			sum += std::abs(int(one[at]) - int(other[at]));
+		return sum / double(one.size());
+	};
+	const auto dull = take("scatter-dull.bmp", {}, 0.0f);
+	const auto bare = take("scatter-bare.bmp", {}, 1.0f);
+	const double glint = apart(bare, dull);
+	INFO("grains change a value by " << glint);
+	REQUIRE(glint > 2.0);
+	CHECK(apart(take("scatter-full.bmp", map("terrain_picture.full", 255, 255), 1.0f), bare) < 0.01 * glint);
+	CHECK(apart(take("scatter-none.bmp", map("terrain_picture.none", 0, 0), 1.0f), dull) < 0.01 * glint);
+	// Half of each copy of the map glints, whichever way its patches turn.
+	const double some = apart(take("scatter-half.bmp", map("terrain_picture.half", 0, 255), 1.0f), dull);
+	INFO("and half of them by " << some);
+	CHECK(some > 0.3 * glint);
+	CHECK(some < 0.7 * glint);
+}
+
 // Bumps that are too small to see far off still scatter the sun, so ground made of them
 // has no bright patch where a smooth one mirrors it.
 TEST_CASE("bumps too far off to see still scatter the light", "[render][terrain][gpu]") {

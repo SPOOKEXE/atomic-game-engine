@@ -38,7 +38,7 @@ vec3 Light(SurfaceOutput s, LightSample l) {
 			0.0
 		);
 		vec3 scattered = Scatters(surfaceScatter)
-			? LampScatter(surfaceScatter, s.Normal, view, l.Direction, s.Albedo * (1.0 - s.Metalness)) * l.Colour
+			? LampScatter(surfaceScatter, s.Normal, view, l.Direction, s.Albedo, s.Metalness, s.Roughness) * l.Colour
 			: vec3(0.0);
 		return (lamp.Matte + lamp.Shine + scattered) * l.Shadow;
 	}
@@ -47,7 +47,9 @@ vec3 Light(SurfaceOutput s, LightSample l) {
 	vec3 specular = fresnel * SunHighlight(s.Normal, view, l.Direction, s.Roughness, l.Colour);
 	vec3 lit = (diffuse * l.Colour + specular) * l.Shadow;
 	if (Scatters(surfaceScatter))
-		lit += SunScatter(surfaceScatter, s.Normal, view, l.Direction, s.Albedo * (1.0 - s.Metalness), l.Shadow) * l.Colour;
+		lit += SunScatter(
+			surfaceScatter, s.Normal, view, l.Direction, s.Albedo, s.Metalness, s.Roughness, l.Shadow
+		) * l.Colour;
 	return lit;
 }
 #endif

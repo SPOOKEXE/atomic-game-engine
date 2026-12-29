@@ -2,13 +2,15 @@
 // `TerrainWeightsWide`.
 //
 // Include after `terrain-weights.glsl`, with TERRAIN_COLOURS a uniform binding of
-// the fragment stage, TERRAIN_MAPS the first of two of its samplers, and TERRAIN_RIVERS
+// the fragment stage, TERRAIN_MAPS the first of three of its samplers, and TERRAIN_RIVERS
 // a storage buffer. The anchor of the weights and of the maps is the eye.
 #include "terrain-rivers.glsl"
 #include "light-scatter.glsl"
 
 layout(set = 2, binding = TERRAIN_MAPS) uniform sampler2DArray terrainColourMaps;
 layout(set = 2, binding = TERRAIN_MAPS + 1) uniform sampler2DArray terrainReliefMaps;
+// r how much the grains sparkle, g how far light bleeds.
+layout(set = 2, binding = TERRAIN_MAPS + 2) uniform sampler2DArray terrainScatterMaps;
 
 layout(set = 3, binding = TERRAIN_COLOURS) uniform TerrainColours {
 	// rgb the colour, a the roughness.
@@ -34,7 +36,7 @@ layout(set = 3, binding = TERRAIN_COLOURS) uniform TerrainColours {
 	// How much of the usual reflection each layer's material leaves out, four to a row.
 	vec4 Dullness[4];
 	// What each layer's material scatters. x: how far light bleeds. y: how much the grains
-	// flash. z: grains across one copy of the maps.
+	// flash. z: grains across one copy of the maps. w: whether there is a map of the two.
 	vec4 Scatter[16];
 } terrainColours;
 
@@ -66,23 +68,50 @@ float TerrainDullness(uint id) {
 	return terrainColours.Dullness[id >> 2][id & 3u];
 }
 
+// The bleed and the sparkle of a layer where its map lies as its other maps do. One read is enough:
+// where two patches or two sizes of copies meet, the one that shows more counts.
+vec2 TerrainScatterShare(uint id, bool turns, vec2 place, vec2 wraps, vec2 placeX, vec2 placeY) {
+	float across = max(sqrt(max(dot(placeX, placeX), dot(placeY, placeY))), 1e-6);
+	float size = clamp(round(log2(across * GROUND_PIXELS) / log2(GROUND_WIDER)), 0.0, GROUND_SIZES);
+	float scale = pow(GROUND_WIDER, -size);
+	place = place * scale + mod(wraps * float(GROUND_WRAP) * scale, float(GROUND_WRAP));
+	bool even = across * scale > 1.0;
+	float kind = even ? 0.0 : round(GroundNoise(place) * 8.0);
+	mat2 turned = GroundTurned(kind, turns && !even);
+	return textureGrad(
+		terrainScatterMaps, vec3(turned * place + GroundStart(kind), float(id)), turned * (placeX * scale),
+		turned * (placeY * scale)
+	).gr;
+}
+
 // What the ground scatters: the layers' amounts by their shares, and the grains of the one that
 // covers most. They lie on the plane the ground faces most, in repeats of that layer's maps.
 SurfaceScatter TerrainScatter(vec3 place, vec3 placeX, vec3 placeY, vec3 normal, uvec4 ids, vec4 weights) {
 	vec2 amount = vec2(0.0);
 	int most = 0;
+	vec3 facing = abs(normal);
+	bool top = facing.y >= max(facing.x, facing.z), side = facing.x >= facing.z;
 	for (int rank = 0; rank < 4; ++rank) {
-		amount += terrainColours.Scatter[ids[rank]].xy * weights[rank];
+		vec4 scatter = terrainColours.Scatter[ids[rank]];
+		if (scatter.w > 0.5 && weights[rank] > 0.02) {
+			vec4 row = terrainColours.Places[ids[rank]];
+			vec3 at = row.xyz + place / row.w, wraps = GroundWrapsOf(ids[rank]);
+			vec3 atX = placeX / row.w, atY = placeY / row.w;
+			scatter.xy *= top ? TerrainScatterShare(ids[rank], true, at.xz, wraps.xz, atX.xz, atY.xz)
+				: side ? TerrainScatterShare(ids[rank], false, at.zy, wraps.zy, atX.zy, atY.zy)
+				: TerrainScatterShare(ids[rank], false, at.xy, wraps.xy, atX.xy, atY.xy);
+		}
+		amount += scatter.xy * weights[rank];
 		if (weights[rank] > weights[most]) most = rank;
 	}
 	if (amount.x <= 0.0 && amount.y <= 0.0) return SCATTER_NONE;
 	vec4 row = terrainColours.Places[ids[most]];
 	float grains = terrainColours.Scatter[ids[most]].z;
-	vec3 facing = abs(normal), at = (row.xyz + place / row.w) * grains;
+	vec3 at = (row.xyz + place / row.w) * grains;
 	placeX *= grains / row.w;
 	placeY *= grains / row.w;
-	if (facing.y >= max(facing.x, facing.z)) return ScatterGrain(at.xz, placeX.xz, placeY.xz, amount.y, amount.x);
-	if (facing.x >= facing.z) return ScatterGrain(at.zy, placeX.zy, placeY.zy, amount.y, amount.x);
+	if (top) return ScatterGrain(at.xz, placeX.xz, placeY.xz, amount.y, amount.x);
+	if (side) return ScatterGrain(at.zy, placeX.zy, placeY.zy, amount.y, amount.x);
 	return ScatterGrain(at.xy, placeX.xy, placeY.xy, amount.y, amount.x);
 }
 

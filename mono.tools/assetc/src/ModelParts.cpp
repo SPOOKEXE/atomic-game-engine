@@ -242,6 +242,30 @@ namespace assetc {
 				);
 			}
 
+			// Light that comes through, as `Scattering` and its map. The grains stay as strong as
+			// `Sparkle` says, for whoever turns them on.
+			void Scatter(const ImportedMaterial &material, MaterialData &into) {
+				into.Scattering = std::clamp(material.DiffuseTransmission, 0.0f, 1.0f);
+				const ImportedMap &map = material.DiffuseTransmissionMap;
+				if (into.Scattering <= 0.0f || map.Image.empty()) return;
+				const TextureData *held = PixelsOf(map.Image, material.Name);
+				if (held == nullptr) return;
+				TextureData pixels;
+				if (!Channels(*held, true, pixels)) {
+					Unreadable(map.Image, material.Name);
+					return;
+				}
+				for (size_t at = 0; at < pixels.Pixels.size(); at += 4) {
+					const std::byte share = pixels.Pixels[at + map.Channel];
+					pixels.Pixels[at] = std::byte{255};
+					pixels.Pixels[at + 1] = share;
+					pixels.Pixels[at + 2] = std::byte{0};
+					pixels.Pixels[at + 3] = std::byte{255};
+				}
+				into.ScatterMap =
+					Keep(ModelPartName(Source, material.Name + "-scatter", TEXTURE), std::move(pixels));
+			}
+
 			void Warn(const std::string &node, std::string reason) {
 				Notes.push_back({ImportSeverity::Warning, Source, node, std::move(reason)});
 			}
@@ -348,6 +372,7 @@ namespace assetc {
 			made.NormalMap = convert.Numbers(material.NormalMap, material.Name);
 			made.EmissiveMap = convert.Emissive(material);
 			convert.Surface(material, made);
+			convert.Scatter(material, made);
 			made.TransmissionFactor = std::clamp(material.Transmission, 0.0f, 1.0f);
 			made.IndexOfRefraction = std::clamp(material.IndexOfRefraction, 1.0f, 3.0f);
 

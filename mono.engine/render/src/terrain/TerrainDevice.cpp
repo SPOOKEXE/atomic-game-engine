@@ -202,12 +202,12 @@ namespace engine::render {
 		if (Tried) return Ready;
 		Tried = true;
 		Vertex = state.LoadShader("terrain.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-		Fragment = state.LoadShader("terrain.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 3, 1);
+		Fragment = state.LoadShader("terrain.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3, 1);
 		TurfVertex = state.LoadShader("terrain-turf.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-		TurfFragment = state.LoadShader("terrain-turf.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 3, 1);
+		TurfFragment = state.LoadShader("terrain-turf.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3, 1);
 		ShadowVertex = state.LoadShader("terrain-shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
 		ShadowFragment = state.LoadShader("terrain-shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
-		PictureFragment = state.LoadShader("terrain-forward.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3, 2);
+		PictureFragment = state.LoadShader("terrain-forward.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 3, 2);
 		MaskFragment = state.LoadShader("terrain-mask.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
 		Whole = state.LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
 		LayerFragment =
@@ -302,6 +302,13 @@ namespace engine::render {
 		layer.target_info.num_color_targets = uint32_t(baked.size());
 		if (Whole != nullptr && LayerFragment != nullptr)
 			LayerPipeline = SDL_CreateGPUGraphicsPipeline(state.Device, &layer);
+		// The same shader puts a numeric picture into an array of two channels.
+		SDL_GPUColorTargetDescription scattered{};
+		scattered.format = SDL_GPU_TEXTUREFORMAT_R8G8_UNORM;
+		layer.target_info.color_target_descriptions = &scattered;
+		layer.target_info.num_color_targets = 1;
+		if (LayerPipeline != nullptr)
+			ScatterPipeline = SDL_CreateGPUGraphicsPipeline(state.Device, &layer);
 		layer.fragment_shader = ReliefFragment;
 		layer.target_info.color_target_descriptions = &baked[1];
 		layer.target_info.num_color_targets = 1;
@@ -546,7 +553,8 @@ namespace engine::render {
 
 	bool HasGroundMaps(const scene::MaterialMaps &maps) {
 		return maps.Colour.IsValid() || maps.Normal.IsValid() || maps.Roughness.IsValid() ||
-			   maps.Occlusion.IsValid() || maps.Height.IsValid() || maps.PackedPbr.IsValid();
+			   maps.Occlusion.IsValid() || maps.Height.IsValid() || maps.PackedPbr.IsValid() ||
+			   maps.Scatter.IsValid();
 	}
 
 	bool LacksGroundColour(const scene::TerrainLayer &layer, const scene::MaterialMaps &maps, bool here) {
@@ -554,10 +562,11 @@ namespace engine::render {
 	}
 
 	void TerrainDevice::DropCover(RendererAccess::Impl &state, Cover &cover) {
-		for (SDL_GPUTexture **const texture : {&cover.Colours, &cover.Reliefs})
+		for (SDL_GPUTexture **const texture : {&cover.Colours, &cover.Reliefs, &cover.Scatters})
 			if (*texture != nullptr) gpu::ReleaseTexture(state.Device, std::exchange(*texture, nullptr));
 		cover.Side = 0;
 		cover.Slices.clear();
+		cover.ScatterSlices.clear();
 	}
 
 	void TerrainDevice::ShrinkReliefs(
@@ -601,10 +610,86 @@ namespace engine::render {
 		gpu::ReleaseTexture(state.Device, aside);
 	}
 
+	void TerrainDevice::CoverScatter(
+		RendererAccess::Impl &state,
+		SDL_GPUCommandBuffer *command,
+		Cover &cover,
+		const TerrainView &ground,
+		const View &view
+	) {
+		const bool any = std::ranges::any_of(ground.Maps, [](const scene::MaterialMaps &maps) {
+			return maps.Scatter.IsValid() && (maps.Scattering > 0.0f || maps.Sparkle > 0.0f);
+		});
+		if (!any || ScatterPipeline == nullptr) {
+			if (cover.Scatters != nullptr)
+				gpu::ReleaseTexture(state.Device, std::exchange(cover.Scatters, nullptr));
+			cover.ScatterSlices.clear();
+			return;
+		}
+		const uint32_t count = uint32_t(cover.Slices.size());
+		if (cover.ScatterSlices.size() != count) {
+			cover.Scatters =
+				MakeTerrainArray(state.Device, SDL_GPU_TEXTUREFORMAT_R8G8_UNORM, cover.Side, count);
+			cover.ScatterSlices.assign(count, 0);
+		}
+		if (cover.Scatters == nullptr) return;
+		const core::Name name = TerrainWorldOf(view).second;
+		const core::Name contentOwner = view.ContentOwnerOf(view.WorldName);
+		bool wrote = false;
+		for (uint32_t slice = 0, held = 0; slice < count; ++slice) {
+			while (held + 1 < ground.Layers.size() && ground.Layers[held + 1].Index <= slice)
+				++held;
+			const core::Name &map = ground.Maps[held].Scatter;
+			uint64_t &made = cover.ScatterSlices[slice];
+			SDL_GPUTexture *found = nullptr;
+			uint64_t wanted = 0;
+			if (map.IsValid()) {
+				const core::Name owner =
+					state.TextureContentOwnerWithFallback(map, contentOwner, name, view.WorldName);
+				found = state.Textures.Peek(map, owner);
+				if (const auto stream = state.Textures.StreamOf(map, owner))
+					state.Textures.RequestDetail(stream, 1.0f / float(cover.Side), float(cover.Side));
+				wanted = scene::TerrainMix(
+					scene::TerrainMix(1, map.Id()), state.Textures.RevisionOf(map, owner)
+				);
+			}
+			// Until it is here the numbers count alone, as on a part.
+			if (found == nullptr) made = 0;
+			if (found != nullptr && made != wanted) {
+				SDL_GPUColorTargetInfo target{};
+				target.texture = cover.Scatters;
+				target.layer_or_depth_plane = slice;
+				target.load_op = SDL_GPU_LOADOP_DONT_CARE;
+				target.store_op = SDL_GPU_STOREOP_STORE;
+				SDL_GPURenderPass *const pass = SDL_BeginGPURenderPass(command, &target, 1, nullptr);
+				if (pass == nullptr) return;
+				SDL_BindGPUGraphicsPipeline(pass, ScatterPipeline);
+				std::array<SDL_GPUTextureSamplerBinding, TERRAIN_LAYER_MAPS> samplers{};
+				samplers.fill({state.FallbackTexture, Tiled});
+				samplers[0].texture = found;
+				SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), uint32_t(samplers.size()));
+				TerrainMapsUniforms uniforms;
+				uniforms.Has.x = 1.0f;
+				SDL_PushGPUFragmentUniformData(command, 0, &uniforms, sizeof(uniforms));
+				SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+				SDL_EndGPURenderPass(pass);
+				made = wanted;
+				wrote = true;
+			}
+			if (made != 0 && slice < Colours.Scatter.size()) Colours.Scatter[slice].w = 1.0f;
+		}
+		if (wrote) {
+			SDL_GenerateMipmapsForGPUTexture(command, cover.Scatters);
+			ArrivedFrame = state.FrameCounter;
+		}
+		Last.MapBytes += uint64_t(count) * cover.Side * cover.Side * 8 / 3;
+		Maps[2] = cover.Scatters;
+	}
+
 	void
 	TerrainDevice::CoverGround(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, const View &view) {
 		const TerrainView &ground = *view.Terrain;
-		Maps = {Blank, Blank};
+		Maps = {Blank, Blank, Blank};
 		const auto [world, name] = TerrainWorldOf(view);
 		const uint64_t key = scene::TerrainMix(world, name.Id());
 		// An index without a layer has what the one before it has, as in `TerrainColoursFor`.
@@ -719,8 +804,9 @@ namespace engine::render {
 			ArrivedFrame = state.FrameCounter;
 		}
 		Last.MapBytes = uint64_t(count) * side * side * 32 / 3;
-		Maps = {cover.Colours, cover.Reliefs};
+		Maps = {cover.Colours, cover.Reliefs, Blank};
 		Colours.Kind.x = 1.0f;
+		CoverScatter(state, command, cover, ground, view);
 	}
 
 	void TerrainDevice::CoverRivers(
@@ -1074,7 +1160,7 @@ namespace engine::render {
 	}
 
 	void TerrainDevice::BindCover(SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass, float mipBias) {
-		const SDL_GPUTextureSamplerBinding maps[]{{Maps[0], Tiled}, {Maps[1], Tiled}};
+		const SDL_GPUTextureSamplerBinding maps[]{{Maps[0], Tiled}, {Maps[1], Tiled}, {Maps[2], Tiled}};
 		SDL_BindGPUFragmentSamplers(pass, 0, maps, uint32_t(std::size(maps)));
 		SDL_BindGPUFragmentStorageBuffers(pass, 0, &RiverRows, 1);
 		SDL_PushGPUFragmentUniformData(command, 0, &Rules, sizeof(Rules));
@@ -1123,7 +1209,9 @@ namespace engine::render {
 	) {
 		if (!DrawsPicture(picture)) return 0;
 		state.Graphics.Bind(pass, Picture, formats);
-		const SDL_GPUTextureSamplerBinding maps[]{sun, {Maps[0], Tiled}, {Maps[1], Tiled}};
+		const SDL_GPUTextureSamplerBinding maps[]{
+			sun, {Maps[0], Tiled}, {Maps[1], Tiled}, {Maps[2], Tiled}
+		};
 		SDL_BindGPUFragmentSamplers(pass, 0, maps, uint32_t(std::size(maps)));
 		SDL_PushGPUFragmentUniformData(command, 0, &Rules, sizeof(Rules));
 		SDL_PushGPUFragmentUniformData(command, 1, &Colours, sizeof(Colours));
@@ -1236,7 +1324,7 @@ namespace engine::render {
 		Covers.clear();
 		if (Blank != nullptr) gpu::ReleaseTexture(state.Device, std::exchange(Blank, nullptr));
 		Rivers.Release(state.Device);
-		for (SDL_GPUGraphicsPipeline **const pipeline : {&LayerPipeline, &ReliefPipeline})
+		for (SDL_GPUGraphicsPipeline **const pipeline : {&LayerPipeline, &ReliefPipeline, &ScatterPipeline})
 			if (*pipeline != nullptr)
 				SDL_ReleaseGPUGraphicsPipeline(state.Device, std::exchange(*pipeline, nullptr));
 		// The other shaders go with the pipelines' recipes.

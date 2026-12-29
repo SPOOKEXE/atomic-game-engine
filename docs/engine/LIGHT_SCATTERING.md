@@ -40,8 +40,23 @@ scattering = 0.5
 sparkle_grains = 420
 ```
 
-**On terrain** the material of a `TerrainLayer` brings its numbers with it, counted in the layer's
-own repeats. The shipped `sand`, `ripples` and `beach` sparkle.
+**With the other maps of a PBR material** it works as one more of the set, on the same UVs:
+
+| Map | What it does to scattered light |
+|---|---|
+| `NormalMap` | Grains and the edge of shade follow the bumps: a dent has its own path of glints and its own soft edge. |
+| `RoughnessMap` | How far grains lean. On smooth places the path is narrow and on rough ones it is wide. Flakes, from a `Sparkle` near 1, lie any way on both. |
+| `MetalnessMap` | Flakes on a metal shine in the metal's colour. No light bleeds through a metal. |
+| `ColorMap` | The hue of the flashes and of what bleeds. |
+| `HeightMap` | Moves the `ScatterMap` with the others. |
+
+A map called subsurface, SSS, translucency or thickness goes into the green of the `ScatterMap`, white
+where light passes. In the Image Composer a `Channels` node puts it there, with white in red. Two
+importers do it by themselves: a glTF file's `KHR_materials_diffuse_transmission`, factor and texture, and the
+subsurface values of a [LabPBR pack](TEXTURE_PACKS.md).
+
+**On terrain** the material of a `TerrainLayer` brings its numbers and its map with it, counted in the
+layer's own repeats. The shipped `sand`, `ripples` and `beach` sparkle.
 
 **In a shader of your own** set `Sparkle` and `Scattering` of `SurfaceOutput`, or the outputs of the
 same names in a [material graph](MATERIAL_GRAPHS.md).
@@ -125,8 +140,8 @@ reach reflections, as the stars do not.
 - The full path tracer (`PathTraced`), impostors and geometry sent between servers for portals draw a
   material without scattering. A part you see through a portal in one world has it.
 - Under an ocean grains do not flash. Under other water they still do.
-- `ScatterMap` is not read on terrain, on materials with `TransmissionFactor` above 0, or by a shader
-  of your own. There the numbers count alone.
+- `ScatterMap` is not read on materials with `TransmissionFactor` above 0, or by a shader of your own.
+  There the numbers count alone.
 - Thickness is measured with the sun's shadow map. Without shadows there is no light through thin
   parts from the sun.
 - Clouds of the sky dome are infinitely far, so no lamp lights them.

@@ -87,15 +87,22 @@ float GroundNoise(vec2 place) {
 	);
 }
 
-// One kind of patch: the maps read from a place of its own and, for `turns`, turned by an angle of its
-// own. The relief comes back with its normal as a lean from -1 to 1 along `place`.
+// How one kind of patch lies: turned by an angle of its own, where the material `turns`, and then
+// moved to a place of its own.
+mat2 GroundTurned(float patchKind, bool turns) {
+	vec2 turn = turns ? GROUND_TURNS[int(patchKind)] / float(GROUND_WRAP) : vec2(1.0, 0.0);
+	return mat2(turn.x, turn.y, -turn.y, turn.x);
+}
+vec2 GroundStart(float patchKind) {
+	return fract(vec2(0.13, 0.37) + patchKind * vec2(0.7548776662, 0.5698402910));
+}
+
+// One kind of patch. The relief comes back with its normal as a lean from -1 to 1 along `place`.
 void GroundPatch(
 	float slice, float patchKind, bool turns, vec2 place, vec2 placeX, vec2 placeY, out vec4 colour, out vec4 relief
 ) {
-	vec2 turn = turns ? GROUND_TURNS[int(patchKind)] / float(GROUND_WRAP) : vec2(1.0, 0.0);
-	mat2 turned = mat2(turn.x, turn.y, -turn.y, turn.x);
-	vec2 start = fract(vec2(0.13, 0.37) + patchKind * vec2(0.7548776662, 0.5698402910));
-	vec3 at = vec3(turned * place + start, slice);
+	mat2 turned = GroundTurned(patchKind, turns);
+	vec3 at = vec3(turned * place + GroundStart(patchKind), slice);
 	placeX = turned * placeX;
 	placeY = turned * placeY;
 	colour = textureGrad(GROUND_COLOURS, at, placeX, placeY);

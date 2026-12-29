@@ -979,6 +979,17 @@ namespace engine::bake {
 				out.IndexOfRefraction = Member(extensions, "KHR_materials_ior", none).value("ior", 1.5f);
 				out.Transmission =
 					Member(extensions, "KHR_materials_transmission", none).value("transmissionFactor", 0.0f);
+				// The factor starts at zero, which switches the map off.
+				const json &diffuse = Member(extensions, "KHR_materials_diffuse_transmission", none);
+				out.DiffuseTransmission = diffuse.value("diffuseTransmissionFactor", 0.0f);
+				if (out.DiffuseTransmission > 0.0f) {
+					out.DiffuseTransmissionMap = {
+						ImageOf(diffuse, "diffuseTransmissionTexture", out.Name), 3
+					};
+					if (diffuse.contains("diffuseTransmissionColorFactor") ||
+						diffuse.contains("diffuseTransmissionColorTexture"))
+						warn("light through it has a colour of its own, which is read as the surface's");
+				}
 				const std::string alpha = material.value("alphaMode", std::string("OPAQUE"));
 				out.Alpha = alpha == "MASK"	   ? ImportedAlpha::Cutout
 							: alpha == "BLEND" ? ImportedAlpha::Blend

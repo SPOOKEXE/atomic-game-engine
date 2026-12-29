@@ -14,13 +14,13 @@ layout(location = 0) out vec4 outColour;
 #include "terrain-weights.glsl"
 #define TERRAIN_COLOURS 1
 #define TERRAIN_MAPS 1
-#define TERRAIN_RIVERS 4
+#define TERRAIN_RIVERS 5
 #include "terrain-cover.glsl"
 #include "fog.glsl"
 #include "directional-shadow.glsl"
 
 layout(set = 2, binding = 0) uniform sampler2D sunMap;
-#define CROWN_ROWS_BINDING 3
+#define CROWN_ROWS_BINDING 4
 #include "crown-sky.glsl"
 
 layout(set = 3, binding = 2) uniform Light {
@@ -61,7 +61,8 @@ void main() {
 			SunBuried(sunMap, (light.Sun * vec4(inPlace, 1.0)).xyz, length(depthRow), light.Fog.z)
 		);
 		lit += light.Direct.rgb * SunScatterSeen(
-			surface.Scatter, normal, normalize(light.Eye.xyz - inPlace), toLight, surface.Colour, SunShare(normal), through
+			surface.Scatter, normal, normalize(light.Eye.xyz - inPlace), toLight, surface.Colour, 0.0, surface.Roughness,
+			SunShare(normal), through
 		);
 	}
 	float fog = FogShare(light.Fog.xy, distance(inPlace, light.Eye.xyz));

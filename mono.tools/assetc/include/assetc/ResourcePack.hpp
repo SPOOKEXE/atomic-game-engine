@@ -29,9 +29,11 @@ namespace assetc {
 		engine::assets::TextureData Normal;
 		engine::assets::TextureData Packed;
 		engine::assets::TextureData Emissive;
+		// A `ScatterMap`: green is how far light bleeds. Red, which is for grains, is full.
+		engine::assets::TextureData Scatter;
 		// Mean reflectance of what is not metal over the engine's own 0.04, at most 1.
 		float Specular = 1.0f;
-		// Means over the block, for a caller that sets them by hand: no map carries them here.
+		// Means over the block. No map carries the porosity, for a caller that sets it by hand.
 		float Porosity = 0.0f, Scattering = 0.0f;
 	};
 

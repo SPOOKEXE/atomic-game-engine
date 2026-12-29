@@ -116,6 +116,11 @@ TEST_CASE("a LabPBR block becomes the engine's maps", "[assetc][resourcepack]") 
 	CHECK(At(plain.Colour) == Texel{90, 80, 70, 255});
 	CHECK(At(plain.Packed)[2] == 255);
 	CHECK(plain.Scattering == 1.0f);
+	// But nothing goes into a metal.
+	CHECK(plain.Scatter.Pixels.empty());
+	const auto leaf =
+		assetc::ConvertLabPbr(Flat(1, 1, {90, 140, 70, 255}), {}, Flat(1, 1, {60, 10, 160, 255}));
+	CHECK(At(leaf.Scatter) == Texel{255, 128, 0, 255});
 
 	// Maps of two sizes meet at the larger one.
 	const auto mixed = assetc::ConvertLabPbr(
@@ -136,7 +141,7 @@ TEST_CASE("a pack is read the same from a folder and a zip, and bakes", "[assetc
 	const std::map<std::string, std::vector<std::byte>> files{
 		{blocks + "stone.png", Png(Flat(4, 4, {120, 120, 120, 255}))},
 		{blocks + "stone_n.png", Png(Flat(4, 4, {128, 128, 255, 255}))},
-		{blocks + "stone_s.png", Png(Flat(4, 4, {100, 10, 0, 200}))},
+		{blocks + "stone_s.png", Png(Flat(4, 4, {100, 10, 160, 200}))},
 		{blocks + "lava.png", Png(Flat(4, 12, {250, 90, 10, 255}))},
 		{blocks + "lava.png.mcmeta", animated},
 		{blocks + "broken.png", animated},
@@ -203,6 +208,8 @@ TEST_CASE("a pack is read the same from a folder and a zip, and bakes", "[assetc
 	CHECK(material.NormalMap.ends_with("stone_normal.atex"));
 	CHECK(material.PackedPbrMap.ends_with("stone_pbr.atex"));
 	CHECK(material.EmissiveMap.ends_with("stone_emissive.atex"));
+	CHECK(material.ScatterMap.ends_with("stone_scatter.atex"));
+	CHECK(material.Scattering == 1.0f);
 	CHECK(material.RoughnessChannel == 0);
 	CHECK(material.OcclusionChannel == 1);
 	CHECK(material.MetalnessChannel == 2);

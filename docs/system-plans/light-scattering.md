@@ -63,7 +63,7 @@ bit, at no cost but one branch.** That is the rule that settles what is not list
 | material to draw | `SurfaceAppearance`, as `SpecularFactor` goes | zero |
 | old `.amat` files and saved rows | the reader | the old version loads with zeros |
 | `ScatterMap` before it arrives | the draw | counts as white, so the numbers rule |
-| terrain layer to material | `TerrainColoursFor` | zero. Numbers only: ground reads no `ScatterMap`, as it reads no metalness map |
+| terrain layer to material | `TerrainColoursFor` | zero, and a `ScatterMap` that is not here yet counts as white. It gets an array of its own, two channels a layer, made only while a layer has one |
 | impostors and the full path tracer | not touched | they draw the material without it |
 
 ## Slices

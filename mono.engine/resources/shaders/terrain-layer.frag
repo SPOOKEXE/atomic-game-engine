@@ -1,7 +1,8 @@
 #version 450
 
 // Puts one layer's material into its slice of the ground's two arrays, whatever
-// size and format its maps have.
+// size and format its maps have. With a pipeline of one target it copies the first map alone,
+// which is how the array of what layers scatter is filled.
 layout(location = 0) in vec2 inTexCoord;
 
 layout(location = 0) out vec4 outColour;

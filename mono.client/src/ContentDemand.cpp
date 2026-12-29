@@ -576,7 +576,8 @@ namespace client {
 							  maps.Roughness,
 							  maps.Occlusion,
 							  maps.Height,
-							  maps.PackedPbr})
+							  maps.PackedPbr,
+							  maps.Scatter})
 							Want(out, seen, map);
 					}
 				}

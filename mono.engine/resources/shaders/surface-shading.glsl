@@ -351,7 +351,7 @@ vec3 LocalLight(
 		total += lamp.Matte + lamp.Shine;
 		if (Scatters(scatter))
 			total += lights.Colour[index].rgb * falloff *
-				LampScatter(scatter, normal, view, toLight, albedo * (1.0 - metalness));
+				LampScatter(scatter, normal, view, toLight, albedo, metalness, roughness);
 	}
 
 	return total;
@@ -372,9 +372,11 @@ float ShadowFactor(vec3 normal, vec3 toLight) {
 	return SunCascade(lit, projected, inWorldPosition, normal);
 }
 
-// What the sun adds by scattering, for each light of white. `matte` is the surface's colour
-// without what is metal, and `shadow` what `ShadowFactor` says.
-vec3 SunScatter(SurfaceScatter scatter, vec3 normal, vec3 view, vec3 toLight, vec3 matte, float shadow) {
+// What the sun adds by scattering, for each light of white. `shadow` is what `ShadowFactor` says.
+vec3 SunScatter(
+	SurfaceScatter scatter, vec3 normal, vec3 view, vec3 toLight, vec3 albedo, float metalness, float roughness,
+	float shadow
+) {
 	float through = scatter.Bleed > 0.0 ? 1.0 : 0.0;
 	if (through > 0.0 && lighting.Flags.x > 0.5) {
 		// The map's depth in metres, from how both change over the pixel. Along the sun both do
@@ -386,7 +388,7 @@ vec3 SunScatter(SurfaceScatter scatter, vec3 normal, vec3 view, vec3 toLight, ve
 			scatter.Bleed, SunBuried(shadowMap, projected, length(deeper) / max(length(metres), 1e-6), lighting.Flags.y)
 		);
 	}
-	return SunScatterSeen(scatter, normal, view, toLight, matte, shadow, through);
+	return SunScatterSeen(scatter, normal, view, toLight, albedo, metalness, roughness, shadow, through);
 }
 
 mat3 CotangentFrame(vec3 normal, vec3 position, vec2 uv) {
@@ -501,7 +503,7 @@ void shadeSurface() {
 	vec3 lit = ambient + direct +
 		LocalLight(normal, viewDirection, albedo, baseReflectance, roughness, metalness, scatter) + emissive;
 	if (Scatters(scatter))
-		lit += SunScatter(scatter, normal, viewDirection, toLight, albedo * (1.0 - metalness), shadow) *
+		lit += SunScatter(scatter, normal, viewDirection, toLight, albedo, metalness, roughness, shadow) *
 			lighting.Direct.rgb * WeatherShadowFactor(inWorldPosition);
 	lit = mix(lit, lighting.FogColour.rgb, FogFactor());
 	// The surface's own grade. A pane's image keeps the camera's effect below.
