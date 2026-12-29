@@ -745,7 +745,8 @@ namespace engine::water {
 			return;
 		}
 		const double lead = AuthorityLead(*authority, *clock);
-		state.ClockLead = state.HasClock ? world::DrawnClock(state.ClockLead, lead, store.Time().Delta) : lead;
+		state.ClockLead =
+			state.HasClock ? world::DrawnClock(state.ClockLead, lead, store.Time().Delta) : lead;
 		state.HasClock = true;
 	}
 

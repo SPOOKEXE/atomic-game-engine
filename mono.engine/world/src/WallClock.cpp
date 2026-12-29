@@ -75,7 +75,8 @@ namespace engine::world {
 		if (const auto *clock = store.Resource<ServerClock>(); clock != nullptr && clock->TickDelta > 0.0) {
 			heard.UnixOffset =
 				clock->UnixAtTickZero + static_cast<double>(tick) * clock->TickDelta - heard.LocalElapsed;
-			if (const auto *last = store.Resource<AuthorityTick>(); last != nullptr && last->UnixOffset != 0.0)
+			if (const auto *last = store.Resource<AuthorityTick>();
+				last != nullptr && last->UnixOffset != 0.0)
 				heard.UnixOffset =
 					DrawnClock(last->UnixOffset, heard.UnixOffset, heard.LocalElapsed - last->LocalElapsed);
 		}

@@ -8,7 +8,9 @@
 
 TEST_SUITE_ID("studio.presented-time")
 
-TEST_CASE("panels drawn in turn move each of their worlds on by all the time that passed", "[studio][viewport]") {
+TEST_CASE(
+	"panels drawn in turn move each of their worlds on by all the time that passed", "[studio][viewport]"
+) {
 	using engine::world::WorldId;
 	studio::PresentedTime time;
 	const auto is = [](float a, float b) { return std::fabs(a - b) < 1.0e-5f; };
