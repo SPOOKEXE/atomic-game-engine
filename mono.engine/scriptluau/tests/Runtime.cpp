@@ -444,8 +444,9 @@ TEST_CASE("the luau adapter records a completed native binding", "[scriptluau][p
 	} collecting;
 
 	engine::core::FrameGraph::BeginFrame();
+	// One number, as a direct form takes the call with three and records no span.
 	REQUIRE(runtime->Run(
-		"local part = Instance.new('Part') part.Name = 'Profiled' local value = Color3.new(1, 0, 0) "
+		"local part = Instance.new('Part') part.Name = 'Profiled' local value = Color3.new(1) "
 		"assert(RunService:IsServer())"
 	));
 	engine::core::FrameGraph::EndFrame();

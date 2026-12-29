@@ -1140,6 +1140,29 @@ set(LUAU_WERROR OFF CACHE BOOL "" FORCE)
 
 add_subdirectory("${MONO_VENDOR}/luau" EXCLUDE_FROM_ALL)
 
+# The interpreter with `patches/luau`: it calls the engine's C++ functions without
+# a call frame. The other sources are upstream's, and `scriptluau` puts the patched
+# header on its include path to mark such a function.
+include("${CMAKE_SOURCE_DIR}/mono.build/PreparePatchedSources.cmake")
+mono_prepare_patched_sources(MONO_LUAU_PATCHED luau
+	VM/src/lbuiltins.h VM/src/lvmexecute.cpp VM/src/lvmutils.cpp)
+get_target_property(luau_vm_sources Luau.VM SOURCES)
+foreach(name lvmexecute.cpp lvmutils.cpp)
+	set(luau_vm_count ${luau_vm_sources})
+	list(FILTER luau_vm_sources EXCLUDE REGEX "VM/src/${name}$")
+	if(luau_vm_count STREQUAL luau_vm_sources)
+		message(FATAL_ERROR "mono.vendor/luau no longer builds ${name}. See mono.vendor/patches/luau.")
+	endif()
+	list(APPEND luau_vm_sources "${MONO_LUAU_PATCHED}/VM/src/${name}")
+endforeach()
+set_property(TARGET Luau.VM PROPERTY SOURCES "${luau_vm_sources}")
+target_include_directories(Luau.VM PRIVATE "${MONO_VENDOR}/luau/VM/src")
+# Upstream sets this on the file it builds.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND MSVC_VERSION GREATER_EQUAL 1924)
+	set_source_files_properties("${MONO_LUAU_PATCHED}/VM/src/lvmexecute.cpp"
+		TARGET_DIRECTORY Luau.VM PROPERTIES COMPILE_FLAGS /d2ssa-pre-)
+endif()
+
 # Same reason as Crypto++, BLAKE3 and Zstd.
 # Luau.Bytecode is on the list because it was the one Luau target still arriving
 # as a plain -I, on 20 translation units.
@@ -1250,8 +1273,7 @@ set_property(TARGET qjs PROPERTY SOURCES "${qjs_sources}")
 target_include_directories(qjs PUBLIC "${MONO_QUICKJS_FRAMES}")
 # That unit includes the patched `quickjs.c`: its native loops count against a
 # script's budget. First on the path, or it would find upstream's.
-include("${CMAKE_SOURCE_DIR}/mono.build/PreparePatchedQuickJs.cmake")
-mono_prepare_patched_quickjs(MONO_QUICKJS_PATCHED)
+mono_prepare_patched_sources(MONO_QUICKJS_PATCHED quickjs quickjs.c)
 target_include_directories(qjs BEFORE PRIVATE "${MONO_QUICKJS_PATCHED}")
 
 # Same reason as Crypto++, BLAKE3, Zstd and Luau.

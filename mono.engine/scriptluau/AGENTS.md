@@ -54,8 +54,9 @@ reads. A second name there needs its own argument.
   a script has filled the heap. A new entry runs its body under `Guarded`.
 - **A script holds every thread it queued.** It can close or resume one first, so
   measure `lua_gettop` before a resume that counts on arguments left there.
-- `LuauTraceback.cpp`, `LuauBreakpoints.cpp` and `LuauFrames.hpp` alone include the
-  VM's private headers. Check two things when you bump Luau. A traceback keeps a
+- `LuauTraceback.cpp`, `LuauBreakpoints.cpp`, `LuauDirect.cpp` and `LuauFrames.hpp`
+  alone include the VM's private headers. Check two things when you bump Luau, and
+  that `mono.vendor/patches/luau` still finds every opcode that calls a C function. A traceback keeps a
   frame's mark in the high bits of `CallInfo::flags`. A breakpoint writes `LOP_BREAK`
   into `Proto::code` and keeps the true opcode in `Proto::debuginsn`.
 - A breakpoint goes into every loaded copy of a line's function, and comes out of all
@@ -88,6 +89,14 @@ exactly what the metamethod would, and nothing in the build checks that.
   `NumberRange.Min`) are given to `InstallDirectAccess` and are read before
   `__index`. A field added to an `__index` with the same name as one of these
   never runs.
+- **Direct forms** (`LuauDirect.cpp`) run a value type's methods, fields, operators
+  and constructors on the caller's stack slots, as the VM runs `vector.dot`:
+  `a:Dot(b)` costs less than half of a binding call. The VM asks the direct form first, and
+  the binding when it answers -1. A form must answer what its binding answers to the
+  last bit, so both call the same `core` function, and it declines every argument
+  list and error that is not the plain case. Add both when you add a member, and a
+  row in `engine.scripthost.directcalls`, which compares them. A direct call has no
+  binding span and is not a step of the budget. Native code uses the bindings.
 - **Value-type methods** go through `__namecall` by atom. They are listed in
   `DatatypeMethods`, `SplineMethods` and `DateTimeMethods`, and `__index` ends
   with `PushValueMethod`. **Do not push a C function from an `__index`**: it makes

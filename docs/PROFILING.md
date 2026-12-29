@@ -208,9 +208,10 @@ profile first: the function that looks slow is often not the one that is.
 - **Work in numbers in a hot loop.** Copy the fields of tables and userdata to flat arrays of
   numbers, or use a `buffer`. A `Vector3` is a plain value in the VM and costs no allocation. A
   `Vector2`, `CFrame` or `Color3` that an operator returns is a new object.
-- **Use the `vector` library** for `Vector3` in such a loop. `vector.dot`, `vector.magnitude`,
-  `vector.lerp`, `vector.min` and the others take some 2 ns. The methods and properties with the same
-  meaning, such as `v:Dot(w)` and `v.Magnitude`, take some 15 ns.
+- **Write the plain method.** `v:Dot(w)`, `v.Magnitude`, `Vector2.new`, `CFrame` operators and the
+  other members of the value types run without a binding call when each argument is given, has the
+  right type and one result is taken. That costs about half of a binding call. An alias of the
+  `vector` library is for the hottest loops only: `vector.dot` still costs about a third of `v:Dot(w)`.
 - **Put `--!optimize 2` in the first lines** of a module with many small local functions. They
   are then inlined, and loops with a short fixed count are unrolled. It saves 4 to 17 % of what
   was measured. An inlined function has no line in a traceback and no name in `debug.info`, so it is

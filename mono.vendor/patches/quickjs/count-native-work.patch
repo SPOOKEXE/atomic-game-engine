@@ -8,7 +8,7 @@ Loops over a length a script chooses now poll, and may throw. Loops over memory
 that already exists call js_spend_work(), which takes the polls the loop would
 have made and throws nothing, so no error path had to be written.
 
-mono.build/PreparePatchedQuickJs.cmake applies it to the pinned quickjs.c. When
+mono.build/PreparePatchedSources.cmake applies it to the pinned quickjs.c. When
 upstream moves, look for new loops over js_get_length64() without a poll, and
 for scans of a whole string or typed array.
 

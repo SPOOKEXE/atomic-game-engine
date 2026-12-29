@@ -874,6 +874,8 @@ namespace engine::script {
 					number(method.Name);
 				for (const EcsInstanceMethodDescriptor &method : EcsInstanceMethods())
 					number(method.Name);
+				for (const std::string_view name : DirectMemberNames())
+					number(name);
 				for (const ServiceMethod &method : WorkspaceQueryMethods())
 					number(method.Name);
 				// The classes registered by the first chunk load. A class added
@@ -948,7 +950,7 @@ namespace engine::script {
 		) {
 			luaL_newmetatable(state, name);
 
-			PushUnprofiledFunction(state, index, "__index");
+			PushValueFunction(state, name, index, "__index");
 			lua_setfield(state, -2, "__index");
 
 			// **What `typeof` actually reads.** Luau's `typeof` is a fastcall
@@ -973,13 +975,13 @@ namespace engine::script {
 
 			for (const auto &entry : METAMETHODS) {
 				if (entry.Function != nullptr) {
-					PushUnprofiledFunction(state, entry.Function, entry.Field);
+					PushValueFunction(state, name, entry.Function, entry.Field);
 					lua_setfield(state, -2, entry.Field);
 				}
 			}
 
 			if (multiply != nullptr) {
-				PushUnprofiledFunction(state, multiply, "__mul");
+				PushValueFunction(state, name, multiply, "__mul");
 				lua_setfield(state, -2, "__mul");
 			}
 
@@ -997,14 +999,14 @@ namespace engine::script {
 			lua_pop(state, 1);
 
 			lua_newtable(state);
-			RegisterProfiledFunctions(state, constructors);
+			RegisterValueConstructors(state, name, constructors);
 			lua_setglobal(state, name);
 		}
 	}
 
 	void InstallDirectAccess(lua_State *state, const char *name, int tag, DirectFields fields) {
 		luaL_getmetatable(state, name);
-		PushUnprofiledFunction(state, UserdataNamecall, "__namecall");
+		PushValueFunction(state, name, UserdataNamecall, "__namecall");
 		lua_setfield(state, -2, "__namecall");
 		lua_getuserdatametatable(state, tag);
 		const bool known = lua_istable(state, -1);
@@ -1379,7 +1381,7 @@ namespace engine::script {
 		// it carries `__type`, which is what `typeof` answers for a vector, and
 		// `__index` and `__namecall` for everything past the components.
 		luaL_getmetatable(state, "Vector3");
-		PushUnprofiledFunction(state, Vector3Namecall, "__namecall");
+		PushValueFunction(state, "Vector3", Vector3Namecall, "__namecall");
 		lua_setfield(state, -2, "__namecall");
 		lua_pushvector(state, 0.0f, 0.0f, 0.0f);
 		lua_insert(state, -2);

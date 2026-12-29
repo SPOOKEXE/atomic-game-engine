@@ -755,17 +755,8 @@ namespace engine::script {
 
 		// --- Random ----------------------------------------------------------
 		//
-		// **The consumer `D00004` has been waiting for.** `core::Random` is
-		// indexed rather than streamed - `Float(index, salt)` depends on nothing
-		// but its arguments - and Roblox's `Random` is a stream. The shim is the
-		// counter: the seed is the salt and the draw number is the index, so a
-		// script's sequence is a pure function of its seed and how many values
-		// it has taken. Two runs agree, and a recording replays.
-
-		struct RandomStream {
-			uint32_t Seed = 0;
-			uint32_t Drawn = 0;
-		};
+		// `core::Random` is indexed and Roblox's `Random` is a stream. `RandomStream`
+		// is the counter between the two.
 
 		RandomStream &CheckRandom(lua_State *state, int index) {
 			return Check<RandomStream, TAG_RANDOM>(state, index, "Random");
@@ -781,16 +772,14 @@ namespace engine::script {
 
 		int RandomNextNumber(lua_State *state) {
 			RandomStream &stream = CheckRandom(state, 1);
-			const float value = core::Random::Float(stream.Drawn++, stream.Seed);
-
 			if (lua_isnoneornil(state, 2)) {
-				lua_pushnumber(state, value);
+				lua_pushnumber(state, stream.Number());
 				return 1;
 			}
 
 			const auto minimum = static_cast<float>(luaL_checknumber(state, 2));
 			const auto maximum = static_cast<float>(luaL_checknumber(state, 3));
-			lua_pushnumber(state, minimum + value * (maximum - minimum));
+			lua_pushnumber(state, stream.Number(minimum, maximum));
 			return 1;
 		}
 
@@ -803,38 +792,17 @@ namespace engine::script {
 				luaL_errorL(state, "Random:NextInteger: the maximum is below the minimum");
 			}
 
-			// **Inclusive of both ends**, which is Roblox's contract. `Float` is
-			// half-open, so the span is `max - min + 1` and the result cannot
-			// reach `max + 1`.
-			const uint64_t span = static_cast<uint64_t>(maximum - minimum) + 1;
-			const float value = core::Random::Float(stream.Drawn++, stream.Seed);
-			const auto offset = static_cast<uint64_t>(static_cast<double>(value) * static_cast<double>(span));
-
-			lua_pushinteger(
-				state, static_cast<int>(minimum + static_cast<int64_t>(offset < span ? offset : span - 1))
-			);
+			lua_pushinteger(state, stream.Integer(minimum, maximum));
 			return 1;
 		}
 
 		int RandomNextUnitVector2(lua_State *state) {
-			RandomStream &stream = CheckRandom(state, 1);
-			constexpr float TAU = 6.28318530717958647692f;
-			const float angle = core::Random::Float(stream.Drawn++, stream.Seed) * TAU;
-
-			*Push<Vector2, TAG_VECTOR2>(state, "Vector2") = Vector2{std::cos(angle), std::sin(angle)};
+			*Push<Vector2, TAG_VECTOR2>(state, "Vector2") = CheckRandom(state, 1).UnitVector2();
 			return 1;
 		}
 
 		int RandomNextUnitVector3(lua_State *state) {
-			RandomStream &stream = CheckRandom(state, 1);
-			constexpr float TAU = 6.28318530717958647692f;
-			// Uniform height and azimuth avoid pole clustering, while always
-			// consuming two draws preserves the stream's deterministic order.
-			const float z = core::Random::Float(stream.Drawn++, stream.Seed) * 2.0f - 1.0f;
-			const float angle = core::Random::Float(stream.Drawn++, stream.Seed) * TAU;
-			const float radius = std::sqrt(1.0f - z * z);
-
-			PushVector3(state, core::Vector3{radius * std::cos(angle), radius * std::sin(angle), z});
+			PushVector3(state, CheckRandom(state, 1).UnitVector3());
 			return 1;
 		}
 
@@ -864,7 +832,7 @@ namespace engine::script {
 		void Install(lua_State *state, const Datatype &type) {
 			luaL_newmetatable(state, type.Name);
 
-			PushUnprofiledFunction(state, type.Index, "__index");
+			PushValueFunction(state, type.Name, type.Index, "__index");
 			lua_setfield(state, -2, "__index");
 
 			// What `typeof` reads - see `LuauValues.cpp`'s `Install`.
@@ -884,7 +852,7 @@ namespace engine::script {
 
 			for (const auto &entry : METAMETHODS) {
 				if (entry.Function != nullptr) {
-					PushUnprofiledFunction(state, entry.Function, entry.Field);
+					PushValueFunction(state, type.Name, entry.Function, entry.Field);
 					lua_setfield(state, -2, entry.Field);
 				}
 			}
@@ -897,9 +865,27 @@ namespace engine::script {
 			lua_pop(state, 1);
 
 			lua_newtable(state);
-			RegisterProfiledFunctions(state, type.Constructors);
+			RegisterValueConstructors(state, type.Name, type.Constructors);
 			lua_setglobal(state, type.Name);
 		}
+	}
+
+	namespace {
+		constexpr float TAU = 6.28318530717958647692f;
+	}
+
+	Vector2 RandomStream::UnitVector2() {
+		const float angle = Number() * TAU;
+		return {std::cos(angle), std::sin(angle)};
+	}
+
+	core::Vector3 RandomStream::UnitVector3() {
+		// Uniform height and azimuth avoid pole clustering, while always
+		// consuming two draws preserves the stream's deterministic order.
+		const float z = Number() * 2.0f - 1.0f;
+		const float angle = Number() * TAU;
+		const float radius = std::sqrt(1.0f - z * z);
+		return {radius * std::cos(angle), radius * std::sin(angle), z};
 	}
 
 	std::span<const ValueMethods> DatatypeMethods() {
@@ -1032,9 +1018,9 @@ namespace engine::script {
 		}
 
 		luaL_getmetatable(state, "Vector2");
-		PushUnprofiledFunction(state, Vector2Div, "__div");
+		PushValueFunction(state, "Vector2", Vector2Div, "__div");
 		lua_setfield(state, -2, "__div");
-		PushUnprofiledFunction(state, Vector2Negate, "__unm");
+		PushValueFunction(state, "Vector2", Vector2Negate, "__unm");
 		lua_setfield(state, -2, "__unm");
 		lua_pop(state, 1);
 

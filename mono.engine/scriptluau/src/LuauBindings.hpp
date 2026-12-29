@@ -764,6 +764,27 @@ namespace engine::script {
 		lua_pushcclosurek(state, function, name, 0, nullptr);
 	}
 
+	// Pushes a metamethod or constructor of the value type `type`, with the direct
+	// form `LuauDirect.cpp` has for that name, if any: the VM then runs it with no
+	// call frame. `function` answers what the direct form declines, so the two have
+	// to agree.
+	//
+	// @param profiled Whether calls of `function` are timed. A direct call never is.
+	void PushValueFunction(
+		lua_State *state, const char *type, lua_CFunction function, const char *name, bool profiled = false
+	);
+
+	// Fills the table on top of the stack with the constructors of a value type.
+	inline void RegisterValueConstructors(lua_State *state, const char *type, const luaL_Reg *functions) {
+		for (const luaL_Reg *entry = functions; entry->name != nullptr; entry++) {
+			PushValueFunction(state, type, entry->func, entry->name, true);
+			lua_setfield(state, -2, entry->name);
+		}
+	}
+
+	// The methods and fields that have a direct form, which `MethodAtom` numbers.
+	std::vector<std::string_view> DirectMemberNames();
+
 	// Installs a `luaL_Reg` array through the profiler rather than
 	// `luaL_register`, whose implementation creates raw closures inside the VM.
 	// The caller has already pushed the target table.
@@ -864,6 +885,32 @@ namespace engine::script {
 		const luaL_Reg *Methods;
 	};
 	std::span<const ValueMethods> DatatypeMethods();
+
+	// What a script's `Random` holds. The seed is the salt of `core::Random` and
+	// the draw number its index, so a sequence depends only on its seed and on how
+	// many values were taken.
+	struct RandomStream {
+		uint32_t Seed = 0;
+		uint32_t Drawn = 0;
+
+		// The next number from 0 up to 1.
+		float Number() {
+			return core::Random::Float(Drawn++, Seed);
+		}
+		float Number(float minimum, float maximum) {
+			return minimum + Number() * (maximum - minimum);
+		}
+		// Both ends are possible, as in Roblox. `maximum` is not below `minimum`.
+		int Integer(int64_t minimum, int64_t maximum) {
+			// `Number` is below one, so an offset is below the span but for rounding.
+			const uint64_t span = static_cast<uint64_t>(maximum - minimum) + 1;
+			const auto offset =
+				static_cast<uint64_t>(static_cast<double>(Number()) * static_cast<double>(span));
+			return static_cast<int>(minimum + static_cast<int64_t>(offset < span ? offset : span - 1));
+		}
+		core::Vector2 UnitVector2();
+		core::Vector3 UnitVector3();
+	};
 	const luaL_Reg *SplineMethods();
 	const luaL_Reg *DateTimeMethods();
 

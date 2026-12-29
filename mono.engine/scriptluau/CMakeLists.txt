@@ -40,11 +40,14 @@ mono_add_library(scriptluau
 	# Includes the VM's own headers.
 	NO_UNITY
 		src/LuauBreakpoints.cpp
+		src/LuauDirect.cpp
 		src/LuauTraceback.cpp
 )
-# For the two sources above alone: one reads the VM's call frames, the other also
-# places breakpoints in its code.
-target_include_directories(engine_scriptluau SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/mono.vendor/luau/VM/src")
+# For the three sources above alone: one reads the VM's call frames, one also
+# places breakpoints in its code, and one works on its stack slots. The patched
+# header comes first, and the rest are upstream's.
+target_include_directories(engine_scriptluau SYSTEM PRIVATE
+	"${MONO_LUAU_PATCHED}/VM/src" "${CMAKE_SOURCE_DIR}/mono.vendor/luau/VM/src")
 
 # The package checker reads the generated binding contract rather than keeping a
 # second handwritten type vocabulary. Configure also watches the source file, so
