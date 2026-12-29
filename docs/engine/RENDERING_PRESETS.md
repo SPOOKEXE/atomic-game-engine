@@ -48,9 +48,8 @@ and `Path Traced` those are drawn with `Ray Traced Performance`. `camera-graph` 
 `geometry` node names another frame for them. Portals, doorways and mirrors that are
 drawn as views of their own use the raster frame.
 
-`RayTracedCourtyard` is a yard to compare them in: E steps to the next. `NeonMirrorHall` is
-a dark hall of mirrors, coloured glass and strips of light, set up with the ray tracing
-settings below.
+The `Lighting` demo is made to compare them in: its panel puts any of them on a sunlit
+courtyard, a dark hall of mirrors, coloured glass and strips of light, and four more places.
 
 What they cost on an RTX 4090, all passes at 1280 by 720, measured on the device:
 
@@ -67,7 +66,7 @@ several runs gave, and the fastest frame is the better guide to what the card ne
 How far each picture is from `reference-trace` at 1280 by 720, with the camera at rest
 and sliding (root mean square of the displayed value, one is white):
 
-| Profile | `PathTracedRoom` | `RayTracedCourtyard` |
+| Profile | `MirrorRoom` of `Lighting` | `Courtyard` of `Lighting` |
 |---|---|---|
 | `Raster Upscaled` | 0.427, 0.428 | 0.075, 0.077 |
 | `Ray Traced Performance` | 0.042, 0.041 | 0.019, 0.020 |

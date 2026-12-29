@@ -89,10 +89,13 @@ tags = ["core", "big", "worlds", "stress"]
 covers = "A ball of mirrors over a disco floor"
 
 [[entry]]
-id = "demo.raytracedcourtyard"
+id = "demo.lighting.courtyard"
+base = "demo.lighting"
+flags = { "demo.attributes" = "Scene=Courtyard,Panel=false" }
 seconds = 30
 tags = ["core", "big", "light"]
 covers = "Ray traced light"
+was = ["demo.raytracedcourtyard"]
 
 # What the big worlds do not show: no renderer, and a server with a client.
 
@@ -141,9 +144,37 @@ tags = ["effects"]
 covers = "Particles and transparency"
 
 [[entry]]
-id = "demo.lightingstress"
+id = "demo.lighting.lampfield"
+base = "demo.lighting"
+flags = { "demo.attributes" = "Scene=LampField,Panel=false" }
 tags = ["light"]
 covers = "Many lamps with shadows"
+was = ["demo.lightingstress"]
+
+[[entry]]
+id = "demo.lighting.neonhall"
+base = "demo.lighting"
+flags = { "demo.attributes" = "Scene=NeonHall,Panel=false" }
+tags = ["light"]
+covers = "Ray traced mirrors and glass"
+was = ["demo.neonmirrorhall"]
+
+[[entry]]
+id = "demo.lighting.mirrorroom"
+base = "demo.lighting"
+flags = { "demo.attributes" = "Scene=MirrorRoom,Panel=false" }
+pipeline = "Lighting/MirrorRoom.pipeline"
+tags = ["light"]
+covers = "The reference path tracer"
+was = ["demo.pathtracedroom"]
+
+[[entry]]
+id = "demo.lighting.causeway"
+base = "demo.lighting"
+flags = { "demo.attributes" = "Scene=Causeway,Panel=false" }
+tags = ["light"]
+covers = "Sky, haze, clouds and glowing lanterns"
+was = ["demo.environment"]
 
 [[entry]]
 id = "demo.wormholehub"

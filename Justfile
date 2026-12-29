@@ -1884,7 +1884,7 @@ volume-light-stress frames="120":
 [group('stress')]
 [doc("Run the 256 point, 256 spot, 256 fog volume scene.")]
 lighting-stress-scene frames="720": (build "client")
-    ./{{build}}/client/client --headless --script builtin_demos/LightingStress/LightingStress.luau --frames {{frames}} --stats --graph --uncapped
+    ./{{build}}/client/client --headless --script builtin_demos/Lighting/Lighting.luau --flag demo.attributes=Scene=LampField,Panel=false --frames {{frames}} --stats --graph --uncapped
 
 # Runs 4,200 hinge, ball socket and weld chain joints against the 4,096 joint
 # cap. The joints past it sit out; the scene prints the active and inactive

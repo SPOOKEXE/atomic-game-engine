@@ -539,7 +539,7 @@ same arrays and find the same hit.
   names the time and the scene. On a processor that draws, where no desktop waits for the
   piece, that takes 5 s. However it is cut, a picture of as many samples is the
   same to the bit. Nothing is traced while the scene is still arriving.
-- The `PathTracedRoom` demo shows an object behind the camera in a mirror, a shadow
+- The mirror room of the `Lighting` demo shows an object behind the camera in a mirror, a shadow
   cast from outside the view and colour carried between walls. Tests hold each of
   these, a white furnace, the trees against brute force, and the picture against
   the rasteriser where light arrives straight.

@@ -134,7 +134,7 @@ namespace {
 		return densities;
 	}
 
-	// LightingStress: sixteen halls of fog over one another among 240 small clouds. Half the
+	// The lamp field of Lighting: sixteen halls of fog over one another among 240 small clouds. Half the
 	// demo went dark on turning round, because the small clouds beside whatever was in view
 	// took the places of the halls the eye stood in.
 	TEST_CASE("fog around the eye and in view stays at every angle", "[scene][volume]") {

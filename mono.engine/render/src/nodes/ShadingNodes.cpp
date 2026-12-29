@@ -2352,7 +2352,7 @@ namespace engine::render {
 
 	// Fog marches its media at half resolution into `PbrSlot::FogMedium`, then
 	// lays that over the lit image at full size. At 1280 by 720 on an RTX 4090
-	// this took LightingStress from 6.3 to 2.7 ms of device time and TornadoSim
+	// this took the lamp field of Lighting from 6.3 to 2.7 ms of device time and TornadoSim
 	// from 3.1 to 1.3 ms; the composite costs about 0.02 ms.
 	bool ViewRecording::RecordNodeFog(const graph::RunContext &context) {
 		if (context.Reads.empty() || context.Writes.size() != 1) return false;
