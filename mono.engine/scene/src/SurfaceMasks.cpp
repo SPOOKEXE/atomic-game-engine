@@ -67,30 +67,23 @@ namespace engine::scene {
 		}
 
 		// Calls `body(placed, space, corners, triangle)` for the triangles of an
-		// instance that can carry some of a layer, within a world box.
+		// instance that can carry some of a layer.
 		template <class Body>
-		void EachPaintedTriangle(
-			const ecs::Store &store, const Worn &worn, const core::AABB *bounds, Body &&body
-		) {
+		void EachPaintedTriangle(const ecs::Store &store, const Worn &worn, Body &&body) {
 			std::vector<ecs::Entity> parts;
 			detail::SurfacesOf(store, worn.Holder, parts);
 			std::vector<uint32_t> triangles;
 			for (const ecs::Entity part : parts) {
 				const std::optional<detail::PlacedSurface> placed = detail::PlaceSurface(store, part);
-				if (!placed || (bounds != nullptr && !placed->WorldBounds().Overlaps(*bounds))) continue;
+				if (!placed) continue;
 				const detail::MaskSpace space = detail::SpaceOf(store, *placed, *worn.Masks);
-				std::optional<core::AABB> box = detail::PaintedBox(*worn.Layer, space, *placed);
+				const std::optional<core::AABB> box = detail::PaintedBox(*worn.Layer, space, *placed);
 				if (!box) continue;
-				if (bounds != nullptr) {
-					const core::AABB asked = detail::LocalBox(placed->Frame, *bounds);
-					if (!asked.Overlaps(*box)) continue;
-					box = core::AABB{asked.ClosestPoint(box->Minimum), asked.ClosestPoint(box->Maximum)};
-				}
 				placed->TrianglesIn(*box, triangles);
 				for (const uint32_t index : triangles) {
 					const core::math::Triangle corners = placed->TriangleAt(index);
 					if (core::math::triangles::Normal(corners).MagnitudeSquared() == 0.0f) continue;
-					if (!body(*placed, space, corners, detail::PlaceTriangle(space, corners))) return;
+					body(*placed, space, corners, detail::PlaceTriangle(space, corners));
 				}
 			}
 		}
@@ -318,7 +311,6 @@ namespace engine::scene {
 		EachPaintedTriangle(
 			store,
 			worn,
-			nullptr,
 			[&](const detail::PlacedSurface &placed,
 				const detail::MaskSpace &space,
 				const core::math::Triangle &corners,
@@ -349,7 +341,6 @@ namespace engine::scene {
 						measure.Bounds = measure.Bounds ? measure.Bounds->Union(point) : point;
 					}
 				);
-				return true;
 			}
 		);
 		measure.Area = static_cast<float>(area);
@@ -405,83 +396,6 @@ namespace engine::scene {
 			}
 		}
 		return box;
-	}
-
-	void CollectMaskCells(
-		const ecs::Store &store,
-		ecs::Entity surface,
-		const core::Name &mask,
-		const core::AABB &bounds,
-		size_t maximum,
-		std::vector<MaskCell> &out
-	) {
-		ENGINE_PROFILE("collect mask cells");
-		out.clear();
-		const Worn worn = WornBy(store, surface, mask);
-		if (worn.Layer == nullptr || maximum == 0) return;
-		const detail::PaintedColumns columns(*worn.Layer);
-		EachPaintedTriangle(
-			store,
-			worn,
-			&bounds,
-			[&](const detail::PlacedSurface &placed,
-				const detail::MaskSpace &space,
-				const core::math::Triangle &corners,
-				const detail::GridTriangle &triangle) {
-				const detail::FacingPlane &plane = triangle.Plane;
-				const size_t axisU = detail::AcrossU(plane.Axis), axisV = detail::AcrossV(plane.Axis);
-				const core::Vector3 normal =
-					placed.Frame.VectorToWorldSpace(core::math::triangles::Normal(corners));
-				const auto corner = [&](double u, double v) {
-					detail::GridPoint at;
-					at[axisU] = u;
-					at[axisV] = v;
-					at[plane.Axis] = plane.DepthAt(u, v);
-					return placed.Frame.PointToWorldSpace(space.ToLocal(at));
-				};
-				const double half = space.Cell * 0.5;
-				// The asked box across this facing, so a floor of two triangles does
-				// not walk every cell it has.
-				const core::AABB asked = detail::LocalBox(placed.Frame, bounds);
-				double lowU = EVERYWHERE, lowV = EVERYWHERE, highU = -EVERYWHERE, highV = -EVERYWHERE;
-				for (const float x : {asked.Minimum.X, asked.Maximum.X})
-					for (const float y : {asked.Minimum.Y, asked.Maximum.Y})
-						for (const float z : {asked.Minimum.Z, asked.Maximum.Z}) {
-							const detail::GridPoint at = space.ToGrid({x, y, z});
-							lowU = std::min(lowU, at[axisU]);
-							lowV = std::min(lowV, at[axisV]);
-							highU = std::max(highU, at[axisU]);
-							highV = std::max(highV, at[axisV]);
-						}
-				columns.EachCell(
-					triangle,
-					space.Cell,
-					lowU,
-					lowV,
-					highU,
-					highV,
-					[&](int64_t, int64_t, double u, double v) {
-						if (out.size() >= maximum || !bounds.Contains(corner(u, v))) return;
-						const float weight = detail::ReadWeight(*worn.Layer, plane, space.Cell, u, v);
-						if (!(weight > 0.0f)) return;
-						MaskCell cell;
-						cell.Corners = {
-							corner(u - half, v - half),
-							corner(u + half, v - half),
-							corner(u + half, v + half),
-							corner(u - half, v + half)
-						};
-						// Across and then up is counter-clockwise seen from the positive
-						// side of the facing.
-						if (plane.Negative) std::swap(cell.Corners[1], cell.Corners[3]);
-						cell.Normal = normal;
-						cell.Weight = weight / 255.0f;
-						out.push_back(cell);
-					}
-				);
-				return out.size() < maximum;
-			}
-		);
 	}
 
 	namespace {

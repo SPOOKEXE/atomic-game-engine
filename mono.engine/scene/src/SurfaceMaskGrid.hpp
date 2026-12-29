@@ -203,6 +203,26 @@ namespace engine::scene::detail {
 
 	bool InWorkspace(const ecs::Store &store, ecs::Entity instance);
 
+	// What a painted part's cells and points are made from. While it stays the same,
+	// what was made from the part does. The paint and the shape go by their revisions.
+	struct SurfaceLook {
+		core::Vector3 Position;
+		std::array<float, 4> Turn{};
+		core::Vector3 HalfExtent;
+		core::Name Mesh;
+		// The bake of a named mesh, or the revision of a script's own.
+		uint64_t Edition = 0;
+		std::array<core::Vector3, 2> Fit;
+		uint64_t Paint = 0;
+		float Cell = 0.0f;
+		core::Vector3 PaintedSize;
+
+		bool operator==(const SurfaceLook &) const = default;
+	};
+	SurfaceLook LookOf(
+		const ecs::Store &store, ecs::Entity surface, const SurfaceMasks &masks, const SurfaceMaskLayer &layer
+	);
+
 	inline GridTriangle PlaceTriangle(const MaskSpace &space, const core::math::Triangle &local) {
 		return GridTriangle::Of({space.ToGrid(local.A), space.ToGrid(local.B), space.ToGrid(local.C)});
 	}

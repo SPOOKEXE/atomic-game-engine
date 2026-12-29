@@ -343,6 +343,8 @@ namespace engine::scene {
 		// Its corners on the surface's plane, in world space, seen from outside
 		// counter-clockwise.
 		std::array<core::Vector3, 4> Corners;
+		// Where the surface is asked for the weight, which decides whose box it is in.
+		core::Vector3 Middle;
 		core::Vector3 Normal;
 		float Weight = 0.0f;
 	};
@@ -359,6 +361,44 @@ namespace engine::scene {
 		size_t maximum,
 		std::vector<MaskCell> &out
 	);
+
+	// The painted cells of whole parts, for an overlay that is asked again and again.
+	//
+	// A part's cells are made once and kept while its paint, place and shape stay the
+	// same, wherever the camera goes. A part with more cells than are worth keeping is
+	// asked again for each box.
+	class MaskCellCache {
+	  public:
+		MaskCellCache();
+		~MaskCellCache();
+		MaskCellCache(MaskCellCache &&) noexcept;
+		MaskCellCache &operator=(MaskCellCache &&) noexcept;
+
+		// Looks at every part wearing one of `masks` and forgets the cells of those that
+		// changed. It makes no cells.
+		//
+		// @return Whether a part changed, came or went since the last call.
+		bool Refresh(const ecs::Store &store, std::span<const core::Name> masks);
+
+		// Cells of one mask on one part.
+		struct Run {
+			core::Name Mask;
+			std::span<const MaskCell> Cells;
+		};
+
+		// What `CollectMaskCells` gives for every part found by the last `Refresh`, which
+		// has to be of the same store as it is now.
+		//
+		// @param out Cleared, then filled by mask, instance and part. Valid until the next
+		//            call on this cache.
+		// @return How many cells there are, `maximum` when there may be more.
+		size_t
+		Collect(const ecs::Store &store, const core::AABB &bounds, size_t maximum, std::vector<Run> &out);
+
+	  private:
+		struct State;
+		std::unique_ptr<State> Held;
+	};
 
 	// --- changes --------------------------------------------------------------
 

@@ -1,0 +1,73 @@
+#pragma once
+
+// How near the nearest visible box is, asked for many places at once.
+//
+// Lights past the frame's budget are ordered by how near they reach what a camera
+// sees. Several hundred of them over a few hundred boxes are more than a hundred
+// thousand distances, most of them to boxes on the far side, so the boxes are kept
+// as a tree and a question walks only the near branches.
+//
+// @tier L7 · shared
+
+#include <engine/core/types/AABB.hpp>
+#include <engine/core/types/Vector3.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <span>
+#include <vector>
+
+namespace engine::scene {
+
+	// The two distances a place is ordered by. Infinite when there are no boxes.
+	struct ReceiverDistance {
+		// To the nearest point of any box, squared.
+		float NearestSquared = std::numeric_limits<float>::infinity();
+		// To the nearest middle of any box, squared.
+		float CentreSquared = std::numeric_limits<float>::infinity();
+	};
+
+	// Boxes in the order a search walks them.
+	//
+	// The answers are the numbers a plain walk over every box gives, to the bit, so
+	// which lights are drawn does not depend on how they were found.
+	class ReceiverIndex {
+	  public:
+		// Takes the boxes, keeping the memory of the last ones.
+		//
+		// @param questions How many places will be asked about. For a few the boxes are
+		//                  walked one by one, which costs less than a tree.
+		void Build(std::span<const core::AABB> receivers, size_t questions);
+
+		// @threadsafe
+		ReceiverDistance Nearest(const core::Vector3 &place) const;
+
+		// The same for many places, over the workers when there are enough.
+		void Nearest(std::span<const core::Vector3> places, std::vector<ReceiverDistance> &out) const;
+
+	  private:
+		// A box and what lies in it: a box of a receiver with its middle, or a stretch of
+		// the tree with the box round the middles in it.
+		struct Extent {
+			float Low[3];
+			float High[3];
+			float MiddleLow[3];
+			float MiddleHigh[3];
+		};
+		struct Node {
+			Extent Box;
+			// The receivers of a leaf. An inner node has none, and its first child follows it.
+			uint32_t First = 0;
+			uint32_t Count = 0;
+			uint32_t Second = 0;
+		};
+
+		uint32_t Split(uint32_t first, uint32_t count);
+
+		// The receivers that are no proper box come first and are always looked at.
+		std::vector<Extent> Receivers;
+		uint32_t Loose = 0;
+		std::vector<Node> Nodes;
+	};
+}

@@ -190,6 +190,40 @@ namespace engine::scene {
 			);
 		}
 
+		SurfaceLook LookOf(
+			const ecs::Store &store,
+			ecs::Entity surface,
+			const SurfaceMasks &masks,
+			const SurfaceMaskLayer &layer
+		) {
+			SurfaceLook look;
+			if (const auto *transform = store.Get<Transform>(surface)) {
+				const core::CFrame &frame = transform->Frame;
+				look.Position = frame.Position;
+				look.Turn = {frame.QuaternionX, frame.QuaternionY, frame.QuaternionZ, frame.QuaternionW};
+			}
+			if (const auto *bounds = store.Get<Bounds>(surface)) look.HalfExtent = bounds->HalfExtent;
+			if (const auto *visual = store.Get<Visual>(surface)) look.Mesh = visual->Mesh;
+			uint64_t instance = 0;
+			const EditableMesh *own = nullptr;
+			if (look.Mesh.IsValid() && EditableMeshInstanceOf(look.Mesh, instance) &&
+				store.Alive(ecs::Entity{instance}))
+				own = store.Get<EditableMesh>(ecs::Entity{instance});
+			if (own != nullptr) {
+				look.Edition = own->Revision;
+				if (const auto *fit = store.Get<EditableMeshFit>(ecs::Entity{instance}))
+					look.Fit = {fit->Minimum, fit->Maximum};
+			} else if (const CollisionShapes *shapes = CollisionShapesOf(store);
+					   shapes != nullptr && look.Mesh.IsValid()) {
+				if (const CollisionShapes::MeshRow *row = shapes->MeshRowOf(look.Mesh))
+					look.Edition = row->Edition;
+			}
+			look.Paint = layer.Revision;
+			look.Cell = masks.CellSize;
+			look.PaintedSize = masks.PaintedSize;
+			return look;
+		}
+
 		bool InWorkspace(const ecs::Store &store, ecs::Entity instance) {
 			const ecs::Entity workspace = WorkspaceOf(store);
 			if (workspace == ecs::NULL_ENTITY) return true;

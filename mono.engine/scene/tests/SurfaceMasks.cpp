@@ -399,6 +399,92 @@ TEST_CASE("an overlay gets the cells of the box it asked for", "[scene][surface-
 	CHECK(cells.empty());
 }
 
+TEST_CASE("kept cells are the ones collected anew after every edit", "[scene][surface-masks]") {
+	Store store("surface_masks.kept");
+	const Entity floor = Block(store, {30.0f, 1.0f, 30.0f}, CFrame(Vector3{0.0f, -0.5f, 0.0f}));
+	const Entity hill = Hill(store, 40, 20.0f, CFrame(Vector3{40.0f, 3.0f, 0.0f}), Waves);
+	// More than a part keeps, so it is asked for each box.
+	const Entity wide = Block(store, {140.0f, 1.0f, 140.0f}, CFrame(Vector3{200.0f, -0.5f, 0.0f}));
+	for (const Entity part : {floor, hill, wide})
+		REQUIRE(FillSurface(store, part, GRASS, 0.8f, UP).Surfaces == 1);
+	REQUIRE(FillSurface(store, floor, ROCK).Surfaces == 1);
+
+	MaskCellCache cache;
+	const std::array masks{GRASS, ROCK};
+	const auto before = [](const MaskCell &one, const MaskCell &other) {
+		const auto key = [](const MaskCell &cell) {
+			return std::array{cell.Middle.X, cell.Middle.Y, cell.Middle.Z, cell.Normal.X, cell.Normal.Y};
+		};
+		return key(one) < key(other);
+	};
+	const auto matches = [&](bool changed) {
+		CHECK(cache.Refresh(store, masks) == changed);
+		CHECK_FALSE(cache.Refresh(store, masks));
+		size_t seen = 0;
+		for (const engine::core::AABB &box :
+			 {engine::core::AABB{{-500.0f, -50.0f, -500.0f}, {190.0f, 50.0f, 500.0f}},
+			  engine::core::AABB{{3.0f, -9.0f, -4.0f}, {47.0f, 9.0f, 6.0f}},
+			  engine::core::AABB{{180.0f, -9.0f, -9.0f}, {195.0f, 9.0f, 6.0f}}}) {
+			std::vector<MaskCellCache::Run> runs;
+			const size_t count = cache.Collect(store, box, 1u << 20, runs);
+			std::vector<MaskCell> kept, fresh, cells;
+			for (const Name &mask : masks) {
+				for (const MaskCellCache::Run &run : runs)
+					if (run.Mask == mask) kept.insert(kept.end(), run.Cells.begin(), run.Cells.end());
+				for (const Entity surface : PaintedSurfaces(store, mask)) {
+					CollectMaskCells(store, surface, mask, box, 1u << 20, cells);
+					fresh.insert(fresh.end(), cells.begin(), cells.end());
+				}
+			}
+			CHECK(count == kept.size());
+			REQUIRE(kept.size() == fresh.size());
+			std::ranges::stable_sort(kept, before);
+			std::ranges::stable_sort(fresh, before);
+			CHECK(std::ranges::equal(kept, fresh, [](const MaskCell &one, const MaskCell &other) {
+				return one.Corners == other.Corners && one.Middle == other.Middle &&
+					   one.Normal == other.Normal && one.Weight == other.Weight;
+			}));
+			seen += count;
+			// The cap gives as many as were asked for.
+			if (count > 100) CHECK(cache.Collect(store, box, 100, runs) == 100);
+		}
+		return seen;
+	};
+
+	CHECK(matches(true) > 40'000);
+	const MaskStamp stamp{{4.0f, 0.0f, 1.0f}, UP};
+	MaskBrush brush = Brush(3.0f);
+	brush.Mode = MaskBrushMode::Erase;
+	REQUIRE(PaintSurfaces(store, brush, {&stamp, 1}).Surfaces == 1);
+	matches(true);
+	store.Set(floor, Transform{CFrame(Vector3{2.0f, 0.5f, -1.0f}) * CFrame::Angles(0.2f, 0.4f, 0.0f)});
+	matches(true);
+	store.Set(floor, Bounds{{12.0f, 0.5f, 17.0f}});
+	matches(true);
+	// The hill's own mesh, reshaped where it is.
+	uint64_t mesh = 0;
+	REQUIRE(EditableMeshInstanceOf(store.Get<Visual>(hill)->Mesh, mesh));
+	EditableMesh shape = *store.Get<EditableMesh>(Entity{mesh});
+	for (Vector3 &position : shape.Positions.Edit())
+		position.Y *= 0.9f;
+	shape.Revision++;
+	store.Set(Entity{mesh}, shape);
+	matches(true);
+	// Something without paint changes nothing.
+	(void)Block(store, {1.0f, 1.0f, 1.0f});
+	matches(false);
+	store.Destroy(hill);
+	matches(true);
+	REQUIRE(ForgetSurfaceMask(store, GRASS) == 2);
+	matches(true);
+
+	// Another world is not the one before it.
+	Store other("surface_masks.kept.other");
+	CHECK(cache.Refresh(other, masks));
+	std::vector<MaskCellCache::Run> runs;
+	CHECK(cache.Collect(other, {{-900.0f, -900.0f, -900.0f}, {900.0f, 900.0f, 900.0f}}, 100, runs) == 0);
+}
+
 TEST_CASE("filling, clearing and forgetting masks", "[scene][surface-masks]") {
 	Store store("surface_masks.fill");
 	const Entity block = Block(store, {8.0f, 2.0f, 6.0f});

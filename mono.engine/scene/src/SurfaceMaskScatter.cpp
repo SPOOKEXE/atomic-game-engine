@@ -713,21 +713,7 @@ namespace engine::scene {
 	// while that stays the same.
 	class ScatterGround {
 	  public:
-		// What a part looked like. The paint and the shape go by their revisions.
-		struct Look {
-			core::Vector3 Position;
-			std::array<float, 4> Turn{};
-			core::Vector3 HalfExtent;
-			core::Name Mesh;
-			// The bake of a named mesh, or the revision of a script's own.
-			uint64_t Edition = 0;
-			std::array<core::Vector3, 2> Fit;
-			uint64_t Paint = 0;
-			float Cell = 0.0f;
-			core::Vector3 PaintedSize;
-
-			bool operator==(const Look &) const = default;
-		};
+		using Look = detail::SurfaceLook;
 		struct Part {
 			Look Of;
 			// What `Kept.Layer` points at.
@@ -741,41 +727,6 @@ namespace engine::scene {
 		world::WorldPoint Zero;
 		// By entity id.
 		std::vector<std::shared_ptr<const Part>> Parts;
-
-		static Look LookOf(
-			const ecs::Store &store,
-			ecs::Entity surface,
-			const SurfaceMasks &masks,
-			const SurfaceMaskLayer &layer
-		) {
-			Look look;
-			if (const auto *transform = store.Get<Transform>(surface)) {
-				const core::CFrame &frame = transform->Frame;
-				look.Position = frame.Position;
-				look.Turn = {frame.QuaternionX, frame.QuaternionY, frame.QuaternionZ, frame.QuaternionW};
-			}
-			if (const auto *bounds = store.Get<Bounds>(surface)) look.HalfExtent = bounds->HalfExtent;
-			if (const auto *visual = store.Get<Visual>(surface)) look.Mesh = visual->Mesh;
-			uint64_t instance = 0;
-			const EditableMesh *own = nullptr;
-			if (look.Mesh.IsValid() && EditableMeshInstanceOf(look.Mesh, instance) &&
-				store.Alive(ecs::Entity{instance}))
-				own = store.Get<EditableMesh>(ecs::Entity{instance});
-			if (own != nullptr) {
-				look.Edition = own->Revision;
-				if (const auto *fit = store.Get<EditableMeshFit>(ecs::Entity{instance}))
-					look.Fit = {fit->Minimum, fit->Maximum};
-			} else if (const CollisionShapes *shapes = CollisionShapesOf(store);
-					   shapes != nullptr && look.Mesh.IsValid()) {
-				const auto row =
-					std::ranges::find(shapes->Meshes, look.Mesh, &CollisionShapes::MeshRow::Name);
-				if (row != shapes->Meshes.end()) look.Edition = row->Edition;
-			}
-			look.Paint = layer.Revision;
-			look.Cell = masks.CellSize;
-			look.PaintedSize = masks.PaintedSize;
-			return look;
-		}
 	};
 
 	std::shared_ptr<const ScatterGround> HoldScatterGround(
@@ -802,7 +753,7 @@ namespace engine::scene {
 			mask,
 			PaintedSurfaces(store, mask),
 			[&](ecs::Entity surface, const SurfaceMasks &masks, const SurfaceMaskLayer &layer) {
-				const ScatterGround::Look look = ScatterGround::LookOf(store, surface, masks, layer);
+				const ScatterGround::Look look = detail::LookOf(store, surface, masks, layer);
 				if (follows) {
 					// Both walks go by holder and then by surface, so a part that stayed is
 					// at or after the last one found.
