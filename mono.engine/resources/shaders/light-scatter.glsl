@@ -28,6 +28,7 @@ bool Scatters(SurfaceScatter scatter) {
 
 const uint SCATTER_FACETS = 1024u;
 const uint SCATTER_SPARKS = 3u;
+const float SCATTER_DUST = 1.0 / float(SCATTER_SPARKS);
 // How finely the bleed is kept beside a grain, and where there is none.
 const uint SCATTER_BLEEDS = 9u;
 const uint SCATTER_FINE_BLEEDS = 2048u;
@@ -76,8 +77,9 @@ uint ScatterHash(ivec2 cell, uint level) {
 
 // The grain a pixel shows of a surface strewn with them, one to a unit square of `at`.
 //
-// Between the grains lies dust, whose grains are too small to be seen singly. It flashes as they
-// do and far weaker, and all of it together is the sheen the grains stand out from.
+// Between the grains lies dust, whose grains are too small to be seen singly. All of it together
+// is the sheen the grains stand out from. It has the least `Spark` there is, `SCATTER_DUST`, and
+// its `Facet` is how much of it lies here.
 //
 // A cell holds one grain and covers about four pixels at least: with distance the cells grow by
 // twos, and each then stands for the one of many grains that shows. A grain that is smaller than
@@ -90,28 +92,26 @@ SurfaceScatter ScatterGrain(vec2 at, vec2 atX, vec2 atY, float sparkle, float bl
 	if (sparkle <= 0.0) return scatter;
 	float turned = atX.x * atY.y - atX.y * atY.x, area = max(abs(turned), 1e-12);
 	float level = max(ceil(0.5 * log2(area * 4.0)), 0.0), side = exp2(level);
-	// Dust is a pixel or two wide each way, or on slanting ground it would show as dashes.
-	vec2 fine = ceil(log2(max(max(abs(atX), abs(atY)) * 1.2, vec2(1e-6))));
-	uint dust = ScatterHash(ivec2(floor(at / exp2(fine))), uint(fine.x + 64.0) * 128u + uint(fine.y + 64.0));
-	if (float(dust & 255u) < 384.0 * sparkle) {
-		scatter.Spark = 1.0 / float(SCATTER_SPARKS);
-		scatter.Facet = dust >> 22;
-	}
+	uint dust = ScatterHash(ivec2(floor(at / exp2(ceil(log2(max(max(abs(atX), abs(atY)), vec2(1e-6))))))), 77u);
+	scatter.Spark = SCATTER_DUST;
+	scatter.Facet = uint(float(SCATTER_FACETS - 1u) * min(sparkle * mix(0.6, 1.4, float(dust >> 22) / 1023.0), 1.0));
 	at /= side;
 	atX /= side;
 	atY /= side;
 	area /= side * side;
 	ivec2 cell = ivec2(floor(at));
 	uint luck = ScatterHash(cell, uint(level));
-	// Far off a pixel holds many grains, which even out: fewer stand out from the dust.
-	float seen = 1.0 / (1.0 + 0.8 * level);
+	// Far off a pixel holds many grains, which even out: fewer stand out from the dust. Glitter
+	// is flakes and no dust.
+	float seen = 1.0 / (1.0 + 1.6 * (1.0 - sparkle) * level);
 	if (float(luck & 255u) > 255.0 * mix(0.3, 1.0, sparkle) * seen) return scatter;
 	vec2 middle = 0.25 + 0.5 * vec2((luck >> 8) & 255u, (luck >> 16) & 255u) / 255.0;
 	vec2 off = at - vec2(cell) - middle;
 	// The same way counted in pixels.
 	vec2 pixels = vec2(atY.y * off.x - atY.x * off.y, atX.x * off.y - atX.y * off.x) / area;
-	// Round in the picture too: on slanting ground a round grain would show as a dash.
-	if (length(pixels) > max(0.28 / max(length(atX), length(atY)), 0.75)) return scatter;
+	// Round in the picture too: on slanting ground a round grain would show as a dash. And never
+	// a disc, which would look like paint.
+	if (length(pixels) > clamp(0.28 / max(length(atX), length(atY)), 0.75, 1.1)) return scatter;
 	luck = ScatterHash(cell.yx, luck);
 	scatter.Spark = clamp(sparkle * mix(0.4, 1.2, float(luck & 1023u) / 1023.0), 0.5, 1.0);
 	scatter.Facet = (luck >> 10) & (SCATTER_FACETS - 1u);
@@ -119,15 +119,18 @@ SurfaceScatter ScatterGrain(vec2 at, vec2 atX, vec2 atY, float sparkle, float bl
 }
 
 // How far grains lean from the surface they lie on, as the roughness of a mirror strewn so. Most
-// lie nearly flat, so flashes crowd where the ground itself would mirror the light, and thin
-// out round it.
-const float SCATTER_LEAN = 0.3;
+// lie nearly flat and none lean far, so flashes crowd where the ground itself would mirror the
+// light, and none stand alone away from there.
+const float SCATTER_LEAN = 0.2;
 
-// Which way a grain points on a surface of this normal.
-vec3 ScatterFacet(vec3 normal, uint facet) {
+// The same of the strongest grains, which are flakes of glitter and lie any way.
+const float SCATTER_FLAKE_LEAN = 0.6;
+
+// Which way a grain points on a surface of this normal, where grains lean as far as `most`.
+vec3 ScatterFacet(vec3 normal, uint facet, float most) {
 	// Even steps along a spiral, each as far out as that share of the grains leans.
 	float share = (float(facet) + 0.5) / float(SCATTER_FACETS), turn = float(facet) * 2.39996323;
-	float lean = SCATTER_LEAN * sqrt(share / (1.0 - share));
+	float lean = most * sqrt(-log(1.0 - share));
 	// Two ways across the normal that change smoothly with it (Duff and others, 2017).
 	float side = normal.z >= 0.0 ? 1.0 : -1.0, a = -1.0 / (side + normal.z), b = normal.x * normal.y * a;
 	vec3 across = vec3(1.0 + side * normal.x * normal.x * a, side * b, -side * normal.x);
@@ -137,8 +140,16 @@ vec3 ScatterFacet(vec3 normal, uint facet) {
 
 // --- Light --------------------------------------------------------------------
 
-// How often as bright as a white matte surface a grain is that mirrors a light straight to the eye.
-const float SCATTER_FLASH = 6.0;
+// How often as bright as a white matte surface a grain is that mirrors a light straight to the eye,
+// and a flake of glitter.
+const float SCATTER_FLASH = 0.9;
+const float SCATTER_FLAKE_FLASH = 14.0;
+
+// How many times as much is added where the light only just grazes the grain.
+const float SCATTER_GRAZING = 12.0;
+
+// The same of dust where the ground itself mirrors the light.
+const float SCATTER_SHEEN = 0.5;
 
 // What the grain of a pixel sends to the eye of one light, times that light's colour. Light goes
 // in and out of the grain, so it brings some of the colour of what the grains are.
@@ -146,13 +157,23 @@ vec3 ScatterFlash(SurfaceScatter scatter, vec3 normal, vec3 view, vec3 toLight, 
 	if (scatter.Spark <= 0.0) return vec3(0.0);
 	float facing = dot(normal, toLight);
 	if (facing <= 0.0) return vec3(0.0);
-	float lined = dot(ScatterFacet(normal, scatter.Facet), normalize(view + toLight));
-	// Few grains line up fully. The rest glimmer, down to nothing at fourteen degrees off, and
-	// fill the ground between the bright ones with a sheen.
+	vec3 halfway = normalize(view + toLight), hue = matte / max(max(matte.r, max(matte.g, matte.b)), 1e-3);
+	hue = mix(vec3(1.0), hue, 0.8) * min(facing * 6.0, 1.0);
+	// Grains mirror more of the light that only grazes them: a low sun lays a path of glints.
+	float grazing = 1.0 - max(dot(view, halfway), 0.0), twice = grazing * grazing;
+	hue *= 1.0 + SCATTER_GRAZING * twice * twice * grazing;
+	// As many grains lie each way as `ScatterFacet` spreads.
+	float upright = max(dot(normal, halfway), 0.01), square = upright * upright;
+	float sheen = SCATTER_SHEEN * exp((square - 1.0) / (square * SCATTER_LEAN * SCATTER_LEAN));
+	if (scatter.Spark < 1.5 * SCATTER_DUST)
+		return hue * (sheen * float(scatter.Facet) / float(SCATTER_FACETS - 1u));
+	bool flake = scatter.Spark > 2.5 * SCATTER_DUST;
+	float lined = dot(ScatterFacet(normal, scatter.Facet, flake ? SCATTER_FLAKE_LEAN : SCATTER_LEAN), halfway);
+	// Few grains line up fully. The rest glimmer, down to the sheen of the dust at fourteen
+	// degrees off, so a grain that is turned away leaves no dark speck.
 	float share = clamp((lined - 0.9703) / (0.9998 - 0.9703), 0.0, 1.0);
 	share *= share;
-	vec3 hue = matte / max(max(matte.r, max(matte.g, matte.b)), 1e-3);
-	return mix(vec3(1.0), hue, 0.8) * (SCATTER_FLASH * scatter.Spark * scatter.Spark * share * share * min(facing * 6.0, 1.0));
+	return hue * max((flake ? SCATTER_FLAKE_FLASH : SCATTER_FLASH) * share * share, sheen * 0.8 * scatter.Spark);
 }
 
 // How far past the edge of shade each colour bleeds, as the cosine it still reaches. What a

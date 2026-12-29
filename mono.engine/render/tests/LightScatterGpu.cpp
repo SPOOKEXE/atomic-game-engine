@@ -104,22 +104,24 @@ TEST_CASE("grains flash in light alone and light bleeds past the edge of shade",
 
 		sand.Sparkle = 1.0f;
 		const HdrImage flashing = picture("sparkle-" + pass);
-		const Seen flashes = Look(flashing, dull.Most * 1.5f, 0, flashing.Width);
+		// Well over the sheen of the dust, which brightens the whole wall here.
+		const Seen flashes = Look(flashing, dull.Most * 6.0f, 0, flashing.Width);
 		INFO("flashes " << flashes.Bright << ", brightest " << flashes.Most << " over " << dull.Most);
 		INFO("light " << flashes.Sum << " over " << dull.Sum);
 		CHECK(flashes.Bright > 20);
 		CHECK(flashes.Bright < flashing.Pixels.size() / 10);
-		// A strewn surface is not a brighter one from afar.
-		CHECK(flashes.Sum < dull.Sum * 1.5);
+		CHECK(flashes.Sum < dull.Sum * 3.0);
 		// They crowd where the wall would mirror the sun. From the side few are left.
 		const core::Vector3 mirrored = stage.View.Lighting.Direction;
 		stage.View.Lighting.Direction = core::Vector3{0.9f, -0.3f, -0.3f}.Unit();
 		sand.Sparkle = 0.0f;
 		const Seen asideDull = Look(picture("aside-plain-" + pass), 0.0f, 0, flashing.Width);
 		sand.Sparkle = 1.0f;
-		const Seen aside = Look(picture("aside-" + pass), asideDull.Most * 1.5f, 0, flashing.Width);
-		INFO("from the side " << aside.Bright);
+		const Seen aside = Look(picture("aside-" + pass), asideDull.Most * 6.0f, 0, flashing.Width);
+		INFO("from the side " << aside.Bright << ", light " << aside.Sum << " over " << asideDull.Sum);
 		CHECK(aside.Bright * 4 < flashes.Bright);
+		// There a strewn surface is no brighter than a plain one.
+		CHECK(aside.Sum < asideDull.Sum * 1.3);
 		stage.View.Lighting.Direction = mirrored;
 		// Without a light to mirror there is no flash.
 		lit(0.0f, 0.5f);
