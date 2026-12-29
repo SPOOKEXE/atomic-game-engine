@@ -3258,7 +3258,31 @@ namespace studio {
 
 		const std::vector<engine::scene::DrawInstance> *instances = nullptr;
 		std::vector<engine::core::CFrame> jointFrames;
-		DrawnInstances.clear();
+		// Copies the rows of a list, unless they are the ones copied last. `revision` is
+		// what the copy will be, or zero when nothing promises that. Says whether it did.
+		const auto copyRows = [&](const engine::render::DrawList &list, uint64_t revision) {
+			if (revision != 0 && State->DrawnCopy == revision) return false;
+			DrawnInstances = list.Instances;
+			State->DrawnCopy = revision;
+			engine::core::Metrics::Count(
+				"studio.viewport.instance_copy_bytes",
+				static_cast<double>(list.Instances.size() * sizeof(engine::scene::DrawInstance))
+			);
+			return true;
+		};
+		const auto forgetRows = [&] {
+			DrawnInstances.clear();
+			State->DrawnCopy = 0;
+		};
+		if (!visual.IsValid() || remoteEye) forgetRows();
+		// Whether the rows drawn are those of a client's own copy of the world, and not the
+		// authority's.
+		bool clientRows = false;
+		if (visual.IsValid() && !remoteEye && shown != visual && IsReplicaWorld(shown) &&
+			visual == VisualWorldOf(shown))
+			Universe->Enter(shown, [&](Store &store) {
+				clientRows = store.Resource<engine::render::DrawList>() != nullptr;
+			});
 		// `DrawList::RowsRevision` of the copy below, or zero once the copy is
 		// edited in a way no revision describes.
 		uint64_t drawnRevision = 0;
@@ -3283,6 +3307,7 @@ namespace studio {
 				wetnessPresent = wetnessPresent || wetness.Enabled;
 			});
 			if (deformRows.Rows.empty()) return;
+			State->DrawnCopy = 0;
 			const uint64_t changed = engine::render::ApplyMeshDeformers(DrawnInstances, deformRows);
 			if (drawnRevision != 0)
 				drawnRevision =
@@ -3361,7 +3386,9 @@ namespace studio {
 								};
 						});
 
-					if (const auto *list = store.Resource<engine::render::DrawList>()) {
+					if (clientRows) {
+						// Taken from the client's world below.
+					} else if (const auto *list = store.Resource<engine::render::DrawList>()) {
 						// Copied out rather than borrowed. The renderer's call
 						// happens outside `Enter`, and a span into a store nobody
 						// is inside is a pointer across a boundary that rule 3
@@ -3370,14 +3397,8 @@ namespace studio {
 							ENGINE_PROFILE_CAT(
 								"viewport copy instances", engine::core::ProfileCategory::Render
 							);
-							DrawnInstances = list->Instances;
+							(void)copyRows(*list, list->RowsRevision);
 							drawnRevision = list->RowsRevision;
-							engine::core::Metrics::Count(
-								"studio.viewport.instance_copy_bytes",
-								static_cast<double>(
-									list->Instances.size() * sizeof(engine::scene::DrawInstance)
-								)
-							);
 						}
 						{
 							ENGINE_PROFILE_CAT("viewport copy joints", engine::core::ProfileCategory::Render);
@@ -3388,6 +3409,8 @@ namespace studio {
 							);
 						}
 						collectDrawnWorld(store, visual);
+					} else {
+						forgetRows();
 					}
 				}
 
@@ -3743,6 +3766,10 @@ namespace studio {
 														  list->RowsRevision, Universe->NameOf(shown).Id()
 													  )
 												  );
+							if (copyRows(*list, drawnRevision))
+								for (auto &instance : DrawnInstances)
+									if (!instance.SourceWorld.IsValid())
+										instance.SourceWorld = Universe->NameOf(shown);
 							// The replica's rows deform and wet from its own
 							// instances, and read back into them, as in a client.
 							collectDrawnWorld(store, shown);
@@ -3789,6 +3816,7 @@ namespace studio {
 							State->DrawnRibbons = &ribbons;
 						} else {
 							drawnRevision = 0;
+							State->DrawnCopy = 0;
 							AppendReplicaVisualInstances(
 								Universe->NameOf(shown),
 								list->Instances,
@@ -3975,7 +4003,8 @@ namespace studio {
 									static_cast<float>(target.Width) / static_cast<float>(target.Height)
 								)
 									.ViewProjection
-							)
+							),
+							drawnRevision
 						);
 					}
 					{

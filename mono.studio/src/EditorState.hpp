@@ -247,6 +247,9 @@ namespace studio {
 			AnimationPreviews;
 		std::vector<Editor::FreeEye> FreeEyes;
 		std::vector<engine::scene::DrawInstance> DrawnInstances;
+		// `DrawList::RowsRevision` of the list that `DrawnInstances` is a plain copy of, or
+		// zero when it is edited, joined from several or of nothing.
+		uint64_t DrawnCopy = 0;
 		std::vector<engine::scene::DrawInstance> FrozenVisibleInstances;
 		// The drawn viewport's highlights, and a replica's before they are
 		// merged in. Rebuilt per viewport; kept for their capacity.
