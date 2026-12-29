@@ -7,6 +7,7 @@
 #include <engine/scene/editable/ImageGraph.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <stdexcept>
 #include <string_view>
@@ -491,6 +492,31 @@ namespace engine::scene {
 				writer.WriteName(graph.Output);
 				WriteInputs(writer, graph.Inputs);
 			}
+		}
+		uint64_t ImageGraphContentRevision(const void *value) {
+			const auto &graph = *static_cast<const ImageGraph *>(value);
+			uint64_t key = graph.Document.size();
+			const auto mix = [&key](uint64_t part) {
+				key = (key ^ part) * 0x9E3779B97F4A7C15ull;
+				key ^= key >> 32;
+			};
+			// A row written around the setters may hold a document without its hash.
+			mix(graph.DocumentHash != 0 || graph.Document.empty() ? graph.DocumentHash
+																  : ImageGraphDocumentHash(graph.Document));
+			mix(graph.InstanceKey.Id());
+			mix(graph.Graph.Id());
+			mix(graph.Output.Id());
+			mix(graph.Inputs.size());
+			for (const ImageGraphInput &input : graph.Inputs) {
+				mix(input.Name.Id());
+				mix(static_cast<uint64_t>(input.Kind));
+				mix(std::bit_cast<uint64_t>(input.Number));
+				mix(input.Boolean ? 1 : 0);
+				mix(std::bit_cast<uint32_t>(input.Colour));
+				mix(input.String.size());
+				if (!input.String.empty()) mix(ImageGraphDocumentHash(input.String));
+			}
+			return key;
 		}
 		void ReadImageGraphs(core::ByteReader &reader, void *destination, size_t count) {
 			auto *graphs = static_cast<ImageGraph *>(destination);

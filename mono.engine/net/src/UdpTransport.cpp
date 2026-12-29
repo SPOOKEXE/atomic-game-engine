@@ -1,10 +1,12 @@
 #include <engine/net/Transport.hpp>
 
 #include <algorithm>
+#include <array>
 #include <asio/detail/socket_option.hpp>
 #include <asio/io_context.hpp>
 #include <asio/ip/udp.hpp>
 #include <asio/socket_base.hpp>
+#include <cerrno>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -30,6 +32,11 @@
 // `connection_reset` on an unconnected socket. Treating that as the socket
 // failing would let anyone kill a server by sending it one datagram from a
 // closed port, so the datagram is dropped and the next one is read.
+//
+// **Many datagrams to a system call where the system can.** `sendmmsg` and
+// `recvmmsg` have no asio name and arrive with `MSG_WAITFORONE`, so that macro
+// is what is asked, as `SO_REUSEPORT` is below. Without it the same calls go
+// through asio one datagram at a time, and a caller sees no difference.
 
 namespace engine::net {
 	namespace {
@@ -42,6 +49,25 @@ namespace engine::net {
 		// ended every caller's drain there, and everybody else's traffic waited
 		// behind them.
 		constexpr int MAXIMUM_DROPS = 1024;
+
+#if defined(MSG_WAITFORONE)
+		// How many datagrams one system call moves. A tick sends a client fewer,
+		// and at this size the call is already a small part of the copy.
+		constexpr size_t DATAGRAMS_PER_CALL = 32;
+#endif
+
+		// What a failed send means to a caller.
+		TransportStatus RefusalOf(const std::error_code &failure) {
+			if (failure == asio::error::would_block || failure == asio::error::try_again) {
+				// The send buffer is full. Refused rather than waited on: a
+				// blocking send stalls the tick that made it.
+				return TransportStatus::Full;
+			}
+			if (failure == asio::error::bad_descriptor || failure == asio::error::not_socket) {
+				return TransportStatus::Closed;
+			}
+			return TransportStatus::Unreachable;
+		}
 
 		Endpoint FromAsio(const asio::ip::udp::endpoint &source) {
 			const asio::ip::address address = source.address();
@@ -182,20 +208,83 @@ namespace engine::net {
 
 				std::error_code failure;
 				Socket.send_to(asio::buffer(datagram.data(), datagram.size()), *target, 0, failure);
-				if (!failure) {
-					return TransportStatus::Ok;
-				}
-				if (failure == asio::error::would_block || failure == asio::error::try_again) {
-					// The send buffer is full. Refused rather than waited on:
-					// a blocking send stalls the tick that made it.
-					return TransportStatus::Full;
-				}
-				if (failure == asio::error::bad_descriptor || failure == asio::error::not_socket) {
-					return TransportStatus::Closed;
-				}
-				return TransportStatus::Unreachable;
+				return failure ? RefusalOf(failure) : TransportStatus::Ok;
 			}
 
+#if defined(MSG_WAITFORONE)
+			Handed
+			SendAll(const Endpoint &to, std::span<const std::span<const std::byte>> datagrams) override {
+				if (datagrams.empty()) return {};
+				if (!Open()) return {0, TransportStatus::Closed};
+				std::optional<asio::ip::udp::endpoint> target = ToAsio(to);
+				if (!target || to.Family != Address.Family) return {0, TransportStatus::Unreachable};
+
+				size_t taken = 0;
+				while (taken < datagrams.size()) {
+					std::array<mmsghdr, DATAGRAMS_PER_CALL> headers{};
+					std::array<iovec, DATAGRAMS_PER_CALL> parts{};
+					size_t count = 0;
+					for (; count < headers.size() && taken + count < datagrams.size(); count++) {
+						const std::span<const std::byte> datagram = datagrams[taken + count];
+						if (datagram.size() > Limits.MaximumDatagram) break;
+						parts[count].iov_base = const_cast<std::byte *>(datagram.data());
+						parts[count].iov_len = datagram.size();
+						headers[count].msg_hdr.msg_name = target->data();
+						headers[count].msg_hdr.msg_namelen = static_cast<socklen_t>(target->size());
+						headers[count].msg_hdr.msg_iov = &parts[count];
+						headers[count].msg_hdr.msg_iovlen = 1;
+					}
+					if (count == 0) return {taken, TransportStatus::TooLarge};
+
+					int sent = 0;
+					do {
+						sent = ::sendmmsg(
+							Socket.native_handle(),
+							headers.data(),
+							static_cast<unsigned>(count),
+							MSG_DONTWAIT | MSG_NOSIGNAL
+						);
+					} while (sent < 0 && errno == EINTR);
+					if (sent <= 0) {
+						return {taken, RefusalOf({errno, asio::error::get_system_category()})};
+					}
+					// A short count says that the next one was refused and not
+					// why. It is first in the call that follows, which does.
+					taken += static_cast<size_t>(sent);
+				}
+				return {taken, TransportStatus::Ok};
+			}
+
+			Inbound Receive(std::vector<std::byte> &datagram) override {
+				if (!Open()) {
+					return {TransportStatus::Closed, {}};
+				}
+
+				for (int attempt = 0; attempt < MAXIMUM_DROPS; ++attempt) {
+					if (NextArrival == Arrivals) {
+						std::error_code failure;
+						TakeArrivals(failure);
+						if (failure == asio::error::would_block || failure == asio::error::try_again) {
+							return {TransportStatus::Empty, {}};
+						}
+						// Somebody else's datagram went wrong, not this socket.
+						if (failure) continue;
+					}
+
+					const size_t index = NextArrival++;
+					const size_t received = ArrivalBytes[index];
+					// Over the maximum, and therefore already truncated by the
+					// system call. Dropped whole: half a frame parses as a
+					// corrupt one, which is worse than none.
+					if (received > Limits.MaximumDatagram) continue;
+
+					const auto from = Scratch.begin() + static_cast<ptrdiff_t>(index * ArrivalStride());
+					datagram.assign(from, from + static_cast<ptrdiff_t>(received));
+					return {TransportStatus::Ok, FromAsio(ArrivedFrom[index])};
+				}
+				return {TransportStatus::Empty, {}};
+			}
+#else
 			Inbound Receive(std::vector<std::byte> &datagram) override {
 				if (!Open()) {
 					return {TransportStatus::Closed, {}};
@@ -226,6 +315,7 @@ namespace engine::net {
 				}
 				return {TransportStatus::Empty, {}};
 			}
+#endif
 
 			Endpoint Local() const override {
 				return Socket.is_open() ? Address : Endpoint{};
@@ -241,6 +331,62 @@ namespace engine::net {
 			}
 
 		  private:
+#if defined(MSG_WAITFORONE)
+			// How far apart two arrivals lie in `Scratch`. See its size in the
+			// constructor for the extra byte.
+			size_t ArrivalStride() const {
+				return Limits.MaximumDatagram + 1;
+			}
+
+			// Takes what waits on the socket, up to one call's worth, in the
+			// order it arrived.
+			void TakeArrivals(std::error_code &failure) {
+				NextArrival = 0;
+				Arrivals = 0;
+				Scratch.resize(DATAGRAMS_PER_CALL * ArrivalStride());
+
+				std::array<mmsghdr, DATAGRAMS_PER_CALL> headers{};
+				std::array<iovec, DATAGRAMS_PER_CALL> parts{};
+				for (size_t index = 0; index < headers.size(); index++) {
+					parts[index].iov_base = Scratch.data() + index * ArrivalStride();
+					parts[index].iov_len = ArrivalStride();
+					headers[index].msg_hdr.msg_name = ArrivedFrom[index].data();
+					headers[index].msg_hdr.msg_namelen =
+						static_cast<socklen_t>(ArrivedFrom[index].capacity());
+					headers[index].msg_hdr.msg_iov = &parts[index];
+					headers[index].msg_hdr.msg_iovlen = 1;
+				}
+				const int received = ::recvmmsg(
+					Socket.native_handle(),
+					headers.data(),
+					static_cast<unsigned>(headers.size()),
+					MSG_DONTWAIT,
+					nullptr
+				);
+				if (received <= 0) {
+					failure = {received < 0 ? errno : EWOULDBLOCK, asio::error::get_system_category()};
+					return;
+				}
+
+				Arrivals = static_cast<size_t>(received);
+				for (size_t index = 0; index < Arrivals; index++) {
+					ArrivalBytes[index] = headers[index].msg_len;
+					// A sender with no address to give leaves the last one behind.
+					if (headers[index].msg_hdr.msg_namelen == 0)
+						ArrivedFrom[index] = {};
+					else
+						ArrivedFrom[index].resize(headers[index].msg_hdr.msg_namelen);
+				}
+			}
+
+			// Datagrams taken off the socket and not yet asked for: `Arrivals`
+			// of them, the next at `NextArrival`.
+			std::array<asio::ip::udp::endpoint, DATAGRAMS_PER_CALL> ArrivedFrom;
+			std::array<size_t, DATAGRAMS_PER_CALL> ArrivalBytes{};
+			size_t Arrivals = 0;
+			size_t NextArrival = 0;
+#endif
+
 			TransportSettings Limits;
 
 			// Declared before the socket, because the socket is constructed

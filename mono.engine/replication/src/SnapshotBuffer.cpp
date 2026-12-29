@@ -34,6 +34,17 @@ namespace engine::replication {
 		return track.Ring[(track.Head + capacity - track.Count + index) % capacity];
 	}
 
+	uint64_t SnapshotBuffer::LastOf(const Track &track) const {
+		const uint64_t last = Oldest(track, track.Count - 1).Last;
+		return StandFrom_ != 0 && last >= StandFrom_ ? Newest_ : last;
+	}
+
+	std::optional<core::CFrame> SnapshotBuffer::Latest(ecs::Entity entity) const {
+		const auto found = Tracks.find(entity);
+		if (found == Tracks.end() || found->second.Count == 0) return std::nullopt;
+		return Oldest(found->second, found->second.Count - 1).Frame;
+	}
+
 	bool SnapshotBuffer::Holds(uint64_t tick, uint64_t publication) const {
 		return Started &&
 			   (tick < Newest_ || (tick == Newest_ && (publication == 0 || publication <= Publication_)));
@@ -83,7 +94,7 @@ namespace engine::replication {
 		const uint64_t cutoff = Newest_ - horizon;
 		for (auto entry = Tracks.begin(); entry != Tracks.end();) {
 			const Track &track = entry->second;
-			if (track.Count > 0 && Oldest(track, track.Count - 1).Last < cutoff) {
+			if (track.Count > 0 && LastOf(track) < cutoff) {
 				List(entry->first, entry->second);
 				entry = Tracks.erase(entry);
 			} else {
@@ -127,6 +138,7 @@ namespace engine::replication {
 				ObservedTicks *= 0.5;
 			}
 
+			Before_ = Newest_;
 			Newest_ = tick;
 			Stats_.Ticks++;
 			Prune();
@@ -157,6 +169,9 @@ namespace engine::replication {
 		if (track.Count > 0) {
 			Pose &newest = track.Ring[(track.Head + track.Ring.size() - 1) % track.Ring.size()];
 			if (newest.Last > tick) return;
+			// It stood through the ticks that did not name it.
+			if (tick == Newest_ && StandFrom_ != 0 && newest.Last >= StandFrom_ && newest.Last < Before_)
+				newest.Last = Before_;
 			const bool same = !chart && !newest.CoordinateChart && newest.Frame.Position == frame.Position &&
 							  newest.Frame.Rotation() == frame.Rotation();
 			if (newest.Last == tick) {
@@ -308,7 +323,7 @@ namespace engine::replication {
 		}
 
 		const Pose &newest = Oldest(track, track.Count - 1);
-		if (RenderTicks >= static_cast<double>(newest.Last)) {
+		if (RenderTicks >= static_cast<double>(LastOf(track))) {
 			Stats_.Held++;
 			return newest.Frame;
 		}
@@ -375,6 +390,8 @@ namespace engine::replication {
 	}
 
 	void SnapshotBuffer::Predict(ecs::Entity entity) {
+		// A body let go was in no tick while it was predicted.
+		if (Predicted_ != ecs::NULL_ENTITY && Predicted_ != entity) LetGo_ = true;
 		Predicted_ = entity;
 		Forget(entity);
 	}
@@ -404,6 +421,9 @@ namespace engine::replication {
 		RenderTicks = 0.0;
 		Newest_ = 0;
 		Publication_ = 0;
+		Before_ = 0;
+		StandFrom_ = 0;
+		LetGo_ = false;
 		Started = false;
 		Reckoned = 0.0;
 		ObservedTicks = 0.0;

@@ -309,12 +309,30 @@ namespace engine::net::quic {
 		//
 		// **The one place this connection does I/O**, and the one place its
 		// clock advances. Call it once a tick, and again whenever
-		// `ExpirySeconds` has passed.
+		// `ExpirySeconds` has passed. One with nothing to say costs next to
+		// nothing.
 		//
 		// @param nowSeconds The current time.
 		// @return The number of datagrams handed to the transport.
 		// @since v0.19
 		size_t Flush(double nowSeconds);
+
+		// `Flush` in two halves, for a host with many connections on one wire.
+		//
+		// `Write` fills and seals this tick's packets and touches this connection
+		// alone, so a host may run it for many at once. `SendWritten` hands them
+		// to the transport, which has one owner and one thread: call it there,
+		// for one connection after another in an order that does not depend on
+		// which `Write` ended first. `DroppedAtFlush` is known after `Write`.
+		//
+		// A packet the wire has no room for waits, and goes before anything
+		// newer.
+		//
+		// @since v0.28
+		//@{
+		void Write(double nowSeconds);
+		size_t SendWritten();
+		//@}
 
 		// How many unreliable messages the last `Flush` dropped because the path
 		// would not take them yet. They are the last ones queued.
@@ -360,6 +378,13 @@ namespace engine::net::quic {
 		//
 		// @since v0.19
 		void ClearInbound();
+
+		// Moves the arrived messages to the end of `messages`, for a caller that
+		// does not ask which channel each came on.
+		//
+		// @param[out] messages Where they go.
+		// @since v0.28
+		void TakeInbound(std::vector<std::vector<std::byte>> &messages);
 
 		// What this connection is doing.
 		//
@@ -450,7 +475,8 @@ namespace engine::net::quic {
 			// Datagrams handed to the transport.
 			uint64_t Sent = 0;
 
-			// Datagrams the transport refused - full, closed or unreachable.
+			// Datagrams the transport refused for good - closed, unreachable or
+			// too large. One it was too full for waits and is sent later.
 			uint64_t Undeliverable = 0;
 
 			// Datagrams refused as not being a packet for this connection, or

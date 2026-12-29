@@ -11,6 +11,7 @@
 #include <cryptopp/misc.h>
 #include <cryptopp/sha.h>
 #include <cstring>
+#include <memory>
 #include <vector>
 
 namespace engine::net::quic {
@@ -221,9 +222,70 @@ namespace engine::net::quic {
 		return nonce;
 	}
 
-	bool Seal(
-		Aead aead,
-		std::span<const std::byte> key,
+	// One side is built when it is first asked for: a key seals or opens and
+	// never both, and the schedule of the other half would be wasted.
+	struct PacketCipher::Schedule {
+		Aead Suite = Aead::Aes128Gcm;
+		std::array<std::byte, MAXIMUM_KEY_BYTES> Key{};
+		size_t KeyLength = 0;
+		std::unique_ptr<CryptoPP::AuthenticatedSymmetricCipher> Sealing;
+		std::unique_ptr<CryptoPP::AuthenticatedSymmetricCipher> Opening;
+
+		~Schedule() {
+			core::SecureWipe(Key);
+		}
+
+		// Keys one side. Crypto++ takes a key only together with a nonce, so it
+		// gets zeros here: every packet states its own before a byte is
+		// processed, and nothing is ever sealed under this one.
+		void Prepare(std::unique_ptr<CryptoPP::AuthenticatedSymmetricCipher> &side) {
+			const std::array<CryptoPP::byte, NONCE_BYTES> placeholder{};
+			side->SetKeyWithIV(
+				reinterpret_cast<const CryptoPP::byte *>(Key.data()),
+				KeyLength,
+				placeholder.data(),
+				placeholder.size()
+			);
+		}
+
+		CryptoPP::AuthenticatedSymmetricCipher &Sealer() {
+			if (Sealing == nullptr) {
+				if (Suite == Aead::ChaCha20Poly1305)
+					Sealing = std::make_unique<CryptoPP::ChaCha20Poly1305::Encryption>();
+				else
+					Sealing = std::make_unique<CryptoPP::GCM<CryptoPP::AES>::Encryption>();
+				Prepare(Sealing);
+			}
+			return *Sealing;
+		}
+
+		CryptoPP::AuthenticatedSymmetricCipher &Opener() {
+			if (Opening == nullptr) {
+				if (Suite == Aead::ChaCha20Poly1305)
+					Opening = std::make_unique<CryptoPP::ChaCha20Poly1305::Decryption>();
+				else
+					Opening = std::make_unique<CryptoPP::GCM<CryptoPP::AES>::Decryption>();
+				Prepare(Opening);
+			}
+			return *Opening;
+		}
+	};
+
+	PacketCipher::PacketCipher() = default;
+	PacketCipher::~PacketCipher() = default;
+	PacketCipher::PacketCipher(PacketCipher &&) noexcept = default;
+	PacketCipher &PacketCipher::operator=(PacketCipher &&) noexcept = default;
+
+	PacketCipher::PacketCipher(Aead aead, std::span<const std::byte> key) {
+		// Zero is a suite `KeyBytes` does not know.
+		if (key.empty() || key.size() != KeyBytes(aead)) return;
+		Held = std::make_unique<Schedule>();
+		Held->Suite = aead;
+		Held->KeyLength = key.size();
+		std::memcpy(Held->Key.data(), key.data(), key.size());
+	}
+
+	bool PacketCipher::Seal(
 		std::span<const std::byte> nonce,
 		std::span<const std::byte> associatedData,
 		std::span<const std::byte> plaintext,
@@ -231,54 +293,26 @@ namespace engine::net::quic {
 	) {
 		ENGINE_PROFILE_CAT("quic::Seal", core::ProfileCategory::Network);
 
-		if (key.size() != KeyBytes(aead) || nonce.size() != NONCE_BYTES) {
-			return false;
-		}
-		if (out.size() != plaintext.size() + TAG_BYTES) {
+		if (Held == nullptr || nonce.size() != NONCE_BYTES || out.size() != plaintext.size() + TAG_BYTES) {
 			return false;
 		}
 
 		auto *cipher = Address(out);
-		auto *tag = cipher + plaintext.size();
-		const auto run = [&](CryptoPP::AuthenticatedSymmetricCipher &engine) {
-			engine.SetKeyWithIV(
-				reinterpret_cast<const CryptoPP::byte *>(key.data()),
-				key.size(),
-				reinterpret_cast<const CryptoPP::byte *>(nonce.data()),
-				nonce.size()
-			);
-			engine.EncryptAndAuthenticate(
-				cipher,
-				tag,
-				TAG_BYTES,
-				reinterpret_cast<const CryptoPP::byte *>(nonce.data()),
-				static_cast<int>(nonce.size()),
-				Address(associatedData),
-				associatedData.size(),
-				Address(plaintext),
-				plaintext.size()
-			);
-		};
-
-		switch (aead) {
-		case Aead::Aes128Gcm:
-		case Aead::Aes256Gcm: {
-			CryptoPP::GCM<CryptoPP::AES>::Encryption engine;
-			run(engine);
-			return true;
-		}
-		case Aead::ChaCha20Poly1305: {
-			CryptoPP::ChaCha20Poly1305::Encryption engine;
-			run(engine);
-			return true;
-		}
-		}
-		return false;
+		Held->Sealer().EncryptAndAuthenticate(
+			cipher,
+			cipher + plaintext.size(),
+			TAG_BYTES,
+			reinterpret_cast<const CryptoPP::byte *>(nonce.data()),
+			static_cast<int>(nonce.size()),
+			Address(associatedData),
+			associatedData.size(),
+			Address(plaintext),
+			plaintext.size()
+		);
+		return true;
 	}
 
-	bool Open(
-		Aead aead,
-		std::span<const std::byte> key,
+	bool PacketCipher::Open(
 		std::span<const std::byte> nonce,
 		std::span<const std::byte> associatedData,
 		std::span<const std::byte> ciphertext,
@@ -286,7 +320,7 @@ namespace engine::net::quic {
 	) {
 		ENGINE_PROFILE_CAT("quic::Open", core::ProfileCategory::Network);
 
-		if (key.size() != KeyBytes(aead) || nonce.size() != NONCE_BYTES) {
+		if (Held == nullptr || nonce.size() != NONCE_BYTES) {
 			return false;
 		}
 		// A frame shorter than the tag is the one refusal allowed to be cheap:
@@ -299,39 +333,102 @@ namespace engine::net::quic {
 
 		const size_t bodyLength = ciphertext.size() - TAG_BYTES;
 		const auto *body = Address(ciphertext);
-		const auto *tag = body + bodyLength;
-		const auto run = [&](CryptoPP::AuthenticatedSymmetricCipher &engine) {
-			engine.SetKeyWithIV(
-				reinterpret_cast<const CryptoPP::byte *>(key.data()),
-				key.size(),
-				reinterpret_cast<const CryptoPP::byte *>(nonce.data()),
-				nonce.size()
-			);
-			return engine.DecryptAndVerify(
-				Address(out),
-				tag,
-				TAG_BYTES,
-				reinterpret_cast<const CryptoPP::byte *>(nonce.data()),
-				static_cast<int>(nonce.size()),
-				Address(associatedData),
-				associatedData.size(),
-				body,
-				bodyLength
-			);
-		};
+		return Held->Opener().DecryptAndVerify(
+			Address(out),
+			body + bodyLength,
+			TAG_BYTES,
+			reinterpret_cast<const CryptoPP::byte *>(nonce.data()),
+			static_cast<int>(nonce.size()),
+			Address(associatedData),
+			associatedData.size(),
+			body,
+			bodyLength
+		);
+	}
 
-		switch (aead) {
-		case Aead::Aes128Gcm:
-		case Aead::Aes256Gcm: {
-			CryptoPP::GCM<CryptoPP::AES>::Decryption engine;
-			return run(engine);
+	bool Seal(
+		Aead aead,
+		std::span<const std::byte> key,
+		std::span<const std::byte> nonce,
+		std::span<const std::byte> associatedData,
+		std::span<const std::byte> plaintext,
+		std::span<std::byte> out
+	) {
+		return PacketCipher(aead, key).Seal(nonce, associatedData, plaintext, out);
+	}
+
+	bool Open(
+		Aead aead,
+		std::span<const std::byte> key,
+		std::span<const std::byte> nonce,
+		std::span<const std::byte> associatedData,
+		std::span<const std::byte> ciphertext,
+		std::span<std::byte> out
+	) {
+		return PacketCipher(aead, key).Open(nonce, associatedData, ciphertext, out);
+	}
+
+	// Only the engine `Cipher` names is keyed. Both wipe themselves.
+	struct HeaderMasker::Schedule {
+		HeaderCipher Cipher = HeaderCipher::Aes128;
+		CryptoPP::AES::Encryption Block;
+
+		// `ChaChaTLS` rather than `ChaCha`: the original cipher takes a 64-bit
+		// nonce with a 64-bit counter, and RFC 8439's IETF variant - which is
+		// what RFC 9001 §5.4.4 names - splits it 96 and 32. The two are
+		// different functions of the same key, so the wrong one produces a mask
+		// that is wrong in a way nothing reports.
+		CryptoPP::ChaChaTLS::Encryption Stream;
+	};
+
+	HeaderMasker::HeaderMasker() = default;
+	HeaderMasker::~HeaderMasker() = default;
+	HeaderMasker::HeaderMasker(HeaderMasker &&) noexcept = default;
+	HeaderMasker &HeaderMasker::operator=(HeaderMasker &&) noexcept = default;
+
+	HeaderMasker::HeaderMasker(HeaderCipher cipher, std::span<const std::byte> key) {
+		if (key.empty() || key.size() != KeyBytes(cipher)) return;
+		Held = std::make_unique<Schedule>();
+		Held->Cipher = cipher;
+		const auto *bytes = reinterpret_cast<const CryptoPP::byte *>(key.data());
+		if (cipher == HeaderCipher::ChaCha20) {
+			// The sample replaces this nonce for every packet.
+			const std::array<CryptoPP::byte, 12> placeholder{};
+			Held->Stream.SetKeyWithIV(bytes, key.size(), placeholder.data(), placeholder.size());
+		} else {
+			Held->Block.SetKey(bytes, key.size());
 		}
-		case Aead::ChaCha20Poly1305: {
-			CryptoPP::ChaCha20Poly1305::Decryption engine;
-			return run(engine);
+	}
+
+	bool HeaderMasker::Mask(std::span<const std::byte> sample, std::span<std::byte> out) {
+		if (Held == nullptr || sample.size() < SAMPLE_BYTES || out.size() != MASK_BYTES) {
+			return false;
 		}
+
+		if (Held->Cipher != HeaderCipher::ChaCha20) {
+			// One ECB block over the sample, RFC 9001 §5.4.3. ECB is a keystream
+			// generator here rather than an encryption mode - there is one block,
+			// it is never chained, and the first five bytes of it are the mask.
+			std::array<CryptoPP::byte, 16> block{};
+			Held->Block.ProcessBlock(reinterpret_cast<const CryptoPP::byte *>(sample.data()), block.data());
+			std::memcpy(out.data(), block.data(), MASK_BYTES);
+			core::SecureWipe(block);
+			return true;
 		}
-		return false;
+
+		// RFC 9001 §5.4.4: the first four bytes of the sample are the block
+		// counter, little-endian, and the remaining twelve are the nonce. The
+		// mask is the keystream, so five zero bytes are encrypted.
+		uint32_t counter = 0;
+		for (size_t index = 0; index < 4; index++) {
+			counter |= static_cast<uint32_t>(sample[index]) << (8 * index);
+		}
+		Held->Stream.Resynchronize(reinterpret_cast<const CryptoPP::byte *>(sample.data()) + 4, 12);
+		Held->Stream.Seek(static_cast<CryptoPP::lword>(counter) * 64);
+
+		const std::array<CryptoPP::byte, MASK_BYTES> zeros{};
+		Held->Stream.ProcessData(reinterpret_cast<CryptoPP::byte *>(out.data()), zeros.data(), MASK_BYTES);
+		return true;
 	}
 
 	bool Mask(
@@ -340,53 +437,6 @@ namespace engine::net::quic {
 		std::span<const std::byte> sample,
 		std::span<std::byte> out
 	) {
-		if (key.size() != KeyBytes(cipher) || sample.size() < SAMPLE_BYTES || out.size() != MASK_BYTES) {
-			return false;
-		}
-
-		switch (cipher) {
-		case HeaderCipher::Aes128:
-		case HeaderCipher::Aes256: {
-			// One ECB block over the sample, RFC 9001 §5.4.3. ECB is a keystream
-			// generator here rather than an encryption mode - there is one block,
-			// it is never chained, and the first five bytes of it are the mask.
-			CryptoPP::AES::Encryption engine(
-				reinterpret_cast<const CryptoPP::byte *>(key.data()), key.size()
-			);
-			std::array<CryptoPP::byte, 16> block{};
-			engine.ProcessBlock(reinterpret_cast<const CryptoPP::byte *>(sample.data()), block.data());
-			std::memcpy(out.data(), block.data(), MASK_BYTES);
-			core::SecureWipe(block);
-			return true;
-		}
-		case HeaderCipher::ChaCha20: {
-			// RFC 9001 §5.4.4: the first four bytes of the sample are the block
-			// counter, little-endian, and the remaining twelve are the nonce. The
-			// mask is the keystream, so five zero bytes are encrypted.
-			uint32_t counter = 0;
-			for (size_t index = 0; index < 4; index++) {
-				counter |= static_cast<uint32_t>(sample[index]) << (8 * index);
-			}
-
-			// `ChaChaTLS` rather than `ChaCha`: the original cipher takes a
-			// 64-bit nonce with a 64-bit counter, and RFC 8439's IETF variant -
-			// which is what RFC 9001 §5.4.4 names - splits it 96 and 32. The two
-			// are different functions of the same key, so the wrong one produces
-			// a mask that is wrong in a way nothing reports.
-			CryptoPP::ChaChaTLS::Encryption engine;
-			engine.SetKeyWithIV(
-				reinterpret_cast<const CryptoPP::byte *>(key.data()),
-				key.size(),
-				reinterpret_cast<const CryptoPP::byte *>(sample.data()) + 4,
-				12
-			);
-			engine.Seek(static_cast<CryptoPP::lword>(counter) * 64);
-
-			std::array<CryptoPP::byte, MASK_BYTES> zeros{};
-			engine.ProcessData(reinterpret_cast<CryptoPP::byte *>(out.data()), zeros.data(), MASK_BYTES);
-			return true;
-		}
-		}
-		return false;
+		return HeaderMasker(cipher, key).Mask(sample, out);
 	}
 }

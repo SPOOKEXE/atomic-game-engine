@@ -209,6 +209,11 @@ namespace engine::replication {
 
 	size_t QuicSession::Flush(double nowSeconds) {
 		ENGINE_PROFILE_CAT("QuicSession::Flush", core::ProfileCategory::Network);
+		Write(nowSeconds);
+		return SendWritten(nowSeconds);
+	}
+
+	void QuicSession::Write(double nowSeconds) {
 		StateApplied(nowSeconds);
 
 		while (!Waiting.empty() && Waiting.front().ReadyAtSeconds <= nowSeconds) {
@@ -223,7 +228,11 @@ namespace engine::replication {
 			Waiting.pop_front();
 		}
 
-		return Connection_->Flush(nowSeconds);
+		Connection_->Write(nowSeconds);
+	}
+
+	size_t QuicSession::SendWritten(double) {
+		return Connection_->SendWritten();
 	}
 
 	size_t QuicSession::DroppedAtFlush() const {
@@ -238,10 +247,7 @@ namespace engine::replication {
 	}
 
 	void QuicSession::Take() {
-		for (const net::quic::Arrival &arrival : Connection_->Inbound()) {
-			Arrived.push_back(arrival.Bytes);
-		}
-		Connection_->ClearInbound();
+		Connection_->TakeInbound(Arrived);
 	}
 
 	void QuicSession::ClearInbound() {

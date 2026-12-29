@@ -21,6 +21,7 @@
 #include <engine/net/LossyTransport.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/net/quic/Tls.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/replication/Connector.hpp>
 #include <engine/replication/Listener.hpp>
 #include <engine/replication/Protocol.hpp>
@@ -689,4 +690,87 @@ TEST_CASE(
 	pair.World.SetComponent(entity, schema.Id, &changed);
 	pair.Settle(235, 16);
 	CHECK(*static_cast<const double *>(pair.Replica.GetComponent(entity, schema.Id)) == 19);
+}
+
+TEST_CASE("many clients are written to at once and each holds the world", "[replication][quic][parallel]") {
+	RegisterTypes();
+	// A few workers whatever the machine has, or every session is written inline.
+	struct Pool {
+		Pool() {
+			engine::parallel::Jobs::Start(3);
+		}
+		~Pool() {
+			engine::parallel::Jobs::Stop();
+		}
+	} pool;
+	constexpr size_t CLIENTS = 7, ENTITIES = 300;
+	auto ends = MakeLoopbackTransport(CLIENTS + 1);
+	double now = 0.0;
+	ListenerSettings serving;
+	Listener server(*ends[0], serving);
+	server.Authority().Replicate(Name("endtoend_test.Spot"));
+	Store world("server");
+	world.Observe<Spot>();
+	std::vector<Entity> entities;
+	for (size_t index = 0; index < ENTITIES; index++) {
+		entities.push_back(world.Create());
+		world.Set(entities.back(), Spot{0.0f, static_cast<float>(index)});
+	}
+
+	struct Guest {
+		std::unique_ptr<Connector> Client;
+		std::unique_ptr<Store> Held;
+	};
+	std::vector<Guest> guests(CLIENTS);
+	for (size_t index = 0; index < CLIENTS; index++) {
+		guests[index].Client = std::make_unique<Connector>(*ends[index + 1], ends[0]->Local(), now);
+		guests[index].Held = std::make_unique<Store>("client");
+	}
+	uint64_t tick = 0;
+	const auto run = [&](int ticks, bool moving) {
+		for (int step = 0; step < ticks; step++) {
+			now += 1.0 / 60.0;
+			++tick;
+			if (moving)
+				for (size_t index = 0; index < ENTITIES; index++)
+					world.Set(entities[index], Spot{static_cast<float>(tick), static_cast<float>(index)});
+			server.Poll(now);
+			server.Publish(world, tick, now);
+			server.Advance(now);
+			world.ClearChanges();
+			for (Guest &guest : guests) {
+				if (guest.Client == nullptr) continue;
+				guest.Client->Poll(*guest.Held, now);
+				guest.Client->Advance(now);
+			}
+		}
+	};
+	const auto agree = [&] {
+		for (const Guest &guest : guests) {
+			if (guest.Client == nullptr) continue;
+			CHECK(guest.Client->Admitted());
+			size_t apart = 0;
+			for (const Entity entity : entities) {
+				const Spot *held = guest.Held->Get<Spot>(entity);
+				apart += held == nullptr || held->X != world.Get<Spot>(entity)->X;
+			}
+			CHECK(apart == 0);
+		}
+	};
+	run(200, true);
+	run(60, false);
+	CHECK(server.Count() == CLIENTS);
+	agree();
+
+	// One goes away. What comes from the rest still finds its session,
+	// before the server gives the lost one up and after.
+	guests[2] = {};
+	run(120, true);
+	run(60, false);
+	agree();
+	run(60 * 40, false);
+	CHECK(server.Count() == CLIENTS - 1);
+	run(30, true);
+	run(60, false);
+	agree();
 }

@@ -376,7 +376,10 @@ The predicting client runs the same bound module the authority runs.
 - On an authoritative update `client::ReconcileLocalPlayerPrediction` resets
   the copy to the acknowledged rows and replays `Step` for every
   unacknowledged input. More than `script::PREDICTION_REPLAY_WINDOW` (32)
-  unacknowledged inputs snap to the authority instead.
+  unacknowledged inputs snap to the authority instead. Nothing is replayed when
+  the acknowledged rows are, to within the wire's rounding, what the copy was
+  before those inputs, and no collider near it changed since
+  (`LocalPlayerPrediction::Trail`, `Confirmed`).
 - After the newest predicted `Step` (never per replayed input) the client
   runs `Animate` on the predicted state (`script::AnimatePredictedCharacter`),
   which drives tracks the client loaded itself; see

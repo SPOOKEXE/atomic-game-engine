@@ -40,15 +40,17 @@
 // exposes a raw keystream and nothing else should; it is here because the
 // protocol is defined in terms of one.
 //
-// Every function is a pure function of its arguments. Nothing here holds state,
-// reads a clock, or allocates on behalf of a caller: outputs are written into
-// spans the caller sized.
+// Every function is a pure function of its arguments, and nothing here reads a
+// clock. `PacketCipher` and `HeaderMasker` hold a key's schedule and nothing
+// else: no nonce, no packet number, no memory of what they sealed. Outputs are
+// written into spans the caller sized.
 //
 // @tier L11 · shared
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string_view>
 
@@ -381,6 +383,83 @@ namespace engine::net::quic {
 		std::span<const std::byte> sample,
 		std::span<std::byte> out
 	);
+
+	// One AEAD key, scheduled once and used for every packet under it.
+	//
+	// `Seal` and `Open` schedule the key on every call, which for a connection
+	// is the same work again for each packet of a key phase. This answers the
+	// same bytes and refuses the same lengths.
+	//
+	// **It holds no nonce**, so the rule at the top of this header stands: the
+	// caller names one for each packet and only a transport may.
+	//
+	// Not thread-safe. The key is wiped when this goes.
+	//
+	// @since v0.28
+	class PacketCipher {
+	  public:
+		// Holds no key and refuses everything.
+		PacketCipher();
+
+		// @param aead The suite.
+		// @param key  The AEAD key. One of the wrong length leaves this without
+		//        a key.
+		PacketCipher(Aead aead, std::span<const std::byte> key);
+
+		~PacketCipher();
+		PacketCipher(PacketCipher &&) noexcept;
+		PacketCipher &operator=(PacketCipher &&) noexcept;
+		PacketCipher(const PacketCipher &) = delete;
+		PacketCipher &operator=(const PacketCipher &) = delete;
+
+		// `quic::Seal` under this key.
+		bool Seal(
+			std::span<const std::byte> nonce,
+			std::span<const std::byte> associatedData,
+			std::span<const std::byte> plaintext,
+			std::span<std::byte> out
+		);
+
+		// `quic::Open` under this key. A refusal leaves the key usable, because
+		// the packet behind a forged one is as likely to be real.
+		bool Open(
+			std::span<const std::byte> nonce,
+			std::span<const std::byte> associatedData,
+			std::span<const std::byte> ciphertext,
+			std::span<std::byte> out
+		);
+
+	  private:
+		struct Schedule;
+		std::unique_ptr<Schedule> Held;
+	};
+
+	// One header-protection key, scheduled once. `PacketCipher`'s other half.
+	//
+	// @since v0.28
+	class HeaderMasker {
+	  public:
+		// Holds no key and refuses everything.
+		HeaderMasker();
+
+		// @param cipher The cipher.
+		// @param key    The header-protection key. One of the wrong length
+		//        leaves this without a key.
+		HeaderMasker(HeaderCipher cipher, std::span<const std::byte> key);
+
+		~HeaderMasker();
+		HeaderMasker(HeaderMasker &&) noexcept;
+		HeaderMasker &operator=(HeaderMasker &&) noexcept;
+		HeaderMasker(const HeaderMasker &) = delete;
+		HeaderMasker &operator=(const HeaderMasker &) = delete;
+
+		// `quic::Mask` under this key.
+		bool Mask(std::span<const std::byte> sample, std::span<std::byte> out);
+
+	  private:
+		struct Schedule;
+		std::unique_ptr<Schedule> Held;
+	};
 
 	// The key every Retry integrity tag is computed under. RFC 9001 §5.8, version
 	// 1. Fixed and public: what the tag proves is that the sender saw the

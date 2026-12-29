@@ -133,6 +133,8 @@ namespace engine::replication {
 		const net::Endpoint &Peer() const override;
 		bool Send(std::span<const std::byte> message, double nowSeconds) override;
 		size_t Flush(double nowSeconds) override;
+		void Write(double nowSeconds) override;
+		size_t SendWritten(double nowSeconds) override;
 		size_t DroppedAtFlush() const override;
 		bool Receive(std::span<const std::byte> datagram, double nowSeconds) override;
 		void ClearInbound() override;

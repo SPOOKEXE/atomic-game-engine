@@ -15,6 +15,8 @@
 #include <ngtcp2/ngtcp2.h>
 #include <span>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace engine::net::quic {
 
@@ -44,23 +46,24 @@ namespace engine::net::quic {
 		// which is where a key already is.
 		const int SUITE_TAG = 0;
 
-		// The key material behind one `ngtcp2_crypto_aead_ctx`.
+		// The most packets one flush writes for one connection.
+		constexpr size_t MAXIMUM_PACKETS_PER_FLUSH = 256;
+
+		// The most queued messages one frame carries. A tick sends many small
+		// ones, and each frame costs a header of its own.
+		constexpr size_t MAXIMUM_PIECES = 16;
+
+		// A burst larger than this gives its memory back once it has gone. A join
+		// writes hundreds of packets and the ticks after it a handful.
+		constexpr size_t KEPT_PACKET_BYTES = 32 * Transport::MAXIMUM_DATAGRAM_BYTES;
+
+		// What stands behind one `ngtcp2_crypto_aead_ctx` is a `PacketCipher`, and
+		// behind one `ngtcp2_crypto_cipher_ctx` a `HeaderMasker`: a key with its
+		// schedule made once, for every packet of its key phase.
 		//
 		// Allocated per installed key and freed in `delete_crypto_aead_ctx`,
 		// which is the lifetime ngtcp2 owns. Holding the key here rather than in
 		// the connection is what makes a key update a swap of one pointer.
-		struct AeadContext {
-			Aead Suite = Aead::Aes128Gcm;
-			std::array<std::byte, MAXIMUM_KEY_BYTES> Key{};
-			size_t Length = 0;
-		};
-
-		// The key material behind one `ngtcp2_crypto_cipher_ctx`.
-		struct HeaderContext {
-			HeaderCipher Cipher = HeaderCipher::Aes128;
-			std::array<std::byte, MAXIMUM_KEY_BYTES> Key{};
-			size_t Length = 0;
-		};
 
 		ngtcp2_tstamp Stamp(double seconds) {
 			if (!(seconds > 0.0)) {
@@ -197,6 +200,11 @@ namespace engine::net::quic {
 		// Whether packets went out at `Last` that ngtcp2 does not pace yet.
 		bool BurstOpen = false;
 
+		// Whether the last write left nothing to say. Until something is queued,
+		// something arrives or a timer falls due, the next one has nothing to
+		// add and is skipped: a host flushes more than once a tick.
+		bool Quiet = false;
+
 		// One outbound stream per channel, opened lazily.
 		//
 		// **The chunks are a deque and never a vector**, and that is load-bearing
@@ -212,16 +220,52 @@ namespace engine::net::quic {
 			// The stream offset the front chunk starts at.
 			uint64_t Base = 0;
 
-			// The stream offset everything below which has been handed to
-			// ngtcp2.
-			uint64_t Submitted = 0;
+			// The first chunk with bytes ngtcp2 has not been handed, and how many
+			// of its bytes it has. Everything before it waits for the peer only,
+			// and is not walked again for every packet.
+			size_t NextChunk = 0;
+			size_t NextOffset = 0;
 
 			// The stream offset everything below which the peer has
 			// acknowledged.
 			uint64_t Acknowledged = 0;
 
+			// The size of every chunk.
+			uint64_t Queued = 0;
+
 			// Whether the channel byte has been queued.
 			bool Opened = false;
+
+			void Push(std::vector<std::byte> chunk) {
+				Queued += chunk.size();
+				Chunks.push_back(std::move(chunk));
+			}
+
+			// Names what has not been handed over, from the first byte of it.
+			//
+			// @return How many of `pieces` were filled.
+			size_t Gather(std::span<ngtcp2_vec> pieces) const {
+				size_t count = 0;
+				size_t from = NextOffset;
+				for (size_t index = NextChunk; index < Chunks.size() && count < pieces.size(); index++) {
+					const std::vector<std::byte> &chunk = Chunks[index];
+					pieces[count].base =
+						reinterpret_cast<uint8_t *>(const_cast<std::byte *>(chunk.data() + from));
+					pieces[count].len = chunk.size() - from;
+					count++;
+					from = 0;
+				}
+				return count;
+			}
+
+			// Moves past bytes ngtcp2 took.
+			void Submit(size_t bytes) {
+				NextOffset += bytes;
+				while (NextChunk < Chunks.size() && NextOffset >= Chunks[NextChunk].size()) {
+					NextOffset -= Chunks[NextChunk].size();
+					NextChunk++;
+				}
+			}
 		};
 
 		std::array<Outbound, MAXIMUM_CHANNELS> Channels;
@@ -262,7 +306,16 @@ namespace engine::net::quic {
 		std::deque<std::vector<std::byte>> CryptoHeld;
 
 		std::vector<std::array<std::byte, CONNECTION_ID_BYTES>> Ids;
-		std::vector<std::byte> ScratchDatagram;
+		// Packets written and not yet taken by the wire: `PacketSizes` of them,
+		// end to end over the first `WrittenBytes` of `Written`.
+		//@{
+		std::vector<std::byte> Written;
+		size_t WrittenBytes = 0;
+		std::vector<size_t> PacketSizes;
+		//@}
+
+		// `PacketSizes` as views, for one `Transport::SendAll`.
+		std::vector<std::span<const std::byte>> Packets;
 		Statistics Counters;
 
 		Internals(Tls::Role role, ConnectionSettings settings)
@@ -320,6 +373,12 @@ namespace engine::net::quic {
 			Counters.Sent++;
 		}
 
+		// Fills packets with what is queued, into `Written`.
+		void WritePackets();
+
+		// Forgets the first `taken` packets of `Written`.
+		void ForgetPackets(size_t taken);
+
 		// Installs one direction's keys at one level.
 		int InstallKey(Level level, bool reading, std::span<const std::byte> secret);
 
@@ -350,13 +409,11 @@ namespace engine::net::quic {
 			size_t associatedLength
 		) {
 			(void)aead;
-			const auto *key = static_cast<const AeadContext *>(context->native_handle);
+			auto *key = static_cast<PacketCipher *>(context->native_handle);
 			if (key == nullptr) {
 				return NGTCP2_ERR_CALLBACK_FAILURE;
 			}
-			const bool sealed = Seal(
-				key->Suite,
-				{key->Key.data(), key->Length},
+			const bool sealed = key->Seal(
 				{reinterpret_cast<const std::byte *>(nonce), nonceLength},
 				{reinterpret_cast<const std::byte *>(associated), associatedLength},
 				{reinterpret_cast<const std::byte *>(plaintext), plaintextLength},
@@ -377,13 +434,11 @@ namespace engine::net::quic {
 			size_t associatedLength
 		) {
 			(void)aead;
-			const auto *key = static_cast<const AeadContext *>(context->native_handle);
+			auto *key = static_cast<PacketCipher *>(context->native_handle);
 			if (key == nullptr || ciphertextLength < TAG_BYTES) {
 				return NGTCP2_ERR_DECRYPT;
 			}
-			const bool opened = Open(
-				key->Suite,
-				{key->Key.data(), key->Length},
+			const bool opened = key->Open(
 				{reinterpret_cast<const std::byte *>(nonce), nonceLength},
 				{reinterpret_cast<const std::byte *>(associated), associatedLength},
 				{reinterpret_cast<const std::byte *>(ciphertext), ciphertextLength},
@@ -404,13 +459,11 @@ namespace engine::net::quic {
 			const uint8_t *sample
 		) {
 			(void)cipher;
-			const auto *key = static_cast<const HeaderContext *>(context->native_handle);
+			auto *key = static_cast<HeaderMasker *>(context->native_handle);
 			if (key == nullptr) {
 				return NGTCP2_ERR_CALLBACK_FAILURE;
 			}
-			const bool masked = Mask(
-				key->Cipher,
-				{key->Key.data(), key->Length},
+			const bool masked = key->Mask(
 				{reinterpret_cast<const std::byte *>(sample), SAMPLE_BYTES},
 				{reinterpret_cast<std::byte *>(dest), MASK_BYTES}
 			);
@@ -420,14 +473,14 @@ namespace engine::net::quic {
 		void OnDeleteAead(ngtcp2_conn *conn, ngtcp2_crypto_aead_ctx *context, void *user) {
 			(void)conn;
 			(void)user;
-			delete static_cast<AeadContext *>(context->native_handle);
+			delete static_cast<PacketCipher *>(context->native_handle);
 			context->native_handle = nullptr;
 		}
 
 		void OnDeleteCipher(ngtcp2_conn *conn, ngtcp2_crypto_cipher_ctx *context, void *user) {
 			(void)conn;
 			(void)user;
-			delete static_cast<HeaderContext *>(context->native_handle);
+			delete static_cast<HeaderMasker *>(context->native_handle);
 			context->native_handle = nullptr;
 		}
 
@@ -523,11 +576,7 @@ namespace engine::net::quic {
 						DeriveKeys(secret, inside->Handshake.Suite(), inside->Handshake.Header());
 					std::memcpy(ivOut, keys.Iv.data(), NONCE_BYTES);
 
-					auto *context = new AeadContext();
-					context->Suite = inside->Handshake.Suite();
-					context->Key = keys.Key;
-					context->Length = keys.KeyLength;
-					out->native_handle = context;
+					out->native_handle = new PacketCipher(inside->Handshake.Suite(), keys.KeySpan());
 				};
 
 			next(currentRead, readSecret, readIv, readContext);
@@ -656,20 +705,24 @@ namespace engine::net::quic {
 			(void)streamUser;
 			auto *inside = Of(user);
 			auto &reading = inside->Reading[stream];
-			reading.Bytes.insert(
-				reading.Bytes.end(),
-				reinterpret_cast<const std::byte *>(data),
-				reinterpret_cast<const std::byte *>(data) + length
-			);
+
+			// Read where it lies unless the front of a message already waits.
+			// Most messages are whole in one frame and are copied once.
+			std::span<const std::byte> bytes(reinterpret_cast<const std::byte *>(data), length);
+			const bool joined = !reading.Bytes.empty();
+			if (joined) {
+				reading.Bytes.insert(reading.Bytes.end(), bytes.begin(), bytes.end());
+				bytes = reading.Bytes;
+			}
 
 			// The channel is the first byte the stream ever carries. See
 			// `Connection.hpp` on why it is stated rather than derived from the
 			// stream id.
 			if (!reading.KnowsChannel) {
-				if (reading.Bytes.empty()) {
+				if (bytes.empty()) {
 					return 0;
 				}
-				reading.Channel = static_cast<uint8_t>(reading.Bytes[0]);
+				reading.Channel = static_cast<uint8_t>(bytes[0]);
 				if (reading.Channel >= MAXIMUM_CHANNELS) {
 					// A channel byte from the wire indexes an array, so it is
 					// range-checked before the cast and refused rather than
@@ -687,15 +740,16 @@ namespace engine::net::quic {
 					return NGTCP2_ERR_CALLBACK_FAILURE;
 				}
 				reading.KnowsChannel = true;
-				reading.Bytes.erase(reading.Bytes.begin());
+				// The first byte is alone here: nothing is held before it is read.
+				bytes = bytes.subspan(1);
 			}
 
 			// Length-framed messages, taken whole or held.
 			size_t at = 0;
-			while (reading.Bytes.size() - at >= LENGTH_BYTES) {
+			while (bytes.size() - at >= LENGTH_BYTES) {
 				size_t size = 0;
 				for (size_t index = 0; index < LENGTH_BYTES; index++) {
-					size = (size << 8) | static_cast<size_t>(reading.Bytes[at + index]);
+					size = (size << 8) | static_cast<size_t>(bytes[at + index]);
 				}
 				if (size > inside->Config.MaximumMessageBytes) {
 					// The length is the peer's and an allocation sized from it
@@ -707,16 +761,17 @@ namespace engine::net::quic {
 					);
 					return NGTCP2_ERR_CALLBACK_FAILURE;
 				}
-				if (reading.Bytes.size() - at - LENGTH_BYTES < size) {
+				if (bytes.size() - at - LENGTH_BYTES < size) {
 					break;
 				}
-				const auto from = reading.Bytes.begin() + static_cast<std::ptrdiff_t>(at + LENGTH_BYTES);
-				inside->Arrived.push_back(
-					{reading.Channel, true, {from, from + static_cast<std::ptrdiff_t>(size)}}
-				);
+				const std::span<const std::byte> message = bytes.subspan(at + LENGTH_BYTES, size);
+				inside->Arrived.push_back({reading.Channel, true, {message.begin(), message.end()}});
 				at += LENGTH_BYTES + size;
 			}
-			if (at > 0) {
+			if (!joined) {
+				const std::span<const std::byte> rest = bytes.subspan(at);
+				reading.Bytes.assign(rest.begin(), rest.end());
+			} else if (at > 0) {
 				reading.Bytes.erase(
 					reading.Bytes.begin(), reading.Bytes.begin() + static_cast<std::ptrdiff_t>(at)
 				);
@@ -766,9 +821,13 @@ namespace engine::net::quic {
 			// given a pointer to.
 			while (!channel.Chunks.empty() &&
 				   channel.Base + channel.Chunks.front().size() <= channel.Acknowledged) {
-				channel.Base += channel.Chunks.front().size();
-				inside->Backlog -= channel.Chunks.front().size();
+				const size_t size = channel.Chunks.front().size();
+				channel.Base += size;
+				channel.Queued -= size;
+				inside->Backlog -= size;
 				channel.Chunks.pop_front();
+				// Only what was handed over is acknowledged, so the cursor is past it.
+				channel.NextChunk--;
 			}
 			return 0;
 		}
@@ -831,18 +890,10 @@ namespace engine::net::quic {
 		ngtcp2_conn_set_initial_crypto_ctx(Conn, &InitialContext);
 
 		const auto aead = [](const PacketKeys &from) {
-			auto *context = new AeadContext();
-			context->Suite = Aead::Aes128Gcm;
-			context->Key = from.Key;
-			context->Length = from.KeyLength;
-			return context;
+			return new PacketCipher(Aead::Aes128Gcm, from.KeySpan());
 		};
 		const auto header = [](const PacketKeys &from) {
-			auto *context = new HeaderContext();
-			context->Cipher = HeaderCipher::Aes128;
-			context->Key = from.HeaderKey;
-			context->Length = from.HeaderKeyLength;
-			return context;
+			return new HeaderMasker(HeaderCipher::Aes128, from.HeaderKeySpan());
 		};
 
 		ngtcp2_crypto_aead_ctx readAead{aead(reading)};
@@ -879,18 +930,8 @@ namespace engine::net::quic {
 
 		const PacketKeys keys = DeriveKeys(secret, Handshake.Suite(), Handshake.Header());
 
-		auto *aead = new AeadContext();
-		aead->Suite = Handshake.Suite();
-		aead->Key = keys.Key;
-		aead->Length = keys.KeyLength;
-
-		auto *header = new HeaderContext();
-		header->Cipher = Handshake.Header();
-		header->Key = keys.HeaderKey;
-		header->Length = keys.HeaderKeyLength;
-
-		ngtcp2_crypto_aead_ctx aeadContext{aead};
-		ngtcp2_crypto_cipher_ctx headerContext{header};
+		ngtcp2_crypto_aead_ctx aeadContext{new PacketCipher(Handshake.Suite(), keys.KeySpan())};
+		ngtcp2_crypto_cipher_ctx headerContext{new HeaderMasker(Handshake.Header(), keys.HeaderKeySpan())};
 		const auto *iv = reinterpret_cast<const uint8_t *>(keys.Iv.data());
 
 		int result = 0;
@@ -1113,12 +1154,10 @@ namespace engine::net::quic {
 		// RFC 9001 §5.8's fixed key, which is public: the tag says a Retry was
 		// made by somebody who saw this client's first packet and nothing more.
 		// Without it installed every Retry fails and the connection with it.
-		auto *retryKey = new AeadContext();
-		retryKey->Suite = Aead::Aes128Gcm;
-		std::memcpy(retryKey->Key.data(), RETRY_KEY.data(), RETRY_KEY.size());
-		retryKey->Length = RETRY_KEY.size();
 		ngtcp2_crypto_aead retryAead{const_cast<int *>(&SUITE_TAG), TAG_BYTES};
-		ngtcp2_crypto_aead_ctx retryContext{retryKey};
+		ngtcp2_crypto_aead_ctx retryContext{
+			new PacketCipher(Aead::Aes128Gcm, std::as_bytes(std::span(RETRY_KEY)))
+		};
 		ngtcp2_conn_set_retry_aead(inside.Conn, &retryAead, &retryContext);
 
 		std::array<std::byte, CONNECTION_ID_BYTES> id{};
@@ -1250,6 +1289,7 @@ namespace engine::net::quic {
 		// receives twice inside one tick, or hands over a slightly older number,
 		// gets a refusal from nothing.
 		inside.MoveTo(nowSeconds);
+		inside.Quiet = false;
 
 		ngtcp2_pkt_info info{};
 		const int result = ngtcp2_conn_read_pkt(
@@ -1349,20 +1389,23 @@ namespace engine::net::quic {
 		auto &outbound = inside.Channels[channel];
 		if (!outbound.Opened) {
 			// The channel byte, once, before anything else on this stream.
-			outbound.Chunks.push_back({static_cast<std::byte>(channel)});
+			outbound.Push({static_cast<std::byte>(channel)});
 			outbound.Opened = true;
 			inside.Backlog += 1;
 		}
 
-		std::vector<std::byte> framed;
-		framed.reserve(LENGTH_BYTES + message.size());
+		std::array<std::byte, LENGTH_BYTES> prefix{};
 		for (size_t index = 0; index < LENGTH_BYTES; index++) {
 			const auto shift = static_cast<unsigned>(8 * (LENGTH_BYTES - 1 - index));
-			framed.push_back(static_cast<std::byte>((message.size() >> shift) & 0xff));
+			prefix[index] = static_cast<std::byte>((message.size() >> shift) & 0xff);
 		}
+		std::vector<std::byte> framed;
+		framed.reserve(LENGTH_BYTES + message.size());
+		framed.insert(framed.end(), prefix.begin(), prefix.end());
 		framed.insert(framed.end(), message.begin(), message.end());
 		inside.Backlog += framed.size();
-		outbound.Chunks.push_back(std::move(framed));
+		outbound.Push(std::move(framed));
+		inside.Quiet = false;
 		inside.Counters.Messages++;
 		return true;
 	}
@@ -1399,28 +1442,37 @@ namespace engine::net::quic {
 		framed.push_back(static_cast<std::byte>(channel));
 		framed.insert(framed.end(), message.begin(), message.end());
 		inside.PendingDatagrams.push_back(std::move(framed));
+		inside.Quiet = false;
 		return true;
 	}
 
 	size_t Connection::Flush(double nowSeconds) {
-		ENGINE_PROFILE_CAT("quic::Connection::Flush", core::ProfileCategory::Network);
+		Write(nowSeconds);
+		return SendWritten();
+	}
+
+	void Connection::Write(double nowSeconds) {
+		ENGINE_PROFILE_CAT("quic::Connection::Write", core::ProfileCategory::Network);
 
 		Internals &inside = *Inside;
 		inside.DroppedAtFlush = 0;
 		if (inside.Conn == nullptr || inside.Phase == ConnectionState::Closed) {
-			return 0;
+			inside.ForgetPackets(inside.PacketSizes.size());
+			return;
 		}
 		inside.MoveTo(nowSeconds);
 
 		// The expiry timer is driven off the tick rather than off a thread, which
 		// is the whole reason ngtcp2 was the library.
 		if (ngtcp2_conn_get_expiry(inside.Conn) <= inside.Last) {
+			inside.Quiet = false;
 			const int result = ngtcp2_conn_handle_expiry(inside.Conn, inside.Last);
 			if (result != 0) {
 				inside.Fail(ngtcp2_strerror(result));
-				return 0;
+				return;
 			}
 		}
+		if (inside.Quiet) return;
 
 		// Open a stream for every channel that has something and does not have
 		// one yet. Before the handshake there is no credit, so this simply does
@@ -1437,169 +1489,9 @@ namespace engine::net::quic {
 			}
 		}
 
-		inside.ScratchDatagram.resize(Transport::MAXIMUM_DATAGRAM_BYTES);
-		size_t sent = 0;
-
-		// Which kind of packet goes next.
-		//
-		// **Control streams before unreliable messages.** Every channel not marked
-		// bulk carries something small whose delay is visible - an input, an
-		// acknowledgement, a portal handoff message - while a lost or late
-		// unreliable message is replaced by the next one. Draining every queued
-		// datagram first let a congested window go entirely to deltas, and a
-		// control message waited seconds behind them under loss.
-		//
-		// **Bulk streams take turns with unreliable messages**, so neither a join
-		// snapshot nor the deltas beside it can hold the other still. A channel
-		// blocked on the peer's window is skipped for the rest of this flush
-		// rather than ending it for every other channel.
-		std::array<bool, MAXIMUM_CHANNELS> blocked{};
-		bool datagramTurn = true;
-		const auto bulk = [&](uint8_t channel) { return (inside.Config.BulkChannels >> channel & 1u) != 0; };
-		for (int guard = 0; guard < 256; guard++) {
-			ngtcp2_pkt_info info{};
-			ngtcp2_ssize written = 0;
-
-			// One stream per call, round-robined by taking the first with
-			// unsubmitted bytes among the channels of one priority. ngtcp2 packs
-			// what it can and reports how much of the vector it took.
-			int64_t stream = -1;
-			std::array<ngtcp2_vec, 4> vectors{};
-			size_t count = 0;
-			uint8_t chosen = 0;
-			const auto pick = [&](bool bulkChannels) {
-				for (uint8_t step = 0; step < MAXIMUM_CHANNELS; step++) {
-					const auto channel = static_cast<uint8_t>((inside.NextChannel + step) % MAXIMUM_CHANNELS);
-					auto &outbound = inside.Channels[channel];
-					if (outbound.Stream < 0 || blocked[channel] || bulk(channel) != bulkChannels) {
-						continue;
-					}
-					uint64_t at = outbound.Base;
-					for (const std::vector<std::byte> &chunk : outbound.Chunks) {
-						if (count == vectors.size()) {
-							break;
-						}
-						const uint64_t end = at + chunk.size();
-						if (end > outbound.Submitted) {
-							const size_t from =
-								outbound.Submitted > at ? static_cast<size_t>(outbound.Submitted - at) : 0;
-							vectors[count].base =
-								reinterpret_cast<uint8_t *>(const_cast<std::byte *>(chunk.data() + from));
-							vectors[count].len = chunk.size() - from;
-							count++;
-						}
-						at = end;
-					}
-					if (count > 0) {
-						stream = outbound.Stream;
-						chosen = channel;
-						return;
-					}
-				}
-			};
-			pick(false);
-			bool sendDatagram = false;
-			if (count == 0) {
-				pick(true);
-				sendDatagram = !inside.PendingDatagrams.empty() && (count == 0 || datagramTurn);
-				datagramTurn = !sendDatagram;
-			}
-
-			if (sendDatagram) {
-				const std::vector<std::byte> &next = inside.PendingDatagrams.front();
-				ngtcp2_vec vector{
-					reinterpret_cast<uint8_t *>(const_cast<std::byte *>(next.data())), next.size()
-				};
-				int accepted = 0;
-				written = ngtcp2_conn_writev_datagram(
-					inside.Conn,
-					nullptr,
-					&info,
-					reinterpret_cast<uint8_t *>(inside.ScratchDatagram.data()),
-					inside.ScratchDatagram.size(),
-					&accepted,
-					NGTCP2_WRITE_DATAGRAM_FLAG_NONE,
-					inside.NextDatagramId,
-					&vector,
-					1,
-					inside.Last
-				);
-				if (accepted != 0) {
-					inside.NextDatagramId++;
-					inside.PendingDatagrams.pop_front();
-					inside.Counters.Datagrams++;
-				} else if (written == NGTCP2_ERR_INVALID_STATE) {
-					// The peer offered no datagram support. Refused rather than
-					// held, because nothing will ever carry it.
-					ENGINE_WARN(
-						"the peer offers no datagram support; dropping {} queued unreliable message(s)",
-						inside.PendingDatagrams.size()
-					);
-					inside.Counters.DatagramsRefused += static_cast<uint64_t>(inside.PendingDatagrams.size());
-					inside.PendingDatagrams.clear();
-					continue;
-				}
-			} else {
-				if (count > 0) inside.NextChannel = static_cast<uint8_t>((chosen + 1) % MAXIMUM_CHANNELS);
-				ngtcp2_ssize taken = 0;
-				written = ngtcp2_conn_writev_stream(
-					inside.Conn,
-					nullptr,
-					&info,
-					reinterpret_cast<uint8_t *>(inside.ScratchDatagram.data()),
-					inside.ScratchDatagram.size(),
-					&taken,
-					NGTCP2_WRITE_STREAM_FLAG_NONE,
-					stream,
-					count > 0 ? vectors.data() : nullptr,
-					count,
-					inside.Last
-				);
-				if (taken > 0) {
-					inside.Channels[chosen].Submitted += static_cast<uint64_t>(taken);
-				}
-				if (written == NGTCP2_ERR_STREAM_DATA_BLOCKED || written == NGTCP2_ERR_STREAM_SHUT_WR) {
-					// The peer's window is full for this channel. Nothing else
-					// can go out for it until an acknowledgement opens it, and
-					// the other channels are unaffected - which is exactly the
-					// isolation the streams exist for.
-					//
-					// Rate-limited: this is a per-tick path and a blocked channel
-					// stays blocked for as long as the peer takes to acknowledge.
-					ENGINE_DEBUG_EVERY(1.0, "channel {} is blocked on the peer's window", chosen);
-					blocked[chosen] = true;
-					continue;
-				}
-			}
-
-			if (written == 0) {
-				break;
-			}
-			if (written < 0) {
-				if (ngtcp2_err_is_fatal(static_cast<int>(written))) {
-					inside.Fail(ngtcp2_strerror(static_cast<int>(written)));
-				}
-				break;
-			}
-
-			const std::span<const std::byte> packet{
-				inside.ScratchDatagram.data(), static_cast<size_t>(written)
-			};
-			const TransportStatus status = Wire->Send(Address, packet);
-			if (status == TransportStatus::Ok) {
-				inside.Counters.Sent++;
-				sent++;
-			} else {
-				inside.Counters.Undeliverable++;
-				ENGINE_WARN_EVERY(
-					1.0,
-					"the transport refused a {} byte packet: status {}",
-					packet.size(),
-					static_cast<int>(status)
-				);
-				break;
-			}
-		}
+		// **Nothing new while packets still wait for the wire.** They hold older
+		// packet numbers, and a wire that would not take them takes no more.
+		if (inside.PacketSizes.empty()) inside.WritePackets();
 
 		// **Anything unreliable that did not fit is dropped rather than held.**
 		// A late position update is worse than a dropped one, because the next
@@ -1616,7 +1508,240 @@ namespace engine::net::quic {
 		if (inside.Phase == ConnectionState::Closing && ngtcp2_conn_in_draining_period(inside.Conn)) {
 			inside.Phase = ConnectionState::Closed;
 		}
+	}
+
+	void Connection::Internals::WritePackets() {
+		// Which kind of data goes next.
+		//
+		// **Control streams before unreliable messages.** Every channel not marked
+		// bulk carries something small whose delay is visible - an input, an
+		// acknowledgement, a portal handoff message - while a lost or late
+		// unreliable message is replaced by the next one. Draining every queued
+		// datagram first let a congested window go entirely to deltas, and a
+		// control message waited seconds behind them under loss.
+		//
+		// **Bulk streams take turns with unreliable messages**, so neither a join
+		// snapshot nor the deltas beside it can hold the other still. A turn ends
+		// when something of it went out and not when it was offered, or a kind
+		// that never fits behind the other would lose every turn. A channel
+		// blocked on the peer's window is skipped for the rest of this flush
+		// rather than ending it for every other channel.
+		std::array<bool, MAXIMUM_CHANNELS> blocked{};
+		bool datagramTurn = true;
+		const auto bulk = [this](uint8_t channel) { return (Config.BulkChannels >> channel & 1u) != 0; };
+
+		// **A packet is filled before it is sealed.** Each one costs a seal, a
+		// header, a tag and its share of a system call whatever it carries, so
+		// ngtcp2 is told that more may come and closes a packet when nothing
+		// else fits or nothing else waits. Not during the handshake, whose
+		// packets are padded and joined by rules of their own.
+		const bool filling = Phase == ConnectionState::Established;
+
+		// Whether ngtcp2 holds an unfinished packet at the end of `Written`. It
+		// then takes no other call and no other buffer until that one is closed.
+		bool unfinished = false;
+		ngtcp2_pkt_info info{};
+		Quiet = false;
+
+		while (unfinished || PacketSizes.size() < MAXIMUM_PACKETS_PER_FLUSH) {
+			if (!unfinished) {
+				info = {};
+				const size_t needed = WrittenBytes + Transport::MAXIMUM_DATAGRAM_BYTES;
+				if (Written.size() < needed) Written.resize(needed);
+			}
+			auto *const packet = reinterpret_cast<uint8_t *>(Written.data() + WrittenBytes);
+			constexpr size_t ROOM = Transport::MAXIMUM_DATAGRAM_BYTES;
+
+			// One stream per call, round-robined by taking the first with
+			// unsubmitted bytes among the channels of one priority. ngtcp2 packs
+			// what it can and reports how much of the vector it took.
+			std::array<ngtcp2_vec, MAXIMUM_PIECES> pieces{};
+			size_t count = 0;
+			uint8_t chosen = 0;
+			const auto pick = [&](bool bulkChannels) {
+				for (uint8_t step = 0; step < MAXIMUM_CHANNELS && count == 0; step++) {
+					const auto channel = static_cast<uint8_t>((NextChannel + step) % MAXIMUM_CHANNELS);
+					const Outbound &outbound = Channels[channel];
+					if (outbound.Stream < 0 || blocked[channel] || bulk(channel) != bulkChannels) {
+						continue;
+					}
+					count = outbound.Gather(pieces);
+					chosen = channel;
+				}
+			};
+			pick(false);
+			bool sendDatagram = false;
+			if (count == 0) {
+				pick(true);
+				sendDatagram = !PendingDatagrams.empty() && (count == 0 || datagramTurn);
+			}
+
+			ngtcp2_ssize written = 0;
+			if (sendDatagram) {
+				const std::vector<std::byte> &next = PendingDatagrams.front();
+				const ngtcp2_vec whole{
+					reinterpret_cast<uint8_t *>(const_cast<std::byte *>(next.data())), next.size()
+				};
+				int accepted = 0;
+				written = ngtcp2_conn_writev_datagram(
+					Conn,
+					nullptr,
+					&info,
+					packet,
+					ROOM,
+					&accepted,
+					filling ? NGTCP2_WRITE_DATAGRAM_FLAG_MORE : NGTCP2_WRITE_DATAGRAM_FLAG_NONE,
+					NextDatagramId,
+					&whole,
+					1,
+					Last
+				);
+				if (accepted != 0) {
+					NextDatagramId++;
+					PendingDatagrams.pop_front();
+					Counters.Datagrams++;
+					datagramTurn = false;
+				} else if (written == NGTCP2_ERR_INVALID_STATE || written == NGTCP2_ERR_INVALID_ARGUMENT) {
+					// The peer offered no datagram support, or less of it than
+					// `SendUnreliable` measured against. Refused rather than
+					// held, because nothing will ever carry it. ngtcp2 answers
+					// this before it touches a packet.
+					ENGINE_WARN(
+						"the peer takes no such datagram; dropping {} queued unreliable message(s)",
+						PendingDatagrams.size()
+					);
+					Counters.DatagramsRefused += static_cast<uint64_t>(PendingDatagrams.size());
+					PendingDatagrams.clear();
+					continue;
+				}
+			} else {
+				ngtcp2_ssize taken = 0;
+				written = ngtcp2_conn_writev_stream(
+					Conn,
+					nullptr,
+					&info,
+					packet,
+					ROOM,
+					&taken,
+					filling && count > 0 ? NGTCP2_WRITE_STREAM_FLAG_MORE : NGTCP2_WRITE_STREAM_FLAG_NONE,
+					count > 0 ? Channels[chosen].Stream : -1,
+					count > 0 ? pieces.data() : nullptr,
+					count,
+					Last
+				);
+				if (taken > 0) {
+					Channels[chosen].Submit(static_cast<size_t>(taken));
+					NextChannel = static_cast<uint8_t>((chosen + 1) % MAXIMUM_CHANNELS);
+					if (bulk(chosen)) datagramTurn = true;
+				}
+				if (written == NGTCP2_ERR_STREAM_DATA_BLOCKED || written == NGTCP2_ERR_STREAM_SHUT_WR ||
+					written == NGTCP2_ERR_STREAM_NOT_FOUND) {
+					// The peer's window is full for this channel. Nothing else
+					// can go out for it until an acknowledgement opens it, and
+					// the other channels are unaffected - which is exactly the
+					// isolation the streams exist for.
+					//
+					// A stream the peer told this end to stop is the same for the
+					// others. **It must not end the loop**: ngtcp2 may hold a
+					// packet half filled, and aborts on the next call of another
+					// kind if that one is never closed.
+					//
+					// Rate-limited: this is a per-tick path and a blocked channel
+					// stays blocked for as long as the peer takes to acknowledge.
+					ENGINE_DEBUG_EVERY(1.0, "channel {} is blocked on the peer's window", chosen);
+					blocked[chosen] = true;
+					// Asked to fill, ngtcp2 keeps what it had begun.
+					unfinished = filling;
+					continue;
+				}
+			}
+
+			if (written == NGTCP2_ERR_WRITE_MORE) {
+				unfinished = true;
+				continue;
+			}
+			unfinished = false;
+			if (written == 0) {
+				// The path takes no more now, or there is no more. Only the second
+				// makes the next flush pointless: a window that opens says so by
+				// an arrival or a timer, but what waits here has to be offered.
+				Quiet = filling && count == 0 && !sendDatagram;
+				break;
+			}
+			if (written < 0) {
+				if (ngtcp2_err_is_fatal(static_cast<int>(written))) {
+					Fail(ngtcp2_strerror(static_cast<int>(written)));
+				}
+				break;
+			}
+			PacketSizes.push_back(static_cast<size_t>(written));
+			WrittenBytes += static_cast<size_t>(written);
+		}
+	}
+
+	size_t Connection::SendWritten() {
+		Internals &inside = *Inside;
+		if (inside.PacketSizes.empty()) return 0;
+		ENGINE_PROFILE_CAT("quic::Connection::SendWritten", core::ProfileCategory::Network);
+
+		inside.Packets.clear();
+		std::span<const std::byte> rest =
+			std::span<const std::byte>(inside.Written).first(inside.WrittenBytes);
+		for (const size_t size : inside.PacketSizes) {
+			inside.Packets.push_back(rest.first(size));
+			rest = rest.subspan(size);
+		}
+
+		size_t sent = 0;
+		size_t passed = 0;
+		while (passed < inside.Packets.size()) {
+			const Transport::Handed handed =
+				Wire->SendAll(Address, std::span(inside.Packets).subspan(passed));
+			sent += handed.Count;
+			passed += handed.Count;
+			if (handed.Status == TransportStatus::Ok) break;
+			if (handed.Status == TransportStatus::Full) {
+				// A moment's refusal. What is left keeps its place and goes first
+				// next time, since ngtcp2 counts it as sent already.
+				ENGINE_WARN_EVERY(
+					1.0, "the transport is full; {} packets wait for it", inside.Packets.size() - passed
+				);
+				break;
+			}
+
+			// This one will never go. Loss recovery answers for what it carried.
+			ENGINE_WARN_EVERY(
+				1.0,
+				"the transport refused a {} byte packet: status {}",
+				inside.Packets[passed].size(),
+				static_cast<int>(handed.Status)
+			);
+			const size_t lost = handed.Status == TransportStatus::Closed ? inside.Packets.size() - passed : 1;
+			inside.Counters.Undeliverable += lost;
+			passed += lost;
+		}
+		inside.Packets.clear();
+		inside.Counters.Sent += sent;
+		inside.ForgetPackets(passed);
 		return sent;
+	}
+
+	void Connection::Internals::ForgetPackets(size_t taken) {
+		if (taken == 0) return;
+		if (taken < PacketSizes.size()) {
+			// The wire filled part way. Rare, so what is left moves to the front.
+			const auto end = PacketSizes.begin() + static_cast<std::ptrdiff_t>(taken);
+			size_t bytes = 0;
+			for (auto size = PacketSizes.begin(); size != end; ++size)
+				bytes += *size;
+			std::memmove(Written.data(), Written.data() + bytes, WrittenBytes - bytes);
+			WrittenBytes -= bytes;
+			PacketSizes.erase(PacketSizes.begin(), end);
+			return;
+		}
+		PacketSizes.clear();
+		WrittenBytes = 0;
+		if (Written.size() > KEPT_PACKET_BYTES) std::vector<std::byte>().swap(Written);
 	}
 
 	size_t Connection::DroppedAtFlush() const {
@@ -1650,6 +1775,12 @@ namespace engine::net::quic {
 	}
 
 	void Connection::ClearInbound() {
+		Inside->Arrived.clear();
+	}
+
+	void Connection::TakeInbound(std::vector<std::vector<std::byte>> &messages) {
+		for (Arrival &arrival : Inside->Arrived)
+			messages.push_back(std::move(arrival.Bytes));
 		Inside->Arrived.clear();
 	}
 
@@ -1712,10 +1843,7 @@ namespace engine::net::quic {
 
 	uint64_t Connection::QueuedBytes(uint8_t channel) const {
 		if (channel >= MAXIMUM_CHANNELS) return 0;
-		uint64_t queued = 0;
-		for (const std::vector<std::byte> &chunk : Inside->Channels[channel].Chunks)
-			queued += chunk.size();
-		return queued;
+		return Inside->Channels[channel].Queued;
 	}
 
 	// --- what a listener needs before it has a connection --------------------
@@ -1835,9 +1963,7 @@ namespace engine::net::quic {
 		const auto issued = cookie.Issue(nowSeconds, from, RetryEvidence(header.dcid, chosen));
 		token.insert(token.end(), issued.begin(), issued.end());
 
-		AeadContext key;
-		std::memcpy(key.Key.data(), RETRY_KEY.data(), RETRY_KEY.size());
-		key.Length = RETRY_KEY.size();
+		PacketCipher key(Aead::Aes128Gcm, std::as_bytes(std::span(RETRY_KEY)));
 		const ngtcp2_crypto_aead aead{const_cast<int *>(&SUITE_TAG), TAG_BYTES};
 		const ngtcp2_crypto_aead_ctx context{&key};
 		const ngtcp2_ssize written = ngtcp2_pkt_write_retry(

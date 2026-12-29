@@ -1138,3 +1138,88 @@ TEST_CASE("the buffer lists what may stand elsewhere than at the last look", "[r
 	buffer.Translate(Vector3{1.0f, 0.0f, 0.0f});
 	CHECK_FALSE(buffer.TakeMoved(moved));
 }
+
+TEST_CASE("a buffer told only what changed answers as one told everything", "[replication][interpolation]") {
+	SnapshotBuffer whole(Steady());
+	SnapshotBuffer sparse(Steady());
+	constexpr Entity STILL{2}, STARTS{3}, RETURNS{4}, OWN{5}, GOES{6};
+	const std::vector<Entity> all{MOVER, STILL, STARTS, RETURNS, OWN, GOES};
+	// Longer at rest than the history is kept, and longer than a prune takes.
+	constexpr uint64_t START = 45, LAST = 90, LET_GO = 60, GONE = 70;
+	const auto at = [&](Entity entity, uint64_t tick) {
+		if (entity == MOVER) return At(static_cast<double>(tick));
+		if (entity == STARTS) return At(tick < START ? 0.0 : static_cast<double>(tick - START));
+		if (entity == RETURNS) return At(tick % 20 < 4 ? static_cast<double>(tick % 20) : 0.0);
+		return At(static_cast<double>(entity.Id));
+	};
+	whole.Predict(OWN);
+	sparse.Predict(OWN);
+
+	uint64_t before = 0;
+	size_t left = 0;
+	for (uint64_t tick = 1; tick <= LAST; tick++) {
+		// Lost ticks, one alone and a few together.
+		if (tick % 13 == 5 || (tick > 50 && tick < 54)) continue;
+		if (tick == LET_GO) {
+			whole.Predict(engine::ecs::NULL_ENTITY);
+			sparse.Predict(engine::ecs::NULL_ENTITY);
+			// What was predicted is in no tick, so the next one names everything.
+			CHECK_FALSE(sparse.KeepsStanding());
+		}
+		whole.RecordTick(tick, 2 * tick);
+		sparse.RecordTick(tick, 2 * tick);
+		const bool every = !sparse.KeepsStanding();
+		for (const Entity entity : all) {
+			if (entity == GOES && tick >= GONE) {
+				whole.Forget(entity);
+				sparse.Forget(entity);
+				continue;
+			}
+			const CFrame now = at(entity, tick);
+			whole.Record(tick, entity, now);
+			if (every || now.Position.X != at(entity, before).Position.X)
+				sparse.Record(tick, entity, now);
+			else
+				left++;
+		}
+		if (every) sparse.KeepStanding();
+		CHECK(sparse.KeepsStanding());
+
+		// The same tick once more, with the still one put elsewhere for good.
+		if (tick == 30) {
+			whole.RecordTick(tick, 2 * tick + 1);
+			sparse.RecordTick(tick, 2 * tick + 1);
+			for (const Entity entity : all)
+				whole.Record(tick, entity, entity == STARTS ? At(-3.0) : at(entity, tick));
+			sparse.Record(tick, STARTS, At(-3.0));
+			// And back on the next one, which both have to be told.
+			whole.Record(tick + 1, STARTS, at(STARTS, tick + 1));
+			sparse.Record(tick + 1, STARTS, at(STARTS, tick + 1));
+			for (const Entity entity : all)
+				whole.Record(tick + 1, entity, at(entity, tick + 1));
+			sparse.Record(tick + 1, MOVER, at(MOVER, tick + 1));
+			sparse.Record(tick + 1, RETURNS, at(RETURNS, tick + 1));
+			before = ++tick;
+		}
+		before = tick;
+
+		for (int frame = 0; frame < FRAMES_PER_TICK; frame++) {
+			whole.Advance(FRAME_SECONDS);
+			sparse.Advance(FRAME_SECONDS);
+			for (const Entity entity : all) {
+				const auto expected = whole.Sample(entity);
+				const auto drawn = sparse.Sample(entity);
+				INFO("entity " << entity.Id << " after tick " << tick << ", frame " << frame);
+				REQUIRE(drawn.has_value() == expected.has_value());
+				if (drawn) REQUIRE(drawn->Position.X == expected->Position.X);
+				CHECK(sparse.Latest(entity).has_value() == whole.Latest(entity).has_value());
+			}
+		}
+	}
+	CHECK(sparse.Stats().Interpolated == whole.Stats().Interpolated);
+	CHECK(sparse.Stats().Held == whole.Stats().Held);
+	CHECK(left > 100);
+
+	sparse.Clear();
+	CHECK_FALSE(sparse.KeepsStanding());
+}

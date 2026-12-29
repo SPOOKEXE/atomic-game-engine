@@ -180,6 +180,10 @@ namespace engine::net {
 		//         datagram that was lost or delayed on the way.
 		TransportStatus Send(const Endpoint &to, std::span<const std::byte> datagram) override;
 
+		// Hands the whole batch on while nothing is wrong with the link, and
+		// offers them one at a time when something is.
+		Handed SendAll(const Endpoint &to, std::span<const std::span<const std::byte>> datagrams) override;
+
 		// Takes the next datagram that survived and is due.
 		//
 		// Drains past anything lost, so a caller polling until `Empty` sees

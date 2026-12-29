@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -176,6 +177,44 @@ namespace {
 		CHECK(pair.Second->Open());
 	}
 
+	// A batch is the same datagrams `Send` would have carried one by one, and
+	// more of them than one system call takes.
+	void SendsTogether(Pair &pair) {
+		std::vector<std::vector<std::byte>> sent;
+		for (size_t index = 0; index < 100; index++)
+			sent.emplace_back(index * 7 % 300, static_cast<std::byte>(index));
+		std::vector<std::span<const std::byte>> batch(sent.begin(), sent.end());
+		const Transport::Handed whole = pair.First->SendAll(Reachable(*pair.Second), batch);
+		CHECK(whole.Status == TransportStatus::Ok);
+		REQUIRE(whole.Count == sent.size());
+		std::vector<std::byte> received;
+		for (const std::vector<std::byte> &expected : sent) {
+			const Transport::Inbound inbound = Await(*pair.Second, received);
+			REQUIRE(inbound.Status == TransportStatus::Ok);
+			CHECK(inbound.From == Reachable(*pair.First));
+			CHECK(received == expected);
+		}
+
+		// It stops at the first that is refused and says which and why.
+		const std::vector<std::byte> oversized(Transport::MAXIMUM_DATAGRAM_BYTES + 1, std::byte{0xAB});
+		batch[40] = oversized;
+		const Transport::Handed cut = pair.First->SendAll(Reachable(*pair.Second), batch);
+		CHECK(cut.Status == TransportStatus::TooLarge);
+		CHECK(cut.Count == 40);
+		for (size_t index = 0; index < cut.Count; index++) {
+			REQUIRE(Await(*pair.Second, received).Status == TransportStatus::Ok);
+			CHECK(received == sent[index]);
+		}
+		CHECK(pair.Second->Receive(received).Status == TransportStatus::Empty);
+
+		CHECK(pair.First->SendAll(Reachable(*pair.Second), {}).Status == TransportStatus::Ok);
+		CHECK(pair.First->SendAll(Endpoint{}, batch).Status == TransportStatus::Unreachable);
+		pair.First->Close();
+		const Transport::Handed closed = pair.First->SendAll(Reachable(*pair.Second), batch);
+		CHECK(closed.Status == TransportStatus::Closed);
+		CHECK(closed.Count == 0);
+	}
+
 	// The single-player claim rests on: the loopback carries the same bytes
 	// through the same framing as the socket, so single-player is not a path
 	// that skips it.
@@ -210,6 +249,9 @@ namespace {
 TEST_CASE("the loopback carries datagrams", "[net][transport]") {
 	Pair pair = Loopback();
 
+	SECTION("a batch arrives whole, in order, up to the first refused") {
+		SendsTogether(pair);
+	}
 	SECTION("a datagram makes the round trip") {
 		RoundTrip(pair);
 	}
@@ -236,6 +278,9 @@ TEST_CASE("a udp socket carries the same datagrams", "[net][transport]") {
 		return;
 	}
 
+	SECTION("a batch arrives whole, in order, up to the first refused") {
+		SendsTogether(pair);
+	}
 	SECTION("a datagram makes the round trip") {
 		RoundTrip(pair);
 	}

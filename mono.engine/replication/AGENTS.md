@@ -165,8 +165,18 @@ world decided it (layout results, keyboard focus, cameras).
 - Above `ParallelClientThreshold` clients are published on several threads. A lane writes only its own client and
   scratch, and the bytes must not depend on the lane (`engine.replication.publishlanes`). Host hooks must be safe to
   call concurrently and must not write.
+- `Listener::Publish` seals the packets of each QUIC session in jobs (`SessionPort::Write`). The socket and the authority
+  are used by the owner alone, before and after, in the order of `Peers`.
 - Worker code has no `ENGINE_PROFILE` scope, because `FrameGraph` drops it. Add to the lane's counters instead.
-- `Capture` builds a whole world, so joins stay on the owning thread under `JoinsPerTick`.
+- A changed row that is no pose is written once for all clients in `EncodeRows`, from `ParallelClientThreshold`
+  clients on. `engine.replication.sharedwork` holds the bytes against each client writing its
+  own.
+- A blob has two halves. `CopyImage` reads the world, so it stays on the owning thread under `JoinsPerTick`.
+  `PackImage` writes and compresses the copy on a worker. Clients owed the same rows in one publish share one image.
+- `ResolveCrossings` keeps its answers until a registry or a declaration changes. Whatever it reads must move one of the
+  three revisions it compares.
+- A big type gets a `ContentRevision`. Without one, a type whose mutable pointer escaped is encoded whole every tick to
+  see whether it changed, and an audit writes it out for every client.
 
 ## The audit
 
@@ -182,6 +192,8 @@ world decided it (layout results, keyboard focus, cameras).
 - Prediction is the local player and nothing else. Nothing replays an input for a row the client does not own.
 - `SnapshotBuffer` draws the rest late, and refuses the predicted entity and the predicted index range. One entity must
   never get both: the delay would put back the lag prediction removes.
+- After `SnapshotBuffer::KeepStanding` a host records only the bodies that changed. It then has to name each body that
+  went to `Forget`, and record all of them again when it lost track or `KeepsStanding` says no.
 - A body may be dead-reckoned when the buffer runs dry only if it has a `scene::Motion` and no `scene::NetworkOwner`. The
   first is a function the authority sent; the second says another machine simulates it. The guess is bounded in time and
   in distance. No system runs on a replica for it.

@@ -18,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace engine::replication {
@@ -522,6 +523,9 @@ namespace engine::replication {
 
 		Peer *Find(const net::Endpoint &from);
 		bool Route(std::span<const std::byte> datagram, double nowSeconds);
+
+		// The QUIC peer that answers to a connection id, or null.
+		Peer *Named(const std::array<std::byte, net::quic::CONNECTION_ID_BYTES> &id);
 		void Refuse(const net::Endpoint &from, net::WireKind opening, std::span<const std::byte> datagram);
 		void Arrive(const net::Endpoint &from, std::span<const std::byte> datagram, double nowSeconds);
 		void Deliver(Peer &peer);
@@ -555,6 +559,11 @@ namespace engine::replication {
 
 		std::vector<Peer> Peers;
 
+		// Where in `Peers` an id was last found, keyed by its bytes. **Only a
+		// place to look first**: the connection says what it answers to, so an
+		// entry that has gone stale costs a search and routes nothing.
+		std::unordered_map<uint64_t, size_t> Routes;
+
 		std::function<void(ClientId)> Admitted_;
 		std::function<void(ClientId)> Dropped_;
 
@@ -566,8 +575,23 @@ namespace engine::replication {
 
 		uint64_t Offered = 0;
 
-		// Which of one peer's messages this tick a full path may still drop.
-		std::vector<size_t> Unreliable;
+		// One peer's share of a tick on its way out.
+		struct Departure {
+			std::span<const std::vector<std::byte>> Messages;
+
+			// Whether it goes to nobody yet. See `Publish`.
+			bool Held = false;
+
+			// Which messages the session refused, and which a full path may
+			// still drop.
+			std::vector<size_t> Refused;
+			std::vector<size_t> Unreliable;
+		};
+
+		void Offer(Peer &peer, Departure &departure, double nowSeconds);
+
+		// One for each of `Peers`, kept so a tick stops allocating them.
+		std::vector<Departure> Departures;
 
 		Statistics Stats_;
 	};

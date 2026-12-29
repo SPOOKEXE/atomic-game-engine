@@ -68,7 +68,8 @@ servers. It links only `core`.
   packet on its own. A resend is sealed again under a new counter, so it is never mistaken for a replay.
 - No field says whether a packet is sealed, so a peer has no downgrade to ask for.
 - `quic::Seal` takes its nonce from the caller. That is safe only because QUIC packet numbers do not repeat within a key
-  phase. Nothing but the transport may call it.
+  phase. Nothing but the transport may call it. The same holds for `quic::PacketCipher`, which keeps the expanded key of
+  one phase and goes with it.
 
 ## Two stacks
 
@@ -85,6 +86,12 @@ and the client's fallback lands on the datagram stack. A change to one stack is 
   stalls what waits on it. A channel blocked on its window is skipped and does not end the flush.
 - All flushes at one instant are one burst for ngtcp2's pacing. Its next send time is set when the clock moves on
   (`MoveTo`), and not after each flush: that held back every later flush of the tick.
+- `Connection::Flush` is `Write`, which fills and seals packets and touches only its own connection, and `SendWritten`,
+  which gives them to the socket. A host may run `Write` for many connections in jobs. `SendWritten` stays with the
+  owner of the transport.
+- `Write` adds messages to a packet until it is full, and ngtcp2 then allows no other call for that connection. Every
+  way out of that loop has to close the packet first, also when a stream turns out blocked or gone.
+- A packet the wire had no room for stays written and goes first on the next flush. It is never sealed again.
 
 ## Congestion and round trip (datagram stack)
 

@@ -145,6 +145,39 @@ namespace engine::net {
 		// @return `Ok`, `Full`, `TooLarge`, `Unreachable`, or `Closed`.
 		virtual TransportStatus Send(const Endpoint &to, std::span<const std::byte> datagram) = 0;
 
+		// How far `SendAll` got.
+		//
+		// @since v0.28
+		struct Handed {
+			// How many datagrams went, counted from the first.
+			size_t Count = 0;
+
+			// `Ok` when all of them did, or why the next one did not.
+			TransportStatus Status = TransportStatus::Ok;
+		};
+
+		// Sends several datagrams to one destination, in order, up to the first
+		// that is refused.
+		//
+		// The same as calling `Send` for each, and that is what it does here. A
+		// socket that can take many in one system call overrides it: a tick
+		// sends a client a handful of packets, and the call costs more than the
+		// copy.
+		//
+		// @param to        The destination.
+		// @param datagrams The datagrams, each whole.
+		// @return How many went, and what stopped the rest.
+		// @since v0.28
+		virtual Handed SendAll(const Endpoint &to, std::span<const std::span<const std::byte>> datagrams) {
+			Handed handed;
+			for (const std::span<const std::byte> datagram : datagrams) {
+				handed.Status = Send(to, datagram);
+				if (handed.Status != TransportStatus::Ok) break;
+				handed.Count++;
+			}
+			return handed;
+		}
+
 		// Takes the next datagram, if one is waiting.
 		//
 		// Never blocks, so a driver polls it at the barrier until it reports

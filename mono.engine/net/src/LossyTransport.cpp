@@ -246,6 +246,24 @@ namespace engine::net {
 		return status;
 	}
 
+	Transport::Handed
+	LossyTransport::SendAll(const Endpoint &to, std::span<const std::span<const std::byte>> datagrams) {
+		if (Inner == nullptr || Out.Active || !Out.Idle() || InterruptedUntil)
+			return Transport::SendAll(to, datagrams);
+
+		const Handed handed = Inner->SendAll(to, datagrams);
+		// The one that was refused was offered as well, as `Send` counts it.
+		const size_t offered = std::min(handed.Count + 1, datagrams.size());
+		for (size_t index = 0; index < offered; index++) {
+			Out.Counters.Arrived++;
+			Out.Counters.ArrivedBytes += datagrams[index].size();
+			if (index == handed.Count) break;
+			Out.Counters.Delivered++;
+			Out.Counters.DeliveredBytes += datagrams[index].size();
+		}
+		return handed;
+	}
+
 	LossyTransport::Inbound LossyTransport::Receive(std::vector<std::byte> &datagram) {
 		if (Inner == nullptr) return {TransportStatus::Closed, {}};
 

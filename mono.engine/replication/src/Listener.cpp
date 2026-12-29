@@ -4,11 +4,13 @@
 #include <engine/net/Packet.hpp>
 #include <engine/net/Wire.hpp>
 #include <engine/net/quic/Tls.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/replication/Listener.hpp>
 #include <engine/replication/QuicSession.hpp>
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <utility>
 
 namespace engine::replication {
@@ -26,6 +28,10 @@ namespace engine::replication {
 
 			into.assign(datagram.Bytes().begin(), datagram.Bytes().end());
 		}
+
+		// How many connection ids `Listener::Routes` remembers for each peer before
+		// it starts again.
+		constexpr size_t MAXIMUM_ROUTES_PER_PEER = 16;
 
 		// The most QUIC handshakes that may be unfinished before a stranger has
 		// to answer a Retry first.
@@ -143,20 +149,34 @@ namespace engine::replication {
 			return false;
 		}
 
-		for (Peer &peer : Peers) {
-			if (peer.Quic == nullptr) {
-				continue;
-			}
-			const auto &ids = peer.Quic->Wire().LocalIds();
-			if (std::find(ids.begin(), ids.end(), route) == ids.end()) {
-				continue;
-			}
-			peer.Wire->Receive(datagram, nowSeconds);
-			Deliver(peer);
-			Announce(peer);
-			return true;
+		Peer *peer = Named(route);
+		if (peer == nullptr) return false;
+		peer->Wire->Receive(datagram, nowSeconds);
+		Deliver(*peer);
+		Announce(*peer);
+		return true;
+	}
+
+	Listener::Peer *Listener::Named(const std::array<std::byte, net::quic::CONNECTION_ID_BYTES> &id) {
+		const auto answers = [&id](const Peer &peer) {
+			if (peer.Quic == nullptr) return false;
+			const auto ids = peer.Quic->Wire().LocalIds();
+			return std::ranges::find(ids, id) != ids.end();
+		};
+		static_assert(sizeof(id) == sizeof(uint64_t));
+		const auto key = std::bit_cast<uint64_t>(id);
+		if (const auto found = Routes.find(key);
+			found != Routes.end() && found->second < Peers.size() && answers(Peers[found->second])) {
+			return &Peers[found->second];
 		}
-		return false;
+
+		const auto peer = std::ranges::find_if(Peers, answers);
+		if (peer == Peers.end()) return nullptr;
+		// Only an id this end gave out is kept, and a connection has a handful at
+		// a time. The ones it retired are cleared out together.
+		if (Routes.size() >= MAXIMUM_ROUTES_PER_PEER * Peers.size()) Routes.clear();
+		Routes[key] = static_cast<size_t>(peer - Peers.begin());
+		return &*peer;
 	}
 
 	void
@@ -759,7 +779,8 @@ namespace engine::replication {
 		// count.
 		ENGINE_PROFILE_CAT("Listener::Send", core::ProfileCategory::Network);
 
-		for (Peer &peer : Peers) {
+		if (Departures.size() < Peers.size()) Departures.resize(Peers.size());
+		for (size_t index = 0; index < Peers.size(); index++) {
 			// **The identity gate, and it is here rather than in `Accept`.** A
 			// claim arrives *after* admission - `SetIdentityCheck` is what fills
 			// `Peer::Identity`, and it runs on a message the client sends once
@@ -770,38 +791,66 @@ namespace engine::replication {
 			// holds a session and receives no world state. It still ages out
 			// through `Advance`'s ordinary link timeout if it never identifies,
 			// which is why this needs no deadline of its own.
-			if ((RequireIdentity && !peer.Identity.has_value()) || (Withheld && Withheld(peer.Client))) {
-				// Publishing has already advanced the authority's cursors. Hand
-				// every withheld message back or a world that existed before the
-				// identity claim is silently consumed and never reaches this peer.
-				const std::span<const std::vector<std::byte>> withheld = Authority_.Outgoing(peer.Client);
-				for (size_t index = 0; index < withheld.size(); index++) {
-					Authority_.Unsent(peer.Client, index);
-				}
-				peer.Wire->Flush(nowSeconds);
-				continue;
-			}
+			const Peer &peer = Peers[index];
+			Departure &departure = Departures[index];
+			departure.Messages = Authority_.Outgoing(peer.Client);
+			departure.Held =
+				(RequireIdentity && !peer.Identity.has_value()) || (Withheld && Withheld(peer.Client));
+			departure.Refused.clear();
+			departure.Unreliable.clear();
+		}
 
-			const std::span<const std::vector<std::byte>> messages = Authority_.Outgoing(peer.Client);
-			Unreliable.clear();
-			for (size_t index = 0; index < messages.size(); index++) {
-				if (peer.Send(messages[index], nowSeconds)) {
-					const auto kind = PeekMessageKind(messages[index]);
-					if (kind && !QuicRouteFor(*kind).Reliable) Unreliable.push_back(index);
-					continue;
-				}
+		// **Framing and sealing run for several clients at once.** They are most
+		// of what a client costs here, and a QUIC session keeps its keys, its
+		// packet numbers and its packets to itself. A datagram session sends as
+		// it is offered to, so it waits for the pass below.
+		constexpr size_t WORTH_SHARING = 2;
+		parallel::Jobs::For(
+			Peers.size(),
+			1,
+			[this, nowSeconds](size_t begin, size_t end) {
+				for (size_t index = begin; index < end; index++)
+					if (Peers[index].Quic != nullptr) Offer(Peers[index], Departures[index], nowSeconds);
+			},
+			WORTH_SHARING
+		);
 
-				Authority_.Unsent(peer.Client, index);
-			}
-			peer.Wire->Flush(nowSeconds);
+		// The socket has one owner, and so has the authority. In the order of
+		// `Peers`, whoever finished first above.
+		for (size_t index = 0; index < Peers.size(); index++) {
+			Peer &peer = Peers[index];
+			Departure &departure = Departures[index];
+			if (peer.Quic == nullptr) Offer(peer, departure, nowSeconds);
+			for (const size_t refused : departure.Refused)
+				Authority_.Unsent(peer.Client, refused);
+			peer.Wire->SendWritten(nowSeconds);
+
 			// A path that would not take the tail of the tick refused it, though
 			// only once it was asked to carry it.
-			for (size_t dropped = peer.Wire->DroppedAtFlush(); dropped > 0 && !Unreliable.empty();
+			std::vector<size_t> &unreliable = departure.Unreliable;
+			for (size_t dropped = peer.Wire->DroppedAtFlush(); dropped > 0 && !unreliable.empty();
 				 dropped--) {
-				Authority_.Unsent(peer.Client, Unreliable.back());
-				Unreliable.pop_back();
+				Authority_.Unsent(peer.Client, unreliable.back());
+				unreliable.pop_back();
 			}
+			departure.Messages = {};
 		}
+	}
+
+	void Listener::Offer(Peer &peer, Departure &departure, double nowSeconds) {
+		for (size_t index = 0; index < departure.Messages.size(); index++) {
+			const std::vector<std::byte> &message = departure.Messages[index];
+			// Publishing has already advanced the authority's cursors. Every
+			// withheld message goes back, or a world that existed before the
+			// identity claim is silently consumed and never reaches this peer.
+			if (departure.Held || !peer.Send(message, nowSeconds)) {
+				departure.Refused.push_back(index);
+				continue;
+			}
+			const auto kind = PeekMessageKind(message);
+			if (kind && !QuicRouteFor(*kind).Reliable) departure.Unreliable.push_back(index);
+		}
+		peer.Wire->Write(nowSeconds);
 	}
 
 	bool Listener::Peer::Send(std::span<const std::byte> message, double nowSeconds) {

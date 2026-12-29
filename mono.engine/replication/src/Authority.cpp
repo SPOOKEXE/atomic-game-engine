@@ -78,6 +78,10 @@ namespace engine::replication {
 		// few thousand moved parts stay on the owning thread.
 		constexpr size_t POSE_ENCODE_GRAIN = 4096;
 
+		// Changed rows of another kind in one block, written by one worker. Their
+		// lengths vary, so a block is what a worker can fill on its own.
+		constexpr size_t ENCODE_GRAIN = 256;
+
 		size_t WireBytes(const ecs::TypeDescriptor &descriptor) {
 			return descriptor.Wire.Present() ? descriptor.Wire.Size : descriptor.Size;
 		}
@@ -124,6 +128,19 @@ namespace engine::replication {
 		}
 
 		constexpr size_t LARGEST_CHUNK = net::Packet::MAXIMUM_MESSAGE_BYTES - MESSAGE_OVERHEAD;
+
+		// What a message costs around the value of its only row.
+		constexpr size_t ROW_OVERHEAD = MESSAGE_OVERHEAD + ENTRY_OVERHEAD + sizeof(uint64_t);
+
+		// The longest value a message of its own can hold.
+		size_t RowRoom(size_t chunkBytes) {
+			return chunkBytes - std::min(chunkBytes, ROW_OVERHEAD);
+		}
+
+		// Whether only writing a value says how long it is.
+		bool VariesInLength(const ecs::TypeDescriptor &descriptor) {
+			return !descriptor.Wire.Present() && !descriptor.RawSerialisation;
+		}
 
 		// Whether entities carry any of one slot's suppressing tags. See
 		// `SuppressWhenTagged`.
@@ -327,15 +344,17 @@ namespace engine::replication {
 		Rows.resize(kept);
 	}
 
-	bool
-	Authority::OutstandingSet::SelectRecovering(uint64_t tick, size_t limit, std::vector<uint32_t> &into) {
+	bool Authority::OutstandingSet::SelectRecovering(
+		uint64_t tick, size_t limit, std::vector<uint32_t> &into, size_t considered
+	) {
 		into.clear();
 		if (Rows.empty()) {
 			return false;
 		}
-		const uint32_t considered = Outstanding::Low(tick);
+		const uint32_t now = Outstanding::Low(tick);
 
 		const size_t take = limit == 0 ? Rows.size() : limit;
+		const size_t left = Rows.size() - std::min(considered, Rows.size());
 
 		size_t index = static_cast<size_t>(SeatFor(Rows, Cursor) - Rows.begin());
 		if (index >= Rows.size()) {
@@ -346,12 +365,16 @@ namespace engine::replication {
 		// stops on the first tick where fewer than `take` are outstanding rather
 		// than spinning to find them. Examining is a compare; keeping is a
 		// serialisation, and it is the second one this bounds.
-		for (size_t step = 0; step < Rows.size() && into.size() < take; step++) {
-			if (Rows[index].Value.ConsideredAt != considered) {
+		const size_t first = index;
+		const size_t most = std::min(take, left);
+		for (size_t step = 0; step < Rows.size() && into.size() < most; step++) {
+			if (Rows[index].Value.ConsideredAt != now) {
 				into.push_back(static_cast<uint32_t>(index));
 			}
 			index = index + 1 < Rows.size() ? index + 1 : 0;
 		}
+		// With nothing left to find, the walk is round.
+		if (into.size() < take) index = first;
 
 		Cursor = Rows[index].Entity;
 		return limit != 0 && into.size() >= limit;
@@ -360,6 +383,11 @@ namespace engine::replication {
 	bool Authority::OutstandingSet::Contains(uint64_t entity) const {
 		const auto seat = SeatFor(Rows, entity);
 		return seat != Rows.end() && seat->Entity == entity;
+	}
+
+	bool Authority::OutstandingSet::ContainsFrom(uint64_t entity, size_t &cursor) const {
+		cursor = GallopTo(Rows, cursor, entity, [](const Row &row) { return row.Entity; });
+		return cursor < Rows.size() && Rows[cursor].Entity == entity;
 	}
 
 	bool Authority::OutstandingSet::AwaitsFirst(uint64_t entity) const {
@@ -405,6 +433,7 @@ namespace engine::replication {
 			return;
 		}
 
+		DeclaredRevision++;
 		const auto at = std::find(Components.begin(), Components.end(), component);
 		if (at != Components.end()) {
 			const size_t slot = static_cast<size_t>(std::distance(Components.begin(), at));
@@ -441,6 +470,7 @@ namespace engine::replication {
 			tags.clear();
 		else if (std::ranges::find(tags, tag) == tags.end())
 			tags.push_back(tag);
+		DeclaredRevision++;
 	}
 
 	bool Authority::Replicated(core::Name component) const {
@@ -592,6 +622,7 @@ namespace engine::replication {
 			if (Enabled[slot] != enabled) {
 				Enabled[slot] = enabled;
 				++SchemaRevision;
+				DeclaredRevision++;
 			}
 		}
 	}
@@ -663,147 +694,167 @@ namespace engine::replication {
 	void Authority::ResolveSurvey(ecs::Store &store) {
 		DiscoverSchemas();
 
-		{
-			ENGINE_PROFILE_CAT("Authority::ResolveComponents", core::ProfileCategory::Network);
+		ENGINE_PROFILE_CAT("Authority::ResolveComponents", core::ProfileCategory::Network);
+		ResolveCrossings();
 
-			// **`Resolved` and `ResolvedNames` are one list in two spellings, filled
-			// in one pass.** The audit puts an *ordinal* in every leaf and the names
-			// on the wire, so the two ends agree only while both spellings skip the
-			// same unregistered slots - and two loops is two chances for them not
-			// to. See `Audit.hpp`.
-			Resolved.clear();
-			ResolvedNames.clear();
+		for (size_t slot = 0; slot < Crossings.size(); slot++) {
+			// Cleared rather than assigned, so `Changed` keeps the capacity it
+			// grew last tick.
+			Crossing &crossing = Crossings[slot];
+			crossing.Changed.clear();
+			crossing.ObservedFull = false;
 
-			// **This is the only place in a publish that reads the component
-			// registry, and that is the invariant rather than an
-			// optimisation.** `Components::Find` and `Components::Describe`
-			// both take the registry's process-wide mutex; every world in the
-			// process publishes through the same one. Asking it per slot per
-			// *client* made a two-hundred-client tick take that lock some nine
-			// thousand times, which is a serialisation point no amount of
-			// parallelism downstream can get past. `Crossing` holds the answers
-			// for the rest of the tick.
+			// **A component declared `Observed` is observed here rather than by
+			// whoever built the authority, because the pairing is worth nothing
+			// if its two halves can disagree.** `Observed` means "read the
+			// store's dirty bits", and a store that is not recording them
+			// answers `false` for every row - so a host that declared the
+			// detector and forgot `Store::Observe` sends nothing, reports
+			// nothing, and looks exactly like a component nobody wrote to. That
+			// is the failure `ReplicatedComponent::Detection`'s own comment
+			// calls silent in both directions, and there were three hosts to
+			// forget it in.
 			//
-			// Indexed by slot rather than compacted, because `Detection`,
-			// `Signatures` and `Suppressors` are all keyed by slot and a pass
-			// over them cannot use `Resolved`'s indices.
-			Crossings.resize(Components.size());
+			// `ObserveComponent` is idempotent, so the steady cost is a set
+			// lookup per replicated component per tick. The *first* call is not
+			// free: it moves every entity already carrying the component into an
+			// archetype with somewhere to put the bits, which happens once, on
+			// the tick the first client makes this run.
+			if (!Resolves(crossing) || Detection[slot] != ChangeDetection::Observed) continue;
 
-			for (size_t slot = 0; slot < Components.size(); slot++) {
-				// Cleared field by field rather than assigned a fresh
-				// `Crossing`, so `Changed` keeps the capacity it grew last
-				// tick.
-				Crossing &crossing = Crossings[slot];
-				const ecs::ComponentId previousId = crossing.Id;
-				crossing.Id = ecs::ComponentId{};
-				crossing.Descriptor = nullptr;
-				crossing.Sendable = false;
-				crossing.Resource = false;
-				crossing.Attributes = false;
-				crossing.Pose = false;
-				crossing.Leads = false;
-				crossing.Companion = false;
-				crossing.Streamed = false;
-				crossing.Changed.clear();
-				crossing.ObservedFull = false;
+			// Schemas are process-wide. An opt-in type from another world
+			// must not change this world's observation metadata or saved bytes.
+			if (!Automatic[slot] ||
+				store.CountMatching(std::span<const ecs::ComponentId>(&crossing.Id, 1)) > 0)
+				store.ObserveComponent(crossing.Id);
+		}
+	}
 
-				if (!Enabled[slot]) continue;
-				const core::Name name = Components[slot];
-				const ecs::ComponentId id = ecs::Components::Find(name);
-				if (!id.IsValid()) {
-					ENGINE_WARN("replication: '{}' is replicated but not registered here.", name.Text());
-					continue;
-				}
+	bool Authority::Resolves(const Crossing &crossing) {
+		return crossing.Id.IsValid() && (crossing.Description == nullptr || !crossing.Definition.empty());
+	}
 
-				crossing.Id = id;
-				crossing.Descriptor = &ecs::Components::Describe(id);
-				if (id != previousId) crossing.Description = ecs::Schemas::Of(id);
-				crossing.Resource = Resources[slot];
-				crossing.Attributes =
-					crossing.Resource && id == ecs::Components::Assigned<ecs::AttributeTable>();
-				if (crossing.Description != nullptr && crossing.Definition.empty()) {
-					core::ByteWriter definition;
-					if (crossing.Descriptor->Name.Text().size() >
-							ecs::Schemas::MAXIMUM_DEFINITION_NAME_BYTES ||
-						!ecs::Schemas::WriteDefinition(id, definition)) {
-						ENGINE_WARN("replication: schema '{}' exceeds the description limits.", name.Text());
-						continue;
-					}
-					crossing.Definition = definition.TakeBytes();
-				}
+	void Authority::ResolveCrossings() {
+		// Read before the answers, so a type registered meanwhile by another
+		// thread is asked about again next time.
+		const uint64_t components = ecs::Components::Revision();
+		const uint64_t schemas = ecs::Schemas::Revision();
+		if (ResolvedDeclarations == DeclaredRevision && ResolvedComponents == components &&
+			ResolvedSchemas == schemas)
+			return;
+		ResolvedDeclarations = DeclaredRevision;
+		ResolvedComponents = components;
+		ResolvedSchemas = schemas;
 
-				// **The two guards a delta row has to pass, asked about the
-				// component rather than about a row and asked once a tick.** A
-				// type with no serialisation has no bytes to write, and a type
-				// whose *stored* size already exceeds a message can never
-				// produce a row that fits - both are properties of the type, so
-				// both used to be re-derived, and re-warned about, once per
-				// client per tick.
-				const ecs::TypeDescriptor &descriptor = *crossing.Descriptor;
-				if (descriptor.Size > 0 && !descriptor.Serialisable) {
-					ENGINE_WARN("replication: '{}' has no serialisation and cannot cross.", name.Text());
-				} else if (const size_t crossingBytes = WireBytes(descriptor);
-						   crossing.Description == nullptr && !crossing.Resource &&
-						   !CanStageOversize(descriptor) &&
-						   MESSAGE_OVERHEAD + ENTRY_OVERHEAD + sizeof(uint64_t) + crossingBytes >
-							   Settings_.ChunkBytes) {
-					ENGINE_WARN(
-						"replication: '{}' is {} bytes stored and cannot fit a delta message.",
-						name.Text(),
-						crossingBytes
-					);
-				} else {
-					crossing.Sendable = true;
-					crossing.Streamed = std::ranges::find(Settings_.StreamedComponents, name) !=
-										Settings_.StreamedComponents.end();
-					crossing.Leads = !crossing.Resource && name == Settings_.PoseComponent;
-					crossing.Companion =
-						!crossing.Resource &&
-						std::ranges::find(Settings_.PoseCompanions, name) != Settings_.PoseCompanions.end();
-					crossing.Pose = !crossing.Resource && name == Settings_.PoseComponent &&
-									descriptor.Wire.Present() && descriptor.Wire.Size == POSE_CODE_BYTES;
-				}
+		// **`Resolved` and `ResolvedNames` are one list in two spellings, filled
+		// in one pass.** The audit puts an *ordinal* in every leaf and the names
+		// on the wire, so the two ends agree only while both spellings skip the
+		// same unregistered slots - and two loops is two chances for them not
+		// to. See `Audit.hpp`.
+		Resolved.clear();
+		ResolvedNames.clear();
 
-				Resolved.push_back(id);
-				ResolvedNames.push_back(Components[slot]);
+		// **This is the only place in a publish that reads the component
+		// registry, and that is the invariant rather than an
+		// optimisation.** `Components::Find` and `Components::Describe`
+		// both take the registry's process-wide mutex; every world in the
+		// process publishes through the same one. Asking it per slot per
+		// *client* made a two-hundred-client tick take that lock some nine
+		// thousand times, which is a serialisation point no amount of
+		// parallelism downstream can get past. `Crossing` holds the answers
+		// until a registry or a declaration changes.
+		//
+		// Indexed by slot rather than compacted, because `Detection`,
+		// `Signatures` and `Suppressors` are all keyed by slot and a pass
+		// over them cannot use `Resolved`'s indices.
+		Crossings.resize(Components.size());
 
-				// **A component declared `Observed` is observed here rather than by
-				// whoever built the authority, because the pairing is worth nothing
-				// if its two halves can disagree.** `Observed` means "read the
-				// store's dirty bits", and a store that is not recording them
-				// answers `false` for every row - so a host that declared the
-				// detector and forgot `Store::Observe` sends nothing, reports
-				// nothing, and looks exactly like a component nobody wrote to. That
-				// is the failure `ReplicatedComponent::Detection`'s own comment
-				// calls silent in both directions, and there were three hosts to
-				// forget it in.
-				//
-				// `ObserveComponent` is idempotent, so the steady cost is a set
-				// lookup per replicated component per tick. The *first* call is not
-				// free: it moves every entity already carrying the component into an
-				// archetype with somewhere to put the bits, which happens once, on
-				// the tick the first client makes this run.
-				if (Detection[slot] == ChangeDetection::Observed) {
-					// Schemas are process-wide. An opt-in type from another world
-					// must not change this world's observation metadata or saved bytes.
-					if (!Automatic[slot] ||
-						store.CountMatching(std::span<const ecs::ComponentId>(&id, 1)) > 0)
-						store.ObserveComponent(id);
-				}
+		for (size_t slot = 0; slot < Components.size(); slot++) {
+			// Field by field, because the rest is what this authority knew of
+			// the slot in earlier ticks.
+			Crossing &crossing = Crossings[slot];
+			const ecs::ComponentId previousId = crossing.Id;
+			crossing.Id = ecs::ComponentId{};
+			crossing.Descriptor = nullptr;
+			crossing.Sendable = false;
+			crossing.Resource = false;
+			crossing.Attributes = false;
+			crossing.Pose = false;
+			crossing.Leads = false;
+			crossing.Companion = false;
+			crossing.Streamed = false;
+
+			if (!Enabled[slot]) continue;
+			const core::Name name = Components[slot];
+			const ecs::ComponentId id = ecs::Components::Find(name);
+			if (!id.IsValid()) {
+				ENGINE_WARN("replication: '{}' is replicated but not registered here.", name.Text());
+				continue;
 			}
 
-			// **Indexed by slot, so it is filled for every slot including the ones
-			// that resolve to nothing.** `Resolved` above is a compacted list - it
-			// skips a component this process has not registered - and using its
-			// indices for anything slot-shaped is how the wrong component gets
-			// filtered. See `SuppressWhenTagged`.
-			ResolvedSuppressors.resize(Components.size());
-			for (size_t slot = 0; slot < Suppressors.size(); slot++) {
-				ResolvedSuppressors[slot].clear();
-				for (const core::Name tag : Suppressors[slot]) {
-					const ecs::ComponentId id = ecs::Components::Find(tag);
-					if (id.IsValid()) ResolvedSuppressors[slot].push_back(id);
+			crossing.Id = id;
+			crossing.Descriptor = &ecs::Components::Describe(id);
+			if (id != previousId) crossing.Description = ecs::Schemas::Of(id);
+			crossing.Resource = Resources[slot];
+			crossing.Attributes = crossing.Resource && id == ecs::Components::Assigned<ecs::AttributeTable>();
+			if (crossing.Description != nullptr && crossing.Definition.empty()) {
+				core::ByteWriter definition;
+				if (crossing.Descriptor->Name.Text().size() > ecs::Schemas::MAXIMUM_DEFINITION_NAME_BYTES ||
+					!ecs::Schemas::WriteDefinition(id, definition)) {
+					ENGINE_WARN("replication: schema '{}' exceeds the description limits.", name.Text());
+					continue;
 				}
+				crossing.Definition = definition.TakeBytes();
+			}
+
+			// **The two guards a delta row has to pass, asked about the
+			// component rather than about a row or a client.** A
+			// type with no serialisation has no bytes to write, and a type
+			// whose *stored* size already exceeds a message can never
+			// produce a row that fits. Both are properties of the type.
+			const ecs::TypeDescriptor &descriptor = *crossing.Descriptor;
+			if (descriptor.Size > 0 && !descriptor.Serialisable) {
+				ENGINE_WARN("replication: '{}' has no serialisation and cannot cross.", name.Text());
+			} else if (const size_t crossingBytes = WireBytes(descriptor);
+					   crossing.Description == nullptr && !crossing.Resource &&
+					   !CanStageOversize(descriptor) &&
+					   MESSAGE_OVERHEAD + ENTRY_OVERHEAD + sizeof(uint64_t) + crossingBytes >
+						   Settings_.ChunkBytes) {
+				ENGINE_WARN(
+					"replication: '{}' is {} bytes stored and cannot fit a delta message.",
+					name.Text(),
+					crossingBytes
+				);
+			} else {
+				crossing.Sendable = true;
+				crossing.Streamed = std::ranges::find(Settings_.StreamedComponents, name) !=
+									Settings_.StreamedComponents.end();
+				crossing.Leads = !crossing.Resource && name == Settings_.PoseComponent;
+				crossing.Companion =
+					!crossing.Resource &&
+					std::ranges::find(Settings_.PoseCompanions, name) != Settings_.PoseCompanions.end();
+				crossing.Pose = !crossing.Resource && name == Settings_.PoseComponent &&
+								descriptor.Wire.Present() && descriptor.Wire.Size == POSE_CODE_BYTES;
+			}
+
+			Resolved.push_back(id);
+			ResolvedNames.push_back(Components[slot]);
+		}
+
+		// **Indexed by slot, so it is filled for every slot including the ones
+		// that resolve to nothing.** `Resolved` above is a compacted list - it
+		// skips a component this process has not registered - and using its
+		// indices for anything slot-shaped is how the wrong component gets
+		// filtered. See `SuppressWhenTagged`.
+		ResolvedSuppressors.resize(Components.size());
+		DerivingTags.clear();
+		for (size_t slot = 0; slot < Suppressors.size(); slot++) {
+			ResolvedSuppressors[slot].clear();
+			for (const core::Name tag : Suppressors[slot]) {
+				const ecs::ComponentId id = ecs::Components::Find(tag);
+				if (!id.IsValid()) continue;
+				ResolvedSuppressors[slot].push_back(id);
+				if (std::ranges::find(DerivingTags, id) == DerivingTags.end()) DerivingTags.push_back(id);
 			}
 		}
 	}
@@ -1125,8 +1176,52 @@ namespace engine::replication {
 		return cursor < Bearing.size() && Bearing[cursor] == id ? static_cast<uint32_t>(cursor) : NO_SEAT;
 	}
 
+	void Authority::EncodeRows(Crossing &crossing) const {
+		const ecs::TypeDescriptor &descriptor = *crossing.Descriptor;
+		if (crossing.Rows.empty() || descriptor.Size == 0) return;
+		const size_t rows = crossing.Rows.size();
+		const size_t blocks = (rows + ENCODE_GRAIN - 1) / ENCODE_GRAIN;
+		crossing.Encoded.resize(rows);
+		if (crossing.EncodedBlocks.size() < blocks) crossing.EncodedBlocks.resize(blocks);
+
+		// A row's bytes and its place in its block depend on the rows alone, so
+		// they are the same however the blocks are split.
+		const auto fill = [this, rows, &crossing, &descriptor](size_t begin, size_t end) {
+			core::ByteWriter bounded(0, RowRoom(Settings_.ChunkBytes));
+			for (size_t block = begin; block < end; block++) {
+				core::ByteWriter &into = crossing.EncodedBlocks[block];
+				into.Clear();
+				const size_t last = std::min(rows, (block + 1) * ENCODE_GRAIN);
+				for (size_t row = block * ENCODE_GRAIN; row < last; row++) {
+					EncodedRow &encoded = crossing.Encoded[row];
+					encoded.Offset = static_cast<uint32_t>(into.Size());
+					encoded.Fits = true;
+					if (VariesInLength(descriptor)) {
+						encoded.Fits = WriteBounded(bounded, descriptor, crossing.Rows[row].Value);
+						if (encoded.Fits) into.WriteRaw(bounded.Bytes().data(), bounded.Bytes().size());
+					} else {
+						WriteValue(into, descriptor, crossing.Rows[row].Value);
+					}
+					encoded.Bytes = static_cast<uint32_t>(into.Size()) - encoded.Offset;
+				}
+			}
+		};
+		const parallel::Jobs::Itemised itemised;
+		parallel::Jobs::For(blocks, 1, fill);
+	}
+
 	void Authority::GatherRows(ecs::Store &store, std::span<Authority *const> shared) {
 		ENGINE_PROFILE_CAT("Authority::GatherRows", core::ProfileCategory::Network);
+
+		// **Written once where the clients are published on workers anyway.** A
+		// codec has to stand a worker there already, and with that many clients a
+		// row that none of them is shown costs less than each writing its own.
+		// One that is still owed a blob is sent no rows.
+		const auto takesRows = [](const Client &client) {
+			return client.Live && client.AppliedRevision != 0 && Owed(client) == 0;
+		};
+		const size_t taking = static_cast<size_t>(std::ranges::count_if(Clients, takesRows));
+		const bool once = taking != 0 && taking >= Settings_.ParallelClientThreshold;
 
 		const auto place = [this](Crossing &crossing) {
 			size_t cursor = 0;
@@ -1142,6 +1237,7 @@ namespace engine::replication {
 			}
 			crossing.Rows.clear();
 			crossing.Codes.clear();
+			crossing.Encoded.clear();
 			if (!crossing.Sendable || crossing.Resource) continue;
 
 			const std::span<const ecs::ComponentId> suppressors =
@@ -1248,6 +1344,8 @@ namespace engine::replication {
 			if (poses) {
 				crossing.CodesIdentity = store.Identity();
 				crossing.CodesVersion = crossing.ObservedVersion;
+			} else if (once) {
+				EncodeRows(crossing);
 			}
 			place(crossing);
 		}
@@ -1551,17 +1649,99 @@ namespace engine::replication {
 		return owed;
 	}
 
-	std::vector<std::byte> Authority::Capture(
+	struct Authority::Image {
+		// What the blob holds. Two requests that agree on these get one image.
+		//@{
+		std::vector<ecs::Entity> Entities;
+		std::optional<std::vector<ecs::Entity>> ResourceOwners;
+		bool Overlay = false;
+		//@}
+
+		// The rows as a client would decode them, until they are written.
+		std::unique_ptr<ecs::Store> Copy;
+
+		// Empty means the world could not be written at all: a `Save` of a store
+		// with nothing in it still writes a header.
+		std::vector<std::byte> Bytes;
+
+		// What each resource slot of the copy encodes to. A resource may have
+		// changed since the offer that queued it.
+		std::vector<std::optional<uint64_t>> ResourceHashes;
+
+		// Clients that have yet to take the bytes.
+		size_t Uses = 0;
+
+		// Hands one client the bytes, which the last one takes whole.
+		std::vector<std::byte> Take() {
+			return --Uses == 0 ? std::move(Bytes) : Bytes;
+		}
+	};
+
+	// One client that owes snapshot bytes in this publish.
+	struct Authority::StagedClient {
+		uint32_t Index = 0;
+		// Images by index, or `NOWHERE` for a client that is part way through a
+		// blob taken earlier.
+		//@{
+		size_t World = NOWHERE;
+		size_t Preface = NOWHERE;
+		size_t Slice = NOWHERE;
+		//@}
+		// Whether the slice carries resources too.
+		bool Resources = false;
+		// What the client may see, for a join and for a slice with resources.
+		std::vector<ecs::Entity> Visible;
+	};
+
+	struct Authority::ImageSet {
+		std::vector<Image> Made;
+		std::vector<StagedClient> Clients;
+	};
+
+	size_t Authority::StageImage(
+		ImageSet &images,
 		ecs::Store &store,
 		std::span<const ecs::Entity> entities,
 		bool overlay,
-		std::optional<std::span<const ecs::Entity>> resourceOwners,
-		std::span<std::optional<uint64_t>> resourceHashes
+		std::optional<std::span<const ecs::Entity>> resourceOwners
 	) const {
-		ecs::Store scratch("replica");
+		// Clients that stand together join and fall behind together, and what they
+		// are owed is then the same bytes.
+		for (size_t at = 0; at < images.Made.size(); at++) {
+			Image &made = images.Made[at];
+			if (made.Overlay != overlay || made.ResourceOwners.has_value() != resourceOwners.has_value() ||
+				!std::ranges::equal(made.Entities, entities) ||
+				(resourceOwners.has_value() && !std::ranges::equal(*made.ResourceOwners, *resourceOwners)))
+				continue;
+			made.Uses++;
+			return at;
+		}
+
+		// **Copied on the owner and written on a worker.** Reading the world takes
+		// the thread that owns it. Writing and compressing the copy takes most of
+		// the time and touches nothing else.
+		ENGINE_PROFILE_CAT("Authority::CopyImage", core::ProfileCategory::Network);
+		Image image;
+		image.Entities.assign(entities.begin(), entities.end());
+		if (resourceOwners.has_value())
+			image.ResourceOwners.emplace(resourceOwners->begin(), resourceOwners->end());
+		image.Overlay = overlay;
+		image.Uses = 1;
+		image.Copy = std::make_unique<ecs::Store>("replica");
+		CopyImage(*image.Copy, store, entities, overlay, resourceOwners);
+		images.Made.push_back(std::move(image));
+		return images.Made.size() - 1;
+	}
+
+	void Authority::CopyImage(
+		ecs::Store &into,
+		ecs::Store &store,
+		std::span<const ecs::Entity> entities,
+		bool overlay,
+		std::optional<std::span<const ecs::Entity>> resourceOwners
+	) const {
 		// Or one instance of a high block would stand for every slot below it.
-		if (store.HandlesSplit()) (void)scratch.SplitHandles(0);
-		std::fill(resourceHashes.begin(), resourceHashes.end(), std::nullopt);
+		if (store.HandlesSplit()) (void)into.SplitHandles(0);
 
 		// `Survey` resolved every slot a moment ago and warned about the ones
 		// this process does not register, so this takes its answers rather than
@@ -1578,7 +1758,7 @@ namespace engine::replication {
 		}
 
 		core::ByteWriter compact;
-		scratch.CopyRowsFrom(
+		into.CopyRowsFrom(
 			store, entities, kept, [&](ecs::ComponentId id, ecs::Entity entity, const void *from, void *to) {
 				if (id == hierarchyId) {
 					// A slice names the live receiver's parent, which may be absent
@@ -1608,7 +1788,7 @@ namespace engine::replication {
 		if (!overlay && crossingOf.size() > hierarchyId.Index && crossingOf[hierarchyId.Index] != nullptr) {
 			for (const ecs::Entity entity : entities)
 				if (const auto *node = store.Get<ecs::Hierarchy>(entity))
-					(void)scratch.SetParent(entity, node->Parent);
+					(void)into.SetParent(entity, node->Parent);
 		}
 
 		if (overlay) {
@@ -1616,16 +1796,16 @@ namespace engine::replication {
 			// by omitted rows. Each live parent is walked once per slice.
 			std::unordered_set<ecs::Entity> parents;
 			for (const ecs::Entity entity : entities) {
-				const auto *node = scratch.Get<ecs::Hierarchy>(entity);
+				const auto *node = into.Get<ecs::Hierarchy>(entity);
 				if (node == nullptr || node->Parent == ecs::NULL_ENTITY ||
 					!parents.insert(node->Parent).second)
 					continue;
 				ecs::Entity previous = ecs::NULL_ENTITY;
 				store.EachChild(node->Parent, [&](ecs::Entity child) {
-					if (!scratch.Has<ecs::Hierarchy>(child)) return;
-					scratch.GetMutable<ecs::Hierarchy>(child)->PreviousSibling = previous;
+					if (!into.Has<ecs::Hierarchy>(child)) return;
+					into.GetMutable<ecs::Hierarchy>(child)->PreviousSibling = previous;
 					if (previous != ecs::NULL_ENTITY)
-						scratch.GetMutable<ecs::Hierarchy>(previous)->NextSibling = child;
+						into.GetMutable<ecs::Hierarchy>(previous)->NextSibling = child;
 					previous = child;
 				});
 			}
@@ -1641,31 +1821,48 @@ namespace engine::replication {
 			if (value == nullptr) continue;
 			if (crossing.Id == ecs::Components::Assigned<ecs::AttributeTable>()) {
 				const auto selected = ecs::SelectAttributes(store, resourceOwners.value_or(entities));
-				scratch.SetResource(selected);
+				into.SetResource(selected);
 			} else
-				scratch.SetResourceById(crossing.Id, value);
+				into.SetResourceById(crossing.Id, value);
 		}
-
-		core::ByteWriter writer;
-		if (!scratch.Save(writer)) {
-			return {};
-		}
-		// Queueing and capture happen on different ticks. Remember the actual
-		// captured resource, which may have changed since its oversized offer.
-		for (size_t slot = 0; slot < resourceHashes.size(); ++slot) {
-			const Crossing &crossing = Crossings[slot];
-			if (!crossing.Sendable || !crossing.Resource) continue;
-			if (const void *value = scratch.ResourceById(crossing.Id)) {
-				core::ByteWriter encoded;
-				WriteValue(encoded, *crossing.Descriptor, value);
-				resourceHashes[slot] = HashBytes(encoded.Bytes().data(), encoded.Bytes().size());
-			}
-		}
-		return PackSnapshot(writer.Bytes());
 	}
 
-	void
-	Authority::BeginSnapshot(Lane &lane, ClientId handle, Client &client, ecs::Store &store, uint64_t tick) {
+	void Authority::PackImage(Image &image) const {
+		core::ByteWriter writer;
+		if (image.Copy->Save(writer)) {
+			image.ResourceHashes.assign(Crossings.size(), std::nullopt);
+			for (size_t slot = 0; slot < Crossings.size(); ++slot) {
+				const Crossing &crossing = Crossings[slot];
+				if (!crossing.Sendable || !crossing.Resource) continue;
+				if (const void *value = image.Copy->ResourceById(crossing.Id)) {
+					core::ByteWriter encoded;
+					WriteValue(encoded, *crossing.Descriptor, value);
+					image.ResourceHashes[slot] = HashBytes(encoded.Bytes().data(), encoded.Bytes().size());
+				}
+			}
+			image.Bytes = PackSnapshot(writer.Bytes());
+		}
+		image.Copy.reset();
+	}
+
+	void Authority::PackImages(ImageSet &images) const {
+		if (images.Made.empty()) return;
+		ENGINE_PROFILE_CAT("Authority::PackImages", core::ProfileCategory::Network);
+		const parallel::Jobs::Itemised itemised;
+		parallel::Jobs::For(
+			images.Made.size(),
+			1,
+			[this, &images](size_t begin, size_t end) {
+				for (size_t at = begin; at < end; at++)
+					PackImage(images.Made[at]);
+			},
+			2
+		);
+	}
+
+	void Authority::BeginSnapshot(
+		Lane &lane, ClientId handle, Client &client, ecs::Store &store, ImageSet &images, StagedClient &into
+	) {
 		StageSchemas(client, store, lane.Visible);
 		client.SchemaRevision = SchemaRevision;
 		// **Both blobs are taken at one tick, from one world, in one call.** The
@@ -1712,14 +1909,25 @@ namespace engine::replication {
 			}
 		}
 
+		into.World = StageImage(images, store, lane.Visible);
+		// Preface scripts may execute before the world stage. Their attributes
+		// must arrive with their code, without trimming the resource to this slice.
+		if (!Preceding.empty()) into.Preface = StageImage(images, store, Preceding, true, lane.Visible);
+		into.Visible = lane.Visible;
+	}
+
+	void Authority::FinishSnapshot(
+		Client &client, const ecs::Store &store, ImageSet &images, const StagedClient &staged, uint64_t tick
+	) {
 		Staged &preface = client.Snapshots[static_cast<size_t>(SnapshotStage::Preface)];
 		Staged &world = client.Snapshots[static_cast<size_t>(SnapshotStage::World)];
 
 		preface = Staged{};
 		world = Staged{};
 
+		client.OversizeResourceHashes = images.Made[staged.World].ResourceHashes;
 		client.OversizeResourceHashes.resize(Components.size());
-		world.Bytes = Capture(store, lane.Visible, false, std::nullopt, client.OversizeResourceHashes);
+		world.Bytes = images.Made[staged.World].Take();
 		if (world.Bytes.empty()) {
 			ENGINE_ERROR("replication: the world cannot be snapshotted, so no client can join it.");
 			return;
@@ -1730,33 +1938,31 @@ namespace engine::replication {
 		client.AwaitingSnapshotRevision = world.Revision;
 		client.SnapshotRetryRound = 0;
 
-		if (!Preceding.empty()) {
+		if (staged.Preface != NOWHERE) {
 			// A preface that could not be written is dropped rather than
 			// retried: it is the same components out of the same store the world
 			// blob has just been written from, so a failure here is that
 			// failure, and a join that arrives in one blob is better than one
 			// that does not arrive.
-			// Preface scripts may execute before the world stage. Their attributes
-			// must arrive with their code, without trimming the resource to this slice.
-			preface.Bytes = Capture(store, Preceding, true, lane.Visible);
+			preface.Bytes = images.Made[staged.Preface].Take();
 			preface.Tick = tick;
 			preface.Revision = ObservationRound;
 			preface.Origin = world.Origin;
 		}
 
 		client.Known.clear();
-		for (const ecs::Entity entity : lane.Visible) {
+		for (const ecs::Entity entity : staged.Visible) {
 			client.Known.insert(entity.Id);
 		}
 		client.KnownRevision++;
-		client.StructureVisible = lane.Visible;
+		client.StructureVisible = staged.Visible;
 		client.StructureKnownRevision = client.KnownRevision;
 		client.Said = ObservationRound;
 
 		for (OutstandingSet &unconfirmed : client.Unconfirmed) {
 			unconfirmed.Clear();
 		}
-		SettleAttributes(store, client, lane.Visible);
+		SettleAttributes(store, client, staged.Visible);
 		// Every slot is bound again after a snapshot; a binding replaces
 		// whatever the receiver held in that slot.
 		ResetPoses(client);
@@ -1895,8 +2101,9 @@ namespace engine::replication {
 		});
 	}
 
-	void
-	Authority::StageOversize(Lane &lane, ClientId handle, Client &client, ecs::Store &store, uint64_t tick) {
+	bool Authority::StageOversize(
+		Lane &lane, ClientId handle, Client &client, ecs::Store &store, ImageSet &images, StagedClient &into
+	) {
 		std::sort(client.Oversize.begin(), client.Oversize.end());
 		client.Oversize.erase(
 			std::unique(client.Oversize.begin(), client.Oversize.end()), client.Oversize.end()
@@ -1918,7 +2125,7 @@ namespace engine::replication {
 
 		client.Oversize.clear();
 		if (Preceding.empty() && !resources) {
-			return;
+			return false;
 		}
 
 		// **The ancestors the client knows go in with it.** A row created this
@@ -1940,6 +2147,20 @@ namespace engine::replication {
 			Preceding.erase(std::unique(Preceding.begin(), Preceding.end()), Preceding.end());
 		}
 
+		into.Resources = resources;
+		if (resources) {
+			SelectVisible(lane, handle, store);
+			into.Visible = lane.Visible;
+			into.Slice = StageImage(images, store, Preceding, true, lane.Visible);
+		} else {
+			into.Slice = StageImage(images, store, Preceding, true);
+		}
+		return true;
+	}
+
+	void Authority::FinishOversize(
+		Client &client, const ecs::Store &store, ImageSet &images, const StagedClient &owed, uint64_t tick
+	) {
 		// **The preface slot, and it cannot collide with a join.** The caller
 		// only reaches here with nothing owed, so both staged blobs are empty -
 		// and a join beginning later overwrites this one deliberately, because a
@@ -1949,15 +2170,16 @@ namespace engine::replication {
 		// at all.** `Replica` sweeps for a `World` blob and merges a `Preface`
 		// one; a handful of entities applied authoritatively would delete every
 		// other row the client holds.
+		Image &image = images.Made[owed.Slice];
 		Staged &staged = client.Snapshots[static_cast<size_t>(SnapshotStage::Preface)];
 		staged = Staged{};
-		if (resources) {
-			SelectVisible(lane, handle, store);
-			staged.Bytes = Capture(store, Preceding, true, lane.Visible, client.OversizeResourceHashes);
+		if (owed.Resources) {
+			client.OversizeResourceHashes = image.ResourceHashes;
+			client.OversizeResourceHashes.resize(Components.size());
 			// The overlay replaces the client's attribute table with this one.
-			SettleAttributes(store, client, lane.Visible);
-		} else
-			staged.Bytes = Capture(store, Preceding, true);
+			SettleAttributes(store, client, owed.Visible);
+		}
+		staged.Bytes = image.Take();
 		staged.Tick = tick;
 		staged.Revision = ObservationRound;
 		staged.Origin = OriginOf(store);
@@ -1973,12 +2195,12 @@ namespace engine::replication {
 			static_cast<const void *>(&client),
 			client.Generation,
 			tick,
-			Preceding.size(),
+			image.Entities.size(),
 			staged.Bytes.size()
 		);
 
 		if (staged.Bytes.empty()) {
-			ENGINE_ERROR("replication: {} oversized rows could not be captured.", Preceding.size());
+			ENGINE_ERROR("replication: {} oversized rows could not be captured.", image.Entities.size());
 		}
 	}
 
@@ -2032,6 +2254,53 @@ namespace engine::replication {
 				staged.Sent += take;
 			}
 			return;
+		}
+	}
+
+	void Authority::StreamOwed(ClientId handle, Client &client, uint64_t tick) {
+		ENGINE_LOG(
+			core::LogLevel::Trace,
+			"replication-row",
+			"stage=stream authority={} peer={} generation={} tick={} remaining={}",
+			static_cast<const void *>(this),
+			static_cast<const void *>(&client),
+			client.Generation,
+			tick,
+			Owed(client)
+		);
+		if (client.SchemaIndex < client.Schemas.size())
+			StreamSchemas(client);
+		else
+			StreamSnapshot(client);
+
+		for (const std::vector<std::byte> &message : client.Outgoing) {
+			Stats_.Bytes += message.size();
+			Stats_.SnapshotBytes += message.size();
+		}
+		client.Behind = 0;
+		Stats_.Messages += client.Outgoing.size();
+		if (Observations != nullptr) {
+			uint64_t bytes = 0;
+			for (const auto &message : client.Outgoing)
+				bytes += message.size();
+			Observations->Record({
+				ReplicationHook::AuthorityPublished,
+				AuthorityPublishedObservation{
+					ExchangeIdentity{
+						.World = ObservationWorld,
+						.Authority = ObservationAuthority,
+						.Client = handle,
+						.Baseline = client.Applied,
+						.Tick = tick,
+						.Round = ObservationRound,
+						.BaselineAvailable = true,
+						.TickAvailable = true,
+					},
+					static_cast<uint32_t>(client.Outgoing.size()),
+					bytes,
+					true,
+				},
+			});
 		}
 	}
 
@@ -2496,11 +2765,19 @@ namespace engine::replication {
 		// An entity this client *owns* is excluded for the mirror-image reason:
 		// under v0.13 ownership the client's copy is the newer one between
 		// submissions, so the server is the side that is behind.
-		const auto settled = [&client](ecs::Entity entity) {
-			for (const OutstandingSet &unconfirmed : client.Unconfirmed) {
-				if (unconfirmed.Contains(entity.Id)) {
-					return false;
-				}
+		//
+		// The walk below goes up through the handles and so does every set, so
+		// each is read once however much of it is unconfirmed. While a client is
+		// behind, one set mostly holds a whole stretch of the walk, so the one that
+		// answered last is asked first.
+		lane.Unsettled.clear();
+		for (const OutstandingSet &unconfirmed : client.Unconfirmed)
+			if (unconfirmed.Size() != 0) lane.Unsettled.push_back({&unconfirmed, 0});
+		const auto settled = [&lane](ecs::Entity entity) {
+			for (size_t at = 0; at < lane.Unsettled.size(); at++) {
+				if (!lane.Unsettled[at].Rows->ContainsFrom(entity.Id, lane.Unsettled[at].Cursor)) continue;
+				std::swap(lane.Unsettled[0], lane.Unsettled[at]);
+				return false;
 			}
 			return true;
 		};
@@ -2513,12 +2790,7 @@ namespace engine::replication {
 		// and would report every character in the world as a mismatch on the
 		// day somebody forgot. Membership is on the wire, so the cheap answer
 		// is simply not to name the entity.
-		const auto derives = [this, &store](ecs::Entity entity) {
-			for (const std::vector<ecs::ComponentId> &tags : ResolvedSuppressors)
-				for (const ecs::ComponentId tag : tags)
-					if (store.HasComponent(entity, tag)) return true;
-			return false;
-		};
+		SuppressorCheck derives(store, DerivingTags);
 
 		const size_t wanted =
 			static_cast<size_t>(Settings_.Audit.GroupsPerAudit) * Settings_.Audit.EntitiesPerGroup;
@@ -2535,7 +2807,7 @@ namespace engine::replication {
 
 		auto cursor = from;
 		for (; cursor != lane.Visible.end() && batch.size() < wanted; ++cursor) {
-			if (!store.Alive(*cursor) || !settled(*cursor) || derives(*cursor)) {
+			if (!store.Alive(*cursor) || derives(*cursor) || !settled(*cursor)) {
 				continue;
 			}
 			if (Ownership && Ownership(handle, *cursor, store)) {
@@ -2561,11 +2833,21 @@ namespace engine::replication {
 		// replicating thirty of them would otherwise spend most of the datagram
 		// naming the twenty that contributed nothing, and the ordinal in a leaf
 		// is a position in this list rather than in the host's table.
+		//
+		// Asked of one entity of each table, because the others of it carry the
+		// same.
+		std::vector<std::span<const ecs::ComponentId>> tables;
+		for (const ecs::Entity entity : batch) {
+			const std::span<const ecs::ComponentId> carried = store.ComponentsOf(entity);
+			if (std::ranges::find(tables, carried.data(), &std::span<const ecs::ComponentId>::data) ==
+				tables.end())
+				tables.push_back(carried);
+		}
 		for (size_t slot = 0; slot < Resolved.size(); slot++) {
-			const auto present = [&](ecs::Entity entity) {
-				return store.HasComponent(entity, Resolved[slot]);
+			const auto present = [&](std::span<const ecs::ComponentId> carried) {
+				return std::binary_search(carried.begin(), carried.end(), Resolved[slot]);
 			};
-			if (std::any_of(batch.begin(), batch.end(), present)) {
+			if (std::any_of(tables.begin(), tables.end(), present)) {
 				signatures.Components.push_back(ResolvedNames[slot]);
 				lane.Auditable.push_back(Resolved[slot]);
 			}
@@ -2574,6 +2856,12 @@ namespace engine::replication {
 		if (signatures.Components.empty()) {
 			return;
 		}
+
+		// The one slot whose values may cross in two forms, if there is one.
+		const auto resting = std::ranges::find_if(Crossings, &Crossing::Rests);
+		const auto exact = [this, resting](ecs::ComponentId component, ecs::Entity entity) {
+			return resting != Crossings.end() && resting->Id == component && StandsExact(*resting, entity);
+		};
 
 		for (uint32_t group = 0; group < Settings_.Audit.GroupsPerAudit; group++) {
 			const size_t first = static_cast<size_t>(group) * Settings_.Audit.EntitiesPerGroup;
@@ -2588,16 +2876,8 @@ namespace engine::replication {
 				batch.begin() + static_cast<ptrdiff_t>(first),
 				batch.begin() + static_cast<ptrdiff_t>(first + take)
 			);
-			entry.Digest = AuditDigest(
-				store,
-				lane.Auditable,
-				entry.Entities,
-				AuditSide::Authority,
-				[this](ecs::ComponentId component, ecs::Entity entity) {
-					const auto crossing = std::ranges::find(Crossings, component, &Crossing::Id);
-					return crossing != Crossings.end() && StandsExact(*crossing, entity);
-				}
-			);
+			entry.Digest =
+				AuditDigest(store, lane.Auditable, entry.Entities, AuditSide::Authority, exact, &lane.Leaves);
 			signatures.Groups.push_back(std::move(entry));
 		}
 
@@ -2904,11 +3184,11 @@ namespace engine::replication {
 			const size_t before = lane.Candidates.size();
 			const bool poses = crossing.Pose && client.PosesAccepted;
 			core::ByteWriter &values = lane.Values;
-			// The longest value a message of its own can hold.
-			constexpr size_t ROW_OVERHEAD = MESSAGE_OVERHEAD + ENTRY_OVERHEAD + sizeof(uint64_t);
-			const size_t room = Settings_.ChunkBytes - std::min(Settings_.ChunkBytes, ROW_OVERHEAD);
-			core::ByteWriter bounded(0, room);
+			core::ByteWriter bounded(0, RowRoom(Settings_.ChunkBytes));
 			lane.Dropping.clear();
+			// Rows this slot has offered so far, which the recovery walk need not
+			// look for.
+			size_t offered = 0;
 			// Whether the recovery walk stopped at its bound.
 			bool limited = false;
 			const auto sinceOf = [&crossing, now = ObservationRound](const Outstanding &pending) -> uint64_t {
@@ -2918,20 +3198,25 @@ namespace engine::replication {
 
 			// Builds the row at `seat`. `bearing` is the entity's position in
 			// `Bearing`, `changed` whether the value moved since it was last
-			// offered, and `code` its pose code when the survey encoded one.
+			// offered, `code` its pose code when the survey encoded one, and
+			// `ready` its value when the survey wrote that.
 			const auto offer = [&](uint32_t seat,
 								   uint32_t bearing,
 								   const void *value,
 								   bool removed,
 								   bool changed,
-								   const PoseCode *code) {
+								   const PoseCode *code,
+								   const EncodedRow *ready = nullptr,
+								   const std::byte *written = nullptr) {
 				OutstandingSet::Row &held = unconfirmed.At(seat);
 				const ecs::Entity entity{held.Entity};
 				Outstanding &pending = held.Value;
 				if (pending.WaitingSince == 0) {
 					pending.WaitingSince = lane.Tick;
 				}
-				pending.ConsideredAt = Outstanding::Low(ObservationRound);
+				const uint32_t round = Outstanding::Low(ObservationRound);
+				if (pending.ConsideredAt != round) offered++;
+				pending.ConsideredAt = round;
 				if (changed || pending.Removal != removed) pending.Change(ObservationRound);
 				pending.Removal = removed;
 				const uint64_t since = sinceOf(pending);
@@ -2939,11 +3224,10 @@ namespace engine::replication {
 				const size_t at = values.Size();
 				bool fits = true;
 				uint32_t pose = NO_POSE;
-				const bool exact = !removed && StandsExact(crossing, entity);
+				PoseCode encoded{};
 				if (poses && !removed) {
-					PoseCode encoded{};
 					if (code == nullptr) {
-						EncodePose(descriptor, value, exact, encoded);
+						EncodePose(descriptor, value, StandsExact(crossing, entity), encoded);
 						code = &encoded;
 					}
 					if (HasPoseCode(*code)) pose = OfferPose(lane, client, entity, *code, values);
@@ -2954,11 +3238,14 @@ namespace engine::replication {
 						pending.Through = ecs::WriteAttributeChanges(values, *row.Row, row.After);
 					} else if (crossing.Resource)
 						values.WriteRaw(crossing.ResourceBytes.data(), crossing.ResourceBytes.size());
-					else if (!descriptor.Wire.Present() && !descriptor.RawSerialisation) {
+					else if (ready != nullptr) {
+						fits = ready->Fits;
+						if (fits) values.WriteRaw(written, ready->Bytes);
+					} else if (VariesInLength(descriptor)) {
 						fits = WriteBounded(bounded, descriptor, value);
 						if (fits) values.WriteRaw(bounded.Bytes().data(), bounded.Bytes().size());
 					} else
-						WriteValue(values, descriptor, value, exact);
+						WriteValue(values, descriptor, value, StandsExact(crossing, entity));
 				}
 
 				// **A row that cannot fit a message is sent by the other path,
@@ -3092,7 +3379,21 @@ namespace engine::replication {
 						const ChangedRow &row = crossing.Rows[at];
 						if (row.BearingSlot == NO_SEAT || lane.Accepted[row.BearingSlot] == 0) continue;
 						const PoseCode *code = crossing.Codes.empty() ? nullptr : &crossing.Codes[at];
-						offer(lane.Seats[next++], row.BearingSlot, row.Value, false, true, code);
+						if (crossing.Encoded.empty()) {
+							offer(lane.Seats[next++], row.BearingSlot, row.Value, false, true, code);
+							continue;
+						}
+						const EncodedRow &ready = crossing.Encoded[at];
+						offer(
+							lane.Seats[next++],
+							row.BearingSlot,
+							row.Value,
+							false,
+							true,
+							code,
+							&ready,
+							crossing.EncodedBlocks[at / ENCODE_GRAIN].Bytes().data() + ready.Offset
+						);
 					}
 				}
 
@@ -3107,7 +3408,10 @@ namespace engine::replication {
 					const Lane::Timed timed(lane, Lane::Phase::RecoverRows);
 					// Every companion, or a pose could go without one that is owed.
 					limited = unconfirmed.SelectRecovering(
-						ObservationRound, crossing.Companion ? 0 : Settings_.RecoveryRowsPerTick, lane.Seats
+						ObservationRound,
+						crossing.Companion ? 0 : Settings_.RecoveryRowsPerTick,
+						lane.Seats,
+						offered
 					);
 
 					size_t cursor = 0;
@@ -3118,7 +3422,7 @@ namespace engine::replication {
 
 						// Derived rows still need their first value when spawned after the baseline.
 						if (bearing == NO_SEAT || lane.Accepted[bearing] == 0 ||
-							(derivedThere(entity) && !held.Value.Initial)) {
+							(!held.Value.Initial && derivedThere(entity))) {
 							lane.Dropping.push_back(entity.Id);
 							continue;
 						}
@@ -3529,36 +3833,38 @@ namespace engine::replication {
 			const bool repeated = client.StructureKnownRevision == client.KnownRevision &&
 								  lane.Visible == client.StructureVisible;
 			if (!repeated) {
-
-				for (const ecs::Entity entity : lane.Visible) {
-					if (client.Known.find(entity.Id) == client.Known.end()) {
-						structure.Created.push_back(entity);
+				const auto gone = [&store, &structure](ecs::Entity known) {
+					(store.Alive(known) ? structure.Forgotten : structure.Destroyed).push_back(known);
+				};
+				if (client.StructureKnownRevision == client.KnownRevision) {
+					// `StructureVisible` is `Known` in order while nothing has
+					// edited `Known` since, and two ordered lists are compared in
+					// one walk. What comes out is in order too.
+					const std::vector<ecs::Entity> &held = client.StructureVisible;
+					size_t before = 0;
+					for (const ecs::Entity entity : lane.Visible) {
+						while (before < held.size() && held[before].Id < entity.Id)
+							gone(held[before++]);
+						if (before < held.size() && held[before].Id == entity.Id)
+							before++;
+						else
+							structure.Created.push_back(entity);
 					}
+					while (before < held.size())
+						gone(held[before++]);
+				} else {
+					for (const ecs::Entity entity : lane.Visible)
+						if (!client.Known.contains(entity.Id)) structure.Created.push_back(entity);
+
+					// `Visible` is already ascending by handle, because the walk
+					// above takes `Bearing` in order.
+					for (const uint64_t known : client.Known)
+						if (!std::ranges::binary_search(lane.Visible, known, {}, &ecs::Entity::Id))
+							gone(ecs::Entity{known});
+
+					std::ranges::sort(structure.Destroyed, {}, &ecs::Entity::Id);
+					std::ranges::sort(structure.Forgotten, {}, &ecs::Entity::Id);
 				}
-
-				// **`Visible` is already ascending by handle**, because the walk
-				// above takes `Bearing` in order - so this searches it directly
-				// rather than copying every id out and sorting the copy, which was a
-				// pass over the client's whole world per client per tick.
-				const auto byHandleId = [](const ecs::Entity entity, uint64_t id) { return entity.Id < id; };
-
-				for (const uint64_t known : client.Known) {
-					const auto at =
-						std::lower_bound(lane.Visible.begin(), lane.Visible.end(), known, byHandleId);
-					if (at != lane.Visible.end() && at->Id == known) {
-						continue;
-					}
-					if (store.Alive(ecs::Entity{known})) {
-						structure.Forgotten.push_back(ecs::Entity{known});
-					} else {
-						structure.Destroyed.push_back(ecs::Entity{known});
-					}
-				}
-
-				const auto byHandle = [](ecs::Entity left, ecs::Entity right) { return left.Id < right.Id; };
-				std::sort(structure.Created.begin(), structure.Created.end(), byHandle);
-				std::sort(structure.Destroyed.begin(), structure.Destroyed.end(), byHandle);
-				std::sort(structure.Forgotten.begin(), structure.Forgotten.end(), byHandle);
 
 				for (const ecs::Entity entity : structure.Created) {
 					client.Known.insert(entity.Id);
@@ -3893,13 +4199,12 @@ namespace engine::replication {
 		ObservationRound++;
 		// --- what has to happen on the thread that owns the store ------------
 		//
-		// **A join is the one part of a publish that builds a world**, and
-		// `Capture` builds one: a scratch `ecs::Store`, an entity per row, a
-		// component per row and a `Save` over the result. Every one of those
-		// calls `Store::RequireOwningThread`, which aborts rather than races, so
-		// the snapshot half stays here and the steady-state half goes to the
-		// lanes. That is the same split `Resign` already makes one function up,
-		// for the same reason.
+		// **A join is the one part of a publish that builds a world**: a scratch
+		// `ecs::Store`, an entity per row and a component per row. Every one of
+		// those calls `Store::RequireOwningThread`, which aborts rather than
+		// races, so the copying stays here. Writing the copy out does not, and
+		// goes to the workers as the steady-state half does. That is the same
+		// split `Resign` already makes one function up, for the same reason.
 		//
 		// It is also bounded in a way the steady state is not: a client joins
 		// once, and the listener staggers arrivals.
@@ -3912,6 +4217,9 @@ namespace engine::replication {
 		{
 			ENGINE_PROFILE_CAT("Authority::Streaming", core::ProfileCategory::Network);
 
+			// In three passes: what each client is owed and a copy of it, then the
+			// writing of every copy at once, then the messages in client order.
+			ImageSet images;
 			size_t blobs = 0;
 			for (size_t index = 0; index < Clients.size(); index++) {
 				Client &client = Clients[index];
@@ -4006,6 +4314,8 @@ namespace engine::replication {
 				if (Owed(client) > 0 || (!joining && !adrift && !client.Oversize.empty()))
 					RetainStreamingChanges(store, client, tick);
 
+				StagedClient staged;
+				staged.Index = static_cast<uint32_t>(index);
 				if (joining || adrift || schemasChanged) {
 					// **Bounded, and the bound is why a server can be joined at
 					// all.** See `AuthoritySettings::JoinsPerTick`: a client
@@ -4029,7 +4339,7 @@ namespace engine::replication {
 					// used to run for every client on every tick of every join.
 					SelectVisible(owner, handle, store);
 					Stats_.Visible += owner.Visible.size();
-					BeginSnapshot(owner, handle, client, store, tick);
+					BeginSnapshot(owner, handle, client, store, images, staged);
 				} else if (Owed(client) == 0 && !client.Oversize.empty()) {
 					// **After the two above and never beside them.** A join or a
 					// re-snapshot carries these entities in the world blob, so
@@ -4037,59 +4347,33 @@ namespace engine::replication {
 					// and the list is cleared by `BeginSnapshot` for exactly
 					// that reason. Owed nothing, because a blob part way out
 					// must not be replaced by one taken later.
-					StageOversize(owner, handle, client, store, tick);
+					(void)StageOversize(owner, handle, client, store, images, staged);
 				}
 
-				if (Owed(client) > 0) {
-					ENGINE_LOG(
-						core::LogLevel::Trace,
-						"replication-row",
-						"stage=stream authority={} peer={} generation={} tick={} remaining={}",
-						static_cast<const void *>(this),
-						static_cast<const void *>(&client),
-						client.Generation,
-						tick,
-						Owed(client)
-					);
-					if (client.SchemaIndex < client.Schemas.size())
-						StreamSchemas(client);
-					else
-						StreamSnapshot(client);
-
-					for (const std::vector<std::byte> &message : client.Outgoing) {
-						Stats_.Bytes += message.size();
-						Stats_.SnapshotBytes += message.size();
-					}
-					client.Behind = 0;
-					Stats_.Messages += client.Outgoing.size();
-					if (Observations != nullptr) {
-						uint64_t bytes = 0;
-						for (const auto &message : client.Outgoing)
-							bytes += message.size();
-						Observations->Record({
-							ReplicationHook::AuthorityPublished,
-							AuthorityPublishedObservation{
-								ExchangeIdentity{
-									.World = ObservationWorld,
-									.Authority = ObservationAuthority,
-									.Client = handle,
-									.Baseline = client.Applied,
-									.Tick = tick,
-									.Round = ObservationRound,
-									.BaselineAvailable = true,
-									.TickAvailable = true,
-								},
-								static_cast<uint32_t>(client.Outgoing.size()),
-								bytes,
-								true,
-							},
-						});
-					}
-					continue;
-				}
-
-				Steady.push_back(static_cast<uint32_t>(index));
+				if (staged.World != NOWHERE || staged.Slice != NOWHERE || Owed(client) > 0)
+					images.Clients.push_back(std::move(staged));
+				else
+					Steady.push_back(static_cast<uint32_t>(index));
 			}
+
+			PackImages(images);
+
+			ENGINE_PROFILE_CAT("Authority::StreamOwed", core::ProfileCategory::Network);
+			const size_t settled = Steady.size();
+			for (const StagedClient &staged : images.Clients) {
+				Client &client = Clients[staged.Index];
+				if (staged.World != NOWHERE)
+					FinishSnapshot(client, store, images, staged, tick);
+				else if (staged.Slice != NOWHERE)
+					FinishOversize(client, store, images, staged, tick);
+
+				// A blob that could not be written leaves nothing to stream.
+				if (Owed(client) > 0)
+					StreamOwed(ClientId{staged.Index, client.Generation}, client, tick);
+				else
+					Steady.push_back(staged.Index);
+			}
+			if (Steady.size() != settled) std::ranges::sort(Steady);
 		}
 
 		if (Steady.empty()) {

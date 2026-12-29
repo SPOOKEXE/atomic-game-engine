@@ -614,6 +614,166 @@ TEST_CASE("a bulk channel takes turns with unreliable messages", "[net][quic][co
 	CHECK(fixture.Server->Stats().Datagrams > 0);
 }
 
+// --- what one flush costs ---------------------------------------------------
+
+namespace {
+	// The link underneath, with a count of what was asked of it and a limit on
+	// what it takes.
+	class Gate final : public Transport {
+	  public:
+		explicit Gate(Transport &beneath) : Inner(beneath) {}
+
+		size_t Batches = 0;
+		size_t Taken = 0;
+		size_t Room = SIZE_MAX;
+		std::vector<size_t> Sizes;
+
+		TransportStatus Send(const Endpoint &to, std::span<const std::byte> datagram) override {
+			if (Room == 0) return TransportStatus::Full;
+			Room--;
+			Taken++;
+			Sizes.push_back(datagram.size());
+			return Inner.Send(to, datagram);
+		}
+		Handed SendAll(const Endpoint &to, std::span<const std::span<const std::byte>> datagrams) override {
+			Batches++;
+			return Transport::SendAll(to, datagrams);
+		}
+		Inbound Receive(std::vector<std::byte> &datagram) override {
+			return Inner.Receive(datagram);
+		}
+		Endpoint Local() const override {
+			return Inner.Local();
+		}
+		bool Open() const override {
+			return Inner.Open();
+		}
+		void Close() override {
+			Inner.Close();
+		}
+
+	  private:
+		Transport &Inner;
+	};
+
+	// A settled pair whose client sends through a `Gate`.
+	struct Gated : Fixture {
+		Gate Out{*ClientWire};
+
+		Gated() {
+			ConnectionSettings settings;
+			settings.Tls.PinIdentity = true;
+			settings.Tls.Expected = engine::net::quic::IdentityFor(Seed());
+			settings.BulkChannels = 1u << 0;
+			Client = Connection::Connect(Out, ServerWire->Local(), Now, settings);
+			REQUIRE(Settle());
+			Step(20);
+			Server->ClearInbound();
+			Out.Batches = 0;
+			Out.Taken = 0;
+			Out.Sizes.clear();
+		}
+	};
+}
+
+TEST_CASE("small messages of every kind share packets", "[net][quic][connection][scheduling]") {
+	Gated fixture;
+	// Two frames' worth of each: more small messages than one frame names.
+	std::vector<std::string> control;
+	std::vector<std::string> unreliable;
+	for (int index = 0; index < 40; index++) {
+		control.push_back("control " + std::to_string(index));
+		REQUIRE(fixture.Client->Send(4, Text(control.back()), fixture.Now));
+		REQUIRE(fixture.Client->Send(2, Text("input " + std::to_string(index)), fixture.Now));
+		unreliable.push_back("delta " + std::to_string(index));
+		REQUIRE(fixture.Client->SendUnreliable(9, Text(unreliable.back()), fixture.Now));
+	}
+	REQUIRE(fixture.Client->Send(0, std::vector<std::byte>(3000, std::byte{5}), fixture.Now));
+	fixture.Now += Fixture::TICK;
+	fixture.Client->Flush(fixture.Now);
+	CHECK(fixture.Client->DroppedAtFlush() == 0);
+
+	// 121 messages and some five thousand bytes. A packet to each message would
+	// be over a hundred.
+	CHECK(fixture.Out.Taken <= 8);
+	CHECK(fixture.Out.Batches == 1);
+	for (size_t index = 0; index + 1 < fixture.Out.Sizes.size(); index++)
+		CHECK(fixture.Out.Sizes[index] > Transport::MAXIMUM_DATAGRAM_BYTES / 2);
+
+	fixture.PumpServer();
+	CHECK(Messages(*fixture.Server, 4) == control);
+	CHECK(Messages(*fixture.Server, 9) == unreliable);
+	REQUIRE(Messages(*fixture.Server, 0).size() == 1);
+	CHECK(Messages(*fixture.Server, 0)[0].size() == 3000);
+}
+
+TEST_CASE(
+	"a bulk message goes on beside unreliable ones that nearly fill a packet", "[net][quic][connection]"
+) {
+	// The room behind such a message is too small for a piece of the bulk one,
+	// which then has the next turn and not the one after.
+	Gated fixture;
+	REQUIRE(fixture.Client->Send(0, std::vector<std::byte>(4000, std::byte{5}), fixture.Now));
+	for (int tick = 0; tick < 8; tick++) {
+		for (int index = 0; index < 4; index++)
+			REQUIRE(
+				fixture.Client->SendUnreliable(9, std::vector<std::byte>(1100, std::byte{7}), fixture.Now)
+			);
+		fixture.Step();
+	}
+	CHECK(Messages(*fixture.Server, 0).size() == 1);
+	CHECK(Messages(*fixture.Server, 9).size() > 8);
+}
+
+TEST_CASE("a flush with nothing to say says nothing", "[net][quic][connection]") {
+	Gated fixture;
+	// The second flush of a tick, and it must not delay what comes after it.
+	for (int tick = 0; tick < 5; tick++) {
+		fixture.Now += Fixture::TICK;
+		REQUIRE(fixture.Client->Send(4, Text("said"), fixture.Now));
+		CHECK(fixture.Client->Flush(fixture.Now) > 0);
+		CHECK(fixture.Client->Flush(fixture.Now) == 0);
+		fixture.PumpServer();
+		fixture.Server->Flush(fixture.Now);
+		fixture.PumpClient();
+	}
+	CHECK(Messages(*fixture.Server, 4).size() == 5);
+
+	// Silence still ends the connection when the timers say so.
+	for (int tick = 0; tick < 60 * 30 && fixture.Client->State() != ConnectionState::Closed; tick++) {
+		fixture.Now += Fixture::TICK;
+		fixture.Client->Flush(fixture.Now);
+	}
+	CHECK(fixture.Client->State() == ConnectionState::Closed);
+}
+
+TEST_CASE("packets a full wire refused go first when it has room", "[net][quic][connection]") {
+	Gated fixture;
+	const std::vector<std::byte> message(6000, std::byte{9});
+	REQUIRE(fixture.Client->Send(1, message, fixture.Now));
+	fixture.Out.Room = 2;
+	fixture.Now += Fixture::TICK;
+	// Sealed here and sent there, which is what a host with many clients does.
+	fixture.Client->Write(fixture.Now);
+	CHECK(fixture.Out.Taken == 0);
+	CHECK(fixture.Client->SendWritten() == 2);
+	// Nothing new goes past what waits.
+	REQUIRE(fixture.Client->Send(2, Text("later"), fixture.Now));
+	CHECK(fixture.Client->Flush(fixture.Now) == 0);
+	CHECK(fixture.Client->Stats().Undeliverable == 0);
+
+	fixture.Out.Room = SIZE_MAX;
+	fixture.Client->Flush(fixture.Now);
+	fixture.Client->Flush(fixture.Now);
+	fixture.PumpServer();
+	const std::vector<std::string> found = Messages(*fixture.Server, 1);
+	REQUIRE(found.size() == 1);
+	CHECK(found[0].size() == message.size());
+	CHECK(Messages(*fixture.Server, 2) == std::vector<std::string>{"later"});
+	// Kept and sent, so no loss had to be found and repaired.
+	CHECK(fixture.Client->Stats().PacketsLost == 0);
+}
+
 // --- a peer that proves nothing, or takes nothing ---------------------------
 
 TEST_CASE("a client that answers a Retry is let in, and only that client", "[net][quic][connection][retry]") {

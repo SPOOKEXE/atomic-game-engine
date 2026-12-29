@@ -2072,6 +2072,26 @@ namespace engine::scene {
 			}
 		}
 
+		// Replication's content key for one image. Every call that changes a pixel
+		// or the policy bumps `Revision`, and a loaded store has a new identity, so
+		// the pixels themselves are not read.
+		uint64_t EditableImageContentRevision(const void *value) {
+			const auto &image = *static_cast<const EditableImage *>(value);
+			uint64_t key = image.Revision;
+			const auto mix = [&key](uint64_t part) {
+				key = (key ^ part) * 0x9E3779B97F4A7C15ull;
+				key ^= key >> 32;
+			};
+			mix((uint64_t{image.Width} << 32) | image.Height);
+			mix(image.Pixels.size());
+			mix(static_cast<uint64_t>(image.Space));
+			mix((uint64_t{image.Packing.Revision} << 32) | image.Packing.Attributes);
+			mix(static_cast<uint64_t>(image.Packing.Format));
+			mix((uint64_t{std::bit_cast<uint32_t>(image.Packing.Minimum)} << 32) |
+				std::bit_cast<uint32_t>(image.Packing.Maximum));
+			return key;
+		}
+
 		// **A written pair for `WriteEditableMeshes`' identical reason.**
 		// Width and height are written explicitly rather than derived from
 		// the buffer's length, so a corrupt file that lied about one is
@@ -3879,10 +3899,15 @@ namespace engine::scene {
 			"scene.EditableImage",
 			WriteEditableImages,
 			ReadEditableImages,
-			MAXIMUM_EDITABLE_IMAGE_PIXELS * 4 + 128
+			MAXIMUM_EDITABLE_IMAGE_PIXELS * 4 + 128,
+			EditableImageContentRevision
 		);
 		ecs::Components::Register<ImageGraph>(
-			"scene.ImageGraph", detail::WriteImageGraphs, detail::ReadImageGraphs
+			"scene.ImageGraph",
+			detail::WriteImageGraphs,
+			detail::ReadImageGraphs,
+			0,
+			detail::ImageGraphContentRevision
 		);
 
 		// The render gate, at the end for the reason this list opens with.
