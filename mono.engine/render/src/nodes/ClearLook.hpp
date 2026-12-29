@@ -1,0 +1,59 @@
+#pragma once
+
+// Draws clear things into an image of what they take of light, in nepers. What `SunTint` and
+// `EyeTint` share: the pipelines, and the colour of each run of a mesh by the rule rays have,
+// `SumCover` in ray-scene.glsl.
+
+#include "RendererAccess.hpp"
+#include "pipeline/TargetPipelines.hpp"
+
+#include <engine/scene/DrawInstance.hpp>
+
+#include <SDL3/SDL_gpu.h>
+#include <glm/vec4.hpp>
+
+#include <cstdint>
+#include <functional>
+#include <span>
+
+namespace engine::render {
+	class ClearLook {
+	  public:
+		static constexpr SDL_GPUTextureFormat FORMAT = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+
+		// One thing to draw: its place in the frame's rows and what it was made from.
+		struct Thing {
+			uint32_t Slot = 0;
+			const scene::DrawInstance *Row = nullptr;
+		};
+
+		// Makes the pipelines the first time.
+		//
+		// @param fragment A shader with two samplers and two uniform blocks, of which the picture
+		//                 and `ClearLookUniforms` come first. Red to blue are added up and the
+		//                 least of alpha is kept.
+		// @param clips    Whether what is nearer than the near plane is left out.
+		// @return Whether there are any.
+		bool Ensure(RendererAccess::Impl &state, const char *fragment, bool clips);
+
+		// Draws `things` with vertex uniforms already pushed.
+		//
+		// @param sheet Whether the sheet a part without a picture wears counts as one. Rays say so;
+		//              an eye wants white glass white.
+		// @param place Pushes the second block of a thing.
+		// @param draws Grows by the draws made.
+		void Draw(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			std::span<const Thing> things,
+			bool sheet,
+			const std::function<void(const scene::DrawInstance &)> &place,
+			uint32_t &draws
+		) const;
+
+	  private:
+		TargetPipeline Plain, Packed;
+		bool Tried = false;
+	};
+}

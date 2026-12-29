@@ -8,8 +8,7 @@
 // Nothing is made and nothing is drawn in a world where no clear thing casts. Whether the
 // image holds the frame's casters is `BeamUniforms::SunCascade.w`.
 
-#include "RendererAccess.hpp"
-#include "pipeline/TargetPipelines.hpp"
+#include "nodes/ClearLook.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <glm/mat4x4.hpp>
@@ -50,8 +49,8 @@ namespace engine::render {
 
 		SDL_GPUDevice *Device = nullptr;
 		SDL_GPUTexture *Map = nullptr;
-		TargetPipeline Plain, Packed;
+		ClearLook Look;
 		bool Tried = false;
-		std::vector<uint32_t> Casters;
+		std::vector<ClearLook::Thing> Casters;
 	};
 }
