@@ -1152,8 +1152,14 @@ TEST_CASE(
 		CHECK(open > before.size() / 4 / 2);
 		CHECK(again < before.size() / 4 / 50);
 	};
-	world.Seen.Camera.FarPlane = 10'000.0f;
-	world.Seen.CameraFrame = steep(900.0f);
+	// So near that the triangles are many pixels wide.
+	std::array<double, 3> spot{};
+	REQUIRE(
+		scene::TerrainHit(
+			scene::TerrainSnapshotOf(world.Store), {0.0, 2000.0, 0.0}, {0.0f, -1.0f, 0.0f}, 4000.0, spot
+		)
+	);
+	world.Seen.CameraFrame = steep(float(spot[1]) + 12.0f);
 	world.Settle();
 	check("ground-solid.bmp", "ground-lines.bmp");
 
