@@ -26,6 +26,10 @@ end
 '''
 guides = ["skills/atomic-terrain-water/SKILL.md", "docs/engine/SMOOTH_TERRAIN.md"]
 [classes.Terrain.members]
+DrainBall = "Takes painted water away inside a ball. The ground stays. Returns `false` when refused. Server only."
+DrainBlock = "Takes painted water away inside a box of the given full size. The ground stays. Returns `false` when refused. Server only."
+FillWaterBall = "Paints water inside a ball. It stays where it is put, also in the air, and leaves the ground as it is. Returns `false` when refused. Server only."
+FillWaterBlock = "Paints water inside a box of the given full size. It stays where it is put, also in the air. Returns `false` when refused. Server only."
 Clear = "Removes every edit of the ground and of the painted water, so the ground returns to its recipe. Returns `false` when there was no edit. Server only."
 DigBall = "Removes ground inside a ball. Returns `false` when refused. Server only."
 DigBlock = "Removes ground inside a box of the given full size. Returns `false` when refused. Server only."

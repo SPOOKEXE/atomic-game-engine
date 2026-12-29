@@ -32,6 +32,8 @@ end
 '''
 guides = ["skills/atomic-vegetation-scatter/SKILL.md", "docs/engine/VEGETATION.md"]
 [classes.VegetationService.members]
+GetTrample = "Returns how trodden a place is now, from 0 to 1."
+Trample = "Presses the plants in a disc down. `radius` is in metres and `strength` goes from 0 to 1. On a server its clients see it too."
 Clear = "Clears the plants in a circle. `radius` is in metres, at most 256. Returns `false` when a layer remembers no more clearings. Server only."
 CreatePlant = "Returns one plant as a `Model` with four levels of detail. Raises for an unknown species or option."
 CreatePlantMesh = "Returns the mesh of one plant at one level of detail, 0 the finest and 3 the coarsest. Raises for an unknown species or level."

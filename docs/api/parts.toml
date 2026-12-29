@@ -383,6 +383,51 @@ Hull = "A baked convex hull."
 Mesh = "A baked triangle mesh. It is a surface with no inside, so keep it static."
 PreciseConvexDecomposition = "A shape made of several convex pieces."
 
+[classes.InstanceGroup]
+summary = "Draws ordinary parts at a great many places from one instance."
+details = """
+A group holds packed points: a place, a turn, a size, a color and which mesh. Its `InstanceMesh` children say what stands there.
+
+- It is a picture and nothing else. Its points do not collide, and no query finds them.
+- A group has at most 32 meshes and 1,048,576 points.
+- A client can change only a group that it made itself.
+"""
+example = '''
+--!strict
+local stone = Instance.new("Part")
+stone.Size = Vector3.new(1, 0.6, 0.8)
+stone.Anchored = true
+
+local group = Instance.new("InstanceGroup")
+local mesh = Instance.new("InstanceMesh")
+mesh.Template = stone
+mesh.MinimumScale, mesh.MaximumScale = 0.5, 1.5
+mesh.Parent = group
+stone.Parent = game:GetService("ReplicatedStorage")
+
+local places: { CFrame } = {}
+for index = 1, 2000 do
+	places[index] = CFrame.new(math.random(-60, 60), 0.3, math.random(-60, 60))
+end
+group:SetFrames(places)
+group.Parent = workspace
+'''
+guides = ["mono.engine/scene/docs/InstanceGroup.md", "skills/atomic-parts-meshes-materials/SKILL.md"]
+[classes.InstanceGroup.members]
+AddFrames = "Adds a point at each `CFrame`. `mesh` is the `Index` of an `InstanceMesh`; without it the weights decide. Returns `false` and changes nothing for bad data."
+GetPointCount = "Returns how many points the group has."
+GetPoints = "Returns the points as a buffer of 48 bytes each."
+SetFrames = "Replaces every point by one at each `CFrame`. `mesh` is the `Index` of an `InstanceMesh`; without it the weights decide. Returns `false` and changes nothing for bad data."
+SetPoints = "Replaces every point by those of a buffer, 48 bytes each. This is the fast way for points that move each frame. Returns `false` and changes nothing for bad data."
+WritePoints = "Writes over the points from number `first` on, counted from 0, and adds what goes past the end. Returns `false` and changes nothing for bad data."
+
+[classes.InstanceMesh]
+summary = "One thing that an `InstanceGroup` draws, with its share of the points."
+details = """
+Parent it to an `InstanceGroup` and set `Template` to a part. The template can wait in `ReplicatedStorage`, where it is not drawn itself.
+"""
+guides = ["mono.engine/scene/docs/InstanceGroup.md"]
+
 [types]
 EditableMeshBufferField = "Where a vertex field starts in a buffer. The table form also gives the step to the next vertex."
 MaskBrushOptions = "Options of a paint brush: `Hardness`, `Normal`, `AllSides` and `Erase`."

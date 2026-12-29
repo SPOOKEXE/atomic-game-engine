@@ -261,6 +261,28 @@ summary = "The resolution of screen space reflections."
 [enums.ScreenSpaceReflectionsQuality.items]
 Off = "No screen space reflections."
 
+[classes.LightProbeVolume]
+summary = "A box in which baked light reaches everything, moving things too."
+details = """
+In the box stand probes at even distances, and each knows the light that comes to its place. Studio bakes them: insert the box, set `Size` and `Spacing`, and press `Bake light` in its properties. Bake again after a change of the room.
+"""
+guides = ["docs/engine/BOUNCED_LIGHT.md", "skills/atomic-rendering/SKILL.md"]
+
+[enums.BouncedLightQuality]
+summary = "How `Lighting.BouncedLight` traces the light that surfaces throw on each other."
+[enums.BouncedLightQuality.items]
+Off = "No bounced light."
+Half = "Traced at half the size of the picture."
+Full = "Traced at the full size of the picture."
+
+[enums.Upscaler]
+summary = "What builds a smaller picture up to the size of the screen."
+[enums.Upscaler.items]
+Default = "Leaves the choice to what comes next: a player to the game, a game to its frame."
+None = "Every pixel of the target is drawn."
+Neural = "The engine's own network, on any card. It draws half the size."
+DLSS = "The network of NVIDIA, on their cards."
+
 [types]
 RenderPipelineBinding = "One port of a pipeline node and the resource wired to it."
 RenderPipelineInstance = "One composite that names a subgraph, with its profile and path."
