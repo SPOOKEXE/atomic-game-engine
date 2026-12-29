@@ -72,3 +72,23 @@ TEST_CASE("a replica draws the server's clock to its messages and never sets it 
 	world::HearAuthorityTick(store, BEGINS * 3);
 	CHECK(std::fabs(shown() - due(double(BEGINS * 3))) < 1.0e-5);
 }
+
+TEST_CASE("a world that takes long to arrive does not set its clock back", "[world][wallclock]") {
+	world::RegisterWallClockTypes();
+	ecs::Store store("replica");
+	constexpr float STEP = 1.0f / 60.0f;
+	constexpr double UNIX = 1'800'000'000.0;
+	constexpr uint64_t TAKEN = 5000;
+
+	// Ninety ticks of pieces, one of them after newer word, and the clock with the last.
+	for (uint64_t tick = 0; tick < 90; ++tick) {
+		world::HearAuthorityTick(store, TAKEN);
+		if (tick == 40) world::HearAuthorityTick(store, TAKEN + 40);
+		CHECK(store.Resource<world::AuthorityTick>()->UnixOffset == 0.0);
+		store.AdvanceTick(STEP);
+	}
+	store.SetResource(world::ServerClock{UNIX, 1.0 / 60.0});
+	world::HearAuthorityTick(store, TAKEN);
+	const double shown = store.Resource<world::AuthorityTick>()->UnixOffset + store.Time().Elapsed;
+	CHECK(std::fabs(shown - (UNIX + (TAKEN + 90) / 60.0)) < 1.0e-3);
+}

@@ -73,11 +73,17 @@ namespace engine::world {
 
 	void HearAuthorityTick(ecs::Store &store, uint64_t tick) {
 		AuthorityTick heard{.Tick = tick, .LocalElapsed = store.Time().Elapsed};
+		const auto *last = store.Resource<AuthorityTick>();
+		// A joining world comes in pieces that all name the tick it was taken at, and the
+		// clock is in the last. That tick was when the first piece came, not now.
+		if (last != nullptr && last->UnixOffset == 0.0 && tick <= last->Tick) {
+			heard.Tick = last->Tick;
+			heard.LocalElapsed = last->LocalElapsed;
+		}
 		if (const auto *clock = store.Resource<ServerClock>(); clock != nullptr && clock->TickDelta > 0.0) {
-			heard.UnixOffset =
-				clock->UnixAtTickZero + static_cast<double>(tick) * clock->TickDelta - heard.LocalElapsed;
-			if (const auto *last = store.Resource<AuthorityTick>();
-				last != nullptr && last->UnixOffset != 0.0)
+			heard.UnixOffset = clock->UnixAtTickZero + static_cast<double>(heard.Tick) * clock->TickDelta -
+							   heard.LocalElapsed;
+			if (last != nullptr && last->UnixOffset != 0.0)
 				heard.UnixOffset =
 					DrawnClock(last->UnixOffset, heard.UnixOffset, heard.LocalElapsed - last->LocalElapsed);
 		}

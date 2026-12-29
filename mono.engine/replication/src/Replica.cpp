@@ -884,6 +884,14 @@ namespace engine::replication {
 			return ApplyStatus::Malformed;
 		}
 
+		static const bool clocksRegistered = (world::RegisterWallClockTypes(), true);
+		(void)clocksRegistered;
+		// **A world stamps a `ServerClock` of its own when it is made**, before anybody
+		// says it is a replica. Read as the server's, it would start this replica's time
+		// as far off as the two worlds are apart in age, and a clock is only drawn back.
+		static const core::Name serverClock("world.ServerClock");
+		if (!Joined_ && ResourceTick(serverClock) == 0) store.RemoveResource<world::ServerClock>();
+
 		ApplyStatus result = ApplyStatus::Malformed;
 		uint64_t tick = 0;
 		uint64_t baseline = 0;
@@ -940,11 +948,7 @@ namespace engine::replication {
 		// replica: see `world::AuthorityTick`.
 		const bool carriesState = read.Kind == MessageKind::SnapshotChunk ||
 								  read.Kind == MessageKind::Delta || read.Kind == MessageKind::Structure;
-		if (result == ApplyStatus::Ok && tickAvailable && carriesState) {
-			static const bool registered = (world::RegisterWallClockTypes(), true);
-			(void)registered;
-			world::HearAuthorityTick(store, tick);
-		}
+		if (result == ApplyStatus::Ok && tickAvailable && carriesState) world::HearAuthorityTick(store, tick);
 		if (carriesState) ShareArriving(store);
 
 		if (Observations != nullptr) {
