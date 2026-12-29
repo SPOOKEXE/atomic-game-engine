@@ -304,6 +304,10 @@ namespace engine::ui {
 			colours[ImGuiCol_SliderGrab] = ACCENT;
 			colours[ImGuiCol_SliderGrabActive] = ACCENT_HOT;
 
+			// What a progress bar is filled with.
+			colours[ImGuiCol_PlotHistogram] = ACCENT;
+			colours[ImGuiCol_PlotHistogramHovered] = ACCENT_HOT;
+
 			colours[ImGuiCol_Button] = RAISED;
 			colours[ImGuiCol_ButtonHovered] = RAISED_HOT;
 			colours[ImGuiCol_ButtonActive] = ACCENT;
