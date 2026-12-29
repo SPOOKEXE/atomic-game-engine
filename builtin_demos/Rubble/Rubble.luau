@@ -2,7 +2,7 @@
 -- A quarry where loads of rubble fall and lie where they land.
 --
 --   * a floor with a ramp, a step, a boulder and a drum to fall on
---   * a hollow built in this script as a mesh, which collides as its triangles
+--   * a bowl built in this script as a mesh, which collides as its triangles
 --   * a lift that slides to and fro, carrying what lands on it
 --   * every five seconds a load of bricks, pebbles, pipes and rocks drops on one
 --     of them; now and then a blast throws them about, and once a minute the
@@ -67,17 +67,20 @@ drum.Shape = Enum.PartType.Cylinder
 
 -- --- the hollow --------------------------------------------------------------
 --
--- A bowl of triangles, open to the sky. Its shape is baked on the tick after
+-- A bowl of triangles, open to the sky, with walls down to the floor so that what
+-- rolls against it stops there. Its shape is baked on the tick after
 -- the mesh is made, and a collider naming a shape not baked yet collides as
 -- its whole box, so it collides only from the second Heartbeat.
 
 local HOLLOW_CELLS = 16
 local HOLLOW_SIZE = 20
-local hollowAt = Vector3.new(-16, 0.5, 14)
+local HOLLOW_RIM = 3
+local hollowAt = Vector3.new(-16, 0, 14)
 
+-- How high the bowl is above the floor, with its middle just clear of it.
 local function HollowHeight(x: number, z: number): number
 	local r = math.sqrt(x * x + z * z) / (HOLLOW_SIZE / 2)
-	return -2.5 * math.max(1 - r * r, 0) + 0.25 * math.sin(x * 0.9) * math.cos(z * 0.7)
+	return HOLLOW_RIM - 2.5 * math.max(1 - r * r, 0) + 0.25 * math.sin(x * 0.9) * math.cos(z * 0.7)
 end
 
 local vertices = {}
@@ -101,6 +104,27 @@ for gz = 0, HOLLOW_CELLS - 1 do
 		end
 	end
 end
+
+-- A wall from the rim to the floor along each side, facing out. `along` goes to
+-- the right of somebody who looks at the wall from outside.
+local tallest = 0
+for _, vertex in vertices do
+	tallest = math.max(tallest, vertex.Position.Y)
+end
+for _, out in { Vector3.xAxis, -Vector3.xAxis, Vector3.zAxis, -Vector3.zAxis } do
+	local along = Vector3.yAxis:Cross(out)
+	for step = 0, HOLLOW_CELLS do
+		local at = (out * 0.5 + along * (step / HOLLOW_CELLS - 0.5)) * HOLLOW_SIZE
+		table.insert(vertices, { Position = at, Normal = out })
+		table.insert(vertices, { Position = at + Vector3.yAxis * HollowHeight(at.X, at.Z), Normal = out })
+		if step > 0 then
+			local top = #vertices - 1
+			for _, corner in { top - 3, top - 1, top - 2, top - 2, top - 1, top } do
+				table.insert(indices, corner)
+			end
+		end
+	end
+end
 local hollowMesh = Instance.new("EditableMesh")
 assert(hollowMesh:SetGeometry(vertices, indices), "the hollow's mesh was refused")
 -- Content a script makes reaches a client only from a place that is sent to it.
@@ -108,8 +132,9 @@ hollowMesh.Parent = game:GetService("ReplicatedStorage")
 local hollow = Instance.new("MeshPart")
 hollow.Name = "Hollow"
 hollow.Anchored = true
-hollow.Size = Vector3.new(HOLLOW_SIZE, 3, HOLLOW_SIZE)
-hollow.Position = hollowAt
+-- A mesh is stretched into its part's box, so the box is the mesh's own.
+hollow.Size = Vector3.new(HOLLOW_SIZE, tallest, HOLLOW_SIZE)
+hollow.Position = hollowAt + Vector3.yAxis * (tallest / 2)
 hollow.MeshId = hollowMesh.ContentId
 hollow.Color = Color3.fromRGB(110, 96, 80)
 hollow.Parent = workspace

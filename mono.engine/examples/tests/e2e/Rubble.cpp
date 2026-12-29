@@ -18,6 +18,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -117,7 +118,18 @@ TEST_CASE(
 	REQUIRE(shapes != nullptr);
 	const auto *mesh = shapes->FindMesh(hollow->Geometry);
 	REQUIRE(mesh != nullptr);
-	CHECK(mesh->TriangleCount() == 16 * 16 * 2);
+	// The bowl and its four walls.
+	CHECK(mesh->TriangleCount() == (16 * 16 + 4 * 16) * 2);
+	// It stands on the floor, so nothing rolls under it and no floor shows in it.
+	const auto *bowl = quarry.World.Get<scene::Transform>(quarry.Find("Hollow"));
+	const auto *box = quarry.World.Get<scene::Bounds>(quarry.Find("Hollow"));
+	REQUIRE(bowl != nullptr);
+	REQUIRE(box != nullptr);
+	CHECK(std::abs(bowl->Frame.Position.Y - box->HalfExtent.Y) < 1e-4f);
+	CHECK(std::abs(mesh->Bounds.Minimum.Y) < 1e-4f);
+	CHECK(std::ranges::count_if(mesh->Vertices, [](const engine::core::Vector3 &v) {
+			  return v.Y < 0.1f && std::abs(v.X) < 9.0f && std::abs(v.Z) < 9.0f;
+		  }) == 0);
 	CHECK(quarry.World.Get<scene::Collider>(quarry.Find("Boulder"))->Shape == scene::ShapeKind::Sphere);
 	CHECK(quarry.World.Get<scene::Collider>(quarry.Find("Drum"))->Shape == scene::ShapeKind::Cylinder);
 
