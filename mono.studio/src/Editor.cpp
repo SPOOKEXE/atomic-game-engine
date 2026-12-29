@@ -3755,10 +3755,6 @@ namespace studio {
 						if (IsReplicaWorld(shown) && visual == VisualWorldOf(shown)) {
 							// a client draws its interpolated scene and local effects. the
 							// authority still supplies authored programs and GPU sample tables.
-							DrawnInstances = list->Instances;
-							for (auto &instance : DrawnInstances)
-								if (!instance.SourceWorld.IsValid())
-									instance.SourceWorld = Universe->NameOf(shown);
 							drawnRevision = list->RowsRevision == 0
 												? 0
 												: engine::scene::NonzeroSignature(
