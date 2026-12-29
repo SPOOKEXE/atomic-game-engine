@@ -116,6 +116,6 @@ default decode limits are 1920 by 1080 and 8294400 encoded bytes.
 
 ## Read next
 
-- Demos: `BufferCompute` (own kernel), `ForestVillage`, `NodeGraph`, `ImageComposer`, `DataFactoryDemo`, `DataFactoryAdvancedDemo`, `DataFactoryPackageDemo`.
+- Demos: `BufferCompute` (own kernel), `ForestVillage`, `NodeGraph`, `ImageComposer`, `Reef` (graphs baked as pictures of coral, rock and sand), `DataFactoryDemo`, `DataFactoryAdvancedDemo`, `DataFactoryPackageDemo`.
 - [HOOKS.md](../../docs/engine/HOOKS.md) for data-factory capture hooks and limits.
 - Source: `mono.engine/computegraph`, `procedural`, `imagegraph`, `ang`, `angview`.

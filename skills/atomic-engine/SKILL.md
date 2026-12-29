@@ -58,8 +58,8 @@ cover your task, before you write code. For one word, search them all: `grep -rn
 
 - Play a script: `just run --script FILE.luau`. With no window: add `--headless --frames 120 --max-fps 60`.
 - Check its types: `just scriptcheck FILE.luau`.
-- Start from the nearest demo: [the list](../../docs/DEMOS.md) says what each one shows. `Space Demo` and
-  `Tuft` are whole films made by scripts, and `Rally` and `DrivingRange` are played.
+- Start from the nearest demo: [the list](../../docs/DEMOS.md) says what each one shows. `Space Demo`,
+  `Tuft` and `Reef` are whole films made by scripts, and `Rally` and `DrivingRange` are played.
 
 ## Rules for every task
 
