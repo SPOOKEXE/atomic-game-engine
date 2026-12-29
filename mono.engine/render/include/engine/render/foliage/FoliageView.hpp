@@ -12,8 +12,11 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
+#include <engine/scene/foliage/Trample.hpp>
 
 #include <cstdint>
+#include <span>
+#include <utility>
 #include <vector>
 
 namespace engine::ecs {
@@ -61,7 +64,7 @@ namespace engine::render {
 		//@}
 	};
 
-	// The most characters that push plants aside in one view, nearest first.
+	// The most characters and things that push plants aside in one view, nearest first.
 	inline constexpr size_t MAXIMUM_FOLIAGE_TREADS = 16;
 
 	// Somebody plants bend away from, for a species with a `BendStrength`.
@@ -70,11 +73,27 @@ namespace engine::render {
 		core::Vector3 Feet;
 		// Metres from the feet to the last plant that gives way.
 		float Reach = 0.0f;
+		// Level, from the feet to the middle of one round end of a long body.
+		core::Vector3 Axis;
+		// Half the body's width, and how tall it is. A bush parts that far and that high.
+		//@{
+		float Side = 0.4f;
+		float Tall = 1.8f;
+		//@}
 	};
 
-	// Lists the characters of a world. Only the picture: nothing remembers here
-	// who walked where.
+	// Lists the characters of a world, and what else moves through its plants where they keep
+	// a trail. Only the picture: `scene::TrampleTrail` remembers who walked where.
 	void CollectFoliageBenders(ecs::Store &store, std::vector<FoliageBender> &benders);
+
+	// Brings a copy of a world's trail up to date, or empties it where there is none.
+	void CollectTrampleTrail(const ecs::Store &store, scene::TrampleTrail &trail);
+
+	// Whether plants rise from a trail or go down into it now, so that they stand elsewhere in
+	// the next frame.
+	bool TrampleMoves(const scene::TrampleTrail &trail, std::span<const FoliageFieldView> fields);
+	// The same for plants with one `TrailSeconds`. The first is whether any goes down.
+	std::pair<bool, bool> TrampleMoves(const scene::TrampleTrail &trail, float seconds);
 
 	// Builds what a generator owes, then lists a world's drawn fields into a list
 	// kept between frames. A field nobody changed copies nothing.

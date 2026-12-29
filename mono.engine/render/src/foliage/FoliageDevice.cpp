@@ -47,7 +47,7 @@ namespace engine::render {
 			// Of `ViewProjection`. Shadow maps leave it alone.
 			PassAnchor Anchor;
 		};
-		static_assert(sizeof(FoliageBreeze) == 48 + 32 * MAXIMUM_FOLIAGE_TREADS);
+		static_assert(sizeof(FoliageBreeze) == 80 + 52 * MAXIMUM_FOLIAGE_TREADS);
 		// `Motion` of `foliage-velocity.vert`.
 		struct FoliageMotionUniforms {
 			glm::mat4 Current{1.0f}, Previous{1.0f};
@@ -101,6 +101,9 @@ namespace engine::render {
 		// long it may get.
 		constexpr float FOLIAGE_TREAD_RISE = 0.45f;
 		constexpr float FOLIAGE_TREAD_LONGEST = 4.0f;
+		// Seconds in which what somebody shakes comes to rest once they stand, and the speed in
+		// metres a second at which it shakes most.
+		constexpr float FOLIAGE_SHAKE_ENDS = 0.4f, FOLIAGE_SHAKE_SPEED = 4.0f;
 		// Seconds in which a character that comes or goes does so.
 		constexpr float FOLIAGE_TREAD_ARRIVE = 0.15f;
 		// Feet that go further than this in one frame did not walk.
@@ -281,9 +284,9 @@ namespace engine::render {
 		Tried = true;
 		CullPipeline = state.LoadComputePipeline("foliage-cull.comp", 0, 4, 0, 2, FOLIAGE_CHUNK, 1);
 		ArgumentsPipeline = state.LoadComputePipeline("foliage-args.comp", 0, 2, 0, 1, 64, 1);
-		Vertex = state.LoadShader("foliage.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 5);
+		Vertex = state.LoadShader("foliage.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 6);
 		Fragment = state.LoadShader("foliage.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
-		ShadowVertex = state.LoadShader("foliage-shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 5);
+		ShadowVertex = state.LoadShader("foliage-shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 6);
 		ShadowFragment = state.LoadShader("foliage-shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
 		if (!CullPipeline || !ArgumentsPipeline || !Vertex || !Fragment || !ShadowVertex || !ShadowFragment) {
 			ENGINE_WARN("foliage: its shaders did not load, so no plant is drawn");
@@ -340,10 +343,11 @@ namespace engine::render {
 		const auto describe = [&](TargetPipeline &slot,
 								  const char *vertexName,
 								  uint32_t blocks,
+								  uint32_t rows,
 								  const char *fragmentName,
 								  uint32_t images) {
 			SDL_GPUShader *const vertex =
-				state.LoadShader(vertexName, SDL_GPU_SHADERSTAGE_VERTEX, 0, blocks, 5);
+				state.LoadShader(vertexName, SDL_GPU_SHADERSTAGE_VERTEX, 0, blocks, rows);
 			SDL_GPUShader *const fragment =
 				state.LoadShader(fragmentName, SDL_GPU_SHADERSTAGE_FRAGMENT, images, 4, 1);
 			loading.Shaders.insert(loading.Shaders.end(), {vertex, fragment});
@@ -352,9 +356,9 @@ namespace engine::render {
 			surface.fragment_shader = fragment;
 			loading.Pipelines.emplace_back(slot, surface);
 		};
-		describe(Picture, "foliage-forward.vert", 1, "foliage-forward.frag", 4);
+		describe(Picture, "foliage-forward.vert", 1, 6, "foliage-forward.frag", 4);
 		surface.vertex_input_state = {};
-		describe(ImpostorPicture, "foliage-impostor.vert", 2, "foliage-impostor-forward.frag", 6);
+		describe(ImpostorPicture, "foliage-impostor.vert", 2, 5, "foliage-impostor-forward.frag", 6);
 	}
 
 	void FoliageDevice::DescribeImpostors(
@@ -917,7 +921,12 @@ namespace engine::render {
 		// that, so it is gone where one would begin, whether its picture is ready or not.
 		if (species.CullDistance > 0.0f && (!species.CastShadow || height < FOLIAGE_LOW))
 			row.Shrink.w = impostors ? ladder.ImpostorStart * (1.0f - FOLIAGE_FADE_SHARE) : FOLIAGE_NEVER;
-		row.Levels = {ladder.Count, kind * FOLIAGE_KIND_BUCKETS, ladder.MeshCount, 0};
+		row.Levels = {
+			ladder.Count,
+			kind * FOLIAGE_KIND_BUCKETS,
+			ladder.MeshCount,
+			std::bit_cast<uint32_t>(std::max(species.TrailSeconds, 0.0f))
+		};
 	}
 
 	// --- What an eye may see --------------------------------------------------
@@ -940,6 +949,7 @@ namespace engine::render {
 			buffer = {};
 		};
 		release(scene.Plants.Batches.Held);
+		release(scene.Ways);
 		for (Tables *tables : {&scene.Own, &scene.Inner}) {
 			release(tables->Species.Held);
 			for (Eye &eye : tables->Eyes)
@@ -1019,9 +1029,9 @@ namespace engine::render {
 				content.Add(ladder.Meshes[level]).Add(ladder.Meshes[level]->Revision);
 			ladder.Content = content.AddRow(ladder.ImpostorStart).Value();
 			if (ladder.Count != 0) {
-				// Where its buckets begin does not show.
+				// Where its buckets begin does not show, and no trail lies in those maps.
 				FoliageSpeciesRow row = ladder.Row;
-				row.Levels[1] = 0;
+				row.Levels[1] = row.Levels[3] = 0;
 				ladder.Shade = ContentHash()
 								   .AddRow(row)
 								   .Add(ladder.Meshes[ladder.MeshCount - 1]->Revision)
@@ -1651,6 +1661,7 @@ namespace engine::render {
 					call.Sway = {
 						ladder.Row.Wind.x, ladder.Row.Wind.y, ladder.Row.Wind.z * ladder.Row.Shape.x
 					};
+					call.Trail = ladder.Row.Wind.z > 0.0f ? ladder.Look.TrailSeconds : 0.0f;
 					if (look.Casts)
 						call.Content = ContentHash()
 										   .Add(mesh.Revision)
@@ -2063,7 +2074,7 @@ namespace engine::render {
 			if (looks[index].Casts) continue;
 			if (std::ranges::any_of(tables.Eyes[index].Draws, [&](const DrawCall &call) {
 					return !call.Hidden && ((Bent.Wind.w > 0.0f && call.Sway.x + call.Sway.y > 0.0f) ||
-											(Trodden && call.Sway.z > 0.0f));
+											(Trodden && call.Sway.z > 0.0f) || TrailMoves(call, 1.0f) > 0.0f);
 				}))
 				MovedFrame = state.FrameCounter;
 		}
@@ -2077,6 +2088,7 @@ namespace engine::render {
 		};
 		for (const std::unique_ptr<Scene> &scene : Scenes) {
 			forget(scene->Plants.Batches);
+			scene->Trampled.Forget();
 			scene->CrownKey = scene->CrownFrom = 0;
 			scene->CrownTurns = std::max(scene->CrownTurns, 1u);
 			for (Tables *tables : {&scene->Own, &scene->Inner}) {
@@ -2139,16 +2151,26 @@ namespace engine::render {
 			}
 			if (glm::distance(feet, known->Feet) > FOLIAGE_TREAD_JUMP) known->End = feet;
 			known->Walks = known->Walks || known->Feet != feet;
+			if (later && passed > 0.0f) {
+				const float speed = glm::distance(feet, known->Feet) / passed;
+				known->Shake = std::max(
+					known->Shake,
+					speed * passed > FOLIAGE_TREAD_JUMP ? 0.0f : std::min(speed / FOLIAGE_SHAKE_SPEED, 1.0f)
+				);
+			}
 			trail.Moved = trail.Moved || known->Walks;
 			known->Feet = feet;
 			known->Reach = bender.Reach;
+			known->Axis = {bender.Axis.X, bender.Axis.Z};
+			known->Side = bender.Side;
+			known->Tall = bender.Tall;
 			known->Here = true;
 		}
 		const float rise = 1.0f - std::exp(-passed / FOLIAGE_TREAD_RISE);
 		const float arrive = passed / FOLIAGE_TREAD_ARRIVE;
 		std::vector<std::pair<float, const Tread *>> near;
 		for (Tread &tread : trail.Treads) {
-			const std::pair before(tread.End, tread.Force);
+			const std::tuple before(tread.End, tread.Force, tread.Shake);
 			tread.End += (tread.Feet - tread.End) * rise;
 			const glm::vec3 behind = tread.End - tread.Feet;
 			const float length = glm::length(behind);
@@ -2160,7 +2182,8 @@ namespace engine::render {
 			// What nobody stands on any more rises as slowly as a trail does.
 			tread.Force = tread.Here ? std::min(tread.Force + arrive, 1.0f)
 									 : tread.Force - passed / (2.0f * FOLIAGE_TREAD_RISE);
-			trail.Moved = trail.Moved || before != std::pair(tread.End, tread.Force);
+			if (!tread.Walks) tread.Shake = std::max(tread.Shake - passed / FOLIAGE_SHAKE_ENDS, 0.0f);
+			trail.Moved = trail.Moved || before != std::tuple(tread.End, tread.Force, tread.Shake);
 			near.emplace_back(glm::distance(tread.Feet, FoliageVector(eye)), &tread);
 		}
 		std::ranges::sort(near, {}, [](const auto &entry) {
@@ -2172,14 +2195,17 @@ namespace engine::render {
 		if (near.size() > MAXIMUM_FOLIAGE_TREADS)
 			furthest = std::clamp(near[MAXIMUM_FOLIAGE_TREADS].first, 0.01f, furthest);
 		Bent.Treads = {};
+		Bent.Shakes = {};
 		size_t count = 0;
 		for (const auto &[away, tread] : near) {
 			if (count == MAXIMUM_FOLIAGE_TREADS) break;
 			const float force =
 				tread->Force * std::clamp((furthest - away) / (FOLIAGE_TREAD_FADE * furthest), 0.0f, 1.0f);
 			if (force <= 0.0f) continue;
-			Bent.Treads[2 * count] = glm::vec4(tread->Feet, tread->Reach);
-			Bent.Treads[2 * count + 1] = glm::vec4(tread->End, force);
+			Bent.Treads[3 * count] = glm::vec4(tread->Feet, tread->Reach);
+			Bent.Treads[3 * count + 1] = glm::vec4(tread->End, force);
+			Bent.Treads[3 * count + 2] = glm::vec4(tread->Axis, tread->Tall, tread->Side);
+			Bent.Shakes[count / 4][int(count % 4)] = tread->Shake;
 			++count;
 		}
 		Bent.Clock.w = float(count);
@@ -2188,6 +2214,60 @@ namespace engine::render {
 				   glm::distance(tread.Feet, FoliageVector(eye)) > 2.0f * FOLIAGE_TREAD_REACH;
 		});
 		return trail.Moved;
+	}
+
+	bool FoliageDevice::SendTrampled(
+		RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, const View &view, const core::Vector3 &eye
+	) {
+		Bent.Trail = Bent.TrailFrom = glm::vec4(0.0f);
+		Moves.clear();
+		static const scene::TrampleTrail NONE;
+		const scene::TrampleTrail &trail = view.Trampled != nullptr ? *view.Trampled : NONE;
+		const world::WorldPoint from = world::WorldPointOf(view.ParticleOrigin, eye);
+		TrampleWindow &window = Now->Trampled;
+		window.Follow(trail, from.X, from.Z);
+		Trodden = Trodden || window.Filling();
+		if (!window.Live()) return true;
+		const std::span<const std::byte> bytes = window.Bytes();
+		const SDL_GPUBuffer *const before = Now->Ways.Handle;
+		if (!Reserve(state.Device, Now->Ways, bytes.size(), SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ))
+			return false;
+		if (Now->Ways.Handle != before) window.Forget();
+		constexpr uint32_t PAGE = TrampleWindow::PAGE_BYTES;
+		for (const uint32_t page : window.TakeChanged())
+			Uploads.push_back(
+				{Now->Ways.Handle,
+				 page * PAGE,
+				 bytes.data() + size_t(page) * PAGE,
+				 PAGE,
+				 false,
+				 "foliage trails"}
+			);
+		const bool sent = Send(state, command);
+		Uploads.clear();
+		if (!sent) {
+			window.Forget();
+			return false;
+		}
+		// The window's cells are numbered from the world's zero, which a float cannot hold.
+		const auto wrapped = [&](size_t axis, double around) {
+			const double at = double(view.ParticleOrigin.Steps[axis]) * double(view.ParticleOrigin.Step);
+			return float(at - around * std::floor(at / around));
+		};
+		constexpr double AROUND = TRAMPLE_CELL * double(TRAMPLE_TILE * TRAMPLE_TILES);
+		Bent.Trail = {float(TrampleWindow::ClockOf(trail.Seconds)), eye.X, eye.Z, 1.0f};
+		Bent.TrailFrom = {wrapped(0, AROUND), wrapped(1, TRAMPLE_HEIGHTS), wrapped(2, AROUND), 0.0f};
+		return true;
+	}
+
+	float FoliageDevice::TrailMoves(const DrawCall &call, float seconds) const {
+		const auto found = call.Trail > 0.0f ? Moves.find(call.Trail) : Moves.end();
+		if (found == Moves.end()) return 0.0f;
+		const auto [arrives, rises] = found->second;
+		if (arrives) return call.Sway.z;
+		// The steepest of `scene::TrampleLeft`, for a plant that rises before the others.
+		constexpr float STEEPEST = 1.5f / (0.75f * (1.0f - scene::TRAMPLE_STANDS));
+		return rises ? call.Sway.z * std::min(STEEPEST * seconds / call.Trail, 1.0f) : 0.0f;
 	}
 
 	void FoliageDevice::Prepare(
@@ -2255,6 +2335,12 @@ namespace engine::render {
 		if (!SendArrivals(state, command)) return;
 		ListBatches(view);
 		ReadLadders(state, view, Now->Own);
+		// Without room for them the plants stand as if nobody had been there.
+		if (SendTrampled(state, command, view, eye) && Bent.Trail.w > 0.0f)
+			for (const Ladder &ladder : Now->Own.Ladders)
+				if (const float asked = ladder.Look.TrailSeconds; ladder.Row.Wind.z > 0.0f && asked > 0.0f)
+					if (const auto [made, fresh] = Moves.try_emplace(asked); fresh)
+						made->second = TrampleMoves(*view.Trampled, asked);
 		Last.Fields = uint32_t(view.Foliage.size());
 		Last.Batches = Now->Plants.Batched;
 		Last.ResidentPlants = ArenaRoom.Used();
@@ -2369,9 +2455,11 @@ namespace engine::render {
 			Now->Plants.Batches.Held.Handle,
 			tables.Species.Held.Handle,
 			Arena.Handle,
-			state.Meshes.Attributes()
+			state.Meshes.Attributes(),
+			// Nobody reads it without a trail.
+			Now->Ways.Handle != nullptr ? Now->Ways.Handle : Arena.Handle
 		};
-		SDL_BindGPUVertexStorageBuffers(pass, 0, storage, uint32_t(std::size(storage)));
+		SDL_BindGPUVertexStorageBuffers(pass, 0, storage, uint32_t(std::size(storage)) - (impostors ? 1 : 0));
 		// The wide maps are kept from frame to frame, and a sway is less than their texels.
 		static constexpr FoliageBreeze STILL;
 		const FoliageDrawUniforms uniforms{clip, Sun, still ? STILL : Bent, anchor};
@@ -2482,20 +2570,24 @@ namespace engine::render {
 		const float speed = std::max(Bent.Wind.w, motion.Before.Wind.w);
 		// The wind itself may have changed, which moves a plant as time does.
 		const bool changed = Bent.Wind != motion.Before.Wind;
-		const bool trodden = Bent.Clock.w != motion.Before.Clock.w || Bent.Treads != motion.Before.Treads;
+		const bool trodden = Bent.Clock.w != motion.Before.Clock.w || Bent.Treads != motion.Before.Treads ||
+							 Bent.Shakes != motion.Before.Shakes ||
+							 std::ranges::any_of(Bent.Shakes, [](const glm::vec4 &shakes) {
+								 return shakes != glm::vec4(0.0f);
+							 });
 		const auto moves = [&](const DrawCall &call) {
 			if (call.Hidden) return false;
 			const float blown = changed
 									? speed * (call.Sway.x + call.Sway.y)
 									: seconds * (FOLIAGE_LEAN_RATE * speed * call.Sway.x +
 												 FOLIAGE_SHAKE_RATE * std::min(speed, 2.0f) * call.Sway.y);
-			const float reach = blown + (trodden ? call.Sway.z : 0.0f);
+			const float reach = blown + (trodden ? call.Sway.z : TrailMoves(call, seconds));
 			return reach * motion.Focal > FOLIAGE_LEAST_MOTION * std::max(call.Nearest, 0.01f);
 		};
 		if (std::ranges::none_of(eye.Draws, moves)) return 0;
 		if (!std::exchange(MotionTried, true)) {
 			SDL_GPUShader *const vertex =
-				state.LoadShader("foliage-velocity.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 5);
+				state.LoadShader("foliage-velocity.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 6);
 			SDL_GPUShader *const fragment =
 				state.LoadShader("foliage-velocity.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
 			std::vector<TargetPipelines::Wanted> wanted;
@@ -2547,13 +2639,15 @@ namespace engine::render {
 				SDL_PushGPUFragmentUniformData(command, 0, &views, sizeof(views));
 				return;
 			}
-			const FoliageMotionUniforms before{
+			FoliageMotionUniforms before{
 				motion.Current,
 				motion.Previous,
 				motion.Before,
 				PassAnchor::OfMatrix(motion.Current),
 				PassAnchor::OfMatrix(motion.Previous)
 			};
+			// The first trail of a world has no clock of the frame before.
+			if (before.Before.Trail.w <= 0.0f) before.Before.Trail = Bent.Trail;
 			SDL_PushGPUVertexUniformData(command, 1, &before, sizeof(before));
 		};
 		return DrawCalls(state, command, pass, eye, motion.Drawn, clip, turn, moves);

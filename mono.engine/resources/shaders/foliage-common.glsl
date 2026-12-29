@@ -32,7 +32,8 @@ struct FoliageSpecies {
 	// it over, 0 to 1, and how far that takes it out of its sphere.
 	vec4 Wind;
 	// How many levels there are, the first one's bucket, and how many of them are
-	// meshes. One more than those is the impostor.
+	// meshes. One more than those is the impostor. Last, as the bits of a float, the seconds a
+	// way through it stays.
 	uvec4 Levels;
 	// The middle of the ball its leaves fill, and how fast light fades in it, for a
 	// metre at scale one. Nought is a plant that does not shade itself.

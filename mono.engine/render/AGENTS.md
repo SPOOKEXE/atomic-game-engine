@@ -288,6 +288,10 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   clock, the wind or the camera: those are uniforms, or the shaders' own work. The camera is
   allowed to change them once in several metres, for the fields whose `Found` no longer covers
   where it is. `FoliageSends.cpp` holds that by counting bytes.
+- Trodden ways are `TrampleWindow`'s cells, kept with the `Scene`. A cell holds times, never how
+  far a plant has risen, so a trail that stands or rises sends nothing. Cells are numbered from
+  the world's own zero: do not make them relative to the origin or the eye. The wide sun
+  maps and the impostors know no trail.
 - A species, a field and its batches keep their places in every table while they are used, so
   what one field does sends and walks nothing of the others. A new table keeps to that.
 - A walk therefore makes room for every place its eye may move to before the next one.

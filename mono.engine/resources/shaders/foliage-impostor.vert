@@ -3,6 +3,7 @@
 
 // A plant past its last mesh, as its impostor's square.
 #include "foliage-common.glsl"
+#define FOLIAGE_UPRIGHT 1
 #include "foliage-plant.glsl"
 #include "impostor-square.glsl"
 

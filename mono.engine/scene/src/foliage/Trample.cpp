@@ -362,9 +362,11 @@ namespace engine::scene {
 			x -= stamp.AxisX * off;
 			z -= stamp.AxisZ * off;
 		}
-		const float far = std::hypot(x, z);
-		if (!(far < stamp.Side + TRAMPLE_BRUSH)) return press;
-		press.Strength = stamp.Strength * (1.0f - Smooth(stamp.Side, stamp.Side + TRAMPLE_BRUSH, far));
+		// `std::hypot` minds numbers no place here has, and thousands of cells may ask at once.
+		const float square = x * x + z * z, reach = stamp.Side + TRAMPLE_BRUSH;
+		if (!(square < reach * reach)) return press;
+		const float far = std::sqrt(square);
+		press.Strength = stamp.Strength * (1.0f - Smooth(stamp.Side, reach, far));
 		// What stood under the middle is crushed, and what was beside it only brushed.
 		press.Crush = stamp.Strength * (1.0f - Smooth(0.7f * stamp.Side, stamp.Side + 0.2f, far));
 		press.Rise = stamp.Way.Y * along;
@@ -380,7 +382,7 @@ namespace engine::scene {
 			towardsX += x / far * out;
 			towardsZ += z / far * out;
 		}
-		const float length = std::max(std::hypot(towardsX, towardsZ), 1.0f);
+		const float length = std::max(std::sqrt(towardsX * towardsX + towardsZ * towardsZ), 1.0f);
 		press.PushX = towardsX / length * press.Strength;
 		press.PushZ = towardsZ / length * press.Strength;
 		return press;

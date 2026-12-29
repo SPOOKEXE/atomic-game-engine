@@ -396,6 +396,7 @@ namespace engine::render {
 		view.Groups = frame.Groups;
 		view.Foliage = frame.Foliage;
 		view.FoliageBenders = frame.FoliageBenders;
+		view.Trampled = &frame.Trampled;
 		view.Terrain = frame.Terrain ? &*frame.Terrain : nullptr;
 		view.BodyObstacles = &frame.BodyObstacles;
 		view.Bakes = frame.Bakes;
@@ -580,6 +581,7 @@ namespace engine::render {
 		CollectFoliage(store, frame.Foliage);
 		frame.FoliageBenders.clear();
 		if (!frame.Foliage.empty()) CollectFoliageBenders(store, frame.FoliageBenders);
+		CollectTrampleTrail(store, frame.Trampled);
 		CollectTerrain(store, frame.Terrain);
 
 		frame.Lighting = scene::LightingOf(store);

@@ -7,8 +7,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/WorldMembership.hpp>
-#include <engine/scene/characters/CharacterHold.hpp>
-#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/foliage/Trample.hpp>
 
 #include <glm/gtc/quaternion.hpp>
 #include <glm/mat3x3.hpp>
@@ -25,7 +24,7 @@
 namespace engine::render {
 	namespace {
 		// Metres past a body's side at which plants stand up again.
-		constexpr float FOLIAGE_BENDER_ROOM = 0.7f;
+		constexpr float FOLIAGE_BENDER_ROOM = 0.7f, FOLIAGE_LEAST_ROOM = 0.15f;
 
 		// Which batches these are. A batch's key moves with its species and plants.
 		uint64_t FoliageBatchesKey(std::span<const scene::FoliageBatch> batches) {
@@ -73,6 +72,7 @@ namespace engine::render {
 				  species.WindStrength,
 				  species.WindFlutter,
 				  species.BendStrength,
+				  species.TrailSeconds,
 				  species.AlphaCutoff,
 				  species.Translucency,
 				  species.Roughness,
@@ -128,28 +128,48 @@ namespace engine::render {
 
 	void CollectFoliageBenders(ecs::Store &store, std::vector<FoliageBender> &benders) {
 		benders.clear();
-		// By humanoid rather than by player, so the script's own people count too.
-		store.Query<const scene::Humanoid>().Without<scene::OutsideWorld>().Each(
-			[&](ecs::Entity entity, const scene::Humanoid &humanoid) {
-				const ecs::Entity root = scene::RootOfHumanoid(store, entity);
-				if (!store.Alive(root)) return;
-				const auto *transform = store.Get<scene::Transform>(root);
-				const auto *bounds = store.Get<scene::Bounds>(root);
-				if (transform == nullptr || bounds == nullptr) return;
-				float half = bounds->HalfExtent.Y;
-				float side = std::max(bounds->HalfExtent.X, bounds->HalfExtent.Z);
-				// A rig's root is a small part whose capsule reaches down to its feet.
-				if (const auto *body = store.Get<scene::Collider>(root);
-					body != nullptr && body->Shape == scene::ShapeKind::Capsule) {
-					half = body->Extent.X + body->Extent.Y;
-					side = body->Extent.X;
-				}
-				half += scene::HoverOf(humanoid);
-				const core::Vector3 feet = transform->Frame.Position - core::Vector3{0.0f, half, 0.0f};
-				const float reach = side + FOLIAGE_BENDER_ROOM;
-				if (std::isfinite(feet.X + feet.Y + feet.Z + reach)) benders.push_back({root, feet, reach});
+		std::vector<scene::TrampleTread> treads;
+		scene::CollectTrampleTreads(store, treads);
+		for (const scene::TrampleTread &tread : treads) {
+			// Beside a crate no more gives way than it is wide.
+			const float room = tread.Walks ? FOLIAGE_BENDER_ROOM
+										   : std::clamp(tread.Side, FOLIAGE_LEAST_ROOM, FOLIAGE_BENDER_ROOM);
+			benders.push_back(
+				{tread.Source, tread.Feet, tread.Side + room, tread.Axis, tread.Side, tread.Tall}
+			);
+		}
+	}
+
+	void CollectTrampleTrail(const ecs::Store &store, scene::TrampleTrail &trail) {
+		if (const auto *memory = store.Resource<scene::TrampleMemory>())
+			trail.Follow(memory->Trail);
+		else if (trail.Longest > 0.0f)
+			trail = {};
+	}
+
+	std::pair<bool, bool> TrampleMoves(const scene::TrampleTrail &trail, float seconds) {
+		// One that arrives takes less than this. Some plants rise after three quarters of the
+		// time of the others, and all later where the way is worn.
+		constexpr double ARRIVED = 0.5;
+		if (seconds <= 0.0f || trail.First == trail.Next) return {false, false};
+		return {
+			trail.Any(-ARRIVED, ARRIVED),
+			trail.Any(0.75 * scene::TRAMPLE_STANDS * seconds, double(scene::TRAMPLE_WORN) * seconds)
+		};
+	}
+
+	bool TrampleMoves(const scene::TrampleTrail &trail, std::span<const FoliageFieldView> fields) {
+		if (trail.First == trail.Next) return false;
+		std::vector<float> asked;
+		for (const FoliageFieldView &field : fields)
+			for (const scene::FoliageSpecies &species : field.Species) {
+				const float seconds = species.BendStrength > 0.0f ? species.TrailSeconds : 0.0f;
+				if (seconds <= 0.0f || std::ranges::find(asked, seconds) != asked.end()) continue;
+				asked.push_back(seconds);
+				const auto [arrives, rises] = TrampleMoves(trail, seconds);
+				if (arrives || rises) return true;
 			}
-		);
+		return false;
 	}
 
 	void CollectFoliage(ecs::Store &store, std::vector<FoliageFieldView> &fields) {

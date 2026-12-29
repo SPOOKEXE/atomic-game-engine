@@ -18,7 +18,10 @@ layout(set = 1, binding = 1) uniform Motion {
 	vec4 Wind;
 	vec4 Clock;
 	vec4 Eye;
-	vec4 Treads[2 * FOLIAGE_TREADS];
+	vec4 Treads[3 * FOLIAGE_TREADS];
+	vec4 Shakes[FOLIAGE_TREADS / 4u];
+	vec4 Trail;
+	vec4 TrailFrom;
 	// Of `Current` and `Previous`.
 	PassAnchor CurrentAnchor;
 	PassAnchor PreviousAnchor;

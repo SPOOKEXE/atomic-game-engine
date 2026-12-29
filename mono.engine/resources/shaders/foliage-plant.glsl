@@ -29,12 +29,23 @@ layout(set = 1, binding = 0) uniform Frame {
 	vec4 Clock;
 	// The eye levels are chosen from, as `foliage-cull.comp` has it.
 	vec4 Eye;
-	// Two rows each: the feet and how far they reach, then where the trail behind
-	// them ends and how hard they push.
-	vec4 Treads[2 * FOLIAGE_TREADS];
+	// Three rows each: the feet and how far they reach, then where the trail behind them ends and
+	// how hard they push. Last the body over them: level, from its middle to that of one round
+	// end, how tall it is and half its width.
+	vec4 Treads[3 * FOLIAGE_TREADS];
+	// How much each shakes what it goes through, 0 to 1.
+	vec4 Shakes[FOLIAGE_TREADS / 4u];
+	// For `foliage-trample.glsl`: its clock, where the eye is over the ground, and whether any
+	// way was trodden. Then the world's origin, wrapped as the window is.
+	vec4 Trail;
+	vec4 TrailFrom;
 	// Of `ViewProjection`.
 	PassAnchor Anchor;
 } frame;
+// An impostor does not bend.
+#ifndef FOLIAGE_UPRIGHT
+#include "foliage-trample.glsl"
+#endif
 
 struct FoliageVertex {
 	vec3 World;
@@ -88,6 +99,9 @@ vec3 FoliageLean(FoliageSpecies kind, vec3 sway, vec3 root, vec3 still, float sc
 const float FOLIAGE_TREAD_TALL = 5.0;
 // How far the hardest push turns a plant's top, in radians.
 const float FOLIAGE_TREAD_TURN = 1.25;
+// How much further what was trodden on goes, and the most of both.
+const float FOLIAGE_TREAD_FLAT = 0.35;
+const float FOLIAGE_TREAD_MOST = 1.45;
 
 // How far a plant is from `eye`, for the distances of its species.
 float FoliageAway(vec3 middle, float scale, vec4 eye) {
@@ -103,55 +117,77 @@ float FoliageGive(FoliageSpecies kind, vec3 middle, float scale, vec4 eye) {
 	return kind.Wind.z * (1.0 - smoothstep(0.7 * fades, fades, away));
 }
 
-// Pushes a point of a plant away from characters. `arm` is where it is from the root,
-// before and after. `last` reads where they were last frame, and `middle` is that of the
-// plant at rest.
+#ifndef FOLIAGE_UPRIGHT
+#ifdef FOLIAGE_MOTION
+#define FOLIAGE_THEN(name) (last ? motion.name : frame.name)
+#else
+#define FOLIAGE_THEN(name) frame.name
+#endif
+// Metres a plant stands up from which on it parts at a body, and from which it does nothing else.
+const float FOLIAGE_PARTS = 1.2;
+const float FOLIAGE_PARTED = 2.0;
+// Metres past a body's side at which the twigs of a bush hang as they did.
+const float FOLIAGE_TWIGS = 0.45;
+
+// Four numbers from 0 to 1 that stay a plant's own.
+vec4 FoliageDiffer(vec3 place) {
+	uvec3 bits = floatBitsToUint(place);
+	uint mixed = (bits.x ^ (bits.y >> 7u) ^ (bits.z * 0x9E3779B9u)) * 0x85EBCA6Bu;
+	mixed = (mixed ^ (mixed >> 13u)) * 0xC2B2AE35u;
+	return unpackUnorm4x8(mixed ^ (mixed >> 16u));
+}
+
+// How far back along the trail behind a body a point is, and where it stands from there.
+vec3 FoliageBeside(vec2 at, vec4 feet, vec4 end, vec4 body) {
+	vec2 trail = end.xz - feet.xz;
+	float back = clamp(dot(at - feet.xz, trail) / max(dot(trail, trail), 1e-4), 0.0, 1.0);
+	vec2 away = at - feet.xz - trail * back;
+	away -= body.xy * clamp(dot(away, body.xy) / max(dot(body.xy, body.xy), 1e-4), -1.0, 1.0);
+	return vec3(away, back);
+}
+
+// Lays a low plant over, away from who walks through it and along their way behind them.
 //
 // The push depends on the plant's root alone, so a plant bends as one, and it
 // turns about that root, so a stem keeps its length. Right under the feet there is
 // no side to give way to: the plant is pressed down there, which also carries it
 // from one side to the other without a jump.
-vec3 FoliageTrodden(FoliageSpecies kind, vec3 root, vec3 arm, vec3 middle, float scale, bool last) {
-	if (kind.Wind.z <= 0.0) return arm;
-#ifdef FOLIAGE_MOTION
-#define FOLIAGE_TREAD(row) (last ? motion.Treads[row] : frame.Treads[row])
-	uint count = uint(last ? motion.Clock.w : frame.Clock.w);
-	float give = FoliageGive(kind, middle, scale, last ? motion.Eye : frame.Eye);
-#else
-#define FOLIAGE_TREAD(row) frame.Treads[row]
-	uint count = uint(frame.Clock.w);
-	float give = FoliageGive(kind, middle, scale, frame.Eye);
-#endif
-	if (give <= 0.0) return arm;
-	float height = max(kind.Shape.x * scale, 0.01);
+vec3 FoliageLaid(
+	FoliageSpecies kind, vec3 root, vec3 arm, float height, float give, vec4 differ, bool last
+) {
 	vec2 push = vec2(0.0);
-	float press = 0.0;
-	for (uint tread = 0u; tread < min(count, FOLIAGE_TREADS); tread++) {
-		vec4 feet = FOLIAGE_TREAD(2u * tread);
-		vec4 end = FOLIAGE_TREAD(2u * tread + 1u);
-		// How far back along the trail the plant is.
-		vec2 trail = end.xz - feet.xz;
-		float back = clamp(dot(root.xz - feet.xz, trail) / max(dot(trail, trail), 1e-4), 0.0, 1.0);
-		// Plants rise along a trail. One shorter than the reach is still under the feet.
-		float old = min(length(trail) / feet.w, 1.0);
-		vec2 away = root.xz - feet.xz - trail * back;
-		float far = length(away);
+	float press = 0.0, covered = 0.0;
+	uint count = min(uint(FOLIAGE_THEN(Clock.w)), FOLIAGE_TREADS);
+	for (uint tread = 0u; tread < count; tread++) {
+		vec4 feet = FOLIAGE_THEN(Treads[3u * tread]);
+		vec4 end = FOLIAGE_THEN(Treads[3u * tread + 1u]);
+		vec3 beside = FoliageBeside(root.xz, feet, end, FOLIAGE_THEN(Treads[3u * tread + 2u]));
+		float far = length(beside.xy);
 		if (far >= feet.w) continue;
+		// Plants rise along a trail. One shorter than the reach is still under the feet.
+		float old = min(length(end.xz - feet.xz) / feet.w, 1.0);
 		// Who jumps over it or walks a floor below leaves it alone.
-		float above = mix(feet.y, end.y, back) - root.y;
+		float above = mix(feet.y, end.y, beside.z) - root.y;
 		float touch = (1.0 - smoothstep(height, height + 0.5, above)) * smoothstep(-FOLIAGE_TREAD_TALL, 0.5 - FOLIAGE_TREAD_TALL, above);
-		float force = (1.0 - smoothstep(0.4 * feet.w, feet.w, far)) * (1.0 - back * back * old) * end.w * touch;
+		float force = (1.0 - smoothstep(0.4 * feet.w, feet.w, far)) * (1.0 - beside.z * beside.z * old) * end.w * touch;
 		float side = min(far / (0.35 * feet.w), 1.0);
-		push += away / max(far, 1e-3) * side * force;
+		push += beside.xy / max(far, 1e-3) * side * force;
 		press = max(press, (1.0 - side) * force);
+		covered = max(covered, force);
 	}
+	// The way that was trodden holds what no body holds any more.
+	FoliageTrail trail = FoliageTrailAt(kind, root.xz, root, height, differ, FOLIAGE_THEN(Trail.x), true);
+	push += trail.Push * (1.0 - covered);
+	press = max(press, trail.Crush * (1.0 - covered));
 	float force = length(push);
 	float still = arm.y;
-	arm.y *= 1.0 - 0.7 * press * give;
+	// What lies one way keeps its length. Only what has no way to give is pressed into itself.
+	arm.y *= 1.0 - 0.7 * press * give * (1.0 - min(force, 1.0));
 	if (force > 1e-4) {
 		vec2 along = push / force;
 		// The foot of the stem stands and the rest turns.
-		float turn = FOLIAGE_TREAD_TURN * min(force, 1.0) * give * smoothstep(0.0, 0.5, still / height);
+		float turn = min(FOLIAGE_TREAD_TURN * min(force, 1.0) + FOLIAGE_TREAD_FLAT * press, FOLIAGE_TREAD_MOST);
+		turn *= give * smoothstep(0.0, 0.5, still / height);
 		float beside = dot(arm.xz, along);
 		arm.xz += along * (beside * (cos(turn) - 1.0) + arm.y * sin(turn));
 		arm.y = arm.y * cos(turn) - beside * sin(turn);
@@ -160,6 +196,84 @@ vec3 FoliageTrodden(FoliageSpecies kind, vec3 root, vec3 arm, vec3 middle, float
 	arm.y = max(arm.y, min(still, 0.04 * height));
 	return arm;
 }
+
+// Parts a bush at a body: what is near it swings aside, each twig from where it is, and what is
+// over it or behind the stem stays.
+vec3 FoliageParted(
+	FoliageSpecies kind, vec3 root, vec3 arm, float height, float scale, float give, vec4 differ, bool last
+) {
+	// The stems stand fast in the ground.
+	float loose = smoothstep(0.05, 0.5, arm.y);
+	if (loose <= 0.0) return arm;
+	vec3 point = root + arm;
+	vec2 shift = vec2(0.0);
+	float covered = 0.0, shakes = 0.0;
+	uint count = min(uint(FOLIAGE_THEN(Clock.w)), FOLIAGE_TREADS);
+	for (uint tread = 0u; tread < count; tread++) {
+		vec4 feet = FOLIAGE_THEN(Treads[3u * tread]);
+		vec4 body = FOLIAGE_THEN(Treads[3u * tread + 2u]);
+		vec4 end = FOLIAGE_THEN(Treads[3u * tread + 1u]);
+		vec3 beside = FoliageBeside(point.xz, feet, end, body);
+		float reach = body.w + FOLIAGE_TWIGS;
+		float far = length(beside.xy);
+		if (far >= 1.1 * reach) continue;
+		float old = min(length(end.xz - feet.xz) / feet.w, 1.0);
+		float up = point.y - mix(feet.y, end.y, beside.z);
+		float force = smoothstep(-0.8, -0.2, up) * (1.0 - smoothstep(body.z, body.z + 0.6, up)) *
+			(1.0 - beside.z * beside.z * old) * end.w;
+		if (force <= 0.0) continue;
+		// All of a bush goes to the side its stem is on, or two sides of one twig would part. A
+		// stem in the middle of the way goes to the side that is its own.
+		vec2 stem = FoliageBeside(root.xz, feet, end, body).xy;
+		vec2 trail = feet.xz - end.xz;
+		float walks = length(trail);
+		vec2 across = differ.z < 0.5 ? vec2(trail.y, -trail.x) : vec2(-trail.y, trail.x);
+		float turned = 6.28 * differ.w;
+		stem += 0.1 * mix(vec2(cos(turned), sin(turned)), across / max(walks, 1e-3), min(walks / 0.3, 1.0));
+		vec2 way = stem / max(length(stem), 1e-3);
+		float off = dot(beside.xy, way);
+		float wide = dot(beside.xy, vec2(-way.y, way.x)) / reach;
+		// What is before the body or on it lands beside it, and what is behind it comes along the
+		// less the further it is.
+		float middle = body.w * (1.0 - wide * wide);
+		float gone = min((off + middle) / FOLIAGE_TWIGS + 1.0, (middle + FOLIAGE_TWIGS - off) / (2.0 * middle + FOLIAGE_TWIGS));
+		shift += way * (2.0 * middle * max(gone, 0.0) * force);
+		covered = max(covered, force);
+		shakes = max(shakes, force * FOLIAGE_THEN(Shakes[tread >> 2u][tread & 3u]));
+	}
+	// Broken twigs hang along the way for a while.
+	float reached = 1.0 - smoothstep(1.2, 2.0, arm.y);
+	if (reached > 0.0) {
+		FoliageTrail trail = FoliageTrailAt(kind, point.xz, root, height, differ, FOLIAGE_THEN(Trail.x), false);
+		shift += trail.Push * (0.4 * reached * (1.0 - covered));
+	}
+	if (shift == vec2(0.0)) return arm;
+	if (shakes > 0.0) {
+		vec2 swing = FOLIAGE_THEN(Clock.x) * vec2(23.0, 19.0) + dot(point, vec3(7.0, 5.0, 9.0)) + 6.28 * differ.xy;
+		shift += 0.05 * shakes * vec2(sin(swing.x), sin(swing.y));
+	}
+	vec3 bent = arm;
+	bent.xz += shift * loose * give;
+	// A twig that goes out comes down, as it gets no longer.
+	bent.y = min(arm.y, sqrt(max(dot(arm, arm) - dot(bent.xz, bent.xz), 0.25 * arm.y * arm.y)));
+	// The cull allows for no more.
+	vec3 gone = bent - arm;
+	return arm + gone * min(kind.Wind.w * scale / max(length(gone), 1e-3), 1.0);
+}
+
+// Moves a point of a plant out of the way of who goes through it, or went. `arm` is where it is
+// from the root, before and after. `last` reads where they were last frame, and `middle` is
+// that of the plant at rest.
+vec3 FoliageTrodden(FoliageSpecies kind, vec3 root, vec3 arm, vec3 middle, float scale, vec4 differ, bool last) {
+	if (kind.Wind.z <= 0.0 || FOLIAGE_THEN(Clock.w) + frame.Trail.w <= 0.0) return arm;
+	float give = FoliageGive(kind, middle, scale, FOLIAGE_THEN(Eye));
+	if (give <= 0.0) return arm;
+	float height = max(kind.Shape.x * scale, 0.01);
+	float parts = smoothstep(FOLIAGE_PARTS, FOLIAGE_PARTED, height);
+	vec3 bent = parts < 1.0 ? FoliageLaid(kind, root, arm, height, give, differ, last) : arm;
+	return parts > 0.0 ? mix(bent, FoliageParted(kind, root, arm, height, scale, give, differ, last), parts) : bent;
+}
+#endif
 
 // A direction of the world in the frame of a plant's mesh.
 vec3 FoliageWithin(vec4 batch, vec4 plant, vec3 direction) {
@@ -183,11 +297,15 @@ FoliageVertex LoadFoliageVertex(vec3 position, vec3 normal) {
 	FoliageVertex vertex;
 	vec3 blown = upright + FoliageLean(kind, sway, root, still, scale, wind.x, wind.y, frame.Wind, frame.Clock);
 	vertex.Root = root;
-	vertex.Arm = FoliageTrodden(kind, root, blown, middle, scale, false);
+	vertex.Arm = blown;
+#ifndef FOLIAGE_UPRIGHT
+	vec4 differ = FoliageDiffer(plant.PositionScale.xyz);
+	vertex.Arm = FoliageTrodden(kind, root, blown, middle, scale, differ, false);
+#endif
 	vertex.World = root + vertex.Arm;
 #ifdef FOLIAGE_MOTION
 	vec3 before = upright + FoliageLean(kind, sway, root, still, scale, wind.x, wind.y, motion.Wind, motion.Clock);
-	vertex.Before = FoliageTrodden(kind, root, before, middle, scale, true);
+	vertex.Before = FoliageTrodden(kind, root, before, middle, scale, differ, true);
 #endif
 	vertex.Normal = FoliageTurn(batch.Rotation, FoliageTurn(turn, normal));
 	vertex.Colour = vec4(paint.Colour.rgb * mix(vec3(1.0), unpackUnorm4x8(plant.Packed.z).rgb, paint.Leaf), clamp(paint.Colour.a, 0.0, 1.0));

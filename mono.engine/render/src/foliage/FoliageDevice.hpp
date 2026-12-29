@@ -28,6 +28,7 @@
 #include "RendererState.hpp"
 #include "SceneDepth.hpp"
 #include "capture/PictureLighting.hpp"
+#include "foliage/TrampleWindow.hpp"
 #include "impostor/ImpostorLibrary.hpp"
 
 #include <engine/render/foliage/FoliageView.hpp>
@@ -265,7 +266,10 @@ namespace engine::render {
 		glm::vec4 Clock{0.0f};
 		// `Eye` of `foliage-cull.comp`, which the camera and the sun maps share.
 		glm::vec4 Eye{0.0f};
-		std::array<glm::vec4, 2 * MAXIMUM_FOLIAGE_TREADS> Treads{};
+		std::array<glm::vec4, 3 * MAXIMUM_FOLIAGE_TREADS> Treads{};
+		std::array<glm::vec4, MAXIMUM_FOLIAGE_TREADS / 4> Shakes{};
+		glm::vec4 Trail{0.0f};
+		glm::vec4 TrailFrom{0.0f};
 	};
 
 	// How the plants' own motion is drawn for the `velocity` node.
@@ -564,6 +568,8 @@ namespace engine::render {
 			// How far it leans and shakes at scale one, and how far its top goes when
 			// a character pushes it over.
 			glm::vec3 Sway{0.0f};
+			// `FoliageSpecies::TrailSeconds`.
+			float Trail = 0.0f;
 			// `ContentHash` of its shape and its holes. For the sun's maps alone.
 			uint64_t Content = 0;
 			// Whether nothing of it is in the picture, or its texture is still on its way.
@@ -752,17 +758,25 @@ namespace engine::render {
 			uint64_t CrownTurned = 0;
 			// Whether the map is not what it should be yet.
 			bool CrownOwed = false;
+			// The ways trodden round its eye.
+			TrampleWindow Trampled;
+			Buffer Ways;
 		};
 
-		// One character's way through the plants.
+		// One character's or thing's way through the plants.
 		struct Tread {
 			ecs::Entity Source;
 			glm::vec3 Feet{0.0f};
 			// Follows the feet, so what they left rises again in its own time.
 			glm::vec3 End{0.0f};
 			float Reach = 0.0f;
+			// Of `FoliageBender`.
+			glm::vec2 Axis{0.0f};
+			float Side = 0.0f, Tall = 0.0f;
 			// Runs to one while it is there and to zero after.
 			float Force = 0.0f;
+			// The same while it moves, for what it shakes.
+			float Shake = 0.0f;
 			bool Here = false;
 			// Whether the feet moved at the trail's `Seconds`.
 			bool Walks = false;
@@ -794,6 +808,15 @@ namespace engine::render {
 		//
 		// @return Whether a plant may stand elsewhere than last frame for them.
 		bool FollowCharacters(const View &view, const core::Vector3 &eye, double seconds);
+		// Brings the ways trodden round the eye to the device.
+		bool SendTrampled(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			const View &view,
+			const core::Vector3 &eye
+		);
+		// Metres the top of a call's plants may go in so many seconds for the trail they stand in.
+		float TrailMoves(const DrawCall &call, float seconds) const;
 		bool Load(RendererAccess::Impl &state);
 		bool LoadCrowns(RendererAccess::Impl &state);
 		bool LoadCrownMap(SDL_GPUDevice *device, CrownMap &map);
@@ -999,6 +1022,9 @@ namespace engine::render {
 		// What `FollowCharacters` answered.
 		bool Trodden = false;
 		std::vector<Trail> Trails;
+		// By `TrailSeconds`, whether a plant of the last prepared view goes down into a trail and
+		// whether one rises.
+		std::map<float, std::pair<bool, bool>> Moves;
 		bool Impostors = false;
 		float Detail = 1.0f;
 		uint64_t Serial = 0;

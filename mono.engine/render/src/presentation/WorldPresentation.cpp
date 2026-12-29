@@ -974,7 +974,14 @@ namespace engine::render {
 					objects = FoldPresentation(objects, bender.Source.Id);
 					objects = FoldPresentationObject(objects, bender.Feet);
 					objects = FoldPresentationObject(objects, bender.Reach);
+					objects = FoldPresentationObject(objects, bender.Axis);
 				}
+			// A trail that stands is the same picture whatever the clock says.
+			if (const scene::TrampleTrail *const trail = view.Trampled;
+				trail != nullptr && !view.Foliage.empty()) {
+				objects = FoldPresentation(objects, trail->Next);
+				if (TrampleMoves(*trail, view.Foliage)) objects = FoldPresentationObject(objects, trail->Seconds);
+			}
 			if (const TerrainView *const ground = view.Terrain; ground != nullptr) {
 				objects = FoldPresentation(objects, ground->Ground.Recipe);
 				objects = FoldPresentation(objects, ground->EditsKey);

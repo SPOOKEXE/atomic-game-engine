@@ -10,6 +10,7 @@ layout(set = 1, binding = 2) uniform Motion {
 } motion;
 
 #include "foliage-common.glsl"
+#define FOLIAGE_UPRIGHT 1
 #include "foliage-plant.glsl"
 #include "impostor-square.glsl"
 #include "impostor-before.glsl"
