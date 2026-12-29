@@ -18,7 +18,7 @@ local Sea = {}
 Sea.Sun = Vector3.new(-0.30, 0.86, -0.42).Unit
 
 -- Light of the sun and of the water around, as the lighting of the scene has them.
-Sea.Direct = 1.95
+Sea.Direct = 1.65
 Sea.Around = Color3.new(0.23, 0.33, 0.39)
 
 -- Metres of the sea that the shade covers, from side to side.
@@ -38,7 +38,7 @@ const float DIRECT = ]] .. f(Sea.Direct * Sea.Sun.Y) .. [[;
 const vec3 AROUND = vec3(]] .. `{f(Sea.Around.R)}, {f(Sea.Around.G)}, {f(Sea.Around.B)}` .. [[);
 const float SHADE = ]] .. f(SHADE) .. [[;
 // Share of light that a metre of water takes from what is seen through it.
-const vec3 TAKES = vec3(0.088, 0.038, 0.030);
+const vec3 TAKES = vec3(0.080, 0.033, 0.026);
 float Hash(vec2 p) {
 	vec3 q = fract(p.xyx * vec3(0.1031, 0.1030, 0.0973));
 	q += dot(q, q.yzx + 33.33);
@@ -158,33 +158,44 @@ local OVER = "#pragma image reefshade\n#pragma image reefshafts\n" .. HEAD .. [[
 // What the water itself sends back along a way that meets nothing, from an eye so far down.
 vec3 Blue(vec3 way, float down) {
 	float up = way.y;
-	vec3 level = vec3(0.012, 0.125, 0.285);
-	vec3 water = mix(level, vec3(0.0035, 0.030, 0.105), smoothstep(0.0, -0.75, up));
-	water = mix(water, vec3(0.055, 0.36, 0.56), smoothstep(-0.05, 0.85, up));
+	vec3 level = vec3(0.010, 0.104, 0.270);
+	vec3 water = mix(level, vec3(0.003, 0.025, 0.098), smoothstep(0.0, -0.75, up));
+	water = mix(water, vec3(0.036, 0.27, 0.49), smoothstep(-0.05, 0.85, up));
 	// The side of the sun is brighter.
 	float to = max(dot(way, SUN), 0.0);
 	water += vec3(0.05, 0.16, 0.17) * to * to * to;
 	return water * exp(-down * vec3(0.05, 0.022, 0.012));
 }
-// Lines of light that waves throw on what lies `down` metres under them, 1 on average.
-float Ridge(vec2 at, float time, float wide) {
-	vec2 bent = at + 0.55 * vec2(Noise(vec3(at * 0.8, time * 0.35)), Noise(vec3(at.yx * 0.8 + 5.0, time * 0.31)));
-	float apart = Noise(vec3(bent + vec2(time * 0.16, time * 0.05), time * 0.42)) - Noise(vec3(bent.yx * 1.07 + 3.0 - vec2(time * 0.11, 0.0), time * 0.37 + 9.0));
-	return 1.0 / (1.0 + apart * apart / (wide * wide));
+// The borders between cells that drift and change: a net that is thickest where three of them meet.
+float Cells(vec2 at, float time, float wide) {
+	vec2 cell = floor(at), inside = at - cell;
+	float first = 9.0, second = 9.0;
+	for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
+		vec2 beside = vec2(x, y);
+		float turn = Hash(cell + beside) * 6.2832;
+		vec2 off = beside + 0.5 + 0.40 * vec2(sin(time * 0.9 + turn), cos(time * 0.73 + turn * 1.7)) - inside;
+		float apart = dot(off, off);
+		second = min(second, max(first, apart));
+		first = min(first, apart);
+	}
+	float line = max(1.0 - (sqrt(second) - sqrt(first)) / wide, 0.0);
+	return line * line * line;
 }
+// The light that waves throw on what lies `down` metres under them, 1 on average.
 float Net(vec2 at, float down, float time) {
 	// The deeper, the wider the net and the softer its threads.
-	float size = 1.0 / (0.42 + 0.050 * down), wide = 0.030 + 0.0022 * down;
-	float fine = Ridge(at * size * 1.05, time * 1.15, wide * 1.3), broad = Ridge(at.yx * size * 0.52 + 11.0, time * 0.8, wide);
-	float net = fine * 0.55 + broad * 0.75 + fine * broad * 1.7;
+	float size = 1.0 / (0.62 + 0.070 * down), wide = 0.34 + 0.010 * down;
+	vec2 on = at * size + 0.42 * vec2(Noise(vec3(at * size * 1.3, time * 0.4)), Noise(vec3(at.yx * size * 1.3 + 5.0, time * 0.37)));
+	float broad = Cells(on, time, wide), fine = Cells(on.yx * 1.83 + vec2(time * 0.07, 3.7), time * 1.3, wide * 1.25);
+	float net = broad * 1.25 + fine * 0.45 + broad * fine * 2.0;
 	// Long waves gather it here and thin it there.
 	float swell = Noise(vec3(at * 0.16 + time * 0.05, time * 0.12));
-	return mix(0.45, 0.45 + net * 2.1, smoothstep(0.18, 0.75, swell) * 0.75 + 0.25);
+	return mix(0.66, 0.60 + net * 1.55, smoothstep(0.18, 0.75, swell) * 0.68 + 0.32);
 }
 // The slope of the waves, which run at the lens from the open sea. Waves too fine for the pixel are left out.
 vec2 Slope(vec2 at, float time, float pixel) {
 	vec2 slope = vec2(0.0);
-	float turn = 0.4, wave = 7.5, steep = 0.075;
+	float turn = 0.4, wave = 7.5, steep = 0.062;
 	for (int index = 0; index < 9; ++index) {
 		vec2 way = vec2(cos(turn), sin(turn));
 		float k = 6.2832 / wave;
@@ -199,15 +210,15 @@ vec2 Slope(vec2 at, float time, float pixel) {
 vec3 Sky(vec3 way) {
 	vec3 air = normalize(vec3(SUN.x * 1.333, sqrt(max(1.0 - 1.777 * dot(SUN.xz, SUN.xz), 0.01)), SUN.z * 1.333));
 	float to = max(dot(way, air), 0.0);
-	return mix(vec3(0.62, 0.86, 1.0), vec3(0.30, 0.56, 0.95), clamp(way.y, 0.0, 1.0)) * 1.05
-		+ vec3(1.0, 0.95, 0.84) * (smoothstep(0.9965, 0.9985, to) * 26.0 + pow(to, 160.0) * 3.5 + pow(to, 14.0) * 0.55);
+	return mix(vec3(0.55, 0.80, 1.0), vec3(0.17, 0.40, 0.80), clamp(way.y, 0.0, 1.0))
+		+ vec3(1.0, 0.95, 0.84) * (smoothstep(0.9972, 0.9988, to) * 40.0 + pow(to, 220.0) * 4.0 + pow(to, 16.0) * 0.45);
 }
 // The waves from below: a round window of sky, and round it a mirror of the deep.
 vec3 Waves(vec3 from, vec3 way, float far) {
 	vec2 at = from.xz + way.xz * far;
 	float pixel = far * lighting.Target.w / max(lighting.View.y * lighting.Target.w, 0.1) / max(way.y, 0.05);
 	// Waves of the wind are no pattern: each place bends the rows of its own.
-	vec2 bent = at + 1.5 * vec2(Noise(vec3(at * 0.45, film.x * 0.2)), Noise(vec3(at.yx * 0.45 + 7.0, film.x * 0.2)));
+	vec2 bent = at + 0.8 * vec2(Noise(vec3(at * 0.7, film.x * 0.3)), Noise(vec3(at.yx * 0.7 + 7.0, film.x * 0.3)));
 	vec2 slope = Slope(bent, film.x, pixel) * (0.6 + 0.8 * Noise(vec3(at * 0.23 + 3.0, film.x * 0.1)));
 	vec3 down = normalize(vec3(slope.x, -1.0, slope.y));
 	vec3 out_ = refract(way, down, 1.333);
@@ -246,6 +257,11 @@ vec4 Pass(PassInput i) {
 		float seen = dot(colour, EVEN) / max(dot(albedo, EVEN), 0.02), sun = DIRECT * facing;
 		float share = clamp((seen - dot(AROUND, EVEN)) / max(sun, 0.05), 0.0, 1.0) * smoothstep(0.0, 0.15, facing);
 		share *= sun / max(sun + dot(AROUND, EVEN), 0.05);
+		// A slit of sun shows under the edge of a rock that stands on the sand. Far under what stops the light there is none.
+		vec2 on = (Entry(p) - film.yz) / SHADE + 0.5;
+		float stopped = any(lessThan(on, vec2(0.01))) || any(greaterThan(on, vec2(0.99))) ? 0.0 : smoothstep(1.0, 2.0, down - reefshade(on).r);
+		colour *= 1.0 - share * stopped;
+		share *= 1.0 - stopped;
 		float net = Net(Entry(p), down, film.x);
 		colour *= max(1.0 + share * (net - 1.0) * exp(-far * 0.02), 0.0) * mix(vec3(1.0), vec3(1.09, 1.0, 0.88), share);
 		// Sand throws light back up at what hangs over it.
@@ -288,6 +304,8 @@ vec4 Pass(PassInput i) {
 	// A little darker to the corners, as a lens is under water.
 	vec2 off = i.UV - 0.5;
 	colour *= 1.0 - 0.42 * dot(off, off);
+	// What the tone curve takes from strong colours.
+	colour = mix(vec3(dot(colour, vec3(0.2126, 0.7152, 0.0722))), colour, 1.1);
 	return vec4(max(colour + grain * (0.0015 + colour * 0.022), 0.0), 1.0);
 }
 ]]
