@@ -195,10 +195,14 @@ namespace engine::render {
 			);
 			if (!result.Submitted) continue;
 			bool published = false;
-			for (const core::Name owner : Owners)
-				published |= PublishSceneTexture(
-					renderer, entry.Slot, entry.Content, owner, !camera.TransparentBackground
-				);
+			{
+				// The first of a run also makes the pipeline that copies it.
+				ENGINE_PROFILE_CAT("render camera picture", core::ProfileCategory::Render);
+				for (const core::Name owner : Owners)
+					published |= PublishSceneTexture(
+						renderer, entry.Slot, entry.Content, owner, !camera.TransparentBackground
+					);
+			}
 			if (!published) continue;
 
 			// Kept on the rate's own beat, unless a frame was missed by a whole period.
