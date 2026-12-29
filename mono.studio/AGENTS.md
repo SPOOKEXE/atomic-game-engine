@@ -95,6 +95,8 @@ call `Enter` from a tree node.
 
 - Every panel can be closed, so every panel has a row in `Editor::TopbarItems`, added in the same change. Panels that
   answer an occasional question are closed by default and return at once when closed.
+- Which panels are open is one set for all scenes (`OpenPanels`). Showing, playing or stopping a scene changes none of
+  it, but Stop reopens the main viewport when the client's was the only view left.
 - Bump the version in `DOCKSPACE` (`src/Interface.cpp`) when you add a panel or change the default arrangement, and not
   otherwise. Each bump costs everybody their layout.
 - `studio/Config.hpp` decides where settings live, in the person's folder and not beside the binary. Every JSON

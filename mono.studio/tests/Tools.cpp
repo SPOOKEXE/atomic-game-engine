@@ -1358,23 +1358,17 @@ namespace studio {
 			editor.Active = world;
 		}
 
-		static void TrackScenePanels(Editor &editor) {
-			editor.TrackScenePanels();
+		static void AskForFrameGraph(Editor &editor) {
+			editor.Settings.ShowFrameGraph = true;
 		}
-		static bool &DebuggerOpen(Editor &editor) {
-			return editor.ShowDebugger;
+		static void RestoreOpenPanels(Editor &editor) {
+			editor.RestoreOpenPanels();
 		}
-		static size_t OpenPinnedViewport(Editor &editor, engine::world::WorldId world) {
-			const size_t index = editor.AddExtraViewport();
-			editor.ExtraAt(index)->World = world;
-			return index;
+		static void SaveOpenPanels(Editor &editor) {
+			editor.SaveOpenPanels();
 		}
-		static size_t PinnedViewports(Editor &editor, engine::world::WorldId world) {
-			size_t count = 0;
-			for (const auto &viewport : editor.Extras) {
-				if (viewport.Open && viewport.World == world) count++;
-			}
-			return count;
+		static bool &FrameGraphOpen(Editor &editor) {
+			return editor.ShowFrameGraph;
 		}
 
 		static void SelectWorldWorkspace(Editor &editor, engine::world::WorldId world) {
@@ -9625,45 +9619,28 @@ TEST_CASE("starting and stopping a run opens no tool panel", "[studio][tools][pa
 	CHECK(editor.ModeOf(world) == studio::RunMode::Edit);
 }
 
-TEST_CASE("each scene brings back the panels it had open", "[studio][tools][panels]") {
+TEST_CASE("panels come back as they were left, without what a flag opened", "[studio][tools][panels]") {
+	using Probe = studio::ToolsProbe;
 	Context context;
 	TemporaryConfig config;
+	std::vector<int> left;
+	{
+		studio::Editor editor;
+		Probe::SetToolPanels(editor, true);
+		Probe::FrameGraphOpen(editor) = false;
+		left = Probe::PanelState(editor);
+		Probe::SaveOpenPanels(editor);
+	}
+	{
+		studio::Editor editor;
+		Probe::AskForFrameGraph(editor);
+		Probe::RestoreOpenPanels(editor);
+		CHECK(Probe::FrameGraphOpen(editor));
+		Probe::SaveOpenPanels(editor);
+	}
 	studio::Editor editor;
-	editor.Universe = std::make_unique<engine::world::Universe>();
-	const auto keep = editor.Universe->Create({.Name = Name("Keep")});
-	const auto moat = editor.Universe->Create({.Name = Name("Moat")});
-
-	studio::ToolsProbe::SetActiveWorld(editor, keep);
-	studio::ToolsProbe::TrackScenePanels(editor);
-	studio::ToolsProbe::DebuggerOpen(editor) = true;
-	studio::ToolsProbe::OpenPinnedViewport(editor, keep);
-
-	// A scene never seen keeps what is open. The viewport pinned to Keep is
-	// Keep's, so it stays as it is while Moat is showing.
-	studio::ToolsProbe::SetActiveWorld(editor, moat);
-	studio::ToolsProbe::TrackScenePanels(editor);
-	CHECK(studio::ToolsProbe::DebuggerOpen(editor));
-	CHECK(studio::ToolsProbe::PinnedViewports(editor, keep) == 1);
-	studio::ToolsProbe::DebuggerOpen(editor) = false;
-	studio::ToolsProbe::OpenPinnedViewport(editor, moat);
-	studio::ToolsProbe::OpenPinnedViewport(editor, moat);
-
-	studio::ToolsProbe::SetActiveWorld(editor, keep);
-	studio::ToolsProbe::TrackScenePanels(editor);
-	CHECK(studio::ToolsProbe::DebuggerOpen(editor));
-	CHECK(studio::ToolsProbe::PinnedViewports(editor, keep) == 1);
-	CHECK(studio::ToolsProbe::PinnedViewports(editor, moat) == 2);
-
-	// Closing Keep's viewport is remembered for Keep alone.
-	studio::ToolsProbe::CloseExtraViewport(editor);
-	REQUIRE(studio::ToolsProbe::PinnedViewports(editor, keep) == 0);
-	studio::ToolsProbe::SetActiveWorld(editor, moat);
-	studio::ToolsProbe::TrackScenePanels(editor);
-	CHECK_FALSE(studio::ToolsProbe::DebuggerOpen(editor));
-	CHECK(studio::ToolsProbe::PinnedViewports(editor, moat) == 2);
-	studio::ToolsProbe::SetActiveWorld(editor, keep);
-	studio::ToolsProbe::TrackScenePanels(editor);
-	CHECK(studio::ToolsProbe::PinnedViewports(editor, keep) == 0);
+	Probe::RestoreOpenPanels(editor);
+	CHECK(Probe::PanelState(editor) == left);
 }
 
 TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio][tools][plugins]") {

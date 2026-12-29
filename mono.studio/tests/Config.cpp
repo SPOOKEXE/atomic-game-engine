@@ -488,29 +488,23 @@ TEST_CASE("preferences round trip and a hand-edited value is clamped", "[studio]
 		CHECK(preferences.LOD3Distance == 120.0f);
 	}
 
-	SECTION("each scene's open panels survive restarting Studio") {
+	SECTION("the open panels survive restarting Studio") {
 		Scratch scratch;
-		const std::string saved = studio::ScenePanels::Key("/games/castle.agame", "Keep");
-		const std::string untitled = studio::ScenePanels::Key({}, "World 1");
-
-		studio::ScenePanels written;
-		written.Scenes[saved].Open = {{"explorer", false}, {"debugger", true}};
-		written.Scenes[saved].Viewports = 2;
-		written.Scenes[untitled].Open = {{"output", true}};
+		studio::OpenPanels written;
+		written.Open = {{"explorer", false}, {"debugger", true}};
 		REQUIRE(written.Save());
 
-		studio::ScenePanels read;
+		studio::OpenPanels read;
 		REQUIRE(read.Load());
-		REQUIRE(read.Scenes.size() == 2);
-		CHECK(read.Scenes[saved].Open == written.Scenes[saved].Open);
-		CHECK(read.Scenes[saved].Viewports == 2);
-		CHECK(read.Scenes[untitled].Open == written.Scenes[untitled].Open);
+		CHECK(read.Open == written.Open);
 
-		// Two worlds of one game are two scenes, not one.
-		CHECK(
-			studio::ScenePanels::Key("/games/castle.agame", "Keep") !=
-			studio::ScenePanels::Key("/games/castle.agame", "Moat")
+		// One set for each scene, as Studio wrote before v0.28, names no last one.
+		scratch.Write(
+			"panels.json",
+			R"({"scenes": [{"game": "untitled", "world": "Start", "viewports": 0, "open": {"viewport": false}}]})"
 		);
+		CHECK_FALSE(read.Load());
+		CHECK(read.Open.empty());
 	}
 }
 

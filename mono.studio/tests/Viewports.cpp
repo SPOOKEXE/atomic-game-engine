@@ -508,6 +508,44 @@ namespace studio {
 			}
 		}
 
+		// Two scenes that can play, the first one active, with the main panel, the
+		// frame graph and no other panel open.
+		static std::array<WorldId, 2> PrepareTwoScenes(Editor &editor) {
+			editor.Universe = std::make_unique<engine::world::Universe>();
+			std::array<WorldId, 2> scenes;
+			for (size_t index = 0; index < scenes.size(); index++) {
+				scenes[index] =
+					editor.Universe->Create({.Name = engine::core::Name(index == 0 ? "Magic" : "Rally")});
+				editor.Universe->Enter(scenes[index], [](engine::ecs::Store &store) {
+					engine::scene::InstallServices(store);
+				});
+			}
+			editor.Active = scenes[0];
+			for (const auto &panel : editor.PanelToggles())
+				*panel.Open = panel.Open == &editor.ShowViewport || panel.Open == &editor.ShowFrameGraph;
+			return scenes;
+		}
+
+		// Shows a scene as a click on its row of the Worlds panel does.
+		static void Activate(Editor &editor, WorldId world) {
+			editor.PendingActivate = world;
+		}
+
+		static bool &MainViewportOpen(Editor &editor) {
+			return editor.ShowViewport;
+		}
+
+		static bool &FrameGraphOpen(Editor &editor) {
+			return editor.ShowFrameGraph;
+		}
+
+		static std::vector<std::string> OpenPanels(Editor &editor) {
+			std::vector<std::string> open;
+			for (const auto &panel : editor.PanelToggles())
+				if (*panel.Open) open.emplace_back(panel.Id);
+			return open;
+		}
+
 		static void OpenLeftTools(Editor &editor) {
 			editor.ShowWorlds = true;
 			editor.ShowLiveInstances = true;
@@ -644,6 +682,14 @@ namespace studio {
 
 		static bool WorldPanelsClosed(const Editor &editor) {
 			return !editor.ShowWorlds && editor.FocusWorlds == 0 && !editor.ShowLiveInstances;
+		}
+
+		static void OpenWorlds(Editor &editor) {
+			editor.ShowWorlds = true;
+		}
+
+		static bool WorldsOpen(const Editor &editor) {
+			return editor.ShowWorlds;
 		}
 
 		static bool WorldsFocusedForEditing(const Editor &editor) {
@@ -2551,6 +2597,67 @@ namespace {
 		studio::Keybinds::SetScope(previousScope);
 	}
 
+	TEST_CASE(
+		"a panel stays as it was left through other scenes, Play and Stop", "[studio][viewports][layout]"
+	) {
+		using Probe = studio::ViewportCameraProbe;
+		using Panels = std::vector<std::string>;
+		GuiContext context;
+		ImGuiIO &io = ImGui::GetIO();
+		io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+		io.DisplaySize = ImVec2(1280.0f, 720.0f);
+		engine::scene::RegisterSceneClasses();
+		studio::Editor editor;
+		auto scenes = Probe::PrepareTwoScenes(editor);
+		const auto settle = [&] {
+			for (int count = 0; count < 6; ++count) {
+				ImGui::NewFrame();
+				Probe::DrawInterface(editor);
+				ImGui::Render();
+			}
+		};
+		const auto play = [&](size_t scene) {
+			Probe::SetRunMode(editor, scenes[scene], studio::RunMode::Play);
+			REQUIRE(Probe::ModeOf(editor, scenes[scene]) == studio::RunMode::Play);
+			settle();
+		};
+		const auto stop = [&](size_t scene) {
+			const auto name = editor.Universe->NameOf(scenes[scene]);
+			Probe::SetRunMode(editor, scenes[scene], studio::RunMode::Edit);
+			scenes[scene] = editor.Universe->Find(name);
+			settle();
+		};
+		const auto show = [&](size_t scene) {
+			Probe::Activate(editor, scenes[scene]);
+			settle();
+			REQUIRE(editor.Active == scenes[scene]);
+		};
+		settle();
+		REQUIRE(Probe::OpenPanels(editor) == Panels{"viewport", "frameGraph"});
+
+		// Closed while the second scene plays, it is closed in the first one too.
+		show(1);
+		play(1);
+		Probe::FrameGraphOpen(editor) = false;
+		settle();
+		show(0);
+		CHECK(Probe::OpenPanels(editor) == Panels{"viewport"});
+		stop(1);
+		CHECK(Probe::OpenPanels(editor) == Panels{"viewport"});
+		show(1);
+		CHECK(Probe::OpenPanels(editor) == Panels{"viewport"});
+
+		// Stop takes the client's panel away. With the main one closed that was the
+		// only view, and a tool would grow over the whole window.
+		Probe::FrameGraphOpen(editor) = true;
+		play(1);
+		Probe::MainViewportOpen(editor) = false;
+		settle();
+		CHECK(Probe::OpenPanels(editor) == Panels{"frameGraph"});
+		stop(1);
+		CHECK(Probe::OpenPanels(editor) == Panels{"viewport", "frameGraph"});
+	}
+
 	// `--demo` with `--run play` starts here, before there is a layout.
 	TEST_CASE("clients of a first layout share the centre with the server", "[studio][viewports][layout]") {
 		using Probe = studio::ViewportCameraProbe;
@@ -3867,11 +3974,14 @@ TEST_CASE(
 	}
 
 	{
-		INFO("opening a saved game brings Worlds forward");
+		INFO("opening a saved game brings Worlds forward, and does not open it");
 		const std::filesystem::path game = scratch.Root / "worlds.agame";
 		REQUIRE(editor.SaveGame(game));
 
 		studio::ViewportCameraProbe::CloseWorldPanels(editor);
+		REQUIRE(editor.OpenGame(game));
+		CHECK_FALSE(studio::ViewportCameraProbe::WorldsOpen(editor));
+		studio::ViewportCameraProbe::OpenWorlds(editor);
 		REQUIRE(editor.OpenGame(game));
 		CHECK(studio::ViewportCameraProbe::WorldsFocusedForEditing(editor));
 	}

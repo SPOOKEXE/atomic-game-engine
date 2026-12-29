@@ -1808,23 +1808,12 @@ namespace studio {
 		// `DrawShortcuts`.
 		void RunToggleShortcuts();
 
-		// Swaps the open panels when the active scene changes, once a frame.
-		// What the scene being left had open is remembered, and what the scene
-		// being entered had open last time is restored. A scene never seen
-		// keeps whatever is open now.
-		void TrackScenePanels();
+		// Opens and closes the panels as Studio last left them, plus those the
+		// command line asks for. At startup only: see `OpenPanels`.
+		void RestoreOpenPanels();
 
-		// Writes what is open now into the memory for the current scene.
-		void RememberScenePanels();
-
-		// Which panels each scene had open. See `ScenePanels`.
-		ScenePanels ScenePanelMemory;
-		// The key of the scene whose panels are showing. Empty before the
-		// first scene is seen.
-		std::string PanelSceneKey;
-		// The world that key names. Held because `Active` has already moved on
-		// by the time the scene being left is remembered.
-		WorldId PanelSceneWorld;
+		// Writes which panels are open now to `panels.json`.
+		void SaveOpenPanels();
 
 		// Keyboard shortcuts, read after every panel has drawn.
 		//

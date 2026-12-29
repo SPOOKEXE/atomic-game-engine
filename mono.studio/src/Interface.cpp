@@ -768,10 +768,6 @@ namespace studio {
 				for (OpenScript &tab : Scripts)
 					RefreshExternalScript(tab);
 			}
-			{
-				ENGINE_PROFILE_CAT("scene panels", engine::core::ProfileCategory::Render);
-				TrackScenePanels();
-			}
 		}
 	}
 
@@ -1789,79 +1785,37 @@ namespace studio {
 		};
 	}
 
-	void Editor::RememberScenePanels() {
-		if (PanelSceneKey.empty() || Universe == nullptr) {
-			return;
-		}
-		ScenePanels::Layout &layout = ScenePanelMemory.Scenes[PanelSceneKey];
-		layout.Open.clear();
-		for (const PanelToggle &panel : PanelToggles()) {
-			layout.Open[panel.Id] = *panel.Open;
-		}
-
-		// Only the extra viewports pinned to this scene. One pinned elsewhere
-		// is another scene's, and one following the active scene is not tied
-		// to any.
-		layout.Viewports = 0;
-		for (const ViewportState &viewport : Extras) {
-			if (viewport.Open && viewport.World.IsValid() && viewport.World == PanelSceneWorld) {
-				layout.Viewports++;
-			}
-		}
-	}
-
-	void Editor::TrackScenePanels() {
-		if (Universe == nullptr || !Active.IsValid()) {
-			return;
-		}
-		const std::string key = ScenePanels::Key(GamePath, Label(Universe->NameOf(Active), ""));
-		if (key == PanelSceneKey) {
-			return;
-		}
-
-		const bool first = PanelSceneKey.empty();
-		RememberScenePanels();
-		PanelSceneKey = key;
-		PanelSceneWorld = Active;
-
-		const auto found = ScenePanelMemory.Scenes.find(key);
-		if (found != ScenePanelMemory.Scenes.end()) {
-			const ScenePanels::Layout &layout = found->second;
+	void Editor::RestoreOpenPanels() {
+		OpenPanels saved;
+		if (saved.Load()) {
 			for (const PanelToggle &panel : PanelToggles()) {
-				if (const auto open = layout.Open.find(panel.Id); open != layout.Open.end()) {
+				if (const auto open = saved.Open.find(panel.Id); open != saved.Open.end()) {
 					*panel.Open = open->second;
 				}
 			}
-
-			// Match the count of viewports pinned to this scene, opening or
-			// closing only those. Viewports on other scenes are left alone.
-			size_t pinned = 0;
-			for (ViewportState &viewport : Extras) {
-				if (viewport.Open && viewport.World == Active) {
-					if (pinned < layout.Viewports) {
-						pinned++;
-					} else {
-						viewport.Open = false;
-					}
-				}
-			}
-			for (; pinned < layout.Viewports; pinned++) {
-				const size_t index = AddExtraViewport();
-				if (ViewportState *opened = ExtraAt(index)) {
-					opened->World = Active;
-				}
-			}
 		}
 
-		// The command line's panels win on the first scene of a run: a
-		// `--stats` asked for this run, over what the scene remembered.
-		if (first) {
-			ShowStatistics = ShowStatistics || Settings.ShowStatistics;
-			ShowFrameGraph = ShowFrameGraph || Settings.ShowFrameGraph;
-			ShowAssets = ShowAssets || Settings.ShowAssetsPanel;
-			if (Settings.ShowEveryPanel) SetEveryPanel(true);
+		// The command line's panels win: a `--stats` asked for this run. Editor state
+		// from here on, because the menu and the keys toggle the same flags.
+		ShowStatistics = ShowStatistics || Settings.ShowStatistics;
+		ShowFrameGraph = ShowFrameGraph || Settings.ShowFrameGraph;
+		ShowAssets = ShowAssets || Settings.ShowAssetsPanel;
+	}
+
+	void Editor::SaveOpenPanels() {
+		const auto asked = [this](const bool *panel) {
+			return Settings.ShowEveryPanel || (Settings.ShowStatistics && panel == &ShowStatistics) ||
+				   (Settings.ShowFrameGraph && panel == &ShowFrameGraph) ||
+				   (Settings.ShowAssetsPanel && panel == &ShowAssets);
+		};
+		// What a flag opened is this run's alone, so the file keeps what it said.
+		OpenPanels now;
+		now.Load();
+		for (const PanelToggle &panel : PanelToggles()) {
+			if (*panel.Open && asked(panel.Open)) continue;
+			now.Open[panel.Id] = *panel.Open;
 		}
-		ScenePanelMemory.Save();
+		now.Save();
 	}
 
 	void Editor::SetEveryPanel(bool open) {

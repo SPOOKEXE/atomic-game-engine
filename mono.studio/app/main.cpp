@@ -328,8 +328,8 @@ int main(int argc, char **argv) {
 	options.Headless = arguments.Has("headless");
 	options.DataFactory = arguments.Has("data-factory");
 	options.Uncapped = arguments.Has("uncapped");
-	// A flag turns a panel on for this run, on top of what the scene had open
-	// last time (`panels.json`, applied by `Editor::TrackScenePanels`).
+	// A flag turns a panel on for this run, on top of what was open last time
+	// (`panels.json`, applied by `Editor::RestoreOpenPanels`).
 	options.ShowStatistics = arguments.Has("stats");
 	options.ShowFrameGraph = arguments.Has("graph");
 	options.FocusFrameGraph = arguments.Has("graph");

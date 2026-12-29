@@ -797,15 +797,7 @@ namespace studio {
 	bool Editor::Initialise(const Options &options) {
 		Settings = options;
 
-		// The panels the command line asked for. Held as editor state rather
-		// than read from `Settings` each frame, because F7 and F8 toggle them
-		// and a flag that could be turned on from two places and off from one
-		// is a flag that gets stuck.
-		ShowStatistics = Settings.ShowStatistics;
-		ShowFrameGraph = Settings.ShowFrameGraph;
 		FocusFrameGraphFrames = Settings.FocusFrameGraph ? 4 : 0;
-		ShowAssets = Settings.ShowAssetsPanel;
-		if (Settings.ShowEveryPanel) SetEveryPanel(true);
 		IdleCloseSeconds = Settings.IdleCloseSeconds;
 
 		// **Counted from the main panel, so `--viewports 1` is the default and
@@ -1225,6 +1217,8 @@ namespace studio {
 		// a runtime outliving the world it was started against is a reference
 		// into a store that has gone.
 		LoadPlugins();
+		// After the plugins, whose widgets are panels too.
+		if (Settings.ShowEveryPanel) SetEveryPanel(true);
 
 		Running = true;
 		return true;
@@ -5678,8 +5672,8 @@ namespace studio {
 
 		Active = Universe->Worlds().empty() ? WorldId{} : Universe->Worlds().front();
 		SelectionWorld = Active;
-		// An open game returns to authoring, where its scenes are.
-		ShowWorlds = true;
+		// An open game returns to authoring, where its scenes are. A closed Worlds
+		// panel stays closed: see `OpenPanels`.
 		FocusWorlds = 4;
 
 		// **Remembered on a successful open rather than on the attempt.** A path
@@ -7899,11 +7893,13 @@ namespace studio {
 	}
 
 	void Editor::CloseClientViewports(WorldId replica) {
+		bool closed = false;
 		for (ViewportState &view : Extras) {
 			if (view.World != replica) {
 				continue;
 			}
 
+			closed = closed || view.Open;
 			view.Open = false;
 			view.HiddenByViewMenu = false;
 			view.World = WorldId{};
@@ -7912,6 +7908,13 @@ namespace studio {
 			view.TabBeside = 0;
 			// The next world shown here has not been asked to be flat.
 			view.Flatness = {};
+		}
+
+		// Whoever closed the main panel to watch the client is left with no view of
+		// anything, and the tool beside it grows over the whole window.
+		if (closed &&
+			std::none_of(Extras.begin(), Extras.end(), [](const ViewportState &view) { return view.Open; })) {
+			ShowViewport = true;
 		}
 	}
 
