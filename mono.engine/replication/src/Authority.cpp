@@ -2931,6 +2931,7 @@ namespace engine::replication {
 		Carried carried;
 		carried.Audit = true;
 
+		lane.Stats.AuditBytes += encoded.size();
 		client.Outgoing.push_back(std::move(encoded));
 		client.Carried_.push_back(carried);
 		lane.Stats.Audits++;
@@ -4064,6 +4065,7 @@ namespace engine::replication {
 		Stats_.Refined = 0;
 		Stats_.Stalest = 0;
 		Stats_.Audits = 0;
+		Stats_.AuditBytes = 0;
 	}
 
 	void Authority::Publish(ecs::Store &store, uint64_t tick) {
@@ -4390,7 +4392,7 @@ namespace engine::replication {
 		}
 
 		if (Steady.empty()) {
-			ReportBytes();
+			ReportBytes(0);
 			return;
 		}
 
@@ -4461,6 +4463,7 @@ namespace engine::replication {
 			Stats_.Ranked += lane.Stats.Ranked;
 			Stats_.Refined += lane.Stats.Refined;
 			Stats_.Audits += lane.Stats.Audits;
+			Stats_.AuditBytes += lane.Stats.AuditBytes;
 			Stats_.Oversized += lane.Stats.Oversized;
 			Stats_.Stalest = std::max(Stats_.Stalest, lane.Stats.Stalest);
 
@@ -4473,24 +4476,29 @@ namespace engine::replication {
 		}
 
 		ReportPhases(lanes);
-		ReportRowBytes(lanes);
-		ReportBytes();
+		ReportBytes(ReportRowBytes(lanes));
 	}
 
 	// Every byte a publish built, snapshot chunks included, so a headless
 	// server's `--metrics-every` shows what each tick put on the wire and why.
-	void Authority::ReportBytes() const {
+	void Authority::ReportBytes(size_t rows) const {
+		const size_t steady = Stats_.Bytes - Stats_.SnapshotBytes - Stats_.StructureBytes;
 		core::Metrics::Observe("replication.publish.bytes", static_cast<double>(Stats_.Bytes));
 		core::Metrics::Count("replication.bytes.join", Stats_.SnapshotBytes);
 		core::Metrics::Count("replication.bytes.structure", Stats_.StructureBytes);
+		core::Metrics::Count("replication.bytes.steady", steady);
+		// The steady bytes in full: the rows below by component, the audits, and what
+		// the messages say around their rows, ticks and component names above all.
+		core::Metrics::Count("replication.bytes.audit", Stats_.AuditBytes);
 		core::Metrics::Count(
-			"replication.bytes.steady", Stats_.Bytes - Stats_.SnapshotBytes - Stats_.StructureBytes
+			"replication.bytes.envelope", steady - std::min(steady, Stats_.AuditBytes + rows)
 		);
 	}
 
 	// What each component's rows came to over every client, which is where to
 	// look when a world sends more than it should.
-	void Authority::ReportRowBytes(size_t lanes) {
+	size_t Authority::ReportRowBytes(size_t lanes) {
+		size_t all = 0;
 		for (size_t slot = RowByteCounters.size(); slot < Components.size(); slot++)
 			RowByteCounters.push_back("replication.bytes.row." + std::string(Components[slot].Text()));
 		for (size_t slot = 0; slot < Components.size(); slot++) {
@@ -4498,7 +4506,9 @@ namespace engine::replication {
 			for (size_t at = 0; at < lanes; at++)
 				bytes += Lanes[at].SlotBytes[slot];
 			if (bytes != 0) core::Metrics::Count(RowByteCounters[slot], static_cast<double>(bytes));
+			all += bytes;
 		}
+		return all;
 	}
 
 	// Folds every lane's phase timings into the frame graph and the metrics

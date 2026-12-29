@@ -366,6 +366,8 @@ TEST_CASE(
 		REQUIRE(apart->Sent() == shared->Sent());
 		oversized += shared->Server.Stats().Oversized;
 		audits += shared->Server.Stats().Audits;
+		CHECK((shared->Server.Stats().AuditBytes > 0) == (shared->Server.Stats().Audits > 0));
+		CHECK(shared->Server.Stats().AuditBytes <= shared->Server.Stats().Bytes);
 	}
 
 	// Or the ways this is about were never taken.

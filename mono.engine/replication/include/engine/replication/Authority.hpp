@@ -857,6 +857,11 @@ namespace engine::replication {
 			// @since v0.15
 			size_t Audits = 0;
 
+			// Their total size, which is part of `Bytes`. A client at rest is sent little else.
+			//
+			// @since v0.28
+			size_t AuditBytes = 0;
+
 			// Groups a client has said it disagrees with, since this authority
 			// was made.
 			//
@@ -1966,8 +1971,11 @@ namespace engine::replication {
 				// `Statistics::Deferred`.
 				size_t Deferred = 0;
 
-				// Audits this lane built. See `Statistics::Audits`.
+				// Audits this lane built and their size. See `Statistics::Audits`.
+				//@{
 				size_t Audits = 0;
+				size_t AuditBytes = 0;
+				//@}
 
 				// Rows this lane staged as a blob for being too big for any
 				// message. See `Statistics::Oversized`.
@@ -2226,10 +2234,14 @@ namespace engine::replication {
 		void ReportPhases(size_t lanes);
 
 		// Counts what each component's rows came to over every client.
-		void ReportRowBytes(size_t lanes);
+		//
+		// @return Their sum.
+		size_t ReportRowBytes(size_t lanes);
 
 		// Counts the last publish's bytes by what they were for.
-		void ReportBytes() const;
+		//
+		// @param rows What `ReportRowBytes` answered for it.
+		void ReportBytes(size_t rows) const;
 
 		// Where `id` sits in `Bearing`, resuming from `cursor`, or `NO_SEAT`.
 		uint32_t BearingSlotOf(uint64_t id, size_t &cursor) const;
