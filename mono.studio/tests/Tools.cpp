@@ -731,6 +731,17 @@ namespace studio {
 			return false;
 		}
 
+		// Whether the next picture could be of this world, once its panel has a size.
+		static bool NextFrameMayDraw(Editor &editor, WorldId world) {
+			for (auto &view : editor.Extras) {
+				if (view.World == world) view.Target = {.Width = 64, .Height = 64};
+			}
+			editor.GatherOpenPanels();
+			return std::any_of(editor.Candidates.begin(), editor.Candidates.end(), [&](size_t index) {
+				return index > 0 && editor.Extras[index - 1].World == world;
+			});
+		}
+
 		static void
 		ConfigureWorldPanels(Editor &editor, engine::world::WorldId first, engine::world::WorldId second) {
 			editor.Active = first;
@@ -8190,6 +8201,30 @@ TEST_CASE(
 		CHECK(callbacks == 1);
 		CHECK(editor.Plugins.empty());
 		CHECK(plugin.Toolbars.empty());
+	}
+
+	SECTION("a new client's view is first drawn the frame after its world is made") {
+		Context context;
+		TemporaryConfig config;
+		engine::scene::RegisterSceneClasses();
+		studio::Editor editor;
+		studio::ToolsProbe::PrepareUnsavedGame(editor);
+		const auto world = editor.Universe->Worlds().front();
+		editor.Universe->Enter(world, [](Store &store) { engine::scene::InstallServices(store); });
+		REQUIRE(studio::ToolsProbe::BeginServer(editor));
+
+		REQUIRE(studio::ToolsProbe::SpawnPlayer(editor, world));
+		const auto first = studio::ToolsProbe::ReplicaWorlds(editor, world).front();
+		CHECK_FALSE(studio::ToolsProbe::NextFrameMayDraw(editor, first));
+		CHECK(studio::ToolsProbe::NextFrameMayDraw(editor, first));
+
+		// A second client waits alone: the view already drawn keeps its turns.
+		REQUIRE(studio::ToolsProbe::SpawnPlayer(editor, world));
+		const auto second = studio::ToolsProbe::ReplicaWorlds(editor, world).back();
+		REQUIRE(second != first);
+		CHECK_FALSE(studio::ToolsProbe::NextFrameMayDraw(editor, second));
+		CHECK(studio::ToolsProbe::NextFrameMayDraw(editor, first));
+		CHECK(studio::ToolsProbe::NextFrameMayDraw(editor, second));
 	}
 
 	SECTION("a client viewport follows its player after teleport") {

@@ -525,6 +525,7 @@ namespace studio {
 			view->GuiPreview.Device.Follow(device);
 		view->CameraMemory.Place(replica, ViewportCameraPose{view->Frame, view->Yaw, view->Pitch});
 		view->Flatness = {};
+		view->FirstPictureWaits = true;
 		view->SplitBeside = joinsClient ? 0 : from + 1;
 		view->TabBeside = joinsClient ? from + 1 : 0;
 		view->DockInto = 0;

@@ -1221,6 +1221,9 @@ namespace studio {
 		// - it just has no panels to draw over the top.
 		void PresentWorld(float frameSeconds);
 
+		// Fills `Candidates` with the open panels that have a picture to draw.
+		void GatherOpenPanels();
+
 		// Records one scheduler-selected panel. Its identity is an input so focus
 		// changes cannot redirect the camera or output target it owns.
 		void PresentViewport(size_t viewport, float frameSeconds);
@@ -5307,6 +5310,10 @@ namespace studio {
 			bool Open = false;
 			// Restore this panel after the View menu hides all panels.
 			bool HiddenByViewMenu = false;
+
+			// Whether its first picture waits for the next frame. A new client's
+			// world and the textures of its view are each a long frame alone.
+			bool FirstPictureWaits = false;
 
 			// The panel this one should split beside on its next `Begin`, plus one,
 			// or zero when no split is pending.

@@ -2719,20 +2719,25 @@ namespace studio {
 		);
 	}
 
-	void Editor::PresentWorld(float frameSeconds) {
-		// The scheduler chooses a slot once, then hands that immutable identity to
-		// the presentation path. Window focus only affects input routing, never
-		// which target or camera a render call owns.
+	void Editor::GatherOpenPanels() {
 		Candidates.clear();
 
 		if (ShowViewport && WorldTarget.IsValid()) {
 			Candidates.push_back(0);
 		}
 		for (size_t index = 0; index < Extras.size(); index++) {
-			if (Extras[index].Open && Extras[index].Target.IsValid()) {
+			const bool waits = std::exchange(Extras[index].FirstPictureWaits, false);
+			if (!waits && Extras[index].Open && Extras[index].Target.IsValid()) {
 				Candidates.push_back(index + 1);
 			}
 		}
+	}
+
+	void Editor::PresentWorld(float frameSeconds) {
+		// The scheduler chooses a slot once, then hands that immutable identity to
+		// the presentation path. Window focus only affects input routing, never
+		// which target or camera a render call owns.
+		GatherOpenPanels();
 
 		if (!PreviewWanted.empty() || ProceduralPreviewWanted || MaterialPreviewWanted ||
 			State->Vegetation.PictureWanted) {
