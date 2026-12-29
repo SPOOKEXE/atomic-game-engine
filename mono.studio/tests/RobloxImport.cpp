@@ -1,6 +1,7 @@
 // Roblox place analysis without an ImGui window.
 
 #include <engine/assets/Animation.hpp>
+#include <engine/core/Bytes.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -9,6 +10,8 @@
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/imagecodec/Image.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
@@ -27,6 +30,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -39,6 +43,7 @@
 #include <studio/Config.hpp>
 #include <studio/RobloxImport.hpp>
 #include <studio/RojoSync.hpp>
+#include <thread>
 #include <tuple>
 
 TEST_SUITE_ID("studio.robloximport")
@@ -460,6 +465,196 @@ TEST_CASE("a roblox analysis and import tell how far they are and stop", "[studi
 				  return at >= limit;
 			  }) == 1);
 	}
+}
+
+// Every field of an analysis as lines, in the order it reports them.
+static std::vector<std::string> RowsOf(const studio::RobloxImportAnalysis &analysis) {
+	std::vector<std::string> rows{
+		std::to_string(analysis.Instances) + " in " + std::to_string(analysis.Classes)
+	};
+	for (const auto &gap : analysis.MissingClasses)
+		rows.push_back("class " + gap.ClassName + " " + std::to_string(gap.Instances));
+	for (const auto *gaps : {&analysis.MissingProperties, &analysis.ConflictingProperties})
+		for (const auto &gap : *gaps)
+			rows.push_back(
+				"gap " + gap.ClassName + "." + gap.PropertyName + " " + gap.SourceType + ">" +
+				gap.ExpectedType + " " + std::to_string(gap.Occurrences)
+			);
+	for (const auto &entry : analysis.Substitutions)
+		rows.push_back(
+			entry.SourceClass + ">" + entry.TargetClass + " " + entry.Note + " " +
+			std::to_string(entry.Instances)
+		);
+	return rows;
+}
+
+TEST_CASE(
+	"a large roblox place imports the same on any thread, whatever its instances share",
+	"[studio][robloximport][threads]"
+) {
+	using engine::core::Name;
+	// Four houses of forty floors of ten parts. Neighbouring parts differ in the
+	// order of their properties and in the values a remembered name could get
+	// wrong: a material, a word that is no material, and a collision group.
+	constexpr int HOUSES = 4, FLOORS = 40, PARTS = 10;
+	constexpr size_t ALL = HOUSES * FLOORS * PARTS;
+	const auto set = [](engine::bake::RobloxInstance &node, std::string name, auto value) {
+		engine::bake::RobloxProperty property;
+		property.Name = std::move(name);
+		property.Value.Set(std::move(value));
+		node.Properties.push_back(std::move(property));
+	};
+	engine::bake::RobloxModel model;
+	engine::bake::RobloxInstance workspace;
+	workspace.ClassName = workspace.Name = "Workspace";
+	size_t number = 0;
+	for (int house = 0; house < HOUSES; house++) {
+		engine::bake::RobloxInstance building;
+		building.ClassName = "Model";
+		building.Name = "House" + std::to_string(house);
+		for (int floor = 0; floor < FLOORS; floor++) {
+			engine::bake::RobloxInstance storey;
+			storey.ClassName = "Model";
+			storey.Name = "Floor" + std::to_string(floor);
+			for (int index = 0; index < PARTS; index++, number++) {
+				engine::bake::RobloxInstance part;
+				part.ClassName = "Part";
+				part.Name = "Part" + std::to_string(number);
+				const std::array<std::string, 3> materials{"Wood", "NoSuchMaterial", "Neon"};
+				const auto material = [&] { set(part, "Material", materials[number % 3]); };
+				const auto group = [&] { set(part, "CollisionGroup", "Group" + std::to_string(number % 2)); };
+				number % 2 == 0 ? material() : group();
+				set(part, "RobloxOnly", static_cast<double>(number));
+				set(part, "Transparency", static_cast<double>(number % 5) / 10.0);
+				number % 2 == 0 ? group() : material();
+				if (number % 7 == 0) set(part, "Shape", std::string("Cylinder"));
+				if (number % 11 == 0) {
+					engine::bake::RobloxInstance surface;
+					surface.ClassName = surface.Name = "SurfaceAppearance";
+					set(surface, "ColorMap", "rbxassetid://" + std::to_string(number % 3 + 1));
+					set(surface, "EmissiveStrength", 1.0);
+					part.Children.push_back(std::move(surface));
+				}
+				if (number % 13 == 0) {
+					engine::bake::RobloxInstance joint;
+					joint.ClassName = joint.Name = "Snap";
+					engine::bake::RobloxInstance inside;
+					inside.ClassName = inside.Name = "Folder";
+					joint.Children.push_back(std::move(inside));
+					part.Children.push_back(std::move(joint));
+				}
+				storey.Children.push_back(std::move(part));
+			}
+			building.Children.push_back(std::move(storey));
+		}
+		workspace.Children.push_back(std::move(building));
+	}
+	// Named after everything above, so the target's place in the file counts the
+	// surfaces and joints that never became instances.
+	size_t surfaces = 0, joints = 0, cylinders = 0;
+	for (size_t at = 0; at < ALL; at++) {
+		surfaces += at % 11 == 0 ? 1 : 0;
+		joints += at % 13 == 0 ? 1 : 0;
+		cylinders += at % 7 == 0 ? 1 : 0;
+	}
+	const size_t before = 1 + HOUSES + HOUSES * FLOORS + ALL + surfaces + joints * 2;
+	engine::bake::RobloxInstance pointer;
+	pointer.ClassName = "ObjectValue";
+	pointer.Name = "Pointer";
+	set(pointer, "Value", engine::bake::RobloxReference{static_cast<uint32_t>(before + 1)});
+	engine::bake::RobloxInstance target;
+	target.ClassName = "Folder";
+	target.Name = "Target";
+	workspace.Children.push_back(std::move(pointer));
+	workspace.Children.push_back(std::move(target));
+	model.Roots.push_back(std::move(workspace));
+
+	struct Outcome {
+		std::vector<std::string> Analysis;
+		studio::RobloxImportResult Report;
+		std::vector<std::byte> World;
+		std::string Error;
+	};
+	const auto run = [&model](Outcome &out) {
+		out.Analysis = RowsOf(studio::AnalyzeRobloxImport(model));
+		engine::ecs::Store store("roblox-large");
+		if (!studio::ImportRobloxPlace(store, model, {}, {}, out.Report, out.Error)) return;
+		engine::core::ByteWriter writer;
+		store.Save(writer);
+		out.World.assign(writer.Bytes().begin(), writer.Bytes().end());
+
+		const auto root = store.FindFirstRoot("Workspace");
+		const auto found = store.FindFirstChild(root, "Pointer");
+		engine::ecs::Entity named;
+		if (!store.GetProperty(found, Name("Value"), &named, sizeof(named)) ||
+			named != store.FindFirstChild(root, "Target"))
+			out.Error = "the reference names something else";
+		for (size_t at = 0; at < ALL && out.Error.empty(); at++) {
+			const auto part = store.FindFirstChild(root, "Part" + std::to_string(at), true);
+			Name material, group;
+			if (!store.GetProperty(part, Name("Material"), &material, sizeof(material)) ||
+				!store.GetProperty(part, Name("CollisionGroup"), &group, sizeof(group)) ||
+				(at % 3 == 0 && material.Text() != "Wood") || (at % 3 == 2 && material.Text() != "Neon") ||
+				(at % 3 == 1 && material.Text() == "NoSuchMaterial") ||
+				group.Text() != "Group" + std::to_string(at % 2))
+				out.Error = "part " + std::to_string(at) + " holds a neighbour's value";
+		}
+	};
+
+	// One thread with no pool, as every other test here runs.
+	struct Pool {
+		unsigned Before = engine::parallel::Jobs::WorkerCount();
+		~Pool() {
+			engine::parallel::Jobs::Stop();
+			if (Before > 0) engine::parallel::Jobs::Start(Before);
+		}
+	} pool;
+	engine::parallel::Jobs::Stop();
+	Outcome alone;
+	run(alone);
+	REQUIRE(alone.Error.empty());
+	const auto skipped = [&alone](std::string_view property) {
+		size_t count = 0;
+		for (const auto &skip : alone.Report.SkippedProperties)
+			if (skip.PropertyName == property) count += skip.Occurrences;
+		return count;
+	};
+	CHECK(skipped("RobloxOnly") == ALL);
+	CHECK(skipped("Material") == ALL / 3 + (ALL % 3 > 1 ? 1 : 0));
+	CHECK(skipped("EmissiveStrength") == surfaces);
+	CHECK(alone.Report.Instances == before - joints * 2 + 2);
+	CHECK(alone.Report.Materials == 3);
+	CHECK(alone.Analysis.front() == std::to_string(before - joints + 2) + " in 7");
+	for (const auto &entry : alone.Report.Substitutions) {
+		if (entry.SourceClass == "Part (Cylinder)") CHECK(entry.Instances == cylinders);
+		if (entry.SourceClass == "SurfaceAppearance") CHECK(entry.Instances == surfaces);
+		if (entry.SourceClass == "Snap") CHECK(entry.Instances == joints);
+	}
+
+	// A background task, with the pool to share its work.
+	engine::parallel::Jobs::Start(4);
+	const uint64_t classes = engine::ecs::Classes::Revision();
+	Outcome behind;
+	std::thread::id worker;
+	{
+		engine::parallel::TaskScope scope("test.roblox", engine::parallel::TaskLane::Background);
+		std::atomic<bool> ended = false;
+		scope.Start("test.roblox", [&] {
+			worker = std::this_thread::get_id();
+			run(behind);
+			ended = true;
+		});
+		while (!ended)
+			std::this_thread::yield();
+		scope.Join();
+	}
+	CHECK(worker != std::this_thread::get_id());
+	CHECK(engine::ecs::Classes::Revision() == classes);
+	CHECK(behind.Error.empty());
+	CHECK(behind.Analysis == alone.Analysis);
+	CHECK(behind.World.size() > 100000);
+	CHECK(behind.World == alone.World);
+	CHECK(behind.Report.Properties == alone.Report.Properties);
 }
 
 TEST_CASE("a roblox place port writes and reloads its world", "[studio][robloximport]") {

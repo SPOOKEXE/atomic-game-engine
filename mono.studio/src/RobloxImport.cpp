@@ -19,6 +19,7 @@
 #include <engine/game/Game.hpp>
 #include <engine/game/Values.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Process.hpp>
 #include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Part.hpp>
@@ -38,17 +39,21 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <limits>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <set>
@@ -60,6 +65,7 @@
 #include <studio/Config.hpp>
 #include <studio/RobloxImport.hpp>
 #include <studio/RojoSync.hpp>
+#include <thread>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
@@ -406,19 +412,19 @@ namespace studio {
 			return nullptr;
 		}
 
-		engine::core::CFrame ShapeRotation(PartShape::Turn turn) {
+		// The turn from a shape's Roblox frame to its builtin mesh's.
+		const engine::core::CFrame &ShapeRotation(PartShape::Turn turn) {
 			constexpr float HALF_PI = 1.57079632679f;
-			switch (turn) {
-			case PartShape::Turn::HalfY:
-				return engine::core::CFrame::FromAxisAngle({0.0f, 1.0f, 0.0f}, 2.0f * HALF_PI);
-			case PartShape::Turn::QuarterY:
-				return engine::core::CFrame::FromAxisAngle({0.0f, 1.0f, 0.0f}, -HALF_PI);
-			case PartShape::Turn::QuarterZ:
-				return engine::core::CFrame::FromAxisAngle({0.0f, 0.0f, 1.0f}, HALF_PI);
-			case PartShape::Turn::None:
-				break;
-			}
-			return {};
+			static const std::array<engine::core::CFrame, 4> TURNS{
+				engine::core::CFrame{},
+				engine::core::CFrame::FromAxisAngle({0.0f, 1.0f, 0.0f}, 2.0f * HALF_PI),
+				engine::core::CFrame::FromAxisAngle({0.0f, 1.0f, 0.0f}, -HALF_PI),
+				engine::core::CFrame::FromAxisAngle({0.0f, 0.0f, 1.0f}, HALF_PI),
+			};
+			static_assert(static_cast<size_t>(PartShape::Turn::HalfY) == 1);
+			static_assert(static_cast<size_t>(PartShape::Turn::QuarterY) == 2);
+			static_assert(static_cast<size_t>(PartShape::Turn::QuarterZ) == 3);
+			return TURNS[static_cast<size_t>(turn)];
 		}
 
 		// Whether a turned shape changes this property: the part frame, its pivot
@@ -432,7 +438,7 @@ namespace studio {
 		engine::bake::RobloxValue
 		TurnedValue(const PartShape &shape, std::string_view name, const engine::bake::RobloxValue &value) {
 			engine::bake::RobloxValue out = value;
-			const engine::core::CFrame turn = ShapeRotation(shape.Rotation);
+			const engine::core::CFrame &turn = ShapeRotation(shape.Rotation);
 			if (value.Kind() == RobloxValueKind::CFrame && name == "CFrame") {
 				out.Set(value.As<engine::core::CFrame>() * turn);
 			} else if (value.Kind() == RobloxValueKind::CFrame && name == "PivotOffset") {
@@ -682,6 +688,12 @@ namespace studio {
 			bool TextAccepted = false;
 		};
 
+		// `==` on the names of millions of properties, without the calls that an
+		// unoptimised build makes of it.
+		bool SameName(const std::string &left, const std::string &right) {
+			return left.size() == right.size() && std::memcmp(left.data(), right.data(), left.size()) == 0;
+		}
+
 		// The plans of one source class made as one engine class.
 		class PropertyPlans {
 		  public:
@@ -697,7 +709,10 @@ namespace studio {
 			// @param make Fills a new plan whose `Source` is set.
 			template <typename Make>
 			PropertyPlan &At(size_t position, const std::string &name, const Make &make) {
-				if (position < Order.size() && Order[position]->Source == name) return *Order[position];
+				if (position < Order.size()) {
+					PropertyPlan *const known = Order.data()[position];
+					if (SameName(known->Source, name)) return *known;
+				}
 				PropertyPlan &plan = Named(name, make);
 				if (position >= Order.size()) Order.resize(position + 1, &plan);
 				Order[position] = &plan;
@@ -2018,6 +2033,13 @@ namespace studio {
 			WhitenUnderTexture(state, instance, maps.ColourMap);
 		}
 
+		// The steps a terrain counts for, against one for an instance: they take
+		// about as long as this many bytes of its grid.
+		size_t TerrainSteps(const engine::bake::RobloxInstance &terrain) {
+			constexpr size_t GRID_BYTES_PER_STEP = 160;
+			return TextProperty(terrain, "SmoothGrid").size() / GRID_BYTES_PER_STEP;
+		}
+
 		// Rebuilds a Roblox terrain as surface meshes in a `TerrainMesh` model
 		// beside the Terrain instance. A malformed grid is a note, not a
 		// failed import.
@@ -2156,8 +2178,9 @@ namespace studio {
 				ApplyProperty(state, to, plans.Named(name, make), made);
 			};
 			const engine::bake::RobloxProperty *scaled = nullptr;
-			for (size_t at = 0; at < node.Properties.size(); at++) {
-				const engine::bake::RobloxProperty &property = node.Properties[at];
+			const engine::bake::RobloxProperty *const properties = node.Properties.data();
+			for (size_t at = 0, count = node.Properties.size(); at < count; at++) {
+				const engine::bake::RobloxProperty &property = properties[at];
 				if (&property == sourceProperty) continue;
 				PropertyPlan &plan = plans.At(at, property.Name, make);
 				if (plan.Consumed) continue;
@@ -2401,6 +2424,7 @@ namespace studio {
 				if (built != NULL_ENTITY && childNode.Source->Role == SourceRole::Terrain &&
 					state.Options.ConvertTerrain) {
 					BuildRobloxTerrain(state, child, childPath.Text(), instance);
+					state.Meter.Step(TerrainSteps(child));
 				}
 			}
 			// After the children: a SurfaceAppearance child has set the maps.
@@ -2473,11 +2497,194 @@ namespace studio {
 			}
 		}
 
+		// What one worker of an analysis has counted.
+		struct AnalysisTally {
+			SourceClasses Classes;
+			std::map<SubstitutionKey, size_t> Substitutions{};
+			SubstitutionCounts Approximated{};
+			size_t FoldedSurfaces = 0;
+			ClassCounts MissingClasses{};
+		};
+
+		// Counts one instance and what it holds, but not what is inside it.
+		// @param inside Called with each child to go on with, and the class that
+		//               child is made in.
+		template <typename Inside>
+		void AnalyzeInstance(
+			AnalysisTally &tally,
+			const engine::bake::RobloxInstance &instance,
+			engine::ecs::ClassId parentClass,
+			const Inside &inside
+		) {
+			const ResolvedNode resolved = tally.Classes.Resolve(instance);
+			SourceClass &source = *resolved.Source;
+			source.Instances++;
+			if (source.Dropped) {
+				AddSubstitution(tally.Substitutions, instance.ClassName, "(dropped)", DROPPED_JOINT_NOTE);
+				return;
+			}
+			if (resolved.Resolution.Substitution != nullptr)
+				tally.Approximated[resolved.Resolution.Substitution]++;
+			const bool surface = source.Role == SourceRole::SurfaceAppearance && IsBasePart(parentClass);
+			const engine::ecs::ClassId classId = surface ? parentClass : resolved.Resolution.Id;
+			if (surface)
+				tally.FoldedSurfaces++;
+			else if (resolved.Shape == nullptr && source.Fallback)
+				tally.MissingClasses[instance.ClassName]++;
+
+			PropertyPlans &plans = source.PlansFor(classId, resolved.Shape, surface);
+			const auto make = [&](PropertyPlan &plan) {
+				plan.Consumed = ConsumedProperty(source.Name, resolved.Shape != nullptr, plan.Source);
+				if (plan.Consumed) return;
+				plan.Target = surface ? SurfaceAppearancePropertyName(plan.Source)
+									  : ImportedPropertyName(source.Name, classId, plan.Source);
+				plan.Descriptor = PropertyNamed(ImportedPropertyOwner(classId, plan.Target), plan.Target);
+			};
+			const engine::bake::RobloxProperty *const properties = instance.Properties.data();
+			for (size_t at = 0, count = instance.Properties.size(); at < count; at++) {
+				PropertyPlan &plan = plans.At(at, properties[at].Name, make);
+				plan.Kinds.data()[static_cast<size_t>(properties[at].Value.Kind())]++;
+			}
+
+			if (resolved.Resolution.Substitution != nullptr && source.Role == SourceRole::KeyframeSequence)
+				return;
+			const engine::bake::RobloxInstance *consumed =
+				resolved.Shape != nullptr && resolved.Shape->FromSpecialMesh ? SpecialMeshOf(instance)
+																			 : nullptr;
+			for (const engine::bake::RobloxInstance &child : instance.Children) {
+				if (&child == consumed)
+					tally.Classes.Of(child.ClassName).Instances++;
+				else
+					inside(child, classId);
+			}
+		}
+
+		void AnalyzeTree(
+			AnalysisTally &tally,
+			const engine::bake::RobloxInstance &instance,
+			engine::ecs::ClassId parentClass
+		) {
+			AnalyzeInstance(tally, instance, parentClass, [&tally](const auto &child, auto classId) {
+				AnalyzeTree(tally, child, classId);
+			});
+		}
+
+		// Appends the size of `instance` and of everything inside it to `sizes`,
+		// in preorder, each counting itself.
+		uint32_t MeasureTree(const engine::bake::RobloxInstance &instance, std::vector<uint32_t> &sizes) {
+			const size_t place = sizes.size();
+			sizes.push_back(1);
+			uint32_t size = 1;
+			for (const engine::bake::RobloxInstance &child : instance.Children)
+				size += MeasureTree(child, sizes);
+			return sizes[place] = size;
+		}
+
+		// Analyses a tree in pieces that the workers share. A subtree too big for
+		// one piece is opened: its root is counted at once and its children are
+		// pieces of their own. Small neighbours are done together.
+		class SharedAnalysis {
+		  public:
+			SharedAnalysis(const ClassTable &mappings, size_t instances, WorkMeter &meter)
+				: Mappings(mappings), Meter(meter), Limit(std::max<size_t>(instances / 256, 64)) {
+				Tallies.push_back(std::make_unique<AnalysisTally>(AnalysisTally{SourceClasses(mappings)}));
+			}
+
+			// Adds a root, whose size is the first of `sizes`.
+			void
+			Add(const engine::bake::RobloxInstance &instance,
+				std::span<const uint32_t> sizes,
+				engine::ecs::ClassId parentClass = {}) {
+				if (sizes.front() <= Limit) {
+					if (Groups.empty() || Groups.back().Instances + sizes.front() > Limit)
+						Groups.push_back({Trees.size(), Trees.size(), 0});
+					Trees.push_back({&instance, parentClass});
+					Groups.back().Last = Trees.size();
+					Groups.back().Instances += sizes.front();
+					return;
+				}
+				Opened++;
+				std::vector<std::span<const uint32_t>> inside;
+				size_t at = 1;
+				for (size_t child = 0; child < instance.Children.size(); child++) {
+					inside.push_back(sizes.subspan(at, sizes[at]));
+					at += sizes[at];
+				}
+				AnalyzeInstance(
+					*Tallies.front(), instance, parentClass, [&](const auto &child, auto classId) {
+						Add(child, inside[static_cast<size_t>(&child - instance.Children.data())], classId);
+					}
+				);
+			}
+
+			// Counts everything added. Only the calling thread touches the meter;
+			// the others learn from it that they should stop.
+			// @return `false` when it was stopped.
+			bool Run() {
+				const std::thread::id caller = std::this_thread::get_id();
+				std::atomic<size_t> done = Opened;
+				std::atomic<bool> stop = false;
+				const auto work = [&](size_t begin, size_t end) {
+					std::unique_ptr<AnalysisTally> tally = Take();
+					for (size_t group = begin; group < end && !stop.load(std::memory_order_relaxed);
+						 group++) {
+						for (size_t tree = Groups[group].First; tree < Groups[group].Last; tree++)
+							AnalyzeTree(*tally, *Trees[tree].Instance, Trees[tree].ParentClass);
+						const size_t all = done.fetch_add(Groups[group].Instances) + Groups[group].Instances;
+						if (std::this_thread::get_id() == caller && !Meter.Reach(all)) stop = true;
+					}
+					const std::lock_guard lock(Guard);
+					Tallies.push_back(std::move(tally));
+				};
+				// A group is hundreds of instances, far past the cost of a dispatch.
+				engine::parallel::Jobs::For(Groups.size(), 1, work, 2);
+				return !stop;
+			}
+
+			// Every tally, once `Run` returned.
+			[[nodiscard]] const std::vector<std::unique_ptr<AnalysisTally>> &All() const {
+				return Tallies;
+			}
+
+		  private:
+			struct Tree {
+				const engine::bake::RobloxInstance *Instance = nullptr;
+				engine::ecs::ClassId ParentClass;
+			};
+			struct Group {
+				size_t First = 0;
+				size_t Last = 0;
+				size_t Instances = 0;
+			};
+
+			// A tally nobody is using. One that was used already has its plans.
+			std::unique_ptr<AnalysisTally> Take() {
+				{
+					const std::lock_guard lock(Guard);
+					if (!Tallies.empty()) {
+						std::unique_ptr<AnalysisTally> tally = std::move(Tallies.back());
+						Tallies.pop_back();
+						return tally;
+					}
+				}
+				return std::make_unique<AnalysisTally>(AnalysisTally{SourceClasses(Mappings)});
+			}
+
+			const ClassTable &Mappings;
+			WorkMeter &Meter;
+			size_t Limit;
+			std::vector<Tree> Trees;
+			std::vector<Group> Groups;
+			size_t Opened = 0;
+			std::mutex Guard;
+			std::vector<std::unique_ptr<AnalysisTally>> Tallies;
+		};
+
 		// The shares of an import that come after the instances: what their
 		// references name, the models' pivots, then the rigs. Each is about one
 		// part in this many of the walk.
 		constexpr size_t STAGES_AFTER_WALK = 3;
-		constexpr size_t STAGE_SHARE = 16;
+		constexpr size_t STAGE_SHARE = 64;
 	}
 
 	std::string Lowercase(std::string_view text) {
@@ -2521,104 +2728,65 @@ namespace studio {
 		const RobloxClassMappings &classMappings,
 		const RobloxProgress &progress
 	) {
-		const size_t instances = CountInstances(model.Roots);
-		WorkMeter meter(progress, instances + LintSteps(model));
 		engine::game::RegisterGameClasses();
 		engine::effects::RegisterEffectClasses();
 		(void)FolderClass();
 		const ClassTable mappedClasses = ResolveClassMappings(classMappings);
-		SourceClasses classes(mappedClasses);
-		std::map<SubstitutionKey, size_t> substitutions;
-		SubstitutionCounts approximated;
-		size_t foldedSurfaces = 0;
-		ClassCounts missingClasses;
-
-		const auto visit = [&](const auto &self,
-							   const engine::bake::RobloxInstance &instance,
-							   engine::ecs::ClassId parentClass) -> void {
-			if (!meter.Step()) return;
-			const ResolvedNode resolved = classes.Resolve(instance);
-			SourceClass &source = *resolved.Source;
-			source.Instances++;
-			if (source.Dropped) {
-				AddSubstitution(substitutions, instance.ClassName, "(dropped)", DROPPED_JOINT_NOTE);
-				return;
-			}
-			if (resolved.Resolution.Substitution != nullptr) approximated[resolved.Resolution.Substitution]++;
-			const bool surface = source.Role == SourceRole::SurfaceAppearance && IsBasePart(parentClass);
-			const engine::ecs::ClassId classId = surface ? parentClass : resolved.Resolution.Id;
-			if (surface)
-				foldedSurfaces++;
-			else if (resolved.Shape == nullptr && source.Fallback)
-				missingClasses[instance.ClassName]++;
-
-			PropertyPlans &plans = source.PlansFor(classId, resolved.Shape, surface);
-			const auto make = [&](PropertyPlan &plan) {
-				plan.Consumed = ConsumedProperty(source.Name, resolved.Shape != nullptr, plan.Source);
-				if (plan.Consumed) return;
-				plan.Target = surface ? SurfaceAppearancePropertyName(plan.Source)
-									  : ImportedPropertyName(source.Name, classId, plan.Source);
-				plan.Descriptor = PropertyNamed(ImportedPropertyOwner(classId, plan.Target), plan.Target);
-			};
-			for (size_t at = 0; at < instance.Properties.size(); at++) {
-				const engine::bake::RobloxProperty &property = instance.Properties[at];
-				plans.At(at, property.Name, make).Kinds[static_cast<size_t>(property.Value.Kind())]++;
-			}
-
-			if (resolved.Resolution.Substitution != nullptr && source.Role == SourceRole::KeyframeSequence)
-				return;
-			const engine::bake::RobloxInstance *consumed =
-				resolved.Shape != nullptr && resolved.Shape->FromSpecialMesh ? SpecialMeshOf(instance)
-																			 : nullptr;
-			for (const engine::bake::RobloxInstance &child : instance.Children) {
-				if (&child == consumed) {
-					classes.Of(child.ClassName).Instances++;
-					continue;
-				}
-				self(self, child, classId);
-			}
-		};
-
+		std::vector<uint32_t> sizes;
+		for (const engine::bake::RobloxInstance &root : model.Roots)
+			MeasureTree(root, sizes);
+		const size_t instances = sizes.size();
+		WorkMeter meter(progress, instances + LintSteps(model));
+		SharedAnalysis shared(mappedClasses, instances, meter);
 		size_t emptyRoots = 0;
+		size_t place = 0;
 		for (const engine::bake::RobloxInstance &root : model.Roots) {
 			if (EmptyUnknownRoot(mappedClasses, root)) {
-				classes.Of(root.ClassName).Instances++;
+				shared.All().front()->Classes.Of(root.ClassName).Instances++;
 				emptyRoots++;
-				continue;
+			} else {
+				shared.Add(root, std::span(sizes).subspan(place, sizes[place]));
 			}
-			visit(visit, root, {});
+			place += sizes[place];
 		}
-
 		RobloxImportAnalysis analysis;
+		if (!shared.Run()) return analysis;
+
+		std::map<std::string_view, size_t> classCounts;
+		ClassCounts missingClasses;
 		std::map<GapKey, size_t> missingProperties;
 		std::map<GapKey, size_t> conflictingProperties;
-		analysis.Classes = classes.All().size();
-		for (const auto &[className, source] : classes.All()) {
-			analysis.Instances += source.Instances;
-			for (const PropertyPlans &plans : source.Plans) {
-				for (const PropertyPlan &plan : plans.All()) {
-					for (size_t kind = 0; !plan.Consumed && kind < plan.Kinds.size(); kind++) {
-						const auto met = static_cast<RobloxValueKind>(kind);
-						if (plan.Kinds[kind] == 0) continue;
-						if (plan.Descriptor == nullptr)
-							missingProperties[{className, plan.Source, Describe(met), {}}] +=
-								plan.Kinds[kind];
-						else if (!Compatible(plan.Descriptor->Type, met))
-							conflictingProperties[{
-								className,
-								plan.Source,
-								Describe(met),
-								engine::ecs::Describe(plan.Descriptor->Type)
-							}] += plan.Kinds[kind];
-					}
-				}
+		std::map<SubstitutionKey, size_t> substitutions;
+		const auto addPlan = [&](std::string_view className, const PropertyPlan &plan) {
+			for (size_t kind = 0; !plan.Consumed && kind < plan.Kinds.size(); kind++) {
+				const auto met = static_cast<RobloxValueKind>(kind);
+				const size_t count = plan.Kinds[kind];
+				if (count == 0) continue;
+				if (plan.Descriptor == nullptr)
+					missingProperties[{className, plan.Source, Describe(met), {}}] += count;
+				else if (!Compatible(plan.Descriptor->Type, met))
+					conflictingProperties[{
+						className, plan.Source, Describe(met), engine::ecs::Describe(plan.Descriptor->Type)
+					}] += count;
 			}
+		};
+		for (const auto &tally : shared.All()) {
+			for (const auto &[className, source] : tally->Classes.All()) {
+				classCounts[className] += source.Instances;
+				for (const PropertyPlans &plans : source.Plans)
+					for (const PropertyPlan &plan : plans.All())
+						addPlan(className, plan);
+			}
+			for (const auto &[className, count] : tally->MissingClasses)
+				missingClasses[className] += count;
+			for (const auto &[key, count] : tally->Substitutions)
+				substitutions[key] += count;
+			for (const auto &[reason, count] : tally->Approximated)
+				AddSubstitution(substitutions, reason->Source, reason->Target, reason->Note, count);
+			AddSubstitution(
+				substitutions, "SurfaceAppearance", "Material", SURFACE_APPEARANCE_NOTE, tally->FoldedSurfaces
+			);
 		}
-		for (const auto &[reason, count] : approximated)
-			AddSubstitution(substitutions, reason->Source, reason->Target, reason->Note, count);
-		AddSubstitution(
-			substitutions, "SurfaceAppearance", "Material", SURFACE_APPEARANCE_NOTE, foldedSurfaces
-		);
 		AddSubstitution(
 			substitutions,
 			"empty service roots",
@@ -2626,6 +2794,9 @@ namespace studio {
 			"service shells this engine has no class for",
 			emptyRoots
 		);
+		analysis.Classes = classCounts.size();
+		for (const auto &[className, count] : classCounts)
+			analysis.Instances += count;
 		analysis.MissingClasses = FinishClassCounts(missingClasses);
 		analysis.MissingProperties = FinishGaps(missingProperties);
 		analysis.ConflictingProperties = FinishGaps(conflictingProperties);
@@ -2719,8 +2890,13 @@ namespace studio {
 		}
 
 		const size_t instances = CountInstances(model.Roots);
-		const size_t stage = instances / STAGE_SHARE + 1;
-		WorkMeter meter(options.Progress, instances + stage * STAGES_AFTER_WALK);
+		// A place has its terrain directly under Workspace.
+		size_t walk = instances;
+		for (const engine::bake::RobloxInstance &root : model.Roots)
+			for (const engine::bake::RobloxInstance &child : root.Children)
+				if (options.ConvertTerrain && child.ClassName == "Terrain") walk += TerrainSteps(child);
+		const size_t stage = walk / STAGE_SHARE + 1;
+		WorkMeter meter(options.Progress, walk + stage * STAGES_AFTER_WALK);
 		const auto cancelled = [&error] {
 			error = ROBLOX_IMPORT_CANCELLED;
 			return false;
@@ -2764,11 +2940,11 @@ namespace studio {
 				return false;
 			}
 		}
-		if (!meter.Reach(instances)) return cancelled();
+		if (!meter.Reach(walk)) return cancelled();
 		ResolveRobloxReferences(state);
-		if (!meter.Reach(instances + stage)) return cancelled();
+		if (!meter.Reach(walk + stage)) return cancelled();
 		PlaceModelPivots(state);
-		if (!meter.Reach(instances + stage * 2)) return cancelled();
+		if (!meter.Reach(walk + stage * 2)) return cancelled();
 		BindRobloxRigs(state);
 		ImportScriptImages(state);
 		if (!meter.Finish()) return cancelled();
