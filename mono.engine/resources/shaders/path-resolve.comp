@@ -24,10 +24,11 @@ shared float errors[64];
 
 void main() {
 	uint rank = PathTileRank();
-	if (PathTileMissing(rank)) return;
+	// No early return: WebGPU wants every lane to be seen to reach the barrier.
+	bool present = !PathTileMissing(rank);
 	uvec2 tile = PathTileAt(rank), pixel = tile * 8u + gl_LocalInvocationID.xy;
 	uint samples = resolve.Size.z + (rank < pathTiles.Run.z ? 1u : 0u);
-	bool inside = all(lessThan(pixel, resolve.Size.xy));
+	bool inside = present && all(lessThan(pixel, resolve.Size.xy));
 	float count = float(max(samples, 1u)), error = 0.0;
 	if (inside) {
 		vec4 sum = samples > 0u ? sums.Data[pixel.y * resolve.Size.x + pixel.x] : vec4(0.0);
@@ -41,10 +42,9 @@ void main() {
 			error = 1.0;
 		}
 	}
-	if (resolve.Size.w == 0u) return;
 	errors[gl_LocalInvocationIndex] = error;
 	barrier();
-	if (gl_LocalInvocationIndex != 0u) return;
+	if (gl_LocalInvocationIndex != 0u || !present || resolve.Size.w == 0u) return;
 	float total = 0.0;
 	for (uint index = 0u; index < 64u; ++index)
 		total += errors[index];
