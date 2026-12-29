@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <deque>
 #include <iterator>
@@ -25,6 +26,12 @@
 #include <vector>
 
 namespace engine::bake {
+	core::Color3 RobloxColour(float r, float g, float b) {
+		const auto linear = [](float channel) {
+			return channel <= 0.04045f ? channel / 12.92f : std::pow((channel + 0.055f) / 1.055f, 2.4f);
+		};
+		return {linear(r), linear(g), linear(b)};
+	}
 
 	namespace {
 		constexpr size_t MAXIMUM_ROBLOX_FILE_BYTES = 256ull * 1024ull * 1024ull;
@@ -261,7 +268,7 @@ namespace engine::bake {
 			}
 			case Type::Color3: {
 				const rbxl::Color3 &value = std::get<rbxl::Color3>(source);
-				out.Set(engine::core::Color3{value.r, value.g, value.b});
+				out.Set(RobloxColour(value.r, value.g, value.b));
 				return true;
 			}
 			case Type::Color3uint8: {
@@ -341,7 +348,7 @@ namespace engine::bake {
 						return false;
 					}
 					sequence.emplace_back(
-						point.time, core::Color3{point.color.r, point.color.g, point.color.b}
+						point.time, RobloxColour(point.color.r, point.color.g, point.color.b)
 					);
 				}
 				out.Set(std::move(sequence));

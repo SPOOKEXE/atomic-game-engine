@@ -293,7 +293,7 @@ namespace studio {
 				return !malformed;
 
 			case PropertyType::Color3:
-				out.Color3 = engine::core::Color3{number("R", 0), number("G", 1), number("B", 2)};
+				out.Color3 = engine::bake::RobloxColour(number("R", 0), number("G", 1), number("B", 2));
 				return !malformed;
 
 			case PropertyType::CFrame: {

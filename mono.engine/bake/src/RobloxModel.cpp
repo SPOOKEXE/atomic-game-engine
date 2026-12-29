@@ -616,27 +616,24 @@ namespace engine::bake {
 					return PropertyResult::Malformed;
 				}
 				for (size_t index = 0; index < count; index++) {
-					out[index].Set(core::Color3{x[index], y[index], z[index]});
+					out[index].Set(RobloxColour(x[index], y[index], z[index]));
 				}
 				return PropertyResult::Decoded;
 
 			case WireType::Color3uint8: {
 				// Three plain byte planes rather than three transposed float
-				// ones, and on 0..255. Divided rather than converted: the
-				// engine's `Color3` holds whatever the authoring tool meant by
-				// the number, which is the same trade the JSON path already
-				// makes in `studio::RojoSync`.
+				// ones, and on 0..255.
 				const std::span<const std::byte> raw = cursor.Take(static_cast<uint64_t>(count) * 3u);
 				if (cursor.Failed()) {
 					return PropertyResult::Malformed;
 				}
 				for (size_t index = 0; index < count; index++) {
 					out[index].Set(
-						core::Color3{
-							static_cast<float>(raw[index]) / 255.0f,
-							static_cast<float>(raw[count + index]) / 255.0f,
-							static_cast<float>(raw[2 * count + index]) / 255.0f,
-						}
+						core::Color3::FromRGB(
+							static_cast<uint8_t>(raw[index]),
+							static_cast<uint8_t>(raw[count + index]),
+							static_cast<uint8_t>(raw[2 * count + index])
+						)
 					);
 				}
 				return PropertyResult::Decoded;
@@ -676,7 +673,7 @@ namespace engine::bake {
 							if (cursor.Real() != 0.0f) {
 								return PropertyResult::Malformed;
 							}
-							colours.emplace_back(time, core::Color3{red, green, blue});
+							colours.emplace_back(time, RobloxColour(red, green, blue));
 						} else {
 							const float number = cursor.Real();
 							const float envelope = cursor.Real();

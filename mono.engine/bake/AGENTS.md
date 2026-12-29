@@ -76,6 +76,8 @@ that misses them imports scripts with no text.
   Keep the two subsets the same.
 - `RobloxValue` is not `game::PropertyValue`, which is a layer above. The caller converts, keyed on the type its own
   class table declares.
+- A Roblox colour is sRGB, in bytes or in numbers from 0 to 1. Pass numbers through `RobloxColour`, since
+  `core::Color3` is linear.
 - A referent never leaves as identity. It becomes the shape of the tree. In `ReadRobloxFile` only, a `Ref` becomes a
   position in the returned tree.
 - `ReadRobloxFile` takes each instance's row from `rbxl::ColumnDom` once, while it converts that instance. A `rbxl::Dom`

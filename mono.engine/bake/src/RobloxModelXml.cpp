@@ -427,7 +427,7 @@ namespace engine::bake {
 					!XmlComponent(fields, "B", blue)) {
 					return ValueResult::Malformed;
 				}
-				out.Set(core::Color3{red, green, blue});
+				out.Set(RobloxColour(red, green, blue));
 				return ValueResult::Decoded;
 			}
 
@@ -441,11 +441,11 @@ namespace engine::bake {
 					return ValueResult::Malformed;
 				}
 				out.Set(
-					core::Color3{
-						static_cast<float>((packed >> 16) & 0xFFu) / 255.0f,
-						static_cast<float>((packed >> 8) & 0xFFu) / 255.0f,
-						static_cast<float>(packed & 0xFFu) / 255.0f,
-					}
+					core::Color3::FromRGB(
+						static_cast<uint8_t>(packed >> 16),
+						static_cast<uint8_t>(packed >> 8),
+						static_cast<uint8_t>(packed)
+					)
 				);
 				return ValueResult::Decoded;
 			}
@@ -495,7 +495,7 @@ namespace engine::bake {
 							return ValueResult::Malformed;
 						}
 						colours.emplace_back(
-							components[0], core::Color3{components[1], components[2], components[3]}
+							components[0], RobloxColour(components[1], components[2], components[3])
 						);
 					} else {
 						numbers.emplace_back(components[0], components[1], components[2]);

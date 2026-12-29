@@ -106,6 +106,14 @@
 
 namespace engine::bake {
 
+	// A colour in linear light from the numbers of a Roblox `Color3`.
+	//
+	// Those are sRGB from 0 to 1, whether a file, a script or a Rojo project gives
+	// them, and `core::Color3` is linear. One past 1 stays past it.
+	//
+	// @since v0.28
+	core::Color3 RobloxColour(float r, float g, float b);
+
 	// Which alternative a `RobloxValue` carries.
 	//
 	// @since v0.15
@@ -133,7 +141,8 @@ namespace engine::bake {
 		// `Vector2`.
 		Vector2,
 
-		// `Color3` - the format's `Color3` and `Color3uint8` both arrive here.
+		// `Color3` - the format's `Color3` and `Color3uint8` both arrive here,
+		// in linear light. See `RobloxColour`.
 		Color3,
 
 		// `CFrame`.

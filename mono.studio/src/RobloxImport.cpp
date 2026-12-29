@@ -679,7 +679,9 @@ namespace studio {
 			// Whether the part's shape turns the value.
 			bool Turned = false;
 			bool TextScaled = false;
-			bool PixelThickness = false;
+			// What a number is multiplied by, where the two engines measure in
+			// different units.
+			double Scale = 1.0;
 			bool CollisionGroup = false;
 			// The last text written, the name it is, and whether the engine took
 			// it. Neighbours in a place tend to share their materials and assets.
@@ -1297,7 +1299,11 @@ namespace studio {
 			AimPlan(plan, target, ImportedPropertyName(sourceClass, target, name));
 			plan.Turned = TurnedProperty(shape, name);
 			plan.TextScaled = name == "TextScaled";
-			plan.PixelThickness = sourceClass == "LineHandleAdornment" && name == "Thickness";
+			// Roblox gives it in pixels and the engine in metres. This is a pixel's
+			// width from some twenty metres away.
+			if (sourceClass == "LineHandleAdornment" && name == "Thickness") plan.Scale = 0.02;
+			// The sun of a new Roblox place is 3, and that of a new world here 0.44.
+			if (sourceClass == "Lighting" && name == "Brightness") plan.Scale = 0.44 / 3.0;
 		}
 
 		// The import's plan for a property of a SurfaceAppearance inside a part.
@@ -1385,13 +1391,10 @@ namespace studio {
 				ApplyDescribedProperty(state, to, plan, mapped);
 				return;
 			}
-			if (plan.PixelThickness && value.Kind() == RobloxValueKind::Number) {
-				// Roblox gives it in pixels and the engine in metres. This is a
-				// pixel's width from some twenty metres away.
-				constexpr double METRES_PER_PIXEL = 0.02;
-				engine::bake::RobloxValue metres;
-				metres.Set(value.As<double>() * METRES_PER_PIXEL);
-				ApplyDescribedProperty(state, to, plan, metres);
+			if (plan.Scale != 1.0 && value.Kind() == RobloxValueKind::Number) {
+				engine::bake::RobloxValue scaled;
+				scaled.Set(value.As<double>() * plan.Scale);
+				ApplyDescribedProperty(state, to, plan, scaled);
 				return;
 			}
 			ApplyDescribedProperty(state, to, plan, value);

@@ -1126,6 +1126,7 @@ TEST_CASE("the value types an rbxmx spells differently come back the same", "[ba
 		R"xml(<NumberRange name="Lifetime">1 1.5 </NumberRange>)xml"
 		R"xml(<Vector2 name="SpreadAngle"><X>5</X><Y>6</Y></Vector2>)xml"
 		R"xml(<Color3 name="Color3"><R>0.5</R><G>0.25</G><B>0</B></Color3>)xml"
+		R"xml(<Color3uint8 name="Color">4282810623</Color3uint8>)xml"
 		R"xml(<int64 name="SourceAssetId">-1</int64>)xml"
 		R"xml(<double name="Weight">2.5</double>)xml"
 		R"xml(<Content name="Texture"><url>rbxassetid://1</url></Content>)xml"
@@ -1177,6 +1178,21 @@ TEST_CASE("the value types an rbxmx spells differently come back the same", "[ba
 	CHECK(texture->As<std::string>() == "rbxassetid://1");
 	CHECK(Find(part, "LinkedSource")->As<std::string>().empty());
 	CHECK(Find(part, "Tags")->As<std::string>() == "hi");
+
+	// Its numbers are sRGB, as the bytes of a `Color3uint8` are.
+	const RobloxValue *tint = Find(part, "Color3");
+	REQUIRE(tint != nullptr);
+	CHECK(tint->As<engine::core::Color3>().R == Approx(0.21404f).epsilon(0.001));
+	CHECK(tint->As<engine::core::Color3>().G == Approx(0.05088f).epsilon(0.001));
+	CHECK(tint->As<engine::core::Color3>().B == 0.0f);
+	// 0xFF4680FF, opaque and then the three bytes below.
+	const auto bytes = Find(part, "Color")->As<engine::core::Color3>();
+	CHECK(bytes == engine::core::Color3::FromRGB(70, 128, 255));
+	const auto floats = engine::bake::RobloxColour(70.0f / 255.0f, 128.0f / 255.0f, 1.0f);
+	CHECK(floats.R == Approx(bytes.R));
+	CHECK(floats.G == Approx(bytes.G));
+	CHECK(floats.B == Approx(bytes.B));
+	CHECK(engine::bake::RobloxColour(2.0f, 0.0f, 0.0f).R > 2.0f);
 }
 
 TEST_CASE("a shared string is resolved out of the table that follows it", "[bake][rbxmx]") {

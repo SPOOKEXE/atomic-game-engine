@@ -751,7 +751,7 @@ TEST_CASE("a roblox place port writes and reloads its world", "[studio][robloxim
 		REQUIRE(tintedBounds != nullptr);
 		REQUIRE(tintedVisual != nullptr);
 		CHECK(tintedBounds->HalfExtent == engine::core::Vector3{1.75f, 3.5f, 0.625f});
-		CHECK(tintedVisual->Tint == engine::core::Color3{0.25f, 0.5f, 0.75f});
+		CHECK(tintedVisual->Tint == engine::bake::RobloxColour(0.25f, 0.5f, 0.75f));
 
 		for (const std::string_view name :
 			 {"InterfaceRemote",
@@ -1076,6 +1076,25 @@ TEST_CASE("roblox properties map to supported values or report why not", "[studi
 		const auto *shape = store.Get<engine::gui::LineHandleShape>(store.FindFirstRoot("Line"));
 		REQUIRE(shape != nullptr);
 		CHECK(shape->Thickness == Catch::Approx(0.2f));
+	}
+
+	SECTION("the sun of a new Roblox place is as strong as that of a new world here") {
+		engine::bake::RobloxInstance lighting;
+		lighting.ClassName = "Lighting";
+		lighting.Name = "Lighting";
+		engine::bake::RobloxValue brightness;
+		brightness.Set(3.0);
+		lighting.Properties.push_back({"Brightness", std::move(brightness)});
+		engine::bake::RobloxModel model;
+		model.Roots.push_back(std::move(lighting));
+		engine::ecs::Store store("roblox-lighting");
+		studio::RobloxImportResult report;
+		std::string error;
+		REQUIRE(studio::ImportRobloxPlace(store, model, {}, {}, report, error));
+		const auto *light =
+			store.Get<engine::scene::LightingServiceComponent>(store.FindFirstRoot("Lighting"));
+		REQUIRE(light != nullptr);
+		CHECK(light->Brightness == Catch::Approx(engine::scene::LightingServiceComponent{}.Brightness));
 	}
 
 	SECTION("roblox sky faces and surface appearances map to supported parent properties") {
