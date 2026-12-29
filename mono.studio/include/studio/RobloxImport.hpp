@@ -299,31 +299,14 @@ namespace studio {
 	std::vector<RobloxAssetChoice>
 	RobloxAssetChoices(const engine::bake::RobloxModel &model, const RobloxAssetMappings &mappings);
 
-	// Says which recovered scripts a Rojo project can hold, before any file is
-	// written. A script is ready anywhere under a service, inside any instance,
-	// another script included.
-	//
-	// One is refused, with every script inside it, when Rojo could not find it
-	// again: it or something above it shares name and class with a sibling, two
-	// described siblings need one name on disk, a name cannot be a file name
-	// everywhere, or the source is not UTF-8.
+	// Classifies recovered scripts before any files are written. A simple subject
+	// is under a service root through folders or standard script containers.
+	// Complex instance trees, ambiguous names and paths Rojo would reinterpret
+	// are reported as invalid instead of being flattened into a different game.
 	std::vector<RobloxRojoSubject> RobloxRojoSubjects(const engine::bake::RobloxModel &model);
 
-	// Creates a new Rojo project containing every valid recovered script.
-	//
-	// What holds a script becomes a node of the project document with its
-	// `$className`, down to the outermost script, whose node has a `$path`. A
-	// script that holds scripts is a folder with an `init` file, and what is
-	// inside it is folders on disk, whose class an `init.meta.json` keeps.
-	// `Disabled` and a `RunContext` other than `Legacy` go into the script's
-	// `.meta.json`. No other property, attribute or tag is written.
-	//
-	// The project describes scripts and their containers only, and tells Rojo
-	// so: a live `rojo serve` into the place deletes nothing else. `rojo build`
-	// alone makes a place of just the scripts and bare containers. Rojo reads
-	// every line end as LF.
-	//
-	// The destination must not exist, so setup can never overwrite an author's work.
+	// Creates a new Rojo project containing every valid recovered script. The
+	// destination must not exist, so setup can never overwrite an author's work.
 	// Files are staged beside it and renamed into place only after every write
 	// succeeds.
 	bool SetupRobloxRojoProject(

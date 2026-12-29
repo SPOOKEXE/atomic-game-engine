@@ -32,7 +32,6 @@
 #include <fstream>
 #include <limits>
 #include <map>
-#include <nlohmann/json.hpp>
 #include <span>
 #include <sstream>
 #include <string>
@@ -78,77 +77,33 @@ namespace {
 		return script;
 	}
 
-	engine::bake::RobloxInstance Holder(std::string name, std::string className) {
-		engine::bake::RobloxInstance holder;
-		holder.Name = std::move(name);
-		holder.ClassName = std::move(className);
-		return holder;
-	}
-
-	void SetProperty(engine::bake::RobloxInstance &instance, std::string name, auto payload) {
-		engine::bake::RobloxValue value;
-		value.Set(std::move(payload));
-		instance.Properties.push_back({std::move(name), std::move(value)});
-	}
-
-	// Fills `Scripts` from the tree, in tree order, as the place reader does.
-	void CollectScripts(
-		engine::bake::RobloxModel &model,
-		const std::vector<engine::bake::RobloxInstance> &nodes,
-		const std::string &above = {}
-	) {
-		for (const engine::bake::RobloxInstance &node : nodes) {
-			const std::string path = above.empty() ? node.Name : above + "/" + node.Name;
-			for (const engine::bake::RobloxProperty &property : node.Properties) {
-				if (property.Name == "Source") {
-					model.Scripts.push_back({path, node.ClassName, property.Value.As<std::string>()});
-				}
-			}
-			CollectScripts(model, node.Children, path);
-		}
-	}
-
-	// A place with a script in every position a Rojo project can hold: loose,
-	// inside a folder, a model and a tool, inside other scripts, and under the
-	// names Rojo reads as something else in a plain file.
 	engine::bake::RobloxModel RojoSetupModel() {
-		engine::bake::RobloxInstance service = Holder("ServerScriptService", "ServerScriptService");
+		engine::bake::RobloxModel model;
+		engine::bake::RobloxInstance service;
+		service.Name = "ServerScriptService";
+		service.ClassName = "ServerScriptService";
 		service.Children.push_back(ScriptNode("Boot", "Script", "print('boot')\n"));
-		engine::bake::RobloxInstance shared = Holder("Shared", "Folder");
+
+		engine::bake::RobloxInstance shared;
+		shared.Name = "Shared";
+		shared.ClassName = "Folder";
 		shared.Children.push_back(ScriptNode("Util", "ModuleScript", "return { ready = true }\n"));
 		service.Children.push_back(std::move(shared));
 
-		engine::bake::RobloxInstance rig = Holder("Rig", "Model");
-		engine::bake::RobloxInstance move = ScriptNode("Move", "Script", "print('complex')\n");
-		SetProperty(move, "RunContext", std::string("Client"));
-		rig.Children.push_back(std::move(move));
-		// A part named like the script beside it is no obstacle: Rojo tells
-		// them apart by class.
-		rig.Children.push_back(Holder("Move", "Part"));
+		engine::bake::RobloxInstance rig;
+		rig.Name = "Rig";
+		rig.ClassName = "Model";
+		rig.Children.push_back(ScriptNode("Move", "Script", "print('complex')\n"));
 		service.Children.push_back(std::move(rig));
 		service.Children.push_back(ScriptNode("init", "ModuleScript", "return {}\n"));
-		service.Children.push_back(ScriptNode("Tool.server", "ModuleScript", "return 'module'\n"));
-
-		// Main holds a script of its own name, a model that is no folder, and a
-		// module with a part that no file describes.
-		engine::bake::RobloxInstance main = ScriptNode("Main", "ModuleScript", "return 'main'\n");
-		engine::bake::RobloxInstance twin = ScriptNode("Main", "Script", "print('inner')\n");
-		SetProperty(twin, "Disabled", true);
-		main.Children.push_back(std::move(twin));
-		engine::bake::RobloxInstance kit = Holder("Kit", "Model");
-		engine::bake::RobloxInstance tuned = ScriptNode("v1.2", "LocalScript", "print('tuned')\n");
-		SetProperty(tuned, "Disabled", true);
-		SetProperty(tuned, "RunContext", std::string("Legacy"));
-		kit.Children.push_back(std::move(tuned));
-		engine::bake::RobloxInstance leaf = ScriptNode("Leaf", "ModuleScript", "return 'leaf'\n");
-		leaf.Children.push_back(Holder("Handle", "Part"));
-		kit.Children.push_back(std::move(leaf));
-		main.Children.push_back(std::move(kit));
-		service.Children.push_back(std::move(main));
-
-		engine::bake::RobloxModel model;
 		model.Roots.push_back(std::move(service));
-		CollectScripts(model, model.Roots);
+
+		model.Scripts.push_back({"ServerScriptService/Boot", "Script", "print('boot')\n"});
+		model.Scripts.push_back(
+			{"ServerScriptService/Shared/Util", "ModuleScript", "return { ready = true }\n"}
+		);
+		model.Scripts.push_back({"ServerScriptService/Rig/Move", "Script", "print('complex')\n"});
+		model.Scripts.push_back({"ServerScriptService/init", "ModuleScript", "return {}\n"});
 		return model;
 	}
 }
@@ -1437,96 +1392,43 @@ TEST_CASE("roblox properties map to supported values or report why not", "[studi
 }
 
 TEST_CASE(
-	"roblox scripts become rojo files wherever rojo can find them again", "[studio][robloximport][rojo]"
+	"roblox scripts become rojo subjects only when their paths are safe", "[studio][robloximport][rojo]"
 ) {
-	SECTION("a script is ready wherever rojo can express it") {
+	SECTION("roblox scripts report simple and invalid rojo subjects") {
 		const std::vector<studio::RobloxRojoSubject> subjects = studio::RobloxRojoSubjects(RojoSetupModel());
-		const std::array<std::pair<const char *, const char *>, 9> expected{{
-			{"Boot", "Boot.server.luau"},
-			{"Shared/Util", "Shared/Util.luau"},
-			{"Rig/Move", "Rig/Move.server.luau"},
-			{"init", "init/init.luau"},
-			{"Tool.server", "Tool.server/init.luau"},
-			{"Main", "Main/init.luau"},
-			{"Main/Main", "Main/Main/init.server.luau"},
-			{"Main/Kit/v1.2", "Main/Kit/v1.2.client.luau"},
-			{"Main/Kit/Leaf", "Main/Kit/Leaf.luau"},
-		}};
-		REQUIRE(subjects.size() == expected.size());
-		for (size_t index = 0; index < expected.size(); index++) {
-			CAPTURE(subjects[index].InstancePath, subjects[index].Reason);
-			CHECK(subjects[index].Valid);
-			CHECK(subjects[index].Reason.empty());
-			CHECK(
-				subjects[index].InstancePath == std::string("ServerScriptService/") + expected[index].first
-			);
-			CHECK(
-				subjects[index].SourcePath == std::string("src/ServerScriptService/") + expected[index].second
-			);
-		}
+		REQUIRE(subjects.size() == 4);
+
+		CHECK(subjects[0].Valid);
+		CHECK(subjects[0].SourcePath == "src/ServerScriptService/Boot.server.luau");
+		CHECK(subjects[1].Valid);
+		CHECK(subjects[1].SourcePath == "src/ServerScriptService/Shared/Util.luau");
+		CHECK_FALSE(subjects[2].Valid);
+		CHECK(subjects[2].Reason.find("Model") != std::string::npos);
+		CHECK_FALSE(subjects[3].Valid);
+		CHECK(subjects[3].Reason.find("init") != std::string::npos);
 	}
 
-	SECTION("a script rojo could not find again is refused with everything inside it") {
-		engine::bake::RobloxInstance service = Holder("ServerScriptService", "ServerScriptService");
-		const auto add = [&service](
-							 const char *holder,
-							 const char *className,
-							 const char *script,
-							 std::string source = "return {}"
-						 ) {
-			engine::bake::RobloxInstance node = Holder(holder, className);
-			node.Children.push_back(ScriptNode(script, "ModuleScript", std::move(source)));
-			service.Children.push_back(std::move(node));
-		};
-		// Two parts of one name and class, though only the first holds a script.
-		add("Flare", "Part", "InFlare");
-		service.Children.push_back(Holder("Flare", "Part"));
-		// One name, two classes, a script in both: one project node for two.
-		add("Door", "Model", "InDoor");
-		add("Door", "Tool", "InOtherDoor");
-		// One folder on a disk that ignores case.
-		add("Lamp", "Model", "InLamp");
-		add("lamp", "Model", "InSmallLamp");
-		add("../Escape", "Model", "InEscape");
-		add("init.luau", "Folder", "InInit");
-		add("\xFF", "Folder", "InBytes");
-		add("Text", "Folder", "Latin", "return '\xE9'");
-		// A refused script takes what it holds with it.
-		engine::bake::RobloxInstance outer = ScriptNode("a:b", "ModuleScript", "return {}");
-		outer.Children.push_back(ScriptNode("Inner", "ModuleScript", "return {}"));
-		service.Children.push_back(std::move(outer));
-		add("Kept", "Model", "Ready");
-
+	SECTION("ambiguous and escaping roblox script paths are not rojo subjects") {
 		engine::bake::RobloxModel model;
+		engine::bake::RobloxInstance service;
+		service.Name = "ServerScriptService";
+		service.ClassName = "ServerScriptService";
+		service.Children.push_back(ScriptNode("Boot", "Script", "print(1)"));
+		service.Children.push_back(ScriptNode("Boot", "Script", "print(2)"));
+		service.Children.push_back(ScriptNode("../Escape", "Script", "print(3)"));
 		model.Roots.push_back(std::move(service));
-		engine::bake::RobloxInstance loose = Holder("Loose", "Model");
-		loose.Children.push_back(ScriptNode("Stray", "Script", "print(1)"));
-		model.Roots.push_back(std::move(loose));
-		CollectScripts(model, model.Roots);
+		model.Scripts.push_back({"ServerScriptService/Boot", "Script", "print(1)"});
+		model.Scripts.push_back({"ServerScriptService/Boot", "Script", "print(2)"});
+		model.Scripts.push_back({"ServerScriptService/../Escape", "Script", "print(3)"});
 
-		std::map<std::string, std::string> reasons;
-		for (const studio::RobloxRojoSubject &subject : studio::RobloxRojoSubjects(model)) {
-			CHECK(subject.Valid == subject.Reason.empty());
-			reasons[std::filesystem::path(subject.InstancePath).filename().string()] = subject.Reason;
-		}
-		CHECK(reasons.size() == 13);
-		const auto says = [&reasons](const char *script, std::string_view part) {
-			CAPTURE(script, reasons[script]);
-			CHECK(reasons[script].find(part) != std::string::npos);
-		};
-		says("InFlare", "ambiguous: more than one Part named Flare");
-		says("InDoor", "ambiguous: Door and Door");
-		says("InOtherDoor", "ambiguous: Door and Door");
-		says("InLamp", "ambiguous: Lamp and lamp");
-		says("InSmallLamp", "ambiguous: Lamp and lamp");
-		says("InEscape", "safe Rojo file name");
-		says("InInit", "init.luau is not a safe Rojo file name");
-		says("InBytes", "not UTF-8");
-		says("Latin", "not UTF-8");
-		says("a:b", "a:b is not a safe Rojo file name");
-		says("Inner", "a:b is not a safe Rojo file name");
-		says("Stray", "Loose is not a supported Roblox service");
-		CHECK(reasons["Ready"].empty());
+		const std::vector<studio::RobloxRojoSubject> subjects = studio::RobloxRojoSubjects(model);
+		REQUIRE(subjects.size() == 3);
+		CHECK_FALSE(subjects[0].Valid);
+		CHECK(subjects[0].Reason.find("ambiguous") != std::string::npos);
+		CHECK_FALSE(subjects[1].Valid);
+		CHECK(subjects[1].Reason.find("ambiguous") != std::string::npos);
+		CHECK_FALSE(subjects[2].Valid);
+		CHECK(subjects[2].Reason.find("safe Rojo file name") != std::string::npos);
 	}
 
 	SECTION("roblox rojo setup writes a new repeatable project") {
@@ -1539,121 +1441,42 @@ TEST_CASE(
 		std::string error;
 		REQUIRE(studio::SetupRobloxRojoProject(model, destination, "ImportedGame", setup, error));
 		CHECK(error.empty());
-		CHECK(setup.ScriptsWritten == model.Scripts.size());
+		CHECK(setup.ScriptsWritten == 2);
 		CHECK(setup.ProjectFile == destination / "default.project.json");
 
-		const auto read = [](const std::filesystem::path &file) {
-			std::ifstream in(file, std::ios::binary);
-			std::ostringstream text;
-			text << in.rdbuf();
-			return text.str();
-		};
-		for (size_t index = 0; index < model.Scripts.size(); index++) {
-			CAPTURE(setup.Subjects[index].SourcePath);
-			CHECK(read(destination / setup.Subjects[index].SourcePath) == model.Scripts[index].Source);
-		}
+		std::ifstream boot(destination / "src/ServerScriptService/Boot.server.luau", std::ios::binary);
+		std::ostringstream bootText;
+		bootText << boot.rdbuf();
+		CHECK(bootText.str() == "print('boot')\n");
+		CHECK_FALSE(std::filesystem::exists(destination / "src/ServerScriptService/Rig/Move.server.luau"));
 
-		// The document as Rojo needs it: a class or a path on a node, never
-		// both, and no leave to delete what is not described.
-		const std::string projectText = read(setup.ProjectFile);
-		const nlohmann::json document = nlohmann::json::parse(projectText);
-		CHECK(document["emitLegacyScripts"] == true);
-		const auto walk = [](const auto &self, const nlohmann::json &node) -> size_t {
-			CHECK(node["$ignoreUnknownInstances"] == true);
-			CHECK(node.contains("$className") != node.contains("$path"));
-			size_t nodes = 1;
-			for (const auto &[key, child] : node.items()) {
-				if (key.front() != '$') {
-					nodes += self(self, child);
-				}
-			}
-			return nodes;
-		};
-		CHECK(walk(walk, document["tree"]) == 10);
-		const nlohmann::json &tree = document["tree"]["ServerScriptService"];
-		CHECK(tree["Rig"]["$className"] == "Model");
-		CHECK(tree["Rig"]["Move"]["$path"] == "src/ServerScriptService/Rig/Move.server.luau");
-		CHECK(tree["Main"]["$path"] == "src/ServerScriptService/Main");
-
-		// What a project node cannot say inside a script's folder is in the
-		// metadata, and only where there is something to say.
-		const std::filesystem::path source = destination / "src/ServerScriptService";
-		const auto meta = [&](const char *file) { return nlohmann::json::parse(read(source / file)); };
-		const nlohmann::json keep{{"ignoreUnknownInstances", true}};
-		CHECK(meta("Main/init.meta.json") == keep);
-		CHECK(meta("Main/Kit/Leaf.meta.json") == keep);
-		CHECK(
-			meta("Main/Kit/init.meta.json") ==
-			nlohmann::json{{"className", "Model"}, {"ignoreUnknownInstances", true}}
-		);
-		CHECK(meta("Main/Main/init.meta.json") == nlohmann::json{{"properties", {{"Disabled", true}}}});
-		CHECK(meta("Main/Kit/v1.2.meta.json") == nlohmann::json{{"properties", {{"Disabled", true}}}});
-		CHECK(meta("Rig/Move.meta.json") == nlohmann::json{{"properties", {{"RunContext", "Client"}}}});
-		CHECK_FALSE(std::filesystem::exists(source / "Boot.meta.json"));
-
-		// Our own sync builds the same tree, and a second one adds nothing.
+		std::ifstream projectFile(setup.ProjectFile, std::ios::binary);
+		std::ostringstream projectText;
+		projectText << projectFile.rdbuf();
 		studio::RojoProject project;
-		REQUIRE(studio::ParseRojoProject(projectText, project, error));
+		REQUIRE(studio::ParseRojoProject(projectText.str(), project, error));
+
 		engine::ecs::Store store("generated-rojo");
 		engine::scene::InstallServices(store);
 		studio::RojoSyncReport first;
 		REQUIRE(studio::SyncRojoProject(project, destination, store, first, error));
-		CHECK(first.Scripts == model.Scripts.size());
-		CHECK(first.Missing.empty());
+		CHECK(first.Scripts == 2);
+		const engine::ecs::Entity service = store.FindFirstRoot("ServerScriptService");
+		REQUIRE(service != engine::ecs::NULL_ENTITY);
+		const engine::ecs::Entity bootScript = store.FindFirstChild(service, "Boot");
+		REQUIRE(bootScript != engine::ecs::NULL_ENTITY);
+		CHECK(store.FindFirstChild(bootScript, "Boot") == engine::ecs::NULL_ENTITY);
 		const engine::script::SourceCache *cache = store.Resource<engine::script::SourceCache>();
 		REQUIRE(cache != nullptr);
-		// The instance at a path below the service, by the names on the way.
-		const auto find = [&store](const std::string &path) {
-			engine::ecs::Entity found = store.FindFirstRoot("ServerScriptService");
-			std::istringstream names(path);
-			for (std::string name; std::getline(names, name, '/');) {
-				found = store.FindFirstChild(found, name);
-				CAPTURE(path, name);
-				REQUIRE(found != engine::ecs::NULL_ENTITY);
-			}
-			return found;
-		};
-		for (size_t index = 0; index < model.Scripts.size(); index++) {
-			const engine::bake::RobloxScript &script = model.Scripts[index];
-			CAPTURE(script.InstancePath);
-			const std::string below = script.InstancePath.substr(script.InstancePath.find('/') + 1);
-			CHECK(
-				store.ClassOf(find(below)) == engine::ecs::Classes::Find(engine::core::Name(script.ClassName))
-			);
-			const std::string *text =
-				cache->Find(engine::core::Name(setup.Subjects[index].SourcePath.generic_string()));
-			REQUIRE(text != nullptr);
-			CHECK(*text == script.Source);
-		}
-		const auto disabled = [&](const char *path) {
-			bool value = false;
-			(void)store.GetProperty(find(path), engine::core::Name("Disabled"), &value, sizeof(value));
-			return value;
-		};
-		CHECK(disabled("Main/Main"));
-		CHECK(disabled("Main/Kit/v1.2"));
-		CHECK_FALSE(disabled("Boot"));
-		CHECK(store.ClassOf(find("Main/Kit")) == engine::ecs::Classes::Find(engine::core::Name("Model")));
+		const std::string *source =
+			cache->Find(engine::core::Name("src/ServerScriptService/Boot.server.luau"));
+		REQUIRE(source != nullptr);
+		CHECK(*source == "print('boot')\n");
 
 		studio::RojoSyncReport second;
 		REQUIRE(studio::SyncRojoProject(project, destination, store, second, error));
 		CHECK(second.Instances == 0);
-		CHECK(second.Scripts == model.Scripts.size());
-
-		// Over the imported place the project updates the scripts it finds, and
-		// not the part that shares a name with one.
-		engine::ecs::Store place("imported-rojo");
-		engine::scene::InstallServices(place);
-		studio::RobloxImportResult imported;
-		REQUIRE(studio::ImportRobloxPlace(place, model, {}, {}, imported, error));
-		studio::RojoSyncReport over;
-		REQUIRE(studio::SyncRojoProject(project, destination, place, over, error));
-		CHECK(over.Instances == 0);
-		CHECK(over.Scripts == model.Scripts.size());
-
-		studio::RobloxRojoSetupResult again;
-		REQUIRE(studio::SetupRobloxRojoProject(model, scratch.Root / "again", "ImportedGame", again, error));
-		CHECK(read(again.ProjectFile) == projectText);
+		CHECK(second.Scripts == 2);
 
 		studio::RobloxRojoSetupResult refused;
 		CHECK_FALSE(studio::SetupRobloxRojoProject(model, destination, "Changed", refused, error));
