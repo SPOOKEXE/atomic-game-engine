@@ -123,6 +123,7 @@ namespace engine::render {
 	struct WaterSet;
 	struct RainWorld;
 	struct ReflectionResources;
+	struct BounceResources;
 	struct HighlightResources;
 	struct InstanceMask;
 	class SunCasters;
@@ -2100,6 +2101,8 @@ namespace engine::render {
 		// The screen-space reflection pyramid, trace and composite, owned by
 		// `nodes/ReflectionNodes.cpp`.
 		std::shared_ptr<ReflectionResources> Reflections;
+		// Bounced light's trace, blur and composite, owned by `nodes/BounceNodes.cpp`.
+		std::shared_ptr<BounceResources> Bounces;
 		// The highlights' composite, owned by `nodes/HighlightNodes.cpp`.
 		std::shared_ptr<HighlightResources> Highlights;
 		// The projected decals' pipeline and per-view rows, owned by
@@ -2141,6 +2144,9 @@ namespace engine::render {
 		bool HalfResolutionAmbientOcclusion = false;
 		scene::ScreenSpaceReflectionsQuality ScreenSpaceReflections =
 			scene::ScreenSpaceReflectionsQuality::Off;
+		scene::BouncedLightQuality BouncedLight = scene::BouncedLightQuality::Off;
+		std::array<scene::LightProbeState, scene::MAX_SCENE_LIGHT_PROBES> LightProbes{};
+		size_t LightProbeCount = 0;
 		scene::SunShadowSettings SunShade;
 
 		// What is in each slot of the instance buffer, filled in the same loop

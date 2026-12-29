@@ -267,6 +267,8 @@ namespace engine::render {
 		GridCompositeInputBytes,
 		GridCompositeWriteBytes,
 		ReflectionsTraces,
+		BouncedLightTraces,
+		BouncedLightProbeVolumes,
 		HighlightsStyles,
 		DecalsDrawn,
 		DecalsUploadBytes,
@@ -291,7 +293,7 @@ namespace engine::render {
 	};
 
 	// How many counters there are, and the most any one boundary carries.
-	inline constexpr size_t RENDER_COUNTER_COUNT = 158;
+	inline constexpr size_t RENDER_COUNTER_COUNT = 160;
 	inline constexpr size_t RENDER_COUNTERS_PER_BOUNDARY = 41;
 
 	// The `core::Metrics` name a counter reports under.

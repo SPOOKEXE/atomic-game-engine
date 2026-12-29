@@ -1341,8 +1341,9 @@ namespace engine::render {
 		static const core::Name WATER("water-surface");
 		static const core::Name UNDERWATER("water-underwater");
 		static const core::Name DECALS("decals");
-		return kind == HIGHLIGHTS || kind == REFLECTIONS || kind == PASSES || kind == WATER ||
-			   kind == UNDERWATER || kind == DECALS;
+		static const core::Name BOUNCED("bounced-light");
+		return kind == HIGHLIGHTS || kind == REFLECTIONS || kind == BOUNCED || kind == PASSES ||
+			   kind == WATER || kind == UNDERWATER || kind == DECALS;
 	}
 
 	scene::PassStage ViewRecording::StageOf(const graph::Node &node) {
@@ -1385,6 +1386,8 @@ namespace engine::render {
 			return Prepared.Refuses(scene::RenderFeature::Reflections) ||
 				   State->ScreenSpaceReflections == scene::ScreenSpaceReflectionsQuality::Off ||
 				   !State->Caps.HasCompute || OverEmptyScene(node);
+		static const core::Name BOUNCED("bounced-light");
+		if (node.Kind == BOUNCED) return BouncedLightIdle() || OverEmptyScene(node);
 		if (node.Kind == WATER) return !WaterInSight();
 		if (node.Kind == UNDERWATER) return !EyeInWater();
 		if (node.Kind == DECALS) return !Live.Activity.Decals || OverEmptyScene(node);

@@ -78,6 +78,7 @@
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/scene/environment/BouncedLight.hpp>
 #include <engine/scene/environment/FallHeight.hpp>
 #include <engine/scene/environment/GpuBodyField.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
@@ -3020,10 +3021,12 @@ namespace engine::scene {
 		 "again quickly. Never saved or sent.",
 		 true},
 		{"scene.TerrainIsland",
-		 "On a `TerrainIsland`: where one island of the generator `Isles` lies, how large it is and what kind "
+		 "On a `TerrainIsland`: where one island of the generator `Isles` lies, how large it is and what "
+		 "kind "
 		 "of land and shore it has."},
 		{"scene.TerrainRivers",
-		 "Resource: the islands, rivers and ponds of the recipe's ground, or the work that is making them. Never "
+		 "Resource: the islands, rivers and ponds of the recipe's ground, or the work that is making them. "
+		 "Never "
 		 "saved or sent: every machine makes the same.",
 		 true},
 		{"scene.FoliageBuilt",
@@ -3754,6 +3757,13 @@ namespace engine::scene {
 		{"scene.ScreenSpaceReflectionSettings",
 		 "`Lighting.ScreenSpaceReflections`: whether screen-space reflections trace off, at half or at "
 		 "full resolution; a service without one traces none."},
+		{"scene.BouncedLightSettings",
+		 "`Lighting.BouncedLight`: whether light off the surfaces in the picture is traced off, at half or "
+		 "at "
+		 "full resolution; a service without one traces none."},
+		{"scene.LightProbes",
+		 "On a `LightProbeVolume`: the box its probes stand in, how far apart, and the picture their baked "
+		 "light is in."},
 		{"scene.RenderingProfileSettings",
 		 "`Lighting.RenderingProfile`: the frame a host draws this world with, by name; a service "
 		 "without one leaves the world its own setting. Presentation only."},
@@ -4810,6 +4820,8 @@ namespace engine::scene {
 		RegisterTrampleComponents();
 		// Appended for the same reason: how far the sun's shade is drawn, and its colour.
 		RegisterSunComponents();
+		// Appended for the same reason: light off other surfaces.
+		RegisterBouncedLightComponents();
 		// Appended for the same reason: the islands of the ground.
 		RegisterTerrainIslandComponent();
 	}

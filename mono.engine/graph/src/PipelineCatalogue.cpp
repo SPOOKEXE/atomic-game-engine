@@ -620,6 +620,7 @@ namespace engine::graph {
 				// The opaque scene in HDR. Every pass carries the alpha along and none
 				// reads it: the blended passes use their own source alpha.
 				{"deferred-lighting", "colour", A::Unused, R::Positive},
+				{"bounced-light", "colour", A::Unused, R::Positive},
 				{"screen-space-reflections", "colour", A::Unused, R::Positive},
 				{"authored-passes", "colour", A::Unused, R::Positive},
 				{"water-surface", "colour", A::Unused, R::Positive},
@@ -793,6 +794,7 @@ namespace engine::graph {
 				 "ssao",
 				 "ssao-upsample",
 				 "deferred-lighting",
+				 "bounced-light",
 				 "screen-space-reflections",
 				 "authored-passes",
 				 "water-simulate",
@@ -869,10 +871,11 @@ namespace engine::graph {
 			);
 			spec.FlexibleScope =
 				spec.Kind == core::Name("dispatch") || spec.Kind == core::Name("pack-channels");
-			// The reflections draw over their image after the dispatches that trace them.
+			// Bounced light and reflections draw over their image after the dispatches that trace them.
 			// The upscaler accumulates in compute and sharpens into its output.
-			const bool traces =
-				Named(spec.Kind, {"screen-space-reflections", "upscale", "ray-trace", "path-trace"});
+			const bool traces = Named(
+				spec.Kind, {"bounced-light", "screen-space-reflections", "upscale", "ray-trace", "path-trace"}
+			);
 			spec.Needs.Compute = spec.Queue == ExecutionQueue::Compute || traces;
 			spec.Needs.StorageTextures =
 				traces ||
@@ -2105,6 +2108,24 @@ namespace engine::graph {
 			 "once.",
 			 false,
 			 "tonemap.frag"},
+
+			{"bounced-light",
+			 "Bounced light",
+			 C::Composite,
+			 S::View,
+			 {{"colour", K::Colour, RGBA16, true, "The lit frame, whose surfaces give the light."},
+			  {"depth", K::Texture, R32, true, "Linear depth."},
+			  {"normal", K::Texture, LDR, true, "World normals."},
+			  {"material", K::Texture, RGBA8, true, "Metalness and baked occlusion."},
+			  {"albedo", K::Texture, RGBA8, true, "Base colour, which the light takes on."},
+			  {"occlusion", K::Texture, F::R8, false, "The share of the flat light the frame was lit with."}},
+			 {{"colour", K::Colour, RGBA16, true, "The same image, drawn on in place."}},
+			 "Puts light that has come off other surfaces in the place of the flat ambient light: that of "
+			 "the baked `LightProbeVolume`s round a place, and what the surfaces in the picture give each "
+			 "other. Wire the output to the resource it reads. Free while `Lighting.BouncedLight` is off "
+			 "and no box of probes is in view.",
+			 false,
+			 "bounced-light.frag"},
 
 			{"screen-space-reflections",
 			 "Screen-space reflections",

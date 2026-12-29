@@ -115,6 +115,8 @@ namespace engine::scene {
 		}
 		if (const auto *reflections = store.Get<ScreenSpaceReflectionSettings>(service))
 			lighting.ScreenSpaceReflections = reflections->Quality;
+		if (const auto *bounced = store.Get<BouncedLightSettings>(service))
+			lighting.BouncedLight = bounced->Quality;
 		if (const auto *shadows = store.Get<SunShadowSettings>(service))
 			lighting.SunShadows = ClampedSunShadows(*shadows);
 
@@ -202,6 +204,7 @@ namespace engine::scene {
 		// `Atmosphere` twice and could disagree about which one.
 		lighting.EnvironmentState = EnvironmentOf(store);
 		lighting.VolumeCount = ResolveVolumes(store, lighting.Volumes);
+		lighting.LightProbeCount = ResolveLightProbes(store, lighting.LightProbes);
 		lighting.ShaderLensCount = ResolveShaderLenses(store, lighting.ShaderLenses);
 		lighting.WormholeCount = ResolveWormholes(store, lighting.Wormholes);
 		lighting.WormholeRiderCount = ResolveWormholeRiders(

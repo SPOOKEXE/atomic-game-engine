@@ -323,6 +323,7 @@ namespace engine::render {
 			static constexpr std::array blends{
 				std::string_view("adornments"),
 				std::string_view("authored-passes"),
+				std::string_view("bounced-light"),
 				std::string_view("decals"),
 				std::string_view("deferred-lighting"),
 				std::string_view("forward"),
@@ -817,6 +818,7 @@ namespace engine::render {
 				std::string_view("ssao"),
 				std::string_view("ssao-upsample"),
 				std::string_view("deferred-lighting"),
+				std::string_view("bounced-light"),
 				std::string_view("screen-space-reflections"),
 				std::string_view("authored-passes"),
 				std::string_view("water-simulate"),

@@ -19,6 +19,7 @@
 #include <engine/scene/content/RenderPasses.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/scene/environment/BouncedLight.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/SunShadows.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
@@ -99,6 +100,13 @@ namespace engine::scene {
 
 		// Screen-space reflections, from `Lighting.ScreenSpaceReflections`.
 		ScreenSpaceReflectionsQuality ScreenSpaceReflections = ScreenSpaceReflectionsQuality::Off;
+
+		// Light off the surfaces in the picture, from `Lighting.BouncedLight`.
+		BouncedLightQuality BouncedLight = BouncedLightQuality::Off;
+
+		// The baked boxes, in the order `ResolveLightProbes` gives them.
+		std::array<LightProbeState, MAX_SCENE_LIGHT_PROBES> LightProbes{};
+		size_t LightProbeCount = 0;
 
 		// How far and how finely the sun's shade is drawn.
 		SunShadowSettings SunShadows;

@@ -662,8 +662,21 @@ namespace engine::render {
 			signature = FoldPresentation(signature, lighting.RenderFeatures.Disable);
 			signature = FoldPresentation(signature, lighting.HalfResolutionAmbientOcclusion ? 1u : 0u);
 			signature = FoldPresentation(signature, static_cast<uint64_t>(lighting.ScreenSpaceReflections));
+			signature = FoldPresentation(signature, static_cast<uint64_t>(lighting.BouncedLight));
+			signature = FoldPresentation(signature, lighting.LightProbeCount);
+			for (size_t index = 0; index < lighting.LightProbeCount; ++index) {
+				const scene::LightProbeState &probes = lighting.LightProbes[index];
+				signature = FoldPresentationObject(signature, probes.Frame);
+				signature = FoldPresentationObject(signature, probes.Size);
+				signature = FoldPresentationObject(signature, probes.Counts);
+				signature = FoldPresentationObject(signature, probes.Intensity);
+				signature = FoldPresentationObject(signature, probes.Fade);
+				signature = FoldPresentation(signature, probes.Baked.Id());
+			}
 			for (const float value :
-				 {lighting.SunShadows.ContactLength, lighting.SunShadows.MicroShadows, lighting.SunShadows.Distance})
+				 {lighting.SunShadows.ContactLength,
+				  lighting.SunShadows.MicroShadows,
+				  lighting.SunShadows.Distance})
 				signature = FoldPresentationObject(signature, value);
 			signature = FoldPresentation(signature, lighting.PassCount);
 			for (size_t index = 0; index < lighting.PassCount; ++index) {

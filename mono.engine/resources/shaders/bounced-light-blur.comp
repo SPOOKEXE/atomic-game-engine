@@ -1,0 +1,53 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Evens out what `bounced-light-trace.comp` found, along surfaces and not across their edges.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#define BOUNCE_SET 0
+#define BOUNCE_VALUES set = 2, binding = 0
+#define BOUNCE_IMAGES 1
+#include "bounced-light.glsl"
+
+layout(set = 0, binding = 0) uniform sampler2D foundImage;
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D evened;
+layout(set = 2, binding = 1) uniform BlurValues {
+	// x: texels between two of the places read, or 0 for the square of four by four whose
+	// pixels each asked in another way.
+	ivec4 Step;
+} blur;
+
+vec4 light = vec4(0.0);
+float total = 0.0;
+
+void Take(BounceSurface surface, ivec2 at, float share) {
+	if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, ivec2(bounce.Target.xy)))) return;
+	BounceSurface other = BounceSurfaceAt((vec2(at) + 0.5) * bounce.Target.zw);
+	if (!other.Lit) return;
+	float apart = abs(dot(other.Place - surface.Place, surface.Normal)) / (0.01 * surface.Depth + 0.01);
+	float weight = share * exp(-apart) * pow(max(dot(surface.Normal, other.Normal), 0.0), 16.0);
+	light += texelFetch(foundImage, at, 0) * weight;
+	total += weight;
+}
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(pixel, ivec2(bounce.Target.xy)))) return;
+	BounceSurface surface = BounceSurfaceAt((vec2(pixel) + 0.5) * bounce.Target.zw);
+	if (!surface.Lit) {
+		imageStore(evened, pixel, vec4(0.0, 0.0, 0.0, 1.0));
+		return;
+	}
+	if (blur.Step.x == 0) {
+		for (int y = -2; y < 2; y++)
+			for (int x = -2; x < 2; x++)
+				Take(surface, pixel + ivec2(x, y), 1.0);
+	} else {
+		const float KERNEL[3] = float[3](0.375, 0.25, 0.0625);
+		for (int y = -2; y <= 2; y++)
+			for (int x = -2; x <= 2; x++)
+				Take(surface, pixel + ivec2(x, y) * blur.Step.x, KERNEL[abs(x)] * KERNEL[abs(y)]);
+	}
+	imageStore(evened, pixel, total > 1e-5 ? light / total : texelFetch(foundImage, pixel, 0));
+}

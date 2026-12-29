@@ -86,6 +86,7 @@ namespace engine::render {
 			"ssao",
 			"ssao-upsample",
 			"deferred-lighting",
+			"bounced-light",
 			"screen-space-reflections",
 			"authored-passes",
 			"water-simulate",

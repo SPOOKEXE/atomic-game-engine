@@ -153,6 +153,8 @@ namespace engine::render {
 			{RenderBoundary::Composite, "render.grid_composite.input_bytes"},
 			{RenderBoundary::Composite, "render.grid_composite.write_bytes"},
 			{RenderBoundary::Composite, "render.reflections.traces"},
+			{RenderBoundary::Composite, "render.bounced-light.traces"},
+			{RenderBoundary::Composite, "render.bounced-light.probe-volumes"},
 			{RenderBoundary::Composite, "render.highlights.styles"},
 			{RenderBoundary::Composite, "render.decals.drawn"},
 			{RenderBoundary::Composite, "render.decals.upload_bytes"},

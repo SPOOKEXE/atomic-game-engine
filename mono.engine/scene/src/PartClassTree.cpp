@@ -11,6 +11,7 @@
 #include <engine/scene/deform/FootLock.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/devices/VirtualDevices.hpp>
+#include <engine/scene/environment/BouncedLight.hpp>
 #include <engine/scene/environment/RaytraceOptions.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
@@ -1109,6 +1110,8 @@ namespace engine::scene {
 			TagProperty(auroraEffect, "CrownColor", "Lighting");
 			// A box of water. Appended likewise.
 			RegisterWaterVolumeClass();
+			// Boxes of baked light. Appended likewise.
+			RegisterLightProbeVolumeClass(pvInstance);
 
 			return part;
 		}

@@ -28,13 +28,14 @@
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/environment/BouncedLight.hpp>
 #include <engine/scene/environment/FallHeight.hpp>
 #include <engine/scene/environment/GpuBodyField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/RaytraceOptions.hpp>
 #include <engine/scene/environment/SunShadows.hpp>
-#include <engine/scene/environment/UpscaleOptions.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/environment/UpscaleOptions.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
@@ -1619,6 +1620,7 @@ namespace engine::scene {
 			RegisterRaytraceLightingProperties(lighting);
 			RegisterUpscaleLightingProperties(lighting);
 			RegisterSunProperties(lighting);
+			RegisterBouncedLightProperties(lighting);
 			for (const std::string_view property :
 				 {"CurrentCamera", "SurfaceBounces", "MaxSurfaces", "Terrain", "RainExposureExtent"})
 				TagProperty(workspace, property, property == "CurrentCamera" ? "Camera" : "Rendering");

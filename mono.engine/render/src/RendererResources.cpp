@@ -478,6 +478,9 @@ namespace engine::render {
 		State->WorldRenderFeatures = lighting.RenderFeatures;
 		State->HalfResolutionAmbientOcclusion = lighting.HalfResolutionAmbientOcclusion;
 		State->ScreenSpaceReflections = lighting.ScreenSpaceReflections;
+		State->BouncedLight = lighting.BouncedLight;
+		State->LightProbes = lighting.LightProbes;
+		State->LightProbeCount = std::min(lighting.LightProbeCount, State->LightProbes.size());
 		State->SunShade = scene::ClampedSunShadows(lighting.SunShadows);
 		State->Passes = lighting.Passes;
 		State->PassCount = std::min(lighting.PassCount, State->Passes.size());
@@ -526,6 +529,9 @@ namespace engine::render {
 		lighting.RenderFeatures = State->WorldRenderFeatures;
 		lighting.HalfResolutionAmbientOcclusion = State->HalfResolutionAmbientOcclusion;
 		lighting.ScreenSpaceReflections = State->ScreenSpaceReflections;
+		lighting.BouncedLight = State->BouncedLight;
+		lighting.LightProbes = State->LightProbes;
+		lighting.LightProbeCount = State->LightProbeCount;
 		lighting.SunShadows = State->SunShade;
 		lighting.Passes = State->Passes;
 		lighting.PassCount = State->PassCount;

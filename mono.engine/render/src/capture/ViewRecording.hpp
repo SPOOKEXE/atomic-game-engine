@@ -443,6 +443,10 @@ namespace engine::render {
 		// Screen-space reflections over the lit image, when the world asks for
 		// them. See `nodes/ReflectionNodes.cpp`.
 		bool RecordNodeScreenSpaceReflections(const graph::RunContext &context);
+		bool RecordNodeBouncedLight(const graph::RunContext &context);
+		// Whether nothing asks for bounced light in this view: neither the picture's own nor that
+		// of a baked box whose picture is there.
+		bool BouncedLightIdle() const;
 		// The water of the view's world over the lit scene, and what an eye under
 		// it sees through. See `nodes/WaterNodes.cpp`.
 		bool RecordNodeWaterSimulate(const graph::RunContext &context);

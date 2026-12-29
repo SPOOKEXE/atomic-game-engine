@@ -115,6 +115,8 @@ namespace engine::render {
 
 		frameNodes.Set(core::Name("deferred-lighting"), &ViewRecording::RecordNodeDeferredLighting);
 
+		frameNodes.Set(core::Name("bounced-light"), &ViewRecording::RecordNodeBouncedLight);
+
 		frameNodes.Set(
 			core::Name("screen-space-reflections"), &ViewRecording::RecordNodeScreenSpaceReflections
 		);
