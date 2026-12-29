@@ -232,6 +232,8 @@ DEMOS:
 * huge medieval battle full ai war, ai magic battle with tons of particles and explosions and whatnot
 * ai village with daily tasks, occupations, relationships, and things like that (dwarf fortress style - personality, occupation, etc).
 * floating islands with village houses on them with bridges connecting them together, floating above clouds, minecraft-like
+* make scp secret labratory demo (40 player servers?). maybe we can also add spectating and watch 40 bots play the game.
+* make a giant mmorpg game and make 400 bots play it
 
 ### v0.34
 
