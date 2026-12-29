@@ -150,6 +150,7 @@ TEST_CASE("raytrace options survive a snapshot and a clone", "[scene][raytrace-o
 	RaytraceOptions wanted;
 	wanted.Enabled = true;
 	wanted.OcclusionOnly = true;
+	wanted.LightCache = false;
 	wanted.MaxTriangles = 200'000;
 	wanted.Detail = 0.5f;
 	wanted.Reflections = RaytraceResolution::Off;

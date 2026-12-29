@@ -4411,6 +4411,7 @@ declare interface RaytraceOptions extends Instance {
 	GlobalIllumination: Enum.RaytraceResolution;
 	HistoryFrames: number;
 	IndirectRays: number;
+	LightCache: boolean;
 	MaxDistance: number;
 	MaxTriangles: number;
 	Mode: Enum.RaytraceMode;
@@ -5696,6 +5697,7 @@ declare interface Lighting extends Service {
 	RaytraceGlobalIllumination: Enum.RaytraceResolution;
 	RaytraceHistoryFrames: number;
 	RaytraceIndirectRays: number;
+	RaytraceLightCache: boolean;
 	RaytraceMaxDistance: number;
 	RaytraceMaxTriangles: number;
 	RaytraceMode: Enum.RaytraceMode;

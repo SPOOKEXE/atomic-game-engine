@@ -4765,6 +4765,7 @@ declare extern type RaytraceOptions extends Instance with
 	GlobalIllumination: Enum_RaytraceResolution
 	HistoryFrames: number
 	IndirectRays: number
+	LightCache: boolean
 	MaxDistance: number
 	MaxTriangles: number
 	Mode: Enum_RaytraceMode
@@ -6133,6 +6134,7 @@ declare extern type Lighting extends Service with
 	RaytraceGlobalIllumination: Enum_RaytraceResolution
 	RaytraceHistoryFrames: number
 	RaytraceIndirectRays: number
+	RaytraceLightCache: boolean
 	RaytraceMaxDistance: number
 	RaytraceMaxTriangles: number
 	RaytraceMode: Enum_RaytraceMode

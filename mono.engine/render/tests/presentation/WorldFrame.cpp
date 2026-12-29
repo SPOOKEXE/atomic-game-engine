@@ -94,6 +94,7 @@ TEST_CASE("each raytrace option reaches the node that reads it", "[render][pipel
 	options.Refraction = scene::RaytraceResolution::Off;
 	options.RefractionRays = 5;
 	options.OcclusionOnly = true;
+	options.LightCache = false;
 	options.OcclusionDistance = 7.5f;
 	options.Bounces = 6;
 	options.BounceSteps = 384;
@@ -120,6 +121,7 @@ TEST_CASE("each raytrace option reaches the node that reads it", "[render][pipel
 		{"most-triangles", "131072"},
 		{"history", "64"},
 		{"blur", "3"},
+		{"light-cache", "off"},
 	};
 	const graph::RenderGraph hybrid = Built(RaytraceDocument(options));
 	CheckSettings(NodeOf(hybrid, "ray-trace"), shared);

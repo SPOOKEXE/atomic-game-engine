@@ -288,6 +288,12 @@ namespace engine::scene {
 				 ),
 				 DETAIL,
 				 "Metres within which things darken a surface with OcclusionOnly, 0.01 to 1000."},
+				{"RaytraceLightCache",
+				 Setting<&Options::LightCache, OnLighting>(),
+				 APPLIES(true),
+				 DETAIL,
+				 "Whether paths may end at light the view keeps by place in the world. Faster, and light "
+				 "comes off any number of surfaces."},
 				{"RaytraceRestDistance",
 				 Setting<&Options::RestDistance, OnLighting>(),
 				 APPLIES(true),

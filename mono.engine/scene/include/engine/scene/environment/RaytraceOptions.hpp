@@ -91,6 +91,8 @@ namespace engine::scene {
 		//@}
 		// Whether the indirect light is only how open a surface is to the sky.
 		bool OcclusionOnly = false;
+		// Whether paths may end at light kept by place, which is faster and settles sooner.
+		bool LightCache = true;
 		// Whether rays light this world. Off, `Lighting.RenderingProfile` says how.
 		bool Enabled = false;
 

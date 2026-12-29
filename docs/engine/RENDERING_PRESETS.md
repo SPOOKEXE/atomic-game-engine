@@ -160,6 +160,7 @@ profile.
 | `RaytraceBounceSteps` | tree nodes a bounced path may read, 0 for all | 0 |
 | `RaytraceReflectionRoughness` | rougher surfaces send no ray for a reflection | 0.6 |
 | `RaytraceOcclusionOnly`, `RaytraceOcclusionDistance` | only how open a surface is, within so many metres | false, 3 |
+| `RaytraceLightCache` | `light-cache` below: paths end at [light kept by place](#light-kept-by-place) | true |
 | `RaytraceRestDistance` | `rest-distance` below | 100 |
 | `RaytraceDetail` | `far-detail` below | 1 |
 | `RaytraceMaxTriangles`, `RaytraceBrightestRay` | `most-triangles` and `brightest-ray` below | 1,048,576, 32 |

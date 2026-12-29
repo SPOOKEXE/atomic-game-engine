@@ -97,6 +97,7 @@ namespace engine::render {
 			light.Set("reflection-rays", options.ReflectionRays);
 			light.Set("reflection-roughness", options.ReflectionRoughness);
 		}
+		light.Set("light-cache", options.LightCache ? "on" : "off");
 		light.Set("refraction", SizeText(options.Refraction));
 		light.Set("refraction-rays", options.RefractionRays);
 		light.Set("sun-size", options.SunSize);
