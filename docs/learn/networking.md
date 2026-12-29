@@ -23,6 +23,10 @@ The default tick rate is 30 Hz (`--tick-rate`). `--replication-tick-rate` sets h
 server sends. The default cap is 64 clients (`--max-clients`). `scripts/demos/run-local-server.sh 2`
 starts a server and two clients on one machine.
 
+The client also runs in a web page, in desktop Chrome or Edge. A server lets pages in only from the addresses it is
+given: `--page-origin http://localhost:8080` for one served by `just browser`, which then joins with
+`/?server=127.0.0.1:7000`. The page draws without traced light.
+
 ## What the server owns
 
 | Thing | Rule |

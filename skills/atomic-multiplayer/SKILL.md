@@ -14,6 +14,7 @@ the state of bodies they own. Most of the script API looks like Roblox and diffe
 |---|---|---|
 | Host a game | `server --game FILE --listen 7000` (`mono.server`, `Engine::replication`) | Ticks at 30 Hz (`--tick-rate`). `--max-clients` is 64. |
 | Join | `client --connect HOST:PORT` | QUIC by default, one UDP port. The client retries 5 times. |
+| Join from a web page | `server --page-origin ORIGIN`, `just browser`, then `/?server=HOST:PORT` (`mono.browserclient`) | Off unless an origin is named. One WebSocket on the TCP port of the same number. See [RUNNING.md](../../RUNNING.md#the-browser-client). |
 | Local test | `scripts/demos/run-local-server.sh 2` | A server and two clients. `SCENE=X.luau` picks the game. |
 | LAN list | `server --advertise --session-name N`, `client --browse` (`mono.network`) | `--session-name` or `--session-id` picks one. |
 | Off the subnet | `--rendezvous HOST:PORT` on both | Punches through both routers. There is no relay. |
