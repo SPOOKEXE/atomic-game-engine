@@ -1,0 +1,168 @@
+--!strict
+-- Puts pieces and colliders into a model. A `Place.Set` is one building in the making: it knows its scale, its frame and
+-- its colours, counts what it makes, and gives the script a rest between pieces when it is asked to.
+
+local Manifest = require(script.Parent.Manifest)
+local Materials = require(script.Parent.Materials)
+
+export type Options = {
+	Stretch: Vector3?, -- along the piece's own axes
+	Color: Color3?, -- of everything with a coat
+	Colors: { [string]: Color3 }?, -- by the look the mesh names
+	Looks: { [string]: string }?, -- wears another look: { Wood = "WoodDry" }
+	Far: number?, -- metres from the eye past which it is not drawn, for small things
+	NoShadow: boolean?,
+}
+
+export type Set = {
+	Model: Model,
+	Anchor: Part, -- a hidden point at the building's origin, which holds its marks
+	Frame: CFrame, -- of the building, in the world
+	Scale: number,
+	Parts: number,
+	Colliders: number,
+	Triangles: number,
+	Rest: (() -> ())?,
+	Looks: { [string]: string }, -- what the whole building wears instead
+	Colors: { [string]: Color3 },
+	Groups: { [string]: Model },
+	Ground: ((x: number, z: number) -> number)?, -- how high the land lies, in the building's own metres; level when absent
+}
+
+-- Parts between two rests.
+local BATCH = 24
+
+local Place = {}
+
+function Place.Has(asset: string): boolean
+	return Manifest[asset] ~= nil
+end
+
+-- The box of a piece in its own axes, in metres: its middle and its size.
+function Place.Bounds(asset: string): (Vector3, Vector3)
+	local pieces = assert(Manifest[asset], `no piece named '{asset}'`)
+	local low, high = pieces[1].Middle - pieces[1].Size / 2, pieces[1].Middle + pieces[1].Size / 2
+	for _, piece in pieces do
+		low, high = low:Min(piece.Middle - piece.Size / 2), high:Max(piece.Middle + piece.Size / 2)
+	end
+	return (low + high) / 2, high - low
+end
+
+function Place.New(name: string, frame: CFrame, scale: number, rest: (() -> ())?): Set
+	local model = Instance.new("Model")
+	model.Name = name
+	-- While it is empty, so its pivot is its frame and `PivotTo` moves the whole of it.
+	model:PivotTo(frame)
+	Materials.SetScale(scale)
+	local anchor = Instance.new("Part")
+	anchor.Name = "Anchor"
+	anchor.Size = Vector3.one * 0.1
+	anchor.CFrame = frame
+	anchor.Anchored = true
+	anchor.Transparency = 1
+	anchor.CanCollide, anchor.CanQuery, anchor.CanTouch, anchor.CastShadow = false, false, false, false
+	anchor.Parent = model
+	return { Model = model, Anchor = anchor, Frame = frame, Scale = scale, Parts = 0, Colliders = 0, Triangles = 0, Rest = rest, Looks = {}, Colors = {}, Groups = {} }
+end
+
+-- The model that holds things seen as far as `far` metres. Levels of detail and the last distance hang on it, not on
+-- each part.
+local function group(set: Set, far: number): Model
+	local key = tostring(far)
+	local known = set.Groups[key]
+	if known then
+		return known
+	end
+	local model = Instance.new("Model")
+	model.Name = if far > 0 then `Within{far}` else "Shell"
+	model.AutoLodEnabled = true
+	model.AutoLodStrategy = Enum.AutoMeshLODStrategy.Reduced
+	model.AutoLodLevels = 4
+	if far > 0 then
+		model.LODHideDistance = far * set.Scale
+	end
+	model.Parent = set.Model
+	set.Groups[key] = model
+	return model
+end
+
+-- Stands a piece on `at`, a frame in the building's own metres. Answers its parts by the look their mesh names.
+function Place.Piece(set: Set, asset: string, at: CFrame, options: Options?): { [string]: MeshPart }
+	local pieces = assert(Manifest[asset], `no piece named '{asset}'`)
+	local chosen: Options = options or {}
+	local scale = set.Scale
+	local stretch = chosen.Stretch or Vector3.one
+	local world = set.Frame * (at.Rotation + at.Position * scale)
+	local parent = group(set, chosen.Far or 0)
+	local parts: { [string]: MeshPart } = {}
+	for _, piece in pieces do
+		local part = Instance.new("MeshPart")
+		part.Name = piece.Mesh
+		part.MeshId = `demoassets/SurvivalIsles/mesh/{piece.Mesh}.amesh`
+		part.Size = piece.Size * stretch * scale
+		part.CFrame = world * CFrame.new(piece.Middle * stretch * scale)
+		part.Anchored = true
+		part.CanCollide = false
+		part.CanTouch = false
+		part.CanQuery = false
+		-- Nothing touches it, but a shape is made for every part, and a box costs nothing.
+		part.CollisionShape = Enum.ShapeKind.Box
+		local named = piece.Material
+		local look = chosen.Looks and chosen.Looks[named] or set.Looks[named] or named
+		local color = chosen.Colors and chosen.Colors[named] or (named == "Paint" and chosen.Color or nil) or set.Colors[named]
+		Materials.Apply(part, look, color)
+		if chosen.NoShadow then
+			part.CastShadow = false
+		end
+		part.Parent = parent
+		parts[named] = part
+		set.Parts += 1
+		set.Triangles += piece.Triangles
+		if set.Rest and (set.Parts + set.Colliders) % BATCH == 0 then
+			set.Rest()
+		end
+	end
+	return parts
+end
+
+-- An unseen box that stops and carries people: `size` in metres, its middle at `at`.
+function Place.Collider(set: Set, at: CFrame, size: Vector3, name: string?): Part
+	local part = Instance.new("Part")
+	part.Name = name or "Collider"
+	part.Size = size * set.Scale
+	part.CFrame = set.Frame * (at.Rotation + at.Position * set.Scale)
+	part.Anchored = true
+	part.Transparency = 1
+	part.CastShadow = false
+	part.CanTouch = false
+	part.Parent = set.Model
+	set.Colliders += 1
+	if set.Rest and (set.Parts + set.Colliders) % BATCH == 0 then
+		set.Rest()
+	end
+	return part
+end
+
+-- How high the land lies at a place of the building's own.
+function Place.Land(set: Set, x: number, z: number): number
+	return if set.Ground then set.Ground(x, z) else 0
+end
+
+-- A mark for the game, such as a place where things may be found: an `Attachment` under `Anchor`, `at` in metres.
+function Place.Mark(set: Set, name: string, at: CFrame, attributes: { [string]: any }?): Attachment
+	local mark = Instance.new("Attachment")
+	mark.Name = name
+	mark.CFrame = at.Rotation + at.Position * set.Scale
+	for key, value in attributes or {} :: { [string]: any } do
+		mark:SetAttribute(key, value)
+	end
+	mark.Parent = set.Anchor
+	return mark
+end
+
+-- A place to look for things. `kind` says into what one looks: "crate", "chest", "shelf", "barrel", "table", "bed" and so on.
+function Place.Loot(set: Set, at: CFrame, kind: string)
+	Place.Mark(set, "Loot", at, { Loot = kind })
+end
+
+return Place

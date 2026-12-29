@@ -1,0 +1,8 @@
+# Heavy canvas that has been out in the wet.
+colour = cloth.imagegraph#colour
+normal = cloth.imagegraph#normal
+packed_pbr = cloth.imagegraph#surface
+packed_roughness = r
+packed_occlusion = g
+packed_height = b
+packed_metalness = none

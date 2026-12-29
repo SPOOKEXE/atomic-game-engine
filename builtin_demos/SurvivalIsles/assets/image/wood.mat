@@ -1,0 +1,8 @@
+# Boards that have stood in salt rain for forty years.
+colour = wood.imagegraph#colour
+normal = wood.imagegraph#normal
+packed_pbr = wood.imagegraph#surface
+packed_roughness = r
+packed_occlusion = g
+packed_height = b
+packed_metalness = none

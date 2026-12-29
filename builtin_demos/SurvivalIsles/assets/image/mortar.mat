@@ -1,0 +1,8 @@
+# Rough lime render with pebbles in it, cracked and damp.
+colour = mortar.imagegraph#colour
+normal = mortar.imagegraph#normal
+packed_pbr = mortar.imagegraph#surface
+packed_roughness = r
+packed_occlusion = g
+packed_height = b
+packed_metalness = none

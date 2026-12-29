@@ -1,0 +1,8 @@
+# Weathered basalt of the shore for boulders.
+colour = rock.imagegraph#colour
+normal = rock.imagegraph#normal
+packed_pbr = rock.imagegraph#surface
+packed_roughness = r
+packed_occlusion = g
+packed_height = b
+packed_metalness = none

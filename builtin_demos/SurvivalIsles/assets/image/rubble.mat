@@ -1,0 +1,8 @@
+# Dry stone close up.
+colour = rubble.imagegraph#colour
+normal = rubble.imagegraph#normal
+packed_pbr = rubble.imagegraph#surface
+packed_roughness = r
+packed_occlusion = g
+packed_height = b
+packed_metalness = none
