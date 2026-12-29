@@ -272,6 +272,18 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."effects.FaceImages"]
+name = "effects.FaceImages"
+kind = "Data"
+size = 608
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."effects.InterfaceEmitter"]
 name = "effects.InterfaceEmitter"
 kind = "Data"
@@ -359,7 +371,7 @@ described = false
 ["components"."effects.RibbonBuffer"]
 name = "effects.RibbonBuffer"
 kind = "Data"
-size = 48
+size = 112
 alignment = 8
 trivial = false
 serialisable = true

@@ -54,6 +54,21 @@ number rules out.
   `ReadTrails` restores it empty, which `engine.effects.ribbon` checks. Do not split
   the component to shrink the file.
 
+## Face images
+
+- `Decal` and `Texture` rows are drawn from quads that `src/FaceImages.hpp` keeps for the
+  world, because an imported place has 160,000 of them that never move. `BuildRibbons`
+  looks only at what was written, moved or came and went. A new input to a quad needs its
+  signal in `SyncFaceImages`, and `engine.effects.face-images` compares every quad with
+  the world after each kind of change.
+- `PreviousTransform` and the frame of a character's limb are written without a report.
+  Parts between two ticks and limbs are looked at for every picture for that reason.
+- In a `RibbonBuffer` the vertices of the face images come first, and beams, trails and
+  weather are behind them. Their runs are behind those of beams and trails, which is the
+  order they are drawn in. An image keeps its vertices' place while it lives.
+- `RibbonBuffer::Faces` gives every chunk a revision that is unique in the process. Pass it
+  on beside the two spans: without it a reader signs, uploads and tests every image again.
+
 ## Projected decals
 
 - `ProjectedDecals.hpp` states the pool's two limits and its one eviction rule. A
@@ -99,7 +114,7 @@ Not `render`, `assets` or `physics`. The host turns the stream into a
 `InterfaceEmitter`, `VisualEffect`, `EffectEvent` and `EffectPlayback` cross to clients, and only what is authored:
 
 - They are observed, never signed: they are the widest rows in the engine and are written about once.
-- The particle pool, `EmitterSlot`, `TrailHistory`, `RibbonBuffer`, `DecalPool` and
+- The particle pool, `EmitterSlot`, `TrailHistory`, `RibbonBuffer`, `FaceImages`, `DecalPool` and
   `DecalFade`, `InterfaceEmitterSlot` and `InterfaceParticles` belong to one process. A client adds its own when an effect arrives, so a
   new per-run field goes in one of those and not in an authored row.
 

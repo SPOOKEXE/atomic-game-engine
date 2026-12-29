@@ -1,4 +1,5 @@
 #include "BeamGeometry.hpp"
+#include "FaceImages.hpp"
 #include "PlacementCuts.hpp"
 #include "RowReading.hpp"
 
@@ -205,65 +206,6 @@ namespace engine::effects {
 
 			(void)eye;
 		}
-
-		struct FaceBasis {
-			Vector3 Normal;
-			Vector3 Right;
-			Vector3 Up;
-			float HalfWidth = 0.0f;
-			float HalfHeight = 0.0f;
-			float Depth = 0.0f;
-		};
-
-		FaceBasis BasisOf(scene::NormalId face, const scene::Bounds &bounds) {
-			const Vector3 normal = scene::NormalOf(face);
-			const Vector3 reference = std::abs(normal.Y) > 0.5f ? Vector3::ZAxis : Vector3::YAxis;
-			const Vector3 right = reference.Cross(normal).Unit();
-			const Vector3 up = normal.Cross(right).Unit();
-			const auto reach = [&bounds](const Vector3 &axis) {
-				return std::abs(axis.X) * bounds.HalfExtent.X + std::abs(axis.Y) * bounds.HalfExtent.Y +
-					   std::abs(axis.Z) * bounds.HalfExtent.Z;
-			};
-			return FaceBasis{normal, right, up, reach(right), reach(up), reach(normal)};
-		}
-
-		// A centimetre at twenty metres, and a tenth more for each `ZIndex` step
-		// so a higher image clears a lower one on the same face.
-		float FacePull(int32_t zIndex) {
-			return 0.0005f * (1.0f + 0.1f * static_cast<float>(std::clamp(zIndex, 0, 50)));
-		}
-
-		template <class FaceImage>
-		bool BuildFaceImage(
-			const ecs::Store &store,
-			ecs::Entity instance,
-			const FaceImage &image,
-			float u0,
-			float v0,
-			float u1,
-			float v1,
-			std::vector<RibbonVertex> &out
-		) {
-			const ecs::Entity parent = store.ParentOf(instance);
-			CFrame drawn;
-			const auto *bounds = store.Get<scene::Bounds>(parent);
-			if (bounds == nullptr || image.Transparency >= 1.0f ||
-				!scene::DrawnCarrier(store, parent, drawn)) {
-				return false;
-			}
-
-			const FaceBasis basis = BasisOf(image.Face, *bounds);
-			const Vector3 centre = drawn.PointToWorldSpace(basis.Normal * basis.Depth);
-			const Vector3 right = drawn.VectorToWorldSpace(basis.Right) * basis.HalfWidth;
-			const Vector3 up = drawn.VectorToWorldSpace(basis.Up) * basis.HalfHeight;
-			const uint32_t colour = beam_geometry::PackRibbonRgba(image.Colour, 1.0f - image.Transparency);
-
-			out.push_back(RibbonVertex{centre - right + up, Vector2{u0, v0}, colour});
-			out.push_back(RibbonVertex{centre - right - up, Vector2{u0, v1}, colour});
-			out.push_back(RibbonVertex{centre + right + up, Vector2{u1, v0}, colour});
-			out.push_back(RibbonVertex{centre + right - up, Vector2{u1, v1}, colour});
-			return true;
-		}
 	}
 
 	namespace {
@@ -314,13 +256,12 @@ namespace engine::effects {
 		uint64_t uncachedRebuilt = 0;
 		std::vector<PendingBeam> pending;
 
-		// Cleared rather than resized, because the vertex count is a function of
-		// how many ribbons doubled back this frame and no count is known ahead of
-		// the walk. The capacity stays, so a steady scene stops allocating after
-		// its first frame - the same argument `engine::render::CollectInstances` makes for
-		// its own buffer.
-		buffer->Vertices.clear();
-		buffer->Runs.clear();
+		// Behind the face images, which stay where they are, and drawn before
+		// them. How many vertices there will be is known only once each ribbon
+		// has been walked, and the capacity stays from one picture to the next.
+		const FaceImages *const faces = SyncFaceImages(store);
+		CarryFaceVertices(faces, output);
+		std::vector<RibbonRun> leading;
 
 		const EffectRuns *const effects = store.Resource<EffectRuns>();
 		// Beams, trails, decals and textures in storage are not drawn; see
@@ -349,7 +290,7 @@ namespace engine::effects {
 					 scene::DrawnAttachment(store, beam.Attachment0),
 					 scene::DrawnAttachment(store, beam.Attachment1),
 					 level,
-					 static_cast<uint32_t>(buffer->Runs.size())}
+					 static_cast<uint32_t>(leading.size())}
 				);
 			}
 
@@ -361,9 +302,8 @@ namespace engine::effects {
 			run.Additive = beam.Additive;
 			run.FaceCamera = beam.FaceCamera;
 			run.Effect = scene::ContentEffectOf(store, entity);
-			if (pending.empty() || pending.back().Run != buffer->Runs.size())
-				MeasureRibbon(run, buffer->Vertices);
-			buffer->Runs.push_back(run);
+			if (pending.empty() || pending.back().Run != leading.size()) MeasureRibbon(run, buffer->Vertices);
+			leading.push_back(run);
 		});
 		// What the store says is read by now, and the rest is arithmetic of one beam at a time.
 		parallel::Jobs::For(
@@ -372,7 +312,7 @@ namespace engine::effects {
 			[&](size_t begin, size_t end) {
 				for (size_t at = begin; at < end; ++at) {
 					const PendingBeam &beam = pending[at];
-					RibbonRun &run = buffer->Runs[beam.Run];
+					RibbonRun &run = leading[beam.Run];
 					const std::span vertices = std::span(buffer->Vertices).subspan(run.First, run.Count);
 					beam_geometry::BuildBeam(*beam.Source, beam.Start, beam.Finish, eye, elapsed, vertices);
 					FadeRibbon(vertices, beam.Level);
@@ -402,7 +342,7 @@ namespace engine::effects {
 				run.Effect = scene::ContentEffectOf(store, entity);
 				if (run.Count >= 4) {
 					MeasureRibbon(run, buffer->Vertices);
-					buffer->Runs.push_back(run);
+					leading.push_back(run);
 				} else {
 					// **Rolled back rather than left as a one-pair run.** A run of two
 					// vertices is half a quad, and a strip pass given one would read
@@ -418,52 +358,7 @@ namespace engine::effects {
 			}
 		);
 
-		store.Query<const Decal>().Without<scene::OutsideWorld>().Each([&](ecs::Entity entity,
-																		   const Decal &decal) {
-			const auto first = static_cast<uint32_t>(buffer->Vertices.size());
-			if (!BuildFaceImage(store, entity, decal, 0.0f, 0.0f, 1.0f, 1.0f, buffer->Vertices)) {
-				return;
-			}
-
-			RibbonRun run;
-			run.First = first;
-			run.Count = 4;
-			run.Texture = decal.Image;
-			run.EyePull = FacePull(decal.ZIndex);
-			MeasureRibbon(run, buffer->Vertices);
-			buffer->Runs.push_back(run);
-		});
-
-		store.Query<const Texture>().Without<scene::OutsideWorld>().Each([&](ecs::Entity entity,
-																			 const Texture &texture) {
-			const ecs::Entity parent = store.ParentOf(entity);
-			const auto *bounds = store.Get<scene::Bounds>(parent);
-			if (bounds == nullptr) {
-				return;
-			}
-
-			const FaceBasis basis = BasisOf(texture.Face, *bounds);
-			const float tileU = std::max(texture.StudsPerTileU, 0.001f);
-			const float tileV = std::max(texture.StudsPerTileV, 0.001f);
-			const float u0 = texture.OffsetStudsU / tileU;
-			const float v0 = texture.OffsetStudsV / tileV;
-			const float u1 = u0 + basis.HalfWidth * 2.0f / tileU;
-			const float v1 = v0 + basis.HalfHeight * 2.0f / tileV;
-
-			const auto first = static_cast<uint32_t>(buffer->Vertices.size());
-			if (!BuildFaceImage(store, entity, texture, u0, v0, u1, v1, buffer->Vertices)) {
-				return;
-			}
-
-			RibbonRun run;
-			run.First = first;
-			run.Count = 4;
-			run.Texture = texture.Image;
-			run.EyePull = FacePull(texture.ZIndex);
-			run.RepeatV = true;
-			MeasureRibbon(run, buffer->Vertices);
-			buffer->Runs.push_back(run);
-		});
+		CarryFaceRuns(faces, leading, output);
 
 		core::Metrics::SetGauge("effects.ribbon.runs", static_cast<double>(buffer->Runs.size()));
 		core::Metrics::SetGauge("effects.ribbon.vertices", static_cast<double>(buffer->Vertices.size()));
@@ -538,6 +433,11 @@ namespace engine::effects {
 	std::span<const RibbonRun> RibbonRuns(const ecs::Store &store) {
 		const auto *buffer = store.Resource<RibbonBuffer>();
 		return buffer == nullptr ? std::span<const RibbonRun>{} : std::span(buffer->Runs);
+	}
+
+	const FaceImageStretch *RibbonFaces(const ecs::Store &store) {
+		const auto *buffer = store.Resource<RibbonBuffer>();
+		return buffer == nullptr ? nullptr : &buffer->Faces;
 	}
 
 	// --- serialisation --------------------------------------------------------

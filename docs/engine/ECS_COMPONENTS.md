@@ -57,6 +57,7 @@ state until v0.19.
 | `effects.EffectPlayback` | 32 | 8 | yes | . | . | . | yes | Whether a visual effect plays and since which tick, sent so that every machine sees the same one. |
 | `effects.EffectRuns` | 384 | 8 | yes | . | . | . | yes | Per-world singleton of what each playing effect has reached on this machine, the particles it follows, and the lights, sounds and effects that are where a particle was. |
 | `effects.EmitterSlot` | 12 | 4 | yes | . | yes | . | yes | Which row of the particle pool's block table an emitter owns, kept on the emitter's own row so the per-frame passes read a column instead of a hash map. |
+| `effects.FaceImages` | 608 | 8 | yes | . | . | . | yes | Per-world singleton of the quads made from every Decal and Texture, kept until the image, its part or its place changes. |
 | `effects.InterfaceEmitter` | 52 | 4 | yes | . | . | . | . | Makes an emitter one of the interface's: its box in the parent element, the shape and direction particles leave it in, their acceleration in pixels and how they blend. |
 | `effects.InterfaceEmitterSlot` | 16 | 4 | yes | . | yes | . | yes | What one machine has going for a 2D emitter: its block in the pool and the burst it was asked for. |
 | `effects.InterfaceParticles` | 680 | 8 | yes | . | . | . | yes | Per-world singleton pool of the interface's particles, stepped where the interface is compiled. |
@@ -64,7 +65,7 @@ state until v0.19.
 | `effects.ParticleMesh` | 40 | 4 | yes | . | . | . | . | Makes an emitter's particles solid meshes: the near and far mesh and their distances, the axis they turn about, roughness, metalness and whether they cast shadows. |
 | `effects.ParticleSystem` | 584 | 8 | yes | . | . | . | yes | Per-world singleton particle pool: the particle slots a step writes, the per-emitter blocks, the free lists that hand slots and blocks out, and last step's statistics. |
 | `effects.ProjectedDecal` | 144 | 4 | yes | . | . | . | . | A box that paints the surfaces inside it: colour, normal, roughness, metalness and glow, the fades by depth, angle, distance and time, which surfaces it takes, and how many stamps it allows. |
-| `effects.RibbonBuffer` | 48 | 8 | yes | . | . | . | yes | Per-world singleton holding the vertices and per-ribbon runs that this frame's beams and trails were built into, ready for the renderer. |
+| `effects.RibbonBuffer` | 112 | 8 | yes | . | . | . | yes | Per-world singleton holding the vertices and per-ribbon runs that this frame's beams and trails were built into, ready for the renderer. |
 | `effects.Texture` | 44 | 4 | yes | . | . | . | . | A tiled image projected onto one face of its parent BasePart, including tile size, offset, colour, transparency and draw order. |
 | `effects.Trail` | 696 | 8 | yes | . | yes | . | . | A trail following two attachments: its authored colour, transparency, lifetime and texture. |
 | `effects.TrailHistory` | 460 | 4 | yes | . | . | . | yes | The ring of recorded edge points one trail is drawn from, kept by each machine that draws it. |

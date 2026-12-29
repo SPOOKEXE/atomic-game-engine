@@ -1,3 +1,4 @@
+#include "FaceImages.hpp"
 #include "RowReading.hpp"
 
 #include <engine/core/Bytes.hpp>
@@ -500,10 +501,17 @@ namespace engine::effects {
 				[](core::ByteWriter &, const void *, size_t) {},
 				[](core::ByteReader &, void *destination, size_t count) {
 					auto *buffers = static_cast<RibbonBuffer *>(destination);
-					for (size_t index = 0; index < count; index++) {
-						buffers[index].Vertices.clear();
-						buffers[index].Runs.clear();
-					}
+					for (size_t index = 0; index < count; index++)
+						buffers[index] = {};
+				}
+			);
+			ecs::Components::Register<FaceImages>(
+				"effects.FaceImages",
+				[](core::ByteWriter &, const void *, size_t) {},
+				[](core::ByteReader &, void *destination, size_t count) {
+					auto *kept = static_cast<FaceImages *>(destination);
+					for (size_t index = 0; index < count; index++)
+						kept[index] = {};
 				}
 			);
 			ecs::Components::Register<BeamCadenceCache>(
@@ -552,6 +560,10 @@ namespace engine::effects {
 		{"effects.EmitterSlot",
 		 "Which row of the particle pool's block table an emitter owns, kept on the emitter's own row so the "
 		 "per-frame passes read a column instead of a hash map.",
+		 true},
+		{"effects.FaceImages",
+		 "Per-world singleton of the quads made from every Decal and Texture, kept until the image, its part "
+		 "or its place changes.",
 		 true},
 		{"effects.InterfaceEmitter",
 		 "Makes an emitter one of the interface's: its box in the parent element, the shape and direction "
