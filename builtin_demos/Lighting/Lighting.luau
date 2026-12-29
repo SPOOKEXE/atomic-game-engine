@@ -28,7 +28,8 @@ local demoCamera = starterPlayerScripts:FindFirstChild("DemoCamera")
 assert(demoCamera ~= nil, "DemoCamera is missing")
 -- The player's script draws the panel with these modules, and this one shares their list.
 local panel = (script :: any).LightingPanel
-panel.Parent = demoCamera
+panel.Parent = demoCamera;
+(script :: any).DemoPanel.Parent = demoCamera
 local Settings = require(panel.Settings)
 
 local suite = Instance.new("Folder")

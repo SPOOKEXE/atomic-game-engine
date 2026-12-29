@@ -1,5 +1,5 @@
 --!strict
--- The rows of the panel: a switch, a slider, a choice and a section that folds. Each has `Show`,
+-- The rows of a demo's panel: a switch, a slider, a choice and a section that folds. Each has `Show`,
 -- which draws a value and greys the row out where it does nothing, and tells `changed` what a
 -- person picked. None of them takes a key, so a character walks while the panel is open.
 local UserInputService = game:GetService("UserInputService")
@@ -303,6 +303,49 @@ function Widgets.Cells(
 				local chosen = choice == value
 				cell.BackgroundColor3 = if chosen and usable then Widgets.ACCENT else Widgets.BACK
 				cell.TextColor3 = if not usable then Widgets.DIM elseif chosen then Widgets.BACK else Widgets.MUTED
+			end
+		end,
+	}
+end
+
+-- Many choices, all of them in sight: buttons in rows of `columns`. The chosen one stands out.
+function Widgets.Grid(parent: Instance, name: string, choices: { string }, columns: number, changed: (string) -> ()): Row
+	local height = Widgets.ROW + 2
+	local rows = math.ceil(#choices / columns)
+	local row = frame(parent, name, rows * height + 8)
+	-- What shows between the buttons is the line round each.
+	local cells = Instance.new("Frame")
+	cells.Name = "Choices"
+	cells.BackgroundTransparency = 1
+	cells.BorderSizePixel = 0
+	cells.Position = UDim2.fromOffset(PAD, 2)
+	cells.Size = UDim2.new(1, -2 * PAD, 0, rows * height)
+	cells.Parent = row
+	local buttons: { [string]: TextButton } = {}
+	local able = true
+	for index, choice in choices do
+		local cell = Widgets.Button(cells, choice, choice)
+		cell.TextSize = 12
+		cell.BorderSizePixel = 1
+		cell.BorderColor3 = Widgets.LINE
+		cell.Position = UDim2.new((index - 1) % columns / columns, 1, 0, math.floor((index - 1) / columns) * height)
+		cell.Size = UDim2.new(1 / columns, -4, 0, height - 4)
+		cell.Activated:Connect(function()
+			if able then
+				changed(choice)
+			end
+		end)
+		buttons[choice] = cell
+	end
+	return {
+		Frame = row,
+		Show = function(value: any, usable: boolean)
+			able = usable
+			for choice, cell in buttons do
+				local chosen = choice == value
+				cell.BackgroundColor3 = if chosen and usable then Widgets.ACCENT else Widgets.BACK
+				cell.BorderColor3 = if chosen and usable then Widgets.ACCENT else Widgets.LINE
+				cell.TextColor3 = if not usable then Widgets.DIM elseif chosen then Widgets.BACK else Widgets.TEXT
 			end
 		end,
 	}

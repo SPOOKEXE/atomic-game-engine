@@ -1,6 +1,6 @@
 --!strict
 -- The options of the lighting suite, drawn by each player's own script. `Settings` has the list
--- of what can be set and `Widgets` the rows.
+-- of what can be set and `DemoPanel` the rows.
 local Players = game:GetService("Players")
 local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -8,7 +8,7 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
 local Settings = require(script.Settings)
-local Widgets = require(script.Widgets)
+local Widgets = require((script.Parent :: any).DemoPanel)
 
 local LightingPanel = {}
 
