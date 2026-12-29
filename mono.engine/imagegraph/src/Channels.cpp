@@ -117,8 +117,11 @@ namespace engine::imagegraph {
 																		  : int(node.Colour[channel]);
 						return tags;
 					} else if constexpr (std::is_same_v<T, Noise> || std::is_same_v<T, Voronoi> ||
-										 std::is_same_v<T, Gradient> || std::is_same_v<T, Wave>)
+										 std::is_same_v<T, Gradient> || std::is_same_v<T, Wave> ||
+										 std::is_same_v<T, Phasor>)
 						return grey;
+					else if constexpr (std::is_same_v<T, Polar>)
+						return {0, 1, ZERO, ONE};
 					else if constexpr (std::is_same_v<T, Ramp>)
 						return RampTags(node);
 					else if constexpr (std::is_same_v<T, Flip>)

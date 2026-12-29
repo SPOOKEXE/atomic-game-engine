@@ -515,6 +515,26 @@ namespace engine::imagegraph {
 			v.Number("lean", value.Lean, 0, 1);
 			v.Count("seed", value.Seed, 0, UINT32_MAX);
 		}
+		template <class V> void Describe(Phasor &value, V &v) {
+			Extent(value.Width, value.Height, v);
+			v.Number("scale", value.Scale, 1e-6, 1e6);
+			v.Number("frequency", value.Frequency, 0, 64);
+			v.Number("bandwidth", value.Bandwidth, 0, 16);
+			v.Count("impulses", value.Impulses, 1, 16);
+			v.Number("degrees", value.Degrees, -1e6, 1e6);
+			v.Number("turn", value.Turn, 0, 360);
+			v.Number("turn_scale", value.TurnScale, 1e-6, 1e6);
+			v.Choice("profile", value.Profile, WAVE_PROFILES);
+			v.Count("seed", value.Seed, 0, UINT32_MAX);
+			v.Flag("seamless", value.Seamless, true);
+		}
+		template <class V> void Describe(Polar &value, V &v) {
+			Extent(value.Width, value.Height, v);
+			v.Number("centre_x", value.CentreX, -1e6, 1e6);
+			v.Number("centre_y", value.CentreY, -1e6, 1e6);
+			v.Number("degrees", value.Degrees, -1e6, 1e6);
+			v.Number("radius", value.Radius, 1e-6, 1e6);
+		}
 		template <class V> void Visit(Operation &operation, V &v) {
 			std::visit([&](auto &value) { Describe(value, v); }, operation);
 		}

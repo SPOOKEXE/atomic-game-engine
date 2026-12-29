@@ -38,6 +38,8 @@ namespace engine::imagegraph::detail {
 					return value.Feature == VoronoiFeature::Edge ? 34 : 9;
 				if constexpr (std::is_same_v<T, Wave>)
 					return value.Distortion != 0 ? 1 + uint64_t(value.Detail) * 4 : 1;
+				// Each wave, and the noise that turns it.
+				if constexpr (std::is_same_v<T, Phasor>) return 9 * uint64_t(value.Impulses) * 5;
 				if constexpr (std::is_same_v<T, Blur>) return 2 * (2 * uint64_t(std::ceil(value.Radius)) + 1);
 				if constexpr (std::is_same_v<T, NormalMap>) return 4;
 				// What the GPU looks at round a pixel, four stamp pixels for a copy that covers it.
@@ -70,7 +72,8 @@ namespace engine::imagegraph::detail {
 							  std::is_same_v<T, Noise> || std::is_same_v<T, Voronoi> ||
 							  std::is_same_v<T, Gradient> || std::is_same_v<T, Wave> ||
 							  std::is_same_v<T, MeshAttribute> || std::is_same_v<T, MeshCapsules> ||
-							  std::is_same_v<T, MeshMap> || std::is_same_v<T, Scatter>)
+							  std::is_same_v<T, MeshMap> || std::is_same_v<T, Scatter> ||
+							  std::is_same_v<T, Phasor> || std::is_same_v<T, Polar>)
 					return {value.Width, value.Height, size_t(value.Width) * value.Height * bytesPerPixel};
 				else if constexpr (std::is_same_v<T, Reduce>) {
 					const uint32_t width = std::max(input.Width >> value.Levels, 1u),

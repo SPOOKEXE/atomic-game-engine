@@ -706,6 +706,54 @@ namespace engine::imagegraph {
 		// Selects an independent layout.
 		uint32_t Seed = 0;
 	};
+	// Ridges of one even width that wind, end and fork: brain coral, sand ripples, a finger's print,
+	// the stripes of a fish. Waves are scattered over cells as gabor noise scatters them, but only
+	// their phase is kept, so no ridge is fainter than the next (Tricard and others, Procedural Phasor
+	// Noise, 2019). In [0, 1], alpha one.
+	struct Phasor {
+		// Output pixel width.
+		uint32_t Width = 256;
+		// Output pixel height.
+		uint32_t Height = 256;
+		// Cells across one unit of position. A ridge turns or forks about once in a cell.
+		double Scale = 5;
+		// Ridges across one cell.
+		double Frequency = 3;
+		// How soon one wave fades over its reach of a cell. More makes shorter ridges and more forks.
+		double Bandwidth = 0.8;
+		// Waves in each cell.
+		uint32_t Impulses = 8;
+		// Direction the ridges follow one another in, in degrees.
+		double Degrees = 0;
+		// Most that direction turns from place to place, to either side: 0 is a ploughed field and
+		// 180 a maze.
+		double Turn = 180;
+		// Cells of the noise that turns it, across one unit of position.
+		double TurnScale = 3;
+		// Shape across one ridge.
+		WaveProfile Profile = WaveProfile::Sine;
+		// Selects an independent layout.
+		uint32_t Seed = 0;
+		// Tile across the image's edges: Scale and TurnScale are rounded to whole cells.
+		bool Seamless = false;
+	};
+	// Where a pixel lies round a point, for the Vector input of a generator: red is the share of a
+	// whole turn, green the distance. Noise laid on it runs in rays and rings, as in a sea fan, a
+	// flower or an eye. Alpha is one.
+	struct Polar {
+		// Output pixel width.
+		uint32_t Width = 256;
+		// Output pixel height.
+		uint32_t Height = 256;
+		// Normalized place of the point.
+		double CentreX = 0.5;
+		// Normalized place of the point.
+		double CentreY = 0.5;
+		// Direction where a turn begins and ends, clockwise in degrees from the right.
+		double Degrees = 0;
+		// Distance, in units of position, at which green is one.
+		double Radius = 0.5;
+	};
 	// Every operation understood by the document compiler and evaluator, in kind order.
 	using Operation = std::variant<
 		Source,
@@ -735,7 +783,9 @@ namespace engine::imagegraph {
 		Curves,
 		NormalBlend,
 		Reduce,
-		Scatter>;
+		Scatter,
+		Phasor,
+		Polar>;
 
 	// One authored operation and its links to upstream nodes.
 	struct Node {

@@ -147,6 +147,12 @@ namespace {
 		case 20:
 			inputs = 1 + choose.Below(2);
 			return NormalBlend{};
+		case 22:
+			inputs = choose.Below(2);
+			return Phasor{SIZE, SIZE, 2, 2, 0.8, 2};
+		case 23:
+			inputs = 0;
+			return Polar{SIZE, SIZE};
 		case 21: {
 			inputs = 1 + choose.Below(2);
 			Scatter scatter{.Width = SIZE, .Height = SIZE, .Cells = 2, .Copies = 2, .SizeY = 0.5};
@@ -207,7 +213,7 @@ TEST_CASE("every pixel of a random graph obeys the channels found for its node",
 		document.Nodes.push_back({"n0", Source{"pixels", SourceInterpretation::Data}, {}, {}});
 		while (document.Nodes.size() < 9) {
 			size_t inputs = 0;
-			Operation operation = Next(choose, choose.Below(23), inputs);
+			Operation operation = Next(choose, choose.Below(25), inputs);
 			Node node{"n" + std::to_string(document.Nodes.size()), std::move(operation), {}, {}};
 			for (size_t input = 0; input < inputs; ++input)
 				node.Inputs.push_back("n" + std::to_string(choose.Below(uint32_t(document.Nodes.size()))));

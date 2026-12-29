@@ -336,6 +336,13 @@ vec4 Input(int index, ivec2 pixel) {
 	if (index == 3) return Read(fourthImage, pixel);
 	return Read(firstImage, pixel);
 }
+// One period of a wave, at `d` periods. Mirrors detail::Profiled.
+float Profiled(uint profile, float d) {
+	float fraction = d - floor(d);
+	if (profile == 0u) return 0.5 - 0.5 * cos(2.0 * PI * d);
+	if (profile == 1u) return fraction;
+	return 1.0 - abs(2.0 * fraction - 1.0);
+}
 float WaveAt(vec2 uv) {
 	uint options = node.Control.w;
 	float d = (options & 15u) == 0u ? dot(uv, vec2(cos(node.Values[0].y), sin(node.Values[0].y))) * node.Values[0].x
@@ -344,11 +351,46 @@ float WaveAt(vec2 uv) {
 		d += node.Values[0].w *
 			 (Fractal(0u, uv * node.Values[1].x, uint(node.Values[1].y), 2.0, 0.5, uint(node.Region.x)) * 2.0 - 1.0);
 	d += node.Values[0].z;
-	float fraction = d - floor(d);
-	uint profile = options >> 4;
-	if (profile == 0u) return 0.5 - 0.5 * cos(2.0 * PI * d);
-	if (profile == 1u) return fraction;
-	return 1.0 - abs(2.0 * fraction - 1.0);
+	return Profiled(options >> 4, d);
+}
+// Values[0]: cells, ridges per cell, bandwidth, waves per cell. Values[1]: direction and most it
+// turns, in radians, and the cells of the noise that turns it. Mirrors detail::PhasorAt.
+float PhasorAt(vec2 uv) {
+	vec4 options = node.Values[0];
+	bool seamless = (node.Control.w & SEAMLESS) != 0u;
+	int period = seamless ? SeamlessCells(options.x) : 0, turns = seamless ? SeamlessCells(node.Values[1].z) : 0;
+	float cells = seamless ? float(period) : options.x;
+	float turnCells = (seamless ? float(turns) : node.Values[1].z) / cells;
+	uint seed = uint(node.Region.x), impulses = uint(options.w);
+	vec2 position = uv * cells, floored = floor(position), offset = position - floored;
+	ivec2 cell = ivec2(floored);
+	float falloff = PI * options.z * options.z;
+	vec2 sum = vec2(0.0);
+	for (int j = -1; j <= 1; j++)
+		for (int i = -1; i <= 1; i++) {
+			uint hash = Lattice(WrapCell(cell + ivec2(i, j), period), seed);
+			for (uint impulse = 0u; impulse < impulses; impulse++) {
+				hash = Mix(hash + 0x9e3779b9u);
+				float x = Unit(hash);
+				hash = Mix(hash);
+				vec2 place = vec2(x, Unit(hash));
+				hash = Mix(hash);
+				float phase = Unit(hash);
+				vec2 delta = offset - vec2(i, j) - place;
+				float r2 = dot(delta, delta);
+				if (r2 >= 1.0) continue;
+				float radians_ = node.Values[1].x;
+				if (node.Values[1].y > 0.0)
+					radians_ += node.Values[1].y *
+								(2.0 * LatticeNoise(
+										   1u, (vec2(cell + ivec2(i, j)) + place) * turnCells, seed ^ 0x5bd1e995u, turns
+									   ) - 1.0);
+				float window = (1.0 - r2) * (1.0 - r2) * exp(-falloff * r2);
+				float angle = 2.0 * PI * (options.y * dot(delta, vec2(cos(radians_), sin(radians_))) + phase);
+				sum += window * vec2(cos(angle), sin(angle));
+			}
+		}
+	return Profiled(node.Control.w & 15u, dot(sum, sum) > 0.0 ? atan(sum.y, sum.x) / (2.0 * PI) : 0.0);
 }
 
 // Unit length, or +Z for a vector too short to have a direction. The three functions below
@@ -758,6 +800,12 @@ void main() {
 		result = map == REDUCE_CUTOUT ? cutout : Reduced(pixel, map, covered);
 	} else if (kind == 27u) {
 		result = Scattered(pixel);
+	} else if (kind == 28u) {
+		result = Grey(PhasorAt(Position(pixel)));
+	} else if (kind == 29u) {
+		vec2 away = (vec2(pixel) + 0.5) / vec2(node.Extents.xy) - node.Values[0].xy;
+		float turn = (dot(away, away) > 0.0 ? atan(away.y, away.x) / (2.0 * PI) : 0.0) - node.Values[0].z;
+		result = vec4((turn - floor(turn)) * 255.0, min(length(away) / node.Values[0].w, 1.0) * 255.0, 0.0, 255.0);
 	}
 	uint stored = node.Control.x >> 8;
 	result = vec4(

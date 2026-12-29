@@ -15,7 +15,7 @@ namespace {
 		return {
 			.MaximumNodes = 16,
 			.MaximumConnections = 16,
-			.MaximumSchemas = 32,
+			.MaximumSchemas = 64,
 			.MaximumPorts = 128,
 			.MaximumIdentityBytes = 4096
 		};
@@ -23,7 +23,7 @@ namespace {
 }
 
 TEST_CASE("image declarations resolve operation kinds and typed directional pins", "[imagegraph][schema]") {
-	const std::array<imagegraph::Operation, 28> operations{
+	const std::array<imagegraph::Operation, 30> operations{
 		imagegraph::Source{},		imagegraph::Solid{},		 imagegraph::Resize{},
 		imagegraph::Crop{},			imagegraph::Transform{},	 imagegraph::Flip{},
 		imagegraph::Blend{},		imagegraph::Noise{},		 imagegraph::Voronoi{},
@@ -33,7 +33,7 @@ TEST_CASE("image declarations resolve operation kinds and typed directional pins
 		imagegraph::Warp{},			imagegraph::MeshAttribute{}, imagegraph::Lookup{},
 		imagegraph::MeshCapsules{}, imagegraph::MeshMap{},		 imagegraph::Project{},
 		imagegraph::Curves{},		imagegraph::NormalBlend{},	 imagegraph::Reduce{},
-		imagegraph::Scatter{}
+		imagegraph::Scatter{},		imagegraph::Phasor{},		 imagegraph::Polar{}
 	};
 	const auto schemas = imagegraph::NodeSchemas();
 	graphcore::Diagnostic diagnostic;

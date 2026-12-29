@@ -57,11 +57,11 @@ run, 250 ms a run.
 ## Image graphs
 
 `ImageGraph` instance and `image.*` nodes (module `imagegraph`). `NodeGraph.ImageKinds()` lists
-the 28 kinds with ports, properties and choices.
+the 30 kinds with ports, properties and choices.
 
 | Family | Kinds (`image.` prefix) |
 |---|---|
-| Make | `source`, `solid`, `noise`, `voronoi`, `gradient`, `wave`, `scatter` |
+| Make | `source`, `solid`, `noise`, `voronoi`, `gradient`, `wave`, `scatter`, `phasor` (ridges that wind and fork), `polar` (turn and distance for a Vector input) |
 | Shape | `resize`, `crop`, `transform`, `flip`, `warp`, `lookup`, `blur`, `reduce` |
 | Colour and data | `blend`, `math`, `channels`, `invert`, `levels`, `curves`, `ramp`, `normal`, `normal_blend` |
 | From a mesh | `mesh_attribute`, `mesh_capsules`, `mesh_map`, `project` |

@@ -1005,6 +1005,23 @@ TEST_CASE(
 				 {{"noise", Noise{32, 32, NoiseType::Gabor, 4, 2, 2, 0.5, 9, 30, 2, 1, 4}, {}, {}}}, "noise"
 			 ),
 			 LATTICE},
+			{"phasor ridges",
+			 Procedural(
+				 {{"ridges", Phasor{32, 32, 3, 2, 0.8, 4, 20, 180, 2, WaveProfile::Sine, 9}, {}, {}}},
+				 "ridges"
+			 ),
+			 LATTICE},
+			{"phasor ridges round a point",
+			 Procedural(
+				 {{"round", Polar{40, 32, 0.4, 0.6, 30, 0.7}, {}, {}},
+				  {"ridges",
+				   Phasor{32, 32, 3, 2, 0.8, 4, 0, 60, 2, WaveProfile::Triangle, 5, true},
+				   {"round"},
+				   {}}},
+				 "ridges"
+			 ),
+			 LATTICE},
+			{"polar", Procedural({{"round", Polar{32, 24, 0.4, 0.6, 30, 0.7}, {}, {}}}, "round"), LATTICE},
 			{"voronoi driven by a vector input",
 			 Procedural(
 				 {gradient, {"cells", Voronoi{32, 32, 4, 1, VoronoiFeature::F1, 3}, {"gradient"}, {}}},

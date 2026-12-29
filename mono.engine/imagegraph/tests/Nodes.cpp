@@ -52,7 +52,8 @@ namespace {
 }
 
 TEST_CASE("generators are deterministic per seed and stay within their range", "[imagegraph][nodes]") {
-	const std::array<Operation, 5> generators{
+	const std::array<Operation, 6> generators{
+		Phasor{32, 32, 4, 2, 0.8, 4, 0, 90, 2, WaveProfile::Sine, 7},
 		Noise{32, 32, NoiseType::Gabor, 4, 1, 2, 0.5, 7, 30, 2, 1, 4},
 		Noise{32, 32, NoiseType::Gradient, 6, 5, 2, 0.5, 7},
 		Voronoi{32, 32, 5, 1, VoronoiFeature::F2MinusF1, 7},
@@ -708,6 +709,70 @@ namespace {
 	}
 }
 
+TEST_CASE("phasor ridges keep one height and width whichever way they turn", "[imagegraph][nodes]") {
+	// Ridges over X alone: 4 cells of 4 each cross the middle row 16 times, or once more or less at a fork.
+	const auto crossings = [](const Image &image, uint32_t y) {
+		size_t count = 0;
+		for (uint32_t x = 1; x < image.Width; ++x)
+			count += At(image, x - 1, y)[0] < 128 && At(image, x, y)[0] >= 128;
+		return count;
+	};
+	Phasor ploughed{256, 256, 4, 4, 0.8, 8, 0, 0};
+	const Image straight = Run(One(ploughed));
+	size_t least = 256, most = 0;
+	for (uint32_t y = 8; y < 256; y += 16) {
+		least = std::min(least, crossings(straight, y));
+		most = std::max(most, crossings(straight, y));
+	}
+	CHECK(least >= 13);
+	CHECK(most <= 19);
+	// Every ridge is white at its top and every furrow black, where gabor noise of the same waves
+	// has fainter places. A maze holds as much of each as a field does.
+	ploughed.Turn = 180;
+	for (const Image &image : {straight, Run(One(ploughed))}) {
+		size_t low = 0, high = 0;
+		for (uint32_t y = 0; y < 256; ++y)
+			for (uint32_t x = 0; x < 256; ++x) {
+				low += At(image, x, y)[0] < 13;
+				high += At(image, x, y)[0] > 242;
+			}
+		// A sine is within a twentieth of either end for 14 % of its way.
+		CHECK((low > 7000 && low < 11500));
+		CHECK((high > 7000 && high < 11500));
+	}
+	// The flat field has none along Y and the maze has them both ways.
+	const Image maze = Run(One(ploughed));
+	size_t down = 0, flat = 0;
+	for (uint32_t x = 8; x < 256; x += 16)
+		for (uint32_t y = 1; y < 256; ++y) {
+			flat += (At(straight, x, y - 1)[0] < 128) != (At(straight, x, y)[0] < 128);
+			down += (At(maze, x, y - 1)[0] < 128) != (At(maze, x, y)[0] < 128);
+		}
+	CHECK(down > flat * 2);
+}
+
+TEST_CASE("polar gives the share of a turn and the distance", "[imagegraph][nodes]") {
+	const Image round = Run(One(Polar{65, 65, 0.5, 0.5, 0, 0.5}));
+	CHECK(At(round, 32, 32)[1] == 0);
+	CHECK((At(round, 64, 32)[0] == 0 && At(round, 64, 32)[1] == 251));
+	CHECK(At(round, 32, 64)[0] == 64);
+	CHECK(At(round, 0, 32)[0] == 128);
+	CHECK(At(round, 32, 0)[0] == 191);
+	// A corner is further than the radius.
+	CHECK((At(round, 0, 0)[1] == 255 && At(round, 0, 0)[2] == 0 && At(round, 0, 0)[3] == 255));
+	const Image turned = Run(One(Polar{65, 65, 0.5, 0.5, 90, 0.5}));
+	CHECK(At(turned, 32, 64)[0] == 0);
+	// Cells laid on it close where the turn ends: the ray to the left has no seam.
+	Voronoi cells{64, 64, 6, 1, VoronoiFeature::F1, 3};
+	cells.Seamless = true;
+	const Image fan = Run(One(cells, {{"round", Polar{64, 64, 0.5, 0.5, 180, 0.7}, {}, {}}}, {"round"}));
+	for (uint32_t x = 4; x < 24; ++x)
+		CHECK(std::abs(int(At(fan, x, 31)[0]) - int(At(fan, x, 32)[0])) < 40);
+	Plan plan;
+	Diagnostic diagnostic;
+	CHECK_FALSE(Compile(One(Polar{8, 8, 0.5, 0.5, 0, 0}), plan, diagnostic));
+}
+
 TEST_CASE("seamless generators and filters tile across the image's edges", "[imagegraph][nodes]") {
 	Noise noise{64, 64, NoiseType::Gradient, 3.3, 4, 2.1, 0.5, 7};
 	CHECK_FALSE(Tiles(Run(One(noise))));
@@ -716,6 +781,26 @@ TEST_CASE("seamless generators and filters tile across the image's edges", "[ima
 	Noise gabor{64, 64, NoiseType::Gabor, 3, 2, 2, 0.5, 4, 30, 2, 1, 4};
 	gabor.Seamless = true;
 	CHECK(Tiles(Run(One(gabor))));
+
+	// The ridges along two facing edges of the unit square, read through a vector, are the same.
+	Phasor ridges{64, 64, 3.4, 2, 0.8, 6, 20, 90, 1.7};
+	for (const bool seamless : {false, true}) {
+		ridges.Seamless = seamless;
+		for (const bool across : {false, true}) {
+			std::array<Image, 2> edges;
+			for (const int8_t side : {0, 1}) {
+				const ChannelPick along{0, 0}, edge{int8_t(-1 - side), 0}, none{-1, 0};
+				const Channels place{{across ? edge : along, across ? along : edge, none, none}};
+				edges[side] = Run(One(
+					ridges, {{"ramp", Gradient{64, 64}, {}, {}}, {"place", place, {"ramp"}, {}}}, {"place"}
+				));
+			}
+			int worst = 0;
+			for (uint32_t x = 0; x < 64; ++x)
+				worst = std::max(worst, std::abs(int(At(edges[0], x, 9)[0]) - int(At(edges[1], x, 9)[0])));
+			CHECK((worst <= 1) == seamless);
+		}
+	}
 
 	Voronoi cells{64, 64, 5.4, 1, VoronoiFeature::F1, 3};
 	CHECK_FALSE(Tiles(Run(One(cells))));

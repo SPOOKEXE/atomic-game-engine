@@ -372,6 +372,20 @@ namespace engine::imagegraph {
 							} else if constexpr (std::is_same_v<T, Wave>) {
 								const auto [u, v] = Position(output, input, x, y);
 								pixel = Grey(detail::WaveAt(value, u, v));
+							} else if constexpr (std::is_same_v<T, Phasor>) {
+								const auto [u, v] = Position(output, input, x, y);
+								pixel = Grey(detail::PhasorAt(value, u, v));
+							} else if constexpr (std::is_same_v<T, Polar>) {
+								const double dx = (x + 0.5) / output.Width - value.CentreX;
+								const double dy = (y + 0.5) / output.Height - value.CentreY;
+								const double turn = std::atan2(dy, dx) / (2 * std::numbers::pi) -
+													std::remainder(value.Degrees, 360.0) / 360.0;
+								pixel = {
+									(turn - std::floor(turn)) * 255.0,
+									std::min(std::hypot(dx, dy) / value.Radius, 1.0) * 255.0,
+									0.0,
+									255.0
+								};
 							} else if constexpr (std::is_same_v<T, Ramp>) {
 								pixel = RampAt(value, Factor(detail::At(*input, x, y), value.Factor));
 							} else if constexpr (std::is_same_v<T, Levels>) {

@@ -138,7 +138,7 @@ TEST_CASE(
 			kinds.insert(node.Value.index());
 	}
 	// The materials hall shows the kinds that need a surface or a tone curve, and the ground pack's
-	// graphs the one that lays stones and leaves.
+	// graphs the one that lays stones and leaves. The reef's corals show ridges and rays.
 	for (const engine::imagegraph::Operation &elsewhere :
 		 std::initializer_list<engine::imagegraph::Operation>{
 			 engine::imagegraph::MeshMap{},
@@ -146,7 +146,9 @@ TEST_CASE(
 			 engine::imagegraph::Curves{},
 			 engine::imagegraph::NormalBlend{},
 			 engine::imagegraph::Reduce{},
-			 engine::imagegraph::Scatter{}
+			 engine::imagegraph::Scatter{},
+			 engine::imagegraph::Phasor{},
+			 engine::imagegraph::Polar{}
 		 }) {
 		CHECK_FALSE(kinds.contains(elsewhere.index()));
 		kinds.insert(elsewhere.index());

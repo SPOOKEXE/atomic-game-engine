@@ -218,6 +218,32 @@ namespace engine::render {
 						};
 						generator(value.Seed);
 					}
+					if constexpr (std::is_same_v<T, imagegraph::Phasor>) {
+						out.Control[3] =
+							static_cast<uint32_t>(value.Profile) | (value.Seamless ? SEAMLESS_BIT : 0);
+						out.Values[0] = {
+							static_cast<float>(value.Scale),
+							static_cast<float>(value.Frequency),
+							static_cast<float>(value.Bandwidth),
+							static_cast<float>(value.Impulses)
+						};
+						out.Values[1] = {
+							static_cast<float>(
+								std::remainder(value.Degrees, 360.0) * std::numbers::pi / 180.0
+							),
+							static_cast<float>(value.Turn * std::numbers::pi / 180.0),
+							static_cast<float>(value.TurnScale),
+							0
+						};
+						generator(value.Seed);
+					}
+					if constexpr (std::is_same_v<T, imagegraph::Polar>)
+						out.Values[0] = {
+							static_cast<float>(value.CentreX),
+							static_cast<float>(value.CentreY),
+							static_cast<float>(std::remainder(value.Degrees, 360.0) / 360.0),
+							static_cast<float>(value.Radius)
+						};
 					if constexpr (std::is_same_v<T, imagegraph::Ramp>) {
 						out.Control[3] = static_cast<uint32_t>(value.Factor) |
 										 static_cast<uint32_t>(value.Interpolation) << 4;

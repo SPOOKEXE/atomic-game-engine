@@ -669,14 +669,15 @@ TEST_CASE(
 namespace {
 	// Every node kind the composer offers. A kind added to the registry without
 	// a row here fails the coverage check below, so new nodes get exercised.
-	constexpr std::array<std::string_view, 28> EVERY_KIND{
+	constexpr std::array<std::string_view, 30> EVERY_KIND{
 		"image.source",	   "image.solid",		  "image.resize",	"image.crop",
 		"image.transform", "image.flip",		  "image.blend",	"image.noise",
 		"image.voronoi",   "image.gradient",	  "image.wave",		"image.ramp",
 		"image.levels",	   "image.math",		  "image.channels", "image.invert",
 		"image.blur",	   "image.normal",		  "image.warp",		"image.mesh_attribute",
 		"image.lookup",	   "image.mesh_capsules", "image.mesh_map", "image.project",
-		"image.curves",	   "image.normal_blend",  "image.reduce",	"image.scatter"
+		"image.curves",	   "image.normal_blend",  "image.reduce",	"image.scatter",
+		"image.phasor",	   "image.polar"
 	};
 	constexpr double SIDE = 16;
 
@@ -906,9 +907,9 @@ TEST_CASE("every composer node evaluates in the materials hall graphs", "[studio
 		INFO(diagnostic.Message);
 		REQUIRE(Read(encoded, document, diagnostic));
 		for (const auto kind : EVERY_KIND) {
-			// A tablet has nothing strewn over it. The graphs of builtin_demos/shared/assets/image/ground
-			// show this one.
-			if (kind == "image.scatter") continue;
+			// A tablet has nothing strewn over it, no ridges and no rays. The graphs of
+			// builtin_demos/shared/assets/image/ground and builtin_demos/Reef/assets/image show these.
+			if (kind == "image.scatter" || kind == "image.phasor" || kind == "image.polar") continue;
 			INFO(kind);
 			CHECK(std::any_of(document.Nodes.begin(), document.Nodes.end(), [&](const Node &node) {
 				return Kind(node.Value) == kind;

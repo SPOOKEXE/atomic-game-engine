@@ -197,6 +197,64 @@ namespace engine::imagegraph::detail {
 		}
 		return result;
 	}
+	// One period of a wave, at `d` periods.
+	inline double Profiled(WaveProfile profile, double d) {
+		const double fraction = d - std::floor(d);
+		switch (profile) {
+		case WaveProfile::Sine:
+			return 0.5 - 0.5 * std::cos(2 * std::numbers::pi * d);
+		case WaveProfile::Saw:
+			return fraction;
+		case WaveProfile::Triangle:
+			return 1 - std::abs(2 * fraction - 1);
+		}
+		return 0;
+	}
+	// Phasor noise at normalized (u, v): the waves of the cells round a place are added up as
+	// complex numbers, and the angle of the sum is where in a ridge the place lies.
+	inline double PhasorAt(const Phasor &node, double u, double v) {
+		const int64_t period = node.Seamless ? SeamlessCells(node.Scale) : 0;
+		const int64_t turns = node.Seamless ? SeamlessCells(node.TurnScale) : 0;
+		const double cells = node.Seamless ? double(period) : node.Scale;
+		const double turnCells = (node.Seamless ? double(turns) : node.TurnScale) / cells;
+		const double x = u * cells, y = v * cells, fx = std::floor(x), fy = std::floor(y);
+		const auto cx = static_cast<int64_t>(fx), cy = static_cast<int64_t>(fy);
+		const double degrees = std::remainder(node.Degrees, 360.0);
+		const double falloff = std::numbers::pi * node.Bandwidth * node.Bandwidth;
+		double along = 0, across = 0;
+		for (int64_t j = -1; j <= 1; ++j)
+			for (int64_t i = -1; i <= 1; ++i) {
+				uint32_t hash = Lattice(Wrap(cx + i, period), Wrap(cy + j, period), node.Seed);
+				for (uint32_t impulse = 0; impulse < node.Impulses; ++impulse) {
+					hash = Mix(hash + 0x9e3779b9u);
+					const double px = Unit(hash);
+					hash = Mix(hash);
+					const double py = Unit(hash);
+					hash = Mix(hash);
+					const double phase = Unit(hash);
+					const double dx = x - fx - i - px, dy = y - fy - j - py, r2 = dx * dx + dy * dy;
+					if (r2 >= 1) continue;
+					double radians = degrees;
+					if (node.Turn > 0)
+						radians += node.Turn * (2 * LatticeNoise(
+														NoiseType::Gradient,
+														(double(cx + i) + px) * turnCells,
+														(double(cy + j) + py) * turnCells,
+														node.Seed ^ 0x5bd1e995u,
+														turns
+													) -
+												1);
+					radians *= std::numbers::pi / 180.0;
+					const double window = (1 - r2) * (1 - r2) * std::exp(-falloff * r2);
+					const double angle =
+						2 * std::numbers::pi *
+						(node.Frequency * (dx * std::cos(radians) + dy * std::sin(radians)) + phase);
+					along += window * std::cos(angle);
+					across += window * std::sin(angle);
+				}
+			}
+		return Profiled(node.Profile, std::atan2(across, along) / (2 * std::numbers::pi));
+	}
 	inline double WaveAt(const Wave &wave, double u, double v) {
 		double d;
 		if (wave.Type == WaveType::Bands) {
@@ -216,15 +274,6 @@ namespace engine::imagegraph::detail {
 									) * 2 -
 									1);
 		d += wave.Phase;
-		const double fraction = d - std::floor(d);
-		switch (wave.Profile) {
-		case WaveProfile::Sine:
-			return 0.5 - 0.5 * std::cos(2 * std::numbers::pi * d);
-		case WaveProfile::Saw:
-			return fraction;
-		case WaveProfile::Triangle:
-			return 1 - std::abs(2 * fraction - 1);
-		}
-		return 0;
+		return Profiled(wave.Profile, d);
 	}
 }
