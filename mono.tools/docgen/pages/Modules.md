@@ -282,7 +282,7 @@ High-level runtime and presentation systems.
 
   `mono.engine/datastore/`
 
-- @subpage docs_module_mono_8engine_2examples "examples"
+- @subpage md_mono_8engine_2examples_2docs_2UiLab "examples"
 
   `mono.engine/examples/`
 
@@ -497,21 +497,6 @@ Guides and invariants for `mono.engine/weather/`.
 
 - @subpage md_mono_8engine_2weather_2AGENTS "Invariants"
 - @subpage md_mono_8engine_2weather_2docs_2Design
-
-@htmlonly
-</div>
-@endhtmlonly
-
-
-@page docs_module_mono_8engine_2examples examples
-
-Guides and invariants for `mono.engine/examples/`.
-
-@htmlonly
-<div class="docs-directory">
-@endhtmlonly
-
-- @subpage md_mono_8engine_2examples_2docs_2UiLab
 
 @htmlonly
 </div>
