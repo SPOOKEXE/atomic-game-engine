@@ -6,6 +6,7 @@
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
+#include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/terrain/TerrainIsles.hpp>
