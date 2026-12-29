@@ -5,6 +5,7 @@
 
 #include <engine/core/UserCache.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
+#include <engine/testing/JoiningThread.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -17,7 +18,6 @@
 #include <memory>
 #include <random>
 #include <string>
-#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.shaderprograms")
@@ -101,7 +101,7 @@ TEST_CASE("a text is compiled once, also when many threads ask for it", "[render
 
 	std::vector<std::shared_ptr<const ShaderCompilation>> made(8);
 	{
-		std::vector<std::jthread> threads;
+		std::vector<engine::testing::JoiningThread> threads;
 		for (size_t index = 0; index < made.size(); ++index)
 			threads.emplace_back([&, index] {
 				made[index] = programs.Make(ShaderStage::Fragment, Text(2 + int(index % 2)), "many");

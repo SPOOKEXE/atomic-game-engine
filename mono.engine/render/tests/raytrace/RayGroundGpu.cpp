@@ -160,6 +160,13 @@ namespace {
 		}
 	};
 
+	// What light is traced in. Null before the first traced frame.
+	RayScene *LightScene(RendererAccess::Impl &state) {
+		for (const RayTraceState::World &held : state.Rays->Worlds)
+			if (held.Use == RayUse::Light) return held.Scene.get();
+		return nullptr;
+	}
+
 	// The picture of the ground at its finest.
 	HdrImage Settled(Stage &stage) {
 		return TracedTruth(stage, 256, 6);
@@ -510,6 +517,16 @@ TEST_CASE(
 	stage.View.Lighting.Direction = core::Vector3{-0.85f, -0.5f, 0.0f}.Unit();
 	stage.Use(Preset("Ray Traced Performance"));
 	stage.Settle(90);
+	// The first sets of the rays' ground go from coarse to fine, and an edit waits for the
+	// one being made. This is about ground that is all there: no set follows for longer
+	// than the ground rests between two of them.
+	const RayScene *const rays = LightScene(*RendererAccess::State(stage.Fixture.Render));
+	REQUIRE(rays != nullptr);
+	for (int frames = 0, rested = 0; rested < 60; ++frames) {
+		REQUIRE(frames < 6000);
+		stage.Draw();
+		rested = rays->Ground.Working() ? 0 : rested + 1;
+	}
 	const core::Vector3 place{-2.0f, 0.0f, -8.0f};
 	const float before = stage.Near(stage.Capture("image-export"), place).r;
 	scene::TerrainEdit wall{
@@ -546,10 +563,8 @@ TEST_CASE("rays let go of a world without a wait", "[render][gpu][raytrace][rayg
 	stage.Use(Preset("Ray Traced Performance"));
 	stage.Look({0.0f, 30.0f, 0.0f}, {40.0f, 10.0f, 60.0f}, 1.1f);
 	stage.Settle(5);
-	const auto sceneOf = [&]() -> RayScene * {
-		for (const RayTraceState::World &held : state.Rays->Worlds)
-			if (held.Use == RayUse::Light) return held.Scene.get();
-		return nullptr;
+	const auto sceneOf = [&] {
+		return LightScene(state);
 	};
 	REQUIRE(sceneOf() != nullptr);
 

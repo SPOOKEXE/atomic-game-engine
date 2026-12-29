@@ -6,6 +6,7 @@
 
 #include <engine/core/Paths.hpp>
 #include <engine/resources/Shaders.hpp>
+#include <engine/testing/JoiningThread.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -18,7 +19,6 @@
 #include <iterator>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.builtinshaders")
@@ -76,7 +76,7 @@ TEST_CASE("every built-in compiles to what the build made of it", "[render][shad
 	std::vector<std::string> wrong;
 	size_t full = 0;
 	{
-		std::vector<std::jthread> threads;
+		std::vector<engine::testing::JoiningThread> threads;
 		for (int count = 0; count < 4; ++count)
 			threads.emplace_back([&] {
 				for (size_t index; (index = next++) < names.size();) {
