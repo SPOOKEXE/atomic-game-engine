@@ -104,9 +104,9 @@ Wildwood.Ground(ground, { Beach = BEACH, LowestTree = 6 })
 local track = Instance.new("TerrainLayer")
 track.Name = "Track"
 track.Index = #ground:GetChildren()
-track.MaterialId = "demoassets/shared/image/ground/woodland.amat"
-track.TileSize = 2.6
-track.Color = Color3.new(0.92, 0.84, 0.74)
+track.MaterialId = "demoassets/shared/image/ground/track.amat"
+track.TileSize = 3
+track.Color = Color3.new(1, 1, 1)
 track.MinimumHeight = 100000
 track.Parent = ground
 

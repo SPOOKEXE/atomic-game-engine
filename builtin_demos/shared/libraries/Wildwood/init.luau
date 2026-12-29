@@ -331,7 +331,7 @@ function Wildwood.Ground(ground: Terrain, options: GroundOptions)
 		TurfHeight = 0.45,
 		TurfFrom = grassReach * 0.8,
 		TurfSize = 0.26,
-		TurfColor = Color3.new(1, 1, 0.86),
+		TurfColor = Color3.new(0.92, 0.93, 0.8),
 	})
 	layer("Wood floor", "woodland", 3.2, Color3.new(0.6, 0.74, 0.5), { MinimumSlope = 39, SlopeBlend = 7 })
 	local beach = options.Beach or 0

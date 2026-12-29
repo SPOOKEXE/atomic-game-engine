@@ -347,6 +347,41 @@ def beach(g: Graph) -> None:
     finish(g, colour, height, roughness, occlusion, relief, metres)
 
 
+def track(g: Graph) -> None:
+    """The earth of a cart road: packed hard and pale where it is trodden, with grit pressed into it and crumbs in the dips."""
+    metres, relief = 3.0, 0.045
+    swell = g.noise(3, 5, 1, gain=0.5, name="swell")
+    pits = g.levels(g.noise(14, 6, 2, gain=0.62), 0.3, 0.7, name="pits")
+    grains = g.noise(260, 3, 8, gain=0.8, name="grains")
+    # Trodden earth is level on top and broken below.
+    packed = g.curve(pits, (0, 0), (0.35, 0.55), (0.6, 0.9), (1, 1))
+    base = g.plus(g.levels(swell, 0.25, 0.75, 0, 0.3), g.plus(g.levels(packed, 0, 1, 0, 0.26), g.levels(grains, 0.2, 0.8, 0, 0.05)), name="base")
+    loose = g.levels(packed, 0.9, 0.35, name="loose")
+    a, b = stone_stamp(g, 1, 6, 0.6, 0.5, 64), stone_stamp(g, 2, 5, 0.35, 0.6, 64)
+    grit = solid(g, g.scatter(b, g.levels(loose, 0, 1, 0.16, 0.8), cells=120, copies=3, size_x=0.9, size_y=0.65, size_random=0.7, depth=0.4, lean=0.3, seed=71, name="grit"))
+    gravel_ = solid(g, g.scatter(a, g.levels(loose, 0, 1, 0.05, 0.22), cells=38, copies=3, size_x=0.85, size_y=0.65, size_random=0.7, depth=0.35, lean=0.2, seed=72, name="gravel"))
+    stones_ = pile(g, lift(g, grit, 0, 0.4), gravel_)
+    grey = g.pick("0.r 0.r 0.r one", stones_)
+    is_stone = g.levels(grey, 0.03, 0.12)
+    height = g.plus(base, g.levels(grey, 0, 1, 0, 0.3), name="height")
+    colour = g.ramp(g.noise(4, 7, 12, gain=0.62), (0.25, "#5f4c38"), (0.42, "#6d5942"), (0.58, "#7b664c"), (0.75, "#8a7558"))
+    # Damp and dark in the dips, bleached where wheels and feet go.
+    colour = g.mix(colour, g.ramp(packed, (0, "#6b6156"), (1, "#98918a")), 0.55, "overlay")
+    colour = g.mix(colour, g.levels(grains, 0.2, 0.8, 0.25, 0.75), 0.5, "overlay")
+    own = g.ramp(
+        stones_, (0, "#7d7263"), (0.2, "#94856e"), (0.4, "#6e6860"), (0.55, "#a2957f"), (0.7, "#776654"), (0.85, "#666462"), (1, "#a99f8d"),
+        factor="blue",
+    )
+    colour = g.mix(colour, g.mix(own, grains, 0.4, "overlay"), g.levels(is_stone, 0, 1, 0, 0.8))
+    straw = leaf_stamp(g, 3, ((0, 0.03), (0.4, 0.07), (0.8, 0.05), (1, 0.01)), 0.1, 0)
+    bits = solid(g, g.scatter(straw, g.levels(loose, 0, 1, 0.04, 0.24), cells=26, copies=4, size_x=0.35, size_y=1.2, size_random=0.6, depth=0.5, seed=73, name="straw"))
+    colour = g.mix(colour, g.ramp(bits, (0, "#6a5a3a"), (1, "#a08f62"), factor="blue"), g.levels(g.pick("0.r 0.r 0.r one", bits), 0.02, 0.2, 0, 0.8))
+    occlusion = g.levels(g.times(g.hollows(height, 3, 7), g.hollows(height, 14, 3)), 0, 1, 0.35, 1, name="occlusion")
+    colour = g.mix(colour, g.levels(occlusion, 0.35, 1, 0.6, 1), 0.7, "multiply")
+    roughness = g.mix(g.grey(0.94), g.grey(0.82), is_stone)
+    finish(g, colour, height, roughness, occlusion, relief, metres)
+
+
 def slab_stamp(g: Graph, seed: int, corners: int, side: int = 160) -> str:
     """A block of broken rock for `scatter`: a level face with sides that fall off steeply, and some chipped corners."""
     shape = polygon(g, side, seed, corners, 0.7)
@@ -488,7 +523,7 @@ def ledge(g: Graph) -> None:
 
 GRAPHS = {
     "meadow": meadow, "woodland": woodland, "stones": stones, "pebbles": pebbles, "sand": sand, "ripples": ripples,
-    "beach": beach, "crag": crag, "cliff": cliff, "ledge": ledge,
+    "beach": beach, "crag": crag, "cliff": cliff, "ledge": ledge, "track": track,
 }
 
 

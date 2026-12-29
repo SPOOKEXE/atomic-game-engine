@@ -726,6 +726,11 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 	end)
 	if beach ~= nil then
 		spawn = Vector2.new(beach.X, beach.Z)
+		-- With wet feet: down to where the waves end.
+		local out, metres = toSea(spawn, 200)
+		if out ~= nil then
+			spawn += out * (metres - 5)
+		end
 		local aim = if first ~= nil then Vector2.new(first.X, first.Z) - spawn else -spawn
 		facing = math.deg(math.atan2(aim.X, -aim.Y))
 	end
