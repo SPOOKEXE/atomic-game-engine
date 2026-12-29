@@ -470,7 +470,12 @@ not used. Saved worlds hold them, so the bits stay.
   these limits. They end with the near map, 96 metres from the eye in a large world. They fall on solid
   things and on water, not on other clear parts, on smoke, or in what mirrors, doorways and wormholes
   show. Parts that only the device moves, such as debris, throw none, and no lamp does.
-- Glass with a colour looks clear itself in the raster frame, though its shadow has the colour.
+- Glass with a colour gives it to what is seen through it in the raster frame too, by the same rule:
+  once without a `Thickness`, else by the metres the look goes in it, and panes in a row multiply. A
+  built-in block and a ball bend that way as rays do, and any other mesh counts the straight one, so
+  its colour fades to its rims. Of panes in a row only the nearest shows its own light. Haze in front
+  of coloured glass takes the colour as well, which darkens it. A mirror, a doorway and a view that
+  refuses refraction count each pane once and alone or, where they blend, not at all.
 - Clear parts with a `Thickness` may stand in one another: water in a glass, or a ball of ice in
   both. The one a ray came into last rules where they overlap, up to three deep. Where two only touch,
   light crosses both sides at once.

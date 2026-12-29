@@ -1,6 +1,6 @@
 # Light through things
 
-**Status: slices 1 to 4 are built, 5 and 6 are not.** Branch: v0.28.0. Checked against `c56a4405b` on 2026-12-30.
+**Status: slices 1 to 4 are built. Of 5 the colour of drawn glass is, and its fold is dropped (U4). 6 is not.** Branch: v0.28.0. Checked against `50298ee9c` on 2026-12-30.
 
 ## Goal
 
@@ -51,7 +51,7 @@ curved glass would focus stay out.
 | U1 | what does a pile cost against one bool? | every traced frame pays | the same program with old and new shaders | over 15 %: two deep in place of three | measured again on a quiet card: 6 to 7 % where glass covers the picture, 2 to 3 % for one block, about 1 % without glass |
 | U2 | does overlapping water give the right bend and colour? | authors never place sides exactly | the tank case | wrong: a priority for each part | right, within 1 pixel and 12 % |
 | U3 | what do waves cost a ray? | a sum of 12 waves at each hit of a surface | S2 with and without waves over a lake seen in glass | over 0.5 ms: fewer waves for a ray | 0.35 to 0.39 ms, a pane over the whole picture, still water against a swell of 16 waves. 12 of the 16 cost the same, so rays keep them all |
-| U4 | how many pixels have two clear layers in a raster frame? | S5 pays for those alone | count with `depth-peel` in Oasis, Island and LightScattering | under 1 %: drop S5 | open |
+| U4 | how many pixels have two clear layers in a raster frame? | S5 pays for those alone | count with `depth-peel` in Oasis, Island and LightScattering | under 1 %: drop S5 | in 2 of 25 views, 6.1 and 28.4 %, and in both today's order is the order of depth. The fold would change no pixel, so it is dropped [M] |
 
 ## Joins
 
@@ -109,7 +109,7 @@ shown, so server and clients need not agree.
 
 `RenderPassTimes` for the traced passes. `RayScene::WaterBodies` counts the water rays can meet and
 `RayScene::Doors` the mouths. The test hooks `test.ray-water-off` and `test.ray-doors-off` have rays go by them, and
-`test.sun-tint-off` leaves the raster sun white. S5 adds the count of pixels it folded.
+`test.sun-tint-off` leaves the raster sun white. `test.eye-tint-off` has each drawn pane colour what is behind it alone and once.
 
 ## Goes away
 
@@ -117,7 +117,7 @@ shown, so server and clients need not agree.
 |---|---|---|---|
 | `pathInside` (gone), `sideInside` (gone) and `Tinted` (gone) | replaced | the pane and tank cases | S1 |
 | "water behind traced glass is not seen", in `RENDERING_PRESETS.md` (gone) | deleted | S2's case | S2 |
-| the fixed order of K4 for fog, water and glass | replaced | S5's case, both ways round | S5 |
+| the fixed order of K4 for fog, water and glass | kept, see U4, F12 and F13 | S5's count | S5 |
 
 ## Slices
 
@@ -127,7 +127,7 @@ shown, so server and clients need not agree.
 | S2 | rectangle, ellipse and ocean bodies in the ray scene, with waves, colour and scattering. A path ends when its share is under a thousandth. **Built** | P2: a `WaterBody` in a glass tank looks as the same body seen without glass, within 15 %. P3: water the eye sees itself is unchanged to the byte | `test_render "[raytrace][water]"` | 0.3 ms with a lake in view and no glass | U3 over 1 ms |
 | S3 | doors and mouths in the path, inside one world. **Built** for thin doorways and balls | P4: a lit wall seen in a mirror through a door is where the raster door shows it, within 1 pixel. P5: a loop of two doors ends | `test_render "[raytrace][portal]"` | 0.3 ms with no door in view | P4 over 3 pixels at a sphere mouth: flat doors alone |
 | S4 | sun and lamps through the stack: water takes its colour by depth, a coloured sun shadow in raster frames, caustics weighed by the sun that is left and by the normal map. **Built** | P6: a red pane over a pool tints bed and net red in both kinds of frame. P7: no pane, no change | `test_render "[gpu][water]"`, `WaterThroughGlass.cpp` | 0.5 ms raster | over 1 ms: traced frames alone |
-| S5 | raster: fog, water and glass folded by depth | P8: fog before glass and glass before fog differ, and each is within 10 % of the reference | a new `[gpu]` case | 0.5 ms where two layers meet | U4 under 1 % |
+| S5 | raster: glass has its colour, F11. **Built**. Fog, water and glass folded by depth: **dropped** | drawn glass has the colour of the rays within 2 %, and white glass is unchanged to the byte. P8, for the fold: fog before glass and glass before fog differ | `test_render "*glass*"`, `GlassColourGpu.cpp` | 0.5 ms where two layers meet | U4 under 1 % |
 | S6 | grains go quiet under every body, a tank and a wormhole under water in the `LightScattering` demo, guide | P9: captures of both, and no sparkle under a lake | `test_examples "*scattering*"` | 0.1 ms | the demo under 60 frames a second: no tank |
 
 ### Found while building
@@ -138,13 +138,16 @@ shown, so server and clients need not agree.
 | F2 | the costs of S1 were taken on a shared card | budgets and U1 | S2, done |
 | F3 | light aimed at under water loses its colour by half the depth, as `water-surface.frag` takes it, not by the way it went | `Follow` in `path-common.glsl` | S4, done |
 | F4 | the rasteriser draws no sides of a body and takes its colour along the straight way, so a grazing look is darker than the reference | `water-surface.frag` | none |
-| F5 | an eye under water has the water laid over the picture as far as the drawn surface behind. Glass there starts its rays with those metres already paid, `pathDrawn` | `ray-lighting.glsl` | S5 must change both if it moves that pass |
+| F5 | an eye under water has the water laid over the picture as far as the drawn surface behind. Glass there starts its rays with those metres already paid, `pathDrawn` | `ray-lighting.glsl` | none, that pass stays |
 | F6 | what stood near the far mouth of a ball was shown mirrored to the wrong side of the middle | `wormhole.frag` | S3, done |
 | F7 | glass anywhere near a mouth's partner left most of that mouth's cube without solid things | `WormholeNodes.cpp` | S3, done |
 | F8 | the rasteriser ends a near thing seen in a ball up to four pixels early at its outline, and has what is behind it there. Past three radii of the lens its place is a guess, by one or two pixels at 8 to 14 metres. Nearer things agree with the rays | `wormhole.frag` | none |
-| F9 | the last free uniform block of the path programs, set 2 binding 3, holds the doors. A block may have 4096 bytes and this one uses 3024. S4 needed none | `path-doors.glsl`, `RayDoors.hpp` | S5 |
+| F9 | the last free uniform block of the path programs, set 2 binding 3, holds the doors. A block may have 4096 bytes and this one uses 3024. S4 and S5 needed none | `path-doors.glsl`, `RayDoors.hpp` | S6 |
 | F10 | what the camera sees in a mouth itself, and the thin ring round a ball, has no bounced light, as the cube and the second draw have none | `WormholeNodes.cpp` | none |
-| F11 | glass with a colour is drawn without it: what is behind it is mixed in untinted. Its shadow and all traced frames have the colour | `surface-shading.glsl`, `transmitted` | S5 |
+| F11 | glass with a colour is drawn without it: what is behind it is mixed in untinted. Its shadow and all traced frames have the colour | `surface-shading.glsl`, `transmitted` | S5, done |
+| F12 | haze in front of coloured drawn glass takes the glass's colour too. White glass, and haze behind any glass, are right. It takes a second march of the haze that ends at the glass, and haze of the weather would need its own. The reference has no haze, so only paper can judge it | `volume.frag`, `surface-shading.glsl` | none |
+| F13 | glass under water is not drawn for an eye above it: the water's surface is in the depth image first. The sun's colour on the bed is there | `PipelineLibrary.cpp` | none |
+| F14 | an eye within a solid of clear glass: the reference shows no colour at all and `Ray Traced Quality` the colour once. The raster frame counts the metres | `path-common.glsl`, `ray-lighting.glsl` | none |
 
 ### What slice 3 measured
 
@@ -176,6 +179,32 @@ Light that comes through a mouth into a dark room was 10 to 14 % under the refer
 the filter after them cut off single bright pixels to calm the noise, and in a room lit through a small opening those are
 17 % of the light. What it cuts off now goes to the pixels around, `ray-accumulate.glsl`. The wall has 0.0640 0.0400 0.0228
 of 0.0671 0.0414 0.0234, 4.6 % under, and the wall at a ball is 3.8 % under. The case allows 6 %.
+
+### What slice 5 measured
+
+What is left of the light of a wall behind coloured glass, against white glass of the same form, red, green and blue, 480
+by 270. `Ray Traced Quality` lies within 0.001 of the reference in every row.
+
+| before the wall | drawn | reference |
+|---|---|---|
+| a red sheet, straight on or turned 0.8 | 0.900 0.200 0.120 | 0.900 0.200 0.120 |
+| a green block a metre thick, 0.6 for its colour | 0.174 0.763 0.264 | 0.174 0.762 0.264 |
+| a block of 0.8 metres turned 0.5 | 0.228 0.795 0.325 | 0.228 0.795 0.325 |
+| a green ball 1.6 across, seen beside its middle, 0.8 for its colour | 0.147 0.743 0.233 | 0.147 0.743 0.232 |
+| a block half in the wall | 0.350 0.850 0.450 | 0.350 0.850 0.450 |
+| a green pane and a blue one behind it | 0.101 0.458 0.427 | 0.100 0.457 0.426 |
+| a blue block and a green sheet behind it | 0.105 0.468 0.428 | 0.105 0.467 0.427 |
+| a pane with a picture of black and white squares | 0.500 | 0.499 |
+
+The time of the `transparent` pass, 1920 by 1080, dev build, middle of 17 samples, four runs in turn: with coloured glass over
+the whole picture 0.40 against 0.36 ms for one pane and 1.15 against 1.04 for four. No glass and white glass cost the same as before.
+
+U4, share of a 640 by 360 picture with two of haze, water and glass: `Oasis` 7 views and `Island` 9, none. `LightScattering`
+9 views: `Lamps` 6.1 %, puffs before the sea, and `Under` 28.4 %, the surface seen from below through its own water. No view
+of the three has glass in it. Counted is haze that takes more than a hundredth. `FogEffect` is no layer: each surface has its own.
+
+A green sheet and fog that lets half through, on a wall that shines 0.504: fog behind it is drawn as 0.193 0.469 0.248, as on
+paper. Fog in front is drawn the same and should be 0.389 0.514 0.414.
 
 ### What slice 4 measured
 

@@ -257,6 +257,10 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   `beams.SunCascade.w` says it is there. Without a clear caster it draws nothing and nobody reads it. Rays keep
   the same rule in `SumCover` of `ray-scene.glsl`: a solid takes light by the metres in it, with the mean of its
   image. Change both, and `WaterThroughGlass.cpp` holds each against the sum on paper.
+- `EyeTint` does the same along the look of the eye, before the `transparent` node draws its glass, and
+  `surface-shading.glsl` colours the picture behind the nearest pane with the sum. Both draw with `ClearLook`,
+  which alone knows the colour of a run. With no coloured glass in view there is no pass, and white glass has to
+  stay the same to the byte: `GlassColourGpu.cpp` holds that and the colours against the rays.
 
 ## The sun's wide maps
 

@@ -141,6 +141,11 @@ namespace {
 				 room.Block({0, 0, -2.6f}, AHEAD, {1.6f, 1.6f, 0.5f}, white ? WHITE : BLUE, 0.5f);
 				 room.Sheet({0, 0, -3.6f}, AHEAD, white ? WHITE : GREEN);
 			 }},
+			{"a ball off its middle",
+			 [=](Room &room, bool white) {
+				 room.Block({0.4f, 0.2f, -3}, AHEAD, {1.6f, 1.6f, 1.6f}, white ? WHITE : GREEN, 0.8f).Mesh =
+					 core::Name("engine.Sphere");
+			 }},
 			{"a pane with a picture", [=](Room &room, bool white) {
 				 scene::DrawInstance &pane = room.Block({0, 0, -3}, AHEAD, {1.6f, 1.6f, 0.1f}, WHITE, 0.1f);
 				 if (!white) pane.Texture = core::Name("glass.squares");
@@ -174,7 +179,7 @@ TEST_CASE("drawn glass has the colour rays give it", "[render][gpu][raytrace][.]
 				kind << ", " << one.Name << ": drawn " << Told(drawn[at]) << ", rays " << Told(left)
 			);
 			for (int channel = 0; channel < 3; ++channel)
-				CHECK(std::abs(drawn[at][channel] - left[channel]) < 0.1f * left[channel] + 0.004f);
+				CHECK(std::abs(drawn[at][channel] - left[channel]) < 0.02f * left[channel] + 0.004f);
 			++at;
 		}
 	}
