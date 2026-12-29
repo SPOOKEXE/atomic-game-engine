@@ -3,6 +3,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/presentation/UpscaledFrame.hpp>
 #include <engine/render/presentation/WorldFrame.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Services.hpp>
@@ -143,13 +144,52 @@ namespace engine::render {
 	core::Name InstallWorldFrame(
 		const graph::PipelineSet &profiles, Renderer &renderer, uint64_t world, const WorldFrame &frame
 	) {
+		std::optional<UpscaleAnswer> upscale;
+		if (frame.Upscale) {
+			upscale = UpscaleHere(renderer, *frame.Upscale);
+			if (!upscale->Reason.empty())
+				ENGINE_INFO(
+					"world {} is upscaled with {}: {}",
+					world,
+					scene::NameOf(upscale->Options.Method),
+					upscale->Reason
+				);
+		}
+		// The document upscaled as asked, or itself with the reason in the log.
+		const auto upscaled = [&](core::Name name, const graph::PipelineDocument &document) {
+			if (!upscale) return document;
+			ENGINE_PROFILE_CAT("upscaled frame", core::ProfileCategory::Render);
+			std::string why;
+			std::optional<graph::PipelineDocument> made =
+				UpscaledDocument(document, upscale->Options, why, &profiles);
+			// Asked first, because a refused install would leave the frame before in place.
+			if (made)
+				if (const auto checked = renderer.ValidatePipelineDocument(*made, &profiles); !checked) {
+					why = checked.Failure->Reason;
+					made.reset();
+				}
+			if (made) return *std::move(made);
+			ENGINE_WARN("world {}: '{}' is drawn as it is and not upscaled: {}", world, name.Text(), why);
+			return document;
+		};
 		if (frame.Raytrace) {
 			ENGINE_PROFILE_CAT("raytrace options", core::ProfileCategory::Render);
 			graph::PipelineSet with = profiles;
-			with.Set(OptionsFrame(), RaytraceDocument(*frame.Raytrace));
+			with.Set(OptionsFrame(), upscaled(OptionsFrame(), RaytraceDocument(*frame.Raytrace)));
 			const core::Name key = InstallWorldPipeline(with, renderer, world, OptionsFrame());
 			if (key == WorldPipelineKey(OptionsFrame(), world)) return key;
 			ENGINE_WARN("world {} cannot be drawn with its RaytraceOptions here", world);
+		}
+		if (upscale) {
+			// The name `InstallWorldPipeline` would settle on, whose key the frame keeps.
+			const core::Name name = graph::FindFrame(profiles, frame.Profile) != nullptr
+										? frame.Profile
+										: core::Name("Default PBR");
+			if (const graph::PipelineDocument *document = graph::FindFrame(profiles, name)) {
+				graph::PipelineSet with = profiles;
+				with.Set(name, upscaled(name, *document));
+				return InstallWorldPipeline(with, renderer, world, frame.Profile);
+			}
 		}
 		return InstallWorldPipeline(profiles, renderer, world, frame.Profile);
 	}

@@ -49,7 +49,9 @@ namespace engine::render {
 	graph::PipelineDocument RaytraceDocument(const scene::RaytraceOptions &options);
 
 	// `InstallWorldPipeline` for a `WorldFrame`. The options' frame goes in as `RaytraceOptions`,
-	// and one the renderer refuses leaves the world with its named one.
+	// and one the renderer refuses leaves the world with its named one. `Upscale` changes the
+	// document of whichever is drawn and not its key, and one that cannot be upscaled is drawn as
+	// it is, with the reason in the log.
 	//
 	// @param profiles The universe-authored pipeline documents.
 	// @param renderer The runtime pipeline cache.
