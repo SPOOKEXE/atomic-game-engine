@@ -88,6 +88,26 @@ namespace engine::scene {
 			return most;
 		}
 
+		// Dells in gentle land, one at most to a cell, in which a pond can stand. How deep a
+		// place lies in one.
+		//
+		// @param level 0 to 1, how level the land is.
+		double DellAt(uint64_t seed, double x, double z, double level) {
+			constexpr double CELL = 270.0;
+			if (level <= 0.0) return 0.0;
+			const double lowX = std::floor(x / CELL), lowZ = std::floor(z / CELL);
+			const uint64_t hash = Hash(seed, int64_t(lowX), int64_t(lowZ));
+			if (Part(hash, 40) < 0.0) return 0.0;
+			const double radius = 52.0 + 14.0 * Part(Mix(hash), 0);
+			// So far from the sides of its cell that none reaches the next.
+			const double fromX = x - (lowX + 0.5 + 0.18 * Part(hash, 0)) * CELL;
+			const double fromZ = z - (lowZ + 0.5 + 0.18 * Part(hash, 20)) * CELL;
+			const double away = Length(fromX, fromZ);
+			if (away > radius * 1.25) return 0.0;
+			const double inside = 1.0 - Step(0.0, 1.0, away / (radius * (1.0 + 0.8 * Rolling(seed + 1, x, z, 85.0, 3))));
+			return 8.0 * level * inside;
+		}
+
 		Lay LayAt(
 			std::span<const TerrainIsland> islands,
 			std::span<const std::shared_ptr<const IsleMap>> maps,
@@ -127,7 +147,7 @@ namespace engine::scene {
 		}
 
 		// The ground of a place, from what the maps say and what is too small for them.
-		double Shape(uint64_t seed, double x, double z, const Lay &lay) {
+		double Shape(uint64_t seed, uint64_t rocks, double x, double z, const Lay &lay) {
 			if (lay.Inland < -420.0 || !lay.Known) {
 				const double bed = BedAt(-lay.Inland);
 				return bed * (1.0 + 0.16 * Rolling(seed + 2, x, z, 700.0, 4));
@@ -150,16 +170,16 @@ namespace engine::scene {
 					if (near * cliff > 0.02)
 						sea = Mix(
 							sea,
-							RocksAt(seed + 4, x, z, sea, 74.0, 0.55 * lay.Coast, {7.0, 17.0}, {4.0, 30.0}, 2.6),
+							RocksAt(rocks + 4, x, z, sea, 74.0, 0.55 * lay.Coast, {7.0, 17.0}, {4.0, 30.0}, 2.6),
 							near * Step(0.2, 0.7, cliff)
 						);
 					// They lie in shoals, with open water between.
 					const double far = Step(-420.0, -330.0, lay.Inland) * (1.0 - Step(-90.0, -40.0, lay.Inland)) *
-									   Step(0.12, 0.3, Rolling(seed + 6, x, z, 620.0, 2));
+									   Step(0.12, 0.3, Rolling(rocks + 6, x, z, 620.0, 2));
 					if (far > 0.02)
 						sea = Mix(
 							sea,
-							RocksAt(seed + 5, x, z, sea, 92.0, 0.75 * lay.Coast, {7.0, 40.0}, {-3.5, 5.5}, 1.5),
+							RocksAt(rocks + 5, x, z, sea, 92.0, 0.75 * lay.Coast, {7.0, 40.0}, {-3.5, 5.5}, 1.5),
 							far
 						);
 				}
@@ -173,7 +193,10 @@ namespace engine::scene {
 			const double back = Step(lay.Beach, 320.0, inland);
 			land += 7.0 * lay.Low * back;
 			const double gentle = 1.0 - Step(0.06, 0.24, slope);
-			if (gentle * back > 0.0) land += 5.0 * gentle * back * Rolling(seed + 18, x, z, 210.0, 3);
+			if (gentle * back > 0.0) {
+				land += 5.0 * gentle * back * Rolling(seed + 18, x, z, 210.0, 3);
+				land -= DellAt(seed + 19, x, z, 1.0 - Step(0.1, 0.2, slope)) * back;
+			}
 			double downX = lay.SlopeX, downZ = lay.SlopeZ, steep = slope;
 			if (slope > 0.02) {
 				double wave = 74.0, turnX = 0.921, turnZ = 0.3895760259565;
@@ -255,6 +278,9 @@ namespace engine::scene {
 				made->Side = std::max(made->Side, at + made->Maps.back()->Half());
 		}
 		made->Seed = Mix(seed + 0x2f4a7c15d1b54a33ull);
+		made->Rocks = made->Seed;
+		for (const TerrainIsland &island : rows)
+			made->Rocks += Mix(island.Seed + 0x51ed270b7a3c9e15ull);
 		made->Key = TerrainIslesSignature(islands, seed);
 		made->Reach = float(highest * 1.25 + OVER + DEEPEST);
 		return made;
@@ -262,7 +288,7 @@ namespace engine::scene {
 
 	float TerrainIsles::HeightAt(double x, double z) const {
 		if (!std::isfinite(x) || !std::isfinite(z)) return float(-DEEPEST);
-		return float(std::clamp(Shape(Seed, x, z, LayAt(Islands, Maps, x, z)), -double(Reach), double(Reach)));
+		return float(std::clamp(Shape(Seed, Rocks, x, z, LayAt(Islands, Maps, x, z)), -double(Reach), double(Reach)));
 	}
 	float TerrainIsles::InlandAt(double x, double z) const {
 		if (!std::isfinite(x) || !std::isfinite(z)) return -1.0e9f;

@@ -142,8 +142,9 @@ narrow, and the valley under a fall opens downstream. On level land it swings fr
 side, about once in eleven of its widths. Other recipes have no sea all round, so they have
 no rivers.
 
-Islands of a few kilometres want small streams: 0.08, which is 8 hectares, gives an island of
-2.4 km some streams of a kilometre each. The least is 0.02.
+Islands of a few kilometres want small streams: 0.08, which is 8 hectares, gave six islands of
+2.4 km 12 to 18 streams each, 4.5 to 6.6 km in all, with 7 to 17 falls and up to 4 ponds. The least
+is 0.02.
 
 The beds are dry until a `WaterBody` with the `Shape` `Terrain` fills them all.
 `docs/engine/WATER.md` has its settings. Far off the ground is drawn too coarsely to hold a
@@ -209,10 +210,10 @@ Islands that touch grow together. The sea bed shelves between others, and goes d
 far from land. A world has at most 64. `VerticalExtent` says nothing here, for each island has
 its `Height`. `Isles` needs `Smooth`: the grid of chunks shows the default island alone.
 
-Measured 2026-12-30 on a busy 24-thread desktop, engine sources optimised, the smallest of 25
-runs on one thread: an island of 2.4 km grows in 0.35 s, and the height of one place costs
-0.85 µs, against 1.8 µs on the `Island` recipe. With 20 roads and 20 pads across it that is
-1.3 µs. `engine.scene.bench.terrain-ground` measures it.
+Measured 2026-12-30 on a busy 24-thread desktop, engine sources optimised, the smallest of 15
+runs on one thread: an island of 2.4 km grows in 0.36 s, and the height of one place costs
+0.93 µs, against 1.3 µs on the `Island` recipe. With streams, 20 roads and 20 pads it is
+1.4 µs. `engine.scene.bench.terrain-ground` measures it.
 
 ## Roads and pads
 

@@ -117,7 +117,8 @@ namespace engine::scene {
 		std::vector<TerrainIsland> Islands;
 		// By island.
 		std::vector<std::shared_ptr<const IsleMap>> Maps;
-		uint64_t Seed = 0, Key = 1;
+		// `Rocks` is of what stands in the sea, and has a part of every island's own seed.
+		uint64_t Seed = 0, Rocks = 0, Key = 1;
 		double Side = 0.0;
 		float Reach = 0.0f;
 	};

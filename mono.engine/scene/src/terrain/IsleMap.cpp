@@ -63,6 +63,27 @@ namespace engine::scene {
 				}
 			}
 
+			// Water on nearly level land runs along the rows of the map, and leaves straight low
+			// ridges between. Soil that creeps for long rounds them, and leaves the hills.
+			void Settle(Ground &land) {
+				std::vector<double> gentle(land.Height.size());
+				for (const int32_t corner : Order) {
+					const auto at = size_t(corner), row = size_t(land.Side);
+					const double along = land.Height[at + 1] - land.Height[at - 1];
+					const double across = land.Height[at + row] - land.Height[at - row];
+					gentle[at] = 1.0 - Step(0.05, 0.22, Length(along, across) / (2.0 * land.Cell));
+				}
+				for (int round = 0; round < 24; ++round) {
+					Next = land.Height;
+					for (const int32_t corner : Order) {
+						const auto at = size_t(corner), row = size_t(land.Side);
+						if (gentle[at] <= 0.0) continue;
+						const double mean = 0.25 * (Next[at - 1] + Next[at + 1] + Next[at - row] + Next[at + row]);
+						land.Height[at] = Mix(Next[at], mean, 0.8 * gentle[at]);
+					}
+				}
+			}
+
 		  private:
 			static constexpr std::array<std::array<int32_t, 2>, 8> WAYS{
 				{{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, 1}, {1, -1}, {-1, -1}}
@@ -447,6 +468,7 @@ namespace engine::scene {
 			land.Rise = Thin(rise, Side, step);
 			rain.Fall(land, ROUNDS[size] / 2);
 		}
+		rain.Settle(land);
 		// The rain comes near the height that was asked for, over land the sea has cut away too.
 		double top = 0.0;
 		for (size_t at = 0; at < land.Height.size(); ++at)
@@ -471,8 +493,11 @@ namespace engine::scene {
 		const double bends = 1.0 - Step(0.8, 0.95, box);
 		if (bends > 0.0) {
 			const double wide = 21.0 * Cell, sway = 1.9 * Cell * bends;
-			const double bentX = x + sway * Noise(Seed + 11, x / wide, z / wide);
-			const double bentZ = z + sway * Noise(Seed + 12, x / wide, z / wide);
+			const double wider = 47.0 * Cell, more = 8.5 * Cell * bends;
+			const double bentX = x + sway * Noise(Seed + 11, x / wide, z / wide) +
+								 more * Noise(Seed + 13, x / wider, z / wider);
+			const double bentZ = z + sway * Noise(Seed + 12, x / wide, z / wide) +
+								 more * Noise(Seed + 14, x / wider, z / wider);
 			x = bentX, z = bentZ;
 		}
 		const double column = (x + Edge) / Cell, row = (z + Edge) / Cell;

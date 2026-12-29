@@ -64,7 +64,7 @@ namespace engine::scene {
 			scale = {
 				.Square = 32.0,
 				.Catchment = 0.02,
-				.DeepestCut = 9.0,
+				.DeepestCut = 3.8,
 				.Points = 2,
 				.Fall = 2.4,
 				.FallSpacing = 70.0,
