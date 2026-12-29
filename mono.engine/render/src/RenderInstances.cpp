@@ -5,8 +5,10 @@
 // change, and issues one call per run. `render/AGENTS.md` states the rule it
 // must keep - the runs are split but never sorted, because the blended pass's
 // order is back-to-front from the eye and reordering it is the transparency bug
-// the sort exists to prevent.
+// the sort exists to prevent. Opaque coats are the one exception: they are
+// gathered and drawn at the end, see `scatter/CoatDraws.hpp`.
 
+#include "ContentHash.hpp"
 #include "DisplayColour.hpp"
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
@@ -117,15 +119,28 @@ namespace engine::render {
 																				: nullptr;
 	}
 
-	float Renderer::Impl::ShellLayersOf(
-		const scene::SurfaceShells &shells, uint32_t slot, const glm::vec3 &eye, float &pixels
-	) {
-		pixels = 0.0f;
-		const float height = shells.Height(
-			&SlotMaterialValues[slot].Values[0], static_cast<uint32_t>(SlotMaterialValues[slot].Mask)
-		);
+	Renderer::Impl::CoatLook Renderer::Impl::CoatLookOf(const scene::SurfaceShells &shells, uint32_t slot) {
+		const float *const values = &SlotMaterialValues[slot].Values[0];
+		const auto held = static_cast<uint32_t>(SlotMaterialValues[slot].Mask);
+		CoatLook coat{.Shells = &shells, .Height = shells.Height(values, held), .Most = float(shells.Count)};
+		const StrandEntry *const entry = StrandEntryOf(slot);
+		if (entry == nullptr) return coat;
+		coat.Style = &entry->Style;
+		coat.Most = entry->Style.Layers;
+		if (shells.Points && entry->Stack.Pieces != 0) {
+			const auto pieces = std::span(entry->Stack.Feature).first(entry->Stack.Pieces);
+			// `ScatterSeen` in engine-scatter.glsl.
+			coat.Far =
+				SCATTER_TOLD_APART * std::ranges::max(pieces) * shells.PointSize(values, held) * FocalPixels;
+		}
+		return coat;
+	}
+
+	CoatSeen
+	Renderer::Impl::CoatSeenOf(const CoatLook &coat, uint32_t slot, const glm::vec3 &eye, bool pointed) {
+		CoatSeen seen;
 		const std::vector<uint32_t> &residents = SlotAt(ActiveSlot).InstanceIndices;
-		if (height <= 0.0f || ActiveInstanceWorld == nullptr || slot >= residents.size()) return 0.0f;
+		if (coat.Height <= 0.0f || ActiveInstanceWorld == nullptr || slot >= residents.size()) return seen;
 		const GpuInstance &row = ActiveInstanceWorld->Instances.Row(residents[slot]);
 		const core::Vector3 &extent = SlotMesh[slot]->Extent;
 		const float reach = glm::length(
@@ -133,20 +148,50 @@ namespace engine::render {
 		);
 		const float distance =
 			glm::length(glm::vec3{row.Position[0], row.Position[1], row.Position[2]} - eye) - reach;
-		pixels = height * FocalPixels / std::max(distance, height);
+		seen.Distance = std::max(distance, 0.0f);
+		seen.Pixels = coat.Height * FocalPixels / std::max(distance, coat.Height);
 		// A layer every pixel and a half: closer ones are not told apart.
 		constexpr float LEAST = 0.75f, SPACING = 1.5f;
-		if (pixels < LEAST) return 0.0f;
-		const scene::StrandStyle *const style = StrandStyleOf(slot);
-		const float most = style != nullptr ? style->Layers : static_cast<float>(shells.Count);
-		return std::clamp(pixels / SPACING, 1.0f, most);
+		// Its pieces are looked for a little before they are needed.
+		constexpr float AHEAD = 1.25f;
+		seen.Blurred = distance > coat.Far;
+		if (seen.Pixels < LEAST || distance > coat.Far * AHEAD) return seen;
+		if (pointed) seen.Pieces = PiecesOf(*coat.Shells, slot);
+		if (seen.Blurred) {
+			seen.Pieces = nullptr;
+			return seen;
+		}
+		seen.Layers = std::clamp(seen.Pixels / SPACING, 1.0f, coat.Most);
+		return seen;
 	}
 
-	const scene::StrandStyle *Renderer::Impl::StrandStyleOf(uint32_t slot) {
+	uint32_t Renderer::Impl::CoatedLookFor(uint32_t slot, const scene::SurfaceShells &shells, bool pointed) {
+		constexpr uint32_t NONE = std::numeric_limits<uint32_t>::max();
+		ContentHash hash;
+		hash.Add(static_cast<const void *>(SlotMesh[slot]));
+		for (const core::Name name :
+			 {SlotShader[slot], SlotMaterialTexture0[slot], SlotMaterialTexture1[slot]})
+			hash.Add(uint64_t(name.Id()));
+		hash.AddRow(std::to_array(SlotMaterialValues[slot].Values));
+		const auto count = static_cast<uint32_t>(CoatedLooks.size());
+		const auto [first, fresh] = CoatedLookOf.try_emplace(hash.Value(), count);
+		if (!fresh) {
+			uint32_t last = first->second;
+			for (uint32_t look = last; look != NONE; look = CoatedLooks[look].Next) {
+				if (SlotsShareRun(CoatedLooks[look].Slot, slot)) return look;
+				last = look;
+			}
+			CoatedLooks[last].Next = count;
+		}
+		CoatedLooks.push_back({.Slot = slot, .Coat = CoatLookOf(shells, slot), .Pointed = pointed});
+		return count;
+	}
+
+	const Renderer::Impl::StrandEntry *Renderer::Impl::StrandEntryOf(uint32_t slot) {
 		for (const core::Name name : {SlotMaterialTexture0[slot], SlotMaterialTexture1[slot]})
 			if (name.IsValid() && scene::IsStyleText(name.Text())) {
 				const StrandEntry &entry = StrandsOf(name);
-				if (entry.Texture != nullptr) return &entry.Style;
+				if (entry.Texture != nullptr) return &entry;
 			}
 		return nullptr;
 	}
@@ -181,8 +226,14 @@ namespace engine::render {
 		return nullptr;
 	}
 
-	const ScatterShapes::Sheets *Renderer::Impl::PieceSheetsOf(
-		uint32_t slot, const ScatterPoints::Set &pieces, float height, SDL_GPUTexture *pictures
+	bool Renderer::Impl::PieceSheetsOf(
+		uint32_t slot,
+		const ScatterPoints::Set &pieces,
+		float height,
+		float sight,
+		float nearest,
+		SDL_GPUTexture *pictures,
+		PieceSheets &sheets
 	) {
 		const core::Name names[2]{SlotMaterialTexture0[slot], SlotMaterialTexture1[slot]};
 		const bool second = !names[0].IsValid() || !scene::IsScatterStyle(names[0].Text());
@@ -191,33 +242,53 @@ namespace engine::render {
 			worn, SlotContentOwner[slot], SlotImageGraphWorld[slot], SlotImageGraphFallbackWorld[slot]
 		);
 		if (!PieceShapes) PieceShapes = std::make_shared<ScatterShapes>();
-		return PieceShapes->Find(
-			*this,
-			{.Text = text.Id(),
-			 .Texels = StrandsOf(text).Texture,
-			 .Pieces = pieces.Stack.Pieces,
-			 .Height = height,
-			 .Pictures = pictures,
-			 .PictureRevision = worn.IsValid() ? Textures.RevisionOf(worn, owner) : 0}
-		);
+		const ScatterStack &stack = pieces.Stack;
+		bool ready = true;
+		for (uint32_t kind = 0; kind < stack.Pieces; ++kind) {
+			sheets[kind] = nullptr;
+			if (pieces.Ends[kind] == (kind == 0 ? 0 : pieces.Ends[kind - 1]) ||
+				nearest > stack.Feature[kind] * sight)
+				continue;
+			const bool pictured = stack.Pictured[kind] && pictures != nullptr;
+			sheets[kind] = PieceShapes->Find(
+				*this,
+				{.Look = stack.Look[kind],
+				 .Piece = kind,
+				 .Tuft = stack.Tuft[kind],
+				 .Texels = StrandsOf(text).Texture,
+				 .Height = height,
+				 .Tall = stack.Tall[kind],
+				 .Pictures = pictured ? pictures : nullptr,
+				 .PictureRevision = pictured && worn.IsValid() ? Textures.RevisionOf(worn, owner) : 0,
+				 // What is told apart of a piece is half of it, but of a tuft it is a blade.
+				 .Pixels = stack.Tuft[kind] ? std::numeric_limits<float>::infinity()
+											: 2.0f * stack.Feature[kind] * sight / SCATTER_TOLD_APART /
+												  std::max(nearest, 1e-3f)}
+			);
+			ready = ready && sheets[kind] != nullptr;
+		}
+		return ready;
 	}
 
 	const Renderer::Impl::StrandEntry &Renderer::Impl::StrandsOf(core::Name name) {
-		++StrandClock;
 		if (const auto held = Strands.find(name.Id()); held != Strands.end()) {
-			held->second.Used = StrandClock;
+			held->second.Used = FrameCounter;
 			return held->second;
 		}
-		// An editor makes a new text for each step of a slider, so the oldest go again.
+		// An editor makes a new text for each step of a slider, so the oldest go again. Those of the
+		// picture stay, however many it wears.
 		constexpr size_t MOST = 256;
+		constexpr uint64_t IDLE_FRAMES = 60;
 		if (Strands.size() >= MOST) {
 			const auto oldest =
 				std::ranges::min_element(Strands, {}, [](const auto &entry) { return entry.second.Used; });
-			if (oldest->second.Texture != nullptr) gpu::ReleaseTexture(Device, oldest->second.Texture);
-			Strands.erase(oldest);
+			if (oldest->second.Used + IDLE_FRAMES < FrameCounter) {
+				if (oldest->second.Texture != nullptr) gpu::ReleaseTexture(Device, oldest->second.Texture);
+				Strands.erase(oldest);
+			}
 		}
 		StrandEntry &entry = Strands[name.Id()];
-		entry.Used = StrandClock;
+		entry.Used = FrameCounter;
 		std::string problem;
 		std::vector<float> texels;
 		uint32_t width = 0;
@@ -624,15 +695,20 @@ namespace engine::render {
 		float layerCurve = 0.0f, finValues = 0.0f;
 		const ShaderVariant *fins = nullptr;
 		uint32_t finInstance = 0;
+		// Whether the next draws take their rows from `finInstance` on in the stream of `Coats`.
+		bool gathered = false;
 		// The pieces the slices of a scattered part show, each a quad of its own, and the
 		// variant that draws them until they stand. Null for a coat the slices cut out of the
 		// mesh.
 		const ScatterPoints::Set *pieces = nullptr;
 		const ShaderVariant *pieceShader = nullptr;
-		// How tall the coat of pieces is in metres and in pixels where it is nearest, how many
-		// metres a length of 1 is, how far round its standing quads reach, and the most slices a
-		// piece gets.
-		float pieceHeight = 0.0f, piecePixels = 0.0f, pieceSize = 1.0f, pieceRound = 0.0f, pieceLayers = 0.0f;
+		// `CoatSeen::Blurred` of the next draws.
+		bool coatBlurred = false;
+		// How tall the coat of pieces is in metres and in pixels where it is nearest, how far that
+		// is, how many metres a length of 1 is, how far round its standing quads reach, and the most
+		// slices a piece gets.
+		float pieceHeight = 0.0f, piecePixels = 0.0f, pieceNearest = 0.0f, pieceSize = 1.0f,
+			  pieceRound = 0.0f, pieceLayers = 0.0f;
 		const bool blended =
 			ActiveFamily == PipelineFamily::Transparent || ActiveFamily == PipelineFamily::HdrTransparent;
 		// One draw for one range of one mesh, over `run` consecutive instances. A
@@ -675,7 +751,8 @@ namespace engine::render {
 				);
 			}
 			const core::Name &texture = names.Colour;
-			const ScatterShapes::Sheets *sheets = nullptr;
+			PieceSheets sheets{};
+			bool baked = false;
 			bool sheetsFirst = true;
 			// The shader's own two textures, for what follows a draw that had others there.
 			SDL_GPUTextureSamplerBinding own[2]{};
@@ -684,11 +761,17 @@ namespace engine::render {
 				const WornMaterial &look = wornBy(names, slot);
 				if (pieceShader != nullptr) {
 					sheetsFirst = scene::IsScatterStyle(SlotMaterialTexture0[slot].Text());
-					sheets = PieceSheetsOf(
-						slot, *pieces, pieceHeight / pieceSize, sheetsFirst ? look.Material1 : look.Material0
+					baked = PieceSheetsOf(
+						slot,
+						*pieces,
+						pieceHeight / pieceSize,
+						SCATTER_TOLD_APART * pieceSize * FocalPixels,
+						pieceNearest,
+						sheetsFirst ? look.Material1 : look.Material0,
+						sheets
 					);
 				}
-				if (sheets == nullptr) {
+				if (!baked) {
 					// The slices look the pieces up themselves until their pictures are there.
 					pieces = nullptr;
 					pieceShader = nullptr;
@@ -813,7 +896,7 @@ namespace engine::render {
 					static_cast<float>(materialValues.Mask),
 					look.Material0 != nullptr ? 1.0f : 0.0f,
 					look.Material1 != nullptr ? 1.0f : 0.0f,
-					pieces != nullptr ? 1.0f : 0.0f
+					pieces != nullptr || coatBlurred ? 1.0f : 0.0f
 				};
 				uniforms.Transmission = glm::vec4{
 					SlotIndexOfRefraction[slot],
@@ -927,7 +1010,9 @@ namespace engine::render {
 						run,
 						range.FirstIndex,
 						range.VertexOffset,
-						picks == nullptr ? slot : picks->Before[slot]
+						gathered		   ? finInstance
+						: picks == nullptr ? slot
+										   : picks->Before[slot]
 					);
 				}
 				calls++;
@@ -947,11 +1032,6 @@ namespace engine::render {
 				encoder.Pipeline(Graphics.For(pipeline, ActiveFormats));
 				SDL_GPUBuffer *const rows[] = {pieces->Points, Meshes.Indices()};
 				encoder.VertexStorage(6, rows, 2);
-				const SDL_GPUTextureSamplerBinding baked[2]{
-					{(*sheets)[sheetsFirst ? 0 : 1], Textures.Sampler()},
-					{(*sheets)[sheetsFirst ? 1 : 0], Textures.Sampler()},
-				};
-				encoder.FragmentSamplers(11, baked, 2);
 				// A slice every pixel and a half: closer ones are not told apart.
 				constexpr float SPACING = 1.5f;
 				PieceValues values{.Values = vertexValues};
@@ -964,7 +1044,15 @@ namespace engine::render {
 					const uint32_t first = kind == 0 ? 0 : pieces->Ends[kind - 1];
 					const uint32_t many = pieces->Ends[kind] - first;
 					// `ScatterSeen` in engine-scatter.glsl says when the ground shows it instead.
-					values.Sight.z = 0.9f * pieces->Stack.Feature[kind] * pieceSize * FocalPixels;
+					values.Sight.z =
+						SCATTER_TOLD_APART * pieces->Stack.Feature[kind] * pieceSize * FocalPixels;
+					// None are there, or all of them would fold up.
+					if (sheets[kind] == nullptr) continue;
+					const SDL_GPUTextureSamplerBinding shown[2]{
+						{(*sheets[kind])[sheetsFirst ? 0 : 1], Textures.Sampler()},
+						{(*sheets[kind])[sheetsFirst ? 1 : 0], Textures.Sampler()},
+					};
+					encoder.FragmentSamplers(11, shown, 2);
 					const float slabs = std::ceil(
 						std::clamp(
 							piecePixels * pieces->Stack.Tall[kind] / SPACING,
@@ -973,14 +1061,13 @@ namespace engine::render {
 						) /
 						float(ScatterShapes::SLICES)
 					);
-					if (many == 0) continue;
 					values.Pieces = {float(first), float(many), slabs, pieceRound};
 					// The stage for plain vertices, whatever the mesh is.
 					encoder.VertexUniform(1, &values, sizeof(values));
 					const uint32_t quads = many * (uint32_t(slabs) + (fins != nullptr ? 1u : 0u));
-					encoder.Corners(quads * 6, 1, finInstance);
+					encoder.Corners(quads * 6, run, finInstance);
 					calls++;
-					if (tallyTriangles) triangles += uint64_t(quads) * 2;
+					if (tallyTriangles) triangles += uint64_t(quads) * 2 * run;
 				}
 				encoder.Pipeline(Graphics.For(bound, ActiveFormats));
 				encoder.FragmentSamplers(11, own, 2);
@@ -1020,7 +1107,8 @@ namespace engine::render {
 				calls++;
 				if (tallyTriangles) triangles += static_cast<uint64_t>(range.IndexCount * 2) * run;
 			}
-			if (firstTile && visibilityPass == VisibilityPass::MainCamera) {
+			// Gathered parts are no neighbours, and have been counted one by one.
+			if (firstTile && !gathered && visibilityPass == VisibilityPass::MainCamera) {
 				if (forcedArguments != nullptr)
 					RecordVisibilityCandidate(slot, run);
 				else if (indirect == nullptr)
@@ -1177,16 +1265,26 @@ namespace engine::render {
 		const bool layered = lighting != nullptr && (blended || ActiveFamily == PipelineFamily::Opaque ||
 													 ActiveFamily == PipelineFamily::HdrOpaque ||
 													 ActiveFamily == PipelineFamily::GBuffer);
+		// The variant that stands quads on a slot's skin, or null where the pass has none.
+		const auto finsOf = [&](uint32_t at) -> const ShaderVariant * {
+			if (!layered || blended || DrawPacketCapture != nullptr) return nullptr;
+			const auto found = ShaderVariants.find(ShaderVariantKey(SlotShader[at], SlotShaderOwner[at]));
+			if (found == ShaderVariants.end()) return nullptr;
+			const bool gbuffer = ActiveFamily == PipelineFamily::GBuffer;
+			return (gbuffer ? found->second.FinGBuffer : found->second.Fin) != nullptr ? &found->second
+																					   : nullptr;
+		};
 		// Sets what `emitOne` draws of a slot's coat, after `bindMesh`.
-		const auto dress = [&](const scene::SurfaceShells *shells, uint32_t at, float layers, float pixels) {
+		const auto dress = [&](const CoatLook &coat, uint32_t at, const CoatSeen &seen) {
 			shellLayers = 0.0f;
 			fins = nullptr;
 			pieces = nullptr;
 			pieceShader = nullptr;
 			pieceHeight = 0.0f;
-			if (!layered || shells == nullptr || vertexValuesSlot < 0) return;
-			shellLayers = layers;
-			const scene::StrandStyle *const style = StrandStyleOf(at);
+			coatBlurred = seen.Blurred;
+			if (!layered || coat.Shells == nullptr || vertexValuesSlot < 0) return;
+			shellLayers = seen.Layers;
+			const scene::StrandStyle *const style = coat.Style;
 			layerCurve = style != nullptr ? style->LayerCurve : 0.0f;
 			// Along lying hair an edge is one strand, and a fin of one strand is a plate.
 			const float reach = style == nullptr ? 1.0f : style->Lying >= 0.5f ? 0.0f : style->Fins;
@@ -1194,26 +1292,73 @@ namespace engine::render {
 			finValues = round * 4.0f + 1.0f + (style != nullptr ? style->Accent : 0.0f);
 			// Below this the layers stand closer than a fin could show.
 			constexpr float LEAST_FIN_PIXELS = 6.0f;
-			if (blended || DrawPacketCapture != nullptr) return;
-			const auto found = ShaderVariants.find(ShaderVariantKey(SlotShader[at], SlotShaderOwner[at]));
-			if (found == ShaderVariants.end()) return;
-			const bool gbuffer = ActiveFamily == PipelineFamily::GBuffer;
-			if ((gbuffer ? found->second.FinGBuffer : found->second.Fin) == nullptr) return;
-			if (layers > 0.0f) pieces = PiecesOf(*shells, at);
+			const ShaderVariant *const variant = finsOf(at);
+			if (variant == nullptr) return;
+			pieces = static_cast<const ScatterPoints::Set *>(seen.Pieces);
 			if (pieces != nullptr) {
-				pieceShader = &found->second;
+				pieceShader = variant;
 				const auto &values = SlotMaterialValues[at];
-				const auto held = static_cast<uint32_t>(values.Mask);
-				pieceHeight = shells->Height(&values.Values[0], held);
-				pieceSize = shells->PointSize(&values.Values[0], held);
-				piecePixels = pixels;
+				pieceHeight = coat.Height;
+				pieceSize = coat.Shells->PointSize(&values.Values[0], static_cast<uint32_t>(values.Mask));
+				piecePixels = seen.Pixels;
+				pieceNearest = pieceHeight * FocalPixels / piecePixels;
 				pieceRound = round / 63.0f;
-				pieceLayers = style != nullptr ? style->Layers : float(shells->Count);
+				pieceLayers = coat.Most;
 			}
 			// The fins of a surface with pieces know nothing but pieces.
-			if (round > 0.0f && pixels >= LEAST_FIN_PIXELS && (!shells->Points || pieces != nullptr))
-				fins = &found->second;
+			if (round > 0.0f && seen.Pixels >= LEAST_FIN_PIXELS &&
+				(!coat.Shells->Points || pieces != nullptr))
+				fins = variant;
 		};
+		// Draws all of a mesh for `instances` rows that look like the slot `at`.
+		const auto emitMesh = [&](const MeshEntry &mesh,
+								  uint32_t at,
+								  uint32_t instances,
+								  bool simpleShadow,
+								  uint32_t materialSamplerCount) {
+			const core::Name texture = SlotTexture[at];
+			if (mesh.Runs.empty()) {
+				// A mesh with no materials of its own - every built-in.
+				emit(
+					mesh.Whole,
+					texture,
+					{1.0f, 1.0f, 1.0f, 1.0f},
+					at,
+					instances,
+					simpleShadow,
+					materialSamplerCount,
+					nullptr,
+					0,
+					true
+				);
+				return;
+			}
+			for (size_t index = 0; index < mesh.Runs.size(); index++) {
+				// **The instance's texture wins when it has one.** That is
+				// what a `Material`'s `ColorMap` means: an imported mesh's own
+				// per-material sheets are the default, and a part may
+				// replace all of them at once.
+				emit(
+					mesh.Runs[index],
+					texture.IsValid() ? texture : mesh.Textures[index],
+					mesh.Colours[index],
+					at,
+					instances,
+					simpleShadow,
+					materialSamplerCount,
+					nullptr,
+					0,
+					true
+				);
+			}
+		};
+		// Coated parts are gathered on the way and drawn when all plain ones are. Blended ones have
+		// to stay in their order.
+		const bool gathers =
+			layered && !blended && picks == nullptr && indirect == nullptr && DrawPacketCapture == nullptr;
+		Coats.Clear();
+		CoatedLooks.clear();
+		CoatedLookOf.clear();
 		while (slot < first + count) {
 			// **A filtered-out slot ends the run and is stepped over.** The draw
 			// list is not re-ordered for it: the order is shared by every view
@@ -1308,10 +1453,11 @@ namespace engine::render {
 					lodIndex < Lod.SelectedLevels.size() ? Lod.SelectedLevels[lodIndex] : 0;
 				const bool simpleShadow = lighting == nullptr && SlotShadowDetail[slot] == 0;
 				const scene::SurfaceShells *const shells = layered ? ShellsOf(slot) : nullptr;
-				float shellPixels = 0.0f;
-				const float shellCount =
-					shells != nullptr ? ShellLayersOf(*shells, slot, glm::vec3(lighting->Eye), shellPixels)
-									  : 0.0f;
+				const CoatLook coat = shells != nullptr ? CoatLookOf(*shells, slot) : CoatLook{};
+				const CoatSeen seen =
+					shells != nullptr
+						? CoatSeenOf(coat, slot, glm::vec3(lighting->Eye), finsOf(slot) != nullptr)
+						: CoatSeen{};
 				for (uint32_t level = 0; level < draw.LevelCount; ++level) {
 					const LodDrawLevel &levelDraw = draw.Levels[level];
 					const MeshEntry &mesh = *levelDraw.Mesh;
@@ -1325,7 +1471,7 @@ namespace engine::render {
 							SlotTwoSided[slot]
 						))
 						continue;
-					dress(shells, slot, levelDraw.Billboard ? 0.0f : shellCount, shellPixels);
+					dress(coat, slot, levelDraw.Billboard ? CoatSeen{} : seen);
 					// Fins have no arguments of the device's, so the level this side picked has them.
 					if (level != selectedLevel || levelDraw.Billboard) {
 						fins = nullptr;
@@ -1371,7 +1517,6 @@ namespace engine::render {
 				continue;
 			}
 			const MeshEntry *const mesh = SlotMesh[slot];
-			const core::Name texture = SlotTexture[slot];
 
 			// **The shader joins what ends a run, because it is a pipeline.** A
 			// pipeline bind is per draw at best, so two instances drawn through
@@ -1438,6 +1583,18 @@ namespace engine::render {
 				continue;
 			}
 
+			if (gathers && shells != nullptr) {
+				const uint32_t look = CoatedLookFor(slot, *shells, finsOf(slot) != nullptr);
+				const CoatedLook &coated = CoatedLooks[look];
+				const glm::vec3 eye(lighting->Eye);
+				for (uint32_t part = slot; part < slot + run; ++part)
+					Coats.Add(look, part, CoatSeenOf(coated.Coat, part, eye, coated.Pointed));
+				if (visibilityPass == VisibilityPass::MainCamera) RecordVisibilityDraw(slot, run);
+				slotRun++;
+				slot += run;
+				continue;
+			}
+
 			// **Bound per run and only where it changes.** A scene with no
 			// custom shaders never enters this branch, and one where every part
 			// wears the same one binds twice: once here and once on the way out.
@@ -1453,25 +1610,27 @@ namespace engine::render {
 				continue;
 			}
 
-			// A coat takes as many layers as its nearest part needs, so a run of them is drawn in
-			// pieces that need about as many.
+			// A run is cut where the coat changes: parts of one size share their pieces, and parts
+			// about as far away the number of layers.
+			const bool coated = layered && shells != nullptr;
+			const CoatLook coat = coated ? CoatLookOf(*shells, slot) : CoatLook{};
+			const bool pointed = coated && finsOf(slot) != nullptr;
+			const auto seenFrom = [&](uint32_t at) {
+				return coated ? CoatSeenOf(coat, at, glm::vec3(lighting->Eye), pointed) : CoatSeen{};
+			};
+			CoatSeen next = seenFrom(slot);
 			for (uint32_t part = slot; part < slot + run;) {
 				uint32_t members = slot + run - part;
-				if (layered && shells != nullptr) {
-					const glm::vec3 eye(lighting->Eye);
-					float pixels = 0.0f, other = 0.0f;
-					float layers = ShellLayersOf(*shells, part, eye, pixels);
-					const auto step = [](float value) { return std::ceil(std::log2(value + 1.0f)); };
-					members = 1;
-					// Pieces are of one part, as parts of one mesh have sizes of their own.
-					const bool alone = shells->Points;
-					for (const float share = step(layers); !alone && part + members < slot + run; ++members) {
-						const float next = ShellLayersOf(*shells, part + members, eye, other);
-						if (step(next) != share) break;
-						layers = std::max(layers, next);
-						pixels = std::max(pixels, other);
+				if (coated) {
+					CoatSeen seen = next;
+					for (members = 1; part + members < slot + run; ++members) {
+						// A slot with no row draws nothing, so it cuts nothing.
+						if (rowsOf(part + members, 1) == 0) continue;
+						next = seenFrom(part + members);
+						if (!seen.Joins(next)) break;
+						seen.Take(next);
 					}
-					dress(shells, part, layers, pixels);
+					dress(coat, part, seen);
 				}
 				const uint32_t instances =
 					indirect != nullptr || shells == nullptr ? phaseInstances : rowsOf(part, members);
@@ -1480,46 +1639,43 @@ namespace engine::render {
 					continue;
 				}
 				finInstance = picks == nullptr ? part : picks->Before[part];
-				if (mesh->Runs.empty()) {
-					// A mesh with no materials of its own - every built-in.
-					emit(
-						mesh->Whole,
-						texture,
-						{1.0f, 1.0f, 1.0f, 1.0f},
-						part,
-						instances,
-						simpleShadow,
-						materialSamplerCount,
-						nullptr,
-						0,
-						true
-					);
-				} else {
-					for (size_t index = 0; index < mesh->Runs.size(); index++) {
-						// **The instance's texture wins when it has one.** That is
-						// what a `Material`'s `ColorMap` means: an imported mesh's own
-						// per-material sheets are the default, and a part may
-						// replace all of them at once.
-						emit(
-							mesh->Runs[index],
-							texture.IsValid() ? texture : mesh->Textures[index],
-							mesh->Colours[index],
-							part,
-							instances,
-							simpleShadow,
-							materialSamplerCount,
-							nullptr,
-							0,
-							true
-						);
-					}
-				}
-				dress(nullptr, part, 0.0f, 0.0f);
+				emitMesh(*mesh, part, instances, simpleShadow, materialSamplerCount);
+				dress({}, part, {});
 				part += members;
 			}
 
 			slotRun++;
 			slot += run;
+		}
+
+		if (!Coats.Empty()) {
+			const std::span<const CoatDraws::Draw> draws = Coats.Sort();
+			if (SDL_GPUBuffer *const rows = Coats.Send(Device, SlotAt(ActiveSlot).InstanceIndices)) {
+				BindInstanceBuffers(pass, rows);
+				gathered = true;
+				for (const CoatDraws::Draw &draw : draws) {
+					const CoatedLook &look = CoatedLooks[draw.Look];
+					const core::Name shader = SlotShader[look.Slot], owner = SlotShaderOwner[look.Slot];
+					const MeshEntry &mesh = *SlotMesh[look.Slot];
+					const TargetPipeline variant = VariantFor(shader, owner);
+					uint32_t materialSamplerCount = 12;
+					if (!bindMesh(
+							mesh,
+							variant != nullptr ? variant : base,
+							shader,
+							owner,
+							materialSamplerCount,
+							SlotTwoSided[look.Slot]
+						))
+						continue;
+					dress(look.Coat, look.Slot, draw.Seen);
+					finInstance = draw.First;
+					emitMesh(mesh, look.Slot, draw.Count, false, materialSamplerCount);
+					dress({}, look.Slot, {});
+				}
+				gathered = false;
+				BindInstanceBuffers(pass);
+			}
 		}
 
 		// Put the pass's own pipeline back - see `base` above - unless the

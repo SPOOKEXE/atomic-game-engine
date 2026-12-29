@@ -515,3 +515,79 @@ TEST_CASE("pieces found ahead are the pieces the slices show", "[render][gpu][.]
 	const Shown slices = show("many", true, false), points = show("many", false, false);
 	CHECK(points.Triangles == slices.Triangles);
 }
+
+// Parts of one stack and one size share their pieces, and so a draw. What tells the parts apart here is
+// a wind that nobody sees.
+TEST_CASE("parts that share their pieces share a draw and look the same", "[render][gpu][.]") {
+	Stage stage(640, 480);
+	REQUIRE(stage.Fixture.Render.AddMesh(core::Name("shells.ball"), Ball()));
+	const auto layout = Install(stage, "engine.Scatter");
+	stage.View.Camera.FieldOfViewRadians = 0.6f;
+	stage.View.Lighting.Direct = {1.0f, 0.95f, 0.85f};
+	stage.View.Lighting.Ambient = stage.View.Lighting.OutdoorAmbient = {0.25f, 0.27f, 0.3f};
+	stage.View.Lighting.Direction = core::Vector3{0.6f, -0.7f, -0.5f}.Unit();
+	stage.Use(Raster());
+	// Two sizes of nine by turns, further and further away, each turned its own way. No two neighbours
+	// could share a draw, so all of them have to be gathered.
+	constexpr int EACH = 9;
+	for (int index = 0; index < 2 * EACH; ++index) {
+		const bool large = index % 2 != 0;
+		const int place = index / 2;
+		const float far = 5.0f + 1.4f * float(place);
+		const float along = (float(place % 3) - 1.0f) * 0.14f * far;
+		const glm::quat turned = glm::normalize(glm::quat(0.8f, 0.1f * float(index), -0.4f, 0.2f));
+		stage.Add({along, (large ? 0.1f : -0.1f) * far, -far}, turned, {2, 2}, {0.42f, 0.4f, 0.38f});
+		scene::DrawInstance &ball = stage.Rows.back();
+		ball.Mesh = core::Name("shells.ball");
+		ball.HalfExtent = core::Vector3{1, 1, 1} * (large ? 0.4f : 0.3f);
+		ball.Shader = core::Name("engine.Scatter");
+		ball.MaterialTexture0 = core::Name(
+			"scatter:piece=Leaf;shape=Ring;spacing=0.3;density=0.7;height=0.8;count=6;width=0.9;"
+			"root=0.05,0.2,0.05;tip=0.2,0.6,0.1|piece=Lawn;shape=Tuft;height=0.5;spacing=0.12;"
+			"root=0.05,0.15,0.03;tip=0.3,0.6,0.1"
+		);
+	}
+	const auto set = [&](scene::DrawInstance &ball, const char *name, float value) {
+		const uint32_t at = layout.Find(name)->Offset;
+		ball.MaterialParameters[at] = value;
+		ball.MaterialParameterMask = static_cast<uint16_t>(ball.MaterialParameterMask | 1u << at);
+	};
+	struct Shown {
+		HdrImage Image;
+		uint64_t Triangles = 0;
+		uint32_t Draws = 0;
+	};
+	const auto show = [&](const char *name, float size, bool together) {
+		for (size_t index = 0; index < stage.Rows.size(); ++index) {
+			scene::DrawInstance &ball = stage.Rows[index];
+			ball.MaterialParameterMask = 0;
+			set(ball, "size", size);
+			set(ball, "height", 0.2f);
+			set(ball, "wind", together ? 0.0f : 1e-7f * float(index));
+		}
+		// The pieces stand once nothing changes for a while.
+		Shown shown;
+		for (int tries = 0, still = 0; tries < 2000 && still < 40; ++tries) {
+			const auto drawn = stage.Draw();
+			still = drawn.Triangles == shown.Triangles ? still + 1 : 0;
+			shown.Triangles = drawn.Triangles;
+			shown.Draws = drawn.DrawCalls;
+			SDL_Delay(1);
+		}
+		shown.Image = stage.Capture("image-export");
+		shown.Image.Save(std::string("shared-") + name + (together ? "" : "-alone"));
+		return shown;
+	};
+	const Shown alone = show("near", 0.6f, false), together = show("near", 0.6f, true);
+	const float apart = DisplayError(together.Image, alone.Image);
+	INFO(apart << " apart, " << together.Draws << " draws together and " << alone.Draws << " alone");
+	CHECK(Look(together.Image).Covered > 5000);
+	CHECK(apart < 0.002f);
+	CHECK(together.Draws * 2 < alone.Draws);
+
+	// Pieces too small to be told apart are left out, and then size cuts no draw either.
+	const Shown small = show("small", 0.01f, true);
+	INFO(small.Draws << " draws and " << small.Triangles << " triangles for small pieces");
+	CHECK(small.Draws < together.Draws);
+	CHECK(small.Triangles < together.Triangles);
+}

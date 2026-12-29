@@ -1910,6 +1910,13 @@ joint-chain-stress frames="600": (build "client")
 crowd-stress frames="600": (build "client")
     ./{{build}}/client/client --headless --script builtin_demos/CrowdStress/CrowdStress.luau --frames {{frames}} --stats
 
+# Balls in stacks of biomes on a meadow, thousands of each. `attributes` turns one thing up at a
+# time; the scene's first lines say what there is.
+[group('stress')]
+[doc("Run many parts that wear stacks of biomes.")]
+scatter-stress attributes="Balls=4096" frames="600": (build "client")
+    ./{{build}}/client/client --headless --script builtin_demos/ScatterStress/ScatterStress.luau --frames {{frames}} --stats --flag "demo.attributes={{attributes}}"
+
 # The crowd's authority tick with 300 walkers and tiers off, then on: prints
 # the tick and `character.step` per tick and the tier counts for the preset it
 # ran on. Use the release preset for numbers worth quoting.

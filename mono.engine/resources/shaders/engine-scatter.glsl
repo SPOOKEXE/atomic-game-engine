@@ -13,6 +13,10 @@
 
 #include "engine-scatter-shape.glsl"
 
+// What a tuft, a shingle and any other piece look like from far off: where between the colours of its
+// root and its tip, and how much of the light they lose. Fitted to the ready stacks seen from close by.
+const vec2 FAR_TUFT = vec2(0.42, 0.85), FAR_SCALE = vec2(0.55, 0.1), FAR_PIECE = vec2(0.35, 0.3);
+
 // How much of a piece is told apart. Finer than a pixel and a half it is a colour on the ground.
 float ScatterSeen(ScatterPiece p, float pixel) {
 	float feature = p.Shape == SHELL_SHAPE_TUFT ? p.Spacing / p.Count * 1.4 : p.Spacing * p.Width * 0.5;
@@ -24,8 +28,9 @@ float ScatterGap(Shell k, float most) {
 	return k.Height / clamp(k.Height / max(k.Pixel, 1e-6) / 1.5, 1.0, most);
 }
 
-// Whether the engine draws each piece of this part by itself, found ahead by `scatter-points.glsl`.
-// It does so for a surface with `#pragma points` once it knows them all.
+// Whether the skin has no pieces to look for: the engine draws each of them by itself, found ahead by
+// `scatter-points.glsl`, or the part is so far off that none is told apart. The first is so for a surface
+// with `#pragma points` once the engine knows them all.
 bool ScatterPointed() {
 	return lighting.ParameterState.w > 0.5;
 }
@@ -57,13 +62,13 @@ bool ReadScatterBlade(sampler2D shape, int row, int fine, int level, vec4 tuft, 
 Scattered ReadScatterPoint(sampler2D shape, sampler2D look, Shell k, vec4 seat, vec4 own, inout float farther) {
 	Scattered made = Scattered(false, vec3(0.0), vec3(0.0), 0.0, 1.0, vec4(0.0));
 	ivec2 size = textureSize(shape, 0);
-	int tile = size.x / int(SCATTER_SHAPE_LAYERS), row = int(seat.w);
-	vec2 tiles = vec2(SCATTER_SHAPE_LAYERS, size.y / tile);
+	int tile = size.y / int(SCATTER_SHAPE_VARIANTS), row = int(seat.w);
+	vec2 tiles = vec2(size.x / tile, SCATTER_SHAPE_VARIANTS);
 	bool tufted = own.z < 0.0;
 	float gap = floor(abs(own.w)) / 4000.0;
 	// Coarse where texels are fine, and where slices stand further apart than the baked ones reach.
 	vec2 x = dFdx(seat.xy), y = dFdy(seat.xy);
-	float texels = 0.5 * log2(max(min(dot(x, x), dot(y, y)), 1e-10)) + log2(float(tile) * 0.5);
+	float wide = sqrt(max(min(dot(x, x), dot(y, y)), 1e-10)), texels = log2(wide * float(tile) * 0.5);
 	float apart = tufted ? 0.0 : ceil(log2(gap * SCATTER_SHAPE_LAYERS / SCATTER_SHAPE_DEEP));
 	int level = int(clamp(max(floor(texels + 0.5), apart), 0.0, SCATTER_SHAPE_LEVELS - 1.0));
 	float step_ = exp2(float(level)), edge = step_ / float(tile);
@@ -105,6 +110,11 @@ Scattered ReadScatterPoint(sampler2D shape, sampler2D look, Shell k, vec4 seat, 
 		worn = textureLod(look, uv, float(level));
 		slope = (cut.yz / cut.a * 2.0 - 1.0) * SCATTER_SHAPE_SLOPE;
 	}
+	// A piece a few pixels across has one place to stand for all of it. A steep side or a dark foot
+	// there would be a black dot, so it gets as flat and as light as the whole is.
+	float blurred = smoothstep(0.25, 1.0, wide);
+	slope *= 1.0 - blurred;
+	worn.a = mix(worn.a, max(worn.a, 0.8), blurred);
 	vec3 right, ahead;
 	ScatterFrame(SHELL_TURN * k.N, right, ahead);
 	float turn = (fract(seat.w) - 0.05) / 0.9 * 6.2831853;
@@ -170,7 +180,12 @@ Scattered ReadScatter(sampler2D from, sampler2D pictures, bool pictured, Shell k
 			if (tufted || scaled) {
 				made.Ground = mix(made.Ground, vec4(p.Root, 1.0), covers * seen * 0.8);
 			}
-			made.Ground = mix(made.Ground, vec4(mix(p.Root, p.Tip, 0.55), 1.0), covers * (1.0 - seen));
+			// Too fine to be told apart it is its mean colour, and as dark as its own shade makes it: the
+			// foot of a thing takes more of the picture than its top, and grass is mostly gaps.
+			float blurred = covers * (1.0 - seen);
+			float tone = tufted ? FAR_TUFT.x : scaled ? FAR_SCALE.x : FAR_PIECE.x;
+			made.Ground = mix(made.Ground, vec4(mix(p.Root, p.Tip, tone), 1.0), blurred);
+			shade *= 1.0 - blurred * (tufted ? FAR_TUFT.y : scaled ? FAR_SCALE.y : FAR_PIECE.y);
 		}
 		// Pieces drawn by themselves cover the skin, and what is seen between them needs no more.
 		if (under || seen <= 0.02 || pointed) continue;

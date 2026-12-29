@@ -28,6 +28,10 @@
 namespace engine::render {
 	struct MeshEntry;
 
+	// A piece is told apart until a pixel is this share of what has to be told apart of it:
+	// `ScatterSeen` in engine-scatter.glsl.
+	inline constexpr float SCATTER_TOLD_APART = 0.9f;
+
 	// One piece in the buffer; `fin-corner.glsl` takes it apart.
 	struct ScatterPoint {
 		// Where it stands, in the space of the mesh times the scale of the instance.
@@ -49,6 +53,11 @@ namespace engine::render {
 		// Of each piece, tallest first: its share of the height, how far apart they stand, and how
 		// large what has to be told apart of it is, both as shares of the size.
 		std::array<float, scene::MAXIMUM_SCATTER_PIECES> Tall{}, Spacing{}, Feature{};
+		// And a number for all that says what it looks like, whatever stack it is in: equal ones share
+		// their pictures. What says where it stands is left out.
+		std::array<uint64_t, scene::MAXIMUM_SCATTER_PIECES> Look{};
+		// Whether it is a tuft, and whether it wears one of the Material's pictures.
+		std::array<bool, scene::MAXIMUM_SCATTER_PIECES> Tuft{}, Pictured{};
 
 		static ScatterStack Of(std::span<const float> texels);
 	};
@@ -57,6 +66,8 @@ namespace engine::render {
 	  public:
 		// More pieces than these on one part are left to the slices.
 		static constexpr uint32_t MOST_POINTS = 1u << 18;
+		// More passes than these in one frame would hold it up when many new parts come into view.
+		static constexpr uint32_t MOST_PASSES = 24;
 
 		struct Ask {
 			const MeshEntry &Mesh;
@@ -102,6 +113,8 @@ namespace engine::render {
 		bool Run(RendererAccess::Impl &state, const Ask &ask, Entry &entry, uint32_t points);
 		void Collect(RendererAccess::Impl &state, const Ask &ask, Entry &entry);
 		static void Drop(SDL_GPUDevice *device, Entry &entry);
+		// Whether this frame may have one more pass.
+		bool Affords(uint64_t frame);
 		// Forgets what no picture has worn for some seconds.
 		void Trim(RendererAccess::Impl &state);
 
@@ -109,6 +122,9 @@ namespace engine::render {
 		// For plain vertices and for packed ones.
 		std::array<SDL_GPUComputePipeline *, 2> Pipelines{};
 		uint64_t Trimmed = 0;
+		// How many passes the last frame that had one had.
+		uint64_t PassFrame = 0;
+		uint32_t Passes = 0;
 		bool Broken = false;
 	};
 }

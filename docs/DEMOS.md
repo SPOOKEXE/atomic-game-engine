@@ -69,7 +69,7 @@ the server or Studio with `--flag demo.attributes=NAME=VALUE,NAME=VALUE`.
 | `VirtualHands` | Two hands from another program, 21 points each, and a lamp that a pinch lights. Run it with `--device-bridge 8740`, and feed it with `python3 scripts/devices/hand_tracker.py --synthetic 60`. |
 | `InputActions` | A crane yard: walking and driving are two contexts of one action map, the panel shows what each action is bound to on the device used last, and two buttons rebind an action and turn holding into pressing. |
 | `IceThrone` | A dark palace of ice to walk through: a long hall with armoured horsemen round a medallion, opened runic doors, and a throne room under a vault hung with crystals, where a queen of ice rises and casts. The player is a visitor in a hooded cloak. Its models were made in Blender and lie in its folder. Mist, moon shafts and the grading are two render passes of its own. |
-| `CrowdStress`, `JointChainStress`, `ReplicationStress`, `StressPhysics`, `StressParticles`, `StressScripts`, `StressChurn` | Load scenes, one per system. |
+| `CrowdStress`, `ScatterStress`, `JointChainStress`, `ReplicationStress`, `StressPhysics`, `StressParticles`, `StressScripts`, `StressChurn` | Load scenes, one per system. |
 
 ## Demo GIFs
 

@@ -109,7 +109,9 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 ## Draw order and culling
 
 - `DrawSlots` splits runs and never sorts them. The blended order is back to front
-  from the eye, and one rule holds for every pass.
+  from the eye, and one rule holds for every pass. The one exception is opaque coats,
+  fur and scattered pieces: a coat costs several draws, so `CoatDraws` gathers them
+  from anywhere in the pass and draws them after the plain parts, nearest first.
 - Shadow and surface passes draw the whole scene. Screen passes draw the culled
   set. Cull a caster to the eye and its shadow vanishes at the screen edge. The
   near sun cascade skips casters outside its own side planes, never its near or

@@ -20,18 +20,28 @@ namespace engine::render {
 			int32_t Piece, Pictured, Look;
 		};
 
-		// A piece is 128 texels wide where the stack has room for that. The sheets of six pieces
-		// take 42 MB, those of one take 7.
-		uint32_t ShapeTile(uint32_t pieces) {
-			constexpr uint32_t WIDEST = 128, NARROWEST = 48, HIGHEST = 1536, STEP = 16;
-			return std::clamp(HIGHEST / (pieces * ScatterShapes::VARIANTS) / STEP * STEP, NARROWEST, WIDEST);
+		// How many layers a piece has: a tuft has one with its blades and one with its numbers.
+		uint32_t LayersOf(const ScatterShapes::Ask &ask) {
+			return ask.Tuft ? 2 : ScatterShapes::LAYERS;
+		}
+
+		// How many texels wide a piece is baked that is so wide in the picture. Its quads are up to half as
+		// wide again. 128 texels take 7 MB, or half of one for a tuft, and each step down a quarter of that.
+		uint32_t TileFor(float pixels) {
+			return pixels > 40.0f ? 128 : pixels > 20.0f ? 64 : 32;
+		}
+
+		// The widest there is room for: after half a gigabyte of sheets new ones are at most half as wide,
+		// and after twice that a quarter, so that hundreds of pieces do not fill the device.
+		uint32_t MostTile(uint64_t held) {
+			constexpr uint64_t ROOM = 512ull << 20;
+			return held < ROOM ? 128 : held < 2 * ROOM ? 64 : 32;
 		}
 
 		uint64_t ShapeKey(const ScatterShapes::Ask &ask) {
-			uint64_t key = 0x84222325cbf29ce4ull;
+			uint64_t key = ask.Look;
 			for (const uint64_t value :
-				 {uint64_t(ask.Text),
-				  uint64_t(std::bit_cast<uint32_t>(ask.Height)),
+				 {uint64_t(std::bit_cast<uint32_t>(ask.Height * ask.Tall)),
 				  uint64_t(std::bit_cast<uintptr_t>(ask.Pictures)),
 				  ask.PictureRevision}) {
 				key = (key ^ value) * 0x9e3779b97f4a7c15ull;
@@ -42,40 +52,51 @@ namespace engine::render {
 	}
 
 	const ScatterShapes::Sheets *ScatterShapes::Find(RendererAccess::Impl &state, const Ask &ask) {
-		if (ask.Pieces == 0 || ask.Texels == nullptr) return nullptr;
+		if (ask.Texels == nullptr) return nullptr;
 		Trim(state);
 		const auto [found, fresh] = Entries.try_emplace(ShapeKey(ask));
 		Entry &entry = found->second;
 		entry.Used = state.FrameCounter;
-		// The texels came to the device with the frame that asked first, and more views may ask in
-		// one frame.
+		// The texels came to the device with the frame that asked first.
 		if (fresh) entry.Asked = state.FrameCounter;
-		if (entry.Baked < ask.Pieces && !entry.Refused && entry.Asked != state.FrameCounter) {
-			entry.Asked = state.FrameCounter;
-			entry.Refused = (entry.Baked == 0 && !Make(state.Device, ask, entry)) || !Bake(state, ask, entry);
-			if (entry.Refused) {
-				ENGINE_WARN_EVERY(10.0, "render: the pieces of a stack are not baked: {}", SDL_GetError());
+		if (BakeFrame != state.FrameCounter) Bakes = 0;
+		BakeFrame = state.FrameCounter;
+		const uint32_t needs = TileFor(ask.Pixels), tile = std::min(needs, MostTile(Held));
+		if (needs >= entry.Tile) entry.Needed = state.FrameCounter;
+		const bool outgrown = tile > entry.Tile, idle = entry.Needed + SHAPE_IDLE_FRAMES < state.FrameCounter;
+		if ((outgrown || idle) && !entry.Refused && entry.Asked != state.FrameCounter && Bakes < MOST_BAKES) {
+			++Bakes;
+			// The old ones serve until the new ones are there.
+			Entry next{.Tile = tile, .Asked = entry.Asked, .Used = entry.Used, .Needed = state.FrameCounter};
+			next.Baked = Make(state.Device, ask, next) && Bake(state, ask, next);
+			if (next.Baked) {
 				Drop(state.Device, entry);
+				entry = next;
 			} else {
-				++entry.Baked;
+				ENGINE_WARN_EVERY(10.0, "render: a piece of a stack is not baked: {}", SDL_GetError());
+				entry.Refused = true;
+				Drop(state.Device, next);
 			}
 		}
-		return !entry.Refused && entry.Baked >= ask.Pieces ? &entry.Pictures : nullptr;
+		return entry.Baked ? &entry.Pictures : nullptr;
 	}
 
 	bool ScatterShapes::Make(SDL_GPUDevice *device, const Ask &ask, Entry &entry) {
-		entry.Tile = ShapeTile(ask.Pieces);
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
 		info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 		info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
-		info.width = LAYERS * entry.Tile;
-		info.height = ask.Pieces * VARIANTS * entry.Tile;
+		info.width = LayersOf(ask) * entry.Tile;
+		info.height = VARIANTS * entry.Tile;
 		info.layer_count_or_depth = 1;
 		info.num_levels = LEVELS;
 		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
 		for (SDL_GPUTexture *&sheet : entry.Pictures) {
 			if ((sheet = gpu::CreateTexture(device, &info)) == nullptr) return false;
+			// Four bytes a texel, and a third more for the other levels.
+			const uint64_t bytes = uint64_t(info.width) * info.height * 16 / 3;
+			entry.Bytes += bytes;
+			Held += bytes;
 			// The second one is smooth, so half as wide will do.
 			info.width /= 2;
 			info.height /= 2;
@@ -107,12 +128,12 @@ namespace engine::render {
 				.Height = ask.Height,
 				.Tile = float(tile),
 				.Level = float(level),
-				.Piece = int32_t(entry.Baked),
+				.Piece = int32_t(ask.Piece),
 				.Pictured = ask.Pictures != nullptr ? 1 : 0,
 				.Look = int32_t(look)
 			};
 			SDL_PushGPUComputeUniformData(command, 0, &job, sizeof(job));
-			SDL_DispatchGPUCompute(pass, (LAYERS * tile + 7) / 8, (VARIANTS * tile + 7) / 8, 1);
+			SDL_DispatchGPUCompute(pass, (LayersOf(ask) * tile + 7) / 8, (VARIANTS * tile + 7) / 8, 1);
 			SDL_EndGPUComputePass(pass);
 		}
 		return SDL_SubmitGPUCommandBuffer(command);
@@ -121,6 +142,7 @@ namespace engine::render {
 	void ScatterShapes::Drop(SDL_GPUDevice *device, Entry &entry) {
 		for (SDL_GPUTexture *&sheet : entry.Pictures)
 			if (sheet != nullptr) gpu::ReleaseTexture(device, std::exchange(sheet, nullptr));
+		Held -= std::exchange(entry.Bytes, 0);
 	}
 
 	void ScatterShapes::Trim(RendererAccess::Impl &state) {

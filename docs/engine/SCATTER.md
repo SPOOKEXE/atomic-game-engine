@@ -299,9 +299,9 @@ program at work on the card:
 | Standing in the glade | | 4.8 ms | 1.36 ms |
 
 - **Triangles**: two for each quad. A tuft across the glade is one or two quads and one up close is at most seven.
-- **Memory**: the baked pictures take 7 MB for a stack of one piece and 42 for one of six; with more pieces than
-  that each has fewer texels. They go when no part has worn the stack for 600 frames. Parts with the same text and
-  proportions share them.
+- **Memory**: pictures are kept for each piece and not for each stack, so all stacks that have a piece share them. They
+  are as fine as the nearest one on the screen needs, 32, 64 or 128 texels wide: 0.5, 2 or 7 MB for a piece, and at most
+  half of one for a tuft. They get finer when you come close, and go when nothing has worn them for 600 frames.
 - Two of each kind are baked, and every piece is turned, tinted and sized for itself.
 - **When they are found**: when a part, a stack or a size is new, a few frames after it is first drawn, and
   a frame more for each kind of piece to bake. Until then the layers look the pieces up themselves, which looks nearly
@@ -311,8 +311,35 @@ program at work on the card:
 - **What stays with the slow way**: a posed mesh, `engine.Hedge`, a part with over 262144 pieces, and one with over 4
   million places to look at, such as wide ground with a tiny `size`. Split such ground into parts with `world` at 1.
   All but the hedge have a more ragged outline then, as the quads that fill it are of single pieces.
-- Far off it takes fewer layers, and a piece finer than a pixel and a half gives way to its colour on the ground.
+- Far off it takes fewer layers, and a piece finer than a pixel and a half gives way to its colour on the ground. A part
+  none of whose pieces are told apart is its skin alone, and looks for no pieces.
 - Shadows and masks take the ground and not the pieces. Pieces darken what is under them.
+
+### How it scales
+
+`builtin_demos/ScatterStress/ScatterStress.luau` turns up one thing at a time. These are a whole frame at 1920 by 1080
+on an RTX 4090 and an optimised client, seen from among balls in the 14 ready stacks and three sizes:
+
+| Balls | Frame, CPU | Frame, GPU | Draws | The same balls with no stack, CPU and GPU |
+|---|---|---|---|---|
+| 256 | 1.8 ms | 1.1 ms | 1254 | |
+| 1024 | 2.3 ms | 1.5 ms | 1288 | |
+| 4096 | 3.6 ms | 2.2 ms | 1407 | |
+| 16384 | 8.2 ms | 3.8 ms | 1458 | 4.7 and 1.5 ms |
+| 65536 | 20 ms | 7.0 ms | 1850 | 10 and 2.5 ms |
+
+- **Number of parts** costs little. Parts with the same mesh, Material and size share their pieces, and those about as
+  far away share a draw wherever they stand among others. Only what stands near has pieces, so a wider field adds skins
+  alone.
+- **Order**: coats are drawn after all plain parts, and the nearest first, so what stands behind something costs its
+  vertices and no pixels.
+- **Different sizes and stacks** cost draws, as only parts of one size share their pieces. Give parts a handful of sizes.
+- **Memory** grows with different pieces and not with parts or stacks. How a Material's `height` stands to its `size` is part of a
+  piece's pictures too. After 512 MB new pictures are at most half as fine, and after 1 GB a quarter.
+- **Wide ground** is cheapest in equal tiles. 256 tiles of 16 m of `Meadow` take 0.4 ms of G-buffer from above. With
+  `world` at 1 each has its own pieces, which costs memory and more draws.
+- A frame starts at most 24 passes that find pieces, and bakes at most 16, so many new parts at once are
+  filled in over some frames.
 
 ## Where it is
 

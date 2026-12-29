@@ -94,6 +94,32 @@ namespace engine::render {
 			// `ScatterSeen` in engine-scatter.glsl: a blade of a tuft, or half a piece of another shape.
 			const float width = texels[texel + 7], blades = std::max(texels[texel + 10], 1.0f);
 			stack.Feature[at] = stack.Spacing[at] * (texels[texel] == 0.0f ? 1.4f / blades : 0.5f * width);
+			stack.Tuft[at] = texels[texel] == 0.0f;
+			stack.Pictured[at] = texels[texel + 19] > 0.0f;
+
+			uint64_t look = 0x84222325cbf29ce4ull;
+			const auto add = [&look](float value) {
+				look = (look ^ std::bit_cast<uint32_t>(value)) * 0x9e3779b97f4a7c15ull;
+				look ^= look >> 29;
+			};
+			// As `ScatterTexels` packs them. Its height is baked at the coat's, which the pictures know.
+			// Left out are the biome it is in, its density, gathering and scatter, the biomes it needs,
+			// and the row of its mask.
+			constexpr std::array<size_t, 7> PLACE{1, 3, 4, 5, 6, 27, 36};
+			for (size_t number = 0; number < scene::SCATTER_PIECE_TEXELS * 4; ++number)
+				if (std::ranges::find(PLACE, number) == PLACE.end()) add(texels[texel + number]);
+			// A picture takes the tint of its biome.
+			if (const float in = texels[texel + 3]; stack.Pictured[at] && in >= 0.0f)
+				for (size_t part = 0; part < 3; ++part)
+					add(texels
+							[(scene::SCATTER_HEAD_TEXELS + size_t(in) * scene::SCATTER_BIOME_TEXELS + 3) * 4 +
+							 part]);
+			const auto row = size_t(texels[texel + 36]), cells = size_t(texels[texel + 37]);
+			for (size_t down = 0; row != 0 && down < cells; ++down)
+				for (size_t across = 0; across < cells; ++across)
+					for (size_t half = 0; half < 2; ++half)
+						add(texels[((row + down) * scene::SCATTER_TEXELS + across) * 4 + half]);
+			stack.Look[at] = look;
 		}
 		return stack;
 	}
@@ -120,11 +146,17 @@ namespace engine::render {
 				entry.Stage = Phase::Refused;
 		}
 		// The mesh and the texels came to the device with the frame that asked first.
-		if (entry.Stage == Phase::Asked && entry.Asked != state.FrameCounter)
+		if (entry.Stage == Phase::Asked && entry.Asked != state.FrameCounter && Affords(state.FrameCounter))
 			entry.Stage = Run(state, ask, entry, 0) ? Phase::Counting : Phase::Refused;
 		else if (entry.Stage == Phase::Counting)
 			Collect(state, ask, entry);
 		return entry.Stage == Phase::Ready ? &entry.Found : nullptr;
+	}
+
+	bool ScatterPoints::Affords(uint64_t frame) {
+		if (PassFrame != frame) Passes = 0;
+		PassFrame = frame;
+		return Passes < MOST_PASSES;
 	}
 
 	bool ScatterPoints::Run(RendererAccess::Impl &state, const Ask &ask, Entry &entry, uint32_t points) {
@@ -182,6 +214,7 @@ namespace engine::render {
 		SDL_GPUCommandBuffer *const command = whole ? SDL_AcquireGPUCommandBuffer(state.Device) : nullptr;
 		bool sent = false;
 		if (command != nullptr) {
+			++Passes;
 			SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
 			const SDL_GPUTransferBufferLocation from{starts, 0};
 			const SDL_GPUBufferRegion to{entry.Counts, 0, COUNT_BYTES};
@@ -241,7 +274,7 @@ namespace engine::render {
 	}
 
 	void ScatterPoints::Collect(RendererAccess::Impl &state, const Ask &ask, Entry &entry) {
-		if (!SDL_QueryGPUFence(state.Device, entry.Fence)) return;
+		if (!SDL_QueryGPUFence(state.Device, entry.Fence) || !Affords(state.FrameCounter)) return;
 		SDL_ReleaseGPUFence(state.Device, std::exchange(entry.Fence, nullptr));
 		entry.Stage = Phase::Refused;
 		uint64_t all = 0;

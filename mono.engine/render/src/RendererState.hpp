@@ -47,6 +47,7 @@
 #include "resources/ShaderBinary.hpp"
 #include "resources/Tessellation.hpp"
 #include "resources/TextureDraw.hpp"
+#include "scatter/CoatDraws.hpp"
 #include "scatter/ScatterPoints.hpp"
 #include "scatter/ScatterShapes.hpp"
 #include "weather/GpuParticleFieldUniforms.hpp"
@@ -4200,6 +4201,7 @@ namespace engine::render {
 			scene::StrandStyle Style;
 			// Null for a text that is no style.
 			SDL_GPUTexture *Texture = nullptr;
+			// The last frame that asked for it.
 			uint64_t Used = 0;
 			// Of a `scatter:` text, what finding its pieces needs to know.
 			ScatterStack Stack;
@@ -4210,16 +4212,27 @@ namespace engine::render {
 		std::shared_ptr<ScatterShapes> PieceShapes;
 		// Those of the part in a slot, or null while the slices have to look for them.
 		const ScatterPoints::Set *PiecesOf(const scene::SurfaceShells &shells, uint32_t slot);
-		// What they look like, for a coat this tall whose other texture is `pictures`. Null while
-		// that is baked.
-		const ScatterShapes::Sheets *PieceSheetsOf(
-			uint32_t slot, const ScatterPoints::Set &pieces, float height, SDL_GPUTexture *pictures
+		// What each kind of them looks like, or null for one that is not asked for.
+		using PieceSheets = std::array<const ScatterShapes::Sheets *, scene::MAXIMUM_SCATTER_PIECES>;
+		// @param height   How tall the coat is, where a length of 1 is a metre.
+		// @param sight    How far off a piece is told apart, for each metre of what is told apart of it.
+		// @param nearest  How far off the nearest piece is. Kinds nobody tells apart from there are not
+		//                 asked for.
+		// @param pictures The other texture of the coat.
+		// @return Whether all that are needed are baked.
+		bool PieceSheetsOf(
+			uint32_t slot,
+			const ScatterPoints::Set &pieces,
+			float height,
+			float sight,
+			float nearest,
+			SDL_GPUTexture *pictures,
+			PieceSheets &sheets
 		);
-		uint64_t StrandClock = 0;
 		// The style of that name, read and uploaded the first time it is asked for.
 		const StrandEntry &StrandsOf(core::Name name);
 		// The style a slot wears, or null.
-		const scene::StrandStyle *StrandStyleOf(uint32_t slot);
+		const StrandEntry *StrandEntryOf(uint32_t slot);
 		// One white layer, bound where an array slot has nothing to read.
 		SDL_GPUTexture *FallbackArrayTexture = nullptr;
 
@@ -4442,13 +4455,37 @@ namespace engine::render {
 		// The shells of the surface a slot wears, or null when it is drawn once.
 		const scene::SurfaceShells *ShellsOf(uint32_t slot) const;
 
-		// How many layers a slot's shells need as seen from `eye`, at most the count its
-		// shader asks for and 0 for a coat thinner than a pixel. Not whole: `DrawSlots`
-		// spreads the layers by it, so none of them pops as the eye comes closer.
-		//
-		// @param pixels Set to how tall the coat stands in the picture.
-		float
-		ShellLayersOf(const scene::SurfaceShells &shells, uint32_t slot, const glm::vec3 &eye, float &pixels);
+		// What parts that share a run share of their coat.
+		struct CoatLook {
+			const scene::SurfaceShells *Shells = nullptr;
+			// Null for a coat with no style.
+			const scene::StrandStyle *Style = nullptr;
+			// Metres, and the most layers it takes.
+			float Height = 0.0f, Most = 0.0f;
+			// From so many metres on no piece of it is told apart, and the skin has their colour.
+			// Infinite for a coat that is not made of pieces.
+			float Far = std::numeric_limits<float>::infinity();
+		};
+		CoatLook CoatLookOf(const scene::SurfaceShells &shells, uint32_t slot);
+		// How a part wears it.
+		// @param pointed Whether the pass can draw the pieces by themselves.
+		CoatSeen CoatSeenOf(const CoatLook &coat, uint32_t slot, const glm::vec3 &eye, bool pointed);
+
+		// The coated parts of the pass being recorded, and the looks they have. Slots of one look
+		// share all that a run shares, `SlotsShareRun`, but need not be neighbours.
+		CoatDraws Coats;
+		struct CoatedLook {
+			uint32_t Slot = 0;
+			CoatLook Coat;
+			// Whether the pass can draw the pieces by themselves.
+			bool Pointed = false;
+			// The next look with the same hash, or none.
+			uint32_t Next = std::numeric_limits<uint32_t>::max();
+		};
+		std::vector<CoatedLook> CoatedLooks;
+		std::unordered_map<uint64_t, uint32_t> CoatedLookOf;
+		// The number of the look a slot has in `CoatedLooks`, added if it is new.
+		uint32_t CoatedLookFor(uint32_t slot, const scene::SurfaceShells &shells, bool pointed);
 
 		// Issues the draws for one contiguous run of instance-buffer slots.
 		//

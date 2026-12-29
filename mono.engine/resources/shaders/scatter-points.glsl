@@ -232,7 +232,7 @@ void main() {
 				uint variant = uint(more.z * 97.0) % SCATTER_SHAPE_VARIANTS;
 				points.rows[slot * 2u] = uvec4(floatBitsToUint(rest), packSnorm2x16(Octahedral(stands)));
 				points.rows[slot * 2u + 1u] = uvec4(
-					(uint(index) * SCATTER_SHAPE_VARIANTS + variant) | (world ? 1u << 7 : 0u) | (tufted ? 1u << 6 : 0u) | Byte(thin, 8) | uint(fract(turn) * 65535.0) << 16,
+					variant | (world ? 1u << 7 : 0u) | (tufted ? 1u << 6 : 0u) | Byte(thin, 8) | uint(fract(turn) * 65535.0) << 16,
 					Byte(0.5 + (more.z - 0.5) * p.Vary * 0.7, 0) | Byte(mix(1.0, max(1.0 - shade, 0.15), head.w), 8) | Byte(p.Shine, 16),
 					packHalf2x16(vec2(reach, spread)),
 					packHalf2x16(vec2(p.Tall * large, stalk))

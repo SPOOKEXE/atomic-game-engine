@@ -1,8 +1,8 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// Bakes what the pieces of a stack look like, once. A piece has a row for each of its variants, and in
-// it a square tile for each layer from its foot up: what a slice there cuts out of it. A slice of a
+// Bakes what one piece of a stack looks like, once. It has a row for each of its variants, and in it a
+// square tile for each layer from its foot up: what a slice there cuts out of it. A slice of a
 // piece on the screen is then a look into its tile (`ReadScatterPoint`) and works no shape out.
 //
 // The first sheet has the shape. All times how much of the texel is covered, which its alpha says: how
@@ -13,9 +13,10 @@
 // to be thicker or it would fall between two of them.
 //
 // Blades are too fine for texels, and all layers of a tuft have the same ones, only further apart. So
-// a tuft has one tile, seen from its roots: the way to the nearest blade in cells, its random number and
-// its height. The next tile has the size of a cell, how wide a blade is, how far they fall and how wide
-// the tuft is. In the second sheet a blade's colour runs from its root at the left to its tip.
+// a tuft has no more than two. One is seen from its roots: the way to the nearest blade in cells, its
+// random number and its height. The next tile has the size of a cell, how wide a blade is, how far they
+// fall and how wide the tuft is. In the second sheet a blade's colour runs from its root at the left to
+// its tip.
 
 #include "engine-scatter-shape.glsl"
 
@@ -70,11 +71,11 @@ void main() {
 	int texel = SCATTER_PIECE + job.Piece * SCATTER_PIECE_TEXELS;
 	ScatterPiece p = ReadPiece(stack, texel, texelFetch(stack, ivec2(texel, 0), 0), 1.0, job.Height);
 	ReadShape(stack, texel, p);
-	vec3 own = LookHash3(vec3(float(job.Piece) + 3.0, float(variant) + 11.0, 7.0));
+	// Not by where it is in the stack, as others share it.
+	vec3 own = LookHash3(vec3(3.0, float(variant) + 11.0, 7.0));
 	vec2 inside = vec2(at % tile);
-	ivec2 to = at + ivec2(0, job.Piece * int(SCATTER_SHAPE_VARIANTS) * tile);
 	if (p.Shape == SHELL_SHAPE_TUFT) {
-		imageStore(sheet, to, Tuft(p, layer, (inside + 0.5) / job.Tile * 2.0 - 1.0, own.x));
+		imageStore(sheet, at, Tuft(p, layer, (inside + 0.5) / job.Tile * 2.0 - 1.0, own.x));
 		return;
 	}
 	bool scaled = p.Shape == SHELL_SHAPE_SCALE;
@@ -107,5 +108,5 @@ void main() {
 	}
 	if (job.Look == 0) sum /= float(SAMPLES * SAMPLES);
 	else sum = all > 0.0 ? sum / all : vec4(sqrt(mix(p.Root, p.Tip, 0.5)), 0.6);
-	imageStore(sheet, to, sum);
+	imageStore(sheet, at, sum);
 }

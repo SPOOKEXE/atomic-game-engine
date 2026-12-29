@@ -80,7 +80,10 @@ void PlacePiece(vec3 scale, vec4 rotation, vec3 seen, inout vec4 channels[4]) {
 		high.x * lighting.PieceSight.x / far * max(sqrt(1.0 - facing * facing), 0.4), 1.0,
 		max(min(max(high.x * lighting.PieceSight.y, 4.0), lighting.Pieces.z * SCATTER_SLICES), 1.0)
 	) / SCATTER_SLICES;
-	bool stands = float(slice) >= lighting.Pieces.z, folds = far > lighting.PieceSight.z || facing > 0.5;
+	// Before the skin has their mean colour alone, as many go as it has gained of that, one here and one
+	// there: `ScatterSeen` in engine-scatter.glsl, with the distance instead of the pixel.
+	float seen_ = 1.0 - smoothstep(0.35, 0.9, 0.9 * far / lighting.PieceSight.z);
+	bool stands = float(slice) >= lighting.Pieces.z, folds = float(first >> 16) / 65536.0 >= seen_ || facing > 0.5;
 
 	// A stack that lies over the world has its ways of the ground from the turned normal.
 	bool laid = (first >> 7 & 1u) != 0u;
