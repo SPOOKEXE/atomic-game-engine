@@ -34,6 +34,8 @@ export type Limb = {
 	-- Ends in a dome, or else in a point. `Hollow` leaves the end open.
 	Dome: boolean?,
 	Hollow: boolean?,
+	-- Turns the normals this much towards up, for a lawn of short things that the sun lights as one.
+	Lift: number?,
 }
 
 -- Any unit vector that stands on `way`.
@@ -50,6 +52,7 @@ function Shapes.Limb(b: Mesh.Builder, limb: Limb)
 	local phase, tremble, thin = limb.Phase or 0, limb.Tremble or 0, limb.Thin or 0
 	local flat = limb.Flat or 1
 	local open0, open1, tip0, tip1 = limb.Open[1], limb.Open[2], limb.Tip[1], limb.Tip[2]
+	local lift = Vector3.yAxis * (limb.Lift or 0)
 	local sway = limb.Sway
 	local sway0, sway1 = if sway then sway[1] else 0, if sway then sway[2] else 0
 	local side: Vector3? = limb.Wide
@@ -62,7 +65,7 @@ function Shapes.Limb(b: Mesh.Builder, limb: Limb)
 		for index = 0, sides do
 			local turn = index % sides / sides * TAU
 			local c, s = math.cos(turn), math.sin(turn)
-			local out = (right * (c / flat) + up * s + way * lean).Unit
+			local out = (right * (c / flat) + up * s + way * lean + lift).Unit
 			Mesh.Point(b, middle + right * (c * wide * flat) + up * (s * wide), out, index / sides, gone)
 			Mesh.Row(b, 0, open, tip, own, extra)
 			Mesh.Row(b, 1, moved, phase, tremble * t, thin)

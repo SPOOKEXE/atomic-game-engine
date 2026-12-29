@@ -236,13 +236,14 @@ local function Plant(kind: Kind, frame: CFrame, normal: Vector3, size: number, i
 	local nears = table.create(Shots.Count, 99)
 	local nearest = Nearness(at, normal, nears)
 	local large = size * math.max(kind.Wide, kind.Tall * 0.6) * 1.6
+	local fine = kind.Fine or 1
 	local levels = table.create(Shots.Count, 0)
 	-- Backwards and twice round: what a shot does not see is as the next one wants it, so that few change at a cut.
 	local wanted = LEVELS - 1
 	for step = 2 * Shots.Count, 1, -1 do
 		local shot = (step - 1) % Shots.Count + 1
 		if nears[shot] < 99 then
-			wanted = LevelAt(nears[shot], large)
+			wanted = LevelAt(nears[shot] / fine, large)
 		end
 		levels[shot] = wanted
 	end
@@ -251,7 +252,7 @@ local function Plant(kind: Kind, frame: CFrame, normal: Vector3, size: number, i
 	local part = Mesh.Part(kind.Name, shape, looks[kind.Skin], frame, nil, v3(size, size * (kind.Squash or 1), size))
 	part.Color = Tint(kind, at, index, colour)
 	-- The dark between small ones is in their points already.
-	local finest = LevelAt(nearest, large)
+	local finest = LevelAt(nearest / fine, large)
 	part.CastShadow = if finest == 0 then size * kind.Tall > 0.1 elseif finest == 1 then size * kind.Tall > 0.24 else size * kind.Wide > 0.55
 	part.Parent = home
 	table.insert(plants, { Part = part, Ladder = ladder, Levels = levels })
@@ -423,7 +424,7 @@ function Coral.Build(stage: Stage)
 			-- More places round each, put back onto the rock.
 			local side = normal:Cross(if math.abs(normal.Y) < 0.9 then Vector3.yAxis else Vector3.xAxis).Unit
 			local near = Nearness(site.At, normal)
-			for more = 1, if near < 9 then 9 elseif near < 16 then 3 else 0 do
+			for more = 1, if near < 9 then 14 elseif near < 16 then 3 else 0 do
 				local turn = Chance(index, more, 81) * math.pi * 2
 				local at = site.At + (side * math.cos(turn) + normal:Cross(side) * math.sin(turn)) * (0.22 + 0.7 * Chance(index, more, 82))
 				at -= normal * math.clamp(Ground.Rock(at.X, at.Y, at.Z), -0.5, 0.5)
@@ -453,6 +454,7 @@ function Coral.Build(stage: Stage)
 	Settle(places, Kinds.Middling, 2, 1, 0.55, 26)
 	Settle(between, Kinds.Middling, 3, 1, 0.52, 16)
 	Settle(between, Kinds.Small, 4, 1, 0.42, 9)
+	Settle(places, Kinds.Small, 5, 1, 0.4, 14)
 	Strew(stage)
 	print(`Reef: {#plants} plants on {#places} places`)
 end

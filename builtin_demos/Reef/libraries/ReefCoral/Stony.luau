@@ -103,10 +103,10 @@ function Stony.Table(seed: number, level: number): Mesh.Builder
 		end
 		local around, rings = Pick(level, 48, 24, 12, 8), Pick(level, 6, 3, 2, 1)
 		Shapes.Sheet(b, around, rings, 0.022, function(u, v)
-			return top(u * TAU, 0.05 + 0.95 * v)
+			return top(u * TAU, 0.004 + 0.996 * v)
 		end, function(u, v, back)
 			-- Underneath it is dark in the middle.
-			return if back then 0.34 + 0.4 * v * v else Pick(level, 0.4, 0.45, 0.6), if back then 0.45 * v ^ 6 else (if level < 2 then v ^ 9 else 0.62 + 0.38 * v), own, 0, 0, 0, 0, 0
+			return if back then 0.5 + 0.4 * v * v else Pick(level, 0.32, 0.34, 0.6), if back then 0.45 * v ^ 6 else (if level < 2 then v ^ 9 else 0.62 + 0.38 * v), own, 0, 0, 0, 0, 0
 		end)
 		if level < 2 then
 			-- Ribs that carry the plate, seen from below, and the stalk.
@@ -124,11 +124,12 @@ function Stony.Table(seed: number, level: number): Mesh.Builder
 		end
 		local foot = if plate == 1 then v3(0, -0.2, 0) else middle * 0.5 + v3(0, 0.1, 0)
 		Shapes.Limb(b, {
-			At = { foot, foot:Lerp(middle, 0.6) + v3(0, lift * 0.5, 0), middle + v3(0, lift - 0.03, 0) },
-			Radius = { 0.17, 0.11, 0.15 }, Sides = Pick(level, 9, 6, 4), Own = own, Open = { 0.12, 0.2 }, Tip = { 0, 0 },
+			-- Its end stands upright, or the rim of its end would come through the plate.
+			At = { foot, foot:Lerp(middle, 0.6) + v3(0, lift * 0.4, 0), middle + v3(0, lift - 0.13, 0), middle + v3(0, lift - 0.03, 0) },
+			Radius = { 0.17, 0.11, 0.1, 0.13 }, Sides = Pick(level, 9, 6, 4), Own = own, Open = { 0.25, 0.4 }, Tip = { 0, 0 }, Dome = false,
 		})
 		-- The lawn. Fingers stand up in the middle and lean out at the rim, where they are palest.
-		local many = math.floor(Pick(level, 1500, 400, 60, 0) * wide * wide)
+		local many = math.floor(Pick(level, 1400, 480, 60, 0) * wide * wide)
 		for finger = 1, many do
 			local share = math.sqrt((finger - 0.3) / many)
 			local round = finger * GOLDEN + Chance(seed, finger, plate + 20) * 0.35
@@ -137,10 +138,10 @@ function Stony.Table(seed: number, level: number): Mesh.Builder
 			local lean = share ^ 5
 			local way = (Vector3.yAxis * (1 - 0.75 * lean) + out * (0.15 + 0.9 * lean) + v3(Chance(seed, finger, 31) - 0.5, 0, Chance(seed, finger, 32) - 0.5) * 0.5).Unit
 			local tall = (0.034 + 0.03 * Chance(seed, finger, 33)) * Pick(level, 1, 1.2, 1.7)
-			local thick = Pick(level, 0.0105, 0.018, 0.034)
+			local thick = Pick(level, 0.0105, 0.02, 0.034)
 			Shapes.Limb(b, {
 				At = { at - way * 0.01, at + way * tall }, Radius = { thick, thick * 0.6 }, Sides = Pick(level, 4, 3, 3),
-				Own = Chance(seed, finger, 34), Open = { 0.3, 1 }, Tip = { 0.1 * lean, 0.8 + 0.2 * lean }, Dome = false,
+				Own = Chance(seed, finger, 34), Open = { 0.6, 1 }, Tip = { 0.2, 0.66 + 0.34 * lean }, Lift = 1.1,
 			})
 		end
 	end
@@ -303,7 +304,7 @@ function Stony.Lettuce(seed: number, level: number): Mesh.Builder
 		local rise = 0.1 + 1.0 * share
 		local own = Chance(seed, leaf, 3)
 		local key = seed * 7.3 + leaf * 3.1
-		Shapes.Sheet(b, Pick(level, 26, 14, 6, 3), Pick(level, 8, 5, 2, 1), 0.012, function(u, v)
+		Shapes.Sheet(b, Pick(level, 28, 20, 8, 3), Pick(level, 8, 6, 3, 1), 0.012, function(u, v)
 			local round = turn + (u - 0.5) * spread * (0.6 + 0.4 * v)
 			local edge = math.sin(u * math.pi) ^ 0.35
 			local far = long * v * (0.72 + 0.28 * edge) * (1 + 0.16 * noise(u * 5, key))

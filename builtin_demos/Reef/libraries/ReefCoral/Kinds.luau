@@ -25,6 +25,8 @@ export type Kind = {
 	Flat: boolean?,
 	-- Metres of room for what sways.
 	Reach: number?,
+	-- Scales how far away its finer meshes are used, for a kind that takes many triangles.
+	Fine: number?,
 	Smooth: boolean?,
 	-- How flat it lies, as a share of its height.
 	Squash: number?,
@@ -59,7 +61,7 @@ end
 Kinds.Large = {
 	{
 		Name = "Table", Make = Stony.Table, Skin = "Branch", Seeds = 3, Wide = 0.85, Tall = 0.75, Size = { 0.55, 1.25 }, Out = 0.12, Rise = 1,
-		Colours = { rgb(150, 122, 78), rgb(122, 128, 74), rgb(146, 104, 88), rgb(108, 112, 138) },
+		Colours = { rgb(150, 122, 78), rgb(122, 128, 74), rgb(146, 104, 88), rgb(86, 90, 140) },
 		Likes = function(p) return (1.2 + 0.7 * Smooth(-6.5, -5, p.At.Y)) * Top(p) * Smooth(0.4, 0.7, p.Open) end,
 	},
 	{
@@ -98,7 +100,7 @@ Kinds.Large = {
 		Likes = function(p) return 1.25 * Side(p) * Across(p) * Smooth(0.35, 0.65, p.Open) end,
 	},
 	{
-		Name = "Tree", Make = Tender.Tree, Skin = "Flesh", Seeds = 3, Wide = 0.3, Tall = 0.6, Size = { 0.7, 1.5 }, Out = 1, Rise = 0.25, Reach = 0.15,
+		Name = "Tree", Make = Tender.Tree, Skin = "Flesh", Fine = 0.72, Seeds = 3, Wide = 0.3, Tall = 0.6, Size = { 0.7, 1.5 }, Out = 1, Rise = 0.25, Reach = 0.15,
 		Colours = { rgb(224, 62, 96), rgb(236, 106, 48), rgb(190, 78, 178), rgb(228, 88, 130) },
 		Likes = function(p) return 1.05 * Side(p) end,
 	},
@@ -137,7 +139,7 @@ Kinds.Middling = {
 		Likes = function(p) return 0.7 * Smooth(0.9, 0.5, p.Up) * Smooth(-0.3, 0.1, p.Up) end,
 	},
 	{
-		Name = "SmallTree", Make = Tender.Tree, Skin = "Flesh", Seeds = 3, Wide = 0.26, Tall = 0.6, Size = { 0.4, 0.8 }, Out = 1, Rise = 0.3, Reach = 0.15,
+		Name = "SmallTree", Make = Tender.Tree, Skin = "Flesh", Fine = 0.72, Seeds = 3, Wide = 0.26, Tall = 0.6, Size = { 0.4, 0.8 }, Out = 1, Rise = 0.3, Reach = 0.15,
 		Colours = { rgb(232, 74, 110), rgb(240, 124, 60), rgb(200, 92, 186), rgb(236, 176, 70) },
 		Likes = function(p) return 0.95 * Side(p) end,
 	},
@@ -186,7 +188,7 @@ Kinds.Small = {
 		Likes = function(p) return 0.7 * Smooth(-0.4, 0.1, p.Up) end,
 	},
 	{
-		Name = "SmallTree", Make = Tender.Tree, Skin = "Flesh", Seeds = 3, Wide = 0.26, Tall = 0.6, Size = { 0.25, 0.45 }, Out = 1, Rise = 0.2, Reach = 0.15,
+		Name = "SmallTree", Make = Tender.Tree, Skin = "Flesh", Fine = 0.72, Seeds = 3, Wide = 0.26, Tall = 0.6, Size = { 0.25, 0.45 }, Out = 1, Rise = 0.2, Reach = 0.15,
 		Colours = { rgb(232, 74, 110), rgb(240, 124, 60), rgb(200, 92, 186), rgb(236, 176, 70) },
 		Likes = function(p) return 0.8 * Side(p) end,
 	},

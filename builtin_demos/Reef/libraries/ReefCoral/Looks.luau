@@ -151,10 +151,10 @@ local MANTLE = [[
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec3 own = i.Tint.rgb, p = i.Attributes[3].xyz;
 	float rim = i.Attributes[0].y, open = i.Attributes[0].x;
-	vec4 held = texture(relief, i.MeshUV * vec2(1.6, 0.42));
+	vec4 held = texture(relief, i.MeshUV * vec2(3.6, 0.9));
 	float wander = LookFbm(p * 16.0);
 	vec3 deep = own * own * 0.35;
-	vec3 colour = mix(deep, own * 1.25, smoothstep(0.35, 0.75, held.b));
+	vec3 colour = mix(deep, own * 1.1, 0.7 * smoothstep(0.25, 0.9, held.b));
 	colour = mix(colour, own.gbr * 1.15 + vec3(0.0, 0.12, 0.14), smoothstep(0.5, 0.62, wander) * 0.75);
 	float eyes = smoothstep(0.32, 0.18, length(fract(vec2(i.MeshUV.x * 64.0, rim * 3.0)) - 0.5)) * smoothstep(0.55, 0.8, rim);
 	colour = mix(colour, mix(vec3(0.85, 0.80, 0.50), own.brg, 0.3), smoothstep(0.86, 0.97, rim) * 0.8);

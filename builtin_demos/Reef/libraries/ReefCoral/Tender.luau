@@ -146,7 +146,7 @@ function Tender.Tree(seed: number, level: number): Mesh.Builder
 	-- A ball of polyps: small stars that point away from its middle.
 	local function ball(at: Vector3, way: Vector3, size: number, moved: number, phase: number, open: number)
 		local own = luck()
-		local many = Pick(level, 11, 4, 1)
+		local many = Pick(level, 11, 5, 1)
 		if level >= 2 then
 			Shapes.Limb(b, {
 				At = { at - way * size * 0.6, at + way * size * 0.2 }, Radius = { size * 0.5, size * 0.95 }, Sides = 4, Own = own, Dome = false,
@@ -161,8 +161,8 @@ function Tender.Tree(seed: number, level: number): Mesh.Builder
 			local long = size * (0.8 + 0.4 * luck())
 			local first = b.Count
 			Shapes.Limb(b, {
-				At = if level == 0 then { at + toward * long * 0.25, at + toward * long * 0.72, at + toward * long } else { at, at + toward * long * 0.9 },
-				Radius = if level == 0 then { size * 0.1, size * 0.17, size * 0.28 } else { size * 0.25, size * 0.45 },
+				At = if level == 0 then { at + toward * long * 0.25, at + toward * long * 0.72, at + toward * long } else { at, at + toward * long * 0.85 },
+				Radius = if level == 0 then { size * 0.1, size * 0.17, size * 0.28 } else { size * 0.2, size * 0.42 },
 				Sides = Pick(level, 4, 3, 3), Own = own, Open = { open * 0.4, open }, Tip = { 0.1, 1 }, Phase = phase, Thin = 1,
 			})
 			for index = first, b.Count - 1 do
