@@ -74,20 +74,25 @@ function IsleTown.New(ground: Terrain, kit: any): Town
 		if lot.Shore then
 			height = math.max(height, 0.9)
 		end
-		local at: Vector3 = WildScout.Zero() + Vector3.new(lot.X, height + LIFT, lot.Z)
+		-- The world's zero may move while this goes on, and it takes only what is in the world with it.
+		local zero: Vector3 = WildScout.Zero()
+		local at: Vector3 = zero + Vector3.new(lot.X, height + LIFT, lot.Z)
 		local frame = CFrame.new(at) * CFrame.Angles(0, math.rad(lot.Turn), 0)
 		local options = table.clone(lot.Options)
 		options.Yield = function()
 			task.wait()
 		end
 		options.Ground = function(spot: Vector3): number
-			local place: Vector3 = spot - WildScout.Zero()
-			return land.Height(place.X, place.Z) + WildScout.Zero().Y
+			local place = spot - zero
+			return land.Height(place.X, place.Z) + zero.Y
 		end
 		local model = kit.Build(lot.Name, frame, lot.Seed, nil, options)
 		if turn ~= mine then
 			model:Destroy()
 			return
+		end
+		if WildScout.Zero() ~= zero then
+			model:PivotTo(model:GetPivot() + (WildScout.Zero() - zero))
 		end
 		model.Parent = houses
 		lot.Model = model
@@ -112,7 +117,7 @@ function IsleTown.New(ground: Terrain, kit: any): Town
 					Wear = 1,
 				})
 			end
-			table.insert(lots, { Name = building.Name, X = building.X, Z = building.Z, Turn = building.Turn, Seed = building.Seed, Shore = shore, Far = FAR[building.Name] or 1, Options = { Lit = building.Lit == true, Length = building.Length, Depth = building.Depth } })
+			table.insert(lots, { Name = building.Name, X = building.X, Z = building.Z, Turn = building.Turn, Seed = building.Seed, Shore = shore, Far = FAR[building.Name] or 1, Options = { Lit = building.Lit == true, Adrift = true, Length = building.Length, Depth = building.Depth } })
 		end
 		-- What lies before somebody who comes ashore. It looks the way they do.
 		table.insert(lots, { Name = "Landing", X = plan.Spawn.X, Z = plan.Spawn.Y, Turn = -plan.Facing, Seed = plan.Seed + 17, Shore = false, Far = 1, Options = {} })

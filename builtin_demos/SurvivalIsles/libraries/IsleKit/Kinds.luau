@@ -885,8 +885,98 @@ local function beached(set: Place.Set, asset: string, x: number, z: number, turn
 	return true
 end
 
+type Lay = (asset: string, x: number, z: number, turn: number, sink: number?, options: Things.Options?, tilt: CFrame?) -> boolean
+type Scene = (lay: Lay, random: Random, side: number) -> ()
+
+local function sway(random: Random, most: number): number
+	return random:NextNumber(-most, most)
+end
+
+-- What somebody who comes ashore finds beside them, 3 to 9 metres ahead on the side of +X. `lay` mirrors it, and a turn or a
+-- lean to the side goes with `side`. Each is one thing that is seen first, and what belongs to it.
+local ASHORE: { Scene } = {
+	-- The boat they came in: half full of sand, on its bilge, its bow to the picture.
+	function(lay: Lay, random: Random, side: number)
+		lay("shore/rowboat", 3.7 + sway(random, 0.3), -7.2 + sway(random, 0.4), side * (0.12 + sway(random, 0.5)), 0.17, { Color = pick(random, COATS) }, CFrame.Angles(0, 0, side * 0.3))
+		lay("shore/oars", 3.2, -4.4, side * -0.9 + sway(random, 0.2), 0, nil, CFrame.new(0, -0.41, 0) * CFrame.Angles(-1.37, 0, 0))
+		lay("shore/rope", 2.0 + sway(random, 0.2), -8.4, random:NextNumber(0, 6), 0.02)
+		lay("strand/crate_broken", 2.3 + sway(random, 0.2), -4.7, side * -0.7 + sway(random, 0.3), 0.04)
+		lay("prop/crate_open", 6.4, -4.6 + sway(random, 0.3), 0.6 + sway(random, 0.3), 0.14, nil, CFrame.Angles(0.10, 0, 0.13))
+		lay("shore/net_pile", 6.2, -8.8 + sway(random, 0.4), random:NextNumber(0, 6), 0.05)
+		lay("shore/buoy", 5.0, -5.6, 0.4, 0.05, nil, CFrame.new(0, 0.2, 0) * CFrame.Angles(1.25, 0, 0))
+		lay("shore/buoy", 5.7, -6.1 + sway(random, 0.2), 2.1, 0.08, nil, CFrame.new(0, 0.24, 0) * CFrame.Angles(1.4, 0, 0.2))
+		lay("shore/pot", 7.0, -6.6, 0.5 + sway(random, 0.3), 0.06, nil, CFrame.Angles(0.2, 0, 0.1))
+		lay("prop/barrel", 7.6, -10.4, side * 0.4, 0.2, nil, CFrame.new(0, 0.36, 0) * CFrame.Angles(math.pi / 2, 0, 0))
+	end,
+	-- A boat turned over for a roof, and what is left of the nights somebody spent there.
+	function(lay: Lay, random: Random, side: number)
+		-- Seen from the bow and the side at once, or it is a wall of boards.
+		local turn = side * (math.pi - 0.62 + sway(random, 0.2))
+		lay("shore/hull", 5.2 + sway(random, 0.2), -7.9, turn, -0.12, { Color = pick(random, COATS) }, CFrame.Angles(0, 0, side * 0.2))
+		lay("camp/fire", 3.1 + sway(random, 0.2), -5.3, random:NextNumber(0, 6), 0.03)
+		lay("strand/drift_log", 4.9, -4.5 + sway(random, 0.2), side * -0.35 + sway(random, 0.15), 0.06)
+		lay("camp/bedroll", 5.9, -6.1, side * (1.1 + sway(random, 0.2)), 0.02)
+		lay("prop/bucket", 2.3 + sway(random, 0.2), -6.6, random:NextNumber(0, 6), 0.05, nil, CFrame.Angles(0.1, 0, 0.08))
+		lay("prop/crate", 7.3, -5.4, 0.5 + sway(random, 0.4), 0.05)
+		lay("tool/tin", 3.9, -5.7, 0, 0.01)
+		lay("tool/tin", 3.7, -4.7, 1, 0.01, nil, CFrame.new(0, 0.04, 0) * CFrame.Angles(math.pi / 2, 0, 0.6))
+		lay("shore/oars", 7.6, -8.2, side * 0.7, 0, nil, CFrame.new(0, -0.41, 0) * CFrame.Angles(-1.37, 0, 0))
+		lay("strand/drift_branch", 2.6, -3.6, side * 0.4 + sway(random, 0.4), 0.03)
+	end,
+	-- A fishing boat that a storm threw up, over on her side, with the sand up to her deck.
+	function(lay: Lay, random: Random, side: number)
+		lay("shore/smack", 6.2 + sway(random, 0.3), -11.6 + sway(random, 0.4), side * (0.75 + sway(random, 0.25)), 0.34, { Color = pick(random, COATS) }, CFrame.Angles(0.05, 0, side * -0.52))
+		lay("shore/anchor", 2.6 + sway(random, 0.2), -6.2, side * -0.5 + sway(random, 0.3), 0.03, nil, CFrame.Angles(0, 0, 0.12))
+		lay("shore/rope", 3.5, -7.4, random:NextNumber(0, 6), 0.02)
+		lay("shore/net_pile", 4.7, -6.3 + sway(random, 0.3), random:NextNumber(0, 6), 0.05)
+		lay("shore/pots", 7.2, -6.2, 0.4 + sway(random, 0.3), 0.1, nil, CFrame.Angles(0.06, 0, 0.1))
+		lay("shore/buoy", 3.4, -4.5, 0.4, 0.06, nil, CFrame.new(0, 0.22, 0) * CFrame.Angles(1.3, 0, 0))
+		lay("strand/crate_broken", 5.6, -4.3, side * 0.7 + sway(random, 0.3), 0.05)
+		lay("prop/barrel", 2.2, -9.4, side * 1.1, 0.24, nil, CFrame.new(0, 0.36, 0) * CFrame.Angles(math.pi / 2, 0, 0))
+	end,
+	-- A raft: logs side by side, boards across them, a barrel for a float. It has come far enough.
+	function(lay: Lay, random: Random, side: number)
+		local x, z, turn = 4.4 + sway(random, 0.2), -6.7 + sway(random, 0.3), side * (0.35 + sway(random, 0.25))
+		local function on(right: number, ahead: number): (number, number)
+			local cos, sin = math.cos(turn * side), math.sin(turn * side)
+			return x + right * cos + ahead * sin, z - right * sin + ahead * cos
+		end
+		for log = -2, 2 do
+			local px, pz = on(sway(random, 0.15), log * 0.4)
+			lay("strand/drift_log", px, pz, turn + (if log % 2 == 0 then 0 else math.pi) + sway(random, 0.03), 0.10, { Stretch = Vector3.new(1, 0.8, 1) })
+		end
+		for board = -1, 1 do
+			local px, pz = on(board * 0.95, 0)
+			lay("strand/plank", px, pz, turn + math.pi / 2 + sway(random, 0.05), -0.22)
+		end
+		local bx, bz = on(-2.3, 0.2)
+		lay("prop/barrel", bx, bz, turn, 0.16, nil, CFrame.new(0, 0.36, 0) * CFrame.Angles(math.pi / 2, 0, 0))
+		local sx, sz = on(0.5, 0.1)
+		lay("prop/sacks", sx, sz, turn + 0.4, -0.27)
+		local rx, rz = on(-0.9, 0.3)
+		lay("shore/rope", rx, rz, random:NextNumber(0, 6), -0.27)
+		lay("shore/oars", 2.4, -4.1, side * -0.8 + sway(random, 0.2), 0, nil, CFrame.new(0, -0.41, 0) * CFrame.Angles(-1.37, 0, 0))
+		lay("prop/drum", 7.6, -8.6, 0, 0.16, nil, CFrame.new(0, 0.32, 0) * CFrame.Angles(1.45, 0, 0.3))
+		lay("prop/bucket", 5.9, -4.5, 0, 0.06, nil, CFrame.new(0, 0.14, 0) * CFrame.Angles(1.35, 0, 0))
+		lay("prop/crate_small", 7.0, -6.0, 0.7 + sway(random, 0.4), 0.09, nil, CFrame.Angles(0.08, 0, 0.1))
+	end,
+	-- The ribs of a boat that has lain here for years, and the cargo of one that has not.
+	function(lay: Lay, random: Random, side: number)
+		lay("shore/wreck", 6.0 + sway(random, 0.3), -10.8 + sway(random, 0.4), side * (0.55 + sway(random, 0.3)), 0.38, nil, CFrame.Angles(0.04, 0, side * 0.16))
+		lay("prop/chest", 3.3 + sway(random, 0.2), -5.6, side * 0.5 + sway(random, 0.3), 0.12, nil, CFrame.Angles(0.12, 0, 0.1))
+		lay("prop/barrel", 4.6, -4.7, side * -0.5, 0.2, nil, CFrame.new(0, 0.36, 0) * CFrame.Angles(math.pi / 2, 0, 0))
+		lay("prop/barrel", 5.6, -5.7 + sway(random, 0.2), 0, 0.18, nil, CFrame.Angles(0.16, 0, 0.1))
+		lay("prop/crate", 4.4, -6.7, 0.6 + sway(random, 0.3), 0.14, nil, CFrame.Angles(0.1, 0, -0.12))
+		lay("prop/crate_open", 6.9, -5.0, 0.3 + sway(random, 0.4), 0.12, nil, CFrame.Angles(-0.08, 0, 0.12))
+		lay("prop/sacks", 2.4, -7.4 + sway(random, 0.2), random:NextNumber(0, 6), 0.05)
+		lay("shore/rope", 2.9, -8.9, random:NextNumber(0, 6), 0.02)
+		lay("strand/crate_broken", 2.5, -4.1, side * -0.7 + sway(random, 0.3), 0.04)
+	end,
+}
+
 -- What the sea has left where somebody comes ashore, set as a picture is: they stand at the frame and look along -Z over it.
--- The middle stays open to walk. Its boat lies on the side of the land.
+-- The middle stays open to walk. The seed chooses the scene, its side where the beach is wide enough on both, and which stones,
+-- boards and wood lie round it.
 Kinds.Landing = {
 	Kind = "sea",
 	Footprint = Vector2.new(16, 20),
@@ -896,47 +986,60 @@ Kinds.Landing = {
 	Make = function(job: Job)
 		local set, random = job.Set, job.Random
 		local side = if Place.Land(set, 5, -6) >= Place.Land(set, -5, -6) then 1 else -1
+		local drawn = random:NextInteger(1, #ASHORE)
+		-- On the side of the sea there has to be dry sand for all of it.
+		local narrow = math.huge
+		for _, z in { -4, -8, -11 } do
+			narrow = math.min(narrow, set.Frame.Y / set.Scale + Place.Land(set, -7 * side, z))
+		end
+		-- And where the land begins, high grass would hide it.
+		local high = set.Frame.Y / set.Scale + math.max(Place.Land(set, 4.5 * side, -7), Place.Land(set, 6.5 * side, -5))
+		if (flip(random, 0.5) or high > 1.75) and narrow > 0.6 then
+			side = -side
+		elseif high > 1.75 and (drawn == 2 or drawn == 4) then
+			-- No sand on the other side either, and those two are low: the fishing boat stands over the grass.
+			drawn = 3
+		end
 		local function lay(asset: string, x: number, z: number, turn: number, sink: number?, options: Things.Options?, tilt: CFrame?): boolean
 			return beached(set, asset, x * side, z, turn, sink, options, tilt)
 		end
-		local function sway(most: number): number
-			return random:NextNumber(-most, most)
+		ASHORE[drawn](lay, random, side)
+		-- Boards, each where the sand is.
+		for _ = 1, random:NextInteger(2, 5) do
+			lay("strand/plank", random:NextNumber(1.0, 3.2), random:NextNumber(-5.6, -3.4), random:NextNumber(0, 6), 0.004)
 		end
-		-- The boat they came in: half full of sand, on its bilge, its bow to the picture.
-		lay("shore/rowboat", 3.7 + sway(0.3), -7.2 + sway(0.4), side * 0.12 + sway(0.15), 0.17, { Color = pick(random, COATS) }, CFrame.Angles(0, 0, side * 0.3))
-		lay("shore/oars", 3.2, -4.4, side * -0.9 + sway(0.2), 0, nil, CFrame.new(0, -0.41, 0) * CFrame.Angles(-1.37, 0, 0))
-		lay("shore/rope", 2.0 + sway(0.2), -8.4, random:NextNumber(0, 6), 0.02)
-		lay("strand/crate_broken", 2.3 + sway(0.2), -4.7, side * -0.7 + sway(0.3), 0.04)
-		-- Boards of it, each where the sand is.
-		for _, spot in { { 1.5, -5.3 }, { 2.9, -3.9 }, { 1.7, -3.7 }, { 0.9, -4.6 } } do
-			lay("strand/plank", spot[1] + sway(0.2), spot[2] + sway(0.2), random:NextNumber(0, 6), 0.004)
+		-- Across from it a whole tree or a log, with what caught in its roots, or bare stones.
+		local wood = random:NextNumber()
+		local at, slant = -6.6 + sway(random, 1.2), side * (if flip(random, 0.5) then 1 else -0.7) + sway(random, 0.25)
+		if wood < 0.55 then
+			if not lay("strand/drift_tree", -4.3 + sway(random, 0.2), at, slant, 0.20) then
+				lay("strand/drift_log", -3.2, -6 + sway(random, 0.2), slant, 0.12)
+			end
+		elseif wood < 0.8 then
+			lay("strand/drift_log", -3.7, at, slant, 0.10)
+			lay("strand/drift_log", -4.8, at - 1.5, slant + 0.5, 0.14)
 		end
-		lay("prop/crate_open", 6.4, -4.6 + sway(0.3), 0.6 + sway(0.3), 0.14, nil, CFrame.Angles(0.10, 0, 0.13))
-		lay("shore/net_pile", 6.2, -8.8 + sway(0.4), random:NextNumber(0, 6), 0.05)
-		lay("shore/buoy", 5.0, -5.6, 0.4, 0.05, nil, CFrame.new(0, 0.2, 0) * CFrame.Angles(1.25, 0, 0))
-		lay("shore/buoy", 5.7, -6.1 + sway(0.2), 2.1, 0.08, nil, CFrame.new(0, 0.24, 0) * CFrame.Angles(1.4, 0, 0.2))
-		lay("shore/pot", 7.0, -6.6, 0.5 + sway(0.3), 0.06, nil, CFrame.Angles(0.2, 0, 0.1))
-		lay("prop/barrel", 7.6, -10.4, side * 0.4, 0.2, nil, CFrame.new(0, 0.36, 0) * CFrame.Angles(math.pi / 2, 0, 0))
-		-- Across from it a whole tree, with what caught in its roots.
-		if not lay("strand/drift_tree", -3.9 + sway(0.2), -6.4 + sway(0.4), side * 1.0 + sway(0.12), 0.20) then
-			lay("strand/drift_log", -2.9, -6 + sway(0.2), side * 1.0 + sway(0.2), 0.12)
-		end
-		lay("strand/drift_branch", -2.1 + sway(0.2), -10.2, side * 0.9 + sway(0.4), 0.04)
-		lay("strand/sticks", -2.5, -3.3, 0.3 + sway(0.5), 0.01)
-		lay("strand/sticks", 0.8, -11.5, 1.9 + sway(0.5), 0.01)
+		lay("strand/drift_branch", -2.3 + sway(random, 0.4), -10.2 + sway(random, 0.8), side * 0.9 + sway(random, 0.9), 0.04)
+		lay("strand/sticks", -2.5 + sway(random, 0.6), -3.3, sway(random, 1.5), 0.01)
+		lay("strand/sticks", 0.8, -11.5 + sway(random, 0.6), sway(random, 1.5), 0.01)
 		-- Stones frame both sides.
-		for _, spot in { { -8.2, -9.5, 4, 0.34 }, { -7.4, -5.6, 2, 0.24 }, { -9.6, -6.8, 5, 0.4 }, { 9.2, -8.2, 3, 0.4 }, { 8.6, -4.6, 1, 0.2 }, { 10.4, -11, 4, 0.4 } } do
-			lay(`rock/boulder_{spot[3]}`, spot[1] + sway(0.4), spot[2] + sway(0.4), random:NextNumber(0, 6), spot[4])
+		for _, spot in { { -8.2, -9.5, 0.34 }, { -7.4, -5.6, 0.24 }, { -9.6, -6.8, 0.4 }, { 10.2, -7.6, 0.4 }, { 9.4, -4.4, 0.24 }, { 11.2, -11.4, 0.4 } } do
+			if flip(random, 0.8) then
+				lay(`rock/boulder_{random:NextInteger(1, 5)}`, spot[1] + sway(random, 0.7), spot[2] + sway(random, 1), random:NextNumber(0, 6), spot[3])
+			end
 		end
-		for _, spot in { { -6.4, -4.2 }, { -8.9, -11.8 }, { 8.0, -6.6 }, { -1.5, -6.6 }, { 5.0, -11.4 }, { -4.4, -11.2 } } do
-			lay(if flip(random, 0.5) then "strand/cobbles_a" else "strand/cobbles_b", spot[1] + sway(0.4), spot[2] + sway(0.4), random:NextNumber(0, 6), 0.03)
+		for _ = 1, 7 do
+			local out = if flip(random, 0.6) then -random:NextNumber(3.6, 9.2) else random:NextNumber(3.6, 9)
+			lay(if flip(random, 0.5) then "strand/cobbles_a" else "strand/cobbles_b", out, random:NextNumber(-12, -3.6), random:NextNumber(0, 6), 0.03)
 		end
-		for _, spot in { { -1.4, -2.6 }, { 1.2, -2.2 }, { 3.2, -2.7 }, { -3.6, -2.4 }, { 0.3, -5.4 }, { -0.8, -8.6 }, { 2.4, -10.6 }, { -4.2, -6.2 }, { 5.0, -6.0 }, { 2.6, -6.2 }, { 1.5, -4.4 }, { -2.2, -5.2 }, { 4.2, -3.6 }, { -7.2, -7.6 }, { -0.2, -3.6 } } do
-			lay(if flip(random, 0.5) then "strand/pebbles_a" else "strand/pebbles_b", spot[1] + sway(0.4), spot[2] + sway(0.4), random:NextNumber(0, 6), 0.008)
+		for _ = 1, 16 do
+			lay(if flip(random, 0.5) then "strand/pebbles_a" else "strand/pebbles_b", random:NextNumber(-7, 6), random:NextNumber(-11, -2.2), random:NextNumber(0, 6), 0.008)
 		end
-		lay("strand/wrack_a", -0.9, -4.3, side * 0.5 + sway(0.2), 0.012)
-		lay("strand/wrack_b", -2.8, -8.8, side * 0.8 + sway(0.2), 0.02)
-		lay("strand/wrack_b", 4.6, -9.6, side * 0.4 + sway(0.3), 0.02)
+		lay("strand/wrack_a", -1.0 + sway(random, 0.6), -4.4 + sway(random, 0.6), side * 0.5 + sway(random, 0.6), 0.012)
+		lay("strand/wrack_b", -2.8 + sway(random, 0.5), -8.8 + sway(random, 0.6), side * 0.8 + sway(random, 0.5), 0.02)
+		if flip(random, 0.6) then
+			lay("strand/wrack_b", 1.6 + sway(random, 0.5), -10.2, side * 0.4 + sway(random, 0.5), 0.02)
+		end
 	end,
 }
 

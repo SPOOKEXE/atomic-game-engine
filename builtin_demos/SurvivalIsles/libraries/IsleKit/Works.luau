@@ -100,56 +100,55 @@ function Works.Quay(set: Place.Set, head: number, random: Random, coats: { Color
 	local function deep(x: number, z: number): number
 		return sea - Place.Land(set, x, z)
 	end
-	local function rope(from: Vector3, to: Vector3)
-		local way = to - from
-		Place.Piece(set, "mast/wire", CFrame.lookAt(from, to, Vector3.xAxis) * CFrame.Angles(-math.pi / 2, 0, 0), {
-			Stretch = Vector3.new(0.022, way.Magnitude, 0.022),
-			Looks = { Rust = "Rope" },
-			NoShadow = true,
-			Far = 160,
-		})
+	-- A box that stops a body, and what may be found in it, stay where they are while the boat rocks.
+	local function float(at: CFrame, assets: { string }, box: Vector3): number
+		Place.Collider(set, at * CFrame.new(0, box.Y / 2, 0), box, "Thing")
+		Place.Loot(set, at * CFrame.new(0, box.Y, 0), "boat")
+		return Place.Float(set, at, assets, coat())
 	end
-	local function smack(x: number, z: number, turn: number): CFrame?
-		if deep(x, z) < 0.8 then
-			return nil
-		end
+	local function smack(x: number, z: number, turn: number): (number?, CFrame)
 		local at = CFrame.new(x, sea - 0.5, z) * CFrame.Angles(0, turn, sway(0.03))
-		Things.Put(set, "shore/smack", at, { Color = coat() })
-		return at
+		if deep(x, z) < 1 then
+			return nil, at
+		end
+		return float(at, { "shore/smack" }, Vector3.new(2.3, 1.1, 7)), at
 	end
 	-- Under canvas, so that no sea stands in them.
-	local function dinghy(x: number, z: number, turn: number): CFrame?
-		if deep(x, z) < 0.35 then
-			return nil
-		end
+	local function dinghy(x: number, z: number, turn: number): (number?, CFrame)
 		local at = CFrame.new(x, sea - 0.13, z) * CFrame.Angles(sway(0.02), turn, sway(0.05))
-		Things.Put(set, "shore/rowboat", at, { Color = coat() })
-		Place.Piece(set, "shore/boat_cover", at)
-		return at
+		if deep(x, z) < 0.5 then
+			return nil, at
+		end
+		return float(at, { "shore/rowboat", "shore/boat_cover" }, Vector3.new(1.4, 0.85, 4)), at
 	end
 
 	-- One across the end of the pier, with her lines on its bollards.
 	local along = if random:NextNumber() < 0.5 then 1 else -1
-	local first = smack(0, head - 1.85, along * math.pi / 2)
+	local first, alongside = smack(0, head - 1.85, along * math.pi / 2)
 	if first then
 		for _, side in { -1, 1 } do
-			rope((first * CFrame.new(-along * 1.0, 1.3, -along * side * 2.9)).Position, Vector3.new(side * 3.4, 0.3, head + 0.4))
+			Place.Line(set, first, alongside, Vector3.new(-along * 1.0, 1.3, -along * side * 2.9), Vector3.new(side * 3.4, 0.3, head + 0.4))
 		end
 	end
-	-- Another swings at her own buoy.
+	-- Another swings at her own buoy, on the side where there is water for it.
 	local far = if random:NextNumber() < 0.5 then 1 else -1
-	local second = smack(far * (11 + sway(1.5)), head - 5 + sway(2), sway(0.7))
+	local off, down, swing = 11 + sway(1.5), head - 5 + sway(2), sway(0.7)
+	if deep(far * off, down) < 1 or deep(far * off, down - 8) < 0.7 then
+		far = -far
+	end
+	local second, swinging = smack(far * off, down, swing)
 	if second then
-		local buoy = (second * CFrame.new(0, 0, -7.5)).Position
-		Things.Put(set, "shore/buoy", CFrame.new(buoy.X, sea - 0.14, buoy.Z))
-		rope((second * CFrame.new(0, 1.5, -3.8)).Position, Vector3.new(buoy.X, sea + 0.4, buoy.Z))
+		local place = (swinging * CFrame.new(0, 0, -7.5)).Position
+		local at = CFrame.new(place.X, sea - 0.14, place.Z)
+		local buoy = Place.Float(set, at, { "shore/buoy" }, nil, 160)
+		Place.Line(set, second, swinging, Vector3.new(0, 1.5, -3.8), Vector3.new(0, 0.54, 0), buoy, at)
 	end
 	for _, berth in { { 3.05, 0.50 }, { -3.05, 0.62 }, { 3.1, 0.72 } } do
 		local z = 12 + (head + 4 - 12) * berth[2]
 		local side = if berth[1] > 0 then 1 else -1
-		local boat = dinghy(berth[1], z + sway(0.4), (if random:NextNumber() < 0.5 then math.pi else 0) + sway(0.06))
+		local boat, at = dinghy(berth[1], z + sway(0.4), (if random:NextNumber() < 0.5 then math.pi else 0) + sway(0.06))
 		if boat then
-			rope((boat * CFrame.new(0, 0.62, -1.9)).Position, Vector3.new(side * 2.1, 0.1, z + 2.4 * (boat.LookVector.Z < 0 and -1 or 1)))
+			Place.Line(set, boat, at, Vector3.new(0, 0.62, -1.9), Vector3.new(side * 2.1, 0.1, z + 2.4 * (at.LookVector.Z < 0 and -1 or 1)))
 		end
 	end
 

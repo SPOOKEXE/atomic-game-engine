@@ -221,21 +221,76 @@ for name, building in IsleKit.Buildings do
 	check(`{name}: what has to be level is within its lot`, body.Min.X >= -half.X and body.Max.X <= half.X and body.Min.Y >= -half.Y and body.Max.Y <= half.Y and body.Width > 0)
 end
 
--- What lies where one comes ashore leaves the middle open and nothing in the sea but rocks, on whichever side the land is.
-for _, side in { 1, -1 } do
+-- What lies where one comes ashore leaves the middle open and nothing in the sea but rocks, whatever the scene is and on
+-- whichever side the land is. Seeds bring other boats, and the scene lies on either side where there is sand for it.
+local BOATS = { ["shore/rowboat"] = true, ["shore/hull"] = true, ["shore/smack"] = true, ["shore/wreck"] = true, ["strand/drift_log"] = true }
+for _, slope in { 0.12, -0.12, 0 } do
 	local function beach(at: Vector3): number
-		return 1.2 + 0.12 * side * at.X
+		return 1.2 + slope * at.X
 	end
-	local model = IsleKit.Build("Landing", CFrame.new(0, 1.2, 0), 7, workspace, { Ground = beach })
-	local boat, blocked, wet = 0, 0, 0
-	for _, box in read(model, CFrame.new()) do
-		boat = if box.Name:find("^shore/rowboat") then box.At.X else boat
-		blocked += if box.Solid and math.abs(box.At.X) < 1.2 and box.At.Z > -6 then 1 else 0
-		wet += if beach(box.At) < 0 and not box.Solid and not box.Name:find("^rock/") then 1 else 0
+	local scenes: { [string]: boolean }, right, left = {}, 0, 0
+	local blocked, wet, wrong = 0, 0, 0
+	for seed = 1, 16 do
+		local model = IsleKit.Build("Landing", CFrame.new(0, 1.2, 0), seed, workspace, { Ground = beach })
+		local main, far, logs = "", 0, 0
+		for _, box in read(model, CFrame.new()) do
+			local asset = string.split(box.Name, "__")[1]
+			logs += if asset == "strand/drift_log" then 1 else 0
+			if BOATS[asset] and asset ~= "strand/drift_log" then
+				main, far = asset, box.At.X
+			end
+			blocked += if box.Solid and math.abs(box.At.X) < 1.2 and box.At.Z > -6 then 1 else 0
+			wet += if beach(box.At) < 0 and not box.Solid and not box.Name:find("^rock/") then 1 else 0
+		end
+		-- Without a boat it is the raft.
+		scenes[if main == "" then "raft" else main] = true
+		wrong += if main == "" and logs < 5 then 1 else 0
+		if main ~= "" then
+			wrong += if slope ~= 0 and far * slope < 0 then 1 else 0
+			right += if far > 0 then 1 else 0
+			left += if far < 0 then 1 else 0
+		end
+		model:Destroy()
 	end
-	check(`Landing: the boat lies on the side of the land, {boat}`, boat * side > 2)
-	check(`Landing: {blocked} things stand in the way, {wet} lie in the sea`, blocked == 0 and wet == 0)
-	model:Destroy()
+	local kinds = 0
+	for _ in scenes do
+		kinds += 1
+	end
+	check(`Landing on a slope of {slope}: {blocked} things stand in the way, {wet} lie in the sea`, blocked == 0 and wet == 0)
+	check(`Landing on a slope of {slope}: {kinds} scenes in 16 seeds, {wrong} of them on the side of the sea or without a boat`, kinds >= (if slope == 0 then 4 else 3) and wrong == 0)
+	check(`Landing on a slope of {slope}: {right} on the right, {left} on the left`, if slope == 0 then right >= 3 and left >= 3 else math.min(right, left) == 0)
+end
+
+-- Told `Adrift`, a pier marks what floats and makes none of it, and all else of it stays as it was.
+do
+	local function bed(at: Vector3): number
+		return if at.Z > 6 then 0.6 else -4
+	end
+	local function count(adrift: boolean): (number, number, number, number)
+		local model = IsleKit.Build("Pier", CFrame.new(0, 1, 0), 11, workspace, { Length = 34, Depth = 5, Ground = bed, Adrift = adrift })
+		local parts, solid = 0, 0
+		for _, box in read(model, CFrame.new()) do
+			parts += if box.Solid then 0 else 1
+			solid += if box.Solid then 1 else 0
+		end
+		local floats, lines = marks(model, "Float"), marks(model, "Line")
+		local numbers: { [number]: boolean } = {}
+		for _, float in floats do
+			numbers[float:GetAttribute("Number") :: number] = true
+			check(`Pier adrift: {float:GetAttribute("Assets")} floats at the sea`, math.abs(float.WorldPosition.Y) < 0.7)
+		end
+		for _, line in lines do
+			local other = line:GetAttribute("Other")
+			check("Pier adrift: a rope holds something that floats", numbers[line:GetAttribute("Float") :: number] and (other == nil or numbers[other :: number]))
+		end
+		check("Pier adrift: it says how many float", (model:FindFirstChild("Anchor") :: Part):GetAttribute("Floating") == (if adrift then #floats else nil))
+		model:Destroy()
+		return parts, solid, #floats, #lines
+	end
+	local parts, solid, floats, lines = count(false)
+	local fewer, same, marked, held = count(true)
+	check(`Pier adrift: {marked} marks and {held} ropes, {floats} and {lines} without`, marked == 6 and held == 6 and floats == 0 and lines == 0)
+	check(`Pier adrift: {parts - fewer} parts less, {solid} and {same} that stop a body`, fewer < parts - 6 and solid == same)
 end
 
 for _, name in IsleKit.Tools do

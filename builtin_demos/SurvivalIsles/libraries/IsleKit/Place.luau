@@ -28,6 +28,8 @@ export type Set = {
 	Colors: { [string]: Color3 },
 	Groups: { [string]: Model },
 	Lit: boolean, -- somebody is in, and by night the lamps burn
+	Adrift: boolean, -- what floats is left to whoever moves it with the waves, see `Place.Float`
+	Floating: number, -- how many such things there are
 	Ways: number, -- how many places of the walk are marked
 	Ground: ((x: number, z: number) -> number)?, -- how high the land lies, in the building's own metres; level when absent
 }
@@ -66,7 +68,7 @@ function Place.New(name: string, frame: CFrame, scale: number, rest: (() -> ())?
 	anchor.Transparency = 1
 	anchor.CanCollide, anchor.CanQuery, anchor.CanTouch, anchor.CastShadow = false, false, false, false
 	anchor.Parent = model
-	return { Model = model, Anchor = anchor, Frame = frame, Scale = scale, Parts = 0, Colliders = 0, Triangles = 0, Rest = rest, Looks = {}, Colors = {}, Groups = {}, Lit = false, Ways = 0 }
+	return { Model = model, Anchor = anchor, Frame = frame, Scale = scale, Parts = 0, Colliders = 0, Triangles = 0, Rest = rest, Looks = {}, Colors = {}, Groups = {}, Lit = false, Adrift = false, Floating = 0, Ways = 0 }
 end
 
 -- The model that holds things seen as far as `far` metres, so that the distance hangs on it and not on each part.
@@ -173,6 +175,47 @@ end
 -- "tower". The kit makes no light. Whoever draws the night puts one there, see `IsleLamps`.
 function Place.Lamp(set: Set, at: CFrame, kind: string)
 	Place.Mark(set, "Lamp", at, { Lamp = kind })
+end
+
+-- Something that lies in the water. The kit draws it where it floats on a calm sea, or, for a set with `Adrift`, only marks the
+-- place: an attachment "Float" with the pieces it is made of, for the player's machine to draw and to rock, see `IsleBoats`.
+-- Answers its number, for `Place.Line`.
+function Place.Float(set: Set, at: CFrame, assets: { string }, color: Color3?, far: number?): number
+	set.Floating += 1
+	if set.Adrift then
+		Place.Mark(set, "Float", at, { Number = set.Floating, Assets = table.concat(assets, " "), Color = color or Color3.new(1, 1, 1), Far = far or 0 })
+		set.Anchor:SetAttribute("Floating", set.Floating)
+	else
+		for _, asset in assets do
+			Place.Piece(set, asset, at, { Color = color, Far = far })
+		end
+	end
+	return set.Floating
+end
+
+-- A thin rope between two places of the building.
+function Place.Rope(set: Set, from: Vector3, to: Vector3): MeshPart
+	local way = to - from
+	local parts = Place.Piece(set, "mast/wire", CFrame.lookAt(from, to, Vector3.xAxis) * CFrame.Angles(-math.pi / 2, 0, 0), {
+		Stretch = Vector3.new(0.022, way.Magnitude, 0.022),
+		Looks = { Rust = "Rope" },
+		NoShadow = true,
+		Far = 160,
+	})
+	local _, part = next(parts)
+	return part :: MeshPart
+end
+
+-- A rope from `own`, a place on the thing `float` that lies at `at`, to `to`: a place of the building, or one on the thing
+-- `other` that lies at `there`.
+function Place.Line(set: Set, float: number, at: CFrame, own: Vector3, to: Vector3, other: number?, there: CFrame?)
+	if not set.Adrift then
+		Place.Rope(set, at:PointToWorldSpace(own), if there then there:PointToWorldSpace(to) else to)
+	elseif other then
+		Place.Mark(set, "Line", CFrame.identity, { Float = float, Own = own, Other = other, To = to })
+	else
+		Place.Mark(set, "Line", CFrame.new(to), { Float = float, Own = own })
+	end
 end
 
 -- A place where one stands on the walk in from the door and up the stairs. Their `Order` counts from 1.

@@ -8,6 +8,7 @@ local UserInputService = game:GetService("UserInputService")
 local VegetationService = game:GetService("VegetationService")
 
 local DemoBoard = require((script :: any).DemoBoard)
+local IsleBoats = require((script :: any).IsleBoats)
 local IsleHands = require((script :: any).IsleHands)
 local IsleHud = require((script :: any).IsleHud)
 local IsleKit = require((script :: any).IsleKit)
@@ -358,6 +359,7 @@ end)
 
 WildSky.Adapt(wood, 1.7)
 IsleLamps.Start(houses)
+IsleBoats.Start(houses)
 WildSound.Start({
 	Layer = wood,
 	Wind = function(): number

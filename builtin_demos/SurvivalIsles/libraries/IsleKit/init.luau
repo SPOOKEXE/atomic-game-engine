@@ -32,6 +32,7 @@ export type Options = {
 	Ground: ((Vector3) -> number)?, -- the height of the land under a place of the world: footings, steps and yards follow it
 	Yard: boolean?, -- what stands outdoors, true by default
 	Interior: boolean?, -- furniture, true by default
+	Adrift: boolean?, -- boats in the water are marked and not made, for `IsleBoats` to rock them, which knows metres only. Without it they lie still
 	Lit: boolean?, -- somebody is in: a lantern hangs by the door, and its `Lamp` marks say where light belongs. A lighthouse is lit by default, all others are not
 }
 
@@ -62,6 +63,7 @@ function IsleKit.Build(name: string, frame: CFrame, seed: number, parent: Instan
 		end
 	end
 	set.Lit = if chosen.Lit == nil then name == "Lighthouse" else chosen.Lit
+	set.Adrift = chosen.Adrift == true
 	-- The lamps of houses are out until somebody lights them.
 	set.Looks.Glow = "GlowOut"
 	-- Always drawn, so an option does not change what else the seed gives.

@@ -370,7 +370,7 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 		end
 	end
 
-	-- The way to the sea from a place, and how far it is, or nil when there is none near.
+	-- The way to the sea from a place, and how far it is, or nil when there is none near. A pool on the beach is no sea.
 	local function toSea(from: Vector2, most: number): (Vector2?, number)
 		local found, soonest = nil :: Vector2?, most
 		for turn = 0, 23 do
@@ -378,10 +378,13 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 			local way = Vector2.new(math.cos(angle), math.sin(angle))
 			for metres = 4, soonest, 4 do
 				if land.Height(from.X + way.X * metres, from.Y + way.Y * metres) < 0.15 then
-					if metres < soonest then
-						found, soonest = way, metres
+					local past = metres + 14
+					if land.Height(from.X + way.X * past, from.Y + way.Y * past) < -0.25 then
+						if metres < soonest then
+							found, soonest = way, metres
+						end
+						break
 					end
-					break
 				end
 			end
 		end
@@ -399,6 +402,108 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 		local out = if kinds[kind].Kind == "pier" then lot.Y / 2 - 5 elseif kinds[kind].Kind == "sea" then 2 else -lot.Y / 2 + 7
 		local at = near + way * (metres + out)
 		return build(kind, at.X, at.Y, towards(-way), site, 0)
+	end
+
+	-- A pier from where the water ends, at `shoreline`, out along `way`: how many metres it has to be for boats to lie afloat
+	-- at its head and to sail from there, how deep its piles go, and how good a place that is. Nil where no pier will do.
+	local ROOT, WATER, LONGEST = 5, 1.6, 50 -- metres of it on the beach, of sea under a boat, and of the longest pier
+	local function pierAt(shoreline: Vector2, way: Vector2): (number?, number, number)
+		local across = Vector2.new(-way.Y, way.X)
+		local function deep(out: number, side: number): number
+			return -land.Height(shoreline.X + way.X * out + across.X * side, shoreline.Y + way.Y * out + across.Y * side)
+		end
+		-- It begins on sand, with level ground behind it to come from.
+		local root = -deep(-ROOT, 0)
+		if root < 0.25 or root > 1.7 or -deep(-ROOT - 10, 0) < 0.4 or -deep(-ROOT - 10, 0) > 4 then
+			return nil, 0, 0
+		end
+		local long = nil :: number?
+		for metres = 20, LONGEST, 2 do
+			local head = metres - ROOT
+			-- Once over the sea it stays there, for no pier crosses a bay.
+			if (deep(head - 8, 0) < 0.25 and head - 8 > 6) or (deep(head - 7, 0) < 0.25 and head - 7 > 6) then
+				return nil, 0, 0
+			end
+			local least = math.huge
+			for side = -5, 5, 2.5 do
+				for out = -4, 4, 2 do
+					least = math.min(least, deep(head + out, side))
+				end
+			end
+			if least >= WATER then
+				long = metres
+				break
+			end
+		end
+		if long == nil then
+			return nil, 0, 0
+		end
+		-- The way out, and room beside the head for one who swings at a buoy.
+		local head = long - ROOT
+		local score = 0
+		for out = 6, 90, 6 do
+			local least = math.min(deep(head + out, 0), deep(head + out, out * 0.25), deep(head + out, -out * 0.25))
+			if least < 1.2 then
+				if out <= 48 then
+					return nil, 0, 0
+				end
+				score -= 0.3
+			end
+		end
+		for _, side in { -14, 14 } do
+			score -= if deep(head - 5, side) < 1.2 then 0.35 else 0
+		end
+		local bed = 0
+		for side = -4, 4, 4 do
+			bed = math.max(bed, deep(head, side))
+		end
+		return long, bed + 1.2, score - long / 22 - math.max(bed - 5, 0) / 4 - math.abs(root - 0.9) / 2
+	end
+
+	-- Where a pier can stand near the middle of a harbour, the best first.
+	type Berth = { Shore: Vector2, Way: Vector2, Long: number, Deep: number, Score: number }
+	local function moorings(middle: Vector2, contour: Vector2): { Berth }
+		local berths: { Berth } = {}
+		local function try(shoreline: Vector2, straight: Vector2, far: number)
+			for swing = -60, 60, 15 do
+				local turned = math.rad(swing)
+				local way = Vector2.new(straight.X * math.cos(turned) - straight.Y * math.sin(turned), straight.X * math.sin(turned) + straight.Y * math.cos(turned))
+				local long, deep, score = pierAt(shoreline, way)
+				if long ~= nil then
+					table.insert(berths, { Shore = shoreline, Way = way, Long = long, Deep = deep, Score = score - far / 60 - math.abs(swing) / 90 })
+				end
+			end
+		end
+		for along = -160, 160, 10 do
+			local from = middle + contour * along
+			local way, metres = toSea(from, 260)
+			if way ~= nil then
+				local shoreline = from + way * metres
+				-- The way down to it is dry.
+				local dry = true
+				for part = 0.1, 0.9, 0.1 do
+					local at = middle:Lerp(shoreline - way * 8, part)
+					dry = dry and land.Height(at.X, at.Y) > 0.4
+				end
+				try(shoreline, way, math.abs(along) + (if dry then 0 else 90) + metres / 3)
+			end
+		end
+		table.sort(berths, function(one: Berth, two: Berth): boolean
+			return one.Score > two.Score
+		end)
+		return berths
+	end
+	local function moor(site: Site, berths: { Berth }): Building?
+		for _, berth in berths do
+			local half = kinds.Pier.Footprint.Y / 2
+			local at = berth.Shore + berth.Way * (half - ROOT)
+			if build("Pier", at.X, at.Y, towards(-berth.Way), site, 0) then
+				local pier = buildings[#buildings]
+				pier.Length, pier.Depth = berth.Long, math.clamp(berth.Deep, 3.5, 8.8)
+				return pier
+			end
+		end
+		return nil
 	end
 
 	local function town(kind: string, title: string, place: Place, big: number)
@@ -451,26 +556,15 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 			wanted -= line(lane, LANE, site, mix, math.ceil(math.max(wanted, 0) / (2 * (#lanes + 1 - index))))
 		end
 		if kind == "harbour" then
-			for index, thing in { "Pier", "Boathouse", "Boathouse", "Wreck" } do
-				local along = contour * ((index - 2) * random:NextNumber(22, 34))
-				if shore(thing, middle + along, site) and thing == "Pier" then
-					-- As long as boats need to lie afloat at its head.
-					local pier = buildings[#buildings]
-					local angle = math.rad(pier.Turn)
-					local out = Vector2.new(-math.sin(angle), -math.cos(angle))
-					local long, bed = 28, 0
-					while true do
-						bed = land.Height(pier.X + out.X * (long - 12), pier.Z + out.Y * (long - 12))
-						if bed < -2.4 or long >= 46 then
-							break
-						end
-						long += 2
-					end
-					pier.Length, pier.Depth = long, math.clamp(1.2 - bed, 3.5, 6.5)
-					-- The way down to it.
-					local foot = Vector2.new(pier.X, pier.Z) + (middle - Vector2.new(pier.X, pier.Z)).Unit * (pier.Size.Y / 2 + 1)
-					table.insert(roads, { Points = round({ middle, (middle + foot) / 2, foot }, LANE), Width = LANE, Wear = 0.55 })
-				end
+			local pier = moor(site, moorings(middle, contour))
+			if pier ~= nil then
+				-- The way down to it.
+				local angle = math.rad(pier.Turn)
+				local foot = Vector2.new(pier.X, pier.Z) + Vector2.new(math.sin(angle), math.cos(angle)) * (pier.Size.Y / 2 + 1)
+				table.insert(roads, { Points = round({ middle, (middle + foot) / 2, foot }, LANE), Width = LANE, Wear = 0.55 })
+			end
+			for index, thing in { "Boathouse", "Boathouse", "Wreck" } do
+				shore(thing, middle + contour * ((index - 1) * random:NextNumber(22, 34)), site)
 			end
 		end
 	end
@@ -478,16 +572,38 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 	-- The harbour: low level land near a sheltered shore, with a creek if there is one.
 	local towns = math.floor(options.Towns or 3)
 	if towns > 0 then
-		local harbour = best(function(place)
-			local metres = place.Inland * step
-			if metres < 40 or metres > 160 or place.Height < DRY + 0.8 or place.Height > 26 or place.Slope > BUILDABLE then
-				return nil
-			end
-			local open = ring(place, 320, 12, function(there)
-				return if there == nil or there.Height <= 0 then 1 else 0
+		-- Metres between two places that are asked for a berth.
+		local APART = 110
+		local harbour = nil :: Place?
+		local shallow: { Place } = {}
+		while harbour == nil and #shallow < 10 do
+			local place = best(function(place)
+				for _, other in shallow do
+					if (other.X - place.X) ^ 2 + (other.Z - place.Z) ^ 2 < APART ^ 2 then
+						return nil
+					end
+				end
+				local metres = place.Inland * step
+				if metres < 40 or metres > 160 or place.Height < DRY + 0.8 or place.Height > 26 or place.Slope > BUILDABLE then
+					return nil
+				end
+				local open = ring(place, 320, 12, function(there)
+					return if there == nil or there.Height <= 0 then 1 else 0
+				end)
+				return 1 - 2.4 * ring(place, 45, 8, level) - 2 * ring(place, 90, 10, level) - math.abs(open - 0.3) - metres / 130 - 0.7 * ring(place, 50, 8, shut) - 0.4 * ring(place, 110, 12, shut) + 0.15 * luck[place]
 			end)
-			return 1 - 2.4 * ring(place, 45, 8, level) - 2 * ring(place, 90, 10, level) - math.abs(open - 0.3) - metres / 130 - 0.7 * ring(place, 50, 8, shut) - 0.4 * ring(place, 110, 12, shut) + 0.15 * luck[place]
-		end)
+			if place == nil then
+				break
+			end
+			local middle = Vector2.new(place.X, place.Z)
+			local seaward = toSea(middle, 260)
+			if seaward ~= nil and #moorings(middle, Vector2.new(-seaward.Y, seaward.X)) > 0 then
+				harbour = place
+			end
+			table.insert(shallow, place)
+		end
+		-- Boats do not come near to an island of flats, and people live there all the same.
+		harbour = harbour or shallow[1]
 		if harbour ~= nil then
 			town("harbour", name(), harbour, 0.35 + 0.65 * size)
 		end
@@ -945,8 +1061,7 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 	-- --- landing -------------------------------------------------------------
 
 	-- Where the water ends, all along the shore: between a place of the survey on land and one in the sea beside it.
-	local function shoreline(place: Place, sea: Place): Vector2
-		local dry, wet = Vector2.new(place.X, place.Z), Vector2.new(sea.X, sea.Z)
+	local function shoreline(dry: Vector2, wet: Vector2): Vector2
 		for _ = 1, 6 do
 			local middle = dry:Lerp(wet, 0.5)
 			if land.Height(middle.X, middle.Y) > 0.9 then
@@ -960,6 +1075,7 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 	-- Metres that ground, grass and crowns stand over the line from an eye to what it looks at, below 0 when that is seen.
 	-- `height` gives the ground: the survey for a quick answer, the land itself for a true one. Stops at `most`.
 	local function hidden(eye: Vector3, aim: Vector3, height: (number, number) -> number, most: number): number
+		local exact = height == land.Height
 		local over = -math.huge
 		local metres = (aim - eye).Magnitude
 		-- Close to the eye a low bank hides a town, so there it looks at every few metres.
@@ -968,12 +1084,12 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 			local at = eye:Lerp(aim, far / metres)
 			local place = land.At(at.X, at.Z)
 			local ground = height(at.X, at.Z)
-			local plants = if place ~= nil and ground > 2 and place.Wood > 0.44 and metres - far > 22 then 10 elseif ground > 1.7 then 0.9 else 0
+			local plants = if place ~= nil and ground > 2 and place.Wood > 0.44 and metres - far > 20 then 13 elseif ground > 1.7 then 0.9 else 0
 			over = math.max(over, ground + plants - at.Y)
 			if over > most then
 				return over
 			end
-			far += math.clamp(far * 0.3, 3, 14)
+			far += math.clamp(far * 0.3, 2.5, if exact then 5 else 14)
 		end
 		return over
 	end
@@ -983,52 +1099,56 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 	end
 
 	-- What is worth a look from the beach, how high it stands and how much it is worth.
-	type Sight = { At: Vector3, Worth: number, Near: number }
+	type Sight = { At: Vector3, Worth: number, Near: number, Tall: number }
 	local sights: { Sight } = {}
 	for _, building in buildings do
 		local tall = if building.Name == "Lighthouse" then 14 elseif building.Name == "Chapel" then 9 elseif building.Name == "Pier" then 2.4 else 4.5
-		local worth = if building.Name == "Lighthouse" then 5 elseif building.Name == "Chapel" then 1.6 elseif building.Name == "Pier" then 1.6
+		local worth = if building.Name == "Lighthouse" then 3.6 elseif building.Name == "Chapel" then 1.6 elseif building.Name == "Pier" then 1.6
 			elseif building.Name == "Boathouse" or building.Name == "Wreck" or building.Name == "Farmhouse" then 1.2
 			else 0.8
 		table.insert(sights, {
-			At = Vector3.new(building.X, math.max(land.Height(building.X, building.Z), 0) + tall, building.Z),
+			At = Vector3.new(building.X, math.max(land.Height(building.X, building.Z), 0.9) + tall * 0.7, building.Z),
 			Worth = worth,
+			-- Of what people live in. A wreck or a pier alone is no place to walk to.
+			Tall = if building.Name == "Wreck" or building.Name == "Pier" then 0 else tall,
 			-- Metres within which it is as good as it gets.
 			Near = if building.Name == "Lighthouse" then 330 else 95,
 		})
 	end
-	-- How much is seen from a place, and the way in which most of it lies. `slack` is metres the ground may be wrong by.
+	-- How much is seen from a place, the way in which most of it lies, and how tall the largest thing there is in the picture,
+	-- as a share of its distance. `slack` is metres the ground may be wrong by.
 	local function outlook(at: Vector2, height: (number, number) -> number, slack: number): { number }
 		local eye = Vector3.new(at.X, math.max(height(at.X, at.Y), 0.4) + 1.7, at.Y)
-		local seen: { { Way: number, Worth: number } } = {}
+		local seen: { { Way: number, Worth: number, Tall: number } } = {}
 		for _, sight in sights do
 			local off = (sight.At - eye) * Vector3.new(1, 0, 1)
 			local metres = off.Magnitude
 			if metres < 30 then
 				-- Nobody comes ashore on a doorstep.
-				return { -1, 0 }
+				return { -1, 0, 0 }
 			end
 			if metres < 1100 then
 				local covered = hidden(eye, sight.At, height, 0.2 + slack) - slack
 				if covered < 0.2 then
-					table.insert(seen, { Way = math.atan2(off.X, -off.Z), Worth = sight.Worth * math.min(sight.Near / metres, 1) ^ 1.2 * math.min((0.2 - covered) / 1.4, 1) })
+					table.insert(seen, { Way = math.atan2(off.X, -off.Z), Worth = sight.Worth * math.min(sight.Near / metres, 1) ^ 1.2 * math.min((0.2 - covered) / 1.4, 1), Tall = sight.Tall / metres })
 				end
 			end
 		end
-		local best, most = 0, 0
+		local best, most, tallest = 0, 0, 0
 		for turn = 0, 35 do
 			local way = turn / 36 * 2 * math.pi
-			local sum = 0
+			local sum, tall = 0, 0
 			for _, sight in seen do
 				local off = math.abs((sight.Way - way + math.pi) % (2 * math.pi) - math.pi)
+				tall = if off < 0.5 then math.max(tall, sight.Tall) else tall
 				-- The middle of the picture counts for more than its sides.
 				sum += sight.Worth * math.max(1 - (off / 0.62) ^ 2, 0)
 			end
 			if sum > most then
-				best, most = way, sum
+				best, most, tallest = way, sum, tall
 			end
 		end
-		return { most, best }
+		return { most, best, tallest }
 	end
 
 	-- How bad the ground is to land on: banks, holes and water where what the sea has left is to lie.
@@ -1055,7 +1175,7 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 	type Beach = { At: Vector2, Score: number, Way: number, Base: number }
 	local beaches: { Beach } = {}
 	for index, place in places do
-		if place.Height <= 0.6 or place.Height > 9 or place.Slope > 0.3 or place.Inland > 1 or place.River < 1 then
+		if place.Height <= 0.6 or place.Height > 9 or place.Slope > 0.3 or place.Inland > 1 or place.Water > 0 then
 			continue
 		end
 		-- With land behind it, so no rock in the sea.
@@ -1069,10 +1189,17 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 		for _, beside in { -1, 1, -side, side } do
 			local sea = places[index + beside]
 			if sea ~= nil and sea.Height <= 0 and math.abs(sea.X - place.X) + math.abs(sea.Z - place.Z) < step * 1.1 then
-				local at = shoreline(place, sea)
-				local seen = outlook(at, rough, 1.5)
-				local base = 0.1 * luck[place] - 1.5 * place.Slope
-				table.insert(beaches, { At = at, Score = seen[1] + base, Way = seen[2], Base = base })
+				-- Three places on the shore between them, for one bank may hide what is in full view ten steps on.
+				local along = Vector2.new(sea.Z - place.Z, place.X - sea.X) / 3
+				for part = -1, 1 do
+					local off = along * part
+					local at = shoreline(Vector2.new(place.X, place.Z) + off, Vector2.new(sea.X, sea.Z) + off)
+					if math.abs(land.Height(at.X, at.Y) - 0.9) < 0.5 and land.Shore(at.X, at.Y) > 3 then
+						local seen = outlook(at, rough, 1.5)
+						local base = 0.1 * luck[place] - 1.5 * place.Slope
+						table.insert(beaches, { At = at, Score = seen[1] + base, Way = seen[2], Base = base })
+					end
+				end
 				break
 			end
 		end
@@ -1080,14 +1207,20 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 	table.sort(beaches, function(one: Beach, two: Beach): boolean
 		return one.Score > two.Score
 	end)
-	-- The best of the quick answers are looked at again over the true ground.
+	-- The best of the quick answers are looked at again over the true ground, and more of them while nothing is in view that
+	-- somebody would walk towards: a hut at three hundred metres, or the lighthouse at nine hundred.
 	local chosen: Beach? = nil
-	for index = 1, math.min(#beaches, 48) do
-		local beach = beaches[index]
+	local found = false
+	for index, beach in beaches do
+		if index > (if found then 64 else 600) then
+			break
+		end
 		local seen = outlook(beach.At, land.Height, 0)
-		beach.Score, beach.Way = seen[1] + beach.Base - 2.5 * uneven(beach.At, seen[2]), seen[2]
+		local plain = seen[3] > 0.0155
+		beach.Score, beach.Way = seen[1] + beach.Base - 2.5 * uneven(beach.At, seen[2]) + (if plain then 3 else 0), seen[2]
 		if chosen == nil or beach.Score > (chosen :: Beach).Score then
 			chosen = beach
+			found = found or plain and beach.Score > 2.5
 		end
 	end
 	if chosen ~= nil then
