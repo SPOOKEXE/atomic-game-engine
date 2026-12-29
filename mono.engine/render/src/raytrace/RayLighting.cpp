@@ -1,6 +1,7 @@
 #include "RayLighting.hpp"
 
 #include "RendererState.hpp"
+#include "RayWater.hpp"
 #include "TraceInputs.hpp"
 #include "resources/GpuHeap.hpp"
 
@@ -166,7 +167,7 @@ namespace engine::render {
 			SDL_GPUComputePipeline *&pipeline = rays.LightingPipelines[size_t(job)];
 			if (pipeline == nullptr)
 				pipeline = state.LoadComputePipeline(
-					JOB_SHADERS[size_t(job)], 7, 8, RAY_IMAGES, Follows(job) ? 1 : 0, RAY_GROUP, RAY_GROUP, 2
+					JOB_SHADERS[size_t(job)], 7, 8, RAY_IMAGES, Follows(job) ? 1 : 0, RAY_GROUP, RAY_GROUP, 3
 				);
 			return pipeline;
 		}
@@ -328,6 +329,8 @@ namespace engine::render {
 			trace.Outdoor.w = frame.Environment != nullptr ? 1.0f : 0.0f;
 			const float radius = glm::radians(std::clamp(settings.SunSize, 0.0f, 90.0f) * 0.5f);
 			trace.ToSun.w = std::tan(radius);
+			const RayWaters waters = RayWatersOf(state, view);
+			scene.WaterBodies = waters.Counts.x;
 
 			const bool goesOn =
 				std::ranges::any_of(std::span(questions).first(asked), [](const Question &one) {
@@ -445,6 +448,7 @@ namespace engine::render {
 					scene.Bind(pass);
 					SDL_BindGPUComputeStorageBuffers(pass, 6, lights, uint32_t(std::size(lights)));
 				};
+				SDL_PushGPUComputeUniformData(frame.Command, RAY_WATER_BLOCK, &waters, sizeof(waters));
 				if (caches) {
 					bind(6);
 					FillRayCache(

@@ -274,6 +274,8 @@ namespace engine::render {
 		RayLayers Data{SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM};
 		RayBuffer LightRows;
 		uint32_t LightCount = 0, EmitterCount = 0;
+		// Bodies of water the rays of the last traced picture could meet, see `RayWater.hpp`.
+		uint32_t WaterBodies = 0;
 		// The emitters' area times radiance, summed.
 		float EmitterPower = 0.0f;
 		// Goes up when a lamp, the list of emitters or where one of them is is not what the device had.

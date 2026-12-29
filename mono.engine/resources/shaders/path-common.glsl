@@ -18,6 +18,7 @@
 #include "path-scatter.glsl"
 #include "ray-ground.glsl"
 #include "path-random.glsl"
+#include "path-water.glsl"
 
 layout(set = 0, binding = 1) uniform sampler2DArray dataLayers;
 layout(set = 0, binding = 2) uniform sampler2D environmentImage;
@@ -735,6 +736,8 @@ struct Clears {
 	int Deep;
 };
 const Clears NO_CLEARS = Clears(vec4[3](vec4(1.0), vec4(1.0), vec4(1.0)), uint[3](0u, 0u, 0u), 0);
+// What stands for water among the instances, before the body's number.
+const uint IS_WATER = 0x80000000u;
 
 // Where on the pile an instance is, or -1.
 int HeldAt(Clears clears, uint instance) {
@@ -746,6 +749,16 @@ void PutIn(inout Clears clears, Surface surface, uint instance) {
 	vec3 metre = pow(max(surface.Albedo, vec3(1e-4)), vec3(1.0 / max(surface.Thickness, 1e-4)));
 	clears.Looks[clears.Deep] = vec4(metre, surface.Index);
 	clears.Instances[clears.Deep++] = instance;
+}
+void PutInWater(inout Clears clears, int index) {
+	vec4 lost = waters.Bodies[index].Lost;
+	clears.Looks[clears.Deep] = vec4(exp(-lost.rgb - lost.a), WATER_BENDS);
+	clears.Instances[clears.Deep++] = IS_WATER | uint(index);
+}
+// Puts in the water of `bodies`, a bit each.
+void PutInWaters(inout Clears clears, uint bodies) {
+	for (int index = 0; index < int(waters.Counts.x) && clears.Deep < MOST_CLEARS; ++index)
+		if ((bodies >> index & 1u) != 0u) PutInWater(clears, index);
 }
 void TakeOut(inout Clears clears, int held) {
 	for (int at = held; at + 1 < clears.Deep; ++at) {
@@ -762,14 +775,28 @@ vec3 ClearLeaves(Clears clears, float metres) {
 	return clears.Deep > 0 ? pow(clears.Looks[clears.Deep - 1].rgb, vec3(max(metres, 0.0))) : vec3(1.0);
 }
 
+// The body of water on top of the pile, or -1.
+int ClearWater(Clears clears) {
+	uint top = clears.Deep > 0 ? clears.Instances[clears.Deep - 1] : 0u;
+	return (top & IS_WATER) != 0u ? int(top & 255u) : -1;
+}
+
 // What the next path `Follow` takes starts inside of.
 Clears pathClears = NO_CLEARS;
+// The bodies of water it does not meet, a bit each: those the rasteriser lays over the surface
+// it starts at, which took the light on its way down from it too.
+uint pathPasses = 0u;
+// The metres of water it goes before that takes light from it: those whose colour the rasteriser
+// lays over the picture for an eye under water.
+float pathDrawn = 0.0;
 // How likely a path must have been to go where it goes to be bent by clear things. Lights
 // are aimed at straight through them, so a path that shares its light with those rays goes
 // straight as well. One off a near mirror shares next to nothing.
 const float LIKELY_BENDS = 20.0;
 // Times a path turns inside clear things before it goes straight on out of them.
 const int MOST_TURNS = 10;
+// The share of light below which a path in clear things ends.
+const float LEAST_CARRIED = 1e-3;
 const float LEAST_TURNED = 0.1;
 
 #ifdef RAY_CACHE
@@ -834,12 +861,12 @@ Clears sideClears;
 // `Turn` without the dice: the path goes where most of the light does.
 //
 // @param before What the ray was in, and `after` what it is in past the border.
-bool Part(Surface surface, inout vec3 direction, float slower, Clears before, Clears after, inout vec3 carried) {
+bool Part(Surface surface, inout vec3 direction, float slower, Clears before, Clears after, uint turn, inout vec3 carried) {
 	float reflects = DielectricFresnel(clamp(-dot(direction, surface.Normal), 0.0, 1.0), slower) *
 		((surface.Flags & RAY_LEAVING) != 0u ? 1.0 : surface.Grazing);
 	vec3 off = Reflected(surface, direction, surface.Normal);
 	vec3 through = reflects < 1.0 ? Refracted(surface, direction, surface.Normal, slower) : direction;
-	bool turns = reflects >= 0.5;
+	bool turns = reflects >= 0.5 && turn < uint(MOST_TURNS);
 	vec3 rest = carried * min(reflects, 1.0 - reflects);
 	if (Luminance(rest) > Luminance(sideCarried)) {
 		sideDirection = turns ? through : off;
@@ -847,11 +874,115 @@ bool Part(Surface surface, inout vec3 direction, float slower, Clears before, Cl
 		sideClears = turns ? after : before;
 		sideCarried = rest;
 	}
-	carried *= max(reflects, 1.0 - reflects);
+	// One that was within for too long goes out with all it has.
+	if (turn < uint(MOST_TURNS)) carried *= max(reflects, 1.0 - reflects);
 	direction = turns ? off : through;
 	return !turns;
 }
 #endif
+
+// The nearest side of a body of water that a ray comes to, or 1e30. `passes` has a bit for each
+// body it goes by.
+float WaterBorder(vec3 origin, vec3 direction, float nearest, Clears clears, uint passes, out int index) {
+	float border = 1e30;
+	index = -1;
+	for (int body = 0; body < int(waters.Counts.x); ++body) {
+		if ((passes >> body & 1u) != 0u) continue;
+		vec2 span = WaterSpan(waters.Bodies[body], origin, direction);
+		bool within = HeldAt(clears, IS_WATER | uint(body)) >= 0;
+		// A ray that slid out at a corner leaves where it is.
+		float at = within ? max(span.y, nearest) : span.x < span.y ? span.x : -1.0;
+		if (at < nearest || (!within && at <= nearest) || at >= border) continue;
+		border = at;
+		index = body;
+	}
+	return border;
+}
+
+// The surface of a body of water at a hit.
+Surface WaterAt(int index, vec3 origin, vec3 direction, float away, bool leaving) {
+	Surface surface;
+	surface.Position = origin + direction * away;
+	surface.Away = away;
+	// With parallel rays a pixel is as large everywhere.
+	float reach = trace.Eye.w > 0.5 ? distance(origin, trace.Eye.xyz) + away : 1.0;
+	vec3 level;
+	vec3 normal = WaterOutwards(index, surface.Position, direction, reach * 2.0 * length(trace.Up.xyz) / float(trace.Size.y), level);
+	surface.Facing = leaving ? -level : level;
+	surface.Normal = leaving ? -normal : normal;
+	float seen = dot(surface.Normal, -direction);
+	if (seen < 1e-3) surface.Normal = normalize(surface.Normal - direction * (1e-3 - seen));
+	surface.Flags = RAY_SOLID | (leaving ? RAY_LEAVING : 0u);
+	surface.Albedo = vec3(1.0);
+	surface.Base = vec3(0.02);
+	surface.Grazing = 1.0;
+	surface.Alpha = 0.0;
+	surface.Metal = 0.0;
+	surface.Emission = vec3(0.0);
+	surface.Opacity = 1.0;
+	surface.Passing = 1.0;
+	surface.Index = WATER_BENDS;
+	surface.Thickness = 1.0;
+	surface.MirrorShare = 0.0;
+#ifdef RAY_PLANTS
+	surface.Through = 0.0;
+#endif
+	return surface;
+}
+
+// The light a body of water scatters back along `metres` of a ray from `start`, as
+// `WaterWithin` has it: the share grows with the way and takes no colour of its own.
+vec3 WaterGives(int index, vec3 start, vec3 direction, float metres) {
+	HeldWater body = waters.Bodies[index];
+	float shares = 1.0 - exp(-body.Lost.a * metres);
+	if (shares <= 0.0) return vec3(0.0);
+	vec3 light = trace.Ambient.rgb + (trace.Outdoor.w > 0.5 ? vec3(0.0) : trace.Outdoor.rgb);
+	float high = max(trace.ToSun.y, 0.0);
+	if (high * max(trace.Sun.r, max(trace.Sun.g, trace.Sun.b)) > 0.0) {
+		vec3 sun = trace.Sun.rgb * high;
+		if (trace.Values.w <= 0.5) {
+			// Asked once, at the middle of what one sees of the water.
+			float lost = body.Lost.a + dot(body.Lost.rgb, vec3(1.0 / 3.0));
+			Surface place;
+			place.Position = start + direction * min(0.5 * metres, 0.7 / max(lost, 1e-3));
+			place.Facing = vec3(0.0, 1.0, 0.0);
+			place.Away = 0.0;
+			sun *= Reach(place, trace.ToSun.xyz, 1e30);
+		}
+		light += sun;
+	}
+	return body.Colour.rgb * light * shares;
+}
+
+// Where clear things touch, their borders are crossed as one: a ray that has crossed the first is
+// past the second and would never meet it. Puts into `after`, or takes out, what else begins or
+// ends where a ray crosses the border of `instance`.
+void CrossTouching(inout Clears after, Surface surface, uint instance, vec3 origin, vec3 direction, float away, uint mask, uint passes) {
+	vec3 past = Leave(surface, direction);
+	float room = 2.0 * distance(past, surface.Position) / max(abs(dot(surface.Facing, direction)), 0.05);
+	rayGoesBy = instance;
+	SceneHit hit;
+	bool met = TraceScene(origin, direction, max(away - room, 0.0), away + room, mask & (RAY_CAMERA_BLENDED | RAY_BOUNCE_BLENDED), false, hit);
+	rayGoesBy = RAY_NO_INSTANCE;
+	if (met) {
+		Surface other = SurfaceAt(hit, origin, direction);
+		int held = HeldAt(after, hit.Instance);
+		bool solid = (other.Flags & RAY_SOLID) != 0u, leaves = (other.Flags & RAY_LEAVING) != 0u;
+		if (solid && leaves && held >= 0) TakeOut(after, held);
+		if (solid && !leaves && held < 0 && after.Deep < MOST_CLEARS && other.Opacity * other.Passing > 0.5)
+			PutIn(after, other, hit.Instance);
+	}
+	if (waters.Counts.x == 0u) return;
+	uint round_ = WatersRound(past) & ~passes;
+	for (int body = 0; body < int(waters.Counts.x); ++body) {
+		uint water = IS_WATER | uint(body);
+		if (water == instance) continue;
+		int held = HeldAt(after, water);
+		if ((round_ >> body & 1u) == 0u) {
+			if (held >= 0) TakeOut(after, held);
+		} else if (held < 0 && after.Deep < MOST_CLEARS) PutInWater(after, body);
+	}
+}
 
 // Follows a path on from `origin` and gathers the light it finds, times `carried`.
 //
@@ -871,6 +1002,11 @@ vec3 Follow(
 	bool first = true;
 	Clears clears = pathClears;
 	pathClears.Deep = 0;
+	uint goesBy = pathPasses;
+	pathPasses = 0u;
+	float drawn = pathDrawn;
+	pathDrawn = 0.0;
+	bool overlaid = drawn > 0.0;
 #ifdef RAY_SPLIT
 	bool plain = plainStart;
 	hazeMet = false;
@@ -896,17 +1032,49 @@ vec3 Follow(
 		// Straight through what is not there, or is clear.
 		hazeSeed = Hash(Hash(pixelSeed, sampleIndex), pairs);
 		for (;;) {
-			found = TraceScene(origin, direction, nearest, 1e30, mask, false, hit);
+			int water = -1;
+			float border = waters.Counts.x > 0u ? WaterBorder(origin, direction, nearest, clears, goesBy, water) : 1e30;
+			found = TraceScene(origin, direction, nearest, border, mask, false, hit);
+			bool wets = !found && water >= 0 && !raySpent;
+			if (wets) {
+				hit.Distance = border;
+				hit.Instance = IS_WATER | uint(water);
+				found = true;
+			}
+			int inside = ClearWater(clears);
+			if (clears.Deep > 0 && (found || (inside >= 0 && !raySpent))) {
+				// What the ray was in on its way here.
+				float metres = max((found ? hit.Distance : WATER_ENDLESS) - clearFrom, 0.0);
+				if (inside >= 0) {
+					float laid = min(drawn, metres);
+					drawn -= laid;
+					metres -= laid;
+					vec3 given = carried * WaterGives(inside, origin + direction * (clearFrom + laid), direction, metres);
+#ifdef RAY_SPLIT
+					if (plain) plainFound += given;
+					else
+#endif
+						gathered += given;
+				}
+				carried *= ClearLeaves(clears, metres);
+				clearFrom = hit.Distance;
+				// Too little is left for anyone to see what comes next.
+				if (max(carried.r, max(carried.g, carried.b)) < LEAST_CARRIED) {
+					if (first) reached = min(hit.Distance, WATER_ENDLESS);
+					return gathered;
+				}
+			}
 #ifdef RAY_SPLIT
 			plain = plain && !hazeMet;
 			reachedByChance = reachedByChance || (first && hazeMet);
 #endif
 			if (!found) break;
-			if ((rayInstances.Data[hit.Instance].Where.z & RAY_ANY_HAZE) != 0u) {
+			if (!wets && (rayInstances.Data[hit.Instance].Where.z & RAY_ANY_HAZE) != 0u) {
 				surface = HazeSurface(hit, origin, direction);
 				break;
 			}
-			surface = SurfaceAt(hit, origin, direction);
+			surface = wets ? WaterAt(water, origin, direction, border, HeldAt(clears, hit.Instance) >= 0)
+						   : SurfaceAt(hit, origin, direction);
 			// A solid thing stops all of the light, whatever the number.
 			float pick = 0.0;
 			if (surface.Opacity < 1.0 || surface.Passing > 0.0)
@@ -925,19 +1093,21 @@ vec3 Follow(
 			if ((surface.Flags & RAY_SOLID) != 0u) {
 				bool leaves = (surface.Flags & RAY_LEAVING) != 0u;
 				int held = HeldAt(clears, hit.Instance);
-				if ((leaves ? held >= 0 : tinted && held < 0 && clears.Deep < MOST_CLEARS) &&
-					(likely < 0.0 || likely > LIKELY_BENDS)) {
+				bool bends = likely < 0.0 || likely > LIKELY_BENDS;
+				if ((leaves ? held >= 0 : tinted && held < 0 && clears.Deep < MOST_CLEARS) && (bends || wets)) {
 					if (++passes > MOST_PASSES) return gathered;
-					carried *= ClearLeaves(clears, hit.Distance - clearFrom);
 					Clears after = clears;
 					if (leaves) TakeOut(after, held);
+					else if (wets) PutInWater(after, water);
 					else PutIn(after, surface, hit.Instance);
+					if (leaves || clears.Deep > 0)
+						CrossTouching(after, surface, hit.Instance, origin, direction, hit.Distance, mask, goesBy);
 					// Between a thing and one like it, or inside the one that rules, there is no border.
 					float slower = ClearIndex(after) / ClearIndex(clears);
 					bool crosses = true;
-					if (abs(slower - 1.0) > 1e-4) {
+					if (bends && abs(slower - 1.0) > 1e-4) {
 #ifdef RAY_SPLIT
-						if (plain) crosses = Part(surface, direction, slower, clears, after, carried);
+						if (plain) crosses = Part(surface, direction, slower, clears, after, uint(passes), carried);
 						else
 #endif
 							crosses = Turn(surface, direction, slower, pairs, uint(passes));
@@ -955,11 +1125,7 @@ vec3 Follow(
 				// Its colour is all on the side the ray came in by, unless the ray began within.
 				if (leaves) {
 					clear = true, tinted = false;
-					if (held >= 0) {
-						carried *= ClearLeaves(clears, hit.Distance - clearFrom);
-						clearFrom = hit.Distance;
-						TakeOut(clears, held);
-					}
+					if (held >= 0) TakeOut(clears, held);
 				}
 			}
 			if (!clear && !tinted) break;
@@ -967,7 +1133,6 @@ vec3 Follow(
 			if (tinted) carried *= surface.Albedo;
 			nearest = hit.Distance * 1.00001 + 1e-5;
 		}
-		if (found) carried *= ClearLeaves(clears, hit.Distance - clearFrom);
 		// A path cut short on its way takes what it did not reach to shine as the last surface did.
 		if (!found && raySpent) {
 			if (first) reached = -1.0;
@@ -1084,6 +1249,19 @@ vec3 Follow(
 			if (dot(surface.Facing, view) < 0.0) view = -view;
 			emittersWeighed = bounce == 0u ? EMITTERS_WEIGHED : EMITTERS_WEIGHED_LATER;
 			Lobes direct = DirectLobes(surface, view, pairs, AIM_ALL, false);
+			int inside = ClearWater(clears);
+			if (inside >= 0 && !overlaid) {
+				// Light aimed at goes straight through water and leaves its colour out, so it is
+				// taken here, by the half of the depth that `water-surface.frag` takes.
+				HeldWater body = waters.Bodies[inside];
+				vec3 down = exp(-0.5 * max(body.Place.y - surface.Position.y, 0.0) * body.Lost.rgb);
+				direct.Diffuse *= down;
+				direct.Specular *= down;
+#ifdef RAY_SPLIT
+				sunFound.Diffuse *= down;
+				sunFound.Specular *= down;
+#endif
+			}
 			gathered += carried * (direct.Diffuse + direct.Specular);
 #ifdef RAY_SPLIT
 			if (sunApart) {

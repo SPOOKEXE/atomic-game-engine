@@ -3,6 +3,7 @@
 #include "RayScene.hpp"
 #include "ReferencePicture.hpp"
 #include "RendererState.hpp"
+#include "RayWater.hpp"
 #include "TraceInputs.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
@@ -72,7 +73,7 @@ namespace engine::render {
 
 		bool LoadPipelines(RendererAccess::Impl &state, RayTraceState &rays) {
 			if (rays.TracePipeline == nullptr)
-				rays.TracePipeline = state.LoadComputePipeline("path-trace.comp", 3, 8, 0, 1, 8, 8, 2);
+				rays.TracePipeline = state.LoadComputePipeline("path-trace.comp", 3, 8, 0, 1, 8, 8, 3);
 			if (rays.ResolvePipeline == nullptr)
 				rays.ResolvePipeline = state.LoadComputePipeline("path-resolve.comp", 0, 1, 1, 1, 8, 8, 2);
 			return rays.TracePipeline != nullptr && rays.ResolvePipeline != nullptr &&
@@ -118,7 +119,8 @@ namespace engine::render {
 		void Match(
 			ReferencePicture &picture,
 			const TraceUniforms &uniforms,
-			const RayScene &scene,
+			const RayWaters &waters,
+			RayScene &scene,
 			const ReferenceSettings &settings,
 			uint64_t sky
 		) {
@@ -135,10 +137,13 @@ namespace engine::render {
 				signature = MixTrace(signature, value);
 			signature = MixTrace(MixTrace(signature, scene.Serial), scene.Revision());
 			signature = MixTrace(signature, uint64_t(uniforms.Values.w > 0.5f));
+			signature = MixTrace(signature, StillWaterKey(waters));
 			signature = MixTrace(MixTrace(signature, settings.Bounces), settings.Seed) | 1;
+			scene.WaterBodies = waters.Counts.x;
 			if (signature == picture.Signature) return;
 			if (picture.Progress.Samples > 0) ++picture.Progress.Restarts;
 			picture.Signature = signature;
+			picture.Waters = waters;
 			picture.Progress.Samples = picture.Progress.NoiseSamples = picture.Progress.Tiles = 0;
 			picture.Progress.Noise = 1.0f;
 			picture.Spent = 0.0;
@@ -320,6 +325,7 @@ namespace engine::render {
 			SDL_GPUBuffer *const lights[] = {scene.LightRows.Handle, picture.Shares};
 			SDL_BindGPUComputeStorageBuffers(pass, 6, lights, uint32_t(std::size(lights)));
 			SDL_PushGPUComputeUniformData(command, 0, &uniforms, sizeof(uniforms));
+			SDL_PushGPUComputeUniformData(command, RAY_WATER_BLOCK, &picture.Waters, sizeof(picture.Waters));
 			DispatchTiles(command, pass, tiles);
 			SDL_EndGPUComputePass(pass);
 		}
@@ -449,7 +455,7 @@ namespace engine::render {
 
 		const uint64_t sky = SkySignatureOf(state, frame.Command, frame.Environment);
 		uniforms.Outdoor.w = frame.Environment != nullptr ? 1.0f : 0.0f;
-		Match(picture, uniforms, scene, settings, sky);
+		Match(picture, uniforms, RayWatersOf(state, view), scene, settings, sky);
 		MatchRate(picture, uniforms, scene);
 		CollectRate(state.Device, picture, double(settings.MostMilliseconds));
 		CollectNoise(state.Device, picture);
@@ -604,7 +610,7 @@ namespace engine::render {
 			if (first) {
 				// Textures are scaled into the scene here, which may start it again.
 				sound = scene.Upload(*State, command);
-				Match(picture, uniforms, scene, settings, 1);
+				Match(picture, uniforms, RayWatersOf(*State, view), scene, settings, 1);
 				MatchRate(picture, uniforms, scene);
 				CountTraceLights(uniforms, scene, settings.Bounces, settings.Seed);
 				target = progress.Samples + std::min(samples, MAXIMUM_REFERENCE_SAMPLES - progress.Samples);

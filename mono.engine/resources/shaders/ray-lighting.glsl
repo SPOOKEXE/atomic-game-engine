@@ -128,6 +128,11 @@ vec3 Gather(Surface surface, vec3 view, bool specular, bool aimed, out float rea
 		if (aimed) likely = density;
 	}
 	vec3 origin = Leave(surface, direction);
+	// Under water a mirror shows it and what lies past its surface. What lights anything else
+	// there is as in air: the rasteriser takes the water from it after.
+	uint round_ = WatersRound(surface.Position);
+	if (exact) PutInWaters(pathClears, round_);
+	else pathPasses = round_;
 #ifdef RAY_SPLIT
 	// At a mirror also the smaller part of the light at a border of glass, as a path of its own.
 	vec3 light = vec3(0.0);
@@ -190,6 +195,21 @@ void Glass(ivec2 pixel) {
 	pixelSeed = Hash(Hash(Hash(trace.Size.w, uint(pixel.x)), uint(pixel.y)), RAY_JOB);
 	uint count = max(trace.Counts.x, 1u);
 	bool solid = (surface.Flags & RAY_SOLID) != 0u;
+	Clears start = NO_CLEARS;
+	float drawn = 0.0;
+	if (waters.Counts.x > 0u) {
+		uint round_ = WatersRound(Leave(surface, view));
+		PutInWaters(start, round_);
+		// The rasteriser lays the water an eye is in over all it looks at, glass too: as far as
+		// the drawn surface behind it, or as the water goes on that line.
+		if (trace.Eye.w > 0.5) round_ &= WatersRound(trace.Eye.xyz);
+		if (round_ != 0u) {
+			drawn = farthest;
+			if (direction.y > 1e-4) drawn = min(drawn, (waters.Bodies[findLSB(round_)].Place.y - origin.y) / direction.y);
+			drawn = max(drawn - hit.Distance, 0.0);
+		}
+	}
+	float slower = surface.Index / ClearIndex(start);
 	float passing = surface.Passing;
 	// What does not go through is a body under the same skin, whose light the skin already took from.
 	Surface body = surface;
@@ -207,7 +227,7 @@ void Glass(ivec2 pixel) {
 		// Where the surface is not there, straight on is the one way.
 		bool missing = surface.Opacity < 1.0 && Sample(1u + PAIR_PASS).x >= surface.Opacity;
 		vec3 normal = surface.Alpha > 0.003 ? VisibleNormal(surface, view, Sample(1u + PAIR_DIRECTION)) : surface.Normal;
-		float reflects = DielectricFresnel(clamp(dot(view, normal), 0.0, 1.0), surface.Index) * surface.Grazing;
+		float reflects = DielectricFresnel(clamp(dot(view, normal), 0.0, 1.0), slower) * surface.Grazing;
 		// A sheet has a second side, which reflects some of what the first let by.
 		if (!solid) reflects = 2.0 * reflects / (1.0 + reflects);
 		vec3 off = Reflected(surface, direction, normal);
@@ -231,7 +251,7 @@ void Glass(ivec2 pixel) {
 				goes = direction;
 				carried = vec3(1.0);
 			} else if (way == 1) {
-				goes = solid ? Refracted(surface, direction, normal, surface.Index)
+				goes = solid ? Refracted(surface, direction, normal, slower)
 							 : normalize(off - 2.0 * dot(off, surface.Normal) * surface.Normal);
 				if (dot(goes, surface.Facing) >= 0.0) goes = direction;
 				carried = (solid ? vec3(1.0) : surface.Albedo) * (passing * (1.0 - reflects));
@@ -243,8 +263,9 @@ void Glass(ivec2 pixel) {
 				carried = sideCarried;
 			}
 			if (Luminance(carried) < 1e-3) continue;
-			if (way == 3) pathClears = sideClears;
-			else if (way == 1 && solid) PutIn(pathClears, surface, hit.Instance);
+			pathClears = way == 3 ? sideClears : start;
+			pathDrawn = drawn;
+			if (way == 1 && solid && pathClears.Deep < MOST_CLEARS) PutIn(pathClears, surface, hit.Instance);
 			plainStart = !missing && way != 2 && surface.Alpha <= 0.003 && surface.Opacity >= 1.0;
 			float gone;
 			light += Follow(way == 3 ? sideOrigin : Leave(surface, goes), goes, GATHERED, carried, surface.Position, -1.0, 1u, gone);

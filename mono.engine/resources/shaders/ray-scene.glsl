@@ -115,6 +115,10 @@ float coverBegins = 1e30;
 uint raySteps = 0u, rayStepsMost = 0xffffffffu;
 bool raySpent = false;
 
+// The one instance the next rays go by, for whatever else lies at the same place.
+const uint RAY_NO_INSTANCE = 0xffffffffu;
+uint rayGoesBy = RAY_NO_INSTANCE;
+
 // That part, where plants hide `hides` of themselves. It is what lies in the dark of the
 // side one sees of a ball, lit from where the ray goes.
 float RayOwnPlant(float hides, vec3 direction) {
@@ -403,7 +407,7 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 					}
 				}
 			} else {
-				if ((instance.Where.z & mask) != 0u) {
+				if ((instance.Where.z & mask) != 0u && first != rayGoesBy) {
 					precise vec3 offset = origin - instance.Position.xyz;
 					precise vec3 start, along;
 					for (int axis = 0; axis < 3; ++axis) {

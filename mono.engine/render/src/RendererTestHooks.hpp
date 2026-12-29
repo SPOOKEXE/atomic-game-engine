@@ -13,6 +13,9 @@ namespace engine::render::test_support {
 	// Leaves the plants of scattered parts to the slices, to compare the two.
 	ENGINE_TEST_HOOK(ScatterPointsOff, "test.scatter-points-off");
 
+	// Has rays pass every body of water by, to compare a picture with and without.
+	ENGINE_TEST_HOOK(RayWaterOff, "test.ray-water-off");
+
 	// Fails the next batch's swapchain acquisition before the backend is called.
 	ENGINE_TEST_HOOK(FrameBatchAcquisitionFailure, "test.frame-batch-acquisition-failure");
 

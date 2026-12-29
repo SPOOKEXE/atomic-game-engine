@@ -12,6 +12,7 @@
 #include "RendererAccess.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "raytrace/PathTracer.hpp"
+#include "raytrace/RayWater.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <glm/vec4.hpp>
@@ -76,6 +77,9 @@ namespace engine::render {
 		// Everything the picture depends on, and zero before the first.
 		uint64_t Signature = 0;
 		uint64_t LastUsed = 0;
+		// The world's water as it stood when the picture began. Waves would start it anew each
+		// frame, so they stand still in it.
+		RayWaters Waters;
 
 		TraceRate Rate;
 		// What the measured pieces of this picture took, and how many tiles they were.

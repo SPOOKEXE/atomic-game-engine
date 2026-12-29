@@ -61,6 +61,7 @@ void main() {
 			direction = ScatterLobe(surface, -normalize(along), mirrors, toss);
 			if (dot(direction, surface.Facing) <= 0.0) return;
 			origin = Leave(surface, direction);
+			pathPasses = WatersRound(position);
 		} else
 			round_ = true;
 	}
@@ -68,6 +69,7 @@ void main() {
 		float up = 2.0 * toss.y - 1.0, turn = 2.0 * PI * toss.x;
 		direction = vec3(vec2(cos(turn), sin(turn)) * sqrt(max(1.0 - up * up, 0.0)), up).xzy;
 	}
+	if (round_) PutInWaters(pathClears, WatersRound(origin));
 	float reached;
 	vec3 gathered = Follow(origin, direction, GATHERED, vec3(1.0), origin, likely, 1u, reached);
 	for (int one = 0; one < filled; ++one) {
