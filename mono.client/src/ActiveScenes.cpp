@@ -90,6 +90,9 @@ namespace client {
 		view.Bodies = scene == nullptr || scene->Frame == nullptr
 						  ? std::span<const engine::render::GpuBodyFieldView>{}
 						  : scene->Frame->Bodies;
+		view.Groups = scene == nullptr || scene->Frame == nullptr
+						  ? std::span<const engine::render::InstanceGroupView>{}
+						  : scene->Frame->Groups;
 		view.BodyObstacles =
 			scene == nullptr || scene->Frame == nullptr ? nullptr : &scene->Frame->BodyObstacles;
 		view.Foliage = scene == nullptr || scene->Frame == nullptr

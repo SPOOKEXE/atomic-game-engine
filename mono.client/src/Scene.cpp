@@ -1246,6 +1246,7 @@ namespace client {
 	void InstallPresentation(Store &store, Scheduler &scheduler, uint32_t reserve) {
 		RegisterClientComponents();
 		store.Observe<engine::scene::GpuBodyField>();
+		store.Observe<engine::scene::InstanceGroup>();
 		store.Observe<engine::scene::GpuParticleField>();
 		store.Observe<engine::scene::FoliageField>();
 		store.Observe<engine::scene::FoliageBuilt>();

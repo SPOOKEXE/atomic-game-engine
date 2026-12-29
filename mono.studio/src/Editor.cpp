@@ -3948,6 +3948,9 @@ namespace studio {
 					auto &bodies = State->BodyFields[view.ParticleWorldName];
 					engine::render::CollectGpuBodyFields(store, bodies);
 					view.Bodies = bodies;
+					auto &groups = State->Groups[view.ParticleWorldName];
+					engine::render::CollectInstanceGroups(store, groups);
+					view.Groups = groups;
 					auto &obstacles = State->BodyObstacles[view.ParticleWorldName];
 					engine::render::CollectGpuBodyObstacles(store, bodies, obstacles);
 					view.BodyObstacles = &obstacles;
