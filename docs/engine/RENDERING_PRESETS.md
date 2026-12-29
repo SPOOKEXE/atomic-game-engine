@@ -550,6 +550,38 @@ not used. Saved worlds hold them, so the bits stay.
 A view can draw its scene smaller than it shows it. The interface, adornments and
 everything after the `upscale` node are still drawn at the size of the view.
 
+## Choosing an upscaler
+
+The first of these that names an upscaler decides: the player's own settings in the
+[client](../../mono.client/docs/Upscaling.md) or Studio, then `Lighting`, then the frame. A server's settings write
+`Lighting`. Any built-in 3D frame can be upscaled, traced or not, and so can a frame of your own that ends in a tone
+map.
+
+| `Lighting` property | Meaning | Default |
+|---|---|---|
+| `Upscaler` | `Enum.Upscaler`: `Default` (the frame decides), `None`, `Temporal`, `FSR1`, `FSR2`, `Neural`, `DLSS` | `Default` |
+| `UpscaleRenderScale` | the drawn part of each side of the target, or 0 for the usual one | 0 |
+| `UpscaleTargetLines` | the lines the picture is built up to: 720, 1080, 1440, 2160, or 0 for the window's own | 0 |
+| `UpscaleSharpness` | 0 to 1 | 0.2 |
+
+The four are saved and sent to clients. A `LocalScript` that sets one changes it for its own player. With `Default` the
+other three do nothing.
+
+| Upscaler | Drawn sizes it takes |
+|---|---|
+| `Temporal` | 100, 77, 67, 58, 50, 33, 25 % |
+| `FSR1` | 77, 67, 58, 50 % |
+| `FSR2`, `DLSS` | 100, 67, 58, 50, 33 % |
+| `Neural` | 50 % |
+
+- Another size moves to the nearest in the list.
+- A target keeps the window's shape. The picture is built up to it and then fitted to the window, and the interface
+  stays at the window's size. `None` with a target above the window draws more pixels than are shown.
+- An upscaler that cannot run gives way to the next best: `DLSS` to `FSR2`, the others to `Temporal`. The log and
+  the settings say why.
+- A frame that cannot be upscaled is drawn as it is, with a warning in the log.
+- These go before `RaytraceUpscaler`.
+
 ## The `upscale` node
 
 Every image a view node draws before `upscale` is held at `scale` times the view's
@@ -557,7 +589,7 @@ size. Every node after it works at the full size. A frame has at most one.
 
 | Setting | Values | Default |
 |---|---|---|
-| `method` | `none`, `temporal`, `fsr1`, `fsr2` | `temporal` |
+| `method` | `none`, `temporal`, `fsr1`, `fsr2`, `neural`, `dlss` | `temporal` |
 | `scale` | the drawn part of each side, 0.25 to 1 | 0.667 |
 | `sharpness` | 0 to 1 | 0.2 |
 
@@ -569,6 +601,7 @@ antialiasing.
 | `temporal` | The engine's own. It moves the camera inside a pixel each frame and adds the frames up. | Most games. It is the default. |
 | `fsr2` | AMD FidelityFX Super Resolution 2.2.1. It works the same way with more passes. | Fine wires and patterns that hardly move. |
 | `fsr1` | AMD FidelityFX Super Resolution 1. It enlarges one frame by its edges. | Where the picture may not lag at all. Thin things flicker. |
+| `dlss` | NVIDIA Deep Learning Super Sampling, a network of theirs. | NVIDIA cards, in a build that has it. |
 | `none` | Nothing. The scene is drawn at the view's size, whatever `scale` says. | Seeing and measuring a frame as it is. |
 
 The subgraph `engine.upscale` holds the node with the motion it needs. Put it
@@ -673,7 +706,32 @@ side at 256 by 160 (root mean square of the displayed value, one is white):
 | `temporal` | 0.015 | 0.015 |
 | `fsr2` | 0.010 | 0.018 |
 
-`UpscaleGpu.cpp` holds these and the histories to limits.
+Built up to twice the view's size and fitted to it, the still picture is nearer: `none` 0.014, `fsr1` 0.018, `temporal`
+0.012, `fsr2` 0.009. A target of 1.5 times made `fsr2` worse, 0.012.
+
+DLSS takes no picture that small. At 640 by 400 it has 0.008 where `temporal` has 0.012.
+
+`UpscaleGpu.cpp` and `DlssGpu.cpp` hold these and the histories to limits.
+
+## DLSS
+
+NVIDIA's files are not in this repository. To build with them:
+
+1. Clone [NVIDIA/DLSS](https://github.com/NVIDIA/DLSS) and read its licence. Using it accepts it.
+2. Configure with `-DMONO_DLSS_SDK=<the clone>`.
+3. In a release, put `libnvidia-ngx-dlss.so.*` or `nvngx_dlss.dll` from the SDK's `rel` folder beside the program. The
+   one in `dev` may not be passed on.
+
+What the [licence](https://developer.download.nvidia.com/gameworks/NVIDIA-RTX-SDKs-License-23Jan2023.pdf) asks of who
+releases a game with it (read it yourself, this is no legal advice): the library goes out only inside an application and
+never under an open source licence, NVIDIA is told before a commercial release, and their marks are shown.
+
+- It draws from 50 to 100 % of each side, or a third. Any other `scale` on a node is drawn with `temporal`.
+- NVIDIA's runtime starts once in a process. A second graphics device gets another upscaler.
+- On its start it runs the driver's own `nvidia-ngx-updater`.
+- After a network failed to start, as on a card with no memory left, NVIDIA's library can crash when the program ends. The
+  picture falls back before that.
+- Only Linux was built and run.
 
 ## What cannot run here
 
@@ -683,6 +741,6 @@ lists them under a selected `upscale` node.
 
 | Upscaler | Why not |
 |---|---|
-| NVIDIA DLSS | Closed libraries that need the Vulkan or D3D12 device itself, made with NVIDIA's extensions on. SDL_GPU gives out neither. The [licence](https://developer.download.nvidia.com/gameworks/NVIDIA-RTX-SDKs-License-23Jan2023.pdf) also forbids passing the libraries on by themselves or under an open source licence. ([programming guide](https://docs.nvidia.com/rtx/ngx/programming-guide/)) |
+| NVIDIA DLSS | Only a build with [NVIDIA's SDK](#dlss) has it, and only an NVIDIA card runs it. |
 | Intel XeSS | Closed libraries for Windows that need the device itself. ([developer guide](https://www.intel.com/content/www/us/en/developer/articles/technical/xess-sr-developer-guide.html)) |
 | AMD FSR 3 and later | The current [kit](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) ships its upscalers in binary form only. No FSR 3 code was ported. |

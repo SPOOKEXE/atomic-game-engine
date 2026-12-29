@@ -35,6 +35,7 @@ passes draw it. Units are metres. A headless client draws too:
 | Light off other surfaces | `Lighting.BouncedLight` (`Off`, `Half`, `Full`) | Only what the picture shows gives light. Off by default. [BOUNCED_LIGHT.md](../../docs/engine/BOUNCED_LIGHT.md). |
 | A room lit from its door, baked | `LightProbeVolume`, `Bake light` in its Properties, or the `bake_light_probes` tool | `Size`, `Spacing` 2 m, `Baked`. Lights everything in the box, moving things too. Bake again after a change. |
 | Ray traced or path traced light | `Lighting.Raytrace*`, `Lighting.RenderingProfile` | [raytracing](references/raytracing.md). |
+| Draw small and upscale, FSR, DLSS | `Lighting.Upscaler`, `UpscaleRenderScale`, `UpscaleTargetLines` | [raytracing](references/raytracing.md#upscaling-any-frame). |
 
 ### Air, glow and lens
 

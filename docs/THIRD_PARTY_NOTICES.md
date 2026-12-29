@@ -264,9 +264,14 @@ result of a comparison (`zro`) as `FfxUInt32`, which GLSL refuses, and it is
 `upscale-easu.frag` passes that call them are the engine's own. They keep the
 reconstructed depth in a buffer, because SDL_GPU has no atomic images, and work
 out brightness and exposure in passes of their own. AMD's later FSR kits ship
-signed Windows libraries, and NVIDIA DLSS and Intel XeSS are closed libraries that
-ask for the Vulkan device, which SDL_GPU does not hand out, so none of them is
-here.
+signed Windows libraries, and Intel XeSS is a closed library for Windows, so neither
+is here.
+
+**NVIDIA DLSS is not here either.** A build configured with `MONO_DLSS_SDK` links a copy
+of NVIDIA's SDK that whoever builds it has fetched, under
+[NVIDIA's own licence](https://developer.download.nvidia.com/gameworks/NVIDIA-RTX-SDKs-License-23Jan2023.pdf), which is
+no open source licence. A release of such a build has duties of its own; see
+[RENDERING_PRESETS.md](engine/RENDERING_PRESETS.md#dlss).
 
 ---
 

@@ -57,6 +57,19 @@ change one setting and it reads `Custom`.
 
 `RaytraceOptions` (deprecated instance) has the same settings without the prefix.
 
+## Upscaling any frame
+
+| `Lighting` property | Meaning, default |
+|---|---|
+| `Upscaler` | `Enum.Upscaler`: `Default` (the frame decides), `None`, `Temporal`, `FSR1`, `FSR2`, `Neural`, `DLSS`. |
+| `UpscaleRenderScale` | drawn part of each side, 0 = usual. Nearest size the upscaler takes. |
+| `UpscaleTargetLines` | 720, 1080, 1440, 2160, or 0 = window. Above the window it supersamples. |
+| `UpscaleSharpness` | 0.2. |
+
+A player's own choice goes first (`client --upscaler FSR2 --render-scale 50% --upscale-target 1440p`, the ESC menu,
+Studio's Client Settings), then `Lighting` (`server --upscaler` writes it), then the frame. It also goes before
+`RaytraceUpscaler`. One that cannot run gives way to the next best, with the reason in the log.
+
 ## What goes wrong
 
 - Without an upscaler edges are not smoothed. `Temporal` at scale 1 smooths them.
@@ -65,6 +78,6 @@ change one setting and it reads `Custom`.
   are not lit by rays.
 - `Path Traced` frames get no cloud shadows.
 - `ray-trace` cannot feed the capture outputs of `deferred-lighting`; the frame is refused.
-- DLSS, XeSS and FSR 3 are not available.
+- XeSS, FSR 3 and FSR 4 are not available. DLSS needs a build with `MONO_DLSS_SDK` and an NVIDIA card.
 - Cost figures and limits are in the guide; measure with
   `just bench suite.engine.render.bench.raylighting`.
