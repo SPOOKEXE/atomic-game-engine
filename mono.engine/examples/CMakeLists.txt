@@ -108,7 +108,9 @@ set(shared_libraries
 	LightScattering/DemoViews
 	Oasis/DemoViews
 	Lighting/DemoPanel
+	Tornado/DemoBoard
 	Tornado/DemoPanel
+	Weather/DemoBoard
 	Weather/DemoPanel
 	Tornado/StormKit
 	Weather/StormKit
@@ -120,6 +122,19 @@ set(shared_libraries
 	MagicTests/TerrainRuntime
 	Mirrors-1-world/MirrorFacets
 	StressMirrors/MirrorFacets
+	SurvivalIsles/DemoBoard
+	SurvivalIsles/DemoPanel
+	SurvivalIsles/WildScout
+	SurvivalIsles/WildSky
+	SurvivalIsles/WildSound
+	SurvivalIsles/WildWalk
+	SurvivalIsles/Wildwood
+	WildForest/DemoViews
+	WildForest/WildScout
+	WildForest/WildSky
+	WildForest/WildSound
+	WildForest/WildWalk
+	WildForest/Wildwood
 	WildSoundTests/WildSound)
 foreach(pair IN LISTS shared_libraries)
 	string(REGEX MATCH "^([^/]+)/(.+)$" pair "${pair}")
