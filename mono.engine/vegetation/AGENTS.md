@@ -69,6 +69,8 @@ guide for someone using it.
 - What is drawn is `scene::FoliageField`s that hold batches and name no generator,
   because a generator runs on the owner's thread. A field belongs to one machine:
   never put a plant in a field that saves or replicates.
+- `vegetation.trample` runs in every world and does nothing until a layer or a species asks for
+  a trail. What it remembers is `scene::TrampleMemory`, which is the machine's own.
 - A region's field stays inside every limit of `FoliageField.hpp`, and a plant left
   out is counted in `VegetationStats::Undrawn`.
 - With a `FarDistance` the canopy's trees are drawn from tiles, near ones too, and a

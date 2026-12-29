@@ -190,8 +190,9 @@ namespace engine::vegetation {
 	}
 
 	namespace {
-		// How far a character walking through pushes a species over. Only what one
-		// could: nothing with a trunk, and of shrubs those that reach its knee.
+		// How far a character walking through pushes a species over. Only what one could: nothing
+		// with a trunk. A bush keeps its crown and parts at the body, and one that stands over
+		// a head is walked round, not through.
 		float BendOf(const SpeciesRecipe &recipe) {
 			switch (recipe.Form) {
 			case PlantForm::Grass:
@@ -199,8 +200,14 @@ namespace engine::vegetation {
 			case PlantForm::Flower:
 				return std::clamp(recipe.Flexibility * 1.4f, 0.0f, 1.0f);
 			case PlantForm::Shrub:
-				return std::clamp(recipe.Flexibility, 0.0f, 1.0f) *
-					   std::clamp((2.0f - recipe.Height) / 0.6f, 0.0f, 1.0f);
+				// A low one goes over whole and a tall one moves twigs, which are softer.
+				return std::clamp(
+						   recipe.Flexibility *
+							   (1.0f + 1.5f * std::clamp((recipe.Height - 1.4f) / 0.6f, 0.0f, 1.0f)),
+						   0.0f,
+						   1.0f
+					   ) *
+					   std::clamp((4.0f - recipe.Height) / 0.5f, 0.0f, 1.0f);
 			default:
 				return 0.0f;
 			}
