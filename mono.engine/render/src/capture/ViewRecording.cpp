@@ -1167,10 +1167,14 @@ namespace engine::render {
 								world.Size().Magnitude() * 0.5f > SUN_OUTER_GAIN * woods;
 			if (Prepared.SunOuter) {
 				const float half = woods / std::sqrt(3.0f);
+				const core::Vector3 stand = SunPlantStand(Prepared.Focus, Prepared.PlantsCast);
 				Prepared.OuterLightViewProjection = graph::FitDirectionalLight(
-					core::AABB::FromCentre(
-						SunPlantStand(Prepared.Focus, Prepared.PlantsCast), {half, half, half}
-					),
+					core::AABB::FromCentre(stand, {half, half, half}),
+					sun,
+					SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION
+				);
+				Prepared.MiddleOfOuterViewProjection = graph::FitDirectionalLight(
+					graph::DirectionalShadowDomain(world, stand, SUN_MIDDLE_REACH),
 					sun,
 					SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION
 				);
@@ -1808,7 +1812,8 @@ namespace engine::render {
 			Result.ComputeDispatches += prepared.Dispatches + fieldPrepared.Dispatches;
 			Result.Particles = Prepared.ParticleCount;
 
-			Prepared.RibbonCount = effectsVisible ? State->PrepareRibbons(Input.RibbonVertices) : 0;
+			Prepared.RibbonCount = 
+				effectsVisible ? State->PrepareRibbons(Input.RibbonVertices, source.RibbonFaces) : 0;
 			Result.RibbonVertices = Prepared.RibbonCount;
 			if (effectsVisible) State->Recorder.EndStage(RenderBoundary::Particles);
 		}

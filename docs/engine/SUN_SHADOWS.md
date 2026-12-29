@@ -9,7 +9,7 @@ levels, each for things of one size, and each pixel takes the finest level that 
 | Contact shadows | what stands close by in the picture: blades, leaves, pebbles, crevices | every pixel, while the length is more than a pixel or two on the screen | a pixel |
 | Near map | everything | 96 m round the camera | 9 cm |
 | Middle map | everything | 1000 m round the camera, in a world wider than 2 km | 1 m |
-| Outer map | everything, for far woods | `ShadowDistance`, in a world much wider than that | 2 m at 2000 m |
+| Outer map | everything that stands past the middle map, for far woods | `ShadowDistance`, in a world much wider than that | 2 m at 2000 m |
 | Far map | parts and ground, and the plants if there is no outer map | the whole world, smooth ground up to 8 km | the world's width by 2048 |
 
 Properties of `Lighting`:
@@ -73,6 +73,10 @@ or the camera has gone a step: 8 metres for the middle map, and for the outer ma
 512 metres of `ShadowDistance`. Plants cast from their impostor or their simplest mesh, and
 those smaller than a texel are left out of the outer map.
 
+A part that moves or bends has a map drawn again in every frame. One close to the camera is in
+the near map alone, and one well inside the middle map is not in the outer one, so only what
+moves far off costs the outer map anything.
+
 Where rays light the picture, plants cast into the maps within 512 metres at most, and rays
 shade what is further.
 
@@ -90,7 +94,8 @@ while other work ran on it. Take them against each other, not as promises.
 | The same of a mixed wood of 131 thousand trees at 1500 and at 2500 m | 2.0 and 3.8 | when it is drawn again |
 | Middle map of the Island demo at 512 and at 2500 m | 0.1 and 0.5 | when it is drawn again |
 
-A camera that stands still draws none of the wide maps once the plants round it have arrived.
+A camera that stands still draws none of the wide maps once the plants round it have arrived,
+unless a part moves in them.
 On a flight over the island the outer map was drawn in one frame of six. The outer map takes
 16 MB more of the device.
 

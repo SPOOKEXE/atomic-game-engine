@@ -163,6 +163,9 @@ namespace engine::render {
 		// Around the eye as well and as wide as plants cast. Only meaningful while `SunOuter`
 		// is set, in a world so wide that the far map has no texel for a tree.
 		glm::mat4 OuterLightViewProjection{1.0f};
+		// The middle map if it stood where the outer one does. It moves with that one alone, so
+		// what the outer map leaves to the middle one does not change in between.
+		glm::mat4 MiddleOfOuterViewProjection{1.0f};
 		bool SunCascade = false;
 		bool SunMiddle = false;
 		bool SunOuter = false;

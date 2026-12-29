@@ -247,7 +247,10 @@ namespace engine::render {
 					{Prepared.ReflectedCasters, Prepared.SceneReflected, Prepared.SurfaceCasters},
 					{{{Prepared.LightViewProjection, SHADOW_RESOLUTION, 0.0f},
 					  {Prepared.MiddleLightViewProjection, Prepared.SunMiddle ? texels : 0, least},
-					  {Prepared.OuterLightViewProjection, Prepared.SunOuter ? texels : 0, least},
+					  {Prepared.OuterLightViewProjection,
+					   Prepared.SunOuter ? texels : 0,
+					   least,
+					   Prepared.MiddleOfOuterViewProjection},
 					  {Prepared.FarLightViewProjection, texels, least}}}
 				))
 				casters = State->SunPicks.get();

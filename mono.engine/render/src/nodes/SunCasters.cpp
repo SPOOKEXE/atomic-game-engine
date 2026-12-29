@@ -218,16 +218,24 @@ namespace engine::render {
 		const bool copies = simple && LoadPipeline(state);
 		if (copies) Copies.Update(state, command);
 
-		// Whether the near map answers for all round a thing, with a shadow some four times as
-		// long as it is high. The middle map shows only past the edge of that one.
-		const glm::mat4 &close = maps[size_t(SunMap::Near)].Light;
-		const float scale = core::Vector3{close[0][0], close[1][0], close[2][0]}.Magnitude();
-		const auto held = [&](const core::Vector3 &place, float radius) {
-			const glm::vec4 at = close * glm::vec4(place.X, place.Y, place.Z, 1.0f);
-			return std::max({std::abs(at.x), std::abs(at.y), std::abs(2.0f * at.z - 1.0f)}) +
-					   8.0f * radius * scale <
-				   0.8f;
+		// Whether a map answers for all round a thing, with a shadow some four times as long as
+		// it is high. The next one shows only past the edge of that map.
+		struct Holder {
+			glm::mat4 Light;
+			float Scale;
+			explicit Holder(const glm::mat4 &light)
+				: Light(light), Scale(core::Vector3{light[0][0], light[1][0], light[2][0]}.Magnitude()) {}
+			bool Holds(const core::Vector3 &place, float radius) const {
+				const glm::vec4 at = Light * glm::vec4(place.X, place.Y, place.Z, 1.0f);
+				return std::max({std::abs(at.x), std::abs(at.y), std::abs(2.0f * at.z - 1.0f)}) +
+						   8.0f * radius * Scale <
+					   0.8f;
+			}
 		};
+		const Holder close(maps[size_t(SunMap::Near)].Light);
+		std::array<std::optional<Holder>, MAPS> inside;
+		for (size_t map = 0; map < MAPS; ++map)
+			if (maps[map].Texels != 0 && maps[map].Inside) inside[map].emplace(*maps[map].Inside);
 
 		const auto pick = [&](Pick &picked) {
 			const uint32_t slot = picked.Slot, row = state.SceneOrder[slot];
@@ -244,17 +252,20 @@ namespace engine::render {
 			uint32_t in = 0;
 			for (size_t map = 0; map < MAPS; ++map)
 				if ((every >> map & 1) != 0)
-					in |= uint32_t(tests[map].Casts(box.Frame, box.HalfExtent, box.Radius)) << map;
+					in |= uint32_t(
+							  tests[map].Casts(box.Frame, box.HalfExtent, box.Radius) &&
+							  !(inside[map] && inside[map]->Holds(box.Frame.Position, box.Radius))
+						  )
+						  << map;
 			picked.Mesh = uint8_t(in);
 			if ((in & wide) != 0) {
 				picked.Content = ContentOf(state, slot, residents[slot]);
 				if (group != nullptr && picked.Content != 0)
-					picked.Content =
-						ContentHash().Add(picked.Content).Add(group->Field->Content()).Value();
+					picked.Content = ContentHash().Add(picked.Content).Add(group->Field->Content()).Value();
 				if (picked.Content == 0) {
 					// Somebody who walks beside the eye would else have the middle map drawn in
 					// every frame, for a shadow the near one has.
-					if ((in & 1u) != 0 && held(box.Frame.Position, box.Radius)) {
+					if ((in & 1u) != 0 && close.Holds(box.Frame.Position, box.Radius)) {
 						picked.Mesh = 1u;
 						return;
 					}

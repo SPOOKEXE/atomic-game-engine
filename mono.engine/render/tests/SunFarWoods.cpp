@@ -87,7 +87,9 @@ namespace {
 		}
 
 		Drawn Frames(int count) {
-			AskRenderHooks(Fixture.Render, core::HookConsumer::Host, core::HookMask(core::HookFamily::Render));
+			AskRenderHooks(
+				Fixture.Render, core::HookConsumer::Host, core::HookMask(core::HookFamily::Render)
+			);
 			const uint64_t before = LatestRenderRecord(Fixture.Render);
 			for (int frame = 0; frame < count; ++frame)
 				REQUIRE(Draw().Submitted);
@@ -111,8 +113,7 @@ namespace {
 			float sum = 0.0f;
 			int count = 0;
 			for (float x = -30.0f; x <= 30.0f; x += 1.0f) {
-				const core::Vector3 seen =
-					View.CameraFrame.PointToObjectSpace({x, 0.0f, -AWAY + before});
+				const core::Vector3 seen = View.CameraFrame.PointToObjectSpace({x, 0.0f, -AWAY + before});
 				const float half = std::tan(View.Camera.FieldOfViewRadians * 0.5f) * -seen.Z;
 				const auto across = uint32_t(
 					(seen.X / half * float(image.Height) / float(image.Width) * 0.5f + 0.5f) *
@@ -181,9 +182,31 @@ TEST_CASE("the map of far woods is kept until the eye is a long step on", "[rend
 		CHECK(stage.Frames(3) == Drawn{0, 0, 0});
 	}
 	{
+		INFO("a mill turns two hundred metres off, which the middle map shows, and one far off");
+		scene::DrawInstance mill = stage.Rows.front();
+		mill.Source = 2;
+		mill.HalfExtent = {8.0f, 8.0f, 1.0f};
+		for (const float away : {200.0f, 1700.0f}) {
+			mill.Frame = core::CFrame(eye.X, 9.0f, -away);
+			stage.Rows.push_back(mill);
+			stage.Frames(3);
+			size_t outer = 0;
+			for (int turn = 0; turn < 3; ++turn) {
+				stage.Rows.back().Frame = stage.Rows.back().Frame * core::CFrame::Angles(0.0f, 0.0f, 0.2f);
+				outer += stage.Frames(1).Outer;
+			}
+			CHECK(outer == (away < 1000.0f ? 0 : 3));
+			stage.Rows.pop_back();
+			stage.Frames(3);
+		}
+	}
+	{
 		INFO("another wood grows");
 		stage.Plant(-1300.0f);
-		CHECK(stage.Frames(4) == Drawn{0, 0, 1});
+		const Drawn drawn = stage.Frames(4);
+		CHECK(drawn.Outer == 1);
+		CHECK(drawn.Middle == 0);
+		CHECK(drawn.Far == 0);
 	}
 	{
 		INFO("kept as it was drawn");

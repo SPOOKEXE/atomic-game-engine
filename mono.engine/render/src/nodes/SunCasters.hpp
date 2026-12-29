@@ -13,6 +13,7 @@
 // The wide maps are kept from frame to frame while what they draw stays the same. What
 // that is, `Content` says as one number. What bends by itself and stands well inside the
 // near map is left to that one, so somebody who walks beside the eye does not end it.
+// The outer map leaves all that stands well inside the middle one to that.
 //
 // They follow the eye in steps, and both would be drawn again in the same frame. So the far
 // one goes a frame later (`PlaceFar`). Until then all of it is that of the earlier place:
@@ -81,6 +82,9 @@ namespace engine::render {
 			uint32_t Texels = 0;
 			// Texels a thing must span to be drawn.
 			float Least = 0.0f;
+			// The light of a finer map that is read in place of this one wherever it reaches. What
+			// stands well inside it is left out, so that whoever moves there does not end this one.
+			std::optional<glm::mat4> Inside = std::nullopt;
 		};
 		using Maps = std::array<Map, size_t(SunMap::Count)>;
 

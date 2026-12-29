@@ -33,11 +33,10 @@ namespace {
 			View.Lighting.Direct = {0.9f, 0.9f, 0.9f};
 			View.Lighting.Direction = core::Vector3{0.8f, -0.6f, 0.0f}.Unit();
 			View.Lighting.Ambient = {0.1f, 0.1f, 0.1f};
-			View.Lighting.RenderFeatures.Disable |=
-				scene::FeatureBit(scene::RenderFeature::AmbientOcclusion);
+			View.Lighting.RenderFeatures.Disable |= scene::FeatureBit(scene::RenderFeature::AmbientOcclusion);
 			View.Lighting.SunShadows.ContactLength = 0.3f;
 			Put({0.0f, -0.5f, 0.0f}, {300.0f, 0.5f, 300.0f});
-			Put({0.0f, HEIGHT * 0.5f, 0.0f}, {0.01f, HEIGHT * 0.5f, 0.05f});
+			Put({0.0f, HEIGHT * 0.5f, 0.0f}, {0.01f, HEIGHT * 0.5f, 0.015f});
 		}
 
 		scene::DrawInstance &Put(core::Vector3 at, core::Vector3 half) {
@@ -61,8 +60,8 @@ namespace {
 		float Light(const HdrImage &image, core::Vector3 place) const {
 			const core::Vector3 seen = View.CameraFrame.PointToObjectSpace(place);
 			const float half = std::tan(View.Camera.FieldOfViewRadians * 0.5f) * -seen.Z;
-			const float x = (seen.X / half * float(image.Height) / float(image.Width) * 0.5f + 0.5f) *
-							float(image.Width);
+			const float x =
+				(seen.X / half * float(image.Height) / float(image.Width) * 0.5f + 0.5f) * float(image.Width);
 			const float y = (0.5f - seen.Y / half * 0.5f) * float(image.Height);
 			float sum = 0.0f;
 			for (int down = -1; down <= 1; ++down)
