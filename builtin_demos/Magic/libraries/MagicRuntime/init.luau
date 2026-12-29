@@ -166,30 +166,33 @@ local function trailColours(colour: Color3): ColorSequence
 	})
 end
 
--- Builds the body of one projectile from a compiled spell, with everything that
--- hangs off it.
+-- One spell's projectile as it is before it is fired: complete, in no tree, and
+-- copied for every shot. See `MagicRuntime.build`.
+type Template = {
+	part: BasePart,
+	-- The caster's end of the beam, or nil for no beam. A copy keeps it, because
+	-- it is outside what is copied.
+	muzzle: Attachment?,
+	baseSize: Vector3,
+	baseTransparency: number,
+	lifetime: number,
+	curves: { any },
+	-- In the order the emitters hang under the first attachment.
+	emitters: { { id: string, resting: number, until_: number } },
+}
+
+-- By compiled recipe. Weak, so a recipe that nobody holds takes its parts along.
+local templates: { [any]: Template } = setmetatable({}, { __mode = "k" }) :: any
+
+-- Builds the template of one compiled recipe.
 --
--- `compiled` is what `Compiler.compileGraph` produced for this recipe -- the
--- root document or one of its children -- so a burst child is built from its own
--- recipe rather than from its parent's.
---
--- `muzzle` is the attachment a muzzle beam tethers back to, or nil for no beam.
--- One per lane rather than one per projectile: the tether is between the caster
--- and the shot, and the caster does not move.
---
--- `position` is where the projectile starts.
-function MagicRuntime.build(
-	compiled: any,
-	position: Vector3,
-	parent: Instance?,
-	name: string?,
-	muzzle: Attachment?
-): Handle
+-- What hangs off the part does so in a fixed order, which `build` reads back:
+-- the hang point, the two ends of the ribbon, the ribbon, the light, the beam.
+local function templateOf(compiled: any, muzzle: Attachment?): Template
 	local projectile = compiled.clientProgram.projectile
 	local presentation = projectile.presentation
 
 	local part = Instance.new("Part")
-	part.Name = name or "Projectile"
 	part.Anchored = true
 	-- Anchored clears Motion, so Kinematic must follow it. Script then owns the
 	-- projectile transform while Kinematic keeps its trigger and query behaviour
@@ -214,8 +217,7 @@ function MagicRuntime.build(
 	local lifetime = projectile.lifetime.seconds
 	local timeline = presentation.timeline or {}
 
-	local emitters: { [string]: Emitter } = {}
-	local built = 0
+	local emitters: { { id: string, resting: number, until_: number } } = {}
 
 	for _, authored in presentation.particles or {} do
 		local instance = Instance.new("ParticleEmitter")
@@ -258,21 +260,18 @@ function MagicRuntime.build(
 		instance.Color = trailColours(colour)
 		instance.Parent = attachment
 
-		emitters[authored.id] = {
-			instance = instance,
+		table.insert(emitters, {
+			id = authored.id,
 			resting = sustain / rate,
-			window = 0,
 			-- `enabledSeconds` is measured from spawn, and the solver clamps it
 			-- to the projectile's own life. Doing the same here means a scene
 			-- that dropped an event still stops emitting at the authored moment.
 			until_ = math.min(authored.enabledSeconds, lifetime),
-		}
-		built += 1
+		})
 	end
 
 	-- The ribbon behind the body. Two attachments a body apart, because a trail
 	-- is the quad swept between them - one point would have no width.
-	local trail: Trail? = nil
 	do
 		local top = Instance.new("Attachment")
 		top.CFrame = CFrame.new(Vector3.new(0, span * 0.5, 0))
@@ -290,23 +289,19 @@ function MagicRuntime.build(
 		ribbon.Color = trailColours(colour)
 		ribbon.Transparency = NumberSequence.new(0.15, 1)
 		ribbon.Parent = part
-		trail = ribbon
 	end
 
 	-- The blast light. Range off the body for the reason the emitters are: a
 	-- constant would make a dart light a room and a nova light a desk.
-	local light: Light? = nil
 	do
 		local lamp = Instance.new("PointLight")
 		lamp.Color = colour
 		lamp.Brightness = 2.0
 		lamp.Range = span * 6.0
 		lamp.Parent = part
-		light = lamp
 	end
 
 	-- The muzzle tether, when there is a muzzle to tether to.
-	local beam: Beam? = nil
 	if muzzle ~= nil then
 		local tether = Instance.new("Beam")
 		tether.Attachment0 = muzzle
@@ -317,7 +312,62 @@ function MagicRuntime.build(
 		tether.Color = trailColours(colour)
 		tether.Transparency = NumberSequence.new(0.4, 0.05)
 		tether.Parent = part
-		beam = tether
+	end
+
+	return {
+		part = part,
+		muzzle = muzzle,
+		baseSize = size,
+		baseTransparency = presentation.transparency or 0,
+		lifetime = lifetime,
+		curves = presentation.curves or {},
+		emitters = emitters,
+	}
+end
+
+-- Builds the body of one projectile from a compiled spell, with everything that
+-- hangs off it.
+--
+-- `compiled` is what `Compiler.compileGraph` produced for this recipe -- the
+-- root document or one of its children -- so a burst child is built from its own
+-- recipe rather than from its parent's.
+--
+-- `muzzle` is the attachment a muzzle beam tethers back to, or nil for no beam.
+-- One per lane rather than one per projectile: the tether is between the caster
+-- and the shot, and the caster does not move.
+--
+-- `position` is where the projectile starts.
+--
+-- **A copy of the recipe's template, not a dozen new instances.** A burst fires
+-- many children on one tick, and all of one recipe differ in nothing but their
+-- name and place. One `Clone` brings everything with every property set.
+function MagicRuntime.build(
+	compiled: any,
+	position: Vector3,
+	parent: Instance?,
+	name: string?,
+	muzzle: Attachment?
+): Handle
+	local template = templates[compiled]
+	if template == nil or template.muzzle ~= muzzle then
+		template = templateOf(compiled, muzzle)
+		templates[compiled] = template
+	end
+
+	local part = template.part:Clone() :: BasePart
+	part.Name = name or "Projectile"
+
+	local hung = part:GetChildren()
+	local attachment = hung[1] :: Attachment
+	local instances = attachment:GetChildren()
+	local emitters: { [string]: Emitter } = {}
+	for index, authored in template.emitters do
+		emitters[authored.id] = {
+			instance = instances[index] :: ParticleEmitter,
+			resting = authored.resting,
+			window = 0,
+			until_ = authored.until_,
+		}
 	end
 
 	-- Last, so that the whole projectile enters the world in one step and where
@@ -328,15 +378,15 @@ function MagicRuntime.build(
 	return {
 		part = part,
 		attachment = attachment,
-		baseSize = size,
-		baseTransparency = presentation.transparency or 0,
-		lifetime = lifetime,
-		curves = presentation.curves or {},
+		baseSize = template.baseSize,
+		baseTransparency = template.baseTransparency,
+		lifetime = template.lifetime,
+		curves = template.curves,
 		emitters = emitters,
-		emitterCount = built,
-		light = light,
-		trail = trail,
-		beam = beam,
+		emitterCount = #template.emitters,
+		light = hung[5] :: Light,
+		trail = hung[4] :: Trail,
+		beam = if muzzle ~= nil then hung[6] :: Beam else nil,
 	}
 end
 

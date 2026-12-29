@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 -- Deformation laid over the generated height field.
 --

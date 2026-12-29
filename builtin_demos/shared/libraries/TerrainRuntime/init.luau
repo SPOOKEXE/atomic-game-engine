@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 -- Turning `TerrainCore` boxes into Parts.
 --
@@ -56,6 +57,19 @@ local WATER_TRANSPARENCY = 0.35
 -- moves within its surface is not dressed again.
 type Piece = { part: BasePart, surface: number }
 
+-- A chunk's new geometry with the pieces that will show it, made ahead of the
+-- moment it is published. `pieces` holds the boxes that stay and the new parts;
+-- the boxes in `changed` that take over a part of `free` are filled at commit.
+type Plan = {
+	cx: number,
+	cz: number,
+	chunk: any,
+	pieces: { Piece },
+	changed: { number },
+	free: { Piece },
+	fresh: { Piece },
+}
+
 export type Builder = typeof(setmetatable(
 	{} :: {
 		field: any,
@@ -67,6 +81,8 @@ export type Builder = typeof(setmetatable(
 		-- One dressed part per surface, in no tree, that new parts are copied from.
 		_templates: { [number]: BasePart },
 		_poolCount: number,
+		-- New parts of plans that a later crater dropped, by surface. In no tree.
+		_spares: { [number]: { Piece } },
 		_created: number,
 		_destroyed: number,
 		_loaded: number,
@@ -78,7 +94,7 @@ export type Builder = typeof(setmetatable(
 		-- Geometry is prepared under the per-frame budget, then all chunks
 		-- touched by the pending edits publish together. A crater never grows in
 		-- visible chunk-sized steps.
-		_staged: { [string]: any },
+		_staged: { [string]: Plan },
 		_publication: number,
 	},
 	TerrainRuntime
@@ -120,8 +136,8 @@ end
 -- chunks. A game that streamed terrain without bound would want an eviction
 -- policy; an arena does not, and inventing one here would be a cache of a cache.
 --
--- Wrapped rather than folded into `HeightField`, because `TerrainCore` is
--- byte-identical to the project it was ported from and stays that way. Every
+-- Wrapped rather than folded into `HeightField`, because `TerrainCore` stays
+-- the project it was ported from. Every
 -- method this does not name resolves straight through to the real field.
 local function remembering(field: any): any
 	local base: { [number]: number } = {}
@@ -178,7 +194,7 @@ local function remembering(field: any): any
 		return held
 	end
 
-	-- **The dug half, cached the same way and invalidated by hand.**
+	-- **The dug half, cached the same way and kept current by hand.**
 	--
 	-- Unlike everything above, this one *does* go stale: a crater is exactly the
 	-- thing `deltaAt` reports. It is cached anyway because it is the single most
@@ -186,18 +202,22 @@ local function remembering(field: any): any
 	-- `Edits` files a crater into every spatial cell it can reach and `deltaAt`
 	-- sums that cell's list, so the cost of one column is the number of craters
 	-- that have landed near it - which climbs for as long as anybody keeps
-	-- firing. Measured over 1800 ticks of the demo, with `deltaAt` stubbed out to
-	-- zero: the worst tick went from 39.2 ms to 5.5 ms, and the ticks over a
-	-- 60 Hz budget from 112 to none. It is not part of the rebuild cost, it is
-	-- very nearly all of it.
+	-- firing.
 	--
-	-- **A new crater invalidates its own reach and nothing else**, which is what
-	-- makes this worth having: a chunk is rebuilt because *one* crater landed in
-	-- it, so all the columns the other craters dug are still good. Without that
-	-- the cache would be dropped and refilled on the same frame and would save
-	-- nothing.
+	-- **A new crater is added to a column when the column is next read.**
+	-- `Edits.deltaAt` is a plain sum in the order the craters landed, so the
+	-- depth now is the depth held plus what each later crater adds, to the last
+	-- bit. Adding it to every column in reach on the tick it lands was the
+	-- longest tick of the arena: a nova reaches fifteen thousand columns, and
+	-- only those of the chunks it touches are ever asked for again, a few
+	-- chunks a frame.
 	local realEdits = field:edits()
 	local deltas: { [number]: number } = {}
+	-- How many of `added` a column's held depth counts.
+	local counted: { [number]: number } = {}
+	-- The craters `addEdit` was told of, in order. Each has a field of its own,
+	-- so that `deltaAt` sums a list of one whatever the real field is carrying.
+	local added: { { x: number, z: number, reach: number, alone: any } } = {}
 	local editsProxy: any = nil
 
 	if realEdits ~= nil then
@@ -206,10 +226,32 @@ local function remembering(field: any): any
 		function editsProxy.deltaAt(_self: any, x: number, z: number): number
 			local key = columnKey(x, z)
 			local held = deltas[key]
+			local total = #added
 			if held == nil then
 				held = realEdits:deltaAt(x, z)
 				deltas[key] = held
+				counted[key] = total
+				return held
 			end
+
+			-- A spot between two columns keeps the depth it was first asked at.
+			-- Only a shot asks there, and the children it bursts into are born
+			-- where it landed: they are on the ground, not above the hole that
+			-- their own parent has just dug.
+			local from = counted[key]
+			if from == total or x % 1 ~= 0 or z % 1 ~= 0 then
+				return held
+			end
+			for index = from + 1, total do
+				local crater = added[index]
+				local dx = x - crater.x
+				local dz = z - crater.z
+				if dx * dx + dz * dz < crater.reach then
+					held += crater.alone:deltaAt(x, z)
+				end
+			end
+			deltas[key] = held
+			counted[key] = total
 			return held
 		end
 	end
@@ -230,55 +272,26 @@ local function remembering(field: any): any
 		return realEdits:deltaAt(x, z)
 	end
 
-	-- Folds a new crater into the cached depth of every column it reaches.
+	-- Tells the cached depths of a new crater. See `deltaAt` above.
 	--
-	-- **Added rather than dropped, and that is the difference between a cache
-	-- that pays and one that does not.** `Edits.deltaAt` is a plain sum over the
-	-- craters filed near a column, so the depth after a crater is the depth
-	-- before it plus that one crater's own contribution - which is what this
-	-- asks a one-crater field for. Dropping the entries instead was correct and
-	-- nearly worthless: a chunk is rebuilt *because* a crater landed in it, so
-	-- every column that had just been invalidated was recomputed on the same
-	-- frame, against the full pile. Measured over 1800 ticks: dropping took the
-	-- ticks over a 60 Hz budget from 112 to 25, and adding takes them to none.
-	--
-	-- **Only columns already cached are touched.** A column nobody has sampled
-	-- has no entry, and giving it this crater's contribution alone would claim
-	-- the ground under every earlier crater is untouched. It stays absent and is
-	-- computed in full the first time something asks.
-	--
-	-- The square swept is wider than the disc dug: `Edits.chunksTouchedBy`
-	-- reaches `radius * 1.71 + rim * 2` and this reaches `radius * 2 + rim * 3`.
-	-- Erring wide adds a zero to a few columns outside the crater; erring narrow
-	-- would leave a column claiming ground that has been blown away. The
-	-- constants are copied rather than read because `Edits` does not expose
-	-- them, and a copy that is knowingly too big cannot drift into being too
-	-- small.
+	-- Past twice its radius a crater adds exactly nothing: `Edits` ends the lip
+	-- at one and a half times a radius that its raggedness stretches by a
+	-- seventh. Erring wide asks for a few zeros; erring narrow would leave a
+	-- column claiming ground that has been blown away. The bound is a copy
+	-- because `Edits` does not expose the constants, and a copy that is
+	-- knowingly too big cannot drift into being too small.
 	function proxy.addEdit(edit: any)
 		if editsProxy == nil then
 			return
 		end
 
-		-- One crater on its own, so `deltaAt` below sums a list of one whatever
-		-- the real field is carrying.
-		local alone = Terrain.Edits.fromRecords({ edit })
-
-		local reach = edit.radius * 2 + (edit.rim or 0) * 3
-		local minX = math.floor(edit.x - reach)
-		local maxX = math.ceil(edit.x + reach)
-		local minZ = math.floor(edit.z - reach)
-		local maxZ = math.ceil(edit.z + reach)
-
-		for cx = minX, maxX do
-			local row = cx * 16777216
-			for cz = minZ, maxZ do
-				local key = row + cz
-				local held = deltas[key]
-				if held ~= nil then
-					deltas[key] = held + alone:deltaAt(cx, cz)
-				end
-			end
-		end
+		local reach = edit.radius * 2
+		table.insert(added, {
+			x = edit.x,
+			z = edit.z,
+			reach = reach * reach,
+			alone = Terrain.Edits.fromRecords({ edit }),
+		})
 	end
 
 	return proxy
@@ -298,6 +311,7 @@ function TerrainRuntime.new(field: any, size: number, container: Instance?): Bui
 		_pool = {},
 		_templates = {},
 		_poolCount = 0,
+		_spares = {},
 		_created = 0,
 		_destroyed = 0,
 		_loaded = 0,
@@ -323,20 +337,27 @@ local function dress(part: BasePart, surface: number)
 	part.CanCollide = not isWater
 end
 
--- Takes a part from the pool, or copies the surface's template.
+-- Takes an idle part from the pool, or nothing when it is empty.
+function TerrainRuntime.acquire(self: Builder): Piece?
+	if self._poolCount == 0 then
+		return nil
+	end
+	local piece = self._pool[self._poolCount]
+	self._pool[self._poolCount] = nil
+	self._poolCount -= 1
+	piece.part.Visible = true
+	return piece
+end
+
+-- Copies the surface's template, or takes back a copy that a dropped plan made.
 --
 -- A copy arrives named, anchored and dressed in one call. It is in no tree yet:
 -- the caller parents it once it has its size and its place, so the world sees
 -- one finished part and not one that changes a few times.
---
--- @return The piece, and whether the caller has to parent it.
-function TerrainRuntime.acquire(self: Builder, surface: number): (Piece, boolean)
-	if self._poolCount > 0 then
-		local piece = self._pool[self._poolCount]
-		self._pool[self._poolCount] = nil
-		self._poolCount -= 1
-		piece.part.Visible = true
-		return piece, false
+function TerrainRuntime.make(self: Builder, surface: number): Piece
+	local spares = self._spares[surface]
+	if spares ~= nil and #spares > 0 then
+		return table.remove(spares) :: Piece
 	end
 
 	local template = self._templates[surface]
@@ -349,7 +370,7 @@ function TerrainRuntime.acquire(self: Builder, surface: number): (Piece, boolean
 	end
 
 	self._created += 1
-	return { part = template:Clone() :: BasePart, surface = surface }, true
+	return { part = template:Clone() :: BasePart, surface = surface }
 end
 
 function TerrainRuntime.release(self: Builder, piece: Piece)
@@ -368,21 +389,16 @@ function TerrainRuntime.release(self: Builder, piece: Piece)
 	self._pool[self._poolCount] = piece
 end
 
--- Publishes one already-prepared chunk, or builds a new visible chunk.
+-- Works out which part shows which box of a chunk's new geometry, and makes the
+-- parts it is short of. Nothing that is on screen changes: `commit` does that.
 --
 -- **A rebuild touches only the boxes that changed.** A crater reaches many
 -- chunks and changes a few boxes of each, so a box that is still there keeps its
 -- part and nothing is written to it. A part that nobody wrote is not sent to a
 -- client, not filed again by the physics and not read again by the renderer.
---
--- **The parts of boxes that went are moved into the new ones**, rather than
--- taken away and put back. Releasing them first would hide them for the rest of
--- the frame, and the ground under a blast would blink. Only the difference in
--- box count goes through the pool.
-function TerrainRuntime.publish(self: Builder, cx: number, cz: number, chunk: any)
-	local key = chunkKey(cx, cz)
+function TerrainRuntime.plan(self: Builder, cx: number, cz: number, chunk: any): Plan
 	local size = self.size
-	local previous = self._chunks[key]
+	local previous = self._chunks[chunkKey(cx, cz)]
 
 	-- Boxes of one chunk never overlap, so the lowest corner names one. Counted
 	-- from the chunk's own corner, which keeps the number small and exact.
@@ -429,20 +445,54 @@ function TerrainRuntime.publish(self: Builder, cx: number, cz: number, chunk: an
 		end
 	end
 
+	-- Boxes past the parts that went and the idle ones get new parts, sized and
+	-- placed here. They are the slow half of a publication, and in no tree.
+	local fresh: { Piece } = {}
 	local moved: { BasePart } = {}
 	local places: { CFrame } = {}
-	local fresh: { BasePart } = {}
+	for order = #free + self._poolCount + 1, #changed do
+		local index = changed[order]
+		local box = chunk.boxes[index]
+		local x, y, z, width, height, depth = Chunker.boxGeometry(box)
+		local piece = self:make(box.surface)
+		piece.part.Size = Vector3.new(width, height, depth)
+		table.insert(fresh, piece)
+		table.insert(moved, piece.part)
+		table.insert(places, CFrame.new(x, y, z))
+		pieces[index] = piece
+	end
+	if #moved > 0 then
+		workspace:BulkMoveTo(moved, places)
+	end
+
+	return { cx = cx, cz = cz, chunk = chunk, pieces = pieces, changed = changed, free = free, fresh = fresh }
+end
+
+-- Shows a planned chunk.
+--
+-- **The parts of boxes that went are moved into the new ones**, rather than
+-- taken away and put back. Releasing them first would hide them for the rest of
+-- the frame, and the ground under a blast would blink. Only the difference in
+-- box count goes through the pool.
+function TerrainRuntime.commit(self: Builder, plan: Plan)
+	local key = chunkKey(plan.cx, plan.cz)
+	local chunk, pieces, changed, free = plan.chunk, plan.pieces, plan.changed, plan.free
+
+	local moved: { BasePart } = {}
+	local places: { CFrame } = {}
 	for order, index in changed do
+		if pieces[index] ~= nil then
+			continue
+		end
+
 		local box = chunk.boxes[index]
 		local x, y, z, width, height, depth = Chunker.boxGeometry(box)
 
-		local piece = free[order]
+		local piece = free[order] or self:acquire()
 		if piece == nil then
-			local new
-			piece, new = self:acquire(box.surface)
-			if new then
-				table.insert(fresh, piece.part)
-			end
+			-- Another chunk of this publication took the idle part.
+			piece = self:make(box.surface)
+			table.insert(plan.fresh, piece)
 		end
 
 		local part = piece.part
@@ -451,16 +501,16 @@ function TerrainRuntime.publish(self: Builder, cx: number, cz: number, chunk: an
 			piece.surface = box.surface
 		end
 		part.Size = Vector3.new(width, height, depth)
-		moved[order] = part
-		places[order] = CFrame.new(x, y, z)
+		table.insert(moved, part)
+		table.insert(places, CFrame.new(x, y, z))
 		pieces[index] = piece
 	end
 
 	if #moved > 0 then
 		workspace:BulkMoveTo(moved, places)
 	end
-	for _, part in fresh do
-		part.Parent = self.container
+	for _, piece in plan.fresh do
+		piece.part.Parent = self.container
 	end
 
 	-- Only the surplus goes back to the pool. A crater usually adds boxes rather
@@ -469,20 +519,37 @@ function TerrainRuntime.publish(self: Builder, cx: number, cz: number, chunk: an
 		self:release(free[order])
 	end
 
-	self._chunks[key] = { pieces = pieces, boxes = chunk.boxes, count = chunk.count }
-	if previous == nil then
+	if self._chunks[key] == nil then
 		self._loaded += 1
+	end
+	self._chunks[key] = { pieces = pieces, boxes = chunk.boxes, count = chunk.count }
+end
+
+-- Drops what was prepared for a chunk and keeps its new parts for the next plan.
+function TerrainRuntime.unstage(self: Builder, key: string)
+	local plan = self._staged[key]
+	if plan == nil then
+		return
+	end
+	self._staged[key] = nil
+	for _, piece in plan.fresh do
+		local spares = self._spares[piece.surface]
+		if spares == nil then
+			spares = {}
+			self._spares[piece.surface] = spares
+		end
+		table.insert(spares, piece)
 	end
 end
 
 -- Builds a chunk for initial loading. Rebuilds prepare through `pump` so their
 -- visible parts are not changed one chunk at a time.
 function TerrainRuntime.build(self: Builder, cx: number, cz: number)
-	self:publish(cx, cz, Chunker.build(self.field, cx, cz, self.size))
+	self:commit(self:plan(cx, cz, Chunker.build(self.field, cx, cz, self.size)))
 end
 
--- Commits every prepared chunk as one publication. Preparing geometry is the
--- expensive work. The property writes here are deliberately kept together so
+-- Commits every prepared chunk as one publication. Preparing geometry and new
+-- parts is the expensive work. The property writes here are deliberately kept together so
 -- the renderer sees either the old terrain or the fully carved terrain.
 function TerrainRuntime.publishStaged(self: Builder)
 	if next(self._staged) == nil then
@@ -490,7 +557,7 @@ function TerrainRuntime.publishStaged(self: Builder)
 	end
 
 	for _, staged in self._staged do
-		self:publish(staged.cx, staged.cz, staged.chunk)
+		self:commit(staged)
 	end
 	self._staged = {}
 	self._publication += 1
@@ -503,6 +570,7 @@ function TerrainRuntime.unload(self: Builder, cx: number, cz: number)
 		return
 	end
 
+	self:unstage(key)
 	for index = 1, chunk.count do
 		self:release(chunk.pieces[index])
 	end
@@ -540,9 +608,7 @@ end
 -- @return How many chunks this edit added to the queue.
 function TerrainRuntime.applyEdit(self: Builder, edit: any): number
 	-- **Before anything is queued**, because the cached depths for this
-	-- crater's columns describe ground that no longer exists. Nothing reads them
-	-- between here and the rebuild, but a queue is a delay and a stale read is
-	-- easier to prevent than to find.
+	-- crater's columns describe ground that no longer exists.
 	self.field.addEdit(edit)
 
 	local queued = 0
@@ -558,7 +624,7 @@ function TerrainRuntime.applyEdit(self: Builder, edit: any): number
 		-- A newly landed crater changes the geometry a previous pass prepared.
 		-- Drop that stale prepared data and prepare this chunk again against the
 		-- complete edit list before any visible part changes.
-		self._staged[key] = nil
+		self:unstage(key)
 		if self._queued[key] then
 			continue
 		end
@@ -595,11 +661,8 @@ function TerrainRuntime.pump(self: Builder, budget: number): number
 		local key = chunkKey(pair[1], pair[2])
 		self._queued[key] = nil
 		if self:isLoaded(pair[1], pair[2]) then
-			self._staged[key] = {
-				cx = pair[1],
-				cz = pair[2],
-				chunk = Chunker.build(self.field, pair[1], pair[2], self.size),
-			}
+			self._staged[key] =
+				self:plan(pair[1], pair[2], Chunker.build(self.field, pair[1], pair[2], self.size))
 			rebuilt += 1
 		end
 	end
@@ -620,7 +683,7 @@ end
 --
 -- **The guard on the one thing here that can go stale.** Every other cache in
 -- this file wraps a pure function of position and can only be wrong if the noise
--- changes; the depth cache is folded forward by hand on every crater, and a
+-- changes; the depth cache is brought up to date by hand after every crater, and a
 -- reach that was one stud too narrow, or an `Edits` whose contribution stopped
 -- being a plain sum, would leave columns claiming ground that has been blown
 -- away. That reads as a crater with a bite out of it, which looks like a mesher
@@ -631,16 +694,20 @@ end
 -- arena is more work than the rebuilds it is guarding.
 --
 -- @param stride How many columns to step between samples.
--- @return How many sampled columns disagreed.
-function TerrainRuntime.audit(self: Builder, stride: number): number
+-- @param from   The last chunk already looked at, or nil for the first call.
+-- @param budget How many chunks to look at now, or nil for all that are left.
+-- @return How many sampled columns disagreed, and where to go on, or nil once
+--         every loaded chunk was looked at.
+function TerrainRuntime.audit(self: Builder, stride: number, from: string?, budget: number?): (number, string?)
 	local wrong = 0
+	local left = budget or math.huge
 	local step = math.max(1, math.floor(stride))
 	local edits = self.field:edits()
 	if edits == nil then
-		return 0
+		return 0, nil
 	end
 
-	for key in self._chunks do
+	for key in next, self._chunks, from do
 		local split = string.find(key, ":", 1, true)
 		if split == nil then
 			continue
@@ -658,9 +725,14 @@ function TerrainRuntime.audit(self: Builder, stride: number): number
 				end
 			end
 		end
+
+		left -= 1
+		if left <= 0 then
+			return wrong, if next(self._chunks, key) ~= nil then key else nil
+		end
 	end
 
-	return wrong
+	return wrong, nil
 end
 
 -- Builds every chunk within `radius` of a chunk coordinate, nearest first.

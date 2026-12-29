@@ -26,9 +26,10 @@
 --       -> TerrainRuntime.applyEdit (crater -> chunks queued)
 --       -> TerrainRuntime.pump      (one chunk re-meshed a frame)
 --
--- `MagicCore` and `TerrainCore` are byte-identical to the Rojo project they came
--- from; `MagicRuntime` and `TerrainRuntime` are this engine's, because that is
--- the only layer that names an instance. All four are children of this script -
+-- `MagicCore` and `TerrainCore` are the Rojo project they came from, but for the
+-- `--!native` line of the modules that compute the ground. `MagicRuntime` and
+-- `TerrainRuntime` are this engine's, because that is the only layer that names
+-- an instance. All four are children of this script -
 -- see the mount below.
 --
 -- ## What terrain changes about the magic
@@ -220,8 +221,8 @@ local builder = TerrainRuntime.new(field, CHUNK, terrainRoot)
 --
 -- **Asked of the builder's field rather than the bare one, and that is not a
 -- tidying.** `TerrainRuntime` wraps the height field in one that remembers the
--- noise - which cannot change - and the dug depth, which it folds forward on
--- each crater. The bare field recomputes about sixty octaves of noise per call
+-- noise - which cannot change - and the dug depth, to which it adds each new
+-- crater. The bare field recomputes about sixty octaves of noise per call
 -- and walks every crater filed near the column, so this got slower with every
 -- shot fired.
 --
@@ -634,6 +635,12 @@ local reportedAt = 0
 local AUDIT_AFTER_CRATERS = 12
 local audited = false
 
+-- How many chunks the audit looks at in one frame. All of them at once is a
+-- frame of ten milliseconds for a check that nobody is waiting for.
+local AUDITS_PER_FRAME = 8
+local auditFrom: string? = nil
+local auditWrong = 0
+
 -- How many chunks may be re-meshed in one frame.
 --
 -- **Four, because a chunk is sixteen studs.** A rebuild re-meshes a chunk and
@@ -662,23 +669,27 @@ RunService.Heartbeat:Connect(function(delta: number)
 	builder:pump(REBUILDS_PER_FRAME)
 
 	-- **Once, after enough craters to have exercised the cache, and never
-	-- again.** `TerrainRuntime` folds each new crater into its cached column
-	-- depths by hand rather than recomputing them, which is what keeps a rebuild
+	-- again.** `TerrainRuntime` adds each new crater to the column depths it
+	-- holds rather than recomputing them, which is what keeps a rebuild
 	-- cheap however long the arena has been shot at - and is the one thing here
 	-- that can silently be wrong. The marker this leaves is what
 	-- `examples/tests/Scene.cpp` asserts on, so the check runs in `just test`
 	-- rather than only when somebody is watching.
 	if not audited and craters >= AUDIT_AFTER_CRATERS then
-		audited = true
-		local wrong = builder:audit(4)
-		local marker = Instance.new("Part")
-		marker.Name = if wrong > 0 then "TerrainCacheStale" else "TerrainCacheFresh"
-		marker.Anchored = true
-		marker.CanCollide = false
-		marker.Visible = false
-		marker.Parent = terrainRoot
-		if wrong > 0 then
-			warn(`magic: {wrong} column(s) hold a stale dug depth`)
+		local wrong
+		wrong, auditFrom = builder:audit(4, auditFrom, AUDITS_PER_FRAME)
+		auditWrong += wrong
+		if auditFrom == nil then
+			audited = true
+			local marker = Instance.new("Part")
+			marker.Name = if auditWrong > 0 then "TerrainCacheStale" else "TerrainCacheFresh"
+			marker.Anchored = true
+			marker.CanCollide = false
+			marker.Visible = false
+			marker.Parent = terrainRoot
+			if auditWrong > 0 then
+				warn(`magic: {auditWrong} column(s) hold a stale dug depth`)
+			end
 		end
 	end
 

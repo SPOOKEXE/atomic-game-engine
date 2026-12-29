@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 -- Seeded coherent noise, with no permutation table.
 --

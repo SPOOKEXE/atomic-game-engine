@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 -- The world's shape, as a function of two integers.
 --

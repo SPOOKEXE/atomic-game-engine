@@ -17,7 +17,7 @@ local dataSpecs = {
 	require(script.Parent.Specs.TerrainRuntime),
 }
 
-local EXPECTED_DATA_TEST_COUNT = 216
+local EXPECTED_DATA_TEST_COUNT = 218
 
 local Run = {}
 

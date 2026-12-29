@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 -- Turning a square of columns into as few boxes as possible.
 --

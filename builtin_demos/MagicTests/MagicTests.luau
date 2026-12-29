@@ -15,9 +15,10 @@
 -- form also takes a required timeout, so the line could not have gone back
 -- verbatim in any case.
 --
--- The count is 216 now. **The 183 are still the parity check and the 33 since
--- are not**: those cover `Noise`'s simplex, Worley and derivative samplers and
--- the `NoiseMap` grids, which were written in this tree and never ran in Studio.
+-- The count is 218 now. **The 183 are still the parity check and the 35 since
+-- are not**: those cover `Noise`'s simplex, Worley and derivative samplers, the
+-- `NoiseMap` grids and what `TerrainRuntime` shows after a crater, which were
+-- written in this tree and never ran in Studio.
 -- The distinction matters only if the port is ever re-checked against its
 -- origin, and it is cheap to record now and impossible to reconstruct later.
 --
