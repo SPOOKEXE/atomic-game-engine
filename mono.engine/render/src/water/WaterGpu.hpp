@@ -52,6 +52,9 @@ namespace engine::render {
 	// Quads along one side of a surface grid.
 	inline constexpr std::array<uint32_t, 4> WATER_GRID_SIDES{32, 64, 128, 256};
 
+	// Lamps that glint on the water of one view, `WATER_MAXIMUM_LAMPS` in `water-common.glsl`.
+	inline constexpr size_t MAX_WATER_LAMPS = 8;
+
 	struct WaterViewRow {
 		PassClip ViewProjection;
 		PassUnclip InverseViewProjection;
@@ -68,6 +71,10 @@ namespace engine::render {
 		glm::vec4 Fog{};
 		glm::vec4 Wind{};
 		glm::vec4 Paint{};
+		//@{ The lamps that glint on the water, `MAX_WATER_LAMPS` of them at most.
+		std::array<glm::vec4, MAX_WATER_LAMPS> LampPlace{};
+		std::array<glm::vec4, MAX_WATER_LAMPS> LampColour{};
+		//@}
 	};
 
 	// What `water-motion.frag` reads beside the view.

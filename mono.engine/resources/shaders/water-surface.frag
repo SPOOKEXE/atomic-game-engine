@@ -248,6 +248,28 @@ vec3 SkyBehind(vec2 seen, vec3 way) {
 	return SkyAlong(way) * exp(-TakesAt(seen));
 }
 
+// What lamps send to the eye off the water: a path under each, broken by the waves. How strong a lamp
+// is says how far it lights the ground, and its glint is seen from further. Only a lamp that is
+// seen has one, for what hides it from the eye mostly hides it from the water before the eye too.
+vec3 LampGlitter(vec3 normal, vec3 eye, float lit, float roughness) {
+	// Metres of lantern round a flame, which do not hide it.
+	const float HOUSING = 1.5;
+	vec3 sent = vec3(0.0);
+	for (int index = 0; index < WATER_MAXIMUM_LAMPS && view.Row.LampPlace[index].w > 0.0; index++) {
+		vec4 lamp = view.Row.LampPlace[index];
+		vec4 seen = view.Row.ViewProjection * vec4(lamp.xyz, 1.0);
+		if (seen.w <= view.Row.Screen.w) continue;
+		vec2 at = vec2(seen.x, -seen.y) / seen.w * 0.5 + 0.5, edge = min(at, 1.0 - at);
+		float shows = smoothstep(0.0, 0.02, min(edge.x, edge.y));
+		if (shows <= 0.0 || textureLod(groundDepth, at, 0.0).r < AxialDepth(lamp.xyz) - HOUSING) continue;
+		vec3 way = lamp.xyz - inWorld;
+		float squared = dot(way, way);
+		sent += view.Row.LampColour[index].rgb * SunGlitter(normal, eye, way / sqrt(squared), lit, roughness) * shows /
+				(1.0 + squared);
+	}
+	return sent;
+}
+
 void main() {
 	vec2 uv = gl_FragCoord.xy * view.Row.Screen.xy;
 	float shown = WaterShown(inRest, inWater, inWidth);
@@ -297,6 +319,9 @@ void main() {
 		vec2 chop = WaterChop(inWorld.xz, body.Row.Wind.xy, view.Row.Eye.w, rippled, choppy);
 		normal = normalize(normal - vec3(chop.x, 0.0, chop.y));
 	}
+	float lost = under ? 0.0 : WaterLostSlope(over, int(body.Row.Flow.w), inWater.x, grain);
+	WaterFarSea farSea = WaterFarOver(inWorld, inWater.x, lost);
+	if (farSea.Share > 0.0) normal = WaterLeant(normal, eye, farSea.Lean);
 	if (painted) {
 		if (sideways > 0.0) {
 			float steep;
@@ -405,7 +430,7 @@ void main() {
 			max(smoothstep(20.0, 60.0, WaterAway(distance_)) * (1.0 - levels), max(sheet.Share, sheet.Bent)));
 		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, inChannel, sheet, waveNormal, over,
 			WaterLeft(over, inRest), footprint, shoreDepth, sunlight, toSun);
-		foam.a *= foamy * (1.0 - sideways);
+		foam.a = max(foam.a * foamy * (1.0 - sideways), farSea.White);
 		// Thick foam hides the rest, which is then worked out no closer than it shows.
 		bool hidden = foam.a > 0.85;
 
@@ -499,8 +524,8 @@ void main() {
 
 		// The sun's glitter: ripples and waves a pixel cannot hold spread it instead.
 		float roughness = WaterRoughness(inFlow.w, footprint, stirred,
-			ripples * ripples + WaterLostSlope(over, int(body.Row.Flow.w), inWater.x, grain));
-		colour += sunlight * SunGlitter(normal, eye, toSun, lit, roughness);
+			ripples * ripples + lost);
+		colour += sunlight * SunGlitter(normal, eye, toSun, lit, roughness) + LampGlitter(normal, eye, lit, roughness);
 
 		colour = mix(colour, foam.rgb, foam.a);
 		pictured *= 1.0 - foam.a;

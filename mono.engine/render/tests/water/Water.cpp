@@ -900,6 +900,42 @@ TEST_CASE("water in the shade does not mirror the sun", "[render][gpu][water][.]
 	CHECK(std::fabs(shaded) < 0.2 * lit);
 }
 
+TEST_CASE("a lamp that is seen glints on the water before it", "[render][gpu][water][.]") {
+	Scene scene;
+	const Vector3 eye{0, 3, 6}, flame{0, 4, -20};
+	const Vector3 meets{0, 0, eye.Z + (flame.Z - eye.Z) * eye.Y / (eye.Y + flame.Y)};
+	scene.Rows[0].Tint = {.02f, .02f, .02f};
+	scene.Rows[1].HalfExtent = {.8f, .3f, .2f};
+	scene.Rows[1].Tint = {.02f, .02f, .02f};
+	scene.Seen.CameraFrame = core::CFrame::LookAt(eye, meets);
+	scene.Seen.Lighting.Direct = {};
+	scene.Seen.Lighting.Ambient = scene.Seen.Lighting.OutdoorAmbient = {.02f, .02f, .02f};
+	const ecs::Entity lake = scene.Add(scene::WaterShape::Rectangle, {60, 6, 60});
+	scene.Store.GetMutable<scene::WaterWaves>(lake)->Model = scene::WaterWaveModel::Calm;
+	SceneLight lamp;
+	lamp.Position = flame;
+	lamp.Range = 60;
+	lamp.Colour = {60, 40, 15};
+	// What the lamp adds round the place that mirrors it, with a board in the straight way from
+	// the eye to the flame or over both. The way by the water passes under it in either place.
+	const auto adds = [&](bool hidden) {
+		const float share = 0.6f;
+		scene.Rows[1].Frame.Position = eye + (flame - eye) * share + Vector3{0, hidden ? 0.0f : 3.0f, 0};
+		double with[2];
+		for (const bool lit : {false, true}) {
+			scene.Seen.Lights = lit ? std::span<const SceneLight>(&lamp, 1) : std::span<const SceneLight>();
+			scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+			const std::string name = std::string(hidden ? "hidden" : "seen") + (lit ? " lamp" : " dark");
+			with[lit] = MeanOf(scene.Draw(name.c_str()), .47, .45, .53, .55).Sum();
+		}
+		return with[1] - with[0];
+	};
+	const double seen = adds(false), hidden = adds(true);
+	INFO("the lamp adds " << seen << " where it is seen and " << hidden << " where it is hidden");
+	CHECK(seen > 30.0);
+	CHECK(hidden < 0.3 * seen);
+}
+
 TEST_CASE("water mirrors and bends nothing where that is refused", "[render][gpu][water][.]") {
 	Scene scene;
 	const ecs::Entity lake = scene.Add(scene::WaterShape::Rectangle, {60, 3, 60});

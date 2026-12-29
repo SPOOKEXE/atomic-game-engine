@@ -91,6 +91,9 @@ void main() {
 					  ? WaterFaceNormal(inWorld, inNormal, footprint, ripples)
 					  : WaterMicroNormal(inWorld, waveNormal, inFlow.xz, channel, body.Row.Wind.xy, view.Row.Images.y,
 							view.Row.Eye.w, rippled, body.Row.Look.z * (1.0 + inFlow.w * 2.0), ripples);
+	float lost = under ? 0.0 : WaterLostSlope(over, int(body.Row.Flow.w), inWater.x, grain);
+	WaterFarSea farSea = WaterFarOver(inWorld, inWater.x, lost);
+	if (farSea.Share > 0.0) normal = WaterLeant(normal, eye, farSea.Lean);
 	if (painted) {
 		float leans = dot(normal, eye) * (under ? -1.0 : 1.0);
 		normal = normalize(normal + eye * (under ? -1.0 : 1.0) * max(0.03 - leans, 0.0));
@@ -120,7 +123,7 @@ void main() {
 		float spread = clamp(0.03 + 0.25 * body.Row.Look.y + 0.05 * sqrt(footprint) + 0.06 * stirred, 0.0, 0.18);
 		spread = min(sqrt(spread * spread + 0.5 * ripples * ripples), 0.3);
 		float roughness = WaterRoughness(inFlow.w, footprint, stirred,
-			ripples * ripples + WaterLostSlope(over, int(body.Row.Flow.w), inWater.x, grain));
+			ripples * ripples + lost);
 		float lit = max(dot(normal, eye), 0.03);
 		float fresnel = WaterFresnel(lit, spread);
 
@@ -160,7 +163,7 @@ void main() {
 
 		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, inChannel, sheet, waveNormal, over,
 			WaterLeft(over, inRest), footprint, lake || enclosed || painted ? inWater.y : below, sunlight, toSun);
-		foam.a *= 1.0 - sideways;
+		foam.a = max(foam.a * (1.0 - sideways), farSea.White);
 		colour = mix(colour, foam.rgb, foam.a);
 		hidden = mix(hidden, 1.0, foam.a);
 	}

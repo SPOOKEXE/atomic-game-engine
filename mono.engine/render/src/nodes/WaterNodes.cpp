@@ -294,6 +294,7 @@ namespace engine::render {
 
 		WaterViewRow ViewRow(
 			const PbrUniforms &uniforms,
+			const LightUniforms &lights,
 			const glm::mat4 &viewProjection,
 			const WaterSet &set,
 			const TerrainDevice *terrain
@@ -312,6 +313,14 @@ namespace engine::render {
 			view.Fog = uniforms.Fog;
 			view.Wind = {0.0f, 0.0f, static_cast<float>(set.WakeCount), 0.0f};
 			if (terrain != nullptr) view.Paint = terrain->RiverSwitch();
+			// A spot light shows its lamp to few places, and seldom to the water before the eye.
+			size_t lamps = 0;
+			for (size_t row = 0; row < static_cast<size_t>(lights.Count.x) && lamps < MAX_WATER_LAMPS;
+				 ++row) {
+				if (lights.Direction[row].w > -1.0f) continue;
+				view.LampPlace[lamps] = {glm::vec3{lights.Position[row]}, 1.0f};
+				view.LampColour[lamps++] = lights.Colour[row];
+			}
 			return view;
 		}
 
@@ -867,7 +876,8 @@ namespace engine::render {
 		const Impl::NamedTexture relief = ReadPort(context, core::Name("normal"));
 		SDL_GPUSampler *const nearest = State->Textures.PixelSampler();
 		const glm::mat4 &viewProjection = Prepared.Matrices.ViewProjection;
-		WaterViewRow view = ViewRow(Prepared.Uniforms, viewProjection, set, State->Terrain.get());
+		WaterViewRow view =
+			ViewRow(Prepared.Uniforms, Prepared.SceneLights, viewProjection, set, State->Terrain.get());
 		view.Screen = {
 			1.0f / static_cast<float>(lit.Width),
 			1.0f / static_cast<float>(lit.Height),
@@ -1356,7 +1366,8 @@ namespace engine::render {
 			WaterSet &set = WorldOf(water, *Input.Source);
 			const TemporalView &kept = *Prepared.Temporal;
 			const glm::mat4 &viewProjection = Prepared.Matrices.ViewProjection;
-			WaterViewRow view = ViewRow(Prepared.Uniforms, viewProjection, set, State->Terrain.get());
+			WaterViewRow view =
+				ViewRow(Prepared.Uniforms, Prepared.SceneLights, viewProjection, set, State->Terrain.get());
 			const glm::vec2 pixel = PixelMetres(
 				viewProjection,
 				{view.Eye.x, view.Eye.y, view.Eye.z},
@@ -1540,7 +1551,8 @@ namespace engine::render {
 		if (water.NoShore == nullptr) return true;
 		WaterBodyRow row = draw.Row;
 		const glm::mat4 &viewProjection = Prepared.Matrices.ViewProjection;
-		WaterViewRow view = ViewRow(Prepared.Uniforms, viewProjection, set, State->Terrain.get());
+		WaterViewRow view =
+			ViewRow(Prepared.Uniforms, Prepared.SceneLights, viewProjection, set, State->Terrain.get());
 		view.Screen = {
 			1.0f / static_cast<float>(image.Width),
 			1.0f / static_cast<float>(image.Height),

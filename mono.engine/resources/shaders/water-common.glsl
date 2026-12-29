@@ -6,6 +6,7 @@
 
 const int WATER_MAXIMUM_WAVES = 16;
 const int WATER_MAXIMUM_WAKES = 16;
+const int WATER_MAXIMUM_LAMPS = 8;
 
 // `render::WaterKind`.
 const int WATER_OCEAN = 0;
@@ -50,6 +51,9 @@ struct WaterView {
 	vec4 Wind;
 	// Where rivers become paint on the ground, `TerrainDevice::RiverSwitch`.
 	vec4 Paint;
+	// Lamps that glint on the water: xyz where they are, w 1 while there is one, and rgb their light.
+	vec4 LampPlace[WATER_MAXIMUM_LAMPS];
+	vec4 LampColour[WATER_MAXIMUM_LAMPS];
 };
 
 // Water one end of a river runs into, `render::WaterJoin`. A larger river is a rectangle.

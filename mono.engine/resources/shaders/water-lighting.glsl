@@ -14,6 +14,7 @@
 #include "fog.glsl"
 #include "rain-common.glsl"
 #include "water-lace.glsl"
+#include "water-far.glsl"
 #include "directional-shadow.glsl"
 
 #include "water-shape.glsl"
@@ -54,6 +55,30 @@ float WaterLostSlope(WaterShoreSurface over, int count, float fade, vec4 grain) 
 		lost += slope * slope * 0.5 * (1.0 - seen * seen);
 	}
 	return lost;
+}
+
+// The waves of an open sea that are too short for the pixel, where they show as streaks.
+//
+// @param lost What `WaterLostSlope` says there.
+WaterFarSea WaterFarOver(vec3 world, float share, float lost) {
+	WaterFarSea none = WaterFarSea(0.0, 0.0, 0.0);
+	int count = int(body.Row.Flow.w);
+	// With parallel rays there is no horizon.
+	if (int(body.Row.Extent.w) != WATER_OCEAN || count == 0 || lost <= 1e-6 || view.Row.Images.w > 0.0) return none;
+	// The share of a normal spread that is so many deviations up, as `WhiteCrestsFrom` has it.
+	float up = body.Row.Grid.w / max(sqrt(lost) * waves.Row[0].Motion.x, 1e-4);
+	float white = up < 5.0 ? exp(-0.5 * up * up) / (2.5066 * sqrt(up * up + 1.0)) : 0.0;
+	WaterFarSea sea = WaterFar(world - view.Row.Eye.xyz, view.Row.Images.z,
+		clamp(1.2566 / waves.Row[0].Shape.z, 2.0, 24.0), white * body.Row.Absorption.a, view.Row.Eye.w);
+	sea.Lean *= sqrt(lost) * sea.Share * share;
+	return sea;
+}
+
+// `normal` leaning toward the eye by so much slope, but never so far away that it shows its back.
+vec3 WaterLeant(vec3 normal, vec3 eye, float lean) {
+	vec2 toward = eye.xz / max(length(eye.xz), 1e-4);
+	vec3 leant = normalize(normal + vec3(toward.x, 0.0, toward.y) * lean);
+	return normalize(leant + eye * max(0.03 - dot(leant, eye), 0.0));
 }
 
 vec3 SkyAlong(vec3 direction) {
@@ -375,6 +400,15 @@ float WashedMetres(vec2 flow) {
 	return min(body.Row.Foam.a, body.Row.Wind.z + dot(flow, flow) / 19.62);
 }
 
+// How much of the white of a rapid lies at a place of it, 0 to 1. A steep stream is not white all
+// along: it breaks over its riffles, more on one side than on the other, and runs dark through the
+// pools between them.
+float RiffleShare(vec2 channel) {
+	float riffles = StrandNoise(vec2(channel.y * 0.35, channel.x * 0.125), CHANNEL_TURN * 0.125, 260u).x;
+	float stones = StrandNoise(vec2(channel.y * 1.6, channel.x * 0.5), CHANNEL_TURN * 0.5, 261u).x;
+	return mix(0.12, 1.0, smoothstep(0.46, 0.84, 0.6 * riffles + 0.4 * stones));
+}
+
 // How white the water is, in `a`, and the colour of that white: where the bed is close,
 // where crests crowd, where it runs steep, and round what moves in it.
 //
@@ -404,7 +438,11 @@ vec4 WaterFoam(
 		vec3 toEye = view.Row.Eye.xyz - world;
 		float away = length(toEye), up = abs(toEye.y) / max(away, 1e-3);
 		float strip = 2.0 * over.Height * sqrt(1.0 - up * up) + BREAKER_WIDE * up;
-		broken *= min(strip / max(1.5 * WaterAway(away) * view.Row.Images.z, 1e-6), 1.0);
+		float pixel = WaterAway(away) * view.Row.Images.z;
+		broken *= min(strip / max(1.5 * pixel, 1e-6), 1.0);
+		// Its front stands up to the eye, which sees more of it than of flat water so far off. And
+		// from side to side a pixel stays small, so torn foam shows as streaks for longer.
+		footprint = sqrt(pixel * min(footprint, pixel / max(dot(waveNormal, toEye / max(away, 1e-3)), 0.08)));
 	}
 	// Over a shore the ground crowds the crests long before they break there.
 	float crowded = body.Row.Grid.w * (over.IsShore ? 1.0 + smoothstep(-SHORE_FELT_DEPTH, -SHORE_FELT_DEPTH * 0.5, over.Ground) : 1.0);
@@ -413,9 +451,13 @@ vec4 WaterFoam(
 	float foam = cover > 0.0 ? FoamOver(min(cover, 1.0), Carried(world.xz, flow.xz, 2.2)) : 0.0;
 	vec3 facing = waveNormal;
 	float open = 1.0, heaped = 1.0;
+	float riffle = int(body.Row.Extent.w) == WATER_RIVER && max(flow.w, channel.w) > 0.0 ? RiffleShare(channel.xy) : 1.0;
 	if (channel.w > 0.0 && sheet.Share < 1.0) {
-		float landing = channel.z > 0.0 ? smoothstep(0.25, 0.75, channel.w) : 0.0;
-		vec2 beaten = BeatenFoam(vec3(channel.xy, 0.0), length(flow.xyz), channel.w, landing, footprint);
+		// The white of a rapid below a fall is its own.
+		float landing = channel.z > 0.0 ? smoothstep(0.25, 0.75, channel.w) * (1.0 - smoothstep(0.4, 0.9, flow.w)) : 0.0;
+		// What a fall has left floats on over calm water in one string, whatever is under it.
+		float whole = max(landing, 1.0 - smoothstep(0.1, 0.5, flow.w));
+		vec2 beaten = BeatenFoam(vec3(channel.xy, 0.0), length(flow.xyz), channel.w * mix(riffle, 1.0, whole), landing, footprint);
 		beaten.x *= min(body.Row.Absorption.a, 1.0);
 		if (beaten.x > foam) {
 			foam = beaten.x;
@@ -441,6 +483,7 @@ vec4 WaterFoam(
 	sky = mix(vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), sky, waterSky);
 	vec3 white = body.Row.Foam.rgb * heaped * (sky * open + sunlight * max(dot(facing, toSun), 0.0));
 	if (flow.w > 0.0) {
+		float breaks = flow.w * body.Row.Absorption.a * 0.72 * mix(riffle, 1.0, sheet.Share);
 		// Streaks drawn out along the fall, thin enough between them to see
 		// the water behind, and shaded so the sheet is not one flat white.
 		vec3 along = normalize(flow.xyz + vec3(1e-5, 0.0, 0.0));
@@ -449,8 +492,8 @@ vec4 WaterFoam(
 		float grain = int(body.Row.Extent.w) == WATER_RIVER
 						  ? CarriedDown(vec3(channel.xy, 0.0), length(flow.xyz))
 						  : Carried(streak, vec2(length(flow.xyz) * 0.35, 0.0), 1.5);
-		foam = max(foam, FoamOver(clamp(flow.w * body.Row.Absorption.a * 0.72, 0.0, 1.0), grain));
-		foam = mix(foam, sheet.White * min(body.Row.Absorption.a, 1.0), max(sheet.Share, sheet.Bent));
+		foam = max(foam, FoamOver(clamp(breaks, 0.0, 1.0), grain));
+		foam = mix(foam, sheet.White * min(body.Row.Absorption.a, 1.0) * mix(riffle, 1.0, sheet.Share), max(sheet.Share, sheet.Bent));
 		grain = mix(grain, sheet.Strands, sheet.Share);
 		// The strands of a sheet stand out by their shade once all of it is white.
 		float lit = mix(smoothstep(0.15, 0.7, grain) * 0.45 + 0.55, smoothstep(0.2, 0.9, grain) * 0.65 + 0.35, sheet.Share);

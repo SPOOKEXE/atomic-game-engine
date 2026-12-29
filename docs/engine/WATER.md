@@ -93,7 +93,12 @@ down, so small ripples cost a boat nothing.
 Crests that are steep enough break and are white. As much of the sea is white as the wind that raises such waves would
 have, after [Monahan and O'Muircheartaigh, 1980](https://scilit.com/publications/3cd49b23f8ae5ea87d197556e7be23ab):
 under one part in a hundred at 9 m/s, and seven at 18. A `WindSea` goes by its wind and a `Swell` by its height and length,
-so a long, low swell has none. `Foam` multiplies it.
+so a long, low swell has none. `Foam` multiplies it. Waves too far off for a pixel to show go on to the horizon as streaks of
+light and dark with a white crest here and there, as many as near by.
+
+A point light glints on water as the sun does: a path of broken light runs from it to the eye. That takes a lamp in the
+picture, for one that something hides or that lies outside of the view has no path. At most eight lamps of a view do this,
+and no spot light.
 
 The waves follow from these settings, the `Seed` and the server's clock, so a player who joins late sees the sea all others
 see. The foam of a splash goes by that clock too.
@@ -160,7 +165,7 @@ before and after them are. Toward the lip it runs faster and sinks, by half its 
 banks, so the edge follows the bed. It is clear at the lip, whitens as it falls and tears into strands: early where little
 water comes down, late where much does. The water is white all over where it lands, for two to three metres, and the foam
 floats on from there in strings that grow thin with the way. A long slide with points on its way down is bent only over
-its lip and follows its points below that.
+its lip and follows its points below that. A rapid is not white all over: riffles break on it with darker pools between.
 
 Drops and mist stand at the foot of a fall. How much depends on the power the water brings down for each metre of width: how
 deep and fast it is, times how far it falls. A step in a creek has none, a fall of ten metres in a creek 60 cm deep about
