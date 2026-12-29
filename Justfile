@@ -1222,9 +1222,10 @@ browser port="8080": browser-page
     python3 mono.browserclient/serve.py .cache/build/browser/page {{port}}
 
 # Each demo in a headless Chrome: it has to draw, with no error and nothing refused by WebGPU.
+# `just browser-check "Playground Lighting" 8126 --card` draws on the graphics card.
 [group('integration')]
 [doc("Play demos in the browser client, in a headless Chrome.")]
-browser-check demos="Playground Empty Slide" port="8126": browser-page
+browser-check demos="Playground Empty Slide" port="8126" *args: browser-page
     #!/usr/bin/env bash
     set -euo pipefail
     python3 mono.browserclient/serve.py .cache/build/browser/page {{port}} > /dev/null &
@@ -1234,7 +1235,7 @@ browser-check demos="Playground Empty Slide" port="8126": browser-page
     for demo in {{demos}}; do
         echo "== $demo"
         "$node" mono.browserclient/check.mjs "http://localhost:{{port}}/?demo=$demo" --seconds=60 \
-            "--picture=.cache/build/browser/$demo.png"
+            "--picture=.cache/build/browser/$demo.png" {{args}}
     done
 
 # Run the editor. `just edit --game My.agame` passes flags straight through.

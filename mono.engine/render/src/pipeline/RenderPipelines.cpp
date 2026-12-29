@@ -159,9 +159,9 @@ namespace engine::render {
 	}
 
 	SDL_GPUComputePipeline *Renderer::Impl::MakeComputePipeline(const ComputeShape &shape) const {
-		// Every user of these draws without them when they are missing.
-		const std::string_view name = shape.Name;
-		if ((name.starts_with("ray-") || name.starts_with("path-")) &&
+		// `RecordRayLighting` leaves the rasteriser's own light where a program that traces is missing. Only
+		// there: the programs around these have nothing to stand in for them.
+		if (std::string_view(shape.Name).starts_with("ray-lighting-") &&
 			!core::Config::Read(settings::TRACED_LIGHT).Boolean)
 			return nullptr;
 		const std::vector<uint8_t> code = BuiltInShaderCode(shape.Name);
