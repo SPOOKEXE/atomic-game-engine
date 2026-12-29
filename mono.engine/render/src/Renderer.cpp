@@ -21,6 +21,7 @@
 #include "resources/ShaderBinary.hpp"
 #include "resources/StartupCompilation.hpp"
 #include "terrain/TerrainDevice.hpp"
+#include "upscale/Dlss.hpp"
 #include "water/WaterGpu.hpp"
 #include "weather/RainGpu.hpp"
 
@@ -737,6 +738,7 @@ namespace engine::render {
 			if (GpuQueueBatch::Requested())
 				SDL_SetBooleanProperty(properties, ATOMIC_GPU_QUEUES_CREATE_PROPERTY, true);
 			AdaptDevice(properties);
+			AskForDlss(properties);
 			State->Device = SDL_CreateGPUDeviceWithProperties(properties);
 			SDL_DestroyProperties(properties);
 		};
@@ -761,6 +763,7 @@ namespace engine::render {
 		// shader is created. `docs/DEFERRED.md` D00001's guess at what would
 		// break first on a Mac was this line naming SPIR-V and nothing else.
 		State->Binary = ShaderBinaryFor(State->Device);
+		OpenDlss(State->Device);
 		State->Graphics.Open(State->Device);
 		State->MeshDeform = std::make_unique<MeshDeformStage>(State.get());
 

@@ -132,6 +132,35 @@ foreach(queue_target engine_render test_render bench_render)
 	endif()
 endforeach()
 
+# NVIDIA's DLSS SDK is theirs and stays out of this repository: name a copy of
+# github.com/NVIDIA/DLSS to build with it. Only their loader is linked. The library with the
+# network is found when the program runs, and whoever ships it beside a program has their
+# licence to keep.
+set(MONO_DLSS_SDK "" CACHE PATH "A copy of NVIDIA's DLSS SDK, to build the dlss upscaler")
+if(MONO_DLSS_SDK AND TARGET engine_render)
+	if(NOT MONO_SDL_VULKAN_QUEUES)
+		message(FATAL_ERROR "MONO_DLSS_SDK needs MONO_SDL_VULKAN_QUEUES, which hands it the device.")
+	endif()
+	if(WIN32)
+		set(dlss_libraries "${MONO_DLSS_SDK}/lib/Windows_x86_64/rel")
+		set(dlss_loader "${MONO_DLSS_SDK}/lib/Windows_x86_64/x64/nvsdk_ngx_d$<$<CONFIG:Debug>:_dbg>.lib")
+		set(dlss_found "${MONO_DLSS_SDK}/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib")
+	elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+		set(dlss_libraries "${MONO_DLSS_SDK}/lib/Linux_x86_64/rel")
+		set(dlss_loader "${MONO_DLSS_SDK}/lib/Linux_x86_64/libnvsdk_ngx.a")
+		set(dlss_found "${dlss_loader}")
+	else()
+		message(FATAL_ERROR "NVIDIA has no DLSS for this system. Leave MONO_DLSS_SDK empty.")
+	endif()
+	if(NOT EXISTS "${dlss_found}" OR NOT EXISTS "${MONO_DLSS_SDK}/include/nvsdk_ngx_vk.h")
+		message(FATAL_ERROR "MONO_DLSS_SDK is no copy of the DLSS SDK: ${MONO_DLSS_SDK}")
+	endif()
+	set_source_files_properties(src/upscale/Dlss.cpp PROPERTIES
+		COMPILE_DEFINITIONS "MONO_DLSS_SDK_LIBRARIES=\"${dlss_libraries}\"")
+	target_include_directories(engine_render SYSTEM PRIVATE "${MONO_DLSS_SDK}/include")
+	target_link_libraries(engine_render PRIVATE "${dlss_loader}" ${CMAKE_DL_LIBS})
+endif()
+
 # On a 32-bit target Vulkan's handles are integers unless asked otherwise, and the
 # diagnostics keep them as pointers. A page has no Vulkan, so no driver reads them.
 if(EMSCRIPTEN)

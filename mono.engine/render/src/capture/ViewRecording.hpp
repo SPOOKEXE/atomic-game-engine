@@ -933,6 +933,11 @@ namespace engine::render {
 		bool RecordFsr2(
 			const graph::RunContext &context, const Impl::NamedTexture &source, SDL_GPUTexture *&result
 		);
+		// NVIDIA DLSS, in `upscale/Dlss.cpp`. False when it cannot draw this view, which says why
+		// in the log once.
+		bool RecordDlss(
+			const graph::RunContext &context, const Impl::NamedTexture &source, SDL_GPUTexture *&result
+		);
 		// `ray-trace` and `path-trace`, in `nodes/RayLightingNodes.cpp`.
 		bool RecordNodeRayTrace(const graph::RunContext &context);
 		bool RecordNodePathTrace(const graph::RunContext &context);

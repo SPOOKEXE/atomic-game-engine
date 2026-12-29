@@ -234,6 +234,8 @@ namespace engine::render {
 
 	// What `raytrace/RayLighting` keeps for one node.
 	struct RayLightingImages;
+	// What `upscale/Dlss` keeps.
+	struct DlssView;
 
 	struct TemporalView {
 		TemporalIdentity Identity;
@@ -297,6 +299,8 @@ namespace engine::render {
 		// The pairs whose light rays have brought to what the eye sees, a bit each in the order of
 		// `WorldLighting::Wormholes`.
 		uint32_t DoorsLit = 0;
+		// NVIDIA's network for this view, once a frame asked for it.
+		std::shared_ptr<DlssView> Dlss;
 
 		// Maps this frame's clip space to last frame's.
 		glm::mat4 Reprojection() const;

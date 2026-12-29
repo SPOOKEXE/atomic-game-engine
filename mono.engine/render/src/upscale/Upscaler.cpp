@@ -1,3 +1,4 @@
+#include "Dlss.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 
@@ -56,11 +57,6 @@ namespace engine::render {
 		return method != UpscaleMethod::None && method != UpscaleMethod::Fsr1;
 	}
 
-	// Both closed upscalers fail for the same two reasons, read from their own
-	// repositories in December 2026 (NVIDIA/DLSS 310.9, intel/xess 3): the licence
-	// covers binaries only, and the entry points take the Vulkan or D3D12 device
-	// itself with extensions that must be on when it is made. SDL_GPU makes the
-	// device and hands out neither.
 	std::string WhyUpscalerUnavailable(UpscaleMethod method) {
 		switch (method) {
 		case UpscaleMethod::None:
@@ -69,15 +65,11 @@ namespace engine::render {
 		case UpscaleMethod::Fsr2:
 			return {};
 		case UpscaleMethod::Dlss:
-			return "DLSS ships as closed NVIDIA libraries that need the graphics device itself, made "
-				   "with their extensions on, and SDL_GPU gives out neither the device nor a say in its "
-				   "extensions; the licence also rules out handing the libraries on by themselves or under "
-				   "an "
-				   "open source licence";
+			// `WhyNoDlss` says the same with no device.
+			return DlssBuilt() ? std::string() : WhyNoDlss(nullptr);
 		case UpscaleMethod::Xess:
-			return "XeSS ships as closed Intel libraries for Windows that need the graphics device "
-				   "itself, made with their extensions on, and SDL_GPU gives out neither the device nor a "
-				   "say in its extensions";
+			// intel/xess 3, read in December 2026.
+			return "XeSS ships as closed Intel libraries for Windows, which this engine does not load";
 		case UpscaleMethod::Neural:
 			return "this build has no trained network";
 		}
@@ -90,6 +82,9 @@ namespace engine::render {
 		const auto &State = RendererAccess::State(renderer);
 		if (State == nullptr || State->Device == nullptr) return {false, "the renderer has no device"};
 		if (!State->Caps.HasCompute) return {false, "the device has no compute"};
+		if (method == UpscaleMethod::Dlss)
+			if (std::string reason = WhyNoDlss(State->Device); !reason.empty())
+				return {false, std::move(reason)};
 		return {true, {}};
 	}
 }

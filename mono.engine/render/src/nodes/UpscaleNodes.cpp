@@ -451,7 +451,9 @@ namespace engine::render {
 			result = source.Texture;
 		} else if (method == UpscaleMethod::Fsr2) {
 			if (!RecordFsr2(context, source, result)) return false;
-		} else if (method == UpscaleMethod::Temporal) {
+		} else if (method == UpscaleMethod::Dlss && RecordDlss(context, source, result)) {
+			// Drawn. A view it cannot draw takes the engine's own, which reads the same images.
+		} else if (method == UpscaleMethod::Temporal || method == UpscaleMethod::Dlss) {
 			if (!RecordTemporalUpscale(context, source, result)) return false;
 		} else {
 			constexpr SDL_GPUTextureFormat FORMAT = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
