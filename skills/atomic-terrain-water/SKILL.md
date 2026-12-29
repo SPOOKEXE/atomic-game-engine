@@ -121,7 +121,7 @@ stitching, a painted material per body and a visual-only ocean shell. Its chunks
 ## Read next
 
 - Guides: [SMOOTH_TERRAIN.md](../../docs/engine/SMOOTH_TERRAIN.md), [WATER.md](../../docs/engine/WATER.md).
-- Demos: `WaterShapes` (a cube, a painted ball and a painted pool),
+- Demos: `SurvivalIsles` (islands with roads, pads and creeks from a seed), `WaterShapes` (a cube, a painted ball and a painted pool),
   `Terrain` (endless meshed landscape, made of `EditableMesh` chunks, not `Workspace.Terrain`),
   `Island` (smooth ground, layers, rivers), `Oasis` (breakers on six shores), `Water`
   (lake, river, flood), `WaterRipples` (wind and current), `Planet`.

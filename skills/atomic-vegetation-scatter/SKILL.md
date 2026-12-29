@@ -101,5 +101,5 @@ Presets: `Lawn`, `Meadow`, `Mushroom glade`, `Leaf dome`, `Mossy stone`, `Flower
 ## Read next
 
 - [FOLIAGE.md](../../docs/engine/FOLIAGE.md), [VEGETATION.md](../../docs/engine/VEGETATION.md), [SCATTER.md](../../docs/engine/SCATTER.md), [SHELLS.md](../../docs/engine/SHELLS.md), [SURFACE_MASKS.md](../../docs/engine/SURFACE_MASKS.md).
-- Demos: `PaintedMeadow` (paint and climate), `MixedForest` (felling), `VegetationClimates` (every species), `Biomes` (stacks), `Fur` (coats), `ScatterStress` (cost), `ForestVillage` (a village made by `ProceduralService`).
+- Demos: `WildForest` (19 km² of wood by the shared library `Wildwood`), `SurvivalIsles` (trails, felling, seasons), `PaintedMeadow` (paint and climate), `MixedForest` (felling), `VegetationClimates` (every species), `Biomes` (stacks), `Fur` (coats), `ScatterStress` (cost), `ForestVillage` (a village made by `ProceduralService`).
 - Source: `mono.engine/vegetation`, `mono.engine/scene/include/engine/scene/materials`.

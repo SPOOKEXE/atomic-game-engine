@@ -1,5 +1,39 @@
 # SurvivalIsles
 
+Islands to survive on, a new one for every seed. `client --script SurvivalIsles.luau --stats` starts it, and several players on a server share one island.
+
+| Key | Pad | |
+|---|---|---|
+| W A S D, mouse | sticks | Walk and look |
+| Shift, Space, C | left stick pressed, A, none | Run, jump, crouch |
+| E | X | Take, open, drink, whatever the line in the middle says |
+| Left button | right trigger | Swing the axe, once you found one |
+| L | Y | Lantern on and off |
+| B | | Build a fire from wood |
+| 1, 2 | | Eat, drink |
+| Escape, H | | Let the mouse go, hide the panel |
+
+Attributes of the script start it as you like, such as `--flag demo.attributes=Seed=12,Hour=20,Place=Harbour`:
+
+| | |
+|---|---|
+| Land | `Seed`, `Radius` (400 to 2500 m), `Height`, `Mountains`, `Ruggedness`, `Lowland`, `Coast`, `Cliffs`, `Woods` |
+| People | `Towns` (0 to 8), `TownSize` |
+| Air | `Hour`, `Pace` (hours in a minute), `Clouds`, `Mist`, `Wind`, `Season` (0 spring, 0.25 summer, 0.5 autumn) |
+| `Place` | `On foot`, or a place of the panel such as `Street`, `Lookout` or `Creek`, with `_` for a space |
+
+## How an island is made
+
+| Library | |
+|---|---|
+| `IslePlan` | Reads the land and says where people would have lived: the harbour where the sea is near and the ground is level, hamlets by water, the lighthouse on the cape, the lookout on a top. Roads look for the easiest way between them. The same seed gives the same plan. |
+| `IsleTown` | Puts a plan on the ground: a `TerrainPad` under each house, a `TerrainRoad` for each road, and the houses nearest to you first. |
+| `IsleKit` | Builds the houses, see below. |
+| `IsleLife` | Hunger, thirst, warmth, what lies in a house, fires and felled trees. The server decides all of it. |
+| `IsleHands`, `IsleHud` | Axe and lantern in view, and the panel. |
+
+`Wildwood` (plants and sea), `WildSky`, `WildSound`, `WildWalk` and `WildScout` in `builtin_demos/shared/libraries` are shared with `WildForest`.
+
 ## Buildings
 
 `libraries/IsleKit` puts old houses together from modelled pieces by rules. A seed changes bays, storeys, roof, porch, paint, decay, furniture and
