@@ -54,6 +54,8 @@ namespace engine::scene {
 		//
 		// @param some The share of the cells that have one.
 		// @param wide,high Metres across and over the sea, least and most.
+		// @param here How much of the width a rock has at this place, 0 to 1, so that they end
+		//             where none belong and none is cut through.
 		double RocksAt(
 			uint64_t seed,
 			double x,
@@ -63,7 +65,8 @@ namespace engine::scene {
 			double some,
 			std::array<double, 2> wide,
 			std::array<double, 2> high,
-			double sharp
+			double sharp,
+			double here
 		) {
 			const double lowX = std::floor(x / cell), lowZ = std::floor(z / cell);
 			double most = bed;
@@ -79,11 +82,13 @@ namespace engine::scene {
 					const double away = Length(fromX, fromZ);
 					if (away > radius * 1.7) continue;
 					// No rock is round.
-					const double edge = radius * (1.0 + 0.5 * Rolling(seed + 5, x, z, radius * 1.3, 3));
+					const double edge = here * radius * (1.0 + 0.5 * Rolling(seed + 5, x, z, radius * 1.3, 3));
 					const double inside = std::clamp(1.0 - away / edge, 0.0, 1.0);
 					const double top = Mix(high[0], high[1], size * size * 0.6 + 0.4 * (0.5 + 0.5 * Part(more, 20)));
+					if (inside <= 0.0) continue;
 					const double rise = std::min(inside * sharp, 1.0);
-					most = std::max(most, Mix(bed, top, rise * (2.0 - rise)));
+					const double rough = 1.0 + 0.45 * Rolling(seed + 6, x, z, 13.0, 3) * inside;
+					most = std::max(most, Mix(bed, top * rough, rise * (1.7 - 0.7 * rise)));
 				}
 			return most;
 		}
@@ -167,20 +172,17 @@ namespace engine::scene {
 				if (lay.Coast > 0.05 && lay.Inland < 0.0) {
 					// Stacks off a cliff, and further out rocks the waves break on.
 					const double near = Step(-150.0, -80.0, lay.Inland) * (1.0 - Step(-34.0, -14.0, lay.Inland));
-					if (near * cliff > 0.02)
-						sea = Mix(
-							sea,
-							RocksAt(rocks + 4, x, z, sea, 74.0, 0.55 * lay.Coast, {7.0, 17.0}, {4.0, 30.0}, 2.6),
-							near * Step(0.2, 0.7, cliff)
+					const double stacks = near * Step(0.2, 0.6, cliff);
+					if (stacks > 0.2)
+						sea = RocksAt(
+							rocks + 4, x, z, sea, 74.0, 0.55 * lay.Coast, {7.0, 17.0}, {4.0, 30.0}, 2.2, stacks
 						);
 					// They lie in shoals, with open water between.
 					const double far = Step(-420.0, -330.0, lay.Inland) * (1.0 - Step(-90.0, -40.0, lay.Inland)) *
 									   Step(0.12, 0.3, Rolling(rocks + 6, x, z, 620.0, 2));
-					if (far > 0.02)
-						sea = Mix(
-							sea,
-							RocksAt(rocks + 5, x, z, sea, 92.0, 0.75 * lay.Coast, {7.0, 40.0}, {-3.5, 5.5}, 1.5),
-							far
+					if (far > 0.2)
+						sea = RocksAt(
+							rocks + 5, x, z, sea, 92.0, 0.75 * lay.Coast, {7.0, 40.0}, {-3.5, 5.5}, 1.5, far
 						);
 				}
 				if (inland <= -30.0) return sea;
@@ -249,12 +251,17 @@ namespace engine::scene {
 			double wall = 0.0;
 			if (cliff > 0.001) {
 				const double foot = 1.6 * Step(-16.0, 5.0, inland) * (0.6 + 1.6 * Rolling(seed + 16, x, z, 9.0, 3));
-				const double face = std::clamp((inland - 3.0) / (5.0 + 0.3 * land), 0.0, 1.0);
+				// Buttresses stand out of it and clefts run up between them.
+				const double cleft = Rolling(seed + 20, x, z, 38.0, 3);
+				const double within = inland - 3.0 - 9.0 * Step(-0.1, 0.45, cleft) * Step(12.0, 60.0, land);
+				const double face = std::clamp(within / (5.0 + 0.34 * land), 0.0, 1.0);
 				const double rise = land * (1.0 - (1.0 - face) * (1.0 - face) * (1.0 - 0.4 * face));
-				const double lies = 4.0 * nooks + 0.04 * (x - 0.7 * z);
-				const double band = Ledges(seed + 1, rise + lies, 7.5) - lies;
-				const double bare = Step(0.0, 0.1, face) * (1.0 - Step(0.7, 1.0, face));
-				wall = std::max(Mix(rise, band, 0.75 * bare), inland < 24.0 ? foot : 0.0);
+				const double lies = 5.0 * nooks + 0.05 * (x - 0.7 * z);
+				// Thick beds of rock with thin ones in them.
+				const double thick = Ledges(seed + 1, rise + lies, 21.0);
+				const double band = Mix(thick, Ledges(seed + 21, thick, 6.0), 0.5) - lies;
+				const double bare = Step(0.0, 0.08, face) * (1.0 - Step(0.75, 1.0, face));
+				wall = std::max(Mix(rise, band, 0.9 * bare), inland < 24.0 ? foot : 0.0);
 				if (inland <= 3.0) wall = std::max(Mix(sea, 0.3, Step(-26.0, 3.0, inland)), Mix(sea, foot, Step(-16.0, -4.0, inland)));
 			}
 			const double height = Mix(shore, wall, cliff);

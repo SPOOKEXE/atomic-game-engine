@@ -71,10 +71,10 @@ TEST_CASE("islands are the same bits everywhere and each number changes them", "
 	const TerrainIsland plain = Islet(7);
 	const auto first = TerrainIsles::Grow(std::array{plain}, 3);
 	// Worked out on one machine, as the hashes of the rivers are.
-	CHECK(hash(*first) == 0x9510fb94c23b4b4cull);
+	CHECK(hash(*first) == 0xf02bc7ac723bfc77ull);
 	TerrainIsland wild = Islet(8);
 	wild.Mountains = wild.Ruggedness = wild.Coast = wild.Cliffs = wild.Terraces = 1.0f;
-	CHECK(hash(*TerrainIsles::Grow(std::array{wild}, 3)) == 0x1ba9c5b8f29dcd19ull);
+	CHECK(hash(*TerrainIsles::Grow(std::array{wild}, 3)) == 0xc1fe663a730e13eaull);
 
 	std::set<uint64_t> keys{first->Signature()}, looks{hash(*first)};
 	std::vector<TerrainIsland> others(11, plain);
