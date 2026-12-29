@@ -43,6 +43,8 @@
 //
 // @tier L7 · shared
 
+#include <engine/core/Name.hpp>
+#include <engine/ecs/ComponentId.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/gui/DrawList.hpp>
 #include <engine/gui/Layout.hpp>
@@ -54,6 +56,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace engine::ecs {
@@ -162,6 +165,13 @@ namespace engine::gui {
 	};
 
 	namespace detail {
+		// Where the whole signature stood after one step of the scan.
+		struct SignatureMark {
+			// The component that step read. Invalid for the request itself.
+			ecs::ComponentId Component;
+			uint64_t Value = 0;
+		};
+
 		// Which steps of the signature scan can meet a row in one store. Good
 		// while `Store::Identity` and `Store::LayoutRevision` both repeat.
 		struct SignaturePlan {
@@ -273,6 +283,12 @@ namespace engine::gui {
 			return Stamp;
 		}
 
+		// What made the last `Rebuild` build: a component's name, the view or a
+		// motion, in words. It is also the name of the bar in the frame graph.
+		std::string_view RebuiltBy() const {
+			return Cause.Text();
+		}
+
 		// How many times this has rebuilt, and how many times it has been
 		// asked. The ratio is the whole point of the class, so it is readable
 		// rather than inferred from a profiler.
@@ -357,6 +373,10 @@ namespace engine::gui {
 		size_t Asked = 0;
 		WorkCounters WorkDone;
 		detail::SignaturePlan Plan;
+		// The steps of this scan and of the one the list was built from.
+		std::vector<detail::SignatureMark> Marks;
+		std::vector<detail::SignatureMark> LastMarks;
+		core::Name Cause;
 		uint64_t DynamicEpoch = 0;
 		bool DynamicFresh = false;
 

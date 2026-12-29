@@ -277,6 +277,35 @@ TEST_CASE("an unchanged GUI does no derived work and a still world compiles once
 		CHECK(world.List.Requests() == 11);
 	}
 
+	SECTION("a name tag is not built again when its model gains a part") {
+		World world("gui_compile.siblings");
+		const auto thing = [&](const char *name, Entity parent) {
+			const Entity made = world.Data.CreateInstance(Classes::Find(Name("Instance")), name);
+			if (parent != engine::ecs::NULL_ENTITY) world.Data.SetParent(made, parent);
+			return made;
+		};
+		const Entity model = thing("Model", thing("Workspace", Entity{}));
+		const Entity tag = world.Make("BillboardGui", model);
+		const Entity label = world.Make("TextLabel", tag);
+		world.Data.Set(tag, engine::gui::LocalizationScope{});
+		REQUIRE(world.Rebuild());
+		CHECK(world.List.RebuiltBy() == "gui built first");
+
+		const Entity part = thing("Tool", model);
+		CHECK_FALSE(world.Rebuild());
+		world.Data.DestroyInstance(part);
+		CHECK_FALSE(world.Rebuild());
+
+		Label words = *world.Data.Get<Label>(label);
+		words.Text = "Somebody";
+		world.Data.Set(label, words);
+		REQUIRE(world.Rebuild());
+		CHECK(world.List.RebuiltBy() == "gui rebuilt by gui.Label");
+		world.Request.Display.Width += 10.0f;
+		REQUIRE(world.Rebuild());
+		CHECK(world.List.RebuiltBy() == "gui rebuilt by the view");
+	}
+
 	SECTION("Invalidate forces one rebuild and no more") {
 		World world("gui_compile.invalidate");
 		world.Make("ScreenGui");
