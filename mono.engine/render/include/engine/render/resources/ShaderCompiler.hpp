@@ -2,11 +2,10 @@
 
 // GLSL to SPIR-V, in process, while the engine is running.
 //
-// The built-in shaders are compiled by `glslc` during the build, and that is
-// the right place for them: a shader that ships with the engine should fail the
-// build rather than the frame. This is for the ones that cannot be - a
-// `ShaderScript` whose revision changed, a swapped antialias pass, a shader
-// permutation the graph solved for. None of those exist at build time.
+// `glslc` compiles the built-in shaders during the build, so that a broken one fails
+// the build rather than the frame. A program ships their text and compiles it here,
+// as it does what exists at no build: a `ShaderScript` whose revision changed, a
+// swapped antialias pass, a shader permutation the graph solved for.
 //
 // No shaderc type appears here. The wrapper takes a string and hands back a
 // vector of words, which is the whole reason to have one - `render`'s public
@@ -191,11 +190,22 @@ namespace engine::render {
 		std::vector<ShaderOptimizationStep> Optimizations;
 	};
 
-	// Compiles runtime-authored GLSL to SPIR-V without exposing shaderc types.
+	// How much a compilation does to make the words run faster.
 	//
-	// Built-in shaders use `glslc` during the build so invalid engine assets fail
-	// the build. This compiler is for shaders that only exist or change while
-	// the client runs; failures are returned as diagnostics and are not fatal.
+	// @client
+	enum class ShaderEffort : uint8_t {
+		// The words as they were parsed, as `glslc` leaves them.
+		None,
+
+		// The named constant-folding and common-subexpression stages.
+		Folded,
+
+		// Everything the optimiser has, as `glslc -O` does. For a shader that marches.
+		Full,
+	};
+
+	// Compiles GLSL to SPIR-V without exposing shaderc types. Failures are returned as
+	// diagnostics and are not fatal.
 	//
 	// @client
 	class ShaderCompiler {
@@ -223,6 +233,10 @@ namespace engine::render {
 		// @return Owned SPIR-V and compiler diagnostics; check `Failed` for status.
 		ShaderCompilation
 		Compile(std::string_view source, ShaderStage stage, std::string_view name = "shader");
+
+		// The same at an effort of its own, whatever `SetOptimise` said.
+		ShaderCompilation
+		Compile(std::string_view source, ShaderStage stage, std::string_view name, ShaderEffort effort);
 
 		// Optimisation costs compile time and is worth it for anything that
 		// will be used for more than a frame or two. Enabling it runs the named

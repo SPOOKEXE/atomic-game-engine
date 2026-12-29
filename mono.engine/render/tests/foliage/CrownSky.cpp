@@ -8,6 +8,7 @@
 #include "RendererState.hpp"
 #include "foliage/FoliageDevice.hpp"
 #include "raytrace/GeometryScene.hpp"
+#include "resources/BuiltInShaders.hpp"
 #include "terrain/TerrainDevice.hpp"
 
 #include <engine/ecs/Classes.hpp>
@@ -352,12 +353,9 @@ TEST_CASE("every shader takes the same light from a surface under crowns", "[ren
 	};
 
 	{
-		std::ifstream file(resources::Shader("toon.frag", resources::ShaderForm::SpirV), std::ios::binary);
-		const std::string bytes{std::istreambuf_iterator<char>(file), {}};
-		REQUIRE((!bytes.empty() && bytes.size() % 4 == 0));
-		std::vector<uint32_t> words(bytes.size() / 4);
-		std::memcpy(words.data(), bytes.data(), bytes.size());
-		REQUIRE(wood.Fixture.Render.AddShader(core::Name("crown-sky.toon"), words));
+		const auto toon = MakeBuiltInShader("toon.frag");
+		REQUIRE_FALSE(toon->Failed);
+		REQUIRE(wood.Fixture.Render.AddShader(core::Name("crown-sky.toon"), toon->SpirV));
 		const auto assembled = AssembleShader(
 			"crown-sky.authored",
 			"void Surface(SurfaceInput i, inout SurfaceOutput o) { o.Albedo = vec3(0.6); o.Specular = 0.0; }",

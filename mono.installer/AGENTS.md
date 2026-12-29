@@ -6,9 +6,9 @@ Configured only under `MONO_BUILD_CLIENT`, because that is where SDL and Dear Im
 
 ## It is one file
 
-- It links neither `Engine::render` nor `Engine::ui`. Either one stages shaders, fonts and the shared SDL
-  library beside the program, and this is the download somebody makes before they have any of those.
-- `Window` draws through Dear ImGui's own SDL GPU backend over static SDL (`Vendor::imgui_static`), and the
+- It links neither `Engine::render` nor `Engine::ui`. Either one brings the engine's shaders, fonts and
+  their unpacked folder with it, and this is the small download somebody makes first.
+- `Window` draws through Dear ImGui's own SDL GPU backend (`Vendor::imgui`), and the
   typeface is embedded by `mono.build/EmbedFile.cmake`. Do not read a file from beside the program.
 - The architecture graph checks the first rule: `expected_graph.json` lists what this module may link.
 

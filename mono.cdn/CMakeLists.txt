@@ -66,6 +66,7 @@ mono_add_library(cdn
 # stages no origin binary and the staged tree keeps saying what it contains.
 if(MONO_BUILD_CDN)
 	mono_add_program(cdn
+		STANDALONE
 		TIER shared
 		SOURCE app/main.cpp
 		DEPS

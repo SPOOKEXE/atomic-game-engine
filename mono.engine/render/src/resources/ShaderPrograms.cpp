@@ -53,22 +53,21 @@ namespace engine::render {
 		}
 	}
 
-	ShaderPrograms::ShaderPrograms(Limits limits) : Held(limits) {
-		Compiler.SetOptimise(true);
-	}
+	ShaderPrograms::ShaderPrograms(Limits limits) : Held(limits) {}
 
 	const std::shared_ptr<ShaderPrograms> &ShaderPrograms::Shared() {
 		static const std::shared_ptr<ShaderPrograms> shared = std::make_shared<ShaderPrograms>();
 		return shared;
 	}
 
-	assets::ContentHash ShaderPrograms::KeyOf(ShaderStage stage, std::string_view source) {
+	assets::ContentHash
+	ShaderPrograms::KeyOf(ShaderStage stage, std::string_view source, ShaderEffort effort) {
 		static const std::string maker = std::to_string(RECIPE) + '\n' + std::string(core::Version()) + '\n' +
 										 spvSoftwareVersionDetailsString() + '\n';
 		assets::Hasher hasher;
-		const auto kind = static_cast<std::byte>(stage);
+		const std::byte kind[] = {static_cast<std::byte>(stage), static_cast<std::byte>(effort)};
 		hasher.Update(std::as_bytes(std::span(maker)));
-		hasher.Update({&kind, 1});
+		hasher.Update(kind);
 		hasher.Update(std::as_bytes(std::span(source)));
 		return hasher.Finish();
 	}
@@ -102,9 +101,10 @@ namespace engine::render {
 		return found->second.Program;
 	}
 
-	std::shared_ptr<const ShaderCompilation>
-	ShaderPrograms::Make(ShaderStage stage, std::string_view source, std::string_view name) {
-		const assets::ContentHash key = KeyOf(stage, source);
+	std::shared_ptr<const ShaderCompilation> ShaderPrograms::Make(
+		ShaderStage stage, std::string_view source, std::string_view name, ShaderEffort effort
+	) {
+		const assets::ContentHash key = KeyOf(stage, source, effort);
 		{
 			std::unique_lock lock(Mutex);
 			for (;;) {
@@ -126,7 +126,8 @@ namespace engine::render {
 		try {
 			program = Read(key);
 			if (program == nullptr) {
-				program = std::make_shared<const ShaderCompilation>(Compiler.Compile(source, stage, name));
+				program =
+					std::make_shared<const ShaderCompilation>(Compiler.Compile(source, stage, name, effort));
 				compiled = true;
 			}
 		} catch (...) {

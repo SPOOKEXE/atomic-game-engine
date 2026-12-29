@@ -102,14 +102,11 @@ void main() { outColour = vec4(1.0); }
 			fs::remove_all(Root, ignored);
 		}
 
-		// Writes a stand-in for what `glslc` stages, so the built-in half of the
-		// resolution can be exercised without a build having run.
-		void Write(const char *file, uint32_t first) const {
-			const std::vector<uint32_t> words{first, 0x00010000u, 0u, 1u};
-			std::ofstream out(
-				engine::resources::Shader(file, engine::resources::ShaderForm::SpirV), std::ios::binary
-			);
-			out.write(reinterpret_cast<const char *>(words.data()), 16);
+		// Writes a stand-in for a built-in, so that half of the resolution can be
+		// exercised without a build having run.
+		void Write(const std::string &file, std::string_view source) const {
+			std::ofstream(engine::resources::ShaderSettings()) << "define ANY 1\n";
+			std::ofstream(engine::resources::Shader(file), std::ios::binary) << source;
 		}
 	};
 
@@ -953,7 +950,7 @@ TEST_CASE("a built-in is the fallback for a name no script holds", "[render][sha
 	// name is the trap `resources/AGENTS.md` refuses.
 	REQUIRE_FALSE(BuiltInShaderNames().empty());
 	for (const std::string_view name : BuiltInShaderNames()) {
-		staged.Write((std::string(name) + ".frag").c_str(), SPIRV_MAGIC);
+		staged.Write(std::string(name) + ".frag", VALID);
 	}
 
 	Store store = Fresh("library.builtin");
@@ -968,7 +965,7 @@ TEST_CASE("a built-in is the fallback for a name no script holds", "[render][sha
 	REQUIRE(module->Error.empty());
 	REQUIRE(module->SpirV.front() == SPIRV_MAGIC);
 	const auto accepted = module->SpirV;
-	// `glslc` compiled the built-in during the build, so a second refresh reloads nothing.
+	// A built-in cannot change while the engine runs, so a second refresh reloads nothing.
 	REQUIRE(library.Refresh(store) == 0);
 
 	// A failed override keeps the built-in and caches the attempt.

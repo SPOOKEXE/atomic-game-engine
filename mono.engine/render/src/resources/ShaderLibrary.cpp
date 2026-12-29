@@ -1,14 +1,15 @@
+#include "resources/BuiltInShaders.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
 #include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderPlan.hpp"
 #include "resources/ShaderPrograms.hpp"
 
+#include <engine/assets/LocalStore.hpp>
 #include <engine/assets/Shader.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
-#include <engine/core/UserCache.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -95,33 +96,14 @@ namespace engine::render {
 		// list and the directory are added to in one change or neither.
 		constexpr std::array<std::string_view, 2> BUILT_IN{"unlit", "toon"};
 
-		// The staged SPIR-V for a built-in, as words.
-		//
-		// **Whole-file rather than streamed**, because a shader module is a few
-		// kilobytes and is read once. The two failures are told apart: a file
-		// that is not there is a build that did not stage, and a length that is
-		// not a multiple of four is not a SPIR-V module whatever else it is.
-		std::vector<uint32_t> ReadWords(const std::filesystem::path &path, std::string &error) {
-			std::ifstream file(path, std::ios::binary | std::ios::ate);
-			if (!file) {
-				error = "built-in shader not staged: " + path.string();
-				return {};
-			}
-
-			const std::streamoff size = file.tellg();
-			if (size <= 0 || size % 4 != 0) {
-				error = "built-in shader is not a SPIR-V module: " + path.string();
-				return {};
-			}
-
-			std::vector<uint32_t> words(static_cast<size_t>(size) / 4);
-			file.seekg(0);
-			file.read(reinterpret_cast<char *>(words.data()), size);
-			if (!file) {
-				error = "built-in shader could not be read: " + path.string();
-				return {};
-			}
-			return words;
+		// Fills a module with the built-in fragment shader of its name.
+		void TakeBuiltIn(core::Name name, ShaderModule &module) {
+			const auto program = MakeBuiltInShader(std::string(name.Text()) + ".frag");
+			module.Error = program->Error;
+			if (program->Failed) return;
+			module.SpirV = program->SpirV;
+			module.CodeHash = assets::Hasher::Of(std::as_bytes(std::span(module.SpirV)));
+			module.Capabilities = program->Capabilities;
 		}
 	}
 
@@ -364,7 +346,7 @@ namespace engine::render {
 	ShaderLibrary::~ShaderLibrary() = default;
 
 	std::filesystem::path KeepShaderPrograms() {
-		std::filesystem::path folder = core::UserCacheFolder("shader-programs");
+		std::filesystem::path folder = assets::DefaultLocalPaths().Root.parent_path() / "shaders-compiled";
 		ShaderPrograms::Shared()->Keep(folder);
 		return folder;
 	}
@@ -600,18 +582,7 @@ namespace engine::render {
 			module.StoreIdentity = store.Identity();
 			if (IsBuiltInShader(name.Text())) {
 				module.BuiltIn = true;
-				// SPIR-V, whatever the device takes. This library's output is
-				// the intermediate the renderer then translates if it has to, so
-				// a built-in and a `ShaderScript` reach `AddShaderVariant` as the
-				// same kind of thing.
-				module.SpirV = ReadWords(
-					resources::Shader(std::string(name.Text()) + ".frag", resources::ShaderForm::SpirV),
-					module.Error
-				);
-				if (module.Error.empty()) {
-					module.CodeHash = assets::Hasher::Of(std::as_bytes(std::span(module.SpirV)));
-					module.Capabilities = InspectShaderCapabilities(module.SpirV);
-				}
+				TakeBuiltIn(name, module);
 			} else {
 				// **Said out loud rather than passed over.** A misspelled shader
 				// and a part deliberately left on the engine's default look
@@ -784,14 +755,7 @@ namespace engine::render {
 			module.StoreIdentity = store.Identity();
 			if (scene::IsBuiltInLensShader(name.Text())) {
 				module.BuiltIn = true;
-				module.SpirV = ReadWords(
-					resources::Shader(std::string(name.Text()) + ".frag", resources::ShaderForm::SpirV),
-					module.Error
-				);
-				if (module.Error.empty()) {
-					module.CodeHash = assets::Hasher::Of(std::as_bytes(std::span(module.SpirV)));
-					module.Capabilities = InspectShaderCapabilities(module.SpirV);
-				}
+				TakeBuiltIn(name, module);
 			} else {
 				module.Error = "no LensShader named '" + std::string(name.Text()) +
 							   "' and the engine ships no lens shader of that name";

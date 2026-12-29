@@ -3,6 +3,7 @@
 #include "../RenderFixture.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "resources/BuiltInShaders.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "weather/DomeCloudShadows.hpp"
 #include "weather/WeatherGpu.hpp"
@@ -10,7 +11,6 @@
 #include <engine/assets/Mesh.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/pipeline/PipelineReaders.hpp>
-#include <engine/resources/Shaders.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -49,14 +49,11 @@ namespace {
 
 	SDL_GPUComputePipeline *WeatherPipeline(SDL_GPUDevice *device, bool generateField = false) {
 		const auto binary = ShaderBinaryFor(device);
-		std::ifstream file(
-			resources::Shader(generateField ? "weather-generate.comp" : "weather-shadow.comp", binary.Form),
-			std::ios::binary
-		);
-		const std::vector<char> bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+		const std::vector<uint8_t> bytes =
+			BuiltInShaderCode(generateField ? "weather-generate.comp" : "weather-shadow.comp");
 		REQUIRE_FALSE(bytes.empty());
 		SDL_GPUComputePipelineCreateInfo description{};
-		description.code = reinterpret_cast<const Uint8 *>(bytes.data());
+		description.code = bytes.data();
 		description.code_size = bytes.size();
 		description.entrypoint = binary.EntryPoint;
 		description.format = binary.Format;

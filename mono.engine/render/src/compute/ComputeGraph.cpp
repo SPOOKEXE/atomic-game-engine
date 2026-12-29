@@ -4,6 +4,7 @@
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "presentation/GpuDrawPackets.hpp"
 #include "presentation/GpuQueueBatch.hpp"
+#include "resources/BuiltInShaders.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/ShaderBinary.hpp"
 
@@ -21,7 +22,6 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <limits>
 #include <new>
 #include <spirv_cross.hpp>
@@ -213,23 +213,12 @@ namespace engine::render {
 					error = "built-in compute modules require a staged shader filename";
 					return false;
 				}
-				std::ifstream file(
-					resources::Shader(code.BuiltIn, resources::ShaderForm::SpirV),
-					std::ios::binary | std::ios::ate
-				);
-				const auto bytes = file ? file.tellg() : std::streampos(-1);
-				if (bytes <= 0 || uint64_t(bytes) > MAXIMUM_CODE_BYTES || uint64_t(bytes) % 4 != 0) {
+				const auto program = MakeBuiltInShader(code.BuiltIn);
+				if (program->Failed || program->SpirV.size() > MAXIMUM_CODE_BYTES / 4) {
 					error = "built-in compute module is missing or exceeds its binary bound";
 					return false;
 				}
-				binary.Words.resize(static_cast<size_t>(bytes) / 4);
-				file.seekg(0);
-				if (!file.read(
-						reinterpret_cast<char *>(binary.Words.data()), static_cast<std::streamsize>(bytes)
-					)) {
-					error = "could not read built-in compute module";
-					return false;
-				}
+				binary.Words = program->SpirV;
 			}
 			return !binary.Words.empty() && binary.Words.size() <= MAXIMUM_CODE_BYTES / 4 &&
 				   Reflect(binary, code.Name, error);

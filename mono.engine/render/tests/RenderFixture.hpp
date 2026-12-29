@@ -4,6 +4,7 @@
 // capture waits and failure encoding cannot enter a shipped frame.
 
 #include "RenderImageComparison.hpp"
+#include "resources/BuiltInShaders.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/TextureDraw.hpp"
 
@@ -332,18 +333,12 @@ namespace engine::render::test {
 			manifest << "\nmismatch_region=" << region.X << ',' << region.Y << ',' << region.Width << ','
 					 << region.Height;
 		}
-		for (const char *name : {"opaque.vert.spv", "gbuffer.frag.spv", "depth-linearise.frag.spv"}) {
-			const auto shaderPath = std::filesystem::path(SDL_GetBasePath()) / "shaders/resources" / name;
-			std::ifstream shader(shaderPath, std::ios::binary);
-			if (!shader) {
-				manifest << "\nshader=" << name << " unavailable";
-				continue;
-			}
-			const std::vector<char> bytes{
-				std::istreambuf_iterator<char>(shader), std::istreambuf_iterator<char>()
-			};
+		for (const char *name : {"opaque.vert", "gbuffer.frag", "depth-linearise.frag"}) {
+			const auto program = MakeBuiltInShader(name);
 			manifest << "\nshader=" << name << ' '
-					 << assets::Hasher::Of(std::as_bytes(std::span(bytes))).ToHex();
+					 << (program->Failed
+							 ? std::string("unavailable")
+							 : assets::Hasher::Of(std::as_bytes(std::span(program->SpirV))).ToHex());
 		}
 		manifest.flush();
 		REQUIRE(manifest.good());

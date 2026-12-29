@@ -27,7 +27,7 @@ mono_add_library(installer
 	# The window, SHA-256 verification of downloaded archives, zip reading and
 	# raw deflate for `.tar.gz` extraction, and GitHub release / manifest JSON.
 	# All private: no installer header names a vendor type.
-	VENDOR Vendor::imgui_static Vendor::cryptopp Vendor::miniz Vendor::json
+	VENDOR Vendor::imgui Vendor::cryptopp Vendor::miniz Vendor::json
 )
 
 set(installer_font "${CMAKE_SOURCE_DIR}/mono.vendor/fonts/Inter.ttf")
@@ -54,6 +54,7 @@ if(TARGET installer_lib)
 endif()
 
 mono_add_program(installer
+	STANDALONE
 	TIER client
 	SOURCE app/main.cpp
 	NO_STAGED_ICON

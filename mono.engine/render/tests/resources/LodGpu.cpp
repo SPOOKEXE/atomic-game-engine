@@ -1,6 +1,7 @@
 // Real-device proof that authored mesh LOD choice stays on the GPU.
 
 #include "../RenderFixture.hpp"
+#include "resources/BuiltInShaders.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/assets/Mesh.hpp>
@@ -78,21 +79,8 @@ namespace {
 	};
 
 	// The test follows descriptor set zero, binding zero from staged compiler output.
-	SpirvSelectionLayout ReflectStagedSelectionLayout(const std::filesystem::path &path) {
-		std::ifstream input(path, std::ios::binary | std::ios::ate);
-		if (!input) return {};
-		const std::streamsize size = input.tellg();
-		if (size < 20 || size % 4 != 0) return {};
-		input.seekg(0);
-		std::vector<std::byte> bytes(static_cast<size_t>(size));
-		if (!input.read(reinterpret_cast<char *>(bytes.data()), size)) return {};
-		std::vector<uint32_t> words(bytes.size() / 4);
-		for (size_t index = 0; index < words.size(); ++index) {
-			words[index] = static_cast<uint32_t>(bytes[index * 4]) |
-						   static_cast<uint32_t>(bytes[index * 4 + 1]) << 8 |
-						   static_cast<uint32_t>(bytes[index * 4 + 2]) << 16 |
-						   static_cast<uint32_t>(bytes[index * 4 + 3]) << 24;
-		}
+	SpirvSelectionLayout ReflectSelectionLayout(std::span<const uint32_t> words) {
+		if (words.size() < 5) return {};
 		if (words[0] != 0x07230203u) return {};
 
 		std::unordered_map<uint32_t, uint32_t> bindings, sets, pointerPointees, arrayElements, arrayStrides;
@@ -195,11 +183,11 @@ namespace {
 	}
 }
 
-TEST_CASE("staged lod selection shader matches the host row layout", "[render][gpu][lod][.]") {
-	const std::filesystem::path shader =
-		std::filesystem::path(SDL_GetBasePath()) / "shaders/resources/lod-select.comp.spv";
-	const SpirvSelectionLayout layout = ReflectStagedSelectionLayout(shader);
-	INFO("staged shader: " << shader.string());
+TEST_CASE("the lod selection shader matches the host row layout", "[render][gpu][lod][.]") {
+	const auto program = engine::render::MakeBuiltInShader("lod-select.comp");
+	INFO(program->Error);
+	REQUIRE_FALSE(program->Failed);
+	const SpirvSelectionLayout layout = ReflectSelectionLayout(program->SpirV);
 	REQUIRE(layout.Found);
 	CHECK(layout.Stride == 96);
 	const std::array<uint32_t, 6> expectedOffsets = {0, 16, 32, 48, 64, 80};

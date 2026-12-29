@@ -27,6 +27,7 @@
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
+#include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Cull.hpp>
 #include <engine/graph/EntityFlow.hpp>
@@ -69,6 +70,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iterator>
@@ -77,6 +79,7 @@
 #include <spirv-tools/libspirv.hpp>
 #include <spirv_cross.hpp>
 #include <string>
+#include <system_error>
 #include <tuple>
 #include <type_traits>
 #include <unordered_map>
@@ -676,10 +679,17 @@ namespace engine::render {
 			textureBudgetBytes == 0 ? TextureTable::MAXIMUM_BYTES : textureBudgetBytes;
 		State->StageProbe.Configure();
 
-		// One backend on every platform. Apple packages MoltenVK beside the
-		// executable, so it follows this same Vulkan and SPIR-V path.
+		// One backend on every platform. Apple packages MoltenVK with the program, so it
+		// follows this same Vulkan and SPIR-V path. A program that ships as one file has
+		// it among the files it unpacked.
 #if defined(__APPLE__)
-		SDL_SetHint(SDL_HINT_VULKAN_LIBRARY, "@executable_path/libMoltenVK.dylib");
+		const std::filesystem::path moltenVk = core::Paths::Assets() / "libMoltenVK.dylib";
+		std::error_code absent;
+		SDL_SetHint(
+			SDL_HINT_VULKAN_LIBRARY,
+			std::filesystem::exists(moltenVk, absent) ? moltenVk.c_str()
+													  : "@executable_path/libMoltenVK.dylib"
+		);
 #endif
 		// **Retried, because creating a logical device can fail for a moment and
 		// then succeed.** Several processes opening Vulkan devices at once, as

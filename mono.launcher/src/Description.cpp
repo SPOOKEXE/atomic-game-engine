@@ -1,4 +1,5 @@
 #include <engine/core/Log.hpp>
+#include <engine/core/Paths.hpp>
 #include <engine/parallel/Capture.hpp>
 
 #include <launcher/Description.hpp>
@@ -140,15 +141,15 @@ namespace launcher {
 		return ParseDescription(result.Output.substr(opened), failure);
 	}
 
-	void
-	Descriptions::Load(const std::filesystem::path &stageRoot, const std::vector<std::string> &programs) {
+	void Descriptions::Load(const std::vector<std::string> &programs) {
 		for (const std::string &program : programs) {
 			if (Loaded.find(program) != Loaded.end()) {
 				continue;
 			}
 
 			std::string failure;
-			auto description = ReadDescription(ProgramPath(stageRoot, program), failure);
+			const auto &place = Places[program] = engine::core::Paths::Sibling(program);
+			auto description = ReadDescription(place, failure);
 			if (!description.has_value()) {
 				Failures[program] = failure;
 				ENGINE_INFO("launcher: {} is unavailable - {}", program, failure);
@@ -170,6 +171,11 @@ namespace launcher {
 	const Description *Descriptions::Find(std::string_view program) const {
 		const auto found = Loaded.find(program);
 		return found == Loaded.end() ? nullptr : &found->second;
+	}
+
+	std::filesystem::path Descriptions::Path(std::string_view program) const {
+		const auto found = Places.find(program);
+		return found == Places.end() ? std::filesystem::path() : found->second;
 	}
 
 	std::string Descriptions::Failure(std::string_view program) const {

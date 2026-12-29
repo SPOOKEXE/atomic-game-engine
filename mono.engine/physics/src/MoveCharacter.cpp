@@ -747,6 +747,14 @@ namespace engine::physics {
 			// travel's, so the velocity a motor reads back does not take off, also
 			// not when a jump runs into the slope. Walking up it keeps its pace.
 			if (!steep) {
+				// Travel that runs along the face is neither let near it nor turned by it,
+				// and would end where it began. A level walk meets the top of a low ledge
+				// so from its rim, where the sweep can stop a little late. A hair higher it
+				// goes over.
+				if (direction.Dot(hit.Normal) > -SWEEP_TANGENT) {
+					const Vector3 off = hit.Normal * GROUND_CONTACT_OFFSET;
+					if (!mover.Sweep(position, off).Hit) position = position + off;
+				}
 				const float before = travel.Magnitude();
 				travel = Clip(travel, hit.Normal);
 				const float after = travel.Magnitude();

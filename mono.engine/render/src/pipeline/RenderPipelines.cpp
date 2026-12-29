@@ -15,6 +15,7 @@
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "pipeline/StartupPipelines.hpp"
+#include "resources/BuiltInShaders.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
 #include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderBinary.hpp"
@@ -63,21 +64,9 @@ namespace engine::render {
 		uint32_t uniformBuffers,
 		uint32_t storageBuffers
 	) const {
-		// Staged under the owning module's name, so that two modules cannot
-		// collide on a common file name like fullscreen.vert. The built-in GLSL
-		// is `Engine::resources`, which is what that name is.
-		//
-		// The form comes from the device: the build stages a `.spv` and a `.msl`
-		// for every shader, and which of them SDL will accept is what
-		// `SDL_GetGPUShaderFormats` answered.
 		if (Compilation) Compilation->Operation(name);
-		const auto path = resources::Shader(name, Binary.Form);
-
-		const auto code = ReadFile(path);
-		if (code.empty()) {
-			ENGINE_ERROR("shader not found or empty: {}", path.string());
-			return nullptr;
-		}
+		const std::vector<uint8_t> code = BuiltInShaderCode(name);
+		if (code.empty()) return nullptr;
 
 		SDL_GPUShaderCreateInfo info{};
 		info.code = code.data();
@@ -167,12 +156,8 @@ namespace engine::render {
 	}
 
 	SDL_GPUComputePipeline *Renderer::Impl::MakeComputePipeline(const ComputeShape &shape) const {
-		const auto path = resources::Shader(shape.Name, Binary.Form);
-		const auto code = ReadFile(path);
-		if (code.empty()) {
-			ENGINE_ERROR("shader not found or empty: {}", path.string());
-			return nullptr;
-		}
+		const std::vector<uint8_t> code = BuiltInShaderCode(shape.Name);
+		if (code.empty()) return nullptr;
 
 		SDL_GPUComputePipelineCreateInfo info{};
 		info.code = code.data();
@@ -1901,11 +1886,9 @@ namespace engine::render {
 				);
 				return false;
 			}
-			bytes = ReadFile(resources::Shader(shaderName, Binary.Form));
+			bytes = BuiltInShaderCode(shaderName);
 			if (bytes.empty()) {
-				ENGINE_WARN(
-					"'{}' names shader '{}' but no staged module exists", node.Name.Text(), shaderName
-				);
+				ENGINE_WARN("'{}' names shader '{}', which has no program", node.Name.Text(), shaderName);
 				return false;
 			}
 			return true;

@@ -11,6 +11,7 @@
 #include "RouteEndpoint.hpp"
 #include "WorldSystems.hpp"
 
+#include <engine/assets/Bundle.hpp>
 #include <engine/assets/ContentHash.hpp>
 #include <engine/assets/LocalStore.hpp>
 #include <engine/audio/Wav.hpp>
@@ -454,6 +455,8 @@ namespace client {
 		if (!Settings.AssetsDirectory.empty()) {
 			engine::core::Paths::SetAssetsOverride(Settings.AssetsDirectory);
 			ENGINE_INFO("assets from {}", Settings.AssetsDirectory.string());
+		} else {
+			(void)engine::assets::OpenBundle(engine::assets::LinkedBundle());
 		}
 
 		if (!Settings.ScriptPath.empty()) {
@@ -493,7 +496,7 @@ namespace client {
 			}
 			NativeAccessibility = std::make_unique<AccessibilityAdapter>(Window);
 
-			SDL_Surface *icon = SDL_LoadPNG((engine::core::Paths::Base() / "icon.png").string().c_str());
+			SDL_Surface *icon = SDL_LoadPNG((engine::core::Paths::Assets() / "icon.png").string().c_str());
 			if (icon == nullptr) {
 				ENGINE_WARN("SDL_LoadPNG icon: {}", SDL_GetError());
 			} else {

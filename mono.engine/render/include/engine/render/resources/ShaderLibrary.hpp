@@ -184,11 +184,11 @@ namespace engine::render {
 
 	class ShaderPrograms;
 
-	// Keeps what this process compiles under the user's cache folder, and reads there what an
-	// earlier run or another program of this build compiled. For a program with a person before
-	// it, called once as it starts; without it nothing is kept past the process.
+	// Keeps what this process compiles, the engine's own shaders and a game's alike, and reads
+	// there what an earlier run or another program of this build compiled. For a program with a
+	// person before it, called once as it starts; without it nothing is kept past the process.
 	//
-	// @return The folder, or an empty path where the system names no cache folder.
+	// @return `~/Documents/atomic-game-engine/shaders-compiled`. It may be deleted at any time.
 	std::filesystem::path KeepShaderPrograms();
 
 	// What `ShaderLibrary::Refresh` does about the text of a shader that is not compiled yet.

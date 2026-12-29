@@ -239,6 +239,32 @@ TEST_CASE("feet put down on the floor to the bit walk off at once", "[physics][c
 	CHECK(stuck == 0);
 }
 
+TEST_CASE("a body on the rim of a low ledge walks onto it at once", "[physics][characters]") {
+	World world;
+	(void)world.Box(Vector3{20.0f, 1.0f, 120.0f}, Vector3{-10.0f, 1.0f, 10.0f});
+	const Entity ledge = world.Box(Vector3{4.0f, 1.0f, 4.0f}, Vector3{-12.0f, 1.1f, 10.0f});
+	world.Index();
+	CharacterMoveParams params;
+	params.GroundEntity = ledge;
+	const auto went = [&](const Vector3 &from) {
+		const CharacterMoveResult moved = MoveCharacter(
+			world.Rows, world.Body, world.Capsule, CFrame(from), Vector3{16.0f, 0.0f, 0.0f}, TICK, params
+		);
+		CHECK(moved.Grounded);
+		return moved.Frame.Position.X - from.X;
+	};
+	// Where a player stood for good, walking.
+	CHECK(went({-14.115689277648926f, 4.098273754119873f, 10.0f}) > 0.25f);
+	int stuck = 0;
+	for (int place = 0; place < 1000; ++place) {
+		// The round base rests on the rim, so it sits lower the further out it is.
+		const float out = 0.4f * (float(place) + 0.5f) / 1000.0f;
+		const float over = std::sqrt((RADIUS + 0.005f) * (RADIUS + 0.005f) - out * out);
+		if (!(went({-14.0f - out, 1.6f + over + HALF_SEGMENT, 10.0f}) > 0.25f)) ++stuck;
+	}
+	CHECK(stuck == 0);
+}
+
 TEST_CASE("a wall stops the part of a walk that drives into it and keeps the rest", "[physics][characters]") {
 	World world;
 	world.Floor();

@@ -2,10 +2,10 @@
 
 #include "../RenderFixture.hpp"
 #include "RenderTypes.hpp"
+#include "resources/BuiltInShaders.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "weather/WeatherGpu.hpp"
 
-#include <engine/resources/Shaders.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -65,13 +65,10 @@ namespace {
 			uint32_t threadsY
 		) {
 			const auto binary = ShaderBinaryFor(Device);
-			std::ifstream file(resources::Shader(name, binary.Form), std::ios::binary);
-			const std::vector<char> bytes{
-				std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()
-			};
+			const std::vector<uint8_t> bytes = BuiltInShaderCode(name);
 			REQUIRE_FALSE(bytes.empty());
 			SDL_GPUComputePipelineCreateInfo info{};
-			info.code = reinterpret_cast<const Uint8 *>(bytes.data());
+			info.code = bytes.data();
 			info.code_size = bytes.size();
 			info.entrypoint = binary.EntryPoint;
 			info.format = binary.Format;

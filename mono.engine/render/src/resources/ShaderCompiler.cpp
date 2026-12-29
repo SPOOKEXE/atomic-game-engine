@@ -260,6 +260,8 @@ namespace engine::render {
 	struct ShaderCompiler::Impl {
 		shaderc::Compiler Compiler;
 		shaderc::CompileOptions Options;
+		// For `ShaderEffort::Full`. Of its own, as several threads read one while they compile.
+		shaderc::CompileOptions Full;
 		bool Optimise = false;
 	};
 
@@ -319,8 +321,11 @@ namespace engine::render {
 		// targets can accept. Raising it would compile shaders some drivers
 		// then refuse, which surfaces as a pipeline that will not create
 		// rather than as a compile error.
-		State->Options.SetTargetEnvironment(shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_0);
-		State->Options.SetSourceLanguage(shaderc_source_language_glsl);
+		for (shaderc::CompileOptions *options : {&State->Options, &State->Full}) {
+			options->SetTargetEnvironment(shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_0);
+			options->SetSourceLanguage(shaderc_source_language_glsl);
+		}
+		State->Full.SetOptimizationLevel(shaderc_optimization_level_performance);
 	}
 
 	// Out of line, and that is what makes the `unique_ptr` in the header legal:
@@ -330,11 +335,16 @@ namespace engine::render {
 
 	void ShaderCompiler::SetOptimise(bool optimise) {
 		State->Optimise = optimise;
-		State->Options.SetOptimizationLevel(shaderc_optimization_level_zero);
 	}
 
 	ShaderCompilation
 	ShaderCompiler::Compile(std::string_view source, ShaderStage stage, std::string_view name) {
+		return Compile(source, stage, name, State->Optimise ? ShaderEffort::Folded : ShaderEffort::None);
+	}
+
+	ShaderCompilation ShaderCompiler::Compile(
+		std::string_view source, ShaderStage stage, std::string_view name, ShaderEffort effort
+	) {
 		ENGINE_PROFILE_CAT("ShaderCompiler::Compile", core::ProfileCategory::Render);
 
 		ShaderCompilation result;
@@ -346,7 +356,12 @@ namespace engine::render {
 			// Preprocessing, parsing and the words, which shaderc does in one call.
 			ENGINE_PROFILE_CAT("shader parse", core::ProfileCategory::Render);
 			return State->Compiler.CompileGlslToSpv(
-				source.data(), source.size(), ToKind(stage), label.c_str(), "main", State->Options
+				source.data(),
+				source.size(),
+				ToKind(stage),
+				label.c_str(),
+				"main",
+				effort == ShaderEffort::Full ? State->Full : State->Options
 			);
 		}();
 
@@ -378,7 +393,7 @@ namespace engine::render {
 			result.Error = label + ": error: the compiled module " + *refused;
 			return result;
 		}
-		if (State->Optimise) {
+		if (effort == ShaderEffort::Folded) {
 			ENGINE_PROFILE_CAT("shader optimise", core::ProfileCategory::Render);
 			ShaderOptimizationStep folding;
 			if (!Optimize(

@@ -1,9 +1,9 @@
 #include "../RenderFixture.hpp"
+#include "resources/BuiltInShaders.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "weather/WeatherAssembly.hpp"
 #include "weather/WeatherGpu.hpp"
 
-#include <engine/resources/Shaders.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <algorithm>
@@ -34,11 +34,10 @@ namespace {
 
 	SDL_GPUComputePipeline *SummaryPipeline(SDL_GPUDevice *device) {
 		const auto binary = ShaderBinaryFor(device);
-		std::ifstream file(resources::Shader("weather-summary.comp", binary.Form), std::ios::binary);
-		const std::vector<char> bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+		const std::vector<uint8_t> bytes = BuiltInShaderCode("weather-summary.comp");
 		REQUIRE_FALSE(bytes.empty());
 		SDL_GPUComputePipelineCreateInfo info{};
-		info.code = reinterpret_cast<const Uint8 *>(bytes.data());
+		info.code = bytes.data();
 		info.code_size = bytes.size();
 		info.entrypoint = binary.EntryPoint;
 		info.format = binary.Format;

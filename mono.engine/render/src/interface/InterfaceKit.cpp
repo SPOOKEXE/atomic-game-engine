@@ -3,6 +3,7 @@
 #include "SceneDepth.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "pipeline/RenderCounters.hpp"
+#include "resources/BuiltInShaders.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/ShaderBinary.hpp"
 
@@ -14,7 +15,6 @@
 
 #include <cstddef>
 #include <cstring>
-#include <fstream>
 #include <iterator>
 #include <string>
 #include <utility>
@@ -23,23 +23,6 @@
 namespace engine::render {
 
 	namespace {
-		std::vector<uint8_t> ReadShader(std::string_view name, resources::ShaderForm form) {
-			const auto path = resources::Shader(name, form);
-			std::ifstream file(path, std::ios::binary | std::ios::ate);
-			if (!file) {
-				ENGINE_ERROR("interface pass: shader not found: {}", path.string());
-				return {};
-			}
-
-			const std::streamsize size = file.tellg();
-			file.seekg(0);
-			std::vector<uint8_t> code(static_cast<size_t>(size));
-			if (!file.read(reinterpret_cast<char *>(code.data()), size)) {
-				return {};
-			}
-			return code;
-		}
-
 		SDL_GPUShader *Load(
 			SDL_GPUDevice *device,
 			std::string_view name,
@@ -51,7 +34,7 @@ namespace engine::render {
 			// `Renderer::LoadShader` asks.
 			const ShaderBinary binary = ShaderBinaryFor(device);
 
-			const std::vector<uint8_t> code = ReadShader(name, binary.Form);
+			const std::vector<uint8_t> code = BuiltInShaderCode(name);
 			if (code.empty()) {
 				return nullptr;
 			}

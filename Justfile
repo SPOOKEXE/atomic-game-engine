@@ -2358,8 +2358,8 @@ bench-check:
     python3 scripts/tests/bench_test.py
     python3 scripts/bench/bench.py --check
 
-# Builds the device-owning benchmark without running it, then proves every
-# compiled resource shader was staged beside that benchmark.
+# Builds the device-owning benchmark without running it, then proves the source of
+# every compiled resource shader was staged beside that benchmark.
 [group('build-check')]
 [doc("Confirm benchmark shader staging.")]
 check-bench-render-shaders:
@@ -2368,13 +2368,13 @@ check-bench-render-shaders:
     cmake --preset bench > /dev/null
     cmake --build --preset bench --target bench_render
     shopt -s nullglob
-    compiled=(.cache/build/bench/shaderstage/resources/*)
+    compiled=(.cache/build/bench/shaderstage/resources/*.spv)
     if [ "${#compiled[@]}" -eq 0 ]; then
         echo "FAIL: bench shader check found no compiled resource shaders" >&2
         exit 1
     fi
     for shader in "${compiled[@]}"; do
-        test -f ".cache/build/bench/bench/shaders/resources/$(basename "$shader")" \
+        test -f ".cache/build/bench/bench/shaders/resources/$(basename "$shader" .spv)" \
             || (echo "FAIL: bench_render did not stage $(basename "$shader")" >&2 && exit 1)
     done
     echo "bench_render stages renderer shaders without opening a device"

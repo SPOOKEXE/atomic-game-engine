@@ -4,6 +4,7 @@
 #include "resources/ShaderPrograms.hpp"
 
 #include <engine/core/UserCache.hpp>
+#include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -198,10 +199,14 @@ TEST_CASE(
 	CHECK(folder.Files().size() >= 2);
 }
 
-TEST_CASE("the user's cache folder is ours alone", "[files]") {
-	const fs::path folder = engine::core::UserCacheFolder("shader-programs");
+TEST_CASE("the folders of what can be made again are ours alone", "[files]") {
+	const fs::path kept = engine::render::KeepShaderPrograms();
+	ShaderPrograms::Shared()->Keep({});
+	CHECK(kept.filename() == "shaders-compiled");
+	CHECK(kept.parent_path().filename() == "atomic-game-engine");
+
+	const fs::path folder = engine::core::UserCacheFolder("driver-shaders");
 	if (folder.empty()) SKIP("this system names no cache folder");
-	CHECK(folder.filename() == "shader-programs");
-	CHECK(folder.parent_path() == engine::core::UserCacheFolder("driver-shaders").parent_path());
+	CHECK(folder.filename() == "driver-shaders");
 	CHECK(folder.string().find("tomic") != std::string::npos);
 }

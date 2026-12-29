@@ -37,8 +37,10 @@ namespace engine::render {
 		// The one every library uses unless it is given another.
 		static const std::shared_ptr<ShaderPrograms> &Shared();
 
-		// What a text of one stage is held under: the stage, the text, and what compiled it.
-		static assets::ContentHash KeyOf(ShaderStage stage, std::string_view source);
+		// What a text of one stage is held under: the stage, the text, the effort, and what
+		// compiled it.
+		static assets::ContentHash
+		KeyOf(ShaderStage stage, std::string_view source, ShaderEffort effort = ShaderEffort::Folded);
 
 		// Reads and writes programs in `folder` from now on. Empty stops that.
 		// @threadsafe
@@ -50,13 +52,17 @@ namespace engine::render {
 		// @threadsafe
 		std::shared_ptr<const ShaderCompilation> Find(const assets::ContentHash &key);
 
-		// The optimised program of this text: from memory, from the folder, or compiled. A
+		// The program of this text: from memory, from the folder, or compiled. A
 		// text that another thread is making is waited for. A failure is not kept.
 		//
 		// @param name As for `ShaderCompiler::Compile`; it is no part of the key.
 		// @threadsafe
-		std::shared_ptr<const ShaderCompilation>
-		Make(ShaderStage stage, std::string_view source, std::string_view name);
+		std::shared_ptr<const ShaderCompilation> Make(
+			ShaderStage stage,
+			std::string_view source,
+			std::string_view name,
+			ShaderEffort effort = ShaderEffort::Folded
+		);
 
 		// Compiles next to nothing, for what glslang builds on the first call in a process.
 		// @threadsafe

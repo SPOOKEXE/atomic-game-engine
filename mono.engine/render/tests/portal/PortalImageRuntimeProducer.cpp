@@ -1,5 +1,6 @@
 // Portal producer depth, retirement, primary body selection, lighting profile and layer capture tests.
 #include "PortalImageRuntimeFixtures.hpp"
+#include "resources/BuiltInShaders.hpp"
 
 #include <engine/effects/ProjectedDecals.hpp>
 #include <engine/gui/ShapedText.hpp>
@@ -830,18 +831,9 @@ static void CheckLayerSourcePublishes(render::test::FixtureDevice &fixture, bool
 	CAPTURE(overlayFirst);
 	RuntimeWorlds worlds;
 	test_support::PortalReleaseTrace rendererTerminals(fixture.Render);
-	std::ifstream programFile(
-		resources::Shader("gravitational-lens.frag", resources::ShaderForm::SpirV),
-		std::ios::binary | std::ios::ate
-	);
-	REQUIRE(programFile);
-	const auto programSize = programFile.tellg();
-	REQUIRE(programSize > 0);
-	REQUIRE(static_cast<size_t>(programSize) % sizeof(uint32_t) == 0);
-	std::vector<uint32_t> lensWords(static_cast<size_t>(programSize) / sizeof(uint32_t));
-	programFile.seekg(0);
-	programFile.read(reinterpret_cast<char *>(lensWords.data()), programSize);
-	REQUIRE(programFile);
+	const auto lens = render::MakeBuiltInShader("gravitational-lens.frag");
+	REQUIRE_FALSE(lens->Failed);
+	const std::vector<uint32_t> &lensWords = lens->SpirV;
 	const auto lensHash = assets::Hasher::Of(std::as_bytes(std::span(lensWords)));
 	PortalResidentImages resident(fixture.Render);
 	PortalImageSource source(worlds.Universe, fixture.Render, worlds.Source, worlds.Replies, {}, &resident);

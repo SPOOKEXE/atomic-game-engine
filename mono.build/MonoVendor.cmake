@@ -132,12 +132,8 @@ endfunction()
 # configure has to work on a machine with no Vulkan SDK and no SDL development
 # packages at all, and the only way to be sure of that is to not configure them.
 #
-# Shared rather than static, so that a driver update does not mean relinking the
-# engine, and because the Android and Apple packaging paths both expect it.
-#
-# The static library is declared beside it for `mono.installer` alone, which has
-# to be one file somebody can download and run. Nothing else asks for it, so a
-# build without that program compiles no second copy.
+# Static, so that a program is one file. SDL still loads the display, audio and driver
+# libraries of the machine at run time, so nothing about those is fixed at link time.
 if(MONO_BUILD_CLIENT)
 	if(NOT EXISTS "${MONO_VENDOR}/sdl/CMakeLists.txt")
 		message(FATAL_ERROR "mono.vendor/sdl is missing. Run `just setup`.")
@@ -159,7 +155,7 @@ if(MONO_BUILD_CLIENT)
 	# nothing in this engine would have called into.
 	set(SDL_RENDER      OFF CACHE BOOL "" FORCE)
 
-	set(SDL_SHARED      ON  CACHE BOOL "" FORCE)
+	set(SDL_SHARED      OFF CACHE BOOL "" FORCE)
 	set(SDL_STATIC      ON  CACHE BOOL "" FORCE)
 	set(SDL_TESTS       OFF CACHE BOOL "" FORCE)
 	set(SDL_EXAMPLES    OFF CACHE BOOL "" FORCE)
@@ -219,15 +215,15 @@ if(MONO_BUILD_CLIENT)
 	endif()
 
 	if(MONO_SDL_VULKAN_QUEUES)
-		target_compile_definitions(SDL3-shared PRIVATE ATOMIC_GPU_QUEUE_EXTENSION)
-		target_include_directories(SDL3-shared PRIVATE
+		target_compile_definitions(SDL3-static PRIVATE ATOMIC_GPU_QUEUE_EXTENSION)
+		target_include_directories(SDL3-static PRIVATE
 			"${CMAKE_SOURCE_DIR}/mono.build/private"
 			"${mono_sdl_source}/src/video/khronos")
 	endif()
 
 	# SDL declares its include directories PUBLIC and not SYSTEM, and 149
 	# first-party translation units carry them. mono_vendor_system above.
-	mono_vendor_system(SDL3-shared SDL3-static SDL3_Headers)
+	mono_vendor_system(SDL3-static SDL3_Headers)
 
 	# SDL's Vulkan backend loads MoltenVK dynamically on Apple. The source is a
 	# pinned submodule and the matching upstream release artifact is fetched by
@@ -242,9 +238,11 @@ if(MONO_BUILD_CLIENT)
 			message(FATAL_ERROR
 				"MoltenVK 1.4.2 is missing. Run scripts/fetch-moltenvk.sh before configuring.")
 		endif()
-		add_library(MoltenVK-runtime SHARED IMPORTED GLOBAL)
+		# Never on a link line: a program that links the library has to find it beside
+		# itself before it starts, and one that ships as one file has it inside.
+		add_library(MoltenVK-runtime INTERFACE IMPORTED GLOBAL)
 		add_library(MoltenVK::Runtime ALIAS MoltenVK-runtime)
-		set_target_properties(MoltenVK-runtime PROPERTIES IMPORTED_LOCATION "${moltenvk_library}")
+		set_target_properties(MoltenVK-runtime PROPERTIES MONO_RUNTIME_FILE "${moltenvk_library}")
 	endif()
 endif()
 
@@ -266,10 +264,18 @@ if(MONO_BUILD_CLIENT)
 	set(MONO_ACCESSKIT_TARGET "${CMAKE_SOURCE_DIR}/.cache/cargo/accesskit-c" CACHE PATH
 		"Cargo target directory for AccessKit C, shared by build directories")
 	set(MONO_ACCESSKIT_ARTIFACT_DIR "${MONO_ACCESSKIT_TARGET}")
-	set(MONO_ACCESSKIT_CARGO_ENV "CARGO_TARGET_DIR=${MONO_ACCESSKIT_TARGET}")
+	if(MONO_STATIC_CRT)
+		# Of its own: the library has the same name for either runtime, and a build that
+		# finds one there does not make it again.
+		string(APPEND MONO_ACCESSKIT_ARTIFACT_DIR "/static-crt")
+	endif()
+	set(MONO_ACCESSKIT_CARGO_ENV "CARGO_TARGET_DIR=${MONO_ACCESSKIT_ARTIFACT_DIR}")
+	if(MONO_STATIC_CRT)
+		list(APPEND MONO_ACCESSKIT_CARGO_ENV "RUSTFLAGS=-Ctarget-feature=+crt-static")
+	endif()
 	set(MONO_ACCESSKIT_TARGET_FLAG)
 	if(MONO_ACCESSKIT_RUST_TARGET)
-		set(MONO_ACCESSKIT_ARTIFACT_DIR "${MONO_ACCESSKIT_TARGET}/${MONO_ACCESSKIT_RUST_TARGET}")
+		string(APPEND MONO_ACCESSKIT_ARTIFACT_DIR "/${MONO_ACCESSKIT_RUST_TARGET}")
 		set(MONO_ACCESSKIT_TARGET_FLAG --target "${MONO_ACCESSKIT_RUST_TARGET}")
 		string(TOUPPER "${MONO_ACCESSKIT_RUST_TARGET}" MONO_ACCESSKIT_TARGET_ENV)
 		string(REGEX REPLACE "[^A-Z0-9]" "_" MONO_ACCESSKIT_TARGET_ENV "${MONO_ACCESSKIT_TARGET_ENV}")
@@ -633,37 +639,26 @@ if(MONO_BUILD_CLIENT)
 	# a library - you compile the two that match your platform. SDL3 for the
 	# window and events, SDL3 GPU for drawing, which is the same pair the
 	# renderer already uses.
-	#
-	# The toolkit is a library of its own because it never names SDL. The two
-	# backends do, and a program links them against one SDL or the other:
-	# `Vendor::imgui` takes the shared one, `Vendor::imgui_static` the static one.
-	add_library(vendor_imgui_core STATIC EXCLUDE_FROM_ALL
+	add_library(vendor_imgui STATIC EXCLUDE_FROM_ALL
 		"${MONO_IMGUI_VENDOR}/imgui.cpp"
 		"${MONO_IMGUI_VENDOR}/imgui_draw.cpp"
 		"${MONO_IMGUI_VENDOR}/imgui_tables.cpp"
 		"${MONO_IMGUI_VENDOR}/imgui_widgets.cpp"
+		"${MONO_IMGUI_VENDOR}/backends/imgui_impl_sdl3.cpp"
+		"${MONO_IMGUI_VENDOR}/backends/imgui_impl_sdlgpu3.cpp"
 	)
+	add_library(Vendor::imgui ALIAS vendor_imgui)
+	target_link_libraries(vendor_imgui PUBLIC SDL3::SDL3)
 
 	# SYSTEM on the includes so that imgui's own warnings are not ours: the
 	# `ci` preset builds first-party code with -Werror and a vendored header
 	# must never be able to fail it.
-	target_include_directories(vendor_imgui_core SYSTEM PUBLIC
+	target_include_directories(vendor_imgui SYSTEM PUBLIC
 		"${MONO_IMGUI_VENDOR}"
 		"${MONO_IMGUI_VENDOR}/backends")
-	target_compile_features(vendor_imgui_core PUBLIC cxx_std_20)
+	target_compile_features(vendor_imgui PUBLIC cxx_std_20)
 	# All consumers share ImWchar's layout and retain supplementary Unicode input.
-	target_compile_definitions(vendor_imgui_core PUBLIC IMGUI_USE_WCHAR32)
-
-	foreach(flavour IN ITEMS "" "_static")
-		add_library(vendor_imgui${flavour} STATIC EXCLUDE_FROM_ALL
-			"${MONO_IMGUI_VENDOR}/backends/imgui_impl_sdl3.cpp"
-			"${MONO_IMGUI_VENDOR}/backends/imgui_impl_sdlgpu3.cpp"
-		)
-		add_library(Vendor::imgui${flavour} ALIAS vendor_imgui${flavour})
-		target_link_libraries(vendor_imgui${flavour} PUBLIC vendor_imgui_core)
-	endforeach()
-	target_link_libraries(vendor_imgui PUBLIC SDL3::SDL3)
-	target_link_libraries(vendor_imgui_static PUBLIC SDL3::SDL3-static)
+	target_compile_definitions(vendor_imgui PUBLIC IMGUI_USE_WCHAR32)
 
 	# imgui_demo.cpp is deliberately absent. It is a third of the library by
 	# size, it is a showcase rather than a dependency, and adding it later is
@@ -741,27 +736,16 @@ if(MONO_BUILD_CLIENT)
 	# a new warning in a future GCC must not turn into a failed engine build.
 	set(SHADERC_ENABLE_WERROR_COMPILE OFF CACHE BOOL "" FORCE)
 
-	# **The dynamic C runtime, because everything else here uses it.**
+	# **The C runtime everything else here uses.** Left alone, shaderc picks the static one
+	# for its own targets while glslang, added below by this file, takes CMake's choice, and
+	# `glslc` then fails to link with LNK2038 for every object in glslang.
 	#
-	# shaderc defaults this off, and off means it sets `CMAKE_MSVC_RUNTIME_LIBRARY`
-	# to the *static* runtime for its own targets. glslang is added by this file
-	# a few lines below rather than by shaderc, so it takes CMake's default and
-	# gets the dynamic one - and linking `glslc` then fails with a screenful of
-	#
-	#   error LNK2038: mismatch detected for 'RuntimeLibrary': value
-	#   'MD_DynamicRelease' doesn't match value 'MT_StaticRelease' in main.cc.obj
-	#
-	# one line per object in glslang. Two runtimes in one process is the thing
-	# LNK2038 exists to refuse, so this is a real conflict rather than a warning
-	# to suppress.
-	#
-	# Dynamic rather than making glslang static, because dynamic is what the rest
-	# of this build already is: SDL is a shared library here, and MSVC's default
-	# for everything else is `/MD`. Aligning the odd one out is one line;
-	# aligning everything else to it is not.
-	#
-	# MSVC-only in effect - the option does nothing on any other toolchain.
-	set(SHADERC_ENABLE_SHARED_CRT     ON  CACHE BOOL "" FORCE)
+	# MSVC only: the option does nothing on any other toolchain.
+	if(MONO_STATIC_CRT)
+		set(SHADERC_ENABLE_SHARED_CRT OFF CACHE BOOL "" FORCE)
+	else()
+		set(SHADERC_ENABLE_SHARED_CRT ON CACHE BOOL "" FORCE)
+	endif()
 
 	# SPIRV-Headers, SPIRV-Tools and glslang are added here rather than by
 	# shaderc's own third_party/CMakeLists.txt, which guards SPIRV-Tools and

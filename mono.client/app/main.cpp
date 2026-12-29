@@ -521,7 +521,8 @@ int main(int argc, char **argv) {
 	if (!options.GameFile.empty()) {
 		const std::filesystem::path gameRoot = std::filesystem::absolute(options.GameFile).parent_path();
 		const std::filesystem::path localAssets = gameRoot / "assets";
-		if (options.AssetsDirectory.empty() && std::filesystem::exists(localAssets / "shaders")) {
+		if (options.AssetsDirectory.empty() &&
+			std::filesystem::exists(localAssets / "shaders/resources/settings.txt")) {
 			options.AssetsDirectory = localAssets;
 		}
 

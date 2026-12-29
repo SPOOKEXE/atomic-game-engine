@@ -1,10 +1,10 @@
 #include "weather/WeatherSimulationGpu.hpp"
 
 #include "../RenderFixture.hpp"
+#include "resources/BuiltInShaders.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/ShaderBinary.hpp"
 
-#include <engine/resources/Shaders.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -34,13 +34,10 @@ namespace {
 		explicit SimulationDevice(test::FixtureDevice &fixture) {
 			Device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
 			const auto binary = ShaderBinaryFor(Device);
-			std::ifstream file(resources::Shader("weather-evolve.comp", binary.Form), std::ios::binary);
-			const std::vector<char> bytes{
-				std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()
-			};
+			const std::vector<uint8_t> bytes = BuiltInShaderCode("weather-evolve.comp");
 			REQUIRE_FALSE(bytes.empty());
 			SDL_GPUComputePipelineCreateInfo info{};
-			info.code = reinterpret_cast<const Uint8 *>(bytes.data());
+			info.code = bytes.data();
 			info.code_size = bytes.size();
 			info.entrypoint = binary.EntryPoint;
 			info.format = binary.Format;

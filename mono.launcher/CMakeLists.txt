@@ -22,6 +22,9 @@ mono_add_library(launcher
 		Engine::core
 		Engine::control
 
+		# L8, `shared`. `OpenBundle`, for a launcher that ships as one file.
+		Engine::assets
+
 		# L2, `shared`. `parallel::Process` supervises the child and
 		# `parallel::Capture` is what asks each program `--describe`. Both are
 		# the whole of this program's relationship with the four it starts.
@@ -57,6 +60,7 @@ mono_add_library(launcher
 )
 
 mono_add_program(launcher
+	STANDALONE
 	TIER client
 	SOURCE app/main.cpp
 	DEPS

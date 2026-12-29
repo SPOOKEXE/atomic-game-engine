@@ -6,6 +6,7 @@
 #include "StartupWindow.hpp"
 #include "StreamedWorlds.hpp"
 
+#include <engine/assets/Bundle.hpp>
 #include <engine/assets/Mesh.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/GpuTraffic.hpp>
@@ -826,6 +827,8 @@ namespace studio {
 		if (!Settings.Assets.empty()) {
 			engine::core::Paths::SetAssetsOverride(Settings.Assets);
 			ENGINE_INFO("assets from {}", Settings.Assets.string());
+		} else {
+			(void)engine::assets::OpenBundle(engine::assets::LinkedBundle());
 		}
 
 		if (!SDL_SetAppMetadata("Atomic Studio", nullptr, "io.github.spookexe.atomicgameengine.studio")) {
@@ -840,7 +843,7 @@ namespace studio {
 		StartupWindow startup;
 		engine::render::StartupProgressCallback startupProgress;
 		if (!Settings.Headless) {
-			if (startup.Open(engine::core::Paths::Base() / "icon.png")) {
+			if (startup.Open(engine::core::Paths::Assets() / "icon.png")) {
 				startupProgress = [&](const engine::render::StartupProgress &progress) {
 					return startup.Update(progress.Completed, progress.Total, progress.ShaderName);
 				};
@@ -857,7 +860,7 @@ namespace studio {
 			}
 			NativeAccessibility = std::make_unique<client::AccessibilityAdapter>(Window);
 
-			SDL_Surface *icon = SDL_LoadPNG((engine::core::Paths::Base() / "icon.png").string().c_str());
+			SDL_Surface *icon = SDL_LoadPNG((engine::core::Paths::Assets() / "icon.png").string().c_str());
 			if (icon == nullptr) {
 				ENGINE_WARN("SDL_LoadPNG icon: {}", SDL_GetError());
 			} else {

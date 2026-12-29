@@ -638,20 +638,6 @@ namespace engine::render {
 		return ((value + SCENE_TARGET_BLOCK - 1) / SCENE_TARGET_BLOCK) * SCENE_TARGET_BLOCK;
 	}
 
-	inline std::vector<uint8_t> ReadFile(const std::filesystem::path &path) {
-		size_t size = 0;
-		void *data = SDL_LoadFile(path.string().c_str(), &size);
-		if (!data) {
-			return {};
-		}
-
-		std::vector<uint8_t> bytes(
-			static_cast<const uint8_t *>(data), static_cast<const uint8_t *>(data) + size
-		);
-		SDL_free(data);
-		return bytes;
-	}
-
 	// The one depth format every depth texture and every pipeline depth target
 	// uses, chosen once at startup. Stored in `Impl::DepthFormat`.
 	//

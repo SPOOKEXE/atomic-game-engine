@@ -143,6 +143,7 @@ mono_add_library(client
 )
 
 mono_add_program(client
+	STANDALONE
 	TIER client
 	SOURCE app/main.cpp
 	DEPS

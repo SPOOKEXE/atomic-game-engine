@@ -71,6 +71,7 @@ macro(stage_demo_file source relative)
 		COMMENT "Staging demo file ${relative}"
 		VERBATIM)
 	list(APPEND staged_demos "${staged}")
+	mono_bundle_file("${source}" "examples/${relative}")
 endmacro()
 
 file(GLOB demo_files CONFIGURE_DEPENDS RELATIVE "${demos_root}"
@@ -146,6 +147,8 @@ mono_stage_demo_assets(demo_assets_stamp
 	STAGE "${MONO_STAGE_ROOT}/assets"
 	WORK "${CMAKE_BINARY_DIR}/demoassets"
 	CACHE "${CMAKE_SOURCE_DIR}/.cache/assetc")
+
+set_property(GLOBAL PROPERTY MONO_BUNDLE_DEMO_STAMP "${demo_assets_stamp}")
 
 add_custom_target(example_scenes ALL DEPENDS ${staged_demos} "${demo_assets_stamp}")
 add_dependencies(engine_examples example_scenes)

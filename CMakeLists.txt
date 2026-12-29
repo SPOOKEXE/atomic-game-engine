@@ -69,6 +69,8 @@ option(MONO_BUILD_TESTS  "Build the test binaries"     ON)
 # binaries nobody times is a longer build for nothing - `just bench` turns it on
 # for the preset it uses.
 option(MONO_BUILD_BENCH  "Build the benchmark binaries" OFF)
+# On in `release`. Off elsewhere: with loose files a changed shader or demo needs no link.
+option(MONO_SINGLE_FILE  "Put what a shipped program reads inside it, so that it is one file" OFF)
 # Set by the `sims` presets, which turn every program off as well.
 option(MONO_SIMS_ONLY    "Configure physics, deform and what they link, and nothing else" OFF)
 option(MONO_TRACY        "Compile in the Tracy client" ON)
@@ -624,6 +626,17 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/mono.build")
 # Concurrent builds of one tree corrupt Ninja's deps log; see the module.
 include(NinjaLock)
 
+# Without it a Windows program needs the Visual C++ runtime installed. Before any target,
+# and for the vendored projects too: one process cannot hold objects of both kinds.
+option(MONO_STATIC_CRT "Link the MSVC runtime into every program" ${MONO_SINGLE_FILE})
+if(NOT MSVC)
+	set(MONO_STATIC_CRT OFF)
+endif()
+if(MONO_STATIC_CRT)
+	set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
+	set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 include(MonoVendor)
 
 # Apply link choices after vendor targets exist, before first-party targets do.
@@ -698,6 +711,7 @@ if(MONO_BUILD_CLIENT)
 	endif()
 endif()
 include(MonoLibrary)
+include(Bundle)
 
 if(MONO_BUILD_TESTS)
 	enable_testing()
@@ -806,6 +820,9 @@ mono_check_all_tiers()
 # a module that owns *none* - which is a module `_mono_add_shaders` returns early
 # for and therefore never revisits.
 mono_prune_shader_stage()
+
+# Every module and program has said by now what goes inside the shipped ones.
+mono_finish_bundle()
 
 # Hand the two shared precompiled headers to every target that can use one.
 mono_share_precompiled_headers()

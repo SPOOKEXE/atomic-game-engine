@@ -106,8 +106,7 @@ namespace studio {
 		std::filesystem::path Client;
 	};
 
-	// The programs staged beside this one: `<stage>/server/server` and
-	// `<stage>/client/client`, the layout every build and release uses.
+	// The server and the client that came with this program, see `core::Paths::Sibling`.
 	TeamTestPrograms StagedTeamTestPrograms();
 
 	// What the host's team test server hands its clients: the host editor's

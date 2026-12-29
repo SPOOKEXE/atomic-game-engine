@@ -31,8 +31,12 @@ never carries its own literal.
   configure fails until you do.
 - A define reaches every shader here, so give it a name no shader uses.
 
-## Two forms of every shader
+## The text ships and the build checks it
 
-The build stages `.spv` and `.msl`. The device decides which one is opened, so
-`Shader` takes a `ShaderForm` and has no default. `just shader-check` checks both. It
-checks structure and binding indices, not that MSL runs.
+- The build stages the GLSL with `settings.txt`: the defines, and the shaders built with the optimiser. A program
+  compiles a shader the first time it draws with it (`render::MakeBuiltInShader`) and keeps the result.
+- The build compiles every shader to `.spv` and `.msl` under `<build>/shaderstage`. Nothing ships those. They fail the
+  build for a shader that does not compile, `just shader-check` reads them, and `engine.render.builtinshaders` holds
+  the run time words to them.
+- So a shader may only depend on its file, what it includes, and `settings.txt`. A flag given to `glslc` alone makes the
+  two differ, and that suite fails.

@@ -1,3 +1,4 @@
+#include <engine/assets/Bundle.hpp>
 #include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
@@ -45,6 +46,8 @@ namespace launcher {
 		// old tree.
 		if (!Settings.Assets.empty()) {
 			engine::core::Paths::SetAssetsOverride(Settings.Assets);
+		} else {
+			(void)engine::assets::OpenBundle(engine::assets::LinkedBundle());
 		}
 
 		if (!SDL_SetAppMetadata("Atomic", nullptr, "io.github.spookexe.atomicgameengine.launcher")) {
@@ -56,14 +59,7 @@ namespace launcher {
 			return false;
 		}
 
-		// **`Paths::Base` rather than `argv[0]`.** A launcher started from a
-		// desktop entry, a file manager or a shell alias gets an `argv[0]` that
-		// is a name rather than a path on at least one of the three platforms,
-		// and the whole of program discovery hangs off this being right. `Base`
-		// asks the platform, caches the answer and falls back to the working
-		// directory only where it cannot.
-		Stage = StageRoot(engine::core::Paths::Base());
-		ENGINE_INFO("launcher: looking for programs under {}", Stage.string());
+		ENGINE_INFO("launcher: looking for programs around {}", engine::core::Paths::Base().string());
 
 		// **Before the window, and it is the slow part of startup.** Each of
 		// these is a child process that prints its option table and exits, and
@@ -72,7 +68,7 @@ namespace launcher {
 		// threaded nor cached. Doing it after the window would mean a window
 		// that is up and empty while they run, which reads as a hang; a window
 		// that opens a second later reads as a program starting.
-		Programs.Load(Stage, ProgramsOf(Catalogue));
+		Programs.Load(ProgramsOf(Catalogue));
 
 		if (ControlOnly) {
 			engine::ui::InterfaceSettings interfaceSettings;
@@ -105,7 +101,7 @@ namespace launcher {
 				return false;
 			}
 
-			SDL_Surface *icon = SDL_LoadPNG((engine::core::Paths::Base() / "icon.png").string().c_str());
+			SDL_Surface *icon = SDL_LoadPNG((engine::core::Paths::Assets() / "icon.png").string().c_str());
 			if (icon == nullptr) {
 				ENGINE_WARN("SDL_LoadPNG icon: {}", SDL_GetError());
 			} else {
@@ -336,7 +332,7 @@ namespace launcher {
 			return;
 		}
 
-		const std::filesystem::path program = ProgramPath(Stage, mode->Program);
+		const std::filesystem::path program = Programs.Path(mode->Program);
 
 		Failure.clear();
 		if (!Child.Start(program, CommandLine(form->second, *description), Failure)) {

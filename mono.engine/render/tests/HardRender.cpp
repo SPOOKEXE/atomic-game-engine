@@ -3,6 +3,7 @@
 #include "HardRender.hpp"
 
 #include "RenderTypes.hpp"
+#include "resources/BuiltInShaders.hpp"
 
 #include <engine/resources/Shaders.hpp>
 #include <engine/testing/Suite.hpp>
@@ -50,19 +51,9 @@ namespace {
 	}
 
 	SpirvPassMembers ReadPassMembers(std::string_view shaderName) {
-		const auto path = engine::resources::Shader(shaderName, engine::resources::ShaderForm::SpirV);
-		std::ifstream input(path, std::ios::binary | std::ios::ate);
-		if (!input) return {};
-		const std::streamsize fileBytes = input.tellg();
-		if (fileBytes < 20 || fileBytes > 1024 * 1024 || fileBytes % 4 != 0) return {};
-		input.seekg(0);
-		std::vector<uint8_t> bytes(static_cast<size_t>(fileBytes));
-		if (!input.read(reinterpret_cast<char *>(bytes.data()), fileBytes)) return {};
-		std::vector<uint32_t> words(bytes.size() / 4);
-		for (size_t index = 0; index < words.size(); ++index) {
-			words[index] = uint32_t(bytes[index * 4]) | uint32_t(bytes[index * 4 + 1]) << 8 |
-						   uint32_t(bytes[index * 4 + 2]) << 16 | uint32_t(bytes[index * 4 + 3]) << 24;
-		}
+		const auto program = engine::render::MakeBuiltInShader(shaderName);
+		if (program->Failed) return {};
+		const std::vector<uint32_t> &words = program->SpirV;
 		if (words.front() != 0x07230203u) return {};
 
 		std::unordered_map<uint32_t, uint32_t> sets, bindings, pointees;

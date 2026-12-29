@@ -4,6 +4,7 @@
 #include "weather/PrecipitationGpu.hpp"
 
 #include "../RenderFixture.hpp"
+#include "resources/BuiltInShaders.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "weather/GpuParticleFieldUniforms.hpp"
@@ -11,7 +12,6 @@
 #include "weather/WeatherSimulationGpu.hpp"
 
 #include <engine/ecs/Store.hpp>
-#include <engine/resources/Shaders.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/weather/Clock.hpp>
@@ -74,13 +74,10 @@ namespace {
 
 		SDL_GPUComputePipeline *Pipeline(const char *name, const PipelineShape &shape) {
 			const auto binary = ShaderBinaryFor(Device);
-			std::ifstream file(resources::Shader(name, binary.Form), std::ios::binary);
-			const std::vector<char> bytes{
-				std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()
-			};
+			const std::vector<uint8_t> bytes = BuiltInShaderCode(name);
 			REQUIRE_FALSE(bytes.empty());
 			SDL_GPUComputePipelineCreateInfo info{};
-			info.code = reinterpret_cast<const Uint8 *>(bytes.data());
+			info.code = bytes.data();
 			info.code_size = bytes.size();
 			info.format = binary.Format;
 			info.entrypoint = binary.EntryPoint;

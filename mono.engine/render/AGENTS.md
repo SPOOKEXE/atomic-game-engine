@@ -154,10 +154,9 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 
 ## Shaders
 
-- `glslc` compiles `Engine::resources`' shaders during the build, and a failure
-  fails the build. `ShaderCompiler` compiles authored shaders at run time, and a
-  failure is a diagnostic string, never fatal. Keep the test that invalid input
-  gives a non-empty error.
+- A built-in shader ships as GLSL. Get its words from `BuiltInShaders.hpp` and never open a `.spv`: `glslc` makes those in
+  the build only to fail it, and to be compared with. Authored shaders go through `ShaderCompiler` too. A failure is a
+  diagnostic string, never fatal. Keep the test that invalid input gives a non-empty error.
 - `ShaderLibrary` is the one path from a name to a module: a `ShaderScript` in the
   world, an installed cooked material, a built-in, then a diagnostic.
 - No frame of a running client or Studio waits for a shader. `Refresh`, `RefreshLenses` and `PrepareShaders` take
@@ -168,9 +167,9 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   `Finish`, which waits. Interface shaders and a hook's transparent layer are still built where they are asked for.
 - One text of a shader is made at a time, and the newest is started when it is done. A text the script has moved on from
   is shown meanwhile, so a dragged value is seen to move.
-- `ShaderPrograms` holds what this process compiled, for every library, and `KeepShaderPrograms` reads and writes it under
-  the user's cache folder. A key is the stage, the whole GLSL, the engine's and the SPIR-V tools' versions and `RECIPE`:
-  raise that when `ShaderCompiler` makes other words of the same text.
+- `ShaderPrograms` holds what this process compiled, for every library, and `KeepShaderPrograms` reads and writes it in
+  `~/Documents/atomic-game-engine/shaders-compiled`. A key is the stage, the effort, the whole GLSL, the engine's and the
+  SPIR-V tools' versions and `RECIPE`: raise that when `ShaderCompiler` makes other words of the same text.
 - Owners that draw with the same words share the pipelines of a surface or a pass (`ShaderVariant::Users`). Release one
   through `ReleaseVariant` or `ReleasePass` only.
 - What a build borrows from the engine, such as `OpaqueVertexShader`, may only be released after `ShaderTasks` has ended.

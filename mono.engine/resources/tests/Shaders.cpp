@@ -9,7 +9,7 @@ TEST_SUITE_ID("engine.resources.shaders")
 namespace fs = std::filesystem;
 using engine::core::Paths;
 using engine::resources::Shader;
-using engine::resources::ShaderForm;
+using engine::resources::ShaderSettings;
 
 namespace {
 	// The staged tree the build writes, spelled out rather than derived from
@@ -28,25 +28,19 @@ namespace {
 	};
 }
 
-// A built-in shader is the staged module directory plus the form's suffix,
-// added here and nowhere else: a caller that spelled it as well would ask for
-// `opaque.vert.spv.spv`. The two forms are staged side by side and differ only
-// in the suffix, and the whole tree follows the assets override.
-TEST_CASE("a built-in shader resolves under the staged directory in either form", "[resources]") {
-	const fs::path beside = Shader("shadow.frag", ShaderForm::SpirV);
+// A built-in shader is a file of the staged module directory, and the whole tree
+// follows the assets override.
+TEST_CASE("a built-in shader resolves under the staged directory", "[resources]") {
+	const fs::path beside = Shader("shadow.frag");
 
 	{
 		const Override elsewhere("/elsewhere");
-		REQUIRE(
-			Shader("opaque.vert", ShaderForm::SpirV) == fs::path("/elsewhere") / STAGED / "opaque.vert.spv"
-		);
-		REQUIRE(
-			Shader("opaque.frag", ShaderForm::Msl) == fs::path("/elsewhere") / STAGED / "opaque.frag.msl"
-		);
-		REQUIRE(Shader("shadow.frag", ShaderForm::SpirV) != beside);
+		REQUIRE(Shader("opaque.vert") == fs::path("/elsewhere") / STAGED / "opaque.vert");
+		REQUIRE(ShaderSettings() == fs::path("/elsewhere") / STAGED / "settings.txt");
+		REQUIRE(Shader("shadow.frag") != beside);
 	}
 
-	REQUIRE(Shader("shadow.frag", ShaderForm::SpirV) == beside);
+	REQUIRE(Shader("shadow.frag") == beside);
 }
 
 TEST_CASE("a shader name from a game file cannot leave the staged directory", "[resources]") {
@@ -61,7 +55,6 @@ TEST_CASE("a shader name from a game file cannot leave the staged directory", "[
 		  "C:x.frag"sv,
 		  "opaque.vert\0.frag"sv}) {
 		INFO("name " << name);
-		CHECK(Shader(name, ShaderForm::SpirV).empty());
-		CHECK(Shader(name, ShaderForm::Msl).empty());
+		CHECK(Shader(name).empty());
 	}
 }

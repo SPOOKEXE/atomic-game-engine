@@ -775,7 +775,7 @@ namespace launcher {
 			return;
 		}
 
-		const std::filesystem::path program = ProgramPath(Stage, mode->Program);
+		const std::filesystem::path program = Programs.Path(mode->Program);
 		const std::string line = DisplayCommandLine(program, form->second, *description);
 
 		ImGui::Separator();

@@ -9,6 +9,7 @@
 #include <engine/core/Flags.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/render/Settings.hpp>
+#include <engine/render/resources/ShaderLibrary.hpp>
 
 #include <cstdio>
 #include <filesystem>
@@ -17,6 +18,8 @@
 
 int main(int argc, char **argv) {
 	engine::core::Log::Initialise("launcher");
+	if (const auto folder = engine::render::KeepShaderPrograms(); !folder.empty())
+		ENGINE_INFO("compiled shaders are kept in {}", folder.string());
 
 	// **The engine's settings and no `launcher.*` table.** This program has no
 	// simulation, no content and no jobs; the settings it would declare are the

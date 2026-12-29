@@ -1,6 +1,7 @@
 #include "weather/WeatherGpu.hpp"
 
 #include "../RenderFixture.hpp"
+#include "resources/BuiltInShaders.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "weather/WeatherAssembly.hpp"
 #include "weather/WeatherVortexGpu.hpp"
@@ -11,7 +12,6 @@
 #include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
-#include <engine/resources/Shaders.hpp>
 #include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/weather/Clock.hpp>
@@ -77,11 +77,10 @@ namespace {
 
 	SDL_GPUComputePipeline *FieldPipeline(SDL_GPUDevice *device) {
 		const auto binary = ShaderBinaryFor(device);
-		std::ifstream file(resources::Shader("weather-generate.comp", binary.Form), std::ios::binary);
-		const std::vector<char> bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+		const std::vector<uint8_t> bytes = BuiltInShaderCode("weather-generate.comp");
 		REQUIRE(!bytes.empty());
 		SDL_GPUComputePipelineCreateInfo info{};
-		info.code = reinterpret_cast<const Uint8 *>(bytes.data());
+		info.code = bytes.data();
 		info.code_size = bytes.size();
 		info.entrypoint = binary.EntryPoint;
 		info.format = binary.Format;

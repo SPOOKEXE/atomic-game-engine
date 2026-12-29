@@ -7,6 +7,7 @@
 #include "ShardClients.hpp"
 #include "ViewerRegion.hpp"
 
+#include <engine/assets/Bundle.hpp>
 #include <engine/assets/ChunkStore.hpp>
 #include <engine/assets/Grant.hpp>
 #include <engine/assets/Signature.hpp>
@@ -374,12 +375,11 @@ namespace server {
 
 		// This executable, for spawning hosts of itself.
 		//
-		// `Paths::Base()` is the directory the binary sits in, which is where
-		// it is staged. Deriving it rather than taking it from `argv[0]` means
-		// a server started through a shell alias or a symlink still finds
-		// itself.
+		// From the platform rather than from `argv[0]`, so a server started through a
+		// shell alias or a symlink still finds itself, and so does a download that was
+		// given another name.
 		std::filesystem::path ThisProgram() {
-			return engine::core::Paths::Base() / engine::core::Paths::Program("server");
+			return engine::core::Paths::Executable();
 		}
 
 		bool ReadFile(const std::filesystem::path &path, std::vector<std::byte> &bytes) {
@@ -924,6 +924,8 @@ namespace server {
 		if (!Settings.AssetsDirectory.empty()) {
 			engine::core::Paths::SetAssetsOverride(Settings.AssetsDirectory);
 			ENGINE_INFO("assets from {}", Settings.AssetsDirectory.string());
+		} else {
+			(void)engine::assets::OpenBundle(engine::assets::LinkedBundle());
 		}
 
 		if (!Settings.GamePath.empty()) {

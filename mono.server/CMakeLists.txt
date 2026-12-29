@@ -133,6 +133,7 @@ mono_add_library(server
 )
 
 mono_add_program(server
+	STANDALONE
 	TIER server
 	SOURCE app/main.cpp
 	DEPS

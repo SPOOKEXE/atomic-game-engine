@@ -179,7 +179,6 @@ namespace launcher {
 
 		std::vector<Mode> Catalogue;
 		Descriptions Programs;
-		std::filesystem::path Stage;
 
 		// Which mode is open, or empty on the front screen.
 		std::string Open_;

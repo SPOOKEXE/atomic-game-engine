@@ -181,6 +181,7 @@ configure_file(
 target_include_directories(studio_lib PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 mono_add_program(studio
+	STANDALONE
 	TIER client
 	SOURCE app/main.cpp
 	DEPS
@@ -213,6 +214,7 @@ foreach(bundled IN LISTS studio_bundled_plugins)
 			COMMENT "Staging bundled plugin ${relative}"
 			VERBATIM)
 		list(APPEND staged_bundled_plugins "${staged}")
+		mono_bundle_file("${source}" "plugins/${relative}")
 	endforeach()
 endforeach()
 if(staged_bundled_plugins)
