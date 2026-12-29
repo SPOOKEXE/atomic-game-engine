@@ -6157,6 +6157,7 @@ namespace client {
 				FrameGraph::SetFoldingEnabled(true);
 			}
 			Step();
+			Renderer.EndTurn();
 			// A refused frame is only skipped. A lost device refuses every later one.
 			if (const auto loss = engine::render::DeviceLossOf(Renderer); !loss.empty()) {
 				ENGINE_ERROR("the graphics device is lost, so the client closes: {}", loss);

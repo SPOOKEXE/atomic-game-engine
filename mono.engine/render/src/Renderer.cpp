@@ -587,6 +587,12 @@ namespace engine::render {
 		return State->BeginFrame();
 	}
 
+	void Renderer::EndTurn() {
+		RequireOwningThread("EndTurn");
+		if (State->FrameClaimed && State->Window != nullptr)
+			(void)SDL_WaitForGPUSwapchain(State->Device, State->Window);
+	}
+
 	bool Renderer::PollForFrame() {
 		RequireOwningThread("PollForFrame");
 		PumpCompute();

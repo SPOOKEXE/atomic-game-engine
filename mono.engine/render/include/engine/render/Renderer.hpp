@@ -1034,6 +1034,11 @@ namespace engine::render {
 		//         ticking. Headless always succeeds; it waits for nothing.
 		bool WaitForFrame();
 
+		// Ends a turn of the caller's loop that may have drawn nothing. A frame still held means that
+		// no present gave the display its wait, so this does. Without it a page's thread never returns
+		// to the browser, and no event or socket reaches the client while its picture stands still.
+		void EndTurn();
+
 		// `WaitForFrame` without the wait: claims this frame's image only if the
 		// swapchain has one free now. A miss returns `false` straight away, so a
 		// loop can keep simulating and poll again rather than sleep in the
