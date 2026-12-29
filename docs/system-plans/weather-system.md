@@ -148,8 +148,8 @@ Shaders in `mono.engine/resources/shaders/weather-*`; host in
    Both run inside the `weather-integrate` node. `PrepareWeatherBake` keeps the
    box and each level while their inputs (field contents, clock sample, box,
    look) are unchanged, so at the default 20 Hz weather tick five of six
-   frames at 120 FPS march without baking. A LOD transition changes the bake
-   every frame for its half second.
+   frames at 120 FPS march without baking. An LOD transition bakes nothing of
+   its own: the bake holds exact cells, which it does not change.
 4. `weather-clouds.comp` marches the bake within a fixed 640x360 ray budget.
    `weather-profile.glsl` shapes Cumulus, Stratus, Storm and Voxel bodies and
    `ProfileErode` detail.

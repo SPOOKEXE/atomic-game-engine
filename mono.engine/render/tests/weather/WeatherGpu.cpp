@@ -1,6 +1,7 @@
 #include "weather/WeatherGpu.hpp"
 
 #include "../RenderFixture.hpp"
+#include "RendererTestHooks.hpp"
 #include "resources/BuiltInShaders.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "weather/WeatherAssembly.hpp"
@@ -30,7 +31,6 @@
 #include <functional>
 #include <limits>
 #include <memory>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -784,7 +784,16 @@ static void CheckStaleShadowMapWaitsOneFrame(test::FixtureDevice &fixture) {
 	view.CameraFrame = core::CFrame::LookAt({0, -14, 10}, {0, 0, -6});
 	OverlayImage overlay;
 	RenderCounterReader work(fixture.Render);
+	// Every frame is a millisecond, so an LOD transition (half a second) lasts for
+	// the whole check.
+	struct LiveClock {
+		~LiveClock() {
+			test_support::WeatherPresentationClock.Disarm();
+		}
+	} live;
+	int64_t frames = 0;
 	const auto render = [&] {
+		test_support::WeatherPresentationClock.Arm(++frames * 1'000'000);
 		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
 	};
 	// Build the map and let it become ready.
@@ -811,10 +820,12 @@ static void CheckStaleShadowMapWaitsOneFrame(test::FixtureDevice &fixture) {
 	CHECK(work[RenderCounter::WeatherShadowRebuilds] == rebuilds + 1);
 	CHECK(work[RenderCounter::WeatherShadowStaggered] == staggered + 1);
 
-	// The same weather tick marches again from the density it already baked,
-	// once the LOD transition (half a second of presentation time) has ended.
-	std::this_thread::sleep_for(std::chrono::milliseconds(600));
-	render();
+	// The same weather tick marches again from the density it already baked, once
+	// the pages have stopped changing. Weather moves by its tick, so an LOD
+	// transition that a frame moved on bakes nothing.
+	for (int frame = 0; frame < 96; ++frame)
+		render();
+	REQUIRE(work[RenderCounter::WeatherUnsettledGenerations] > 0);
 	const uint64_t marches = work[RenderCounter::WeatherRayDispatches];
 	const uint64_t bakes = work[RenderCounter::WeatherBakeDispatches];
 	const uint64_t details = work[RenderCounter::WeatherDetailDispatches];

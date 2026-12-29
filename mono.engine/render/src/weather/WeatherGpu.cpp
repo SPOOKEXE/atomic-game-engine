@@ -804,19 +804,18 @@ namespace engine::render {
 		uint64_t fieldSignature
 	) {
 		size_t dispatches = 0;
-		// Every input the bake shader reads: the field, its buffers and clock,
-		// the cell size, the LOD and transition controls, and the box.
+		// Every input the bake shader reads: the field, its buffers and clock, the
+		// cell size and the box. It takes exact cells, so neither the pages an LOD
+		// transition leaves nor how far the transition has come is among them, and
+		// the bake follows the weather tick whatever the frame rate.
 		uint64_t bakeSignature = scene::MixSignature(fieldSignature, WeatherSignature(uniforms.Field));
 		for (const void *buffer :
 			 {static_cast<const void *>(cells),
 			  static_cast<const void *>(summaries),
 			  static_cast<const void *>(pages),
-			  static_cast<const void *>(previousPages),
 			  static_cast<const void *>(clock)})
 			bakeSignature = scene::MixSignature(bakeSignature, std::bit_cast<uintptr_t>(buffer));
 		bakeSignature = scene::MixSignature(bakeSignature, std::bit_cast<uint32_t>(uniforms.Minimum.w));
-		for (int lane = 1; lane < 4; ++lane)
-			bakeSignature = scene::MixSignature(bakeSignature, uniforms.Quality[lane]);
 		bakeSignature = MixVector(MixVector(bakeSignature, uniforms.BakeOrigin), uniforms.BakeVoxels);
 		const bool cached = fieldSignature != 0;
 		if (cached && uniforms.BakeVoxels.w != 0.0f && BakeHolds(bake.Contents, bakeSignature, command)) {
