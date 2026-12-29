@@ -112,8 +112,8 @@ namespace engine::render {
 		glm::vec4 Rows{};
 		glm::vec4 Wind{};
 		// x seconds until the ground is dry that waves wet, y how much it shines until then,
-		// z 1 where the relief of the ground is at hand, w how strong the net of light on the
-		// bed is.
+		// z how many pixels the relief of the ground has for one of the picture, or 0 without it,
+		// w how strong the net of light on the bed is.
 		glm::vec4 Drying{};
 		// x how far lines under the waves take the place of that net, y what makes the mean of
 		// `WaterDraw::Net` one, filled where it is drawn, z how many copies of it went by.

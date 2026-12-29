@@ -832,7 +832,13 @@ namespace engine::render {
 				const water::ShoreView shown = set.ShoreOf(body.Body);
 				if (shown.Map == nullptr || !water.RemembersShore(set, body.Body)) continue;
 				WaterBodyRow row = set.Bodies[index].Row;
-				row.Drying.z = relief.IsValid() ? 1.0f : 0.0f;
+				if (relief.IsValid()) {
+					// The lesser of both, so that no pixel asks for one past what was drawn.
+					const glm::vec4 &shares = Prepared.Uniforms.Target;
+					const glm::vec2 drawn = glm::vec2(relief.Width, relief.Height) *
+											glm::vec2(shares.z, shares.w) / glm::vec2(lit.Width, lit.Height);
+					row.Drying.z = std::min(drawn.x, drawn.y);
+				}
 				const std::array<SDL_GPUTextureSamplerBinding, 4> own{
 					SDL_GPUTextureSamplerBinding{linear.Texture, nearest},
 					samplers[2],

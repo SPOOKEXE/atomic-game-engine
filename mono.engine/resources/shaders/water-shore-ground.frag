@@ -78,10 +78,9 @@ vec3 FacingAt(ivec2 pixel, vec3 world, vec3 eye) {
 // a wet beach breaks the sun up into glints. They fade out where a pixel holds many.
 vec3 ReliefAt(ivec2 pixel, vec3 facing, vec3 world, float distance_) {
 	vec3 relief = facing;
-	if (body.Row.Drying.z > 0.5) {
-		// It may be of another size than this picture.
-		vec2 uv = (vec2(pixel) + 0.5) * view.Row.Screen.xy;
-		relief = texelFetch(reliefImage, ivec2(uv * vec2(textureSize(reliefImage, 0))), 0).rgb * 2.0 - 1.0;
+	if (body.Row.Drying.z > 0.0) {
+		// It may be of another size than this picture, and is larger than what was drawn into it.
+		relief = texelFetch(reliefImage, ivec2((vec2(pixel) + 0.5) * body.Row.Drying.z), 0).rgb * 2.0 - 1.0;
 		relief = dot(relief, relief) > 0.25 ? normalize(relief) : facing;
 	}
 	float seen = 1.0 - smoothstep(0.004, 0.03, WaterAway(distance_) * view.Row.Images.z);
