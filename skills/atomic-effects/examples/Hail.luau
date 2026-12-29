@@ -22,8 +22,10 @@ hail.Parent = workspace
 local hits = 0
 hail.OnParticleCollision:Connect(function(hit)
 	hits += 1
-	if hits == 1 then
-		print(`first hit on {hit.Instance.Name} at {hit.Speed} m/s, y = {hit.Position.Y}`)
+	-- Nil when the part has gone since the hit.
+	local struck = hit.Instance
+	if hits == 1 and struck then
+		print(`first hit on {struck.Name} at {hit.Speed} m/s, y = {hit.Position.Y}`)
 	end
 end)
 
