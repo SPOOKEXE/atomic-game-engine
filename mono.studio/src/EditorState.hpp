@@ -33,6 +33,7 @@
 #include "RenderPipelineDocumentAdapter.hpp"
 #include "RenderPipelineFrames.hpp"
 #include "RenderPipelineWorkspace.hpp"
+#include "RobloxImportJob.hpp"
 #include "ScriptEdits.hpp"
 #include "StrandEditor.hpp"
 #include "StreamingPanel.hpp"
@@ -294,6 +295,8 @@ namespace studio {
 		};
 		// Reset by Shutdown, which waits for a running import to end.
 		std::unique_ptr<WorldImportTask> WorldImport;
+		// Never null. Shutdown replaces it, which stops its work.
+		std::unique_ptr<RobloxImportJob> RobloxImport = std::make_unique<RobloxImportJob>();
 		// Cell bundles a worker fetches for a game being opened or imported. The
 		// worker touches `Cells` and the atomics until it ends.
 		struct CellWaitTask {

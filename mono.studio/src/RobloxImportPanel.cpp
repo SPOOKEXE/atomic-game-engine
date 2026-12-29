@@ -1,3 +1,5 @@
+#include "EditorState.hpp"
+#include "RobloxImportJob.hpp"
 #include "RobloxImportText.hpp"
 
 #include <engine/bake/RobloxModel.hpp>
@@ -16,6 +18,130 @@
 #include <vector>
 
 namespace studio {
+	bool Editor::BeginRobloxAnalysis(const std::filesystem::path &path) {
+		std::string error;
+		if (!LoadRobloxMappings(error)) RobloxImportStatus = std::move(error);
+		if (!State->RobloxImport->Analyse(path, RobloxClassMap, RobloxMappings)) {
+			RobloxImportStatus = "another Roblox import is still running";
+			return false;
+		}
+		RobloxImportPath = path.string();
+		RobloxImportStatus.clear();
+		return true;
+	}
+
+	bool Editor::BeginRobloxImport() {
+		if (Universe == nullptr || RobloxImportModel == nullptr) return false;
+		RobloxImportOptions options;
+		options.DisableScripts = RobloxImportDisableScripts;
+		options.ConvertTerrain = RobloxImportConvertTerrain;
+		options.RobloxAssets = std::filesystem::path(RobloxAssetsFolder);
+		engine::world::WorldSettings settings;
+		const std::string stem = std::filesystem::path(RobloxImportPath).stem().string();
+		settings.Name = engine::core::Name(stem.empty() ? "Roblox Place" : stem);
+		settings.TickRate = Settings.TickRate;
+		if (!State->RobloxImport->Build(
+				RobloxImportModel, RobloxMappings, RobloxClassMap, std::move(options), settings
+			)) {
+			return false;
+		}
+		RobloxImportStatus.clear();
+		return true;
+	}
+
+	bool Editor::RobloxImportInProgress() const {
+		return State->RobloxImport->Running();
+	}
+
+	void Editor::CancelRobloxImport() {
+		State->RobloxImport->Cancel();
+	}
+
+	bool Editor::LoadRobloxMappings(std::string &error) {
+		if (RobloxMappingsLoaded) return true;
+		RobloxMappingsLoaded = true;
+		const bool assets = LoadRobloxAssetMappings(RobloxMappings, error);
+		return LoadRobloxClassMappings(RobloxClassMap, error) && assets;
+	}
+
+	void Editor::PumpRobloxImport() {
+		// A finished world waits for a moment when the universe may take it.
+		if (WorldLifecycleBlocked()) return;
+		RobloxImportJob &job = *State->RobloxImport;
+		if (!job.Poll()) return;
+		if (job.Stopped()) {
+			RobloxImportStatus = "stopped, nothing was imported";
+			return;
+		}
+		if (!job.Failure().empty()) {
+			RobloxImportStatus = job.Failure();
+			Say("Roblox import failed: " + RobloxImportStatus, engine::core::LogLevel::Error);
+			return;
+		}
+		if (const auto place = job.TakeAnalysis()) {
+			if (place->Model != RobloxImportModel) {
+				job.Release(std::exchange(RobloxImportModel, place->Model));
+				RobloxImportApplied = false;
+				RobloxSelectedScript = -1;
+				RobloxRojoBrowsePath = std::filesystem::path(RobloxImportPath).parent_path().string();
+			}
+			RobloxAnalysis = std::move(place->Analysis);
+			RobloxChoices = std::move(place->Choices);
+			RobloxRojoScripts = std::move(place->Scripts);
+			RobloxImportStatus = "analysis complete";
+		} else if (const auto built = job.TakeBuilt()) {
+			InstallRobloxPlace(*built);
+		}
+	}
+
+	void Editor::InstallRobloxPlace(RobloxBuiltPlace &built) {
+		// Named after the place file, numbered when the name is taken.
+		const std::string base(built.World->Name().Text());
+		std::string name = base;
+		for (size_t number = 2; Universe->Find(engine::core::Name(name)).IsValid(); number++)
+			name = base + " " + std::to_string(number);
+
+		const WorldId world = Universe->Install(std::move(built.World), engine::core::Name(name));
+		if (!world.IsValid()) {
+			RobloxImportStatus = "could not add a world for the place";
+			Say(RobloxImportStatus, engine::core::LogLevel::Error);
+			return;
+		}
+		PrepareWorldIn(world);
+		InstanceCounts.clear();
+		RobloxImportApplied = true;
+		MarkModified();
+		Touch(world);
+		PendingActivate = world;
+
+		// The view the place was saved with, or one that shows what is in it.
+		if (built.Camera) {
+			const engine::core::Vector3 angles = built.Camera->ToAngles();
+			ViewportCameraPose current{CameraFrame, CameraYaw, CameraPitch};
+			CameraMemory.Use(world, current);
+			CameraMemory.Place(world, {*built.Camera, angles.Y, angles.X});
+			CameraFrame = *built.Camera;
+			CameraYaw = angles.Y;
+			CameraPitch = angles.X;
+		} else {
+			PendingFrame.push_back(world);
+		}
+
+		const RobloxImportResult &report = built.Report;
+		RobloxImportStatus =
+			"imported into new world '" + name + "': " + std::to_string(report.Instances) + " instances, " +
+			std::to_string(report.Scripts) + " scripts staged, " + std::to_string(report.DisabledScripts) +
+			" scripts disabled, " + std::to_string(report.Properties) + " properties applied, " +
+			std::to_string(report.FolderFallbackClasses.size()) + " fallback class groups, " +
+			std::to_string(report.Substitutions.size()) + " approximated class groups, " +
+			std::to_string(report.SkippedProperties.size()) + " skipped property groups, " +
+			std::to_string(report.TerrainTriangles + report.TerrainWaterTriangles) + " terrain triangles";
+		for (const std::string &note : report.Notes) {
+			RobloxImportStatus += "; " + note;
+		}
+		Say("imported '" + name + "' from " + RobloxImportPath);
+	}
+
 	void Editor::DrawRobloxImport() {
 		if (!ShowRobloxImport) {
 			return;
@@ -25,20 +151,14 @@ namespace studio {
 			return;
 		}
 
-		if (!RobloxMappingsLoaded) {
-			std::string error;
-			if (!LoadRobloxAssetMappings(RobloxMappings, error)) {
-				RobloxImportStatus = std::move(error);
-			}
-			if (!LoadRobloxClassMappings(RobloxClassMap, error)) {
-				RobloxImportStatus = std::move(error);
-			}
-			RobloxMappingsLoaded = true;
-		}
+		if (std::string error; !LoadRobloxMappings(error)) RobloxImportStatus = std::move(error);
 
+		RobloxImportJob &job = *State->RobloxImport;
+		ImGui::BeginDisabled(job.Running());
 		if (ImGui::Button("Open Roblox file...")) {
 			ImGui::OpenPopup("Analyze Roblox File");
 		}
+		ImGui::EndDisabled();
 		ImGui::SameLine();
 		if (RobloxImportPath.empty()) {
 			ImGui::TextDisabled(".rbxl, .rbxm, .rbxlx, or .rbxmx");
@@ -48,30 +168,17 @@ namespace studio {
 
 		const std::vector<std::string> extensions{".rbxl", ".rbxm", ".rbxlx", ".rbxmx"};
 		if (engine::ui::FilePrompt("Analyze Roblox File", RobloxImportPath, "Analyze", extensions, true)) {
-			std::vector<std::byte> bytes;
-			std::string error;
-			if (!ReadBytes(RobloxImportPath, bytes, error)) {
-				RobloxImportStatus = std::move(error);
-			} else {
-				engine::bake::RobloxModel model;
-				if (!engine::bake::ReadRobloxFile(bytes, model, error)) {
-					RobloxImportStatus = std::move(error);
-				} else {
-					RobloxAnalysis = AnalyzeRobloxImport(model, RobloxClassMap);
-					RobloxChoices = RobloxAssetChoices(model, RobloxMappings);
-					RobloxRojoScripts = RobloxRojoSubjects(model);
-					RobloxImportModel = std::move(model);
-					RobloxImportApplied = false;
-					RobloxSelectedScript = -1;
-					RobloxRojoBrowsePath = std::filesystem::path(RobloxImportPath).parent_path().string();
-					RobloxImportStatus = "analysis complete";
-				}
-			}
+			(void)BeginRobloxAnalysis(RobloxImportPath);
 		}
 
-		if (!RobloxImportStatus.empty()) {
+		if (job.Running()) {
+			ImGui::ProgressBar(job.Fraction(), ImVec2(engine::ui::Scaled(260.0f), 0.0f));
 			ImGui::SameLine();
-			ImGui::TextUnformatted(RobloxImportStatus.c_str());
+			if (ImGui::Button("Cancel")) job.Cancel();
+			ImGui::SameLine();
+			ImGui::TextUnformatted(job.Stopped() ? "stopping" : Describe(job.Stage()));
+		} else if (!RobloxImportStatus.empty()) {
+			ImGui::TextWrapped("%s", RobloxImportStatus.c_str());
 		}
 
 		if (!RobloxImportModel) {
@@ -101,7 +208,7 @@ namespace studio {
 		// of its own is saved as its own `.aworld`, and removing it takes the
 		// whole import back. Allowed during a run: Stop restores only the
 		// running world and a world added since is in no snapshot.
-		const bool mayImport = Universe != nullptr && !RobloxImportApplied;
+		const bool mayImport = Universe != nullptr && !RobloxImportApplied && !job.Running();
 		ImGui::Checkbox("Import Roblox scripts disabled", &RobloxImportDisableScripts);
 		ImGui::SameLine();
 		ImGui::Checkbox("Terrain as parts", &RobloxImportConvertTerrain);
@@ -116,58 +223,7 @@ namespace studio {
 		ImGui::SameLine();
 		ImGui::BeginDisabled(!mayImport);
 		if (ImGui::Button("Import as new world")) {
-			// Named after the place file, numbered when the name is taken.
-			const std::string stem = std::filesystem::path(RobloxImportPath).stem().string();
-			const std::string base = stem.empty() ? std::string("Roblox Place") : stem;
-			std::string name = base;
-			for (size_t number = 2;; number++) {
-				const auto worlds = Universe->Worlds();
-				if (std::none_of(worlds.begin(), worlds.end(), [&](WorldId id) {
-						return Universe->NameOf(id).Text() == name;
-					})) {
-					break;
-				}
-				name = base + " " + std::to_string(number);
-			}
-
-			RobloxImportResult report;
-			std::string error;
-			const WorldId world = AddWorld(engine::core::Name(name));
-			engine::world::WorldStatus status = engine::world::WorldStatus::Ok;
-			if (world.IsValid()) {
-				status = Universe->Enter(world, [&](engine::ecs::Store &store) {
-					RobloxImportOptions options;
-					options.DisableScripts = RobloxImportDisableScripts;
-					options.ConvertTerrain = RobloxImportConvertTerrain;
-					options.RobloxAssets = std::filesystem::path(RobloxAssetsFolder);
-					ImportRobloxPlace(store, model, RobloxMappings, RobloxClassMap, report, error, options);
-				});
-			}
-			if (!world.IsValid()) {
-				RobloxImportStatus = "could not create a world for the place";
-			} else if (status != engine::world::WorldStatus::Ok || !error.empty()) {
-				// A half-built world is not left behind.
-				RobloxImportStatus = error.empty() ? std::string("the new world became unavailable") : error;
-				RemoveWorld(world);
-			} else {
-				RobloxImportApplied = true;
-				MarkModified();
-				Touch(world);
-				PendingActivate = world;
-				RobloxImportStatus =
-					"imported into new world '" + name + "': " + std::to_string(report.Instances) +
-					" instances, " + std::to_string(report.Scripts) + " scripts staged, " +
-					std::to_string(report.DisabledScripts) + " scripts disabled, " +
-					std::to_string(report.Properties) + " properties applied, " +
-					std::to_string(report.FolderFallbackClasses.size()) + " fallback class groups, " +
-					std::to_string(report.Substitutions.size()) + " approximated class groups, " +
-					std::to_string(report.SkippedProperties.size()) + " skipped property groups, " +
-					std::to_string(report.TerrainTriangles + report.TerrainWaterTriangles) +
-					" terrain triangles";
-				for (const std::string &note : report.Notes) {
-					RobloxImportStatus += "; " + note;
-				}
-			}
+			(void)BeginRobloxImport();
 		}
 		ImGui::EndDisabled();
 
@@ -227,7 +283,7 @@ namespace studio {
 					}
 					ImGui::EndTable();
 				}
-				if (!changedSource.empty()) {
+				if (!changedSource.empty() && !job.Running()) {
 					if (changedTarget.empty()) {
 						RobloxClassMap.erase(changedSource);
 					} else {
@@ -239,7 +295,7 @@ namespace studio {
 					} else {
 						RobloxImportStatus = "class mapping saved";
 					}
-					RobloxAnalysis = AnalyzeRobloxImport(model, RobloxClassMap);
+					(void)job.Analyse(RobloxImportModel, RobloxClassMap, RobloxMappings);
 				}
 
 				const auto drawPropertyGaps = [&](const char *id,

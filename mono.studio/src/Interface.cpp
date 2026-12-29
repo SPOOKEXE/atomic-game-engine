@@ -3021,6 +3021,7 @@ namespace studio {
 
 	void Editor::DrawDialogs() {
 		PumpWorldImport();
+		PumpRobloxImport();
 		PumpCellWait();
 		if (PendingDestructiveAction != DestructiveAction::None) {
 			ImGui::OpenPopup("Unsaved Changes");

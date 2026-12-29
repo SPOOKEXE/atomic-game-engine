@@ -1243,8 +1243,7 @@ namespace client {
 		RegisterContentDemand();
 	}
 
-	void InstallPresentation(Store &store, Scheduler &scheduler, uint32_t reserve) {
-		RegisterClientComponents();
+	void ObservePresentation(Store &store) {
 		store.Observe<engine::scene::GpuBodyField>();
 		store.Observe<engine::scene::InstanceGroup>();
 		store.Observe<engine::scene::GpuParticleField>();
@@ -1258,6 +1257,11 @@ namespace client {
 		store.Observe<engine::scene::GpuParticleSource>();
 		store.Observe<engine::scene::WeatherVortex>();
 		store.Observe<engine::weather::StatefulWeatherCheckpoint>();
+	}
+
+	void InstallPresentation(Store &store, Scheduler &scheduler, uint32_t reserve) {
+		RegisterClientComponents();
+		ObservePresentation(store);
 
 		// Game-file and studio worlds need the same built-in metadata.
 		RecordBuiltinMeshes(store);

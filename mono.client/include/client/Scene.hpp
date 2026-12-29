@@ -191,6 +191,17 @@ namespace client {
 	// @since v0.19
 	engine::ecs::Entity EnsureLocalPlayer(engine::ecs::Store &store);
 
+	// Turns on the change tracking that `InstallPresentation` needs.
+	//
+	// That does it too, so this is only for whoever fills a large world first.
+	// Tracking turned on in a full world moves every instance once more: 2.3
+	// seconds of a debug build for 600,000 of them, against nothing while the
+	// world is empty.
+	//
+	// @param store The world, before its content.
+	// @since v0.28
+	void ObservePresentation(engine::ecs::Store &store);
+
 	// The client's half of a world, installed onto one somebody else built.
 	//
 	// **`BuildScriptedWorld` is the demo's entry point and this is the general

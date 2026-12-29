@@ -125,6 +125,9 @@ call `Enter` from a tree node.
   staged file.
 - Model files are parsed in `bake` and only mapped here. Keep foreign-format parsers out of the editor
   (`mono.engine/bake/AGENTS.md`). `.rbxm` and `.rbxmx` give one `RobloxModel` and share one mapping.
+- A Roblox place is read, analysed and built by `RobloxImportJob`, one background task at a time, in a `World` of its
+  own that `Universe::Install` takes over whole. Nothing in that path may touch the editor or an open world. Work that
+  grows with the place calls the `RobloxProgress` it is given, or the bar stands still and Cancel does nothing.
 - A Rojo model file must hold one top-level instance, and takes the file's name. An unknown class becomes a `Folder`
   and says so. A script's `Source` is staged into the world's `SourceCache`, or the script never runs. Properties this
   engine does not have are counted, not listed.

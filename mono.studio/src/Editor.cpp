@@ -1263,6 +1263,7 @@ namespace studio {
 		// to this editor and must outlive the task writing them.
 		if (State->WorldImport) State->WorldImport->Cancelled.store(true, std::memory_order_relaxed);
 		State->WorldImport.reset();
+		State->RobloxImport = std::make_unique<RobloxImportJob>();
 		State->Vegetation.Plant.Stop();
 		WorldImportActive = false;
 		if (State->CellWait) State->CellWait->Cancelled.store(true, std::memory_order_relaxed);
@@ -5258,6 +5259,8 @@ namespace studio {
 		FollowCamera = NULL_ENTITY;
 		CameraMemory = {};
 		PendingFrame.clear();
+		// A place being built belongs to the game that was open. One being read does not.
+		if (State->RobloxImport->Stage() == RobloxImportStage::Build) CancelRobloxImport();
 		PendingPick = {};
 		PendingGuiEdit = {};
 		GuiDragging = {};

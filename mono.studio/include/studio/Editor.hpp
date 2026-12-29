@@ -229,11 +229,13 @@ namespace studio {
 	struct ToolsProbe;
 	struct ViewportCameraProbe;
 	struct FactoryPluginProbe;
+	struct RobloxImportProbe;
 	struct PlayedInputAdapter;
 	struct EditorState;
 	struct EffectGraphView;
 	struct EffectTimelineView;
 	struct FetchedCells;
+	struct RobloxBuiltPlace;
 	struct StagedGame;
 	class PlayLink;
 	struct ProfiledRuntime;
@@ -1142,6 +1144,7 @@ namespace studio {
 		friend struct BiomeEditorProbe;
 		friend struct StreamingPanelProbe;
 		friend struct FactoryPluginProbe;
+		friend struct RobloxImportProbe;
 		friend struct ViewportGuiControlsProbe;
 
 		// --- the frame ------------------------------------------------------
@@ -3255,6 +3258,21 @@ namespace studio {
 		//@{
 		void DrawPlugins();
 		void DrawRobloxImport();
+		// Reads and analyses a Roblox file on a worker. The panel shows how far
+		// it is. False when an import is still running.
+		bool BeginRobloxAnalysis(const std::filesystem::path &path);
+		// Builds the analysed place on a worker, to be added as a new world.
+		// False without an analysed place or while an import is running.
+		bool BeginRobloxImport();
+		// Whether a worker is reading, analysing or building a Roblox place.
+		bool RobloxImportInProgress() const;
+		// Stops that worker. What it had made is dropped.
+		void CancelRobloxImport();
+		// Takes what the worker finished. Called once a frame.
+		void PumpRobloxImport();
+		void InstallRobloxPlace(RobloxBuiltPlace &built);
+		// Reads the saved asset and class choices the first time.
+		bool LoadRobloxMappings(std::string &error);
 		void StartPlaytestPlugins(WorldId world, PluginRunTarget target);
 		void StopPlaytestPlugins(WorldId world);
 		void StopAllPlaytestPlugins();
@@ -7522,7 +7540,8 @@ namespace studio {
 		// decoded only when a path is confirmed, never once per frame.
 		//@{
 		std::string RobloxImportPath;
-		std::optional<engine::bake::RobloxModel> RobloxImportModel;
+		// Shared with the worker that builds it.
+		std::shared_ptr<const engine::bake::RobloxModel> RobloxImportModel;
 		RobloxImportAnalysis RobloxAnalysis;
 		RobloxAssetMappings RobloxMappings;
 		RobloxClassMappings RobloxClassMap;

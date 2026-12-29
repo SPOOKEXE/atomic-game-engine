@@ -2627,10 +2627,10 @@ namespace engine::scene {
 			// Read-only, so a const term: a mutable one marks the parent column
 			// escaped for the store's lifetime, which turns off the locality
 			// memo every script read relies on (`ecs::IsClientLocalInstance`).
-			store.Each<const ecs::Hierarchy>([&](Entity entity, const ecs::Hierarchy &) {
+			store.Each<const ecs::Hierarchy>([&](Entity entity, const ecs::Hierarchy &node) {
 				if (store.IsA(entity, terrainClass)) {
 					terrains.push_back(entity);
-				} else if (store.ParentOf(entity) == workspace &&
+				} else if (node.Parent == workspace &&
 						   store.InstanceNameOf(entity) == core::Name("Terrain")) {
 					namedLegacyContent.push_back(entity);
 				}
