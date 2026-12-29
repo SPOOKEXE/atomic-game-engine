@@ -6763,6 +6763,7 @@ end
 
 declare extern type TerrainLayer extends Instance with
 	Color: Color3
+	Cover: number
 	CrownSize: number
 	From: number
 	Grows: boolean
@@ -6775,6 +6776,7 @@ declare extern type TerrainLayer extends Instance with
 	MinimumHeight: number
 	MinimumSlope: number
 	NearWater: number
+	PatchSize: number
 	Roughness: number
 	SlopeBlend: number
 	TileSize: number
@@ -6782,6 +6784,7 @@ declare extern type TerrainLayer extends Instance with
 	TurfFrom: number
 	TurfHeight: number
 	TurfSize: number
+	UnderTrees: number
 end
 
 -- --- the bus services ------------------------------------------------------

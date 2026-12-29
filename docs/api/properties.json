@@ -6665,6 +6665,10 @@
 					"description": "What colour it is, times the material's colour map.",
 					"default": "1, 1, 1"
 				},
+				"Cover": {
+					"description": "Share of the ground in its ranges that it covers, in patches; 1 is all of it.",
+					"default": "1"
+				},
 				"CrownSize": {
 					"description": "Metres between the tree tops drawn on a layer with a From; 0 for an even cover.",
 					"default": "0"
@@ -6708,6 +6712,10 @@
 					"description": "Metres from the edge of a river or pond of the ground that it covers, with the bed; 0 is everywhere.",
 					"default": "0"
 				},
+				"PatchSize": {
+					"description": "Metres across one of those patches, taken to the nearest power of two.",
+					"default": "32"
+				},
 				"Roughness": {
 					"description": "Surface roughness, 0 to 1, where the material has no map of it.",
 					"default": "0.9"
@@ -6735,6 +6743,10 @@
 				"TurfSize": {
 					"description": "Metres between the tufts of that grass.",
 					"default": "0.6"
+				},
+				"UnderTrees": {
+					"description": "How much of the light from above tree crowns have to stop for it to lie there, 0 to 1; 0 needs no trees.",
+					"default": "0"
 				}
 			}
 		},

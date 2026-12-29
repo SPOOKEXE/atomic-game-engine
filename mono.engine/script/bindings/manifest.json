@@ -7984,6 +7984,7 @@
 			"properties": [
 				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
 				{"name": "Color", "type": "Color3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
+				{"name": "Cover", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
 				{"name": "CrownSize", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
 				{"name": "From", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
 				{"name": "Grows", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
@@ -7997,6 +7998,7 @@
 				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
 				{"name": "NearWater", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
 				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "PatchSize", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
 				{"name": "Roughness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
@@ -8005,7 +8007,8 @@
 				{"name": "TurfColor", "type": "Color3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
 				{"name": "TurfFrom", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
 				{"name": "TurfHeight", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
-				{"name": "TurfSize", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]}
+				{"name": "TurfSize", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]},
+				{"name": "UnderTrees", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainLayer"], "writes": ["scene.TerrainLayer"]}
 			]
 		}
 	],

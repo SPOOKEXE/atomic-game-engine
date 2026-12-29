@@ -6289,6 +6289,7 @@ declare interface TerrainRegion extends Instance {
 
 declare interface TerrainLayer extends Instance {
 	Color: Color3;
+	Cover: number;
 	CrownSize: number;
 	From: number;
 	Grows: boolean;
@@ -6300,6 +6301,7 @@ declare interface TerrainLayer extends Instance {
 	MinimumHeight: number;
 	MinimumSlope: number;
 	NearWater: number;
+	PatchSize: number;
 	Roughness: number;
 	SlopeBlend: number;
 	TileSize: number;
@@ -6307,6 +6309,7 @@ declare interface TerrainLayer extends Instance {
 	TurfFrom: number;
 	TurfHeight: number;
 	TurfSize: number;
+	UnderTrees: number;
 }
 
 // --- the bus services ------------------------------------------------------
