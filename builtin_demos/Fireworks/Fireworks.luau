@@ -163,10 +163,16 @@ local function FinaleCues(from: number): { Cue }
 		table.insert(cues, { time, kinds[1], 1, -11, -17 })
 		table.insert(cues, { time + 0.2, kinds[1], 3, 11, 17 })
 		table.insert(cues, { time + 0.6, kinds[2], 2, 0, 0 })
-		if wave == 2 then
+		if wave == 1 then
+			table.insert(cues, { time + 1.1, LIFETIME, 2, -9, -30 })
+			table.insert(cues, { time + 1.1, LIFETIME, 2, 9, 30 })
+		elseif wave == 2 then
 			Sweep(cues, time + 1, -1)
 		elseif wave == 3 then
 			Mines(cues, time + 1.1)
+		elseif wave == 4 then
+			table.insert(cues, { time + 0.2, TRIPLE, 2, -13, -34 })
+			table.insert(cues, { time + 0.2, TRIPLE, 2, 13, 34 })
 		end
 	end
 	local last = from + 11.6
