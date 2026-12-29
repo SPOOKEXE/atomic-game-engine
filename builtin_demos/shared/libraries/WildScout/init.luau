@@ -175,21 +175,33 @@ function WildScout.View(land: Land, name: string, place: Place, up: number, way:
 	}
 end
 
--- The same from the spot within a few steps where no trunk stands before the eye and no twig hangs in it.
+-- The same from the spot within some steps where no trunk stands before the eye and no twig hangs in it.
 function WildScout.Clear(land: Land, view: View): View
 	local up, height = view.Eye.Y, land.Height(view.Eye.X, view.Eye.Z)
-	local plants = VegetationService:GetPlantsNear(zero + Vector3.new(view.Eye.X, height, view.Eye.Z), 26, nil, { Ground = false })
+	local plants = VegetationService:GetPlantsNear(zero + Vector3.new(view.Eye.X, height, view.Eye.Z), 32, nil, { Ground = false })
 	local ahead = ((view.Aim - view.Eye) * Vector3.new(1, 0, 1)).Unit
+	local bare: { [string]: number } = {}
+	-- The share of a species' height that has no boughs.
+	local function bareOf(species: string): number
+		local known = bare[species]
+		if known == nil then
+			local stem = VegetationService:GetRecipe(species).Stem
+			known = if stem ~= nil and stem.BareStem ~= nil then stem.BareStem else 0
+			bare[species] = known
+		end
+		return known
+	end
 	local best, least = Vector3.zero, math.huge
-	for x = -10, 10, 2 do
-		for z = -10, 10, 2 do
+	for x = -16, 16, 2 do
+		for z = -16, 16, 2 do
 			local off = Vector3.new(x, 0, z)
-			local bad = off.Magnitude / 40
+			local bad = off.Magnitude / 80
 			for _, plant in plants do
-				if plant.Height > 1 then
+				if plant.Height > up * 0.7 then
 					local to = (plant.Position - zero - view.Eye - off) * Vector3.new(1, 0, 1)
-					-- A young tree has twigs down to the ground, and an old one only its trunk.
-					local wide = if plant.Height < 9 then 0.35 * plant.Height + 0.6 else 1.2
+					-- A tree whose boughs begin well over one's head is only a trunk here, for boughs hang. Any
+					-- other is as wide as its boughs, and a twig needs a metre before it is sharp.
+					local wide = if plant.Height * bareOf(plant.Species) < up + 3.5 then math.min(0.42 * plant.Height + 1.2, 5.5) else 1.4
 					local along = math.clamp(to:Dot(ahead), 0, 9)
 					bad += math.max(wide + 0.13 * along - (to - ahead * along).Magnitude, 0) / (1 + 0.2 * along)
 				end

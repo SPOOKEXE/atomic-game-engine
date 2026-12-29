@@ -89,9 +89,9 @@ local RECIPES: { [string]: Recipe } = {
 		Size = { Height = 5.2, Spread = 2.1, SizeVariation = 0.5 },
 		Stem = { StemRadius = 0.055, RootFlare = 0.2, BareStem = 0.05, Lean = 12, Crook = 0.4, BarkColor = "#6e6455", BarkAccent = "#4a4238" },
 		Branches = { BranchCount = 28, BranchAngleLow = 82, BranchAngleHigh = 34, TwigCount = 5 },
-		Leaves = { LeafCount = 2600, LeafLength = 0.25, LeafWidth = 0.62, LeafColor = "#22351a", LeafAccent = "#3c5226", AutumnColor = "#a8682c", Translucency = 0.85 },
+		Leaves = { LeafCount = 4200, LeafLength = 0.17, LeafWidth = 0.62, LeafColor = "#22351a", LeafAccent = "#3c5226", AutumnColor = "#a8682c", Translucency = 0.85 },
 		Niche = { Temperature = WARMTH, Fertility = EDGE, Moisture = { 0.2, 0.35, 1, 1 }, WaterDistance = { 1.2, 2.4, 10000, 10000 }, Slope = { 0, 0, 36, 45 }, Light = { 0.05, 0.22, 0.8, 0.97 } },
-		Placement = { Abundance = 0.75, Spacing = 2.3, PatchSize = 12, PatchStrength = 0.7, Shade = 0.45, GroundTint = 0.1, Collision = 0 },
+		Placement = { Abundance = 0.45, Spacing = 2.3, PatchSize = 12, PatchStrength = 0.7, Shade = 0.45, GroundTint = 0.1, Collision = 0 },
 		Wind = { Flexibility = 0.5 },
 	},
 	-- A shrub to a man's height with leaves big enough to look at.
@@ -137,7 +137,7 @@ local RECIPES: { [string]: Recipe } = {
 		Blades = { BladeCount = 46, BladeWidth = 0.0125, BladeBend = 0.85 },
 		Leaves = { LeafColor = "#30421f", LeafAccent = "#4f5d2f", AutumnColor = "#8f8648", Translucency = 0.45, Evergreen = 0.6 },
 		Niche = { Temperature = WARMTH, Moisture = { 0.1, 0.25, 1, 1 }, Fertility = { 0, 0.1, 1, 1 }, Slope = { 0, 0, 42, 56 }, Light = { 0.25, 0.55, 1, 1 } },
-		Placement = { Abundance = 6, Spacing = 0.12, PatchSize = 3, PatchStrength = 0.5, Shade = 0, SlopeAlign = 0.35, GroundTint = 0.35, Collision = 0 },
+		Placement = { Abundance = 7, Spacing = 0.12, PatchSize = 3, PatchStrength = 0.22, Shade = 0, SlopeAlign = 0.35, GroundTint = 0.35, Collision = 0 },
 		Wind = { Flexibility = 1 },
 	},
 	-- Shorter and wider between it, and thin into the wood's edge.
@@ -148,7 +148,7 @@ local RECIPES: { [string]: Recipe } = {
 		Blades = { BladeCount = 48, BladeWidth = 0.0135, BladeBend = 0.95 },
 		Leaves = { LeafColor = "#2b3c1f", LeafAccent = "#45542b", AutumnColor = "#847c44", Translucency = 0.45, Evergreen = 0.6 },
 		Niche = { Temperature = WARMTH, Moisture = { 0.1, 0.25, 1, 1 }, Fertility = { 0, 0, 1, 1 }, Slope = { 0, 0, 42, 56 }, Light = { 0.12, 0.34, 1, 1 } },
-		Placement = { Abundance = 4, Spacing = 0.12, PatchSize = 2, PatchStrength = 0.4, Shade = 0, SlopeAlign = 0.35, GroundTint = 0.35, Collision = 0 },
+		Placement = { Abundance = 5, Spacing = 0.12, PatchSize = 2, PatchStrength = 0.2, Shade = 0, SlopeAlign = 0.35, GroundTint = 0.35, Collision = 0 },
 		Wind = { Flexibility = 1 },
 	},
 	-- Broad leaves close to the ground: what a wood floor has where a little sun gets in.
@@ -211,6 +211,7 @@ local RECIPES: { [string]: Recipe } = {
 		Wind = { Flexibility = 0.8 },
 	},
 	["Fallen Log"] = {
+		Leaves = { LeafColor = "#35401f" },
 		Niche = { Temperature = WARMTH, Moisture = { 0, 0.2, 1, 1 }, Slope = { 0, 0, 20, 30 } },
 		Placement = { Abundance = 0.17 },
 	},

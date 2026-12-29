@@ -92,7 +92,11 @@ float Heap(vec2 at) {
 float Thick(vec3 at, float near) {
 	float h = (at.y - BASE) / TALL;
 	if (h <= 0.0 || h >= 1.0) return 0.0;
-	float heap = Heap(at.xz);
+	// Air that rises turns over, or a heap would stand as a column, and its base would be cut with a knife.
+	float turned = Solid(at / 410.0) - 0.5;
+	h -= 0.13 * (turned + 0.5) * (1.0 - h);
+	if (h <= 0.0) return 0.0;
+	float heap = Heap(at.xz + turned * 420.0 * h);
 	if (heap <= h - 0.05) return 0.0;
 	vec3 p = at / 260.0;
 	// Round knobs with sharp creases between them, on ever smaller ones. `knobs` is small in the creases, where the
@@ -101,7 +105,7 @@ float Thick(vec3 at, float near) {
 	if (near > 0.0) knobs += near * (0.18 * abs(Solid(p * 4.7 + 9.2) * 2.0 - 1.0) + 0.1 * abs(Solid(p * 10.3 + 5.4) * 2.0 - 1.0));
 	knobs += 0.09 * (1.0 - near);
 	float edge = min(heap - h, heap * 0.8) - 0.85 * max(0.42 - knobs, 0.0) - 0.03;
-	return clamp(edge * 9.0, 0.0, 1.0) * smoothstep(0.0, 0.06, h);
+	return clamp(edge * 5.5, 0.0, 1.0) * smoothstep(0.0, 0.1, h);
 }
 
 vec4 Pass(PassInput i) {
@@ -178,7 +182,11 @@ vec4 Pass(PassInput i) {
 	vec3 ray = CameraRay(i.UV);
 	bool sky = IsSky(i.UV);
 	if (sky && ray.y > 0.0) {
-		vec4 cloud = Previous(i.UV);
+		// Half as wide and high as the screen, and each pixel a little off by lot: nine of them make a smooth one.
+		vec4 cloud = vec4(0.0);
+		for (int y = -1; y <= 1; ++y)
+			for (int x = -1; x <= 1; ++x)
+				cloud += Previous(i.UV + vec2(x, y) * i.Texel * 2.0) / float((1 << abs(x)) * (1 << abs(y)) * 4);
 		seen = seen * (1.0 - cloud.a) + cloud.rgb;
 	}
 	// Haze sends the sun's light on the way it came, so the land before the sun swims in it.
@@ -372,9 +380,9 @@ end
 -- The four airs that show the most of a land, in the order of a day.
 WildSky.Airs = { "Morning", "Noon", "Evening", "Overcast" }
 local AIRS: { [string]: Sky } = {
-	Morning = { Hour = 7.3, Cover = 0.32, Sight = 5200 },
+	Morning = { Hour = 6.7, Cover = 0.3, Sight = 2600 },
 	Noon = { Hour = 10.6, Cover = 0.38, Sight = 24000 },
-	Evening = { Hour = 16.7, Cover = 0.36, Sight = 12000 },
+	Evening = { Hour = 17.45, Cover = 0.36, Sight = 9000 },
 	Overcast = { Hour = 12, Cover = 0.97, Sight = 3600 },
 }
 function WildSky.Air(name: string)
