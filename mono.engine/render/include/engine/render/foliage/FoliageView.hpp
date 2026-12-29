@@ -74,7 +74,7 @@ namespace engine::render {
 		// Metres from the feet to the last plant that gives way.
 		float Reach = 0.0f;
 		// Level, from the feet to the middle of one round end of a long body.
-		core::Vector3 Axis;
+		core::Vector3 Axis{};
 		// Half the body's width, and how tall it is. A bush parts that far and that high.
 		//@{
 		float Side = 0.4f;

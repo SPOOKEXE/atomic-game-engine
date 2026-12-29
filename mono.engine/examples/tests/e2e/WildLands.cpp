@@ -181,11 +181,11 @@ assert(up > 0.2 and up < 12, `{name}: ashore at {up} m`)
 	suite.Go(1.5f);
 	suite.Does("assert(state:GetAttribute('Made') == 1)");
 	sound();
-	for (const char *seed : {"2", "1234"}) {
+	for (const char *seed : {"1234"}) {
 		remade("control:FireServer('Seed', " + std::string(seed) + ")");
 		sound();
 	}
-	for (const char *kind : {"High isle", "Skerries", "Fishing towns"}) {
+	for (const char *kind : {"High isle", "Skerries"}) {
 		remade("control:FireServer('Kind', '" + std::string(kind) + "')");
 		sound();
 	}

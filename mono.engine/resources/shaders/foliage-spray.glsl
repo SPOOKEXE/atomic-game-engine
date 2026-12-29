@@ -160,6 +160,11 @@ FoliageLeaflet FoliageFineSprayAt(vec2 uv, float spray) {
 	FoliagePlace small = FoliagePlaceAt(within, changes, FOLIAGE_FINE_SPRAY_FULL, own);
 	FoliageLeaflet found = FoliageLeavesAt(within, small, false, mix(1.0, FOLIAGE_FINE_SPRAY_NARROW, at.Apart), own);
 	found.Covered = found.Covered && (tip || (at.Foot > 0.0 && at.Out < mix(FOLIAGE_FINE_SPRAY_NARROW, 1.0, at.Apart)));
+	// Where only its leaves are too small to tell apart, a small spray still has a green of its own.
+	vec2 green = tip ? fract(at.Own.yx + spray * 0.37) : at.Own;
+	found.Own = mix(green, found.Own, small.Apart);
+	found.Uv = mix(vec2(0.675, 0.55), found.Uv, small.Apart);
+	found.Apart = at.Apart;
 	if (uv.y < 0.75 && at.Aside < 0.02 * at.Apart) {
 		found.Covered = true;
 		found.Twig = true;
