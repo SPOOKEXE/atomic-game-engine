@@ -90,9 +90,10 @@ RENDERING:
 - [x] imagecomposer improvements
 - [x] luau global libraries caller improvements
 - [x] shader compilation improvements
+- [x] optimise and improve new and old implementations
+- [x] docs/system-plans/fireworks-particle-upgrade.md
 - [_] screenspace scattering and baking static scenes
 - [_] WaterVolume which is a cube of water, also terrain can paint same water
-- [_] optimise and improve new and old implementations
 
 PIPELINES:
 - [x] [asset-pipelines](docs/system-plans/asset-pipelines.md)
@@ -120,7 +121,6 @@ EXPORT-GAME:
 ### v0.29
 
 \[POLISH / REVISIT / PLAN\] THEN IMPLEMENT:
-- [_] docs/system-plans/fireworks-particle-upgrade.md
 - [_] docs/system-plans/terrain-system.md
 - [_] terrain diffusion as a noise generation option
 - [_] U02 (Audio effects, spatial filtering, and acoustic zones, roll-off, echoing, raytraced-audio (ask user for references)).
@@ -172,7 +172,7 @@ DEMO:
 - [_] Also `Custom Engine Forest Showcase [uR5EvBWxN14].webm` is another great demo.
 - [_] Building upon every demo idea listed above, I want to make a demo that generates realistic survival configurable islands with 7 days to die modular generation but super high quality realism. Trees, plants, grass, bushes, water, etc. They will all be polished. GPU driven interactable and non-interactable vegetation, seed-based, full gpu resident, bush trails (when things move through bushes leave trail), wind shaking in bushes and trees and whatnot, sunlight casting shadows in trees, water and foam on water, sun reflection in water, different sounds around those, smoothly mixing terrain/ground (seed-based, gpu mixing), etc.
 
-### v0.32
+### v0.31
 
 ENGINE:
 - [_] docs/system-plans/audio-system.md
@@ -194,7 +194,7 @@ AI/NAV:
 - [_] more advanced pathfinding where you can specify wall climbing and stuff, like a "can climb" zone or stuff lik that for ai too
 - [_] Pathed click-to-move: `ControlModule`'s ClickToMove mode follows a path around obstacles instead of walking a straight line to the clicked or tapped point.
 
-### v0.33
+### v0.32
 
 DEMOS:
 - [_] project demos:
@@ -205,7 +205,7 @@ DEMOS:
 * make scp secret labratory demo (40 player servers?). maybe we can also add spectating and watch 40 bots play the game.
 * make a giant mmorpg game and make 400 bots play it
 
-### v0.34
+### v0.33
 
 ENGINE:
 - [_] W04 (Parties, matchmaking, and cross-server travel). docs/system-plans/session-and-social.md
