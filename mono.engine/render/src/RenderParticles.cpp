@@ -2546,6 +2546,19 @@ namespace engine::render {
 			ActiveGpuParticleFieldWorld = nullptr;
 			return {};
 		}
+		// Weather rain lands on the world's rain map and splashes there.
+		RainResources &rain = RainState();
+		const RainWorld *rainWorld = nullptr;
+		if (weather)
+			if (const auto found = rain.Worlds.find(view.World);
+				found != rain.Worlds.end() && found->second.Valid)
+				rainWorld = &found->second;
+		// Laid out before there was a map of this place, everything falls down the few paths that are
+		// known to be clear, and snow would for half a minute. Lay it out again over the open ground,
+		// in two frames: the step right after a first map was seen to find no open ground on it.
+		if (followsWeather && !source.Precipitation.AuthoredSamples && rainWorld != nullptr &&
+			rainWorld->ArrivedFrame + 1 >= state.PreparedFrame)
+			state.ResetPending = true;
 		// Zero time still applies changed bounds, samples and reset requests.
 		// Only an initialized, identical paused population can skip its dispatch.
 		if (!state.ResetPending && !definitionChanged && !poseChanged && deltaSeconds <= 0 &&
@@ -2599,14 +2612,7 @@ namespace engine::render {
 		};
 		for (uint32_t index = 0; index < source.VortexCount; ++index)
 			uniforms.Vortices[index] = VortexUniformOf(source.Vortices[index]);
-		// Weather rain lands on the world's rain map and splashes there.
-		RainResources &rain = RainState();
 		SDL_GPUBuffer *splashes = rain.EnsureSplashes(command);
-		const RainWorld *rainWorld = nullptr;
-		if (weather)
-			if (const auto found = rain.Worlds.find(view.World);
-				found != rain.Worlds.end() && found->second.Valid)
-				rainWorld = &found->second;
 		if (rainWorld != nullptr && splashes != nullptr) {
 			uniforms.RainMap = rainWorld->Rows;
 			uniforms.RainState =

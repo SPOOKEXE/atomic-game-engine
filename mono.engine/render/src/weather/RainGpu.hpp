@@ -77,6 +77,9 @@ namespace engine::render {
 		// Whether `Depth` holds a drawn map.
 		bool Valid = false;
 		uint64_t DrawnFrame = 0;
+		// The last frame the map came to a new place, its first one included. What was laid out
+		// before it did not know what is sheltered there.
+		uint64_t ArrivedFrame = 0;
 		core::Vector3 Centre;
 		core::Vector3 Direction{0.0f, -1.0f, 0.0f};
 		float Extent = 0.0f;

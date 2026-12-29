@@ -408,6 +408,8 @@ namespace engine::render {
 		world.Rows = placement.Rows;
 		world.ViewProjection = placement.ViewProjection;
 		world.DepthUnitsPerMetre = placement.DepthUnitsPerMetre;
+		if (!world.Valid || (eye - world.Centre).Magnitude() > extent * 0.5f)
+			world.ArrivedFrame = State->FrameCounter;
 		world.Valid = true;
 		world.DrawnFrame = State->FrameCounter;
 		world.Centre = eye;
