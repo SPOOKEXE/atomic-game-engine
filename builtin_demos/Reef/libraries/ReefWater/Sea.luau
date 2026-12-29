@@ -182,7 +182,7 @@ float Cells(vec2 at, float time, float wide) {
 	return line * line * line;
 }
 // The light that waves throw on what lies `down` metres under them, 1 on average.
-float Net(vec2 at, float down, float time) {
+float Net(vec2 at, float down, float time, float far) {
 	// The deeper, the wider the net and the softer its threads.
 	float size = 1.0 / (0.62 + 0.070 * down), wide = 0.34 + 0.010 * down;
 	vec2 on = at * size + 0.42 * vec2(Noise(vec3(at * size * 1.3, time * 0.4)), Noise(vec3(at.yx * size * 1.3 + 5.0, time * 0.37)));
@@ -190,7 +190,10 @@ float Net(vec2 at, float down, float time) {
 	float net = broad * 1.25 + fine * 0.45 + broad * fine * 2.0;
 	// Long waves gather it here and thin it there.
 	float swell = Noise(vec3(at * 0.16 + time * 0.05, time * 0.12));
-	return mix(0.66, 0.60 + net * 1.55, smoothstep(0.18, 0.75, swell) * 0.68 + 0.32);
+	float light = mix(0.66, 0.60 + net * 1.55, smoothstep(0.18, 0.75, swell) * 0.68 + 0.32);
+	// Ripples draw a net of their own, which only a close look can tell apart.
+	if (far < 6.0) light *= mix(1.0, 0.68 + 1.9 * Cells(on.yx * 3.1 + vec2(1.3, time * 0.1), time * 1.5, 0.36), smoothstep(6.0, 2.5, far));
+	return light;
 }
 // The slope of the waves, which run at the lens from the open sea. Waves too fine for the pixel are left out.
 vec2 Slope(vec2 at, float time, float pixel) {
@@ -260,9 +263,9 @@ vec4 Pass(PassInput i) {
 		// A slit of sun shows under the edge of a rock that stands on the sand. Far under what stops the light there is none.
 		vec2 on = (Entry(p) - film.yz) / SHADE + 0.5;
 		float stopped = any(lessThan(on, vec2(0.01))) || any(greaterThan(on, vec2(0.99))) ? 0.0 : smoothstep(1.0, 2.0, down - reefshade(on).r);
-		colour *= 1.0 - share * stopped;
+		colour = mix(colour, min(colour, albedo * AROUND * 1.25), stopped);
 		share *= 1.0 - stopped;
-		float net = Net(Entry(p), down, film.x);
+		float net = Net(Entry(p), down, film.x, far);
 		colour *= max(1.0 + share * (net - 1.0) * exp(-far * 0.02), 0.0) * mix(vec3(1.0), vec3(1.09, 1.0, 0.88), share);
 		// Sand throws light back up at what hangs over it.
 		colour += albedo * vec3(0.17, 0.19, 0.16) * smoothstep(0.35, -0.9, normal.y) * exp(-max(p.y + 12.6, 0.0) * 0.28);

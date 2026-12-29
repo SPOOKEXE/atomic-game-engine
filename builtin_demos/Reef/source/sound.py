@@ -51,7 +51,7 @@ def deep():
     body = noise(rate, seconds, lambda f: band(f, 120, 420, 1.5) / f**0.6)
     hiss = noise(rate, seconds, lambda f: band(f, 700, 2600, 1) / f**0.8)
     sound = low * (0.75 + 0.25 * slow(rate, seconds, (1, 2, 3)))
-    sound += 0.45 * body * (0.45 + 0.55 * slow(rate, seconds, (2, 3, 5, 7))) + 0.10 * hiss
+    sound += 0.85 * body * (0.45 + 0.55 * slow(rate, seconds, (2, 3, 5, 7))) + 0.16 * hiss
     save("deep", rate, sound, 0.7)
 
 
@@ -78,7 +78,8 @@ def crackle():
             if near > 0.2:
                 add(left[:, ear], at + int(rate * chance.uniform(0.006, 0.02)), snap * loud * share * 0.25)
     bed = np.stack([noise(rate, seconds, lambda f: band(f, 2500, 7000, 1.5) / f**0.5) for _ in range(2)], 1)
-    save("crackle", rate, left + 0.0035 * bed, 0.8)
+    # Close ones are held back, or nobody would hear the thousand behind them.
+    save("crackle", rate, np.tanh((left + 0.0035 * bed) * 22), 0.8)
 
 
 def swell():
@@ -153,7 +154,7 @@ def pad():
     sound = np.zeros((count, 2))
     # Tone, how loud, which part of the loop it is there for.
     voices = (
-        (36.71, 0.50, 0.0, 9), (73.42, 1.0, 0.0, 9), (110.0, 0.8, 0.08, 0.52), (146.83, 0.6, 0.3, 0.6),
+        (36.71, 0.22, 0.0, 9), (73.42, 0.62, 0.0, 9), (110.0, 0.7, 0.08, 0.52), (146.83, 0.6, 0.3, 0.6),
         (164.81, 0.34, 0.55, 0.42), (220.0, 0.36, 0.72, 0.46), (246.94, 0.20, 0.22, 0.3), (293.66, 0.17, 0.92, 0.34),
         (329.63, 0.12, 0.45, 0.26), (440.0, 0.07, 0.68, 0.24),
     )

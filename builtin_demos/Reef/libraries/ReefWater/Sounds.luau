@@ -93,10 +93,10 @@ function Sounds.Step(clock: number, ear: Vector3)
 	-- Loud and soft by the shot would be heard as a cut, so the film's own dark is all that fades it.
 	local there = 1 - Shots.Dark(clock)
 	loops.deep.Volume = (0.30 + 0.16 * depth) * (0.35 + 0.65 * there)
-	loops.crackle.Volume = (0.05 + 0.24 * rock) * there
+	loops.crackle.Volume = (0.03 + 0.11 * rock) * there
 	loops.swell.Volume = (0.30 - 0.17 * depth) * there
 	loops.bubbles.Volume = (0.02 + 0.05 * rock) * there
-	loops.pad.Volume = 0.10 * there
+	loops.pad.Volume = 0.075 * there
 	for _, sound in loops do
 		if sound.IsLoaded and (jumped or not sound.IsPlaying) then
 			sound.TimePosition = clock % math.max(sound.TimeLength, 0.1)
