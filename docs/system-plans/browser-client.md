@@ -12,8 +12,8 @@ under Unknown.
 | slice | state | differs from the plan |
 |---|---|---|
 | S1 | not started on the desktop | the page came first and answered the same questions. All 292 built-in shaders become WGSL that Chrome accepts `[M]`. No picture was compared with Vulkan's by number |
-| S2 | five demos and keys, headless Chrome, 0 faults on an RTX 4090 and in software | SDL is pinned to a commit of `main` for the page only, with a patch to its WebGPU driver. The desktop keeps 3.4.22 |
-| S3 | a page joins a server, walks there and sees a desktop player | over a WebSocket on the TCP port of the same number, opened by `--page-origin`, instead of WebTransport |
+| S2 | five demos, keys, mouse and typed chat, headless Chrome, 0 faults on an RTX 4090 and in software | SDL is pinned to a commit of `main` for the page only, with a patch to its WebGPU driver. The desktop keeps 3.4.22 |
+| S3 | a page joins a server, walks there, turns its camera and sees a desktop player | over a WebSocket on the TCP port of the same number, opened by `--page-origin`, instead of WebTransport |
 
 **Why a WebSocket first.** It carries each datagram of the session we already have as one message, so nothing about keys,
 channels or admission is new, and the server gains one small listener instead of HTTP/3 and certificates. The price is the

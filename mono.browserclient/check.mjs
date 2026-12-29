@@ -2,7 +2,11 @@
 //
 //   node check.mjs URL [--picture=FILE.png] [--seconds=20] [--settle=2] [--until=REGEX]
 //                      [--keys=w:1500,space:100] [--arg=--chrome-switch]... [--all] [--card]
-//                      [--resize=900x500]
+//                      [--resize=900x500] [--mouse=left:250x570,right:640x300:840x300,wheel:640x300:-300]
+//                      [--type=TEXT]
+//
+// The mouse clicks where it is told or drags to the second place, or turns its wheel. It goes before the text,
+// and the text before the keys.
 //
 // Draws in software, which any machine can. --card draws on the graphics card, on Linux through Vulkan.
 //
@@ -17,7 +21,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const options = { picture: "", seconds: 20, settle: 2, until: "", keys: "", resize: "", arg: [], all: false, card: false };
+const options = { picture: "", seconds: 20, settle: 2, until: "", keys: "", resize: "", mouse: "", type: "", arg: [], all: false, card: false };
 let url = "";
 for (const given of process.argv.slice(2)) {
 	const named = /^--([a-z]+)(?:=(.*))?$/s.exec(given);
@@ -131,6 +135,34 @@ if (options.resize) {
 }
 const KEYS = { space: ["Space", " ", 32], w: ["KeyW", "w", 87], a: ["KeyA", "a", 65], s: ["KeyS", "s", 83], d: ["KeyD", "d", 68] };
 await sleep(Number(options.settle));
+const mouse = (type, x, y, more) => send("Input.dispatchMouseEvent", { type, x, y, ...more }, session);
+for (const act of options.mouse.split(",").filter(Boolean)) {
+	const [button, from, to] = act.split(":");
+	const [x, y] = from.split("x").map(Number);
+	await mouse("mouseMoved", x, y);
+	await sleep(0.2);
+	if (button === "wheel") {
+		await mouse("mouseWheel", x, y, { deltaX: 0, deltaY: Number(to) });
+	} else {
+		const held = { button, buttons: button === "right" ? 2 : 1, clickCount: 1 };
+		const [endX, endY] = to ? to.split("x").map(Number) : [x, y];
+		await mouse("mousePressed", x, y, held);
+		await sleep(0.1);
+		// In steps, as a hand moves it.
+		for (let step = 1; to && step <= 20; ++step) {
+			await mouse("mouseMoved", x + ((endX - x) * step) / 20, y + ((endY - y) * step) / 20, held);
+			await sleep(0.02);
+		}
+		await mouse("mouseReleased", endX, endY, { ...held, buttons: 0 });
+	}
+	await sleep(0.3);
+}
+for (const text of options.type) {
+	const event = { key: text, windowsVirtualKeyCode: text.toUpperCase().charCodeAt(0) };
+	await send("Input.dispatchKeyEvent", { type: "keyDown", text, ...event }, session);
+	await send("Input.dispatchKeyEvent", { type: "keyUp", ...event }, session);
+	await sleep(0.05);
+}
 for (const press of options.keys.split(",").filter(Boolean)) {
 	const [name, held] = press.split(":");
 	const [code, key, windowsVirtualKeyCode] = KEYS[name];
