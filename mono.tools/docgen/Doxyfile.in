@@ -5,7 +5,7 @@
 # default, because a Doxyfile carrying all three hundred options is one nobody
 # reads and one where a real choice hides among the noise.
 
-PROJECT_NAME           = "@PROJECT_NAME@"
+PROJECT_NAME           = "Atomic C++"
 PROJECT_NUMBER         = "@PROJECT_VERSION@"
 PROJECT_BRIEF          = "C++ API"
 PROJECT_LOGO           = "@MONO_DOCS_LOGO@"

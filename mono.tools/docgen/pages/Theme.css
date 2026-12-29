@@ -88,6 +88,10 @@ html:not(.light-mode) {
     --animation-duration: 0s;
 }
 
+#projectname {
+    font-size: 20px;
+}
+
 #projectlogo img {
     max-height: 38px;
 }
