@@ -355,9 +355,11 @@ namespace engine::vegetation {
 				builder.Dome(at, axis, disc, corners, mixed, petal, traits);
 				return;
 			}
-			// Many petals follow the golden angle in rising rings, few stand evenly.
+			// Many petals follow the golden angle in rising rings, few stand evenly. They have a
+			// round end: with four corners each a daisy would be a star of spikes.
 			const bool layered = petals > 9;
-			const size_t drawn = level == 0 ? petals : std::min<size_t>(petals, 6);
+			const size_t drawn = level == 0 ? petals : std::min<size_t>(petals, layered ? 9 : 6);
+			traits.Round = true;
 			const float widen = drawn > 0 ? static_cast<float>(petals) / static_cast<float>(drawn) : 1.0f;
 			for (size_t index = 0; index < drawn; ++index) {
 				const float share = static_cast<float>(index) / static_cast<float>(drawn);
@@ -381,6 +383,7 @@ namespace engine::vegetation {
 					traits
 				);
 			}
+			traits.Round = false;
 			if (centre > 0.0f) {
 				const std::array<Vector2, 3> dome{
 					{{centre, 0.0f}, {centre * 0.75f, centre * 0.4f}, {0.0f, centre * 0.55f}}

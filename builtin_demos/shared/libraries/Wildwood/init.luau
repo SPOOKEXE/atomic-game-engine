@@ -194,7 +194,7 @@ local RECIPES: { [string]: Recipe } = {
 		Stem = { StemRadius = 0.0026, Lean = 16 },
 		Blades = { BladeCount = 8, BladeWidth = 0.022, BladeBend = 0.8 },
 		Leaves = { LeafColor = "#45601f", LeafAccent = "#62782e" },
-		Flowers = { FlowerCount = 4, PetalCount = 14, PetalLength = 0.026, PetalWidth = 0.4, PetalCup = 14, PetalColor = "#dcb62a", PetalAccent = "#e6cc54", CenterColor = "#c49a20", CenterSize = 0.35, BloomStart = 0, BloomEnd = 0.6 },
+		Flowers = { FlowerCount = 4, PetalCount = 21, PetalLength = 0.022, PetalWidth = 0.32, PetalCup = 16, PetalColor = "#dcb62a", PetalAccent = "#e6cc54", CenterColor = "#c49a20", CenterSize = 0.35, BloomStart = 0, BloomEnd = 0.6 },
 		Niche = { Temperature = WARMTH, Moisture = { 0.1, 0.25, 0.95, 1 }, Fertility = { 0, 0.1, 1, 1 }, Light = { 0.55, 0.8, 1, 1 }, Slope = { 0, 0, 38, 50 } },
 		Placement = { Abundance = 1.5, Spacing = 0.2, PatchSize = 9, PatchStrength = 1, GroundTint = 0.1, Collision = 0 },
 		Wind = { Flexibility = 0.9 },
