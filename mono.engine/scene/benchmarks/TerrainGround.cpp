@@ -37,14 +37,22 @@ namespace {
 		settings.Smooth = true;
 		settings.RiverCatchment = rivers;
 		if (works) {
-			// A road each 60 m, and a pad beside each.
-			for (int index = -10; index < 10; ++index) {
-				const float x = float(index) * 60.0f;
-				const ecs::Entity road = store.CreateInstance(ecs::Classes::Find(core::Name("TerrainRoad")), "Road");
-				store.GetMutable<scene::TerrainRoad>(road)->Points = {{x, -600.0f}, {x + 30.0f, 0.0f}, {x, 600.0f}};
+			// As an isle with three towns has them: 25 roads, each with two or three pads along it.
+			for (int index = 0; index < 25; ++index) {
+				const float x = float(index - 12) * 45.0f;
+				const ecs::Entity road =
+					store.CreateInstance(ecs::Classes::Find(core::Name("TerrainRoad")), "Road");
+				store.GetMutable<scene::TerrainRoad>(road)->Points = {
+					{x, -600.0f}, {x + 30.0f, 0.0f}, {x, 600.0f}
+				};
 				store.SetParent(road, terrain);
-				const ecs::Entity pad = store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPad")), "Pad");
-				store.GetMutable<scene::TerrainPad>(pad)->Position = {x + 14.0f, 0.0f, 90.0f};
+			}
+			for (int index = 0; index < 60; ++index) {
+				const ecs::Entity pad =
+					store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPad")), "Pad");
+				store.GetMutable<scene::TerrainPad>(pad)->Position = {
+					float(index % 25 - 12) * 45.0f + 14.0f, 0.0f, float(index / 25) * 200.0f - 200.0f
+				};
 				store.SetParent(pad, terrain);
 			}
 		}
@@ -76,7 +84,7 @@ BENCH_PER_ITEM("height of an island of 2.4 km with streams", SIDE *SIDE) {
 	Heights(ground);
 }
 
-BENCH_PER_ITEM("height of an island of 2.4 km with streams, 20 roads and 20 pads", SIDE *SIDE) {
+BENCH_PER_ITEM("height of an island of 2.4 km with streams, 25 roads and 60 pads", SIDE *SIDE) {
 	static const scene::TerrainSnapshot ground = Ground("Isles", 0.0f, 0.08f, true);
 	Heights(ground);
 }

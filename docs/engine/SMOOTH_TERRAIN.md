@@ -143,7 +143,7 @@ side, about once in eleven of its widths. Other recipes have no sea all round, s
 no rivers.
 
 Islands of a few kilometres want small streams: 0.08, which is 8 hectares, gave six islands of
-2.4 km 12 to 17 streams each, 4.4 to 6.8 km in all, with 3 to 14 falls and 1 to 3 ponds. The least
+2.4 km 12 to 17 streams each, 4.5 to 7.0 km in all, with 4 to 15 falls and 1 to 3 ponds. The least
 is 0.02.
 
 The beds are dry until a `WaterBody` with the `Shape` `Terrain` fills them all.
@@ -210,10 +210,11 @@ Islands that touch grow together. The sea bed shelves between others, and goes d
 far from land. A world has at most 64. `VerticalExtent` says nothing here, for each island has
 its `Height`. `Isles` needs `Smooth`: the grid of chunks shows the default island alone.
 
-Measured 2026-12-30 on a busy 24-thread desktop, engine sources optimised, the smallest of 15
-runs on one thread: an island of 2.4 km grows in 0.36 s, and the height of one place costs
-0.93 µs, against 1.3 µs on the `Island` recipe. With streams, 20 roads and 20 pads it is
-1.4 µs. `engine.scene.bench.terrain-ground` measures it.
+Measured 2026-12-30 on a busy 24-thread desktop, engine sources optimised, one thread, the middle
+of three runs: an island of 2.4 km grows in 0.34 s, and the height of one place costs 0.96 µs,
+with or without streams, against 1.3 µs on the `Island` recipe. With 25 roads and 60 pads, what
+three towns take, it is 1.6 µs where they lie close together.
+`engine.scene.bench.terrain-ground` measures it.
 
 ## Roads and pads
 
@@ -255,6 +256,8 @@ pad.Parent = workspace.Terrain
 
 - Where a road reaches a pad it comes to the pad's height, and where two roads cross the
   narrow one comes to that of the wide one.
+- A worn road that ends in the open gets narrow and runs out in the grass. End it within 5 m of
+  a pad or another road, or set `Wear` to 0, and it keeps its width.
 - A road stops at the banks of a river or a pond, for a bridge. `GetBridges` says where.
 - Plants of a `VegetationLayer` keep off both. Trees and bushes stand up to 3 m away, by how far they
   spread, and grass grows in the ragged edge and between wheel tracks.
