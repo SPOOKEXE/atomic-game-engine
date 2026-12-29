@@ -26,7 +26,7 @@ void main() {
 	vec3 normal = normalize(inNormal);
 	vec4 painted[4] = vec4[4](inPainted0, inPainted1, inPainted2, inPainted3);
 	TerrainCovers covers = TerrainCoversAt(inPlace, normal, painted, inShore);
-	TurfStand stand = TurfStandAt(inPlace, covers.Ids, covers.Weights, covers.FarShare, inShore);
+	TurfStand stand = TurfStandAt(inPlace, covers.Ids, covers.Weights, TerrainFarShown(inPlace, covers), inShore);
 	if (inAbove >= stand.Tall) discard;
 	// Along the ground a pixel is far longer than wide, and the slices over each other hide
 	// what that makes, so the mean of the two will do.

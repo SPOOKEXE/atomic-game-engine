@@ -189,6 +189,13 @@ TerrainCovers TerrainCoversAt(vec3 place, vec3 normal, vec4 painted[4], float sh
 	return covers;
 }
 
+// How much of a place the layer with a `From` hides. It has the place whether or not the eye is
+// far enough to see it there, so `covers.FarShare` alone says nothing about what is drawn.
+float TerrainFarShown(vec3 place, TerrainCovers covers) {
+	float start = terrainRules.Rows[covers.FarId].Height.w;
+	return covers.FarShare * smoothstep(start * 0.75, start * 1.25, length(place));
+}
+
 TerrainSurface TerrainCovered(vec3 place, vec3 normal, TerrainCovers covers) {
 	vec3 placeX = covers.PlaceX, placeY = covers.PlaceY;
 	float width = max(length(placeX), length(placeY));
@@ -219,8 +226,7 @@ TerrainSurface TerrainCovered(vec3 place, vec3 normal, TerrainCovers covers) {
 	float wide = TerrainNoise(wrapped, 512.0, width);
 	surface.Colour *= mix(0.78, 1.2, patches) * mix(vec3(1.08, 1.0, 0.86), vec3(0.92, 1.0, 1.02), wide);
 	if (farShare > 0.0) {
-		float start = terrainRules.Rows[farId].Height.w;
-		float share = farShare * smoothstep(start * 0.75, start * 1.25, length(place));
+		float share = TerrainFarShown(place, covers);
 		vec4 far = terrainColours.Rows[farId];
 		// Too far off for a map to show more than its middle.
 		if (mapped) {

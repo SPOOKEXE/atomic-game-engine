@@ -369,6 +369,8 @@ TEST_CASE(
 	world.AddLayer(
 		"Rock", {.Colour = {0.45f, 0.42f, 0.4f}, .MinimumSlope = 11.0f, .SlopeBlend = 1.0f, .Index = 1}
 	);
+	// A wood that is seen only from far off takes no grass from the ground near by.
+	world.AddLayer("Far wood", {.Colour = {0.1f, 0.35f, 0.05f}, .From = 6000.0f, .Index = 2});
 	std::array<double, 3> foot{};
 	REQUIRE(
 		scene::TerrainHit(
