@@ -61,9 +61,10 @@ become opaque grayscale, and floating source values are clamped to the SDR range
 | Flip | Horizontal and Vertical switches; dimensions stay unchanged. |
 | Blend | Background and Foreground inputs of equal dimensions, and an optional Mask whose red channel scales the opacity; foreground Opacity from 0 to 1; a Mode of normal source-over, multiply, screen, overlay, add, subtract, soft light or difference. Use Resize or Transform to match canvases first. |
 
-The palette also has Noise, Voronoi, Gradient and Wave generators; Ramp, Levels,
-Math, Channels and Invert colour nodes; Blur, Normal and Warp filters; and Mesh
-Attribute, which needs a world's editable mesh. The
+The palette also has Noise, Voronoi, Gradient, Wave, Phasor and Polar generators;
+Ramp, Levels, Math, Channels and Invert colour nodes; Blur, Normal and Warp
+filters; and Mesh Attribute, which needs a world's editable mesh. A button's
+tooltip says what its node makes. The
 [live ImageGraph guide](IMAGEGRAPH_LIVE.md#nodes) lists their controls. The
 sidebar sets each output's format (RGBA8, R16F or RGBA16F) and switches 16-bit
 intermediates on for data graphs. The preview always shows RGBA8.

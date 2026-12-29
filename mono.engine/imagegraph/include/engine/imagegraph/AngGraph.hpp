@@ -18,6 +18,9 @@ namespace engine::imagegraph {
 	// Process-lifetime and read-only; nothing registers into a global table.
 	const ang::Registry &GraphTypes();
 
+	// One line on what a node kind makes, for a palette. Empty for an id that is no kind.
+	std::string_view KindSummary(std::string_view kind);
+
 	// A node's value for one property, or its definition default.
 	ang::Value GraphParam(const ang::NodeInstance &node, std::string_view key);
 

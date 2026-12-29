@@ -1,6 +1,7 @@
 #include "Schema.hpp"
 
 #include <engine/graphcore/Compile.hpp>
+#include <engine/imagegraph/AngGraph.hpp>
 #include <engine/imagegraph/Document.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -43,7 +44,10 @@ TEST_CASE("image declarations resolve operation kinds and typed directional pins
 		const auto *schema = imagegraph::FindNodeSchema(imagegraph::Kind(operations[index]));
 		REQUIRE(schema != nullptr);
 		CHECK(schema == &schemas[index]);
+		CHECK_FALSE(imagegraph::KindSummary(schema->Id).empty());
 	}
+	CHECK(imagegraph::KindSummary("image.phasor").starts_with("Ridges"));
+	CHECK(imagegraph::KindSummary("image.unknown").empty());
 	CHECK(imagegraph::FindNodeSchema("image.unknown") == nullptr);
 	const std::array nodes{graphcore::Node{"source", "image.solid"}, graphcore::Node{"flip", "image.flip"}};
 	const std::array links{graphcore::Connection{"source", "Image", "flip", "Image"}};

@@ -6,6 +6,7 @@
 #include <engine/bake/ImageGraph.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/imagegraph/AngGraph.hpp>
 #include <engine/ui/NodeGraphPainter.hpp>
 
 #include <algorithm>
@@ -542,6 +543,8 @@ namespace studio {
 				if (type->Category != "Image Composer") continue;
 				ImGui::TableNextColumn();
 				if (ImGui::Button(type->Label.c_str(), ImVec2(-1, 0))) AddImageComposerNode(state, type->Id);
+				if (ImGui::IsItemHovered())
+					ImGui::SetTooltip("%s", engine::imagegraph::KindSummary(type->Id).data());
 			}
 			ImGui::EndTable();
 		}
