@@ -724,8 +724,46 @@ uint FillPlace(Surface surface) {
 
 // --- one path ----------------------------------------------------------------
 
-// Whether the next path `Follow` takes starts inside something clear.
-bool pathInside = false;
+// The clear things a ray is inside, the last it came into on top. That one rules: it says how
+// light bends and what colour it takes, so things may reach into each other and lie at the same
+// place. A ray in more than `MOST_CLEARS` goes straight through the rest.
+const int MOST_CLEARS = 3;
+struct Clears {
+	// rgb what a metre leaves of light, w the index of refraction.
+	vec4 Looks[MOST_CLEARS];
+	uint Instances[MOST_CLEARS];
+	int Deep;
+};
+const Clears NO_CLEARS = Clears(vec4[3](vec4(1.0), vec4(1.0), vec4(1.0)), uint[3](0u, 0u, 0u), 0);
+
+// Where on the pile an instance is, or -1.
+int HeldAt(Clears clears, uint instance) {
+	for (int at = clears.Deep - 1; at >= 0; --at)
+		if (clears.Instances[at] == instance) return at;
+	return -1;
+}
+void PutIn(inout Clears clears, Surface surface, uint instance) {
+	vec3 metre = pow(max(surface.Albedo, vec3(1e-4)), vec3(1.0 / max(surface.Thickness, 1e-4)));
+	clears.Looks[clears.Deep] = vec4(metre, surface.Index);
+	clears.Instances[clears.Deep++] = instance;
+}
+void TakeOut(inout Clears clears, int held) {
+	for (int at = held; at + 1 < clears.Deep; ++at) {
+		clears.Looks[at] = clears.Looks[at + 1];
+		clears.Instances[at] = clears.Instances[at + 1];
+	}
+	--clears.Deep;
+}
+float ClearIndex(Clears clears) {
+	return clears.Deep > 0 ? clears.Looks[clears.Deep - 1].w : 1.0;
+}
+// What `metres` of what it is in leave of light.
+vec3 ClearLeaves(Clears clears, float metres) {
+	return clears.Deep > 0 ? pow(clears.Looks[clears.Deep - 1].rgb, vec3(max(metres, 0.0))) : vec3(1.0);
+}
+
+// What the next path `Follow` takes starts inside of.
+Clears pathClears = NO_CLEARS;
 // How likely a path must have been to go where it goes to be bent by clear things. Lights
 // are aimed at straight through them, so a path that shares its light with those rays goes
 // straight as well. One off a near mirror shares next to nothing.
@@ -756,23 +794,23 @@ vec3 Reflected(Surface surface, vec3 direction, vec3 normal) {
 	return normalize(dot(back, surface.Facing) > 0.0 ? back : reflect(direction, surface.Facing));
 }
 
-// Turns a ray at the skin of something clear: off it, or through it bent.
+// Turns a ray at the border of two clear things: off it, or through it bent.
 //
-// @param inside Whether it is within, before and after.
-void Turn(Surface surface, inout vec3 direction, inout bool inside, uint pairs, uint turn) {
+// @param slower How much slower light is past the border than before it.
+// @return Whether it went through.
+bool Turn(Surface surface, inout vec3 direction, float slower, uint pairs, uint turn) {
 	vec3 normal = surface.Alpha > 0.003 ? VisibleNormal(surface, -direction, LooseSample(pairs, turn)) : surface.Normal;
-	float slower = inside ? 1.0 / surface.Index : surface.Index;
 	float cosine = clamp(-dot(direction, normal), 0.0, 1.0);
-	float reflects = DielectricFresnel(cosine, slower) * (inside ? 1.0 : surface.Grazing);
+	float reflects = DielectricFresnel(cosine, slower) * ((surface.Flags & RAY_LEAVING) != 0u ? 1.0 : surface.Grazing);
 	// In real time a small share goes the way of the large one: to choose the rare way at
 	// times is noise all over the glass for light one hardly sees.
 	if (trace.Values.y > 0.5) reflects = clamp((reflects - LEAST_TURNED) / (1.0 - 2.0 * LEAST_TURNED), 0.0, 1.0);
 	if (turn < uint(MOST_TURNS) && LooseSample(pairs, turn + 32u).x < reflects) {
 		direction = Reflected(surface, direction, normal);
-		return;
+		return false;
 	}
 	direction = reflects < 1.0 ? Refracted(surface, direction, normal, slower) : direction;
-	inside = !inside;
+	return true;
 }
 
 #ifdef RAY_SPLIT
@@ -791,12 +829,14 @@ bool reachedByChance;
 // The way the smaller share of light went at the borders the paths came to, the largest so
 // far, for the program to follow as a path of its own.
 vec3 sideOrigin, sideDirection, sideCarried;
-bool sideInside;
+Clears sideClears;
 
 // `Turn` without the dice: the path goes where most of the light does.
-void Part(Surface surface, inout vec3 direction, inout bool inside, inout vec3 carried) {
-	float slower = inside ? 1.0 / surface.Index : surface.Index;
-	float reflects = DielectricFresnel(clamp(-dot(direction, surface.Normal), 0.0, 1.0), slower) * (inside ? 1.0 : surface.Grazing);
+//
+// @param before What the ray was in, and `after` what it is in past the border.
+bool Part(Surface surface, inout vec3 direction, float slower, Clears before, Clears after, inout vec3 carried) {
+	float reflects = DielectricFresnel(clamp(-dot(direction, surface.Normal), 0.0, 1.0), slower) *
+		((surface.Flags & RAY_LEAVING) != 0u ? 1.0 : surface.Grazing);
 	vec3 off = Reflected(surface, direction, surface.Normal);
 	vec3 through = reflects < 1.0 ? Refracted(surface, direction, surface.Normal, slower) : direction;
 	bool turns = reflects >= 0.5;
@@ -804,25 +844,20 @@ void Part(Surface surface, inout vec3 direction, inout bool inside, inout vec3 c
 	if (Luminance(rest) > Luminance(sideCarried)) {
 		sideDirection = turns ? through : off;
 		sideOrigin = Leave(surface, sideDirection);
-		sideInside = turns != inside;
+		sideClears = turns ? after : before;
 		sideCarried = rest;
 	}
 	carried *= max(reflects, 1.0 - reflects);
 	direction = turns ? off : through;
-	inside = turns == inside;
+	return !turns;
 }
 #endif
-
-// What is left of light that went `distance` through something clear.
-vec3 Tinted(Surface surface, float distance) {
-	return pow(max(surface.Albedo, vec3(1e-4)), vec3(min(distance / max(surface.Thickness, 1e-4), 64.0)));
-}
 
 // Follows a path on from `origin` and gathers the light it finds, times `carried`.
 //
 // `scattered` is where it last scattered, and `likely` how likely it was to come
 // this way: below zero when no light could have been aimed at from there. A path that
-// starts inside something clear says so with `pathInside`.
+// starts inside something clear says so with `pathClears`.
 // `bounce` counts the surfaces it has scattered at, and `trace.Counts.y` ends it.
 // `reached` takes how far the first surface was, clear or not, a great distance for the sky,
 // or less than zero for a path cut short before it met anything.
@@ -833,8 +868,9 @@ vec3 Follow(
 	// The light that fell on the last surface, where it scatters, and what of it came back.
 	vec3 fell = vec3(0.0), gave = vec3(0.0);
 	reached = 1e30;
-	bool first = true, inside = pathInside;
-	pathInside = false;
+	bool first = true;
+	Clears clears = pathClears;
+	pathClears.Deep = 0;
 #ifdef RAY_SPLIT
 	bool plain = plainStart;
 	hazeMet = false;
@@ -854,7 +890,8 @@ vec3 Follow(
 		groundSpread = bounce == 0u ? GROUND_SEEN : GROUND_LIT;
 		SceneHit hit;
 		Surface surface;
-		float nearest = 0.0;
+		// `clearFrom` is how far along the ray it came into what it is in.
+		float nearest = 0.0, clearFrom = 0.0;
 		bool found;
 		// Straight through what is not there, or is clear.
 		hazeSeed = Hash(Hash(pixelSeed, sampleIndex), pairs);
@@ -887,14 +924,26 @@ vec3 Follow(
 #endif
 			if ((surface.Flags & RAY_SOLID) != 0u) {
 				bool leaves = (surface.Flags & RAY_LEAVING) != 0u;
-				if ((leaves ? inside : tinted && !inside) && (likely < 0.0 || likely > LIKELY_BENDS)) {
+				int held = HeldAt(clears, hit.Instance);
+				if ((leaves ? held >= 0 : tinted && held < 0 && clears.Deep < MOST_CLEARS) &&
+					(likely < 0.0 || likely > LIKELY_BENDS)) {
 					if (++passes > MOST_PASSES) return gathered;
-					if (inside) carried *= Tinted(surface, hit.Distance);
+					carried *= ClearLeaves(clears, hit.Distance - clearFrom);
+					Clears after = clears;
+					if (leaves) TakeOut(after, held);
+					else PutIn(after, surface, hit.Instance);
+					// Between a thing and one like it, or inside the one that rules, there is no border.
+					float slower = ClearIndex(after) / ClearIndex(clears);
+					bool crosses = true;
+					if (abs(slower - 1.0) > 1e-4) {
 #ifdef RAY_SPLIT
-					if (plain) Part(surface, direction, inside, carried);
-					else
+						if (plain) crosses = Part(surface, direction, slower, clears, after, carried);
+						else
 #endif
-						Turn(surface, direction, inside, pairs, uint(passes));
+							crosses = Turn(surface, direction, slower, pairs, uint(passes));
+					}
+					if (crosses) clears = after;
+					clearFrom = 0.0;
 					origin = Leave(surface, direction);
 					// What is in clear things looks to be about where they are, and how far a ray went
 					// in them differs from one pixel to the next.
@@ -903,14 +952,22 @@ vec3 Follow(
 					nearest = 0.0;
 					continue;
 				}
-				// Its colour is all on the side the ray came in by.
-				if (leaves) clear = true, tinted = false;
+				// Its colour is all on the side the ray came in by, unless the ray began within.
+				if (leaves) {
+					clear = true, tinted = false;
+					if (held >= 0) {
+						carried *= ClearLeaves(clears, hit.Distance - clearFrom);
+						clearFrom = hit.Distance;
+						TakeOut(clears, held);
+					}
+				}
 			}
 			if (!clear && !tinted) break;
 			if (++passes > MOST_PASSES) return gathered;
 			if (tinted) carried *= surface.Albedo;
 			nearest = hit.Distance * 1.00001 + 1e-5;
 		}
+		if (found) carried *= ClearLeaves(clears, hit.Distance - clearFrom);
 		// A path cut short on its way takes what it did not reach to shine as the last surface did.
 		if (!found && raySpent) {
 			if (first) reached = -1.0;

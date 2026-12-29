@@ -138,7 +138,7 @@ vec3 Gather(Surface surface, vec3 view, bool specular, bool aimed, out float rea
 			origin = sideOrigin;
 			direction = sideDirection;
 			carried = sideCarried;
-			pathInside = sideInside;
+			pathClears = sideClears;
 		}
 		float gone;
 		light += Follow(origin, direction, GATHERED, carried, surface.Position, likely, 1u, gone);
@@ -243,7 +243,8 @@ void Glass(ivec2 pixel) {
 				carried = sideCarried;
 			}
 			if (Luminance(carried) < 1e-3) continue;
-			pathInside = way == 3 ? sideInside : way == 1 && solid;
+			if (way == 3) pathClears = sideClears;
+			else if (way == 1 && solid) PutIn(pathClears, surface, hit.Instance);
 			plainStart = !missing && way != 2 && surface.Alpha <= 0.003 && surface.Opacity >= 1.0;
 			float gone;
 			light += Follow(way == 3 ? sideOrigin : Leave(surface, goes), goes, GATHERED, carried, surface.Position, -1.0, 1u, gone);

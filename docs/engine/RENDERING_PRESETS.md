@@ -464,6 +464,9 @@ not used. Saved worlds hold them, so the bits stay.
   lit by rays. So is glass where `refraction` is `off`.
 - Glass bends light by its `Ior` where it has a `Thickness`. The sun and lamps are looked
   for straight through it: it throws a coloured shadow, and no bright patterns.
+- Clear parts with a `Thickness` may stand in one another: water in a glass, or a ball of ice in
+  both. The one a ray came into last rules where they overlap, up to three deep. Let water reach a few
+  centimetres into its glass, since two sides at exactly one place are met in either order.
 - Lights and exact mirrors seen in clear glass or in a smooth mirror are of one frame alone,
   so they are sharp and leave no trail as things turn. The light on the surfaces seen there is
   averaged and blurred, and follows a turning glass within 16 frames.

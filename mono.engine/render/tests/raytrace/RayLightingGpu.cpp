@@ -505,6 +505,86 @@ TEST_CASE("light bends through a pane as far as glass bends it", "[render][gpu][
 	CHECK(std::abs(edge(truth) - expected) < 1.0f);
 }
 
+// A tank: a pane, water and a pane, twice. The water reaches a little into the panes, as an author
+// makes it, for two sides at one place are met in either order.
+TEST_CASE(
+	"light keeps its way and its colour through a stack of clear things", "[render][gpu][raytrace][.]"
+) {
+	Stage stage(WIDTH, HEIGHT);
+	const float leans = std::numbers::pi_v<float> / 6;
+	const float wall = 9.0f, pane = 0.3f, water = 1.5f, over = 0.02f;
+	const core::Color3 blue{0.55f, 0.8f, 0.9f};
+	scene::DrawInstance &lit = stage.Add({-10, 0, -wall}, AHEAD, {20, 20}, {0, 0, 0});
+	lit.EmissiveTint = {1.0f, 1.0f, 1.0f};
+	lit.EmissiveStrength = 0.8f;
+	stage.Add({10, 0, -wall}, AHEAD, {20, 20}, {0, 0, 0});
+	const glm::quat turn = glm::angleAxis(leans, glm::vec3(0, 1, 0));
+	const auto add = [&](float at, float deep, float index, core::Color3 colour) {
+		scene::DrawInstance &row = AddGlass(
+			stage, glm::vec3(0, 0, -4.5f) + turn * glm::vec3(0, 0, at), turn, {8, 8, deep}, colour, 1.0f
+		);
+		row.IndexOfRefraction = index;
+	};
+	for (const float middle : {-1.5f, 1.5f}) {
+		add(middle - (water + pane) / 2, pane, 1.5f, {1, 1, 1});
+		add(middle + (water + pane) / 2, pane, 1.5f, {1, 1, 1});
+		add(middle, water + 2 * over, 1.333f, blue);
+	}
+	// All sides are parallel, so a ray leaves the stack as it came, moved to the side by each layer.
+	float seen = 0.0f, inWater = 0.0f;
+	for (int round = 0; round < 32; ++round) {
+		const float enters = leans + seen, sine = std::sin(enters);
+		float beside = 0.0f;
+		for (const auto &[deep, index] : {std::pair{4 * pane, 1.5f}, {2 * water, 1.333f}})
+			beside += deep * sine * (1.0f - std::cos(enters) / std::sqrt(index * index - sine * sine));
+		seen = std::atan(beside / std::cos(seen) / wall);
+		inWater = 2 * water / std::sqrt(1.0f - sine * sine / (1.333f * 1.333f));
+	}
+	const float expected = std::tan(seen) * HEIGHT / 2.0f;
+	// The part of light that a border lets through, over both ways it swings.
+	const auto passes = [&](float before, float after) {
+		const float sine = std::sin(leans + seen),
+					one = std::sqrt(1.0f - sine * sine / (before * before)),
+					two = std::sqrt(1.0f - sine * sine / (after * after));
+		const float across = (before * one - after * two) / (before * one + after * two),
+					along = (after * one - before * two) / (after * one + before * two);
+		return 1.0f - 0.5f * (across * across + along * along);
+	};
+	const float borders = std::pow(passes(1.0f, 1.5f) * passes(1.5f, 1.333f), 4.0f);
+	const glm::vec3 left = 0.8f * borders * glm::pow(glm::vec3(blue.R, blue.G, blue.B), glm::vec3(inWater));
+
+	const auto check = [&](const HdrImage &image, const std::string &name) {
+		image.Save("tank-" + name);
+		const auto level = [&](uint32_t x) { return image.At(x, HEIGHT / 2).g; };
+		const float half = 0.5f * level(WIDTH / 2 - 10);
+		float edge = 1e3f;
+		for (uint32_t x = WIDTH / 2 - 10; x < WIDTH / 2 + 40 && edge > 1e2f; ++x)
+			if (level(x + 1) < half)
+				edge = float(x) + 0.5f + (level(x) - half) / std::max(level(x) - level(x + 1), 1e-6f) -
+					   WIDTH / 2.0f;
+		glm::vec3 light(0.0f);
+		for (uint32_t x = WIDTH / 2 - 6; x < WIDTH / 2 + 2; ++x)
+			light += glm::vec3(image.At(x, HEIGHT / 2)) / 8.0f;
+		INFO(name << ": the edge is " << edge << " pixels right of the middle, for " << expected);
+		INFO(
+			"light " << light.r << " " << light.g << " " << light.b << ", for " << left.r << " " << left.g
+					 << " " << left.b
+		);
+		CHECK(std::abs(edge - expected) < 1.0f);
+		// What bounces to and fro between the sides comes on top.
+		for (int channel = 0; channel < 3; ++channel)
+			CHECK(std::abs(light[channel] - left[channel]) < 0.12f * left[channel]);
+	};
+	check(TracedTruth(stage, 256, 6), "reference");
+	for (const char *name : {"Ray Traced Quality", "Path Traced"}) {
+		stage.Use(FullSize(name));
+		++stage.View.Slot;
+		for (int frame = 0; frame < 48; ++frame)
+			stage.Draw();
+		check(stage.Capture("image-export"), name);
+	}
+}
+
 TEST_CASE("traced glass comes close to the reference", "[render][gpu][raytrace][.]") {
 	Stage stage(WIDTH, HEIGHT);
 	Furnish(stage);
