@@ -329,8 +329,9 @@ namespace engine::render {
 	}
 
 	uint64_t ImpostorAtlasBytes(bool packed) {
-		return packed ? IMPOSTOR_PACKED_BYTES
-					  : IMPOSTOR_FORMATS.size() * ImpostorBytes(IMPOSTOR_SIDE, IMPOSTOR_SIDE, IMPOSTOR_LEVELS);
+		return packed
+				   ? IMPOSTOR_PACKED_BYTES
+				   : IMPOSTOR_FORMATS.size() * ImpostorBytes(IMPOSTOR_SIDE, IMPOSTOR_SIDE, IMPOSTOR_LEVELS);
 	}
 
 	// --- What is asked for ----------------------------------------------------
@@ -410,9 +411,7 @@ namespace engine::render {
 			}))
 			// A driver that has not seen it takes seconds for it, so no frame waits.
 			Packer = Comparisons.Start("impostor pack pipeline", [&state] {
-				return state.MakeComputePipeline(
-					{"impostor-pack.comp", 3, 0, 0, 1, IMPOSTOR_PACK_GROUP, 1}
-				);
+				return state.MakeComputePipeline({"impostor-pack.comp", 3, 0, 0, 1, IMPOSTOR_PACK_GROUP, 1});
 			});
 		else
 			Offer();

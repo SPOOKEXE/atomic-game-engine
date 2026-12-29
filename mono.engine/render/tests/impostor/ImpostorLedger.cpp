@@ -2,10 +2,9 @@
 // once for each thing that looks different, whoever asks for it and however its textures
 // stream, and never by turns for two that want one place.
 
-#include "impostor/ImpostorLibrary.hpp"
-
 #include "../foliage/FoliageShapes.hpp"
 #include "ContentHash.hpp"
+#include "impostor/ImpostorLibrary.hpp"
 
 #include <engine/testing/Suite.hpp>
 
@@ -358,7 +357,9 @@ TEST_CASE("a mixed wood is all impostors while one walks and turns in it", "[ren
 		for (Wish &wish : wishes)
 			wish.Worth *= 1.0 + double((turn * 7 + int(wishes.size())) % 5);
 		for (int shrub = 0; shrub < SEEN - TREES; ++shrub)
-			wishes.push_back({.Mesh = CrateName(TREES + (turn * 9 + shrub) % (LOOKS - TREES)), .Worth = 30.0});
+			wishes.push_back(
+				{.Mesh = CrateName(TREES + (turn * 9 + shrub) % (LOOKS - TREES)), .Worth = 30.0}
+			);
 		return wishes;
 	};
 	trial.Show(view(0), 400);
