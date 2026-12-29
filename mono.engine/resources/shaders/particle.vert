@@ -24,9 +24,8 @@ layout(location = 2) in uint inRotationAndCell;
 
 layout(location = 3) in uint inColour;
 
-// Which emitter, so the fragment stage can pick its texture rectangle. Passed
-// through rather than used here.
-layout(location = 4) in uint inSlot;
+// What the colour is multiplied by: more than one is brighter than white.
+layout(location = 4) in float inGlow;
 
 layout(set = 1, binding = 0) uniform Frame {
 	mat4 ViewProjection;
@@ -43,7 +42,8 @@ layout(set = 1, binding = 0) uniform Frame {
 	// thinned out.
 	vec4 Options;
 
-	// xyz: where the camera is.
+	// xyz: where the camera is. w: how many pixels high a metre is where `w` is one, or 0
+	// for a picture whose particles may be smaller than a pixel.
 	vec4 Eye;
 } frame;
 
@@ -70,6 +70,17 @@ void main() {
 	const float SIZE_SCALE = 64.0 / 65535.0;
 	vec2 size = vec2(float(inSize & 0xFFFFu), float(inSize >> 16)) * SIZE_SCALE
 		* ParticleKept(uint(gl_InstanceIndex), frame.Options.w);
+
+	// One thinner than this is drawn as thick and that much fainter. Smaller than a pixel
+	// it would show up only in those frames where it covers the middle of one.
+	const float THINNEST = 1.5;
+	float shown = 1.0;
+	float away = (frame.ViewProjection * vec4(inPosition, 1.0)).w;
+	if (frame.Eye.w > 0.0 && away > 0.0 && size.x > 0.0 && size.y > 0.0) {
+		vec2 drawn = max(size, vec2(THINNEST * away / frame.Eye.w));
+		shown = size.x / drawn.x * (size.y / drawn.y);
+		size = drawn;
+	}
 
 	float turn = float(inRotationAndCell & 0xFFFFu) * (6.2831853 / 65536.0);
 	float sinTurn = sin(turn);
@@ -123,6 +134,8 @@ void main() {
 		float((inColour >> 16) & 0xFFu),
 		float(inColour >> 24)
 	) * (1.0 / 255.0);
+	outColour.rgb *= inGlow;
+	outColour.a *= shown;
 	outWorldPosition = world;
 
 	gl_Position = frame.ViewProjection * vec4(world, 1.0);

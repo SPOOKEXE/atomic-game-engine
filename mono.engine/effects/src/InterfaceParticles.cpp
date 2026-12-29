@@ -194,8 +194,11 @@ namespace engine::effects {
 				emitter.NoiseFrequency * 2.0f * std::numbers::pi_v<float> / (NOISE_PIXELS * scale);
 			block.NoisePhase = {};
 			SampleCurves(emitter, block.Curves);
-			for (float &size : block.Curves.Size)
-				size *= scale / InterfaceParticles::PIXELS_PER_SIZE;
+			// The interface is drawn over the finished picture, which knows nothing above white.
+			HoldToWhite(block.Curves);
+			for (float *sizes : {block.Curves.Size, block.Curves.SizeSpread})
+				for (uint32_t at = 0; at < CURVE_SAMPLES; at++)
+					sizes[at] *= scale / InterfaceParticles::PIXELS_PER_SIZE;
 
 			EmitterSpawnState &spawn = pool.SpawnStates[index];
 			spawn = {};
@@ -210,6 +213,16 @@ namespace engine::effects {
 			spawn.Lifetime = emitter.Lifetime;
 			spawn.Rotation = emitter.Rotation;
 			spawn.RotationSpeed = emitter.RotationSpeed;
+		}
+
+		// A colour with what its flicker leaves of it.
+		uint32_t Dimmed(uint32_t colour, float glow) {
+			if (glow >= 1.0f) return colour;
+			const auto share = static_cast<uint32_t>(std::max(glow, 0.0f) * 256.0f);
+			uint32_t dimmed = colour & 0xFF000000u;
+			for (uint32_t shift = 0; shift < 24; shift += 8)
+				dimmed |= (((colour >> shift) & 0xFFu) * share >> 8) << shift;
+			return dimmed;
 		}
 
 		// Lays an emitter's box in its parent.
@@ -532,7 +545,7 @@ namespace engine::effects {
 					 .Size = Vector2{UnpackParticleWidth(from.Size), UnpackParticleHeight(from.Size)} *
 							 InterfaceParticles::PIXELS_PER_SIZE,
 					 .Turn = turn,
-					 .Colour = from.Colour,
+					 .Colour = Dimmed(from.Colour, from.Glow),
 					 .Cell = from.RotationAndCell >> 16}
 				);
 			}

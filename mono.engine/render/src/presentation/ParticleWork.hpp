@@ -49,10 +49,12 @@ namespace engine::render {
 
 	// A conservative world-space box for every particle one emitter can draw.
 	// `Cullable` is false when authored non-finite or amplifying values make a
-	// finite upper bound impossible; callers must draw in that case.
+	// finite upper bound impossible; callers must draw in that case. `Speed` is what none of
+	// them is faster than.
 	struct ParticleDrawBounds {
 		core::AABB Bounds;
 		bool Cullable = false;
+		float Speed = 0.0f;
 	};
 
 	// The conservative host-side culling state for one resident emitter block.
@@ -66,6 +68,7 @@ namespace engine::render {
 		uint32_t CurveRevision = 0;
 		double CullableAfter = 0.0;
 		bool Cullable = false;
+		float Speed = 0.0f;
 		// Where its particles are, and until when some of them were placed somewhere else, so
 		// that nobody here knows what they cover.
 		//@{
@@ -85,6 +88,14 @@ namespace engine::render {
 			uint32_t curveRevision,
 			float maximumLifetime,
 			double simulatedSeconds
+		);
+
+		// Spreads what was observed for the emitter alone to all places its particles can have
+		// when it lays them along those of `source`. Once after every observation.
+		void Follow(
+			const ParticleCullRecord &source,
+			const effects::EmitterBlock &block,
+			const effects::EmitterSpawnState &spawn
 		);
 
 		bool Matches(uint32_t generation, uint32_t revision, uint32_t curveRevision) const {

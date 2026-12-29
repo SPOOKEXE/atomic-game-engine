@@ -44,6 +44,7 @@
 #include <engine/core/types/UDim.hpp>
 #include <engine/core/types/Vector2.hpp>
 #include <engine/core/types/Vector3.hpp>
+#include <engine/ecs/Entity.hpp>
 #include <engine/scene/Enums.hpp>
 
 #include <cstdint>
@@ -339,7 +340,26 @@ namespace engine::effects {
 		float LightInfluence = 0.0f;
 
 		// A flat multiplier on the emitted colour, above what the sequence says.
+		//
+		// What comes out above 1 is kept: it is light beyond white, which blooms and
+		// takes its hue back as it falls. The colours of the sequence may be above 1 too,
+		// so the brightness can follow a curve.
 		float Brightness = 1.0f;
+
+		// How far each particle's brightness falls and rises by itself, 0 for not at all
+		// and 1 for down to nothing, and about how many times a second.
+		//@{
+		float Flicker = 0.0f;
+		float FlickerRate = 15.0f;
+		//@}
+
+		// How many evenly spaced places round the shape births take in turn, or 0 for
+		// places at random. A burst of that many is as round as so few can be.
+		int32_t EvenCount = 0;
+
+		// The emitter whose particles this one lays its own along. `Rate` is then what
+		// each of those lays a second, and `VelocityInheritance` its share of their speed.
+		ecs::Entity TrailOf = ecs::NULL_ENTITY;
 
 		// How much of the shape emits, 0 for the whole of it.
 		//
@@ -401,6 +421,9 @@ namespace engine::effects {
 		//
 		// A 64x64 sheet holds 4096 frames, so the count needs two bytes.
 		uint16_t FlipbookFrames = 0;
+
+		// Whether every round of `EvenCount` births is turned its own way.
+		bool EvenTurned = false;
 
 		// Whether every particle starts on a cell of its own choosing.
 		bool FlipbookStartRandom = false;
@@ -558,11 +581,14 @@ namespace engine::effects {
 		uint8_t Reserved[3] = {};
 	};
 
+	// The most places `ParticleEmitter::EvenCount` spreads births over.
+	inline constexpr int32_t MAX_EVEN_COUNT = 10000;
+
 	// One particle, in the layout a vertex shader reads.
 	//
 	// **Twenty-eight bytes, and every field is one that varies between two
 	// particles of one emitter.** Anything shared - the texture, the blend mode,
-	// the orientation rule - is on the emitter and reached through `Slot`, which
+	// the orientation rule - is on the emitter and the same for a whole draw, which
 	// is what keeps this small enough to write half a million of per frame.
 	//
 	// Trivially copyable and flat, for `scene::DrawInstance`'s reason: the day a
@@ -601,19 +627,13 @@ namespace engine::effects {
 		//
 		// **Eight bits a channel, and that is not a compromise here.** The value
 		// is a `Color3` sampled off a sequence and multiplied by a brightness, and
-		// it lands in an 8-bit-per-channel target through a blend. Carrying floats
-		// would quadruple the field to preserve precision that the framebuffer
-		// discards.
+		// what is above white is taken out into `Glow`. So the eight bits only ever
+		// hold a hue, and no eye tells two of them apart.
 		uint32_t Colour = 0xFFFFFFFF;
 
-		// Which emitter this came from, as an index into the system's blocks.
-		//
-		// **The whole reason this type carries a slot.** Texture, blend mode,
-		// orientation rule, Z offset and light response are all per emitter, and
-		// this is how a particle names them without carrying them. The old 16-bit
-		// value plus two padding bytes already occupied this word, so using all 32
-		// bits reaches the roadmap's 100,000 emitters without changing the stream.
-		uint32_t Slot = 0;
+		// What `Colour` is multiplied by: one, or how far beyond white it is, with the
+		// particle's flicker.
+		float Glow = 1.0f;
 	};
 
 	// **Twenty-eight and not thirty-two, which is worth pinning rather than

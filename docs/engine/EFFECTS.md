@@ -178,6 +178,58 @@ emitter.Rotation = NumberRange.new(0, 360)
 
 There is one splash, so turn the particles and let their sizes differ, or one sees that they are alike.
 
+## Sparks and stars
+
+What burns is brighter than white, leaves something behind it and never looks quite alike.
+`builtin_demos/Fireworks` is made of nothing else.
+
+**Brighter than white.** `Brightness` times `Color` may be any size, and `Color` may itself
+hold more than 1, so a `ColorSequence` is also a curve of brightness over a life. The hue
+stays as it is, and a `BloomEffect` whose `Threshold` is 1 puts the glow round it. No light
+falls on anything: that takes a `PointLight`.
+
+```luau
+star.Additive = true
+star.LightEmission = 1
+star.LightInfluence = 0
+star.Brightness = 20
+```
+
+**Trails along particles.** An emitter with `TrailOf` gives birth along the paths of
+another emitter's particles, `Rate` a second along each, wherever they fly. Those births
+then live by the settings of their own emitter: they fall, slow down and fade after what
+laid them is gone. `VelocityInheritance` is how much of its speed they take along.
+
+```luau
+local sparks = Instance.new("ParticleEmitter")
+sparks.TrailOf = stars -- the emitter whose particles leave the trail
+sparks.Rate = 60
+sparks.Lifetime = NumberRange.new(0.4, 0.7)
+sparks.Acceleration = Vector3.new(0, -3, 0)
+sparks.Parent = effect
+```
+
+Such an emitter has births of no other kind: `Emit`, `RateOverDistance` and the events of a
+`VisualEffect` do nothing to it. A trail is not laid along another trail. All the rows it
+may need are kept from the start: the particles it follows, times what lives of one trail
+at once. `MaxParticles`, or 65,536 without it, holds that down, and then trails get thinner
+and shorter.
+
+**Even bursts.** Births take directions by chance, which leaves gaps and lumps. With
+`EvenCount` every round of so many births is spread evenly over the `Shape`: over the sphere
+for `Sphere`, round the rim for `Cylinder` and `Disc`. `SpreadAngle` then moves each off its place.
+`EvenTurned` turns every round another way, so that no two bursts are alike.
+
+**Flicker.** `Flicker` is how much of its light a particle loses at its darkest, from 0 to
+1, and `FlickerRate` how many times a second it changes. Each does it in its own time.
+
+**Sizes.** The third number of a `NumberSequenceKeypoint` in `Size` is how much larger or
+smaller a particle may be. Each keeps its own share of that for life.
+
+**Far away.** A particle thinner than one and a half pixels is drawn that thick and as much
+fainter, so distant sparks do not blink as they cross the pixels. Mirrors, portals and
+other captures leave them as they are.
+
 ## Too many over each other
 
 Each flat particle is blended over those behind it, so a picture pays for all of them. It

@@ -100,14 +100,24 @@ namespace engine::effects {
 
 		// --- colour ----------------------------------------------------------
 
-		uint32_t PackRgb(const core::Color3 &colour, float brightness) {
-			const auto channel = [brightness](float value) {
+		// The most `ParticleInstance::Glow` a half on the device holds.
+		constexpr float LARGEST_GLOW = 65000.0f;
+
+		// Packs a colour, and takes out into `glow` what of it is brighter than white.
+		uint32_t PackRgb(const core::Color3 &colour, float brightness, float &glow) {
+			glow = std::clamp(
+				SampleHeld(std::max({colour.R, colour.G, colour.B}) * brightness), 1.0f, LARGEST_GLOW
+			);
+			const auto channel = [scale = brightness / glow](float value) {
 				return static_cast<uint32_t>(
-					std::clamp(SampleHeld(value * brightness), 0.0f, 1.0f) * 255.0f + 0.5f
+					std::clamp(SampleHeld(value * scale), 0.0f, 1.0f) * 255.0f + 0.5f
 				);
 			};
 			return channel(colour.R) | (channel(colour.G) << 8) | (channel(colour.B) << 16);
 		}
+
+		// How many numbers each source particle has for those of a trail laid along it.
+		constexpr uint32_t TRAIL_NUMBERS = 4096;
 
 		uint32_t WithAlpha(uint32_t rgb, float alpha) {
 			const auto byte = static_cast<uint32_t>(std::clamp(alpha, 0.0f, 1.0f) * 255.0f + 0.5f);
@@ -228,6 +238,39 @@ namespace engine::effects {
 			};
 		}
 
+		// Where birth `index` stands among the evenly spaced places of an emitter's shape,
+		// as a direction from its middle: a spiral over a sphere, a ring round the others.
+		Vector3 EvenPlace(const EmitterSpawnState &plan, uint32_t id, uint32_t index) {
+			const auto count = static_cast<float>(plan.EvenCount);
+			const auto place = static_cast<float>(index % plan.EvenCount) + 0.5f;
+			Vector3 even;
+			if (plan.Shape == ParticleShape::Sphere) {
+				constexpr float GOLDEN_ANGLE = 2.3999632f;
+				even.Y = 1.0f - 2.0f * place / count;
+				const float radius = std::sqrt(std::max(1.0f - even.Y * even.Y, 0.0f));
+				even.X = std::cos(place * GOLDEN_ANGLE) * radius;
+				even.Z = std::sin(place * GOLDEN_ANGLE) * radius;
+			} else {
+				const float angle = place / count * 2.0f * std::numbers::pi_v<float>;
+				even = {std::cos(angle), 0.0f, std::sin(angle)};
+			}
+			if (!plan.EvenTurned) return even;
+			// One turn for the whole round, any as likely as any other.
+			const uint32_t round = index / plan.EvenCount;
+			const float share = Unit(SeedOf(id, round, 18));
+			const float first = Unit(SeedOf(id, round, 19)) * 2.0f * std::numbers::pi_v<float>;
+			const float second = Unit(SeedOf(id, round, 20)) * 2.0f * std::numbers::pi_v<float>;
+			const float narrow = std::sqrt(1.0f - share), wide = std::sqrt(share);
+			const Vector3 axis{std::sin(first) * narrow, std::cos(first) * narrow, std::sin(second) * wide};
+			const Vector3 crossed = axis.Cross(even) + even * (std::cos(second) * wide);
+			return even + axis.Cross(crossed) * 2.0f;
+		}
+
+		// Whether births take such places. A box has no round to share out.
+		bool Even(const EmitterSpawnState &plan) {
+			return plan.EvenCount > 0 && plan.Shape != ParticleShape::Box;
+		}
+
 		// A point inside the emitter's shape, in the parent's local space.
 		//
 		// The half-extent is the parent's `Bounds`, so an emitter's volume is the
@@ -241,6 +284,16 @@ namespace engine::effects {
 			const float z = Unit(SeedOf(id, index, 3)) * 2.0f - 1.0f;
 
 			Vector3 point{x, y, z};
+			if (Even(plan)) {
+				point = EvenPlace(plan, id, index);
+				if (plan.ShapeStyle == ParticleShapeStyle::Volume) {
+					const float inward = Unit(SeedOf(id, index, 4));
+					point =
+						point * (plan.Shape == ParticleShape::Sphere ? std::cbrt(inward) : std::sqrt(inward));
+				}
+				if (plan.Shape == ParticleShape::Cylinder && !plan.EvenTurned) point.Y = y;
+				return point * half;
+			}
 			switch (plan.Shape) {
 			case ParticleShape::Sphere:
 				// **Normalised then scaled by a cube root, not by a uniform
@@ -320,7 +373,10 @@ namespace engine::effects {
 				// square root of a vector whose length is now one. Squared
 				// magnitude answers the same question with none, and `sqrt` is
 				// monotonic so the two can never disagree.
-				const Vector3 radial = localPoint.Unit();
+				//
+				// An even round flies apart out of a point as well, where the shape
+				// has no size.
+				const Vector3 radial = Even(plan) ? EvenPlace(plan, id, index) : localPoint.Unit();
 				if (radial.MagnitudeSquared() > 0.0f) {
 					direction = radial;
 				}
@@ -467,7 +523,8 @@ namespace engine::effects {
 				 block.NoiseScrollSpeed == emitter.NoiseScrollSpeed &&
 				 block.RadialAcceleration == emitter.RadialAcceleration &&
 				 block.TangentialAcceleration == emitter.TangentialAcceleration &&
-				 block.Locked == emitter.LockedToPart &&
+				 block.Locked == (emitter.LockedToPart && emitter.TrailOf == ecs::NULL_ENTITY) &&
+				 block.Flicker == emitter.Flicker && block.FlickerRate == emitter.FlickerRate &&
 				 block.FlipbookStartRandom == emitter.FlipbookStartRandom &&
 				 block.Flipbook == emitter.Flipbook && block.FlipbookPlayback == emitter.FlipbookPlayback);
 			if (authoredSame && block.FlipbookRate == rate && block.Frames == frames &&
@@ -487,7 +544,10 @@ namespace engine::effects {
 				block.NoisePhase = NoisePhaseAt(world::WorldPointOf(store, {}), emitter.NoiseFrequency);
 				block.RadialAcceleration = emitter.RadialAcceleration;
 				block.TangentialAcceleration = emitter.TangentialAcceleration;
-				block.Locked = emitter.LockedToPart;
+				// Those laid along another's particles have no place of their emitter's to keep.
+				block.Locked = emitter.LockedToPart && emitter.TrailOf == ecs::NULL_ENTITY;
+				block.Flicker = emitter.Flicker;
+				block.FlickerRate = emitter.FlickerRate;
 				block.FlipbookStartRandom = emitter.FlipbookStartRandom;
 				block.Flipbook = emitter.Flipbook;
 				block.FlipbookPlayback = emitter.FlipbookPlayback;
@@ -547,6 +607,18 @@ namespace engine::effects {
 			else if (block.AlongVelocity)
 				rotation = PackDirection(velocity);
 			return rotation | (cell << 16);
+		}
+
+		// What a particle's flicker leaves of its brightness at its age: a random level
+		// that moves smoothly to the next, `FlickerRate` times a second.
+		float FlickerAt(const EmitterBlock &block, uint32_t id, const ParticleState &state) {
+			const float at = std::max(state.Age, 0.0f) * block.FlickerRate + Unit(SeedOf(id, state.Seed, 22));
+			const uint32_t whole = WholeParticles(at);
+			const float part = std::clamp(at - static_cast<float>(whole), 0.0f, 1.0f);
+			// Far apart, or a neighbour would twinkle the same way a moment later.
+			const auto level = [&](uint32_t beat) { return Unit(SeedOf(id, state.Seed + beat * 7919u, 23)); };
+			const float from = level(whole), to = level(whole + 1);
+			return 1.0f - block.Flicker * (from + (to - from) * part * part * (3.0f - 2.0f * part));
 		}
 
 		// How many steps a flipbook takes before it repeats. The way back of a
@@ -664,7 +736,18 @@ namespace engine::effects {
 
 	// --- the sampled curves --------------------------------------------------
 
+	namespace {
+		// How far a curve's value may be off at an age, between its keypoints as the value is.
+		float EnvelopeAt(const core::NumberSequence &sequence, float age) {
+			core::NumberSequence envelope = sequence;
+			for (uint32_t index = 0; index < envelope.Count; index++)
+				envelope.Keypoints[index].Value = envelope.Keypoints[index].Envelope;
+			return envelope.Evaluate(age);
+		}
+	}
+
 	void SampleCurves(const ParticleEmitter &emitter, ParticleCurves &out, bool solid) {
+		out.Spread = false;
 		for (uint32_t index = 0; index < CURVE_SAMPLES; index++) {
 			// **The last sample is at time 1 and not at 15/16**, which is off by
 			// one in the direction that shows: a size curve ending at zero would
@@ -673,10 +756,26 @@ namespace engine::effects {
 			const float age = static_cast<float>(index) / static_cast<float>(CURVE_SAMPLES - 1);
 
 			out.Size[index] = SampleHeld(emitter.Size.Evaluate(age));
+			out.SizeSpread[index] = std::abs(SampleHeld(EnvelopeAt(emitter.Size, age)));
+			out.Spread = out.Spread || out.SizeSpread[index] > 0.0f;
 			out.Alpha[index] = 1.0f - SampleHeld(emitter.Transparency.Evaluate(age));
 			out.Squash[index] = SampleHeld(emitter.Squash.Evaluate(age));
 			// A mesh's brightness is its glow, and its colour what it reflects.
-			out.Colour[index] = PackRgb(emitter.Colour.Evaluate(age), solid ? 1.0f : emitter.Brightness);
+			out.Colour[index] =
+				PackRgb(emitter.Colour.Evaluate(age), solid ? 1.0f : emitter.Brightness, out.Glow[index]);
+			if (solid) out.Glow[index] = 1.0f;
+		}
+	}
+
+	void HoldToWhite(ParticleCurves &curves) {
+		for (uint32_t index = 0; index < CURVE_SAMPLES; index++) {
+			const float glow = std::exchange(curves.Glow[index], 1.0f);
+			uint32_t held = 0;
+			for (uint32_t shift = 0; shift < 24; shift += 8) {
+				const float channel = static_cast<float>((curves.Colour[index] >> shift) & 0xFFu) * glow;
+				held |= static_cast<uint32_t>(std::min(channel + 0.5f, 255.0f)) << shift;
+			}
+			curves.Colour[index] = held;
 		}
 	}
 
@@ -810,7 +909,8 @@ namespace engine::effects {
 		void RefreshSpawnParentState(const ecs::Store &store, ecs::Entity entity, EmitterSpawnState &state) {
 			state.Half = HalfExtentOf(store, entity);
 			state.Inherited = {};
-			if (state.VelocityInheritance != 0.0f) {
+			// A trail's particles take after the ones they are laid along instead.
+			if (state.VelocityInheritance != 0.0f && !state.Trails) {
 				if (const scene::Motion *motion = ParentMotion(store, entity)) {
 					state.Inherited = motion->Linear * state.VelocityInheritance;
 				}
@@ -836,6 +936,9 @@ namespace engine::effects {
 			state.ShapeStyle = emitter.ShapeStyle;
 			state.ShapeDirection = emitter.ShapeDirection;
 			state.VelocityInheritance = emitter.VelocityInheritance;
+			state.EvenCount = static_cast<uint32_t>(std::max(emitter.EvenCount, 0));
+			state.EvenTurned = emitter.EvenTurned;
+			state.Trails = emitter.TrailOf != ecs::NULL_ENTITY;
 			RefreshSpawnParentState(store, entity, state);
 		}
 
@@ -845,8 +948,55 @@ namespace engine::effects {
 		void RefreshRuntimeState(const ParticleEmitter &emitter, EmitterRuntime &runtime) {
 			runtime.Longest = std::max(emitter.Lifetime.Maximum, 0.0f);
 			runtime.Enabled = emitter.Enabled;
-			runtime.ContinuousRate =
-				emitter.Enabled ? std::max(emitter.Rate, 0.0f) * std::max(emitter.TimeScale, 0.0f) : 0.0f;
+			runtime.ContinuousRate = emitter.Enabled && emitter.TrailOf == ecs::NULL_ENTITY
+										 ? std::max(emitter.Rate, 0.0f) * std::max(emitter.TimeScale, 0.0f)
+										 : 0.0f;
+		}
+	}
+
+	namespace {
+		// Whether an emitter makes particles without being asked for them.
+		bool EmitsByItself(const EmitterBlock &block, const EmitterRuntime &runtime) {
+			return runtime.Enabled && (runtime.ContinuousRate > 0.0f || block.RateOverDistance > 0.0f ||
+									   (block.Source != NO_SLOT && block.TrailRate > 0.0f));
+		}
+
+		// Particles a second that an emitter with `TrailOf` lays along each of the other's.
+		float TrailRateOf(const ParticleEmitter &emitter, bool enabled) {
+			return enabled ? std::max(emitter.Rate, 0.0f) * std::max(emitter.TimeScale, 0.0f) : 0.0f;
+		}
+
+		// How the rows of such an emitter are cut up.
+		struct TrailRows {
+			uint32_t Lanes = 1;
+			uint32_t Each = 1;
+		};
+
+		// A lane for every source particle whose trail can still be seen, its own life over
+		// included, and in it what is laid along one and still there.
+		TrailRows TrailRowsFor(
+			const ParticleEmitter &emitter,
+			float rate,
+			const EmitterBlock &source,
+			const EmitterSpawnState &spawn,
+			uint32_t ceiling
+		) {
+			const float life = std::max(emitter.Lifetime.Maximum, 0.0f);
+			const float sourceLife = std::max(spawn.Lifetime.Maximum, 0.05f);
+			if (emitter.MaxParticles > 0)
+				ceiling = std::min(ceiling, static_cast<uint32_t>(emitter.MaxParticles));
+			TrailRows rows;
+			rows.Each = std::min(WholeParticles(std::ceil(rate * std::min(life, sourceLife))) + 2, ceiling);
+			// Where there is no room for so many, the ones long left behind go first, and only
+			// then does each lane get shorter.
+			const float followed = static_cast<float>(source.Capacity) * (1.0f + life / sourceLife);
+			rows.Lanes = std::clamp(
+				std::min(WholeParticles(std::ceil(followed)), ceiling / rows.Each),
+				std::min(source.Capacity, ceiling),
+				ceiling
+			);
+			rows.Each = std::min(rows.Each, ceiling / rows.Lanes);
+			return rows;
 		}
 	}
 
@@ -988,7 +1138,9 @@ namespace engine::effects {
 	}
 
 	bool EmitParticles(ecs::Store &store, ecs::Entity emitter, uint32_t count) {
-		if (store.Get<ParticleEmitter>(emitter) == nullptr) {
+		const ParticleEmitter *authored = store.Get<ParticleEmitter>(emitter);
+		// One that follows another's particles has no place to make any by itself.
+		if (authored == nullptr || authored->TrailOf != ecs::NULL_ENTITY) {
 			return false;
 		}
 		if (store.Has<InterfaceEmitter>(emitter)) {
@@ -1372,6 +1524,8 @@ namespace engine::effects {
 						slot->Enabled = emitter.Enabled;
 						slot->Configured = true;
 						slot->Refused = false;
+						const bool wasTrail = slot->Trail;
+						slot->Trail = emitter.TrailOf != ecs::NULL_ENTITY;
 
 						if (slot->Index == NO_SLOT || slot->Index >= system->Blocks.size()) {
 							return;
@@ -1387,9 +1541,8 @@ namespace engine::effects {
 						RefreshSpawnState(store, entity, emitter, system->SpawnStates[slot->Index]);
 						const float longest = runtime.Longest;
 						detail::RefreshRuntimeState(emitter, runtime);
-						block.RateOverDistance = emitter.RateOverDistance;
-						const bool continuouslyEmitting = runtime.Enabled && (runtime.ContinuousRate > 0.0f ||
-																			  block.RateOverDistance > 0.0f);
+						block.RateOverDistance = slot->Trail ? 0.0f : emitter.RateOverDistance;
+						const bool continuouslyEmitting = EmitsByItself(block, runtime);
 						if (system->DeviceStepped && !continuouslyEmitting && runtime.Live > 0 &&
 							!runtime.DeviceRetiring) {
 							runtime.DeviceRetiring = true;
@@ -1406,11 +1559,11 @@ namespace engine::effects {
 						// its playback and force fields happened to stay equal.
 						block.Revision++;
 						residentChanged = true;
-						if (block.ParticleLimit != emitter.MaxParticles) {
+						if (block.ParticleLimit != emitter.MaxParticles || wasTrail != slot->Trail) {
 							releaseBlock(*slot);
 							return;
 						}
-						widen(entity, emitter, *slot, std::max(longest, runtime.Longest));
+						if (!slot->Trail) widen(entity, emitter, *slot, std::max(longest, runtime.Longest));
 
 						(void)ApplyAttitude(store, entity, emitter, block);
 						SampleCurves(emitter, block.Curves, block.Solid);
@@ -1535,16 +1688,19 @@ namespace engine::effects {
 				});
 			}
 
-			store.Query<EmitterSlot>().Without<scene::OutsideWorld>().Each([&](ecs::Entity entity,
-																			   EmitterSlot &slot) {
-				if (!slot.Configured) {
-					const ParticleEmitter *emitter = store.Get<ParticleEmitter>(entity);
-					if (emitter == nullptr) {
-						return;
-					}
-					slot.Enabled = emitter->Enabled;
-					slot.Configured = true;
-				}
+			// The block an emitter with `TrailOf` follows, or `NO_SLOT`. Trails are not laid
+			// along trails.
+			const auto sourceOf = [&](const ParticleEmitter &emitter) {
+				if (!store.Alive(emitter.TrailOf)) return NO_SLOT;
+				const EmitterSlot *source = store.Get<EmitterSlot>(emitter.TrailOf);
+				if (source == nullptr || source->Trail || source->Index >= system->Blocks.size())
+					return NO_SLOT;
+				return system->Blocks[source->Index].Capacity > 0 ? source->Index : NO_SLOT;
+			};
+
+			const auto claim = [&](ecs::Entity entity, EmitterSlot &slot) {
+				const ParticleEmitter *trail = slot.Trail ? store.Get<ParticleEmitter>(entity) : nullptr;
+				const uint32_t source = trail == nullptr ? NO_SLOT : sourceOf(*trail);
 
 				const bool eligible = activation == nullptr || activation(store, entity);
 				const bool continuouslyEnabled = slot.Enabled && eligible;
@@ -1554,6 +1710,21 @@ namespace engine::effects {
 				// because disabling must not kill what is already in the air -
 				// `ParticleEmitter::Enabled` carries the argument.
 				bool holds = slot.Index != NO_SLOT && slot.Index < system->Blocks.size();
+				if (holds && source != NO_SLOT) {
+					// One whose source or whose own settings have outgrown its rows starts over.
+					const EmitterBlock &block = system->Blocks[slot.Index];
+					const TrailRows wanted = TrailRowsFor(
+						*trail,
+						TrailRateOf(*trail, continuouslyEnabled),
+						system->Blocks[source],
+						system->SpawnStates[source],
+						system->TrailCeiling
+					);
+					if (wanted.Lanes > block.Lanes || wanted.Each > block.Capacity / block.Lanes) {
+						releaseBlock(slot);
+						holds = false;
+					}
+				}
 				if (!holds && slot.ClearRequested) {
 					slot.ClearRequested = false;
 				}
@@ -1563,7 +1734,7 @@ namespace engine::effects {
 				if (holds) {
 					EmitterBlock &block = system->Blocks[slot.Index];
 					EmitterRuntime &runtime = system->RuntimeStates[slot.Index];
-					if (slot.Refused && retryRefused)
+					if (slot.Refused && retryRefused && trail == nullptr)
 						if (const auto *emitter = store.Get<ParticleEmitter>(entity); emitter != nullptr)
 							widen(entity, *emitter, slot, runtime.Longest);
 					if (runtime.Enabled != continuouslyEnabled) {
@@ -1580,8 +1751,16 @@ namespace engine::effects {
 						residentChanged = true;
 					}
 
-					const bool continuouslyEmitting = continuouslyEnabled && (runtime.ContinuousRate > 0.0f ||
-																			  block.RateOverDistance > 0.0f);
+					if (trail != nullptr) {
+						const float rate = TrailRateOf(*trail, continuouslyEnabled);
+						if (block.Source != source || block.TrailRate != rate) {
+							block.Source = source;
+							block.TrailRate = rate;
+							block.Revision++;
+							residentChanged = true;
+						}
+					}
+					const bool continuouslyEmitting = EmitsByItself(block, runtime);
 					if (system->DeviceStepped && !continuouslyEmitting && runtime.Live > 0 &&
 						!runtime.DeviceRetiring) {
 						runtime.DeviceRetiring = true;
@@ -1730,8 +1909,10 @@ namespace engine::effects {
 					return;
 				}
 				const bool continuouslyEmitting =
-					slot.Enabled && eligible &&
-					((emitter->Rate > 0.0f && emitter->TimeScale > 0.0f) || emitter->RateOverDistance > 0.0f);
+					continuouslyEnabled &&
+					(trail != nullptr ? source != NO_SLOT && TrailRateOf(*trail, true) > 0.0f
+									  : (emitter->Rate > 0.0f && emitter->TimeScale > 0.0f) ||
+											emitter->RateOverDistance > 0.0f);
 				if (!continuouslyEmitting && slot.Requested == 0) {
 					return;
 				}
@@ -1739,7 +1920,19 @@ namespace engine::effects {
 				uint32_t expected = slot.Requested;
 				if (const auto held = system->Reserved.find(entity.Id); held != system->Reserved.end())
 					expected = std::max(expected, held->second);
-				const uint32_t wanted = detail::BlockSizeFor(*emitter, expected, system->BlockCeiling);
+				TrailRows lanes;
+				if (trail != nullptr)
+					lanes = TrailRowsFor(
+						*trail,
+						// Room for a rate that climbs a little.
+						TrailRateOf(*trail, true) * 1.25f,
+						system->Blocks[source],
+						system->SpawnStates[source],
+						system->TrailCeiling
+					);
+				const uint32_t wanted = trail != nullptr
+											? lanes.Lanes * lanes.Each
+											: detail::BlockSizeFor(*emitter, expected, system->BlockCeiling);
 				// **The ceiling is on rows in use, not rows ever made** - which
 				// is what `MAX_EMITTER_SLOTS` has always claimed to be. A free
 				// row costs nothing to take, so it is only a fresh one that has
@@ -1769,7 +1962,13 @@ namespace engine::effects {
 				block.Owner = entity;
 				block.ClaimedAt = claimGeneration;
 				block.ParticleLimit = emitter->MaxParticles;
-				block.RateOverDistance = emitter->RateOverDistance;
+				if (trail != nullptr) {
+					block.Source = source;
+					block.Lanes = lanes.Lanes;
+					block.TrailRate = TrailRateOf(*trail, true);
+				} else {
+					block.RateOverDistance = emitter->RateOverDistance;
+				}
 				block.ForceField = scene::ResolveVectorField(store, entity);
 
 				EmitterRuntime runtime;
@@ -1796,7 +1995,7 @@ namespace engine::effects {
 				// starts" true at every rate. It is not free particles: the debt
 				// is subtracted like any other, so the *steady* rate is unchanged
 				// and only the first particle moves.
-				runtime.Pending = runtime.Enabled && emitter->Rate > 0.0f ? 1.0f : 0.0f;
+				runtime.Pending = runtime.Enabled && emitter->Rate > 0.0f && trail == nullptr ? 1.0f : 0.0f;
 				(void)ApplyAttitude(store, entity, *emitter, block);
 				SampleCurves(*emitter, block.Curves, block.Solid);
 				detail::ApplyPlayback(store, *emitter, block);
@@ -1846,7 +2045,29 @@ namespace engine::effects {
 				slot.Refused = false;
 				layoutChanged = true;
 				residentChanged = true;
+			};
+
+			// Those that follow others come after them, so that they see the blocks they got.
+			static thread_local std::vector<ecs::Entity> trails;
+			trails.clear();
+			store.Query<EmitterSlot>().Without<scene::OutsideWorld>().Each([&](ecs::Entity entity,
+																			   EmitterSlot &slot) {
+				if (!slot.Configured) {
+					const ParticleEmitter *emitter = store.Get<ParticleEmitter>(entity);
+					if (emitter == nullptr) {
+						return;
+					}
+					slot.Enabled = emitter->Enabled;
+					slot.Trail = emitter->TrailOf != ecs::NULL_ENTITY;
+					slot.Configured = true;
+				}
+				if (slot.Trail)
+					trails.push_back(entity);
+				else
+					claim(entity, slot);
 			});
+			for (const ecs::Entity entity : trails)
+				if (EmitterSlot *slot = store.GetMutable<EmitterSlot>(entity)) claim(entity, *slot);
 		}
 		if (newSlotRefusals + newPoolRefusals > 0) {
 			// One diagnostic per refresh, not one formatting and rate-limit lookup
@@ -2076,6 +2297,54 @@ namespace engine::effects {
 			return state;
 		}
 
+		// What a particle looks like at its age. `particle-step.comp` is the device's copy.
+		//
+		// @param animated Whether its flipbook moves, asked once for a block.
+		void Show(
+			const EmitterBlock &block,
+			const scene::FlipbookFacts *timeline,
+			bool animated,
+			const ParticleState &state,
+			ParticleInstance &instance
+		) {
+			instance.Position = state.Position;
+
+			// **One cursor for every curve.** They are all asked about this same age, and
+			// resolving where that age falls is the bulk of what asking costs. See
+			// `CurveCursor`.
+			const float age = state.Lifetime > 0.0f ? state.Age / state.Lifetime : 1.0f;
+			const CurveCursor cursor = CurveAt(age);
+			const auto id = static_cast<uint32_t>(block.Owner.Id);
+
+			float width = SampleCurve(block.Curves.Size, cursor);
+			if (block.Curves.Spread)
+				width = std::max(
+					width + SampleCurve(block.Curves.SizeSpread, cursor) *
+								(Unit(SeedOf(id, state.Seed, 21)) * 2.0f - 1.0f),
+					0.0f
+				);
+			const float squash = SampleCurve(block.Curves.Squash, cursor);
+
+			// Squash stretches one axis and shrinks the other, so the particle's area is
+			// roughly kept - a squash that only stretched would make a flattening particle
+			// grow.
+			instance.Size = PackParticleSize(
+				width * (squash < 0.0f ? 1.0f - squash : 1.0f / (1.0f + squash)),
+				width * (squash > 0.0f ? 1.0f + squash : 1.0f / (1.0f - squash))
+			);
+
+			const uint32_t phase = state.Rotation >> 16;
+			const uint32_t cell =
+				animated ? FlipbookCell(block, timeline, state.Age, state.Lifetime, phase) : 0u;
+			instance.RotationAndCell =
+				AttitudeOf(block, state.Rotation & 0xFFFFu, cell, phase, state.Velocity);
+			instance.Colour = WithAlpha(
+				SampleColourCurve(block.Curves.Colour, cursor), SampleCurve(block.Curves.Alpha, cursor)
+			);
+			instance.Glow = SampleCurve(block.Curves.Glow, cursor);
+			if (block.Flicker > 0.0f) instance.Glow *= FlickerAt(block, id, state);
+		}
+
 		// Puts a newborn particle where its burst starts, if it is one of `births`'.
 		void PlaceBirth(
 			const std::vector<ParticleBirths> &births,
@@ -2129,6 +2398,65 @@ namespace engine::effects {
 		return true;
 	}
 
+	namespace {
+		// Gives a trail the particles its source's laid on their way through this step. The
+		// device does it at the start of the step instead, in `particle-emission.comp`.
+		//
+		// Which of them are due follows from the age of the one they are laid along, so
+		// nothing has to be remembered for each.
+		void LayTrail(
+			ParticleSystem &system,
+			const scene::TextureCatalogue *textures,
+			size_t index,
+			float delta,
+			ParticleStatistics &counted
+		) {
+			const EmitterBlock &block = system.Blocks[index];
+			EmitterRuntime &runtime = system.RuntimeStates[index];
+			if (block.Capacity == 0 || block.Source >= system.Blocks.size() || !(block.TrailRate > 0.0f) ||
+				block.First + block.Capacity > system.Capacity)
+				return;
+			const EmitterBlock &source = system.Blocks[block.Source];
+			const EmitterSpawnState &spawn = system.SpawnStates[index];
+			const auto id = static_cast<uint32_t>(block.Owner.Id);
+			const scene::FlipbookFacts *const timeline = TimelineOf(textures, block);
+			const bool animated =
+				!block.Solid && std::min<uint32_t>(block.Frames, FlipbookCells(block.Flipbook)) > 1;
+			for (uint32_t at = 0; at < system.RuntimeStates[block.Source].Live; at++) {
+				const ParticleState &along = system.States[source.First + at];
+				const float from = std::max(along.Age - delta, 0.0f);
+				const float phase = Unit(SeedOf(id, along.Seed, 16));
+				const uint32_t last = WholeParticles(along.Age * block.TrailRate + phase);
+				for (uint32_t birth = WholeParticles(from * block.TrailRate + phase); birth <= last;
+					 birth++) {
+					const uint32_t particle = along.Seed * TRAIL_NUMBERS + birth;
+					// Each falls somewhere in its own share of the second, or they would lie
+					// like beads on a string.
+					const float when = (static_cast<float>(birth) - phase + Unit(SeedOf(id, particle, 17))) /
+									   block.TrailRate;
+					if (when < from || when >= along.Age) continue;
+					if (runtime.Live >= block.Capacity) {
+						counted.SpawnsDropped++;
+						continue;
+					}
+					const uint32_t row = block.First + runtime.Live;
+					const float since = along.Age - when;
+					ParticleState &state = system.States[row];
+					state = BirthOf(block, spawn, id, particle);
+					state.Velocity = state.Velocity + along.Velocity * spawn.VelocityInheritance;
+					state.Position = along.Position - along.Velocity * since +
+									 (state.Position - block.Frame.Position) + state.Velocity * since;
+					state.Age = since;
+					if (state.Age >= state.Lifetime) continue;
+					Show(block, timeline, animated, state, system.Instances[row]);
+					runtime.Live++;
+					runtime.Idle = 0.0f;
+					counted.Emitted++;
+				}
+			}
+		}
+	}
+
 	namespace detail {
 		ParticleStatistics
 		StepPool(ParticleSystem &system, const scene::TextureCatalogue *textures, float delta) {
@@ -2167,7 +2495,6 @@ namespace engine::effects {
 								continue;
 							}
 
-							const auto slot = static_cast<uint32_t>(index);
 							const float scaled = delta;
 
 							// **The block's own terms, resolved once rather than per
@@ -2214,26 +2541,6 @@ namespace engine::effects {
 
 								Integrate(block, damping, push, scaled, state);
 								ParticleInstance &instance = instances[row];
-								instance.Position = state.Position;
-
-								// **One cursor for four curves.** `Size`, `Squash`,
-								// `Alpha` and `Colour` are all asked about this same
-								// age, and resolving where that age falls is the bulk of
-								// what asking costs. See `CurveCursor`.
-								const float age = state.Lifetime > 0.0f ? state.Age / state.Lifetime : 1.0f;
-								const CurveCursor cursor = CurveAt(age);
-
-								const float width = SampleCurve(block.Curves.Size, cursor);
-								const float squash = SampleCurve(block.Curves.Squash, cursor);
-
-								// Squash stretches one axis and shrinks the other, so the
-								// particle's area is roughly kept - a squash that only
-								// stretched would make a flattening particle grow.
-								instance.Size = PackParticleSize(
-									width * (squash < 0.0f ? 1.0f - squash : 1.0f / (1.0f + squash)),
-									width * (squash > 0.0f ? 1.0f + squash : 1.0f / (1.0f - squash))
-								);
-
 								// **Wrapped in sixteen-bit integer arithmetic**, which is
 								// the whole reason the rotation is stored as a turn rather
 								// than as an angle: adding past 65,535 wraps to zero for
@@ -2246,19 +2553,8 @@ namespace engine::effects {
 										static_cast<int32_t>(state.Rotation & 0xFFFFu) + turned
 									)) &
 									0xFFFFu;
-
-								const uint32_t phase = state.Rotation >> 16;
-								const uint32_t cell =
-									animated ? FlipbookCell(block, timeline, state.Age, state.Lifetime, phase)
-											 : 0u;
-								state.Rotation = rotation | (phase << 16);
-								instance.RotationAndCell =
-									AttitudeOf(block, rotation, cell, phase, state.Velocity);
-								instance.Colour = WithAlpha(
-									SampleColourCurve(block.Curves.Colour, cursor),
-									SampleCurve(block.Curves.Alpha, cursor)
-								);
-								instance.Slot = slot;
+								state.Rotation = rotation | (state.Rotation & 0xFFFF0000u);
+								Show(block, timeline, animated, state, instance);
 							}
 
 							runtime.Live = live;
@@ -2307,7 +2603,8 @@ namespace engine::effects {
 					// rows and go on drawing its capacity in quads with no extent
 					// for as long as the emitter existed.
 					runtime.Idle += delta;
-					if (!runtime.Enabled && runtime.Live == 0) {
+					const bool lost = system.SpawnStates[index].Trails && block.Source == NO_SLOT;
+					if ((!runtime.Enabled || lost) && runtime.Live == 0) {
 						system.RefreshRequested = true;
 					}
 
@@ -2376,15 +2673,6 @@ namespace engine::effects {
 							const uint32_t cells =
 								std::min<uint32_t>(block.Frames, FlipbookCells(block.Flipbook));
 
-							// A newborn particle is at the head of every curve, so
-							// its size and its colour are the block's first sample
-							// and the same for all of them.
-							const uint32_t bornSize =
-								PackParticleSize(block.Curves.Size[0], block.Curves.Size[0]);
-							const uint32_t bornColour =
-								WithAlpha(block.Curves.Colour[0], block.Curves.Alpha[0]);
-							const uint32_t bornSlot = plan.Block;
-
 							for (uint32_t spawn = 0; spawn < plan.Owed; spawn++) {
 								// The host fallback knows exactly when a particle
 								// dies and keeps live rows as a compact prefix. The
@@ -2414,17 +2702,7 @@ namespace engine::effects {
 								// The ageing pass has not seen this particle yet, so
 								// its first frame is written here.
 								ParticleInstance &instance = instances[row];
-								instance.Position = state.Position;
-								instance.Slot = bornSlot;
-								const uint32_t phase = state.Rotation >> 16;
-								const uint32_t cell =
-									cells > 1 && !block.Solid
-										? FlipbookCell(block, timeline, 0.0f, state.Lifetime, phase)
-										: 0u;
-								instance.RotationAndCell =
-									AttitudeOf(block, state.Rotation & 0xFFFFu, cell, phase, state.Velocity);
-								instance.Size = bornSize;
-								instance.Colour = bornColour;
+								Show(block, timeline, cells > 1 && !block.Solid, state, instance);
 
 								runtime.Live++;
 							}
@@ -2433,6 +2711,11 @@ namespace engine::effects {
 					SPAWN_MINIMUM
 				);
 			}
+
+			// After every other particle has moved and been born, because these are born along
+			// the way others have just gone.
+			for (size_t index = 0; index < system.SpawnStates.size(); index++)
+				if (system.SpawnStates[index].Trails) LayTrail(system, textures, index, delta, counted);
 
 			// Summed after the dispatch rather than during it, which is the reason
 			// the block counters are per block: an atomic incremented once a birth
@@ -2510,8 +2793,7 @@ namespace engine::effects {
 				}
 				EmitterRuntime &runtime = system->RuntimeStates[index];
 				const EmitterBlock &block = system->Blocks[index];
-				const bool continuouslyEmitting =
-					runtime.Enabled && (runtime.ContinuousRate > 0.0f || block.RateOverDistance > 0.0f);
+				const bool continuouslyEmitting = EmitsByItself(block, runtime);
 				if (!runtime.DeviceRetiring || continuouslyEmitting) {
 					system->RetiringBlocks.erase(
 						system->RetiringBlocks.begin() + static_cast<std::ptrdiff_t>(at - 1)

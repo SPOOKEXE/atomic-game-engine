@@ -125,11 +125,22 @@ namespace engine::effects {
 				writer.WriteBool(emitter.LockedToPart);
 				writer.WriteBool(emitter.Enabled);
 				writer.WriteBool(emitter.Additive);
-				// The second bit says that a fade follows, so an emitter without one is written
-				// as it was before there was a fade.
+				// The second bit says that a fade follows, the third that what flickers, is even
+				// or trails does, so an emitter without them is written as it was before them.
 				const bool fades = emitter.DepthFade > 0.0f;
-				writer.WriteUInt8((emitter.SoftParticles ? 1 : 0) | (fades ? 2 : 0));
+				const ParticleEmitter plain;
+				const bool more = emitter.Flicker != plain.Flicker ||
+								  emitter.FlickerRate != plain.FlickerRate || emitter.EvenCount != 0 ||
+								  emitter.EvenTurned || emitter.TrailOf != ecs::NULL_ENTITY;
+				writer.WriteUInt8((emitter.SoftParticles ? 1 : 0) | (fades ? 2 : 0) | (more ? 4 : 0));
 				if (fades) writer.WriteFloat(emitter.DepthFade);
+				if (more) {
+					writer.WriteFloat(emitter.Flicker);
+					writer.WriteFloat(emitter.FlickerRate);
+					writer.WriteInt32(emitter.EvenCount);
+					writer.WriteBool(emitter.EvenTurned);
+					writer.WriteUInt64(emitter.TrailOf.Id);
+				}
 			}
 		}
 
@@ -192,6 +203,13 @@ namespace engine::effects {
 				const uint8_t soft = reader.ReadUInt8();
 				emitter.SoftParticles = (soft & 1) != 0;
 				if ((soft & 2) != 0) number(emitter.DepthFade, 0.0f, 100.0f);
+				if ((soft & 4) != 0) {
+					number(emitter.Flicker, 0.0f, 1.0f);
+					number(emitter.FlickerRate, 0.0f, 1000.0f);
+					emitter.EvenCount = std::clamp(reader.ReadInt32(), 0, MAX_EVEN_COUNT);
+					emitter.EvenTurned = reader.ReadBool();
+					emitter.TrailOf = ecs::Entity{reader.ReadUInt64()};
+				}
 			}
 		}
 

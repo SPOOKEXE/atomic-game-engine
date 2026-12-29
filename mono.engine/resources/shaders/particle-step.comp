@@ -55,18 +55,19 @@ const uint STATE_AGE = 3u;
 const uint STATE_LIFETIME = 4u;
 const uint STATE_OFFSET = 5u;
 const uint STATE_SPIN = 8u;
+const uint STATE_SEED = 9u;
 const uint STATE_POSITION = 10u;
 const uint STATE_GENERATION = 13u;
 const uint STATE_ROTATION = 14u;
 
 // ParticleInstance, seven words: position xyz, size, rotation and cell, colour,
-// slot. The last word is the sixteen-bit slot and its sixteen bits of padding.
+// what the colour is multiplied by.
 const uint INSTANCE_WORDS = 7u;
 const uint INSTANCE_POSITION = 0u;
 const uint INSTANCE_SIZE = 3u;
 const uint INSTANCE_ROTATION = 4u;
 const uint INSTANCE_COLOUR = 5u;
-const uint INSTANCE_SLOT = 6u;
+const uint INSTANCE_GLOW = 6u;
 
 // One block's parameters, in a table indexed by block rather than by draw.
 //
@@ -76,7 +77,7 @@ const uint INSTANCE_SLOT = 6u;
 // when layout or material grouping changes. Staging all of it every frame is
 // thirty-nine megabytes at the roadmap's hundred thousand emitters, which is
 // more than the whole particle pool used to cost. See `particle-scatter.comp`.
-const uint PARAM_WORDS = 75u;
+const uint PARAM_WORDS = 81u;
 const uint PARAM_ROTATION = 0u;  // xyzw, the emitter frame's turn
 const uint PARAM_POSITION = 4u;  // xyz
 const uint PARAM_ACCELERATION = 7u;  // xyz
@@ -84,12 +85,13 @@ const uint PARAM_DRAG = 10u;
 const uint PARAM_FIRST = 11u;  // this block's first slot in the state pool
 const uint PARAM_CAPACITY = 12u;
 // bit 0 locked, bit 1 fixed cell, bit 2 random playback phase, bit 3 follows its
-// velocity, bit 4 a mesh
+// velocity, bit 4 a mesh, bit 5 sizes that differ, bit 6 even rounds that are turned
 const uint PARAM_FLAGS = 13u;
 const uint PARAM_CELLS = 14u;
 const uint PARAM_PLAYBACK = 15u;  // 0 loop, 1 one-shot, 2 ping-pong, 3 random
 const uint PARAM_RATE = 16u;  // flipbook frames a second
 const uint PARAM_GENERATION = 17u;  // which tenancy of the pool rows this is
+const uint PARAM_OWNER = 24u;
 const uint PARAM_MAX_SPEED = 18u;
 const uint PARAM_NOISE_STRENGTH = 19u;
 const uint PARAM_NOISE_FREQUENCY = 20u;
@@ -108,16 +110,19 @@ const uint PARAM_FIELD_FLAGS = 69u;
 const uint PARAM_TIMELINE_OFFSET = 70u;
 const uint PARAM_TIMELINE_SCALE = 71u;
 const uint PARAM_NOISE_PHASE = 72u;  // xyz, what the world's origin adds to each angle
+const uint PARAM_FLICKER = 80u;  // how far, and how often a second, as two halves
 
-// The four sixteen-sample curves, in a table indexed by block. Declared as
-// words rather than floats because the colour curve is packed RGB and the other
-// three are floats; one table with one stride beats two of each.
+// The sixteen-sample curves, in a table indexed by block. Declared as words
+// rather than floats because the colour curve is packed RGB, the last is two
+// halves, what the colour is multiplied by and how far sizes differ, and the
+// others are floats; one table with one stride beats two of each.
 const uint CURVE_SIZE = 16u;
-const uint CURVE_WORDS = 64u;
+const uint CURVE_WORDS = 80u;
 const uint CURVE_OF_SIZE = 0u;
 const uint CURVE_OF_ALPHA = 16u;
 const uint CURVE_OF_SQUASH = 32u;
 const uint CURVE_OF_COLOUR = 48u;
+const uint CURVE_OF_GLOW = 64u;
 
 // One resident work item: emitter block and particle state row. Its own index
 // is the destination row in the sorted instance stream.
@@ -140,6 +145,7 @@ layout(set = 2, binding = 0) uniform Step {
 // --- the pieces --------------------------------------------------------------
 
 #include "particle-direction.glsl"
+#include "particle-random.glsl"
 
 float BlockFloat(uint base, uint word) { return uintBitsToFloat(params.words[base + word]); }
 uint BlockUint(uint base, uint word) { return params.words[base + word]; }
@@ -257,6 +263,25 @@ float SampleCurve(uint base, uint curve, Cursor cursor) {
 	float low = uintBitsToFloat(curves.words[base + curve + cursor.low]);
 	float high = uintBitsToFloat(curves.words[base + curve + cursor.high]);
 	return low + (high - low) * cursor.fraction;
+}
+
+// x: what the colour is multiplied by. y: how much larger or smaller one may be.
+vec2 SampleGlow(uint base, Cursor cursor) {
+	return mix(
+		unpackHalf2x16(curves.words[base + CURVE_OF_GLOW + cursor.low]),
+		unpackHalf2x16(curves.words[base + CURVE_OF_GLOW + cursor.high]),
+		cursor.fraction
+	);
+}
+
+// `FlickerAt` in `ParticleSystem.cpp` is the host's copy.
+float FlickerAt(vec2 flicker, uint owner, uint seed, float age) {
+	float at = max(age, 0.0) * flicker.y + Unit(owner, seed, 22u);
+	uint whole = uint(at);
+	float part = clamp(at - float(whole), 0.0, 1.0);
+	float from = Unit(owner, seed + whole * 7919u, 23u);
+	float to = Unit(owner, seed + (whole + 1u) * 7919u, 23u);
+	return 1.0 - flicker.x * (from + (to - from) * part * part * (3.0 - 2.0 * part));
 }
 
 // The packed-RGB lerp, in fixed point, exactly as `SampleColourAt` does it: an
@@ -400,8 +425,6 @@ void main() {
 	uint stateAt = stateRow * STATE_WORDS;
 	uint instanceAt = destination * INSTANCE_WORDS;
 
-	instances.words[instanceAt + INSTANCE_SLOT] = block;
-
 	// **The generation before the lifetime**, because a row this block has
 	// only just been handed may hold a live particle of whoever had it last.
 	// The host bumps the number when it takes the rows rather than clearing
@@ -483,7 +506,11 @@ void main() {
 
 	Cursor cursor = CurveAt(age / lifetime);
 
+	vec2 glow = SampleGlow(curveAt, cursor);
+	uint owner = BlockUint(base, PARAM_OWNER);
+	uint seed = states.words[stateAt + STATE_SEED];
 	float width = SampleCurve(curveAt, CURVE_OF_SIZE, cursor);
+	if ((flags & 32u) != 0u) width = max(width + glow.y * (Unit(owner, seed, 21u) * 2.0 - 1.0), 0.0);
 	float squash = SampleCurve(curveAt, CURVE_OF_SQUASH, cursor);
 
 	// Squash stretches one axis and shrinks the other, so the particle's area
@@ -513,4 +540,8 @@ void main() {
 	uint colour = SampleColour(curveAt, cursor);
 	uint alpha = uint(clamp(SampleCurve(curveAt, CURVE_OF_ALPHA, cursor), 0.0, 1.0) * 255.0 + 0.5);
 	instances.words[instanceAt + INSTANCE_COLOUR] = (colour & 0x00FFFFFFu) | (alpha << 24u);
+
+	vec2 flicker = unpackHalf2x16(BlockUint(base, PARAM_FLICKER));
+	if (flicker.x > 0.0) glow.x *= FlickerAt(flicker, owner, seed, age);
+	instances.words[instanceAt + INSTANCE_GLOW] = floatBitsToUint(glow.x);
 }

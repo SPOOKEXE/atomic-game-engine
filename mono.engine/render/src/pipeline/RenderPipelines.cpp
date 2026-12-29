@@ -999,7 +999,7 @@ namespace engine::render {
 				{0, sizeof(effects::ParticleInstance), SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0},
 			};
 
-			// **Three of the four are unsigned integers rather than floats**,
+			// **Three of the five are unsigned integers rather than floats**,
 			// because that is what they are: a packed size, a packed rotation and
 			// cell, and an RGBA8 colour. Declaring them as floats would make the
 			// driver convert bits that are not a float, which is not a slow path -
@@ -1012,7 +1012,7 @@ namespace engine::render {
 				 SDL_GPU_VERTEXELEMENTFORMAT_UINT,
 				 offsetof(effects::ParticleInstance, RotationAndCell)},
 				{3, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, Colour)},
-				{4, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, Slot)},
+				{4, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, offsetof(effects::ParticleInstance, Glow)},
 			};
 
 			SDL_GPUColorTargetDescription particleTarget{};
@@ -1296,7 +1296,7 @@ namespace engine::render {
 			{1, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, Size)},
 			{2, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, RotationAndCell)},
 			{3, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, Colour)},
-			{4, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, Slot)},
+			{4, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, offsetof(effects::ParticleInstance, Glow)},
 		};
 		SDL_GPUColorTargetDescription particleTarget{};
 		particleTarget.format = colour;

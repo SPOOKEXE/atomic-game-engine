@@ -103,7 +103,7 @@ namespace engine::effects {
 
 	// One emitter's curves, sampled flat.
 	//
-	// **256 bytes, against about a kilobyte for the four sequences it comes
+	// **384 bytes, against about a kilobyte for the four sequences it comes
 	// from**, and the saving is not the point - the point is that reading it is an
 	// index rather than a scan. The step does this four times per particle per
 	// frame.
@@ -112,6 +112,9 @@ namespace engine::effects {
 	struct ParticleCurves {
 		// Width in metres at each sixteenth of a life.
 		float Size[CURVE_SAMPLES] = {};
+
+		// How much wider or narrower than that one particle may be, in metres.
+		float SizeSpread[CURVE_SAMPLES] = {};
 
 		// Alpha - one minus transparency - at each. **Stored as opacity rather
 		// than as transparency**, because that is what the packed colour needs and
@@ -129,6 +132,13 @@ namespace engine::effects {
 		// clamps, and doing it sixteen times per emitter beats doing it once per
 		// particle.
 		uint32_t Colour[CURVE_SAMPLES] = {};
+
+		// What that is multiplied by. One, unless the colour is brighter than white:
+		// then its strongest channel, and `Colour` is the hue alone.
+		float Glow[CURVE_SAMPLES] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+
+		// Whether any `SizeSpread` is not zero.
+		bool Spread = false;
 	};
 
 	// Samples one emitter's curves.
@@ -137,6 +147,9 @@ namespace engine::effects {
 	// @param out     Filled in.
 	// @param solid   For a mesh, whose glow is lit apart: the colour is not brightened.
 	void SampleCurves(const ParticleEmitter &emitter, ParticleCurves &out, bool solid = false);
+
+	// Takes what is brighter than white back to it, for a picture that has no more.
+	void HoldToWhite(ParticleCurves &curves);
 
 	// Reads a sampled curve at a normalised age, interpolating between samples.
 	//
@@ -192,7 +205,9 @@ namespace engine::effects {
 		// sampled from the much wider authored component when it changes.
 		//@{
 		bool Enabled = true;
-		bool Configured = false;
+		bool Configured : 1 = false;
+		// Whether it lays its particles along another's, so has to be seen to after it.
+		bool Trail : 1 = false;
 		//@}
 
 		// Whether the next refresh invalidates every particle in the block.
@@ -360,6 +375,23 @@ namespace engine::effects {
 		bool AlongVelocity = false;
 		//@}
 
+		// For an emitter with `TrailOf`: the block whose particles it lays its own along,
+		// or `NO_SLOT` while that has none, and how many a second along each.
+		//
+		// Its rows are cut into `Lanes` equal lanes. The particles laid along one source
+		// particle take turns in one of them, so none pushes out those of another.
+		//@{
+		uint32_t Source = NO_SLOT;
+		uint32_t Lanes = 0;
+		float TrailRate = 0.0f;
+		//@}
+
+		// `ParticleEmitter::Flicker` and `FlickerRate`.
+		//@{
+		float Flicker = 0.0f;
+		float FlickerRate = 0.0f;
+		//@}
+
 		// Which refresh last saw the emitter that owns this block.
 		//
 		// A generation stamp avoids a separate strided write over all blocks just
@@ -455,6 +487,15 @@ namespace engine::effects {
 		float SpreadY = 0.0f;
 		float ShapePartial = 0.0f;
 		float VelocityInheritance = 0.0f;
+
+		// `ParticleEmitter::EvenCount` and `EvenTurned`.
+		//@{
+		uint32_t EvenCount = 0;
+		bool EvenTurned = false;
+		//@}
+
+		// Whether they are laid along another emitter's particles.
+		bool Trails = false;
 
 		ParticleShape Shape = ParticleShape::Box;
 		ParticleShapeStyle ShapeStyle = ParticleShapeStyle::Volume;
@@ -819,6 +860,9 @@ namespace engine::effects {
 		// A block is `Rate * max Lifetime` rounded up and capped here, so one
 		// emitter with a runaway rate cannot take the whole pool.
 		uint32_t BlockCeiling = 4096;
+
+		// The same for an emitter with `TrailOf`, which has the particles of many trails.
+		uint32_t TrailCeiling = 65536;
 
 		// What the last step did.
 		ParticleStatistics Statistics;

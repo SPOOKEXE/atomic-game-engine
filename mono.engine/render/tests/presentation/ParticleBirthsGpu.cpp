@@ -22,6 +22,7 @@
 #include <cmath>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.particlebirthsgpu")
@@ -64,15 +65,17 @@ namespace {
 	}
 
 	// The same pixels from the host's own particles: a square each, facing the camera.
-	std::vector<bool> Expected(const effects::ParticleSystem &pool, const scene::Camera &camera, float size) {
+	std::vector<bool> Expected(const effects::ParticleSystem &pool, const scene::Camera &camera) {
 		const auto width = static_cast<float>(BIRTH_TARGET.Width);
 		const auto height = static_cast<float>(BIRTH_TARGET.Height);
 		std::vector<bool> pixels(size_t(BIRTH_TARGET.Width) * BIRTH_TARGET.Height);
 		const float scale = height * 0.5f / std::tan(camera.FieldOfViewRadians * 0.5f);
 		for (size_t block = 0; block < pool.Blocks.size(); ++block)
 			for (uint32_t row = 0; row < pool.RuntimeStates[block].Live; ++row) {
-				const core::Vector3 at = pool.States[pool.Blocks[block].First + row].Position;
-				const float metre = scale / -at.Z, half = size * 0.5f * metre;
+				const uint32_t particle = pool.Blocks[block].First + row;
+				const core::Vector3 at = pool.States[particle].Position;
+				const float metre = scale / -at.Z;
+				const float half = effects::UnpackParticleWidth(pool.Instances[particle].Size) * 0.5f * metre;
 				const float x = width * 0.5f + at.X * metre, y = height * 0.5f - at.Y * metre;
 				for (int down = int(std::ceil(y - half - 0.5f)); float(down) + 0.5f < y + half; ++down)
 					for (int across = int(std::ceil(x - half - 0.5f)); float(across) + 0.5f < x + half;
@@ -109,6 +112,12 @@ namespace {
 		ecs::Entity Emitter;
 		render::View View;
 		render::ParticleFrame Particles;
+
+		ecs::Entity Add() {
+			const ecs::Entity made = Store.CreateInstance(ecs::Classes::Find(core::Name("ParticleEmitter")));
+			REQUIRE(Store.SetParent(made, Store.ParentOf(Emitter)));
+			return made;
+		}
 
 		// `rows` is what the pool begins with. With `reserved` the emitter has room for as many
 		// from the start: out of room, a host drops the new and a device the old.
@@ -186,7 +195,7 @@ TEST_CASE("a burst placed in the world is born there on the device", "[render][g
 			drawn = Covered(empty, device.Step(STEP));
 			host.Simulate(STEP);
 		}
-		expected = Expected(*host.Store.Resource<effects::ParticleSystem>(), device.View.Camera, 0.6f);
+		expected = Expected(*host.Store.Resource<effects::ParticleSystem>(), device.View.Camera);
 	};
 	step(20);
 	CHECK(Count(drawn) > 100);
@@ -270,8 +279,7 @@ TEST_CASE(
 			drawn = Covered(empty, device.Step(STEP));
 			host.Simulate(STEP);
 		}
-		const auto expected =
-			Expected(*host.Store.Resource<effects::ParticleSystem>(), device.View.Camera, 0.6f);
+		const auto expected = Expected(*host.Store.Resource<effects::ParticleSystem>(), device.View.Camera);
 		INFO("drawn " << Count(drawn) << ", expected " << Count(expected));
 		CHECK(Count(expected) > 1'000);
 		CHECK(Apart(drawn, expected) * 6 < Count(expected));
@@ -303,7 +311,7 @@ TEST_CASE(
 			host.Simulate(STEP);
 		}
 		const auto &pool = *host.Store.Resource<effects::ParticleSystem>();
-		const std::vector<bool> expected = Expected(pool, device.View.Camera, 0.6f);
+		const std::vector<bool> expected = Expected(pool, device.View.Camera);
 		INFO(
 			what << ": alive " << pool.RuntimeStates[0].Live << ", rows " << pool.Blocks[0].Capacity
 				 << ", drawn on " << Count(drawn) << " pixels of " << Count(expected) << ", apart on "
@@ -421,4 +429,226 @@ TEST_CASE("a flipbook shows the same frames from the device as from the host", "
 	};
 	check(effects::FlipbookMode::PingPong, true, false);
 	check(effects::FlipbookMode::Random, false, true);
+}
+
+TEST_CASE(
+	"a trail lies along the same paths on the device as on the host", "[render][gpu][particles][trails]"
+) {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	constexpr float STEP = 1.0f / 60.0f;
+	Puffs device(fixture, true, 211, 16'384, 12), host(fixture, false, 212, 16'384, 12);
+	const CapturedImage empty = Draw(fixture, device.View);
+	const auto step = [&](int ticks, const char *what) {
+		std::vector<bool> drawn;
+		for (int tick = 0; tick < ticks; ++tick) {
+			drawn = Covered(empty, device.Step(STEP));
+			host.Simulate(STEP);
+		}
+		const auto expected = Expected(*host.Store.Resource<effects::ParticleSystem>(), device.View.Camera);
+		INFO(
+			what << ": drawn on " << Count(drawn) << " pixels of " << Count(expected) << ", apart on "
+				 << Apart(drawn, expected)
+		);
+		CHECK(Apart(drawn, expected) * 6 < Count(expected));
+		return Count(drawn);
+	};
+	// Two rounds of six even ways out of the middle, that slow down and sag, and sparks of
+	// all sizes along them.
+	ecs::Entity trails[2];
+	for (Puffs *world : {&device, &host}) {
+		auto &settings = *world->Store.GetMutable<effects::ParticleEmitter>(world->Emitter);
+		settings.Rate = 0.0f;
+		settings.Shape = effects::ParticleShape::Sphere;
+		settings.EvenCount = 6;
+		settings.EvenTurned = true;
+		settings.SpreadAngle = {0.0f, 0.0f};
+		settings.Speed = core::NumberRange{6.0f};
+		settings.Drag = 1.5f;
+		settings.Acceleration = {0.0f, -2.0f, 0.0f};
+		settings.Lifetime = core::NumberRange{1.0f};
+		settings.Size = core::NumberSequence{0.2f};
+		const ecs::Entity trail = world->Add();
+		trails[world == &host] = trail;
+		auto &sparks = *world->Store.GetMutable<effects::ParticleEmitter>(trail);
+		sparks.TrailOf = world->Emitter;
+		sparks.Rate = 60.0f;
+		sparks.Lifetime = core::NumberRange{0.6f, 0.8f};
+		sparks.Speed = core::NumberRange{0.0f, 0.3f};
+		sparks.SpreadAngle = {180.0f, 180.0f};
+		sparks.LightInfluence = 0.0f;
+		sparks.VelocityInheritance = 0.1f;
+		sparks.Size = core::NumberSequence{0.3f};
+		for (uint32_t key = 0; key < sparks.Size.Count; ++key)
+			sparks.Size.Keypoints[key].Envelope = 0.2f;
+		REQUIRE(
+			effects::EmitParticlesAt(
+				world->Store, world->Emitter, 12, {{0.0f, 1.0f, -9.0f}, {}, ecs::NULL_ENTITY, true}
+			)
+		);
+	}
+	const size_t early = step(15, "on their way");
+	const size_t late = step(30, "slowing down");
+	CHECK(late > early);
+	// The sparks fall behind and outlive what they were laid along, and then fade.
+	CHECK(step(30, "the stars are out") > 200);
+	for (int tick = 0; tick < 60; ++tick) {
+		(void)device.Step(STEP);
+		host.Simulate(STEP);
+	}
+	CHECK(Count(Covered(empty, device.Step(STEP))) == 0);
+	host.Simulate(STEP);
+
+	// A second burst with other trails, for the rows of the first are free again.
+	for (Puffs *world : {&device, &host}) {
+		world->Store.GetMutable<effects::ParticleEmitter>(trails[world == &host])->Rate = 120.0f;
+		REQUIRE(
+			effects::EmitParticlesAt(
+				world->Store, world->Emitter, 6, {{0.0f, 0.0f, -9.0f}, {}, ecs::NULL_ENTITY, true}
+			)
+		);
+	}
+	step(40, "a second burst");
+}
+
+TEST_CASE(
+	"a particle brighter than white shows it, and flickers as the host says",
+	"[render][gpu][particles][trails]"
+) {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	constexpr float STEP = 1.0f / 60.0f;
+	uint32_t world = 213;
+	// How bright the picture is in the middle of each particle that lies alone, beside what
+	// the host says it is multiplied by.
+	const auto levels = [&](float brightness, float flicker) {
+		Puffs device(fixture, true, world), host(fixture, false, world + 1);
+		world += 2;
+		for (Puffs *one : {&device, &host}) {
+			auto &settings = *one->Store.GetMutable<effects::ParticleEmitter>(one->Emitter);
+			settings.Colour = core::ColorSequence{core::Color3{1.0f, 0.5f, 0.25f}};
+			// Nearly clear, so that more than white is still not all the picture can show.
+			settings.Transparency = core::NumberSequence{0.9f};
+			settings.Brightness = brightness;
+			settings.Flicker = flicker;
+			settings.FlickerRate = 4.0f;
+			settings.Size = core::NumberSequence{0.4f};
+			settings.Speed = core::NumberRange{2.0f, 5.0f};
+		}
+		CapturedImage drawn;
+		for (int tick = 0; tick < 45; ++tick) {
+			drawn = device.Step(STEP);
+			host.Simulate(STEP);
+		}
+		const auto &pool = *host.Store.Resource<effects::ParticleSystem>();
+		const float metres =
+			float(BIRTH_TARGET.Height) * 0.5f / std::tan(device.View.Camera.FieldOfViewRadians * 0.5f);
+		std::vector<core::Vector3> middles;
+		for (uint32_t row = 0; row < pool.RuntimeStates[0].Live; ++row) {
+			const core::Vector3 at = pool.States[pool.Blocks[0].First + row].Position;
+			middles.push_back(
+				{float(BIRTH_TARGET.Width) * 0.5f - at.X / at.Z * metres,
+				 float(BIRTH_TARGET.Height) * 0.5f + at.Y / at.Z * metres,
+				 0.4f / -at.Z * metres}
+			);
+		}
+		std::vector<std::pair<float, float>> found;
+		for (size_t row = 0; row < middles.size(); ++row) {
+			const float x = middles[row].X, y = middles[row].Y, wide = middles[row].Z;
+			bool alone = x > wide && y > wide && x + wide < float(BIRTH_TARGET.Width) &&
+						 y + wide < float(BIRTH_TARGET.Height);
+			for (size_t other = 0; other < middles.size(); ++other)
+				alone &=
+					other == row || std::max(std::abs(middles[other].X - x), std::abs(middles[other].Y - y)) >
+										(middles[other].Z + wide) * 0.5f;
+			if (!alone) continue;
+			const std::byte *pixel = drawn.Bytes.data() + size_t(y) * drawn.RowStrideBytes + size_t(x) * 4;
+			found.emplace_back(
+				pool.Instances[pool.Blocks[0].First + row].Glow, std::to_integer<int>(pixel[2]) / 255.0f
+			);
+		}
+		REQUIRE(found.size() >= 8);
+		return found;
+	};
+	const auto mean = [](const std::vector<std::pair<float, float>> &found) {
+		float sum = 0.0f;
+		for (const auto &[glow, seen] : found)
+			sum += seen;
+		return sum / static_cast<float>(found.size());
+	};
+	const float white = mean(levels(1.0f, 0.0f)), bright = mean(levels(6.0f, 0.0f));
+	CAPTURE(white, bright);
+	CHECK(bright > white * 2.0f);
+
+	auto twinkling = levels(6.0f, 1.0f);
+	std::ranges::sort(twinkling);
+	const size_t third = twinkling.size() / 3;
+	CHECK(
+		mean({twinkling.end() - ptrdiff_t(third), twinkling.end()}) >
+		mean({twinkling.begin(), twinkling.begin() + ptrdiff_t(third)}) + 0.15f
+	);
+	for (const auto &one : twinkling)
+		for (const auto &other : twinkling)
+			if (one.first > other.first + 1.5f) CHECK(one.second > other.second);
+}
+
+// More change in every frame than one frame can tell the device about.
+TEST_CASE("thousands of moving emitters are all drawn", "[render][gpu][particles][births]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	constexpr float STEP = 1.0f / 60.0f;
+	const uint32_t CELL = 4, ACROSS = BIRTH_TARGET.Width / CELL, DOWN = BIRTH_TARGET.Height / CELL;
+	Puffs crowd(fixture, true, 230, 16'384, 0);
+	const CapturedImage empty = Draw(fixture, crowd.View);
+	const float metres =
+		float(BIRTH_TARGET.Height) * 0.5f / std::tan(crowd.View.Camera.FieldOfViewRadians * 0.5f) / 8.0f;
+	// Each stands on a cell of the picture of its own and covers it.
+	std::vector<ecs::Entity> parts, emitters;
+	const auto place = [&](size_t index, float nudge) {
+		core::CFrame frame;
+		frame.Position = {
+			(float(index % ACROSS * CELL + CELL / 2) - float(BIRTH_TARGET.Width) * 0.5f + nudge) / metres,
+			(float(BIRTH_TARGET.Height) * 0.5f - float(index / ACROSS * CELL + CELL / 2)) / metres,
+			-8.0f
+		};
+		return frame;
+	};
+	for (size_t index = 0; index < size_t(ACROSS) * DOWN; ++index) {
+		scene::PartDesc description;
+		description.Simulated = false;
+		description.Size = {0.001f, 0.001f, 0.001f};
+		description.Frame = place(index, 0.0f);
+		parts.push_back(scene::MakePart(crowd.Store, description));
+		emitters.push_back(crowd.Store.CreateInstance(ecs::Classes::Find(core::Name("ParticleEmitter"))));
+		REQUIRE(crowd.Store.SetParent(emitters.back(), parts.back()));
+		auto &settings = *crowd.Store.GetMutable<effects::ParticleEmitter>(emitters.back());
+		settings.Rate = 0.0f;
+		settings.Speed = core::NumberRange{0.0f};
+		settings.Lifetime = core::NumberRange{100.0f};
+		settings.LightInfluence = 0.0f;
+		settings.LockedToPart = true;
+		settings.Size = core::NumberSequence{(float(CELL) + 1.0f) / metres};
+		REQUIRE(effects::EmitParticles(crowd.Store, emitters.back(), 1));
+	}
+	REQUIRE(emitters.size() > 2'048);
+	crowd.Store.DestroyInstance(crowd.Store.ParentOf(crowd.Emitter));
+	const size_t all = size_t(BIRTH_TARGET.Width) * BIRTH_TARGET.Height;
+	// A new one has to wait until the device has been told about it.
+	for (int tick = 0; tick < 6; ++tick)
+		(void)crowd.Step(STEP);
+	CHECK(Count(Covered(empty, crowd.Step(STEP))) == all);
+	size_t fewest = all;
+	for (int tick = 0; tick < 8; ++tick) {
+		for (size_t index = 0; index < parts.size(); ++index)
+			crowd.Store.GetMutable<scene::Transform>(parts[index])->Frame =
+				place(index, tick % 2 == 0 ? 0.25f : -0.25f);
+		// One that is drawn apart from the others makes the draw list anew.
+		crowd.Store.GetMutable<effects::ParticleEmitter>(emitters[0])->ZOffset =
+			tick % 2 == 0 ? 0.001f : 0.0f;
+		fewest = std::min(fewest, Count(Covered(empty, crowd.Step(STEP))));
+	}
+	CHECK(fewest * 100 > all * 99);
 }

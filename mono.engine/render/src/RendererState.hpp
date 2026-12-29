@@ -2851,6 +2851,15 @@ namespace engine::render {
 			std::vector<uint32_t> CurveRevision;
 			//@}
 
+			// The first row, the rows and the tenancy it was last told a block has. One that
+			// has to wait for its update is drawn as it was as long as these still hold.
+			std::vector<std::array<uint32_t, 3>> SentRows;
+			// Where in the draw order the updates of the next frame begin, so that all
+			// blocks get their turn when more change in every frame than one can send.
+			uint32_t UpdateFrom = 0;
+			// Whether any emitter lays its particles along those of another.
+			bool Trails = false;
+
 			// One bounded table of distinct variable timelines for this world.
 			// Offset zero is the fixed-rate sentinel.
 			SDL_GPUBuffer *Timeline = nullptr;

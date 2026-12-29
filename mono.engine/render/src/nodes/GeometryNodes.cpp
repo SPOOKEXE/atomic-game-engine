@@ -1198,7 +1198,11 @@ namespace engine::render {
 						Result.Culled,
 						Prepared.SceneLights,
 						WorldColourTarget::Hdr,
-						layer
+						layer,
+						0.0f,
+						false,
+						nullptr,
+						Prepared.SceneHeight
 					);
 				if (ribbonLayers)
 					Result.DrawCalls += State->DrawRibbons(
@@ -1680,7 +1684,8 @@ namespace engine::render {
 					TransparentLayerPhase::None,
 					0.0f,
 					EyeInWater(),
-					linear.IsValid() ? &behind : nullptr
+					linear.IsValid() ? &behind : nullptr,
+					Prepared.SceneHeight
 				);
 			}
 

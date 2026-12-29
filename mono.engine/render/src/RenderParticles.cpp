@@ -27,7 +27,10 @@
 #include <engine/graph/Frustum.hpp>
 
 #include <SDL3/SDL_gpu.h>
+#include <glm/geometric.hpp>
 #include <glm/mat4x4.hpp>
+#include <glm/packing.hpp>
+#include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
 #include <algorithm>
@@ -95,7 +98,9 @@ namespace engine::render {
 				effects::MAX_PARTICLE_SIZE
 			);
 			// A mesh is as deep as it is wide.
-			billboard = std::max(billboard, std::hypot(x, y, block.Solid ? x : 0.0f) * 0.5f);
+			billboard = std::max(
+				billboard, std::hypot(x, y, block.Solid ? x : 0.0f) * 0.5f + block.Curves.SizeSpread[sample]
+			);
 		}
 
 		if (!Finite(block.Frame.Position) || !Finite(block.Acceleration) || !Finite(spawn.Half) ||
@@ -123,6 +128,9 @@ namespace engine::render {
 				block.Frame.Position + base + accelerationReach.Max(core::Vector3::Zero),
 			},
 			true,
+			block.MaxSpeed > 0.0f
+				? block.MaxSpeed
+				: initialSpeed + (proceduralForce + block.Acceleration.Magnitude()) * lifetime,
 		};
 	}
 
@@ -138,6 +146,7 @@ namespace engine::render {
 		const bool changed = Revision != revision || CurveRevision != curveRevision;
 		Bounds = candidate.Bounds;
 		Cullable = candidate.Cullable;
+		Speed = candidate.Speed;
 		Generation = generation;
 		Revision = revision;
 		CurveRevision = curveRevision;
@@ -150,6 +159,23 @@ namespace engine::render {
 			const double retirement = std::max(static_cast<double>(maximumLifetime), 0.0);
 			CullableAfter = std::max(CullableAfter, simulatedSeconds + retirement);
 		}
+	}
+
+	void ParticleCullRecord::Follow(
+		const ParticleCullRecord &source,
+		const effects::EmitterBlock &block,
+		const effects::EmitterSpawnState &spawn
+	) {
+		// They are born anywhere the source's can be. The box about their own emitter says how
+		// far from there they get, and they take some of the speed along.
+		const ParticleDrawBounds own = BoundsForParticleDraw(block, spawn, 0.0f);
+		const float life = std::max(spawn.Lifetime.Minimum, spawn.Lifetime.Maximum);
+		const float taken = std::abs(spawn.VelocityInheritance) * source.Speed * std::max(life, 0.0f);
+		const core::Vector3 beyond{taken, taken, taken};
+		Bounds.Minimum = source.Bounds.Minimum + (own.Bounds.Minimum - block.Frame.Position) - beyond;
+		Bounds.Maximum = source.Bounds.Maximum + (own.Bounds.Maximum - block.Frame.Position) + beyond;
+		Cullable = own.Cullable && source.Cullable;
+		CullableAfter = std::max(CullableAfter, source.CullableAfter + double{std::max(life, 0.0f)});
 	}
 
 	bool ParticleDrawVisible(const core::AABB &bounds, bool cullable, const graph::Frustum &frustum) {
@@ -218,7 +244,7 @@ namespace engine::render {
 
 		// The block's parameters, in a table indexed by block. Forces and spawn
 		// configuration live here without widening a particle row.
-		constexpr uint32_t PARTICLE_PARAM_WORDS = 75;
+		constexpr uint32_t PARTICLE_PARAM_WORDS = 81;
 		constexpr uint32_t PARTICLE_TIMELINE_MAX_WORDS = 16u * 1024u * 1024u / sizeof(uint32_t);
 		constexpr uint32_t PARTICLE_PARAM_ROTATION = 0;
 		constexpr uint32_t PARTICLE_PARAM_POSITION = 4;
@@ -264,15 +290,23 @@ namespace engine::render {
 		constexpr uint32_t PARTICLE_PARAM_TIMELINE_OFFSET = 70;
 		constexpr uint32_t PARTICLE_PARAM_TIMELINE_SCALE = 71;
 		constexpr uint32_t PARTICLE_PARAM_NOISE_PHASE = 72;
+		constexpr uint32_t PARTICLE_PARAM_EVEN = 75;
+		constexpr uint32_t PARTICLE_PARAM_TRAIL_SOURCE = 76;
+		constexpr uint32_t PARTICLE_PARAM_TRAIL_RATE = 77;
+		constexpr uint32_t PARTICLE_PARAM_TRAIL_LANES = 78;
+		constexpr uint32_t PARTICLE_PARAM_TRAIL_INHERITANCE = 79;
+		constexpr uint32_t PARTICLE_PARAM_FLICKER = 80;
 
-		// The four curves, in a second table indexed by block. Words rather than
-		// floats because the colour curve is packed RGB and the other three are
+		// The curves, in a second table indexed by block. Words rather than floats
+		// because the colour curve is packed RGB, the last is two halves, what the
+		// colour is multiplied by and how far sizes differ, and the others are
 		// floats; one table with one stride beats two of each.
-		constexpr uint32_t PARTICLE_CURVE_WORDS = 64;
+		constexpr uint32_t PARTICLE_CURVE_WORDS = 80;
 		constexpr uint32_t PARTICLE_CURVE_OF_SIZE = 0;
 		constexpr uint32_t PARTICLE_CURVE_OF_ALPHA = 16;
 		constexpr uint32_t PARTICLE_CURVE_OF_SQUASH = 32;
 		constexpr uint32_t PARTICLE_CURVE_OF_COLOUR = 48;
+		constexpr uint32_t PARTICLE_CURVE_OF_GLOW = 64;
 
 		// One entry of the resident work list: which block owns a state row.
 		//
@@ -308,10 +342,11 @@ namespace engine::render {
 		//
 		// Two thousand rows is half a megabyte, which is nothing to re-version.
 		// In a settled scene almost nothing changes and the budget is never
-		// reached; the one time it is, is the frame a scene loads, and a block
-		// whose turn has not come is simply left out of the draw list until it
-		// has - so a hundred thousand emitters fade in over a second rather than
-		// drawing from a table that does not describe them yet.
+		// reached. When a scene loads, a block whose turn has not come is left out of
+		// the draw list until it has, so a hundred thousand emitters fade in over a
+		// second rather than drawing from a table that does not describe them yet.
+		// When thousands move in every frame they take turns, and those that wait are
+		// drawn as they were.
 		constexpr uint32_t PARTICLE_UPDATE_BUDGET = 2048;
 
 		static_assert(
@@ -324,11 +359,11 @@ namespace engine::render {
 		);
 		static_assert(effects::CURVE_SAMPLES == 16, "the curve table reserves sixteen words a curve");
 		static_assert(
-			PARTICLE_CURVE_OF_COLOUR + effects::CURVE_SAMPLES <= PARTICLE_CURVE_WORDS,
-			"the four curves must fit inside one row of the table"
+			PARTICLE_CURVE_OF_GLOW + effects::CURVE_SAMPLES <= PARTICLE_CURVE_WORDS,
+			"the curves must fit inside one row of the table"
 		);
 		static_assert(
-			PARTICLE_PARAM_NOISE_PHASE + 3 == PARTICLE_PARAM_WORDS,
+			PARTICLE_PARAM_FLICKER + 1 == PARTICLE_PARAM_WORDS,
 			"the parameters must fit inside one row of the table"
 		);
 
@@ -376,7 +411,8 @@ namespace engine::render {
 			const bool fixed = block.FlipbookPlayback == effects::FlipbookMode::Random;
 			words[PARTICLE_PARAM_FLAGS] = (block.Locked ? 1u : 0u) | (fixed ? 2u : 0u) |
 										  (block.FlipbookStartRandom ? 4u : 0u) |
-										  (block.AlongVelocity ? 8u : 0u) | (block.Solid ? 16u : 0u);
+										  (block.AlongVelocity ? 8u : 0u) | (block.Solid ? 16u : 0u) |
+										  (block.Curves.Spread ? 32u : 0u) | (spawn.EvenTurned ? 64u : 0u);
 			words[PARTICLE_PARAM_CELLS] = cells;
 			words[PARTICLE_PARAM_PLAYBACK] = static_cast<uint32_t>(block.FlipbookPlayback);
 			PutFloat(words, PARTICLE_PARAM_RATE, block.FlipbookRate);
@@ -426,6 +462,13 @@ namespace engine::render {
 			words[PARTICLE_PARAM_TIMELINE_OFFSET] = timelineOffset;
 			PutFloat(words, PARTICLE_PARAM_TIMELINE_SCALE, block.FlipbookTimelineScale);
 			PutVector(words, PARTICLE_PARAM_NOISE_PHASE, block.NoisePhase);
+
+			words[PARTICLE_PARAM_EVEN] = spawn.EvenCount;
+			words[PARTICLE_PARAM_TRAIL_SOURCE] = block.Source == effects::NO_SLOT ? 0 : block.Source + 1;
+			PutFloat(words, PARTICLE_PARAM_TRAIL_RATE, block.TrailRate);
+			words[PARTICLE_PARAM_TRAIL_LANES] = block.Lanes;
+			PutFloat(words, PARTICLE_PARAM_TRAIL_INHERITANCE, spawn.VelocityInheritance);
+			words[PARTICLE_PARAM_FLICKER] = glm::packHalf2x16({block.Flicker, block.FlickerRate});
 		}
 
 		// Fills one row of the curve table.
@@ -435,6 +478,9 @@ namespace engine::render {
 				PutFloat(words, PARTICLE_CURVE_OF_ALPHA + at, curves.Alpha[at]);
 				PutFloat(words, PARTICLE_CURVE_OF_SQUASH + at, curves.Squash[at]);
 				words[PARTICLE_CURVE_OF_COLOUR + at] = curves.Colour[at];
+				words[PARTICLE_CURVE_OF_GLOW + at] = glm::packHalf2x16(
+					{curves.Glow[at], std::min(curves.SizeSpread[at], effects::MAX_PARTICLE_SIZE)}
+				);
 			}
 		}
 	}
@@ -692,6 +738,7 @@ namespace engine::render {
 		Particles.EmitterRuntime = emitterRuntime;
 		Particles.EmitterRuntimeStaging = runtimeStaging;
 		Particles.TableRows = rows;
+		Particles.SentRows.resize(rows);
 		Particles.ParamRevision.assign(rows, ParticlePool::UNUPLOADED_REVISION);
 		Particles.CurveRevision.assign(rows, ParticlePool::UNUPLOADED_REVISION);
 		Particles.CullRecords.resize(rows);
@@ -1183,36 +1230,41 @@ namespace engine::render {
 			return {false, dispatches};
 		}
 
-		{
+		// The same shader twice: what emitters give birth to, one invocation for each, and
+		// then what trails lay along it, one for each row, which reads what the first wrote.
+		const auto emit = [&](bool trails) {
 			SDL_GPUStorageBufferReadWriteBinding outputs[2]{};
 			outputs[0].buffer = Particles.States;
 			outputs[1].buffer = Particles.EmitterRuntime;
 			SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(command, nullptr, 0, outputs, 2);
 			if (pass == nullptr) {
 				ENGINE_ERROR("particle emission: SDL_BeginGPUComputePass: {}", SDL_GetError());
-				return {false, dispatches};
+				return false;
 			}
 			SDL_BindGPUComputePipeline(pass, ParticleEmit);
 			// A pipeline's buffers are all bound, so any stands in for births there are none of.
 			SDL_GPUBuffer *const reads[3] = {
-				Particles.EmitWork,
+				trails ? Particles.Work : Particles.EmitWork,
 				Particles.Params,
 				Particles.Births != nullptr ? Particles.Births : Particles.EmitWork
 			};
 			SDL_BindGPUComputeStorageBuffers(pass, 0, reads, 3);
+			const uint32_t items = trails ? Particles.WorkItems : Particles.EmitWorkItems;
 			const float emission[4] = {
 				Particles.Delta,
-				static_cast<float>(Particles.EmitWorkItems),
+				static_cast<float>(items),
 				static_cast<float>(Particles.BirthRows),
-				0.0f
+				trails ? 1.0f : 0.0f
 			};
 			SDL_PushGPUComputeUniformData(command, 0, emission, sizeof(emission));
-			const uint32_t groups = ParticleWorkgroups(Particles.EmitWorkItems);
+			const uint32_t groups = ParticleWorkgroups(items);
 			SDL_DispatchGPUCompute(pass, groups, 1, 1);
-			Count(RenderCounter::ParticlesEmissionDispatchLanes, groups * 64);
+			if (!trails) Count(RenderCounter::ParticlesEmissionDispatchLanes, groups * 64);
 			SDL_EndGPUComputePass(pass);
 			dispatches++;
-		}
+			return true;
+		};
+		if (!emit(false) || (Particles.Trails && !emit(true))) return {false, dispatches};
 
 		{
 			SDL_GPUStorageBufferReadWriteBinding outputs[2]{};
@@ -1274,7 +1326,8 @@ namespace engine::render {
 			// x: flipbook side. y: Z offset. z: the `effects::ParticleOrientation`.
 			// w: the share that is thinned out.
 			glm::vec4 Options;
-			// xyz: where the camera is.
+			// xyz: where the camera is. w: how many pixels high a metre is where `w` is one,
+			// or 0 for a picture whose particles may be smaller than a pixel.
 			glm::vec4 Eye;
 		};
 
@@ -1642,9 +1695,20 @@ namespace engine::render {
 		uint32_t emitters = rebuildLayout ? 0 : Particles.EmitWorkItems;
 		uint32_t params = 0;
 		uint32_t curves = 0;
+		// Whether some block still waits for its update, and whether one is not drawn for it.
 		bool residentIncomplete = false;
+		bool leftOut = false;
+		// Which batches the device can draw, by their place among them.
+		static thread_local std::vector<uint8_t> drawable;
 		if (refreshResident) {
-			for (const uint32_t index : ParticleOrder) {
+			drawable.assign(batches.size(), 0);
+			const auto count = static_cast<uint32_t>(ParticleOrder.size());
+			const uint32_t start = Particles.UpdateFrom < count ? Particles.UpdateFrom : 0;
+			Particles.UpdateFrom = 0;
+			bool spent = false;
+			for (uint32_t step = 0; step < count; step++) {
+				const uint32_t place = (start + step) % count;
+				const uint32_t index = ParticleOrder[place];
 				const render::ParticleBatch &batch = batches[index];
 				if (batch.Block == nullptr || batch.Spawn == nullptr || batch.Runtime == nullptr ||
 					batch.Block->Capacity == 0 || batch.Index >= Particles.TableRows) {
@@ -1653,55 +1717,59 @@ namespace engine::render {
 				const effects::EmitterBlock &block = *batch.Block;
 				uint32_t timelineOffset = 0;
 				if (block.VariableFlipbookTiming) {
-					if (block.InvalidFlipbookTiming) {
-						residentIncomplete = true;
-						continue;
-					}
 					const core::Name owner = ParticleTextureOwner(
 						batch.Texture, view.ContentOwner, batch.SourceWorld, view.WorldName
 					);
 					const uint64_t key = (uint64_t(owner.Id()) << 32) | batch.Texture.Id();
 					const auto found = Particles.TimelineOffsets.find(key);
-					if (found == Particles.TimelineOffsets.end() || found->second == 0 ||
+					if (block.InvalidFlipbookTiming || found == Particles.TimelineOffsets.end() ||
+						found->second == 0 ||
 						Textures.TimingOf(batch.Texture, owner).size() != block.Frames) {
-						residentIncomplete = true;
+						residentIncomplete = leftOut = true;
 						continue;
 					}
 					timelineOffset = found->second;
 				}
 
-				// **Brought up to date first, and left out of the frame if it cannot
-				// be.** The step reads a block's capacity out of the parameter table,
-				// so a block the device has not been told about yet would return from
-				// its workgroup without writing anything - while this walk had
-				// already reserved its run of the instance stream. That run would
-				// then draw whatever was in it, which is the previous frame's
-				// particles at this frame's positions. Skipping it instead costs the
-				// block a frame and leaves the stream exact.
-				const bool needParams = Particles.ParamRevision[batch.Index] != block.Revision;
-				const bool needCurves = Particles.CurveRevision[batch.Index] != block.CurveRevision;
-				if (needParams || needCurves) {
-					if ((needParams && params >= PARTICLE_UPDATE_BUDGET) ||
-						(needCurves && curves >= PARTICLE_UPDATE_BUDGET)) {
-						residentIncomplete = true;
-						continue;
-					}
-					if (needParams) {
-						uint32_t *const row = changedParams + params * (PARTICLE_PARAM_WORDS + 1);
-						row[0] = batch.Index;
-						WriteParticleParams(row + 1, block, *batch.Spawn, *batch.Runtime, timelineOffset);
-						Particles.ParamRevision[batch.Index] = block.Revision;
-						params++;
-					}
-					if (needCurves) {
-						uint32_t *const row = changedCurves + curves * (PARTICLE_CURVE_WORDS + 1);
-						row[0] = batch.Index;
-						WriteParticleCurves(row + 1, block.Curves);
-						Particles.CurveRevision[batch.Index] = block.CurveRevision;
-						curves++;
-					}
+				const std::array<uint32_t, 3> rows{block.First, block.Capacity, block.Generation};
+				uint32_t &sentParams = Particles.ParamRevision[batch.Index];
+				uint32_t &sentCurves = Particles.CurveRevision[batch.Index];
+				const bool needParams = sentParams != block.Revision;
+				const bool needCurves = sentCurves != block.CurveRevision;
+				if ((needParams && params >= PARTICLE_UPDATE_BUDGET) ||
+					(needCurves && curves >= PARTICLE_UPDATE_BUDGET)) {
+					// It goes first in the next frame. Until then it is drawn as the device
+					// knows it, if that is still the same block. A new one would show what
+					// is in its rows from before, so it is left out.
+					residentIncomplete = true;
+					if (!std::exchange(spent, true)) Particles.UpdateFrom = place;
+					drawable[index] = sentParams != ParticlePool::UNUPLOADED_REVISION &&
+									  sentCurves != ParticlePool::UNUPLOADED_REVISION &&
+									  Particles.SentRows[batch.Index] == rows;
+					leftOut = leftOut || drawable[index] == 0;
+					continue;
 				}
-
+				if (needParams) {
+					uint32_t *const row = changedParams + params * (PARTICLE_PARAM_WORDS + 1);
+					row[0] = batch.Index;
+					WriteParticleParams(row + 1, block, *batch.Spawn, *batch.Runtime, timelineOffset);
+					sentParams = block.Revision;
+					Particles.SentRows[batch.Index] = rows;
+					params++;
+				}
+				if (needCurves) {
+					uint32_t *const row = changedCurves + curves * (PARTICLE_CURVE_WORDS + 1);
+					row[0] = batch.Index;
+					WriteParticleCurves(row + 1, block.Curves);
+					sentCurves = block.CurveRevision;
+					curves++;
+				}
+				drawable[index] = 1;
+			}
+			for (const uint32_t index : ParticleOrder) {
+				if (drawable[index] == 0) continue;
+				const render::ParticleBatch &batch = batches[index];
+				const effects::EmitterBlock &block = *batch.Block;
 				auto &record = Particles.CullRecords[batch.Index];
 				if (rebuildLayout || !record.Matches(block.Generation, block.Revision, block.CurveRevision)) {
 					const ParticleDrawBounds bounds =
@@ -1760,6 +1828,18 @@ namespace engine::render {
 		}
 
 		if (refreshResident) {
+			Particles.Trails = false;
+			for (const ParticleBatch &batch : batches) {
+				if (batch.Block == nullptr || batch.Spawn == nullptr || !batch.Spawn->Trails ||
+					batch.Index >= Particles.CullRecords.size())
+					continue;
+				Particles.Trails = true;
+				ParticleCullRecord &record = Particles.CullRecords[batch.Index];
+				// Nobody can tell from its settings where they are, so it is not counted.
+				record.Cloud = {};
+				if (batch.Block->Source >= Particles.CullRecords.size()) continue;
+				record.Follow(Particles.CullRecords[batch.Block->Source], *batch.Block, *batch.Spawn);
+			}
 			for (ParticleGroup &group : ParticleGroups) {
 				group.HasBounds = false;
 				group.Cullable = true;
@@ -1842,8 +1922,10 @@ namespace engine::render {
 		if (!residentIncomplete) {
 			ActiveParticleWorld->PreparedResidentRevision = view.ParticleResidentRevision;
 		}
-		ActiveParticleWorld->ResidentRefreshPending = residentIncomplete && !rebuildLayout;
-		ActiveParticleWorld->PreparedRevisionValid = !(residentIncomplete && rebuildLayout);
+		// A layout without all of them is made again. One that only waits for updates stands.
+		ActiveParticleWorld->PreparedRevisionValid = !(leftOut && rebuildLayout);
+		ActiveParticleWorld->ResidentRefreshPending =
+			residentIncomplete && ActiveParticleWorld->PreparedRevisionValid;
 		ActiveParticleWorld->PreparedCount = written;
 		if (rebuildLayout) {
 			ActiveParticleWorld->PreparedBatches.assign(batches.begin(), batches.end());
@@ -1924,7 +2006,8 @@ namespace engine::render {
 		TransparentLayerPhase layer,
 		float captureCorner,
 		bool underWater,
-		const SceneBehind *behind
+		const SceneBehind *behind,
+		uint32_t pixelRows
 	) {
 		TargetPipeline selectedPipeline =
 			target == WorldColourTarget::Hdr ? HdrParticlePipeline : ParticlePipeline;
@@ -1976,7 +2059,14 @@ namespace engine::render {
 		// `scene::NormalOf` states. Taken here rather than negated in the shader,
 		// so the convention lives in one place.
 		uniforms.CameraForward = axis(0.0f, 0.0f, -1.0f);
-		uniforms.Eye = {viewer.Position.X, viewer.Position.Y, viewer.Position.Z, 1.0f};
+		// A lens turned any way scales what is up in the picture by the length of this row.
+		const glm::vec3 up{viewProjection[0][1], viewProjection[1][1], viewProjection[2][1]};
+		uniforms.Eye = {
+			viewer.Position.X,
+			viewer.Position.Y,
+			viewer.Position.Z,
+			0.5f * static_cast<float>(pixelRows) * glm::length(up)
+		};
 
 		SDL_GPUBufferBinding vertexBinding{};
 		vertexBinding.buffer = ActiveParticleWorld->Buffer;
