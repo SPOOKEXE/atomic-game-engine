@@ -320,7 +320,7 @@ state until v0.19.
 | `scene.FogEffect` | 28 | 4 | yes | . | . | . | . | On a child of `Lighting`: whether distance fog contributes, its colour, the start and end distances of its linear fade, and the distance of the haze that can take its place. |
 | `scene.FoliageBuilt` | 32 | 8 | yes | . | . | . | yes | On a `FoliageField` with a generator: the batches this machine built from its settings, and the signature of the settings they came from. Never saved or sent. |
 | `scene.FoliageField` | 56 | 8 | yes | . | . | . | . | On a `FoliageField`: the authored batches of plants, 32 bytes a plant with no entity each, or the generator, seed and box that every machine rebuilds them from. |
-| `scene.FoliageSpecies` | 96 | 4 | yes | . | yes | . | . | On a `FoliageSpecies`: the meshes of one kind of plant with their distances, wind and leaf surface, and how the scatter brush places it. A batch finds it by the instance's name. |
+| `scene.FoliageSpecies` | 100 | 4 | yes | . | yes | . | . | On a `FoliageSpecies`: the meshes of one kind of plant with their distances, wind and leaf surface, and how the scatter brush places it. A batch finds it by the instance's name. |
 | `scene.FootLockController` | 56 | 8 | yes | . | yes | . | . | On a `FootLockController`: keeps planted feet where they landed and fits the stride to the body's speed. |
 | `scene.FootLocks` | 56 | 8 | yes | . | . | . | yes | Where each `FootLockController` is holding each foot; never saved or sent. |
 | `scene.GodRaysEffect` | 16 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether sun shafts contribute and their intensity, brightness threshold and spread radius. |
@@ -517,11 +517,14 @@ state until v0.19.
 | `scene.TouchState` | 7184 | 8 | yes | yes | . | . | yes | Resource: this host's touch screen as a ring of finger and gesture events (start, move, end, tap, long press, pan, swipe, pinch, rotate) with a write count each script runtime reads up to, plus whether touch is present. It is a machine's own input, never another's. |
 | `scene.TrackedTriangle` | 20 | 4 | yes | yes | . | . | . | A surface point on its parent MeshTracker's mesh: a triangle, barycentric weights and an offset along the normal, the same spot in every pose. Computed when read. |
 | `scene.TrackedVertex` | 4 | 4 | yes | yes | . | . | . | One vertex index of its parent MeshTracker's mesh. Its world position, normal, UV, colour and PBR values are computed when read. |
+| `scene.TrampleCalls` | 1296 | 8 | yes | yes | . | . | yes | Resource: the last places `VegetationService:Trample` pressed on the authority, for its clients. |
+| `scene.TrampleMemory` | 120 | 8 | yes | . | . | . | yes | Resource: where characters, moving parts and scripts went over the ground of a world whose plants have a `TrailSeconds`, and who is on their way. Never saved or sent: each machine sees it happen. |
 | `scene.Transform` | 28 | 4 | yes | yes | . | 10 | . | Where a thing is: a world-space CFrame, never relative to a parent. The component almost every system reads. |
 | `scene.Transient` | 0 | 1 | . | . | . | . | yes | Marks a viewer-owned subtree omitted from authored game saves, so local viewport state cannot become shared world content. |
 | `scene.Unpresented` | 0 | 1 | . | . | . | . | yes | Tag on an instance that is neither in `Workspace` nor a `ViewportFrame` or inside one: never shown, so nothing animates or skins it. Derived by `SyncWorldMembership` on each host; never authored, saved or replicated. |
 | `scene.UpdateCadence` | 64 | 8 | yes | . | yes | . | . | Per-subject fixed-tick intervals and maximum staleness for each update domain, with stable phase identity, owner, revision and criticality policy. |
 | `scene.UpdateCadenceState` | 224 | 8 | yes | . | . | . | yes | Authority-owned last-commit state for each update domain, including consumed revisions, generation, interval, phase and demotion hold. |
+| `scene.UpscaleOptions` | 16 | 4 | yes | yes | . | . | . | On `Lighting`: the upscaler a game asks for, the part of each side that is drawn, the lines it is built up to and the sharpening; a service without one leaves the frame as its author made it. |
 | `scene.Vector3Value` | 12 | 4 | yes | yes | . | . | . | The vector stored by a `Vector3Value` instance. |
 | `scene.VectorField2D` | 32 | 4 | yes | yes | . | . | . | A planar vector field over its local XZ plane: constant, radial and tangential flow, optionally bounded and faded, that descendants select as their nearest field ancestor. |
 | `scene.VectorField3D` | 52 | 4 | yes | yes | . | . | . | A three-dimensional vector field: constant, radial and axis-directed tangential flow, optionally bounded and faded, that descendants select as their nearest field ancestor. |
