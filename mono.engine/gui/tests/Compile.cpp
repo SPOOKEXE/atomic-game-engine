@@ -1876,6 +1876,16 @@ TEST_CASE("a scrolling frame emits bars and an automatic canvas grows to its con
 		CHECK(state->WindowSize.Y == Approx(90.0f));
 		CHECK(state->CanvasSize.X == Approx(180.0f));
 		CHECK(state->VerticalThumb.Height() == Approx(90.0f * 90.0f / 270.0f));
+
+		// A frame shorter than a bar is thick, as one is while a window is laid out for the
+		// first time, has a thumb of the whole track.
+		scrolling.HorizontalInset = ScrollBarInset::None;
+		scrolling.VerticalInset = ScrollBarInset::None;
+		world.Data.Set(frame, scrolling);
+		element.Size = UDim2{0.0f, 100.0f, 0.0f, 4.0f};
+		world.Data.Set(frame, element);
+		REQUIRE(world.Rebuild());
+		CHECK(world.Data.Get<ScrollState>(frame)->VerticalThumb.Height() == Approx(4.0f));
 	}
 
 	SECTION("an automatic canvas grows to what the frame holds") {

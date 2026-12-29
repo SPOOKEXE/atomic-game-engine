@@ -597,13 +597,15 @@ namespace engine::gui {
 		// the scroll's share of the travel**, which is the only pair of rules
 		// under which a thumb at the bottom of its track means the canvas is at
 		// the end of its range. Floored at the bar's own thickness so a very long
-		// canvas still leaves something grabbable.
+		// canvas still leaves something grabbable, or at the whole track where the
+		// frame is smaller than that.
 		//
 		// @return The offset along the track and the thumb's length.
 		std::pair<float, float>
 		ThumbAlong(float track, float window, float canvas, float scrolled, float thickness) {
-			const float length =
-				canvas > 0.0f ? std::clamp(track * window / canvas, thickness, track) : track;
+			const float length = canvas > 0.0f
+									 ? std::clamp(track * window / canvas, std::min(thickness, track), track)
+									 : track;
 			const float travel = std::max(track - length, 0.0f);
 			const float range = std::max(canvas - window, 0.0f);
 			const float offset = range > 0.0f ? travel * std::clamp(scrolled / range, 0.0f, 1.0f) : 0.0f;
