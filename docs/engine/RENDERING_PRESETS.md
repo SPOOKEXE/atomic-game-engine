@@ -321,7 +321,8 @@ What rays meet is thinned by how large it looks from the camera:
   cannot, so a crowd takes at most half of the budget from the rest
 - each batch of foliage is a box of haze, as thick as its crowns on average, over a thinner
   one in the colour of its stems. A leaf in it is hidden by its own plant as much as the
-  mesh hides itself, and lets light through as its species does. Within 512 metres plants'
+  mesh hides itself, and lets light through as its species does. Within 512 metres, or
+  a shorter `Lighting.ShadowDistance`, plants'
   shadows come from the sun's maps, leaf by leaf in the near one and from
   [impostors](IMPOSTORS.md#shade-alone) where a map is coarse
 - a camera with parallel rays sees everything at one size, so there all of this goes by

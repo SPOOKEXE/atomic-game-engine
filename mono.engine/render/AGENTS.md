@@ -264,11 +264,14 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 
 ## The sun's wide maps
 
-- The far and the middle map stay in `BeamTexture` from frame to frame, and
+- The far, the middle and the outer map stay in `BeamTexture` from frame to frame, and
   `RecordWideSunMaps` draws one only when `WideSunContent` differs from `BeamContent`. What
   changes a picture in them has to change that number: `SunCasters::Content` for parts,
   `FoliageDevice::Content` for plants, `TerrainDevice::Content` for the ground. A new kind of
   caster adds its own, or answers zero, which draws the map every time.
+- The outer map is there only for woods that cast past the middle one in a land whose far map
+  has no texel for a tree (`SUN_OUTER_GAIN`). Then the far map holds no plants. Its eye is
+  `SunPlantStand`, and whatever follows the eye in it has to step by that.
 - `ForgetSunMaps` after anything that leaves the texture or the plants' tables unlike what
   was recorded, such as a command buffer that never ran.
 

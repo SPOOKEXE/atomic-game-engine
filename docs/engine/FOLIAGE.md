@@ -260,8 +260,8 @@ world with no weather. Water ripples in the same wind, and a surface shader's
 there moves a vertex as the engine moves a plant's, in the same gusts. It leans a plant by `WindStrength` metres at 10 m/s and
 shakes its leaves by `WindFlutter`. A plant's own wind weight scales both. A shadow sways
 with its plant up to about 90 metres from the eye. Past that it stands still, so that the
-sun's wide maps can be kept from frame to frame. They follow the camera in steps of 8 metres,
-and the farther of the two takes a step up to two frames after the nearer.
+sun's wide maps can be kept from frame to frame. [Shadows of the sun](SUN_SHADOWS.md) says
+which there are and in what steps they follow the camera.
 
 A species with a `BendStrength` above zero gives way to characters: a plant near
 the feet turns about its root, away from them, and one right under them is pressed
@@ -290,5 +290,6 @@ pixel between two frames is left out, so a distant wood costs nothing there.
 - A plant's shadow from the sun is whole until the plant has faded out at its
   `CullDistance`, and ends with it.
 - Plants cast shadows from the sun, not from local lights. The sun's maps hold those
-  within about 512 metres of the camera, and past that only rays show their shade. In a
-  frame without rays it ends there, and thins out over the last 100 metres.
+  within `Lighting.ShadowDistance` of the camera, 512 metres unless the world says
+  otherwise and 4096 at most, and their shade thins out over the last fifth of it. In a
+  frame whose rays light the picture the maps end at 512 metres, and rays show the rest.

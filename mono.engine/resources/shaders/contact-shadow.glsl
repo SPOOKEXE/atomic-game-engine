@@ -11,7 +11,7 @@ const int CONTACT_STEPS = 12;
 const float CONTACT_STRIDE = 7.0;
 // How far behind what the picture shows a ray still counts as inside it, as a share of the
 // march. Nobody knows how thick a thing is, and thick ones would throw shade without end.
-const float CONTACT_THICK = 0.06;
+const float CONTACT_THICK = 0.1;
 // Pixels of march below which there is nothing to see.
 const float CONTACT_LEAST = 1.5;
 

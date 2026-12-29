@@ -1,0 +1,98 @@
+# Shadows of the sun
+
+One shadow map cannot hold both a blade of grass and a mountain. The sun's shade is made of
+levels, each for things of one size, and each pixel takes the finest level that knows the thing.
+
+| Level | What it holds | Where | A texel |
+|---|---|---|---|
+| Micro shadows | hollows that only a material's occlusion map knows: joints between cobbles, bark, folds of a leaf | every pixel | of the material |
+| Contact shadows | what stands close by in the picture: blades, leaves, pebbles, crevices | every pixel, while the length is more than a pixel or two on the screen | a pixel |
+| Near map | everything | 96 m round the camera | 9 cm |
+| Middle map | everything | 1000 m round the camera, in a world wider than 2 km | 1 m |
+| Outer map | everything, for far woods | `ShadowDistance`, in a world much wider than that | 2 m at 2000 m |
+| Far map | parts and ground, and the plants if there is no outer map | the whole world, smooth ground up to 8 km | the world's width by 2048 |
+
+Properties of `Lighting`:
+
+| Property | Range | Default | |
+|---|---|---|---|
+| `ContactShadowLength` | 0 to 8 m | 0 | How far the picture is searched towards the sun. 0 is off. |
+| `MicroShadows` | 0 to 1 | 0 | How much of the sun the hollows lose. |
+| `ShadowDistance` | 64 to 4096 m | 512 | How far from the camera plants cast. |
+| `SunColor` | colour | white | What the sun's light is multiplied by. |
+
+```luau
+local Lighting = game:GetService("Lighting")
+Lighting.ContactShadowLength = 0.4
+Lighting.MicroShadows = 0.8
+Lighting.ShadowDistance = 2500
+Lighting.SunColor = Color3.new(1, 0.82, 0.6)
+```
+
+They are saved with the world and sent to every client. A world, a camera or a player that
+refuses the `Shadows` render feature gets none of the levels.
+
+## Contact shadows
+
+For each lit pixel the picture's depth is looked at in 12 places on the way to the sun. If
+something lies just before that way, the pixel is in its shade. Shade fades towards the end of
+the length and at the edge of the picture.
+
+Take the height of what should shade: 0.3 to 0.6 m for a meadow, 0.1 m for gravel. A longer
+way spreads the 12 places out, and thin blades fall between them. On the screen a step is at
+most 7 pixels, so right before the lens the way is shorter than asked.
+
+It knows only what the picture shows:
+
+- What is hidden behind something, or outside the picture, throws no contact shade.
+- Nobody sees how thick a thing is. It counts as a tenth of the length thick, and a step
+  more, so a post before a far wall throws nothing on the wall.
+- It takes light from the sun alone, also from the sun that shines through a leaf. Light of
+  the sky, lamps and fog keep theirs.
+- Water, glass and other things that are drawn after the light of the picture get none.
+
+Each pixel begins at another share of a step, and four neighbours are averaged. A frame with an
+`upscale` node averages several frames as well, which leaves no grain.
+
+## Micro shadows
+
+A place whose occlusion says that it sees a share of the sky sees it through a cone round its
+normal. The sun fades where it stands outside that cone. A high sun is not touched, and a
+material without an occlusion map neither. This is the micro shadowing of Danny Chan,
+[Material Advances in Call of Duty: WWII](https://www.advances.realtimerendering.com/s2018/MaterialAdvancesInWWII.pdf),
+SIGGRAPH 2018.
+
+## Far woods
+
+`ShadowDistance` says how far off plants of a `FoliageField` still cast shade: they thin out
+over the last fifth of it. Parts and smooth ground cast at any distance and do not heed it.
+Past `CullDistance` a species has no plants, so it has no shade there either.
+
+The wide maps are kept from frame to frame and drawn again only when something in them changes
+or the camera has gone a step: 8 metres for the middle map, and for the outer map 8 for every
+512 metres of `ShadowDistance`. Plants cast from their impostor or their simplest mesh, and
+those smaller than a texel are left out of the outer map.
+
+Where rays light the picture, plants cast into the maps within 512 metres at most, and rays
+shade what is further.
+
+## What it costs
+
+Milliseconds of the device at 1920 by 1080 on a GeForce RTX 4090, the lowest tenth of a run
+while other work ran on it. Take them against each other, not as promises.
+
+| What | Time | How often |
+|---|---|---|
+| Lighting of the picture, none of this on | 0.05 | every frame |
+| `ContactShadowLength` 0.4 | 0.03 to 0.04 more | every frame |
+| `MicroShadows` | under 0.01 more | every frame |
+| Outer map of the Island demo at 2500 and at 4096 m | 0.4 | when it is drawn again |
+| The same of a mixed wood of 131 thousand trees at 1500 and at 2500 m | 2.0 and 3.8 | when it is drawn again |
+| Middle map of the Island demo at 512 and at 2500 m | 0.1 and 0.5 | when it is drawn again |
+
+A camera that stands still draws none of the wide maps once the plants round it have arrived.
+On a flight over the island the outer map was drawn in one frame of six. The outer map takes
+16 MB more of the device.
+
+They are off, and `ShadowDistance` is 512, unless a world sets them, because they change how a
+world looks that was lit without them.
