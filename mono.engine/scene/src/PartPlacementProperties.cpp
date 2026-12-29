@@ -200,8 +200,8 @@ namespace engine::scene::part_detail {
 		};
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Bounds *bounds = store.GetMutable<Bounds>(instance);
-			if (bounds == nullptr) {
+			const Bounds *held = store.Get<Bounds>(instance);
+			if (held == nullptr) {
 				return false;
 			}
 
@@ -209,13 +209,17 @@ namespace engine::scene::part_detail {
 			// in two places is where the two eventually disagree by a
 			// factor of two.
 			const core::Vector3 half = *static_cast<const core::Vector3 *>(value) * 0.5f;
-			bounds->HalfExtent = half;
 
-			// Absent on something that is drawn and not collided, which is
-			// legal - so this is not a failure.
-			if (Collider *collider = store.GetMutable<Collider>(instance)) {
-				collider->Extent = half;
-			}
+			// A size the part already has is no write: a marked `Collider`
+			// makes the static index look at the part again.
+			//
+			// `Collider` is absent on something that is drawn and not
+			// collided, which is legal - so this is not a failure.
+			const Collider *shape = store.Get<Collider>(instance);
+			const bool resized = !(held->HalfExtent == half);
+			if (shape != nullptr && !(shape->Extent == half))
+				store.GetMutable<Collider>(instance)->Extent = half;
+			if (resized) store.GetMutable<Bounds>(instance)->HalfExtent = half;
 			return true;
 		};
 
@@ -249,11 +253,12 @@ namespace engine::scene::part_detail {
 		};
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Collider *collider = store.GetMutable<Collider>(instance);
-			if (collider == nullptr) {
+			const Collider *held = store.Get<Collider>(instance);
+			if (held == nullptr) {
 				return false;
 			}
-			collider->Trigger = !*static_cast<const bool *>(value);
+			const bool trigger = !*static_cast<const bool *>(value);
+			if (held->Trigger != trigger) store.GetMutable<Collider>(instance)->Trigger = trigger;
 			return true;
 		};
 

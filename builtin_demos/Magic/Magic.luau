@@ -438,9 +438,7 @@ local function onSpawned(lane: Lane, entityId: number, position: Vector3)
 		return
 	end
 
-	local handle =
-		MagicRuntime.build(compiled, lane.container, `{lane.name}_{entityId}`, lane.muzzleAnchor)
-	MagicRuntime.setPosition(handle, position)
+	local handle = MagicRuntime.build(compiled, position, lane.container, `{lane.name}_{entityId}`, lane.muzzleAnchor)
 
 	lane.visuals[entityId] = {
 		entityId = entityId,

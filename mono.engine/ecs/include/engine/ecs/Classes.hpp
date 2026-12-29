@@ -491,10 +491,15 @@ namespace engine::ecs {
 		// `engine/ecs/Property.hpp` to declare a property; include this header
 		// to read one.
 		//
-		// @tparam Member A pointer-to-member of a registered component type.
-		// @param owner   The class exposing the property.
-		// @param name    The name scripts and files use.
-		template <auto Member> static void Property(ClassId owner, std::string_view name);
+		// @tparam Member    A pointer-to-member of a registered component type.
+		// @tparam SkipEqual Whether a write of the value already there is no write
+		//                   and marks nothing. For a field scripts set again and
+		//                   again, and only where no reader waits for the write
+		//                   itself rather than for a new value.
+		// @param owner      The class exposing the property.
+		// @param name       The name scripts and files use.
+		template <auto Member, bool SkipEqual = false>
+		static void Property(ClassId owner, std::string_view name);
 
 		// The same, for a field whose legal values are a closed range.
 		//

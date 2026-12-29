@@ -1095,8 +1095,12 @@ namespace engine::scene::part_detail {
 		// The plain fields. `Color` is a rename rather than a conversion -
 		// `Visual::Tint` is what a script calls `Color`. What a part *feels*
 		// like, `Surface::Material`, is `Material` and `SurfaceName` below.
-		ecs::Classes::Property<&Visual::Tint>(basePart, "Color");
-		ecs::Classes::Property<&Visual::Visible>(basePart, "Visible");
+		//
+		// A script that restates the look of a thousand parts writes most of
+		// them as they were. Every reader of `Visual` compares values, so such
+		// a write is none.
+		ecs::Classes::Property<&Visual::Tint, true>(basePart, "Color");
+		ecs::Classes::Property<&Visual::Visible, true>(basePart, "Visible");
 		ecs::Classes::Computed(
 			basePart,
 			RenderFeatureMaskProperty<Visual, &Visual::RenderFeatures, &RenderFeaturePolicy::Enable>(
@@ -1244,7 +1248,7 @@ namespace engine::scene::part_detail {
 		// different place from where it is authored. `SurfaceCamera::
 		// ImageTransparency` below is still clamped because it is not
 		// Roblox's property and has no such expectation to honour.
-		ecs::Classes::Property<&Visual::Transparency>(basePart, "Transparency");
+		ecs::Classes::Property<&Visual::Transparency, true>(basePart, "Transparency");
 
 		// **Read-only through the table and never sent**, for
 		// `LocalTransparencyProperty`'s and `scene::LocalTransparency`'s
@@ -1256,7 +1260,7 @@ namespace engine::scene::part_detail {
 		// all, `Transparency` decides which pass it lands in, and this
 		// decides whether it occludes the sun. `Visual::CastShadow` carries
 		// the whole argument for why collapsing any two of them is wrong.
-		ecs::Classes::Property<&Visual::CastShadow>(basePart, "CastShadow");
+		ecs::Classes::Property<&Visual::CastShadow, true>(basePart, "CastShadow");
 
 		// **The one property on a part that only an editor reads.** A
 		// locked part still draws, still collides and is still reachable

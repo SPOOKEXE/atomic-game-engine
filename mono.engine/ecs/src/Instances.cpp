@@ -521,6 +521,7 @@ namespace engine::ecs {
 		// above a scene of several thousand scripted parts.
 		struct LocalityMemo {
 			static constexpr size_t SLOTS = 16384;
+			static constexpr uint32_t LAST_EPOCH = 0x7FFFFFFF;
 
 			uint64_t Identity = 0;
 			uint64_t Layout = 0;
@@ -528,7 +529,11 @@ namespace engine::ecs {
 			uint64_t Parents = 0;
 			uint64_t ClassRevision = 0;
 			std::array<uint64_t, SLOTS> Ids{};
-			std::array<bool, SLOTS> Local{};
+			// The epoch an answer was taken in, times two, plus the answer. A
+			// script that makes parts moves the key after every one, so the old
+			// answers go stale by number and not by clearing every slot.
+			std::array<uint32_t, SLOTS> Marks{};
+			uint32_t Epoch = 0;
 		};
 	}
 
@@ -553,14 +558,18 @@ namespace engine::ecs {
 			memo.Classes = classVersion;
 			memo.Parents = parentVersion;
 			memo.ClassRevision = classRevision;
-			memo.Ids.fill(0);
+			if (++memo.Epoch > LocalityMemo::LAST_EPOCH) {
+				memo.Marks.fill(0);
+				memo.Epoch = 1;
+			}
 		}
 
 		const size_t slot = (instance.Id ^ (instance.Id >> 21)) % LocalityMemo::SLOTS;
-		if (memo.Ids[slot] == instance.Id) return memo.Local[slot];
+		if (memo.Ids[slot] == instance.Id && memo.Marks[slot] >> 1 == memo.Epoch)
+			return (memo.Marks[slot] & 1) != 0;
 		const bool local = WalkClientLocal(store, instance);
 		memo.Ids[slot] = instance.Id;
-		memo.Local[slot] = local;
+		memo.Marks[slot] = (memo.Epoch << 1) | (local ? 1u : 0u);
 		return local;
 	}
 

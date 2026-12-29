@@ -52,13 +52,20 @@ local POOL_LIMIT = 2048
 local WATER = HeightField.SurfaceWater
 local WATER_TRANSPARENCY = 0.35
 
+-- One terrain part and the surface it was last dressed as, so that a part which
+-- moves within its surface is not dressed again.
+type Piece = { part: BasePart, surface: number }
+
 export type Builder = typeof(setmetatable(
 	{} :: {
 		field: any,
 		size: number,
 		container: Instance,
-		_chunks: { [string]: { parts: { BasePart }, count: number } },
-		_pool: { BasePart },
+		-- `pieces[index]` shows `boxes[index]`.
+		_chunks: { [string]: { pieces: { Piece }, boxes: { any }, count: number } },
+		_pool: { Piece },
+		-- One dressed part per surface, in no tree, that new parts are copied from.
+		_templates: { [number]: BasePart },
 		_poolCount: number,
 		_created: number,
 		_destroyed: number,
@@ -289,6 +296,7 @@ function TerrainRuntime.new(field: any, size: number, container: Instance?): Bui
 		container = parent :: Instance,
 		_chunks = {},
 		_pool = {},
+		_templates = {},
 		_poolCount = 0,
 		_created = 0,
 		_destroyed = 0,
@@ -304,27 +312,50 @@ local function chunkKey(cx: number, cz: number): string
 	return `{cx}:{cz}`
 end
 
-function TerrainRuntime.acquire(self: Builder): BasePart
+-- Gives a part the look and the collision of a surface.
+local function dress(part: BasePart, surface: number)
+	local isWater = surface == WATER
+	part.Color = COLOURS[surface]
+	part.Transparency = if isWater then WATER_TRANSPARENCY else 0
+	-- A translucent shadow caster is the expensive kind and an ocean is the
+	-- largest surface in the scene.
+	part.CastShadow = not isWater
+	part.CanCollide = not isWater
+end
+
+-- Takes a part from the pool, or copies the surface's template.
+--
+-- A copy arrives named, anchored and dressed in one call. It is in no tree yet:
+-- the caller parents it once it has its size and its place, so the world sees
+-- one finished part and not one that changes a few times.
+--
+-- @return The piece, and whether the caller has to parent it.
+function TerrainRuntime.acquire(self: Builder, surface: number): (Piece, boolean)
 	if self._poolCount > 0 then
-		local part = self._pool[self._poolCount]
+		local piece = self._pool[self._poolCount]
 		self._pool[self._poolCount] = nil
 		self._poolCount -= 1
-		part.Visible = true
-		return part
+		piece.part.Visible = true
+		return piece, false
+	end
+
+	local template = self._templates[surface]
+	if template == nil then
+		template = Instance.new("Part")
+		template.Name = "Voxels"
+		template.Anchored = true
+		dress(template, surface)
+		self._templates[surface] = template
 	end
 
 	self._created += 1
-	local part = Instance.new("Part")
-	part.Name = "Voxels"
-	part.Anchored = true
-	part.Parent = self.container
-	return part
+	return { part = template:Clone() :: BasePart, surface = surface }, true
 end
 
-function TerrainRuntime.release(self: Builder, part: BasePart)
+function TerrainRuntime.release(self: Builder, piece: Piece)
 	if self._poolCount >= POOL_LIMIT then
 		self._destroyed += 1
-		part:Destroy()
+		piece.part:Destroy()
 		return
 	end
 
@@ -332,62 +363,113 @@ function TerrainRuntime.release(self: Builder, part: BasePart)
 	-- `scene::Visual::Visible` decides whether an entity is submitted at all, so
 	-- an idle part costs a row and no draw. The Roblox version parks the part
 	-- underground instead, because there it would still be drawn.
-	part.Visible = false
+	piece.part.Visible = false
 	self._poolCount += 1
-	self._pool[self._poolCount] = part
+	self._pool[self._poolCount] = piece
 end
 
 -- Publishes one already-prepared chunk, or builds a new visible chunk.
 --
--- **A rebuild moves the old parts into their new shape rather than taking them
--- away and putting new ones back.** The two are the same boxes give or take a
--- crater's worth, so releasing the whole chunk first hid every one of them for
--- the rest of the frame and showed them again next frame: the ground under a
--- blast blinked out and returned, which reads as the terrain flickering rather
--- than as a crater appearing.
+-- **A rebuild touches only the boxes that changed.** A crater reaches many
+-- chunks and changes a few boxes of each, so a box that is still there keeps its
+-- part and nothing is written to it. A part that nobody wrote is not sent to a
+-- client, not filed again by the physics and not read again by the renderer.
 --
--- It is also less work. `release` and `acquire` each write `Visible`, and a
--- hundred parts going false and true again is two hundred property writes and
--- two hundred rows moving between archetypes, for parts that were visible
--- before and after. Only the difference in box count is pooled now.
+-- **The parts of boxes that went are moved into the new ones**, rather than
+-- taken away and put back. Releasing them first would hide them for the rest of
+-- the frame, and the ground under a blast would blink. Only the difference in
+-- box count goes through the pool.
 function TerrainRuntime.publish(self: Builder, cx: number, cz: number, chunk: any)
 	local key = chunkKey(cx, cz)
+	local size = self.size
 	local previous = self._chunks[key]
-	local reusable = if previous ~= nil then previous.count else 0
 
-	local parts: { BasePart } = {}
+	-- Boxes of one chunk never overlap, so the lowest corner names one. Counted
+	-- from the chunk's own corner, which keeps the number small and exact.
+	local function corner(box: any): number
+		return box.bottom * size * size + (box.x0 - cx * size) * size + (box.z0 - cz * size)
+	end
+
+	-- Which old box each corner showed.
+	local standing: { [number]: number } = {}
+	if previous ~= nil then
+		for index = 1, previous.count do
+			standing[corner(previous.boxes[index])] = index
+		end
+	end
+
+	local pieces: { Piece } = {}
+	local kept: { [number]: boolean } = {}
+	local changed: { number } = {}
 	for index = 1, chunk.count do
+		local box = chunk.boxes[index]
+		local held = standing[corner(box)]
+		local old = if held ~= nil then (previous :: any).boxes[held] else nil
+		if
+			old ~= nil
+			and old.x1 == box.x1
+			and old.z1 == box.z1
+			and old.top == box.top
+			and old.surface == box.surface
+		then
+			pieces[index] = (previous :: any).pieces[held]
+			kept[held] = true
+		else
+			table.insert(changed, index)
+		end
+	end
+
+	-- The parts whose box went.
+	local free: { Piece } = {}
+	if previous ~= nil then
+		for index = 1, previous.count do
+			if not kept[index] then
+				table.insert(free, previous.pieces[index])
+			end
+		end
+	end
+
+	local moved: { BasePart } = {}
+	local places: { CFrame } = {}
+	local fresh: { BasePart } = {}
+	for order, index in changed do
 		local box = chunk.boxes[index]
 		local x, y, z, width, height, depth = Chunker.boxGeometry(box)
 
-		-- **The old box in this slot, if there was one.** Boxes are emitted in a
-		-- stable order, so slot `index` before and after a rebuild is usually
-		-- the same piece of ground - but nothing depends on that being true.
-		-- Whatever the part was showing, it is written in full below.
-		local part = if index <= reusable then (previous :: any).parts[index] else self:acquire()
+		local piece = free[order]
+		if piece == nil then
+			local new
+			piece, new = self:acquire(box.surface)
+			if new then
+				table.insert(fresh, piece.part)
+			end
+		end
 
+		local part = piece.part
+		if piece.surface ~= box.surface then
+			dress(part, box.surface)
+			piece.surface = box.surface
+		end
 		part.Size = Vector3.new(width, height, depth)
-		part.Position = Vector3.new(x, y, z)
-		part.Color = COLOURS[box.surface]
-
-		local isWater = box.surface == WATER
-		part.Transparency = if isWater then WATER_TRANSPARENCY else 0
-		-- A translucent shadow caster is the expensive kind and an ocean is the
-		-- largest surface in the scene.
-		part.CastShadow = not isWater
-		part.CanCollide = not isWater
-
-		parts[index] = part
+		moved[order] = part
+		places[order] = CFrame.new(x, y, z)
+		pieces[index] = piece
 	end
 
-	-- Only the surplus goes back to the pool, and only once the chunk it came
-	-- from is fully rebuilt. A crater usually adds boxes rather than removing
-	-- them, so this is often nothing at all.
-	for index = chunk.count + 1, reusable do
-		self:release((previous :: any).parts[index])
+	if #moved > 0 then
+		workspace:BulkMoveTo(moved, places)
+	end
+	for _, part in fresh do
+		part.Parent = self.container
 	end
 
-	self._chunks[key] = { parts = parts, count = chunk.count }
+	-- Only the surplus goes back to the pool. A crater usually adds boxes rather
+	-- than removing them, so this is often nothing at all.
+	for order = #changed + 1, #free do
+		self:release(free[order])
+	end
+
+	self._chunks[key] = { pieces = pieces, boxes = chunk.boxes, count = chunk.count }
 	if previous == nil then
 		self._loaded += 1
 	end
@@ -422,7 +504,7 @@ function TerrainRuntime.unload(self: Builder, cx: number, cz: number)
 	end
 
 	for index = 1, chunk.count do
-		self:release(chunk.parts[index])
+		self:release(chunk.pieces[index])
 	end
 
 	self._chunks[key] = nil

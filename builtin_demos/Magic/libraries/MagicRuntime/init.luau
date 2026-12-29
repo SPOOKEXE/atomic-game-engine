@@ -176,7 +176,15 @@ end
 -- `muzzle` is the attachment a muzzle beam tethers back to, or nil for no beam.
 -- One per lane rather than one per projectile: the tether is between the caster
 -- and the shot, and the caster does not move.
-function MagicRuntime.build(compiled: any, parent: Instance?, name: string?, muzzle: Attachment?): Handle
+--
+-- `position` is where the projectile starts.
+function MagicRuntime.build(
+	compiled: any,
+	position: Vector3,
+	parent: Instance?,
+	name: string?,
+	muzzle: Attachment?
+): Handle
 	local projectile = compiled.clientProgram.projectile
 	local presentation = projectile.presentation
 
@@ -196,12 +204,6 @@ function MagicRuntime.build(compiled: any, parent: Instance?, name: string?, muz
 	part.Size = size
 	part.Color = colour
 	part.Transparency = presentation.transparency or 0
-
-	if parent ~= nil then
-		part.Parent = parent
-	else
-		part.Parent = workspace
-	end
 
 	-- The one hang point, at the body's centre. Every emitter, the trail and the
 	-- beam's near end all resolve through it.
@@ -317,6 +319,11 @@ function MagicRuntime.build(compiled: any, parent: Instance?, name: string?, muz
 		tether.Parent = part
 		beam = tether
 	end
+
+	-- Last, so that the whole projectile enters the world in one step and where
+	-- it starts, instead of a bare part that grows its pieces there.
+	part.Position = position
+	part.Parent = parent or workspace
 
 	return {
 		part = part,

@@ -649,3 +649,59 @@ TEST_CASE("TagEach and UntagEach leave what Set and Remove on each leave", "[ecs
 	});
 	CHECK(batched.CountMatching<Flag>() == picked.size() - 1);
 }
+
+TEST_CASE("AddEach and RemoveEach leave what Set and Remove on each leave", "[ecs][store]") {
+	const auto build = [](Store &store) {
+		std::vector<Entity> entities;
+		for (int index = 0; index < 40; index++) {
+			const Entity entity = store.Create();
+			store.Set(entity, Position{static_cast<float>(index), 0});
+			if (index % 4 == 0) store.Set(entity, Flag{});
+			entities.push_back(entity);
+		}
+		store.Observe<Position>();
+		store.Observe<Velocity>();
+		store.ClearChanges();
+		return entities;
+	};
+	Store single("add single");
+	Store batched("add batched");
+	const std::vector<Entity> singleEntities = build(single);
+	const std::vector<Entity> batchedEntities = build(batched);
+	// Every row without the flag, a whole table, and half of the ones with it.
+	std::vector<Entity> listed;
+	for (size_t index = 0; index < 40; index++) {
+		if (index % 4 == 0 && index % 8 != 0) continue;
+		single.Set(singleEntities[index], Velocity{});
+		listed.push_back(batchedEntities[index]);
+	}
+	batched.AddEach<Velocity>(listed);
+
+	const auto compare = [&] {
+		for (size_t index = 0; index < 40; index++) {
+			const Velocity *one = single.Get<Velocity>(singleEntities[index]);
+			const Velocity *other = batched.Get<Velocity>(batchedEntities[index]);
+			REQUIRE((one == nullptr) == (other == nullptr));
+			if (one != nullptr) CHECK(one->X == other->X);
+			CHECK(
+				single.Get<Position>(singleEntities[index])->X ==
+				batched.Get<Position>(batchedEntities[index])->X
+			);
+			CHECK(single.Has<Flag>(singleEntities[index]) == batched.Has<Flag>(batchedEntities[index]));
+			CHECK(
+				single.Changed<Velocity>(singleEntities[index]) ==
+				batched.Changed<Velocity>(batchedEntities[index])
+			);
+		}
+		CHECK(
+			single.ComponentMembershipVersion<Velocity>() == batched.ComponentMembershipVersion<Velocity>()
+		);
+	};
+	compare();
+
+	for (size_t index = 0; index < 40; index++)
+		single.Remove<Velocity>(singleEntities[index]);
+	batched.RemoveEach<Velocity>(batchedEntities);
+	compare();
+	CHECK(batched.CountMatching<Velocity>() == 0);
+}

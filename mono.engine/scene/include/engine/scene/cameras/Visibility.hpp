@@ -56,6 +56,10 @@
 // and it is behind a profile scope rather than an assurance, because this
 // codebase's habit is to make a cost measurable rather than argue about it.
 //
+// After the first walk it reads a `MembershipJournal` instead: the rows that
+// were made, moved, destroyed or written since the last sync, whoever did it.
+// Only those are answered again, and a moved one with everything under it.
+//
 // ## Where it runs, and the one sharp edge in it
 //
 // `PreRender`, immediately before the system that builds the draw list. This is
@@ -164,12 +168,11 @@ namespace engine::scene {
 	//
 	// ## What the signature covers, which is the whole correctness argument
 	//
-	// | Folded in | Why it has to be |
-	// |---|---|
-	// | `ecs::Hierarchy` mutation and membership epochs | Link writes and tree rows appearing or disappearing
-	// | | `Visual` mutation and membership epochs | Visibility writes and drawable rows appearing or
-	// disappearing | | `ecs::InstanceClass` mutation and membership epochs | Changes to the class-based
-	// Workspace selection |
+	// The mutation and membership epochs of three components:
+	//
+	// - `ecs::Hierarchy`: link writes, and tree rows that come or go.
+	// - `Visual`: visibility writes, and drawable rows that come or go.
+	// - `LocalReveal`: what a client's own scripts show or hide.
 	//
 	// **A `Hierarchy`-only signature is unsafe** and is the mistake to refuse:
 	// it leaves a part that a script hid still drawing, and it leaves a part
@@ -180,10 +183,9 @@ namespace engine::scene {
 	// **A memo is not a hook.** `scene/AGENTS.md` argues that `Rendered` is
 	// derived by a sweep rather than maintained at the point of every write,
 	// because ancestry is not local and a complete set of hooks would still
-	// have to walk a subtree. That argument survives untouched here: nothing
-	// is maintained incrementally, and the walk still runs in full whenever
-	// anything the answer depends on has moved. What is skipped is a walk
-	// whose output is already on the rows.
+	// have to walk a subtree. This is still that sweep, only over the rows that
+	// the store lists as moved or written. The full walk is left for a first
+	// sync, a loaded world, another Workspace, and a world that is mostly new.
 	//
 	// ## Why a resource and not a static
 	//
@@ -228,35 +230,14 @@ namespace engine::scene {
 		// Explicit padding, so the fixed fields hold no uninitialised bytes.
 		uint8_t Reserved[7] = {};
 
-		// `Hierarchy`, `Visual` and class write epochs the last sync consumed.
-		// A clear past the tree or class epoch discarded rows a local sync
-		// would need. The `Visual` epoch only says whether flags moved.
-		//@{
-		uint64_t HierarchyWrites = 0;
-		uint64_t VisualWrites = 0;
-		uint64_t ClassWrites = 0;
-		//@}
-
-		// Membership epochs at the last sync. A move means a row may have
-		// lost `Visual` or `Hierarchy` while keeping its tag.
-		//@{
-		uint64_t HierarchyMembership = 0;
-		uint64_t VisualMembership = 0;
-		uint64_t RevealMembership = 0;
-		//@}
-
 		// The Workspace the last sync found.
 		ecs::Entity Workspace;
 
-		// Parent by entity id, for every parent the last full walk passed and
-		// every changed tree row a local sync consumed since. A changed row
-		// whose parent still matches only relinked its children or siblings,
-		// so its subtree keeps its answer. A row missing here counts as moved.
+		// Parent by entity id, for every row with children that the last full walk
+		// passed and every one a local sync consumed since. A listed row whose
+		// parent still matches only relinked its children or siblings, so its
+		// subtree keeps its answer. A row missing here counts as moved.
 		std::unordered_map<uint64_t, uint64_t> Parents;
-
-		// Entries `Parents` held after its last full rebuild or pruning, so
-		// dead rows are dropped only once they have doubled it.
-		size_t ParentsKept = 0;
 	};
 
 	// Brings `Rendered` in step with the tree.

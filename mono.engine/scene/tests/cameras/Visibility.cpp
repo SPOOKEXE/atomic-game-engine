@@ -27,6 +27,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdint>
+#include <random>
+#include <vector>
 
 TEST_SUITE_ID("engine.scene.visibility")
 TEST_TIER("fast")
@@ -477,4 +479,78 @@ TEST_CASE(
 	visibility_test::SetVisible(store, part, true);
 	CHECK(SyncRendered(store) == 1);
 	CHECK(store.Get<engine::scene::PreviousTransform>(part)->Frame.Position.Y == 100.0f);
+}
+
+// Every row's tag against its ancestry and its own state, after edits of every
+// sort that can move it. The sync reads only what was listed, so a listing it
+// missed shows up as one row that disagrees.
+TEST_CASE("the tag follows random tree and visibility edits", "[scene][visibility]") {
+	visibility_test::Ready();
+	Store store("visibility_test.random");
+	const Entity workspace = InstallServices(store);
+	std::vector<Entity> made;
+	std::mt19937 random(24);
+	const auto below = [&random](size_t end) { return static_cast<size_t>(random() % end); };
+	const auto anyone = [&] { return made[below(made.size())]; };
+	const auto somewhere = [&] {
+		const size_t pick = below(8);
+		if (pick == 0) return NULL_ENTITY;
+		return pick < 4 || made.empty() ? workspace : anyone();
+	};
+	(void)SyncRendered(store);
+
+	for (int round = 0; round < 500; round++) {
+		for (size_t edit = below(6) + 1; edit > 0; edit--) {
+			const size_t kind = made.size() < 30 ? 0 : below(8);
+			if (kind <= 1) {
+				const Entity part = MakePart(store, PartDesc{});
+				(void)store.SetParent(part, somewhere());
+				made.push_back(part);
+			} else if (kind <= 3) {
+				// A row under itself is refused, and then nothing moved.
+				(void)store.SetParent(anyone(), somewhere());
+			} else if (kind == 4 && below(4) == 0) {
+				(void)store.DestroyInstance(anyone());
+				std::erase_if(made, [&store](Entity row) { return !store.Alive(row); });
+			} else if (kind == 5) {
+				if (Visual *visual = store.GetMutable<Visual>(anyone())) visual->Visible = below(2) == 0;
+			} else if (kind == 6) {
+				const Entity row = anyone();
+				if (store.Has<Visual>(row))
+					store.Remove<Visual>(row);
+				else
+					store.Set(row, Visual{});
+			} else {
+				(void)engine::scene::SetLocalReveal(store, anyone(), below(2) == 0 ? 0.0f : 0.5f);
+			}
+			// A host may clear between a write and the sync that needs it.
+			if (below(3) == 0) store.ClearChanges();
+		}
+
+		engine::core::FrameGraph::SetEnabled(true);
+		engine::core::FrameGraph::BeginFrame();
+		const size_t tagged = SyncRendered(store);
+		engine::core::FrameGraph::EndFrame();
+		bool walked = false;
+		for (const engine::core::FrameSpan &span : engine::core::FrameGraph::Spans())
+			walked |= span.Name == "sync rendered.walk";
+		engine::core::FrameGraph::SetEnabled(false);
+		CHECK_FALSE(walked);
+
+		size_t wrong = 0;
+		size_t wanted = 0;
+		for (const Entity row : made) {
+			bool inside = false;
+			for (Entity at = store.ParentOf(row); at != NULL_ENTITY; at = store.ParentOf(at))
+				inside = inside || at == workspace;
+			const Visual *visual = store.Get<Visual>(row);
+			const bool drawn = inside && visual != nullptr &&
+							   (visual->Visible || store.Has<engine::scene::LocalReveal>(row));
+			wanted += drawn ? 1 : 0;
+			wrong += store.Has<Rendered>(row) == drawn ? 0 : 1;
+		}
+		INFO("round " << round);
+		REQUIRE(wrong == 0);
+		REQUIRE(tagged == wanted);
+	}
 }

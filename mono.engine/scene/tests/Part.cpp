@@ -932,3 +932,48 @@ TEST_CASE("light classes expose only controls their render path consumes", "[sce
 	CHECK(has("SurfaceLight", "Face"));
 	CHECK(has("PointLight", "Brightness"));
 }
+
+// A script that restates a part's look every frame must not send it, file it
+// again or have it drawn anew.
+TEST_CASE("a property write of the value already there marks nothing", "[scene][part]") {
+	RegisterSceneClasses();
+	Store store("scene_test.part.equal");
+	const Entity part = MakePart(store, PartDesc{});
+	store.Observe<Visual>();
+	store.Observe<Bounds>();
+	store.Observe<Collider>();
+	const auto writes = [&store] {
+		return std::array{
+			store.ComponentChangeVersion<Visual>(),
+			store.ComponentChangeVersion<Bounds>(),
+			store.ComponentChangeVersion<Collider>()
+		};
+	};
+	const auto write = [&](std::string_view name, const auto &value) {
+		const auto before = writes();
+		REQUIRE(store.SetProperty(part, Name(name), &value, sizeof(value)));
+		return writes() != before;
+	};
+	const engine::core::Color3 red(1.0f, 0.0f, 0.0f);
+	const Vector3 size(3.0f, 2.0f, 1.0f);
+	CHECK(write("Color", red));
+	CHECK_FALSE(write("Color", red));
+	CHECK(write("Size", size));
+	CHECK_FALSE(write("Size", size));
+	CHECK(write("CanCollide", false));
+	CHECK_FALSE(write("CanCollide", false));
+	CHECK(write("CanCollide", true));
+	CHECK(write("Transparency", 0.5f));
+	CHECK_FALSE(write("Transparency", 0.5f));
+	CHECK(write("CastShadow", false));
+	CHECK_FALSE(write("CastShadow", false));
+	CHECK(write("Visible", false));
+	CHECK_FALSE(write("Visible", false));
+
+	CHECK(store.Get<Bounds>(part)->HalfExtent == size * 0.5f);
+	CHECK(store.Get<Collider>(part)->Extent == size * 0.5f);
+	// The two halves of a size can disagree, and a restated size mends that.
+	store.GetMutable<Collider>(part)->Extent = Vector3(9.0f, 9.0f, 9.0f);
+	CHECK(write("Size", size));
+	CHECK(store.Get<Collider>(part)->Extent == size * 0.5f);
+}

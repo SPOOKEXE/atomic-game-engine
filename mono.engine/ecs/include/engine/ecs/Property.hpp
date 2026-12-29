@@ -25,7 +25,7 @@
 
 namespace engine::ecs {
 
-	template <auto Member> void Classes::Property(ClassId owner, std::string_view name) {
+	template <auto Member, bool SkipEqual> void Classes::Property(ClassId owner, std::string_view name) {
 		using Component = typename MemberOf<decltype(Member)>::Class;
 		using Value = typename MemberOf<decltype(Member)>::Type;
 
@@ -56,6 +56,10 @@ namespace engine::ecs {
 		// The generated setter completes its write here, so no mutable pointer
 		// escapes. Keep this immediate even inside a deferred structural query.
 		descriptor.Set = [](Store &store, Entity instance, const void *value) -> bool {
+			if constexpr (SkipEqual) {
+				const Component *held = store.Get<Component>(instance);
+				if (held != nullptr && held->*Member == *static_cast<const Value *>(value)) return true;
+			}
 			auto *component =
 				static_cast<Component *>(store.GetScopedMutable(instance, Components::Of<Component>()));
 			if (component == nullptr) {

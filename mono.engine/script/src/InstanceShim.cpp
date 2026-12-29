@@ -41,6 +41,7 @@ namespace engine::script {
 		// sized above a scene of several thousand scripted parts.
 		struct VisibilityMemo {
 			static constexpr size_t SLOTS = 16384;
+			static constexpr uint32_t LAST_EPOCH = 0x7FFFFFFF;
 
 			uint64_t Identity = 0;
 			uint64_t Layout = 0;
@@ -49,7 +50,11 @@ namespace engine::script {
 			uint64_t Parents = 0;
 			uint64_t ClassRevision = 0;
 			std::array<uint64_t, SLOTS> Ids{};
-			std::array<bool, SLOTS> Visible{};
+			// The epoch an answer was taken in, times two, plus the answer. A
+			// script that makes parts moves the key after every one, so the old
+			// answers go stale by number and not by clearing every slot.
+			std::array<uint32_t, SLOTS> Marks{};
+			uint32_t Epoch = 0;
 		};
 
 		bool ServerVisible(const ecs::Store &store, ecs::Entity instance) {
@@ -79,14 +84,18 @@ namespace engine::script {
 				memo.Projections = projectionVersion;
 				memo.Parents = parentVersion;
 				memo.ClassRevision = classRevision;
-				memo.Ids.fill(0);
+				if (++memo.Epoch > VisibilityMemo::LAST_EPOCH) {
+					memo.Marks.fill(0);
+					memo.Epoch = 1;
+				}
 			}
 
 			const size_t slot = (instance.Id ^ (instance.Id >> 21)) % VisibilityMemo::SLOTS;
-			if (memo.Ids[slot] == instance.Id) return memo.Visible[slot];
+			if (memo.Ids[slot] == instance.Id && memo.Marks[slot] >> 1 == memo.Epoch)
+				return (memo.Marks[slot] & 1) != 0;
 			const bool visible = walk();
 			memo.Ids[slot] = instance.Id;
-			memo.Visible[slot] = visible;
+			memo.Marks[slot] = (memo.Epoch << 1) | (visible ? 1u : 0u);
 			return visible;
 		}
 	}

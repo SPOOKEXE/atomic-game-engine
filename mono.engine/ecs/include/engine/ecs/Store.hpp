@@ -695,6 +695,27 @@ namespace engine::ecs {
 			RetagEachRaw(entities, Components::Of<T>(), nullptr);
 		}
 
+		// Gives a default `T` to every listed entity that has none, with whole
+		// tables moving as `TagEach` describes. For a component with data whose
+		// first value is the default one.
+		//
+		// @param entities The entities, none of which may hold a `T`. Dead ones
+		//                 are skipped.
+		template <class T> void AddEach(std::span<const Entity> entities) {
+			RequireOwningThread("AddEach");
+			const T value{};
+			RetagEachRaw(entities, Components::Of<T>(), &value);
+		}
+
+		// Removes `T` from every listed entity: `Remove<T>` on each, with whole
+		// tables moving as `TagEach` describes.
+		//
+		// @param entities The entities that lose it. Dead ones are skipped.
+		template <class T> void RemoveEach(std::span<const Entity> entities) {
+			RequireOwningThread("RemoveEach");
+			RetagEachRaw(entities, Components::Of<T>(), nullptr);
+		}
+
 		// --- resources -----------------------------------------------------
 		//
 		// World-scoped state: one of it, for the whole world. The clock, the

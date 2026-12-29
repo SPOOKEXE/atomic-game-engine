@@ -25,6 +25,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <random>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -450,4 +451,78 @@ TEST_CASE("a weld or joint between two physics roots is refused", "[game][physic
 	const physics::PhysicsWorld *own = physics::PhysicsWorldOfRoot(world.Store, frame);
 	REQUIRE(own != nullptr);
 	CHECK(own->RigidAssemblyRoot(crate) == ecs::NULL_ENTITY);
+}
+
+// The markers of every row against its ancestry, after edits of every sort that
+// can move them. The sync reads only what was listed, so a listing it missed
+// shows up as one row that disagrees.
+TEST_CASE("world markers follow random tree edits", "[game][physics-roots]") {
+	game::RegisterGameClasses();
+	ecs::Store store("roots.random");
+	const ecs::Entity workspace = scene::InstallServices(store);
+	const ecs::Entity gui = StarterGui(store);
+	const ecs::ClassId viewportClass = ecs::Classes::Find(core::Name("ViewportFrame"));
+	const ecs::ClassId folderClass = ecs::Classes::Find(core::Name("Folder"));
+	const std::array<ecs::ClassId, 3> classes{scene::PartClass(), folderClass, viewportClass};
+	const auto enabled = [&](ecs::Entity row) {
+		return store.IsA(row, viewportClass) && PhysicsEnabled(store, row);
+	};
+	std::vector<ecs::Entity> made;
+	std::mt19937 random(24);
+	const auto below = [&random](size_t end) { return static_cast<size_t>(random() % end); };
+	const auto anyone = [&] { return made[below(made.size())]; };
+	const auto somewhere = [&] {
+		const size_t pick = below(8);
+		if (pick == 0) return ecs::NULL_ENTITY;
+		if (pick < 3) return workspace;
+		return pick < 4 || made.empty() ? gui : anyone();
+	};
+
+	for (int round = 0; round < 400; round++) {
+		for (size_t edit = below(6) + 1; edit > 0; edit--) {
+			const size_t kind = made.size() < 30 ? 0 : below(7);
+			if (kind <= 1) {
+				const ecs::Entity row = store.CreateInstance(classes[below(classes.size())], "Row");
+				(void)store.SetParent(row, somewhere());
+				made.push_back(row);
+			} else if (kind <= 3) {
+				// A row under itself is refused, and then nothing moved.
+				(void)store.SetParent(anyone(), somewhere());
+			} else if (kind == 4 && below(4) == 0) {
+				(void)store.DestroyInstance(anyone());
+				std::erase_if(made, [&store](ecs::Entity row) { return !store.Alive(row); });
+			} else if (kind == 5) {
+				const ecs::Entity row = anyone();
+				if (store.IsA(row, viewportClass)) REQUIRE(SetPhysicsEnabled(store, row, below(2) == 0));
+			} else if (const ecs::Entity row = anyone(); !store.IsA(row, scene::PartClass())) {
+				store.Set(
+					row, ecs::InstanceClass{store.IsA(row, viewportClass) ? folderClass : viewportClass}
+				);
+			}
+			// A host may clear between a write and the sync that needs it.
+			if (below(3) == 0) store.ClearChanges();
+		}
+		scene::SyncWorldMembership(store);
+
+		size_t wrong = 0;
+		for (const ecs::Entity row : made) {
+			bool inside = false;
+			bool viewport = store.IsA(row, viewportClass);
+			ecs::Entity root = ecs::NULL_ENTITY;
+			for (ecs::Entity at = store.ParentOf(row); at != ecs::NULL_ENTITY; at = store.ParentOf(at)) {
+				inside = inside || at == workspace;
+				viewport = viewport || store.IsA(at, viewportClass);
+				if (root == ecs::NULL_ENTITY && enabled(at)) root = at;
+			}
+			const auto *member = store.Get<scene::PhysicsRootMember>(row);
+			const bool right = store.Has<scene::InsideWorld>(row) == inside &&
+							   store.Has<scene::OutsideWorld>(row) == !inside &&
+							   store.Has<scene::Unpresented>(row) == !(inside || viewport) &&
+							   store.Has<scene::PhysicsRoot>(row) == enabled(row) &&
+							   (member == nullptr ? ecs::NULL_ENTITY : member->Root) == root;
+			wrong += right ? 0 : 1;
+		}
+		INFO("round " << round);
+		REQUIRE(wrong == 0);
+	}
 }

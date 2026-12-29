@@ -1,6 +1,8 @@
 // Instances outside Workspace carry `OutsideWorld`, instances in it carry
 // `InsideWorld`, and rows that are not instances carry neither.
 
+#include <engine/core/Bytes.hpp>
+#include <engine/core/Metrics.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Part.hpp>
@@ -150,4 +152,44 @@ TEST_CASE("instances created and destroyed between syncs are marked", "[scene][w
 	scene::SyncWorldMembership(store);
 	CHECK(store.Has<scene::OutsideWorld>(stored));
 	CHECK(store.Has<scene::OutsideWorld>(storedPart));
+}
+
+TEST_CASE("a grown or edited world is walked whole only once", "[scene][world-membership][profile]") {
+	scene::RegisterSceneClasses();
+	ecs::Store store("membership.walks");
+	const ecs::Entity workspace = scene::InstallServices(store);
+	const auto walks = [] {
+		double total = 0;
+		for (const core::Counter &counter : core::Metrics::Drain())
+			if (counter.Name == core::Name("scene.world_membership.walks")) total += counter.Value;
+		return total;
+	};
+	core::Metrics::Clear();
+	scene::SyncWorldMembership(store);
+	CHECK(walks() == 1);
+
+	ecs::Entity last = workspace;
+	for (int round = 0; round < 20; round++) {
+		const ecs::Entity part = store.CreateInstance(scene::PartClass(), "Part");
+		REQUIRE(store.SetParent(part, round % 4 == 0 ? workspace : last));
+		// A replicated row writes its class again with the same value.
+		const ecs::InstanceClass made = *store.Get<ecs::InstanceClass>(part);
+		store.Set(part, made);
+		if (round % 2 == 0) store.ClearChanges();
+		scene::SyncWorldMembership(store);
+		CHECK(store.Has<scene::InsideWorld>(part));
+		last = part;
+	}
+	CHECK(walks() == 0);
+
+	// A loaded world has no list of what moved, so it is walked.
+	core::ByteWriter writer;
+	REQUIRE(store.Save(writer));
+	ecs::Store loaded("membership.walks.loaded");
+	core::ByteReader reader(writer.Bytes());
+	REQUIRE(loaded.Load(reader));
+	scene::SyncWorldMembership(loaded);
+	CHECK(walks() == 1);
+	CHECK(loaded.CountMatching<scene::InsideWorld>() == store.CountMatching<scene::InsideWorld>());
+	CHECK(loaded.CountMatching<scene::OutsideWorld>() == store.CountMatching<scene::OutsideWorld>());
 }
