@@ -1376,10 +1376,12 @@ namespace engine::render {
 						return false;
 					}
 					DrawWaterPicture(pass, faceFrame, viewProjection, lighting, environment, cube->Face);
-					if (blendOrder.empty()) continue;
-					drawBlended(pass, faceFrame, lighting);
-					// The next face's opaque draws bind their own pipelines.
-					State->ActivePipeline = {};
+					if (!blendOrder.empty()) drawBlended(pass, faceFrame, lighting);
+					// The next face's opaque rows are drawn with what the pass was opened with.
+					if (face + 1 < CUBE_FACES)
+						PrimeScenePass(
+							pass, Prepared.SceneLights, WorldColourTarget::Hdr, State->ActiveFormats
+						);
 				}
 				SDL_EndGPURenderPass(pass);
 				State->ActivePipeline = {};
