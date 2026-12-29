@@ -217,6 +217,7 @@ local RECIPES: { [string]: Recipe } = {
 	["Bulrush"] = {
 		Size = { Height = 1.5 },
 		Leaves = { LeafColor = "#40592a", LeafAccent = "#6b7a3a" },
+		Flowers = { PetalColor = "#3b2415", PetalAccent = "#4a2f1c" },
 		Placement = { Abundance = 2.2, PatchSize = 14, PatchStrength = 1 },
 	},
 }
@@ -283,13 +284,13 @@ function Wildwood.Grow(options: WoodOptions): VegetationLayer
 	wood.Parent = workspace
 
 	-- Reeds stand in fresh water and not in surf, so their layer knows of no sea.
-	local reeds = wood:Clone()
+	local reeds = wood:Clone() :: VegetationLayer
 	reeds.Name = "Wildwood reeds"
 	reeds.Species = "Bulrush"
 	reeds.WaterLevel = -10000
 	reeds.Parent = workspace
 	if beach > 0 then
-		local dunes = wood:Clone()
+		local dunes = wood:Clone() :: VegetationLayer
 		dunes.Name = "Wildwood dunes"
 		dunes.Species = "Marram Grass"
 		dunes.WaterLevel = 0

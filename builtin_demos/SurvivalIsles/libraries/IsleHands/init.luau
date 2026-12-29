@@ -77,8 +77,8 @@ function IsleHands.New(kit: any, player: Player): Hands
 			since += seconds
 			clock += seconds
 			local hasAxe = camera ~= nil and ((player:GetAttribute("Axe") :: number?) or 0) > 0
-			axe.Parent = if hasAxe then workspace else nil
-			lantern.Parent = if camera ~= nil and burns then workspace else nil
+			axe.Parent = (if hasAxe then workspace else nil) :: any
+			lantern.Parent = (if camera ~= nil and burns then workspace else nil) :: any
 			if camera == nil then
 				before = nil
 				return

@@ -163,7 +163,8 @@ function DemoViews.Show(holder: Instance, views: { View }, flight: { Vector3 }, 
 	else
 		local first = views[1]
 		for _, view in views do
-			if view.Name == start then
+			-- Underlines stand for the spaces a command line has no room for.
+			if view.Name == start or type(start) == "string" and view.Name == string.gsub(start, "_", " ") then
 				first = view
 				chosen = true
 			end

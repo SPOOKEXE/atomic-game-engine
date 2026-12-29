@@ -175,6 +175,34 @@ function WildScout.View(land: Land, name: string, place: Place, up: number, way:
 	}
 end
 
+-- The same from the spot within a few steps where no trunk stands before the eye and no twig hangs in it.
+function WildScout.Clear(land: Land, view: View): View
+	local up, height = view.Eye.Y, land.Height(view.Eye.X, view.Eye.Z)
+	local plants = VegetationService:GetPlantsNear(zero + Vector3.new(view.Eye.X, height, view.Eye.Z), 26, nil, { Ground = false })
+	local ahead = ((view.Aim - view.Eye) * Vector3.new(1, 0, 1)).Unit
+	local best, least = Vector3.zero, math.huge
+	for x = -10, 10, 2 do
+		for z = -10, 10, 2 do
+			local off = Vector3.new(x, 0, z)
+			local bad = off.Magnitude / 40
+			for _, plant in plants do
+				if plant.Height > 1 then
+					local to = (plant.Position - zero - view.Eye - off) * Vector3.new(1, 0, 1)
+					-- A young tree has twigs down to the ground, and an old one only its trunk.
+					local wide = if plant.Height < 9 then 0.35 * plant.Height + 0.6 else 1.2
+					local along = math.clamp(to:Dot(ahead), 0, 9)
+					bad += math.max(wide + 0.13 * along - (to - ahead * along).Magnitude, 0) / (1 + 0.2 * along)
+				end
+			end
+			if bad < least then
+				best, least = off, bad
+			end
+		end
+	end
+	local risen = land.Height(view.Eye.X + best.X, view.Eye.Z + best.Z) - height
+	return { Name = view.Name, Eye = Vector3.new(view.Eye.X + best.X, up, view.Eye.Z + best.Z), Aim = view.Aim + best + Vector3.new(0, risen, 0) }
+end
+
 -- The way to the nearest sea and the metres to it, or nil when there is none within `most`.
 function WildScout.ToSea(land: Land, x: number, z: number, most: number): (Vector3?, number)
 	local seaward, soonest = nil :: Vector3?, most
@@ -275,7 +303,7 @@ function WildScout.Nature(land: Land): { [string]: View }
 		local best, most = Vector3.new(-out.Z, 0, out.X), -math.huge
 		for _, hand in { -1, 1 } do
 			for turn = -30, 60, 10 do
-				local way = CFrame.Angles(0, math.rad(hand * (90 - turn)), 0) * out
+				local way = CFrame.Angles(0, math.rad(hand * (90 - turn)), 0):VectorToWorldSpace(out)
 				local side = Vector3.new(-way.Z, 0, way.X)
 				side *= if side:Dot(out) > 0 then 1 else -1
 				local score = -math.abs(turn) / 60
@@ -298,9 +326,9 @@ function WildScout.Nature(land: Land): { [string]: View }
 		WildScout.View(land, "Hills", top, 26, farTop, -9),
 		WildScout.View(land, "Over the wood", over, 55, over.Down, -14),
 		WildScout.View(land, "Meadow", meadow, 1.7, edgeWay(meadow), 1),
-		WildScout.View(land, "Beech hall", deep, 1.7, WildScout.Outlook(land, deep, 2, 400), 2),
-		WildScout.View(land, "Forest floor", deep, 0.7, -deep.Down, -7),
-		WildScout.View(land, "Wooded slope", steep, 1.7, Vector3.new(-steep.Down.Z, 0, steep.Down.X), 3),
+		WildScout.Clear(land, WildScout.View(land, "Beech hall", deep, 1.7, WildScout.Outlook(land, deep, 2, 400), 2)),
+		WildScout.Clear(land, WildScout.View(land, "Forest floor", deep, 0.7, -deep.Down, -7)),
+		WildScout.Clear(land, WildScout.View(land, "Wooded slope", steep, 1.7, Vector3.new(-steep.Down.Z, 0, steep.Down.X), 3)),
 		{ Name = "Creek", Eye = Vector3.new(bank.X, 1.5, bank.Z), Aim = Vector3.new(bed.X, land.Height(bed.X, bed.Z) + 0.4, bed.Z) },
 		WildScout.View(land, "Shore", sand, 1.9, beachWay(sand, toSea), -1),
 	} :: { View } do

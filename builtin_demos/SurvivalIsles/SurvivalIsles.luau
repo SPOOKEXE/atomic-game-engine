@@ -174,6 +174,14 @@ local function make()
 	for _, site in plan.Sites do
 		if OPEN[site.Kind] ~= nil then
 			fell(site.X, site.Z, OPEN[site.Kind])
+		elseif site.Kind == "harbour" then
+			-- Boats and houses see each other.
+			local way, metres = WildScout.ToSea(land, site.X, site.Z, 320)
+			if way ~= nil then
+				for out = 25, metres, 40 do
+					fell(site.X + way.X * out, site.Z + way.Z * out, 40)
+				end
+			end
 		end
 	end
 

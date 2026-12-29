@@ -67,9 +67,10 @@ local function lookOver(): { [string]: View }
 		local along = site.Last - site.First
 		if site.Kind == "harbour" then
 			-- From over the water, with the land behind the roofs.
-			local way = WildScout.ToSea(land, site.X, site.Z, 320) or Vector3.zAxis
+			local seaward, metres = WildScout.ToSea(land, site.X, site.Z, 320)
+			local way = seaward or Vector3.zAxis
 			local side = Vector3.new(-way.Z, 0, way.X)
-			add("Harbour", middle + way * 175 + side * 70 + Vector3.new(0, 26, 0), middle + Vector3.new(0, floor + 4, 0))
+			add("Harbour", middle + way * (metres + 75) + side * 60 + Vector3.new(0, 15, 0), middle + Vector3.new(0, floor + 4, 0))
 		end
 		if (site.Kind == "harbour" or (site.Kind == "hamlet" and views.Street == nil)) and along.Magnitude > 20 then
 			local from, to = site.First, site.Last
@@ -198,6 +199,10 @@ local function arrive()
 	views = lookOver()
 	-- A picture looks at the same place of the new island, and somebody on foot comes ashore again.
 	local place = if seen ~= nil then seen.Name else script:GetAttribute("Place")
+	if type(place) == "string" then
+		-- A command line has no room for spaces.
+		place = string.gsub(place, "_", " ")
+	end
 	if type(place) == "string" and views[place] ~= nil then
 		go(place)
 	else

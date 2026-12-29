@@ -865,13 +865,13 @@ Kinds.Wreck = {
 Kinds.Pier = {
 	Kind = "pier",
 	Footprint = Vector2.new(8, 24),
-	Door = door(0),
+	Door = door(12),
 	Weight = 2,
 	Shore = true,
 	Make = function(job: Job)
 		local random = job.Random
 		local long = job.Length or random:NextInteger(6, 10) * 2
-		Works.Pier(job.Set, CFrame.new(), long - (if long >= 12 then 4 else 0), if long >= 20 or flip(random, 0.3) then 4 else 2, job.Depth or 3.5, job.Decay, random, long >= 12, true)
+		Works.Pier(job.Set, CFrame.new(0, 0, 12), long - (if long >= 12 then 4 else 0), if long >= 20 or flip(random, 0.3) then 4 else 2, job.Depth or 3.5, job.Decay, random, long >= 12, true)
 	end,
 }
 

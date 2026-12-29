@@ -17,7 +17,7 @@ local IslePlan = {}
 
 -- What `WildScout.Survey` gives.
 export type Place = { X: number, Z: number, Height: number, Slope: number, Down: Vector3, Wood: number, Water: number, River: number, Inland: number }
-export type Land = { Places: { Place }, Step: number, At: (number, number) -> Place?, Height: (number, number) -> number }
+export type Land = { Places: { Place }, Step: number, At: (number, number) -> Place?, Height: (number, number) -> number, Shore: (number, number) -> number }
 
 export type Kind = { Kind: string, Footprint: Vector2, Door: CFrame, Weight: number, Shore: boolean? }
 export type Kinds = { [string]: Kind }
@@ -141,7 +141,7 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 		if place == nil then
 			return nil
 		end
-		local site = { Name = title, Kind = kind, X = place.X, Z = place.Z, Reach = reach, Ends = { Vector2.new(place.X, place.Z) } }
+		local site: Site = { Name = title, Kind = kind, X = place.X, Z = place.Z, Reach = reach, Ends = { Vector2.new(place.X, place.Z) } }
 		table.insert(sites, site)
 		return site
 	end
@@ -400,6 +400,11 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 		local site = settle(kind, title, place, 40 + 60 * big) :: Site
 		local middle = Vector2.new(place.X, place.Z)
 		local contour = if place.Slope > 0.01 then Vector2.new(-place.Down.Z, place.Down.X) else Vector2.new(1, 0)
+		-- The street of a harbour follows the water.
+		local seaward = if kind == "harbour" then (toSea(middle, 260)) else nil
+		if seaward ~= nil then
+			contour = Vector2.new(-seaward.Y, seaward.X)
+		end
 		local metres = 45 + 95 * big
 		local one, two = street(middle, contour, metres), street(middle, -contour, metres)
 		local main: { Vector2 } = {}
@@ -458,13 +463,13 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 	if towns > 0 then
 		local harbour = best(function(place)
 			local metres = place.Inland * step
-			if metres < 40 or metres > 200 or place.Height < DRY + 0.8 or place.Height > 26 or place.Slope > BUILDABLE then
+			if metres < 40 or metres > 160 or place.Height < DRY + 0.8 or place.Height > 26 or place.Slope > BUILDABLE then
 				return nil
 			end
 			local open = ring(place, 320, 12, function(there)
 				return if there == nil or there.Height <= 0 then 1 else 0
 			end)
-			return 1 - 2.4 * ring(place, 45, 8, level) - 2 * ring(place, 90, 10, level) - math.abs(open - 0.3) - metres / 500 - 0.7 * ring(place, 50, 8, shut) - 0.4 * ring(place, 110, 12, shut) + 0.15 * luck[place]
+			return 1 - 2.4 * ring(place, 45, 8, level) - 2 * ring(place, 90, 10, level) - math.abs(open - 0.3) - metres / 130 - 0.7 * ring(place, 50, 8, shut) - 0.4 * ring(place, 110, 12, shut) + 0.15 * luck[place]
 		end)
 		if harbour ~= nil then
 			town("harbour", name(), harbour, 0.35 + 0.65 * size)
@@ -503,7 +508,7 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 			local down = Vector2.new(place.Down.X, place.Down.Z)
 			local out = if down.Magnitude > 0.1 then down.Unit else Vector2.new(0, 1)
 			local door = Vector2.new(place.X, place.Z) + out * (kinds[kind].Footprint.Y / 2 + 1.5)
-			local site = { Name = title, Kind = kind, X = place.X, Z = place.Z, Reach = 14, Ends = { door, door + out * 11 } }
+			local site: Site = { Name = title, Kind = kind, X = place.X, Z = place.Z, Reach = 14, Ends = { door, door + out * 11 } }
 			if build(kind, place.X, place.Z, towards(out), site) then
 				table.insert(sites, site)
 				return site
