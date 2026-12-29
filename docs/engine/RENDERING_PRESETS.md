@@ -293,14 +293,14 @@ the fastest frame's rays, without the blur:
 
 | Demo | Frame | `off` | `on` |
 |---|---|---|---|
-| `PathTracedRoom` | `Ray Traced Quality` | 1.77 ms | 0.71 ms |
-| `RayTracedCourtyard` | `Ray Traced Quality` | 2.00 ms | 1.00 ms |
-| `RayTracedCourtyard` | `Path Traced` | 6.32 ms | 2.39 ms |
-| `NeonMirrorHall` | `Ray Traced Quality` | 10.2 ms | 9.4 ms |
+| `MirrorRoom` | `Ray Traced Quality` | 1.77 ms | 0.71 ms |
+| `Courtyard` | `Ray Traced Quality` | 2.00 ms | 1.00 ms |
+| `Courtyard` | `Path Traced` | 6.32 ms | 2.39 ms |
+| `NeonHall` | `Ray Traced Quality` | 10.2 ms | 9.4 ms |
 | `MixedForest` | `Ray Traced Quality` | 2.6 ms | 2.3 ms |
 
 A hall of mirrors spends its time on the way to the first surface that is no mirror, and a wood
-on rays that end in the sky, so both win little. `PathTracedRoom` is also nearer to
+on rays that end in the sky, so both win little. `MirrorRoom` is also nearer to
 `reference-trace`: off by 0.040 where it was 0.050, as light went off four surfaces at most and
 its corners were too dark. A room lit through a door is lighter for the same reason.
 
