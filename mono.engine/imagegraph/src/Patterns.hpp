@@ -72,43 +72,6 @@ namespace engine::imagegraph::detail {
 		return norm > 0 ? sum / norm : 0;
 	}
 
-	// Sparse-convolution Gabor noise: every cell scatters weighted sinusoids sharing one
-	// direction, each faded out within one cell. Mapped so 0.5 is neutral and three
-	// standard deviations span [0, 1].
-	inline double Gabor(const Noise &noise, double x, double y, uint32_t seed, int64_t period = 0) {
-		const double radians = std::remainder(noise.Degrees, 360.0) * std::numbers::pi / 180.0;
-		const double cosine = std::cos(radians), sine = std::sin(radians);
-		const double fx = std::floor(x), fy = std::floor(y);
-		const auto cx = static_cast<int64_t>(fx), cy = static_cast<int64_t>(fy);
-		const double falloff = std::numbers::pi * noise.Bandwidth * noise.Bandwidth;
-		double sum = 0;
-		for (int64_t j = -1; j <= 1; ++j)
-			for (int64_t i = -1; i <= 1; ++i) {
-				uint32_t hash = Lattice(Wrap(cx + i, period), Wrap(cy + j, period), seed);
-				for (uint32_t impulse = 0; impulse < noise.Impulses; ++impulse) {
-					hash = Mix(hash + 0x9e3779b9u);
-					const double dx = x - fx - i - Unit(hash);
-					hash = Mix(hash);
-					const double dy = y - fy - j - Unit(hash);
-					hash = Mix(hash);
-					const double weight = Unit(hash) * 2 - 1;
-					hash = Mix(hash);
-					const double phase = Unit(hash);
-					const double r2 = dx * dx + dy * dy;
-					if (r2 >= 1) continue;
-					const double window = (1 - r2) * (1 - r2) * std::exp(-falloff * r2);
-					sum += weight * window *
-						   std::cos(
-							   2 * std::numbers::pi * (noise.Frequency * (dx * cosine + dy * sine) + phase)
-						   );
-				}
-			}
-		// Variance: impulses per cell, a third for the weight, a half for the phase, and
-		// about 1 / (2 b^2 + 1.6) for the squared window's area.
-		const double deviation =
-			std::sqrt(noise.Impulses / 6.0 / (2 * noise.Bandwidth * noise.Bandwidth + 1.6));
-		return 0.5 + sum / (6 * deviation);
-	}
 	// Seamless noise at normalized (u, v): each octave's lattice has a whole
 	// number of cells across the extent and wraps there.
 	inline double SeamlessNoiseAt(const Noise &noise, double u, double v) {
@@ -117,29 +80,25 @@ namespace engine::imagegraph::detail {
 			const uint32_t seed = noise.Seed + octave * 0x9e3779b9u;
 			const int64_t period = SeamlessCells(noise.Scale * frequency);
 			const double x = u * double(period), y = v * double(period);
-			sum +=
-				amplitude * (noise.Type == NoiseType::Gabor ? Gabor(noise, x, y, seed, period)
-															: LatticeNoise(noise.Type, x, y, seed, period));
+			sum += amplitude * LatticeNoise(noise.Type, x, y, seed, period);
 			norm += amplitude;
 			amplitude *= noise.Gain;
 			frequency *= noise.Lacunarity;
 		}
 		return norm > 0 ? sum / norm : 0;
 	}
-	// The noise at normalized (u, v).
+	// Value or gradient noise at normalized (u, v). GaborField gives gabor noise.
 	inline double NoiseAt(const Noise &noise, double u, double v) {
 		if (noise.Seamless) return SeamlessNoiseAt(noise, u, v);
-		const double x = u * noise.Scale, y = v * noise.Scale;
-		if (noise.Type != NoiseType::Gabor)
-			return Fractal(noise.Type, x, y, noise.Octaves, noise.Lacunarity, noise.Gain, noise.Seed);
-		double sum = 0, amplitude = 1, norm = 0, frequency = 1;
-		for (uint32_t octave = 0; octave < noise.Octaves; ++octave) {
-			sum += amplitude * Gabor(noise, x * frequency, y * frequency, noise.Seed + octave * 0x9e3779b9u);
-			norm += amplitude;
-			amplitude *= noise.Gain;
-			frequency *= noise.Lacunarity;
-		}
-		return sum / norm;
+		return Fractal(
+			noise.Type,
+			u * noise.Scale,
+			v * noise.Scale,
+			noise.Octaves,
+			noise.Lacunarity,
+			noise.Gain,
+			noise.Seed
+		);
 	}
 
 	struct CellDistances {
@@ -209,51 +168,6 @@ namespace engine::imagegraph::detail {
 			return 1 - std::abs(2 * fraction - 1);
 		}
 		return 0;
-	}
-	// Phasor noise at normalized (u, v): the waves of the cells round a place are added up as
-	// complex numbers, and the angle of the sum is where in a ridge the place lies.
-	inline double PhasorAt(const Phasor &node, double u, double v) {
-		const int64_t period = node.Seamless ? SeamlessCells(node.Scale) : 0;
-		const int64_t turns = node.Seamless ? SeamlessCells(node.TurnScale) : 0;
-		const double cells = node.Seamless ? double(period) : node.Scale;
-		const double turnCells = (node.Seamless ? double(turns) : node.TurnScale) / cells;
-		const double x = u * cells, y = v * cells, fx = std::floor(x), fy = std::floor(y);
-		const auto cx = static_cast<int64_t>(fx), cy = static_cast<int64_t>(fy);
-		const double degrees = std::remainder(node.Degrees, 360.0);
-		const double falloff = std::numbers::pi * node.Bandwidth * node.Bandwidth;
-		double along = 0, across = 0;
-		for (int64_t j = -1; j <= 1; ++j)
-			for (int64_t i = -1; i <= 1; ++i) {
-				uint32_t hash = Lattice(Wrap(cx + i, period), Wrap(cy + j, period), node.Seed);
-				for (uint32_t impulse = 0; impulse < node.Impulses; ++impulse) {
-					hash = Mix(hash + 0x9e3779b9u);
-					const double px = Unit(hash);
-					hash = Mix(hash);
-					const double py = Unit(hash);
-					hash = Mix(hash);
-					const double phase = Unit(hash);
-					const double dx = x - fx - i - px, dy = y - fy - j - py, r2 = dx * dx + dy * dy;
-					if (r2 >= 1) continue;
-					double radians = degrees;
-					if (node.Turn > 0)
-						radians += node.Turn * (2 * LatticeNoise(
-														NoiseType::Gradient,
-														(double(cx + i) + px) * turnCells,
-														(double(cy + j) + py) * turnCells,
-														node.Seed ^ 0x5bd1e995u,
-														turns
-													) -
-												1);
-					radians *= std::numbers::pi / 180.0;
-					const double window = (1 - r2) * (1 - r2) * std::exp(-falloff * r2);
-					const double angle =
-						2 * std::numbers::pi *
-						(node.Frequency * (dx * std::cos(radians) + dy * std::sin(radians)) + phase);
-					along += window * std::cos(angle);
-					across += window * std::sin(angle);
-				}
-			}
-		return Profiled(node.Profile, std::atan2(across, along) / (2 * std::numbers::pi));
 	}
 	inline double WaveAt(const Wave &wave, double u, double v) {
 		double d;

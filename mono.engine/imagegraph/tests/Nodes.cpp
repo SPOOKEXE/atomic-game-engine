@@ -1,5 +1,6 @@
 #include "NoiseImage.hpp"
 #include "Schema.hpp"
+#include "WaveNoise.hpp"
 
 #include <engine/core/Float16.hpp>
 #include <engine/core/math/Raster.hpp>
@@ -749,6 +750,30 @@ TEST_CASE("phasor ridges keep one height and width whichever way they turn", "[i
 			down += (At(maze, x, y - 1)[0] < 128) != (At(maze, x, y)[0] < 128);
 		}
 	CHECK(down > flat * 2);
+}
+
+TEST_CASE("a wave field gives a place the same noise whatever it was asked before", "[imagegraph][nodes]") {
+	// Fields of few cells keep them all. In the largest every pixel is cells away from the last, and
+	// cells take each other's slots.
+	for (const double scale : {0.4, 7.3, 90.0, 5000.0})
+		for (const bool seamless : {false, true}) {
+			CAPTURE(scale, seamless);
+			Phasor ridges{32, 32, scale, 3, 0.8, 5, 20, 170, scale / 2, WaveProfile::Triangle, 9};
+			Noise gabor{32, 32, NoiseType::Gabor, scale, 2, 2, 0.5, 9, 30, 2, 1, 5};
+			ridges.Seamless = gabor.Seamless = seamless;
+			detail::PhasorField keptRidges(ridges);
+			detail::GaborField keptGabor(gabor);
+			size_t wrong = 0;
+			// Rows, then columns, so that a cell is come back to after others had its slot.
+			for (const bool turned : {false, true})
+				for (uint32_t y = 0; y < 33; ++y)
+					for (uint32_t x = 0; x < 33; ++x) {
+						const double u = (turned ? y : x) / 32.0, v = (turned ? x : y) / 32.0;
+						wrong += keptRidges.At(u, v) != detail::PhasorField(ridges).At(u, v);
+						wrong += keptGabor.At(u, v) != detail::GaborField(gabor).At(u, v);
+					}
+			CHECK(wrong == 0);
+		}
 }
 
 TEST_CASE("polar gives the share of a turn and the distance", "[imagegraph][nodes]") {

@@ -172,10 +172,27 @@ namespace imagegraph_bench {
 		return fixture;
 	}
 
+	// One generator that fills a canvas from nothing.
+	Fixture BuildGenerator(Operation operation) {
+		Fixture fixture{
+			.Graph = {.Nodes = {{"made", std::move(operation), {}, {}}}, .Outputs = {{"main", "made"}}},
+			.Compiled = {},
+			.Resolve = {}
+		};
+		Diagnostic diagnostic;
+		if (!Compile(fixture.Graph, fixture.Compiled, diagnostic))
+			throw std::runtime_error("imagegraph generator fixture refused: " + diagnostic.Message);
+		return fixture;
+	}
+
 	// Construction uses only local value data; no other translation unit's state is read.
 	const Fixture SIMPLE = BuildSimpleFixture();
 	const Fixture SMALL = BuildFixture(256);
 	const Fixture LARGE = BuildFixture(1024);
+	const Fixture RIDGES = BuildGenerator(Phasor{.Width = 512, .Height = 512, .Scale = 11, .Seed = 7});
+	const Fixture WAVES = BuildGenerator(
+		Noise{.Width = 512, .Height = 512, .Type = NoiseType::Gabor, .Scale = 11, .Octaves = 1, .Impulses = 8}
+	);
 
 	void EvaluateEmpty() {
 		const Image expected{1, 1, {std::byte{17}, std::byte{31}, std::byte{47}, std::byte{255}}};
@@ -393,4 +410,14 @@ BENCH("Evaluate · 256x256 source/bilinear transform/blend", imagegraph_bench::S
 
 BENCH("Evaluate · 1024x1024 source/bilinear transform/blend", imagegraph_bench::LARGE_ITERATIONS) {
 	imagegraph_bench::EvaluateRepeated(imagegraph_bench::LARGE, imagegraph_bench::LARGE_ITERATIONS);
+}
+
+BENCH("Evaluate · 512x512 phasor of 8 waves a cell", 1) {
+	if (imagegraph_bench::LatencyMode()) return;
+	imagegraph_bench::EvaluateRepeated(imagegraph_bench::RIDGES, 1);
+}
+
+BENCH("Evaluate · 512x512 gabor noise of 8 waves a cell", 1) {
+	if (imagegraph_bench::LatencyMode()) return;
+	imagegraph_bench::EvaluateRepeated(imagegraph_bench::WAVES, 1);
 }

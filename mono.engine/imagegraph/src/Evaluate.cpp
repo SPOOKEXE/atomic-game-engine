@@ -5,6 +5,7 @@
 #include "Reduce.hpp"
 #include "Scatter.hpp"
 #include "Surface.hpp"
+#include "WaveNoise.hpp"
 
 #include <engine/ang/Runner.hpp>
 #include <engine/core/Float16.hpp>
@@ -87,6 +88,14 @@ namespace engine::imagegraph {
 		Pixel Grey(double value) {
 			const double scaled = std::clamp(value, 0.0, 1.0) * 255.0;
 			return {scaled, scaled, scaled, 255.0};
+		}
+		// Fills the canvas from a field that keeps its cells from one pixel to the next.
+		template <class Field> void WavesInto(Field field, const Buffer *vector, Buffer &output) {
+			for (uint32_t y = 0; y < output.Height; ++y)
+				for (uint32_t x = 0; x < output.Width; ++x) {
+					const auto [u, v] = Position(output, vector, x, y);
+					detail::Put(output, x, y, Grey(field.At(u, v)));
+				}
 		}
 		double BlendChannel(BlendMode mode, double back, double front) {
 			switch (mode) {
@@ -271,11 +280,20 @@ namespace engine::imagegraph {
 						detail::ScatterImage(*input, inputs[1], value, output);
 						return;
 					}
-					if constexpr (std::is_same_v<T, Noise>)
-						if (input == nullptr && value.Type != NoiseType::Gabor) {
+					if constexpr (std::is_same_v<T, Noise>) {
+						if (value.Type == NoiseType::Gabor) {
+							WavesInto(detail::GaborField(value), input, output);
+							return;
+						}
+						if (input == nullptr) {
 							detail::NoiseImage(value, output);
 							return;
 						}
+					}
+					if constexpr (std::is_same_v<T, Phasor>) {
+						WavesInto(detail::PhasorField(value), input, output);
+						return;
+					}
 					Projector projector;
 					if constexpr (std::is_same_v<T, Project>) projector = ProjectorOf(value);
 					std::vector<std::array<double, 3>> knots;
@@ -372,9 +390,6 @@ namespace engine::imagegraph {
 							} else if constexpr (std::is_same_v<T, Wave>) {
 								const auto [u, v] = Position(output, input, x, y);
 								pixel = Grey(detail::WaveAt(value, u, v));
-							} else if constexpr (std::is_same_v<T, Phasor>) {
-								const auto [u, v] = Position(output, input, x, y);
-								pixel = Grey(detail::PhasorAt(value, u, v));
 							} else if constexpr (std::is_same_v<T, Polar>) {
 								const double dx = (x + 0.5) / output.Width - value.CentreX;
 								const double dy = (y + 0.5) / output.Height - value.CentreY;
