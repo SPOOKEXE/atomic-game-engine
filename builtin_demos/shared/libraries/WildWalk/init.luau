@@ -123,7 +123,8 @@ function WildWalk.Start(options: Options): Walk
 	end
 
 	local function put(at: Vector3, facing: number?)
-		local height = under(at, 400, 800)
+		-- The floor just under it, so that one can be put into a house, or else what is found from the sky.
+		local height = under(at, STEP, 2.5) or under(at, 400, 800)
 		feet = Vector3.new(at.X, height or at.Y, at.Z)
 		fall, carried = 0, Vector3.zero
 		if facing ~= nil then
