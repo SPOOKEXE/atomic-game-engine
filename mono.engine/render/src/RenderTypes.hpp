@@ -263,7 +263,8 @@ namespace engine::render {
 		glm::vec4 Parameters[4]{};
 		// x: which of the values were set.
 		glm::vec4 ParameterState{0.0f};
-		// x: seconds. y, z: the wind along x and z, in metres a second.
+		// x: seconds. y, z: the wind along x and z, in metres a second. w: the layer of a
+		// shelled surface, or what `RaiseFin` in fin-corner.glsl reads of its fins.
 		glm::vec4 View{0.0f};
 		bool operator==(const VertexValues &) const = default;
 	};

@@ -54,7 +54,11 @@ uint LoadFinCorner() {
 
 // Sets the layer the corner stands at. A fin sinks into the skin where the surface faces
 // the eye, by its own vertex alone, so neighbours stay joined and none of them pops.
+//
+// `View.w` holds two numbers here: in steps of 4 how far round from the silhouette fins
+// stand, of 63, and in the rest how high their top is, where 1 is the outermost layer.
 void RaiseFin(vec3 normal, vec3 seen) {
+	float round_ = floor(lighting.View.w / 4.0) / 63.0, top = mod(lighting.View.w, 4.0);
 	float facing = abs(dot(normalize(normal), normalize(seen)));
-	engineShell = finTop * (1.0 - smoothstep(0.25, 0.6, facing));
+	engineShell = finTop * top * (1.0 - smoothstep(0.25 * round_, max(0.6 * round_, 1e-3), facing));
 }

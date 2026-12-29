@@ -71,6 +71,7 @@
 #include <engine/render/resources/TextureTable.hpp>
 #include <engine/scene/content/TileSets.hpp>
 #include <engine/scene/materials/MaterialLayout.hpp>
+#include <engine/scene/materials/StrandStyle.hpp>
 
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_video.h>
@@ -4189,6 +4190,20 @@ namespace engine::render {
 			std::vector<uint64_t> Revisions;
 		};
 		std::unordered_map<uint64_t, LayeredTextureEntry> LayeredTextures;
+		// What a `strand:` text says, and the texture that hands it to a shader; see
+		// `scene/materials/StrandStyle.hpp`. Keyed by the text's name, as any world may use it.
+		struct StrandEntry {
+			scene::StrandStyle Style;
+			// Null for a text that is no style.
+			SDL_GPUTexture *Texture = nullptr;
+			uint64_t Used = 0;
+		};
+		std::unordered_map<uint32_t, StrandEntry> Strands;
+		uint64_t StrandClock = 0;
+		// The style of that name, read and uploaded the first time it is asked for.
+		const StrandEntry &StrandsOf(core::Name name);
+		// The style a slot wears, or null.
+		const scene::StrandStyle *StrandStyleOf(uint32_t slot);
 		// One white layer, bound where an array slot has nothing to read.
 		SDL_GPUTexture *FallbackArrayTexture = nullptr;
 

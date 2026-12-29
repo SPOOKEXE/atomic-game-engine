@@ -135,7 +135,79 @@ namespace engine::render {
 		// A layer every pixel and a half: closer ones are not told apart.
 		constexpr float LEAST = 0.75f, SPACING = 1.5f;
 		if (pixels < LEAST) return 0.0f;
-		return std::clamp(pixels / SPACING, 1.0f, static_cast<float>(shells.Count));
+		const scene::StrandStyle *const style = StrandStyleOf(slot);
+		const float most = style != nullptr ? style->Layers : static_cast<float>(shells.Count);
+		return std::clamp(pixels / SPACING, 1.0f, most);
+	}
+
+	const scene::StrandStyle *Renderer::Impl::StrandStyleOf(uint32_t slot) {
+		for (const core::Name name : {SlotMaterialTexture0[slot], SlotMaterialTexture1[slot]})
+			if (name.IsValid() && scene::IsStrandStyle(name.Text())) {
+				const StrandEntry &entry = StrandsOf(name);
+				if (entry.Texture != nullptr) return &entry.Style;
+			}
+		return nullptr;
+	}
+
+	const Renderer::Impl::StrandEntry &Renderer::Impl::StrandsOf(core::Name name) {
+		++StrandClock;
+		if (const auto held = Strands.find(name.Id()); held != Strands.end()) {
+			held->second.Used = StrandClock;
+			return held->second;
+		}
+		// An editor makes a new text for each step of a slider, so the oldest go again.
+		constexpr size_t MOST = 256;
+		if (Strands.size() >= MOST) {
+			const auto oldest =
+				std::ranges::min_element(Strands, {}, [](const auto &entry) { return entry.second.Used; });
+			if (oldest->second.Texture != nullptr) gpu::ReleaseTexture(Device, oldest->second.Texture);
+			Strands.erase(oldest);
+		}
+		StrandEntry &entry = Strands[name.Id()];
+		entry.Used = StrandClock;
+		std::string problem;
+		if (!scene::ParseStrandStyle(name.Text(), entry.Style, &problem)) {
+			ENGINE_WARN("render: strand style refused: {}", problem);
+			return entry;
+		}
+		const auto texels = scene::StrandTexels(entry.Style);
+		SDL_GPUTextureCreateInfo info{};
+		info.type = SDL_GPU_TEXTURETYPE_2D;
+		info.format = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
+		info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+		info.width = scene::STRAND_TEXELS;
+		info.height = info.layer_count_or_depth = info.num_levels = 1;
+		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+		const SDL_GPUTransferBufferCreateInfo staging{
+			.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, .size = sizeof(texels), .props = 0
+		};
+		SDL_GPUTexture *const texture = gpu::CreateTexture(Device, &info);
+		SDL_GPUTransferBuffer *const transfer = gpu::CreateTransferBuffer(Device, &staging);
+		void *const mapped =
+			transfer != nullptr ? SDL_MapGPUTransferBuffer(Device, transfer, false) : nullptr;
+		// Its own command buffer, submitted ahead of the frame that reads it.
+		SDL_GPUCommandBuffer *const command =
+			texture != nullptr && mapped != nullptr ? SDL_AcquireGPUCommandBuffer(Device) : nullptr;
+		if (mapped != nullptr) {
+			std::memcpy(mapped, texels.data(), sizeof(texels));
+			SDL_UnmapGPUTransferBuffer(Device, transfer);
+		}
+		if (command != nullptr) {
+			SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
+			const SDL_GPUTextureTransferInfo from{transfer, 0, scene::STRAND_TEXELS, 1};
+			SDL_GPUTextureRegion to{};
+			to.texture = texture;
+			to.w = scene::STRAND_TEXELS;
+			to.h = to.d = 1;
+			gpu::UploadTexture(copy, &from, &to, false, sizeof(texels), "strand styles");
+			SDL_EndGPUCopyPass(copy);
+			SDL_SubmitGPUCommandBuffer(command);
+			entry.Texture = texture;
+		} else if (texture != nullptr) {
+			gpu::ReleaseTexture(Device, texture);
+		}
+		if (transfer != nullptr) gpu::ReleaseTransferBuffer(Device, transfer);
+		return entry;
 	}
 
 	uint32_t Renderer::Impl::DrawSlots(
@@ -477,6 +549,8 @@ namespace engine::render {
 			// An array slot reads a `layers:` set and nothing else; a plain slot
 			// never reads one.
 			const auto materialMap = [&](const core::Name &name, bool array) -> SDL_GPUTexture * {
+				if (name.IsValid() && scene::IsStrandStyle(name.Text()))
+					return array ? nullptr : StrandsOf(name).Texture;
 				const bool layered = scene::IsLayerSet(name.Text());
 				if (!array) return layered ? nullptr : dataMap(name);
 				if (!layered) return nullptr;
@@ -494,6 +568,8 @@ namespace engine::render {
 		// How many layers over the skin the next draws of a shelled surface take, or 0, and
 		// the variant whose fins they add, with the row those start at.
 		float shellLayers = 0.0f;
+		// How they are spaced, and `View.w` of the fins; see `RaiseFin` in fin-corner.glsl.
+		float layerCurve = 0.0f, finValues = 0.0f;
 		const ShaderVariant *fins = nullptr;
 		uint32_t finInstance = 0;
 		const bool blended =
@@ -784,7 +860,7 @@ namespace engine::render {
 			if (blended) skin();
 			for (uint32_t index = 0; index < layers; ++index) {
 				const uint32_t layer = blended ? index + 1 : layers - index;
-				pushVertexValues(std::min(static_cast<float>(layer) / shellLayers, 1.0f));
+				pushVertexValues(scene::StrandLayer(layerCurve, static_cast<float>(layer) / shellLayers));
 				issue();
 			}
 			if (!blended) skin();
@@ -799,7 +875,7 @@ namespace engine::render {
 				vertexValues.ParameterState.y = static_cast<float>(range.FirstIndex & 0xFFFFu);
 				vertexValues.ParameterState.z = static_cast<float>(range.FirstIndex >> 16u);
 				vertexValues.ParameterState.w = static_cast<float>(range.VertexOffset);
-				pushVertexValues(0.0f);
+				pushVertexValues(finValues);
 				// Three edges of two triangles for each triangle of the mesh.
 				encoder.Corners(range.IndexCount * 6, run, finInstance);
 				encoder.Pipeline(Graphics.For(bound, ActiveFormats));
@@ -969,9 +1045,15 @@ namespace engine::render {
 			fins = nullptr;
 			if (!layered || shells == nullptr || vertexValuesSlot < 0) return;
 			shellLayers = layers;
+			const scene::StrandStyle *const style = StrandStyleOf(at);
+			layerCurve = style != nullptr ? style->LayerCurve : 0.0f;
+			// Along lying hair an edge is one strand, and a fin of one strand is a plate.
+			const float reach = style == nullptr ? 1.0f : style->Lying >= 0.5f ? 0.0f : style->Fins;
+			const float round = std::round(reach * 63.0f);
+			finValues = round * 4.0f + 1.0f + (style != nullptr ? style->Accent : 0.0f);
 			// Below this the layers stand closer than a fin could show.
 			constexpr float LEAST_FIN_PIXELS = 6.0f;
-			if (blended || pixels < LEAST_FIN_PIXELS || DrawPacketCapture != nullptr) return;
+			if (blended || round <= 0.0f || pixels < LEAST_FIN_PIXELS || DrawPacketCapture != nullptr) return;
 			const auto found = ShaderVariants.find(ShaderVariantKey(SlotShader[at], SlotShaderOwner[at]));
 			if (found == ShaderVariants.end()) return;
 			const bool gbuffer = ActiveFamily == PipelineFamily::GBuffer;

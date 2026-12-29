@@ -169,7 +169,12 @@ TEST_CASE("a coat of layers stands off its body and thins out with distance", "[
 	ball.Shader = core::Name("engine.Hedge");
 	const Seen leaves = picture("hedge");
 	CHECK(leaves.Covered > bare.Covered);
-	(void)hedge;
+	// In flower it has petals: far more red and blue against the green than leaves have.
+	set(hedge, "flowers", 1.0f);
+	set(hedge, "flower", 0.3f);
+	const Seen blooming = picture("flowers");
+	CHECK(blooming.Light > leaves.Light * 1.1);
+	fresh();
 
 	// Moving away it takes ever fewer layers and ends as the skin alone, about as bright.
 	ball.Shader = core::Name("engine.Fur");
@@ -187,4 +192,83 @@ TEST_CASE("a coat of layers stands off its body and thins out with distance", "[
 		before = bright;
 	}
 	CHECK(last == bareCalls);
+}
+
+TEST_CASE("a strand style shapes the coat its text describes", "[render][gpu][.]") {
+	Stage stage(640, 480);
+	REQUIRE(stage.Fixture.Render.AddMesh(core::Name("shells.ball"), Ball()));
+	const auto fur = Install(stage, "engine.Fur");
+	stage.View.Camera.FieldOfViewRadians = 0.6f;
+	stage.View.Lighting.Direct = {1.0f, 0.95f, 0.85f};
+	stage.View.Lighting.Ambient = stage.View.Lighting.OutdoorAmbient = {0.25f, 0.27f, 0.3f};
+	stage.View.Lighting.Direction = core::Vector3{0.6f, -0.7f, -0.5f}.Unit();
+	stage.Use(Raster());
+	stage.Add({0, 0, -5}, glm::quat(1, 0, 0, 0), {2, 2}, core::Color3{0.42f, 0.26f, 0.15f});
+	scene::DrawInstance &ball = stage.Rows.front();
+	ball.Mesh = core::Name("shells.ball");
+	ball.HalfExtent = {1, 1, 1};
+	ball.Shader = core::Name("engine.Fur");
+	REQUIRE(fur.FindTexture("strand") == 1);
+	const uint32_t height = fur.Find("height")->Offset;
+	uint32_t calls = 0;
+	const auto picture = [&](const char *name, const char *style, float tall = 0.1f) {
+		ball.MaterialParameters[height] = tall;
+		ball.MaterialParameterMask = static_cast<uint16_t>(1u << height);
+		ball.MaterialTexture1 = style == nullptr ? core::Name{} : core::Name(style);
+		calls = stage.Draw().DrawCalls;
+		HdrImage image = stage.Capture("image-export");
+		image.Save(std::string("strand-") + name);
+		return Look(image);
+	};
+
+	// A style that says nothing is the shader's own coat, and so is one that is refused.
+	const Seen plain = picture("none", nullptr);
+	const uint32_t plainCalls = calls;
+	const Seen empty = picture("empty", "strand:");
+	CHECK(calls == plainCalls);
+	CHECK(std::abs(double(empty.Covered) - double(plain.Covered)) < 0.02 * double(plain.Covered));
+	CHECK(std::abs(empty.Light - plain.Light) < 0.05 * plain.Light);
+	CHECK(picture("refused", "strand:nothing=1").Covered == plain.Covered);
+
+	// The layers and the fins are what it asks for.
+	(void)picture("few", "strand:layers=8");
+	CHECK(calls < plainCalls);
+	const Seen finless = picture("finless", "strand:fins=0");
+	CHECK(calls == plainCalls - 1);
+	CHECK(finless.Covered < plain.Covered);
+	const Seen accents = picture("accents", "strand:accent=1.2;accentShare=0.4");
+	CHECK(accents.Covered > plain.Covered + plain.Covered / 100);
+	// With no strands only the skin is left.
+	const Seen shorn = picture("shorn", "strand:density=0;fill=0");
+	CHECK(shorn.Wide < plain.Wide);
+	CHECK(shorn.Covered < finless.Covered);
+
+	// Shapes for somebody to look at. A star covers less than a square of the same width.
+	const Seen square = picture(
+		"square",
+		"strand:strands=9;clump=0;uneven=0.2;fill=0;square=1;rootWidth=0.7;middleWidth=0.7;"
+		"tipWidth=0.7;layers=64",
+		0.4f
+	);
+	const Seen star = picture(
+		"star",
+		"strand:strands=9;clump=0;uneven=0.2;fill=0;square=-1;rootWidth=0.7;middleWidth=0.7;"
+		"tipWidth=0.7;layers=64",
+		0.4f
+	);
+	CHECK(star.Light < square.Light);
+	(void)picture("blades", "strand:strands=16;clump=0;aspect=0.15;turn=1;twist=0.5;fill=0;layers=64", 0.4f);
+	(void)picture("curls", "strand:strands=24;clump=0.3;curl=1;curlTurns=2;fill=0;layers=64", 0.4f);
+	(void)picture(
+		"biomes", "strand:tufts=6;clump=0.4;biomeClump=1;biomeLength=0.7;biomeLean=1;comb=1", 0.25f
+	);
+	(void)picture("spread", "strand:strands=12;clump=0;layers=20;layerCurve=1;fill=0", 0.4f);
+	const Seen lying = picture(
+		"lying",
+		"strand:lying=1;strands=260;tufts=26;clump=0.7;uneven=0.6;rootWidth=1.1;middleWidth=0.9;"
+		"tipWidth=0.2;shine=0.7"
+	);
+	// Its ends are ragged, so the bottom of the ball shows nothing.
+	CHECK(lying.Covered < plain.Covered);
+	CHECK(lying.Covered > plain.Covered / 2);
 }

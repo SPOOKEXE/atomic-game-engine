@@ -333,6 +333,16 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 `Overlay.hpp` and `DebugPanels.hpp` draw pixels into a CPU buffer, so they work
 when the renderer is what is broken. Do not port them to ImGui or to a pipeline.
 
+## Coats in layers
+
+- `#pragma shells` draws a part once for each layer from one vertex shader; `engineShell` says which. The number of
+  layers comes from the height on the screen (`ShellLayersOf`), so never a fixed count in a test.
+- A strand style is text in a material texture slot (`scene/materials/StrandStyle.hpp`), never content to fetch:
+  `StrandsOf` turns it into an 11 by 1 texture and keeps the newest 256.
+- `StrandWidth` and `StrandEdge` in C++ draw the Strand Editor's strand, `ShellWidth` and `ShellCut` in the shader the
+  real one. Change both.
+- Lying hair has no fins: an edge along a strand would stand up as a solid plate.
+
 ## Device bodies
 
 - A fixed tick never reads what a `GpuBodyField` reports.
