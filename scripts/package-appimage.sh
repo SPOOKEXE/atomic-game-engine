@@ -6,46 +6,24 @@
 #   scripts/package-appimage.sh launcher <stage>/launcher 0.18.0 dist \
 #       <stage>/client <stage>/studio <stage>/server <stage>/cdn
 #
-# The staged directory is already the whole payload. `mono_add_program` puts the
-# binary, `libSDL3.so`, `shaders/` and `fonts/` in it and links with
-# INSTALL_RPATH "$ORIGIN", and `engine::core::Paths::Base()` resolves from the
-# running executable rather than the working directory - so the tree needs no
-# patching to run from a squashfs mount at an unpredictable path. Copy it into
-# the AppDir and the program finds everything beside itself.
+# The staged directory holds the program and nothing it needs: a program that ships is one
+# file with everything inside. The image adds the icon and the menu entry of a desktop.
 #
-# One exception: the demo worlds. The build stages them at
-# `<build>/assets/examples`, a sibling of every program directory, and
-# `DemosLoader` reaches them through `Paths::Assets()` beside the running
-# program. A stage copied on its own therefore opens with an empty demo list -
-# no Tuft, no Space Demo - so the scene programs get their `examples/` tree
-# copied in here, from the sibling `assets/examples` of the stage given. A
-# stage that already carries one (the release packager pre-copies it for the
-# tarball) is left alone, and a scene program with no examples to copy is a
-# partial build, not an image worth shipping.
-#
-# **Each stage goes to `AppDir/usr/<program>/`, not to a shared `usr/bin`.**
-# Two reasons, and the first applies even to a single-program image: the staged
-# trees are not mergeable, because four of them carry their own `libSDL3.so` and
-# their own `shaders/render/` compiled from different modules. The second is the
-# launcher. `launcher::StageRoot` takes the parent of the directory it is
-# running from and looks for `<root>/client/client` beneath it, so putting the
-# launcher at `usr/launcher/launcher` makes `usr` the stage root and its
-# siblings land exactly where it looks. That is the same shape the tarball has,
-# which is the point - one layout, checked by both.
+# **Each stage goes to `AppDir/usr/<program>/`, not to a shared `usr/bin`**, for the
+# launcher. `core::Paths::Sibling` looks for `<name>/<name>` beside the folder of the program
+# that asks, so a launcher at `usr/launcher/launcher` finds the others at `usr/client/client`.
+# That is the same shape the tarball has, which is the point - one layout, checked by both.
 #
 # Every argument after the fourth is another staged directory to carry along,
 # named after its own basename. Nothing else changes: the entry program is
 # always the one AppRun starts, and the extras are there to be found.
 #
 # Which programs are worth an image, and why the daemons are not. `client` and
-# `studio` open a window, and a single file a person can download and run is
-# what an AppImage is for. `launcher` opens a window too and is the front door,
-# so it ships as an all-in-one carrying the other four - a launcher alone would
-# start, find no programs beside it, and grey out every mode it offers. `server`
-# and `cdn` get no image of their own: they are daemons driven entirely by
-# command-line flags, they are already inside the launcher image and in the
-# tarball, and an AppImage of a daemon is a tarball with a mount step in front
-# of it.
+# `studio` open a window and belong in a desktop's menu. `launcher` opens a window too
+# and is the front door, so it ships as an all-in-one carrying the other four - a launcher
+# alone would start, find no programs beside it, and grey out every mode it offers.
+# `server` and `cdn` get no image of their own: they are daemons driven entirely by
+# command-line flags, and a menu entry has nothing to offer them.
 #
 # Command-line arguments reach the program in every case - AppRun forwards
 # "$@" - so the flags in RUNNING.md work against an AppImage unchanged.
@@ -74,68 +52,29 @@ fi
 
 # An SDL built without its Wayland backend still opens a window, through
 # XWayland, where the compositor can show stale or partial viewport images.
-# SDL names libwayland-client whether it loads it at run time or links it.
-if ! grep -aq 'libwayland-client\.so' "$stage/libSDL3.so.0"; then
-	echo "$stage/libSDL3.so.0 has no Wayland backend - install libegl-dev and reconfigure." >&2
+# SDL is inside the program and names libwayland-client to load it at run time.
+if ! grep -aq 'libwayland-client\.so' "$stage/$program"; then
+	echo "$stage/$program has no Wayland backend - install libegl-dev and reconfigure." >&2
 	exit 1
 fi
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+. "$root/scripts/package-stage.sh"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# The demo tree travels with the scene programs, each resolving it from its
-# own directory. `examples/` already inside a stage (the release packager
-# pre-copies it) wins; otherwise it comes from the `assets/examples` sibling
-# of the stage, which is where the build puts it.
-stage_examples() {
-	local dest=$1 source=$2
-	if [ -d "$dest/examples" ]; then
-		return 0
-	fi
-	if [ ! -d "$source" ]; then
-		echo "no demo examples at $source - build the release preset first." >&2
-		exit 1
-	fi
-	cp -a "$source" "$dest/examples"
-}
-
-# The release preset is RelWithDebInfo, so an unstripped stage carries full
-# DWARF and an AppImage built from it is several times the size of the
-# tarball for the same program. Strip the copy that goes into the image,
-# the same way package-release.sh strips its stages; the build tree keeps
-# its debug information.
-strip_stage() {
-	local dest=$1 program=$2
-	strip --strip-debug "$dest/$program"
-	for library in "$dest"/*.so*; do
-		[ -f "$library" ] || continue
-		strip --strip-debug "$library"
-	done
-}
-
 appdir="$work/AppDir"
-mkdir -p "$appdir/usr/$program"
-cp -a "$stage/." "$appdir/usr/$program/"
-strip_stage "$appdir/usr/$program" "$program"
-case $program in
-	client|studio|server)
-		stage_examples "$appdir/usr/$program" "$(dirname "$stage")/assets/examples"
-		;;
-esac
-
-for other in ${carried[@]+"${carried[@]}"}; do
-	if [ ! -d "$other" ]; then
-		echo "no staged directory at $other" >&2
+for directory in "$stage" ${carried[@]+"${carried[@]}"}; do
+	name=$(basename "$directory")
+	[ "$directory" != "$stage" ] || name=$program
+	if [ ! -x "$directory/$name" ]; then
+		echo "no $name binary in $directory" >&2
 		exit 1
 	fi
-	cp -a "$other" "$appdir/usr/$(basename "$other")"
-	strip_stage "$appdir/usr/$(basename "$other")" "$(basename "$other")"
-	case $(basename "$other") in
-		client|studio|server)
-			stage_examples "$appdir/usr/$(basename "$other")" "$(dirname "$other")/assets/examples"
-			;;
-	esac
+	mkdir -p "$appdir/usr/$name"
+	cp "$directory/$name" "$appdir/usr/$name/$name"
+	# Already done for the stages of package-release.sh, and once more changes nothing.
+	strip_program "$appdir/usr/$name/$name" linux
 done
 
 # The icon has to sit at the AppDir root under the name the .desktop file's

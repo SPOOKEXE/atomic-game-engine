@@ -2,7 +2,7 @@
 
 The `assets/` folder of a built-in demo holds what the demo shows and the engine
 itself does not need: meshes, pictures, sounds and videos. The build bakes it, every
-program finds the result beside itself, and nothing is read until a world names it.
+program that runs demos finds the result, and nothing is read until a world names it.
 
 Engine assets (shaders, fonts, built-in meshes) do not belong here. A game's own
 assets go through [the asset pipeline](ASSET_PIPELINE.md) and a content store.
@@ -106,7 +106,10 @@ The cache is safe to delete.
 `engine::assets::PackagedRoot` picks the first folder that holds `demoassets/`:
 
 1. the program's assets folder, or what `--override-assets-directory` names
-2. `assets/` beside the program's folder, which is where a build and a release put it
+2. `assets/` beside the program's folder, which is where a build puts it
+
+With neither, a program that ships as one file reads the asset from inside itself, see
+[RELEASING.md](../RELEASING.md#one-program-is-one-file).
 
 The client and Studio read a file when a world first names it, at most 8 MiB in a
 frame, and it then goes through the same intake as downloaded content. They need

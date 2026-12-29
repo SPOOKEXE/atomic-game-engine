@@ -63,6 +63,11 @@ directory. Cache keys hash source, compiler, flags and shared shader headers, wi
 paths relative to the checkout. Each source retains 16 recent variants. Delete
 `.cache/shaders/` to discard this cache; `just clean-all` removes all caches.
 
+The programs do not read that cache. They carry the GLSL, compile a shader when it is
+first needed and keep the result in `~/Documents/atomic-game-engine/shaders-compiled/`.
+A program that ships as one file (`MONO_SINGLE_FILE`) also unpacks its small files into
+`~/Documents/atomic-game-engine/program-files/`. Both folders are safe to delete.
+
 What the NVIDIA driver makes of those shaders on Linux is kept in
 `~/.cache/atomic-game-engine/driver-shaders`, up to 4 GiB. The first start of a
 world after it is deleted, or after a driver update, compiles every pipeline again.

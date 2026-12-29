@@ -37,7 +37,7 @@ only place the number is written down. Everything else derives from it:
 | `engine::core::Version()` | `MONO_VERSION`, set from `PROJECT_VERSION` on `mono.engine/core/src/Version.cpp` alone |
 | `<program> --version` | `Arguments::VersionLine()`, so every program prints the same shape |
 | Artifact names | the `version` job in `.github/workflows/build.yml` reads `VERSION` |
-| The `VERSION` file inside each archive | `scripts/package-release.sh` writes it |
+| The `VERSION` file inside each archive | `scripts/package-stage.sh` writes it |
 
 Editing `VERSION` re-runs the configure (`CMAKE_CONFIGURE_DEPENDS` names it) and
 rebuilds one translation unit, so there is no reason to put off bumping it.
@@ -101,7 +101,7 @@ input also builds the `bench` preset and runs
 1. **`version`** reads `VERSION`, checks it against the tag, decides
    pre-release (`0.*`), and emits the build matrix.
 2. **`build`**, one entry per platform and flavour: configure and build
-   `client studio server cdn launcher` (with `-k 0`, so one run reports every
+   `client studio server cdn launcher installer` (with `-k 0`, so one run reports every
    file that fails to compile), build `release-tests` and run
    `test_testrunner "[process]"` (shipped flavour only), then
    `scripts/package-release.sh` and upload `dist-<platform>-<flavour>`. ccache
@@ -109,7 +109,8 @@ input also builds the `bench` preset and runs
    `actions/cache`; `scripts/build-profile.py` reports cache behaviour and the
    raw logs upload as `build-profile-*`.
 3. **`publish`**, tags only: downloads every `dist-*` artifact, adds
-   `docs/schema.toml` and `docs/schema-data.toml`, and runs
+   `docs/schema.toml`, `docs/schema-data.toml`, `LICENSE` and
+   `THIRD_PARTY_NOTICES.md`, and runs
    `gh release create --generate-notes` (or `gh release upload --clobber` if the
    release already exists).
 
@@ -138,55 +139,68 @@ somebody else's memory. The shipped build answers `--heap-report` with "this
 build has no allocator hooks". `-O1` rather than `-O0` because a build nobody
 can play is a build nobody reports from.
 
+### One program is one file
+
+`atomic-<program>-<version>-<platform>`, with `.exe` on Windows, for `client`,
+`studio`, `server`, `cdn`, `launcher` and `installer`. Nothing goes beside it: SDL is
+linked in, so is the C++ runtime except on macOS, which has one, and what the program
+reads is packed inside it.
+On Linux and macOS a downloaded file needs `chmod +x` first.
+
+| Inside | How a program reads it |
+|---|---|
+| Shaders as GLSL, fonts, icon, demo worlds, Studio's plugins, licences, MoltenVK on macOS | unpacked at the first start of a version into `~/Documents/atomic-game-engine/program-files/` |
+| Demo assets, in `client`, `studio` and `server` | from the program itself, one file at a time when a world names it |
+
+The machine compiles the shaders when a program first needs them and keeps the
+result in `~/Documents/atomic-game-engine/shaders-compiled/`. Delete either folder
+at any time: the next start makes it again.
+
+`MONO_SINGLE_FILE` turns this on. The `release`, `profile`, `dist-dev` and
+`windows-cross` presets set it. The others leave the files beside the program, where
+a changed shader is picked up without a link. `mono.build/Bundle.cmake` does the
+packing and `engine::assets::OpenBundle` the reading.
+
+What a program still needs from the machine: a Vulkan driver, and on Linux glibc at
+least as new as the one of the build machine.
+
+### The other files
+
 | Platform | Files |
 |---|---|
+| Every platform | `atomic-<component>-<version>-<platform>.tar.gz` or `.zip` with a `.sha256`, and `manifest-<platform>.json`: what the installer downloads |
 | Linux x86_64 | `atomic-<version>-linux-x86_64.tar.gz`, `atomic-<version>-linux-x86_64-dev.tar.gz`, `atomic-client-<version>-linux-x86_64.AppImage`, `atomic-studio-<version>-linux-x86_64.AppImage`, `atomic-launcher-<version>-linux-x86_64.AppImage` |
 | Windows x86_64 | `atomic-<version>-windows-x86_64.zip`, `atomic-<version>-windows-x86_64-dev.zip` |
 | macOS arm64 | `atomic-<version>-macos-arm64.tar.gz`, `atomic-<version>-macos-arm64-dev.tar.gz` |
-| All | `schema.toml`, `schema-data.toml` |
+| Once | `schema.toml`, `schema-data.toml`, `LICENSE`, `THIRD_PARTY_NOTICES.md` |
 
 **The dev flavour is built for a tag only.** It doubles an hour-long matrix.
 The `version` job emits a shorter matrix on a manual run, because
 `jobs.<id>.if` cannot read the `matrix` context.
 
-Each archive holds the staged directory of all five programs (`client/`,
-`studio/`, `server/`, `cdn/`, `launcher/`) beside `LICENSE`,
-`THIRD_PARTY_NOTICES.md`, `README.md` and `VERSION`. The trees are not merged
-into a shared `bin/lib` layout: `mono_add_program` builds each one to run where
-it sits, and flattening them would put several copies of `libSDL3` and
-disagreeing `shaders/render/` directories in one place.
+Each archive holds all six programs, each in a folder of its name, beside `LICENSE`,
+`THIRD_PARTY_NOTICES.md`, `README.md` and `VERSION`.
 
-**The launcher depends on that layout.** `launcher::StageRoot` takes the parent
-of the directory the running binary is in and looks for `<root>/client/client`
-beneath it, so the archive root is the stage root. A launcher shipped on its
-own would grey out every mode.
+**The launcher finds the others in two places**, with `core::Paths::Sibling`: at
+`<root>/client/client` beside its own folder, which is the shape of an archive, and as
+a single file download of the same version in its own folder. With neither it greys
+out the mode.
 
 `unified_tests` is not shipped. `RUNNING.md` describes it.
 
-### What packaging adds that the build does not
+### What packaging does
 
-**Example tree.** The build stages examples into `<build>/assets/examples`, a
-sibling of the program directories. `examples::DemosLoader` reaches them through
-a `Base().parent_path()` fallback that only holds in a build tree, so a `client/`
-copied on its own dies with `could not open .../Rings.luau`.
-`scripts/package-release.sh` copies the whole example tree, one folder a demo, into `<program>/examples` for `client`, `studio` and
-`server`, the programs that link `Engine::examples`. `assets/panels/` is
-deliberately not copied because nothing loads it yet.
-
-**Demo assets.** `<build>/assets/demoassets` goes to `assets/demoassets` at the
-archive's root, once for all programs, and into each AppImage at `usr/assets`. A
-program finds it beside its own folder. One taken out of the archive alone runs,
-and the demos that need [demo assets](engine/DEMO_ASSETS.md) show markers.
+`scripts/package-stage.sh` stages one program for every script: it refuses a build
+without `MONO_SINGLE_FILE` and a program that holds a test hook, and it strips the
+copy.
 
 **Debug information is stripped.** `--strip-debug` (`-S` on macOS; a
 PE-aware `x86_64-w64-mingw32-strip` for a cross-built Windows tree), so
 `.symtab` survives and a backtrace still names functions. No debug archive is
 published: the tag rebuilds the same binary with the same symbols.
 
-**MSL shaders are left out except on macOS.** The build writes a `.msl` beside
-every `.spv` so `just shader-check` can read it anywhere, but the renderer
-opens SDL's Vulkan backend, so Linux and Windows never load one. That is
-6.5 MB per program with shaders.
+**Demo assets are most of a download.** `client`, `studio` and `server` each carry
+them, so an archive with all three holds them three times.
 
 ### Platform status
 
@@ -204,7 +218,7 @@ Linux release. Drop `optional: true` when a person has run one and it works.
 ### Building for Windows from Linux
 
 The `windows-cross` preset (`mono.build/Toolchain-mingw64.cmake`) cross-compiles
-all five programs with mingw-w64. It is not the supported path, but it is the
+every program with mingw-w64. It is not the supported path, but it is the
 way to find out on Linux whether a change compiles and links for Windows.
 
 ```sh
@@ -226,19 +240,16 @@ under wine is all that has been run.
 ### AppImage
 
 `client`, `studio` and `launcher` get one, shipped flavour only (a second
-flavour would collide on the name). `server` and `cdn` are flag-driven daemons;
-they are in the tarball and inside the launcher image. `scripts/package-release.sh`
+flavour would collide on the name). They add an icon and a menu entry to the bare
+file. `server` and `cdn` are flag-driven daemons and get none. `scripts/package-release.sh`
 calls `scripts/package-appimage.sh` on the stripped staged copy, downloading
 `appimagetool` unless `APPIMAGETOOL` names one.
 
-No wrapper is needed: `engine::core::Paths::Base()` resolves from the running
-executable, each program links with `INSTALL_RPATH "$ORIGIN"`, and `AppRun`
-forwards `"$@"`.
+No wrapper is needed: each program is one file, and `AppRun` forwards `"$@"`.
 
 **The launcher's image carries the other four.** Each stage goes to
-`usr/<program>/`, so `usr` is the stage root, the same shape as the tarball.
-That makes it the single-file way to get everything. Stages are never merged
-into one `usr/bin`.
+`usr/<program>/`, the same shape as the tarball. That makes it the single-file way
+to get everything.
 
 Known limit: the mount is read only. `client --profile-snapshot` writes
 `frame-graph-snapshot.txt` beside the binary and fails inside an AppImage; use

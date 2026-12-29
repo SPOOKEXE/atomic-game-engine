@@ -2,8 +2,8 @@
 
 Each third-party dependency, build-time download, shipped asset and ported piece
 of code the engine uses, with its licence, pinned version, and whether it
-reaches a shipped binary. `scripts/package-release.sh` copies this file into
-every release archive.
+reaches a shipped binary. Every release archive has a copy of this file, a release
+publishes it beside the bare programs, and a program with files inside carries it too.
 
 The engine is licensed under the Atomic Game Engine License, Version 1.0
 (see `LICENSE`). Every entry below is under its own licence, and all of
@@ -21,13 +21,13 @@ or the short commit where upstream has no tag at that commit.
 
 | Library | Version | Licence | Used for | In a shipped game |
 |---|---|---|---|---|
-| [SDL3](https://github.com/libsdl-org/SDL) | `release-3.4.16` | Zlib | window, input, GPU abstraction; built from a patched copy (see below) | client and Studio |
-| [MoltenVK](https://github.com/KhronosGroup/MoltenVK) | `v1.4.2` | Apache-2.0 | Vulkan portability over Metal | Apple client and Studio builds |
+| [SDL3](https://github.com/libsdl-org/SDL) | `release-3.4.16` | Zlib | window, input, GPU abstraction; built from a patched copy (see below) | statically linked into client, Studio, launcher and installer |
+| [MoltenVK](https://github.com/KhronosGroup/MoltenVK) | `v1.4.2` | Apache-2.0 | Vulkan portability over Metal | inside the Apple client, Studio and launcher |
 | [glm](https://github.com/g-truc/glm) | `6f14f47` | MIT or Happy Bunny | the maths under `core/types` | yes |
 | [spdlog](https://github.com/gabime/spdlog) | `v1.17.0` | MIT (bundled fmt is MIT) | logging behind `core::Log` | yes |
 | [Tracy](https://github.com/wolfpld/tracy) | `v0.14.1` | BSD-3-Clause | the engine profiler; patched copy on Linux | yes, on demand only |
 | [Catch2](https://github.com/catchorg/Catch2) | `v3.16.0` | BSL-1.0 | the test framework | no, tests only |
-| [shaderc](https://github.com/google/shaderc) | `v2026.4-2-ga8abeb0` | Apache-2.0 | `glslc` at build time, `libshaderc` at runtime | client, once a caller exists (below) |
+| [shaderc](https://github.com/google/shaderc) | `v2026.4-2-ga8abeb0` | Apache-2.0 | `glslc` at build time, `libshaderc` at runtime | client, Studio and launcher |
 | [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross) | `vulkan-sdk-1.4.357.0` | Apache-2.0 | SPIR-V to MSL: `mono.tools/shadercross` at build time, `Engine::msl` at runtime | client, if `nm` finds it (below) |
 | [Dear ImGui](https://github.com/ocornut/imgui) | `v1.92.9b-docking-106-g3bae66c` | MIT | Studio UI, the client debug panel (`Engine::ui`); built from a patched copy | client and Studio |
 | [asio](https://github.com/chriskohlhoff/asio) | `asio-1-38-2` | BSL-1.0 | sockets under `net` | yes, where `net` is linked |
@@ -98,7 +98,7 @@ opens with why it exists and when it stops applying.
 | `luau-lsp/call-hierarchy-function-name-copy.patch` | luau-lsp | Copies a named `FunctionName` instead of moving a temporary, so GCC 13 builds with upstream `-Wall -Werror` | same |
 | `luau-lsp/codegen-null-logger-guards.patch` | luau-lsp (its bundled Luau) | Guards Luau CodeGen lowering output on a non-null logger, silencing GCC 13 `-Wnonnull` without disabling warnings | same |
 
-Patched SDL, Tracy and ImGui ship in client and Studio binaries; MIT, Zlib and
+Patched SDL, Tracy and ImGui ship inside the client-tier binaries; MIT, Zlib and
 BSD-3-Clause all permit modification. The luau-lsp build is local and never
 redistributed.
 
@@ -110,14 +110,10 @@ Build-configuration choices that are not source patches (options forced in
 ## What actually ships
 
 - **Catch2 is test-only.** No test framework is in a client or server binary.
-- **shaderc is two halves.** `glslc` compiles built-in shaders during the build
-  and goes nowhere near a binary. `libshaderc` is for runtime shader compiles
-  through `engine::render::ShaderCompiler`. `render` links it privately, but
-  while nothing in the client calls the compiler the linker drops every
-  object, which is why the table says "once a caller exists". Dead-stripping is
-  per object file, not per function, and some libraries drag in a floor
-  regardless, so "we only call one function" is never a reason to drop a
-  notice. Check a release `client` with `nm`.
+- **shaderc is two halves.** `glslc` compiles built-in shaders during the build, as a
+  check, and goes nowhere near a binary. `libshaderc` is inside every program that
+  draws: programs carry their shaders as GLSL and `engine::render::ShaderCompiler`
+  compiles them on the player's machine.
 - **SPIRV-Cross is the build-time MSL cross-check.** The renderer feeds SPIR-V
   to Vulkan or MoltenVK; `mono.tools/shadercross` still translates built-in
   shaders during the build so an unsupported Metal construct fails early.
@@ -256,7 +252,7 @@ Advanced Micro Devices, Inc., MIT; each file keeps its own notice.
 
 | Source | Licence | What came from it | In a shipped game |
 |---|---|---|---|
-| FSR 1 and FSR 2.2.1 | MIT | the 16 headers in `mono.engine/resources/shaders/fidelityfx/` | yes, compiled into the client's shaders |
+| FSR 1 and FSR 2.2.1 | MIT | the 16 headers in `mono.engine/resources/shaders/fidelityfx/` | yes, as source in the shaders a program carries |
 
 The headers are upstream's bytes but for one line: `ffx_fsr1.h` declared the
 result of a comparison (`zro`) as `FfxUInt32`, which GLSL refuses, and it is

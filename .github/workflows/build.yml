@@ -629,12 +629,14 @@ jobs:
           pattern: dist-*
           merge-multiple: true
 
-      # These are platform-independent API dumps. Add them once at the publish
-      # boundary rather than making all six matrix jobs upload colliding copies.
-      - name: Include API schema dumps
+      # The same on every platform. Add them once at the publish boundary rather
+      # than making all six matrix jobs upload colliding copies. The notices are
+      # for the programs that are published as bare files.
+      - name: Include API schema dumps and notices
         run: |
           cp docs/schema.toml dist/schema.toml
           cp docs/schema-data.toml dist/schema-data.toml
+          cp LICENSE docs/THIRD_PARTY_NOTICES.md dist/
 
       - name: Publish
         env:
