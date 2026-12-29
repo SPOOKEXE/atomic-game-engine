@@ -342,9 +342,11 @@ namespace engine::render {
 		glm::vec4 Planes{};
 		glm::vec4 Target{};
 		glm::vec4 Direction{};
+		// w: `Lighting.MicroShadows`.
 		glm::vec4 Ambient{};
 		// w: `SeaHeight`.
 		glm::vec4 OutdoorAmbient{};
+		// w: `Lighting.ContactShadowLength`.
 		glm::vec4 Direct{};
 		glm::vec4 Eye{};
 		// Dot with a homogeneous world point gives its axial camera depth.

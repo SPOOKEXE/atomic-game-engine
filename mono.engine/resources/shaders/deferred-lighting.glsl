@@ -1,5 +1,6 @@
 // Shared shading for native colour and optional unrounded capture responses.
 #include "projection.glsl"
+#include "contact-shadow.glsl"
 #include "ambient-lighting.glsl"
 #include "surface-planes.glsl"
 #include "fog.glsl"
@@ -43,9 +44,11 @@ layout(set = 3, binding = 0) uniform Pass {
 	vec4 Planes;
 	vec4 Target;
 	vec4 Direction;
+	// w: `Lighting.MicroShadows`.
 	vec4 Ambient;
 	// w: the height of the sea, or far below everything.
 	vec4 OutdoorAmbient;
+	// w: how many metres `ContactLit` looks towards the sun, or 0.
 	vec4 Direct;
 	vec4 Eye;
 	vec4 CameraDepth;
@@ -181,6 +184,29 @@ vec3 LocalLight(
 	return total;
 }
 
+// What stands close by in the picture leaves of the sun. `ContactQuad` compares neighbours, so
+// this comes before any pixel is done.
+float ContactShade(vec4 packed, float depth) {
+	if (pass.Direct.w <= 0.0) return 1.0;
+	float lit = 1.0;
+	if (depth < pass.Planes.y && packed.a >= 0.5) {
+		vec3 normal = normalize(packed.xyz * 2.0 - 1.0);
+		vec3 toLight = -normalize(pass.Direction.xyz);
+		float facing = dot(normal, toLight);
+		// A leaf is lit from either side.
+		if (facing < 0.0 && SurfaceLetsThrough(packed.a)) {
+			normal = -normal;
+			facing = -facing;
+		}
+		if (facing > 0.0)
+			lit = ContactLit(
+				depthImage, pass.InverseViewProjection, pass.CameraDepth, pass.Fog.zw, inUv, depth, normal, toLight,
+				pass.Direct.w
+			);
+	}
+	return ContactQuad(lit, depth);
+}
+
 vec4 ShadeDeferred(out vec4 directionalResponse) {
 	directionalResponse = vec4(0.0, 0.0, 0.0, 1.0);
 	vec2 geometryUv = inUv * pass.Target.zw;
@@ -188,6 +214,7 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	vec4 packed = texture(normalImage, geometryUv);
 	vec3 packedNormal = packed.xyz * 2.0 - 1.0;
 	float depth = texture(depthImage, inUv).r;
+	float contact = ContactShade(packed, depth);
 	if (depth >= pass.Planes.y) {
 		return vec4(pass.FogColour.rgb, 1.0);
 	}
@@ -262,6 +289,11 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 #endif
 	// A map that is fine enough shows the same leaves again, so the darker one counts.
 	shadowVisibility = min(shadowVisibility, SurfaceSunlit(packed.a, material.a));
+	shadowVisibility = min(shadowVisibility, contact);
+	if (pass.Ambient.w > 0.0) {
+		float facing = dot(normal, toLight);
+		shadowVisibility *= MicroLit(material.b, leaf ? abs(facing) : facing, pass.Ambient.w);
+	}
 	vec3 arriving = tint * WeatherShadowFactor(world);
 	vec3 transmittedDirect = unshadowedDirect * arriving;
 	vec3 direct = transmittedDirect * shadowVisibility;

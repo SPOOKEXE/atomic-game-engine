@@ -2017,6 +2017,9 @@ namespace engine::render {
 			glm::vec4(glm::vec3(State->OutdoorAmbient), SeaHeight(Recording.WaterOf()));
 		if (State->Foliage != nullptr) Prepared.Uniforms.Crowns = State->Foliage->Crowned().Window;
 		Prepared.Uniforms.Direct = State->Direct;
+		const bool shades = !Prepared.Refuses(scene::RenderFeature::Shadows);
+		Prepared.Uniforms.Ambient.w = shades ? State->SunShade.MicroShadows : 0.0f;
+		Prepared.Uniforms.Direct.w = shades ? State->SunShade.ContactLength : 0.0f;
 		const scene::Viewer &viewer = Input.VisibilityViewer;
 		Prepared.Uniforms.Eye = glm::vec4{viewer.Position.X, viewer.Position.Y, viewer.Position.Z, 1.0f};
 		Prepared.Uniforms.Quiet = QuietWaterOf(Recording.WaterOf(), glm::vec3(Prepared.Uniforms.Eye));

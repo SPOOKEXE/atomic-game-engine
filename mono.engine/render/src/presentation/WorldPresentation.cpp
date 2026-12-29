@@ -662,6 +662,9 @@ namespace engine::render {
 			signature = FoldPresentation(signature, lighting.RenderFeatures.Disable);
 			signature = FoldPresentation(signature, lighting.HalfResolutionAmbientOcclusion ? 1u : 0u);
 			signature = FoldPresentation(signature, static_cast<uint64_t>(lighting.ScreenSpaceReflections));
+			for (const float value :
+				 {lighting.SunShadows.ContactLength, lighting.SunShadows.MicroShadows, lighting.SunShadows.Distance})
+				signature = FoldPresentationObject(signature, value);
 			signature = FoldPresentation(signature, lighting.PassCount);
 			for (size_t index = 0; index < lighting.PassCount; ++index) {
 				const auto &pass = lighting.Passes[index];

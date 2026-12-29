@@ -2141,6 +2141,7 @@ namespace engine::render {
 		bool HalfResolutionAmbientOcclusion = false;
 		scene::ScreenSpaceReflectionsQuality ScreenSpaceReflections =
 			scene::ScreenSpaceReflectionsQuality::Off;
+		scene::SunShadowSettings SunShade;
 
 		// What is in each slot of the instance buffer, filled in the same loop
 		// that fills the buffer itself.
