@@ -543,8 +543,7 @@ TEST_CASE(
 	const float expected = std::tan(seen) * HEIGHT / 2.0f;
 	// The part of light that a border lets through, over both ways it swings.
 	const auto passes = [&](float before, float after) {
-		const float sine = std::sin(leans + seen),
-					one = std::sqrt(1.0f - sine * sine / (before * before)),
+		const float sine = std::sin(leans + seen), one = std::sqrt(1.0f - sine * sine / (before * before)),
 					two = std::sqrt(1.0f - sine * sine / (after * after));
 		const float across = (before * one - after * two) / (before * one + after * two),
 					along = (after * one - before * two) / (after * one + before * two);
