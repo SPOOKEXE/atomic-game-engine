@@ -161,14 +161,12 @@ vec3 InstanceWorldPosition(vec4 quaternion, vec3 scale, vec3 position, vec3 mesh
 // one divide and the same rotation the position took. The old layout uploaded
 // `1 / scale^2` as a whole float4 to reach the same place through a matrix.
 //
-// A zero axis keeps the old rule rather than dividing: the degenerate scale
-// multiplies instead, which drives that component to zero exactly as
-// `InverseScaleSquared`'s guard used to.
+// A mesh pressed flat along an axis faces along that axis wherever its normal has any part
+// in it. So the axis counts as very thin and not as nothing, which would leave a sheet of
+// ground without a normal and without the light of any lamp.
 vec3 InstanceWorldNormal(vec4 quaternion, vec3 scale, vec3 meshNormal) {
 	bvec3 usable = greaterThan(scale * scale, vec3(1e-12));
-	vec3 divisor = mix(vec3(1.0), scale, usable);
-	vec3 factor = mix(scale, 1.0 / divisor, usable);
-	return RotateByQuaternion(quaternion, meshNormal * factor);
+	return RotateByQuaternion(quaternion, meshNormal / mix(vec3(1e-6), scale, usable));
 }
 
 // The instance's colour and alpha.
