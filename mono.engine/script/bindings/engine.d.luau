@@ -5131,8 +5131,12 @@ declare extern type ParticleEmitter extends Instance with
 	Effect: Enum_SurfaceEffect
 	EmissionDirection: Enum_NormalId
 	Enabled: boolean
+	EvenCount: number
+	EvenTurned: boolean
 	read FarMesh: string
 	write FarMesh: string?
+	Flicker: number
+	FlickerRate: number
 	FlipbookFramerate: NumberRange
 	FlipbookFrames: number
 	FlipbookLayout: Enum_ParticleFlipbookLayout
@@ -5174,6 +5178,7 @@ declare extern type ParticleEmitter extends Instance with
 	read Texture: string
 	write Texture: string?
 	TimeScale: number
+	TrailOf: Instance
 	Transparency: NumberSequence
 	VelocityInheritance: number
 	ZOffset: number
@@ -6055,6 +6060,8 @@ declare extern type ParticleEmitter2D extends UIComponent with
 	EmissionMode: Enum_ParticleEmitter2DMode
 	EmitterSize: UDim2
 	Enabled: boolean
+	Flicker: number
+	FlickerRate: number
 	FlipbookFramerate: NumberRange
 	FlipbookFrames: number
 	FlipbookLayout: Enum_ParticleFlipbookLayout

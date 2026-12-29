@@ -4755,7 +4755,11 @@ declare interface ParticleEmitter extends Instance {
 	Effect: Enum.SurfaceEffect;
 	EmissionDirection: Enum.NormalId;
 	Enabled: boolean;
+	EvenCount: number;
+	EvenTurned: boolean;
 	FarMesh: string;
+	Flicker: number;
+	FlickerRate: number;
 	FlipbookFramerate: NumberRange;
 	FlipbookFrames: number;
 	FlipbookLayout: Enum.ParticleFlipbookLayout;
@@ -4795,6 +4799,7 @@ declare interface ParticleEmitter extends Instance {
 	TangentialAcceleration: number;
 	Texture: string;
 	TimeScale: number;
+	TrailOf: Instance;
 	Transparency: NumberSequence;
 	VelocityInheritance: number;
 	ZOffset: number;
@@ -5636,6 +5641,8 @@ declare interface ParticleEmitter2D extends UIComponent {
 	EmissionMode: Enum.ParticleEmitter2DMode;
 	EmitterSize: UDim2;
 	Enabled: boolean;
+	Flicker: number;
+	FlickerRate: number;
 	FlipbookFramerate: NumberRange;
 	FlipbookFrames: number;
 	FlipbookLayout: Enum.ParticleFlipbookLayout;
