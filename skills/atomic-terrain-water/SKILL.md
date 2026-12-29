@@ -18,7 +18,8 @@ parts float on. The server owns water levels, pushing and floods; clients draw t
 | Ground you can dig | `Terrain.Smooth = true`, `VoxelSize` (m, default 1) | A signed distance field: caves and arches. Off is the old chunk grid (`ChunkExtent`, `ChunkResolution`). |
 | Draw distance | `Horizon` (m, 4096, up to 500000), `Detail` (3) | `ViewDistance` sets how far round viewers collide. |
 | Build | `FillBall`, `FillBlock`, `FillHeights(corner, spacing, columns, heights, layer?, blend?)` | `heights` is a float32 buffer in metres over `corner`, X first then Z rows. It only adds. |
-| Dig and shape | `DigBall`, `DigBlock`, `SmoothBall`, `FlattenBall`, `PaintBall`, `Clear` | `blend` is the metres of rounding. `Clear` returns to the recipe. |
+| Dig and shape | `DigBall`, `DigBlock`, `SmoothBall`, `FlattenBall`, `PaintBall`, `Clear` | `blend` is the metres of rounding. `Clear` returns to the recipe and drains painted water. |
+| Paint water | `FillWaterBall`, `FillWaterBlock`, `DrainBall`, `DrainBlock` | Stays where it is put, also in the air. Needs `Smooth`. The first brings a `WaterBody` of shape `Terrain` for its looks. |
 | Ask the ground | `GetDistance(p)` (negative inside), `FindGround(origin, direction)` | `FindGround` reads the field, so it works where no player is and a raycast finds nothing. |
 | Cover by slope and height | `TerrainLayer` under the Terrain, `Index` 0 to 15, `MaterialId` or `Color` | `Minimum`/`MaximumSlope` (degrees), `Minimum`/`MaximumHeight` (m), `SlopeBlend`, `HeightBlend`, `TileSize`, `Grows`. |
 | Far looks | layer `From`, `CrownSize`, `TurfHeight`, `TurfFrom`, `TurfSize`, `TurfColor` | A distant forest canopy, and grass past the last real plant. |
@@ -38,8 +39,9 @@ closing over a character lifts it; a loose part is not lifted.
 |---|---|---|
 | Sea | `Shape = Enum.WaterShape.Ocean` | Everywhere at `Position.Y`; `Size.Y` is depth. |
 | Lake or pool | `Rectangle`, `Ellipse` | `Size.X` by `Size.Z`, turned about Y. |
+| Cube of water, tank, water in the air | `WaterVolume` (a `WaterBody` with `Shape` `Box`) | `Position` is its middle, `Size` all three ways. Sides and bottom show; parts and cameras go in through any side. |
 | River | `River` with `WaterPoint` children in order | Each has `Width`, `Depth`, `Speed`. Up to 128 points. A waterfall is two close points with a drop. |
-| Fill terrain river beds | `Terrain` | One body fills all beds and ponds. Ignores `Position`, `Size`, `Level`; `AddWater` is false. |
+| Fill terrain river beds | `Terrain` | One body fills all beds and ponds, and says how painted water looks. Ignores `Position`, `Size`, `Level`; `AddWater` is false. |
 | Flood that runs over the ground | `Simulated`, `Filled`, `CellSize`, `OpenEdges`, `Headroom`, `BedRoughness`, `Calming`, `Soak`, `RainScale` | At most 8 per world, 256 cells a side. Moving size, cell size or place restarts it. |
 | Spring or drain | `WaterSource` in the body: `Rate` (m³/s, negative drains), `Radius`, `Enabled` | Up to 16 feed one simulated body. |
 | Level that rises and falls | `DynamicLevel`, `Inflow`, `Evaporation`, `Catchment` (m²), `LowestLevel`, `OverflowLevel` | `Level` moves with rain and sources. |

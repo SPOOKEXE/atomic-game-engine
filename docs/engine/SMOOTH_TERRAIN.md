@@ -186,7 +186,9 @@ local place = ground:FindGround(above, Vector3.new(0, -1000, 0))
 | `SmoothBall(centre, radius, strength?)` | Evens out bumps. |
 | `FlattenBall(centre, radius, strength?)` | Pulls the ground to the centre's height. |
 | `PaintBall(centre, radius, layer?)` | Changes the layer. Without one the layers' own rules hold again. |
-| `Clear()` | Puts back the ground the recipe makes. True when there was an edit to take away. |
+| `FillWaterBall(centre, radius, blend?)`, `FillWaterBlock(centre, size, blend?)` | Paint water, which stays where it is put. See [Painted water](WATER.md#painted-water). |
+| `DrainBall(centre, radius, blend?)`, `DrainBlock(centre, size, blend?)` | Take painted water away. They do not touch the ground, and digging does not touch the water. |
+| `Clear()` | Puts back the ground the recipe makes and takes all painted water away. True when there was an edit to take away. |
 | `GetDistance(position)` | Metres to the ground, negative inside it. |
 | `FindGround(origin, direction)` | Where a line as long as `direction` meets the ground, or nil. |
 
@@ -206,7 +208,7 @@ begin with. A `blend` of one voxel or more makes the rim round.
 The recipe, the layers, and the places somebody changed. A changed place is a
 `TerrainRegion` under the Terrain, 32 voxels a side, which Studio does not list. A
 stroke sends the regions it touched. Everything drawn or collided with is made from
-those on each machine.
+those on each machine. Painted water has regions of its own beside those of the ground.
 
 A world holds 65536 edited bricks of 16 voxels a side. What a file or the wire holds
 keeps to the limits a script has: a layer's numbers are brought into their range, and
@@ -284,7 +286,8 @@ to 70 ms for one tick in twenty. Use a smaller brush while others play.
   stored depth, which gets coarser with the distance. In a test with a thin roof and a
   thin wall 2 km off and a `NearPlane` of 0.1, 11% of their shadow was missing. With 0.5
   it was 2.4%, and at 500 m under 1% with either.
-- Water. A Terrain is ground only, and its beds are dry until something fills them.
+- Water that runs. Painted water stays where it was put, and the beds of rivers are dry until
+  a `WaterBody` of the shape `Terrain` fills them.
 - Rivers under or through what brushes build. A bed is cut into the recipe's ground, and
   edits lie over that.
 - Colliders for ground no viewer is near. Use `FindGround`.

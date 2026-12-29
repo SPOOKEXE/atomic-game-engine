@@ -93,6 +93,15 @@ guide.
   `Level` change. Points are kept from a zero in whole metres, so a world whose own
   zero moves finds the same river again.
 
+## Blocks and painted water
+
+- A `Box` body and painted water have an underside, so `At` answers with the span the place
+  is in, or the first one under it. Refuse code that takes everything under a surface for water.
+- One compiled body with `Painted` holds all painted water of a world, and the rivers of the
+  ground are a body beside it. Its volume is a `TerrainSnapshot` whose inside is water, kept by
+  `scene`. Refuse a second store of it here.
+- It does not run, rise or drain. `Level`, `AddWater` and rain leave it alone.
+
 ## Pushing
 
 - Pushes go through `physics::PushBody`, once for each assembly. Refuse a push per

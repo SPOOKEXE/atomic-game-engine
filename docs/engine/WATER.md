@@ -21,14 +21,54 @@ lake.Parent = workspace
 |---|---|
 | `Ocean` | Everywhere at the height of `Position`. `Size.Y` is its depth. It has waves to 4 km from the eye and is flat from there to the horizon. |
 | `Rectangle`, `Ellipse` | `Size.X` by `Size.Z`, turned with the body about Y. |
+| `Box` | A block of water with sides and a bottom, `Size` all round its middle, for a tank or water in the air. A `WaterVolume` begins as one, small and still. |
 | `River` | A channel through its `WaterPoint` children, in child order. |
-| `Terrain` | Every river and pond of the ground, where `Terrain.RiverCatchment` dug beds for them. See Rivers. |
+| `Terrain` | Every river and pond of the ground, where `Terrain.RiverCatchment` dug beds for them, and all water that was painted there. See Rivers and Painted water. |
 | `Simulated` | A box of water that runs where the ground lets it. See below. |
 
 Make the shape a little bigger than the hollow it stands in. The ground then cuts the shore, and the edge of the shape
 is hidden under it.
 
 Water moves in a running world. In a place that is being edited it is drawn, stands still and pushes nothing.
+
+### A block of water
+
+A `WaterVolume` is a `WaterBody` that begins as a cube of 8 m with the shape `Box`. Its `Position` is the middle of the
+block, not of its surface. You see its top, its sides and its bottom, and what stands behind it through all of them. It
+needs no ground, no bed and no walls: it can hang in the air. Parts float in it and leave it through any side, and a camera
+may go in.
+
+```lua
+local tank = Instance.new("WaterVolume")
+tank.Position = Vector3.new(0, 6, 0)
+tank.Size = Vector3.new(12, 4, 8)
+tank.Parent = workspace
+```
+
+Its waves lie on its top and end toward the edge over `ShoreFade` metres, 1 to begin with, so the sides stay straight. Every
+other property of a `WaterBody` works on it. A plain `WaterBody` with `Shape = Enum.WaterShape.Box` is the same thing.
+
+### Painted water
+
+Water can be put into the [smooth ground](SMOOTH_TERRAIN.md) with the brushes that build it, in any shape. It stays where
+the brush put it: it does not run off, and a ball of it hangs in the air. Dig a hole and paint water in it for a pond, or
+let the water reach into the ground on all sides, and the ground cuts the shore.
+
+```lua
+local ground = workspace.Terrain
+ground.Smooth = true
+ground:DigBall(Vector3.new(0, 0, 0), 12)
+ground:FillWaterBlock(Vector3.new(0, -7, 0), Vector3.new(26, 12, 26)) -- up to a metre under the rim
+ground:DrainBall(Vector3.new(4, -2, 0), 3)
+```
+
+In Studio, pick Water beside Ground in the terrain panel. Raise pours, Dig drains, and Flatten fills a pool up to the height
+the stroke began at.
+
+One `WaterBody` with the shape `Terrain` says how all painted water in a world looks and moves. The first water you paint
+brings one along when the world has none, and without it, or with it disabled, there is no painted water. It is the body
+that fills the rivers of the ground too, so both have one colour. Level tops of painted water have small waves, steep sides
+have none, and parts float in it. It is saved and sent with the ground. `AddWater` answers false for it: paint more instead.
 
 ## Waves
 
@@ -254,6 +294,10 @@ until the water has scattered the light after some ten metres. It ends in the sh
 sky and lamps make none, and none lies on what shines by itself. The net follows the normal map of the bed, and behind a
 red pane it is red.
 
+The net lies on the solid thing the light meets in the water, wherever that is: on the bed, on a rock that reaches up into
+it, and on ground that was raised into a `WaterVolume`. Ground under a block of water that hangs in the air has none, and
+neither has the block's own bottom.
+
 ```lua
 pool.Caustics = 0 -- a pond that stands still
 ```
@@ -314,4 +358,5 @@ An island or a wall gives no shelter. The wind blows as hard behind it, and ther
 | falls and rocks that throw spray at a time, on one machine | 32, the nearest and strongest first, within 150 m |
 | cells along one side of a shore's box | 512 |
 
-There is one surface over any place, so water does not curl over or stack. Characters do not swim.
+A surface has one height over any place, so waves do not curl over. Blocks of water and painted water may hang over each other
+and over a lake. Characters do not swim.
