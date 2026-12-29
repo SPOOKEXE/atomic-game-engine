@@ -543,24 +543,27 @@ do
 	end
 end
 
--- Leaves from noise: a hedge that closes the room, and balls clipped out of it. The hedge is in
--- flower: its petals are cut from noise as well. An image graph has their colours, a row for each
--- flower from its heart at the left to the ends of its petals.
+-- Leaves from noise: a hedge that closes the room, and balls clipped out of it. A stack of biomes
+-- grows on the leaves: white flowers all over, and pink and lilac ones each in patches of their
+-- own. Studio's Biome Editor has a slider for each of its numbers.
 do
-	local sheet = NewSheet()
-	local kinds, along = Slope(sheet, true), Slope(sheet, false)
-	local ends = Ramp(sheet, kinds, "0:f4efe2ff 0.3:f7d9e2ff 0.5:e86a9aff 0.7:c22a66ff 0.86:b98be0ff 1:7a4cc4ff")
-	local deep = Ramp(sheet, kinds, "0:e8d27aff 0.3:e889a8ff 0.5:a01848ff 0.7:5c0a2cff 0.86:5a2c96ff 1:32146cff")
-	local petals = Mix(sheet, deep, ends, Ramp(sheet, along, "0:000000ff 0.28:000000ff 0.75:ffffffff 1:ffffffff"))
-	local heart = Pattern(sheet, "solid", { colour = { X = 0.96, Y = 0.74, Z = 0.12, W = 1 } })
-	local isHeart = Ramp(sheet, along, "0:ffffffff 0.2:ffffffff 0.26:000000ff 1:000000ff")
-	local blooms = Publish(sheet, "Flowers", Mix(sheet, petals, heart, isHeart))
-
+	local FLOWERS = table.concat({
+		"scatter:layers=32",
+		"biome=Leaves;noise=everywhere",
+		"biome=Pink;in=Leaves;size=0.9;cover=0.5;edge=0.5",
+		"biome=Lilac;in=Leaves;size=0.9;cover=0.45;edge=0.4;seed=6;claim=0.7",
+		"plant=White;in=Leaves;kind=flower;spacing=0.15;density=0.3;width=0.85;height=0.8;count=8;rows=1;leaf=0.6;"
+			.. "point=0.2;cup=0.25;stem=0;head=0.8;uneven=0.4;lean=0.7;root=0.8,0.76,0.6;tip=0.9,0.88,0.82;"
+			.. "heart=0.85,0.5,0.04;spots=0.2",
+		"plant=Rose;in=Pink;kind=flower;spacing=0.19;density=0.9;width=1;height=1;count=5;rows=3;leaf=1;point=0.1;"
+			.. "cup=0.5;stem=0;head=0.9;uneven=0.4;lean=0.7;root=0.45,0.04,0.14;tip=0.85,0.3,0.45;heart=0.85,0.55,0.1",
+		"plant=Star;in=Lilac;kind=flower;spacing=0.16;density=0.9;width=1;height=0.9;count=6;rows=2;leaf=0.5;"
+			.. "point=0.7;cup=0.2;stem=0;head=0.9;uneven=0.4;lean=0.7;root=0.16,0.06,0.38;tip=0.48,0.28,0.8;"
+			.. "heart=0.9,0.7,0.1",
+	}, "|")
 	local leaves = Coat("HedgeCoat", "engine.Hedge", { size = 1.2, height = 0.24, leaves = 15 })
-	local flowering = Coat("FlowerCoat", "engine.Hedge", {
-		size = 1.2, height = 0.24, leaves = 15, flowers = 0.5, flower = 0.2, petals = 6,
-	})
-	flowering:SetMaterialTexture("bloom", blooms)
+	local flowering = Coat("FlowerCoat", "engine.Hedge", { size = 1.2, height = 0.24, leaves = 15 })
+	flowering:SetMaterialTexture("scatter", FLOWERS)
 	local hedge = Instance.new("Part")
 	Place(hedge, "Hedge", Vector3.new(24, 2.2, 1.2), CFrame.new(0, 1.1, -6), flowering)
 	for _, x in { -13.6, 13.6 } do

@@ -244,6 +244,24 @@ TEST_CASE("a stack goes into a stack at its own scale and comes out again", "[sc
 	CHECK_FALSE(problem.empty());
 	CHECK(AddStack(style, loose, "Mix", "Nowhere", 1.0f, 1.0f, &problem).empty());
 
+	// A biome goes into another one with all that is in it, before or after it, never into itself.
+	ScatterStyle nested;
+	REQUIRE(ParseScatterStyle("scatter:|biome=A|biome=A1;in=A|biome=B|biome=B1;in=B|plant=P;in=A1", nested));
+	const auto order = [&] {
+		std::string names;
+		for (const ScatterBiome &biome : nested.Biomes)
+			names += biome.Name + (biome.In.empty() ? "" : "<" + biome.In) + " ";
+		return names;
+	};
+	CHECK(PutBiome(nested, "A", "B"));
+	CHECK(order() == "B A<B A1<A B1<B ");
+	CHECK_FALSE(PutBiome(nested, "B", "A1"));
+	CHECK_FALSE(PutBiome(nested, "A", "A"));
+	CHECK_FALSE(PutBiome(nested, "A", "Nowhere"));
+	CHECK(PutBiome(nested, "A1", ""));
+	CHECK(order() == "B A<B A1 B1<B ");
+	CHECK(CheckScatterStyle(nested));
+
 	CHECK(RenameBiome(style, "Glade", "Dell"));
 	CHECK(FindBiome(style, "Clover 2")->In == "Dell");
 	CHECK_FALSE(RenameBiome(style, "Dell", "Meadow"));

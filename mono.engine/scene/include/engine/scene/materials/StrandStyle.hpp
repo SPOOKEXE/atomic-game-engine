@@ -137,6 +137,10 @@ namespace engine::scene {
 	// Every number of a style, in the order an editor shows them.
 	std::span<const StrandField> StrandFields();
 	// The numbers of one field, `Count` of them.
+	// All of them, as `StrandFields` indexes them.
+	inline float *StyleValues(StrandStyle &style) {
+		return reinterpret_cast<float *>(&style);
+	}
 	std::span<float> StrandValue(StrandStyle &style, const StrandField &field);
 	std::span<const float> StrandValue(const StrandStyle &style, const StrandField &field);
 

@@ -630,6 +630,24 @@ namespace engine::scene {
 		return true;
 	}
 
+	bool PutBiome(ScatterStyle &style, std::string_view name, std::string_view in) {
+		const std::string moved(name), around(in);
+		const std::vector<bool> within = BiomesWithin(style, moved);
+		const int at = BiomeIndex(style, moved), into = BiomeIndex(style, around);
+		if (at < 0 || (!around.empty() && (into < 0 || within[into]))) return false;
+		style.Biomes[at].In = around;
+		if (into < at) return true;
+		std::vector<ScatterBiome> order;
+		for (size_t index = 0; index < style.Biomes.size(); ++index) {
+			if (!within[index]) order.push_back(style.Biomes[index]);
+			if (int(index) != into) continue;
+			for (size_t inner = 0; inner < style.Biomes.size(); ++inner)
+				if (within[inner]) order.push_back(style.Biomes[inner]);
+		}
+		style.Biomes = std::move(order);
+		return true;
+	}
+
 	std::string AddStack(
 		ScatterStyle &style,
 		const ScatterStyle &from,
@@ -776,21 +794,43 @@ namespace engine::scene {
 			put(to, n.Noise, n.Size, n.Detail, n.Rough);
 			put(to + 1, n.Warp, biome.Shift, biome.Threshold, biome.Soft);
 			put(to + 2, n.Mix, n.Claim, n.Facing, float(biome.In));
-			put(to + 3, n.Tint.R, n.Tint.G, n.Tint.B, n.Amount);
+			put(to + 3, n.Tint.R, n.Tint.G, n.Tint.B, 0.0f);
 			put(to + 4, n.Ground.R, n.Ground.G, n.Ground.B, n.GroundAmount);
 		}
+		// The biomes that have a say in how much there is of one: those it lies in, and those
+		// that claim ground from it with the ones they lie in. The shader asks no other.
+		const auto needed = [&biomes](int in) {
+			uint32_t bits = 0;
+			const auto chain = [&](int at) {
+				for (; at >= 0; at = biomes[at].In)
+					bits |= 1u << at;
+			};
+			chain(in);
+			for (size_t later = size_t(in + 1); in >= 0 && later < biomes.size(); ++later)
+				if (biomes[later].Numbers.Claim > 0.0f) chain(int(later));
+			return float(bits);
+		};
 		for (size_t at = 0; at < plants.size(); ++at) {
-			const PlantNumbers &n = *plants[at].Numbers;
-			const float scale = plants[at].In >= 0 ? biomes[plants[at].In].Scale : 1.0f;
+			PlantNumbers n = *plants[at].Numbers;
+			const int in = plants[at].In;
+			const float scale = in >= 0 ? biomes[in].Scale : 1.0f;
+			if (in >= 0) {
+				const BiomeNumbers &around = biomes[in].Numbers;
+				n.Density *= around.Amount;
+				for (core::Color3 *const colour : {&n.Root, &n.Tip, &n.Heart, &n.Stalk})
+					*colour = {
+						colour->R * around.Tint.R, colour->G * around.Tint.G, colour->B * around.Tint.B
+					};
+			}
 			const size_t to = SCATTER_HEAD_TEXELS + MAXIMUM_SCATTER_BIOMES * SCATTER_BIOME_TEXELS +
 							  at * SCATTER_PLANT_TEXELS;
-			put(to, n.Kind, height(plants[at]), n.Spacing * scale, float(plants[at].In));
+			put(to, n.Kind, height(plants[at]), n.Spacing * scale, float(in));
 			put(to + 1, n.Density, n.Gather, n.Scatter, n.Width);
 			put(to + 2, n.Uneven, n.Lean, n.Count, n.Rows);
 			put(to + 3, n.Leaf, n.Point, n.Cup, n.Stem);
 			put(to + 4, n.Head, n.Spots, n.Vary, n.Picture);
 			put(to + 5, n.Root.R, n.Root.G, n.Root.B, n.Shine);
-			put(to + 6, n.Tip.R, n.Tip.G, n.Tip.B, 0.0f);
+			put(to + 6, n.Tip.R, n.Tip.G, n.Tip.B, needed(in));
 			put(to + 7, n.Heart.R, n.Heart.G, n.Heart.B, 0.0f);
 			put(to + 8, n.Stalk.R, n.Stalk.G, n.Stalk.B, 0.0f);
 		}

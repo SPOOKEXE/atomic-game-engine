@@ -206,6 +206,9 @@ namespace engine::scene {
 	bool RemoveBiome(ScatterStyle &style, std::string_view name);
 	// Moves a biome past its neighbour that lies in the same one, with all that is in both.
 	bool MoveBiome(ScatterStyle &style, std::string_view name, bool later);
+	// Lays a biome with all that is in it into another one, or on all the ground when `in` is
+	// empty. It moves behind that one when it has to. A biome cannot lie in what is in itself.
+	bool PutBiome(ScatterStyle &style, std::string_view name, std::string_view in);
 	// One biome with all that is in it, as a stack of its own.
 	ScatterStyle TakeBiome(const ScatterStyle &style, std::string_view name);
 	// Puts `from` into the biome `in` of `style`, or on all its ground: a new biome called

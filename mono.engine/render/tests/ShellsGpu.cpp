@@ -171,9 +171,10 @@ TEST_CASE("a coat of layers stands off its body and thins out with distance", "[
 	const Seen leaves = picture("hedge");
 	CHECK(leaves.Covered > bare.Covered);
 	// In flower it has petals: far more red and blue against the green than leaves have.
-	set(hedge, "flowers", 1.0f);
-	set(hedge, "flower", 0.3f);
+	REQUIRE(hedge.FindTexture("scatter") == 0);
+	ball.MaterialTexture0 = core::Name(scene::FindScatterPreset("Blossom")->Text);
 	const Seen blooming = picture("flowers");
+	ball.MaterialTexture0 = {};
 	CHECK(blooming.Light > leaves.Light * 1.1);
 	fresh();
 

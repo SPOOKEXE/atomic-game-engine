@@ -66,8 +66,10 @@ float BiomeNoiseAt(vec4 noise, float warp, vec3 at, int corners) {
 
 // How much of a place each biome has: its noise, laid over the biome it lies in, less what the
 // later ones claim. `at` is in shares of `size`, turned by `SHELL_TURN`.
-void ReadBiomes(sampler2D from, int count, int corners, vec3 at, float up, out float left[SCATTER_MOST_BIOMES], out float own[SCATTER_MOST_BIOMES]) {
+// `needs` has a bit for each biome that is asked, and the others are not worked out.
+void ReadBiomes(sampler2D from, int count, int needs, int corners, vec3 at, float up, out float left[SCATTER_MOST_BIOMES], out float own[SCATTER_MOST_BIOMES]) {
 	for (int index = 0; index < count; index++) {
+		if ((needs >> index & 1) == 0) continue;
 		int texel = SCATTER_BIOME + index * SCATTER_BIOME_TEXELS;
 		vec4 noise = texelFetch(from, ivec2(texel, 0), 0), edge = texelFetch(from, ivec2(texel + 1, 0), 0);
 		vec4 laid = texelFetch(from, ivec2(texel + 2, 0), 0);
@@ -90,22 +92,31 @@ void ReadBiomes(sampler2D from, int count, int corners, vec3 at, float up, out f
 
 // One plant's numbers, lengths in metres.
 struct ScatterPlant {
-	int Kind, In;
+	int Kind, In, Needs;
 	float Tall, Spacing, Density, Gather, Stray, Width;
 	float Uneven, Lean, Count, Rows, Leaf, Point, Cup, Stem, Head, Spots, Vary, Shine;
 	int Picture;
 	vec3 Root, Tip, Heart, Stalk;
 };
 
-ScatterPlant ReadPlant(sampler2D from, int index, float size, float height) {
-	int texel = SCATTER_PLANT + index * SCATTER_PLANT_TEXELS;
-	vec4 t[9];
-	for (int at = 0; at < 9; at++) t[at] = texelFetch(from, ivec2(texel + at, 0), 0);
-	return ScatterPlant(
-		int(t[0].x), int(t[0].w), t[0].y * height, t[0].z * size, t[1].x, t[1].y, t[1].z, t[1].w,
-		t[2].x, t[2].y, t[2].z, t[2].w, t[3].x, t[3].y, t[3].z, t[3].w, t[4].x, t[4].y, t[4].z, t[5].w,
-		int(t[4].w), t[5].rgb, t[6].rgb, t[7].rgb, t[8].rgb
-	);
+// What says where it stands. The rest is read by `ReadShape` once one is near: most slices of most
+// plants never get that far.
+ScatterPlant ReadPlant(sampler2D from, int texel, vec4 first, float size, float height) {
+	ScatterPlant p;
+	vec4 second = texelFetch(from, ivec2(texel + 1, 0), 0), third = texelFetch(from, ivec2(texel + 2, 0), 0);
+	p.Kind = int(first.x), p.In = int(first.w), p.Tall = first.y * height, p.Spacing = first.z * size;
+	p.Density = second.x, p.Gather = second.y, p.Stray = second.z, p.Width = second.w;
+	p.Uneven = third.x, p.Lean = third.y, p.Count = third.z, p.Rows = third.w;
+	return p;
+}
+
+void ReadShape(sampler2D from, int texel, inout ScatterPlant p) {
+	vec4 t[6];
+	for (int at = 0; at < 6; at++) t[at] = texelFetch(from, ivec2(texel + 3 + at, 0), 0);
+	p.Leaf = t[0].x, p.Point = t[0].y, p.Cup = t[0].z, p.Stem = t[0].w;
+	p.Head = t[1].x, p.Spots = t[1].y, p.Vary = t[1].z, p.Picture = int(t[1].w);
+	p.Root = t[2].rgb, p.Shine = t[2].w, p.Tip = t[3].rgb, p.Needs = int(t[3].w);
+	p.Heart = t[4].rgb, p.Stalk = t[5].rgb;
 }
 
 // A thing's surface over one place.
@@ -238,11 +249,11 @@ ScatterTop ScatterShape(ScatterPlant p, vec2 off, float reach, float tall, vec3 
 			top.Thick = headHigh;
 			top.Slope = -over / max(wide, 1e-5) * min(headHigh / reach * sharp * pow(max(t, 0.05), sharp - 1.0), 2.5);
 			// Pale flecks, denser to the top, and a few round spots.
-			vec3 at = vec3(over / reach * 3.4, own.x * 71.0);
-			vec4 seat = ShellSeat(at, vec3(0.0, 0.0, 1.0), 0.6);
-			float spot = smoothstep(0.34, 0.24, length(seat.xy)) * step(seat.w, 0.7);
+			vec3 at = vec3(over, z - head) / reach;
+			vec4 seat = ShellSeat(at * 3.4 + own.x * 71.0, normalize(vec3(-top.Slope, 1.0)), 0.6);
+			float spot = smoothstep(0.34, 0.24, length(seat.xyz)) * step(seat.w, 0.7);
 			top.Colour = mix(mix(p.Tip, p.Root, smoothstep(0.1, 1.0, t)), p.Heart, spot * p.Spots);
-			top.Speck = vec4(vec3(over / reach * 13.0, own.y * 33.0), p.Spots * 0.6);
+			top.Speck = vec4(at * 13.0 + own.y * 33.0, p.Spots * 0.6);
 			top.Other = p.Heart;
 			top.Sheet = vec2(t, atan(over.y, over.x) / 6.2832 + 0.5);
 			top.Open = 1.0;
@@ -313,6 +324,18 @@ ScatterTop ScatterBlade(ScatterPlant p, vec3 foot, vec3 to, vec3 normal, float t
 	return top;
 }
 
+// How far a seat may stray from the middle of its cell. Leaves may lie over their neighbours, heads
+// stand a little apart from them.
+float ScatterStray(ScatterPlant p) {
+	return p.Stray * (p.Kind == SCATTER_GRASS ? 0.8 : p.Kind == SCATTER_SHINGLE ? 0.6
+					  : p.Kind == SCATTER_LEAVES ? 1.0 - p.Width * 0.15 : max(0.95 - p.Width * 0.55, 0.3));
+}
+
+// A place in the cells of a plant's seats, one to a cell.
+vec3 ScatterCells(ScatterPlant p, vec3 foot, int index, int row, float seed) {
+	return foot / p.Spacing + float(index) * 17.3 + seed + float(row) * vec3(5.37, 9.71, 7.53);
+}
+
 // The plants and the ground at a fragment. `base` is how high above the skin their feet are, metres,
 // `up` how far the skin faces up. `pictures` is a sheet of four by four, or unbound.
 Scattered ReadScatter(sampler2D from, sampler2D pictures, bool pictured, Shell k, float size, float base, float up) {
@@ -323,7 +346,8 @@ Scattered ReadScatter(sampler2D from, sampler2D pictures, bool pictured, Shell k
 	float seed = more_.x;
 	int corners = int(more_.y);
 	float h = k.S * k.Height - base;
-	if (h < -1e-5) return made;
+	// Under the feet of the plants there is only the colour they have from far off.
+	bool under = h < -1e-5;
 	float room = max(k.Height - base, 1e-5);
 	// How far apart the slices are: the renderer takes one for each pixel and a half.
 	float gap = k.Height / clamp(k.Height / max(k.Pixel, 1e-6) / 1.5, 1.0, head.z);
@@ -334,10 +358,10 @@ Scattered ReadScatter(sampler2D from, sampler2D pictures, bool pictured, Shell k
 	vec3 fall = SHELL_TURN * vec3(0.0, -1.0, 0.0);
 	vec2 down = vec2(dot(fall, right), dot(fall, ahead)) * smoothstep(0.05, 0.3, 1.0 - abs(k.N.y));
 
-	bool skin = k.S <= 1e-4;
+	bool skin = under || k.S <= 1e-4;
 	float here[SCATTER_MOST_BIOMES], root[SCATTER_MOST_BIOMES], laid[SCATTER_MOST_BIOMES];
 	if (skin && biomes > 0) {
-		ReadBiomes(from, biomes, corners, foot / size, up, here, laid);
+		ReadBiomes(from, biomes, ~0, corners, foot / size, up, here, laid);
 		for (int index = 0; index < biomes; index++) {
 			vec4 ground = texelFetch(from, ivec2(SCATTER_BIOME + index * SCATTER_BIOME_TEXELS + 4, 0), 0);
 			// What a biome claims keeps the ground it had, unless the claimer brings its own.
@@ -347,122 +371,164 @@ Scattered ReadScatter(sampler2D from, sampler2D pictures, bool pictured, Shell k
 	float shade = 1.0, best = -1.0;
 	vec4 speck = vec4(0.0);
 	vec3 other = vec3(0.0);
-	for (int index = 0; index < plants; index++) {
-		vec4 first = texelFetch(from, ivec2(SCATTER_PLANT + index * SCATTER_PLANT_TEXELS, 0), 0);
+	// First every seat near this place is noted, a bit for each, and only then are plants worked
+	// out, one noted seat after another. Pixels are shaded in batches that wait for one another, so
+	// a plant worked out inside the search would cost as if every seat had one.
+	uvec4 near = uvec4(0u);
+	uvec2 whose = uvec2(0u);
+	int sets = 0;
+	for (int index = 0; index < plants && sets < 16; index++) {
+		int texel = SCATTER_PLANT + index * SCATTER_PLANT_TEXELS;
+		vec4 first = texelFetch(from, ivec2(texel, 0), 0);
 		// They come tallest first, so none after this one reaches here either.
 		if (h > first.y * room) break;
-		ScatterPlant p = ReadPlant(from, index, size, room);
-		// Finer than a pixel and a half a plant is a colour on the ground.
-		float feature = p.Kind == SCATTER_GRASS ? p.Spacing / p.Count * 1.4 : p.Spacing * p.Width * 0.5;
-		float seen = 1.0 - smoothstep(0.35, 0.9, k.Pixel / feature);
-		vec3 tint = p.In >= 0 ? texelFetch(from, ivec2(SCATTER_BIOME + p.In * SCATTER_BIOME_TEXELS + 3, 0), 0).rgb : vec3(1.0);
-		if (skin && (seen < 1.0 || p.Kind == SCATTER_GRASS || p.Kind == SCATTER_SHINGLE)) {
-			float there = p.In >= 0 ? here[p.In] : 1.0;
-			float covers = clamp(p.Density * there * (p.Kind == SCATTER_GRASS || p.Kind == SCATTER_SHINGLE ? 1.0 : p.Width * p.Width * 0.5), 0.0, 1.0);
-			if (p.Kind == SCATTER_GRASS || p.Kind == SCATTER_SHINGLE) {
-				shade *= 1.0 - covers * seen * 0.55;
-				made.Ground = mix(made.Ground, vec4(p.Root * tint, 1.0), covers * seen * 0.8);
-			}
-			made.Ground = mix(made.Ground, vec4(mix(p.Root, p.Tip, 0.55) * tint, 1.0), covers * (1.0 - seen));
-		}
-		if (seen <= 0.02) continue;
-
-		vec3 cells = foot / p.Spacing + float(index) * 17.3 + seed, corner = floor(cells - 0.5);
+		ScatterPlant p = ReadPlant(from, texel, first, size, room);
 		bool grass = p.Kind == SCATTER_GRASS, shingle = p.Kind == SCATTER_SHINGLE;
-		float most = shingle ? 0.66 : 0.4;
-		float stray = grass ? p.Stray * 0.8 : shingle ? p.Stray * 0.6 : p.Stray * max(0.85 - p.Width * 0.7, 0.1);
-		// Shingles lie over one another, so they have a set of seats for each row.
-		int seats = shingle ? corners * int(p.Rows) : corners;
-		float nearest = 1e9;
-		vec3 tuft = vec3(0.0), tuftCell = corner;
-		// Grass looks for the nearest tuft first and is asked for in one step more.
-		for (int seat = 0; seat < seats + (grass ? 1 : 0); seat++) {
-			bool last = seat == seats;
-			if (!last && seat >= corners && seat % corners == 0) {
-				cells += vec3(5.37, 9.71, 7.53);
-				corner = floor(cells - 0.5);
+		// Finer than a pixel and a half a plant is a colour on the ground.
+		float feature = grass ? p.Spacing / p.Count * 1.4 : p.Spacing * p.Width * 0.5;
+		float seen = 1.0 - smoothstep(0.35, 0.9, k.Pixel / feature);
+		if (skin && (seen < 1.0 || grass || shingle)) {
+			ReadShape(from, texel, p);
+			float there = p.In >= 0 ? here[p.In] : 1.0;
+			float covers = clamp(p.Density * there * (grass || shingle ? 1.0 : p.Width * p.Width * 0.5), 0.0, 1.0);
+			if (grass || shingle) {
+				shade *= 1.0 - covers * seen * 0.55;
+				made.Ground = mix(made.Ground, vec4(p.Root, 1.0), covers * seen * 0.8);
 			}
-			vec3 cell = last ? tuftCell : corner + vec3(seat & 1, seat >> 1 & 1, seat >> 2 & 1);
-			vec3 along = tuft, own = vec3(0.0);
-			float off = 0.0;
-			if (!last) {
-				own = LookHash3(cell);
-				vec3 to = cell + 0.5 + (own - 0.5) * stray - cells;
-				off = dot(to, normal);
-				along = to - normal * off;
-			}
-			if (grass && !last) {
-				float far = dot(along, along) + off * off * 0.4;
-				if (far >= nearest) continue;
-				nearest = far;
-				tuft = along;
-				tuftCell = cell;
-				continue;
-			}
-			vec3 more = LookHash3(cell + 53.0);
-			// Every seat has its own distance from the skin at which it still grows. They are
-			// spread so that skin between two sheets of seats has as many as skin along one.
-			float close = 0.5 + (fract(more.z * 43.0) - 0.5) * (shingle ? 0.2 : 0.5) - abs(off);
-			if (!grass && close <= 0.0) continue;
-			if (more.y > p.Density) continue;
-			float tall = p.Tall, reach = 0.0, far = 0.0;
-			ScatterTop top;
-			bool over = false;
-			if (grass) {
-				if (best >= h + gap) continue;
-				tall *= 1.0 - p.Uneven * 0.5 * more.x;
-				top = ScatterBlade(p, foot, tuft * p.Spacing, normal, tall, more.z, h, gap);
-			} else {
-				// Those that are nearly another part's are small, so that none is ever cut.
-				float large = (1.0 - p.Uneven * 0.6 * more.x) * smoothstep(0.0, 0.12, close);
-				reach = most * p.Width * p.Spacing * large;
-				far = length(along) * p.Spacing;
-				if (far > reach * 1.5) continue;
-				tall *= large;
-				vec2 at = -vec2(dot(along, right), dot(along, ahead)) * p.Spacing;
-				top = ScatterShape(p, at, reach, tall, fract(own * 7.0 + more), down, h, gap);
-				// What it stands over is in its shade, whether the slice meets it or not.
-				over = top.Z < 0.0 && !shingle && h < tall * (p.Kind == SCATTER_LEAVES ? 0.35 : 0.7);
-			}
-			if (top.Z < 0.0 ? !over : top.Z <= best) continue;
-
-			// Something covers this place. Whether it grows there is asked at its root.
-			float there = 1.0;
-			if (p.In >= 0) {
-				ReadBiomes(from, biomes, corners, (foot + along * p.Spacing) / size, up, root, laid);
-				there = root[p.In] * texelFetch(from, ivec2(SCATTER_BIOME + p.In * SCATTER_BIOME_TEXELS + 3, 0), 0).a;
-			}
-			if (more.y > p.Density * there) continue;
-			if (p.Gather > 0.0) {
-				float group = LookNoise((cells + along) * 0.31 + 5.0);
-				if (more.y > p.Density * there * mix(1.0, smoothstep(0.45, 0.62, group), p.Gather)) continue;
-			}
-			// Tufts at the edge of their place are low, and then gone.
-			if (grass && h > tall * mix(0.45, 1.0, there)) continue;
-			if (over) {
-				shade *= 1.0 - 0.5 * (1.0 - smoothstep(reach * 0.35, reach * 1.45, far));
-				continue;
-			}
-			vec3 colour = top.Colour;
-			if (p.Picture > 0 && pictured && top.Sheet.x >= 0.0) {
-				float cellAt = float(p.Picture - 1);
-				vec2 texels = vec2(textureSize(pictures, 0)) * 0.25;
-				float level = max(log2(k.Pixel * texels.x / max(grass ? tall : reach, 1e-5)), 0.0);
-				vec2 uv = (vec2(mod(cellAt, 4.0), floor(cellAt / 4.0)) + clamp(top.Sheet, 0.02, 0.98)) * 0.25;
-				vec4 sheet = textureLod(pictures, uv, min(level, 4.0));
-				if (sheet.a < 0.5) continue;
-				colour = sheet.rgb * (0.8 + 0.4 * more.z);
-				top.Speck.w = 0.0;
-			}
-			best = top.Z;
-			speck = top.Speck;
-			other = top.Other * tint;
-			made.Hit = true;
-			made.Colour = colour * tint * (1.0 + (more.z - 0.5) * p.Vary * 1.4);
-			made.Away = grass ? -tuft * 0.8 * SHELL_TURN : -(right * top.Slope.x + ahead * top.Slope.y) * SHELL_TURN;
-			made.Shine = p.Shine;
-			made.Open = top.Open;
+			made.Ground = mix(made.Ground, vec4(mix(p.Root, p.Tip, 0.55), 1.0), covers * (1.0 - seen));
 		}
+		if (under || seen <= 0.02) continue;
+		// Shingles lie over one another, so they have a set of seats for each row.
+		for (int row = 0; row < (shingle ? int(p.Rows) : 1) && sets < 16; row++) {
+			vec3 cells = ScatterCells(p, foot, index, row, seed), corner = floor(cells - 0.5);
+			float nearest = 1e9;
+			uint found = 0u;
+			for (int seat = 0; seat < corners; seat++) {
+				vec3 cell = corner + vec3(seat & 1, seat >> 1 & 1, seat >> 2 & 1);
+				vec3 to = cell + 0.5 + (LookHash3(cell) - 0.5) * ScatterStray(p) - cells;
+				float off = dot(to, normal), far = dot(to, to) - off * off;
+				if (grass) {
+					// Grass is of its nearest tuft.
+					far += off * off * 0.4;
+					if (far < nearest) found = 1u << seat;
+					nearest = min(nearest, far);
+				} else if (far < 0.36 * p.Width * p.Width * (shingle ? 2.73 : 1.0) && abs(off) < 0.75) {
+					found |= 1u << seat;
+				}
+			}
+			near[sets >> 2] |= found << (sets & 3) * 8;
+			whose[sets >> 3] |= uint(index) << (sets & 7) * 4;
+			// Which row it is follows from how many sets before it are of the same plant.
+			sets++;
+		}
+	}
+	// The plant that shades this place most. Whether it grows is asked at the end: a slice with
+	// nothing on it needs no shade.
+	float over = 0.0, overLeast = 0.0;
+	vec3 overRoot = vec3(0.0);
+	int overIn = -1, overNeeds = 0;
+	for (int word = 0; word < 4;) {
+		if (near[word] == 0u) {
+			word++;
+			continue;
+		}
+		int bit = findLSB(near[word]);
+		near[word] &= near[word] - 1u;
+		int set = word * 4 + (bit >> 3), seat = bit & 7;
+		int index = int(whose[set >> 3] >> (set & 7) * 4 & 15u), row = 0;
+		while (row < 3 && set - row > 0 && int(whose[set - row - 1 >> 3] >> (set - row - 1 & 7) * 4 & 15u) == index) row++;
+		int texel = SCATTER_PLANT + index * SCATTER_PLANT_TEXELS;
+		ScatterPlant p = ReadPlant(from, texel, texelFetch(from, ivec2(texel, 0), 0), size, room);
+		bool grass = p.Kind == SCATTER_GRASS, shingle = p.Kind == SCATTER_SHINGLE;
+
+		vec3 cells = ScatterCells(p, foot, index, row, seed);
+		vec3 cell = floor(cells - 0.5) + vec3(seat & 1, seat >> 1 & 1, seat >> 2 & 1);
+		vec3 own = LookHash3(cell), more = LookHash3(cell + 53.0);
+		vec3 along = cell + 0.5 + (own - 0.5) * ScatterStray(p) - cells;
+		float off = dot(along, normal);
+		along -= normal * off;
+		// Every seat has its own distance from the skin at which it still grows. They are
+		// spread so that skin between two sheets of seats has as many as skin along one.
+		float close = 0.5 + (fract(more.z * 43.0) - 0.5) * (shingle ? 0.2 : 0.5) - abs(off);
+		if (!grass && close <= 0.0) continue;
+		if (more.y > p.Density) continue;
+		float tall = p.Tall, reach = 0.0, far = length(along) * p.Spacing;
+		if (grass) {
+			if (best >= h + gap) continue;
+			tall *= 1.0 - p.Uneven * 0.5 * more.x;
+			// Blades have not fallen further apart than this at the slice.
+			float rise = h / max(tall, 1e-5);
+			if (rise > 1.0 || far > p.Spacing * 0.65 * max(p.Width, 0.1) * (1.0 + p.Lean * 2.4 * rise * rise)) continue;
+		} else {
+			// Those that are nearly another part's are small, so that none is ever cut.
+			float large = (1.0 - p.Uneven * 0.6 * more.x) * smoothstep(0.0, 0.12, close);
+			reach = (shingle ? 0.66 : 0.4) * p.Width * p.Spacing * large;
+			tall *= large;
+			if (far > reach * 1.5 || h > tall * 1.2) continue;
+		}
+		ReadShape(from, texel, p);
+		ScatterTop top;
+		if (grass) {
+			top = ScatterBlade(p, foot, along * p.Spacing, normal, tall, more.z, h, gap);
+		} else {
+			vec2 at = -vec2(dot(along, right), dot(along, ahead)) * p.Spacing;
+			top = ScatterShape(p, at, reach, tall, fract(own * 7.0 + more), down, h, gap);
+		}
+		if (top.Z < 0.0) {
+			// What it stands over is in its shade, whether the slice meets it or not.
+			if (grass || shingle || h >= tall * (p.Kind == SCATTER_LEAVES ? 0.35 : 0.7)) continue;
+			float dark = 0.5 * (1.0 - smoothstep(reach * 0.35, reach * 1.45, far));
+			if (dark <= over) continue;
+			over = dark;
+			overLeast = more.y / p.Density;
+			overRoot = (foot + along * p.Spacing) / size;
+			overIn = p.In;
+			overNeeds = p.Needs;
+			continue;
+		}
+		if (top.Z <= best) continue;
+
+		// Something covers this place. Whether it grows there is asked at its root.
+		float there = 1.0;
+		if (p.In >= 0) {
+			ReadBiomes(from, biomes, p.Needs, corners, (foot + along * p.Spacing) / size, up, root, laid);
+			there = root[p.In];
+		}
+		if (more.y > p.Density * there) continue;
+		if (p.Gather > 0.0) {
+			float group = LookNoise((cells + along) * 0.31 + 5.0);
+			if (more.y > p.Density * there * mix(1.0, smoothstep(0.45, 0.62, group), p.Gather)) continue;
+		}
+		// Tufts at the edge of their place are low, and then gone.
+		if (grass && h > tall * mix(0.45, 1.0, there)) continue;
+		vec3 colour = top.Colour;
+		if (p.Picture > 0 && pictured && top.Sheet.x >= 0.0) {
+			float cellAt = float(p.Picture - 1);
+			vec2 texels = vec2(textureSize(pictures, 0)) * 0.25;
+			float level = max(log2(k.Pixel * texels.x / max(grass ? tall : reach, 1e-5)), 0.0);
+			vec2 uv = (vec2(mod(cellAt, 4.0), floor(cellAt / 4.0)) + clamp(top.Sheet, 0.02, 0.98)) * 0.25;
+			vec4 sheet = textureLod(pictures, uv, min(level, 4.0));
+			if (sheet.a < 0.5) continue;
+			vec3 tint = p.In >= 0 ? texelFetch(from, ivec2(SCATTER_BIOME + p.In * SCATTER_BIOME_TEXELS + 3, 0), 0).rgb : vec3(1.0);
+			colour = sheet.rgb * tint * (0.8 + 0.4 * more.z);
+			top.Speck.w = 0.0;
+		}
+		best = top.Z;
+		speck = top.Speck;
+		other = top.Other;
+		made.Hit = true;
+		made.Colour = colour * (1.0 + (more.z - 0.5) * p.Vary * 1.4);
+		made.Away = grass ? -along * 0.8 * SHELL_TURN : -(right * top.Slope.x + ahead * top.Slope.y) * SHELL_TURN;
+		made.Shine = p.Shine;
+		made.Open = top.Open;
+	}
+	if (over > 0.0 && (made.Hit || skin)) {
+		bool grows = true;
+		if (overIn >= 0) {
+			ReadBiomes(from, biomes, overNeeds, corners, overRoot, up, root, laid);
+			grows = overLeast <= root[overIn];
+		}
+		if (grows) shade *= 1.0 - over;
 	}
 	if (speck.w > 0.0) made.Colour = mix(made.Colour, other, speck.w * smoothstep(0.55, 0.8, LookNoise(speck.xyz)));
 	made.Open *= mix(1.0, max(shade, 0.15), head.w);

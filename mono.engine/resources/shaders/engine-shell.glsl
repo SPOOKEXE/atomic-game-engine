@@ -32,8 +32,11 @@ Shell ReadShell(SurfaceInput i) {
 	k.Across = vec3[4](dFdx(k.P), dFdy(k.P), dFdx(i.WorldPosition), dFdy(i.WorldPosition));
 	// The skin a pixel covers where it faces the eye. Seen edge on it would cover far more
 	// of it one way, and the strands there are what the silhouette is made of.
+	// Its short way across, whichever way it lies on the screen.
 	float x = dot(k.Across[0], k.Across[0]), y = dot(k.Across[1], k.Across[1]);
-	k.Pixel = sqrt(max(min(x, y), max(x, y) * 0.02));
+	float xy = dot(k.Across[0], k.Across[1]), half_ = 0.5 * (x - y);
+	float long_ = 0.5 * (x + y) + sqrt(half_ * half_ + xy * xy);
+	k.Pixel = sqrt(max((x * y - xy * xy) / max(long_, 1e-20), long_ * 0.02));
 	return k;
 }
 

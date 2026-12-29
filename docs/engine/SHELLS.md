@@ -22,7 +22,8 @@ part.MaterialInstance = coat
 - The colour is the part's `Color` times the Material's `ColorMap`, so an image graph paints it.
 - The texture `coat` says where it grows and which way it lies: red is the share of the height, 0 bare skin; green and
   blue are the way along the picture's u and v, where a half is upright. The leopard's and the fox's are image graphs.
-- `engine.Hedge` is the same technique with leaves: hedges, ivy, clipped balls and far bushes.
+- `engine.Hedge` is the same technique with leaves: hedges, ivy, clipped balls and far bushes. The stack of biomes in its
+  `scatter` texture flowers on them.
 - Shadows and masks take the skin and not the coat.
 
 ## The Strand Editor
