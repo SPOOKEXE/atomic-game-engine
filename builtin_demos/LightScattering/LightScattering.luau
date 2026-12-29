@@ -336,7 +336,7 @@ local PUFFS = {
 local lamps: { Part } = {}
 for index, cloud in CLOUDS do
 	for puff, part in PUFFS do
-		local volume = Instance.new("Volume")
+		local volume = Instance.new("FogVolume")
 		volume.Name = `Cloud {index} Puff {puff}`
 		volume.Position = cloud.At + part.At * cloud.Size
 		volume.Bounds = part.Bounds * cloud.Size
@@ -399,7 +399,7 @@ local kept: { Kept } = {}
 for _, place in { workspace :: Instance, Lighting :: Instance } do
 	for _, what in place:GetDescendants() do
 		local properties = if what:IsA("Material") then { "Scattering", "Sparkle" }
-			elseif what:IsA("Volume") or what:IsA("CloudCompute") then { "Scattering" }
+			elseif what:IsA("FogVolume") or what:IsA("CloudCompute") then { "Scattering" }
 			else {}
 		for _, property in properties do
 			table.insert(kept, { Where = what, Property = property, Value = (what :: any)[property], Without = 0 })

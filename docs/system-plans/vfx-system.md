@@ -1137,7 +1137,7 @@ policy.
 ### Tornado demo boundary and proof
 
 `builtin_demos/Tornado/Tornado.luau` composes ordinary effect instances around
-one `WeatherVortex` for each tornado. Its funnel and dust are `Volume`s, its fine
+one `WeatherVortex` for each tornado. Its funnel and dust are `FogVolume`s, its fine
 cloud and specks are a `GpuParticleField`, and its rubbish is a
 `PhysicalParticleField`. Each names the storm as its `Source`. The scripts keep
 only gameplay: what the wind tears off, carries and throws, the panel, sound and

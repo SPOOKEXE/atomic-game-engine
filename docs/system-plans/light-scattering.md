@@ -7,7 +7,7 @@ crests, clouds with bright rims, smoke that a lamp lights up from inside.
 
 - A beach at low sun glitters grain by grain, and its dune crests glow. Any `Material` can do it.
 - A cloud before the sun has bright thin edges and a darker middle. Lamps brighten the clouds they
-  are near. A `Volume` does the same.
+  are near. A `FogVolume` does the same.
 - The amounts can come from a picture: a seamless texture or an Image Composer graph.
 
 One word and one range everywhere: `Scattering`, 0 to 1. **Zero is the picture as it was, to the
@@ -22,7 +22,7 @@ bit, at no cost but one branch.** That is the rule that settles what is not list
 | `SparkleGrains` | grains across one copy of the maps, 512 by default |
 | `ScatterMap` | red times `Sparkle`, green times `Scattering`. A numeric picture |
 
-`CloudCompute.Scattering` and `Volume.Scattering` are the same number for clouds and media.
+`CloudCompute.Scattering` and `FogVolume.Scattering` are the same number for clouds and media.
 
 ## Known
 
@@ -35,7 +35,7 @@ bit, at no cost but one branch.** That is the rule that settles what is not list
 | K5 | `TerrainColours` | `terrain-cover.glsl` | per layer values from the layer's material: beaches are terrain |
 | K6 | the four root term | `weather-clouds.glsl` | what many bounces leave of sunlight in a cloud, at a fixed quarter |
 | K7 | `cloudColour` | `environment-clouds.glsl` | one flat colour: clouds of the sky dome have no light at all |
-| K8 | `Ambient + Direct * sunHeld` | `volume.glsl` | sunlight in a `Volume` has no direction and no bounces |
+| K8 | `Ambient + Direct * sunHeld` | `volume.glsl` | sunlight in a `FogVolume` has no direction and no bounces |
 
 ## Design
 
@@ -73,7 +73,7 @@ bit, at no cost but one branch.** That is the rule that settles what is not list
 | S1 | grains and bleed on parts, sun and lamps | `[gpu]` case: 0 equals the old picture, sparkle adds bright pixels in light and none in shade, bleed lights the dark side of the edge |
 | S2 | properties, bytes, `.mat`, `.amat`, Studio slots, Image Composer, graph outputs | suites of `scene`, `assets`, `assetc`, `studio` |
 | S3 | terrain, and the shared sand | Oasis and Island captures |
-| S4 | clouds and `Volume` | `[gpu]` case: rim brighter than core, a lamp inside brightens more with `Scattering` |
+| S4 | clouds and `FogVolume` | `[gpu]` case: rim brighter than core, a lamp inside brightens more with `Scattering` |
 | S5 | demo `LightScattering`, guide, bindings | headless captures of every view |
 
 ## Wet surfaces

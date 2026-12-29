@@ -120,7 +120,7 @@ those. Any other gets the `Wet` layer on top by itself.
 clouds of the sky and for those of a `WeatherCompute`. Lamps brighten the clouds of a `WeatherCompute`
 round them.
 
-`Volume.Scattering` does the same for a fog volume. A lamp inside then lights the whole bank and not
+`FogVolume.Scattering` does the same for a fog volume. A lamp inside then lights the whole bank and not
 only a spot.
 
 ## An aurora

@@ -14,7 +14,7 @@ vortex.OriginMetres = Vector3.new(0, 0, -200)
 vortex.TranslationMetresPerSecond = Vector3.zero
 vortex.Parent = weather
 
-local funnel = Instance.new("Volume")
+local funnel = Instance.new("FogVolume")
 funnel.Source = vortex
 funnel.SourceChannel = Enum.VolumeChannel.Condensate
 funnel.Bounds = Vector3.new(160, 360, 160)

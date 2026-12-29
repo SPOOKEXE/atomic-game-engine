@@ -25,6 +25,6 @@ A layer publishes at most 4. Back to [SKILL.md](../SKILL.md).
 
 ## Seeing it
 
-A vortex draws nothing by itself. Give it a `Volume` with `Source = vortex` and
+A vortex draws nothing by itself. Give it a `FogVolume` with `Source = vortex` and
 `SourceChannel = Condensate` for the funnel, or `Debris` for dust. The volume follows the
 moving foot; its position is an offset from it.

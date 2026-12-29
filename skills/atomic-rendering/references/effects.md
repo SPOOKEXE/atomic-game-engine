@@ -38,5 +38,5 @@ Back to [SKILL.md](../SKILL.md).
 ## Light through materials
 
 `Material.Scattering`, `Sparkle`, `SparkleGrains`, `ScatterMap`; `CloudCompute.Scattering`
-and `Volume.Scattering` light cloud and fog from inside. The full path tracer and impostors
+and `FogVolume.Scattering` light cloud and fog from inside. The full path tracer and impostors
 draw materials without scattering. Guide: [LIGHT_SCATTERING.md](../../../docs/engine/LIGHT_SCATTERING.md).

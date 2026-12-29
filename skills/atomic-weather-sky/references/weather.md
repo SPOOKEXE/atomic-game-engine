@@ -48,7 +48,7 @@ is script code.
 
 `GpuParticleField.Source` (rain, snow, hail drops, with `SourceScale`), `PhysicalParticleField.Source`
 with `SourceChannel` (`Enum.ParticleChannel`), `WindResponse` (hail that bounces),
-`Volume.Source` with `SourceChannel`.
+`FogVolume.Source` with `SourceChannel`.
 
 ## Wind
 

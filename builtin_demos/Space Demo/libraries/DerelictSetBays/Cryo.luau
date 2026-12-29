@@ -419,8 +419,8 @@ end
 
 local COLD, ICY, AMBER = Color3.fromRGB(150, 205, 255), Color3.fromRGB(72, 178, 255), Color3.fromRGB(255, 94, 3)
 
-local function mist(parent: Instance, at: CFrame, half: Vector3, density: number, noise: number, scale: number, falloff: number, steps: number): Volume
-	local cloud = Instance.new("Volume")
+local function mist(parent: Instance, at: CFrame, half: Vector3, density: number, noise: number, scale: number, falloff: number, steps: number): FogVolume
+	local cloud = Instance.new("FogVolume")
 	cloud.Name = "Mist"
 	cloud.CFrame = at
 	cloud.Bounds = half
@@ -450,8 +450,8 @@ function Cryo.TorchAim(seconds: number): Vector3
 	return aim:Lerp(pod + v(0, -0.15, -0.15), ease(1.9, 1.6)):Lerp(Cryo.Door, ease(3.8, 1.7))
 end
 
-local beam: Volume? = nil
-local floorMist: Volume? = nil
+local beam: FogVolume? = nil
+local floorMist: FogVolume? = nil
 local floorMistAt = CFrame.identity
 local base = CFrame.identity
 local rimLight: (PointLight | SpotLight)? = nil

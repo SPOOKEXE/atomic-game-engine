@@ -745,7 +745,7 @@ TEST_CASE(
 TEST_CASE("a volume sourced from weather scales its density by the sampled channel", "[weather]") {
 	ecs::Store store("weather.volume");
 	const auto provider = Storm(store);
-	const auto volume = store.CreateInstance(ecs::Classes::Find(core::Name("Volume")), "Rain Shaft");
+	const auto volume = store.CreateInstance(ecs::Classes::Find(core::Name("FogVolume")), "Rain Shaft");
 	scene::Volume shape;
 	shape.Density = 0.5f;
 	store.Set(volume, shape);

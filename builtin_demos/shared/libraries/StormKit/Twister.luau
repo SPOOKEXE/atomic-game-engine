@@ -70,10 +70,10 @@ export type Storm = {
 	Vortex: WeatherVortex,
 	Size: Size,
 	Shape: Shape,
-	Funnel: Volume,
-	Dust: Volume,
+	Funnel: FogVolume,
+	Dust: FogVolume,
 	-- The cloud that sinks and turns round the top of the funnel.
-	Wall: Volume,
+	Wall: FogVolume,
 	Specks: GpuParticleField,
 	Rubbish: PhysicalParticleField,
 	-- How strong it is, 0 to 1 of its size, and how old: at 1 it is a thin rope.
@@ -184,7 +184,7 @@ function Twister.New(weather: WeatherCompute, size: Size, shape: Shape, at: Vect
 	vortex.TranslationMetresPerSecond = Vector3.zero
 	vortex.Parent = weather
 
-	local funnel = Instance.new("Volume")
+	local funnel = Instance.new("FogVolume")
 	funnel.Name = "Funnel"
 	funnel.Source = vortex
 	funnel.SourceChannel = Enum.VolumeChannel.Condensate
@@ -198,13 +198,13 @@ function Twister.New(weather: WeatherCompute, size: Size, shape: Shape, at: Vect
 	funnel.Seed = 401
 	funnel.Parent = workspace
 
-	local wall = funnel:Clone() :: Volume
+	local wall = funnel:Clone() :: FogVolume
 	wall.Name = "Wall cloud"
 	wall.Steps = 48
 	wall.ShadowSteps = 4
 	wall.Parent = workspace
 
-	local dust = Instance.new("Volume")
+	local dust = Instance.new("FogVolume")
 	dust.Name = "Dust skirt"
 	dust.Source = vortex
 	dust.SourceChannel = Enum.VolumeChannel.Debris

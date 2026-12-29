@@ -132,7 +132,7 @@ local function build(stage: LightingStage.Stage)
 	-- The first sixteen overlap the course and are the expensive GPU payload. The
 	-- remaining authored volumes fan out through the course to exercise selection.
 	for index = 0, VOLUME_COUNT - 1 do
-		local volume = Instance.new("Volume")
+		local volume = Instance.new("FogVolume")
 		volume.Name = "Lighting Stress Fog " .. index
 		local column = index % 16
 		local row = math.floor(index / 16)

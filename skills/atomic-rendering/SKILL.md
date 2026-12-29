@@ -37,13 +37,13 @@ passes draw it. Units are metres. A headless client draws too:
 | You want | Use | Facts |
 |---|---|---|
 | Fog or haze | `FogEffect` under `Lighting` | `Start`/`End` is a line to full colour. `HazeDistance` above 0 ignores `End`. [FOG.md](../../docs/engine/FOG.md). |
-| Local fog, smoke, cloud | `Volume` (box or ellipsoid) | `Bounds`, `Density`, `Extinction`, `Falloff`, `NoiseScale`, `NoiseStrength`, `Scattering`, `Steps`, `ShadowSteps`. At most 16 drawn; the ones filling most of the picture win. |
-| A volume driven by weather | `Volume.Source`, `SourceChannel`, `SourceScale` | Channels `Fog`, `Humidity`, `Condensate`, `Rain`, `Debris`. See `atomic-weather-sky`. |
+| Local fog, smoke, cloud | `FogVolume` (box or ellipsoid) | `Bounds`, `Density`, `Extinction`, `Falloff`, `NoiseScale`, `NoiseStrength`, `Scattering`, `Steps`, `ShadowSteps`. At most 16 drawn; the ones filling most of the picture win. |
+| A volume driven by weather | `FogVolume.Source`, `SourceChannel`, `SourceScale` | Channels `Fog`, `Humidity`, `Condensate`, `Rain`, `Debris`. See `atomic-weather-sky`. |
 | Bloom, blur, sun shafts | `BloomEffect`, `DepthOfFieldEffect`, `GodRaysEffect` under `Lighting` | `Intensity`, `Radius`; `Threshold`, or `FocusDistance` and `FocusRange`. |
 | Your own final image step | `Lighting.PostProcessShader` = a `ShaderScript` name | Replaces the tone map: your shader must map and encode. |
 | Extra passes over the picture | `RenderPass` under `Lighting` or a `RenderCamera` | [pipelines](references/pipelines.md). |
 | Warp space: black hole, heat | `ShaderLens`, `GravitationalLens`, `LensShader` | [effects](references/effects.md). |
-| Sand glint, translucency, lit fog | `Material.Scattering`, `Sparkle`, `Volume.Scattering` | [LIGHT_SCATTERING.md](../../docs/engine/LIGHT_SCATTERING.md). All 0 by default. |
+| Sand glint, translucency, lit fog | `Material.Scattering`, `Sparkle`, `FogVolume.Scattering` | [LIGHT_SCATTERING.md](../../docs/engine/LIGHT_SCATTERING.md). All 0 by default. |
 | Wet parts, oil | `SurfaceWetness` under a part | [effects](references/effects.md). |
 | Stars, aurora, skies, clouds | `StarsEffect`, `AuroraEffect`, `SkyboxTextures`, `SkyboxCompute` | See `atomic-weather-sky`. |
 

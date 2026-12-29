@@ -74,7 +74,7 @@ local function sort(parent: Instance, origin: CFrame)
 		local at: Vector3? = nil
 		if thing:IsA("Light") and thing.Parent ~= nil and thing.Parent:IsA("BasePart") then
 			at = (thing.Parent :: BasePart).Position
-		elseif thing:IsA("Volume") then
+		elseif thing:IsA("FogVolume") then
 			at = (thing :: any).CFrame.Position
 		end
 		if at ~= nil then

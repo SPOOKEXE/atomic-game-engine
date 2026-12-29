@@ -244,7 +244,7 @@ function Hall.Light(parent: Instance, origin: CFrame)
 	Kit.Lamp(parent, origin * CFrame.new(-3.6, 2.2, -10.6), ember, 7, 8)
 
 	-- Haze takes the light of all of them, so what is far sinks into blue.
-	local haze = Instance.new("Volume")
+	local haze = Instance.new("FogVolume")
 	haze.Name = "HallHaze"
 	haze.CFrame = origin * CFrame.new((LEFT + RIGHT) / 2, (FLOOR + ROOF) / 2, (FAR - 4.5) / 2)
 	haze.Bounds = v((RIGHT - LEFT) / 2, (ROOF - FLOOR) / 2, (-4.5 - FAR) / 2)

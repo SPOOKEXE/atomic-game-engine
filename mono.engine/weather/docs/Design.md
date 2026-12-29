@@ -159,13 +159,13 @@ the cloud sinks as a lump, the wall cloud.
 | `SuctionVortices`, `SuctionStrength` | Small whirls round the foot, each with a pressure drop and swirl of its own |
 | `DebrisHeightMetres` | A dust skirt, or a shroud up the whole column |
 
-A `Volume` that follows a vortex has its noise carried by it: the whole pattern
+A `FogVolume` that follows a vortex has its noise carried by it: the whole pattern
 turns with the storm, and near the core the wind draws it out. The noise eats into
 the edge of the cloud, which gives lumps, and leaves the inside thick.
 `SampleVortex` holds the smooth shape without the noise.
 
 Under a cloud base the lump and the funnel are one medium, thinner and with larger
-lumps where it is the wall cloud. Which `Volume` asks does not matter, so a narrow
+lumps where it is the wall cloud. Which `FogVolume` asks does not matter, so a narrow
 box round the funnel and a wide one over it show one cloud with no seam. The
 hollows between its lumps get less light of the sky, and a high sun hardly reaches
 it through the storm above.

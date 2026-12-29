@@ -50,7 +50,7 @@ so server, client and shader read the same values. Units are metres and m/s.
 | Module | Holds |
 |---|---|
 | `Air` | Weathers as rows of numbers, blended into `WeatherCompute`, sky, haze, rain, hail, gusts. |
-| `Twister` | One tornado: `WeatherVortex` plus funnel `Volume`, dust, rubbish, life cycle. |
+| `Twister` | One tornado: `WeatherVortex` plus funnel `FogVolume`, dust, rubbish, life cycle. |
 | `Stage` | Server side: country, town, air, up to three tornadoes. |
 | `Blown`, `Wreck` | Wind pushes people, and tears parts off the town. |
 | `Country`, `Grove`, `Town`, `Skin` | Terrain, plants, buildings, a wet and snowy surface shader. |

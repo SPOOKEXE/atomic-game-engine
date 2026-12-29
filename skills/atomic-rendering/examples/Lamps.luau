@@ -24,7 +24,7 @@ haze.Color = Color3.fromRGB(120, 110, 130)
 haze.HazeDistance = 800
 haze.Parent = Lighting
 
-local mist = Instance.new("Volume")
+local mist = Instance.new("FogVolume")
 mist.Shape = Enum.VolumeShape.Ellipsoid
 mist.Bounds = Vector3.new(16, 4, 16)
 mist.Density = 0.2

@@ -43,8 +43,8 @@ local function powerOf(root: Instance): Power
 	for _, instance in root:GetDescendants() do
 		if instance:IsA("Light") then
 			power.Lamps[instance :: Light] = (instance :: Light).Enabled
-		elseif instance:IsA("Volume") then
-			power.Lamps[instance :: Volume] = (instance :: Volume).Enabled
+		elseif instance:IsA("FogVolume") then
+			power.Lamps[instance :: FogVolume] = (instance :: FogVolume).Enabled
 		elseif instance:IsA("BasePart") and (instance :: BasePart).CastShadow then
 			table.insert(power.Casters, instance :: BasePart)
 		end
