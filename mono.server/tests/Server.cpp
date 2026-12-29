@@ -11,6 +11,7 @@
 #include <engine/examples/Scene.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
+#include <engine/net/websocket/Client.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/WorkBudget.hpp>
@@ -39,11 +40,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <server/Server.hpp>
 #include <server/Simulation.hpp>
 #include <span>
@@ -1589,6 +1592,99 @@ TEST_CASE(
 		CHECK(players == 1);
 	}));
 	host.Shutdown();
+}
+
+namespace {
+	// A page's side of the wire: every datagram a WebSocket message, as `platform/web` has it.
+	class PageWire final : public engine::net::Transport {
+	  public:
+		explicit PageWire(engine::net::Endpoint server) : Server(server) {
+			Id = Wire->Connect({.Host = "127.0.0.1", .Port = server.Port});
+		}
+		~PageWire() override {
+			Close();
+		}
+		engine::net::TransportStatus
+		Send(const engine::net::Endpoint &, std::span<const std::byte> datagram) override {
+			// Lost until the socket is open, which is what a datagram may be.
+			(void)Wire->Send(Id, datagram, true);
+			return engine::net::TransportStatus::Ok;
+		}
+		Inbound Receive(std::vector<std::byte> &datagram) override {
+			const std::lock_guard lock(Guard);
+			if (Heard.empty()) return {};
+			datagram = std::move(Heard.front());
+			Heard.pop_front();
+			return {engine::net::TransportStatus::Ok, Server};
+		}
+		engine::net::Endpoint Local() const override {
+			return engine::net::Endpoint::LoopbackIPv4(1);
+		}
+		bool Open() const override {
+			return Wire != nullptr;
+		}
+		void Close() override {
+			Wire.reset();
+		}
+
+	  private:
+		std::mutex Guard;
+		std::deque<std::vector<std::byte>> Heard;
+		engine::net::Endpoint Server;
+		engine::net::websocket::ConnectionId Id = 0;
+		std::unique_ptr<engine::net::websocket::Client> Wire = engine::net::websocket::MakeClient({
+			.Open = {},
+			.Message =
+				[this](engine::net::websocket::ConnectionId, std::span<const std::byte> bytes, bool) {
+					const std::lock_guard lock(Guard);
+					Heard.emplace_back(bytes.begin(), bytes.end());
+					return true;
+				},
+			.Close = {},
+		});
+	};
+}
+
+TEST_CASE("a web page and a desktop client play on one server", "[server][pages]") {
+	using namespace engine;
+	auto options = Headless(0, 0);
+	options.Listening = true;
+	options.PageOrigins = {"https://play.example.com"};
+	server::Server host;
+	REQUIRE(host.Initialise(options));
+	const net::Endpoint at = net::Endpoint::LoopbackIPv4(host.ListeningOn().Port);
+
+	PageWire page(at);
+	const auto socket = net::MakeUdpTransport(0);
+	REQUIRE(socket != nullptr);
+	double now = core::Clock::Seconds();
+	// The same QUIC session for both: the wire below it is all that differs.
+	replication::Connector onPage(page, at, now, {});
+	replication::Connector onDesktop(*socket, at, now, {});
+	Store pageWorld("pages.page");
+	Store desktopWorld("pages.desktop");
+	for (int tick = 0; tick < 10000 && !(onPage.Admitted() && onDesktop.Admitted()); tick++) {
+		now = core::Clock::Seconds();
+		onPage.Poll(pageWorld, now);
+		onDesktop.Poll(desktopWorld, now);
+		host.Clients()->Poll(now);
+		host.Clients()->Advance(now);
+		host.Clients()->Flush(now);
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	CHECK(onPage.Admitted());
+	CHECK(onDesktop.Admitted());
+	host.Shutdown();
+
+	// Nothing listens over TCP unless an origin is named.
+	options.PageOrigins.clear();
+	server::Server plain;
+	REQUIRE(plain.Initialise(options));
+	PageWire refused(net::Endpoint::LoopbackIPv4(plain.ListeningOn().Port));
+	std::vector<std::byte> nothing;
+	std::this_thread::sleep_for(std::chrono::milliseconds(200));
+	CHECK(refused.Receive(nothing).Status == net::TransportStatus::Empty);
+	plain.Shutdown();
 }
 
 // One place to play and one to look in: whoever came first to look does not hold

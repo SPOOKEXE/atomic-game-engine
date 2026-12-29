@@ -47,6 +47,7 @@
 #include <engine/inputactions/World.hpp>
 #include <engine/net/ConditionOptions.hpp>
 #include <engine/net/Endpoint.hpp>
+#include <engine/net/PageTransport.hpp>
 #include <engine/orchestration/Join.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Process.hpp>
@@ -1067,6 +1068,8 @@ namespace server {
 				 "--max-viewers",
 				 std::to_string(Settings.MaximumViewers)}
 			);
+			for (const std::string &origin : Settings.PageOrigins)
+				driver.Hosts.Arguments.insert(driver.Hosts.Arguments.end(), {"--page-origins", origin});
 			driver.Hosts.Arguments.insert(
 				driver.Hosts.Arguments.end(),
 				Settings.Network.Arguments.begin(),
@@ -2039,13 +2042,28 @@ namespace server {
 			return true;
 		}
 
-		Socket = engine::net::Condition(
-			engine::net::MakeUdpTransport(Settings.ListenPort), Settings.Network, engine::net::LinkEnd::Server
-		);
-		if (Socket == nullptr) {
+		std::unique_ptr<engine::net::Transport> bound = engine::net::MakeUdpTransport(Settings.ListenPort);
+		if (bound == nullptr) {
 			ENGINE_ERROR("could not bind UDP port {}", Settings.ListenPort);
 			return false;
 		}
+		if (!Settings.PageOrigins.empty()) {
+			engine::net::PageSettings pages;
+			pages.Origins = Settings.PageOrigins;
+			// A page that reconnects holds two for a while.
+			pages.MaximumPages = 2 * (size_t(Settings.MaximumClients) + Settings.MaximumViewers);
+			std::string refused;
+			bound = engine::net::MakePageTransport(std::move(bound), pages, &refused);
+			// A port the system chose for UDP can be taken for TCP, so another one is asked for.
+			for (int attempt = 0; bound == nullptr && Settings.ListenPort == 0 && attempt < 8; attempt++)
+				bound = engine::net::MakePageTransport(engine::net::MakeUdpTransport(0), pages, &refused);
+			if (bound == nullptr) {
+				ENGINE_ERROR("no web page can join: {}", refused);
+				return false;
+			}
+			ENGINE_INFO("web pages may join on TCP port {}", bound->Local().Port);
+		}
+		Socket = engine::net::Condition(std::move(bound), Settings.Network, engine::net::LinkEnd::Server);
 
 		// **The anti-entropy audit is on for a real server and off by default in
 		// the library**, and the split is deliberate rather than timid. What it

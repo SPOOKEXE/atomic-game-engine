@@ -646,6 +646,13 @@ namespace server {
 		// that also simulates a network has both.
 		engine::net::NetworkSetup Network;
 
+		// The origins whose web pages may join, such as `https://play.example.com`, or `*` for any.
+		// A page connects by WebSocket to the TCP port with the number of `ListenPort`. Empty, the
+		// default, opens no such port.
+		//
+		// @since v0.30
+		std::vector<std::string> PageOrigins;
+
 		// The Ed25519 seed this server proves its identity with, as 64 hex
 		// characters, or empty for an ephemeral identity. A client must pin the
 		// public key through trusted discovery or configuration to identify this host.

@@ -141,6 +141,12 @@ namespace server {
 					"64 hex characters - the Ed25519 seed this server proves its identity with"
 				);
 				built.List(
+					"server.page-origins",
+					"An origin whose web pages may join, as https://play.example.com, or * for any. Listens "
+					"on "
+					"TCP at the same port number. Repeat the key for more"
+				);
+				built.List(
 					"server.admitted-keys",
 					"A client Ed25519 public key this server admits. Repeat the key for more"
 				);
@@ -395,6 +401,8 @@ namespace server {
 			options.Transport = engine::net::WireMode::Quic;
 		}
 		options.IdentityKey = std::string(Flag("server.identity-key").Text());
+		const std::span<const std::string> pages = Flag("server.page-origins").Items();
+		options.PageOrigins.assign(pages.begin(), pages.end());
 		const std::span<const std::string> admitted = Flag("server.admitted-keys").Items();
 		options.AdmittedKeys.assign(admitted.begin(), admitted.end());
 
