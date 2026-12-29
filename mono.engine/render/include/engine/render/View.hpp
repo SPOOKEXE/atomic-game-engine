@@ -572,6 +572,10 @@ namespace engine::render {
 
 		std::span<const effects::RibbonVertex> RibbonVertices;
 		std::span<const effects::RibbonRun> RibbonRuns;
+		// Borrowed: which of those are face images, from the `RibbonBuffer` both
+		// spans are of. Null when nobody knows, and then every one of them is
+		// signed, uploaded and looked at for every picture.
+		const effects::FaceImageStretch *RibbonFaces = nullptr;
 		// Borrowed: the world's projected decals, or none.
 		const effects::DecalFrame *Decals = nullptr;
 		std::optional<GpuParticleFieldView> GpuParticles;

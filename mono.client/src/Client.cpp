@@ -4276,6 +4276,7 @@ namespace client {
 			Lights.clear();
 			RibbonVertices = {};
 			RibbonRuns = {};
+			RibbonFaces = nullptr;
 
 			const auto installWorldPipeline = [&](engine::world::WorldId id) {
 				// The command line's goes before anything the world says.
@@ -4388,6 +4389,7 @@ namespace client {
 					(void)engine::effects::BuildRibbons(store, eye, float(store.Time().Elapsed));
 					RibbonVertices = engine::effects::RibbonStream(store);
 					RibbonRuns = engine::effects::RibbonRuns(store);
+					RibbonFaces = engine::effects::RibbonFaces(store);
 
 					// **Ordered from the eye, which is why this needs the
 					// camera and the two above do not.** The renderer takes
@@ -4410,6 +4412,7 @@ namespace client {
 				Windowed = scene.Frame->CrossWorld;
 				RibbonVertices = scene.View.RibbonVertices;
 				RibbonRuns = scene.View.RibbonRuns;
+				RibbonFaces = scene.View.RibbonFaces;
 				Lights.assign(scene.View.Lights.begin(), scene.View.Lights.end());
 				particleFrameCollected = true;
 				PipelineSelected = installWorldPipeline(scene.World);
@@ -5612,6 +5615,7 @@ namespace client {
 		view.ParticleDelta = particleDelta;
 		view.RibbonVertices = RibbonVertices;
 		view.RibbonRuns = RibbonRuns;
+		view.RibbonFaces = RibbonFaces;
 		view.Lights = Lights;
 		view.Pipeline = PipelineSelected;
 		view.World = presentationWorld.IsValid() ? presentationWorld.Index : 0;

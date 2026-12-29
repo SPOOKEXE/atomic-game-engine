@@ -43,6 +43,7 @@
 
 #include <engine/core/GpuTraffic.hpp>
 #include <engine/effects/ProjectedDecals.hpp>
+#include <engine/effects/Ribbon.hpp>
 #include <engine/game/CollisionContent.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/gui/Compile.hpp>
@@ -225,6 +226,13 @@ namespace studio {
 		std::unordered_map<engine::core::Name, engine::render::GpuBodyObstacles> BodyObstacles;
 		// Each drawn world's groups of points, kept the same way.
 		std::unordered_map<engine::core::Name, std::vector<engine::render::InstanceGroupView>> Groups;
+		// The ribbons and face images of each drawn world, kept so that only the
+		// face images that changed are copied, and those of the world this
+		// viewport shows, or none.
+		//@{
+		std::unordered_map<engine::core::Name, engine::effects::RibbonBuffer> Ribbons;
+		const engine::effects::RibbonBuffer *DrawnRibbons = nullptr;
+		//@}
 		// Each drawn world's plants, kept the same way.
 		std::unordered_map<engine::core::Name, std::vector<engine::render::FoliageFieldView>> Foliage;
 		// And its smooth ground.

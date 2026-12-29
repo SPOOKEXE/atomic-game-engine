@@ -14,6 +14,7 @@
 
 #include <array>
 #include <span>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.faceimagegpu")
 TEST_DEPENDS("engine.render.fixtures")
@@ -102,4 +103,103 @@ TEST_CASE("a texture on a large floor covers it from every height", "[render][gp
 	(void)drawn(true, true);
 	CHECK(drawn(true, true) == drawn(true, false));
 	CHECK(drawn(false, true) + 1 == drawn(false, false));
+}
+
+TEST_CASE(
+	"pictures are the same whether a view says which ribbons are face images", "[render][gpu][faceimage][.]"
+) {
+	scene::RegisterSceneClasses();
+	effects::RegisterEffectClasses();
+	const render::SceneTarget target{192, 192};
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+
+	struct Wall {
+		explicit Wall(const char *name) : Store(name) {}
+		ecs::Store Store;
+		std::vector<ecs::Entity> Parts, Images;
+		effects::RibbonBuffer Ribbons;
+	};
+	const auto fill = [](Wall &wall, int count, float depth) {
+		for (int at = 0; at < count; at++) {
+			scene::PartDesc part;
+			part.Size = {0.8f, 0.8f, 0.8f};
+			part.Frame.Position = {
+				static_cast<float>(at % 60) - 30.0f, static_cast<float>(at / 60) - 6.0f, depth
+			};
+			wall.Parts.push_back(scene::MakePart(wall.Store, part));
+			effects::Decal image;
+			image.Face = scene::NormalId::Back;
+			image.Colour = {static_cast<float>(at % 7) / 7.0f, static_cast<float>(at % 11) / 11.0f, 1.0f};
+			image.Transparency = at % 5 == 0 ? 0.5f : 0.0f;
+			const ecs::Entity decal =
+				wall.Store.CreateInstance(ecs::Classes::Find(core::Name("Decal")), "Sign");
+			REQUIRE(wall.Store.SetParent(decal, wall.Parts.back()));
+			wall.Store.Set(decal, image);
+			wall.Images.push_back(decal);
+		}
+	};
+	// One course of pictures: a still world, one image that moves, a turned eye, a
+	// second world in between, more images than fit the buffer, and most of them gone.
+	std::vector<uint64_t> crossed;
+	const auto course = [&](bool known) {
+		Wall wall("face-images.wall"), other("face-images.other");
+		fill(wall, 900, -30.0f);
+		fill(other, 300, -20.0f);
+		crossed.clear();
+		std::vector<std::vector<std::byte>> shots;
+		const auto shoot = [&](Wall &shown, float turn) {
+			render::View view;
+			view.Target = &target;
+			view.World = 978;
+			view.WorldName = core::Name("face-images");
+			view.Camera.FarPlane = 500;
+			view.CameraFrame = core::CFrame::FromAxisAngle({0, 1, 0}, turn);
+			view.OverrideLighting = true;
+			view.Lighting.Ambient = {1, 1, 1};
+			effects::BuildRibbons(shown.Store, {}, 0, shown.Ribbons);
+			view.RibbonVertices = shown.Ribbons.Vertices;
+			view.RibbonRuns = shown.Ribbons.Runs;
+			if (known) view.RibbonFaces = &shown.Ribbons.Faces;
+			render::OverlayImage overlay;
+			const auto result = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+			REQUIRE(result.Submitted);
+			crossed.push_back(result.UploadedBytes);
+			auto shot = render::test::CaptureResource(
+				fixture.Render,
+				core::Name("composed-image"),
+				view.Slot,
+				target.Width,
+				target.Height,
+				render::test::ImageFormat::Bgra8Unorm
+			);
+			shots.push_back(std::move(shot.Bytes));
+		};
+		shoot(wall, 0.0f);
+		shoot(wall, 0.0f);
+		scene::Transform moved;
+		moved.Frame.Position = {0, 2, -8};
+		wall.Store.Set(wall.Parts[450], moved);
+		shoot(wall, 0.0f);
+		shoot(wall, 0.6f);
+		shoot(other, 0.0f);
+		shoot(wall, 0.0f);
+		fill(wall, 1500, -25.0f);
+		shoot(wall, 0.0f);
+		for (size_t at = 100; at < wall.Parts.size(); at++)
+			wall.Store.DestroyInstance(wall.Parts[at]);
+		shoot(wall, 0.0f);
+		return shots;
+	};
+	const auto plain = course(false);
+	const std::vector<uint64_t> whole = crossed;
+	const auto kept = course(true);
+	REQUIRE(plain.size() == kept.size());
+	for (size_t at = 0; at < plain.size(); at++) {
+		INFO("picture " << at);
+		CHECK(plain[at] == kept[at]);
+		if (at > 1) CHECK(plain[at] != plain[at - 1]);
+	}
+	// The second picture of a still world sends none of its 86 KB.
+	CHECK(crossed[1] + 80'000 < whole[1]);
 }

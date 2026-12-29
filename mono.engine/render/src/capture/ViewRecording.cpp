@@ -1812,7 +1812,7 @@ namespace engine::render {
 			Result.ComputeDispatches += prepared.Dispatches + fieldPrepared.Dispatches;
 			Result.Particles = Prepared.ParticleCount;
 
-			Prepared.RibbonCount = 
+			Prepared.RibbonCount =
 				effectsVisible ? State->PrepareRibbons(Input.RibbonVertices, source.RibbonFaces) : 0;
 			Result.RibbonVertices = Prepared.RibbonCount;
 			if (effectsVisible) State->Recorder.EndStage(RenderBoundary::Particles);

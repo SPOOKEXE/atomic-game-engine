@@ -1557,6 +1557,7 @@ namespace client {
 		// clears and refills the buffer, after `Render`.
 		std::span<const engine::effects::RibbonVertex> RibbonVertices;
 		std::span<const engine::effects::RibbonRun> RibbonRuns;
+		const engine::effects::FaceImageStretch *RibbonFaces = nullptr;
 
 		// The drawn world's highlights, collected beside its deformers each
 		// frame and kept so the lists keep their capacity.

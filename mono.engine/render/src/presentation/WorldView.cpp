@@ -705,6 +705,7 @@ namespace engine::render {
 		view.Surfaces = frame.Surfaces;
 		view.RibbonVertices = frame.Ribbons.Vertices;
 		view.RibbonRuns = frame.Ribbons.Runs;
+		view.RibbonFaces = &frame.Ribbons.Faces;
 		view.RainMillimetresPerHour = 0.0f;
 		view.RainDirection = {0.0f, -1.0f, 0.0f};
 		view.Wind.reset();

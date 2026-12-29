@@ -3305,8 +3305,7 @@ namespace studio {
 			meshPacing.emplace(
 				engine::render::EditableMeshPacing{.KeptBytes = size_t{64} << 20, .Eye = eye.Position}
 			);
-		RibbonVertices.clear();
-		RibbonRuns.clear();
+		State->DrawnRibbons = nullptr;
 		State->Decals = {};
 		Lights.clear();
 
@@ -3467,14 +3466,11 @@ namespace studio {
 
 					{
 						ENGINE_PROFILE_CAT("effect ribbons", engine::core::ProfileCategory::Particles);
-						(void)engine::effects::BuildRibbons(store, eye.Position, float(store.Time().Elapsed));
-						const std::span<const engine::effects::RibbonVertex> vertices =
-							engine::effects::RibbonStream(store);
-						RibbonVertices.assign(vertices.begin(), vertices.end());
-
-						const std::span<const engine::effects::RibbonRun> runs =
-							engine::effects::RibbonRuns(store);
-						RibbonRuns.assign(runs.begin(), runs.end());
+						auto &ribbons = State->Ribbons[Universe->NameOf(visual)];
+						(void)engine::effects::BuildRibbons(
+							store, eye.Position, float(store.Time().Elapsed), ribbons
+						);
+						State->DrawnRibbons = &ribbons;
 					}
 				}
 
@@ -3786,13 +3782,11 @@ namespace studio {
 										localFieldCollected = true;
 									}
 								});
+							auto &ribbons = State->Ribbons[Universe->NameOf(shown)];
 							(void)engine::effects::BuildRibbons(
-								store, eye.Position, float(store.Time().Elapsed)
+								store, eye.Position, float(store.Time().Elapsed), ribbons
 							);
-							const auto vertices = engine::effects::RibbonStream(store);
-							RibbonVertices.assign(vertices.begin(), vertices.end());
-							const auto runs = engine::effects::RibbonRuns(store);
-							RibbonRuns.assign(runs.begin(), runs.end());
+							State->DrawnRibbons = &ribbons;
 						} else {
 							drawnRevision = 0;
 							AppendReplicaVisualInstances(
@@ -3892,8 +3886,11 @@ namespace studio {
 			// displayed pool. `Renderer::PrepareParticles` consumes the delta on the
 			// first view for this logical world and reuses that result for the rest.
 			view.ParticleDelta = visualSeconds;
-			view.RibbonVertices = RibbonVertices;
-			view.RibbonRuns = RibbonRuns;
+			if (State->DrawnRibbons != nullptr) {
+				view.RibbonVertices = State->DrawnRibbons->Vertices;
+				view.RibbonRuns = State->DrawnRibbons->Runs;
+				view.RibbonFaces = &State->DrawnRibbons->Faces;
+			}
 			view.Target = drawingWorld && target.IsValid() ? &target : nullptr;
 			view.Slot = viewport;
 			view.Pipeline = selectedPipeline;

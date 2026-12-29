@@ -190,11 +190,12 @@ namespace engine::render {
 			PrepareTerrainPictures(looks);
 		}
 		bool captureUploadedRibbons = false;
-		const auto uploadRibbons = [&](std::span<const effects::RibbonVertex> vertices) {
+		const auto uploadRibbons = [&](std::span<const effects::RibbonVertex> vertices,
+									   const effects::FaceImageStretch *faces) {
 			if (vertices.empty()) {
 				return true;
 			}
-			const uint32_t count = State->PrepareRibbons(vertices);
+			const uint32_t count = State->PrepareRibbons(vertices, faces);
 			if (count != vertices.size()) {
 				return false;
 			}
@@ -202,13 +203,8 @@ namespace engine::render {
 			if (copy == nullptr) {
 				return false;
 			}
-			const SDL_GPUTransferBufferLocation source{State->RibbonTransfer, 0};
-			const SDL_GPUBufferRegion destination{
-				State->RibbonBuffer, 0, count * uint32_t(sizeof(effects::RibbonVertex))
-			};
-			gpu::UploadBuffer(copy, &source, &destination, true, "surface ribbon vertices");
+			Result.UploadedBytes += State->UploadRibbons(copy, "surface ribbon vertices");
 			SDL_EndGPUCopyPass(copy);
-			Result.UploadedBytes += destination.size;
 			captureUploadedRibbons = true;
 			return true;
 		};
@@ -693,6 +689,7 @@ namespace engine::render {
 					entry.Frame,
 					seen,
 					Input.RibbonRuns,
+					Input.Source->RibbonFaces,
 					Result.Triangles,
 					WorldColourTarget::Hdr,
 					TransparentLayerPhase::None,
@@ -801,7 +798,7 @@ namespace engine::render {
 				if (!effects::FaceRibbonVertices(
 						Input.RibbonVertices, Input.RibbonRuns, entry.Frame.Position, bank.CaptureRibbons
 					) ||
-					!uploadRibbons(bank.CaptureRibbons)) {
+					!uploadRibbons(bank.CaptureRibbons, nullptr)) {
 					return false;
 				}
 			}
@@ -940,7 +937,7 @@ namespace engine::render {
 				}
 				++end;
 			}
-			if (!uploadRibbons(batchRibbons)) {
+			if (!uploadRibbons(batchRibbons, nullptr)) {
 				return false;
 			}
 			auto *pass = openPage(bank.RootPages[page], cleared);
@@ -971,7 +968,7 @@ namespace engine::render {
 			Count(from(RenderCounter::SurfacePixelsDepth1), Result.SurfacePixelsByDepth[level]);
 		}
 		// The initial source upload remains valid when no capture replaced the shared buffer.
-		if (captureUploadedRibbons && !uploadRibbons(Input.RibbonVertices)) {
+		if (captureUploadedRibbons && !uploadRibbons(Input.RibbonVertices, Input.Source->RibbonFaces)) {
 			return false;
 		}
 		return true;

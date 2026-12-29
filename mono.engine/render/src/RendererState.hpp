@@ -44,6 +44,7 @@
 #include "resources/InstanceResidency.hpp"
 #include "resources/LodSelection.hpp"
 #include "resources/ResourcePreview.hpp"
+#include "resources/RibbonUploads.hpp"
 #include "resources/RowStream.hpp"
 #include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderBinary.hpp"
@@ -2746,14 +2747,24 @@ namespace engine::render {
 		SDL_GPUBuffer *RibbonBuffer = nullptr;
 		SDL_GPUTransferBuffer *RibbonTransfer = nullptr;
 		uint32_t RibbonCapacity = 0;
+		RibbonUploads RibbonsHeld;
 
 		// Grows the ribbon buffer, on `ReserveParticles`'s terms.
 		bool ReserveRibbons(uint32_t count);
 
-		// Uploads this frame's ribbon vertices, outside every render pass.
+		// Packs what the device lacks of a ribbon stream.
 		//
-		// @return How many vertices were packed.
-		uint32_t PrepareRibbons(std::span<const effects::RibbonVertex> vertices);
+		// @param vertices The stream.
+		// @param faces    Which of it is face images, or null when nobody knows.
+		// @return How many vertices the stream has, or zero when it cannot be drawn.
+		uint32_t PrepareRibbons(
+			std::span<const effects::RibbonVertex> vertices, const effects::FaceImageStretch *faces = nullptr
+		);
+
+		// Uploads what `PrepareRibbons` packed, outside every render pass.
+		//
+		// @return How many bytes crossed.
+		uint64_t UploadRibbons(SDL_GPUCopyPass *copy, std::string_view label);
 
 		// Draws the runs `effects::BuildRibbons` produced.
 		//
@@ -2765,6 +2776,8 @@ namespace engine::render {
 		// are separate strips, and a strip drawn as one primitive would connect
 		// the end of one to the start of the next.
 		//
+		// @param faces Which runs are face images, so that whole chunks of them
+		//        out of sight are left out, or null when nobody knows.
 		// @param triangles Added to, rather than set - `DrawSlots` takes the
 		//        frame's running total the same way.
 		// @param firstVertex Where the runs' vertices start in `RibbonBuffer`,
@@ -2779,6 +2792,7 @@ namespace engine::render {
 			const core::CFrame &eye,
 			const scene::Viewer &viewer,
 			std::span<const effects::RibbonRun> runs,
+			const effects::FaceImageStretch *faces,
 			uint64_t &triangles,
 			WorldColourTarget target = WorldColourTarget::Display,
 			TransparentLayerPhase layer = TransparentLayerPhase::None,

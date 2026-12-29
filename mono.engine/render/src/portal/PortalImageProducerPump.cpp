@@ -478,6 +478,7 @@ namespace engine::render {
 				view.ParticleBirths = state.WorldFrame.Particles.Births;
 				view.RibbonVertices = state.Frames[index].Camera.Ribbons.Vertices;
 				view.RibbonRuns = state.Frames[index].Camera.Ribbons.Runs;
+				view.RibbonFaces = &state.Frames[index].Camera.Ribbons.Faces;
 				view.SurfaceBudget = View::SurfaceCaptureBudget{job.Request.RecursionDepth, job.LocalPixels};
 			}
 			if (job.Request.Scope == PortalImageScope::CompleteWorld || job.Request.OrderedLayers) {

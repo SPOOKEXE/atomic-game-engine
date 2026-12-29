@@ -19,6 +19,7 @@
 #include <engine/effects/VisualEffects.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/interface/AdornmentGeometry.hpp>
 #include <engine/render/presentation/Animation.hpp>
@@ -454,6 +455,26 @@ namespace engine::render {
 				signature = FoldPresentationObject(signature, value);
 			}
 			return signature;
+		}
+
+		// The face images by the revisions of their chunks, and the rest of the
+		// ribbons by what they are.
+		uint64_t FoldRibbons(uint64_t signature, const View &view) {
+			if (view.RibbonFaces == nullptr) {
+				signature = FoldPresentationSpan(signature, view.RibbonRuns);
+				return FoldPresentationSpan(signature, view.RibbonVertices);
+			}
+			const effects::FaceImageStretch &faces = *view.RibbonFaces;
+			signature = FoldPresentationSpan(signature, view.RibbonRuns.first(faces.FirstRun));
+			signature = FoldPresentation(signature, faces.Runs);
+			for (const effects::FaceRunChunk &chunk : faces.RunChunks)
+				signature = FoldPresentation(signature, chunk.Revision);
+			signature =
+				FoldPresentationSpan(signature, view.RibbonRuns.subspan(size_t{faces.FirstRun} + faces.Runs));
+			signature = FoldPresentation(signature, faces.Vertices);
+			for (const uint64_t revision : faces.VertexRevisions)
+				signature = FoldPresentation(signature, revision);
+			return FoldPresentationSpan(signature, view.RibbonVertices.subspan(faces.Vertices));
 		}
 
 		uint64_t FoldGroundGrid(uint64_t signature, const View::GroundGrid &grid) {
@@ -1141,8 +1162,7 @@ namespace engine::render {
 			particles = FoldPresentation(particles, view.ParticleRevision);
 			particles = FoldPresentation(particles, view.ParticleLayoutRevision);
 			particles = FoldPresentation(particles, view.ParticleResidentRevision);
-			particles = FoldPresentationSpan(particles, view.RibbonRuns);
-			particles = FoldPresentationSpan(particles, view.RibbonVertices);
+			particles = FoldRibbons(particles, view);
 			if (view.GpuParticles || !view.WeatherParticles.empty()) {
 				particles = FoldPresentation(particles, view.World);
 				particles = FoldPresentation(particles, view.WorldName.Id());
@@ -1847,14 +1867,23 @@ namespace engine::render {
 		static thread_local std::vector<Origin> origins;
 		origins.clear();
 
+		// What a light is in this picture.
+		struct Found {
+			SceneLight Light;
+			Origin From;
+			bool Lit = false;
+		};
 		// @param level How far on an effect holds it, over its own `Enabled`.
 		// @param place Where it stands instead of at its parent, or null.
 		// @param scale How many times as far it reaches, as `EffectRuns::Flash::Scale` has it.
-		const auto add = [&](ecs::Entity entity,
-							 const scene::Light &authored,
-							 float level,
-							 const core::Vector3 *place,
-							 float scale) {
+		const auto find = [&store = std::as_const(store)](
+							  ecs::Entity entity,
+							  const scene::Light &authored,
+							  float level,
+							  const core::Vector3 *place,
+							  float scale
+						  ) {
+			Found found;
 			scene::Light bulb = authored;
 			if (level > 0.0f && (place != nullptr || !bulb.Enabled)) {
 				bulb.Enabled = true;
@@ -1864,25 +1893,49 @@ namespace engine::render {
 			scene::ResolvedLocalLight source;
 			if (scene::ResolveLocalLight(store, entity, bulb, source, scene::LightPlace::AsDrawn) !=
 				scene::LocalLightRejection::None)
-				return;
-			SceneLight light;
+				return found;
+			SceneLight &light = found.Light;
 			light.Position = place != nullptr ? *place : source.Position;
 			light.Range = source.Range;
 			light.Colour = source.Colour;
 			light.Direction = source.Direction;
 			light.ConeCosine = source.ConeCosine;
 			light.Shadows = bulb.Shadows;
-			lights.push_back(light);
-			origins.push_back({entity, place != nullptr ? ecs::NULL_ENTITY : store.ParentOf(entity)});
+			found.From = {entity, place != nullptr ? ecs::NULL_ENTITY : store.ParentOf(entity)};
+			found.Lit = true;
+			return found;
+		};
+		const auto add = [&](const Found &found) {
+			if (!found.Lit) return;
+			lights.push_back(found.Light);
+			origins.push_back(found.From);
 		};
 		const auto *effects = store.Resource<effects::EffectRuns>();
+		static thread_local std::vector<std::pair<ecs::Entity, const scene::Light *>> bulbs;
+		static thread_local std::vector<Found> found;
+		bulbs.clear();
 		store.Each<const scene::Light>([&](ecs::Entity entity, const scene::Light &bulb) {
-			add(entity, bulb, effects::EffectLevel(effects, entity), nullptr, 1.0f);
+			bulbs.emplace_back(entity, &bulb);
 		});
+		found.resize(bulbs.size());
+		// A few lookups each, and an imported place has thousands.
+		constexpr size_t LIGHT_GRAIN = 128, LIGHT_FLOOR = 512;
+		parallel::Jobs::For(
+			bulbs.size(),
+			LIGHT_GRAIN,
+			[&find, effects, asked = bulbs.data(), out = found.data()](size_t begin, size_t end) {
+				for (size_t at = begin; at < end; at++) {
+					const auto &[entity, bulb] = asked[at];
+					out[at] = find(entity, *bulb, effects::EffectLevel(effects, entity), nullptr, 1.0f);
+				}
+			},
+			LIGHT_FLOOR
+		);
+		std::ranges::for_each(found, add);
 		if (effects != nullptr)
 			for (const effects::EffectRuns::Flash &flash : effects->Flashes)
 				if (const scene::Light *bulb = store.Get<scene::Light>(flash.Light); bulb != nullptr)
-					add(flash.Light, *bulb, effects::FlashLevel(flash), &flash.Position, flash.Scale);
+					add(find(flash.Light, *bulb, effects::FlashLevel(flash), &flash.Position, flash.Scale));
 
 		// A light field is also a real point light at its centre, so it lights
 		// fog, clouds, particles and surfaces and casts shadows.

@@ -1214,6 +1214,7 @@ namespace engine::render {
 						Input.VisibilityCameraFrame,
 						Input.VisibilityViewer,
 						Input.RibbonRuns,
+						Input.Source->RibbonFaces,
 						Result.Triangles,
 						WorldColourTarget::Hdr,
 						layer
@@ -1747,6 +1748,7 @@ namespace engine::render {
 					Input.VisibilityCameraFrame,
 					Input.VisibilityViewer,
 					Input.RibbonRuns,
+					Input.Source->RibbonFaces,
 					Result.Triangles,
 					worldTarget
 				);

@@ -549,16 +549,7 @@ namespace engine::render {
 			stage(State->Occlusion.Counts, occlusionPlan.RunCount * sizeof(uint32_t));
 		}
 
-		if (Prepared.RibbonCount > 0) {
-			const SDL_GPUTransferBufferLocation source{State->RibbonTransfer, 0};
-			const SDL_GPUBufferRegion destination{
-				State->RibbonBuffer,
-				0,
-				Prepared.RibbonCount * static_cast<uint32_t>(sizeof(effects::RibbonVertex)),
-			};
-			gpu::UploadBuffer(copy, &source, &destination, true, "ribbon vertices");
-			uploadedBytes += destination.size;
-		}
+		if (Prepared.RibbonCount > 0) uploadedBytes += State->UploadRibbons(copy, "ribbon vertices");
 
 		// **No particle instance upload here.** The instance stream is not host
 		// data that has to cross: `PrepareParticles` recorded changed block data

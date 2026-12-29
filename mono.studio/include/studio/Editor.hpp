@@ -49,7 +49,6 @@
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/effects/InterfaceParticles.hpp>
 #include <engine/effects/Particles.hpp>
-#include <engine/effects/Ribbon.hpp>
 #include <engine/game/ScriptNetwork.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/SettingsMenu.hpp>
@@ -4806,8 +4805,6 @@ namespace studio {
 		std::unordered_map<engine::core::Name, std::unordered_map<Entity, PreviewedTrack>> &AnimationPreviews;
 		engine::render::ParticleFrame *DrawnParticles = nullptr;
 
-		std::vector<engine::effects::RibbonVertex> RibbonVertices;
-		std::vector<engine::effects::RibbonRun> RibbonRuns;
 		std::vector<engine::render::SceneLight> Lights;
 		std::vector<uint32_t> FrozenVisibleRows;
 		std::vector<engine::scene::DrawInstance> &FrozenVisibleInstances;

@@ -2948,6 +2948,7 @@ namespace engine::render {
 			capacity *= 2;
 		}
 
+		RibbonsHeld.Forget();
 		if (RibbonBuffer != nullptr) {
 			gpu::ReleaseBuffer(Device, RibbonBuffer);
 		}
@@ -2977,7 +2978,9 @@ namespace engine::render {
 		return true;
 	}
 
-	uint32_t Renderer::Impl::PrepareRibbons(std::span<const effects::RibbonVertex> vertices) {
+	uint32_t Renderer::Impl::PrepareRibbons(
+		std::span<const effects::RibbonVertex> vertices, const effects::FaceImageStretch *faces
+	) {
 		if (RibbonPipeline == nullptr || vertices.empty()) {
 			return 0;
 		}
@@ -2987,19 +2990,34 @@ namespace engine::render {
 			return 0;
 		}
 
-		// **Copied whole rather than run by run**, because `RibbonRun::First` is
-		// already an index into this stream - `BuildRibbons` packed the runs
-		// contiguously in the order it produced them, so the buffer and the runs
-		// agree with no repacking.
+		// Every vertex keeps its place, because `RibbonRun::First` is already an
+		// index into this stream.
+		const std::span<const RibbonUploads::Range> ranges = RibbonsHeld.Plan(count, faces);
+		if (ranges.empty()) return count;
 		auto *mapped =
 			static_cast<effects::RibbonVertex *>(SDL_MapGPUTransferBuffer(Device, RibbonTransfer, true));
 		if (mapped == nullptr) {
 			return 0;
 		}
-		std::memcpy(mapped, vertices.data(), count * sizeof(effects::RibbonVertex));
+		for (const RibbonUploads::Range &range : ranges)
+			std::ranges::copy(vertices.subspan(range.First, range.Count), mapped + range.First);
 		SDL_UnmapGPUTransferBuffer(Device, RibbonTransfer);
 
 		return count;
+	}
+
+	uint64_t Renderer::Impl::UploadRibbons(SDL_GPUCopyPass *copy, std::string_view label) {
+		uint64_t bytes = 0;
+		for (const RibbonUploads::Range &range : RibbonsHeld.Planned()) {
+			constexpr auto SIZE = static_cast<uint32_t>(sizeof(effects::RibbonVertex));
+			const SDL_GPUTransferBufferLocation source{RibbonTransfer, range.First * SIZE};
+			const SDL_GPUBufferRegion destination{RibbonBuffer, range.First * SIZE, range.Count * SIZE};
+			// Other contents only when nothing of the old ones is counted on.
+			gpu::UploadBuffer(copy, &source, &destination, RibbonsHeld.Replaces(), label);
+			bytes += destination.size;
+		}
+		RibbonsHeld.Commit();
+		return bytes;
 	}
 
 	namespace {
@@ -3012,6 +3030,38 @@ namespace engine::render {
 		};
 	}
 
+	namespace {
+		// Runs in a row that a view has to look at.
+		struct RunStretch {
+			size_t First = 0;
+			size_t Count = 0;
+			bool Faces = false;
+		};
+
+		// The runs without the chunks of face images that are out of sight, in
+		// the order they are drawn in.
+		void SeenStretches(
+			size_t runs,
+			const effects::FaceImageStretch *faces,
+			const graph::Frustum &frustum,
+			std::vector<RunStretch> &out
+		) {
+			out.clear();
+			if (faces == nullptr || faces->Runs == 0) {
+				out.push_back({0, runs});
+				return;
+			}
+			const size_t end = size_t{faces->FirstRun} + faces->Runs;
+			out.push_back({0, faces->FirstRun});
+			for (size_t chunk = 0; chunk < faces->RunChunks.size(); chunk++) {
+				if (!frustum.Intersects(faces->RunChunks[chunk].Box)) continue;
+				const size_t first = faces->FirstRun + chunk * effects::FACE_IMAGE_CHUNK;
+				out.push_back({first, std::min(effects::FACE_IMAGE_CHUNK, end - first), true});
+			}
+			out.push_back({end, runs - end});
+		}
+	}
+
 	uint32_t Renderer::Impl::DrawRibbons(
 		SDL_GPUCommandBuffer *command,
 		SDL_GPURenderPass *pass,
@@ -3019,6 +3069,7 @@ namespace engine::render {
 		const core::CFrame &eye,
 		const scene::Viewer &viewer,
 		std::span<const effects::RibbonRun> runs,
+		const effects::FaceImageStretch *faces,
 		uint64_t &triangles,
 		WorldColourTarget target,
 		TransparentLayerPhase layer,
@@ -3054,6 +3105,8 @@ namespace engine::render {
 		bool blendedBound = false;
 		bool additiveBound = false;
 		const graph::Frustum frustum = graph::Frustum::FromViewProjection(viewProjection);
+		static thread_local std::vector<RunStretch> stretches;
+		SeenStretches(runs.size(), faces, frustum, stretches);
 		// The run whose uniforms and texture are bound. A world mostly has many ribbons of a
 		// few looks, and what a pass has been told holds until it is told otherwise.
 		const effects::RibbonRun *worn = nullptr;
@@ -3063,15 +3116,15 @@ namespace engine::render {
 		// not group by blend mode - grouping there would be a shared module
 		// ordering work for a pipeline it cannot name.
 		for (int additive = 0; additive < 2; additive++) {
-			for (const effects::RibbonRun &run : runs) {
+			const auto draw = [&](const effects::RibbonRun &run) {
 				if (run.Additive != (additive == 1) || run.Count < 4) {
-					continue;
+					return;
 				}
-				if (!frustum.Intersects(run.Box)) continue;
+				if (!frustum.Intersects(run.Box)) return;
 
 				if (run.Additive) {
 					if (selectedAdditive == nullptr) {
-						continue;
+						return;
 					}
 					if (!additiveBound) {
 						BindPipeline(pass, selectedAdditive, PipelineFamily::Other, ActiveFormats);
@@ -3127,6 +3180,11 @@ namespace engine::render {
 				// guard above means this is never negative. Counted for
 				// `DrawParticles`' reason.
 				triangles += static_cast<uint64_t>(run.Count) - 2;
+			};
+			for (const RunStretch &stretch : stretches) {
+				// A face image is never added.
+				if (additive == 1 && stretch.Faces) continue;
+				std::ranges::for_each(runs.subspan(stretch.First, stretch.Count), draw);
 			}
 		}
 

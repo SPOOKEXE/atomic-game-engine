@@ -271,6 +271,7 @@ namespace engine::render {
 
 	void Renderer::Impl::DropStagedSceneFrames() {
 		FinishPortalImports(nullptr, false);
+		RibbonsHeld.Forget();
 		for (ResourceImageSlot &slot : GraphResources.Images) {
 			if (slot.Phase == ResourceImagePhase::Recorded) {
 				ReleaseResidentImage(slot);
