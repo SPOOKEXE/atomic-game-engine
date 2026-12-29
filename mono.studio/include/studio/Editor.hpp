@@ -3632,7 +3632,11 @@ namespace studio {
 		// Finds the live graph document for a content asset.
 		const engine::imagegraph::Document *FindLiveImageGraph(engine::core::Name asset) const;
 		// Rebuilds live graph state after content or input revisions change.
-		bool RefreshLiveImageGraphs();
+		//
+		// @param drawn The worlds about to be drawn, whose graphs take their new inputs. Those of
+		//              every other world rest. None is the call of every frame, which uploads the
+		//              editable images of all worlds and gives each new graph its first picture.
+		bool RefreshLiveImageGraphs(std::span<const WorldId> drawn = {});
 		// Records image graph references without a content catalogue, for graphs that
 		// need no origin, and asks for the packaged assets the worlds name, which need
 		// none either. Gated on each world's content revision like the full scan.

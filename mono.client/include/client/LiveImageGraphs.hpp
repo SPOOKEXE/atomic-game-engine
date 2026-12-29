@@ -41,6 +41,9 @@ namespace client {
 		engine::core::Name AssetOwner{};
 		// The graph references its rows name.
 		std::span<const engine::core::Name> References{};
+		// Nobody looks at this world now. Its graphs still get their first picture, then
+		// take no new input values until a call that does not say so.
+		bool Resting = false;
 	};
 
 	// The graphs of one content session.
@@ -100,6 +103,8 @@ namespace client {
 			uint32_t CacheGeneration = 0;
 			// Another instance claims the same name, and then neither is shown.
 			bool Disputed = false;
+			// Whether its world is one nobody looks at. A graph that worlds share never rests.
+			bool Resting = false;
 		};
 
 		// One ImageGraph row, in the order the store walks them.
@@ -148,6 +153,10 @@ namespace client {
 			// zero until a lowering is installed, so the next call lowers again.
 			std::vector<std::string> Meshes;
 			uint64_t MeshSignature = 0;
+			// Whether every output has had a picture since the graph took its present shape, and
+			// whether the last call left nothing unfinished.
+			bool Pictured = false;
+			bool Settled = false;
 			// Whether the last call left a picture of it that the device is still drawing.
 			bool Drawing = false;
 			// The graphs whose pictures the last call missed, as keys of Graphs.

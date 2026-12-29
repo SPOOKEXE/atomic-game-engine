@@ -334,14 +334,18 @@ namespace client {
 		}
 		const bool replaced = applied.Asset != demand.Asset || applied.ContentRevision != contentRevision;
 		const bool reshaped = replaced || applied.Outputs != demand.Outputs;
-		bool edited = reshaped || applied.InputRevision != demand.Revision;
+		// The picture it has stays up, and one that is still being drawn is finished as it was begun:
+		// new values would start it over on every call.
+		const bool resting = demand.Resting && applied.Pictured && !reshaped;
+		if (resting && applied.Settled) return changed;
+		bool edited = reshaped || (!resting && applied.InputRevision != demand.Revision);
 		// Mesh revisions are not graph revisions, so a mesh graph is resolved and lowered again
 		// when a mesh it reads changes, and otherwise not on every call.
 		const bool lowers = replaced ? render::HasMeshAttributes(*authored) : applied.Lowers;
 		// Lowering needs the owning world, which a shared asset lacks.
 		if (lowers && !demand.Owner.IsValid()) return changed;
-		bool current = !lowers;
-		if (lowers && !reshaped && applied.MeshSignature != 0)
+		bool current = !lowers || resting;
+		if (!current && !reshaped && applied.MeshSignature != 0)
 			host.Worlds.Enter(demand.World, [&](ecs::Store &store) {
 				current = host.Meshes.LoweringSignature(store, applied.Meshes) == applied.MeshSignature;
 			});
@@ -425,6 +429,7 @@ namespace client {
 				applied.ContentRevision = contentRevision;
 				applied.InputRevision = demand.Revision;
 				applied.Outputs = demand.Outputs;
+				applied.Pictured = applied.Pictured && !reshaped;
 				applied.Lowers = lowers;
 				applied.Lowered = lowered;
 				// The renderer took a copy, so an unlowered graph can be kept as it is.
@@ -433,6 +438,7 @@ namespace client {
 			applied.Meshes = std::move(meshes);
 			applied.MeshSignature = meshSignature;
 		}
+		applied.Settled = true;
 		applied.Drawing = false;
 		applied.Awaits.clear();
 		for (size_t index = 0; index < demand.Outputs.size(); ++index) {
@@ -446,6 +452,8 @@ namespace client {
 				diagnostic
 			);
 			if (evaluation == render::ImageGraphEvaluation::Updated) changed = true;
+			applied.Settled = applied.Settled && (evaluation == render::ImageGraphEvaluation::Updated ||
+												  evaluation == render::ImageGraphEvaluation::Reused);
 			if (evaluation == render::ImageGraphEvaluation::Refused) {
 				const core::Name missed =
 					render::ImageGraphMissingSource(host.Renderer, demand.Owner, demand.Name);
@@ -472,6 +480,7 @@ namespace client {
 			});
 			if (!provided) report();
 		}
+		applied.Pictured = applied.Pictured || applied.Settled;
 		return changed;
 	}
 
@@ -483,8 +492,13 @@ namespace client {
 			for (auto &[key, applied] : Graphs)
 				applied.Seen = false;
 		if (moved) ReadDocuments();
-		for (Demand &demand : Demands)
+		for (Demand &demand : Demands) {
+			// The owner names one world, except for the assets that worlds share.
+			demand.Resting = demand.Owner.IsValid() && std::ranges::any_of(worlds, [&](const auto &world) {
+								 return world.Resting && world.World == demand.World;
+							 });
 			changed = Apply(host, demand) || changed;
+		}
 		if (!moved) return changed;
 
 		std::vector<core::Name> retired;

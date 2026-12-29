@@ -2670,6 +2670,7 @@ namespace studio {
 		for (const engine::world::Presentation &request : demand)
 			destinations.push_back(request.World);
 		PresentWithAnimationPreview(destinations, [&] { (void)Universe->PresentMany(demand); });
+		if (!destinations.empty()) (void)RefreshLiveImageGraphs(destinations);
 	}
 
 	float Editor::DisplayRefreshHz() const {
@@ -2800,9 +2801,12 @@ namespace studio {
 		PrepareControlScreenshot();
 
 		if (viewport == PreviewSlot()) {
+			// A preview may wear the graphs of a world that no panel shows.
+			(void)RefreshLiveImageGraphs(Universe->Worlds());
 			if (ProceduralPreviewWanted && RenderProceduralPreviewSlot()) return;
 			if (MaterialPreviewWanted && RenderMaterialPreviewSlot()) return;
 			if (RenderVegetationPreviewSlot()) return;
+			if (RenderStrandPreviewSlot()) return;
 			if (RenderPreviewSlot()) {
 				PreviewWanted.clear();
 				return;
@@ -3287,7 +3291,6 @@ namespace studio {
 		// panel is empty.
 		Surfaces.clear();
 		bool particleFrameCollected = false;
-		bool editableImagesChanged = false;
 		// Who works in the editor sees a script-built mesh some frames after it was made, and
 		// the editor goes on. A picture somebody asked for has every mesh in it. A played
 		// world and its replica hold the same ones, so what one of them made is kept for the
@@ -3599,7 +3602,6 @@ namespace studio {
 						if (!clientPresentation || ClientSettings.EnableEditableImages) {
 							const auto uploaded =
 								EditableImages.Refresh(store, Renderer, Universe->NameOf(visual));
-							editableImagesChanged = uploaded > 0;
 							VisualResourceRevision += uploaded > 0 ? 1u : 0u;
 						}
 					}
@@ -3652,11 +3654,12 @@ namespace studio {
 				if (!ClientSettings.EnableEditableImages) return;
 				ENGINE_PROFILE_CAT("editable images", engine::core::ProfileCategory::Images);
 				const auto uploaded = EditableImages.Refresh(store, Renderer, owner);
-				editableImagesChanged = uploaded > 0 || editableImagesChanged;
 				VisualResourceRevision += uploaded > 0 ? 1u : 0u;
 			});
 		}
-		if (editableImagesChanged) (void)RefreshLiveImageGraphs();
+		// After the scripts of a frame have run, so its inputs are drawn in that frame. A client's
+		// panel looks graphs up in the client's world, whichever world its parts come from.
+		if (shown.IsValid()) (void)RefreshLiveImageGraphs(std::array{shown});
 		if (!particleFrameCollected) {
 			DrawnParticles = nullptr;
 		}

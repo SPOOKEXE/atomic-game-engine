@@ -151,6 +151,102 @@ TEST_CASE(
 }
 
 TEST_CASE(
+	"the graphs of a world nobody looks at rest, and are right when it is looked at again",
+	"[client][gpu][imagegraph][.]"
+) {
+	using namespace engine;
+	scene::RegisterSceneComponents();
+	gui::RegisterGuiComponents();
+	REQUIRE(SDL_Init(SDL_INIT_VIDEO));
+	{
+		const auto renderer = std::make_unique<render::Renderer>();
+		REQUIRE(renderer->Initialise(nullptr));
+		world::Universe universe;
+		render::ImageGraphMeshUploader meshes;
+		const imagegraph::Content content;
+		const std::function<void(Name, Name)> request = [](Name, Name) {};
+		const std::vector references{Name("imagegraph-instance://cloud#image")};
+
+		const std::array names{Name("graphs.watched"), Name("graphs.hidden")};
+		std::array<ecs::Entity, 2> clouds{};
+		std::vector<client::ImageGraphWorld> worlds;
+		for (size_t index = 0; index < names.size(); index++) {
+			const world::WorldId world = universe.Create({.Name = names[index]});
+			REQUIRE(world.IsValid());
+			universe.Enter(world, [&](ecs::Store &store) {
+				scene::ImageGraph graph;
+				graph.InstanceKey = Name("cloud");
+				graph.Document = R"({"version":2,"nodes":[
+					{"id":"cloud","kind":"image.noise","inputs":[],"position":[0,0],
+					 "properties":{"width":16,"height":16,"type":"gradient","scale":4,"octaves":1,
+								   "lacunarity":2,"gain":0.5,"seed":1}}],
+					"outputs":[{"name":"image","node":"cloud","space":"srgb"}],
+					"parameters":[{"name":"scale","type":"number","default":4}],
+					"bindings":[{"node":"cloud","property":"scale","input":"scale"}]})";
+				graph.Inputs.resize(1);
+				graph.Inputs[0].Name = Name("scale");
+				graph.Inputs[0].Number = 4.0;
+				clouds[index] = store.Create();
+				store.Set(clouds[index], graph);
+			});
+			worlds.push_back(
+				{.World = world, .Owner = names[index], .AssetOwner = names[index], .References = references}
+			);
+		}
+		client::LiveImageGraphs graphs;
+		// Pictures drawn once both graphs may have a new value. The device may be busy with the
+		// work of others, so the count goes on until `wanted` are there, and some calls longer.
+		double scale = 4.0;
+		const auto drawn = [&](bool moves, uint64_t wanted) {
+			if (moves) {
+				scale += 1.0;
+				for (size_t index = 0; index < worlds.size(); index++)
+					universe.Enter(worlds[index].World, [&](ecs::Store &store) {
+						store.GetMutable<scene::ImageGraph>(clouds[index])->Inputs[0].Number = scale;
+					});
+			}
+			const uint64_t before = render::ImageGraphProfile(*renderer).Evaluations;
+			const auto count = [&] { return render::ImageGraphProfile(*renderer).Evaluations - before; };
+			for (int call = 0, longer = 0; call < 1000 && longer < 3; ++call) {
+				(void)graphs.Refresh(
+					{.Worlds = universe,
+					 .Renderer = *renderer,
+					 .Meshes = meshes,
+					 .Content = content,
+					 .Request = request},
+					worlds
+				);
+				if (count() >= wanted) ++longer;
+				SDL_Delay(2);
+			}
+			return count();
+		};
+
+		// A world gets its first picture though nobody has looked at it yet.
+		worlds[1].Resting = true;
+		CHECK(drawn(false, 2) == 2);
+		for (int frame = 0; frame < 5; frame++)
+			CHECK(drawn(true, 1) == 1);
+		// The frame it is looked at again draws what it missed, once.
+		worlds[1].Resting = false;
+		CHECK(drawn(false, 1) == 1);
+		CHECK(drawn(false, 0) == 0);
+		CHECK(drawn(true, 2) == 2);
+
+		// Another output is a new picture, and nobody waits for a world to be seen to get it.
+		worlds[1].Resting = true;
+		CHECK(drawn(true, 1) == 1);
+		universe.Enter(worlds[1].World, [&](ecs::Store &store) {
+			store.GetMutable<scene::ImageGraph>(clouds[1])->CacheGeneration++;
+		});
+		CHECK(drawn(false, 1) == 1);
+		CHECK(drawn(false, 0) == 0);
+		renderer->Shutdown();
+	}
+	SDL_QuitSubSystem(SDL_INIT_VIDEO);
+}
+
+TEST_CASE(
 	"a graph that waits for one still being drawn is no fault, and one that waits for nothing is",
 	"[client][gpu][imagegraph][.]"
 ) {

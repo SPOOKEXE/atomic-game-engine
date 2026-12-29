@@ -1003,19 +1003,24 @@ namespace studio {
 		return record ? &record->Authored : nullptr;
 	}
 
-	bool Editor::RefreshLiveImageGraphs() {
+	bool Editor::RefreshLiveImageGraphs(std::span<const WorldId> drawn) {
 		using namespace engine;
 		bool changed = false;
 		std::vector<client::ImageGraphWorld> worlds;
 		Universe->EachWorld([&](world::WorldId world) {
 			const auto owner = Universe->NameOf(world);
 			// Upload local pixels before graph evaluation observes their revisions.
-			if (ModeOf(world) != RunMode::Play || ClientSettings.EnableEditableImages)
+			if (drawn.empty() && (ModeOf(world) != RunMode::Play || ClientSettings.EnableEditableImages))
 				Universe->Enter(world, [&](ecs::Store &store) {
 					changed = EditableImages.Refresh(store, Renderer, owner) > 0 || changed;
 				});
 			// Every world reads one content store, so a graph file is shared by all.
-			worlds.push_back({world, owner, {}, ImageGraphReferences[world.Index]});
+			worlds.push_back(
+				{.World = world,
+				 .Owner = owner,
+				 .References = ImageGraphReferences[world.Index],
+				 .Resting = std::ranges::find(drawn, world) == drawn.end()}
+			);
 		});
 		std::erase_if(ImageGraphReferences, [&](const auto &entry) {
 			return std::ranges::none_of(worlds, [&](const auto &world) {
