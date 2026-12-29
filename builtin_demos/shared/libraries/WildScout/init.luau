@@ -38,6 +38,8 @@ export type Land = {
 	Best: (score: (place: Place) -> number?) -> Place?,
 	-- The height of the ground at any point.
 	Height: (x: number, z: number) -> number,
+	-- Metres from the edge of the nearest river or pond, below zero in it and 6 for further off.
+	Shore: (x: number, z: number) -> number,
 }
 export type Options = {
 	Radius: number,
@@ -111,6 +113,9 @@ function WildScout.Survey(options: Options): Land
 	return {
 		Places = places,
 		Step = step,
+		Shore = function(x: number, z: number): number
+			return buffer.readf32(workspace.Terrain:ReadWater(zero + Vector3.new(x, 0, z), 1, 1, 1), 0)
+		end,
 		At = function(x: number, z: number): Place?
 			local column, row = math.round((x - centre.X) / step) + half, math.round((z - centre.Z) / step) + half
 			return if column < 0 or row < 0 or column >= side or row >= side then nil else places[row * side + column + 1]

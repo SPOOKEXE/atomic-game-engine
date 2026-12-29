@@ -241,6 +241,8 @@ export type WoodOptions = {
 	Beach: number?,
 	GrassReach: number?,
 	TreeReach: number?,
+	-- Seconds that a way through the plants can be seen, 90 without it.
+	Trail: number?,
 	-- Species to grow besides or instead of the usual ones.
 	Species: { string }?,
 }
@@ -271,6 +273,7 @@ function Wildwood.Grow(options: WoodOptions): VegetationLayer
 	wood.FarDistance = options.TreeReach or TREE_REACH
 	wood.GroundDistance = options.GrassReach or GRASS_REACH
 	wood.Density = options.Density or 1.6
+	wood.TrailSeconds = options.Trail or 90
 	-- Leaves shade the leaves behind them, so a crown is dark inside.
 	wood.CrownShade = 0.9
 	wood.LushColor = Color3.fromRGB(64, 88, 30)

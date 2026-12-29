@@ -8,7 +8,9 @@ local UserInputService = game:GetService("UserInputService")
 local VegetationService = game:GetService("VegetationService")
 
 local DemoBoard = require((script :: any).DemoBoard)
+local IsleHands = require((script :: any).IsleHands)
 local IsleHud = require((script :: any).IsleHud)
+local IsleKit = require((script :: any).IsleKit)
 local WildScout = require((script :: any).WildScout)
 local WildSky = require((script :: any).WildSky)
 local WildSound = require((script :: any).WildSound)
@@ -80,13 +82,28 @@ local function lookOver(): { [string]: View }
 			-- From a boat, as those saw it for whom it was built.
 			local way, metres = WildScout.ToSea(land, site.X, site.Z, 320)
 			local out = way or Vector3.zAxis
-			local eye = middle + out * (metres + 45 + 2 * floor) + Vector3.new(-out.Z, 0, out.X) * (26 + floor)
-			add("Lighthouse", eye + Vector3.new(0, 4, 0), middle + Vector3.new(0, floor + 6, 0))
+			-- A boat goes round until neither rocks nor trees stand before the tower.
+			local best, least = nil :: Vector3?, math.huge
+			for turn = -75, 75, 15 do
+				local way_ = CFrame.Angles(0, math.rad(turn), 0) * out
+				local eye = middle + way_ * (metres + 45 + 2 * floor) + Vector3.new(0, 4, 0)
+				local hidden = if land.Height(eye.X, eye.Z) > -1 then 60 else math.abs(turn) / 30
+				for share = 0.06, 0.94, 0.04 do
+					local at = eye:Lerp(middle + Vector3.new(0, floor + 9, 0), share)
+					local place = land.At(at.X, at.Z)
+					local crowns = if place ~= nil and place.Height > 2 and place.Wood > 0.5 then 13 else 0
+					hidden += math.max(land.Height(at.X, at.Z) + crowns - at.Y, 0)
+				end
+				if hidden < least then
+					best, least = eye, hidden
+				end
+			end
+			add("Lighthouse", best :: Vector3, middle + Vector3.new(0, floor + 6, 0))
 		elseif site.Kind == "Lookout" then
 			local place = land.At(site.X, site.Z)
 			if place ~= nil then
 				local way = WildScout.Outlook(land, place, 10, radius)
-				add("Lookout", middle - way * 16 + Vector3.new(way.Z, 0, -way.X) * 7 + Vector3.new(0, 5, 0), middle + way * 100 + Vector3.new(0, floor - 14, 0))
+				add("Lookout", middle - way * 27 + Vector3.new(way.Z, 0, -way.X) * 13 + Vector3.new(0, 7, 0), middle + way * 100 + Vector3.new(0, floor + 6, 0))
 			end
 		end
 	end
@@ -98,6 +115,7 @@ end
 local player = Players.LocalPlayer :: Player
 local playerGui = player:WaitForChild("PlayerGui", 10) :: Instance
 local hud = IsleHud.New(playerGui, player)
+local hands = IsleHands.New(IsleKit, player)
 local views: { [string]: View } = {}
 local still = Instance.new("Camera")
 still.Name = "Isle camera"
@@ -228,7 +246,6 @@ local function reach(): Offer?
 	return nil
 end
 
-local swung = 0
 UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
 	if processed or walk == nil then
 		return
@@ -243,10 +260,15 @@ UserInputService.InputBegan:Connect(function(input: InputObject, processed: bool
 	elseif key == Enum.KeyCode.B then
 		local eye = (walk.Camera :: Camera).CFrame
 		control:FireServer("Fire", walk.Feet() + eye.LookVector * Vector3.new(1, 0, 1) * 1.4)
-	elseif (input.UserInputType == Enum.UserInputType.MouseButton1 and walk.Looking() or key == Enum.KeyCode.ButtonR2) and os.clock() - swung > 0.55 then
-		swung = os.clock()
-		local eye = (walk.Camera :: Camera).CFrame
-		control:FireServer("Swing", { eye.Position, eye.LookVector })
+	elseif key == Enum.KeyCode.L or key == Enum.KeyCode.ButtonY then
+		hands.Light()
+	elseif (input.UserInputType == Enum.UserInputType.MouseButton1 and walk.Looking() or key == Enum.KeyCode.ButtonR2) and hands.Swing() then
+		-- The edge arrives when the axe is down.
+		task.wait(0.32)
+		if walk ~= nil then
+			local eye = (walk.Camera :: Camera).CFrame
+			control:FireServer("Swing", { eye.Position, eye.LookVector })
+		end
 	end
 end)
 
@@ -330,6 +352,12 @@ WildSound.Start({
 	end,
 } :: any)
 
+RunService.RenderStepped:Connect(function(passed: number)
+	hands.Follow(if walk ~= nil then walk.Camera else nil, passed, if walk ~= nil then walk.Speed() else 0)
+end)
+
+-- The first dusk on foot says how to make light.
+local dark = false
 local sinceLook, sinceTold = 0, 1
 RunService.Heartbeat:Connect(function(passed: number)
 	sinceLook += passed
@@ -337,6 +365,11 @@ RunService.Heartbeat:Connect(function(passed: number)
 	if sinceTold > 0.5 then
 		sinceTold = 0
 		control:FireServer("Here", if walk ~= nil then walk.Feet() else still.CFrame.Position)
+		local night = number("Hour") > 18.4 or number("Hour") < 5.4
+		if night and not dark and walk ~= nil then
+			hud.Say("L lights the lantern")
+		end
+		dark = night and (dark or walk ~= nil)
 	end
 	if sinceLook > 0.15 then
 		sinceLook = 0

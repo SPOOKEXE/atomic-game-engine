@@ -48,6 +48,8 @@ export type Options = {
 local STREET, LANE, PATH = 4.2, 3, 1.5
 -- The steepest ground a house is set on, and the lowest it stands over the sea.
 local BUILDABLE, DRY = 0.24, 3.2
+-- Metres of ground between a house and a creek: nearer than four the ground keeps the shape of the bank.
+local BANK = 4.5
 
 local HAMLETS = { "Alder", "Birch", "Curlew", "Drift", "Eider", "Fern", "Gannet", "Heron", "Ivy", "Juniper", "Kelp", "Lark", "Marten", "Otter", "Plover", "Rowan", "Sedge", "Tern" }
 local ENDINGS = { "Bay", "Cross", "End", "Ford", "Green", "Hollow", "Landing", "Rest" }
@@ -183,6 +185,17 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 						if math.abs(off:Dot(x)) < new.Size.X / 2 + clear and math.abs(off:Dot(z)) < new.Size.Y / 2 + clear then
 							return false
 						end
+					end
+				end
+			end
+		end
+		-- A creek is narrower than the survey, so the lot itself is asked, with room for a bank.
+		if not shore then
+			for column = -1, 1, 0.5 do
+				for row = -1, 1, 0.5 do
+					local at = Vector2.new(new.X, new.Z) + x * (column * (new.Size.X / 2 + 1.5)) + z * (row * (new.Size.Y / 2 + 1.5))
+					if land.Shore(at.X, at.Y) < BANK then
+						return false
 					end
 				end
 			end
@@ -504,7 +517,10 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 		end
 		return ring(place, 260, 16, function(there)
 			return if there == nil or there.Height <= 0 then 1 else 0
-		end) + place.Height / 160 - place.Slope
+		end) + place.Height / 160 - place.Slope - 1.2 * math.max(ring(place, 45, 8, function(there)
+			-- Trees as high as itself would hide it.
+			return if there == nil then 0 else there.Wood
+		end) - 0.35, 0)
 	end)
 	lone("Lookout", "Lookout", function(place)
 		return if place.Slope > 0.36 then nil else place.Height - 30 * place.Slope

@@ -14,6 +14,7 @@
 -- on a server sees it.
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local VegetationService = game:GetService("VegetationService")
 local WorldStreamingService = game:GetService("WorldStreamingService")
 
 local WildWalk = {}
@@ -26,6 +27,8 @@ export type Options = {
 	Camera: Camera?,
 	-- Moved instead of a person: a direction and a speed, for tests and films.
 	Drive: ((seconds: number) -> (Vector3, number))?,
+	-- Plants of layers with `TrailSeconds` lie down where it goes. True without it.
+	Trail: boolean?,
 }
 export type Walk = {
 	Camera: Camera,
@@ -73,6 +76,7 @@ function WildWalk.Start(options: Options): Walk
 	local turn, tilt = math.rad(options.Facing or 0), 0
 	local eyes, bob, way, dip = EYE, 0, 0, 0
 	local held = options.Drive == nil
+	local trails, trod = options.Trail ~= false, Vector3.zero
 	local connections: { RBXScriptConnection } = {}
 
 	-- What the feet stand on between `above` and `below` metres from them.
@@ -267,6 +271,11 @@ function WildWalk.Start(options: Options): Walk
 		-- The eyes: steps rock them, a landing dips them, and a stair does not jolt them.
 		local went = Vector3.new(feet.X - was.X, 0, feet.Z - was.Z).Magnitude
 		way += went
+		-- A camera has no body that plants would give way to, so its steps are pressed one by one.
+		if trails and onGround and (feet - trod).Magnitude > 0.4 then
+			trod = feet
+			VegetationService:Trample(feet, 0.42, if crouch then 0.5 else 0.85)
+		end
 		local pace = went / math.max(seconds, 1e-3)
 		bob += ((if onGround then math.min(pace / RUN, 1) else 0) - bob) * (1 - math.exp(-8 * seconds))
 		dip *= math.exp(-7 * seconds)

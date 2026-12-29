@@ -3,7 +3,8 @@
 -- and lone places joined by roads, all grown from one seed and all to be changed while you stand on them.
 --
 -- You come ashore on foot. W A S D walks, Shift runs, C crouches, Space jumps, E takes what you look at, the left button
--- swings an axe once you have found one, B builds a fire, 1 eats and 2 drinks. Bushes bend where you go through and
+-- swings an axe once you have found one, B builds a fire, L lights the
+-- lantern, 1 eats and 2 drinks. Bushes bend where you go through and
 -- stay bent for a while. Escape lets the mouse go, for the panel at the side; H hides that.
 --
 -- Nothing of an island is stored. `IslePlan` reads the land and says where people would have lived on it, `IsleTown` puts
@@ -267,7 +268,7 @@ end)
 
 local shot = ((game:GetService("StarterPlayer") :: any).StarterPlayerScripts :: Instance):FindFirstChild("DemoCamera")
 if shot ~= nil then
-	for _, name in { "DemoBoard", "DemoPanel", "IsleHud", "WildScout", "WildSky", "WildSound", "WildWalk" } do
+	for _, name in { "DemoBoard", "DemoPanel", "IsleHands", "IsleHud", "IsleKit", "WildScout", "WildSky", "WildSound", "WildWalk" } do
 		(script :: any)[name]:Clone().Parent = shot
 	end
 	for _, name in { "Place", "Panel" } do

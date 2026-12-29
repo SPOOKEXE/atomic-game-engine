@@ -184,6 +184,7 @@ local function fall(player: Player, plant: any, from: Vector3)
 	stand()
 	tree.Parent = workspace
 	local logs = math.clamp(math.round(plant.Height / 3), 1, 8)
+	local landed = false
 	local falling: RBXScriptConnection
 	falling = RunService.Heartbeat:Connect(function(passed: number)
 		passed = math.min(passed, 0.05)
@@ -192,6 +193,17 @@ local function fall(player: Player, plant: any, from: Vector3)
 		angle += speed * passed
 		if angle >= rest then
 			angle = rest
+			if not landed then
+				landed = true
+				-- What stood where it comes down lies under it.
+				for metres = 1, plant.Height, 1.5 do
+					local along = WildScout.Zero() + foot + away * metres
+					local ground = workspace.Terrain:FindGround(along + Vector3.new(0, 20, 0), Vector3.new(0, -60, 0))
+					if ground ~= nil then
+						VegetationService:Trample(ground, math.max(0.18 * plant.Height * metres / plant.Height, 0.6), 1)
+					end
+				end
+			end
 			speed *= -0.16
 			if math.abs(speed) < 0.06 then
 				falling:Disconnect()
@@ -238,7 +250,8 @@ local function burn(player: Player, at: Vector3)
 		return tell(player, `A fire takes {FIRE_WOOD} Wood and Matches`)
 	end
 	local found = workspace:Raycast(at + Vector3.new(0, 1, 0), Vector3.new(0, -3, 0))
-	if found == nil then
+	local floor = if found ~= nil then found.Position else workspace.Terrain:FindGround(at + Vector3.new(0, 1, 0), Vector3.new(0, -3, 0))
+	if floor == nil then
 		return
 	end
 	give(player, "Wood", -FIRE_WOOD)
@@ -252,12 +265,12 @@ local function burn(player: Player, at: Vector3)
 		log.Color = Color3.fromRGB(46, 34, 26)
 		log.Material = Enum.Material.Wood
 		log.Anchored, log.CanCollide = true, false
-		log.CFrame = CFrame.new(found.Position) * CFrame.Angles(0, index / 5 * 2 * math.pi, 0) * CFrame.new(0.16, 0.2, 0) * CFrame.Angles(0, 0, math.rad(-38))
+		log.CFrame = CFrame.new(floor) * CFrame.Angles(0, index / 5 * 2 * math.pi, 0) * CFrame.new(0.16, 0.2, 0) * CFrame.Angles(0, 0, math.rad(-38))
 		log.Parent = model
 	end
 	model.Parent = workspace
-	table.insert(fires, { Position = found.Position - WildScout.Zero(), Until = clock + FIRE_BURNS, Model = model })
-	news:FireAllClients("Fire", found.Position, FIRE_BURNS)
+	table.insert(fires, { Position = floor - WildScout.Zero(), Until = clock + FIRE_BURNS, Model = model })
+	news:FireAllClients("Fire", floor, FIRE_BURNS)
 	tell(player, "The fire keeps you warm")
 end
 

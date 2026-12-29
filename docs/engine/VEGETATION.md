@@ -181,7 +181,7 @@ or from the defaults.
 | `Crown` | `Round`, `Cone`, `Umbrella`, `Column`, `Weeping` |
 | `Leaf` | `None`, `Ovate`, `Lobed`, `Needle` |
 
-A tree draws each leaf of its recipe as a spray, a twig of small ones. With a `LeafLength` of 0.5 or
+A tree draws each leaf of its recipe as a spray, a twig of small ones. With a `LeafLength` of 0.6 or
 more the spray is a fine one with about eighty leaves, so a wide crown closes with few triangles and
 still shows small leaves.
 
