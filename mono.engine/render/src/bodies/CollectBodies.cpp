@@ -88,27 +88,27 @@ namespace engine::render {
 				   a.Layer == b.Layer && a.Geometry == b.Geometry;
 		}
 
-		// A baked shape's corners, copied once and shared while the table holds
-		// the same shape. `held` is what the last collection kept, `kept` what
-		// this one does.
+		// A baked shape's corners, copied once and shared while the world holds
+		// the same bake. `held` is what the last collection kept, `kept` what this
+		// one does.
 		template <class Make>
 		std::shared_ptr<const GpuBodyGeometry> GeometryOf(
 			const std::vector<GpuBodyObstacles::Held> &held,
 			std::vector<GpuBodyObstacles::Held> &kept,
-			const void *shape,
-			size_t size,
+			uint64_t edition,
+			uint32_t part,
 			const Make &make
 		) {
 			const std::array<const std::vector<GpuBodyObstacles::Held> *, 2> lists{&kept, &held};
 			for (const auto *list : lists)
 				for (const GpuBodyObstacles::Held &entry : *list)
-					if (entry.Shape == shape && entry.Size == size) {
+					if (entry.Edition == edition && entry.Part == part) {
 						if (list == &held) kept.push_back(entry);
 						return entry.Geometry;
 					}
 			auto made = std::make_shared<GpuBodyGeometry>();
 			make(*made);
-			kept.push_back({shape, size, made});
+			kept.push_back({edition, part, made});
 			return made;
 		}
 
@@ -169,7 +169,7 @@ namespace engine::render {
 			[&](ecs::Entity entity, const scene::Collider &collider, const scene::Transform &transform) {
 				if (collider.Trigger) return;
 				const core::CFrame &frame = transform.Frame;
-				auto [hull, mesh, compound] = baked.Of(entity, collider);
+				auto [hull, mesh, compound, edition] = baked.Of(entity, collider);
 				core::AABB local;
 				if (hull != nullptr && hull->Solid())
 					local = hull->Bounds;
@@ -219,20 +219,16 @@ namespace engine::render {
 				}
 				if (mesh != nullptr) {
 					row.Shape = scene::ShapeKind::Mesh;
-					row.Geometry = GeometryOf(
-						obstacles.Shapes, kept, mesh, mesh->Indices.size(), [&](GpuBodyGeometry &made) {
-							made.Points = mesh->Vertices;
-							made.Indices = mesh->Indices;
-						}
-					);
+					row.Geometry = GeometryOf(obstacles.Shapes, kept, edition, 0, [&](GpuBodyGeometry &made) {
+						made.Points = mesh->Vertices;
+						made.Indices = mesh->Indices;
+					});
 					add(std::move(row));
 				} else if (hull != nullptr) {
 					row.Shape = scene::ShapeKind::Hull;
-					row.Geometry = GeometryOf(
-						obstacles.Shapes, kept, hull, hull->Points.size(), [&](GpuBodyGeometry &made) {
-							made.Points = hull->Points;
-						}
-					);
+					row.Geometry = GeometryOf(obstacles.Shapes, kept, edition, 0, [&](GpuBodyGeometry &made) {
+						made.Points = hull->Points;
+					});
 					add(std::move(row));
 				} else if (compound != nullptr) {
 					for (size_t part = 0; part < compound->Hulls.size(); ++part) {
@@ -240,11 +236,10 @@ namespace engine::render {
 						GpuBodyObstacle one = row;
 						one.Part = uint32_t(part);
 						one.Shape = scene::ShapeKind::Hull;
-						one.Geometry = GeometryOf(
-							obstacles.Shapes, kept, &piece, piece.Points.size(), [&](GpuBodyGeometry &made) {
+						one.Geometry =
+							GeometryOf(obstacles.Shapes, kept, edition, one.Part, [&](GpuBodyGeometry &made) {
 								made.Points = piece.Points;
-							}
-						);
+							});
 						add(std::move(one));
 					}
 				} else {

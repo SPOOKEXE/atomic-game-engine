@@ -3,6 +3,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/bodies/GpuBodies.hpp>
+#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/testing/Suite.hpp>
@@ -494,4 +495,64 @@ TEST_CASE(
 	REQUIRE(fields.size() == 1);
 	CHECK_FALSE(fields[0].Field.CollideWithWorld);
 	CHECK(obstacles.Rows.empty());
+}
+
+TEST_CASE("bodies meet a mesh as it is now, after it was written over", "[render][bodies]") {
+	scene::RegisterSceneClasses();
+	ecs::Store store("body-edited-mesh");
+	const ecs::Entity field = store.CreateInstance(ecs::Classes::Find(core::Name("GpuBodyField")), "Rubble");
+	store.Set(field, scene::Transform{core::CFrame()});
+	auto definition = *store.Get<scene::GpuBodyField>(field);
+	definition.HalfExtent = {8.0f, 8.0f, 8.0f};
+	store.Set(field, definition);
+
+	// A sheet of two triangles at a height, with the same counts whatever it is.
+	const core::Name name("sheet");
+	const auto lay = [&](float height) {
+		const std::array<core::Vector3, 4> points{
+			core::Vector3{-2.0f, height, -2.0f},
+			core::Vector3{2.0f, height, -2.0f},
+			core::Vector3{-2.0f, height, 2.0f},
+			core::Vector3{2.0f, height, 2.0f},
+		};
+		constexpr std::array<uint32_t, 6> INDICES{0, 2, 1, 1, 2, 3};
+		scene::BakeCollisionShapes(*store.ResourceMutable<scene::CollisionShapes>(), name, points, INDICES);
+	};
+	store.SetResource(scene::CollisionShapes{});
+	lay(0.0f);
+	const auto sheet = [&](const char *called, scene::ShapeKind shape) {
+		const ecs::Entity made = store.Create(called);
+		store.Set(made, scene::Transform{core::CFrame()});
+		scene::Collider held;
+		held.Extent = {2.0f, 2.0f, 2.0f};
+		held.Shape = shape;
+		held.Geometry = name;
+		store.Set(made, held);
+	};
+	sheet("One", scene::ShapeKind::Mesh);
+	sheet("Two", scene::ShapeKind::Mesh);
+
+	std::vector<GpuBodyFieldView> fields;
+	CollectGpuBodyFields(store, fields);
+	GpuBodyObstacles obstacles;
+	CollectGpuBodyObstacles(store, fields, obstacles);
+	REQUIRE(obstacles.Rows.size() == 2);
+	REQUIRE(obstacles.Rows[0].Geometry != nullptr);
+	CHECK(obstacles.Rows[0].Geometry == obstacles.Rows[1].Geometry);
+	CHECK(obstacles.Rows[0].Geometry->Points.front().Y == 0.0f);
+	const auto first = obstacles.Rows[0].Geometry;
+
+	// A tick that leaves it alone copies nothing.
+	store.AdvanceTick(1.0f / 60.0f);
+	CollectGpuBodyObstacles(store, fields, obstacles);
+	CHECK(obstacles.Rows[0].Geometry == first);
+	const uint64_t before = obstacles.Revision;
+
+	store.AdvanceTick(1.0f / 60.0f);
+	lay(1.5f);
+	CollectGpuBodyObstacles(store, fields, obstacles);
+	CHECK(obstacles.Revision != before);
+	REQUIRE(obstacles.Rows.size() == 2);
+	for (const GpuBodyObstacle &row : obstacles.Rows)
+		CHECK(row.Geometry->Points.front().Y == 1.5f);
 }

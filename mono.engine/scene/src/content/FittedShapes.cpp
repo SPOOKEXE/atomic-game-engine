@@ -128,6 +128,7 @@ namespace engine::scene {
 		if (row.Kind == ShapeKind::Hull) out.Hull = &row.Shape->Hull;
 		if (row.Kind == ShapeKind::Mesh) out.Mesh = &row.Shape->Mesh;
 		if (row.Kind == ShapeKind::Compound) out.Compound = &row.Shape->Compound;
+		out.Edition = row.Shape->Edition;
 		return true;
 	}
 
@@ -369,6 +370,7 @@ namespace engine::scene {
 			PlacedWork += want.Work;
 			places.emplace(want.Wanted, builds.size());
 			builds.push_back({&want, std::make_shared<FittedCopy>()});
+			builds.back().Made->Edition = CollisionShapes::NextEdition();
 		}
 		// The store is only read until every worker has joined, so the shapes
 		// copied from stay where they are.
@@ -465,9 +467,15 @@ namespace engine::scene {
 	ColliderGeometry ColliderShapes::Look(ecs::Entity owner, const Collider &collider) const {
 		ColliderGeometry found;
 		if (Fitted != nullptr && Fitted->Find(owner, collider, found)) return found;
-		if (collider.Shape == ShapeKind::Hull) found.Hull = Named->FindHull(collider.Geometry);
-		if (collider.Shape == ShapeKind::Mesh) found.Mesh = Named->FindMesh(collider.Geometry);
-		if (collider.Shape == ShapeKind::Compound) found.Compound = Named->FindCompound(collider.Geometry);
+		const auto take = [&found](const auto *row, auto &shape) {
+			if (row == nullptr) return;
+			shape = row->Shape.get();
+			found.Edition = row->Edition;
+		};
+		if (collider.Shape == ShapeKind::Hull) take(Named->HullRowOf(collider.Geometry), found.Hull);
+		if (collider.Shape == ShapeKind::Mesh) take(Named->MeshRowOf(collider.Geometry), found.Mesh);
+		if (collider.Shape == ShapeKind::Compound)
+			take(Named->CompoundRowOf(collider.Geometry), found.Compound);
 		return found;
 	}
 

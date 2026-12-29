@@ -226,6 +226,11 @@ namespace engine::scene {
 			return Changes.empty() ? ChangesFrom : Changes.back().Edition;
 		}
 
+		// The next edition, for a shape made from one of these that has to be told
+		// apart from every other. Any thread.
+		// @since v0.28
+		static uint64_t NextEdition();
+
 		// Lists the names set or forgotten since `Edition` was `seen`.
 		//
 		// @param names Added to, with a name once for each change.
@@ -270,7 +275,6 @@ namespace engine::scene {
 			uint32_t Compound = NOWHERE;
 		};
 
-		static uint64_t NextEdition();
 		uint64_t Note(core::Name name);
 		template <class Row, class Shape>
 		void Put(std::deque<Row> &rows, uint32_t Places::*kind, core::Name name, Shape shape);

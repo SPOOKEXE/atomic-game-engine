@@ -53,6 +53,11 @@ namespace engine::scene {
 		const collision::ConvexHull *Hull = nullptr;
 		const collision::TriangleMesh *Mesh = nullptr;
 		const collision::CompoundHull *Compound = nullptr;
+		// Which bake it is, for whoever keeps something made from it. No other
+		// geometry of this process has the number, while an address is used again
+		// and a mesh that is edited is written over where it is. Zero with no
+		// geometry, and for a copy the caller placed.
+		uint64_t Edition = 0;
 	};
 
 	// One shape placed, of the kind that was asked for.
@@ -60,6 +65,8 @@ namespace engine::scene {
 		collision::ConvexHull Hull;
 		collision::TriangleMesh Mesh;
 		collision::CompoundHull Compound;
+		// See `ColliderGeometry::Edition`. Given by the world that keeps the copy.
+		uint64_t Edition = 0;
 	};
 
 	// Places `from` as `fit` says.
