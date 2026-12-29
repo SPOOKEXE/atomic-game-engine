@@ -97,14 +97,16 @@ namespace engine::render {
 
 	uint32_t PackTerrainWorks(const scene::TerrainWorks &works, std::vector<uint32_t> &words) {
 		const auto covers = [](const auto &work) { return work.Layer >= 0; };
-		if (!std::ranges::any_of(works.Roads(), covers) && !std::ranges::any_of(works.Pads(), covers)) return 0;
+		if (!std::ranges::any_of(works.Roads(), covers) && !std::ranges::any_of(works.Pads(), covers))
+			return 0;
 		ENGINE_PROFILE_CAT("pack terrain works", core::ProfileCategory::Render);
 		const scene::TerrainWorks::Squares squares = works.CoverSquares();
 		const auto points = uint32_t(works.Points().size());
 		// By point: the layer and the wear of its road in 8 bits each, and which road it is.
 		std::vector<uint32_t> kinds(points);
 		const auto kindOf = [](int32_t layer, float wear, uint32_t number) {
-			return uint32_t(layer) | uint32_t(std::clamp(wear, 0.0f, 1.0f) * 255.0f + 0.5f) << 8 | number << 16;
+			return uint32_t(layer) | uint32_t(std::clamp(wear, 0.0f, 1.0f) * 255.0f + 0.5f) << 8 |
+				   number << 16;
 		};
 		for (uint32_t index = 0; index < works.Roads().size(); ++index) {
 			const scene::TerrainWorks::Road &road = works.Roads()[index];
@@ -123,7 +125,8 @@ namespace engine::render {
 			words.push_back(uint32_t(entries.size()));
 			for (uint32_t at = squares.Start[square]; at < squares.Start[square + 1]; ++at) {
 				const uint32_t item = squares.Items[at];
-				if (item < points ? kinds[item] == ~uint32_t(0) : works.Pads()[item - points].Layer < 0) continue;
+				if (item < points ? kinds[item] == ~uint32_t(0) : works.Pads()[item - points].Layer < 0)
+					continue;
 				entries.push_back(item < points ? item : (points + 2 * (item - points)) | WORK_PAD);
 			}
 		}
@@ -139,7 +142,10 @@ namespace engine::render {
 		};
 		for (const scene::TerrainWorks::Road &road : works.Roads())
 			for (uint32_t at = road.First; at < road.First + road.Count; ++at)
-				row(works.Points()[at].X, works.Points()[at].Z, road.Half, kinds[at]);
+				row(works.Points()[at].X,
+					works.Points()[at].Z,
+					road.Half * works.Points()[at].Covered,
+					kinds[at]);
 		for (const scene::TerrainWorks::Pad &pad : works.Pads()) {
 			row(pad.X, pad.Z, pad.HalfX, std::bit_cast<uint32_t>(pad.HalfZ));
 			row(pad.TurnX, pad.TurnZ, pad.Rounding, kindOf(std::max(pad.Layer, 0), pad.Wear, 0));

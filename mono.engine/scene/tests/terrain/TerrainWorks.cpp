@@ -50,7 +50,14 @@ namespace {
 
 	TerrainRoad Winding() {
 		TerrainRoad road;
-		road.Points = {{-600.0f, -80.0f}, {-420.0f, 60.0f}, {-200.0f, -40.0f}, {0.0f, 0.0f}, {260.0f, 180.0f}, {300.0f, 420.0f}};
+		road.Points = {
+			{-600.0f, -80.0f},
+			{-420.0f, 60.0f},
+			{-200.0f, -40.0f},
+			{0.0f, 0.0f},
+			{260.0f, 180.0f},
+			{300.0f, 420.0f}
+		};
 		road.Width = 5.0f;
 		road.Grade = 0.12f;
 		road.Layer = 5;
@@ -99,13 +106,16 @@ TEST_CASE("a pad is level and a road climbs no more than it may", "[scene][terra
 	CHECK(line.size() > 250);
 	double steepest = 0.0, hill = 0.0, off = 0.0, along = 0.0, across = 0.0;
 	for (size_t at = 1; at < line.size(); ++at) {
-		const double way = std::hypot(double(line[at].X) - line[at - 1].X, double(line[at].Z) - line[at - 1].Z);
+		const double way =
+			std::hypot(double(line[at].X) - line[at - 1].X, double(line[at].Z) - line[at - 1].Z);
 		REQUIRE(way < 1.5 * TerrainWorks::STEP);
 		steepest = std::max(steepest, std::abs(double(line[at].Y) - line[at - 1].Y) / way);
 		hill = std::max(
 			hill,
-			std::abs(double(Hills(nullptr, line[at].X, line[at].Z)) - Hills(nullptr, line[at - 1].X, line[at - 1].Z)) /
-				way
+			std::abs(
+				double(Hills(nullptr, line[at].X, line[at].Z)) -
+				Hills(nullptr, line[at - 1].X, line[at - 1].Z)
+			) / way
 		);
 		// The ground is where the road says, with the crown, and level from side to side.
 		off = std::max(off, std::abs(double(Shaped(*works, line[at].X, line[at].Z)) - line[at].Y));
@@ -117,7 +127,8 @@ TEST_CASE("a pad is level and a road climbs no more than it may", "[scene][terra
 		along = std::max(
 			along,
 			std::abs(
-				double(Shaped(*works, line[at].X, line[at].Z)) - Shaped(*works, line[at - 1].X, line[at - 1].Z)
+				double(Shaped(*works, line[at].X, line[at].Z)) -
+				Shaped(*works, line[at - 1].X, line[at - 1].Z)
 			) / way
 		);
 	}
@@ -131,7 +142,8 @@ TEST_CASE("a pad is level and a road climbs no more than it may", "[scene][terra
 	double jump = 0.0;
 	for (double x = -650.0; x < 350.0; x += 7.0)
 		for (double z = -150.0; z < 450.0; z += 7.0)
-			jump = std::max(jump, std::abs(double(Shaped(*works, x + 0.05, z)) - Shaped(*works, x, z)) / 0.05);
+			jump =
+				std::max(jump, std::abs(double(Shaped(*works, x + 0.05, z)) - Shaped(*works, x, z)) / 0.05);
 	CHECK(jump < 4.0);
 	// Elsewhere the land is as it was, to the bit.
 	for (const double far : {1500.0, -1.0e7, 1.0e300, double(NONE)})
@@ -146,6 +158,45 @@ TEST_CASE("a pad is level and a road climbs no more than it may", "[scene][terra
 	CHECK(hard->CoverAt(middle.X, middle.Z).Share == 1.0f);
 	CHECK(worn->CoverAt(middle.X, middle.Z).Share < 0.8f);
 	CHECK(worn->CoverAt(middle.X, middle.Z).Share > 0.1f);
+}
+
+TEST_CASE(
+	"a worn road runs out narrow in the open and meets a pad or a road at its width", "[scene][terrain]"
+) {
+	TerrainRoad road = Winding();
+	road.Wear = 0.8f;
+	const auto covered = [](const TerrainWorks &works, size_t of) {
+		const auto &way = works.Roads()[of];
+		const auto line = works.Points().subspan(way.First, way.Count);
+		CHECK(line[line.size() / 2].Covered == 1.0f);
+		return std::array{line.front().Covered, line.back().Covered};
+	};
+	const auto alone = Made({}, {road});
+	const auto ends = covered(*alone, 0);
+	CHECK(ends[0] < 0.4f);
+	CHECK(ends[1] == ends[0]);
+	// Its layer and what it keeps from growing get narrow together, and its ground does not.
+	const TerrainWorks::Point &end = alone->Points().back();
+	CHECK(alone->CoverAt(end.X + 1.6, end.Z).Away > 0.5f);
+	const auto &middle = alone->Points()[alone->Points().size() / 2];
+	CHECK(alone->CoverAt(middle.X + 1.6, middle.Z).Away < 0.0f);
+
+	TerrainPad pad;
+	pad.Position = {300.0f, 0.0f, 432.0f};
+	pad.Size = {16.0f, 16.0f};
+	TerrainRoad wide = road;
+	wide.Points = {{-600.0f, -200.0f}, {-604.0f, 200.0f}};
+	wide.Width = 8.0f;
+	const auto met = covered(*Made({pad}, {road, wide}), 1);
+	CHECK(met[0] == 1.0f);
+	CHECK(met[1] == 1.0f);
+
+	road.Wear = 0.0f;
+	CHECK(covered(*Made({}, {road}), 0) == std::array{1.0f, 1.0f});
+	// One that comes back to where it began has no end.
+	road.Wear = 1.0f;
+	road.Points = {{0.0f, 0.0f}, {90.0f, 0.0f}, {90.0f, 90.0f}, {0.0f, 90.0f}, {0.0f, 0.0f}};
+	CHECK(covered(*Made({}, {road}), 0) == std::array{1.0f, 1.0f});
 }
 
 TEST_CASE("works are the same whoever made them first, and nonsense makes none", "[scene][terrain]") {
@@ -179,7 +230,10 @@ TEST_CASE("works are the same whoever made them first, and nonsense makes none",
 	const auto later = Made({pad, moved}, {Winding(), side});
 	CHECK(one->Signature() != later->Signature());
 	CHECK(one->SignatureOver({20.0, 0.0}, {60.0, 40.0}) != later->SignatureOver({20.0, 0.0}, {60.0, 40.0}));
-	CHECK(one->SignatureOver({-650.0, -150.0}, {-500.0, 0.0}) == later->SignatureOver({-650.0, -150.0}, {-500.0, 0.0}));
+	CHECK(
+		one->SignatureOver({-650.0, -150.0}, {-500.0, 0.0}) ==
+		later->SignatureOver({-650.0, -150.0}, {-500.0, 0.0})
+	);
 	CHECK(one->SignatureOver({900.0, 900.0}, {999.0, 999.0}) == 0);
 
 	CHECK(Made({}, {}) == nullptr);

@@ -114,6 +114,9 @@ namespace engine::scene {
 			float X = 0.0f, Y = 0.0f, Z = 0.0f;
 			// Metres that it cuts into the ground or stands over it, near there.
 			float Cut = 0.0f;
+			// The share of the road's width that is covered here. A worn road that ends in
+			// the open gets narrow there.
+			float Covered = 1.0f;
 		};
 		// The points of one road, in a row.
 		struct Road {
@@ -163,12 +166,13 @@ namespace engine::scene {
 		// @param ground     Must be the same on every machine. Asked only while this runs.
 		// @param rivers     May be null.
 		// @return Null for no works.
-		static std::shared_ptr<const TerrainWorks>
-		Make(std::span<const TerrainPad> pads,
-			 std::span<const TerrainRoad> roads,
-			 Ground ground,
-			 const void *context,
-			 std::shared_ptr<const RiverNetwork> rivers);
+		static std::shared_ptr<const TerrainWorks> Make(
+			std::span<const TerrainPad> pads,
+			std::span<const TerrainRoad> roads,
+			Ground ground,
+			const void *context,
+			std::shared_ptr<const RiverNetwork> rivers
+		);
 
 		// @param height Of the ground there without works, in metres.
 		// @threadsafe
@@ -217,6 +221,7 @@ namespace engine::scene {
 		Squares File(bool banks) const;
 		void Grade(size_t road, const TerrainRoad &numbers, Ground ground, const void *context);
 		void FindGaps(size_t road);
+		void Taper(size_t road);
 		void Sign();
 		float LevelOf(double x, double z, float height, std::span<const uint32_t> near, uint32_t roads) const;
 
@@ -234,9 +239,7 @@ namespace engine::scene {
 	};
 
 	// The pads and roads under a world's `Terrain`, sanitized.
-	void TerrainWorksOf(
-		ecs::Store &store, std::vector<TerrainPad> &pads, std::vector<TerrainRoad> &roads
-	);
+	void TerrainWorksOf(ecs::Store &store, std::vector<TerrainPad> &pads, std::vector<TerrainRoad> &roads);
 	uint64_t TerrainRoadSignature(const TerrainRoad &road);
 	// Of a world's pads and roads, whatever their order. Zero for none.
 	uint64_t TerrainWorksSignature(ecs::Store &store);

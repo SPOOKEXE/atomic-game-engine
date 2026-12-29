@@ -14,6 +14,7 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <ranges>
 #include <utility>
 
 namespace engine::scene {
@@ -42,10 +43,12 @@ namespace engine::scene {
 		// Metres from the edge of a pad, below zero on it.
 		double AwayFrom(const TerrainWorks::Pad &pad, double x, double z) {
 			const double offX = x - pad.X, offZ = z - pad.Z;
-			const double alongX = std::abs(offX * pad.TurnX + offZ * pad.TurnZ) - (double(pad.HalfX) - pad.Rounding);
-			const double alongZ = std::abs(offZ * pad.TurnX - offX * pad.TurnZ) - (double(pad.HalfZ) - pad.Rounding);
-			return Length(std::max(alongX, 0.0), std::max(alongZ, 0.0)) + std::min(std::max(alongX, alongZ), 0.0) -
-				   pad.Rounding;
+			const double alongX =
+				std::abs(offX * pad.TurnX + offZ * pad.TurnZ) - (double(pad.HalfX) - pad.Rounding);
+			const double alongZ =
+				std::abs(offZ * pad.TurnX - offX * pad.TurnZ) - (double(pad.HalfZ) - pad.Rounding);
+			return Length(std::max(alongX, 0.0), std::max(alongZ, 0.0)) +
+				   std::min(std::max(alongX, alongZ), 0.0) - pad.Rounding;
 		}
 
 		// The nearest place of a piece of road: how far along it is, and metres from it.
@@ -53,8 +56,9 @@ namespace engine::scene {
 		NearestOn(const TerrainWorks::Point &from, const TerrainWorks::Point &to, double x, double z) {
 			const double wayX = double(to.X) - from.X, wayZ = double(to.Z) - from.Z;
 			const double offX = x - from.X, offZ = z - from.Z;
-			const double along =
-				std::clamp((offX * wayX + offZ * wayZ) / std::max(wayX * wayX + wayZ * wayZ, 1.0e-6), 0.0, 1.0);
+			const double along = std::clamp(
+				(offX * wayX + offZ * wayZ) / std::max(wayX * wayX + wayZ * wayZ, 1.0e-6), 0.0, 1.0
+			);
 			return {along, Length(offX - wayX * along, offZ - wayZ * along)};
 		}
 
@@ -95,8 +99,8 @@ namespace engine::scene {
 				);
 			const double step = std::max(STEP, length / double(MOST_ROAD_LINE - 2 * MAXIMUM_ROAD_POINTS));
 			for (size_t index = 0; index + 1 < road.Points.size(); ++index) {
-				const auto a = at(ptrdiff_t(index) - 1), b = at(ptrdiff_t(index)), c = at(ptrdiff_t(index) + 1),
-						   d = at(ptrdiff_t(index) + 2);
+				const auto a = at(ptrdiff_t(index) - 1), b = at(ptrdiff_t(index)),
+						   c = at(ptrdiff_t(index) + 1), d = at(ptrdiff_t(index) + 2);
 				const double chord = Length(c[0] - b[0], c[1] - b[1]);
 				// The slopes at both ends, no longer than the way between them: a short way
 				// beside a long one would otherwise loop.
@@ -134,14 +138,16 @@ namespace engine::scene {
 			double LowX, LowZ, HighX, HighZ;
 			uint32_t Item;
 		};
-		const auto beyond = [&](double bank) { return banks ? std::max(bank, double(COVER)) : double(COVER); };
+		const auto beyond = [&](double bank) {
+			return banks ? std::max(bank, double(COVER)) : double(COVER);
+		};
 		std::vector<Box> boxes;
 		boxes.reserve(Line.size() + Places.size());
 		for (const Road &road : Ways)
 			for (uint32_t at = road.First; at + 1 < road.First + road.Count; ++at) {
 				const Point &from = Line[at], &to = Line[at + 1];
-				const double reach = double(road.Half) + 0.01 +
-									 beyond(double(road.Blend) + BANK * std::max(from.Cut, to.Cut));
+				const double reach =
+					double(road.Half) + 0.01 + beyond(double(road.Blend) + BANK * std::max(from.Cut, to.Cut));
 				boxes.push_back(
 					{std::min(from.X, to.X) - reach,
 					 std::min(from.Z, to.Z) - reach,
@@ -174,9 +180,12 @@ namespace engine::scene {
 		table.Down = int32_t(std::floor((highZ - table.LowZ) / table.Side)) + 1;
 		table.Start.assign(size_t(table.Across) * size_t(table.Down) + 1, 0);
 		const auto each = [&](const Box &box, const auto &with) {
-			const auto cell = [&](double at, double low) { return int32_t(std::floor((at - low) / table.Side)); };
+			const auto cell = [&](double at, double low) {
+				return int32_t(std::floor((at - low) / table.Side));
+			};
 			for (int32_t row = cell(box.LowZ, table.LowZ); row <= cell(box.HighZ, table.LowZ); ++row)
-				for (int32_t column = cell(box.LowX, table.LowX); column <= cell(box.HighX, table.LowX); ++column)
+				for (int32_t column = cell(box.LowX, table.LowX); column <= cell(box.HighX, table.LowX);
+					 ++column)
 					with(size_t(row) * size_t(table.Across) + size_t(column));
 		};
 		for (const Box &box : boxes)
@@ -258,16 +267,18 @@ namespace engine::scene {
 			} else {
 				const uint32_t of = Of[near[entry]];
 				const Road &road = Ways[of];
-				for (; entry < near.size() && near[entry] < Line.size() && Of[near[entry]] == of; ++entry)
-					away = std::min(away, NearestOn(Line[near[entry]], Line[near[entry] + 1], x, z)[1]);
-				const double half = road.Half;
-				share = 1.0 - Step(half * (1.0 - 0.35 * road.Wear) - 0.15, half + 0.15 + 0.35 * road.Wear, away);
+				double half = road.Half;
+				for (; entry < near.size() && near[entry] < Line.size() && Of[near[entry]] == of; ++entry) {
+					const Point &from = Line[near[entry]], &to = Line[near[entry] + 1];
+					const auto [along, off] = NearestOn(from, to, x, z);
+					if (off < away) away = off, half = road.Half * Mix(from.Covered, to.Covered, along);
+				}
+				share =
+					1.0 - Step(half * (1.0 - 0.35 * road.Wear) - 0.15, half + 0.15 + 0.35 * road.Wear, away);
 				// See `terrain-works.glsl`: wheels go where `WheelAway` is, and grass is left
 				// between them and beside them.
-				if (half > 1.1f) {
-					const double wheel = std::abs(away - std::min(0.55 * half, 0.85));
-					share *= 1.0 - road.Wear * 0.75 * Step(0.2, 0.5, wheel);
-				}
+				const double wheel = std::abs(away - std::min(0.55 * half, 0.85));
+				share *= 1.0 - road.Wear * 0.75 * Step(0.2, 0.5, wheel) * Step(0.9, 1.3, half);
 				away -= half;
 			}
 			cover.Share = float(std::max(double(cover.Share), share));
@@ -292,7 +303,9 @@ namespace engine::scene {
 		for (size_t at = 0; at < count; ++at) {
 			const Point &point = line[at];
 			if (at > 0)
-				way[at] = std::max(Length(double(point.X) - line[at - 1].X, double(point.Z) - line[at - 1].Z), 1.0e-3);
+				way[at] = std::max(
+					Length(double(point.X) - line[at - 1].X, double(point.Z) - line[at - 1].Z), 1.0e-3
+				);
 			land[at] = std::max(double(ground(context, point.X, point.Z)), OVER_SEA);
 			least[at] = OVER_SEA;
 			if (Rivers != nullptr && Rivers->ShoreAt(point.X, point.Z, shore)) {
@@ -369,7 +382,8 @@ namespace engine::scene {
 			const Point &point = line[at];
 			const Point &before = line[at > 0 ? at - 1 : 0], &after = line[std::min(at + 1, count - 1)];
 			const double wayX = double(after.X) - before.X, wayZ = double(after.Z) - before.Z;
-			const double size = std::max(Length(wayX, wayZ), 1.0e-6), side = double(road.Half) + road.Blend * 0.5;
+			const double size = std::max(Length(wayX, wayZ), 1.0e-6),
+						 side = double(road.Half) + road.Blend * 0.5;
 			for (const double to : {-side, 0.0, side}) {
 				const double height = ground(context, point.X - wayZ / size * to, point.Z + wayX / size * to);
 				cut[at] = std::max(cut[at], std::abs(height - point.Y));
@@ -381,6 +395,45 @@ namespace engine::scene {
 				most = std::max(most, cut[from]);
 			line[at].Cut = float(std::min(most * 1.3 + 0.5, ROAD_BANK));
 		}
+	}
+
+	// A worn road that ends at no pad and no other road, nor where it began, runs out in the grass.
+	void TerrainWorks::Taper(size_t index) {
+		constexpr double MEETS = 5.0, NARROWEST = 0.2;
+		const Road &road = Ways[index];
+		const auto line = std::span(Line).subspan(road.First, road.Count);
+		const auto open = [&](const Point &end) {
+			for (const uint32_t entry : Table.At(end.X, end.Z)) {
+				if (entry >= Line.size()) {
+					if (AwayFrom(Places[entry - Line.size()], end.X, end.Z) < MEETS) return false;
+				} else if (Of[entry] != index) {
+					const double off = NearestOn(Line[entry], Line[entry + 1], end.X, end.Z)[1];
+					if (off < double(Ways[Of[entry]].Half) + MEETS) return false;
+				}
+			}
+			return true;
+		};
+		double length = 0.0;
+		for (size_t at = 1; at < line.size(); ++at)
+			length += Length(double(line[at].X) - line[at - 1].X, double(line[at].Z) - line[at - 1].Z);
+		const double over = std::min(6.0 * road.Half + 4.0, 0.4 * length);
+		const auto narrow = [&](const auto &points) {
+			double way = 0.0;
+			const Point *before = nullptr;
+			for (Point &point : points) {
+				if (before != nullptr)
+					way += Length(double(point.X) - before->X, double(point.Z) - before->Z);
+				if (way >= over) break;
+				before = &point;
+				point.Covered = float(Mix(1.0, Mix(NARROWEST, 1.0, Step(0.0, over, way)), road.Wear));
+			}
+		};
+		// Both are asked before one is changed, so neither end depends on the order.
+		const Point &start = line.front(), &end = line.back();
+		if (Length(double(start.X) - end.X, double(start.Z) - end.Z) < road.Half + MEETS) return;
+		const bool first = open(start), last = open(end);
+		if (first) narrow(line);
+		if (last) narrow(std::views::reverse(line));
 	}
 
 	void TerrainWorks::FindGaps(size_t index) {
@@ -396,7 +449,9 @@ namespace engine::scene {
 			for (int piece = 0; piece <= pieces; ++piece) {
 				const double along = double(piece) / pieces;
 				const core::Vector3 here{
-					float(Mix(from.X, to.X, along)), float(Mix(from.Y, to.Y, along)), float(Mix(from.Z, to.Z, along))
+					float(Mix(from.X, to.X, along)),
+					float(Mix(from.Y, to.Y, along)),
+					float(Mix(from.Z, to.Z, along))
 				};
 				const bool wet = Rivers->ShoreAt(here.X, here.Z, shore) && shore.Away < WATER_GAP;
 				// Beside the water without going in is no gap, so it has to have been wet.
@@ -431,9 +486,10 @@ namespace engine::scene {
 				double lowX = 1.0e300, lowZ = 1.0e300, highX = -1.0e300, highZ = -1.0e300;
 				for (uint32_t at = first; at < std::min(first + RUN + 1, road.First + road.Count); ++at) {
 					const Point &point = Line[at];
-					const double reach =
-						double(road.Half) + std::max(double(road.Blend) + BANK * point.Cut, double(COVER)) + STEP;
-					hash = MixFloats(hash, {point.X, point.Y, point.Z, point.Cut});
+					const double reach = double(road.Half) +
+										 std::max(double(road.Blend) + BANK * point.Cut, double(COVER)) +
+										 STEP;
+					hash = MixFloats(hash, {point.X, point.Y, point.Z, point.Cut, point.Covered});
 					lowX = std::min(lowX, point.X - reach), lowZ = std::min(lowZ, point.Z - reach);
 					highX = std::max(highX, point.X + reach), highZ = std::max(highZ, point.Z + reach);
 				}
@@ -445,7 +501,16 @@ namespace engine::scene {
 			const uint64_t hash = TerrainMix(
 				MixFloats(
 					0x9d31,
-					{pad.X, pad.Y, pad.Z, pad.HalfX, pad.HalfZ, pad.Rounding, pad.TurnX, pad.TurnZ, pad.Blend, pad.Wear,
+					{pad.X,
+					 pad.Y,
+					 pad.Z,
+					 pad.HalfX,
+					 pad.HalfZ,
+					 pad.Rounding,
+					 pad.TurnX,
+					 pad.TurnZ,
+					 pad.Blend,
+					 pad.Wear,
 					 pad.Cut}
 				),
 				uint32_t(pad.Layer)
@@ -459,7 +524,8 @@ namespace engine::scene {
 	TerrainWorks::SignatureOver(const std::array<double, 2> &low, const std::array<double, 2> &high) const {
 		uint64_t sum = 0;
 		for (const Part &part : Parts)
-			if (part.Low[0] <= high[0] && part.High[0] >= low[0] && part.Low[1] <= high[1] && part.High[1] >= low[1])
+			if (part.Low[0] <= high[0] && part.High[0] >= low[0] && part.Low[1] <= high[1] &&
+				part.High[1] >= low[1])
 				sum += part.Hash;
 		return sum;
 	}
@@ -473,7 +539,8 @@ namespace engine::scene {
 	) {
 		std::vector<TerrainRoad> ways;
 		for (const TerrainRoad &road : roads.first(std::min(roads.size(), MAXIMUM_TERRAIN_ROADS)))
-			if (TerrainRoad clean = SanitizedRoad(road); clean.Points.size() >= 2) ways.push_back(std::move(clean));
+			if (TerrainRoad clean = SanitizedRoad(road); clean.Points.size() >= 2)
+				ways.push_back(std::move(clean));
 		std::ranges::sort(ways, [](const TerrainRoad &a, const TerrainRoad &b) {
 			return a.Width != b.Width ? a.Width > b.Width : TerrainRoadSignature(a) < TerrainRoadSignature(b);
 		});
@@ -486,8 +553,18 @@ namespace engine::scene {
 			const TerrainPad pad = SanitizedPad(given);
 			const Wave turn = WaveOf(double(pad.Turn) / 360.0);
 			Pad place{
-				pad.Position.X, pad.Position.Y, pad.Position.Z,		pad.Size.X * 0.5f, pad.Size.Y * 0.5f, pad.Rounding,
-				float(turn.Cosine), float(-turn.Sine), pad.Blend, pad.Wear, 0.0f, pad.Layer
+				pad.Position.X,
+				pad.Position.Y,
+				pad.Position.Z,
+				pad.Size.X * 0.5f,
+				pad.Size.Y * 0.5f,
+				pad.Rounding,
+				float(turn.Cosine),
+				float(-turn.Sine),
+				pad.Blend,
+				pad.Wear,
+				0.0f,
+				pad.Layer
 			};
 			const auto heightAt = [&](double alongX, double alongZ) {
 				return double(ground(
@@ -527,15 +604,29 @@ namespace engine::scene {
 		}
 		// Their order is that of what they are, not of who made them first.
 		std::ranges::sort(made->Places, {}, [](const Pad &pad) {
-			return std::array{pad.X, pad.Z, pad.Y, pad.HalfX, pad.HalfZ, pad.TurnX, pad.TurnZ, pad.Rounding, pad.Blend, pad.Wear, float(pad.Layer)};
+			return std::array{
+				pad.X,
+				pad.Z,
+				pad.Y,
+				pad.HalfX,
+				pad.HalfZ,
+				pad.TurnX,
+				pad.TurnZ,
+				pad.Rounding,
+				pad.Blend,
+				pad.Wear,
+				float(pad.Layer)
+			};
 		});
 		made->Trace(ways);
 		// Once to know what crosses what, and again when it is known how wide the banks are.
 		made->Table = made->File(true);
 		for (size_t road = 0; road < ways.size(); ++road)
 			made->Grade(road, ways[road], ground, context);
-		for (size_t road = 0; road < ways.size(); ++road)
+		for (size_t road = 0; road < ways.size(); ++road) {
 			made->FindGaps(road);
+			made->Taper(road);
+		}
 		made->Table = made->File(true);
 		made->Sign();
 		return made;

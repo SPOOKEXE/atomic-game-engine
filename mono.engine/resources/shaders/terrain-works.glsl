@@ -33,11 +33,11 @@ float TerrainWorkShare(float away, float half_, float wear, float rough, float w
 	// Under a pixel's width it is what the pixel holds of it.
 	float held = max(min(away + 0.5 * width, half_) - max(away - 0.5 * width, -half_), 0.0) / max(width, 1e-3);
 	float share = mix(near, held, smoothstep(0.5, 1.5, width / half_));
-	if (wheels && half_ > 1.1) {
+	if (wheels) {
 		// Grass is left between the tracks and beside them, thinner where it was driven on.
 		float beside = abs(away - min(0.55 * half_, TERRAIN_WHEEL)) + 0.35 * rough;
 		float left = smoothstep(TERRAIN_TRACK, TERRAIN_TRACK + 0.3 + 0.5 * width, beside);
-		share *= 1.0 - wear * 0.75 * mix(left, 0.55, smoothstep(0.35, 1.2, width));
+		share *= 1.0 - wear * 0.75 * smoothstep(0.9, 1.3, half_) * mix(left, 0.55, smoothstep(0.35, 1.2, width));
 	}
 	return share;
 }
@@ -84,12 +84,14 @@ TerrainWorkCover TerrainWorksAt(vec2 at, vec2 atX, vec2 atY, uint head, vec2 noi
 		}
 		if (entry == end) break;
 		if (now != ~0u) {
-			vec2 way = RiverRow(rows, row + 1u).xy - from.xy, off = at - from.xy;
-			off -= way * clamp(dot(off, way) / max(dot(way, way), 1e-6), 0.0, 1.0);
+			vec3 to = RiverRow(rows, row + 1u).xyz;
+			vec2 way = to.xy - from.xy, off = at - from.xy;
+			float along = clamp(dot(off, way) / max(dot(way, way), 1e-6), 0.0, 1.0);
+			off -= way * along;
 			float far = length(off);
 			if (far < away) {
 				away = far;
-				half_ = from.z;
+				half_ = max(mix(from.z, to.z, along), 1e-2);
 				out_ = far > 1e-2 ? off / far : normalize(vec2(-way.y, way.x) + vec2(0.0, 1e-9));
 			}
 			continue;

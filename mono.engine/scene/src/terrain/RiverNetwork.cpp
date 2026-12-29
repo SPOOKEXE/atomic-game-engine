@@ -53,6 +53,9 @@ namespace engine::scene {
 			double Width = 0.0, Wider = 1.8, Spring = 0.4;
 			// The shortest bend, and how far a point may move into the gully beside it.
 			double Bend = 140.0;
+			// How steep a stream may run, in metres a metre, and still bend all it can, and how
+			// much steeper it is where it runs straight.
+			double Bends = 0.015, Straighter = 0.045;
 			std::array<double, 3> Settle{32.0, 16.0, 8.0}, Draw{30.0, 15.0, 8.0};
 		};
 		constexpr double HIGHEST_FALL = 14.0;
@@ -72,6 +75,8 @@ namespace engine::scene {
 				.Wider = 2.6,
 				.Spring = 0.75,
 				.Bend = 52.0,
+				.Bends = 0.04,
+				.Straighter = 0.12,
 				.Settle = {16.0, 8.0, 4.0},
 				.Draw = {14.0, 7.0, 4.0}
 			};
@@ -139,7 +144,9 @@ namespace engine::scene {
 			  Step(std::max(1.0 / 16.0, recipe.VerticalExtent / 32768.0)),
 			  Least(
 				  std::max(
-					  int32_t(std::max(double(recipe.Catchment), Of.Catchment) * 1.0e6 / (Of.Square * Of.Square)),
+					  int32_t(
+						  std::max(double(recipe.Catchment), Of.Catchment) * 1.0e6 / (Of.Square * Of.Square)
+					  ),
 					  1
 				  )
 			  ),
@@ -414,7 +421,8 @@ namespace engine::scene {
 					const int32_t before = draft.Way[draft.Way.size() - 2];
 					const int32_t x = square % Of.Side + (square % Of.Side - before % Of.Side);
 					const int32_t z = square / Of.Side + (square / Of.Side - before / Of.Side);
-					if (x >= 0 && z >= 0 && x < Of.Side && z < Of.Side && Heights[size_t(z) * Of.Side + x] <= 0)
+					if (x >= 0 && z >= 0 && x < Of.Side && z < Of.Side &&
+						Heights[size_t(z) * Of.Side + x] <= 0)
 						draft.Way.push_back(square = z * Of.Side + x);
 				}
 				node(square);
@@ -493,7 +501,7 @@ namespace engine::scene {
 				const double alongX = next.X - before.X, alongZ = next.Z - before.Z;
 				const double length = std::max(Length(alongX, alongZ), 1.0e-3);
 				const double steep = std::abs(LandAt(before.X, before.Z) - LandAt(next.X, next.Z)) / length;
-				const double level = 1.0 - Ease((steep - 0.015) / 0.045);
+				const double level = 1.0 - Ease((steep - Of.Bends) / Of.Straighter);
 				if (level <= 0.0) continue;
 				// Two to a wave, one to each side.
 				const double swing = core::math::noise::Value(FIELD, bends * 2.0, double(draft.Way.front()));
@@ -516,8 +524,8 @@ namespace engine::scene {
 			for (size_t at = 0; at < corners.size(); ++at) {
 				const int32_t square = draft.Way[at], node = NodeAt[size_t(square)];
 				// What is carried away is what came out of the last square of its own.
-				const double land =
-					double(Area[size_t(draft.Way[std::min(at, draft.Own - 1)])]) * Of.Square * Of.Square * 1.0e-6;
+				const double land = double(Area[size_t(draft.Way[std::min(at, draft.Own - 1)])]) * Of.Square *
+									Of.Square * 1.0e-6;
 				corners[at].X = node >= 0 ? Nodes[size_t(node)].X : MiddleOf(square % Of.Side);
 				corners[at].Z = node >= 0 ? Nodes[size_t(node)].Z : MiddleOf(square / Of.Side);
 				corners[at].Width = std::min(Of.Width + Of.Wider * std::sqrt(land), 60.0);
@@ -1054,7 +1062,8 @@ namespace engine::scene {
 
 	parallel::Task<std::shared_ptr<const RiverNetwork>>
 	GrowRivers(parallel::TaskScope &scope, RiverRecipe recipe) {
-		if ((recipe.Height == nullptr && recipe.Isles == nullptr) || !(recipe.Catchment > 0.0f) || !(recipe.VerticalExtent > 0.0f))
+		if ((recipe.Height == nullptr && recipe.Isles == nullptr) || !(recipe.Catchment > 0.0f) ||
+			!(recipe.VerticalExtent > 0.0f))
 			co_return nullptr;
 		const auto grower = std::make_shared<RiverGrower>(recipe);
 		// Runs a step over many things as tasks of a few each.
