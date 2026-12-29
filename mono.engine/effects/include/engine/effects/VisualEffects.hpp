@@ -18,10 +18,16 @@
 // - `Sound`: played from its start.
 // - `VisualEffect`: played.
 //
-// **When is the event's trigger**: a time, or the birth or death of a particle this
-// effect asked its `Source` emitter for. Then the part answers where that particle
-// is. A beam, a trail and another effect have one place, so they answer to time only,
-// and a sound is heard from its own.
+// **When is the event's trigger**: a time, or the birth, the death or a point in the
+// life of a particle this effect asked its `Source` emitter for. Then the part answers
+// where that particle is. A beam and a trail have one place, so they answer to time only.
+//
+// **Effects make a graph.** The effects are its nodes and the events aimed at an effect
+// its ways. A star that dies plays a whole effect where it was, whose own stars may play
+// the next, or the same one again. Each such play is an `EffectRuns::Placed`, so one
+// authored effect plays at many places at once. `Every` and `Skip` share the particles
+// of a burst out among several events, `Scale` makes what follows smaller and slower,
+// and `MaxDepth` or `MAX_EFFECT_DEPTH` ends a circle.
 //
 // Playing is a row, `EffectPlayback`, anchored to a tick like a sound's, so it
 // replicates and one who joins half-way sees the rest. Everything that follows from
@@ -35,13 +41,17 @@
 //
 // @tier L8 · shared
 
+#include <engine/core/types/NumberRange.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/effects/ParticleSystem.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <map>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -67,6 +77,8 @@ namespace engine::effects {
 		ParticleBorn = 1,
 		// Each particle of `Source`, as its life ends.
 		ParticleDied = 2,
+		// Each particle of `Source`, once `LifeShare` of its life is over.
+		ParticleLived = 3,
 	};
 
 	// What an author writes on a `VisualEffect`. Its place is the
@@ -110,11 +122,31 @@ namespace engine::effects {
 		int32_t Count = 10;
 		// How likely each time is to happen, 0 to 1.
 		float Chance = 1.0f;
-		// Share of the triggering particle's velocity its own particles start with.
+		// Share of the triggering particle's velocity its own particles start with. An
+		// effect hands the particle's velocity on, and its own events take their share.
 		float VelocityInheritance = 0.0f;
 
 		EffectTrigger Trigger = EffectTrigger::Time;
 		bool Enabled = true;
+		// Whether what the event starts goes along with the particle: a light, a sound or
+		// an effect. It stays where the particle dies.
+		bool FollowParticle = false;
+
+		// Of each burst of `Source`, only every so many-th particle triggers, beginning
+		// after `Skip` of them.
+		//@{
+		int32_t Every = 1;
+		int32_t Skip = 0;
+		//@}
+		// How large and how fast what it starts is, and how far a light at a particle reaches.
+		// A particle hands it on to what it triggers, so it multiplies along a chain.
+		float Scale = 1.0f;
+		// The event happens only in an effect played less deep than this inside others,
+		// or at any depth for 0.
+		int32_t MaxDepth = 0;
+		// For `EffectTrigger::ParticleLived`: when, as a share of its life. Each particle
+		// draws its own between the two.
+		core::NumberRange LifeShare{0.5f, 0.5f};
 	};
 
 	// Whether an effect plays, and since when. Replicated, and written only by
@@ -136,11 +168,15 @@ namespace engine::effects {
 
 	// The most particles followed for their births and deaths in one world. One born
 	// past it triggers nothing.
-	inline constexpr size_t MAX_FOLLOWED_PARTICLES = 1024;
+	inline constexpr size_t MAX_FOLLOWED_PARTICLES = 4096;
 	// The most particles one event asks for at once.
 	inline constexpr int32_t MAX_EVENT_PARTICLES = 1000;
 	// The most lights that stand where a particle did.
 	inline constexpr size_t MAX_EFFECT_FLASHES = 32;
+	// The most sounds heard from where a particle was.
+	inline constexpr size_t MAX_EFFECT_VOICES = 32;
+	// The most effects that play where a particle was.
+	inline constexpr size_t MAX_PLACED_EFFECTS = 2048;
 	// Effects inside effects.
 	inline constexpr int MAX_EFFECT_DEPTH = 8;
 	// The most events of one effect that can happen: enabled ones, aimed at something.
@@ -179,11 +215,29 @@ namespace engine::effects {
 			std::vector<Debt> Debts{};
 			// Its emitters have been told how many particles to make room for.
 			bool Reserved = false;
-			// Its events in tree order and its seconds, read when something authored
-			// moved past `Authored`.
+		};
+
+		// What an effect says, read when something authored moved past `Authored` and
+		// shared by all that play it.
+		struct Plan {
+			// Its events in tree order.
 			std::vector<Row> Rows{};
-			double Length = 0.0;
+			// Its seconds at each depth, worked out when first asked for.
+			std::array<std::optional<double>, MAX_EFFECT_DEPTH> Lengths{};
+			// Whether one of its events waits for a particle to have lived for a while.
+			bool Watches = false;
 			uint64_t Authored = 0;
+		};
+
+		// An effect that plays where a particle was, once and never looped.
+		struct Placed {
+			ecs::Entity Effect = ecs::NULL_ENTITY;
+			core::Vector3 Position;
+			core::Vector3 Velocity;
+			float Scale = 1.0f;
+			// `Followed::Key` of the particle it goes along with, or 0.
+			uint64_t Rides = 0;
+			Run State;
 		};
 
 		// A light standing where a particle was.
@@ -193,22 +247,48 @@ namespace engine::effects {
 			float Age = 0.0f;
 			float Duration = 0.0f;
 			float FadeTime = 0.0f;
+			// As `Placed::Rides`.
+			uint64_t Rides = 0;
+			// How many times as far it reaches as its light does. It is brighter by the square
+			// of that, so what stands that much further off is lit as much.
+			float Scale = 1.0f;
+		};
+
+		// A copy of a sound, heard from where a particle was.
+		struct Voice {
+			ecs::Entity Copy = ecs::NULL_ENTITY;
+			ecs::Entity Sound = ecs::NULL_ENTITY;
+			// As `Placed::Rides`.
+			uint64_t Rides = 0;
 		};
 
 		// A particle of a `Source`, on the host.
 		struct Followed {
 			ecs::Entity Effect = ecs::NULL_ENTITY;
 			ecs::Entity Emitter = ecs::NULL_ENTITY;
+			// Never 0, and larger for one born later.
+			uint64_t Key = 0;
 			uint32_t Block = 0;
+			// Its place in the burst it was born in.
+			uint32_t Number = 0;
+			// How deep inside others the effect plays that asked for it.
+			int Depth = 0;
 			ParticleState State;
 		};
 
 		// By effect. Ordered, so that one may start another while they are walked.
 		std::map<uint64_t, Run> Runs;
+		// By effect, for those that played. Ordered, so a reference outlives an insertion.
+		std::map<uint64_t, Plan> Plans;
+		// A deque, as one may start another while it is stepped.
+		std::deque<Placed> Plays;
 		// How far on each beam, trail or light is now, 0 to 1, by entity.
 		std::unordered_map<uint64_t, float> Levels;
 		std::vector<Flash> Flashes;
+		std::vector<Voice> Voices;
+		// In the order of their keys.
 		std::vector<Followed> Particles;
+		uint64_t LastKey = 0;
 
 		// The writes and moves in and out of the world already taken up.
 		uint64_t Seen = 0;

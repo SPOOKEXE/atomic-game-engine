@@ -47,9 +47,9 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 // --- the layouts -------------------------------------------------------------
 
-// ParticleState, fifteen words: velocity xyz, age, lifetime, offset xyz, spin,
-// seed, position xyz, generation, rotation.
-const uint STATE_WORDS = 15u;
+// ParticleState, sixteen words: velocity xyz, age, lifetime, offset xyz, spin,
+// seed, position xyz, generation, rotation, scale.
+const uint STATE_WORDS = 16u;
 const uint STATE_VELOCITY = 0u;
 const uint STATE_AGE = 3u;
 const uint STATE_LIFETIME = 4u;
@@ -59,6 +59,7 @@ const uint STATE_SEED = 9u;
 const uint STATE_POSITION = 10u;
 const uint STATE_GENERATION = 13u;
 const uint STATE_ROTATION = 14u;
+const uint STATE_SCALE = 15u;
 
 // ParticleInstance, seven words: position xyz, size, rotation and cell, colour,
 // what the colour is multiplied by.
@@ -511,6 +512,7 @@ void main() {
 	uint seed = states.words[stateAt + STATE_SEED];
 	float width = SampleCurve(curveAt, CURVE_OF_SIZE, cursor);
 	if ((flags & 32u) != 0u) width = max(width + glow.y * (Unit(owner, seed, 21u) * 2.0 - 1.0), 0.0);
+	width *= uintBitsToFloat(states.words[stateAt + STATE_SCALE]);
 	float squash = SampleCurve(curveAt, CURVE_OF_SQUASH, cursor);
 
 	// Squash stretches one axis and shrinks the other, so the particle's area

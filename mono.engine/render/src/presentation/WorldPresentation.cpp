@@ -1723,6 +1723,8 @@ namespace engine::render {
 				batch.Orientation = emitter.Orientation;
 				batch.SoftParticles = emitter.SoftParticles;
 				batch.DepthFade = emitter.DepthFade;
+				batch.HaloSize = emitter.HaloSize;
+				batch.HaloStrength = emitter.HaloStrength;
 				batch.Effect = scene::ContentEffectOf(store, entity);
 				batch.Shader = scene::ContentShaderOf(store, entity);
 				if (const auto *mesh = store.Get<effects::ParticleMesh>(entity);
@@ -1818,35 +1820,40 @@ namespace engine::render {
 
 		// @param level How far on an effect holds it, over its own `Enabled`.
 		// @param place Where it stands instead of at its parent, or null.
-		const auto add =
-			[&](ecs::Entity entity, const scene::Light &authored, float level, const core::Vector3 *place) {
-				scene::Light bulb = authored;
-				if (level > 0.0f && (place != nullptr || !bulb.Enabled)) {
-					bulb.Enabled = true;
-					bulb.Brightness *= level;
-				}
-				scene::ResolvedLocalLight source;
-				if (scene::ResolveLocalLight(store, entity, bulb, source, scene::LightPlace::AsDrawn) !=
-					scene::LocalLightRejection::None)
-					return;
-				SceneLight light;
-				light.Position = place != nullptr ? *place : source.Position;
-				light.Range = source.Range;
-				light.Colour = source.Colour;
-				light.Direction = source.Direction;
-				light.ConeCosine = source.ConeCosine;
-				light.Shadows = bulb.Shadows;
-				lights.push_back(light);
-				origins.push_back({entity, place != nullptr ? ecs::NULL_ENTITY : store.ParentOf(entity)});
-			};
+		// @param scale How many times as far it reaches, as `EffectRuns::Flash::Scale` has it.
+		const auto add = [&](ecs::Entity entity,
+							 const scene::Light &authored,
+							 float level,
+							 const core::Vector3 *place,
+							 float scale) {
+			scene::Light bulb = authored;
+			if (level > 0.0f && (place != nullptr || !bulb.Enabled)) {
+				bulb.Enabled = true;
+				bulb.Brightness *= level * scale * scale;
+				bulb.Range *= scale;
+			}
+			scene::ResolvedLocalLight source;
+			if (scene::ResolveLocalLight(store, entity, bulb, source, scene::LightPlace::AsDrawn) !=
+				scene::LocalLightRejection::None)
+				return;
+			SceneLight light;
+			light.Position = place != nullptr ? *place : source.Position;
+			light.Range = source.Range;
+			light.Colour = source.Colour;
+			light.Direction = source.Direction;
+			light.ConeCosine = source.ConeCosine;
+			light.Shadows = bulb.Shadows;
+			lights.push_back(light);
+			origins.push_back({entity, place != nullptr ? ecs::NULL_ENTITY : store.ParentOf(entity)});
+		};
 		const auto *effects = store.Resource<effects::EffectRuns>();
 		store.Each<const scene::Light>([&](ecs::Entity entity, const scene::Light &bulb) {
-			add(entity, bulb, effects::EffectLevel(effects, entity), nullptr);
+			add(entity, bulb, effects::EffectLevel(effects, entity), nullptr, 1.0f);
 		});
 		if (effects != nullptr)
 			for (const effects::EffectRuns::Flash &flash : effects->Flashes)
 				if (const scene::Light *bulb = store.Get<scene::Light>(flash.Light); bulb != nullptr)
-					add(flash.Light, *bulb, effects::FlashLevel(flash), &flash.Position);
+					add(flash.Light, *bulb, effects::FlashLevel(flash), &flash.Position, flash.Scale);
 
 		// A light field is also a real point light at its centre, so it lights
 		// fog, clouds, particles and surfaces and casts shadows.

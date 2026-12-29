@@ -314,8 +314,8 @@ namespace engine::replication {
 			return true;
 		// What this machine hears and has reported of its sounds.
 		if (component == "scene.SoundProgress" || component == "scene.LocalSound" ||
-			component == "scene.LocalSoundGroup" || component == "scene.SoundLengths" ||
-			component == "scene.SoundEvents")
+			component == "scene.LocalSoundGroup" || component == "scene.SoundSpot" ||
+			component == "scene.SoundLengths" || component == "scene.SoundEvents")
 			return true;
 		// What this machine shows in place of a cell it has not loaded.
 		if (component == "scene.LocalReveal") return true;

@@ -296,6 +296,9 @@ TEST_CASE(
 	batch.DepthFade = 0.5f;
 	CHECK_FALSE(matches());
 	batch = prepared[0];
+	batch.HaloSize = 6.0f;
+	CHECK_FALSE(matches());
+	batch = prepared[0];
 	REQUIRE(matches());
 
 	// Block ranges and membership change work destinations.

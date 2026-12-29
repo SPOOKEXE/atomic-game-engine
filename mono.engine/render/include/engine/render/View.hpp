@@ -141,6 +141,13 @@ namespace engine::render {
 		// Metres in front of a surface over which a quad fades away, or 0.
 		float DepthFade = 0.0f;
 
+		// How many widths of its particle the glow about it is, 1 or less for none, and how
+		// bright it is beside the particle.
+		//@{
+		float HaloSize = 0.0f;
+		float HaloStrength = 0.0f;
+		//@}
+
 		// The emitter's `scene::ContentEffect` grade.
 		scene::SurfaceEffect Effect = scene::SurfaceEffect::None;
 

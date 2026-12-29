@@ -1358,6 +1358,7 @@ declare namespace Enum {
 		readonly Time: EffectTrigger;
 		readonly ParticleBorn: EffectTrigger;
 		readonly ParticleDied: EffectTrigger;
+		readonly ParticleLived: EffectTrigger;
 	};
 	const ElasticBehavior: {
 		readonly WhenScrollable: ElasticBehavior;
@@ -2140,6 +2141,7 @@ declare namespace Enum {
 		readonly River: WaterShape;
 		readonly Simulated: WaterShape;
 		readonly Terrain: WaterShape;
+		readonly Box: WaterShape;
 	};
 	const WaterWaveModel: {
 		readonly Calm: WaterWaveModel;
@@ -3569,7 +3571,7 @@ declare interface CloudShadows extends Instance {
 	UpdateSeconds: number;
 }
 
-declare interface Volume extends PVInstance {
+declare interface FogVolume extends PVInstance {
 	Bounds: Vector3;
 	Color: Color3;
 	Density: number;
@@ -4510,6 +4512,9 @@ declare interface AuroraEffect extends Instance {
 	Speed: number;
 }
 
+declare interface WaterVolume extends WaterBody {
+}
+
 declare interface ShaderScript extends Instance {
 	readonly CompileError: string;
 	readonly Revision: number;
@@ -4765,6 +4770,8 @@ declare interface ParticleEmitter extends Instance {
 	FlipbookLayout: Enum.ParticleFlipbookLayout;
 	FlipbookMode: Enum.ParticleFlipbookMode;
 	FlipbookStartRandom: boolean;
+	HaloSize: number;
+	HaloStrength: number;
 	Lifetime: NumberRange;
 	LightEmission: number;
 	LightInfluence: number;
@@ -4915,9 +4922,15 @@ declare interface EffectEvent extends Instance {
 	Count: number;
 	Duration: number;
 	Enabled: boolean;
+	Every: number;
 	FadeTime: number;
+	FollowParticle: boolean;
 	Interval: number;
+	LifeShare: NumberRange;
+	MaxDepth: number;
 	Repeat: number;
+	Scale: number;
+	Skip: number;
 	Source: Instance;
 	Target: Instance;
 	Time: number;
@@ -8796,7 +8809,7 @@ declare const Instance: {
 		(className: "AtmosphereProcedural", parent?: Instance): AtmosphereProcedural;
 		(className: "CloudCompute", parent?: Instance): CloudCompute;
 		(className: "CloudShadows", parent?: Instance): CloudShadows;
-		(className: "Volume", parent?: Instance): Volume;
+		(className: "FogVolume", parent?: Instance): FogVolume;
 		(className: "PhysicalParticleField", parent?: Instance): PhysicalParticleField;
 		(className: "ShaderLens", parent?: Instance): ShaderLens;
 		(className: "GravitationalLens", parent?: Instance): GravitationalLens;
@@ -8857,6 +8870,7 @@ declare const Instance: {
 		(className: "FootLockController", parent?: Instance): FootLockController;
 		(className: "RaytraceOptions", parent?: Instance): RaytraceOptions;
 		(className: "AuroraEffect", parent?: Instance): AuroraEffect;
+		(className: "WaterVolume", parent?: Instance): WaterVolume;
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
 		(className: "ShaderModule", parent?: Instance): ShaderModule;
 		(className: "MaterialLayer", parent?: Instance): MaterialLayer;

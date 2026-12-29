@@ -19,6 +19,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <span>
 #include <string>
@@ -510,6 +511,61 @@ TEST_CASE(
 		);
 	}
 	step(40, "a second burst");
+}
+
+TEST_CASE(
+	"bursts of other sizes are the same on the device as on the host", "[render][gpu][particles][trails]"
+) {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	constexpr float STEP = 1.0f / 60.0f;
+	Puffs device(fixture, true, 217, 16'384, 24), host(fixture, false, 218, 16'384, 24);
+	const CapturedImage empty = Draw(fixture, device.View);
+	for (Puffs *world : {&device, &host}) {
+		auto &settings = *world->Store.GetMutable<effects::ParticleEmitter>(world->Emitter);
+		settings.Rate = 0.0f;
+		settings.Shape = effects::ParticleShape::Sphere;
+		settings.SpreadAngle = {0.0f, 0.0f};
+		settings.Speed = core::NumberRange{3.0f};
+		settings.Drag = 1.0f;
+		settings.Lifetime = core::NumberRange{1.0f};
+		settings.Size = core::NumberSequence{0.4f};
+		auto &sparks = *world->Store.GetMutable<effects::ParticleEmitter>(world->Add());
+		sparks.TrailOf = world->Emitter;
+		sparks.Rate = 40.0f;
+		sparks.Lifetime = core::NumberRange{0.5f};
+		sparks.Speed = core::NumberRange{0.0f, 0.3f};
+		sparks.SpreadAngle = {180.0f, 180.0f};
+		sparks.LightInfluence = 0.0f;
+		sparks.Size = core::NumberSequence{0.2f};
+		// A small one on the left, a large one on the right, and one as authored at the
+		// emitter itself, which has a velocity to add and no place.
+		for (const float scale : {0.5f, 2.0f, 1.0f}) {
+			effects::ParticleStart start;
+			start.Scale = scale;
+			start.Placed = scale != 1.0f;
+			start.Position = {scale * 4.0f - 5.0f, 1.5f, -11.0f};
+			if (!start.Placed) start.Velocity = {1.0f, 0.0f, 0.0f};
+			REQUIRE(effects::EmitParticlesAt(world->Store, world->Emitter, 8, start));
+		}
+	}
+	for (int look = 0; look < 3; ++look) {
+		std::vector<bool> drawn;
+		for (int tick = 0; tick < 15; ++tick) {
+			drawn = Covered(empty, device.Step(STEP));
+			host.Simulate(STEP);
+		}
+		const auto &pool = *host.Store.Resource<effects::ParticleSystem>();
+		const auto expected = Expected(pool, device.View.Camera);
+		CAPTURE(look, Count(drawn), Count(expected), Apart(drawn, expected));
+		CHECK(Count(expected) > 200);
+		CHECK(Apart(drawn, expected) * 6 < Count(expected));
+		std::array<size_t, 3> sizes{};
+		for (uint32_t row = 0; row < pool.RuntimeStates[0].Live; ++row)
+			sizes[static_cast<size_t>(pool.States[pool.Blocks[0].First + row].Scale)]++;
+		CHECK(sizes == std::array<size_t, 3>{8, 8, 8});
+	}
 }
 
 TEST_CASE(

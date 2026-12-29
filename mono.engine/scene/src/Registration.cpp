@@ -3457,6 +3457,9 @@ namespace engine::scene {
 		{"scene.SoundProgress",
 		 "What this machine has reported about a sound: its last playback, loops and loaded clip. Local "
 		 "and never saved."},
+		{"scene.SoundSpot",
+		 "The point a parentless copy of a sound is heard from, kept by the machine that plays it. Local and "
+		 "never saved."},
 		{"scene.LocalSound",
 		 "What a client's own scripts changed on a server's sound, kept until the server changes the same "
 		 "field. Local and never saved."},

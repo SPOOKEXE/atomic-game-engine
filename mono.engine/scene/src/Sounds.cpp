@@ -777,6 +777,7 @@ namespace engine::scene {
 		ecs::Components::Register<SoundPlayback>("scene.SoundPlayback");
 		ecs::Components::Register<SoundGroup>("scene.SoundGroup");
 		RegisterLocalRow<SoundProgress>("scene.SoundProgress");
+		RegisterLocalRow<SoundSpot>("scene.SoundSpot");
 		RegisterLocalRow<LocalSound>("scene.LocalSound");
 		RegisterLocalRow<LocalSoundGroup>("scene.LocalSoundGroup");
 		RegisterLocalRow<SoundLengths>("scene.SoundLengths");

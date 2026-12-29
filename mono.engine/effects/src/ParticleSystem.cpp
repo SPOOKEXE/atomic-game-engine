@@ -577,7 +577,7 @@ namespace engine::effects {
 				   left.QuaternionW == right.QuaternionW;
 		}
 
-		// Settles what the pool's sixteen-bit halves mean for this emitter.
+		// Settles what the pool's sixteen-bit halves mean for this emitter, and how wide it is drawn.
 		//
 		// @return Whether it changed.
 		bool ApplyAttitude(
@@ -587,9 +587,14 @@ namespace engine::effects {
 			const bool solid = mesh != nullptr && mesh->Mesh.IsValid();
 			const bool along = emitter.Orientation == ParticleOrientation::VelocityParallel ||
 							   emitter.Orientation == ParticleOrientation::VelocityPerpendicular;
-			if (block.Solid == solid && block.AlongVelocity == along) return false;
+			const float widened = solid || !(emitter.HaloStrength > 0.0f)
+									  ? 1.0f
+									  : std::clamp(emitter.HaloSize, 1.0f, MAX_HALO_SIZE);
+			if (block.Solid == solid && block.AlongVelocity == along && block.Widened == widened)
+				return false;
 			block.Solid = solid;
 			block.AlongVelocity = along;
+			block.Widened = widened;
 			return true;
 		}
 
@@ -1172,7 +1177,8 @@ namespace engine::effects {
 		if (store.Has<InterfaceEmitter>(emitter)) return EmitParticles(store, emitter, count);
 		const EmitterSlot *slot = store.Get<EmitterSlot>(emitter);
 		const uint32_t before = slot == nullptr ? 0 : slot->Requested;
-		const bool plain = !start.Placed && start.Follower == ecs::NULL_ENTITY && start.Velocity == Vector3{};
+		const bool plain = !start.Placed && start.Follower == ecs::NULL_ENTITY &&
+						   start.Velocity == Vector3{} && start.Scale == 1.0f;
 		auto *system = plain ? nullptr : store.ResourceMutable<ParticleSystem>();
 		if (system != nullptr && system->Births.size() >= MAX_PARTICLE_BIRTHS) return false;
 		if (!EmitParticles(store, emitter, count)) return false;
@@ -1240,6 +1246,8 @@ namespace engine::effects {
 			fold(emitter.Additive ? 1u : 0u);
 			fold(emitter.SoftParticles ? 1u : 0u);
 			fold(std::bit_cast<uint32_t>(emitter.DepthFade));
+			fold(std::bit_cast<uint32_t>(emitter.HaloSize));
+			fold(std::bit_cast<uint32_t>(emitter.HaloStrength));
 			fold(static_cast<uint64_t>(content.Effect));
 			fold(std::hash<core::Name>{}(content.Shader));
 			if (const ParticleMesh *mesh = store.Get<ParticleMesh>(entity); mesh != nullptr) {
@@ -2323,6 +2331,7 @@ namespace engine::effects {
 								(Unit(SeedOf(id, state.Seed, 21)) * 2.0f - 1.0f),
 					0.0f
 				);
+			width *= state.Scale;
 			const float squash = SampleCurve(block.Curves.Squash, cursor);
 
 			// Squash stretches one axis and shrinks the other, so the particle's area is
@@ -2345,23 +2354,46 @@ namespace engine::effects {
 			if (block.Flicker > 0.0f) instance.Glow *= FlickerAt(block, id, state);
 		}
 
-		// Puts a newborn particle where its burst starts, if it is one of `births`'.
+		// Makes a newborn smaller or larger than its emitter says: its size, its own speed
+		// and the shape it starts on. `Resize` in `particle-emission.comp` is the device's copy.
+		void
+		Resize(const EmitterBlock &block, const EmitterSpawnState &spawn, float scale, ParticleState &state) {
+			if (scale == 1.0f) return;
+			state.Scale = scale;
+			state.Velocity = spawn.Inherited + (state.Velocity - spawn.Inherited) * scale;
+			state.LocalOffset = state.LocalOffset * scale;
+			state.Position = block.Frame.PointToWorldSpace(state.LocalOffset);
+		}
+
+		// Puts a newborn particle where its burst starts.
+		void PlaceBirth(
+			const EmitterBlock &block,
+			const EmitterSpawnState &spawn,
+			const ParticleStart &start,
+			ParticleState &state
+		) {
+			Resize(block, spawn, start.Scale, state);
+			if (start.Placed) {
+				const Vector3 moved = start.Position - block.Frame.Position;
+				state.Position = state.Position + moved;
+				state.LocalOffset = state.LocalOffset + block.Frame.VectorToObjectSpace(moved);
+			}
+			state.Velocity = state.Velocity + start.Velocity;
+		}
+
+		// The same if it is one of `births`'.
 		void PlaceBirth(
 			const std::vector<ParticleBirths> &births,
 			uint32_t index,
 			const EmitterBlock &block,
+			const EmitterSpawnState &spawn,
 			ParticleState &state
 		) {
 			for (const ParticleBirths &burst : births) {
 				if (!burst.Numbered || burst.Block != index || burst.Generation != state.Generation ||
 					state.Seed - burst.Index >= burst.Count)
 					continue;
-				if (burst.Start.Placed) {
-					const Vector3 moved = burst.Start.Position - block.Frame.Position;
-					state.Position = state.Position + moved;
-					state.LocalOffset = state.LocalOffset + block.Frame.VectorToObjectSpace(moved);
-				}
-				state.Velocity = state.Velocity + burst.Start.Velocity;
+				PlaceBirth(block, spawn, burst.Start, state);
 				return;
 			}
 		}
@@ -2375,12 +2407,7 @@ namespace engine::effects {
 		out = BirthOf(
 			block, system.SpawnStates[births.Block], static_cast<uint32_t>(block.Owner.Id), births.Index + at
 		);
-		if (births.Start.Placed) {
-			const Vector3 moved = births.Start.Position - block.Frame.Position;
-			out.Position = out.Position + moved;
-			out.LocalOffset = out.LocalOffset + block.Frame.VectorToObjectSpace(moved);
-		}
-		out.Velocity = out.Velocity + births.Start.Velocity;
+		PlaceBirth(block, system.SpawnStates[births.Block], births.Start, out);
 		return true;
 	}
 
@@ -2443,6 +2470,8 @@ namespace engine::effects {
 					const float since = along.Age - when;
 					ParticleState &state = system.States[row];
 					state = BirthOf(block, spawn, id, particle);
+					// A small star leaves a small trail.
+					Resize(block, spawn, along.Scale, state);
 					state.Velocity = state.Velocity + along.Velocity * spawn.VelocityInheritance;
 					state.Position = along.Position - along.Velocity * since +
 									 (state.Position - block.Frame.Position) + state.Velocity * since;
@@ -2697,7 +2726,8 @@ namespace engine::effects {
 								const uint32_t index = runtime.Spawned++;
 
 								state = BirthOf(block, spawns[plan.Block], id, index);
-								if (births != nullptr) PlaceBirth(*births, plan.Block, block, state);
+								if (births != nullptr)
+									PlaceBirth(*births, plan.Block, block, spawns[plan.Block], state);
 
 								// The ageing pass has not seen this particle yet, so
 								// its first frame is written here.

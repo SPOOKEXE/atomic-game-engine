@@ -300,86 +300,87 @@ namespace engine::effects {
 
 		// What each property does, shown when Studio's name cell is hovered.
 		// One table per class, applied by `RegisterTree` after the declarations.
-		constexpr ecs::PropertyDoc EMITTER_PROPERTY_DOCS[] =
-			{
-				{"Size",
-				 "Particle size over its life, in metres. An envelope makes each one that much larger or "
-				 "smaller."},
-				{"Transparency", "How see-through a particle is over its life, 0 solid to 1 invisible."},
-				{"Squash", "Stretch over its life: positive is taller, negative is wider, 0 is square."},
-				{"Color", "Particle colour over its life, multiplied by the texture."},
-				{"Lifetime", "How long each particle lives, in seconds, picked from the range."},
-				{"Speed", "Launch speed, in metres per second, picked from the range."},
-				{"Rotation", "Starting angle, in degrees, picked from the range."},
-				{"RotSpeed", "Spin rate, in degrees per second, picked from the range."},
-				{"FlipbookFramerate",
-				 "Flipbook cells per second; 0 uses the texture's rate. Ignored by OneShot."},
-				{"Acceleration", "Constant acceleration on every particle, in metres per second squared."},
-				{"SpreadAngle", "Width of the emission cone on two axes, in degrees."},
-				{"Texture", "The texture each particle is drawn with; none draws a plain square."},
-				{"MaxParticles", "Most particles alive at once; 0 derives it from the rates and lifetime."},
-				{"Rate", "Particles emitted per second while enabled."},
-				{"RateOverDistance", "Particles emitted per metre the parent moves; 0 turns this off."},
-				{"Drag", "Fraction of speed lost per second."},
-				{"MaxSpeed", "Speed limit, in metres per second; 0 means no limit."},
-				{"NoiseStrength", "Strength of the procedural noise force; 0 turns it off."},
-				{"NoiseFrequency", "Spatial frequency of the noise force; higher gives smaller swirls."},
-				{"NoiseScrollSpeed", "How fast the noise pattern moves through time."},
-				{"RadialAcceleration",
-				 "Acceleration away from the emitter, in metres per second squared; negative pulls in."},
-				{"TangentialAcceleration",
-				 "Orbit acceleration around the emitter's up axis; negative reverses it."},
-				{"VelocityInheritance",
-				 "Share of the parent's velocity a new particle keeps, 0 to 1. With TrailOf, of the particle "
-				 "it "
-				 "is laid along."},
-				{"LightEmission", "Blend from normal alpha towards additive glow, 0 to 1."},
-				{"LightInfluence", "How much world lighting tints particles, 0 to 1."},
-				{"Brightness",
-				 "Multiplier on the emitted colour. Above 1 it is brighter than white, and blooms."},
-				{"Flicker", "How far each particle's brightness falls and rises by itself, 0 to 1."},
-				{"FlickerRate", "How many times a second it does."},
-				{"ShapePartial", "Share of the shape that does not emit, 0 uses all of it."},
-				{"TimeScale", "Multiplies Rate; 0 emits nothing. Live particles keep their own speed."},
-				{"ZOffset", "Moves particles towards the camera at draw time, in metres, to fix sorting."},
-				{"FlipbookFrames",
-				 "How many grid cells hold frames; 0 asks the texture, then uses the whole grid."},
-				{"FlipbookStartRandom", "Start each particle on a random flipbook cell."},
-				{"LockedToPart", "Particles move with the parent after they are born."},
-				{"Enabled", "Emits new particles; turning it off keeps live ones."},
-				{"Additive", "Adds colour to the scene instead of blending, so no sorting is needed."},
-				{"SoftParticles",
-				 "Untextured particles draw as soft discs instead of squares. DepthFade softens where they "
-				 "meet the scene."},
-				{"DepthFade",
-				 "Particles fade over this many metres in front of ground, walls and water, so no hard line "
-				 "shows where they meet. 0 turns it off."},
-				{"EmissionDirection", "Which face of the parent part particles leave from."},
-				{"Orientation", "How each particle turns to face the viewer or follow its velocity."},
-				{"Shape", "The volume particles are born in: box, sphere, cylinder or disc."},
-				{"ShapeStyle", "Born throughout the shape or only on its surface."},
-				{"ShapeInOut", "Whether the shape sends particles outward, inward or both."},
-				{"EvenCount",
-				 "Births take this many evenly spaced places in turn: a spiral over a Sphere, a ring round a "
-				 "Cylinder or Disc. 0 picks places at random."},
-				{"EvenTurned", "Turns every round of EvenCount births its own way."},
-				{"TrailOf",
-				 "Another emitter: this one lays its particles along the paths of that one's, Rate a second "
-				 "along "
-				 "each."},
-				{"FlipbookLayout", "How the texture is split into flipbook cells."},
-				{"FlipbookMode", "What the flipbook does after its last cell: loop, stop, bounce or random."},
-				{"Effect", "Image grade applied to just this emitter's particles, such as thermal."},
-				{"ContentShader", "Shader script whose Content hook recolours the particles."},
-				{"Mesh", "Mesh drawn for each particle, lit as a solid; none draws the picture."},
-				{"FarMesh", "Simpler mesh drawn when the emitter is past MeshFarDistance."},
-				{"MeshSpinAxis", "World axis meshes turn about; zero tumbles each one its own way."},
-				{"MeshFarDistance", "Camera distance where FarMesh takes over, in metres."},
-				{"MeshMaxDistance",
-				 "Camera distance past which no mesh is drawn, in metres; 0 always draws."},
-				{"MeshRoughness", "Roughness of the meshes, 0 mirror to 1 matt."},
-				{"MeshMetalness", "Metalness of the meshes, 0 to 1."},
-				{"MeshCastShadow", "Whether the meshes cast the sun's shadow."},
+		constexpr ecs::PropertyDoc EMITTER_PROPERTY_DOCS[] = {
+			{"Size",
+			 "Particle size over its life, in metres. An envelope makes each one that much larger or "
+			 "smaller."},
+			{"Transparency", "How see-through a particle is over its life, 0 solid to 1 invisible."},
+			{"Squash", "Stretch over its life: positive is taller, negative is wider, 0 is square."},
+			{"Color", "Particle colour over its life, multiplied by the texture."},
+			{"Lifetime", "How long each particle lives, in seconds, picked from the range."},
+			{"Speed", "Launch speed, in metres per second, picked from the range."},
+			{"Rotation", "Starting angle, in degrees, picked from the range."},
+			{"RotSpeed", "Spin rate, in degrees per second, picked from the range."},
+			{"FlipbookFramerate",
+			 "Flipbook cells per second; 0 uses the texture's rate. Ignored by OneShot."},
+			{"Acceleration", "Constant acceleration on every particle, in metres per second squared."},
+			{"SpreadAngle", "Width of the emission cone on two axes, in degrees."},
+			{"Texture", "The texture each particle is drawn with; none draws a plain square."},
+			{"MaxParticles", "Most particles alive at once; 0 derives it from the rates and lifetime."},
+			{"Rate", "Particles emitted per second while enabled."},
+			{"RateOverDistance", "Particles emitted per metre the parent moves; 0 turns this off."},
+			{"Drag", "Fraction of speed lost per second."},
+			{"MaxSpeed", "Speed limit, in metres per second; 0 means no limit."},
+			{"NoiseStrength", "Strength of the procedural noise force; 0 turns it off."},
+			{"NoiseFrequency", "Spatial frequency of the noise force; higher gives smaller swirls."},
+			{"NoiseScrollSpeed", "How fast the noise pattern moves through time."},
+			{"RadialAcceleration",
+			 "Acceleration away from the emitter, in metres per second squared; negative pulls in."},
+			{"TangentialAcceleration",
+			 "Orbit acceleration around the emitter's up axis; negative reverses it."},
+			{"VelocityInheritance",
+			 "Share of the parent's velocity a new particle keeps, 0 to 1. With TrailOf, of the particle "
+			 "it "
+			 "is laid along."},
+			{"LightEmission", "Blend from normal alpha towards additive glow, 0 to 1."},
+			{"LightInfluence", "How much world lighting tints particles, 0 to 1."},
+			{"Brightness",
+			 "Multiplier on the emitted colour. Above 1 it is brighter than white, and blooms."},
+			{"Flicker", "How far each particle's brightness falls and rises by itself, 0 to 1."},
+			{"FlickerRate", "How many times a second it does."},
+			{"ShapePartial", "Share of the shape that does not emit, 0 uses all of it."},
+			{"TimeScale", "Multiplies Rate; 0 emits nothing. Live particles keep their own speed."},
+			{"ZOffset", "Moves particles towards the camera at draw time, in metres, to fix sorting."},
+			{"FlipbookFrames",
+			 "How many grid cells hold frames; 0 asks the texture, then uses the whole grid."},
+			{"FlipbookStartRandom", "Start each particle on a random flipbook cell."},
+			{"LockedToPart", "Particles move with the parent after they are born."},
+			{"Enabled", "Emits new particles; turning it off keeps live ones."},
+			{"Additive", "Adds colour to the scene instead of blending, so no sorting is needed."},
+			{"SoftParticles",
+			 "Untextured particles draw as soft discs instead of squares. DepthFade softens where they "
+			 "meet the scene."},
+			{"DepthFade",
+			 "Particles fade over this many metres in front of ground, walls and water, so no hard line "
+			 "shows where they meet. 0 turns it off."},
+			{"HaloSize",
+			 "How many times as wide as each particle the round glow about it is. 1 or less is no glow."},
+			{"HaloStrength", "How bright the glow is beside its particle, 1 as bright at its middle."},
+			{"EmissionDirection", "Which face of the parent part particles leave from."},
+			{"Orientation", "How each particle turns to face the viewer or follow its velocity."},
+			{"Shape", "The volume particles are born in: box, sphere, cylinder or disc."},
+			{"ShapeStyle", "Born throughout the shape or only on its surface."},
+			{"ShapeInOut", "Whether the shape sends particles outward, inward or both."},
+			{"EvenCount",
+			 "Births take this many evenly spaced places in turn: a spiral over a Sphere, a ring round a "
+			 "Cylinder or Disc. 0 picks places at random."},
+			{"EvenTurned", "Turns every round of EvenCount births its own way."},
+			{"TrailOf",
+			 "Another emitter: this one lays its particles along the paths of that one's, Rate a second "
+			 "along "
+			 "each."},
+			{"FlipbookLayout", "How the texture is split into flipbook cells."},
+			{"FlipbookMode", "What the flipbook does after its last cell: loop, stop, bounce or random."},
+			{"Effect", "Image grade applied to just this emitter's particles, such as thermal."},
+			{"ContentShader", "Shader script whose Content hook recolours the particles."},
+			{"Mesh", "Mesh drawn for each particle, lit as a solid; none draws the picture."},
+			{"FarMesh", "Simpler mesh drawn when the emitter is past MeshFarDistance."},
+			{"MeshSpinAxis", "World axis meshes turn about; zero tumbles each one its own way."},
+			{"MeshFarDistance", "Camera distance where FarMesh takes over, in metres."},
+			{"MeshMaxDistance", "Camera distance past which no mesh is drawn, in metres; 0 always draws."},
+			{"MeshRoughness", "Roughness of the meshes, 0 mirror to 1 matt."},
+			{"MeshMetalness", "Metalness of the meshes, 0 to 1."},
+			{"MeshCastShadow", "Whether the meshes cast the sun's shadow."},
 		};
 
 		constexpr ecs::PropertyDoc BEAM_PROPERTY_DOCS[] = {
@@ -614,19 +615,40 @@ namespace engine::effects {
 			{"TimePosition", "Seconds into the play, read-only."},
 		};
 
-		constexpr ecs::PropertyDoc EFFECT_EVENT_PROPERTY_DOCS[] = {
-			{"Target", "The part it acts on: an emitter, beam, trail, light, decal, sound or effect."},
-			{"Trigger", "What starts it: a time, or a particle of Source being born or dying."},
-			{"Source", "The emitter whose particles start it; unused when Trigger is Time."},
-			{"Time", "Seconds into the effect it happens at."},
-			{"Repeat", "How many times it happens, Interval apart."},
-			{"Interval", "Seconds between repeats."},
-			{"Duration", "Seconds a beam, trail or light stays on, or an emitter runs at its Rate."},
-			{"FadeTime", "Seconds a beam or light then takes to go out."},
-			{"Count", "Particles in one burst, when Duration is 0."},
-			{"Chance", "How likely each time is to happen, 0 to 1."},
-			{"VelocityInheritance", "Share of the starting particle's velocity that its burst begins with."},
-			{"Enabled", "Whether it happens at all."},
+		constexpr ecs::PropertyDoc EFFECT_EVENT_PROPERTY_DOCS[] =
+			{
+				{"Target", "The part it acts on: an emitter, beam, trail, light, decal, sound or effect."},
+				{"Trigger",
+				 "What starts it: a time, or a particle of Source being born, dying, or having lived for "
+				 "LifeShare of its life."},
+				{"Source", "The emitter whose particles start it; unused when Trigger is Time."},
+				{"Time", "Seconds into the effect it happens at."},
+				{"Repeat", "How many times it happens, Interval apart."},
+				{"Interval", "Seconds between repeats."},
+				{"Duration", "Seconds a beam, trail or light stays on, or an emitter runs at its Rate."},
+				{"FadeTime", "Seconds a beam or light then takes to go out."},
+				{"Count", "Particles in one burst, when Duration is 0."},
+				{"Chance", "How likely each time is to happen, 0 to 1."},
+				{"VelocityInheritance",
+				 "Share of the starting particle's velocity that its burst begins with."},
+				{"FollowParticle",
+				 "Whether the light, sound or effect it starts goes along with the starting particle."},
+				{"Every",
+				 "Of each burst of Source, only every so many-th particle starts it: 3 is one in three."},
+				{"Skip",
+				 "How many particles of a burst Every passes over first, to share them among events."},
+				{"Scale",
+				 "Size and speed of the particles it starts and the reach of a light at a particle, handed "
+				 "on to "
+				 "all that follows from them. 1 is as authored."},
+				{"MaxDepth",
+				 "Happens only in an effect started less deep than this inside others, so 1 is only the "
+				 "effect "
+				 "itself. 0 is no limit but 8."},
+				{"LifeShare",
+				 "For ParticleLived: when in a particle's life, 0 to 1. Each draws its own time between the "
+				 "two."},
+				{"Enabled", "Whether it happens at all."},
 		};
 
 		bool PlaysNow(const ecs::Store &store, ecs::Entity effect) {
@@ -659,7 +681,7 @@ namespace engine::effects {
 		void RegisterVisualEffects(ecs::ClassId instance) {
 			ecs::EnumTable::Register(
 				EffectTriggerEnum().Text(),
-				std::array<std::string_view, 3>{"Time", "ParticleBorn", "ParticleDied"}
+				std::array<std::string_view, 4>{"Time", "ParticleBorn", "ParticleDied", "ParticleLived"}
 			);
 
 			using Effect = VisualEffect;
@@ -696,11 +718,32 @@ namespace engine::effects {
 			ecs::Classes::ClampedProperty<&Row::VelocityInheritance, -100.0f, 100.0f>(
 				event, "VelocityInheritance"
 			);
+			ecs::Classes::Property<&Row::FollowParticle>(event, "FollowParticle");
+			ecs::Classes::Computed(
+				event, ClampedIntegerProperty<Row, &Row::Every, 1, MAX_EVENT_PARTICLES>("Every")
+			);
+			ecs::Classes::Computed(
+				event, ClampedIntegerProperty<Row, &Row::Skip, 0, MAX_EVENT_PARTICLES>("Skip")
+			);
+			ecs::Classes::ClampedProperty<&Row::Scale, 0.0f, 100.0f>(event, "Scale");
+			ecs::Classes::Computed(
+				event, ClampedIntegerProperty<Row, &Row::MaxDepth, 0, MAX_EFFECT_DEPTH>("MaxDepth")
+			);
+			ecs::Classes::Property<&Row::LifeShare>(event, "LifeShare");
 			ecs::Classes::Property<&Row::Enabled>(event, "Enabled");
 			TagDeclaredProperties(event, core::Name("Behavior"));
 			for (const std::string_view property : {"Time", "Repeat", "Interval", "Duration", "FadeTime"})
 				TagProperty(event, property, "Timing");
-			for (const std::string_view property : {"Count", "Chance", "VelocityInheritance"})
+			for (const std::string_view property :
+				 {"Count",
+				  "Chance",
+				  "VelocityInheritance",
+				  "FollowParticle",
+				  "Every",
+				  "Skip",
+				  "Scale",
+				  "MaxDepth",
+				  "LifeShare"})
 				TagProperty(event, property, "Particles");
 			ecs::Classes::Document(event, EFFECT_EVENT_PROPERTY_DOCS);
 		}
@@ -919,6 +962,12 @@ namespace engine::effects {
 			);
 			ecs::Classes::Property<&ParticleEmitter::ZOffset>(emitter, "ZOffset");
 			ecs::Classes::ClampedProperty<&ParticleEmitter::DepthFade, 0.0f, 100.0f>(emitter, "DepthFade");
+			ecs::Classes::ClampedProperty<&ParticleEmitter::HaloSize, 0.0f, MAX_HALO_SIZE>(
+				emitter, "HaloSize"
+			);
+			ecs::Classes::ClampedProperty<&ParticleEmitter::HaloStrength, 0.0f, 100.0f>(
+				emitter, "HaloStrength"
+			);
 			ecs::Classes::Computed(
 				emitter,
 				ClampedIntegerProperty<ParticleEmitter, &ParticleEmitter::EvenCount, 0, MAX_EVEN_COUNT>(

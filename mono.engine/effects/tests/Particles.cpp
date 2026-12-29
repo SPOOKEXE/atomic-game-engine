@@ -388,6 +388,11 @@ TEST_CASE("an emitter edit moves the layout only when a batch field changes", "[
 	Settings(store, emitter).DepthFade = 0.5f;
 	Frame(store, 0.0f);
 	CHECK(store.Resource<ParticleSystem>()->LayoutRevision == layout + 3);
+
+	store.ClearChanges();
+	Settings(store, emitter).HaloSize = 6.0f;
+	Frame(store, 0.0f);
+	CHECK(store.Resource<ParticleSystem>()->LayoutRevision == layout + 4);
 }
 
 TEST_CASE("a pool that is full refuses blocks rather than overlapping them", "[effects]") {
@@ -1206,6 +1211,8 @@ TEST_CASE("an emitter's numbers arrive as a script could set them", "[effects][h
 		 {&Row::Brightness, "Brightness"},
 		 {&Row::ShapePartial, "ShapePartial"},
 		 {&Row::DepthFade, "DepthFade"},
+		 {&Row::HaloSize, "HaloSize"},
+		 {&Row::HaloStrength, "HaloStrength"},
 		 {&Row::TimeScale, "TimeScale"}},
 		{{&Row::MaxParticles, "MaxParticles"}}
 	);
@@ -1265,13 +1272,17 @@ TEST_CASE("an emitter's numbers arrive as a script could set them", "[effects][h
 	CHECK(named.FlipbookFrames == 4096);
 }
 
-TEST_CASE("an emitter without a DepthFade is saved as it was before there was one", "[effects][emitter]") {
+TEST_CASE(
+	"an emitter without a fade or a halo is saved as it was before there were any", "[effects][emitter]"
+) {
 	engine::effects::RegisterEffectClasses();
 	const auto &type =
 		engine::ecs::Components::Describe(engine::ecs::Components::Of<engine::effects::ParticleEmitter>());
-	std::array<ParticleEmitter, 3> rows;
+	std::array<ParticleEmitter, 4> rows;
 	rows[0].SoftParticles = true;
 	rows[1].DepthFade = 1.5f;
+	rows[3].HaloSize = 8.0f;
+	rows[3].HaloStrength = 0.5f;
 	rows[2].Rate = 7.0f;
 	const auto written = [&](std::span<const ParticleEmitter> some) {
 		engine::core::ByteWriter bytes;
@@ -1284,16 +1295,19 @@ TEST_CASE("an emitter without a DepthFade is saved as it was before there was on
 	CHECK(plain.back() == std::byte{0});
 	CHECK(soft.size() == plain.size());
 	CHECK(fading.size() == plain.size() + sizeof(float));
+	CHECK(written({&rows[3], 1}).size() == plain.size() + 2 * sizeof(float));
 
 	const auto all = written(rows);
-	std::array<ParticleEmitter, 3> back;
-	back[0].DepthFade = 9.0f;
+	std::array<ParticleEmitter, 4> back;
+	back[0].DepthFade = back[0].HaloSize = 9.0f;
 	engine::core::ByteReader reader(all);
 	type.Read(reader, back.data(), back.size());
 	CHECK_FALSE(reader.Failed());
 	CHECK(reader.Remaining() == 0);
 	for (size_t row = 0; row < rows.size(); ++row) {
 		CHECK(back[row].DepthFade == rows[row].DepthFade);
+		CHECK(back[row].HaloSize == rows[row].HaloSize);
+		CHECK(back[row].HaloStrength == rows[row].HaloStrength);
 		CHECK(back[row].SoftParticles == rows[row].SoftParticles);
 		CHECK(back[row].Rate == rows[row].Rate);
 	}

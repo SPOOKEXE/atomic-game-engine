@@ -375,6 +375,9 @@ namespace engine::effects {
 		bool AlongVelocity = false;
 		//@}
 
+		// How many times as wide as its particle a quad is drawn, for its halo. A mesh has none.
+		float Widened = 1.0f;
+
 		// For an emitter with `TrailOf`: the block whose particles it lays its own along,
 		// or `NO_SLOT` while that has none, and how many a second along each.
 		//
@@ -588,6 +591,10 @@ namespace engine::effects {
 		// where it is going. Random playback keeps that cell, while a randomized
 		// start uses it as the phase of an otherwise age-driven playback mode.
 		uint32_t Rotation = 0;
+
+		// How large it is drawn and how fast it was thrown, over what its emitter says.
+		// Set by the burst that made it, see `ParticleStart::Scale`.
+		float Scale = 1.0f;
 	};
 
 	// What one step did, for the panel and for a test.
@@ -641,6 +648,10 @@ namespace engine::effects {
 		// The `VisualEffect` that wants to know of each birth and death.
 		ecs::Entity Follower = ecs::NULL_ENTITY;
 		bool Placed = false;
+		// How deep inside others the `Follower` plays. Only it reads this.
+		uint8_t Depth = 0;
+		// Multiplies their size, their own speed and the shape they start on.
+		float Scale = 1.0f;
 	};
 
 	// A burst with a `ParticleStart`, from the ask until every machine that steps the
@@ -673,7 +684,7 @@ namespace engine::effects {
 	};
 
 	// The most bursts with a start in flight in one world.
-	inline constexpr size_t MAX_PARTICLE_BIRTHS = 1024;
+	inline constexpr size_t MAX_PARTICLE_BIRTHS = 4096;
 	// How long one is kept, in seconds: longer than a renderer goes without looking at
 	// a world it draws.
 	inline constexpr float PARTICLE_BIRTH_SECONDS = 0.5f;

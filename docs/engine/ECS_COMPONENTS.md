@@ -53,14 +53,14 @@ state until v0.19.
 | `effects.Decal` | 28 | 4 | yes | . | . | . | . | A single image projected onto one face of its parent BasePart, with colour, transparency and draw order. |
 | `effects.DecalFade` | 8 | 4 | yes | . | . | . | yes | How far one projected decal has faded in and for how long it has been enabled, kept by each machine that draws it. |
 | `effects.DecalPool` | 48 | 8 | yes | . | . | . | yes | Per-world singleton holding every stamp of a projected decal, oldest first, under one hard limit. |
-| `effects.EffectEvent` | 56 | 8 | yes | . | yes | . | . | One thing a visual effect does: to which of its parts, at what time or on which particle's birth or death, how often, for how long and how many. |
+| `effects.EffectEvent` | 80 | 8 | yes | . | yes | . | . | One thing a visual effect does: to which of its parts, at what time or on which particle's birth, life or death, how often, for how long and how many. |
 | `effects.EffectPlayback` | 32 | 8 | yes | . | . | . | yes | Whether a visual effect plays and since which tick, sent so that every machine sees the same one. |
-| `effects.EffectRuns` | 224 | 8 | yes | . | . | . | yes | Per-world singleton of what each playing effect has reached on this machine, the particles it follows and the lights it holds on. |
+| `effects.EffectRuns` | 384 | 8 | yes | . | . | . | yes | Per-world singleton of what each playing effect has reached on this machine, the particles it follows, and the lights, sounds and effects that are where a particle was. |
 | `effects.EmitterSlot` | 12 | 4 | yes | . | yes | . | yes | Which row of the particle pool's block table an emitter owns, kept on the emitter's own row so the per-frame passes read a column instead of a hash map. |
 | `effects.InterfaceEmitter` | 52 | 4 | yes | . | . | . | . | Makes an emitter one of the interface's: its box in the parent element, the shape and direction particles leave it in, their acceleration in pixels and how they blend. |
 | `effects.InterfaceEmitterSlot` | 16 | 4 | yes | . | yes | . | yes | What one machine has going for a 2D emitter: its block in the pool and the burst it was asked for. |
 | `effects.InterfaceParticles` | 680 | 8 | yes | . | . | . | yes | Per-world singleton pool of the interface's particles, stepped where the interface is compiled. |
-| `effects.ParticleEmitter` | 1328 | 8 | yes | . | yes | . | . | The authored settings of one particle emitter: size, colour, transparency and squash over a particle's life, the spawn shape and rate, and the material and flipbook facts. |
+| `effects.ParticleEmitter` | 1336 | 8 | yes | . | yes | . | . | The authored settings of one particle emitter: size, colour, transparency and squash over a particle's life, the spawn shape and rate, and the material and flipbook facts. |
 | `effects.ParticleMesh` | 40 | 4 | yes | . | . | . | . | Makes an emitter's particles solid meshes: the near and far mesh and their distances, the axis they turn about, roughness, metalness and whether they cast shadows. |
 | `effects.ParticleSystem` | 584 | 8 | yes | . | . | . | yes | Per-world singleton particle pool: the particle slots a step writes, the per-emitter blocks, the free lists that hand slots and blocks out, and last step's statistics. |
 | `effects.ProjectedDecal` | 144 | 4 | yes | . | . | . | . | A box that paints the surfaces inside it: colour, normal, roughness, metalness and glow, the fades by depth, angle, distance and time, which surfaces it takes, and how many stamps it allows. |
@@ -466,6 +466,7 @@ state until v0.19.
 | `scene.SoundLengths` | 64 | 8 | yes | . | . | . | . | Length in seconds of each clip this machine holds, filled by its host. Local and never saved. |
 | `scene.SoundPlayback` | 48 | 8 | yes | yes | . | . | . | Whether a sound plays and from where: a position, the tick it was at and the speed from there. Written on a play, pause, seek or speed change, so nothing crosses while a sound plays. |
 | `scene.SoundProgress` | 88 | 8 | yes | . | yes | . | . | What this machine has reported about a sound: its last playback, loops and loaded clip. Local and never saved. |
+| `scene.SoundSpot` | 12 | 4 | yes | . | . | . | . | The point a parentless copy of a sound is heard from, kept by the machine that plays it. Local and never saved. |
 | `scene.SpawnLocation` | 16 | 4 | yes | yes | . | . | . | On a spawn pad: which team colour it serves, whether it takes anyone regardless, and whether it is a spawn at all. `FindSpawn` reads all three. |
 | `scene.SplitCollisionCell` | 56 | 8 | yes | yes | . | . | yes | One cell of a split mesh collider: the owning part, the `EditableMesh` it names, and the revision and the fit it was cut at. Cells bake on their own, only when a body is near. |
 | `scene.SpringBoneChain` | 48 | 8 | yes | yes | . | . | . | A SpringBoneController's swing: gravity, stiffness back to the animated pose, damping, an angle limit and a blend weight for the bone chain its IKHierarchyChain names, and the SkinMesh part it dual-quaternion skins onto that chain. |
@@ -529,8 +530,8 @@ state until v0.19.
 | `scene.VirtualDeviceRegistry` | 224 | 8 | yes | . | . | . | yes | Resource: the virtual devices scripts and host bridges feed, with their definitions, committed values, status and recent changes, which each script runtime reads with a cursor. Never saved or sent. |
 | `scene.Visual` | 40 | 4 | yes | . | . | . | . | What a drawable looks like: mesh, tint, transparency, visibility, shadow casting, editor lock, and which mirror surface it shows. The draw-list walk reads it every frame. |
 | `scene.Volume` | 64 | 4 | yes | . | . | . | . | A placed participating medium: coloured, bounded density with extinction, falloff, noise and ray-march controls. `ResolveVolumes` copies enabled instances into a bounded value snapshot for the renderer. |
-| `scene.VolumeFieldSample` | 4 | 4 | . | . | . | . | yes | The density factor a field-sourced `Volume` last sampled, written each tick by `weather.volumes` and multiplied in by `ResolveVolumes`. Derived on both sides, so never saved or replicated. |
-| `scene.VolumeSource` | 16 | 8 | yes | . | . | . | . | On a `Volume`: the `WeatherCompute` whose sample at the volume's centre scales its density each tick, the channel read (fog, humidity, condensate, rain or debris) and a scale. A `WeatherVortex` shapes the medium point by point instead. |
+| `scene.VolumeFieldSample` | 4 | 4 | . | . | . | . | yes | The density factor a field-sourced `FogVolume` last sampled, written each tick by `weather.volumes` and multiplied in by `ResolveVolumes`. Derived on both sides, so never saved or replicated. |
+| `scene.VolumeSource` | 16 | 8 | yes | . | . | . | . | On a `FogVolume`: the `WeatherCompute` whose sample at the volume's centre scales its density each tick, the channel read (fog, humidity, condensate, rain or debris) and a scale. A `WeatherVortex` shapes the medium point by point instead. |
 | `scene.WaterAppearance` | 80 | 4 | yes | . | . | . | . | How a WaterBody looks: colour, absorption, foam, spray, refraction, caustics, the wet band on its shore, and how ground its waves left shines and dries. |
 | `scene.WaterBalance` | 24 | 4 | yes | . | . | . | . | What fills and empties a WaterBody: catchment, inflow, evaporation and the levels it stays between. |
 | `scene.WaterBody` | 56 | 4 | yes | . | . | . | . | A body of water: its shape, size, level, current, density and how hard it pushes. `engine::water` floats bodies in it and the renderer draws it. |
@@ -658,4 +659,4 @@ state until v0.19.
 
 ---
 
-554 components registered by the engine, 0 without a description.
+555 components registered by the engine, 0 without a description.

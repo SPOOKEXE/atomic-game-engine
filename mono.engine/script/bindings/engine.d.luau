@@ -1673,6 +1673,7 @@ declare Enum: {
 		Time: Enum_EffectTrigger,
 		ParticleBorn: Enum_EffectTrigger,
 		ParticleDied: Enum_EffectTrigger,
+		ParticleLived: Enum_EffectTrigger,
 	},
 	ElasticBehavior: {
 		WhenScrollable: Enum_ElasticBehavior,
@@ -2455,6 +2456,7 @@ declare Enum: {
 		River: Enum_WaterShape,
 		Simulated: Enum_WaterShape,
 		Terrain: Enum_WaterShape,
+		Box: Enum_WaterShape,
 	},
 	WaterWaveModel: {
 		Calm: Enum_WaterWaveModel,
@@ -3898,7 +3900,7 @@ declare extern type CloudShadows extends Instance with
 	UpdateSeconds: number
 end
 
-declare extern type Volume extends PVInstance with
+declare extern type FogVolume extends PVInstance with
 	Bounds: Vector3
 	Color: Color3
 	Density: number
@@ -4873,6 +4875,9 @@ declare extern type AuroraEffect extends Instance with
 	Speed: number
 end
 
+declare extern type WaterVolume extends WaterBody with
+end
+
 declare extern type ShaderScript extends Instance with
 	read CompileError: string
 	read Revision: number
@@ -5142,6 +5147,8 @@ declare extern type ParticleEmitter extends Instance with
 	FlipbookLayout: Enum_ParticleFlipbookLayout
 	FlipbookMode: Enum_ParticleFlipbookMode
 	FlipbookStartRandom: boolean
+	HaloSize: number
+	HaloStrength: number
 	Lifetime: NumberRange
 	LightEmission: number
 	LightInfluence: number
@@ -5304,9 +5311,15 @@ declare extern type EffectEvent extends Instance with
 	Count: number
 	Duration: number
 	Enabled: boolean
+	Every: number
 	FadeTime: number
+	FollowParticle: boolean
 	Interval: number
+	LifeShare: NumberRange
+	MaxDepth: number
 	Repeat: number
+	Scale: number
+	Skip: number
 	Source: Instance
 	Target: Instance
 	Time: number
@@ -9604,7 +9617,7 @@ type CreatableInstances = {
 	AtmosphereProcedural: AtmosphereProcedural,
 	CloudCompute: CloudCompute,
 	CloudShadows: CloudShadows,
-	Volume: Volume,
+	FogVolume: FogVolume,
 	PhysicalParticleField: PhysicalParticleField,
 	ShaderLens: ShaderLens,
 	GravitationalLens: GravitationalLens,
@@ -9665,6 +9678,7 @@ type CreatableInstances = {
 	FootLockController: FootLockController,
 	RaytraceOptions: RaytraceOptions,
 	AuroraEffect: AuroraEffect,
+	WaterVolume: WaterVolume,
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,
 	MaterialLayer: MaterialLayer,

@@ -31,7 +31,7 @@ read any other particle.
 | Shape of birth | `Shape` (`Box`, `Sphere`, `Cylinder`, `Disc`), `ShapeInOut`, `ShapeStyle` (`Volume`, `Surface`), `ShapePartial` | `ShapePartial` is the share that does not emit. |
 | Forces | `Acceleration`, `Drag`, `MaxSpeed`, `RadialAcceleration`, `TangentialAcceleration`, `NoiseStrength`, `NoiseFrequency`, `NoiseScrollSpeed` | `Drag` is the share of speed lost per second. |
 | Look over life | `Size`, `Color`, `Transparency`, `Squash` | Sequences. `Size` in metres, at most 64. |
-| Glow and light | `LightEmission`, `LightInfluence`, `Brightness`, `Additive` | `LightInfluence` 0 is fullbright, 1 takes world light. |
+| Glow and light | `LightEmission`, `LightInfluence`, `Brightness`, `Additive`, `HaloSize`, `HaloStrength` | `LightInfluence` 0 is fullbright, 1 takes world light. A halo is a glow in the same draw, for bright stars and not for masses. |
 | Soft edges | `DepthFade` (metres), `SoftParticles` | `DepthFade` fades into ground and water. `SoftParticles` only rounds an untextured square. |
 | Flipbook | `FlipbookLayout` (`Grid2x2` to `Grid64x64`), `FlipbookMode` (`Loop`, `OneShot`, `PingPong`, `Random`) | `FlipbookFramerate`, `FlipbookFrames`, `FlipbookStartRandom`. |
 | Facing | `Orientation`: `FacingCamera`, `FacingCameraWorldUp`, `VelocityParallel`, `VelocityPerpendicular` | Paint darts and drops pointing up. |
@@ -56,8 +56,11 @@ A `VisualEffect` is an `Attachment` whose parts sit under it, authored `Enabled 
 Each `EffectEvent` says what happens to one `Target`: an emitter bursts `Count` (or runs its
 `Rate` for `Duration`), a `Beam`, `Trail` or light is on for `Duration` then fades over
 `FadeTime`, a `ProjectedDecal` stamps, a `Sound` plays, a nested `VisualEffect` plays.
-`Trigger` is `Time`, `ParticleBorn` or `ParticleDied` (with `Source`), and `Time`, `Repeat`,
-`Interval`, `Chance` set when. `Play`, `Stop(clear)`, `AutoPlay`, `Looped`, `Duration`,
+`Trigger` is `Time`, `ParticleBorn`, `ParticleLived` (at `LifeShare`) or `ParticleDied` (with
+`Source`), and `Time`, `Repeat`, `Interval`, `Chance`, `Every`, `Skip` set when. A particle's
+event may target a whole `VisualEffect`: it plays at the particle, so effects form a graph
+(1 to 5 to 25). `Scale` multiplies along it, `MaxDepth` ends a loop, `FollowParticle` makes a
+light, sound or effect ride along. `Play`, `Stop(clear)`, `AutoPlay`, `Looped`, `Duration`,
 `TimeScale`; read `Playing`, `TimePosition`, `TimeLength`.
 
 ## Fields
@@ -85,8 +88,9 @@ Each `EffectEvent` says what happens to one `Target`: an emitter bursts `Count` 
 | Mesh particle triangles per picture | 4 million, then `FarMesh`, then dropped (`render.particles.mesh_made_far`, `mesh_cut`) |
 | Interface particles | 4096 per emitter, 32768 per world, in powers of two |
 | One effect event / events in one effect | 1000 particles / 1024 |
-| Followed births and deaths / lights at particles | 1024 / 32 per world |
-| Nested effects | 8 |
+| Followed particles / bursts at particles in one frame | 4096 / 4096 per world |
+| At particles: lights / sounds / effects | 32 / 32 / 2048 per world |
+| Nested effects | 8, or the `MaxDepth` of the event |
 
 Over a limit, particles are left out, never queued. Pools are per machine. `MaxParticles` 0
 derives the size from rates and lifetime.

@@ -6,6 +6,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Sounds.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
@@ -274,6 +275,12 @@ namespace engine::scene {
 			});
 			for (const auto &[entity, point] : attachments)
 				store.Set(entity, point);
+			std::vector<std::pair<Entity, SoundSpot>> spots;
+			store.Each<const SoundSpot>([&](Entity entity, const SoundSpot &spot) {
+				spots.emplace_back(entity, SoundSpot{spot.Position + delta});
+			});
+			for (const auto &[entity, spot] : spots)
+				store.Set(entity, spot);
 
 			if (auto *leases = store.ResourceMutable<StreamingLeases>())
 				for (StreamingLease &lease : leases->Leases)

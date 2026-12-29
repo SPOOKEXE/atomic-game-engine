@@ -160,6 +160,15 @@ namespace client {
 		return placement->Frame.Position;
 	}
 
+	namespace {
+		// Where a sound is heard from: a spot of its own, or its parent's place.
+		std::optional<engine::core::Vector3>
+		HeardAt(const engine::ecs::Store &store, engine::ecs::Entity sound) {
+			const auto *spot = store.Get<engine::scene::SoundSpot>(sound);
+			return spot != nullptr ? spot->Position : SoundPlace(store, store.ParentOf(sound));
+		}
+	}
+
 	engine::core::Vector3
 	DataFactoryListener(const engine::ecs::Store &store, engine::core::Vector3 fallback) {
 		const auto *active = store.Resource<engine::scene::ActiveCamera>();
@@ -509,7 +518,7 @@ namespace client {
 		}
 
 		// The parent a positional voice was built for, which still has a place.
-		const auto place = SoundPlace(store, store.ParentOf(instance));
+		const auto place = HeardAt(store, instance);
 		if (voice.Placement.IsValid() && place) {
 			engine::audio::EmitterPlacement where;
 			where.X = place->X;
@@ -618,7 +627,7 @@ namespace client {
 
 			// **Where it is heard from is its parent's**, which is the whole
 			// of the positional rule and is read here rather than stored.
-			const bool positional = SoundPlace(store, store.ParentOf(instance)).has_value();
+			const bool positional = HeardAt(store, instance).has_value();
 
 			if (existing != Voices.end() && (existing->second.Sound != sound.SoundId ||
 											 existing->second.Placement.IsValid() != positional)) {
@@ -721,7 +730,7 @@ namespace client {
 				continue;
 			const engine::scene::SoundPlayback playback = engine::scene::HeardPlayback(store, instance);
 			if (!(playback.Speed > 0.0f)) continue;
-			const bool positional = SoundPlace(store, store.ParentOf(instance)).has_value();
+			const bool positional = HeardAt(store, instance).has_value();
 			std::optional<Voice> made = Open(mixer, samples, positional, playback.Start);
 			if (!made) continue;
 			made->Sound = sound.SoundId;

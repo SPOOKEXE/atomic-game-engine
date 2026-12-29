@@ -55,7 +55,7 @@ It follows from the class of its `Target`:
 | `Beam`, `Trail`, a light | On for `Duration`, then out over `FadeTime`. |
 | `ProjectedDecal` | One stamp where the decal is. |
 | `Sound` | Played from its start. |
-| `VisualEffect` | Played whole. |
+| `VisualEffect` | Played whole, where it is or at a particle. |
 
 An event never writes to its target. A `Beam` is drawn at the brighter of what effects ask
 and its own `Enabled`, so author the parts off.
@@ -65,18 +65,74 @@ and its own `Enabled`, so author the parts off.
 `Trigger` is `Time` unless set: `Time` seconds in, `Repeat` times, `Interval` apart.
 `Chance` is how likely each one is.
 
-`ParticleBorn` and `ParticleDied` happen for each particle of `Source` that this effect
-asked for, at the place of that particle:
+`ParticleBorn`, `ParticleLived` and `ParticleDied` happen for each particle of `Source` that
+this effect asked for, at the place of that particle. `ParticleLived` is part of the way
+through its life, by `LifeShare`: 0.5 is half-way, and `NumberRange.new(0.3, 0.6)` gives
+each its own moment between the two.
 
 - An emitter's particles start there, with `VelocityInheritance` of its velocity.
 - A decal is stamped there and a light stands there.
-- A sound is heard from its own place.
-- A beam, a trail or another effect has one place, so nothing happens.
+- A sound is heard from there, wherever the `Sound` itself is.
+- A whole effect plays there, see below.
+- A beam or a trail has one place, so nothing happens.
 
-These chain: a shell dies into stars and one star in six dies into an ember.
+Three more settings of the event say for which particles, and how:
+
+| Setting | What it does |
+|---|---|
+| `Every`, `Skip` | Only one particle in `Every`, after leaving out the first `Skip`. Two events with `Every` 2 and `Skip` 0 and 1 share out a burst between two effects. |
+| `Chance` | How likely each of those is. |
+| `FollowParticle` | A light, a sound or an effect goes along with the particle. The light goes out with it. |
 
 Do not leave a `Source` running by itself with a `Rate`. Its own particles take the
 numbers the effect's are followed by, and the places drift apart.
+
+### Effects that start effects
+
+The `Target` of a particle's event may be a whole effect. It plays there once, with all its
+parts, and its own particles may start effects again. That is a graph: one shell bursts
+into five stars, each star into five, each of those into five.
+
+```luau
+local function pop(parent, count)
+	local effect = Instance.new("VisualEffect", parent)
+	local stars = Instance.new("ParticleEmitter", effect)
+	stars.Enabled = false
+	local burst = Instance.new("EffectEvent", effect)
+	burst.Target = stars
+	burst.Count = count
+	return effect, stars
+end
+
+local shell, first = pop(workspace, 5)
+local second, small = pop(shell, 5)
+
+-- Every star of the shell ends in the second effect, half the size.
+local split = Instance.new("EffectEvent", shell)
+split.Trigger = Enum.EffectTrigger.ParticleDied
+split.Source = first
+split.Target = second
+split.Scale = 0.5
+
+shell:Play()
+```
+
+- One star may start as many effects as it has events: a pop, a flash and a crackle.
+- `Scale` makes the started effect larger or smaller: how far its particles fly, their size
+  and how far its lights reach. Scales multiply along a chain. An event that puts a light at
+  a particle may have a `Scale` of its own, so a burst can light the ground from further up
+  than a light's `Range` goes.
+- An effect may start itself or one before it. `MaxDepth` ends that: the event happens only
+  at fewer than so many effects deep. Without it a chain ends at 8.
+- The effect that a particle starts plays once, whatever its `Looped` says, and
+  `Playing` stays false for it. `effect:Stop()` on the first one ends them all.
+- The particle's velocity is handed on, and each emitter takes its own
+  `VelocityInheritance` of it.
+- A parent makes no difference to what starts what. Keep the effects of one graph under the
+  first, so that it is cloned and saved as one.
+
+Numbers grow fast: 5 stars in 4 steps are 625 at the end. An emitter that has no
+`MaxParticles` makes room for all that one play can ask of it.
 
 ### Who sees it
 
@@ -92,8 +148,11 @@ An effect is for the eye. Nothing in a game's rules may wait for one.
 |---|---|
 | Particles from one event at once | 1,000 |
 | Enabled events with a `Target` in one effect. One with more does not play, and the log names it. | 1,024 |
-| Particles followed for births and deaths in a world | 1,024 |
-| Lights standing where particles were | 32 |
+| Particles followed for their births, lives and deaths in a world | 4,096 |
+| Lights at particles | 32 |
+| Sounds at particles | 32 |
+| Effects playing at particles | 2,048 |
+| Bursts at particles in one frame | 4,096 |
 | Effects inside effects | 8 deep |
 
 What does not fit is left out, never queued. An emitter makes room for one whole play, up
@@ -186,7 +245,8 @@ What burns is brighter than white, leaves something behind it and never looks qu
 **Brighter than white.** `Brightness` times `Color` may be any size, and `Color` may itself
 hold more than 1, so a `ColorSequence` is also a curve of brightness over a life. The hue
 stays as it is, and a `BloomEffect` whose `Threshold` is 1 puts the glow round it. No light
-falls on anything: that takes a `PointLight`.
+falls on anything: that takes a `PointLight`, which an event with `FollowParticle` can hang
+on a star.
 
 ```luau
 star.Additive = true
@@ -194,6 +254,12 @@ star.LightEmission = 1
 star.LightInfluence = 0
 star.Brightness = 20
 ```
+
+**A halo.** `HaloSize` puts a round glow about each particle, so many times as wide as the
+particle, and `HaloStrength` is how bright it is beside it. It is drawn with the particle,
+so it needs no bloom and no second emitter. It covers its square in area, so give it to a
+few hundred bright stars and not to a million sparks. A mesh particle has none, and it is
+missing in the pictures a `transparent-layer` node takes.
 
 **Trails along particles.** An emitter with `TrailOf` gives birth along the paths of
 another emitter's particles, `Rate` a second along each, wherever they fly. Those births

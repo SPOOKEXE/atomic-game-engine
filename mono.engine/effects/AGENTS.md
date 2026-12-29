@@ -71,9 +71,12 @@ number rules out.
   to a tick. Everything else is `EffectRuns`, which belongs to one machine.
 - `StepEffects` runs before `RefreshEmitters` on each machine that draws. A server does
   not run it.
-- Births and deaths are of particles the host follows itself, by `FollowBirth` and
+- Births, lives and deaths are of particles the host follows itself, by `FollowBirth` and
   `FollowStep`, which call what the pool's own step calls. Nothing is read back from the
   device. Change how a particle is born or moves and the followed ones follow.
+- An effect started by a particle is a row of `EffectRuns::Plays`, not a second playback. It
+  shares the authored rows through its `Plan` and has its own time, place and scale. Only
+  the first effect of a graph reserves room, for all that the graph can ask for.
 - A burst with a place of its own is a `ParticleBirths` row, read by the host step and by
   `particle-emission.comp`. A particle finds its row by its number among those asked for,
   so both count births in one order: the rate's first, then those asked for.

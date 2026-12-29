@@ -474,7 +474,17 @@ namespace engine::effects {
 		// Not `SoftParticles`: that rounds the outline of a picture without a texture and
 		// knows nothing of the scene. This works on any picture and leaves its outline.
 		float DepthFade = 0.0f;
+
+		// A round glow about each particle, in its own colour and drawn with it: how many
+		// times as wide as the particle, where 1 or less is none, and how bright beside it.
+		//@{
+		float HaloSize = 0.0f;
+		float HaloStrength = 0.25f;
+		//@}
 	};
+
+	// The widest a halo may be, in widths of its particle.
+	inline constexpr float MAX_HALO_SIZE = 64.0f;
 
 	// Where in its box a `ParticleEmitter2D` makes its particles.
 	//

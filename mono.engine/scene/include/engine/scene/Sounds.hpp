@@ -14,6 +14,7 @@
 // @tier L7 · shared
 
 #include <engine/core/Name.hpp>
+#include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/Components.hpp>
@@ -111,6 +112,12 @@ namespace engine::scene {
 		bool Disposable = false;
 
 		uint8_t Reserved[5] = {};
+	};
+
+	// A point in the world a sound is heard from instead of from its parent. Local and
+	// never saved: it stands on a copy that has no parent, see `PlaySoundCopy`.
+	struct SoundSpot {
+		core::Vector3 Position;
 	};
 
 	// What a client's own scripts changed on a sound the server made.

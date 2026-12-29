@@ -33,6 +33,7 @@ layout(set = 1, binding = 0) uniform Frame {
 	// The camera's own axes in world space, so a facing quad is two adds rather
 	// than an inverse per particle.
 	vec4 CameraRight;
+	// w: how many times as wide as its particle a quad is, so that its halo fits.
 	vec4 CameraUp;
 	vec4 CameraForward;
 
@@ -50,6 +51,9 @@ layout(set = 1, binding = 0) uniform Frame {
 layout(location = 0) out vec2 outTexCoord;
 layout(location = 1) out vec4 outColour;
 layout(location = 2) out vec3 outWorldPosition;
+// xy: where on the quad this is, in halves of the particle's own picture, so 1 is its edge.
+// z: the same at the edge of the quad, which is further out if there is a halo.
+layout(location = 3) out vec3 outAround;
 
 #include "particle-direction.glsl"
 #include "particle-thinning.glsl"
@@ -81,6 +85,11 @@ void main() {
 		shown = size.x / drawn.x * (size.y / drawn.y);
 		size = drawn;
 	}
+
+	// The quad takes in the halo as well, and the picture stays as big as it was.
+	float wide = max(frame.CameraUp.w, 1.0);
+	corner *= wide;
+	outAround = vec3(corner * 2.0, wide);
 
 	float turn = float(inRotationAndCell & 0xFFFFu) * (6.2831853 / 65536.0);
 	float sinTurn = sin(turn);

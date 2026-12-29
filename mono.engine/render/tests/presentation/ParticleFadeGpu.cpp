@@ -1,5 +1,5 @@
 // Where a particle's picture sinks into the ground or into water, a `DepthFade` takes the hard
-// line away.
+// line away. The halo about a particle fades with it.
 
 #include "../RenderFixture.hpp"
 
@@ -153,6 +153,33 @@ TEST_CASE("a particle fades in front of ground and of water", "[render][gpu][par
 	view.Camera.OrthographicSize = 8.0f;
 	check("ground-parallel");
 	view.Camera.Projection = scene::CameraProjection::Perspective;
+
+	// A small square with a halo: the glow lies on the square, thins out from its middle on and
+	// is seen beyond its edge, and the ground hides both.
+	{
+		const auto set = [&](const char *property, float value) {
+			REQUIRE(store.SetProperty(emitter, core::Name(property), &value, sizeof(value)));
+		};
+		store.GetMutable<effects::ParticleEmitter>(emitter)->Size = core::NumberSequence{1};
+		const auto bare = column("bare", 0.0f);
+		set("HaloSize", 4.0f);
+		set("HaloStrength", 0.5f);
+		const auto glowing = column("halo", 0.0f), faded = column("halo-soft", 2.0f);
+		const auto edge = size_t(std::ranges::find(bare, 0) - bare.begin());
+		REQUIRE(edge > 4);
+		REQUIRE(edge + 8 < bare.size());
+		CHECK(glowing[0] >= bare[0]);
+		CHECK(glowing[edge + 1] > 40);
+		CHECK(glowing[edge + 1] < bare[0]);
+		CHECK(glowing.back() == bare.back());
+		for (size_t row = edge + 1; row < glowing.size(); ++row) {
+			CHECK(glowing[row] <= glowing[row - 1]);
+			CHECK(faded[row] <= glowing[row]);
+		}
+		CHECK(faded[edge + 1] < glowing[edge + 1]);
+		set("HaloSize", 0.0f);
+		store.GetMutable<effects::ParticleEmitter>(emitter)->Size = core::NumberSequence{4};
+	}
 
 	// The water stands where the ground was, and the ground lies three metres under it.
 	rows[0].Frame.Position = {0, -5, 0};

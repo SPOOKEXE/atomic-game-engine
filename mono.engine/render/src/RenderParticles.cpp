@@ -102,6 +102,7 @@ namespace engine::render {
 				billboard, std::hypot(x, y, block.Solid ? x : 0.0f) * 0.5f + block.Curves.SizeSpread[sample]
 			);
 		}
+		billboard *= block.Widened;
 
 		if (!Finite(block.Frame.Position) || !Finite(block.Acceleration) || !Finite(spawn.Half) ||
 			!Finite(spawn.Inherited) || !std::isfinite(lifetime) || !std::isfinite(initialSpeed) ||
@@ -238,7 +239,7 @@ namespace engine::render {
 		// `occlusion-args.comp` has for its five-word draw command. The
 		// `static_assert`s below are what makes a change to the C++ side fail to
 		// build instead of failing to look right.
-		constexpr uint32_t PARTICLE_STATE_WORDS = 15;
+		constexpr uint32_t PARTICLE_STATE_WORDS = 16;
 		constexpr uint32_t PARTICLE_STATE_POSITION_WORD = 10;
 		constexpr uint32_t PARTICLE_EMITTER_WORDS = 7;
 
@@ -326,7 +327,7 @@ namespace engine::render {
 		// One burst that starts somewhere else, as `particle-emission.comp` reads it:
 		// its block and generation, its first request and how many, its place, and the
 		// velocity it adds.
-		constexpr uint32_t PARTICLE_BIRTH_WORDS = 10;
+		constexpr uint32_t PARTICLE_BIRTH_WORDS = 11;
 		constexpr uint32_t PARTICLE_BIRTH_PLACED = 1u << 31;
 
 		// How many block tables may be brought up to date in one frame.
@@ -750,10 +751,22 @@ namespace engine::render {
 		if (births.empty() || pool.BirthStaging == nullptr) return 0;
 		auto *words = static_cast<uint32_t *>(SDL_MapGPUTransferBuffer(Device, pool.BirthStaging, true));
 		if (words == nullptr) return 0;
-		uint32_t rows = 0;
+		// By block, as the shader searches them, and as asked for within one.
+		static thread_local std::vector<const effects::ParticleBirths *> ordered;
+		ordered.clear();
 		for (const effects::ParticleBirths &burst : births) {
 			const effects::ParticleStart &start = burst.Start;
-			if (!burst.Resolved || (!start.Placed && start.Velocity == core::Vector3{})) continue;
+			if (burst.Resolved &&
+				(start.Placed || start.Scale != 1.0f || !(start.Velocity == core::Vector3{})))
+				ordered.push_back(&burst);
+		}
+		std::ranges::stable_sort(ordered, {}, [](const effects::ParticleBirths *burst) {
+			return burst->Block;
+		});
+		uint32_t rows = 0;
+		for (const effects::ParticleBirths *each : ordered) {
+			const effects::ParticleBirths &burst = *each;
+			const effects::ParticleStart &start = burst.Start;
 			uint32_t *const row = words + rows++ * PARTICLE_BIRTH_WORDS;
 			row[0] = burst.Block;
 			row[1] = burst.Generation;
@@ -761,6 +774,7 @@ namespace engine::render {
 			row[3] = burst.Count | (start.Placed ? PARTICLE_BIRTH_PLACED : 0u);
 			PutVector(row, 4, start.Position);
 			PutVector(row, 7, start.Velocity);
+			row[10] = std::bit_cast<uint32_t>(start.Scale);
 		}
 		SDL_UnmapGPUTransferBuffer(Device, pool.BirthStaging);
 		return rows;
@@ -1320,6 +1334,7 @@ namespace engine::render {
 		struct ParticleUniforms {
 			PassClip ViewProjection;
 			glm::vec4 CameraRight;
+			// w: how many times as wide as its particle a quad is, for the halo.
 			glm::vec4 CameraUp;
 			glm::vec4 CameraForward;
 
@@ -1348,6 +1363,7 @@ namespace engine::render {
 			// along the lens.
 			glm::vec4 Ahead;
 			// x: one over the metres it fades over, or 0. yz: texels of the depth to a pixel.
+			// w: how bright the halo is beside its particle.
 			glm::vec4 Fade;
 		};
 
@@ -1398,7 +1414,8 @@ namespace engine::render {
 				   left.SoftParticles == right.SoftParticles && left.Texture == right.Texture &&
 				   left.FlipbookSide == right.FlipbookSide && left.ZOffset == right.ZOffset &&
 				   left.LightEmission == right.LightEmission && left.LightInfluence == right.LightInfluence &&
-				   left.DepthFade == right.DepthFade && left.Effect == right.Effect &&
+				   left.DepthFade == right.DepthFade && left.HaloSize == right.HaloSize &&
+				   left.HaloStrength == right.HaloStrength && left.Effect == right.Effect &&
 				   left.Shader == right.Shader;
 		}
 	}
@@ -1592,6 +1609,12 @@ namespace engine::render {
 						}
 						if (a.DepthFade != b.DepthFade) {
 							return a.DepthFade < b.DepthFade;
+						}
+						if (a.HaloSize != b.HaloSize) {
+							return a.HaloSize < b.HaloSize;
+						}
+						if (a.HaloStrength != b.HaloStrength) {
+							return a.HaloStrength < b.HaloStrength;
 						}
 						if (a.LightEmission != b.LightEmission) {
 							return a.LightEmission < b.LightEmission;
@@ -2240,6 +2263,10 @@ namespace engine::render {
 				static_cast<float>(state.Orientation),
 				particleWorld.DrawRuns[plan.FirstRun].Gone,
 			};
+			// The shader of a layer draws no halo, so its quads stay as small as the picture.
+			uniforms.CameraUp.w = layer == TransparentLayerPhase::None && state.HaloStrength > 0.0f
+									  ? std::max(state.HaloSize, 1.0f)
+									  : 1.0f;
 			SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
 
 			const core::Name textureOwner = ParticleTextureOwner(
@@ -2282,6 +2309,7 @@ namespace engine::render {
 				material.Ahead = behind->Ahead;
 				material.Fade = glm::vec4{1.0f / state.DepthFade, behind->TexelsPerPixel, 0.0f};
 			}
+			material.Fade.w = state.HaloStrength;
 			SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
 			// Local lights and their shadow atlas sit after the transparent
 			// layer's capture block and samplers when those are bound.

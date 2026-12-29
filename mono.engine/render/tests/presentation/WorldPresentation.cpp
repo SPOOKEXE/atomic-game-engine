@@ -11,6 +11,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/effects/Registration.hpp>
+#include <engine/effects/VisualEffects.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/render/Renderer.hpp>
@@ -622,6 +623,25 @@ TEST_CASE(
 	REQUIRE(drawn.size() == 1);
 	CHECK(drawn.front().Source == parts[0].Id);
 	CHECK(render::CollectLights(store, {}, {}, lights) == 1);
+
+	// An effect that puts the same lamp at a particle lights that place too, and with a scale
+	// it reaches further and is as bright from there.
+	effects::EffectRuns runs;
+	runs.Flashes.push_back(
+		{.Light = store.FindFirstChild(parts[0], "Lamp"),
+		 .Position = {0.0f, 50.0f, 0.0f},
+		 .Duration = 1.0f,
+		 .Scale = 3.0f}
+	);
+	store.SetResource(std::move(runs));
+	REQUIRE(render::CollectLights(store, {}, {}, lights) == 2);
+	const auto raised = std::ranges::find_if(lights, [](const render::SceneLight &light) {
+		return light.Position.Y == 50.0f;
+	});
+	REQUIRE(raised != lights.end());
+	CHECK(raised->Range == 24.0f);
+	CHECK(raised->Colour.R > 8.9f * lights[raised == lights.begin() ? 1 : 0].Colour.R);
+	store.SetResource(effects::EffectRuns{});
 
 	// A ViewportFrame draws its own contents and the world does not.
 	REQUIRE(store.SetParent(parts[1], viewport));

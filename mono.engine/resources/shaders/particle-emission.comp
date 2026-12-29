@@ -8,7 +8,7 @@
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
-const uint STATE_WORDS = 15u;
+const uint STATE_WORDS = 16u;
 const uint STATE_VELOCITY = 0u;
 const uint STATE_AGE = 3u;
 const uint STATE_LIFETIME = 4u;
@@ -18,6 +18,7 @@ const uint STATE_SEED = 9u;
 const uint STATE_POSITION = 10u;
 const uint STATE_GENERATION = 13u;
 const uint STATE_ROTATION = 14u;
+const uint STATE_SCALE = 15u;
 
 // How many numbers each source particle has for those of a trail laid along it.
 const uint TRAIL_NUMBERS = 4096u;
@@ -69,14 +70,14 @@ const uint EMITTER_PHASE_PENDING = 4u;
 const uint EMITTER_FIRST = 5u;
 const uint EMITTER_CAPACITY = 6u;
 
-const uint BIRTH_WORDS = 10u;
+const uint BIRTH_WORDS = 11u;
 const uint BIRTH_PLACED = 1u << 31u;
 
 layout(set = 0, binding = 0) readonly buffer Work { uint words[]; } work_;
 layout(set = 0, binding = 1) readonly buffer Params { uint words[]; } params;
 // A burst that starts somewhere else than its emitter: block, generation, the first
-// of its requests, how many with `BIRTH_PLACED` when the point counts, the point, and
-// the velocity it adds.
+// of its requests, how many with `BIRTH_PLACED` when the point counts, the point, the
+// velocity it adds, and how large and fast its particles are. In the order of the blocks.
 layout(set = 0, binding = 2) readonly buffer Births { uint words[]; } births;
 layout(set = 1, binding = 0) buffer States { uint words[]; } states;
 layout(set = 1, binding = 1) buffer Emitters { uint words[]; } emitters;
@@ -267,6 +268,7 @@ void Spawn(uint base, uint row, uint emitter, uint particle, uint generation) {
 	states.words[stateAt + STATE_POSITION + 1u] = floatBitsToUint(position.y);
 	states.words[stateAt + STATE_POSITION + 2u] = floatBitsToUint(position.z);
 	states.words[stateAt + STATE_GENERATION] = generation;
+	states.words[stateAt + STATE_SCALE] = floatBitsToUint(1.0);
 
 	float degrees = Between(base, PARAM_ROTATION_RANGE, emitter, particle, 12u);
 	uint rotation = uint(fract(degrees / 360.0 + 1.0) * 65535.0) & 0xFFFFu;
@@ -286,9 +288,38 @@ void Spawn(uint base, uint row, uint emitter, uint particle, uint generation) {
 	states.words[stateAt + STATE_ROTATION] = rotation;
 }
 
+vec3 StateVector(uint at) {
+	return vec3(
+		uintBitsToFloat(states.words[at]),
+		uintBitsToFloat(states.words[at + 1u]),
+		uintBitsToFloat(states.words[at + 2u])
+	);
+}
+
+void SetStateVector(uint at, vec3 value) {
+	states.words[at] = floatBitsToUint(value.x);
+	states.words[at + 1u] = floatBitsToUint(value.y);
+	states.words[at + 2u] = floatBitsToUint(value.z);
+}
+
+// Makes a newborn smaller or larger than its emitter says. The host's copy has its name.
+void Resize(uint base, uint row, float scale) {
+	if (scale == 1.0) return;
+	uint stateAt = row * STATE_WORDS;
+	vec3 inherited = ParamVector(base, PARAM_INHERITED);
+	vec3 offset = StateVector(stateAt + STATE_OFFSET) * scale;
+	states.words[stateAt + STATE_SCALE] = floatBitsToUint(scale);
+	SetStateVector(
+		stateAt + STATE_VELOCITY, inherited + (StateVector(stateAt + STATE_VELOCITY) - inherited) * scale
+	);
+	SetStateVector(stateAt + STATE_OFFSET, offset);
+	SetStateVector(stateAt + STATE_POSITION, ParamVector(base, PARAM_POSITION) + TurnedBy(ParamTurn(base), offset));
+}
+
 // Moves a newborn to where its burst starts. `PlaceBirth` is the host's copy.
 void Place(uint base, uint row, uint burst) {
 	uint stateAt = row * STATE_WORDS;
+	Resize(base, row, uintBitsToFloat(births.words[burst + 10u]));
 	vec3 velocity = vec3(
 		uintBitsToFloat(births.words[burst + 7u]),
 		uintBitsToFloat(births.words[burst + 8u]),
@@ -312,20 +343,6 @@ void Place(uint base, uint row, uint burst) {
 		at = stateAt + STATE_OFFSET + axis;
 		states.words[at] = floatBitsToUint(uintBitsToFloat(states.words[at]) + offset[axis]);
 	}
-}
-
-vec3 StateVector(uint at) {
-	return vec3(
-		uintBitsToFloat(states.words[at]),
-		uintBitsToFloat(states.words[at + 1u]),
-		uintBitsToFloat(states.words[at + 2u])
-	);
-}
-
-void SetStateVector(uint at, vec3 value) {
-	states.words[at] = floatBitsToUint(value.x);
-	states.words[at + 1u] = floatBitsToUint(value.y);
-	states.words[at + 2u] = floatBitsToUint(value.z);
 }
 
 // Lays one trail's births of this step along one of its source's particles. `LayTrail` in
@@ -376,6 +393,8 @@ void LayTrail(uint base, uint first, uint row) {
 		float ahead = when - from;
 		uint at = lane + birth % each;
 		Spawn(base, at, owner, particle, ParamUint(base, PARAM_GENERATION));
+		// A small star leaves a small trail.
+		Resize(base, at, uintBitsToFloat(states.words[along + STATE_SCALE]));
 		uint stateAt = at * STATE_WORDS;
 		vec3 own = StateVector(stateAt + STATE_VELOCITY) + velocity * inheritance;
 		SetStateVector(stateAt + STATE_VELOCITY, own);
@@ -477,9 +496,15 @@ void main() {
 	// The requested ones are the last born, in the order they were asked for. A burst is
 	// listed for a while and its requests are new only once.
 	uint bursts = uint(step_.Delta.z);
-	for (uint at = 0u; at < bursts; at++) {
+	uint at = 0u;
+	for (uint end = bursts; requested > 0u && at < end;) {
+		uint middle = (at + end) / 2u;
+		if (births.words[middle * BIRTH_WORDS] < block) at = middle + 1u;
+		else end = middle;
+	}
+	for (; requested > 0u && at < bursts && births.words[at * BIRTH_WORDS] == block; at++) {
 		uint burst = at * BIRTH_WORDS;
-		if (births.words[burst] != block || births.words[burst + 1u] != generation) continue;
+		if (births.words[burst + 1u] != generation) continue;
 		uint from = max(births.words[burst + 2u], handledRequests);
 		uint count = births.words[burst + 3u] & ~BIRTH_PLACED;
 		uint to = min(births.words[burst + 2u] + count, requestedTotal);

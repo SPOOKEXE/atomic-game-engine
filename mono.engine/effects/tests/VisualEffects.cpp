@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <limits>
@@ -375,6 +376,184 @@ TEST_CASE("a particle's birth and death start things where it is", "[effects][ev
 	CHECK(stamps.size() <= marks);
 }
 
+TEST_CASE("stars burst into stars that burst into stars", "[effects][events][graph]") {
+	const bool device = GENERATE(false, true);
+	CAPTURE(device);
+	World world(device);
+	// A pop is five stars and a spark, and each star that dies is another pop, half as large.
+	// The pop stands beside the effect that plays it, as it may be used by several.
+	const Entity pop = world.Make("VisualEffect", world.Part);
+	const auto under =
+		[&](Entity effect, Entity target, EffectTrigger trigger, Entity source) -> EffectEvent & {
+		auto &event = *world.Rows.GetMutable<EffectEvent>(world.Make("EffectEvent", effect));
+		event.Target = target;
+		event.Trigger = trigger;
+		event.Source = source;
+		return event;
+	};
+	const auto emitter = [&](Entity effect, float life, float speed) {
+		const Entity made = world.Make("ParticleEmitter", effect);
+		auto &settings = *world.Rows.GetMutable<ParticleEmitter>(made);
+		settings.Enabled = false;
+		settings.Rate = 0.0f;
+		settings.Lifetime = NumberRange{life, life};
+		settings.Speed = NumberRange{speed, speed};
+		settings.Shape = effects::ParticleShape::Sphere;
+		return made;
+	};
+	const Entity shell = emitter(world.Effect, 0.2f, 0.0f);
+	const Entity stars = emitter(pop, 0.5f, 8.0f), late = emitter(pop, 50.0f, 0.0f);
+	world.Event(shell, 0.0f).Count = 1;
+	under(world.Effect, pop, EffectTrigger::ParticleDied, shell);
+	under(pop, stars, EffectTrigger::Time, ecs::NULL_ENTITY).Count = 5;
+	{
+		EffectEvent &again = under(pop, pop, EffectTrigger::ParticleDied, stars);
+		again.Scale = 0.5f;
+		again.MaxDepth = 3;
+	}
+	// Each pop has a clock of its own.
+	{
+		EffectEvent &spark = under(pop, late, EffectTrigger::Time, ecs::NULL_ENTITY);
+		spark.Time = 0.25f;
+		spark.Count = 1;
+	}
+
+	REQUIRE(effects::PlayEffect(world.Rows, world.Effect));
+	world.Tick();
+	const auto &runs = *world.Rows.Resource<EffectRuns>();
+	const auto &system = *world.Rows.Resource<ParticleSystem>();
+	// Followed ones are all the stars there are, on either kind of pool.
+	size_t most[3] = {};
+	std::map<float, size_t> scales;
+	for (int tick = 0; tick < 150; ++tick) {
+		world.Tick();
+		size_t count = 0;
+		for (const auto &particle : runs.Particles)
+			if (particle.Emitter == stars) {
+				count++;
+				CHECK(particle.State.Scale == std::pow(0.5f, static_cast<float>(particle.Depth - 1)));
+				CHECK(particle.State.Velocity.Magnitude() == Catch::Approx(8.0f * particle.State.Scale));
+				most[particle.Depth - 1] = std::max(most[particle.Depth - 1], count);
+			}
+		if (!device && tick % 10 == 0)
+			for (const auto &particle : world.Particles(stars))
+				scales[particle.Scale]++;
+	}
+	CHECK(most[0] == 5);
+	CHECK(most[1] == 25);
+	CHECK(most[2] == 125);
+	CHECK(runs.Refused == 0);
+	CHECK(runs.Particles.empty());
+	CHECK(runs.Plays.empty());
+	if (!device) {
+		CHECK(scales.size() == 3);
+		// One spark for each of the 1 + 5 + 25 pops, where its star died.
+		CHECK(world.LiveOf(late) == 31);
+	}
+	// Room was made for all of it before the first of it was asked for.
+	CHECK(system.Reserved.at(stars.Id) == 2 * (5 + 25 + 125));
+	CHECK(system.Reserved.at(late.Id) == 2 * (1 + 5 + 25));
+
+	// An unbounded circle ends at the depth limit and at the limits of a world.
+	world.Rows.EachChild(pop, [&](Entity child) {
+		if (const auto *event = world.Rows.Get<EffectEvent>(child); event != nullptr && event->MaxDepth == 3)
+			world.Rows.GetMutable<EffectEvent>(child)->MaxDepth = 0;
+	});
+	world.Rows.GetMutable<ParticleEmitter>(stars)->MaxParticles = 1000;
+	world.Rows.GetMutable<ParticleEmitter>(late)->MaxParticles = 1000;
+	REQUIRE(effects::PlayEffect(world.Rows, world.Effect));
+	size_t deepest = 0;
+	for (int tick = 0; tick < 60 * 6; ++tick) {
+		world.Tick();
+		for (const auto &particle : runs.Particles)
+			deepest = std::max(deepest, static_cast<size_t>(particle.Depth));
+	}
+	CHECK(deepest >= 4);
+	CHECK(deepest < effects::MAX_EFFECT_DEPTH);
+	CHECK(runs.Particles.empty());
+	CHECK(runs.Plays.empty());
+	CHECK_FALSE(effects::EffectPlaying(world.Rows, world.Effect));
+
+	// Ended with `clear` in the middle, nothing of the whole web goes on.
+	REQUIRE(effects::PlayEffect(world.Rows, world.Effect));
+	world.Tick(50);
+	CHECK(runs.Particles.size() >= 5);
+	REQUIRE(effects::StopEffect(world.Rows, world.Effect, true));
+	world.Tick(2);
+	CHECK(runs.Particles.empty());
+	CHECK(runs.Plays.empty());
+}
+
+TEST_CASE(
+	"events share out a burst, meet a particle in mid life and go along with it", "[effects][events][graph]"
+) {
+	World world;
+	const Entity stars = world.Emitter(1.0f);
+	{
+		auto &settings = *world.Rows.GetMutable<ParticleEmitter>(stars);
+		settings.Speed = NumberRange{6.0f, 6.0f};
+		settings.EmissionDirection = scene::NormalId::Top;
+	}
+	world.Event(stars, 0.0f).Count = 8;
+	std::array<Entity, 3> kinds{};
+	for (int at = 0; at < 3; ++at) {
+		kinds[static_cast<size_t>(at)] = world.Emitter(50.0f);
+		EffectEvent &event = world.Event(kinds[static_cast<size_t>(at)], 0.0f);
+		event.Trigger = EffectTrigger::ParticleLived;
+		event.Source = stars;
+		event.Count = 1;
+		event.Every = 3;
+		event.Skip = at;
+		event.LifeShare = {0.5f, 0.5f};
+	}
+	// One star of the eight has a lamp and a sound that ride on it.
+	const Entity lamp = world.Make("PointLight", world.Effect), sound = world.Make("Sound", world.Effect);
+	for (const Entity target : {lamp, sound}) {
+		EffectEvent &event = world.Event(target, 0.0f);
+		event.Trigger = EffectTrigger::ParticleBorn;
+		event.Source = stars;
+		event.Every = 8;
+		event.Duration = 10.0f;
+		event.FadeTime = 0.1f;
+		event.FollowParticle = true;
+		event.Scale = 2.5f;
+	}
+	REQUIRE(effects::PlayEffect(world.Rows, world.Effect));
+	world.Tick();
+	const auto &runs = *world.Rows.Resource<EffectRuns>();
+	world.Tick(20);
+	CHECK(world.LiveOf(kinds[0]) == 0);
+	REQUIRE(runs.Flashes.size() == 1);
+	REQUIRE(runs.Voices.size() == 1);
+	REQUIRE(runs.Particles.size() == 8);
+	const Vector3 star = runs.Particles.front().State.Position;
+	CHECK(star.Y > PlaceOf(world).Y + 1.0f);
+	CHECK(runs.Flashes[0].Position == star);
+	CHECK(runs.Flashes[0].Scale == 2.5f);
+	const Entity copy = runs.Voices[0].Copy;
+	CHECK(copy != sound);
+	CHECK(world.Rows.Get<scene::SoundSpot>(copy)->Position == star);
+	CHECK_FALSE(scene::SoundPlaying(world.Rows, sound));
+
+	// Eight among three is three, three and two, all where their star was half way up.
+	world.Tick(20);
+	CHECK(world.LiveOf(kinds[0]) == 3);
+	CHECK(world.LiveOf(kinds[1]) == 3);
+	CHECK(world.LiveOf(kinds[2]) == 2);
+	for (const Entity kind : kinds)
+		for (const auto &particle : world.Particles(kind))
+			CHECK(particle.Position.Y == Catch::Approx(PlaceOf(world).Y + 3.0f).margin(0.25f));
+
+	// The lamp goes out with its star, long before its own ten seconds.
+	world.Tick(40);
+	CHECK(runs.Particles.empty());
+	CHECK(runs.Flashes.empty());
+	REQUIRE(effects::StopEffect(world.Rows, world.Effect));
+	world.Tick();
+	CHECK(runs.Voices.empty());
+	CHECK_FALSE(world.Rows.Alive(copy));
+}
+
 TEST_CASE("an effect's parts are where the part it is on is, however deep", "[effects][events]") {
 	World world;
 	const auto offset = [&](Entity point, const Vector3 &by) {
@@ -541,10 +720,38 @@ TEST_CASE("effects keep every authored field across a file", "[effects][events]"
 	EffectEvent event{
 		Entity{11}, Entity{12}, 1.0f, 2, 3.0f, 4.0f, 5.0f, 6, 0.7f, 0.8f, EffectTrigger::ParticleDied, false
 	};
+	event.FollowParticle = true;
+	event.Every = 3;
+	event.Skip = 2;
+	event.Scale = 0.5f;
+	event.MaxDepth = 4;
+	event.LifeShare = {0.25f, 0.75f};
 	const EffectEvent back = trip("effects.EffectEvent", event);
 	CHECK(back.Source == Entity{12});
 	CHECK(back.Trigger == EffectTrigger::ParticleDied);
 	CHECK(back.Count == 6);
+	CHECK(back.FollowParticle);
+	CHECK(back.Every == 3);
+	CHECK(back.Skip == 2);
+	CHECK(back.Scale == 0.5f);
+	CHECK(back.MaxDepth == 4);
+	CHECK(back.LifeShare == NumberRange{0.25f, 0.75f});
+
+	// A row from before those fields is as long as its first ones, and has their defaults.
+	{
+		core::ByteWriter written;
+		effects::WriteEffectEvents(written, &event, 1);
+		std::vector<std::byte> older(written.Bytes().begin(), written.Bytes().end() - 25);
+		older[0] = std::byte{1};
+		core::ByteReader reader(older);
+		EffectEvent read;
+		effects::ReadEffectEvents(reader, &read, 1);
+		CHECK_FALSE(reader.Failed());
+		CHECK(reader.Remaining() == 0);
+		CHECK(read.Count == 6);
+		CHECK(read.Every == 1);
+		CHECK(read.Scale == 1.0f);
+	}
 
 	// A trigger this build does not know never fires.
 	core::ByteWriter bytes;
@@ -707,8 +914,13 @@ TEST_CASE("an effect's rows are held to what a script may set", "[effects][event
 		 {&EffectEvent::Duration, "Duration"},
 		 {&EffectEvent::FadeTime, "FadeTime"},
 		 {&EffectEvent::Chance, "Chance"},
-		 {&EffectEvent::VelocityInheritance, "VelocityInheritance"}},
-		{{&EffectEvent::Repeat, "Repeat"}, {&EffectEvent::Count, "Count"}}
+		 {&EffectEvent::VelocityInheritance, "VelocityInheritance"},
+		 {&EffectEvent::Scale, "Scale"}},
+		{{&EffectEvent::Repeat, "Repeat"},
+		 {&EffectEvent::Count, "Count"},
+		 {&EffectEvent::Every, "Every"},
+		 {&EffectEvent::Skip, "Skip"},
+		 {&EffectEvent::MaxDepth, "MaxDepth"}}
 	);
 }
 

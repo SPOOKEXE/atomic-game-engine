@@ -78,7 +78,7 @@ namespace engine::render {
 					0.0f,
 					effects::MAX_PARTICLE_SIZE
 				);
-				ball.Area += narrow * tall / static_cast<float>(EACH);
+				ball.Area += narrow * tall * block.Widened * block.Widened / static_cast<float>(EACH);
 			}
 			if (!std::isfinite(ball.Area)) return cloud;
 

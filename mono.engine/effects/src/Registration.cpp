@@ -126,13 +126,18 @@ namespace engine::effects {
 				writer.WriteBool(emitter.Enabled);
 				writer.WriteBool(emitter.Additive);
 				// The second bit says that a fade follows, the third that what flickers, is even
-				// or trails does, so an emitter without them is written as it was before them.
+				// or trails does and the fourth that a halo does, so an emitter without them is
+				// written as it was before them.
 				const bool fades = emitter.DepthFade > 0.0f;
 				const ParticleEmitter plain;
 				const bool more = emitter.Flicker != plain.Flicker ||
 								  emitter.FlickerRate != plain.FlickerRate || emitter.EvenCount != 0 ||
 								  emitter.EvenTurned || emitter.TrailOf != ecs::NULL_ENTITY;
-				writer.WriteUInt8((emitter.SoftParticles ? 1 : 0) | (fades ? 2 : 0) | (more ? 4 : 0));
+				const bool halo =
+					emitter.HaloSize != plain.HaloSize || emitter.HaloStrength != plain.HaloStrength;
+				writer.WriteUInt8(
+					(emitter.SoftParticles ? 1 : 0) | (fades ? 2 : 0) | (more ? 4 : 0) | (halo ? 8 : 0)
+				);
 				if (fades) writer.WriteFloat(emitter.DepthFade);
 				if (more) {
 					writer.WriteFloat(emitter.Flicker);
@@ -140,6 +145,10 @@ namespace engine::effects {
 					writer.WriteInt32(emitter.EvenCount);
 					writer.WriteBool(emitter.EvenTurned);
 					writer.WriteUInt64(emitter.TrailOf.Id);
+				}
+				if (halo) {
+					writer.WriteFloat(emitter.HaloSize);
+					writer.WriteFloat(emitter.HaloStrength);
 				}
 			}
 		}
@@ -209,6 +218,10 @@ namespace engine::effects {
 					emitter.EvenCount = std::clamp(reader.ReadInt32(), 0, MAX_EVEN_COUNT);
 					emitter.EvenTurned = reader.ReadBool();
 					emitter.TrailOf = ecs::Entity{reader.ReadUInt64()};
+				}
+				if ((soft & 8) != 0) {
+					number(emitter.HaloSize, 0.0f, MAX_HALO_SIZE);
+					number(emitter.HaloStrength, 0.0f, 100.0f);
 				}
 			}
 		}
@@ -366,6 +379,8 @@ namespace engine::effects {
 					particle.State.Position = particle.State.Position + delta;
 				for (EffectRuns::Flash &flash : runs->Flashes)
 					flash.Position = flash.Position + delta;
+				for (EffectRuns::Placed &placed : runs->Plays)
+					placed.Position = placed.Position + delta;
 			}
 			if (auto *decals = store.ResourceMutable<DecalPool>()) {
 				for (DecalStamp &stamp : decals->Stamps)
@@ -525,14 +540,14 @@ namespace engine::effects {
 		 "Per-world singleton holding every stamp of a projected decal, oldest first, under one hard limit.",
 		 true},
 		{"effects.EffectEvent",
-		 "One thing a visual effect does: to which of its parts, at what time or on which particle's birth "
-		 "or death, how often, for how long and how many."},
+		 "One thing a visual effect does: to which of its parts, at what time or on which particle's birth, "
+		 "life or death, how often, for how long and how many."},
 		{"effects.EffectPlayback",
 		 "Whether a visual effect plays and since which tick, sent so that every machine sees the same one.",
 		 true},
 		{"effects.EffectRuns",
 		 "Per-world singleton of what each playing effect has reached on this machine, the particles it "
-		 "follows and the lights it holds on.",
+		 "follows, and the lights, sounds and effects that are where a particle was.",
 		 true},
 		{"effects.EmitterSlot",
 		 "Which row of the particle pool's block table an emitter owns, kept on the emitter's own row so the "
