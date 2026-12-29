@@ -94,6 +94,7 @@ RENDERING:
 - [x] docs/system-plans/fireworks-particle-upgrade.md
 - [_] screenspace scattering and baking static scenes
 - [_] WaterVolume which is a cube of water, also terrain can paint same water
+- [_] Imposter Syndrome - more realistic 2-face LODs with realistic simplified rendering using pre-baked atlases (interpolate betwee bakes at approximations) (https://www.youtube.com/watch?v=qBPuZ-1StZc, also in game engine folder on drive).
 
 PIPELINES:
 - [x] [asset-pipelines](docs/system-plans/asset-pipelines.md)
@@ -117,6 +118,23 @@ EXPORT-GAME:
 - [x] when server starts, list info in a terminal like IP, port, etc.
 - [x] when cdn starts, list info in a terminal like IP, port, key, etc.
 - [_] prove one full installer download, once a published release carries the per-component archives (v0.27.0 has none)
+
+BROWSER CLIENT (`mono.browserclient`, [plan](docs/system-plans/browser-client.md)): play on a server from a web page,
+with the desktop client compiled to WebAssembly and drawn with WebGPU.
+- [_] S1: the desktop client draws through SDL's WebGPU driver, with every built-in shader made into WGSL by the build, and its pictures match Vulkan's. Needs SDL 3.6.
+- [_] S2: the same client in a page with one local world, mouse and keyboard, in desktop Chrome and Edge.
+- [_] S3: servers take browser players over WebTransport on the port they already have, as an option that is off by default.
+- [_] S4: joining: links, the public server list over HTTPS, one page build for each release, and a clear reason for each refusal.
+- [_] S5: the rest of the desktop client: game shaders, sound, gamepad, text input, clipboard, saved settings and a content cache.
+- [_] S6: Safari and Firefox, three rounds of optimisation against the plan's budgets, and traced light where the device allows it.
+- [_] S7: release: the hosted page, a smoke test in CI, and a guide.
+- [_] security audit of the WebTransport, HTTP/3 and certificate code on the server, then browser players are on by default.
+
+DEMO:
+- [_] Was thinking of making a "foilage" and "forest" test world based on `[Chlorophyll Engine] 10M Trees - 15km² Test` video.
+- [_] Was thinking for the `Screen Space Shadows and Micro Shadows test in the forest demo` and level-of-detail shadow system and adding it to the forest demo and engine as a whole too.
+- [_] Also `Custom Engine Forest Showcase [uR5EvBWxN14].webm` is another great demo.
+- [_] Building upon every demo idea listed above, I want to make a demo that generates realistic survival configurable islands with 7 days to die modular generation but super high quality realism. Trees, plants, grass, bushes, water, etc. They will all be polished. GPU driven interactable and non-interactable vegetation, seed-based, full gpu resident, bush trails (when things move through bushes leave trail), wind shaking in bushes and trees and whatnot, sunlight casting shadows in trees, water and foam on water, sun reflection in water, different sounds around those, smoothly mixing terrain/ground (seed-based, gpu mixing), etc.
 
 ### v0.29
 
@@ -153,28 +171,6 @@ ENGINE:
 - [_] docs/system-plans/procedural-generation.md
 - [_] docs/system-plans/vfx-system.md
 - [_] ability to change the "worlds gravity" for an entity. i.e. roblox gravity controller module but native and rotates character and whatnot. 'gravity controller' of sorts.
-- [_] Imposter Syndrome - more realistic 2-face LODs with realistic simplified rendering using pre-baked atlases (interpolate betwee bakes at approximations) (https://www.youtube.com/watch?v=qBPuZ-1StZc, also in game engine folder on drive).
-
-BROWSER CLIENT (`mono.browserclient`, [plan](docs/system-plans/browser-client.md)): play on a server from a web page,
-with the desktop client compiled to WebAssembly and drawn with WebGPU.
-- [_] S1: the desktop client draws through SDL's WebGPU driver, with every built-in shader made into WGSL by the build, and its pictures match Vulkan's. Needs SDL 3.6.
-- [_] S2: the same client in a page with one local world, mouse and keyboard, in desktop Chrome and Edge.
-- [_] S3: servers take browser players over WebTransport on the port they already have, as an option that is off by default.
-- [_] S4: joining: links, the public server list over HTTPS, one page build for each release, and a clear reason for each refusal.
-- [_] S5: the rest of the desktop client: game shaders, sound, gamepad, text input, clipboard, saved settings and a content cache.
-- [_] S6: Safari and Firefox, three rounds of optimisation against the plan's budgets, and traced light where the device allows it.
-- [_] S7: release: the hosted page, a smoke test in CI, and a guide.
-- [_] security audit of the WebTransport, HTTP/3 and certificate code on the server, then browser players are on by default.
-
-DEMO:
-- [_] Was thinking of making a "foilage" and "forest" test world based on `[Chlorophyll Engine] 10M Trees - 15km² Test` video.
-- [_] Was thinking for the `Screen Space Shadows and Micro Shadows test in the forest demo` and level-of-detail shadow system and adding it to the forest demo and engine as a whole too.
-- [_] Also `Custom Engine Forest Showcase [uR5EvBWxN14].webm` is another great demo.
-- [_] Building upon every demo idea listed above, I want to make a demo that generates realistic survival configurable islands with 7 days to die modular generation but super high quality realism. Trees, plants, grass, bushes, water, etc. They will all be polished. GPU driven interactable and non-interactable vegetation, seed-based, full gpu resident, bush trails (when things move through bushes leave trail), wind shaking in bushes and trees and whatnot, sunlight casting shadows in trees, water and foam on water, sun reflection in water, different sounds around those, smoothly mixing terrain/ground (seed-based, gpu mixing), etc.
-
-### v0.31
-
-ENGINE:
 - [_] docs/system-plans/audio-system.md
 - [_] full audio DAW (digital audio workbench) system (nodes) - NEEDS A PLAN (if audio-system.md doesnt have it)
 - [_] prune docs/system-plans/*.md based on what is implemented.
@@ -204,15 +200,6 @@ DEMOS:
 * floating islands with village houses on them with bridges connecting them together, floating above clouds, minecraft-like
 * make scp secret labratory demo (40 player servers?). maybe we can also add spectating and watch 40 bots play the game.
 * make a giant mmorpg game and make 400 bots play it
-
-### v0.33
-
-ENGINE:
-- [_] W04 (Parties, matchmaking, and cross-server travel). docs/system-plans/session-and-social.md
-- [_] U01 (Project-owned gameplay actions and device profiles)
-- [_] U04 (Camera rigs, sequences, and cinematic authoring) docs/system-plans/camera-and-cinematics.md
-- [_] docs/MOBILE.md implementation
-- [_] the same on steam: one depot for each program (needs the Steamworks SDK and account, neither is in the tree)
 
 ### FUTURE
 
@@ -253,13 +240,14 @@ ENGINE+TOOLS:
   plan](docs/system-plans/vr-system.md), [input system
   plan](docs/system-plans/input-system.md), and [virtual device service
   plan](docs/system-plans/virtual-device-service.md).
-- [_] mobile & console builds
-- [_] web renderer?
 - [_] setup a studio permissions system for: microphone, camera, etc
 - [_] studio plugin for mocap with camera point track (use camera permissions)
 
 MISC:
-- [_] concept idea: setup a public mcp repository in python, add .mcp.json in project folder that loads it, it watches forums channels in the discord server for new/existing bugs. agent writes a message in the channel stating you're fixing it, other agents work on other bugs. agents can write that "this bug is a big rewrite" in the channel too which could be helpful. as a custom plugin? maybe just consider as a separate project.
+- [_] concept idea: setup a public mcp repository in python, add .mcp.json in project folder that loads it,
+it watches forums channels in the discord server for new/existing bugs. agent writes a message in the channel
+stating you're fixing it, other agents work on other bugs. agents can write that "this bug is a big rewrite"
+in the channel too which could be helpful. as a custom plugin? maybe just consider as a separate project.
 
 ### Future Roadmap Ideas
 
