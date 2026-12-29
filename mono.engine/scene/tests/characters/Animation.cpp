@@ -295,6 +295,8 @@ TEST_CASE("an animation buffer revises only when its bytes change", "[scene][ani
 	CHECK(store.Get<AnimationBuffer>(entity)->Revision == 1);
 	REQUIRE(engine::scene::SetAnimationBuffer(store, entity, second));
 	CHECK(store.Get<AnimationBuffer>(entity)->Revision == 2);
+	// An escaped type is encoded whole on every publish.
+	CHECK_FALSE(store.ComponentMutationEscaped(engine::ecs::Components::Of<AnimationBuffer>()));
 }
 
 TEST_CASE("playing tracks advance and fade on fixed world time", "[scene][animation]") {

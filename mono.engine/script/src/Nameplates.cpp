@@ -36,16 +36,16 @@ namespace engine::script {
 			// transfer of the character leaves it behind and the host that owns
 			// the copy makes its own.
 			store.Set(plate, ecs::NotArchivable{});
-			auto *billboard = store.GetMutable<gui::Billboard>(plate);
+			auto *billboard = store.GetMutableImmediate<gui::Billboard>(plate);
 			billboard->Adornee = anchor;
 			billboard->PlayerToHideFrom = player;
 			billboard->Size = core::UDim2{0.0f, 200.0f, 0.0f, 32.0f};
 			billboard->ExtentsOffsetWorldSpace = core::Vector3{0.0f, 1.0f, 0.0f};
 			billboard->StudsOffsetWorldSpace = core::Vector3{0.0f, 1.0f, 0.0f};
-			auto *element = store.GetMutable<gui::Element>(label);
+			auto *element = store.GetMutableImmediate<gui::Element>(label);
 			element->Size = core::UDim2{1.0f, 0.0f, 1.0f, 0.0f};
-			store.GetMutable<gui::Background>(label)->Transparency = 1.0f;
-			auto *labelText = store.GetMutable<gui::Label>(label);
+			store.GetMutableImmediate<gui::Background>(label)->Transparency = 1.0f;
+			auto *labelText = store.GetMutableImmediate<gui::Label>(label);
 			labelText->Text = std::move(text);
 			labelText->Color = core::Color3{1.0f, 1.0f, 1.0f};
 			labelText->Size = 18;
@@ -83,7 +83,7 @@ namespace engine::script {
 			const Entity label = store.FindFirstChild(plate, "DisplayName");
 			const auto *current = store.Get<gui::Label>(label);
 			if (current == nullptr || current->Text == row.Text) continue;
-			store.GetMutable<gui::Label>(label)->Text = std::move(row.Text);
+			store.GetMutableImmediate<gui::Label>(label)->Text = std::move(row.Text);
 			++touched;
 		}
 		return touched;

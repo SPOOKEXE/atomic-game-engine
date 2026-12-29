@@ -496,7 +496,7 @@ namespace engine::gui::detail {
 					? TextXAlignment::Right
 					: TextXAlignment::Left;
 			if (label->Text != shown || label->YAlignment != vertical || label->XAlignment != horizontal) {
-				Label *text = store.GetMutable<Label>(entity);
+				Label *text = store.GetMutableImmediate<Label>(entity);
 				text->Text = shown;
 				text->YAlignment = vertical;
 				text->XAlignment = horizontal;

@@ -334,7 +334,7 @@ namespace engine::gui {
 		// having: a search field that keeps last search's text is one every
 		// player has to clear by hand.
 		if (taking->ClearTextOnFocus) {
-			if (Label *label = store.GetMutable<Label>(textBox); label != nullptr) {
+			if (Label *label = store.GetMutableImmediate<Label>(textBox); label != nullptr) {
 				label->Text.clear();
 			}
 		}

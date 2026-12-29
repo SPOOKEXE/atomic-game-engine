@@ -45,4 +45,6 @@ TEST_CASE("a player's character shows its display name over its head and follows
 	store.GetMutable<scene::PlayerIdentity>(player)->DisplayName = core::Name();
 	CHECK(script::SyncNameplates(store) == 1);
 	CHECK(store.Get<gui::Label>(label)->Text == "player_one");
+	// Every world with a player has one, so it may not cost every publish a look at all labels.
+	CHECK_FALSE(store.ComponentMutationEscaped(ecs::Components::Of<gui::Label>()));
 }

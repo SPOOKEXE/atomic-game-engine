@@ -580,7 +580,7 @@ void Layer(SurfaceInput i, inout SurfaceOutput o) {
 	}
 
 	bool SetShaderSource(ecs::Store &store, ecs::Entity script, std::string_view code) {
-		ShaderSource *held = store.GetMutable<ShaderSource>(script);
+		ShaderSource *held = store.GetMutableImmediate<ShaderSource>(script);
 		if (held == nullptr) {
 			return false;
 		}

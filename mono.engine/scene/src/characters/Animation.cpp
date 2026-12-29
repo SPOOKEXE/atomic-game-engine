@@ -447,15 +447,14 @@ namespace engine::scene {
 	}
 
 	bool SetAnimationBuffer(ecs::Store &store, ecs::Entity instance, std::span<const std::byte> bytes) {
-		AnimationBuffer *buffer = store.GetMutable<AnimationBuffer>(instance);
-		if (buffer == nullptr || bytes.size() > AnimationBuffer::MAXIMUM_BYTES) {
+		const AnimationBuffer *held = store.Get<AnimationBuffer>(instance);
+		if (held == nullptr || bytes.size() > AnimationBuffer::MAXIMUM_BYTES) {
 			return false;
 		}
-		if (buffer->Data.size() == bytes.size() &&
-			std::equal(buffer->Data.begin(), buffer->Data.end(), bytes.begin())) {
-			return true;
-		}
+		if (std::ranges::equal(held->Data, bytes)) return true;
 
+		// Not `GetMutable`: replication would encode every clip again on every publish.
+		AnimationBuffer *buffer = store.GetMutableImmediate<AnimationBuffer>(instance);
 		buffer->Data.assign(bytes.begin(), bytes.end());
 		buffer->Revision =
 			buffer->Revision == std::numeric_limits<uint32_t>::max() ? 1u : buffer->Revision + 1u;

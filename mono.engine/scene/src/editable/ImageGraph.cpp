@@ -267,7 +267,7 @@ namespace engine::scene {
 			property.Set = [](ecs::Store &store, ecs::Entity entity, const void *value) {
 				if (!Set(store, entity, *static_cast<const core::Name *>(value))) return false;
 				// Reflected assignments mark declared writes; native no-op setters stay quiet.
-				(void)store.GetMutable<ImageGraph>(entity);
+				(void)store.GetMutableImmediate<ImageGraph>(entity);
 				return true;
 			};
 			return property;
@@ -284,7 +284,7 @@ namespace engine::scene {
 		if (!key.IsValid()) return !held->InstanceKey.IsValid();
 		if (!Token(key.Text()) || !Unique(store, instance, key)) return false;
 		if (held->InstanceKey == key) return true;
-		auto *graph = store.GetMutable<ImageGraph>(instance);
+		auto *graph = store.GetMutableImmediate<ImageGraph>(instance);
 		graph->InstanceKey = key;
 		++graph->Revision;
 		return true;
@@ -296,7 +296,7 @@ namespace engine::scene {
 		if (!asset.IsValid()) return !held->Graph.IsValid();
 		if (!Asset(asset.Text())) return false;
 		if (held->Graph == asset) return true;
-		auto *graph = store.GetMutable<ImageGraph>(instance);
+		auto *graph = store.GetMutableImmediate<ImageGraph>(instance);
 		graph->Graph = asset;
 		++graph->Revision;
 		return true;
@@ -309,7 +309,7 @@ namespace engine::scene {
 		const auto *held = store.Get<ImageGraph>(instance);
 		if (held == nullptr) return false;
 		if (held->Document == document) return true;
-		auto *graph = store.GetMutable<ImageGraph>(instance);
+		auto *graph = store.GetMutableImmediate<ImageGraph>(instance);
 		graph->Document = document;
 		graph->DocumentHash = ImageGraphDocumentHash(document);
 		++graph->Revision;
@@ -318,7 +318,7 @@ namespace engine::scene {
 	bool ClearImageGraphCache(ecs::Store &store, ecs::Entity instance) {
 		if (!ImageGraphMutationAllowed(store, instance) || store.Get<ImageGraph>(instance) == nullptr)
 			return false;
-		++store.GetMutable<ImageGraph>(instance)->CacheGeneration;
+		++store.GetMutableImmediate<ImageGraph>(instance)->CacheGeneration;
 		return true;
 	}
 	bool SetImageGraphOutput(ecs::Store &store, ecs::Entity instance, core::Name output) {
@@ -326,7 +326,7 @@ namespace engine::scene {
 		const auto *held = store.Get<ImageGraph>(instance);
 		if (held == nullptr) return false;
 		if (held->Output == output) return true;
-		auto *graph = store.GetMutable<ImageGraph>(instance);
+		auto *graph = store.GetMutableImmediate<ImageGraph>(instance);
 		graph->Output = output;
 		++graph->Revision;
 		return true;
@@ -341,7 +341,7 @@ namespace engine::scene {
 			candidate.push_back(Canonical(input));
 		Sort(candidate);
 		if (held->Inputs == candidate) return true;
-		auto *graph = store.GetMutable<ImageGraph>(instance);
+		auto *graph = store.GetMutableImmediate<ImageGraph>(instance);
 		graph->Inputs = std::move(candidate);
 		++graph->Revision;
 		return true;
@@ -428,7 +428,7 @@ namespace engine::scene {
 				if (!ParseInputs(*static_cast<const std::string *>(value), decoded) ||
 					!SetImageGraphInputs(store, entity, decoded))
 					return false;
-				(void)store.GetMutable<ImageGraph>(entity);
+				(void)store.GetMutableImmediate<ImageGraph>(entity);
 				return true;
 			};
 			ecs::Classes::Computed(type, inputs);
@@ -449,7 +449,7 @@ namespace engine::scene {
 			document.Set = [](ecs::Store &store, ecs::Entity entity, const void *value) {
 				if (!SetImageGraphDocument(store, entity, *static_cast<const std::string *>(value)))
 					return false;
-				(void)store.GetMutable<ImageGraph>(entity);
+				(void)store.GetMutableImmediate<ImageGraph>(entity);
 				return true;
 			};
 			ecs::Classes::Computed(type, document);

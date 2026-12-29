@@ -886,7 +886,7 @@ namespace engine::gui::detail {
 			if (value != widget->Value) {
 				NodeCanvasWidget *scrubbed = store.GetMutable<NodeCanvasWidget>(press.Item);
 				scrubbed->Value = value;
-				if (Label *label = store.GetMutable<Label>(press.Item)) {
+				if (Label *label = store.GetMutableImmediate<Label>(press.Item)) {
 					label->Text = FormatNodeCanvasWidget(*scrubbed);
 				}
 			}

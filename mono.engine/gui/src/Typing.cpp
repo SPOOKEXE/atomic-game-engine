@@ -74,7 +74,7 @@ namespace engine::gui {
 		ApplyComposition(store, result.Instance, typing);
 
 		Entry *entry = store.GetMutable<Entry>(result.Instance);
-		Label *label = store.GetMutable<Label>(result.Instance);
+		Label *label = store.GetMutableImmediate<Label>(result.Instance);
 		if (entry == nullptr || label == nullptr) {
 			return result;
 		}

@@ -154,7 +154,7 @@ namespace engine::gui::detail {
 					return true;
 				},
 				[](Store &store, Entity instance, TextFitMode mode) {
-					Label *label = store.GetMutable<Label>(instance);
+					Label *label = store.GetMutableImmediate<Label>(instance);
 					if (label == nullptr) return false;
 					label->Scaled = mode == TextFitMode::Scale;
 					label->Wrapped = mode != TextFitMode::Overflow;
