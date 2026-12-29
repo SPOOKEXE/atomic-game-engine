@@ -67,5 +67,9 @@ RunService.Heartbeat:Connect(function(delta)
 	group:SetPoints(points)
 end)
 
+local camera = workspace.CurrentCamera
+camera.CameraType = Enum.CameraType.Scriptable
+camera.CFrame = CFrame.lookAt(Vector3.new(0, 14, 52), Vector3.new(0, 8, 0))
+
 group:SetFrames({ CFrame.new(0, 9, 0) }, 2) -- until the first step
 print(`{group:GetPointCount()} point, then {COUNT} each frame`)
