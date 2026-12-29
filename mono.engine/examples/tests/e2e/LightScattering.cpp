@@ -1,5 +1,5 @@
-// The light scattering demo without a picture: its sand, samples and clouds all scatter, and
-// every material it wears came with the program.
+// The light scattering demo without a picture: its sand, samples and clouds all scatter, its
+// shore and slabs can be wet, and every material it wears came with the program.
 
 #include "../ShippedMaterials.hpp"
 
@@ -10,6 +10,8 @@
 #include <engine/scene/Volume.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
+#include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
@@ -68,6 +70,23 @@ TEST_CASE("the light scattering demo scatters in every medium it shows", "[examp
 	for (size_t index = 0; index < 6; ++index)
 		CHECK(puffs[index].Scattering == 1.0f);
 
+	// One slab under water and two under one oil, which ages.
+	size_t water = 0, oil = 0, shores = 0;
+	world.Each<const scene::SurfaceWetness>([&](engine::ecs::Entity, const scene::SurfaceWetness &fluid) {
+		if (fluid.AgeTime == 0.0f)
+			water++;
+		else
+			oil += fluid.AgedGloss < fluid.Gloss && fluid.AgedColor.R < fluid.Color.R ? 1 : 0;
+	});
+	CHECK(water == 1);
+	CHECK(oil == 2);
+	world.Each<const scene::WaterBody, const scene::WaterAppearance>(
+		[&](engine::ecs::Entity, const scene::WaterBody &body, const scene::WaterAppearance &look) {
+			shores += body.ShoreWaves && look.ShoreShine > 0.0f ? 1 : 0;
+		}
+	);
+	CHECK(shores == 1);
+
 	const auto named = engine::examples::test::MaterialsOf(world);
 	REQUIRE(named.contains("demoassets/LightScattering/image/glitter.amat"));
 	REQUIRE(named.contains("demoassets/shared/image/ground/sand.amat"));
@@ -86,7 +105,8 @@ TEST_CASE("the light scattering demo scatters in every medium it shows", "[examp
 	for (const std::string &name : named) {
 		INFO(name);
 		const engine::assets::MaterialData material = read(name);
-		CHECK(material.Sparkle > 0.0f);
+		// All but the stone of the slabs.
+		CHECK((material.Sparkle > 0.0f) != (name == "demoassets/shared/image/ground/cliff.amat"));
 		if (!material.ScatterMap.empty())
 			CHECK(std::filesystem::is_regular_file(assets / material.ScatterMap));
 	}

@@ -11,8 +11,11 @@
 --   clouds    `CloudCompute.Scattering`: thin edges glow toward the light, thick middles go dark
 --   lamps     `Volume.Scattering`: a lamp lights the whole small cloud and not only a spot
 --   aurora    `AuroraEffect`: curtains of light far behind the clouds
+--   wash      `WaterAppearance.ShoreShine`: sand mirrors the sun until it is dry after a wave
+--   slabs     `SurfaceWetness`: water that shines, is wiped and dries, and oil that shines while
+--             it is fresh and is dark and dull when old. `LightScattering.client.luau` pours it
 --
--- Keys 1 to 5 go to a view, F flies along the beach. X turns all scattering off and on, to
+-- Keys 1 to 7 go to a view, F flies along the beach. X turns all scattering off and on, to
 -- compare. N changes between the evening and the night of the aurora.
 -- `docs/engine/LIGHT_SCATTERING.md` is the guide.
 --
@@ -159,11 +162,17 @@ layer.Parent = ground
 local sea = Instance.new("WaterBody")
 sea.Name = "Sea"
 sea.Shape = Enum.WaterShape.Ocean
-sea.WaveModel = Enum.WaterWaveModel.WindSea
-sea.WindSpeed = 4
-sea.Fetch = 4
-sea.WaveLength = 14
+sea.Size = Vector3.new(128, 12, 128)
+sea.WaveModel = Enum.WaterWaveModel.Swell
+sea.WaveHeight = 0.6
+sea.WaveLength = 34
 sea.WaveDirection = 180
+sea.WaveSpread = 20
+-- The waves run up the beach and leave it wet.
+sea.ShoreWaves = true
+sea.CellSize = 0.5
+sea.ShoreShine = 1
+sea.ShoreDryTime = 40
 sea.Parent = workspace
 
 -- --- the samples ---------------------------------------------------------------
@@ -261,6 +270,45 @@ for bar = -1, 1 do
 	)
 end
 
+-- Three slabs under a fluid. The wet picture lies over the map of a mesh, where a box has one
+-- square for all its faces, so each is a plane on a plinth. They lean toward the sun, for one
+-- who stands over them to see it in them. The oil is the same on both.
+type Slab = { Name: string, Oil: boolean }
+local SLABS: { Slab } = {
+	{ Name = "Water", Oil = false },
+	{ Name = "Fresh Oil", Oil = true },
+	{ Name = "Old Oil", Oil = true },
+}
+for index, wet in SLABS do
+	local z = 4 + index * 2.1
+	local top = CFrame.new(-6, GroundAt(-6, z) + 0.9, z) * CFrame.Angles(0, 0, math.rad(-14))
+	Block("Slab Plinth", Vector3.new(2, 1.6, 2), top * CFrame.new(0, -0.82, 0), Color3.fromRGB(92, 88, 84))
+	local slab = Instance.new("MeshPart")
+	slab.Name = wet.Name
+	slab.MeshId = "engine.Plane"
+	slab.Anchored = true
+	slab.CanCollide = false
+	slab.Size = Vector3.new(2, 1, 2)
+	slab.CFrame = top
+	slab.Parent = samples
+	local stone = Instance.new("Material")
+	stone.MaterialId = "demoassets/shared/image/ground/cliff.amat"
+	stone.Parent = slab
+	local fluid = Instance.new("SurfaceWetness")
+	fluid.Name = "Fluid"
+	if wet.Oil then
+		fluid.Color = Color3.fromRGB(168, 116, 48)
+		fluid.AgedColor = Color3.fromRGB(46, 36, 28)
+		fluid.AgedGloss = 0.25
+		fluid.AgeTime = 20
+		fluid.Porosity = 0
+		fluid.DryTime = 86400
+	else
+		fluid.DryTime = 45
+	end
+	fluid.Parent = slab
+end
+
 -- --- the small clouds ------------------------------------------------------------
 
 local small = Instance.new("Folder")
@@ -348,7 +396,7 @@ for _, place in { workspace :: Instance, Lighting :: Instance } do
 		for _, property in properties do
 			table.insert(kept, { Where = what, Property = property, Value = (what :: any)[property], Without = 0 })
 		end
-		local dull = if what:IsA("Material") then DULL[what.MaterialId] else nil
+		local dull = if what:IsA("Material") then DULL[(what :: any).MaterialId] else nil
 		if dull ~= nil then
 			table.insert(kept, { Where = what, Property = "MaterialId", Value = (what :: any).MaterialId, Without = dull })
 		end
