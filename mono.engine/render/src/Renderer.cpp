@@ -146,6 +146,7 @@ namespace engine::render {
 	}
 
 	void Renderer::Impl::CollectTimings() {
+		bool closed = false;
 		for (uint32_t slot = 0; slot < VulkanTimestamps::SLOTS; slot++) {
 			if (!Timestamps.Pending(slot)) {
 				continue;
@@ -181,6 +182,7 @@ namespace engine::render {
 			}
 			if (!PendingMarks[slot].empty()) {
 				core::GpuFrameGraph::EndDeviceFrame();
+				closed = true;
 			}
 			for (const CaptureTimingMarks &marks : PendingCaptureTimings[slot]) {
 				auto found = CaptureTimings.find(marks.Id);
@@ -207,6 +209,8 @@ namespace engine::render {
 			PendingMarks[slot].clear();
 			PendingCaptureTimings[slot].clear();
 		}
+		// This runs once a frame. Split queues close every frame they submit themselves.
+		if (!closed && !GpuQueues.Active()) core::GpuFrameGraph::SkipDeviceFrame();
 	}
 
 	void Renderer::Impl::CollectPreview() {

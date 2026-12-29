@@ -115,6 +115,17 @@ namespace engine::core {
 		state.FrameBegin = state.Pending.size();
 	}
 
+	void GpuFrameGraph::SkipDeviceFrame() {
+		if (!IsEnabled()) return;
+		GpuState &state = SharedGpu();
+		std::lock_guard lock(state.Lock);
+		// From the back, so the places still to be erased stay right. A drain may have
+		// taken the front of the open frame, and it places what it takes.
+		for (auto index = state.Unplaced.rbegin(); index != state.Unplaced.rend(); ++index)
+			state.Pending.erase(state.Pending.begin() + static_cast<std::ptrdiff_t>(*index));
+		state.Unplaced.clear();
+	}
+
 	void GpuFrameGraph::ReportDropped(size_t count) {
 		if (!IsEnabled() || count == 0) return;
 		GpuState &state = SharedGpu();

@@ -170,7 +170,9 @@ namespace studio {
 			return "One frame on the GPU, from its first timestamp to its last.";
 		}
 		if (name == "unaccounted") {
-			return "GPU time between passes that no timestamp covers.";
+			return "GPU time between passes that no timestamp covers. A block of milliseconds that is "
+				   "somewhere "
+				   "else in every frame is most likely another program using this card.";
 		}
 		if (name.starts_with("gpu imagegraph")) {
 			return "Image graphs, from their own command buffers. Their place in the frame is not known, "

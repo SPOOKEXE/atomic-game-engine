@@ -66,6 +66,36 @@ TEST_CASE("a range with no start never lies over the passes of its frame", "[gpu
 	GpuFrameGraph::SetEnabled(false);
 }
 
+TEST_CASE("a timed frame holds no work of the frames that were not timed", "[gpuframegraph]") {
+	GpuFrameGraph::SetEnabled(true);
+	// One frame in four is timed, and a graph moves on every one of them.
+	for (int frame = 0; frame < 8; frame++) {
+		GpuFrameGraph::Report("gpu imagegraph nebula#image", 0.5f);
+		GpuFrameGraph::Report("gpu imagegraph nebula#image publish", 0.25f);
+		if (frame % 4 != 3) {
+			GpuFrameGraph::SkipDeviceFrame();
+			continue;
+		}
+		GpuFrameGraph::Report("gpu opaque", 1.0f, 0.0f);
+		GpuFrameGraph::EndDeviceFrame();
+	}
+	GpuFrameSample sample;
+	GpuFrameGraph::Drain(sample);
+	CHECK(sample.Frames == 2);
+	REQUIRE(sample.Spans.size() == 6);
+	CHECK(sample.Milliseconds == 1.75f);
+	CHECK(sample.LastFrame == std::pair<size_t, size_t>{3, 6});
+	CHECK(sample.Spans[3].StartMilliseconds == 1.0f);
+	CHECK(sample.Spans[4].StartMilliseconds == 1.5f);
+
+	// What a drain took is not taken back.
+	GpuFrameGraph::Report("gpu imagegraph nebula#image", 0.5f);
+	GpuFrameGraph::Drain(sample);
+	GpuFrameGraph::SkipDeviceFrame();
+	CHECK(sample.Spans.size() == 1);
+	GpuFrameGraph::SetEnabled(false);
+}
+
 TEST_CASE("disabling the gpu frame graph forgets undrained ranges", "[gpuframegraph]") {
 	GpuFrameGraph::SetEnabled(true);
 	GpuFrameGraph::Report("gpu late", 1.0f);
