@@ -32,29 +32,62 @@ namespace engine::render {
 		bool IsPlane(WaterKind kind) {
 			return kind == WaterKind::Ocean || kind == WaterKind::Rectangle || kind == WaterKind::Ellipse;
 		}
+
+		// Up to `most` bodies with a level surface, those that look largest from `eye` first.
+		std::vector<size_t> LargestFrom(const WaterSet &set, const glm::vec3 &eye, size_t most) {
+			std::vector<std::pair<float, size_t>> seen;
+			for (size_t index = 0; index < set.Bodies.size(); ++index) {
+				const WaterDraw &draw = set.Bodies[index];
+				if (!IsPlane(draw.Kind)) continue;
+				// A bed at or over the surface leaves no water, and a broken number no body at all.
+				const float depth = draw.Row.Place.w;
+				const bool sound = glm::all(glm::lessThan(glm::abs(draw.Row.Place), glm::vec4(1e9f)));
+				if (!sound || (draw.Kind != WaterKind::Ocean && !(depth > 0.0f))) continue;
+				seen.emplace_back(LooksFrom(draw, eye), index);
+			}
+			const size_t count = std::min(seen.size(), most);
+			std::ranges::partial_sort(
+				seen, seen.begin() + ptrdiff_t(count), [](const auto &a, const auto &b) {
+					return a.first != b.first ? a.first > b.first : a.second < b.second;
+				}
+			);
+			std::vector<size_t> largest(count);
+			std::ranges::transform(
+				seen.begin(), seen.begin() + ptrdiff_t(count), largest.begin(), [](const auto &one) {
+					return one.second;
+				}
+			);
+			return largest;
+		}
+	}
+
+	QuietWater QuietWaterOf(const WaterSet *set, const glm::vec3 &eye) {
+		QuietWater quiet;
+		if (set == nullptr || set->Bodies.empty()) return quiet;
+		size_t held = 0;
+		// One more, for the sea, whose height alone says what lies in it.
+		for (const size_t index : LargestFrom(*set, eye, QuietWater::MOST + 1)) {
+			const WaterDraw &draw = set->Bodies[index];
+			const WaterBodyRow &row = draw.Row;
+			if (draw.Kind == WaterKind::Ocean || held == QuietWater::MOST) continue;
+			if (!(row.Extent.x > 0.0f) || !(row.Extent.y > 0.0f)) continue;
+			// The ground may lie deeper than the bed that was asked for. A box ends in the air.
+			const float depth = row.Place.w * (row.Rows.x > 0.5f ? 1.0f : 2.0f);
+			QuietWater::Body &body = quiet.Bodies[held++];
+			body.Place = {glm::vec3(row.Place), draw.Kind == WaterKind::Ellipse ? -depth : depth};
+			body.Axes = row.Axes / glm::vec4(row.Extent.x, row.Extent.x, row.Extent.y, row.Extent.y);
+		}
+		return quiet;
 	}
 
 	RayWaters PackRayWaters(const WaterSet &set, const glm::vec3 &eye) {
-		std::vector<std::pair<float, size_t>> seen;
-		for (size_t index = 0; index < set.Bodies.size(); ++index) {
-			const WaterDraw &draw = set.Bodies[index];
-			if (!IsPlane(draw.Kind)) continue;
-			// A bed at or over the surface leaves no water, and a broken number no body at all.
-			const float depth = draw.Row.Place.w;
-			const bool sound = glm::all(glm::lessThan(glm::abs(draw.Row.Place), glm::vec4(1e9f)));
-			if (!sound || (draw.Kind != WaterKind::Ocean && !(depth > 0.0f))) continue;
-			seen.emplace_back(LooksFrom(draw, eye), index);
-		}
-		const size_t count = std::min(seen.size(), MOST_RAY_WATERS);
-		std::ranges::partial_sort(seen, seen.begin() + ptrdiff_t(count), [](const auto &a, const auto &b) {
-			return a.first != b.first ? a.first > b.first : a.second < b.second;
-		});
-
+		const std::vector<size_t> seen = LargestFrom(set, eye, MOST_RAY_WATERS);
+		const size_t count = seen.size();
 		RayWaters waters;
 		waters.Counts.x = uint32_t(count);
 		waters.Clock.x = set.Seconds;
 		for (size_t held = 0; held < count; ++held) {
-			const WaterDraw &draw = set.Bodies[seen[held].second];
+			const WaterDraw &draw = set.Bodies[seen[held]];
 			const WaterBodyRow &row = draw.Row;
 			RayWater &body = waters.Bodies[held];
 			body.Place = row.Place;

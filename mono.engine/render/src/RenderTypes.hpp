@@ -322,6 +322,20 @@ namespace engine::render {
 		glm::vec4 AxisZ{};
 	};
 
+	// The bodies of water that grains lie quiet in, `ScatterAt` in deferred-lighting.glsl: those that
+	// look largest from the eye. A row without depth ends them.
+	struct QuietWater {
+		static constexpr size_t MOST = 8;
+		struct Body {
+			// The middle of the surface at rest, and metres to the bed.
+			glm::vec4 Place{0.0f};
+			// Its X axis over X and Z and then its Z axis, each over half the size that way. A
+			// round body has a negative depth.
+			glm::vec4 Axes{0.0f};
+		};
+		Body Bodies[MOST]{};
+	};
+
 	struct PbrUniforms {
 		PassUnclip InverseViewProjection;
 		glm::mat4 LightViewProjection{1.0f};
@@ -367,6 +381,7 @@ namespace engine::render {
 		glm::vec4 GlowMinimum{};
 		glm::vec4 GlowCells{};
 		//@}
+		QuietWater Quiet{};
 	};
 
 	// `LensMiddle` of `projection.glsl`: where in clip coordinates straight ahead is seen. The

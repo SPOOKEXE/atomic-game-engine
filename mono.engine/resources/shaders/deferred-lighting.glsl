@@ -56,6 +56,10 @@ layout(set = 3, binding = 0) uniform Pass {
 	vec4 Shadow;
 	// The window of `CrownSky`. z: 0 when no crown shades this view.
 	vec4 Crowns;
+	// `Volumes` to `GlowCells` of `PbrUniforms`.
+	vec4 Unused[134];
+	// `QuietWater`: the place and then the axes of each.
+	vec4 Quiet[16];
 }
 pass;
 
@@ -93,13 +97,26 @@ float ShadowFactor(vec3 world, vec3 normal) {
     return SunCascade(nearVisibility, nearProjected, world, normal);
 }
 
+// In water grains lose their flash: it bends light almost as much as they do.
+bool InQuietWater(vec3 world) {
+	if (world.y < pass.OutdoorAmbient.w) return true;
+	for (int body = 0; body < 16 && pass.Quiet[body].w != 0.0; body += 2) {
+		vec4 place = pass.Quiet[body], axes = pass.Quiet[body + 1];
+		vec3 off = world - place.xyz;
+		if (off.y > 0.0 || off.y < -abs(place.w)) continue;
+		vec2 within = abs(vec2(dot(off.xz, axes.xy), dot(off.xz, axes.zw)));
+		if (place.w < 0.0 ? dot(within, within) < 1.0 : max(within.x, within.y) < 1.0) return true;
+	}
+	return false;
+}
+
 // What the surface at a pixel scatters. Only an ordinary material's emissive alpha says so.
 // Under the sea grains lose their flash: water bends light almost as much as they do.
 SurfaceScatter ScatterAt(vec2 geometryUv, vec4 packed, vec3 world) {
 	if (packed.a < 0.85) return SCATTER_NONE;
 	SurfaceScatter scatter =
 		UnpackScatter(texelFetch(emissiveImage, ivec2(geometryUv * vec2(textureSize(emissiveImage, 0))), 0).a);
-	if (world.y < pass.OutdoorAmbient.w) scatter.Spark = 0.0;
+	if (scatter.Spark > 0.0 && InQuietWater(world)) scatter.Spark = 0.0;
 	return scatter;
 }
 

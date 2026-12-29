@@ -18,6 +18,7 @@
 #include "portal/WormholeLens.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "raytrace/RayScene.hpp"
+#include "raytrace/RayWater.hpp"
 #include "terrain/TerrainDevice.hpp"
 #include "upscale/TemporalViews.hpp"
 #include "water/WaterGpu.hpp"
@@ -2018,6 +2019,7 @@ namespace engine::render {
 		Prepared.Uniforms.Direct = State->Direct;
 		const scene::Viewer &viewer = Input.VisibilityViewer;
 		Prepared.Uniforms.Eye = glm::vec4{viewer.Position.X, viewer.Position.Y, viewer.Position.Z, 1.0f};
+		Prepared.Uniforms.Quiet = QuietWaterOf(Recording.WaterOf(), glm::vec3(Prepared.Uniforms.Eye));
 		const core::Vector3 forward = behaviourFrame.LookVector();
 		Prepared.Uniforms.CameraDepth =
 			glm::vec4{forward.X, forward.Y, forward.Z, -forward.Dot(behaviourFrame.Position)};

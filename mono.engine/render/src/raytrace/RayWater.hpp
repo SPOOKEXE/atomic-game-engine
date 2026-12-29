@@ -11,6 +11,7 @@
 //
 // @tier L12 · client
 
+#include "RenderTypes.hpp"
 #include "water/WaterGpu.hpp"
 
 #include <glm/vec2.hpp>
@@ -62,6 +63,10 @@ namespace engine::render {
 
 	// The same for the world a view shows, none where it has no water.
 	RayWaters RayWatersOf(const RendererAccess::Impl &state, const View &view);
+
+	// The level bodies of `set`, or none without it, in which the grains of a surface do not flash
+	// for an eye at `eye`. The sea is not among them, see `SeaHeight`.
+	QuietWater QuietWaterOf(const WaterSet *set, const glm::vec3 &eye);
 
 	// The same number for water that differs only by how far its waves, its ripples and the wind
 	// have moved on. A picture that builds up over frames shows it as it was when it began.
