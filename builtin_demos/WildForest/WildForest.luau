@@ -50,7 +50,7 @@ Wildwood.Ground(ground, { Beach = 5, LowestTree = 6 })
 ground.Enabled = true
 game:GetService("WorldStreamingService").OriginDistance = 1024
 
-Wildwood.Grow({ Seed = number("Seed", 7) + 3, Wooded = number("Wooded", 0.7), PatchSize = number("PatchSize", 420) })
+Wildwood.Grow({ Seed = number("Seed", 7) + 3, Wooded = number("Wooded", 0.7), PatchSize = number("PatchSize", 420), Beach = 5 })
 Wildwood.Sea()
 
 local air = script:GetAttribute("Air")

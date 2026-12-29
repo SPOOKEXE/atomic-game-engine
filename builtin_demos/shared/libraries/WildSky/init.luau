@@ -218,9 +218,9 @@ end
 type Key = { Height: number, Zenith: Color3, Horizon: Color3, Sun: Color3, Power: number, Sky: number }
 local KEYS: { Key } = {
 	{ Height = -0.3, Zenith = Color3.fromRGB(10, 14, 30), Horizon = Color3.fromRGB(26, 34, 54), Sun = Color3.fromRGB(255, 120, 60), Power = 0, Sky = 0.1 },
-	{ Height = -0.06, Zenith = Color3.fromRGB(44, 58, 98), Horizon = Color3.fromRGB(172, 128, 118), Sun = Color3.fromRGB(255, 130, 70), Power = 0, Sky = 0.3 },
-	{ Height = 0.05, Zenith = Color3.fromRGB(76, 104, 156), Horizon = Color3.fromRGB(234, 190, 150), Sun = Color3.fromRGB(255, 168, 98), Power = 1.5, Sky = 0.55 },
-	{ Height = 0.25, Zenith = Color3.fromRGB(78, 122, 184), Horizon = Color3.fromRGB(216, 214, 206), Sun = Color3.fromRGB(255, 216, 166), Power = 2.1, Sky = 0.82 },
+	{ Height = -0.06, Zenith = Color3.fromRGB(44, 58, 98), Horizon = Color3.fromRGB(172, 128, 118), Sun = Color3.fromRGB(255, 130, 70), Power = 0, Sky = 0.45 },
+	{ Height = 0.05, Zenith = Color3.fromRGB(76, 104, 156), Horizon = Color3.fromRGB(234, 190, 150), Sun = Color3.fromRGB(255, 168, 98), Power = 1.6, Sky = 0.8 },
+	{ Height = 0.25, Zenith = Color3.fromRGB(78, 122, 184), Horizon = Color3.fromRGB(216, 214, 206), Sun = Color3.fromRGB(255, 216, 166), Power = 2.2, Sky = 1 },
 	{ Height = 0.55, Zenith = Color3.fromRGB(70, 122, 192), Horizon = Color3.fromRGB(194, 212, 226), Sun = Color3.fromRGB(255, 240, 216), Power = 2.35, Sky = 1 },
 	{ Height = 1, Zenith = Color3.fromRGB(60, 116, 190), Horizon = Color3.fromRGB(186, 208, 226), Sun = Color3.fromRGB(255, 247, 232), Power = 2.5, Sky = 1 },
 }
@@ -338,7 +338,7 @@ WildSky.Airs = { "Morning", "Noon", "Evening", "Overcast" }
 local AIRS: { [string]: Sky } = {
 	Morning = { Hour = 7.3, Cover = 0.32, Sight = 5200 },
 	Noon = { Hour = 10.6, Cover = 0.38, Sight = 24000 },
-	Evening = { Hour = 17, Cover = 0.36, Sight = 12000 },
+	Evening = { Hour = 16.7, Cover = 0.36, Sight = 12000 },
 	Overcast = { Hour = 12, Cover = 0.97, Sight = 3600 },
 }
 function WildSky.Air(name: string)

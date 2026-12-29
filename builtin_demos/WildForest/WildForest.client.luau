@@ -105,16 +105,23 @@ local function creekView(): View
 	return { Name = "Creek", Eye = Vector3.new(eye.X, 1.5, eye.Z), Aim = Vector3.new(creek.X + up.X * 6, height + 0.4, creek.Z + up.Z * 6) }
 end
 
-local seaward = Vector3.new(shore.X, 0, shore.Z + 0.01).Unit
-local along = Vector3.new(-seaward.Z, 0, seaward.X)
--- Out over the sand until the feet are nearly wet.
-for _ = 1, 60 do
-	local x, z = shore.X + seaward.X * 3, shore.Z + seaward.Z * 3
-	if land.Height(x, z) < 0.9 then
-		break
+-- The shortest way to the sea, and out over the sand along it until the feet are nearly wet.
+local seaward, soonest = Vector3.new(0, 0, 1), math.huge
+for turn = 0, 23 do
+	local angle = turn / 24 * 2 * math.pi
+	local way = Vector3.new(math.sin(angle), 0, -math.cos(angle))
+	for metres = 5, 150, 5 do
+		if metres >= soonest then
+			break
+		elseif land.Height(shore.X + way.X * metres, shore.Z + way.Z * metres) < 0.7 then
+			seaward, soonest = way, metres
+		end
 	end
-	shore.X, shore.Z = x, z
 end
+if soonest < math.huge then
+	shore.X, shore.Z = shore.X + seaward.X * soonest, shore.Z + seaward.Z * soonest
+end
+local along = Vector3.new(-seaward.Z, 0, seaward.X)
 local VIEWS: { View } = {
 	view("Hills", top, 26, farTop, -9),
 	view("Over the wood", over, 55, over.Down, -14),
@@ -123,7 +130,7 @@ local VIEWS: { View } = {
 	view("Forest floor", deep, 0.7, -deep.Down, -7),
 	view("Wooded slope", steep, 1.7, Vector3.new(-steep.Down.Z, 0, steep.Down.X), 3),
 	creekView(),
-	view("Shore", shore, 1.9, along - seaward * 0.12, 0),
+	view("Shore", shore, 1.9, along - seaward * 0.1, -1),
 	{ Name = "From above", Eye = Vector3.new(0, 1500, radius * 1.75), Aim = Vector3.new(0, -300, 0) },
 }
 

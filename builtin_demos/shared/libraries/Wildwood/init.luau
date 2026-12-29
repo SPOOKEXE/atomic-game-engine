@@ -213,7 +213,7 @@ local RECIPES: { [string]: Recipe } = {
 -- What the wood grows, trees first. A shorter list costs less and mixes less.
 local SPECIES = {
 	"Wild Beech", "Wild Oak", "Wild Ash", "Oak Sapling", "Wayfaring Bush", "Goldenrod", "Bracken", "Fallen Log",
-	"Lush Grass", "Edge Grass", "Wood Sorrel", "Leaf Litter", "Dead Twigs", "Hawkbit", "Bulrush",
+	"Lush Grass", "Edge Grass", "Wood Sorrel", "Leaf Litter", "Dead Twigs", "Hawkbit",
 }
 
 export type WoodOptions = {
@@ -226,8 +226,8 @@ export type WoodOptions = {
 	Density: number?,
 	Season: number?,
 	Wind: number?,
-	-- The height of the sea or lake; nothing but water plants grows below it.
-	WaterLevel: number?,
+	-- Metres over the sea to the top of the beach, as `Ground` has it. Nothing grows on the lower half of it.
+	Beach: number?,
 	GrassReach: number?,
 	TreeReach: number?,
 	-- Species to grow besides or instead of the usual ones.
@@ -251,7 +251,7 @@ function Wildwood.Grow(options: WoodOptions): VegetationLayer
 	wood.Fertility = 0.5 + ((options.Wooded or 0.6) - 0.5) * 0.5
 	wood.FertilityVariation = 0.4
 	wood.ClimateScale = options.PatchSize or 420
-	wood.WaterLevel = options.WaterLevel or 0
+	wood.WaterLevel = (options.Beach or 0) * 0.55
 	wood.Season = options.Season or 0.25
 	wood.Wind = options.Wind or 1
 	wood.ViewDistance = 300
@@ -265,6 +265,13 @@ function Wildwood.Grow(options: WoodOptions): VegetationLayer
 	wood.DryColor = Color3.fromRGB(92, 100, 44)
 	wood.ColdColor = Color3.fromRGB(70, 92, 48)
 	wood.Parent = workspace
+
+	-- Reeds stand in fresh water and not in surf, so their layer knows of no sea.
+	local reeds = wood:Clone()
+	reeds.Name = "Wildwood reeds"
+	reeds.Species = "Bulrush"
+	reeds.WaterLevel = -10000
+	reeds.Parent = workspace
 	return wood
 end
 
