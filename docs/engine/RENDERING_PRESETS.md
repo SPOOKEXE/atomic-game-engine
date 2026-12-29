@@ -5,7 +5,8 @@
 Four of the frames the engine ships draw their world small and build it back up, three
 of them with traced light. A world names the one it is drawn with, and a universe's own
 document of the same name takes its place. The frames for flat and orthographic games are
-in [View modes](VIEW_MODES.md).
+in [View modes](VIEW_MODES.md). `Lighting.BouncedLight` and boxes of baked probes give `Default PBR` and `Raster Upscaled`
+light off the surroundings with no rays: see [Bounced light](BOUNCED_LIGHT.md).
 
 | Profile | Drawn part of each side | Sun shadows | Light off the surroundings | Reflections | Bounces |
 |---|---|---|---|---|---|

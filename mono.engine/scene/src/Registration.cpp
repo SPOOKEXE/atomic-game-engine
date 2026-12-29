@@ -3008,8 +3008,8 @@ namespace engine::scene {
 		 "On the `Terrain`: whether its ground is a field that is edited in place, the metres between two "
 		 "samples of it, how far and how finely it is drawn, and how many rivers run through it."},
 		{"scene.TerrainRegion",
-		 "On a `TerrainRegion`: the edited bricks of one cube of ground, 32 voxels a side. Everywhere else "
-		 "the ground is what the recipe makes."},
+		 "On a `TerrainRegion`: the edited bricks of one cube of ground, 32 voxels a side, and the "
+		 "water painted in it. Everywhere else the ground is what the recipe makes."},
 		{"scene.TerrainLayer",
 		 "On a `TerrainLayer`: the material or colour the ground is covered with, and the slopes and heights "
 		 "it covers."},

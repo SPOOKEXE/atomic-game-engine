@@ -183,6 +183,13 @@ TEST_CASE(
 	}
 }
 
+TEST_CASE("a box of fog answers to the name it had once", "[scene][registration]") {
+	RegisterSceneClasses();
+	const auto fog = Classes::Find(Name("FogVolume"));
+	REQUIRE(Classes::Describe(fog).Name == Name("FogVolume"));
+	CHECK(Classes::Find(Name("Volume")) == fog);
+}
+
 TEST_CASE("built-in scene properties have inspector groups", "[scene][registration][properties]") {
 	RegisterSceneClasses();
 	const std::vector<std::string_view> classes{

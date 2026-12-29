@@ -264,9 +264,9 @@ Mirrors, portals and wormholes show a plainer surface on the same waves. It mirr
 nothing, and works out what shows through it from the body's depth, not from its bed. So a lake seen in one has no foam
 along its shore or round what floats in it, and no pale shallows.
 
-The [traced frames](RENDERING_PRESETS.md) show a rectangle, an ellipse or an ocean behind glass and in mirrors as rays find
+The [traced frames](RENDERING_PRESETS.md) show a box, a rectangle, an ellipse or an ocean behind glass and in mirrors as rays find
 it, sides and bed included. So a glass tank holds water you can look into from the side: give it a body the size of its
-inside. Rivers are not seen there.
+inside. Rivers and painted water are not seen there.
 
 What waves leave on a shore is drawn over the scene of an eye, and each client keeps its own. Mirrors, portals, wormholes and
 traced rays show that ground dry. A shore no eye looks at costs no work, and one that comes into view again begins with
