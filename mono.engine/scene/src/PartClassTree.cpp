@@ -777,7 +777,9 @@ namespace engine::scene {
 			);
 
 			const std::array volume{ecs::Components::Of<Volume>(), ecs::Components::Of<VolumeSource>()};
-			const ecs::ClassId volumeClass = ecs::Classes::Register("Volume", pvInstance, volume);
+			const ecs::ClassId volumeClass = ecs::Classes::Register("FogVolume", pvInstance, volume);
+			// The name it had once, which saved worlds and scripts have.
+			ecs::Classes::Alias("Volume", volumeClass);
 			const std::array physicalParticles{
 				ecs::Components::Of<PhysicalParticleField>(), ecs::Components::Of<PhysicalParticleSource>()
 			};
@@ -1105,6 +1107,8 @@ namespace engine::scene {
 			TagProperty(auroraEffect, "Enabled", "Behavior");
 			TagProperty(auroraEffect, "Color", "Lighting");
 			TagProperty(auroraEffect, "CrownColor", "Lighting");
+			// A box of water. Appended likewise.
+			RegisterWaterVolumeClass();
 
 			return part;
 		}

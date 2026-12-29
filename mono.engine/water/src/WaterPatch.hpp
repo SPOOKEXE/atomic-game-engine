@@ -20,6 +20,8 @@ namespace engine::water {
 			WaterSample Water;
 			float X = 0.0f, Z = 0.0f;
 			bool Wet = false;
+			// The box the water is in, or null for water that ends at the ground.
+			const CompiledWater *Box = nullptr;
 		};
 		std::array<Point, MAXIMUM_SAMPLES * MAXIMUM_SAMPLES> Points{};
 		int Side = 1;
@@ -27,7 +29,7 @@ namespace engine::water {
 		bool Any = false;
 
 		// Mixes the wet samples round (`x`, `z`). False when all are dry.
-		bool At(float x, float z, float &height, core::Vector3 &velocity, const WaterSample *&nearest) const;
+		bool At(float x, float z, float &height, core::Vector3 &velocity, const Point *&nearest) const;
 	};
 
 	// The surface over a part, found with one search of the field where one body of water
@@ -35,6 +37,9 @@ namespace engine::water {
 	// side of it as much as they let the other down.
 	//
 	// @param centre The middle of the part, with the height of its lowest point.
+	// @param top    The height of its highest, which may be in a box of water when the lowest
+	//               has come out under it.
 	// @param reach  Metres from the middle to its edge along X or Z.
-	[[nodiscard]] WaterPatch PatchOver(const WaterField &field, const core::Vector3 &centre, float reach);
+	[[nodiscard]] WaterPatch
+	PatchOver(const WaterField &field, const core::Vector3 &centre, float top, float reach);
 }

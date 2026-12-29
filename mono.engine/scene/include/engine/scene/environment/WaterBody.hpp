@@ -4,7 +4,8 @@
 // instances, and the `WaterTile` rows the authority sends a simulated body in.
 //
 // A `WaterBody` stands at its position: X and Z are the middle of the surface
-// and Y is the surface at rest when `Level` is zero. Its waves are a sum of
+// and Y is the surface at rest when `Level` is zero. A `Box` stands at the middle of
+// its water instead, as a part does. Its waves are a sum of
 // moving waves that `engine::water` evaluates for physics and `engine-water.glsl`
 // evaluates for the picture. Only the definition is here. Nothing in this header
 // computes water, and no row holds a device value.
@@ -41,6 +42,9 @@ namespace engine::scene {
 		// makes them. The ground says where they are and how high they stand, so
 		// `Size`, `Level` and the body's own place are not read.
 		Terrain,
+		// A box of `Size` with a top, sides and a bottom, open to the air all round. The body
+		// stands in the middle of it, not at its surface, and only its turn about Y counts.
+		Box,
 	};
 
 	// Where the waves come from.
@@ -318,6 +322,7 @@ namespace engine::scene {
 	ecs::ClassId WaterSourceClass();
 	ecs::ClassId WaterTileClass();
 	ecs::ClassId BuoyancyClass();
+	ecs::ClassId WaterVolumeClass();
 	//@}
 
 	// Registers the components above but `WaterCaustics`, in this order. Append-only.
@@ -329,4 +334,8 @@ namespace engine::scene {
 	// Registers `WaterBody`, `WaterPoint` and `WaterSource` under `pvInstance`, and
 	// `WaterTile` and `Buoyancy` under `instance`.
 	void RegisterWaterClasses(ecs::ClassId pvInstance, ecs::ClassId instance);
+
+	// Registers `WaterVolume`, a `WaterBody` that begins as a small still `Box`. After the
+	// classes of other files, to keep their ids.
+	void RegisterWaterVolumeClass();
 }

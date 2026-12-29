@@ -2,7 +2,7 @@
 
 // A placed participating medium for the renderer.
 //
-// A Volume is deliberately just authored density data and a transform. The
+// It is the component of a `FogVolume`: deliberately just authored density data and a transform. The
 // renderer resolves it into a value payload before recording, so physics and
 // gameplay never gain a rendering dependency and no world pointer crosses the
 // presentation boundary.
@@ -48,7 +48,7 @@ namespace engine::scene {
 		Debris = 4,
 	};
 
-	// On a `Volume`: a field source (a `WeatherCompute`) whose sample at the
+	// On a `FogVolume`: a field source (a `WeatherCompute`) whose sample at the
 	// volume's centre scales its density every tick, as `Scale` times the
 	// channel's value. Unset, the authored density applies alone. The sample
 	// is canonical, so server and client compute the same factor and nothing

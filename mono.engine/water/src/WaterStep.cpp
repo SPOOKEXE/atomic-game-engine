@@ -135,7 +135,10 @@ namespace engine::water {
 					continue;
 				const scene::Transform *placed = store.Get<scene::Transform>(before.Part);
 				if (placed == nullptr) continue;
-				const auto water = field.At(placed->Frame.Position);
+				auto water = field.At(placed->Frame.Position);
+				// The middle of a part may hang out under a box of water that holds its top.
+				if (!water)
+					water = field.At({placed->Frame.Position.X, before.SurfaceY, placed->Frame.Position.Z});
 				const bool moved = !water || std::fabs(water->Height - before.SurfaceY) > WAKE_RISE ||
 								   water->Velocity.Magnitude() > WAKE_SPEED;
 				if (moved && physics::SetSleeping(store, before.Part, false)) continue;

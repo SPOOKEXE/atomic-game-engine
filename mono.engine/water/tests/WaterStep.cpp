@@ -3,7 +3,10 @@
 #include "WaterWorld.hpp"
 
 #include <engine/physics/BodyMotion.hpp>
+#include <engine/scene/CollisionShapes.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/water/Buoyancy.hpp>
 #include <engine/water/WaterField.hpp>
 #include <engine/water/WaterStep.hpp>
 #include <engine/world/WallClock.hpp>
@@ -108,6 +111,60 @@ TEST_CASE("a tall boat rolled over in waves stays bounded and floats", "[water][
 	CHECK(secondHalf < firstHalf * 1.5f);
 	CHECK(secondHalf < 9.0f);
 	CHECK(tilt > 0.8f);
+}
+
+TEST_CASE(
+	"a box of water in the air holds what is in it and nothing beside or under it", "[water][buoyancy]"
+) {
+	WaterWorld world;
+	const ecs::Entity tank = world.Store.CreateInstance(scene::WaterVolumeClass(), "Tank");
+	REQUIRE(world.Store.SetParent(tank, world.Workspace));
+	REQUIRE(world.Store.IsA(tank, scene::WaterBodyClass()));
+	// Its water is from 8 to 14 and turned a quarter, so that it is 10 wide along X.
+	world.Store.Set(
+		tank,
+		scene::Transform{core::CFrame{{0.0f, 11.0f, 0.0f}} * core::CFrame::Angles(0.0f, 1.57079633f, 0.0f)}
+	);
+	REQUIRE(world.Store.Get<scene::WaterBody>(tank)->Shape == scene::WaterShape::Box);
+	world.Store.GetMutable<scene::WaterBody>(tank)->Size = {4.0f, 6.0f, 10.0f};
+	world.Store.Set(tank, Calm());
+
+	const water::WaterField field = water::CompileWater(world.Store, 0.0);
+	REQUIRE(field.Bodies.size() == 1);
+	CHECK_THAT(field.Bodies.front().Volume(), WithinAbs(240.0f, 1.0e-3f));
+	CHECK(field.At({4.9f, 8.1f, 1.9f}).has_value());
+	CHECK_FALSE(field.At({4.9f, 7.9f, 1.9f}).has_value());
+	CHECK_FALSE(field.At({1.9f, 9.0f, 4.9f}).has_value());
+
+	// How much of a cube of two metres is wet, as it goes from the middle through a side, a
+	// corner and the bottom.
+	std::vector<water::FloatCell> cells;
+	scene::Collider cube;
+	cube.Extent = {1.0f, 1.0f, 1.0f};
+	water::CutIntoCells(cube, {}, ecs::NULL_ENTITY, cells);
+	const auto wet = [&](core::Vector3 at) {
+		return water::Submerge(field, core::CFrame{at}, cells).Submerged;
+	};
+	CHECK_THAT(wet({0.0f, 11.0f, 0.0f}), WithinAbs(8.0f, 1.0e-3f));
+	CHECK_THAT(wet({5.0f, 11.0f, 0.0f}), WithinAbs(4.0f, 1.0e-3f));
+	CHECK_THAT(wet({5.0f, 11.0f, 2.0f}), WithinAbs(2.0f, 1.0e-3f));
+	CHECK_THAT(wet({0.0f, 7.5f, 0.0f}), WithinAbs(2.0f, 1.0e-3f));
+	CHECK_THAT(wet({0.0f, 14.5f, 0.0f}), WithinAbs(2.0f, 1.0e-3f));
+	CHECK(wet({6.1f, 11.0f, 0.0f}) == 0.0f);
+	CHECK(wet({0.0f, 6.9f, 0.0f}) == 0.0f);
+
+	const ecs::Entity crate = world.Box({-2.5f, 9.5f, 0.0f}, {0.5f, 0.5f, 0.5f}, 500.0f);
+	const ecs::Entity stone = world.Box({2.5f, 13.0f, 0.0f}, {0.5f, 0.5f, 0.5f}, 2500.0f);
+	const ecs::Entity beside = world.Box({8.0f, 11.0f, 0.0f}, {0.5f, 0.5f, 0.5f}, 100.0f);
+	const ecs::Entity under = world.Box({0.0f, 7.0f, 0.0f}, {0.5f, 0.5f, 0.5f}, 100.0f);
+	world.Run(1.0f);
+	// Free fall takes both 4.9 m down in the second.
+	CHECK_THAT(world.At(beside).Y, WithinAbs(11.0f - 4.9f, 0.2f));
+	CHECK_THAT(world.At(under).Y, WithinAbs(7.0f - 4.9f, 0.2f));
+	world.Run(19.0f);
+	// Half under, in water that it raises by half a cubic metre on 40 square metres.
+	CHECK_THAT(world.At(crate).Y, WithinAbs(14.0125f, 0.02f));
+	CHECK(world.At(stone).Y < 0.0f);
 }
 
 TEST_CASE("a river carries, a lake fills, and a dense part sinks", "[water][flow]") {

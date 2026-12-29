@@ -314,18 +314,34 @@ namespace engine::water {
 
 		// Whether a place is over the bed of the water in `sample`. One under it is not in that
 		// water, though it may be in another pool below. The bed moves with the surface at rest.
-		bool OverBed(const CompiledWater &water, const WaterSample &sample, float y) {
+		//
+		// @param top The highest point of what reaches down to `y`. Water in a box also holds a
+		//            thing that has come out under it, where ground would have stopped it.
+		bool OverBed(const CompiledWater &water, const WaterSample &sample, float y, float top) {
+			if (water.Enclosed) return std::max(y, top) >= water.BedY();
 			return y >= sample.Height - sample.Depth - water.Waves.Reach;
 		}
 
 		// `WaterField::At` with only the waves `shortest` metres long or more.
-		std::optional<WaterSample> SampleIn(const WaterField &field, const Vector3 &place, float shortest) {
+		//
+		// @param top  As `OverBed` has it.
+		// @param from When given, gets the body the water is of.
+		std::optional<WaterSample> SampleIn(
+			const WaterField &field,
+			const Vector3 &place,
+			float top,
+			float shortest,
+			const CompiledWater **from = nullptr
+		) {
 			std::optional<WaterSample> best;
 			if (!Finite(place)) return best;
 			EachNear(field, {place, place}, [&](const CompiledWater &water) {
 				const auto sample = SampleAt(water, place, WavesOver(water, shortest));
-				if (sample && OverBed(water, *sample, place.Y) && (!best || sample->Height > best->Height))
+				if (sample && OverBed(water, *sample, place.Y, top) &&
+					(!best || sample->Height > best->Height)) {
 					best = sample;
+					if (from != nullptr) *from = &water;
+				}
 				return true;
 			});
 			return best;
@@ -360,7 +376,7 @@ namespace engine::water {
 				LayOut(patch, centre, reach, side);
 				for (WaterPatch::Point &point : std::span(patch.Points).first(size_t(side) * side)) {
 					const auto here = SampleAt(water, {point.X, centre.Y, point.Z}, waves);
-					if (!here || !OverBed(water, *here, centre.Y)) continue;
+					if (!here || !OverBed(water, *here, centre.Y, centre.Y)) continue;
 					point.Water = *here;
 					point.Wet = patch.Any = true;
 				}
@@ -370,7 +386,9 @@ namespace engine::water {
 		// Fills `patch` from the only water under a part, with one search for the river. False
 		// where that would not do: over cells, on a bank, and in a stream hardly wider than the
 		// part.
-		bool FillFromOne(const CompiledWater &water, const Vector3 &centre, float reach, WaterPatch &patch) {
+		bool FillFromOne(
+			const CompiledWater &water, const Vector3 &centre, float top, float reach, WaterPatch &patch
+		) {
 			if (water.Cells != nullptr) return false;
 			if (OverShore(water.Shore, centre.X, centre.Z)) {
 				FillOverShore(water, centre, reach, patch);
@@ -428,7 +446,8 @@ namespace engine::water {
 					point.Z = atZ + moved.Offset.Z;
 				}
 				point.Water = SampleOf(water, *here, moved);
-				point.Wet = OverBed(water, point.Water, centre.Y);
+				point.Wet = OverBed(water, point.Water, centre.Y, top);
+				point.Box = water.Enclosed ? &water : nullptr;
 				patch.Any |= point.Wet;
 			}
 			if (one && spot && flat > 0.1f) {
@@ -622,12 +641,17 @@ namespace engine::water {
 		return fadeMetres > 0.0f ? Smooth(edge / fadeMetres) : 1.0f;
 	}
 
+	float CompiledWater::EdgeAt(float x, float z) const {
+		return EdgeOf(*this, x, z);
+	}
+
 	float CompiledWater::SurfaceArea() const {
 		switch (Settings.Shape) {
 		case scene::WaterShape::Ocean:
 		case scene::WaterShape::Simulated:
 			return 0.0f;
 		case scene::WaterShape::Rectangle:
+		case scene::WaterShape::Box:
 			return Settings.Size.X * Settings.Size.Z;
 		case scene::WaterShape::Ellipse:
 			return Settings.Size.X * Settings.Size.Z * std::numbers::pi_v<float> * 0.25f;
@@ -675,7 +699,7 @@ namespace engine::water {
 	}
 
 	std::optional<WaterSample> WaterField::At(const Vector3 &place) const {
-		return SampleIn(*this, place, 0.0f);
+		return SampleIn(*this, place, place.Y, 0.0f);
 	}
 
 	const CompiledWater *WaterField::Of(ecs::Entity body) const {
@@ -692,7 +716,7 @@ namespace engine::water {
 		return upTo(Bodies.size());
 	}
 
-	WaterPatch PatchOver(const WaterField &field, const Vector3 &centre, float reach) {
+	WaterPatch PatchOver(const WaterField &field, const Vector3 &centre, float top, float reach) {
 		WaterPatch patch;
 		if (!Finite(centre) || !std::isfinite(reach)) return patch;
 		// At any height, since a part over the water is told of it too.
@@ -709,13 +733,15 @@ namespace engine::water {
 			return !several;
 		});
 		if (only == nullptr) return patch;
-		if (!several && FillFromOne(*only, centre, reach, patch)) return patch;
+		if (!several && FillFromOne(*only, centre, top, reach, patch)) return patch;
 
 		// Shores and mouths of rivers lie under it, so each place is looked up.
 		LayOut(patch, centre, reach, reach > 1.0f ? WaterPatch::MAXIMUM_SAMPLES : 3);
 		for (WaterPatch::Point &point : std::span(patch.Points).first(size_t(patch.Side) * patch.Side))
-			if (const auto water = SampleIn(field, {point.X, centre.Y, point.Z}, 2.0f * reach)) {
+			if (const CompiledWater *from = nullptr;
+				const auto water = SampleIn(field, {point.X, centre.Y, point.Z}, top, 2.0f * reach, &from)) {
 				point.Water = *water;
+				point.Box = from->Enclosed ? from : nullptr;
 				point.Wet = patch.Any = true;
 			}
 		return patch;
@@ -802,6 +828,11 @@ namespace engine::water {
 			const float flat = std::sqrt(right.X * right.X + right.Z * right.Z);
 			if (flat > 1.0e-4f) water.AxisX = {right.X / flat, 0.0f, right.Z / flat};
 			water.AxisZ = {-water.AxisX.Z, 0.0f, water.AxisX.X};
+			if (water.Settings.Shape == scene::WaterShape::Box) {
+				water.Enclosed = true;
+				water.Settings.Shape = scene::WaterShape::Rectangle;
+				water.Position.Y += water.Settings.Size.Y * 0.5f;
+			}
 			water.SurfaceY = water.Position.Y + water.Settings.Level + water.Settings.Displaced;
 
 			if (water.Settings.Shape == scene::WaterShape::Simulated) {

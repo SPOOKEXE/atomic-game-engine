@@ -3607,12 +3607,12 @@ namespace engine::scene {
 		 "ray-march controls. `ResolveVolumes` copies enabled instances into a bounded value snapshot "
 		 "for the renderer."},
 		{"scene.VolumeFieldSample",
-		 "The density factor a field-sourced `Volume` last sampled, written each tick by "
+		 "The density factor a field-sourced `FogVolume` last sampled, written each tick by "
 		 "`weather.volumes` and multiplied in by `ResolveVolumes`. Derived on both sides, so never saved "
 		 "or replicated.",
 		 true},
 		{"scene.VolumeSource",
-		 "On a `Volume`: the `WeatherCompute` whose sample at the volume's centre scales its density "
+		 "On a `FogVolume`: the `WeatherCompute` whose sample at the volume's centre scales its density "
 		 "each tick, the channel read (fog, humidity, condensate, rain or debris) and a scale. A "
 		 "`WeatherVortex` shapes the medium point by point instead."},
 		{"scene.WorldBounds",

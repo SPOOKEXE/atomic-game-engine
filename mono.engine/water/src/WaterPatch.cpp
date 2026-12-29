@@ -3,9 +3,8 @@
 #include <algorithm>
 
 namespace engine::water {
-	bool WaterPatch::At(
-		float x, float z, float &height, core::Vector3 &velocity, const WaterSample *&nearest
-	) const {
+	bool
+	WaterPatch::At(float x, float z, float &height, core::Vector3 &velocity, const Point *&nearest) const {
 		const auto heightOf = [&](const Point &point) {
 			const core::Vector3 &normal = point.Water.Normal;
 			return point.Water.Height -
@@ -16,7 +15,7 @@ namespace engine::water {
 			if (!point.Wet) return false;
 			height = heightOf(point);
 			velocity = point.Water.Velocity;
-			nearest = &point.Water;
+			nearest = &point;
 			return true;
 		}
 		const float u = std::clamp((x - LowX) / Step, 0.0f, float(Side - 1));
@@ -38,7 +37,7 @@ namespace engine::water {
 				total += share;
 				if (share > best) {
 					best = share;
-					nearest = &point.Water;
+					nearest = &point;
 				}
 			}
 		if (!(total > 0.0f)) return false;

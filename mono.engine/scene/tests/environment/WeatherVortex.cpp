@@ -224,7 +224,7 @@ TEST_CASE(
 	CHECK(scene::CollectVortices(store, layer, 0, fields) == 1);
 	CHECK(fields[0].CentreMetres.X == Approx(100));
 
-	const auto funnel = store.CreateInstance(ecs::Classes::Find(core::Name("Volume")), "Volume");
+	const auto funnel = store.CreateInstance(ecs::Classes::Find(core::Name("FogVolume")), "Volume");
 	store.Set(funnel, scene::Transform{core::CFrame{core::Vector3{0, 180, 0}}});
 	store.Set(funnel, scene::VolumeSource{tornado, 2.0f, scene::VolumeChannel::Condensate});
 	const float density = store.Get<scene::Volume>(funnel)->Density;

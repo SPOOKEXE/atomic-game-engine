@@ -94,7 +94,7 @@ namespace engine::scene {
 		// Every field of each component a file or another machine may bring.
 		//@{
 		constexpr std::tuple BODY_FIELDS{
-			EnumOf<&WaterBody::Shape, WaterShapeEnum, WaterShape::Terrain>{"Shape"},
+			EnumOf<&WaterBody::Shape, WaterShapeEnum, WaterShape::Box>{"Shape"},
 			Field<&WaterBody::Size>{"Size"},
 			Field<&WaterBody::Flow>{"Flow"},
 			Field<&WaterBody::Level, -10000.0f, 10000.0f>{"Level"},
@@ -292,11 +292,12 @@ namespace engine::scene {
 		constexpr ecs::PropertyDoc WATER_BODY_PROPERTY_DOCS[] = {
 			{"Shape",
 			 "What the surface covers: everywhere, a rectangle or ellipse of Size, a river through the "
-			 "WaterPoint children, whatever runs through a simulated box of Size, or the rivers and ponds "
-			 "that the terrain's RiverCatchment makes."},
+			 "WaterPoint children, whatever runs through a simulated box of Size, the rivers and ponds "
+			 "that the terrain's RiverCatchment makes, or a box of Size round Position with sides and a "
+			 "bottom of its own."},
 			{"Size",
 			 "Metres across (X, Z) and from the surface at rest down to the bed (Y). An Ocean has no end: "
-			 "X and Z are where its ShoreWaves look for a shore."},
+			 "X and Z are where its ShoreWaves look for a shore. A Box is Size high about Position."},
 			{"Flow", "Current in metres per second, in world axes; a river adds it to its own flow."},
 			{"Level",
 			 "Metres the surface stands above Position. Rain and inflow move it when DynamicLevel is on."},
@@ -429,7 +430,9 @@ namespace engine::scene {
 	void RegisterWaterClasses(ecs::ClassId pvInstance, ecs::ClassId instance) {
 		ecs::EnumTable::Register(
 			WaterShapeEnum().Text(),
-			std::array<std::string_view, 6>{"Ocean", "Rectangle", "Ellipse", "River", "Simulated", "Terrain"}
+			std::array<std::string_view, 7>{
+				"Ocean", "Rectangle", "Ellipse", "River", "Simulated", "Terrain", "Box"
+			}
 		);
 		ecs::EnumTable::Register(
 			WaterWaveModelEnum().Text(), std::array<std::string_view, 3>{"Calm", "Swell", "WindSea"}
@@ -489,6 +492,24 @@ namespace engine::scene {
 		ecs::Classes::Document(buoyancy, BUOYANCY_DOCS);
 	}
 
+	void RegisterWaterVolumeClass() {
+		const ecs::ClassId volume = ecs::Classes::Register(
+			"WaterVolume", ecs::Classes::Find(core::Name("WaterBody")), std::span<const ecs::ComponentId>{}
+		);
+		WaterBody body;
+		body.Shape = WaterShape::Box;
+		body.Size = {8.0f, 8.0f, 8.0f};
+		body.ShoreFade = 1.0f;
+		ecs::Classes::Default(volume, body);
+		// Waves a pool a few metres across could have.
+		WaterWaves waves;
+		waves.Height = 0.04f;
+		waves.Length = 2.5f;
+		waves.Spread = 90.0f;
+		waves.Steepness = 0.3f;
+		ecs::Classes::Default(volume, waves);
+	}
+
 	ecs::ClassId WaterBodyClass() {
 		EnsureClassTree();
 		static const ecs::ClassId klass = ecs::Classes::Find(core::Name("WaterBody"));
@@ -516,6 +537,12 @@ namespace engine::scene {
 	ecs::ClassId BuoyancyClass() {
 		EnsureClassTree();
 		static const ecs::ClassId klass = ecs::Classes::Find(core::Name("Buoyancy"));
+		return klass;
+	}
+
+	ecs::ClassId WaterVolumeClass() {
+		EnsureClassTree();
+		static const ecs::ClassId klass = ecs::Classes::Find(core::Name("WaterVolume"));
 		return klass;
 	}
 }

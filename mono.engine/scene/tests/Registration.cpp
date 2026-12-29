@@ -221,7 +221,7 @@ TEST_CASE("built-in scene properties have inspector groups", "[scene][registrati
 		"AtmosphereComponent",
 		"AtmosphereProcedural",
 		"CloudCompute",
-		"Volume",
+		"FogVolume",
 		"ShaderLens",
 		"GravitationalLens",
 		"SkyboxTextures",

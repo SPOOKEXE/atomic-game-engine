@@ -97,6 +97,24 @@ namespace engine::water {
 							 each}
 						);
 		}
+
+		// The share of a turned cell that is between the sides of a box of water. Each pair of
+		// sides cuts it by itself.
+		//
+		// @param a The cell's half sides in the world, as `b` and `c` are.
+		float ShareInside(
+			const CompiledWater &box, const Vector3 &at, const Vector3 &a, const Vector3 &b, const Vector3 &c
+		) {
+			const auto along = [&](const Vector3 &axis, float half) {
+				const float middle = (at - box.Position).Dot(axis);
+				const float reach = std::fabs(a.Dot(axis)) + std::fabs(b.Dot(axis)) + std::fabs(c.Dot(axis));
+				if (!(reach > 0.0f)) return std::fabs(middle) <= half ? 1.0f : 0.0f;
+				const float low = std::max(middle - reach, -half), high = std::min(middle + reach, half);
+				return std::max(high - low, 0.0f) / (2.0f * reach);
+			};
+			return along(box.AxisX, box.Settings.Size.X * 0.5f) *
+				   along(box.AxisZ, box.Settings.Size.Z * 0.5f);
+		}
 	}
 
 	void CutIntoCells(
@@ -190,8 +208,9 @@ namespace engine::water {
 			part.Volume += cell.Volume;
 		}
 		const Vector3 middle = (low + high) * 0.5f;
-		const WaterPatch patch =
-			PatchOver(field, {middle.X, low.Y, middle.Z}, std::max(high.X - low.X, high.Z - low.Z) * 0.5f);
+		const WaterPatch patch = PatchOver(
+			field, {middle.X, low.Y, middle.Z}, high.Y, std::max(high.X - low.X, high.Z - low.Z) * 0.5f
+		);
 		if (!patch.Any) return part;
 
 		struct Cut {
@@ -200,7 +219,7 @@ namespace engine::water {
 		};
 		static thread_local std::vector<Cut> cuts;
 		cuts.clear();
-		const WaterSample *nearest = nullptr;
+		const WaterPatch::Point *nearest = nullptr;
 		for (const FloatCell &cell : cells) {
 			if (!(cell.Volume > 0.0f)) continue;
 			const Vector3 at = worldOf(cell.Centre);
@@ -210,18 +229,28 @@ namespace engine::water {
 			float surface = 0.0f;
 			Vector3 velocity;
 			if (!(tall > 0.0f) || !patch.At(at.X, at.Z, surface, velocity, nearest)) continue;
-			const float share = std::clamp((surface - at.Y + tall) / (2.0f * tall), 0.0f, 1.0f);
-			if (share <= 0.0f) continue;
+			// The shares of the cell's height its water begins and ends at. Ground holds up what
+			// comes to a bed, so only a box of water ends there.
+			const float to = std::clamp((surface - at.Y + tall) / (2.0f * tall), 0.0f, 1.0f);
+			float from = 0.0f, inside = 1.0f;
+			if (const CompiledWater *box = nearest->Box) {
+				from = std::clamp((box->BedY() - at.Y + tall) / (2.0f * tall), 0.0f, 1.0f);
+				inside = ShareInside(
+					*box, at, axisX * cell.HalfSize.X, axisY * cell.HalfSize.Y, axisZ * cell.HalfSize.Z
+				);
+			}
+			const float share = (to - from) * inside;
+			if (!(share > 0.0f)) continue;
 			const float wet = cell.Volume * share;
-			const Vector3 centre{at.X, at.Y - tall + tall * share, at.Z};
+			const Vector3 centre{at.X, at.Y - tall + tall * (from + to), at.Z};
 			part.Submerged += wet;
 			part.Centre = part.Centre + centre * wet;
 			part.WaterVelocity = part.WaterVelocity + velocity * wet;
-			part.DisplacedMass += wet * nearest->Density;
-			if (share < 1.0f) {
-				const float area = cell.Volume / (2.0f * tall);
+			part.DisplacedMass += wet * nearest->Water.Density;
+			if (to < 1.0f) {
+				const float area = cell.Volume * inside / (2.0f * tall);
 				part.SurfaceArea += area;
-				cuts.push_back({centre, area * nearest->Density});
+				cuts.push_back({centre, area * nearest->Water.Density});
 			}
 		}
 		if (!(part.Submerged > 0.0f)) return part;
@@ -235,7 +264,7 @@ namespace engine::water {
 		float surface = 0.0f;
 		Vector3 velocity;
 		if (patch.At(middle.X, middle.Z, surface, velocity, nearest)) part.SurfaceY = surface;
-		part.Body = nearest->Body;
+		part.Body = nearest->Water.Body;
 		return part;
 	}
 
