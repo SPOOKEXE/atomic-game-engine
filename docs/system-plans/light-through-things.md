@@ -1,6 +1,6 @@
 # Light through things
 
-**Status: slices 1 to 4 are built. Of 5 the colour of drawn glass is, and its fold is dropped (U4). 6 is not.** Branch: v0.28.0. Checked against `50298ee9c` on 2026-12-30.
+**Status: all six slices are built. The general fold of slice 5 is dropped (U4): F12 and F13 put the pairs right that it was for.** Branch: v0.28.0. Checked on 2026-12-30.
 
 ## Goal
 
@@ -25,7 +25,7 @@ Taken as recommended on 2026-12-29.
 |---|---|---|---|
 | D1 | does a raster frame bend light through every layer? | no: right colour and order, bend at the nearest layer as today | a picture of the scene for each layer, several ms |
 | D2 | what does a traced ray see through a door into another world? | the picture the raster frame makes of it already | a second ray scene in memory for each world in view |
-| D3 | raster order of fog, water and glass (S5): on in every frame? | on where a pixel has two such layers, off in the fast preset | always the fixed order of today |
+| D3 | raster order of fog, water and glass (S5): on in every frame? | on where a pixel has two such layers. It costs little enough to stay on in the fast preset | always the fixed order of before |
 
 Assumed, say if wrong: nothing changes in a scene without clear things. Scripts get no new property. Light patterns that
 curved glass would focus stay out.
@@ -37,7 +37,7 @@ curved glass would focus stay out.
 | K1 | the path a ray takes | `path-common.glsl`, `Follow` | what it still carries, through 16 surfaces and 10 turns | S1 gave it the pile of clear things it is inside |
 | K2 | light toward a surface | `ray-scene.glsl`, `SumCover` and `coverSums` | a product of what each surface takes, and for solids a sum of metres, both in any order | S4 did it: `SumCover`, `CoverLeaves`, and `WaterLeaves` in `path-common.glsl` |
 | K3 | water | `water-surface.frag` | absorption, scattering, shade and caustics of one body, over the lit picture | S2 has rays meet bodies in `path-water.glsl`, packed by `RayWater.cpp`. The picture's own water is as it was |
-| K4 | raster order | `PipelineLibrary.cpp`: water, then `engine.atmosphere`, then glass, then `water-underwater`, then `wormholes` | one fixed order for the frame | right only when things stand in that order |
+| K4 | raster order | `PipelineLibrary.cpp`: water, then `engine.atmosphere`, then glass, then `water-underwater`, then `wormholes` | one fixed order for the frame | S5 and S6 did it: glass behind water is drawn before that water, and haze before glass is marched again up to it |
 | K5 | the sun's shadow map | `ShadowNodes.cpp` | solid things cast. Clear ones go into a map of their own beside the near one | S4 did it: `SunTint.cpp`, `sun-tint.frag`, `sun-tint.glsl` |
 | K6 | fog volumes | `volume.frag` | front to back: what is added and what is kept | already in the form below |
 | K7 | mouths | `wormhole.frag`, `WormholeLens.hpp` | where a ray leaves the other side, from a table or a march | S3 has rays go through thin mouths and balls in `path-doors.glsl`, packed by `RayDoors.cpp` |
@@ -109,7 +109,7 @@ shown, so server and clients need not agree.
 
 `RenderPassTimes` for the traced passes. `RayScene::WaterBodies` counts the water rays can meet and
 `RayScene::Doors` the mouths. The test hooks `test.ray-water-off` and `test.ray-doors-off` have rays go by them, and
-`test.sun-tint-off` leaves the raster sun white. `test.eye-tint-off` has each drawn pane colour what is behind it alone and once.
+`test.sun-tint-off` leaves the raster sun white. `test.eye-tint-off` has each drawn pane colour what is behind it alone and once, haze before it too.
 
 ## Goes away
 
@@ -117,7 +117,7 @@ shown, so server and clients need not agree.
 |---|---|---|---|
 | `pathInside` (gone), `sideInside` (gone) and `Tinted` (gone) | replaced | the pane and tank cases | S1 |
 | "water behind traced glass is not seen", in `RENDERING_PRESETS.md` (gone) | deleted | S2's case | S2 |
-| the fixed order of K4 for fog, water and glass | kept, see U4, F12 and F13 | S5's count | S5 |
+| the fixed order of K4 for fog, water and glass | kept for the frame. Glass has two places in it, before its water and after | the cases of `HazeBeforeGlass.cpp` and `GlassInWater.cpp` | S6 |
 
 ## Slices
 
@@ -127,8 +127,8 @@ shown, so server and clients need not agree.
 | S2 | rectangle, ellipse and ocean bodies in the ray scene, with waves, colour and scattering. A path ends when its share is under a thousandth. **Built** | P2: a `WaterBody` in a glass tank looks as the same body seen without glass, within 15 %. P3: water the eye sees itself is unchanged to the byte | `test_render "[raytrace][water]"` | 0.3 ms with a lake in view and no glass | U3 over 1 ms |
 | S3 | doors and mouths in the path, inside one world. **Built** for thin doorways and balls | P4: a lit wall seen in a mirror through a door is where the raster door shows it, within 1 pixel. P5: a loop of two doors ends | `test_render "[raytrace][portal]"` | 0.3 ms with no door in view | P4 over 3 pixels at a sphere mouth: flat doors alone |
 | S4 | sun and lamps through the stack: water takes its colour by depth, a coloured sun shadow in raster frames, caustics weighed by the sun that is left and by the normal map. **Built** | P6: a red pane over a pool tints bed and net red in both kinds of frame. P7: no pane, no change | `test_render "[gpu][water]"`, `WaterThroughGlass.cpp` | 0.5 ms raster | over 1 ms: traced frames alone |
-| S5 | raster: glass has its colour, F11. **Built**. Fog, water and glass folded by depth: **dropped** | drawn glass has the colour of the rays within 2 %, and white glass is unchanged to the byte. P8, for the fold: fog before glass and glass before fog differ | `test_render "*glass*"`, `GlassColourGpu.cpp` | 0.5 ms where two layers meet | U4 under 1 % |
-| S6 | grains go quiet under every body, a tank and a wormhole under water in the `LightScattering` demo, guide | P9: captures of both, and no sparkle under a lake | `test_examples "*scattering*"` | 0.1 ms | the demo under 60 frames a second: no tank |
+| S5 | raster: glass has its colour, F11, haze before it keeps its own, F12, and glass under water is seen, F13. **Built**. Fog, water and glass folded by depth: **dropped** | drawn glass has the colour of the rays within 2 %, and white glass is unchanged to the byte. P8: fog before glass and glass before fog are each within 10 % of paper. Met within 0.2 % | `test_render "*glass*"`, `GlassColourGpu.cpp`, `HazeBeforeGlass.cpp`, `GlassInWater.cpp` | 0.5 ms where two layers meet | U4 under 1 % |
+| S6 | grains go quiet under every body, a tank and a wormhole under water in the `LightScattering` demo, guide. **Built** | P9: captures of both, and no sparkle under a lake, a pond or in a tank. Met: no pixel flashes | `test_examples "*scattering*"` | 0.1 ms | the demo under 60 frames a second: no tank |
 
 ### Found while building
 
@@ -137,17 +137,21 @@ shown, so server and clients need not agree.
 | F1 | stray pixels along the thin edges of panes that touch. Two faults: a ray moved off one side was past a side at the same place and never met it, and one that total reflection kept within a pane ended black. Fixed with a short second ray at each border, `CrossTouching`: 377 pixels unlike panes that reach into each other are now 17. A thin broken line stays at the far corner: the pane's end seen through the glass, less than a pixel wide, with or without a gap | `path-common.glsl` | S2, done |
 | F2 | the costs of S1 were taken on a shared card | budgets and U1 | S2, done |
 | F3 | light aimed at under water loses its colour by half the depth, as `water-surface.frag` takes it, not by the way it went | `Follow` in `path-common.glsl` | S4, done |
-| F4 | the rasteriser draws no sides of a body and takes its colour along the straight way, so a grazing look is darker than the reference | `water-surface.frag` | none |
+| F4 | the rasteriser takes the colour of a body along the straight way, so a grazing look is darker than the reference. A box of water has sides and a bottom since `dd639a570`, other bodies have none | `water-surface.frag` | none |
 | F5 | an eye under water has the water laid over the picture as far as the drawn surface behind. Glass there starts its rays with those metres already paid, `pathDrawn` | `ray-lighting.glsl` | none, that pass stays |
 | F6 | what stood near the far mouth of a ball was shown mirrored to the wrong side of the middle | `wormhole.frag` | S3, done |
 | F7 | glass anywhere near a mouth's partner left most of that mouth's cube without solid things | `WormholeNodes.cpp` | S3, done |
 | F8 | the rasteriser ends a near thing seen in a ball up to four pixels early at its outline, and has what is behind it there. Past three radii of the lens its place is a guess, by one or two pixels at 8 to 14 metres. Nearer things agree with the rays | `wormhole.frag` | none |
-| F9 | the last free uniform block of the path programs, set 2 binding 3, holds the doors. A block may have 4096 bytes and this one uses 3024. S4 and S5 needed none | `path-doors.glsl`, `RayDoors.hpp` | S6 |
+| F9 | the last free uniform block of the path programs, set 2 binding 3, holds the doors. A block may have 4096 bytes and this one uses 3024. No later slice needed one | `path-doors.glsl`, `RayDoors.hpp` | none |
 | F10 | what the camera sees in a mouth itself, and the thin ring round a ball, has no bounced light, as the cube and the second draw have none | `WormholeNodes.cpp` | none |
 | F11 | glass with a colour is drawn without it: what is behind it is mixed in untinted. Its shadow and all traced frames have the colour | `surface-shading.glsl`, `transmitted` | S5, done |
-| F12 | haze in front of coloured drawn glass takes the glass's colour too. White glass, and haze behind any glass, are right. It takes a second march of the haze that ends at the glass, and haze of the weather would need its own. The reference has no haze, so only paper can judge it | `volume.frag`, `surface-shading.glsl` | none |
-| F13 | glass under water is not drawn for an eye above it: the water's surface is in the depth image first. The sun's colour on the bed is there | `PipelineLibrary.cpp` | none |
+| F12 | haze in front of coloured drawn glass takes the glass's colour too. White glass, and haze behind any glass, are right. Fixed with a second march that ends at the nearest coloured glass, for fog and weather, at half the size and with steps twice as long as the first one's. It runs only where such glass is. The reference has no haze, so only paper can judge it | `RecordHazeBefore`, `glass-near.frag`, `volume.frag` | S5, done |
+| F13 | glass under water was not drawn for an eye above it: the water's surface is in the depth image first. Such glass is drawn into the picture the water bends, before the water | `GeometryNodes.cpp`, `WaterNodes.cpp` | S5, done |
 | F14 | an eye within a solid of clear glass: the reference shows no colour at all and `Ray Traced Quality` the colour once. The raster frame counts the metres | `path-common.glsl`, `ray-lighting.glsl` | none |
+| F15 | a thin pane moved the picture behind it by up to 130 pixels when it was turned: its normal in the world was taken for a way on the screen | `surface-shading.glsl` | S6, done |
+| F16 | the side of a box of water mirrored the pane next to it in place of the one across | `water-surface.frag` | S6, done |
+| F17 | haze behind water is not drawn: the march of the frame ends at the depth of the water. Haze between two coloured panes takes the colour of both | `volume.frag` | none |
+| F18 | coloured glass seen in a mouth, a mirror or a capture is drawn without its colour, as those pictures have no `EyeTint` | `WormholeNodes.cpp` | none |
 
 ### What slice 3 measured
 
@@ -204,7 +208,25 @@ U4, share of a 640 by 360 picture with two of haze, water and glass: `Oasis` 7 v
 of the three has glass in it. Counted is haze that takes more than a hundredth. `FogEffect` is no layer: each surface has its own.
 
 A green sheet and fog that lets half through, on a wall that shines 0.504: fog behind it is drawn as 0.193 0.469 0.248, as on
-paper. Fog in front is drawn the same and should be 0.389 0.514 0.414.
+paper. Fog in front was drawn the same, until F12.
+
+### What F12, F13 and slice 6 measured
+
+A green sheet on a wall that shines 0.504. Haze lets half through. All nine set-ups of haze, water and glass, in either
+order, with haze on both sides and with two panes, are within 0.2 % of paper, and so is weather at 60, 200 and 600 metres.
+For haze in front paper has 0.389 0.514 0.414. A view without the case is the same to the byte.
+
+1920 by 1080, dev build, middle of 40 samples, best of three runs beside other programs. Coloured glass covers a quarter of the picture.
+
+| the case | the new work | which is |
+|---|---|---|
+| three fog volumes with noise, 48 steps each, all before the glass | 0.26 ms | a march of a quarter of the picture |
+| weather, 60 metres before the glass | 0.07 ms | the same for its own march |
+| glass in a tank against glass before it | none, 0.02 ms less | the glass is drawn once, in another place |
+
+All stay under the limit of 0.3 ms, so nothing is off in the fast preset.
+
+Sand under a lake, a pond and in a tank, drawn and in `Ray Traced Quality`: not one pixel differs with grains and without. Dry, over a thousand do.
 
 ### What slice 4 measured
 
