@@ -20,8 +20,9 @@ layout(set = 0, binding = 6) uniform sampler2D indirectGuide;
 layout(set = 0, binding = 7) uniform sampler2D reflectionLight;
 layout(set = 0, binding = 8) uniform sampler2D reflectionGuide;
 layout(set = 0, binding = 9) uniform sampler2D reflectionPlain;
-// The sun's visibility, occlusion, and how much each counts for.
+// What is left of each colour of the sun, and how much that counts for.
 layout(set = 1, binding = 0, rgba8) uniform writeonly image2D visibility;
+// The indirect light and how much it counts for. Occlusion is in green, with red below zero.
 layout(set = 1, binding = 1, rgba16f) uniform writeonly image2D bounce;
 layout(set = 1, binding = 2, rgba16f) uniform writeonly image2D reflections;
 
@@ -47,13 +48,12 @@ void main() {
 		vec3 normal = normalize(packed_.xyz * 2.0 - 1.0);
 		float roughness = texelFetch(materialImage, pixel, 0).r, slack = CameraSlack(values.Eye, values.Up, depth, 0.02);
 		if (values.Scales.x > 0) {
-			seen.r = Enlarged(shadowLight, shadowGuide, pixel, Traced(values.Scales.x), values.Scales.x, normal, depth, slack, roughness).r;
-			seen.b = counts;
+			seen.rgb = Enlarged(shadowLight, shadowGuide, pixel, Traced(values.Scales.x), values.Scales.x, normal, depth, slack, roughness).rgb;
+			seen.a = counts;
 		}
 		if (values.Scales.y > 0) {
 			vec4 light = Enlarged(indirectLight, indirectGuide, pixel, Traced(values.Scales.y), values.Scales.y, normal, depth, slack, roughness);
-			if (values.Size.z == 1) seen.ga = vec2(light.r, counts);
-			else found = vec4(max(light.rgb, vec3(0.0)), counts);
+			found = values.Size.z == 1 ? vec4(-1.0, light.r, 0.0, counts) : vec4(max(light.rgb, vec3(0.0)), counts);
 		}
 		if (values.Scales.z > 0) {
 			float smoothness = 1.0 - smoothstep(values.Values.w - 0.1, values.Values.w, roughness);

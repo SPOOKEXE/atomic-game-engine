@@ -511,7 +511,7 @@ namespace engine::render {
 			Made.Surface,
 			info,
 			surface,
-			shader("water-surface.frag", ShaderStage::Fragment, 5 + SHORE_IMAGES + MEMORY_IMAGES, 4)
+			shader("water-surface.frag", ShaderStage::Fragment, 9 + SHORE_IMAGES + MEMORY_IMAGES, 4)
 		);
 
 		// A picture's alpha says where anything was drawn.
@@ -551,7 +551,7 @@ namespace engine::render {
 			Made.CausticsUnder,
 			info,
 			shader("overlay.vert", ShaderStage::Vertex, 0, 0),
-			shader("water-caustics-under.frag", ShaderStage::Fragment, 3 + SHORE_IMAGES, 4)
+			shader("water-caustics-under.frag", ShaderStage::Fragment, 8 + SHORE_IMAGES, 4)
 		);
 		targets[0].blend_state = ADD;
 		Build.AddPipeline(
@@ -710,6 +710,7 @@ namespace engine::render {
 		const Impl::NamedTexture environment = ReadPort(context, core::Name("environment"));
 		const Impl::NamedTexture shadow = ReadPort(context, core::Name("shadow"));
 		const Impl::NamedTexture relief = ReadPort(context, core::Name("normal"));
+		SDL_GPUSampler *const nearest = State->Textures.PixelSampler();
 		const glm::mat4 &viewProjection = Prepared.Matrices.ViewProjection;
 		WaterViewRow view = ViewRow(Prepared.Uniforms, viewProjection, set, State->Terrain.get());
 		view.Screen = {
@@ -728,12 +729,28 @@ namespace engine::render {
 			environment.IsValid() ? 1.0f : 0.0f, rain != nullptr ? rain->Rate : 0.0f, pixel.x, pixel.y
 		};
 		if (!shadow.IsValid()) view.Shadow.x = 0.0f;
+		const SDL_GPUTextureSamplerBinding tint = SunTintBinding();
+		if (State->Beams.SunCascade.w > 0.5f) view.Sun.w = State->Beams.SunCascade.x > 0.5f ? 2.0f : 1.0f;
+		// What the scene is made of, in the order both shaders of the net have them.
+		std::array<SDL_GPUTextureSamplerBinding, 4> made;
+		made.fill({State->FallbackTexture, nearest});
+		view.Wind.w = 1.0f;
+		for (size_t index = 0; const char *port : {"albedo", "normal", "material", "emissive"}) {
+			const Impl::NamedTexture image = ReadPort(context, core::Name(port));
+			if (image.IsValid()) made[index].texture = image.Texture;
+			// Those images are larger than what was drawn into them. The lesser of both ways, so
+			// that no pixel asks for one past that.
+			const glm::vec2 drawn = glm::vec2(image.Width, image.Height) *
+									glm::vec2(Prepared.Uniforms.Target.z, Prepared.Uniforms.Target.w) /
+									glm::vec2(lit.Width, lit.Height);
+			view.Wind.w = image.IsValid() ? std::min({view.Wind.w, drawn.x, drawn.y}) : 0.0f;
+			++index;
+		}
 		const WaterSight sight(viewProjection, LensOf(Prepared.Uniforms), !HasEye(viewProjection));
 		const WaterSeen seen = SeenOf(set, sight);
 		const SDL_GPUViewport viewport{
 			0, 0, static_cast<float>(lit.Width), static_cast<float>(lit.Height), 0, 1
 		};
-		SDL_GPUSampler *const nearest = State->Textures.PixelSampler();
 		SDL_GPUSampler *const smooth = State->Textures.Sampler();
 		SDL_GPUBuffer *const sections = set.SectionRows != nullptr ? set.SectionRows : water.NoRows;
 
@@ -896,6 +913,9 @@ namespace engine::render {
 				BindShore(
 					pass, water, set, lens->Body, nearest, static_cast<uint32_t>(own.size()), false, row
 				);
+				constexpr uint32_t LATER = 3 + SHORE_IMAGES;
+				SDL_BindGPUFragmentSamplers(pass, LATER, &tint, 1);
+				SDL_BindGPUFragmentSamplers(pass, LATER + 1, made.data(), static_cast<uint32_t>(made.size()));
 				SDL_PushGPUFragmentUniformData(Live.Command, 0, &view, sizeof(view));
 				SDL_PushGPUFragmentUniformData(Live.Command, 1, &row, sizeof(row));
 				const WaterWaveRows &waves = set.Waves[set.Bodies[index].Waves];
@@ -976,6 +996,10 @@ namespace engine::render {
 		);
 		SDL_SetGPUViewport(pass, &viewport);
 		SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), static_cast<uint32_t>(samplers.size()));
+		// Behind those of the shore and the net, which are each body's own.
+		constexpr uint32_t LATER = 5 + SHORE_IMAGES + MEMORY_IMAGES;
+		SDL_BindGPUFragmentSamplers(pass, LATER, &tint, 1);
+		SDL_BindGPUFragmentSamplers(pass, LATER + 1, made.data(), 3);
 		SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
 		DrawSurfaces(
 			Live.Command,

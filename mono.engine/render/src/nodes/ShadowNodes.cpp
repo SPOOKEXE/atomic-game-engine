@@ -3,12 +3,14 @@
 // shared shadow atlas; `graph::DirectionalShadowDomain` decides.
 
 #include "ContentHash.hpp"
+#include "RendererTestHooks.hpp"
 #include "SceneDepth.hpp"
 #include "capture/LocalShadowFaces.hpp"
 #include "capture/ViewRecording.hpp"
 #include "foliage/FoliageDevice.hpp"
 #include "nodes/LampCasters.hpp"
 #include "nodes/SunCasters.hpp"
+#include "nodes/SunTint.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/Primitives.hpp"
 #include "terrain/TerrainDevice.hpp"
@@ -198,6 +200,12 @@ namespace engine::render {
 		};
 	}
 
+	SDL_GPUTextureSamplerBinding ViewRecording::SunTintBinding() const {
+		SDL_GPUTexture *image = State->ClearCasters != nullptr ? State->ClearCasters->Image() : nullptr;
+		// Not the sampler of the shadow map, which a world that never had one lacks.
+		return {image != nullptr ? image : State->FallbackTexture, State->SurfaceSampler};
+	}
+
 	bool ViewRecording::RecordNodeShadow(const graph::RunContext &context) {
 		if (Prepared.Refuses(scene::RenderFeature::Shadows)) return true;
 		EnterNamedPass(context.Name);
@@ -370,6 +378,22 @@ namespace engine::render {
 					SunCascadeQuadrant(SUN_CASCADE_RESOLUTION, 1, State->BeamMaps).Window;
 				State->Beams.SunCascade.z = 1.0f;
 			}
+		}
+		// Rays find the colour of the sun behind clear things themselves, but the water of the
+		// picture is lit by the maps in every kind of frame.
+		if (Prepared.SceneTransparent > 0 && !test_support::SunTintOff.Armed() &&
+			(!Prepared.SunTraced || WaterOf() != nullptr)) {
+			if (State->ClearCasters == nullptr) State->ClearCasters = std::make_shared<SunTint>();
+			if (State->ClearCasters->Record(
+					*State,
+					Live.Command,
+					uint32_t(Prepared.SceneOpaque),
+					Prepared.SceneTransparent,
+					State->ShadowTexture,
+					Prepared.LightViewProjection,
+					Result.DrawCalls
+				))
+				State->Beams.SunCascade.w = 1.0f;
 		}
 		State->BatchSun = SunMaps();
 		State->BatchSunBeams = State->Beams;

@@ -779,6 +779,9 @@ resource "linear-depth" colour R32F
 resource "environment-clouds" texture RGBA16F
 resource "shadow" depth D32F
 resource "normal" colour RGB10A2
+resource "albedo" colour RGBA8_SRGB
+resource "material" colour RGBA8
+resource "emissive" colour RGBA16F
 resource "water-cells" buffer R8
 input "lit"
 input "depth"
@@ -786,6 +789,9 @@ input "linear-depth"
 input "environment-clouds" optional
 input "shadow" optional
 input "normal" optional
+input "albedo" optional
+input "material" optional
+input "emissive" optional
 output "lit"
 output "depth"
 output "linear-depth"
@@ -799,6 +805,9 @@ reads "environment-clouds" "environment"
 reads "shadow" "shadow"
 reads "water-cells" "cells"
 reads "normal" "normal"
+reads "albedo" "albedo"
+reads "material" "material"
+reads "emissive" "emissive"
 writes "lit" "colour"
 writes "depth" "depth"
 writes "linear-depth" "linear-depth"
@@ -969,6 +978,9 @@ reads "linear-depth"
 reads "environment-clouds"
 reads "shadow"
 reads "normal"
+reads "albedo"
+reads "material"
+reads "emissive"
 writes "lit"
 writes "depth"
 writes "linear-depth"
@@ -990,6 +1002,9 @@ reads "depth"
 reads "linear-depth"
 reads "shadow"
 reads "normal"
+reads "albedo"
+reads "material"
+reads "emissive"
 writes "lit"
 writes "depth"
 writes "linear-depth"
@@ -1175,6 +1190,9 @@ reads "lit"
 reads "depth"
 reads "linear-depth"
 reads "normal"
+reads "albedo"
+reads "material"
+reads "emissive"
 writes "lit"
 writes "depth"
 writes "linear-depth"

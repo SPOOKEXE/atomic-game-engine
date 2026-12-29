@@ -17,8 +17,8 @@ layout(set = 2, binding = 4) uniform sampler2D depthImage;
 layout(set = 2, binding = 5) uniform sampler2D occlusionImage;
 layout(set = 2, binding = 6) uniform sampler2D shadowImage;
 
-// `ray-trace`'s results. The last channel of each, and blue of the visibility for
-// the sun, is how much it counts for against the rasteriser's own answer.
+// `ray-resolve.comp`'s results. The last channel of each is how much it counts for against the
+// rasteriser's own answer.
 #ifdef RAY_LIGHTING
 layout(set = 2, binding = 9) uniform sampler2D rayVisibilityImage;
 layout(set = 2, binding = 10) uniform sampler2D rayBounceImage;
@@ -28,6 +28,9 @@ layout(set = 2, binding = 11) uniform sampler2D rayReflectionImage;
 #else
 // The crowns from above. Rays find the light of the sky themselves.
 layout(set = 2, binding = 9) uniform sampler2D crownImage;
+// The colour clear things give the sun. Rays find that too.
+layout(set = 2, binding = 10) uniform sampler2D sunTintImage;
+#include "sun-tint.glsl"
 #endif
 
 #define PORTAL_BEAM_SAMPLER_BINDING 7
@@ -212,17 +215,28 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	float buried = DepthSlack(pass.InverseViewProjection, pass.Planes.w, inUv, depth) *
 		max(abs(dot(normal, viewDirection)), 0.1) / max(abs(dot(normal, toLight)), 0.1);
 	float shadowVisibility = ShadowFactor(world + toLight * buried, normal);
-#ifdef RAY_LIGHTING
+	// What clear things leave of each colour of the sun.
+	vec3 tint = vec3(1.0);
+#ifndef RAY_LIGHTING
+	if (beams.SunCascade.w > 0.5)
+		tint = SunTint(sunTintImage, (pass.LightViewProjection * vec4(world, 1.0)).xyz, beams.SunCascade.x > 0.5);
+#else
 	ivec2 rayTexel = ivec2(gl_FragCoord.xy);
 	vec4 seen = texelFetch(rayVisibilityImage, rayTexel, 0);
 	vec4 bounced = texelFetch(rayBounceImage, rayTexel, 0);
 	vec4 reflected = texelFetch(rayReflectionImage, rayTexel, 0);
 	vec3 aside = world - WorldAt(vec2(0.5) + pass.Fog.zw * vec2(0.5, -0.5), depth);
-	float sun = min(seen.r, mix(1.0, shadowVisibility, PlantsMapped(aside, depth, pass.Shadow.wz)));
-	shadowVisibility = mix(shadowVisibility, sun, seen.b);
+	vec3 sun = min(seen.rgb, vec3(mix(1.0, shadowVisibility, PlantsMapped(aside, depth, pass.Shadow.wz))));
+	sun = mix(vec3(shadowVisibility), sun, seen.a);
+	shadowVisibility = max(sun.r, max(sun.g, sun.b));
+	if (shadowVisibility > 0.0) tint = sun / shadowVisibility;
+	bool occludes = bounced.r < 0.0;
+	float occluded = occludes ? bounced.a : 0.0;
+	float open_ = bounced.g;
+	if (occludes) bounced = vec4(0.0);
 	// Traced occlusion takes the place of the screen's; baked occlusion stays.
 	vec3 open = (pass.Ambient.rgb + pass.OutdoorAmbient.rgb * max(normal.y, 0.0)) *
-		mix(occlusion, seen.g * material.b, seen.a);
+		mix(occlusion, open_ * material.b, occluded);
 	vec3 response = LayerReflectance(baseReflectance, roughness, max(dot(normal, viewDirection), 0.0));
 	// Bounced light stands for the ambient of both layers, and a reflection then
 	// for the specular one's. With neither this is `AmbientRadiance`.
@@ -232,13 +246,14 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 #endif
 	// A map that is fine enough shows the same leaves again, so the darker one counts.
 	shadowVisibility = min(shadowVisibility, SurfaceSunlit(packed.a, material.a));
-	vec3 transmittedDirect = unshadowedDirect * WeatherShadowFactor(world);
+	vec3 arriving = tint * WeatherShadowFactor(world);
+	vec3 transmittedDirect = unshadowedDirect * arriving;
 	vec3 direct = transmittedDirect * shadowVisibility;
 	SurfaceScatter scatter = ScatterAt(geometryUv, packed, world);
 	vec3 lit = ambient + direct + LocalLight(world, viewDirection, normal, albedo.rgb, packed, material, scatter) + emissive;
 	if (Scatters(scatter)) {
 		float through = scatter.Bleed > 0.0 ? SunThrough(world, scatter.Bleed) : 0.0;
-		lit += pass.Direct.rgb * WeatherShadowFactor(world) *
+		lit += pass.Direct.rgb * arriving *
 			SunScatterSeen(
 				scatter, normal, viewDirection, toLight, albedo.rgb, metalness, roughness, shadowVisibility, through
 			);

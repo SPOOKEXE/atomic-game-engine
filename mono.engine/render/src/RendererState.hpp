@@ -126,6 +126,7 @@ namespace engine::render {
 	struct HighlightResources;
 	struct InstanceMask;
 	class SunCasters;
+	class SunTint;
 	// Some of the draw slots, as a closed-up stream of their resident rows. `Before`
 	// holds where the rows of each slot start in it, and one more entry at the end.
 	struct SlotPicks {
@@ -2098,6 +2099,8 @@ namespace engine::render {
 		std::shared_ptr<InstanceMask> RowMask;
 		// Which casters each map of the sun draws. See `nodes/SunCasters.hpp`.
 		std::shared_ptr<SunCasters> SunPicks;
+		// The colour clear things give the sun. See `nodes/SunTint.hpp`.
+		std::shared_ptr<SunTint> ClearCasters;
 		// Its pipelines without and with the depth test, and their packed-mesh
 		// twins, which `DrawSlots` swaps a packed mesh onto. Null until the first
 		// mask is drawn.

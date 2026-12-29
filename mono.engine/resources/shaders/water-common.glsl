@@ -14,6 +14,13 @@ const int WATER_ELLIPSE = 2;
 const int WATER_RIVER = 3;
 const int WATER_CELLS = 4;
 
+// Metres light goes in water for each metre of depth, once its flat surface has bent it. `rise`
+// is the height of a metre of its way in air.
+float WaterSlant(float rise) {
+	rise = clamp(rise, 0.0, 1.0);
+	return inversesqrt(1.0 - (1.0 - rise * rise) / (1.333 * 1.333));
+}
+
 struct WaterView {
 	mat4 ViewProjection;
 	mat4 InverseViewProjection;
@@ -27,7 +34,8 @@ struct WaterView {
 	// x 1 with an environment image, y rain over 10 mm/h, z metres one pixel covers a
 	// metre from the eye, w how far off all water counts as with parallel rays, or 0.
 	vec4 Images;
-	// xyz the way sunlight travels, w unused.
+	// xyz the way sunlight travels, w 1 with the colour clear things give it and 2 where that
+	// fades at the side of its map.
 	vec4 Sun;
 	vec4 SunColour;
 	vec4 Ambient;
@@ -36,7 +44,8 @@ struct WaterView {
 	vec4 FogColour;
 	vec4 Fog;
 	// x 1 where the view refuses reflections and y 1 where it refuses refraction, z wakes,
-	// w unused. A body has the wind over it.
+	// w texels of the images of what the scene is made of for each pixel, or 0 without them. A
+	// body has the wind over it.
 	vec4 Wind;
 	// Where rivers become paint on the ground, `TerrainDevice::RiverSwitch`.
 	vec4 Paint;

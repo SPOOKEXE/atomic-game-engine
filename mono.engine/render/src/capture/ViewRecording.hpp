@@ -269,6 +269,9 @@ namespace engine::render {
 		// The map of crowns from above, or white where no crown shades this view.
 		SDL_GPUTextureSamplerBinding CrownBinding() const;
 
+		// The colour clear things give the sun, or the stand-in while none is drawn.
+		SDL_GPUTextureSamplerBinding SunTintBinding() const;
+
 		// Opens a scene pass onto a colour/depth pair and primes it with the
 		// state every scene pass shares: the clear, the light set, the beams,
 		// the opaque pipeline and the one buffer pair every mesh lives in.

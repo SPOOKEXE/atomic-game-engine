@@ -15,6 +15,7 @@
 
 #include <glm/geometric.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <glm/packing.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -1043,6 +1044,9 @@ namespace engine::render {
 		case RayMap::Emissive:
 			material.Emission = glm::vec3(average.Base) * glm::vec3(*mean);
 			break;
+		case RayMap::Within:
+			material.FirstTile = glm::packUnorm4x8(glm::vec4(glm::sqrt(glm::vec3(*mean)), mean->a));
+			break;
 		case RayMap::Packed:
 			if (average.RoughnessChannel < 4)
 				material.Roughness = level((*mean)[int(average.RoughnessChannel)]);
@@ -1238,6 +1242,11 @@ namespace engine::render {
 							std::max(tileRows, uint32_t(tile.Tile - scene::UDIM_FIRST_TILE) / 10u + 1u);
 			const RayMaterial plain = material;
 			fill(material, run, scene::UDIM_FIRST_TILE);
+			if (solid && !painted && tileRows == 0) {
+				Average average{run, RayMap::Within, {colour, owner, world, view.WorldName}};
+				Averaged(state, average, material);
+				averages.push_back(average);
+			}
 			if (tileRows > 0) {
 				material.TileRows = tileRows;
 				material.FirstTile = uint32_t(made.size());

@@ -1,12 +1,11 @@
 // Water as traced rays meet it, held against the water the rasteriser draws and against the
 // picture `reference-trace` settles on.
 
-#include "../StageFixture.hpp"
 #include "GlassBlock.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "RendererTestHooks.hpp"
-#include "Truth.hpp"
+#include "WetStage.hpp"
 #include "raytrace/RayLighting.hpp"
 #include "raytrace/RayScene.hpp"
 #include "raytrace/RayWater.hpp"
@@ -17,7 +16,6 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
 #include <engine/testing/Suite.hpp>
-#include <engine/water/WaterStep.hpp>
 
 #include <cmath>
 #include <limits>
@@ -35,10 +33,6 @@ namespace {
 	constexpr uint32_t WIDTH = 320, HEIGHT = 200;
 	const glm::quat AHEAD(1, 0, 0, 0);
 
-	std::string FullSize(const char *name) {
-		return Preset(name, "set \"scale\" \"1\" \"upscale\"\n");
-	}
-
 	// The mean light over a part of the picture, in parts of its width and height.
 	glm::vec3 Mean(const HdrImage &image, glm::vec2 low, glm::vec2 high) {
 		glm::dvec3 sum(0.0);
@@ -49,55 +43,8 @@ namespace {
 		return glm::vec3(sum / double(count));
 	}
 
-	// A stage with a world whose water it draws.
-	struct WetStage : Stage {
-		ecs::Store Store{"ray-water"};
-		ecs::Entity Workspace;
-
-		WetStage() : Stage(WIDTH, HEIGHT) {
-			scene::RegisterSceneClasses();
-			water::RegisterWaterTypes();
-			Workspace = scene::InstallServices(Store);
-			View.Lighting.Direct = {1.6f, 1.5f, 1.35f};
-			View.Lighting.Direction = {0.35f, -0.8f, -0.45f};
-			View.Lighting.Ambient = {0.3f, 0.36f, 0.45f};
-			View.Camera.FieldOfViewRadians = 1.1f;
-			View.Camera.FarPlane = 3000.0f;
-		}
-
-		// Still water without a net of light on its bed, which rays do not see.
-		ecs::Entity Fill(scene::WaterShape shape, glm::vec3 at, glm::vec3 size) {
-			const ecs::Entity body = Store.CreateInstance(scene::WaterBodyClass(), "Water");
-			auto *water = Store.GetMutable<scene::WaterBody>(body);
-			water->Shape = shape;
-			water->Size = {size.x, size.y, size.z};
-			water->ShoreFade = 0.0f;
-			Store.GetMutable<scene::Transform>(body)->Frame.Position = {at.x, at.y, at.z};
-			Store.GetMutable<scene::WaterWaves>(body)->Model = scene::WaterWaveModel::Calm;
-			auto *look = Store.GetMutable<scene::WaterAppearance>(body);
-			look->Foam = look->Ripples = look->Caustics = look->WetShore = 0.0f;
-			REQUIRE(Store.SetParent(body, Workspace));
-			return body;
-		}
-
-		HdrImage Settled(const std::string &name, int frames = 40) {
-			++View.Slot;
-			for (int frame = 0; frame < frames; ++frame) {
-				SyncWater(Fixture.Render, Store, View.WorldName);
-				Draw();
-			}
-			const HdrImage image = Capture("image-export");
-			image.Save("water-" + name);
-			return image;
-		}
-
-		// The settled picture with every ray followed, of the water as it is now.
-		HdrImage Truth(const std::string &name) {
-			SyncWater(Fixture.Render, Store, View.WorldName);
-			HdrImage image = TracedTruth(*this, 256, 6);
-			image.Save("water-" + name + "-reference");
-			return image;
-		}
+	struct LakeStage : WetStage {
+		LakeStage() : WetStage(WIDTH, HEIGHT) {}
 
 		// The scene in both presets, each with rays that meet water and with rays that do not. What
 		// is seen from `low` to `high` is what `reference-trace` finds there, but for `spared`.
@@ -126,7 +73,7 @@ namespace {
 
 	// A basin of stones of many colours under the water at zero height, with a wall and posts
 	// that stand in it at its far end.
-	void Furnish(WetStage &stage, float deep) {
+	void Furnish(LakeStage &stage, float deep) {
 		for (int x = -4; x < 4; ++x)
 			for (int z = -4; z < 8; ++z)
 				stage.Add(
@@ -147,14 +94,14 @@ namespace {
 
 	// A pane that bends nothing and colours nothing, so that what is seen in it differs from
 	// what is seen beside it by nothing but the rays.
-	void AddClearPane(WetStage &stage, core::Vector3 eye, glm::quat turn, glm::vec2 size) {
+	void AddClearPane(LakeStage &stage, core::Vector3 eye, glm::quat turn, glm::vec2 size) {
 		const glm::vec3 at = glm::vec3(eye.X, eye.Y, eye.Z) + turn * glm::vec3(0, 0, -0.8f);
 		AddGlass(stage, at, turn, {size, 0.02f}, {1, 1, 1}, 1.0f).IndexOfRefraction = 1.0f;
 	}
 }
 
 TEST_CASE("rays meet water as the rasteriser draws it", "[render][gpu][raytrace][water][.]") {
-	WetStage stage;
+	LakeStage stage;
 	Furnish(stage, 1.5f);
 	const ecs::Entity lake = stage.Fill(scene::WaterShape::Rectangle, {0, 0, -5}, {12, 1.6f, 18});
 	const auto look = [&](float down, glm::vec3 from) {
@@ -228,7 +175,7 @@ TEST_CASE("rays meet water as the rasteriser draws it", "[render][gpu][raytrace]
 }
 
 TEST_CASE("rays meet water in a tank and the sea to its horizon", "[render][gpu][raytrace][water][.]") {
-	WetStage stage;
+	LakeStage stage;
 	// A tank on a table before a wall, with a stripe that stands half out of the water.
 	stage.Add({0, -1, -4}, UPWARDS, {10, 10}, {0.5f, 0.4f, 0.32f});
 	stage.Add({0, 1.5f, -7}, AHEAD, {10, 5}, {0.7f, 0.7f, 0.66f});
@@ -295,7 +242,7 @@ TEST_CASE("rays meet water in a tank and the sea to its horizon", "[render][gpu]
 TEST_CASE(
 	"rays leave drawn water as it is and hold the bodies that show", "[render][gpu][raytrace][water][.]"
 ) {
-	WetStage stage;
+	LakeStage stage;
 	const auto bytes = [](const HdrImage &one, const HdrImage &other) { return one.Pixels == other.Pixels; };
 	for (int x = -4; x < 4; ++x)
 		for (int z = -4; z < 8; ++z)

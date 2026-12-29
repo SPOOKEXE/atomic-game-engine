@@ -235,6 +235,7 @@ void Glass(ivec2 pixel) {
 		// The sun and the lamps shine on the body as well as on its skin.
 		vec3 light = vec3(0.0), plain = vec3(0.0);
 		if (!missing) {
+			aimPasses = drawn > 0.0 ? ~0u : 0u;
 			Lobes aimed = DirectLobes(body, view, 1u, AIM_SUN | AIM_LOCAL, true);
 			light = aimed.Specular + (1.0 - passing) * aimed.Diffuse;
 			plain = surface.Emission;
@@ -367,6 +368,8 @@ void main() {
 	uint shone = 0u, shaded = 0u;
 	if (job.Limits.z > 0.0) rayStepsMost = uint(job.Limits.z);
 	uint count = max(trace.Counts.x, 1u);
+	// The rasteriser lays the water round a drawn surface over it.
+	uint drawnWater = waters.Counts.x > 0u ? WatersRound(surface.Position) : 0u;
 	bool leaf = SurfaceLetsThrough(packed_.a);
 	bool shadows = RAY_JOB == JOB_SHADOW;
 #ifdef RAY_SPLIT
@@ -385,6 +388,7 @@ void main() {
 		raySpent = false;
 		emittersWeighed = EMITTERS_WEIGHED;
 		pathEye = trace.Eye.xyz;
+		aimPasses = drawnWater;
 		// Set again for every ray, as a path changes it on its way.
 		hazeSeen = leaf ? view : vec3(0.0);
 		if (shadows) {

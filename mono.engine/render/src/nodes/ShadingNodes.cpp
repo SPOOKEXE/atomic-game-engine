@@ -910,7 +910,7 @@ namespace engine::render {
 		// expression`. `tuple_size_v` asks the type and never mentions the
 		// object at all.
 		constexpr size_t SPILL_BINDINGS =
-			std::tuple_size_v<std::remove_cvref_t<decltype(Prepared.LightingBindings)>> + 3;
+			std::tuple_size_v<std::remove_cvref_t<decltype(Prepared.LightingBindings)>> + 4;
 		std::array<SDL_GPUTextureSamplerBinding, SPILL_BINDINGS> spillBindings{};
 		std::copy(Prepared.LightingBindings.begin(), Prepared.LightingBindings.end(), spillBindings.begin());
 
@@ -923,6 +923,7 @@ namespace engine::render {
 		if (!node) return false;
 		spillBindings[8] = {State->FallbackTexture, sampler};
 		spillBindings[9] = CrownBinding();
+		spillBindings[10] = SunTintBinding();
 		const auto cloudShadowPort =
 			std::find(node->ReadPorts.begin(), node->ReadPorts.end(), core::Name("weather-shadow"));
 		const auto cloudGeneration = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
@@ -1159,7 +1160,7 @@ namespace engine::render {
 					pipeline,
 					directionalRequested ? "deferred-lighting-directional.frag"
 										 : "deferred-lighting-baseline.frag",
-					10,
+					11,
 					4,
 					std::span(formats).first(directionalRequested ? 3 : 2)
 				))
@@ -1368,9 +1369,9 @@ namespace engine::render {
 			ReadPort(context, core::Name("ray-reflections")),
 		};
 		if (std::ranges::all_of(traced, &Impl::NamedTexture::IsValid)) {
-			// They take the place of the crowns.
-			std::array<SDL_GPUTextureSamplerBinding, SPILL_BINDINGS - 1 + std::size(traced)> bindings{};
-			const auto rays = std::copy_n(spillBindings.begin(), SPILL_BINDINGS - 1, bindings.begin());
+			// They take the place of the crowns and of the sun's colour.
+			std::array<SDL_GPUTextureSamplerBinding, SPILL_BINDINGS - 2 + std::size(traced)> bindings{};
+			const auto rays = std::copy_n(spillBindings.begin(), SPILL_BINDINGS - 2, bindings.begin());
 			std::ranges::transform(traced, rays, [sampler](const Impl::NamedTexture &image) {
 				return SDL_GPUTextureSamplerBinding{image.Texture, sampler};
 			});

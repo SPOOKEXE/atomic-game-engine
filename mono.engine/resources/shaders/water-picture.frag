@@ -118,7 +118,7 @@ void main() {
 		below *= 1.0 - sheet.Share;
 		float scattered = 1.0 - exp(-body.Row.Colour.a * thickness);
 		within = WaterWithin(WaterSunlightWithin(inWorld, eye, toSun, thickness, gl_FragCoord.xy), toSun);
-		vec3 passed = exp(-body.Row.Absorption.rgb * (thickness + 0.5 * below)) * (1.0 - scattered) * (1.0 - fresnel);
+		vec3 passed = WaterPassed(thickness, below, toSun, WaterSunShare(sunlight, toSun.y), vec3(1.0)) * (1.0 - scattered) * (1.0 - fresnel);
 		// One share for every colour is all a blend can take. The rest of the light a
 		// bed would send through is added as light.
 		float least = min(passed.r, min(passed.g, passed.b));

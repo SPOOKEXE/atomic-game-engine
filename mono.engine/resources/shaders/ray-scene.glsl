@@ -6,6 +6,7 @@
 // set 0, and RAY_SCENE_COLOUR as the sampler binding of the colour array, which
 // cutouts read.
 
+#include "clear-things.glsl"
 #include "ray-tests.glsl"
 
 struct RayNode {
@@ -44,7 +45,8 @@ struct RayMaterial {
 	vec4 Cell;
 	ivec4 Maps;	   // images: colour, normal, roughness, metalness; -1 for none
 	ivec4 More;	   // images: emission, packed; roughness and metalness channels
-	vec4 Values;   // specular factor, transmission, rows of tiles and the first (bits)
+	// specular factor, transmission, rows of tiles and the first (bits), or the mean of a solid's image
+	vec4 Values;
 };
 
 const uint RAY_ALPHA_MODE = 3u;
@@ -110,6 +112,12 @@ const float HAZE_DARK = 6.9078;
 bool coverSums = false;
 vec3 coverLeft = vec3(1.0);
 float coverBegins = 1e30;
+// A solid takes light by the metres in it, which come out in any order too: what a metre takes,
+// in nepers, times how far off the ray leaves, less the same times how far off it came in.
+// `coverOpen` is what a metre takes of the solids it came into and has not left, and `coverEnds`
+// how far off the last side of any was.
+vec3 coverDepth = vec3(0.0), coverOpen = vec3(0.0);
+float coverEnds = 0.0;
 // How many nodes `TraceScene` has read, and how many it may. A ray that would read more
 // stops with what it has found so far, and `raySpent` says so.
 uint raySteps = 0u, rayStepsMost = 0xffffffffu;
@@ -229,21 +237,44 @@ vec3 FlatNormal(SceneHit hit) {
 	return RayWorldNormal(hit.Instance, cross(triangle.B.xyz - triangle.A.xyz, triangle.C.xyz - triangle.A.xyz));
 }
 
-// How much of the surface is there at a hit, and what goes straight through. A shadow is
-// never bent, so of a solid's two sides the one the light comes in by has all of its colour.
-void SurfaceCover(SceneHit hit, vec3 direction, out float opacity, out vec3 through) {
+// Takes off the light of a ray with `coverSums` what one surface on its way does. An image on a
+// solid has other colours where the light leaves than where it came in, so the solid has the mean
+// of it all through. Without one it takes its colour once, where the light comes in.
+void SumCover(SceneHit hit, vec3 direction) {
 	vec2 uv = RayTexCoord(hit.Row, hit.Weights);
 	RayMaterial material = RayMaterialAt(hit.Material, uv);
 	uint flags = floatBitsToUint(material.Tint.w);
-	if ((flags & RAY_SOLID) != 0u && dot(FlatNormal(hit), direction) > 0.0) {
-		opacity = 0.0;
-		through = vec3(1.0);
-		return;
-	}
-	vec4 sampled = material.Maps.x < 0 ? vec4(1.0) : RayTexel(colourLayers, material.Maps.x, RayCellCoordinate(material, uv), (flags & RAY_PIXELATED) != 0u);
-	opacity = material.Surface.w;
+	bool solid = (flags & RAY_SOLID) != 0u, imaged = material.Maps.x >= 0;
+	uint within = floatBitsToUint(material.Values.z) == 0u ? floatBitsToUint(material.Values.w) : 0u;
+	bool byMetres = solid && (!imaged || within != 0u);
+	bool leaves = solid && dot(FlatNormal(hit), direction) > 0.0;
+	coverBegins = min(coverBegins, hit.Distance);
+	if (leaves && !byMetres) return;
+	vec4 sampled = vec4(1.0);
+	if (imaged && byMetres) {
+		sampled = unpackUnorm4x8(within);
+		sampled.rgb *= sampled.rgb;
+	} else if (imaged) sampled = RayTexel(colourLayers, material.Maps.x, RayCellCoordinate(material, uv), (flags & RAY_PIXELATED) != 0u);
+	float opacity = material.Surface.w;
 	if ((flags & (RAY_ALPHA_MODE | RAY_CUTOUT)) == 1u) opacity *= sampled.a * material.Base.a;
-	through = material.Values.y * material.Tint.rgb * sampled.rgb * material.Base.rgb * material.Surface.rgb;
+	vec3 colour = material.Tint.rgb * sampled.rgb * material.Base.rgb * material.Surface.rgb;
+	if (byMetres) {
+		// What is not there takes nothing.
+		vec3 takes = MetreTakes(colour, material.Cell.w) * (leaves ? -opacity : opacity);
+		coverDepth -= takes * hit.Distance;
+		coverOpen += takes;
+		coverEnds = max(coverEnds, hit.Distance);
+		if (leaves) return;
+		colour = vec3(1.0);
+	}
+	coverLeft *= 1.0 - opacity + opacity * material.Values.y * colour;
+}
+
+// What all of those leave of the light of a ray that went `distance`.
+vec3 CoverLeaves(float distance) {
+	// A solid with no far side ends with the last of the others.
+	float ends = distance < 1e29 ? distance : coverEnds;
+	return coverLeft * exp(-max(coverDepth + max(coverOpen, vec3(0.0)) * ends, vec3(0.0)));
 }
 
 // `BVH_MAX_DEPTH` in Bvh.hpp keeps the scene's tree and a mesh's within this together.
@@ -367,11 +398,7 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 				uint material = firstMaterial + floatBitsToUint(triangle.B.w);
 				if (!nearer || RayPasses(material, row, weights)) continue;
 				if (covers) {
-					float opacity;
-					vec3 through;
-					SurfaceCover(SceneHit(t, inside, row, source, material, weights), direction, opacity, through);
-					coverLeft *= 1.0 - opacity + opacity * through;
-					coverBegins = min(coverBegins, t);
+					SumCover(SceneHit(t, inside, row, source, material, weights), direction);
 					if (max(coverLeft.r, max(coverLeft.g, coverLeft.b)) <= 0.0) return found;
 					continue;
 				}

@@ -19,6 +19,9 @@ namespace engine::render::test_support {
 	// Has rays go by the mouths of wormholes, likewise.
 	ENGINE_TEST_HOOK(RayDoorsOff, "test.ray-doors-off");
 
+	// Leaves the sun behind clear things white in drawn frames, likewise.
+	ENGINE_TEST_HOOK(SunTintOff, "test.sun-tint-off");
+
 	// Fails the next batch's swapchain acquisition before the backend is called.
 	ENGINE_TEST_HOOK(FrameBatchAcquisitionFailure, "test.frame-batch-acquisition-failure");
 

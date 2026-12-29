@@ -319,6 +319,28 @@ vec3 OutOfGround(vec3 position, vec3 normal) {
 	return FromBeneath(hit, direction) ? position + direction * hit.Distance : position;
 }
 
+// The bodies of water light aimed at goes by, a bit each: those the rasteriser lays over the
+// surface that is lit, as it takes their colour from it.
+uint aimPasses = 0u;
+
+// What the water between a place and a light leaves of it. A shadow is never bent, so where the
+// water lies is found on the straight way. The light came down through a flat surface though,
+// which bends it, and it went the shorter way for that.
+vec3 WaterLeaves(vec3 origin, vec3 direction, float distance) {
+	vec3 depth = vec3(0.0);
+	for (int index = 0; index < int(waters.Counts.x); ++index) {
+		if ((aimPasses >> index & 1u) != 0u) continue;
+		HeldWater body = waters.Bodies[index];
+		vec2 span = WaterSpan(body, origin, direction);
+		float ends = min(span.y, distance), metres = min(ends - max(span.x, 0.0), WATER_ENDLESS);
+		if (metres <= 0.0) continue;
+		if (direction.y > 0.0 && ends < distance && abs(origin.y + direction.y * ends - body.Place.y) < 1e-3 * (1.0 + ends))
+			metres *= WaterSlant(direction.y) * direction.y;
+		depth += body.Lost.rgb * metres;
+	}
+	return exp(-depth);
+}
+
 // How much light gets from a surface to something `distance` away. `blocked` takes
 // how far off something in its way is, or below zero.
 vec3 Reach(Surface surface, vec3 direction, float distance, out float blocked) {
@@ -332,6 +354,8 @@ vec3 Reach(Surface surface, vec3 direction, float distance, out float blocked) {
 	coverSums = true;
 	coverLeft = vec3(1.0);
 	coverBegins = 1e30;
+	coverDepth = coverOpen = vec3(0.0);
+	coverEnds = 0.0;
 	uint mask = RAY_SHADOW | RAY_SHADOW_BLENDED | GroundTowards(surface.Position, distance) | (passesPlants ? 0u : RAY_SHADOW_HAZE);
 	bool stops = TraceScene(origin, direction, 0.0, distance, mask, true, hit);
 	hazeSums = coverSums = false;
@@ -342,7 +366,11 @@ vec3 Reach(Surface surface, vec3 direction, float distance, out float blocked) {
 	float begins = hazeDepth > 0.0 ? min(hazeBegins, coverBegins) : coverBegins;
 	if (begins < 1e30) blocked = begins;
 	float hazed = exp(-hazeDepth) * (1.0 - hazeOwn);
-	return hazed < 1e-3 ? vec3(0.0) : hazed * coverLeft;
+	if (hazed < 1e-3) return vec3(0.0);
+	vec3 left = vec3(hazed);
+	if (coverBegins < 1e30) left *= CoverLeaves(distance);
+	if (waters.Counts.x > 0u) left *= WaterLeaves(origin, direction, distance);
+	return left;
 }
 
 vec3 Reach(Surface surface, vec3 direction, float distance) {
@@ -756,7 +784,7 @@ int HeldAt(Clears clears, uint instance) {
 	return -1;
 }
 void PutIn(inout Clears clears, Surface surface, uint instance) {
-	vec3 metre = pow(max(surface.Albedo, vec3(1e-4)), vec3(1.0 / max(surface.Thickness, 1e-4)));
+	vec3 metre = exp(-MetreTakes(surface.Albedo, surface.Thickness));
 	clears.Looks[clears.Deep] = vec4(metre, surface.Index);
 	clears.Instances[clears.Deep++] = instance;
 }
@@ -957,7 +985,11 @@ vec3 WaterGives(int index, vec3 start, vec3 direction, float metres) {
 			place.Position = start + direction * min(0.5 * metres, 0.7 / max(lost, 1e-3));
 			place.Facing = vec3(0.0, 1.0, 0.0);
 			place.Away = 0.0;
+			// Its own colour is left out, as `WaterWithin` leaves it.
+			uint passes = aimPasses;
+			aimPasses |= 1u << index;
 			sun *= Reach(place, trace.ToSun.xyz, 1e30);
+			aimPasses = passes;
 		}
 		light += sun;
 	}
@@ -1019,7 +1051,7 @@ vec3 Follow(
 	pathPasses = 0u;
 	float drawn = pathDrawn;
 	pathDrawn = 0.0;
-	bool overlaid = drawn > 0.0;
+	aimPasses = drawn > 0.0 ? ~0u : goesBy;
 #ifdef RAY_SPLIT
 	bool plain = plainStart;
 	hazeMet = false;
@@ -1109,9 +1141,8 @@ vec3 Follow(
 				pathEye = origin - direction * way;
 				clears = NO_CLEARS;
 				PutInWaters(clears, WatersRound(origin));
-				goesBy = 0u;
+				goesBy = aimPasses = 0u;
 				drawn = 0.0;
-				overlaid = false;
 				// Nothing was aimed at from the far side, so what the path finds there counts whole.
 				likely = -1.0;
 				if (first) before += border;
@@ -1303,19 +1334,6 @@ vec3 Follow(
 			if (dot(surface.Facing, view) < 0.0) view = -view;
 			emittersWeighed = bounce == 0u ? EMITTERS_WEIGHED : EMITTERS_WEIGHED_LATER;
 			Lobes direct = DirectLobes(surface, view, pairs, AIM_ALL, false);
-			int inside = ClearWater(clears);
-			if (inside >= 0 && !overlaid) {
-				// Light aimed at goes straight through water and leaves its colour out, so it is
-				// taken here, by the half of the depth that `water-surface.frag` takes.
-				HeldWater body = waters.Bodies[inside];
-				vec3 down = exp(-0.5 * max(body.Place.y - surface.Position.y, 0.0) * body.Lost.rgb);
-				direct.Diffuse *= down;
-				direct.Specular *= down;
-#ifdef RAY_SPLIT
-				sunFound.Diffuse *= down;
-				sunFound.Specular *= down;
-#endif
-			}
 			gathered += carried * (direct.Diffuse + direct.Specular);
 #ifdef RAY_SPLIT
 			if (sunApart) {

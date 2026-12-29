@@ -85,13 +85,12 @@ vec3 WaterCausticsNet(vec2 entered, vec2 right, vec2 below, float depth) {
 	return mix(vec3(1.0), net, min(body.Row.Look.z * 2.0, 1.0));
 }
 
-// Light on `place` as a share of what flat water would leave there: 1 on average, more on the
-// net and less between its threads.
+// The sun's light on `place` as a share of what flat water would leave there: 1 on average, more
+// on the net and less between its threads. For the sun alone: the light of the sky comes in from
+// everywhere and makes no net, and neither do lamps or light that a thing sends itself.
 //
 // @param depth Metres of water straight up from `place`.
-// @param facing The way the ground faces there.
-// @param sunlight The sun's light that reaches it, zero in the shade.
-vec3 WaterCaustics(vec3 place, float depth, vec3 facing, vec3 sunlight, vec3 toSun) {
+vec3 WaterCaustics(vec3 place, float depth, vec3 toSun) {
 	// Where the light went in.
 	vec3 down = refract(-toSun, vec3(0.0, 1.0, 0.0), 1.0 / 1.333);
 	vec2 entered = place.xz - down.xz / min(down.y, -0.1) * depth;
@@ -111,10 +110,7 @@ vec3 WaterCaustics(vec3 place, float depth, vec3 facing, vec3 sunlight, vec3 toS
 								   : WaterCausticsNet(entered, right, below, depth);
 	if (lines > 0.0)
 		net = mix(net, vec3(WaterCausticsLines(entered, max(length(right), length(below)))), lines);
-	// The sun's part of the light there. The sky comes in from everywhere and makes no net.
-	vec3 direct = sunlight * max(dot(facing, toSun), 0.0);
-	vec3 part = direct / max(direct + view.Row.Ambient.rgb, vec3(1e-4));
-	return max(1.0 + part * strength * (min(net, vec3(8.0)) - 1.0), vec3(0.0));
+	return max(1.0 + strength * (min(net, vec3(8.0)) - 1.0), vec3(0.0));
 }
 
 #endif

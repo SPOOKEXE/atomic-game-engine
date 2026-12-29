@@ -34,6 +34,11 @@ layout(set = 2, binding = 5) uniform sampler2DArray shoreLast;
 layout(set = 2, binding = 6) uniform sampler2D shoreMemory;
 layout(set = 2, binding = 7) uniform sampler2D shoreDrift;
 layout(set = 2, binding = 8) uniform sampler2D causticsImage;
+layout(set = 2, binding = 9) uniform sampler2D sunTintImage;
+// What the scene behind is made of, where `view.Row.Wind.w` is over 0.
+layout(set = 2, binding = 10) uniform sampler2D albedoImage;
+layout(set = 2, binding = 11) uniform sampler2D normalImage;
+layout(set = 2, binding = 12) uniform sampler2D materialImage;
 
 layout(set = 3, binding = 0) uniform View {
 	WaterView Row;
@@ -48,6 +53,8 @@ layout(set = 3, binding = 3) uniform Wakes {
 	WaterWake Row[WATER_MAXIMUM_WAKES];
 } wakes;
 
+#define WATER_SUN_TINT
+#include "surface-planes.glsl"
 #include "water-lighting.glsl"
 #include "water-level.glsl"
 #include "water-shore-memory.glsl"
@@ -174,6 +181,26 @@ vec3 Reflected(vec3 from, vec3 mirror, float distance, float spread, vec3 toSun,
 // than the pixel itself, so the surface goes on at its slope from here.
 float WaterOverBed(vec3 bed) {
 	return dot(inWorld - bed, inNormal) / max(inNormal.y, 0.1);
+}
+
+// The sun's share of the light a bed sends to the eye. The deferred light is worked out again
+// for the sun alone, so lamps, light a thing sends itself and the shine on it have no part in it.
+//
+// @param shown The light the picture has there.
+// @param facing The way the ground faces, for a bed whose own normal is not known.
+vec3 SunShareOf(vec2 seen, vec3 shown, vec3 bed, vec3 facing, vec3 sunlight, vec3 toSun) {
+	if (view.Row.Wind.w > 0.0) {
+		ivec2 texel = ivec2(seen / view.Row.Screen.xy * view.Row.Wind.w);
+		vec4 packed_ = texelFetch(normalImage, texel, 0);
+		if (packed_.a >= 0.5) {
+			float metalness = SurfaceMetalness(packed_.a, texelFetch(materialImage, texel, 0).g);
+			vec3 matte = 0.96 * (1.0 - metalness) * texelFetch(albedoImage, texel, 0).rgb;
+			float lambert = max(dot(normalize(packed_.xyz * 2.0 - 1.0), toSun), 0.0);
+			vec3 direct = matte * lambert * sunlight * (1.0 - WaterHaze(distance(bed, view.Row.Eye.xyz)));
+			return min(direct / max(shown, vec3(1e-5)), vec3(1.0));
+		}
+	}
+	return WaterSunShare(sunlight, dot(facing, toSun));
 }
 
 void main() {
@@ -321,16 +348,17 @@ void main() {
 		// Past the back of a fall there is air up to the rock.
 		thickness = mix(thickness, min(thickness, sheet.Thickness), sheet.Share);
 		below *= 1.0 - sheet.Share;
-		vec3 passed = exp(-body.Row.Absorption.rgb * (thickness + 0.5 * below));
 		float scattered = 1.0 - exp(-body.Row.Colour.a * thickness);
 		if (!hidden) within = WaterWithin(WaterSunlightWithin(inWorld, eye, toSun, thickness, gl_FragCoord.xy), toSun);
 		vec3 sky = vec3(0.0);
-		if (open && past) sky = SkyAlong(-eye) * passed * (1.0 - scattered) * (1.0 - fresnel);
+		float left = (1.0 - scattered) * (1.0 - fresnel);
+		if (open && past) sky = SkyAlong(-eye) * WaterPassed(thickness, below, toSun, vec3(0.0), vec3(1.0)) * left;
 		if (!open) {
-			clear = passed * (1.0 - scattered) * (1.0 - fresnel);
-			pictured = textureLod(sceneImage, seen, 0.0).rgb * clear;
-			if (body.Row.Drying.w > 0.0 && !hidden)
-				pictured *= WaterCaustics(bed, below, facing, WaterSunlight(bed, toSun), toSun);
+			vec3 shown_ = textureLod(sceneImage, seen, 0.0).rgb;
+			vec3 sun = SunShareOf(seen, shown_, bed, facing, WaterSunlight(bed, toSun), toSun);
+			clear = WaterPassed(thickness, below, toSun, sun, vec3(1.0)) * left;
+			vec3 net = body.Row.Drying.w > 0.0 && !hidden ? WaterCaustics(bed, below, toSun) : vec3(1.0);
+			pictured = shown_ * WaterPassed(thickness, below, toSun, sun, net) * left;
 		}
 
 		vec4 mirrored;

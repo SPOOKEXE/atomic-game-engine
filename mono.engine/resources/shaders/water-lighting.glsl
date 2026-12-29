@@ -3,7 +3,8 @@
 // and the one in a mirror's or a portal's picture both take these from here.
 //
 // Before this, declare the uniform blocks `view`, `body`, `waves` and `wakes`, and the
-// samplers `environmentImage`, `shadowImage`, `shoreNow` and `shoreLast`.
+// samplers `environmentImage`, `shadowImage`, `shoreNow` and `shoreLast`. With WATER_SUN_TINT
+// declare `sunTintImage` too.
 
 #ifndef WATER_LIGHTING_GLSL
 #define WATER_LIGHTING_GLSL
@@ -15,6 +16,9 @@
 #include "directional-shadow.glsl"
 
 #include "water-shape.glsl"
+#ifdef WATER_SUN_TINT
+#include "sun-tint.glsl"
+#endif
 
 // Light bends by this much between air and water.
 const float WATER_INDEX = 1.333;
@@ -47,8 +51,13 @@ vec3 SkyAlong(vec3 direction) {
 }
 
 vec3 WaterSunlight(vec3 world, vec3 toSun) {
-	return view.Row.SunColour.rgb * DirectionalShadowVisibility(shadowImage, view.Row.LightViewProjection,
+	vec3 sunlight = view.Row.SunColour.rgb * DirectionalShadowVisibility(shadowImage, view.Row.LightViewProjection,
 		view.Row.Shadow, world, vec3(0.0, 1.0, 0.0));
+#ifdef WATER_SUN_TINT
+	if (view.Row.Sun.w > 0.5)
+		sunlight *= SunTint(sunTintImage, (view.Row.LightViewProjection * vec4(world, 1.0)).xyz, view.Row.Sun.w > 1.5);
+#endif
+	return sunlight;
 }
 
 // How much of the sun is hidden from a place that `WaterSunlight` gave this light. At night
@@ -100,6 +109,28 @@ vec3 WaterSunlightWithin(vec3 world, vec3 eye, vec3 toSun, float thickness, vec2
 // Light that has gone into the water and is on its way out again.
 vec3 WaterWithin(vec3 sunlight, vec3 toSun) {
 	return body.Row.Colour.rgb * (view.Row.Ambient.rgb + sunlight * max(toSun.y, 0.0));
+}
+
+// The sun's share of the light on a bed that is not known better.
+//
+// @param facing The cosine between the bed and the sun.
+vec3 WaterSunShare(vec3 sunlight, float facing) {
+	vec3 direct = sunlight * max(facing, 0.0);
+	return direct / max(direct + view.Row.Ambient.rgb, vec3(1e-4));
+}
+
+// What water leaves of the light of a bed: on its way to the eye, and before that down to the
+// bed. The sun comes down one way, bent once. The rest comes from all over and from near by, and
+// goes half the depth.
+//
+// @param thickness Metres from the surface to the bed as it is seen.
+// @param below Metres of water straight over the bed.
+// @param sun The sun's share of the light of the bed.
+// @param net What waves gather of the sun there, 1 on average.
+vec3 WaterPassed(float thickness, float below, vec3 toSun, vec3 sun, vec3 net) {
+	vec3 absorbed = body.Row.Absorption.rgb;
+	return exp(-absorbed * thickness) *
+		   mix(exp(-0.5 * absorbed * below), exp(-WaterSlant(toSun.y) * absorbed * below) * net, sun);
 }
 
 // Rain stirs the surface with rings a pixel this far off cannot hold.

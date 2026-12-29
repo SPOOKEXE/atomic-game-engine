@@ -84,7 +84,9 @@ namespace engine::render {
 		uint32_t RoughnessChannel = 255, MetalnessChannel = 255;
 		// For haze, the part of a plant that is behind more of it, and what a leaf lets through.
 		float Specular = 1.0f, Transmission = 0.0f;
-		// A set of tiles: how many rows of ten, and the first one's material row.
+		// A set of tiles: how many rows of ten, and the first one's material row. Of a solid that
+		// is no such set the second is the mean of its image, as `packUnorm4x8` has the roots of
+		// its colours, or 0 where that is not known.
 		uint32_t TileRows = 0, FirstTile = 0;
 	};
 	static_assert(sizeof(RayMaterial) == 128);
@@ -157,7 +159,7 @@ namespace engine::render {
 	};
 
 	// The images of a material, in the order a row's names are taken.
-	enum class RayMap : uint8_t { Colour, Normal, Roughness, Metalness, Emissive, Packed };
+	enum class RayMap : uint8_t { Colour, Normal, Roughness, Metalness, Emissive, Packed, Within };
 
 	// What a scene spends on things that look small. Sizes are in pixels of the eye
 	// they look largest to.

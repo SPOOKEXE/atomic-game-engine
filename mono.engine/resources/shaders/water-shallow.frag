@@ -77,7 +77,7 @@ void main() {
 	float fresnel = WaterFresnel(lit, min(sqrt(spread * spread + 0.5 * ripples * ripples), 0.3));
 	float thickness = WaterSightLength(depth, lit);
 	float scattered = 1.0 - exp(-body.Row.Colour.a * thickness);
-	vec3 passed = exp(-body.Row.Absorption.rgb * (thickness + 0.5 * depth)) * (1.0 - scattered) * (1.0 - fresnel);
+	vec3 passed = WaterPassed(thickness, depth, toSun, WaterSunShare(sunlight, dot(facing, toSun)), vec3(1.0)) * (1.0 - scattered) * (1.0 - fresnel);
 	vec3 mirror = reflect(-eye, normal);
 	vec3 light = WaterWithin(sunlight, toSun) * scattered * (1.0 - fresnel) +
 				 SkyMirrored(normalize(vec3(mirror.x, max(abs(mirror.y), 0.004), mirror.z)), toSun, WaterShade(sunlight)) *
