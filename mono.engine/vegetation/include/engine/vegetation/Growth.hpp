@@ -55,6 +55,8 @@ namespace engine::vegetation {
 		// A twig with small leaves, and one whose leaves are lobed.
 		Spray,
 		LobedSpray,
+		// A twig with small sprays, for four corners as long as an arm.
+		FineSpray,
 	};
 
 	// The share of its triangles that a leaf covers once it is cut.

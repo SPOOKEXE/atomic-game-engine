@@ -168,6 +168,10 @@ or from the defaults.
 | `Crown` | `Round`, `Cone`, `Umbrella`, `Column`, `Weeping` |
 | `Leaf` | `None`, `Ovate`, `Lobed`, `Needle` |
 
+A tree draws each leaf of its recipe as a spray, a twig of small ones. With a `LeafLength` of 0.5 or
+more the spray is a fine one with about eighty leaves, so a wide crown closes with few triangles and
+still shows small leaves.
+
 The numbers are in groups. Studio's species editor shows each with its range and
 what it does, and `VegetationService:GetRecipe(name)` returns all of them for any
 species. Lengths are metres, angles are degrees, colours are `#rrggbb`.

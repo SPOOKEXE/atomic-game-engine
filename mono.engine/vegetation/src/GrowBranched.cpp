@@ -46,6 +46,17 @@ namespace engine::vegetation {
 			return Sprays(recipe) && (recipe.Form == PlantForm::Tree || level >= 2);
 		}
 
+		// Metres of a spray from which its leaves would be as long as a hand, so each of them is a
+		// small spray instead.
+		constexpr float FINE_SPRAY_LENGTH = 0.5f;
+
+		// What is cut out of a spray of this species, the same at every level.
+		LeafCut SprayCut(const SpeciesRecipe &recipe) {
+			if (recipe.Form == PlantForm::Tree && recipe.LeafLength >= FINE_SPRAY_LENGTH)
+				return LeafCut::FineSpray;
+			return recipe.Leaf == LeafShape::Lobed ? LeafCut::LobedSpray : LeafCut::Spray;
+		}
+
 		// One stem, branch or twig as a polyline with a radius at each point.
 		struct Limb {
 			std::vector<Vector3> Points;
@@ -404,7 +415,7 @@ namespace engine::vegetation {
 				// Half of a leaf's area stands across the light on average, and an ovate leaf fills
 				// half of the box round it.
 				const float each = 0.5f * 0.5f * length * length * recipe.LeafWidth *
-								   (SpraysAt(recipe, 0) ? scene::FOLIAGE_SPRAY_FILL : 1.0f) /
+								   (SpraysAt(recipe, 0) ? FillOf(SprayCut(recipe)) : 1.0f) /
 								   (cell.X * cell.Y * cell.Z);
 				std::vector<float> thick(SIDE * SIDE * SIDE);
 				for (const LeafSite &leaf : skeleton.Leaves) {
@@ -638,7 +649,7 @@ namespace engine::vegetation {
 			const float half = std::min({skeleton.CrownHalf.X, skeleton.CrownHalf.Y, skeleton.CrownHalf.Z});
 			const float full = LeafLengthOf(recipe, ageScale);
 			// A bush turns its leaves into sprays on the way, and those have holes.
-			const float holes = sprays && !SpraysAt(recipe, 0) ? 1.0f / scene::FOLIAGE_SPRAY_FILL : 1.0f;
+			const float holes = sprays && !SpraysAt(recipe, 0) ? 1.0f / FillOf(SprayCut(recipe)) : 1.0f;
 			const float whole = full * std::sqrt(holes / kept);
 			const float length = std::min(whole, std::max(half * 0.75f, full));
 			// Needles have the room to get back in width what that limit takes off their
@@ -658,10 +669,7 @@ namespace engine::vegetation {
 				// Crowns are dark inside and underneath, which is what gives them form.
 				const float lifted = (leaf.Base.Y - skeleton.CrownCentre.Y) / skeleton.CrownHalf.Y;
 				traits.Occlusion = OpenOf(open.At(leaf.Base + leaf.Along * (full * 0.5f)));
-				traits.Cut = broad							   ? LeafCut::Broad
-							 : !sprays						   ? LeafCut::None
-							 : recipe.Leaf == LeafShape::Lobed ? LeafCut::LobedSpray
-															   : LeafCut::Spray;
+				traits.Cut = broad ? LeafCut::Broad : !sprays ? LeafCut::None : SprayCut(recipe);
 				// Leaves in the sun are the lighter and yellower ones, those in the shade are thin,
 				// dark and blue.
 				const float sunny = std::clamp(traits.Occlusion * 1.5f - 0.35f, 0.0f, 1.0f);

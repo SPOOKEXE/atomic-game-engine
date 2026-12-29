@@ -1,8 +1,8 @@
 #pragma once
 
 // A leaf of a plant's mesh whose outline `foliage-spray.glsl` cuts out of its four corners.
-// It is a spray, a twig with nine small leaves on both sides, or one broad leaf with a round
-// and toothed rim. What reads a mesh on the host sees no holes, so it takes a leaf that
+// It is a spray, a twig with nine small leaves on both sides, a fine spray with nine such twigs in
+// their place, or one broad leaf with a round and toothed rim. What reads a mesh on the host sees no holes, so it takes a leaf that
 // covers as much instead.
 //
 // @tier L7 · shared
@@ -19,6 +19,7 @@ namespace engine::scene {
 	inline constexpr float FOLIAGE_BROAD_LEAF = 1.06f;
 	inline constexpr float FOLIAGE_SPRAY = 1.2f;
 	inline constexpr float FOLIAGE_LOBED_SPRAY = 1.35f;
+	inline constexpr float FOLIAGE_FINE_SPRAY = 1.45f;
 	//@}
 
 	// The share of its four corners that a leaf covers once it is cut. Measured on the shader's
@@ -28,9 +29,11 @@ namespace engine::scene {
 	//@{
 	inline constexpr float FOLIAGE_SPRAY_FILL = 0.65f;
 	inline constexpr float FOLIAGE_BROAD_FILL = 0.76f;
+	inline constexpr float FOLIAGE_FINE_SPRAY_FILL = 0.53f;
 	inline constexpr float FoliageFill(float tissue) {
 		return !(tissue > 1.03f && tissue < 1.5f) ? 1.0f
 			   : tissue < 1.1f					  ? FOLIAGE_BROAD_FILL
+			   : tissue > 1.4f					  ? FOLIAGE_FINE_SPRAY_FILL
 												  : FOLIAGE_SPRAY_FILL;
 	}
 	//@}

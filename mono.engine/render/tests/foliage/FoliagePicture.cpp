@@ -1132,6 +1132,7 @@ TEST_CASE("bark and veins show close by and leave a plant its light", "[render][
 	for (const Kind &kind :
 		 {Kind{"spray", scene::FOLIAGE_SPRAY, 0.2},
 		  {"lobed-spray", scene::FOLIAGE_LOBED_SPRAY, 0.2},
+		  {"fine-spray", scene::FOLIAGE_FINE_SPRAY, 0.2},
 		  {"broad-leaf", scene::FOLIAGE_BROAD_LEAF, 0.12}}) {
 		const double filled = 0.5 * scene::FoliageFill(kind.Tissue);
 		// Eighty small leaves close by, or the draws of a few would be the light of all.

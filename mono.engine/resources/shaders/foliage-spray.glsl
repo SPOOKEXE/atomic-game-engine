@@ -16,6 +16,11 @@ const float FOLIAGE_SPRAY_LEAVES = 4.0;
 const float FOLIAGE_SPRAY_RISE = 0.3;
 // Where along the spray it is widest, as `PlantBuilder::Leaf` puts its corners.
 const float FOLIAGE_SPRAY_WIDEST = 0.42;
+// How much further the leaves of a small spray reach than its corners would let them, so that it
+// fills the place of a leaf. And how narrow the leaf is that stands for one, to cover as much as
+// `FOLIAGE_FINE_SPRAY_FILL` of the host says.
+const float FOLIAGE_FINE_SPRAY_FULL = 2.2;
+const float FOLIAGE_FINE_SPRAY_NARROW = 0.6;
 
 struct FoliageLeaflet {
 	bool Covered;
@@ -64,48 +69,106 @@ bool IsFoliageSpray(float tissue) {
 	return tissue > 1.1 && tissue < 1.5;
 }
 
-// `uv` is across and along the spray, `lobed` cuts leaves like an oak's, and `spray` is any
-// number that is the spray's own.
-//
-// It reads how `uv` changes from pixel to pixel, so call it before any `discard`.
-FoliageLeaflet FoliageSprayAt(vec2 uv, bool lobed, float spray) {
-	float side = uv.x < 0.5 ? 0.0 : 1.0;
+// Where a pixel of a spray is among its leaves.
+struct FoliagePlace {
+	// Across and along the leaf it would be in, the first from -1 to 1 and the second from the twig to
+	// the edge of the four corners.
+	float Across, Out;
+	// Which leaf, and how far up the twig that one begins.
+	float Leaf, Side, Foot;
+	vec2 Own;
+	// How far the leaves are still told apart, 0 to 1.
+	float Apart;
+	// Across and along the last leaf, which stands on the tip over the others, or `Last` below 0.
+	float Aside, Last;
+	// How far half of `Across`, and `Out`, go from one pixel to the next.
+	vec2 Wide;
+};
+
+// `full` is 1 for a spray cut from its four corners, and more for one that fills a leaf's place.
+FoliagePlace FoliagePlaceAt(vec2 uv, vec2 wide, float full, float spray) {
+	FoliagePlace at;
+	at.Side = uv.x < 0.5 ? 0.0 : 1.0;
 	float aside = abs(uv.x - 0.5) * 2.0;
-	vec2 wide = fwidth(uv);
 	// Leaves to a pixel.
 	float pixel = (wide.y + wide.x * 2.0 * FOLIAGE_SPRAY_RISE) * FOLIAGE_SPRAY_LEAVES;
-	float apart = 1.0 - smoothstep(0.35, 0.9, pixel);
-	float up = (uv.y - aside * FOLIAGE_SPRAY_RISE) * FOLIAGE_SPRAY_LEAVES + 0.25 - 0.5 * side;
-	float leaf = floor(up), across = (up - leaf - 0.5) * 2.0;
-	vec2 own = FoliageLeafDraws(leaf, side, spray);
-	float foot = (leaf + 0.25 + 0.5 * side) / FOLIAGE_SPRAY_LEAVES;
+	at.Apart = 1.0 - smoothstep(0.35, 0.9, pixel);
+	float up = (uv.y - aside * FOLIAGE_SPRAY_RISE) * FOLIAGE_SPRAY_LEAVES + 0.25 - 0.5 * at.Side;
+	at.Leaf = floor(up);
+	at.Across = (up - at.Leaf - 0.5) * 2.0;
+	at.Own = FoliageLeafDraws(at.Leaf, at.Side, spray);
+	at.Foot = (at.Leaf + 0.25 + 0.5 * at.Side) / FOLIAGE_SPRAY_LEAVES;
 	// To the edge of the four corners, over it or under it.
-	float reach = min((1.0 - foot) / (1.0 - FOLIAGE_SPRAY_WIDEST + FOLIAGE_SPRAY_RISE), foot / (FOLIAGE_SPRAY_WIDEST - FOLIAGE_SPRAY_RISE));
-	reach *= 0.84 + 0.16 * own.x;
-	float out_ = aside / max(reach * mix(FOLIAGE_SPRAY_FILL, 1.0, apart), 1e-3);
+	float reach = min((1.0 - at.Foot) / (1.0 - FOLIAGE_SPRAY_WIDEST + FOLIAGE_SPRAY_RISE), at.Foot / (FOLIAGE_SPRAY_WIDEST - FOLIAGE_SPRAY_RISE));
+	reach = min(reach * full, 1.0);
+	at.Out = aside / max(reach, 1e-3);
+	at.Aside = aside;
+	at.Last = (uv.y - 0.7) / 0.3;
+	at.Wide = vec2(pixel, wide.x * 2.0 / max(reach, 1e-3));
+	return at;
+}
+
+// The leaves of a spray whose place is known. `narrow` is the share of it that is covered once
+// its leaves are too small for the pixels.
+FoliageLeaflet FoliageLeavesAt(vec2 uv, FoliagePlace at, bool lobed, float narrow, float spray) {
+	float out_ = at.Out / ((0.84 + 0.16 * at.Own.x) * mix(narrow, 1.0, at.Apart));
 	// Round at the foot and pointed at the tip.
 	float bent = out_ * (1.6 - 0.6 * out_);
 	float half_ = 4.0 * bent * (1.0 - bent);
 	half_ = sqrt(max(half_, 0.0)) * (0.55 + 0.45 * half_);
 	if (lobed) half_ *= 1.03 + 0.24 * cos(out_ * 21.0);
 	FoliageLeaflet found;
-	found.Covered = out_ < 1.0 && foot > 0.0 && abs(across) < mix(1.0, half_, apart);
-	found.Uv = vec2(0.5 + 0.5 * across / max(half_, 0.2), out_);
-	found.Own = own;
-	found.Apart = apart;
+	found.Covered = out_ < 1.0 && at.Foot > 0.0 && abs(at.Across) < mix(1.0, half_, at.Apart);
+	found.Uv = vec2(0.5 + 0.5 * at.Across / max(half_, 0.2), out_);
+	found.Own = at.Own;
+	found.Apart = at.Apart;
 	found.Twig = false;
-	// The last leaf stands on the tip, over the others.
-	float end = (uv.y - 0.7) / 0.3, last = aside / 0.3;
-	float round_ = 4.0 * end * (1.0 - end);
-	if (end > 0.0 && last < sqrt(max(round_, 0.0)) * apart) {
+	float last = at.Aside / 0.3;
+	float round_ = 4.0 * at.Last * (1.0 - at.Last);
+	if (at.Last > 0.0 && last < sqrt(max(round_, 0.0)) * at.Apart) {
 		found.Covered = true;
-		found.Uv = vec2(uv.x < 0.5 ? 0.5 - 0.5 * last : 0.5 + 0.5 * last, end);
-		found.Own = fract(own.yx + spray * 0.37);
-	} else if (uv.y < 0.75 && aside < 0.035 * apart) {
+		found.Uv = vec2(uv.x < 0.5 ? 0.5 - 0.5 * last : 0.5 + 0.5 * last, at.Last);
+		found.Own = fract(at.Own.yx + spray * 0.37);
+	} else if (uv.y < 0.75 && at.Aside < 0.035 * at.Apart) {
 		found.Covered = true;
 		found.Twig = true;
 	}
 	return found;
+}
+
+// `uv` is across and along the spray, `lobed` cuts leaves like an oak's, and `spray` is any
+// number that is the spray's own.
+//
+// It reads how `uv` changes from pixel to pixel, so call it before any `discard`.
+FoliageLeaflet FoliageSprayAt(vec2 uv, bool lobed, float spray) {
+	return FoliageLeavesAt(uv, FoliagePlaceAt(uv, fwidth(uv), 1.0, spray), lobed, FOLIAGE_SPRAY_FILL, spray);
+}
+
+// The same with a small spray in the place of each leaf, for four corners as long as an arm: some
+// eighty leaves, so that a big spray does not show as one of big leaves.
+FoliageLeaflet FoliageFineSprayAt(vec2 uv, float spray) {
+	vec2 wide = fwidth(uv);
+	FoliagePlace at = FoliagePlaceAt(uv, wide, 1.0, spray);
+	float last = at.Aside / 0.3;
+	bool tip = at.Last > 0.0 && last < 1.0;
+	float side = uv.x < 0.5 ? -0.5 : 0.5;
+	vec2 within = tip ? vec2(0.5 + side * last, at.Last) : vec2(0.5 + 0.5 * at.Across, at.Out);
+	vec2 changes = tip ? wide / 0.3 : at.Wide;
+	float own = spray + (tip ? 91.0 : at.Leaf * 2.0 + at.Side) * 7.31 + 1.0;
+	// Where the small sprays get too small for the pixels as well, all of it is one narrow leaf.
+	FoliagePlace small = FoliagePlaceAt(within, changes, FOLIAGE_FINE_SPRAY_FULL, own);
+	FoliageLeaflet found = FoliageLeavesAt(within, small, false, mix(1.0, FOLIAGE_FINE_SPRAY_NARROW, at.Apart), own);
+	found.Covered = found.Covered && (tip || (at.Foot > 0.0 && at.Out < mix(FOLIAGE_FINE_SPRAY_NARROW, 1.0, at.Apart)));
+	if (uv.y < 0.75 && at.Aside < 0.02 * at.Apart) {
+		found.Covered = true;
+		found.Twig = true;
+	}
+	return found;
+}
+
+// A spray of the kind `tissue` says.
+FoliageLeaflet FoliageSprayOf(vec2 uv, float tissue, float spray) {
+	return tissue > 1.4 ? FoliageFineSprayAt(uv, spray) : FoliageSprayAt(uv, tissue > 1.3, spray);
 }
 
 // Whether a leaf of this tissue is not what its triangles are, and what is cut out of it then.
@@ -114,5 +177,5 @@ bool IsFoliageCut(float tissue) {
 }
 
 FoliageLeaflet FoliageCutAt(vec2 uv, float tissue, float spray) {
-	return IsFoliageBroad(tissue) ? FoliageBroadLeafAt(uv, spray) : FoliageSprayAt(uv, tissue > 1.3, spray);
+	return IsFoliageBroad(tissue) ? FoliageBroadLeafAt(uv, spray) : FoliageSprayOf(uv, tissue, spray);
 }

@@ -58,7 +58,7 @@ FoliageClose FoliageDetail(vec3 albedo, vec3 normal, float roughness, float open
 	// Metres the surface stands out here.
 	float height = 0.0;
 	if (IsFoliageSpray(tissue)) {
-		FoliageLeaflet leaf = FoliageSprayAt(uv, tissue > 1.3, skin.z);
+		FoliageLeaflet leaf = FoliageSprayOf(uv, tissue, skin.z);
 		close.Hole = !leaf.Covered;
 		float aside = abs(leaf.Uv.x - 0.5) * 2.0;
 		// Each leaf has its own green and lies its own way. The means are those of the draws.

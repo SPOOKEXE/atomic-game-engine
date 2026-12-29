@@ -620,6 +620,14 @@ TEST_CASE("a leaf close by is rounder than four corners, and wood tells its bark
 	const auto grown = [](const char *name) { return GrowPlant(*FindBuiltInSpecies(name), {.Seed = 3}); };
 	CHECK(spraysOf("Beech", beech) == std::array{SPRAY, SPRAY, SPRAY, SPRAY});
 	CHECK(spraysOf("Oak", grown("Oak")) == std::array{LOBED, LOBED, LOBED, LOBED});
+	// Sprays as long as an arm have small sprays for leaves.
+	SpeciesRecipe wide = *FindBuiltInSpecies("Oak");
+	wide.LeafLength = 0.6f;
+	const auto drawn = FoliageMeshesOf(wide, GrowPlant(wide, {.Seed = 3}));
+	float tissue = 0.0f;
+	for (const auto &skin : drawn.Levels[1].Geometry.Attributes[1])
+		tissue = std::max(tissue, skin[3]);
+	CHECK(tissue == engine::scene::FOLIAGE_FINE_SPRAY);
 	CHECK(spraysOf("Hazel", hazel) == std::array{BROAD, BROAD, SPRAY, SPRAY});
 	CHECK(spraysOf("Spruce", grown("Spruce")) == std::array{LEAF, LEAF, LEAF, LEAF});
 
