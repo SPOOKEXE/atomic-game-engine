@@ -134,6 +134,17 @@ RENDERING:
 - [x] merge the cloud effects into the cloud compute entity as new components. this way we don't waste a new 'class instance' just for these effect when they should all be under a component that render the effects from a cloud 'class' parented under lighting.
 - [x] reversed depth for the scene, so far worlds sort right and keep their horizon with a near plane of 0.1 m ([plan](docs/system-plans/reversed-depth.md)).
 - [x] could we try some minecraft shaders / pbr texture packs as test items? maybe upload to my cdn and then load it and ill check if it works
+- [_] mesh-and-shin fur rendering (volume -> slices -> varying sized slice volumes -> hair strands, cheap shader to run)
+- [_] screenspace scattering and baking static scenes
+- [_] water wave refractions and lighting underwater
+- [_] WaterVolume which is a cube of water, also terrain can paint same water
+- [_] TornadoSim upgrade with native C++ one from other repository
+- [_] upgraded weather demo
+- [_] imagecomposer improvements
+- [_] luau global libraries caller improvements
+- [_] shader compilation improvements
+- [_] cloud and light diffusion, cloud edge diffusion from sunlight
+- [_] optimise and improve new and old implementations
 
 PIPELINES:
 - [x] [asset-pipelines](docs/system-plans/asset-pipelines.md)
