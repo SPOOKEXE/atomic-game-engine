@@ -179,7 +179,7 @@ TEST_CASE("a water grid is fine by the eye and reaches the shore", "[render][wat
 
 TEST_CASE("a flat camera has its water grid under the picture", "[render][water]") {
 	scene::Camera lens;
-	lens.FarPlane = 6000.0f;
+	lens.FarPlane = 48000.0f;
 	const Vector3 eye{3.0f, 40.0f, 900.0f};
 	const auto matrix = [&](const core::CFrame &frame) {
 		return scene::ResolveCamera(frame, lens, 1.6f).ViewProjection;
@@ -189,10 +189,12 @@ TEST_CASE("a flat camera has its water grid under the picture", "[render][water]
 	CHECK(WaterEye(matrix(frame), eye, 2.0f, false) == eye);
 	lens.OrthographicSize = 24.0f;
 	const core::AABB sea{{-1e9f, -20.0f, -1e9f}, {1e9f, 1.0f, 1e9f}};
+	const core::AABB pond{{60.0f, -3.0f, -10.0f}, {80.0f, 1.0f, 10.0f}};
 	for (const auto projection : {scene::CameraProjection::Orthographic, scene::CameraProjection::Oblique}) {
 		lens.Projection = projection;
 		for (const float slope : {20.0f, 45.0f, 90.0f})
-			for (const float away : {50.0f, 2000.0f}) {
+			// Studio's flat views stand the last of these back.
+			for (const float away : {50.0f, 2000.0f, 24000.0f}) {
 				INFO(slope << " degrees down from " << away);
 				const float turn = slope * 0.01745329f;
 				const Vector3 at{70.0f, std::sin(turn) * away, std::cos(turn) * away};
@@ -206,7 +208,14 @@ TEST_CASE("a flat camera has its water grid under the picture", "[render][water]
 				CHECK(over.Y > 5.0f);
 				CHECK(over.Y < 18.0f);
 				CHECK(WaterSight(matrix(frame), far, true).Sees(sea));
+				CHECK(WaterSight(matrix(frame), far, true).Sees(pond));
 			}
+		// Almost edge on: the middle ray meets the water ten kilometres off, and the pond shows
+		// at the foot of the picture.
+		const Vector3 low{70.0f, 10.0f, 30.0f};
+		frame = core::CFrame::LookAt(low, low + Vector3{0.0f, -0.001f, -1.0f});
+		lens.ObliqueDistance = 30.0f;
+		CHECK(WaterSight(matrix(frame), scene::ViewerOf(frame, lens).Position, true).Sees(pond));
 	}
 }
 

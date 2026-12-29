@@ -659,11 +659,22 @@ namespace engine::render {
 			return -glm::dot(plane, from) / glm::dot(glm::vec3{plane}, ahead);
 		};
 		const float start = until(rows[2]);
-		float end = until(rows[2] - rows[3]);
-		if (!(end > start && end < start + OCEAN_REACH_METRES)) end = start + OCEAN_REACH_METRES;
+		const float far = until(rows[2] - rows[3]);
+		const float end = far > start ? far : std::numeric_limits<float>::infinity();
 		// Seen edge on no place of the surface is in the middle, and any on the ray will do.
-		const float off = std::fabs(ahead.y) > 1.0e-6f ? (surface - from.y) / ahead.y : start;
-		const glm::vec4 middle = from + glm::vec4{ahead * std::clamp(off, start, end), 0.0f};
+		float place = start;
+		if (std::fabs(ahead.y) > 1.0e-6f) {
+			const float off = (surface - from.y) / ahead.y;
+			// How far before `off` the surface enters the picture, by the heights of its edges.
+			const auto rise = [&](const glm::vec3 &side) {
+				return std::fabs(side.y) * glm::dot(rows[3], from) / glm::dot(side, side);
+			};
+			const float before = (rise(rows[0]) + rise(rows[1])) / std::fabs(ahead.y);
+			// Almost edge on the middle may be tens of kilometres behind water that shows, which
+			// has to stay in reach. A camera far behind its picture has all of it far off.
+			place = std::min(off, std::max(off - before, start) + OCEAN_REACH_METRES);
+		}
+		const glm::vec4 middle = from + glm::vec4{ahead * std::clamp(place, start, end), 0.0f};
 		// Half the picture's height there over the tangent of 35 degrees.
 		const float high = glm::dot(rows[3], middle) / (glm::length(glm::vec3{rows[1]}) * 0.7002075f);
 		return {middle.x, surface + std::max(high, 1.0e-3f), middle.z};
