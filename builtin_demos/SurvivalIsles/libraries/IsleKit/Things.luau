@@ -128,8 +128,8 @@ function Things.Stand(set: Place.Set, asset: string, x: number, z: number, turn:
 end
 
 -- A row of two metre pieces from one place to another, each at the height of the land there. `choose` names the piece of a
--- bay, or nothing for a gap.
-function Things.Row(set: Place.Set, from: Vector2, to: Vector2, choose: (bay: number, count: number) -> string?)
+-- bay, or nothing for a gap. `color` is that of its paint.
+function Things.Row(set: Place.Set, from: Vector2, to: Vector2, choose: (bay: number, count: number) -> string?, color: Color3?)
 	local way = to - from
 	local count = math.max(1, math.round(way.Magnitude / 2))
 	local fit = way.Magnitude / count / 2
@@ -141,7 +141,7 @@ function Things.Row(set: Place.Set, from: Vector2, to: Vector2, choose: (bay: nu
 			local rise = Place.Land(set, b.X, b.Y) - Place.Land(set, a.X, a.Y)
 			local high = (Place.Land(set, b.X, b.Y) + Place.Land(set, a.X, a.Y)) / 2
 			Things.Put(set, asset, CFrame.new(middle.X, high, middle.Y) * CFrame.Angles(0, turn, 0) * CFrame.Angles(0, 0, math.atan2(rise, fit * 2)), {
-				Stretch = Vector3.new(fit, 1, 1),
+				Stretch = Vector3.new(fit, 1, 1), Color = color,
 			})
 		end
 	end

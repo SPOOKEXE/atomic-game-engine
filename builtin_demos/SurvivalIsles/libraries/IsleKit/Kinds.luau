@@ -32,7 +32,7 @@ export type Kind = {
 
 local WHITE = Color3.new(0.50, 0.485, 0.43)
 local COATS = {
-	Color3.new(0.30, 0.050, 0.035), -- iron red
+	Color3.new(0.25, 0.052, 0.038), -- iron red
 	WHITE,
 	Color3.new(0.44, 0.25, 0.065), -- ochre
 	Color3.new(0.085, 0.145, 0.185), -- slate blue
@@ -41,7 +41,7 @@ local COATS = {
 }
 local TRIMS = { WHITE, Color3.new(0.055, 0.075, 0.07), Color3.new(0.40, 0.39, 0.34) }
 local DOORS = { Color3.new(0.04, 0.12, 0.13), Color3.new(0.24, 0.035, 0.03), Color3.new(0.05, 0.10, 0.055), Color3.new(0.36, 0.19, 0.05) }
-local ROOFS = { Color3.new(0.17, 0.045, 0.03), Color3.new(0.06, 0.085, 0.075) }
+local ROOFS = { Color3.new(0.145, 0.045, 0.034), Color3.new(0.06, 0.085, 0.075) }
 
 local function pick<T>(random: Random, list: { T }): T
 	return list[random:NextInteger(1, #list)]
@@ -144,12 +144,12 @@ local function fence(job: Job, wide: number, deep: number, kind: string, gate: n
 		return if flip(random, job.Decay * 0.2) then nil else "fence/" .. kind
 	end
 	local x, z = wide / 2, deep / 2
-	Things.Row(set, Vector2.new(-x, z), Vector2.new(-gate / 2, z), choose)
-	Things.Row(set, Vector2.new(gate / 2, z), Vector2.new(x, z), choose)
-	Things.Row(set, Vector2.new(x, z), Vector2.new(x, -z), choose)
-	Things.Row(set, Vector2.new(-x, -z), Vector2.new(-x, z), choose)
+	Things.Row(set, Vector2.new(-x, z), Vector2.new(-gate / 2, z), choose, WHITE)
+	Things.Row(set, Vector2.new(gate / 2, z), Vector2.new(x, z), choose, WHITE)
+	Things.Row(set, Vector2.new(x, z), Vector2.new(x, -z), choose, WHITE)
+	Things.Row(set, Vector2.new(-x, -z), Vector2.new(-x, z), choose, WHITE)
 	if back ~= false then
-		Things.Row(set, Vector2.new(x, -z), Vector2.new(-x, -z), choose)
+		Things.Row(set, Vector2.new(x, -z), Vector2.new(-x, -z), choose, WHITE)
 	end
 	if kind == "dyke" then
 		for _, at in { Vector2.new(-x, z), Vector2.new(x, z), Vector2.new(-gate / 2, z), Vector2.new(gate / 2, z), Vector2.new(-x, -z), Vector2.new(x, -z) } do

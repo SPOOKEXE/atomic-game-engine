@@ -1,0 +1,43 @@
+# SurvivalIsles
+
+## Buildings
+
+`libraries/IsleKit` puts old houses together from modelled pieces by rules. A seed changes bays, storeys, roof, porch, paint, decay, furniture and
+yard, and the same seed gives the same building.
+
+```lua
+local house = IsleKit.Build("Farmhouse", CFrame.new(20, 4, -8), 7, workspace)
+local pier = IsleKit.Build("Pier", CFrame.new(0, 1.2, 30), 3, workspace, { Length = 18, Depth = 4 })
+local axe = IsleKit.Tool("Axe", workspace)
+```
+
+| Lots | `IsleKit.Buildings` |
+|---|---|
+| To live in | `Cabin`, `Farmhouse`, `TrapperCabin`, `Camp`, `Croft` (a ruin) |
+| To work in | `Barn`, `Sawmill`, `Smokehouse`, `Boathouse`, `WaterTower` |
+| To find the way by | `Chapel`, `Lighthouse`, `RadioStation`, `Lookout`, `Wreck` |
+| Over water | `Pier`, `Bridge`, as long as `Length` says |
+
+Each entry tells its `Footprint` in metres, where its `Door` is, how often it should come (`Weight`) and whether it needs a `Shore` at its -Z side.
+The options of `Build` are listed at the top of `libraries/IsleKit/init.luau`: `Scale`, `Ground` for land that is not level, `Yield` to spread the
+work over frames, and more. Under `Anchor` a building holds attachments: `Loot` where something may be found, its attribute `Loot` says in what, and
+`Way` with an `Order` for the walk from the door through the rooms and up the stairs.
+
+`IsleKit.Tools` names what `Tool` makes: axe, lantern and the things to find. The first two have their pivot in the hand, the others at their foot.
+
+### Adding a piece
+
+Everything here is made by scripts of this folder, and nothing is downloaded.
+
+1. Write a function with `@piece("group/name")` in `source/kit`. `shell.py` has walls, floors, roofs, windows and doors, `works.py` piers, bridges, the
+   lighthouse, masts and fences, `props.py` furniture and gear, `rocks.py` rocks, `tools.py` what a hand holds. `kitlib.py` explains the shapes. One unit is a
+   metre, Y is up, and the outside of a wall looks to +Z.
+2. Run `uv run --with numpy builtin_demos/SurvivalIsles/source/kit/make.py group/name`. It writes one mesh for each material and the list `Manifest.luau`.
+   `source/kit/look.py` makes a quick picture of pieces in Blender.
+3. Use it in a rule: `Place.Piece(set, "group/name", frame)`, or `Things.Put` when it blocks the way or holds loot, with a line in the `FACTS` of
+   `Things.luau`. People touch the boxes of `Place.Collider` and never the meshes. A step they climb needs a ramp (`Shell.Ramp`).
+
+The materials are image graphs written by `source/surfaces.py`. `Surface.luau` lays paint, rust and moss over them, so one picture of wood serves new
+paint and bare boards. `Materials.luau` lists the looks.
+
+`builtin_demos/IsleKitTests` holds the rules to their word.
