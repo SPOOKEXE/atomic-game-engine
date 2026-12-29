@@ -4,7 +4,7 @@
 // whole bytes so results match the CPU document's numeric contract; wide storage
 // keeps the unorm16 steps. Inputs sample as four channels whatever they store; Control.x
 // from bit 8 names the channel each stored component of the target takes, two bits each.
-// Hashing mirrors imagegraph/src/Patterns.hpp in float.
+// Hashing mirrors imagegraph/src/Patterns.hpp in float, and noise made of waves WaveNoise.hpp beside it.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout(set = 0, binding = 0) uniform sampler2D firstImage;
@@ -174,7 +174,7 @@ float LatticeNoise(uint type, vec2 position, uint seed, int period) {
 	return type == 0u ? value : 0.5 + value * 0.70710678;
 }
 // Values[1]: direction in radians, cycles per cell, bandwidth, impulses per cell.
-// Mirrors detail::Gabor in imagegraph/src/Patterns.hpp.
+// Mirrors detail::GaborField in imagegraph/src/WaveNoise.hpp.
 float GaborNoise(vec2 position, uint seed, int period) {
 	vec4 options = node.Values[1];
 	vec2 along = vec2(cos(options.x), sin(options.x));
@@ -354,7 +354,7 @@ float WaveAt(vec2 uv) {
 	return Profiled(options >> 4, d);
 }
 // Values[0]: cells, ridges per cell, bandwidth, waves per cell. Values[1]: direction and most it
-// turns, in radians, and the cells of the noise that turns it. Mirrors detail::PhasorAt.
+// turns, in radians, and the cells of the noise that turns it. Mirrors detail::PhasorField.
 float PhasorAt(vec2 uv) {
 	vec4 options = node.Values[0];
 	bool seamless = (node.Control.w & SEAMLESS) != 0u;
