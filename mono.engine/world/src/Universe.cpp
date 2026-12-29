@@ -155,7 +155,7 @@ namespace engine::world {
 		}
 	}
 
-	WorldId Universe::Adopt(const WorldSettings &settings, core::Name host) {
+	WorldId Universe::Adopt(const WorldSettings &settings, core::Name host, std::unique_ptr<World> built) {
 		// A hole from a destroyed world is reused, so a universe that creates
 		// and destroys instanced subareas all day does not grow its registry
 		// forever. Handles are not recycled into stale references because a
@@ -164,19 +164,27 @@ namespace engine::world {
 
 		for (size_t index = 0; index < Registry.size(); index++) {
 			if (Registry[index] == nullptr) {
-				return AdoptAt(settings, host, index);
+				return AdoptAt(settings, host, index, std::move(built));
 			}
 		}
 
 		Registry.emplace_back();
 		Hosts.emplace_back();
-		return AdoptAt(settings, host, Registry.size() - 1);
+		return AdoptAt(settings, host, Registry.size() - 1, std::move(built));
 	}
 
-	WorldId Universe::AdoptAt(const WorldSettings &settings, core::Name host, size_t index) {
+	WorldId Universe::AdoptAt(
+		const WorldSettings &settings, core::Name host, size_t index, std::unique_ptr<World> built
+	) {
 		if (index >= WorldId::INVALID || index >= Registry.size() || Registry[index] != nullptr) return {};
 		const WorldId id{static_cast<uint32_t>(index)};
-		Registry[index] = std::make_unique<World>(id, settings);
+		if (built != nullptr) {
+			built->Handle = id;
+			built->Store_.BindToCallingThread();
+			Registry[index] = std::move(built);
+		} else {
+			Registry[index] = std::make_unique<World>(id, settings);
+		}
 		if (Settings_.WallClockEpoch >= 0.0) {
 			Registry[index]->Store_.SetResource(WallClock{Settings_.WallClockEpoch, LastClockSample, 0, 0});
 		}
@@ -224,6 +232,26 @@ namespace engine::world {
 
 		report(WorldStatus::Ok);
 		return Adopt(settings);
+	}
+
+	WorldId Universe::Install(std::unique_ptr<World> &&world, core::Name name, WorldStatus *status) {
+		RequireDriverThread("Install");
+
+		const auto refuse = [status](WorldStatus value) {
+			if (status != nullptr) *status = value;
+			return WorldId{};
+		};
+		if (world == nullptr) return refuse(WorldStatus::NoSuchWorld);
+		if (!name.IsValid() || name.Text().empty()) return refuse(WorldStatus::NoName);
+		if (Find(name).IsValid()) return refuse(WorldStatus::NameTaken);
+		if (Ticking) return refuse(WorldStatus::Busy);
+		NoteGlobalMutation();
+
+		world->Store_.BindToCallingThread();
+		world->Rename(name);
+		const WorldSettings settings = world->Settings();
+		if (status != nullptr) *status = WorldStatus::Ok;
+		return Adopt(settings, {}, std::move(world));
 	}
 
 	WorldId Universe::CreateRemote(const WorldSettings &settings, core::Name host, WorldStatus *status) {

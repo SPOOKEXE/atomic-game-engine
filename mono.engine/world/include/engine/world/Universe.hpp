@@ -290,6 +290,24 @@ namespace engine::world {
 		// @return The world's handle, or an invalid handle.
 		WorldId Create(const WorldSettings &settings, WorldStatus *status = nullptr);
 
+		// Takes over a world that was built outside any universe.
+		//
+		// **For content too large to build on the driver thread.** A worker
+		// constructs a `World` of its own, fills its storage, and hands it over
+		// whole, so the driver neither waits for the build nor copies the
+		// result. The worker must be finished with it. The world gets the
+		// handle and the name given here, whatever it was built with.
+		//
+		// Refused while a tick is in flight: unlike `Create`, there is an
+		// answer the caller needs, and it can try again after the barrier.
+		//
+		// @param world  Moved from on success only.
+		// @param name   What the universe calls it.
+		// @param status Set to why, when the handle comes back invalid.
+		// @return The world's handle, or an invalid handle.
+		// @since v0.28
+		WorldId Install(std::unique_ptr<World> &&world, core::Name name, WorldStatus *status = nullptr);
+
 		// Registers a world held by a supervised host.
 		//
 		// The driver keeps a record of it - a name, a state of `Remote`, and
@@ -1122,8 +1140,15 @@ namespace engine::world {
 		// saves more than the per-lane floor costs. Lanes finish no sooner than
 		// `heaviest`, the most expensive single world, or an even share.
 		bool LanesPay(std::span<const unsigned> lanes, float total, float heaviest) const;
-		WorldId Adopt(const WorldSettings &settings, core::Name host = {});
-		WorldId AdoptAt(const WorldSettings &settings, core::Name host, size_t index);
+		// `built` is the world to hold, or null to make an empty one.
+		WorldId
+		Adopt(const WorldSettings &settings, core::Name host = {}, std::unique_ptr<World> built = nullptr);
+		WorldId AdoptAt(
+			const WorldSettings &settings,
+			core::Name host,
+			size_t index,
+			std::unique_ptr<World> built = nullptr
+		);
 		// One world as a snapshot carries it.
 		struct SavedWorld;
 		static bool WriteWorld(

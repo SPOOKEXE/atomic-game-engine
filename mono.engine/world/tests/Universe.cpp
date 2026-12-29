@@ -165,6 +165,48 @@ TEST_CASE("a world is created under a unique, non-empty name and found by it", "
 	REQUIRE(universe.Count() == 1);
 }
 
+TEST_CASE("a world built on another thread is installed whole", "[world]") {
+	engine::world::Universe universe;
+	const auto gone = universe.Create({.Name = Name("gone")});
+	REQUIRE(universe.Create({.Name = Name("town")}).IsValid());
+	REQUIRE(universe.Destroy(gone) == engine::world::WorldStatus::Ok);
+
+	Entity marker;
+	std::unique_ptr<engine::world::World> built;
+	std::thread([&] {
+		built = std::make_unique<engine::world::World>(
+			engine::world::WorldId{}, engine::world::WorldSettings{.Name = Name("built"), .TickRate = 30.0}
+		);
+		marker = built->Storage().Create("marker");
+	}).join();
+
+	// A refusal says why and leaves the world with its builder.
+	engine::world::WorldStatus status = engine::world::WorldStatus::Ok;
+	CHECK_FALSE(universe.Install(std::move(built), Name("town"), &status).IsValid());
+	CHECK(status == engine::world::WorldStatus::NameTaken);
+	CHECK_FALSE(universe.Install(std::move(built), Name{}, &status).IsValid());
+	CHECK(status == engine::world::WorldStatus::NoName);
+	REQUIRE(built != nullptr);
+
+	const auto installed = universe.Install(std::move(built), Name("place"), &status);
+	CHECK(status == engine::world::WorldStatus::Ok);
+	CHECK(built == nullptr);
+	CHECK(installed == gone);
+	CHECK(universe.Find(Name("place")) == installed);
+	CHECK(universe.NameOf(installed) == Name("place"));
+	CHECK(universe.SettingsOf(installed).TickRate == 30.0);
+	REQUIRE(universe.Enter(installed, [&](Store &store) {
+		CHECK(store.Name() == "place");
+		CHECK(store.Alive(marker));
+		(void)store.Create("written here");
+	}) == engine::world::WorldStatus::Ok);
+	universe.Tick(1.0f / 30.0f);
+	CHECK(universe.StatisticsOf(installed).Ticks == 1);
+
+	CHECK_FALSE(universe.Install(nullptr, Name("nothing"), &status).IsValid());
+	CHECK(status == engine::world::WorldStatus::NoSuchWorld);
+}
+
 TEST_CASE("renaming a world preserves its identity and bus memberships", "[world]") {
 	Universe universe;
 	const WorldId hole = universe.Create(Named("rename.hole"));

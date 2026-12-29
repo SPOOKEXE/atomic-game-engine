@@ -8,6 +8,8 @@ cells. Below everything that draws, and below `physics`.
 - The `Universe` hands out ids and never a store. `Enter` runs a body against the
   store on the driver thread while nothing ticks, and takes the reference back.
   A `Store &` that is kept ends thread-per-world and process-per-world.
+- `Install` is how a world that a worker built comes in: the worker owns a whole
+  `World`, fills it, and gives it up. Nothing else may put a store in a universe.
 - One world names another only through a bus, with a `core::Name`. Worlds share
   nothing else. No type here pairs a world with an entity.
 - Creating, destroying and suspending worlds, bus traffic and deferred signals
