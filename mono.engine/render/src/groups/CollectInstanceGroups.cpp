@@ -41,6 +41,15 @@ namespace engine::render {
 			points = scene::MixSignature(points, block.Key);
 		}
 		PointsKey = scene::NonzeroSignature(points);
+		if (NamedOf != PointsKey) {
+			NamedOf = PointsKey;
+			Named = 0;
+			for (const scene::InstanceBlock &block : Blocks)
+				if (block.Points != nullptr)
+					for (const scene::InstancePoint &point : *block.Points)
+						if (point.Mesh != scene::HIDDEN_INSTANCE_POINT)
+							Named |= uint64_t(1) << std::min(point.Mesh, 63u);
+		}
 		uint64_t whole = scene::MixSignature(PointsKey, Seed);
 		whole = scene::MixSignature(whole, std::bit_cast<uint32_t>(CullDistance));
 		for (size_t index = 0; index < Meshes.size(); ++index) {

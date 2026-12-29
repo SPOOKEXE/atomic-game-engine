@@ -187,6 +187,7 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("pick sun casters", core::ProfileCategory::Render);
 		Device = state.Device;
 		Contents = {};
+		Told = maps;
 		const std::vector<uint32_t> &residents = state.SlotAt(state.ActiveSlot).InstanceIndices;
 		const uint32_t end = slots.Surface > 0 ? slots.SurfaceFirst + slots.Surface : slots.Reflected;
 		if (end == 0 || end > state.SceneOrder.size() || end > residents.size() ||

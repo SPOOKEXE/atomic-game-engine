@@ -25,6 +25,14 @@ void main() {
 	if (kind.ExtentHide.w > 0.0 && away > kind.ExtentHide.w) return;
 	for (uint plane = 0u; plane < draw.Counts.z; plane++)
 		if (dot(draw.Planes[plane].xyz, middle) + draw.Planes[plane].w < -radius) return;
+	if (draw.Sight.y != 0.0 && 2.0 * radius * draw.Sight.x < draw.Sight.z) return;
+	if (draw.Sight.w > 0.0) {
+		// As `Holder` in SunCasters.cpp has it.
+		vec3 there = (draw.Inside * vec4(middle, 1.0)).xyz;
+		there.z = 2.0 * there.z - 1.0;
+		there = abs(there);
+		if (max(max(there.x, there.y), there.z) + 8.0 * radius * draw.Sight.w < 0.8) return;
+	}
 
 	// The coarsest level whose triangles still cover the pixels asked for. The screen
 	// box of a turned box is about half its surface.
@@ -38,6 +46,6 @@ void main() {
 			if (small || far) level = next;
 		}
 	}
-	uint to = atomicAdd(lists.words[index * GROUP_LEVELS + level], 1u);
+	uint to = atomicAdd(lists.words[draw.Lists.x + index * GROUP_LEVELS + level], 1u);
 	if (draw.Counts.w == 1u) indices.slots[to] = at;
 }

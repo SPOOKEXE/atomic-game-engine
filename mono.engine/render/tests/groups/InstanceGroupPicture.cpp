@@ -324,15 +324,17 @@ TEST_CASE("rays meet the points of a group where parts would stand", "[render][g
 	if (!stage.Fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
 	stage.Sun();
 	stage.Scatter(90);
-	stage.Settle = 48;
+	// With the frame that is read, as many as the places within a pixel go round in.
+	stage.Settle = 47;
 	const char *const name = GENERATE("Ray Traced Quality", "Path Traced");
 	stage.Use(Preset(name, "set \"scale\" \"1\" \"upscale\"\n"));
-	stage.Compare(name, 0.02f, 0.008f);
+	// The same parts drawn twice are as far apart: light gathered over time has its grain.
+	stage.Compare(name, 0.02f, 0.018f);
 
 	// More points than rays meet: the nearest ones are still there.
 	std::vector<scene::InstancePoint> far(MAXIMUM_RAY_POINTS);
 	for (size_t at = 0; at < far.size(); ++at)
-		far[at].Position = {float(at % 128) * 3.0f - 190.0f, -40.0f, -200.0f - float(at / 128) * 3.0f};
+		far[at].Position = {float(at % 128) * 3.0f - 190.0f, -40.0f, 200.0f + float(at / 128) * 3.0f};
 	const HdrImage few = stage.Take(GroupStage::Shown::Points, std::string(name) + "-few");
 	stage.Many.Points.insert(stage.Many.Points.end(), far.begin(), far.end());
 	stage.Many.Finish();
@@ -578,6 +580,19 @@ TEST_CASE("a world's groups reach its view as handles", "[render][groups]") {
 	CollectInstanceGroups(store, groups);
 	CHECK(signature() != still);
 	CHECK(groups[0].Blocks[0].Points == kept);
+
+	// A mesh that no point can be costs nothing.
+	CHECK(groups[0].Draws(0));
+	for (scene::InstancePoint &point : points)
+		point.Mesh = 40;
+	REQUIRE(scene::SetInstancePoints(store, group, points));
+	CollectInstanceGroups(store, groups);
+	CHECK_FALSE(groups[0].Draws(0));
+	mesh.Index = 40;
+	mesh.Weight = 0.0f;
+	store.Set(look, mesh);
+	CollectInstanceGroups(store, groups);
+	CHECK(groups[0].Draws(0));
 
 	auto off = *store.Get<scene::InstanceGroup>(group);
 	off.Enabled = false;

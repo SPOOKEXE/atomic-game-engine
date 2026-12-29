@@ -552,7 +552,13 @@ namespace engine::render {
 		if (casters != nullptr) {
 			if (!Prepared.SunTraced)
 				CullGroupsForMap(
-					*State, Live.Command, SunGroups(map), WideSunLight(map), uint32_t(region.Width)
+					*State,
+					Live.Command,
+					SunGroups(map),
+					WideSunLight(map),
+					uint32_t(region.Width),
+					casters->Of(map).Least,
+					casters->Of(map).Inside
 				);
 			State->SecondarySlotPicks = &casters->Picks(map);
 		}

@@ -13,16 +13,16 @@ layout(set = 1, binding = 1, std430) buffer Arguments { uint words[]; } argument
 void main() {
 	if (draw.Counts.w == 0u) {
 		for (uint list = 0u; list < GROUP_LISTS; list++)
-			lists.words[list] = 0u;
+			lists.words[draw.Lists.x + list] = 0u;
 		return;
 	}
 	uint counts[GROUP_LISTS];
 	uint starts[GROUP_LISTS];
-	uint start = 0u;
+	uint start = draw.Lists.y;
 	for (uint list = 0u; list < GROUP_LISTS; list++) {
-		counts[list] = lists.words[list];
+		counts[list] = lists.words[draw.Lists.x + list];
 		starts[list] = start;
-		lists.words[list] = start;
+		lists.words[draw.Lists.x + list] = start;
 		start += counts[list];
 	}
 	for (uint index = 0u; index < draw.Draws.x; index++) {

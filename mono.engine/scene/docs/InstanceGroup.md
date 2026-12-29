@@ -93,7 +93,8 @@ Every pass that reaches that row, whether geometry, a shadow map, a mirror or th
 motion image, draws the points instead, with counts the card found itself. The
 camera, each map of the sun and each face of a lamp have their own list of the points
 they see, and each point picks its own level of detail. `CullDistance` and the
-template's own hide distance leave out what is far off.
+template's own hide distance leave out what is far off. A mesh that no point can be
+costs no draw, so a group may hold spares.
 
 Rays walk a scene the processor builds, so they meet only the 16,384 points nearest
 the eye.

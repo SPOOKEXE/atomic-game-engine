@@ -1506,14 +1506,14 @@ namespace engine::render {
 				GroupEye eye = slot >= SceneInstances.size() ? GroupEye::Camera
 							   : picks != nullptr			 ? GroupEye(picks->Eye)
 															 : Groups->SceneEye;
-				if (field.Indices(eye) == nullptr) eye = GroupEye::All;
-				if (elsewhere || field.Indices(eye) == nullptr) {
+				if (!Groups->Has(eye)) eye = GroupEye::All;
+				if (elsewhere || !Groups->Has(eye)) {
 					slot++;
 					continue;
 				}
 				const TargetPipeline variant = WireframeMode ? TargetPipeline{} : VariantFor(shader, owner);
 				const bool simpleShadow = lighting == nullptr && SlotShadowDetail[slot] == 0;
-				BindInstanceBuffers(pass, field.Indices(eye), field.Rows(), Groups->Skins);
+				BindInstanceBuffers(pass, Groups->Lists[size_t(eye)].Buffer, field.Rows(), Groups->Skins);
 				for (uint32_t level = 0; level < kind.LevelCount; ++level) {
 					const MeshEntry &mesh = *kind.Levels[level].Mesh;
 					uint32_t materialSamplerCount = 12;
@@ -1537,8 +1537,8 @@ namespace engine::render {
 							1,
 							simpleShadow,
 							materialSamplerCount,
-							field.Arguments(),
-							field.ArgumentAt(eye, kind.Levels[level].FirstDraw + uint32_t(run)),
+							Groups->Arguments.Buffer,
+							Groups->ArgumentAt(eye, field, kind.Levels[level].FirstDraw + uint32_t(run)),
 							false
 						);
 				}

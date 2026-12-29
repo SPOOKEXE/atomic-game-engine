@@ -112,12 +112,9 @@ namespace engine::render {
 		const auto drop = [&](SDL_GPUBuffer *&buffer) {
 			if (buffer != nullptr) gpu::ReleaseBuffer(state.Device, std::exchange(buffer, nullptr));
 		};
-		for (SDL_GPUBuffer **const buffer :
-			 {&PointBuffer, &KindBuffer, &CountBuffer, &ArgumentBuffer, &TableBuffer})
+		for (SDL_GPUBuffer **const buffer : {&PointBuffer, &KindBuffer, &TableBuffer})
 			drop(*buffer);
 		for (SDL_GPUBuffer *&buffer : RowBuffers)
-			drop(buffer);
-		for (SDL_GPUBuffer *&buffer : Lists)
 			drop(buffer);
 		Capacity = TableCapacity = Points = 0;
 		Table.clear();
@@ -145,13 +142,7 @@ namespace engine::render {
 					capacity * uint32_t(sizeof(uint32_t)),
 					SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE
 				) ||
-				!MakeBuffer(state, RowBuffers[Now], capacity * uint32_t(sizeof(GpuInstance)), DRAWN) ||
-				!MakeBuffer(
-					state,
-					CountBuffer,
-					GROUP_LISTS * uint32_t(sizeof(uint32_t)),
-					SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE
-				)) {
+				!MakeBuffer(state, RowBuffers[Now], capacity * uint32_t(sizeof(GpuInstance)), DRAWN)) {
 				Release(state);
 				return false;
 			}
@@ -229,6 +220,7 @@ namespace engine::render {
 			kind.ObjectLabel = plain.ObjectLabel;
 			kind.SemanticLabel = plain.SemanticLabel;
 			kind.PartLabel = plain.PartLabel;
+			if (!group.Draws(index)) continue;
 
 			Kind &drawn = Kinds[index];
 			GroupCullKind &cull = Culling.Kinds[index];
@@ -317,14 +309,7 @@ namespace engine::render {
 		if (rows > TableCapacity || TableBuffer == nullptr) {
 			const uint32_t capacity = std::bit_ceil(std::max(rows, 8u));
 			TableCapacity = 0;
-			if (!MakeBuffer(state, TableBuffer, capacity * 16, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ) ||
-				!MakeBuffer(
-					state,
-					ArgumentBuffer,
-					capacity * uint32_t(GroupEye::Count) *
-						uint32_t(sizeof(SDL_GPUIndexedIndirectDrawCommand)),
-					SDL_GPU_BUFFERUSAGE_INDIRECT | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE
-				))
+			if (!MakeBuffer(state, TableBuffer, capacity * 16, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ))
 				return false;
 			TableCapacity = capacity;
 		}
@@ -489,24 +474,7 @@ namespace engine::render {
 		return nullptr;
 	}
 
-	void InstanceGroupField::Cull(
-		RendererAccess::Impl &state,
-		std::span<SDL_GPUComputePipeline *const> kernels,
-		SDL_GPUCommandBuffer *command,
-		GroupEye eye,
-		const GroupSight &sight
-	) {
-		if (Points == 0 || Table.empty() || Carriers.empty()) return;
-		SDL_GPUBuffer *&indices = Lists[size_t(eye)];
-		if (indices == nullptr &&
-			!MakeBuffer(
-				state,
-				indices,
-				Capacity * uint32_t(sizeof(uint32_t)),
-				SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
-					SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ
-			))
-			return;
+	void InstanceGroupField::Aim(const GroupSight &sight, uint32_t firstArgument) {
 		const glm::mat4 rows = glm::transpose(sight.ViewProjection);
 		Culling.Planes = {
 			rows[3] + rows[0],
@@ -519,31 +487,29 @@ namespace engine::render {
 		for (glm::vec4 &plane : Culling.Planes)
 			plane /= std::max(glm::length(glm::vec3(plane)), 1e-12f);
 		Culling.Eye = glm::vec4(sight.From, sight.DistanceScale);
-		Culling.Sight = {sight.Focal, sight.Flat ? 1.0f : 0.0f, 0.0f, 0.0f};
+		const glm::mat4 finer = sight.Inside.value_or(glm::mat4(0.0f));
+		Culling.Inside = finer;
+		Culling.Sight = {
+			sight.Focal,
+			sight.Flat ? 1.0f : 0.0f,
+			sight.Least,
+			glm::length(glm::vec3{finer[0][0], finer[1][0], finer[2][0]})
+		};
 		Culling.Counts[0] = Points;
 		Culling.Counts[2] = sight.Sides;
-		Culling.Draws = {uint32_t(Table.size()), ArgumentAt(eye, 0), 0, 0};
-		const auto run = [&](GroupKernel kernel, uint32_t pass, uint32_t groups) {
-			Culling.Counts[3] = pass;
-			const bool cull = kernel == GroupKernel::Cull;
-			std::array<SDL_GPUStorageBufferReadWriteBinding, 2> written{};
-			written[0].buffer = CountBuffer;
-			written[1].buffer = cull ? indices : ArgumentBuffer;
-			SDL_GPUComputePass *const compute =
-				SDL_BeginGPUComputePass(command, nullptr, 0, written.data(), 2);
-			if (compute == nullptr) return;
-			SDL_BindGPUComputePipeline(compute, kernels[size_t(kernel)]);
-			SDL_GPUBuffer *const reads[] = {cull ? RowBuffers[Now] : TableBuffer, KindBuffer};
-			SDL_BindGPUComputeStorageBuffers(compute, 0, reads, cull ? 2 : 1);
-			SDL_PushGPUComputeUniformData(command, 0, &Culling, sizeof(Culling));
-			SDL_DispatchGPUCompute(compute, groups, 1, 1);
-			SDL_EndGPUComputePass(compute);
-		};
-		const uint32_t groups = ThreadGroups(Points);
-		run(GroupKernel::Arguments, 0, 1);
-		run(GroupKernel::Cull, 0, groups);
-		run(GroupKernel::Arguments, 1, 1);
-		run(GroupKernel::Cull, 1, groups);
+		Culling.Draws = {Draws(), firstArgument, 0, 0};
+		Culling.Lists = {Place.Order * GROUP_LISTS, Place.Point, 0, 0};
+	}
+
+	void InstanceGroupField::Step(
+		SDL_GPUCommandBuffer *command, SDL_GPUComputePass *pass, GroupKernel kernel, uint32_t number
+	) {
+		Culling.Counts[3] = number;
+		const bool cull = kernel == GroupKernel::Cull;
+		SDL_GPUBuffer *const reads[] = {cull ? RowBuffers[Now] : TableBuffer, KindBuffer};
+		SDL_BindGPUComputeStorageBuffers(pass, 0, reads, cull ? 2 : 1);
+		SDL_PushGPUComputeUniformData(command, 0, &Culling, sizeof(Culling));
+		SDL_DispatchGPUCompute(pass, cull ? ThreadGroups(Points) : 1, 1, 1);
 	}
 
 	// --- The renderer's own -----------------------------------------------------
@@ -578,6 +544,7 @@ namespace engine::render {
 		GroupDevice &device = *state.Groups;
 		device.Carriers.clear();
 		device.Shown.clear();
+		device.Points = device.Draws = device.Listed = 0;
 		device.FirstRow = uint32_t(rows.size());
 		if (device.Targets.size() <= targetSlot) device.Targets.resize(targetSlot + 1);
 		GroupDevice::Joined &joined = device.Targets[targetSlot];
@@ -607,6 +574,9 @@ namespace engine::render {
 				if (carriers.size() == first) continue;
 				for (const uint32_t kind : kinds)
 					device.Carriers.push_back({&field, kind});
+				field.Place = {uint32_t(device.Shown.size()), device.Points, device.Draws};
+				device.Points += field.Count();
+				device.Draws += field.Draws();
 				device.Shown.push_back(&field);
 				signature = scene::MixSignature(signature, group.Source.Id);
 				signature = scene::MixSignature(signature, group.Revision);
@@ -652,11 +622,62 @@ namespace engine::render {
 	}
 
 	namespace {
+		// Room for `count` things of `size` bytes in a buffer all groups share.
+		bool Hold(
+			RendererAccess::Impl &state,
+			GroupDevice::Shared &shared,
+			uint32_t count,
+			uint32_t size,
+			SDL_GPUBufferUsageFlags usage
+		) {
+			if (count <= shared.Capacity) return true;
+			const uint32_t capacity = std::max(count + count / 4, 256u);
+			shared.Capacity = 0;
+			if (!MakeBuffer(state, shared.Buffer, capacity * size, usage)) return false;
+			shared.Capacity = capacity;
+			return true;
+		}
+
+		// Lists every group's points for one eye. The groups write apart from each other, so all
+		// of them share each of the four passes and the device waits only between those.
 		void CullShown(
 			RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, GroupEye eye, const GroupSight &sight
 		) {
-			for (InstanceGroupField *const field : state.Groups->Shown)
-				field->Cull(state, state.Groups->Kernels, command, eye, sight);
+			GroupDevice &device = *state.Groups;
+			if (device.Shown.empty() || device.Points == 0 || device.Draws == 0) return;
+			constexpr SDL_GPUBufferUsageFlags LISTED =
+				SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
+			constexpr auto EYES = uint32_t(GroupEye::Count);
+			GroupDevice::Shared &points = device.Lists[size_t(eye)];
+			if (!Hold(state, points, device.Points, 4, LISTED | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ) ||
+				!Hold(state, device.Counts, uint32_t(device.Shown.size()) * GROUP_LISTS, 4, LISTED) ||
+				!Hold(
+					state,
+					device.Arguments,
+					device.Draws * EYES,
+					sizeof(SDL_GPUIndexedIndirectDrawCommand),
+					SDL_GPU_BUFFERUSAGE_INDIRECT | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE
+				))
+				return;
+			for (InstanceGroupField *const field : device.Shown)
+				field->Aim(sight, device.ArgumentAt(eye, *field, 0));
+			for (const auto &[kernel, number] :
+				 {std::pair{GroupKernel::Arguments, 0u},
+				  std::pair{GroupKernel::Cull, 0u},
+				  std::pair{GroupKernel::Arguments, 1u},
+				  std::pair{GroupKernel::Cull, 1u}}) {
+				std::array<SDL_GPUStorageBufferReadWriteBinding, 2> written{};
+				written[0].buffer = device.Counts.Buffer;
+				written[1].buffer = kernel == GroupKernel::Cull ? points.Buffer : device.Arguments.Buffer;
+				SDL_GPUComputePass *const pass =
+					SDL_BeginGPUComputePass(command, nullptr, 0, written.data(), 2);
+				if (pass == nullptr) return;
+				SDL_BindGPUComputePipeline(pass, device.Kernels[size_t(kernel)]);
+				for (InstanceGroupField *const field : device.Shown)
+					field->Step(command, pass, kernel, number);
+				SDL_EndGPUComputePass(pass);
+			}
+			device.Listed |= 1u << uint32_t(eye);
 		}
 	}
 
@@ -688,7 +709,9 @@ namespace engine::render {
 		SDL_GPUCommandBuffer *command,
 		GroupEye eye,
 		const glm::mat4 &light,
-		uint32_t texels
+		uint32_t texels,
+		float least,
+		const std::optional<glm::mat4> &inside
 	) {
 		if (state.Groups == nullptr) return;
 		GroupSight sight = state.Groups->Camera;
@@ -697,6 +720,8 @@ namespace engine::render {
 		sight.Sides = 4;
 		sight.Flat = true;
 		sight.Focal = 0.5f * float(texels) * glm::length(glm::vec3{light[0][0], light[1][0], light[2][0]});
+		sight.Least = least;
+		sight.Inside = inside;
 		CullShown(state, command, eye, sight);
 	}
 
@@ -761,7 +786,14 @@ namespace engine::render {
 		if (state.Groups == nullptr) return;
 		for (const auto &field : state.Groups->Fields)
 			field->Release(state);
-		if (state.Groups->Skins != nullptr) gpu::ReleaseBuffer(state.Device, state.Groups->Skins);
+		const auto drop = [&](SDL_GPUBuffer *buffer) {
+			if (buffer != nullptr) gpu::ReleaseBuffer(state.Device, buffer);
+		};
+		for (const GroupDevice::Shared &points : state.Groups->Lists)
+			drop(points.Buffer);
+		for (SDL_GPUBuffer *const buffer :
+			 {state.Groups->Skins, state.Groups->Counts.Buffer, state.Groups->Arguments.Buffer})
+			drop(buffer);
 		for (SDL_GPUComputePipeline *const pipeline : state.Groups->Kernels)
 			if (pipeline != nullptr) SDL_ReleaseGPUComputePipeline(state.Device, pipeline);
 		state.Groups.reset();

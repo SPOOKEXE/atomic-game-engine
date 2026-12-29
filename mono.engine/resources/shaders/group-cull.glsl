@@ -21,11 +21,16 @@ layout(set = 2, binding = 0, std140) uniform GroupCullUniforms {
 	vec4 Planes[6];
 	// w: what a distance is multiplied by.
 	vec4 Eye;
-	// x: pixels a metre covers, at one metre or, with y set, at every distance.
+	// x: pixels a metre covers, at one metre or, with y set, at every distance. z: pixels a
+	// point must span there. w: what `Inside` scales by, or nought for none.
 	vec4 Sight;
 	// Points, meshes, how many of the planes count and the pass.
 	uvec4 Counts;
 	// Draws, and the first of this eye's.
 	uvec4 Draws;
+	// The group's first count, and the first of its points in what all groups share.
+	uvec4 Lists;
+	// The light of a finer map, which has what stands well inside it.
+	mat4 Inside;
 	CullKind Kinds[GROUP_MESHES];
 } draw;

@@ -135,6 +135,10 @@ namespace engine::render {
 		const SlotPicks &Picks(SunMap map) const {
 			return Picked[size_t(map)];
 		}
+		// The map itself, as `Record` was told of it.
+		const Map &Of(SunMap map) const {
+			return Told[size_t(map)];
+		}
 		// How many rows a map draws as a coarse copy.
 		uint32_t CoarseRows(SunMap map) const {
 			return Coarse[size_t(map)].Rows;
@@ -172,6 +176,7 @@ namespace engine::render {
 		);
 
 	  private:
+		Maps Told;
 		// Where the maps of a view were last, by its slot.
 		struct Placed {
 			std::optional<Scene> Of;

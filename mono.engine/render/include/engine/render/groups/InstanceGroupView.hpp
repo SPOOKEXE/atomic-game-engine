@@ -67,6 +67,13 @@ namespace engine::render {
 		//@}
 		// The world and the write the points were copied at.
 		uint64_t Copied = 0;
+		// Which names the points call their meshes by: a bit for each up to 62, the last one
+		// for all above, and the first for points of any mesh. `Finish` finds them anew when
+		// the points are others.
+		//@{
+		uint64_t Named = 0;
+		uint64_t NamedOf = 0;
+		//@}
 
 		size_t Count() const {
 			return Blocks.empty()
@@ -74,7 +81,15 @@ namespace engine::render {
 					   : (Blocks.size() - 1) * scene::INSTANCE_BLOCK_POINTS + Blocks.back().Count();
 		}
 
-		// Works out `Bounds`, `LargestScale`, the ends of the meshes' shares and the
+		// Whether any point can be this one of the meshes. One that none can be costs no draw.
+		bool Draws(size_t index) const {
+			const scene::InstanceChoice &mesh = Meshes[index].Choice;
+			const float before = index == 0 ? 0.0f : Meshes[index - 1].Choice.Ends;
+			const uint32_t name = mesh.Index < 63 ? mesh.Index : 63;
+			return ((Named & 1) != 0 && mesh.Ends > before) || (name != 0 && (Named >> name & 1) != 0);
+		}
+
+		// Works out `Bounds`, `LargestScale`, `Named`, the ends of the meshes' shares and the
 		// keys, from the rest. `weights` are the meshes' own.
 		void Finish(std::span<const float> weights);
 	};

@@ -29,6 +29,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -49,6 +50,11 @@ namespace engine::render {
 		// Pixels a metre covers at a distance of one, or everywhere with `Flat`.
 		float Focal = 0.0f;
 		bool Flat = false;
+		// Pixels a point must span to be listed.
+		float Least = 0.0f;
+		// The light of a finer map of the sun that has the shadow of whatever stands well
+		// inside it, which is then left out.
+		std::optional<glm::mat4> Inside;
 	};
 
 	enum class GroupKernel : uint8_t { Rows, Cull, Arguments, Count };
@@ -92,9 +98,11 @@ namespace engine::render {
 		glm::vec4 Sight{0.0f};
 		std::array<uint32_t, 4> Counts{};
 		std::array<uint32_t, 4> Draws{};
+		std::array<uint32_t, 4> Lists{};
+		glm::mat4 Inside{0.0f};
 		std::array<GroupCullKind, scene::MAX_INSTANCE_MESHES> Kinds{};
 	};
-	static_assert(sizeof(GroupCullUniforms) == 2208);
+	static_assert(sizeof(GroupCullUniforms) == 2288);
 	//@}
 
 	// One group on the device.
@@ -129,14 +137,20 @@ namespace engine::render {
 		// holds them, and its source is the group's instance. `kinds` gets which each is.
 		void AppendCarriers(std::vector<scene::DrawInstance> &rows, std::vector<uint32_t> &kinds) const;
 
-		// Lists the points `sight` sees for `eye`. Outside any pass.
-		void Cull(
-			RendererAccess::Impl &state,
-			std::span<SDL_GPUComputePipeline *const> kernels,
-			SDL_GPUCommandBuffer *command,
-			GroupEye eye,
-			const GroupSight &sight
-		);
+		// Where its part of the buffers is that all groups of a view share, in points of a
+		// list and in draws of the arguments.
+		struct Share {
+			uint32_t Order = 0, Point = 0, Draw = 0;
+		};
+		Share Place;
+
+		// The steps of listing the points `sight` sees, each in a pass of every group's: `Aim`
+		// first, then `Step` for each kernel and its pass.
+		//@{
+		void Aim(const GroupSight &sight, uint32_t firstArgument);
+		void
+		Step(SDL_GPUCommandBuffer *command, SDL_GPUComputePass *pass, GroupKernel kernel, uint32_t number);
+		//@}
 
 		// What a draw binds.
 		//@{
@@ -146,15 +160,8 @@ namespace engine::render {
 		SDL_GPUBuffer *Rows() const {
 			return RowBuffers[Now];
 		}
-		SDL_GPUBuffer *Indices(GroupEye eye) const {
-			return Lists[size_t(eye)];
-		}
-		SDL_GPUBuffer *Arguments() const {
-			return ArgumentBuffer;
-		}
-		// Which of the arguments draw `draw` of the table takes for `eye`.
-		uint32_t ArgumentAt(GroupEye eye, uint32_t draw) const {
-			return uint32_t(eye) * uint32_t(Table.size()) + draw;
+		uint32_t Draws() const {
+			return uint32_t(Table.size());
 		}
 		uint32_t Count() const {
 			return Points;
@@ -200,8 +207,7 @@ namespace engine::render {
 		// How far each was written, so that no row past the points says anything.
 		std::array<uint32_t, 2> Written{};
 		uint32_t Now = 0;
-		std::array<SDL_GPUBuffer *, size_t(GroupEye::Count)> Lists{};
-		SDL_GPUBuffer *CountBuffer = nullptr, *ArgumentBuffer = nullptr, *TableBuffer = nullptr;
+		SDL_GPUBuffer *TableBuffer = nullptr;
 		uint32_t Capacity = 0, TableCapacity = 0;
 
 		uint32_t Points = 0;
@@ -238,6 +244,28 @@ namespace engine::render {
 		SDL_GPUBuffer *Skins = nullptr;
 		uint32_t SkinCapacity = 0;
 		std::vector<std::unique_ptr<InstanceGroupField>> Fields;
+
+		// What the groups of a view share, so that listing for an eye is a few passes however
+		// many they are: the points of each eye's lists, how many each list has, and the draws.
+		//@{
+		struct Shared {
+			SDL_GPUBuffer *Buffer = nullptr;
+			uint32_t Capacity = 0;
+		};
+		std::array<Shared, size_t(GroupEye::Count)> Lists;
+		Shared Counts, Arguments;
+		// Points and draws of the view's groups.
+		uint32_t Points = 0, Draws = 0;
+		// A bit for each `GroupEye` that was listed for in this view.
+		uint32_t Listed = 0;
+		bool Has(GroupEye eye) const {
+			return (Listed >> uint32_t(eye) & 1) != 0;
+		}
+		// Which of the arguments draw `draw` of a group's table takes for `eye`.
+		uint32_t ArgumentAt(GroupEye eye, const InstanceGroupField &field, uint32_t draw) const {
+			return uint32_t(eye) * Draws + field.Place.Draw + draw;
+		}
+		//@}
 
 		// What each carrier of the view stands for.
 		struct Carrier {
@@ -295,7 +323,8 @@ namespace engine::render {
 
 	// Lists the points of every group of the view: for the camera and for eyes without a
 	// list of their own, for a map of the sun some texels wide, and for one face of a lamp's.
-	// All choose levels and hide by how far the camera is. Outside any pass.
+	// All choose levels and hide by how far the camera is. `least` and `inside` are as in
+	// `SunCasters::Map`. Outside any pass.
 	//@{
 	void CullGroupsForCamera(
 		RendererAccess::Impl &state,
@@ -308,7 +337,9 @@ namespace engine::render {
 		SDL_GPUCommandBuffer *command,
 		GroupEye eye,
 		const glm::mat4 &light,
-		uint32_t texels
+		uint32_t texels,
+		float least = 0.0f,
+		const std::optional<glm::mat4> &inside = std::nullopt
 	);
 	void CullGroupsForLamp(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, const glm::mat4 &face);
 	//@}
