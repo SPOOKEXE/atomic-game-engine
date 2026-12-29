@@ -1287,6 +1287,7 @@ TEST_CASE("the complete roblox reader analyzes assets scripts and lost propertie
 				<Item class="LocalScript" referent="RBX1">
 					<Properties>
 						<string name="Name">Driver</string>
+						<token name="RunContext">2</token>
 						<ProtectedString name="Source"><![CDATA[
 							local texture = "https://www.roblox.com/asset/?id=67890"
 						]]></ProtectedString>
@@ -1316,6 +1317,9 @@ TEST_CASE("the complete roblox reader analyzes assets scripts and lost propertie
 	const auto *material = Find(model.Roots[0], "Material");
 	REQUIRE(material != nullptr);
 	CHECK(material->As<std::string>() == "Plastic");
+	const auto *context = Find(model.Roots[0].Children.at(0), "RunContext");
+	REQUIRE(context != nullptr);
+	CHECK(context->As<std::string>() == "Client");
 	REQUIRE(model.LostProperties.size() == 1);
 	CHECK(model.LostProperties[0].PropertyName == "TopSurface");
 	CHECK(model.LostProperties[0].RobloxType == "EnumValue");

@@ -431,7 +431,7 @@ namespace engine::bake {
 	//
 	// Unlike the two readers below, this path names a short list of enum
 	// properties (`Material`, a part's `Shape`, `SpecialMesh.MeshType`, surfaces, GUI
-	// layout and particle enums)
+	// layout, particle enums and a script's `RunContext`)
 	// through Roblox's own numbering in `src/RobloxEnums.hpp` and hands them up
 	// as `Text` member names. An enum outside that table stays a lost property.
 	//

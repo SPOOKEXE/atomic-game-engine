@@ -179,7 +179,14 @@ namespace engine::bake {
 			{3, "Random"},
 		}};
 
-		constexpr std::array<RobloxEnumProperty, 40> PROPERTIES{{
+		constexpr std::array<RobloxEnumMember, 4> RUN_CONTEXT{{
+			{0, "Legacy"},
+			{1, "Server"},
+			{2, "Client"},
+			{3, "Plugin"},
+		}};
+
+		constexpr std::array<RobloxEnumProperty, 41> PROPERTIES{{
 			{"Part", "Shape", PART_TYPE},
 			{"SurfaceAppearance", "AlphaMode", ALPHA_MODE},
 			{"SpecialMesh", "MeshType", MESH_TYPE},
@@ -214,6 +221,7 @@ namespace engine::bake {
 			{"", "VerticalScrollBarInset", SCROLL_BAR_INSET},
 			{"", "VerticalScrollBarPosition", VERTICAL_SCROLL_BAR_POSITION},
 			{"", "ResampleMode", RESAMPLER_MODE},
+			{"", "RunContext", RUN_CONTEXT},
 			{"ParticleEmitter", "Orientation", PARTICLE_ORIENTATION},
 			{"ParticleEmitter", "Shape", PARTICLE_SHAPE},
 			{"ParticleEmitter", "ShapeInOut", PARTICLE_SHAPE_IN_OUT},
