@@ -119,8 +119,7 @@ function Field.Land()
 			UV = Vector2.new(corner[1], corner[2]) * HALF / 5,
 		})
 	end
-	table.insert(corners, { Position = Vector3.new(-HALF, -1, 0), Normal = -Vector3.xAxis, UV = Vector2.zero })
-	local ground = Mesh("Ground", corners, { 0, 1, 2, 2, 1, 3, 1, 0, 4 })
+	local ground = Mesh("Ground", corners, { 0, 1, 2, 2, 1, 3 })
 	ground.CanCollide = true
 	ground.Color = Color3.new(0.8, 0.85, 0.7)
 	local grass = Instance.new("Material")
