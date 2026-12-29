@@ -1,6 +1,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/script/ChildWaiters.hpp>
 #include <engine/script/InstanceShim.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <algorithm>
 #include <utility>
@@ -63,7 +64,7 @@ namespace engine::script {
 			// answer with something `FindFirstChild(name)` never would.
 			if (const ecs::Entity child =
 					FindInstanceChild(store, wait.Parent, wait.Name, false, wait.ClientExecution);
-				child != ecs::NULL_ENTITY) {
+				child != ecs::NULL_ENTITY && !world::IsArriving(store, child)) {
 				ready.push_back(Resumption{wait.Sequence, child, {}});
 				continue;
 			}

@@ -124,6 +124,7 @@
 #include <engine/script/Tasks.hpp>
 #include <engine/script/TextChatService.hpp>
 #include <engine/script/WebSockets.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1292,10 +1293,11 @@ namespace engine::script {
 			// **Roblox's own first step, and it is not the cheap version of this
 			// method.** A child that is already there is answered on the tick it
 			// was asked for; only a miss suspends, which is the half a lookup
-			// cannot do.
+			// cannot do. A child that is still arriving is a miss: it would be handed
+			// over as nil, and a script that asks until it has one would never yield.
 			if (const Entity found =
 					FindInstanceChild(store, call.Subject(), name, false, ClientExecution(call));
-				found != ecs::NULL_ENTITY) {
+				found != ecs::NULL_ENTITY && !world::IsArriving(store, found)) {
 				call.ReturnInstance(found);
 				return;
 			}

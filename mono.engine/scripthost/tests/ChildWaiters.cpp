@@ -26,12 +26,14 @@
 #include <engine/script/Runtime.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.scripthost.childwaiters")
@@ -471,4 +473,42 @@ TEST_CASE("a wait finds a child whose name nothing had when it began", "[scripti
 	waiters.Advance(store, store.Time().Tick, ready);
 	REQUIRE(ready.size() == 1);
 	CHECK(ready[0].Waiter == waiter);
+}
+
+TEST_CASE("a wait for a child that is still arriving is over when it is there", "[childwaiters][arriving]") {
+	for (const Language language : LANGUAGES) {
+		Store store = Fresh("childwaiters.arriving");
+		const Entity workspace = engine::scene::InstallServices(store);
+		const Entity slow = Arrives(store, workspace, "Slow");
+		store.SetResource(engine::world::Replica{});
+		const auto arriving = [&](std::vector<uint64_t> ids) {
+			store.ResourceMutable<engine::world::Replica>()->Arriving = std::move(ids);
+		};
+		arriving({slow.Id});
+
+		// The first wait begins with the child half there, the second one's child comes half
+		// first while it waits.
+		const auto runtime = MakeRuntime(store, language);
+		REQUIRE(runtime != nullptr);
+		const bool ran = runtime->Run(Waiter(language, "Slow", "10"));
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+		for (int beat = 0; beat < 5; beat++)
+			Beat(store, *runtime);
+		CHECK(Answer(store, workspace) == "Workspace");
+		arriving({});
+		Beat(store, *runtime);
+		CHECK(Answer(store, workspace) == "Slow");
+
+		REQUIRE(runtime->Run(Waiter(language, "Late", "10")));
+		Beat(store, *runtime);
+		const Entity late = Arrives(store, workspace, "Late");
+		arriving({late.Id});
+		for (int beat = 0; beat < 5; beat++)
+			Beat(store, *runtime);
+		CHECK(Answer(store, workspace) == "Slow");
+		arriving({});
+		Beat(store, *runtime);
+		CHECK(Answer(store, workspace) == "Late");
+	}
 }
