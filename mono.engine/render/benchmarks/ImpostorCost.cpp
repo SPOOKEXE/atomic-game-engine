@@ -712,6 +712,55 @@ BENCH("what baking an impostor costs the frames it runs in", 1) {
 	);
 }
 
+// More looks at once than there are places for, as when a town is loaded: every atlas is baked
+// after the other, brought back from the device and compared.
+BENCH("what baking an atlas for every place in a row costs", 1) {
+	CostStage stage;
+	constexpr size_t LOOKS = MAXIMUM_IMPOSTORS + 6;
+	test::FoliageShape crate = test::FoliageCrateShape();
+	std::vector<scene::DrawInstance> rows{CostGround()};
+	for (size_t at = 0; at < LOOKS; ++at) {
+		// An equal mesh would share the atlas of the last one.
+		crate.Mesh.Vertices.front().TexCoord[0] += 0.01f;
+		const core::Name mesh("impostor-row.crate" + std::to_string(at));
+		bench::Need(stage.Device.Render.AddMesh(mesh, crate.Mesh));
+		scene::DrawInstance &row = rows.emplace_back();
+		row.Source = rows.size();
+		row.Mesh = mesh;
+		row.Frame.Position = {(float(at % 10) - 4.5f) * 4.0f, 1.0f + float(at / 10) * 4.0f, -60.0f};
+		row.LodImpostorDistance = -1.0f;
+	}
+	stage.Eye.CameraFrame.Position = {0.0f, 12.0f, 0.0f};
+	stage.Eye.Instances = rows;
+	CostSamples still, first, baking;
+	for (int frame = 0; frame < 160; ++frame)
+		stage.Frame(frame < 60 ? nullptr : &still);
+	for (scene::DrawInstance &row : rows)
+		row.LodImpostorDistance = 1.0f;
+	uint64_t held = 0;
+	const auto start = std::chrono::steady_clock::now();
+	do {
+		// What is made once, before anything is baked, is counted by itself.
+		stage.Frame(stage.Library().Bakes() == 0 ? &first : &baking);
+		held = std::max(held, stage.Library().Bytes() + stage.Library().WorkBytes());
+	} while (stage.Library().WorkSignature() != 0 && baking.Whole.size() < 6000);
+	const double took =
+		std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+	still.Print("not baking");
+	first.Print("until the first is baked");
+	baking.Print("baking the others");
+	std::printf(
+		"%zu atlases of %zu looks in %zu frames, %.0f ms with nothing between frames; at most %llu MiB held, "
+		"impostors cpu worst %.3f\n",
+		stage.Library().Ready(),
+		LOOKS,
+		first.Whole.size() + baking.Whole.size(),
+		took,
+		static_cast<unsigned long long>(held >> 20),
+		WorstOf(baking.Cpu[3])
+	);
+}
+
 // A mesh of a million triangles, which one frame must not draw sixteen times.
 BENCH("what baking the impostor of a heavy mesh costs a frame", 1) {
 	CostStage stage;
