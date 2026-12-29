@@ -408,8 +408,12 @@ namespace engine::render {
 			static_assert(std::is_trivially_copyable_v<Value>);
 			const auto bytes = std::as_bytes(std::span<const Value>(&value, 1));
 			uint64_t word = 1469598103934665603ull;
-			for (const std::byte byte : bytes) {
-				word = (word ^ std::to_integer<uint8_t>(byte)) * 1099511628211ull;
+			// Eight bytes at a time: a view signs every vertex of its ribbons each frame.
+			for (size_t at = 0; at < bytes.size(); at += sizeof(uint64_t)) {
+				uint64_t part = 0;
+				std::memcpy(&part, bytes.data() + at, std::min(sizeof(part), bytes.size() - at));
+				word = (word ^ part) * 1099511628211ull;
+				word ^= word >> 32;
 			}
 			return FoldPresentation(signature, word);
 		}

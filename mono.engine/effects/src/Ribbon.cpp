@@ -9,6 +9,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/effects/VisualEffects.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
@@ -265,6 +266,42 @@ namespace engine::effects {
 		}
 	}
 
+	namespace {
+		// A beam whose place among the runs and vertices is known and whose shape is not.
+		struct PendingBeam {
+			const Beam *Source = nullptr;
+			CFrame Start, Finish;
+			float Level = 1.0f;
+			uint32_t Run = 0;
+		};
+
+		// Lets less of a ribbon show, for an effect that is on its way in or out.
+		void FadeRibbon(std::span<RibbonVertex> vertices, float level) {
+			if (level >= 1.0f) return;
+			for (RibbonVertex &vertex : vertices) {
+				const float alpha = static_cast<float>(vertex.Colour >> 24) * level;
+				vertex.Colour = (vertex.Colour & 0x00FFFFFFu) | (static_cast<uint32_t>(alpha + 0.5f) << 24);
+			}
+		}
+	}
+
+	void MeasureRibbon(RibbonRun &run, std::span<const RibbonVertex> vertices) {
+		Vector3 low = vertices[run.First].Position, high = low;
+		float widest = 0.0f;
+		for (const RibbonVertex &vertex : vertices.subspan(run.First, run.Count)) {
+			low = low.Min(vertex.Position);
+			high = high.Max(vertex.Position);
+		}
+		if (run.FaceCamera)
+			for (uint32_t at = run.First; at + 1 < run.First + run.Count; at += 2)
+				widest =
+					std::max(widest, (vertices[at].Position - vertices[at + 1].Position).MagnitudeSquared());
+		// Another eye turns each pair about its middle, and the draw nudges it along the view.
+		const float reach = std::sqrt(widest) * 0.5f + std::abs(run.ZOffset);
+		const Vector3 around{reach, reach, reach};
+		run.Box = {low - around, high + around};
+	}
+
 	size_t BuildRibbons(ecs::Store &store, const Vector3 &eye, float elapsed) {
 		auto *buffer = store.ResourceMutable<RibbonBuffer>();
 		return buffer == nullptr ? 0 : BuildRibbons(store, eye, elapsed, *buffer);
@@ -275,6 +312,7 @@ namespace engine::effects {
 		auto *buffer = &output;
 		auto *beamCache = beam_geometry::PrepareBeamCache(store);
 		uint64_t uncachedRebuilt = 0;
+		std::vector<PendingBeam> pending;
 
 		// Cleared rather than resized, because the vertex count is a function of
 		// how many ribbons doubled back this frame and no count is known ahead of
@@ -295,35 +333,58 @@ namespace engine::effects {
 			}
 
 			const auto first = static_cast<uint32_t>(buffer->Vertices.size());
-			if (!beam_geometry::AppendBeamGeometry(
-					store, beamCache, entity, beam, eye, elapsed, buffer->Vertices
-				))
-				return;
-			if (beamCache == nullptr) uncachedRebuilt++;
-			if (level < 1.0f)
-				for (size_t at = first; at < buffer->Vertices.size(); ++at) {
-					uint32_t &colour = buffer->Vertices[at].Colour;
-					const float alpha = static_cast<float>(colour >> 24) * level;
-					colour = (colour & 0x00FFFFFFu) | (static_cast<uint32_t>(alpha + 0.5f) << 24);
+			buffer->Vertices.resize(first + beam_geometry::BEAM_VERTICES);
+			const std::span vertices = std::span(buffer->Vertices).subspan(first);
+			if (const auto *policy = beam_geometry::CadenceOf(store, beamCache, entity)) {
+				if (!beam_geometry::BuildCadencedBeam(
+						store, *beamCache, entity, beam, *policy, eye, elapsed, vertices
+					)) {
+					buffer->Vertices.resize(first);
+					return;
 				}
+				FadeRibbon(vertices, level);
+			} else {
+				pending.push_back(
+					{&beam,
+					 scene::DrawnAttachment(store, beam.Attachment0),
+					 scene::DrawnAttachment(store, beam.Attachment1),
+					 level,
+					 static_cast<uint32_t>(buffer->Runs.size())}
+				);
+			}
 
 			RibbonRun run;
 			run.First = first;
-			run.Count = static_cast<uint32_t>(buffer->Vertices.size()) - first;
+			run.Count = beam_geometry::BEAM_VERTICES;
 			run.Texture = beam.Texture;
 			run.ZOffset = beam.ZOffset;
 			run.Additive = beam.Additive;
 			run.FaceCamera = beam.FaceCamera;
 			run.Effect = scene::ContentEffectOf(store, entity);
-			if (run.Count >= 4) {
-				buffer->Runs.push_back(run);
-			} else {
-				// An enabled beam that produced less than one quad draws
-				// nothing, and the entity is simply absent from the frame.
-				ENGINE_DEBUG_EVERY(5.0, "a beam produced {} vertices and was dropped", run.Count);
-				buffer->Vertices.resize(first);
-			}
+			if (pending.empty() || pending.back().Run != buffer->Runs.size())
+				MeasureRibbon(run, buffer->Vertices);
+			buffer->Runs.push_back(run);
 		});
+		// What the store says is read by now, and the rest is arithmetic of one beam at a time.
+		parallel::Jobs::For(
+			pending.size(),
+			64,
+			[&](size_t begin, size_t end) {
+				for (size_t at = begin; at < end; ++at) {
+					const PendingBeam &beam = pending[at];
+					RibbonRun &run = buffer->Runs[beam.Run];
+					const std::span vertices = std::span(buffer->Vertices).subspan(run.First, run.Count);
+					beam_geometry::BuildBeam(*beam.Source, beam.Start, beam.Finish, eye, elapsed, vertices);
+					FadeRibbon(vertices, beam.Level);
+					MeasureRibbon(run, buffer->Vertices);
+				}
+			},
+			256
+		);
+		if (beamCache == nullptr)
+			uncachedRebuilt = pending.size();
+		else
+			beamCache->Rebuilt += pending.size();
 
 		store.Query<const Trail, const TrailHistory>().Without<scene::OutsideWorld>().Each(
 			[&](ecs::Entity entity, const Trail &trail, const TrailHistory &history) {
@@ -340,6 +401,7 @@ namespace engine::effects {
 				run.Additive = trail.Additive;
 				run.Effect = scene::ContentEffectOf(store, entity);
 				if (run.Count >= 4) {
+					MeasureRibbon(run, buffer->Vertices);
 					buffer->Runs.push_back(run);
 				} else {
 					// **Rolled back rather than left as a one-pair run.** A run of two
@@ -368,6 +430,7 @@ namespace engine::effects {
 			run.Count = 4;
 			run.Texture = decal.Image;
 			run.EyePull = FacePull(decal.ZIndex);
+			MeasureRibbon(run, buffer->Vertices);
 			buffer->Runs.push_back(run);
 		});
 
@@ -398,6 +461,7 @@ namespace engine::effects {
 			run.Texture = texture.Image;
 			run.EyePull = FacePull(texture.ZIndex);
 			run.RepeatV = true;
+			MeasureRibbon(run, buffer->Vertices);
 			buffer->Runs.push_back(run);
 		});
 

@@ -208,6 +208,11 @@ TEST_CASE("face images become one quad on their parent part", "[effects][ribbon]
 	CHECK_FALSE(runs[0].RepeatV);
 	CHECK(runs[1].Texture == Name("tiles.atex"));
 	CHECK(runs[1].RepeatV);
+	for (const auto &run : runs) {
+		CHECK(run.Box.Maximum.X < 100.0f);
+		for (const auto &vertex : vertices.subspan(run.First, run.Count))
+			CHECK(run.Box.Contains(vertex.Position));
+	}
 
 	// Front is local -Z, three metres from the centre. The quad spans the
 	// part's full X and Y face.

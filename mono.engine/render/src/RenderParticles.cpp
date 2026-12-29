@@ -3025,6 +3025,10 @@ namespace engine::render {
 		uint32_t draws = 0;
 		bool blendedBound = false;
 		bool additiveBound = false;
+		const graph::Frustum frustum = graph::Frustum::FromViewProjection(viewProjection);
+		// The run whose uniforms and texture are bound. A world mostly has many ribbons of a
+		// few looks, and what a pass has been told holds until it is told otherwise.
+		const effects::RibbonRun *worn = nullptr;
 
 		// **Two passes over the runs rather than one**, so each pipeline is bound
 		// once. `BuildRibbons` produces beams then trails in world order and does
@@ -3035,6 +3039,7 @@ namespace engine::render {
 				if (run.Additive != (additive == 1) || run.Count < 4) {
 					continue;
 				}
+				if (!frustum.Intersects(run.Box)) continue;
 
 				if (run.Additive) {
 					if (selectedAdditive == nullptr) {
@@ -3043,41 +3048,47 @@ namespace engine::render {
 					if (!additiveBound) {
 						BindPipeline(pass, selectedAdditive, PipelineFamily::Other, ActiveFormats);
 						additiveBound = true;
+						worn = nullptr;
 					}
 				} else if (!blendedBound) {
 					BindPipeline(pass, selectedPipeline, PipelineFamily::Other, ActiveFormats);
 					blendedBound = true;
 				}
 
-				uniforms.CameraForward.w = run.EyePull * viewer.DistanceScale();
-				uniforms.Options =
-					glm::vec4{run.ZOffset, viewer.Position.X, viewer.Position.Y, viewer.Position.Z};
-				SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
+				if (worn == nullptr || worn->EyePull != run.EyePull || worn->ZOffset != run.ZOffset ||
+					worn->Texture != run.Texture || worn->RepeatV != run.RepeatV ||
+					worn->Effect != run.Effect) {
+					worn = &run;
+					uniforms.CameraForward.w = run.EyePull * viewer.DistanceScale();
+					uniforms.Options =
+						glm::vec4{run.ZOffset, viewer.Position.X, viewer.Position.Y, viewer.Position.Z};
+					SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
 
-				SDL_GPUTexture *const texture = Textures.Find(
-					run.Texture,
-					TextureContentOwnerWithFallback(
-						run.Texture, ActiveContentOwner, ActiveLocalImageGraphWorld, ActiveImageGraphWorld
-					)
-				);
+					SDL_GPUTexture *const texture = Textures.Find(
+						run.Texture,
+						TextureContentOwnerWithFallback(
+							run.Texture, ActiveContentOwner, ActiveLocalImageGraphWorld, ActiveImageGraphWorld
+						)
+					);
 
-				RibbonMaterial material{};
-				// z: the run's grade. w: the clock its grain moves on.
-				material.Flags = glm::vec4{
-					texture != nullptr ? 1.0f : 0.0f,
-					run.RepeatV ? 1.0f : 0.0f,
-					static_cast<float>(run.Effect),
-					static_cast<float>(std::fmod(AnimationSeconds, 1000.0))
-				};
-				material.Capture = glm::vec4{captureCorner, 0.0f, 0.0f, 0.0f};
-				SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
+					RibbonMaterial material{};
+					// z: the run's grade. w: the clock its grain moves on.
+					material.Flags = glm::vec4{
+						texture != nullptr ? 1.0f : 0.0f,
+						run.RepeatV ? 1.0f : 0.0f,
+						static_cast<float>(run.Effect),
+						static_cast<float>(std::fmod(AnimationSeconds, 1000.0))
+					};
+					material.Capture = glm::vec4{captureCorner, 0.0f, 0.0f, 0.0f};
+					SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
 
-				// The fallback is bound rather than the sampler left unbound, for
-				// `DrawParticles`'s reason.
-				SDL_GPUTextureSamplerBinding binding{};
-				binding.texture = texture != nullptr ? texture : FallbackTexture;
-				binding.sampler = Textures.Sampler();
-				SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+					// The fallback is bound rather than the sampler left unbound, for
+					// `DrawParticles`'s reason.
+					SDL_GPUTextureSamplerBinding binding{};
+					binding.texture = texture != nullptr ? texture : FallbackTexture;
+					binding.sampler = Textures.Sampler();
+					SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+				}
 
 				// A strip, so the vertex count is the run's own and `first_vertex`
 				// selects its slice. No instancing: one run is one ribbon.

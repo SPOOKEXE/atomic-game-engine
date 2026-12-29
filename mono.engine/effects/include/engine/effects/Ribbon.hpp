@@ -26,6 +26,7 @@
 // @tier L8 · shared
 
 #include <engine/core/Name.hpp>
+#include <engine/core/types/AABB.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Color3.hpp>
 #include <engine/core/types/Sequence.hpp>
@@ -343,7 +344,14 @@ namespace engine::effects {
 		bool FaceCamera = false;
 		// The owning beam's or trail's `scene::ContentEffect` grade.
 		scene::SurfaceEffect Effect = scene::SurfaceEffect::None;
+
+		// What the ribbon stays inside of, whichever eye it is turned to, so that a view may
+		// leave it out. Everywhere for a run whose builder did not measure it.
+		core::AABB Box{{-1e30f, -1e30f, -1e30f}, {1e30f, 1e30f, 1e30f}};
 	};
+
+	// Finds the `Box` of a run whose vertices are there.
+	void MeasureRibbon(RibbonRun &run, std::span<const RibbonVertex> vertices);
 
 	// What a world's ribbons came out as.
 	//

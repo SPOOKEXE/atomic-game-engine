@@ -87,4 +87,19 @@ TEST_CASE("a texture on a large floor covers it from every height", "[render][gp
 		CHECK(lost == 0);
 		CHECK(covered > target.Width * target.Height / 2);
 	}
+
+	// One behind the eye is left out, and one that no builder measured never is.
+	const auto drawn = [&](bool shown, bool measured) {
+		view.CameraFrame = core::CFrame::LookAt({0, 40, 0}, {0, shown ? 0.0f : 80.0f, -1});
+		effects::RibbonBuffer ribbons;
+		REQUIRE(effects::BuildRibbons(store, view.CameraFrame.Position, 0, ribbons) == 1);
+		if (!measured) ribbons.Runs[0].Box = effects::RibbonRun{}.Box;
+		view.RibbonVertices = ribbons.Vertices;
+		view.RibbonRuns = ribbons.Runs;
+		render::OverlayImage overlay;
+		return fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).DrawCalls;
+	};
+	(void)drawn(true, true);
+	CHECK(drawn(true, true) == drawn(true, false));
+	CHECK(drawn(false, true) + 1 == drawn(false, false));
 }
