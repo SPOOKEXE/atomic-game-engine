@@ -96,7 +96,10 @@ namespace engine::vegetation {
 		// The share of its own `Bend` it has.
 		float Bend = 0.0f;
 		// The layer's own.
+		//@{
+		float Trail = 0.0f;
 		float CrownShade = 0.0f;
+		//@}
 	};
 	// @param largest The scale of the largest plant there can be of it.
 	DrawDistances

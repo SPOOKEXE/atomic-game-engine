@@ -113,6 +113,8 @@ namespace registration_test {
 		"scene.FoliageField",
 		"scene.FoliageBuilt",
 		"scene.FoliageSpecies",
+		"scene.TrampleCalls",
+		"scene.TrampleMemory",
 		"scene.GpuBodyField",
 		"scene.GpuParticleField",
 		"scene.BloomEffect",

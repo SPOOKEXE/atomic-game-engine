@@ -9,6 +9,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/foliage/Trample.hpp>
 #include <engine/scene/streaming/Viewers.hpp>
 #include <engine/vegetation/Streaming.hpp>
 
@@ -280,6 +281,24 @@ namespace engine::vegetation {
 			ecs::SystemOrder{{}, {"scene.terrain"}, {"physics.editable-mesh"}}
 		);
 		scheduler.SetCategory("vegetation.stream", core::ProfileCategory::Terrain);
+		// Who went where in the tick before, for the plants they went through.
+		scheduler.Add(
+			"vegetation.trample",
+			ecs::Phase::PreSimulation,
+			[](ecs::Store &store) { scene::StepTrample(store, TrailSecondsOf(store)); },
+			ecs::SystemOrder{{}, {"vegetation.stream"}, {}}
+		);
+		scheduler.SetCategory("vegetation.trample", core::ProfileCategory::Terrain);
+	}
+
+	float TrailSecondsOf(ecs::Store &store) {
+		float longest = 0.0f;
+		if (store.CountMatching<VegetationLayer>() == 0) return longest;
+		store.Each<const VegetationLayer>([&](ecs::Entity, const VegetationLayer &layer) {
+			if (layer.Enabled && layer.Bend && layer.BendStrength > 0.0f)
+				longest = std::max(longest, layer.TrailSeconds);
+		});
+		return longest;
 	}
 
 	VegetationStats StatsOf(const ecs::Store &store, ecs::Entity layer) {

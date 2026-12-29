@@ -13,6 +13,7 @@
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/foliage/FoliageShade.hpp>
+#include <engine/scene/foliage/Trample.hpp>
 #include <engine/vegetation/Layer.hpp>
 #include <engine/vegetation/Streaming.hpp>
 #include <engine/world/WorldOrigin.hpp>
@@ -55,6 +56,7 @@ namespace engine::vegetation {
 			{&VegetationLayer::BendStrength, 0.0f, 1.0f},
 			{&VegetationLayer::CrownShade, 0.0f, 1.0f},
 			{&VegetationLayer::FarDistance, 0.0f, 4096.0f},
+			{&VegetationLayer::TrailSeconds, 0.0f, scene::MAXIMUM_TRAIL_SECONDS},
 		};
 		constexpr core::Color3 VegetationLayer::*LAYER_COLOURS[] = {
 			&VegetationLayer::LushColour,
@@ -296,8 +298,11 @@ namespace engine::vegetation {
 			{"Season", "Time of year: 0 spring, 0.25 summer, 0.5 autumn, 0.75 winter."},
 			{"Wind",
 			 "How far the world's wind moves the plants; 1 is what a species is made for and 0 is still."},
-			{"Bend", "Whether grass, ferns, flowers and small shrubs bend away from characters."},
+			{"Bend", "Whether grass, ferns, flowers and shrubs give way to who walks through them."},
 			{"BendStrength", "How far a character pushes them over, 0 to 1."},
+			{"TrailSeconds",
+			 "Seconds the way of whoever went through can still be seen, up to three times as long "
+			 "where many went. 0 stands up again within a second."},
 			{"LushColor", "Ground cover colour where it is mild and wet."},
 			{"DryColor", "Ground cover colour where it is hot or dry."},
 			{"MossColor", "Ground cover colour in damp shade."},
@@ -349,6 +354,7 @@ namespace engine::vegetation {
 			NumberProperty<&VegetationLayer::Wind>(layer, "Wind");
 			Classes::Property<&VegetationLayer::Bend>(layer, "Bend");
 			NumberProperty<&VegetationLayer::BendStrength>(layer, "BendStrength");
+			NumberProperty<&VegetationLayer::TrailSeconds>(layer, "TrailSeconds");
 			Classes::Computed(
 				layer,
 				scene::FoliageShadeProperty<VegetationLayer, &VegetationLayer::CrownShade>("CrownShade")
@@ -377,7 +383,14 @@ namespace engine::vegetation {
 				 "LapseRate",
 				 "WaterLevel"});
 			tag("Appearance",
-				{"LushColor", "DryColor", "MossColor", "ColdColor", "Wind", "Bend", "BendStrength"});
+				{"LushColor",
+				 "DryColor",
+				 "MossColor",
+				 "ColdColor",
+				 "Wind",
+				 "Bend",
+				 "BendStrength",
+				 "TrailSeconds"});
 			tag("Rendering", {"ViewDistance", "GroundDistance", "FarDistance", "DetailScale", "CrownShade"});
 			tag("Behavior", {"Enabled", "Collide", "Clearings"});
 

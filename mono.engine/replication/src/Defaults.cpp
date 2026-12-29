@@ -345,6 +345,8 @@ namespace engine::replication {
 		if (component == "scene.ScriptedPoses" || component == "scene.LocalWeldOffsets") return true;
 		// Generated plants are built from the replicated recipe by each machine that draws.
 		if (component == "scene.FoliageBuilt") return true;
+		// Each machine sees for itself who walks through them.
+		if (component == "scene.TrampleMemory") return true;
 		// A pose library and a retarget profile are searched and baked with where
 		// they are, and what a track plays is what crosses. The rest is worked
 		// out again by each machine that draws.
@@ -671,13 +673,15 @@ namespace engine::replication {
 				// of every replicated `Tags` mask. `world.WorldOrigin` is what every
 				// `Transform` is relative to. `scene.FallHeight` is where a client
 				// removes the bodies it made itself. `scene.SurfaceMaskTable` is the
-				// colour each painted mask is shown in.
+				// colour each painted mask is shown in. `scene.TrampleCalls` is where scripts pressed
+				// plants down.
 				const bool resource = name == "ecs.AttributeTable" || name == "scene.SurfaceBounces" ||
 									  name == "scene.SurfaceLimit" || name == "world.ServerClock" ||
 									  name == "scene.Gravity" || name == "scene.CharacterFidelitySettings" ||
 									  name == "scene.CollisionGroups" || name == "scene.SurfaceTable" ||
 									  name == "scene.TagTable" || name == "world.WorldOrigin" ||
-									  name == "scene.FallHeight" || name == "scene.SurfaceMaskTable";
+									  name == "scene.FallHeight" || name == "scene.SurfaceMaskTable" ||
+									  name == "scene.TrampleCalls";
 				const bool shared = resource || UnderASharedPrefix(name) || PartOfAnInstance(name) ||
 									PartOfAScript(name) || PartOfWeather(name) || PartOfAnEffect(name) ||
 									PartOfVegetation(name);

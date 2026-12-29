@@ -6,6 +6,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/foliage/Trample.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
@@ -303,4 +304,65 @@ TEST_CASE("a client asks about plants and may not take them", "[scripting][veget
 		plant.Parent = workspace
 		assert(plant:IsDescendantOf(workspace) and mesh.Name == 'Renamed')
 	)");
+}
+
+TEST_CASE("scripts tread plants down and ask how trodden a place is", "[scripting][vegetation][trample]") {
+	const auto [language, press, ask] = GENERATE(
+		table<Language, const char *, const char *>(
+			{{Language::Luau,
+			  R"(
+				local vegetation = game:GetService('VegetationService')
+				local layer = Instance.new('VegetationLayer')
+				layer.TrailSeconds = 1e9
+				assert(layer.TrailSeconds == 3600, 'as long as a trail may last')
+				layer.TrailSeconds = 20
+				layer.Parent = workspace
+				-- Nothing is remembered before the world was stepped once.
+				assert(vegetation:GetTrample(Vector3.new(3, 0, 0)) == 0)
+				vegetation:Trample(Vector3.new(3, 0, 0), 1.5)
+				vegetation:Trample(Vector3.new(-9, 0, 0), 1.5, 0.5)
+				for text, call in {
+					['radius'] = function() vegetation:Trample(Vector3.new(0, 0, 0), 33) end,
+					['the strength must be from 0 to 1'] = function() vegetation:Trample(Vector3.new(0, 0, 0), 1, 2) end,
+					['the position must be finite'] = function() vegetation:Trample(Vector3.new(0 / 0, 0, 0), 1) end,
+				} do
+					local ok, why = pcall(call)
+					assert(not ok and string.find(tostring(why), text, 1, true), tostring(why))
+				end
+			  )",
+			  R"(
+				local vegetation = game:GetService('VegetationService')
+				assert(vegetation:GetTrample(Vector3.new(3, 0, 0)) > 0.95)
+				assert(math.abs(vegetation:GetTrample(Vector3.new(-9, 0, 0)) - 0.5) < 0.02)
+				assert(vegetation:GetTrample(Vector3.new(6, 0, 0)) == 0)
+			  )"},
+			 {Language::JavaScript,
+			  R"({
+				const vegetation = game.GetService('VegetationService');
+				const layer = Instance.new('VegetationLayer');
+				layer.TrailSeconds = 20;
+				layer.Parent = workspace;
+				vegetation.Trample(Vector3.new(3, 0, 0), 1.5);
+				vegetation.Trample(Vector3.new(-9, 0, 0), 1.5, 0.5);
+			  })",
+			  R"({
+				const vegetation = game.GetService('VegetationService');
+				const at = x => vegetation.GetTrample(Vector3.new(x, 0, 0));
+				if (!(at(3) > 0.95 && Math.abs(at(-9) - 0.5) < 0.02 && at(6) === 0))
+					throw new Error([at(3), at(-9), at(6)].join());
+			  })"}}
+		)
+	);
+	// On a server and on a player's machine alike.
+	const bool client = GENERATE(false, true);
+	const auto storeHeld = Fresh("vegetation_service_trample");
+	Store &store = *storeHeld;
+	engine::script::RuntimeLimits limits;
+	if (client) limits.Role = engine::script::HostRole::OfClient();
+	const auto runtime = MakeRuntime(store, language, limits);
+	REQUIRE(runtime != nullptr);
+	MustRun(*runtime, press);
+	store.AdvanceTick(1.0f / 60.0f);
+	engine::scene::StepTrample(store, engine::vegetation::TrailSecondsOf(store));
+	MustRun(*runtime, ask);
 }

@@ -16,6 +16,7 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/PropertyType.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/foliage/Trample.hpp>
 #include <engine/script/Codec.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/ServiceSurface.hpp>
@@ -342,6 +343,25 @@ namespace engine::script {
 			call.ReturnNumber(static_cast<double>(forgotten));
 		}
 
+		// `VegetationService:Trample(position, radius, strength?)`
+		//
+		// On the server every player sees it, and on a client its own does.
+		void ServiceTrample(ScriptCall &call) {
+			const core::Vector3 position = PlaceAt(call, 0, "the position");
+			const float radius = RadiusAt(call, 1, scene::MAXIMUM_TRAMPLE_RADIUS);
+			const double strength = call.IsNil(2) ? 1.0 : call.AsNumber(2);
+			if (!(strength >= 0.0 && strength <= 1.0)) call.Raise("the strength must be from 0 to 1");
+			if (!std::isfinite(position.X + position.Y + position.Z))
+				call.Raise("the position must be finite");
+			scene::PressTrample(call.World(), position, radius, static_cast<float>(strength));
+			call.ReturnNil();
+		}
+
+		// `VegetationService:GetTrample(position)` -> 0 to 1
+		void ServiceGetTrample(ScriptCall &call) {
+			call.ReturnNumber(scene::TrampleAt(call.World(), PlaceAt(call, 0, "the position")));
+		}
+
 		// `VegetationService:SampleClimate(layer, position, normal?)`
 		// -> `{Temperature, Moisture, Fertility, Slope, WaterDistance}`
 		void ServiceSampleClimate(ScriptCall &call) {
@@ -399,7 +419,7 @@ namespace engine::script {
 			call.ReturnValue(out);
 		}
 
-		constexpr std::array<ServiceMethod, 14> VEGETATION_METHODS{{
+		constexpr std::array<ServiceMethod, 16> VEGETATION_METHODS{{
 			{"GetSpecies", ServiceGetSpecies},
 			{"GetBiomes", ServiceGetBiomes},
 			{"GetRecipe", ServiceGetRecipe},
@@ -410,6 +430,8 @@ namespace engine::script {
 			{"Harvest", ServiceHarvest},
 			{"Clear", ServiceClearPlants},
 			{"Restore", ServiceRestore},
+			{"Trample", ServiceTrample},
+			{"GetTrample", ServiceGetTrample},
 			{"SampleClimate", ServiceSampleClimate},
 			{"GetGroundColor", ServiceGetGroundColor},
 			{"Refresh", ServiceRefresh},

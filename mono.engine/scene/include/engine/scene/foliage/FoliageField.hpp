@@ -198,6 +198,11 @@ namespace engine::scene {
 		// How far a character who walks through pushes it over, 0 to 1. Zero stands
 		// like a tree.
 		float BendStrength = 0.0f;
+		// Seconds a way through it can be seen, for a species with a `BendStrength`. Zero
+		// stands up again at once.
+		//
+		// @since v0.28
+		float TrailSeconds = 0.0f;
 		// Texture alpha below this is a hole.
 		float AlphaCutoff = 0.4f;
 		// How much light passes through a leaf from behind, 0 to 1.

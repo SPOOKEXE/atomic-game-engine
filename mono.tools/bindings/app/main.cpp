@@ -2822,6 +2822,12 @@ declare extern type VegetationService with
 	-- Lets everything grow back, and returns how many clearings it forgot.
 	function Restore(self, layer: Instance?): number
 
+	-- Presses grass, ferns and bushes down in a circle, for layers with a
+	-- `TrailSeconds`. On the server every player sees it, on a client its own.
+	-- `strength` is 0 to 1, and 1 when left out.
+	function Trample(self, position: Vector3, radius: number, strength: number?): ()
+	-- How trodden the ground is there, 0 to 1.
+	function GetTrample(self, position: Vector3): number
 
 	function SampleClimate(self, layer: Instance, position: Vector3, normal: Vector3?): VegetationClimate
 	-- The colour the ground cover has there, for tinting the ground below it.
@@ -7846,6 +7852,8 @@ declare interface VegetationService {
 	Clear(position: Vector3, radius: number, layer?: Instance | null): boolean;
 	Restore(layer?: Instance | null): number;
 
+	Trample(position: Vector3, radius: number, strength?: number): void;
+	GetTrample(position: Vector3): number;
 
 	SampleClimate(layer: Instance, position: Vector3, normal?: Vector3): VegetationClimate;
 	GetGroundColor(layer: Instance, position: Vector3, normal?: Vector3): Color3;

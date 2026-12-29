@@ -70,6 +70,7 @@ TEST_CASE("a layer is saved whole and its settings are bounded", "[vegetation][l
 	layer.Wind = 2.0f;
 	layer.Bend = false;
 	layer.BendStrength = 0.25f;
+	layer.TrailSeconds = 45.0f;
 	layer.CrownShade = 0.75f;
 	layer.ColdColour = {0.1f, 0.2f, 0.3f};
 	layer.Collide = false;
@@ -150,6 +151,7 @@ TEST_CASE("a layer from elsewhere is held to what its properties take", "[vegeta
 		  "Season",
 		  "Wind",
 		  "BendStrength",
+		  "TrailSeconds",
 		  "CrownShade"})
 		for (const float value : {-1e9f, 1e9f}) {
 			CAPTURE(name, value);

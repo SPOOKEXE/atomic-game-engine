@@ -142,8 +142,12 @@ namespace engine::vegetation {
 	// what is already so.
 	void SetVegetationOnlookers(ecs::Store &store, VegetationOnlookers onlookers);
 
+	// The longest `TrailSeconds` of the layers whose plants give way. A machine that draws none
+	// has no species that say so.
+	float TrailSecondsOf(ecs::Store &store);
+
 	// Runs `StreamVegetation` in `PreSimulation`, before trunks are read by
-	// physics.
+	// physics, and `scene::StepTrample` after it.
 	void RegisterVegetationSystem(ecs::Scheduler &scheduler, VegetationRole role);
 
 	// What a layer has grown here. Zeros for a layer nothing has streamed.

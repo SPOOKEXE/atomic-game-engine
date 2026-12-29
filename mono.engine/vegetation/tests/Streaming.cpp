@@ -502,8 +502,24 @@ TEST_CASE("only what an edit touched is grown again", "[vegetation][streaming]")
 	const auto standing = garden.Picture();
 	garden.Change([](VegetationLayer &layer) { layer.BendStrength = 0.5f; });
 	CHECK(*bends(false).rbegin() == most * 0.5f);
+	// What gives way keeps a trail as long as its layer says, and nothing else does.
+	const auto trails = [&](bool woody) {
+		garden.Tick();
+		std::set<float> seconds;
+		for (const Garden::Drawn &plant : garden.Plants(woody))
+			seconds.insert(plant.Kind.TrailSeconds);
+		return seconds;
+	};
+	CHECK(trails(false) == std::set<float>{0.0f});
+	CHECK(TrailSecondsOf(store) == 0.0f);
+	garden.Change([](VegetationLayer &layer) { layer.TrailSeconds = 60.0f; });
+	CHECK(trails(false) == std::set<float>{60.0f});
+	CHECK(trails(true) == std::set<float>{0.0f});
+	CHECK(TrailSecondsOf(store) == 60.0f);
 	garden.Change([](VegetationLayer &layer) { layer.Bend = false; });
 	CHECK(bends(false) == std::set<float>{0.0f});
+	CHECK(trails(false) == std::set<float>{0.0f});
+	CHECK(TrailSecondsOf(store) == 0.0f);
 	CHECK(garden.Picture() == standing);
 
 	// So is how much their leaves shade each other, and nothing is grown for it.

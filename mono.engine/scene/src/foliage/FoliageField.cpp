@@ -15,6 +15,7 @@
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/foliage/FoliageShade.hpp>
+#include <engine/scene/foliage/Trample.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -225,7 +226,8 @@ namespace engine::scene {
 					  species.AlignToGround,
 					  species.Sink,
 					  species.ColourVariation,
-					  species.CrownShade})
+					  species.CrownShade,
+					  species.TrailSeconds})
 					writer.WriteFloat(value);
 			}
 		}
@@ -259,6 +261,7 @@ namespace engine::scene {
 				read(species.Sink, -10.0f, 10.0f);
 				read(species.ColourVariation, 0.0f, 1.0f);
 				species.CrownShade = FoliageShadeOf(reader.ReadFloat());
+				read(species.TrailSeconds, 0.0f, MAXIMUM_TRAIL_SECONDS);
 			}
 		}
 
@@ -773,6 +776,9 @@ namespace engine::scene {
 		ecs::Classes::ClampedProperty<&FoliageSpecies::WindStrength, 0.0f, 10.0f>(species, "WindStrength");
 		ecs::Classes::ClampedProperty<&FoliageSpecies::WindFlutter, 0.0f, 1.0f>(species, "WindFlutter");
 		ecs::Classes::ClampedProperty<&FoliageSpecies::BendStrength, 0.0f, 1.0f>(species, "BendStrength");
+		ecs::Classes::ClampedProperty<&FoliageSpecies::TrailSeconds, 0.0f, MAXIMUM_TRAIL_SECONDS>(
+			species, "TrailSeconds"
+		);
 		ecs::Classes::ClampedProperty<&FoliageSpecies::AlphaCutoff, 0.0f, 1.0f>(species, "AlphaCutoff");
 		ecs::Classes::ClampedProperty<&FoliageSpecies::Translucency, 0.0f, 1.0f>(species, "Translucency");
 		ecs::Classes::ClampedProperty<&FoliageSpecies::Roughness, 0.0f, 1.0f>(species, "Roughness");
@@ -795,6 +801,7 @@ namespace engine::scene {
 		TagProperty(species, "WindStrength", "Wind");
 		TagProperty(species, "WindFlutter", "Wind");
 		TagProperty(species, "BendStrength", "Wind");
+		TagProperty(species, "TrailSeconds", "Wind");
 
 		ecs::Classes::ClampedProperty<&FoliageSpecies::Spacing, 0.01f, 10000.0f>(species, "Spacing");
 		ecs::Classes::ClampedProperty<&FoliageSpecies::MinimumScale, 0.01f, 100.0f>(species, "MinimumScale");
@@ -830,6 +837,9 @@ namespace engine::scene {
 			{"WindStrength", "Metres the top of the plant leans in a wind of 10 m/s."},
 			{"WindFlutter", "Metres its leaves shake in the same wind."},
 			{"BendStrength", "How far a character who walks through pushes the plant over, 0 to 1."},
+			{"TrailSeconds",
+			 "Seconds the way of whoever pushed through can still be seen, up to three times as long where "
+			 "many went. 0 stands up again within a second."},
 			{"AlphaCutoff", "Texture alpha below this is a hole."},
 			{"Translucency", "How much light passes through a leaf from behind, 0 to 1."},
 			{"Roughness", "Surface roughness, 0 to 1."},

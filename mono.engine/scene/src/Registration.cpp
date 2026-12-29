@@ -96,6 +96,7 @@
 #include <engine/scene/environment/WeatherCompute.hpp>
 #include <engine/scene/environment/WeatherVortex.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
+#include <engine/scene/foliage/Trample.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/scene/materials/MaterialGraphs.hpp>
 #include <engine/scene/materials/MaterialLayers.hpp>
@@ -3029,6 +3030,13 @@ namespace engine::scene {
 		 "On a `FoliageField` with a generator: the batches this machine built from its settings, and the "
 		 "signature of the settings they came from. Never saved or sent.",
 		 true},
+		{"scene.TrampleMemory",
+		 "Resource: where characters, moving parts and scripts went over the ground of a world whose plants "
+		 "have a `TrailSeconds`, and who is on their way. Never saved or sent: each machine sees it happen.",
+		 true},
+		{"scene.TrampleCalls",
+		 "Resource: the last places `VegetationService:Trample` pressed on the authority, for its clients.",
+		 true},
 		{"scene.FoliageField",
 		 "On a `FoliageField`: the authored batches of plants, 32 bytes a plant with no entity each, or the "
 		 "generator, seed and box that every machine rebuilds them from."},
@@ -4798,6 +4806,8 @@ namespace engine::scene {
 		// Appended for the same reason: how the picture is upscaled.
 		RegisterUpscaleOptionsComponent();
 		RegisterUnsaved<LocalUpscaleOptions>("scene.LocalUpscaleOptions");
+		// Appended for the same reason: where plants were trodden down.
+		RegisterTrampleComponents();
 		// Appended for the same reason: how far the sun's shade is drawn, and its colour.
 		RegisterSunComponents();
 		// Appended for the same reason: the islands of the ground.

@@ -468,6 +468,8 @@ TEST_CASE("every service member is reachable in both languages", "[scripting][se
 		  "Harvest",
 		  "Clear",
 		  "Restore",
+		  "Trample",
+		  "GetTrample",
 		  "SampleClimate",
 		  "GetGroundColor",
 		  "Refresh",
