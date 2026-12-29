@@ -87,6 +87,8 @@ namespace {
 			layer.Species = "Birch, Meadow Grass, Daisy";
 			layer.ViewDistance = 24.0f;
 			layer.GroundDistance = 12.0f;
+			// The tests of far trees ask for them.
+			layer.FarDistance = 0.0f;
 			layer.TemperatureVariation = layer.MoistureVariation = 0.0f;
 			return layer;
 		}
@@ -1602,6 +1604,43 @@ TEST_CASE("a painted wood has its far trees too", "[vegetation][streaming][far][
 	CHECK(left.size() > trees.size() / 2);
 	for (const Garden::Drawn &plant : garden.Plants(true))
 		CHECK(std::hypot(plant.At.X - 90.0f, plant.At.Z - 5.0f) > 8.0f);
+}
+
+// Nobody who makes a layer and steps back may find bare ground.
+TEST_CASE(
+	"a layer left as it comes keeps its trees in sight past its view distance",
+	"[vegetation][streaming][far][paint]"
+) {
+	VegetationLayer layer;
+	layer.Mask = RED;
+	layer.Species = "Spruce, Hazel, Meadow Grass";
+	layer.Temperature = 8.0f;
+	Garden garden("vegetation_streaming.far-default", layer);
+	// All of the wood is further off than chunks grow.
+	const float away = layer.ViewDistance * 2.0f;
+	const Entity floor = garden.Block({64.0f, 2.0f, 64.0f}, {away, -1.0f, 0.0f});
+	REQUIRE(FillSurface(garden.World, floor, RED, 1.0f, UP).Surfaces == 1);
+	const auto settle = [&] {
+		garden.Settle();
+		for (int tick = 0; tick < 4; ++tick)
+			garden.Tick();
+	};
+	settle();
+	size_t seen = 0, trees = 0;
+	for (const Garden::Drawn &plant : garden.Plants(true)) {
+		REQUIRE(IsSpruce(plant.Kind));
+		trees++;
+		seen += plant.Kind.CullDistance * plant.Plant.Scale > std::hypot(plant.At.X, plant.At.Z) ? 1 : 0;
+	}
+	CHECK(trees > 40);
+	// The smallest end first.
+	CHECK(seen * 10 > trees * 9);
+	// Nothing to run into grows out there.
+	CHECK(garden.Rows("VegetationTrunk").empty());
+
+	garden.Change([](VegetationLayer &changed) { changed.FarDistance = 0.0f; });
+	settle();
+	CHECK(garden.Plants(true).empty());
 }
 
 TEST_CASE("the trees of every climate are seen from far off", "[vegetation][streaming][far][paint]") {
