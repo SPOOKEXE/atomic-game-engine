@@ -5,9 +5,10 @@
 -- meshes, `Kinds` says what each kind likes, `Looks` how it looks and moves.
 --
 -- Large ones are planted first and the rest fills in between, as patches of one kind that run into each other. How
--- fine a mesh is depends on how near the camera of the shot comes. It changes at a cut and never within a shot. The
--- engine's own levels of detail are a draw call for every part, and here are thousands.
+-- fine a mesh is depends on how near the camera of the shot comes. It changes at a cut and never within a shot.
+-- `Beds` holds them all as points of a few instance groups, so thousands cost no more than their triangles.
 
+local Beds = require(script.Beds)
 local Kinds = require(script.Kinds)
 local Looks = require(script.Looks)
 local Tender = require(script.Tender)
@@ -163,21 +164,19 @@ type Stage = { Root: Instance, Bed: any?, Pause: () -> () }
 
 local ladders: { [string]: { Mesh.Shape } } = {}
 local looks: Looks.Set = {}
-local home: Instance = nil :: any
 local pause: () -> () = nil :: any
 
 -- The meshes of one colony from the finest to the coarsest. A part stretches a mesh to its size, so all of them
 -- need the same bounds.
 local LEVELS = 4
 
--- What stands, and as many levels for each as there are shots.
-type Standing = { Part: MeshPart, Ladder: { Mesh.Shape }, Levels: { number } }
-local plants: { Standing } = {}
--- The shot whose levels the parts have.
-local drawn = 1
+-- A small one of a kind has the meshes of the large one.
+local function Family(kind: Kind): string
+	return (string.gsub(kind.Name, "^Small", ""))
+end
+
 local function LadderOf(kind: Kind, seed: number): { Mesh.Shape }
-	-- A small one of a kind has the meshes of the large one.
-	local name = `{string.gsub(kind.Name, "^Small", "")} {seed}`
+	local name = `{Family(kind)} {seed}`
 	local ladder = ladders[name]
 	if ladder == nil then
 		ladder = {}
@@ -231,7 +230,7 @@ local function Stand(kind: Kind, at: Vector3, normal: Vector3, turn: number): CF
 	return CFrame.fromMatrix(at, side, up) * CFrame.Angles(0, turn * math.pi * 2, 0)
 end
 
-local function Plant(kind: Kind, frame: CFrame, normal: Vector3, size: number, index: number, colour: Color3?): MeshPart
+local function Plant(kind: Kind, frame: CFrame, normal: Vector3, size: number, index: number, colour: Color3?)
 	local at = frame.Position
 	local nears = table.create(Shots.Count, 99)
 	local nearest = Nearness(at, normal, nears)
@@ -247,16 +246,23 @@ local function Plant(kind: Kind, frame: CFrame, normal: Vector3, size: number, i
 		end
 		levels[shot] = wanted
 	end
-	local ladder = LadderOf(kind, index % kind.Seeds + 1)
-	local shape = ladder[levels[1] + 1]
-	local part = Mesh.Part(kind.Name, shape, looks[kind.Skin], frame, nil, v3(size, size * (kind.Squash or 1), size))
-	part.Color = Tint(kind, at, index, colour)
+	local seed = index % kind.Seeds + 1
 	-- The dark between small ones is in their points already.
 	local finest = LevelAt(nearest, large, fine)
-	part.CastShadow = if finest == 0 then size * kind.Tall > 0.1 elseif finest == 1 then size * kind.Tall > 0.24 else size * kind.Wide > 0.55
-	part.Parent = home
-	table.insert(plants, { Part = part, Ladder = ladder, Levels = levels })
-	return part
+	local shade = if finest == 0 then size * kind.Tall > 0.1 elseif finest == 1 then size * kind.Tall > 0.24 else size * kind.Wide > 0.55
+	Beds.Add(
+		Family(kind),
+		seed,
+		LadderOf(kind, seed),
+		looks[kind.Skin],
+		{
+			Frame = frame,
+			Scale = v3(size, size * (kind.Squash or 1), size),
+			Colour = Tint(kind, at, index, colour),
+			Shade = shade,
+			Levels = levels,
+		}
+	)
 end
 
 -- The kind that a place suits best, where each kind has patches of its own.
@@ -406,12 +412,10 @@ end
 
 function Coral.Build(stage: Stage)
 	looks = Looks.Make()
-	home = stage.Root
 	pause = stage.Pause
 	table.clear(ladders)
 	table.clear(cells)
-	table.clear(plants)
-	drawn = 1
+	Beds.Clear()
 	Watch()
 	Hero()
 	stage.Root:SetAttribute("Anemone", Coral.Anemone)
@@ -457,35 +461,18 @@ function Coral.Build(stage: Stage)
 	Settle(places, Kinds.Small, 5, 1, 0.4, 14)
 	Settle(between, Kinds.Crust, 6, 1, 0.55, 5)
 	Strew(stage)
-	print(`Reef: {#plants} plants on {#places} places`)
+	local plants, beds = Beds.Show(stage.Root, Shots.Count)
+	print(`Reef: {plants} plants of {beds} kinds on {#places} places`)
 end
 
--- Triangles and changed parts of every shot, to see what a change costs. Nothing calls it while the film plays.
-function Coral.Count(): { { Triangles: number, Changes: number } }
-	local rows = {}
-	for shot = 1, Shots.Count do
-		local triangles, changes = 0, 0
-		for _, plant in plants do
-			triangles += plant.Ladder[plant.Levels[shot] + 1].Triangles
-			changes += if plant.Levels[shot] == plant.Levels[(shot - 2) % Shots.Count + 1] then 0 else 1
-		end
-		rows[shot] = { Triangles = triangles, Changes = changes }
-	end
-	return rows
+-- Triangles of every shot if all that grows were in the picture. Nothing calls it while the film plays.
+function Coral.Count(): { number }
+	return Beds.Count(Shots.Count)
 end
 
 function Coral.Step(clock: number)
 	Looks.Move(clock)
-	local shot = Shots.At(clock)
-	if shot ~= drawn then
-		for _, plant in plants do
-			local level = plant.Levels[shot]
-			if level ~= plant.Levels[drawn] then
-				plant.Part.MeshId = plant.Ladder[level + 1].Id
-			end
-		end
-		drawn = shot
-	end
+	Beds.Cut(Shots.At(clock))
 end
 
 return Coral
