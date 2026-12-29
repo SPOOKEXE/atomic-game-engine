@@ -60,7 +60,7 @@ More: [STUDIO_PLUGINS.md](../../docs/engine/STUDIO_PLUGINS.md).
 
 | You want | Do |
 |---|---|
-| Control Studio | `just mcp` (port 8738) and launch `.cache/build/dev/tools/mcpbridge --port 8738` as the stdio server (`mono.tools/mcpbridge`). `.mcp.json` names it `atomic-studio`. |
+| Control Studio | `just mcp` (port 8738) and launch `.cache/build/dev/tools/mcpbridge --port 8738` as the stdio server (`mono.tools/mcpbridge`). `.mcp.json` already has it. |
 | Control the client or server | `--mcp-port`; conventional ports: client 8736, server 8734, content origin 8732. |
 | Run with no window | `--headless --frames N`. A data factory needs no frame budget. Studio: `--config-root DIR` keeps a run's settings apart. |
 | A picture | `--capture PATH` writes a BMP, `--capture-world NAME` picks the scene; over MCP use the capture tools. |

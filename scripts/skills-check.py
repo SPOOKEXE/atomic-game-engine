@@ -29,6 +29,7 @@ MOST_DESCRIPTION = 500
 # Programs at once. Each client starts its own GPU device and job system.
 WORKERS = 3
 
+SKILL_NAME = re.compile(r"`(atomic-[a-z-]+)`")
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 # What a script prints or logs when it fails, on any host.
 SCRIPT_ERROR = re.compile(r"\[(error|critical)\]|stack (begin|traceback)", re.IGNORECASE)
@@ -65,6 +66,9 @@ def check_skill(folder: Path) -> list[str]:
         lines = body.count("\n")
         if lines > MOST_LINES:
             problems.append(f"{where}: {lines} lines, over {MOST_LINES}")
+        for name in sorted(set(SKILL_NAME.findall(body))):
+            if not (SKILLS / name).is_dir():
+                problems.append(f"{where}: there is no skill {name}")
         for target in LINK.findall(body):
             if "://" in target or target.startswith("#"):
                 continue

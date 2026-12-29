@@ -19,6 +19,8 @@ NEVER USE EM-DASHES.
 
 | When | Read |
 |---|---|
+| Before you use, extend or look for a feature of the engine | [`skills/atomic-engine`](skills/atomic-engine/SKILL.md): the map of everything the engine can do, and which of the skills in `skills/` explains it with examples |
+| Adding or changing a feature | The skill in `skills/` that covers it: add or correct its row, then run `just skills-check` |
 | Before any change | [`CODE_FORMAT.md`](docs/CODE_FORMAT.md), [`CODE_BAD_PRACTICES.md`](docs/CODE_BAD_PRACTICES.md), and `ROADMAP.md` for what is in scope |
 | Writing a public comment or a doc | [`CODE_DOCUMENTING.md`](docs/CODE_DOCUMENTING.md) |
 | Adding a module, a file or a dependency | [`CODE_ARCH.md`](docs/CODE_ARCH.md) |
@@ -29,7 +31,8 @@ NEVER USE EM-DASHES.
 | Before you call a change finished | [`CODE_QUALITY.md`](docs/CODE_QUALITY.md), the checklist it is reviewed against |
 | Versions and releases | [`RELEASING.md`](docs/RELEASING.md). The number lives only in `VERSION` |
 
-[`.claude/`](.claude/README.md) holds the skills for this repository. They sit
+[`skills/`](skills/atomic-engine/SKILL.md) says what the engine can do, and
+[`.claude/`](.claude/README.md) holds the skills for ways of working here. Both sit
 under these rules.
 
 ## The six rules
