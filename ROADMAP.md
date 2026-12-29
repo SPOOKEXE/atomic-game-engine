@@ -86,6 +86,7 @@ RENDERING:
 - [x] cloud and light diffusion, cloud edge diffusion from sunlight, and lamps that light a `Volume` from inside ([guide](docs/engine/LIGHT_SCATTERING.md))
 - [x] light scattering in materials: `Sparkle` and `Scattering` for sand, snow, wax, leaves and glitter, with a map of them from a picture or an Image Composer graph that works with the other maps of a PBR material, on terrain and imported models too, and an `AuroraEffect` ([guide](docs/engine/LIGHT_SCATTERING.md))
 - [x] wet surfaces: sand that waves leave shines until it is dry, and `SurfaceWetness` splashes, wipes and dries water or oil that ages on parts ([guide](docs/engine/LIGHT_SCATTERING.md))
+- [x] light through things: what you see through any stack of glass, water, fog, doorways and wormholes is the mix of all of it, in drawn and in traced frames ([plan](docs/system-plans/light-through-things.md))
 - [x] mesh-and-shin fur rendering (volume -> slices -> varying sized slice volumes -> hair strands, cheap shader to run)
 - [x] imagecomposer improvements
 - [x] luau global libraries caller improvements
