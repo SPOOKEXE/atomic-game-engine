@@ -160,6 +160,75 @@ TEST_CASE("animation evaluation follows a track and a bone moved between animato
 	CHECK(store.Get<scene::Bone>(second.Bone)->Transform.Position.X == 16);
 }
 
+// Between two ticks nothing an animator reads moves, and it is given the pose
+// it had. Anything it does read has to be noticed.
+TEST_CASE(
+	"a kept pose is what the clips give, until something it was made of changes", "[render][animation]"
+) {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("animation.kept");
+	const auto rig = MakeCadencedRig(store);
+	const auto x = [&] { return store.Get<scene::Bone>(rig.Bone)->Transform.Position.X; };
+	const auto evaluated = [&](float wanted) {
+		(void)render::EvaluateAnimations(store);
+		CHECK(x() == Catch::Approx(wanted).margin(1e-4));
+		// Whatever solves over the animation is written over on the next frame.
+		store.GetMutable<scene::Bone>(rig.Bone)->Transform = core::CFrame(core::Vector3{-9, -9, -9});
+		CHECK(render::EvaluateAnimations(store) == 1);
+		CHECK(x() == Catch::Approx(wanted).margin(1e-4));
+		CHECK(render::EvaluateAnimations(store) == 0);
+	};
+	const auto kept = [&]() -> auto & { return store.ResourceMutable<render::AnimationCatalogue>()->Kept; };
+	const auto track = [&] { return store.GetMutable<scene::AnimationTrack>(rig.Track); };
+
+	track()->TimePosition = 1;
+	evaluated(4);
+	// The kept pose is really the one given, not a second reading of the clip.
+	REQUIRE(kept().at(rig.Animator).Posed.size() == 1);
+	kept().at(rig.Animator).Posed[0] = core::CFrame(core::Vector3{77, 0, 0});
+	(void)render::EvaluateAnimations(store);
+	CHECK(x() == 77);
+
+	track()->TimePosition = 2;
+	evaluated(8);
+	track()->Weight = 0.5f;
+	evaluated(4);
+	track()->Weight = 1;
+	store.GetMutable<scene::Skeleton>(rig.Rig)->PoseScale = 2;
+	evaluated(16);
+	store.GetMutable<scene::Skeleton>(rig.Rig)->PoseScale = 1;
+	track()->InPlace = true;
+	evaluated(0);
+	track()->InPlace = false;
+	evaluated(8);
+
+	// The same name and the same track, with another clip behind them.
+	assets::AnimationData faster;
+	faster.Duration = 32;
+	faster.Channels = {{0, {{0, {}}, {32, core::CFrame(core::Vector3{256, 0, 0})}}}};
+	REQUIRE(render::RecordAnimation(store, Name("cadence.move"), faster));
+	evaluated(16);
+
+	// A mask that reaches nothing leaves the rest pose.
+	scene::AnimationTrackLayer layer;
+	layer.Mask = {Name("NoSuchBone")};
+	layer.MaskRevision = 1;
+	store.Set(rig.Track, layer);
+	evaluated(0);
+	layer.Mask = {Name("Root")};
+	layer.MaskRevision = 2;
+	store.Set(rig.Track, layer);
+	evaluated(16);
+
+	track()->Playing = false;
+	evaluated(0);
+	store.DestroyInstance(rig.Animator);
+	(void)render::EvaluateAnimations(store);
+	CHECK(kept().empty());
+}
+
 // Roblox's order is animation, then scripts, then the picture.
 TEST_CASE("a script's bone pose covers the animation until the next tick", "[render][animation]") {
 	using namespace engine;

@@ -1,5 +1,7 @@
 #include <engine/assets/AnimationPose.hpp>
 #include <engine/assets/PoseDatabase.hpp>
+#include <engine/core/Profiling.hpp>
+#include <engine/parallel/Jobs.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -96,32 +98,57 @@ namespace engine::assets {
 			PlacedClip(
 				std::span<const MeshJoint> rig, const PoseDatabaseSource &source, const Watched &watched
 			)
-				: Rig(rig), Clip(*source.Clip), Looped(source.Looped), Watch(watched), Offsets(rig.size()),
-				  Placed(rig.size()) {
-				const core::CFrame first = Inside(0.0f).Root;
-				Cycle = Inside(Clip.Duration).Root * first.Inverse();
+				: Rig(rig), Clip(*source.Clip), Looped(source.Looped), Watch(watched), Placed(rig.size()) {
+				std::vector<uint8_t> needed(rig.size(), 0);
+				needed[0] = 1;
+				for (const uint16_t end : {watched.Hips, watched.Left, watched.Right})
+					for (uint16_t joint = end; joint != MeshJoint::NO_PARENT; joint = rig[joint].Parent)
+						needed[joint] = 1;
+				for (uint16_t joint = 0; joint < rig.size(); joint++)
+					if (needed[joint] != 0) Chain.push_back({joint, ChannelOf(Clip, joint)});
+				const core::CFrame first = Inside(0.0f, true).Root;
+				Cycle = Inside(Clip.Duration, true).Root * first.Inverse();
 			}
 
+			// The root and the three watched joints.
 			Moment At(float time) {
+				return Reach(time, false);
+			}
+
+			// The root alone, which is all a point ahead asks for.
+			core::CFrame RootAt(float time) {
+				return Reach(time, true).Root;
+			}
+
+		  private:
+			// One joint a row reads through, and what drives it.
+			struct Link {
+				uint16_t Joint = 0;
+				const AnimationChannel *Channel = nullptr;
+			};
+
+			Moment Reach(float time, bool rootOnly) {
 				if (Looped) {
 					const float turns = std::floor(time / Clip.Duration);
-					Moment moment = Inside(std::clamp(time - turns * Clip.Duration, 0.0f, Clip.Duration));
+					Moment moment =
+						Inside(std::clamp(time - turns * Clip.Duration, 0.0f, Clip.Duration), rootOnly);
 					core::CFrame carried;
 					for (int turn = 0; turn < static_cast<int>(std::abs(turns)); turn++)
 						carried = turns > 0.0f ? carried * Cycle : carried * Cycle.Inverse();
 					moment.Root = carried * moment.Root;
+					if (rootOnly) return moment;
 					moment.Hips = carried.PointToWorldSpace(moment.Hips);
 					moment.Left = carried.PointToWorldSpace(moment.Left);
 					moment.Right = carried.PointToWorldSpace(moment.Right);
 					return moment;
 				}
 				const float held = std::clamp(time, 0.0f, Clip.Duration);
-				Moment moment = Inside(held);
+				Moment moment = Inside(held, rootOnly);
 				if (time == held) return moment;
 				// The last tenth of a second says which way it was going.
 				const float step = std::min(0.1f, Clip.Duration * 0.5f);
 				const float inner = time < 0.0f ? held + step : held - step;
-				const Moment before = Inside(inner);
+				const Moment before = Inside(inner, rootOnly);
 				const core::Vector3 drift =
 					(moment.Root.Position - before.Root.Position) * ((time - held) / (held - inner));
 				moment.Root.Position = moment.Root.Position + drift;
@@ -131,10 +158,18 @@ namespace engine::assets {
 				return moment;
 			}
 
-		  private:
-			Moment Inside(float time) {
-				SampleOffsets(Clip, time, Offsets);
-				PlaceJoints(Rig, Offsets, Placed);
+			// Places the joints a row reads through and no others, parents first.
+			Moment Inside(float time, bool rootOnly) {
+				for (const Link &link : Chain) {
+					const MeshJoint &joint = Rig[link.Joint];
+					const core::CFrame local =
+						joint.Rest *
+						(link.Channel == nullptr ? core::CFrame{} : SampleChannel(*link.Channel, time));
+					Placed[link.Joint] =
+						joint.Parent == MeshJoint::NO_PARENT ? local : Placed[joint.Parent] * local;
+					// The first link is the root.
+					if (rootOnly) return {PlanarFrame(Placed[0]), {}, {}, {}};
+				}
 				return {
 					PlanarFrame(Placed[0]),
 					Placed[Watch.Hips].Position,
@@ -148,7 +183,8 @@ namespace engine::assets {
 			bool Looped;
 			Watched Watch;
 			core::CFrame Cycle;
-			std::vector<core::CFrame> Offsets, Placed;
+			std::vector<Link> Chain;
+			std::vector<core::CFrame> Placed;
 		};
 
 		void Put(Row &row, size_t at, const core::Vector3 &value) {
@@ -165,7 +201,7 @@ namespace engine::assets {
 			const PlacedClip::Moment now = clip.At(time);
 			const core::CFrame inverse = now.Root.Inverse();
 			for (size_t point = 0; point < how.Horizon.size(); point++) {
-				const core::CFrame later = inverse * clip.At(time + how.Horizon[point]).Root;
+				const core::CFrame later = inverse * clip.RootAt(time + how.Horizon[point]);
 				const core::Vector3 facing = later.LookVector();
 				row[AHEAD + point * 2] = later.Position.X;
 				row[AHEAD + point * 2 + 1] = later.Position.Z;
@@ -244,17 +280,31 @@ namespace engine::assets {
 			frames += static_cast<uint64_t>(count);
 		}
 
-		built.Rows.reserve(frames);
-		built.Offered.reserve(frames);
-		for (size_t index = 0; index < clips.size(); index++) {
-			PlacedClip placed(rig, clips[index], watched);
-			const PoseDatabaseClip &clip = built.Library[index];
-			for (uint32_t frame = 0; frame < clip.FrameCount; frame++) {
-				const float time = static_cast<float>(frame) / settings.SampleRate;
-				built.Rows.push_back(Measure(placed, clips[index], settings, time));
-				// A clip too short to have anything but a tail still offers its start.
-				built.Offered.push_back(clip.Looped || frame == 0 || time + TAIL <= clip.Duration ? 1 : 0);
-			}
+		built.Rows.resize(frames);
+		built.Offered.resize(frames);
+		{
+			ENGINE_PROFILE_CAT("measure pose rows", core::ProfileCategory::Animation);
+			// Every row has its place before any is read, so the order the clips
+			// finish in changes nothing.
+			parallel::Jobs::For(
+				clips.size(),
+				1,
+				[&](size_t begin, size_t end) {
+					for (size_t index = begin; index < end; index++) {
+						PlacedClip placed(rig, clips[index], watched);
+						const PoseDatabaseClip &clip = built.Library[index];
+						for (uint32_t frame = 0; frame < clip.FrameCount; frame++) {
+							const float time = static_cast<float>(frame) / settings.SampleRate;
+							built.Rows[clip.FirstFrame + frame] =
+								Measure(placed, clips[index], settings, time);
+							// A clip too short to have anything but a tail still offers its start.
+							built.Offered[clip.FirstFrame + frame] =
+								clip.Looped || frame == 0 || time + TAIL <= clip.Duration ? 1 : 0;
+						}
+					}
+				},
+				2
+			);
 		}
 
 		// One spread for each group, so its axes keep their proportions.

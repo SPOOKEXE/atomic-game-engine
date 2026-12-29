@@ -107,6 +107,14 @@ namespace engine::assets {
 			uint8_t Left = 3;
 		};
 
+		// The two frames round a time, the same one twice at either end, and how far
+		// the time is from the first to the second.
+		struct Between {
+			uint32_t Before = 0, After = 0;
+			float Alpha = 0.0f;
+		};
+		Between BetweenAt(float time) const;
+
 		// When a frame was taken. The last sits on the clip's end, however short
 		// that leaves the step before it.
 		float TimeOf(uint32_t frame) const;

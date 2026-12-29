@@ -12,6 +12,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
 
 #include <SDL3/SDL_gpu.h>
 #include <glm/vec4.hpp>
@@ -123,10 +124,18 @@ namespace engine::render {
 		bool Ready() {
 			if (!Loaded && Host.Device != nullptr) {
 				Loaded = true;
-				for (size_t k = 0; k < KERNELS.size(); ++k)
-					Pipelines[k] = Host.LoadComputePipeline(
-						KERNELS[k].Name, 0, KERNELS[k].Readonly, 0, KERNELS[k].Writable, GROUP, 1
-					);
+				ENGINE_PROFILE_CAT("cloth pipelines", core::ProfileCategory::Cloth);
+				parallel::Jobs::For(
+					KERNELS.size(),
+					1,
+					[this](size_t begin, size_t end) {
+						for (size_t k = begin; k < end; ++k)
+							Pipelines[k] = Host.LoadComputePipeline(
+								KERNELS[k].Name, 0, KERNELS[k].Readonly, 0, KERNELS[k].Writable, GROUP, 1
+							);
+					},
+					2
+				);
 			}
 			return std::all_of(Pipelines.begin(), Pipelines.end(), [](auto *p) { return p != nullptr; });
 		}

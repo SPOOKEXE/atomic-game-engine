@@ -1,6 +1,7 @@
 #include <engine/assets/AnimationPose.hpp>
 #include <engine/assets/LocomotionSet.hpp>
 #include <engine/core/math/Kinematics.hpp>
+#include <engine/parallel/Jobs.hpp>
 
 #include <algorithm>
 #include <array>
@@ -554,10 +555,17 @@ namespace engine::assets {
 		movements.push_back(Pivot("PivotRight", -PI * 0.5f));
 		movements.push_back(Pivot("PivotAbout", PI));
 
-		std::vector<LocomotionClip> clips;
-		clips.reserve(movements.size());
-		for (const Movement &movement : movements)
-			clips.push_back(Build(rig, movement));
+		// Each clip comes from its own movement alone.
+		std::vector<LocomotionClip> clips(movements.size());
+		parallel::Jobs::For(
+			movements.size(),
+			1,
+			[&](size_t begin, size_t end) {
+				for (size_t index = begin; index < end; index++)
+					clips[index] = Build(rig, movements[index]);
+			},
+			2
+		);
 		return clips;
 	}
 }

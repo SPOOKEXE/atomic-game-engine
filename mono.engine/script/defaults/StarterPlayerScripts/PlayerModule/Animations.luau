@@ -61,8 +61,6 @@ local function smooth(t: number): number
 	return t * t * (3 - 2 * t)
 end
 
-local ZERO: Angles = { 0, 0, 0 }
-
 -- One sidestep cycle toward `side` (1 right, -1 left): the leading leg opens
 -- on the first half and the trailing leg closes on the second, the body
 -- leaning into the step. Footfalls at a quarter and three quarters.
@@ -302,17 +300,20 @@ local function build(definition: ClipDefinition): Instance
 		local time = definition.Duration * progress
 		local pose = definition.Pose(TAU * progress, progress)
 		for _, joint in JOINTS do
-			local x, y, z, w = quaternion(pose[joint] or ZERO)
+			-- A new buffer is all zeros, which is already the row's place and,
+			-- but for w, the turn of a joint the pose leaves alone.
 			buffer.writeu16(frames, offset, joint)
-			buffer.writeu16(frames, offset + 2, 0)
 			buffer.writef32(frames, offset + 4, time)
-			buffer.writef32(frames, offset + 8, 0)
-			buffer.writef32(frames, offset + 12, 0)
-			buffer.writef32(frames, offset + 16, 0)
-			buffer.writef32(frames, offset + 20, x)
-			buffer.writef32(frames, offset + 24, y)
-			buffer.writef32(frames, offset + 28, z)
-			buffer.writef32(frames, offset + 32, w)
+			local angles = pose[joint]
+			if angles ~= nil then
+				local x, y, z, w = quaternion(angles)
+				buffer.writef32(frames, offset + 20, x)
+				buffer.writef32(frames, offset + 24, y)
+				buffer.writef32(frames, offset + 28, z)
+				buffer.writef32(frames, offset + 32, w)
+			else
+				buffer.writef32(frames, offset + 32, 1)
+			end
 			offset += size
 		end
 	end

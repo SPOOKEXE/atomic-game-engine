@@ -7,13 +7,16 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/MotionMatching.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstddef>
 #include <string>
+#include <vector>
 
 TEST_SUITE_ID("engine.scripthost.motion")
 TEST_DEPENDS("engine.scene.faces")
@@ -124,6 +127,59 @@ TEST_CASE("both languages bake, squeeze and retarget the built-in walking", "[sc
 	)");
 	CHECK(luau == "73 Idle true true false 18 17 18 Run Tall 1 true false true false");
 	CHECK(javascript == luau);
+}
+
+// The finished walking is kept between worlds, and a database with clips of the
+// caller's own is built from what it holds instead. Both must be the bytes a
+// build from the stored clips gives.
+TEST_CASE(
+	"the built-in walking is the same bytes baked, kept or built from its clips", "[scripting][animation]"
+) {
+	using namespace scripthost_motion_test;
+	engine::scene::EnsureClassTree();
+	engine::scene::RegisterSceneClasses();
+	const auto run = [](const char *extra) {
+		Store store("motion bytes");
+		const auto runtime = MakeRuntime(store, Language::Luau);
+		REQUIRE(runtime != nullptr);
+		const bool ran = runtime->Run((std::string(R"(
+			local database = Instance.new("MotionDatabase")
+			database.Name = "Walking"
+			database.Parent = workspace
+			-- A bound no other test asks for, so the first build here is a real one.
+			database:BuildLocomotion(nil, 0.021)
+		)") + extra)
+										  .c_str());
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+		std::vector<std::vector<std::byte>> bytes;
+		store.Each<const engine::scene::MotionDatabase>(
+			[&](engine::ecs::Entity, const engine::scene::MotionDatabase &row) { bytes.push_back(row.Data); }
+		);
+		REQUIRE(bytes.size() == 1);
+		REQUIRE_FALSE(bytes.front().empty());
+		return bytes.front();
+	};
+	const std::vector<std::byte> baked = run("");
+	CHECK(run("") == baked);
+	CHECK(run("database:BuildLocomotion(nil, 0.021)") == baked);
+	const char *looped = R"(
+		local looped = {}
+		for _, clip in database:GetClips() do
+			if clip.Looped then table.insert(looped, clip.Name) end
+		end
+		database:BuildFromClips(nil, { Looped = looped })
+	)";
+	CHECK(run(looped) == baked);
+
+	const std::string own = R"(
+		local mine = database:FindFirstChild("Run"):Clone()
+		mine.Name = "Mine"
+		mine.Parent = database
+	)";
+	const std::vector<std::byte> mixed = run((own + "database:BuildLocomotion(nil, 0.021)").c_str());
+	CHECK(mixed.size() > baked.size());
+	CHECK(run((own + looped).c_str()) == mixed);
 }
 
 TEST_CASE("both languages shape a mesh and make a face talk", "[scripting][animation][faces]") {

@@ -27,7 +27,9 @@ animator:LoadMotionMatcher(database):Play(0)
 `BuildLocomotion(rig?, error?)` fills the database with the built-in walking,
 moved onto `rig` by its bones' names. Without a rig the clips are for the
 joints `GetLocomotionRig()` lists. Those joints stand on a floor 2.5 metres under
-their root, where a built-in character's root is.
+their root, where a built-in character's root is. The first build on a rig
+works through 73 clips. Another build on the same joints with the same error, in
+any world of the same process, takes the finished clips.
 
 A `MotionMatcher` is an `AnimationTrack`, so weight, speed, masks and other
 tracks beside it work as usual. It plans a path from what the character is asked

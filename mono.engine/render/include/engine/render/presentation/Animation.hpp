@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <optional>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace engine::ecs {
@@ -100,6 +101,53 @@ namespace engine::render {
 		};
 		// By animator. Local and never saved.
 		std::unordered_map<ecs::Entity, InertialPose> Inertial;
+
+		// Counts every change to `Clips`, `Buffers` or `Masks` that could make a
+		// kept pointer into them mean something else.
+		uint64_t Revision = 0;
+
+		// The last pose an animator's tracks gave and everything it was made
+		// from. Track time moves by the tick, so the frames drawn between two
+		// ticks all ask for the same pose.
+		struct KeptPose {
+			// One playing track, as far as the pose depends on it.
+			struct Track {
+				ecs::Entity Entity;
+				const assets::PlayableClip *Clip = nullptr;
+				const scene::AnimationJointMask *Mask = nullptr;
+				float TimePosition = 0.0f, Weight = 0.0f, Speed = 0.0f;
+				scene::AnimationPriority Priority{};
+				scene::AnimationBlendMode BlendMode{};
+				bool Looped = false, InPlace = false;
+
+				bool operator==(const Track &) const = default;
+			};
+			// What fading by inertia reads of a track, playing or not.
+			struct Transition {
+				ecs::Entity Entity;
+				uint8_t Serial = 0;
+				bool Inertial = false;
+
+				bool operator==(const Transition &) const = default;
+			};
+			// Everything the pose is a function of.
+			struct Source {
+				uint64_t Revision = 0;
+				float RootMotion = 0.0f, PoseScale = 1.0f;
+				// The clock when a track fades by inertia, or zero.
+				double Elapsed = 0.0;
+				std::vector<Track> Tracks;
+				std::vector<Transition> Transitions;
+				std::vector<std::pair<ecs::Entity, uint16_t>> Bones;
+
+				bool operator==(const Source &) const = default;
+			};
+			Source From;
+			// One frame for each of `From.Bones`.
+			std::vector<core::CFrame> Posed;
+		};
+		// By animator. Local and never saved.
+		std::unordered_map<ecs::Entity, KeptPose> Kept;
 	};
 
 	// Registers decoded clip data under a stable animation name, and its joint 0
@@ -119,6 +167,8 @@ namespace engine::render {
 	// A `scene::LocalAnimationTrack` hides every other track of its clip under
 	// the same animator, so a predicting client draws its own locomotion
 	// rather than the authority's copy of it.
+	// An animator asked again with nothing moved, as on every frame between two
+	// ticks, is given its kept pose and samples no clip.
 	// Returns the number of Bone rows whose Transform changed.
 	size_t EvaluateAnimations(ecs::Store &store);
 

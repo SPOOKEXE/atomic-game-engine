@@ -204,17 +204,15 @@ namespace engine::scene::meshdeform {
 		}
 		const float diagonal = vertexCount == 0 ? 1.0f : Length(high - low);
 		const double step = std::max(double(diagonal) * 1e-6, 1e-7);
+		constexpr uint32_t EMPTY = std::numeric_limits<uint32_t>::max();
 		struct Key {
 			int64_t X, Y, Z;
 			bool operator==(const Key &) const = default;
 		};
-		struct KeyHash {
-			size_t operator()(const Key &key) const {
-				return std::hash<int64_t>()(key.X * 73856093 ^ key.Y * 19349663 ^ key.Z * 83492791);
-			}
-		};
-		std::unordered_map<Key, uint32_t, KeyHash> first;
-		first.reserve(vertexCount);
+		// A table of vertices, open to the next place, at most half full. A vertex
+		// is put in only where its place holds none, so the lowest one stays.
+		std::vector<Key> keys(vertexCount);
+		std::vector<uint32_t> table(std::bit_ceil(size_t(vertexCount) * 2 + 1), EMPTY);
 		topology.Group.resize(vertexCount);
 		for (uint32_t vertex = 0; vertex < vertexCount; ++vertex) {
 			const Key key{
@@ -222,11 +220,21 @@ namespace engine::scene::meshdeform {
 				std::llround(rest[vertex].y / step),
 				std::llround(rest[vertex].z / step)
 			};
-			topology.Group[vertex] = first.try_emplace(key, vertex).first->second;
+			keys[vertex] = key;
+			// Spread by multiplying, and the top bits brought down to the mask.
+			uint64_t hash =
+				uint64_t(key.X) * 73856093u ^ uint64_t(key.Y) * 19349663u ^ uint64_t(key.Z) * 83492791u;
+			hash *= 0x9E3779B97F4A7C15ull;
+			size_t place = size_t(hash >> 32u) & (table.size() - 1);
+			while (table[place] != EMPTY && !(keys[table[place]] == key))
+				place = (place + 1) & (table.size() - 1);
+			if (table[place] == EMPTY) table[place] = vertex;
+			topology.Group[vertex] = table[place];
 		}
 
-		// Triangles of each group, ascending.
-		std::vector<std::vector<uint32_t>> groupTriangles(vertexCount);
+		// Triangles of each group, ascending, one run after another. A triangle with
+		// two corners in one group is in its run once.
+		std::vector<uint32_t> ringStart(size_t(vertexCount) + 1, 0);
 		std::vector<float> groupArea(vertexCount, 0.0f);
 		std::vector<glm::vec3> faceNormal(triangleCount);
 		struct Edge {
@@ -234,59 +242,105 @@ namespace engine::scene::meshdeform {
 			float Weight;
 			uint32_t Count;
 		};
-		std::vector<Edge> edges;
-		edges.reserve(size_t(triangleCount) * 3);
+		std::vector<Edge> found;
+		found.reserve(size_t(triangleCount) * 3);
+		const auto groupsOf = [&](uint32_t triangle) {
+			const uint32_t *corners = &topology.Triangles[size_t(triangle) * 3];
+			return std::array<uint32_t, 3>{
+				topology.Group[corners[0]], topology.Group[corners[1]], topology.Group[corners[2]]
+			};
+		};
+		const auto repeats = [](const std::array<uint32_t, 3> &groups, int k) {
+			return (k > 0 && groups[k] == groups[0]) || (k > 1 && groups[k] == groups[1]);
+		};
 		for (uint32_t triangle = 0; triangle < triangleCount; ++triangle) {
 			const uint32_t *corners = &topology.Triangles[size_t(triangle) * 3];
 			const glm::vec3 p[3]{rest[corners[0]], rest[corners[1]], rest[corners[2]]};
 			const glm::vec3 cross = glm::cross(p[1] - p[0], p[2] - p[0]);
 			faceNormal[triangle] = SafeNormalize(cross, glm::vec3(0.0f));
 			const float area = 0.5f * Length(cross);
-			std::array<uint32_t, 3> groups{
-				topology.Group[corners[0]], topology.Group[corners[1]], topology.Group[corners[2]]
-			};
+			const std::array<uint32_t, 3> groups = groupsOf(triangle);
 			for (int k = 0; k < 3; ++k) {
-				const uint32_t group = groups[k];
-				auto &list = groupTriangles[group];
-				if (list.empty() || list.back() != triangle) {
-					list.push_back(triangle);
-					groupArea[group] += area / 3.0f;
-				}
+				if (repeats(groups, k)) continue;
+				ringStart[groups[k] + 1]++;
+				groupArea[groups[k]] += area / 3.0f;
 			}
 			for (int k = 0; k < 3; ++k) {
 				const int a = (k + 1) % 3, b = (k + 2) % 3;
 				if (groups[a] == groups[b]) continue;
 				const float weight = 0.5f * Cotangent(p[a] - p[k], p[b] - p[k]);
-				edges.push_back({std::min(groups[a], groups[b]), std::max(groups[a], groups[b]), weight, 1});
+				found.push_back({std::min(groups[a], groups[b]), std::max(groups[a], groups[b]), weight, 1});
 			}
 		}
-		std::sort(edges.begin(), edges.end(), [](const Edge &l, const Edge &r) {
-			return l.Low != r.Low ? l.Low < r.Low : l.High < r.High;
-		});
-		std::vector<Edge> merged;
-		for (const Edge &edge : edges) {
-			if (!merged.empty() && merged.back().Low == edge.Low && merged.back().High == edge.High) {
-				merged.back().Weight += edge.Weight;
-				merged.back().Count += edge.Count;
-			} else
-				merged.push_back(edge);
+		for (uint32_t group = 0; group < vertexCount; ++group)
+			ringStart[group + 1] += ringStart[group];
+		std::vector<uint32_t> ring(ringStart[vertexCount]);
+		{
+			std::vector<uint32_t> next(ringStart.begin(), ringStart.end() - 1);
+			for (uint32_t triangle = 0; triangle < triangleCount; ++triangle) {
+				const std::array<uint32_t, 3> groups = groupsOf(triangle);
+				for (int k = 0; k < 3; ++k)
+					if (!repeats(groups, k)) ring[next[groups[k]]++] = triangle;
+			}
 		}
-		std::vector<std::vector<std::pair<uint32_t, float>>> groupNeighbours(vertexCount);
+
+		// Edges by their low group and then their high one, by dealing them out twice.
+		// Equal ones keep the order of their triangles, so what they sum to does not
+		// hang on a sort.
+		std::vector<Edge> edges(found.size());
+		const auto deal = [&](const std::vector<Edge> &from, std::vector<Edge> &to, uint32_t Edge::*by) {
+			std::vector<uint32_t> next(size_t(vertexCount) + 1, 0);
+			for (const Edge &edge : from)
+				next[edge.*by + 1]++;
+			for (uint32_t group = 0; group < vertexCount; ++group)
+				next[group + 1] += next[group];
+			for (const Edge &edge : from)
+				to[next[edge.*by]++] = edge;
+		};
+		deal(found, edges, &Edge::High);
+		deal(edges, found, &Edge::Low);
+		edges.swap(found);
+		std::vector<uint32_t> neighbourStart(size_t(vertexCount) + 1, 0);
 		std::vector<uint8_t> groupBoundary(vertexCount, 0);
-		for (const Edge &edge : merged) {
-			groupNeighbours[edge.Low].emplace_back(edge.High, std::max(edge.Weight, 0.0f));
-			groupNeighbours[edge.High].emplace_back(edge.Low, std::max(edge.Weight, 0.0f));
-			if (edge.Count == 1) groupBoundary[edge.Low] = groupBoundary[edge.High] = 1;
+		size_t merged = 0;
+		for (const Edge &edge : edges) {
+			if (merged > 0 && edges[merged - 1].Low == edge.Low && edges[merged - 1].High == edge.High) {
+				edges[merged - 1].Weight += edge.Weight;
+				edges[merged - 1].Count += edge.Count;
+				continue;
+			}
+			edges[merged++] = edge;
+			neighbourStart[edge.Low + 1]++;
+			neighbourStart[edge.High + 1]++;
 		}
-		for (auto &list : groupNeighbours) {
-			std::sort(list.begin(), list.end());
+		edges.resize(merged);
+		for (uint32_t group = 0; group < vertexCount; ++group)
+			neighbourStart[group + 1] += neighbourStart[group];
+		std::vector<uint32_t> neighbours(neighbourStart[vertexCount]);
+		std::vector<float> weights(neighbours.size());
+		{
+			// Going by low group, a group meets its lower neighbours first and then its
+			// higher ones, each ascending, so every run comes out in order.
+			std::vector<uint32_t> next(neighbourStart.begin(), neighbourStart.end() - 1);
+			for (const Edge &edge : edges) {
+				const float weight = std::max(edge.Weight, 0.0f);
+				uint32_t at = next[edge.Low]++;
+				neighbours[at] = edge.High;
+				weights[at] = weight;
+				at = next[edge.High]++;
+				neighbours[at] = edge.Low;
+				weights[at] = weight;
+				if (edge.Count == 1) groupBoundary[edge.Low] = groupBoundary[edge.High] = 1;
+			}
+		}
+		for (uint32_t group = 0; group < vertexCount; ++group) {
+			const auto first = weights.begin() + neighbourStart[group],
+					   last = weights.begin() + neighbourStart[group + 1];
 			float total = 0.0f;
-			for (const auto &[neighbour, weight] : list)
-				total += weight;
+			for (auto weight = first; weight != last; ++weight)
+				total += *weight;
 			// A ring of obtuse triangles has no positive cotangent; uniform is the fallback.
-			if (!(total > 0.0f))
-				for (auto &[neighbour, weight] : list)
-					weight = 1.0f;
+			if (!(total > 0.0f)) std::fill(first, last, 1.0f);
 		}
 
 		topology.TriangleStart.assign(1, 0);
@@ -296,23 +350,24 @@ namespace engine::scene::meshdeform {
 		topology.Boundary.resize(vertexCount);
 		for (uint32_t vertex = 0; vertex < vertexCount; ++vertex) {
 			const uint32_t group = topology.Group[vertex];
-			const auto &ring = groupTriangles[group];
-			topology.TriangleRing.insert(topology.TriangleRing.end(), ring.begin(), ring.end());
+			const std::span<const uint32_t> around =
+				std::span(ring).subspan(ringStart[group], ringStart[group + 1] - ringStart[group]);
+			topology.TriangleRing.insert(topology.TriangleRing.end(), around.begin(), around.end());
 			topology.TriangleStart.push_back(static_cast<uint32_t>(topology.TriangleRing.size()));
 			const glm::vec3 normal = vertex < restNormals.size()
 										 ? SafeNormalize(restNormals[vertex], glm::vec3(0.0f))
 										 : glm::vec3(0.0f);
 			const size_t before = topology.NormalRing.size();
-			for (const uint32_t triangle : ring)
+			for (const uint32_t triangle : around)
 				if (glm::dot(normal, normal) == 0.0f ||
 					glm::dot(faceNormal[triangle], normal) > SMOOTHING_COSINE)
 					topology.NormalRing.push_back(triangle);
 			if (topology.NormalRing.size() == before)
-				topology.NormalRing.insert(topology.NormalRing.end(), ring.begin(), ring.end());
+				topology.NormalRing.insert(topology.NormalRing.end(), around.begin(), around.end());
 			topology.NormalStart.push_back(static_cast<uint32_t>(topology.NormalRing.size()));
-			for (const auto &[neighbour, weight] : groupNeighbours[group]) {
-				topology.NeighbourRing.push_back(neighbour);
-				topology.NeighbourWeight.push_back(weight);
+			for (uint32_t at = neighbourStart[group]; at < neighbourStart[group + 1]; ++at) {
+				topology.NeighbourRing.push_back(neighbours[at]);
+				topology.NeighbourWeight.push_back(weights[at]);
 			}
 			topology.NeighbourStart.push_back(static_cast<uint32_t>(topology.NeighbourRing.size()));
 			topology.VertexArea[vertex] = groupArea[group];

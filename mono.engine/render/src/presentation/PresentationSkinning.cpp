@@ -2,6 +2,8 @@
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/ecs/Components.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/characters/Animation.hpp>
@@ -96,6 +98,11 @@ namespace engine::render {
 					drawList.SkinnedRows.push_back(row);
 			}
 		}
+		const ecs::ComponentId hierarchy = ecs::Components::Of<ecs::Hierarchy>();
+		const uint64_t layout = store.LayoutRevision();
+		const uint64_t parents = store.ComponentMutationVersion(hierarchy);
+		// Parents a caller can still write through a reference tell of no change.
+		const bool escaped = store.ComponentMutationEscaped(hierarchy);
 		for (const uint32_t row : drawList.SkinnedRows) {
 			scene::DrawInstance &instance = drawList.Instances[row];
 			instance.SkinFirst = 0;
@@ -133,7 +140,18 @@ namespace engine::render {
 			instance.SkinCount = skeleton->JointCount;
 			drawList.JointFrames.resize(drawList.JointFrames.size() + skeleton->JointCount);
 			bool forPicture = false;
-			store.EachDescendant(rig, [&](ecs::Entity descendant) {
+			// Walked again only when something was made, gone or moved.
+			if (escaped || pose.BonesOf != rig || pose.BonesLayout != layout ||
+				pose.BonesParents != parents) {
+				pose.Bones.clear();
+				pose.BonesOf = rig;
+				pose.BonesLayout = layout;
+				pose.BonesParents = parents;
+				store.EachDescendant(rig, [&](ecs::Entity descendant) {
+					if (store.Has<scene::Bone>(descendant)) pose.Bones.push_back(descendant);
+				});
+			}
+			for (const ecs::Entity descendant : pose.Bones) {
 				const scene::Bone *bone = store.Get<scene::Bone>(descendant);
 				if (bone != nullptr && bone->Joint < skeleton->JointCount) {
 					core::CFrame posed = bone->WorldFrame;
@@ -153,7 +171,7 @@ namespace engine::render {
 					frame.Position = frame.Position * (1.0f / poseScale);
 					drawList.JointFrames[instance.SkinFirst + bone->Joint] = frame;
 				}
-			});
+			}
 			pose.Collection = collection;
 			pose.First = instance.SkinFirst;
 			pose.Cuts = instance.Cuts;

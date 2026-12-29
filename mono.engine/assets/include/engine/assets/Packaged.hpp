@@ -1,6 +1,6 @@
 #pragma once
 
-// Demo assets that ship with the program, read from a folder beside it.
+// Demo assets that ship with the program, read from a folder beside it or from inside it.
 //
 // `builtin_demos/<demo>/assets/pillar.glb` in the repository is cooked to
 // `<assets>/demoassets/<demo>/pillar.amesh`, and a scene names it
@@ -37,7 +37,8 @@ namespace engine::assets {
 	std::filesystem::path PackagedRoot();
 
 	// The file a packaged name is read from. The copy for `profile` comes first
-	// and the plain one second.
+	// and the plain one second. A program that ships as one file has no such file:
+	// ask `HasPackaged` whether a name exists, and read it with `ReadPackaged`.
 	//
 	// A name may come from another machine's world, so one that would leave the
 	// folder has no file.
@@ -50,9 +51,16 @@ namespace engine::assets {
 		DeliveryProfile profile = DeliveryProfile::Base
 	);
 
-	// Reads the file `FindPackaged` answers.
+	// Whether `ReadPackaged` has something to read.
+	bool HasPackaged(
+		const std::filesystem::path &root,
+		std::string_view name,
+		DeliveryProfile profile = DeliveryProfile::Base
+	);
+
+	// Reads the file `FindPackaged` answers, or the copy inside the program (`Bundle.hpp`).
 	//
-	// @return Its bytes, or nothing when there is no file or it cannot be read.
+	// @return Its bytes, or nothing when there is neither or it cannot be read.
 	std::optional<std::vector<std::byte>> ReadPackaged(
 		const std::filesystem::path &root,
 		std::string_view name,

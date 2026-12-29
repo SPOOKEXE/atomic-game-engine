@@ -1,5 +1,6 @@
 #include "../PropertyTags.hpp"
 #include "../characters/BakedBytes.hpp"
+#include "ChainFrames.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/FrameGraph.hpp>
@@ -105,6 +106,7 @@ namespace engine::scene {
 		void BendLeg(
 			ecs::Store &store,
 			const std::array<ecs::Entity, 3> &chain,
+			ChainFrames &frames,
 			const std::array<CFrame, 3> &worlds,
 			const Vector3 &target
 		) {
@@ -115,11 +117,11 @@ namespace engine::scene {
 				kin::Aim(worlds, std::vector<Vector3>{worlds[0].Position, bent.Mid, bent.Tip});
 			solved[2] = CFrame(bent.Tip, worlds[2].Rotation());
 			for (size_t joint = 0; joint < chain.size(); joint++) {
-				Bone *bone = store.GetMutable<Bone>(chain[joint]);
-				const CFrame local = bone->Rest * bone->Transform;
-				// Resolved again, because the bones above have just turned.
-				const CFrame parent = ResolveBone(store, chain[joint]) * local.Inverse();
-				bone->Transform = bone->Rest.Inverse() * parent.Inverse() * solved[joint];
+				// Asked again, because the bones above have just turned.
+				const CFrame parent = frames.Parent(joint);
+				const CFrame pose = frames.Rest(joint).Inverse() * parent.Inverse() * solved[joint];
+				frames.SetPose(joint, pose);
+				store.GetMutable<Bone>(chain[joint])->Transform = pose;
 			}
 		}
 
@@ -235,9 +237,8 @@ namespace engine::scene {
 					return bone == ecs::NULL_ENTITY || store.Get<Bone>(bone) == nullptr;
 				}))
 				continue;
-			const std::array<CFrame, 3> worlds{
-				ResolveBone(store, hip), ResolveBone(store, knee), ResolveBone(store, known)
-			};
+			ChainFrames frames(store, chain, nullptr);
+			const std::array<CFrame, 3> worlds{frames.World(0), frames.World(1), frames.World(2)};
 			const Vector3 posed = worlds[2].PointToWorldSpace(row.BallOffset * scale);
 			if (!FiniteAt(posed) || !FiniteAt(worlds[0].Position)) continue;
 			const Vector3 strode = posed + along * ((posed - worlds[0].Position).Dot(along) * stretch);
@@ -299,7 +300,8 @@ namespace engine::scene {
 			const Vector3 wanted = foot.Held && anchor ? *anchor : free();
 			foot.Drawn = wanted;
 			const Vector3 push = (wanted - posed) * weight;
-			if (push.MagnitudeSquared() > 1e-10f) BendLeg(store, chain, worlds, worlds[2].Position + push);
+			if (push.MagnitudeSquared() > 1e-10f)
+				BendLeg(store, chain, frames, worlds, worlds[2].Position + push);
 			solved = true;
 		}
 		store.ResourceMutable<FootLocks>()->Controllers[controller] = state;

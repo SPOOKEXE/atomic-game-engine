@@ -33,6 +33,11 @@ namespace engine::render {
 			const scene::AnimationJointMask *Mask = nullptr;
 			// A track this client loaded itself (`scene::LocalAnimationTrack`).
 			bool Local = false;
+			ecs::Entity Entity;
+			// `ClipTime` now, and the state's weight held to 0..1: the same for
+			// every joint, so worked out once.
+			float Time = 0.0f;
+			float Weight = 0.0f;
 		};
 
 		// A track's compiled mask against `rig`, rebuilt when the mask's
@@ -52,6 +57,7 @@ namespace engine::render {
 				found->second.Rig == rig) {
 				return &found->second.Joints;
 			}
+			store.ResourceMutable<AnimationCatalogue>()->Revision++;
 			AnimationCatalogue::CompiledMask &compiled = masks[track];
 			compiled.Revision = layer->MaskRevision;
 			compiled.Rig = rig;
@@ -170,6 +176,11 @@ namespace engine::render {
 			return time < 0.0f ? time + clip.Duration() : time;
 		}
 
+		// The same for a playing track, whose time now is already known.
+		float TimeAt(const PlayingTrack &playing, float back) {
+			return back == 0.0f ? playing.Time : ClipTime(*playing.State, *playing.Clip, back);
+		}
+
 		void Accumulate(Layer &layer, const core::CFrame &sample, float weight) {
 			glm::vec4 rotation{
 				sample.QuaternionX, sample.QuaternionY, sample.QuaternionZ, sample.QuaternionW
@@ -195,7 +206,7 @@ namespace engine::render {
 			std::array<Layer, PRIORITIES> layers{};
 			bool additive = false;
 			for (const PlayingTrack &playing : tracks) {
-				const float weight = std::clamp(playing.State->Weight, 0.0f, 1.0f);
+				const float weight = playing.Weight;
 				if (weight <= 0.0f || (playing.Mask != nullptr && !playing.Mask->test(joint))) {
 					continue;
 				}
@@ -204,9 +215,7 @@ namespace engine::render {
 					continue;
 				}
 				core::CFrame sample;
-				if (!playing.Clip->SampleJoint(
-						joint, ClipTime(*playing.State, *playing.Clip, back), sample
-					)) {
+				if (!playing.Clip->SampleJoint(joint, TimeAt(playing, back), sample)) {
 					continue;
 				}
 				const float travel = playing.State->InPlace ? 1.0f : rootMotion;
@@ -244,12 +253,10 @@ namespace engine::render {
 				if (playing.State->BlendMode != scene::AnimationBlendMode::Additive) {
 					continue;
 				}
-				const float weight = std::clamp(playing.State->Weight, 0.0f, 1.0f);
+				const float weight = playing.Weight;
 				core::CFrame sample, start;
 				if (weight <= 0.0f || (playing.Mask != nullptr && !playing.Mask->test(joint)) ||
-					!playing.Clip->SampleJoint(
-						joint, ClipTime(*playing.State, *playing.Clip, back), sample
-					)) {
+					!playing.Clip->SampleJoint(joint, TimeAt(playing, back), sample)) {
 					continue;
 				}
 				(void)playing.Clip->SampleJoint(joint, 0.0f, start);
@@ -472,11 +479,11 @@ namespace engine::render {
 				float total = 0.0f, travelTotal = 0.0f;
 				core::Vector3 travel;
 				for (const PlayingTrack &playing : tracks) {
-					const float weight = std::clamp(playing.State->Weight, 0.0f, 1.0f);
+					const float weight = playing.Weight;
 					if (static_cast<size_t>(playing.State->Priority) != priority || weight <= 0.0f ||
 						playing.State->BlendMode == scene::AnimationBlendMode::Additive)
 						continue;
-					const float time = ClipTime(*playing.State, *playing.Clip);
+					const float time = playing.Time;
 					if (playing.Mask == nullptr) total += weight;
 					for (const assets::AnimationCurve &curve : playing.Clip->Data().Curves) {
 						const core::Name name(curve.Name);
@@ -523,6 +530,51 @@ namespace engine::render {
 				curve.Now = curve.Value * curve.Weight;
 		}
 
+		using KeptPose = AnimationCatalogue::KeptPose;
+
+		// Fills `out` with everything the pose of `bones` is a function of. Two
+		// equal answers mean two equal poses. `carried` says a track fades by
+		// inertia, which also reads the clock.
+		void SourceOf(
+			const ecs::Store &store,
+			uint64_t revision,
+			const std::vector<PlayingTrack> &tracks,
+			const std::vector<ecs::Entity> &rows,
+			const std::vector<ecs::Entity> &bones,
+			float rootMotion,
+			float poseScale,
+			bool carried,
+			KeptPose::Source &out
+		) {
+			out.Revision = revision;
+			out.RootMotion = rootMotion;
+			out.PoseScale = poseScale;
+			out.Elapsed = carried ? store.Time().Elapsed : 0.0;
+			out.Tracks.clear();
+			for (const PlayingTrack &playing : tracks) {
+				const scene::AnimationTrack &state = *playing.State;
+				out.Tracks.push_back(
+					{playing.Entity,
+					 playing.Clip,
+					 playing.Mask,
+					 state.TimePosition,
+					 state.Weight,
+					 state.Speed,
+					 state.Priority,
+					 state.BlendMode,
+					 state.Looped,
+					 state.InPlace}
+				);
+			}
+			out.Transitions.clear();
+			for (const ecs::Entity row : rows)
+				if (const auto *track = store.Get<scene::AnimationTrack>(row))
+					out.Transitions.push_back({row, track->TransitionSerial, track->Inertial});
+			out.Bones.clear();
+			for (const ecs::Entity bone : bones)
+				out.Bones.emplace_back(bone, store.Get<scene::Bone>(bone)->Joint);
+		}
+
 		const assets::PlayableClip *FindBufferedAnimation(ecs::Store &store, ecs::Entity entity) {
 			const scene::AnimationBuffer *source = store.Get<scene::AnimationBuffer>(entity);
 			if (source == nullptr || source->Data.empty()) {
@@ -532,9 +584,10 @@ namespace engine::render {
 				store.SetResource(AnimationCatalogue{});
 			}
 
-			AnimationCatalogue::BufferedClip &cached =
-				store.ResourceMutable<AnimationCatalogue>()->Buffers[entity];
+			auto *catalogue = store.ResourceMutable<AnimationCatalogue>();
+			AnimationCatalogue::BufferedClip &cached = catalogue->Buffers[entity];
 			if (!cached.Loaded || cached.Revision != source->Revision) {
+				catalogue->Revision++;
 				cached.Revision = source->Revision;
 				cached.Loaded = true;
 				cached.Clip.reset();
@@ -581,7 +634,9 @@ namespace engine::render {
 		scene::RecordClipTimeline(
 			store, name, scene::ClipTimelineFromMarkers(clip.Duration(), clip.Data().Markers)
 		);
-		store.ResourceMutable<AnimationCatalogue>()->Clips.insert_or_assign(name.Id(), std::move(clip));
+		auto *catalogue = store.ResourceMutable<AnimationCatalogue>();
+		catalogue->Revision++;
+		catalogue->Clips.insert_or_assign(name.Id(), std::move(clip));
 		return true;
 	}
 
@@ -596,7 +651,7 @@ namespace engine::render {
 
 	size_t EvaluateAnimations(ecs::Store &store) {
 		size_t written = 0, sampled = 0;
-		uint64_t evaluated = 0;
+		uint64_t evaluated = 0, reused = 0;
 		auto *history = store.ResourceMutable<scene::PoseCadenceHistory>();
 		if (history != nullptr) {
 			std::erase_if(history->Poses, [&](const auto &entry) {
@@ -616,6 +671,9 @@ namespace engine::render {
 				return store.Get<scene::AnimationTrackLayer>(entry.first) == nullptr;
 			});
 			std::erase_if(catalogue->Inertial, [&](const auto &entry) {
+				return store.Get<scene::Animator>(entry.first) == nullptr;
+			});
+			std::erase_if(catalogue->Kept, [&](const auto &entry) {
 				return store.Get<scene::Animator>(entry.first) == nullptr;
 			});
 		}
@@ -641,204 +699,242 @@ namespace engine::render {
 		std::vector<ecs::Entity> bones;
 		std::vector<core::CFrame> posed;
 		std::vector<ecs::Entity> trackRows;
+		KeptPose::Source source;
 		// A rig in storage, neither in Workspace nor in a ViewportFrame, is
 		// never shown, so its tracks are not sampled.
-		store.Query<const scene::Animator>().Without<scene::Unpresented>().Each([&](ecs::Entity animator,
-																					const scene::Animator
-																						&driver) {
-			const ecs::Entity rig = scene::RigFor(store, animator);
-			const scene::Skeleton *skeleton = store.Get<scene::Skeleton>(rig);
-			if (skeleton == nullptr || !std::isfinite(skeleton->PoseScale) || skeleton->PoseScale <= 0) {
-				return;
-			}
-
-			// An authored policy wins; a character without one samples at its
-			// tier's cadence through the same admission.
-			const auto *policy = PolicyFor(store, animator, rig);
-			std::optional<scene::UpdateCadence> tiered;
-			if (policy == nullptr && (tiered = scene::CharacterPoseCadence(store, animator)))
-				policy = &*tiered;
-			scene::DomainCadenceState *cadenceState = nullptr;
-			scene::CadenceDecision admission;
-			if (policy != nullptr && scene::ValidUpdateCadence(*policy)) {
-				if (history == nullptr) {
-					store.SetResource(scene::PoseCadenceHistory{});
-					history = store.ResourceMutable<scene::PoseCadenceHistory>();
+		store.Query<const scene::Animator>().Without<scene::Unpresented>().Each(
+			[&](ecs::Entity animator, const scene::Animator &driver) {
+				const ecs::Entity rig = scene::RigFor(store, animator);
+				const scene::Skeleton *skeleton = store.Get<scene::Skeleton>(rig);
+				if (skeleton == nullptr || !std::isfinite(skeleton->PoseScale) || skeleton->PoseScale <= 0) {
+					return;
 				}
-				auto found = history->Poses.find(animator);
-				if (found == history->Poses.end() &&
-					history->Poses.size() < scene::PoseCadenceHistory::MAXIMUM_POSES)
-					found = history->Poses.try_emplace(animator).first;
-				if (found == history->Poses.end()) {
-					history->CapacityRefused++;
-				} else {
-					cadenceState = &found->second;
-					uint32_t critical = 0;
-					if (PlayerOwnedAny(store, animator, rig, policy->Owner, player))
-						critical |= static_cast<uint32_t>(scene::UpdateCriticality::PlayerOwned);
-					if (!driver.EvaluationThrottled || driver.RootMotion)
-						critical |= static_cast<uint32_t>(scene::UpdateCriticality::Required);
-					admission = scene::CadenceDue(
-						*policy,
-						*cadenceState,
-						scene::UpdateDomain::VisualPose,
-						store.Time().Tick,
-						policy->Revision,
-						critical
-					);
-					history->MaximumAgeTicks = std::max(history->MaximumAgeTicks, admission.AgeTicks);
-					// Full-fidelity poses remain responsive to edits between fixed ticks.
-					const bool fullFidelity =
-						admission.CriticalReasons != 0 ||
-						policy->Domains[static_cast<size_t>(scene::UpdateDomain::VisualPose)].IntervalTicks ==
-							1 ||
-						!policy->Identity.IsValid();
-					if (!admission.Due && !fullFidelity) {
-						history->Skipped++;
+
+				// An authored policy wins; a character without one samples at its
+				// tier's cadence through the same admission.
+				const auto *policy = PolicyFor(store, animator, rig);
+				std::optional<scene::UpdateCadence> tiered;
+				if (policy == nullptr && (tiered = scene::CharacterPoseCadence(store, animator)))
+					policy = &*tiered;
+				scene::DomainCadenceState *cadenceState = nullptr;
+				scene::CadenceDecision admission;
+				if (policy != nullptr && scene::ValidUpdateCadence(*policy)) {
+					if (history == nullptr) {
+						store.SetResource(scene::PoseCadenceHistory{});
+						history = store.ResourceMutable<scene::PoseCadenceHistory>();
+					}
+					auto found = history->Poses.find(animator);
+					if (found == history->Poses.end() &&
+						history->Poses.size() < scene::PoseCadenceHistory::MAXIMUM_POSES)
+						found = history->Poses.try_emplace(animator).first;
+					if (found == history->Poses.end()) {
+						history->CapacityRefused++;
+					} else {
+						cadenceState = &found->second;
+						uint32_t critical = 0;
+						if (PlayerOwnedAny(store, animator, rig, policy->Owner, player))
+							critical |= static_cast<uint32_t>(scene::UpdateCriticality::PlayerOwned);
+						if (!driver.EvaluationThrottled || driver.RootMotion)
+							critical |= static_cast<uint32_t>(scene::UpdateCriticality::Required);
+						admission = scene::CadenceDue(
+							*policy,
+							*cadenceState,
+							scene::UpdateDomain::VisualPose,
+							store.Time().Tick,
+							policy->Revision,
+							critical
+						);
+						history->MaximumAgeTicks = std::max(history->MaximumAgeTicks, admission.AgeTicks);
+						// Full-fidelity poses remain responsive to edits between fixed ticks.
+						const bool fullFidelity =
+							admission.CriticalReasons != 0 ||
+							policy->Domains[static_cast<size_t>(scene::UpdateDomain::VisualPose)]
+									.IntervalTicks == 1 ||
+							!policy->Identity.IsValid();
+						if (!admission.Due && !fullFidelity) {
+							history->Skipped++;
+							return;
+						}
+					}
+				}
+
+				tracks.clear();
+				localClips.clear();
+				bool missingClip = false;
+				bool previewed = false;
+				if (!store.HasResource<AnimationCatalogue>()) store.SetResource(AnimationCatalogue{});
+				const AnimationCatalogue::AnimatorMembers *members =
+					MembersOf(store, *store.ResourceMutable<AnimationCatalogue>(), animator, rig);
+				const auto eachTrack = [&](ecs::Entity entity) {
+					const scene::AnimationTrack *track = store.Get<scene::AnimationTrack>(entity);
+					if (track != nullptr && preview != nullptr) {
+						const auto found = preview->Tracks.find(entity);
+						if (found != preview->Tracks.end()) {
+							track = &found->second;
+							previewed = true;
+						}
+					}
+					const bool local = track != nullptr && scene::LocalAnimationTrack(store, entity);
+					// Stopped or not, a local track holds its clip: the authority's
+					// copy of it stays hidden while this client's has faded out.
+					if (local && track->Clip != ecs::NULL_ENTITY) localClips.push_back(track->Clip);
+					if (track == nullptr || !track->Playing || track->Clip == ecs::NULL_ENTITY) {
 						return;
 					}
-				}
-			}
-
-			tracks.clear();
-			localClips.clear();
-			bool missingClip = false;
-			bool previewed = false;
-			if (!store.HasResource<AnimationCatalogue>()) store.SetResource(AnimationCatalogue{});
-			const AnimationCatalogue::AnimatorMembers *members =
-				MembersOf(store, *store.ResourceMutable<AnimationCatalogue>(), animator, rig);
-			const auto eachTrack = [&](ecs::Entity entity) {
-				const scene::AnimationTrack *track = store.Get<scene::AnimationTrack>(entity);
-				if (track != nullptr && preview != nullptr) {
-					const auto found = preview->Tracks.find(entity);
-					if (found != preview->Tracks.end()) {
-						track = &found->second;
-						previewed = true;
+					const scene::AnimationClip *reference = store.Get<scene::AnimationClip>(track->Clip);
+					if (reference == nullptr || !scene::ClipFitsRig(*reference, *skeleton)) {
+						return;
 					}
-				}
-				const bool local = track != nullptr && scene::LocalAnimationTrack(store, entity);
-				// Stopped or not, a local track holds its clip: the authority's
-				// copy of it stays hidden while this client's has faded out.
-				if (local && track->Clip != ecs::NULL_ENTITY) localClips.push_back(track->Clip);
-				if (track == nullptr || !track->Playing || track->Clip == ecs::NULL_ENTITY) {
-					return;
-				}
-				const scene::AnimationClip *reference = store.Get<scene::AnimationClip>(track->Clip);
-				if (reference == nullptr || !scene::ClipFitsRig(*reference, *skeleton)) {
-					return;
-				}
-				const assets::PlayableClip *clip = reference->Buffer != ecs::NULL_ENTITY
-													   ? FindBufferedAnimation(store, reference->Buffer)
-													   : FindAnimation(store, reference->Asset);
-				if (clip != nullptr) {
-					tracks.push_back(PlayingTrack{track, clip, CompiledTrackMask(store, entity, rig), local});
+					const assets::PlayableClip *clip = reference->Buffer != ecs::NULL_ENTITY
+														   ? FindBufferedAnimation(store, reference->Buffer)
+														   : FindAnimation(store, reference->Asset);
+					if (clip != nullptr) {
+						tracks.push_back(
+							{track,
+							 clip,
+							 CompiledTrackMask(store, entity, rig),
+							 local,
+							 entity,
+							 ClipTime(*track, *clip),
+							 std::clamp(track->Weight, 0.0f, 1.0f)}
+						);
+					} else {
+						missingClip = true;
+					}
+				};
+				if (members != nullptr) {
+					for (const ecs::Entity entity : members->Tracks)
+						eachTrack(entity);
 				} else {
-					missingClip = true;
+					store.EachDescendant(animator, eachTrack);
 				}
-			};
-			if (members != nullptr) {
-				for (const ecs::Entity entity : members->Tracks)
-					eachTrack(entity);
-			} else {
-				store.EachDescendant(animator, eachTrack);
-			}
-			// A predicting client's own tracks stand in for the authority's
-			// tracks of the same clips, which arrive a round trip late.
-			if (!localClips.empty()) {
-				std::erase_if(tracks, [&](const PlayingTrack &playing) {
-					return !playing.Local &&
-						   std::ranges::find(localClips, playing.State->Clip) != localClips.end();
-				});
-			}
-			// With only clips whose content is not here, the bones stay as they
-			// are until it arrives. One such clip among others does not stop the
-			// rest of them.
-			if (missingClip && cadenceState != nullptr) history->Unavailable++;
-			if (missingClip && tracks.empty()) return;
-
-			sampled += tracks.size();
-			const float rootMotion =
-				driver.RootMotion ? std::clamp(driver.RootMotionWeight, 0.0f, 1.0f) : 0.0f;
-			bones.clear();
-			const auto eachBone = [&](ecs::Entity entity) {
-				const scene::Bone *bone = store.Get<scene::Bone>(entity);
-				if (bone != nullptr && bone->Joint < skeleton->JointCount) bones.push_back(entity);
-			};
-			if (members != nullptr) {
-				for (const ecs::Entity entity : members->Bones)
-					eachBone(entity);
-			} else {
-				store.EachDescendant(rig, eachBone);
-			}
-			const auto poseAt = [&](size_t bone, float back) {
-				core::CFrame pose =
-					PoseOf(store.Get<scene::Bone>(bones[bone])->Joint, tracks, rootMotion, back);
-				pose.Position = pose.Position * skeleton->PoseScale;
-				return pose;
-			};
-			posed.resize(bones.size());
-			for (size_t bone = 0; bone < bones.size(); bone++)
-				posed[bone] = poseAt(bone, 0.0f);
-
-			auto &samples = store.ResourceMutable<scene::AnimatorSamples>()->Animators[animator];
-			SampleCurves(tracks, skeleton->PoseScale, samples);
-
-			// Every track is asked, playing or not: a stop is a transition too.
-			auto *catalogue = store.ResourceMutable<AnimationCatalogue>();
-			trackRows.clear();
-			if (members != nullptr)
-				trackRows = members->Tracks;
-			else
-				store.EachDescendant(animator, [&](ecs::Entity entity) {
-					if (store.Has<scene::AnimationTrack>(entity)) trackRows.push_back(entity);
-				});
-			if (!previewed && CarriesInertia(store, trackRows)) {
-				InertialPose &carried = catalogue->Inertial[animator];
-				const float asked = TransitionAsked(store, carried, trackRows);
-				ApplyInertia(carried, bones, posed, store.Time().Elapsed, asked, poseAt);
-				CarryCurves(carried, samples.Curves, store.Time().Elapsed);
-			} else {
-				catalogue->Inertial.erase(animator);
-			}
-
-			for (size_t bone = 0; bone < bones.size(); bone++) {
-				const ecs::Entity entity = bones[bone];
-				const core::CFrame &pose = posed[bone];
-				// A pose a script wrote covers the animation until the next tick.
-				const auto covered = scripted->Bones.find(entity);
-				if (covered != scripted->Bones.end() && !previewed) {
-					scene::ScriptedPoses::Pose &over = covered->second;
-					const uint64_t tick = store.Time().Tick;
-					if (!over.Evaluated) over.Tick = tick;
-					if (over.Tick == tick) {
-						over.Animated = pose;
-						over.Evaluated = true;
-						continue;
-					}
-					scripted->Bones.erase(covered);
+				// A predicting client's own tracks stand in for the authority's
+				// tracks of the same clips, which arrive a round trip late.
+				if (!localClips.empty()) {
+					std::erase_if(tracks, [&](const PlayingTrack &playing) {
+						return !playing.Local &&
+							   std::ranges::find(localClips, playing.State->Clip) != localClips.end();
+					});
 				}
+				// With only clips whose content is not here, the bones stay as they
+				// are until it arrives. One such clip among others does not stop the
+				// rest of them.
+				if (missingClip && cadenceState != nullptr) history->Unavailable++;
+				if (missingClip && tracks.empty()) return;
+
+				const float rootMotion =
+					driver.RootMotion ? std::clamp(driver.RootMotionWeight, 0.0f, 1.0f) : 0.0f;
+				bones.clear();
+				const auto eachBone = [&](ecs::Entity entity) {
+					const scene::Bone *bone = store.Get<scene::Bone>(entity);
+					if (bone != nullptr && bone->Joint < skeleton->JointCount) bones.push_back(entity);
+				};
+				if (members != nullptr) {
+					for (const ecs::Entity entity : members->Bones)
+						eachBone(entity);
+				} else {
+					store.EachDescendant(rig, eachBone);
+				}
+				const auto poseAt = [&](size_t bone, float back) {
+					core::CFrame pose =
+						PoseOf(store.Get<scene::Bone>(bones[bone])->Joint, tracks, rootMotion, back);
+					pose.Position = pose.Position * skeleton->PoseScale;
+					return pose;
+				};
+				// Every track is asked, playing or not: a stop is a transition too.
+				auto *catalogue = store.ResourceMutable<AnimationCatalogue>();
+				trackRows.clear();
+				if (members != nullptr)
+					trackRows = members->Tracks;
+				else
+					store.EachDescendant(animator, [&](ecs::Entity entity) {
+						if (store.Has<scene::AnimationTrack>(entity)) trackRows.push_back(entity);
+					});
+				const bool carries = !previewed && CarriesInertia(store, trackRows);
+				auto &sampledAnimators = store.ResourceMutable<scene::AnimatorSamples>()->Animators;
+				// A previewed track is not its row, so its pose is never kept.
 				if (previewed) {
-					preview->Poses.insert_or_assign(entity, pose);
-					written++;
-				} else if (!Same(pose, store.Get<scene::Bone>(entity)->Transform)) {
-					store.GetMutable<scene::Bone>(entity)->Transform = pose;
-					written++;
+					catalogue->Kept.erase(animator);
+				} else {
+					SourceOf(
+						store,
+						catalogue->Revision,
+						tracks,
+						trackRows,
+						bones,
+						rootMotion,
+						skeleton->PoseScale,
+						carries,
+						source
+					);
+				}
+				KeptPose *kept = previewed ? nullptr : &catalogue->Kept[animator];
+				if (kept != nullptr && kept->Posed.size() == bones.size() && kept->From == source &&
+					sampledAnimators.contains(animator)) {
+					posed = kept->Posed;
+					reused++;
+				} else {
+					sampled += tracks.size();
+					posed.resize(bones.size());
+					for (size_t bone = 0; bone < bones.size(); bone++)
+						posed[bone] = poseAt(bone, 0.0f);
+
+					scene::AnimatorSample &samples = sampledAnimators[animator];
+					SampleCurves(tracks, skeleton->PoseScale, samples);
+					if (carries) {
+						InertialPose &carried = catalogue->Inertial[animator];
+						const float asked = TransitionAsked(store, carried, trackRows);
+						ApplyInertia(carried, bones, posed, store.Time().Elapsed, asked, poseAt);
+						CarryCurves(carried, samples.Curves, store.Time().Elapsed);
+					} else {
+						catalogue->Inertial.erase(animator);
+					}
+					if (kept != nullptr) {
+						std::swap(kept->From, source);
+						kept->Posed = posed;
+					}
+				}
+
+				for (size_t bone = 0; bone < bones.size(); bone++) {
+					const ecs::Entity entity = bones[bone];
+					const core::CFrame &pose = posed[bone];
+					// A pose a script wrote covers the animation until the next tick.
+					const auto covered = scripted->Bones.find(entity);
+					if (covered != scripted->Bones.end() && !previewed) {
+						scene::ScriptedPoses::Pose &over = covered->second;
+						const uint64_t tick = store.Time().Tick;
+						if (!over.Evaluated) over.Tick = tick;
+						if (over.Tick == tick) {
+							over.Animated = pose;
+							over.Evaluated = true;
+							continue;
+						}
+						scripted->Bones.erase(covered);
+					}
+					if (previewed) {
+						preview->Poses.insert_or_assign(entity, pose);
+						written++;
+					} else if (!Same(pose, store.Get<scene::Bone>(entity)->Transform)) {
+						store.GetMutable<scene::Bone>(entity)->Transform = pose;
+						written++;
+					}
+				}
+				evaluated++;
+				// A pose short of a clip is not a finished update.
+				if (cadenceState != nullptr && admission.Due && !missingClip) {
+					if (admission.CriticalReasons != 0 && cadenceState->CriticalReasons == 0)
+						history->Promotions++;
+					(void)scene::CommitUpdate(
+						*cadenceState, admission, store.Time().Tick, policy->Revision, policy->Revision, true
+					);
 				}
 			}
-			evaluated++;
-			// A pose short of a clip is not a finished update.
-			if (cadenceState != nullptr && admission.Due && !missingClip) {
-				if (admission.CriticalReasons != 0 && cadenceState->CriticalReasons == 0)
-					history->Promotions++;
-				(void)scene::CommitUpdate(
-					*cadenceState, admission, store.Time().Tick, policy->Revision, policy->Revision, true
-				);
-			}
-		});
+		);
 		if (history != nullptr) history->Evaluated = evaluated;
 		core::FrameGraph::Count(
 			"animators posed", core::ProfileCategory::Animation, static_cast<double>(evaluated)
 		);
+		core::FrameGraph::Count("poses kept", core::ProfileCategory::Animation, static_cast<double>(reused));
 		core::FrameGraph::Count(
 			"tracks sampled", core::ProfileCategory::Animation, static_cast<double>(sampled)
 		);

@@ -338,6 +338,7 @@ namespace engine::script {
 				return false;
 			}
 		}
+		ENGINE_PROFILE_CAT("bind character controller", core::ProfileCategory::Script);
 		std::string error;
 		// A rebind requires the edited sources again rather than handing back
 		// the modules the runtime cached the first time.
@@ -370,10 +371,18 @@ namespace engine::script {
 	bool CharacterControllerBinding::Animate(const CharacterAnimateFrame &frame) {
 		Runtime *runtime = Luau();
 		if (runtime == nullptr || !Bound) return false;
-		if (std::find(Animated.begin(), Animated.end(), frame.Humanoid) == Animated.end())
-			Animated.push_back(frame.Humanoid);
 		std::string error;
-		if (runtime->AnimateCharacter(frame, error)) return true;
+		bool animated;
+		if (std::find(Animated.begin(), Animated.end(), frame.Humanoid) == Animated.end()) {
+			// The first of a world builds the default clips and compiles the
+			// graph, and each loads its own tracks.
+			ENGINE_PROFILE_CAT("set up character animation", core::ProfileCategory::Animation);
+			Animated.push_back(frame.Humanoid);
+			animated = runtime->AnimateCharacter(frame, error);
+		} else {
+			animated = runtime->AnimateCharacter(frame, error);
+		}
+		if (animated) return true;
 		Report(error);
 		return false;
 	}
@@ -459,9 +468,9 @@ namespace engine::script {
 		const float fixed = static_cast<float>(store.Time().Delta);
 		size_t stepped = 0;
 		uint32_t stalest = 0;
-		for (const Due &character : due) {
+		const auto step = [&](const Due &character) {
 			CharacterStepFrame frame;
-			if (!Build(store, character.Humanoid, character.Root, frame)) continue;
+			if (!Build(store, character.Humanoid, character.Root, frame)) return;
 			const float delta = fixed * static_cast<float>(character.Ticks);
 			frame.DeltaTime = delta;
 			frame.Tier = character.Tier;
@@ -469,7 +478,7 @@ namespace engine::script {
 			const CFrame before = frame.Frame;
 			// A dormant character only falls and lands.
 			if (bound && character.Tier != scene::SimulationTier::Dormant) {
-				if (!binding.Step(frame)) continue;
+				if (!binding.Step(frame)) return;
 			} else {
 				Fall(frame);
 			}
@@ -509,6 +518,18 @@ namespace engine::script {
 			const bool climbing = scene::CharacterStateOf(store, character.Humanoid) == ClimbingState();
 			SetClimbing(store, character.Root, climbing ? frame.Climbed : ecs::NULL_ENTITY);
 			if (frame.Moves > 0) (void)physics::PushCharacterContacts(store, frame.Last, frame.LastRequested);
+		};
+		{
+			ENGINE_PROFILE_CAT("step characters", core::ProfileCategory::Script);
+			for (const Due &character : due) {
+				if (store.Has<scene::CharacterRoot>(character.Root)) {
+					step(character);
+					continue;
+				}
+				// Its first step also makes the rows a character is committed to.
+				ENGINE_PROFILE_CAT("first step of a character", core::ProfileCategory::Script);
+				step(character);
+			}
 		}
 
 		// Outside the walk: a structural change per root that lacked the tag.
@@ -572,8 +593,11 @@ namespace engine::script {
 				frames.push_back(frame);
 			}
 		);
-		for (const CharacterAnimateFrame &frame : frames)
-			binding.Animate(frame);
+		{
+			ENGINE_PROFILE_CAT("animate characters", core::ProfileCategory::Script);
+			for (const CharacterAnimateFrame &frame : frames)
+				binding.Animate(frame);
+		}
 		core::Metrics::SetGauge(
 			"character.animate.microseconds",
 			std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count()

@@ -10,7 +10,7 @@
 # reason the content origin can link it alone and remain a program with no
 # simulation in it.
 #
-# Both vendors are VENDOR rather than VENDOR_PUBLIC, so neither `blake3.h` nor
+# Every vendor is VENDOR rather than VENDOR_PUBLIC, so neither `blake3.h` nor
 # any Crypto++ header reaches a public header and no consumer of this module
 # inherits one. `ContentHash`, `PublicKey` and `SignatureBytes` are plain byte
 # arrays of our own and say nothing about what produced them.
@@ -29,7 +29,13 @@ mono_add_library(assets
 	VENDOR
 		Vendor::blake3
 		Vendor::cryptopp
+		# The archives inside a program that ships as one file.
+		Vendor::miniz
 )
+if(TARGET test_assets)
+	# The suite writes such an archive.
+	target_link_libraries(test_assets PRIVATE Vendor::miniz)
+endif()
 
 option(MONO_FUZZ_SHADER "Build the cooked shader parser with libFuzzer and sanitizers" OFF)
 if(MONO_FUZZ_SHADER)

@@ -1,3 +1,4 @@
+#include <engine/assets/Bundle.hpp>
 #include <engine/assets/Packaged.hpp>
 #include <engine/core/Paths.hpp>
 
@@ -32,6 +33,18 @@ namespace engine::assets {
 			if (!std::filesystem::is_regular_file(path, error)) return std::nullopt;
 			return path;
 		}
+
+		// The name of a file inside a program that ships as one file. `PackagedRoot` answers
+		// the assets folder there, so any other root was a folder somebody named.
+		std::optional<std::string>
+		BundledName(const std::filesystem::path &root, std::string_view name, DeliveryProfile profile) {
+			if (root != core::Paths::Assets() || !IsPackagedName(name) || !StaysInside(name))
+				return std::nullopt;
+			if (profile != DeliveryProfile::Base && SplitVariant(name).Profile == DeliveryProfile::Base)
+				if (std::string variant = VariantName(profile, name); HasBundledDemo(variant)) return variant;
+			if (!HasBundledDemo(name)) return std::nullopt;
+			return std::string(name);
+		}
 	}
 
 	bool IsPackagedName(std::string_view name) {
@@ -60,10 +73,17 @@ namespace engine::assets {
 		return FileOf(root, name);
 	}
 
+	bool HasPackaged(const std::filesystem::path &root, std::string_view name, DeliveryProfile profile) {
+		return FindPackaged(root, name, profile) || BundledName(root, name, profile);
+	}
+
 	std::optional<std::vector<std::byte>>
 	ReadPackaged(const std::filesystem::path &root, std::string_view name, DeliveryProfile profile) {
 		const std::optional<std::filesystem::path> path = FindPackaged(root, name, profile);
-		if (!path) return std::nullopt;
+		if (!path) {
+			const std::optional<std::string> bundled = BundledName(root, name, profile);
+			return bundled ? ReadBundledDemo(*bundled) : std::nullopt;
+		}
 		std::error_code error;
 		const uintmax_t size = std::filesystem::file_size(*path, error);
 		if (error) return std::nullopt;

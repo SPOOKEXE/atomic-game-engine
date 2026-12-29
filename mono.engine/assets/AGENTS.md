@@ -119,6 +119,14 @@ Each is a unit shape about its origin, from -0.5 to +0.5, since the renderer fol
   from a server, so it is checked before it touches the disk.
 - `IsPackagedName` also answers for `@profile/demoassets/`. Code that refuses the prefix must use it, never a compare.
 
+## A program that ships as one file
+
+- `Bundle.hpp` is its reading half and `mono.build/Bundle.cmake` the packing half. `OpenBundle` unpacks the small files
+  once a version and moves `core::Paths::Assets` there, so no other code knows whether a program was one file.
+- Demo assets stay inside the program, so `FindPackaged` finds no file there. Ask `HasPackaged` and read with
+  `ReadPackaged`.
+- The unpacked folder may be deleted at any time. Write nothing there that cannot be written again.
+
 ## Forms, kinds and policy
 
 - `ContentForm.cpp` has the only extension table: form, kind and whether it is a source. Add no second one. Derive

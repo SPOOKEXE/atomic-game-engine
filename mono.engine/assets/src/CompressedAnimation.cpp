@@ -52,14 +52,27 @@ namespace engine::assets {
 			return frame;
 		}
 
-		// The farthest a joint and the three points held off it land apart.
-		float Apart(const CFrame &one, const CFrame &other, float shell) {
-			float worst = (one.Position - other.Position).Magnitude();
-			for (const Vector3 &axis : {Vector3{shell, 0, 0}, Vector3{0, shell, 0}, Vector3{0, 0, shell}})
-				worst = std::max(
-					worst, (one.PointToWorldSpace(axis) - other.PointToWorldSpace(axis)).Magnitude()
-				);
+		// A number as it reads back once stored in `bits`.
+		float Through(float value, float low, float span, uint8_t bits) {
+			return Restore(Quantise(value, low, span, bits), low, span, bits);
+		}
+
+		// The farthest a point of one set lands from the same point of another, squared.
+		float FarthestApart(const std::array<Vector3, 4> &one, const std::array<Vector3, 4> &other) {
+			float worst = (one[0] - other[0]).MagnitudeSquared();
+			for (size_t point = 1; point < one.size(); point++)
+				worst = std::max(worst, (one[point] - other[point]).MagnitudeSquared());
 			return worst;
+		}
+
+		// A joint and the three points held `shell` off it.
+		std::array<Vector3, 4> PointsOf(const CFrame &frame, float shell) {
+			return {
+				frame.Position,
+				frame.PointToWorldSpace({shell, 0, 0}),
+				frame.PointToWorldSpace({0, shell, 0}),
+				frame.PointToWorldSpace({0, 0, shell})
+			};
 		}
 
 		// Keys a second at the source's closest spacing.
@@ -105,12 +118,44 @@ namespace engine::assets {
 	}
 
 	// Reaches the private layout while a clip is being built.
+	//
+	// The bound is measured on every joint at every moment, many times over while
+	// the bits are chosen. The source's side of that never changes and most of the
+	// stored side does not either, so both are kept and only a joint whose bits
+	// moved, or that hangs from one, is placed again.
 	struct CompressionPass {
 		using Channel = CompressedAnimation::Channel;
 
-		// What each bit count costs a channel, on its own.
+		static constexpr uint8_t MOST_BITS = CompressedAnimation::MAXIMUM_BITS;
+		// A bit count no channel has.
+		static constexpr uint8_t STALE = 0xFF;
+		// Joints kept placed at once, about 7 MB. Moments past it share one row and
+		// are worked out each time they are asked for.
+		static constexpr size_t KEPT_JOINTS = 1u << 16u;
+		static constexpr size_t NO_MOMENT = std::numeric_limits<size_t>::max();
+
+		// A stored change from rest and the bits it was read back through.
+		struct Kept {
+			CFrame Change;
+			uint8_t TurnBits = STALE, MoveBits = STALE;
+
+			bool Is(const Channel &channel) const {
+				return TurnBits == channel.TurnBits && MoveBits == channel.MoveBits;
+			}
+		};
+
+		// One joint at one moment, in the source and as stored.
+		struct Posed {
+			std::array<Vector3, 4> Source;
+			Kept Stored;
+			CFrame Placed;
+			// The farthest any of its four points lands from the source's, squared.
+			float Apart = 0.0f;
+		};
+
+		// The error each bit count gives a channel on its own, below zero until asked.
 		struct Price {
-			std::array<float, CompressedAnimation::MAXIMUM_BITS + 1> Turn, Move;
+			std::array<float, MOST_BITS + 1> Turn, Move;
 			// The farthest point the channel carries.
 			float Reach = 0.0f;
 		};
@@ -119,28 +164,54 @@ namespace engine::assets {
 		const AnimationData &Clip;
 		const CompressionSettings &How;
 		CompressedAnimation Packed;
-		// Every channel's source samples, frame by frame.
+		// Every channel's source samples, and the same read back, frame by frame.
 		std::vector<std::vector<CFrame>> Samples;
+		std::vector<std::vector<Kept>> Frames;
 		std::vector<Price> Prices;
+		// The channel driving each joint, or -1.
+		std::vector<int> Drives;
+		// When the bound is measured, the joints placed at each, and the moment every
+		// row of them holds.
+		std::vector<float> Times;
+		std::vector<Posed> Poses;
+		std::vector<size_t> Owners;
+		// The moment that last broke the bound: the likeliest to break it again.
+		size_t Suspect = NO_MOMENT;
+		// Working space for one moment.
+		std::vector<CFrame> Offsets, Placed;
+		std::vector<uint8_t> Moved;
 
-		// Samples at one rate and works out every channel's range.
+		CompressionPass(
+			std::span<const MeshJoint> rig, const AnimationData &clip, const CompressionSettings &how
+		)
+			: Rig(rig), Clip(clip), How(how), Prices(clip.Channels.size()), Drives(rig.size(), -1),
+			  Offsets(rig.size()), Placed(rig.size()), Moved(rig.size()) {
+			std::vector<float> reach(rig.size(), how.ShellDistance);
+			for (size_t joint = rig.size(); joint-- > 0;)
+				if (rig[joint].Parent != MeshJoint::NO_PARENT)
+					reach[rig[joint].Parent] = std::max(
+						reach[rig[joint].Parent], reach[joint] + rig[joint].Rest.Position.Magnitude()
+					);
+			for (size_t index = 0; index < clip.Channels.size(); index++) {
+				Drives[clip.Channels[index].Joint] = static_cast<int>(index);
+				Prices[index].Reach = reach[clip.Channels[index].Joint];
+			}
+		}
+
+		// Samples at one rate and works out every channel's range. Every channel
+		// starts at the most bits.
 		void Measure(uint32_t frames, float step) {
 			Packed = {};
 			Packed.Length = Clip.Duration;
 			Packed.Frames = frames;
 			Packed.Step = step;
-			Packed.Markers = Clip.Markers;
-			for (const AnimationCurve &curve : Clip.Curves)
-				Packed.Curves.push_back(Straightened(curve));
 			Samples.clear();
-			Price endless;
-			endless.Turn.fill(std::numeric_limits<float>::max());
-			endless.Move.fill(std::numeric_limits<float>::max());
-			Prices.assign(Clip.Channels.size(), endless);
 			for (const AnimationChannel &source : Clip.Channels) {
 				Channel channel;
 				channel.Joint = source.Joint;
+				channel.TurnBits = channel.MoveBits = MOST_BITS;
 				std::vector<CFrame> &samples = Samples.emplace_back();
+				samples.reserve(frames);
 				std::array<float, 4> nearest;
 				nearest.fill(1.0f);
 				for (uint32_t frame = 0; frame < frames; frame++) {
@@ -168,7 +239,7 @@ namespace engine::assets {
 							: frame > 0 && glm::dot(sample.Rotation(), samples[frame - 1].Rotation()) < 0.0f;
 					if (flip) sample = CFrame(sample.Position, -sample.Rotation());
 					const std::array<float, 4> turn = TurnOf(sample);
-					const std::array<float, 3> move{sample.Position.X, sample.Position.Y, sample.Position.Z};
+					const std::array<float, 3> move = MoveOf(sample);
 					for (size_t axis = 0; axis < 4; axis++) {
 						channel.TurnLow[axis] = std::min(channel.TurnLow[axis], turn[axis]);
 						high[axis] = std::max(high[axis], turn[axis]);
@@ -185,75 +256,61 @@ namespace engine::assets {
 				if (channel.Left < 4) channel.TurnLow[channel.Left] = channel.TurnSpan[channel.Left] = 0.0f;
 				Packed.Channels.push_back(channel);
 			}
-		}
-
-		// Tries every bit count on every channel alone.
-		void Appraise() {
-			std::vector<float> reach(Rig.size(), How.ShellDistance);
-			for (size_t joint = Rig.size(); joint-- > 0;)
-				if (Rig[joint].Parent != MeshJoint::NO_PARENT)
-					reach[Rig[joint].Parent] = std::max(
-						reach[Rig[joint].Parent], reach[joint] + Rig[joint].Rest.Position.Magnitude()
-					);
-			for (size_t index = 0; index < Packed.Channels.size(); index++) {
-				const Channel &channel = Packed.Channels[index];
-				Price &price = Prices[index];
-				price.Turn.fill(0.0f);
-				price.Move.fill(0.0f);
-				price.Reach = reach[channel.Joint];
-				for (uint8_t bits = 0; bits <= CompressedAnimation::MAXIMUM_BITS; bits++)
-					for (const CFrame &sample : Samples[index]) {
-						std::array<float, 4> turn = TurnOf(sample);
-						for (size_t axis = 0; axis < 4; axis++)
-							turn[axis] = Restore(
-								Quantise(turn[axis], channel.TurnLow[axis], channel.TurnSpan[axis], bits),
-								channel.TurnLow[axis],
-								channel.TurnSpan[axis],
-								bits
-							);
-						const CFrame turned = Assemble(turn, channel.Left, {});
-						// How far the farthest carried point moves, from the difference
-						// of the two quaternions: a dot product rounds small turns away.
-						const std::array<float, 4> one = TurnOf(sample), other = TurnOf(turned);
-						float apart = 0.0f, across = 0.0f;
-						for (size_t axis = 0; axis < 4; axis++) {
-							apart += (one[axis] - other[axis]) * (one[axis] - other[axis]);
-							across += (one[axis] + other[axis]) * (one[axis] + other[axis]);
-						}
-						price.Turn[bits] = std::max(
-							price.Turn[bits], 2.0f * price.Reach * std::sqrt(std::min(apart, across))
-						);
-						const std::array<float, 3> move{
-							sample.Position.X, sample.Position.Y, sample.Position.Z
-						};
-						float square = 0.0f;
-						for (size_t axis = 0; axis < 3; axis++) {
-							const float back = Restore(
-								Quantise(move[axis], channel.MoveLow[axis], channel.MoveSpan[axis], bits),
-								channel.MoveLow[axis],
-								channel.MoveSpan[axis],
-								bits
-							);
-							square += (back - move[axis]) * (back - move[axis]);
-						}
-						price.Move[bits] = std::max(price.Move[bits], std::sqrt(square));
-					}
+			Frames.assign(Clip.Channels.size(), std::vector<Kept>(frames));
+			for (Price &price : Prices) {
+				price.Turn.fill(-1.0f);
+				price.Move.fill(-1.0f);
 			}
+			GatherMoments();
+			const size_t rows = std::min(Times.size(), std::max<size_t>(1, KEPT_JOINTS / Rig.size()));
+			Poses.assign(rows * Rig.size(), Posed{});
+			Owners.assign(rows, NO_MOMENT);
+			Suspect = NO_MOMENT;
 		}
 
-		// Gives each channel the fewest bits whose own error is within `share`,
-		// and stores the frames that way.
-		void Pack(float share) {
-			const auto fewest = [share](const auto &errors) {
+		// Gives each channel the fewest bits whose own error is within `share`.
+		void Allot(float share) {
+			const auto fewest = [share](const auto &price) {
 				uint8_t bits = 0;
-				while (bits < CompressedAnimation::MAXIMUM_BITS && errors[bits] > share)
+				while (bits < MOST_BITS && price(bits) > share)
 					bits++;
 				return bits;
 			};
 			for (size_t index = 0; index < Packed.Channels.size(); index++) {
-				Packed.Channels[index].TurnBits = fewest(Prices[index].Turn);
-				Packed.Channels[index].MoveBits = fewest(Prices[index].Move);
+				Channel &channel = Packed.Channels[index];
+				channel.TurnBits = fewest([&](uint8_t bits) { return TurnPrice(index, bits); });
+				channel.MoveBits = fewest([&](uint8_t bits) { return MovePrice(index, bits); });
 			}
+		}
+
+		// Every channel's bits, to tell two allotments apart.
+		std::vector<uint8_t> Allotted() const {
+			std::vector<uint8_t> bits;
+			bits.reserve(Packed.Channels.size() * 2);
+			for (const Channel &channel : Packed.Channels) {
+				bits.push_back(channel.TurnBits);
+				bits.push_back(channel.MoveBits);
+			}
+			return bits;
+		}
+
+		// Whether every joint is inside the bound at every moment. Stops at the first
+		// that is not.
+		bool Inside() {
+			const auto strays = [this](size_t moment) {
+				return !(std::sqrt(ApartAt(moment)) <= How.MaximumError);
+			};
+			if (Suspect != NO_MOMENT && strays(Suspect)) return false;
+			for (size_t moment = 0; moment < Times.size(); moment++)
+				if (moment != Suspect && strays(moment)) {
+					Suspect = moment;
+					return false;
+				}
+			return true;
+		}
+
+		// Stores the frames with the bits allotted.
+		void Pack() {
 			Packed.Arrange();
 			uint64_t cursor = 0;
 			const auto put = [&](uint32_t value, uint8_t bits) {
@@ -267,7 +324,7 @@ namespace engine::assets {
 					const Channel &channel = Packed.Channels[index];
 					const CFrame &sample = Samples[index][frame];
 					const std::array<float, 4> turn = TurnOf(sample);
-					const std::array<float, 3> move{sample.Position.X, sample.Position.Y, sample.Position.Z};
+					const std::array<float, 3> move = MoveOf(sample);
 					for (size_t axis = 0; axis < 4; axis++)
 						if (axis != channel.Left)
 							put(Quantise(
@@ -285,19 +342,158 @@ namespace engine::assets {
 				}
 		}
 
+	  private:
+		static std::array<float, 3> MoveOf(const CFrame &frame) {
+			return {frame.Position.X, frame.Position.Y, frame.Position.Z};
+		}
+
+		// What `Decode` reads back once a sample's turn is stored in `bits`.
+		static CFrame
+		TurnThrough(const Channel &channel, const CFrame &sample, uint8_t bits, const Vector3 &move) {
+			std::array<float, 4> turn = TurnOf(sample);
+			for (size_t axis = 0; axis < 4; axis++)
+				turn[axis] = axis == channel.Left
+								 ? 0.0f
+								 : Through(turn[axis], channel.TurnLow[axis], channel.TurnSpan[axis], bits);
+			return Assemble(turn, channel.Left, move);
+		}
+
+		static std::array<float, 3> MoveThrough(const Channel &channel, const CFrame &sample, uint8_t bits) {
+			std::array<float, 3> move = MoveOf(sample);
+			for (size_t axis = 0; axis < 3; axis++)
+				move[axis] = Through(move[axis], channel.MoveLow[axis], channel.MoveSpan[axis], bits);
+			return move;
+		}
+
+		// How far the farthest carried point moves when a channel's turns are stored
+		// in `bits`. No share is larger than the bound, so a price past it is not
+		// worked out any further.
+		float TurnPrice(size_t index, uint8_t bits) {
+			float &price = Prices[index].Turn[bits];
+			if (price >= 0.0f) return price;
+			price = 0.0f;
+			for (const CFrame &sample : Samples[index]) {
+				const CFrame turned = TurnThrough(Packed.Channels[index], sample, bits, {});
+				// From the difference of the two quaternions: a dot product rounds
+				// small turns away.
+				const std::array<float, 4> one = TurnOf(sample), other = TurnOf(turned);
+				float apart = 0.0f, across = 0.0f;
+				for (size_t axis = 0; axis < 4; axis++) {
+					apart += (one[axis] - other[axis]) * (one[axis] - other[axis]);
+					across += (one[axis] + other[axis]) * (one[axis] + other[axis]);
+				}
+				price = std::max(price, 2.0f * Prices[index].Reach * std::sqrt(std::min(apart, across)));
+				if (price > How.MaximumError) break;
+			}
+			return price;
+		}
+
+		// The same for its moves.
+		float MovePrice(size_t index, uint8_t bits) {
+			float &price = Prices[index].Move[bits];
+			if (price >= 0.0f) return price;
+			price = 0.0f;
+			for (const CFrame &sample : Samples[index]) {
+				const std::array<float, 3> move = MoveOf(sample),
+										   back = MoveThrough(Packed.Channels[index], sample, bits);
+				float square = 0.0f;
+				for (size_t axis = 0; axis < 3; axis++)
+					square += (back[axis] - move[axis]) * (back[axis] - move[axis]);
+				price = std::max(price, std::sqrt(square));
+				if (price > How.MaximumError) break;
+			}
+			return price;
+		}
+
 		// Every stored frame, every source key and halfway between frames: where a
 		// blend of two frames strays farthest.
-		std::vector<float> Moments() const {
-			std::set<float> times;
-			for (const AnimationChannel &channel : Clip.Channels)
-				for (const AnimationKeyframe &key : channel.Keys)
-					times.insert(key.Time);
-			for (uint32_t frame = 0; frame < Packed.Frames; frame++) {
-				times.insert(Packed.TimeOf(frame));
-				if (frame + 1 < Packed.Frames)
-					times.insert(0.5f * (Packed.TimeOf(frame) + Packed.TimeOf(frame + 1)));
+		void GatherMoments() {
+			Times.clear();
+			const std::vector<AnimationKeyframe> *before = nullptr;
+			for (const AnimationChannel &channel : Clip.Channels) {
+				// A clip is mostly keyed at one set of times for every joint.
+				if (before == nullptr ||
+					!std::ranges::equal(
+						*before, channel.Keys, {}, &AnimationKeyframe::Time, &AnimationKeyframe::Time
+					))
+					for (const AnimationKeyframe &key : channel.Keys)
+						Times.push_back(key.Time);
+				before = &channel.Keys;
 			}
-			return {times.begin(), times.end()};
+			for (uint32_t frame = 0; frame < Packed.Frames; frame++) {
+				Times.push_back(Packed.TimeOf(frame));
+				if (frame + 1 < Packed.Frames)
+					Times.push_back(0.5f * (Packed.TimeOf(frame) + Packed.TimeOf(frame + 1)));
+			}
+			std::ranges::sort(Times);
+			const auto repeats = std::ranges::unique(Times);
+			Times.erase(repeats.begin(), repeats.end());
+		}
+
+		// A channel's frame read back through the bits it has now.
+		const CFrame &FrameOf(size_t index, uint32_t frame) {
+			const Channel &channel = Packed.Channels[index];
+			Kept &kept = Frames[index][frame];
+			if (!kept.Is(channel)) {
+				const CFrame &sample = Samples[index][frame];
+				const std::array<float, 3> move = MoveThrough(channel, sample, channel.MoveBits);
+				kept = {
+					TurnThrough(channel, sample, channel.TurnBits, {move[0], move[1], move[2]}),
+					channel.TurnBits,
+					channel.MoveBits
+				};
+			}
+			return kept.Change;
+		}
+
+		// What `Sample` gives at one place in time.
+		CFrame ChangeAt(size_t index, const CompressedAnimation::Between &between) {
+			if (between.Before == between.After) return FrameOf(index, between.Before);
+			return FrameOf(index, between.Before).Lerp(FrameOf(index, between.After), between.Alpha);
+		}
+
+		// The farthest any joint is from the source at one moment, squared.
+		float ApartAt(size_t moment) {
+			const size_t row = std::min(moment, Owners.size() - 1);
+			Posed *const joints = Poses.data() + row * Rig.size();
+			if (Owners[row] != moment) {
+				Owners[row] = moment;
+				SampleOffsets(Clip, Times[moment], Offsets);
+				PlaceJoints(Rig, Offsets, Placed);
+				for (size_t joint = 0; joint < Rig.size(); joint++) {
+					joints[joint].Source = PointsOf(Placed[joint], How.ShellDistance);
+					joints[joint].Stored = {};
+				}
+			}
+			const CompressedAnimation::Between between = Packed.BetweenAt(Times[moment]);
+			float worst = 0.0f;
+			for (size_t joint = 0; joint < Rig.size(); joint++) {
+				Posed &posed = joints[joint];
+				const uint16_t parent = Rig[joint].Parent;
+				const int index = Drives[joint];
+				bool moved = parent != MeshJoint::NO_PARENT && Moved[parent] != 0;
+				if (index < 0) {
+					// Held at rest, so placed once and then only with its parent.
+					if (posed.Stored.TurnBits == STALE) {
+						posed.Stored = {{}, 0, 0};
+						moved = true;
+					}
+				} else if (!posed.Stored.Is(Packed.Channels[static_cast<size_t>(index)])) {
+					const Channel &channel = Packed.Channels[static_cast<size_t>(index)];
+					posed.Stored = {
+						ChangeAt(static_cast<size_t>(index), between), channel.TurnBits, channel.MoveBits
+					};
+					moved = true;
+				}
+				Moved[joint] = moved ? 1 : 0;
+				if (moved) {
+					const CFrame local = Rig[joint].Rest * posed.Stored.Change;
+					posed.Placed = parent == MeshJoint::NO_PARENT ? local : joints[parent].Placed * local;
+					posed.Apart = FarthestApart(posed.Source, PointsOf(posed.Placed, How.ShellDistance));
+				}
+				worst = std::max(worst, posed.Apart);
+			}
+			return worst;
 		}
 	};
 
@@ -349,12 +545,17 @@ namespace engine::assets {
 
 	core::CFrame CompressedAnimation::Sample(size_t channel, float time) const {
 		const Channel &row = Channels[channel];
-		if (Frames == 1 || !(time > 0.0f)) return Decode(row, 0);
-		if (time >= Length) return Decode(row, Frames - 1);
+		const Between between = BetweenAt(time);
+		if (between.Before == between.After) return Decode(row, between.Before);
+		return Decode(row, between.Before).Lerp(Decode(row, between.After), between.Alpha);
+	}
+
+	CompressedAnimation::Between CompressedAnimation::BetweenAt(float time) const {
+		if (Frames == 1 || !(time > 0.0f)) return {0, 0, 0.0f};
+		if (time >= Length) return {Frames - 1, Frames - 1, 0.0f};
 		const uint32_t before = std::min(static_cast<uint32_t>(time / Step), Frames - 2);
 		const float from = TimeOf(before), to = TimeOf(before + 1);
-		return Decode(row, before)
-			.Lerp(Decode(row, before + 1), std::clamp((time - from) / (to - from), 0.0f, 1.0f));
+		return {before, before + 1, std::clamp((time - from) / (to - from), 0.0f, 1.0f)};
 	}
 
 	float CompressedAnimation::TimeOf(uint32_t frame) const {
@@ -395,9 +596,11 @@ namespace engine::assets {
 			}
 			PlaceJoints(rig, offsets, stored);
 			for (size_t joint = 0; joint < rig.size(); joint++)
-				worst = std::max(worst, Apart(source[joint], stored[joint], shell));
+				worst = std::max(
+					worst, FarthestApart(PointsOf(source[joint], shell), PointsOf(stored[joint], shell))
+				);
 		}
-		return worst;
+		return std::sqrt(worst);
 	}
 
 	bool CompressAnimation(
@@ -429,35 +632,38 @@ namespace engine::assets {
 			rates.insert(rate);
 		rates.erase(rates.begin(), rates.lower_bound(settings.SampleRate));
 
-		CompressionPass pass{rig, clip, settings, {}, {}, {}};
+		CompressionPass pass(rig, clip, settings);
 		for (const float rate : rates) {
 			const double frames = std::ceil(double(clip.Duration) * rate - 1e-3) + 1.0;
 			if (frames > CompressedAnimation::MAXIMUM_FRAMES ||
 				frames * static_cast<double>(clip.Channels.size()) > Animation::MAXIMUM_KEYS)
 				return refuse("the clip is too long to sample at the rate it needs");
 			pass.Measure(std::max(2u, static_cast<uint32_t>(frames)), std::min(1.0f / rate, clip.Duration));
-			const std::vector<float> times = pass.Moments();
-			const auto measured = [&] {
-				return CompressionError(rig, clip, pass.Packed, settings.ShellDistance, times);
-			};
-			// Every channel's prices are still endless, so this is the rate at its best.
-			pass.Pack(0.0f);
-			if (measured() <= settings.MaximumError) {
-				pass.Appraise();
-				// Errors add along a chain, so each channel is allowed a share. The
-				// largest share that measures inside the bound is the smallest clip.
-				float low = 0.0f, high = settings.MaximumError;
-				for (int round = 0; round < 10; round++) {
-					const float share = round == 0 ? high : 0.5f * (low + high);
-					pass.Pack(share);
-					(measured() <= settings.MaximumError ? low : high) = share;
-					if (low == high) break;
-				}
-				pass.Pack(low);
-				if (worst != nullptr) *worst = measured();
-				out = std::move(pass.Packed);
-				return true;
+			// Every channel still has the most bits, so this is the rate at its best.
+			if (!pass.Inside()) continue;
+			// Errors add along a chain, so each channel is allowed a share. The
+			// largest share that measures inside the bound is the smallest clip.
+			std::vector<uint8_t> inside = pass.Allotted(), outside;
+			float low = 0.0f, high = settings.MaximumError;
+			for (int round = 0; round < 10; round++) {
+				const float share = round == 0 ? high : 0.5f * (low + high);
+				pass.Allot(share);
+				// Late rounds often give every channel the bits of an earlier one.
+				std::vector<uint8_t> bits = pass.Allotted();
+				const bool fits = bits == inside || (bits != outside && pass.Inside());
+				(fits ? inside : outside) = std::move(bits);
+				(fits ? low : high) = share;
+				if (low == high) break;
 			}
+			pass.Allot(low);
+			pass.Pack();
+			pass.Packed.Markers = clip.Markers;
+			for (const AnimationCurve &curve : clip.Curves)
+				pass.Packed.Curves.push_back(Straightened(curve));
+			if (worst != nullptr)
+				*worst = CompressionError(rig, clip, pass.Packed, settings.ShellDistance, pass.Times);
+			out = std::move(pass.Packed);
+			return true;
 		}
 		return refuse("the clip moves too fast to stay inside the error asked for");
 	}
