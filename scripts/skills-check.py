@@ -121,7 +121,7 @@ def run_example(build: Path, example: Path) -> list[str]:
     for what only the server program has. `X.client.luau` is played with `X.luau`.
     """
     server = example.name.endswith(".server.luau")
-    if example.name.endswith(".client.luau") and example.with_name(example.name.replace(".client.", ".")).exists():
+    if ".client." in example.name and example.with_name(example.name.replace(".client.", ".")).exists():
         return []
     program = build / ("server/server" if server else "client/client")
     if not program.exists():
@@ -157,7 +157,12 @@ def main() -> int:
     with ThreadPoolExecutor(WORKERS) as pool:
         jobs = [pool.submit(check_types, options.build, folder) for folder in folders]
         if options.run:
-            examples = [example for folder in folders for example in sorted((folder / "examples").glob("*.luau"))]
+            examples = [
+                example
+                for folder in folders
+                for example in sorted((folder / "examples").glob("*"))
+                if example.suffix in (".luau", ".js")
+            ]
             jobs += [pool.submit(run_example, options.build, example) for example in examples]
         problems += [problem for job in jobs for problem in job.result()]
 
