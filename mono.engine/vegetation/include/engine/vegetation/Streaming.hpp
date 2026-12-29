@@ -208,6 +208,17 @@ namespace engine::vegetation {
 		bool ground = true
 	);
 
+	// `PlantsNear` of what this machine has grown round its viewers, for questions asked all
+	// the time: nothing is worked out again. What is not placed yet or out of reach is
+	// missing, a layer watched by nobody has no ground cover, and the cover has no `Key`.
+	std::vector<PlantNear> StandingPlantsNear(
+		const ecs::Store &store,
+		const core::Vector3 &centre,
+		float radius,
+		ecs::Entity layer = ecs::NULL_ENTITY,
+		bool ground = true
+	);
+
 	// The climate a layer has at a place, standing on ground with that normal.
 	ClimateSample ClimateAt(
 		const ecs::Store &store,

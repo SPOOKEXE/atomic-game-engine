@@ -129,6 +129,8 @@ TEST_CASE("Luau writes species, plants a layer and harvests it", "[scripting][ve
 		refused('named fields', vegetation.SetRecipe, 'Oak', {1, 2})
 		refused("no option named 'Sead'", vegetation.CreatePlant, 'Oak', {Sead = 1})
 		refused('from 0 to 3', vegetation.CreatePlantMesh, 'Oak', {Level = 4})
+		assert(#vegetation:GetPlantsNear(origin, 20, layer, {Standing = true}) == 0, 'nothing is grown for nobody')
+		refused("no option named 'Standing'", vegetation.Harvest, origin, 20, layer, {Standing = true})
 		refused('radius', vegetation.GetPlantsNear, origin, 65)
 		refused('radius', vegetation.Clear, origin, -1)
 		refused('VegetationLayer', vegetation.SampleClimate, floor, origin)
@@ -173,6 +175,7 @@ TEST_CASE("JavaScript writes species, plants a layer and harvests it", "[scripti
 		must(vegetation.Clear(origin, 5, layer) && vegetation.Restore(layer) === 1, 'clear and restore');
 		must(vegetation.SampleClimate(layer, origin).Moisture > 0, 'climate');
 		must(vegetation.GetStats(layer).Trees === 0, 'stats');
+		must(vegetation.GetPlantsNear(origin, 15, layer, {Standing: true}).length === 0, 'nothing is grown for nobody');
 		let why = '';
 		try { vegetation.CreatePlant('Oak', {Sead: 1}); } catch (error) { why = String(error); }
 		must(why.includes("no option named 'Sead'"), why);

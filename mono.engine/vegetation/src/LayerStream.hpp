@@ -203,6 +203,11 @@ namespace engine::vegetation {
 
 		VegetationStats Stats() const;
 
+		// Adds what is placed within `radius` of `centre` and not cleared.
+		void AppendStanding(
+			const core::Vector3 &centre, float radius, bool ground, std::vector<PlantNear> &out
+		) const;
+
 		// Painted surfaces whose plants are down because they move.
 		std::span<const ecs::Entity> Moving() const {
 			return Paint.Moving();

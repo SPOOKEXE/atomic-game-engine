@@ -436,6 +436,93 @@ TEST_CASE(
 	CHECK(late == alone);
 }
 
+TEST_CASE("bushes up to three metres and a half give way and trees do not", "[vegetation][streaming]") {
+	const auto strengths = [](const char *species, float height) {
+		VegetationLayer layer = Garden::Small();
+		layer.Species = species;
+		layer.Density = 3.0f;
+		layer.TrailSeconds = 30.0f;
+		Garden garden("vegetation_streaming.gives", layer);
+		garden.Hills();
+		SpeciesRecipe recipe = *FindBuiltInSpecies(species);
+		if (height > 0.0f) recipe.Height = height;
+		// Hazel grows under trees, and none stand here.
+		recipe.Light = {0.0f, 0.1f, 1.0f, 1.1f};
+		REQUIRE(StoreSpecies(garden.World, recipe) != NULL_ENTITY);
+		garden.Settle();
+		std::set<float> found;
+		for (const Garden::Drawn &plant : garden.Plants(true)) {
+			found.insert(plant.Kind.BendStrength);
+			// What does not give way has no trail either.
+			CHECK(plant.Kind.TrailSeconds == (plant.Kind.BendStrength > 0.0f ? 30.0f : 0.0f));
+		}
+		REQUIRE_FALSE(found.empty());
+		return found;
+	};
+	CHECK(*strengths("Hazel", 0.0f).begin() > 0.9f);
+	CHECK(*strengths("Hazel", 3.4f).begin() > 0.9f);
+	CHECK(*strengths("Hazel", 5.0f).rbegin() == 0.0f);
+	CHECK(*strengths("Birch", 0.0f).rbegin() == 0.0f);
+}
+
+TEST_CASE("what stands round a viewer is told as it would be worked out", "[vegetation][streaming]") {
+	Garden garden("vegetation_streaming.standing");
+	Store &store = garden.World;
+	garden.Hills();
+	CHECK(StandingPlantsNear(store, {}, 9.0f).empty());
+	garden.Settle();
+	const auto same = [&](const Vector3 &centre, bool ground) {
+		auto exact = PlantsNear(store, centre, 9.0f, garden.Layer, ground);
+		auto told = StandingPlantsNear(store, centre, 9.0f, garden.Layer, ground);
+		CHECK(StandingPlantsNear(store, centre, 9.0f, NULL_ENTITY, ground).size() == told.size());
+		// Which side of the rim a plant on it falls is a matter of rounding.
+		for (auto *plants : {&exact, &told})
+			std::erase_if(*plants, [](const PlantNear &plant) { return plant.Distance > 8.99f; });
+		REQUIRE(told.size() == exact.size());
+		for (size_t index = 0; index < told.size(); ++index) {
+			// Packed in the region's frame, a blade may lie a hair off and so change places.
+			CHECK(std::abs(told[index].Distance - exact[index].Distance) < 1e-3f);
+			const auto twin = std::ranges::find_if(exact, [&](const PlantNear &other) {
+				return other.Species == told[index].Species &&
+					   (other.Plant.Position - told[index].Plant.Position).Magnitude() < 1e-3f;
+			});
+			REQUIRE(twin != exact.end());
+			CHECK(told[index].Layer == garden.Layer);
+			CHECK(told[index].Plant.Layer == twin->Plant.Layer);
+			CHECK(std::abs(told[index].Height - twin->Height) < 1e-3f);
+			CHECK((told[index].Plant.Up - twin->Plant.Up).Magnitude() < 1e-3f);
+		}
+		return told.size();
+	};
+	const Terrain hills = TerrainSettings(store);
+	const float ground = FindTerrainGenerator(hills.Generator)(hills.Seed, 2.0f, 1.0f) * hills.VerticalExtent;
+	const Vector3 near{2.0f, ground, 1.0f};
+	const size_t trees = same(near, false);
+	CHECK(trees > 0);
+	const size_t all = same(near, true);
+	CHECK(all > trees + 50);
+
+	// What is taken is gone at once, before anything is grown again.
+	REQUIRE(ClearVegetation(store, garden.Layer, near, 3.0f));
+	garden.Tick();
+	CHECK(same(near, true) < all);
+	RestoreVegetation(store, garden.Layer);
+	garden.Settle();
+	CHECK(same(near, true) == all);
+
+	// A moved origin moves the answer with it.
+	REQUIRE(engine::world::ShiftWorldOrigin(store, {1, 0, 0}));
+	garden.Settle();
+	const size_t moved = same(near - Vector3{engine::world::DEFAULT_ORIGIN_STEP, 0.0f, 0.0f}, true);
+	CHECK(moved + 3 > all);
+	CHECK(moved < all + 3);
+
+	// Nothing stands where nobody looks, and nonsense has no answer.
+	CHECK(StandingPlantsNear(store, {900.0f, 0.0f, 0.0f}, 9.0f).empty());
+	CHECK(StandingPlantsNear(store, near, -1.0f).empty());
+	CHECK(StandingPlantsNear(store, {std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f}, 9.0f).empty());
+}
+
 TEST_CASE("only what an edit touched is grown again", "[vegetation][streaming]") {
 	Garden garden("vegetation_streaming.edits");
 	Store &store = garden.World;

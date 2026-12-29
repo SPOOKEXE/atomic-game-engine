@@ -148,6 +148,14 @@ namespace engine::vegetation {
 			return layer == Layers.end() ? VegetationStats{} : layer->second->Stats();
 		}
 
+		void AppendStanding(
+			const Vector3 &centre, float radius, ecs::Entity which, bool ground, std::vector<PlantNear> &out
+		) const {
+			for (const auto &[entity, layer] : Layers)
+				if (which == ecs::NULL_ENTITY || which == entity)
+					layer->AppendStanding(centre, radius, ground, out);
+		}
+
 		std::span<const ecs::Entity> Moving(ecs::Entity which) const {
 			const auto layer = Layers.find(which);
 			return layer == Layers.end() ? std::span<const ecs::Entity>{} : layer->second->Moving();
@@ -310,6 +318,19 @@ namespace engine::vegetation {
 		const auto *state = store.Resource<VegetationState>();
 		if (state == nullptr || state->Held == nullptr) return {};
 		return state->Held->Moving(layer);
+	}
+
+	void AppendStanding(
+		const ecs::Store &store,
+		const Vector3 &centre,
+		float radius,
+		ecs::Entity layer,
+		bool ground,
+		std::vector<PlantNear> &out
+	) {
+		const auto *state = store.Resource<VegetationState>();
+		if (state == nullptr || state->Held == nullptr) return;
+		state->Held->AppendStanding(centre, radius, layer, ground, out);
 	}
 
 	uint64_t NextVegetationEvent(const ecs::Store &store) {

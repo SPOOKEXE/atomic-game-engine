@@ -222,18 +222,20 @@ namespace engine::script {
 			call.ReturnInstance(mesh);
 		}
 
-		// The options `GetPlantsNear` and `Harvest` share.
+		// The options of `GetPlantsNear` and `Harvest`. Only the first may ask for `Standing`.
 		struct NearQuestion {
 			ecs::Entity Layer;
 			bool Ground = true;
+			bool Standing = false;
 			std::string Species;
 			size_t Most = MAXIMUM_ANSWERS;
 		};
-		NearQuestion QuestionAt(ScriptCall &call, size_t index) {
+		NearQuestion QuestionAt(ScriptCall &call, size_t index, bool standing) {
 			NearQuestion question;
 			question.Layer = LayerAt(call, index);
 			OptionTable options(call, index + 1);
 			question.Ground = options.Flag("Ground", true);
+			if (standing) question.Standing = options.Flag("Standing", false);
 			question.Species = options.Text("Species");
 			question.Most = std::min<uint64_t>(options.Whole("MaxPlants", MAXIMUM_ANSWERS), MAXIMUM_ANSWERS);
 			options.Finish();
@@ -243,7 +245,11 @@ namespace engine::script {
 		std::vector<vegetation::PlantNear>
 		Answer(ScriptCall &call, const core::Vector3 &position, float radius, const NearQuestion &question) {
 			std::vector<vegetation::PlantNear> plants =
-				vegetation::PlantsNear(call.World(), position, radius, question.Layer, question.Ground);
+				question.Standing
+					? vegetation::StandingPlantsNear(
+						  call.World(), position, radius, question.Layer, question.Ground
+					  )
+					: vegetation::PlantsNear(call.World(), position, radius, question.Layer, question.Ground);
 			if (!question.Species.empty())
 				std::erase_if(plants, [&](const auto &plant) { return plant.Species != question.Species; });
 			if (plants.size() > question.Most) plants.resize(question.Most);
@@ -273,7 +279,7 @@ namespace engine::script {
 		void ServiceGetPlantsNear(ScriptCall &call) {
 			const core::Vector3 position = PlaceAt(call, 0, "the position");
 			const float radius = RadiusAt(call, 1, vegetation::MAXIMUM_QUERY_RADIUS);
-			ReturnPlants(call, Answer(call, position, radius, QuestionAt(call, 2)));
+			ReturnPlants(call, Answer(call, position, radius, QuestionAt(call, 2, true)));
 		}
 
 		// `VegetationService:Harvest(position, radius, layer?, options?)`, answered
@@ -288,7 +294,7 @@ namespace engine::script {
 			constexpr size_t MOST_APART = 32;
 			const core::Vector3 position = PlaceAt(call, 0, "the position");
 			const float radius = RadiusAt(call, 1, vegetation::MAXIMUM_QUERY_RADIUS);
-			const NearQuestion question = QuestionAt(call, 2);
+			const NearQuestion question = QuestionAt(call, 2, false);
 			const std::vector<vegetation::PlantNear> plants = Answer(call, position, radius, question);
 			const bool everything =
 				question.Species.empty() && question.Ground && question.Most == MAXIMUM_ANSWERS;

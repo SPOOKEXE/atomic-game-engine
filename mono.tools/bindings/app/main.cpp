@@ -2508,6 +2508,8 @@ export type VegetationPlantOptions = { Seed: number?, Age: number?, Season: numb
 	Collide: boolean? }
 export type VegetationMeshOptions = { Seed: number?, Age: number?, Season: number?, Level: number? }
 export type VegetationQueryOptions = { Ground: boolean?, Species: string?, MaxPlants: number? }
+-- `Standing` asks for the plants this machine has grown already, which costs next to nothing.
+export type VegetationNearOptions = { Ground: boolean?, Species: string?, MaxPlants: number?, Standing: boolean? }
 export type VegetationPlant = { Layer: Instance, Species: string, Position: Vector3, Up: Vector3, Height: number,
 	Distance: number }
 export type VegetationClimate = { Temperature: number, Moisture: number, Fertility: number, Slope: number,
@@ -2808,9 +2810,10 @@ declare extern type VegetationService with
 	function CreatePlantMesh(self, species: string, options: VegetationMeshOptions?): EditableMesh
 
 	-- The plants whose roots are within `radius`, nearest first. Works out what
-	-- a layer grows there, so it answers for ground no viewer is near.
+	-- a layer grows there, so it answers for ground no viewer is near. That takes
+	-- milliseconds: ask often only with `Standing`.
 	function GetPlantsNear(
-		self, position: Vector3, radius: number, layer: Instance?, options: VegetationQueryOptions?
+		self, position: Vector3, radius: number, layer: Instance?, options: VegetationNearOptions?
 	): { VegetationPlant }
 	-- Takes what `GetPlantsNear` would find, and returns it. The plants stay
 	-- gone until `Restore`.
@@ -7565,6 +7568,8 @@ interface VegetationPlantOptions { Seed?: number; Age?: number; Season?: number;
 	Collide?: boolean; }
 interface VegetationMeshOptions { Seed?: number; Age?: number; Season?: number; Level?: number; }
 interface VegetationQueryOptions { Ground?: boolean; Species?: string; MaxPlants?: number; }
+/** `Standing` asks for the plants this machine has grown already, which costs next to nothing. */
+interface VegetationNearOptions extends VegetationQueryOptions { Standing?: boolean; }
 interface VegetationPlant { Layer: Instance; Species: string; Position: Vector3; Up: Vector3; Height: number;
 	Distance: number; }
 interface VegetationClimate { Temperature: number; Moisture: number; Fertility: number; Slope: number;
@@ -7844,7 +7849,7 @@ declare interface VegetationService {
 	CreatePlantMesh(species: string, options?: VegetationMeshOptions): EditableMesh;
 
 	GetPlantsNear(
-		position: Vector3, radius: number, layer?: Instance | null, options?: VegetationQueryOptions
+		position: Vector3, radius: number, layer?: Instance | null, options?: VegetationNearOptions
 	): VegetationPlant[];
 	Harvest(
 		position: Vector3, radius: number, layer?: Instance | null, options?: VegetationQueryOptions

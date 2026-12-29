@@ -219,6 +219,48 @@ namespace engine::vegetation {
 		Dirty = true;
 	}
 
+	void LayerStream::AppendStanding(
+		const Vector3 &centre, float radius, bool ground, std::vector<PlantNear> &out
+	) const {
+		if (Now == nullptr) return;
+		const world::WorldPoint &zero = Now->Settings.Zero;
+		const auto add = [&](const SpeciesRecipe &recipe, const PlantInstance &plant) {
+			const float distance = (plant.Position - centre).Magnitude();
+			if (distance > radius || IsCleared(Clearings, plant.Position)) return;
+			const float height = recipe.Height * AgeScale(VariantAge(recipe, plant.Variant)) * plant.Scale;
+			out.push_back({Layer, recipe.Name, plant, height, distance});
+		};
+		const auto squareAt = [](float at, double origin) {
+			return static_cast<int64_t>(std::floor((at + origin) / CHUNK_EXTENT));
+		};
+		const int64_t lastX = squareAt(centre.X + radius, zero.X),
+					  lastZ = squareAt(centre.Z + radius, zero.Z);
+		for (int64_t x = squareAt(centre.X - radius, zero.X); x <= lastX; ++x)
+			for (int64_t z = squareAt(centre.Z - radius, zero.Z); z <= lastZ; ++z) {
+				const ChunkKey key{x, z};
+				const auto found = Chunks.find(key);
+				if (found == Chunks.end()) continue;
+				const Chunk &chunk = found->second;
+				const Stems &stems = chunk.Coming ? *chunk.Coming : chunk.Roots;
+				for (const PlantInstance &plant : stems.Plants)
+					add(stems.From->Species[plant.Species], plant);
+				if (!ground) continue;
+				// The cover is kept as it is drawn, in its region's frame.
+				const Vector3 from = centre - RegionFrame(RegionOf(key), zero);
+				for (const PackedPlants &packed : chunk.Cover.Packed)
+					for (const scene::FoliageInstance &instance : packed.Plants) {
+						if ((instance.Position - from).MagnitudeSquared() > radius * radius) continue;
+						PlantInstance plant;
+						plant.Species = static_cast<uint16_t>(packed.Slot / PLANT_VARIANTS);
+						plant.Variant = static_cast<uint8_t>(packed.Slot % PLANT_VARIANTS);
+						plant.Position = centre + (instance.Position - from);
+						plant.Up = scene::FoliageInstanceFrame(instance).UpVector();
+						plant.Scale = instance.Scale;
+						add(chunk.Cover.From->SpeciesAt(packed), plant);
+					}
+			}
+	}
+
 	void LayerStream::Shift(const Vector3 &delta) {
 		for (auto &[key, chunk] : Chunks) {
 			chunk.Woody.Job = chunk.Cover.Job = 0;

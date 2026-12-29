@@ -41,11 +41,11 @@ Limits: 16384 plants a batch (cut by 64 m tiles), 2048 batches and 1048576 plant
 | Climate | `Temperature`, `Moisture`, `Fertility` (each with variation), `ClimateScale`, `LapseRate`, `WaterLevel`, `Season`, `Wind` | Colder by `LapseRate` C per 100 m. `Season` 0 spring, 0.25 summer, 0.5 autumn. |
 | Recipes | `SetRecipe(name, table)`, `GetRecipe`, stored as `VegetationSpecies` (`Recipe` is JSON) | `Form` Tree, Palm, Shrub, Fern, Grass, Flower, Moss, Cactus, Mushroom, Log; `Stratum` Canopy, Understory, Ground; `Crown` Round, Cone, Umbrella, Column, Weeping. Max 64 KiB, unknown fields refused. |
 | Ground colours | `ColdColor`, `DryColor`, `LushColor`, `MossColor`, `GetGroundColor` | Tint the ground with it. |
-| Ask what grows | `SampleClimate`, `GetPlantsNear(pos, radius, layer?, {Ground, Species, MaxPlants})` | Same answer on a headless server. |
+| Ask what grows | `SampleClimate`, `GetPlantsNear(pos, radius, layer?, {Ground, Species, MaxPlants, Standing})` | Same answer on a headless server, in milliseconds. `Standing = true` reads only what this machine has grown, in microseconds: use it for anything asked often. |
 | Fell and pick | `Harvest`, `Clear`, `Restore`; `PlantsCleared`, `PlantsRestored`, `LayerGrown` | Saved and replicated, 1024 places a layer. A felled tree just vanishes. |
 | One plant | `CreatePlant(species, {Seed, Age, Season, CFrame, Collide})`, `CreatePlantMesh` | A `Model` with 4 LODs, or one level as `EditableMesh`. Use it to animate a fall. |
 | Distance | `ViewDistance` (stemmed, 400 m is much), `FarDistance` (canopy trees, default 1000, up to 4096, 0 off), `GroundDistance`, `DetailScale` | Lower `GroundDistance` first. |
-| Trunks, walkers | `Collide`, `Bend`, `BendStrength` | Trunks exist within 56 m of a viewer. `Bend` moves plants under 2 m only. |
+| Trunks, walkers | `Collide`, `Bend`, `BendStrength`, `TrailSeconds` | Trunks exist within 56 m of a viewer. Bushes up to 3.5 m part at a body, trees never. |
 | Cost | `GetStats(layer)`; `Undrawn` above 0 means too many plants | `CrownShade` on the layer too. |
 | Studio | Windows, Engine, Vegetation | Species editor and climate maps. |
 

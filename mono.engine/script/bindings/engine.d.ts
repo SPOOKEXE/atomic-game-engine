@@ -6798,6 +6798,8 @@ interface VegetationPlantOptions { Seed?: number; Age?: number; Season?: number;
 	Collide?: boolean; }
 interface VegetationMeshOptions { Seed?: number; Age?: number; Season?: number; Level?: number; }
 interface VegetationQueryOptions { Ground?: boolean; Species?: string; MaxPlants?: number; }
+/** `Standing` asks for the plants this machine has grown already, which costs next to nothing. */
+interface VegetationNearOptions extends VegetationQueryOptions { Standing?: boolean; }
 interface VegetationPlant { Layer: Instance; Species: string; Position: Vector3; Up: Vector3; Height: number;
 	Distance: number; }
 interface VegetationClimate { Temperature: number; Moisture: number; Fertility: number; Slope: number;
@@ -7075,7 +7077,7 @@ declare interface VegetationService {
 	CreatePlantMesh(species: string, options?: VegetationMeshOptions): EditableMesh;
 
 	GetPlantsNear(
-		position: Vector3, radius: number, layer?: Instance | null, options?: VegetationQueryOptions
+		position: Vector3, radius: number, layer?: Instance | null, options?: VegetationNearOptions
 	): VegetationPlant[];
 	Harvest(
 		position: Vector3, radius: number, layer?: Instance | null, options?: VegetationQueryOptions

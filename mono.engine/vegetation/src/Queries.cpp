@@ -58,25 +58,46 @@ namespace engine::vegetation {
 				out.push_back({entity, recipe.Name, plant, height, distance});
 			}
 		}
+
+		// Whether the question is one, its radius cut to what may be asked.
+		bool Askable(const Vector3 &centre, float &radius) {
+			const bool finite = std::isfinite(centre.X) && std::isfinite(centre.Y) && std::isfinite(centre.Z);
+			if (!finite || !(radius > 0.0f)) return false;
+			radius = std::min(radius, MAXIMUM_QUERY_RADIUS);
+			return true;
+		}
+
+		void SortNear(std::vector<PlantNear> &plants) {
+			std::ranges::sort(plants, [](const PlantNear &a, const PlantNear &b) {
+				return std::tie(a.Distance, a.Layer.Id, a.Plant.Key) <
+					   std::tie(b.Distance, b.Layer.Id, b.Plant.Key);
+			});
+		}
 	}
 
 	std::vector<PlantNear>
 	PlantsNear(ecs::Store &store, const Vector3 &centre, float radius, ecs::Entity layer, bool ground) {
 		ENGINE_PROFILE("vegetation.plants-near");
 		std::vector<PlantNear> out;
-		const bool finite = std::isfinite(centre.X) && std::isfinite(centre.Y) && std::isfinite(centre.Z);
-		if (!finite || !(radius > 0.0f)) return out;
-		radius = std::min(radius, MAXIMUM_QUERY_RADIUS);
+		if (!Askable(centre, radius)) return out;
 		// The walk hands out const rows only.
 		const_cast<ecs::Store &>(store).Each<const VegetationLayer>([&](ecs::Entity entity,
 																		const VegetationLayer &held) {
 			if (!held.Enabled || (layer != ecs::NULL_ENTITY && layer != entity)) return;
 			AppendNear(store, entity, held, centre, radius, ground, out);
 		});
-		std::ranges::sort(out, [](const PlantNear &a, const PlantNear &b) {
-			return std::tie(a.Distance, a.Layer.Id, a.Plant.Key) <
-				   std::tie(b.Distance, b.Layer.Id, b.Plant.Key);
-		});
+		SortNear(out);
+		return out;
+	}
+
+	std::vector<PlantNear> StandingPlantsNear(
+		const ecs::Store &store, const Vector3 &centre, float radius, ecs::Entity layer, bool ground
+	) {
+		ENGINE_PROFILE("vegetation.standing-near");
+		std::vector<PlantNear> out;
+		if (!Askable(centre, radius)) return out;
+		AppendStanding(store, centre, radius, layer, ground, out);
+		SortNear(out);
 		return out;
 	}
 

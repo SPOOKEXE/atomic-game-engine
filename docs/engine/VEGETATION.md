@@ -210,6 +210,11 @@ draws nothing gives the same answer as a client. What was taken is remembered on
 the layer, up to 1024 places, and is saved and replicated. Clearings, and recipes that
 the engine or the server has, can only be changed on the server.
 
+Working them out takes milliseconds. `{ Standing = true }` answers from the plants this
+machine has grown round its viewers instead, in microseconds, so a script can ask every
+step. Plants that are not grown yet or are out of reach are missing from it, and a server
+has no ground cover.
+
 `PlantsCleared` and `PlantsRestored` fire with `{ Layer, Position, Radius }`.
 `LayerGrown` fires with `{ Layer }` when everything near the viewers stands.
 

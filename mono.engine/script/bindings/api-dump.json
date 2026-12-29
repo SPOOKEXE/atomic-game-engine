@@ -5993,7 +5993,7 @@
 				{"kind":"method","name":"CreatePlantMesh","parameters":[{"name":"species","type":"string"},{"name":"options","type":"VegetationMeshOptions?"}],"returns":"EditableMesh"},
 				{"kind":"method","name":"GetBiomes","parameters":[],"returns":"{ [string]: {string} }"},
 				{"kind":"method","name":"GetGroundColor","parameters":[{"name":"layer","type":"Instance"},{"name":"position","type":"Vector3"},{"name":"normal","type":"Vector3?"}],"returns":"Color3"},
-				{"kind":"method","name":"GetPlantsNear","parameters":[{"name":"position","type":"Vector3"},{"name":"radius","type":"number"},{"name":"layer","type":"Instance?"},{"name":"options","type":"VegetationQueryOptions?"}],"returns":"{VegetationPlant}"},
+				{"kind":"method","name":"GetPlantsNear","parameters":[{"name":"position","type":"Vector3"},{"name":"radius","type":"number"},{"name":"layer","type":"Instance?"},{"name":"options","type":"VegetationNearOptions?"}],"returns":"{VegetationPlant}"},
 				{"kind":"method","name":"GetRecipe","parameters":[{"name":"species","type":"string"}],"returns":"VegetationRecipe"},
 				{"kind":"method","name":"GetSpecies","parameters":[],"returns":"{string}"},
 				{"kind":"method","name":"GetStats","parameters":[{"name":"layer","type":"Instance"}],"returns":"VegetationStats"},
@@ -10337,6 +10337,15 @@
 				{"name":"Level","type":"number?"},
 				{"name":"Season","type":"number?"},
 				{"name":"Seed","type":"number?"}
+			]
+		},
+		{
+			"name": "VegetationNearOptions",
+			"fields": [
+				{"name":"Ground","type":"boolean?"},
+				{"name":"MaxPlants","type":"number?"},
+				{"name":"Species","type":"string?"},
+				{"name":"Standing","type":"boolean?"}
 			]
 		},
 		{
