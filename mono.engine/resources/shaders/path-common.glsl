@@ -651,8 +651,9 @@ vec3 GivenBack(Surface surface) {
 }
 
 // Whether a surface looks about the same from all sides, so that one number stands for its light.
+// Foliage fills space, with more cells than there will ever be paths for.
 bool KeepsLight(Surface surface) {
-	return surface.Alpha > 0.06 && surface.MirrorShare <= 0.0;
+	return surface.Alpha > 0.06 && surface.MirrorShare <= 0.0 && (surface.Flags & RAY_HAZE) == 0u;
 }
 
 // Whether nothing stands between a surface and its cell's anchor. The two sides of a thin
@@ -957,6 +958,11 @@ vec3 Follow(
 		}
 #ifdef RAY_CACHE
 		patch_ += hit.Distance * opens;
+#ifdef RAY_CACHE_FILLS
+		// Sent for a place that keeps nothing. In a wood most are, and to go on costs more than the
+		// cells there save.
+		if (filled == 0 && (surface.Flags & RAY_HAZE) != 0u) return gathered;
+#endif
 		if (cacheAsked && KeepsLight(surface)) {
 			vec3 light;
 #ifdef RAY_CACHE_FILLS

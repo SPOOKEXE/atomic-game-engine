@@ -290,21 +290,24 @@ paths end at the first cube that is known:
 A table of 262,144 cubes takes 10.5 MB for each view and never grows. With no room left in it
 paths go on as they would without. `reference-trace` has no code that reads it.
 
-At 1280 by 720 with every pixel drawn and traced, on an RTX 4090 that another program used too,
-the fastest frame's rays, without the blur:
+At 1280 by 720 with every pixel drawn and traced, on an RTX 4090 that other programs used too,
+the fastest frame's rays, without the blur. Each row is one run that switched it on and off
+every 32 frames:
 
 | Demo | Frame | `off` | `on` |
 |---|---|---|---|
-| `MirrorRoom` | `Ray Traced Quality` | 1.77 ms | 0.71 ms |
-| `Courtyard` | `Ray Traced Quality` | 2.00 ms | 1.00 ms |
-| `Courtyard` | `Path Traced` | 6.32 ms | 2.39 ms |
-| `NeonHall` | `Ray Traced Quality` | 10.2 ms | 9.4 ms |
-| `MixedForest` | `Ray Traced Quality` | 2.6 ms | 2.3 ms |
+| `PathTracedRoom` | `Ray Traced Quality` | 1.5 ms | 0.7 ms |
+| `RayTracedCourtyard` | `Ray Traced Quality` | 1.7 ms | 1.0 ms |
+| `RayTracedCourtyard` | `Path Traced` | 5.9 ms | 2.4 ms |
+| `NeonMirrorHall` | `Ray Traced Quality` | 9.8 ms | 9.6 ms |
+| `MixedForest` | `Ray Traced Quality` | 2.4 ms | 2.7 ms |
 
-A hall of mirrors spends its time on the way to the first surface that is no mirror, and a wood
-on rays that end in the sky, so both win little. `MirrorRoom` is also nearer to
-`reference-trace`: off by 0.040 where it was 0.050, as light went off four surfaces at most and
-its corners were too dark. A room lit through a door is lighter for the same reason.
+A hall of mirrors spends its time on the way to the first surface that is no mirror, so it wins
+little. Foliage keeps no light of its own, as it has more cubes than there are paths for, and a
+wood pays a little for what it does not use: switch it off for a world that is all wood.
+`PathTracedRoom` is also nearer to `reference-trace`: off by 0.040 where it was 0.050, as light
+went off four surfaces at most and its corners were too dark. A room lit through a door is
+lighter for the same reason.
 
 ## Large views
 
