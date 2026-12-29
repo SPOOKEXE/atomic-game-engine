@@ -3685,7 +3685,8 @@ namespace engine::scene {
 		{"scene.SurfaceWetness",
 		 "Asks the renderer for a UV-space water state over its parent part (film, soak, drops, dry "
 		 "clock), stepped from rain, splashes and wipes with the part's Porosity, Absorb, Bead, DryTime "
-		 "and SoakTime; the Wet and RainDrops layers draw it."},
+		 "and SoakTime, and says how its fluid looks fresh and aged; the Wet and RainDrops layers draw it, "
+		 "and Wet by itself on a part where nothing does."},
 		{"scene.RainSettings",
 		 "Resource: the side of the camera-centred box the renderer's rain exposure map covers "
 		 "(Workspace.RainExposureExtent).",
@@ -3715,8 +3716,8 @@ namespace engine::scene {
 		 "The authority's running account of one WaterBody: rain and inflow not yet worth a change of "
 		 "level. Saved, never sent."},
 		{"scene.WaterAppearance",
-		 "How a WaterBody looks: colour, absorption, foam, spray, refraction and the wet band on its "
-		 "shore."},
+		 "How a WaterBody looks: colour, absorption, foam, spray, refraction, caustics, the wet band on its "
+		 "shore, and how ground its waves left shines and dries."},
 		{"scene.WaterPoint", "One point a river runs through: width, depth and speed there."},
 		{"scene.Buoyancy",
 		 "Under a part, how that part answers water: its displaced volume, its drag, or nothing at all."},
