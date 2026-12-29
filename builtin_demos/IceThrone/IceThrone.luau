@@ -3,7 +3,8 @@
 -- over a crystal floor to the throne of the ice queen.
 --
 --   W A S D or the left stick   walk
---   mouse or the right stick    look round
+--   right mouse button or stick look round: hold the button and drag
+--   mouse wheel                 come closer or go back
 --   E                           ask the queen for her magic
 --
 -- Everything in it was made in Blender for this demo and lies in `assets` beside this file, by name `demoassets/IceThrone/<file>`.
@@ -80,9 +81,6 @@ require(rooms.Dressing).Build(palace)
 
 -- The visitor ----------------------------------------------------------------
 
--- The length of the palace in half a minute.
-local WALK_SPEED = 9
-
 local view = VIEWS[VIEW]
 assert(view or VIEW == "", `no view named '{VIEW}'`)
 local entry = if view and view.Visitor then view.Visitor else Layout.Hall.Start
@@ -94,17 +92,16 @@ start.Anchored, start.CanCollide, start.Visible, start.CastShadow = true, false,
 start.Parent = palace
 
 StarterPlayer.CameraMaxZoomDistance = 18
--- The palace is walked through slowly.
-local function pace(player: Instance)
+-- They walk at the engine's own speed, but hop too low to get over a rail.
+local function ground(player: Instance)
 	(player :: Player).CharacterAdded:Connect(function(character: Instance)
 		local humanoid = character:WaitForChild("Humanoid", 10) :: Humanoid
-		humanoid.WalkSpeed = WALK_SPEED
 		humanoid.JumpPower = 5
 	end)
 end
-Players.PlayerAdded:Connect(pace)
+Players.PlayerAdded:Connect(ground)
 for _, player in Players:GetPlayers() do
-	pace(player)
+	ground(player)
 end
 
 local scripts = assert(StarterPlayer:FindFirstChild("StarterPlayerScripts"), "no StarterPlayerScripts")

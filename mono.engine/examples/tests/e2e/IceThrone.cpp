@@ -1,6 +1,6 @@
 // The ice throne: the palace stands with its lamps inside the budget of one
 // frame, and a visitor walks from the south door of the hall to the throne in
-// about half a minute, while rails and walls hold.
+// about twenty seconds, while rails and walls hold.
 
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -39,8 +39,8 @@ namespace {
 	// How much larger the palace stands than it was drawn: `Layout.SCALE`.
 	constexpr float SCALE = 2.75f;
 	constexpr float TICK = 1.0f / 60.0f;
-	// `WALK_SPEED` of the scene.
-	constexpr float WALK_SPEED = 9.0f;
+	// The scene only keeps its visitors from jumping over the rails.
+	constexpr float JUMP_SPEED = 5.0f;
 
 	struct ThroneAssets {
 		std::filesystem::path Previous = engine::core::Paths::Assets();
@@ -97,8 +97,9 @@ namespace {
 			Lease = engine::scene::PlayerDriverOf(World, Humanoid, player);
 			for (int tick = 0; tick < 30; ++tick)
 				Tick();
-			// The scene slows its visitors down as they arrive.
-			CHECK(World.Get<engine::scene::Humanoid>(Humanoid)->WalkSpeed == WALK_SPEED);
+			const auto *humanoid = World.Get<engine::scene::Humanoid>(Humanoid);
+			CHECK(humanoid->WalkSpeed == engine::scene::Humanoid{}.WalkSpeed);
+			CHECK(humanoid->JumpSpeed == JUMP_SPEED);
 		}
 
 		Vector3 Drawn() {
@@ -159,8 +160,8 @@ TEST_CASE("a visitor walks through the ice palace to the throne", "[examples][sc
 		whole += seconds;
 	}
 	INFO("walked " << whole << " s");
-	CHECK(whole > 25.0f);
-	CHECK(whole < 38.0f);
+	CHECK(whole > 14.0f);
+	CHECK(whole < 22.0f);
 
 	// The rail before the throne, the rail of the landing and the wall hold.
 	struct Barrier {
