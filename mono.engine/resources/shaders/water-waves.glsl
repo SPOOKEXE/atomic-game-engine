@@ -13,7 +13,7 @@
 #include "engine-water-shore.glsl"
 
 WaterShore WaterShoreOf(WaterShoreRow row) {
-	return WaterShore(row.Box.xy, ivec2(row.Maps.xy), row.Box.z, body.Row.Place.w, ivec2(row.Maps.zw), row.Box.w,
+	return WaterShore(row.Box.xy, ivec2(row.Maps.xy), row.Box.z, ivec2(row.Maps.zw), row.Box.w,
 		row.Last.xy);
 }
 

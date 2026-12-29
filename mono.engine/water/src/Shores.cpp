@@ -56,7 +56,7 @@ namespace engine::water {
 			// Seconds a map takes to fade in.
 			float Fade;
 		};
-		constexpr ShoreBudget FIRST{4096, 16, 5120, 1.0f};
+		constexpr ShoreBudget FIRST{4096, 16, 5120, 3.0f};
 		// A bake of the widest grid takes three seconds, so that ground which keeps changing
 		// is looked at more seldom than it is baked.
 		constexpr ShoreBudget LATER{512, 4, 2048, 4.0f};

@@ -230,9 +230,10 @@ namespace {
 		INFO("from " << (before != nullptr ? "another shore" : "the open sea"));
 		water::ShoreView shore = next;
 		if (before != nullptr) shore.Last = before->Map;
-		float jump = 0.0f, start = 0.0f, end = 0.0f, slid = 0.0f;
+		float jump = 0.0f, start = 0.0f, end = 0.0f, slid = 0.0f, sunk = 0.0f;
 		for (float x = -87.0f; x < 87.0f; x += 9.7f)
 			for (float z = -87.0f; z < 87.0f; z += 11.3f) {
+				const float ground = water::EvaluateShore(next, set, x, z).Ground;
 				shore.Share = 0.0f;
 				water::ShorePoint last = water::EvaluateShore(shore, set, x, z);
 				const core::Vector3 first = before != nullptr
@@ -245,6 +246,7 @@ namespace {
 					// Under the ground the surface may go as fast as it likes.
 					if (Coast(x, z) < 0.0f) jump = std::max(jump, (here.Offset - last.Offset).Magnitude());
 					last = here;
+					sunk = std::max(sunk, std::fabs(here.Ground - ground));
 				}
 				const core::Vector3 whole = water::EvaluateShore(next, set, x, z).Offset;
 				end = std::max(end, (last.Offset - whole).Magnitude());
@@ -262,6 +264,8 @@ namespace {
 		CHECK(end < 0.001f);
 		CHECK(jump < 0.5f);
 		CHECK(slid < 0.1f);
+		// The ground is no part of the sea, and stands from the first.
+		CHECK(sunk < 0.001f);
 	}
 }
 

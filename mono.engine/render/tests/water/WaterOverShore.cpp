@@ -89,6 +89,7 @@ TEST_CASE("the sea runs up a drawn beach and leaves it dry", "[render][gpu][wate
 	REQUIRE(
 		graph::Build(graph::DefaultPbrDocument(), pipeline, offender) == graph::PipelineDocumentStatus::Ok
 	);
+	constexpr uint64_t BEGINS = 368;
 	const core::Name world("water-shore-world"), passes("water-shore-pipeline");
 	REQUIRE(fixture.Render.SetPipeline(passes, pipeline));
 
@@ -190,6 +191,11 @@ TEST_CASE("the sea runs up a drawn beach and leaves it dry", "[render][gpu][wate
 	}
 	REQUIRE(shore.Map != nullptr);
 	REQUIRE(shore.Share == 1.0f);
+	// From one moment of the waves, however long the map took: low waves come first, after
+	// which the foam has time to go. High ones follow.
+	while (store.Time().Tick < BEGINS)
+		systems.Tick(store, TICK);
+	REQUIRE(store.Time().Tick == BEGINS);
 
 	// Its images arrive one a frame. After that a clock that stands still draws the same.
 	test::CapturedImage last = draw(above, "arriving");
@@ -246,9 +252,9 @@ TEST_CASE("the sea runs up a drawn beach and leaves it dry", "[render][gpu][wate
 	std::ranges::sort(pieces);
 	CHECK(std::ranges::adjacent_find(pieces) == pieces.end());
 
-	// Six seconds, more than one wave, and the sand without any sea.
+	// Twenty six seconds, low waves and high ones, and the sand without any sea.
 	std::vector<test::CapturedImage> beach;
-	for (int step = 0; step < 14; step++) {
+	for (int step = 0; step < 60; step++) {
 		for (int tick = 0; tick < 26; tick++)
 			systems.Tick(store, TICK);
 		beach.push_back(draw(above, "beach"));

@@ -209,18 +209,19 @@ namespace engine::water {
 				NowNear = NearOf(Now, x, z);
 				All = CellOf(Now, NowNear, x, z);
 				if (Share >= 1.0f) return;
-				Fields before{{-Now.Sea.Depth, SHORE_FELT_DEPTH, 1.0f, 1.0f}, {}, {}};
+				// The ground is the same for both, and only the one whose box it is in knows it.
+				const auto takeGround = [](Fields &fields, const Fields &from) {
+					fields.Value[0] = from.Value[0];
+					fields.X[0] = from.X[0];
+					fields.Z[0] = from.Z[0];
+				};
+				Fields before{{0.0f, SHORE_FELT_DEPTH, 1.0f, 1.0f}, {}, {}};
+				takeGround(before, All);
 				Last = shore.Last.get();
 				if (Last != nullptr) {
 					const float lastX = x - shore.LastShift.X, lastZ = z - shore.LastShift.Z;
 					LastNear = NearOf(*Last, lastX, lastZ);
 					before = CellOf(*Last, LastNear, lastX, lastZ);
-					// The ground is the same for both, and only the one whose box it is in knows it.
-					const auto takeGround = [](Fields &fields, const Fields &from) {
-						fields.Value[0] = from.Value[0];
-						fields.X[0] = from.X[0];
-						fields.Z[0] = from.Z[0];
-					};
 					if (!Within(*Last, lastX, lastZ))
 						takeGround(before, All);
 					else if (!Within(Now, x, z))

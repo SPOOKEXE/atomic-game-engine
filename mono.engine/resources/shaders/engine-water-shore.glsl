@@ -18,8 +18,6 @@ struct WaterShore {
 	vec2 Corner;
 	ivec2 Cells;
 	float Cell;
-	// Metres of water at sea.
-	float Depth;
 	// Headings of the map and of the one it takes over from. None is the open sea.
 	ivec2 Headings;
 	// How far that is, 0 to 1.
@@ -160,10 +158,11 @@ ShoreFields ShoreMixed(WaterShore shore, ShoreFields last, ShoreFields fields) {
 ShoreFields ShoreCellsMixed(WaterShore shore, vec2 place) {
 	ShoreFields fields = ShoreReadCells(WATER_SHORE_NOW, shore, place);
 	if (shore.Share >= 1.0) return fields;
-	ShoreFields last = ShoreOpen(vec4(-shore.Depth, SHORE_FELT_DEPTH, 1.0, 1.0));
+	// The ground is the same for both, and only the one whose box it is in knows it.
+	ShoreFields last = ShoreOpen(vec4(0.0, SHORE_FELT_DEPTH, 1.0, 1.0));
+	last.Row[0] = fields.Row[0];
 	if (shore.Headings.y > 0) {
 		last = ShoreReadCells(WATER_SHORE_LAST, shore, place - shore.LastShift);
-		// The ground is the same for both, and only the one whose box it is in knows it.
 		if (!ShoreWithin(shore, place - shore.LastShift))
 			last.Row[0] = fields.Row[0];
 		else if (!ShoreWithin(shore, place))

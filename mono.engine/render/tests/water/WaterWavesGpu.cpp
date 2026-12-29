@@ -86,7 +86,7 @@ void main() {
 	uint index = gl_GlobalInvocationID.x;
 	vec2 rest = vec2(float(index % 64u), float(index / 64u)) * 16.25 - 511.875;
 	if (inputs.Maps.z > 0.0) {
-		WaterShore shore = WaterShore(inputs.Box.xy, ivec2(inputs.Maps.xy), inputs.Box.z, inputs.Setup.w,
+		WaterShore shore = WaterShore(inputs.Box.xy, ivec2(inputs.Maps.xy), inputs.Box.z,
 			ivec2(inputs.Maps.zw), inputs.Box.w, inputs.Last.xy);
 		rest *= 0.125;
 		WaterShoreSurface over = WaterShoreWaves(shore, rest, int(inputs.Setup.x), vec4(0.0), 0.0);
@@ -369,7 +369,6 @@ TEST_CASE("the shader's waves are the ones bodies float on", "[render][gpu][wate
 		for (int image = 0; image < 10; image++)
 			upload(field);
 		ProbeUniforms uniforms;
-		uniforms.Setup.w = DEPTH;
 		uniforms.Shore = resources.ShoreRowOf(view, images);
 		REQUIRE(uniforms.Shore.Maps.z == static_cast<float>(change.Now->Map->Ways.size()));
 		PackWaves(uniforms, change.Now->Set);
@@ -396,8 +395,8 @@ TEST_CASE("the shader's waves are the ones bodies float on", "[render][gpu][wate
 							 << " m/s, film " << film << " m, broken or crowding " << other
 		);
 		CHECK(wet > 1000);
-		// Land comes up out of the open sea late in the change.
-		CHECK((dry > 300) == (change.Share == 1.0f || change.Last != nullptr));
+		// Land stands from the first of a change, also of one from the open sea.
+		CHECK(dry > 300);
 		CHECK(offset < 0.002f);
 		CHECK(film < 0.002f);
 		CHECK(normal < 0.01f);
