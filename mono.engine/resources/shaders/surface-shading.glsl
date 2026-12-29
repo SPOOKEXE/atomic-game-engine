@@ -652,8 +652,8 @@ void shadeSurface() {
 		return;
 	}
 
-	// The thin term preserves the original zero-thickness glass appearance.
-	// Physical thickness measures the difference between refracted and straight
+	// Glass bends the picture by how its surface leans away from the eye where it is curved, and
+	// by what a normal map adds where it is flat: a pane sends light on the way it came. Physical thickness measures the difference between refracted and straight
 	// travel through a slab. At IOR 1 the paths coincide exactly. Screen
 	// derivatives turn that world displacement into local pixel motion.
 	float ior = clamp(lighting.Transmission.x, 1.0, 3.0);
@@ -661,17 +661,22 @@ void shadeSurface() {
 	float refractionScale = (1.0 - 1.0 / ior) * 0.08;
 	vec2 sourceSize = vec2(textureSize(refractionImage, 0));
 	vec2 screenUv = CapturePixel(gl_FragCoord.xy, lighting.Mirror.w) / max(sourceSize, vec2(1.0));
-	vec2 offset = normal.xy * (refractionScale * transmission / max(abs(normal.z), 0.2));
+	vec3 incident = normalize(inWorldPosition - lighting.Eye.xyz);
+	vec3 horizontal = dFdx(inWorldPosition);
+	vec3 vertical = dFdy(inWorldPosition);
+	bool curved = dot(fwidth(inNormal), vec3(1.0)) > 1e-4;
+	vec3 lean = curved ? normal : normal - normalize(inNormal);
+	vec3 right = normalize(horizontal - incident * dot(horizontal, incident));
+	vec3 up = -normalize(vertical - incident * dot(vertical, incident));
+	vec2 offset = vec2(dot(lean, right), dot(lean, up)) *
+		(refractionScale * transmission / max(abs(dot(normal, incident)), 0.2));
 	if (thickness > 0.0) {
-		vec3 incident = normalize(inWorldPosition - lighting.Eye.xyz);
 		vec3 facing = dot(incident, normal) < 0.0 ? normal : -normal;
 		vec3 ray = refract(incident, facing, 1.0 / ior);
 		vec3 travel = thickness * (
 			ray / max(-dot(ray, facing), 0.05) -
 			incident / max(-dot(incident, facing), 0.05)
 		);
-		vec3 horizontal = dFdx(inWorldPosition);
-		vec3 vertical = dFdy(inWorldPosition);
 		vec2 pixels = vec2(
 			dot(travel, horizontal) / max(dot(horizontal, horizontal), 1e-6),
 			dot(travel, vertical) / max(dot(vertical, vertical), 1e-6)

@@ -234,10 +234,15 @@ vec3 QuietAt(vec2 seen) {
 	return shown;
 }
 
+// Nepers the clear things behind this water take at `seen`.
+vec3 TakesAt(vec2 seen) {
+	vec4 takes = texelFetch(takesImage, min(ivec2(seen / view.Row.Screen.xy), textureSize(takesImage, 0) - 1), 0);
+	return takes.a > 0.5 ? vec3(0.0) : max(takes.rgb, vec3(0.0));
+}
+
 // The sky along `way`, through the clear things that stand before it at `seen`.
 vec3 SkyBehind(vec2 seen, vec3 way) {
-	vec4 takes = texelFetch(takesImage, min(ivec2(seen / view.Row.Screen.xy), textureSize(takesImage, 0) - 1), 0);
-	return SkyAlong(way) * (takes.a > 0.5 ? vec3(1.0) : exp(-max(takes.rgb, vec3(0.0))));
+	return SkyAlong(way) * exp(-TakesAt(seen));
 }
 
 void main() {
@@ -421,6 +426,14 @@ void main() {
 			solid = straight;
 		}
 		bool open = solid >= view.Row.Screen.z * 0.99;
+		// Sight that a side of the box threw another way goes through the glass where it comes out,
+		// and the picture has the colour of what stands before `seen`.
+		vec3 changes = vec3(1.0);
+		if (enclosed && beyond && dot(onward, eye) > -0.999) {
+			vec4 out_ = view.Row.ViewProjection * vec4(leaves, 1.0);
+			vec2 at = vec2(out_.x, -out_.y) / max(out_.w, 1e-4) * 0.5 + 0.5;
+			changes = min(exp(TakesAt(seen) - TakesAt(clamp(at, vec2(0.0), vec2(0.999)))), vec3(8.0));
+		}
 		// Tens of kilometres off the depth image is hundreds of metres coarse, and a bed can
 		// read as before the water over it.
 		float thickness =
@@ -452,9 +465,9 @@ void main() {
 			within = WaterWithin(WaterSunlightWithin(inWorld, eye, toSun, thickness, gl_FragCoord.xy), toSun);
 		vec3 sky = vec3(0.0);
 		float left = (1.0 - scattered) * (1.0 - fresnel);
-		if (open && past) sky = SkyBehind(seen, -eye) * WaterPassed(thickness, below, toSun, vec3(0.0), vec3(1.0)) * left;
+		if (open && past) sky = SkyBehind(seen, -eye) * changes * WaterPassed(thickness, below, toSun, vec3(0.0), vec3(1.0)) * left;
 		if (!open) {
-			vec3 shown_ = QuietAt(seen);
+			vec3 shown_ = QuietAt(seen) * changes;
 			vec3 sun = SunShareOf(seen, shown_, bed, facing, WaterSunlight(bed, toSun), toSun);
 			clear = WaterPassed(thickness, below, toSun, sun, vec3(1.0)) * left;
 			vec3 net = body.Row.Drying.w > 0.0 && !hidden && below > 0.0 ? WaterCaustics(bed, below, toSun) : vec3(1.0);

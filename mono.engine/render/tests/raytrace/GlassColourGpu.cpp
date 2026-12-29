@@ -246,3 +246,22 @@ TEST_CASE("glass without colour is drawn as it was", "[render][gpu][.]") {
 	CAPTURE(Told(within), Told(paper));
 	CHECK(glm::all(glm::lessThan(glm::abs(within - paper), glm::vec3(0.02f))));
 }
+
+TEST_CASE("a thin pane shows what is behind it in its place, however it is turned", "[render][gpu][.]") {
+	Room room;
+	room.Use(Raster());
+	room.Rows.front().EmissiveMap = core::Name("glass.squares");
+	const HdrImage bare = room.Seen("place bare", 2);
+	for (const float turn : {0.0f, 0.4f, 0.8f, -0.8f}) {
+		room.Bare();
+		room.Block({0, 0, -3}, Turned(turn), {2.0f, 1.6f, 0.02f}, {1, 1, 1}, 0.02f).SpecularFactor = 0.0f;
+		const HdrImage seen = room.Seen("place " + std::to_string(turn), 2);
+		// The edges of the squares may move by the thickness of the pane, which is a pixel here.
+		size_t moved = 0;
+		for (uint32_t y = 105; y < 165; ++y)
+			for (uint32_t x = 200; x < 280; ++x)
+				moved += std::abs(seen.At(x, y).g - bare.At(x, y).g) > 0.1f ? 1 : 0;
+		INFO("turned " << turn << ": " << moved << " of 4800 pixels show something else");
+		CHECK(moved <= 180);
+	}
+}
