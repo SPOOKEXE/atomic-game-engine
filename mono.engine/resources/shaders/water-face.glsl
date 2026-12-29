@@ -25,14 +25,37 @@ vec3 WaterFaceNormal(vec3 world, vec3 face, float footprint, out float spread) {
 	return along * rippled.x + face * rippled.y + down * rippled.z;
 }
 
-// The place that shows through a face, for an eye outside the water: light is bent as it goes in and
-// goes on as it came once it is out on the other side.
+// Metres of water that sight from the air goes through behind a face, until it is out on the other
+// side. Light that meets a wall at a slant is mirrored by it from within, so sight that goes in close
+// to an edge still crosses the whole box, and shows what is behind it the other way round.
 //
-// @param within Metres of water along the straight line.
-// @param all Metres along it to what is behind.
-vec3 WaterSeenThrough(vec3 world, vec3 eye, vec3 normal, float within, float all) {
+// @param leaves Where it comes out.
+// @param onward The way it goes on from there.
+float WaterAcross(vec3 world, vec3 eye, vec3 normal, out vec3 leaves, out vec3 onward) {
+	// The least share of a ray along the normal of a wall that lets it out, for water.
+	const float OPEN = 0.661;
 	vec3 bent = refract(-eye, dot(normal, eye) < 0.0 ? -normal : normal, 1.0 / 1.333);
-	return world + bent * within - eye * max(all - within, 0.0);
+	vec4 axes = body.Row.Axes;
+	vec3 halves = max(vec3(body.Row.Extent.x, body.Row.Place.w * 0.5, body.Row.Extent.y), vec3(1e-3));
+	vec3 at = vec3(WaterToLocal(body.Row, world.xz), world.y - body.Row.Place.y + halves.y).xzy;
+	vec3 along = vec3(dot(bent.xz, axes.xy), bent.y, dot(bent.xz, axes.zw));
+	onward = vec3(dot(eye.xz, axes.xy), eye.y, dot(eye.xz, axes.zw)) * -1.0;
+	float length_ = 1e6;
+	for (int axis = 0; axis < 3; axis++)
+		if (abs(along[axis]) >= OPEN)
+			length_ = min(length_, max((halves[axis] * sign(along[axis]) - at[axis]) / along[axis], 0.0));
+	leaves = at + along * length_;
+	for (int axis = 0; axis < 3; axis++) {
+		if (abs(along[axis]) >= OPEN) continue;
+		float walls = (leaves[axis] / halves[axis] + 1.0) * 0.5, over = floor(walls);
+		bool mirrored = mod(over, 2.0) > 0.5;
+		leaves[axis] = ((mirrored ? 1.0 - (walls - over) : walls - over) * 2.0 - 1.0) * halves[axis];
+		if (mirrored) onward[axis] = -onward[axis];
+	}
+	leaves = vec3(body.Row.Place.x + axes.x * leaves.x + axes.z * leaves.z, leaves.y + body.Row.Place.y - halves.y,
+		body.Row.Place.z + axes.y * leaves.x + axes.w * leaves.z);
+	onward = vec3(axes.x * onward.x + axes.z * onward.z, onward.y, axes.y * onward.x + axes.w * onward.z);
+	return length_;
 }
 
 #endif

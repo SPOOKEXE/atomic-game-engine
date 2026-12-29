@@ -298,6 +298,9 @@ void main() {
 		// Metres until sight comes out of a box again, and whether what is behind is past that.
 		float exit = enclosed ? WaterExit(body.Row, inWorld, -eye) : DEEPEST * 4.0;
 		bool beyond = behind / towards > exit + 0.02;
+		// Its bent way through all of a box.
+		vec3 leaves = inWorld, onward = -eye;
+		float across = enclosed ? WaterAcross(inWorld, eye, inNormal, leaves, onward) : 0.0;
 		bool river = int(body.Row.Extent.w) == WATER_RIVER;
 		float shoreDepth = DEEPEST, levels = 0.0, risen = 1.0;
 		if (straight < view.Row.Screen.z * 0.99 && !beyond && sideways <= 0.5) {
@@ -349,8 +352,11 @@ void main() {
 		vec2 bend = (waveNormal.xz * bends + (normal.xz - waveNormal.xz) * shifts) * refraction;
 		if (sideways > 0.5) {
 			float all = min(behind / towards, exit + 200.0);
-			vec4 shows = view.Row.ViewProjection *
-						 vec4(WaterSeenThrough(inWorld, eye, normal, min(all, exit), all), 1.0);
+			vec3 inside = refract(-eye, normal, 1.0 / 1.333);
+			// The ripples move what is behind the box as they move the place sight comes out at.
+			vec3 place = beyond ? leaves + onward * (all - exit) + (inside - refract(-eye, inNormal, 1.0 / 1.333)) * across
+								: inWorld + inside * all;
+			vec4 shows = view.Row.ViewProjection * vec4(place, 1.0);
 			bend = shows.w > view.Row.Screen.w
 					   ? (vec2(shows.x, -shows.y) / shows.w * 0.5 + 0.5 - uv) * refraction
 					   : vec2(0.0);
@@ -379,7 +385,7 @@ void main() {
 		} else if (enclosed) {
 			// Light has not gone through the water to what is behind it.
 			past = thickness > exit + 0.02;
-			thickness = min(thickness, exit);
+			if (past) thickness = across;
 			below = past || open ? 0.0 : clamp(inWater.z - bed.y, 0.0, inWater.y);
 		}
 		// Past the back of a fall there is air up to the rock.

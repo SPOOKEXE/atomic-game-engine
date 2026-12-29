@@ -577,6 +577,7 @@ TEST_CASE("water is drawn over, through and under", "[render][gpu][water][.]") {
 TEST_CASE("a box of water has sides, a bottom and an inside", "[render][gpu][water][.]") {
 	Scene scene;
 	RenderCounterReader work(scene.Fixture.Render);
+	scene.Seen.Lighting.EnvironmentState.Skybox = scene::SkyboxSource::Compute;
 	// The post stands behind the box, and the floor well under it.
 	scene.Rows[0].Frame.Position = {0, -6.5f, 0};
 	scene.Rows[1].Frame.Position = {1.0f, 0, -12};

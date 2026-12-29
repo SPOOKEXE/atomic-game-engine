@@ -126,7 +126,8 @@ void main() {
 		below *= 1.0 - sheet.Share;
 		if (enclosed) {
 			// Most of what is behind a box is behind all of it, in the air.
-			thickness = WaterExit(body.Row, inWorld, -eye);
+			vec3 leaves, onward;
+			thickness = WaterAcross(inWorld, eye, inNormal, leaves, onward);
 			below = 0.0;
 		}
 		float scattered = 1.0 - exp(-body.Row.Colour.a * thickness);
