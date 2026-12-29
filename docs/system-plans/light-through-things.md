@@ -140,7 +140,7 @@ shown, so server and clients need not agree.
 | F5 | an eye under water has the water laid over the picture as far as the drawn surface behind. Glass there starts its rays with those metres already paid, `pathDrawn` | `ray-lighting.glsl` | S5 must change both if it moves that pass |
 | F6 | what stood near the far mouth of a ball was shown mirrored to the wrong side of the middle | `wormhole.frag` | S3, done |
 | F7 | glass anywhere near a mouth's partner left most of that mouth's cube without solid things | `WormholeNodes.cpp` | S3, done |
-| F8 | the rasteriser ends a near thing seen in a ball up to four pixels early at its outline, and has what is behind it there. The lines on the thing agree with the rays | `wormhole.frag` | none |
+| F8 | the rasteriser ends a near thing seen in a ball up to four pixels early at its outline, and has what is behind it there. Past three radii of the lens its place is a guess, by one or two pixels at 8 to 14 metres. Nearer things agree with the rays | `wormhole.frag` | none |
 | F9 | the last free uniform block of the path programs, set 2 binding 3, holds the doors. A block may have 4096 bytes and this one uses 3024, so what S4 needs goes there, or into `trace`, or into a buffer | `path-doors.glsl`, `RayDoors.hpp` | S4 |
 | F10 | what the camera sees in a mouth itself, and the thin ring round a ball, has no bounced light, as the cube and the second draw have none | `WormholeNodes.cpp` | none |
 
@@ -156,14 +156,19 @@ sum. Against the same program with the doors left out of its shaders.
 | a doorway in a mirror over most of the picture | 2.05 against 1.62 ms | 2.31 against 1.92 ms |
 | a ball behind a pane | 3.06 against 2.61 ms | 3.78 against 3.14 ms |
 
-How far things seen by rays lie from where the rasteriser has them, 480 by 300:
+How far the edges between patches of a wall lie from where the rasteriser has them, 480 by 300: the middle one of a few
+hundred, and how many lie within a pixel. The rasteriser's own edges run in whole pixels. Last, how far the light
+is off the reference.
 
-| mouth | in a mirror | through a pane | off the reference through a pane, and before |
+| mouth | in a mirror | through a pane | light through a pane, and before |
 |---|---|---|---|
-| box | 0.7 pixels | 0.5 | 0.009, was 0.41 |
-| disc | 1.0 | 0.5 | 0.009, was 0.45 |
-| prism | 1.0 | 0.7 | 0.011, was 0.46 |
-| ball, inside its outlines | 0.7 | 0.5 | 0.011, was 0.45 |
+| box | 0.43 pixels, 99 % | 0.21, all | 0.009, was 0.41 |
+| disc | 0.39, 99 % | 0.21, all | 0.009, was 0.45 |
+| prism | 0.39, 99 % | 0.20, all | 0.011, was 0.46 |
+| ball | 0.51, 96 % | 0.18, 98 % | 0.012, was 0.36 |
+
+The edges at a ball that lie further off, up to 3.2 pixels, do so in the reference too, see F8. From the reference the rays
+are 0.07 pixels off through a pane and 0.4 in a mirror.
 
 Light that comes through a mouth into a dark room is 10 to 14 % under the reference at a doorway, which nobody has
 looked into, and within 5 % of it at a ball.
