@@ -43,6 +43,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -148,18 +149,12 @@ namespace studio {
 			return false;
 		}
 
-		// Views into the decoded model and static type names, so counting a
-		// gap per property occurrence allocates nothing; `FinishGaps` copies
-		// only the distinct groups.
+		// Views into the decoded model and static text. Only the distinct groups
+		// ever become keys: each occurrence is a counter in a `PropertyPlan`.
 		using GapKey = std::tuple<std::string_view, std::string_view, std::string_view, std::string_view>;
 		using SkipKey = std::tuple<std::string, std::string, std::string>;
 		using SubstitutionKey = std::tuple<std::string, std::string, std::string>;
 		using ClassCounts = std::map<std::string, size_t, std::less<>>;
-
-		void AddGap(std::map<GapKey, size_t> &gaps, const GapKey &key) {
-			const auto [found, inserted] = gaps.try_emplace(key, 0);
-			found->second++;
-		}
 
 		std::vector<RobloxPropertyGap> FinishGaps(const std::map<GapKey, size_t> &gaps) {
 			std::vector<RobloxPropertyGap> out;
@@ -200,9 +195,11 @@ namespace studio {
 			std::map<SubstitutionKey, size_t> &substitutions,
 			std::string_view source,
 			std::string_view target,
-			std::string_view note
+			std::string_view note,
+			size_t count = 1
 		) {
-			substitutions[{std::string(source), std::string(target), std::string(note)}]++;
+			if (count > 0)
+				substitutions[{std::string(source), std::string(target), std::string(note)}] += count;
 		}
 
 		std::vector<RobloxClassSubstitution>
@@ -364,18 +361,42 @@ namespace studio {
 			return {};
 		}
 
-		const PartShape *PartShapeOf(const engine::bake::RobloxInstance &node) {
+		// `TextProperty`, trying first where the last instance had it. A file
+		// lists the properties of a class in one order.
+		std::string_view
+		TextProperty(const engine::bake::RobloxInstance &node, std::string_view name, size_t &at) {
+			const auto matches = [&](const engine::bake::RobloxProperty &property) {
+				return property.Name == name && property.Value.Kind() == RobloxValueKind::Text;
+			};
+			if (at >= node.Properties.size() || !matches(node.Properties[at])) {
+				at = 0;
+				while (at < node.Properties.size() && !matches(node.Properties[at]))
+					at++;
+				if (at == node.Properties.size()) return {};
+			}
+			return node.Properties[at].Value.As<std::string>();
+		}
+
+		// Where the last part and special mesh kept what `PartShapeOf` reads.
+		struct ShapeHints {
+			size_t Shape = 0;
+			size_t MeshType = 0;
+		};
+
+		// The shape of a node that is not drawn as a box, by its class name and,
+		// for a `Part`, its properties and children.
+		const PartShape *PartShapeOf(const engine::bake::RobloxInstance &node, ShapeHints &hints) {
 			if (node.ClassName == "WedgePart") return &WEDGE_SHAPE;
 			if (node.ClassName == "CornerWedgePart") return &CORNER_WEDGE_SHAPE;
 			if (node.ClassName != "Part") return nullptr;
-			const std::string_view shape = TextProperty(node, "Shape");
+			const std::string_view shape = TextProperty(node, "Shape", hints.Shape);
 			if (shape == "Ball") return &BALL_SHAPE;
 			if (shape == "Cylinder") return &CYLINDER_SHAPE;
 			if (shape == "Wedge") return &PART_WEDGE_SHAPE;
 			if (shape == "CornerWedge") return &PART_CORNER_WEDGE_SHAPE;
 			const engine::bake::RobloxInstance *special = SpecialMeshOf(node);
 			if (special == nullptr) return nullptr;
-			const std::string_view meshType = TextProperty(*special, "MeshType");
+			const std::string_view meshType = TextProperty(*special, "MeshType", hints.MeshType);
 			if (meshType == "Sphere") return &SPECIAL_SPHERE_SHAPE;
 			if (meshType == "Cylinder") return &SPECIAL_CYLINDER_SHAPE;
 			if (meshType == "Wedge") return &SPECIAL_WEDGE_SHAPE;
@@ -400,25 +421,28 @@ namespace studio {
 			return {};
 		}
 
-		// The Roblox value re-expressed in the turned mesh frame. Properties
-		// other than the part frame, its pivot and its size pass through.
-		engine::bake::RobloxProperty
-		ShapedProperty(const PartShape &shape, const engine::bake::RobloxProperty &property) {
-			engine::bake::RobloxProperty out = property;
-			if (shape.Rotation == PartShape::Turn::None) {
-				return out;
-			}
+		// Whether a turned shape changes this property: the part frame, its pivot
+		// and its size. Everything else passes through as it is.
+		bool TurnedProperty(const PartShape *shape, std::string_view name) {
+			return shape != nullptr && shape->Rotation != PartShape::Turn::None &&
+				   (name == "CFrame" || name == "PivotOffset" || name == "Size");
+		}
+
+		// The value of a `TurnedProperty` re-expressed in the turned mesh frame.
+		engine::bake::RobloxValue
+		TurnedValue(const PartShape &shape, std::string_view name, const engine::bake::RobloxValue &value) {
+			engine::bake::RobloxValue out = value;
 			const engine::core::CFrame turn = ShapeRotation(shape.Rotation);
-			if (property.Value.Kind() == RobloxValueKind::CFrame && property.Name == "CFrame") {
-				out.Value.Set(property.Value.As<engine::core::CFrame>() * turn);
-			} else if (property.Value.Kind() == RobloxValueKind::CFrame && property.Name == "PivotOffset") {
-				out.Value.Set(turn.Inverse() * property.Value.As<engine::core::CFrame>());
-			} else if (property.Value.Kind() == RobloxValueKind::Vector3 && property.Name == "Size") {
-				const engine::core::Vector3 size = property.Value.As<engine::core::Vector3>();
+			if (value.Kind() == RobloxValueKind::CFrame && name == "CFrame") {
+				out.Set(value.As<engine::core::CFrame>() * turn);
+			} else if (value.Kind() == RobloxValueKind::CFrame && name == "PivotOffset") {
+				out.Set(turn.Inverse() * value.As<engine::core::CFrame>());
+			} else if (value.Kind() == RobloxValueKind::Vector3 && name == "Size") {
+				const engine::core::Vector3 size = value.As<engine::core::Vector3>();
 				if (shape.Rotation == PartShape::Turn::QuarterY) {
-					out.Value.Set(engine::core::Vector3{size.Z, size.Y, size.X});
+					out.Set(engine::core::Vector3{size.Z, size.Y, size.X});
 				} else if (shape.Rotation == PartShape::Turn::QuarterZ) {
-					out.Value.Set(engine::core::Vector3{size.Y, size.X, size.Z});
+					out.Set(engine::core::Vector3{size.Y, size.X, size.Z});
 				}
 			}
 			return out;
@@ -485,20 +509,18 @@ namespace studio {
 		}
 
 		// Source properties the importer reads itself instead of copying.
-		bool ConsumedProperty(
-			const engine::bake::RobloxInstance &node, const PartShape *shape, std::string_view name
-		) {
+		bool ConsumedProperty(std::string_view sourceClass, bool shaped, std::string_view name) {
 			if (BookkeepingProperty(name)) {
 				return true;
 			}
-			if (node.ClassName == "Model" && (name == "WorldPivotData" || name == "PrimaryPart")) {
+			if (sourceClass == "Model" && (name == "WorldPivotData" || name == "PrimaryPart")) {
 				return true;
 			}
 			// A block is a plain part, so a `Part`'s shape is always accounted for.
-			if ((shape != nullptr || node.ClassName == "Part") && name == "Shape") {
+			if ((shaped || sourceClass == "Part") && name == "Shape") {
 				return true;
 			}
-			return node.ClassName == "Terrain" &&
+			return sourceClass == "Terrain" &&
 				   (name == "SmoothGrid" || name == "PhysicsGrid" || name == "MaterialColors" ||
 					name == "WaterColor" || name == "WaterTransparency");
 		}
@@ -558,25 +580,12 @@ namespace studio {
 			return target.IsValid() ? ClassResolution{target, substitution} : ClassResolution{FolderClass()};
 		}
 
-		// `ResolveClass`, with a non-box part shape taking precedence over the
-		// native class unless the author mapped the source class themselves.
-		ClassResolution ResolveNode(const ClassTable &mappings, const engine::bake::RobloxInstance &node) {
-			const PartShape *shape = mappings.contains(node.ClassName) ? nullptr : PartShapeOf(node);
-			if (shape != nullptr) {
-				const engine::ecs::ClassId meshPart =
-					engine::ecs::Classes::Find(engine::core::Name("MeshPart"));
-				if (meshPart.IsValid()) {
-					return {meshPart, &shape->Report};
-				}
-			}
-			return ResolveClass(mappings, node.ClassName);
-		}
-
-		bool UsesFolderFallback(const ClassTable &mappings, const engine::bake::RobloxInstance &node) {
-			const engine::ecs::ClassId native =
-				engine::ecs::Classes::Find(engine::core::Name(std::string(node.ClassName)));
-			return !native.IsValid() && !mappings.contains(node.ClassName) &&
-				   BuiltinSubstitution(node.ClassName) == nullptr && PartShapeOf(node) == nullptr;
+		// Whether only a Folder can stand for a source class. A class with part
+		// shapes is never asked: `Part` is native, and its wedges have a shape.
+		bool UsesFolderFallback(const ClassTable &mappings, std::string_view source) {
+			return !engine::ecs::Classes::Find(engine::core::Name(source)).IsValid() &&
+				   !mappings.contains(std::string(source)) && BuiltinSubstitution(source) == nullptr &&
+				   source != WEDGE_SHAPE.Report.Source && source != CORNER_WEDGE_SHAPE.Report.Source;
 		}
 
 		// A root of a class this engine lacks and with nothing inside: a
@@ -584,7 +593,7 @@ namespace studio {
 		// services sit at a place's root, so importing it would add an empty
 		// Folder and nothing an author made.
 		bool EmptyUnknownRoot(const ClassTable &mappings, const engine::bake::RobloxInstance &root) {
-			return root.Children.empty() && UsesFolderFallback(mappings, root);
+			return root.Children.empty() && UsesFolderFallback(mappings, root.ClassName);
 		}
 
 		bool IsBasePart(engine::ecs::ClassId classId) {
@@ -640,17 +649,238 @@ namespace studio {
 			"maps go to a Material shared by every part with the same maps, colour and alpha to the part; "
 			"material behaviour is approximated";
 
+		// What happens to one property of one source class, worked out at the first
+		// instance that has it. A place holds millions of properties and some
+		// hundreds of different ones.
+		struct PropertyPlan {
+			// The Roblox name, and the engine property it is written to.
+			std::string Source;
+			std::string Target;
+			// Null when the engine class has no such property.
+			const engine::ecs::PropertyDescriptor *Descriptor = nullptr;
+			// Read by the importer itself, so neither written nor reported.
+			bool Consumed = false;
+			// How often each kind of value was met, for the analysis.
+			std::array<size_t, static_cast<size_t>(RobloxValueKind::Reference) + 1> Kinds{};
+
+			// The rest is the import's.
+
+			// Why this property is always skipped, and how often it was.
+			const char *Refusal = nullptr;
+			size_t Refused = 0;
+			// The map it sets on the Material a part wears, instead of a property.
+			engine::core::Name engine::scene::MaterialRef::*Map = nullptr;
+			// Whether the part's shape turns the value.
+			bool Turned = false;
+			bool TextScaled = false;
+			bool PixelThickness = false;
+			bool CollisionGroup = false;
+			// The last text written, the name it is, and whether the engine took
+			// it. Neighbours in a place tend to share their materials and assets.
+			std::string Text;
+			engine::core::Name TextName;
+			bool TextAccepted = false;
+		};
+
+		// The plans of one source class made as one engine class.
+		class PropertyPlans {
+		  public:
+			// The engine class, and the shape, that these plans are for.
+			engine::ecs::ClassId Target;
+			const PartShape *Shape = nullptr;
+			// Whether they are for a SurfaceAppearance folded into its part.
+			bool Surface = false;
+
+			// The plan for the property called `name` at `position` in its
+			// instance. Instances of a class list their properties in one order, so
+			// the plan met there last time is tried before the table is.
+			// @param make Fills a new plan whose `Source` is set.
+			template <typename Make>
+			PropertyPlan &At(size_t position, const std::string &name, const Make &make) {
+				if (position < Order.size() && Order[position]->Source == name) return *Order[position];
+				PropertyPlan &plan = Named(name, make);
+				if (position >= Order.size()) Order.resize(position + 1, &plan);
+				Order[position] = &plan;
+				return plan;
+			}
+
+			template <typename Make> PropertyPlan &Named(std::string_view name, const Make &make) {
+				if (const auto found = ByName.find(name); found != ByName.end()) return *found->second;
+				PropertyPlan &plan = Rows.emplace_back();
+				plan.Source = name;
+				make(plan);
+				ByName.emplace(plan.Source, &plan);
+				return plan;
+			}
+
+			[[nodiscard]] const std::deque<PropertyPlan> &All() const {
+				return Rows;
+			}
+
+		  private:
+			std::deque<PropertyPlan> Rows;
+			std::unordered_map<std::string_view, PropertyPlan *> ByName;
+			std::vector<PropertyPlan *> Order;
+		};
+
+		// The source classes whose instances the walk treats apart.
+		enum class SourceRole : uint8_t {
+			Plain,
+			Script,
+			LocalScript,
+			ModuleScript,
+			Model,
+			AnimationController,
+			KeyframeSequence,
+			SurfaceAppearance,
+			Terrain,
+		};
+
+		SourceRole RoleOf(std::string_view name) {
+			constexpr std::array<std::pair<std::string_view, SourceRole>, 8> ROLES{{
+				{"Script", SourceRole::Script},
+				{"LocalScript", SourceRole::LocalScript},
+				{"ModuleScript", SourceRole::ModuleScript},
+				{"Model", SourceRole::Model},
+				{"AnimationController", SourceRole::AnimationController},
+				{"KeyframeSequence", SourceRole::KeyframeSequence},
+				{"SurfaceAppearance", SourceRole::SurfaceAppearance},
+				{"Terrain", SourceRole::Terrain},
+			}};
+			for (const auto &[known, role] : ROLES)
+				if (known == name) return role;
+			return SourceRole::Plain;
+		}
+
+		// A Roblox class as the importer sees it, worked out once per name. The
+		// engine's class table is behind a lock, and a place names it once for
+		// every instance.
+		struct SourceClass {
+			std::string_view Name;
+			SourceRole Role = SourceRole::Plain;
+			// Whether the author chose the engine class.
+			bool Mapped = false;
+			// A legacy joint, left out with everything inside it.
+			bool Dropped = false;
+			// Whether an instance's shape may make it a MeshPart.
+			bool Shaped = false;
+			// The class of an instance without such a shape, whether that is only
+			// the Folder fallback, and whether an instance of it can be made.
+			ClassResolution Resolution;
+			bool Fallback = false;
+			bool Creatable = true;
+			// Instances met, for the analysis.
+			size_t Instances = 0;
+			std::deque<PropertyPlans> Plans;
+
+			PropertyPlans &
+			PlansFor(engine::ecs::ClassId target, const PartShape *shape, bool surface = false) {
+				for (PropertyPlans &plans : Plans)
+					if (plans.Target == target && plans.Shape == shape && plans.Surface == surface)
+						return plans;
+				PropertyPlans &plans = Plans.emplace_back();
+				plans.Target = target;
+				plans.Shape = shape;
+				plans.Surface = surface;
+				return plans;
+			}
+		};
+
+		// A source node with its class and shape decided.
+		struct ResolvedNode {
+			SourceClass *Source = nullptr;
+			// Null for a box, and for anything that is no part.
+			const PartShape *Shape = nullptr;
+			ClassResolution Resolution;
+		};
+
+		// Every source class of one analysis or import.
+		class SourceClasses {
+		  public:
+			// What an instance with a shape other than a box becomes.
+			const engine::ecs::ClassId MeshPart = engine::ecs::Classes::Find(engine::core::Name("MeshPart"));
+
+			explicit SourceClasses(const ClassTable &mappings) : Mappings(mappings) {}
+
+			SourceClass &Of(const std::string &name) {
+				if (Last != nullptr && Last->Name == name) return *Last;
+				auto found = Rows.find(name);
+				if (found == Rows.end()) {
+					found = Rows.try_emplace(name).first;
+					SourceClass &row = found->second;
+					row.Name = found->first;
+					row.Role = RoleOf(name);
+					row.Mapped = Mappings.contains(name);
+					row.Dropped = DroppedClass(Mappings, name);
+					row.Shaped = !row.Mapped && (name == "Part" || name == WEDGE_SHAPE.Report.Source ||
+												 name == CORNER_WEDGE_SHAPE.Report.Source);
+					row.Resolution = ResolveClass(Mappings, name);
+					row.Fallback = UsesFolderFallback(Mappings, name);
+					row.Creatable = !row.Resolution.Id.IsValid() ||
+									engine::ecs::Classes::Describe(row.Resolution.Id).Creatable;
+				}
+				Last = &found->second;
+				return *Last;
+			}
+
+			// The class of a node. A shape other than a box takes precedence over
+			// the native class, unless the author mapped the source class.
+			ResolvedNode Resolve(const engine::bake::RobloxInstance &node) {
+				ResolvedNode out{&Of(node.ClassName), nullptr, {}};
+				if (out.Source->Shaped) out.Shape = PartShapeOf(node, Hints);
+				out.Resolution = out.Shape != nullptr && MeshPart.IsValid()
+									 ? ClassResolution{MeshPart, &out.Shape->Report}
+									 : out.Source->Resolution;
+				return out;
+			}
+
+			[[nodiscard]] const std::unordered_map<std::string, SourceClass> &All() const {
+				return Rows;
+			}
+
+		  private:
+			const ClassTable &Mappings;
+			std::unordered_map<std::string, SourceClass> Rows;
+			SourceClass *Last = nullptr;
+			ShapeHints Hints;
+		};
+
+		// The engine property spelled `name` on a class, or null.
+		const engine::ecs::PropertyDescriptor *
+		PropertyNamed(engine::ecs::ClassId owner, std::string_view name) {
+			for (const engine::ecs::PropertyDescriptor &property :
+				 engine::ecs::Classes::Describe(owner).Properties) {
+				if (property.Spelling == name) return &property;
+			}
+			return nullptr;
+		}
+
+		// Counts for each reason a class was approximated. The reasons are static.
+		using SubstitutionCounts = std::unordered_map<const BuiltinClassSubstitution *, size_t>;
+
+		// Where a source node stands: the names from its root down, joined only
+		// when somebody needs the text. Each step lives in the walk's own frame.
+		struct NodePath {
+			const NodePath *Parent = nullptr;
+			std::string_view Name;
+
+			[[nodiscard]] std::string Text() const {
+				return Parent == nullptr ? std::string(Name) : Parent->Text() + '/' + std::string(Name);
+			}
+		};
+
 		std::string ReplacementKey(std::string_view path, std::string_view property) {
 			return std::string(path) + '\n' + std::string(property);
 		}
 
 		std::string ApplyAssetMappings(
 			const ReplacementTable &replacements,
-			std::string_view path,
+			const NodePath &path,
 			std::string_view property,
 			std::string text
 		) {
-			const auto found = replacements.find(ReplacementKey(path, property));
+			if (replacements.empty()) return text;
+			const auto found = replacements.find(ReplacementKey(path.Text(), property));
 			if (found == replacements.end()) {
 				return text;
 			}
@@ -667,85 +897,90 @@ namespace studio {
 			return text;
 		}
 
-		bool ToGameValue(
-			const engine::ecs::PropertyDescriptor &property,
+		// Writes a decoded value of a compatible kind to a property.
+		//
+		// The bytes go from the model to the store directly. A
+		// `game::PropertyValue` holds every kind at once, close to a kilobyte, and
+		// a place writes millions.
+		// @param number Reused for the numbers, which need a conversion.
+		// @return Null once written, otherwise why it was not.
+		const char *WriteImportedValue(
+			engine::ecs::Store &store,
+			engine::ecs::Entity instance,
+			PropertyPlan &plan,
 			const engine::bake::RobloxValue &source,
-			engine::game::PropertyValue &out
+			engine::game::PropertyValue &number
 		) {
-			using engine::bake::RobloxValueKind;
 			using engine::ecs::PropertyType;
-			if (!Compatible(property.Type, source.Kind())) {
-				return false;
-			}
-
-			out = engine::game::PropertyValue{};
-			out.Type = property.Type;
+			constexpr const char *REJECTED = "engine property rejected value";
+			constexpr const char *UNREPRESENTABLE = "source value cannot be represented";
+			const engine::ecs::PropertyDescriptor &property = *plan.Descriptor;
+			const auto write = [&](const auto &value) {
+				return store.SetPropertyAuthored(instance, property, &value, sizeof(value)) ? nullptr
+																							: REJECTED;
+			};
 			switch (property.Type) {
 			case PropertyType::Bool:
-				out.Bool = source.As<bool>();
-				return true;
+				return write(source.As<bool>());
 			case PropertyType::Int32:
 			case PropertyType::Int64:
 			case PropertyType::Float:
 			case PropertyType::Double: {
-				return source.Kind() == RobloxValueKind::Integer
-						   ? ReadImportedNumber(property.Type, source.As<int64_t>(), out)
-						   : ReadImportedNumber(property.Type, source.As<double>(), out);
+				if (!(source.Kind() == RobloxValueKind::Integer
+						  ? ReadImportedNumber(property.Type, source.As<int64_t>(), number)
+						  : ReadImportedNumber(property.Type, source.As<double>(), number)))
+					return UNREPRESENTABLE;
+				if (property.Type == PropertyType::Int32) return write(number.Int32);
+				if (property.Type == PropertyType::Int64) return write(number.Int64);
+				return property.Type == PropertyType::Float ? write(number.Float) : write(number.Double);
 			}
 			case PropertyType::String:
-				out.String = source.As<std::string>();
-				return true;
+				return write(source.As<std::string>());
 			case PropertyType::Name:
-			case PropertyType::Enum:
-				out.Name = engine::core::Name(source.As<std::string>());
-				return property.Type != PropertyType::Enum ||
-					   engine::ecs::EnumTable::Has(property.EnumName, out.Name);
-			case PropertyType::Vector3:
-				out.Vector3 = source.As<engine::core::Vector3>();
-				return true;
-			case PropertyType::Color3:
-				out.Color3 = source.As<engine::core::Color3>();
-				return true;
-			case PropertyType::CFrame:
-				out.CFrame = source.As<engine::core::CFrame>();
-				return true;
-			case PropertyType::Vector2:
-				out.Vector2 = source.As<engine::core::Vector2>();
-				return true;
-			case PropertyType::UDim:
-				out.UDim = source.As<engine::core::UDim>();
-				return true;
-			case PropertyType::UDim2:
-				out.UDim2 = source.As<engine::core::UDim2>();
-				return true;
-			case PropertyType::Rect:
-				out.Rect = source.As<engine::core::Rect>();
-				return true;
-			case PropertyType::NumberSequence: {
-				if (source.Kind() != RobloxValueKind::NumberSequence) {
-					return false;
+			case PropertyType::Enum: {
+				const std::string &text = source.As<std::string>();
+				if (!plan.TextAccepted || plan.Text != text) {
+					plan.Text = text;
+					plan.TextName = engine::core::Name(text);
+					plan.TextAccepted = property.Type != PropertyType::Enum ||
+										engine::ecs::EnumTable::Has(property.EnumName, plan.TextName);
 				}
-				return ReadImportedSequence(
-					source.As<engine::bake::RobloxNumberSequence>(), out.NumberSequence
-				);
+				return plan.TextAccepted ? write(plan.TextName) : "engine enum does not contain value";
+			}
+			case PropertyType::Vector3:
+				return write(source.As<engine::core::Vector3>());
+			case PropertyType::Color3:
+				return write(source.As<engine::core::Color3>());
+			case PropertyType::CFrame:
+				return write(source.As<engine::core::CFrame>());
+			case PropertyType::Vector2:
+				return write(source.As<engine::core::Vector2>());
+			case PropertyType::UDim:
+				return write(source.As<engine::core::UDim>());
+			case PropertyType::UDim2:
+				return write(source.As<engine::core::UDim2>());
+			case PropertyType::Rect:
+				return write(source.As<engine::core::Rect>());
+			case PropertyType::NumberSequence: {
+				engine::core::NumberSequence sequence;
+				return ReadImportedSequence(source.As<engine::bake::RobloxNumberSequence>(), sequence)
+						   ? write(sequence)
+						   : UNREPRESENTABLE;
 			}
 			case PropertyType::ColorSequence: {
-				if (source.Kind() != RobloxValueKind::ColorSequence) {
-					return false;
-				}
-				return ReadImportedSequence(
-					source.As<engine::bake::RobloxColorSequence>(), out.ColorSequence
-				);
+				engine::core::ColorSequence sequence;
+				return ReadImportedSequence(source.As<engine::bake::RobloxColorSequence>(), sequence)
+						   ? write(sequence)
+						   : UNREPRESENTABLE;
 			}
 			case PropertyType::NumberRange:
-				out.NumberRange = source.As<engine::core::NumberRange>();
-				return true;
+				return write(source.As<engine::core::NumberRange>());
 			case PropertyType::Reference:
 			case PropertyType::Ray:
 			case PropertyType::Opaque:
-				return false;
+				break;
 			}
-			return false;
+			return UNREPRESENTABLE;
 		}
 
 		// A decoded value as an attribute, by the kind the file stored.
@@ -941,45 +1176,48 @@ namespace studio {
 		struct BuildState {
 			engine::ecs::Store &Store;
 			const ReplacementTable &Replacements;
-			const ClassTable &Classes;
+			SourceClasses &Classes;
 			RobloxImportResult &Report;
 			const RobloxImportOptions &Options;
 			WorkMeter &Meter;
-			std::unordered_set<std::string> SourceKeys;
-			ClassCounts FolderFallbackClasses;
-			// Skips counted under one combined key (class, property and reason
-			// joined by NUL), built in a reused buffer. A large place skips
-			// millions of properties and only the distinct groups allocate.
-			std::unordered_map<std::string, size_t, TransparentHash, std::equal_to<>> SkippedProperties;
-			std::string SkipKeyBuffer;
-			std::map<SubstitutionKey, size_t> Substitutions;
-			std::string Error;
-			// Property lookup by spelling per descriptor list, so a place with
-			// millions of properties does not scan a class's list for each.
-			using PropertyIndex =
-				std::unordered_map<std::string_view, const engine::ecs::PropertyDescriptor *>;
-			std::unordered_map<const engine::ecs::PropertyDescriptor *, PropertyIndex> PropertyIndices;
-			// The index for the instance being filled, since its properties
-			// arrive one after another.
-			engine::ecs::Entity IndexedInstance = engine::ecs::NULL_ENTITY;
-			const PropertyIndex *InstanceIndex = nullptr;
-			// Class resolution by Roblox class name, and whether it fell back to
-			// Folder. Looking a class up takes the registry lock and interns a
-			// name, which a place with half a million instances should do once
-			// per class, not once per instance.
-			std::unordered_map<std::string, std::pair<ClassResolution, bool>> ResolvedClasses;
-			// The entity each source node became, for resolving references.
-			std::unordered_map<const engine::bake::RobloxInstance *, engine::ecs::Entity> Built;
+			std::unordered_set<std::string> SourceKeys{};
+			ClassCounts FolderFallbackClasses{};
+			// Values skipped for what they hold, or for a whole instance. A
+			// property its class cannot hold is counted in its plan.
+			std::map<SkipKey, size_t> SkippedProperties{};
+			std::map<SubstitutionKey, size_t> Substitutions{};
+			// Classes approximated and SurfaceAppearances folded into their part.
+			SubstitutionCounts Approximated{};
+			size_t FoldedSurfaces = 0;
+			std::string Error{};
+			// Converts one number at a time.
+			engine::game::PropertyValue Number{};
+			// The entity each source node became, null for one that became none,
+			// by its place in a preorder walk of the file, which is how references
+			// name their target. `Reached` is the place of the walk's next node.
+			std::vector<engine::ecs::Entity> Built{};
+			size_t Reached = 0;
+
+			// The entity a reference names, or null.
+			[[nodiscard]] engine::ecs::Entity EntityAt(uint32_t preorder) const {
+				return preorder < Built.size() ? Built[preorder] : engine::ecs::NULL_ENTITY;
+			}
+
+			// The nodes that need another look once every instance exists, in the
+			// walk's order.
+			using BuiltNode = std::pair<const engine::bake::RobloxInstance *, engine::ecs::Entity>;
+			std::vector<BuiltNode> Models{};
+			std::vector<BuiltNode> Controllers{};
+			std::vector<BuiltNode> Sequences{};
 			// A reference property waits until every instance exists, because
 			// its target may come later in the tree.
 			struct PendingReference {
 				engine::ecs::Entity Instance;
-				const engine::ecs::PropertyDescriptor *Descriptor = nullptr;
+				const PropertyPlan *Plan = nullptr;
+				std::string_view ClassName;
 				uint32_t Preorder = 0;
-				std::string ClassName;
-				std::string PropertyName;
 			};
-			std::vector<PendingReference> PendingReferences;
+			std::vector<PendingReference> PendingReferences{};
 			// Set when the import was given a Roblox assets folder.
 			AssetLibrary *Assets = nullptr;
 			// One Material per distinct set of maps, by the maps' name ids, in
@@ -994,179 +1232,160 @@ namespace studio {
 			std::vector<std::pair<engine::ecs::Entity, std::string>> SkinnedParts{};
 		};
 
-		// `ResolveNode` and `UsesFolderFallback`, remembered per class name for
-		// every instance whose class alone decides it (no non-box shape).
-		std::pair<ClassResolution, bool>
-		ResolveCached(BuildState &state, const engine::bake::RobloxInstance &node) {
-			if (!state.Classes.contains(node.ClassName) && PartShapeOf(node) != nullptr) {
-				return {ResolveNode(state.Classes, node), false};
-			}
-			const auto found = state.ResolvedClasses.find(node.ClassName);
-			if (found != state.ResolvedClasses.end()) {
-				return found->second;
-			}
-			const std::pair<ClassResolution, bool> resolved{
-				ResolveNode(state.Classes, node), UsesFolderFallback(state.Classes, node)
-			};
-			state.ResolvedClasses.emplace(node.ClassName, resolved);
-			return resolved;
-		}
-
-		const engine::ecs::PropertyDescriptor *
-		RobloxPropertyNamed(BuildState &state, engine::ecs::Entity instance, std::string_view name) {
-			if (instance != state.IndexedInstance || state.InstanceIndex == nullptr) {
-				const std::span<const engine::ecs::PropertyDescriptor> properties =
-					state.Store.PropertiesOf(instance);
-				auto [index, inserted] = state.PropertyIndices.try_emplace(properties.data());
-				if (inserted) {
-					for (const engine::ecs::PropertyDescriptor &property : properties) {
-						index->second.try_emplace(property.Spelling, &property);
-					}
-				}
-				state.IndexedInstance = instance;
-				state.InstanceIndex = &index->second;
-			}
-			const auto found = state.InstanceIndex->find(name);
-			return found == state.InstanceIndex->end() ? nullptr : found->second;
-		}
-
 		void RecordSkip(
 			BuildState &state,
 			std::string_view className,
 			std::string_view propertyName,
 			std::string_view reason
 		) {
-			std::string &key = state.SkipKeyBuffer;
-			key.assign(className).append(1, '\0').append(propertyName).append(1, '\0').append(reason);
-			const auto found = state.SkippedProperties.find(std::string_view(key));
-			if (found != state.SkippedProperties.end()) {
-				found->second++;
-			} else {
-				state.SkippedProperties.emplace(key, 1);
-			}
+			state.SkippedProperties[{
+				std::string(className), std::string(propertyName), std::string(reason)
+			}]++;
 		}
 
-		void SkipProperty(
-			BuildState &state,
-			const engine::bake::RobloxInstance &instance,
-			const engine::bake::RobloxProperty &property,
-			std::string_view reason
-		) {
-			RecordSkip(state, instance.ClassName, property.Name, reason);
+		// The field a Material map property writes, or null.
+		engine::core::Name engine::scene::MaterialRef::*MapField(std::string_view name) {
+			using engine::scene::MaterialRef;
+			if (name == "ColorMap") return &MaterialRef::ColourMap;
+			if (name == "NormalMap") return &MaterialRef::NormalMap;
+			if (name == "RoughnessMap") return &MaterialRef::RoughnessMap;
+			if (name == "MetalnessMap") return &MaterialRef::MetalnessMap;
+			if (name == "OcclusionMap") return &MaterialRef::OcclusionMap;
+			if (name == "HeightMap") return &MaterialRef::HeightMap;
+			if (name == "EmissiveMap") return &MaterialRef::EmissiveMap;
+			return name == "PackedPbrMap" ? &MaterialRef::PackedPbrMap : nullptr;
 		}
 
-		void ApplyRobloxProperty(
-			BuildState &state,
-			const engine::bake::RobloxInstance &source,
-			std::string_view path,
-			engine::ecs::Entity instance,
-			const engine::bake::RobloxProperty &property,
-			std::string_view targetName
+		// Aims a new plan at an engine property of `target`, or at the map a part
+		// will wear.
+		void AimPlan(PropertyPlan &plan, engine::ecs::ClassId target, std::string_view name) {
+			plan.Target = name;
+			if (IsBasePart(target)) plan.Map = MapField(name);
+			if (plan.Map != nullptr) return;
+			plan.Descriptor = PropertyNamed(target, name);
+			if (plan.Descriptor == nullptr) plan.Refusal = "no matching engine property";
+			plan.CollisionGroup = plan.Descriptor != nullptr && name == "CollisionGroup";
+		}
+
+		// The import's plan for a property of a source node.
+		void PlanImport(
+			PropertyPlan &plan,
+			std::string_view sourceClass,
+			engine::ecs::ClassId target,
+			const PartShape *shape
 		) {
-			const engine::ecs::PropertyDescriptor *descriptor =
-				RobloxPropertyNamed(state, instance, targetName);
-			if (descriptor == nullptr) {
-				SkipProperty(state, source, property, "no matching engine property");
+			const std::string_view name = plan.Source;
+			if (ConsumedProperty(sourceClass, shape != nullptr, name)) {
+				plan.Consumed = true;
 				return;
 			}
+			AimPlan(plan, target, ImportedPropertyName(sourceClass, target, name));
+			plan.Turned = TurnedProperty(shape, name);
+			plan.TextScaled = name == "TextScaled";
+			plan.PixelThickness = sourceClass == "LineHandleAdornment" && name == "Thickness";
+		}
 
-			engine::bake::RobloxValue mapped = property.Value;
-			if (mapped.Kind() == engine::bake::RobloxValueKind::Text) {
-				mapped.Set(
-					ApplyAssetMappings(state.Replacements, path, property.Name, mapped.As<std::string>())
-				);
-			}
-			if (source.ClassName == "LineHandleAdornment" && property.Name == "Thickness" &&
-				mapped.Kind() == RobloxValueKind::Number) {
-				// Roblox gives it in pixels and the engine in metres. This is a
-				// pixel's width from some twenty metres away.
-				constexpr double METRES_PER_PIXEL = 0.02;
-				mapped.Set(mapped.As<double>() * METRES_PER_PIXEL);
-			}
-			if (descriptor->Spelling == "CollisionGroup" &&
-				mapped.Kind() == engine::bake::RobloxValueKind::Text) {
+		// The import's plan for a property of a SurfaceAppearance inside a part.
+		void PlanSurfaceImport(PropertyPlan &plan, engine::ecs::ClassId target) {
+			// Roblox lights a surface only where its EmissiveMaskContent image
+			// allows and writes a strength of 1 on every one; the engine has no
+			// mask and would glow the whole surface.
+			if (plan.Source == "EmissiveStrength" || plan.Source == "EmissiveTint")
+				plan.Refusal = "Roblox applies it only through an emissive mask, which the engine lacks";
+			else
+				AimPlan(plan, target, SurfaceAppearancePropertyName(plan.Source));
+		}
+
+		// The instance being filled, for the properties that go to it.
+		struct Filling {
+			// The source class the report names.
+			std::string_view ClassName;
+			const NodePath &Path;
+			engine::ecs::Entity Instance;
+			// The maps it will wear if it is a part. They wait until its children
+			// are read, since a SurfaceAppearance child adds to them.
+			engine::scene::MaterialRef &Maps;
+		};
+
+		void ApplyDescribedProperty(
+			BuildState &state, const Filling &to, PropertyPlan &plan, const engine::bake::RobloxValue &value
+		) {
+			if (plan.CollisionGroup && value.Kind() == RobloxValueKind::Text) {
 				// Roblox stores the group name on each part. The computed engine
 				// property rightly refuses unknown names, so declare the imported
-				// name before asking that property to apply it.
-				const std::string &group = mapped.As<std::string>();
-				if (group.empty() || engine::scene::RegisterCollisionGroup(state.Store, group) !=
-										 engine::scene::CollisionGroupStatus::Ok) {
-					SkipProperty(state, source, property, "collision group is empty or unavailable");
+				// name before asking that property to apply it. A name the plan
+				// already wrote was declared then.
+				const std::string &group = value.As<std::string>();
+				if (!(plan.TextAccepted && plan.Text == group) &&
+					(group.empty() || engine::scene::RegisterCollisionGroup(state.Store, group) !=
+										  engine::scene::CollisionGroupStatus::Ok)) {
+					RecordSkip(state, to.ClassName, plan.Source, "collision group is empty or unavailable");
 					return;
 				}
 			}
-			engine::game::PropertyValue value;
-			if (!Compatible(descriptor->Type, mapped.Kind())) {
-				SkipProperty(state, source, property, "source value type is incompatible");
+			if (!Compatible(plan.Descriptor->Type, value.Kind())) {
+				RecordSkip(state, to.ClassName, plan.Source, "source value type is incompatible");
 				return;
 			}
-			if (mapped.Kind() == RobloxValueKind::Reference) {
+			if (value.Kind() == RobloxValueKind::Reference) {
 				state.PendingReferences.push_back(
-					{instance,
-					 descriptor,
-					 mapped.As<engine::bake::RobloxReference>().Preorder,
-					 source.ClassName,
-					 property.Name}
+					{to.Instance, &plan, to.ClassName, value.As<engine::bake::RobloxReference>().Preorder}
 				);
 				return;
 			}
-			if (!ToGameValue(*descriptor, mapped, value)) {
-				const char *reason = descriptor->Type == PropertyType::Enum
-										 ? "engine enum does not contain value"
-										 : "source value cannot be represented";
-				SkipProperty(state, source, property, reason);
-				return;
-			}
-			if (!engine::game::WriteAuthoredProperty(state.Store, instance, *descriptor, value)) {
-				SkipProperty(state, source, property, "engine property rejected value");
+			if (const char *refused =
+					WriteImportedValue(state.Store, to.Instance, plan, value, state.Number)) {
+				RecordSkip(state, to.ClassName, plan.Source, refused);
 				return;
 			}
 			state.Report.Properties++;
 		}
 
-		// The field of `maps` a Material map property writes.
-		engine::core::Name *MapField(engine::scene::MaterialRef &maps, std::string_view name) {
-			if (name == "ColorMap") return &maps.ColourMap;
-			if (name == "NormalMap") return &maps.NormalMap;
-			if (name == "RoughnessMap") return &maps.RoughnessMap;
-			if (name == "MetalnessMap") return &maps.MetalnessMap;
-			if (name == "OcclusionMap") return &maps.OcclusionMap;
-			if (name == "HeightMap") return &maps.HeightMap;
-			if (name == "EmissiveMap") return &maps.EmissiveMap;
-			return name == "PackedPbrMap" ? &maps.PackedPbrMap : nullptr;
+		// Applies a source value to the imported instance, or to the maps it will
+		// wear.
+		void ApplyProperty(
+			BuildState &state, const Filling &to, PropertyPlan &plan, const engine::bake::RobloxValue &value
+		) {
+			if (plan.Refusal != nullptr) {
+				plan.Refused++;
+				return;
+			}
+			const bool text = value.Kind() == RobloxValueKind::Text;
+			if (plan.Map != nullptr) {
+				if (!text) {
+					RecordSkip(state, to.ClassName, plan.Source, "source value type is incompatible");
+					return;
+				}
+				to.Maps.*plan.Map = engine::core::Name(
+					ApplyAssetMappings(state.Replacements, to.Path, plan.Source, value.As<std::string>())
+				);
+				state.Report.Properties++;
+				return;
+			}
+			if (text && !state.Replacements.empty()) {
+				engine::bake::RobloxValue mapped;
+				mapped.Set(
+					ApplyAssetMappings(state.Replacements, to.Path, plan.Source, value.As<std::string>())
+				);
+				ApplyDescribedProperty(state, to, plan, mapped);
+				return;
+			}
+			if (plan.PixelThickness && value.Kind() == RobloxValueKind::Number) {
+				// Roblox gives it in pixels and the engine in metres. This is a
+				// pixel's width from some twenty metres away.
+				constexpr double METRES_PER_PIXEL = 0.02;
+				engine::bake::RobloxValue metres;
+				metres.Set(value.As<double>() * METRES_PER_PIXEL);
+				ApplyDescribedProperty(state, to, plan, metres);
+				return;
+			}
+			ApplyDescribedProperty(state, to, plan, value);
 		}
 
 		bool HasMaps(const engine::scene::MaterialRef &maps) {
 			return maps.ColourMap.IsValid() || maps.NormalMap.IsValid() || maps.RoughnessMap.IsValid() ||
 				   maps.MetalnessMap.IsValid() || maps.OcclusionMap.IsValid() || maps.HeightMap.IsValid() ||
 				   maps.EmissiveMap.IsValid() || maps.PackedPbrMap.IsValid();
-		}
-
-		// Applies a source property to the imported part, or to the maps it will
-		// wear. The maps wait in `maps` until the part's children are read, since
-		// a SurfaceAppearance child adds to them.
-		void ApplyPartProperty(
-			BuildState &state,
-			const engine::bake::RobloxInstance &source,
-			std::string_view path,
-			engine::ecs::Entity instance,
-			const engine::bake::RobloxProperty &property,
-			std::string_view targetName,
-			engine::scene::MaterialRef &maps
-		) {
-			engine::core::Name *field = MapField(maps, targetName);
-			if (field == nullptr || !IsBasePart(state.Store.ClassOf(instance))) {
-				ApplyRobloxProperty(state, source, path, instance, property, targetName);
-				return;
-			}
-			if (property.Value.Kind() != RobloxValueKind::Text) {
-				SkipProperty(state, source, property, "source value type is incompatible");
-				return;
-			}
-			*field = engine::core::Name(
-				ApplyAssetMappings(state.Replacements, path, property.Name, property.Value.As<std::string>())
-			);
-			state.Report.Properties++;
 		}
 
 		std::string UniqueSourceKey(BuildState &state, const std::string &path) {
@@ -1195,10 +1414,20 @@ namespace studio {
 			return true;
 		}
 
+		// The place of a node the importer made up, which no reference can name.
+		constexpr size_t NO_PLACE = std::numeric_limits<size_t>::max();
+
+		// Builds `node` and everything inside it, except a parent for it.
+		// @param place Where the node is in the file's preorder, or `NO_PLACE`.
+		// @param reuse An instance that takes the node's properties, if any.
+		// @return Null when the world refused it or the import was stopped, and
+		//         `state.Error` says which.
 		engine::ecs::Entity BuildRobloxInstance(
 			BuildState &state,
 			const engine::bake::RobloxInstance &node,
-			const std::string &path,
+			const NodePath &path,
+			const ResolvedNode &resolved,
+			size_t place,
 			engine::ecs::Entity reuse = engine::ecs::NULL_ENTITY
 		);
 
@@ -1220,12 +1449,8 @@ namespace studio {
 			std::string_view name,
 			const engine::game::PropertyValue &value
 		) {
-			const auto &info = engine::ecs::Classes::Describe(store.ClassOf(instance));
-			for (const engine::ecs::PropertyDescriptor &descriptor : info.Properties) {
-				if (descriptor.Name.Text() == name)
-					return engine::game::WriteProperty(store, instance, descriptor, value);
-			}
-			return false;
+			const auto *descriptor = PropertyNamed(store.ClassOf(instance), name);
+			return descriptor != nullptr && engine::game::WriteProperty(store, instance, *descriptor, value);
 		}
 
 		// Points an imported part at the one Material holding its maps, made the
@@ -1330,7 +1555,8 @@ namespace studio {
 				add("CastShadow", false);
 			}
 			const std::string partPath = path + "/" + std::string(name);
-			const engine::ecs::Entity built = BuildRobloxInstance(state, part, partPath);
+			const engine::ecs::Entity built =
+				BuildRobloxInstance(state, part, {nullptr, partPath}, state.Classes.Resolve(part), NO_PLACE);
 			if (built == engine::ecs::NULL_ENTITY) return false;
 			state.Store.SetParent(built, model);
 
@@ -1617,18 +1843,12 @@ namespace studio {
 
 		// Binds the place's `Motor6D` rigs, then what names their bones: skinned
 		// meshes and `KeyframeSequence` clips.
-		void
-		BindRobloxRigs(BuildState &state, const std::vector<const engine::bake::RobloxInstance *> &preorder) {
+		void BindRobloxRigs(BuildState &state) {
 			engine::ecs::Store &store = state.Store;
 			// Roblox makes a controller's Animator when its first track loads.
-			for (const engine::bake::RobloxInstance *node : preorder) {
-				const auto built = state.Built.find(node);
-				if (built == state.Built.end()) continue;
-				const engine::ecs::Entity instance = built->second;
-				const engine::ecs::ClassId animator =
-					engine::ecs::Classes::Find(engine::core::Name("Animator"));
-				if (node->ClassName == "AnimationController" &&
-					store.FindFirstChildOfClass(instance, animator) == engine::ecs::NULL_ENTITY)
+			const engine::ecs::ClassId animator = engine::ecs::Classes::Find(engine::core::Name("Animator"));
+			for (const auto &[node, instance] : state.Controllers) {
+				if (store.FindFirstChildOfClass(instance, animator) == engine::ecs::NULL_ENTITY)
 					store.SetParent(store.CreateInstance(animator, "Animator"), instance);
 			}
 			state.Report.RigJoints = engine::scene::BindMotorRigs(store);
@@ -1636,10 +1856,7 @@ namespace studio {
 			for (const auto &[part, path] : state.SkinnedParts)
 				AttachPartMesh(state, path, part, true);
 
-			for (const engine::bake::RobloxInstance *node : preorder) {
-				const auto built = state.Built.find(node);
-				if (built == state.Built.end() || node->ClassName != "KeyframeSequence") continue;
-				const engine::ecs::Entity instance = built->second;
+			for (const auto &[node, instance] : state.Sequences) {
 				if (!store.Has<engine::scene::AnimationClip>(instance)) continue;
 				const engine::ecs::Entity rig = RigForSequence(store, instance, *node);
 				engine::core::ByteWriter bytes;
@@ -1845,7 +2062,9 @@ namespace studio {
 			container.ClassName = "Model";
 			container.Name = "TerrainMesh";
 			const std::string containerPath = path + "Mesh";
-			const engine::ecs::Entity model = BuildRobloxInstance(state, container, containerPath);
+			const engine::ecs::Entity model = BuildRobloxInstance(
+				state, container, {nullptr, containerPath}, state.Classes.Resolve(container), NO_PLACE
+			);
 			if (model == engine::ecs::NULL_ENTITY) {
 				return;
 			}
@@ -1909,168 +2128,75 @@ namespace studio {
 			);
 		}
 
-		engine::ecs::Entity BuildRobloxInstance(
+		size_t CountInstances(const std::vector<engine::bake::RobloxInstance> &siblings) {
+			size_t count = siblings.size();
+			for (const engine::bake::RobloxInstance &instance : siblings)
+				count += CountInstances(instance.Children);
+			return count;
+		}
+
+		// Applies what a source node says about itself: its properties, and what
+		// its shape or its special mesh adds to them.
+		void FillInstance(
 			BuildState &state,
 			const engine::bake::RobloxInstance &node,
-			const std::string &path,
-			engine::ecs::Entity reuse
+			SourceClass &source,
+			const PartShape *shape,
+			const engine::bake::RobloxProperty *sourceProperty,
+			engine::ecs::ClassId instanceClass,
+			const Filling &to
 		) {
-			using engine::ecs::Entity;
-			using engine::ecs::NULL_ENTITY;
-
-			if (!state.Meter.Step()) {
-				state.Error = ROBLOX_IMPORT_CANCELLED;
-				return NULL_ENTITY;
-			}
-			const bool script = node.ClassName == "Script" || node.ClassName == "LocalScript" ||
-								node.ClassName == "ModuleScript";
-			const engine::bake::RobloxProperty *sourceProperty = nullptr;
-			if (script) {
-				const auto found =
-					std::find_if(node.Properties.begin(), node.Properties.end(), [](const auto &property) {
-						return property.Name == "Source" &&
-							   property.Value.Kind() == engine::bake::RobloxValueKind::Text;
-					});
-				if (found != node.Properties.end()) {
-					sourceProperty = &*found;
-				}
-			}
-
-			Entity instance = reuse;
-			if (instance == NULL_ENTITY && sourceProperty != nullptr) {
-				const std::string sourceKey = UniqueSourceKey(state, path);
-				std::string source = ApplyAssetMappings(
-					state.Replacements, path, sourceProperty->Name, sourceProperty->Value.As<std::string>()
-				);
-				CollectScriptImages(source, state.ScriptImages);
-				if (!sourceKey.empty() && StageSource(state.Store, sourceKey, std::move(source))) {
-					instance = node.ClassName == "ModuleScript"
-								   ? engine::script::MakeModule(state.Store, sourceKey, node.Name)
-								   : engine::script::MakeScript(
-										 state.Store, sourceKey, node.Name, node.ClassName == "LocalScript"
-									 );
-					state.Report.Scripts++;
-				}
-			}
-
-			const PartShape *shape = state.Classes.contains(node.ClassName) ? nullptr : PartShapeOf(node);
-			uint64_t unionAsset = 0;
-			const engine::bake::RobloxMesh *unionMesh =
-				instance == NULL_ENTITY && !state.Classes.contains(node.ClassName)
-					? UnionMeshFor(state, node, unionAsset)
-					: nullptr;
-			if (instance == NULL_ENTITY && unionMesh != nullptr) {
-				instance = state.Store.CreateInstance(
-					engine::ecs::Classes::Find(engine::core::Name("MeshPart")), node.Name
-				);
-				if (instance != NULL_ENTITY)
-					AddSubstitution(
-						state.Substitutions, node.ClassName, "MeshPart", "drawn from its baked union mesh"
-					);
-			}
-			if (instance == NULL_ENTITY) {
-				const auto [resolution, fallback] = ResolveCached(state, node);
-				instance = state.Store.CreateInstance(resolution.Id, node.Name);
-				if (instance != NULL_ENTITY && fallback) {
-					state.FolderFallbackClasses[node.ClassName]++;
-				}
-				if (instance != NULL_ENTITY && resolution.Substitution != nullptr) {
-					AddSubstitution(
-						state.Substitutions,
-						resolution.Substitution->Source,
-						resolution.Substitution->Target,
-						resolution.Substitution->Note
-					);
-				}
-			}
-			if (instance == NULL_ENTITY) {
-				state.Error = "the world refused instance " + path;
-				return NULL_ENTITY;
-			}
-			state.Report.Instances++;
-			state.Built[&node] = instance;
-
-			const engine::ecs::ClassId instanceClass = state.Store.ClassOf(instance);
-			const bool shaped = shape != nullptr &&
-								instanceClass == engine::ecs::Classes::Find(engine::core::Name("MeshPart"));
-			engine::scene::MaterialRef maps;
-			for (const engine::bake::RobloxProperty &property : node.Properties) {
-				if (&property == sourceProperty ||
-					ConsumedProperty(node, shaped ? shape : nullptr, property.Name)) {
-					continue;
-				}
-				ApplyPartProperty(
-					state,
-					node,
-					path,
-					instance,
-					shaped ? ShapedProperty(*shape, property) : property,
-					ImportedPropertyName(node.ClassName, instanceClass, property.Name),
-					maps
-				);
+			PropertyPlans &plans = source.PlansFor(instanceClass, shape);
+			const auto make = [&](PropertyPlan &plan) {
+				PlanImport(plan, source.Name, instanceClass, shape);
+			};
+			const auto apply = [&](std::string_view name, auto value) {
+				engine::bake::RobloxValue made;
+				made.Set(std::move(value));
+				ApplyProperty(state, to, plans.Named(name, make), made);
+			};
+			const engine::bake::RobloxProperty *scaled = nullptr;
+			for (size_t at = 0; at < node.Properties.size(); at++) {
+				const engine::bake::RobloxProperty &property = node.Properties[at];
+				if (&property == sourceProperty) continue;
+				PropertyPlan &plan = plans.At(at, property.Name, make);
+				if (plan.Consumed) continue;
+				if (plan.TextScaled && scaled == nullptr && property.Value.Kind() == RobloxValueKind::Bool)
+					scaled = &property;
+				if (plan.Turned)
+					ApplyProperty(state, to, plan, TurnedValue(*shape, property.Name, property.Value));
+				else
+					ApplyProperty(state, to, plan, property.Value);
 			}
 			// Roblox scales text up to 100 whatever `TextSize` says. Here
 			// `TextSize` is the largest size scaled text tries.
-			if (const engine::bake::RobloxValue *scaled =
-					PropertyValueOf(node, "TextScaled", RobloxValueKind::Bool);
-				scaled != nullptr && scaled->As<bool>()) {
-				engine::bake::RobloxProperty largest;
-				largest.Name = "TextSize";
-				largest.Value.Set(100.0);
-				ApplyRobloxProperty(state, node, path, instance, largest, "TextSize");
+			if (scaled != nullptr && scaled->Value.As<bool>()) apply("TextSize", 100.0);
+			if (shape == nullptr) return;
+
+			apply("CollisionShape", std::string(shape->Collision));
+			if (!shape->Mesh.empty()) apply("MeshId", std::string(shape->Mesh));
+			if (shape->Collision == "Hull") apply("CollisionGeometry", std::string(shape->Mesh));
+			const engine::bake::RobloxInstance *special =
+				shape->FromSpecialMesh && shape->Mesh.empty() ? SpecialMeshOf(node) : nullptr;
+			if (special == nullptr) return;
+			// Read through the child's own path so asset mappings apply.
+			const NodePath specialPath{&to.Path, special->Name};
+			const Filling fromSpecial{special->ClassName, specialPath, to.Instance, to.Maps};
+			PropertyPlans &specialPlans = state.Classes.Of(special->ClassName).PlansFor(instanceClass, shape);
+			for (const engine::bake::RobloxProperty &property : special->Properties) {
+				const bool mesh = property.Name == "MeshId" || property.Name == "MeshContent";
+				if (!mesh && property.Name != "TextureId" && property.Name != "TextureContent") continue;
+				PropertyPlan &plan = specialPlans.Named(property.Name, [&](PropertyPlan &made) {
+					AimPlan(made, instanceClass, mesh ? "MeshId" : "ColorMap");
+				});
+				ApplyProperty(state, fromSpecial, plan, property.Value);
 			}
-			if (shaped) {
-				const auto text = [](std::string_view name, std::string_view value) {
-					engine::bake::RobloxProperty property;
-					property.Name = std::string(name);
-					property.Value.Set(std::string(value));
-					return property;
-				};
-				ApplyRobloxProperty(
-					state, node, path, instance, text("CollisionShape", shape->Collision), "CollisionShape"
-				);
-				if (!shape->Mesh.empty()) {
-					ApplyRobloxProperty(state, node, path, instance, text("MeshId", shape->Mesh), "MeshId");
-				}
-				if (shape->Collision == "Hull") {
-					ApplyRobloxProperty(
-						state,
-						node,
-						path,
-						instance,
-						text("CollisionGeometry", shape->Mesh),
-						"CollisionGeometry"
-					);
-				}
-				const engine::bake::RobloxInstance *special =
-					shape->FromSpecialMesh ? SpecialMeshOf(node) : nullptr;
-				if (special != nullptr && shape->Mesh.empty()) {
-					// Read through the child's own path so asset mappings apply.
-					const std::string specialPath = path + "/" + special->Name;
-					for (const engine::bake::RobloxProperty &property : special->Properties) {
-						const bool mesh = property.Name == "MeshId" || property.Name == "MeshContent";
-						if (mesh || property.Name == "TextureId" || property.Name == "TextureContent") {
-							ApplyPartProperty(
-								state,
-								*special,
-								specialPath,
-								instance,
-								property,
-								mesh ? "MeshId" : "ColorMap",
-								maps
-							);
-						}
-					}
-				}
-			}
-			if (unionMesh != nullptr &&
-				!BuildUnionMesh(state, node, path, instance, *unionMesh, unionAsset)) {
-				state.Report.UnionBoxes++;
-			}
-			if (unionMesh == nullptr &&
-				instanceClass == engine::ecs::Classes::Find(engine::core::Name("MeshPart"))) {
-				AttachPartMesh(state, path, instance);
-			}
+		}
+
+		// Applies the CollectionService tags and the attributes of a source node.
+		void LabelInstance(
+			BuildState &state, const engine::bake::RobloxInstance &node, engine::ecs::Entity instance
+		) {
 			for (const std::string &tag : node.Tags) {
 				if (engine::scene::AddTag(state.Store, instance, engine::core::Name(tag))) {
 					state.Report.Tags++;
@@ -2099,127 +2225,206 @@ namespace studio {
 					state.Report.Attributes++;
 				}
 			}
+		}
+
+		// Folds a SurfaceAppearance into the part around it: its maps into the
+		// maps the part will wear, the rest into the part's own properties.
+		void FoldSurfaceAppearance(
+			BuildState &state,
+			const engine::bake::RobloxInstance &surface,
+			SourceClass &source,
+			engine::ecs::ClassId partClass,
+			const Filling &to
+		) {
+			state.Report.Instances++;
+			state.FoldedSurfaces++;
+			PropertyPlans &plans = source.PlansFor(partClass, nullptr, true);
+			for (size_t at = 0; at < surface.Properties.size(); at++) {
+				const engine::bake::RobloxProperty &property = surface.Properties[at];
+				PropertyPlan &plan = plans.At(at, property.Name, [&](PropertyPlan &made) {
+					PlanSurfaceImport(made, partClass);
+				});
+				ApplyProperty(state, to, plan, property.Value);
+			}
+		}
+
+		engine::ecs::Entity BuildRobloxInstance(
+			BuildState &state,
+			const engine::bake::RobloxInstance &node,
+			const NodePath &path,
+			const ResolvedNode &resolved,
+			size_t place,
+			engine::ecs::Entity reuse
+		) {
+			using engine::ecs::Entity;
+			using engine::ecs::NULL_ENTITY;
+
+			if (!state.Meter.Step()) {
+				state.Error = ROBLOX_IMPORT_CANCELLED;
+				return NULL_ENTITY;
+			}
+			SourceClass &source = *resolved.Source;
+			const SourceRole role = source.Role;
+			const bool script = role == SourceRole::Script || role == SourceRole::LocalScript ||
+								role == SourceRole::ModuleScript;
+			const engine::bake::RobloxProperty *sourceProperty = nullptr;
+			if (script) {
+				const auto found =
+					std::find_if(node.Properties.begin(), node.Properties.end(), [](const auto &property) {
+						return property.Name == "Source" &&
+							   property.Value.Kind() == engine::bake::RobloxValueKind::Text;
+					});
+				if (found != node.Properties.end()) {
+					sourceProperty = &*found;
+				}
+			}
+
+			Entity instance = reuse;
+			if (instance == NULL_ENTITY && sourceProperty != nullptr) {
+				const std::string sourceKey = UniqueSourceKey(state, path.Text());
+				std::string text = ApplyAssetMappings(
+					state.Replacements, path, sourceProperty->Name, sourceProperty->Value.As<std::string>()
+				);
+				CollectScriptImages(text, state.ScriptImages);
+				if (!sourceKey.empty() && StageSource(state.Store, sourceKey, std::move(text))) {
+					instance = role == SourceRole::ModuleScript
+								   ? engine::script::MakeModule(state.Store, sourceKey, node.Name)
+								   : engine::script::MakeScript(
+										 state.Store, sourceKey, node.Name, role == SourceRole::LocalScript
+									 );
+					state.Report.Scripts++;
+				}
+			}
+
+			uint64_t unionAsset = 0;
+			const engine::bake::RobloxMesh *unionMesh =
+				state.Assets != nullptr && instance == NULL_ENTITY && !source.Mapped
+					? UnionMeshFor(state, node, unionAsset)
+					: nullptr;
+			if (instance == NULL_ENTITY && unionMesh != nullptr) {
+				instance = state.Store.CreateInstance(state.Classes.MeshPart, node.Name);
+				if (instance != NULL_ENTITY)
+					AddSubstitution(
+						state.Substitutions, node.ClassName, "MeshPart", "drawn from its baked union mesh"
+					);
+			}
+			if (instance == NULL_ENTITY) {
+				instance = state.Store.CreateInstance(resolved.Resolution.Id, node.Name);
+				if (instance != NULL_ENTITY && resolved.Shape == nullptr && source.Fallback) {
+					state.FolderFallbackClasses[node.ClassName]++;
+				}
+				if (instance != NULL_ENTITY && resolved.Resolution.Substitution != nullptr) {
+					state.Approximated[resolved.Resolution.Substitution]++;
+				}
+			}
+			if (instance == NULL_ENTITY) {
+				state.Error = "the world refused instance " + path.Text();
+				return NULL_ENTITY;
+			}
+			state.Report.Instances++;
+			if (place != NO_PLACE) {
+				state.Built[place] = instance;
+				if (role == SourceRole::Model) state.Models.emplace_back(&node, instance);
+				if (role == SourceRole::AnimationController) state.Controllers.emplace_back(&node, instance);
+				if (role == SourceRole::KeyframeSequence) state.Sequences.emplace_back(&node, instance);
+			}
+
+			const engine::ecs::ClassId instanceClass = state.Store.ClassOf(instance);
+			const PartShape *shape = instanceClass == state.Classes.MeshPart ? resolved.Shape : nullptr;
+			engine::scene::MaterialRef maps;
+			const Filling filling{source.Name, path, instance, maps};
+			FillInstance(state, node, source, shape, sourceProperty, instanceClass, filling);
+			if (state.Assets != nullptr) {
+				if (unionMesh != nullptr &&
+					!BuildUnionMesh(state, node, path.Text(), instance, *unionMesh, unionAsset)) {
+					state.Report.UnionBoxes++;
+				}
+				if (unionMesh == nullptr && instanceClass == state.Classes.MeshPart) {
+					AttachPartMesh(state, path.Text(), instance);
+				}
+			}
+			LabelInstance(state, node, instance);
 			if (state.Options.DisableScripts &&
-				(node.ClassName == "Script" || node.ClassName == "LocalScript")) {
+				(role == SourceRole::Script || role == SourceRole::LocalScript)) {
 				state.Store.Set(instance, engine::script::Disabled{});
 				state.Report.DisabledScripts++;
 			}
 
 			// Baked whole by `BindRobloxRigs`.
-			if (node.ClassName == "KeyframeSequence" &&
-				state.Store.Has<engine::scene::AnimationClip>(instance))
+			if (role == SourceRole::KeyframeSequence &&
+				state.Store.Has<engine::scene::AnimationClip>(instance)) {
+				state.Reached += CountInstances(node.Children);
 				return instance;
+			}
 
-			const bool specialConsumed = shaped && shape->FromSpecialMesh;
+			// The special mesh that became the part's own shape.
+			const engine::bake::RobloxInstance *consumed =
+				shape != nullptr && shape->FromSpecialMesh ? SpecialMeshOf(node) : nullptr;
+			const bool part = !node.Children.empty() && IsBasePart(instanceClass);
 			for (const engine::bake::RobloxInstance &child : node.Children) {
-				if (specialConsumed && &child == SpecialMeshOf(node)) {
+				const size_t childPlace = state.Reached++;
+				if (&child == consumed) {
 					state.Report.Instances++;
+					state.Reached += CountInstances(child.Children);
 					continue;
 				}
-				const std::string childPath = path + "/" + child.Name;
-				if (child.ClassName == "SurfaceAppearance" && IsBasePart(instanceClass)) {
-					state.Report.Instances++;
-					AddSubstitution(
-						state.Substitutions, "SurfaceAppearance", "Material", SURFACE_APPEARANCE_NOTE
+				const ResolvedNode childNode = state.Classes.Resolve(child);
+				const NodePath childPath{&path, child.Name};
+				if (part && childNode.Source->Role == SourceRole::SurfaceAppearance) {
+					FoldSurfaceAppearance(
+						state,
+						child,
+						*childNode.Source,
+						instanceClass,
+						{childNode.Source->Name, childPath, instance, maps}
 					);
-					for (const engine::bake::RobloxProperty &property : child.Properties) {
-						// Roblox lights a surface only where its EmissiveMaskContent
-						// image allows and writes a strength of 1 on every one; the
-						// engine has no mask and would glow the whole surface.
-						if (property.Name == "EmissiveStrength" || property.Name == "EmissiveTint") {
-							RecordSkip(
-								state,
-								child.ClassName,
-								property.Name,
-								"Roblox applies it only through an emissive mask, which the engine lacks"
-							);
-							continue;
-						}
-						ApplyPartProperty(
-							state,
-							child,
-							childPath,
-							instance,
-							property,
-							SurfaceAppearancePropertyName(property.Name),
-							maps
-						);
-					}
+					state.Reached += CountInstances(child.Children);
 					continue;
 				}
-				if (DroppedClass(state.Classes, child.ClassName)) {
+				if (childNode.Source->Dropped) {
 					AddSubstitution(state.Substitutions, child.ClassName, "(dropped)", DROPPED_JOINT_NOTE);
+					state.Reached += CountInstances(child.Children);
 					continue;
 				}
 				// A singleton the world already made, such as `Workspace.Terrain`,
 				// takes the source's properties instead of gaining a twin.
-				Entity existing = NULL_ENTITY;
-				const ClassResolution childClass = ResolveCached(state, child).first;
-				if (childClass.Id.IsValid() && !engine::ecs::Classes::Describe(childClass.Id).Creatable) {
-					existing = state.Store.FindFirstChildOfClass(instance, childClass.Id);
-				}
-				const Entity built = BuildRobloxInstance(state, child, childPath, existing);
+				const Entity existing =
+					childNode.Source->Creatable || childNode.Shape != nullptr
+						? NULL_ENTITY
+						: state.Store.FindFirstChildOfClass(instance, childNode.Resolution.Id);
+				const Entity built =
+					BuildRobloxInstance(state, child, childPath, childNode, childPlace, existing);
 				if (state.Meter.Stopped()) return NULL_ENTITY;
 				if (built != NULL_ENTITY && existing == NULL_ENTITY) {
 					state.Store.SetParent(built, instance);
 				}
-				if (built != NULL_ENTITY && child.ClassName == "Terrain" && state.Options.ConvertTerrain) {
-					BuildRobloxTerrain(state, child, childPath, instance);
+				if (built != NULL_ENTITY && childNode.Source->Role == SourceRole::Terrain &&
+					state.Options.ConvertTerrain) {
+					BuildRobloxTerrain(state, child, childPath.Text(), instance);
 				}
 			}
 			// After the children: a SurfaceAppearance child has set the maps.
 			AttachTextures(state, instance, maps);
 			if (HasMaps(maps) && !WearSharedMaterial(state, instance, maps, node.Name))
-				state.Report.Notes.push_back(path + ": its Material could not be made");
+				state.Report.Notes.push_back(path.Text() + ": its Material could not be made");
 			return instance;
-		}
-
-		// The steps of an import after the instances, as parts of the instances'
-		// own: resolving what they name, then placing pivots, then the rigs.
-		constexpr size_t STAGES_AFTER_WALK = 3;
-		constexpr size_t STAGE_SHARE = 16;
-
-		size_t CountInstances(const std::vector<engine::bake::RobloxInstance> &siblings) {
-			size_t count = siblings.size();
-			for (const engine::bake::RobloxInstance &instance : siblings)
-				count += CountInstances(instance.Children);
-			return count;
-		}
-
-		// Every source node in the order the file's references count them.
-		std::vector<const engine::bake::RobloxInstance *> PreorderOf(const engine::bake::RobloxModel &model) {
-			std::vector<const engine::bake::RobloxInstance *> preorder;
-			std::vector<const engine::bake::RobloxInstance *> stack;
-			for (auto root = model.Roots.rbegin(); root != model.Roots.rend(); ++root)
-				stack.push_back(&*root);
-			while (!stack.empty()) {
-				const engine::bake::RobloxInstance *node = stack.back();
-				stack.pop_back();
-				preorder.push_back(node);
-				for (auto child = node->Children.rbegin(); child != node->Children.rend(); ++child)
-					stack.push_back(&*child);
-			}
-			return preorder;
 		}
 
 		// Gives each model the pivot Roblox reads for it: its primary part's, or
 		// the one the file stores, or the middle of its parts.
-		void PlaceModelPivots(
-			BuildState &state, const std::vector<const engine::bake::RobloxInstance *> &preorder
-		) {
+		void PlaceModelPivots(BuildState &state) {
 			engine::ecs::Store &store = state.Store;
-			for (const auto &[node, instance] : state.Built) {
-				if (node->ClassName != "Model" || !store.Has<engine::scene::Transform>(instance)) continue;
+			for (const auto &[node, instance] : state.Models) {
+				if (!store.Has<engine::scene::Transform>(instance)) continue;
 				engine::core::CFrame frame;
 				const auto *primary = PropertyValueOf(*node, "PrimaryPart", RobloxValueKind::Reference);
 				const auto *stored = PropertyValueOf(*node, "WorldPivotData", RobloxValueKind::CFrame);
-				const uint32_t index = primary == nullptr
-										   ? std::numeric_limits<uint32_t>::max()
-										   : primary->As<engine::bake::RobloxReference>().Preorder;
-				const auto part =
-					index < preorder.size() ? state.Built.find(preorder[index]) : state.Built.end();
-				if (part != state.Built.end()) {
-					frame = engine::scene::PivotOf(store, part->second);
+				const engine::ecs::Entity part =
+					primary == nullptr
+						? engine::ecs::NULL_ENTITY
+						: state.EntityAt(primary->As<engine::bake::RobloxReference>().Preorder);
+				if (part != engine::ecs::NULL_ENTITY) {
+					frame = engine::scene::PivotOf(store, part);
 				} else if (stored != nullptr) {
 					frame = stored->As<engine::core::CFrame>();
 				} else {
@@ -2247,33 +2452,32 @@ namespace studio {
 		// Writes every reference property collected while building, once each
 		// source node has its entity. A target that was dropped, folded into
 		// its parent or never built is a skip, not a guess.
-		void ResolveRobloxReferences(
-			BuildState &state, const std::vector<const engine::bake::RobloxInstance *> &preorder
-		) {
+		void ResolveRobloxReferences(BuildState &state) {
 			for (const BuildState::PendingReference &pending : state.PendingReferences) {
-				const uint32_t index = pending.Preorder;
-				const auto built =
-					index < preorder.size() ? state.Built.find(preorder[index]) : state.Built.end();
-				if (built == state.Built.end()) {
+				const engine::ecs::Entity target = state.EntityAt(pending.Preorder);
+				if (target == engine::ecs::NULL_ENTITY) {
 					RecordSkip(
-						state, pending.ClassName, pending.PropertyName, "referenced instance was not imported"
+						state, pending.ClassName, pending.Plan->Source, "referenced instance was not imported"
 					);
 					continue;
 				}
-				engine::game::PropertyValue value;
-				value.Type = PropertyType::Reference;
-				value.Reference = built->second;
-				if (!engine::game::WriteAuthoredProperty(
-						state.Store, pending.Instance, *pending.Descriptor, value
+				if (!state.Store.SetPropertyAuthored(
+						pending.Instance, *pending.Plan->Descriptor, &target, sizeof(target)
 					)) {
 					RecordSkip(
-						state, pending.ClassName, pending.PropertyName, "engine property rejected value"
+						state, pending.ClassName, pending.Plan->Source, "engine property rejected value"
 					);
 					continue;
 				}
 				state.Report.Properties++;
 			}
 		}
+
+		// The shares of an import that come after the instances: what their
+		// references name, the models' pivots, then the rigs. Each is about one
+		// part in this many of the walk.
+		constexpr size_t STAGES_AFTER_WALK = 3;
+		constexpr size_t STAGE_SHARE = 16;
 	}
 
 	std::string Lowercase(std::string_view text) {
@@ -2323,120 +2527,106 @@ namespace studio {
 		engine::effects::RegisterEffectClasses();
 		(void)FolderClass();
 		const ClassTable mappedClasses = ResolveClassMappings(classMappings);
-		ClassCounts classCounts;
-		ClassCounts missingClasses;
-		std::map<GapKey, size_t> missingProperties;
-		std::map<GapKey, size_t> conflictingProperties;
+		SourceClasses classes(mappedClasses);
 		std::map<SubstitutionKey, size_t> substitutions;
-
-		// Property lookup by spelling, built once per class instead of a
-		// linear scan per property occurrence.
-		using PropertyIndex = std::unordered_map<std::string_view, const engine::ecs::PropertyDescriptor *>;
-		std::unordered_map<uint32_t, PropertyIndex> indices;
-		const auto propertyNamed = [&](engine::ecs::ClassId classId, std::string_view name) {
-			auto [found, inserted] = indices.try_emplace(classId.Index);
-			if (inserted) {
-				for (const engine::ecs::PropertyDescriptor &property :
-					 engine::ecs::Classes::Describe(classId).Properties) {
-					found->second.try_emplace(property.Spelling, &property);
-				}
-			}
-			const auto property = found->second.find(name);
-			return property == found->second.end() ? nullptr : property->second;
-		};
+		SubstitutionCounts approximated;
+		size_t foldedSurfaces = 0;
+		ClassCounts missingClasses;
 
 		const auto visit = [&](const auto &self,
 							   const engine::bake::RobloxInstance &instance,
 							   engine::ecs::ClassId parentClass) -> void {
 			if (!meter.Step()) return;
-			classCounts[instance.ClassName]++;
-			if (DroppedClass(mappedClasses, instance.ClassName)) {
+			const ResolvedNode resolved = classes.Resolve(instance);
+			SourceClass &source = *resolved.Source;
+			source.Instances++;
+			if (source.Dropped) {
 				AddSubstitution(substitutions, instance.ClassName, "(dropped)", DROPPED_JOINT_NOTE);
 				return;
 			}
-			const ClassResolution resolution = ResolveNode(mappedClasses, instance);
-			const PartShape *shape =
-				mappedClasses.contains(instance.ClassName) ? nullptr : PartShapeOf(instance);
-			if (resolution.Substitution != nullptr) {
-				AddSubstitution(
-					substitutions,
-					resolution.Substitution->Source,
-					resolution.Substitution->Target,
-					resolution.Substitution->Note
-				);
-			}
-			const bool surfaceAppearance =
-				instance.ClassName == "SurfaceAppearance" && IsBasePart(parentClass);
-			const engine::ecs::ClassId classId = surfaceAppearance ? parentClass : resolution.Id;
-			if (!surfaceAppearance && UsesFolderFallback(mappedClasses, instance)) {
+			if (resolved.Resolution.Substitution != nullptr) approximated[resolved.Resolution.Substitution]++;
+			const bool surface = source.Role == SourceRole::SurfaceAppearance && IsBasePart(parentClass);
+			const engine::ecs::ClassId classId = surface ? parentClass : resolved.Resolution.Id;
+			if (surface)
+				foldedSurfaces++;
+			else if (resolved.Shape == nullptr && source.Fallback)
 				missingClasses[instance.ClassName]++;
-			}
-			if (surfaceAppearance) {
-				AddSubstitution(substitutions, "SurfaceAppearance", "Material", SURFACE_APPEARANCE_NOTE);
-			}
-			if (classId.IsValid()) {
-				for (const engine::bake::RobloxProperty &property : instance.Properties) {
-					if (ConsumedProperty(instance, shape, property.Name)) {
-						continue;
-					}
-					const std::string_view name =
-						surfaceAppearance ? SurfaceAppearancePropertyName(property.Name)
-										  : ImportedPropertyName(instance.ClassName, classId, property.Name);
-					const engine::ecs::PropertyDescriptor *descriptor =
-						propertyNamed(ImportedPropertyOwner(classId, name), name);
-					if (descriptor == nullptr) {
-						AddGap(
-							missingProperties,
-							{instance.ClassName, property.Name, Describe(property.Value.Kind()), {}}
-						);
-					} else if (!Compatible(descriptor->Type, property.Value.Kind())) {
-						AddGap(
-							conflictingProperties,
-							{
-								instance.ClassName,
-								property.Name,
-								Describe(property.Value.Kind()),
-								engine::ecs::Describe(descriptor->Type),
-							}
-						);
-					}
-				}
+
+			PropertyPlans &plans = source.PlansFor(classId, resolved.Shape, surface);
+			const auto make = [&](PropertyPlan &plan) {
+				plan.Consumed = ConsumedProperty(source.Name, resolved.Shape != nullptr, plan.Source);
+				if (plan.Consumed) return;
+				plan.Target = surface ? SurfaceAppearancePropertyName(plan.Source)
+									  : ImportedPropertyName(source.Name, classId, plan.Source);
+				plan.Descriptor = PropertyNamed(ImportedPropertyOwner(classId, plan.Target), plan.Target);
+			};
+			for (size_t at = 0; at < instance.Properties.size(); at++) {
+				const engine::bake::RobloxProperty &property = instance.Properties[at];
+				plans.At(at, property.Name, make).Kinds[static_cast<size_t>(property.Value.Kind())]++;
 			}
 
-			if (resolution.Substitution != nullptr && instance.ClassName == "KeyframeSequence") return;
+			if (resolved.Resolution.Substitution != nullptr && source.Role == SourceRole::KeyframeSequence)
+				return;
 			const engine::bake::RobloxInstance *consumed =
-				shape != nullptr && shape->FromSpecialMesh ? SpecialMeshOf(instance) : nullptr;
+				resolved.Shape != nullptr && resolved.Shape->FromSpecialMesh ? SpecialMeshOf(instance)
+																			 : nullptr;
 			for (const engine::bake::RobloxInstance &child : instance.Children) {
 				if (&child == consumed) {
-					classCounts[child.ClassName]++;
+					classes.Of(child.ClassName).Instances++;
 					continue;
 				}
 				self(self, child, classId);
 			}
 		};
 
+		size_t emptyRoots = 0;
 		for (const engine::bake::RobloxInstance &root : model.Roots) {
 			if (EmptyUnknownRoot(mappedClasses, root)) {
-				classCounts[root.ClassName]++;
-				AddSubstitution(
-					substitutions,
-					"empty service roots",
-					"(skipped)",
-					"service shells this engine has no class for"
-				);
+				classes.Of(root.ClassName).Instances++;
+				emptyRoots++;
 				continue;
 			}
 			visit(visit, root, {});
 		}
 
 		RobloxImportAnalysis analysis;
-		analysis.Classes = classCounts.size();
-		for (const auto &[className, count] : classCounts) {
-			analysis.Instances += count;
+		std::map<GapKey, size_t> missingProperties;
+		std::map<GapKey, size_t> conflictingProperties;
+		analysis.Classes = classes.All().size();
+		for (const auto &[className, source] : classes.All()) {
+			analysis.Instances += source.Instances;
+			for (const PropertyPlans &plans : source.Plans) {
+				for (const PropertyPlan &plan : plans.All()) {
+					for (size_t kind = 0; !plan.Consumed && kind < plan.Kinds.size(); kind++) {
+						const auto met = static_cast<RobloxValueKind>(kind);
+						if (plan.Kinds[kind] == 0) continue;
+						if (plan.Descriptor == nullptr)
+							missingProperties[{className, plan.Source, Describe(met), {}}] +=
+								plan.Kinds[kind];
+						else if (!Compatible(plan.Descriptor->Type, met))
+							conflictingProperties[{
+								className,
+								plan.Source,
+								Describe(met),
+								engine::ecs::Describe(plan.Descriptor->Type)
+							}] += plan.Kinds[kind];
+					}
+				}
+			}
 		}
-		for (const auto &[className, count] : missingClasses) {
-			analysis.MissingClasses.push_back({className, count});
-		}
+		for (const auto &[reason, count] : approximated)
+			AddSubstitution(substitutions, reason->Source, reason->Target, reason->Note, count);
+		AddSubstitution(
+			substitutions, "SurfaceAppearance", "Material", SURFACE_APPEARANCE_NOTE, foldedSurfaces
+		);
+		AddSubstitution(
+			substitutions,
+			"empty service roots",
+			"(skipped)",
+			"service shells this engine has no class for",
+			emptyRoots
+		);
+		analysis.MissingClasses = FinishClassCounts(missingClasses);
 		analysis.MissingProperties = FinishGaps(missingProperties);
 		analysis.ConflictingProperties = FinishGaps(conflictingProperties);
 		analysis.Substitutions = FinishSubstitutions(substitutions);
@@ -2535,25 +2725,15 @@ namespace studio {
 			error = ROBLOX_IMPORT_CANCELLED;
 			return false;
 		};
+		SourceClasses classes(mappedClasses);
 		BuildState state{
-			store,
-			replacements,
-			mappedClasses,
-			candidate,
-			options,
-			meter,
-			{},
-			{},
-			{},
-			{},
-			{},
-			{},
-			{},
-			{},
-			{},
-			{},
-			{},
-			{}
+			.Store = store,
+			.Replacements = replacements,
+			.Classes = classes,
+			.Report = candidate,
+			.Options = options,
+			.Meter = meter,
+			.Built = std::vector<engine::ecs::Entity>(instances, engine::ecs::NULL_ENTITY),
 		};
 		AssetLibrary assets;
 		if (!options.RobloxAssets.empty()) {
@@ -2562,6 +2742,7 @@ namespace studio {
 		}
 		std::vector<std::string_view> skippedRoots;
 		for (const engine::bake::RobloxInstance &root : model.Roots) {
+			const size_t place = state.Reached++;
 			const engine::ecs::Entity existing = store.FindFirstRoot(root.Name);
 			if (existing == engine::ecs::NULL_ENTITY && EmptyUnknownRoot(mappedClasses, root)) {
 				skippedRoots.push_back(root.ClassName);
@@ -2577,19 +2758,18 @@ namespace studio {
 					);
 				}
 			}
-			BuildRobloxInstance(state, root, root.Name, existing);
+			BuildRobloxInstance(state, root, {nullptr, root.Name}, classes.Resolve(root), place, existing);
 			if (!state.Error.empty()) {
 				error = state.Error;
 				return false;
 			}
 		}
 		if (!meter.Reach(instances)) return cancelled();
-		const auto preorder = PreorderOf(model);
-		ResolveRobloxReferences(state, preorder);
+		ResolveRobloxReferences(state);
 		if (!meter.Reach(instances + stage)) return cancelled();
-		PlaceModelPivots(state, preorder);
+		PlaceModelPivots(state);
 		if (!meter.Reach(instances + stage * 2)) return cancelled();
-		BindRobloxRigs(state, preorder);
+		BindRobloxRigs(state);
 		ImportScriptImages(state);
 		if (!meter.Finish()) return cancelled();
 		for (const auto &[reason, count] : assets.Unions) {
@@ -2617,15 +2797,21 @@ namespace studio {
 			candidate.Notes.push_back(std::move(note));
 		}
 		candidate.FolderFallbackClasses = FinishClassCounts(state.FolderFallbackClasses);
-		std::map<SkipKey, size_t> skipped;
-		for (const auto &[key, count] : state.SkippedProperties) {
-			const size_t first = key.find('\0');
-			const size_t second = key.find('\0', first + 1);
-			skipped[{
-				key.substr(0, first), key.substr(first + 1, second - first - 1), key.substr(second + 1)
-			}] += count;
-		}
-		candidate.SkippedProperties = FinishSkippedProperties(skipped);
+		for (const auto &[className, source] : classes.All())
+			for (const PropertyPlans &plans : source.Plans)
+				for (const PropertyPlan &plan : plans.All())
+					if (plan.Refused > 0)
+						state.SkippedProperties[{className, plan.Source, plan.Refusal}] += plan.Refused;
+		candidate.SkippedProperties = FinishSkippedProperties(state.SkippedProperties);
+		for (const auto &[reason, count] : state.Approximated)
+			AddSubstitution(state.Substitutions, reason->Source, reason->Target, reason->Note, count);
+		AddSubstitution(
+			state.Substitutions,
+			"SurfaceAppearance",
+			"Material",
+			SURFACE_APPEARANCE_NOTE,
+			state.FoldedSurfaces
+		);
 		candidate.Substitutions = FinishSubstitutions(state.Substitutions);
 
 		out = std::move(candidate);
