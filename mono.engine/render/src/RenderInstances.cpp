@@ -762,9 +762,20 @@ namespace engine::render {
 					uniforms.Wetness = glm::vec4{
 						wetness->Settings.Porosity,
 						wetness->Settings.Bead,
-						1.0f,
+						1.0f + wetness->Settings.AgeTime,
 						static_cast<float>(wetness->Width / std::max(wetness->Height, 1u))
 					};
+					const auto fluid = [](const core::Color3 &color, float gloss) {
+						// A colour as authored, like that of the part under it.
+						return glm::vec4{
+							WorkingFromDisplay(color.R),
+							WorkingFromDisplay(color.G),
+							WorkingFromDisplay(color.B),
+							gloss
+						};
+					};
+					uniforms.FreshFluid = fluid(wetness->Settings.Color, wetness->Settings.Gloss);
+					uniforms.AgedFluid = fluid(wetness->Settings.AgedColor, wetness->Settings.AgedGloss);
 				}
 
 				// **The cell is per draw, not per instance**, which is the whole

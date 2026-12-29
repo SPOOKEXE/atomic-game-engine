@@ -7,9 +7,11 @@
 // over that part: film water, soaked water, drop density and a dry clock per
 // texel, stepped every frame from the rain falling on it, splashes and wipes.
 // What reaches the screen is the `Wet` and `RainDrops` material layers reading
-// that image. This header holds the authored rows, the script requests that
-// queue against them and the reading the renderer hands back; the image
-// itself never enters a save or the wire.
+// that image. A part on which nothing reads it wears `Wet` by itself. The fluid
+// is water unless `Color`, `Gloss` and what they age to say otherwise. This
+// header holds the authored rows, the script requests that queue against them
+// and the reading the renderer hands back; the image itself never enters a save
+// or the wire.
 //
 // The model functions here are the CPU reference of `wetness-update.comp` and
 // `engine-wet.glsl`. A change to one is a change to the other.
@@ -82,7 +84,33 @@ namespace engine::scene {
 		bool Enabled = true;
 		// Explicit padding, for the reason `Components.hpp` opens with.
 		uint8_t Reserved[3] = {};
+		// The fluid when it has just arrived: the share of the surface's colour that shows
+		// through a full film, and how smooth that film is, 0 matt to 1. The defaults are water.
+		//@{
+		core::Color3 Color{1.0f, 1.0f, 1.0f};
+		float Gloss = 1.0f;
+		//@}
+		// The same once it is `AgeTime` old.
+		//@{
+		core::Color3 AgedColor{1.0f, 1.0f, 1.0f};
+		float AgedGloss = 1.0f;
+		//@}
+		// Seconds from the one to the other since it last arrived, 0 for a fluid that never ages.
+		float AgeTime = 0.0f;
 	};
+
+	// What a fluid of some age looks like.
+	struct WetnessFluid {
+		core::Color3 Color{1.0f, 1.0f, 1.0f};
+		float Gloss = 1.0f;
+	};
+
+	// The longest `AgeTime`. The clock of a state image stops soon after it.
+	inline constexpr float MAX_WETNESS_AGE_SECONDS = 3600.0f;
+
+	// The fluid of `wetness` where it last arrived `clock` seconds ago, the CPU twin of
+	// `SurfaceFluidAt` in `engine-wet.glsl`.
+	[[nodiscard]] WetnessFluid WetnessFluidAt(const SurfaceWetness &wetness, float clock);
 
 	// What a stroke does to the water under it.
 	enum class WetnessStrokeKind : uint8_t {
@@ -222,9 +250,16 @@ namespace engine::scene {
 	// grows, metal and a non-porous surface keep their colour, a film past
 	// `WET_FILM_THRESHOLD` flattens the normal toward `geometric` and turns
 	// smooth, and soaked water makes a sheer surface more see-through.
-	// A negative `porosity` derives it from roughness.
-	[[nodiscard]] WetSurface
-	ApplyWetness(WetSurface surface, float wet, float soaked, float porosity, core::Vector3 geometric);
+	// A negative `porosity` derives it from roughness. `fluid` tints the surface and says how
+	// smooth its film is.
+	[[nodiscard]] WetSurface ApplyWetness(
+		WetSurface surface,
+		float wet,
+		float soaked,
+		float porosity,
+		core::Vector3 geometric,
+		const WetnessFluid &fluid = {}
+	);
 
 	// The porosity a surface without one is given, from its roughness.
 	[[nodiscard]] float PorosityFromRoughness(float roughness);

@@ -274,10 +274,10 @@ void Layer(SurfaceInput i, inout SurfaceOutput o) {
 	if (wetPuddles > 0.5) {
 		float height = lighting.Surface.z > 0.5 ? texture(heightMap, i.UV).r : o.Height;
 		float water = PuddleWater(state.y, height, height);
-		ApplyWetness(o, max(state.x, water), state.y, WetnessPorosity());
+		ApplyWetness(o, max(state.x, water), state.y, WetnessPorosity(), SurfaceFluidAt(state.w));
 		ApplyStandingWater(o, i, water);
 	} else {
-		ApplyWetness(o, state.x, state.y, WetnessPorosity());
+		ApplyWetness(o, state.x, state.y, WetnessPorosity(), SurfaceFluidAt(state.w));
 	}
 }
 )glsl";

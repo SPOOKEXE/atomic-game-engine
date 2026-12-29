@@ -155,8 +155,8 @@ layout(set = 3, binding = 0) uniform Lighting {
 	// state of its own; z one map texel in UV, 0 without a map; w map depth
 	// units per metre.
 	vec4 RainState;
-	// This draw's `SurfaceWetness`: x porosity, y bead, z 1 when its state
-	// image is bound at 13, w the UDIM tiles it spans.
+	// This draw's `SurfaceWetness`: x porosity, y bead, z 0 unless its state image is
+	// bound at 13 and then 1 more than its `AgeTime`, w the UDIM tiles it spans.
 	vec4 Wetness;
 	// Where a mirror's picture sits in `surfaceMap`, in UV: xy the top-left
 	// corner, zw the size. The whole map unless the picture is one cell of a
@@ -165,6 +165,10 @@ layout(set = 3, binding = 0) uniform Lighting {
 	// x: how far light bleeds. y: how much the grains flash. z: grains across one copy of
 	// the maps. w: whether the scatter map is bound in place of the refraction image.
 	vec4 Scatter;
+	// The fluid of its `SurfaceWetness`, fresh and aged: rgb what shows through a full film,
+	// a how smooth it is.
+	vec4 FreshFluid;
+	vec4 AgedFluid;
 } lighting;
 
 #define WEATHER_SHADOW_INLINE_STATE

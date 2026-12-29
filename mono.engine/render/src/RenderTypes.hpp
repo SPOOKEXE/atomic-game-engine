@@ -244,8 +244,8 @@ namespace engine::render {
 		// state of its own, z one map texel (0 without a map), w map depth
 		// units per metre.
 		glm::vec4 RainState{0.0f};
-		// The draw's `SurfaceWetness`: porosity, bead, whether its state image
-		// is bound, UDIM tiles.
+		// The draw's `SurfaceWetness`: porosity, bead, 0 without a state image and
+		// else 1 more than its `AgeTime`, UDIM tiles.
 		glm::vec4 Wetness{-1.0f, 0.5f, 0.0f, 1.0f};
 		// Where a mirror's picture sits in the texture bound as its surface
 		// map, in UV: x, y the top-left corner, z, w the size. The whole
@@ -254,6 +254,12 @@ namespace engine::render {
 		// x: how far light bleeds. y: how much the grains flash. z: grains across one
 		// copy of the maps. w: whether a scatter map is bound at 11. See `light-scatter.glsl`.
 		glm::vec4 Scatter{0.0f, 0.0f, 512.0f, 0.0f};
+		// The fluid of its `SurfaceWetness`, fresh and aged: rgb what shows through it, a
+		// how smooth it is.
+		//@{
+		glm::vec4 FreshFluid{1.0f};
+		glm::vec4 AgedFluid{1.0f};
+		//@}
 	};
 	static_assert(offsetof(LightingUniforms, Scatter) == 592, "the offset `gbuffer.frag` states");
 
