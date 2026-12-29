@@ -206,7 +206,8 @@ namespace engine::vegetation {
 				const Vector3 side = Vector3{-out.Z, 0.0f, out.X};
 				const Vector3 across = (side + out * (random.Signed() * 0.8f)).Unit();
 				const float width = recipe.BladeWidth * widen * random.Range(0.8f, 1.25f);
-				const bool seeded = recipe.SeedHead > 0.0f && level < 3 && random.Unit() <= 0.4f;
+				const bool seeded =
+					recipe.SeedHead > 0.0f && level < 3 && random.Unit() <= (sward ? 0.4f : 0.24f);
 				// What carries a head among a few broad leaves is a stalk and no leaf.
 				builder.Blade(path, across, seeded && !sward ? width * 0.55f : width, traits);
 				if (!seeded) continue;
@@ -216,8 +217,9 @@ namespace engine::vegetation {
 				const float head = height * recipe.SeedHead;
 				const float thick = std::max(recipe.BladeWidth * 1.1f, head * 0.055f);
 				if (!sward && level < 2) {
+					const float club = std::max(recipe.BladeWidth * 0.7f, head * 0.12f);
 					Club(
-						builder, recipe, tip - along * (head * 1.3f), along, head, thick, level, traits.Phase
+						builder, recipe, tip - along * (head * 1.3f), along, head, club, level, traits.Phase
 					);
 					continue;
 				}

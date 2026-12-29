@@ -220,8 +220,8 @@ end
 type Key = { Height: number, Zenith: Color3, Horizon: Color3, Sun: Color3, Power: number, Sky: number }
 local KEYS: { Key } = {
 	{ Height = -0.3, Zenith = Color3.fromRGB(18, 27, 52), Horizon = Color3.fromRGB(42, 54, 80), Sun = Color3.fromRGB(255, 120, 60), Power = 0, Sky = 1.5 },
-	{ Height = -0.06, Zenith = Color3.fromRGB(44, 58, 98), Horizon = Color3.fromRGB(172, 128, 118), Sun = Color3.fromRGB(255, 130, 70), Power = 0, Sky = 1.35 },
-	{ Height = 0.05, Zenith = Color3.fromRGB(76, 104, 156), Horizon = Color3.fromRGB(234, 190, 150), Sun = Color3.fromRGB(255, 168, 98), Power = 1.6, Sky = 1.15 },
+	{ Height = -0.06, Zenith = Color3.fromRGB(44, 58, 98), Horizon = Color3.fromRGB(172, 128, 118), Sun = Color3.fromRGB(255, 130, 70), Power = 0, Sky = 1.9 },
+	{ Height = 0.05, Zenith = Color3.fromRGB(76, 104, 156), Horizon = Color3.fromRGB(234, 190, 150), Sun = Color3.fromRGB(255, 168, 98), Power = 1.6, Sky = 1.55 },
 	{ Height = 0.25, Zenith = Color3.fromRGB(78, 122, 184), Horizon = Color3.fromRGB(216, 214, 206), Sun = Color3.fromRGB(255, 216, 166), Power = 2.2, Sky = 1 },
 	{ Height = 0.55, Zenith = Color3.fromRGB(70, 122, 192), Horizon = Color3.fromRGB(194, 212, 226), Sun = Color3.fromRGB(255, 240, 216), Power = 2.35, Sky = 1 },
 	{ Height = 1, Zenith = Color3.fromRGB(60, 116, 190), Horizon = Color3.fromRGB(186, 208, 226), Sun = Color3.fromRGB(255, 247, 232), Power = 2.5, Sky = 1 },
@@ -291,6 +291,9 @@ function WildSky.Set(sky: Sky)
 	local closed = smooth(0.6, 0.95, now.Cover)
 	-- The engine has one light in its sky. By night it is the moon, and it changes over while neither shines.
 	local night = toSun.Y < -0.06
+	-- Clouds stand so high that a sun just under the horizon still lights them, red.
+	local after = 0.85 * smooth(-0.24, -0.05, toSun.Y) * smooth(0.12, 0, toSun.Y) * (1 - closed)
+	local down = toSun
 	if night then
 		toSun = -toSun
 		key.Sun = MOON.Colour
@@ -300,6 +303,8 @@ function WildSky.Set(sky: Sky)
 	local dull = Color3.fromRGB(168, 174, 182)
 	local horizon, zenith = key.Horizon:Lerp(dull, closed * 0.85 * key.Sky), key.Zenith:Lerp(dull, closed * 0.8 * key.Sky)
 
+	local rim = horizon
+
 	Lighting.GeographicLatitude = now.Latitude
 	Lighting.ClockTime = if night then (now.Hour + 12) % 24 else now.Hour
 	-- What a clock shows, for whoever asks for the time and not for the light.
@@ -308,14 +313,17 @@ function WildSky.Set(sky: Sky)
 	Lighting.Brightness = power / math.max(toSun.Y, 0.12)
 	Lighting.SunColor = linear(key.Sun):Lerp(Color3.new(1, 1, 1), closed)
 	local soft = key.Sky * (1 - 0.25 * closed)
+	-- With the sun down the land has its light from the blue overhead and little from the red rim.
+	local blue = zenith:Lerp(Color3.new(0.5, 0.56, 0.7), 0.45)
+	horizon = horizon:Lerp(blue, smooth(0.2, -0.03, down.Y) * 0.85)
 	Lighting.OutdoorAmbient = Color3.new((0.45 * zenith.R + 0.22 * horizon.R) * soft, (0.45 * zenith.G + 0.22 * horizon.G) * soft, (0.45 * zenith.B + 0.22 * horizon.B) * soft)
 	Lighting.Ambient = Color3.new(0.23 * horizon.R * soft, 0.25 * horizon.G * soft, 0.22 * horizon.B * soft)
 
 	local dome = part("SkyboxCompute", "WildDome") :: SkyboxCompute
 	dome.Shader = Enum.SkyboxComputeShader.Gradient
 	dome.ZenithColor = shown(zenith)
-	dome.HorizonColor = shown(horizon)
-	dome.GroundColor = shown(Color3.new(horizon.R * 0.7, horizon.G * 0.72, horizon.B * 0.7))
+	dome.HorizonColor = shown(rim)
+	dome.GroundColor = shown(Color3.new(rim.R * 0.7, rim.G * 0.72, rim.B * 0.7))
 	dome.SunSize = if closed < 0.9 then 0.0006 else 0
 
 	local stars = part("StarsEffect", "WildStars") :: StarsEffect
@@ -326,7 +334,7 @@ function WildSky.Set(sky: Sky)
 	stars.Brightness = 1.5 * smooth(0.06, 0.3, toSun.Y) * (1 - closed)
 
 	local haze = part("FogEffect", "WildHaze") :: FogEffect
-	haze.Color = horizon
+	haze.Color = rim
 	haze.Start = 0
 	haze.HazeDistance = now.Sight
 	haze.Enabled = true
@@ -336,16 +344,21 @@ function WildSky.Set(sky: Sky)
 	bloom.Threshold = 1.1
 	bloom.Radius = 22
 
-	local mist, sunlight = shown(horizon), linear(key.Sun)
+	local mist, sunlight = shown(rim), linear(key.Sun)
 	local strength = math.min(power, 2.4) * smooth(-0.04, 0.06, toSun.Y)
 	local clouds = pass("WildClouds", CLOUDS, 1)
 	clouds.Composite = false
 	clouds.Scale = 0.5
 	clouds.Enabled = now.Cover > 0.02
-	clouds:SetMaterialParameter("sun", Rect.new(toSun.X, toSun.Y, toSun.Z, 0))
-	clouds:SetMaterialParameter("light", Rect.new(sunlight.R * strength, sunlight.G * strength, sunlight.B * strength, now.Cover))
+	if after > strength then
+		clouds:SetMaterialParameter("sun", Rect.new(down.X, math.max(down.Y, 0.03), down.Z, 0))
+		clouds:SetMaterialParameter("light", Rect.new(after, 0.34 * after, 0.17 * after, now.Cover))
+	else
+		clouds:SetMaterialParameter("sun", Rect.new(toSun.X, toSun.Y, toSun.Z, 0))
+		clouds:SetMaterialParameter("light", Rect.new(sunlight.R * strength, sunlight.G * strength, sunlight.B * strength, now.Cover))
+	end
 	clouds:SetMaterialParameter("haze", Rect.new(mist.R, mist.G, mist.B, now.Sight))
-	local above = shown(zenith:Lerp(horizon, 0.5))
+	local above = shown(zenith:Lerp(rim, 0.3))
 	clouds:SetMaterialParameter("air", Rect.new(above.R, above.G, above.B, now.Seed))
 	-- Eyes see little colour by moonlight.
 	local film = pass("WildFilm", FILM, 2)
