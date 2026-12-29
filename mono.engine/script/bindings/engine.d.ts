@@ -4123,9 +4123,14 @@ declare interface DeformCollider extends Instance {
 
 declare interface SurfaceWetness extends Instance {
 	Absorb: number;
+	AgeTime: number;
+	AgedColor: Color3;
+	AgedGloss: number;
 	Bead: number;
+	Color: Color3;
 	DryTime: number;
 	Enabled: boolean;
+	Gloss: number;
 	Porosity: number;
 	Resolution: number;
 	SoakTime: number;
@@ -4289,6 +4294,7 @@ declare interface WaterBody extends PVInstance {
 	BedRoughness: number;
 	Calming: number;
 	Catchment: number;
+	Caustics: number;
 	CellSize: number;
 	Color: Color3;
 	Density: number;
@@ -4313,9 +4319,11 @@ declare interface WaterBody extends PVInstance {
 	Ripples: number;
 	Roughness: number;
 	Shape: Enum.WaterShape;
+	ShoreDryTime: number;
 	ShoreFade: number;
 	ShoreFoamDepth: number;
 	ShoreFollowsViewer: boolean;
+	ShoreShine: number;
 	ShoreWaves: boolean;
 	Size: Vector3;
 	Soak: number;

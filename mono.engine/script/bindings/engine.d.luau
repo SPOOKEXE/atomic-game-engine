@@ -4459,9 +4459,14 @@ end
 
 declare extern type SurfaceWetness extends Instance with
 	Absorb: number
+	AgeTime: number
+	AgedColor: Color3
+	AgedGloss: number
 	Bead: number
+	Color: Color3
 	DryTime: number
 	Enabled: boolean
+	Gloss: number
 	Porosity: number
 	Resolution: number
 	SoakTime: number
@@ -4639,6 +4644,7 @@ declare extern type WaterBody extends PVInstance with
 	BedRoughness: number
 	Calming: number
 	Catchment: number
+	Caustics: number
 	CellSize: number
 	Color: Color3
 	Density: number
@@ -4663,9 +4669,11 @@ declare extern type WaterBody extends PVInstance with
 	Ripples: number
 	Roughness: number
 	Shape: Enum_WaterShape
+	ShoreDryTime: number
 	ShoreFade: number
 	ShoreFoamDepth: number
 	ShoreFollowsViewer: boolean
+	ShoreShine: number
 	ShoreWaves: boolean
 	Size: Vector3
 	Soak: number
