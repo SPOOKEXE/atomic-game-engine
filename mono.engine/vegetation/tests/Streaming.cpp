@@ -1751,29 +1751,39 @@ TEST_CASE("trunks stand by the time a body can be there", "[vegetation][streamin
 		const Vector3 at = garden.World.Get<Transform>(trunk)->Frame.Position;
 		const int tick = stood.at(key);
 		// Its chunk is no further away than it is itself.
-		CHECK(static_cast<float>(tick) <= PUBLISH_TICKS + std::hypot(at.X, at.Z) / 2.0f + 0.5f);
-		CHECK(tick >= static_cast<int>(PUBLISH_TICKS));
+		const float lead = PUBLISH_TICKS + std::hypot(at.X, at.Z) / 2.0f + 0.5f;
+		CHECK(static_cast<float>(tick) <= std::max(lead, FIRST_TICKS + 0.5f));
+		CHECK(tick >= static_cast<int>(FIRST_TICKS));
 		first = std::min(first, tick);
 		last = std::max(last, tick);
 	}
 	REQUIRE(stood.size() > 20);
-	CHECK(first <= static_cast<int>(PUBLISH_TICKS) + 1);
-	CHECK(last > static_cast<int>(PUBLISH_TICKS) + 12);
+	// A world that starts is given time, and what is further off no less than before.
+	CHECK(first <= static_cast<int>(FIRST_TICKS) + 1);
+	CHECK(last <= static_cast<int>(PUBLISH_TICKS + TRUNK_DISTANCE / 2.0f) + 1);
 
 	// One who is put beside trees that had time left has them as soon as any.
 	Garden leaps("vegetation_streaming.lead-leaps", layer);
 	leaps.Hills();
+	for (uint64_t tick = 0; tick <= FIRST_TICKS; ++tick)
+		leaps.Tick();
+	// New ground, on which work was begun a tick ago.
+	leaps.World.Set(leaps.Eye, Transform{CFrame(Vector3{400.0f, 2.0f, 0.0f})});
 	leaps.Tick();
-	const Vector3 there{40.0f, 2.0f, 0.0f};
+	const Vector3 there{440.0f, 2.0f, 0.0f};
 	leaps.World.Set(leaps.Eye, Transform{CFrame(there)});
 	for (uint64_t tick = 0; tick <= PUBLISH_TICKS; ++tick)
 		leaps.Tick();
 	const auto now = leaps.Rows("VegetationTrunk");
+	garden.World.Set(garden.Eye, Transform{CFrame(there)});
+	garden.Settle();
+	for (uint64_t tick = 0; tick <= FIRST_TICKS; ++tick)
+		garden.Tick();
 	size_t near = 0;
 	for (const auto &[key, trunk] : garden.Rows("VegetationTrunk")) {
 		const Vector3 at = garden.World.Get<Transform>(trunk)->Frame.Position;
 		// All of the chunk under the viewer.
-		if (at.X < 32.0f || at.X >= 48.0f || at.Z < 0.0f || at.Z >= 16.0f) continue;
+		if (at.X < 432.0f || at.X >= 448.0f || at.Z < 0.0f || at.Z >= 16.0f) continue;
 		CHECK(now.contains(key));
 		++near;
 	}

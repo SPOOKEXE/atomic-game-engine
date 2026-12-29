@@ -229,9 +229,10 @@ character, in the same place as the tree each client draws. `Collide = false` on
 layer leaves trunks out. Every trunk a character can reach is there: trunks are
 kept to 56 metres from a viewer.
 
-On first growth the trunks round a character stand after 4 ticks. Those further away
-have half a tick more for each metre, which is time enough for a body that goes 120
-metres a second. The tick follows from the distance alone and is the same on a fast and
+The first trunks of a layer stand after 30 ticks, so that a world starts without waiting for
+them. From then on the trunks of new ground stand 4 ticks after a character came to it, and
+those further away have half a tick more for each metre, which is time enough for a body
+that goes 120 metres a second. The tick follows from the distance alone and is the same on a fast and
 a slow machine. A machine waits for a trunk only when somebody may touch it, and never
 for a picture.
 

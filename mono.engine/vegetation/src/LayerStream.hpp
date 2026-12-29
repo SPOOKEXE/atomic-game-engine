@@ -370,10 +370,11 @@ namespace engine::vegetation {
 		) const;
 		static ChunkPlace PlaceOfChunk(ChunkKey key, Chunk &chunk);
 		static bool Sooner(const ChunkPlace &a, const ChunkPlace &b);
-		static void Hasten(Chunk &chunk, uint64_t tick);
+		void Hasten(Chunk &chunk, uint64_t tick) const;
 
 		bool CoverWanted(const Chunk &chunk, VegetationRole role) const;
 		bool SolidWanted(const Chunk &chunk) const;
+		uint64_t RootsDue(uint64_t tick, float body) const;
 		// Whether a trunk is due that waits for some of the batch.
 		bool Overdue(const Batch &batch, uint64_t tick) const;
 
@@ -507,6 +508,8 @@ namespace engine::vegetation {
 		std::vector<core::Vector3> ReachedBodies;
 		std::optional<VegetationRole> ReachedAs;
 		uint64_t Serials = 0;
+		// No first trunks stand before this tick.
+		uint64_t Opens = 0;
 		std::map<uint64_t, Individual> Individuals;
 		std::set<uint64_t> Growing;
 		// By the region of a chunk.

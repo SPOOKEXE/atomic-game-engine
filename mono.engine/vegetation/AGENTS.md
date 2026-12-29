@@ -49,8 +49,9 @@ guide for someone using it.
 
 - Trunks are colliders, so they stand at `Chunk::RootAt`, which follows from where the
   bodies are and never from when a worker was done: `PUBLISH_TICKS` after the start under a
-  body and later further off. What arrives sooner waits in `Chunk::Coming`, and nothing
-  starts on those plants again before then. What is only looked at comes when it is done.
+  body and later further off, and never before `Opens` when the layer had no chunks. What
+  arrives sooner waits in `Chunk::Coming`, and nothing starts on those plants again before
+  then. What is only looked at comes when it is done.
 - A tick waits for the trunks that are due near a body and for nothing else. Batches are
   cut by due tick, so do not put work of two in one.
 - A viewer's step measures only the chunks near it (`SurveyNear`). Chunks come and go in

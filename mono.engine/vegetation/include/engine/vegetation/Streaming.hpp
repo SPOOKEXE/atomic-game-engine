@@ -53,6 +53,11 @@ namespace engine::vegetation {
 	// have half a tick more for each metre.
 	inline constexpr uint64_t PUBLISH_TICKS = 4;
 
+	// The same for a layer that had no chunks, whose whole surroundings start at once. It is no
+	// later than the trunks at `TRUNK_DISTANCE`, so a body that comes to a layer notices none
+	// of it.
+	inline constexpr uint64_t FIRST_TICKS = 30;
+
 	// What a machine makes of its layers.
 	enum class VegetationRole : uint8_t {
 		// Plants to look at, and trunks.

@@ -154,6 +154,7 @@ namespace engine::vegetation {
 			WatchClearings(store);
 		}
 		// Before publishing, which waits for the chunks this finds solid.
+		if (Chunks.empty()) Opens = store.Time().Tick + FIRST_TICKS;
 		if (Unsurveyed || (moved && Outgrown(role, bodies, viewers)))
 			Survey(store, role, bodies, viewers, ahead);
 		else if (moved)
@@ -494,10 +495,15 @@ namespace engine::vegetation {
 		return a.Key < b.Key;
 	}
 
+	// When the first trunks of a chunk stand whose work starts now.
+	uint64_t LayerStream::RootsDue(uint64_t tick, float body) const {
+		return std::max(tick + LeadOf(body), Opens);
+	}
+
 	// Has trunks that are on their way stand sooner for a body that came nearer meanwhile.
-	void LayerStream::Hasten(Chunk &chunk, uint64_t tick) {
+	void LayerStream::Hasten(Chunk &chunk, uint64_t tick) const {
 		if (chunk.Woody.Job != 0 || chunk.Coming)
-			chunk.RootAt = std::min(chunk.RootAt, tick + LeadOf(chunk.Body));
+			chunk.RootAt = std::min(chunk.RootAt, RootsDue(tick, chunk.Body));
 	}
 
 	bool LayerStream::Outgrown(
@@ -693,7 +699,7 @@ namespace engine::vegetation {
 					waits = true;
 					// An edit of trunks that stand shows as soon as a machine can be sure to have it.
 					if (startWoody)
-						chunk.RootAt = tick + (chunk.Woody.Placed ? PUBLISH_TICKS : LeadOf(chunk.Body));
+						chunk.RootAt = chunk.Woody.Placed ? tick + PUBLISH_TICKS : RootsDue(tick, chunk.Body);
 					StartPlacing(
 						key,
 						chunk,
