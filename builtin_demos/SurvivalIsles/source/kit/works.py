@@ -294,14 +294,16 @@ def tower_gallery(b):
 
 @piece("tower/hatch")
 def tower_hatch(b):
-    """The floor of the lantern room: half a disc from +Z round over +X to -Z. The stair comes up through the other half."""
+    """The floor of the lantern room: a sector of 130 degrees from +Z on towards +X. The stair comes up through the rest."""
     b.lathe("Plank", [(0.5, -0.07), (0.5, 0.0), (0.0, 0.0)], 16, tone=4)
     b.lathe("Plank", [(0.0, -0.07), (0.5, -0.07)], 16, tone=4, kind=DARK)
     count = 14
-    edge = [vec(math.sin(math.pi * k / count) * 1.41, 0, math.cos(math.pi * k / count) * 1.41) for k in range(count + 1)]
+    a = math.radians(130)
+    edge = [vec(0, 0, 0)] + [vec(math.sin(a * k / count) * 1.41, 0, math.cos(a * k / count) * 1.41) for k in range(count + 1)]
     b.flat("Plank", edge, along=(0, 0, 1), tone=4)
     b.flat("Plank", [p - vec(0, 0.07, 0) for p in edge[::-1]], along=(0, 0, 1), tone=6)
-    b.beam("Wood", (0.0, -0.06, -1.4), (0.0, -0.06, 1.4), 0.1, 0.12)
+    for turned in (0, a):
+        b.beam("Wood", (0.0, -0.06, 0.0), (math.sin(turned) * 1.4, -0.06, math.cos(turned) * 1.4), 0.1, 0.12)
 
 
 @piece("tower/lantern")

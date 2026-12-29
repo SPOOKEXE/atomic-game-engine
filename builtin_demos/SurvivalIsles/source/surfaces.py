@@ -31,16 +31,16 @@ def finish(g: Graph, colour: str, hold: str | None, height: str, roughness: str,
     g.output("surface", g.surface("surface", roughness, occlusion, height), "linear")
 
 
-def fibres(g: Graph, seed: int, across: tuple[int, int] = (11, 7), along: int = 3) -> str:
-    """Grain that runs along V. Two squeezed noises whose repeats never meet inside the picture."""
-    one = g.stretch(g.noise(along * 2, 7, seed, gain=0.62), across[0], 1)
-    two = g.stretch(g.noise(along * 2, 7, seed + 50, gain=0.62), across[1], 1)
+def fibres(g: Graph, seed: int, across: tuple[int, int] = (11, 7), along: int = 3, octaves: int = 7) -> str:
+    """Grain that runs along V. Two squeezed noises whose repeats never meet inside the picture. Few octaves make it long."""
+    one = g.stretch(g.noise(along * 2, octaves, seed, gain=0.62), across[0], 1)
+    two = g.stretch(g.noise(along * 2, octaves, seed + 50, gain=0.62), across[1], 1)
     return g.mix(one, two, 0.5)
 
 
-def cracks(g: Graph, seed: int, across: int, width: float, open_: tuple[float, float]) -> str:
+def cracks(g: Graph, seed: int, across: int, width: float, open_: tuple[float, float], cells: int = 4, octaves: int = 4) -> str:
     """1 in thin splits along the grain, 0 elsewhere."""
-    split = g.stretch(g.noise(4, 4, seed, gain=0.45), across, 1)
+    split = g.stretch(g.noise(cells, octaves, seed, gain=0.45), across, 1)
     line = g.curve(split, (0, 0), (0.5 - width, 0), (0.5, 1), (0.5 + width, 0), (1, 0))
     return g.times(line, g.levels(g.stretch(g.noise(5, 3, seed + 9), 3, 1), *open_))
 
@@ -49,15 +49,15 @@ def wood(g: Graph) -> None:
     """Boards that have stood in salt rain for forty years: silver, split along the grain, brown where they were kept dry."""
     metres, relief = 1.5, 0.006
     sway = g.flow(3, 3, 5)
-    fine = g.levels(g.bend(fibres(g, 1), sway, 14), 0.25, 0.75, name="fine")
-    hair = g.levels(g.bend(fibres(g, 21, (29, 23), 5), sway, 14), 0.25, 0.75, name="hair")
+    fine = g.levels(g.bend(fibres(g, 1, (19, 13), 1, 5), sway, 14), 0.25, 0.75, name="fine")
+    hair = g.levels(g.bend(fibres(g, 21, (61, 47), 2, 4), sway, 14), 0.25, 0.75, name="hair")
     broad = g.levels(g.bend(g.stretch(g.noise(3, 4, 3, gain=0.5), 5, 1), sway, 14), 0.28, 0.72, name="broad")
     # Knots, a few to a board, dark with a ring round them.
     disc = g.add("gradient", [], width=128, height=128, type="radial", start_x=0.5, start_y=0.5, end_x=0.95, end_y=0.5)
     stamp = g.pick("0.r 0.r zero 1.r", g.curve(disc, (0, 0.5), (0.35, 0.25), (0.55, 1), (0.72, 0.35), (1, 0)), g.levels(disc, 1.0, 0.8))
     knots = g.mix(g.grey(0), g.scatter(stamp, cells=6, copies=1, size_x=0.13, size_y=0.2, size_random=0.6, degrees_random=6, depth=0.2, seed=7), 0.85)
     knot = g.pick("0.r 0.r 0.r one", g.bend(knots, sway, 14), name="knot")
-    split = g.highest(g.bend(cracks(g, 31, 9, 0.022, (0.44, 0.6)), sway, 14), g.bend(cracks(g, 41, 17, 0.03, (0.48, 0.62)), sway, 14), name="split")
+    split = g.highest(g.bend(cracks(g, 31, 23, 0.020, (0.46, 0.62), 2, 3), sway, 14), g.bend(cracks(g, 41, 41, 0.035, (0.47, 0.60), 2, 3), sway, 14), name="split")
     height = g.minus(g.plus(g.levels(fine, 0, 1, 0.35, 0.72), g.levels(hair, 0, 1, 0, 0.22)), g.levels(split, 0, 1, 0, 0.5), name="height")
     height = g.minus(height, g.levels(knot, 0, 1, 0, 0.12))
     colour = g.ramp(fine, (0.0, "#4c453c"), (0.3, "#77706a"), (0.6, "#938d84"), (1.0, "#aaa59b"))
@@ -66,10 +66,10 @@ def wood(g: Graph) -> None:
     warm = g.ramp(fine, (0, "#4a3726"), (0.5, "#7d6448"), (1, "#9a8262"))
     colour = g.mix(colour, warm, g.levels(broad, 0.35, 1.0, 0.05, 0.6))
     colour = g.mix(colour, g.add("solid", [], colour=[62, 47, 35, 255]), g.levels(knot, 0.1, 1, 0, 0.75))
-    stain = g.levels(g.stretch(g.noise(4, 5, 61, gain=0.6), 3, 1), 0.5, 0.75, 0, 0.45)
+    stain = g.levels(g.stretch(g.noise(3, 5, 61, gain=0.55), 5, 1), 0.5, 0.8, 0, 0.4)
     colour = g.mix(colour, g.add("solid", [], colour=[58, 54, 48, 255]), stain)
-    colour = g.mix(colour, g.add("solid", [], colour=[24, 20, 17, 255]), g.levels(split, 0.1, 0.7, 0, 0.92))
-    occlusion = g.levels(g.times(g.hollows(height, 3, 3), g.levels(split, 0, 1, 1, 0.25)), 0, 1, 0.25, 1, name="occlusion")
+    colour = g.mix(colour, g.add("solid", [], colour=[36, 30, 25, 255]), g.levels(split, 0.1, 0.9, 0, 0.85))
+    occlusion = g.levels(g.times(g.hollows(height, 3, 3), g.levels(split, 0, 1, 1, 0.35)), 0, 1, 0.25, 1, name="occlusion")
     roughness = g.levels(fine, 0, 1, 0.92, 0.78)
     # Paint lets go along the splits, round the knots and in flakes that are longer than wide.
     flakes = g.stretch(g.bend(g.cells(9, "cell", 71), g.flow(12, 4, 73, 0.6), 24), 3, 1)
@@ -182,7 +182,7 @@ def rust(g: Graph) -> None:
     pits = g.highest(pits, g.invert(g.levels(g.noise(8, 4, 15), 0.46, 0.62)), name="pits")
     runs = g.levels(g.stretch(g.noise(4, 5, 17, gain=0.6), 9, 1), 0.3, 0.7, name="runs")
     height = g.minus(g.plus(g.plus(g.levels(scale, 0, 1, 0.3, 0.6), g.levels(grit, 0, 1, 0, 0.14)), g.levels(cloud, 0, 1, 0, 0.2)), g.levels(pits, 0, 1, 0.25, 0), name="height")
-    colour = g.ramp(scale, (0, "#3a2118"), (0.35, "#5e3421"), (0.65, "#7d4a2c"), (1, "#99643c"))
+    colour = g.ramp(scale, (0, "#2c1c16"), (0.35, "#472c20"), (0.65, "#60402d"), (1, "#7c5a40"))
     colour = g.mix(colour, g.ramp(cloud, (0, "#5f5450"), (0.5, "#7f7a78"), (1, "#a08c74")), 0.85, "overlay")
     colour = g.mix(colour, grit, 0.4, "overlay")
     colour = g.mix(colour, g.add("solid", [], colour=[44, 25, 19, 255]), g.levels(runs, 0.55, 1, 0, 0.5))

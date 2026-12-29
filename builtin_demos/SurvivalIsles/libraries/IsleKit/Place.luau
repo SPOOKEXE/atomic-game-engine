@@ -12,6 +12,7 @@ export type Options = {
 	Looks: { [string]: string }?, -- wears another look: { Wood = "WoodDry" }
 	Far: number?, -- metres from the eye past which it is not drawn, for small things
 	NoShadow: boolean?,
+	Foot: boolean?, -- a wall that stands on the ground, wet at its foot
 }
 
 export type Set = {
@@ -26,6 +27,7 @@ export type Set = {
 	Looks: { [string]: string }, -- what the whole building wears instead
 	Colors: { [string]: Color3 },
 	Groups: { [string]: Model },
+	Ways: number, -- how many places of the walk are marked
 	Ground: ((x: number, z: number) -> number)?, -- how high the land lies, in the building's own metres; level when absent
 }
 
@@ -41,9 +43,10 @@ end
 -- The box of a piece in its own axes, in metres: its middle and its size.
 function Place.Bounds(asset: string): (Vector3, Vector3)
 	local pieces = assert(Manifest[asset], `no piece named '{asset}'`)
-	local low, high = pieces[1].Middle - pieces[1].Size / 2, pieces[1].Middle + pieces[1].Size / 2
+	local low: Vector3, high: Vector3 = pieces[1].Middle - pieces[1].Size / 2, pieces[1].Middle + pieces[1].Size / 2
 	for _, piece in pieces do
-		low, high = low:Min(piece.Middle - piece.Size / 2), high:Max(piece.Middle + piece.Size / 2)
+		low = low:Min(piece.Middle - piece.Size / 2) :: Vector3
+		high = high:Max(piece.Middle + piece.Size / 2) :: Vector3
 	end
 	return (low + high) / 2, high - low
 end
@@ -62,7 +65,7 @@ function Place.New(name: string, frame: CFrame, scale: number, rest: (() -> ())?
 	anchor.Transparency = 1
 	anchor.CanCollide, anchor.CanQuery, anchor.CanTouch, anchor.CastShadow = false, false, false, false
 	anchor.Parent = model
-	return { Model = model, Anchor = anchor, Frame = frame, Scale = scale, Parts = 0, Colliders = 0, Triangles = 0, Rest = rest, Looks = {}, Colors = {}, Groups = {} }
+	return { Model = model, Anchor = anchor, Frame = frame, Scale = scale, Parts = 0, Colliders = 0, Triangles = 0, Rest = rest, Looks = {}, Colors = {}, Groups = {}, Ways = 0 }
 end
 
 -- The model that holds things seen as far as `far` metres. Levels of detail and the last distance hang on it, not on
@@ -110,6 +113,9 @@ function Place.Piece(set: Set, asset: string, at: CFrame, options: Options?): { 
 		local named = piece.Material
 		local look = chosen.Looks and chosen.Looks[named] or set.Looks[named] or named
 		local color = chosen.Colors and chosen.Colors[named] or (named == "Paint" and chosen.Color or nil) or set.Colors[named]
+		if chosen.Foot and Materials.Looks[look .. "Foot"] then
+			look ..= "Foot"
+		end
 		Materials.Apply(part, look, color)
 		if chosen.NoShadow then
 			part.CastShadow = false
@@ -158,6 +164,12 @@ function Place.Mark(set: Set, name: string, at: CFrame, attributes: { [string]: 
 	end
 	mark.Parent = set.Anchor
 	return mark
+end
+
+-- A place where one stands on the walk in from the door and up the stairs. Their `Order` counts from 1.
+function Place.Way(set: Set, at: CFrame)
+	set.Ways += 1
+	Place.Mark(set, "Way", at, { Order = set.Ways })
 end
 
 -- A place to look for things. `kind` says into what one looks: "crate", "chest", "shelf", "barrel", "table", "bed" and so on.

@@ -45,6 +45,7 @@ export type House = {
 	Random: Random,
 	Wide: number, -- metres along X
 	Top: number, -- of the walls
+	Stairs: { CFrame }, -- the foot of each flight, which climbs to -Z
 }
 
 local BAY, STOREY, RISE = 2, 2.6, 0.9
@@ -169,9 +170,9 @@ local function wall(house: House, side: Side, storey: number)
 		elseif form == "whole" then
 			form = "a"
 		end
-		Place.Piece(set, `wall/{plan.Walls}_{form}`, frame, { Color = plan.Coat })
+		Place.Piece(set, `wall/{plan.Walls}_{form}`, frame, { Color = plan.Coat, Foot = storey == 1 and not plan.Hung })
 		if plan.Lining and form ~= "broken" then
-			Place.Piece(set, `lining/{plan.Lining}_{if form == "b" then "a" else form}`, frame, { Looks = { Wood = "WoodDry", Mortar = "MortarBare" } })
+			Place.Piece(set, `lining/{plan.Lining}_{if form == "b" then "a" else form}`, frame, { Looks = { Wood = "WoodDry", Mortar = "Plaster" } })
 		end
 		if form == "window" and not plan.Ragged then
 			window(house, frame)
@@ -190,7 +191,7 @@ end
 local function floors(house: House)
 	local plan, random, set = house.Plan, house.Random, house.Set
 	local rows = plan.Depth / BAY
-	local dry = { Looks = { Wood = "WoodDry" } }
+	local dry: Place.Options = { Looks = { Wood = "WoodDry" } }
 	local function level(high: number, asset: string, thick: number, upper: boolean)
 		local bays = if upper and plan.LoftBays then plan.LoftBays else plan.Bays
 		for bay = 1, bays do
@@ -201,7 +202,7 @@ local function floors(house: House)
 				-- The stair climbs from the front to the back through the middle of its bay.
 				if not (open and math.abs(z) < 1.5) then
 					local broken = flip(random, plan.Decay * (if upper then 0.18 else 0.08))
-					Place.Piece(set, if broken then "floor/room_broken" else asset, house.Base * CFrame.new(x, high, z), if plan.Lining then dry else nil)
+					Place.Piece(set, if broken then "floor/room_broken" else asset, house.Base * CFrame.new(x, high, z), if plan.Roofless then nil else dry)
 				end
 			end
 			if open then
@@ -236,9 +237,15 @@ local function floors(house: House)
 		for storey = 1, last - 1 do
 			local foot = house.Base * CFrame.new(x, plan.Floor + (storey - 1) * STOREY, 1.25)
 			Place.Piece(set, "foot/stair", foot, dry)
-			Shell.Ramp(set, foot * CFrame.new(0, 0, 0.1), foot * CFrame.new(0, STOREY, -2.45), 0.95)
+			Shell.Flight(set, foot, 2.25)
+			table.insert(house.Stairs, foot)
 		end
 	end
+end
+
+-- The slope over a flight of stairs whose foot is at `foot`. It ends `reach` metres on, at the edge of the floor above.
+function Shell.Flight(set: Place.Set, foot: CFrame, reach: number)
+	Shell.Ramp(set, foot * CFrame.new(0, 0, 0.25), foot * CFrame.new(0, STOREY, -reach), 0.95)
 end
 
 -- An unseen slope from one place to another, for stairs: people walk on it and not on the steps.
@@ -246,7 +253,8 @@ function Shell.Ramp(set: Place.Set, from: CFrame, to: CFrame, wide: number)
 	local a, b = from.Position, to.Position
 	local long = (b - a).Magnitude
 	local along = CFrame.lookAt(a, b, Vector3.yAxis)
-	Place.Collider(set, along * CFrame.new(0, -0.1, -long / 2), Vector3.new(wide, 0.2, long + 0.1), "Ramp")
+	-- It ends where it should at its head, or a foot would catch on its edge, and goes on into the ground below.
+	Place.Collider(set, along * CFrame.new(0, -0.1, -long / 2 + 0.05), Vector3.new(wide, 0.2, long + 0.1), "Ramp")
 end
 
 -- How far the land lies under the floor at a place of the house, in metres.
@@ -352,7 +360,7 @@ end
 -- Builds the whole shell and answers the house, for its rooms and its yard.
 function Shell.Build(set: Place.Set, plan: Plan, base: CFrame, random: Random): House
 	local house: House = {
-		Set = set, Plan = plan, Base = base, Random = random, Wide = plan.Bays * BAY, Top = plan.Floor + plan.Storeys * STOREY,
+		Set = set, Plan = plan, Base = base, Random = random, Wide = plan.Bays * BAY, Top = plan.Floor + plan.Storeys * STOREY, Stairs = {},
 	}
 	if not plan.Hung then
 		footings(house)
@@ -374,6 +382,7 @@ function Shell.Build(set: Place.Set, plan: Plan, base: CFrame, random: Random): 
 			if not (plan.Ragged and flip(random, 0.5)) then
 				Place.Piece(set, `corner/{plan.Walls}`, base * CFrame.Angles(0, TURN[side], 0) * CFrame.new(x, plan.Floor + (storey - 1) * STOREY, z), {
 					Color = if plan.Walls == "lap" then plan.Trim else plan.Coat,
+					Foot = storey == 1 and not plan.Hung,
 				})
 			end
 		end
@@ -389,6 +398,14 @@ function Shell.Build(set: Place.Set, plan: Plan, base: CFrame, random: Random): 
 		end
 	end
 	return house
+end
+
+-- Marks the walk up the stairs of a house.
+function Shell.Climb(house: House)
+	for _, foot in house.Stairs do
+		Place.Way(house.Set, foot * CFrame.new(0, 0, 0.7))
+		Place.Way(house.Set, foot * CFrame.new(0, STOREY, -2.9))
+	end
 end
 
 -- Steps from a door down to the land: their top at `at`, whose +Z they follow. Answers how far they reach.
@@ -414,6 +431,24 @@ function Shell.Steps(set: Place.Set, at: CFrame, stone: boolean?): number
 	return reach
 end
 
+-- A bridge of boards from the land up to a floor that has no steps, `wide` metres: its head at `at`, whose +Z it follows.
+function Shell.Boards(set: Place.Set, at: CFrame, wide: number)
+	local far = at * CFrame.new(0, 0, 1.5)
+	local high = at.Y - Place.Land(set, far.X, far.Z)
+	if high < 0.1 then
+		return
+	end
+	local long = math.clamp(high * 3, 0.8, 6)
+	local foot = at * CFrame.new(0, -high, long)
+	local slope = CFrame.lookAt(foot.Position, at.Position)
+	local whole = (at.Position - foot.Position).Magnitude
+	local rows = math.ceil(whole / 2)
+	for row = 1, rows do
+		Place.Piece(set, "floor/deck_a", slope * CFrame.new(0, -0.01, -(row - 0.5) * whole / rows), { Stretch = Vector3.new(wide / 2, 0.6, whole / rows / 2) })
+	end
+	Shell.Ramp(set, foot, at, wide)
+end
+
 -- A porch of `bays` along the wall whose first bay's middle is at `at`, 2 m deep, under a low roof.
 function Shell.Porch(house: House, at: CFrame, bays: number, gap: number, broken: boolean?)
 	local plan, set, random = house.Plan, house.Set, house.Random
@@ -422,20 +457,27 @@ function Shell.Porch(house: House, at: CFrame, bays: number, gap: number, broken
 		local form = if flip(random, plan.Decay * 0.4) then "floor/deck_broken" elseif flip(random, 0.5) then "floor/deck_a" else "floor/deck_b"
 		Place.Piece(set, form, at * CFrame.new(bay * BAY, high - 0.02, 1.02) * CFrame.Angles(0, math.pi / 2, 0))
 		-- The roof runs on from the wall at a third of the pitch.
-		local slope = at * CFrame.new(bay * BAY, high + 2.12, 2.1) * CFrame.Angles(math.rad(16) - SLOPE, 0, 0)
+		local slope = at * CFrame.new(bay * BAY, high + 2.17, 2.1) * CFrame.Angles(math.rad(16) - SLOPE, 0, 0)
 		Place.Piece(set, `roof/{plan.Cover}_2_{if broken and bay == bays - 1 then "broken" else "a"}`, slope, { Stretch = Vector3.new(1, 0.8, 0.8) })
 	end
 	for post = 0, bays do
-		Place.Piece(set, "beam/post_painted", at * CFrame.new(post * BAY - 1, high, 1.95), { Color = plan.Trim, Stretch = Vector3.new(1, 0.96, 1) })
-		Place.Piece(set, "foot/pile", at * CFrame.new(post * BAY - 1, high, 1.9), { Looks = { Stone = "StoneLow" } })
+		local ends = post == 0 or post == bays
+		local foot = at * CFrame.new(post * BAY - 1, high, 1.93)
+		Place.Piece(set, if ends then "beam/post_end" else "beam/post_painted", foot * CFrame.Angles(0, if post == bays then math.pi else 0, 0), {
+			Color = plan.Trim, Stretch = Vector3.new(1, 0.96, 1),
+		})
+		Place.Collider(set, foot * CFrame.new(0, 1.05, 0), Vector3.new(0.13, 2.1, 0.13))
+		Place.Piece(set, "foot/pile", at * CFrame.new(post * BAY - 1, high - 0.1, 1.72), { Looks = { Stone = "StoneLow" } })
 		if post < bays and post ~= gap then
 			Place.Piece(set, "pier/rail", at * CFrame.new(post * BAY, high, 1.98))
 			Place.Collider(set, at * CFrame.new(post * BAY, high + 0.5, 1.98), Vector3.new(BAY, 1, 0.12))
 		end
 	end
 	local wide = bays * BAY
+	-- The beam the posts carry, under the rafters.
+	Place.Piece(set, "beam/plate", at * CFrame.new(wide / 2 - 1, high + 2.12, 1.93), { Stretch = Vector3.new(bays + 0.1, 1, 1) })
 	Place.Collider(set, at * CFrame.new(wide / 2 - 1, high - 0.12, 1.02), Vector3.new(wide, 0.2, 2.1))
-	Place.Collider(set, at * CFrame.new(wide / 2 - 1, high + 2.42, 1.1) * CFrame.Angles(math.rad(16), 0, 0), Vector3.new(wide, 0.12, 2.6), "Roof")
+	Place.Collider(set, at * CFrame.new(wide / 2 - 1, high + 2.5, 1.1) * CFrame.Angles(math.rad(16), 0, 0), Vector3.new(wide, 0.12, 2.6), "Roof")
 end
 
 return Shell

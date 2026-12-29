@@ -82,6 +82,8 @@ local FACTS: { [string]: Fact } = {
 	["fence/wire"] = { Box = Vector3.new(2, 1, 0.1) },
 }
 
+local NOTHING: Fact = {}
+
 local Things = {}
 
 -- Puts a list in an order of the seed's own.
@@ -92,20 +94,29 @@ function Things.Shuffle<T>(random: Random, list: { T })
 	end
 end
 
+-- A thing is either low enough to step on or high enough to stop the body. Between the two a walker would stand half on
+-- its edge.
+local function clear(high: number): number
+	return if high > 0.45 and high < 0.85 then 0.85 else high
+end
+
 -- Puts a thing at a frame of the building's own, with its collider and its loot mark.
 function Things.Put(set: Place.Set, asset: string, at: CFrame, options: Options?)
-	local fact, chosen: Options = FACTS[asset] or {}, options or {}
+	local fact: Fact = FACTS[asset] or NOTHING
+	local chosen: Options = options or {}
 	Place.Piece(set, asset, at, { Color = chosen.Color, Looks = chosen.Looks, Stretch = chosen.Stretch, Far = chosen.Far or fact.Far })
 	local middle, size = Place.Bounds(asset)
 	local stretch = chosen.Stretch or Vector3.one
 	if fact.Box == true then
-		Place.Collider(set, at * CFrame.new(middle * stretch), size * stretch, "Thing")
+		local low, high = (middle.Y - size.Y / 2) * stretch.Y, clear((middle.Y + size.Y / 2) * stretch.Y)
+		Place.Collider(set, at * CFrame.new(middle.X * stretch.X, (low + high) / 2, middle.Z * stretch.Z), Vector3.new(size.X * stretch.X, high - low, size.Z * stretch.Z), "Thing")
 	elseif typeof(fact.Box) == "Vector3" then
-		local box = fact.Box * stretch
+		local box = Vector3.new(fact.Box.X * stretch.X, clear(fact.Box.Y * stretch.Y), fact.Box.Z * stretch.Z)
 		Place.Collider(set, at * CFrame.new(middle.X * stretch.X, box.Y / 2, if asset == "prop/choppingblock" then 0 else middle.Z * stretch.Z), box, "Thing")
 	end
-	if fact.Loot and not chosen.Empty then
-		Place.Loot(set, at * CFrame.new(0, (fact.High or middle.Y + size.Y / 2) * stretch.Y, fact.Front or 0), fact.Loot)
+	local loot = fact.Loot
+	if loot ~= nil and not chosen.Empty then
+		Place.Loot(set, at * CFrame.new(0, (fact.High or middle.Y + size.Y / 2) * stretch.Y, fact.Front or 0), loot)
 	end
 end
 

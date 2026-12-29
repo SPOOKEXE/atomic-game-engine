@@ -32,7 +32,7 @@
 {"id":"math2","kind":"image.math","inputs":["math1","levels5"],"position":[1320,300],"properties":{"operation":"add","value":[1,1,1,1],"channels":"rgb"}},
 {"id":"levels6","kind":"image.levels","inputs":["pits"],"position":[1320,450],"properties":{"input_minimum":0,"input_maximum":1,"output_minimum":0.25,"output_maximum":0,"gamma":1,"clamp":true,"channels":"rgb"}},
 {"id":"height","kind":"image.math","inputs":["math2","levels6"],"position":[1540,150],"properties":{"operation":"subtract","value":[1,1,1,1],"channels":"rgb"}},
-{"id":"ramp1","kind":"image.ramp","inputs":["scale"],"position":[1760,150],"properties":{"factor":"red","interpolation":"linear","stops":[{"position":0,"colour":[58,33,24,255]},{"position":0.35,"colour":[94,52,33,255]},{"position":0.65,"colour":[125,74,44,255]},{"position":1,"colour":[153,100,60,255]}]}},
+{"id":"ramp1","kind":"image.ramp","inputs":["scale"],"position":[1760,150],"properties":{"factor":"red","interpolation":"linear","stops":[{"position":0,"colour":[44,28,22,255]},{"position":0.35,"colour":[71,44,32,255]},{"position":0.65,"colour":[96,64,45,255]},{"position":1,"colour":[124,90,64,255]}]}},
 {"id":"ramp2","kind":"image.ramp","inputs":["cloud"],"position":[1760,300],"properties":{"factor":"red","interpolation":"linear","stops":[{"position":0,"colour":[95,84,80,255]},{"position":0.5,"colour":[127,122,120,255]},{"position":1,"colour":[160,140,116,255]}]}},
 {"id":"blend1","kind":"image.blend","inputs":["ramp1","ramp2"],"position":[1980,0],"properties":{"opacity":0.85,"mode":"overlay"}},
 {"id":"blend2","kind":"image.blend","inputs":["blend1","grit"],"position":[2200,0],"properties":{"opacity":0.4,"mode":"overlay"}},

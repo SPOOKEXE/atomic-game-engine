@@ -28,7 +28,7 @@ Materials.Looks = {
 	PaintFresh = { Picture = "wood", Color = Color3.new(0.33, 0.055, 0.035), Values = { coat = 1, wear = 0.24, moss = 0.12 } },
 	Plank = { Picture = "planks", Values = { moss = 0, tones = 0.35 } },
 	Shake = { Picture = "shake", Values = { moss = 0.52 } },
-	ShakeMossy = { Picture = "shake", Values = { moss = 0.78 } },
+	ShakeMossy = { Picture = "shake", Values = { moss = 0.66 } },
 	Bark = { Picture = "bark", Values = { moss = 0.45, tones = 0.6 } },
 	Endgrain = { Picture = "endgrain", Values = { moss = 0.12 } },
 	-- Zinc gone from half of it.
@@ -36,11 +36,13 @@ Materials.Looks = {
 	RustBare = { Picture = "rust", Color = Color3.new(0.09, 0.08, 0.075), Values = { coat = 1, wear = 0.58, chalk = 0.6, metal = 0.2, moss = 0.05, tones = 0.6 } },
 	-- Tin and iron that somebody painted.
 	RustPainted = { Picture = "rust", Color = Color3.new(0.33, 0.06, 0.04), Values = { coat = 1, wear = 0.40, chalk = 0.55, moss = 0.12, tones = 0.4 } },
-	Stone = { Picture = "stone", Values = { moss = 0.42 } },
-	StoneLow = { Picture = "stone", Values = { moss = 0.66 } },
+	Stone = { Picture = "stone", Color = Color3.new(0.76, 0.75, 0.72), Values = { moss = 0.42 } },
+	StoneLow = { Picture = "stone", Color = Color3.new(0.70, 0.69, 0.66), Values = { moss = 0.66 } },
 	Rubble = { Picture = "rubble", Values = { moss = 0.42, tones = 0.2 } },
 	Mortar = { Picture = "mortar", Color = Color3.new(0.66, 0.64, 0.58), Values = { coat = 1, wear = 0.40, chalk = 0.9, moss = 0.30, tones = 0.15 } },
 	MortarBare = { Picture = "mortar", Values = { moss = 0.3, tones = 0.15 } },
+	-- Limed walls of a room.
+	Plaster = { Picture = "mortar", Color = Color3.new(0.58, 0.54, 0.44), Values = { coat = 1, wear = 0.24, chalk = 0.95, moss = 0, tones = 0 } },
 	Rock = { Picture = "rock", Values = { moss = 0.62, tones = 0 } },
 	Rope = { Picture = "rope", Values = { moss = 0.1, tones = 0.4 } },
 	Net = { Picture = "net", Color = Color3.new(0.10, 0.21, 0.19), Values = { cut = 1, moss = 0, tones = 0.3 } },
@@ -49,6 +51,15 @@ Materials.Looks = {
 	Glass = { Color = Color3.new(0.20, 0.25, 0.24), Glass = true, Shadow = false },
 	Glow = { Color = Color3.new(1, 0.52, 0.16), Glow = 3, Shadow = false },
 } :: { [string]: Look }
+
+-- The same looks for walls that stand on the ground: the shader wets their lowest part.
+for _, name in { "Wood", "Paint", "PaintWorn", "PaintFresh", "Stone", "Mortar" } do
+	local look = table.clone(Materials.Looks[name])
+	local values = table.clone(look.Values or {})
+	values.foot = 1
+	look.Values = values
+	Materials.Looks[name .. "Foot"] = look
+end
 
 local made: { [string]: Material } = {}
 local unit = 1

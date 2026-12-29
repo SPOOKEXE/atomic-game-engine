@@ -13,7 +13,7 @@ end
 
 -- A pier from `at` along its -Z, its deck at the height of `at`, `wide` 2 or 4 metres. Piles reach the bed, which lies
 -- `depth` under the deck at its far end.
-function Works.Pier(set: Place.Set, at: CFrame, long: number, wide: number, depth: number, decay: number, random: Random, head: boolean?)
+function Works.Pier(set: Place.Set, at: CFrame, long: number, wide: number, depth: number, decay: number, random: Random, head: boolean?, walked: boolean?)
 	local bays, rows = math.max(1, math.round(long / 2)), wide / 2
 	local pile = if depth > 3.8 then "pier/pile_long" else "pier/pile"
 	local rail = random:NextInteger(0, 2) -- none, left or right
@@ -49,6 +49,13 @@ function Works.Pier(set: Place.Set, at: CFrame, long: number, wide: number, dept
 		end
 	end
 	Place.Collider(set, at * CFrame.new(0, -0.15, -bays), Vector3.new(wide + 0.1, 0.3, bays * 2))
+	if walked then
+		Place.Way(set, at * CFrame.new(0, 0, -1))
+		Place.Way(set, at * CFrame.new(if rail == 2 then 0.35 else -0.35, 0, -bays * 2 + 0.5))
+		if head then
+			Place.Way(set, at * CFrame.new(0, 0, -bays * 2 - 1.5))
+		end
+	end
 	if head then
 		-- Its head is a deck across the end.
 		local z = -bays * 2
@@ -117,10 +124,13 @@ function Works.Bridge(set: Place.Set, at: CFrame, long: number, depth: number, d
 		Place.Collider(set, bank * CFrame.new(0, -1.65, -0.5), Vector3.new(4.3, 2.5, 1))
 		Place.Collider(set, at * CFrame.new(way * (if truss then 1.85 else 1.72), 0.55, 0), Vector3.new(0.16, 1.2, full))
 	end
+	Place.Way(set, at * CFrame.new(0, 0, full / 2 - 0.5))
+	Place.Way(set, at * CFrame.new(0, 0, 0.5 - full / 2))
 	Place.Collider(set, at * CFrame.new(0, -0.2, 0), Vector3.new(3.3, 0.4, full), "Deck")
 end
 
 local RING, SHRINK = 3, 0.92
+local CLIMB = 32 -- ramps in a ring of the winding stair: the fewer, the higher the sills where they meet
 
 -- The lighthouse: rings of whitewashed stone that grow narrower, a stair that winds up inside, the gallery and its lantern.
 -- Its door looks to +Z. Answers the height of the gallery.
@@ -143,13 +153,30 @@ function Works.Lighthouse(set: Place.Set, at: CFrame, rings: number, random: Ran
 		-- The stair winds on from ring to ring, three quarters of a turn in each.
 		local start = math.pi * 0.35 + ring * math.pi * 1.5
 		Place.Piece(set, "tower/stair", frame * CFrame.Angles(0, start, 0), { Stretch = stretch })
-		local parts = 8
-		for part = 0, parts - 1 do
-			local a0, a1 = start + math.pi * 1.5 * part / parts, start + math.pi * 1.5 * (part + 1) / parts
-			local middle, wide = 1.7 * narrow, 1.55 * narrow
-			local from = Vector3.new(math.sin(a0) * middle, ring * RING + RING * part / parts + 0.05, math.cos(a0) * middle)
-			local to = Vector3.new(math.sin(a1) * middle, ring * RING + RING * (part + 1) / parts + 0.05, math.cos(a1) * middle)
+		-- Short ramps carry the body, in the middle of the treads. In the last ring they lead in under the lantern room, which
+		-- is narrower than the tower, and a guard keeps the body from rising into its walls.
+		local last = ring == rings - 1
+		local middle, outside = 1.7 * narrow, 2.5 * narrow
+		local function reach(turned: number): number
+			return if last then math.max(0, 1 - turned / 0.4) else 1
+		end
+		local function round(turned: number, near: number, far: number, up: number): Vector3
+			local a = start + math.pi * 1.5 * turned
+			local out = near + (far - near) * reach(turned)
+			return Vector3.new(math.sin(a) * out, (ring + turned) * RING + up, math.cos(a) * out)
+		end
+		for part = 0, CLIMB - 1 do
+			local here, there = part / CLIMB, (part + 1) / CLIMB
+			local from, to = round(here, 0.88, middle, 0), round(there, 0.88, middle, 0)
+			local wide = 0.95 + (2 * (outside - middle) - 0.95) * reach(here)
 			Shell.Ramp(set, base * CFrame.new(from), base * CFrame.new(to), wide)
+			if last then
+				local p, q = round(here, 1.32, outside, 1.2), round(there, 1.32, outside, 1.2)
+				Place.Collider(set, base * CFrame.lookAt((p + q) / 2, q), Vector3.new(0.1, 2.4, (q - p).Magnitude + 0.04), "Guard")
+			end
+			if part % 4 == 0 then
+				Place.Way(set, base * CFrame.new(from))
+			end
 		end
 	end
 	local top = rings * RING
@@ -174,9 +201,17 @@ function Works.Lighthouse(set: Place.Set, at: CFrame, rings: number, random: Ran
 	-- The floor begins where the stair ends, and the way out to the gallery is in the middle of it.
 	local arrive = deck * CFrame.Angles(0, math.pi * 0.35 + rings * math.pi * 1.5, 0)
 	Place.Piece(set, "tower/hatch", arrive)
-	Place.Collider(set, arrive * CFrame.new(0.68, -0.1, 0), Vector3.new(1.36, 0.2, 2.2))
-	Place.Collider(set, arrive * CFrame.new(0, 0.5, 0), Vector3.new(0.6, 1, 0.6))
-	local room = arrive * CFrame.Angles(0, math.pi / 2, 0)
+	local out = math.rad(65)
+	Place.Way(set, arrive * CFrame.Angles(0, math.rad(20), 0) * CFrame.new(0, 0, 0.9))
+	Place.Way(set, arrive * CFrame.Angles(0, out, 0) * CFrame.new(0, 0, 0.95))
+	Place.Way(set, arrive * CFrame.Angles(0, out, 0) * CFrame.new(0, 0, 1.87))
+	-- Its first board has its edge right at the head of the last ramp.
+	Place.Collider(set, arrive * CFrame.new(0.4, -0.1, 0.85), Vector3.new(0.8, 0.2, 1.05))
+	for _, turn in { 70, 102 } do
+		Place.Collider(set, arrive * CFrame.Angles(0, math.rad(turn), 0) * CFrame.new(0, -0.1, 0.85), Vector3.new(0.95, 0.2, 1.05))
+	end
+	Place.Collider(set, arrive * CFrame.new(0, 0.4, 0), Vector3.new(0.6, 1.2, 0.6))
+	local room = arrive * CFrame.Angles(0, out, 0)
 	Place.Piece(set, "tower/lantern", room, { Color = iron })
 	for side = 0, 9 do
 		local out = room * CFrame.Angles(0, side * math.pi / 5, 0)
@@ -187,10 +222,11 @@ function Works.Lighthouse(set: Place.Set, at: CFrame, rings: number, random: Ran
 		end
 	end
 	local lamp = Place.Piece(set, "tower/lamp", deck)
-	if lit and lamp.Glow then
+	local flame: Instance? = lamp.Glow
+	if lit and flame then
 		local light = Instance.new("PointLight")
 		light.Range, light.Brightness, light.Color = 40 * set.Scale, 3, Color3.new(1, 0.75, 0.42)
-		light.Parent = lamp.Glow
+		light.Parent = flame
 	end
 	return top + floor
 end
@@ -232,18 +268,18 @@ function Works.Legs(set: Place.Set, at: CFrame, high: number, half: number, spre
 		return Vector3.new(x * reach, y, z * reach)
 	end
 	local function timber(from: Vector3, to: Vector3, thick: number)
-		local a, b = at * from, at * to
+		local a, b = at:PointToWorldSpace(from), at:PointToWorldSpace(to)
 		local up = CFrame.lookAt(a, b, if math.abs((b - a).Unit.Y) > 0.9 then Vector3.xAxis else Vector3.yAxis) * CFrame.Angles(-math.pi / 2, 0, 0)
 		Place.Piece(set, "beam/timber", up, { Stretch = Vector3.new(thick, (b - a).Magnitude, thick) })
 	end
 	local stages = math.max(1, math.round(high / 2.6))
 	for _, leg in { { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } } do
 		local x, z = leg[1], leg[2]
-		local foot = at * corner(x, z, 0)
+		local foot = at:PointToWorldSpace(corner(x, z, 0))
 		local deep = foot.Y - Place.Land(set, foot.X, foot.Z)
 		local from = corner(x, z, 0) - Vector3.yAxis * (deep + 0.4)
 		timber(from, corner(x, z, high), 0.24)
-		local a, b = at * from, at * corner(x, z, high)
+		local a, b = at:PointToWorldSpace(from), at:PointToWorldSpace(corner(x, z, high))
 		Place.Collider(set, CFrame.lookAt((a + b) / 2, b, Vector3.xAxis), Vector3.new(0.26, 0.26, (b - a).Magnitude))
 		-- The face from this leg to the next.
 		local nx, nz = -z, x

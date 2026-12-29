@@ -434,7 +434,7 @@ def steps(b, count):
     """Wooden steps down from a floor's edge at the origin, towards +Z. The first tread lies one rise below the floor."""
     rise, run = 0.16, 0.28
     for x in (-0.55, 0.55):
-        b.board("Wood", (x + 0.02, 0.02, -0.02), (x + 0.02, -rise * count - 0.22, run * count + 0.12), (-1, 0, 0), 0.26, 0.045)
+        b.board("Wood", (x + 0.02, -0.12, 0.0), (x + 0.02, -rise * count - 0.24, run * count + 0.06), (-1, 0, 0), 0.26, 0.045)
     for k in range(count):
         y, z = -rise * (k + 1), run * (k + 0.5)
         for part in (-0.07, 0.075):
@@ -637,12 +637,14 @@ def tie(b, long):
         b.beam("Wood", (side * 0.08, 0.25, 0), (side * long * 0.24, high * 0.5, 0), 0.08, 0.10)
 
 
-@piece("beam/post", look="Wood")
-@piece("beam/post_painted", look="Paint")
-def post(b, look):
+@piece("beam/post", look="Wood", braces=(1, -1))
+@piece("beam/post_painted", look="Paint", braces=(1, -1))
+@piece("beam/post_end", look="Paint", braces=(1,))
+def post(b, look, braces):
+    """A porch post with a brace to each side it has a beam on. The one for an end has a brace to +X only."""
     b.beam(look, (0, 0, 0), (0, 2.2, 0), 0.12, 0.12, up=(0, 0, 1), chamfer=0.012, wander=0.02, steps=2)
-    b.beam(look, (0, 1.75, 0), (0.42, 2.16, 0), 0.07, 0.09, up=(0, 0, 1))
-    b.beam(look, (0, 1.75, 0), (-0.42, 2.16, 0), 0.07, 0.09, up=(0, 0, 1))
+    for way in braces:
+        b.beam(look, (0, 1.75, 0), (way * 0.42, 2.16, 0), 0.07, 0.09, up=(0, 0, 1))
 
 
 @piece("beam/plate")

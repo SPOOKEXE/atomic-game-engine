@@ -54,7 +54,7 @@ local ITEMS: { [string]: { Item } } = {
 	},
 }
 
-local INSIDE = { Looks = { Wood = "WoodDry" } }
+local INSIDE: Things.Options = { Looks = { Wood = "WoodDry" } }
 
 local Rooms = {}
 
@@ -137,7 +137,13 @@ function Rooms.Furnish(house: Shell.House, storey: number, kind: Kind, from: num
 		end
 	end
 	if kind == "living" and plan.Depth >= 4 then
-		local x = -house.Wide / 2 + (first + last - 1) / 2 * Shell.Bay
+		local left = -house.Wide / 2
+		local x = left + (first + last - 1) / 2 * Shell.Bay
+		-- Not before the door.
+		local entry = table.find(plan.Openings[`Front{storey}`] or {}, "door")
+		if entry and last > first and math.abs(x - left - (entry - 0.5) * Shell.Bay) < 1.2 then
+			x = left + (entry - 0.5) * Shell.Bay + (if entry * 2 > first + last then -1.7 else 1.7)
+		end
 		if plan.Stair and math.abs(x - (-house.Wide / 2 + (plan.Stair - 0.5) * Shell.Bay)) < 1.6 then
 			x += if plan.Stair * 2 > plan.Bays then -Shell.Bay else Shell.Bay
 		end
@@ -169,7 +175,7 @@ function Rooms.Partition(house: Shell.House, storey: number, after: number, open
 	for row = 1, rows do
 		local at = house.Base * CFrame.new(-house.Wide / 2 + after * Shell.Bay, high, plan.Depth / 2 - (row - 0.5) * Shell.Bay) * CFrame.Angles(0, math.pi / 2, 0)
 		local open = row == opening
-		Place.Piece(set, if open then "wall/partition_door" else "wall/partition", at, INSIDE)
+		Place.Piece(set, if open then "wall/partition_door" else "wall/partition", at, { Looks = INSIDE.Looks })
 		if open then
 			for _, way in { -1, 1 } do
 				Place.Collider(set, at * CFrame.new(way * 0.75, 1.3, 0), Vector3.new(0.5, 2.6, 0.12))

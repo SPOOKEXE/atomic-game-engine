@@ -17,10 +17,11 @@ return [==[
 #pragma parameter float relief = 1    // of the normal map
 #pragma parameter float cut = 0       // 1 where the alpha of the picture is a shape
 #pragma parameter float glow = 0
+#pragma parameter float foot = 0      // 1 for a wall that stands on the ground
 
 void Vertex(inout VertexInput v) {
-	// Which piece this is, for tones of its own.
-	v.Attribute[0] = vec4(LookHash(floor(v.Origin * 4.0) + 3.0), LookHash(floor(v.Origin.zxy * 4.0) + 17.0), 0.0, 0.0);
+	// Which piece this is, for tones of its own, and the height over the foot of its mesh.
+	v.Attribute[2] = vec4(LookHash(floor(v.Origin * 4.0) + 3.0), LookHash(floor(v.Origin.zxy * 4.0) + 17.0), v.Local.y, 0.0);
 }
 
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
@@ -33,17 +34,19 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	mapped.xy = mix(vec2(0.5), mapped.xy, relief);
 
 	// Each board its own shade of the same wood, each wall its own weather.
-	float own = fract(id.x * 0.618 + i.Attributes[0].x * 7.0);
-	float warm = fract(id.x * 0.381 + i.Attributes[0].y * 5.0) - 0.5;
+	float own = fract(id.x * 0.618 + i.Attributes[2].x * 7.0);
+	float warm = fract(id.x * 0.381 + i.Attributes[2].y * 5.0) - 0.5;
 	vec3 at = i.WorldPosition / unit;
 	float broad = LookNoise(at * vec3(0.55, 0.35, 0.55) + 7.0);
 	float mid = LookNoise(at * vec3(2.7, 1.1, 2.7) + 31.0);
 	vec3 albedo = picture.rgb * mix(1.0, 0.72 + 0.5 * own, tones) * (0.82 + 0.36 * broad);
 	albedo *= mix(vec3(1.0), vec3(1.0 + 0.16 * warm, 1.0, 1.0 - 0.20 * warm), tones);
 	float rough = packed_.r;
+	// Rain that splashes up from the ground keeps the foot of a wall wet: paint goes there first and slime comes.
+	float wet = foot > 0.0 ? 1.0 - smoothstep(0.0, 0.75 + 0.7 * mid, i.Attributes[2].z / unit) : 0.0;
 
 	vec3 tint = i.Tint.rgb;
-	float gone = wear + (broad - 0.5) * 0.45 + (mid - 0.5) * 0.30 + (own - 0.5) * 0.22 * tones;
+	float gone = wear + (broad - 0.5) * 0.45 + (mid - 0.5) * 0.30 + (own - 0.5) * 0.22 * tones + 0.34 * wet;
 	float hold = picture.a - gone;
 	float cover = coat * smoothstep(-0.015, 0.02, hold) * (1.0 - bare) * (1.0 - 0.5 * dark);
 	// Thin paint shows the wood through it, thick paint fills the grain and curls up at the edge of a flake.
@@ -53,6 +56,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float rim = coat * (1.0 - bare) * smoothstep(-0.05, -0.012, hold) * (1.0 - smoothstep(-0.012, 0.004, hold));
 	albedo = mix(albedo * mix(tint, vec3(1.0), coat), paint, cover);
 	albedo *= 1.0 - 0.45 * rim;
+	// Water that ran down for years has left its streaks.
+	float streak = LookNoise(at * vec3(7.0, 0.55, 7.0) + 13.0);
+	albedo *= 1.0 - 0.26 * smoothstep(0.45, 0.85, streak) * (1.0 - abs(i.Normal.y)) * step(0.01, moss);
+	albedo = mix(albedo, albedo * vec3(0.52, 0.56, 0.38), wet * (0.55 + 0.45 * mid));
 	rough = mix(rough, chalk + 0.12 * (1.0 - body), cover);
 	mapped.xy = mix(mapped.xy, vec2(0.5), cover * 0.45);
 	vec3 normal = ApplyNormalMap(i.Normal, i.UV, mapped);
@@ -60,7 +67,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 
 	// Moss lies on what looks up and stays wet, thickest in the hollows.
 	float up = i.Normal.y * 0.62 + normal.y * 0.38;
-	float grown = moss * 1.35 + up * 0.75 - 1.18 + (mid - 0.5) * 0.9 + (broad - 0.5) * 0.7 + (0.5 - packed_.b) * 0.55;
+	float grown = moss * 1.35 + up * 0.75 - 1.18 + (mid - 0.5) * 0.9 + (broad - 0.5) * 0.7 + (0.5 - packed_.b) * 0.55 + 0.55 * wet;
 	float green = moss > 0.0 ? smoothstep(0.0, 0.22, grown) : 0.0;
 	if (green > 0.0) {
 		float tuft = LookNoise(at * 46.0) * 0.6 + LookNoise(at * 17.0) * 0.4;

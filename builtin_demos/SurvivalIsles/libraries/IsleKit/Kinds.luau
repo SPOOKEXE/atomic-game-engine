@@ -113,16 +113,17 @@ local function chimney(job: Job, house: Shell.House, side: Shell.Side)
 	local at = Shell.WallFrame(house, side, 0, 0) * CFrame.new(0, 0, 0.42)
 	local y = Place.Land(set, at.X, at.Z)
 	local base = CFrame.new(0, y, 0) * at
-	Place.Piece(set, "chimney/foot", base)
+	local bare = { Mortar = "MortarBare" }
+	Place.Piece(set, "chimney/foot", base, { Looks = bare })
 	local ridge = house.Top + plan.Depth / 2 * Shell.Rise - y
 	local shafts = math.max(0, math.ceil((ridge - 2.6 - 0.2) / 2.6))
 	-- The last shaft is cut to end just above the ridge.
 	local left = ridge + 0.15 - 2.6
 	for shaft = 0, shafts - 1 do
 		local part = math.min(left - shaft * 2.6, 2.6)
-		Place.Piece(set, "chimney/shaft", base * CFrame.new(0, 2.6 * (shaft + 1), 0), { Stretch = Vector3.new(1, part / 2.6, 1) })
+		Place.Piece(set, "chimney/shaft", base * CFrame.new(0, 2.6 * (shaft + 1), 0), { Looks = bare, Stretch = Vector3.new(1, part / 2.6, 1) })
 	end
-	Place.Piece(set, "chimney/head", base * CFrame.new(0, 2.6 + math.max(left, 0), 0))
+	Place.Piece(set, "chimney/head", base * CFrame.new(0, 2.6 + math.max(left, 0), 0), { Looks = bare })
 	Place.Collider(set, base * CFrame.new(0, 1.3, 0), Vector3.new(1.4, 2.6, 0.8))
 	if job.Interior then
 		local thick = if plan.Walls == "stone" then 0.5 elseif plan.Walls == "log" then 0.3 else 0.14
@@ -164,7 +165,7 @@ Kinds.Cabin = {
 	Footprint = Vector2.new(13, 13),
 	Door = door(5.4),
 	Weight = 5,
-	Make = function(job)
+	Make = function(job: Job)
 		local set, random = job.Set, job.Random
 		weather(job)
 		local bays = random:NextInteger(3, 4)
@@ -199,6 +200,7 @@ Kinds.Cabin = {
 		else
 			Shell.Steps(set, top * CFrame.new(0, 0, 0.05), flip(random, 0.5))
 		end
+		Place.Way(set, top * CFrame.new(0, 0, -0.8))
 		if depth == 6 then
 			chimney(job, house, "Left")
 		elseif job.Interior then
@@ -228,7 +230,7 @@ Kinds.Farmhouse = {
 	Footprint = Vector2.new(20, 22),
 	Door = door(6.6),
 	Weight = 2,
-	Make = function(job)
+	Make = function(job: Job)
 		local set, random = job.Set, job.Random
 		weather(job)
 		local bays = random:NextInteger(4, 5)
@@ -268,6 +270,8 @@ Kinds.Farmhouse = {
 		end
 		Shell.Porch(house, base * CFrame.new(-bays + (first - 0.5) * 2, 0, 3), count, entry - first, job.Decay > 0.4)
 		Shell.Steps(set, CFrame.new(0, floor, 5.05))
+		Place.Way(set, CFrame.new(0, floor, 2))
+		Shell.Climb(house)
 		chimney(job, house, if stair > 2 then "Left" else "Right")
 		if job.Interior then
 			Rooms.Partition(house, 1, if stair > 2 then 2 else 3, 2)
@@ -297,7 +301,7 @@ Kinds.TrapperCabin = {
 	Footprint = Vector2.new(12, 12),
 	Door = door(4.8),
 	Weight = 2,
-	Make = function(job)
+	Make = function(job: Job)
 		local set, random = job.Set, job.Random
 		weather(job)
 		set.Looks.Paint = "Wood"
@@ -310,6 +314,7 @@ Kinds.TrapperCabin = {
 			Openings = { Front1 = row(random, bays, 0.5, entry), Back1 = row(random, bays, 0.3), Right1 = { "a", "window" } },
 		}, CFrame.new(x, 0, z), random)
 		Shell.Steps(set, CFrame.new(0, floor, 1.05), true)
+		Place.Way(set, CFrame.new(0, floor, 0.2))
 		if job.Interior then
 			Rooms.Stove(house, "Left", 0.7)
 			Rooms.Furnish(house, 1, "living", nil, nil, 0.8)
@@ -330,7 +335,7 @@ Kinds.Croft = {
 	Footprint = Vector2.new(16, 14),
 	Door = door(4.2),
 	Weight = 2,
-	Make = function(job)
+	Make = function(job: Job)
 		local set, random = job.Set, job.Random
 		local bays = random:NextInteger(3, 5)
 		local entry = random:NextInteger(2, bays - 1)
@@ -349,6 +354,10 @@ Kinds.Croft = {
 		Place.Piece(set, "gable/stone_4", at)
 		Things.Put(set, "chimney/hearth", at * CFrame.new(0, -Shell.Storey, -0.5) * CFrame.Angles(0, math.pi, 0))
 		Place.Piece(set, "chimney/head", at * CFrame.new(0, 1.7, -0.25))
+		if house.Plan.Floor - Place.Land(set, 0, 2) > 0.3 then
+			Shell.Steps(set, CFrame.new(0, house.Plan.Floor, 1.05), true)
+		end
+		Place.Way(set, CFrame.new(0, house.Plan.Floor, -0.4))
 		-- What fell of the roof.
 		for _ = 1, 5 do
 			local from = house.Base * CFrame.new(random:NextNumber(-bays + 1, bays - 1), house.Plan.Floor + 0.1, random:NextNumber(-1.2, 1.2))
@@ -371,7 +380,7 @@ Kinds.Barn = {
 	Footprint = Vector2.new(16, 20),
 	Door = door(8),
 	Weight = 2,
-	Make = function(job)
+	Make = function(job: Job)
 		local set, random = job.Set, job.Random
 		weather(job)
 		local bays = random:NextInteger(5, 6)
@@ -389,7 +398,14 @@ Kinds.Barn = {
 				Front1 = row(random, bays, 0.25), Back1 = row(random, bays, 0.25), Right2 = { "a", "window", "window", "a" },
 			},
 		}, base, random)
-		Things.Put(set, "foot/ladder", house.Base * CFrame.new(-house.Wide / 2 + 4.62, floor, 1) * CFrame.Angles(0, math.pi / 2, 0))
+		Shell.Boards(set, CFrame.new(0, floor, 6.04), 2.8)
+		-- A stair to the loft, from the middle of the hall.
+		local stair = house.Base * CFrame.new(-house.Wide / 2 + 6.42, floor, 1) * CFrame.Angles(0, math.pi / 2, 0)
+		Place.Piece(set, "foot/stair", stair)
+		Shell.Flight(set, stair, 2.42)
+		house.Stairs = { stair }
+		Place.Way(set, house.Base * CFrame.new(house.Wide / 2 - 1.5, floor, 0))
+		Shell.Climb(house)
 		if job.Interior then
 			local function lay(asset: string, x: number, z: number, high: number, turn: number)
 				Things.Put(set, asset, house.Base * CFrame.new(-house.Wide / 2 + x, floor + high, z) * CFrame.Angles(0, turn, 0))
@@ -428,7 +444,7 @@ Kinds.Boathouse = {
 	Door = door(9.4),
 	Weight = 3,
 	Shore = true,
-	Make = function(job)
+	Make = function(job: Job)
 		local set, random = job.Set, job.Random
 		weather(job)
 		local bays = random:NextInteger(3, 4)
@@ -458,8 +474,12 @@ Kinds.Boathouse = {
 		Place.Collider(set, slip * CFrame.new(0, -0.2, -count), Vector3.new(2.3, 0.3, count * 2), "Ramp")
 		Works.Pier(set, CFrame.new(-4.6, floor, gate.Z + 1.5), 12, 2, job.Depth or 3.4, job.Decay, random)
 		Shell.Steps(set, CFrame.new(-4.6, floor, gate.Z + 1.5))
+		Place.Way(set, CFrame.new(0, floor, 6.6))
+		Place.Way(set, CFrame.new(-0.55, floor, gate.Z + 1.2))
+		Place.Way(set, CFrame.new(gate.X, floor, gate.Z + 0.12))
+		Place.Way(set, slip * CFrame.new(0, 0, -6))
 		if job.Interior then
-			local boat = CFrame.new(gate.X, floor + 0.12, z + 0.2) * CFrame.Angles(0, random:NextNumber(-0.06, 0.06), 0)
+			local boat = CFrame.new(gate.X, floor + 0.12, z + (if bays == 3 then -0.25 else 0.2)) * CFrame.Angles(0, random:NextNumber(-0.06, 0.06), 0)
 			Things.Put(set, "shore/rowboat", boat, { Color = pick(random, COATS) })
 			Rooms.Furnish(house, 1, "net", nil, nil, 0.5)
 		end
@@ -479,7 +499,7 @@ Kinds.Smokehouse = {
 	Footprint = Vector2.new(9, 9),
 	Door = door(3.8),
 	Weight = 4,
-	Make = function(job)
+	Make = function(job: Job)
 		local set, random = job.Set, job.Random
 		weather(job)
 		set.Looks.Paint = if flip(random, 0.7) then "Wood" else set.Looks.Paint
@@ -491,6 +511,7 @@ Kinds.Smokehouse = {
 			Trim = pick(random, TRIMS), Openings = { Front1 = { "door" }, Back1 = row(random, bays, 0.3) },
 		}, CFrame.new(x, 0, -1), random)
 		Shell.Steps(set, CFrame.new(0, floor, 1.05), true)
+		Place.Way(set, CFrame.new(0, floor, 0))
 		Place.Piece(set, "chimney/pipe", house.Base * CFrame.new(0, house.Top + 1.5, 0), { Stretch = Vector3.new(1.6, 1, 1.6) })
 		if job.Interior then
 			Things.Put(set, "shore/rack", house.Base * CFrame.new(0, floor + 0.4, -1.15), { Stretch = Vector3.new(if bays == 1 then 0.5 else 0.9, 1, 0.8) })
@@ -511,19 +532,20 @@ Kinds.Sawmill = {
 	Footprint = Vector2.new(18, 16),
 	Door = door(4.6),
 	Weight = 1,
-	Make = function(job)
+	Make = function(job: Job)
 		local set, random = job.Set, job.Random
 		weather(job)
 		set.Looks.Paint = "Wood"
 		local bays = random:NextInteger(4, 5)
-		local z = -2
-		local floor = floorOver(job, 0, z, bays * 2, 6, 0.15)
+		-- The way in lies between two posts.
+		local x, z = if bays % 2 == 0 then 1 else 0, -2
+		local floor = floorOver(job, x, z, bays * 2, 6, 0.15)
 		local front = table.create(bays, "none")
 		front[bays] = "window"
 		local house = Shell.Build(set, {
 			Bays = bays, Depth = 6, Storeys = 1, Floor = floor, Walls = "plank", Cover = "sheet", Decay = job.Decay,
 			Openings = { Front1 = front, Back1 = row(random, bays, 0.4), Left1 = { "none", "none", "a" }, Right1 = { "a", "window", "a" } },
-		}, CFrame.new(0, 0, z), random)
+		}, CFrame.new(x, 0, z), random)
 		for post = 1, bays - 2 do
 			local at = Shell.WallFrame(house, "Front", -bays + post * 2, floor) * CFrame.new(0, 0, -0.08)
 			Place.Piece(set, "beam/post", at, { Stretch = Vector3.new(1, Shell.Storey / 2.2, 1.3) })
@@ -532,6 +554,8 @@ Kinds.Sawmill = {
 		Place.Piece(set, "beam/plate", house.Base * CFrame.new(-1, floor + Shell.Storey - 0.1, 2.92), { Stretch = Vector3.new(bays - 1, 1.4, 1.2) })
 		Things.Put(set, "mill/saw", house.Base * CFrame.new(-bays + 2.6, floor, -0.4) * CFrame.Angles(0, math.pi / 2, 0))
 		Things.Put(set, "mill/engine", house.Base * CFrame.new(-bays + 2.6, floor, -2.1))
+		Shell.Boards(set, CFrame.new(0, floor, 1.04), 1.8)
+		Place.Way(set, CFrame.new(0, floor, 0.2))
 		if job.Interior then
 			Rooms.Furnish(house, 1, "work", 4, nil, 0.9)
 			Things.Put(set, "prop/planks", house.Base * CFrame.new(1.2, floor, -1.8) * CFrame.Angles(0, math.pi / 2, 0))
@@ -555,7 +579,7 @@ Kinds.Chapel = {
 	Footprint = Vector2.new(20, 26),
 	Door = door(9.6),
 	Weight = 1,
-	Make = function(job)
+	Make = function(job: Job)
 		local set, random = job.Set, job.Random
 		weather(job)
 		set.Looks.Rust, set.Colors.Rust = nil :: any, nil :: any
@@ -581,6 +605,8 @@ Kinds.Chapel = {
 		}, CFrame.new(0, 0, 6.04) * CFrame.Angles(0, -math.pi / 2, 0), random)
 		Place.Piece(set, "prop/bell", tower.Base * CFrame.new(0, tower.Top - 0.4, 0))
 		Shell.Steps(set, CFrame.new(0, floor, 7.1))
+		Place.Way(set, CFrame.new(0, floor, 5.6))
+		Place.Way(set, CFrame.new(0, floor, z - bays + 1.9))
 		if job.Interior then
 			local rows = bays - 1
 			for pew = 1, rows do
@@ -620,12 +646,13 @@ Kinds.Lighthouse = {
 	Footprint = Vector2.new(16, 16),
 	Door = door(5.2),
 	Weight = 0.5,
-	Make = function(job)
+	Make = function(job: Job)
 		local set, random = job.Set, job.Random
 		set.Looks.Paint = "Paint"
 		local white = Color3.new(0.66, 0.65, 0.60)
 		local bands = pick(random, { { white }, { white, white, Color3.new(0.26, 0.045, 0.03) }, { white, Color3.new(0.07, 0.075, 0.075) } })
 		local at = CFrame.new(0, floorOver(job, 0, 0, 6, 6, 0), 0)
+		Place.Way(set, at * CFrame.new(0, 0.5, 2.4))
 		Works.Lighthouse(set, at, random:NextInteger(4, 6), random, bands, job.Lit)
 		Shell.Steps(set, at * CFrame.new(0, 0.5, 3.45), true)
 		if job.Interior then
@@ -656,7 +683,7 @@ Kinds.RadioStation = {
 	Footprint = Vector2.new(24, 24),
 	Door = door(8.4, -4),
 	Weight = 0.7,
-	Make = function(job)
+	Make = function(job: Job)
 		local set, random = job.Set, job.Random
 		weather(job)
 		local floor = floorOver(job, -5, 3, 6, 4, 0.5)
@@ -666,6 +693,7 @@ Kinds.RadioStation = {
 			Openings = { Front1 = { "window", "door", "a" }, Back1 = { "window", "a", "window" }, Right1 = { "a", "window" } },
 		}, CFrame.new(-4, 0, 3), random)
 		Shell.Steps(set, CFrame.new(-4, floor, 5.05))
+		Place.Way(set, CFrame.new(-4, floor, 4))
 		Works.Mast(set, CFrame.new(3.5, Place.Land(set, 3.5, -2), -2), random:NextInteger(5, 7), random, job.Decay > 0.6)
 		if job.Interior then
 			Rooms.Stove(house, "Left", 0.8)
@@ -689,7 +717,7 @@ Kinds.Lookout = {
 	Footprint = Vector2.new(12, 12),
 	Door = door(5.6, 3),
 	Weight = 1,
-	Make = function(job)
+	Make = function(job: Job)
 		local set, random = job.Set, job.Random
 		weather(job)
 		set.Looks.Paint = "Wood"
@@ -714,7 +742,7 @@ Kinds.Lookout = {
 			if flight > 0 then
 				-- The landing at the head of the last flight.
 				local z = way * 1 * 2.1
-				local at = CFrame.new(x - 0.4, high - 0.02, z)
+				local at = CFrame.new(x - 0.4, high, z)
 				Place.Piece(set, "floor/deck_a", at)
 				Place.Collider(set, at * CFrame.new(0, -0.15, 0), Vector3.new(2, 0.3, 2))
 				Place.Piece(set, "pier/rail", at * CFrame.new(0.95, 0, 0) * CFrame.Angles(0, math.pi / 2, 0))
@@ -733,7 +761,9 @@ Kinds.Lookout = {
 				local lane = x + (if way > 0 then 0.1 else -0.9)
 				local at = CFrame.new(lane, high, way * 1.25) * CFrame.Angles(0, if way > 0 then 0 else math.pi, 0)
 				Place.Piece(set, "foot/stair", at)
-				Shell.Ramp(set, at * CFrame.new(0, 0, 0.1), at * CFrame.new(0, Shell.Storey, -2.45), 0.95)
+				Shell.Flight(set, at, 2.35)
+				Place.Way(set, at * CFrame.new(0, 0, 0.5))
+				Place.Way(set, at * CFrame.new(0, Shell.Storey, -2.75))
 			end
 		end
 		if job.Interior then
@@ -756,9 +786,10 @@ Kinds.Camp = {
 	Footprint = Vector2.new(10, 10),
 	Door = door(4.6),
 	Weight = 3,
-	Make = function(job)
+	Make = function(job: Job)
 		local set, random = job.Set, job.Random
 		local side = if flip(random, 0.5) then 1 else -1
+		Place.Way(set, CFrame.new(0, Place.Land(set, 0, 1.6), 1.6))
 		Things.Stand(set, "camp/fire", 0, 0, random:NextNumber(0, 6))
 		if flip(random, 0.7) then
 			Things.Stand(set, "camp/spit", 0, 0, random:NextNumber(0, 3))
@@ -790,7 +821,7 @@ Kinds.WaterTower = {
 	Footprint = Vector2.new(6, 6),
 	Door = door(3),
 	Weight = 1,
-	Make = function(job)
+	Make = function(job: Job)
 		local set, random = job.Set, job.Random
 		Works.Tank(set, CFrame.new(0, Place.Land(set, 0, 0), 0), random:NextNumber(4.6, 6.4))
 		if job.Yard then
@@ -807,7 +838,7 @@ Kinds.Wreck = {
 	Door = door(6),
 	Weight = 1,
 	Shore = true,
-	Make = function(job)
+	Make = function(job: Job)
 		local set, random = job.Set, job.Random
 		Things.Stand(set, "shore/wreck", 0, 0, random:NextNumber(-0.5, 0.5), { Sink = random:NextNumber(0.05, 0.3) })
 		Things.Stand(set, "shore/net_pile", 2.6, 1.6, random:NextNumber(0, 6))
@@ -825,10 +856,10 @@ Kinds.Pier = {
 	Door = door(0),
 	Weight = 2,
 	Shore = true,
-	Make = function(job)
+	Make = function(job: Job)
 		local random = job.Random
 		local long = job.Length or random:NextInteger(6, 10) * 2
-		Works.Pier(job.Set, CFrame.new(), long - (if long >= 12 then 4 else 0), if long >= 20 or flip(random, 0.3) then 4 else 2, job.Depth or 3.5, job.Decay, random, long >= 12)
+		Works.Pier(job.Set, CFrame.new(), long - (if long >= 12 then 4 else 0), if long >= 20 or flip(random, 0.3) then 4 else 2, job.Depth or 3.5, job.Decay, random, long >= 12, true)
 	end,
 }
 
@@ -838,7 +869,7 @@ Kinds.Bridge = {
 	Footprint = Vector2.new(4.6, 12),
 	Door = door(6),
 	Weight = 0,
-	Make = function(job)
+	Make = function(job: Job)
 		Works.Bridge(job.Set, CFrame.new(), math.clamp(job.Length or 11, 3, 40), job.Depth or 3.5, job.Decay * 0.6, job.Random)
 	end,
 }

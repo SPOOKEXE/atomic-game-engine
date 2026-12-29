@@ -53,7 +53,7 @@ function IsleKit.Build(name: string, frame: CFrame, seed: number, parent: Instan
 	if ground then
 		-- The land in the building's own metres. Only an upright frame can stand on land.
 		set.Ground = function(x: number, z: number): number
-			local at = frame * Vector3.new(x * scale, 0, z * scale)
+			local at = frame:PointToWorldSpace(Vector3.new(x * scale, 0, z * scale))
 			return (ground(at) - frame.Y) / scale
 		end
 	end
@@ -76,7 +76,9 @@ function IsleKit.Build(name: string, frame: CFrame, seed: number, parent: Instan
 	model:SetAttribute("Parts", set.Parts)
 	model:SetAttribute("Colliders", set.Colliders)
 	model:SetAttribute("Triangles", set.Triangles)
-	model.Parent = parent
+	if parent then
+		model.Parent = parent
+	end
 	return model
 end
 

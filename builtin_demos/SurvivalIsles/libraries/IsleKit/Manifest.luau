@@ -14,6 +14,9 @@ local Manifest: { [string]: { Piece } } = {
 	["beam/post"] = {
 		{ Mesh = "beam/post__Wood", Material = "Wood", Middle = Vector3.new(0, 1.1, 0), Size = Vector3.new(0.88892, 2.2, 0.12207), Triangles = 100 },
 	},
+	["beam/post_end"] = {
+		{ Mesh = "beam/post_end__Paint", Material = "Paint", Middle = Vector3.new(0.19165, 1.1, 0), Size = Vector3.new(0.50562, 2.2, 0.12122), Triangles = 72 },
+	},
 	["beam/post_painted"] = {
 		{ Mesh = "beam/post_painted__Paint", Material = "Paint", Middle = Vector3.new(0, 1.1, 0), Size = Vector3.new(0.88892, 2.2, 0.12219), Triangles = 100 },
 	},
@@ -224,10 +227,10 @@ local Manifest: { [string]: { Piece } } = {
 		{ Mesh = "foot/step_stone__Stone", Material = "Stone", Middle = Vector3.new(0.025757, -0.27951, 0.50128), Size = Vector3.new(1.6134, 0.52435, 1.0283), Triangles = 84 },
 	},
 	["foot/steps"] = {
-		{ Mesh = "foot/steps__Wood", Material = "Wood", Middle = Vector3.new(0, -0.34, 0.47), Size = Vector3.new(1.241, 0.9295, 1.134), Triangles = 160 },
+		{ Mesh = "foot/steps__Wood", Material = "Wood", Middle = Vector3.new(0, -0.42001, 0.45001), Size = Vector3.new(1.241, 0.81635, 1.0442), Triangles = 160 },
 	},
 	["foot/steps_five"] = {
-		{ Mesh = "foot/steps_five__Wood", Material = "Wood", Middle = Vector3.new(0, -0.5, 0.75), Size = Vector3.new(1.2411, 1.2555, 1.6855), Triangles = 240 },
+		{ Mesh = "foot/steps_five__Wood", Material = "Wood", Middle = Vector3.new(0, -0.57999, 0.72998), Size = Vector3.new(1.2411, 1.14, 1.5986), Triangles = 240 },
 	},
 	["foot/stone"] = {
 		{ Mesh = "foot/stone__Rubble", Material = "Rubble", Middle = Vector3.new(0, -0.57498, -0.17502), Size = Vector3.new(2, 1.05, 0.45001), Triangles = 4 },
@@ -740,8 +743,8 @@ local Manifest: { [string]: { Piece } } = {
 		{ Mesh = "tower/gallery__Rust", Material = "Rust", Middle = Vector3.new(0, 0.53674, 0), Size = Vector3.new(4.6857, 1.0735, 4.6857), Triangles = 1472 },
 	},
 	["tower/hatch"] = {
-		{ Mesh = "tower/hatch__Plank", Material = "Plank", Middle = Vector3.new(0.45499, -0.035004, 0), Size = Vector3.new(1.91, 0.070007, 2.8199), Triangles = 90 },
-		{ Mesh = "tower/hatch__Wood", Material = "Wood", Middle = Vector3.new(0, -0.059998, 0), Size = Vector3.new(0.099976, 0.12, 2.8), Triangles = 28 },
+		{ Mesh = "tower/hatch__Plank", Material = "Plank", Middle = Vector3.new(0.45413, -0.035004, 0.25183), Size = Vector3.new(1.9083, 0.070007, 2.3163), Triangles = 92 },
+		{ Mesh = "tower/hatch__Wood", Material = "Wood", Middle = Vector3.new(0.52731, -0.059998, 0.2309), Size = Vector3.new(1.1546, 0.12, 2.3383), Triangles = 56 },
 	},
 	["tower/lamp"] = {
 		{ Mesh = "tower/lamp__Glass", Material = "Glass", Middle = Vector3.new(0, 1.51, 0), Size = Vector3.new(0.89001, 1.02, 0.89001), Triangles = 740 },
