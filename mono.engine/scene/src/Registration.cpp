@@ -113,6 +113,7 @@
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/scene/terrain/TerrainIsles.hpp>
+#include <engine/scene/terrain/TerrainWorks.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 #include <engine/scene/vehicles/Vehicles.hpp>
 
@@ -3022,13 +3023,15 @@ namespace engine::scene {
 		 "again quickly. Never saved or sent.",
 		 true},
 		{"scene.TerrainIsland",
-		 "On a `TerrainIsland`: where one island of the generator `Isles` lies, how large it is and what "
-		 "kind "
+		 "On a `TerrainIsland`: where one island of the generator `Isles` lies, how large it is and what kind "
 		 "of land and shore it has."},
+		{"scene.TerrainPad",
+		 "On a `TerrainPad`: a level place worked into smooth ground, how large it is and which layer covers it."},
+		{"scene.TerrainRoad",
+		 "On a `TerrainRoad`: the points a road runs through, its width and grade and which layer covers it."},
 		{"scene.TerrainRivers",
-		 "Resource: the islands, rivers and ponds of the recipe's ground, or the work that is making them. "
-		 "Never "
-		 "saved or sent: every machine makes the same.",
+		 "Resource: the islands, rivers, ponds, roads and pads of the recipe's ground, or the work that is "
+		 "making them. Never saved or sent: every machine makes the same.",
 		 true},
 		{"scene.FoliageBuilt",
 		 "On a `FoliageField` with a generator: the batches this machine built from its settings, and the "
@@ -4833,6 +4836,8 @@ namespace engine::scene {
 		RegisterTerrainIslandComponent();
 		// Appended for the same reason: one look at many places.
 		RegisterInstanceGroupComponents();
+		// Appended for the same reason: the pads and roads in the ground.
+		RegisterTerrainWorkComponents();
 	}
 
 	void RegisterSceneClasses() {

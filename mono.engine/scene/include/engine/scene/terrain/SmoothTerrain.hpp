@@ -30,6 +30,7 @@
 #include <engine/scene/terrain/RiverNetwork.hpp>
 #include <engine/scene/terrain/TerrainIsles.hpp>
 #include <engine/scene/terrain/TerrainVolume.hpp>
+#include <engine/scene/terrain/TerrainWorks.hpp>
 
 #include <array>
 #include <cstdint>
@@ -156,11 +157,15 @@ namespace engine::scene {
 		std::shared_ptr<const TerrainIsles> Isles;
 		// Cut into the ground `Height` makes. Null without any.
 		std::shared_ptr<const RiverNetwork> Rivers;
+		// The roads and pads worked into both. Null without any.
+		std::shared_ptr<const TerrainWorks> Works;
 		uint64_t Seed = 0;
 		float VerticalExtent = 0.0f;
 		float VoxelSize = 1.0f;
 		// A signature of the recipe, without the edits. Never zero.
 		uint64_t Recipe = 0;
+		// The same without roads and pads.
+		uint64_t Land = 0;
 		// Whether islands or rivers for newer settings are still being worked out. Until they are
 		// there the ground is the one before, or none at all, so a bed never opens in
 		// ground somebody has seen without it.
@@ -169,6 +174,10 @@ namespace engine::scene {
 		// The land as it was generated, without rivers and edits, in metres. Not where
 		// `Height` is null.
 		float LandAt(double x, double z) const;
+		// A signature of what the recipe makes in a box along the ground, in metres. Never
+		// zero. A road elsewhere does not change it, so what is kept of a place by it is
+		// not made again for one.
+		uint64_t RecipeOver(const std::array<double, 2> &low, const std::array<double, 2> &high) const;
 		// Reads this object, which must stay where it is.
 		TerrainField Field() const;
 		// The heights the surface lies between, in metres.

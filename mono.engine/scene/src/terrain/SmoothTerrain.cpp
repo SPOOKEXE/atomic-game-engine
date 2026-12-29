@@ -87,6 +87,10 @@ namespace engine::scene {
 		// way.
 		struct TerrainRivers {
 			std::shared_ptr<detail::GroundGrowth> Shown, Next;
+			// The roads and pads on the ground with this signature, made from numbers with that
+			// one.
+			std::shared_ptr<const TerrainWorks> Works;
+			uint64_t WorksLand = 0, WorksOf = 0;
 		};
 
 		core::Name IslesName() {
@@ -300,6 +304,10 @@ namespace engine::scene {
 			const auto &snapshot = *static_cast<const TerrainSnapshot *>(context);
 			const float land = snapshot.LandAt(x, z);
 			return snapshot.Rivers != nullptr ? snapshot.Rivers->Carve(x, z, land) : land;
+		}
+
+		float WorkedHeight(const void *context, double x, double z) {
+			return static_cast<const TerrainSnapshot *>(context)->Works->Shape(x, z, GroundHeight(context, x, z));
 		}
 
 		// The squares of 32 voxels a brick reaches into, both ends included. A chunk
@@ -539,7 +547,16 @@ namespace engine::scene {
 	}
 
 	TerrainField TerrainSnapshot::Field() const {
-		return {Height != nullptr ? GroundHeight : nullptr, this, Volume.get(), VoxelSize, Rivers.get()};
+		const auto height = Works != nullptr ? WorkedHeight : GroundHeight;
+		return {Height != nullptr ? height : nullptr, this, Volume.get(), VoxelSize, Rivers.get()};
+	}
+
+	uint64_t
+	TerrainSnapshot::RecipeOver(const std::array<double, 2> &low, const std::array<double, 2> &high) const {
+		const uint64_t works = Works != nullptr ? Works->SignatureOver(low, high) : 0;
+		if (works == 0) return Land;
+		const uint64_t key = TerrainMix(Land, works);
+		return key == 0 ? 1 : key;
 	}
 
 	std::array<double, 2> TerrainSnapshot::Heights() const {
@@ -619,6 +636,27 @@ namespace engine::scene {
 			snapshot.Rivers = grown->Rivers;
 			if (grown->Isles != nullptr) snapshot.VerticalExtent = grown->Isles->Extent();
 		}
+
+		// Works the roads and pads of a world into its ground. Those of a changed one are made
+		// at once: that takes some milliseconds for kilometres of road.
+		void FindWorks(ecs::Store &store, TerrainSnapshot &snapshot) {
+			const uint64_t wanted = TerrainWorksSignature(store);
+			if (wanted == 0) return;
+			const auto *held = store.Resource<TerrainRivers>();
+			if (held != nullptr && held->WorksLand == snapshot.Land && held->WorksOf == wanted) {
+				snapshot.Works = held->Works;
+				return;
+			}
+			std::vector<TerrainPad> pads;
+			std::vector<TerrainRoad> roads;
+			TerrainWorksOf(store, pads, roads);
+			snapshot.Works = TerrainWorks::Make(pads, roads, GroundHeight, &snapshot, snapshot.Rivers);
+			TerrainRivers now = held != nullptr ? *held : TerrainRivers{};
+			now.Works = snapshot.Works;
+			now.WorksLand = snapshot.Land;
+			now.WorksOf = wanted;
+			store.SetResource(std::move(now));
+		}
 	}
 
 	TerrainSnapshot TerrainSnapshotOf(ecs::Store &store, TerrainWait wait) {
@@ -650,7 +688,13 @@ namespace engine::scene {
 		key = TerrainMix(key, std::bit_cast<uint32_t>(snapshot.VoxelSize));
 		if (snapshot.Isles != nullptr) key = TerrainMix(key, snapshot.Isles->Signature());
 		if (snapshot.Rivers != nullptr) key = TerrainMix(key, snapshot.Rivers->Signature());
-		snapshot.Recipe = key == 0 ? 1 : key;
+		snapshot.Recipe = snapshot.Land = key == 0 ? 1 : key;
+		// A grid has no ground between its steps for them.
+		if (snapshot.Height != nullptr && settings.Smooth) FindWorks(store, snapshot);
+		if (snapshot.Works != nullptr) {
+			key = TerrainMix(snapshot.Land, snapshot.Works->Signature());
+			snapshot.Recipe = key == 0 ? 1 : key;
+		}
 		return snapshot;
 	}
 
@@ -662,7 +706,7 @@ namespace engine::scene {
 		snapshot.VoxelSize = settings.VoxelSize;
 		const uint64_t key =
 			TerrainMix(uint64_t(TerrainMatter::Water), std::bit_cast<uint32_t>(snapshot.VoxelSize));
-		snapshot.Recipe = key == 0 ? 1 : key;
+		snapshot.Recipe = snapshot.Land = key == 0 ? 1 : key;
 		return snapshot;
 	}
 
@@ -1269,6 +1313,7 @@ namespace engine::scene {
 	void RegisterTerrainClasses(ecs::ClassId instance, ecs::ClassId terrain) {
 		using ecs::Classes;
 		RegisterTerrainIslandClass(instance);
+		RegisterTerrainWorkClasses(instance);
 		Classes::Property<&SmoothTerrain::Smooth>(terrain, "Smooth");
 		Classes::ClampedProperty<&SmoothTerrain::VoxelSize, MINIMUM_VOXEL_SIZE, MAXIMUM_VOXEL_SIZE>(
 			terrain, "VoxelSize"

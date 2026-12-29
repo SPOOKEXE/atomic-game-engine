@@ -5,6 +5,7 @@
 // the fragment stage, TERRAIN_MAPS the first of three of its samplers, and TERRAIN_RIVERS
 // a storage buffer. The anchor of the weights and of the maps is the eye.
 #include "terrain-rivers.glsl"
+#include "terrain-works.glsl"
 #include "light-scatter.glsl"
 
 layout(set = 2, binding = TERRAIN_MAPS) uniform sampler2DArray terrainColourMaps;
@@ -27,7 +28,7 @@ layout(set = 3, binding = TERRAIN_COLOURS) uniform TerrainColours {
 	// xy: the eye from the world's zero, in metres. z: how far from it the first river is
 	// painted on the ground. w: `perMetre` of `RiverSwitch`, zero for no rivers.
 	vec4 Rivers;
-	// Their first entry and first row.
+	// Their first entry and first row, and in z the first word of the roads and pads, zero for none.
 	uvec4 RiverRows;
 	// The colour deep water scatters back, and in w the share of that a metre adds.
 	vec4 RiverColour;
@@ -182,9 +183,15 @@ TerrainCovers TerrainCoversAt(vec3 place, vec3 normal, vec4 painted[4], float sh
 	TerrainCovers covers;
 	covers.PlaceX = dFdx(place) * terrainColours.Kind.y;
 	covers.PlaceY = dFdy(place) * terrainColours.Kind.y;
+	float width = max(length(covers.PlaceX), length(covers.PlaceY));
+	TerrainWorkCover works = TERRAIN_NO_WORKS;
+	if (terrainColours.RiverRows.z != 0u)
+		works = TerrainWorksAt(
+			place.xz + terrainColours.Rivers.xy, covers.PlaceX.xz, covers.PlaceY.xz, terrainColours.RiverRows.z,
+			place.xz + TERRAIN_ANCHOR.xz, shore, width
+		);
 	TerrainWeightsWide(
-		place, normal, painted, shore, max(length(covers.PlaceX), length(covers.PlaceY)), covers.Ids, covers.Weights,
-		covers.FarId, covers.FarShare
+		place, normal, painted, works, shore, width, covers.Ids, covers.Weights, covers.FarId, covers.FarShare
 	);
 	return covers;
 }

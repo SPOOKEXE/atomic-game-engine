@@ -81,20 +81,30 @@ namespace engine::scene {
 	}
 
 	std::vector<TerrainIsland> TerrainIslandsOf(ecs::Store &store) {
-		struct Row {
-			uint64_t Entity;
-			TerrainIsland Island;
-		};
-		std::vector<Row> rows;
+		std::vector<TerrainIsland> islands;
 		const ecs::Entity terrain = TerrainInstanceOf(store);
 		store.Each<const TerrainIsland>([&](ecs::Entity entity, const TerrainIsland &island) {
-			if (ShapesTerrain(store, entity, terrain)) rows.push_back({entity.Id, SanitizedIsland(island)});
+			if (ShapesTerrain(store, entity, terrain)) islands.push_back(SanitizedIsland(island));
 		});
-		std::ranges::sort(rows, {}, &Row::Entity);
-		if (rows.size() > MAXIMUM_TERRAIN_ISLANDS) rows.resize(MAXIMUM_TERRAIN_ISLANDS);
-		std::vector<TerrainIsland> islands;
-		for (const Row &row : rows)
-			islands.push_back(row.Island);
+		// By their numbers, for a client need not have made them in the server's order.
+		std::ranges::sort(islands, {}, [](const TerrainIsland &island) {
+			return std::array{
+				island.Position.X,
+				island.Position.Z,
+				island.Radius,
+				island.Height,
+				island.Mountains,
+				island.Ruggedness,
+				island.Coast,
+				island.Cliffs,
+				island.Beach,
+				island.Lowland,
+				island.Terraces,
+				float(island.Seed >> 16),
+				float(island.Seed & 0xffff),
+			};
+		});
+		if (islands.size() > MAXIMUM_TERRAIN_ISLANDS) islands.resize(MAXIMUM_TERRAIN_ISLANDS);
 		return islands;
 	}
 

@@ -148,7 +148,7 @@ namespace engine::scene {
 			void Balance(Ground &land, int round) {
 				// The land a hollow has to drain before it holds a stream.
 				const double hollow = Mix(120.0, 34.0, Numbers.Ruggedness) * Mix(1.15, 0.85, Numbers.Mountains);
-				const double steepest = Mix(0.42, 1.2, Numbers.Ruggedness) * Mix(0.8, 1.2, Numbers.Mountains);
+				const double steepest = Mix(0.4, 0.98, Numbers.Ruggedness) * Mix(0.8, 1.25, Numbers.Mountains);
 				const double layer = std::max(double(Numbers.Height) * 0.21, 9.0);
 				double top = 0.0;
 				Next.assign(land.Height.size(), 0.0);
@@ -164,7 +164,9 @@ namespace engine::scene {
 											3.0 * (land.Hard[at] - 1.0);
 						const double part = lies - std::floor(lies);
 						const double held = Step(0.5, 0.62, part) * (1.0 - Step(0.88, 1.0, part));
-						hard *= Mix(1.0, Mix(0.4, 3.4, held), Numbers.Terraces);
+						// Plains show none of it.
+						const double shows = Numbers.Terraces * (2.0 - Numbers.Terraces) * Step(0.05, 0.3, land.Rise[at]);
+						hard *= Mix(1.0, Mix(0.12, 3.0, held), shows);
 					}
 					const double steep = land.Rise[at] * hard * Lift / std::sqrt(Area[at] + hollow * hollow);
 					Next[at] = Next[down] + way * std::min(steep, steepest);
@@ -284,6 +286,20 @@ namespace engine::scene {
 					const double all = Mix(broad, steep, Numbers.Mountains) * (0.25 + 0.75 * std::sqrt(inside));
 					rise[at] = std::max(all * Mix(1.0, 0.07, Low[at]), 0.004);
 					hard[at] = 1.0 + 0.45 * Rolling(Seed + 8, x, z, 420.0, 3);
+				});
+			}
+
+			// Lets some of the land half way up rise slowly, so that shelves and high meadows lie
+			// there with the hills over them.
+			//
+			// @param height Of a first rain, by corner.
+			void Shelve(const std::vector<double> &height, std::vector<double> &rise) const {
+				Each([&](size_t at, double x, double z) {
+					const double up = height[at] / Numbers.Height;
+					const double between = Step(0.2, 0.3, up) * (1.0 - Step(0.52, 0.66, up));
+					if (!(between > 0.0) || !(rise[at] > 0.0)) return;
+					const double here = Step(-0.1, 0.06, Rolling(Seed + 9, x, z, Numbers.Radius * 0.55, 4));
+					rise[at] = std::max(rise[at] * Mix(1.0, 0.05, between * here), 0.004);
 				});
 			}
 
@@ -426,11 +442,20 @@ namespace engine::scene {
 			for (size_t at = 0; at < land.Height.size(); ++at)
 				if (land.Rise[at] <= 0.0) land.Height[at] = 0.0;
 			rain.Fall(land, ROUNDS[size]);
+			if (size > 0) continue;
+			shape.Shelve(Widen(Widen(land.Height, side), side * 2 - 1), rise);
+			land.Rise = Thin(rise, Side, step);
+			rain.Fall(land, ROUNDS[size] / 2);
 		}
+		// The rain comes near the height that was asked for, over land the sea has cut away too.
+		double top = 0.0;
+		for (size_t at = 0; at < land.Height.size(); ++at)
+			if (shape.Inland[at] > 10.0 + 0.35 * land.Height[at]) top = std::max(top, land.Height[at]);
+		const double scale = top > 0.0 ? std::min(double(Numbers.Height) / top, 1.5) : 1.0;
 		Corners.resize(land.Height.size());
 		for (size_t at = 0; at < Corners.size(); ++at)
 			Corners[at] = {
-				float(land.Height[at]), float(shape.Inland[at]), float(shape.Cliff[at]), float(shape.Low[at])
+				float(land.Height[at] * scale), float(shape.Inland[at]), float(shape.Cliff[at]), float(shape.Low[at])
 			};
 	}
 

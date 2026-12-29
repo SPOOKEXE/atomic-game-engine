@@ -66,6 +66,7 @@
 #include "SoundMethods.hpp"
 #include "StreamingMethods.hpp"
 #include "TerrainMethods.hpp"
+#include "TerrainWorkMethods.hpp"
 #include "ToolMethods.hpp"
 #include "VehicleMethods.hpp"
 #include "WaterMethods.hpp"
@@ -132,6 +133,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <map>
 #include <span>
 #include <string>
 #include <string_view>
@@ -3045,8 +3047,8 @@ namespace engine::script {
 			{"GetTriangleVertices", MeshGetTriangleVertices},
 			{"GetTargetError", BoneControllerGetTargetError},
 			{"GetParticles", ClothGetParticles},
-			{"SetPoints", StrandSetPoints},
-			{"GetPoints", StrandGetPoints},
+			{"SetPoints", StrandSetPoints, "ClothStrand"},
+			{"GetPoints", StrandGetPoints, "ClothStrand"},
 			{"GetParticleUVs", ClothGetParticleUVs},
 			{"GetParticle", ClothGetParticle},
 			{"PushParticle", ClothPushParticle},
@@ -3291,6 +3293,8 @@ namespace engine::script {
 			rows.insert(rows.end(), groups.begin(), groups.end());
 			const std::span<const InstanceMethod> terrain = TerrainInstanceMethods();
 			rows.insert(rows.end(), terrain.begin(), terrain.end());
+			const std::span<const InstanceMethod> works = TerrainWorkInstanceMethods();
+			rows.insert(rows.end(), works.begin(), works.end());
 			const std::span<const InstanceMethod> vehicles = VehicleInstanceMethods();
 			rows.insert(rows.end(), vehicles.begin(), vehicles.end());
 			const std::span<const InstanceMethod> sound = SoundServiceInstanceMethods();
@@ -3310,8 +3314,32 @@ namespace engine::script {
 				if (method.Class != nullptr) rows.push_back(method);
 			return rows;
 		}();
-		for (const InstanceMethod &method : OWNED)
-			if (name == method.Name) return !store.IsA(instance, ecs::Classes::Find(Name(method.Class)));
-		return false;
+		bool other = false;
+		for (const InstanceMethod &method : OWNED) {
+			if (name != method.Name) continue;
+			if (store.IsA(instance, ecs::Classes::Find(Name(method.Class)))) return false;
+			other = true;
+		}
+		return other;
+	}
+
+	const InstanceMethod &InstanceMethodFor(const ecs::Store &store, ecs::Entity instance, size_t row) {
+		// By row, the next one of the same name, round and round.
+		static const std::vector<size_t> NEXT = [] {
+			const std::span<const InstanceMethod> rows = NeutralInstanceMethods();
+			std::map<std::string_view, std::vector<size_t>> named;
+			for (size_t at = 0; at < rows.size(); ++at)
+				named[rows[at].Name].push_back(at);
+			std::vector<size_t> next(rows.size());
+			for (const auto &[name, same] : named)
+				for (size_t at = 0; at < same.size(); ++at)
+					next[same[at]] = same[(at + 1) % same.size()];
+			return next;
+		}();
+		const std::span<const InstanceMethod> rows = NeutralInstanceMethods();
+		for (size_t at = NEXT[row]; at != row; at = NEXT[at])
+			if (rows[at].Class != nullptr && store.IsA(instance, ecs::Classes::Find(Name(rows[at].Class))))
+				return rows[at];
+		return rows[row];
 	}
 }

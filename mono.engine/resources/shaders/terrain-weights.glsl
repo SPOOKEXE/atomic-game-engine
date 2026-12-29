@@ -67,6 +67,14 @@ float TerrainRange(float value, float least, float most, float blend, float wand
 	return TerrainEnd((value - least) / width + 1.0, wander) * TerrainEnd((most - value) / width + 1.0, wander);
 }
 
+// Of the roads and pads of a place, the two that cover most of it: their layers and how much
+// of the ground each hides, the larger first. `terrain-works.glsl` finds them.
+struct TerrainWorkCover {
+	uvec2 Ids;
+	vec2 Shares;
+};
+const TerrainWorkCover TERRAIN_NO_WORKS = TerrainWorkCover(uvec2(0u), vec2(0.0));
+
 // The four layers that cover a place most.
 //
 // `painted` has one for the layer somebody painted there, all zero for none.
@@ -75,8 +83,9 @@ float TerrainRange(float value, float least, float most, float blend, float wand
 // zero. `shore` is metres from the edge of the nearest river, below zero in it, and
 // large where none is known. A layer that starts at a distance is never among them: `farId` is the
 // largest of those and `farShare` how much it covers once it shows, zero for none.
+// `works` lie over all of them.
 void TerrainWeightsWide(
-	vec3 at, vec3 normal, vec4 painted[4], float shore, float width, out uvec4 ids, out vec4 weights, out uint farId, out float farShare
+	vec3 at, vec3 normal, vec4 painted[4], TerrainWorkCover works, float shore, float width, out uvec4 ids, out vec4 weights, out uint farId, out float farShare
 ) {
 	vec2 place = at.xz + TERRAIN_ANCHOR.xz;
 	float height = at.y + TERRAIN_ANCHOR.y, slope = degrees(acos(clamp(normal.y, -1.0, 1.0)));
@@ -122,11 +131,14 @@ void TerrainWeightsWide(
 	}
 	ids = uvec4(0u);
 	weights = vec4(0.0);
-	float fifth = 0.0;
+	float fifth = 0.0, bare = (1.0 - works.Shares.x) * (1.0 - works.Shares.y);
+	farShare *= bare;
 	for (int index = 0; index < count; ++index) {
 		if (TERRAIN_RULE(index).Height.w > 0.0) continue;
 		float share = shares[index] * max(grown, 0.0) + painted[index >> 2][index & 3];
 		uint id = uint(index);
+		share = share * bare + (id == works.Ids.x ? works.Shares.x : 0.0) +
+			(id == works.Ids.y ? works.Shares.y * (1.0 - works.Shares.x) : 0.0);
 		// Each of the four hands down what the new one pushes out.
 		for (int rank = 0; rank < 4; ++rank)
 			if (share > weights[rank]) {
@@ -148,5 +160,5 @@ void TerrainWeightsWide(
 void TerrainWeights(
 	vec3 at, vec3 normal, vec4 painted[4], out uvec4 ids, out vec4 weights, out uint farId, out float farShare
 ) {
-	TerrainWeightsWide(at, normal, painted, 1e9, 0.0, ids, weights, farId, farShare);
+	TerrainWeightsWide(at, normal, painted, TERRAIN_NO_WORKS, 1e9, 0.0, ids, weights, farId, farShare);
 }

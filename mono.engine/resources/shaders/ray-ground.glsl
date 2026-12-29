@@ -32,7 +32,7 @@ vec4 GroundCover(uint head, vec3 place, vec3 normal, vec4 painted[4], float away
 	uint farId;
 	float farShare;
 	// Rays do not know the banks of rivers.
-	TerrainWeightsWide(place, normal, painted, 1e9, width, ids, weights, farId, farShare);
+	TerrainWeightsWide(place, normal, painted, TERRAIN_NO_WORKS, 1e9, width, ids, weights, farId, farShare);
 	weights /= weights.x + weights.y + weights.z + weights.w;
 	vec4 cover = vec4(0.0);
 	float factor = 0.0;

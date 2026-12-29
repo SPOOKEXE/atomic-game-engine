@@ -1481,7 +1481,7 @@ namespace engine::script {
 			if (const std::string refusal = ShardCopyRefusal(call.World(), call.Subject(), name);
 				!refusal.empty())
 				call.Raise(refusal.c_str());
-			NeutralInstanceMethods()[static_cast<size_t>(row)].Function(call);
+			InstanceMethodFor(call.World(), call.Subject(), static_cast<size_t>(row)).Function(call);
 
 			// **A yield is the return and cannot be anything else**, which is the
 			// service trampoline's rule arriving here with the first instance

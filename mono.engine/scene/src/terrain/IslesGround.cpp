@@ -167,8 +167,13 @@ namespace engine::scene {
 			}
 
 			// Gullies and crags on the land of the map, down its own slope.
-			double land = lay.Height + 7.0 * lay.Low * Step(lay.Beach, 320.0, inland);
+			double land = lay.Height;
 			const double slope = Length(lay.SlopeX, lay.SlopeZ);
+			// Plains stand a little over the sea, and gentle land rolls.
+			const double back = Step(lay.Beach, 320.0, inland);
+			land += 7.0 * lay.Low * back;
+			const double gentle = 1.0 - Step(0.06, 0.24, slope);
+			if (gentle * back > 0.0) land += 5.0 * gentle * back * Rolling(seed + 18, x, z, 210.0, 3);
 			double downX = lay.SlopeX, downZ = lay.SlopeZ, steep = slope;
 			if (slope > 0.02) {
 				double wave = 74.0, turnX = 0.921, turnZ = 0.3895760259565;
@@ -213,7 +218,7 @@ namespace engine::scene {
 					const double lumps = Rolling(seed + 15, x, z, 31.0, 3);
 					sand += dunes * std::max(1.6 + 4.2 * lumps, 0.0) * Step(8.0, 30.0, lay.Beach);
 				}
-				const double rises = Step(0.0, 1.0, (inland - wide * 1.1) / (34.0 + 2.1 * land));
+				const double rises = Step(0.0, 1.0, (inland - wide * 1.1) / (34.0 + 1.4 * land));
 				shore = Mix(std::min(sand, land + 2.5), land, rises);
 				if (inland <= 0.0) shore = sea;
 			}
@@ -249,7 +254,7 @@ namespace engine::scene {
 			for (const double at : {std::abs(double(island.Position.X)), std::abs(double(island.Position.Z))})
 				made->Side = std::max(made->Side, at + made->Maps.back()->Half());
 		}
-		made->Seed = Mix(seed + 0x2f4a7c15d1b54a33ull + rows.front().Seed * 0x9e3779b97f4a7c15ull);
+		made->Seed = Mix(seed + 0x2f4a7c15d1b54a33ull);
 		made->Key = TerrainIslesSignature(islands, seed);
 		made->Reach = float(highest * 1.25 + OVER + DEEPEST);
 		return made;

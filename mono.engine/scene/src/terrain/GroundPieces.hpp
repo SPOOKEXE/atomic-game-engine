@@ -106,6 +106,9 @@ namespace engine::scene::detail {
 		};
 	};
 
+	// A signature of what the recipe makes where the ground of a square is read. Never zero.
+	uint64_t RecipeOverSquare(const TerrainSnapshot &ground, const GroundSquare &square);
+
 	// The edits over one square, or null.
 	const TerrainEditedColumn *
 	EditedColumnAt(std::span<const TerrainEditedColumn> columns, const GroundSquare &square);

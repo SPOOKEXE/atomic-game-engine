@@ -812,17 +812,23 @@ namespace engine::render {
 		float detail
 	) {
 		const TerrainRivers::Bound bound = Rivers.Get(
-			state.Device, command, ground.Rivers.has_value() ? ground.Ground.Rivers : nullptr, Serial
+			state.Device,
+			command,
+			ground.Rivers.has_value() ? ground.Ground.Rivers : nullptr,
+			ground.Ground.Works,
+			Serial
 		);
 		RiverRows = bound.Rows;
 		RiverMetres = 0.0f;
+		Colours.Rivers = {float(eye[0]), float(eye[2]), 0.0f, 0.0f};
+		Colours.RiverRows = {0u, 0u, bound.FirstWork, 0u};
 		if (bound.FirstRow == 0) return;
 		const scene::WaterAppearance &look = *ground.Rivers;
 		RiverMetres = scene::RiverSwitchMetres(detail);
 		// Where `RiverSwitch` begins to paint the narrowest.
 		const float first = 0.8f * std::min(bound.Narrowest * RiverMetres, RIVER_SWITCH_LAST);
 		Colours.Rivers = {float(eye[0]), float(eye[2]), first, RiverMetres};
-		Colours.RiverRows = {bound.FirstEntry, bound.FirstRow, 0u, 0u};
+		Colours.RiverRows = {bound.FirstEntry, bound.FirstRow, bound.FirstWork, 0u};
 		Colours.RiverColour = {look.Colour.R, look.Colour.G, look.Colour.B, look.Turbidity};
 		Colours.RiverClear = {
 			1.0f - look.Absorption.R, 1.0f - look.Absorption.G, 1.0f - look.Absorption.B, 0.0f

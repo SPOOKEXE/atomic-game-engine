@@ -214,6 +214,17 @@ namespace engine::vegetation {
 				site.Normal = Vector3{-alongX / step, 1.0f, -alongZ / step}.Unit();
 				return true;
 			}
+			// Whether a road or a pad leaves room for a plant of a stratum at a place. Grass grows
+			// into its edges and between wheel tracks, and nothing taller stands on it.
+			//
+			// @param spacing Metres between such plants, by which their boughs reach out.
+			// @param luck    0 to 1, the plant's own.
+			bool Roomy(double x, double z, size_t stratum, float spacing, float luck) const {
+				if (!Made.Smooth || Made.Smooth->Works == nullptr) return true;
+				const scene::TerrainWorks::Cover cover = Made.Smooth->Works->CoverAt(x, z);
+				if (stratum == static_cast<size_t>(Stratum::Ground)) return luck >= cover.Share;
+				return cover.Away >= std::min(spacing * 0.3f, MOST_CLEAR);
+			}
 			const world::WorldPoint &Origin() const {
 				return Zero;
 			}
@@ -256,6 +267,9 @@ namespace engine::vegetation {
 
 			// Corners from the world's zero, as `TerrainFootingAt` has it.
 			static constexpr double WIDEST = 1 << 27;
+			// Metres that the widest tree stands from the edge of a road.
+			static constexpr float MOST_CLEAR = 3.0f;
+			static_assert(MOST_CLEAR <= scene::TerrainWorks::COVER);
 
 			// The caller's, who keeps it while one chunk is gathered.
 			const GeneratedGround &Made;
@@ -275,6 +289,7 @@ namespace engine::vegetation {
 		void Spread(
 			Ground &ground,
 			const PlacementArea &area,
+			size_t stratum,
 			float spacing,
 			uint64_t seed,
 			std::vector<PlantSite> &out
@@ -297,9 +312,10 @@ namespace engine::vegetation {
 					// One site in each cell, kept off its edges so two seldom touch.
 					const double at = 0.12 + 0.76 * static_cast<double>(random.Unit());
 					const double across = 0.12 + 0.76 * static_cast<double>(random.Unit());
-					const bool stands = ground.At(
-						(static_cast<double>(x) + at) * cell, (static_cast<double>(z) + across) * cell, site
-					);
+					const double placeX = (static_cast<double>(x) + at) * cell,
+								 placeZ = (static_cast<double>(z) + across) * cell;
+					const bool stands = ground.Roomy(placeX, placeZ, stratum, spacing, random.Unit()) &&
+										ground.At(placeX, placeZ, site);
 					if (stands && area.Contains(site.Position)) out.push_back(site);
 				}
 		}
@@ -329,7 +345,7 @@ namespace engine::vegetation {
 			}
 		}
 
-		// Calls `spread(area, spacing, seed, out)` for every stratum that is wanted.
+		// Calls `fill(area, stratum, spacing, seed, out)` for every stratum that is wanted.
 		template <class Fill>
 		GatheredSites EachStratum(
 			const PlacementArea &area,
@@ -348,7 +364,7 @@ namespace engine::vegetation {
 				const PlacementArea reach = area.Grown(demand.Margin);
 				// Chunks share little of their ground cover, and it is the most to keep.
 				if (shared == nullptr || stratum == static_cast<size_t>(Stratum::Ground)) {
-					fill(reach, demand.Spacing, own, sites[stratum]);
+					fill(reach, stratum, demand.Spacing, own, sites[stratum]);
 					continue;
 				}
 				shared->Append(
@@ -356,7 +372,7 @@ namespace engine::vegetation {
 					reach,
 					demand.Spacing,
 					[&](const PlacementArea &square, std::vector<PlantSite> &out) {
-						fill(square, demand.Spacing, own, out);
+						fill(square, stratum, demand.Spacing, own, out);
 					},
 					sites[stratum]
 				);
@@ -413,7 +429,7 @@ namespace engine::vegetation {
 			seed,
 			ground,
 			shared,
-			[&](const auto &reach, float spacing, uint64_t own, auto &out) {
+			[&](const auto &reach, size_t, float spacing, uint64_t own, auto &out) {
 				SpreadPainted(painted, reach, spacing, own, moving, out);
 			}
 		);
@@ -459,9 +475,9 @@ namespace engine::vegetation {
 			seed,
 			ground,
 			shared,
-			[&](const auto &reach, float spacing, uint64_t own, auto &out) {
+			[&](const auto &reach, size_t stratum, float spacing, uint64_t own, auto &out) {
 				height.Hold(reach);
-				Spread(height, reach, spacing, own, out);
+				Spread(height, reach, stratum, spacing, own, out);
 			}
 		);
 	}

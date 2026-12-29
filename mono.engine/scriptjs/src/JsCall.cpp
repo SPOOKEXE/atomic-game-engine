@@ -1569,7 +1569,7 @@ namespace engine::script {
 				if (const std::string refusal = ShardCopyRefusal(call.World(), call.Subject(), name);
 					!refusal.empty())
 					call.Raise(refusal.c_str());
-				NeutralInstanceMethods()[static_cast<size_t>(magic)].Function(call);
+				InstanceMethodFor(call.World(), call.Subject(), static_cast<size_t>(magic)).Function(call);
 			} catch (const JsRaised &) {
 				return JS_EXCEPTION;
 			} catch (...) {

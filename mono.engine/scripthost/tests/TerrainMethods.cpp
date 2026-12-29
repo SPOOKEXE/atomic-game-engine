@@ -131,3 +131,88 @@ check(raises(() => ground.FillWaterBall(Vector3.zero, -1)), 'water radius');
 		CHECK(scene::PaintedWaterOf(store).Volume->Empty());
 	}
 }
+
+TEST_CASE("roads are laid and the ground is read in one call from both languages", "[script][terrain]") {
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		scene::RegisterSceneClasses();
+		ecs::Store store("terrain-roads");
+		scene::InstallServices(store);
+		const auto runtime = script::MakeRuntime(store, language);
+		const char *source = language == Language::Luau ? R"(
+local ground = workspace.Terrain
+ground.Generator = 'Hills'
+ground.VerticalExtent = 40
+ground.Enabled = true
+ground.Smooth = true
+local road = Instance.new('TerrainRoad')
+road.Width = 4
+road.Layer = 3
+road:SetPoints({Vector3.new(-80, 9, 0), Vector3.new(0, 0, 20), Vector3.new(90, 0, 0)})
+assert(road.Points == '-80,0;0,20;90,0')
+assert(#road:GetPoints() == 3 and road:GetPoints()[2] == Vector3.new(0, 0, 20))
+assert(#road:GetPath() == 0, 'it is no part of the ground yet')
+local before = ground:ReadHeights(Vector3.new(-10, 0, 10), 2, 11, 9)
+assert(buffer.len(before) == 11 * 9 * 4)
+road.Parent = ground
+local path = road:GetPath()
+assert(#path > 40)
+for _, place in path do
+    local height = buffer.readf32(ground:ReadHeights(place, 1, 1, 1), 0)
+    assert(math.abs(height - place.Y) < 0.2)
+end
+assert(#road:GetBridges() == 0)
+local pad = Instance.new('TerrainPad')
+pad.Position = Vector3.new(200, 12.5, 200)
+pad.FollowsGround = false
+pad.Size = Vector2.new(20, 12)
+pad.Layer = 99
+assert(pad.Layer == 15)
+pad.Parent = ground
+local level = ground:ReadHeights(Vector3.new(194, 0, 197), 3, 5, 3)
+for index = 0, 14 do assert(math.abs(buffer.readf32(level, index * 4) - 12.5) < 0.01) end
+assert(buffer.readf32(ground:ReadWater(Vector3.zero, 1, 2, 2), 12) == 6, 'no water is near')
+assert(not pcall(function() ground:ReadHeights(Vector3.zero, 1, 4096, 4096) end), 'too many')
+assert(not pcall(function() ground:ReadHeights(Vector3.zero, 0, 4, 4) end), 'no spacing')
+assert(not pcall(function() ground:ReadHeights(Vector3.zero, 1, 2.5, 4) end), 'half a column')
+assert(not pcall(function() ground:ReadHeights(Vector3.new(0 / 0, 0, 0), 1, 4, 4) end), 'nowhere')
+assert(not pcall(function() road:SetPoints({Vector3.new(0 / 0, 0, 0)}) end), 'no number')
+assert(not pcall(function() pad:SetPoints({}) end), 'a pad has none')
+local strand = Instance.new('ClothStrand')
+strand:SetPoints({Vector3.zero, Vector3.new(0, 2, 0)})
+assert(#strand:GetPoints() == 2 and strand:GetPoints()[2] == Vector3.new(0, 2, 0), 'a strand has its own')
+assert(not pcall(function() road:ReadHeights(Vector3.zero, 1, 4, 4) end), 'a road has no ground')
+)"
+														: R"(
+const check = (good, what) => { if (!good) throw new Error(what); };
+const raises = (body) => { try { body(); } catch (_) { return true; } return false; };
+const ground = workspace.Terrain;
+ground.Generator = 'Hills';
+ground.VerticalExtent = 40;
+ground.Enabled = true;
+ground.Smooth = true;
+const road = Instance.new('TerrainRoad');
+road.Width = 4;
+road.SetPoints([Vector3.new(-80, 9, 0), Vector3.new(0, 0, 20), Vector3.new(90, 0, 0)]);
+check(road.Points === '-80,0;0,20;90,0', 'text');
+check(road.GetPoints().length === 3, 'points');
+check(road.GetPath().length === 0, 'no part of the ground yet');
+road.Parent = ground;
+const path = road.GetPath();
+check(path.length > 40, 'path');
+for (const place of path) {
+	const height = new Float32Array(ground.ReadHeights(place, 1, 1, 1))[0];
+	check(Math.abs(height - place.Y) < 0.2, 'height');
+}
+check(road.GetBridges().length === 0, 'bridges');
+check(new Float32Array(ground.ReadWater(Vector3.zero, 1, 2, 2))[3] === 6, 'water');
+check(raises(() => ground.ReadHeights(Vector3.zero, 1, 4096, 4096)), 'too many');
+check(raises(() => road.SetPoints([Vector3.new(NaN, 0, 0)])), 'no number');
+const strand = Instance.new('ClothStrand');
+strand.SetPoints([Vector3.zero, Vector3.new(0, 2, 0)]);
+check(strand.GetPoints().length === 2 && strand.GetPoints()[1].Y === 2, 'a strand has its own');
+)";
+		const bool ran = runtime->Run(source, "roads");
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+	}
+}

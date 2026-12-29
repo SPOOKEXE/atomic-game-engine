@@ -169,8 +169,10 @@ namespace engine::scene::detail {
 				[&](const GroundSquare &square) {
 					const TerrainEditedColumn *const edited = EditedColumnAt(*columns, square);
 					// Nothing stands where nothing grows and nobody built.
-					if (edited == nullptr) return ground.Height != nullptr ? ground.Recipe : uint64_t(0);
-					const uint64_t key = TerrainMix(ground.Recipe, edited->Signature);
+					if (edited == nullptr && ground.Height == nullptr) return uint64_t(0);
+					const uint64_t recipe = RecipeOverSquare(ground, square);
+					if (edited == nullptr) return recipe;
+					const uint64_t key = TerrainMix(recipe, edited->Signature);
 					return key == 0 ? uint64_t(1) : key;
 				},
 			.Build =

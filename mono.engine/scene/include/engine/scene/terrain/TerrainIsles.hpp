@@ -29,7 +29,7 @@ namespace engine::ecs {
 }
 
 namespace engine::scene {
-	// The most islands of one world. More are left out, the last ones made first.
+	// The most islands of one world. More are left out, those furthest along x first.
 	inline constexpr size_t MAXIMUM_TERRAIN_ISLANDS = 64;
 
 	// One island, a child of the Terrain. The defaults are an island some 2.4 km across.

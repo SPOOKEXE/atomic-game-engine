@@ -156,6 +156,23 @@ namespace engine::render {
 		  Edits(std::make_shared<TerrainEditSums>()),
 		  Scope("terrain", parallel::TaskLane::Background, core::ProfileCategory::Terrain) {}
 
+	namespace {
+		// What the recipe makes where a column of chunks reads it, so that a new road makes the
+		// chunks along it again and no others.
+		uint64_t
+		RecipeOverColumn(const scene::TerrainSnapshot &ground, const scene::TerrainChunkKey &column) {
+			// A border cell of a coarser neighbour, and the slope there, lie this far outside.
+			constexpr double MORE = 6.0;
+			const double cell = scene::TerrainCellSize(ground.VoxelSize, column.Level);
+			const std::array<double, 2> low{
+				(double(column.X) * scene::TERRAIN_CHUNK_CELLS - MORE) * cell,
+				(double(column.Z) * scene::TERRAIN_CHUNK_CELLS - MORE) * cell
+			};
+			const double side = (scene::TERRAIN_CHUNK_CELLS + 2.0 * MORE) * cell;
+			return ground.RecipeOver(low, {low[0] + side, low[1] + side});
+		}
+	}
+
 	std::shared_ptr<const TerrainChunks::Layout>
 	TerrainChunks::LayOut(const Set &set, const std::array<double, 2> &heights) {
 		const scene::TerrainSnapshot &ground = *set.Ground;
@@ -173,7 +190,10 @@ namespace engine::render {
 			for (const uint8_t level : wish.Around.Levels)
 				// Below, level with or above: two bits each.
 				around = around << 2 | uint64_t(level + 1 - key.Level);
-			wish.Signature = scene::TerrainMix(scene::TerrainMix(ground.Recipe, ChunkKeyHash{}(key)), around);
+			wish.Signature = scene::TerrainMix(
+				scene::TerrainMix(RecipeOverColumn(ground, key), ChunkKeyHash{}(key)),
+				around
+			);
 			wishes.push_back(wish);
 		}
 		// Nearest first: what stands closest is meshed, sent and drawn first. The ones
@@ -337,10 +357,11 @@ namespace engine::render {
 	TerrainChunkPool::Mesh(std::shared_ptr<const scene::TerrainSnapshot> ground, std::vector<Wish> wishes) {
 		const bool edited = std::ranges::any_of(wishes, &Wish::Edited);
 		std::shared_ptr<const scene::TerrainColumn> heights;
-		if (edited)
-			if (const auto kept = Heights.find({ground->Recipe, ColumnOf(wishes.front().Key)});
-				kept != Heights.end())
-				heights = kept->second;
+		if (edited) {
+			const scene::TerrainChunkKey &first = wishes.front().Key;
+			const auto kept = Heights.find({RecipeOverColumn(*ground, first), ColumnOf(first)});
+			if (kept != Heights.end()) heights = kept->second;
+		}
 		// The chunks may be gone when a worker comes to it, so what it asks them is a copy.
 		std::vector<std::shared_ptr<std::atomic<bool>>> unwanted;
 		unwanted.reserve(wishes.size());
@@ -357,7 +378,7 @@ namespace engine::render {
 				const scene::TerrainField field = ground->Field();
 				const scene::TerrainChunkKey &first = wishes.front().Key;
 				Made made;
-				made.Recipe = ground->Recipe;
+				made.Recipe = RecipeOverColumn(*ground, first);
 				made.Surfaces.reserve(wishes.size());
 				for (size_t index = 0; index < wishes.size(); ++index) {
 					if (unwanted[index]->load(std::memory_order_relaxed)) continue;

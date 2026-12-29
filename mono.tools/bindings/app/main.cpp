@@ -5436,6 +5436,25 @@ declare task: {
 				out << "\tfunction GetDistance(self, position: Vector3): number\n";
 				out << "\t-- Where a line as long as `direction` meets the ground, with no chunk needed.\n";
 				out << "\tfunction FindGround(self, origin: Vector3, direction: Vector3): Vector3?\n";
+				out << "\t-- float32 metres over Y zero, `spacing` apart along X, then row after row along Z: "
+					   "the ground with its rivers, roads and pads, without what was dug or filled.\n";
+				out << "\tfunction ReadHeights(self, corner: Vector3, spacing: number, columns: number, rows: "
+					   "number): buffer\n";
+				out << "\t-- Metres from the edge of the nearest river or pond, below zero in it and 6 further "
+					   "off.\n";
+				out << "\tfunction ReadWater(self, corner: Vector3, spacing: number, columns: number, rows: "
+					   "number): buffer\n";
+			}
+			if (name == "TerrainRoad") {
+				out << "\t-- The points it runs through. Y is not read.\n";
+				out << "\tfunction SetPoints(self, points: { Vector3 }): ()\n";
+				out << "\tfunction GetPoints(self): { Vector3 }\n";
+				out << "\t-- The middle of the finished road at its own height, a point each four metres or "
+					   "less.\n";
+				out << "\tfunction GetPath(self): { Vector3 }\n";
+				out << "\t-- Where it stops for a river or a pond, and goes on behind it.\n";
+				out << "\tfunction GetBridges(self): { { From: Vector3, To: Vector3, Width: number, Water: "
+					   "number } }\n";
 			}
 			if (name == "FoliageField") {
 				out << "\t-- Plants are 32 bytes each in the field's frame: position and scale as float32, "
@@ -9808,6 +9827,24 @@ declare const task: {
 				out << "\tGetDistance(position: Vector3): number;\n";
 				out << "\t// Where a line as long as `direction` meets the ground, with no chunk needed.\n";
 				out << "\tFindGround(origin: Vector3, direction: Vector3): Vector3 | null;\n";
+				out << "\t// float32 metres over Y zero, `spacing` apart along X, then row after row along Z: "
+					   "the ground with its rivers, roads and pads, without what was dug or filled.\n";
+				out << "\tReadHeights(corner: Vector3, spacing: number, columns: number, rows: number): "
+					   "ArrayBuffer;\n";
+				out << "\t// Metres from the edge of the nearest river or pond, below zero in it and 6 further "
+					   "off.\n";
+				out << "\tReadWater(corner: Vector3, spacing: number, columns: number, rows: number): "
+					   "ArrayBuffer;\n";
+			}
+			if (name == "TerrainRoad") {
+				out << "\t// The points it runs through. Y is not read.\n";
+				out << "\tSetPoints(points: Vector3[]): void;\n";
+				out << "\tGetPoints(): Vector3[];\n";
+				out << "\t// The middle of the finished road at its own height, a point each four metres or "
+					   "less.\n";
+				out << "\tGetPath(): Vector3[];\n";
+				out << "\t// Where it stops for a river or a pond, and goes on behind it.\n";
+				out << "\tGetBridges(): { From: Vector3; To: Vector3; Width: number; Water: number }[];\n";
 			}
 			if (name == "FoliageField") {
 				out << "\t// Plants are 32 bytes each in the field's frame: position and scale as float32, "

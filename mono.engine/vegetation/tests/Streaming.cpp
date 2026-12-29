@@ -23,6 +23,7 @@
 #include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/terrain/RiverNetwork.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/scene/terrain/TerrainWorks.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/vegetation/Biomes.hpp>
 #include <engine/vegetation/Layer.hpp>
@@ -1096,6 +1097,77 @@ TEST_CASE("plants go down with smooth ground that is dug and no others move", "[
 	const auto same = garden.Picture();
 	garden.Settle();
 	CHECK(garden.Picture() == same);
+}
+
+TEST_CASE("plants keep off roads and pads and some grass grows on a worn track", "[vegetation][streaming]") {
+	RegisterSceneClasses();
+	VegetationLayer layer = Garden::Small();
+	layer.Density = 2.0f;
+	Garden garden("vegetation_streaming.roads", layer);
+	Store &store = garden.World;
+	Terrain &recipe = TerrainOf(store);
+	recipe.Generator = Name("Flat");
+	recipe.Enabled = true;
+	SmoothTerrain settings = SmoothTerrainSettings(store);
+	settings.Smooth = true;
+	store.Set(TerrainInstanceOf(store), settings);
+	garden.Settle();
+
+	// What grows on the track and on the pad, and the trunks beside the track.
+	struct Count {
+		size_t Track = 0, Pad = 0, Trees = 0;
+	};
+	const auto count = [&] {
+		Count found;
+		for (const Garden::Drawn &plant : garden.Plants(false)) {
+			found.Track += std::abs(plant.At.Z) < 1.5 && std::abs(plant.At.X) < 10.0 ? 1 : 0;
+			found.Pad += std::abs(plant.At.X) < 3.0 && std::abs(plant.At.Z - 8.0) < 2.0 ? 1 : 0;
+		}
+		for (const auto &[key, trunk] : garden.Rows("VegetationTrunk"))
+			if (const Transform *place = store.Get<Transform>(trunk))
+				found.Trees += std::abs(place->Frame.Position.Z) < 2.0f ? 1 : 0;
+		return found;
+	};
+	const Count wild = count();
+	REQUIRE(wild.Track > 40);
+	REQUIRE(wild.Pad > 10);
+
+	const Entity ground = TerrainInstanceOf(store);
+	const Entity road = store.CreateInstance(engine::ecs::Classes::Find(Name("TerrainRoad")), "Road");
+	TerrainRoad track;
+	track.Points = {{-60.0f, 0.0f}, {60.0f, 0.0f}};
+	track.Width = 3.0f;
+	track.Wear = 1.0f;
+	store.Set(road, track);
+	store.SetParent(road, ground);
+	const Entity pad = store.CreateInstance(engine::ecs::Classes::Find(Name("TerrainPad")), "Pad");
+	TerrainPad place;
+	place.Position = {0.0f, 0.0f, 8.0f};
+	place.Size = {8.0f, 6.0f};
+	place.Wear = 0.0f;
+	store.Set(pad, place);
+	store.SetParent(pad, ground);
+	garden.Settle();
+	const Count worn = count();
+	INFO("track " << wild.Track << " -> " << worn.Track << ", pad " << wild.Pad << " -> " << worn.Pad);
+	CHECK(worn.Track > 0);
+	CHECK(worn.Track * 2 < wild.Track);
+	CHECK(worn.Pad == 0);
+	CHECK(worn.Trees == 0);
+
+	track.Wear = 0.0f;
+	store.Set(road, track);
+	garden.Settle();
+	// A few stand in its uneven edge.
+	CHECK(count().Track * 20 < wild.Track);
+
+	// Taken away again, the meadow is as it was.
+	store.DestroyInstance(road);
+	store.DestroyInstance(pad);
+	garden.Settle();
+	const Count again = count();
+	CHECK(again.Track == wild.Track);
+	CHECK(again.Pad == wild.Pad);
 }
 
 TEST_CASE("reeds stand in a river and everything else beside it", "[vegetation][streaming]") {

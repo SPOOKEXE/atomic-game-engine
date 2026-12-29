@@ -137,9 +137,18 @@ namespace engine::scene::detail {
 		}
 	}
 
+	uint64_t RecipeOverSquare(const TerrainSnapshot &ground, const GroundSquare &square) {
+		// The meshes read two samples past their square.
+		const double voxel = ground.VoxelSize, side = double(TERRAIN_CHUNK_CELLS) * voxel, more = 3.0 * voxel;
+		const std::array<double, 2> low{square.X * side - more, square.Z * side - more};
+		return ground.RecipeOver(low, {low[0] + side + 2.0 * more, low[1] + side + 2.0 * more});
+	}
+
 	GroundPiece::Key
 	GroundPiece::KeyOf(const TerrainSnapshot &ground, const GroundSquare &square, uint64_t signature) {
-		return {TerrainMix(ground.Recipe, std::bit_cast<uintptr_t>(ground.Height)), signature, square};
+		return {
+			TerrainMix(RecipeOverSquare(ground, square), std::bit_cast<uintptr_t>(ground.Height)), signature, square
+		};
 	}
 
 	std::shared_ptr<GroundPiece> GroundPiece::Of(const Key &key) {

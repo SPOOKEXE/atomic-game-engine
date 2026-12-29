@@ -4,8 +4,12 @@
 // their own: `terrain-rivers.glsl` paints them on the ground, each pixel by the share
 // of it that lies in the water. So a stream thinner than a pixel is a faint line that
 // lies still, and it follows the ground however coarse that is drawn.
+//
+// The roads and pads of the ground come behind them in the same buffer, for
+// `terrain-works.glsl`, near and far.
 
 #include <engine/scene/terrain/RiverNetwork.hpp>
+#include <engine/scene/terrain/TerrainWorks.hpp>
 
 #include <SDL3/SDL_gpu.h>
 
@@ -33,6 +37,15 @@ namespace engine::render {
 
 	TerrainRiverTable PackTerrainRivers(const scene::RiverNetwork &network);
 
+	// Appends the roads and pads that have a layer, and brings the words to a multiple of
+	// four first. Eight words lead them: how many squares lie along x and along z, the low
+	// corner's x and z, metres along a square, and the first word of the squares' starts, of
+	// their entries and of the rows. An entry is the number of a row, and its top bit marks a
+	// pad. A row is four floats: one for each point of a road, then two for each pad.
+	//
+	// @return The first of those eight words, or zero when no work has a layer.
+	uint32_t PackTerrainWorks(const scene::TerrainWorks &works, std::vector<uint32_t> &words);
+
 	// The tables of the networks that are looked at, on the device.
 	class TerrainRivers {
 	  public:
@@ -40,16 +53,19 @@ namespace engine::render {
 			SDL_GPUBuffer *Rows = nullptr;
 			uint32_t FirstEntry = 0, FirstRow = 0;
 			float Narrowest = 0.0f;
+			// Zero for no roads and pads.
+			uint32_t FirstWork = 0;
 		};
 
-		// The table of a network, sent the first time it is asked for. Between passes.
+		// The table of a network and of roads and pads, sent the first time it is asked for. Between passes.
 		//
-		// @return A buffer without rivers for no network, and nothing only when the device
+		// @return A buffer without rivers for neither, and nothing only when the device
 		//         has no room for that.
 		Bound
 		Get(SDL_GPUDevice *device,
 			SDL_GPUCommandBuffer *command,
 			const std::shared_ptr<const scene::RiverNetwork> &network,
+			const std::shared_ptr<const scene::TerrainWorks> &works,
 			uint64_t frame);
 		// Lets go of the tables that nobody asked for in `kept` frames.
 		void Sweep(SDL_GPUDevice *device, uint64_t frame, uint64_t kept);
@@ -59,6 +75,7 @@ namespace engine::render {
 		struct Held {
 			// Keeps its address from being another network's.
 			std::shared_ptr<const scene::RiverNetwork> Of;
+			std::shared_ptr<const scene::TerrainWorks> Works;
 			Bound Table;
 			uint64_t Seen = 0;
 		};

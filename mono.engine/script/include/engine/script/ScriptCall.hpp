@@ -1110,6 +1110,12 @@ namespace engine::script {
 	[[nodiscard]] bool
 	IsOtherClassMethod(const ecs::Store &store, ecs::Entity instance, std::string_view name);
 
+	// The row a call on `instance` runs. Classes may have methods of one name, such as
+	// `SetPoints`, and both VMs keep one function for each name.
+	//
+	// @param row The row in `NeutralInstanceMethods` the VM's function was made from.
+	const InstanceMethod &InstanceMethodFor(const ecs::Store &store, ecs::Entity instance, size_t row);
+
 	// The rows `GuiMethods.cpp` contributes to that table.
 	//
 	// **Declared rather than folded into one array**, because the split is by
