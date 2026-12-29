@@ -105,6 +105,7 @@ For a specific product, use `just client`, `just server`, `just cdn`,
 | CDN | `.cache/build/<preset>/cdn/cdn` |
 | Studio | `.cache/build/<preset>/studio/studio` |
 | Launcher | `.cache/build/<preset>/launcher/launcher` |
+| Browser client | `.cache/build/browser/page/`, built by `just browser-page` |
 
 ## Presets
 
@@ -121,6 +122,7 @@ For a specific product, use `just client`, `just server`, `just cdn`,
 | `bench-o0`, `bench-o1`, `bench-o2`, `bench-o3` | Benchmark compiler-optimization comparisons. |
 | `dist-dev` | Development distribution build. |
 | `windows-cross` | Windows cross-build. |
+| `browser` | The client as WebAssembly. Use `just browser-page`, which builds what it needs first. |
 
 Configure or build a preset directly:
 
@@ -336,6 +338,33 @@ its list to the host processes it starts; a host that joins from another machine
 uses its own. [SCRIPT_HTTP.md](docs/engine/SCRIPT_HTTP.md) and
 [SCRIPT_WEBSOCKETS.md](docs/engine/SCRIPT_WEBSOCKETS.md) have the script side and the
 limits.
+
+### The browser client
+
+The client as a web page, in desktop Chrome or Edge 137 and later. It is early: demos play and servers can be joined.
+
+```sh
+just browser-setup          # once: Emscripten and the rest, 1.8 GB in .cache/vendor
+just browser                # builds, then serves http://localhost:8080
+just browser-check          # plays demos in a headless Chrome (browser-setup --chrome fetches it)
+```
+
+| Address | What it does |
+|---|---|
+| `/` | Asks for a server or a demo |
+| `/?demo=Playground` | A demo the page was packed with (`MONO_BROWSER_DEMOS`) |
+| `/?server=127.0.0.1:27015` | Joins that server. `&key=HEX` pins its identity |
+| `/?server=wss://play.example.com/` | Joins through a proxy that has TLS |
+| `&arg=--stats` | One more option of the client. Repeat it for more |
+
+A server takes pages only when it is told whose, and then also listens on TCP at its game port:
+
+```sh
+server --listen --listen-port 27015 --page-origins http://localhost:8080
+```
+
+A page on another machine needs HTTPS, the two headers in `mono.browserclient/serve.py`, and a proxy with TLS in front of
+the server's TCP port: a browser refuses `ws://` from an `https://` page.
 
 ## Documentation and schemas
 

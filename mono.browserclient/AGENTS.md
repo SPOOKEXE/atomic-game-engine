@@ -1,0 +1,36 @@
+# mono.browserclient - module invariants
+
+The client in a web page. The game is `Mono::client`, compiled to WebAssembly by the `browser` preset. Here are the page,
+the small amount of JavaScript around it, the shader translator, and what packs the files. The decisions are in
+[`browser-client.md`](../docs/system-plans/browser-client.md).
+
+## What belongs here
+
+- The page, its start, and what a browser refuses to let C++ do. No rule of the game and no picture. A feature that a page
+  lacks is C++ in the module that owns it, under `src/platform/web/`, which stands in for the file of the same name.
+- `wgsl/` turns SPIR-V into WGSL and nothing else. What WebGPU wants done to the words first is in
+  `render/src/platform/web/resources/WgslTranslate.cpp`.
+- A fault of SDL's WebGPU driver is mended in `mono.vendor/patches/sdl-browser/`, with a line in the patch's head.
+
+## What bites
+
+- The client's `main` is a worker thread and owns the canvas, the device and the sockets. JavaScript state made by one
+  thread does not exist on another.
+- That thread hears events (a frame, a message of a socket) only while it waits in JSPI. A C++ call that blocks without
+  JSPI stops them all.
+- A JavaScript exception unwinds through C++ and runs its destructors, so a fault in a WebGPU call looks as if the main
+  loop ended at once. `check.mjs --all` shows it.
+- Pointers are 32 bits. A key that packs an entity or an enum into a pointer loses its upper half: use
+  `GetWideKey`/`SetWideKey` in `scriptluau`.
+- WebGPU drops a whole frame for one refused call. A new shader is proven by the page drawing with 0 faults.
+- `barrier()` in a compute shader needs control flow that WebGPU can see is the same in every lane: no early `return`
+  that depends on a buffer before it.
+- A page has no UDP. `net/src/platform/web/UdpTransport.cpp` sends each datagram as a WebSocket message to the TCP port
+  with the same number, which a server opens with `--page-origins`.
+
+## Build and check
+
+- `just browser-setup` once, then `just browser`. `just browser-check` plays demos in a headless Chrome and fails on any
+  fault; its pictures land beside the page, and somebody has to look at them.
+- `-DMONO_BROWSER_LINK_LEVEL=1` links in seconds instead of minutes and names functions in stack traces.
+- Headless Chrome draws in software, so its frame rate says nothing about a graphics card.

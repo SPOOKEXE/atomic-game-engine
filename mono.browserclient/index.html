@@ -15,6 +15,10 @@
 	#line > div { height: 100%; width: 100%; background: #fff; transform: scaleX(0); transform-origin: 0 50%; }
 	#detail { color: #a1a1aa; font-variant-numeric: tabular-nums; white-space: pre-wrap; overflow-wrap: anywhere; }
 	#cover[data-state="failed"] #line, #cover[data-state="choose"] #line { display: none; }
+	#join { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+	#join[hidden] { display: none; }
+	#join input, #join button { font: inherit; color: #fff; background: #0a0a0a; border: 1px solid #1f1f23; border-radius: 2px; padding: 8px; }
+	#join input:focus-visible, #join button:hover, #join button:focus-visible { border-color: #a1a1aa; outline: none; }
 	#choices { display: grid; }
 	#choices a { color: #fff; padding: 8px; border-top: 1px solid #1f1f23; text-decoration: none; }
 	#choices a:hover, #choices a:focus-visible { background: #121212; outline: none; }
@@ -26,6 +30,10 @@
 	<div id="message">Loading</div>
 	<div id="line"><div id="bar"></div></div>
 	<div id="detail"></div>
+	<form id="join" hidden>
+		<input name="server" required aria-label="Server address" placeholder="Server address, host:port" autocomplete="off" spellcheck="false">
+		<button>Join</button>
+	</form>
 	<nav id="choices"></nav>
 </main>
 <script type="module" src="client-page.js"></script>

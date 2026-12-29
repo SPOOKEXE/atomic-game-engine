@@ -1199,6 +1199,43 @@ run *args: (build "client")
 demo: (build "client")
     ./{{build}}/client/client --stats --graph
 
+# What the page is built with: Emscripten, the pinned SDL and Rust's WebAssembly target. `--chrome`
+# also fetches the browser `just browser-check` looks through.
+[group('setup')]
+[doc("Fetch what the browser client is built with.")]
+browser-setup *args:
+    scripts/browser-setup.sh {{args}}
+
+# The client as a web page. The native build makes what only this machine can: the shaders' words
+# and the demos' baked assets.
+[group('setup')]
+[doc("Build the browser client.")]
+browser-page: (build "client")
+    cmake --preset browser > /dev/null
+    cmake --build --preset browser --target browser_page
+
+# Serves it to this machine alone. A page elsewhere needs HTTPS and the headers in serve.py.
+[group('run')]
+[doc("Build the browser client and serve it on this machine.")]
+browser port="8080": browser-page
+    python3 mono.browserclient/serve.py .cache/build/browser/page {{port}}
+
+# Each demo in a headless Chrome: it has to draw, with no error and nothing refused by WebGPU.
+[group('integration')]
+[doc("Play demos in the browser client, in a headless Chrome.")]
+browser-check demos="Playground Empty Slide" port="8126": browser-page
+    #!/usr/bin/env bash
+    set -euo pipefail
+    python3 mono.browserclient/serve.py .cache/build/browser/page {{port}} > /dev/null &
+    trap 'kill %1' EXIT
+    until curl -sf -o /dev/null http://localhost:{{port}}/; do sleep 0.1; done
+    node=$(ls -d .cache/vendor/emsdk/node/*/bin/node | tail -1)
+    for demo in {{demos}}; do
+        echo "== $demo"
+        "$node" mono.browserclient/check.mjs "http://localhost:{{port}}/?demo=$demo" --seconds=60 \
+            "--picture=.cache/build/browser/$demo.png"
+    done
+
 # Run the editor. `just edit --game My.agame` passes flags straight through.
 #
 # The only program in the repository where `RunService:IsStudio()` is true, and

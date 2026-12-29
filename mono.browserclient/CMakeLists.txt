@@ -32,6 +32,8 @@ target_link_options(client PRIVATE
 	# pool holds the job workers and the threads that live as long as the program.
 	"-sPTHREAD_POOL_SIZE=navigator.hardwareConcurrency+8"
 	-sEXIT_RUNTIME=1
+	# The page says there which address a server has.
+	-sEXPORTED_RUNTIME_METHODS=ENV
 	-sFORCE_FILESYSTEM
 	# Growing shared memory is slow only for JavaScript that touches it, which is little.
 	-Wno-pthreads-mem-growth)

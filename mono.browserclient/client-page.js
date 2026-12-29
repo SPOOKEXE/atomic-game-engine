@@ -2,6 +2,9 @@
 //
 // The address says what to play:
 //   ?demo=Playground         a demo this page was packed with
+//   ?server=1.2.3.4:27015    a server that takes this page's origin (its --page-origins). A name, or a
+//                            whole wss:// address of a proxy, is as good
+//   &key=HEX                 the identity that server has to prove
 //   &arg=--stats&arg=...     any other command line option of the client, one part each
 //
 // Everything after the start is the client's own: it draws, reads the keys and shows the menus.
@@ -12,6 +15,7 @@ const page = {
 	bar: document.getElementById("bar"),
 	detail: document.getElementById("detail"),
 	choices: document.getElementById("choices"),
+	join: document.getElementById("join"),
 	canvas: document.getElementById("canvas"),
 };
 
@@ -48,6 +52,22 @@ async function missing() {
 	return "WebGPU found no graphics card it may use.";
 }
 
+// How the client is told of a server. It knows servers by number, so one with a name gets a number
+// from a range nobody uses, and the environment says which address stands behind it. Null when the
+// text is no address.
+function route(server) {
+	if (/^\d+(\.\d+){3}:\d+$/.test(server) && location.protocol !== "https:") return { endpoint: server };
+	const scheme = location.protocol === "https:" ? "wss" : "ws";
+	let url;
+	try {
+		url = new URL(/^wss?:\/\//.test(server) ? server : `${scheme}://${server}`);
+	} catch {
+		return null;
+	}
+	const endpoint = `240.0.0.1:${url.port || (url.protocol === "wss:" ? 443 : 80)}`;
+	return { endpoint, address: `${endpoint}=${url.href}` };
+}
+
 const MEBIBYTE = 1 << 20;
 
 // The packers and the program report "Downloading data... (done/total)" in bytes.
@@ -70,17 +90,22 @@ function load(source) {
 	});
 }
 
-async function start(demo, extra) {
+async function start({ demo, server, key, extra }) {
 	say("Loading");
 	const why = await missing();
 	if (why) return fail("This browser cannot run the client", why);
 
 	const options = ["--vsync", ...extra];
+	const way = server ? route(server) : null;
+	if (server && !way) return fail("That is not the address of a server", server);
+	if (way) options.push("--connect", way.endpoint);
+	if (key) options.push("--server-key", key);
 	if (demo) options.unshift("--script", `/atomic/assets/examples/${demo}/${demo}.luau`);
 	globalThis.Module = {
 		canvas: page.canvas,
 		arguments: options,
 		thisProgram: "/atomic/client/client",
+		preRun: [(module) => way?.address && (module.ENV.ATOMIC_SERVER_URL = way.address)],
 		setStatus: progress,
 		print: (line) => console.log(line),
 		printErr: (line) => {
@@ -109,10 +134,12 @@ async function start(demo, extra) {
 const address = new URLSearchParams(location.search);
 const demos = await (await fetch("demos.json")).json();
 const wanted = address.get("demo");
+const server = address.get("server");
 if (wanted !== null && !demos.includes(wanted)) {
 	fail("There is no such demo here", demos.join(", "));
-} else if (wanted === null && !address.has("arg")) {
-	say("Choose a demo", "", "choose");
+} else if (wanted === null && !server && !address.has("arg")) {
+	say("Join a server, or choose a demo", "", "choose");
+	page.join.hidden = false;
 	for (const demo of demos) {
 		const link = document.createElement("a");
 		link.href = `?demo=${encodeURIComponent(demo)}`;
@@ -120,5 +147,5 @@ if (wanted !== null && !demos.includes(wanted)) {
 		page.choices.append(link);
 	}
 } else {
-	await start(wanted, address.getAll("arg"));
+	await start({ demo: wanted, server, key: address.get("key"), extra: address.getAll("arg") });
 }
