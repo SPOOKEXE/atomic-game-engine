@@ -51,7 +51,8 @@ show the same height: 0.71 times `OrthographicSize`. `BillboardGui.CurrentDistan
 reads that number too.
 
 Water is as fine as the size of the picture asks for, wherever the camera stands. A
-picture that starts in the water is tinted where it does.
+picture that starts in the water is tinted where it does. Smooth ground reaches its
+`Horizon` from where the middle of the picture meets it.
 
 What hides what, fog and the near and far planes use the place of the camera.
 

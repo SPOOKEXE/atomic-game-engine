@@ -13,6 +13,7 @@
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/terrain/TerrainView.hpp>
+#include <engine/render/water/Water.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
@@ -22,6 +23,7 @@
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/terrain/RiverNetwork.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/water/WaterStep.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
@@ -1066,6 +1068,159 @@ TEST_CASE("no frame waits for a mesh that is being made when its world is left",
 	CHECK(world.Drawn().Counts().Chunks > 20);
 }
 
+TEST_CASE("no sea lies over land that is still on its way", "[render][terrain][water][gpu]") {
+	GroundWorld world(320, 180);
+	scene::RegisterTerrainGenerator(core::Name("terrain_picture.Gated"), Gated);
+	world.Recipe().Generator = core::Name("terrain_picture.Gated");
+	world.Recipe().VerticalExtent = 600.0f;
+	world.Recipe().Enabled = true;
+	world.Settings().Horizon = 2000.0f;
+	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 700.0f, 0.0f}, {1.0f, 699.0f, 0.0f});
+	water::RegisterWaterTypes();
+	const ecs::Entity sea = world.Store.CreateInstance(ecs::Classes::Find(core::Name("WaterBody")), "Sea");
+	REQUIRE(world.Store.SetParent(sea, scene::WorkspaceOf(world.Store)));
+	auto &body = *world.Store.GetMutable<scene::WaterBody>(sea);
+	body.Shape = scene::WaterShape::Ocean;
+	// Under the highest hills and over the rest, so that the picture has both.
+	world.Store.GetMutable<scene::Transform>(sea)->Frame.Position.Y = 150.0f;
+	auto &looks = *world.Store.GetMutable<scene::WaterAppearance>(sea);
+	looks.Colour = {0.02f, 0.05f, 0.9f};
+	looks.Turbidity = 1.0f;
+	SyncWater(world.Device.Render, world.Store, world.Seen.WorldName);
+	const auto wet = [&](const char *name) {
+		return Count(world.Take(name), [](int r, int, int b) { return b > r + 40; });
+	};
+
+	Gate.Open = false;
+	for (int frames = 0; Gate.Inside == 0 && frames < 2000; ++frames) {
+		world.Frame();
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	REQUIRE(Gate.Inside > 0);
+	REQUIRE(world.Drawn().Counts().Chunks == 0);
+	const size_t early = wet("terrain-sea-early.bmp");
+	CHECK(Gate.Inside > 0);
+	Gate.Open = true;
+	world.Settle();
+	const size_t late = wet("terrain-sea-late.bmp");
+	// Moved far enough for another set of ground, the sea stays: only the first is waited for.
+	Gate.Open = false;
+	world.Seen.CameraFrame = core::CFrame::LookAt({9000.0f, 700.0f, 0.0f}, {9001.0f, 699.0f, 0.0f});
+	world.Frame();
+	const size_t moved = wet("terrain-sea-moved.bmp");
+	CHECK_FALSE(world.Drawn().Counts().Settled);
+	Gate.Open = true;
+	// A world with no ground has its sea at once.
+	world.Settings().Smooth = false;
+	const size_t alone = wet("terrain-sea-alone.bmp");
+	INFO(early << " early, " << late << " late, " << moved << " moved, " << alone << " alone");
+	CHECK(early == 0);
+	CHECK(late > 2'000);
+	CHECK(moved > 2'000);
+	CHECK(alone > 2'000);
+}
+
+// The parts of a wireframe view are in WireframeGpu.cpp.
+TEST_CASE(
+	"a wireframe view shows the edges of the ground and of its sea",
+	"[render][terrain][water][wireframe][gpu]"
+) {
+	GroundWorld world(320, 180);
+	world.Recipe().Generator = core::Name("terrain_picture.Rough");
+	world.Recipe().VerticalExtent = 600.0f;
+	world.Recipe().Enabled = true;
+	const auto steep = [](float height) {
+		return core::CFrame::LookAt({0.0f, height, 0.0f}, {2.0f, height - 10.0f, 0.0f});
+	};
+	const auto differing = [](const std::vector<uint8_t> &left, const std::vector<uint8_t> &right) {
+		size_t found = 0;
+		for (size_t at = 0; at < left.size(); at += 4)
+			found += std::abs(int(left[at]) - int(right[at])) +
+						 std::abs(int(left[at + 1]) - int(right[at + 1])) +
+						 std::abs(int(left[at + 2]) - int(right[at + 2])) >
+					 24;
+		return found;
+	};
+	// The whole picture is of what is looked at, and between its edges one sees the sky.
+	const auto check = [&](const char *solid, const char *lines) {
+		const auto before = world.Take(solid);
+		world.Device.Render.SetWireframe(true);
+		const size_t open = differing(before, world.Take(lines));
+		world.Device.Render.SetWireframe(false);
+		const size_t again = differing(before, world.Take(solid));
+		INFO(open << " pixels changed, " << again << " stayed so");
+		CHECK(open > before.size() / 4 / 2);
+		CHECK(again < before.size() / 4 / 50);
+	};
+	world.Seen.Camera.FarPlane = 10'000.0f;
+	world.Seen.CameraFrame = steep(900.0f);
+	world.Settle();
+	check("ground-solid.bmp", "ground-lines.bmp");
+
+	water::RegisterWaterTypes();
+	const ecs::Entity sea = world.Store.CreateInstance(ecs::Classes::Find(core::Name("WaterBody")), "Sea");
+	REQUIRE(world.Store.SetParent(sea, scene::WorkspaceOf(world.Store)));
+	auto &body = *world.Store.GetMutable<scene::WaterBody>(sea);
+	body.Shape = scene::WaterShape::Ocean;
+	world.Store.GetMutable<scene::Transform>(sea)->Frame.Position.Y = 700.0f;
+	SyncWater(world.Device.Render, world.Store, world.Seen.WorldName);
+	world.Seen.CameraFrame = steep(708.0f);
+	world.Settle();
+	check("sea-solid.bmp", "sea-lines.bmp");
+}
+
+TEST_CASE(
+	"with parallel rays the ground is there wherever the camera stands", "[render][terrain][water][gpu]"
+) {
+	GroundWorld world(320, 180);
+	world.Recipe().Generator = core::Name("terrain_picture.Rough");
+	world.Recipe().VerticalExtent = 300.0f;
+	world.Recipe().Enabled = true;
+	world.Settings().Horizon = 2000.0f;
+	std::array<double, 3> spot{};
+	REQUIRE(
+		scene::TerrainHit(
+			scene::TerrainSnapshotOf(world.Store), {40.0, 2000.0, 10.0}, {0.0f, -1.0f, 0.0f}, 4000.0, spot
+		)
+	);
+	const core::Vector3 middle{float(spot[0]), float(spot[1]), float(spot[2])};
+	// A crate where the camera looks, which has to keep its shadow on the ground too.
+	scene::DrawInstance crate;
+	crate.Source = 7;
+	crate.Frame.Position = middle + core::Vector3{0.0f, 6.0f, 0.0f};
+	crate.HalfExtent = {5.0f, 5.0f, 5.0f};
+	crate.Tint = {0.9f, 0.1f, 0.1f};
+	world.Seen.Instances = {&crate, 1};
+	// A sea a kilometre under the ground, which shows only where there is no ground.
+	water::RegisterWaterTypes();
+	const ecs::Entity sea = world.Store.CreateInstance(ecs::Classes::Find(core::Name("WaterBody")), "Sea");
+	REQUIRE(world.Store.SetParent(sea, scene::WorkspaceOf(world.Store)));
+	world.Store.GetMutable<scene::WaterBody>(sea)->Shape = scene::WaterShape::Ocean;
+	world.Store.GetMutable<scene::Transform>(sea)->Frame.Position.Y = -1000.0f;
+	SyncWater(world.Device.Render, world.Store, world.Seen.WorldName);
+
+	world.Seen.Camera.Projection = scene::CameraProjection::Orthographic;
+	world.Seen.Camera.OrthographicSize = 80.0f;
+	const core::Vector3 along = core::Vector3{0.6f, -0.5f, 0.3f}.Unit();
+	const auto from = [&](float away, const char *name) {
+		world.Seen.CameraFrame = core::CFrame::LookAt(middle - along * away, middle);
+		world.Seen.Camera.FarPlane = away * 2.0f;
+		world.Settle();
+		return world.Take(name);
+	};
+	const std::vector<uint8_t> near = from(600.0f, "terrain-parallel-near.bmp");
+	const std::vector<uint8_t> far = from(24'000.0f, "terrain-parallel-far.bmp");
+	size_t apart = 0;
+	for (size_t at = 0; at < near.size(); at += 4)
+		apart += std::abs(int(near[at]) - int(far[at])) + std::abs(int(near[at + 1]) - int(far[at + 1])) +
+					 std::abs(int(near[at + 2]) - int(far[at + 2])) >
+				 60;
+	INFO(apart << " pixels apart");
+	CHECK(world.Drawn().Counts().Drawn[size_t(TerrainEye::Camera)] > 0);
+	CHECK(world.Drawn().Counts().Drawn[size_t(TerrainEye::SunNear)] > 0);
+	CHECK(apart < near.size() / 4 / 50);
+}
+
 TEST_CASE("another world of the same ground finds it on the device", "[render][terrain][gpu]") {
 	GroundWorld world(320, 180);
 	world.Recipe().Generator = core::Name("terrain_picture.Rough");
@@ -1073,8 +1228,11 @@ TEST_CASE("another world of the same ground finds it on the device", "[render][t
 	world.Recipe().Enabled = true;
 	world.Settings().Horizon = 2000.0f;
 	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 700.0f, 0.0f}, {1.0f, 699.5f, 0.0f});
+	world.Seen.Camera.FarPlane = 10'000.0f;
 	const size_t frames = world.Settle();
 	const std::vector<uint8_t> server = world.Take("terrain-shared-server.bmp");
+	// There is ground in the picture, or the others would be equal to nothing.
+	CHECK(Count(server, [](int red, int green, int blue) { return red + green + blue > 30; }) > 20'000);
 	const TerrainCounts before = world.Drawn().Counts();
 	REQUIRE(before.Chunks > 20);
 

@@ -134,6 +134,10 @@ namespace engine::render {
 		// The middle of what the view looks at closely, for maps drawn around it: the
 		// camera, or for parallel rays where the middle one passes through the world.
 		core::Vector3 Focus;
+		// Whom the smooth ground is laid out round: the behaviour camera. One with parallel
+		// rays may stand any distance from the land it shows, so there it is where a lens of
+		// 70 degrees would stand to show the same.
+		core::Vector3 GroundEye;
 		// The directional shadow fit. In a large world it is the near cascade,
 		// focused on the eye; see `graph::DirectionalShadowDomain`.
 		glm::mat4 LightViewProjection{1.0f};

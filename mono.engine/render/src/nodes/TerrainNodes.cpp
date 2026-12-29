@@ -82,6 +82,73 @@ namespace engine::render {
 		State->ActivePipeline = {};
 	}
 
+	std::optional<core::Vector3> ViewPreparation::AimAtGround() {
+		Prepared.GroundEye = Input.VisibilityCameraFrame.Position;
+		const TerrainView *const land = Input.Source->Terrain;
+		if (land == nullptr || !(Input.VisibilityViewer.Back > 0.0f)) return std::nullopt;
+
+		// From the near plane to the far one along the middle ray.
+		const glm::dmat4 inverse = glm::inverse(glm::dmat4(Prepared.BehaviourMatrices.ViewProjection));
+		const double span = glm::length(glm::dvec3(inverse[2]));
+		const glm::dvec3 along = glm::dvec3(inverse[2]) / span;
+		const glm::dvec3 near = glm::dvec3(inverse[3]);
+		const world::WorldPoint zero = world::WorldPointOf(land->Origin, {});
+		const auto standsBefore = [&](double metres) {
+			const glm::dvec3 at = near + along * metres;
+			// Half the picture's height over the tangent of 35 degrees.
+			const double lens = 1.0 / (std::abs(Prepared.BehaviourMatrices.Projection[1][1]) * 0.7002075);
+			const glm::dvec3 eye = at - along * lens;
+			Prepared.GroundEye = {float(eye.x), float(eye.y), float(eye.z)};
+			return core::Vector3{float(at.x), float(at.y), float(at.z)};
+		};
+
+		// The part of the ray that is as high as any ground.
+		double from = 0.0, to = span;
+		const std::array<double, 2> heights = land->Ground.Heights();
+		const double first = near.y + zero.Y;
+		if (std::abs(along.y) > 1e-6) {
+			const double low = (heights[0] - first) / along.y, high = (heights[1] - first) / along.y;
+			from = std::max(from, std::min(low, high));
+			to = std::min(to, std::max(low, high));
+		} else if (first < heights[0] || first > heights[1]) {
+			to = -1.0;
+		}
+
+		// Of the places where it goes into the ground, the one nearest the middle of what the
+		// lens reaches: a viewport of Studio has there what it looks at.
+		const scene::TerrainField field = land->Ground.Field();
+		const auto above = [&](double metres) {
+			const glm::dvec3 at =
+				(near + along * metres + glm::dvec3{zero.X, zero.Y, zero.Z}) / double(field.VoxelSize);
+			return field.DistanceAt(
+					   int32_t(std::floor(at.x)), int32_t(std::floor(at.y)), int32_t(std::floor(at.z))
+				   ) > 0.0f;
+		};
+		constexpr int STEPS = 128, HALVINGS = 12;
+		const double middle = span * 0.5, step = (to - from) / STEPS;
+		std::optional<double> found;
+		if (to > from) {
+			bool open = above(from);
+			for (int index = 1; index <= STEPS; ++index) {
+				const double at = from + step * index;
+				const bool here = above(at);
+				if (open && !here && (!found || std::abs(at - middle) < std::abs(*found - middle)))
+					found = at;
+				open = here;
+			}
+		}
+		if (!found) {
+			standsBefore(middle);
+			return std::nullopt;
+		}
+		double low = *found - step, high = *found;
+		for (int halving = 0; halving < HALVINGS; ++halving) {
+			const double half = (low + high) * 0.5;
+			(above(half) ? low : high) = half;
+		}
+		return standsBefore(high);
+	}
+
 	void ViewPreparation::FitTerrainShadow(core::AABB &bounds, const SunPlace &place) {
 		const View &source = *Input.Source;
 		if (source.Terrain == nullptr || !Recording.GraphEnabled(core::Name("terrain"))) return;
@@ -112,7 +179,7 @@ namespace engine::render {
 		const bool drawn = Recording.GraphEnabled(core::Name("terrain"));
 		const bool shadowed = drawn && Recording.GraphEnabled(core::Name("shadow"));
 		TerrainFrame frame;
-		frame.Eye = Input.VisibilityCameraFrame.Position;
+		frame.Eye = Prepared.GroundEye;
 		frame.Slot = uint32_t(Input.TargetSlot);
 		frame.Looks[size_t(TerrainEye::Camera)] = {drawn, Prepared.BehaviourMatrices.ViewProjection, true};
 		frame.Looks[size_t(TerrainEye::SunNear)] = {shadowed, Prepared.LightViewProjection, false};

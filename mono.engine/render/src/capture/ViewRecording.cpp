@@ -1030,6 +1030,7 @@ namespace engine::render {
 
 	float ViewPreparation::AimFocus() {
 		Prepared.Focus = Input.CameraFrame.Position;
+		const std::optional<core::Vector3> ground = AimAtGround();
 		if (!(Input.Viewer.Back > 0.0f)) return 0.0f;
 		// A camera with parallel rays may stand any distance from what it shows, so
 		// follow the middle ray to where it crosses the world.
@@ -1052,6 +1053,11 @@ namespace engine::render {
 		clip(from.Z, along.Z, world.Minimum.Z, world.Maximum.Z);
 		const glm::mat4 &lens = Prepared.Matrices.Projection;
 		const float corner = glm::length(1.0f / glm::vec2(lens[0][0], lens[1][1]));
+		if (ground) {
+			Prepared.Focus = *ground;
+			// The land goes on to the picture's edges, further off the lower one looks.
+			return corner / std::max(std::abs(along.Y), 0.1f);
+		}
 		if (!(leave > enter)) return corner;
 		Prepared.Focus = from + along * ((enter + leave) * 0.5f);
 		return corner + (leave - enter) * 0.5f;
@@ -1087,7 +1093,7 @@ namespace engine::render {
 		}
 		const float seen = AimFocus();
 		const core::AABB parts = Prepared.DirectionalShadowBounds;
-		const SunPlace here{Prepared.Focus, Input.VisibilityViewer.Position, Input.CameraFrame.Position};
+		const SunPlace here{Prepared.Focus, Input.VisibilityViewer.Position, Prepared.GroundEye};
 		Prepared.FarPlace = here;
 		if (shadowed) {
 			FitFoliageShadow(Prepared.DirectionalShadowBounds, here);

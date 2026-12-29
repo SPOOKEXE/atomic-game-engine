@@ -88,6 +88,10 @@ namespace engine::render {
 		// Takes the parts an impostor stands for out of the camera's order.
 		void ChoosePartImpostors();
 		void FitSunShadow(const core::AABB &worldBounds);
+		// Sets `Prepared.GroundEye`.
+		//
+		// @return Where the middle ray meets the smooth ground, when the rays are parallel.
+		std::optional<core::Vector3> AimAtGround();
 		// Sets `Prepared.Focus`.
 		//
 		// @return How far around it the view sees when its rays are parallel, else zero.
