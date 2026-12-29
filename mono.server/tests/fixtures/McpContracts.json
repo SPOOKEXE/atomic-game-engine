@@ -2751,6 +2751,12 @@
       }
     },
     "resources": {
+      "atomic://agents/browserclient": {
+        "description": "The invariants specific to browserclient. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (browserclient)",
+        "uri": "atomic://agents/browserclient"
+      },
       "atomic://agents/cdn": {
         "description": "The invariants specific to cdn. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -6516,6 +6522,12 @@
       }
     },
     "resources": {
+      "atomic://agents/browserclient": {
+        "description": "The invariants specific to browserclient. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (browserclient)",
+        "uri": "atomic://agents/browserclient"
+      },
       "atomic://agents/cdn": {
         "description": "The invariants specific to cdn. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
