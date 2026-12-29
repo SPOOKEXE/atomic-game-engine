@@ -194,7 +194,14 @@ if(MONO_BUILD_CLIENT)
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-refusals.patch"
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-queues.patch"
 		"${CMAKE_SOURCE_DIR}/mono.build/private/AtomicGpuQueues.h")
-	mono_prepare_sdl_queues("${CMAKE_SOURCE_DIR}" mono_sdl_source mono_sdl_revision)
+	if(EMSCRIPTEN)
+		include("${CMAKE_CURRENT_LIST_DIR}/MonoSdlBrowser.cmake")
+		mono_prepare_sdl_browser("${CMAKE_SOURCE_DIR}" mono_sdl_source mono_sdl_revision)
+		set(SDL_WEBGPU ON CACHE BOOL "" FORCE)
+		set(SDL_PTHREADS ON CACHE BOOL "" FORCE)
+	else()
+		mono_prepare_sdl_queues("${CMAKE_SOURCE_DIR}" mono_sdl_source mono_sdl_revision)
+	endif()
 	set(SDL_REVISION "${mono_sdl_revision}" CACHE STRING "Pinned SDL source and project patches" FORCE)
 	add_subdirectory("${mono_sdl_source}" "${CMAKE_BINARY_DIR}/mono.vendor/sdl" EXCLUDE_FROM_ALL)
 
@@ -251,7 +258,12 @@ endif()
 # upstream CMake, whose Corrosion bootstrap fetches another repository at
 # configure time. The lock file fixes the Rust dependency graph; building here
 # keeps the product-only adapter private to client-tier programs.
-if(MONO_BUILD_CLIENT)
+if(EMSCRIPTEN)
+	# A page has no native accessibility service to link. mono.client's src/platform/web/
+	# answers for it, and names nothing of AccessKit.
+	add_library(vendor_accesskit_none INTERFACE)
+	add_library(Vendor::accesskit-c ALIAS vendor_accesskit_none)
+elseif(MONO_BUILD_CLIENT)
 	if(NOT EXISTS "${MONO_VENDOR}/accesskit-c/Cargo.toml")
 		message(FATAL_ERROR "mono.vendor/accesskit-c is missing. Run `just setup`.")
 	endif()
@@ -722,7 +734,11 @@ if(MONO_BUILD_CLIENT)
 	# it is what compiles the engine's own GLSL, and building it here means a
 	# fresh clone needs no shader compiler installed. libshaderc comes along
 	# with it and is what the cooker will link when there is one.
+	# glslc runs while building, so a browser build has no use for one of its own.
 	set(SHADERC_SKIP_EXECUTABLES      OFF CACHE BOOL "" FORCE)
+	if(EMSCRIPTEN)
+		set(SHADERC_SKIP_EXECUTABLES ON CACHE BOOL "" FORCE)
+	endif()
 	set(SHADERC_SKIP_COPYRIGHT_CHECK  ON  CACHE BOOL "" FORCE)
 	set(SHADERC_SKIP_INSTALL          ON  CACHE BOOL "" FORCE)
 	# The engine authors GLSL. glslang has deprecated its HLSL front end and
@@ -919,6 +935,11 @@ set(CRYPTOPP_BUILD_SHARED  OFF CACHE BOOL "" FORCE)
 # CPM.cmake, which downloads *itself* at configure time before it does anything
 # else. ccache still works through CMAKE_CXX_COMPILER_LAUNCHER if wanted.
 set(USE_CCACHE             OFF CACHE BOOL "" FORCE)
+if(EMSCRIPTEN)
+	# WebAssembly's own vectors answer to the SSE names, and to none of the assembly behind them.
+	set(CRYPTOPP_DISABLE_ASM ON CACHE BOOL "" FORCE)
+	set(BLAKE3_SIMD_TYPE "none" CACHE STRING "" FORCE)
+endif()
 add_subdirectory("${MONO_VENDOR}/cryptopp-cmake" EXCLUDE_FROM_ALL)
 
 # cryptopp-cmake marks its include directories PUBLIC but not SYSTEM, and the

@@ -147,6 +147,12 @@ endif()
 
 # What the built-in demos show and the engine itself does not need. The cache is
 # outside the build tree, so every preset shares one cook.
+# A browser build packs what a native build cooked: `assetc` does not run in a page.
+if(EMSCRIPTEN)
+	add_custom_target(example_scenes ALL DEPENDS ${staged_demos})
+	add_dependencies(engine_examples example_scenes)
+	return()
+endif()
 include("${CMAKE_SOURCE_DIR}/mono.build/DemoAssets.cmake")
 mono_stage_demo_assets(demo_assets_stamp
 	SOURCE "${demos_root}"

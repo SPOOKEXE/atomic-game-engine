@@ -678,7 +678,7 @@ mono_vendor_object_debug(Catch2)
 # MONO_GLSLC_DEPENDS is what makes a shader rebuild when the compiler it was
 # built with changes. Without it, bumping shaderc leaves every .spv stale.
 set(MONO_GLSLC_DEPENDS "")
-if(MONO_BUILD_CLIENT)
+if(MONO_BUILD_CLIENT AND NOT EMSCRIPTEN)
 	if(MONO_VENDORED_GLSLC)
 		set(MONO_GLSLC "$<TARGET_FILE:glslc_exe>")
 		# Shader steps depend on the compiler's hash rather than its binary, so
@@ -790,7 +790,7 @@ endif()
 # the server one, so it needs a graphics stack and nothing else. A tree with a
 # client and no server still gets a launcher - with the Host mode greyed out and
 # saying why, which is what `Descriptions::Failure` is for.
-if(MONO_BUILD_CLIENT)
+if(MONO_BUILD_CLIENT AND NOT EMSCRIPTEN)
 	add_subdirectory(mono.launcher)
 	add_subdirectory(mono.installer)
 endif()
@@ -801,13 +801,16 @@ endif()
 # The server links this library for an attached origin, and the client-gated
 # contentimport tool links it to publish assets. MONO_BUILD_CDN controls the
 # executable separately, so neither configuration needs to stage that program.
-if(MONO_BUILD_CDN OR MONO_BUILD_SERVER OR MONO_BUILD_CLIENT)
+if((MONO_BUILD_CDN OR MONO_BUILD_SERVER OR MONO_BUILD_CLIENT) AND NOT EMSCRIPTEN)
 	add_subdirectory(mono.cdn)
 endif()
 
 # The test runner and the architecture check. Built always, not only under
 # MONO_BUILD_TESTS: the runner is a tool, and `just test` needs it to exist.
-if(NOT MONO_SIMS_ONLY)
+if(EMSCRIPTEN)
+	# The page around the client. The tools run on this machine, so a native build makes them.
+	add_subdirectory(mono.browserclient)
+elseif(NOT MONO_SIMS_ONLY)
 	add_subdirectory(mono.tools)
 endif()
 

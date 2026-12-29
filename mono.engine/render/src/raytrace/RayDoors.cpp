@@ -24,7 +24,7 @@
 namespace engine::render {
 	namespace {
 		// Lengths past which a mouth is taken for a broken number.
-		constexpr float FARTHEST = 1e7f;
+		constexpr float FARTHEST_DOOR = 1e7f;
 		// The widest angle `Angles` has room for, `MOST_BEND` in path-doors.glsl. A ray that
 		// turns more than this has circled the throat four times, within a hair of the one that
 		// never comes out.
@@ -33,8 +33,8 @@ namespace engine::render {
 		constexpr size_t MOST_BENDS = 16;
 
 		bool Sound(const core::Vector3 &value) {
-			return std::abs(value.X) < FARTHEST && std::abs(value.Y) < FARTHEST &&
-				   std::abs(value.Z) < FARTHEST;
+			return std::abs(value.X) < FARTHEST_DOOR && std::abs(value.Y) < FARTHEST_DOOR &&
+				   std::abs(value.Z) < FARTHEST_DOOR;
 		}
 		bool Sound(const core::CFrame &frame) {
 			const glm::quat turn = frame.Rotation();

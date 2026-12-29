@@ -111,7 +111,7 @@ function(_mono_add_shaders name target defines)
 	# leave a stale `.spv` that surfaces as a pipeline that will not create.
 	file(GLOB_RECURSE shader_headers CONFIGURE_DEPENDS "${source_dir}/*.glsl" "${source_dir}/*.h")
 
-	if(NOT MONO_GLSLC)
+	if(NOT MONO_GLSLC AND NOT EMSCRIPTEN)
 		message(FATAL_ERROR
 			"${name} owns shaders but no glslc was resolved.\n"
 			"  A client-tier module was configured with MONO_BUILD_CLIENT off, "
@@ -126,8 +126,15 @@ function(_mono_add_shaders name target defines)
 		list(APPEND define_flags "-D${define}")
 	endforeach()
 
+	# A browser build has no compiler that runs here. It takes the words the native build made
+	# of the same sources, and mono.browserclient packs them.
+	set(compiled "${sources}")
+	if(EMSCRIPTEN)
+		set(compiled "")
+	endif()
+
 	set(outputs "")
-	foreach(shader IN LISTS sources)
+	foreach(shader IN LISTS compiled)
 		get_filename_component(shader_name "${shader}" NAME)
 		set(spv "${stage}/${shader_name}.spv")
 		get_source_file_property(shader_options "${shader}" MONO_GLSLC_OPTIONS)
@@ -299,6 +306,8 @@ endfunction()
 # build that does.
 if(WIN32)
 	set(MONO_PLATFORM windows)
+elseif(EMSCRIPTEN)
+	set(MONO_PLATFORM web)
 elseif(ANDROID)
 	set(MONO_PLATFORM android)
 elseif(IOS)
@@ -311,7 +320,7 @@ else()
 	message(FATAL_ERROR "Unknown platform. Add it to MONO_PLATFORM in MonoLibrary.cmake.")
 endif()
 
-set(MONO_ALL_PLATFORMS windows linux macos android ios posix)
+set(MONO_ALL_PLATFORMS windows linux macos android ios web posix)
 
 # `posix` is a family rather than a platform: everything except Windows. It
 # exists so that an implementation genuinely shared by Linux, macOS, Android and
@@ -321,6 +330,9 @@ set(MONO_ALL_PLATFORMS windows linux macos android ios posix)
 # A specific platform directory still wins where the shared one is wrong; both
 # would compile, so do not put two implementations of the same symbol in
 # platform/posix/ and platform/linux/.
+#
+# A page is in the family too. Emscripten has the calls, and those a page cannot serve, such
+# as starting a process, fail the way they fail on a machine that refuses them.
 if(WIN32)
 	set(MONO_PLATFORM_FAMILY windows)
 else()
@@ -344,6 +356,16 @@ function(_mono_select_platform_sources variable)
 			list(APPEND kept "${source}")
 		endif()
 	endforeach()
+	# src/platform/web/A/B.cpp stands in for src/A/B.cpp and for src/platform/posix/A/B.cpp. A page lacks whole systems that every
+	# other platform has, so a second folder of the common case would be the same file five times.
+	if(MONO_PLATFORM STREQUAL "web")
+		foreach(source IN LISTS kept)
+			if(source MATCHES "^(.*/src)/platform/web/(.+)$")
+				list(REMOVE_ITEM kept "${CMAKE_MATCH_1}/${CMAKE_MATCH_2}"
+					"${CMAKE_MATCH_1}/platform/posix/${CMAKE_MATCH_2}")
+			endif()
+		endforeach()
+	endif()
 	set(${variable} "${kept}" PARENT_SCOPE)
 endfunction()
 

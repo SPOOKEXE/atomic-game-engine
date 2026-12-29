@@ -46,12 +46,12 @@ namespace engine::ecs {
 				// standard library - not for determinism of results, which does
 				// not depend on it, but so a pathological bucket distribution
 				// is reproducible when somebody profiles one.
-				size_t hash = 1469598103934665603ull;
+				uint64_t hash = 1469598103934665603ull;
 				for (const ComponentId id : key.Members) {
 					hash ^= id.Index;
 					hash *= 1099511628211ull;
 				}
-				return hash;
+				return static_cast<size_t>(hash);
 			}
 		};
 

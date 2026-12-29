@@ -1,0 +1,23 @@
+[package]
+name = "atomic-wgsl"
+description = "SPIR-V to WGSL for the browser client"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "wgsl"
+path = "src/main.rs"
+
+[dependencies]
+naga = { version = "=31.0.1", default-features = false, features = ["spv-in", "wgsl-out"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

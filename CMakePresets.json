@@ -195,6 +195,31 @@
         "MONO_VENDORED_GLSLC": "OFF",
         "MONO_GLSLC": "${sourceDir}/.cache/build/release/mono.vendor/shaderc/glslc/glslc"
       }
+    },
+    {
+      "name": "browser",
+      "inherits": "base",
+      "displayName": "browser: the client as WebAssembly, for the page in mono.browserclient",
+      "toolchainFile": "${sourceDir}/mono.build/Toolchain-emscripten.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "MONO_BUILD_CLIENT": "ON",
+        "MONO_BUILD_SERVER": "OFF",
+        "MONO_BUILD_CDN": "OFF",
+        "MONO_BUILD_TESTS": "OFF",
+        "MONO_TRACY": "OFF",
+        "MONO_OPTIMISE": "ON",
+        "MONO_OPTIMISE_LEVEL": "2",
+        "MONO_HEAP_PROFILE": "OFF",
+        "MONO_TEST_HOOKS": "OFF",
+        "MONO_LOG_LEVEL": "debug",
+        "MONO_ASSERTS": "OFF",
+        "MONO_DEBUG_INFO": "line-tables",
+        "MONO_UNITY_BUILD": "ON",
+        "MONO_CCACHE": "OFF",
+        "MONO_SDL_VULKAN_QUEUES": "OFF",
+        "MONO_VENDORED_GLSLC": "OFF"
+      }
     }
   ],
   "buildPresets": [
@@ -261,6 +286,10 @@
     {
       "name": "windows-cross",
       "configurePreset": "windows-cross"
+    },
+    {
+      "name": "browser",
+      "configurePreset": "browser"
     }
   ],
   "testPresets": [

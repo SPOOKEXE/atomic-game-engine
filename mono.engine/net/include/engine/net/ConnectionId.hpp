@@ -72,7 +72,9 @@ namespace std {
 		// @param id The handle to hash.
 		// @return Its hash.
 		size_t operator()(const engine::net::ConnectionId &id) const noexcept {
-			return (static_cast<size_t>(id.Generation) << 32) ^ static_cast<size_t>(id.Index);
+			// Folded, so that a 32-bit size_t keeps both halves.
+			const uint64_t both = (static_cast<uint64_t>(id.Generation) << 32) ^ id.Index;
+			return static_cast<size_t>(both ^ (both >> 32));
 		}
 	};
 }

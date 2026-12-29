@@ -132,6 +132,12 @@ foreach(queue_target engine_render test_render bench_render)
 	endif()
 endforeach()
 
+# On a 32-bit target Vulkan's handles are integers unless asked otherwise, and the
+# diagnostics keep them as pointers. A page has no Vulkan, so no driver reads them.
+if(EMSCRIPTEN)
+	target_compile_definitions(engine_render PRIVATE VK_USE_64_BIT_PTR_DEFINES=1)
+endif()
+
 # Compile the extension example as part of the render suite. It stays out of
 # the shipped library while every API call in it remains build-checked.
 if(TARGET test_render)

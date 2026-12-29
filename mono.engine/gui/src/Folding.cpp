@@ -65,7 +65,7 @@ namespace engine::gui {
 				out.push_back(static_cast<char>(letter));
 				continue;
 			}
-			const auto *found =
+			const auto found =
 				std::ranges::find(LETTERS, letter, &std::pair<utf8proc_int32_t, std::string_view>::first);
 			if (found == LETTERS.end()) return std::nullopt;
 			out += found->second;
