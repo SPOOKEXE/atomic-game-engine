@@ -252,7 +252,8 @@ export type WoodOptions = {
 function Wildwood.Grow(options: WoodOptions): VegetationLayer
 	local vegetation = game:GetService("VegetationService")
 	local beach = options.Beach or 0
-	RECIPES["Marram Grass"].Niche.WaterDistance = { beach * 0.45, beach * 0.75, beach * 1.15, beach * 1.6 }
+	-- Over the reach of the waves of a storm, for grass in the sea looks drowned.
+	RECIPES["Marram Grass"].Niche.WaterDistance = { beach * 0.7, beach * 0.9, beach * 1.2, beach * 1.6 }
 	for name, recipe in RECIPES do
 		vegetation:SetRecipe(name, recipe :: any)
 	end
@@ -283,11 +284,18 @@ function Wildwood.Grow(options: WoodOptions): VegetationLayer
 	wood.ColdColor = Color3.fromRGB(70, 92, 48)
 	wood.Parent = workspace
 
-	-- Reeds stand in fresh water and not in surf, so their layer knows of no sea.
+	-- Reeds stand in fresh water and not in surf, so their layer knows of no sea. A creek runs out over the beach all the
+	-- same. No rule of a plant goes by height alone, so here it gets a degree colder with every metre, and reeds
+	-- cannot stand the heat of the beach, nor the cold 110 metres up.
+	RECIPES["Bulrush"].Niche = { Temperature = { -60, -50, 60 - beach, 60 - beach * 0.7 } }
+	vegetation:SetRecipe("Bulrush", RECIPES["Bulrush"] :: any)
 	local reeds = wood:Clone() :: VegetationLayer
 	reeds.Name = "Wildwood reeds"
 	reeds.Species = "Bulrush"
 	reeds.WaterLevel = -10000
+	reeds.Temperature, reeds.TemperatureVariation, reeds.LapseRate = 60, 0, 100
+	-- That climate is for its place only and has no say in its colour.
+	reeds.ColdColor, reeds.DryColor, reeds.MossColor = reeds.LushColor, reeds.LushColor, reeds.LushColor
 	reeds.Parent = workspace
 	if beach > 0 then
 		local dunes = wood:Clone() :: VegetationLayer
@@ -311,7 +319,7 @@ export type GroundOptions = {
 	HighestTree: number?,
 }
 
--- Covers `ground` with meadow, wood floor, sand, river stones and rock by its slope and height.
+-- Covers `ground` with turf of several kinds, leaf mould under trees, sand and shingle, river stones, scree and rock.
 function Wildwood.Ground(ground: Terrain, options: GroundOptions)
 	local grassReach = options.GrassReach or GRASS_REACH
 	local treeReach = options.TreeReach or TREE_REACH
@@ -331,19 +339,38 @@ function Wildwood.Ground(ground: Terrain, options: GroundOptions)
 	end
 	-- Later layers lie over earlier ones. The turf is the ground itself drawn a few times more,
 	-- so a meadow does not go bald where its real grass stops.
-	layer("Meadow", "meadow", 3.4, Color3.new(0.7, 0.82, 0.52), {
-		TurfHeight = 0.45,
-		TurfFrom = grassReach * 0.8,
-		TurfSize = 0.26,
-		TurfColor = Color3.new(0.92, 0.93, 0.8),
-	})
-	layer("Wood floor", "woodland", 3.2, Color3.new(0.6, 0.74, 0.5), { MinimumSlope = 39, SlopeBlend = 7 })
+	local function turf(name: string, color: Color3, rules: { [string]: any })
+		rules.TurfHeight = 0.45
+		rules.TurfFrom = grassReach * 0.8
+		rules.TurfSize = 0.26
+		rules.TurfColor = Color3.new(0.92, 0.93, 0.8)
+		layer(name, "meadow", 3.4, color, rules)
+	end
+	turf("Meadow", Color3.new(0.7, 0.82, 0.52), {})
+	-- No hill is one lawn: grass bleaches where the soil is thin, is dark where it is wet, and gives way
+	-- to brown bents and heath further up.
+	turf("Dry turf", Color3.new(0.9, 0.84, 0.56), { Cover = 0.42, PatchSize = 64 })
+	turf("Lush turf", Color3.new(0.5, 0.64, 0.42), { Cover = 0.34, PatchSize = 32, MaximumSlope = 26, SlopeBlend = 8 })
+	turf("High turf", Color3.new(0.86, 0.7, 0.58), { Cover = 0.6, PatchSize = 32, MinimumHeight = 110, HeightBlend = 70 })
+	-- Where turf cannot hold it slips and leaves earth, then stones, then rock.
+	layer("Bare earth", "track", 3, Color3.new(0.5, 0.5, 0.42), { MinimumSlope = 32, SlopeBlend = 10, Cover = 0.25, PatchSize = 8 })
+	layer("Scree", "stones", 2.9, Color3.new(0.68, 0.68, 0.62), { MinimumSlope = 36, SlopeBlend = 10, Cover = 0.34, PatchSize = 16 })
+	-- Leaf mould, where crowns keep the light off: what a wood floor is before anything grows on it.
+	layer("Wood floor", "woodland", 3.2, Color3.new(0.4, 0.38, 0.35), { UnderTrees = 0.28, MaximumSlope = 41, SlopeBlend = 6 })
 	local beach = options.Beach or 0
 	if beach > 0 then
-		layer("Sand", "beach", 9, Color3.new(0.87, 0.87, 0.9), { MaximumHeight = beach, HeightBlend = beach * 0.6 })
+		layer("Sand", "sand", 2.6, Color3.new(0.7, 0.77, 0.94), { MaximumHeight = beach, HeightBlend = beach * 0.6 })
+		-- Banks of it, as the last storm left them.
+		layer("Shingle", "pebbles", 2.2, Color3.new(0.76, 0.72, 0.67), {
+			MaximumHeight = beach * 0.9,
+			HeightBlend = beach * 0.4,
+			Cover = 0.32,
+			PatchSize = 16,
+		})
 	end
 	layer("River stones", "stones", 2.9, Color3.new(0.8, 0.76, 0.7), { NearWater = 1 })
-	layer("Rock", "crag", 30, Color3.new(0.6, 0.6, 0.58), { MinimumSlope = 47, SlopeBlend = 7 })
+	layer("Rock", "ledge", 5, Color3.new(0.6, 0.6, 0.55), { MinimumSlope = 45, SlopeBlend = 7 })
+	layer("Crag", "crag", 14, Color3.new(0.66, 0.66, 0.62), { MinimumSlope = 43, MaximumSlope = 66, SlopeBlend = 6, Cover = 0.45, PatchSize = 16 })
 	-- The wood where a tree is a pixel or two: the tops of its crowns, on to the horizon.
 	layer("Far canopy", "meadow", 48, Color3.new(0.4, 0.5, 0.36), {
 		From = treeReach * 0.95,
@@ -360,8 +387,8 @@ end
 
 -- The sea at height zero with surf on its beaches, and one body for every river and creek the ground has.
 --
--- @param waves Metres from trough to crest out at sea.
-function Wildwood.Sea(waves: number?): (WaterBody, WaterBody)
+-- @param wind Metres a second over the sea: 4 for a mild day, 9 for a fresh one with white crests, 15 for a storm.
+function Wildwood.Sea(wind: number?): (WaterBody, WaterBody)
 	local sea = Instance.new("WaterBody")
 	sea.Name = "Sea"
 	sea.Shape = Enum.WaterShape.Ocean
@@ -371,14 +398,16 @@ function Wildwood.Sea(waves: number?): (WaterBody, WaterBody)
 	sea.ShoreWaves = true
 	sea.ShoreFollowsViewer = true
 	sea.Density = 1025
-	sea.WaveModel = Enum.WaterWaveModel.Swell
-	sea.WaveHeight = waves or 0.9
-	sea.WaveLength = 58
+	-- The wind raises the waves and the ripples on them alike: a `Swell` with no wind over it is glass.
+	sea.WaveModel = Enum.WaterWaveModel.WindSea
+	sea.WindSpeed = wind or 7
+	sea.Fetch = 40
+	sea.WaveLength = 48
 	sea.WaveDirection = 130
-	sea.WaveSpread = 150
 	sea.WaveCount = 16
-	-- Under full white, or the sun burns out the dents and folds in it.
-	sea.FoamColor = Color3.fromRGB(206, 215, 219)
+	sea.Ripples = 1.5
+	-- Under full white, or the sun burns out the dents and folds in it, and warm against the blue of the sky on it.
+	sea.FoamColor = Color3.fromRGB(216, 218, 214)
 	sea.Parent = workspace
 
 	local fresh = Instance.new("WaterBody")
@@ -391,6 +420,9 @@ function Wildwood.Sea(waves: number?): (WaterBody, WaterBody)
 	fresh.Turbidity = 0.08
 	-- Creeks are a hand or two deep: with the usual third of a metre they would be all foam.
 	fresh.ShoreFoamDepth = 0.04
+	fresh.FoamColor = sea.FoamColor
+	-- Drops are lit as if they stood in the open, and most falls here are in the shade of a wood.
+	fresh.Spray = 0.15
 	fresh.Parent = workspace
 	return sea, fresh
 end

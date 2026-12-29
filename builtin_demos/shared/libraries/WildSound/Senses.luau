@@ -175,6 +175,18 @@ local function kindOf(sample: WaterSample): string
 	return if sample.Velocity.Magnitude > 0.18 or sample.Rapids > 0.1 then "creek" else "lake"
 end
 
+-- Metres from trough to crest. A `WindSea` has them from its wind and not from `WaveHeight`, as the engine works it
+-- out for a shore: they grow with the way the wind blows, up to a sea that is fully grown.
+local function waveHeight(body: WaterBody): number
+	if body.WaveModel == Enum.WaterWaveModel.Calm then
+		return 0
+	elseif body.WaveModel == Enum.WaterWaveModel.WindSea then
+		local wind = body.WindSpeed
+		return math.min(0.0016 * wind * math.sqrt(body.Fetch * 1000 / 9.81), 0.24 * wind * wind / 9.81)
+	end
+	return body.WaveHeight
+end
+
 local function describe(sample: WaterSample, at: Vector3): Water
 	local body = sample.Body :: WaterBody
 	local length = math.max(body.WaveLength, 1)
@@ -185,7 +197,7 @@ local function describe(sample: WaterSample, at: Vector3): Water
 		Speed = sample.Velocity.Magnitude,
 		Rapids = sample.Rapids,
 		Velocity = sample.Velocity,
-		Waves = if body.WaveModel == Enum.WaterWaveModel.Calm then 0 else body.WaveHeight,
+		Waves = waveHeight(body),
 		-- Deep water: a wave of 75 metres comes every seven seconds.
 		Period = math.clamp(math.sqrt(2 * math.pi * length / 9.81), 3, 14),
 	}
@@ -475,7 +487,9 @@ function Senses.ReadLayers()
 	waysOld = true
 	rules = {}
 	for _, child in world.Terrain:GetChildren() do
-		if child:IsA("TerrainLayer") then
+		-- No script is told where the patches of a layer lie, nor which ground is under trees. So one that covers half
+		-- or less of its ground has no say.
+		if child:IsA("TerrainLayer") and child.Cover > 0.5 and child.UnderTrees <= 0 then
 			local each = child :: TerrainLayer
 			table.insert(rules, {
 				Index = each.Index,

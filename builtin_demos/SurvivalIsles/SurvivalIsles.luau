@@ -207,8 +207,8 @@ end
 local function blow()
 	local wind = set("Wind")
 	wood.Wind = 0.4 + 2.2 * wind
-	sea.WaveHeight = 0.35 + 2 * wind
-	sea.WaveLength = 40 + 50 * wind
+	sea.WindSpeed = 3.5 + 11.5 * wind
+	sea.WaveLength = 36 + 28 * wind
 	wood.Season = set("Season")
 	for _, layer in others do
 		layer.Wind, layer.Season = wood.Wind, wood.Season
