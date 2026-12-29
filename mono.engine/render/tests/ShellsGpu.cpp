@@ -440,6 +440,26 @@ TEST_CASE("pieces found ahead are the pieces the slices show", "[render][gpu][.]
 		"spacing=0.12;root=0.05,0.15,0.03;tip=0.3,0.6,0.1";
 	scene::ScatterStyle parsed;
 	REQUIRE(scene::ParseScatterStyle(LEAVES, parsed));
+	// A letter F with a foot under one end: it has no side that is like another one, so a drawing that
+	// is mirrored or turned by either way shows. It is not turned, and its top is up the ball.
+	parsed = {};
+	parsed.Masks = {scene::MakeMask("Letter", 20, 6, [](float x, float y, float z) {
+		if (z < 0.35f) return x < -0.3f && x > -0.8f && y < -0.3f && y > -0.8f;
+		return (x < -0.35f && x > -0.85f && std::abs(y) < 0.9f) ||
+			   (y > 0.4f && y < 0.85f && std::abs(x) < 0.85f) ||
+			   (y > -0.3f && y < 0.1f && x < 0.3f && x > -0.85f);
+	})};
+	scene::ScatterPiece &letter = parsed.Pieces.emplace_back();
+	letter.Name = "Letters", letter.Mask = "Letter";
+	letter.Numbers.Shape = float(scene::ShellShape::Custom);
+	letter.Numbers.Spacing = 0.45f, letter.Numbers.Width = 1.0f, letter.Numbers.Height = 0.7f;
+	letter.Numbers.Turn = 0.0f, letter.Numbers.Lean = 0.0f;
+	letter.Numbers.Root = {0.3f, 0.02f, 0.02f}, letter.Numbers.Tip = {0.9f, 0.1f, 0.05f};
+	const std::string LETTERS = scene::FormatScatterStyle(parsed);
+	scene::CellMask &mirrored = parsed.Masks.front();
+	for (auto row = mirrored.Solid.begin(); row != mirrored.Solid.end(); row += mirrored.Cells)
+		std::reverse(row, row + mirrored.Cells);
+	const std::string MIRRORED = scene::FormatScatterStyle(parsed);
 	std::string problem;
 	const bool good = scene::ParseScatterStyle(MIXED, parsed, &problem);
 	INFO(problem);
@@ -456,6 +476,7 @@ TEST_CASE("pieces found ahead are the pieces the slices show", "[render][gpu][.]
 		 {Worn{"leaves", LEAVES, "shells.ball", 0.0f, 0.06f},
 		  Worn{"mixed", MIXED, "shells.ball", 0.0f, 0.12f},
 		  Worn{"packed", LEAVES, "shells.packed", 0.0f, 0.06f},
+		  Worn{"letters", LETTERS, "shells.ball", 0.0f, 0.09f},
 		  Worn{"world", LEAVES, "shells.ball", 1.0f, 0.06f},
 		  Worn{"world-mixed", MIXED, "shells.packed", 1.0f, 0.12f}}) {
 		ball.Mesh = core::Name(look.Mesh);
@@ -474,6 +495,17 @@ TEST_CASE("pieces found ahead are the pieces the slices show", "[render][gpu][.]
 		CHECK(std::abs(double(stood.Covered) - double(cut.Covered)) < 0.07 * double(cut.Covered));
 		CHECK(std::abs(stood.Light - cut.Light) < 0.15 * cut.Light);
 	}
+
+	// The other way round it is plainly another drawing.
+	set("world", 0.0f);
+	ball.Mesh = core::Name("shells.ball");
+	wear(LETTERS);
+	const Shown letters = show("letters", true, false);
+	const float right = DisplayError(show("letters", false, false).Image, letters.Image);
+	wear(MIRRORED);
+	const float wrong = DisplayError(show("mirrored", false, true).Image, letters.Image);
+	INFO("letters " << right << " apart, mirrored " << wrong);
+	CHECK(wrong > right * 1.15f);
 
 	// More seats than a frame may be held up for stay with the slices.
 	set("world", 0.0f);

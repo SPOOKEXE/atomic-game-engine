@@ -16,10 +16,10 @@
 
 #include <engine/core/types/Color3.hpp>
 #include <engine/core/types/Vector3.hpp>
+#include <engine/scene/materials/CellMask.hpp>
 #include <engine/scene/materials/ShellShapes.hpp>
 #include <engine/scene/materials/StyleFields.hpp>
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -114,6 +114,8 @@ namespace engine::scene {
 		// The share of the height the bloom or the cap takes.
 		float Head = 0.45f;
 		float Spots = 0.4f;
+		// How far each block of cells is turned its own way. At 0 all stand like the drawing.
+		float Turn = 1.0f;
 		//@}
 		// Its colours.
 		//@{
@@ -145,6 +147,8 @@ namespace engine::scene {
 		std::string Name;
 		// The biome it grows in, or empty for everywhere.
 		std::string In;
+		// The mask of the stack that `ShellShape::Custom` is cut out of.
+		std::string Mask;
 		PieceNumbers Numbers;
 
 		bool operator==(const ScatterPiece &) const = default;
@@ -154,12 +158,14 @@ namespace engine::scene {
 		ScatterCommon Common;
 		std::vector<ScatterBiome> Biomes;
 		std::vector<ScatterPiece> Pieces;
+		std::vector<CellMask> Masks;
 
 		bool operator==(const ScatterStyle &) const = default;
 	};
 
 	inline constexpr size_t MAXIMUM_SCATTER_BIOMES = 12;
 	inline constexpr size_t MAXIMUM_SCATTER_PIECES = 16;
+	inline constexpr size_t MAXIMUM_SCATTER_MASKS = 8;
 	inline constexpr size_t MAXIMUM_SCATTER_NAME = 32;
 
 	std::span<const StyleField> ScatterCommonFields();
@@ -197,8 +203,18 @@ namespace engine::scene {
 	// `name`, or with the first number after it that no biome has.
 	std::string FreeBiomeName(const ScatterStyle &style, std::string_view name);
 
+	CellMask *FindMask(ScatterStyle &style, std::string_view name);
+	const CellMask *FindMask(const ScatterStyle &style, std::string_view name);
+	// The block a piece is cut out of, its own or one of the engine's, or null for the other shapes.
+	const CellMask *MaskOf(const ScatterStyle &style, const ScatterPiece &piece);
+	// `name`, or with the first number after it that no mask has.
+	std::string FreeMaskName(const ScatterStyle &style, std::string_view name);
+
 	// Edits that keep a stack whole.
 	//@{
+	bool RenameMask(ScatterStyle &style, std::string_view from, std::string_view to);
+	// Takes out a mask. Pieces that wore it are boxes.
+	bool RemoveMask(ScatterStyle &style, std::string_view name);
 	// Everything that names the biome follows.
 	bool RenameBiome(ScatterStyle &style, std::string_view from, std::string_view to);
 	// Takes out a biome with all that is in it.
@@ -236,13 +252,17 @@ namespace engine::scene {
 	// What the shader reads, four numbers a texel: `engine-scatter.glsl` unpacks it. Hidden
 	// biomes and pieces are not in it, pieces are sorted by height, and everything a biome
 	// does to what is in it is done.
+	//
+	// The first row is `SCATTER_TEXELS` wide. Under it, in as many rows as they need, lie the masks
+	// that are worn: a texel is one column of cells, with its lower sixteen layers as the bits of
+	// `x` and the upper ones as those of `y`.
 	inline constexpr uint32_t SCATTER_HEAD_TEXELS = 2;
 	inline constexpr uint32_t SCATTER_BIOME_TEXELS = 5;
-	inline constexpr uint32_t SCATTER_PIECE_TEXELS = 9;
+	inline constexpr uint32_t SCATTER_PIECE_TEXELS = 10;
 	inline constexpr uint32_t SCATTER_TEXELS = SCATTER_HEAD_TEXELS +
 											   SCATTER_BIOME_TEXELS * MAXIMUM_SCATTER_BIOMES +
 											   SCATTER_PIECE_TEXELS * MAXIMUM_SCATTER_PIECES;
-	std::array<float, SCATTER_TEXELS * 4> ScatterTexels(const ScatterStyle &style);
+	std::vector<float> ScatterTexels(const ScatterStyle &style);
 
 	// Stacks to start from, and to put into others.
 	struct ScatterPreset {

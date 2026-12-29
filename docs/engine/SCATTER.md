@@ -7,20 +7,22 @@ What grows where is a **stack of biomes**:
 
 - A **biome** is a noise that says where it lies. It can lie in another biome, which makes it a micro-biome. It can take
   what is outside that one, or join it, and it can claim ground from the biomes before it.
-- A **piece** stands in one biome. It has one of six shapes, and a dozen numbers for its form and its colours.
+- A **piece** stands in one biome. It has a shape, and a dozen numbers for its form and its colours.
+- A **mask** is a shape of your own: a block of cells that are solid or empty, painted, written down or coded.
 - Whatever a biome does to scale, amount, tallness and tint reaches everything in it, however deep. So a whole stack can
   be put into a biome of another one at a scale of its own.
 
 `builtin_demos/Biomes/Biomes.luau` shows it: a mushroom glade between mossy stones, a flower bed whose petals are
-pictures of an image graph, a forest floor, pebbles with eggs in scales, spikes and feathers, and a meadow with small
+pictures of an image graph, a forest floor, pebbles with eggs in scales, spikes, feathers, crystals and cogs, and a meadow with small
 glades in its hollows. The hedge of `builtin_demos/Fur/Fur.luau` flowers by the same means.
 
 Use [vegetation](VEGETATION.md) for plants that are walked among, cut down or lit one by one. This is for what is small,
 dense or far.
 
-## The six shapes
+## The shapes
 
-A shape is a form and not a use. The numbers and colours make it one thing or another.
+A shape is a form and not a use. The numbers and colours make it one thing or another. Six are worked out from the
+sliders, so each has many forms:
 
 | `Enum.ShellShape` | What it is | What it makes |
 |---|---|---|
@@ -30,6 +32,47 @@ A shape is a form and not a use. The numbers and colours make it one thing or an
 | `Cap` | A cap on a stem | Mushrooms, and with `head` at 1 spikes and thorns |
 | `Dome` | A lump on the ground | Pebbles, studs, cushions of moss |
 | `Scale` | One leaf over the next | Scales, feathers, shingles, dead leaves |
+
+The rest are cut out of a mask. `Box`, `Star`, `Heart`, `Crystal` and `Hoop` name masks that are made already, and
+`Custom` is one of the stack's own, which the piece names in `Mask`. All go the same way through the shader and cost the
+same.
+
+## Masks of your own
+
+A mask has 2 to 64 cells on a side and 1 to 32 layers, and a stack holds at most 8. Code one with a function that is
+asked for every cell: `x` and `y` go from -1 to 1, with `y` up the drawing, and `z` from 0 at the foot to 1 at the top.
+
+```lua
+local ring = ScatterService:CreateMask("Ring", function(x, y, z)
+	local out = math.sqrt(x * x + y * y)
+	return out < 0.9 and out > 0.5 * z
+end, 32, 12) -- cells and layers, 24 and 12 when left out
+
+local stack = {
+	Pieces = { { Name = "Rings", Mask = "Ring", Spacing = 0.2, Height = 0.8 } },
+	Masks = { ring },
+}
+```
+
+Or draw it, as layers from the foot up. A dot, a space and a 0 are empty, and a layer has as many rows as a row has
+letters:
+
+```lua
+local arrow = { Name = "Arrow", Drawing = { { "..#..", ".###.", "#####", "..#..", "..#.." } } }
+```
+
+Or paint it in the Biome Editor. Good to know:
+
+- A piece that names a `Mask` and no `Shape` is `Custom`.
+- `CreateMask` takes about a microsecond a cell: 18 ms for 40 by 40 by 10, 160 ms for the largest. So make it once, while
+  the game loads. After that a mask costs nothing more: the shape is baked like any other.
+- The drawing is stretched to the piece: `width` of its spacing across, `height` up. One layer is a flat shape.
+- Its outline is smooth and not in steps. Corners are rounded over a cell, so what is one cell wide comes out thin.
+- `turn` at 1 turns each piece its own way. At 0 all stand like the drawing: its top is up a wall, or north on level
+  ground.
+- Each column of cells may have holes in it, so a mask can overhang. It is only seen from above and aslant, though: the
+  layers of a piece lie along the ground.
+- `Add` and `Take` bring the masks along that their pieces wear.
 
 ## Put a stack on a part
 
@@ -56,7 +99,7 @@ part.MaterialInstance = glade
 
 The part's `Color` and the Material's `ColorMap` are the bare ground. Ready stacks are `Lawn`, `Meadow`,
 `Mushroom glade`, `Leaf dome`, `Mossy stone`, `Flower bed`, `Forest floor`, `Blossom`, `Pebbles`, `Dragon scales`,
-`Spikes` and `Feathers`. `GetPresets` also tells the size and height each was made for.
+`Spikes`, `Feathers`, `Geode` and `Confetti`. `GetPresets` also tells the size and height each was made for.
 
 `engine.Hedge` takes a stack in its texture `scatter` too, which then grows on top of its leaves.
 
@@ -68,6 +111,10 @@ In Studio, Windows > Render > Biome Editor, or the button Edit biomes on a Mater
   to everything in it. `Add inside` makes a micro-biome. `Stack` has the layers, and `size` and `height` of the Material.
 - **Right**, `Pieces`: the pieces, and sliders for the shape and colours of the chosen one. A shape shows only the
   sliders that mean something to it.
+- **Right**, `Masks`: the stack's own shapes. `Add` starts from an empty one or from one of the ready ones. Paint on the
+  grid with the left button and empty cells with the right one: the shown layer, it and all over it, or straight through.
+  The layer under it is dim. `Cells` and `Layers` keep the shape, and `Wear it` cuts the chosen piece out of it. Choosing
+  `Custom` for a piece makes a mask of the ready shape it had.
 - **Right**, `Presets`: the engine's stacks and yours. `Start from it` takes one as the whole stack. `Into` puts it into
   the chosen biome at a scale and an amount, and `Beside all` next to it. `Keep as yours` saves this stack, or only the
   chosen biome with all in it, to be put into others later.
@@ -89,6 +136,7 @@ In Studio, Windows > Render > Biome Editor, or the button Edit biomes on a Mater
 | `Write(stack)` | Its text, for `SetMaterialTexture("scatter", text)`. |
 | `Add(stack, other, options?)` | `stack` with `other` in it as one biome. Options: `Name`, `In`, `Scale`, `Amount`. |
 | `Take(stack, biome)` | One biome with all that is in it, as a stack. |
+| `CreateMask(name, solid, cells?, layers?)` | A mask, for the `Masks` of a stack: see above. |
 | `Sample(stack, place, up?)` | How much of each biome there is at `place`, in sizes, 0 to 1 by name. |
 | `GetBiomesAt(part, position, normal?)` | The same for a place in the world, or nil for a part without a stack. |
 
@@ -140,19 +188,23 @@ bed:SetMaterialTexture("pictures", graph:GetImage("colour"))
 
 ## The text
 
-One line. Sections are parted by `|`: first the layers, then biomes, then pieces.
+One line. Sections are parted by `|`: first the layers, then biomes, pieces and masks.
 
 ```
 scatter:layers=48|biome=Meadow;size=2;cover=0.7|biome=Clover;in=Meadow;size=0.5|piece=Grass;in=Meadow;shape=Tuft
 ```
 
 A key left out keeps the value it starts at. `in` names an earlier biome, and without it a biome or a piece is on all
-the ground. A name is letters, digits, spaces, `-` and `_`. There are at most 12 biomes and 16 pieces. It is saved,
+the ground. A name is letters, digits, spaces, `-` and `_`. There are at most 12 biomes, 16 pieces and 8 masks. It is saved,
 undone and sent like the name of a picture. A text with a fault is refused as a whole, and the log says why.
 
 In a table the fields are the same words with a capital: `groundAmount` is `GroundAmount`. `show` is a boolean there, and
 `noise`, `mix` and `shape` are members of `Enum.ShellNoise`, `Enum.ShellMix` and `Enum.ShellShape`. The name of a member
 as a string does as well.
+
+A mask is `mask=Name;cells=24;layers=12;solid=...`, and a piece wears it by `shape=Custom;mask=Name`. `solid` holds the
+cells as runs, written by `CreateMask`, `Write` or the Biome Editor. A mask of 24 by 24 by 12 takes about 500 letters and
+the largest there is at most 22 thousand.
 
 ### Layers
 
@@ -198,7 +250,8 @@ Cover is a true share: a biome at 0.3 takes three tenths of the ground it lies i
 | Key | Slider | What it does | From, to | Starts at |
 |---|---|---|---|---|
 | **Place** | | | | |
-| `shape` | Shape | A tuft of blades, a ring of leaves, a bloom on a stalk, a cap on a stem, a dome, or scales that lie over one another. | `Tuft`, `Ring`, `Bloom`, `Cap`, `Dome`, `Scale` | `Tuft` |
+| `shape` | Shape | A tuft of blades, a ring of leaves, a bloom on a stalk, a cap on a stem, a dome, scales that lie over one another, or a block of cells. | `Tuft`, `Ring`, `Bloom`, `Cap`, `Dome`, `Scale`, `Custom`, `Box`, `Star`, `Heart`, `Crystal`, `Hoop` | `Tuft` |
+| `mask` | | The mask a `Custom` piece is cut out of, by name. | | |
 | `spacing` | Spacing | How far one is from the next, in sizes. | 0.004, 4 | 0.12 |
 | `density` | Density | The share of places that hold one. | 0, 1 | 1 |
 | `gather` | Gather | 0 evenly spread, 1 in groups with bare places between. | 0, 1 | 0 |
@@ -216,6 +269,7 @@ Cover is a true share: a biome at 0.3 takes three tenths of the ground it lies i
 | `stem` | Stem | How thick the stalk is for the width. | 0, 1 | 0.18 |
 | `head` | Head | The share of the height the bloom or the cap takes. | 0.05, 1 | 0.45 |
 | `spots` | Veins and spots | How strong the veins of a leaf, the spots of a cap or the lumps of a dome are. | 0, 1 | 0.4 |
+| `turn` | Turn | How far each block of cells is turned its own way. At 0 all stand like the drawing. | 0, 1 | 1 |
 | **Colour** | | | | |
 | `root` | Root colour | At the foot of a blade, the heart of a leaf or the rim of a cap. | 0, 4 | 0.03, 0.1, 0.02 |
 | `tip` | Tip colour | And at the end or the top. | 0, 4 | 0.3, 0.5, 0.08 |
@@ -265,6 +319,7 @@ program at work on the card:
 | What | Where |
 |---|---|
 | Text, fields, edits, noise and packing | `mono.engine/scene/include/engine/scene/materials/ScatterStyle.hpp` |
+| Masks and the ready ones | `mono.engine/scene/include/engine/scene/materials/CellMask.hpp` |
 | Presets | `mono.engine/scene/src/materials/ScatterPresets.cpp` |
 | Shader | `mono.engine/resources/shaders/engine-scatter.glsl`, `mono.engine/scene/shaders/engine.Scatter.glsl` |
 | What the shader and the compute pass both read | `mono.engine/resources/shaders/engine-scatter-stack.glsl` |
@@ -280,5 +335,6 @@ A new number is one row in a table of `ScatterStyle.cpp`: the slider, the field 
 Then pack it in `ScatterTexels`, read it in the shader, run the `bindings` tool and add it to the tables above.
 `SampleBiomes` is the twin of `ReadBiomes` in the shader; a test compares them on the GPU, so change both. A rule for
 where a piece stands or how large it is belongs in `ReadScatter` and in `scatter-points.glsl`; another test compares
-their pictures. A shape belongs in `engine-scatter-shape.glsl`, which both the layers and the baked sheets are cut
-with.
+their pictures. A shape that is a formula belongs in `engine-scatter-shape.glsl`, which both the layers and the baked
+sheets are cut with. A ready mask is a member of `ShellShape`, a function in `CellMask.cpp` and a constant in
+`engine-scatter-stack.glsl`.

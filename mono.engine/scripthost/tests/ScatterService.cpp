@@ -76,11 +76,40 @@ TEST_CASE("Luau makes, mixes and asks a stack of biomes", "[scripting][scatter]"
 		end
 		assert(onPath > 20 and offPath > 80, onPath .. ' on, ' .. offPath .. ' off')
 
+		-- A shape of one's own, coded or drawn. To name it is to ask for it.
+		local asked = 0
+		local cog = scatter:CreateMask('Cog', function(x, y, z)
+			asked += 1
+			return math.sqrt(x * x + y * y) < 0.7 + 0.2 * math.cos(6 * math.atan2(y, x)) and z < 0.8
+		end, 16, 5)
+		assert(asked == 16 * 16 * 5 and cog.Name == 'Cog' and cog.Cells == 16 and cog.Layers == 5, asked)
+		local arrow = {Name = 'Arrow', Drawing = {{'.##.', '####', '.##.', '.##.'}, {'....', '.##.', '.##.', '.  0'}}}
+		local works = scatter:Read({
+			Pieces = {{Name = 'Cogs', Mask = 'Cog', Turn = 0}, {Name = 'Arrows', Shape = Enum.ShellShape.Custom, Mask = 'Arrow'}, {Name = 'Stars', Shape = Enum.ShellShape.Star}},
+			Masks = {cog, arrow},
+		})
+		assert(works.Pieces[1].Shape == Enum.ShellShape.Custom and works.Pieces[1].Mask == 'Cog' and works.Pieces[3].Mask == nil)
+		assert(works.Masks[1].Solid == cog.Solid and works.Masks[2].Cells == 4 and works.Masks[2].Layers == 2)
+		assert(scatter:Write(works) == scatter:Write(scatter:Write(works)))
+		local traced = scatter:CreateMask('Arrow', function(x, y, z)
+			local rows = arrow.Drawing[z < 0.5 and 1 or 2]
+			local column = math.floor((x + 1) * 2) + 1
+			return string.sub(rows[math.floor((1 - y) * 2) + 1], column, column) == '#'
+		end, 4, 2)
+		assert(traced.Solid == works.Masks[2].Solid, 'rows run from the top down, layers from the foot up')
+		assert(scatter:CreateMask('Usual', function() return false end).Cells == 24)
+		-- The most cells there are, with no two runs alike, still fit on a material.
+		local busy = scatter:CreateMask('Busy', function() return math.random() < 0.5 end, 64, 32)
+		local heavy = scatter:Write({Pieces = {{Name = 'P', Mask = 'Busy'}}, Masks = {busy}})
+		assert(scatter:Read(heavy).Masks[1].Solid == busy.Solid)
+
 		-- A part that wears one answers for places in the world, wherever it stands.
 		local material = Instance.new('Material')
 		material.Shader = 'engine.Scatter'
 		material.Parent = workspace
 		material:SetMaterialParameter('size', 2)
+		material:SetMaterialTexture('scatter', heavy)
+		assert(scatter:Read(material.MaterialTexture0).Masks[1].Solid == busy.Solid)
 		material:SetMaterialTexture('scatter', scatter:Write(stack))
 		local part = Instance.new('Part')
 		part.Size = Vector3.new(20, 2, 20)
@@ -99,11 +128,22 @@ TEST_CASE("Luau makes, mixes and asks a stack of biomes", "[scripting][scatter]"
 		refused("no stack named 'Medow'", scatter.Read, 'Medow')
 		refused("no field 'Covver'", scatter.Read, {Biomes = {{Name = 'A', Covver = 1}}})
 		refused('must be a Color3', scatter.Read, {Pieces = {{Name = 'A', Tip = 1}}})
-		refused("'Shape' must be an Enum.ShellShape: Tuft, Ring, Bloom, Cap, Dome, Scale", scatter.Write, {Pieces = {{Name = 'A', Shape = 1}}})
+		refused("'Shape' must be an Enum.ShellShape: Tuft, Ring, Bloom, Cap, Dome, Scale, Custom, Box, Star, Heart, Crystal, Hoop", scatter.Write, {Pieces = {{Name = 'A', Shape = 1}}})
 		refused('must be an Enum.ShellShape', scatter.Write, {Pieces = {{Name = 'A', Shape = 'tuft'}}})
 		refused('must be an Enum.ShellShape', scatter.Write, {Pieces = {{Name = 'A', Shape = Enum.ShellNoise.Cells}}})
 		refused("'Show' must be a boolean", scatter.Write, {Pieces = {{Name = 'A', Show = 'yes'}}})
 		refused('must be a list', scatter.Write, {Biomes = {Name = 'A'}})
+		refused("cut out of 'Cog', which is no mask", scatter.Write, {Pieces = {{Name = 'A', Mask = 'Cog'}}})
+		refused("two masks are called 'Cog'", scatter.Write, {Masks = {cog, cog}})
+		refused("needs a 'Drawing'", scatter.Write, {Masks = {{Name = 'A', Cells = 4}}})
+		refused("no field 'Rows'", scatter.Write, {Masks = {{Name = 'A', Rows = {}}}})
+		refused('rows of 2 letters', scatter.Write, {Masks = {{Name = 'A', Drawing = {{'##', '#'}}}}})
+		refused('the same number of rows', scatter.Write, {Masks = {{Name = 'A', Drawing = {{'##', '##'}, {'##'}}}}})
+		refused('a whole number from 2 to 64', scatter.CreateMask, 'A', function() return true end, 65)
+		refused('a whole number from 1 to 32', scatter.CreateMask, 'A', function() return true end, 8, 0.5)
+		refused('no name for a mask', scatter.CreateMask, 'a|b', function() return true end)
+		refused('must answer a boolean', scatter.CreateMask, 'A', function() return 1 end)
+		refused('oh no', scatter.CreateMask, 'A', function() error('oh no') end)
 		refused("no biome 'Sea'", scatter.Take, stack, 'Sea')
 		refused("no option named 'Skale'", scatter.Add, stack, 'Lawn', {Skale = 2})
 		refused('Vector3 expected', scatter.Sample, stack, 3)
@@ -126,6 +166,13 @@ TEST_CASE("JavaScript makes, mixes and asks a stack of biomes", "[scripting][sca
 		must(mixed.Biomes.length > 2 && stack.Biomes.length === 2, 'add');
 		must(scatter.Take(mixed, 'Path').Biomes.length === mixed.Biomes.length - 1, 'take');
 		must(scatter.Sample(stack, Vector3.new(1, 0, 1)).Meadow >= 0, 'sample');
+		const ball = scatter.CreateMask('Ball', (x, y, z) => x * x + y * y + (2 * z - 1) ** 2 < 0.8, 12, 6);
+		const worn = scatter.Read({
+			Pieces: [{Name: 'Balls', Mask: 'Ball'}, {Name: 'Bars', Mask: 'Bar'}],
+			Masks: [ball, {Name: 'Bar', Drawing: [['#.', '#.']]}],
+		});
+		must(worn.Pieces[0].Shape === Enum.ShellShape.Custom && worn.Masks[0].Solid === ball.Solid, 'mask');
+		must(worn.Masks[1].Cells === 2 && worn.Masks[1].Layers === 1, 'drawing');
 		const part = Instance.new('Part');
 		part.Parent = workspace;
 		must(scatter.GetBiomesAt(part, part.Position) == null, 'none');

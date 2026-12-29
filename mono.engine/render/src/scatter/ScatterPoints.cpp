@@ -77,7 +77,7 @@ namespace engine::render {
 		}
 	}
 
-	ScatterStack ScatterStack::Of(const std::array<float, scene::SCATTER_TEXELS * 4> &texels) {
+	ScatterStack ScatterStack::Of(std::span<const float> texels) {
 		ScatterStack stack;
 		const auto biomes = uint32_t(texels[0]);
 		stack.Pieces = std::min(uint32_t(texels[1]), PIECES);

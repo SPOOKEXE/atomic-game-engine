@@ -92,7 +92,7 @@ void main() {
 		vec2 beside = ((vec2(index % SAMPLES, index / SAMPLES) + 0.5) / float(SAMPLES) - 0.5) * across;
 		vec2 off = ((inside + 0.5 + beside) / job.Tile * 2.0 - 1.0) * reach;
 		// A scale runs along x: the point says which way that is.
-		ScatterTop top = ScatterShape(p, off, large, p.Tall, scaled ? vec3(own.x, 0.5, 0.5) : own, vec2(1.0, 0.0), h, gap);
+		ScatterTop top = ScatterShape(stack, p, off, large, p.Tall, scaled ? vec3(own.x, 0.5, 0.5) : own, vec2(1.0, 0.0), h, gap);
 		vec4 worn;
 		if (top.Z < 0.0 || !Wear(p, top, 2.0 * reach / job.Tile, large, worn)) continue;
 		if (job.Look != 0) {

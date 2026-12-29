@@ -220,12 +220,13 @@ namespace engine::render {
 		entry.Used = StrandClock;
 		std::string problem;
 		std::vector<float> texels;
+		uint32_t width = 0;
 		if (scene::IsScatterStyle(name.Text())) {
 			scene::ScatterStyle stack;
 			if (scene::ParseScatterStyle(name.Text(), stack, &problem)) {
-				const auto packed = scene::ScatterTexels(stack);
-				texels.assign(packed.begin(), packed.end());
-				entry.Stack = ScatterStack::Of(packed);
+				texels = scene::ScatterTexels(stack);
+				width = scene::SCATTER_TEXELS;
+				entry.Stack = ScatterStack::Of(texels);
 				entry.Style.Layers = stack.Common.Layers;
 				entry.Style.LayerCurve = stack.Common.LayerCurve;
 				entry.Style.Fins = stack.Common.Fins;
@@ -233,19 +234,21 @@ namespace engine::render {
 		} else if (scene::ParseStrandStyle(name.Text(), entry.Style, &problem)) {
 			const auto packed = scene::StrandTexels(entry.Style);
 			texels.assign(packed.begin(), packed.end());
+			width = static_cast<uint32_t>(texels.size() / 4);
 		}
 		if (texels.empty()) {
 			ENGINE_WARN("render: style refused: {}", problem);
 			return entry;
 		}
-		const auto width = static_cast<uint32_t>(texels.size() / 4);
+		const auto height = static_cast<uint32_t>(texels.size() / 4) / width;
 		const auto bytes = static_cast<uint32_t>(texels.size() * sizeof(float));
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
 		info.format = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
 		info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
 		info.width = width;
-		info.height = info.layer_count_or_depth = info.num_levels = 1;
+		info.height = height;
+		info.layer_count_or_depth = info.num_levels = 1;
 		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
 		const SDL_GPUTransferBufferCreateInfo staging{
 			.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, .size = bytes, .props = 0
@@ -263,11 +266,12 @@ namespace engine::render {
 		}
 		if (command != nullptr) {
 			SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
-			const SDL_GPUTextureTransferInfo from{transfer, 0, width, 1};
+			const SDL_GPUTextureTransferInfo from{transfer, 0, width, height};
 			SDL_GPUTextureRegion to{};
 			to.texture = texture;
 			to.w = width;
-			to.h = to.d = 1;
+			to.h = height;
+			to.d = 1;
 			gpu::UploadTexture(copy, &from, &to, false, bytes, "styles");
 			SDL_EndGPUCopyPass(copy);
 			SDL_SubmitGPUCommandBuffer(command);

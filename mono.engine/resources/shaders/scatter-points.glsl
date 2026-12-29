@@ -223,6 +223,11 @@ void main() {
 					vec2 down = ScatterDown(normal, level, right, ahead), stray = fract(own * 7.0 + more).yz - 0.5;
 					vec2 way = down + stray * p.Lean * 1.6 + 1e-4;
 					turn = atan(way.y, way.x) / 6.2832 + 1.0;
+				} else if (ScatterMasked(p.Shape)) {
+					vec3 right, ahead;
+					ScatterFrame(normal, right, ahead);
+					vec2 way = ScatterMaskWay(p, normal, level, right, ahead, fract(own.x * 7.0 + more.x));
+					turn = atan(way.y, way.x) / 6.2832 + 1.0;
 				}
 				uint variant = uint(more.z * 97.0) % SCATTER_SHAPE_VARIANTS;
 				points.rows[slot * 2u] = uvec4(floatBitsToUint(rest), packSnorm2x16(Octahedral(stands)));

@@ -1986,18 +1986,44 @@ declare Png: {
 
 		out << comment
 			<< " Stacks of biomes as tables, see `docs/engine/SCATTER.md`. What is read has every\n"
-			<< comment << " field; the `Input` types may leave any out, which then has its default.\n";
+			<< comment << " field; the `Input` types may leave any out, which then has its default.\n"
+			<< (luau ? R"LUAU(--
+-- A mask is a block of cells that are solid or empty, which a piece names in `Mask`. `Solid` holds
+-- the cells as short text.
+export type ScatterMask = { Name: string, Cells: number, Layers: number, Solid: string }
+-- Drawn by hand: layers from the foot up, each as many rows as a row has letters. A dot, a space
+-- and a 0 are empty.
+export type ScatterDrawing = { Name: string, Drawing: { { string } } }
+export type ScatterMaskInput = ScatterMask | ScatterDrawing
+)LUAU"
+					 : R"TS(//
+// A mask is a block of cells that are solid or empty, which a piece names in `Mask`. `Solid` holds
+// the cells as short text.
+interface ScatterMask { Name: string; Cells: number; Layers: number; Solid: string; }
+// Drawn by hand: layers from the foot up, each as many rows as a row has letters. A dot, a space
+// and a 0 are empty.
+interface ScatterDrawing { Name: string; Drawing: string[][]; }
+type ScatterMaskInput = ScatterMask | ScatterDrawing;
+)TS");
 		for (const bool optional : {false, true}) {
 			const std::string end = optional ? "Input" : "";
 			const std::string_view head =
 				luau ? "\tName: string,\n\tIn: string?,\n" : "\tName: string;\n\tIn?: string;\n";
 			table("ScatterBiome" + end, engine::scene::BiomeFields(), optional, head);
-			table("ScatterPiece" + end, engine::scene::PieceFields(), optional, head);
+			table(
+				"ScatterPiece" + end,
+				engine::scene::PieceFields(),
+				optional,
+				std::string(head) + (luau ? "\tMask: string?,\n" : "\tMask?: string;\n")
+			);
 			const std::string lists =
 				luau ? "\tBiomes: { ScatterBiome" + end + (optional ? " }?,\n" : " },\n") +
-						   "\tPieces: { ScatterPiece" + end + (optional ? " }?,\n" : " },\n")
+						   "\tPieces: { ScatterPiece" + end + (optional ? " }?,\n" : " },\n") +
+						   "\tMasks: { ScatterMask" + end + (optional ? " }?,\n" : " },\n")
 				: optional ? "\tBiomes?: ScatterBiomeInput[];\n\tPieces?: ScatterPieceInput[];\n"
-						   : "\tBiomes: ScatterBiome[];\n\tPieces: ScatterPiece[];\n";
+							 "\tMasks?: ScatterMaskInput[];\n"
+						   : "\tBiomes: ScatterBiome[];\n\tPieces: ScatterPiece[];\n"
+							 "\tMasks: ScatterMask[];\n";
 			table("ScatterStack" + end, engine::scene::ScatterCommonFields(), optional, lists);
 		}
 		out
@@ -2023,6 +2049,16 @@ declare extern type ScatterService with
 	): ScatterStack
 	-- One biome with all that is in it, as a stack.
 	function Take(self, stack: string | ScatterStack | ScatterStackInput, biome: string): ScatterStack
+	-- A shape of your own, for the `Masks` of a stack. `solid` is asked once for each cell: `x` and
+	-- `y` are -1 to 1 with `y` up the drawing, `z` is 0 at the foot and 1 at the top. 2 to 64
+	-- `cells` on a side and 1 to 32 `layers`, 24 and 12 when left out.
+	function CreateMask(
+		self,
+		name: string,
+		solid: (x: number, y: number, z: number) -> boolean,
+		cells: number?,
+		layers: number?
+	): ScatterMask
 	-- How much of each biome there is at a place, 0 to 1. `place` is in sizes, `up` is how far the
 	-- skin faces up, 1 when left out.
 	function Sample(
@@ -2043,6 +2079,7 @@ declare interface ScatterService {
 	Write(stack: string | ScatterStackInput): string;
 	Add(stack: string | ScatterStackInput, other: string | ScatterStackInput, options?: ScatterAddOptions): ScatterStack;
 	Take(stack: string | ScatterStackInput, biome: string): ScatterStack;
+	CreateMask(name: string, solid: (x: number, y: number, z: number) => boolean, cells?: number, layers?: number): ScatterMask;
 	Sample(stack: string | ScatterStackInput, place: Vector3, up?: number): Record<string, number>;
 	GetBiomesAt(part: Instance, position: Vector3, normal?: Vector3): Record<string, number> | null;
 }

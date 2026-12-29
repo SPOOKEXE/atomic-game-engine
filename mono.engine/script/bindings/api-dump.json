@@ -5469,6 +5469,7 @@
 			"name": "ScatterService",
 			"members": [
 				{"kind":"method","name":"Add","parameters":[{"name":"stack","type":"ScatterStack | ScatterStackInput | string"},{"name":"other","type":"ScatterStack | ScatterStackInput | string"},{"name":"options","type":"ScatterAddOptions?"}],"returns":"ScatterStack"},
+				{"kind":"method","name":"CreateMask","parameters":[{"name":"name","type":"string"},{"name":"solid","type":"(x: number, y: number, z: number) -> boolean"},{"name":"cells","type":"number?"},{"name":"layers","type":"number?"}],"returns":"ScatterMask"},
 				{"kind":"method","name":"GetBiomesAt","parameters":[{"name":"part","type":"Instance"},{"name":"position","type":"Vector3"},{"name":"normal","type":"Vector3?"}],"returns":"{ [string]: number }?"},
 				{"kind":"method","name":"GetPresets","parameters":[],"returns":"{ScatterPreset}"},
 				{"kind":"method","name":"Read","parameters":[{"name":"stack","type":"ScatterStack | ScatterStackInput | string"}],"returns":"ScatterStack"},
@@ -7243,7 +7244,13 @@
 				{"name":"Bloom","value":2},
 				{"name":"Cap","value":3},
 				{"name":"Dome","value":4},
-				{"name":"Scale","value":5}
+				{"name":"Scale","value":5},
+				{"name":"Custom","value":6},
+				{"name":"Box","value":7},
+				{"name":"Star","value":8},
+				{"name":"Heart","value":9},
+				{"name":"Crystal","value":10},
+				{"name":"Hoop","value":11}
 			]
 		},
 		{
@@ -10042,6 +10049,26 @@
 			]
 		},
 		{
+			"name": "ScatterDrawing",
+			"fields": [
+				{"name":"Drawing","type":"{{string}}"},
+				{"name":"Name","type":"string"}
+			]
+		},
+		{
+			"name": "ScatterMask",
+			"fields": [
+				{"name":"Cells","type":"number"},
+				{"name":"Layers","type":"number"},
+				{"name":"Name","type":"string"},
+				{"name":"Solid","type":"string"}
+			]
+		},
+		{
+			"name": "ScatterMaskInput",
+			"type": "ScatterDrawing | ScatterMask"
+		},
+		{
 			"name": "ScatterPiece",
 			"fields": [
 				{"name":"Count","type":"number"},
@@ -10054,6 +10081,7 @@
 				{"name":"In","type":"string?"},
 				{"name":"Leaf","type":"number"},
 				{"name":"Lean","type":"number"},
+				{"name":"Mask","type":"string?"},
 				{"name":"Name","type":"string"},
 				{"name":"Picture","type":"number"},
 				{"name":"Point","type":"number"},
@@ -10068,6 +10096,7 @@
 				{"name":"Stalk","type":"Color3"},
 				{"name":"Stem","type":"number"},
 				{"name":"Tip","type":"Color3"},
+				{"name":"Turn","type":"number"},
 				{"name":"Uneven","type":"number"},
 				{"name":"Vary","type":"number"},
 				{"name":"Width","type":"number"}
@@ -10086,6 +10115,7 @@
 				{"name":"In","type":"string?"},
 				{"name":"Leaf","type":"number?"},
 				{"name":"Lean","type":"number?"},
+				{"name":"Mask","type":"string?"},
 				{"name":"Name","type":"string"},
 				{"name":"Picture","type":"number?"},
 				{"name":"Point","type":"number?"},
@@ -10100,6 +10130,7 @@
 				{"name":"Stalk","type":"Color3?"},
 				{"name":"Stem","type":"number?"},
 				{"name":"Tip","type":"Color3?"},
+				{"name":"Turn","type":"number?"},
 				{"name":"Uneven","type":"number?"},
 				{"name":"Vary","type":"number?"},
 				{"name":"Width","type":"number?"}
@@ -10120,6 +10151,7 @@
 				{"name":"Fins","type":"number"},
 				{"name":"LayerCurve","type":"number"},
 				{"name":"Layers","type":"number"},
+				{"name":"Masks","type":"{ScatterMask}"},
 				{"name":"Pieces","type":"{ScatterPiece}"},
 				{"name":"Seed","type":"number"},
 				{"name":"Shade","type":"number"}
@@ -10132,6 +10164,7 @@
 				{"name":"Fins","type":"number?"},
 				{"name":"LayerCurve","type":"number?"},
 				{"name":"Layers","type":"number?"},
+				{"name":"Masks","type":"{ScatterDrawing | ScatterMask}?"},
 				{"name":"Pieces","type":"{ScatterPieceInput}?"},
 				{"name":"Seed","type":"number?"},
 				{"name":"Shade","type":"number?"}

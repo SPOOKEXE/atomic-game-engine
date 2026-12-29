@@ -288,10 +288,12 @@ TEST_CASE("the Biome Editor writes a drag as one edit and nests stacks", "[studi
 			std::string(window->Name).find("/board_") != std::string::npos)
 			right = window;
 	REQUIRE(right != nullptr);
-	// Every place down the board's left edge, until the stack has grown.
-	for (float y = right->Pos.y + 200.0f; y < right->Pos.y + right->Size.y && !log.CanUndo(); y += 9.0f)
-		if (panel.Preset == "Mushroom glade" && y > right->DC.CursorStartPos.y + 240.0f)
-			panelpicture::Click(draw, {right->Pos.x + 24.0f, y});
+	// Every place down the board's left edge under the list, until the stack has grown.
+	const float row = GImGui->FontSize + GImGui->Style.ItemSpacing.y;
+	const float list = row * float(engine::scene::ScatterPresets().size() + 4);
+	for (float y = right->DC.CursorStartPos.y + list; y < right->Pos.y + right->Size.y && !log.CanUndo();
+		 y += 9.0f)
+		if (panel.Preset == "Mushroom glade") panelpicture::Click(draw, {right->Pos.x + 24.0f, y});
 	REQUIRE(log.CanUndo());
 	const size_t grown = stack().Style.Biomes.size();
 	CHECK(grown > 1);
@@ -335,6 +337,109 @@ TEST_CASE("the Biome Editor writes a drag as one edit and nests stacks", "[studi
 	CHECK(panel.Draft != nested);
 	CHECK(panel.Draft.Style.Biomes.size() == nested.Style.Biomes.size());
 	CHECK(panel.Draft.Style.Pieces == nested.Style.Pieces);
+}
+
+TEST_CASE("the Biome Editor paints a mask and cuts a piece out of it", "[studio][biomes]") {
+	using engine::scene::CellMask;
+	using engine::scene::ShellShape;
+	const OwnFolder folder("atomic-biome-masks");
+	panelpicture::Context context({1300.0f, 900.0f});
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	engine::scene::RegisterSceneClasses();
+	const auto world = editor.Universe->Create({.Name = Name("studio.biome-masks")});
+	editor.Universe->Enter(world, [](Store &store) { engine::scene::InstallServices(store); });
+	BiomeEditorProbe::Open(editor, world);
+	const auto draw = [&] { BiomeEditorProbe::Draw(editor); };
+	studio::BiomeEditorPanel &panel = BiomeEditorProbe::Panel(editor);
+
+	Entity material;
+	editor.Universe->Enter(world, [&](Store &store) {
+		material = store.CreateInstance(engine::scene::MaterialClass(), "Stones");
+		MaterialRef &row = *store.GetMutable<MaterialRef>(material);
+		row.Shader = Name(engine::scene::SCATTER_SHADER);
+		row.MaterialTexture0 =
+			Name("scatter:|piece=Steps;shape=Custom;mask=Step|piece=Bar|mask=Step;cells=8;layers=4");
+	});
+	const auto stack = [&] {
+		std::optional<ScatterMaterial> held;
+		editor.Universe->Enter(world, [&](Store &store) {
+			held = engine::scene::ScatterOf(store, material);
+		});
+		REQUIRE(held.has_value());
+		return held->Style;
+	};
+	const auto solid = [](const CellMask &mask) { return std::ranges::count(mask.Solid, 1); };
+	BiomeEditorProbe::Select(editor, world, {material});
+	for (int frame = 0; frame < 3; ++frame)
+		panelpicture::Frame(draw);
+	CHECK(panel.Mask == "Step");
+
+	// A stroke across the grid is one edit. It goes through all layers, and one of the right hand.
+	panelpicture::Click(draw, panelpicture::TabAt("Masks"));
+	panelpicture::Frame(draw);
+	const ImGuiWindow *board = nullptr;
+	for (const ImGuiWindow *const window : GImGui->Windows)
+		if (window->WasActive && std::string(window->Name).find("/right_") != std::string::npos &&
+			std::string(window->Name).find("/board_") != std::string::npos)
+			board = window;
+	REQUIRE(board != nullptr);
+	studio::CommandLog &log = BiomeEditorProbe::Log(editor);
+	CHECK_FALSE(log.CanUndo());
+	const float side = board->ContentRegionRect.GetWidth();
+	// The grid is as high as it is wide, and one row of buttons is under it.
+	const ImVec2 left{board->Pos.x + side * 0.1f, board->DC.CursorMaxPos.y - 30.0f - side * 0.5f};
+	Press(draw, left, {left.x + side * 0.75f, left.y});
+	REQUIRE(log.CanUndo());
+	const CellMask painted = stack().Masks.at(0);
+	CHECK(solid(painted) >= 6 * 4);
+	CHECK(solid(painted) <= 8 * 4);
+	CHECK(solid(painted) % 4 == 0);
+	panelpicture::SavePanelPicture("biome-editor masks");
+	REQUIRE(log.Undo());
+	CHECK(solid(stack().Masks.at(0)) == 0);
+	CHECK_FALSE(log.CanUndo());
+
+	// How far the brush goes through, and strokes that leave the grid.
+	panel.Draft.Style = stack();
+	panel.Settle();
+	panel.MaskLayer = 1;
+	const auto mask = [&]() -> CellMask & { return *engine::scene::FindMask(panel.Draft.Style, panel.Mask); };
+	panel.Reach = studio::MaskReach::Layer;
+	panel.PaintMask({-900.0f, 2.5f}, {900.0f, 2.5f}, true);
+	CHECK(solid(mask()) == 8);
+	CHECK(mask().Solid[mask().At(0, 2, 1)] == 1);
+	panel.Reach = studio::MaskReach::Up;
+	panel.PaintMask({3.5f, 3.5f}, {3.5f, 3.5f}, true);
+	CHECK(solid(mask()) == 8 + 3);
+	panel.Reach = studio::MaskReach::All;
+	panel.PaintMask({0.0f, 0.0f}, {7.9f, 7.9f}, true);
+	// The diagonal crosses the row once and the cell three layers high.
+	CHECK(solid(mask()) == 8 + 3 + 8 * 4 - 1 - 3);
+	for (float row = 0.5f; row < 8.0f; ++row)
+		panel.PaintMask({0.5f, row}, {7.5f, row}, false);
+	CHECK(solid(mask()) == 0);
+	panel.PaintMask({-3.0f, -3.0f}, {-1.0f, 99.0f}, true);
+	CHECK(solid(mask()) == 0);
+
+	// A piece that asks for one and has none gets the first, or a box where the stack has none.
+	panel.Draft.Style.Pieces[1].Numbers.Shape = float(ShellShape::Custom);
+	panel.Settle();
+	CHECK(panel.Draft.Style.Pieces[1].Mask == "Step");
+	CHECK(engine::scene::RemoveMask(panel.Draft.Style, "Step"));
+	panel.Settle();
+	CHECK(panel.Mask.empty());
+	panel.Draft.Style.Pieces[1].Numbers.Shape = float(ShellShape::Custom);
+	panel.Settle();
+	REQUIRE(panel.Draft.Style.Masks.size() == 1);
+	CHECK(panel.Draft.Style.Masks[0].Solid == engine::scene::StockMask(ShellShape::Box)->Solid);
+	CHECK(engine::scene::CheckScatterStyle(panel.Draft.Style));
+	const CellMask heart = *engine::scene::StockMask(ShellShape::Heart);
+	while (panel.Draft.Style.Masks.size() < engine::scene::MAXIMUM_SCATTER_MASKS)
+		CHECK(panel.AddMask("Heart", heart) == panel.Mask);
+	CHECK(panel.AddMask("Heart", heart).empty());
+	CHECK_FALSE(panel.Status.empty());
+	CHECK(engine::scene::CheckScatterStyle(panel.Draft.Style));
 }
 
 TEST_CASE("the Biome Editor pictures its presets", "[studio][biomes][gpu][.]") {

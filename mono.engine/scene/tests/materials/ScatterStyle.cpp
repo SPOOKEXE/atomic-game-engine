@@ -4,10 +4,13 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <numeric>
 #include <set>
+#include <span>
 #include <string>
+#include <vector>
 
 TEST_SUITE_ID("engine.scene.scatterstyle")
 
@@ -108,6 +111,18 @@ TEST_CASE(
 			 "scatter:|piece=P;tip=1,2",
 			 "scatter:|piece=P;tip=1,2,3,4",
 			 "scatter:|biome=A=B",
+			 "scatter:|piece=P;shape=Custom",
+			 "scatter:|piece=P;mask=Cog",
+			 "scatter:|mask=|piece=P",
+			 "scatter:|mask=Cog;cells=4;layers=1|mask=Cog;cells=4;layers=1",
+			 "scatter:|mask=Cog;cells=4;layers=1;solid=B!",
+			 // A cell more than it has, a run that goes on past the text, and one past every number.
+			 "scatter:|mask=Cog;cells=4;layers=1;solid=ARA",
+			 "scatter:|mask=Cog;cells=4;layers=1;solid=g",
+			 "scatter:|mask=Cog;cells=4;layers=1;solid=________________",
+			 // Plain cells of another number, and with a letter that is no digit.
+			 "scatter:|mask=Cog;cells=4;layers=1;solid=.AA",
+			 "scatter:|mask=Cog;cells=4;layers=1;solid=.A!A",
 		 }) {
 		problem.clear();
 		INFO(wrong);
@@ -294,4 +309,152 @@ TEST_CASE("a stack goes into a stack at its own scale and comes out again", "[sc
 		CHECK(height <= last);
 		last = height;
 	}
+}
+
+TEST_CASE("a mask survives its text, its size and the stacks it goes into", "[scene][material]") {
+	// The engine's own: something is solid, something is not, and none touches the edge of its cell.
+	size_t stock = 0;
+	for (int member = 0; member <= int(ShellShape::Hoop); ++member) {
+		const auto shape = static_cast<ShellShape>(member);
+		const CellMask *const mask = StockMask(shape);
+		CHECK((mask != nullptr) == (IsMasked(shape) && shape != ShellShape::Custom));
+		if (mask == nullptr) continue;
+		++stock;
+		INFO(mask->Name);
+		const size_t solid = size_t(std::ranges::count(mask->Solid, 1));
+		CHECK(solid > mask->Solid.size() / 10);
+		CHECK(solid < mask->Solid.size() * 9 / 10);
+		size_t edge = 0;
+		for (uint32_t layer = 0; layer < mask->Layers; ++layer)
+			for (uint32_t cell = 0; cell < mask->Cells; ++cell)
+				edge += mask->Solid[mask->At(cell, 0, layer)] + mask->Solid[mask->At(0, cell, layer)];
+		CHECK(edge == 0);
+		CellMask again = EmptyMask(mask->Name, mask->Cells, mask->Layers);
+		REQUIRE(ReadMaskCells(WriteMaskCells(*mask), again));
+		CHECK(again == *mask);
+	}
+	CHECK(stock == 5);
+	// The point of a heart is down the drawing, and its two lobes are up.
+	const CellMask &heart = *StockMask(ShellShape::Heart);
+	const auto wide = [&](uint32_t row) {
+		uint32_t count = 0;
+		for (uint32_t column = 0; column < heart.Cells; ++column)
+			count += heart.Solid[heart.At(column, row, 0)];
+		return count;
+	};
+	CHECK(wide(heart.Cells / 4) > wide(heart.Cells * 3 / 4));
+
+	// A step in one corner, so every axis is told from the others.
+	const auto step = [](float x, float y, float z) { return x > 0.0f && y > 0.0f && z < 0.5f; };
+	const CellMask made = MakeMask("Step", 8, 4, step);
+	CHECK(std::ranges::count(made.Solid, 1) == 4 * 4 * 2);
+	CHECK(made.Solid[made.At(7, 0, 0)] == 1);
+	CHECK(made.Solid[made.At(7, 7, 0)] == 0);
+	CHECK(made.Solid[made.At(0, 0, 0)] == 0);
+	CHECK(made.Solid[made.At(7, 0, 3)] == 0);
+	CHECK(ResizeMask(made, 32, 16) == MakeMask("Step", 32, 16, step));
+	CHECK(ResizeMask(ResizeMask(made, 32, 16), 8, 4) == made);
+	const CellMask least = EmptyMask("Least", 0, 0), most = EmptyMask("Most", 999, 999);
+	CHECK(least.Cells == CellMask::LEAST_CELLS);
+	CHECK(least.Layers == 1);
+	CHECK(most.Solid.size() == size_t(64) * 64 * 32);
+	// Any cells at all, however long their runs are.
+	uint32_t draw = 7;
+	const CellMask noisy = MakeMask("Noisy", 33, 17, [&](float x, float, float z) {
+		draw = draw * 1664525u + 1013904223u;
+		return x < 0.0f ? z > 0.3f : (draw >> 28) < 5;
+	});
+
+	// However busy it is, the text is no longer than its cells need.
+	CellMask busy = MakeMask("Busy", 64, 32, [&](float, float, float) {
+		draw = draw * 1664525u + 1013904223u;
+		return (draw >> 28) < 8;
+	});
+	const std::string plain = WriteMaskCells(busy);
+	CHECK(plain.size() == 1 + (busy.Solid.size() + 5) / 6);
+	CellMask read = EmptyMask("Busy", 64, 32);
+	REQUIRE(ReadMaskCells(plain, read));
+	CHECK(read == busy);
+
+	ScatterStyle style;
+	style.Masks = {made, noisy, most};
+	style.Biomes = {{"Field", "", {}}, {"Yard", "", {}}};
+	style.Pieces.resize(4);
+	const auto wear = [&](size_t at, const char *name, const char *in, const char *mask, float height) {
+		style.Pieces[at].Name = name;
+		style.Pieces[at].In = in;
+		style.Pieces[at].Mask = mask;
+		style.Pieces[at].Numbers.Shape = float(ShellShape::Custom);
+		style.Pieces[at].Numbers.Height = height;
+	};
+	wear(0, "Steps", "Yard", "Step", 0.9f);
+	wear(1, "More", "Yard", "Step", 0.8f);
+	wear(2, "Noise", "Field", "Noisy", 0.7f);
+	style.Pieces[3].Name = "Box";
+	style.Pieces[3].Numbers.Shape = float(ShellShape::Box);
+	style.Pieces[3].Numbers.Height = 0.6f;
+	std::string problem;
+	REQUIRE(CheckScatterStyle(style, &problem));
+	ScatterStyle again;
+	REQUIRE(ParseScatterStyle(FormatScatterStyle(style), again, &problem));
+	CHECK(again == style);
+
+	// Each worn mask is in the texture once, whoever wears it, and one that nobody wears is not.
+	const std::vector<float> texels = ScatterTexels(style);
+	const size_t rows = texels.size() / (SCATTER_TEXELS * 4);
+	CHECK(rows == 1 + made.Cells + noisy.Cells + StockMask(ShellShape::Box)->Cells);
+	const auto look = [&](size_t piece) {
+		const size_t at = 4 * (SCATTER_HEAD_TEXELS + MAXIMUM_SCATTER_BIOMES * SCATTER_BIOME_TEXELS +
+							   piece * SCATTER_PIECE_TEXELS + 9);
+		return std::span(texels).subspan(at, 4);
+	};
+	CHECK(look(0)[0] == look(1)[0]);
+	const CellMask *const worn[] = {&made, &made, &noisy, StockMask(ShellShape::Box)};
+	for (size_t piece = 0; piece < 4; ++piece) {
+		const CellMask &mask = *worn[piece];
+		CHECK(look(piece)[1] == float(mask.Cells));
+		CHECK(look(piece)[2] == float(mask.Layers));
+		size_t wrong = 0;
+		for (uint32_t layer = 0; layer < mask.Layers; ++layer)
+			for (uint32_t row = 0; row < mask.Cells; ++row)
+				for (uint32_t column = 0; column < mask.Cells; ++column) {
+					const size_t at = ((size_t(look(piece)[0]) + row) * SCATTER_TEXELS + column) * 4;
+					const auto bits = uint32_t(texels[at + layer / 16]);
+					wrong += ((bits >> (layer % 16)) & 1) != mask.Solid[mask.At(column, row, layer)];
+				}
+		CHECK(wrong == 0);
+	}
+
+	// A biome takes along what its pieces wear. A stack that has the same mask shares it, and one
+	// with another of that name keeps both.
+	const ScatterStyle yard = TakeBiome(style, "Yard");
+	REQUIRE(yard.Masks.size() == 1);
+	CHECK(yard.Masks[0] == made);
+	ScatterStyle host = yard;
+	CHECK(AddStack(host, yard, "Copy", "") == "Copy");
+	CHECK(host.Masks.size() == 1);
+	host.Masks[0].Solid[0] ^= 1;
+	CHECK(AddStack(host, yard, "Other", "") == "Other");
+	REQUIRE(host.Masks.size() == 2);
+	CHECK(host.Pieces.back().Mask == host.Masks[1].Name);
+	CHECK(host.Pieces.front().Mask == "Step");
+	CHECK(CheckScatterStyle(host));
+	const ScatterStyle before = host;
+	while (host.Masks.size() < MAXIMUM_SCATTER_MASKS)
+		host.Masks.push_back(EmptyMask(FreeMaskName(host, "Step"), 4, 1));
+	CHECK(CheckScatterStyle(host));
+	CHECK(AddStack(host, TakeBiome(style, "Field"), "Third", "", 1.0f, 1.0f, &problem).empty());
+	CHECK_FALSE(problem.empty());
+	CHECK(host.Pieces == before.Pieces);
+
+	CHECK_FALSE(RenameMask(style, "Step", "Noisy"));
+	CHECK_FALSE(RenameMask(style, "Step", "a|b"));
+	CHECK(RenameMask(style, "Step", "Stair"));
+	CHECK(style.Pieces[1].Mask == "Stair");
+	CHECK(RemoveMask(style, "Stair"));
+	CHECK_FALSE(RemoveMask(style, "Stair"));
+	CHECK(style.Pieces[0].Mask.empty());
+	CHECK(style.Pieces[0].Numbers.Shape == float(ShellShape::Box));
+	CHECK(style.Pieces[2].Mask == "Noisy");
+	CHECK(CheckScatterStyle(style));
 }

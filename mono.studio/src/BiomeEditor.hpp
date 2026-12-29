@@ -1,8 +1,9 @@
 #pragma once
 
 // The Biome Editor: a window that mixes a stack of biomes. The picture is in the middle, the
-// biomes with their noises on its left, the pieces and the presets on its right, and every number
-// is a slider. A stack can be put into any biome of another one, at its own scale.
+// biomes with their noises on its left, the pieces, the masks they are cut out of and the presets on
+// its right, and every number is a slider. A stack can be put into any biome of another one, at its
+// own scale, and a mask is painted layer by layer.
 //
 // @tier L12 · client
 
@@ -34,6 +35,8 @@ namespace studio {
 	bool WriteBiomePresets(const std::vector<BiomePreset> &presets, std::string &error);
 
 	enum class BiomeShape : uint8_t { Ground, Ball, Block };
+	// Which layers of a mask the brush goes through: the one that is shown, it and all over it, or all.
+	enum class MaskReach : uint8_t { Layer, Up, All };
 
 	struct BiomeEditorPanel : ShellPicture {
 		BiomeEditorPanel();
@@ -52,6 +55,15 @@ namespace studio {
 		std::string Biome;
 		size_t Piece = 0;
 		std::string Preset;
+		// The mask that is painted, by name, and the layer of it that is shown.
+		std::string Mask;
+		uint32_t MaskLayer = 0;
+		MaskReach Reach = MaskReach::All;
+		// The mask as it was before a slider of its size was held, so going back brings all back.
+		engine::scene::CellMask MaskBefore;
+		// Where the brush was a frame ago, and whether the Masks tab is to come to the front.
+		ImVec2 BrushAt;
+		bool ShowMasks = false;
 		// The name in its box while somebody types.
 		std::string Named;
 		std::string Status;
@@ -69,8 +81,13 @@ namespace studio {
 		uint64_t MapKey = 0;
 		std::vector<ImU32> MapCells;
 
-		// Keeps what is chosen in the stack.
+		// Keeps what is chosen in the stack, and every custom piece on a mask.
 		void Settle();
+		// A new mask, or an empty text when the stack holds no more. `like` gives its cells.
+		std::string AddMask(std::string_view name, const engine::scene::CellMask &like);
+		// Makes the cells of the chosen mask solid or empty on a line, as far as `Reach` goes. Rows count
+		// from the top down.
+		void PaintMask(ImVec2 from, ImVec2 to, bool solid);
 		// Lays the stack elsewhere by new seeds.
 		void Shuffle();
 		// Puts a stack into the chosen biome, or on all the ground.

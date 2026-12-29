@@ -9,7 +9,8 @@ namespace engine::scene {
 	namespace {
 		constexpr std::string_view SCATTER_PREFIX = "scatter:";
 		// What the sections of the text start with, and how a section says what it lies in.
-		constexpr std::string_view BIOME_SECTION = "biome", PIECE_SECTION = "piece", IN_KEY = "in";
+		constexpr std::string_view BIOME_SECTION = "biome", PIECE_SECTION = "piece", MASK_SECTION = "mask",
+								   IN_KEY = "in", MASK_KEY = "mask", SOLID_KEY = "solid";
 
 		template <class T>
 		constexpr bool SCATTER_FLOATS = std::is_trivially_copyable_v<T> && sizeof(T) % sizeof(float) == 0;
@@ -131,7 +132,7 @@ namespace engine::scene {
 		constexpr StyleField PIECE_FIELDS[] = {
 			Choose(SHAPES,
 			{"shape", "Shape", "Place",
-			 "A tuft of blades, a ring of leaves, a bloom on a stalk, a cap on a stem, a dome, or scales that lie over one another",
+			 "A tuft of blades, a ring of leaves, a bloom on a stalk, a cap on a stem, a dome, scales that lie over one another, or a block of cells",
 			 PIECE_AT(Shape)}),
 			{"spacing", "Spacing", "Place",
 			 "How far one is from the next, in sizes",
@@ -155,7 +156,7 @@ namespace engine::scene {
 			{"uneven", "Uneven", "Form",
 			 "How much they differ in size",
 			 PIECE_AT(Uneven), 1, 0.0f, 1.0f},
-			Only({Tuft, Ring, Bloom, Cap, Scale},
+			Only({Tuft, Ring, Bloom, Cap, Scale, Custom, Box, Star, Heart, Crystal, Hoop},
 			{"lean", "Lean", "Form",
 			 "How far each leans its own way. Blades of a tuft fall apart by it",
 			 PIECE_AT(Lean), 1, 0.0f, 1.0f}),
@@ -191,6 +192,10 @@ namespace engine::scene {
 			{"spots", "Veins and spots", "Form",
 			 "How strong the veins of a leaf, the spots of a cap or the lumps of a dome are",
 			 PIECE_AT(Spots), 1, 0.0f, 1.0f}),
+			Only({Custom, Box, Star, Heart, Crystal, Hoop},
+			{"turn", "Turn", "Form",
+			 "How far each is turned its own way. At 0 all stand like the drawing",
+			 PIECE_AT(Turn), 1, 0.0f, 1.0f}),
 
 			{"root", "Root colour", "Colour",
 			 "At the foot of a blade, the heart of a leaf or the rim of a cap",
@@ -218,6 +223,16 @@ namespace engine::scene {
 			{"show", "Shown", "Colour",
 			 "0 leaves it out",
 			 PIECE_AT(Show), 1, 0.0f, 1.0f, StyleKind::Switch},
+		};
+		// The numbers of a mask as they stand in the text. Its cells are read by themselves.
+		struct MaskNumbers {
+			float Cells = 24.0f, Layers = 12.0f;
+		};
+		constexpr StyleField MASK_FIELDS[] = {
+			{"cells", "Cells", "Mask", "On a side", 0, 1,
+			 float(CellMask::LEAST_CELLS), float(CellMask::MOST_CELLS), StyleKind::Whole},
+			{"layers", "Layers", "Mask", "Over one another", 1, 1,
+			 1.0f, float(CellMask::MOST_LAYERS), StyleKind::Whole},
 		};
 		// clang-format on
 #undef COMMON_AT
@@ -430,6 +445,24 @@ namespace engine::scene {
 			return packed;
 		}
 
+		// `name`, or `usual` when that is none, with the first number after it that is free.
+		std::string FreeName(
+			std::string_view name, std::string_view usual, const std::function<bool(std::string_view)> &free
+		) {
+			std::string base(IsScatterName(name) ? name : usual);
+			if (free(base)) return base;
+			// "Clover 2" after "Clover" and after "Clover 1", not "Clover 2 2".
+			while (base.size() > 1 && base.back() >= '0' && base.back() <= '9')
+				base.pop_back();
+			while (base.back() == ' ')
+				base.pop_back();
+			base.resize(std::min(base.size(), MAXIMUM_SCATTER_NAME - 4));
+			for (int number = 2;; ++number) {
+				std::string tried = base + " " + std::to_string(number);
+				if (free(tried)) return tried;
+			}
+		}
+
 		float ScatterStep(float from, float to, float value) {
 			const float t = std::clamp((value - from) / (to - from), 0.0f, 1.0f);
 			return t * t * (3.0f - 2.0f * t);
@@ -491,6 +524,24 @@ namespace engine::scene {
 				return ScatterFail(
 					problem, "'" + piece.Name + "' grows in '" + piece.In + "', which is no biome"
 				);
+			const bool custom = static_cast<ShellShape>(piece.Numbers.Shape) == ShellShape::Custom;
+			if ((custom || !piece.Mask.empty()) && FindMask(style, piece.Mask) == nullptr)
+				return ScatterFail(
+					problem, "'" + piece.Name + "' is cut out of '" + piece.Mask + "', which is no mask"
+				);
+		}
+		if (style.Masks.size() > MAXIMUM_SCATTER_MASKS)
+			return ScatterFail(
+				problem, "a stack holds at most " + std::to_string(MAXIMUM_SCATTER_MASKS) + " masks"
+			);
+		for (const CellMask &mask : style.Masks) {
+			if (!IsScatterName(mask.Name))
+				return ScatterFail(problem, "'" + mask.Name + "' is no name for a mask");
+			if (FindMask(style, mask.Name) != &mask)
+				return ScatterFail(problem, "two masks are called '" + mask.Name + "'");
+			if (mask.Cells < CellMask::LEAST_CELLS || mask.Cells > CellMask::MOST_CELLS || mask.Layers == 0 ||
+				mask.Layers > CellMask::MOST_LAYERS || mask.Solid.size() != mask.At(0, 0, mask.Layers))
+				return ScatterFail(problem, "the mask '" + mask.Name + "' has a wrong size");
 		}
 		return true;
 	}
@@ -510,7 +561,7 @@ namespace engine::scene {
 			};
 			const size_t equals = section.find('=');
 			const std::string_view what = section.substr(0, equals);
-			if (what != BIOME_SECTION && what != PIECE_SECTION) {
+			if (what != BIOME_SECTION && what != PIECE_SECTION && what != MASK_SECTION) {
 				if (!ReadStyleFields(section, COMMON_FIELDS, StyleValues(style.Common), "a stack", problem))
 					return false;
 				continue;
@@ -531,17 +582,31 @@ namespace engine::scene {
 						&biome.In
 					))
 					return false;
+			} else if (what == MASK_SECTION) {
+				MaskNumbers numbers;
+				std::string_view solid;
+				const auto cells = [](void *to, std::string_view key, std::string_view value) {
+					if (key == SOLID_KEY) *static_cast<std::string_view *>(to) = value;
+					return key == SOLID_KEY;
+				};
+				if (!ReadStyleFields(section, MASK_FIELDS, &numbers.Cells, "a mask", problem, cells, &solid))
+					return false;
+				CellMask &mask = style.Masks.emplace_back(
+					EmptyMask(name, uint32_t(numbers.Cells), uint32_t(numbers.Layers))
+				);
+				if (!ReadMaskCells(solid, mask))
+					return ScatterFail(problem, "the cells of the mask '" + name + "' cannot be read");
 			} else {
+				const auto held = [](void *to, std::string_view key, std::string_view value) {
+					ScatterPiece &piece = *static_cast<ScatterPiece *>(to);
+					if (key == IN_KEY) piece.In = value;
+					if (key == MASK_KEY) piece.Mask = value;
+					return key == IN_KEY || key == MASK_KEY;
+				};
 				ScatterPiece &piece = style.Pieces.emplace_back();
 				piece.Name = name;
 				if (!ReadStyleFields(
-						section,
-						PIECE_FIELDS,
-						StyleValues(piece.Numbers),
-						"a piece",
-						problem,
-						inside,
-						&piece.In
+						section, PIECE_FIELDS, StyleValues(piece.Numbers), "a piece", problem, held, &piece
 					))
 					return false;
 			}
@@ -569,7 +634,13 @@ namespace engine::scene {
 		}
 		for (const ScatterPiece &piece : style.Pieces) {
 			open(PIECE_SECTION, piece.Name, piece.In);
+			if (!piece.Mask.empty()) ((text += ';') += MASK_KEY) += '=' + piece.Mask;
 			WriteStyleFields(text, PIECE_FIELDS, ScatterFloats(piece.Numbers), ScatterFloats(PIECE), true);
+		}
+		for (const CellMask &mask : style.Masks) {
+			open(MASK_SECTION, mask.Name, {});
+			text += ";cells=" + std::to_string(mask.Cells) + ";layers=" + std::to_string(mask.Layers);
+			((text += ';') += SOLID_KEY) += '=' + WriteMaskCells(mask);
 		}
 		return text;
 	}
@@ -583,19 +654,49 @@ namespace engine::scene {
 		return at < 0 ? nullptr : &style.Biomes[at];
 	}
 
+	CellMask *FindMask(ScatterStyle &style, std::string_view name) {
+		const auto found = std::ranges::find(style.Masks, name, &CellMask::Name);
+		return found == style.Masks.end() ? nullptr : &*found;
+	}
+	const CellMask *FindMask(const ScatterStyle &style, std::string_view name) {
+		const auto found = std::ranges::find(style.Masks, name, &CellMask::Name);
+		return found == style.Masks.end() ? nullptr : &*found;
+	}
+	const CellMask *MaskOf(const ScatterStyle &style, const ScatterPiece &piece) {
+		const auto shape = static_cast<ShellShape>(piece.Numbers.Shape);
+		return shape == ShellShape::Custom ? FindMask(style, piece.Mask) : StockMask(shape);
+	}
+
 	std::string FreeBiomeName(const ScatterStyle &style, std::string_view name) {
-		std::string base(IsScatterName(name) ? name : std::string_view("Biome"));
-		if (BiomeIndex(style, base) < 0) return base;
-		// "Clover 2" after "Clover" and after "Clover 1", not "Clover 2 2".
-		while (base.size() > 1 && base.back() >= '0' && base.back() <= '9')
-			base.pop_back();
-		while (base.back() == ' ')
-			base.pop_back();
-		base.resize(std::min(base.size(), MAXIMUM_SCATTER_NAME - 4));
-		for (int number = 2;; ++number) {
-			std::string tried = base + " " + std::to_string(number);
-			if (BiomeIndex(style, tried) < 0) return tried;
+		return FreeName(name, "Biome", [&](std::string_view tried) { return BiomeIndex(style, tried) < 0; });
+	}
+	std::string FreeMaskName(const ScatterStyle &style, std::string_view name) {
+		return FreeName(name, "Mask", [&](std::string_view tried) {
+			return FindMask(style, tried) == nullptr;
+		});
+	}
+
+	bool RenameMask(ScatterStyle &style, std::string_view from, std::string_view to) {
+		const std::string before(from), after(to);
+		CellMask *const mask = FindMask(style, before);
+		if (mask == nullptr || !IsScatterName(after) || FindMask(style, after) != nullptr) return false;
+		mask->Name = after;
+		for (ScatterPiece &piece : style.Pieces)
+			if (piece.Mask == before) piece.Mask = after;
+		return true;
+	}
+
+	bool RemoveMask(ScatterStyle &style, std::string_view name) {
+		const std::string gone(name);
+		if (std::erase_if(style.Masks, [&](const CellMask &mask) { return mask.Name == gone; }) == 0)
+			return false;
+		for (ScatterPiece &piece : style.Pieces) {
+			if (piece.Mask != gone) continue;
+			piece.Mask.clear();
+			if (static_cast<ShellShape>(piece.Numbers.Shape) == ShellShape::Custom)
+				piece.Numbers.Shape = static_cast<float>(ShellShape::Box);
 		}
+		return true;
 	}
 
 	bool RenameBiome(ScatterStyle &style, std::string_view from, std::string_view to) {
@@ -621,6 +722,9 @@ namespace engine::scene {
 		}
 		for (const ScatterPiece &piece : style.Pieces)
 			if (!piece.In.empty() && FindBiome(taken, piece.In) != nullptr) taken.Pieces.push_back(piece);
+		for (const CellMask &mask : style.Masks)
+			if (std::ranges::find(taken.Pieces, mask.Name, &ScatterPiece::Mask) != taken.Pieces.end())
+				taken.Masks.push_back(mask);
 		return taken;
 	}
 
@@ -732,9 +836,23 @@ namespace engine::scene {
 			named.emplace_back(biome.Name, copy.Name);
 			whole.Biomes.push_back(std::move(copy));
 		}
+		// A mask both have is one mask, and another one of the same name gets a name of its own.
+		std::vector<std::pair<std::string, std::string>> masked;
+		for (const CellMask &mask : from.Masks) {
+			const CellMask *const same = FindMask(whole, mask.Name);
+			std::string is = mask.Name;
+			if (same == nullptr || !(*same == mask)) {
+				CellMask copy = mask;
+				copy.Name = is = FreeMaskName(whole, mask.Name);
+				whole.Masks.push_back(std::move(copy));
+			}
+			masked.emplace_back(mask.Name, std::move(is));
+		}
 		for (const ScatterPiece &piece : from.Pieces) {
 			ScatterPiece copy = piece;
 			copy.In = now(piece.In);
+			for (const auto &[was, is] : masked)
+				if (piece.Mask == was) copy.Mask = is;
 			whole.Pieces.push_back(std::move(copy));
 		}
 		std::string why;
@@ -791,13 +909,14 @@ namespace engine::scene {
 		return out;
 	}
 
-	std::array<float, SCATTER_TEXELS * 4> ScatterTexels(const ScatterStyle &style) {
-		std::array<float, SCATTER_TEXELS * 4> out{};
+	std::vector<float> ScatterTexels(const ScatterStyle &style) {
+		std::vector<float> out(SCATTER_TEXELS * 4, 0.0f);
 		std::vector<int> where;
 		const std::vector<PackedBiome> biomes = PackBiomes(style, where);
 		struct PackedPiece {
 			const PieceNumbers *Numbers;
 			int In;
+			const CellMask *Mask;
 		};
 		std::vector<PackedPiece> pieces;
 		for (const ScatterPiece &piece : style.Pieces) {
@@ -805,7 +924,7 @@ namespace engine::scene {
 			if (piece.Numbers.Show < 0.5f || piece.Numbers.Density <= 0.0f || (in >= 0 && where[in] < 0))
 				continue;
 			if (pieces.size() < MAXIMUM_SCATTER_PIECES)
-				pieces.push_back({&piece.Numbers, in >= 0 ? where[in] : -1});
+				pieces.push_back({&piece.Numbers, in >= 0 ? where[in] : -1, MaskOf(style, piece)});
 		}
 		const auto height = [&](const PackedPiece &piece) {
 			const float tall = piece.In >= 0 ? biomes[piece.In].Numbers.Tall : 1.0f;
@@ -844,6 +963,27 @@ namespace engine::scene {
 				if (biomes[later].Numbers.Claim > 0.0f) chain(int(later));
 			return float(bits);
 		};
+		// Each mask that is worn, once, and the row it begins at.
+		std::vector<std::pair<const CellMask *, uint32_t>> laid;
+		const auto row = [&](const CellMask &mask) {
+			for (const auto &[held, first] : laid)
+				if (held == &mask) return float(first);
+			const auto first = static_cast<uint32_t>(out.size() / (SCATTER_TEXELS * 4));
+			laid.emplace_back(&mask, first);
+			out.resize(out.size() + size_t(SCATTER_TEXELS) * 4 * mask.Cells, 0.0f);
+			for (uint32_t down = 0; down < mask.Cells; ++down)
+				for (uint32_t across = 0; across < mask.Cells; ++across) {
+					uint32_t bits = 0;
+					for (uint32_t layer = 0; layer < mask.Layers; ++layer)
+						bits |= uint32_t(mask.Solid[mask.At(across, down, layer)] != 0) << layer;
+					put(size_t(first + down) * SCATTER_TEXELS + across,
+						float(bits & 0xffffu),
+						float(bits >> 16),
+						0.0f,
+						0.0f);
+				}
+			return float(first);
+		};
 		for (size_t at = 0; at < pieces.size(); ++at) {
 			PieceNumbers n = *pieces[at].Numbers;
 			const int in = pieces[at].In;
@@ -867,6 +1007,8 @@ namespace engine::scene {
 			put(to + 6, n.Tip.R, n.Tip.G, n.Tip.B, needed(in));
 			put(to + 7, n.Heart.R, n.Heart.G, n.Heart.B, 0.0f);
 			put(to + 8, n.Stalk.R, n.Stalk.G, n.Stalk.B, 0.0f);
+			if (const CellMask *const mask = pieces[at].Mask)
+				put(to + 9, row(*mask), float(mask->Cells), float(mask->Layers), n.Turn);
 		}
 		return out;
 	}

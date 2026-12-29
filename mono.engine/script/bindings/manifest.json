@@ -7887,7 +7887,7 @@
 		{"name": "ShapeKind", "members": ["Box", "Sphere", "Cylinder", "Hull", "Mesh", "Capsule", "PreciseConvexDecomposition"]},
 		{"name": "ShellMix", "members": ["Inside", "Outside", "Joined"]},
 		{"name": "ShellNoise", "members": ["Smooth", "Ridges", "Cells", "Spots", "Everywhere"]},
-		{"name": "ShellShape", "members": ["Tuft", "Ring", "Bloom", "Cap", "Dome", "Scale"]},
+		{"name": "ShellShape", "members": ["Tuft", "Ring", "Bloom", "Cap", "Dome", "Scale", "Custom", "Box", "Star", "Heart", "Crystal", "Hoop"]},
 		{"name": "SizeConstraint", "members": ["RelativeXY", "RelativeXX", "RelativeYY"]},
 		{"name": "SizeLimitMode", "members": ["None", "Minimum", "Maximum", "Range"]},
 		{"name": "SkyboxComputeShader", "members": ["Gradient", "Sunset", "Night", "Nebula", "Voxel"]},

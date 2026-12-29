@@ -86,15 +86,83 @@ bool ScatterStalk(vec2 off, vec2 lean, float thick, float head, float h) {
 	return h <= head && length(off - lean * s * s) < thick * (1.25 - 0.35 * s);
 }
 
+// The four columns of a block of cells around a place in it, a bit for each layer, and how much each
+// counts. Beside the block there is nothing.
+uvec4 ScatterColumns(sampler2D from, ScatterPiece p, vec2 cell, out vec4 share) {
+	ivec2 low = ivec2(floor(cell - 0.5));
+	vec2 in_ = cell - 0.5 - vec2(low);
+	share = vec4((1.0 - in_.x) * (1.0 - in_.y), in_.x * (1.0 - in_.y), (1.0 - in_.x) * in_.y, in_.x * in_.y);
+	uvec4 columns = uvec4(0u);
+	for (int index = 0; index < 4; index++) {
+		ivec2 at = low + ivec2(index & 1, index >> 1);
+		if (min(at.x, at.y) < 0 || max(at.x, at.y) >= int(p.Mask.y)) continue;
+		vec2 bits = texelFetch(from, ivec2(at.x, int(p.Mask.x) + at.y), 0).xy;
+		columns[index] = uint(bits.x) | uint(bits.y) << 16;
+	}
+	return columns;
+}
+
+// How solid a layer is there, 0 to 1. Under the foot it goes on as it stands on the ground.
+float ScatterSolid(uvec4 columns, vec4 share, int layer) {
+	return layer > 31 ? 0.0 : dot(share, vec4(columns >> uint(max(layer, 0)) & 1u));
+}
+
+float ScatterSolidAt(sampler2D from, ScatterPiece p, vec2 cell, float layer) {
+	vec4 share;
+	uvec4 columns = ScatterColumns(from, p, cell, share);
+	int low = int(floor(layer));
+	return mix(ScatterSolid(columns, share, low), ScatterSolid(columns, share, low + 1), layer - float(low));
+}
+
+// What a block of cells holds over `off`. It is solid where the cells about a place are so by more than
+// half, which rounds their corners and leaves no steps between two layers.
+ScatterTop ScatterMask(sampler2D from, ScatterPiece p, vec2 off, float reach, float tall, vec2 lean, vec2 way, float h) {
+	ScatterTop top = SCATTER_NOTHING;
+	float s = h / max(tall, 1e-5), cells = p.Mask.y, layers = p.Mask.z;
+	if (s >= 1.0) return top;
+	off -= lean * s * s;
+	vec2 at = vec2(dot(off, way), way.x * off.y - way.y * off.x) / reach * vec2(0.5, -0.5) + 0.5;
+	if (min(at.x, at.y) <= 0.0 || max(at.x, at.y) >= 1.0) return top;
+	vec4 share;
+	uvec4 columns = ScatterColumns(from, p, at * cells, share);
+	float layer = s * layers - 0.5;
+	int low = int(floor(layer));
+	float under = ScatterSolid(columns, share, low), over = ScatterSolid(columns, share, low + 1);
+	if (mix(under, over, layer - float(low)) <= 0.5) return top;
+	// Up to where it ends.
+	int next = low + 1;
+	for (; next < int(layers) && over > 0.5; next++) {
+		under = over;
+		over = ScatterSolid(columns, share, next + 1);
+	}
+	float end = float(next - 1) + clamp((under - 0.5) / max(under - over, 1e-4), 0.0, 1.0);
+	top.Z = clamp((end + 0.5) / layers * tall, h, tall);
+	top.Thick = tall;
+	// Which way it is less solid, over two cells, is out of its surface.
+	vec2 across = vec2(
+		ScatterSolidAt(from, p, at * cells + vec2(1.0, 0.0), layer) - ScatterSolidAt(from, p, at * cells - vec2(1.0, 0.0), layer),
+		ScatterSolidAt(from, p, at * cells - vec2(0.0, 1.0), layer) - ScatterSolidAt(from, p, at * cells + vec2(0.0, 1.0), layer)
+	);
+	float falls = max(ScatterSolid(columns, share, low - 1) - ScatterSolid(columns, share, low + 2), 0.1);
+	vec2 slope = across / falls * (tall / layers * 3.0) / (reach / cells * 4.0);
+	slope *= min(1.0, SCATTER_SHAPE_SLOPE / max(length(slope), 1e-5));
+	top.Slope = vec2(way.x * slope.x - way.y * slope.y, way.y * slope.x + way.x * slope.y);
+	top.Colour = mix(p.Root, p.Tip, s);
+	top.Sheet = at;
+	top.Open = mix(0.4, 1.0, s);
+	return top;
+}
+
 // What one piece of any shape but a tuft holds over `off`, metres from its foot. `down` is the way
-// scales hang, along the ground.
-ScatterTop ScatterShape(ScatterPiece p, vec2 off, float reach, float tall, vec3 own, vec2 down, float h, float gap) {
+// scales hang and the rows of a block of cells run, along the ground.
+ScatterTop ScatterShape(sampler2D from, ScatterPiece p, vec2 off, float reach, float tall, vec3 own, vec2 down, float h, float gap) {
 	ScatterTop top = SCATTER_NOTHING;
 	// Two slices thick, so that a leaf seen from the side is no comb.
 	float thick = max(gap * 2.1, reach * 0.05);
 	vec2 lean = (own.yz - 0.5) * p.Lean * reach * 0.9;
 	float far = length(off);
 	if (p.Shape == SHELL_SHAPE_RING) return ScatterRing(p, off, reach, tall, own, h, thick);
+	if (ScatterMasked(p.Shape)) return ScatterMask(from, p, off, reach, tall, lean, down, h);
 	if (p.Shape == SHELL_SHAPE_SCALE) {
 		// A leaf from its root up the slope to an end that stands off, over the next one's root.
 		vec2 x = normalize(down + (own.yz - 0.5) * p.Lean * 1.6 + 1e-4), y = vec2(-x.y, x.x);

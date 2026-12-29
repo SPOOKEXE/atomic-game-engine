@@ -22,6 +22,7 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 #include <unordered_map>
 
 namespace engine::render {
@@ -49,7 +50,7 @@ namespace engine::render {
 		// large what has to be told apart of it is, both as shares of the size.
 		std::array<float, scene::MAXIMUM_SCATTER_PIECES> Tall{}, Spacing{}, Feature{};
 
-		static ScatterStack Of(const std::array<float, scene::SCATTER_TEXELS * 4> &texels);
+		static ScatterStack Of(std::span<const float> texels);
 	};
 
 	class ScatterPoints {

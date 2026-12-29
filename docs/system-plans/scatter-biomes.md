@@ -43,6 +43,11 @@ Taken over: a biome owns plants, density and tint; the order decides, by `claim`
   `in` names an earlier one.
 - **Choices are enums.** `ShellShapes.hpp` declares each once. The text, Studio's lists and `Enum.ShellShape` in a script
   come from it, and a test holds the shader's numbers to it.
+- **A shape can be a block of cells.** `CellMask` is up to 64 by 64 cells and 32 layers. The enum's members after
+  `Custom` name blocks the engine makes from a formula, `Custom` a block of the stack's own, and the bake cuts both the
+  same way. A column of cells is one texel, its layers are bits. The surface is where the cells about a place are solid by
+  more than half, so few cells give a smooth outline. The cells lie in the stack's text, so they are saved, sent and undone
+  with it.
 - **Cover is a share of the ground.** The packer samples the noise and takes the threshold that covers
   that share, so a slider at 0.3 is three tenths whatever the noise is.
 - **Order.** For a place: each biome's noise, then mixed with the biome it lies in, then every later
@@ -78,6 +83,7 @@ Taken over: a biome owns plants, density and tint; the order decides, by `claim`
 6. `engine.Hedge` takes its flowers from a stack. A demo of a glade.
 7. Pieces found ahead by a compute pass, for `engine.Scatter`.
 8. Their shapes baked once, and one draw for each kind of piece.
+9. Masks: shapes painted, written down or coded, and the ready ones made of the same blocks.
 
 ## Risks
 

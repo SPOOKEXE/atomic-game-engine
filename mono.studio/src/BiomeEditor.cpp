@@ -25,6 +25,7 @@
 #include <studio/Commands.hpp>
 #include <studio/Config.hpp>
 #include <studio/Editor.hpp>
+#include <utility>
 
 namespace studio {
 	namespace {
@@ -34,6 +35,7 @@ namespace studio {
 		using engine::ecs::Entity;
 		using engine::ecs::NULL_ENTITY;
 		using engine::ecs::Store;
+		using engine::scene::CellMask;
 		using engine::scene::ScatterBiome;
 		using engine::scene::ScatterMaterial;
 		using engine::scene::ScatterPiece;
@@ -295,7 +297,7 @@ namespace studio {
 				panel.Piece = style.Pieces.size() - 1;
 			};
 			ImGui::BeginDisabled(style.Pieces.size() >= engine::scene::MAXIMUM_SCATTER_PIECES);
-			if (BarChip("Add", false, "A new piece in the chosen biome")) add({"Piece", panel.Biome, {}});
+			if (BarChip("Add", false, "A new piece in the chosen biome")) add({"Piece", panel.Biome, {}, {}});
 			ImGui::SameLine(0.0f, engine::ui::Scaled(4.0f));
 			ImGui::BeginDisabled(!chosen);
 			if (BarChip("Copy", false, "The same piece again")) add(style.Pieces[panel.Piece]);
@@ -322,6 +324,20 @@ namespace studio {
 			ImGui::Dummy({0.0f, engine::ui::Scaled(2.0f)});
 			engine::scene::PieceNumbers usual;
 			const auto shape = static_cast<ShellShape>(piece.Numbers.Shape);
+			if (shape == ShellShape::Custom) {
+				ImGui::SetNextItemWidth(-engine::ui::Scaled(46.0f));
+				if (ImGui::BeginCombo("##mask", ("Cut out of " + piece.Mask).c_str())) {
+					for (const CellMask &mask : style.Masks)
+						if (ImGui::Selectable(mask.Name.c_str(), mask.Name == piece.Mask))
+							piece.Mask = mask.Name;
+					ImGui::EndCombo();
+				}
+				ImGui::SameLine(0.0f, engine::ui::Scaled(4.0f));
+				if (BarChip("Edit", false, "Paints the mask this piece is cut out of")) {
+					panel.Mask = piece.Mask;
+					panel.ShowMasks = true;
+				}
+			}
 			SliderBoard board;
 			board.Fields = engine::scene::PieceFields();
 			board.Values = engine::scene::StyleValues(piece.Numbers);
@@ -330,6 +346,203 @@ namespace studio {
 				return field.Kind != StyleKind::Switch && engine::scene::StyleUses(field, shape);
 			};
 			(void)DrawSliderBoard(board);
+			// From a ready block to one's own is that block, to go on with.
+			const CellMask *const stock = engine::scene::StockMask(shape);
+			if (stock == nullptr || static_cast<ShellShape>(piece.Numbers.Shape) != ShellShape::Custom)
+				return;
+			const std::string own = panel.AddMask(stock->Name, *stock);
+			if (!own.empty()) piece.Mask = own;
+		}
+
+		// The cells of one layer to paint on, over the outline of the layer under it.
+		void DrawMaskGrid(BiomeEditorPanel &panel, const CellMask &mask) {
+			const float side = std::min(ImGui::GetContentRegionAvail().x, engine::ui::Scaled(420.0f));
+			const float cell = side / float(mask.Cells);
+			const ImVec2 from = ImGui::GetCursorScreenPos(), mouse = ImGui::GetIO().MousePos;
+			const ImVec2 at{(mouse.x - from.x) / cell, (mouse.y - from.y) / cell};
+			ImGui::InvisibleButton(
+				"##grid", {side, side}, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight
+			);
+			if (ImGui::IsItemActive()) {
+				panel.PaintMask(
+					ImGui::IsItemActivated() ? at : panel.BrushAt,
+					at,
+					ImGui::IsMouseDown(ImGuiMouseButton_Left)
+				);
+				panel.BrushAt = at;
+			}
+			ImGui::SetItemTooltip("Left paints, right empties");
+			ImDrawList &draw = *ImGui::GetWindowDrawList();
+			draw.AddRectFilled(from, {from.x + side, from.y + side}, ImGui::GetColorU32(ImGuiCol_FrameBg));
+			const ImU32 solid = ImGui::GetColorU32(ImGuiCol_Text),
+						under = ImGui::GetColorU32(ImGuiCol_Text, 0.25f);
+			const auto ink = [&](uint32_t column, uint32_t row) {
+				if (mask.Solid[mask.At(column, row, panel.MaskLayer)] != 0) return solid;
+				const bool below =
+					panel.MaskLayer > 0 && mask.Solid[mask.At(column, row, panel.MaskLayer - 1)] != 0;
+				return below ? under : ImU32(0);
+			};
+			const auto edge = [&](float start, uint32_t count) {
+				return std::floor(start + cell * float(count));
+			};
+			for (uint32_t row = 0; row < mask.Cells; ++row)
+				for (uint32_t column = 0; column < mask.Cells;) {
+					const ImU32 colour = ink(column, row);
+					uint32_t end = column + 1;
+					while (end < mask.Cells && ink(end, row) == colour)
+						++end;
+					if (colour != 0)
+						draw.AddRectFilled(
+							{edge(from.x, column), edge(from.y, row)},
+							{edge(from.x, end), edge(from.y, row + 1)},
+							colour
+						);
+					column = end;
+				}
+			if (cell < engine::ui::Scaled(5.0f)) return;
+			const ImU32 line = ImGui::GetColorU32(ImGuiCol_Border);
+			for (uint32_t count = 0; count <= mask.Cells; ++count) {
+				draw.AddLine({edge(from.x, count), from.y}, {edge(from.x, count), from.y + side}, line);
+				draw.AddLine({from.x, edge(from.y, count)}, {from.x + side, edge(from.y, count)}, line);
+			}
+		}
+
+		void DrawMaskTab(BiomeEditorPanel &panel) {
+			ScatterStyle &style = panel.Draft.Style;
+			const float near = engine::ui::Scaled(4.0f);
+			for (const CellMask &mask : style.Masks) {
+				const auto worn = std::ranges::count(style.Pieces, mask.Name, &ScatterPiece::Mask);
+				ImGui::PushID(mask.Name.c_str());
+				if (ImGui::Selectable("##mask", mask.Name == panel.Mask)) panel.Mask = mask.Name;
+				ImGui::SameLine(0.0f, 0.0f);
+				ImGui::TextUnformatted(mask.Name.c_str());
+				ImGui::SameLine();
+				ImGui::TextDisabled(
+					"%u x %u x %u, worn by %d", mask.Cells, mask.Cells, mask.Layers, int(worn)
+				);
+				ImGui::PopID();
+			}
+			ImGui::BeginDisabled(style.Masks.size() >= engine::scene::MAXIMUM_SCATTER_MASKS);
+			if (BarChip("Add", false, "A new mask, empty or like one of the ready shapes"))
+				ImGui::OpenPopup("##stock");
+			ImGui::EndDisabled();
+			if (ImGui::BeginPopup("##stock")) {
+				if (ImGui::Selectable("Empty"))
+					(void)panel.AddMask("Mask", engine::scene::EmptyMask("Mask", 24, 12));
+				for (int member = int(ShellShape::Custom) + 1;; ++member) {
+					const CellMask *const stock = engine::scene::StockMask(static_cast<ShellShape>(member));
+					if (stock == nullptr) break;
+					if (ImGui::Selectable(stock->Name.c_str())) (void)panel.AddMask(stock->Name, *stock);
+				}
+				ImGui::EndPopup();
+			}
+			panel.Settle();
+			CellMask *mask = engine::scene::FindMask(style, panel.Mask);
+			if (mask == nullptr) {
+				ImGui::TextDisabled("No mask yet. A mask is a shape of your own");
+				return;
+			}
+			ImGui::SameLine(0.0f, near);
+			ImGui::BeginDisabled(style.Masks.size() >= engine::scene::MAXIMUM_SCATTER_MASKS);
+			const bool copy = BarChip("Copy", false, "The same mask again");
+			ImGui::EndDisabled();
+			ImGui::SameLine(0.0f, near);
+			const bool remove = BarChip("Remove", false, "Pieces that wear it are boxes");
+			ImGui::SameLine(0.0f, near);
+			ImGui::BeginDisabled(panel.Piece >= style.Pieces.size());
+			if (BarChip("Wear it", false, "Cuts the chosen piece out of it") &&
+				panel.Piece < style.Pieces.size()) {
+				ScatterPiece &piece = style.Pieces[panel.Piece];
+				piece.Mask = mask->Name;
+				piece.Numbers.Shape = float(ShellShape::Custom);
+			}
+			ImGui::EndDisabled();
+			if (copy) (void)panel.AddMask(mask->Name, CellMask(*mask));
+			if (remove) (void)engine::scene::RemoveMask(style, panel.Mask);
+			if (copy || remove) panel.Settle();
+			mask = engine::scene::FindMask(style, panel.Mask);
+			if (mask == nullptr) return;
+
+			ImGui::Dummy({0.0f, engine::ui::Scaled(2.0f)});
+			NameBox(panel.Named, mask->Name, [&](const std::string &name) {
+				if (engine::scene::RenameMask(style, panel.Mask, name))
+					panel.Mask = name;
+				else
+					panel.Status = "that name is taken, or no name";
+			});
+			ImGui::Dummy({0.0f, engine::ui::Scaled(2.0f)});
+			ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x);
+			const auto whole = [](const char *id,
+								  const char *label,
+								  uint32_t &value,
+								  uint32_t least,
+								  uint32_t most,
+								  uint32_t usual,
+								  const char *help) {
+				auto number = float(value);
+				const bool changed =
+					BarSlider(id, label, number, float(least), float(most), float(usual), "%.0f", help);
+				value = std::clamp(static_cast<uint32_t>(std::round(number)), least, most);
+				return changed;
+			};
+			if (!ImGui::IsAnyItemActive()) panel.MaskBefore = *mask;
+			uint32_t cells = mask->Cells, layers = mask->Layers;
+			bool sized = whole(
+				"##cells",
+				"Cells",
+				cells,
+				CellMask::LEAST_CELLS,
+				CellMask::MOST_CELLS,
+				24,
+				"On a side. Its corners are rounded over one cell"
+			);
+			sized = whole("##layers", "Layers", layers, 1, CellMask::MOST_LAYERS, 12, "Over one another") ||
+					sized;
+			if (sized) {
+				const std::string name = mask->Name;
+				*mask = engine::scene::ResizeMask(panel.MaskBefore, cells, layers);
+				mask->Name = name;
+			}
+			uint32_t shown = std::min(panel.MaskLayer, mask->Layers - 1) + 1;
+			(void)whole(
+				"##layer",
+				"Shown layer",
+				shown,
+				1,
+				mask->Layers,
+				1,
+				"From the foot up. The one under it is dim"
+			);
+			panel.MaskLayer = shown - 1;
+			ImGui::PopItemWidth();
+
+			struct Way {
+				const char *Label, *Help;
+			};
+			static constexpr Way WAYS[] = {
+				{"This layer", "The brush paints the shown layer"},
+				{"And over it", "The brush paints the shown layer and all over it"},
+				{"All layers", "The brush paints straight through"},
+			};
+			for (size_t way = 0; way < std::size(WAYS); ++way) {
+				if (way > 0) ImGui::SameLine(0.0f, near);
+				if (BarChip(WAYS[way].Label, size_t(panel.Reach) == way, WAYS[way].Help))
+					panel.Reach = MaskReach(way);
+			}
+			DrawMaskGrid(panel, *mask);
+			const float all = float(mask->Cells);
+			if (BarChip("Clear", false, "Empties as many layers as the brush paints"))
+				for (uint32_t row = 0; row < mask->Cells; ++row)
+					panel.PaintMask({0.5f, float(row) + 0.5f}, {all - 0.5f, float(row) + 0.5f}, false);
+			ImGui::SameLine(0.0f, near);
+			ImGui::BeginDisabled(panel.MaskLayer == 0);
+			if (BarChip("As under it", false, "The shown layer becomes like the one under it") &&
+				panel.MaskLayer > 0) {
+				const size_t sheet = size_t(mask->Cells) * mask->Cells;
+				const auto under = mask->Solid.begin() + ptrdiff_t(sheet * (panel.MaskLayer - 1));
+				std::copy_n(under, sheet, under + ptrdiff_t(sheet));
+			}
+			ImGui::EndDisabled();
 		}
 
 		void DrawPresetTab(BiomeEditorPanel &panel) {
@@ -560,6 +773,51 @@ namespace studio {
 		if (engine::scene::FindBiome(style, Biome) == nullptr)
 			Biome = style.Biomes.empty() ? "" : style.Biomes.front().Name;
 		Piece = std::min(Piece, style.Pieces.empty() ? size_t(0) : style.Pieces.size() - 1);
+		for (size_t at = 0; at < style.Pieces.size(); ++at) {
+			const ScatterPiece &piece = style.Pieces[at];
+			if (static_cast<ShellShape>(piece.Numbers.Shape) != ShellShape::Custom ||
+				engine::scene::FindMask(style, piece.Mask) != nullptr)
+				continue;
+			const std::string given = style.Masks.empty()
+										  ? AddMask("Mask", *engine::scene::StockMask(ShellShape::Box))
+										  : style.Masks.front().Name;
+			Draft.Style.Pieces[at].Mask = given;
+		}
+		const CellMask *const mask = engine::scene::FindMask(style, Mask);
+		if (mask == nullptr) Mask = style.Masks.empty() ? "" : style.Masks.front().Name;
+		if (mask != nullptr) MaskLayer = std::min(MaskLayer, mask->Layers - 1);
+	}
+
+	std::string BiomeEditorPanel::AddMask(std::string_view name, const CellMask &like) {
+		std::vector<CellMask> &masks = Draft.Style.Masks;
+		if (masks.size() >= engine::scene::MAXIMUM_SCATTER_MASKS) {
+			Status = "a stack holds no more masks";
+			return {};
+		}
+		CellMask made = like;
+		made.Name = Mask = engine::scene::FreeMaskName(Draft.Style, name);
+		masks.push_back(std::move(made));
+		return Mask;
+	}
+
+	void BiomeEditorPanel::PaintMask(ImVec2 from, ImVec2 to, bool solid) {
+		CellMask *const mask = engine::scene::FindMask(Draft.Style, Mask);
+		if (mask == nullptr) return;
+		const uint32_t least = Reach == MaskReach::All ? 0 : MaskLayer;
+		const uint32_t end = Reach == MaskReach::Layer ? MaskLayer + 1 : mask->Layers;
+		const ImVec2 way{to.x - from.x, to.y - from.y};
+		const float far = std::max(std::abs(way.x), std::abs(way.y));
+		// A pointer that is nowhere stands at the least number there is.
+		if (!(far < 1e5f)) return;
+		// Two steps in a cell leave no gap in a fast stroke.
+		const int steps = int(far * 2.0f) + 1;
+		for (int step = 0; step <= steps; ++step) {
+			const float share = float(step) / float(steps);
+			const float x = std::floor(from.x + way.x * share), y = std::floor(from.y + way.y * share);
+			if (!(x >= 0.0f && y >= 0.0f && x < float(mask->Cells) && y < float(mask->Cells))) continue;
+			for (uint32_t layer = least; layer < std::min(end, mask->Layers); ++layer)
+				mask->Solid[mask->At(uint32_t(x), uint32_t(y), layer)] = solid ? 1 : 0;
+		}
 	}
 
 	void BiomeEditorPanel::Shuffle() {
@@ -733,8 +991,8 @@ namespace studio {
 		const float board =
 			std::floor(std::clamp(room.x * 0.29f, engine::ui::Scaled(215.0f), engine::ui::Scaled(640.0f)));
 		const float middle = std::max(room.x - (board + gap) * 2.0f, engine::ui::Scaled(160.0f));
-		const auto tab = [](const char *label, const auto &draw) {
-			if (!ImGui::BeginTabItem(label)) return;
+		const auto tab = [](const char *label, const auto &draw, ImGuiTabItemFlags flags = 0) {
+			if (!ImGui::BeginTabItem(label, nullptr, flags)) return;
 			ImGui::BeginChild("board", {0.0f, 0.0f});
 			draw();
 			ImGui::EndChild();
@@ -823,6 +1081,10 @@ namespace studio {
 		ImGui::BeginChild("right", {0.0f, 0.0f});
 		if (ImGui::BeginTabBar("##right")) {
 			tab("Pieces", [&] { DrawPieceTab(panel); });
+			const ImGuiTabItemFlags front = std::exchange(panel.ShowMasks, false)
+												? ImGuiTabItemFlags_SetSelected
+												: ImGuiTabItemFlags_None;
+			tab("Masks", [&] { DrawMaskTab(panel); }, front);
 			tab("Presets", [&] { DrawPresetTab(panel); });
 			ImGui::EndTabBar();
 		}

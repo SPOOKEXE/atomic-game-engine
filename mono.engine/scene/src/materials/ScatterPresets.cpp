@@ -135,6 +135,26 @@ namespace engine::scene {
 			 "|piece=Feathers;in=Down;shape=Scale;spacing=0.2;rows=4;height=1;width=1;leaf=0.5;point=0.25;cup=0.1;"
 			 "scatter=0.45;lean=0.15;uneven=0.25;spots=0.9;root=0.16,0.11,0.07;tip=0.62,0.5,0.36;vary=0.35;shine=0.15",
 			 1.0f, 0.07f},
+			{"Geode",
+			 "scatter:layers=64;shade=0.9;fins=1"
+			 "|biome=Rock;noise=Everywhere;ground=0.03,0.02,0.05;groundAmount=1"
+			 "|biome=Large;in=Rock;size=0.6;cover=0.45;edge=0.6"
+			 "|piece=Crystals;in=Large;shape=Crystal;spacing=0.15;width=1;height=1;uneven=0.7;lean=0.5;scatter=1;"
+			 "root=0.05,0.02,0.16;tip=0.5,0.3,0.9;vary=0.5;shine=0.95"
+			 "|piece=Middling crystals;in=Rock;shape=Crystal;spacing=0.09;width=1;height=0.5;uneven=0.7;lean=0.6;scatter=1;"
+			 "root=0.04,0.02,0.12;tip=0.36,0.2,0.7;vary=0.5;shine=0.95"
+			 "|piece=Small crystals;in=Rock;shape=Crystal;spacing=0.045;width=1;height=0.24;uneven=0.6;lean=0.6;scatter=1;"
+			 "root=0.03,0.015,0.1;tip=0.24,0.12,0.5;vary=0.5;shine=0.95",
+			 1.0f, 0.22f},
+			{"Confetti",
+			 "scatter:layers=24;shade=0.5"
+			 "|piece=Stars;shape=Star;spacing=0.2;density=0.5;height=0.7;uneven=0.4;root=0.6,0.35,0.02;tip=0.95,0.7,0.08;"
+			 "shine=0.6"
+			 "|piece=Hearts;shape=Heart;spacing=0.18;density=0.45;height=1;uneven=0.4;root=0.4,0.01,0.04;"
+			 "tip=0.85,0.06,0.14;shine=0.6"
+			 "|piece=Hoops;shape=Hoop;spacing=0.16;density=0.45;height=0.5;uneven=0.4;root=0.02,0.2,0.35;"
+			 "tip=0.08,0.5,0.8;shine=0.6",
+			 1.0f, 0.06f},
 		};
 		// clang-format on
 	}

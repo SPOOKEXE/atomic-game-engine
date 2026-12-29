@@ -7,13 +7,15 @@
 #include "engine-noise.glsl"
 
 const int SCATTER_BIOME = 2, SCATTER_BIOME_TEXELS = 5, SCATTER_MOST_BIOMES = 12;
-const int SCATTER_PIECE = SCATTER_BIOME + SCATTER_BIOME_TEXELS * SCATTER_MOST_BIOMES, SCATTER_PIECE_TEXELS = 9;
+const int SCATTER_PIECE = SCATTER_BIOME + SCATTER_BIOME_TEXELS * SCATTER_MOST_BIOMES, SCATTER_PIECE_TEXELS = 10;
 // How far the blades of a tuft drawn by itself fall, as a share of what they do in the slices.
 const float SCATTER_POINT_LEAN = 0.45;
 // `ShellShape`, `ShellNoise` and `ShellMix` of `scene/materials/ShellShapes.hpp`.
 //@{
 const int SHELL_SHAPE_TUFT = 0, SHELL_SHAPE_RING = 1, SHELL_SHAPE_BLOOM = 2, SHELL_SHAPE_CAP = 3,
-		  SHELL_SHAPE_DOME = 4, SHELL_SHAPE_SCALE = 5;
+		  SHELL_SHAPE_DOME = 4, SHELL_SHAPE_SCALE = 5,
+		  SHELL_SHAPE_CUSTOM = 6, SHELL_SHAPE_BOX = 7, SHELL_SHAPE_STAR = 8, SHELL_SHAPE_HEART = 9,
+		  SHELL_SHAPE_CRYSTAL = 10, SHELL_SHAPE_HOOP = 11;
 const int SHELL_NOISE_SMOOTH = 0, SHELL_NOISE_RIDGES = 1, SHELL_NOISE_CELLS = 2, SHELL_NOISE_SPOTS = 3,
 		  SHELL_NOISE_EVERYWHERE = 4;
 const int SHELL_MIX_INSIDE = 0, SHELL_MIX_OUTSIDE = 1, SHELL_MIX_JOINED = 2;
@@ -90,7 +92,15 @@ struct ScatterPiece {
 	float Uneven, Lean, Count, Rows, Leaf, Point, Cup, Stem, Head, Spots, Vary, Shine;
 	int Picture;
 	vec3 Root, Tip, Heart, Stalk;
+	// Of a block of cells: the row it begins at, the cells on a side, the layers and how far each piece
+	// is turned its own way.
+	vec4 Mask;
 };
+
+// Whether a shape is a block of cells, somebody's own or one of the engine's.
+bool ScatterMasked(int shape) {
+	return shape >= SHELL_SHAPE_CUSTOM;
+}
 
 // What says where it stands. The rest is read by `ReadShape` once one is near: most slices of most
 // pieces never get that far.
@@ -110,6 +120,7 @@ void ReadShape(sampler2D from, int texel, inout ScatterPiece p) {
 	p.Head = t[1].x, p.Spots = t[1].y, p.Vary = t[1].z, p.Picture = int(t[1].w);
 	p.Root = t[2].rgb, p.Shine = t[2].w, p.Tip = t[3].rgb, p.Needs = int(t[3].w);
 	p.Heart = t[4].rgb, p.Stalk = t[5].rgb;
+	p.Mask = ScatterMasked(p.Shape) ? texelFetch(from, ivec2(texel + 9, 0), 0) : vec4(0.0);
 }
 
 // How far a seat may stray from the middle of its cell. Leaves may lie over their neighbours, heads
@@ -132,6 +143,14 @@ vec2 ScatterDown(vec3 normal, float level, out vec3 right, out vec3 ahead) {
 	return vec2(dot(fall, right), dot(fall, ahead)) * smoothstep(0.05, 0.3, 1.0 - abs(level));
 }
 
+// Which way the drawing of a block of cells lies along the ground, as the direction of its rows. Its
+// top is up a wall, and on level ground it is to the north. `random` turns it as far as it may.
+vec2 ScatterMaskWay(ScatterPiece p, vec3 normal, float level, vec3 right, vec3 ahead, float random) {
+	vec3 top = SHELL_TURN * (abs(level) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, -1.0));
+	float turn = atan(-dot(top, right), dot(top, ahead)) + (random - 0.5) * p.Mask.w * 6.2831853;
+	return vec2(cos(turn), sin(turn));
+}
+
 // How far a piece of full size reaches: half the width of its tile, metres. `spread` is how that grows
 // with the square of the height, `stalk` up to which share of it there is a stalk alone and `thin` how
 // much of the width that takes.
@@ -143,6 +162,7 @@ float ScatterReach(ScatterPiece p, out float spread, out float stalk, out float 
 		return p.Spacing * 0.65 * max(p.Width, 0.1) * (1.0 + spread);
 	}
 	if (p.Shape == SHELL_SHAPE_SCALE) return reach * clamp(p.Leaf, 1.0, 1.42);
+	if (ScatterMasked(p.Shape)) return reach * (1.0 + 0.45 * p.Lean);
 	if (p.Shape == SHELL_SHAPE_BLOOM || p.Shape == SHELL_SHAPE_CAP) {
 		float lean = 0.64 * p.Lean;
 		stalk = p.Shape == SHELL_SHAPE_BLOOM ? 0.75 * (1.0 - p.Head) : max(1.0 - 1.5 * p.Head, 0.0);

@@ -1868,6 +1868,12 @@ declare namespace Enum {
 		readonly Cap: ShellShape;
 		readonly Dome: ShellShape;
 		readonly Scale: ShellShape;
+		readonly Custom: ShellShape;
+		readonly Box: ShellShape;
+		readonly Star: ShellShape;
+		readonly Heart: ShellShape;
+		readonly Crystal: ShellShape;
+		readonly Hoop: ShellShape;
 	};
 	const SizeConstraint: {
 		readonly RelativeXY: SizeConstraint;
@@ -6173,6 +6179,14 @@ declare type BusStatus =
 
 // Stacks of biomes as tables, see `docs/engine/SCATTER.md`. What is read has every
 // field; the `Input` types may leave any out, which then has its default.
+//
+// A mask is a block of cells that are solid or empty, which a piece names in `Mask`. `Solid` holds
+// the cells as short text.
+interface ScatterMask { Name: string; Cells: number; Layers: number; Solid: string; }
+// Drawn by hand: layers from the foot up, each as many rows as a row has letters. A dot, a space
+// and a 0 are empty.
+interface ScatterDrawing { Name: string; Drawing: string[][]; }
+type ScatterMaskInput = ScatterMask | ScatterDrawing;
 interface ScatterBiome {
 	Name: string;
 	In?: string;
@@ -6216,7 +6230,8 @@ interface ScatterBiome {
 interface ScatterPiece {
 	Name: string;
 	In?: string;
-	// A tuft of blades, a ring of leaves, a bloom on a stalk, a cap on a stem, a dome, or scales that lie over one another.
+	Mask?: string;
+	// A tuft of blades, a ring of leaves, a bloom on a stalk, a cap on a stem, a dome, scales that lie over one another, or a block of cells.
 	Shape: Enum.ShellShape;
 	// How far one is from the next, in sizes.
 	Spacing: number;
@@ -6250,6 +6265,8 @@ interface ScatterPiece {
 	Head: number;
 	// How strong the veins of a leaf, the spots of a cap or the lumps of a dome are.
 	Spots: number;
+	// How far each is turned its own way. At 0 all stand like the drawing.
+	Turn: number;
 	// At the foot of a blade, the heart of a leaf or the rim of a cap.
 	Root: Color3;
 	// And at the end or the top.
@@ -6270,6 +6287,7 @@ interface ScatterPiece {
 interface ScatterStack {
 	Biomes: ScatterBiome[];
 	Pieces: ScatterPiece[];
+	Masks: ScatterMask[];
 	// Seen from close by; far off it takes fewer.
 	Layers: number;
 	// 1 far apart at the ground and close at the tops, -1 the other way.
@@ -6306,6 +6324,7 @@ interface ScatterBiomeInput {
 interface ScatterPieceInput {
 	Name: string;
 	In?: string;
+	Mask?: string;
 	Shape?: Enum.ShellShape;
 	Spacing?: number;
 	Density?: number;
@@ -6323,6 +6342,7 @@ interface ScatterPieceInput {
 	Stem?: number;
 	Head?: number;
 	Spots?: number;
+	Turn?: number;
 	Root?: Color3;
 	Tip?: Color3;
 	Heart?: Color3;
@@ -6335,6 +6355,7 @@ interface ScatterPieceInput {
 interface ScatterStackInput {
 	Biomes?: ScatterBiomeInput[];
 	Pieces?: ScatterPieceInput[];
+	Masks?: ScatterMaskInput[];
 	Layers?: number;
 	LayerCurve?: number;
 	Fins?: number;
@@ -6351,6 +6372,7 @@ declare interface ScatterService {
 	Write(stack: string | ScatterStackInput): string;
 	Add(stack: string | ScatterStackInput, other: string | ScatterStackInput, options?: ScatterAddOptions): ScatterStack;
 	Take(stack: string | ScatterStackInput, biome: string): ScatterStack;
+	CreateMask(name: string, solid: (x: number, y: number, z: number) => boolean, cells?: number, layers?: number): ScatterMask;
 	Sample(stack: string | ScatterStackInput, place: Vector3, up?: number): Record<string, number>;
 	GetBiomesAt(part: Instance, position: Vector3, normal?: Vector3): Record<string, number> | null;
 }

@@ -10,6 +10,8 @@
 --     micro-biome: the mushrooms grow in rings inside the glade
 --   * Each biome has its own pieces. A piece has one of six shapes and a dozen numbers, and the same
 --     shapes make plants and the pebbles, scales, spikes and feathers of the shore
+--   * A piece can also be cut out of a mask, which is a block of cells that are solid or empty. The
+--     crystals of the geode are one of the engine's, and the cogs are one this script codes
 --   * Stacks go into stacks. The bank behind the glade is the engine's meadow with that same glade
 --     put into its hollows by `ScatterService`, half as large
 --   * The petals of the bed are pictures of an image graph. Open `Petals` in the Image Composer
@@ -378,19 +380,44 @@ end
 
 -- --- the shore ------------------------------------------------------------------
 
+-- Cut out of a mask of our own: asked for every cell of a block, `x` and `y` -1 to 1 and `z` 0 at the
+-- foot to 1 at the top. Ten teeth, six holes, and a hub that stands over the rest.
+local cog = ScatterService:CreateMask("Cog", function(x: number, y: number, z: number): boolean
+	local out, turn = math.sqrt(x * x + y * y), math.atan2(y, x)
+	if out < 0.3 then
+		return out > 0.12
+	end
+	local hole = math.abs(out - 0.5) < 0.12 and math.cos(turn * 6) > -0.1
+	return z < 0.6 and not hole and out < (if math.cos(turn * 10) > 0 then 0.92 else 0.74)
+end, 40, 10)
+local CLOCKWORK: ScatterStackInput = {
+	Layers = 40,
+	Shade = 0.9,
+	Biomes = { { Name = "Case", Noise = Enum.ShellNoise.Everywhere, Ground = Color3.fromRGB(26, 20, 14), GroundAmount = 1 } },
+	Pieces = {
+		{ Name = "Cogs", In = "Case", Mask = "Cog", Spacing = 0.26, Width = 1, Height = 1, Uneven = 0.35, Lean = 0,
+			Root = Color3.fromRGB(70, 42, 16), Tip = Color3.fromRGB(214, 158, 70), Vary = 0.5, Shine = 0.9 },
+		{ Name = "Small cogs", In = "Case", Mask = "Cog", Spacing = 0.13, Width = 1, Height = 0.5, Uneven = 0.4, Lean = 0,
+			Root = Color3.fromRGB(44, 40, 38), Tip = Color3.fromRGB(150, 146, 140), Vary = 0.5, Shine = 0.9 },
+	},
+	Masks = { cog },
+}
+
 -- Nothing here grows, and it is the same shader.
 Worn(Mound(1.9, 0.12, 9), "Shore", CFrame.new(16, 0.01, 0), Grown("ShoreStack", 1, 0.12, "Pebbles"))
-for index, row in {
-	{ Name = "Egg", Wide = 0.42, High = 0.58, Size = 0.8, Height = 0.09, Stack = "Dragon scales" },
-	{ Name = "Urchin", Wide = 0.4, High = 0.34, Size = 0.8, Height = 0.3, Stack = "Spikes" },
-	{ Name = "Nestling", Wide = 0.44, High = 0.42, Size = 0.8, Height = 0.07, Stack = "Feathers" },
+for _, row in {
+	{ Name = "Egg", X = 14.9, Z = 0.25, Wide = 0.42, High = 0.58, Size = 0.8, Height = 0.09, Stack = "Dragon scales" :: Stack },
+	{ Name = "Urchin", X = 16, Z = 0, Wide = 0.4, High = 0.34, Size = 0.8, Height = 0.3, Stack = "Spikes" },
+	{ Name = "Nestling", X = 17.1, Z = 0.25, Wide = 0.44, High = 0.42, Size = 0.8, Height = 0.07, Stack = "Feathers" },
+	{ Name = "Geode", X = 15.42, Z = -0.95, Wide = 0.44, High = 0.4, Size = 0.9, Height = 0.22, Stack = "Geode" },
+	{ Name = "Clockwork", X = 16.62, Z = -0.95, Wide = 0.5, High = 0.52, Size = 1, Height = 0.05, Stack = CLOCKWORK },
 } do
 	local egg = Round(36, 24, function(way: Vector3): Vector3
 		-- The narrow end is up.
 		local wide = row.Wide * (1 - 0.14 * way.Y)
 		return Vector3.new(way.X * wide, way.Y * row.High, way.Z * wide)
 	end)
-	Worn(egg, row.Name, CFrame.new(14.9 + 1.1 * (index - 1), row.High + 0.05, 0.25 * (index % 2)),
+	Worn(egg, row.Name, CFrame.new(row.X, row.High + 0.05, row.Z),
 		Grown(`{row.Name}Stack`, row.Size, row.Height, row.Stack))
 end
 

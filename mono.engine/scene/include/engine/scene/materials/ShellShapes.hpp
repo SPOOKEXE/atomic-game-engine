@@ -28,6 +28,16 @@ namespace engine::scene {
 		Dome,
 		// One leaf that lies over the next.
 		Scale,
+		// A block of cells somebody drew or coded; see `CellMask.hpp`.
+		Custom,
+		// Blocks of cells that are made already. `StockMask` has them.
+		//@{
+		Box,
+		Star,
+		Heart,
+		Crystal,
+		Hoop,
+		//@}
 	};
 
 	enum class ShellNoise : uint8_t { Smooth, Ridges, Cells, Spots, Everywhere };
@@ -51,6 +61,18 @@ namespace engine::scene {
 			return "Dome";
 		case ShellShape::Scale:
 			return "Scale";
+		case ShellShape::Custom:
+			return "Custom";
+		case ShellShape::Box:
+			return "Box";
+		case ShellShape::Star:
+			return "Star";
+		case ShellShape::Heart:
+			return "Heart";
+		case ShellShape::Crystal:
+			return "Crystal";
+		case ShellShape::Hoop:
+			return "Hoop";
 		}
 		return {};
 	}

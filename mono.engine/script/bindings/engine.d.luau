@@ -2181,6 +2181,12 @@ declare Enum: {
 		Cap: Enum_ShellShape,
 		Dome: Enum_ShellShape,
 		Scale: Enum_ShellShape,
+		Custom: Enum_ShellShape,
+		Box: Enum_ShellShape,
+		Star: Enum_ShellShape,
+		Heart: Enum_ShellShape,
+		Crystal: Enum_ShellShape,
+		Hoop: Enum_ShellShape,
 	},
 	SizeConstraint: {
 		RelativeXY: Enum_SizeConstraint,
@@ -6630,6 +6636,14 @@ export type BusStatus = "Ok" | "NotFound" | "Conflict" | "OverBudget" | "NoSuchW
 
 -- Stacks of biomes as tables, see `docs/engine/SCATTER.md`. What is read has every
 -- field; the `Input` types may leave any out, which then has its default.
+--
+-- A mask is a block of cells that are solid or empty, which a piece names in `Mask`. `Solid` holds
+-- the cells as short text.
+export type ScatterMask = { Name: string, Cells: number, Layers: number, Solid: string }
+-- Drawn by hand: layers from the foot up, each as many rows as a row has letters. A dot, a space
+-- and a 0 are empty.
+export type ScatterDrawing = { Name: string, Drawing: { { string } } }
+export type ScatterMaskInput = ScatterMask | ScatterDrawing
 export type ScatterBiome = {
 	Name: string,
 	In: string?,
@@ -6673,7 +6687,8 @@ export type ScatterBiome = {
 export type ScatterPiece = {
 	Name: string,
 	In: string?,
-	-- A tuft of blades, a ring of leaves, a bloom on a stalk, a cap on a stem, a dome, or scales that lie over one another.
+	Mask: string?,
+	-- A tuft of blades, a ring of leaves, a bloom on a stalk, a cap on a stem, a dome, scales that lie over one another, or a block of cells.
 	Shape: Enum_ShellShape,
 	-- How far one is from the next, in sizes.
 	Spacing: number,
@@ -6707,6 +6722,8 @@ export type ScatterPiece = {
 	Head: number,
 	-- How strong the veins of a leaf, the spots of a cap or the lumps of a dome are.
 	Spots: number,
+	-- How far each is turned its own way. At 0 all stand like the drawing.
+	Turn: number,
 	-- At the foot of a blade, the heart of a leaf or the rim of a cap.
 	Root: Color3,
 	-- And at the end or the top.
@@ -6727,6 +6744,7 @@ export type ScatterPiece = {
 export type ScatterStack = {
 	Biomes: { ScatterBiome },
 	Pieces: { ScatterPiece },
+	Masks: { ScatterMask },
 	-- Seen from close by; far off it takes fewer.
 	Layers: number,
 	-- 1 far apart at the ground and close at the tops, -1 the other way.
@@ -6763,6 +6781,7 @@ export type ScatterBiomeInput = {
 export type ScatterPieceInput = {
 	Name: string,
 	In: string?,
+	Mask: string?,
 	Shape: Enum_ShellShape?,
 	Spacing: number?,
 	Density: number?,
@@ -6780,6 +6799,7 @@ export type ScatterPieceInput = {
 	Stem: number?,
 	Head: number?,
 	Spots: number?,
+	Turn: number?,
 	Root: Color3?,
 	Tip: Color3?,
 	Heart: Color3?,
@@ -6792,6 +6812,7 @@ export type ScatterPieceInput = {
 export type ScatterStackInput = {
 	Biomes: { ScatterBiomeInput }?,
 	Pieces: { ScatterPieceInput }?,
+	Masks: { ScatterMaskInput }?,
 	Layers: number?,
 	LayerCurve: number?,
 	Fins: number?,
@@ -6820,6 +6841,16 @@ declare extern type ScatterService with
 	): ScatterStack
 	-- One biome with all that is in it, as a stack.
 	function Take(self, stack: string | ScatterStack | ScatterStackInput, biome: string): ScatterStack
+	-- A shape of your own, for the `Masks` of a stack. `solid` is asked once for each cell: `x` and
+	-- `y` are -1 to 1 with `y` up the drawing, `z` is 0 at the foot and 1 at the top. 2 to 64
+	-- `cells` on a side and 1 to 32 `layers`, 24 and 12 when left out.
+	function CreateMask(
+		self,
+		name: string,
+		solid: (x: number, y: number, z: number) -> boolean,
+		cells: number?,
+		layers: number?
+	): ScatterMask
 	-- How much of each biome there is at a place, 0 to 1. `place` is in sizes, `up` is how far the
 	-- skin faces up, 1 when left out.
 	function Sample(

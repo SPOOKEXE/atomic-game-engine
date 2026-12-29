@@ -73,6 +73,21 @@ TEST_CASE("the biomes demo grows stacks the engine reads, one inside another", "
 		for (const scene::ScatterPiece &piece : stackOf(name).Pieces)
 			shapes.insert(static_cast<scene::ShellShape>(piece.Numbers.Shape));
 	CHECK(shapes == std::set{scene::ShellShape::Cap, scene::ShellShape::Dome, scene::ShellShape::Scale});
+	// One ball wears a mask of the engine's and one a mask the script codes, with a hole through it.
+	for (const scene::ScatterPiece &piece : stackOf("Geode").Pieces)
+		CHECK(static_cast<scene::ShellShape>(piece.Numbers.Shape) == scene::ShellShape::Crystal);
+	const scene::ScatterStyle clockwork = stackOf("Clockwork");
+	for (const scene::ScatterPiece &piece : clockwork.Pieces) {
+		const scene::CellMask *const cog = scene::MaskOf(clockwork, piece);
+		REQUIRE(cog != nullptr);
+		CHECK(cog->Name == "Cog");
+		for (uint32_t layer = 0; layer < cog->Layers; ++layer) {
+			CHECK(cog->Solid[cog->At(cog->Cells / 2, cog->Cells / 2, layer)] == 0);
+			// Its hub stands over its teeth.
+			CHECK(cog->Solid[cog->At(cog->Cells * 6 / 10, cog->Cells / 2, layer)] == 1);
+			CHECK(cog->Solid[cog->At(cog->Cells * 9 / 10, cog->Cells / 2, layer)] == (layer < 6 ? 1 : 0));
+		}
+	}
 
 	// The bed's pieces wear the pictures of its image graph.
 	const scene::ScatterStyle bed = stackOf("Bed");

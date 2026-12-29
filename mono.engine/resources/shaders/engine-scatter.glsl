@@ -247,7 +247,8 @@ Scattered ReadScatter(sampler2D from, sampler2D pictures, bool pictured, Shell k
 			top = ScatterBlade(p, foot, along * p.Spacing, normal, tall, more.z, h, gap);
 		} else {
 			vec2 at = -vec2(dot(along, right), dot(along, ahead)) * p.Spacing;
-			top = ScatterShape(p, at, reach, tall, fract(own * 7.0 + more), down, h, gap);
+			vec2 way = ScatterMasked(p.Shape) ? ScatterMaskWay(p, normal, k.N.y, right, ahead, fract(own.x * 7.0 + more.x)) : down;
+			top = ScatterShape(from, p, at, reach, tall, fract(own * 7.0 + more), way, h, gap);
 		}
 		if (top.Z < 0.0) {
 			// What it stands over is in its shade, whether the slice meets it or not.
