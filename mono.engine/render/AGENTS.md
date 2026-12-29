@@ -342,6 +342,10 @@ when the renderer is what is broken. Do not port them to ImGui or to a pipeline.
 - `StrandWidth` and `StrandEdge` in C++ draw the Strand Editor's strand, `ShellWidth` and `ShellCut` in the shader the
   real one. Change both.
 - Lying hair has no fins: an edge along a strand would stand up as a solid plate.
+- `#pragma points` surfaces have their plants found once by `scatter/ScatterPoints`, over a few frames. A test that
+  counts or compares draws until they stand, or arms `ScatterPointsOff`.
+- Their fin pipelines are a program of their own with `surfacePoint` true, which knows single plants and no search.
+  One program for both cost twice as much, as every pixel paid for the registers of the search.
 
 ## Device bodies
 

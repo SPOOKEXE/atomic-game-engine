@@ -1623,8 +1623,15 @@ namespace engine::render {
 		// the reason `ShaderLibrary` gives about a compile failure: the part
 		// keeps the engine's own shader and the world keeps running.
 		ShaderBuild made(Device, Binary, "shader '" + std::string(name.Text()) + "'");
-		const auto fragmentProgram = [&](std::span<const uint32_t> words) {
-			return made.AddProgram({.Words = words, .Slots = SURFACE_FRAGMENT_SLOTS, .Material = material});
+		const auto fragmentProgram = [&](std::span<const uint32_t> words, bool points = false) {
+			return made.AddProgram(
+				{.Words = words, .Slots = SURFACE_FRAGMENT_SLOTS, .Material = material, .Points = points}
+			);
+		};
+		// What the fin stages draw with: the same text, or the program of the plants alone, which
+		// takes a third of the time.
+		const auto finProgram = [&](std::span<const uint32_t> words, size_t whole) {
+			return variant.Shells.Points ? fragmentProgram(words, true) : whole;
 		};
 		const size_t fragment = fragmentProgram(spirv);
 		variant.ArraySlots = MaterialArraySlots(spirv);
@@ -1677,7 +1684,7 @@ namespace engine::render {
 			SDL_GPUGraphicsPipelineCreateInfo info = VariantOpaqueInfo;
 			info.target_info.color_target_descriptions = &target;
 			add(variant.HdrOpaque, variant.PackedHdrOpaque, info, drawn, fragment);
-			if (fins) addFins(variant.Fin, variant.PackedFin, info, fragment);
+			if (fins) addFins(variant.Fin, variant.PackedFin, info, finProgram(spirv, fragment));
 			target = VariantBlendedTarget;
 			target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 			info = VariantBlendedInfo;
@@ -1685,7 +1692,7 @@ namespace engine::render {
 			add(variant.HdrTransparent, variant.PackedHdrTransparent, info, drawn, fragment);
 		} else {
 			add(variant.Opaque, variant.PackedOpaque, VariantOpaqueInfo, drawn, fragment);
-			if (fins) addFins(variant.Fin, variant.PackedFin, VariantOpaqueInfo, fragment);
+			if (fins) addFins(variant.Fin, variant.PackedFin, VariantOpaqueInfo, finProgram(spirv, fragment));
 			add(variant.Transparent, variant.PackedTransparent, VariantBlendedInfo, drawn, fragment);
 		}
 		if (!gbufferWords.empty() && GBufferPipeline != nullptr) {
@@ -1694,7 +1701,10 @@ namespace engine::render {
 			info.target_info.num_color_targets = static_cast<Uint32>(VariantGBufferTargets.size());
 			const size_t gbuffer = fragmentProgram(gbufferWords);
 			add(variant.GBuffer, variant.PackedGBuffer, info, drawn, gbuffer);
-			if (fins) addFins(variant.FinGBuffer, variant.PackedFinGBuffer, info, gbuffer);
+			if (fins)
+				addFins(
+					variant.FinGBuffer, variant.PackedFinGBuffer, info, finProgram(gbufferWords, gbuffer)
+				);
 		}
 		if (variant.Moves && ShadowFragmentShader != nullptr)
 			add(variant.Shadow,

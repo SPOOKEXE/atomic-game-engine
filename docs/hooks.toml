@@ -467,6 +467,11 @@ boundary = "The lens pass samples its cubes without parallax correction"
 
 [[hook]]
 family = "test"
+name = "test.scatter-points-off"
+boundary = "The plants of scattered parts stay with the slices and get no points"
+
+[[hook]]
+family = "test"
 name = "test.weather-presentation-clock"
 boundary = "Weather presents at the hook's value in nanoseconds, not the live clock"
 

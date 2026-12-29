@@ -1,8 +1,10 @@
 // Surfaces drawn in layers, `#pragma shells`: the coat stands off the body, takes fewer
 // layers the further off it is and stays the same thing to look at while it does.
 
+#include "RendererTestHooks.hpp"
 #include "StageFixture.hpp"
 
+#include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/content/StockShaders.hpp>
@@ -12,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <numbers>
 #include <string>
@@ -47,6 +50,28 @@ namespace {
 			}
 		ball.ComputeBounds();
 		return ball;
+	}
+
+	// The same mesh as streams of floats.
+	PackedMeshData Packed(const assets::MeshData &mesh) {
+		PackedMeshData packed;
+		const auto count = uint32_t(mesh.Vertices.size());
+		packed.VertexCount = count;
+		packed.Indices = mesh.Indices;
+		packed.Vertices.resize(size_t(count) * 32);
+		for (uint32_t at = 0; at < count; ++at) {
+			const assets::MeshVertex &vertex = mesh.Vertices[at];
+			std::memcpy(packed.Vertices.data() + at * 12, &vertex.Position, 12);
+			std::memcpy(packed.Vertices.data() + count * 12 + at * 12, &vertex.Normal, 12);
+			std::memcpy(packed.Vertices.data() + count * 24 + at * 8, &vertex.TexCoord, 8);
+		}
+		const PackedMeshFormat floats = PackedMeshFormat::Float32;
+		packed.Streams[0] = PackedMeshStream{0, count * 12, count * 3, 3, floats};
+		packed.Streams[1] = PackedMeshStream{count * 12, count * 12, count * 3, 3, floats};
+		packed.Streams[2] = PackedMeshStream{count * 24, count * 8, count * 2, 2, floats};
+		packed.Minimum = {-0.5f, -0.5f, -0.5f};
+		packed.Maximum = {0.5f, 0.5f, 0.5f};
+		return packed;
 	}
 
 	// One of the engine's looks, compiled and installed under its own name.
@@ -300,7 +325,10 @@ TEST_CASE("a stack of biomes grows its plants where its noise says", "[render][g
 		ball.MaterialParameters[size] = wide;
 		ball.MaterialParameterMask = static_cast<uint16_t>(1u << height | 1u << size);
 		ball.MaterialTexture0 = stack.empty() ? core::Name{} : core::Name(stack);
-		(void)stage.Draw();
+		// Its plants stand once their counts have come back from the device.
+		const uint64_t before = stage.Draw().Triangles;
+		for (int tries = 0; !stack.empty() && tries < 200 && stage.Draw().Triangles == before; ++tries)
+			SDL_Delay(1);
 		HdrImage image = stage.Capture("image-export");
 		std::ranges::replace(name, ' ', '-');
 		image.Save("scatter-" + name);
@@ -349,4 +377,104 @@ TEST_CASE("a stack of biomes grows its plants where its noise says", "[render][g
 		CHECK(red > asked / 4);
 		CHECK(red < asked - asked / 4);
 	}
+}
+
+// The compute pass finds the plants once, and what is drawn of them is what the slices find for
+// themselves in every pixel.
+TEST_CASE("plants found ahead are the plants the slices show", "[render][gpu][.]") {
+	Stage stage(640, 480);
+	REQUIRE(stage.Fixture.Render.AddMesh(core::Name("shells.ball"), Ball()));
+	REQUIRE(stage.Fixture.Render.AddPackedMesh(core::Name("shells.packed"), Packed(Ball())));
+	const auto layout = Install(stage, "engine.Scatter");
+	stage.View.Camera.FieldOfViewRadians = 0.6f;
+	stage.View.Lighting.Direct = {1.0f, 0.95f, 0.85f};
+	stage.View.Lighting.Ambient = stage.View.Lighting.OutdoorAmbient = {0.25f, 0.27f, 0.3f};
+	stage.View.Lighting.Direction = core::Vector3{0.6f, -0.7f, -0.5f}.Unit();
+	stage.Use(Raster());
+	const glm::quat turned = glm::normalize(glm::quat(0.8f, 0.3f, -0.4f, 0.2f));
+	stage.Add({0, 0, -5}, turned, {2, 2}, core::Color3{0.42f, 0.4f, 0.38f});
+	scene::DrawInstance &ball = stage.Rows.front();
+	ball.HalfExtent = {1, 0.8f, 1.1f};
+	ball.Shader = core::Name("engine.Scatter");
+	ball.MaterialParameterMask = 0;
+	const auto set = [&](const char *name, float value) {
+		const uint32_t at = layout.Find(name)->Offset;
+		ball.MaterialParameters[at] = value;
+		ball.MaterialParameterMask = static_cast<uint16_t>(ball.MaterialParameterMask | 1u << at);
+	};
+	set("height", 0.2f);
+	const auto wear = [&](std::string_view stack) { ball.MaterialTexture0 = core::Name(stack); };
+
+	struct Shown {
+		HdrImage Image;
+		uint64_t Triangles = 0;
+	};
+	// Draws until the counts have come back and the plants stand, or for long enough to know that
+	// they never will.
+	const auto show = [&](const std::string &name, bool slices, bool stands) {
+		if (slices) test_support::ScatterPointsOff.Arm();
+		const uint64_t before = stage.Draw().Triangles;
+		uint64_t triangles = before;
+		for (int tries = 0; !slices && tries < (stands ? 2000 : 60); ++tries) {
+			triangles = stage.Draw().Triangles;
+			if (triangles != before) break;
+			SDL_Delay(1);
+		}
+		Shown shown{stage.Capture("image-export"), triangles};
+		shown.Image.Save("points-" + name + (slices ? "-slices" : ""));
+		if (slices) test_support::ScatterPointsOff.Disarm();
+		return shown;
+	};
+	// Leaves, flowers and mushrooms are cut out of the same shapes; grass is cut another way, as
+	// a tuft drawn by itself has no neighbour that ends it.
+	constexpr std::string_view LEAVES = "scatter:plant=Leaf;kind=leaves;spacing=0.3;density=0.7;height=0.8;"
+										"count=6;width=0.9;root=0.05,0.2,0.05;tip=0.2,0.6,0.1";
+	constexpr std::string_view MIXED =
+		"scatter:biome=Top;facing=1;noise=everywhere|plant=Cap;kind=mushroom;in=Top;"
+		"spacing=0.35;density=0.8;root=0.4,0.1,0.5;tip=0.6,0.2,0.8|plant=Lawn;kind=grass;height=0.5;"
+		"spacing=0.12;root=0.05,0.15,0.03;tip=0.3,0.6,0.1";
+	scene::ScatterStyle parsed;
+	REQUIRE(scene::ParseScatterStyle(LEAVES, parsed));
+	std::string problem;
+	const bool good = scene::ParseScatterStyle(MIXED, parsed, &problem);
+	INFO(problem);
+	REQUIRE(good);
+
+	struct Worn {
+		const char *Name;
+		std::string_view Stack;
+		const char *Mesh;
+		float World;
+		float Apart;
+	};
+	for (const Worn &look :
+		 {Worn{"leaves", LEAVES, "shells.ball", 0.0f, 0.06f},
+		  Worn{"mixed", MIXED, "shells.ball", 0.0f, 0.12f},
+		  Worn{"packed", LEAVES, "shells.packed", 0.0f, 0.06f},
+		  Worn{"world", LEAVES, "shells.ball", 1.0f, 0.06f},
+		  Worn{"world-mixed", MIXED, "shells.packed", 1.0f, 0.12f}}) {
+		ball.Mesh = core::Name(look.Mesh);
+		wear(look.Stack);
+		set("world", look.World);
+		const Shown slices = show(look.Name, true, false), points = show(look.Name, false, true);
+		CHECK(points.Triangles != slices.Triangles);
+		const Seen cut = Look(slices.Image), stood = Look(points.Image);
+		const float apart = DisplayError(points.Image, slices.Image);
+		INFO(
+			look.Name << ": " << apart << " apart, " << stood.Covered << " pixels by points and "
+					  << cut.Covered << " by slices, light " << stood.Light << " and " << cut.Light
+		);
+		CHECK(apart < look.Apart);
+		// Points stand whole at the outline, where slices of the mesh lose what leans over it.
+		CHECK(std::abs(double(stood.Covered) - double(cut.Covered)) < 0.07 * double(cut.Covered));
+		CHECK(std::abs(stood.Light - cut.Light) < 0.15 * cut.Light);
+	}
+
+	// More seats than a frame may be held up for stay with the slices.
+	set("world", 0.0f);
+	set("size", 0.004f);
+	ball.Mesh = core::Name("shells.ball");
+	wear(LEAVES);
+	const Shown slices = show("many", true, false), points = show("many", false, false);
+	CHECK(points.Triangles == slices.Triangles);
 }

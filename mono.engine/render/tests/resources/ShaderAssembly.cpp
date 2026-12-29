@@ -659,6 +659,16 @@ TEST_CASE("a surface of shells knows its layer in every stage and stands up fins
 	}
 	// Both of the modules with noise in them fit one script.
 	Compiles(AssembleShader("both", "#include \"engine/look\"\n" + body, {}));
+	// One whose plants are found ahead can ask whether its program draws them.
+	Compiles(AssembleShader(
+		"grown",
+		"#pragma shells 12 height\n#pragma points height off\n#pragma parameter float height = 0.2\n"
+		"#pragma parameter float off = 0\n#include \"engine/shell\"\n"
+		"void Vertex(inout VertexInput v) { GrowShell(v, height, vec3(0.0)); }\n"
+		"void Surface(SurfaceInput i, inout SurfaceOutput o) {\n"
+		"	if (surfacePoint) o.Albedo = vec3(i.Attributes[2].xyz);\n}\n",
+		{}
+	));
 	// Layers that nothing moves apart would be drawn over one another.
 	const auto still = AssembleShader(
 		"still",

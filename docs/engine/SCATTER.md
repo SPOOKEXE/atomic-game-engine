@@ -216,10 +216,25 @@ Colours are linear, 0 to 4 for each channel, in the text. In a table they are a 
 
 ## What it costs
 
-- **Triangles**: those of the part times its layers, whatever grows on it. The Biome Editor's plate of the mushroom
-  glade is 528, and the glade of the demo with its stones and domes about 90 thousand.
-- **Pixels** are the real cost: every layer looks at every plant that reaches it. Few tall plants and more low ones
-  are cheaper than the other way round, as plants are asked for tallest first and a layer above a plant stops there.
+The plants of a part are found once, by a compute pass, and kept. Each layer then draws one small quad for each plant
+that reaches it, and a pixel works out that one plant. The G-buffer of `Biomes.luau` at 1920 by 1080 on an RTX 4090,
+with another program at work on the card:
+
+| View | Every pixel looks for its plants | Plants found ahead |
+|---|---|---|
+| Glade | 17.3 ms | 2.3 ms |
+| Bank | 19.0 ms | 2.2 ms |
+| Bed | 9.1 ms | 0.9 ms |
+| Forest | 4.6 ms | 0.6 ms |
+
+- **Triangles**: two for each plant in each layer that it reaches. Tall plants reach more layers than low ones.
+- **When they are found**: when a part, a stack or a size is new, a few frames after it is first drawn. Until then the
+  layers look the plants up themselves, which looks nearly the same and costs more. Any change of the stack's text
+  finds them again, and so does turning a part when a biome has `facing`. Moving the part, its `Color` and wind do not.
+- With `world` at 1 they are found again wherever the part comes to rest. While it moves, the layers look them up.
+- **What stays with the slow way**: a posed mesh, `engine.Hedge`, a part with over 262144 plants, and one with over 4
+  million places to look at, such as wide ground with a tiny `size`. Split such ground into parts with `world` at 1.
+  All but the hedge have a more ragged outline then, as the quads that fill it are of single plants.
 - Far off it takes fewer layers, and a plant finer than a pixel and a half gives way to its colour on the ground.
 - Shadows and masks take the ground and not the plants. Plants darken what is under them.
 
@@ -230,8 +245,13 @@ Colours are linear, 0 to 4 for each channel, in the text. In a table they are a 
 | Text, fields, edits, noise and packing | `mono.engine/scene/include/engine/scene/materials/ScatterStyle.hpp` |
 | Presets | `mono.engine/scene/src/materials/ScatterPresets.cpp` |
 | Shader | `mono.engine/resources/shaders/engine-scatter.glsl`, `mono.engine/scene/shaders/engine.Scatter.glsl` |
+| What the shader and the compute pass both read | `mono.engine/resources/shaders/engine-scatter-stack.glsl` |
+| The pass that finds plants | `mono.engine/resources/shaders/scatter-points.glsl`, `mono.engine/render/src/scatter/ScatterPoints.hpp` |
+| The quads of plants | `PlacePlant` in `mono.engine/resources/shaders/fin-corner.glsl` |
 | Biome Editor | `mono.studio/src/BiomeEditor.hpp` |
 
 A new number is one row in a table of `ScatterStyle.cpp`: the slider, the field in scripts and its check come from it.
 Then pack it in `ScatterTexels`, read it in the shader, run the `bindings` tool and add it to the tables above.
-`SampleBiomes` is the twin of `ReadBiomes` in the shader; a test compares them on the GPU, so change both.
+`SampleBiomes` is the twin of `ReadBiomes` in the shader; a test compares them on the GPU, so change both. A rule for
+where a plant stands or how large it is belongs in `ReadScatter` and in `scatter-points.glsl`; another test compares
+their pictures.

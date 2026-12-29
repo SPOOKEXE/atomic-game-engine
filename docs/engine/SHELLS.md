@@ -183,6 +183,11 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 
 Call `ReadShell` before anything discards. The skin itself is layer 0 and never has holes.
 
+`#pragma points size world` is for a shader that reads a stack of [biomes](SCATTER.md) as `engine.Scatter` does. The
+engine then finds the plants ahead and draws each by itself. The two names are the parameters with the metres of a
+length of 1, and with 1 where the stack lies over the world. The shader is built twice: in the program for plants the
+constant `surfacePoint` is true, and `Surface` asks `ReadScatterPoint` in place of `ReadScatter`.
+
 ## Far grass on terrain
 
 Smooth terrain draws its far grass the same way: slices of the ground with only the tufts that reach there. See

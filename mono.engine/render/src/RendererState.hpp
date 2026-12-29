@@ -47,6 +47,7 @@
 #include "resources/ShaderBinary.hpp"
 #include "resources/Tessellation.hpp"
 #include "resources/TextureDraw.hpp"
+#include "scatter/ScatterPoints.hpp"
 #include "weather/GpuParticleFieldUniforms.hpp"
 #include "weather/WeatherGpu.hpp"
 #include "weather/WeatherTemporal.hpp"
@@ -4199,8 +4200,14 @@ namespace engine::render {
 			// Null for a text that is no style.
 			SDL_GPUTexture *Texture = nullptr;
 			uint64_t Used = 0;
+			// Of a `scatter:` text, what finding its plants needs to know.
+			ScatterStack Stack;
 		};
 		std::unordered_map<uint32_t, StrandEntry> Strands;
+		// The plants of scattered parts, made with the first of them.
+		std::shared_ptr<ScatterPoints> Plants;
+		// Those of the part in a slot, or null while the slices have to look for them.
+		const ScatterPoints::Set *PlantsOf(const scene::SurfaceShells &shells, uint32_t slot);
 		uint64_t StrandClock = 0;
 		// The style of that name, read and uploaded the first time it is asked for.
 		const StrandEntry &StrandsOf(core::Name name);

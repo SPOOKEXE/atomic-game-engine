@@ -10,6 +10,9 @@ namespace engine::render::test_support {
 	// owns a real command buffer, so cleanup follows the partial-submit path.
 	ENGINE_TEST_HOOK(FrameBatchGroupFailure, "test.frame-batch-group-failure");
 
+	// Leaves the plants of scattered parts to the slices, to compare the two.
+	ENGINE_TEST_HOOK(ScatterPointsOff, "test.scatter-points-off");
+
 	// Fails the next batch's swapchain acquisition before the backend is called.
 	ENGINE_TEST_HOOK(FrameBatchAcquisitionFailure, "test.frame-batch-acquisition-failure");
 

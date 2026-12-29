@@ -4,6 +4,7 @@
 #include "engine/shell"
 #include "engine/scatter"
 #pragma shells 48 height size
+#pragma points size world // the engine finds the plants ahead
 #pragma parameter float size = 1 // metres: every length of the stack is a share of it
 #pragma parameter float height = 0.25 // how tall the tallest plant is, in sizes
 #pragma parameter float wind = 0.3
@@ -25,13 +26,17 @@ void Vertex(inout VertexInput v) {
 
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	Shell k = ReadShell(i);
-	DefaultSurface(i, o);
+	// A plant is its own colour, and most of a slice is thrown away.
+	if (k.S <= 1e-4) DefaultSurface(i, o);
 	if (!scatterBound()) {
 		if (k.S > 1e-4) discard;
 		return;
 	}
 	float up = normalize(i.Normal).y;
-	Scattered found = ReadScatter(scatter, pictures, picturesBound(), k, size, 0.0, up);
+	// `surfacePoint` is known when a program is made: one is for plants alone and has no search.
+	Scattered found = surfacePoint
+		? ReadScatterPoint(scatter, pictures, picturesBound(), k, size, i.Attributes[2], i.Attributes[3])
+		: ReadScatter(scatter, pictures, picturesBound(), k, size, 0.0, up, ScatterPointed());
 	if (found.Hit) {
 		o.Albedo = found.Colour * mix(0.45, 1.0, found.Open);
 		o.Roughness = mix(0.85, 0.3, found.Shine);

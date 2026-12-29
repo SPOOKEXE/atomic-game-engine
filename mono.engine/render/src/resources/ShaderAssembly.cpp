@@ -436,6 +436,8 @@ namespace engine::render {
 			return result;
 		}
 		std::string declared;
+		// Whether the program is the one for plants found ahead; see `ShaderBuild::Program`.
+		if (layout.Shells.Points) declared += "layout(constant_id = 0) const bool surfacePoint = false;\n";
 		for (size_t slot = 0; slot < layout.Textures.size(); ++slot) {
 			const std::string &texture = layout.Textures[slot];
 			const uint32_t layers = slot < layout.TextureLayers.size() ? layout.TextureLayers[slot] : 0;

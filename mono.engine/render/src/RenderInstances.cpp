@@ -10,11 +10,13 @@
 #include "DisplayColour.hpp"
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
+#include "RendererTestHooks.hpp"
 #include "bodies/BodyField.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "impostor/PartImpostors.hpp"
 #include "presentation/GpuDrawPackets.hpp"
+#include "resources/PackedMeshDescriptor.hpp"
 #include "weather/RainGpu.hpp"
 
 #include <engine/core/Log.hpp>
@@ -149,6 +151,36 @@ namespace engine::render {
 		return nullptr;
 	}
 
+	const ScatterPoints::Set *Renderer::Impl::PlantsOf(const scene::SurfaceShells &shells, uint32_t slot) {
+		if (!shells.Points || test_support::ScatterPointsOff.Armed()) return nullptr;
+		const auto &values = SlotMaterialValues[slot];
+		const float size = shells.PointSize(&values.Values[0], static_cast<uint32_t>(values.Mask));
+		const auto &view = SlotAt(ActiveSlot);
+		if (size <= 0.0f || slot >= view.InstanceIndices.size()) return nullptr;
+		const uint32_t resident = view.InstanceIndices[slot];
+		// A posed mesh is not where its vertices say.
+		if (resident < view.SkinOffsets.size() && view.SkinOffsets[resident] != UINT32_MAX) return nullptr;
+		for (const core::Name name : {SlotMaterialTexture0[slot], SlotMaterialTexture1[slot]}) {
+			if (!name.IsValid() || !scene::IsScatterStyle(name.Text())) continue;
+			const StrandEntry &entry = StrandsOf(name);
+			const GpuInstance &row = ActiveInstanceWorld->Instances.Row(resident);
+			if (!Plants) Plants = std::make_shared<ScatterPoints>();
+			return Plants->Find(
+				*this,
+				{.Mesh = *SlotMesh[slot],
+				 .Scale = row.Scale,
+				 .Place = row.Position,
+				 .Turn = UnpackRotation(row.Rotation),
+				 .World = shells.PointsOnWorld(&values.Values[0], static_cast<uint32_t>(values.Mask)),
+				 .Size = size,
+				 .Text = name.Id(),
+				 .Texels = entry.Texture,
+				 .Stack = entry.Stack}
+			);
+		}
+		return nullptr;
+	}
+
 	const Renderer::Impl::StrandEntry &Renderer::Impl::StrandsOf(core::Name name) {
 		++StrandClock;
 		if (const auto held = Strands.find(name.Id()); held != Strands.end()) {
@@ -172,6 +204,7 @@ namespace engine::render {
 			if (scene::ParseScatterStyle(name.Text(), stack, &problem)) {
 				const auto packed = scene::ScatterTexels(stack);
 				texels.assign(packed.begin(), packed.end());
+				entry.Stack = ScatterStack::Of(packed);
 				entry.Style.Layers = stack.Common.Layers;
 				entry.Style.LayerCurve = stack.Common.LayerCurve;
 				entry.Style.Fins = stack.Common.Fins;
@@ -347,15 +380,9 @@ namespace engine::render {
 				return PartImpostorDraws->PackedBake();
 			return TargetPipeline{};
 		};
-		struct PackedDescriptor {
-			std::array<uint32_t, 4> Position;
-			std::array<uint32_t, 4> Normal;
-			std::array<uint32_t, 4> UV;
-			std::array<float, 4> PositionRange;
-			std::array<float, 4> NormalRange;
-			std::array<float, 4> UVRange;
-		};
 		bool slotFourPacked = false;
+		// Of the packed mesh bound last.
+		PackedMeshDescriptor packedDescriptor{};
 		// Whether the pipeline `bindMesh` last chose is an authored shader's.
 		bool authoredPipeline = false;
 		// The vertex uniform slot a deforming surface's values go to, or -1.
@@ -420,23 +447,8 @@ namespace engine::render {
 			if (packed == nullptr) return false;
 			encoder.VertexStorage(4, &packed, 1);
 			slotFourPacked = true;
-			const auto words = [](const PackedMeshStream &stream) {
-				return std::array<uint32_t, 4>{
-					stream.ByteOffset,
-					stream.ValueCount,
-					static_cast<uint32_t>(stream.Format),
-					stream.Components,
-				};
-			};
-			const PackedDescriptor descriptor{
-				words(mesh.PackedStreams[0]),
-				words(mesh.PackedStreams[1]),
-				words(mesh.PackedStreams[2]),
-				{mesh.PackedStreams[0].Minimum, mesh.PackedStreams[0].Maximum, 0.0f, 0.0f},
-				{mesh.PackedStreams[1].Minimum, mesh.PackedStreams[1].Maximum, 0.0f, 0.0f},
-				{mesh.PackedStreams[2].Minimum, mesh.PackedStreams[2].Maximum, 0.0f, 0.0f},
-			};
-			encoder.VertexUniform(1, &descriptor, sizeof(descriptor));
+			packedDescriptor = PackedMeshDescriptor::Of(mesh);
+			encoder.VertexUniform(1, &packedDescriptor, sizeof(packedDescriptor));
 			return true;
 		};
 		const auto resetShadowUniforms = [&] {
@@ -587,6 +599,11 @@ namespace engine::render {
 		float layerCurve = 0.0f, finValues = 0.0f;
 		const ShaderVariant *fins = nullptr;
 		uint32_t finInstance = 0;
+		// The plants the slices of a scattered part show, each a quad of its own, and the
+		// variant that draws them until they stand. Null for a coat the slices cut out of the
+		// mesh.
+		const ScatterPoints::Set *plants = nullptr;
+		const ShaderVariant *planted = nullptr;
 		const bool blended =
 			ActiveFamily == PipelineFamily::Transparent || ActiveFamily == PipelineFamily::HdrTransparent;
 		// One draw for one range of one mesh, over `run` consecutive instances. A
@@ -750,7 +767,7 @@ namespace engine::render {
 					static_cast<float>(materialValues.Mask),
 					look.Material0 != nullptr ? 1.0f : 0.0f,
 					look.Material1 != nullptr ? 1.0f : 0.0f,
-					0.0f
+					plants != nullptr ? 1.0f : 0.0f
 				};
 				uniforms.Transmission = glm::vec4{
 					SlotIndexOfRefraction[slot],
@@ -877,13 +894,57 @@ namespace engine::render {
 				if (layers != 0) pushVertexValues(0.0f);
 				issue();
 			};
-			if (blended) skin();
-			for (uint32_t index = 0; index < layers; ++index) {
-				const uint32_t layer = blended ? index + 1 : layers - index;
-				pushVertexValues(scene::StrandLayer(layerCurve, static_cast<float>(layer) / shellLayers));
+			if (planted != nullptr) {
+				// Every slice is one draw of the plants that reach it, tallest first.
+				const TargetPipeline &pipeline =
+					ActiveFamily == PipelineFamily::GBuffer ? planted->FinGBuffer : planted->Fin;
+				encoder.Pipeline(Graphics.For(pipeline, ActiveFormats));
+				SDL_GPUBuffer *const rows[] = {plants->Points, Meshes.Indices()};
+				encoder.VertexStorage(6, rows, 2);
+				const glm::vec4 state = vertexValues.ParameterState;
+				const auto quads = [&](uint32_t points, float layer) {
+					if (points == 0) return;
+					vertexValues.View.w = layer;
+					// The stage for plain vertices, whatever the mesh is.
+					encoder.VertexUniform(1, &vertexValues, sizeof(vertexValues));
+					encoder.Corners(points * 6, 1, finInstance);
+					calls++;
+					if (tallyTriangles) triangles += uint64_t(points) * 2;
+				};
+				vertexValues.ParameterState.w = -1.0f;
+				for (uint32_t index = 0; index < layers; ++index) {
+					const float share = static_cast<float>(layers - index) / shellLayers;
+					const float layer = scene::StrandLayer(layerCurve, share);
+					const float under = scene::StrandLayer(layerCurve, share - 1.0f / shellLayers);
+					vertexValues.ParameterState.y = layer - under;
+					quads(plants->Reaching(under), layer);
+				}
+				// Where they stand on the skin.
+				constexpr float FOOT = 2.0e-3f;
+				vertexValues.ParameterState.y = 0.0f;
+				quads(plants->Reaching(0.0f), FOOT);
+				if (fins != nullptr) {
+					vertexValues.ParameterState.w = -2.0f;
+					quads(plants->Reaching(0.0f), finValues);
+				}
+				vertexValues.ParameterState = state;
+				encoder.Pipeline(Graphics.For(bound, ActiveFormats));
+				if (slotFourPacked) encoder.VertexUniform(1, &packedDescriptor, sizeof(packedDescriptor));
+				// The other materials of the mesh have the skin alone, as the plants stand already.
+				shellLayers = 0.0f;
+				fins = nullptr;
+				planted = nullptr;
+				pushVertexValues(0.0f);
 				issue();
+			} else {
+				if (blended) skin();
+				for (uint32_t index = 0; index < layers; ++index) {
+					const uint32_t layer = blended ? index + 1 : layers - index;
+					pushVertexValues(scene::StrandLayer(layerCurve, static_cast<float>(layer) / shellLayers));
+					issue();
+				}
+				if (!blended) skin();
 			}
-			if (!blended) skin();
 			if (fins != nullptr) {
 				const TargetPipeline &pipeline =
 					ActiveFamily == PipelineFamily::GBuffer
@@ -1063,6 +1124,8 @@ namespace engine::render {
 		const auto dress = [&](const scene::SurfaceShells *shells, uint32_t at, float layers, float pixels) {
 			shellLayers = 0.0f;
 			fins = nullptr;
+			plants = nullptr;
+			planted = nullptr;
 			if (!layered || shells == nullptr || vertexValuesSlot < 0) return;
 			shellLayers = layers;
 			const scene::StrandStyle *const style = StrandStyleOf(at);
@@ -1073,11 +1136,16 @@ namespace engine::render {
 			finValues = round * 4.0f + 1.0f + (style != nullptr ? style->Accent : 0.0f);
 			// Below this the layers stand closer than a fin could show.
 			constexpr float LEAST_FIN_PIXELS = 6.0f;
-			if (blended || round <= 0.0f || pixels < LEAST_FIN_PIXELS || DrawPacketCapture != nullptr) return;
+			if (blended || DrawPacketCapture != nullptr) return;
 			const auto found = ShaderVariants.find(ShaderVariantKey(SlotShader[at], SlotShaderOwner[at]));
 			if (found == ShaderVariants.end()) return;
 			const bool gbuffer = ActiveFamily == PipelineFamily::GBuffer;
-			if ((gbuffer ? found->second.FinGBuffer : found->second.Fin) != nullptr) fins = &found->second;
+			if ((gbuffer ? found->second.FinGBuffer : found->second.Fin) == nullptr) return;
+			if (layers > 0.0f) plants = PlantsOf(*shells, at);
+			if (plants != nullptr) planted = &found->second;
+			// The fins of a surface with plants know nothing but plants.
+			if (round > 0.0f && pixels >= LEAST_FIN_PIXELS && (!shells->Points || plants != nullptr))
+				fins = &found->second;
 		};
 		while (slot < first + count) {
 			// **A filtered-out slot ends the run and is stepped over.** The draw
@@ -1192,7 +1260,13 @@ namespace engine::render {
 						continue;
 					dress(shells, slot, levelDraw.Billboard ? 0.0f : shellCount, shellPixels);
 					// Fins have no arguments of the device's, so the level this side picked has them.
-					if (level != selectedLevel || levelDraw.Billboard) fins = nullptr;
+					if (level != selectedLevel || levelDraw.Billboard) {
+						fins = nullptr;
+						// Plants stand on the finest mesh, once, whichever level is under them.
+						if (plants != nullptr) shellLayers = 0.0f;
+						plants = nullptr;
+						planted = nullptr;
+					}
 					finInstance = levelDraw.Row;
 					uint32_t lodArgument = levelDraw.FirstArgument;
 					const auto issue = [&](const LodDrawRange &cluster) {
@@ -1322,7 +1396,9 @@ namespace engine::render {
 					float layers = ShellLayersOf(*shells, part, eye, pixels);
 					const auto step = [](float value) { return std::ceil(std::log2(value + 1.0f)); };
 					members = 1;
-					for (const float share = step(layers); part + members < slot + run; ++members) {
+					// Plants are of one part, as parts of one mesh have sizes of their own.
+					const bool alone = shells->Points;
+					for (const float share = step(layers); !alone && part + members < slot + run; ++members) {
 						const float next = ShellLayersOf(*shells, part + members, eye, other);
 						if (step(next) != share) break;
 						layers = std::max(layers, next);

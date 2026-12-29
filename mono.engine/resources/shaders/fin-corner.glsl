@@ -37,6 +37,69 @@ void LoadFinVertex(uint vertex) {
 }
 #endif
 
+// The slices of the plants of a scattered surface go through here too, as the quads of
+// `PlacePlant`: `finVertices` then holds `ScatterPoint` rows and `ParameterState.w` is below 0.
+#ifndef FIN_PACKED
+bool FinIsPlant() {
+	return lighting.ParameterState.w < 0.0;
+}
+
+float PlantByte(uint word, int at) {
+	return float(word >> at & 255u);
+}
+
+// Stands a corner of a plant's quad on the skin: `inPosition` and `inNormal` are its place on the
+// mesh, and `channels` what `ReadScatterPoint` reads. A slice lies flat at the layer drawn. With
+// `ParameterState.w` at -2 the quad stands and faces the eye, to fill the gaps between slices that
+// are seen edge on. `seen` goes from the eye to the instance's origin.
+void PlacePlant(vec3 scale, vec4 rotation, vec3 seen, inout vec4 channels[4]) {
+	const vec2 CORNERS[6] = vec2[6](
+		vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0)
+	);
+	uint at = uint(gl_VertexIndex) / 6u * 8u;
+	vec2 corner = CORNERS[uint(gl_VertexIndex) % 6u];
+	vec3 root = uintBitsToFloat(uvec3(finVertices[at], finVertices[at + 1u], finVertices[at + 2u]));
+	vec2 folded = unpackSnorm2x16(finVertices[at + 3u]);
+	vec3 normal = vec3(folded, 1.0 - abs(folded.x) - abs(folded.y));
+	normal.xy -= max(-normal.z, 0.0) * vec2(normal.x >= 0.0 ? 1.0 : -1.0, normal.y >= 0.0 ? 1.0 : -1.0);
+	normal = normalize(normal);
+	uint first = finVertices[at + 4u], second = finVertices[at + 5u];
+	vec2 wide = unpackHalf2x16(finVertices[at + 6u]), high = unpackHalf2x16(finVertices[at + 7u]);
+	// A stack that lies over the world has its ways of the ground from the turned normal.
+	bool laid = (first >> 28 & 1u) != 0u;
+	vec3 right, ahead;
+	ScatterFrame(SHELL_TURN * (laid ? TurnToWorld(rotation, normal) : normal), right, ahead);
+	bool stands = lighting.ParameterState.w < -1.5;
+	vec2 off;
+	if (stands) {
+		vec3 eye = TurnToWorld(vec4(-rotation.xyz, rotation.w), seen) + root;
+		float round_ = floor(lighting.View.w / 4.0) / 63.0, facing = abs(dot(normal, normalize(eye)));
+		float top = high.x * (1.0 - smoothstep(0.25 * round_, max(0.6 * round_, 1e-3), facing));
+		vec3 side = normalize(cross(normal, eye) + 1e-6);
+		side = SHELL_TURN * (laid ? TurnToWorld(rotation, side) : side);
+		off = vec2(dot(side, right), dot(side, ahead)) * corner.x * wide.x * (top > 0.0 ? 1.0 + wide.y * step(0.0, corner.y) : 0.0);
+		// Not quite down to the skin, which is no plant.
+		engineShell = mix(min(0.004, top), top, corner.y * 0.5 + 0.5);
+	} else {
+		// Each a little off the layer, so that plants cut by the same one do not lie in one plane.
+		engineShell = clamp(lighting.View.w + (PlantByte(second, 0) / 255.0 - 0.5) * 0.7 * lighting.ParameterState.y, 2e-3, 1.0);
+		float rise = engineShell / max(high.x, 1e-4);
+		float reach = wide.x * (1.0 + wide.y * rise * rise) * (rise < high.y ? PlantByte(second, 24) / 255.0 : 1.0);
+		off = corner * (rise <= 1.0 ? reach : 0.0);
+	}
+	vec3 aside = (right * off.x + ahead * off.y) * SHELL_TURN;
+	vec3 rest = root + (laid ? TurnToWorld(vec4(-rotation.xyz, rotation.w), aside) : aside);
+	vec3 size = mix(vec3(1e-6), scale, notEqual(scale, vec3(0.0)));
+	inPosition = rest / size;
+	inNormal = normal * size;
+	inTexCoord = vec2(0.0);
+	inJoints = uvec4(0u);
+	inWeights = vec4(0.0);
+	channels[2] = vec4(off, float(first & 15u) * 256.0 + PlantByte(first, 4), PlantByte(first, 12) * 256.0 + PlantByte(first, 20));
+	channels[3] = vec4(PlantByte(second, 0) * 256.0 + PlantByte(second, 8), PlantByte(second, 16) / 255.0, stands ? 1.0 : 0.0, 0.0);
+}
+#endif
+
 float finTop = 0.0;
 
 // The mesh vertex this corner stands on. `ParameterState` holds the range drawn: its first

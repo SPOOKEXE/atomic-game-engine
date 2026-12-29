@@ -179,9 +179,6 @@ struct ShellStrand {
 	vec3 Away;       // out from its middle and its tuft's, along the skin: tilts the normal
 };
 
-// Seats lie in rows. Turned like this no row runs along an axis, or a ball would show it.
-const mat3 SHELL_TURN = mat3(0.36, 0.48, -0.8, -0.8, 0.6, 0.0, 0.48, 0.64, 0.6);
-
 // How wide a strand is `along` its way from root to tip: a curve through the three widths
 // that never swings past them. `StrandWidth` in StrandStyle.cpp is the same one.
 float ShellWidth(ShellCoat coat, float along) {

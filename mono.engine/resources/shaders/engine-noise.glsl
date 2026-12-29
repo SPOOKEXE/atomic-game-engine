@@ -3,6 +3,15 @@
 #ifndef ENGINE_NOISE
 #define ENGINE_NOISE
 
+// Seats of strands and plants lie in rows. Turned like this no row runs along an axis, or a ball would show it.
+const mat3 SHELL_TURN = mat3(0.36, 0.48, -0.8, -0.8, 0.6, 0.0, 0.48, 0.64, 0.6);
+
+// The two ways along the skin that the shape of a plant is laid out in. `normal` is turned.
+void ScatterFrame(vec3 normal, out vec3 right, out vec3 ahead) {
+	right = normalize(cross(normal, abs(normal.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+	ahead = cross(normal, right);
+}
+
 float LookHash(vec3 p) {
 	p = fract(p * 0.1031);
 	p += dot(p, p.zyx + 31.32);

@@ -1177,6 +1177,7 @@ namespace engine::render {
 		ReleaseImpostors(*State);
 		for (auto &[key, layered] : State->LayeredTextures)
 			if (layered.Texture != nullptr) gpu::ReleaseTexture(device, layered.Texture);
+		if (State->Plants) State->Plants->Release(device);
 		for (auto &[key, strand] : State->Strands)
 			if (strand.Texture != nullptr) gpu::ReleaseTexture(device, strand.Texture);
 		if (State->OverlayTexture) {

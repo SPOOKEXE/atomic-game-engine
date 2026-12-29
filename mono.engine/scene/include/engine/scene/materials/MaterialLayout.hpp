@@ -6,6 +6,7 @@
 //   #pragma parameter float wetness = 0
 //   #pragma texture thickness
 //   #pragma shells 24 height
+//   #pragma points size world
 //
 // Values live on the part as sixteen floats and two textures
 // (`SurfaceAppearance`), so they save, replicate and batch without knowing what
@@ -56,12 +57,27 @@ namespace engine::scene {
 		std::array<float, 2> Default{1.0f, 1.0f};
 		uint32_t Factors = 0;
 
+		// From `#pragma points size world`: the plants of the `scatter:` text it wears are found
+		// once and drawn each by itself, see `ScatterPoints.hpp` in the renderer. `Size` is
+		// where the parameter with the metres of a length of 1 sits, and `World` the one that
+		// lays the stack over the world and not over the mesh when it is 1.
+		bool Points = false;
+		uint32_t Size = 0, World = 0;
+		float SizeDefault = 1.0f, WorldDefault = 0.0f;
+
 		bool operator==(const SurfaceShells &) const = default;
 
 		// @param values The sixteen floats of a part.
 		// @param mask Which of them were set.
 		// @return How far the outermost layer stands off the skin, in metres.
 		float Height(const float *values, uint32_t mask) const;
+
+		// How many metres a length of 1 is in the stack of a part whose plants are drawn as
+		// points, or 0 for a part whose plants are not.
+		float PointSize(const float *values, uint32_t mask) const;
+
+		// Whether that stack lies over the world, so that moving the part moves its plants.
+		bool PointsOnWorld(const float *values, uint32_t mask) const;
 	};
 
 	// What one shader's source declares.

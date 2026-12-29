@@ -54,6 +54,12 @@ Taken over: a biome owns plants, density and tint; the order decides, by `claim`
 - **Scale and amount of a biome reach everything in it.** Putting a preset into a stack is
   copying its sections under one biome that has them.
 
+- **Plants are points.** Which seats grow never changes from frame to frame, so a compute pass over triangles and
+  plants finds them once and slices draw quads. The first run counts and the second writes, as only the counts say how
+  large the buffer has to be. A seat belongs to the triangle its foot lies in, so none is found twice.
+- **Two programs from one shader.** A pixel pays for the registers of the longest path in its program, taken or not.
+  So the plant and the skin with its search are settled apart when pipelines are made.
+
 ## Order of work
 
 1. `ScatterStyle`: text, fields, noise twin, packer, sampling, presets. Tests.
@@ -62,6 +68,7 @@ Taken over: a biome owns plants, density and tint; the order decides, by `claim`
 4. `ScatterService` for scripts, with its bindings.
 5. Studio: a dock with boards of sliders left and right, tabs, presets and a map.
 6. `engine.Hedge` takes its flowers from a stack. A demo of a glade.
+7. Plants found ahead by a compute pass, for `engine.Scatter`.
 
 ## Risks
 

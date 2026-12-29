@@ -1,0 +1,9 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// The plants on a packed mesh.
+#define POINTS_PACKED
+#define PACKED_MESH_BYTES set = 0, binding = 1
+#define PACKED_MESH_DESCRIPTOR set = 2, binding = 1
+#include "packed-mesh.glsl"
+#include "scatter-points.glsl"

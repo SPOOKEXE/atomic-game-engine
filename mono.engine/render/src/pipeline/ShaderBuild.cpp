@@ -12,6 +12,43 @@
 #include <utility>
 
 namespace engine::render {
+	namespace {
+		// Turns every specialization constant that is a bool into an ordinary one of `value`.
+		// The only one an assembled surface has is `surfacePoint`. A driver leaves out what it
+		// rules out, so one text gives two programs that are each as small as they can be, and
+		// SDL has no other way to say what such a constant is.
+		//
+		// @param held Has to outlive the use of what is returned.
+		std::span<const uint32_t>
+		SettleConstants(std::span<const uint32_t> words, bool value, std::vector<uint32_t> &held) {
+			constexpr uint32_t DECORATE = 71, TRUE_CONSTANT = 41, FALSE_CONSTANT = 42, SPECIAL_TRUE = 48,
+							   SPECIAL_FALSE = 49, SPECIAL_ID = 1;
+			constexpr size_t HEADER = 5;
+			const auto each = [&words](auto &&take) {
+				for (size_t at = HEADER; at < words.size();) {
+					const uint32_t length = words[at] >> 16, kind = words[at] & 0xFFFFu;
+					if (length == 0 || at + length > words.size()) return;
+					take(kind, words.subspan(at, length));
+					at += length;
+				}
+			};
+			bool any = false;
+			each([&any](uint32_t kind, std::span<const uint32_t>) {
+				any = any || kind == SPECIAL_TRUE || kind == SPECIAL_FALSE;
+			});
+			if (!any) return words;
+			held.assign(words.begin(), words.begin() + HEADER);
+			each([&](uint32_t kind, std::span<const uint32_t> line) {
+				if (kind == DECORATE && line.size() > 2 && line[2] == SPECIAL_ID) return;
+				held.insert(held.end(), line.begin(), line.end());
+				if (kind == SPECIAL_TRUE || kind == SPECIAL_FALSE)
+					held[held.size() - line.size()] =
+						uint32_t(line.size()) << 16 | (value ? TRUE_CONSTANT : FALSE_CONSTANT);
+			});
+			return held;
+		}
+	}
+
 	ShaderBuild::~ShaderBuild() {
 		for (const Pipeline &pipeline : Pipelines)
 			if (pipeline.Built != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, pipeline.Built);
@@ -104,7 +141,9 @@ namespace engine::render {
 			return;
 		}
 		std::string translated;
-		const auto code = CodeOf(program.Words, translated, program.Error);
+		std::vector<uint32_t> settled;
+		const auto code =
+			CodeOf(SettleConstants(program.Words, program.Points, settled), translated, program.Error);
 		if (!code) return;
 		SDL_GPUShaderCreateInfo info{};
 		info.code = code->data();

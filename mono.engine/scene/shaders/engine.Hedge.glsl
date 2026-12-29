@@ -40,7 +40,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float foot = reach * k.Height * 0.86;
 	// Under the leaves only its colour from far off is wanted.
 	if (scatterBound() && (k.S * k.Height >= foot || k.Pixel > size * 0.01)) {
-		Scattered found = ReadScatter(scatter, pictures, picturesBound(), k, size, foot, normalize(i.Normal).y);
+		Scattered found = ReadScatter(scatter, pictures, picturesBound(), k, size, foot, normalize(i.Normal).y, false);
 		if (found.Hit) {
 			o.Albedo = found.Colour * mix(0.55, 1.0, found.Open);
 			o.Roughness = mix(0.85, 0.3, found.Shine);
