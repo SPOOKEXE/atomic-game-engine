@@ -24,7 +24,7 @@
 
 namespace studio {
 	// What a running job is busy with.
-	enum class RobloxImportStage : uint8_t { Read, Decode, Analyze, Build };
+	enum class RobloxImportStage : uint8_t { Read, Decode, Analyze, Build, Settle };
 
 	// The stage in the words the panel shows.
 	const char *Describe(RobloxImportStage stage);

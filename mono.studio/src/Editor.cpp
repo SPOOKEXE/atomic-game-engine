@@ -5284,7 +5284,7 @@ namespace studio {
 		CameraMemory = {};
 		PendingFrame.clear();
 		// A place being built belongs to the game that was open. One being read does not.
-		if (State->RobloxImport->Stage() == RobloxImportStage::Build) CancelRobloxImport();
+		if (State->RobloxImport->Stage() >= RobloxImportStage::Build) CancelRobloxImport();
 		PendingPick = {};
 		PendingGuiEdit = {};
 		GuiDragging = {};

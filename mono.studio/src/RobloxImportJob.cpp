@@ -20,6 +20,9 @@ namespace studio {
 		constexpr float READ_SHARE = 0.02f;
 		constexpr float DECODE_SHARE = 0.80f;
 
+		// How much of an import fills the world. The rest makes it ready to show.
+		constexpr float BUILD_SHARE = 0.75f;
+
 		// The view the place was saved with. Roblox keeps it as a `Camera` in
 		// the workspace.
 		std::optional<engine::core::CFrame> CameraOf(const engine::bake::RobloxModel &model) {
@@ -57,6 +60,8 @@ namespace studio {
 			return "analysing classes, properties and scripts";
 		case RobloxImportStage::Build:
 			return "building the world";
+		case RobloxImportStage::Settle:
+			return "getting the world ready to show";
 		}
 		return "";
 	}
@@ -153,13 +158,19 @@ namespace studio {
 			 classes = std::move(classes),
 			 options = std::move(options),
 			 settings]() mutable {
-				options.Progress = Report(RobloxImportStage::Build, 0.0f, 1.0f);
+				options.Progress = Report(RobloxImportStage::Build, 0.0f, BUILD_SHARE);
 				auto built = std::make_unique<RobloxBuiltPlace>();
 				built->World = std::make_unique<engine::world::World>(engine::world::WorldId{}, settings);
 				// While the world is empty, so that installing it moves nothing.
 				client::ObservePresentation(built->World->Storage());
 				if (!ImportRobloxPlace(
 						built->World->Storage(), *model, assets, classes, built->Report, Failure_, options
+					)) {
+					return;
+				}
+				// Or the first frame would do it, with the window standing still.
+				if (!client::SettlePresentation(
+						built->World->Storage(), Report(RobloxImportStage::Settle, BUILD_SHARE, 1.0f)
 					)) {
 					return;
 				}

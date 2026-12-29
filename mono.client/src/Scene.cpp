@@ -91,6 +91,7 @@
 #include <client/Scene.hpp>
 #include <cmath>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <numbers>
@@ -1255,6 +1256,17 @@ namespace client {
 		store.Observe<engine::scene::GpuParticleSource>();
 		store.Observe<engine::scene::WeatherVortex>();
 		store.Observe<engine::weather::StatefulWeatherCheckpoint>();
+	}
+
+	bool SettlePresentation(Store &store, const std::function<bool(float)> &progress) {
+		const auto stopped = [&progress](float done) { return progress && !progress(done); };
+		RegisterClientComponents();
+		(void)engine::scene::SyncWorldMembership(store);
+		if (stopped(0.45f)) return false;
+		SyncVisibility(store);
+		if (stopped(0.85f)) return false;
+		(void)WantedContentRevision(store);
+		return !stopped(1.0f);
 	}
 
 	void InstallPresentation(Store &store, Scheduler &scheduler, uint32_t reserve) {

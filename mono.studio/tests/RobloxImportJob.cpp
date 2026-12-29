@@ -9,6 +9,8 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/cameras/Visibility.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
@@ -17,6 +19,8 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <chrono>
+#include <client/ContentDemand.hpp>
+#include <client/Scene.hpp>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -187,6 +191,22 @@ TEST_CASE("a roblox place is analysed and imported by a worker", "[studio][roblo
 		);
 	}) == engine::world::WorldStatus::Ok);
 	CHECK(parts >= 2000);
+
+	// What a first frame does once is done already, so drawing it walks nothing.
+	REQUIRE(editor.Universe->Enter(imported, [&](Store &store) {
+		const auto inside = engine::ecs::Components::Of<engine::scene::InsideWorld>();
+		const auto rendered = engine::ecs::Components::Of<engine::scene::Rendered>();
+		CHECK(store.CountMatching<engine::scene::InsideWorld>() >= 2000);
+		CHECK(store.CountMatching<engine::scene::Rendered>() >= 2000);
+		CHECK(client::ContentRowsRead(store) >= 2000);
+		const uint64_t insideBefore = store.ComponentMutationVersion(inside);
+		const uint64_t renderedBefore = store.ComponentMutationVersion(rendered);
+		const uint64_t read = client::ContentRowsRead(store);
+		REQUIRE(client::SettlePresentation(store));
+		CHECK(store.ComponentMutationVersion(inside) < insideBefore + 100);
+		CHECK(store.ComponentMutationVersion(rendered) < renderedBefore + 100);
+		CHECK(client::ContentRowsRead(store) < read + 100);
+	}) == engine::world::WorldStatus::Ok);
 }
 
 TEST_CASE("a stopped or failed roblox import leaves nothing behind", "[studio][robloximport][job]") {

@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -201,6 +202,21 @@ namespace client {
 	// @param store The world, before its content.
 	// @since v0.28
 	void ObservePresentation(engine::ecs::Store &store);
+
+	// Does what the first presented frame of a world does once: which instances
+	// are in the world, which of them are drawn, and what content they name.
+	//
+	// That frame does it anyway, so this is only for whoever fills a large world
+	// on another thread. For 600,000 instances the frame would hold the window
+	// for three and a half seconds of a debug build. Call it on the thread that
+	// owns the store, with the content complete.
+	//
+	// @param store The world, with its content.
+	// @param progress Given how much is done, from 0 to 1, between the steps. It
+	//        answers false to leave the rest to the first frame. May be empty.
+	// @return False when `progress` ended it early.
+	// @since v0.28
+	bool SettlePresentation(engine::ecs::Store &store, const std::function<bool(float)> &progress = {});
 
 	// The client's half of a world, installed onto one somebody else built.
 	//

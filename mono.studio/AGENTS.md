@@ -131,6 +131,7 @@ call `Enter` from a tree node.
 - A Roblox place is read, analysed and built by `RobloxImportJob`, one background task at a time, in a `World` of its
   own that `Universe::Install` takes over whole. Nothing in that path may touch the editor or an open world. Work that
   grows with the place calls the `RobloxProgress` it is given, or the bar stands still and Cancel does nothing.
+  What the first frame of a world does once is done there too, by `client::SettlePresentation`.
 - A Rojo model file must hold one top-level instance, and takes the file's name. An unknown class becomes a `Folder`
   and says so. A script's `Source` is staged into the world's `SourceCache`, or the script never runs. Properties this
   engine does not have are counted, not listed.
