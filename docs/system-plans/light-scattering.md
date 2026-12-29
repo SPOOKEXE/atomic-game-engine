@@ -116,3 +116,5 @@ starts the clock again where it lands.
 | W1 | wet sand | pictures of one shore before and after under a low sun, and a `[gpu]` case: wet sand toward the sun is brighter than dry sand, and is not when `ShoreShine` is 0 |
 | W2 | the layer by itself, and the fluid | `scene` cases for the rows, the layer and the CPU twin. A `[gpu]` case: a splash brightens a dull plate, `Wipe` takes it away, an old fluid is darker than a fresh one |
 | W3 | guide, bindings, samples in the `LightScattering` demo | its e2e case, and captures |
+
+All three are built.
