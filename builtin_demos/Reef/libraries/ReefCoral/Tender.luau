@@ -149,7 +149,7 @@ function Tender.Tree(seed: number, level: number): Mesh.Builder
 		local many = Pick(level, 11, 6, 1)
 		if level >= 2 then
 			Shapes.Limb(b, {
-				At = { at - way * size * 0.55, at + way * size * 0.75 }, Radius = { size * 0.95, size * 0.4 }, Sides = 4, Own = own, Dome = false,
+				At = { at - way * size * 0.55, at + way * size * 0.75 }, Radius = { size * 0.95, size * 0.4 }, Sides = Pick(level, 4, 4, 4, 3), Own = own, Dome = false,
 				Open = { open * 0.5, open }, Tip = { 0.15, 1 }, Sway = { moved, moved }, Phase = phase, Tremble = 0.01, Thin = 1,
 			})
 			return
@@ -181,13 +181,16 @@ function Tender.Tree(seed: number, level: number): Mesh.Builder
 		end
 		local after = moved + 0.09 * long
 		local open = math.clamp(0.35 + here.Y * 0.7 + v3(here.X, 0, here.Z).Magnitude, 0.2, 1)
-		local first = b.Count
-		Shapes.Limb(b, {
-			At = at, Radius = radius, Sides = Pick(level, 7, 4, 3), Own = 0.9, Extra = 1, Open = { open * 0.7, open }, Tip = { 0.45, 0.2 }, Thin = 1, Dome = level == 0,
-		})
-		for index = first, b.Count - 1 do
-			local share = math.clamp((Mesh.Place(b, index) - from).Magnitude / long, 0, 1)
-			Mesh.Row(b, 1, moved + (after - moved) * share, phase, 0.004, 1, index)
+		-- Far away its ball hides a twig.
+		if level < 3 or deep == 0 then
+			local first = b.Count
+			Shapes.Limb(b, {
+				At = at, Radius = radius, Sides = Pick(level, 7, 4, 3), Own = 0.9, Extra = 1, Open = { open * 0.7, open }, Tip = { 0.45, 0.2 }, Thin = 1, Dome = level == 0,
+			})
+			for index = first, b.Count - 1 do
+				local share = math.clamp((Mesh.Place(b, index) - from).Magnitude / long, 0, 1)
+				Mesh.Row(b, 1, moved + (after - moved) * share, phase, 0.004, 1, index)
+			end
 		end
 		if deep == 2 or level == 3 and deep == 1 then
 			ball(here, way, (0.05 + 0.016 * luck()) * Pick(level, 1.05, 1.2, 1.1, 1.95), after, phase, open)

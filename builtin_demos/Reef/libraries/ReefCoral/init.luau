@@ -119,10 +119,10 @@ local function Nearness(at: Vector3, normal: Vector3, nears: { number }?): numbe
 	return near
 end
 
--- 0 to 3 for how fine a mesh has to be, this far from the eye and this large.
-local function LevelAt(near: number, size: number): number
+-- 0 to 3 for how fine a mesh has to be, this far from the eye and this large. `fine` is the kind's own.
+local function LevelAt(near: number, size: number, fine: number): number
 	near /= math.clamp(size, 0.25, 1.5) ^ 0.7
-	return if near < 3.8 then 0 elseif near < 8.5 then 1 elseif near < 16 then 2 else 3
+	return if near < 3.8 * fine then 0 elseif near < 8.5 * fine then 1 elseif near < 16 then 2 else 3
 end
 
 type Taken = { At: Vector3, Reach: number }
@@ -243,7 +243,7 @@ local function Plant(kind: Kind, frame: CFrame, normal: Vector3, size: number, i
 	for step = 2 * Shots.Count, 1, -1 do
 		local shot = (step - 1) % Shots.Count + 1
 		if nears[shot] < 99 then
-			wanted = LevelAt(nears[shot] / fine, large)
+			wanted = LevelAt(nears[shot], large, fine)
 		end
 		levels[shot] = wanted
 	end
@@ -252,7 +252,7 @@ local function Plant(kind: Kind, frame: CFrame, normal: Vector3, size: number, i
 	local part = Mesh.Part(kind.Name, shape, looks[kind.Skin], frame, nil, v3(size, size * (kind.Squash or 1), size))
 	part.Color = Tint(kind, at, index, colour)
 	-- The dark between small ones is in their points already.
-	local finest = LevelAt(nearest / fine, large)
+	local finest = LevelAt(nearest, large, fine)
 	part.CastShadow = if finest == 0 then size * kind.Tall > 0.1 elseif finest == 1 then size * kind.Tall > 0.24 else size * kind.Wide > 0.55
 	part.Parent = home
 	table.insert(plants, { Part = part, Ladder = ladder, Levels = levels })

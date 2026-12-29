@@ -25,7 +25,7 @@ export type Kind = {
 	Flat: boolean?,
 	-- Metres of room for what sways.
 	Reach: number?,
-	-- Scales how far away its finer meshes are used, for a kind that takes many triangles.
+	-- Scales how far away its two finest meshes are used, for a kind that takes many triangles.
 	Fine: number?,
 	Smooth: boolean?,
 	-- How flat it lies, as a share of its height.
