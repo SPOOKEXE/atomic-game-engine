@@ -414,12 +414,14 @@ namespace engine::script {
 		// client chunk.
 		bool FixedRole = false;
 
-		// A plugin runtime: chunks compile for the native backend (level 2,
-		// type info, `vector` builtins). `NativeCode` is whether the backend
-		// is actually there; a machine `luau_codegen_supported` refuses keeps
-		// the options and runs bytecode.
-		bool NativeEligible = false;
+		// A plugin runtime: chunks compile at level 2, with type information and
+		// the `vector` builtins.
+		bool PluginChunks = false;
+
+		// Whether a chunk that asks for native code gets it (`MayRunNative`), and
+		// whether one has, which made the backend.
 		bool NativeCode = false;
+		bool NativeStarted = false;
 
 		// A plugin runtime: `os.clock()` reads the monotonic clock on every call.
 		// A plugin never runs in a replayed world, so wall time here cannot

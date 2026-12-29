@@ -1129,18 +1129,28 @@ add_subdirectory("${MONO_VENDOR}/luau" EXCLUDE_FROM_ALL)
 # header on its include path to mark such a function.
 include("${CMAKE_SOURCE_DIR}/mono.build/PreparePatchedSources.cmake")
 mono_prepare_patched_sources(MONO_LUAU_PATCHED luau
-	VM/src/lbuiltins.h VM/src/lvmexecute.cpp VM/src/lvmutils.cpp)
-get_target_property(luau_vm_sources Luau.VM SOURCES)
-foreach(name lvmexecute.cpp lvmutils.cpp)
-	set(luau_vm_count ${luau_vm_sources})
-	list(FILTER luau_vm_sources EXCLUDE REGEX "VM/src/${name}$")
-	if(luau_vm_count STREQUAL luau_vm_sources)
-		message(FATAL_ERROR "mono.vendor/luau no longer builds ${name}. See mono.vendor/patches/luau.")
-	endif()
-	list(APPEND luau_vm_sources "${MONO_LUAU_PATCHED}/VM/src/${name}")
-endforeach()
-set_property(TARGET Luau.VM PROPERTY SOURCES "${luau_vm_sources}")
-target_include_directories(Luau.VM PRIVATE "${MONO_VENDOR}/luau/VM/src")
+	VM/src/lbuiltins.h VM/src/lvmexecute.cpp VM/src/lvmutils.cpp
+	CodeGen/src/CodeGenUtils.cpp CodeGen/src/EmitInstructionX64.cpp CodeGen/src/IrTranslateBuiltins.cpp
+	CodeGen/src/IrTranslation.cpp)
+# Builds patched files of a Luau target in place of upstream's.
+function(mono_use_patched_luau target folder)
+	get_target_property(sources ${target} SOURCES)
+	foreach(name IN LISTS ARGN)
+		set(before ${sources})
+		list(FILTER sources EXCLUDE REGEX "${folder}/${name}$")
+		if(before STREQUAL sources)
+			message(FATAL_ERROR "mono.vendor/luau no longer builds ${name}. See mono.vendor/patches/luau.")
+		endif()
+		list(APPEND sources "${MONO_LUAU_PATCHED}/${folder}/${name}")
+	endforeach()
+	set_property(TARGET ${target} PROPERTY SOURCES "${sources}")
+	target_include_directories(${target} PRIVATE "${MONO_VENDOR}/luau/${folder}")
+endfunction()
+mono_use_patched_luau(Luau.VM VM/src lvmexecute.cpp lvmutils.cpp)
+mono_use_patched_luau(Luau.CodeGen CodeGen/src
+	CodeGenUtils.cpp EmitInstructionX64.cpp IrTranslateBuiltins.cpp IrTranslation.cpp)
+# The patched header goes ahead of the one the VM's own folder has.
+target_include_directories(Luau.CodeGen BEFORE PRIVATE "${MONO_LUAU_PATCHED}/VM/src")
 # Upstream sets this on the file it builds.
 if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND MSVC_VERSION GREATER_EQUAL 1924)
 	set_source_files_properties("${MONO_LUAU_PATCHED}/VM/src/lvmexecute.cpp"
@@ -1159,13 +1169,12 @@ mono_vendor_system(Luau.VM Luau.Compiler Luau.Ast Luau.Common Luau.Bytecode
 # are what running a game script needs. The rest stay unaliased until something
 # asks:
 #
-# - **`Luau.CodeGen` is the native-code backend, linked for plugin runtimes
-#   only.** This repository diffs two runs byte for byte - `just determinism`
-#   and `just replay-check` - and a JIT is a second execution path for the same
-#   script, so game, server and client runtimes stay interpreted until that is
-#   measured. A Studio plugin never runs in a replayed or replicated world, so
-#   `LuauRuntime` creates the backend on a plugin's state alone, and compiles
-#   only chunks that opt in with `--!native` or `@native`.
+# - **`Luau.CodeGen` is the native-code backend, for chunks that ask for it**
+#   with `--!native` or `@native`. This repository diffs two runs byte for byte -
+#   `just determinism` and `just replay-check` - so native code has to answer what
+#   bytecode answers. `patches/luau/native-code.patch` sees to that, and
+#   `engine.scripthost.nativescripts` compares the two. `MayRunNative` in
+#   `LuauRuntime.cpp` says which runtimes get none.
 # - **`Luau.Require` resolves `require` against a filesystem.** A game's scripts
 #   arrive through `assets` and the CDN, content-addressed and signed. A resolver
 #   that reads paths would be a second way in that none of that covers.
@@ -1214,8 +1223,7 @@ add_library(Vendor::luau_analysis ALIAS Luau.Analysis)
 #   and `JS_SetMaxStackSize` are what bound untrusted user code, which is every
 #   script this engine runs.
 #
-# No JIT: it is a bytecode interpreter, which is the same reason game runtimes
-# never create `Luau.CodeGen` one block up. MIT, Bellard and Gordon, continued by the ng
+# No JIT: it is a bytecode interpreter. MIT, Bellard and Gordon, continued by the ng
 # fork after the two projects merged efforts. No external dependencies.
 #
 # EXCLUDE_FROM_ALL keeps it out of a build that links no script module.

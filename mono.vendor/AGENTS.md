@@ -21,7 +21,8 @@ under `patches/` are the only files that are not submodules. A fix goes upstream
   folders does nothing until you add it there. For SDL the configure stops and says so.
 - QuickJS and Luau patch only a few files, into the build tree through `mono.build/PreparePatchedSources.cmake`, which
   applies every patch in the folder. `MonoVendor.cmake` lists the files: a patch to another one has to be added there. A
-  script's step budget depends on the QuickJS patch, and the speed of the value types' methods on the Luau one.
+  script's step budget depends on the QuickJS patch. The speed of the value types' methods and the sameness of native
+  code and bytecode depend on the Luau ones.
 - mbedTLS's patch only creates the two generated files its Git tree leaves out. `MonoVendor.cmake` unpacks it, and stops
   when the submodule's version is not the one it was made for.
 - `just typecheck-editor` fails if the luau-lsp patch stops working. `just patched-imgui-check` covers ImGui.

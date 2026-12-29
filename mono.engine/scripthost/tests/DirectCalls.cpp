@@ -224,7 +224,8 @@ TEST_CASE("a direct call fits every shape of call", "[scripting][directcalls]") 
 	REQUIRE(runtime != nullptr);
 	MustRun(*runtime, source);
 
-	// Native code calls bindings its own way, and has to agree.
+	// Native code makes its calls another way, and has to agree.
+	MustRun(*runtime, "--!native\n" + source);
 	const auto plugin =
 		engine::script::MakeLuauRuntime(store, {.Role = {}, .Origin = engine::script::ScriptOrigin::Plugin});
 	REQUIRE(plugin != nullptr);

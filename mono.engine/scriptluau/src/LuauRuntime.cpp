@@ -112,7 +112,10 @@ namespace engine::script {
 			// builtin builds the same three floats, so a replay matches.
 			options.vectorLib = "Vector3";
 			options.vectorCtor = "new";
-			if (context.NativeEligible) {
+			// Read for `--!native` and `@native` code alone: an annotation tells the
+			// backend the type it can count on.
+			options.vectorType = "Vector3";
+			if (context.PluginChunks) {
 				options.optimizationLevel = 2;
 				options.typeInfoLevel = 1;
 				options.vectorLib = "vector";
@@ -173,7 +176,7 @@ namespace engine::script {
 		std::shared_ptr<const std::string>
 		CodeOf(const LuauContext &context, std::string_view source, Debugger::ChunkNeeds needs) {
 			const auto settings =
-				static_cast<uint8_t>(static_cast<uint8_t>(needs) << 1 | (context.NativeEligible ? 1 : 0));
+				static_cast<uint8_t>(static_cast<uint8_t>(needs) << 1 | (context.PluginChunks ? 1 : 0));
 			return SharedLuauCode(source, settings, [&] {
 				lua_CompileOptions options = ChunkOptions(context, needs);
 				std::string bytecode;
@@ -188,15 +191,47 @@ namespace engine::script {
 			});
 		}
 
+		// Whether scripts here may become machine code.
+		//
+		// **The answer cannot change what a script does.** Native code gives the
+		// bits bytecode gives (`patches/luau/native-code.patch`), so a server with
+		// the backend and a client without it still build the same world.
+		//
+		// A client that is nothing else runs what a server it joined sent it, and a
+		// data package is text from anywhere. Those two stay on the interpreter, so
+		// a stranger's text never reaches the code generator.
+		bool MayRunNative(const RuntimeLimits &limits, bool packageOnly) {
+			const bool joined = limits.Role.Client && !limits.Role.Server && !limits.Role.Studio;
+			return !joined && !packageOnly && luau_codegen_supported() != 0;
+		}
+
+		// The most machine code one runtime holds, which its memory limit does not
+		// count. A chunk past it runs as bytecode.
+		constexpr size_t NATIVE_BLOCK_BYTES = 4u * 1024u * 1024u;
+		constexpr size_t NATIVE_TOTAL_BYTES = 64u * 1024u * 1024u;
+
 		// Native code for the chunk just loaded at the top of `thread`, when
-		// this runtime has the backend and the chunk asked for it with
-		// `--!native` or an `@native` function. Anything else stays bytecode.
+		// this runtime may have it and the chunk asked for it with `--!native`
+		// or an `@native` function. Anything else stays bytecode.
 		//
 		// Skipped for a chunk the debugger or the source profiler works in: native
 		// code does not single-step and holds no breakpoint.
-		void CompileNative(const LuauContext &context, lua_State *thread, Debugger::ChunkNeeds needs) {
-			if (!context.NativeCode || needs != Debugger::ChunkNeeds::Nothing) return;
-			Luau::CodeGen::compile(thread, -1, Luau::CodeGen::CodeGen_OnlyNativeModules);
+		void CompileNative(
+			LuauContext &context, lua_State *thread, std::string_view source, Debugger::ChunkNeeds needs
+		) {
+			if (!context.NativeCode || context.Package != nullptr || needs != Debugger::ChunkNeeds::Nothing)
+				return;
+			// Few scripts ask, so the backend is made for the first that may.
+			if (source.find("native") == std::string_view::npos) return;
+			ENGINE_PROFILE_CAT("compile native script code", core::ProfileCategory::Script);
+			if (!context.NativeStarted) {
+				Luau::CodeGen::create(thread, NATIVE_BLOCK_BYTES, NATIVE_TOTAL_BYTES, nullptr, nullptr);
+				context.NativeStarted = true;
+			}
+			Luau::CodeGen::CompilationOptions options;
+			options.flags = Luau::CodeGen::CodeGen_OnlyNativeModules;
+			options.hooks = NativeVectorHooks();
+			Luau::CodeGen::compile(thread, -1, options);
 		}
 
 		// Compiles `source` and leaves its function on top of `thread`, with the
@@ -231,7 +266,7 @@ namespace engine::script {
 				}
 				if (context.Breaks == nullptr || context.Breaks->Bind(thread) ||
 					needs != Debugger::ChunkNeeds::Lines) {
-					CompileNative(context, thread, needs);
+					CompileNative(context, thread, source, needs);
 					return true;
 				}
 				// The optimiser left no code on a measured line.
@@ -876,21 +911,13 @@ namespace engine::script {
 		bounds->Context.BareChunkNames = limits.BareChunkNames;
 		bounds->Context.FixedRole = limits.Origin == ScriptOrigin::Plugin;
 		if (limits.Origin == ScriptOrigin::Plugin) bounds->Context.Clock.FollowBeats();
-		bounds->Context.NativeEligible = limits.Origin == ScriptOrigin::Plugin;
+		bounds->Context.PluginChunks = limits.Origin == ScriptOrigin::Plugin;
+		bounds->Context.NativeCode = MayRunNative(limits, IsPackageOnly());
 		bounds->Context.LiveClock = limits.Origin == ScriptOrigin::Plugin;
 
 		State = lua_newstate(Allocate, bounds);
 		lua_setthreaddata(State, bounds);
 		bounds->Context.State = State;
-
-		// **Native code for plugin runtimes only.** A JIT is a second execution
-		// path, and game, server and client runtimes stay on the interpreter
-		// until `just determinism` and `just replay-check` have measured one.
-		// A plugin never runs in a replayed or replicated world.
-		if (bounds->Context.NativeEligible && luau_codegen_supported()) {
-			luau_codegen_create(State);
-			bounds->Context.NativeCode = true;
-		}
 
 		OpenSafeLibraries(State);
 		ChargeLuauBulkFunctions(State);
@@ -1089,12 +1116,10 @@ namespace engine::script {
 		// functions and takes this run's sandbox as its environment, so a scene
 		// that copies one script onto thousands of instances compiles it once
 		// and runs one copy of its code. Not a chunk the debugger or the source
-		// profiler works in, which compiles differently, nor with native code or
-		// a data package.
+		// profiler works in, which compiles differently, nor a data package.
 		const Debugger::ChunkNeeds needs = NeedsOf(executionContext, chunkName);
 		int sharedChunk = LUA_NOREF;
-		if (needs == Debugger::ChunkNeeds::Nothing && !executionContext.NativeCode &&
-			executionContext.Package == nullptr) {
+		if (needs == Debugger::ChunkNeeds::Nothing && executionContext.Package == nullptr) {
 			std::string key;
 			key.reserve(chunkName.size() + 1 + source.size());
 			key.append(chunkName).append(1, '\0').append(source);

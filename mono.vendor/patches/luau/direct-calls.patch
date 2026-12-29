@@ -10,7 +10,8 @@ caller's stack slots, as the VM's builtins do. A type's `__namecall` and `__inde
 carry the forms of all their members, by the atom of the name. The VM tries a form
 for a call (`LOP_CALL`), a method (`LOP_NAMECALL`, which then takes the CALL behind
 it too, and `LOP_NAMECALLUDATA`), a field read (`LOP_GETTABLEKS`) and every other C
-metamethod (`luaV_callTM`). When it declines, the closure is called as before.
+metamethod (`luaV_callTM`, and `callTMres` for native code). When it declines, the
+closure is called as before.
 Like a builtin, a direct call does not reach the interrupt handler: loops still
 do. `scriptluau/src/LuauDirect.cpp` holds the direct forms.
 
@@ -177,7 +178,21 @@ upstream moves, look for a new opcode that calls a C function, and check that
  #include "lnumutils.h"
  
  #include <string.h>
-@@ -771,6 +772,18 @@
+@@ -100,6 +101,13 @@
+ 
+ static StkId callTMres(lua_State* L, StkId res, const TValue* f, const TValue* p1, const TValue* p2)
+ {
++    // fast-path: the direct form of the metamethod needs no frame, and it reads both values before it writes the result
++    if (ttisfunction(f) && luau_hasdirectform(clvalue(f)))
++    {
++        if (luau_directform(clvalue(f))(L, res, const_cast<TValue*>(p1), 1, const_cast<TValue*>(p2), 2) >= 0)
++            return res;
++    }
++
+     ptrdiff_t result = savestack(L, res);
+     // using stack room beyond top is technically safe here, but for very complicated reasons:
+     // * The stack guarantees EXTRA_STACK room beyond stack_last (see luaD_reallocstack) will be allocated
+@@ -771,6 +779,18 @@
  // the function and arguments have to already be pushed to L->top
  LUAU_NOINLINE void luaV_callTM(lua_State* L, int nparams, int res)
  {

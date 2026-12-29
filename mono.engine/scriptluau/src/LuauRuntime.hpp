@@ -10,7 +10,15 @@
 
 struct lua_State;
 
+namespace Luau::CodeGen {
+	struct HostIrHooks;
+}
+
 namespace engine::script {
+
+	// What the code generator may compute in place of a call of a `Vector3`'s
+	// member. See `LuauNativeVector.cpp`.
+	Luau::CodeGen::HostIrHooks NativeVectorHooks();
 
 	class LuauRuntime final : public Runtime {
 	  public:

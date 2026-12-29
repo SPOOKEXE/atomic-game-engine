@@ -1,0 +1,182 @@
+Native code answers what bytecode answers, to the last bit, and calls the engine's
+C++ functions without a call frame.
+
+`math.lerp` and `vector.lerp` compiled to one fused multiply and add where the CPU
+has it. That rounds once and the interpreter rounds twice, so a script would have
+answered differently in native code, and differently again on an older CPU. Runs of
+a game are compared byte for byte and a server and its clients build one world
+from the same script, so both now multiply and then add. `a // b` of a vector
+divided as floats, where the interpreter divides as doubles, and one in many
+answers was the next whole number: it now asks the interpreter's own function.
+`vector.dot` lost the sign of a negative zero.
+
+A call of a C function and a field read try the direct form first, as the
+interpreter does since `direct-calls.patch`.
+
+mono.build/PreparePatchedSources.cmake applies it to the pinned files. When
+upstream moves, look for a new use of `MULADD` in `IrTranslateBuiltins.cpp`, and run
+`engine.scripthost.nativescripts`, which compares both ways of running.
+
+--- a/CodeGen/src/CodeGenUtils.cpp
++++ b/CodeGen/src/CodeGenUtils.cpp
+@@ -196,8 +196,34 @@
+     }
+ }
+ 
++// Runs the direct form of a C function in place of the call, which needs no frame. See `luau_hasdirectform`.
++static bool callDirect(lua_State* L, StkId ra, StkId argtop, int nresults)
++{
++    if (!ttisfunction(ra))
++        return false;
++
++    Closure* ccl = clvalue(ra);
++    // A closure with members is a `__namecall`, and nothing calls one but NAMECALL, which has left the name.
++    luau_FastFunction form = luau_hasdirectform(ccl) ? luau_directform(ccl) : L->namecall ? luau_directmember(ra, L->namecall) : nullptr;
++
++    if (!form)
++        return false;
++
++    int n = form(L, ra, ra + 1, nresults, ra + 2, int(argtop - ra - 1));
++
++    if (n < 0)
++        return false;
++
++    L->top = (nresults == LUA_MULTRET) ? ra + n : L->ci->top;
++    return true;
++}
++
++// Null when the call is done already.
+ Closure* callProlog(lua_State* L, TValue* ra, StkId argtop, int nresults)
+ {
++    if (callDirect(L, ra, argtop, nresults))
++        return NULL;
++
+     // slow-path: not a function call
+     if (LUAU_UNLIKELY(!ttisfunction(ra)))
+     {
+@@ -282,6 +308,9 @@
+ // Extracted as-is from lvmexecute.cpp with the exception of control flow (reentry) and removed interrupts/savedpc
+ Closure* callFallback(lua_State* L, StkId ra, StkId argtop, int nresults)
+ {
++    if (callDirect(L, ra, argtop, nresults))
++        return NULL;
++
+     // slow-path: not a function call
+     if (LUAU_UNLIKELY(!ttisfunction(ra)))
+     {
+@@ -531,6 +560,14 @@
+         const TValue* fn = 0;
+         if (ttisuserdata(rb) && (fn = fasttm(L, uvalue(rb)->metatable, TM_INDEX)) && ttisfunction(fn) && clvalue(fn)->isC)
+         {
++            // fast-path: the direct form of the field needs no frame
++            if (luau_FastFunction form = luau_directmember(fn, tsvalue(kv)))
++            {
++                VM_PROTECT_PC();
++                if (form(L, ra, rb, 1, kv, 1) >= 0)
++                    return pc;
++            }
++
+             // note: it's safe to push arguments past top for complicated reasons (see top of the file)
+             LUAU_ASSERT(L->top + 3 < L->stack + L->stacksize);
+             StkId top = L->top;
+@@ -568,6 +605,14 @@
+ 
+             if (fn && ttisfunction(fn) && clvalue(fn)->isC)
+             {
++                // fast-path: the direct form of the field needs no frame
++                if (luau_FastFunction form = luau_directmember(fn, tsvalue(kv)))
++                {
++                    VM_PROTECT_PC();
++                    if (form(L, ra, rb, 1, kv, 1) >= 0)
++                        return pc;
++                }
++
+                 // note: it's safe to push arguments past top for complicated reasons (see top of the file)
+                 LUAU_ASSERT(L->top + 3 < L->stack + L->stacksize);
+                 StkId top = L->top;
+--- a/CodeGen/src/EmitInstructionX64.cpp
++++ b/CodeGen/src/EmitInstructionX64.cpp
+@@ -36,6 +36,11 @@
+ 
+     emitUpdateBase(build);
+ 
++    // callProlog has made a direct call and there is nothing left to do
++    Label done;
++    build.test(ccl, ccl);
++    build.jcc(ConditionX64::Zero, done);
++
+     Label cFuncCall;
+ 
+     build.test(byte[ccl + offsetof(Closure, isC)], 1);
+@@ -132,6 +137,7 @@
+             callWrapper.addArgument(SizeX64::dword, results);
+             callWrapper.call(qword[rNativeContext + offsetof(NativeContext, callEpilogC)]);
+             emitUpdateBase(build);
++            build.setLabel(done);
+             return;
+         }
+ 
+@@ -171,6 +177,8 @@
+         build.mov(rax, qword[cip + offsetof(CallInfo, top)]);
+         build.mov(qword[rState + offsetof(lua_State, top)], rax);
+     }
++
++    build.setLabel(done);
+ }
+ 
+ void emitInstReturn(AssemblyBuilderX64& build, ModuleHelpers& helpers, int ra, int actualResults, bool functionVariadic)
+--- a/CodeGen/src/IrTranslateBuiltins.cpp
++++ b/CodeGen/src/IrTranslateBuiltins.cpp
+@@ -356,7 +356,8 @@
+         IrOp one = build.inst(IrCmd::FLOAT_TO_VEC, build.constDouble(1.0));
+         IrOp diff = build.inst(IrCmd::SUB_VEC, b, a);
+ 
+-        IrOp res = build.inst(IrCmd::MULADD_VEC, diff, tvec, a);
++        // Two roundings, as in the interpreter. MULADD has one on a CPU with FMA, and then the answer would depend on the machine
++        IrOp res = build.inst(IrCmd::ADD_VEC, build.inst(IrCmd::MUL_VEC, diff, tvec), a);
+         IrOp ret = build.inst(IrCmd::SELECT_VEC, res, b, tvec, one);
+         build.inst(IrCmd::STORE_TVALUE, build.vmReg(ra), build.inst(IrCmd::TAG_VECTOR, ret));
+     }
+@@ -387,7 +388,8 @@
+     IrOp b = builtinLoadDouble(build, args);
+     IrOp t = builtinLoadDouble(build, arg3);
+ 
+-    IrOp l = build.inst(IrCmd::MULADD_NUM, build.inst(IrCmd::SUB_NUM, b, a), t, a);
++    // Two roundings, as in the interpreter. MULADD has one on a CPU with FMA, and then the answer would depend on the machine
++    IrOp l = build.inst(IrCmd::ADD_NUM, build.inst(IrCmd::MUL_NUM, build.inst(IrCmd::SUB_NUM, b, a), t), a);
+     IrOp r = build.inst(IrCmd::SELECT_NUM, l, b, t, build.constDouble(1.0)); // select on t==1.0
+ 
+     build.inst(IrCmd::STORE_DOUBLE, build.vmReg(ra), r);
+@@ -1230,7 +1232,14 @@
+         IrOp a = build.inst(IrCmd::LOAD_TVALUE, arg1, build.constInt(0));
+         IrOp b = build.inst(IrCmd::LOAD_TVALUE, args, build.constInt(0));
+ 
+-        IrOp sum = build.inst(IrCmd::DOT_VEC, a, b);
++        // DOT_VEC adds a fourth product that is zero, so three negative zeros would answer a positive one
++        IrOp products = build.inst(IrCmd::MUL_VEC, a, b);
++        IrOp sum = build.inst(
++            IrCmd::ADD_FLOAT,
++            build.inst(IrCmd::EXTRACT_VEC, products, build.constInt(0)),
++            build.inst(IrCmd::EXTRACT_VEC, products, build.constInt(1))
++        );
++        sum = build.inst(IrCmd::ADD_FLOAT, sum, build.inst(IrCmd::EXTRACT_VEC, products, build.constInt(2)));
+ 
+         sum = build.inst(IrCmd::FLOAT_TO_NUM, sum);
+ 
+--- a/CodeGen/src/IrTranslation.cpp
++++ b/CodeGen/src/IrTranslation.cpp
+@@ -635,6 +635,14 @@
+ 
+     BytecodeTypes bcTypes = build.function.getBytecodeTypesAt(pcpos);
+ 
++    // The interpreter divides as doubles before it takes the floor, and IDIV_VEC as floats, which can round up to the next whole number
++    if (tm == TM_IDIV && (bcTypes.a == LBC_TYPE_VECTOR || bcTypes.b == LBC_TYPE_VECTOR))
++    {
++        build.inst(IrCmd::SET_SAVEDPC, build.constUint(pcpos + 1));
++        build.inst(IrCmd::DO_ARITH, build.vmReg(ra), opb, opc, build.constInt(tm));
++        return;
++    }
++
+     // Special fast-paths for vectors, matching the cases we have in VM
+     if (bcTypes.a == LBC_TYPE_VECTOR && bcTypes.b == LBC_TYPE_VECTOR &&
+         (tm == TM_ADD || tm == TM_SUB || tm == TM_MUL || tm == TM_DIV || tm == TM_IDIV))

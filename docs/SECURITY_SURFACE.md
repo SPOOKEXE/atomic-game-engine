@@ -106,7 +106,7 @@ own worker program and the host sets its path. A script cannot name it.
 | `Worker`, `WebAssembly`, `fetch`, `setTimeout`, `std`, `process` | Not in the language | Absent |
 | Modules | `require` takes an instance, or a string that walks the instance tree. It never opens a file | The same. `import()` has no loader |
 | Shared globals | Frozen. The string metatable is out of reach | One open realm for each world |
-| Machine code generation | Plugin machines only | None |
+| Machine code generation | For a script that asks with `--!native` or `@native`. Never on a client that joined a server, nor for a data package | None |
 
 Scripts of one world share a machine, so they are one trust domain. A module you
 buy can change or read the other scripts of that game in JavaScript, and can
@@ -130,6 +130,7 @@ A client's replica opens no program file. Its programs arrive from the server as
 | Limit | Value | Constant or file |
 |---|---|---|
 | Memory of one machine | 256 MiB | `RuntimeLimits::MemoryBytes` |
+| Machine code of one machine | 64 MiB, beside its memory | `NATIVE_TOTAL_BYTES` in `scriptluau/src/LuauRuntime.cpp` |
 | Steps of one host call | 200,000,000 | `RuntimeLimits::StepBudget` |
 | JavaScript jobs in one drain | 100,000 | `RuntimeLimits::JobBudget` |
 | Cost of a large allocation or a bulk library call | In proportion to its size, from the step budget | `scriptluau/src/LuauBulk.cpp`, `mono.vendor/patches/quickjs/` |

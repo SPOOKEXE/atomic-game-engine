@@ -802,9 +802,10 @@ namespace engine::script {
 
 		// Whether this runtime runs opted-in chunks as native code.
 		//
-		// True only for a Luau plugin runtime on a machine the native backend
-		// supports; every other runtime interprets. Studio names it in the
-		// plugin's start line so a machine without the backend is visible.
+		// True for Luau on a machine the native backend supports, but for a client
+		// that joined a server and for a data package. A script answers the same
+		// either way. Studio names it in a plugin's start line, so a machine
+		// without the backend is visible.
 		//
 		// @return True when native code generation is on.
 		virtual bool NativeCode() const {

@@ -99,7 +99,15 @@ exactly what the metamethod would, and nothing in the build checks that.
   last bit, so both call the same `core` function, and it declines every argument
   list and error that is not the plain case. Add both when you add a member, and a
   row in `engine.scripthost.directcalls`, which compares them. A direct call has no
-  binding span and is not a step of the budget. Native code uses the bindings.
+  binding span. It is not a step of the budget in bytecode, and is one in native code.
+- **Native code answers what bytecode answers, to the last bit.** A server and its
+  clients build one world and may differ in which they run.
+  `mono.vendor/patches/luau/native-code.patch` keeps that true, and
+  `engine.scripthost.nativescripts` compares the two: add a row for a new builtin.
+  `MayRunNative` leaves out a client that joined a server, since a stranger wrote
+  what it runs.
+- `LuauNativeVector.cpp` computes the hot members of an annotated `Vector3` in place. When
+  `core::Vector3` changes its arithmetic there, change both, or native code answers other bits.
 - **Value-type methods** go through `__namecall` by atom. They are listed in
   `DatatypeMethods`, `SplineMethods` and `DateTimeMethods`, and `__index` ends
   with `PushValueMethod`. **Do not push a C function from an `__index`**: it makes

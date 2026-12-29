@@ -773,9 +773,9 @@ TEST_CASE("a second world loads the byte code the first one compiled", "[scriptl
 }
 
 namespace {
-	// A skinning loop over a 4096-vertex buffer that writes a digest of its
-	// output bytes to `workspace.Name`. `header` goes first, so `--!native`
-	// opts the whole chunk in.
+	// A skinning loop over a 4096-vertex buffer that raises a digest of its
+	// output bytes as its error, since a joined client may write nothing to the
+	// world. `header` goes first, so `--!native` opts the whole chunk in.
 	std::string SkinDigest(std::string_view header) {
 		return std::string(header) + R"(
 local count = 4096
@@ -794,35 +794,55 @@ skin({0.9, 0.1, 0, 0.2, -0.1, 0.95, 0.05, 0, 0, 0, 1.1, -0.3})
 local hash = 5381
 for i = 0, count * 12 - 1 do hash = (hash * 33 + buffer.readu8(out, i)) % 4294967296 end
 local v = vector.create(1, 2, 3)
-workspace.Name = `{hash} {vector.dot(v, v)}`
+error(`{hash} {vector.dot(v, v)}`, 0)
 )";
 	}
 
-	std::string RunDigest(engine::script::ScriptOrigin origin, std::string_view header, bool &native) {
+	std::string RunDigest(
+		engine::script::ScriptOrigin origin,
+		std::string_view header,
+		bool &native,
+		engine::script::HostRole role = {}
+	) {
 		RegisterClasses();
 		Store store("luau_native");
 		engine::scene::InstallServices(store);
-		const auto runtime = MakeLuauRuntime(store, {.Role = {}, .Origin = origin});
+		const auto runtime = MakeLuauRuntime(store, {.Role = role, .Origin = origin});
 		REQUIRE(runtime != nullptr);
 		native = runtime->NativeCode();
-		const bool ran = runtime->Run(SkinDigest(header));
-		INFO(runtime->LastError());
-		REQUIRE(ran);
-		return std::string(store.InstanceNameOf(engine::scene::WorkspaceOf(store)).Text());
+		REQUIRE_FALSE(runtime->Run(SkinDigest(header)));
+		const std::string said(runtime->LastError());
+		return said.substr(0, said.find('\n'));
 	}
 }
 
-TEST_CASE("only a plugin runtime runs native code, and it agrees with bytecode", "[script][luau][native]") {
+TEST_CASE(
+	"every runtime but a joined client's runs native code, and it agrees with bytecode",
+	"[script][luau][native]"
+) {
+	using engine::script::HostRole;
+	using engine::script::ScriptOrigin;
+	const bool supported = luau_codegen_supported() != 0;
 	bool native = false;
-	const std::string game = RunDigest(engine::script::ScriptOrigin::Game, "--!native", native);
-	CHECK_FALSE(native);
-
-	const std::string interpreted = RunDigest(engine::script::ScriptOrigin::Plugin, "", native);
-	const std::string compiled = RunDigest(engine::script::ScriptOrigin::Plugin, "--!native", native);
-	CHECK(native == (luau_codegen_supported() != 0));
-	CHECK(game == interpreted);
-	CHECK(compiled == interpreted);
+	const std::string interpreted = RunDigest(ScriptOrigin::Game, "", native);
 	CHECK(interpreted.ends_with(" 14"));
+
+	const struct {
+		ScriptOrigin Origin;
+		HostRole Role;
+		bool Native;
+	} HOSTS[] = {
+		{ScriptOrigin::Plugin, {}, true},
+		{ScriptOrigin::Game, HostRole::OfServer(), true},
+		{ScriptOrigin::Game, HostRole::OfBoth(), true},
+		{ScriptOrigin::Game, {.Server = false, .Client = true, .Studio = true}, true},
+		// Its scripts came from a server somebody else may run.
+		{ScriptOrigin::Game, HostRole::OfClient(), false},
+	};
+	for (const auto &host : HOSTS) {
+		CHECK(RunDigest(host.Origin, "--!native", native, host.Role) == interpreted);
+		CHECK(native == (host.Native && supported));
+	}
 }
 
 // A plugin times its own work, so its `os.clock()` measures a loop. A game's

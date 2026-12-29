@@ -200,8 +200,8 @@ benchmark binary reads only the environment.
 
 ## Faster scripts
 
-Game scripts run as bytecode on one thread, so their cost is the number of steps. Take a
-profile first: the function that looks slow is often not the one that is.
+Scripts run on one thread, as bytecode unless they ask for native code. Take a profile first:
+the function that looks slow is often not the one that is.
 
 - **Ask less.** Keep an answer instead of asking again for the same place, and leave out
   far candidates by a bound that cannot be wrong.
@@ -217,8 +217,39 @@ profile first: the function that looks slow is often not the one that is.
   are then inlined, and loops with a short fixed count are unrolled. It saves 4 to 17 % of what
   was measured. An inlined function has no line in a traceback and no name in `debug.info`, so it is
   not the default.
+- **Put `--!native` on the first line** of a module that computes, such as one that builds a mesh,
+  or `@native` before one function. See [Native code](#native-code).
 - **Give bulk work to the engine**: `math.mesh`, `math.streams` and `math.deform`. See
   [MATH.md](engine/MATH.md).
+
+### Native code
+
+`--!native` compiles a Luau module to machine code when it loads. `@native` does it for one
+function. The answers are the same to the last bit, so a replay and a server with its clients agree
+whichever of them runs native code.
+
+| Runs native code | Stays bytecode |
+|---|---|
+| Server scripts, a game played in one program, Studio's Play, plugins | A client that joined a server, data packages, JavaScript |
+| A CPU the backend supports: x86-64 with AVX, or ARM64 | Any other CPU |
+
+| Loop, `bench` preset | Native against bytecode |
+|---|---|
+| `buffer` reads and writes, as in skinning | 9.8 times faster |
+| `Vector3` methods and fields, parameters annotated | 2.2 times faster |
+| Numbers | 1.9 times faster |
+| `math` functions and noise | 1.4 times faster |
+| `CFrame` products, tables, strings | the same |
+| `Vector3` methods, parameters not annotated | 1.5 times slower |
+
+- **Annotate the parameters** with `number`, `buffer` and `Vector3`. The backend then drops its checks
+  and computes `Dot`, `Cross`, `Lerp`, `Min`, `Max`, `Magnitude` and `Unit` in place.
+- Loading the whole Rally demo with `--!native` in every module takes 3.0 s of CPU time and not 4.9 s.
+- Such a module compiles at level 2, so its small functions are inlined. See above for what that
+  hides.
+- Loading takes longer, and one runtime holds 64 MiB of machine code. A module past that runs as
+  bytecode.
+- A module with a breakpoint, or one that the source profiler watches, runs as bytecode.
 
 ## Caches
 
