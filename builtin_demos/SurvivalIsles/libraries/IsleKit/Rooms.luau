@@ -55,7 +55,8 @@ local ITEMS: { [string]: { Item } } = {
 	},
 }
 
-local INSIDE: Things.Options = { Looks = Materials.Dry }
+-- Nobody sees the furniture through a window from a hundred metres.
+local INSIDE: Things.Options = { Looks = Materials.Dry, Far = 100 }
 
 local Rooms = {}
 

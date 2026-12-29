@@ -68,8 +68,9 @@ function Place.New(name: string, frame: CFrame, scale: number, rest: (() -> ())?
 	return { Model = model, Anchor = anchor, Frame = frame, Scale = scale, Parts = 0, Colliders = 0, Triangles = 0, Rest = rest, Looks = {}, Colors = {}, Groups = {}, Ways = 0 }
 end
 
--- The model that holds things seen as far as `far` metres. Levels of detail and the last distance hang on it, not on
--- each part.
+-- The model that holds things seen as far as `far` metres, so that the distance hangs on it and not on each part.
+-- Automatic levels of detail stay off: they draw each part of many triangles by itself, while parts that share a mesh and a
+-- material are one draw without them. Twelve buildings took 20 469 draws with them and take 1 339 without.
 local function group(set: Set, far: number): Model
 	local key = tostring(far)
 	local known = set.Groups[key]
@@ -78,9 +79,6 @@ local function group(set: Set, far: number): Model
 	end
 	local model = Instance.new("Model")
 	model.Name = if far > 0 then `Within{far}` else "Shell"
-	model.AutoLodEnabled = true
-	model.AutoLodStrategy = Enum.AutoMeshLODStrategy.Reduced
-	model.AutoLodLevels = 4
 	if far > 0 then
 		model.LODHideDistance = far * set.Scale
 	end

@@ -131,7 +131,7 @@ def rubble(b, x0, x1, y0, y1, holes, z, face=1, top=None, rich=True, sizes=(0.16
                     wide = c - x
                     if wide > high * 3:
                         wide /= 2
-                lost = b.r.random() < gone or (ragged and middle > ragged(x + wide / 2))
+                lost = b.r.random() < gone or (ragged and y + high * 0.85 > ragged(x + wide / 2))
                 if not lost:
                     b.stone("Stone", (x + wide / 2, middle, z), (0, 0, face), (0, 1, 0), wide - 0.012, high - 0.010, b.near(proud, 0.35), rich=rich)
                 x += wide

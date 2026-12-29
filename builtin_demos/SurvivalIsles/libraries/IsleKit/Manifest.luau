@@ -156,22 +156,22 @@ local Manifest: { [string]: { Piece } } = {
 	},
 	["fence/dyke_a"] = {
 		{ Mesh = "fence/dyke_a__Rubble", Material = "Rubble", Middle = Vector3.new(0, 0.41074, 0), Size = Vector3.new(2, 1.4185, 0.71973), Triangles = 48 },
-		{ Mesh = "fence/dyke_a__Stone", Material = "Stone", Middle = Vector3.new(6.1035e-05, 0.5274, -0.0005188), Size = Vector3.new(1.9878, 1.6411, 0.87421), Triangles = 2430 },
+		{ Mesh = "fence/dyke_a__Stone", Material = "Stone", Middle = Vector3.new(-0.0015564, 0.52646, -0.0005188), Size = Vector3.new(1.9926, 1.6392, 0.87421), Triangles = 2276 },
 	},
 	["fence/dyke_b"] = {
 		{ Mesh = "fence/dyke_b__Rubble", Material = "Rubble", Middle = Vector3.new(0, 0.41074, 0), Size = Vector3.new(2, 1.4185, 0.71973), Triangles = 48 },
-		{ Mesh = "fence/dyke_b__Stone", Material = "Stone", Middle = Vector3.new(-0.0027161, 0.52957, 0.01181), Size = Vector3.new(2.0014, 1.6461, 0.85687), Triangles = 2746 },
+		{ Mesh = "fence/dyke_b__Stone", Material = "Stone", Middle = Vector3.new(-0.0065918, 0.53387, 0.01181), Size = Vector3.new(2.0117, 1.6547, 0.85687), Triangles = 2518 },
 	},
 	["fence/dyke_broken"] = {
 		{ Mesh = "fence/dyke_broken__Rubble", Material = "Rubble", Middle = Vector3.new(0, 0.40979, 0), Size = Vector3.new(2, 1.4166, 0.71973), Triangles = 48 },
-		{ Mesh = "fence/dyke_broken__Stone", Material = "Stone", Middle = Vector3.new(-0.0072632, 0.5105, 0.053497), Size = Vector3.new(2.0026, 1.6075, 2.1205), Triangles = 2514 },
+		{ Mesh = "fence/dyke_broken__Stone", Material = "Stone", Middle = Vector3.new(-0.0012207, 0.52191, -0.045868), Size = Vector3.new(2.0015, 1.6304, 2.0557), Triangles = 2184 },
 	},
 	["fence/dyke_corner"] = {
 		{ Mesh = "fence/dyke_corner__Stone", Material = "Stone", Middle = Vector3.new(0.0016174, 0.59402, -0.00048828), Size = Vector3.new(0.75995, 1.7875, 0.76636), Triangles = 502 },
 	},
 	["fence/dyke_end"] = {
 		{ Mesh = "fence/dyke_end__Rubble", Material = "Rubble", Middle = Vector3.new(-0.049988, 0.41074, 0), Size = Vector3.new(1.9, 1.4185, 0.71973), Triangles = 48 },
-		{ Mesh = "fence/dyke_end__Stone", Material = "Stone", Middle = Vector3.new(-0.022644, 0.52075, 0.0014038), Size = Vector3.new(1.959, 1.6437, 0.88513), Triangles = 2444 },
+		{ Mesh = "fence/dyke_end__Stone", Material = "Stone", Middle = Vector3.new(-0.022491, 0.52539, 0.0029297), Size = Vector3.new(1.962, 1.6416, 0.88208), Triangles = 2114 },
 	},
 	["fence/gate"] = {
 		{ Mesh = "fence/gate__Rust", Material = "Rust", Middle = Vector3.new(0.23499, 0.65002, 0.056), Size = Vector3.new(0.53003, 0.73999, 0.0060425), Triangles = 40 },
@@ -926,7 +926,7 @@ local Manifest: { [string]: { Piece } } = {
 	},
 	["wall/stone_broken"] = {
 		{ Mesh = "wall/stone_broken__Rubble", Material = "Rubble", Middle = Vector3.new(0, 0.91684, -0.25), Size = Vector3.new(2, 1.8337, 0.5), Triangles = 50 },
-		{ Mesh = "wall/stone_broken__Stone", Material = "Stone", Middle = Vector3.new(0.0041809, 0.95343, -0.24942), Size = Vector3.new(2.0926, 1.8956, 0.65533), Triangles = 2380 },
+		{ Mesh = "wall/stone_broken__Stone", Material = "Stone", Middle = Vector3.new(-0.00091553, 0.95642, -0.24942), Size = Vector3.new(2.1326, 1.9016, 0.65533), Triangles = 2358 },
 	},
 	["wall/stone_door"] = {
 		{ Mesh = "wall/stone_door__Rubble", Material = "Rubble", Middle = Vector3.new(0, 1.3, -0.25), Size = Vector3.new(2, 2.6, 0.5), Triangles = 20 },
