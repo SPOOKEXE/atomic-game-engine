@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Checks that shipped sounds are read when a world names them and once, then runs
-# TornadoSim against an empty local store.
+# the Tornado demo against an empty local store.
 
 set -euo pipefail
 
@@ -60,7 +60,7 @@ game:GetService("RunService").Heartbeat:Connect(function()
 	print("packaged-audio: requested")
 	for index = 1, 2 do
 		local sound = Instance.new("Sound")
-		sound.SoundId = "demoassets/TornadoSim/audio/wind.wav"
+		sound.SoundId = "demoassets/shared/audio/storm/wind.wav"
 		sound.Looped = true
 		sound.Playing = true
 		sound.Parent = workspace
@@ -68,7 +68,7 @@ game:GetService("RunService").Heartbeat:Connect(function()
 end)
 LUA
 run_client --script "$fixtures/delayed.luau" --worlds 2
-if [ "$(decoded)" != "content: demoassets/TornadoSim/audio/wind.wav decoded" ]; then
+if [ "$(decoded)" != "content: demoassets/shared/audio/storm/wind.wav decoded" ]; then
 	echo "FAIL: late duplicate SoundIds did not decode exactly one shipped sound across worlds" >&2
 	tail -40 "$log" >&2
 	exit 1
@@ -81,10 +81,10 @@ if [ -z "$requested" ] || [ "$arrived" -le "$requested" ]; then
 	exit 1
 fi
 
-run_client --game "$build/assets/examples/TornadoSim/TornadoSim.aworld"
+run_client --script "$build/assets/examples/Tornado/Tornado.luau"
 
 if [ "$(decoded | sort -u | wc -l)" -ne 5 ] || [ "$(decoded | wc -l)" -ne 5 ]; then
-	echo "FAIL: TornadoSim did not decode its five shipped sounds once each from a clean store" >&2
+	echo "FAIL: Tornado did not decode its shipped sounds once each from a clean store" >&2
 	tail -40 "$log" >&2
 	exit 1
 fi
@@ -94,4 +94,4 @@ if [ -e "$store/catalogue" ] || [ -e "$store/manifest" ]; then
 	exit 1
 fi
 
-echo "Shipped audio loads once on demand, including TornadoSim's five sounds from an empty store"
+echo "Shipped audio loads once on demand, including the sounds of Tornado from an empty store"

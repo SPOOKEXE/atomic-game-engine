@@ -148,7 +148,7 @@ TEST_CASE("demo loader marks exactly the listed scripts as games", "[examples][d
 	CHECK(games() == std::vector<std::string>{"Island.luau", "Rally.luau", "Space Demo.luau", "Tuft.luau"});
 }
 
-TEST_CASE("staged demo tree contains script and authored world demos", "[examples][demos]") {
+TEST_CASE("staged demo tree contains the script demos", "[examples][demos]") {
 	const std::filesystem::path previous = engine::core::Paths::Assets();
 	engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
 
@@ -157,7 +157,6 @@ TEST_CASE("staged demo tree contains script and authored world demos", "[example
 	CHECK(demos.Find(engine::examples::DemoKind::Script, "Workshop.luau").has_value());
 	CHECK(demos.Find(engine::examples::DemoKind::Script, "PbrTextureUniqueStress.luau").has_value());
 	CHECK(demos.Find(engine::examples::DemoKind::Script, "PbrTextureInstanceStress.luau").has_value());
-	CHECK(demos.Find(engine::examples::DemoKind::World, "TornadoSim.aworld").has_value());
 	const auto island = demos.Find(engine::examples::DemoKind::Script, "Island.luau");
 	REQUIRE(island.has_value());
 	CHECK(island->Game);

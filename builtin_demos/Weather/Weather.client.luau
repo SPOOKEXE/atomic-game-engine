@@ -1,106 +1,70 @@
 --!strict
+-- The player's half of Weather.luau: which buttons and sliders the panel has. The camera follows your
+-- character, as in any game.
+local StormView = require((script :: any).StormView)
 
--- H hides and shows the weather control panel. It is a fixed size, and in a
--- small Play viewport it otherwise covers the sky the demo is about.
-local UserInputService = game:GetService("UserInputService")
-local Players = game:GetService("Players")
-UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
-	if processed or input.KeyCode ~= Enum.KeyCode.H then
-		return
-	end
-	local player = Players.LocalPlayer
-	local playerGui = if player ~= nil then player:FindFirstChild("PlayerGui") else nil
-	local controls = if playerGui ~= nil then playerGui:FindFirstChild("Weather Controls") else nil
-	if controls ~= nil and controls:IsA("ScreenGui") then
-		local screen = controls :: ScreenGui
-		screen.Enabled = not screen.Enabled
-	end
-end)
-
--- Forward panel clicks to the server: the handlers live in the scene script,
--- which never sees this client's copy of the panel.
-task.spawn(function()
-	local remote = game:GetService("ReplicatedStorage"):WaitForChild("WeatherControl", 10)
-	local player = Players.LocalPlayer
-	local playerGui = if player ~= nil then player:WaitForChild("PlayerGui", 10) else nil
-	local controls = if playerGui ~= nil then playerGui:WaitForChild("Weather Controls", 10) else nil
-	if remote == nil or controls == nil then
-		return
-	end
-	local forward = remote :: RemoteEvent
-	-- Text the server writes reaches this copy through the attributes the
-	-- scene script mirrors it on, keyed by the control's name.
-	for _, descendant in controls:GetDescendants() do
-		if descendant:IsA("TextLabel") or descendant:IsA("TextButton") then
-			local label = descendant :: any
-			local key = "WeatherPanel" .. string.gsub(descendant.Name, "%W", "")
-			local function pull()
-				local text = workspace:GetAttribute(key)
-				if typeof(text) == "string" and label.Text ~= text then
-					label.Text = text
-				end
-			end
-			pull()
-			workspace:GetAttributeChangedSignal(key):Connect(pull)
-		end
-	end
-	for _, descendant in controls:GetDescendants() do
-		if descendant:IsA("TextButton") then
-			local control = descendant :: TextButton
-			control.Activated:Connect(function()
-				forward:FireServer(control.Name)
-			end)
-		end
-	end
-end)
-
--- The builder publishes view requests on Workspace, which clients replicate.
-local requested = workspace:GetAttribute("WeatherCameraFrame")
-local frame = if typeof(requested) == "CFrame" then requested else script:GetAttribute("CFrame")
-if typeof(frame) ~= "CFrame" then
-	return
-end
-
-local camera = Instance.new("Camera")
-local name = script:GetAttribute("Name")
-camera.Name = if typeof(name) == "string" then name else "Camera"
-camera.CFrame = frame
-
-local fieldOfView = script:GetAttribute("FieldOfView")
-if typeof(fieldOfView) == "number" then
-	camera.FieldOfView = fieldOfView
-end
-local nearPlaneZ = script:GetAttribute("NearPlaneZ")
-if typeof(nearPlaneZ) == "number" then
-	camera.NearPlaneZ = nearPlaneZ
-end
-local farPlaneZ = script:GetAttribute("FarPlaneZ")
-if typeof(farPlaneZ) == "number" then
-	camera.FarPlaneZ = farPlaneZ
-end
-local imageWidth = script:GetAttribute("ImageWidth")
-if typeof(imageWidth) == "number" then
-	camera.ImageWidth = imageWidth
-end
-local imageHeight = script:GetAttribute("ImageHeight")
-if typeof(imageHeight) == "number" then
-	camera.ImageHeight = imageHeight
-end
-
-camera.CameraSubject = nil
-camera.Parent = workspace
-workspace.CurrentCamera = camera
-
--- View requests are events so ordinary camera movement remains independent.
-local function applyRequestedFrame()
-	local next = workspace:GetAttribute("WeatherCameraFrame")
-	if typeof(next) == "CFrame" then
-		camera.CFrame = next
+local function whole(unit: string): (number) -> string
+	return function(value: number): string
+		return string.format(`%.0f{unit}`, value)
 	end
 end
-workspace:GetAttributeChangedSignal("WeatherCameraFrame"):Connect(applyRequestedFrame)
+local function percent(value: number): string
+	return string.format("%.0f %%", value * 100)
+end
 
-local published = Instance.new("ObjectValue")
-published.Name = "PublishedCamera"
-published.Value = camera
-published.Parent = script
+StormView.Start({
+	Title = "Weather",
+	Figures = {
+		StormView.Wind,
+		{
+			Label = "Rain",
+			Read = function(state: Instance): string
+				local rain, snow = StormView.Number(state, "Rain"), StormView.Number(state, "Snow")
+				return if snow > rain then string.format("%3.0f mm/h snow", snow) else string.format("%3.0f mm/h", rain)
+			end,
+		},
+		{
+			Label = "Air",
+			Read = function(state: Instance): string
+				return string.format("%3.0f °C", StormView.Number(state, "Degrees"))
+			end,
+		},
+		StormView.Clock,
+	},
+	Sections = {
+		{ Name = "Sky", Open = true, Rows = {
+			{ Kind = "grid", Key = "Look", Choices = { "Clear", "Fair cumulus", "Broken cloud", "Overcast", "Fog" } },
+		} },
+		{ Name = "Rain", Open = true, Rows = {
+			{ Kind = "grid", Key = "Look", Columns = 3, Choices = { "Drizzle", "Rain", "Downpour" } },
+		} },
+		{ Name = "Wind only", Open = true, Rows = {
+			{ Kind = "grid", Key = "Look", Columns = 3, Choices = { "Breeze", "Gale", "Dust storm" } },
+		} },
+		{ Name = "Winter", Open = true, Rows = {
+			{ Kind = "grid", Key = "Look", Choices = { "Snow", "Blizzard" } },
+		} },
+		{ Name = "Storms", Open = true, Rows = {
+			{ Kind = "grid", Key = "Look", Choices = {
+				"Thunderstorm", "Dry lightning", "Hail storm", "Shelf cloud", "Squall line", "Supercell", "Hurricane",
+			} },
+		} },
+		{ Name = "Storms that come and pass", Open = true, Rows = {
+			{ Kind = "grid", Key = "Story", Choices = { "Passing storm", "Tornado outbreak", "Hurricane landfall", "Cold front" } },
+		} },
+		{ Name = "Change it", Open = false, Rows = {
+			{ Kind = "slider", Key = "Hour", Label = "Time of day", Low = 0, High = 23.9, Write = function(value: number): string
+				return string.format("%02d:%02d", math.floor(value), math.floor(value % 1 * 60))
+			end },
+			{ Kind = "slider", Key = "SetWind", Label = "Wind", Low = 0, High = 60, Write = whole(" m/s") },
+			{ Kind = "slider", Key = "Heading", Label = "Wind from the west, turned by", Low = 0, High = 360, Write = whole("°") },
+			{ Kind = "slider", Key = "SetRain", Label = "Rain or snow", Low = 0, High = 150, Write = whole(" mm/h") },
+			{ Kind = "slider", Key = "SetHail", Label = "Hail", Low = 0, High = 1, Write = percent },
+			{ Kind = "slider", Key = "SetCover", Label = "Cloud", Low = 0, High = 1, Write = percent },
+			{ Kind = "slider", Key = "SetSight", Label = "Sight", Low = 40, High = 9000, Write = whole(" m") },
+			{ Kind = "slider", Key = "SetStrikes", Label = "Lightning", Low = 0, High = 40, Write = whole(" a minute") },
+			{ Kind = "switch", Key = "Blown", Label = "Wind moves you" },
+			{ Kind = "switch", Key = "Pause", Label = "Hold still" },
+		} },
+	},
+})

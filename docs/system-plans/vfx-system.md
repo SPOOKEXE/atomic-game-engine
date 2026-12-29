@@ -1134,21 +1134,20 @@ buffer. The reference is explicit and serializable. The live effect samples the
 new revision at a simulation barrier and applies a declared restart or migrate
 policy.
 
-### TornadoSim demo boundary and proof
+### Tornado demo boundary and proof
 
-`builtin_demos/TornadoSim/TornadoSim.aworld` composes ordinary effect
-instances around one `WeatherVortex`. Its funnel and dust are `Volume`s, its
-fine cloud, rain and specks are a `GpuParticleField`, its wreckage is a
-`PhysicalParticleField`, and its deck is a `CloudCompute`. Each names the storm
-as its `Source`. The scripts keep only gameplay: drag, joint wear, tree bend,
-the panel, sound and lightning.
+`builtin_demos/Tornado/Tornado.luau` composes ordinary effect instances around
+one `WeatherVortex` for each tornado. Its funnel and dust are `Volume`s, its fine
+cloud and specks are a `GpuParticleField`, and its rubbish is a
+`PhysicalParticleField`. Each names the storm as its `Source`. The scripts keep
+only gameplay: what the wind tears off, carries and throws, the panel, sound and
+lightning.
 
-The demo does not prove fluid behaviour or a general destruction system. Those
-need a measured scene that reaches a clear boundary first, such as script-facing
-break groups for reusable destruction.
+The demo does not prove fluid behaviour. Buildings come apart through
+`BreakGroup`, piece by piece, by a wind limit each piece has.
 
-Proof requires the world's tests, a visual run showing the funnel on the ground
-under its deck with dust at the foot, and a release profile with particle counts
+Proof requires the demo's tests, a visual run showing the funnel on the ground
+under its cloud with dust at the foot, and a release profile with particle counts
 before any performance claim.
 
 ### Asynchronous work

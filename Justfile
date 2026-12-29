@@ -1503,12 +1503,12 @@ client-smoke: (build "client")
         || { echo "FAIL: the button was pressed and its Activated never reached the script"; tail -20 "$log"; exit 1; }
     echo "client ok - pressed a button with no display and the script heard it"
 
-# Runs the packaged TornadoSim world without publishing or serving content. The
+# Runs the packaged Tornado demo without publishing or serving content. The
 # check proves its sound rows resolve from the files beside the client.
 [group('integration')]
-[doc("Check that TornadoSim finds its shipped sounds without a content store.")]
-packaged-tornado-audio: (build "client")
-    PRESET={{preset}} ./scripts/packaged-tornado-audio-test.sh "./{{build}}/client/client"
+[doc("Check that the Tornado demo finds its shipped sounds without a content store.")]
+packaged-demo-audio: (build "client")
+    PRESET={{preset}} ./scripts/packaged-demo-audio-test.sh "./{{build}}/client/client"
 
 # Capture the shipped GUI compositor at two sizes and compare click-driven
 # status changes. The report keeps the BMPs beside the build for human review.

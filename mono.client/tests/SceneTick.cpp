@@ -21,7 +21,6 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/effects/Particles.hpp>
-#include <engine/examples/DemosLoader.hpp>
 #include <engine/examples/Scene.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/gui/Compile.hpp>
@@ -152,6 +151,7 @@ namespace {
 		Scheduler Systems;
 		std::shared_ptr<engine::script::Runtime> Scripts;
 
+		// @param scene A demo's file, or the whole path of a script.
 		explicit Session(std::string_view scene = "Rings.luau", bool preparedPhysics = false) {
 			engine::parallel::Jobs::Start(2);
 
@@ -162,7 +162,13 @@ namespace {
 			}
 
 			const bool built = client::BuildScriptedWorld(
-				World, Systems, engine::examples::ExamplePath(std::string(scene)), ENTITIES, &Scripts
+				World,
+				Systems,
+				std::filesystem::path(scene).is_absolute()
+					? std::string(scene)
+					: engine::examples::ExamplePath(std::string(scene)),
+				ENTITIES,
+				&Scripts
 			);
 			REQUIRE(built);
 			REQUIRE(Scripts != nullptr);
@@ -191,25 +197,6 @@ namespace {
 		const engine::ecs::Entity workspace = engine::scene::WorkspaceOf(store);
 		return workspace == engine::ecs::NULL_ENTITY ? engine::ecs::NULL_ENTITY
 													 : store.FindFirstChild(workspace, name);
-	}
-
-	size_t CountNamedDescendants(Store &store, engine::ecs::Entity root, std::string_view name) {
-		size_t found = 0;
-		store.EachDescendant(root, [&](engine::ecs::Entity entity) {
-			if (store.InstanceNameOf(entity) == engine::core::Name(name)) found++;
-		});
-		return found;
-	}
-
-	engine::ecs::Entity FirstNamedDescendant(Store &store, engine::ecs::Entity root, std::string_view name) {
-		engine::ecs::Entity found = engine::ecs::NULL_ENTITY;
-		store.EachDescendant(root, [&](engine::ecs::Entity entity) {
-			if (found == engine::ecs::NULL_ENTITY &&
-				store.InstanceNameOf(entity) == engine::core::Name(name)) {
-				found = entity;
-			}
-		});
-		return found;
 	}
 
 	engine::ecs::Entity FirstGuiElement(Store &store, std::string_view name) {
@@ -475,19 +462,58 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"a GUI weather preset changes authored controls before the next accepted precipitation boundary",
+	"a GUI button changes authored weather controls before the next accepted precipitation boundary",
 	"[client][gui][particles][weather]"
 ) {
-	Session session("Weather.luau");
+	// The weather is the server's and the button the player's, each in the file its side runs.
+	const std::filesystem::path folder = std::filesystem::temp_directory_path() / "client_scene_tick_weather";
+	std::filesystem::create_directories(folder);
+	std::ofstream(folder / "Button.luau") << R"luau(local weather = Instance.new("WeatherCompute")
+weather.Name = "Rain"
+weather.Seed = 1337
+weather.CellSizeMetres = 64
+weather.BaseHeightMetres = 768
+weather.ThicknessMetres = 512
+weather.ExtentMetres = Vector3.new(2048, 1024, 2048)
+weather.FeatureCells = 32
+weather.TickRate = 20
+weather.Coverage = 0.92
+weather.PrecipitationRate = 38
+weather.FogStrength = 0.2
+weather.Parent = game:GetService("Lighting")
+local drops = Instance.new("GpuParticleField")
+drops.Source = weather
+drops.Parent = workspace
+local stop = Instance.new("RemoteEvent")
+stop.Name = "Stop"
+stop.Parent = game:GetService("ReplicatedStorage")
+stop.OnServerEvent:Connect(function()
+	weather.PrecipitationRate = 0
+end)
+)luau";
+	std::ofstream(folder / "Button.client.luau")
+		<< R"luau(local stop = game:GetService("ReplicatedStorage"):WaitForChild("Stop")
+local screen = Instance.new("ScreenGui")
+local button = Instance.new("TextButton")
+button.Name = "Stop the rain"
+button.Size = UDim2.fromOffset(120, 40)
+button.Parent = screen
+button.Activated:Connect(function()
+	stop:FireServer()
+end)
+screen.Parent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+)luau";
+	Session session((folder / "Button.luau").string());
 	Store &store = session.World;
 	session.Tick(1);
+	std::filesystem::remove_all(folder);
 
 	const auto environment = engine::scene::EnvironmentOf(store);
 	REQUIRE(environment.HasWeatherCompute);
 	const auto provider = environment.CloudProvider;
 	REQUIRE(provider != engine::ecs::NULL_ENTITY);
-	CHECK(store.InstanceNameOf(provider) == engine::core::Name("Weather Clouds"));
-	const auto clear = FirstGuiElement(store, "Weather Preset CLEAR");
+	CHECK(store.InstanceNameOf(provider) == engine::core::Name("Rain"));
+	const auto clear = FirstGuiElement(store, "Stop the rain");
 	REQUIRE(clear != engine::ecs::NULL_ENTITY);
 	REQUIRE(store.Get<engine::scene::WeatherCompute>(provider));
 	CHECK(store.Get<engine::scene::WeatherCompute>(provider)->PrecipitationRate == Approx(38));
@@ -1692,255 +1718,4 @@ TEST_CASE("a scripted client sees a local player and draws its completed PlayerG
 
 	std::filesystem::remove(scene);
 	engine::parallel::Jobs::Stop();
-}
-
-TEST_CASE(
-	"the TornadoSim world streams resettable storm scenery through its live scripts",
-	"[client][world][tornado]"
-) {
-	engine::parallel::Jobs::Start(2);
-	struct StopJobs {
-		~StopJobs() {
-			engine::parallel::Jobs::Stop();
-		}
-	} stopJobs;
-
-	const auto demo =
-		engine::examples::DemosLoader().Find(engine::examples::DemoKind::World, "TornadoSim.aworld");
-	REQUIRE(demo.has_value());
-
-	engine::world::Universe universe;
-	std::string error;
-	const engine::world::WorldId id =
-		engine::game::ImportWorld(universe, demo->Path, engine::core::Name{}, error);
-	INFO(error);
-	REQUIRE(id.IsValid());
-
-	universe.Enter(id, [&](Store &store, Scheduler &systems) {
-		client::InstallPresentation(store, systems);
-		REQUIRE(client::InstallDefaultCamera(store, systems));
-		client::InstallClientWorldSystems(store, systems);
-		const engine::ecs::Entity localPlayer = client::EnsureLocalPlayer(store);
-		REQUIRE(localPlayer != engine::ecs::NULL_ENTITY);
-
-		engine::script::RuntimeLimits limits;
-		limits.Role = engine::script::HostRole::OfBoth();
-		const std::shared_ptr<engine::script::Runtime> runtime = engine::game::StartWorldScripts(
-			store, systems, limits, error, nullptr, universe.SettingsOf(id).ScriptTickRate
-		);
-		INFO(error);
-		REQUIRE(error.empty());
-		REQUIRE(runtime != nullptr);
-		CHECK(std::ranges::all_of(runtime->Costs(), &engine::script::ScriptCost::Completed));
-
-		const engine::ecs::Entity environment = InWorkspace(store, "Tornado Environment Cells");
-		REQUIRE(environment != engine::ecs::NULL_ENTITY);
-		auto childCount = [&](engine::ecs::Entity parent) {
-			size_t count = 0;
-			store.EachChild(parent, [&](engine::ecs::Entity) { count++; });
-			return count;
-		};
-		CHECK(childCount(environment) == 26);
-		CHECK(CountNamedDescendants(store, environment, "Cell Tree 0") == 25);
-		CHECK(CountNamedDescendants(store, environment, "Cell Sign 1") == 25);
-		CHECK(CountNamedDescendants(store, environment, "Cell Roof Panel 2") == 25);
-		CHECK(CountNamedDescendants(store, environment, "Cell Chase Vehicle") > 0);
-
-		REQUIRE(runtime->Run(R"(
-			assert(World:Count("Tornado.Response") >= 80)
-			assert(World:Count("Tornado.Link") >= 60)
-			local vortex = game:GetService("Lighting"):FindFirstChild("Tornado Vortex", true)
-			local weather = vortex.Parent
-			local expected = {
-				Energy = 0.72, CoreRadiusMetres = 34, InfluenceRadiusMetres = 260, TangentialMetresPerSecond = 92,
-				InflowMetresPerSecond = 34, UpdraftMetresPerSecond = 58, DowndraftMetresPerSecond = 32,
-				OutflowMetresPerSecond = 28, PressureDropHectopascals = 72, Humidity = 0.82,
-				TurbulenceMetresPerSecond = 13, GroundFriction = 0.28, DebrisDensity = 0.65, Tightness = 2.25,
-				TopHeightMetres = 360,
-			}
-			for field, wanted in expected do
-				assert(math.abs(vortex[field] - wanted) < 0.0001, field)
-			end
-			assert(weather.PrecipitationRate == 68 and not weather.Paused)
-			assert(vortex.UpperWindMetresPerSecond == Vector3.new(18, 0, -6))
-			assert(vortex.TranslationMetresPerSecond == Vector3.new(4, 0, 1.5))
-			assert(vortex.OriginMetres == Vector3.new(0, 0, 95))
-			local storm = workspace:FindFirstChild("Storm")
-			for _, name in { "Tornado Funnel", "Tornado Dust Skirt", "TornadoParticles", "Tornado Debris" } do
-				assert(storm:FindFirstChild(name).Source == vortex, name)
-			end
-			assert(storm:FindFirstChild("Tornado Rain").Source == weather)
-			assert(game:GetService("Lighting"):FindFirstChild("Tornado Anvil Cloud Deck").Source == weather)
-		)"));
-
-		const engine::ecs::Entity playerGui = store.FindFirstChild(localPlayer, engine::gui::PLAYER_GUI);
-		REQUIRE(playerGui != engine::ecs::NULL_ENTITY);
-		const engine::ecs::Entity funnelVolume =
-			FirstNamedDescendant(store, engine::scene::WorkspaceOf(store), "Tornado Funnel");
-		const engine::ecs::Entity gpuParticles =
-			FirstNamedDescendant(store, engine::scene::WorkspaceOf(store), "TornadoParticles");
-		REQUIRE(funnelVolume != engine::ecs::NULL_ENTITY);
-		REQUIRE(gpuParticles != engine::ecs::NULL_ENTITY);
-
-		engine::gui::CompileRequest panelRequest;
-		panelRequest.Display = {
-			.Width = 1280.0f,
-			.Height = 960.0f,
-			.SafeArea = {},
-			.Occluded = {},
-		};
-		panelRequest.ScreenGuis = engine::gui::ScreenGuiSource::PlayerGui;
-		panelRequest.Viewer = localPlayer;
-		engine::gui::Compiled panel;
-		engine::gui::Router panelRouter;
-		const auto panelFrame = [&](engine::core::Vector2 position, bool down) {
-			panelRequest.Hovered = panelRouter.Hovered();
-			panelRequest.Pressed = panelRouter.Pressed();
-			REQUIRE(engine::gui::Layout(store, panelRequest.Display) > 0);
-			REQUIRE(panel.Rebuild(store, panelRequest));
-
-			engine::gui::Pointer pointer;
-			pointer.Position = position;
-			pointer.Down = down;
-			pointer.Inside = true;
-			pointer.ScreenOnly = true;
-			runtime->DeliverGuiEvents(panelRouter.Update(store, panel.Commands(), pointer));
-			systems.Tick(store, STEP);
-		};
-		const auto press = [&](std::string_view name) {
-			INFO(name);
-			const engine::ecs::Entity control = FirstNamedDescendant(store, playerGui, name);
-			REQUIRE(control != engine::ecs::NULL_ENTITY);
-			panelFrame({0.0f, 0.0f}, false);
-			const engine::gui::Resolved *resolved = store.Get<engine::gui::Resolved>(control);
-			REQUIRE(resolved != nullptr);
-			const engine::core::Vector2 centre = resolved->AbsolutePosition + resolved->AbsoluteSize * 0.5f;
-			panelFrame(centre, false);
-			panelFrame(centre, true);
-			panelFrame(centre, false);
-		};
-		press("COND");
-
-		const auto *funnel = store.Get<engine::scene::Volume>(funnelVolume);
-		const auto *field = store.Get<engine::scene::GpuParticleField>(gpuParticles);
-		REQUIRE(funnel != nullptr);
-		REQUIRE(field != nullptr);
-		CHECK_FALSE(funnel->Enabled);
-		CHECK_FALSE(engine::scene::HasGpuParticleLayer(*field, engine::scene::GpuParticleLayer::First));
-
-		// Presses panel controls by name, lets the server and the weather's clock answer, and checks
-		// the storm they reach.
-		const auto drive = [&](std::initializer_list<const char *> controls, const char *expectation) {
-			for (const char *control : controls)
-				press(control);
-			const std::string source = std::string(R"(
-				local Lighting = game:GetService("Lighting")
-				local vortex = Lighting:FindFirstChild("Tornado Vortex", true)
-				local weather = vortex.Parent
-				local deck = Lighting:FindFirstChild("Tornado Anvil Cloud Deck")
-				local storm = workspace:FindFirstChild("Storm")
-				local funnel = storm:FindFirstChild("Tornado Funnel")
-				local dust = storm:FindFirstChild("Tornado Dust Skirt")
-				local rain = storm:FindFirstChild("Tornado Rain")
-				local particles = storm:FindFirstChild("TornadoParticles")
-				local now = vortex:SampleVortex(Vector3.zero)
-			)") + expectation;
-			const bool held = runtime->Run(source.c_str());
-			INFO(expectation);
-			INFO(runtime->LastError());
-			CHECK(held);
-		};
-		drive({"COND", "DUST"}, "assert(funnel.Enabled and not dust.Enabled and particles.Layers == 3)");
-		drive({"DUST", "RAIN DEN-"}, "assert(dust.Enabled and math.abs(rain.SourceScale - 0.9) < 0.001)");
-		drive(
-			{"FUNNEL"},
-			"assert(funnel.Enabled and not dust.Enabled and not rain.Enabled and not deck.Enabled)"
-		);
-		drive({"FUNNEL"}, "assert(dust.Enabled and rain.Enabled and deck.Enabled and particles.Layers == 7)");
-		drive({"P5M"}, "assert(particles.RequestedCount == 5000000)");
-		drive({"PAUSE"}, "assert(weather.Paused) workspace:SetAttribute('Held', now.ElapsedSeconds)");
-		systems.Tick(store, STEP);
-		drive({}, "assert(math.abs(now.ElapsedSeconds - workspace:GetAttribute('Held')) < 0.0001)");
-		drive({"PLAY"}, "assert(not weather.Paused)");
-		for (int tick = 0; tick < 4; tick++)
-			systems.Tick(store, STEP);
-		drive(
-			{},
-			"assert(now.ElapsedSeconds > workspace:GetAttribute('Held') + 0.01) "
-			"workspace:SetAttribute('Foot', now.CentreMetres)"
-		);
-		// Steering turns the storm from where it stands, so its foot moves one step and does not jump.
-		drive({"WIND X+", "WIND Z-"}, R"(
-			assert((vortex.TranslationMetresPerSecond - Vector3.new(9, 0, -3.5)).Magnitude < 0.0001)
-			assert((now.CentreMetres - workspace:GetAttribute("Foot")).Magnitude < 2)
-		)");
-		drive({"CCW"}, "assert(not vortex.CounterClockwise)");
-		drive({"LIFE"}, "assert(vortex.LifecycleSeconds == 90)");
-		drive({"EF5"}, R"(
-			assert(math.abs(vortex.CoreRadiusMetres - 45) < 0.0001 and vortex.CounterClockwise)
-			assert(vortex.InfluenceRadiusMetres == 520 and weather.PrecipitationRate == 88)
-			assert(funnel.Bounds.Y > 250 and particles.Bounds.Y == 500, "the drawn storm grows with it")
-			assert(weather.BaseHeightMetres > 256, "the deck rises with the column")
-		)");
-		REQUIRE(runtime->Run(R"(
-			game:GetService("ReplicatedStorage").TornadoControl:FireServer(
-				'{"kind":"parameters","values":{"Energy":0.5,"CoreRadiusMetres":9999,"OriginSeconds":4}}'
-			)
-		)"));
-		systems.Tick(store, STEP);
-		drive({}, R"(
-			assert(vortex.Energy == 0.5)
-			assert(math.abs(vortex.CoreRadiusMetres - 45) < 0.0001 and vortex.OriginSeconds == 0)
-		)");
-
-		// The first fixed step delivers the user-lane request after the server
-		// heartbeat. The second consumes its refresh flag without a long physics run.
-		REQUIRE(runtime->Run(R"(
-			game:GetService("ReplicatedStorage").TornadoControl:FireServer('{"kind":"observer","x":960,"z":735}')
-		)"));
-		systems.Tick(store, STEP);
-		systems.Tick(store, STEP);
-		CHECK(runtime->LastError().empty());
-		CHECK(store.FindFirstChild(environment, "Storm Cell 4:2") != engine::ecs::NULL_ENTITY);
-
-		const engine::ecs::Entity firstCell = store.FindFirstChild(environment, "Storm Cell 4:2");
-		REQUIRE(firstCell != engine::ecs::NULL_ENTITY);
-		store.DestroyInstance(firstCell);
-		CHECK(store.FindFirstChild(environment, "Storm Cell 4:2") == engine::ecs::NULL_ENTITY);
-		const engine::ecs::Entity interaction = InWorkspace(store, "StormInteraction");
-		REQUIRE(interaction != engine::ecs::NULL_ENTITY);
-		const engine::ecs::Entity woodenSign = FirstNamedDescendant(store, interaction, "WoodenSign");
-		const engine::ecs::Entity woodenLink =
-			FirstNamedDescendant(store, interaction, "Wood Sign Wind Link");
-		REQUIRE(woodenSign != engine::ecs::NULL_ENTITY);
-		REQUIRE(woodenLink != engine::ecs::NULL_ENTITY);
-		store.DestroyInstance(woodenSign);
-		store.DestroyInstance(woodenLink);
-		CHECK(FirstNamedDescendant(store, interaction, "WoodenSign") == engine::ecs::NULL_ENTITY);
-		CHECK(FirstNamedDescendant(store, interaction, "Wood Sign Wind Link") == engine::ecs::NULL_ENTITY);
-		systems.Tick(store, STEP);
-		CHECK(runtime->LastError().empty());
-
-		REQUIRE(runtime->Run(R"(
-			game:GetService("ReplicatedStorage").TornadoControl:FireServer('{"kind":"reset"}')
-		)"));
-		systems.Tick(store, STEP);
-		drive({}, R"(
-			assert(math.abs(now.ElapsedSeconds - vortex.OriginSeconds) < 0.0001, "a reset storm is new")
-			assert((now.CentreMetres - Vector3.new(0, 0, 95)).Magnitude < 0.0001)
-			assert(math.abs(vortex.Energy - 0.72) < 0.0001 and math.abs(vortex.CoreRadiusMetres - 34) < 0.0001)
-			assert(vortex.LifecycleSeconds == 0 and weather.PrecipitationRate == 68)
-		)");
-		systems.Tick(store, STEP);
-
-		CHECK(childCount(environment) == 26);
-		CHECK(store.FindFirstChild(environment, "Storm Cell 4:2") != engine::ecs::NULL_ENTITY);
-		CHECK(CountNamedDescendants(store, environment, "Cell Tree 0") == 25);
-		const engine::ecs::Entity resetInteraction = InWorkspace(store, "StormInteraction");
-		REQUIRE(resetInteraction != engine::ecs::NULL_ENTITY);
-		CHECK(FirstNamedDescendant(store, resetInteraction, "WoodenSign") != engine::ecs::NULL_ENTITY);
-		CHECK(
-			FirstNamedDescendant(store, resetInteraction, "Wood Sign Wind Link") != engine::ecs::NULL_ENTITY
-		);
-	});
 }

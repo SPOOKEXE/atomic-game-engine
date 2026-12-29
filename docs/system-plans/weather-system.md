@@ -67,34 +67,34 @@ The shared module also emits authoritative lightning and hail events
 
 ## Composition into target systems
 
-`builtin_demos/Weather/Weather.luau` builds the reference set:
+`builtin_demos/shared/libraries/StormKit/Air.luau`, which the `Weather` and `Tornado`
+demos share, builds the reference set:
 
-- `WeatherCompute` "Weather Clouds", `Domain = Horizon`, 16 km.
-- `CloudCompute` "Weather Cloud Layer" with `Source = weather` and shadows of
-  its own (2 cascades, 256, 2048 m).
-- `GpuParticleField` "Weather Precipitation" sourcing the weather.
-- `PhysicalParticleField` "Weather Hail", channel `All`, scale 0.02, enabled in
-  the storm preset only; it bounces off the roof and ruins and settles on the
-  ground.
-- Two `Volume`s (low bank, ruin mist) reading channel `Fog`, scale 0.003.
-- Presets: clear, scattered cumulus, overcast stratus (cloud sea from above),
-  towering storm with hail, wispy ice, ground fog. The script lerps sky
-  brightness and ambient per preset.
+- `WeatherCompute` "Weather", `Domain = Horizon`, 12 km.
+- `CloudCompute` "Clouds" with `Source = weather` and shadows of its own
+  (2 cascades, 3000 m).
+- `GpuParticleField` "Rain and snow" sourcing the weather.
+- `PhysicalParticleField` "Hail" over whoever is there to be hit; it bounces off
+  what it lands on and lies on the ground for a while.
+- `SkyboxCompute` "Sky" and `FogEffect` "Haze", which the script tints by cloud,
+  dust, snowfall and the hour.
+- Twenty looks, from clear to hurricane. Each is a row of numbers in `Air.Looks`,
+  and the script goes from one row to another over some seconds.
 
 The same pieces without a weather source make a hand-authored cloud bank, a
 smoke column or a snowfall.
 
-The tornado (`builtin_demos/TornadoSim/TornadoSim.aworld`, described in
-`mono.engine/examples/docs/TornadoSim.md`) names one `WeatherVortex` as the
-source of everything drawn. Its scripts keep drag, joint wear, tree bend, the
-panel, sound and lightning, and read the wind with `SampleVortex`.
+A tornado (`StormKit/Twister.luau`) names one `WeatherVortex` as the source of
+everything drawn. The scripts read the wind with `SampleVortex` for what it does
+to the town (`Wreck`), the trees (`Grove`) and people (`Blown`).
 
 | Tornado part | Piece |
 |---|---|
 | Wind, pressure, condensation, debris | `WeatherVortex` under the `WeatherCompute` |
 | Cloud deck | `CloudCompute` |
 | Funnel, dust skirt | Two `Volume`s, channels `Condensate` and `Debris` |
-| Fine cloud, specks, rain | `GpuParticleField`s |
+| Wall cloud over it | `Volume` without a source, moved with the foot |
+| Fine cloud, specks | `GpuParticleField` |
 | Wreckage | `PhysicalParticleField`, channel `Debris` |
 
 ## Clock and residency
@@ -202,7 +202,7 @@ scratch, the generation's clock and no shared temporal history.
 | `just bench 'suite.engine.render.bench.weather*'` | Device-free render planning |
 | `just bench suite.engine.render.bench.weather-gpu.device` | Real device generation, summary, integration, shadows; `MONO_WEATHER_GPU_BENCH_TICK` picks a phase, `MONO_WEATHER_GPU_BENCH_PROFILE` the cloud preset (`--env`) |
 | `just bench suite.engine.render.bench.gpu-particle-field` | GPU particle presets |
-| `just bench suite.engine.render.bench.ray-consumers.tornado` | TornadoSim cloud deck |
+| `just bench suite.engine.render.bench.ray-consumers.tornado` | Legacy cloud deck of a tornado |
 
 Image fixtures must set `RendererState::WeatherPresentationSeconds`; live
 presentation reads `steady_clock` and is not repeatable. Measure on a quiet

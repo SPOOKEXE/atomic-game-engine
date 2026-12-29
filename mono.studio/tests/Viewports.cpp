@@ -4709,15 +4709,18 @@ TEST_CASE("a demo of several worlds comes, plays and stops whole", "[studio][vie
 }
 
 TEST_CASE(
-	"Insert Object under the server's weather panel in Play shows on the client",
+	"Insert Object under the server's panel in Play shows on the client",
 	"[studio][viewports][playergui][gpu]"
 ) {
 	using namespace engine;
 	studio::Editor editor;
 	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
-	const auto demo = examples::DemosLoader().Find(examples::DemoKind::Script, "Weather.luau");
-	REQUIRE(demo.has_value());
-	REQUIRE(studio::ViewportCameraProbe::AddDemo(editor, *demo));
+	editor.Universe->Enter(editor.Active, [&](ecs::Store &store) {
+		const auto screen = store.CreateInstance(gui::GuiClass("ScreenGui"), "Server Controls");
+		REQUIRE(store.SetParent(screen, store.FindFirstRoot("StarterGui")));
+		const auto panel = store.CreateInstance(gui::GuiClass("Frame"), "Server Panel");
+		REQUIRE(store.SetParent(panel, screen));
+	});
 	const WorldId replica = studio::ViewportCameraProbe::StartPlay(editor);
 	studio::ViewportCameraProbe::TickPlay(editor);
 	// The explorer lists the server's panel beside the client's copy; the
@@ -4729,8 +4732,8 @@ TEST_CASE(
 		const auto playerGui = store.FindFirstChild(local->Instance, "PlayerGui");
 		store.EachChild(playerGui, [&](ecs::Entity child) {
 			if (!ecs::IsClientLocalInstance(store, child) &&
-				store.InstanceNameOf(child) == core::Name("Weather Controls"))
-				sourceFrame = store.FindFirstChild(child, "Weather Panel");
+				store.InstanceNameOf(child) == core::Name("Server Controls"))
+				sourceFrame = store.FindFirstChild(child, "Server Panel");
 		});
 	});
 	REQUIRE(sourceFrame != ecs::NULL_ENTITY);

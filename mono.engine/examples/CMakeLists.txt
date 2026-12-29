@@ -107,6 +107,11 @@ set(shared_libraries
 	Island/DemoViews
 	LightScattering/DemoViews
 	Oasis/DemoViews
+	Lighting/DemoPanel
+	Tornado/DemoPanel
+	Weather/DemoPanel
+	Tornado/StormKit
+	Weather/StormKit
 	Magic/MagicCore
 	Magic/TerrainCore
 	Magic/TerrainRuntime

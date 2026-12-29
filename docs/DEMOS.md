@@ -10,8 +10,7 @@ These are built-in demo projects that are available to all users under the dropd
 Each is one folder of [builtin_demos](../builtin_demos/README.md), with its script,
 its assets and its modules. In Studio, open the `Demos` menu. In the client, pass the path:
 `just run --script builtin_demos/Cloth/Cloth.luau`. Each script
-starts with a comment that says what it shows and how to run it. `TornadoSim`
-is an authored world, `builtin_demos/TornadoSim/TornadoSim.aworld`.
+starts with a comment that says what it shows and how to run it.
 
 A demo that can start in several ways reads attributes of its script. Give them to the client,
 the server or Studio with `--flag demo.attributes=NAME=VALUE,NAME=VALUE`.
@@ -44,7 +43,8 @@ the server or Studio with `--flag demo.attributes=NAME=VALUE,NAME=VALUE`.
 | `ImageComposer` | One picture out of 773 Image Composer nodes in eight chained graphs, every flat node kind used: a lensed black hole, a fractal galaxy, and a ringed planet that turns in three minutes inside an asteroid belt that takes twelve. Click a graph in the list to see its nodes; each client makes it from a seed and the server's time, and `Speed` on `Workspace.ImageComposer` runs the clock faster. |
 | `SecurityCameras` | Screens that show what cameras made by a script see, each with its own shader: one at 15 pictures a second, one at two, one a photo taken by `Render()`. |
 | `SurfaceMasks` | A hill painted red as "Vegetation" by a script, with a clearing erased at the top and a marker on every place `MaskService` scatters over the paint. |
-| `Weather`, `TornadoSim` | Clouds, weather presets and local fog; a storm that damages structures. |
+| `Weather` | A small town in farm country under every weather, on foot. The panel at the side turns the sky from clear through cumulus and fog to rain, gale, dust, snow, blizzard, hail, squall line, supercell and hurricane, or tells one of four stories: a storm that passes, a tornado outbreak, a hurricane with its eye, and a cold front. Sliders set wind, rain, hail, cloud, sight, lightning, dust and the hour. Trees, corn and wires go with the wind, roads get wet and dry again, snow lies on land and roofs, and a gale pushes you along. `Reset scene` puts the country back. The attributes `Look`, `Story` and `Hour` start it, with `_` for a space, such as `demo.attributes=Look=Squall_line,Hour=17`. |
+| `Tornado` | The same town with tornadoes from EF0 to EF5, a rope and a monster, one or three at a time. One `WeatherVortex` each makes the wind that everything goes by: the funnel, the dust, the rubbish, roofs that peel, power lines that snap, houses that leave the ground whole, trees pulled out by the roots, and you. The panel steers them, and `Reset scene` builds the town again. The attributes `Size`, `Hour` and `At`, how near it starts in metres, start it, such as `demo.attributes=Size=EF5,At=200`. |
 | `RenderGraphStation` | One subgraph shared by two effects: a tight halo and a wide, hue-turned one round five lamps, both `station.halo` with other parameters. They stand at the start of the frame's `post` layer and need no wires. Run it with `--render-pipeline` and `RenderGraphStation.pipeline`, which is a set. |
 | `RecursionHall` | Two mirrors face each other beside a monitor that films itself. The frame states how deep, how sharp and how dear the inner views are, and names a cheaper frame for the monitor. Run it with `--render-pipeline` and `RecursionHall.pipeline`, which is a set. |
 | `ViewModes` | One harbour town seen in 3D, orthographic, pseudo 3D and 2D by one camera. Keys 1 to 4 choose, and until then it changes every six seconds. Add `--render-pipeline "Default 2D"` to see the frame made for flat games. |
@@ -106,6 +106,9 @@ the server or Studio with `--flag demo.attributes=NAME=VALUE,NAME=VALUE`.
 ### Portal Lights
 <img src="../assets/demos/portal-lights.gif" width="1000px">
 
-### Weather Volume Cloud
-<img src="../assets/demos/weather-volume-cloud-demo.gif" width="1000px">
+### Tornado
+<img src="../assets/demos/tornado-demo.gif" width="1000px">
+
+### Weather
+<img src="../assets/demos/weather-demo.gif" width="1000px">
 

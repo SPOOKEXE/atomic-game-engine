@@ -49,7 +49,7 @@ local beds: { [string]: Sound } = {}
 local function sound(name: string, file: string, speed: number): Sound
 	local made = Instance.new("Sound")
 	made.Name = "Derelict" .. name
-	made.SoundId = "demoassets/TornadoSim/audio/" .. file
+	made.SoundId = "demoassets/shared/audio/storm/" .. file
 	made.PlaybackSpeed = speed
 	made.Looped = true
 	made.Volume = 0

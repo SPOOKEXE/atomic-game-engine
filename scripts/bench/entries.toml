@@ -330,7 +330,7 @@ covers = "The noise of a ray traced volume alone"
 id = "suite.engine.render.bench.ray-consumers.tornado"
 base = "suite.engine.render.bench.ray-consumers"
 env = { MONO_RAY_GPU_BENCH_CASE = "environment", MONO_RAY_GPU_BENCH_SCENE = "complex", MONO_RAY_GPU_BENCH_ENVIRONMENT_WORKLOAD = "tornado" }
-covers = "The clouds of TornadoSim, ray traced"
+covers = "The cloud deck of a tornado, ray traced"
 
 [[entry]]
 id = "suite.engine.render.bench.wormholes"
