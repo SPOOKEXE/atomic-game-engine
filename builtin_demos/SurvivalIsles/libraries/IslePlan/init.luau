@@ -857,19 +857,25 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 		end
 		return dry
 	end
-	-- Metres of ground and crowns over the line from an eye to what it looks at, 0 when that is seen. `height` gives the
-	-- ground: the survey for a quick answer, the land itself for a true one.
-	local function hidden(eye: Vector3, aim: Vector3, height: (number, number) -> number): number
-		local most = 0
+	-- Metres that ground, grass and crowns stand over the line from an eye to what it looks at, below 0 when that is seen.
+	-- `height` gives the ground: the survey for a quick answer, the land itself for a true one. Stops at `most`.
+	local function hidden(eye: Vector3, aim: Vector3, height: (number, number) -> number, most: number): number
+		local over = -math.huge
 		local metres = (aim - eye).Magnitude
-		local parts = math.clamp(math.ceil(metres / 14), 3, 40)
-		for part = 1, parts - 1 do
-			local at = eye:Lerp(aim, part / parts)
+		-- Close to the eye a low bank hides a town, so there it looks at every few metres.
+		local far = 4
+		while far < metres - 8 do
+			local at = eye:Lerp(aim, far / metres)
 			local place = land.At(at.X, at.Z)
-			local crowns = if place ~= nil and place.Height > 3 and place.Wood > 0.5 and (aim - at).Magnitude > 22 then 9 else 0
-			most = math.max(most, height(at.X, at.Z) + crowns - at.Y)
+			local ground = height(at.X, at.Z)
+			local plants = if place ~= nil and ground > 2 and place.Wood > 0.44 and metres - far > 22 then 10 elseif ground > 1.7 then 0.9 else 0
+			over = math.max(over, ground + plants - at.Y)
+			if over > most then
+				return over
+			end
+			far += math.clamp(far * 0.3, 3, 14)
 		end
-		return most
+		return over
 	end
 	local function rough(x: number, z: number): number
 		local place = land.At(x, z)
@@ -891,8 +897,8 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 			Near = if building.Name == "Lighthouse" then 330 else 95,
 		})
 	end
-	-- How much is seen from a place, and the way in which most of it lies.
-	local function outlook(at: Vector2, height: (number, number) -> number): { number }
+	-- How much is seen from a place, and the way in which most of it lies. `slack` is metres the ground may be wrong by.
+	local function outlook(at: Vector2, height: (number, number) -> number, slack: number): { number }
 		local eye = Vector3.new(at.X, math.max(height(at.X, at.Y), 0.4) + 1.7, at.Y)
 		local seen: { { Way: number, Worth: number } } = {}
 		for _, sight in sights do
@@ -903,9 +909,9 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 				return { -1, 0 }
 			end
 			if metres < 1100 then
-				local covered = hidden(eye, sight.At, height)
-				if covered < 1.5 then
-					table.insert(seen, { Way = math.atan2(off.X, -off.Z), Worth = sight.Worth * math.min(sight.Near / metres, 1) ^ 1.2 * (1 - math.max(covered, 0) / 1.5) })
+				local covered = hidden(eye, sight.At, height, 0.2 + slack) - slack
+				if covered < 0.2 then
+					table.insert(seen, { Way = math.atan2(off.X, -off.Z), Worth = sight.Worth * math.min(sight.Near / metres, 1) ^ 1.2 * math.min((0.2 - covered) / 1.4, 1) })
 				end
 			end
 		end
@@ -923,6 +929,26 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 			end
 		end
 		return { most, best }
+	end
+
+	-- How bad the ground is to land on: banks, holes and water where what the sea has left is to lie.
+	local function uneven(at: Vector2, way: number): number
+		local here = land.Height(at.X, at.Y)
+		local bad = 0
+		for _, side in { -6, 0, 6 } do
+			local last = here
+			for ahead = 0, 12, 3 do
+				local x = at.X + math.sin(way) * ahead + math.cos(way) * side
+				local z = at.Y - math.cos(way) * ahead + math.sin(way) * side
+				local there = land.Height(x, z)
+				if ahead > 0 then
+					bad = math.max(bad, math.abs(there - last) - 0.6)
+				end
+				bad = math.max(bad, there - here - 1.3, if side == 0 and ahead < 10 then 0.25 - there else 0)
+				last = there
+			end
+		end
+		return bad
 	end
 
 	local spawn, facing = Vector2.zero, 0
@@ -944,7 +970,7 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 			local sea = places[index + beside]
 			if sea ~= nil and sea.Height <= 0 and math.abs(sea.X - place.X) + math.abs(sea.Z - place.Z) < step * 1.1 then
 				local at = shoreline(place, sea)
-				local seen = outlook(at, rough)
+				local seen = outlook(at, rough, 1.5)
 				local base = 0.1 * luck[place] - 1.5 * place.Slope
 				table.insert(beaches, { At = at, Score = seen[1] + base, Way = seen[2], Base = base })
 				break
@@ -956,10 +982,10 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 	end)
 	-- The best of the quick answers are looked at again over the true ground.
 	local chosen: Beach? = nil
-	for index = 1, math.min(#beaches, 14) do
+	for index = 1, math.min(#beaches, 48) do
 		local beach = beaches[index]
-		local seen = outlook(beach.At, land.Height)
-		beach.Score, beach.Way = seen[1] + beach.Base, seen[2]
+		local seen = outlook(beach.At, land.Height, 0)
+		beach.Score, beach.Way = seen[1] + beach.Base - 2.5 * uneven(beach.At, seen[2]), seen[2]
 		if chosen == nil or beach.Score > (chosen :: Beach).Score then
 			chosen = beach
 		end
