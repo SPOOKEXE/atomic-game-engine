@@ -265,13 +265,62 @@ which there are and in what steps they follow the camera.
 
 A species with a `BendStrength` above zero gives way to characters: a plant near
 the feet turns about its root, away from them, and one right under them is pressed
-down. What they leave stands up again over about a second. At most 16 characters
+down. A plant that stands up more than two metres is not laid over but parts: twigs near the
+body swing to the side their stem is on and shake while the body moves. The stem stands fast
+in the ground and the crown over the body stays. Between 1.2 and 2 metres a plant does some
+of both. What they leave stands up again over about a second. At most 16 characters
 bend the plants of a view, the nearest within 60 metres of the camera, and the last
 of them do so faintly, so none stops with a jump. Feet above the plant, or a floor
 below it, do nothing. An impostor does not bend, so a plant stands upright by the
 distance at which it begins to fade into one. This is the picture's alone: it is worked out for each view on
 the graphics device, and the world, its saves and other machines never hear of it.
 A script that asks for a plant's place gets the one it grew in.
+
+### Trails
+
+`TrailSeconds` makes a species remember. Whoever goes through it leaves a way that others
+can see and follow: the plants lie along the direction of travel, flat where the body went and
+brushed outwards at its sides. For about a third of the time the trail stands, and then
+it rises. No two plants beside each other rise at the same moment. A way that is walked again
+is pressed harder and stands up to three times as long. 0, the default, keeps no trail.
+`VegetationLayer.TrailSeconds` gives it to all that grows in a layer.
+
+With a trail in the world, things press plants too: every unanchored part
+that moves within 60 metres of a viewer, at most 32 things, the near and large ones first. Parts of one
+model that touch count as one thing. A log that has come to rest still holds down what it lies on.
+An anchored part presses nothing, but a character does, even one that a script puts from place
+to place: it is found by the `RootPart` of its `Humanoid`.
+
+```lua
+local vegetation = game:GetService("VegetationService")
+species.TrailSeconds = 90
+-- A landing, a blast, a monster that has no body. Radius up to 32 metres, strength 0 to 1.
+vegetation:Trample(Vector3.new(4, 0, -12), 3, 0.8)
+-- How trodden a place is, 0 to 1. Something that tracks can follow the highest.
+print(vegetation:GetTrample(Vector3.new(4, 0, -12)))
+```
+
+```js
+const vegetation = game.GetService("VegetationService");
+species.TrailSeconds = 90;
+vegetation.Trample(Vector3.new(4, 0, -12), 3, 0.8);
+print(vegetation.GetTrample(Vector3.new(4, 0, -12)));
+```
+
+Each machine follows who moves in its own copy of the world, so nothing is sent for a walk. What a server
+script presses goes to every player, the last 32 presses, and what a client script presses stays with
+its own player. Someone who joins sees those presses at the age they have, and no walk from
+before. A trail is not saved.
+
+- A world remembers the last 8192 strips of about 0.75 metres, some six kilometres of ways. They
+  are kept from the world's own zero, so a trail stays in its place when `WorldOrigin` moves,
+  and it is there again when the camera comes back.
+- Trails show up to about 115 metres from the camera, where the plants themselves have not
+  yet become impostors. An impostor stands upright.
+- A floor above or below by more than about a metre and a half is another floor.
+- `GetTrample` answers for the plants with the longest `TrailSeconds` of the world.
+- A trail that stands or rises costs no upload. How far each plant has risen follows from the
+  clock. Someone who walks sends a few pages of 4 KiB, 1.5 times a metre.
 
 A view that builds its picture up over several frames, such as one with an
 `upscale` node, draws the camera's plants once more in the `velocity` node to say

@@ -124,9 +124,9 @@ the wide shadow maps of the sun drawn again. What you clear or edit shows at onc
 
 ## Walking through it
 
-Grass, ferns, flowers and shrubs under two metres bend away from every
-character that walks through them and stand up again behind it. Trees, cacti and
-larger shrubs do not. `Bend = false` turns it off for a layer and `BendStrength`, 0
+Grass, ferns and flowers bend away from every character that walks through them and
+stand up again behind it. Bushes up to about 3.5 metres, such as Hazel, part: the twigs near the body
+swing aside and the crown stays. Trees, cacti and larger shrubs do not move. `Bend = false` turns it off for a layer and `BendStrength`, 0
 to 1, says how far they go over. A species goes over by its `Flexibility`: meadow
 grass lies down and an agave hardly moves.
 
@@ -138,6 +138,19 @@ layer.BendStrength = 0.6
 ```js
 layer.Bend = true;
 layer.BendStrength = 0.6;
+```
+
+`TrailSeconds` lets the way through them be seen for that long, in seconds, and up to three
+times as long where many go. It is 0 by default. A minute or two suits a game in which players
+track each other. Things that move leave a trail as well, and scripts have
+`VegetationService:Trample` and `GetTrample`. See [Trails](FOLIAGE.md#trails).
+
+```lua
+layer.TrailSeconds = 90
+```
+
+```js
+layer.TrailSeconds = 90;
 ```
 
 Each machine bends the plants it draws, so nothing is sent or saved.

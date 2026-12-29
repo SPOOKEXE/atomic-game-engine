@@ -24,6 +24,7 @@ Four systems grow things. Pick by whether each plant matters.
 | Add, erase, read | `AddPlants(name, buffer)`, `ErasePlants(pos, radius, species?)`, `GetPlants`, `GetPlantCount` | 32 bytes: x, y, z, scale (f32 at 0, 4, 8, 12), rotation xyzw as i16 (16 to 22), tint RGBA u32 at 24, wind weight u16 at 28, phase u16 at 30. |
 | LOD and culling | `Lod1Distance`..`Lod3Distance`, `ImpostorDistance`, `CullDistance` | Metres for scale 1. 0 derives them; `ImpostorDistance` -1 never. |
 | Wind, walkers | `WindStrength`, `WindFlutter`, `BendStrength` | Weather wind. At most 16 walkers within 60 m bend plants. |
+| Trails | `TrailSeconds`; `VegetationService:Trample(pos, radius, strength?)`, `GetTrample(pos)` 0 to 1 | 0 keeps none. Walked again lasts up to 3 times as long. Unanchored moving parts press too, but only with a trail. Server `Trample` reaches all players. Not saved. |
 | Look | `Translucency`, `CrownShade`, `AlphaCutoff`, `Roughness`, `ColourVariation`, `CastShadow` | `CrownShade` also darkens the sky light under the crown. |
 | Studio brush (Windows, Engine, Foliage) | `Spacing`, `MinimumScale`, `MaximumScale`, `MaximumSlope`, `AlignToGround`, `Sink` | Read by the brush, not by `AddPlants`. |
 | Procedural field | `Generator` with `Seed`, `Size`, `Density` | Generators are registered in C++. Not saved; cannot be painted. |
@@ -45,7 +46,7 @@ Limits: 16384 plants a batch (cut by 64 m tiles), 2048 batches and 1048576 plant
 | Fell and pick | `Harvest`, `Clear`, `Restore`; `PlantsCleared`, `PlantsRestored`, `LayerGrown` | Saved and replicated, 1024 places a layer. A felled tree just vanishes. |
 | One plant | `CreatePlant(species, {Seed, Age, Season, CFrame, Collide})`, `CreatePlantMesh` | A `Model` with 4 LODs, or one level as `EditableMesh`. Use it to animate a fall. |
 | Distance | `ViewDistance` (stemmed, 400 m is much), `FarDistance` (canopy trees, default 1000, up to 4096, 0 off), `GroundDistance`, `DetailScale` | Lower `GroundDistance` first. |
-| Trunks, walkers | `Collide`, `Bend`, `BendStrength` | Trunks exist within 56 m of a viewer. `Bend` moves plants under 2 m only. |
+| Trunks, walkers | `Collide`, `Bend`, `BendStrength`, `TrailSeconds` | Trunks exist within 56 m of a viewer. Bushes up to 3.5 m part at a body, trees never. |
 | Cost | `GetStats(layer)`; `Undrawn` above 0 means too many plants | `CrownShade` on the layer too. |
 | Studio | Windows, Engine, Vegetation | Species editor and climate maps. |
 
