@@ -36,6 +36,8 @@ guide.
 
 - `EvaluateShore` and `WaterShoreWaves` in `engine-water-shore.glsl` are one function in
   two languages, as `EvaluateWaves` is. The same GPU test compares them.
+- While a map takes over, the waves by both maps are added, each by its share. Refuse a mix of
+  the places the two shift a wave to: every crest slides across the sea until the fade ends.
 - A `ShoreMap` has the same bits on every machine. Its bake uses sums, products, division
   and the square root, and its file is built with `-ffp-contract=off`. Refuse a sine, an
   `exp` or a `pow` there. `engine.water.shore-map` holds a hash of one map.

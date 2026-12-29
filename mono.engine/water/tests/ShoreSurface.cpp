@@ -230,7 +230,7 @@ namespace {
 		INFO("from " << (before != nullptr ? "another shore" : "the open sea"));
 		water::ShoreView shore = next;
 		if (before != nullptr) shore.Last = before->Map;
-		float jump = 0.0f, start = 0.0f, end = 0.0f;
+		float jump = 0.0f, start = 0.0f, end = 0.0f, slid = 0.0f;
 		for (float x = -87.0f; x < 87.0f; x += 9.7f)
 			for (float z = -87.0f; z < 87.0f; z += 11.3f) {
 				shore.Share = 0.0f;
@@ -246,11 +246,22 @@ namespace {
 					if (Coast(x, z) < 0.0f) jump = std::max(jump, (here.Offset - last.Offset).Magnitude());
 					last = here;
 				}
-				end = std::max(end, (last.Offset - water::EvaluateShore(next, set, x, z).Offset).Magnitude());
+				const core::Vector3 whole = water::EvaluateShore(next, set, x, z).Offset;
+				end = std::max(end, (last.Offset - whole).Magnitude());
+				// Half way the sea off the beach is the middle of the two and has not slid along.
+				shore.Share = 0.5f;
+				if (Coast(x, z) < -8.0f)
+					slid = std::max(
+						slid,
+						std::fabs(
+							water::EvaluateShore(shore, set, x, z).Offset.Y - (first.Y + whole.Y) * 0.5f
+						)
+					);
 			}
 		CHECK(start < 0.001f);
 		CHECK(end < 0.001f);
 		CHECK(jump < 0.5f);
+		CHECK(slid < 0.1f);
 	}
 }
 

@@ -201,8 +201,8 @@ namespace engine::water {
 			return fields;
 		}
 
-		// What the waves of every heading find at a place, mixed from the map there was and
-		// the one that takes over. Outside of the box of one of them that one is open sea.
+		// What the waves of every heading find at a place, in the map there was and in the one
+		// that takes over. Outside of the box of one of them that one is open sea.
 		class ShoreFields {
 		  public:
 			ShoreFields(const ShoreView &shore, float x, float z) : Now(*shore.Map), Share(shore.Share) {
@@ -233,21 +233,27 @@ namespace engine::water {
 				return All;
 			}
 
-			const Fields &OfWave(float directionX, float directionZ) {
-				const size_t heading = HeadingOf(Now, directionX, directionZ);
-				const size_t before = Last != nullptr ? HeadingOf(*Last, directionX, directionZ) : 0;
-				const size_t slot = heading * static_cast<size_t>(SHORE_HEADINGS) + before;
-				if (!Known[slot]) {
-					Known[slot] = true;
-					Ways[slot] = Read(Now.Ways[heading], NowNear);
-					if (Share < 1.0f) {
-						const Fields open{{0.0f, 0.0f, 1.0f, 0.0f}, {}, {}};
-						Ways[slot] = Mix(
-							Last != nullptr ? Read(Last->Ways[before], LastNear) : open, Ways[slot], Share
-						);
-					}
+			// How many maps carry waves: the one that takes over, and until it has, the other.
+			size_t Sides() const {
+				return Share < 1.0f ? 2 : 1;
+			}
+
+			// The part of each wave that goes by the map of a side. The waves of both are added
+			// and their places never mixed, which would slide every crest across the sea.
+			float ShareOf(size_t side) const {
+				return side == 0 ? Share : 1.0f - Share;
+			}
+
+			const Fields &OfWave(size_t side, float directionX, float directionZ) {
+				static constexpr Fields OPEN{{0.0f, 0.0f, 1.0f, 0.0f}, {}, {}};
+				const ShoreMap *map = side == 0 ? &Now : Last;
+				if (map == nullptr) return OPEN;
+				const size_t heading = HeadingOf(*map, directionX, directionZ);
+				if (!Known[side][heading]) {
+					Known[side][heading] = true;
+					Ways[side][heading] = Read(map->Ways[heading], side == 0 ? NowNear : LastNear);
 				}
-				return Ways[slot];
+				return Ways[side][heading];
 			}
 
 		  private:
@@ -256,8 +262,8 @@ namespace engine::water {
 			float Share = 1.0f;
 			Near NowNear, LastNear;
 			Fields All;
-			std::array<Fields, static_cast<size_t>(SHORE_HEADINGS *SHORE_HEADINGS)> Ways{};
-			std::array<bool, static_cast<size_t>(SHORE_HEADINGS *SHORE_HEADINGS)> Known{};
+			std::array<std::array<Fields, static_cast<size_t>(SHORE_HEADINGS)>, 2> Ways{};
+			std::array<std::array<bool, static_cast<size_t>(SHORE_HEADINGS)>, 2> Known{};
 		};
 
 		// Two sums over the waves, a quarter turn apart. `Up` is the height of the surface,
@@ -342,38 +348,45 @@ namespace engine::water {
 			const Rate isLong = Step(0.5f, 4.0f, swept.Depth);
 			for (int32_t index = 0; index < set.Count; index++) {
 				const Wave &part = set.Waves[static_cast<size_t>(index)];
-				const Fields &way = fields.OfWave(part.DirectionX, part.DirectionZ);
 				const float waveX = part.WaveNumber * part.DirectionX,
 							waveZ = part.WaveNumber * part.DirectionZ;
-				const Rate angle =
-					way[0] * waveX + way[1] * waveZ +
-					Rate{waveX * restX + waveZ * restZ + part.Phase, waveX, waveZ, -part.AngularFrequency};
-				const float up = std::sin(angle.Value), across = std::cos(angle.Value);
-				const Rate sine = Through(angle, up, across), cosine = Through(angle, across, -up);
 				const float stays = shallows[static_cast<size_t>(index)];
-				const Rate rise = (isLong * (1.0f - stays) + stays) * part.Amplitude;
-				const Rate atSea = rise * way[2];
-				swept.Sea.Add(atSea, sine, cosine);
-				if (nearLand) swept.Run.Add(rise * way[3], sine, cosine);
+				Swept::Moving &moving = swept.Waves[static_cast<size_t>(index)];
+				for (size_t side = 0; side < fields.Sides(); side++) {
+					const Fields &way = fields.OfWave(side, part.DirectionX, part.DirectionZ);
+					const Rate angle =
+						way[0] * waveX + way[1] * waveZ +
+						Rate{
+							waveX * restX + waveZ * restZ + part.Phase, waveX, waveZ, -part.AngularFrequency
+						};
+					const float up = std::sin(angle.Value), across = std::cos(angle.Value);
+					const Rate sine = Through(angle, up, across), cosine = Through(angle, across, -up);
+					const Rate rise =
+						(isLong * (1.0f - stays) + stays) * (part.Amplitude * fields.ShareOf(side));
+					const Rate atSea = rise * way[2];
+					swept.Sea.Add(atSea, sine, cosine);
+					if (nearLand) swept.Run.Add(rise * way[3], sine, cosine);
 
-				// It travels across its crests, which the ground has turned.
-				const float number = std::sqrt(angle.X * angle.X + angle.Z * angle.Z);
-				const float stretch = number / part.WaveNumber;
-				const bool turned = number > 1.0e-6f;
-				const float towardX = turned ? angle.X / number : part.DirectionX;
-				const float towardZ = turned ? angle.Z / number : part.DirectionZ;
-				const Rate moved = atSea * sideways * sine * part.Sharpness;
-				swept.MovedX = swept.MovedX - moved * towardX;
-				swept.MovedZ = swept.MovedZ - moved * towardZ;
-				const float turning = atSea.Value * part.AngularFrequency;
-				const float along = turning * part.Sharpness * stretch * across;
-				swept.Waves[static_cast<size_t>(index)] = {
-					towardX * along, turning * up, towardZ * along, number
-				};
-				crowded += atSea.Value * stretch;
-				height += atSea.Value;
-				stands = stands + way[2] * rise.Value;
-				came += rise.Value;
+					// It travels across its crests, which the ground has turned.
+					const float number = std::sqrt(angle.X * angle.X + angle.Z * angle.Z);
+					const float stretch = number / part.WaveNumber;
+					const bool turned = number > 1.0e-6f;
+					const float towardX = turned ? angle.X / number : part.DirectionX;
+					const float towardZ = turned ? angle.Z / number : part.DirectionZ;
+					const Rate moved = atSea * sideways * sine * part.Sharpness;
+					swept.MovedX = swept.MovedX - moved * towardX;
+					swept.MovedZ = swept.MovedZ - moved * towardZ;
+					const float turning = atSea.Value * part.AngularFrequency;
+					const float along = turning * part.Sharpness * stretch * across;
+					moving.X += towardX * along;
+					moving.Y += turning * up;
+					moving.Z += towardZ * along;
+					moving.Number += number * fields.ShareOf(side);
+					crowded += atSea.Value * stretch;
+					height += atSea.Value;
+					stands = stands + way[2] * rise.Value;
+					came += rise.Value;
+				}
 			}
 			if (height > 1.0e-6f) swept.Stretch = crowded / height;
 			if (came > 1.0e-6f) swept.Stays = stands * (1.0f / came);

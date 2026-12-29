@@ -172,15 +172,6 @@ ShoreFields ShoreCellsMixed(WaterShore shore, vec2 place) {
 	return ShoreMixed(shore, last, fields);
 }
 
-// The fields of a heading of both maps, mixed.
-ShoreFields ShoreWaysMixed(WaterShore shore, vec2 place, ivec2 headings) {
-	ShoreFields fields = ShoreRead(WATER_SHORE_NOW, shore, place, 1 + headings.x);
-	if (shore.Share >= 1.0) return fields;
-	ShoreFields last = ShoreOpen(vec4(0.0, 0.0, 1.0, 0.0));
-	if (shore.Headings.y > 0) last = ShoreRead(WATER_SHORE_LAST, shore, place - shore.LastShift, 1 + headings.y);
-	return ShoreMixed(shore, last, fields);
-}
-
 // The height, for a wave one metre high from its middle, of a crest that leans. The
 // twin of `Leaning` in ShoreSurface.cpp.
 vec4 ShoreLeaning(vec4 rise, vec4 along, vec4 lean, vec4 front) {
@@ -210,58 +201,64 @@ WaterShoreSurface WaterShoreWaves(WaterShore shore, vec2 rest, int count, vec4 g
 	vec2 place = rest - shore.Corner;
 	ShoreFields cell = ShoreCellsMixed(shore, place);
 	vec4 ground = cell.Row[0], depth = cell.Row[1], sheet = cell.Row[2], sideways = cell.Row[3];
-	int turns = max(shore.Headings.x, shore.Share < 1.0 ? shore.Headings.y : 1);
-	ShoreFields ways[4];
-	for (int heading = 0; heading < turns; heading++)
-		ways[heading] = ShoreWaysMixed(
-			shore, place, ivec2(shore.Headings.x > 1 ? heading : 0, shore.Headings.y > 1 ? heading : 0));
-
 	vec4 seaUp = vec4(0.0), seaAside = vec4(0.0), runUp = vec4(0.0), runAside = vec4(0.0);
 	vec4 movedX = vec4(0.0), movedZ = vec4(0.0);
 	vec3 velocity = vec3(0.0);
 	float crowded = 0.0, height = 0.0, came = 0.0, lost = 0.0;
 	vec4 kept = vec4(0.0);
 	vec4 isLong = ShoreStep(0.5, 4.0, depth);
-	for (int index = 0; index < count; index++) {
-		WaterWave wave = WATER_WAVE(index);
-		vec2 direction = wave.Shape.xy;
-		float waveNumber = wave.Shape.z;
-		int heading = turns < 4 ? 0
-					  : abs(direction.x) >= abs(direction.y) ? (direction.x >= 0.0 ? 0 : 2)
-															 : (direction.y >= 0.0 ? 1 : 3);
-		ShoreFields way = ways[heading];
-		vec4 angle = (way.Row[0] * direction.x + way.Row[1] * direction.y) * waveNumber +
-					 vec4(waveNumber * dot(direction, rest) + wave.Motion.z + wave.Motion.y * -later,
-						 waveNumber * direction, -wave.Motion.y);
-		vec4 sine = ShoreThrough(angle, sin(angle.x), cos(angle.x));
-		vec4 cosine = ShoreThrough(angle, cos(angle.x), -sin(angle.x));
-		// Short waves are gone before the shore.
-		float stays = exp(-2.2 * waveNumber * waveNumber);
-		vec4 rise = ShorePlus(isLong * (1.0 - stays), stays) * wave.Shape.w;
-		// It travels across its crests, which the ground has turned.
-		float number = length(angle.yz);
-		float stretch = number / waveNumber;
-		vec2 toward = number > 1e-6 ? angle.yz / number : direction;
-		float seen = WaterWaveSeen(toward, max(number, waveNumber), grain);
-		float slope = rise.x * way.Row[2].x * number;
-		lost += slope * slope * 0.5 * (1.0 - seen * seen);
-		rise *= seen;
-		vec4 atSea = ShoreTimes(rise, way.Row[2]), atRun = ShoreTimes(rise, way.Row[3]);
-		seaUp += ShoreTimes(atSea, cosine);
-		seaAside += ShoreTimes(atSea, sine);
-		runUp += ShoreTimes(atRun, cosine);
-		runAside += ShoreTimes(atRun, sine);
+	// The waves by the map that takes over are added to those by the one there was, or by the
+	// open sea. The places the two shift a wave to are never mixed: that would slide every
+	// crest across the sea.
+	for (int side = 0; side < (shore.Share < 1.0 ? 2 : 1); side++) {
+		float share = side == 0 ? shore.Share : 1.0 - shore.Share;
+		int headings = side == 0 ? shore.Headings.x : shore.Headings.y;
+		ShoreFields ways[4];
+		ways[0] = ShoreOpen(vec4(0.0, 0.0, 1.0, 0.0));
+		for (int heading = 0; heading < headings; heading++)
+			ways[heading] = side == 0 ? ShoreRead(WATER_SHORE_NOW, shore, place, 1 + heading)
+									  : ShoreRead(WATER_SHORE_LAST, shore, place - shore.LastShift, 1 + heading);
+		for (int index = 0; index < count; index++) {
+			WaterWave wave = WATER_WAVE(index);
+			vec2 direction = wave.Shape.xy;
+			float waveNumber = wave.Shape.z;
+			int heading = headings < 4 ? 0
+						  : abs(direction.x) >= abs(direction.y) ? (direction.x >= 0.0 ? 0 : 2)
+																 : (direction.y >= 0.0 ? 1 : 3);
+			ShoreFields way = ways[heading];
+			vec4 angle = (way.Row[0] * direction.x + way.Row[1] * direction.y) * waveNumber +
+						 vec4(waveNumber * dot(direction, rest) + wave.Motion.z + wave.Motion.y * -later,
+							 waveNumber * direction, -wave.Motion.y);
+			vec4 sine = ShoreThrough(angle, sin(angle.x), cos(angle.x));
+			vec4 cosine = ShoreThrough(angle, cos(angle.x), -sin(angle.x));
+			// Short waves are gone before the shore.
+			float stays = exp(-2.2 * waveNumber * waveNumber);
+			vec4 rise = ShorePlus(isLong * (1.0 - stays), stays) * wave.Shape.w;
+			// It travels across its crests, which the ground has turned.
+			float number = length(angle.yz);
+			float stretch = number / waveNumber;
+			vec2 toward = number > 1e-6 ? angle.yz / number : direction;
+			float seen = WaterWaveSeen(toward, max(number, waveNumber), grain);
+			float slope = rise.x * way.Row[2].x * number;
+			lost += slope * slope * 0.5 * (1.0 - seen * seen) * share;
+			rise *= seen * share;
+			vec4 atSea = ShoreTimes(rise, way.Row[2]), atRun = ShoreTimes(rise, way.Row[3]);
+			seaUp += ShoreTimes(atSea, cosine);
+			seaAside += ShoreTimes(atSea, sine);
+			runUp += ShoreTimes(atRun, cosine);
+			runAside += ShoreTimes(atRun, sine);
 
-		vec4 moved = ShoreTimes(ShoreTimes(atSea, sideways), sine) * wave.Motion.x;
-		movedX -= moved * toward.x;
-		movedZ -= moved * toward.y;
-		float turning = atSea.x * wave.Motion.y;
-		velocity += vec3(toward.x * wave.Motion.x * stretch * cosine.x, sine.x,
-						toward.y * wave.Motion.x * stretch * cosine.x) * turning;
-		crowded += atSea.x * stretch;
-		height += atSea.x;
-		kept += way.Row[2] * rise.x;
-		came += rise.x;
+			vec4 moved = ShoreTimes(ShoreTimes(atSea, sideways), sine) * wave.Motion.x;
+			movedX -= moved * toward.x;
+			movedZ -= moved * toward.y;
+			float turning = atSea.x * wave.Motion.y;
+			velocity += vec3(toward.x * wave.Motion.x * stretch * cosine.x, sine.x,
+							toward.y * wave.Motion.x * stretch * cosine.x) * turning;
+			crowded += atSea.x * stretch;
+			height += atSea.x;
+			kept += way.Row[2] * rise.x;
+			came += rise.x;
+		}
 	}
 	float stretch = height > 1e-6 ? crowded / height : 1.0;
 	// How high the waves are here for each metre they would be on their way in without the
