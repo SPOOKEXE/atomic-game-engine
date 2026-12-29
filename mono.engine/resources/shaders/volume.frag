@@ -24,14 +24,21 @@ void main() {
 	outMedium = weather;
 	if (pass.VolumeCount.x < 0.5 && pass.CloudCentreEnabled.w < 0.5) return;
 
-	vec3 surface = WorldAt(uv, texelFetch(depthImage, pass.VolumeCount.w > 0.5 ? pixel / 2 : pixel, 0).r);
+	bool beforeGlass = pass.VolumeCount.w > 0.5;
+	vec2 depths = texelFetch(depthImage, beforeGlass ? pixel / 2 : pixel, 0).rg;
+	vec3 surface = WorldAt(uv, depths.r);
 	vec3 origin = RayOrigin(pass.InverseViewProjection, uv, pass.Eye.xyz);
 	vec3 ray = normalize(surface - origin);
 	float maximum = length(surface - origin);
+	// How far the march of the whole picture goes here. One that ends at glass takes steps twice
+	// as long: only what the colour of the glass would have taken from its light is put back.
+	float reach = beforeGlass ? max(length(WorldAt(uv, depths.g) - origin), maximum) : maximum;
 	// All active media share one march. Compositing each volume independently
 	// makes two overlapping volumes change colour when their entity order changes.
 	float first = maximum;
 	float last = 0.0;
+	float wholeFirst = reach;
+	float wholeLast = 0.0;
 	uint steps = 1u;
 	// The volumes this ray goes through, one bit each, and where it is in them.
 	uint crossed = 0u;
@@ -45,7 +52,12 @@ void main() {
 		if (volumeIndex >= uint(pass.VolumeCount.x)) break;
 		float enter;
 		float exit;
-		if (!Interval(pass.Volumes[volumeIndex], origin, ray, maximum, enter, exit)) continue;
+		if (!Interval(pass.Volumes[volumeIndex], origin, ray, reach, enter, exit)) continue;
+		wholeFirst = min(wholeFirst, enter);
+		wholeLast = max(wholeLast, exit);
+		steps = max(steps, uint(clamp(pass.Volumes[volumeIndex].Steps.x, 1.0, 64.0)));
+		exit = min(exit, maximum);
+		if (!(exit > enter)) continue;
 		crossed |= 1u << volumeIndex;
 		sharp = sharp || pass.Volumes[volumeIndex].AxisY.w > 0.5;
 		spreads = spreads || pass.Volumes[volumeIndex].Scatter.x > 0.0;
@@ -53,19 +65,24 @@ void main() {
 		exits[volumeIndex] = exit;
 		first = min(first, enter);
 		last = max(last, exit);
-		steps = max(steps, uint(clamp(pass.Volumes[volumeIndex].Steps.x, 1.0, 64.0)));
 	}
 	// Empty when the ray misses the cloud field.
 	float cloudEnter = 0.0;
 	float cloudExit = -1.0;
-	if (pass.CloudCentreEnabled.w > 0.5 && CloudInterval(origin, ray, maximum, cloudEnter, cloudExit)) {
-		first = min(first, cloudEnter);
-		last = max(last, cloudExit);
+	if (pass.CloudCentreEnabled.w > 0.5 && CloudInterval(origin, ray, reach, cloudEnter, cloudExit)) {
+		wholeFirst = min(wholeFirst, cloudEnter);
+		wholeLast = max(wholeLast, cloudExit);
 		steps = max(steps, 64u);
+		cloudExit = min(cloudExit, maximum);
+		if (cloudExit > cloudEnter) {
+			first = min(first, cloudEnter);
+			last = max(last, cloudExit);
+		}
 	} else {
 		cloudExit = -1.0;
 	}
 	if (!(last > first)) return;
+	if (beforeGlass) steps = max(4u, uint(ceil(0.5 * float(steps) * (last - first) / (wholeLast - wholeFirst))));
 
 	float delta = (last - first) / float(steps);
 	float transmittance = 1.0;

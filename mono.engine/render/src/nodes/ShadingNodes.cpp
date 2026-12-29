@@ -2474,10 +2474,10 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("haze before glass", core::ProfileCategory::Render);
 		const uint32_t width = (Prepared.SceneWidth + 1) / 2, height = (Prepared.SceneHeight + 1) / 2;
 		auto &[nearest, weather, depths, medium] = Prepared.Pbr->HazeImages;
-		constexpr SDL_GPUTextureFormat DEPTH = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+		constexpr SDL_GPUTextureFormat DEPTH = SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT;
 		if (!UploadCloudDensity() || !State->EnsureNodeImage(nearest, width, height, DEPTH) ||
 			!State->EnsureNodeImage(medium, width, height) ||
-			!State->EnsureFullscreen(State->GlassNearPipeline, "glass-near.frag", 1, 0, std::array{DEPTH}))
+			!State->EnsureFullscreen(State->GlassNearPipeline, "glass-near.frag", 2, 0, std::array{DEPTH}))
 			return nullptr;
 		SDL_GPUColorTargetInfo target{};
 		target.texture = nearest.Texture;
@@ -2487,8 +2487,11 @@ namespace engine::render {
 		SDL_GPURenderPass *const pass = SDL_BeginGPURenderPass(Live.Command, &target, 1, nullptr);
 		if (pass == nullptr) return nullptr;
 		State->Graphics.Bind(pass, State->GlassNearPipeline, PackTargetFormats(DEPTH));
-		const SDL_GPUTextureSamplerBinding from{takes, Live.Sampler};
-		SDL_BindGPUFragmentSamplers(pass, 0, &from, 1);
+		const std::array from{
+			SDL_GPUTextureSamplerBinding{takes, Live.Sampler},
+			SDL_GPUTextureSamplerBinding{Live.DepthTarget.texture, Live.Sampler},
+		};
+		SDL_BindGPUFragmentSamplers(pass, 0, from.data(), uint32_t(from.size()));
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);
 		++Result.DrawCalls;
