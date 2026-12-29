@@ -19,6 +19,7 @@ Components and the class tree are in `mono.engine/scene`, the renderer's shaders
 | A mesh in the world | `MeshPart` with `MeshId` | Built in: `engine.Cube`, `engine.Sphere`, `engine.Cylinder`, `engine.Wedge`, `engine.CornerWedge`, `engine.Plane`. |
 | Move anything with a place | `PVInstance` (base of `BasePart` and `Model`) | `CFrame`, `PivotOffset`, `GetPivot`, `PivotTo`. `workspace:BulkPivotTo` and `BulkMoveTo` move many at once. |
 | Group things | `Model` | Also holds LOD settings. `WorldRoot` is the abstract base of `Workspace` and `WorldModel`. |
+| One look, or a mix, at thousands of places | `InstanceGroup` with `InstanceMesh` children | `SetFrames`, or `SetPoints` with a buffer. A few draws for up to 1,048,576 points on the GPU, each lit, shadowed and picking its LOD as a part does. No collision. See [InstanceGroup.md](../../mono.engine/scene/docs/InstanceGroup.md). |
 | A small world inside the interface | `WorldModel` in a `ViewportFrame` | With `PhysicsEnabled` on the frame it simulates apart from `Workspace`. Decals are left out. |
 | A point on a part | `Attachment` | `CFrame` is local, `WorldCFrame` is resolved once a frame. |
 | Looks common to all parts | `BasePart` | `Color`, `Transparency`, `AlphaMode`, `AlphaCutoff`, `EmissiveTint`, `EmissiveStrength`, `CastShadow`, `ResampleMode` (`Pixelated`). |
@@ -90,6 +91,7 @@ Built-in looks, each taking `size` (metres, about the radius): `Outline`, `Burn`
 - [PaintedMaterial.luau](examples/PaintedMaterial.luau): painted image, PNG bytes, shared material, graph.
 - [MasksAndDecals.luau](examples/MasksAndDecals.luau): paint a hill, scatter on it, stamp a decal.
 - [Looks.luau](examples/Looks.luau): built-in looks and a material layer.
+- [Shoal.luau](examples/Shoal.luau): 20,000 moving fish of three looks in one instance group.
 
 ## Read next
 
