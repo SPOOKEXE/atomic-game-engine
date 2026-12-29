@@ -7,6 +7,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/materials/MaterialLayers.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
@@ -288,7 +289,12 @@ namespace engine::scene {
 					uint64_t(store.InstanceNameOf(entity).Id()) << 32 | source.Revision
 				);
 			});
-			return FoldStamp(stamp, scripts);
+			// A part wears its fluid or not. The rest of the row is for the renderer.
+			uint64_t wetted = 0;
+			store.Each<const SurfaceWetness>([&](ecs::Entity entity, const SurfaceWetness &wetness) {
+				wetted += wetness.Enabled ? FoldStamp(1, entity.Id) : 0;
+			});
+			return FoldStamp(FoldStamp(stamp, scripts), wetted);
 		}
 
 		// Moves when anything a resolve reads does.
@@ -383,7 +389,8 @@ namespace engine::scene {
 				entities.erase(first, last);
 			};
 			once(moved);
-			const bool layers = store.CountMatching<MaterialLayer>() != 0;
+			const bool layers =
+				store.CountMatching<MaterialLayer>() != 0 || store.CountMatching<SurfaceWetness>() != 0;
 			std::vector<ecs::Entity> parts;
 			for (const ecs::Entity entity : moved) {
 				const auto wearers = index.ByMaterial.find(entity.Id);
@@ -392,7 +399,9 @@ namespace engine::scene {
 						parts.push_back(ecs::Entity{part});
 				const bool alive = store.Alive(entity);
 				// A layer that changed hands leaves a part that nothing names.
-				if (alive && layers && store.Has<MaterialLayer>(entity)) return false;
+				if (alive && layers &&
+					(store.Has<MaterialLayer>(entity) || store.Has<SurfaceWetness>(entity)))
+					return false;
 				if (index.ByPart.contains(entity.Id) || (alive && store.Has<SurfaceAppearance>(entity)))
 					parts.push_back(entity);
 				if (alive && store.Has<MaterialRef>(entity))
@@ -488,7 +497,7 @@ namespace engine::scene {
 
 	size_t SyncMaterials(ecs::Store &store) {
 		if (!store.HasResource<MaterialCatalogue>() && store.CountMatching<MaterialRef>() == 0 &&
-			store.CountMatching<MaterialLayer>() == 0)
+			store.CountMatching<MaterialLayer>() == 0 && store.CountMatching<SurfaceWetness>() == 0)
 			return 0;
 		ecs::RegisterMembershipJournal();
 		MaterialCatalogue &catalogue = MaterialsOf(store);

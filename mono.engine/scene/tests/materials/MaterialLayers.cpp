@@ -7,6 +7,7 @@
 #include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/TileSets.hpp>
+#include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/materials/MaterialLayers.hpp>
 #include <engine/scene/materials/MaterialLayout.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
@@ -103,6 +104,53 @@ TEST_CASE("opacity moves a parameter and not the shader", "[scene][material]") {
 	CHECK(row().SharedParameters[0] == 0.25f);
 	// The part's own values are the author's and stay empty.
 	CHECK(FormatMaterialParameters(row()).empty());
+}
+
+TEST_CASE("a wetness that nothing reads wears the stock Wet layer", "[scene][material]") {
+	World world;
+	const auto shader = [&] {
+		(void)SyncMaterials(world.Store);
+		return world.Store.Get<SurfaceAppearance>(world.Part)->Shader;
+	};
+	const auto wets = [&] {
+		const std::string code = shader().IsValid() ? world.Source() : std::string();
+		size_t count = 0;
+		for (size_t at = code.find("#include \"Wet\""); at != std::string::npos;
+			 at = code.find("#include \"Wet\"", at + 1))
+			count++;
+		return count;
+	};
+	CHECK_FALSE(shader().IsValid());
+	const auto wetness = world.Store.CreateInstance(SurfaceWetnessClass(), "Wetness");
+	REQUIRE(world.Store.SetParent(wetness, world.Part));
+	CHECK(wets() == 1);
+	world.Store.GetMutable<SurfaceWetness>(wetness)->Enabled = false;
+	CHECK_FALSE(shader().IsValid());
+	world.Store.GetMutable<SurfaceWetness>(wetness)->Enabled = true;
+	CHECK(wets() == 1);
+
+	// It lies over what the author put there, and one they put there themselves is the only one.
+	world.Module("paint", PAINT);
+	const auto paint = world.Layer("paint", 5);
+	(void)shader();
+	const std::string painted = world.Source();
+	CHECK(painted.find("#include \"paint\"") < painted.find("#include \"Wet\""));
+	const auto own = world.Layer("Wet", 1);
+	CHECK(wets() == 1);
+	const std::string under = world.Source();
+	CHECK(under.find("#include \"Wet\"") < under.find("#include \"paint\""));
+
+	world.Store.Destroy(own);
+	world.Store.Destroy(paint);
+	CHECK(wets() == 1);
+	// Taken to another part, it leaves the first as it was.
+	const auto other = world.Store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")), "other");
+	REQUIRE(world.Store.SetParent(wetness, other));
+	CHECK_FALSE(shader().IsValid());
+	CHECK(world.Store.Get<SurfaceAppearance>(other)->Shader.IsValid());
+	world.Store.Destroy(wetness);
+	(void)shader();
+	CHECK_FALSE(world.Store.Get<SurfaceAppearance>(other)->Shader.IsValid());
 }
 
 TEST_CASE("equal stacks share a shader and an edited module makes a new one", "[scene][material]") {

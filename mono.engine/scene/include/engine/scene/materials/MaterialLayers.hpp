@@ -185,10 +185,11 @@ namespace engine::scene {
 	// The `MaterialLayer` class id.
 	ecs::ClassId MaterialLayerClass();
 
-	// Whether an enabled `MaterialLayer` draws over `part`'s surface.
+	// Whether an enabled `MaterialLayer` or `SurfaceWetness` draws over `part`'s surface.
 	bool HasMaterialLayers(const ecs::Store &store, ecs::Entity part);
 
-	// Composes every part that has layers and writes its shader and opacities.
+	// Composes every part that has layers and writes its shader and opacities. A part with
+	// a `SurfaceWetness` that neither its shader nor a layer reads gets `Wet` on top.
 	// Part of `ResolveMaterials`, after each part's base shader is known.
 	void ResolveMaterialLayers(ecs::Store &store);
 }

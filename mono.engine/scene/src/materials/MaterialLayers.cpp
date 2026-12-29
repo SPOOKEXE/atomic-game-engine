@@ -6,6 +6,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/TileSets.hpp>
+#include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/materials/MaterialLayers.hpp>
 #include <engine/scene/materials/MaterialLayout.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
@@ -18,6 +19,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <regex>
 #include <unordered_map>
 #include <unordered_set>
@@ -443,7 +445,9 @@ namespace engine::scene {
 		bool found = false;
 		store.EachChild(part, [&](ecs::Entity child) {
 			const auto *layer = store.Get<MaterialLayer>(child);
-			found = found || (layer != nullptr && layer->Enabled && layer->Shader.IsValid());
+			const auto *wetness = store.Get<SurfaceWetness>(child);
+			found = found || (layer != nullptr && layer->Enabled && layer->Shader.IsValid()) ||
+					(wetness != nullptr && wetness->Enabled);
 		});
 		return found;
 	}
@@ -467,6 +471,14 @@ namespace engine::scene {
 			const ecs::Entity part = store.ParentOf(entity);
 			if (part == ecs::NULL_ENTITY || store.Get<SurfaceAppearance>(part) == nullptr) return;
 			parts[part.Id].push_back({entity, layer});
+		});
+		// A fluid that nothing on its part reads would never be seen.
+		std::unordered_map<uint64_t, ecs::Entity> wetted;
+		store.Each<const SurfaceWetness>([&](ecs::Entity entity, const SurfaceWetness &wetness) {
+			const ecs::Entity part = store.ParentOf(entity);
+			if (!wetness.Enabled || part == ecs::NULL_ENTITY || !store.Has<SurfaceAppearance>(part)) return;
+			wetted.emplace(part.Id, entity);
+			(void)parts[part.Id];
 		});
 		// A material with keywords is a stack of none, on every part wearing it.
 		std::unordered_set<uint64_t> keyworded;
@@ -525,6 +537,11 @@ namespace engine::scene {
 			if (added) text->second = ShaderModuleTextOf(store, name);
 			return text->second;
 		};
+		// Whether a surface or a layer looks at the fluid by itself.
+		const auto readsWetness = [](const std::string &code) {
+			return code.find("engine/wet") != std::string::npos ||
+				   code.find("engine/raindrops") != std::string::npos;
+		};
 		// Files one generated surface under the name of its stack, which a later edit
 		// of the same stack keeps.
 		const auto file = [&](const std::string &prefix,
@@ -546,6 +563,16 @@ namespace engine::scene {
 		std::unordered_map<uint64_t, core::Name> plain;
 		for (auto &[id, rows] : parts) {
 			const ecs::Entity part{id};
+			if (const auto wet = wetted.find(id); wet != wetted.end()) {
+				static const core::Name WET("Wet");
+				if (!readsWetness(baseTextOf(MaterialShaderOf(store, MaterialOf(store, part))).Code) &&
+					std::ranges::none_of(rows, [&](const Row &row) {
+						return readsWetness(moduleTextOf(row.Layer.Shader).Code);
+					}))
+					rows.push_back(
+						{wet->second, {.Shader = WET, .Order = std::numeric_limits<int32_t>::max()}}
+					);
+			}
 			// The look under the layers; their shader and opacities go on top.
 			SurfaceAppearance next = ResolvedAppearance(store, part);
 			next.Dressed = true;
