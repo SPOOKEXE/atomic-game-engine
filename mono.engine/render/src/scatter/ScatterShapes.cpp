@@ -26,9 +26,10 @@ namespace engine::render {
 		}
 
 		// How many texels wide a piece is baked that is so wide in the picture. Its quads are up to half as
-		// wide again. 128 texels take 7 MB, or half of one for a tuft, and each step down a quarter of that.
+		// wide again, and stems and thin leaves go missing with fewer than two texels to a pixel. 128 texels
+		// take 7 MB, or half of one for a tuft, and each step down a quarter of that.
 		uint32_t TileFor(float pixels) {
-			return pixels > 40.0f ? 128 : pixels > 20.0f ? 64 : 32;
+			return pixels > 20.0f ? 128 : pixels > 10.0f ? 64 : 32;
 		}
 
 		// The widest there is room for: after half a gigabyte of sheets new ones are at most half as wide,
