@@ -40,6 +40,17 @@ namespace engine::render {
 		imagegraph::Diagnostic &diagnostic
 	);
 
+	// Gives nodes of an installed graph the operations they have in `resolved`, keeping its plan,
+	// sources and resident images. `resolved` and `changed` come from imagegraph::UpdateInputs, which
+	// promises that no extent, budget or source moved. False when no such graph is installed.
+	bool EditImageGraph(
+		Renderer &renderer,
+		core::Name owner,
+		core::Name name,
+		const imagegraph::Document &resolved,
+		std::span<const size_t> changed
+	);
+
 	// Evaluates only the selected dirty dependency cone before consumers record.
 	// Publishes an ordinary texture in `owner`; unchanged calls submit no work.
 	// Images keep only the channels that differ and sample as four. Same-size updates

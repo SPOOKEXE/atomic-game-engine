@@ -3,7 +3,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <limits>
+#include <vector>
 
 TEST_SUITE_ID("engine.imagegraph.inputs")
 TEST_DEPENDS("engine.imagegraph.document")
@@ -300,4 +302,91 @@ TEST_CASE(
 	accepted.Nodes[0].Id = "accepted";
 	CHECK_FALSE(Read(encoded, accepted, diagnostic));
 	CHECK(accepted.Nodes[0].Id == "accepted");
+}
+
+TEST_CASE(
+	"an input that only moves values updates the snapshot as a new resolve would", "[imagegraph][inputs]"
+) {
+	const Document authored{
+		.Nodes =
+			{{"base", Solid{4, 4}, {}, {}},
+			 {"levels", Levels{}, {"base"}, {}},
+			 {"look", Lookup{}, {"base", "base"}, {}},
+			 {"mix", Blend{}, {"levels", "look"}, {}}},
+		.Outputs = {{"main", "mix"}},
+		.Parameters = {{"gamma", 1.0}, {"turn", 0.0}, {"mix", 0.5}, {"size", 4.0}, {"filter", "bilinear"}},
+		.Bindings = {
+			{"levels", "gamma", "gamma"},
+			{"look", "offset_x", "turn"},
+			{"look", "filter", "filter"},
+			{"mix", "opacity", "mix"},
+			{"base", "width", "size"}
+		}
+	};
+	Diagnostic diagnostic;
+	Document resolved;
+	Plan plan;
+	REQUIRE(ResolveInputs(authored, {}, resolved, plan, diagnostic));
+	std::vector<size_t> changed;
+	const auto same = [](const Document &left, const Document &right) {
+		return std::ranges::equal(left.Nodes, right.Nodes, [](const Node &a, const Node &b) {
+			return a.Id == b.Id && a.Inputs == b.Inputs && Fingerprint(a.Value) == Fingerprint(b.Value);
+		});
+	};
+
+	// The same values touch nothing.
+	const Document before = resolved;
+	REQUIRE(UpdateInputs(authored, {}, resolved, changed));
+	CHECK(changed.empty());
+	CHECK(same(resolved, before));
+
+	// Only the nodes the moved inputs reach are named, in document order.
+	const std::vector<InputOverride> moved{{"mix", 0.25}, {"turn", 0.75}};
+	REQUIRE(UpdateInputs(authored, moved, resolved, changed));
+	CHECK(changed == std::vector<size_t>{2, 3});
+	Document expected;
+	Plan expectedPlan;
+	REQUIRE(ResolveInputs(authored, moved, expected, expectedPlan, diagnostic));
+	CHECK(same(resolved, expected));
+	CHECK(plan == expectedPlan);
+
+	// An override that is gone goes back to its default.
+	REQUIRE(UpdateInputs(authored, {}, resolved, changed));
+	CHECK(changed == std::vector<size_t>{2, 3});
+	CHECK(same(resolved, before));
+
+	// Whatever moves an extent, a budget or a rule is left to ResolveInputs.
+	const std::vector<std::vector<InputOverride>> refused{
+		{{"size", 8.0}},
+		{{"filter", std::string("nearest")}},
+		{{"mix", 1.5}},
+		{{"mix", true}},
+		{{"mix", std::numeric_limits<double>::infinity()}},
+		{{"unknown", 1.0}},
+		{{"mix", 0.1}, {"mix", 0.2}}
+	};
+	changed = {99};
+	for (const auto &overrides : refused) {
+		CAPTURE(overrides.front().Name, overrides.front().Value.index());
+		CHECK_FALSE(UpdateInputs(authored, overrides, resolved, changed));
+		CHECK(changed == std::vector<size_t>{99});
+		CHECK(same(resolved, before));
+	}
+}
+
+TEST_CASE("an input that names a source is left to a full resolve", "[imagegraph][inputs]") {
+	const Document authored{
+		.Nodes = {{"source", Source{"one.atex"}, {}, {}}},
+		.Outputs = {{"main", "source"}},
+		.Parameters = {{"path", "one.atex"}},
+		.Bindings = {{"source", "path", "path"}}
+	};
+	Diagnostic diagnostic;
+	Document resolved;
+	REQUIRE(ResolveInputs(authored, {}, resolved, diagnostic));
+	std::vector<size_t> changed;
+	CHECK(UpdateInputs(authored, {}, resolved, changed));
+	const std::vector<InputOverride> other{{"path", std::string("two.atex")}};
+	CHECK_FALSE(UpdateInputs(authored, other, resolved, changed));
+	CHECK(std::get<Source>(resolved.Nodes[0].Value).Path == "one.atex");
 }

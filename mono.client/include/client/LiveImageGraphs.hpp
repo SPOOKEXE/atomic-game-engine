@@ -21,6 +21,10 @@
 #include <unordered_map>
 #include <vector>
 
+namespace engine::ecs {
+	class Store;
+}
+
 namespace engine::render {
 	class ImageGraphMeshUploader;
 	class Renderer;
@@ -64,7 +68,7 @@ namespace client {
 		// @return True when a published image changed.
 		bool Refresh(const Host &host, std::span<const ImageGraphWorld> worlds);
 
-		// How many graphs were worked out from their rows so far, for tests.
+		// How many graphs were worked out from their rows so far, new input values included. For tests.
 		uint64_t DemandsBuilt() const {
 			return Built;
 		}
@@ -90,15 +94,31 @@ namespace client {
 			uint64_t DocumentHash = 0;
 			// That text, copied only when its hash is not the one already applied.
 			std::string Document{};
+			// What ReadDocuments made of that text, until Apply takes it.
+			std::optional<engine::imagegraph::Document> Runtime{};
 			// The instance's cache generation, zero for a direct asset reference.
 			uint32_t CacheGeneration = 0;
 			// Another instance claims the same name, and then neither is shown.
 			bool Disputed = false;
 		};
 
+		// One ImageGraph row, in the order the store walks them.
+		struct Row {
+			static constexpr size_t NONE = ~size_t{0};
+			// Fold of everything but its input values.
+			uint64_t Shape = 0;
+			// Its place in the demands of its world, or NONE when nobody shows it.
+			size_t Demand = NONE;
+		};
+
 		// What one world was seen to ask for.
 		struct WorldDemand {
+			// Version of the tree and the rows in it, and of the values in those rows.
 			uint64_t Seen = 0;
+			uint64_t Values = 0;
+			std::vector<Row> Rows;
+			// Whether a reference names an instance at all.
+			bool ReadsRows = false;
 			std::vector<engine::core::Name> References;
 			std::vector<Demand> Demands;
 			bool Open = false;
@@ -118,6 +138,8 @@ namespace client {
 			uint64_t DocumentHash = 0;
 			// The admitted script-authored document, when one parsed.
 			std::optional<engine::imagegraph::Document> Runtime;
+			// That document with the inputs last installed, before its meshes were lowered.
+			engine::imagegraph::Document Resolved;
 			// Whether the installed document reads mesh attributes.
 			bool Lowers = false;
 			// Signature of the lowered mesh attribute sources last installed.
@@ -136,6 +158,12 @@ namespace client {
 		}
 
 		bool Survey(const Host &host, std::span<const ImageGraphWorld> worlds);
+		// Takes new input values of a world whose rows are otherwise the ones it was surveyed with.
+		//
+		// @return False when a row is another one, and the world needs a survey.
+		bool MoveInputs(engine::ecs::Store &store, WorldDemand &world);
+		// Parses the script-authored documents not seen before, side by side.
+		void ReadDocuments();
 		bool Apply(const Host &host, Demand &demand);
 
 		std::unordered_map<uint32_t, WorldDemand> Worlds;

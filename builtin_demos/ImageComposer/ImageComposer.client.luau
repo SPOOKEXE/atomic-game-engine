@@ -1,9 +1,12 @@
 --!strict
--- Client half of the Image Composer scene: the finished picture over the whole
--- screen, and a list of the graphs behind it. Click a graph to open its nodes over
--- the picture (drag to pan, wheel to zoom) and click it again to go back. H hides the list.
+-- Client half of the Image Composer scene, which makes all of it: the graphs, what moves them,
+-- the finished picture over the whole screen and a list of the graphs behind it. Click a graph
+-- to open its nodes over the picture (drag to pan, wheel to zoom) and click it again to go
+-- back. H hides the list.
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local player = Players.LocalPlayer
 if player == nil then
@@ -20,9 +23,30 @@ local function waitFor(parent: Instance, name: string): Instance
 end
 
 local scene = waitFor(workspace, "ImageComposer")
-while scene:GetAttribute("Picture") == nil do
-	task.wait(0.1)
+local library = waitFor(ReplicatedStorage, "ImageComposerScene")
+while #library:GetDescendants() < ((library:GetAttribute("Modules") :: number?) or math.huge) do
+	task.wait()
 end
+local Composer = (require :: any)(library)
+local Motion = Composer.Motion
+while Motion.Read(scene) == nil or scene:GetAttribute("Seed") == nil do
+	task.wait()
+end
+
+local function beltNow(): number
+	return Motion.BeltAt(Motion.Read(scene), workspace:GetServerTimeNow())
+end
+local made = Composer.Build(scene:GetAttribute("Seed") :: number, beltNow())
+-- The server's time decides the moment on every beat, so a client that joins late or drops a
+-- frame shows what all the others do.
+RunService.Heartbeat:Connect(function()
+	local clock = Motion.Read(scene)
+	if clock == nil then
+		return
+	end
+	made.Pose(Motion.At(clock, workspace:GetServerTimeNow()))
+	made.Orbit(beltNow())
+end)
 
 local BLACK, WHITE = Color3.new(0, 0, 0), Color3.new(1, 1, 1)
 local screen = Instance.new("ScreenGui")
@@ -35,7 +59,7 @@ picture.Size = UDim2.fromScale(1, 1)
 picture.BackgroundColor3 = BLACK
 picture.BorderSizePixel = 0
 picture.ScaleType = Enum.ScaleType.Fit
-picture.Image = scene:GetAttribute("Picture") :: string
+picture.Image = made.Picture
 picture.Parent = screen
 
 local list = Instance.new("Frame")
@@ -76,35 +100,26 @@ local function open(graph: ImageGraph)
 		high = Vector2.new(math.max(high.X, node.X + 240), math.max(high.Y, node.Y + 330))
 	end
 	local room = picture.AbsoluteSize
-	local made = Instance.new("NodeCanvas")
-	made.Name = "Nodes"
-	made.Size = UDim2.fromScale(1, 1)
-	made.BackgroundColor3 = BLACK
-	made.GridVisible = false
-	made.MinimumZoom = 0.02
+	local sheet = Instance.new("NodeCanvas")
+	sheet.Name = "Nodes"
+	sheet.Size = UDim2.fromScale(1, 1)
+	sheet.BackgroundColor3 = BLACK
+	sheet.GridVisible = false
+	sheet.MinimumZoom = 0.02
 	local zoom = math.clamp(math.min(room.X / (high.X - low.X), room.Y / (high.Y - low.Y)), 0.4, 1)
-	made.Zoom = zoom
-	made.CanvasPosition = Vector2.new(
+	sheet.Zoom = zoom
+	sheet.CanvasPosition = Vector2.new(
 		math.max(low.X, high.X - room.X / zoom),
 		(if high.Y - low.Y > room.Y / zoom then last else (low.Y + high.Y) / 2) - room.Y / zoom / 2
 	)
-	made.Parent = screen
+	sheet.Parent = screen
 	local drawn = NodeGraph.View.new(document, { Theme = "Dark" })
-	drawn.Parent = made
-	canvas, opened, view = made, graph, drawn
+	drawn.Parent = sheet
+	canvas, opened, view = sheet, graph, drawn
 	picture.Visible = false
 end
 
-local graphs: { ImageGraph } = {}
-for _, child in scene:GetChildren() do
-	if child:IsA("ImageGraph") then
-		table.insert(graphs, child :: ImageGraph)
-	end
-end
-table.sort(graphs, function(a, b)
-	return (a:GetAttribute("Order") :: number) < (b:GetAttribute("Order") :: number)
-end)
-
+local graphs: { ImageGraph } = made.Graphs
 local ROW = 18
 local function row(index: number, text: string): TextButton
 	local button = Instance.new("TextButton")
@@ -143,7 +158,7 @@ for index, graph in graphs do
 		end
 	end)
 end
-row(#graphs, string.format(" %-8s %4d nodes", "total", scene:GetAttribute("Nodes") :: number)).Name = "Total"
+row(#graphs, string.format(" %-8s %4d nodes", "total", made.Nodes)).Name = "Total"
 list.Size = UDim2.fromOffset(250, (#graphs + 1) * ROW)
 screen.Parent = waitFor(player, "PlayerGui")
 

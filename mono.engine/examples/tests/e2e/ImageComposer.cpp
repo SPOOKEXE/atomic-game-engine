@@ -1,7 +1,8 @@
 // The Image Composer scene: eight chained image graphs that between them use every
 // node kind a flat picture needs, and the clock that turns the planet once in three minutes and the
 // asteroid belt once in twelve. What the graphs look like is the GPU's half; this
-// suite checks every document is one the client admits and that the inputs move.
+// suite checks every document is one the client admits, that the inputs move, and that a
+// client makes all of it from what the server says once.
 
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Attributes.hpp>
@@ -13,17 +14,21 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
+#include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <initializer_list>
+#include <memory>
 #include <set>
 #include <string>
 #include <string_view>
 #include <variant>
+#include <vector>
 
 TEST_SUITE_ID("engine.examples.imagecomposer")
 TEST_TIER("e2e")
@@ -36,21 +41,26 @@ using engine::ecs::Scheduler;
 using engine::ecs::Store;
 
 namespace {
-	// The scene, ticked until its last graph is committed: the meshes it builds wait
-	// for the editable mesh barrier on the way.
+	// Ticks a client needs to make the scene: a graph a tick, and its meshes wait for the
+	// editable mesh barrier on the way.
+	constexpr size_t BUILDS = 101;
+
+	// The scene in a world that is server and client at once, or the server's alone.
 	struct Composer {
 		const std::filesystem::path Previous = engine::core::Paths::Assets();
 		Store World{"imagecomposer"};
 		Scheduler Systems;
+		std::shared_ptr<engine::script::Runtime> Runtime;
 		std::string Error;
 		bool Loaded = false;
 
-		Composer() {
+		explicit Composer(engine::script::HostRole role = engine::script::HostRole::OfBoth()) {
 			engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
+			engine::script::RuntimeLimits limits;
+			limits.Role = role;
 			Loaded = engine::examples::LoadScene(
-				World, Systems, engine::examples::ExamplePath("ImageComposer.luau"), Error
+				World, Systems, engine::examples::ExamplePath("ImageComposer.luau"), Error, &Runtime, &limits
 			);
-			if (Loaded) Tick(10);
 		}
 		~Composer() {
 			engine::core::Paths::SetAssetsOverride(Previous);
@@ -63,14 +73,22 @@ namespace {
 		Entity Folder() const {
 			return World.FindFirstChild(engine::scene::WorkspaceOf(World), "ImageComposer");
 		}
-		void SetSpeed(double speed) {
+		double Said(std::string_view name) const {
+			engine::ecs::AttributeValue value;
+			REQUIRE(engine::ecs::GetAttribute(World, Folder(), Name(name), value));
+			return value.Double;
+		}
+		void Say(std::string_view name, double number) {
 			engine::ecs::AttributeValue value;
 			value.Type = engine::ecs::PropertyType::Double;
-			value.Double = speed;
-			engine::ecs::SetAttribute(World, Folder(), Name("Speed"), value);
+			value.Double = number;
+			engine::ecs::SetAttribute(World, Folder(), Name(name), value);
 		}
 		const engine::scene::ImageGraph &Graph(std::string_view name) const {
-			const auto *graph = World.Get<engine::scene::ImageGraph>(World.FindFirstChild(Folder(), name));
+			const Entity made =
+				World.FindFirstChild(engine::scene::WorkspaceOf(World), "ImageComposerGraphs");
+			REQUIRE(made != engine::ecs::NULL_ENTITY);
+			const auto *graph = World.Get<engine::scene::ImageGraph>(World.FindFirstChild(made, name));
 			REQUIRE(graph != nullptr);
 			return *graph;
 		}
@@ -80,14 +98,17 @@ namespace {
 			FAIL("no input " << input << " on " << graph);
 			return 0;
 		}
-		// Which rocks are in the frame, and how finely each is drawn, follow from where
-		// they stand, so the vertex count tells one moment of the orbit from another.
-		size_t RockVertices() const {
+		const std::vector<engine::core::Vector3> &Rocks() const {
 			const auto *mesh = World.Get<engine::scene::EditableMesh>(
 				World.FindFirstChild(engine::scene::WorkspaceOf(World), "BeltMesh")
 			);
 			REQUIRE(mesh != nullptr);
-			return mesh->Positions.size();
+			return mesh->Positions;
+		}
+		// Which rocks are in the frame, and how finely each is drawn, follow from where
+		// they stand, so the vertex count tells one moment of the orbit from another.
+		size_t RockVertices() const {
+			return Rocks().size();
 		}
 	};
 }
@@ -95,9 +116,11 @@ namespace {
 TEST_CASE(
 	"the image composer scene admits every graph and uses every flat node kind", "[examples][imagegraph]"
 ) {
-	const Composer scene;
+	Composer scene;
 	INFO(scene.Error);
 	REQUIRE(scene.Loaded);
+	scene.Tick(BUILDS);
+	INFO(scene.Runtime->LastError());
 
 	std::set<size_t> kinds;
 	size_t nodes = 0;
@@ -137,8 +160,11 @@ TEST_CASE("the planet turns in three minutes and the asteroid belt in twelve", "
 	INFO(scene.Error);
 	REQUIRE(scene.Loaded);
 
+	scene.Tick(BUILDS);
+	INFO(scene.Runtime->LastError());
+
 	// Still, the belt settles on the rocks of one moment.
-	scene.SetSpeed(0);
+	scene.Say("Speed", 0);
 	scene.Tick(20);
 	const double turned = scene.Input("world", "turn");
 	const size_t rocks = scene.RockVertices();
@@ -146,9 +172,9 @@ TEST_CASE("the planet turns in three minutes and the asteroid belt in twelve", "
 
 	// Two minutes a second: forty five seconds of scene is a quarter turn of the planet.
 	const auto run = [&](double seconds) {
-		scene.SetSpeed(120);
+		scene.Say("Speed", 120);
 		scene.Tick(size_t(seconds / 2));
-		scene.SetSpeed(0);
+		scene.Say("Speed", 0);
 		scene.Tick(20);
 	};
 	run(44);
@@ -159,4 +185,70 @@ TEST_CASE("the planet turns in three minutes and the asteroid belt in twelve", "
 	CHECK(scene.RockVertices() != rocks);
 	run(540);
 	CHECK(double(scene.RockVertices()) == Approx(double(rocks)).epsilon(0.005));
+}
+
+TEST_CASE(
+	"the server of the image composer scene says when it is and makes none of it", "[examples][imagegraph]"
+) {
+	Composer server(engine::script::HostRole::OfServer());
+	INFO(server.Error);
+	REQUIRE(server.Loaded);
+	server.Tick(BUILDS);
+
+	size_t graphs = 0, meshes = 0;
+	server.World.Each<const engine::scene::ImageGraph>([&](Entity, const auto &) { ++graphs; });
+	server.World.Each<const engine::scene::EditableMesh>([&](Entity, const auto &) { ++meshes; });
+	CHECK(graphs == 0);
+	CHECK(meshes == 0);
+
+	// What it says stays as it is while the scene runs, so no tick has anything to send.
+	const double start = server.Said("Start"), from = server.Said("From");
+	CHECK(server.Said("Rate") == 1);
+	server.Tick(120);
+	CHECK(server.Said("Start") == start);
+	CHECK(server.Said("From") == from);
+
+	// A new speed goes on from the moment the old one had reached.
+	server.Say("Speed", 60);
+	server.Tick(1);
+	CHECK(server.Said("Rate") == 60);
+	CHECK(server.Said("From") == Approx(from + server.Said("Start") - start));
+}
+
+TEST_CASE("two clients at one moment of the scene ask for the same picture", "[examples][imagegraph]") {
+	// The second one's server started the scene later by the ticks it has run more.
+	constexpr size_t LATER = 37;
+	Composer first, second;
+	INFO(first.Error << second.Error);
+	REQUIRE(first.Loaded);
+	REQUIRE(second.Loaded);
+	second.Tick(LATER);
+	second.Say("Start", second.Said("Start") + double(LATER) / 60);
+	first.Tick(BUILDS);
+	second.Tick(BUILDS);
+	INFO(first.Runtime->LastError() << second.Runtime->LastError());
+
+	size_t compared = 0;
+	for (const std::string_view name :
+		 {"nebula", "giant", "julia", "lens", "hole", "world", "belt", "finish"}) {
+		const auto &one = first.Graph(name), &other = second.Graph(name);
+		if (name == "nebula" || name == "giant") CHECK(one.Document == other.Document);
+		REQUIRE(one.Inputs.size() == other.Inputs.size());
+		for (size_t index = 0; index < one.Inputs.size(); ++index) {
+			CAPTURE(name, one.Inputs[index].Name.Text());
+			CHECK(one.Inputs[index].Name == other.Inputs[index].Name);
+			CHECK(one.Inputs[index].Number == Approx(other.Inputs[index].Number).margin(1e-5));
+			CHECK(one.Inputs[index].String == other.Inputs[index].String);
+			++compared;
+		}
+	}
+	CHECK(compared >= 14);
+
+	// The rocks too, though the clients drew other moments of them on the way here.
+	const auto &rocks = first.Rocks(), &others = second.Rocks();
+	REQUIRE(rocks.size() == others.size());
+	float apart = 0;
+	for (size_t index = 0; index < rocks.size(); ++index)
+		apart = std::max(apart, (rocks[index] - others[index]).Magnitude());
+	CHECK(apart < 1e-4f);
 }

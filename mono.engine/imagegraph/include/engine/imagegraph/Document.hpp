@@ -978,6 +978,17 @@ namespace engine::imagegraph {
 	// Also gives the plan Compile would make of out, which ResolveInputs has already built.
 	bool
 	ResolveInputs(const Document &, std::span<const InputOverride>, Document &out, Plan &plan, Diagnostic &);
+	// Moves `resolved`, which ResolveInputs made of the same document, to other input values without
+	// compiling it again. `changed` gets the nodes whose operation is now a different one, in document
+	// order. The plan and every extent and budget worked out for `resolved` still hold. False when that
+	// cannot be promised, or a value is not acceptable; it then preserves both, and ResolveInputs
+	// decides and says why.
+	bool UpdateInputs(
+		const Document &authored,
+		std::span<const InputOverride>,
+		Document &resolved,
+		std::vector<size_t> &changed
+	);
 	// Property uses the same stable control keys as project JSON, including path/filter.
 	// Returns the InputValue variant index, or -1 for a property this node does not expose.
 	int PropertyType(const Operation &, std::string_view property) noexcept;

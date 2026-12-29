@@ -402,4 +402,8 @@ namespace studio {
 	bool ExportImageComposer(ImageComposerState &state, const ImageComposerHost &host, std::string_view name);
 	// Draws the image graph editor and updates its open state.
 	void DrawImageComposer(ImageComposerState &state, bool &open, const ImageComposerHost &host);
+	// Asks for the host only when the panel's contents are drawn, for a host that costs time to make.
+	void DrawImageComposer(
+		ImageComposerState &state, bool &open, const std::function<ImageComposerHost()> &makeHost
+	);
 }

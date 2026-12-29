@@ -1085,3 +1085,47 @@ TEST_CASE("composer graphs exchange with image slots, PBR sets and ImageGraphs",
 		);
 	}
 }
+
+TEST_CASE(
+	"a hidden composer asks its host for nothing and a still one evaluates once", "[studio][imagecomposer]"
+) {
+	Context context;
+	studio::ImageComposerState state;
+	size_t asked = 0, evaluated = 0;
+	const std::function<studio::ImageComposerHost()> make = [&] {
+		++asked;
+		studio::ImageComposerHost host;
+		host.Gpu = [&](const Document &,
+					   std::string_view,
+					   const TypedSourceResolver &,
+					   studio::ImageComposerPreview &preview,
+					   Diagnostic &) {
+			++evaluated;
+			preview.Width = preview.Height = 1;
+			return true;
+		};
+		return host;
+	};
+	const auto frame = [&](bool shown) {
+		ImGui::NewFrame();
+		ImGui::SetNextWindowPos({0, 0}, ImGuiCond_Always);
+		ImGui::SetNextWindowSize({1150, 850}, ImGuiCond_Always);
+		ImGui::SetNextWindowCollapsed(!shown, ImGuiCond_Always);
+		bool open = true;
+		studio::DrawImageComposer(state, open, make);
+		ImGui::Render();
+	};
+	for (int count = 0; count < 5; ++count)
+		frame(false);
+	CHECK(asked == 0);
+	CHECK(evaluated == 0);
+	for (int count = 0; count < 5; ++count)
+		frame(true);
+	const size_t shown = asked;
+	CHECK(shown > 0);
+	CHECK(evaluated == 1);
+	for (int count = 0; count < 5; ++count)
+		frame(false);
+	CHECK(asked == shown);
+	CHECK(evaluated == 1);
+}

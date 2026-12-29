@@ -110,8 +110,8 @@ namespace studio {
 	}
 	void Editor::DrawImageComposer() {
 		if (!ShowImageComposer) return;
-		const auto paths = engine::assets::DefaultLocalPaths();
 		if (ImageComposer == nullptr) {
+			const auto paths = engine::assets::DefaultLocalPaths();
 			ImageComposer = std::make_unique<ImageComposerState>();
 			ImageComposer->SourceRoot = paths.Raw;
 			ImageComposer->ProjectRoot = paths.Raw;
@@ -133,284 +133,301 @@ namespace studio {
 		const WorldId sourceWorld = SelectionWorld.IsValid() ? static_cast<WorldId>(SelectionWorld) : Active;
 		const auto sourceOwner =
 			Universe && sourceWorld.IsValid() ? Universe->NameOf(sourceWorld) : engine::core::Name{};
-		engine::imagegraph::Document sourceDocument;
-		engine::imagegraph::Diagnostic sourceDiagnostic;
-		if (SaveImageComposerDocument(*ImageComposer, sourceDocument, sourceDiagnostic) &&
-			std::any_of(sourceDocument.Nodes.begin(), sourceDocument.Nodes.end(), [](const auto &node) {
-				const auto *source = std::get_if<engine::imagegraph::Source>(&node.Value);
-				return source && engine::imagegraph::IsEditableImageReference(source->Path);
-			})) {
-			uint64_t version = 0;
-			if (Universe && sourceWorld.IsValid())
-				Universe->Enter(sourceWorld, [&](engine::ecs::Store &store) {
-					store.Observe<engine::scene::EditableImage>();
-					version = store.ComponentChangeVersion<engine::scene::EditableImage>();
-				});
-			if (ImageComposer->LocalSourceWorld != sourceOwner ||
-				ImageComposer->LocalSourceVersion != version) {
-				ImageComposer->LocalSourceWorld = sourceOwner;
-				ImageComposer->LocalSourceVersion = version;
-				ReloadImageComposerSources(*ImageComposer);
-			}
-		}
-		ImageComposerHost host;
-		host.BakedRoot = paths.Baked;
-		if (Universe && sourceWorld.IsValid())
-			host.Meshes = [this, sourceWorld](
-							  const engine::imagegraph::MeshAttribute &node,
-							  engine::imagegraph::MeshAttributeData &out,
-							  std::string &failure
-						  ) {
-				bool copied = false;
-				Universe->Enter(sourceWorld, [&](engine::ecs::Store &store) {
-					copied = engine::render::EditableMeshResolver(store)(node, out, failure);
-				});
-				return copied;
-			};
-		if (Renderer.Backend().Device != nullptr)
-			host.Gpu = [this, sourceOwner](
-						   const engine::imagegraph::Document &document,
-						   std::string_view output,
-						   const engine::imagegraph::TypedSourceResolver &sources,
-						   ImageComposerPreview &preview,
-						   engine::imagegraph::Diagnostic &diagnostic
-					   ) {
-				using namespace engine;
-				ENGINE_PROFILE_CAT("image composer GPU preview", core::ProfileCategory::Images);
-				auto &state = *ImageComposer;
-				imagegraph::Plan plan;
-				if (!imagegraph::Compile(document, plan, diagnostic)) return false;
-				const auto selected =
-					std::find_if(document.Outputs.begin(), document.Outputs.end(), [&](const auto &item) {
-						return item.Name == output;
+		// What the panel works with. Asked for only when something of the panel is on screen: a tab
+		// behind another one costs its place in the dock and no more.
+		const auto makeHost = [&] {
+			const auto paths = engine::assets::DefaultLocalPaths();
+			// Pixels of an editable image are not in the graph, so a preview that reads one is made again
+			// when any of them changes.
+			const auto &authored = ImageComposer->Graph.Nodes();
+			const bool readsImages = std::any_of(authored.begin(), authored.end(), [](const auto &node) {
+				if (node.Def != "image.source") return false;
+				const auto path = node.Params.find("path");
+				const auto *text =
+					path == node.Params.end() ? nullptr : path->second.template Get<std::string>();
+				return text != nullptr && engine::imagegraph::IsEditableImageReference(*text);
+			});
+			if (readsImages) {
+				uint64_t version = 0;
+				if (Universe && sourceWorld.IsValid())
+					Universe->Enter(sourceWorld, [&](engine::ecs::Store &store) {
+						store.Observe<engine::scene::EditableImage>();
+						version = store.ComponentChangeVersion<engine::scene::EditableImage>();
 					});
-				if (selected == document.Outputs.end()) {
-					diagnostic = {{}, "select a graph output"};
-					return false;
+				if (ImageComposer->LocalSourceWorld != sourceOwner ||
+					ImageComposer->LocalSourceVersion != version) {
+					ImageComposer->LocalSourceWorld = sourceOwner;
+					ImageComposer->LocalSourceVersion = version;
+					ReloadImageComposerSources(*ImageComposer);
 				}
-				std::vector<bool> needed(document.Nodes.size(), false);
-				needed[plan.Outputs[static_cast<size_t>(selected - document.Outputs.begin())]] = true;
-				for (auto index = plan.Order.rbegin(); index != plan.Order.rend(); ++index)
-					if (needed[*index])
-						for (const auto input : plan.Inputs[*index])
-							needed[input] = true;
-				std::unordered_set<std::string> wanted;
-				for (size_t index = 0; index < document.Nodes.size(); ++index)
-					if (needed[index])
-						if (const auto *source =
-								std::get_if<imagegraph::Source>(&document.Nodes[index].Value))
-							wanted.insert(
-								std::to_string(static_cast<unsigned>(source->Interpretation)) + ":" +
-								source->Path
-							);
-				std::vector<render::ImageGraphSourceBinding> bindings;
-				std::unordered_set<std::string> bound;
-				for (size_t index = 0; index < document.Nodes.size(); ++index) {
-					const auto *source = std::get_if<imagegraph::Source>(&document.Nodes[index].Value);
-					if (source == nullptr) continue;
-					const auto key =
-						std::to_string(static_cast<unsigned>(source->Interpretation)) + ":" + source->Path;
-					if (!bound.insert(key).second) continue;
-					if (imagegraph::IsEditableImageReference(source->Path)) {
-						bindings.push_back(
-							{source->Path, core::Name(source->Path), sourceOwner, source->Interpretation}
-						);
-						continue;
-					}
-					if (!wanted.contains(key)) {
-						bindings.push_back(
-							{source->Path,
-							 core::Name(source->Path),
-							 state.PreviewOwner,
-							 source->Interpretation}
-						);
-						continue;
-					}
-
-					imagegraph::Image image;
-					std::string failure;
-					if (!sources(*source, image, failure)) {
-						diagnostic = {document.Nodes[index].Id, failure};
+			}
+			ImageComposerHost host;
+			host.BakedRoot = paths.Baked;
+			if (Universe && sourceWorld.IsValid())
+				host.Meshes = [this, sourceWorld](
+								  const engine::imagegraph::MeshAttribute &node,
+								  engine::imagegraph::MeshAttributeData &out,
+								  std::string &failure
+							  ) {
+					bool copied = false;
+					Universe->Enter(sourceWorld, [&](engine::ecs::Store &store) {
+						copied = engine::render::EditableMeshResolver(store)(node, out, failure);
+					});
+					return copied;
+				};
+			if (Renderer.Backend().Device != nullptr)
+				host.Gpu = [this, sourceOwner](
+							   const engine::imagegraph::Document &document,
+							   std::string_view output,
+							   const engine::imagegraph::TypedSourceResolver &sources,
+							   ImageComposerPreview &preview,
+							   engine::imagegraph::Diagnostic &diagnostic
+						   ) {
+					using namespace engine;
+					ENGINE_PROFILE_CAT("image composer GPU preview", core::ProfileCategory::Images);
+					auto &state = *ImageComposer;
+					imagegraph::Plan plan;
+					if (!imagegraph::Compile(document, plan, diagnostic)) return false;
+					const auto selected =
+						std::find_if(document.Outputs.begin(), document.Outputs.end(), [&](const auto &item) {
+							return item.Name == output;
+						});
+					if (selected == document.Outputs.end()) {
+						diagnostic = {{}, "select a graph output"};
 						return false;
 					}
-					auto held = std::find_if(
-						state.UploadedSources.begin(), state.UploadedSources.end(), [&](const auto &entry) {
-							return entry.Key == key;
+					std::vector<bool> needed(document.Nodes.size(), false);
+					needed[plan.Outputs[static_cast<size_t>(selected - document.Outputs.begin())]] = true;
+					for (auto index = plan.Order.rbegin(); index != plan.Order.rend(); ++index)
+						if (needed[*index])
+							for (const auto input : plan.Inputs[*index])
+								needed[input] = true;
+					std::unordered_set<std::string> wanted;
+					for (size_t index = 0; index < document.Nodes.size(); ++index)
+						if (needed[index])
+							if (const auto *source =
+									std::get_if<imagegraph::Source>(&document.Nodes[index].Value))
+								wanted.insert(
+									std::to_string(static_cast<unsigned>(source->Interpretation)) + ":" +
+									source->Path
+								);
+					std::vector<render::ImageGraphSourceBinding> bindings;
+					std::unordered_set<std::string> bound;
+					for (size_t index = 0; index < document.Nodes.size(); ++index) {
+						const auto *source = std::get_if<imagegraph::Source>(&document.Nodes[index].Value);
+						if (source == nullptr) continue;
+						const auto key = std::to_string(static_cast<unsigned>(source->Interpretation)) + ":" +
+										 source->Path;
+						if (!bound.insert(key).second) continue;
+						if (imagegraph::IsEditableImageReference(source->Path)) {
+							bindings.push_back(
+								{source->Path, core::Name(source->Path), sourceOwner, source->Interpretation}
+							);
+							continue;
 						}
-					);
-					if (held == state.UploadedSources.end())
-						held = std::find_if(
+						if (!wanted.contains(key)) {
+							bindings.push_back(
+								{source->Path,
+								 core::Name(source->Path),
+								 state.PreviewOwner,
+								 source->Interpretation}
+							);
+							continue;
+						}
+
+						imagegraph::Image image;
+						std::string failure;
+						if (!sources(*source, image, failure)) {
+							diagnostic = {document.Nodes[index].Id, failure};
+							return false;
+						}
+						auto held = std::find_if(
 							state.UploadedSources.begin(),
 							state.UploadedSources.end(),
-							[&](const auto &entry) { return !wanted.contains(entry.Key); }
+							[&](const auto &entry) { return entry.Key == key; }
 						);
-					if (held == state.UploadedSources.end()) {
-						if (state.UploadedSources.size() >= imagegraph::Limits::MaximumNodes) {
-							diagnostic = {{}, "source texture budget exceeded"};
-							return false;
+						if (held == state.UploadedSources.end())
+							held = std::find_if(
+								state.UploadedSources.begin(),
+								state.UploadedSources.end(),
+								[&](const auto &entry) { return !wanted.contains(entry.Key); }
+							);
+						if (held == state.UploadedSources.end()) {
+							if (state.UploadedSources.size() >= imagegraph::Limits::MaximumNodes) {
+								diagnostic = {{}, "source texture budget exceeded"};
+								return false;
+							}
+							state.UploadedSources.push_back(
+								{{},
+								 core::Name(
+									 "studio.composer/source-" + std::to_string(state.UploadedSources.size())
+								 ),
+								 0}
+							);
+							held = std::prev(state.UploadedSources.end());
 						}
-						state.UploadedSources.push_back(
-							{{},
-							 core::Name(
-								 "studio.composer/source-" + std::to_string(state.UploadedSources.size())
-							 ),
-							 0}
+						const auto version = state.SourceVersions.at(key);
+						if (held->Key != key || held->Version != version) {
+							assets::TextureData texture;
+							if (!bake::ImageGraphTexture(image, texture, failure) ||
+								!Renderer.AddTexture(held->Texture, texture, state.PreviewOwner)) {
+								diagnostic = {
+									document.Nodes[index].Id,
+									failure.empty() ? "source upload failed" : failure
+								};
+								return false;
+							}
+							held->Key = key;
+							held->Version = version;
+						}
+						bindings.push_back(
+							{source->Path, held->Texture, state.PreviewOwner, source->Interpretation}
 						);
-						held = std::prev(state.UploadedSources.end());
 					}
-					const auto version = state.SourceVersions.at(key);
-					if (held->Key != key || held->Version != version) {
-						assets::TextureData texture;
-						if (!bake::ImageGraphTexture(image, texture, failure) ||
-							!Renderer.AddTexture(held->Texture, texture, state.PreviewOwner)) {
-							diagnostic = {
-								document.Nodes[index].Id, failure.empty() ? "source upload failed" : failure
-							};
-							return false;
+					if (!engine::render::SetImageGraph(
+							Renderer,
+							state.PreviewOwner,
+							state.PreviewNames[0],
+							document,
+							bindings,
+							diagnostic
+						))
+						return false;
+					const auto evaluate = [&] {
+						return engine::render::EvaluateImageGraph(
+							Renderer,
+							state.PreviewOwner,
+							state.PreviewNames[0],
+							output,
+							state.PreviewNames[1],
+							diagnostic
+						);
+					};
+					auto evaluation = evaluate();
+					// A preview is one request, so a sliced evaluation is waited out, briefly.
+					const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+					while (evaluation == render::ImageGraphEvaluation::Pending &&
+						   std::chrono::steady_clock::now() < deadline) {
+						std::this_thread::sleep_for(std::chrono::milliseconds(1));
+						evaluation = evaluate();
+					}
+					if (evaluation == render::ImageGraphEvaluation::Pending) {
+						diagnostic = {{}, "GPU preview did not finish in time"};
+						return false;
+					}
+					if (evaluation == render::ImageGraphEvaluation::Refused) return false;
+					preview.Handle = Renderer.TextureHandle(state.PreviewNames[1], state.PreviewOwner);
+					if (preview.Handle == nullptr ||
+						!Renderer.TextureSize(
+							state.PreviewNames[1], preview.Width, preview.Height, state.PreviewOwner
+						)) {
+						diagnostic = {{}, "GPU output is unavailable"};
+						return false;
+					}
+					for (auto &source : state.UploadedSources)
+						if (!wanted.contains(source.Key)) {
+							(void)Renderer.DropTexture(source.Texture, state.PreviewOwner);
+							source.Key.clear();
+							source.Version = 0;
 						}
-						held->Key = key;
-						held->Version = version;
-					}
-					bindings.push_back(
-						{source->Path, held->Texture, state.PreviewOwner, source->Interpretation}
-					);
-				}
-				if (!engine::render::SetImageGraph(
-						Renderer, state.PreviewOwner, state.PreviewNames[0], document, bindings, diagnostic
-					))
-					return false;
-				const auto evaluate = [&] {
-					return engine::render::EvaluateImageGraph(
-						Renderer,
-						state.PreviewOwner,
-						state.PreviewNames[0],
-						output,
-						state.PreviewNames[1],
-						diagnostic
-					);
+					if (evaluation == render::ImageGraphEvaluation::Updated) ++VisualResourceRevision;
+					return true;
 				};
-				auto evaluation = evaluate();
-				// A preview is one request, so a sliced evaluation is waited out, briefly.
-				const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-				while (evaluation == render::ImageGraphEvaluation::Pending &&
-					   std::chrono::steady_clock::now() < deadline) {
-					std::this_thread::sleep_for(std::chrono::milliseconds(1));
-					evaluation = evaluate();
-				}
-				if (evaluation == render::ImageGraphEvaluation::Pending) {
-					diagnostic = {{}, "GPU preview did not finish in time"};
+			host.Register = [this](std::span<const std::byte> bytes, const std::string &name) {
+				RegisterBakedAsset(bytes, name);
+				RefreshStoreContents();
+			};
+			host.LivePublish = [this, paths](
+								   const engine::imagegraph::Document &document,
+								   std::string_view name,
+								   std::string &accepted,
+								   std::string &failure
+							   ) {
+				if (AssetSigningKey[0] == '\0') {
+					ShowAssets = true;
+					failure = "enter a signing key in Assets before publishing";
 					return false;
 				}
-				if (evaluation == render::ImageGraphEvaluation::Refused) return false;
-				preview.Handle = Renderer.TextureHandle(state.PreviewNames[1], state.PreviewOwner);
-				if (preview.Handle == nullptr ||
-					!Renderer.TextureSize(
-						state.PreviewNames[1], preview.Width, preview.Height, state.PreviewOwner
-					)) {
-					diagnostic = {{}, "GPU output is unavailable"};
+				if (!ReadAssetPublishingKey(AssetSigningKey, Content, failure)) return false;
+				engine::bake::CookedImageGraph cooked;
+				const auto &state = *ImageComposer;
+				const auto project = state.SourceRoot / ".imagegraph-source-context";
+				if (!assetc::CookImageGraphProject(
+						state.SourceRoot,
+						project,
+						document,
+						name,
+						engine::assets::ContentPolicy::Process(engine::assets::ContentVerb::Handle),
+						cooked,
+						failure
+					) ||
+					!assetc::PublishCookedImageGraph(paths.Baked, cooked, failure))
+					return false;
+				if (!PublishAssets(AssetSigningKey)) {
+					failure = AssetStatus;
 					return false;
 				}
-				for (auto &source : state.UploadedSources)
-					if (!wanted.contains(source.Key)) {
-						(void)Renderer.DropTexture(source.Texture, state.PreviewOwner);
-						source.Key.clear();
-						source.Version = 0;
-					}
-				if (evaluation == render::ImageGraphEvaluation::Updated) ++VisualResourceRevision;
+				for (const auto &source : cooked.Sources) {
+					engine::core::ByteWriter encoded;
+					if (engine::assets::Texture::Write(encoded, source.Texture))
+						RegisterBakedAsset(encoded.Bytes(), source.Name);
+				}
+				RebuildContentClients();
+				accepted = cooked.Name;
 				return true;
 			};
-		host.Register = [this](std::span<const std::byte> bytes, const std::string &name) {
-			RegisterBakedAsset(bytes, name);
-			RefreshStoreContents();
-		};
-		host.LivePublish = [this, paths](
-							   const engine::imagegraph::Document &document,
-							   std::string_view name,
-							   std::string &accepted,
-							   std::string &failure
-						   ) {
-			if (AssetSigningKey[0] == '\0') {
-				ShowAssets = true;
-				failure = "enter a signing key in Assets before publishing";
-				return false;
-			}
-			if (!ReadAssetPublishingKey(AssetSigningKey, Content, failure)) return false;
-			engine::bake::CookedImageGraph cooked;
-			const auto &state = *ImageComposer;
-			const auto project = state.SourceRoot / ".imagegraph-source-context";
-			if (!assetc::CookImageGraphProject(
-					state.SourceRoot,
-					project,
-					document,
-					name,
-					engine::assets::ContentPolicy::Process(engine::assets::ContentVerb::Handle),
-					cooked,
-					failure
-				) ||
-				!assetc::PublishCookedImageGraph(paths.Baked, cooked, failure))
-				return false;
-			if (!PublishAssets(AssetSigningKey)) {
-				failure = AssetStatus;
-				return false;
-			}
-			for (const auto &source : cooked.Sources) {
-				engine::core::ByteWriter encoded;
-				if (engine::assets::Texture::Write(encoded, source.Texture))
-					RegisterBakedAsset(encoded.Bytes(), source.Name);
-			}
-			RebuildContentClients();
-			accepted = cooked.Name;
-			return true;
-		};
-		if (Universe != nullptr && SelectionWorld.IsValid() &&
-			AuthorityOf(SelectionWorld) == EditAuthority::Authoritative) {
-			Universe->Enter(SelectionWorld, [&](engine::ecs::Store &store) {
-				host.ImageSlots = ImageComposerSlots(store, Selection);
-			});
-			host.Apply = [this](std::vector<ImageComposerAssignment> assignments) {
-				ComposerApply = {SelectionWorld, Selection, std::move(assignments)};
-			};
-		}
-		// Import and export work on exactly one selected ImageGraph.
-		Entity selectedGraph{};
-		bool graphEditable = false;
-		if (Universe != nullptr && SelectionWorld.IsValid() && Selection.size() == 1)
-			Universe->Enter(SelectionWorld, [&](engine::ecs::Store &store) {
-				if (store.Get<engine::scene::ImageGraph>(Selection.front()) != nullptr)
-					selectedGraph = Selection.front();
-			});
-		graphEditable = selectedGraph && AuthorityOf(SelectionWorld) == EditAuthority::Authoritative;
-		if (selectedGraph) {
-			host.ImportSelection = [this, selectedGraph](std::string &document, std::string &failure) {
-				bool found = false;
+			if (Universe != nullptr && SelectionWorld.IsValid() &&
+				AuthorityOf(SelectionWorld) == EditAuthority::Authoritative) {
 				Universe->Enter(SelectionWorld, [&](engine::ecs::Store &store) {
-					if (const auto *graph = store.Get<engine::scene::ImageGraph>(selectedGraph)) {
-						document = graph->Document;
-						found = true;
-					}
+					host.ImageSlots = ImageComposerSlots(store, Selection);
 				});
-				if (!found || document.empty()) {
-					failure = "the selected ImageGraph has no script document";
-					return false;
-				}
-				return true;
-			};
-		}
-		if (graphEditable)
-			host.ExportSelection = [this, selectedGraph](std::string document) {
-				ComposerExport = PendingComposerExport{SelectionWorld, selectedGraph, std::move(document)};
-			};
-		host.Publish = [this] {
-			if (AssetSigningKey[0] != '\0')
-				PublishAssets(AssetSigningKey);
-			else {
-				ShowAssets = true;
-				ImGui::SetWindowFocus("Assets");
+				host.Apply = [this](std::vector<ImageComposerAssignment> assignments) {
+					ComposerApply = {SelectionWorld, Selection, std::move(assignments)};
+				};
 			}
+			// Import and export work on exactly one selected ImageGraph.
+			Entity selectedGraph{};
+			bool graphEditable = false;
+			if (Universe != nullptr && SelectionWorld.IsValid() && Selection.size() == 1)
+				Universe->Enter(SelectionWorld, [&](engine::ecs::Store &store) {
+					if (store.Get<engine::scene::ImageGraph>(Selection.front()) != nullptr)
+						selectedGraph = Selection.front();
+				});
+			graphEditable = selectedGraph && AuthorityOf(SelectionWorld) == EditAuthority::Authoritative;
+			if (selectedGraph) {
+				host.ImportSelection = [this, selectedGraph](std::string &document, std::string &failure) {
+					bool found = false;
+					Universe->Enter(SelectionWorld, [&](engine::ecs::Store &store) {
+						if (const auto *graph = store.Get<engine::scene::ImageGraph>(selectedGraph)) {
+							document = graph->Document;
+							found = true;
+						}
+					});
+					if (!found || document.empty()) {
+						failure = "the selected ImageGraph has no script document";
+						return false;
+					}
+					return true;
+				};
+			}
+			if (graphEditable)
+				host.ExportSelection = [this, selectedGraph](std::string document) {
+					ComposerExport =
+						PendingComposerExport{SelectionWorld, selectedGraph, std::move(document)};
+				};
+			host.Publish = [this] {
+				if (AssetSigningKey[0] != '\0')
+					PublishAssets(AssetSigningKey);
+				else {
+					ShowAssets = true;
+					ImGui::SetWindowFocus("Assets");
+				}
+			};
+			return host;
 		};
 		// A new slot graph publishes once and links; a refusal (no signing key) leaves Save to retry.
-		if (linkNew) (void)SaveLinkedImageComposer(*ImageComposer, host);
+		if (linkNew) (void)SaveLinkedImageComposer(*ImageComposer, makeHost());
 		if (ShowImageComposer && TakePanelClose("Image Composer")) ShowImageComposer = false;
-		studio::DrawImageComposer(*ImageComposer, ShowImageComposer, host);
+		studio::DrawImageComposer(*ImageComposer, ShowImageComposer, makeHost);
 	}
 }

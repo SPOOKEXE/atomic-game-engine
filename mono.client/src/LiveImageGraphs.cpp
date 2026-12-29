@@ -3,6 +3,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/imagegraph/Reference.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/compute/ImageGraph.hpp>
 #include <engine/render/compute/ImageGraphMeshes.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
@@ -55,11 +56,10 @@ namespace client {
 				   path.starts_with("imagegraph-mesh-attribute/");
 		}
 
-		// Moves when a graph of the world does, or what decides which of them count.
+		// Moves with what decides which graphs of the world count, and not with their values.
 		uint64_t VersionOf(ecs::Store &store, bool skipTemplates) {
 			store.Observe<scene::ImageGraph>();
 			uint64_t version = Fold(1, store.Identity());
-			version = Fold(version, store.ComponentChangeVersion<scene::ImageGraph>());
 			version = Fold(version, store.ComponentMembershipVersion<scene::ImageGraph>());
 			// Which instance is a template hangs on where it stands in the tree.
 			if (skipTemplates && store.CountMatching<scene::ImageGraph>() != 0) {
@@ -69,9 +69,61 @@ namespace client {
 			}
 			return version;
 		}
+
+		// A row written without the setter has no hash yet.
+		uint64_t DocumentHashOf(const scene::ImageGraph &graph) {
+			return graph.DocumentHash != 0 || graph.Document.empty()
+					   ? graph.DocumentHash
+					   : scene::ImageGraphDocumentHash(graph.Document);
+		}
+
+		// Everything of a row that is not an input value.
+		uint64_t ShapeOf(ecs::Entity instance, const scene::ImageGraph &graph) {
+			uint64_t shape = Fold(1, instance.Id);
+			shape = Fold(shape, uint64_t(graph.InstanceKey.Id()) << 32 | graph.Graph.Id());
+			return Fold(Fold(shape, DocumentHashOf(graph)), graph.CacheGeneration);
+		}
+
+		std::vector<imagegraph::InputOverride> OverridesOf(const scene::ImageGraph &graph) {
+			std::vector<imagegraph::InputOverride> inputs;
+			inputs.reserve(graph.Inputs.size());
+			for (const auto &input : graph.Inputs)
+				inputs.push_back({std::string(input.Name.Text()), ValueOf(input)});
+			return inputs;
+		}
+	}
+
+	bool LiveImageGraphs::MoveInputs(ecs::Store &store, WorldDemand &world) {
+		size_t at = 0;
+		bool same = true;
+		store.Each<const scene::ImageGraph>([&](ecs::Entity instance, const scene::ImageGraph &graph) {
+			same = same && at < world.Rows.size() && world.Rows[at].Shape == ShapeOf(instance, graph);
+			++at;
+		});
+		if (!same || at != world.Rows.size()) return false;
+		at = 0;
+		store.Each<const scene::ImageGraph>([&](ecs::Entity, const scene::ImageGraph &graph) {
+			const Row &row = world.Rows[at++];
+			if (row.Demand == Row::NONE) return;
+			Demand &demand = world.Demands[row.Demand];
+			const uint64_t revision = InputFingerprint(graph.Inputs);
+			if (demand.Revision == revision) return;
+			demand.Revision = revision;
+			demand.Inputs = OverridesOf(graph);
+			++Built;
+			// The same graph in the list of all worlds. One that two instances claim is not shown.
+			const auto shown = std::ranges::find_if(Demands, [&](const Demand &other) {
+				return other.Name == demand.Name && other.Owner == demand.Owner;
+			});
+			if (shown == Demands.end() || shown->Disputed) return;
+			shown->Revision = revision;
+			shown->Inputs = demand.Inputs;
+		});
+		return true;
 	}
 
 	bool LiveImageGraphs::Survey(const Host &host, std::span<const ImageGraphWorld> worlds) {
+		ENGINE_PROFILE_CAT("imagegraph survey", core::ProfileCategory::Images);
 		bool moved = false;
 		for (auto &[index, world] : Worlds)
 			world.Open = false;
@@ -81,10 +133,18 @@ namespace client {
 				world.Open = true;
 				const uint64_t seen =
 					Fold(Fold(VersionOf(store, host.SkipTemplates), shown.Owner.Id()), shown.AssetOwner.Id());
-				if (world.Seen == seen && std::ranges::equal(world.References, shown.References)) return;
+				const uint64_t values = store.ComponentChangeVersion<scene::ImageGraph>();
+				if (world.Seen == seen && std::ranges::equal(world.References, shown.References)) {
+					if (world.Values == values) return;
+					world.Values = values;
+					// An animated graph writes its row on every frame and asks for nothing new.
+					if (!world.ReadsRows || MoveInputs(store, world)) return;
+				}
 				world.Seen = seen;
+				world.Values = values;
 				world.References.assign(shown.References.begin(), shown.References.end());
 				world.Demands.clear();
+				world.Rows.clear();
 				moved = true;
 
 				// Every reference is parsed once, and not once for every instance.
@@ -112,9 +172,11 @@ namespace client {
 					found->Outputs.push_back(uri);
 				}
 				// Copy controls while in the world. GPU work runs after leaving it.
-				if (!instances.empty())
+				world.ReadsRows = !instances.empty();
+				if (world.ReadsRows)
 					store.Each<const scene::ImageGraph>([&](ecs::Entity instance,
 															const scene::ImageGraph &graph) {
+						world.Rows.push_back({.Shape = ShapeOf(instance, graph)});
 						if (!imagegraph::IsReferenceToken(graph.InstanceKey.Text()) ||
 							(!imagegraph::IsRuntimeAsset(graph.Graph.Text()) && graph.Document.empty()))
 							return;
@@ -130,20 +192,17 @@ namespace client {
 								core::Name("imagegraph-instance://" + std::string(graph.InstanceKey.Text())),
 							.Asset = graph.Graph,
 							.Outputs = outputs->second,
+							.Inputs = OverridesOf(graph),
 							.Revision = InputFingerprint(graph.Inputs),
 							.World = shown.World,
-							// A row written without the setter has no hash yet.
-							.DocumentHash = graph.DocumentHash != 0 || graph.Document.empty()
-												? graph.DocumentHash
-												: scene::ImageGraphDocumentHash(graph.Document),
+							.DocumentHash = DocumentHashOf(graph),
 							.CacheGeneration = graph.CacheGeneration
 						};
 						const auto known = Graphs.find(KeyOf(demand.Owner, demand.Name));
 						if (known == Graphs.end() || known->second.DocumentHash != demand.DocumentHash ||
 							known->second.CacheGeneration != demand.CacheGeneration)
 							demand.Document = graph.Document;
-						for (const auto &input : graph.Inputs)
-							demand.Inputs.push_back({std::string(input.Name.Text()), ValueOf(input)});
+						world.Rows.back().Demand = world.Demands.size();
 						world.Demands.push_back(std::move(demand));
 					});
 				Built += world.Demands.size();
@@ -186,6 +245,35 @@ namespace client {
 		return true;
 	}
 
+	void LiveImageGraphs::ReadDocuments() {
+		std::vector<Demand *> unread;
+		for (Demand &demand : Demands) {
+			if (demand.Disputed || demand.DocumentHash == 0 || demand.Document.empty()) continue;
+			const auto known = Graphs.find(KeyOf(demand.Owner, demand.Name));
+			if (known == Graphs.end() || known->second.DocumentHash != demand.DocumentHash ||
+				known->second.CacheGeneration != demand.CacheGeneration)
+				unread.push_back(&demand);
+		}
+		if (unread.empty()) return;
+		ENGINE_PROFILE_CAT("imagegraph document read", core::ProfileCategory::Images);
+		// A document is parsed and compiled twice over, so even two are worth a dispatch.
+		parallel::Jobs::For(
+			unread.size(),
+			1,
+			[&](size_t begin, size_t end) {
+				for (size_t index = begin; index < end; ++index) {
+					Demand &demand = *unread[index];
+					imagegraph::Diagnostic refused;
+					imagegraph::Document parsed;
+					if (imagegraph::AdmitRuntimeDocument(demand.Document, parsed, refused))
+						demand.Runtime = std::move(parsed);
+					demand.Document = {};
+				}
+			},
+			2
+		);
+	}
+
 	bool LiveImageGraphs::Apply(const Host &host, Demand &demand) {
 		bool changed = false;
 		Applied &applied = Graphs[KeyOf(demand.Owner, demand.Name)];
@@ -200,6 +288,7 @@ namespace client {
 			applied.DocumentHash = 0;
 			applied.Runtime.reset();
 			applied.Outputs.clear();
+			applied.Resolved = {};
 		}
 		if (demand.Disputed) return changed;
 		imagegraph::Diagnostic diagnostic;
@@ -213,14 +302,10 @@ namespace client {
 		uint64_t contentRevision = 0;
 		if (demand.DocumentHash != 0) {
 			// A script-authored document is admitted like signed content and parsed
-			// once per text. It needs no asset request.
+			// once per text, by ReadDocuments. It needs no asset request.
 			if (applied.DocumentHash != demand.DocumentHash) {
 				applied.DocumentHash = demand.DocumentHash;
-				applied.Runtime.reset();
-				imagegraph::Document parsed;
-				if (imagegraph::AdmitRuntimeDocument(demand.Document, parsed, diagnostic))
-					applied.Runtime = std::move(parsed);
-				demand.Document = {};
+				applied.Runtime = std::exchange(demand.Runtime, std::nullopt);
 			}
 			if (!applied.Runtime) return changed;
 			authored = &*applied.Runtime;
@@ -235,18 +320,32 @@ namespace client {
 			contentRevision = record->Revision;
 		}
 		const bool replaced = applied.Asset != demand.Asset || applied.ContentRevision != contentRevision;
-		const bool edited =
-			replaced || applied.InputRevision != demand.Revision || applied.Outputs != demand.Outputs;
+		const bool reshaped = replaced || applied.Outputs != demand.Outputs;
+		bool edited = reshaped || applied.InputRevision != demand.Revision;
 		// Mesh revisions are not graph revisions, so a mesh graph is resolved and lowered again
 		// when a mesh it reads changes, and otherwise not on every call.
 		const bool lowers = replaced ? render::HasMeshAttributes(*authored) : applied.Lowers;
 		// Lowering needs the owning world, which a shared asset lacks.
 		if (lowers && !demand.Owner.IsValid()) return changed;
 		bool current = !lowers;
-		if (lowers && !edited && applied.MeshSignature != 0)
+		if (lowers && !reshaped && applied.MeshSignature != 0)
 			host.Worlds.Enter(demand.World, [&](ecs::Store &store) {
 				current = host.Meshes.LoweringSignature(store, applied.Meshes) == applied.MeshSignature;
 			});
+		// Moving values are the case of every frame. They go straight into the installed graph, which
+		// keeps its plan and draws again only the nodes behind them.
+		if (edited && !reshaped && current) {
+			std::vector<size_t> moved;
+			if (imagegraph::UpdateInputs(*authored, demand.Inputs, applied.Resolved, moved)) {
+				if (render::EditImageGraph(
+						host.Renderer, demand.Owner, demand.Name, applied.Resolved, moved
+					)) {
+					applied.InputRevision = demand.Revision;
+					edited = false;
+				} else
+					applied.Resolved = {};
+			}
+		}
 		if (edited || !current) {
 			applied.MeshSignature = 0;
 			imagegraph::Document resolved;
@@ -256,12 +355,18 @@ namespace client {
 				const auto text = uri.Text();
 				selectedOutputs.push_back(text.substr(text.find('#') + 1));
 			}
-			imagegraph::Plan plan;
-			if (!imagegraph::ResolveInputs(*authored, demand.Inputs, resolved, plan, diagnostic) ||
-				!imagegraph::RuntimeSources(resolved, plan, sources, diagnostic, selectedOutputs))
-				return changed;
-			for (const auto &source : sources)
-				host.Request(core::Name(source), demand.Owner);
+			// A mesh that changed moves only the tiles, so the resolved graph is still the one.
+			if (edited || applied.Resolved.Nodes.empty()) {
+				imagegraph::Plan plan;
+				if (!imagegraph::ResolveInputs(*authored, demand.Inputs, resolved, plan, diagnostic) ||
+					!imagegraph::RuntimeSources(resolved, plan, sources, diagnostic, selectedOutputs))
+					return changed;
+				for (const auto &source : sources)
+					host.Request(core::Name(source), demand.Owner);
+			} else
+				resolved = applied.Resolved;
+			imagegraph::Document unlowered;
+			if (lowers && edited) unlowered = resolved;
 			std::vector<render::ImageGraphSourceBinding> bindings;
 			uint64_t lowered = 0, meshSignature = 0;
 			std::vector<std::string> meshes;
@@ -309,6 +414,8 @@ namespace client {
 				applied.Outputs = demand.Outputs;
 				applied.Lowers = lowers;
 				applied.Lowered = lowered;
+				// The renderer took a copy, so an unlowered graph can be kept as it is.
+				if (edited) applied.Resolved = lowers ? std::move(unlowered) : std::move(resolved);
 			}
 			applied.Meshes = std::move(meshes);
 			applied.MeshSignature = meshSignature;
@@ -348,6 +455,7 @@ namespace client {
 		if (moved)
 			for (auto &[key, applied] : Graphs)
 				applied.Seen = false;
+		if (moved) ReadDocuments();
 		for (Demand &demand : Demands)
 			changed = Apply(host, demand) || changed;
 		if (!moved) return changed;

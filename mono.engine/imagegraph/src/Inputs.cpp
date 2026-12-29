@@ -1,5 +1,8 @@
 #include "Inputs.hpp"
 
+#include "Execution.hpp"
+#include "Properties.hpp"
+
 #include <engine/core/Profiling.hpp>
 #include <engine/imagegraph/Reference.hpp>
 
@@ -33,6 +36,24 @@ namespace engine::imagegraph {
 		bool Apply(Operation &operation, std::string_view property, const InputValue &input) {
 			if (PropertyType(operation, property) != static_cast<int>(input.index())) return false;
 			return SetProperty(operation, property, input);
+		}
+		// Entries of a list whose size counts against the document's byte limit.
+		size_t ListSize(const Operation &operation) {
+			if (const auto *ramp = std::get_if<Ramp>(&operation)) return ramp->Stops.size();
+			if (const auto *curves = std::get_if<Curves>(&operation)) return curves->Points.size();
+			return 0;
+		}
+		// Whether an operation in the place of another leaves the plan, the extents and the budgets as
+		// they are. Sources and mesh nodes name content, which is admitted elsewhere.
+		bool SameShape(const Operation &before, const Operation &after) {
+			if (before.index() != after.index() || std::holds_alternative<Source>(after) ||
+				MeshReference(after) != nullptr || std::holds_alternative<MeshCapsules>(after))
+				return false;
+			// Any input extent tells whether the operation gives its own, and which.
+			const ImageExtent input{64, 32, 64 * 32};
+			return detail::Extent(before, input, 1) == detail::Extent(after, input, 1) &&
+				   detail::WorkPerPixel(before) == detail::WorkPerPixel(after) &&
+				   ListSize(before) == ListSize(after);
 		}
 	}
 	bool ResolveInputs(
@@ -146,6 +167,56 @@ namespace engine::imagegraph {
 			return true;
 		} catch (const std::exception &error) {
 			return InputResolutionFailure(diagnostic, {}, error.what());
+		}
+	}
+	bool UpdateInputs(
+		const Document &authored,
+		std::span<const InputOverride> overrides,
+		Document &resolved,
+		std::vector<size_t> &changed
+	) {
+		ENGINE_PROFILE_CAT("imagegraph input update", core::ProfileCategory::Images);
+		if (resolved.Nodes.size() != authored.Nodes.size() || !resolved.Bindings.empty()) return false;
+		try {
+			std::unordered_map<std::string_view, const InputValue *> values;
+			for (const auto &parameter : authored.Parameters)
+				values.emplace(parameter.Name, &parameter.Default);
+			std::unordered_set<std::string_view> overridden;
+			for (const auto &override : overrides) {
+				const auto found = values.find(override.Name);
+				if (found == values.end() || !overridden.insert(override.Name).second ||
+					!InputValueValid(override.Value) || found->second->index() != override.Value.index())
+					return false;
+				found->second = &override.Value;
+			}
+			std::unordered_map<std::string_view, size_t> nodes;
+			for (size_t index = 0; index < authored.Nodes.size(); ++index)
+				nodes.emplace(authored.Nodes[index].Id, index);
+			// Every bound control is written again over the authored operation, as ResolveInputs does.
+			std::unordered_map<size_t, Operation> edited;
+			for (const auto &binding : authored.Bindings) {
+				const auto node = nodes.find(binding.Node);
+				const auto input = values.find(binding.Input);
+				if (node == nodes.end() || input == values.end()) return false;
+				const auto entry = edited.try_emplace(node->second, authored.Nodes[node->second].Value).first;
+				if (!Apply(entry->second, binding.Property, *input->second)) return false;
+			}
+			std::vector<size_t> moved;
+			for (const auto &[index, operation] : edited) {
+				const Node &before = resolved.Nodes[index];
+				if (Fingerprint(before.Value) == Fingerprint(operation)) continue;
+				if (!SameShape(before.Value, operation) || !detail::Validate(operation).empty() ||
+					!detail::InputRules({before.Id, operation, before.Inputs, before.Position}).empty())
+					return false;
+				moved.push_back(index);
+			}
+			std::sort(moved.begin(), moved.end());
+			for (const size_t index : moved)
+				resolved.Nodes[index].Value = std::move(edited.at(index));
+			changed = std::move(moved);
+			return true;
+		} catch (const std::exception &) {
+			return false;
 		}
 	}
 	bool Compile(const Document &document, Plan &out, Diagnostic &diagnostic) {

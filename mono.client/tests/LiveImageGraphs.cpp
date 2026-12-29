@@ -100,14 +100,29 @@ TEST_CASE(
 			CHECK(built() == 0);
 		}
 
-		// An input that moves on every frame costs the graphs of its own world.
+		// An input that moves on every frame costs its own graph and no other of its world.
 		for (int frame = 0; frame < 5; frame++) {
 			universe.Enter(worlds[1].World, [&](ecs::Store &store) {
 				store.GetMutable<scene::ImageGraph>(waves[1])->Inputs[0].Number += 1.0;
 			});
-			CHECK(built() == 2);
+			CHECK(built() == 1);
 			CHECK(built() == 0);
 		}
+		// The same value written again is no movement.
+		universe.Enter(worlds[1].World, [&](ecs::Store &store) {
+			(void)store.GetMutable<scene::ImageGraph>(waves[1]);
+		});
+		CHECK(built() == 0);
+
+		// A row that asks for something else is worked out with its whole world again.
+		universe.Enter(worlds[1].World, [&](ecs::Store &store) {
+			store.GetMutable<scene::ImageGraph>(waves[1])->Graph = Name("other.aimagegraph");
+		});
+		CHECK(built() == 2);
+		universe.Enter(worlds[1].World, [&](ecs::Store &store) {
+			store.GetMutable<scene::ImageGraph>(waves[1])->Graph = Name("waves.aimagegraph");
+		});
+		CHECK(built() == 2);
 
 		// A row that no longer names an output, and one that is gone.
 		worlds[0].References = std::span(references).first(2);

@@ -566,6 +566,41 @@ namespace engine::render {
 		}
 	}
 
+	bool ImageGraphGpuTimings::Probe(SDL_GPUDevice *device) {
+		return std::all_of(Banks.begin(), Banks.end(), [&](VulkanTimestamps &bank) {
+			return bank.Probe(device);
+		});
+	}
+	uint32_t ImageGraphGpuTimings::Begin(SDL_GPUCommandBuffer *command) {
+		for (uint32_t bank = 0; bank < BANKS; ++bank) {
+			const uint32_t slot = Banks[bank].Begin(command);
+			if (slot == VulkanTimestamps::NO_SLOT) continue;
+			Banks[bank].Mark(command);
+			return bank * VulkanTimestamps::SLOTS + slot;
+		}
+		return NO_SLOT;
+	}
+	void ImageGraphGpuTimings::Mark(uint32_t slot, SDL_GPUCommandBuffer *command) {
+		if (slot < SLOTS) Banks[slot / VulkanTimestamps::SLOTS].Mark(command);
+	}
+	void ImageGraphGpuTimings::Submitted(uint32_t slot) {
+		if (slot < SLOTS) Banks[slot / VulkanTimestamps::SLOTS].Submitted(slot % VulkanTimestamps::SLOTS);
+	}
+	void ImageGraphGpuTimings::Abandon(uint32_t slot) {
+		if (slot < SLOTS) Banks[slot / VulkanTimestamps::SLOTS].Abandon(slot % VulkanTimestamps::SLOTS);
+	}
+	bool ImageGraphGpuTimings::Pending(uint32_t slot) const {
+		return slot < SLOTS && Banks[slot / VulkanTimestamps::SLOTS].Pending(slot % VulkanTimestamps::SLOTS);
+	}
+	bool ImageGraphGpuTimings::Collect(uint32_t slot, double *times, uint32_t &count) {
+		return slot < SLOTS &&
+			   Banks[slot / VulkanTimestamps::SLOTS].Collect(slot % VulkanTimestamps::SLOTS, times, count);
+	}
+	void ImageGraphGpuTimings::Shutdown() {
+		for (VulkanTimestamps &bank : Banks)
+			bank.Shutdown();
+	}
+
 	bool ImageGraphGpuState::Reserve(
 		TextureTable &table, core::Name owner, core::Name name, size_t bytes, Reservation &reservation
 	) {
@@ -627,21 +662,31 @@ namespace engine::render {
 			imagegraph_gpu_detail::Release(device, scratch.Texture, scratch.Image.Extent.Bytes, *this);
 			return true;
 		});
-		for (uint32_t slot = 0; slot < VulkanTimestamps::SLOTS; ++slot) {
+		for (uint32_t slot = 0; slot < ImageGraphGpuTimings::SLOTS; ++slot) {
 			if (!Timestamps.Pending(slot)) continue;
 			std::array<double, VulkanTimestamps::MARKS> times{};
 			uint32_t count = 0;
 			if (!Timestamps.Collect(slot, times.data(), count)) continue;
+			// The marks are the start, the end of the nodes and, when it published, of the copy.
 			if (count >= 2) {
-				const double microseconds = VulkanTimestamps::Between(times.data(), 0, 1) / 1000.0;
-				core::GpuFrameGraph::Report("gpu imagegraph", static_cast<float>(microseconds / 1000.0));
-				if (TimingSequences[slot] >= Profile.GpuTimingSequence) {
-					Profile.GpuTimingSequence = TimingSequences[slot];
+				const TimedWork &timed = TimedWorks[slot];
+				const double microseconds = VulkanTimestamps::Between(times.data(), 0, count - 1) / 1000.0;
+				const double nodes = VulkanTimestamps::Between(times.data(), 0, 1);
+				core::GpuFrameGraph::Report(
+					timed.Sequence != 0 ? "gpu imagegraph" : "gpu imagegraph slice",
+					static_cast<float>(nodes / 1.0e6)
+				);
+				if (count >= 3)
+					core::GpuFrameGraph::Report(
+						"gpu imagegraph publish",
+						static_cast<float>(VulkanTimestamps::Between(times.data(), 1, 2) / 1.0e6)
+					);
+				if (timed.Sequence > Profile.GpuTimingSequence) {
+					Profile.GpuTimingSequence = timed.Sequence;
 					Profile.GpuMicroseconds = microseconds;
 				}
 				// The passes ran somewhere between the submission and this reading of
 				// their timestamps, which is all the processor's clock knows.
-				const TimedWork &timed = TimedWorks[slot];
 				assets::WorkSample work;
 				work.Asset = timed.Asset.Text();
 				work.Stage = assets::WorkStage::GpuGraph;
@@ -651,8 +696,15 @@ namespace engine::render {
 				work.BytesOut = timed.Bytes;
 				assets::WorkLog::Process().Record(std::move(work));
 			}
-			TimingSequences[slot] = 0;
 		}
+		Collected = std::chrono::steady_clock::now();
+	}
+	void ImageGraphGpuState::CollectDue(SDL_GPUDevice *device) {
+		const bool full =
+			std::all_of(PendingSubmissions.begin(), PendingSubmissions.end(), [](const Pending &pending) {
+				return pending.Fence != nullptr;
+			});
+		if (full || std::chrono::steady_clock::now() - Collected >= Bound.Poll) Collect(device);
 	}
 	SDL_GPUTexture *ImageGraphGpuState::TakeScratch(SDL_GPUDevice *device, const ImageGraphGpuImage &image) {
 		const auto now = std::chrono::steady_clock::now();
@@ -762,7 +814,8 @@ namespace engine::render {
 		Drawable = {};
 		Profile = {};
 		Sequence = 0;
-		TimingSequences = {};
+		TimedWorks = {};
+		Collected = {};
 	}
 
 	SDL_GPUComputePipeline *Renderer::Impl::ImageGraphPipeline(SDL_GPUTextureFormat format) {
@@ -922,6 +975,36 @@ namespace engine::render {
 		}
 	}
 
+	bool EditImageGraph(
+		Renderer &renderer,
+		core::Name owner,
+		core::Name name,
+		const imagegraph::Document &resolved,
+		std::span<const size_t> changed
+	) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "EditImageGraph");
+		using namespace imagegraph_gpu_detail;
+		if (!State) return false;
+		const auto found = State->ImageGraphs.Documents.find(Key(owner, name));
+		if (found == State->ImageGraphs.Documents.end()) return false;
+		auto &graph = found->second;
+		if (graph.Nodes.size() != resolved.Nodes.size()) return false;
+		for (const size_t index : changed)
+			if (index >= graph.Nodes.size() ||
+				graph.Document.Nodes[index].Value.index() != resolved.Nodes[index].Value.index() ||
+				graph.Document.Nodes[index].Id != resolved.Nodes[index].Id)
+				return false;
+		// The next evaluation finds the new signatures and draws only what they reach. A sliced
+		// evaluation of the old values is given up there for the same reason.
+		for (const size_t index : changed) {
+			auto &node = graph.Document.Nodes[index];
+			node.Value = resolved.Nodes[index].Value;
+			graph.Nodes[index].AuthoredSignature = Signature(node);
+		}
+		return true;
+	}
+
 	// Starts, continues or finishes the one resident-free evaluation. Every image is
 	// allocated from the job's pool as its node begins and returned after its last reader,
 	// so the live set stays near Execution.LiveBytes whatever the node count.
@@ -1012,8 +1095,10 @@ namespace engine::render {
 		};
 		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(Device);
 		if (!command) return fail({}, "GPU command acquisition failed");
+		const uint32_t timingSlot = state.Timestamps.Begin(command);
 		const auto cancel = [&](std::string_view node, std::string_view message) {
 			SDL_CancelGPUCommandBuffer(command);
+			state.Timestamps.Abandon(timingSlot);
 			return fail(node, message);
 		};
 		uint64_t budget = state.Bound.SliceWork, dispatches = 0;
@@ -1093,6 +1178,7 @@ namespace engine::render {
 				}
 			++job.Position;
 		}
+		state.Timestamps.Mark(timingSlot, command);
 		job.Dispatches += dispatches;
 		const bool finished = job.Position == job.Execution.Order.size();
 		SDL_GPUTexture *publicationTarget = nullptr;
@@ -1114,9 +1200,11 @@ namespace engine::render {
 				Release(Device, publicationTarget, published.Extent.Bytes, state);
 				return cancel({}, "GPU publication recording failed");
 			}
+			state.Timestamps.Mark(timingSlot, command);
 		}
 		if (dispatches == 0 && !finished) {
 			SDL_CancelGPUCommandBuffer(command);
+			state.Timestamps.Abandon(timingSlot);
 			return ImageGraphEvaluation::Pending;
 		}
 		ImageGraphGpuState::Reservation reservation;
@@ -1131,8 +1219,14 @@ namespace engine::render {
 				state.Cancel(Textures, reservation);
 				Release(Device, publicationTarget, published.Extent.Bytes, state);
 			}
+			state.Timestamps.Abandon(timingSlot);
 			return fail({}, "GPU submission failed");
 		}
+		state.Timestamps.Submitted(timingSlot);
+		if (timingSlot < ImageGraphGpuTimings::SLOTS)
+			state.TimedWorks[timingSlot] = {
+				request.Published, core::Clock::Nanoseconds(), finished ? published.Extent.Bytes : 0
+			};
 		++state.Profile.CommandBuffers;
 		state.Profile.ComputeDispatches += dispatches;
 		core::Metrics::Count("render.imagegraph.dispatches", dispatches);
@@ -1198,7 +1292,7 @@ namespace engine::render {
 		if (!State || !State->Device || !publishedTexture.IsValid())
 			return refuse({}, "renderer or output name unavailable");
 		auto &state = State->ImageGraphs;
-		state.Collect(State->Device);
+		state.CollectDue(State->Device);
 		const auto found = state.Documents.find(Key(owner, name));
 		if (found == state.Documents.end()) return refuse({}, "imagegraph is not installed for this owner");
 		auto &graph = found->second;
@@ -1331,7 +1425,7 @@ namespace engine::render {
 		uint64_t executionSignature = Fold(graph.GeometrySignature, targetIndex);
 		ImageGraphGpuImage published;
 		SDL_GPUCommandBuffer *command = nullptr;
-		uint32_t timingSlot = VulkanTimestamps::NO_SLOT;
+		uint32_t timingSlot = ImageGraphGpuTimings::NO_SLOT;
 		const auto cleanup = [&] {
 			if (committed) return;
 			if (command) {
@@ -1425,6 +1519,8 @@ namespace engine::render {
 						newBytes += scratch.Extent.Bytes;
 					}
 				}
+				// A resident image that still holds this result is not drawn, so it needs no controls.
+				if (!allocated[index] && resident.AcceptedSignature == signatures[index]) continue;
 				const auto input = graph.Plan.Inputs[index].empty()
 									   ? extent
 									   : execution.Extents[graph.Plan.Inputs[index][0]];
@@ -1519,7 +1615,6 @@ namespace engine::render {
 				return refuse({}, "GPU command acquisition failed");
 			}
 			timingSlot = state.Timestamps.Begin(command);
-			state.Timestamps.Mark(command);
 			uint64_t dispatches = 0;
 			for (size_t index : execution.Order) {
 				if (!allocated[index] && graph.Nodes[index].AcceptedSignature == signatures[index]) continue;
@@ -1562,6 +1657,7 @@ namespace engine::render {
 					return refuse(graph.Document.Nodes[index].Id, "GPU compute recording failed");
 				}
 			}
+			state.Timestamps.Mark(timingSlot, command);
 			if (!Publish(
 					command,
 					state,
@@ -1575,7 +1671,7 @@ namespace engine::render {
 				cleanup();
 				return refuse({}, "GPU publication recording failed");
 			}
-			state.Timestamps.Mark(command);
+			state.Timestamps.Mark(timingSlot, command);
 			SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 			command = nullptr; // SDL consumes the command buffer even when submission fails.
 			if (!fence) {
@@ -1584,12 +1680,10 @@ namespace engine::render {
 			}
 			pending->Fence = fence;
 			state.Timestamps.Submitted(timingSlot);
-			if (timingSlot < VulkanTimestamps::SLOTS) {
-				state.TimingSequences[timingSlot] = ++state.Sequence;
+			if (timingSlot < ImageGraphGpuTimings::SLOTS)
 				state.TimedWorks[timingSlot] = {
-					publishedTexture, core::Clock::Nanoseconds(), published.Extent.Bytes
+					publishedTexture, core::Clock::Nanoseconds(), published.Extent.Bytes, ++state.Sequence
 				};
-			}
 			const auto retire = [&](SDL_GPUTexture *texture, size_t bytes) {
 				if (!texture) return;
 				pending->Retired[pending->Count] = texture;

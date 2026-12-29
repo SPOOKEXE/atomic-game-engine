@@ -1134,6 +1134,11 @@ namespace studio {
 	}
 
 	void DrawImageComposer(ImageComposerState &state, bool &open, const ImageComposerHost &host) {
+		DrawImageComposer(state, open, std::function<ImageComposerHost()>([&host] { return host; }));
+	}
+	void DrawImageComposer(
+		ImageComposerState &state, bool &open, const std::function<ImageComposerHost()> &makeHost
+	) {
 		if (!open) return;
 		InitialiseImageComposer(state);
 		ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 1));
@@ -1144,6 +1149,7 @@ namespace studio {
 			ImGui::PopStyleColor(3);
 			return;
 		}
+		const ImageComposerHost host = makeHost();
 		ImGui::SetNextItemWidth(std::max(140.f, ImGui::GetContentRegionAvail().x - 470));
 		ImGui::InputText("##project", state.ProjectPath.data(), state.ProjectPath.size());
 		ImGui::SameLine();

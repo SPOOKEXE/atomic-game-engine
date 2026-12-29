@@ -106,6 +106,28 @@ namespace engine::render {
 		size_t Output = 0;
 	};
 
+	// Timestamps for every submission that can be on the device at once. One VulkanTimestamps holds
+	// four of them, which is fewer than one frame of moving graphs submits.
+	class ImageGraphGpuTimings {
+	  public:
+		static constexpr uint32_t BANKS = 3;
+		static constexpr uint32_t SLOTS = BANKS * VulkanTimestamps::SLOTS;
+		static constexpr uint32_t NO_SLOT = SLOTS;
+
+		bool Probe(SDL_GPUDevice *);
+		// Opens a free slot and writes its first mark, or returns NO_SLOT.
+		uint32_t Begin(SDL_GPUCommandBuffer *);
+		void Mark(uint32_t slot, SDL_GPUCommandBuffer *);
+		void Submitted(uint32_t slot);
+		void Abandon(uint32_t slot);
+		bool Pending(uint32_t slot) const;
+		bool Collect(uint32_t slot, double *times, uint32_t &count);
+		void Shutdown();
+
+	  private:
+		std::array<VulkanTimestamps, BANKS> Banks;
+	};
+
 	struct ImageGraphGpuState {
 		static constexpr size_t MAXIMUM_GRAPHS = 64;
 		static constexpr size_t MAXIMUM_PENDING = 8;
@@ -120,6 +142,9 @@ namespace engine::render {
 			uint64_t SliceWork = uint64_t(256) * 1024 * 1024;
 			// A job nobody asked for in this long is abandoned for the next graph.
 			std::chrono::milliseconds Idle{2000};
+			// How often evaluations ask the device what it has finished. Every graph of a frame
+			// asks, and the answers of one frame are the same.
+			std::chrono::microseconds Poll{1000};
 		};
 		// Each node may retire its texture, plus one publication.
 		static constexpr size_t MAXIMUM_RETIRED = imagegraph::Limits::MaximumNodes + 1;
@@ -160,15 +185,17 @@ namespace engine::render {
 		SDL_GPUFence *JobFence = nullptr;
 		// Set after a job's allocation fails, so the retry does not run every frame.
 		std::chrono::steady_clock::time_point JobRetryAt{};
-		VulkanTimestamps Timestamps;
+		ImageGraphGpuTimings Timestamps;
 		// What each timed submission evaluated, for the content work log.
 		struct TimedWork {
 			core::Name Asset;
 			uint64_t SubmittedNanoseconds = 0;
 			uint64_t Bytes = 0;
+			// Which evaluation it was, or zero for a slice of one.
+			uint64_t Sequence = 0;
 		};
-		std::array<TimedWork, VulkanTimestamps::SLOTS> TimedWorks{};
-		std::array<uint64_t, VulkanTimestamps::SLOTS> TimingSequences{};
+		std::array<TimedWork, ImageGraphGpuTimings::SLOTS> TimedWorks{};
+		std::chrono::steady_clock::time_point Collected{};
 		Bounds Bound;
 		ImageGraphStatistics Profile;
 		uint64_t Sequence = 0;
@@ -188,6 +215,8 @@ namespace engine::render {
 		);
 		void Touch(TextureTable &, core::Name owner, core::Name name);
 		void Collect(SDL_GPUDevice *);
+		// Collects when Bounds::Poll has passed, or when no submission slot is left.
+		void CollectDue(SDL_GPUDevice *);
 		// A scratch of this shape, made when no earlier blur left one; null when that fails.
 		SDL_GPUTexture *TakeScratch(SDL_GPUDevice *, const ImageGraphGpuImage &);
 		void AbandonJob(SDL_GPUDevice *);

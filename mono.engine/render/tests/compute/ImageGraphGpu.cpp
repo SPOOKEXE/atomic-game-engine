@@ -544,6 +544,41 @@ TEST_CASE(
 		CHECK(render::ImageGraphProfile(fixture.Render).ComputeDispatches - edit.ComputeDispatches == 1);
 		CHECK(fixture.Render.TextureHandle(left, owner) == leftHandle);
 		Same(fixture.Render, left, owner, Pixels(2, 2, {WHITE, BLUE, GREEN, RED}));
+
+		// An edit in place draws what the changed node reaches, and nothing when its value is the
+		// one it had.
+		const std::array<size_t, 1> changed{1}, beyond{3};
+		const auto edits = render::ImageGraphProfile(fixture.Render);
+		REQUIRE(render::EditImageGraph(fixture.Render, owner, graph, document, changed));
+		for (const auto &[name, output] : {std::pair{"left", left}, std::pair{"right", right}})
+			CHECK(
+				render::EvaluateImageGraph(fixture.Render, owner, graph, name, output, diagnostic) ==
+				render::ImageGraphEvaluation::Reused
+			);
+		Unchanged(edits, render::ImageGraphProfile(fixture.Render));
+		document.Nodes[1].Value = imagegraph::Flip{true, false};
+		REQUIRE(render::EditImageGraph(fixture.Render, owner, graph, document, changed));
+		CHECK(
+			render::EvaluateImageGraph(fixture.Render, owner, graph, "right", right, diagnostic) ==
+			render::ImageGraphEvaluation::Reused
+		);
+		REQUIRE(
+			render::EvaluateImageGraph(fixture.Render, owner, graph, "left", left, diagnostic) ==
+			render::ImageGraphEvaluation::Updated
+		);
+		CHECK(render::ImageGraphProfile(fixture.Render).ComputeDispatches - edits.ComputeDispatches == 1);
+		CHECK(fixture.Render.TextureHandle(left, owner) == leftHandle);
+		Same(fixture.Render, left, owner, Pixels(2, 2, {GREEN, RED, WHITE, BLUE}));
+		// Another graph, node or operation is no edit, and leaves the picture that is there.
+		CHECK_FALSE(render::EditImageGraph(fixture.Render, owner, core::Name("unknown"), document, changed));
+		CHECK_FALSE(render::EditImageGraph(fixture.Render, owner, graph, document, beyond));
+		document.Nodes[1].Value = imagegraph::Levels{};
+		CHECK_FALSE(render::EditImageGraph(fixture.Render, owner, graph, document, changed));
+		CHECK(
+			render::EvaluateImageGraph(fixture.Render, owner, graph, "left", left, diagnostic) ==
+			render::ImageGraphEvaluation::Reused
+		);
+
 		REQUIRE(render::DropImageGraph(fixture.Render, owner, graph));
 		CHECK(fixture.Render.TextureHandle(left, owner) == nullptr);
 		CHECK(fixture.Render.TextureHandle(right, owner) == nullptr);
