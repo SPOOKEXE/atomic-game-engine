@@ -19,7 +19,8 @@ There is nothing to bake, save or ship.
 
 Both properties are read the same way. 0 works the distance out, a number above it
 is metres, and -1 never does it. A distance on a part works without automatic LOD
-too.
+too. While the eye is nearer to a part than about its own size the mesh is drawn, whatever
+distance was asked for, because the square has no right place there.
 
 Worked out, a mesh changes over when it is no wider on the screen than 48 pixels
 and than the square whose pixels are four for each triangle of its simplest level.
@@ -72,6 +73,7 @@ Rays never meet an impostor. A traced reflection shows parts as meshes and plant
   the numbers of every mesh that was tried. A plant that is refused may still
   [cast its shade](#shade-alone) from its atlas.
 - Meshes of fewer than 24 triangles, which cost no more than a square.
+- Parts without any thickness on one side.
 - Parts that glow, are transparent, are skinned or deformed, carry a surface of
   another view, a shader of their own, a surface effect or a playing sheet of
   pictures.
@@ -161,7 +163,8 @@ smaller levels, so an atlas is a quarter of the size its pixels are. SDL has no 
 buffer into a texture, so the blocks of the whole atlas are read back and uploaded once they
 are all there. The check looks at the packed atlas, which is what will be shown. A device that
 does not read BC7 keeps the pixels as they are and has a quarter of the atlases. The first
-bake waits until the driver has compiled the packing shader, and no frame waits for it.
+bake waits until the driver has compiled the packing shader, and no frame waits for it. The
+other shaders of a part's impostor are compiled behind the frame as well.
 
 A bake starts again when the mesh or the picture on one of its textures changes. After a
 texture the old atlas stays in use until the new one is done; without blocks its views change
@@ -261,12 +264,24 @@ draws the same meshes in both columns, and the atlas is 15 MiB:
 | Inside the wood: far map, GPU | 4.62 ms (4.65) | 0.12 ms (0.12) |
 | Inside the wood: all passes, GPU | 12.7 ms (14.9) | 3.4 ms (5.8) |
 
-**One bake** of a tree with 8,986 triangles takes 19 frames, 124 ms when nothing waits
-between them. While it runs a frame takes 5.5 ms where it took 4.9 ms, and the worst frame
-18.5 ms where it was 16.5 ms. The bake itself is 0.08 ms on the GPU (0.68) and 0.09 ms on
-the CPU. The first bake after a start is no slower: its longest frame was 14.6 ms. That was
-before atlases were packed. In the mixed wood a frame that bakes takes 0.40 ms on the GPU
-where it took 0.20 ms, and one mesh after the other takes 25 frames where it took 23.
+**One bake** of a tree with 8,986 triangles takes 25 frames, 109 ms when nothing waits
+between them. A frame that bakes costs 0.35 ms more on the GPU (1.58 at worst) and 0.09 ms on
+the CPU. The first bake after a start takes 31 to 35 frames, because the pipelines are made
+behind it, and its longest frame was 9 to 13 ms on a busy machine. In the mixed wood a frame
+that bakes takes 0.40 ms on the GPU where it took 0.20 ms.
+
+**64 bakes one after the other**, for 70 crates that all look different:
+
+| | At rest | While it bakes |
+|---|---|---|
+| Until all 64 places are filled | | 1,540 frames, 7.5 s at 240 a second |
+| Impostors, GPU | | 0.35 ms (0.38) |
+| All passes, GPU | 0.19 ms | 0.55 ms |
+| Impostors, CPU | 0.11 to 0.16 ms | 0.26 ms (0.8) |
+| Held in memory, at most | 256 MiB | 285 MiB |
+
+The 0.8 ms is one frame in 23, in which the finished blocks are copied to their texture. At 60
+frames a second the same 64 take about 25 s, in which the others are drawn as their simplest mesh.
 
 A mesh of a million triangles takes 293 frames of 0.25 ms on the GPU (0.32). When a frame
 drew 16 views of any mesh it was 19 frames of 3.97 ms. Its two million vertices were read
