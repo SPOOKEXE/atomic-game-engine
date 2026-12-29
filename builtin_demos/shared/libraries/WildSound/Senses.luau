@@ -47,6 +47,7 @@ local WAYS = 10
 -- A drop this steep over this many metres is a fall.
 local FALL_STEP = 4
 local FALL_DROP = 1.6
+local BESIDE = { 0, 1.2, -1.2, 2.4, -2.4, 3.6, -3.6 }
 
 local world = workspace
 local now: Sensed
@@ -279,9 +280,18 @@ local function follow(ear: Vector3)
 			trace = nil
 			return
 		end
-		local to = walk.At + along.Unit * (if walk.Down then FALL_STEP else -FALL_STEP)
-		local there = waterAt(to, 12)
-		if there == nil then
+		local ahead = walk.At + along.Unit * (if walk.Down then FALL_STEP else -FALL_STEP)
+		local side = Vector3.new(-along.Z, 0, along.X).Unit
+		local to, there = ahead, nil :: WaterSample?
+		-- A narrow creek bends away from a straight step, so it is felt for on both sides.
+		for _, off in BESIDE do
+			to = ahead + side * off
+			there = waterAt(to, 12)
+			if there ~= nil then
+				break
+			end
+		end
+		if there == nil or (there.Body :: WaterBody).Shape == Enum.WaterShape.Ocean then
 			trace = nil
 			return
 		end
