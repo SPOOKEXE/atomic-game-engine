@@ -55,6 +55,9 @@ head(22, -14, 13, 2.8, 2.6, 2.4)
 head(-1.2, -13, -45, 2.4, 2, 2.2)
 head(13, -13, -47, 4, 4.4, 3.6)
 
+-- For the shade that rocks throw in the water.
+Ground.Heads = heads
+
 local noise = math.noise
 
 -- Outcrops strewn round the big heads and at the foot of the wall, so that no rock stands alone. They leave the

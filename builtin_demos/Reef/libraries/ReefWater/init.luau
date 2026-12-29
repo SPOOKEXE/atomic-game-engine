@@ -3,27 +3,44 @@
 
 local Lighting = game:GetService("Lighting")
 
+local Shots = require(script.Parent.ReefShow.Shots)
+local Sea = require(script.Sea)
+
 local Water = {}
 
-function Water.Build(stage: any)
-	Lighting.ClockTime = 12.8
-	Lighting.GeographicLatitude = 8
-	Lighting.Brightness = 3
-	Lighting.OutdoorAmbient = Color3.fromRGB(110, 130, 140)
-	local sea = Instance.new("WaterBody")
-	sea.Name = "Sea"
-	sea.Shape = Enum.WaterShape.Ocean
-	sea.Position = Vector3.zero
-	sea.Size = Vector3.new(400, 40, 400)
-	sea.WaveModel = Enum.WaterWaveModel.Swell
-	sea.WaveHeight = 0.5
-	sea.WaveLength = 9
-	sea.WindSpeed = 5
-	sea.Color = Color3.fromRGB(6, 60, 90)
-	sea.Turbidity = 0.03
-	sea.Absorption = Color3.new(0.12, 0.03, 0.02)
-	sea.Caustics = 2
-	sea.Parent = stage.Root
+local lens: DepthOfFieldEffect
+
+function Water.Build(_stage: any)
+	-- The hour and the latitude at which the sun stands where the shafts come from.
+	local sun = Sea.Sun
+	Lighting.ClockTime = 12 + math.deg(math.asin(sun.X)) / 15
+	Lighting.GeographicLatitude = math.deg(math.atan2(sun.Z, sun.Y))
+	Lighting.Brightness = Sea.Direct
+	Lighting.OutdoorAmbient = Sea.Around
+	Lighting.Ambient = Color3.new()
+	local bloom = Instance.new("BloomEffect")
+	bloom.Intensity = 0.35
+	bloom.Threshold = 1.1
+	bloom.Radius = 26
+	bloom.Parent = Lighting
+	lens = Instance.new("DepthOfFieldEffect")
+	lens.Enabled = false
+	lens.Parent = Lighting
+	Sea.Make()
+end
+
+function Water.Step(clock: number, eye: CFrame)
+	Sea.Step(clock, eye.Position)
+	-- What the shot is about is sharp, and what is far behind it or close before it is not.
+	local focus = Shots.View(clock).Focus
+	lens.Enabled = focus > 0
+	if focus > 0 then
+		local camera = workspace.CurrentCamera :: Camera?
+		lens.FocusDistance = focus
+		lens.FocusRange = focus * 0.55
+		lens.Radius = (if camera then camera.ViewportSize.Y else 720) / 170
+		lens.Intensity = 1
+	end
 end
 
 return Water
