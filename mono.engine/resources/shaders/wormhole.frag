@@ -444,7 +444,9 @@ vec3 ExitColour(MarchResult result, vec3 momentum, out vec3 hit, out float found
 	// Parallax: a cube is exact only for what is far from the mouth. The exit
 	// line keeps the entry ray's angular momentum about the centre (`axial`
 	// in the exit cube's axes: the drawn mouth's chart, put back through
-	// mouth B's reflection when B is drawn). The cube's distance toward
+	// mouth B's reflection when B is drawn). A ball's surface keeps it in the
+	// chart, so a ray that goes through one takes that reflection when A is
+	// drawn instead. The cube's distance toward
 	// `local` says where along that line, past its point nearest the centre,
 	// the ray hits, and the cube is read toward that hit instead. One read
 	// lands short or long of a floor seen steeply from the centre, so the hit
@@ -454,7 +456,8 @@ vec3 ExitColour(MarchResult result, vec3 momentum, out vec3 hit, out float found
 	// inside the sphere, where it is. Faded out by Parallax reach.
 	if ((own ? pass.Parallax.x : pass.Parallax.y) > 0.5 && abs(result.Side) > 0.5) {
 		float lens = pass.Throat.z;
-		vec3 axial = drawn > 0.0 ? vec3(-momentum.xy * pass.Texel.z, momentum.z) : momentum;
+		bool reflected = pass.Mode.x < 0.5 ? side > 0.0 : drawn > 0.0;
+		vec3 axial = reflected ? vec3(-momentum.xy * pass.Texel.z, momentum.z) : momentum;
 		vec3 line = local;
 		vec3 start = cross(line, axial);
 		float seen = own ? CubeStripDistance(ownDepth, line) : CubeStripDistance(otherDepth, line);
