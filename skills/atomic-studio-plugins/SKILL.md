@@ -18,7 +18,7 @@ runtime. The `control` module serves the Model Context Protocol (MCP) from Studi
 | UI Authoring | Style classes, themes, bindings, animation, localization arguments, accessibility of GUI. |
 | Render Pipeline, Image Composer, Material Graph, Material Preview, Asset Pipeline | Node canvases for frame passes, image graphs, materials and asset bakes. |
 | Procedural Generation | Forest and village generation. |
-| Strand Editor, Biome Editor, Effect Timeline | Hair and fur strands, biomes, timed `Effect` events. |
+| Strand Editor, Biome Editor, Effect Timeline | Hair and fur strands, biomes, timed `Effect` events, also as a graph of effects that start effects. |
 | Terrain, Foliage, Vegetation, Surface Masks, World Streaming | Brushes, plant species, masks and streaming cells. |
 | Localization, Input Actions, Virtual Devices | String tables, the action map with live values, software controllers. |
 | DataStore Config, DataStore Editor, Physics Settings | Stores, stored values, collision groups and contact feel. |

@@ -115,5 +115,5 @@ derives the size from rates and lifetime.
 ## Read next
 
 - [EFFECTS.md](../../docs/engine/EFFECTS.md), [INTERFACE_PARTICLES.md](../../docs/engine/INTERFACE_PARTICLES.md).
-- Demos: `Effects` (timelines, mesh particles), `Particles` (flipbooks, beam, trail), `Fireworks`, `Magic` and `MagicTests` (spell presets, scripted bursts), `InterfaceEffects`, `StressParticles` (every emitter property, load).
+- Demos: `Effects` (timelines, mesh particles), `Particles` (flipbooks, beam, trail), `Fireworks` (graphs of effects, one star into 625), `Magic` and `MagicTests` (spell presets, scripted bursts), `InterfaceEffects`, `StressParticles` (every emitter property, load).
 - Source: `mono.engine/effects`, `mono.engine/scene/include/engine/scene/environment` (`PhysicalParticleField.hpp`, `GpuParticleField.hpp`, `VectorField.hpp`).
