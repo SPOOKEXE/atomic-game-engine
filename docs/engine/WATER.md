@@ -251,7 +251,8 @@ are in the mark alone.
 Waves gather sunlight into a net of bright threads on the bed and on whatever else is under water, seen from above and
 from below. It adds no light: the ground between the threads is as much darker. The deeper the bed, the wider the net,
 until the water has scattered the light after some ten metres. It ends in the shade and goes with a sun that is low. The
-sky and lamps make none.
+sky and lamps make none, and none lies on what shines by itself. The net follows the normal map of the bed, and behind a
+red pane it is red.
 
 ```lua
 pool.Caustics = 0 -- a pond that stands still

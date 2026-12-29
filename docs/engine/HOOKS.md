@@ -10,7 +10,7 @@ A hook is a named, fixed point in an engine pipeline where a benchmark, test, da
 | render | 17 | yes | `HookSwitch::Ask` on the renderer |
 | physics | 12 | yes | `Store::AskHooks` on the world |
 | replication | 11 | yes | `Store::AskHooks` on the world |
-| test | 25 | no | `TestHook::Arm` in a test or benchmark |
+| test | 26 | no | `TestHook::Arm` in a test or benchmark |
 
 ## Rules
 

@@ -1,6 +1,6 @@
 # Light through things
 
-**Status: slices 1 to 3 are built, 4 to 6 are not.** Branch: v0.28.0. Checked against `f200337d6` on 2026-12-29.
+**Status: slices 1 to 4 are built, 5 and 6 are not.** Branch: v0.28.0. Checked against `c56a4405b` on 2026-12-30.
 
 ## Goal
 
@@ -12,7 +12,7 @@ the mix of all of it: air, glass, water, fog, a doorway, a wormhole.
 | traced frame, nothing clear in it | no more than the noise, 5 % | `Furnish`, 1280 by 720, dev build, shared card | 1.55 ms `Ray Traced Quality` [M] |
 | traced frame, a tank over the whole picture | 9 ms | the same with two panes and water | 6.7 to 6.9 ms `Ray Traced Quality` and 9.8 to 9.9 ms `Path Traced` with slice 1, before it 6.4 to 6.5 and 9.1 to 9.3. Slice 2 adds 7 to 10 % where glass covers the picture [M] |
 | traced frame, no door in view | 0.3 ms more | two rooms and a pane | 0.03 to 0.05 ms with none in the world, 0.10 to 0.13 with eight mouths out of sight [M] |
-| raster frame, sun through glass and water | 0.5 ms more | the same room | not drawn today |
+| raster frame, sun through glass and water | 0.5 ms more | a pool over the whole picture | 0.02 ms with nothing clear, 0.08 with a pane, 0.25 with forty large ones [M] |
 
 Times are the fastest tenth of 30 samples, four to six runs of each side in turn, on a card that did little else. Real uses: an aquarium, a wet window with rain behind it, a
 wormhole that opens under a lake.
@@ -35,10 +35,10 @@ curved glass would focus stay out.
 | # | part | where | gives | must change |
 |---|---|---|---|---|
 | K1 | the path a ray takes | `path-common.glsl`, `Follow` | what it still carries, through 16 surfaces and 10 turns | S1 gave it the pile of clear things it is inside |
-| K2 | light toward a surface | `ray-scene.glsl`, `SurfaceCover` and `coverSums` | a product of colours, in any order | it takes a solid's colour once, whatever the distance |
+| K2 | light toward a surface | `ray-scene.glsl`, `SumCover` and `coverSums` | a product of what each surface takes, and for solids a sum of metres, both in any order | S4 did it: `SumCover`, `CoverLeaves`, and `WaterLeaves` in `path-common.glsl` |
 | K3 | water | `water-surface.frag` | absorption, scattering, shade and caustics of one body, over the lit picture | S2 has rays meet bodies in `path-water.glsl`, packed by `RayWater.cpp`. The picture's own water is as it was |
 | K4 | raster order | `PipelineLibrary.cpp`: water, then `engine.atmosphere`, then glass, then `water-underwater`, then `wormholes` | one fixed order for the frame | right only when things stand in that order |
-| K5 | the sun's shadow map | `ShadowNodes.cpp` | solid things cast, glass casts nothing | no colour |
+| K5 | the sun's shadow map | `ShadowNodes.cpp` | solid things cast. Clear ones go into a map of their own beside the near one | S4 did it: `SunTint.cpp`, `sun-tint.frag`, `sun-tint.glsl` |
 | K6 | fog volumes | `volume.frag` | front to back: what is added and what is kept | already in the form below |
 | K7 | mouths | `wormhole.frag`, `WormholeLens.hpp` | where a ray leaves the other side, from a table or a march | S3 has rays go through thin mouths and balls in `path-doors.glsl`, packed by `RayDoors.cpp` |
 | K8 | flat doors | `WormholeLens.hpp`, `ThroughDoorway` | the rigid move from one side to the other | the same |
@@ -62,7 +62,7 @@ curved glass would focus stay out.
 | link | ray at a door | ray on the other side | place, way, and an empty pile that is filled with the water the exit stands in. Glass the exit stands in is not known | the door's row | per hit | the wall behind the door |
 | join | the frame's picture of another world | ray at the door to it | the light where the ray meets the door | `View::DoorwayPictures` | per frame, one door | the wall behind the door |
 | join | light bounced through a mouth | the mouth's own light in `wormhole-ambient.frag` | which pairs rays lit, `TemporalViews::DoorsLit` | the traced pass | per frame | the light counts twice |
-| join | light left after glass and water | caustics | the share of sun that reached the water | the coloured shadow | per light | the net at full strength, as today |
+| join | light left after glass and water | caustics | the sun's part of the light of the bed, from its colour, relief and shade | `water-surface.frag`, `SunShareOf` | per pixel | an estimate from the slope of the ground and the ambient light |
 
 Not touched: physics, sound, replication, the server.
 
@@ -108,7 +108,8 @@ shown, so server and clients need not agree.
 ## Instruments
 
 `RenderPassTimes` for the traced passes. `RayScene::WaterBodies` counts the water rays can meet and
-`RayScene::Doors` the mouths. The test hooks `test.ray-water-off` and `test.ray-doors-off` have rays go by them. S5 adds the count of pixels it folded.
+`RayScene::Doors` the mouths. The test hooks `test.ray-water-off` and `test.ray-doors-off` have rays go by them, and
+`test.sun-tint-off` leaves the raster sun white. S5 adds the count of pixels it folded.
 
 ## Goes away
 
@@ -125,7 +126,7 @@ shown, so server and clients need not agree.
 | S1 | the pile of clear things on a path. **Built** | P1: behind pane, water, pane, twice, an edge is within 1 pixel and light within 12 % of the sum on paper, in both traced frames and the reference | `test_render "light keeps its way*"` | 10 % where glass covers the picture | over 15 % on a free card: two deep |
 | S2 | rectangle, ellipse and ocean bodies in the ray scene, with waves, colour and scattering. A path ends when its share is under a thousandth. **Built** | P2: a `WaterBody` in a glass tank looks as the same body seen without glass, within 15 %. P3: water the eye sees itself is unchanged to the byte | `test_render "[raytrace][water]"` | 0.3 ms with a lake in view and no glass | U3 over 1 ms |
 | S3 | doors and mouths in the path, inside one world. **Built** for thin doorways and balls | P4: a lit wall seen in a mirror through a door is where the raster door shows it, within 1 pixel. P5: a loop of two doors ends | `test_render "[raytrace][portal]"` | 0.3 ms with no door in view | P4 over 3 pixels at a sphere mouth: flat doors alone |
-| S4 | sun and lamps through the stack: water takes its colour by depth, a coloured sun shadow in raster frames, caustics weighed by the sun that is left and by the normal map | P6: a red pane over a pool tints bed and net red in both kinds of frame. P7: no pane, no change | a new `[gpu][water]` case | 0.5 ms raster | over 1 ms: traced frames alone |
+| S4 | sun and lamps through the stack: water takes its colour by depth, a coloured sun shadow in raster frames, caustics weighed by the sun that is left and by the normal map. **Built** | P6: a red pane over a pool tints bed and net red in both kinds of frame. P7: no pane, no change | `test_render "[gpu][water]"`, `WaterThroughGlass.cpp` | 0.5 ms raster | over 1 ms: traced frames alone |
 | S5 | raster: fog, water and glass folded by depth | P8: fog before glass and glass before fog differ, and each is within 10 % of the reference | a new `[gpu]` case | 0.5 ms where two layers meet | U4 under 1 % |
 | S6 | grains go quiet under every body, a tank and a wormhole under water in the `LightScattering` demo, guide | P9: captures of both, and no sparkle under a lake | `test_examples "*scattering*"` | 0.1 ms | the demo under 60 frames a second: no tank |
 
@@ -135,14 +136,15 @@ shown, so server and clients need not agree.
 |---|---|---|---|
 | F1 | stray pixels along the thin edges of panes that touch. Two faults: a ray moved off one side was past a side at the same place and never met it, and one that total reflection kept within a pane ended black. Fixed with a short second ray at each border, `CrossTouching`: 377 pixels unlike panes that reach into each other are now 17. A thin broken line stays at the far corner: the pane's end seen through the glass, less than a pixel wide, with or without a gap | `path-common.glsl` | S2, done |
 | F2 | the costs of S1 were taken on a shared card | budgets and U1 | S2, done |
-| F3 | light aimed at under water loses its colour by half the depth, as `water-surface.frag` takes it, not by the way it went | `Follow` in `path-common.glsl` | S4 replaces it |
+| F3 | light aimed at under water loses its colour by half the depth, as `water-surface.frag` takes it, not by the way it went | `Follow` in `path-common.glsl` | S4, done |
 | F4 | the rasteriser draws no sides of a body and takes its colour along the straight way, so a grazing look is darker than the reference | `water-surface.frag` | none |
 | F5 | an eye under water has the water laid over the picture as far as the drawn surface behind. Glass there starts its rays with those metres already paid, `pathDrawn` | `ray-lighting.glsl` | S5 must change both if it moves that pass |
 | F6 | what stood near the far mouth of a ball was shown mirrored to the wrong side of the middle | `wormhole.frag` | S3, done |
 | F7 | glass anywhere near a mouth's partner left most of that mouth's cube without solid things | `WormholeNodes.cpp` | S3, done |
 | F8 | the rasteriser ends a near thing seen in a ball up to four pixels early at its outline, and has what is behind it there. Past three radii of the lens its place is a guess, by one or two pixels at 8 to 14 metres. Nearer things agree with the rays | `wormhole.frag` | none |
-| F9 | the last free uniform block of the path programs, set 2 binding 3, holds the doors. A block may have 4096 bytes and this one uses 3024, so what S4 needs goes there, or into `trace`, or into a buffer | `path-doors.glsl`, `RayDoors.hpp` | S4 |
+| F9 | the last free uniform block of the path programs, set 2 binding 3, holds the doors. A block may have 4096 bytes and this one uses 3024. S4 needed none | `path-doors.glsl`, `RayDoors.hpp` | S5 |
 | F10 | what the camera sees in a mouth itself, and the thin ring round a ball, has no bounced light, as the cube and the second draw have none | `WormholeNodes.cpp` | none |
+| F11 | glass with a colour is drawn without it: what is behind it is mixed in untinted. Its shadow and all traced frames have the colour | `surface-shading.glsl`, `transmitted` | S5 |
 
 ### What slice 3 measured
 
@@ -170,8 +172,41 @@ is off the reference.
 The edges at a ball that lie further off, up to 3.2 pixels, do so in the reference too, see F8. From the reference the rays
 are 0.07 pixels off through a pane and 0.4 in a mirror.
 
-Light that comes through a mouth into a dark room is 10 to 14 % under the reference at a doorway, which nobody has
-looked into, and within 5 % of it at a ball.
+Light that comes through a mouth into a dark room was 10 to 14 % under the reference at a doorway. The rays were right:
+the filter after them cut off single bright pixels to calm the noise, and in a room lit through a small opening those are
+17 % of the light. What it cuts off now goes to the pixels around, `ray-accumulate.glsl`. The wall has 0.0640 0.0400 0.0228
+of 0.0671 0.0414 0.0234, 4.6 % under, and the wall at a ball is 3.8 % under. The case allows 6 %.
+
+### What slice 4 measured
+
+How much of the sun is left on the bed of a pool a metre deep under panes, red, green and blue, 480 by 270. On paper it
+is the colour to the power of the metres the light goes in the pane.
+
+| over the pool | on paper | drawn | `Ray Traced Quality` | reference |
+|---|---|---|---|---|
+| a red pane | 0.879 0.139 0.074 | 0.879 0.139 0.074 | 0.875 0.117 0.048 | 0.878 0.125 0.056 |
+| that and a blue one | 0.375 0.122 0.065 | 0.375 0.122 0.065 | 0.353 0.099 0.037 | 0.368 0.107 0.045 |
+| a red one three times as thick | 0.678 0.003 0.000 | 0.679 0.003 0.001 | 0.676 -0.018 -0.025 | 0.680 -0.010 -0.017 |
+
+The rays are a little under because the sun's part is told by a second picture with a board in place of the pane, and that
+board throws some light back. The net has the same share of each colour. Without a clear thing the raster frame is the same
+to the byte with the pass and without it.
+
+The water changed too. Rays took half of the depth from the light on its way down, as the raster water did. Now light
+aimed at goes all of its way, bent once at a flat surface, and light from all round still half the depth. The bed of a lake
+1.5 metres deep has 0.131 0.473 0.412 drawn and 0.142 0.470 0.409 in rays, so red differs by 8 % where P2 allows 15.
+Before it was 0.195 0.503 0.428, so a sunlit bed has a third less red at that depth and looks bluer.
+
+1280 by 720, dev build, milliseconds, fastest tenth, best of six runs in turn. A pool with its net fills the picture.
+Before is the same program with the shaders of slice 3 for the rays and without the reads of slice 4 for the water.
+
+| over the pool | raster | `Ray Traced Quality` | `Path Traced` |
+|---|---|---|---|
+| nothing | 0.42 against 0.40 | 1.47 against 1.45 | 2.17 against 2.11 |
+| a pane | 0.48 against 0.40 | 1.78 against 1.70 | 2.65 against 2.51 |
+| forty panes of 8 by 8 metres | 0.71 against 0.46 | 5.25 against 5.13 | 8.57 against 8.14 |
+
+The raster figures before are without the pass.
 
 ### What slice 2 measured
 

@@ -463,7 +463,14 @@ not used. Saved worlds hold them, so the bits stay.
 - Smoke or a particle is drawn over the traced picture as in the raster frame, and is not
   lit by rays. So is glass where `refraction` is `off`.
 - Glass bends light by its `Ior` where it has a `Thickness`. The sun and lamps are looked
-  for straight through it: it throws a coloured shadow, and no bright patterns.
+  for straight through it: it throws a coloured shadow, and no bright patterns. The shadow is as dark
+  as the light's way in the glass is long, with `Thickness` metres for the whole colour. An image on
+  such a part counts by its mean. Without a `Thickness` each side takes the colour once.
+- The raster frame draws the same coloured shadows of the sun, of glass and of blended parts, with
+  these limits. They end with the near map, 96 metres from the eye in a large world. They fall on solid
+  things and on water, not on other clear parts, on smoke, or in what mirrors, doorways and wormholes
+  show. Parts that only the device moves, such as debris, throw none, and no lamp does.
+- Glass with a colour looks clear itself in the raster frame, though its shadow has the colour.
 - Clear parts with a `Thickness` may stand in one another: water in a glass, or a ball of ice in
   both. The one a ray came into last rules where they overlap, up to three deep. Where two only touch,
   light crosses both sides at once.

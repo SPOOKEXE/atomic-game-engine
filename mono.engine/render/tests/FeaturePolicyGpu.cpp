@@ -204,7 +204,6 @@ namespace {
 								? std::span<const SurfaceView>{}
 								: std::span<const SurfaceView>(&Mirror.Surface, 1);
 			Stage.Rows[Glass].IndexOfRefraction = lacks(RenderFeature::Refraction) ? 1.0f : 1.5f;
-			Stage.Rows[Glass].Thickness = lacks(RenderFeature::Refraction) ? 0.0f : 0.4f;
 
 			const bool effects = !lacks(RenderFeature::PostProcessing);
 			lighting.BloomIntensity = effects ? 0.6f : 0.0f;

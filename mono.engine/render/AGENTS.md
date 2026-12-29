@@ -248,6 +248,13 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   a scene row, copy into `SceneInstanceRows` as `OrderWorldRows` does, never
   write through the borrowed rows.
 
+## The colour of the sun
+
+- `SunTint` draws what clear things take of the sun beside the near map, in nepers, so any order adds up.
+  `beams.SunCascade.w` says it is there. Without a clear caster it draws nothing and nobody reads it. Rays keep
+  the same rule in `SumCover` of `ray-scene.glsl`: a solid takes light by the metres in it, with the mean of its
+  image. Change both, and `WaterThroughGlass.cpp` holds each against the sum on paper.
+
 ## The sun's wide maps
 
 - The far and the middle map stay in `BeamTexture` from frame to frame, and
