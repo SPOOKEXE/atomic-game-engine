@@ -7,6 +7,7 @@ local Barks = require(script.Parent.Barks)
 local Weave = require(script.Parent.Weave)
 
 local Day = require(script.Parent.Parent.RallyWeather.Day)
+local Dice = require(script.Parent.Parent.RallyShared.Dice)
 
 local Conifers = {}
 
@@ -126,7 +127,7 @@ function Conifers.Spruce(seed: number, shape: Spruce, level: number): Weave.Weav
 	local sere = 1 - (1 - SERE) * haze
 	local needle, fresh, inside = NEEDLE:Lerp(SOOT, gloom), FRESH:Lerp(DULL, gloom), INNER * (1 - 0.5 * hollow)
 	local w = Weave.New(height, 0.012 * height, ({ 65536, 32768, 8192, 2048 })[level + 1])
-	local dice = Random.new(seed)
+	local dice = Dice.new(seed)
 	local thick = height * 0.0086 + 0.014
 	local spine, radii = Trunk(seed, height, thick, level, 0.35)
 	local crook, broken = shape.Crook or 0, height * (shape.Snapped or 2)
@@ -167,7 +168,7 @@ function Conifers.Spruce(seed: number, shape: Spruce, level: number): Weave.Weav
 
 	-- The dry lower twigs of a tree that stands among others. They lie in tiers, as the living branches did.
 	if shape.Bare < shape.Foot then
-		local brittle = Random.new(seed + 500)
+		local brittle = Dice.new(seed + 500)
 		local tier, angle = 0, 0
 		for index = 0, math.floor((shape.Foot - shape.Bare) * 20) do
 			if index % 5 == 0 then
@@ -197,7 +198,7 @@ function Conifers.Spruce(seed: number, shape: Spruce, level: number): Weave.Weav
 	end
 
 	if shape.Snarl then
-		local brittle = Random.new(seed + 700)
+		local brittle = Dice.new(seed + 700)
 		for index = 1, math.round((shape.Foot - shape.Bare) * 5 * shape.Snarl) do
 			local y = brittle:NextNumber(shape.Bare + 0.4, shape.Foot + 0.8)
 			local angle, long = index * 2.39996 + brittle:NextNumber(-0.6, 0.6), brittle:NextNumber(1.2, 2.5)
@@ -276,7 +277,7 @@ function Conifers.Spruce(seed: number, shape: Spruce, level: number): Weave.Weav
 			local close = (CLOSE + 0.12 * t) * (1 - 0.6 * hollow)
 			local seedling = dice:NextInteger(1, 1000000)
 			-- What sets this bough apart comes from numbers of its own, so that it is the same bough at every level.
-			local nature = Random.new(seedling + 7)
+			local nature = Dice.new(seedling + 7)
 			local calm = UNLIKE * (1 - 0.7 * t)
 			rise += calm * nature:NextNumber(-0.26, 0.42)
 			sag *= 1 + calm * nature:NextNumber(-0.8, 0.8)
@@ -331,7 +332,7 @@ function Conifers.Spruce(seed: number, shape: Spruce, level: number): Weave.Weav
 				end
 			else
 				-- Twigs down both sides of the branch, each with shorter ones of its own.
-				local own = Random.new(seedling)
+				local own = Dice.new(seedling)
 				Weave.Splinter(w, from, Along(0.7) - from, 0.008 + 0.005 * long, Vector3.new(0.05, 0.04, 0.032), close * 1.6)
 				-- Old dark twigs under the branch close the crown: without them the stem shows from top to bottom.
 				for hand = -1, 1 do
@@ -402,7 +403,7 @@ end
 -- bends, and few heavy limbs each carry flat pads of needles with the sky between them.
 function Conifers.Pine(seed: number, height: number, level: number, open: boolean?): Weave.Weave
 	local w = Weave.New(height, 0.014 * height, ({ 65536, 32768, 8192, 2048 })[level + 1])
-	local dice = Random.new(seed)
+	local dice = Dice.new(seed)
 	local thick = height * 0.0094
 	local wander = if open then 1.5 else 0.45
 	local spine, radii = Trunk(seed, height, thick, level, wander)
@@ -435,7 +436,7 @@ function Conifers.Pine(seed: number, height: number, level: number, open: boolea
 		local flat = Flat(angle)
 		local rise = dice:NextNumber(0, 0.4) + 0.6 * t * t
 		local seedling = dice:NextInteger(1, 1000000)
-		local own = Random.new(seedling)
+		local own = Dice.new(seedling)
 		local bend = own:NextNumber(-0.25, 0.35)
 		local side = Vector3.new(-flat.Z, 0, flat.X)
 		local function Along(s: number): Vector3

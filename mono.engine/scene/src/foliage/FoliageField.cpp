@@ -24,6 +24,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 namespace engine::scene {
@@ -505,8 +506,18 @@ namespace engine::scene {
 	) {
 		if (!FoliageMutable(store, field) || !species.IsValid()) return false;
 		std::map<FoliageTile, std::vector<FoliageInstance>> added;
-		for (const FoliageInstance &plant : instances)
-			if (FoliagePlantValid(plant)) added[FoliageTileOf(plant.Position)].push_back(plant);
+		// Plants mostly come tile after tile, so the last one is asked first.
+		FoliageTile tileOfLast;
+		std::vector<FoliageInstance> *last = nullptr;
+		for (const FoliageInstance &plant : instances) {
+			if (!FoliagePlantValid(plant)) continue;
+			const FoliageTile tile = FoliageTileOf(plant.Position);
+			if (last == nullptr || tile != tileOfLast) {
+				last = &added[tile];
+				tileOfLast = tile;
+			}
+			last->push_back(plant);
+		}
 		if (added.empty()) return instances.empty();
 
 		std::vector<FoliageBatch> batches;
@@ -524,9 +535,22 @@ namespace engine::scene {
 			else
 				here->second.insert(here->second.begin(), batch.Instances->begin(), batch.Instances->end());
 		}
-		for (auto &[tile, plants] : added)
-			for (FoliageBatch &batch : BatchFoliage(species, std::move(plants)))
-				batches.push_back(std::move(batch));
+		for (auto &[tile, plants] : added) {
+			// All of one tile and all valid, so there is nothing for `BatchFoliage` to sort.
+			if (plants.size() <= MAX_FOLIAGE_BATCH_INSTANCES) {
+				batches.push_back(MakeFoliageBatch(species, std::move(plants)));
+				continue;
+			}
+			for (size_t first = 0; first < plants.size(); first += MAX_FOLIAGE_BATCH_INSTANCES) {
+				const size_t end = std::min(first + MAX_FOLIAGE_BATCH_INSTANCES, plants.size());
+				batches.push_back(MakeFoliageBatch(
+					species,
+					std::vector<FoliageInstance>(
+						plants.begin() + ptrdiff_t(first), plants.begin() + ptrdiff_t(end)
+					)
+				));
+			}
+		}
 		return SetFoliageBatches(store, field, std::move(batches));
 	}
 
@@ -573,9 +597,14 @@ namespace engine::scene {
 		if (bytes.size() % FOLIAGE_INSTANCE_BYTES != 0 ||
 			bytes.size() > MAX_FOLIAGE_INSTANCES * FOLIAGE_INSTANCE_BYTES)
 			return false;
-		core::ByteReader reader(bytes);
-		std::vector<FoliageInstance> plants;
-		if (!ReadFoliagePlants(reader, bytes.size() / FOLIAGE_INSTANCE_BYTES, plants)) return false;
+		// The packed form is the struct itself on a little-endian machine, which is
+		// every one this engine builds for. A script waits here with all its plants,
+		// so they are not read a field at a time.
+		static_assert(std::endian::native == std::endian::little);
+		static_assert(std::is_trivially_copyable_v<FoliageInstance>);
+		std::vector<FoliageInstance> plants(bytes.size() / FOLIAGE_INSTANCE_BYTES);
+		if (!plants.empty()) std::memcpy(plants.data(), bytes.data(), bytes.size());
+		if (!std::ranges::all_of(plants, FoliagePlantValid)) return false;
 		out = std::move(plants);
 		return true;
 	}

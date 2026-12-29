@@ -14,12 +14,27 @@ local Track = {}
 
 local wake: Wake.Wake? = nil
 local ruts: Ruts.Ruts? = nil
+type Surfaces = { Road: Material, Wake: Material, Land: Material, Painting: thread, Painted: boolean }
 -- Made ahead by `Warm`, for `Build` to take.
-local warmed: { Road: Material, Wake: Material, Land: Material }? = nil
+local warmed: Surfaces? = nil
 
--- Makes the materials under `parent` ahead of `Build`, so that their shaders are compiled with those of the other libraries.
+-- The materials under `parent`, and a thread in which the card paints their surfaces.
+local function Surface(parent: Instance): Surfaces
+	local materials = Look.Materials(parent)
+	local made: any = { Road = materials.Road, Wake = materials.Wake, Land = materials.Land, Painted = false }
+	made.Painting = task.spawn(function()
+		local answer, size = Paint.Run(parent, { materials.Road, materials.Wake, materials.Land })
+		Puddle.Learn(answer, size)
+		made.Painted = true
+		print("rally track: surfaces painted")
+	end)
+	return made
+end
+
+-- Makes the materials under `parent` ahead of `Build`, so that their shaders are compiled with those of the other libraries
+-- and the card paints while the scripts plant the wood. An error of the paint ends its own thread, and `Build` names it.
 function Track.Warm(parent: Instance)
-	warmed = Look.Materials(parent)
+	warmed = Surface(parent)
 end
 
 -- Makes the road and the land under a folder in `parent`, once.
@@ -28,19 +43,9 @@ function Track.Build(parent: Instance): Folder
 	folder.Name = "RallyTrack"
 	folder.Parent = parent
 
-	local materials = warmed or Look.Materials(folder)
+	local materials = warmed or Surface(folder)
 	warmed = nil
-	local painted = false
-	local stats: Ground.Stats = { Parts = 0, Vertices = 0, Triangles = 0, Pending = 0, Threads = {} }
-	table.insert(
-		stats.Threads,
-		task.spawn(function()
-			local answer, size = Paint.Run(folder, { materials.Road, materials.Wake, materials.Land })
-			Puddle.Learn(answer, size)
-			painted = true
-			print("rally track: surfaces painted")
-		end)
-	)
+	local stats: Ground.Stats = { Parts = 0, Vertices = 0, Triangles = 0, Pending = 0, Threads = { materials.Painting } }
 	local road = Ground.Strip(folder, materials.Road, stats)
 	Ground.Land(folder, materials.Land, stats)
 	-- With the line about the surfaces, its time stamp tells which of the two the load waits for.
@@ -52,7 +57,7 @@ function Track.Build(parent: Instance): Folder
 			task.wait()
 		end
 	end
-	if not painted then
+	if not materials.Painted then
 		warn("rally track: the surfaces were not painted, the road stays plain grey")
 	end
 	if stats.Pending > 0 then

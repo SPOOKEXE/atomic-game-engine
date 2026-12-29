@@ -3,6 +3,7 @@
 
 local Barks = require(script.Parent.Barks)
 local Conifers = require(script.Parent.Conifers)
+local Dice = require(script.Parent.Parent.RallyShared.Dice)
 local Weave = require(script.Parent.Weave)
 
 local Deadwood = {}
@@ -24,7 +25,7 @@ end
 -- A stem that lost its needles and its top.
 function Deadwood.Snag(seed: number, height: number, level: number): Weave.Weave
 	local w = Weave.New(height, 0.006 * height, 4096)
-	local dice = Random.new(seed)
+	local dice = Dice.new(seed)
 	local spine, radii = Conifers.Trunk(seed, height * 1.35, height * 0.0135, level, 0.5)
 	-- Broken off: the last rings stop short of where the trunk would have ended.
 	local whole, thick = {}, {}
@@ -56,7 +57,7 @@ end
 -- A trunk on the ground along X, half in the moss, with the stubs of its branches.
 function Deadwood.Log(seed: number, long: number, thick: number, level: number): Weave.Weave
 	local w = Weave.New(3, 0, 4096)
-	local dice = Random.new(seed)
+	local dice = Dice.new(seed)
 	local spine, radii = {}, {}
 	local rings = ({ 26, 12, 5, 3 })[level + 1]
 	for ring = 0, rings do
@@ -91,7 +92,7 @@ end
 -- Boughs that broke off and lie over each other in the moss, some with an end in the air.
 function Deadwood.Brush(seed: number, level: number): Weave.Weave
 	local w = Weave.New(3, 0, 1024)
-	local dice = Random.new(seed)
+	local dice = Dice.new(seed)
 	for bough = 1, 11 do
 		local angle, long = bough * 2.39996 + dice:NextNumber(-0.8, 0.8), dice:NextNumber(0.6, 1.9)
 		local foot = Vector3.new(dice:NextNumber(-0.9, 0.9), dice:NextNumber(0, 0.12), dice:NextNumber(-0.7, 0.7))
@@ -110,7 +111,7 @@ end
 -- that never reached the light. Some three metres across, and open enough to see the wood through.
 function Deadwood.Thicket(seed: number, level: number): Weave.Weave
 	local w = Weave.New(3, 0, 4096)
-	local dice = Random.new(seed)
+	local dice = Dice.new(seed)
 	local stout, thin = ({ 0.018, 0.018, 0.028, 0.036 })[level + 1], ({ 0.013, 0.013, 0.022, 0.03 })[level + 1]
 	for bough = 1, 13 do
 		local stem = bough % 4 == 0
@@ -122,7 +123,7 @@ function Deadwood.Thicket(seed: number, level: number): Weave.Weave
 		end
 		local way = (Flat(angle) + UP * rise).Unit
 		local grey = DEAD * dice:NextNumber(0.5, 1) * Conifers.Sere
-		local own = Random.new(seed * 100 + bough)
+		local own = Dice.new(seed * 100 + bough)
 		-- It bends once, and goes on thinner from there.
 		local knee, bend = own:NextNumber(0.4, 0.75), (Flat(own:NextNumber(0, 6.283)) - UP * own:NextNumber(0, 1.2)) * 0.45
 		local bent, on = foot + way * (long * knee), (way + bend).Unit
@@ -147,7 +148,7 @@ end
 -- with a ragged top. Four metres across and two high.
 function Deadwood.Murk(seed: number, level: number): Weave.Weave
 	local w = Weave.New(3, 0, 4096)
-	local dice = Random.new(seed)
+	local dice = Dice.new(seed)
 	for bough = 1, 22 do
 		local angle, long = bough * 2.39996 + dice:NextNumber(-0.5, 0.5), dice:NextNumber(0.9, 2)
 		local from = Flat(angle + 2) * dice:NextNumber(0, 1.1) + UP * dice:NextNumber(0, 0.9)
@@ -162,7 +163,7 @@ end
 -- `Fall` scales it by the stem's radius.
 function Deadwood.Broken(seed: number, thick: number, bark: Weave.Bark, level: number): Weave.Weave
 	local w = Weave.New(3, 0, 1024)
-	local dice = Random.new(seed)
+	local dice = Dice.new(seed)
 	local sides = ({ 20, 14, 8, 5 })[level + 1]
 	local high = 0.4
 	local spine, radii = {}, {}
@@ -187,7 +188,7 @@ end
 -- The broken end of the stem that fell, over its foot: it points down.
 function Deadwood.Torn(seed: number, thick: number, level: number): Weave.Weave
 	local w = Weave.New(3, 0, 1024)
-	local dice = Random.new(seed)
+	local dice = Dice.new(seed)
 	Weave.Stem(w, { UP * -0.33, UP * -0.35, UP * -0.31, UP * -0.44 }, { thick * 1.75, thick * 1.4, thick * 0.8, 0.01 }, ({ 18, 12, 7, 5 })[level + 1], function(turn, along)
 		return FRESH:Lerp(TORN, math.clamp(0.5 + 1.4 * math.noise(turn * 9, seed, along * 5), 0, 1)), 0.75
 	end)

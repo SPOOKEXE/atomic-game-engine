@@ -312,6 +312,23 @@ for _, one in folder:GetDescendants() do
 	end
 end
 Tell("Parts")
+
+-- The wood once more as a player gets it: what is seen from the start, and the rest as the car drives. `Apart` is how near
+-- to the start a trunk of the rest stands.
+local whole = #Trees.Colliders()
+local again = Instance.new("Folder")
+again.Parent = workspace
+Trees.Build(again, Path.StartAlong)
+local early, late, apart = #Trees.Colliders(), 0, math.huge
+local start = Path.Point(Path.StartAlong, 0)
+Trees.Rest(function(trunks)
+	late += #trunks
+	for _, trunk in trunks do
+		apart = math.min(apart, math.sqrt((trunk.X - start.X) ^ 2 + (trunk.Z - start.Z) ^ 2))
+	end
+end)
+workspace:SetAttribute("Apart", apart)
+workspace:SetAttribute("Staged", Vector3.new(whole, early, late))
 )luau";
 
 	// Hands the demo's libraries to the client's half of a bench.
@@ -606,7 +623,7 @@ TEST_CASE(
 ) {
 	const RallyAssets assets;
 	Bench bench("atomic-engine-rally-lanes", LANES);
-	bench.Until("Parts");
+	bench.Until("Staged");
 
 	const Vector3 road = bench.Of("Road").Vector3;
 	CHECK(road.X == 2.0f);
@@ -630,4 +647,12 @@ TEST_CASE(
 		CHECK(met.X > 1000.0f);
 		CHECK(met.Y > lanes);
 	}
+
+	// Planted in two parts it is the same wood, and none of the later part is within sight of the start.
+	const Vector3 staged = bench.Of("Staged").Vector3;
+	INFO(staged.X << " trunks, " << staged.Y << " at the start and " << staged.Z << " later");
+	CHECK(staged.Y > 1000.0f);
+	CHECK(staged.Z > staged.Y);
+	CHECK(staged.Y + staged.Z == staged.X);
+	CHECK(bench.Of("Apart").Double > 440.0);
 }

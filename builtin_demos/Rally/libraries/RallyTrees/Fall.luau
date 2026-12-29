@@ -332,9 +332,17 @@ local function Move(slot: Slot, tree: Tree, frame: CFrame, seconds: number)
 	slot.Now = Pose(slot)
 end
 
--- Makes the spare fields. `parent` is the folder that holds the species, and `kinds` the stumps and broken ends: one of each
--- lies deep in the ground, so that the engine has read them before the first tree breaks.
-function Fall.Build(parent: Instance, kinds: { string })
+-- Plants one of each kind deep in the ground, so that the engine has read its meshes before the drive wants them: the stumps
+-- and broken ends for the first tree that breaks, and trees that grow only further on.
+function Fall.Show(kinds: { string })
+	local start = Path.Point(Path.StartAlong, 0) - UP * 40
+	for _, kind in kinds do
+		assert(stumps, "Fall.Build comes first"):AddPlants(kind, Fall.Plant(start, 1))
+	end
+end
+
+-- Makes the spare fields. `parent` is the folder that holds the species.
+function Fall.Build(parent: Instance)
 	table.clear(slots)
 	table.clear(down)
 	table.clear(squares)
@@ -343,10 +351,6 @@ function Fall.Build(parent: Instance, kinds: { string })
 	local field = Instance.new("FoliageField")
 	field.Name = "RallyStumps"
 	field.Parent = parent
-	local start = Path.Point(Path.StartAlong, 0) - UP * 40
-	for _, kind in kinds do
-		field:AddPlants(kind, Fall.Plant(start, 1))
-	end
 	stumps = field
 	for index = 1, MOST do
 		local spare = Instance.new("FoliageField")

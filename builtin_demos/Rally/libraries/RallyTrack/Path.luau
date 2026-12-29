@@ -249,7 +249,9 @@ function Path.IndexAt(angle: number): number
 	return byAngle[math.floor((angle % TURN) / TURN * 720) % 720 + 1]
 end
 
--- How high the ground is, road included, for who has already asked `Path.Nearest` about that very place.
+-- How high the ground is, road included, for who has already asked `Path.Nearest` about that very place, or came to it
+-- square off the road by less than some 40 metres. The road's sharpest bend is 42 metres round and no two stretches of it
+-- come nearer than 110, so nowhere that close is another piece of road nearer.
 function Path.HeightBy(x: number, z: number, along: number, aside: number): number
 	local off = math.abs(aside)
 	if off <= RIM then

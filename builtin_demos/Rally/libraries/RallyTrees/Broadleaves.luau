@@ -3,6 +3,7 @@
 -- Birches, aspens and rowans in late September, leaf by leaf near the eye.
 
 local Barks = require(script.Parent.Barks)
+local Dice = require(script.Parent.Parent.RallyShared.Dice)
 local Weave = require(script.Parent.Weave)
 
 local Broadleaves = {}
@@ -63,7 +64,7 @@ local SPRAYS_TEETH = { 6, 4, 3, 2 }
 function Broadleaves.Tree(seed: number, kind: Kind, level: number): Weave.Weave
 	local height = kind.Height
 	local w = Weave.New(height, 0.02 * height, ({ 65536, 32768, 8192, 2048 })[level + 1])
-	local dice = Random.new(seed)
+	local dice = Dice.new(seed)
 	local straight = STOUT_BIRCHES and kind.Bark == Barks.Birch
 	local bow = Vector3.new(dice:NextNumber(-1, 1), 0, dice:NextNumber(-1, 1)) * ((if straight then 0.022 else 0.05) * height)
 	local function Middle(t: number): Vector3
@@ -81,7 +82,7 @@ function Broadleaves.Tree(seed: number, kind: Kind, level: number): Weave.Weave
 	Weave.Stem(w, spine, radii, ({ 10, 8, 5, 3 })[level + 1], kind.Bark(seed, height), nil, if level < 2 then Barks.Relief(seed, kind.Thick, 0.05) else nil)
 
 	if straight and level < 3 then
-		local marks = Random.new(seed + 900)
+		local marks = Dice.new(seed + 900)
 		for _ = 1, 26 do
 			-- A scar lies across the stem.
 			local t, turn = marks:NextNumber(0.03, 0.6), marks:NextNumber(0, 6.283)
@@ -112,7 +113,7 @@ function Broadleaves.Tree(seed: number, kind: Kind, level: number): Weave.Weave
 		local rise = kind.Rise * dice:NextNumber(0.6, 1.3) + 0.5 * up
 		local hang = kind.Hang * dice:NextNumber(0.5, 1.3)
 		local dim = 1 - (kind.Shaded or 0) * math.max(1 - 1.8 * up, 0)
-		local own = Random.new(dice:NextInteger(1, 1000000))
+		local own = Dice.new(dice:NextInteger(1, 1000000))
 		local gold = math.clamp(kind.Turned + own:NextNumber(-0.42, 0.42) * (if LATE_GREEN then 0.3 + kind.Turned else 1) + 0.15 * (up - 0.5), 0, 1)
 		local function Along(s: number): Vector3
 			return from + flat * (long * s) + UP * (long * rise * (s - 0.32 * s * s))

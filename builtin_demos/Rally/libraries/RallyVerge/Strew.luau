@@ -63,7 +63,7 @@ local function ReadLand()
 		rightX[index], rightZ[index] = offX / length, offZ / length
 		curves[index] = Path.Curve(along)
 	end
-	local height = Path.Height
+	local height = Path.HeightBy
 	for hand = 1, 2 do
 		local side = hand * 2 - 3
 		for row, past in ROWS do
@@ -72,7 +72,7 @@ local function ReadLand()
 			local step = if row >= COARSE_ROW then 2 else 1
 			Pace.Spend(9000 / step)
 			for index = 1, count, step do
-				line[index] = height(middleX[index] + rightX[index] * out, middleZ[index] + rightZ[index] * out)
+				line[index] = height(middleX[index] + rightX[index] * out, middleZ[index] + rightZ[index] * out, (index - 1) * spacing, out)
 			end
 			line[count + 1] = line[1]
 			for index = 2, if step == 2 then count else 0, 2 do
@@ -155,9 +155,9 @@ local DICE = 16381
 local dice: { number } = table.create(DICE, 0)
 local thrown = 0
 do
-	local random = Random.new(7207)
+	local drawn = Random.new(7207):NextNumbers(DICE)
 	for index = 1, DICE do
-		dice[index] = random:NextNumber()
+		dice[index] = buffer.readf32(drawn, index * 4 - 4)
 	end
 end
 local function Roll(): number

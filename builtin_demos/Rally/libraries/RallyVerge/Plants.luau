@@ -3,6 +3,7 @@
 -- What grows beside the road, plant by plant: how each is built and how far off its coarser meshes take over.
 -- Lengths are metres. Colours are of wet leaves late in September: dull greens, straw, rust.
 
+local Dice = require(script.Parent.Parent.RallyShared.Dice)
 local Pace = require(script.Parent.Parent.RallyShared.Pace)
 local Pen = require(script.Parent.Pen)
 
@@ -32,7 +33,7 @@ local function Around(angle: number, out: number, up: number): Vector3
 	return Vector3.new(math.cos(angle) * out, up, math.sin(angle) * out)
 end
 
-local function Between(random: Random, low: number, high: number): number
+local function Between(random: Dice.Dice, low: number, high: number): number
 	return low + (high - low) * random:NextNumber()
 end
 
@@ -356,7 +357,7 @@ local function Clumps(plant: Pen.Plant, count: number, middle: Vector3, half: Ve
 		-- The stem goes on up through the gaps, and leaves stand along it. Without them a crown with a gap is a ring.
 		-- Each reaches well into the next, stands to another side of the stem and is narrower than the one below, and the last ends
 		-- under the tip, which is loose leaves. Alike and apart they are the roofs of a pagoda from afar, where the bodies show.
-		local own = Random.new(count * 100 + math.round(tall * 10))
+		local own = Dice.new(count * 100 + math.round(tall * 10))
 		for step = 1, 3 do
 			local high = -0.72 + 0.41 * step + Between(own, -0.04, 0.04)
 			local wide = half.X * (0.8 - 0.12 * step) * Between(own, 0.88, 1.12)
@@ -386,7 +387,7 @@ local function Clumps(plant: Pen.Plant, count: number, middle: Vector3, half: Ve
 end
 
 -- A way out of a clump, and how much of the light from above falls on that side, 0 to 1.
-local function OnClump(random: Random, clump: Clump, middle: Vector3): (Vector3, number)
+local function OnClump(random: Dice.Dice, clump: Clump, middle: Vector3): (Vector3, number)
 	local high = random:NextNumber() * 1.85 - 0.85
 	local way = Around(random:NextNumber() * TURN, math.sqrt(1 - math.min(high * high, 1)), high)
 	-- None on the side that is inside the crown.

@@ -258,16 +258,27 @@ local SEEN = 34
 -- the road gives, so trees stand deeper. Past Ground.Reach only the rough apron lies below, metres lower.
 local COARSE = 110
 
--- Calls `plant` for every tree, tile after tile, so that what is near each other comes together, and waits for a frame
--- now and then. `aside` is below zero on the left of the road. `leanX` and `leanZ` are the X and Z of the quaternion that
+-- Is told of a tree. `aside` is below zero on the left of the road. `leanX` and `leanZ` are the X and Z of the quaternion that
 -- leans the tree after its turn.
-function Stands.Each(
-	plant: (kind: string, at: Vector3, scale: number, turn: number, tint: number, aside: number, leanX: number, leanZ: number) -> ()
-)
+export type Plant = (kind: string, at: Vector3, scale: number, turn: number, tint: number, aside: number, leanX: number, leanZ: number) -> ()
+-- The wood in slices, cut round the origin as a cake is: from the metres between a place and each slice, and how one grows.
+export type Wood = {
+	Apart: { number },
+	Grow: (slice: number, plant: Plant) -> (),
+}
+
+-- Cuts the wood into so many slices, each about as long along the road. `Grow` calls `plant` for every tree of one, tile after
+-- tile, so that what is near each other comes together, and waits for a frame now and then. A slice grows once. What its
+-- trees are does not depend on when, but for the odd ones of a stretch that a cut goes through.
+function Stands.Cut(slices: number, from: Vector3): Wood
 	-- Squares of the plain that the wood covers.
 	local reach = Stands.Reach + CELL
 	local cells: { [number]: boolean } = {}
-	local list: { Vector3 } = {}
+	local lists: { { Vector3 } } = {}
+	local apart: { number } = {}
+	for slice = 1, slices do
+		lists[slice], apart[slice] = {}, math.huge
+	end
 	for along = 0, Path.Length, CELL do
 		local frame = Path.Frame(along)
 		local right = Vector3.new(frame.RightVector.X, 0, frame.RightVector.Z).Unit
@@ -277,7 +288,10 @@ function Stands.Each(
 			local key = (x + 4096) * 8192 + z + 4096
 			if not cells[key] then
 				cells[key] = true
-				table.insert(list, Vector3.new(x, 0, z))
+				local middleX, middleZ = (x + 0.5) * CELL, (z + 0.5) * CELL
+				local slice = math.floor(math.atan2(middleZ, middleX) / (2 * math.pi) % 1 * slices) % slices + 1
+				table.insert(lists[slice], Vector3.new(x, 0, z))
+				apart[slice] = math.min(apart[slice], math.sqrt((middleX - from.X) ^ 2 + (middleZ - from.Z) ^ 2) - CELL)
 			end
 		end
 	end
@@ -302,16 +316,25 @@ function Stands.Each(
 		return near * (1 - shareZ) + far * shareZ
 	end
 
+	-- The square's own dice, drawn some at a time: a call into the engine for each number costs more than the number.
+	local dice: Random, drawn: buffer, block: number, thrown: number = Random.new(0), buffer.create(0), 0, 0
+	local function Roll(): number
+		if thrown == block then
+			drawn, thrown = dice:NextNumbers(block), 0
+		end
+		thrown += 1
+		return buffer.readf32(drawn, thrown * 4 - 4)
+	end
+
 	local taken: { [number]: boolean } = {}
-	for _, cell in list do
+	local function Grow(cell: Vector3, plant: Plant)
 		local left, back = cell.X * CELL, cell.Z * CELL
 		local middleX, middleZ = left + CELL / 2, back + CELL / 2
 		local alongMiddle, asideMiddle = Path.Nearest(middleX, middleZ)
 		local offMiddle = math.abs(asideMiddle)
 		if offMiddle >= reach then
-			continue
+			return
 		end
-		local dice = Random.new(SEED + cell.X * 7919 + cell.Z * 104729)
 		local right = Path.Frame(alongMiddle).RightVector
 		local out = if asideMiddle < 0 then right else -right
 		local roadward = math.atan2(-out.Z, out.X)
@@ -328,14 +351,17 @@ function Stands.Each(
 			end
 		end
 		local steps = math.ceil(CELL / tight)
+		-- Three numbers for each place and a few for the trees.
+		dice, block = Random.new(SEED + cell.X * 7919 + cell.Z * 104729), steps * steps * 3 + 16
+		thrown = block
 		local size = CELL / steps
 		-- Kinds are dealt out in steps of the golden section, so that neighbours in a wall are seldom of one shape.
 		local dealt = Lot(cell.X, cell.Z, 5)
 		local planted = 0
 		for place = 0, steps * steps - 1 do
-			local luck = dice:NextNumber()
-			local x = left + (place % steps + 0.12 + 0.76 * dice:NextNumber()) * size
-			local z = back + (place // steps + 0.12 + 0.76 * dice:NextNumber()) * size
+			local luck = Roll()
+			local x = left + (place % steps + 0.12 + 0.76 * Roll()) * size
+			local z = back + (place // steps + 0.12 + 0.76 * Roll()) * size
 			-- How far off the road, as if it ran straight past this square: good enough to choose a stand by.
 			local offX, offZ = x - middleX, z - middleZ
 			local aside = asideMiddle + offX * right.X + offZ * right.Z
@@ -372,7 +398,7 @@ function Stands.Each(
 				off = math.abs(aside)
 			end
 			local kind = "Deep1"
-			local want = dice:NextNumber()
+			local want = Roll()
 			if dense then
 				dealt = (dealt + 0.618034) % 1
 				want = dealt
@@ -388,7 +414,7 @@ function Stands.Each(
 				local pair = PairOf(x, z)
 				kind = pair[if want * 3 < (rule.Mix[#rule.Mix][2] :: number) * 2 then 1 else 2]
 			end
-			local girth, turn, hue, dry = dice:NextNumber(), dice:NextNumber(), dice:NextNumber(), dice:NextNumber()
+			local girth, turn, hue, dry = Roll(), Roll(), Roll(), Roll()
 			local small = SMALL[kind]
 			-- A crown that begins above a car's roof may reach over the ditch. One that is green to the ground keeps back.
 			if off > Stands.Reach or small and off < (if kind == "Brush1" then Stands.Front(along, aside) elseif OPEN_BENDS and YOUNG[kind] then math.max(NEAREST, Stands.Front(along, aside)) else NEAREST) then
@@ -497,6 +523,16 @@ function Stands.Each(
 		end
 		Pace.Spend(SQUARE_COST + steps * steps * PLACE_COST + planted * TREE_COST)
 	end
+
+	return {
+		Apart = apart,
+		Grow = function(slice, plant)
+			for _, cell in lists[slice] do
+				Grow(cell, plant)
+			end
+			lists[slice] = {}
+		end,
+	}
 end
 
 return Stands

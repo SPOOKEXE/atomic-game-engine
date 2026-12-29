@@ -338,7 +338,7 @@ local function Cage(builder: Builder.Builder)
 		builder.Material = K.Foam
 		local path: Builder.Path = {}
 		for step = 0, 14 do
-			table.insert(path, from:Lerp(to, step / 14))
+			table.insert(path, from:Lerp(to, step / 14) :: Vector3)
 		end
 		builder:Tube(path, 0.036, 16, {
 			Caps = true,
@@ -610,7 +610,7 @@ local function Clutter(builder: Builder.Builder)
 	for index = 2, #bent do
 		local parts = math.max(math.ceil((bent[index] - bent[index - 1]).Magnitude / 0.014), 1)
 		for part = 1, parts do
-			table.insert(rows, bent[index - 1]:Lerp(bent[index], part / parts))
+			table.insert(rows, bent[index - 1]:Lerp(bent[index], part / parts) :: Vector3)
 		end
 	end
 	builder.Material = K.Foam

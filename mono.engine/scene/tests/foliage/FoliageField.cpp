@@ -158,6 +158,28 @@ TEST_CASE("plants are batched by tile, painted, erased, saved and copied", "[sce
 	CHECK(scene::EraseFoliage(store, field, {1000, 0, 0}, 100.0f) == 0);
 }
 
+TEST_CASE("a stroke fills batches as sorting all of its plants does", "[scene][foliage]") {
+	scene::RegisterSceneClasses();
+	ecs::Store store("foliage-stroke");
+	const ecs::Entity field = Field(store, "Forest");
+	const core::Name pine("Pine");
+	// Two tiles by turns, each with more plants than one batch holds.
+	std::vector<scene::FoliageInstance> plants;
+	for (size_t index = 0; index < scene::MAX_FOLIAGE_BATCH_INSTANCES * 2 + 10; ++index) {
+		const float across = index % 2 == 0 ? 1.0f : scene::FOLIAGE_TILE_METRES + 1.0f;
+		plants.push_back(scene::MakeFoliageInstance(core::CFrame({across, float(index) * 0.001f, 1.0f})));
+	}
+	const auto sorted = scene::BatchFoliage(pine, plants);
+	REQUIRE(sorted.size() == 4);
+	REQUIRE(scene::AddFoliage(store, field, pine, plants));
+	const auto held = scene::FoliageBatchesOf(store, field);
+	REQUIRE(held.size() == sorted.size());
+	for (size_t index = 0; index < sorted.size(); ++index) {
+		CHECK(held[index].Key == sorted[index].Key);
+		CHECK(*held[index].Instances == *sorted[index].Instances);
+	}
+}
+
 TEST_CASE("a species is found under its field first and then the oldest anywhere", "[scene][foliage]") {
 	scene::RegisterSceneClasses();
 	ecs::Store store("foliage-names");

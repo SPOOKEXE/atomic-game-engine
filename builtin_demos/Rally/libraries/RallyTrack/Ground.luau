@@ -228,8 +228,8 @@ local function Publish(
 	table.insert(stats.Threads, thread)
 end
 
--- Lets the renderer have a turn after every few pieces of work, so that the surfaces are painted on the card while the
--- meshes are reckoned here. Without it one waits for the other.
+-- Lets the engine have a turn after every few pieces of work: it takes the meshes of the last ones, and what is left of the
+-- surfaces is painted on the card meanwhile.
 local pieces = 0
 local function Breathe(every: number)
 	pieces += 1
@@ -263,7 +263,7 @@ function Ground.Strip(parent: Instance, material: Material, stats: Stats): { [nu
 				line[column] = Path.Point(along, aside)
 			else
 				local x, z = middle.X + toRight.X * aside, middle.Z + toRight.Z * aside
-				line[column] = Vector3.new(x, Path.Height(x, z), z)
+				line[column] = Vector3.new(x, Path.HeightBy(x, z, along, aside), z)
 			end
 		end
 		places[row] = line

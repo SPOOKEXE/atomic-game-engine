@@ -9,6 +9,7 @@ local RunService = game:GetService("RunService")
 local Cameras = require(script.Parent.Cameras)
 local Driving = require(script.Parent.Driving)
 local Greybox = require(script.Parent.Greybox)
+local Pace = require(script.Parent.Parent.RallyShared.Pace)
 
 local Show = {}
 
@@ -120,8 +121,8 @@ local function Sweep()
 	-- The first round marks what is dead, and the second begins only once that has been cleared.
 	for _ = 1, 2 do
 		local mark: { any } = setmetatable({ {} }, { __mode = "v" }) :: any
-		while mark[1] ~= nil and waited < 90 do
-			for _ = 1, 32 do
+		while mark[1] ~= nil and waited < 30 do
+			for _ = 1, 96 do
 				rubbish = buffer.create(262144)
 			end
 			task.wait()
@@ -171,7 +172,7 @@ function Show.Start(libraries: Instance, options: Driving.Options): Driving.Driv
 			return nil
 		end
 		local took = (os.clock() - from) * 1000
-		if shown then
+		if shown and options.Log then
 			-- A frame's time is known when the next one starts.
 			print(string.format("RALLY %s %.0f ms, longest frame in it %.0f ms, after it %.0f ms", what, took, longest * 1000, Frames(2) * 1000))
 		else
@@ -238,15 +239,27 @@ function Show.Start(libraries: Instance, options: Driving.Options): Driving.Driv
 		return built
 	end
 
+	-- What a player sees from the start stands when the car sets off, and the wood further on grows as it drives. A run that is
+	-- recorded or measured has all of it from the first frame.
+	local staged = (options.Mode or "player") == "player" and not options.Log
+	local rests: { { Name: string, Rest: (...any) -> any } } = {}
+	local learners: { (...any) -> any } = {}
 	local standing: { [string]: boolean } = {}
 	for _, row in SCENERY do
 		local library: Library? = Stand(row, function(loaded, folder)
-			loaded.Build(folder)
+			loaded.Build(folder, if staged then drive.At else nil)
 			drive.Posts:Learn(folder)
 			return loaded
 		end)
 		if library ~= nil then
 			standing[row[2]] = true
+			local rest, learn = library.Rest :: ((...any) -> any)?, library.Learn :: ((...any) -> any)?
+			if staged and rest ~= nil then
+				table.insert(rests, { Name = row[2], Rest = rest })
+			end
+			if learn ~= nil then
+				table.insert(learners, learn)
+			end
 			local colliders = library.Colliders :: ((...any) -> any)?
 			local step = library.Step :: ((...any) -> any)?
 			if colliders ~= nil then
@@ -321,9 +334,26 @@ function Show.Start(libraries: Instance, options: Driving.Options): Driving.Driv
 	end
 	print(`RALLY opened, longest frame at{opened} then {OPENING[#OPENING]} m`)
 	print(string.format("RALLY settled, longest frame %.0f ms", Frames(SETTLE) * 1000))
+	Pace.Drive()
 	drive:Run()
 	loading.Screen:Destroy()
 	print(string.format("RALLY ready in %.1f s", os.clock() - began))
+	for _, one in rests do
+		task.spawn(function()
+			local from = os.clock()
+			local fine, why = pcall(one.Rest, function(colliders)
+				drive.Car:AddColliders(colliders)
+				for _, learn in learners do
+					learn(colliders)
+				end
+			end)
+			if fine then
+				print(string.format("RALLY rest of %s after %.1f s", one.Name, os.clock() - from))
+			else
+				drive:Fault(`the rest of {one.Name} failed: {why}`)
+			end
+		end)
+	end
 	return drive
 end
 

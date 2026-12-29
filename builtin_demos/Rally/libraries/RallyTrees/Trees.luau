@@ -1,11 +1,13 @@
 --!strict
 -- The wood along the whole loop of the Rally demo. `Trees.Build(parent)` plants all of it from one seed, in pieces with a
--- frame between them: it returns when every tree stands.
+-- frame between them: it returns when every tree stands. `Trees.Build(parent, at)` returns once the trees stand that
+-- can be seen from a place of the road, and `Trees.Rest` plants the others while the car drives.
 
 local Day = require(script.Parent.Parent.RallyWeather.Day)
 local Fall = require(script.Parent.Fall)
 local Kinds = require(script.Parent.Kinds)
 local Pace = require(script.Parent.Parent.RallyShared.Pace)
+local Path = require(script.Parent.Parent.RallyTrack.Path)
 local Stands = require(script.Parent.Stands)
 local Types = require(script.Parent.Parent.RallyShared.Types)
 local Vehicle = require(script.Parent.Parent.RallyDrive.Vehicle)
@@ -91,7 +93,7 @@ Breakable.__index = function(trunk: Trunk, key: string): any
 	return thing
 end
 
--- `leanX` and `leanZ` as `Stands.Each` gives them.
+-- `leanX` and `leanZ` as `Stands.Plant` has them.
 local function Put(
 	heap: Heap,
 	at: Vector3,
@@ -132,60 +134,51 @@ local function Of(heaps: { [string]: Heap }, kind: string): Heap
 	return heap
 end
 
--- Microseconds that the engine works in the frame after: on a field that is new, and on the meshes of a kind that no field
--- had before.
-local FIELD_COST, KIND_COST = 6000, 6000
--- And on two thousand trunks that are put into squares.
-local SQUARED_COST = 1500
+-- Microseconds that the engine works in the frame after: on a plant that a field gets, and on the meshes of a kind that no
+-- field had before.
+local PLANT_COST, KIND_COST = 3, 6000
+-- And on a trunk that is put into squares.
+local SQUARED_COST = 0.75
+-- Trunks that `Rest` tells of at a time, and what those who hear of one do with it.
+local TOLD, TOLD_COST = 250, 2.5
 
--- `met` holds the kinds that stand already.
+-- Metres from the car's place at which a slice of the wood may still be missing. No kind is drawn from further than 280 at the
+-- camera's widest, some 340 for the lens of the cockpit, and the car sets off before the rest has grown.
+local SEEN = 450
+
+-- What of the wood is not planted yet: the slices, the nearest first. `Met` holds the kinds that the engine has read.
+type Rest = { Folder: Folder, Kinds: { [string]: Kinds.Kind }, Met: { [string]: boolean }, Wood: Stands.Wood, Slices: { number } }
+local rest: Rest? = nil
+
+-- `met` as `Rest` has it.
 local function Plant(parent: Instance, name: string, heaps: { [string]: Heap }, met: { [string]: boolean }): FoliageField
-	Pace.Spend(FIELD_COST)
 	local field = Instance.new("FoliageField")
 	field.Name = name
 	field.Parent = parent
 	for kind, heap in heaps do
+		Pace.Spend(heap.Count * PLANT_COST + (if met[kind] then 0 else KIND_COST))
+		met[kind] = true
 		local plants = buffer.create(heap.Count * PLANT_BYTES)
 		buffer.copy(plants, 0, heap.Data, 0, heap.Count * PLANT_BYTES)
 		if not field:AddPlants(kind, plants) then
 			warn(`RallyTrees: field {name} has no room for {kind}`)
 		end
-		if not met[kind] then
-			met[kind] = true
-			Pace.Spend(KIND_COST)
-		end
 	end
 	return field
 end
 
-function Trees.Build(parent: Instance)
-	local folder = Instance.new("Folder")
-	folder.Name = "RallyTrees"
-	folder.Parent = parent
-	local kinds = Kinds.Build(folder, Day.Traced)
-
-	local heaps: { { [string]: Heap } } = {}
-	for slice = 1, SLICES do
-		heaps[slice] = {}
-	end
-	local shades: { { [string]: Heap } } = {}
-	if Day.Traced then
-		for index = 1, SHADES do
-			shades[index] = {}
-		end
-	end
-	table.clear(trunks)
-	reached = { Data = buffer.create(24576 * PLANT_BYTES), Count = 0 }
-	local total = 0
-	Stands.Each(function(name, at, scale, turn, tint, aside, leanX, leanZ)
-		local kind = kinds[name]
+-- Plants one slice and tells of its trunks. With `shades` it adds what the rays meet to those heaps. Gives the number of trees.
+local function Slice(from: Rest, slice: number, shades: { { [string]: Heap } }?): number
+	local heaps: { [string]: Heap } = {}
+	local total, first = 0, #trunks + 1
+	from.Wood.Grow(slice, function(name, at, scale, turn, tint, aside, leanX, leanZ)
+		local kind = from.Kinds[name]
 		local off = math.abs(aside)
-		local slice = math.floor((math.atan2(at.Z, at.X) / (2 * math.pi) % 1) * SLICES) % SLICES + 1
-		Put(Of(heaps[slice], `Rally{name}`), at, scale, turn, tint, leanX, leanZ)
+		Put(Of(heaps, `Rally{name}`), at, scale, turn, tint, leanX, leanZ)
 		total += 1
 		-- Raster never looks at these, and nothing switches to rays while the demo runs. Who sets `Day` to a traced profile
 		-- gets them with it.
-		if Day.Traced and kind.Heft ~= nil then
+		if shades ~= nil and kind.Heft ~= nil then
 			local index = SHADES
 			if off < TIGHT then
 				index = 1 + at.X // 32 % 2 + 2 * (at.Z // 32 % 2) + (if aside < 0 then 4 else 0)
@@ -201,23 +194,103 @@ function Trees.Build(parent: Instance)
 			table.insert(trunks, setmetatable(trunk, Breakable) :: any)
 		end
 	end)
-
-	local met: { [string]: boolean } = {}
-	for slice, held in heaps do
-		fields[slice] = Plant(folder, `RallyWood{slice}`, held, met)
-	end
-	for index, held in shades do
-		Plant(folder, `RallyShade{index}`, held, met)
-	end
-	Pace.Spend(#Kinds.Broken * KIND_COST)
-	Fall.Build(folder, Kinds.Broken)
-	for index, trunk in trunks do
-		if index % 2000 == 0 then
-			Pace.Spend(SQUARED_COST)
+	fields[slice] = Plant(from.Folder, `RallyWood{slice}`, heaps, from.Met)
+	for index = first, #trunks do
+		if index % 500 == 0 then
+			Pace.Spend(500 * SQUARED_COST)
 		end
+		local trunk = trunks[index]
 		Fall.Stands(trunk.X, trunk.Z, trunk.Radius)
 	end
-	print(`RallyTrees: {total} trees, {#trunks} trunks near the road`)
+	return total
+end
+
+-- `at` is metres along the road to where the car will start. Without it all of the wood is planted here. So it is for rays as
+-- well: what they meet lies in fields that go round the whole loop.
+function Trees.Build(parent: Instance, at: number?)
+	local folder = Instance.new("Folder")
+	folder.Name = "RallyTrees"
+	folder.Parent = parent
+	table.clear(trunks)
+	table.clear(fields)
+	rest = nil
+	reached = { Data = buffer.create(24576 * PLANT_BYTES), Count = 0 }
+
+	local shades: { { [string]: Heap } }? = nil
+	if Day.Traced then
+		local made = {}
+		for index = 1, SHADES do
+			made[index] = {}
+		end
+		shades = made
+	end
+	local from: Rest = {
+		Folder = folder,
+		Kinds = Kinds.Build(folder, Day.Traced),
+		Met = {},
+		Wood = Stands.Cut(SLICES, Path.Point(at or 0, 0)),
+		Slices = {},
+	}
+	-- It forgets what stood before, so it comes ahead of the first trunk.
+	Fall.Build(folder)
+	local function Show(kinds: { string })
+		Pace.Spend(#kinds * KIND_COST)
+		Fall.Show(kinds)
+		for _, kind in kinds do
+			from.Met[kind] = true
+		end
+	end
+	Show(Kinds.Broken)
+	local order = table.create(SLICES, 0)
+	for slice = 1, SLICES do
+		order[slice] = slice
+	end
+	if at ~= nil and shades == nil then
+		table.sort(order, function(one, other)
+			return from.Wood.Apart[one] < from.Wood.Apart[other]
+		end)
+		while #order > 0 and from.Wood.Apart[order[#order]] > SEEN do
+			table.insert(from.Slices, 1, table.remove(order) :: number)
+		end
+	end
+	local total = 0
+	for _, slice in order do
+		total += Slice(from, slice, shades)
+	end
+	for index, held in shades or {} do
+		Plant(folder, `RallyShade{index}`, held, from.Met)
+	end
+	if #from.Slices > 0 then
+		rest = from
+		-- The engine reads a kind's meshes when it first stands somewhere, and that would hold up the drive.
+		local strange: { string } = {}
+		for name in from.Kinds do
+			if not from.Met[`Rally{name}`] then
+				table.insert(strange, `Rally{name}`)
+			end
+		end
+		Show(strange)
+	end
+	print(`RallyTrees: {total} trees, {#trunks} trunks near the road, {#from.Slices} of {SLICES} slices to come`)
+end
+
+-- Plants what `Build` left, while the car drives. `told` gets the trunks of each slice once it stands, some at a time.
+function Trees.Rest(told: (trunks: { Trunk }) -> ())
+	local from = rest
+	if from == nil then
+		return
+	end
+	rest = nil
+	local total = 0
+	for _, slice in from.Slices do
+		local first = #trunks + 1
+		total += Slice(from, slice)
+		for index = first, #trunks, TOLD do
+			Pace.Spend(TOLD * TOLD_COST)
+			told(table.move(trunks, index, math.min(index + TOLD - 1, #trunks), 1, {}))
+		end
+	end
+	print(`RallyTrees: the other {total} trees stand, {#trunks} trunks near the road`)
 end
 
 -- Trunks within some 25 metres of the road, after `Build`. They come in no order that helps a search: put them into

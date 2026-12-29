@@ -6,6 +6,7 @@
 -- makes the strokes wider, so the plant keeps its outline and its colour. Nothing here has a texture: a mesh made
 -- by a script can not give a foliage plant one, and real edges do not shimmer as cut-outs without mip levels do.
 
+local Dice = require(script.Parent.Parent.RallyShared.Dice)
 local Pace = require(script.Parent.Parent.RallyShared.Pace)
 
 local Pen = {}
@@ -64,7 +65,7 @@ type Mound = {
 export type Lump = { At: Vector3, Size: Vector3, Low: Vector3, High: Vector3, Open: number, Lean: number, Tissue: number }
 
 export type Plant = {
-	Random: Random,
+	Random: Dice.Dice,
 	Lumps: { Lump }, -- the ones that matter most first
 	Mound: Mound?,
 	Blades: { Blade },
@@ -98,10 +99,10 @@ function Pen.Colour(red: number, green: number, blue: number): Vector3
 end
 
 function Pen.New(seed: number): Plant
-	return { Random = Random.new(seed), Lumps = {}, Blades = {}, Leaves = {}, Pinnae = {}, Stems = {} }
+	return { Random = Dice.new(seed), Lumps = {}, Blades = {}, Leaves = {}, Pinnae = {}, Stems = {} }
 end
 
-local function Shuffle(random: Random, list: { any })
+local function Shuffle(random: Dice.Dice, list: { any })
 	for index = #list, 2, -1 do
 		local other = random:NextInteger(1, index)
 		list[index], list[other] = list[other], list[index]

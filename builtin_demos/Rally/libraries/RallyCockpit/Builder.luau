@@ -241,7 +241,7 @@ function Builder.Bend(points: Path, radius: number, steps: number): Path
 		local from, to = corner + before.Unit * reach, corner + after.Unit * reach
 		for step = 0, steps do
 			local t = step / steps
-			table.insert(out, from:Lerp(corner, t):Lerp(corner:Lerp(to, t), t))
+			table.insert(out, from:Lerp(corner, t):Lerp(corner:Lerp(to, t), t) :: Vector3)
 		end
 	end
 	table.insert(out, points[#points])

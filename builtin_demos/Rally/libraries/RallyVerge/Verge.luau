@@ -99,6 +99,11 @@ function Verge.Build(parent: Instance)
 	Breaks.Stand(Things.Colliders())
 end
 
+-- Trunks that stand since `Build`, so that what flies off the car stops at them as well.
+function Verge.Learn(trunks: { Collider })
+	Breaks.Stand(trunks)
+end
+
 -- One tick with the car where it is now: grass gives way to it, its wheels leave ruts, what it broke flies and falls.
 function Verge.Step(state: Types.CarState, seconds: number)
 	if tread ~= nil then

@@ -53,8 +53,33 @@ local Mock = {
 }
 local world = Mock.new("Workspace")
 
+-- In the engine a `Vector3` is the VM's own vector. Here it is an object of its own, so the functions take both.
+local vectors = table.clone(vector)
+for name, own in {
+	cross = function(a, b)
+		return a:Cross(b)
+	end,
+	dot = function(a, b)
+		return a:Dot(b)
+	end,
+	lerp = function(a, b, share)
+		return a:Lerp(b, share)
+	end,
+	normalize = function(a)
+		return a.Unit
+	end,
+	magnitude = function(a)
+		return a.Magnitude
+	end,
+} do
+	local native = vector[name]
+	vectors[name] = function(a, ...)
+		return (if type(a) == "vector" then native else own)(a, ...)
+	end
+end
+
 local env = {
-	Vector3 = r.Vector3, Vector2 = r.Vector2, CFrame = r.CFrame, Color3 = r.Color3, vector = vector,
+	Vector3 = r.Vector3, Vector2 = r.Vector2, CFrame = r.CFrame, Color3 = r.Color3, vector = vectors,
 	Instance = Mock, workspace = world, math = math, table = table, buffer = buffer, string = string, bit32 = bit32, os = os,
 	print = print, assert = assert, setmetatable = setmetatable, getmetatable = getmetatable, typeof = typeof, type = type,
 	tostring = tostring, tonumber = tonumber, error = error, select = select, pcall = pcall,

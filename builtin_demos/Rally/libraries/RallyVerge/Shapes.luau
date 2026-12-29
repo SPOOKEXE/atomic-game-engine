@@ -2,6 +2,7 @@
 -- The solid shapes of the verge, each built once and shared by every copy: stones, a length of dry stone wall, posts,
 -- signs, logs, fallen wood, a gate, drains.
 
+local Dice = require(script.Parent.Parent.RallyShared.Dice)
 local Pace = require(script.Parent.Parent.RallyShared.Pace)
 local Pen = require(script.Parent.Pen)
 local Skin = require(script.Parent.Skin)
@@ -219,7 +220,7 @@ local function Ball(splits: number): { Points: { Vector3 }, Corners: { number } 
 		{ -1, g, 0 }, { 1, g, 0 }, { -1, -g, 0 }, { 1, -g, 0 }, { 0, -1, g }, { 0, 1, g },
 		{ 0, -1, -g }, { 0, 1, -g }, { g, 0, -1 }, { g, 0, 1 }, { -g, 0, -1 }, { -g, 0, 1 },
 	} do
-		table.insert(points, Vector3.new(p[1], p[2], p[3]).Unit)
+		table.insert(points, Vector3.new(p[1], p[2], p[3]).Unit :: Vector3)
 	end
 	local corners = {
 		1, 12, 6, 1, 6, 2, 1, 2, 8, 1, 8, 11, 1, 11, 12, 2, 6, 10, 6, 12, 5, 12, 11, 3, 11, 8, 7, 8, 2, 9,
@@ -231,7 +232,7 @@ local function Ball(splits: number): { Points: { Vector3 }, Corners: { number } 
 			local key = math.min(a, b) * 65536 + math.max(a, b)
 			local found = halves[key]
 			if not found then
-				table.insert(points, (points[a] + points[b]).Unit)
+				table.insert(points, (points[a] + points[b]).Unit :: Vector3)
 				found = #points
 				halves[key] = found
 			end
@@ -255,7 +256,7 @@ end
 export type Cut = { Way: Vector3, Far: number }
 
 -- Flat faces at random round a stone of half size one.
-function Shapes.Cuts(random: Random, count: number): { Cut }
+function Shapes.Cuts(random: Dice.Dice, count: number): { Cut }
 	local cuts = {}
 	for _ = 1, count do
 		local way = Vector3.new(random:NextNumber() - 0.5, random:NextNumber() - 0.42, random:NextNumber() - 0.5)
@@ -265,7 +266,7 @@ function Shapes.Cuts(random: Random, count: number): { Cut }
 end
 
 -- The six faces of a block, each a little askew.
-function Shapes.Block(random: Random, askew: number): { Cut }
+function Shapes.Block(random: Dice.Dice, askew: number): { Cut }
 	local cuts = {}
 	for _, way in { Vector3.xAxis, -Vector3.xAxis, Vector3.yAxis, -Vector3.yAxis, Vector3.zAxis, -Vector3.zAxis } do
 		local off = Vector3.new(random:NextNumber() - 0.5, random:NextNumber() - 0.5, random:NextNumber() - 0.5) * askew
@@ -457,7 +458,7 @@ Shapes.WALL = 3
 Shapes.GATE = 3.5
 
 -- A low cushion of moss that sits round a piece of wood at `at`: longer than wide, uneven, sunk into it for the most part.
-local function Cushion(s: Sheet, random: Random, at: Vector3, way: Vector3, size: Vector3)
+local function Cushion(s: Sheet, random: Dice.Dice, at: Vector3, way: Vector3, size: Vector3)
 	local ball = Ball(1)
 	local first = s.Count
 	local turned = CFrame.lookAt(at, at + way)
@@ -476,7 +477,7 @@ local function Cushion(s: Sheet, random: Random, at: Vector3, way: Vector3, size
 end
 
 -- Cushions along wood that goes through `knots`, in bunches with gaps, and more on its upper side.
-local function Overgrown(s: Sheet, random: Random, knots: { Knot }, count: number)
+local function Overgrown(s: Sheet, random: Dice.Dice, knots: { Knot }, count: number)
 	local made, moss = s.Made, s.Moss
 	s.Made, s.Moss = Skin.CUSHION, 1.0
 	local bunch = 0
@@ -496,7 +497,7 @@ end
 
 -- Wood that bends and thins from one end to the other: a trunk, or a bough with its twigs. Broken at both ends. Gives the
 -- places it goes through, with how thick it is there.
-local function Bough(s: Sheet, random: Random, from: Vector3, way: Vector3, thick: number, sides: number, knots: number, twigs: number): { Knot }
+local function Bough(s: Sheet, random: Dice.Dice, from: Vector3, way: Vector3, thick: number, sides: number, knots: number, twigs: number): { Knot }
 	local through = { { At = from, Thick = thick } :: Knot }
 	local at, radius = from, thick
 	local step = way / knots
@@ -525,7 +526,7 @@ end
 
 -- Every solid shape. Origins are where a thing stands on the ground, and its face looks along +Z.
 function Shapes.Make(store: Instance): Set
-	local random = Random.new(4111)
+	local random = Dice.new(4111)
 	local function Tone(base: Vector3): Vector3
 		return base * (0.8 + 0.4 * random:NextNumber())
 	end
@@ -708,7 +709,7 @@ function Shapes.Make(store: Instance): Set
 		local from, way = Vector3.new(-long / 2, 0.16, 0), Vector3.new(long, 0.12, 0)
 		-- Its moss has dice of its own, so that no other shape changes with it.
 		local wood = Bough(s, random, from, way, 0.13 + 0.02 * index, 11, 7, 0)
-		Overgrown(s, Random.new(8800 + index), wood, 5 + 5 * index)
+		Overgrown(s, Dice.new(8800 + index), wood, 5 + 5 * index)
 		s.Colour, s.Made = Tone(GREY_WOOD) * 0.8, Skin.TIMBER
 		for stub = 1, 16 do
 			local t = 0.12 + 0.85 * stub / 16
@@ -816,7 +817,7 @@ export type Single = {
 
 -- Drawn from dice of their own, so that the shapes of `Make` stay as they are.
 function Shapes.Single(store: Instance): Single
-	local random = Random.new(727)
+	local random = Dice.new(727)
 	local slab = Shapes.New()
 	slab.Colour, slab.Moss, slab.Rough = Pen.Colour(96, 94, 88), 0, 0.5
 	Shapes.Stone(slab, CFrame.new(0, 0.22, 0) * CFrame.Angles(0.2, 0, 0.26), Vector3.new(0.84, 0.17, 0.6), Shapes.Block(random, 0.55), 3, 0.2, 4.4, 0)
