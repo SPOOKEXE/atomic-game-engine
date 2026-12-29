@@ -101,6 +101,10 @@ namespace engine::scene {
 			const float daylight = std::clamp(-lighting.Direction.Y, 0.0f, 1.0f);
 			const float direct = std::max(authored->Brightness, 0.0f) * daylight;
 			lighting.Direct = core::Color3{direct, direct, direct};
+			if (const auto *sun = store.Get<SunTintSettings>(service)) {
+				const core::Color3 tint = ClampedSunColor(sun->Color);
+				lighting.Direct = {direct * tint.R, direct * tint.G, direct * tint.B};
+			}
 
 			lighting.RenderFeatures = authored->RenderFeatures;
 		}
@@ -111,6 +115,8 @@ namespace engine::scene {
 		}
 		if (const auto *reflections = store.Get<ScreenSpaceReflectionSettings>(service))
 			lighting.ScreenSpaceReflections = reflections->Quality;
+		if (const auto *shadows = store.Get<SunShadowSettings>(service))
+			lighting.SunShadows = ClampedSunShadows(*shadows);
 
 		if (service != ecs::NULL_ENTITY) {
 			const ecs::ClassId bloomClass = ecs::Classes::Find(core::Name("BloomEffect"));

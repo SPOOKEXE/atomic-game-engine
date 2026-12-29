@@ -123,6 +123,8 @@ namespace registration_test {
 		"scene.AuroraEffect",
 		"scene.RaytraceOptions",
 		"scene.UpscaleOptions",
+		"scene.SunShadowSettings",
+		"scene.SunTintSettings",
 		"scene.LightEmitter",
 		"scene.LODHider",
 		"scene.LODImpostor",

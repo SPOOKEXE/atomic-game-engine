@@ -23,10 +23,12 @@
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <vector>
 
 TEST_SUITE_ID("engine.scene.services")
@@ -359,6 +361,43 @@ TEST_CASE("fixture identity is read-only and Lighting inputs are bounded", "[sce
 	const Name unknown("Quarter");
 	CHECK_FALSE(store.SetProperty(lighting, Name("AmbientOcclusionQuality"), &unknown, sizeof(unknown)));
 	CHECK(engine::scene::LightingOf(store).HalfResolutionAmbientOcclusion);
+
+	// How finely and how far the sun's shade is drawn: off until a world asks, and in range.
+	CHECK(engine::scene::LightingOf(store).SunShadows == engine::scene::SunShadowSettings{});
+	const auto shade = [&](const char *name, float value) {
+		return store.SetProperty(lighting, Name(name), &value, sizeof(value));
+	};
+	REQUIRE(shade("ContactShadowLength", 0.4f));
+	REQUIRE(shade("MicroShadows", 3.0f));
+	REQUIRE(shade("ShadowDistance", 1.0e9f));
+	CHECK_FALSE(shade("ShadowDistance", std::numeric_limits<float>::quiet_NaN()));
+	CHECK(
+		engine::scene::LightingOf(store).SunShadows ==
+		engine::scene::SunShadowSettings{0.4f, 1.0f, engine::scene::MAXIMUM_SHADOW_DISTANCE}
+	);
+	float metres = 0.0f;
+	REQUIRE(store.GetProperty(lighting, Name("ShadowDistance"), &metres, sizeof(metres)));
+	CHECK(metres == engine::scene::MAXIMUM_SHADOW_DISTANCE);
+
+	// The sun is white until it is given a colour, which multiplies its brightness.
+	const float bright = 2.0f, noon = 12.0f, equator = 0.0f;
+	REQUIRE(store.SetProperty(lighting, Name("Brightness"), &bright, sizeof(bright)));
+	REQUIRE(store.SetProperty(lighting, Name("ClockTime"), &noon, sizeof(noon)));
+	REQUIRE(store.SetProperty(lighting, Name("GeographicLatitude"), &equator, sizeof(equator)));
+	const auto sun = [&] { return engine::scene::LightingOf(store).Direct; };
+	CHECK(sun().R == Catch::Approx(2.0f));
+	CHECK(sun().B == Catch::Approx(2.0f));
+	const auto tint = [&](engine::core::Color3 color) {
+		return store.SetProperty(lighting, Name("SunColor"), &color, sizeof(color));
+	};
+	REQUIRE(tint({1.0f, 0.7f, -4.0f}));
+	CHECK(sun().R == Catch::Approx(2.0f));
+	CHECK(sun().G == Catch::Approx(1.4f));
+	CHECK(sun().B == 0.0f);
+	CHECK_FALSE(tint({std::numeric_limits<float>::quiet_NaN(), 1.0f, 1.0f}));
+	engine::core::Color3 shown;
+	REQUIRE(store.GetProperty(lighting, Name("SunColor"), &shown, sizeof(shown)));
+	CHECK(shown == engine::core::Color3{1.0f, 0.7f, 0.0f});
 }
 
 TEST_CASE("a server-scoped service and everything under it is hidden from clients", "[scene][services]") {

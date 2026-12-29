@@ -20,6 +20,7 @@
 #include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
+#include <engine/scene/environment/SunShadows.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 
 #include <array>
@@ -98,6 +99,9 @@ namespace engine::scene {
 
 		// Screen-space reflections, from `Lighting.ScreenSpaceReflections`.
 		ScreenSpaceReflectionsQuality ScreenSpaceReflections = ScreenSpaceReflectionsQuality::Off;
+
+		// How far and how finely the sun's shade is drawn.
+		SunShadowSettings SunShadows;
 
 		// Passes a script added over the lit image, in order.
 		std::array<ResolvedPass, MAX_RENDER_PASSES> Passes{};

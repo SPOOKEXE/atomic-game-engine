@@ -86,6 +86,7 @@
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/RaytraceOptions.hpp>
+#include <engine/scene/environment/SunShadows.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/environment/UpscaleOptions.hpp>
@@ -3759,6 +3760,11 @@ namespace engine::scene {
 		 "Resource: the upscaling the scripts of a joined machine set for that machine alone, before the one "
 		 "the server sends. Never saved or replicated.",
 		 true},
+		{"scene.SunShadowSettings",
+		 "On `Lighting`: how far the picture is searched towards the sun for small shade, how much of the "
+		 "sun hollows lose, and how far off plants cast; a service without one has the defaults."},
+		{"scene.SunTintSettings",
+		 "On `Lighting`: the colour the sun's light is multiplied by; a service without one is white."},
 		{"scene.LocalLighting",
 		 "Resource: the ambient light, brightness, hour and latitude the scripts of a joined machine set for "
 		 "that machine alone, each kept until the server changes the same field. Never saved or replicated.",
@@ -4792,6 +4798,8 @@ namespace engine::scene {
 		// Appended for the same reason: how the picture is upscaled.
 		RegisterUpscaleOptionsComponent();
 		RegisterUnsaved<LocalUpscaleOptions>("scene.LocalUpscaleOptions");
+		// Appended for the same reason: how far the sun's shade is drawn, and its colour.
+		RegisterSunComponents();
 		// Appended for the same reason: the islands of the ground.
 		RegisterTerrainIslandComponent();
 	}
