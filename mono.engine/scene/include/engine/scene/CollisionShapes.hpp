@@ -106,7 +106,7 @@ namespace engine::scene {
 		//
 		// **Static colliders hold pointers to the shapes.** A row that comes or goes
 		// moves none of them, so a ray asked between the arrival of a mesh and the next
-		// step does not read a freed one. See `ReleaseReplaced` for a row set again.
+		// step does not read a freed one. See `ReleaseReplaced` for a row set again or gone.
 		//@{
 		std::deque<HullRow> Hulls;
 		std::deque<MeshRow> Meshes;
@@ -163,8 +163,8 @@ namespace engine::scene {
 		// which is a decision a default here would have taken away.
 		//
 		// @param name The name to resolve.
-		// @return A pointer good until the name is forgotten or, once it was set again,
-		//         until `ReleaseReplaced`. `nullptr` when there is none.
+		// @return A pointer good until `ReleaseReplaced`, once the name was set again or
+		//         forgotten. `nullptr` when there is none.
 		const collision::ConvexHull *FindHull(core::Name name) const;
 
 		// The triangle mesh under a name, or nothing. See `FindHull`.
@@ -176,8 +176,8 @@ namespace engine::scene {
 		// The compound under a name, or nothing. See `FindHull`.
 		//
 		// @param name The name to resolve.
-		// @return A pointer good until the name is forgotten or its next `SetMesh`,
-		//         or `nullptr`.
+		// @return A pointer as `FindHull` gives it, or `nullptr`. The next `SetMesh`
+		//         forgets the compound.
 		// @since v0.27
 		const collision::CompoundHull *FindCompound(core::Name name) const;
 
@@ -206,9 +206,9 @@ namespace engine::scene {
 		// @since v0.19
 		void Forget(core::Name name);
 
-		// Lets go of the shapes that `SetHull` and the others put another in the place
-		// of, which are kept because a static collider may still point to them. Call it
-		// once nothing does.
+		// Lets go of the shapes that were forgotten or had another put in their place,
+		// which are kept because a static collider may still point to them. Call it once
+		// nothing does.
 		// @since v0.28
 		//@{
 		bool HoldsReplaced() const {

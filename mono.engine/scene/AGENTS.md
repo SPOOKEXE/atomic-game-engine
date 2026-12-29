@@ -68,6 +68,8 @@ The build cannot refuse most of these, so they are conventions.
 - The arrays of an `EditableMesh` are `core::SharedArray`: worlds that commit one
   prepared mesh hold its bytes once. Write through `Edit()`, once for a loop, and
   never keep the pointer of a read past a write.
+- The first collision shape of an editable mesh is shared by the worlds of a process
+  (`ShareCollision`), and one that replaces it is the world's own.
 - `CollisionShapes` and `MeshCatalogue` are registered with an empty writer:
   `Store::Save` refuses a resource with none, and a receiver derives them from
   its own content. Never send a derived shape or count.
@@ -166,7 +168,8 @@ The build cannot refuse most of these, so they are conventions.
 - A tag filter is typed as names and stored as a mask. Build the mask in a local
   and assign it once.
 - `Rendered` is derived by a sweep and not kept up at each write, because
-  ancestry is not local. `SyncRendered` skips on component revisions and counts.
+  ancestry is not local. `SyncRendered` skips on component revisions, and
+  otherwise reads only the rows a `MembershipJournal` lists.
   It must not hash every row on a steady frame.
 - `KeepLoaded` drops a part whose named mesh has not arrived and keeps one that
   names none, which is the cube. Rules on what reaches a draw call live here,

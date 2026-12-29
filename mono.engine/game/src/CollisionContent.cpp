@@ -1,5 +1,6 @@
 #include <engine/assets/Builtin.hpp>
 #include <engine/assets/ChunkStore.hpp>
+#include <engine/assets/ContentHash.hpp>
 #include <engine/assets/DeliveryProfile.hpp>
 #include <engine/assets/Manifest.hpp>
 #include <engine/assets/Mesh.hpp>
@@ -8,8 +9,10 @@
 #include <engine/collision/TriangleMesh.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/core/Metrics.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/CollisionContent.hpp>
+#include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 
@@ -20,7 +23,9 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -82,6 +87,83 @@ namespace engine::game {
 			return collision::BuildConvexHull(proxy);
 		}
 
+		// The shapes of the meshes some table of this process still holds, by what they
+		// were baked from.
+		//
+		// A bake is a pure function of the points and the triangles, so an answer from
+		// here is the bytes a new bake gives, and which world or which name asked first
+		// changes nothing. The key is a digest nobody can make a second mesh for, or one
+		// game's content could choose another's collider. It keeps nothing alive: a mesh
+		// no table has any more is baked again.
+		class BakedShapes {
+		  public:
+			// Bakes into `into`, or hands over what is there. On any thread.
+			void
+			Add(scene::CollisionShapes &into,
+				core::Name name,
+				std::span<const core::Vector3> points,
+				std::span<const uint32_t> indices) {
+				const assets::ContentHash key = KeyOf(points, indices);
+				{
+					const std::lock_guard lock(Guard);
+					if (const auto found = Held.find(key); found != Held.end()) {
+						auto hull = found->second.Hull.lock();
+						auto mesh = found->second.Mesh.lock();
+						if (hull != nullptr && mesh != nullptr) {
+							into.SetHull(name, std::move(hull));
+							into.SetMesh(name, std::move(mesh));
+							core::Metrics::Count("content.collision.shared", 1);
+							return;
+						}
+					}
+				}
+				// Outside the lock, so meshes bake side by side. Two threads with one mesh
+				// both bake it, to the same bytes.
+				scene::CollisionShapes baked;
+				scene::BakeCollisionShapes(baked, name, points, indices);
+				const auto *hull = baked.HullRowOf(name);
+				const auto *mesh = baked.MeshRowOf(name);
+				if (hull == nullptr || mesh == nullptr) return;
+				into.SetHull(name, hull->Shape);
+				into.SetMesh(name, mesh->Shape);
+				const std::lock_guard lock(Guard);
+				if (Held.size() >= Tidy) {
+					std::erase_if(Held, [](const auto &entry) {
+						return entry.second.Hull.expired() || entry.second.Mesh.expired();
+					});
+					Tidy = std::max<size_t>(256, 2 * Held.size());
+				}
+				Held.insert_or_assign(key, Entry{hull->Shape, mesh->Shape});
+			}
+
+		  private:
+			struct Entry {
+				std::weak_ptr<const collision::ConvexHull> Hull;
+				std::weak_ptr<const collision::TriangleMesh> Mesh;
+			};
+
+			static assets::ContentHash
+			KeyOf(std::span<const core::Vector3> points, std::span<const uint32_t> indices) {
+				static_assert(sizeof(core::Vector3) == 3 * sizeof(float));
+				const uint64_t counts[2] = {points.size(), indices.size()};
+				assets::Hasher hasher;
+				hasher.Update(std::as_bytes(std::span(counts)));
+				hasher.Update(std::as_bytes(points));
+				hasher.Update(std::as_bytes(indices));
+				return hasher.Finish();
+			}
+
+			std::mutex Guard;
+			std::map<assets::ContentHash, Entry> Held;
+			// How many entries there may be before the dead ones go.
+			size_t Tidy = 256;
+		};
+
+		BakedShapes &Baked() {
+			static BakedShapes shapes;
+			return shapes;
+		}
+
 		// The world's table, or an empty one. The caller writes it back.
 		scene::CollisionShapes Held(ecs::Store &store) {
 			if (const scene::CollisionShapes *held = scene::CollisionShapesOf(store)) {
@@ -111,13 +193,13 @@ namespace engine::game {
 			return;
 		}
 
-		// **Through `scene::BakeCollisionShapes`, which is the one place either
+		// **By `scene::BakeCollisionShapes` in the end, the one place either
 		// shape is built.** A script that builds a mesh at run time bakes the
 		// same two out of the same arrays - see
 		// `scene::RefreshEditableMeshCollision` - and a second copy of
 		// "quickhull the points, then soup the triangles" is two places for the
 		// two paths to disagree about tolerance or winding.
-		scene::BakeCollisionShapes(into, name, PositionsOf(mesh), mesh.Indices);
+		Baked().Add(into, name, PositionsOf(mesh), mesh.Indices);
 	}
 
 	bool AddCollisionShapes(scene::CollisionShapes &into, core::Name name, std::span<const std::byte> bytes) {
@@ -141,14 +223,14 @@ namespace engine::game {
 		// happens on the first thread that asks rather than during static
 		// initialisation, where the order between translation units is nobody's
 		// to control.
-		struct Baked {
+		struct Builtin {
 			core::Name Name;
-			collision::ConvexHull Hull;
-			collision::TriangleMesh Mesh;
+			std::shared_ptr<const collision::ConvexHull> Hull;
+			std::shared_ptr<const collision::TriangleMesh> Mesh;
 		};
 
-		static const std::vector<Baked> BUILTINS = [] {
-			std::vector<Baked> baked;
+		static const std::vector<Builtin> BUILTINS = [] {
+			std::vector<Builtin> baked;
 			baked.reserve(assets::BUILTIN_MESH_COUNT);
 
 			for (uint8_t index = 0; index < assets::BUILTIN_MESH_COUNT; index++) {
@@ -157,19 +239,23 @@ namespace engine::game {
 				const std::vector<core::Vector3> points = PositionsOf(mesh);
 
 				baked.push_back(
-					Baked{
+					Builtin{
 						core::Name(assets::BuiltinName(which)),
-						which == assets::BuiltinMesh::Sphere
-							? BuiltinSphereHull(points, (mesh.Minimum + mesh.Maximum) * 0.5f)
-							: collision::BuildConvexHull(points),
-						collision::BuildTriangleMesh(points, mesh.Indices),
+						std::make_shared<collision::ConvexHull>(
+							which == assets::BuiltinMesh::Sphere
+								? BuiltinSphereHull(points, (mesh.Minimum + mesh.Maximum) * 0.5f)
+								: collision::BuildConvexHull(points)
+						),
+						std::make_shared<collision::TriangleMesh>(
+							collision::BuildTriangleMesh(points, mesh.Indices)
+						),
 					}
 				);
 			}
 			return baked;
 		}();
 
-		for (const Baked &builtin : BUILTINS) {
+		for (const Builtin &builtin : BUILTINS) {
 			into.SetHull(builtin.Name, builtin.Hull);
 			into.SetMesh(builtin.Name, builtin.Mesh);
 		}
@@ -206,18 +292,27 @@ namespace engine::game {
 		return baked;
 	}
 
+	namespace {
+		// Gives `into` the shapes of `from`, which both hold after that.
+		void AddRows(scene::CollisionShapes &into, const scene::CollisionShapes &from) {
+			for (const scene::CollisionShapes::HullRow &row : from.Hulls) {
+				into.SetHull(row.Name, row.Shape);
+			}
+			for (const scene::CollisionShapes::MeshRow &row : from.Meshes) {
+				into.SetMesh(row.Name, row.Shape);
+			}
+			// After the meshes, because a new mesh drops the compound split from the
+			// one before it.
+			for (const scene::CollisionShapes::CompoundRow &row : from.Compounds) {
+				into.SetCompound(row.Name, row.Shape);
+			}
+		}
+	}
+
 	void MergeCollisionShapes(scene::CollisionShapes &into, const scene::CollisionShapes &from) {
-		for (const scene::CollisionShapes::HullRow &row : from.Hulls) {
-			into.SetHull(row.Name, row.Shape);
-		}
-		for (const scene::CollisionShapes::MeshRow &row : from.Meshes) {
-			into.SetMesh(row.Name, row.Shape);
-		}
-		// After the meshes, because a new mesh drops the compound split from the
-		// one before it.
-		for (const scene::CollisionShapes::CompoundRow &row : from.Compounds) {
-			into.SetCompound(row.Name, row.Shape);
-		}
+		AddRows(into, from);
+		// No collider points into a table that is in no world.
+		into.ReleaseReplaced();
 	}
 
 	void RecordBuiltinCollisionShapes(ecs::Store &store) {
@@ -227,9 +322,15 @@ namespace engine::game {
 	}
 
 	void MergeCollisionShapes(ecs::Store &store, const scene::CollisionShapes &shapes) {
-		// In place: a client calls this for each mesh that arrives, and a copy holds every mesh so far.
+		// In place: a client calls this for each mesh that arrives, and a copy walks every mesh so far.
 		if (!store.HasResource<scene::CollisionShapes>()) store.SetResource(scene::CollisionShapes{});
-		MergeCollisionShapes(*store.ResourceMutable<scene::CollisionShapes>(), shapes);
+		scene::CollisionShapes &held = *store.ResourceMutable<scene::CollisionShapes>();
+		const uint64_t before = held.Edition();
+		AddRows(held, shapes);
+		// A world prepared again already has all of them.
+		if (held.Edition() == before) return;
+		// Physics lets go of what was replaced once its index was built again.
+		if (!physics::HasPhysicsWorld(store)) held.ReleaseReplaced();
 		// A static part that was there before its mesh stands in the index as its box.
 		physics::MarkCollisionShapesChanged(store);
 	}
@@ -237,25 +338,32 @@ namespace engine::game {
 	ArrivingCollision::ArrivingCollision()
 		: Scope("content.collision", parallel::TaskLane::Background, core::ProfileCategory::Assets) {}
 
-	void ArrivingCollision::Bake(core::Name name, const assets::MeshData &mesh) {
-		if (!name.IsValid() || mesh.Vertices.empty()) return;
-		Baking.push_back(
-			Scope.Start("mesh collision", [name, points = PositionsOf(mesh), indices = mesh.Indices] {
-				auto baked = std::make_shared<scene::CollisionShapes>();
-				scene::BakeCollisionShapes(*baked, name, points, indices);
-				return std::shared_ptr<const scene::CollisionShapes>(std::move(baked));
-			})
-		);
+	void ArrivingCollision::Bake(core::Name name, std::shared_ptr<const assets::MeshData> mesh) {
+		if (!name.IsValid() || mesh == nullptr || mesh->Vertices.empty()) return;
+		auto bake = [name, mesh = std::move(mesh)] {
+			auto baked = std::make_shared<scene::CollisionShapes>();
+			AddCollisionShapes(*baked, name, *mesh);
+			return std::shared_ptr<const scene::CollisionShapes>(std::move(baked));
+		};
+		Baking.push_back(Entry{name, Scope.Start("mesh collision", std::move(bake))});
+	}
+
+	void ArrivingCollision::Forget(core::Name name) {
+		for (Entry &entry : Baking)
+			if (entry.Name == name) entry.Name = {};
 	}
 
 	size_t ArrivingCollision::Collect(const std::function<void(const scene::CollisionShapes &)> &give) {
 		if (Baking.empty()) return 0;
 		Scope.Poll();
 		size_t given = 0;
-		for (; !Baking.empty() && Baking.front().Ready(); ++given) {
-			const auto baked = Baking.front().Take();
+		while (!Baking.empty() && Baking.front().Shapes.Ready()) {
+			const bool wanted = Baking.front().Name.IsValid();
+			const auto baked = Baking.front().Shapes.Take();
 			Baking.pop_front();
+			if (!wanted) continue;
 			give(*baked);
+			given++;
 		}
 		return given;
 	}

@@ -154,6 +154,7 @@ namespace engine::game {
 	// The many-worlds path: bake once with the `Add` functions, merge into each
 	// world as it is created. Names in `shapes` win, per `SetHull`. Tells physics,
 	// so static parts that waited for their mesh have its shape from the next step.
+	// The worlds share the shapes and copy none.
 	//
 	// @param store  The world.
 	// @param shapes The table.
@@ -174,8 +175,13 @@ namespace engine::game {
 	  public:
 		ArrivingCollision();
 
-		// Starts baking one mesh, per `AddCollisionShapes`. Copies what it needs.
-		void Bake(core::Name name, const assets::MeshData &mesh);
+		// Starts baking one mesh, per `AddCollisionShapes`, and keeps it until it is
+		// done. Nobody may write to it.
+		void Bake(core::Name name, std::shared_ptr<const assets::MeshData> mesh);
+
+		// Drops what is still baked for a name, for a host that has its shapes from
+		// somewhere else by now. It is never handed over.
+		void Forget(core::Name name);
 
 		// Hands over what is ready, one mesh a call. A mesh waits for those before it,
 		// so the newer of two under one name is the one that stays.
@@ -184,13 +190,18 @@ namespace engine::game {
 		// @return How many meshes were handed over.
 		size_t Collect(const std::function<void(const scene::CollisionShapes &)> &give);
 
-		// How many meshes are not handed over yet.
+		// How many bakes have not ended yet, or not been collected.
 		size_t Waiting() const {
 			return Baking.size();
 		}
 
 	  private:
-		std::deque<parallel::Arrival<std::shared_ptr<const scene::CollisionShapes>>> Baking;
+		struct Entry {
+			// Not valid once it was forgotten.
+			core::Name Name;
+			parallel::Arrival<std::shared_ptr<const scene::CollisionShapes>> Shapes;
+		};
+		std::deque<Entry> Baking;
 		parallel::TaskScope Scope;
 	};
 }

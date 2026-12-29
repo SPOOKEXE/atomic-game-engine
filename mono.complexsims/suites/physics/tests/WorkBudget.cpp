@@ -37,6 +37,7 @@
 #include <array>
 #include <cstddef>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -420,8 +421,8 @@ TEST_CASE(
 	"a static mesh collider resolves its shape again after a bake outside the tick", "[physics][work-budget]"
 ) {
 	// Studio bakes the shapes of the world it shows between ticks. The static index
-	// holds pointers into the shape table, and a table put in the place of another
-	// moves every row: Terrain in Play crashed in the narrow phase.
+	// holds pointers to the shapes of the table, and a bake may put another shape in
+	// the place of one: Terrain in Play crashed in the narrow phase.
 	ecs::Store store("work.outside-bake");
 	PreparePhysicsWorld(store);
 	scene::EditableMesh mesh;
@@ -451,16 +452,38 @@ TEST_CASE(
 	REQUIRE(before != nullptr);
 	REQUIRE(held() == before);
 
-	// More shapes leave the row where it is. A copy of the table in its place moves it.
+	// Neither more shapes nor a copy of the table in its place move a shape.
 	scene::CollisionShapes *shapes = store.ResourceMutable<scene::CollisionShapes>();
 	for (int extra = 0; extra < 1000; ++extra)
 		shapes->SetMesh(core::Name("outside-bake-" + std::to_string(extra)), collision::TriangleMesh{});
 	REQUIRE(shapes->FindMesh(collider.Geometry) == before);
 	store.SetResource(scene::CollisionShapes(*shapes));
-	REQUIRE(scene::CollisionShapesOf(store)->FindMesh(collider.Geometry) != before);
+	shapes = store.ResourceMutable<scene::CollisionShapes>();
+	REQUIRE(shapes->FindMesh(collider.Geometry) == before);
+
+	// Another shape under the name has another address, and the index keeps a good one
+	// until it is built again.
+	shapes->SetMesh(collider.Geometry, std::make_shared<const collision::TriangleMesh>(*before));
+	const std::weak_ptr<const collision::TriangleMesh> second = shapes->MeshRowOf(collider.Geometry)->Shape;
+	REQUIRE(shapes->FindMesh(collider.Geometry) != before);
+	CHECK(shapes->HoldsReplaced());
+	CHECK(held() == before);
 	MarkCollisionShapesChanged(store);
 	REQUIRE_NOTHROW(scheduler.Tick(store, TICK));
+	REQUIRE(scene::CollisionShapesOf(store)->FindMesh(collider.Geometry) == second.lock().get());
+	CHECK(held() == second.lock().get());
+	REQUIRE_NOTHROW(scheduler.Tick(store, TICK));
+	CHECK_FALSE(scene::CollisionShapesOf(store)->HoldsReplaced());
+
+	// So does a shape that is forgotten, and it goes once the index is without it.
+	store.ResourceMutable<scene::CollisionShapes>()->Forget(collider.Geometry);
+	MarkCollisionShapesChanged(store);
+	REQUIRE_FALSE(second.expired());
+	CHECK(held() == second.lock().get());
+	REQUIRE_NOTHROW(scheduler.Tick(store, TICK));
 	CHECK(held() == scene::CollisionShapesOf(store)->FindMesh(collider.Geometry));
+	REQUIRE_NOTHROW(scheduler.Tick(store, TICK));
+	CHECK(second.expired());
 }
 
 TEST_CASE("a large static mesh collider collides through cells cut at run time", "[physics][work-budget]") {

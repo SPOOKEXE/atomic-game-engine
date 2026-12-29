@@ -1,6 +1,7 @@
 #include <engine/collision/TriangleMesh.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
+#include <engine/core/Profiling.hpp>
 
 #include <algorithm>
 #include <array>
@@ -51,6 +52,7 @@ namespace engine::collision {
 
 	TriangleMesh
 	BuildTriangleMesh(std::span<const core::Vector3> vertices, std::span<const uint32_t> indices) {
+		ENGINE_PROFILE("collision mesh build");
 		TriangleMesh mesh;
 		mesh.Vertices.assign(vertices.begin(), vertices.end());
 

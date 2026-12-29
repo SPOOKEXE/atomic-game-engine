@@ -6,11 +6,12 @@
 #include <engine/core/Profiling.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace engine::collision {
@@ -38,9 +39,8 @@ namespace engine::collision {
 			core::Vector3 Normal;
 			float Offset = 0.0f;
 
-			// Whether this facet is still part of the hull. Facets are retired
-			// rather than erased, because every other facet is referred to by
-			// index and compacting the array would invalidate all of them.
+			// Whether the point that is being added leaves this facet in the hull. The
+			// others go before the next point, which is tested against every facet.
 			bool Live = true;
 		};
 
@@ -108,12 +108,12 @@ namespace engine::collision {
 		// **Clamped rather than trusted to fit.** The input is finite, which is
 		// not the same as small: a coordinate of 1e38 divided by a weld of 1e-4
 		// is 1e42, and converting that to an integer is undefined behaviour
-		// rather than a large number. The clamp is monotone, so two coordinates
-		// that were within one cell of each other still are - which is the only
+		// rather than a large number. The clamp is monotone, so a coordinate
+		// between two others is in a cell between theirs - which is the only
 		// property the neighbour search needs.
-		int64_t CellOf(float value, double inverse) {
+		int64_t CellOf(double value, double inverse) {
 			constexpr double LIMIT = 4.0e18;
-			const double scaled = std::floor(static_cast<double>(value) * inverse);
+			const double scaled = std::floor(value * inverse);
 			return static_cast<int64_t>(std::clamp(scaled, -LIMIT, LIMIT));
 		}
 
@@ -127,17 +127,58 @@ namespace engine::collision {
 			}
 		};
 
-		struct CellHash {
-			size_t operator()(const Cell &cell) const noexcept {
-				// Three odd multipliers and a fold, which is enough separation
-				// for coordinates that are almost always small integers near
-				// each other - the case a plain xor collides hardest on.
-				const uint64_t mixed = static_cast<uint64_t>(cell.X) * 0x9E3779B97F4A7C15ull ^
-									   static_cast<uint64_t>(cell.Y) * 0xC2B2AE3D27D4EB4Full ^
-									   static_cast<uint64_t>(cell.Z) * 0x165667B19E3779F9ull;
-				return static_cast<size_t>(mixed ^ (mixed >> 29));
+		// Kept points by the cell they are in, chained through two flat arrays.
+		//
+		// Cells that share a bucket share its chain, and nobody asks which is which:
+		// a point within the weld distance is a duplicate whatever cell it is in.
+		class WeldGrid {
+		  public:
+			explicit WeldGrid(size_t points)
+				: Heads(std::bit_ceil(std::max<size_t>(points, 2)), NOBODY),
+				  Shift(64 - std::countr_zero(Heads.size())) {
+				Next.reserve(points);
 			}
+
+			// Whether a point of this cell, or of its bucket, is within the weld distance.
+			bool Holds(
+				const Cell &cell,
+				std::span<const core::Vector3> kept,
+				const core::Vector3 &point,
+				float squared
+			) const {
+				for (uint32_t at = Heads[BucketOf(cell)]; at != NOBODY; at = Next[at])
+					if ((kept[at] - point).MagnitudeSquared() <= squared) return true;
+				return false;
+			}
+
+			// Adds the point that is kept next.
+			void Add(const Cell &cell) {
+				uint32_t &head = Heads[BucketOf(cell)];
+				Next.push_back(std::exchange(head, static_cast<uint32_t>(Next.size())));
+			}
+
+		  private:
+			static constexpr uint32_t NOBODY = std::numeric_limits<uint32_t>::max();
+
+			// The high bits of a second product: a model on a grid of its own has cells
+			// that are all multiples of some power of two, whose low bits say nothing.
+			size_t BucketOf(const Cell &cell) const {
+				uint64_t mixed = static_cast<uint64_t>(cell.X) * 0x9E3779B97F4A7C15ull ^
+								 static_cast<uint64_t>(cell.Y) * 0xC2B2AE3D27D4EB4Full ^
+								 static_cast<uint64_t>(cell.Z) * 0x165667B19E3779F9ull;
+				mixed ^= mixed >> 32;
+				return static_cast<size_t>((mixed * 0x9E3779B97F4A7C15ull) >> Shift);
+			}
+
+			std::vector<uint32_t> Heads;
+			std::vector<uint32_t> Next;
+			int Shift;
 		};
+
+		// How many weld distances a cell of the weld grid is across. Wide enough that
+		// half the points along an axis look in one cell, and narrow enough that a model
+		// a few welds in size does not put all its points in one.
+		constexpr double WELD_CELL = 4.0;
 
 		// The input with non-finite points dropped and coincident ones welded.
 		//
@@ -154,9 +195,9 @@ namespace engine::collision {
 		// applies to the finished hull, not to the welded set - so a thirty
 		// thousand vertex character was four hundred and fifty million distance
 		// tests, measured at 111 ms in `release` inside the frame the mesh
-		// arrived in. Cells are exactly one weld across, so every point within
-		// the weld distance is in this point's cell or one of its twenty-six
-		// neighbours, and the answer is identical to the scan's: the test is an
+		// arrived in. Cells are `WELD_CELL` welds across, so what is within the weld
+		// distance is in this point's cell, or in the next one along an axis when the
+		// point is that close to its side. The answer is the scan's: the test is an
 		// existence test, so which candidate matches first cannot change it.
 		std::vector<core::Vector3> Distinct(std::span<const core::Vector3> points, float weld) {
 			ENGINE_PROFILE("collision hull weld");
@@ -199,14 +240,10 @@ namespace engine::collision {
 				return kept;
 			}
 
-			const double inverse = 1.0 / static_cast<double>(weld);
-			constexpr size_t noPoint = std::numeric_limits<size_t>::max();
-			std::unordered_map<Cell, size_t, CellHash> grid;
-			grid.reserve(points.size());
-			// Cell chains share one temporary buffer; matching is an existence
-			// test, so reversing members preserves the first kept representative.
-			std::vector<size_t> next;
-			next.reserve(points.size());
+			const double inverse = 1.0 / (WELD_CELL * static_cast<double>(weld));
+			// A little more than the weld, because the distance test rounds.
+			const double reach = 1.001 * static_cast<double>(weld);
+			WeldGrid grid(points.size());
 
 			for (const core::Vector3 &point : points) {
 				if (!Finite(point)) {
@@ -214,30 +251,30 @@ namespace engine::collision {
 					continue;
 				}
 
+				// Its own cell first, where the copies of a split vertex are.
 				const Cell home{CellOf(point.X, inverse), CellOf(point.Y, inverse), CellOf(point.Z, inverse)};
-
-				bool duplicate = false;
-				for (int64_t x = -1; x <= 1 && !duplicate; x++) {
-					for (int64_t y = -1; y <= 1 && !duplicate; y++) {
-						for (int64_t z = -1; z <= 1 && !duplicate; z++) {
-							const auto found = grid.find(Cell{home.X + x, home.Y + y, home.Z + z});
-							if (found == grid.end()) {
-								continue;
+				bool duplicate = grid.Holds(home, kept, point, squared);
+				if (!duplicate) {
+					const Cell low{
+						CellOf(point.X - reach, inverse),
+						CellOf(point.Y - reach, inverse),
+						CellOf(point.Z - reach, inverse),
+					};
+					const Cell high{
+						CellOf(point.X + reach, inverse),
+						CellOf(point.Y + reach, inverse),
+						CellOf(point.Z + reach, inverse),
+					};
+					for (int64_t x = low.X; x <= high.X && !duplicate; x++)
+						for (int64_t y = low.Y; y <= high.Y && !duplicate; y++)
+							for (int64_t z = low.Z; z <= high.Z && !duplicate; z++) {
+								const Cell cell{x, y, z};
+								duplicate = cell != home && grid.Holds(cell, kept, point, squared);
 							}
-							for (size_t index = found->second; index != noPoint; index = next[index]) {
-								if ((kept[index] - point).MagnitudeSquared() <= squared) {
-									duplicate = true;
-									break;
-								}
-							}
-						}
-					}
 				}
 
 				if (!duplicate) {
-					const auto cell = grid.try_emplace(home, noPoint).first;
-					next.push_back(cell->second);
-					cell->second = kept.size();
+					grid.Add(home);
 					kept.push_back(point);
 				}
 			}
@@ -374,7 +411,7 @@ namespace engine::collision {
 		constexpr float LEAK_SHARE = 0.001f;
 
 		// Whether every point up to `reached`, and every seed corner, is still behind
-		// every live facet.
+		// every facet.
 		//
 		// A sliver can tilt without facing the inside. The hull it cuts off is closed
 		// and looks right, and only the points themselves tell.
@@ -387,9 +424,6 @@ namespace engine::collision {
 		) {
 			ENGINE_PROFILE("collision hull check");
 			for (const Facet &facet : facets) {
-				if (!facet.Live) {
-					continue;
-				}
 				for (const core::Vector3 &point : distinct.first(reached)) {
 					if (Above(facet, point) > limit) {
 						return false;
@@ -459,7 +493,7 @@ namespace engine::collision {
 
 				visible.clear();
 				for (size_t facet = 0; facet < facets.size(); facet++) {
-					if (facets[facet].Live && Above(facets[facet], point) > epsilon) {
+					if (Above(facets[facet], point) > epsilon) {
 						visible.push_back(static_cast<uint32_t>(facet));
 					}
 				}
@@ -528,6 +562,8 @@ namespace engine::collision {
 						return 0;
 					}
 				}
+				// In place, so the rest keep their order and the hull its bytes.
+				std::erase_if(facets, [](const Facet &facet) { return !facet.Live; });
 
 				inside[index] = true;
 				corners++;
@@ -561,7 +597,7 @@ namespace engine::collision {
 			return facets;
 		}
 
-		// Turns the live facets into faces, merging ones that share a plane.
+		// Turns the facets into faces, merging ones that share a plane.
 		//
 		// **Merged by walking each face's boundary rather than by re-triangulating
 		// a point set.** A merged group's outline is the edges that appear once
@@ -593,7 +629,7 @@ namespace engine::collision {
 			};
 
 			for (size_t index = 0; index < facets.size(); index++) {
-				if (!facets[index].Live || taken[index]) {
+				if (taken[index]) {
 					continue;
 				}
 
@@ -605,7 +641,7 @@ namespace engine::collision {
 				taken[index] = true;
 
 				for (size_t other = index + 1; other < facets.size(); other++) {
-					if (!facets[other].Live || taken[other]) {
+					if (taken[other]) {
 						continue;
 					}
 					if (facets[other].Normal.Dot(facets[index].Normal) < 1.0f - tolerance) {
@@ -769,7 +805,7 @@ namespace engine::collision {
 			return hull;
 		}
 
-		// The hull's points are the ones its live facets name, in first-use
+		// The hull's points are the ones its facets name, in first-use
 		// order - so the array is compact and the indices below refer to it
 		// rather than to the welded cloud.
 		std::vector<uint32_t> slotOf;
@@ -777,9 +813,6 @@ namespace engine::collision {
 			ENGINE_PROFILE("collision hull remap");
 			slotOf = std::vector<uint32_t>(distinct.size(), UINT32_MAX);
 			for (Facet &facet : facets) {
-				if (!facet.Live) {
-					continue;
-				}
 				for (uint32_t &corner : facet.Vertex) {
 					if (slotOf[corner] == UINT32_MAX) {
 						slotOf[corner] = static_cast<uint32_t>(hull.Points.size());

@@ -435,6 +435,53 @@ TEST_CASE("a run-time mesh's collision follows what its colliders ask for", "[sc
 	CHECK(engine::scene::RefreshEditableMeshCollision(store) == 0);
 }
 
+TEST_CASE("worlds with one mesh hold its collision once until one edits it", "[scene][editablemesh]") {
+	engine::scene::RegisterSceneComponents();
+
+	Store server("editablemesh.collision.server"), client("editablemesh.collision.client");
+	(void)client.Create();
+	const auto shapeOf = [](Store &store, Entity mesh) {
+		return engine::scene::CollisionShapesOf(store)->FindMesh(EditableMeshContentName(store, mesh));
+	};
+	const Entity first = MakeQuad(server), second = MakeQuad(client), third = MakeQuad(client);
+	DemandMeshCollision(server, first, engine::scene::ShapeKind::Hull);
+	DemandMeshCollision(client, second, engine::scene::ShapeKind::Hull);
+	DemandMeshCollision(client, third);
+	REQUIRE(engine::scene::RefreshEditableMeshCollision(server) == 1);
+	REQUIRE(engine::scene::RefreshEditableMeshCollision(client) == 2);
+
+	const auto *shared = shapeOf(server, first);
+	REQUIRE(shared != nullptr);
+	CHECK(shapeOf(client, second) == shared);
+	CHECK(shapeOf(client, third) == shared);
+	const auto hullOf = [](Store &store, Entity mesh) {
+		return engine::scene::CollisionShapesOf(store)->FindHull(EditableMeshContentName(store, mesh));
+	};
+	REQUIRE(hullOf(server, first) != nullptr);
+	CHECK(hullOf(client, second) == hullOf(server, first));
+	CHECK(hullOf(client, third) == nullptr);
+
+	// The shared shape is the one a build of the arrays gives.
+	const EditableMesh *source = server.Get<EditableMesh>(first);
+	const auto alone = engine::collision::BuildTriangleMesh(source->Positions, source->Indices);
+	CHECK(shared->Vertices == alone.Vertices);
+	CHECK(shared->Indices == alone.Indices);
+	CHECK(shared->HierarchyTriangles == alone.HierarchyTriangles);
+
+	// An edit is of one world only, and the next one is made in the same place.
+	REQUIRE(SetVertexPosition(client, second, 0, Vector3{-9.0f, 0.0f, -9.0f}));
+	REQUIRE(engine::scene::RefreshEditableMeshCollision(client) == 1);
+	const auto *own = shapeOf(client, second);
+	CHECK(own != shared);
+	CHECK(own->Vertices[0].X == -9.0f);
+	CHECK(shapeOf(server, first) == shared);
+	CHECK(shared->Vertices[0].X != -9.0f);
+	CHECK(shapeOf(client, third) == shared);
+	REQUIRE(SetVertexPosition(client, second, 0, Vector3{-8.0f, 0.0f, -8.0f}));
+	REQUIRE(engine::scene::RefreshEditableMeshCollision(client) == 1);
+	CHECK(shapeOf(client, second) == own);
+}
+
 TEST_CASE("a contact-only mesh collider is baked once a moving body comes near", "[scene][editablemesh]") {
 	engine::scene::RegisterSceneComponents();
 

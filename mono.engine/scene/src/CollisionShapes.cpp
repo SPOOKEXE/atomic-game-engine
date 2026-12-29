@@ -92,6 +92,9 @@ namespace engine::scene {
 		if (found == Index.end() || found->second.*kind == Places::NOWHERE) return;
 		const uint32_t place = std::exchange(found->second.*kind, Places::NOWHERE);
 		Elements -= ElementsOf(*rows[place].Shape) + 1;
+		// A static collider points to it until its index is built again, and a fast body
+		// is swept against that index before then.
+		Replaced.push_back(std::move(rows[place].Shape));
 		// The last row takes the gap: nothing depends on the order, and moving one row
 		// beats moving the tail.
 		if (place + 1 != rows.size()) {

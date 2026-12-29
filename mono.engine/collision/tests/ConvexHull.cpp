@@ -289,12 +289,12 @@ TEST_CASE("coincident points are welded before anything counts them", "[convexhu
 }
 
 TEST_CASE("a near-coincident pair welds across a cell boundary", "[convexhull]") {
-	// **The case the weld grid can get wrong and the scan could not.** Cells are
-	// one weld distance across, so two points closer together than that can
-	// still land in different cells - and a grid that only looked in its own
-	// cell would keep both. Each corner here is snapped onto a cell edge and its
-	// twin sits a quarter of a weld below it, which puts the pair in adjacent
-	// cells on two axes at once.
+	// **The case the weld grid can get wrong and the scan could not.** Two points
+	// closer together than the weld can still land in different cells, and a grid
+	// that only looked in its own would keep both. A cell is a whole number of welds
+	// across, so each corner here is snapped onto a weld line and its twin sits a
+	// quarter of a weld below it: whichever lines are cell edges, a pair on one is in
+	// two cells.
 	//
 	// A flat cloud is used deliberately: a coplanar set has no faces, so every
 	// surviving point is a corner and `Points.size()` is the welded count
@@ -321,6 +321,45 @@ TEST_CASE("a near-coincident pair welds across a cell boundary", "[convexhull]")
 
 	const ConvexHull hull = BuildConvexHull(pairs);
 	CHECK(hull.Points.size() == 4);
+}
+
+TEST_CASE("welding keeps the points a scan of every pair keeps", "[convexhull]") {
+	// Clumps of points a little nearer and a little further than the weld, on each
+	// side of zero and far from it, where a float has few digits left. Flat, so the
+	// hull's points are the welded ones, and few enough that none is cut.
+	const float weld = engine::collision::HULL_WELD_DISTANCE;
+	uint32_t state = 1;
+	const auto random = [&state] {
+		state = state * 1664525u + 1013904223u;
+		return static_cast<float>(state >> 8) / static_cast<float>(1u << 24) * 2.0f - 1.0f;
+	};
+	for (const float centre : {0.0f, -3.0f, 250.0f, -900.0f}) {
+		for (int flat = 0; flat < 3; flat++) {
+			std::vector<Vector3> cloud;
+			for (int index = 0; index < 400; index++) {
+				const float x = centre + (index % 2 == 0 ? 1.0f : -1.0f) + random() * weld * 1.5f;
+				const float y = centre + (index % 4 < 2 ? 1.0f : -1.0f) + random() * weld * 1.5f;
+				cloud.push_back(
+					flat == 0	? Vector3{0.0f, x, y}
+					: flat == 1 ? Vector3{x, 0.0f, y}
+								: Vector3{x, y, 0.0f}
+				);
+			}
+			std::vector<Vector3> scanned;
+			for (const Vector3 &point : cloud)
+				if (std::none_of(scanned.begin(), scanned.end(), [&](const Vector3 &seen) {
+						return (seen - point).MagnitudeSquared() <= weld * weld;
+					}))
+					scanned.push_back(point);
+			REQUIRE(scanned.size() > 4);
+			REQUIRE(scanned.size() <= MAXIMUM_HULL_POINTS);
+
+			const ConvexHull hull = BuildConvexHull(cloud);
+			INFO("centre " << centre << ", flat axis " << flat);
+			REQUIRE_FALSE(hull.Solid());
+			CHECK(hull.Points == scanned);
+		}
+	}
 }
 
 TEST_CASE("points past the weld distance are both kept", "[convexhull]") {

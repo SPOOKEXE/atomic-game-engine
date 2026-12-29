@@ -31,22 +31,26 @@ namespace engine::script {
 			return;
 		}
 
-		ENGINE_PROFILE_CAT("editable mesh prepare", core::ProfileCategory::Script);
+		{
+			ENGINE_PROFILE_CAT("editable mesh prepare", core::ProfileCategory::Script);
 
-		// One mesh is already a substantial unit of work. Two requests cross the
-		// measured job handover floor even for modest 4k-vertex terrain chunks;
-		// with several worlds, Universe's coarser dispatch owns the pool and each
-		// world runs this same batch inline on its assigned core.
-		parallel::Jobs::For(
-			Pending.size(),
-			1,
-			[this](size_t begin, size_t end) {
-				for (size_t index = begin; index < end; index++) {
-					Pending[index].Prepared = scene::PrepareEditableMesh(std::move(Pending[index].Geometry));
-				}
-			},
-			2
-		);
+			// One mesh is already a substantial unit of work. Two requests cross the
+			// measured job handover floor even for modest 4k-vertex terrain chunks;
+			// with several worlds, Universe's coarser dispatch owns the pool and each
+			// world runs this same batch inline on its assigned core.
+			parallel::Jobs::For(
+				Pending.size(),
+				1,
+				[this](size_t begin, size_t end) {
+					for (size_t index = begin; index < end; index++) {
+						Pending[index].Prepared =
+							scene::PrepareEditableMesh(std::move(Pending[index].Geometry));
+					}
+				},
+				2
+			);
+		}
+		ENGINE_PROFILE_CAT("editable mesh commit", core::ProfileCategory::Script);
 
 		std::sort(Pending.begin(), Pending.end(), [](const Request &left, const Request &right) {
 			return left.Ticket < right.Ticket;

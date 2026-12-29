@@ -1,5 +1,6 @@
 #include "editable/EditablePackingProperties.hpp"
 #include "editable/SavedBlob.hpp"
+#include "editable/SharedCollision.hpp"
 
 #include <engine/collision/ConvexHull.hpp>
 #include <engine/collision/TriangleMesh.hpp>
@@ -670,8 +671,13 @@ namespace engine::scene {
 			const EditableMesh *Source = nullptr;
 			bool WantsHull = false;
 			bool Split = false;
+			// Whether this is the first shape of the mesh here, which another world may
+			// have already. One that is edited is this world's alone from then on, and its
+			// shape is written over in place.
+			bool Arrival = false;
 			collision::TriangleMesh Mesh{};
 			collision::ConvexHull Hull{};
+			SharedCollision Shared{};
 		};
 		std::vector<CollisionBuild> builds;
 		std::vector<uint64_t> forgotten;
@@ -733,6 +739,7 @@ namespace engine::scene {
 					.Source = mesh,
 					.WantsHull = !waits && wish->Hulls != 0,
 					.Split = waits || EditableMeshSplitsCollision(store, instance, *mesh),
+					.Arrival = known == nullptr || known->Revision == std::numeric_limits<uint32_t>::max(),
 				}
 			);
 		}
@@ -749,6 +756,12 @@ namespace engine::scene {
 				[&builds](size_t begin, size_t end) {
 					for (size_t index = begin; index < end; index++) {
 						CollisionBuild &build = builds[index];
+						if (build.Arrival && !build.Split) {
+							build.Shared = ShareCollision(
+								build.Source->Positions, build.Source->Indices, build.WantsHull
+							);
+							continue;
+						}
 						// A split mesh collides through its cells: an empty shape.
 						if (!build.Split)
 							build.Mesh =
@@ -776,8 +789,13 @@ namespace engine::scene {
 			};
 			for (CollisionBuild &build : builds) {
 				const core::Name name = EditableMeshContentName(store, ecs::Entity{build.Instance});
-				shapes.SetMesh(name, std::move(build.Mesh));
-				if (build.WantsHull) shapes.SetHull(name, std::move(build.Hull));
+				if (build.Shared.Mesh != nullptr) {
+					shapes.SetMesh(name, std::move(build.Shared.Mesh));
+					if (build.WantsHull) shapes.SetHull(name, std::move(build.Shared.Hull));
+				} else {
+					shapes.SetMesh(name, std::move(build.Mesh));
+					if (build.WantsHull) shapes.SetHull(name, std::move(build.Hull));
+				}
 				const auto row = rowOf(build.Instance);
 				if (row != rows.end() && row->Instance == build.Instance)
 					row->Revision = build.Revision;
@@ -790,6 +808,7 @@ namespace engine::scene {
 				shapes.Forget(core::Name("editable-mesh://" + std::to_string(id)));
 				rows.erase(rowOf(id));
 			}
+			TidySharedCollision();
 		}
 		const CollisionShapes *shapes = CollisionShapesOf(store);
 		store.ResourceMutable<ShapedColliders>()->Settle(
@@ -827,16 +846,34 @@ namespace engine::scene {
 			return true;
 		}
 
-		// Reads `Count` values of `T` at one element of a field. The caller has
-		// already bounded the whole field. Buffers are little-endian, which is
-		// every platform this engine builds for.
-		template <class T, size_t Count>
-		std::array<T, Count>
-		ReadElement(std::span<const std::byte> bytes, const EditableBufferField &field, size_t element) {
-			std::array<T, Count> value{};
-			const size_t stride = field.Stride != 0 ? field.Stride : sizeof(T) * Count;
-			std::memcpy(value.data(), bytes.data() + field.Offset + element * stride, sizeof(T) * Count);
-			return value;
+		static_assert(
+			sizeof(core::Vector3) == 12 && sizeof(core::Vector2) == 8 && sizeof(core::Color3) == 12 &&
+			sizeof(EditableJoints) == 8 && sizeof(EditableWeights) == 16 && sizeof(EditableAttribute) == 16
+		);
+
+		// Fills `out` with one field of `count` vertices. The caller has already
+		// bounded the whole field. Buffers are little-endian, which is every
+		// platform this engine builds for. It copies through plain pointers, as a
+		// script waits for this and an unoptimized build pays for every call.
+		template <class T>
+		void ReadField(
+			std::span<const std::byte> bytes,
+			const EditableBufferField &field,
+			uint32_t count,
+			std::vector<T> &out
+		) {
+			static_assert(std::is_trivially_copyable_v<T>);
+			out.resize(count);
+			if (count == 0) return;
+			const size_t stride = field.Stride != 0 ? field.Stride : sizeof(T);
+			const std::byte *from = bytes.data() + field.Offset;
+			if (stride == sizeof(T)) {
+				std::memcpy(out.data(), from, count * sizeof(T));
+				return;
+			}
+			T *to = out.data();
+			for (uint32_t vertex = 0; vertex < count; vertex++)
+				std::memcpy(to + vertex, from + vertex * stride, sizeof(T));
 		}
 
 		// Whether a field's last element ends inside the buffer.
@@ -891,60 +928,30 @@ namespace engine::scene {
 				return std::string(check.Name) + " reads past the end of the vertex buffer";
 
 		EditableMeshGeometry geometry;
-		const auto vector3 = [&](const EditableBufferField &field, size_t element) {
-			const auto value = ReadElement<float, 3>(vertices, field, element);
-			return core::Vector3{value[0], value[1], value[2]};
-		};
-		geometry.Positions.resize(count);
-		for (uint32_t vertex = 0; vertex < count; vertex++)
-			geometry.Positions[vertex] = vector3(layout.Position, vertex);
-		if (layout.Normal.Present) {
-			geometry.Normals.resize(count);
-			for (uint32_t vertex = 0; vertex < count; vertex++)
-				geometry.Normals[vertex] = vector3(layout.Normal, vertex);
-		} else {
+		ReadField(vertices, layout.Position, count, geometry.Positions);
+		if (layout.Normal.Present)
+			ReadField(vertices, layout.Normal, count, geometry.Normals);
+		else
 			geometry.Normals.assign(count, core::Vector3{0.0f, 1.0f, 0.0f});
-		}
-		if (layout.UV.Present) {
-			geometry.UVs.resize(count);
-			for (uint32_t vertex = 0; vertex < count; vertex++) {
-				const auto value = ReadElement<float, 2>(vertices, layout.UV, vertex);
-				geometry.UVs[vertex] = core::Vector2{value[0], value[1]};
-			}
-		} else {
+		if (layout.UV.Present)
+			ReadField(vertices, layout.UV, count, geometry.UVs);
+		else
 			geometry.UVs.assign(count, core::Vector2{});
-		}
-		if (layout.Colour.Present) {
-			geometry.Colours.resize(count);
-			for (uint32_t vertex = 0; vertex < count; vertex++) {
-				const auto value = ReadElement<float, 3>(vertices, layout.Colour, vertex);
-				geometry.Colours[vertex] = core::Color3{value[0], value[1], value[2]};
-			}
-		} else {
+		if (layout.Colour.Present)
+			ReadField(vertices, layout.Colour, count, geometry.Colours);
+		else
 			geometry.Colours.assign(count, core::Color3{1.0f, 1.0f, 1.0f});
-		}
-		if (layout.Alpha.Present) {
-			geometry.Alphas.resize(count);
-			for (uint32_t vertex = 0; vertex < count; vertex++)
-				geometry.Alphas[vertex] = ReadElement<float, 1>(vertices, layout.Alpha, vertex)[0];
-		} else {
+		if (layout.Alpha.Present)
+			ReadField(vertices, layout.Alpha, count, geometry.Alphas);
+		else
 			geometry.Alphas.assign(count, 0.0f);
-		}
 		if (layout.Joints.Present) {
-			geometry.Joints.resize(count);
-			geometry.Weights.resize(count);
-			for (uint32_t vertex = 0; vertex < count; vertex++) {
-				geometry.Joints[vertex] = ReadElement<uint16_t, 4>(vertices, layout.Joints, vertex);
-				geometry.Weights[vertex] = ReadElement<float, 4>(vertices, layout.Weights, vertex);
-			}
+			ReadField(vertices, layout.Joints, count, geometry.Joints);
+			ReadField(vertices, layout.Weights, count, geometry.Weights);
 		}
-		for (size_t channel = 0; channel < EDITABLE_ATTRIBUTE_CHANNELS; channel++) {
-			if (!layout.Attributes[channel].Present) continue;
-			geometry.Attributes[channel].resize(count);
-			for (uint32_t vertex = 0; vertex < count; vertex++)
-				geometry.Attributes[channel][vertex] =
-					ReadElement<float, 4>(vertices, layout.Attributes[channel], vertex);
-		}
+		for (size_t channel = 0; channel < EDITABLE_ATTRIBUTE_CHANNELS; channel++)
+			if (layout.Attributes[channel].Present)
+				ReadField(vertices, layout.Attributes[channel], count, geometry.Attributes[channel]);
 
 		const size_t indexCount = indices.size() / indexBytes;
 		geometry.Indices.resize(indexCount);

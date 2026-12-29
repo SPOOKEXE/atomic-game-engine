@@ -45,6 +45,8 @@ read and not by a sweep, because a `&` in a CDATA script is an operator.
 - A host that draws bakes what arrives with `ArrivingCollision`, on the pool. Until
   a shape is there its collider is the part's box, or the shape before it, so a body
   stands too high and never falls through.
+- Shapes are shared by every world of the process, by the mesh's bytes. Never write
+  into one a table holds, and call `Forget` when something newer takes the name.
 
 ## Packaged content
 

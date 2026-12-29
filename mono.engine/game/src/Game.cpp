@@ -9,6 +9,7 @@
 #include <engine/core/Chars.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -2173,7 +2174,11 @@ namespace engine::game {
 			script::InstallDeviceActions(scheduler);
 		}
 
-		std::shared_ptr<script::Runtime> runtime = script::MakeRuntime(store, language, limits);
+		std::shared_ptr<script::Runtime> runtime;
+		{
+			ENGINE_PROFILE_CAT("open script runtime", core::ProfileCategory::Script);
+			runtime = script::MakeRuntime(store, language, limits);
+		}
 
 		// **Before the scripts run, and that ordering is the whole point.** A
 		// script's top level has already executed by the time this function
@@ -2209,7 +2214,10 @@ namespace engine::game {
 		}
 		// The character step binds `StarterPlayer.CharacterController` in this
 		// world's Luau runtime; a replica uses the binding only to predict.
-		script::InstallCharacterController(store, scheduler, runtime);
+		{
+			ENGINE_PROFILE_CAT("bind character controller", core::ProfileCategory::Script);
+			script::InstallCharacterController(store, scheduler, runtime);
+		}
 		if (!runtime->LastError().empty()) {
 			error = runtime->LastError();
 		}
@@ -3532,6 +3540,7 @@ namespace engine::game {
 
 		bool written = false;
 		const world::WorldStatus status = universe.Enter(world, [&](Store &store) {
+			ENGINE_PROFILE_CAT("write world document", core::ProfileCategory::ECS);
 			written = WriteWorldBodyWithIdentities(
 				writer, store, error, identities != nullptr ? &writtenIdentities : nullptr, partitioned
 			);
@@ -3565,16 +3574,19 @@ namespace engine::game {
 		// Keep the parser bounded, but do not let the writer produce a normal world
 		// that its paired reader refuses at the generic 64 MiB document limit.
 		XmlDocument parsed;
-		if (!Parse(
-				std::string(document),
-				WORLD_ROOT,
-				parsed,
-				error,
-				PARTITIONED_FORMAT_VERSION,
-				MAXIMUM_WORLD_BYTES,
-				MAXIMUM_WORLD_ELEMENTS
-			)) {
-			return world::WorldId{};
+		{
+			ENGINE_PROFILE_CAT("parse world document", core::ProfileCategory::ECS);
+			if (!Parse(
+					std::string(document),
+					WORLD_ROOT,
+					parsed,
+					error,
+					PARTITIONED_FORMAT_VERSION,
+					MAXIMUM_WORLD_BYTES,
+					MAXIMUM_WORLD_ELEMENTS
+				)) {
+				return world::WorldId{};
+			}
 		}
 
 		const XmlElement &root = *parsed.Root();
@@ -3597,6 +3609,7 @@ namespace engine::game {
 		std::string worldError;
 		std::vector<InstanceDocumentIdentity> restoredIdentities;
 		universe.Enter(id, [&](Store &store) {
+			ENGINE_PROFILE_CAT("build world from document", core::ProfileCategory::ECS);
 			if (restore == nullptr) {
 				ReadWorldBodyWithIdentities(
 					parsed, root, store, worldError, identities != nullptr ? &restoredIdentities : nullptr

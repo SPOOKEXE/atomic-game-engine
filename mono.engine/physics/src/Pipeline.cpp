@@ -379,17 +379,21 @@ namespace engine::physics {
 	}
 
 	namespace {
-		// Lets go of the shapes other ones were put in the place of, once no static index
+		// Lets go of the shapes that were replaced or forgotten, once no static index
 		// points to them: each is marked stale by the change, and until it was built again
-		// a ray reads the old shape.
+		// a ray reads the old shape. One without colliders, as in a world that never
+		// stepped, points to none.
 		void ReleaseReplacedShapes(ecs::Store &store) {
 			const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
 			if (shapes == nullptr || !shapes->HoldsReplaced()) return;
-			if (HasPhysicsWorld(store) && PreparedWorldMutable(store)->StaticDirty()) return;
+			const auto points = [](const PhysicsWorld &world) {
+				return world.StaticDirty() && world.StaticColliders() != 0;
+			};
+			if (HasPhysicsWorld(store) && points(*PreparedWorldMutable(store))) return;
 			if (ecs::Components::Find(core::Name{PHYSICS_ROOT_WORLDS_COMPONENT}).IsValid())
 				if (const PhysicsRootWorlds *roots = store.Resource<PhysicsRootWorlds>())
 					for (const auto &[id, state] : roots->Roots)
-						if (state.World.StaticDirty()) return;
+						if (points(state.World)) return;
 			store.ResourceMutable<scene::CollisionShapes>()->ReleaseReplaced();
 		}
 	}

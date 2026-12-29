@@ -51,6 +51,7 @@
 #include <cstddef>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -616,7 +617,7 @@ TEST_CASE("nothing falls through a floor whose shape is still being baked", "[ga
 
 	// The crate lands on the part's box while nothing is known of the mesh.
 	game::ArrivingCollision arriving;
-	arriving.Bake(name, dish(1.0f));
+	arriving.Bake(name, std::make_shared<const MeshData>(dish(1.0f)));
 	CHECK(arriving.Waiting() == 1);
 	float lowest = 0.0f;
 	CHECK(settle(lowest) == Catch::Approx(half).margin(0.05));
@@ -630,7 +631,9 @@ TEST_CASE("nothing falls through a floor whose shape is still being baked", "[ga
 	// Other meshes arrive, and a ray before the next step still reads the dish's own row.
 	const collision::TriangleMesh *const row = CollisionShapesOf(store)->FindMesh(name);
 	for (int other = 0; other < 40; ++other)
-		arriving.Bake(Name("rooms/other." + std::to_string(other)), dish(0.5f));
+		arriving.Bake(
+			Name("rooms/other." + std::to_string(other)), std::make_shared<const MeshData>(dish(0.5f))
+		);
 	CHECK(deliver(arriving) == 40);
 	CHECK(CollisionShapesOf(store)->FindMesh(name) == row);
 	// Beside the crate.
@@ -641,10 +644,10 @@ TEST_CASE("nothing falls through a floor whose shape is still being baked", "[ga
 	CHECK(hit->Position.Y == Catch::Approx(-half).margin(0.05));
 
 	// A mesh sent again: the old floor holds until the last of them is ready.
-	arriving.Bake(name, dish(0.75f));
-	arriving.Bake(name, dish(0.5f));
-	arriving.Bake(Name(), dish(0.5f));
-	arriving.Bake(Name("rooms/nothing.amesh"), MeshData{});
+	arriving.Bake(name, std::make_shared<const MeshData>(dish(0.75f)));
+	arriving.Bake(name, std::make_shared<const MeshData>(dish(0.5f)));
+	arriving.Bake(Name(), std::make_shared<const MeshData>(dish(0.5f)));
+	arriving.Bake(Name("rooms/nothing.amesh"), std::make_shared<const MeshData>());
 	CHECK(arriving.Waiting() == 2);
 	CHECK(settle(lowest) == Catch::Approx(-half).margin(0.05));
 	REQUIRE(physics::Teleport(store, crate, core::CFrame({0.0f, 1.5f * half, 0.0f})));
@@ -660,6 +663,82 @@ TEST_CASE("nothing falls through a floor whose shape is still being baked", "[ga
 	CHECK(std::ranges::equal(held->FindHull(name)->Points, atOnce.FindHull(name)->Points));
 	CHECK(std::ranges::equal(held->FindMesh(name)->Vertices, atOnce.FindMesh(name)->Vertices));
 	CHECK(std::ranges::equal(held->FindMesh(name)->Indices, atOnce.FindMesh(name)->Indices));
+}
+
+TEST_CASE("the worlds of a process share the shapes of one mesh", "[game][collision]") {
+	engine::scene::RegisterSceneClasses();
+	const Name name("rooms/box.amesh"), again("rooms/same-box.amesh");
+	MeshData taller = Box();
+	for (MeshVertex &vertex : taller.Vertices)
+		vertex.Position[1] *= 2.0f;
+	taller.ComputeBounds();
+
+	CollisionShapes first;
+	AddCollisionShapes(first, name, Box());
+	AddCollisionShapes(first, again, Box());
+	CollisionShapes other;
+	AddCollisionShapes(other, name, taller);
+	// One bake for one content, whatever it is called and whichever table asks.
+	CHECK(first.FindHull(name) == first.FindHull(again));
+	CHECK(first.FindMesh(name) == first.FindMesh(again));
+	CHECK(other.FindHull(name) != first.FindHull(name));
+
+	engine::ecs::Store server("collision.shared.server"), client("collision.shared.client");
+	engine::scene::InstallServices(client);
+	engine::physics::PreparePhysicsWorld(client, 4.0f);
+	engine::ecs::Scheduler systems;
+	engine::physics::RegisterPhysicsSystems(systems);
+	MergeCollisionShapes(server, first);
+	MergeCollisionShapes(client, first);
+	CHECK(CollisionShapesOf(server)->FindMesh(name) == first.FindMesh(name));
+	CHECK(CollisionShapesOf(client)->FindMesh(name) == first.FindMesh(name));
+
+	// A world that has them already is left alone.
+	const uint64_t edition = CollisionShapesOf(client)->Edition();
+	MergeCollisionShapes(client, first);
+	CHECK(CollisionShapesOf(client)->Edition() == edition);
+
+	// A replaced shape lives until physics has built its index without it, because a
+	// ray asked before that reads the old one.
+	systems.Tick(client, 1.0f / 60.0f);
+	const std::weak_ptr<const engine::collision::TriangleMesh> old =
+		CollisionShapesOf(client)->MeshRowOf(name)->Shape;
+	first = {};
+	MergeCollisionShapes(server, other);
+	MergeCollisionShapes(client, other);
+	CHECK(CollisionShapesOf(client)->FindMesh(name) == other.FindMesh(name));
+	CHECK(CollisionShapesOf(client)->HoldsReplaced());
+	CHECK_FALSE(CollisionShapesOf(server)->HoldsReplaced());
+	for (int tick = 0; tick < 3; tick++)
+		systems.Tick(client, 1.0f / 60.0f);
+	CHECK_FALSE(CollisionShapesOf(client)->HoldsReplaced());
+
+	// The other name still has it, and the last one to let go frees it.
+	CHECK_FALSE(old.expired());
+	server.ResourceMutable<CollisionShapes>()->Forget(again);
+	client.ResourceMutable<CollisionShapes>()->Forget(again);
+	// A forgotten shape is kept for the index as a replaced one is.
+	CHECK_FALSE(old.expired());
+	server.ResourceMutable<CollisionShapes>()->ReleaseReplaced();
+	for (int tick = 0; tick < 3; tick++)
+		systems.Tick(client, 1.0f / 60.0f);
+	CHECK(old.expired());
+
+	// A bake that somebody has overtaken is never handed over.
+	engine::game::ArrivingCollision arriving;
+	arriving.Bake(name, std::make_shared<const MeshData>(Box()));
+	arriving.Bake(again, std::make_shared<const MeshData>(Box()));
+	arriving.Forget(name);
+	std::vector<Name> given;
+	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+	while (arriving.Waiting() != 0 && std::chrono::steady_clock::now() < until) {
+		arriving.Collect([&](const CollisionShapes &baked) {
+			for (const auto &row : baked.Hulls)
+				given.push_back(row.Name);
+		});
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	CHECK(given == std::vector<Name>{again});
 }
 
 TEST_CASE("a world gets the built-ins before any content and can still be snapshotted", "[game][collision]") {
