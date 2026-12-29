@@ -203,15 +203,10 @@ namespace server {
 		// **A world with no attachments pays an archetype match and nothing
 		// else**, which is what makes it safe to register unconditionally.
 		//
-		// **It does put bytes on the wire, and that is worth knowing.**
-		// `scene.Attachment` is replicated whole, so an attachment whose part
-		// moves is now a dirty row every tick where it was dirty never - 56
-		// bytes an attachment per tick that a client then recomputes anyway,
-		// against its own interpolated transforms. The row that is *authored*
-		// has to cross; the derived half arguably does not, and taking it off
-		// would mean a hand-written pair for this one component. Left as it is
-		// until a stress run says the traffic matters: `just stress` is where
-		// that number would come from.
+		// **It puts no bytes on the wire.** Only the authored half of an
+		// attachment crosses (`scene::AttachmentWire`), and a row is signed by
+		// what crosses, so one whose part moves is not sent again. A client works
+		// the world frame out against its own interpolated transforms.
 		scheduler.Add("resolve-attachments", Phase::PostSimulation, [](Store &store) {
 			(void)engine::scene::ResolveAttachments(store);
 		});

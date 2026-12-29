@@ -3878,21 +3878,22 @@ namespace engine::scene {
 		// every process, so the object representation is the format and the
 		// generated pair is correct.
 		//
-		// **The derived half of an `Attachment` crosses too**, and that is worth a
+		// **The derived half of an `Attachment` is saved too**, and that is worth a
 		// sentence rather than a shrug: `WorldFrame` is a cache with one writer,
 		// and writing a cache into a snapshot is normally the thing rule 2
 		// refuses. It goes in because the alternative is a restored world whose
 		// beams draw at the origin for one frame - `ResolveAttachments` runs in
 		// `PreRender`, so a load that cleared it would present before it was
 		// filled. One frame of a beam in the wrong place is more visible than
-		// thirty-two bytes an entity.
+		// thirty-two bytes an entity. A delta leaves it out (`AttachmentWire`): it
+		// moves with every part, and each machine works it out from its own.
 		// **Generated, because a `Pivot` is one `CFrame`** - no name, so the
 		// object representation is the format. Registered beside `Attachment`
 		// for the same reason it is: both are placements relative to something
 		// else.
 		ecs::Components::Register<Pivot>("scene.Pivot");
 
-		ecs::Components::Register<Attachment>("scene.Attachment");
+		ecs::Components::Register<Attachment>("scene.Attachment", AttachmentWire());
 		ecs::Components::Register<Light>("scene.Light");
 
 		// **Generated, because a `Humanoid` is nine floats and four flags.** No

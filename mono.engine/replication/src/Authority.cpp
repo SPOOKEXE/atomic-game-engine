@@ -1362,10 +1362,18 @@ namespace engine::replication {
 		const auto began = std::chrono::steady_clock::now();
 
 		signature.Hashed.clear();
+		core::ByteWriter crossing;
 		for (const ColumnRun &run : signature.Runs) {
 			for (size_t row = 0; row < run.Rows; row++) {
+				const std::byte *value = run.Values + row * signature.Stride;
+				if (signature.Crosses == nullptr) {
+					signature.Hashed.emplace_back(run.Entities[row].Id, HashBytes(value, signature.Stride));
+					continue;
+				}
+				crossing.Clear();
+				signature.Crosses(crossing, value, 1);
 				signature.Hashed.emplace_back(
-					run.Entities[row].Id, HashBytes(run.Values + row * signature.Stride, signature.Stride)
+					run.Entities[row].Id, HashBytes(crossing.Bytes().data(), crossing.Bytes().size())
 				);
 			}
 		}
@@ -1490,6 +1498,9 @@ namespace engine::replication {
 			signature.SourceId = id;
 			signature.MutationVersion = mutation;
 			signature.Stride = descriptor.Size;
+			signature.Crosses = descriptor.Wire.Present() && descriptor.Wire.WriteExact == nullptr
+									? descriptor.Wire.Write
+									: nullptr;
 			for (Authority *source : shared) {
 				for (size_t other = 0; other < source->Crossings.size(); ++other) {
 					const bool sourceSigns =
@@ -1775,6 +1786,8 @@ namespace engine::replication {
 				compact.Clear();
 				WriteValue(compact, descriptor, from, StandsExact(crossing, entity));
 				core::ByteReader reader(compact.Bytes());
+				// A join takes along what the form leaves out, so its first frame has it.
+				if (descriptor.Trivial) std::memcpy(to, from, descriptor.Size);
 				descriptor.Wire.Read(reader, to, 1);
 				return true;
 			}

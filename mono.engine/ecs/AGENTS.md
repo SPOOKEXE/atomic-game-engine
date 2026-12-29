@@ -58,6 +58,8 @@ then and only the stack is worth having.
   recording made through a lossy codec replays into an identical recording, so
   `just replay-check` would stay green and mean nothing. Do not install a codec
   over `Write`. `engine.replication.quantisation` covers it.
+- A form may leave out a field that each machine works out. `Wire::Read` then leaves the
+  field as it found it, because the receiver hands it the value it holds.
 - **Register the wire form with the type**, so that a server and a client agree
   without a second table.
 - **A component holding a process-local index needs a written pair.** The generated

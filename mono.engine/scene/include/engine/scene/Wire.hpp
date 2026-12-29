@@ -179,6 +179,10 @@ namespace engine::scene {
 	// store: six sixteen-bit axes.
 	inline constexpr uint32_t WIRE_MOTION_BYTES = 12;
 
+	// Bytes one `Attachment` occupies on the wire, against fifty-six in the store:
+	// the authored frame as seven floats.
+	inline constexpr uint32_t WIRE_ATTACHMENT_BYTES = 28;
+
 	// Whether the position grid covers a world of this size.
 	//
 	// A larger world still replicates. What is outside the grid costs
@@ -202,4 +206,11 @@ namespace engine::scene {
 	//
 	// @return Twelve bytes: three quantised linear axes and three angular ones.
 	ecs::WireFormat MotionWire();
+
+	// The form `Attachment` crosses a replication wire in: what was authored, with no
+	// loss. Each machine works the world frame out from its own parts, so a read leaves
+	// that field as it found it.
+	//
+	// @return Twenty-eight bytes: a position and a rotation in floats.
+	ecs::WireFormat AttachmentWire();
 }

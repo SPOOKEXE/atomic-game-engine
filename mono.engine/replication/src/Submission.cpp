@@ -9,6 +9,7 @@
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
+#include <cstring>
 #include <unordered_set>
 #include <vector>
 
@@ -154,6 +155,11 @@ namespace engine::replication {
 
 				descriptor.DefaultConstruct(scratch.data(), 1);
 				if (descriptor.Wire.Present()) {
+					// What the form leaves out is this end's own to work out, and stays.
+					const void *held = !resource && descriptor.Trivial && store.Alive(entity)
+										   ? store.GetComponent(entity, id)
+										   : nullptr;
+					if (held != nullptr) std::memcpy(scratch.data(), held, descriptor.Size);
 					descriptor.Wire.Read(values, scratch.data(), 1);
 				} else {
 					descriptor.Read(values, scratch.data(), 1);

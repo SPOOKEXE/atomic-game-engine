@@ -336,11 +336,32 @@ namespace engine::scene {
 		}
 	}
 
+	namespace {
+		static_assert(WIRE_ATTACHMENT_BYTES == sizeof(core::CFrame));
+
+		void WriteAttachments(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *points = static_cast<const Attachment *>(source);
+			for (size_t index = 0; index < count; index++)
+				writer.WriteRaw(&points[index].Frame, sizeof(core::CFrame));
+		}
+
+		void ReadAttachments(core::ByteReader &reader, void *destination, size_t count) {
+			auto *points = static_cast<Attachment *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				if (!reader.ReadRaw(&points[index].Frame, sizeof(core::CFrame))) return;
+			}
+		}
+	}
+
 	ecs::WireFormat TransformWire() {
 		return ecs::WireFormat{WriteTransforms, ReadTransforms, WIRE_TRANSFORM_BYTES, WriteTransformsExact};
 	}
 
 	ecs::WireFormat MotionWire() {
 		return ecs::WireFormat{WriteMotions, ReadMotions, WIRE_MOTION_BYTES};
+	}
+
+	ecs::WireFormat AttachmentWire() {
+		return ecs::WireFormat{WriteAttachments, ReadAttachments, WIRE_ATTACHMENT_BYTES};
 	}
 }

@@ -1704,6 +1704,11 @@ namespace engine::replication {
 			// `Components::Describe` takes the registry's process-wide lock.
 			size_t Stride = 0;
 
+			// Writes what crosses of a value, for a type whose wire form has no exact
+			// one beside it: two values that cross as the same bytes are then the same
+			// to every client. Null signs the value as it is stored.
+			void (*Crosses)(core::ByteWriter &writer, const void *source, size_t count) = nullptr;
+
 			// This slot's scratch, per slot rather than shared.
 			//
 			// **One buffer between every slot was right while they were signed

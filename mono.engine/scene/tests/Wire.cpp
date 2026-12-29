@@ -19,8 +19,10 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <vector>
 
@@ -129,6 +131,28 @@ TEST_CASE("a transform crosses in ten bytes and a motion in twelve", "[scene][wi
 }
 
 // --- position --------------------------------------------------------------
+
+TEST_CASE("an attachment crosses as what was authored, and a read keeps the rest", "[scene][wire]") {
+	using engine::scene::Attachment;
+	const engine::ecs::WireFormat wire = engine::scene::AttachmentWire();
+	const std::array sent{
+		Attachment{CFrame(Vector3(0.1f, -2.7f, 9000.3f)), CFrame(Vector3(1.0f, 1.0f, 1.0f))},
+		Attachment{CFrame::Angles(0.3f, 1.1f, -2.0f), CFrame(Vector3(2.0f, 2.0f, 2.0f))},
+	};
+	ByteWriter writer;
+	wire.Write(writer, sent.data(), sent.size());
+	CHECK(writer.Size() == sent.size() * engine::scene::WIRE_ATTACHMENT_BYTES);
+
+	const CFrame own(Vector3(7.0f, 8.0f, 9.0f));
+	std::array<Attachment, 2> held{Attachment{{}, own}, Attachment{{}, own}};
+	ByteReader reader(writer.Bytes());
+	wire.Read(reader, held.data(), held.size());
+	REQUIRE_FALSE(reader.Failed());
+	for (size_t index = 0; index < sent.size(); index++) {
+		CHECK(std::memcmp(&held[index].Frame, &sent[index].Frame, sizeof(CFrame)) == 0);
+		CHECK(std::memcmp(&held[index].WorldFrame, &own, sizeof(CFrame)) == 0);
+	}
+}
 
 TEST_CASE("a position anywhere in the world decodes inside the stated bound", "[scene][wire]") {
 	// Swept across the whole extent rather than sampled near the origin, which
