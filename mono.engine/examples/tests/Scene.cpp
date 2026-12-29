@@ -1835,6 +1835,18 @@ TEST_CASE("the wild sounds are chosen by the place", "[examples][scene]") {
 	CHECK(CountNamed(store, "WildSoundTestsPassed") == 1);
 }
 
+TEST_CASE("the isle houses keep to their seed, their lot and their scale", "[examples][scene]") {
+	const StagedAssets assets;
+	Store store("islekit.tests");
+	Scheduler systems;
+
+	std::string error;
+	const bool loaded = LoadScene(store, systems, ExamplePath("IsleKitTests.luau"), error);
+	INFO(error);
+	REQUIRE(loaded);
+	CHECK(CountNamed(store, "IsleKitTestsPassed") == 1);
+}
+
 TEST_CASE("the magic scene draws its authored effects and craters the terrain", "[examples][scene]") {
 	const StagedAssets assets;
 

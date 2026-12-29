@@ -150,6 +150,24 @@ foreach(pair IN LISTS shared_libraries)
 	endforeach()
 endforeach()
 
+# The tests of a library that belongs to one demo borrow it from there.
+# `<test scene>/<demo>/<library>`, one a line.
+set(borrowed_libraries
+	IsleKitTests/SurvivalIsles/IsleKit)
+foreach(line IN LISTS borrowed_libraries)
+	string(REGEX MATCH "^([^/]+)/([^/]+)/(.+)$" line "${line}")
+	set(test_name "${CMAKE_MATCH_1}")
+	set(library_root "${demos_root}/${CMAKE_MATCH_2}/libraries")
+	set(library_name "${CMAKE_MATCH_3}")
+	file(GLOB_RECURSE library_files CONFIGURE_DEPENDS RELATIVE "${library_root}" "${library_root}/${library_name}/*.luau")
+	if(NOT library_files)
+		message(FATAL_ERROR "examples: ${test_name} borrows ${library_name}, which is not in ${library_root}")
+	endif()
+	foreach(file IN LISTS library_files)
+		stage_demo_file("${library_root}/${file}" "${test_name}/libraries/${file}")
+	endforeach()
+endforeach()
+
 # A staged file with no source goes, so a pruned demo stops being listed, loaded
 # and captured. Runs at configure time, which the CONFIGURE_DEPENDS globs above
 # trigger on a removal.

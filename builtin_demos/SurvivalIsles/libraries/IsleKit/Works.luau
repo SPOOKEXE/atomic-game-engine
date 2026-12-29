@@ -48,7 +48,7 @@ function Works.Pier(set: Place.Set, at: CFrame, long: number, wide: number, dept
 			Place.Collider(set, at * CFrame.new(side * rows, 0.5, z), Vector3.new(0.12, 1, 2))
 		end
 	end
-	Place.Collider(set, at * CFrame.new(0, -0.15, -bays), Vector3.new(wide + 0.1, 0.3, bays * 2))
+	Place.Collider(set, at * CFrame.new(0, -0.15, -bays), Vector3.new(wide + 0.1, 0.3, bays * 2), "Deck")
 	if walked then
 		Place.Way(set, at * CFrame.new(0, 0, -1))
 		Place.Way(set, at * CFrame.new(if rail == 2 then 0.35 else -0.35, 0, -bays * 2 + 0.5))
@@ -67,7 +67,7 @@ function Works.Pier(set: Place.Set, at: CFrame, long: number, wide: number, dept
 		end
 		bent(z - 2, across, false)
 		bent(z - 3.9, across, true)
-		Place.Collider(set, at * CFrame.new(0, -0.15, z - 2), Vector3.new(across * 2 + 0.1, 0.3, 4))
+		Place.Collider(set, at * CFrame.new(0, -0.15, z - 2), Vector3.new(across * 2 + 0.1, 0.3, 4), "Deck")
 		Things.Put(set, "pier/ladder", at * CFrame.new(across - 1.2, 0, z - 4.05) * CFrame.Angles(0, math.pi, 0))
 		for _, x in { -across + 0.6, across - 0.6 } do
 			Things.Put(set, "pier/bollard", at * CFrame.new(x, 0, z - 3.6))

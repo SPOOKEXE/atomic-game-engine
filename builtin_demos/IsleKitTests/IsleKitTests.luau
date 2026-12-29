@@ -1,0 +1,185 @@
+--!strict
+-- Holds `IsleKit`, the houses of `SurvivalIsles`, to what the demo builds on: the same seed gives the same building, a
+-- building keeps to its lot and its scale, stands on sloping land, has things to find and stays cheap enough to draw.
+--
+-- A failure raises, so `LoadScene` returns false with it. `mono.engine/examples/tests/Scene.cpp` loads this scene.
+local IsleKit = require((script :: any).IsleKit)
+
+-- Draws a building may take before twelve of them pass 2000 between them, near and far together.
+local MOST_PARTS = 750
+local BIG = 2.75
+
+local failures: { string } = {}
+local checks = 0
+
+local function check(what: string, holds: boolean)
+	checks += 1
+	if not holds then
+		table.insert(failures, what)
+	end
+end
+
+local function near(a: Vector3, b: Vector3, most: number): boolean
+	return (a - b).Magnitude <= most
+end
+
+type Box = { Name: string, At: Vector3, Look: Vector3, Size: Vector3, Color: Color3, Solid: boolean }
+
+-- What a model is made of, in the building's own frame and in the order it was made.
+local function read(model: Model, frame: CFrame): { Box }
+	local list: { Box } = {}
+	for _, each in model:GetDescendants() do
+		if each:IsA("BasePart") then
+			local at = frame:ToObjectSpace(each.CFrame)
+			table.insert(list, { Name = each.Name, At = at.Position, Look = at.LookVector, Size = each.Size, Color = each.Color, Solid = each.CanCollide })
+		end
+	end
+	return list
+end
+
+-- Whether two buildings are one, the second `scale` times as big.
+local function same(a: { Box }, b: { Box }, scale: number): boolean
+	if #a ~= #b then
+		return false
+	end
+	for index, one in a do
+		local other = b[index]
+		if one.Name ~= other.Name or one.Color ~= other.Color or not near(one.Look, other.Look, 0.002) then
+			return false
+		end
+		-- The anchor is a point and has no size of its own.
+		if not near(one.At * scale, other.At, 0.02 * scale) or (one.Name ~= "Anchor" and not near(one.Size * scale, other.Size, 0.02 * scale)) then
+			return false
+		end
+	end
+	return true
+end
+
+local function marks(model: Model, name: string): { Attachment }
+	local list = {}
+	for _, each in model:GetDescendants() do
+		if each:IsA("Attachment") and each.Name == name then
+			table.insert(list, each)
+		end
+	end
+	return list
+end
+
+local total, kinds = 0, 0
+for name, building in IsleKit.Buildings do
+	kinds += 1
+	local frame = CFrame.new(40, 6, -25) * CFrame.Angles(0, 0.7, 0)
+	local rests = 0
+	local first = IsleKit.Build(name, frame, 5, workspace, {
+		Yield = function()
+			rests += 1
+		end,
+	})
+	local boxes = read(first, frame)
+	local again = IsleKit.Build(name, frame, 5, workspace)
+	check(`{name}: the same seed gives the same building`, same(boxes, read(again, frame), 1))
+	again:Destroy()
+
+	local there = CFrame.new(-300, 2, 80)
+	local big = IsleKit.Build(name, there, 5, workspace, { Scale = BIG })
+	check(`{name}: Scale makes the same building bigger`, same(boxes, read(big, there), BIG))
+	big:Destroy()
+
+	local others = 0
+	for seed = 6, 9 do
+		local other = IsleKit.Build(name, frame, seed, workspace)
+		others += if same(boxes, read(other, frame), 1) then 0 else 1
+		other:Destroy()
+	end
+	check(`{name}: other seeds give other buildings`, others >= 3)
+
+	local parts = first:GetAttribute("Parts") :: number
+	total += parts
+	check(`{name}: {parts} parts are not too many`, parts > 0 and parts <= MOST_PARTS)
+	check(`{name}: long work rests`, rests >= math.floor(parts / 48))
+	check(`{name}: it has a way in`, #marks(first, "Way") > 0 or building.Kind == "camp" or building.Kind == "sea" or name == "WaterTower")
+
+	-- Nothing solid stands outside the lot, or a neighbour or a road would meet it. Piers and bridges have their own length.
+	if name ~= "Pier" and name ~= "Bridge" and not building.Shore then
+		local out = 0
+		for _, box in boxes do
+			if box.Solid and (math.abs(box.At.X) > building.Footprint.X / 2 + 0.6 or math.abs(box.At.Z) > building.Footprint.Y / 2 + 0.6) then
+				out += 1
+			end
+		end
+		check(`{name}: {out} solid things stand outside its lot`, out == 0)
+		check(`{name}: its door is on its lot`, math.abs(building.Door.X) <= building.Footprint.X / 2 and math.abs(building.Door.Z) <= building.Footprint.Y / 2 + 0.01)
+	end
+
+	-- On a slope of one in six the door may not move from its place, and what holds the house reaches the land.
+	local function land(at: Vector3): number
+		return 6 + (at.X - 40) / 6
+	end
+	local slope = IsleKit.Build(name, frame, 5, workspace, { Ground = land })
+	local lowest = math.huge
+	for _, each in slope:GetDescendants() do
+		if each:IsA("BasePart") and each.Name ~= "Anchor" then
+			lowest = math.min(lowest, each.Position.Y - each.Size.Y / 2 - land(each.Position))
+		end
+	end
+	check(`{name}: on a slope it reaches the ground`, lowest < 0.05)
+	slope:Destroy()
+
+	if building.Kind == "house" or building.Kind == "farm" or building.Kind == "tower" or building.Kind == "church" then
+		check(`{name}: there is something to find`, #marks(first, "Loot") > 0)
+	end
+	first:Destroy()
+end
+check(`{kinds} kinds of building are enough`, kinds >= 13)
+
+for _, name in { "Pier", "Bridge" } do
+	for _, long in { 6, 13, 24 } do
+		local model = IsleKit.Build(name, CFrame.new(), 3, workspace, { Length = long, Depth = 3 })
+		local low, high = math.huge, -math.huge
+		for _, box in read(model, CFrame.new()) do
+			if box.Solid and box.Name == "Deck" then
+				low, high = math.min(low, box.At.Z - box.Size.Z / 2), math.max(high, box.At.Z + box.Size.Z / 2)
+			end
+		end
+		-- A bridge lies on both banks.
+		local more = high - low - long
+		check(`{name} of {long} m is {high - low} m long`, if name == "Bridge" then more >= 1 and more <= 4 else math.abs(more) < 1.01)
+		model:Destroy()
+	end
+end
+
+for _, name in IsleKit.Tools do
+	local frame = CFrame.new(3, 8, 1) * CFrame.Angles(0.4, 1, 0)
+	local tool = IsleKit.Tool(name, workspace)
+	tool:PivotTo(frame)
+	local low, high = Vector3.one * math.huge, Vector3.one * -math.huge
+	local light = false
+	for _, each in tool:GetDescendants() do
+		if each:IsA("BasePart") then
+			check(`{name} never collides`, not each.CanCollide and not each.CanQuery)
+			local at = frame:ToObjectSpace(each.CFrame).Position
+			low, high = low:Min(at - each.Size / 2) :: Vector3, high:Max(at + each.Size / 2) :: Vector3
+		end
+		light = light or each:IsA("PointLight")
+	end
+	check(`{name}: only the lantern shines`, light == (name == "Lantern"))
+	if name == "Axe" or name == "Lantern" then
+		check(`{name} hangs from the hand`, low.Y < -0.2 and high.Y > -0.01)
+	else
+		check(`{name} stands on its foot`, math.abs(low.Y) < 0.012 and high.Y > 0.02)
+	end
+	check(`{name} fits a hand or an arm`, (high - low).Magnitude < 1.2)
+	tool:Destroy()
+end
+
+check("a name that is not there is an error", not pcall(IsleKit.Build, "Castle", CFrame.new(), 1) and not pcall(IsleKit.Tool, "Spoon"))
+
+print(`isle kit tests: {checks} checks, {#failures} failed, {total} parts in {kinds} buildings`)
+local marker = Instance.new("Part")
+marker.Name = if #failures > 0 then "IsleKitTestsFailed" else "IsleKitTestsPassed"
+marker.Anchored = true
+marker.Size = Vector3.new(4, 4, 4)
+marker.Color = if #failures > 0 then Color3.new(0.8, 0.2, 0.2) else Color3.new(0.2, 0.75, 0.35)
+marker.Parent = workspace
+-- Raised last, so the marker and the log survive a failing run.
+assert(#failures == 0, `{#failures} failed: {table.concat(failures, "; ")}`)
