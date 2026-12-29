@@ -22,7 +22,8 @@ front of the server. WebTransport stays the plan for S3.
 
 First numbers `[M]`, on a machine that was busy with other work, so they are no verdict on a budget: Lighting 61 frames a
 second and Playground 44 to 56 at 1280 by 657, held at 60 by the browser. A page is up and settled within 9 s from the
-same machine, with an unstripped program of 86 MB.
+same machine. The program is 44 MB and its packed files 20 MB, which gzip makes 14.3 and 7.3 MB; `serve.py` sends them
+uncompressed.
 
 Missing in the page:
 
@@ -30,7 +31,7 @@ Missing in the page:
   `[M]`, and holds up the page while it does, so `render.traced-light` is off there. Reopen in S6.
 - Weather and bodies on the GPU, where a device allows a stage under 13 storage buffers. An RTX 4090 allows 16 `[M]`.
 - Sound opens on the old audio node, which Chrome warns about, and nobody has listened to it.
-- Settings and compiled shaders are forgotten after every visit, and the program is not trimmed to the download budget.
+- Settings and compiled shaders are forgotten after every visit.
 - Firefox, Safari and a phone were never tried, nor was a page served over HTTPS.
 
 ## Goal
