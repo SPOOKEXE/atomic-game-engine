@@ -16,6 +16,9 @@ Motion.DAY = 180
 -- processor, one after the other, and a mesh that changed again before both were done would never
 -- be shown.
 Motion.BEAT = 8 / 60
+-- The least time between two poses. A screen faster than 80 a second shows some twice, since each
+-- pose draws the graphs again.
+Motion.POSE = 0.012
 
 export type Clock = {
 	-- Server time at which the scene stood at `From`, and scene seconds a second since.
@@ -33,6 +36,23 @@ function Motion.Read(scene: Instance): Clock?
 		return nil
 	end
 	return { Start = start, From = from, Rate = rate }
+end
+
+-- A clock for what is shown: call it once a frame with the seconds since the last one and the
+-- server's time. The server's time moves by whole ticks, of which a frame may hold none or two,
+-- so this one moves by the frame and is drawn to it, at most a tenth faster or slower.
+function Motion.Steady(): (passed: number, server: number) -> number
+	local shown = -math.huge
+	return function(passed: number, server: number): number
+		shown += passed
+		local off, step = server - shown, math.min(passed, 0.05)
+		if math.abs(off) > 0.5 then
+			shown = server
+		else
+			shown += math.clamp(off * 3, -0.1, 0.1) * step
+		end
+		return shown
+	end
 end
 
 -- Seconds of the scene at the server time `now`.

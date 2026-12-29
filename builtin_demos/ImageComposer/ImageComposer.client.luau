@@ -33,20 +33,19 @@ while Motion.Read(scene) == nil or scene:GetAttribute("Seed") == nil do
 	task.wait()
 end
 
-local function beltNow(): number
-	return Motion.BeltAt(Motion.Read(scene), workspace:GetServerTimeNow())
-end
-local made = Composer.Build(scene:GetAttribute("Seed") :: number, beltNow())
--- The server's time decides the moment on every beat, so a client that joins late or drops a
--- frame shows what all the others do.
-RunService.Heartbeat:Connect(function()
+-- The server's time decides the moment, so a client that joins late or drops a frame shows what
+-- all the others do.
+local now, posed = workspace:GetServerTimeNow(), -math.huge
+local made = Composer.Build(scene:GetAttribute("Seed") :: number, Motion.BeltAt(Motion.Read(scene), now))
+local function pose()
 	local clock = Motion.Read(scene)
 	if clock == nil then
 		return
 	end
-	made.Pose(Motion.At(clock, workspace:GetServerTimeNow()))
-	made.Orbit(beltNow())
-end)
+	posed = now
+	made.Pose(Motion.At(clock, now))
+	made.Orbit(Motion.BeltAt(clock, now))
+end
 
 local BLACK, WHITE = Color3.new(0, 0, 0), Color3.new(1, 1, 1)
 local screen = Instance.new("ScreenGui")
@@ -61,6 +60,15 @@ picture.BorderSizePixel = 0
 picture.ScaleType = Enum.ScaleType.Fit
 picture.Image = made.Picture
 picture.Parent = screen
+
+-- Nobody sees the graphs behind an open sheet of nodes, so they stand still there.
+local steady = Motion.Steady()
+RunService.RenderStepped:Connect(function(passed: number)
+	now = steady(passed, workspace:GetServerTimeNow())
+	if picture.Visible and math.abs(now - posed) >= Motion.POSE then
+		pose()
+	end
+end)
 
 local list = Instance.new("Frame")
 list.Name = "Graphs"
@@ -82,7 +90,10 @@ local function close()
 		canvas:Destroy()
 	end
 	canvas, opened, view = nil, nil, nil
-	picture.Visible = true
+	if not picture.Visible then
+		picture.Visible = true
+		pose()
+	end
 end
 
 -- Draws one graph's nodes on a fresh canvas: all of them when they fit at a zoom that

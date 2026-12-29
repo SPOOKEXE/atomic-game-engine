@@ -1,4 +1,5 @@
 --!strict
+--!native
 -- The graphs of the Image Composer scene, built on the client that shows them.
 --
 -- `Build` makes the eight graphs and the three meshes they read, a graph a frame, and returns
@@ -1673,8 +1674,8 @@ export type Scene = {
 	Orbit: (moment: number) -> (),
 }
 
--- Beats the drawing of one belt is spread over.
-local DRAWN = 3
+-- Calls the drawing of one belt is spread over. They fit in a beat at 40 frames a second.
+local DRAWN = 5
 
 -- Makes every graph and mesh under `Workspace`. Yields a frame after each, so that joining
 -- does not stop the picture that is on the screen.
