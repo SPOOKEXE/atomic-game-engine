@@ -34,6 +34,7 @@
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/scene/environment/BouncedLight.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
@@ -164,6 +165,11 @@ TEST_CASE("every place content can be named is collected", "[client][contentdema
 	const Entity lake = store.Create();
 	store.Set(lake, engine::scene::WaterCaustics{.Map = Name("lines.atex")});
 
+	const Entity probes = store.Create();
+	engine::scene::LightProbes baked;
+	baked.Baked = Name("light/hall.atex");
+	store.Set(probes, baked);
+
 	std::vector<Name> wanted;
 	client::CollectWantedContent(store, wanted);
 
@@ -195,6 +201,7 @@ TEST_CASE("every place content can be named is collected", "[client][contentdema
 	CHECK(Holds(wanted, "theme.mp3"));
 	CHECK(Holds(wanted, "walk.aanim"));
 	CHECK(Holds(wanted, "lines.atex"));
+	CHECK(Holds(wanted, "light/hall.atex"));
 }
 
 TEST_CASE(

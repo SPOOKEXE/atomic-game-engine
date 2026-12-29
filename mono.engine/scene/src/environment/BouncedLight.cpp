@@ -1,8 +1,8 @@
 #include "../PropertyTags.hpp"
 
 #include <engine/core/Bytes.hpp>
-#include <engine/ecs/Components.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Components.hpp>
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
@@ -76,13 +76,15 @@ namespace engine::scene {
 			{"Intensity", "Multiplies the baked light, 0 to 16."},
 			{"Fade", "Metres inside the sides of the box over which its light fades in."},
 			{"Baked",
-			 "The picture that holds the baked light. The bake sets it. A script may name another of the same "
+			 "The picture that holds the baked light. The bake sets it. A script may name another of the "
+			 "same "
 			 "Size and Spacing, one of the night for one of the day."},
 			{"Enabled", "Whether its probes light anything. Off, the flat Ambient does."},
 		};
 		constexpr ecs::PropertyDoc LIGHTING_DOCS[] = {
 			{"BouncedLight",
-			 "Whether light that comes off the surfaces in the picture lights those beside them: Off, Half or "
+			 "Whether light that comes off the surfaces in the picture lights those beside them: Off, Half "
+			 "or "
 			 "Full resolution."},
 		};
 	}
@@ -182,7 +184,6 @@ namespace engine::scene {
 						 {row.Size.X, row.Size.Y, row.Size.Z, row.Spacing, row.Intensity, row.Fade})
 						writer.WriteFloat(value);
 					writer.WriteName(row.Baked);
-					writer.WriteUInt64(row.Source);
 					writer.WriteUInt32(row.Enabled ? 1u : 0u);
 				}
 			},
@@ -192,7 +193,6 @@ namespace engine::scene {
 						 {&row.Size.X, &row.Size.Y, &row.Size.Z, &row.Spacing, &row.Intensity, &row.Fade})
 						*value = reader.ReadFloat();
 					row.Baked = reader.ReadName();
-					row.Source = reader.ReadUInt64();
 					row.Enabled = reader.ReadUInt32() != 0;
 					if (Settle(row)) continue;
 					row = {};

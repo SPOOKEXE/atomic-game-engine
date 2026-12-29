@@ -53,8 +53,6 @@ namespace engine::scene {
 		float Fade = 1.0f;
 		// The picture the bake wrote, or invalid before there is one.
 		core::Name Baked;
-		// What the bake was made from, by which a tool tells that the scene has changed since.
-		uint64_t Source = 0;
 		bool Enabled = true;
 	};
 
@@ -87,8 +85,6 @@ namespace engine::scene {
 		float Intensity = 1.0f;
 		float Fade = 1.0f;
 		core::Name Baked;
-
-		bool operator==(const LightProbeState &) const = default;
 	};
 
 	inline constexpr size_t MAX_SCENE_LIGHT_PROBES = 16;

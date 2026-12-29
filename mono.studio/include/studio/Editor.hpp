@@ -1631,6 +1631,11 @@ namespace studio {
 		//@}
 		// Goes on with the proxy bake the streaming panel started.
 		void StepStreamingProxies();
+		// Goes on with the light probe bake in the view just drawn of `world`, and puts a picture
+		// that is done in the world.
+		void StepLightProbes(engine::world::WorldId world, const engine::render::View &view);
+		// The Properties panel's rows for a `LightProbeVolume`. Called inside the world.
+		void DrawLightProbeBake(const engine::ecs::Store &store, engine::ecs::Entity volume);
 		// The active world's virtual devices: status, counters and the values of one.
 		void DrawVirtualDevices();
 		// The active world's vegetation layers, the species they grow and an editor

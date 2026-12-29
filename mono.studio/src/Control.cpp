@@ -639,6 +639,67 @@ namespace studio {
 
 		registration.Add(
 			Tool{
+				"bake_light_probes",
+				"Bakes the light of the LightProbeVolumes of an edited world, a little each frame while a "
+				"viewport shows that world. `start` asks for all of them, `status` tells how far they are "
+				"and `cancel` stops. A finished volume names its picture in Baked, as one undo step.",
+				[] {
+					return json{
+						{"type", "object"},
+						{"additionalProperties", false},
+						{"properties",
+						 json{
+							 {"action", json{{"type", "string"}, {"enum", {"start", "status", "cancel"}}}},
+							 {"world",
+							  json{
+								  {"type", "string"},
+								  {"description", "A world's name; default the active one."}
+							  }},
+						 }},
+					};
+				},
+				[editor](const json &arguments, std::string &failure) -> json {
+					LightProbeBaking &baking = editor->State->LightProbes;
+					const std::string action = arguments.value("action", "status");
+					WorldId world = editor->Active;
+					if (arguments.contains("world")) {
+						const engine::core::Name name(arguments["world"].get<std::string>());
+						world = {};
+						for (const WorldId id : editor->Universe->Worlds())
+							if (editor->Universe->NameOf(id) == name) world = id;
+					}
+					if (!world.IsValid() || editor->Universe->IsRemote(world)) {
+						failure = "no such world here";
+						return nullptr;
+					}
+					if (action == "cancel") baking.Cancel();
+					if (action == "start") {
+						if (editor->IsRunning(world)) {
+							failure = "stop the world first: a bake is of the world as it is edited";
+							return nullptr;
+						}
+						size_t volumes = 0;
+						editor->Universe->Enter(world, [&](engine::ecs::Store &store) {
+							volumes = baking.AskAll(world, store);
+						});
+						if (volumes == 0) {
+							failure = "the world has no LightProbeVolume";
+							return nullptr;
+						}
+					}
+					return json{
+						{"waiting", baking.Queue.size()},
+						{"progress", baking.Progress()},
+						{"finished", baking.Finished},
+						{"failed", baking.Failed},
+						{"status", baking.Status},
+					};
+				},
+			}
+		);
+
+		registration.Add(
+			Tool{
 				"open_window",
 				"Shows, restores and raises the Studio window, then reports its client geometry.",
 				[] { return json{{"type", "object"}}; },

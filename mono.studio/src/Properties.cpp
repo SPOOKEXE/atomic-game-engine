@@ -17,6 +17,7 @@
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/scene/environment/BouncedLight.hpp>
 #include <engine/scene/environment/RaytraceOptions.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/scene/materials/MaterialGraphs.hpp>
@@ -1352,6 +1353,8 @@ namespace studio {
 			if (Selection.size() == 1 && primaryClass == engine::scene::MaterialClass() &&
 				engine::scene::ScatterOf(store, *primary) && ImGui::Button("Edit biomes"))
 				OpenBiomeEditor();
+			if (Selection.size() == 1 && primaryClass == engine::scene::LightProbeVolumeClass())
+				DrawLightProbeBake(store, *primary);
 
 			// A material graph's document is edited like a shader's source.
 			if (Selection.size() == 1 && oneClass &&

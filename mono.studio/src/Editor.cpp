@@ -4060,6 +4060,8 @@ namespace studio {
 			});
 		}
 
+		if (drawingWorld && !remoteEye && !IsReplicaWorld(shown)) StepLightProbes(visual, view);
+
 		if (PortalImages && drawingWorld && remoteEye && shown.IsValid() && target.IsValid()) {
 			ENGINE_PROFILE_CAT("viewport portal images", engine::core::ProfileCategory::Portals);
 			engine::render::View remote;

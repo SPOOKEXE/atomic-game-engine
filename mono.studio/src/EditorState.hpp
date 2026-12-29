@@ -21,6 +21,7 @@
 #include "EffectTimeline.hpp"
 #include "FoliageBrush.hpp"
 #include "InputActionsPanel.hpp"
+#include "LightProbeBaking.hpp"
 #include "LocalizationPanel.hpp"
 #include "MaterialGraphPanel.hpp"
 #include "NetworkTotals.hpp"
@@ -322,6 +323,7 @@ namespace studio {
 		EffectTimelinePanel EffectTimeline;
 		EffectGraphPanel EffectGraph;
 		StreamingPanel Streaming;
+		LightProbeBaking LightProbes;
 		// The Network panel's stages, added up while it is open and not paused.
 		StageTotals NetworkStages;
 		// Of the delivery client in use.

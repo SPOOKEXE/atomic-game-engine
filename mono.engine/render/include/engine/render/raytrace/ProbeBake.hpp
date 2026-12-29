@@ -14,11 +14,22 @@
 // @tier L12 · client
 
 #include <engine/assets/Texture.hpp>
+#include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/scene/environment/BouncedLight.hpp>
 
 #include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
 #include <vector>
+
+namespace engine::ecs {
+	class Store;
+}
+namespace engine::scene {
+	struct DrawInstance;
+}
 
 namespace engine::render {
 	class Renderer;
@@ -40,8 +51,10 @@ namespace engine::render {
 	};
 
 	class ProbeBake {
-	public:
-		ProbeBake(const core::CFrame &frame, const scene::LightProbes &probes, ProbeBakeSettings settings = {});
+	  public:
+		ProbeBake(
+			const core::CFrame &frame, const scene::LightProbes &probes, ProbeBakeSettings settings = {}
+		);
 
 		// Traces some more, waits for it, and returns within a few hundredths of a second once the
 		// world is there. A world that changed starts it again.
@@ -64,7 +77,7 @@ namespace engine::render {
 			return Baked;
 		}
 
-	private:
+	  private:
 		core::CFrame Frame;
 		scene::ProbeGrid Grid;
 		ProbeBakeSettings Settings;
@@ -75,6 +88,21 @@ namespace engine::render {
 		uint32_t Traced = 0, Step = 1, Restarts = 0, BuriedProbes = 0;
 		assets::TextureData Baked;
 	};
+
+	// Leaves in `rows` what stands still and has not come from elsewhere: no simulated body, nothing
+	// with a skeleton, no copy of another world's thing.
+	void StillRows(
+		const ecs::Store &store,
+		core::Name world,
+		std::span<const scene::DrawInstance> all,
+		std::vector<scene::DrawInstance> &rows
+	);
+
+	// A name for the picture of these probes in this view, `light/<world>/<number>.atex`, which is
+	// another one as soon as something the light depends on has changed.
+	std::string LightProbeContent(
+		std::string_view world, const View &view, const core::CFrame &frame, const scene::LightProbes &probes
+	);
 
 	// The picture of probes from what they saw: for each a tile of 8 by 8 ways as `TraceProbes`
 	// lays them out, `row` tiles a row, with the light in one and the distances in the other.

@@ -1,10 +1,14 @@
 #include "raytrace/PathTracer.hpp"
+#include "raytrace/TraceInputs.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/raytrace/ProbeBake.hpp>
 #include <engine/render/raytrace/ProbePicture.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/DrawInstance.hpp>
 
 #include <SDL3/SDL_timer.h>
 #include <glm/geometric.hpp>
@@ -17,6 +21,8 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <format>
+#include <unordered_map>
 
 namespace engine::render {
 	namespace {
@@ -102,8 +108,7 @@ namespace engine::render {
 	ProbeBake::ProbeBake(
 		const core::CFrame &frame, const scene::LightProbes &probes, ProbeBakeSettings settings
 	)
-		: Frame(frame), Grid(scene::ProbeGridOf(probes.Size, probes.Spacing)),
-		  Settings(settings) {
+		: Frame(frame), Grid(scene::ProbeGridOf(probes.Size, probes.Spacing)), Settings(settings) {
 		Settings.Samples = std::clamp(Settings.Samples, 1u, MAXIMUM_REFERENCE_SAMPLES);
 		// Past the farthest corner of the cells it stands at, a probe is not asked how far it sees.
 		Farthest = std::min(1.5f * Grid.Spacing.Magnitude(), MOST_DISTANCE);
@@ -163,6 +168,76 @@ namespace engine::render {
 		return State;
 	}
 
+	void StillRows(
+		const ecs::Store &store,
+		core::Name world,
+		std::span<const scene::DrawInstance> all,
+		std::vector<scene::DrawInstance> &rows
+	) {
+		rows.clear();
+		for (const scene::DrawInstance &row : all) {
+			if (row.Rig != 0 || row.SkinCount != 0 || row.Variant != 0) continue;
+			if (row.SourceWorld.IsValid() && row.SourceWorld != world) continue;
+			const ecs::Entity entity(row.Source);
+			if (store.Alive(entity) && store.Has<scene::Simulated>(entity)) continue;
+			rows.push_back(row);
+		}
+	}
+
+	std::string LightProbeContent(
+		std::string_view world, const View &view, const core::CFrame &frame, const scene::LightProbes &probes
+	) {
+		// Names are numbered anew each run, so their text counts.
+		std::unordered_map<uint32_t, uint64_t> texts;
+		const auto text = [&texts](core::Name name) {
+			const auto [found, fresh] = texts.try_emplace(name.Id());
+			if (fresh && name.IsValid())
+				for (const char letter : name.Text())
+					found->second = MixTrace(found->second, uint64_t(uint8_t(letter)));
+			return found->second;
+		};
+		const auto mix = [](uint64_t hash, uint64_t value) { return MixTrace(hash, value); };
+		const auto place = [&mix](uint64_t hash, const core::CFrame &at) {
+			for (const core::Vector3 &part : {at.Position, at.RightVector(), at.UpVector(), at.LookVector()})
+				hash = MixTrace(hash, glm::vec4(part.X, part.Y, part.Z, 0.0f) + 0.0f);
+			return hash;
+		};
+		const auto colour = [](uint64_t hash, const core::Color3 &value, float last) {
+			return MixTrace(hash, glm::vec4(value.R, value.G, value.B, last));
+		};
+		// The rows come in any order, so they are added up.
+		uint64_t rows = 0;
+		for (const scene::DrawInstance &row : view.Instances) {
+			uint64_t hash = place(mix(text(row.Mesh), text(row.Texture)), row.Frame);
+			hash = mix(hash, text(row.Shader));
+			hash = colour(hash, row.Tint, row.Transparency);
+			rows += MixTrace(
+				hash, glm::vec4(row.HalfExtent.X, row.HalfExtent.Y, row.HalfExtent.Z, row.EmissiveStrength)
+			);
+		}
+		for (const SceneLight &light : view.Lights) {
+			const uint64_t hash = colour(
+				MixTrace(3, glm::vec4(light.Position.X, light.Position.Y, light.Position.Z, light.Range)),
+				light.Colour,
+				light.ConeCosine
+			);
+			rows += MixTrace(hash, glm::vec4(light.Direction.X, light.Direction.Y, light.Direction.Z, 0.0f));
+		}
+		uint64_t hash = place(mix(1, rows), frame);
+		hash = MixTrace(hash, glm::vec4(probes.Size.X, probes.Size.Y, probes.Size.Z, probes.Spacing));
+		const core::Vector3 &sun = view.Lighting.Direction;
+		hash = MixTrace(hash, glm::vec4(sun.X, sun.Y, sun.Z, 0.0f));
+		for (const core::Color3 &light :
+			 {view.Lighting.Direct, view.Lighting.Ambient, view.Lighting.OutdoorAmbient})
+			hash = colour(hash, light, 0.0f);
+		std::string name = "light/";
+		for (const char letter : world) {
+			const bool plain = (letter >= 'a' && letter <= 'z') || (letter >= '0' && letter <= '9');
+			name += plain ? letter : letter >= 'A' && letter <= 'Z' ? char(letter - 'A' + 'a') : '-';
+		}
+		return std::format("{}/{:016x}.atex", name, hash);
+	}
+
 	assets::TextureData ProbePictureFrom(
 		uint32_t probes,
 		uint32_t row,
@@ -184,7 +259,8 @@ namespace engine::render {
 			float backs = 0.0f;
 			for (uint32_t way = 0; way < WAYS; ++way) {
 				const size_t pixel =
-					(size_t(probe / row * SIDE + way / SIDE) * row * SIDE + probe % row * SIDE + way % SIDE) * 4;
+					(size_t(probe / row * SIDE + way / SIDE) * row * SIDE + probe % row * SIDE + way % SIDE) *
+					4;
 				given[way] = {light[pixel], light[pixel + 1], light[pixel + 2]};
 				measured[way] = {distances[pixel], distances[pixel + 1], 0.0f, 1.0f};
 				backs += distances[pixel + 2] / float(WAYS);
