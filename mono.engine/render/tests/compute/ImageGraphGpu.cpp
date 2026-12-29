@@ -6,6 +6,7 @@
 #include <engine/assets/Texture.hpp>
 #include <engine/assets/WorkLog.hpp>
 #include <engine/core/Float16.hpp>
+#include <engine/core/GpuFrameGraph.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/imagegraph/Document.hpp>
 #include <engine/render/compute/ImageGraph.hpp>
@@ -747,8 +748,9 @@ TEST_CASE(
 		// Colour output publishes ordinary sRGB texture bytes. Full profiling stays on for the
 		// rest of the device, so this step runs last.
 		const core::Name owner("gpu-imagegraph-colour"), graph("colour-graph"), source("colour.png"),
-			output("colour-output.png");
+			output("imagegraph-instance://colour#main");
 		fixture.Render.SetProfiling(render::ProfilingTier::Full);
+		core::GpuFrameGraph::SetEnabled(true);
 		auto pixels = Pixels(3, 1, {{17, 43, 91, 255}, {128, 191, 230, 128}, {255, 0, 0, 0}});
 		pixels.Format = assets::TextureFormat::RGBA8;
 		REQUIRE(fixture.Render.AddTexture(source, pixels, owner));
@@ -775,6 +777,15 @@ TEST_CASE(
 		CHECK(timed->GpuNanoseconds > 0);
 		CHECK(timed->CpuNanoseconds == 0);
 		CHECK(timed->EndNanoseconds > timed->StartNanoseconds);
+
+		// The GPU frame graph says which graph each range is of.
+		core::GpuFrameSample spans;
+		core::GpuFrameGraph::Drain(spans);
+		core::GpuFrameGraph::SetEnabled(false);
+		CHECK(std::ranges::count(spans.Spans, "gpu imagegraph colour#main", &core::FrameSpan::Name) == 1);
+		CHECK(
+			std::ranges::count(spans.Spans, "gpu imagegraph colour#main publish", &core::FrameSpan::Name) == 1
+		);
 	}
 }
 

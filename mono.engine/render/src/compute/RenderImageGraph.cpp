@@ -564,6 +564,15 @@ namespace engine::render {
 			gpu::ReleaseTexture(device, texture);
 			state.Profile.ResidentBytes -= std::min<uint64_t>(state.Profile.ResidentBytes, bytes);
 		}
+
+		// A row of the GPU frame graph: `gpu imagegraph nebula#image`, and what part of it.
+		std::string SpanName(core::Name published, std::string_view part) {
+			std::string_view graph = published.Text();
+			if (const size_t scheme = graph.find("://"); scheme != std::string_view::npos)
+				graph.remove_prefix(scheme + 3);
+			std::string name("gpu imagegraph ");
+			return name.append(graph).append(part);
+		}
 	}
 
 	bool ImageGraphGpuTimings::Probe(SDL_GPUDevice *device) {
@@ -672,15 +681,18 @@ namespace engine::render {
 				const TimedWork &timed = TimedWorks[slot];
 				const double microseconds = VulkanTimestamps::Between(times.data(), 0, count - 1) / 1000.0;
 				const double nodes = VulkanTimestamps::Between(times.data(), 0, 1);
-				core::GpuFrameGraph::Report(
-					timed.Sequence != 0 ? "gpu imagegraph" : "gpu imagegraph slice",
-					static_cast<float>(nodes / 1.0e6)
-				);
-				if (count >= 3)
+				if (core::GpuFrameGraph::IsEnabled()) {
+					using imagegraph_gpu_detail::SpanName;
 					core::GpuFrameGraph::Report(
-						"gpu imagegraph publish",
-						static_cast<float>(VulkanTimestamps::Between(times.data(), 1, 2) / 1.0e6)
+						SpanName(timed.Asset, timed.Sequence != 0 ? "" : " slice"),
+						static_cast<float>(nodes / 1.0e6)
 					);
+					if (count >= 3)
+						core::GpuFrameGraph::Report(
+							SpanName(timed.Asset, " publish"),
+							static_cast<float>(VulkanTimestamps::Between(times.data(), 1, 2) / 1.0e6)
+						);
+				}
 				if (timed.Sequence > Profile.GpuTimingSequence) {
 					Profile.GpuTimingSequence = timed.Sequence;
 					Profile.GpuMicroseconds = microseconds;
