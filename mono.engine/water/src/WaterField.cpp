@@ -730,14 +730,39 @@ namespace engine::water {
 		return reached;
 	}
 
+	namespace {
+		// Seconds the authority's clock is ahead of this one's, by its last word.
+		double AuthorityLead(const world::AuthorityTick &authority, const world::ServerClock &clock) {
+			return static_cast<double>(authority.Tick) * clock.TickDelta - authority.LocalElapsed;
+		}
+	}
+
+	void KeepWaterClock(const ecs::Store &store, WaterState &state) {
+		const auto *authority = store.Resource<world::AuthorityTick>();
+		const auto *clock = store.Resource<world::ServerClock>();
+		if (!store.AdoptOnly() || authority == nullptr || clock == nullptr || !(clock->TickDelta > 0.0)) {
+			state.HasClock = false;
+			return;
+		}
+		// The share of what is missing that a tick makes good, and the most of its own length,
+		// so that water runs a tenth faster or slower at the most.
+		constexpr double DRAWN = 0.05, FASTEST = 0.1;
+		const double off = AuthorityLead(*authority, *clock) - state.ClockLead;
+		const double most = FASTEST * static_cast<double>(store.Time().Delta);
+		state.ClockLead +=
+			!state.HasClock || std::fabs(off) > WATER_CLOCK_JUMP ? off : std::clamp(off * DRAWN, -most, most);
+		state.HasClock = true;
+	}
+
 	double WaterSeconds(const ecs::Store &store) {
 		const ecs::WorldTime time = store.Time();
 		const auto *authority = store.Resource<world::AuthorityTick>();
 		const auto *clock = store.Resource<world::ServerClock>();
 		if (store.AdoptOnly() && authority != nullptr && clock != nullptr && clock->TickDelta > 0.0) {
 			// Between messages this machine's own clock carries the server's on.
-			return static_cast<double>(authority->Tick) * clock->TickDelta +
-				   (time.Elapsed - authority->LocalElapsed);
+			const WaterState *state = WaterStateOf(store);
+			return time.Elapsed + (state != nullptr && state->HasClock ? state->ClockLead
+																	   : AuthorityLead(*authority, *clock));
 		}
 		return static_cast<double>(time.Tick) * static_cast<double>(time.Delta);
 	}

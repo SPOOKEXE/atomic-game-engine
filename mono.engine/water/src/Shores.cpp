@@ -15,21 +15,25 @@
 #include <engine/physics/Query.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/Viewers.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/water/Shores.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <chrono>
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <utility>
@@ -61,6 +65,12 @@ namespace engine::water {
 		constexpr ShoreBudget MOVED{256, 0, 2048, 8.0f};
 		// Cells of a look a worker takes at a time, about a quarter of a millisecond over land.
 		constexpr size_t LOOK_GRAIN = 256;
+		// Cells along X that are asked at once whether anything but terrain stands over them.
+		constexpr uint32_t RAY_BLOCK = 32;
+		// Tiles compared in a tick for each one that may be sent.
+		constexpr size_t TILES_COMPARED = 8;
+		// Ticks between two tries of a replica to read a ground of which tiles are missing.
+		constexpr uint32_t HEAR_PAUSE = 10;
 		// Rows a worker bakes before it lets other work in.
 		constexpr size_t ROWS_AT_ONCE = 512;
 
@@ -106,6 +116,8 @@ namespace engine::water {
 			bool operator==(const ShorePlace &) const = default;
 		};
 
+		class ShoreBaking;
+
 		// A map, or one being made, and what it is made from.
 		struct ShoreMade {
 			uint64_t Signature = 0;
@@ -113,6 +125,9 @@ namespace engine::water {
 			ShoreGround Ground;
 			ShoreSea Sea;
 			std::shared_ptr<const ShoreMap> Map;
+			// What made `Map`. Held for as long as it is in use, so that another world with this
+			// ground takes the same one.
+			std::shared_ptr<ShoreBaking> Source;
 
 			bool IsFor(uint64_t signature, const ShorePlace &place, float floor, const ShoreSea &sea) const {
 				return Signature == signature && Place == place && Ground.Floor == floor && Sea == sea;
@@ -149,21 +164,48 @@ namespace engine::water {
 			}
 		};
 
-		// A map baked beside the ticks. Its owner takes it after a number of ticks that only
-		// the size of the grid decides, so that every machine has it at the same tick.
+		// A map baked beside the ticks, once for all worlds of this process that have the same
+		// ground and sea: a server and its clients in Studio, and the edited world they came from.
+		// Each owner takes it after a number of its own ticks that only the size of the grid
+		// decides, so that every machine has it at the same tick, shared or not.
 		class ShoreBaking {
 		  public:
-			ShoreBaking(const ShoreGround &ground, const ShoreSea &sea) {
+			// The one that is under way or in use for this ground and sea, else a new one.
+			//
+			// @param place Of a box that follows somebody. A straight coast has the same ground at
+			//              many places, but who draws a map tells by the map itself that the box
+			//              has moved, so each place has its own.
+			// @threadsafe
+			static std::shared_ptr<ShoreBaking>
+			Of(const ShoreGround &ground, const ShoreSea &sea, const ShorePlace &place) {
+				static std::mutex guard;
+				// Only those some world still holds, so two for each shore of a world at the most.
+				static std::vector<std::weak_ptr<ShoreBaking>> known;
+				const std::scoped_lock lock(guard);
+				std::erase_if(known, [](const auto &held) { return held.expired(); });
+				for (const std::weak_ptr<ShoreBaking> &held : known)
+					if (std::shared_ptr<ShoreBaking> same = held.lock();
+						same != nullptr && same->IsFor(ground, sea, place))
+						return same;
+				auto made = std::make_shared<ShoreBaking>(ground, sea, place);
+				known.push_back(made);
+				return made;
+			}
+
+			ShoreBaking(const ShoreGround &ground, const ShoreSea &sea, const ShorePlace &place)
+				: Ground(ground), Sea(sea), Place(place) {
+				ENGINE_PROFILE_CAT("water.shore-bake", core::ProfileCategory::Physics);
+				core::Metrics::Count("water.shore_bakes", 1.0);
 				auto whole = std::make_unique<ShoreBake>(ground, sea);
 				Total = whole->Rows();
 				const unsigned workers = parallel::ForceSerialCompute() ? 0 : parallel::Jobs::WorkerCount();
-				IsShared = workers > 0;
+				IsBeside = workers > 0;
 				if (sea.Headings > 1 && workers >= WORKERS_TO_SPLIT)
 					for (int32_t heading = 0; heading < sea.Headings; heading++)
 						Parts.push_back(std::make_unique<ShoreBake>(ground, sea, heading));
 				else
 					Parts.push_back(std::move(whole));
-				if (!IsShared) return;
+				if (!IsBeside) return;
 				for (const std::unique_ptr<ShoreBake> &part : Parts)
 					(void)Work.Start("water.shore-bake", [&bake = *part]() -> parallel::Task<void> {
 						while (!bake.Step(ROWS_AT_ONCE))
@@ -173,14 +215,53 @@ namespace engine::water {
 
 			// The map once `rows` are over, and nothing before that. Waits for workers that are
 			// late, and lends them a hand.
+			//
+			// @threadsafe
 			std::shared_ptr<const ShoreMap> After(uint64_t rows) {
-				const bool isDue = rows >= Total;
-				if (!IsShared) {
+				const std::scoped_lock lock(Guard);
+				if (rows >= Total) return Whole();
+				if (!IsBeside && rows > Baked) {
 					// Each tick its share, or the last one would stand still for all of it.
-					(void)Parts.front()->Step(isDue ? static_cast<size_t>(-1) : rows - Baked);
+					(void)Parts.front()->Step(rows - Baked);
 					Baked = rows;
 				}
-				if (!isDue) return nullptr;
+				return nullptr;
+			}
+
+			// The map as soon as it is there, and nothing before that. Never waits.
+			//
+			// @threadsafe
+			std::shared_ptr<const ShoreMap> WhenDone(uint64_t rows) {
+				if (!IsBeside) return After(rows);
+				const std::scoped_lock lock(Guard);
+				if (Map != nullptr) return Map;
+				Work.Poll();
+				return Work.Outstanding() > 0 ? nullptr : Whole();
+			}
+
+			// The map, however long it takes.
+			//
+			// @threadsafe
+			std::shared_ptr<const ShoreMap> Now() {
+				return After(Total);
+			}
+
+		  private:
+			// A third of the workers take work that lasts longer than a tick. One alone would be
+			// slower with parts, as each bakes the ground again.
+			static constexpr unsigned WORKERS_TO_SPLIT = 6;
+
+			bool IsFor(const ShoreGround &ground, const ShoreSea &sea, const ShorePlace &place) const {
+				return Place == place && Ground.CellsX == ground.CellsX && Ground.CellsZ == ground.CellsZ &&
+					   Ground.CellMetres == ground.CellMetres && Ground.Floor == ground.Floor && Sea == sea &&
+					   Ground.Steps == ground.Steps;
+			}
+
+			// Under `Guard`.
+			std::shared_ptr<const ShoreMap> Whole() {
+				if (Map != nullptr) return Map;
+				ENGINE_PROFILE_CAT("water.shore-bake", core::ProfileCategory::Physics);
+				if (!IsBeside) (void)Parts.front()->Step(static_cast<size_t>(-1));
 				if (Work.Outstanding() > 0) {
 					const auto begun = std::chrono::steady_clock::now();
 					Work.Join();
@@ -191,28 +272,148 @@ namespace engine::water {
 				}
 				// Also hands on what a bake may have thrown.
 				Work.Join();
-				return ShoreBake::Join(Parts);
+				Map = ShoreBake::Join(Parts);
+				Parts.clear();
+				return Map;
 			}
 
-			// The map as soon as it is there, and nothing before that. Never waits.
-			std::shared_ptr<const ShoreMap> WhenDone(uint64_t rows) {
-				if (!IsShared) return After(rows);
-				Work.Poll();
-				return Work.Outstanding() > 0 ? nullptr : After(Total);
-			}
-
-		  private:
-			// A third of the workers take work that lasts longer than a tick. One alone would be
-			// slower with parts, as each bakes the ground again.
-			static constexpr unsigned WORKERS_TO_SPLIT = 6;
-
+			const ShoreGround Ground;
+			const ShoreSea Sea;
+			const ShorePlace Place;
+			// Two worlds may tick at once. No task takes it.
+			std::mutex Guard;
+			std::shared_ptr<const ShoreMap> Map;
 			// Only the tasks touch these until they are joined.
 			std::vector<std::unique_ptr<ShoreBake>> Parts;
 			uint64_t Total = 0;
 			uint64_t Baked = 0;
-			bool IsShared = false;
+			bool IsBeside = false;
 			parallel::TaskScope Work{
 				"water shores", parallel::TaskLane::Background, core::ProfileCategory::Physics
+			};
+		};
+
+		// The cells one tick looks at. The tick casts the rays, for they need the world, and the
+		// heights of the terrain are worked out beside it. The next tick takes the slice, so that
+		// it is taken at the same tick on every machine.
+		class ShoreSlice {
+		  public:
+			// A slice of nothing, whose cells are in the look already.
+			ShoreSlice() = default;
+
+			// @param isWatched Whether the owner never waits for it. Else it goes before work that
+			//                  may last many frames, since the next tick waits for it.
+			ShoreSlice(
+				const ShoreBox &box,
+				const Vector3 &corner,
+				const world::WorldOrigin &origin,
+				const scene::TerrainSnapshot &ground,
+				bool isWatched
+			)
+				: Box(box), Corner(corner), Origin(origin), Ground(ground),
+				  Work(
+					  "water.shore-look",
+					  isWatched ? parallel::TaskLane::Background : parallel::TaskLane::Frame,
+					  core::ProfileCategory::Physics
+				  ) {}
+
+			// In ascending order, and the height of what stands there besides the terrain, in
+			// metres over the still water. Filled before `Start`.
+			//@{
+			std::vector<uint32_t> Cells;
+			std::vector<float> Heights;
+			//@}
+
+			Vector3 PlaceOf(uint32_t cell) const {
+				const auto across = static_cast<uint32_t>(Box.CellsX);
+				return Corner + Vector3{
+									(static_cast<float>(cell % across) + 0.5f) * Box.CellMetres,
+									Box.Ceiling,
+									(static_cast<float>(cell / across) + 0.5f) * Box.CellMetres
+								};
+			}
+
+			void Start() {
+				Steps.resize(Cells.size());
+				const bool hasTerrain = Ground.Height != nullptr || Ground.Volume != nullptr;
+				if (!hasTerrain || parallel::ForceSerialCompute() || parallel::Jobs::WorkerCount() == 0) {
+					Lift(0, Cells.size());
+					return;
+				}
+				for (size_t begin = 0; begin < Cells.size(); begin += LOOK_GRAIN)
+					(void)Work.Start(
+						"water.shore-look",
+						[this, begin, end = std::min(begin + LOOK_GRAIN, Cells.size())] { Lift(begin, end); }
+					);
+			}
+
+			// Whether it can be taken without a wait.
+			bool IsDone() {
+				Work.Poll();
+				return Work.Outstanding() == 0;
+			}
+
+			// Writes what was found. Waits for workers that are late, and lends them a hand.
+			void Into(std::vector<uint16_t> &looked) {
+				if (Work.Outstanding() > 0) core::Metrics::Count("water.shore_look_waits", 1.0);
+				Work.Join();
+				for (size_t index = 0; index < Cells.size(); index++)
+					looked[Cells[index]] = Steps[index];
+			}
+
+		  private:
+			// The four columns of the terrain round a place. The next cell of a row has some or all
+			// of them too, and a column costs the most of all.
+			struct Columns {
+				int32_t X = 0, Z = 0;
+				std::array<float, 4> Heights{};
+				bool Any = false;
+
+				void Hold(const scene::TerrainField &field, int32_t x, int32_t z) {
+					if (Any && X == x && Z == z) return;
+					const bool isNext = Any && Z == z && X + 1 == x;
+					for (int32_t row = 0; row < 2; row++) {
+						const auto left = static_cast<size_t>(row * 2);
+						Heights[left] = isNext ? Heights[left + 1] : field.HeightAt(x, z + row);
+						Heights[left + 1] = field.HeightAt(x + 1, z + row);
+					}
+					X = x, Z = z, Any = true;
+				}
+			};
+
+			void Lift(size_t begin, size_t end) {
+				const bool hasTerrain = Ground.Height != nullptr || Ground.Volume != nullptr;
+				const scene::TerrainField field = Ground.Field();
+				const double voxel = Ground.VoxelSize;
+				Columns columns;
+				for (size_t index = begin; index < end; index++) {
+					float height = Heights[index];
+					const world::WorldPoint at = world::WorldPointOf(Origin, PlaceOf(Cells[index]));
+					const double x = std::floor(at.X / voxel), z = std::floor(at.Z / voxel);
+					// Columns are named by whole numbers up to here.
+					constexpr double REACH = 1 << 27;
+					if (hasTerrain && std::fabs(x) < REACH && std::fabs(z) < REACH) {
+						columns.Hold(field, static_cast<int32_t>(x), static_cast<int32_t>(z));
+						scene::TerrainFooting footing;
+						if (scene::TerrainFootingAt(Ground, at.X, at.Z, columns.Heights, footing))
+							height =
+								std::max(height, static_cast<float>(footing.Height - at.Y) + Box.Ceiling);
+					}
+					const float over = std::clamp(height, -Box.Floor, Box.Ceiling) + Box.Floor;
+					Steps[index] =
+						static_cast<uint16_t>(std::min(over / scene::WATER_TILE_STEP + 0.5f, 65535.0f));
+				}
+			}
+
+			ShoreBox Box;
+			Vector3 Corner;
+			// arch-waiver ecs-copy: the origin of the tick that asked, read by workers after it.
+			world::WorldOrigin Origin;
+			scene::TerrainSnapshot Ground;
+			std::vector<uint16_t> Steps;
+			// Last, so that its tasks are over before anything they read goes.
+			parallel::TaskScope Work{
+				"water.shore-look", parallel::TaskLane::Frame, core::ProfileCategory::Physics
 			};
 		};
 
@@ -237,8 +438,10 @@ namespace engine::water {
 			//@}
 			// Of `Known`. Zero before the ground was ever found.
 			uint64_t Signature = 0;
-			// The next cell to look under. At the end, all are known.
+			// The next cell to look under. At the end, all are known but for those of `Slice`.
 			uint32_t Cursor = 0;
+			// What the last tick looked at, or null.
+			std::unique_ptr<ShoreSlice> Slice;
 			// Seconds since somebody last asked whether to look again, and what the last look
 			// was against.
 			//@{
@@ -246,10 +449,18 @@ namespace engine::water {
 			uint64_t Key = 0;
 			//@}
 			std::vector<ecs::Entity> Tiles;
+			// The next tile to compare with the ground, and the ground the ones before it were
+			// compared with.
+			//@{
+			int32_t TileCursor = 0;
+			uint64_t Compared = 0;
+			//@}
+			// Ticks until a replica tries to read the tiles again.
+			uint32_t HearsIn = 0;
 
 			ShoreMade Now, Before, Next;
 			float Share = 1.0f;
-			std::unique_ptr<ShoreBaking> Bake;
+			std::shared_ptr<ShoreBaking> Bake;
 			// Rows the bake had time for so far, so that a loaded world has its map at the same
 			// tick.
 			uint64_t Rows = 0;
@@ -271,6 +482,8 @@ namespace engine::water {
 			std::vector<std::shared_ptr<ShoreState>> Shores;
 			// Of `SetShoreOnlookers`. Not saved.
 			std::vector<Vector3> Onlookers;
+			// Of `AskShores`.
+			bool IsAsked = false;
 		};
 
 		bool IsRegistered() {
@@ -278,8 +491,9 @@ namespace engine::water {
 			return ecs::Components::Find(core::Name(SHORES_COMPONENT)).IsValid();
 		}
 
+		constexpr uint64_t HASH_PRIME = 1099511628211ull;
 		uint64_t Join(uint64_t hash, uint64_t part) {
-			return (hash ^ part) * 1099511628211ull;
+			return (hash ^ part) * HASH_PRIME;
 		}
 		constexpr uint64_t HASH_START = 14695981039346656037ull;
 
@@ -287,7 +501,7 @@ namespace engine::water {
 			uint64_t hash = Join(HASH_START, static_cast<uint64_t>(box.CellsX));
 			hash = Join(hash, static_cast<uint64_t>(box.CellsZ));
 			for (const uint16_t step : steps)
-				hash = Join(hash, static_cast<uint64_t>(step));
+				hash = (hash ^ step) * HASH_PRIME;
 			return hash == 0 ? 1 : hash;
 		}
 
@@ -415,6 +629,30 @@ namespace engine::water {
 			return hash;
 		}
 
+		// The still colliders whose bounds reach into a box, in entity order, until the next call
+		// on this thread.
+		std::span<const ecs::Entity> StillIn(const ecs::Store &store, const core::AABB &inside) {
+			constexpr float ANY = std::numeric_limits<float>::max();
+			const core::AABB nowhere{{ANY, ANY, ANY}, {ANY, ANY, ANY}};
+			static thread_local std::vector<ecs::Entity> found(256);
+			spatial::QueryResult result = physics::CollidersInBox(store, inside, nowhere, found);
+			while (result.Overflowed) {
+				found.resize(found.size() * 2);
+				result = physics::CollidersInBox(store, inside, nowhere, found);
+			}
+			return std::span(found).first(result.Written);
+		}
+
+		// Whether a ray down into a box could find anything but terrain.
+		bool HasGroundIn(const ecs::Store &store, const core::AABB &inside) {
+			return std::ranges::any_of(StillIn(store, inside), [&](ecs::Entity entity) {
+				const auto *collider = store.Get<scene::Collider>(entity);
+				// Of one that cannot be read, the ray itself has to say.
+				return collider == nullptr ||
+					   (collider->CanQuery && !collider->Trigger && IsShoreGround(store, entity));
+			});
+		}
+
 		// Everything besides the terrain that stands in the box. A world that streams has parts
 		// come and go somewhere all the time, and to look at the ground again for each would
 		// never end.
@@ -428,17 +666,9 @@ namespace engine::water {
 							 static_cast<float>(box.CellsZ) * box.CellMetres
 						 }
 			};
-			constexpr float ANY = std::numeric_limits<float>::max();
-			const core::AABB nowhere{{ANY, ANY, ANY}, {ANY, ANY, ANY}};
-			std::vector<ecs::Entity> found(256);
-			spatial::QueryResult result = physics::CollidersInBox(store, inside, nowhere, found);
-			while (result.Overflowed) {
-				found.resize(found.size() * 2);
-				result = physics::CollidersInBox(store, inside, nowhere, found);
-			}
 			const auto *shapes = store.Resource<scene::CollisionShapes>();
 			uint64_t hash = HASH_START;
-			for (const ecs::Entity entity : std::span(found).first(result.Written)) {
+			for (const ecs::Entity entity : StillIn(store, inside)) {
 				const auto *collider = store.Get<scene::Collider>(entity);
 				const auto *placed = store.Get<scene::Transform>(entity);
 				if (collider == nullptr || placed == nullptr || !collider->CanQuery || collider->Trigger ||
@@ -475,6 +705,7 @@ namespace engine::water {
 			const Vector3 &corner,
 			const scene::TerrainSnapshot &ground
 		) {
+			ENGINE_PROFILE_CAT("water.shore-check", core::ProfileCategory::Physics);
 			uint64_t key = Join(Join(HASH_START, StandsIn(store, box, corner)), ground.Recipe);
 			const world::WorldPoint low = world::WorldPointOf(store, corner);
 			const double acrossX = static_cast<double>(box.CellMetres) * box.CellsX;
@@ -487,65 +718,82 @@ namespace engine::water {
 			return key == 0 ? 1 : key;
 		}
 
+		// Finds what stands over the cells of a slice besides the terrain. A coast is mostly bare,
+		// so rays are cast only where a block of cells has anything over it.
+		void
+		CastDown(const ecs::Store &store, const ShoreBox &box, const Vector3 &corner, ShoreSlice &slice) {
+			static thread_local std::vector<uint32_t> asked;
+			static thread_local std::vector<physics::RaycastRequest> rays;
+			static thread_local std::vector<std::optional<physics::ColliderHit>> hits;
+			slice.Heights.assign(slice.Cells.size(), -box.Floor);
+			if (slice.Cells.empty() || !store.HasResource<physics::PhysicsWorld>()) return;
+			ENGINE_PROFILE_CAT("water.shore-rays", core::ProfileCategory::Physics);
+			const auto across = static_cast<uint32_t>(box.CellsX);
+			// A cell more on each side, as a ray may graze what only touches the block.
+			const float back = (static_cast<float>(slice.Cells.front() / across) - 1.0f) * box.CellMetres;
+			const float front = (static_cast<float>(slice.Cells.back() / across) + 2.0f) * box.CellMetres;
+			enum class Block : uint8_t { Unasked, Bare, Built };
+			std::array<Block, (static_cast<size_t>(MAX_SHORE_CELLS) + RAY_BLOCK - 1) / RAY_BLOCK> blocks{};
+			asked.clear();
+			rays.clear();
+			for (uint32_t index = 0; index < slice.Cells.size(); index++) {
+				const uint32_t block = slice.Cells[index] % across / RAY_BLOCK;
+				if (blocks[block] == Block::Unasked) {
+					const float left = (static_cast<float>(block * RAY_BLOCK) - 1.0f) * box.CellMetres;
+					const float right = (static_cast<float>((block + 1) * RAY_BLOCK) + 1.0f) * box.CellMetres;
+					const core::AABB over{
+						corner + Vector3{left, -box.Floor, back}, corner + Vector3{right, box.Ceiling, front}
+					};
+					blocks[block] = HasGroundIn(store, over) ? Block::Built : Block::Bare;
+				}
+				if (blocks[block] == Block::Bare) continue;
+				asked.push_back(index);
+				physics::RaycastRequest &ray = rays.emplace_back();
+				ray.Ray.Origin = slice.PlaceOf(slice.Cells[index]);
+				ray.Ray.Direction = {0.0f, -1.0f, 0.0f};
+				ray.MaxDistance = box.Ceiling + box.Floor;
+			}
+			hits.assign(rays.size(), std::nullopt);
+			physics::PhysicsQueryParams params;
+			params.Triggers = physics::QueryTriggers::Exclude;
+			params.Accept = IsShoreGround;
+			physics::RaycastBatch(store, rays, params, hits);
+			for (size_t index = 0; index < asked.size(); index++)
+				if (hits[index]) slice.Heights[asked[index]] = box.Ceiling - hits[index]->Distance;
+		}
+
 		// Looks for the ground under the next cells, `most` at the most, and for a box that has
-		// moved only where it was not before.
+		// moved only where it was not before. The next tick has the answer in `ShoreState::Slice`.
 		void Look(
-			const ecs::Store &store, ShoreState &shore, const scene::TerrainSnapshot &ground, uint32_t most
+			const ecs::Store &store,
+			ShoreState &shore,
+			const scene::TerrainSnapshot &ground,
+			uint32_t most,
+			bool isWatched
 		) {
+			ENGINE_PROFILE_CAT("water.shore-look", core::ProfileCategory::Physics);
 			const ShoreBox &box = shore.Box;
 			const auto across = static_cast<uint32_t>(box.CellsX);
 			const auto count = static_cast<uint32_t>(box.Count());
 			const world::WorldOrigin origin = world::WorldOriginOf(store);
 			const Vector3 corner =
 				box.Follows ? CornerAt(origin, box, shore.Looking, shore.Corner.Y) : shore.Corner;
-			static thread_local std::vector<uint32_t> cells;
-			static thread_local std::vector<physics::RaycastRequest> rays;
-			static thread_local std::vector<std::optional<physics::ColliderHit>> hits;
-			cells.clear();
+			auto slice = std::make_unique<ShoreSlice>(box, corner, origin, ground, isWatched);
 			// Copies go by a budget as well: most of a box that has moved is copied.
 			const uint32_t end =
 				shore.Cursor + std::min(count - shore.Cursor, shore.Keeps ? most * 16 : most);
 			const int64_t movedX = (shore.Looking.X - shore.Place.X) * scene::WATER_TILE_CELLS;
 			const int64_t movedZ = (shore.Looking.Z - shore.Place.Z) * scene::WATER_TILE_CELLS;
-			for (; shore.Cursor < end && cells.size() < most; shore.Cursor++) {
+			for (; shore.Cursor < end && slice->Cells.size() < most; shore.Cursor++) {
 				const int64_t x = shore.Cursor % across + movedX, z = shore.Cursor / across + movedZ;
 				if (shore.Keeps && x >= 0 && z >= 0 && x < box.CellsX && z < box.CellsZ)
 					shore.Looked[shore.Cursor] = shore.Known[static_cast<size_t>(z * box.CellsX + x)];
 				else
-					cells.push_back(shore.Cursor);
+					slice->Cells.push_back(shore.Cursor);
 			}
-			rays.resize(cells.size());
-			hits.assign(cells.size(), std::nullopt);
-			for (size_t index = 0; index < cells.size(); index++) {
-				rays[index].Ray.Origin =
-					corner + Vector3{
-								 (static_cast<float>(cells[index] % across) + 0.5f) * box.CellMetres,
-								 box.Ceiling,
-								 (static_cast<float>(cells[index] / across) + 0.5f) * box.CellMetres
-							 };
-				rays[index].Ray.Direction = {0.0f, -1.0f, 0.0f};
-				rays[index].MaxDistance = box.Ceiling + box.Floor;
-			}
-			physics::PhysicsQueryParams params;
-			params.Triggers = physics::QueryTriggers::Exclude;
-			params.Accept = IsShoreGround;
-			if (store.HasResource<physics::PhysicsWorld>()) physics::RaycastBatch(store, rays, params, hits);
-
-			const bool hasTerrain = ground.Height != nullptr || ground.Volume != nullptr;
-			// Not the thread's own vectors in there: a worker has others by the same names.
-			const auto lift = [&, &found = hits, &asked = rays, &places = cells](size_t begin, size_t last) {
-				for (size_t index = begin; index < last; index++) {
-					float height = found[index] ? box.Ceiling - found[index]->Distance : -box.Floor;
-					const world::WorldPoint at = world::WorldPointOf(origin, asked[index].Ray.Origin);
-					scene::TerrainFooting footing;
-					if (hasTerrain && scene::TerrainFootingAt(ground, at.X, at.Z, footing))
-						height = std::max(height, static_cast<float>(footing.Height - at.Y) + box.Ceiling);
-					const float over = std::clamp(height, -box.Floor, box.Ceiling) + box.Floor;
-					shore.Looked[places[index]] =
-						static_cast<uint16_t>(std::min(over / scene::WATER_TILE_STEP + 0.5f, 65535.0f));
-				}
-			};
-			parallel::Jobs::For(cells.size(), LOOK_GRAIN, lift);
+			CastDown(store, box, corner, *slice);
+			slice->Start();
+			shore.Slice = std::move(slice);
 		}
 
 		// Takes the ground that was found, where it is any different.
@@ -579,38 +827,82 @@ namespace engine::water {
 			});
 		}
 
-		// Who a box goes along with: the one it went along with before, by where they are now, or
-		// whoever looks first. Nothing in a world nobody looks at.
-		std::optional<Vector3>
-		LeaderOf(const ecs::Store &store, const std::vector<Vector3> &onlookers, const Vector3 *middle) {
-			const auto nearest = [&](const std::vector<Vector3> &eyes) -> std::optional<Vector3> {
+		// Who a box goes along with.
+		struct ShoreLeader {
+			Vector3 Eye;
+			// Whether this machine draws what they see. On a server the shore matters only to what
+			// asks for the water there.
+			bool IsDrawn = false;
+		};
+
+		// The one the box went along with before, by where they are now, or whoever looks first.
+		// Nothing in a world nobody looks at.
+		std::optional<ShoreLeader>
+		LeaderOf(const ecs::Store &store, const ShoreState &shore, const std::vector<Vector3> &onlookers) {
+			const ShoreBox &box = shore.Box;
+			const bool isNew = shore.Signature == 0 && shore.Cursor == 0;
+			const auto half = static_cast<float>(0.5 * box.TileMetres());
+			const Vector3 middle =
+				CornerAt(world::WorldOriginOf(store), box, shore.Looking, 0.0f) +
+				Vector3{
+					half * static_cast<float>(box.TilesX()), 0.0f, half * static_cast<float>(box.TilesZ())
+				};
+			const auto nearest = [&](const std::vector<Vector3> &eyes,
+									 bool isDrawn) -> std::optional<ShoreLeader> {
 				if (eyes.empty()) return std::nullopt;
-				if (middle == nullptr) return eyes.front();
-				return *std::ranges::min_element(eyes, {}, [&](const Vector3 &eye) {
-					const float x = eye.X - middle->X, z = eye.Z - middle->Z;
-					return x * x + z * z;
-				});
+				const Vector3 eye =
+					isNew ? eyes.front() : *std::ranges::min_element(eyes, {}, [&](const Vector3 &each) {
+						const float x = each.X - middle.X, z = each.Z - middle.Z;
+						return x * x + z * z;
+					});
+				if (!std::isfinite(eye.X + eye.Y + eye.Z)) return std::nullopt;
+				return ShoreLeader{eye, isDrawn};
 			};
-			if (!onlookers.empty()) return nearest(onlookers);
-			if (const auto *camera = store.Resource<scene::ActiveCamera>();
-				camera != nullptr && store.Alive(camera->Entity))
-				if (const auto *placed = store.Get<scene::Transform>(camera->Entity))
-					return placed->Frame.Position;
-			return nearest(scene::ViewerPositions(store));
+			if (!onlookers.empty()) return nearest(onlookers, true);
+			const auto *camera = store.Resource<scene::ActiveCamera>();
+			const auto *placed = camera != nullptr && store.Alive(camera->Entity)
+									 ? store.Get<scene::Transform>(camera->Entity)
+									 : nullptr;
+			// Every world has a camera of its own. On a server nobody looks through it, and it
+			// stands where the world was made.
+			const bool isDrawn = store.AdoptOnly() || store.HasResource<scene::LocalPlayer>();
+			if (isDrawn && placed != nullptr) return nearest({placed->Frame.Position}, true);
+			std::vector<Vector3> eyes = scene::ViewerPositions(store);
+			// The camera is the first of them.
+			if (placed != nullptr && !eyes.empty()) eyes.erase(eyes.begin());
+			return nearest(eyes, isDrawn);
+		}
+
+		// Whether anything that moves is about as low as the waves come, in a box round `eye`.
+		// By what is in the world now and nothing that is not saved with it.
+		bool FloatsNear(ecs::Store &store, const ShoreBox &box, const Vector3 &eye, float highest) {
+			const auto half = static_cast<float>(0.5 * box.TileMetres());
+			const float halfX = half * static_cast<float>(box.TilesX());
+			const float halfZ = half * static_cast<float>(box.TilesZ());
+			bool isNear = false;
+			store.Query<const scene::Transform, const scene::Collider, const scene::Motion>()
+				.With<scene::Simulated>()
+				.Without<scene::OutsideWorld, scene::Suspended>()
+				.Each([&](ecs::Entity,
+						  const scene::Transform &placed,
+						  const scene::Collider &collider,
+						  const scene::Motion &) {
+					const Vector3 &at = placed.Frame.Position;
+					const Vector3 &extent = collider.Extent;
+					isNear |= std::fabs(at.X - eye.X) < halfX && std::fabs(at.Z - eye.Z) < halfZ &&
+							  at.Y - extent.Magnitude() - extent.X < highest;
+				});
+			return isNear;
 		}
 
 		// Moves a box that follows somebody on, and starts to look at the ground it gets to.
-		void Follow(const ecs::Store &store, ShoreState &shore, const std::vector<Vector3> &onlookers) {
+		void Follow(const ecs::Store &store, ShoreState &shore, const Vector3 &eye) {
 			const ShoreBox &box = shore.Box;
 			const world::WorldOrigin origin = world::WorldOriginOf(store);
 			const double tile = box.TileMetres();
 			const double halfX = 0.5 * tile * box.TilesX(), halfZ = 0.5 * tile * box.TilesZ();
 			const bool isNew = shore.Signature == 0 && shore.Cursor == 0;
-			const Vector3 middle = CornerAt(origin, box, shore.Looking, 0.0f) +
-								   Vector3{static_cast<float>(halfX), 0.0f, static_cast<float>(halfZ)};
-			const auto leader = LeaderOf(store, onlookers, isNew ? nullptr : &middle);
-			if (!leader || !std::isfinite(leader->X + leader->Y + leader->Z)) return;
-			const world::WorldPoint at = world::WorldPointOf(origin, *leader);
+			const world::WorldPoint at = world::WorldPointOf(origin, eye);
 			const auto stepOf = [](int32_t tiles) { return std::max(tiles / PLACES_ACROSS, 1); };
 			const int32_t stepX = stepOf(box.TilesX()), stepZ = stepOf(box.TilesZ());
 			const auto nearest = [&](double metres, double half, int32_t step) {
@@ -621,6 +913,7 @@ namespace engine::water {
 			const ShorePlace wanted{nearest(at.X, halfX, stepX), nearest(at.Z, halfZ, stepZ)};
 			const auto start = [&] {
 				shore.Looking = wanted;
+				shore.Slice.reset();
 				shore.Cursor = 0;
 				// Two boxes far apart share no ground, and then every cell is looked at.
 				shore.Keeps = shore.Signature != 0;
@@ -634,7 +927,7 @@ namespace engine::water {
 			const double offX = std::fabs(at.X - halfX - static_cast<double>(shore.Looking.X) * tile);
 			const double offZ = std::fabs(at.Z - halfZ - static_cast<double>(shore.Looking.Z) * tile);
 			// From high up no surf is seen, and what is there does for as long.
-			if (static_cast<double>(leader->Y - shore.Corner.Y) > 4.0 * std::max(halfX, halfZ)) return;
+			if (static_cast<double>(eye.Y - shore.Corner.Y) > 4.0 * std::max(halfX, halfZ)) return;
 			if (offX > LEFT_BEHIND_AT * halfX || offZ > LEFT_BEHIND_AT * halfZ) {
 				shore.Hurries = true;
 				shore.Bake.reset();
@@ -643,8 +936,27 @@ namespace engine::water {
 				start();
 				return;
 			}
-			const bool isIdle = shore.Cursor >= box.Count() && shore.Bake == nullptr && shore.Share >= 1.0f;
+			const bool isIdle = shore.Cursor >= box.Count() && shore.Slice == nullptr &&
+								shore.Bake == nullptr && shore.Share >= 1.0f;
 			if (isIdle && (offX > MOVES_AT * tile * stepX || offZ > MOVES_AT * tile * stepZ)) start();
+		}
+
+		// Whether a tile has the ground as it is known now.
+		bool IsTileSent(const ShoreState &shore, int32_t tileX, int32_t tileZ) {
+			constexpr int32_t SIDE = scene::WATER_TILE_CELLS;
+			const ShoreBox &box = shore.Box;
+			const auto wide = static_cast<size_t>(std::min(SIDE, box.CellsX - tileX * SIDE));
+			for (int32_t z = tileZ * SIDE; z < std::min((tileZ + 1) * SIDE, box.CellsZ); z++) {
+				const size_t first = static_cast<size_t>(z) * static_cast<size_t>(box.CellsX) +
+									 static_cast<size_t>(tileX * SIDE);
+				if (!std::equal(
+						shore.Sent.data() + first,
+						shore.Sent.data() + first + wide,
+						shore.Known.data() + first
+					))
+					return false;
+			}
+			return true;
 		}
 
 		// Sends some of the tiles that are not as the ground is, and once none is left the
@@ -652,20 +964,24 @@ namespace engine::water {
 		void SendGround(ecs::Store &store, ShoreState &shore, size_t most) {
 			const auto *row = store.Get<scene::WaterShore>(shore.Body);
 			if (row != nullptr && row->Ground == shore.Signature) return;
+			ENGINE_PROFILE_CAT("water.shore-send", core::ProfileCategory::Physics);
 			const ShoreBox &box = shore.Box;
+			if (std::exchange(shore.Compared, shore.Signature) != shore.Signature) shore.TileCursor = 0;
 			if (shore.Tiles.empty()) {
 				std::vector<ecs::Entity> spare;
 				ReadTiles(store, shore, shore.Sent, shore.Tiles, spare);
 				for (const ecs::Entity tile : spare)
 					store.DestroyInstance(tile);
 			}
-			for (int32_t index = 0; index < box.TilesX() * box.TilesZ(); index++) {
+			// From where the last tick stopped: a wide box has a quarter of a million cells, and to
+			// go through all of them for each few tiles would take a tick most of its time.
+			const int32_t count = box.TilesX() * box.TilesZ();
+			const int32_t end =
+				std::min(count, shore.TileCursor + static_cast<int32_t>(most * TILES_COMPARED));
+			for (; shore.TileCursor < end; shore.TileCursor++) {
+				const int32_t index = shore.TileCursor;
 				const int32_t tileX = index % box.TilesX(), tileZ = index / box.TilesX();
-				bool differs = false;
-				EachCellOf(box, tileX, tileZ, [&](size_t cell, size_t) {
-					differs |= shore.Sent[cell] != shore.Known[cell];
-				});
-				if (!differs) continue;
+				if (IsTileSent(shore, tileX, tileZ)) continue;
 				if (most-- == 0) return;
 				scene::WaterTile tile;
 				tile.TileX = static_cast<uint8_t>(tileX);
@@ -680,16 +996,25 @@ namespace engine::water {
 				}
 				store.Set(entity, tile);
 			}
-			store.Set(shore.Body, scene::WaterShore{shore.Signature});
+			if (shore.TileCursor >= count) store.Set(shore.Body, scene::WaterShore{shore.Signature});
 		}
 
 		// Takes the ground from the tiles, on a replica that has them all.
 		void HearGround(const ecs::Store &store, ShoreState &shore) {
 			const auto *row = store.Get<scene::WaterShore>(shore.Body);
 			if (row == nullptr || row->Ground == shore.Signature) return;
+			// Tiles come over many ticks, and each try reads all of them.
+			if (shore.HearsIn > 0) {
+				shore.HearsIn--;
+				return;
+			}
+			ENGINE_PROFILE_CAT("water.shore-hear", core::ProfileCategory::Physics);
 			std::vector<ecs::Entity> tiles, spare;
 			ReadTiles(store, shore, shore.Looked, tiles, spare);
-			if (SignatureOf(shore.Box, shore.Looked) != row->Ground) return;
+			if (SignatureOf(shore.Box, shore.Looked) != row->Ground) {
+				shore.HearsIn = HEAR_PAUSE - 1;
+				return;
+			}
 			shore.Known = shore.Looked;
 			shore.Signature = row->Ground;
 		}
@@ -729,9 +1054,10 @@ namespace engine::water {
 					shore.Place,
 					{box.CellsX, box.CellsZ, box.CellMetres, floor, shore.Known},
 					*sea,
+					nullptr,
 					nullptr
 				};
-				shore.Bake = std::make_unique<ShoreBaking>(shore.Next.Ground, *sea);
+				shore.Bake = ShoreBaking::Of(shore.Next.Ground, *sea, shore.Next.Place);
 				shore.Rows = 0;
 				return;
 			}
@@ -739,7 +1065,7 @@ namespace engine::water {
 			// A machine that draws has a box of its own, so no other waits for the same tick.
 			shore.Next.Map = isWatched ? shore.Bake->WhenDone(shore.Rows) : shore.Bake->After(shore.Rows);
 			if (shore.Next.Map == nullptr) return;
-			shore.Bake.reset();
+			shore.Next.Source = std::exchange(shore.Bake, nullptr);
 			shore.Restarted = false;
 			shore.Before = std::exchange(shore.Now, std::exchange(shore.Next, {}));
 			shore.Share = 0.0f;
@@ -750,12 +1076,11 @@ namespace engine::water {
 		void BakeSaved(ShoreState &shore) {
 			for (ShoreMade *made : {&shore.Before, &shore.Now}) {
 				if (made->Signature == 0 || made->Map != nullptr) continue;
-				ShoreBake bake(made->Ground, made->Sea);
-				(void)bake.Step(static_cast<size_t>(-1));
-				made->Map = bake.Map();
+				made->Source = ShoreBaking::Of(made->Ground, made->Sea, made->Place);
+				made->Map = made->Source->Now();
 			}
 			if (shore.Next.Signature == 0 || shore.Bake != nullptr) return;
-			shore.Bake = std::make_unique<ShoreBaking>(shore.Next.Ground, shore.Next.Sea);
+			shore.Bake = ShoreBaking::Of(shore.Next.Ground, shore.Next.Sea, shore.Next.Place);
 		}
 
 		// Lets go of the rows of a body that has no shore any more.
@@ -772,8 +1097,13 @@ namespace engine::water {
 			store.Remove<scene::WaterShore>(body);
 		}
 
+		// @param isAsked Whether a script has asked for the water of this world.
 		void StepShore(
-			ecs::Store &store, ShoreState &shore, const std::vector<Vector3> &onlookers, float seconds
+			ecs::Store &store,
+			ShoreState &shore,
+			const std::vector<Vector3> &onlookers,
+			bool isAsked,
+			float seconds
 		) {
 			const scene::WaterBody body = *store.Get<scene::WaterBody>(shore.Body);
 			const ShoreBox box = Fit(body, store.Get<scene::WaterCells>(shore.Body));
@@ -792,58 +1122,82 @@ namespace engine::water {
 			shore.Corner =
 				at -
 				Vector3{static_cast<float>(box.CellsX) * half, 0.0f, static_cast<float>(box.CellsZ) * half};
+			const float level = std::floor(body.Level / LEVEL_CHANGE + 0.5f) * LEVEL_CHANGE;
+			const auto *waves = store.Get<scene::WaterWaves>(shore.Body);
+			const std::optional<ShoreSea> sea =
+				waves == nullptr ? std::nullopt : SeaOf(*waves, body.Size.Y + level);
+			// Whether it follows somebody who looks on this machine alone.
+			const bool isWatched = box.Follows && (store.AdoptOnly() || !onlookers.empty());
+			// A box that follows somebody rests where it is while nobody there sees or asks for its
+			// water. A server's does for as long as its players are inland.
+			bool isAwake = true;
 			if (box.Follows) {
 				shore.Corner = CornerAt(world::WorldOriginOf(store), box, shore.Place, at.Y);
-				Follow(store, shore, onlookers);
+				const auto leader = LeaderOf(store, shore, onlookers);
+				const auto isRead = [&] {
+					return isAsked || (sea && FloatsNear(
+												  store,
+												  box,
+												  leader->Eye,
+												  at.Y + level + BEACH_WAVES * sea->Height + BEACH_METRES
+											  ));
+				};
+				isAwake = leader && (leader->IsDrawn || isRead());
+				if (isAwake) Follow(store, shore, leader->Eye);
 				shore.Corner = CornerAt(world::WorldOriginOf(store), box, shore.Place, at.Y);
 			}
-			const float level = std::floor(body.Level / LEVEL_CHANGE + 0.5f) * LEVEL_CHANGE;
 			const ShoreBudget &budget = shore.Budget();
 			if (store.AdoptOnly() && !box.Follows) {
 				HearGround(store, shore);
 			} else {
 				shore.Age += seconds;
+				const auto count = static_cast<uint32_t>(box.Count());
+				bool hasTaken = false;
+				if (shore.Slice != nullptr && (!isWatched || shore.Slice->IsDone())) {
+					ENGINE_PROFILE_CAT("water.shore-take", core::ProfileCategory::Physics);
+					shore.Slice->Into(shore.Looked);
+					shore.Slice.reset();
+					hasTaken = shore.Cursor >= count;
+					if (hasTaken) TakeLooked(shore);
+				}
 				const auto *world = store.Resource<physics::PhysicsWorld>();
 				// Before the first broad phase every ray would miss.
-				const bool canLook = world == nullptr || world->BroadphaseChangeVersion() != 0;
-				const auto count = static_cast<uint32_t>(box.Count());
-				const bool isLooking = shore.Signature == 0 || shore.Cursor < count;
+				const bool canLook = shore.Slice == nullptr && !hasTaken &&
+									 (world == nullptr || world->BroadphaseChangeVersion() != 0);
+				// One that was begun goes on to its end.
+				const bool isLooking = shore.Cursor < count && (isAwake || shore.Cursor > 0);
 				// A box that moved is looked at again once all is done, for what changed meanwhile.
-				const bool isDue = shore.Age >= LOOK_PAUSE && !(box.Follows && shore.Bake != nullptr);
+				const bool isDue =
+					isAwake && shore.Age >= LOOK_PAUSE && !(box.Follows && shore.Bake != nullptr);
 				if (canLook && (isLooking || isDue)) {
 					scene::TerrainSnapshot ground = scene::TerrainSnapshotOf(store);
 					// Edits are kept while the terrain is a grid, which has none.
 					if (!scene::HasSmoothTerrain(store)) ground.Volume = nullptr;
 					if (!isLooking) shore.Age = 0.0f;
 					if (!isLooking || shore.Cursor == 0) {
-						const bool hasChanged = KeyOf(store, box, shore.Corner, ground) != shore.Key;
-						if (hasChanged) {
+						uint64_t key = KeyOf(store, box, shore.Corner, ground);
+						if (key != shore.Key) {
 							shore.Cursor = 0;
 							shore.Keeps = false;
 						}
 						if (shore.Cursor == 0) {
-							shore.Key = KeyOf(
-								store,
-								box,
-								box.Follows ? CornerAt(world::WorldOriginOf(store), box, shore.Looking, at.Y)
-											: shore.Corner,
-								ground
-							);
+							if (box.Follows)
+								key = KeyOf(
+									store,
+									box,
+									CornerAt(world::WorldOriginOf(store), box, shore.Looking, at.Y),
+									ground
+								);
+							shore.Key = key;
 							core::Metrics::Count("water.shore_looks", 1.0);
 						}
 					}
-					if (shore.Cursor < count) {
-						Look(store, shore, ground, budget.Cells);
-						if (shore.Cursor >= count) TakeLooked(shore);
-					}
+					if (shore.Cursor < count) Look(store, shore, ground, budget.Cells, isWatched);
 				}
 				if (shore.Signature != 0 && !box.Follows) SendGround(store, shore, budget.Tiles);
 			}
-			const auto *waves = store.Get<scene::WaterWaves>(shore.Body);
-			const std::optional<ShoreSea> sea =
-				waves == nullptr ? std::nullopt : SeaOf(*waves, body.Size.Y + level);
 			if (box.Follows && sea) FindBeach(shore, *sea, level);
-			MoveMaps(shore, sea, level, seconds, box.Follows && (store.AdoptOnly() || !onlookers.empty()));
+			MoveMaps(shore, sea, level, seconds, isWatched);
 		}
 
 		template <typename Value> void WriteAll(core::ByteWriter &writer, const std::vector<Value> &values) {
@@ -890,14 +1244,23 @@ namespace engine::water {
 			return made;
 		}
 
-		void WriteShore(core::ByteWriter &writer, const ShoreState &shore) {
+		// Joined to the saved cursor, which never comes near them.
+		//@{
+		// The last cells before the cursor were looked at in the last tick, and the next takes them.
+		constexpr uint32_t SAVED_SLICE = 1u << 31;
+		constexpr uint32_t SAVED_ASKED = 1u << 30;
+		//@}
+
+		void WriteShore(core::ByteWriter &writer, const ShoreState &shore, bool isAsked) {
 			writer.WriteUInt64(shore.Body.Id);
 			writer.WriteInt32(shore.Box.CellsX);
 			writer.WriteInt32(shore.Box.CellsZ);
 			for (const float value :
 				 {shore.Box.CellMetres, shore.Box.Floor, shore.Box.Ceiling, shore.Age, shore.Share})
 				writer.WriteFloat(value);
-			writer.WriteUInt32(shore.Cursor);
+			writer.WriteUInt32(
+				shore.Cursor | (shore.Slice != nullptr ? SAVED_SLICE : 0) | (isAsked ? SAVED_ASKED : 0)
+			);
 			writer.WriteUInt64(shore.Key);
 			writer.WriteUInt64(shore.Signature);
 			writer.WriteUInt64(shore.Bake == nullptr ? 0 : shore.Rows);
@@ -907,13 +1270,19 @@ namespace engine::water {
 			writer.WriteBool(shore.Hurries);
 			for (const int64_t tile : {shore.Place.X, shore.Place.Z, shore.Looking.X, shore.Looking.Z})
 				writer.WriteInt64(tile);
-			WriteAll(writer, shore.Looked);
+			if (shore.Slice != nullptr) {
+				std::vector<uint16_t> looked = shore.Looked;
+				shore.Slice->Into(looked);
+				WriteAll(writer, looked);
+			} else {
+				WriteAll(writer, shore.Looked);
+			}
 			WriteAll(writer, shore.Known);
 			for (const ShoreMade *made : {&shore.Now, &shore.Before, &shore.Next})
 				WriteMade(writer, *made, shore);
 		}
 
-		std::shared_ptr<ShoreState> ReadShore(core::ByteReader &reader) {
+		std::shared_ptr<ShoreState> ReadShore(core::ByteReader &reader, bool &isAsked) {
 			auto shore = std::make_shared<ShoreState>();
 			shore->Body = ecs::Entity{reader.ReadUInt64()};
 			ShoreBox &box = shore->Box;
@@ -923,7 +1292,10 @@ namespace engine::water {
 				*value = reader.ReadFloat();
 				if (!std::isfinite(*value)) reader.Fail();
 			}
-			shore->Cursor = reader.ReadUInt32();
+			const uint32_t cursor = reader.ReadUInt32();
+			shore->Cursor = cursor & ~(SAVED_SLICE | SAVED_ASKED);
+			if ((cursor & SAVED_SLICE) != 0) shore->Slice = std::make_unique<ShoreSlice>();
+			isAsked |= (cursor & SAVED_ASKED) != 0;
 			shore->Key = reader.ReadUInt64();
 			shore->Signature = reader.ReadUInt64();
 			shore->Rows = reader.ReadUInt64();
@@ -960,7 +1332,7 @@ namespace engine::water {
 				for (size_t index = 0; index < count; index++) {
 					writer.WriteUInt32(static_cast<uint32_t>(worlds[index].Shores.size()));
 					for (const auto &shore : worlds[index].Shores)
-						WriteShore(writer, *shore);
+						WriteShore(writer, *shore, worlds[index].IsAsked);
 				}
 			},
 			[](core::ByteReader &reader, void *destination, size_t count) {
@@ -970,7 +1342,7 @@ namespace engine::water {
 					const uint32_t shores = reader.ReadUInt32();
 					if (shores > MAX_WATER_SHORES) reader.Fail();
 					for (uint32_t shore = 0; shore < shores && !reader.Failed(); shore++)
-						worlds[index].Shores.push_back(ReadShore(reader));
+						worlds[index].Shores.push_back(ReadShore(reader, worlds[index].IsAsked));
 					if (reader.Failed()) worlds[index] = {};
 				}
 			}
@@ -1011,6 +1383,11 @@ namespace engine::water {
 		store.ResourceMutable<WaterShores>()->Onlookers.assign(eyes.begin(), eyes.end());
 	}
 
+	void AskShores(ecs::Store &store) {
+		const auto *held = IsRegistered() ? store.Resource<WaterShores>() : nullptr;
+		if (held != nullptr && !held->IsAsked) store.ResourceMutable<WaterShores>()->IsAsked = true;
+	}
+
 	void StepShores(ecs::Store &store, float seconds) {
 		std::vector<ecs::Entity> bodies;
 		store.Query<const scene::WaterBody, const scene::Transform>().Without<scene::OutsideWorld>().Each(
@@ -1038,12 +1415,13 @@ namespace engine::water {
 		}
 		held->Shores = shores;
 		const std::vector<Vector3> onlookers = held->Onlookers;
+		const bool isAsked = held->IsAsked;
 		// Rows and resources may move from here on. `shores` keeps the grids.
 
 		for (const auto &old : before)
 			if (std::ranges::find(shores, old) == shores.end()) DropGround(store, old->Body);
 		for (const std::shared_ptr<ShoreState> &shore : shores)
-			StepShore(store, *shore, onlookers, seconds);
+			StepShore(store, *shore, onlookers, isAsked, seconds);
 		if (shores.empty()) store.RemoveResource<WaterShores>();
 	}
 }

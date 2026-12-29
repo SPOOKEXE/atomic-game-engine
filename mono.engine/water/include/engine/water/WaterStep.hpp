@@ -11,7 +11,9 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/water/WaterField.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string_view>
@@ -56,10 +58,44 @@ namespace engine::water {
 		float StillSeconds = 0.0f;
 	};
 
+	// Something that fell into the water. Its foam is a function of the water clock alone, so
+	// everybody who saw it fall sees the same at one server time, however many frames they draw.
+	struct WaterSplash {
+		// Where the surface was met, in the world, whatever its zero is later.
+		world::WorldPoint Place;
+		// Metres from the middle to the ring at the start.
+		float Radius = 0.0f;
+		// Metres per second it met the surface at.
+		float Speed = 0.0f;
+		// `WaterSeconds` when it did.
+		double Seconds = 0.0;
+	};
+
+	// A splash at one moment.
+	struct SplashRing {
+		float Radius = 0.0f;
+		// Of `WaterSplash::Speed`. Zero before it and once it is over.
+		float Speed = 0.0f;
+	};
+
+	// Splashes a world keeps, the last ones.
+	inline constexpr size_t MAX_WATER_SPLASHES = 16;
+
+	// The ring of a splash at `seconds` of the water clock. The same on every machine.
+	[[nodiscard]] SplashRing SplashAt(const WaterSplash &splash, double seconds);
+
 	// What the last step found. Local to each machine: saved empty and never sent.
 	struct WaterState {
 		// In entity order.
 		std::vector<WetBody> Wet;
+		// Those that may still be seen, the oldest first.
+		std::vector<WaterSplash> Splashes;
+		// Seconds the authority's clock is ahead of a replica's own, evened out, once there was
+		// word of it. See `WaterSeconds`.
+		//@{
+		double ClockLead = 0.0;
+		bool HasClock = false;
+		//@}
 		// The field the step asked, for whoever asks again this tick.
 		WaterField Field;
 		// The channels of every river of the last compile, in entity order.

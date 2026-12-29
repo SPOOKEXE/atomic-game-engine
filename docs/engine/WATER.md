@@ -55,6 +55,9 @@ have, after [Monahan and O'Muircheartaigh, 1980](https://scilit.com/publications
 under one part in a hundred at 9 m/s, and seven at 18. A `WindSea` goes by its wind and a `Swell` by its height and length,
 so a long, low swell has none. `Foam` multiplies it.
 
+The waves follow from these settings, the `Seed` and the server's clock, so a player who joins late sees the sea all others
+see. The foam of a splash goes by that clock too.
+
 Waves fade out over `ShoreFade` metres toward the edge of a `Rectangle` or an `Ellipse`.
 
 ## Shores
@@ -96,8 +99,10 @@ box as large as the island and its shallows, with about a seventh of it open sea
 say nothing. It moves by an eighth of its width once the viewer is most of such a step off its middle, and the new map takes
 over from the old one in eight seconds, so nobody sees it move. Foam and wet sand move with it. That keeps up with a runner
 in a box of 512 m; who flies on or is moved far away has a new shore about three seconds after they stop. Each machine looks
-at the ground round its own camera, and a client therefore needs the ground there. A server's box goes along with one of its
-players. What floats on another beach rides the waves of the open sea. Studio's goes along with the panel that shows the
+at the ground round its own camera, and a client therefore needs the ground there. Two clients see the same surf where their
+boxes stand at the same place, and nearly the same elsewhere. A server's box goes along with one of its players, and only
+while something loose is near them and low enough for the waves, or once a script has asked for the water. What floats on
+another beach rides the waves of the open sea. Studio's goes along with the panel that shows the
 world. `Island` has such a sea.
 
 A `Swell` is made for its one direction, and the lee side of an island is calm. With a `WaveSpread` over 45 it comes from
@@ -210,10 +215,12 @@ nothing, and works out what shows through it from the body's depth, not from its
 along its shore or round what floats in it, and no pale shallows.
 
 What waves leave on a shore is drawn over the scene of an eye, and each client keeps its own. Mirrors, portals, wormholes and
-traced rays show that ground dry. A shore no eye looks at costs nothing, and one that comes into view again begins with
-the last nine seconds of its waves. Foam and wet ground are kept in cells of 25 cm, or larger ones where the box is wider
-than 256 m. While the clock stands still, or steps back a little as a client's does when word of its server is late, they
-stay as they are.
+traced rays show that ground dry. A shore no eye looks at costs no work, and one that comes into view again begins with
+the last nine seconds of its waves. Its images are made once an eye comes within 256 m of it or sees it, over two frames.
+While the next map of a shore is still on its way to the device, the surf of the one before stays.
+
+Foam and wet ground are kept in cells of 25 cm, or larger ones where the box is wider than 256 m. While the clock
+stands still, or steps back a little as a client's does when word of its server is late, they stay as they are.
 
 In a frame that is [drawn small and built back up](RENDERING_PRESETS.md#the-upscale-node), `water-motion` draws the surfaces
 once more for the upscaler. It writes how far the waves lifted each pixel's water since the last frame, on the clock the

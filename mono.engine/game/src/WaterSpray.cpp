@@ -374,25 +374,30 @@ namespace engine::game {
 		});
 		spray.Since = std::min(spray.Since + std::max(seconds, 0.0f), 2.0f / FALL_BURSTS);
 		const std::span<const water::SpraySource> shown = spray.Collector->Sources();
-		std::vector<water::SpraySource> sources(shown.begin(), shown.end());
-		std::ranges::sort(sources, {}, [&](const water::SpraySource &source) {
-			return (source.Place - eye.Place).MagnitudeSquared();
-		});
 		// The turn of the falls stays until a view has one in sight, so that of two views no
 		// one has them all.
 		const bool falls =
 			spray.Since >= 1.0f / FALL_BURSTS &&
-			std::ranges::find(sources, water::SprayKind::Fall, &water::SpraySource::Kind) != sources.end();
+			std::ranges::find(shown, water::SprayKind::Fall, &water::SpraySource::Kind) != shown.end();
 		if (falls) spray.Since -= 1.0f / FALL_BURSTS;
-		for (const water::SpraySource &source : sources) {
-			const bool fall = source.Kind == water::SprayKind::Fall;
-			if (fall ? !falls : source.Struck <= 0.0f) continue;
-			const SprayCloud *cloud = CloudOf(store, spray, source.Body);
-			if (cloud == nullptr) continue;
-			if (fall)
-				ThrowFall(store, spray, *cloud, source);
-			else
-				ThrowStrike(store, spray, *cloud, source);
+		// Only what throws in this step. In most steps nothing does.
+		std::vector<water::SpraySource> throwing;
+		for (const water::SpraySource &source : shown)
+			if (source.Kind == water::SprayKind::Fall ? falls : source.Struck > 0.0f)
+				throwing.push_back(source);
+		if (!throwing.empty()) {
+			ENGINE_PROFILE_CAT("water.spray-throw", core::ProfileCategory::Particles);
+			std::ranges::sort(throwing, {}, [&](const water::SpraySource &source) {
+				return (source.Place - eye.Place).MagnitudeSquared();
+			});
+			for (const water::SpraySource &source : throwing) {
+				const SprayCloud *cloud = CloudOf(store, spray, source.Body);
+				if (cloud == nullptr) continue;
+				if (source.Kind == water::SprayKind::Fall)
+					ThrowFall(store, spray, *cloud, source);
+				else
+					ThrowStrike(store, spray, *cloud, source);
+			}
 		}
 		*store.ResourceMutable<WaterSpray>() = std::move(spray);
 	}

@@ -20,6 +20,9 @@ namespace engine::water {
 	// registered.
 	WaterState *EnsureWaterState(ecs::Store &store);
 
+	// Draws a replica's water clock toward the authority's, once a tick. See `WaterSeconds`.
+	void KeepWaterClock(const ecs::Store &store, WaterState &state);
+
 	// Registers `water.Regions`.
 	void RegisterRegionTypes();
 
@@ -36,6 +39,11 @@ namespace engine::water {
 	// map: a little of each a tick. A replica reads the tiles and bakes. Costs one look
 	// at each body of water where no switch is on.
 	void StepShores(ecs::Store &store, float seconds);
+
+	// Notes that something asked for the water of a world whose picture nobody sees. A box that
+	// follows a viewer looks at the ground there from then on, else only while something that
+	// moves is near the sea.
+	void AskShores(ecs::Store &store);
 
 	// Finds ground, steps the grids and writes tiles on the authority. On a replica
 	// finds ground and reads tiles.

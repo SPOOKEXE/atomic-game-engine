@@ -4,7 +4,9 @@
 
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/water/WaterField.hpp>
 #include <engine/water/WaterStep.hpp>
+#include <engine/world/WallClock.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -212,4 +214,75 @@ TEST_CASE(
 	world.Store.Destroy(ocean);
 	world.Run(0.1f);
 	CHECK(water::WetBodyOf(world.Store, part) == nullptr);
+}
+
+TEST_CASE("a splash is told by the clock of the water and only by what fell in", "[water][flow]") {
+	WaterWorld world;
+	(void)world.Lake({200.0f, 20.0f, 200.0f}, Calm());
+	// One that moves deep down came into view there and never met the surface.
+	const ecs::Entity deep = world.Box({20.0f, -8.0f, 0.0f}, {0.5f, 0.5f, 0.5f}, 3000.0f);
+	world.Store.Set(deep, scene::Motion{.Linear = {0.0f, -3.0f, 0.0f}, .Angular = {}});
+	world.Run(TICK);
+	REQUIRE(water::WetBodyOf(world.Store, deep) != nullptr);
+	CHECK(water::WetBodyOf(world.Store, deep)->Impact > 0.5f);
+	CHECK(water::WaterStateOf(world.Store)->Splashes.empty());
+
+	const ecs::Entity part = world.Box({3.0f, 3.0f, 2.0f}, {0.5f, 0.5f, 0.5f}, 900.0f);
+	for (int tick = 0; tick < 120 && water::WaterStateOf(world.Store)->Splashes.empty(); tick++)
+		world.Run(TICK);
+	const water::WaterState &state = *water::WaterStateOf(world.Store);
+	REQUIRE(state.Splashes.size() == 1);
+	const water::WaterSplash splash = state.Splashes.front();
+	CHECK(splash.Seconds == state.Field.Seconds);
+	CHECK(splash.Speed == water::WetBodyOf(world.Store, part)->Impact);
+	CHECK_THAT(splash.Place.X, WithinAbs(3.0, 0.05));
+	CHECK_THAT(splash.Place.Y, WithinAbs(0.0, 0.01));
+
+	// A function of the clock and nothing else.
+	const water::SplashRing met = water::SplashAt(splash, splash.Seconds);
+	const water::SplashRing open = water::SplashAt(splash, splash.Seconds + 0.5);
+	CHECK(met.Speed == splash.Speed);
+	CHECK(met.Radius == splash.Radius);
+	CHECK(open.Speed < met.Speed);
+	CHECK(open.Speed > 0.0f);
+	CHECK(open.Radius > met.Radius);
+	CHECK(water::SplashAt(splash, splash.Seconds - 0.1).Speed == 0.0f);
+	CHECK(water::SplashAt(splash, splash.Seconds + 5.0).Speed == 0.0f);
+	world.Run(1.5f);
+	CHECK(water::WaterStateOf(world.Store)->Splashes.empty());
+}
+
+TEST_CASE("late word of the server never sets a replica's water back", "[water][flow]") {
+	world::RegisterWallClockTypes();
+	WaterWorld client;
+	(void)client.Lake();
+	constexpr double STEP = 1.0 / 60.0;
+	const auto hear = [&](uint64_t tick) {
+		client.Store.SetAdoptOnly(false);
+		client.Store.SetResource(world::ServerClock{0.0, STEP});
+		client.Store.SetResource(world::AuthorityTick{tick, client.Store.Time().Elapsed});
+		client.Store.SetAdoptOnly(true);
+	};
+	constexpr uint64_t BEGINS = 5000;
+	hear(BEGINS);
+	client.Run(TICK);
+	CHECK_THAT(water::WaterSeconds(client.Store), WithinAbs(double(BEGINS + 1) * STEP, 1.0e-6));
+
+	// Each word is up to three ticks old, another number of them each time.
+	double last = water::WaterSeconds(client.Store);
+	bool runs = true;
+	for (uint64_t tick = 1; tick < 900; tick++) {
+		hear(BEGINS + tick - tick * 7 % 4);
+		client.Run(TICK);
+		const double now = water::WaterSeconds(client.Store);
+		runs = runs && now - last > 0.85 * STEP && now - last < 1.15 * STEP;
+		last = now;
+	}
+	CHECK(runs);
+	CHECK_THAT(last, WithinAbs(double(BEGINS + 900) * STEP - 1.5 * STEP, 1.5 * STEP));
+
+	// A server that is somewhere else altogether is believed at once.
+	hear(BEGINS * 3);
+	client.Run(TICK);
+	CHECK_THAT(water::WaterSeconds(client.Store), WithinAbs(double(BEGINS * 3 + 1) * STEP, 1.0e-6));
 }

@@ -22,6 +22,11 @@ guide.
 - A tick never reads a device value. A picture never writes a row.
 - Phases are reduced in double before either side sees them. Refuse a raw time or
   a world-sized coordinate passed to a sine.
+- The height is a function of the settings, the seed, the place and `WaterSeconds`, which is
+  the server's clock. A replica draws its own toward each word of the server and never sets
+  it back for less than `WATER_CLOCK_JUMP`. Refuse a time that counts from when a machine began.
+- A splash is noted with that clock and a place in the world, and `SplashAt` tells the rest.
+  Refuse a flash that lasts for a tick of whoever draws it.
 - Wind changes amplitudes. Refuse a wavelength, direction or phase that depends on
   weather: the surface would jump when it changes.
 - The sum of slopes stays under one. Past it the surface folds and the height over
@@ -41,10 +46,20 @@ guide.
   looks at the ground itself and sends nothing. It stands on a grid laid over the world, in
   whole tiles: refuse a corner taken from a viewer or from local coordinates, or the map would
   slide under the waves and jump when the world's zero moves.
-- Looking and sending go by a budget a tick. The bake is a task on a copy of the ground,
+- Looking and sending go by a budget a tick. A tick casts its rays, a task finds the heights
+  of the terrain, and the next tick takes them. The bake is a task on a copy of the ground,
   and the map is taken after a number of ticks that only its size decides. Refuse to take
-  it when the task happens to be done: machines would differ. Only a box that follows the
+  either when the task happens to be done: machines would differ. Only a box that follows the
   viewer of a machine that draws may, for it differs already.
+- Worlds of one process with the same ground and sea at the same place share one
+  `ShoreBaking`, found by its whole input. Each still takes the map at its own tick. Refuse a
+  key that is only a hash, or one without the place: a new map is how the renderer and the
+  spray tell that a box has moved.
+- The camera of a world leads its box only where somebody looks through it. A server has one
+  too, at the place where the world was made.
+- On a machine that draws for nobody a box that follows a player rests, until something that
+  moves is low enough for the waves near them or a script asks for the water. Refuse a test
+  there of anything a save does not hold.
 - The outer cells of a map are the open sea exactly, so the sides of the box never show.
 - A map is never changed. The next one takes over by a share, and the fields of the two are
   blended before the surface is worked out once. Refuse a blend of two surfaces: between two

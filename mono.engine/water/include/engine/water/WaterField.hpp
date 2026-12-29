@@ -139,8 +139,16 @@ namespace engine::water {
 	};
 
 	// The seconds waves are taken at: the authority's simulated time, on the
-	// authority and on its replicas alike.
+	// authority and on its replicas alike. All waves, ripples and splashes are functions
+	// of it and of what the authority sends, so two machines show the same water at the
+	// same number.
+	//
+	// Word of the authority comes a little early or late each time. Once the water step
+	// has run, a replica's clock is drawn toward it instead of set, so it never stops or
+	// runs back for that. Off by more than `WATER_CLOCK_JUMP` seconds, it is set.
 	[[nodiscard]] double WaterSeconds(const ecs::Store &store);
+
+	inline constexpr double WATER_CLOCK_JUMP = 0.5;
 
 	// Prepares every enabled body in `Workspace` at `seconds`. Reads the wind of
 	// the world's weather for each `WindSea`.

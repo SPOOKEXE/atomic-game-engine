@@ -409,7 +409,7 @@ namespace engine::water {
 			const auto *look = store.Get<scene::WaterAppearance>(water.Body);
 			const float amount = look != nullptr ? look->Spray : scene::WaterAppearance{}.Spray;
 			if (!(amount > 0.0f)) continue;
-			ENGINE_PROFILE_CAT("water.spray", core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("water.spray-sources", core::ProfileCategory::Particles);
 			if (water.Rivers != nullptr)
 				held.TakeFalls(
 					water,

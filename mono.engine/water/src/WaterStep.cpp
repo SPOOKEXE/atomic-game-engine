@@ -46,6 +46,11 @@ namespace engine::water {
 		//@}
 		// A body that meets the surface slower than this makes no splash.
 		constexpr float SPLASH_SPEED = 0.5f;
+		// How long the foam of a splash is seen, and how fast its ring opens in metres a second.
+		//@{
+		constexpr double SPLASH_SECONDS = 1.2;
+		constexpr float SPLASH_OPENS = 0.8f;
+		//@}
 
 		constexpr std::string_view STATE_COMPONENT = "water.State";
 
@@ -206,6 +211,24 @@ namespace engine::water {
 			}
 		}
 
+		// Notes a splash, unless the part is deeper in than it can have come in a few ticks: that
+		// one was in the water already, and only now came into this machine's view.
+		//
+		// @param height Metres of it under water.
+		void NoteSplash(
+			const ecs::Store &store,
+			std::vector<WaterSplash> &splashes,
+			const WetBody &wet,
+			float height,
+			float seconds,
+			double now
+		) {
+			if (height > 3.0f * wet.Impact * seconds + 0.05f) return;
+			if (splashes.size() >= MAX_WATER_SPLASHES) splashes.erase(splashes.begin());
+			const Vector3 place{wet.Position.X, wet.SurfaceY, wet.Position.Z};
+			splashes.push_back({world::WorldPointOf(store, place), wet.Radius, wet.Impact, now});
+		}
+
 		// Raises each lake by what is in it, a few millimetres at a time.
 		void WriteDisplaced(ecs::Store &store, const WaterField &field, const std::vector<float> &volumes) {
 			for (size_t index = 0; index < field.Bodies.size(); index++) {
@@ -298,6 +321,13 @@ namespace engine::water {
 		}
 	}
 
+	SplashRing SplashAt(const WaterSplash &splash, double seconds) {
+		const double age = seconds - splash.Seconds;
+		if (!(age >= 0.0 && age < SPLASH_SECONDS)) return {splash.Radius, 0.0f};
+		const auto left = static_cast<float>(1.0 - age / SPLASH_SECONDS);
+		return {splash.Radius + SPLASH_OPENS * static_cast<float>(age), splash.Speed * left * left};
+	}
+
 	WaterState *EnsureWaterState(ecs::Store &store) {
 		if (!ecs::Components::Find(core::Name(STATE_COMPONENT)).IsValid()) return nullptr;
 		if (!store.HasResource<WaterState>()) store.SetResource(WaterState{});
@@ -327,6 +357,7 @@ namespace engine::water {
 	}
 
 	const WaterField &CurrentWater(ecs::Store &store) {
+		if (!store.AdoptOnly()) AskShores(store);
 		WaterState *state = EnsureWaterState(store);
 		if (state != nullptr && state->Ready && state->Tick == store.Time().Tick) return state->Field;
 		if (state == nullptr) {
@@ -401,8 +432,14 @@ namespace engine::water {
 		if (held == nullptr) return;
 		const bool authority = !store.AdoptOnly();
 		const float seconds = store.Time().Delta;
+		KeepWaterClock(store, *held);
+		std::vector<WaterSplash> splashes = std::move(held->Splashes);
 		WaterField field = CompileWater(store, WaterSeconds(store));
 
+		// A clock that was set back starts over.
+		std::erase_if(splashes, [&](const WaterSplash &splash) {
+			return field.Seconds < splash.Seconds || field.Seconds >= splash.Seconds + SPLASH_SECONDS;
+		});
 		std::vector<WetBody> before = std::move(store.ResourceMutable<WaterState>()->Wet);
 		std::vector<WetBody> wet = before;
 		if (authority)
@@ -411,7 +448,10 @@ namespace engine::water {
 			wet.clear();
 
 		static thread_local std::vector<Candidate> candidates;
-		Gather(store, field, candidates);
+		{
+			ENGINE_PROFILE_CAT("water.gather", core::ProfileCategory::Physics);
+			Gather(store, field, candidates);
+		}
 		const auto *weight = store.Resource<scene::Gravity>();
 		const float gravity = weight == nullptr ? 0.0f : std::max(-weight->Acceleration.Y, 0.0f);
 		const scene::ColliderShapes shapes(store);
@@ -431,18 +471,21 @@ namespace engine::water {
 		// three microseconds a part make a few dozen worth a worker.
 		constexpr size_t PARTS_A_WORKER = 32;
 		std::vector<WetPart> parts(candidates.size());
-		parallel::Jobs::For(
-			candidates.size(),
-			PARTS_A_WORKER,
-			[&, near = std::span<const Candidate>(candidates)](size_t begin, size_t end) {
-				std::vector<FloatCell> cells;
-				for (size_t index = begin; index < end; index++) {
-					CutIntoCells(near[index].Collider, shapes, near[index].Part, cells);
-					parts[index] = Submerge(field, near[index].Frame, cells);
-				}
-			},
-			PARTS_A_WORKER * 2
-		);
+		if (!candidates.empty()) {
+			ENGINE_PROFILE_CAT("water.submerge", core::ProfileCategory::Physics);
+			parallel::Jobs::For(
+				candidates.size(),
+				PARTS_A_WORKER,
+				[&, near = std::span<const Candidate>(candidates)](size_t begin, size_t end) {
+					std::vector<FloatCell> cells;
+					for (size_t index = begin; index < end; index++) {
+						CutIntoCells(near[index].Collider, shapes, near[index].Part, cells);
+						parts[index] = Submerge(field, near[index].Frame, cells);
+					}
+				},
+				PARTS_A_WORKER * 2
+			);
+		}
 		for (size_t index = 0; index < candidates.size(); index++) {
 			Candidate &candidate = candidates[index];
 			const WetPart &part = parts[index];
@@ -474,6 +517,7 @@ namespace engine::water {
 			if ((known == before.end() || known->Part != candidate.Part) && meeting > SPLASH_SPEED) {
 				row.Impact = meeting;
 				WetSurface(store, row, std::max(height, row.Radius));
+				NoteSplash(store, splashes, row, height, seconds, field.Seconds);
 			}
 			const bool still = candidate.Velocity.Magnitude() < STILL_SPEED &&
 							   candidate.Spin.Magnitude() < STILL_SPEED &&
@@ -512,6 +556,7 @@ namespace engine::water {
 				(void)physics::SetSleeping(store, loaded.Body.Root, true);
 		}
 		if (authority) {
+			ENGINE_PROFILE_CAT("water.levels", core::ProfileCategory::Physics);
 			WriteDisplaced(store, field, volumes);
 			StepLevels(store, field, seconds);
 		}
@@ -521,6 +566,7 @@ namespace engine::water {
 		core::Metrics::SetGauge("water.wet_parts", static_cast<double>(wet.size()));
 		WaterState *state = store.ResourceMutable<WaterState>();
 		state->Wet = std::move(wet);
+		state->Splashes = std::move(splashes);
 		state->Field = std::move(field);
 		state->Tick = store.Time().Tick;
 		state->Ready = true;
