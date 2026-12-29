@@ -484,6 +484,7 @@ namespace engine::net::websocket {
 		const size_t total = TotalQueuedBytes.load(std::memory_order_relaxed);
 		if (waiting != 0 && (waiting + payload.size() > session->Limits.MaximumQueuedBytes ||
 							 total + payload.size() > session->Limits.MaximumTotalQueuedBytes)) {
+			if (session->Limits.RefuseWhenFull) return SendResult::QueueFull;
 			session->IsOpen.store(false, std::memory_order_release);
 			asio::post(Context, [session] {
 				session->Abort(close::TRY_AGAIN_LATER, "reading too slowly", "the peer reads too slowly");

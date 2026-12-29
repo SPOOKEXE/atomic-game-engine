@@ -62,6 +62,10 @@ namespace engine::net::websocket {
 		// and the connection is closed: the peer has stopped reading.
 		size_t MaximumQueuedBytes = 4u * 1024u * 1024u;
 
+		// Whether such a send is only refused and the connection kept. For a sender whose messages
+		// may be lost, which tries again later or not at all.
+		bool RefuseWhenFull = false;
+
 		// Bytes waiting to be written to every peer together. Past this, only a
 		// peer with nothing waiting is sent to, so slow peers cost themselves.
 		size_t MaximumTotalQueuedBytes = 32u * 1024u * 1024u;
