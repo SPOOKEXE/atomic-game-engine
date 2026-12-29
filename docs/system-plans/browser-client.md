@@ -1,10 +1,37 @@
 # Browser client plan
 
-**Status: decided, planned for v0.30, nothing is built.** Work starts when the user says so. Branch: new. Checked against
-`be52ad011` on 2026-12-29; check it again before S1, since SDL and the browsers move.
+**Status: a page plays with fewer features, since 2026-12-30.** It draws local demos and joins servers in desktop Chrome.
+[`mono.browserclient/AGENTS.md`](../../mono.browserclient/AGENTS.md) is what holds today, and "Built so far" below lists
+what differs from the plan. The numbers under Known are of `be52ad011`, 2026-12-29.
 
 Sources: `[M]` measured here, `[C]` read in the code, `[W]` read on the web, `[U]` asked for, `[G]` a guess with a probe
 under Unknown.
+
+## Built so far
+
+| slice | state | differs from the plan |
+|---|---|---|
+| S1 | not started on the desktop | the page came first and answered the same questions. All 292 built-in shaders become WGSL that Chrome accepts `[M]`. No picture was compared with Vulkan's by number |
+| S2 | five demos and keys, headless Chrome, 0 faults on an RTX 4090 and in software | SDL is pinned to a commit of `main` for the page only, with a patch to its WebGPU driver. The desktop keeps 3.4.22 |
+| S3 | a page joins a server, walks there and sees a desktop player | over a WebSocket on the TCP port of the same number, opened by `--page-origin`, instead of WebTransport |
+
+**Why a WebSocket first.** It carries each datagram of the session we already have as one message, so nothing about keys,
+channels or admission is new, and the server gains one small listener instead of HTTP/3 and certificates. The price is the
+one named under Rivals: a lost packet holds up everything behind it. An HTTPS page also needs a proxy with a certificate in
+front of the server. WebTransport stays the plan for S3.
+
+First numbers `[M]`, on a machine that was busy with other work, so they are no verdict on a budget: Lighting 61 frames a
+second and Playground 44 to 56 at 1280 by 657, held at 60 by the browser. A page is up and settled within 9 s from the
+same machine, with an unstripped program of 86 MB.
+
+Missing in the page:
+
+- Traced light. Chrome's driver path needs 32 s to build each of the bounce and reflect programs and 5 s for the shadow one
+  `[M]`, and holds up the page while it does, so `render.traced-light` is off there. Reopen in S6.
+- Weather and bodies on the GPU, where a device allows a stage under 13 storage buffers. An RTX 4090 allows 16 `[M]`.
+- Sound opens on the old audio node, which Chrome warns about, and nobody has listened to it.
+- Settings and compiled shaders are forgotten after every visit, and the program is not trimmed to the download budget.
+- Firefox, Safari and a phone were never tried, nor was a page served over HTTPS.
 
 ## Goal
 
@@ -22,7 +49,7 @@ controls and interface `[U]`.
 Real uses: a "play now" link for a game, a player on a locked-down or borrowed computer, a quick look at a Studio
 project by somebody with nothing installed.
 
-## Decisions
+## Decisions for you
 
 Taken as recommended on 2026-12-29.
 
@@ -65,8 +92,8 @@ The resource counts are read from the same `.spv` files with `spirv-dis`.
 | # | question | matters because | probe | settles | answer |
 |---|---|---|---|---|---|
 | U1 | does our frame draw the same on SDL's WebGPU? | everything stands on it | S1, on the desktop, with no browser | a picture unlike Vulkan's: fix SDL, or write our own backend | open |
-| U2 | what do Asyncify or JSPI cost? | Asyncify grows all code. Chrome has JSPI since 137, Firefox planned it for 153, Safari's release is not confirmed `[W]` | S2, build both, compare size and frame time | over 30 % slower without JSPI: support JSPI browsers only | open |
-| U3 | can the client run in a worker? | the page's own thread may not block, and `Jobs::For` blocks | S2, count the time the main thread spins in 1,000 frames | over 2 ms a frame: move the client to a worker | open |
+| U2 | what do Asyncify or JSPI cost? | Asyncify grows all code. Chrome has JSPI since 137, Firefox planned it for 153, Safari's release is not confirmed `[W]` | S2, build both, compare size and frame time | over 30 % slower without JSPI: support JSPI browsers only | JSPI only. The page says so in a browser without it. Asyncify was not measured |
+| U3 | can the client run in a worker? | the page's own thread may not block, and `Jobs::For` blocks | S2, count the time the main thread spins in 1,000 frames | over 2 ms a frame: move the client to a worker | it runs in a worker and owns the canvas there, so the page never waits |
 | U4 | how many frames wait for GPU readbacks? | mapping is slow on this backend by its own header `[W]` | S1, count waits in 300 frames | any wait in a steady frame has to become a late read | open |
 | U5 | does pinning a certificate by its hash work in Safari? | servers without a domain need it. WebKit marks it fixed, the release is not known `[W]` | S3, one connection from each browser | no: Safari joins only servers with a domain | open |
 | U6 | can a page get through a home router? | D4 | S4, 3 router types, host pokes the address the page is seen at `[G]` | some do: use it. None: a relay is the only way | open |
@@ -107,7 +134,7 @@ written only for what the browser gives to JavaScript alone.
 | client in JavaScript | 848,075 lines of engine, client and network code `[M]`, two script machines and prediction that must agree with the server |
 | JavaScript renderer over a C++ core | a second renderer. `render` is the largest module, 164,121 lines `[M]` |
 | the server sends video | exactly the desktop picture on any device, and a GPU and an encoder for each player. Worth it later for a paid service |
-| WebSocket for the game | one lost packet holds up all state, and `wss` needs a certificate and a proxy at each server |
+| WebSocket for the game | one lost packet holds up all state, and `wss` needs a certificate and a proxy at each server. Built as the first step all the same, see "Built so far" |
 
 ### Use and avoid
 
@@ -174,7 +201,7 @@ pointer lock), play, lose the connection, get the reason and a way back.
 
 ## Not doing
 
-- A relay, WebRTC, WebSocket or video streaming, unless D4 changes.
+- A relay, WebRTC or video streaming, unless D4 changes.
 - A browser Studio, server or CDN.
 - Phones: touch and memory limits belong to `MOBILE.md`.
 - LAN discovery from a page. Chrome also asks the player before a page may reach a local address `[W]`.

@@ -347,6 +347,7 @@ The client as a web page, in desktop Chrome or Edge 137 and later. It is early: 
 just browser-setup          # once: Emscripten and the rest, 1.8 GB in .cache/vendor
 just browser                # builds, then serves http://localhost:8080
 just browser-check          # plays demos in a headless Chrome (browser-setup --chrome fetches it)
+just browser-check "Lighting" 8126 --card   # the same on the graphics card, on Linux
 ```
 
 | Address | What it does |

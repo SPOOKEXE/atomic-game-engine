@@ -96,7 +96,7 @@ RENDERING:
 - [_] WaterVolume which is a cube of water, also terrain can paint same water
 - [_] upscaling a player can choose: FSR 1, FSR 2, DLSS and an AI upscaler of our own, with the size drawn and the size built up to, in the client's, the server's and Studio's settings ([plan](docs/system-plans/upscaling.md))
 - [x] Imposter Syndrome - more realistic 2-face LODs with realistic simplified rendering using pre-baked atlases (interpolate betwee bakes at approximations) (https://www.youtube.com/watch?v=qBPuZ-1StZc, also in game engine folder on drive). Built as octahedral impostors ([guide](docs/engine/IMPOSTORS.md)).
-- [_] More than 16 impostor atlases in the same memory: a mixed forest wants up to 42, and the trees without one stay coarse meshes.
+- [x] More than 16 impostor atlases in the same memory: a mixed forest wants up to 42, and the trees without one stay coarse meshes. Packed into BC7, 64 fit ([guide](docs/engine/IMPOSTORS.md)).
 - [_] Impostors of thin trees keep their cover: some lose half of it.
 
 PIPELINES:
@@ -125,12 +125,14 @@ EXPORT-GAME:
 BROWSER CLIENT (`mono.browserclient`, [plan](docs/system-plans/browser-client.md)): play on a server from a web page,
 with the desktop client compiled to WebAssembly and drawn with WebGPU.
 - [_] S1: the desktop client draws through SDL's WebGPU driver, with every built-in shader made into WGSL by the build, and its pictures match Vulkan's. Needs SDL 3.6.
-- [_] S2: the same client in a page with one local world, mouse and keyboard, in desktop Chrome and Edge.
+- [x] S2: the same client in a page with one local world, mouse and keyboard, in desktop Chrome.
+- [x] S3, first step: a server takes pages of the origins it names (`--page-origin`), over a WebSocket on the TCP port of the same number.
 - [_] S3: servers take browser players over WebTransport on the port they already have, as an option that is off by default.
 - [_] S4: joining: links, the public server list over HTTPS, one page build for each release, and a clear reason for each refusal.
 - [_] S5: the rest of the desktop client: game shaders, sound, gamepad, text input, clipboard, saved settings and a content cache.
 - [_] S6: Safari and Firefox, three rounds of optimisation against the plan's budgets, and traced light where the device allows it.
 - [_] S7: release: the hosted page, a smoke test in CI, and a guide.
+- [_] security audit of the `--page-origin` WebSocket listener (`PageTransport`, `websocket/Hub`) on the server.
 - [_] security audit of the WebTransport, HTTP/3 and certificate code on the server, then browser players are on by default.
 
 DEMO:
