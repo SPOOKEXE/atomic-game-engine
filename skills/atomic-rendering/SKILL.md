@@ -32,6 +32,8 @@ passes draw it. Units are metres. A headless client draws too:
 | Lamps | `PointLight`, `SpotLight`, `SurfaceLight` (all `Light`) | `Brightness` 1, `Range` 8 m by default. `Range` is a hard cutoff. `Angle` and `Face` on spot and surface. `Shadows`. One view carries 16 local lights. |
 | A glow round a point, drawn after lenses | `LightEmitter` under a part or attachment | `Range` 16 m. It lights nothing around it: add a `Light`. |
 | Ambient occlusion, screen reflections | `Lighting.AmbientOcclusionQuality` (`Full`, `Half`), `ScreenSpaceReflections` (`Off`, `Half`, `Full`) | |
+| Light off other surfaces | `Lighting.BouncedLight` (`Off`, `Half`, `Full`) | Only what the picture shows gives light. Off by default. [BOUNCED_LIGHT.md](../../docs/engine/BOUNCED_LIGHT.md). |
+| A room lit from its door, baked | `LightProbeVolume`, `Bake light` in its Properties, or the `bake_light_probes` tool | `Size`, `Spacing` 2 m, `Baked`. Lights everything in the box, moving things too. Bake again after a change. |
 | Ray traced or path traced light | `Lighting.Raytrace*`, `Lighting.RenderingProfile` | [raytracing](references/raytracing.md). |
 
 ### Air, glow and lens

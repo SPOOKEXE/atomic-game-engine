@@ -144,7 +144,7 @@ the frame that was authored flat before:
 | `engine.visibility` | view | camera, last-frame, entities, cull-frustum, order-draw, delta-upload, select-lod |
 | `engine.reflections` | view | surface-capture |
 | `engine.geometry` | view | gbuffer, foliage, particle-meshes, depth-peel, depth-linearise, decals (capture: depth-validity, camera-motion) |
-| `engine.lighting` | view | ssao, ssao-upsample, deferred-lighting, screen-space-reflections, lighting-passes |
+| `engine.lighting` | view | ssao, ssao-upsample, deferred-lighting, bounced-light, screen-space-reflections, lighting-passes |
 | `engine.atmosphere` | view | sky, weather-integrate, weather-history, weather-reconstruct, fog |
 | `engine.translucency` | view | mirror-overlay, transparent, highlights, transparent-passes, wormholes |
 | `engine.image` | view | shader-lenses, dof, god-rays, bloom, tonemap |

@@ -385,18 +385,13 @@ systems should supply inputs where appropriate.
 
 ### R01. Baked lighting, reflection probes, and a deliberate GI path
 
-P1/P2. Extension; a complete light-baking/probe workflow was not found. Existing
-ambient estimates and portal radiance should remain explicitly described.
+P1/P2. Diffuse light is there: `LightProbeVolume` is baked in Studio and lights
+what stands and what moves, and `Lighting.BouncedLight` traces the picture. See
+[BOUNCED_LIGHT.md](../engine/BOUNCED_LIGHT.md). Existing ambient estimates and
+portal radiance should remain explicitly described.
 
-Start with baked indirect lighting for static geometry and sampled lighting for
-moving characters. Add authored reflection probes and predictable blending.
-Offer bake diagnostics, invalidation, streaming ownership, and clear limitations
-for moving/emissive objects. Decide later whether dynamic GI needs probes,
-distance fields, or geometry tracing.
-
-First useful slice: an indoor room with an off-screen coloured bounce source
-and a character walking from outside to inside. Compare against a reference
-capture and inspect leaks. Unity's [Adaptive Probe Volumes](https://docs.unity3d.com/Manual/urp/probevolumes-concept.html)
+Open: authored reflection probes and how they blend, and probes that belong to a
+streamed cell and come and go with it. Unity's [Adaptive Probe Volumes](https://docs.unity3d.com/Manual/urp/probevolumes-concept.html)
 and Godot's [GI comparison](https://docs.godotengine.org/en/stable/tutorials/3d/global_illumination/introduction_to_global_illumination.html)
 show why several lighting tiers can be useful.
 
