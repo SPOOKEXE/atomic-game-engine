@@ -297,7 +297,9 @@ local function footings(house: House)
 		end
 	end
 	if stone and plan.Floor > 0.05 then
-		Place.Collider(set, house.Base * CFrame.new(0, plan.Floor - 0.1 - deepest / 2, 0), Vector3.new(house.Wide + 0.1, deepest + 0.2, plan.Depth + 0.1), nil, "Stone")
+		-- It ends level with the boards of the floor, and a foot may meet either: only without boards does it sound like stone.
+		local step = if plan.NoFloor then "Stone" else nil
+		Place.Collider(set, house.Base * CFrame.new(0, plan.Floor - 0.1 - deepest / 2, 0), Vector3.new(house.Wide + 0.1, deepest + 0.2, plan.Depth + 0.1), nil, step)
 	end
 end
 

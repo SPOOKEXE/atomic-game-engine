@@ -162,6 +162,18 @@ for name, stone in { Lighthouse = true, Lookout = false } do
 	model:Destroy()
 end
 
+for name, stone in { Chapel = false, Farmhouse = false, Croft = true } do
+	local model = IsleKit.Build(name, CFrame.new(), 1, workspace)
+	local floors = 0
+	for _, each in model:GetDescendants() do
+		if each:IsA("Part") and each.Name == "Collider" and each.Size.X > 3 and each.Size.Z > 3 and each:GetAttribute("Step") == "Stone" then
+			floors += 1
+		end
+	end
+	check(`{name}: {floors} floors sound like stone`, (floors > 0) == stone)
+	model:Destroy()
+end
+
 for _, name in IsleKit.Tools do
 	local frame = CFrame.new(3, 8, 1) * CFrame.Angles(0.4, 1, 0)
 	local tool = IsleKit.Tool(name, workspace)
