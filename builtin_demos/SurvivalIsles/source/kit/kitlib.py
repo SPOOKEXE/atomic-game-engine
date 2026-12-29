@@ -341,7 +341,7 @@ class Build:
                 self.face(look, [ids[n][k], ids[n][j], ids[n + 1][j], ids[n + 1][k]], [uvs[n][k], uvs[n][j], uvs[n + 1][j], uvs[n + 1][k]], tone, KEPT, 75)
         self.face(look, ids[-1], uvs[-1], tone, KEPT, 75)
 
-    def lump(self, look, middle, size, seed=None, rough=0.18, rings=5, sides=9, flat_foot=0.0, tone=None, square=0.35):
+    def lump(self, look, middle, size, seed=None, rough=0.18, rings=5, sides=9, flat_foot=0.0, tone=None, square=0.35, kind=KEPT):
         """A whole loose stone, sack or clod."""
         seed = self.r.randrange(1 << 20) if seed is None else seed
         middle, size = np.asarray(middle, float), np.asarray(size, float)
@@ -360,7 +360,7 @@ class Build:
                 ring.append(middle + d * size / 2)
             skin.append(ring)
         first = len(self.faces)
-        self.loft(look, skin, tone=tone, caps=(False, False), crease=60)
+        self.loft(look, skin, tone=tone, caps=(False, False), crease=60, kind=kind)
         self.project(first)
 
     def project(self, first, flat=0.0):

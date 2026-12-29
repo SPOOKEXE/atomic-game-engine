@@ -497,7 +497,7 @@ def net_pile(b):
     """A heap of net with its floats."""
     b.lump("Net", (0, 0.13, 0), (1.7, 0.55, 1.2), square=0.15, rough=0.3, rings=8, sides=18, flat_foot=0.45, tone=1)
     b.lump("Net", (0.3, 0.3, 0.1), (1.0, 0.45, 0.8), square=0.1, rough=0.35, rings=7, sides=14, tone=4)
-    b.lump("Rope", (0.02, 0.10, 0), (1.55, 0.46, 1.05), square=0.15, rough=0.28, rings=8, sides=18, flat_foot=0.45, tone=1)
+    b.lump("Rope", (0.02, 0.10, 0), (1.55, 0.46, 1.05), square=0.15, rough=0.28, rings=8, sides=18, flat_foot=0.45, tone=1, kind=DARK)
     for k in range(12):
         a, r = b.r.uniform(0, TAU), b.r.uniform(0.2, 0.85)
         with b.at(move(math.sin(a) * r, 0.42 * (1 - r * 0.75) + 0.05, math.cos(a) * r * 0.7), turn("Y", b.r.uniform(0, 180)), turn("Z", b.r.uniform(-30, 30))):

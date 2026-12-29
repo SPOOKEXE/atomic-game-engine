@@ -326,7 +326,7 @@ def cloth(g: Graph) -> None:
     height = g.plus(g.plus(g.times(fold, 0.6), g.times(weave, 0.14)), g.times(crease, 0.16), name="height")
     colour = g.ramp(fold, (0, "#b9b6ab"), (1, "#dddacf"))
     colour = g.mix(colour, weave, 0.25, "overlay")
-    stain = g.levels(g.noise(4, 7, 11, gain=0.6), 0.5, 0.56, 0, 0.35)
+    stain = g.levels(g.noise(4, 7, 11, gain=0.6), 0.44, 0.70, 0, 0.30)
     colour = g.mix(colour, g.add("solid", [], colour=[120, 108, 84, 255]), stain)
     colour = g.mix(colour, g.add("solid", [], colour=[70, 66, 50, 255]), g.levels(g.noise(30, 5, 13, gain=0.7), 0.6, 0.75, 0, 0.6))
     finish(g, colour, None, height, g.grey(0.93), g.levels(g.hollows(height, 6, 3), 0, 1, 0.5, 1), relief, metres)

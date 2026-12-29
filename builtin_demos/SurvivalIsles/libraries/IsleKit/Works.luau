@@ -119,7 +119,7 @@ function Works.Bridge(set: Place.Set, at: CFrame, long: number, depth: number, d
 		local bank = at * CFrame.new(0, 0, way * (full / 2 - 0.4)) * CFrame.Angles(0, if way > 0 then math.pi else 0, 0)
 		local rows = math.clamp(math.ceil((math.min(depth, 6) - 2.3) / 2.5), 0, 2)
 		for row = 0, rows do
-			Place.Piece(set, "bridge/abutment", bank * CFrame.new(0, -row * 2.5, 0), { Looks = { Stone = "StoneLow" } })
+			Place.Piece(set, if row == 0 then "bridge/abutment" else "bridge/abutment_low", bank * CFrame.new(0, -row * 2.5, 0), { Looks = { Stone = "StoneLow" } })
 		end
 		Place.Collider(set, bank * CFrame.new(0, -1.65, -0.5), Vector3.new(4.3, 2.5, 1))
 		Place.Collider(set, at * CFrame.new(way * (if truss then 1.85 else 1.72), 0.55, 0), Vector3.new(0.16, 1.2, full))

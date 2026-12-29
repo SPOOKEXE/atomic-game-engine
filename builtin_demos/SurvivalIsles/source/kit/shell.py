@@ -258,7 +258,7 @@ def gable(b, family, wide, hole=None):
         upright(b, "Paint", -half, half, 0, top(0), holes, top, gone=0.03)
     # A board up each slope hides the cut ends, and a rail marks the storey.
     for side in (-1, 1):
-        b.board("Paint", (side * (half + 0.02), 0.02, 0.028), (0, top(0) + 0.02, 0.028), (0, 0, 1), 0.15, 0.022)
+        b.board("Paint", (side * (half + 0.02), -0.10, 0.028), (0, top(0) - 0.10, 0.028), (0, 0, 1), 0.15, 0.022)
         b.beam("Wood", (side * half, -0.06, -0.05), (0, top(0) - 0.06, -0.05), 0.10, 0.12, chamfer=0.004)
     b.board("Paint", (-half - 0.03, 0.0, 0.03), (half + 0.03, 0.0, 0.03), (0, 0.1, 1), 0.14, 0.024)
     for k in range(1, int(wide)):

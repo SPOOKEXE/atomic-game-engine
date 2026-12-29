@@ -20,7 +20,7 @@
 {"id":"ramp1","kind":"image.ramp","inputs":["fold"],"position":[1980,0],"properties":{"factor":"red","interpolation":"linear","stops":[{"position":0,"colour":[185,182,171,255]},{"position":1,"colour":[221,218,207,255]}]}},
 {"id":"blend1","kind":"image.blend","inputs":["ramp1","weave"],"position":[2200,0],"properties":{"opacity":0.25,"mode":"overlay"}},
 {"id":"noise5","kind":"image.noise","inputs":[],"position":[1980,150],"properties":{"width":1024,"height":1024,"type":"gradient","scale":4,"octaves":7,"lacunarity":2,"gain":0.6,"seed":11,"seamless":true}},
-{"id":"levels2","kind":"image.levels","inputs":["noise5"],"position":[2200,150],"properties":{"input_minimum":0.5,"input_maximum":0.56,"output_minimum":0,"output_maximum":0.35,"gamma":1,"clamp":true,"channels":"rgb"}},
+{"id":"levels2","kind":"image.levels","inputs":["noise5"],"position":[2200,150],"properties":{"input_minimum":0.44,"input_maximum":0.7,"output_minimum":0,"output_maximum":0.3,"gamma":1,"clamp":true,"channels":"rgb"}},
 {"id":"solid1","kind":"image.solid","inputs":[],"position":[2200,300],"properties":{"width":1024,"height":1024,"colour":[120,108,84,255]}},
 {"id":"blend2","kind":"image.blend","inputs":["blend1","solid1","levels2"],"position":[2420,0],"properties":{"opacity":1}},
 {"id":"solid2","kind":"image.solid","inputs":[],"position":[2420,150],"properties":{"width":1024,"height":1024,"colour":[70,66,50,255]}},

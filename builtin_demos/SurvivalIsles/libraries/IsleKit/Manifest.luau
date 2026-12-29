@@ -33,8 +33,12 @@ local Manifest: { [string]: { Piece } } = {
 		{ Mesh = "beam/timber__Wood", Material = "Wood", Middle = Vector3.new(0, 0.5, 0), Size = Vector3.new(1, 1, 1), Triangles = 28 },
 	},
 	["bridge/abutment"] = {
-		{ Mesh = "bridge/abutment__Rubble", Material = "Rubble", Middle = Vector3.new(0, -1.65, 0), Size = Vector3.new(4.2, 2.5, 3.2), Triangles = 10 },
-		{ Mesh = "bridge/abutment__Stone", Material = "Stone", Middle = Vector3.new(0, -1.5576, 0.29156), Size = Vector3.new(4.5, 2.6731, 2.6008), Triangles = 3790 },
+		{ Mesh = "bridge/abutment__Rubble", Material = "Rubble", Middle = Vector3.new(0, -1.65, -0.79999), Size = Vector3.new(4.2, 2.5, 1.6), Triangles = 10 },
+		{ Mesh = "bridge/abutment__Stone", Material = "Stone", Middle = Vector3.new(0, -1.5576, -0.73929), Size = Vector3.new(4.5, 2.6731, 1.7075), Triangles = 3790 },
+	},
+	["bridge/abutment_low"] = {
+		{ Mesh = "bridge/abutment_low__Rubble", Material = "Rubble", Middle = Vector3.new(0, -1.65, -0.79999), Size = Vector3.new(4.2, 2.5, 1.6), Triangles = 10 },
+		{ Mesh = "bridge/abutment_low__Stone", Material = "Stone", Middle = Vector3.new(-0.0045471, -1.6505, -0.74042), Size = Vector3.new(4.4243, 2.489, 1.7048), Triangles = 4104 },
 	},
 	["bridge/bent"] = {
 		{ Mesh = "bridge/bent__Endgrain", Material = "Endgrain", Middle = Vector3.new(0.0016174, -2.6212, 0.00076294), Size = Vector3.new(3.7814, 3.9985, 0.30475), Triangles = 56 },
@@ -247,43 +251,43 @@ local Manifest: { [string]: { Piece } } = {
 		{ Mesh = "gable/coping_4__Stone", Material = "Stone", Middle = Vector3.new(-0.041779, 0.80869, -0.25266), Size = Vector3.new(4.2105, 1.7635, 0.54559), Triangles = 792 },
 	},
 	["gable/lap_4"] = {
-		{ Mesh = "gable/lap_4__Paint", Material = "Paint", Middle = Vector3.new(0, 0.90317, 0.029785), Size = Vector3.new(4.1398, 1.9456, 0.061157), Triangles = 380 },
+		{ Mesh = "gable/lap_4__Paint", Material = "Paint", Middle = Vector3.new(0, 0.82874, 0.029785), Size = Vector3.new(4.1398, 1.9695, 0.061157), Triangles = 380 },
 		{ Mesh = "gable/lap_4__Wood", Material = "Wood", Middle = Vector3.new(0, 0.84, -0.049988), Size = Vector3.new(4.0803, 1.8892, 0.099976), Triangles = 168 },
 	},
 	["gable/lap_6"] = {
-		{ Mesh = "gable/lap_6__Paint", Material = "Paint", Middle = Vector3.new(0, 1.3531, 0.029785), Size = Vector3.new(6.14, 2.8456, 0.061157), Triangles = 560 },
+		{ Mesh = "gable/lap_6__Paint", Material = "Paint", Middle = Vector3.new(0, 1.2791, 0.029785), Size = Vector3.new(6.14, 2.8699, 0.061157), Triangles = 560 },
 		{ Mesh = "gable/lap_6__Wood", Material = "Wood", Middle = Vector3.new(0, 1.29, -0.049988), Size = Vector3.new(6.0803, 2.7892, 0.099976), Triangles = 224 },
 	},
 	["gable/lap_6_window"] = {
-		{ Mesh = "gable/lap_6_window__Paint", Material = "Paint", Middle = Vector3.new(0, 1.3531, 0.029785), Size = Vector3.new(6.14, 2.8456, 0.061157), Triangles = 720 },
+		{ Mesh = "gable/lap_6_window__Paint", Material = "Paint", Middle = Vector3.new(0, 1.2783, 0.029785), Size = Vector3.new(6.14, 2.8684, 0.061157), Triangles = 720 },
 		{ Mesh = "gable/lap_6_window__Wood", Material = "Wood", Middle = Vector3.new(0, 1.29, -0.049988), Size = Vector3.new(6.0803, 2.7892, 0.099976), Triangles = 196 },
 	},
 	["gable/lap_8"] = {
-		{ Mesh = "gable/lap_8__Paint", Material = "Paint", Middle = Vector3.new(0, 1.8031, 0.029785), Size = Vector3.new(8.14, 3.7455, 0.061157), Triangles = 720 },
+		{ Mesh = "gable/lap_8__Paint", Material = "Paint", Middle = Vector3.new(0, 1.7275, 0.029785), Size = Vector3.new(8.14, 3.7667, 0.061157), Triangles = 720 },
 		{ Mesh = "gable/lap_8__Wood", Material = "Wood", Middle = Vector3.new(0, 1.74, -0.049988), Size = Vector3.new(8.0803, 3.6892, 0.099976), Triangles = 280 },
 	},
 	["gable/lap_8_window"] = {
-		{ Mesh = "gable/lap_8_window__Paint", Material = "Paint", Middle = Vector3.new(0, 1.8031, 0.029785), Size = Vector3.new(8.14, 3.7455, 0.061157), Triangles = 840 },
+		{ Mesh = "gable/lap_8_window__Paint", Material = "Paint", Middle = Vector3.new(0, 1.7287, 0.029785), Size = Vector3.new(8.14, 3.7692, 0.061157), Triangles = 840 },
 		{ Mesh = "gable/lap_8_window__Wood", Material = "Wood", Middle = Vector3.new(0, 1.74, -0.049988), Size = Vector3.new(8.0803, 3.6892, 0.099976), Triangles = 252 },
 	},
 	["gable/plank_4"] = {
-		{ Mesh = "gable/plank_4__Paint", Material = "Paint", Middle = Vector3.new(0, 0.90317, 0.028687), Size = Vector3.new(4.1398, 1.9456, 0.063354), Triangles = 636 },
+		{ Mesh = "gable/plank_4__Paint", Material = "Paint", Middle = Vector3.new(0, 0.79999, 0.028687), Size = Vector3.new(4.1398, 1.912, 0.063354), Triangles = 636 },
 		{ Mesh = "gable/plank_4__Wood", Material = "Wood", Middle = Vector3.new(0, 0.84, -0.049988), Size = Vector3.new(4.0803, 1.8892, 0.099976), Triangles = 168 },
 	},
 	["gable/plank_6"] = {
-		{ Mesh = "gable/plank_6__Paint", Material = "Paint", Middle = Vector3.new(0, 1.3531, 0.028534), Size = Vector3.new(6.14, 2.8456, 0.06366), Triangles = 972 },
+		{ Mesh = "gable/plank_6__Paint", Material = "Paint", Middle = Vector3.new(0, 1.25, 0.028534), Size = Vector3.new(6.14, 2.8118, 0.06366), Triangles = 972 },
 		{ Mesh = "gable/plank_6__Wood", Material = "Wood", Middle = Vector3.new(0, 1.29, -0.049988), Size = Vector3.new(6.0803, 2.7892, 0.099976), Triangles = 224 },
 	},
 	["gable/plank_6_window"] = {
-		{ Mesh = "gable/plank_6_window__Paint", Material = "Paint", Middle = Vector3.new(0, 1.3531, 0.028503), Size = Vector3.new(6.14, 2.8456, 0.063721), Triangles = 1068 },
+		{ Mesh = "gable/plank_6_window__Paint", Material = "Paint", Middle = Vector3.new(0, 1.271, 0.028503), Size = Vector3.new(6.14, 2.8538, 0.063721), Triangles = 1068 },
 		{ Mesh = "gable/plank_6_window__Wood", Material = "Wood", Middle = Vector3.new(0, 1.29, -0.049988), Size = Vector3.new(6.0803, 2.7892, 0.099976), Triangles = 196 },
 	},
 	["gable/plank_8"] = {
-		{ Mesh = "gable/plank_8__Paint", Material = "Paint", Middle = Vector3.new(0, 1.8031, 0.028534), Size = Vector3.new(8.14, 3.7455, 0.06366), Triangles = 1212 },
+		{ Mesh = "gable/plank_8__Paint", Material = "Paint", Middle = Vector3.new(0, 1.7146, 0.028534), Size = Vector3.new(8.14, 3.741, 0.06366), Triangles = 1212 },
 		{ Mesh = "gable/plank_8__Wood", Material = "Wood", Middle = Vector3.new(0, 1.74, -0.049988), Size = Vector3.new(8.0803, 3.6892, 0.099976), Triangles = 280 },
 	},
 	["gable/plank_8_window"] = {
-		{ Mesh = "gable/plank_8_window__Paint", Material = "Paint", Middle = Vector3.new(0, 1.8031, 0.028381), Size = Vector3.new(8.14, 3.7455, 0.063965), Triangles = 1380 },
+		{ Mesh = "gable/plank_8_window__Paint", Material = "Paint", Middle = Vector3.new(0, 1.7222, 0.028381), Size = Vector3.new(8.14, 3.7561, 0.063965), Triangles = 1380 },
 		{ Mesh = "gable/plank_8_window__Wood", Material = "Wood", Middle = Vector3.new(0, 1.74, -0.049988), Size = Vector3.new(8.0803, 3.6892, 0.099976), Triangles = 252 },
 	},
 	["gable/stone_4"] = {

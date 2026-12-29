@@ -36,6 +36,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec3 mapped = texture(normalMap, i.UV).xyz;
 	mapped.xy = mix(vec2(0.5), mapped.xy, relief);
 
+	// Close to the eye the picture runs out of pixels: its own relief, five times finer, goes on where it ends.
+	float fine = texture(packedPbrMap, i.UV * 5.0 + 0.37).b - 0.5;
+	fine *= 1.0 - smoothstep(0.7, 2.2, length(fwidth(i.UV)) * 1024.0);
+
 	// Each board its own shade of the same wood, each wall its own weather.
 	float own = fract(id.x * 0.618 + i.Attributes[2].x * 7.0);
 	float warm = fract(id.x * 0.381 + i.Attributes[2].y * 5.0) - 0.5;
@@ -45,6 +49,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float mid = LookNoise(at * vec3(2.7, 1.1, 2.7) + 31.0);
 	vec3 albedo = picture.rgb * mix(1.0, 0.72 + 0.5 * own, tones) * (0.82 + 0.36 * broad);
 	albedo *= mix(vec3(1.0), vec3(1.0 + 0.16 * warm, 1.0, 1.0 - 0.20 * warm), tones);
+	albedo *= 1.0 + 0.55 * fine;
 	float rough = packed_.r;
 	// Rain that splashes up from the ground keeps the foot of a wall wet: paint goes there first and slime comes.
 	float wet = foot > 0.0 ? 1.0 - smoothstep(0.0, 0.75 + 0.7 * mid, i.Attributes[2].z / unit) : 0.0;
@@ -81,7 +86,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		rough = mix(rough, 0.95, green);
 		o.Metalness *= 1.0 - green;
 	}
-	albedo *= mix(1.0, 0.34, dark);
+	albedo *= mix(1.0, 0.34, dark) * (1.0 + 0.25 * fine);
 
 	o.Albedo = albedo;
 	o.Normal = normal;

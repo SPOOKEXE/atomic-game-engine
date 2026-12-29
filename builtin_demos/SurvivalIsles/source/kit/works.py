@@ -146,15 +146,17 @@ def bridge_truss_end(b):
     b.beam("Wood", (1.85, -0.2, 0.0), (1.85, 0.9, 0.0), 0.12, 0.12, up=(0, 0, 1), chamfer=0.014)
 
 
-@piece("bridge/abutment")
-def abutment(b):
-    """The stone the end of a bridge rests on: its face to +Z at Z = 0, its top at Y = -0.4."""
+@piece("bridge/abutment", cap=True)
+@piece("bridge/abutment_low", cap=False)
+def abutment(b, cap):
+    """The stone the end of a bridge rests on: its face to +Z at Z = 0, its top at Y = -0.4. More without a cap go below."""
     with b.at(move(0, -2.9, 0)):
         rubble(b, -2.1, 2.1, 0, 2.5, [], 0, sizes=(0.26, 0.42), proud=0.07)
-        b.block("Stone", (0, 2.58, -0.45), (4.5, 0.2, 1.1), 0.03, wander=0.02)
+        if cap:
+            b.block("Stone", (0, 2.58, -0.45), (4.5, 0.2, 1.1), 0.03, wander=0.02)
     for side in (-1, 1):
         with b.at(move(side * 2.1, -2.9, 0), turn("Y", 90 * side)):
-            low, high = (0.0, 1.6) if side < 0 else (-1.6, 0.0)
+            low, high = (-1.6, 0.0) if side < 0 else (0.0, 1.6)
             rubble(b, low, high, 0, 2.5, [], 0, sizes=(0.26, 0.42), proud=0.07)
     # Closed behind and above, for where the land does not reach.
     b.flat("Rubble", [(2.1, -2.9, -1.6), (-2.1, -2.9, -1.6), (-2.1, -0.4, -1.6), (2.1, -0.4, -1.6)], tone=4)
