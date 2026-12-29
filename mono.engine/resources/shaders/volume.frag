@@ -12,6 +12,9 @@
 
 #include "volume.glsl"
 
+// The most short steps a ray takes at the edges of vortex media.
+const uint MOST_BRIEFS = 48u;
+
 void main() {
 	outMedium = vec4(0.0, 0.0, 0.0, 1.0);
 	if (pass.VolumeCount.x < 0.5 && pass.CloudCentreEnabled.w < 0.5) return;
@@ -77,13 +80,15 @@ void main() {
 	float sunHeld[MAX_VOLUMES];
 	for (uint index = 0u; index < MAX_VOLUMES; index++) sunHeld[index] = -1.0;
 	uint lights = MarchedLights(origin, ray, first, last);
-	// Steps are even, but where one meets a sharp thick edge it is taken again as short ones, or the edge
-	// would show the steps as rings. They stay short until half the light is gone, which is what one sees.
-	// By then a ray took at most 14 short ones, as each lets through less than 0.95.
+	// Steps are even, but where one meets the edge of a vortex it is taken again as short ones, or the edge
+	// would show the steps as rings. Short ones are as long for every ray, or it would show where the boxes
+	// of its volumes begin. They stay until half the light is gone, which is what one sees, or are used up.
+	float brief = delta / ceil(delta / 2.5);
+	uint briefs = 0u;
 	float along = first;
 	float stride = delta;
-	for (uint stepIndex = 0u; stepIndex < 128u; stepIndex++) {
-		if (stepIndex >= steps + (sharp ? 40u : 0u) || along >= last - 1e-3 * delta) break;
+	for (uint stepIndex = 0u; stepIndex < 160u; stepIndex++) {
+		if (stepIndex >= steps + (sharp ? 2u * MOST_BRIEFS : 0u) || along >= last - 1e-3 * delta) break;
 		float distanceAlongRay = along + 0.5 * stride;
 		vec3 point = origin + ray * distanceAlongRay;
 		float extinction = 0.0;
@@ -137,9 +142,10 @@ void main() {
 			stride = delta;
 			continue;
 		}
-		bool edge = sharp && transmittance > 0.5 && extinction * delta > 0.25;
+		bool edge = sharp && brief < delta && transmittance > 0.5 && extinction * delta > 0.04 && briefs < MOST_BRIEFS;
+		if (edge) briefs++;
 		if (edge && stride == delta) {
-			stride = 0.2 * delta;
+			stride = brief;
 			held = false;
 			continue;
 		}
