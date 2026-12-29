@@ -41,6 +41,9 @@ and the server all keep the last ten frames and read them four ways:
 - Every figure is picked on its own by nearest rank, so each is one that some
   frame really had. The spans of a `max` reading need not come from one frame,
   and need not add up to its total. Use `raw` or a snapshot to follow one frame.
+  Studio draws such a reading with siblings end to end and each parent at least as
+  wide as its children, so the picture can be wider than the frame. The table and
+  the text about a bar give the picked figures.
 - A span that did not run in a frame counts as zero there. Work done in fewer
   than half of the frames reads zero at `q50` and shows at `max`.
 - Counters and systems are read over ten frames as well. The heap is sampled
@@ -54,7 +57,10 @@ and the server all keep the last ten frames and read them four ways:
   `ENGINE_HEAP_SCOPE` is only for work that allocates but is not worth timing.
 - Bound the whole frame, including waits. A blocking display, device or worker
   wait is `Idle`, not missing time. Keep unmarked time and dropped spans visible:
-  a partial flame graph must not look complete.
+  a partial flame graph must not look complete. A scope past
+  `FrameGraph::MAXIMUM_DEPTH` or `MAXIMUM_SPANS` leaves its time in the parent's
+  `DroppedMilliseconds`, which Studio draws as `dropped spans`, apart from
+  `unaccounted`. A scope refused on another thread is counted and costs no time.
 - Read a flame graph as a time-ordered hierarchy, not as a ranked bar chart.
   Use the retained history, an event-scheduler rule or a written snapshot for
   intermittent spikes. An interval average is useful for steady cost and can

@@ -1,6 +1,7 @@
 #include "ThreadAffinity.hpp"
 
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/HeapProfile.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -14,10 +15,12 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <mutex>
 #include <numeric>
 #include <set>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -817,6 +820,66 @@ TEST_CASE("a forced dispatch still visits every index once and rethrows on the c
 }
 
 // --- the pool outliving the program that started it --------------------------
+
+TEST_CASE("what a range allocates is filed under the work that dispatched it", "[jobs][heap]") {
+	using engine::core::HeapProfile;
+	Pool pool(4);
+	constexpr size_t RANGES = 32;
+	const auto dispatch = [&](auto &&run) {
+		std::vector<std::string> paths(RANGES);
+		std::set<std::thread::id> threads;
+		std::mutex guard;
+		{
+			ENGINE_HEAP_SCOPE("jobstest-dispatcher");
+			run([&](size_t begin, size_t end) {
+				ENGINE_HEAP_SCOPE("jobstest-body");
+				for (size_t index = begin; index < end; ++index)
+					paths[index] = HeapProfile::Path(HeapProfile::Current());
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				const std::lock_guard lock(guard);
+				threads.insert(std::this_thread::get_id());
+			});
+		}
+		CHECK(threads.size() > 1);
+		for (const std::string &path : paths) {
+			if (!HeapProfile::IsCompiledIn()) {
+				CHECK(path.empty());
+				continue;
+			}
+			// Whichever thread it ran on, and one node for all of them.
+			CHECK(path.starts_with("jobstest-dispatcher"));
+			CHECK(path.ends_with(";jobstest-body"));
+			CHECK(path == paths.front());
+		}
+	};
+	dispatch([](const std::function<void(size_t, size_t)> &body) { Jobs::For(RANGES, 1, body, 2); });
+	CHECK(HeapProfile::Current() == HeapProfile::ROOT);
+
+	// A dispatch inside another is drained by idle workers, the same way.
+	std::atomic<bool> right = true;
+	{
+		ENGINE_HEAP_SCOPE("jobstest-outer");
+		Jobs::For(
+			2,
+			1,
+			[&](size_t, size_t) {
+				Jobs::For(
+					16,
+					1,
+					[&](size_t, size_t) {
+						std::this_thread::sleep_for(std::chrono::milliseconds(1));
+						if (HeapProfile::IsCompiledIn() &&
+							!HeapProfile::Path(HeapProfile::Current()).starts_with("jobstest-outer"))
+							right = false;
+					},
+					2
+				);
+			},
+			2
+		);
+	}
+	CHECK(right);
+}
 
 // The child. Deliberately no `Jobs::Stop`: what is being checked is the caller
 // that forgets one.

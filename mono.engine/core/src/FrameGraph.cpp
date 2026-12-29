@@ -40,6 +40,10 @@ namespace engine::core {
 		// Tracked past MAXIMUM_DEPTH as well as below it, so that a Pop
 		// under the budget still matches the Push that opened it.
 		uint32_t Depth = 0;
+		// The outermost scope open now that was not recorded: when it opened, zero
+		// for none, and at which depth. Everything under it is dropped as well.
+		uint64_t DroppedSince = 0;
+		uint32_t DroppedDepth = 0;
 
 		// Names copied for spans whose text does not outlive the call. A
 		// deque because a span keeps a view into the string and a vector
@@ -276,6 +280,7 @@ namespace engine::core {
 			record.Open.clear();
 			record.FoldTargets.clear();
 			record.Depth = 0;
+			record.DroppedSince = 0;
 			record.NameCount = 0;
 			record.Counts.clear();
 			record.OwnerDropped = 0;
@@ -1140,6 +1145,7 @@ namespace engine::core {
 					.IdleMilliseconds = record.Categories[static_cast<size_t>(ProfileCategory::Idle)],
 					.UnmarkedMilliseconds = record.UnmarkedMilliseconds,
 					.Dropped = record.Dropped(),
+					.OffThreadDropped = record.OffThreadDropped,
 					.Hit = record.Hit.has_value() ? &*record.Hit : nullptr,
 					.Drew = record.Drew,
 				};
@@ -1646,6 +1652,10 @@ namespace engine::core {
 		// dropped span is recorded one level too deep.
 		if (record->Depth >= MAXIMUM_DEPTH || record->Spans.size() >= MAXIMUM_SPANS) {
 			record->OwnerDropped++;
+			if (record->DroppedSince == 0) {
+				record->DroppedSince = Clock::Nanoseconds();
+				record->DroppedDepth = record->Depth;
+			}
 			record->Depth++;
 			return DEPTH_ONLY;
 		}
@@ -1681,6 +1691,13 @@ namespace engine::core {
 		// moved the depth, so its close has to move it back.
 		if (record->Depth > 0) {
 			record->Depth--;
+		}
+		if (index == DEPTH_ONLY && record->DroppedSince != 0 && record->Depth == record->DroppedDepth) {
+			if (!record->Open.empty()) {
+				record->Spans[record->Open.back()].DroppedMilliseconds +=
+					MillisecondsBetween(record->DroppedSince, Clock::Nanoseconds());
+			}
+			record->DroppedSince = 0;
 		}
 
 		// Closed out of order is possible only by constructing a scope on the
@@ -1794,8 +1811,18 @@ namespace engine::core {
 		}
 		FrameRecord &record = *Recorder();
 
-		if (!(milliseconds >= 0.0f) || record.Depth >= MAXIMUM_DEPTH) {
+		if (!(milliseconds >= 0.0f)) {
 			record.OwnerDropped++;
+			return;
+		}
+		// Inside a dropped scope the time is already on its way to the parent.
+		const auto drop = [&record, milliseconds] {
+			record.OwnerDropped++;
+			if (record.DroppedSince == 0 && !record.Open.empty())
+				record.Spans[record.Open.back()].DroppedMilliseconds += milliseconds;
+		};
+		if (record.Depth >= MAXIMUM_DEPTH) {
+			drop();
 			return;
 		}
 
@@ -1811,7 +1838,7 @@ namespace engine::core {
 			}
 		}
 		if (record.Spans.size() >= MAXIMUM_SPANS) {
-			record.OwnerDropped++;
+			drop();
 			return;
 		}
 
@@ -1912,6 +1939,8 @@ namespace engine::core {
 			if (record.Spans.size() - base >= room || span.Depth + record.Depth >= MAXIMUM_DEPTH ||
 				(!root && at == NO_PARENT)) {
 				record.OwnerDropped++;
+				if (!root && at != NO_PARENT && CountsInParent(span, part.Spans[span.Parent]))
+					record.Spans[at].DroppedMilliseconds += span.Milliseconds;
 				continue;
 			}
 			// Asked before both spans are marked reported, which would lose that

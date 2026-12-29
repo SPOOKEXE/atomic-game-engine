@@ -62,6 +62,9 @@ namespace engine::parallel {
 			std::atomic<uint64_t> BusyNanoseconds{0};
 			std::atomic<uint32_t> Participants{0};
 
+			// The heap tag the dispatcher had open.
+			uint32_t HeapTag = 0;
+
 			// What each thread did, when `engine.jobs.occupancy` asks.
 			bool Watched = false;
 			occupancy::Reading Watch;
@@ -425,6 +428,18 @@ namespace engine::parallel {
 			}
 		}
 
+		// A worker's share of a batch, with what its ranges allocate filed where
+		// the dispatcher's own ranges are.
+		void DrainAsWorker(Batch &batch, unsigned workerIndex) {
+			const core::HeapProfile::AdoptedScope dispatcher(batch.HeapTag);
+			if (batch.AssignedWorkers == nullptr) {
+				ENGINE_HEAP_SCOPE("jobs.drain");
+				Drain(batch);
+			} else {
+				DrainAssigned(batch, workerIndex);
+			}
+		}
+
 		// Workers that neither the current batch nor a task holds.
 		unsigned IdleWorkers(const Pool &pool) {
 			const uint32_t held =
@@ -497,7 +512,7 @@ namespace engine::parallel {
 		}
 
 		// Join the oldest open batch with ranges left.
-		bool HelpOpenBatch(Pool &pool) {
+		bool HelpOpenBatch(Pool &pool, unsigned workerIndex) {
 			Batch *joined = nullptr;
 			{
 				std::lock_guard lock(pool.OpenGuard);
@@ -513,7 +528,7 @@ namespace engine::parallel {
 				}
 			}
 			if (joined == nullptr) return false;
-			Drain(*joined);
+			DrainAsWorker(*joined, workerIndex);
 			if (joined->Helpers.fetch_sub(1, std::memory_order_acq_rel) == 1) {
 				joined->Helpers.notify_all();
 			}
@@ -569,11 +584,8 @@ namespace engine::parallel {
 		}
 
 		void WorkerLoop(Pool &pool, unsigned workerIndex) {
-			// **The whole thread, not each batch.** A heap tag is per thread, so
-			// opening one here means everything a worker ever allocates is
-			// attributed to the pool rather than landing in the untagged pile
-			// beside the process's static initialisers - which is where a leak
-			// on a job thread would otherwise be invisible.
+			// What a worker allocates for itself. A range goes under the tag of
+			// whoever dispatched it, see `DrainAsWorker`, and a task under its name.
 			ENGINE_HEAP_SCOPE("jobs.worker");
 
 			const bool pinned = platform::PinCurrentThread(pool.WorkerProcessors[workerIndex]);
@@ -602,7 +614,7 @@ namespace engine::parallel {
 					continue;
 				if ((word & NAMED) == 0) {
 					pool.SideBusy.fetch_add(1, std::memory_order_relaxed);
-					if (!HelpOpenBatch(pool)) {
+					if (!HelpOpenBatch(pool, workerIndex)) {
 						(void)pool::RunReadyTask(background, pool.Stopping);
 					}
 					pool.SideBusy.fetch_sub(1, std::memory_order_relaxed);
@@ -614,11 +626,7 @@ namespace engine::parallel {
 				// a batch taken up is never taken back, so it is live until this
 				// worker counts itself out.
 				Batch &batch = *pool.Current;
-				if (batch.AssignedWorkers == nullptr) {
-					Drain(batch);
-				} else {
-					DrainAssigned(batch, workerIndex);
-				}
+				DrainAsWorker(batch, workerIndex);
 
 				// Nameable again before it is out, because the next batch starts
 				// once everybody is.
@@ -675,6 +683,7 @@ namespace engine::parallel {
 			batch.BusyNanoseconds.store(0, std::memory_order_relaxed);
 			batch.Participants.store(0, std::memory_order_relaxed);
 			batch.Failure = nullptr;
+			batch.HeapTag = core::HeapProfile::Current();
 			batch.Watched = occupancy::On();
 			if (batch.Watched) batch.Watch.Reset();
 		}

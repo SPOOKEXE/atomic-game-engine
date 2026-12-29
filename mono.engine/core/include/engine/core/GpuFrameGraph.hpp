@@ -77,7 +77,8 @@ namespace engine::core {
 		// @param milliseconds        Device duration.
 		// @param startMilliseconds   Offset from the start of its device frame,
 		//                            or negative when the producer has none; the
-		//                            span is then placed after the one before it.
+		//                            span is then placed after every range of the
+		//                            frame that has one.
 		static void Report(std::string_view name, float milliseconds, float startMilliseconds = -1.0f);
 
 		// Closes one device frame: the ranges reported since the last call

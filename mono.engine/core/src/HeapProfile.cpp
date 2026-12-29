@@ -107,8 +107,9 @@ namespace engine::core {
 		// A fixed arena rather than a string per node, because this is reached
 		// from inside `operator new` and a node created there must not allocate.
 		// 128 KiB against `MAXIMUM_NODES` is about thirty bytes a tag, which is
-		// well above what a span name runs to; a tag that will not fit is
-		// refused and counted, exactly as one past the node budget is.
+		// well above what a span name runs to, and the same name under another
+		// parent takes none; a tag that will not fit is refused and counted,
+		// exactly as one past the node budget is.
 		constexpr size_t NAME_ARENA_BYTES = 128 * 1024;
 
 		// Longer than this is truncated. Two names sharing a prefix this long
@@ -157,6 +158,19 @@ namespace engine::core {
 			return 0;
 		}
 
+		// The text of `name` in the arena, or empty when it is full. A name is
+		// there once however many parents have a child of it. Under `CreationLock`.
+		std::string_view KeepName(std::string_view name, uint32_t nodes) {
+			name = name.substr(0, MAXIMUM_NAME);
+			for (uint32_t index = 1; index <= nodes; index++)
+				if (Tree[index].Name == name) return Tree[index].Name;
+			if (NameArenaUsed + name.size() > NAME_ARENA_BYTES) return {};
+			char *const text = NameArena + NameArenaUsed;
+			std::memcpy(text, name.data(), name.size());
+			NameArenaUsed += name.size();
+			return {text, name.size()};
+		}
+
 		// Creates, or finds under the lock, the child of `parent` named `name`.
 		// Returns zero when the tree is full.
 		uint32_t CreateChild(uint32_t parent, std::string_view name) {
@@ -168,14 +182,11 @@ namespace engine::core {
 			uint32_t found = FindChild(parent, name);
 			if (found == 0) {
 				const uint32_t index = CreatedNodes.load(std::memory_order_relaxed) + 1;
-				const size_t length = std::min(name.size(), MAXIMUM_NAME);
-				if (index < HeapProfile::MAXIMUM_NODES && NameArenaUsed + length <= NAME_ARENA_BYTES) {
-					char *text = NameArena + NameArenaUsed;
-					std::memcpy(text, name.data(), length);
-					NameArenaUsed += length;
-
+				const std::string_view kept =
+					index < HeapProfile::MAXIMUM_NODES ? KeepName(name, index - 1) : std::string_view{};
+				if (!kept.empty()) {
 					TagNode &node = Tree[index];
-					node.Name = std::string_view{text, length};
+					node.Name = kept;
 					node.Parent = parent;
 					node.Depth = Tree[parent].Depth + 1;
 					node.NextSibling.store(
@@ -571,6 +582,22 @@ namespace engine::core {
 		if constexpr (TRACKING) ThreadAllowsRegistration = Previous;
 	}
 
+	HeapProfile::AdoptedScope::AdoptedScope(uint32_t node)
+		: PreviousNode(ThreadNode), PreviousDepth(ThreadDepth) {
+		if constexpr (TRACKING) {
+			if (node >= NodeCount()) return;
+			ThreadNode = node;
+			ThreadDepth = Tree[node].Depth;
+		}
+	}
+
+	HeapProfile::AdoptedScope::~AdoptedScope() {
+		if constexpr (TRACKING) {
+			ThreadNode = PreviousNode;
+			ThreadDepth = PreviousDepth;
+		}
+	}
+
 	void HeapProfile::Pop(uint32_t previous) {
 		if constexpr (!TRACKING) {
 			return;
@@ -668,31 +695,43 @@ namespace engine::core {
 			inclusive[Tree[index].Parent] += inclusive[index];
 		}
 
-		// Children by parent, built in one pass. The sibling lists in the tree
-		// itself are in reverse creation order, which is an order nobody wants
-		// to read.
-		std::vector<std::vector<uint32_t>> children(nodes);
+		// Children by parent, largest first, as one list with the start of each
+		// parent's run beside it. The sibling lists in the tree itself are in
+		// reverse creation order, which is an order nobody wants to read. Panels
+		// ask for this every second and most nodes are under their floor, so
+		// those are left out before the sort.
+		std::vector<uint32_t> children;
 		for (uint32_t index = 1; index < nodes; index++) {
-			children[Tree[index].Parent].push_back(index);
+			if (inclusive[index] >= minimumBytes) children.push_back(index);
 		}
-		for (auto &list : children) {
-			std::sort(list.begin(), list.end(), [&](uint32_t left, uint32_t right) {
-				return inclusive[left] > inclusive[right];
-			});
+		std::sort(children.begin(), children.end(), [&](uint32_t left, uint32_t right) {
+			const uint32_t leftParent = Tree[left].Parent;
+			const uint32_t rightParent = Tree[right].Parent;
+			if (leftParent != rightParent) return leftParent < rightParent;
+			if (inclusive[left] != inclusive[right]) return inclusive[left] > inclusive[right];
+			return left < right;
+		});
+		std::vector<uint32_t> firstChild(nodes, 0);
+		std::vector<uint32_t> childCount(nodes, 0);
+		for (uint32_t at = 0; at < children.size(); at++) {
+			const uint32_t parent = Tree[children[at]].Parent;
+			if (childCount[parent]++ == 0) firstChild[parent] = at;
 		}
 
 		// An explicit stack rather than recursion: the tree's depth is bounded
 		// by `MAXIMUM_DEPTH` and this is called from a panel, but a corrupted
 		// parent link would otherwise be a stack overflow rather than a wrong
 		// picture.
-		std::vector<uint32_t> pending(children[ROOT].rbegin(), children[ROOT].rend());
+		std::vector<uint32_t> pending;
+		const auto open = [&](uint32_t parent) {
+			for (uint32_t child = childCount[parent]; child-- > 0;) {
+				pending.push_back(children[firstChild[parent] + child]);
+			}
+		};
+		open(ROOT);
 		while (!pending.empty()) {
 			const uint32_t index = pending.back();
 			pending.pop_back();
-
-			if (inclusive[index] < minimumBytes) {
-				continue;
-			}
 
 			rows.push_back(
 				HeapTreeRow{
@@ -705,9 +744,7 @@ namespace engine::core {
 				}
 			);
 
-			for (size_t child = children[index].size(); child-- > 0;) {
-				pending.push_back(children[index][child]);
-			}
+			open(index);
 		}
 		return rows;
 	}

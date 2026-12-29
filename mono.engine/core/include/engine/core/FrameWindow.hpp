@@ -26,7 +26,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <vector>
 
 namespace engine::core {
@@ -63,7 +62,7 @@ namespace engine::core {
 	//
 	// **Every figure is picked on its own**, so in anything but `Raw` a parent can
 	// read less than its children together: they were at their worst in different
-	// frames.
+	// frames. A picture of such a tree has to widen the parents itself.
 	struct FrameReading {
 		FrameReading() = default;
 		FrameReading(FrameReading &&) = default;
@@ -73,8 +72,9 @@ namespace engine::core {
 		FrameReading &operator=(const FrameReading &) = delete;
 
 		// In open order, parents before children. `IdleMilliseconds` and the busy
-		// rest of `Milliseconds` are each a reading of their own. A span's place in
-		// the frame is that of the newest frame it ran in.
+		// rest of `Milliseconds` are each a reading of their own. A span starts as
+		// far into its parent as it did in the newest frame it ran in, but never past
+		// the parent's end.
 		std::vector<FrameSpan> Spans;
 		std::vector<FrameCount> Counts;
 		float FrameMilliseconds = 0.0f;
@@ -83,8 +83,10 @@ namespace engine::core {
 		float UnmarkedMilliseconds = 0.0f;
 		// Self time per category, waiting workers left out of `Idle`.
 		std::array<float, static_cast<size_t>(ProfileCategory::Count)> Categories{};
-		// Spans lost in the frames this was read from.
+		// Spans lost in the frames this was read from, and those of them that other
+		// threads opened.
 		size_t Dropped = 0;
+		size_t OffThreadDropped = 0;
 		// How many frames that was.
 		uint32_t Frames = 0;
 
@@ -139,6 +141,7 @@ namespace engine::core {
 			float UnmarkedMilliseconds = 0.0f;
 			std::array<float, static_cast<size_t>(ProfileCategory::Count)> Categories{};
 			size_t Dropped = 0;
+			size_t OffThreadDropped = 0;
 
 			// Empties it and keeps the buffers.
 			void Clear();
@@ -166,9 +169,17 @@ namespace engine::core {
 	};
 
 	// The same window for such rows. A name given twice in one frame is two rows.
+	//
+	// Filled every frame while a panel is open and read far less often, so a frame is
+	// written into the memory of the one that falls out and nothing is allocated for it.
 	class FrameRowWindow {
 	  public:
-		void Add(std::vector<FrameRow> rows);
+		// Starts a frame, which `Put` then fills one row at a time.
+		void Begin();
+		// @param name Copied.
+		void Put(std::string_view name, double value, uint32_t samples = 1, bool isTime = false);
+
+		void Add(const std::vector<FrameRow> &rows);
 		// One frame's drained counters.
 		void Add(std::span<const Counter> counters);
 		// The same for a program that never drains them: what each grew by since
@@ -176,16 +187,40 @@ namespace engine::core {
 		void AddTotals(std::span<const Counter> totals);
 		std::vector<FrameRow> Read(FrameStatistic statistic) const;
 		void Clear() {
-			Frames.clear();
+			Held = 0;
 			Totals.clear();
 			HasTotals = false;
 		}
 
 	  private:
-		// Newest first.
-		std::deque<std::vector<FrameRow>> Frames;
-		// What `AddTotals` was last given, by name id.
-		std::unordered_map<uint32_t, Counter> Totals;
+		struct Row {
+			double Value = 0.0;
+			uint32_t Samples = 1;
+			bool IsTime = false;
+			uint32_t NameAt = 0;
+			uint32_t NameLength = 0;
+		};
+		// Names are kept as places in `Text`, so a window can be copied.
+		struct Frame {
+			std::string Text;
+			std::vector<Row> Rows;
+
+			std::string_view NameOf(const Row &row) const {
+				return std::string_view(Text).substr(row.NameAt, row.NameLength);
+			}
+		};
+		// The frame `back` frames before the newest.
+		const Frame &Back(size_t back) const {
+			return Ring[(Next + FRAME_WINDOW_FRAMES - 1 - back) % FRAME_WINDOW_FRAMES];
+		}
+		void Put(const Counter &counter);
+
+		std::array<Frame, FRAME_WINDOW_FRAMES> Ring;
+		size_t Next = 0;
+		size_t Held = 0;
+		// What `AddTotals` was last given. A sink keeps the order its counters were first
+		// used in, so one is nearly always at the place it was.
+		std::vector<Counter> Totals;
 		bool HasTotals = false;
 	};
 

@@ -308,6 +308,78 @@ TEST_CASE("nesting past the depth budget is dropped and the depth recovers", "[f
 	REQUIRE(sibling->Parent == 0);
 }
 
+TEST_CASE("the time of dropped scopes stays with the span they opened in", "[framegraph]") {
+	Collecting collecting;
+
+	// Opens the innermost of `levels` scopes, runs `inside` there, and closes them.
+	const auto within = [](auto &self, uint32_t levels, const auto &inside) -> void {
+		if (levels == 0) {
+			inside();
+			return;
+		}
+		ENGINE_PROFILE("level");
+		self(self, levels - 1, inside);
+	};
+	FrameGraph::BeginFrame();
+	within(within, FrameGraph::MAXIMUM_DEPTH, [] {
+		{
+			// Counted once, though both of them are lost.
+			ENGINE_PROFILE("lost");
+			ENGINE_PROFILE("lost inside");
+			BurnMilliseconds(2.0);
+		}
+		BurnMilliseconds(1.0);
+		FrameGraph::RecordNamed("lost call", {}, ProfileCategory::Script, 0.25f);
+	});
+	FrameGraph::EndFrame();
+
+	CHECK(FrameGraph::OwnerDropped() == 3);
+	const auto &spans = FrameGraph::Spans();
+	REQUIRE(spans.size() == FrameGraph::MAXIMUM_DEPTH);
+	const auto &deepest = spans.back();
+	CHECK(deepest.DroppedMilliseconds >= 2.25f);
+	CHECK(deepest.DroppedMilliseconds <= deepest.SelfMilliseconds - 0.7f);
+	for (size_t index = 0; index + 1 < spans.size(); index++)
+		CHECK(spans[index].DroppedMilliseconds == 0.0f);
+
+	// Nothing of it is left for the next frame.
+	FrameGraph::BeginFrame();
+	{ ENGINE_PROFILE("clean"); }
+	FrameGraph::EndFrame();
+	CHECK(FrameGraph::Spans().front().DroppedMilliseconds == 0.0f);
+}
+
+TEST_CASE("a worker's spans too deep to join leave their time with the last that did", "[framegraph]") {
+	Collecting collecting;
+	FrameGraph::Trace trace;
+	FrameGraph::BeginFrame();
+	const auto within = [&](auto &self, uint32_t levels) -> void {
+		ENGINE_PROFILE("level");
+		if (levels > 1) {
+			self(self, levels - 1);
+			return;
+		}
+		std::thread worker([&] {
+			FrameGraph::TraceRecording recording(trace);
+			ENGINE_PROFILE("kept");
+			ENGINE_PROFILE("lost");
+			BurnMilliseconds(1.0);
+		});
+		worker.join();
+		FrameGraph::Splice(trace);
+	};
+	within(within, FrameGraph::MAXIMUM_DEPTH - 1);
+	FrameGraph::EndFrame();
+
+	const auto &spans = FrameGraph::Spans();
+	REQUIRE(spans.size() == FrameGraph::MAXIMUM_DEPTH);
+	CHECK(spans.back().Name == "kept");
+	CHECK(spans.back().DroppedMilliseconds >= 1.0f);
+	CHECK(spans.back().DroppedMilliseconds <= spans.back().SelfMilliseconds);
+	CHECK(FrameGraph::OwnerDropped() == 1);
+	CHECK(FrameGraph::OffThreadDropped() == 0);
+}
+
 TEST_CASE("a copied name outlives its string, falls back when empty and never goes stale", "[framegraph]") {
 	Collecting collecting;
 

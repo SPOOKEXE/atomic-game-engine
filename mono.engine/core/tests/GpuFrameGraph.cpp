@@ -34,8 +34,8 @@ TEST_CASE("gpu frame graph drains each reported range once, per device frame", "
 	CHECK(sample.Milliseconds == 6.0f);
 	CHECK(sample.Dropped == 3);
 	CHECK(sample.LastFrame == std::pair<size_t, size_t>{2, 3});
-	// A range with no start is placed after the one before it in its frame,
-	// and a new device frame starts at zero again.
+	// A range with no start is placed after those that have one, and a new
+	// device frame starts at zero again.
 	CHECK(sample.Spans[1].StartMilliseconds == 2.5f);
 	CHECK(sample.Spans[2].StartMilliseconds == 0.0f);
 	CHECK(sample.Spans[0].Name == "gpu shadow");
@@ -45,6 +45,24 @@ TEST_CASE("gpu frame graph drains each reported range once, per device frame", "
 	GpuFrameGraph::Drain(sample);
 	CHECK(sample.Spans.empty());
 	CHECK(sample.Frames == 0);
+	GpuFrameGraph::SetEnabled(false);
+}
+
+TEST_CASE("a range with no start never lies over the passes of its frame", "[gpuframegraph]") {
+	GpuFrameGraph::SetEnabled(true);
+	// Reported first, as a producer with command buffers of its own does.
+	GpuFrameGraph::Report("gpu imagegraph", 3.0f);
+	GpuFrameGraph::Report("gpu shadow", 1.0f, 0.0f);
+	GpuFrameGraph::Report("gpu clouds", 2.0f, 1.0f);
+	GpuFrameGraph::Report("gpu imagegraph", 1.0f);
+	GpuFrameGraph::EndDeviceFrame();
+	GpuFrameSample sample;
+	GpuFrameGraph::Drain(sample);
+	REQUIRE(sample.Spans.size() == 4);
+	CHECK(sample.Spans[0].StartMilliseconds == 3.0f);
+	CHECK(sample.Spans[1].StartMilliseconds == 0.0f);
+	CHECK(sample.Spans[2].StartMilliseconds == 1.0f);
+	CHECK(sample.Spans[3].StartMilliseconds == 6.0f);
 	GpuFrameGraph::SetEnabled(false);
 }
 

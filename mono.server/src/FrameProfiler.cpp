@@ -36,7 +36,7 @@ namespace server {
 
 	void FrameProfiler::AfterTick(engine::world::Universe &worlds) {
 		if (!Running) return;
-		std::vector<engine::core::FrameRow> systems;
+		Systems.Begin();
 		const std::vector<engine::world::WorldId> ids = worlds.Worlds();
 		for (const engine::world::WorldId id : ids) {
 			if (worlds.IsRemote(id)) continue;
@@ -44,14 +44,9 @@ namespace server {
 			const std::string prefix = ids.size() > 1 ? std::string(worlds.NameOf(id).Text()) + ": " : "";
 			worlds.Enter(id, [&](engine::ecs::Store &, engine::ecs::Scheduler &scheduler) {
 				for (const auto &timing : scheduler.Timings())
-					systems.push_back(
-						{.Name = prefix + std::string(timing.Name),
-						 .Value = timing.Milliseconds,
-						 .IsTime = true}
-					);
+					Systems.Put(prefix + std::string(timing.Name), timing.Milliseconds, 1, true);
 			});
 		}
-		Systems.Add(std::move(systems));
 		// The server's own reports read run totals, so nothing here drains them.
 		Counters.AddTotals(engine::core::Metrics::Counters());
 		if (Keys) Type(Keys->Read());

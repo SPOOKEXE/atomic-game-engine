@@ -258,6 +258,14 @@ namespace engine::core {
 		// @since v0.6
 		float IdleMilliseconds = 0.0f;
 
+		// Of `SelfMilliseconds`, how much went into scopes opened directly inside
+		// this span that were not recorded, being past `MAXIMUM_DEPTH` or
+		// `MAXIMUM_SPANS`. Known apart so that work the graph itself lost does not
+		// read as code nobody marked.
+		//
+		// @since v0.28
+		float DroppedMilliseconds = 0.0f;
+
 		// Broad work kind used when accumulating category self time.
 		ProfileCategory Category = ProfileCategory::Engine;
 
@@ -480,6 +488,9 @@ namespace engine::core {
 		float IdleMilliseconds = 0.0f;
 		float UnmarkedMilliseconds = 0.0f;
 		size_t Dropped = 0;
+		// Of `Dropped`, the scopes other threads opened, which cost the frame no
+		// time. The rest is lost from the tree.
+		size_t OffThreadDropped = 0;
 		// The rule this frame met, or null.
 		const FrameTriggerHit *Hit = nullptr;
 		// What `EndFrame` was told.
@@ -531,8 +542,13 @@ namespace engine::core {
 		// budget records the schedule and throws away the frame.
 		//
 		// Past this the depth is still tracked, so Pop stays balanced, but
-		// nothing is recorded and the drop is counted.
-		static constexpr uint32_t MAXIMUM_DEPTH = 32;
+		// nothing is recorded, the drop is counted and its time is kept as the
+		// parent's `DroppedMilliseconds`.
+		//
+		// Sixty-four, because scripts nest scopes of their own below the schedule
+		// and a module calling modules runs out of half that. A level costs one
+		// entry on the stack of open scopes and nothing per span.
+		static constexpr uint32_t MAXIMUM_DEPTH = 64;
 
 		// Marks a root span's parent and the root of a filtered view.
 		static constexpr uint32_t NO_PARENT = UINT32_MAX;

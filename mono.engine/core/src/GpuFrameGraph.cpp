@@ -20,13 +20,28 @@ namespace engine::core {
 			// closed one.
 			size_t FrameBegin = 0;
 			std::pair<size_t, size_t> LastClosed{0, 0};
-			// End of the last placed span in the open device frame.
-			float Cursor = 0.0f;
+			// End of the last span with a start in the open device frame, and the
+			// spans in it that came without one.
+			float PlacedEnd = 0.0f;
+			std::vector<size_t> Unplaced;
 		};
 
 		GpuState &SharedGpu() {
 			static GpuState state;
 			return state;
+		}
+
+		// Puts the ranges with no start of their own behind all that have one.
+		// Producers with command buffers of their own report in any order, and one
+		// placed at the front would lie over the passes that really ran there.
+		void PlaceRest(GpuState &state) {
+			float cursor = state.PlacedEnd;
+			for (const size_t index : state.Unplaced) {
+				state.Pending[index].StartMilliseconds = cursor;
+				cursor += state.Pending[index].Milliseconds;
+			}
+			state.Unplaced.clear();
+			state.PlacedEnd = 0.0f;
 		}
 
 		constexpr size_t MAXIMUM_PENDING = 65536;
@@ -48,7 +63,8 @@ namespace engine::core {
 		state.Pending.clear();
 		state.Frames = 0;
 		state.Dropped = 0;
-		state.Cursor = 0.0f;
+		state.PlacedEnd = 0.0f;
+		state.Unplaced.clear();
 		state.FrameBegin = 0;
 		state.LastClosed = {0, 0};
 	}
@@ -76,12 +92,16 @@ namespace engine::core {
 		}
 		FrameSpan span;
 		span.Name = InternGpu(state, name);
-		span.StartMilliseconds = startMilliseconds >= 0.0f ? startMilliseconds : state.Cursor;
+		span.StartMilliseconds = std::max(startMilliseconds, 0.0f);
 		span.Milliseconds = milliseconds;
 		span.SelfMilliseconds = milliseconds;
 		span.Category = ProfileCategory::Gpu;
 		span.Reported = true;
-		state.Cursor = std::max(state.Cursor, span.StartMilliseconds + milliseconds);
+		if (startMilliseconds >= 0.0f) {
+			state.PlacedEnd = std::max(state.PlacedEnd, startMilliseconds + milliseconds);
+		} else {
+			state.Unplaced.push_back(state.Pending.size());
+		}
 		state.Pending.push_back(span);
 	}
 
@@ -90,7 +110,7 @@ namespace engine::core {
 		GpuState &state = SharedGpu();
 		std::lock_guard lock(state.Lock);
 		state.Frames++;
-		state.Cursor = 0.0f;
+		PlaceRest(state);
 		state.LastClosed = {state.FrameBegin, state.Pending.size()};
 		state.FrameBegin = state.Pending.size();
 	}
@@ -107,6 +127,7 @@ namespace engine::core {
 		GpuState &state = SharedGpu();
 		{
 			std::lock_guard lock(state.Lock);
+			PlaceRest(state);
 			into.Spans.swap(state.Pending);
 			into.Frames = state.Frames;
 			into.Dropped = state.Dropped;

@@ -5,6 +5,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <fstream>
@@ -182,6 +183,52 @@ TEST_CASE("Spans of different frames meet by their place in the tree", "[core][f
 	}
 }
 
+TEST_CASE("A span starts inside its parent in every statistic", "[core][framewindow]") {
+	FrameWindow window;
+	const auto at = [](FrameSpan span, float start, float lost = 0.0f) {
+		span.StartMilliseconds = start;
+		span.DroppedMilliseconds = lost;
+		return span;
+	};
+	// The work before `render` takes another time in every frame, so a child's own
+	// start in the newest frame says nothing about where its parent is put.
+	for (int frame = 0; frame < 10; frame++) {
+		const float before = static_cast<float>((frame * 7) % 10);
+		std::vector<FrameSpan> spans{
+			at(Span("tick", ROOT, 0, before + 6, 1), 0),
+			at(Span("simulate", 0, 1, before, before), 0.5f),
+			at(Span("render", 0, 1, 5, 1), before + 0.5f, 0.5f),
+			at(Span("cull", 2, 2, 1, 1), before + 1.0f),
+			at(Span("draw", 2, 2, 3, 3), before + 2.0f),
+		};
+		AnalysedFrame analysed = Frame(spans, before + 6);
+		analysed.Dropped = 5;
+		analysed.OffThreadDropped = 3;
+		window.Add(analysed);
+	}
+	for (const FrameStatistic statistic : STATISTICS) {
+		const FrameReading reading = window.Read(statistic);
+		INFO(GetFrameStatisticName(statistic));
+		CHECK(Order(reading) == "tick .simulate .render ..cull ..draw ");
+		for (const FrameSpan &span : reading.Spans) {
+			if (span.Parent == ROOT) continue;
+			const FrameSpan &parent = reading.Spans[span.Parent];
+			INFO(span.Name);
+			CHECK(span.StartMilliseconds >= parent.StartMilliseconds - 0.001f);
+			CHECK(
+				span.StartMilliseconds + span.Milliseconds <=
+				parent.StartMilliseconds + parent.Milliseconds + 0.001f
+			);
+		}
+		const FrameSpan &render = *Find(reading, "render");
+		CHECK(Find(reading, "cull")->StartMilliseconds - render.StartMilliseconds == Approx(0.5f));
+		CHECK(Find(reading, "draw")->StartMilliseconds - render.StartMilliseconds == Approx(1.5f));
+		CHECK(render.DroppedMilliseconds == 0.5f);
+		CHECK(reading.OffThreadDropped == 3 * reading.Frames);
+		CHECK(reading.Dropped == 5 * reading.Frames);
+	}
+}
+
 TEST_CASE("Passes that drew nothing join the next drawn frame", "[core][framewindow]") {
 	FrameWindow window;
 	const std::array glyphs{FrameCount{"glyphs", ProfileCategory::Interface, 3}};
@@ -282,6 +329,50 @@ TEST_CASE("Counters nobody drains are read as what they grew by", "[core][framew
 	CHECK(raw[0].Value == 7);
 	CHECK(raw[1].Name == "test.framewindow.late");
 	CHECK(rows.Read(FrameStatistic::Maximum).front().Value == 30);
+}
+
+TEST_CASE("A row window that reuses its frames reads what a new one does", "[core][framewindow]") {
+	FrameRowWindow kept;
+	std::vector<std::vector<FrameRow>> frames;
+	for (int frame = 0; frame < 25; frame++) {
+		// Longer and shorter frames in turn, with names that come and go.
+		std::vector<FrameRow> rows;
+		for (int row = 0; row < 3 + frame * 7 % 11; row++)
+			rows.push_back({
+				.Name = "a system with a long name " + std::to_string((frame + row) % 13),
+				.Value = static_cast<double>(frame * row),
+				.Samples = static_cast<uint32_t>(row + 1),
+				.IsTime = row % 2 == 0,
+			});
+		if (frame % 2 == 0) {
+			kept.Add(rows);
+		} else {
+			kept.Begin();
+			for (const FrameRow &row : rows)
+				kept.Put(row.Name, row.Value, row.Samples, row.IsTime);
+		}
+		frames.push_back(std::move(rows));
+
+		FrameRowWindow fresh;
+		const size_t oldest = frames.size() - std::min(frames.size(), FRAME_WINDOW_FRAMES);
+		for (size_t at = oldest; at < frames.size(); at++)
+			fresh.Add(frames[at]);
+		for (const FrameStatistic statistic : STATISTICS) {
+			const std::vector<FrameRow> one = kept.Read(statistic), other = fresh.Read(statistic);
+			REQUIRE(one.size() == other.size());
+			for (size_t at = 0; at < one.size(); at++) {
+				CHECK(one[at].Name == other[at].Name);
+				CHECK(one[at].Value == other[at].Value);
+				CHECK(one[at].Samples == other[at].Samples);
+				CHECK(one[at].IsTime == other[at].IsTime);
+			}
+		}
+	}
+	const std::vector<FrameRow> newest = kept.Read(FrameStatistic::Raw);
+	REQUIRE(newest.size() == frames.back().size());
+	CHECK(newest.back().Name == frames.back().back().Name);
+	kept.Clear();
+	CHECK(kept.Read(FrameStatistic::Maximum).empty());
 }
 
 TEST_CASE("The graph keeps whole frames only while it is asked to", "[core][framewindow]") {
