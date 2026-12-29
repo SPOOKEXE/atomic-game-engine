@@ -63,7 +63,7 @@ PHYSICS:
 - [x] Cloth speed: the server tick fell from 98.9 to 32.3 ms in ClothBench and from 30.9 to 9.6 ms in Cloth, with the same substeps and iterations. [What was kept, rejected and what limits it](docs/system-plans/cloth-performance.md).
 
 WEATHER (docs/system-plans/weather-system.md):
-- [x] Native tornado field source (analytical vortex publishing wind, pressure and condensation) so TornadoSim combines `CloudCompute`, `Volume`, `GpuParticleField` and `PhysicalParticleField` instead of its scripted `StormField`.
+- [x] Native tornado field source (analytical vortex publishing wind, pressure and condensation) so the Tornado demo combines `CloudCompute`, `Volume`, `GpuParticleField` and `PhysicalParticleField` instead of its scripted `StormField`.
 - [x] Size-aware hail melt in `mono.engine/weather/src/Consumers.cpp`; hail now melts out over warm columns.
 - [x] Precipitation channel in the GPU field (`weather-field.glsl`) so particle consumers stop depending on the CPU sampler.
 - [x] Storm dynamics: sounding, multi-layer wind profile, cloud deformation by shear and updrafts, storm cells, cold pools, fronts, rain evaporative cooling, hail growth and transport, water and energy accounting.
@@ -138,8 +138,8 @@ RENDERING:
 - [_] screenspace scattering and baking static scenes
 - [x] water wave refractions and lighting underwater: waves throw a net of sunlight on the bed, seen from above and from under water, and `WaterBody.Caustics` sets how strong or turns it off. A picture of your own or lines under the crests of the real waves can take its place ([guide](docs/engine/WATER.md))
 - [_] WaterVolume which is a cube of water, also terrain can paint same water
-- [_] TornadoSim upgrade with native C++ one from other repository
-- [_] upgraded weather demo
+- [x] TornadoSim upgrade with native C++ one from other repository: the `Tornado` demo
+- [x] upgraded weather demo
 - [_] imagecomposer improvements
 - [_] luau global libraries caller improvements
 - [_] shader compilation improvements
