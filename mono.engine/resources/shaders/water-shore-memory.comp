@@ -6,6 +6,7 @@
 //
 // It is a picture and nothing else. No body floats by it and no other machine has the same.
 
+#include "half-round.glsl"
 #include "water-common.glsl"
 #include "water-micro-normal.glsl"
 #include "water-shore-memory.glsl"
@@ -34,7 +35,7 @@ layout(set = 2, binding = 2) uniform Step {
 	// xy texels, z seconds since the last frame, w 1 to forget what was there and 2 to only
 	// move it.
 	vec4 Row;
-	// x the first piece to do.
+	// x the first piece to do, y the frame, for the rounding.
 	uvec4 First;
 	// x how many seconds from now to look at the waves, below zero for those that were. yz the
 	// metres the box has moved.
@@ -59,8 +60,8 @@ const float LEFT = 0.05;
 const float LEVEL_DRAINS = 5.0, STEEP_DRAINS = 1.6;
 // Metres of water a second that soak into the ground or are lost in its hollows.
 const float SOAKS = 0.0006;
-// Seconds until the ground is dry again, and metres a second its upper edge dries down.
-const float DRIES = 55.0, DRIES_DOWN = 0.015;
+// Metres that the upper edge of wet ground sinks in the time it takes to dry.
+const float DRIES_DOWN = 0.825;
 
 // Metres a second at which water that climbs a wall starts to turn white, and is all white.
 const float BEATS_FROM = 0.12, BEATS_FULLY = 0.55;
@@ -180,8 +181,11 @@ void main() {
 	left = max(left - SOAKS * seconds, 0.0);
 	if (isWet) left = max(min(over.Film, LEFT), left);
 
-	float wet = isWet || left > 0.0008 ? 1.0 : max(kept.b - seconds / DRIES, 0.0);
-	float reached = isWet ? over.Wave.Offset.y : NEVER_WET;
+	// Dry after `ShoreDryTime`. A fast machine takes steps too small for the image.
+	float dried = seconds / body.Row.Drying.x;
+	uint seed = uint(at.x) * 1973u + uint(at.y) * 9277u + step_.First.y * 26699u | 1u;
+	float wet = isWet || left > 0.0008 ? 1.0 : RoundHalf(max(kept.b - dried, 0.0), seed);
+	float reached = max(isWet ? over.Wave.Offset.y : NEVER_WET, RoundHalf(kept.a - DRIES_DOWN * dried, seed ^ 0x68e31da4u));
 	imageStore(driftAfter, at, vec4(drifted, 0.0, 0.0));
-	imageStore(after, at, vec4(foam, left, wet, max(reached, kept.a - DRIES_DOWN * seconds)));
+	imageStore(after, at, vec4(foam, left, wet, reached));
 }

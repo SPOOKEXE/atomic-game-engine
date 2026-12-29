@@ -448,7 +448,7 @@ namespace engine::render {
 			Made.ShoreGround,
 			info,
 			box,
-			shader("water-shore-ground.frag", ShaderStage::Fragment, 3 + SHORE_IMAGES + MEMORY_IMAGES, 4)
+			shader("water-shore-ground.frag", ShaderStage::Fragment, 4 + SHORE_IMAGES + MEMORY_IMAGES, 4)
 		);
 		Build.AddPipeline(
 			Made.Shallow, info, box, shader("water-shallow.frag", ShaderStage::Fragment, 3 + SHORE_IMAGES, 4)
@@ -602,6 +602,7 @@ namespace engine::render {
 
 		const Impl::NamedTexture environment = ReadPort(context, core::Name("environment"));
 		const Impl::NamedTexture shadow = ReadPort(context, core::Name("shadow"));
+		const Impl::NamedTexture relief = ReadPort(context, core::Name("normal"));
 		const glm::mat4 &viewProjection = Prepared.Matrices.ViewProjection;
 		WaterViewRow view = ViewRow(Prepared.Uniforms, viewProjection, set, State->Terrain.get());
 		view.Screen = {
@@ -706,8 +707,14 @@ namespace engine::render {
 				const water::ShoreView shown = set.ShoreOf(body.Body);
 				if (shown.Map == nullptr || !water.RemembersShore(set, body.Body)) continue;
 				WaterBodyRow row = set.Bodies[index].Row;
-				const std::array<SDL_GPUTextureSamplerBinding, 3> own{
-					SDL_GPUTextureSamplerBinding{linear.Texture, nearest}, samplers[2], samplers[3]
+				row.Drying.z = relief.IsValid() ? 1.0f : 0.0f;
+				const std::array<SDL_GPUTextureSamplerBinding, 4> own{
+					SDL_GPUTextureSamplerBinding{linear.Texture, nearest},
+					samplers[2],
+					samplers[3],
+					SDL_GPUTextureSamplerBinding{
+						relief.IsValid() ? relief.Texture : State->FallbackTexture, nearest
+					}
 				};
 				SDL_BindGPUFragmentSamplers(pass, 0, own.data(), static_cast<uint32_t>(own.size()));
 				BindShore(

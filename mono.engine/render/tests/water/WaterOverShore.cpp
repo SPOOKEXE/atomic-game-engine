@@ -303,6 +303,38 @@ TEST_CASE("the sea runs up a drawn beach and leaves it dry", "[render][gpu][wate
 	CHECK(strung > beach.size() / 2);
 	CHECK(bared < 0.9 * bare);
 
+	// Toward a low sun, sand that a wave has just left mirrors it, and more than dry sand
+	// does. `ShoreShine` takes that away and leaves dark wet sand.
+	const auto lights = seen.Lighting;
+	seen.Lighting.Direction = Vector3{0.96f, -0.28f, 0.0f};
+	seen.Lighting.Direct = {2.0f, 1.8f, 1.5f};
+	// The middle of the picture is the upper edge of the wash, with the sun over it.
+	const core::CFrame sunward = core::CFrame::LookAt({17.0f, 2.2f, 0.0f}, {12.4f, 0.24f, 0.0f});
+	const Patch damp{0.4, 0.45, 0.6, 0.55};
+	const auto shines = [&](float shine) {
+		store.GetMutable<scene::WaterAppearance>(sea)->ShoreShine = shine;
+		systems.Tick(store, TICK);
+		return Light(draw(sunward, shine > 0.0f ? "shines" : "dull"), damp)[1];
+	};
+	double shining = 0.0, dull = 1e9;
+	for (int step = 0; step < 10; step++) {
+		for (int tick = 0; tick < 30; tick++)
+			systems.Tick(store, TICK);
+		const double with = shines(1.0f), without = shines(0.0f);
+		if (with - without > shining - dull || dull > 1e8) {
+			shining = with;
+			dull = without;
+		}
+	}
+	store.GetMutable<scene::WaterAppearance>(sea)->ShoreShine = 1.0f;
+	store.GetMutable<scene::WaterBody>(sea)->Enabled = false;
+	const double parched = Light(draw(sunward, "toward the sun, dry"), damp)[1];
+	store.GetMutable<scene::WaterBody>(sea)->Enabled = true;
+	seen.Lighting = lights;
+	INFO("damp sand toward the sun: shining " << shining << ", dull " << dull << ", dry " << parched);
+	CHECK(shining > 1.3 * dull);
+	CHECK(shining > parched);
+
 	// A box that goes along with a viewer moves over the beach. What the waves left moves in the
 	// images and is not begun anew, and the picture runs on as from any tick to the next.
 	store.GetMutable<scene::WaterBody>(sea)->ShoreFollowsViewer = true;

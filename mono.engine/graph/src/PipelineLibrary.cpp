@@ -778,12 +778,14 @@ resource "depth" depth D24S8
 resource "linear-depth" colour R32F
 resource "environment-clouds" texture RGBA16F
 resource "shadow" depth D32F
+resource "normal" colour RGB10A2
 resource "water-cells" buffer R8
 input "lit"
 input "depth"
 input "linear-depth"
 input "environment-clouds" optional
 input "shadow" optional
+input "normal" optional
 output "lit"
 output "depth"
 output "linear-depth"
@@ -796,6 +798,7 @@ reads "linear-depth" "linear-depth"
 reads "environment-clouds" "environment"
 reads "shadow" "shadow"
 reads "water-cells" "cells"
+reads "normal" "normal"
 writes "lit" "colour"
 writes "depth" "depth"
 writes "linear-depth" "linear-depth"
@@ -965,6 +968,7 @@ reads "depth"
 reads "linear-depth"
 reads "environment-clouds"
 reads "shadow"
+reads "normal"
 writes "lit"
 writes "depth"
 writes "linear-depth"
@@ -985,6 +989,7 @@ reads "lit"
 reads "depth"
 reads "linear-depth"
 reads "shadow"
+reads "normal"
 writes "lit"
 writes "depth"
 writes "linear-depth"
@@ -1169,6 +1174,7 @@ set "graph" "engine.water"
 reads "lit"
 reads "depth"
 reads "linear-depth"
+reads "normal"
 writes "lit"
 writes "depth"
 writes "linear-depth"

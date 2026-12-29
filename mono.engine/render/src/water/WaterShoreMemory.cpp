@@ -323,7 +323,7 @@ namespace engine::render {
 						 static_cast<float>(height),
 						 seconds,
 						 static_cast<float>(doing)},
-						{first, 0u, 0u, 0u},
+						{first, static_cast<uint32_t>(frame), 0u, 0u},
 						{later, moved.x, moved.y, 0.0f}
 					};
 					SDL_PushGPUComputeUniformData(command, 0, &row, sizeof(row));

@@ -18,10 +18,11 @@ layout(location = 0) out vec4 outColour;
 layout(set = 2, binding = 0) uniform sampler2D sceneDepth;
 layout(set = 2, binding = 1) uniform sampler2D environmentImage;
 layout(set = 2, binding = 2) uniform sampler2D shadowImage;
-layout(set = 2, binding = 3) uniform sampler2DArray shoreNow;
-layout(set = 2, binding = 4) uniform sampler2DArray shoreLast;
-layout(set = 2, binding = 5) uniform sampler2D shoreMemory;
-layout(set = 2, binding = 6) uniform sampler2D shoreDrift;
+layout(set = 2, binding = 3) uniform sampler2D reliefImage;
+layout(set = 2, binding = 4) uniform sampler2DArray shoreNow;
+layout(set = 2, binding = 5) uniform sampler2DArray shoreLast;
+layout(set = 2, binding = 6) uniform sampler2D shoreMemory;
+layout(set = 2, binding = 7) uniform sampler2D shoreDrift;
 
 layout(set = 3, binding = 0) uniform View {
 	WaterView Row;
@@ -44,6 +45,13 @@ const float WET_LIGHT = 0.52;
 const float SHEET = 0.05;
 // Share of the ripples of open water that a sheet this thin still has.
 const float SHEET_RIPPLES = 0.6;
+// How wet ground has to be before the water between its grains closes into a mirror.
+const float CLOSES = 0.35;
+// Share that freshly wet sand has of the mirror of a sheet of water, and how rough its own is
+// once the sheet has drained, and when it is about to break up.
+const float SAND_MIRRORS = 0.75, SAND_FRESH = 0.24, SAND_DULL = 0.45;
+// How far its grains lean.
+const float GRAINS = 0.12;
 
 vec3 PlaceAt(ivec2 pixel) {
 	pixel = clamp(pixel, ivec2(0), textureSize(sceneDepth, 0) - 1);
@@ -64,6 +72,22 @@ vec3 FacingAt(ivec2 pixel, vec3 world, vec3 eye) {
 	if (size < 1e-12) return vec3(0.0, 1.0, 0.0);
 	facing /= size;
 	return dot(facing, eye) < 0.0 ? -facing : facing;
+}
+
+// The way the ground at a pixel faces with its ripples, and with grains too fine for its maps:
+// a wet beach breaks the sun up into glints. They fade out where a pixel holds many.
+vec3 ReliefAt(ivec2 pixel, vec3 facing, vec3 world, float distance_) {
+	vec3 relief = facing;
+	if (body.Row.Drying.z > 0.5) {
+		// It may be of another size than this picture.
+		vec2 uv = (vec2(pixel) + 0.5) * view.Row.Screen.xy;
+		relief = texelFetch(reliefImage, ivec2(uv * vec2(textureSize(reliefImage, 0))), 0).rgb * 2.0 - 1.0;
+		relief = dot(relief, relief) > 0.25 ? normalize(relief) : facing;
+	}
+	float seen = 1.0 - smoothstep(0.004, 0.03, WaterAway(distance_) * view.Row.Images.z);
+	if (seen > 0.0)
+		relief.xz += (RippleNoise(world.xz * 60.0, 0x53414E44u).xy + RippleNoise(world.xz * 23.0, 0x57455453u).xy - 1.0) * GRAINS * seen;
+	return normalize(relief);
 }
 
 // What the waves left at `place`, rounder than the texels it is kept in: their edges are
@@ -107,6 +131,8 @@ void main() {
 	float reached = beside.a + 0.12 * wander + 0.8 * splashed * steep;
 	float wall = (1.0 - smoothstep(-0.05, 0.25, height - reached)) * step(NEVER_WET * 0.5, beside.a);
 	float wet = max(here.b * mix(1.0, wall, steep), wall * steep);
+	// It dries in patches, and the high ones first.
+	float gloss = smoothstep(CLOSES, 1.0, wet + 0.35 * wander * (1.0 - wet)) * (1.0 - steep) * min(body.Row.Drying.y, 1.0);
 	wet = smoothstep(0.1, 0.9, wet + 0.6 * wander * smoothstep(0.0, 0.3, wet));
 
 	// The water itself, over the ground that is really there.
@@ -147,6 +173,10 @@ void main() {
 	vec3 bent = facing;
 	bent.xz -= wrinkle * mix(0.16, 0.6, steep) * near * shines;
 	bent = normalize(bent);
+	// Damp ground shines along its ripples and grains. Water that stands on it is level and
+	// hides them.
+	float damp = gloss * (1.0 - shines);
+	if (damp > 0.0) bent = normalize(mix(bent, ReliefAt(pixel, facing, world, distance_), damp));
 	// The wind ripples the sheet like the water it came from. A smooth one would show the sun
 	// as a white blot.
 	float rippling = body.Row.Look.z * SHEET_RIPPLES * shines * (1.0 - steep), hidden = 0.0;
@@ -160,14 +190,18 @@ void main() {
 	vec3 sunlight = WaterSunlight(world, toSun);
 	float lit = max(dot(bent, eye), 0.03);
 	float mirrors = 0.02 + 0.98 * pow(1.0 - lit, 5.0);
-	// Wet ground without water on it still has a dull shine. The face of a rock is too rough
-	// for one: wet, it is only darker.
-	mirrors *= mix(mix(0.22, 0.04, steep) * wet, 1.0, shines);
+	// Sand a wave has just left mirrors the sky and the sun, and duller and wider as it dries.
+	// The face of a rock is too rough for that: wet, it is only darker.
+	float sand = SAND_MIRRORS * max(body.Row.Drying.y, 1.0);
+	mirrors *= mix(mix(mix(0.22, 0.04, steep) * wet, min(sand, 1.0), gloss), 1.0, shines);
 	vec3 ray = reflect(-eye, bent);
-	vec3 light = SkyMirrored(normalize(vec3(ray.x, max(ray.y, 0.004), ray.z)), toSun, WaterShade(sunlight)) * mirrors;
-	float rough = mix(0.45, 0.16, shines);
+	// The sun's disc is `SunGlitter`'s: in a rough mirror the one of the sky's image would be a
+	// sharp spot.
+	float disc = max(WaterShade(sunlight), 1.0 - shines);
+	vec3 light = SkyMirrored(normalize(vec3(ray.x, max(ray.y, 0.004), ray.z)), toSun, disc) * mirrors;
+	float rough = mix(mix(SAND_DULL, SAND_FRESH, gloss), 0.16, shines);
 	rough = sqrt(sqrt(rough * rough * rough * rough + hidden * hidden));
-	light += sunlight * SunGlitter(bent, eye, toSun, lit, rough) * mix(0.25 * wet, 1.0, shines);
+	light += sunlight * SunGlitter(bent, eye, toSun, lit, rough) * mix(mix(0.25 * wet, sand, gloss), 1.0, shines);
 
 	float heaped;
 	float foam = WaterLace(world.xz - drifted, clamp(here.r * body.Row.Absorption.a, 0.0, 1.0),
