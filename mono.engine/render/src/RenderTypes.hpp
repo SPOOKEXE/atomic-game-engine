@@ -363,7 +363,8 @@ namespace engine::render {
 	PassRays PassRaysOf(const glm::mat4 &viewProjection, const glm::vec3 &eye);
 
 	// The sky and weather fallback pass block: `ClipToEye`, `ClipToScene`, the
-	// PbrUniforms members from Planes through Crowns, then the resolved StarsEffect.
+	// PbrUniforms members from Planes through Crowns, then the resolved StarsEffect
+	// and AuroraEffect.
 	//
 	// The two matrices differ only for a view with parallel rays. Its scene has no
 	// vanishing point, and its sky is seen through the camera's field of view.
@@ -389,15 +390,25 @@ namespace engine::render {
 		glm::vec4 StarColour{};
 		// x: twinkle, y: horizon fade (sine of elevation), z: seconds, w: enabled.
 		glm::vec4 StarMotion{};
+		// rgb: light of the aurora's lower edge, w: brightness, zero for none.
+		glm::vec4 AuroraFoot{};
+		// rgb: light of its top, w: how much of the sky it covers.
+		glm::vec4 AuroraCrown{};
+		// x: seconds at the aurora's own speed, y: where its layout starts.
+		glm::vec4 AuroraMotion{};
 	};
 	static_assert(offsetof(SkyUniforms, StarShape) == offsetof(PbrUniforms, Volumes));
 	static_assert(offsetof(SkyUniforms, Crowns) == offsetof(PbrUniforms, Crowns));
 
 	// The sky pass uniforms for one view: `pass` supplies the shared members and
-	// `stars` the star field. A disabled field leaves StarMotion.w at zero, and
-	// the shader then skips the star loop entirely.
+	// `lighting` the stars and the aurora. One that is off leaves its switch at zero,
+	// and the shader then skips its loop entirely.
 	SkyUniforms SkyUniformsOf(
-		const PbrUniforms &pass, const PassUnclip &clipToEye, const scene::StarsEffect &stars, double seconds
+		const PbrUniforms &pass,
+		const PassUnclip &clipToEye,
+		const scene::StarsEffect &stars,
+		const scene::AuroraEffect &aurora,
+		double seconds
 	);
 
 	// The built-in bloom and tone-map passes share these controls. This stays

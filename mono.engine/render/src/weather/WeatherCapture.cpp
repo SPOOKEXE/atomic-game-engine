@@ -179,6 +179,7 @@ namespace engine::render {
 				Prepared.Uniforms,
 				PassUnclip::OfScene(viewProjection, glm::vec3(eye)),
 				scene::StarsEffect{.Enabled = false},
+				scene::AuroraEffect{.Enabled = false},
 				0
 			);
 			capture.Eye = eye;

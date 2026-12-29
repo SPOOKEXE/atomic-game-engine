@@ -37,29 +37,45 @@ namespace engine::scene {
 			);
 		}
 
-		// Capture lighting requires a finite, strictly positive fog interval.
-		// The next representable float preserves Start except at the largest float.
-		// Clamps every authored star value into its property range; NaN reads as the low end.
+		// `value` inside its property's range; NaN reads as the low end.
+		float Bounded(float value, float low, float high) {
+			return std::isnan(value) ? low : std::clamp(value, low, high);
+		}
+
+		core::Color3 Bounded(const core::Color3 &colour) {
+			return {
+				Bounded(colour.R, 0.0f, 1000.0f),
+				Bounded(colour.G, 0.0f, 1000.0f),
+				Bounded(colour.B, 0.0f, 1000.0f)
+			};
+		}
+
+		AuroraEffect ResolveAurora(const AuroraEffect &authored) {
+			AuroraEffect aurora = authored;
+			aurora.Brightness = Bounded(authored.Brightness, 0.0f, 20.0f);
+			aurora.Cover = Bounded(authored.Cover, 0.0f, 1.0f);
+			aurora.Speed = Bounded(authored.Speed, 0.0f, 100.0f);
+			aurora.Color = Bounded(authored.Color);
+			aurora.CrownColor = Bounded(authored.CrownColor);
+			aurora.Enabled = aurora.Brightness > 0.0f && aurora.Cover > 0.0f;
+			return aurora;
+		}
+
 		StarsEffect ResolveStars(const StarsEffect &authored) {
-			const auto bounded = [](float value, float low, float high) {
-				return std::isnan(value) ? low : std::clamp(value, low, high);
-			};
 			StarsEffect stars = authored;
-			stars.Density = bounded(authored.Density, 0.0f, 1.0f);
-			stars.Size = bounded(authored.Size, 0.5f, 8.0f);
-			stars.Brightness = bounded(authored.Brightness, 0.0f, 20.0f);
-			stars.Color = {
-				bounded(authored.Color.R, 0.0f, 1000.0f),
-				bounded(authored.Color.G, 0.0f, 1000.0f),
-				bounded(authored.Color.B, 0.0f, 1000.0f),
-			};
-			stars.ColorVariation = bounded(authored.ColorVariation, 0.0f, 1.0f);
-			stars.Twinkle = bounded(authored.Twinkle, 0.0f, 1.0f);
-			stars.HorizonFade = bounded(authored.HorizonFade, 0.0f, 0.5f);
+			stars.Density = Bounded(authored.Density, 0.0f, 1.0f);
+			stars.Size = Bounded(authored.Size, 0.5f, 8.0f);
+			stars.Brightness = Bounded(authored.Brightness, 0.0f, 20.0f);
+			stars.Color = Bounded(authored.Color);
+			stars.ColorVariation = Bounded(authored.ColorVariation, 0.0f, 1.0f);
+			stars.Twinkle = Bounded(authored.Twinkle, 0.0f, 1.0f);
+			stars.HorizonFade = Bounded(authored.HorizonFade, 0.0f, 0.5f);
 			stars.Enabled = stars.Density > 0.0f && stars.Brightness > 0.0f;
 			return stars;
 		}
 
+		// Capture lighting requires a finite, strictly positive fog interval.
+		// The next representable float preserves Start except at the largest float.
 		void ResolveFogRange(float authoredStart, float authoredEnd, float &start, float &end) {
 			const float maximum = std::numeric_limits<float>::max();
 			const float largestStart = std::nextafter(maximum, 0.0f);
@@ -102,7 +118,9 @@ namespace engine::scene {
 			const ecs::ClassId raysClass = ecs::Classes::Find(core::Name("GodRaysEffect"));
 			const ecs::ClassId fogClass = ecs::Classes::Find(core::Name("FogEffect"));
 			const ecs::ClassId starsClass = ecs::Classes::Find(core::Name("StarsEffect"));
+			const ecs::ClassId auroraClass = ecs::Classes::Find(core::Name("AuroraEffect"));
 			bool hasStars = false;
+			bool hasAurora = false;
 			bool hasBloom = false;
 			bool hasDepthOfField = false;
 			bool hasGodRays = false;
@@ -141,6 +159,12 @@ namespace engine::scene {
 							lighting.GodRayThreshold = std::max(effect->Threshold, 0.0f);
 							lighting.GodRayRadius = std::max(effect->Radius, 0.0f);
 						}
+					}
+				}
+				if (!hasAurora && store.IsA(descendant, auroraClass)) {
+					if (const AuroraEffect *effect = store.Get<AuroraEffect>(descendant)) {
+						hasAurora = true;
+						if (effect->Enabled) lighting.Aurora = ResolveAurora(*effect);
 					}
 				}
 				if (!hasStars && store.IsA(descendant, starsClass)) {

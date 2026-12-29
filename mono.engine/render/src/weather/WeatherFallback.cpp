@@ -204,6 +204,7 @@ namespace engine::render {
 					  Prepared.Uniforms,
 					  PassUnclip::OfScene(Prepared.SkyViewProjection, glm::vec3(Prepared.CameraEye)),
 					  scene::StarsEffect{.Enabled = false},
+					  scene::AuroraEffect{.Enabled = false},
 					  0
 				  );
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &passUniforms, sizeof(passUniforms));

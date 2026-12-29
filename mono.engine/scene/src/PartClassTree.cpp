@@ -57,6 +57,16 @@ namespace engine::scene {
 			{"Enabled", "Whether this effect applies; the first one under Lighting wins even when off."},
 		};
 
+		constexpr ecs::PropertyDoc AURORA_EFFECT_PROPERTY_DOCS[] = {
+			{"Enabled", "Whether this effect applies; the first one under Lighting wins even when off."},
+			{"Brightness", "HDR brightness of the brightest curtains, 0 to 20."},
+			{"Cover", "How much of the sky has curtains, 0 to 1."},
+			{"Speed", "How fast they drift and flicker, 0 to 100. Zero holds them still."},
+			{"Color", "Light of the lower edge of a curtain."},
+			{"CrownColor", "Light of its top, which only the strong parts reach."},
+			{"Seed", "Seed that picks the layout of the curtains."},
+		};
+
 		constexpr ecs::PropertyDoc STARS_EFFECT_PROPERTY_DOCS[] = {
 			{"Enabled", "Whether this effect applies; the first one under Lighting wins even when off."},
 			{"Density", "Share of the sky that holds a star, 0 to 1."},
@@ -1074,6 +1084,22 @@ namespace engine::scene {
 			RegisterFootLockClasses(instance);
 			// Ray tracing under Lighting. Appended likewise.
 			RegisterRaytraceOptionsClass(instance);
+			// Curtains in the sky. Appended likewise.
+			const ecs::ClassId auroraEffect = ecs::Classes::Register(
+				"AuroraEffect", instance, std::array{ecs::Components::Of<AuroraEffect>()}
+			);
+			ecs::Classes::Property<&AuroraEffect::Enabled>(auroraEffect, "Enabled");
+			ecs::Classes::ClampedProperty<&AuroraEffect::Brightness, 0.0f, 20.0f>(auroraEffect, "Brightness");
+			ecs::Classes::ClampedProperty<&AuroraEffect::Cover, 0.0f, 1.0f>(auroraEffect, "Cover");
+			ecs::Classes::ClampedProperty<&AuroraEffect::Speed, 0.0f, 100.0f>(auroraEffect, "Speed");
+			ecs::Classes::Property<&AuroraEffect::Color>(auroraEffect, "Color");
+			ecs::Classes::Property<&AuroraEffect::CrownColor>(auroraEffect, "CrownColor");
+			ecs::Classes::Property<&AuroraEffect::Seed>(auroraEffect, "Seed");
+			ecs::Classes::Document(auroraEffect, AURORA_EFFECT_PROPERTY_DOCS);
+			TagDeclaredProperties(auroraEffect, core::Name("Rendering"));
+			TagProperty(auroraEffect, "Enabled", "Behavior");
+			TagProperty(auroraEffect, "Color", "Lighting");
+			TagProperty(auroraEffect, "CrownColor", "Lighting");
 
 			return part;
 		}

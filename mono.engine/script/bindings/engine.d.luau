@@ -4785,6 +4785,16 @@ declare extern type RaytraceOptions extends Instance with
 	Upscaler: Enum_RaytraceUpscaler
 end
 
+declare extern type AuroraEffect extends Instance with
+	Brightness: number
+	Color: Color3
+	Cover: number
+	CrownColor: Color3
+	Enabled: boolean
+	Seed: number
+	Speed: number
+end
+
 declare extern type ShaderScript extends Instance with
 	read CompileError: string
 	read Revision: number
@@ -9337,6 +9347,7 @@ type CreatableInstances = {
 	FaceController: FaceController,
 	FootLockController: FootLockController,
 	RaytraceOptions: RaytraceOptions,
+	AuroraEffect: AuroraEffect,
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,
 	MaterialLayer: MaterialLayer,

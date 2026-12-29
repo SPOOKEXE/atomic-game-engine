@@ -4431,6 +4431,16 @@ declare interface RaytraceOptions extends Instance {
 	Upscaler: Enum.RaytraceUpscaler;
 }
 
+declare interface AuroraEffect extends Instance {
+	Brightness: number;
+	Color: Color3;
+	Cover: number;
+	CrownColor: Color3;
+	Enabled: boolean;
+	Seed: number;
+	Speed: number;
+}
+
 declare interface ShaderScript extends Instance {
 	readonly CompileError: string;
 	readonly Revision: number;
@@ -8564,6 +8574,7 @@ declare const Instance: {
 		(className: "FaceController", parent?: Instance): FaceController;
 		(className: "FootLockController", parent?: Instance): FootLockController;
 		(className: "RaytraceOptions", parent?: Instance): RaytraceOptions;
+		(className: "AuroraEffect", parent?: Instance): AuroraEffect;
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
 		(className: "ShaderModule", parent?: Instance): ShaderModule;
 		(className: "MaterialLayer", parent?: Instance): MaterialLayer;

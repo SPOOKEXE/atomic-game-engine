@@ -2243,7 +2243,11 @@ namespace engine::render {
 	}
 
 	SkyUniforms SkyUniformsOf(
-		const PbrUniforms &pass, const PassUnclip &clipToEye, const scene::StarsEffect &stars, double seconds
+		const PbrUniforms &pass,
+		const PassUnclip &clipToEye,
+		const scene::StarsEffect &stars,
+		const scene::AuroraEffect &aurora,
+		double seconds
 	) {
 		SkyUniforms sky{
 			.ClipToEye = clipToEye,
@@ -2261,6 +2265,17 @@ namespace engine::render {
 			.Shadow = pass.Shadow,
 			.Crowns = pass.Crowns,
 		};
+		if (aurora.Enabled) {
+			sky.AuroraFoot = {aurora.Color.R, aurora.Color.G, aurora.Color.B, aurora.Brightness};
+			sky.AuroraCrown = {aurora.CrownColor.R, aurora.CrownColor.G, aurora.CrownColor.B, aurora.Cover};
+			// Its patterns repeat nowhere, so the clock starts over only after a day, while a
+			// float still tells thousandths apart.
+			const double drift = std::fmod(std::max(seconds, 0.0) * aurora.Speed, 86400.0);
+			// A thousand layouts, none so far out that the noise loses its detail.
+			sky.AuroraMotion = {
+				static_cast<float>(drift), static_cast<float>(aurora.Seed % 1000u), 0.0f, 0.0f
+			};
+		}
 		if (!stars.Enabled) return sky;
 		sky.StarShape = {stars.Density, stars.Size, stars.Brightness, std::bit_cast<float>(stars.Seed)};
 		sky.StarColour = {stars.Color.R, stars.Color.G, stars.Color.B, stars.ColorVariation};
@@ -2297,10 +2312,12 @@ namespace engine::render {
 		const auto modes = EnvironmentModesOf(authored);
 		const bool skyFallback =
 			!environment.IsValid() && (modes.Skybox != 0 || modes.Atmosphere != 0 || cloudFallback);
-		// Stars need the sky pass even over an otherwise black environment.
+		// Stars and an aurora need the sky pass even over an otherwise black environment.
 		const bool empty = Input.Source != nullptr && Input.Source->TransparentBackground;
-		Live.Activity.Sky = empty || (environment.IsValid() && (!blackSky || State->Stars.Enabled)) ||
-							skyFallback || cloudFallback;
+		Live.Activity.Sky =
+			empty ||
+			(environment.IsValid() && (!blackSky || State->Stars.Enabled || State->Aurora.Enabled)) ||
+			skyFallback || cloudFallback;
 		if (!Live.Activity.Sky) return PublishIdentity(context, context.Reads[0], context.Writes[0]);
 		const auto target = GraphTexture(context.Writes[0], context, true);
 		if (!source.IsValid() || !target.IsValid() || source.Texture == target.Texture) return false;
@@ -2324,6 +2341,7 @@ namespace engine::render {
 			Prepared.Uniforms,
 			PassUnclip::OfScene(Prepared.SkyViewProjection, glm::vec3(Prepared.CameraEye)),
 			State->Stars,
+			State->Aurora,
 			State->AnimationSeconds
 		);
 		// The shader has no use for the fog's own range. X and Y are the edge fade,

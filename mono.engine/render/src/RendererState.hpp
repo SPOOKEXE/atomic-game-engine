@@ -2039,6 +2039,7 @@ namespace engine::render {
 		float GodRayThreshold = 1.0f;
 		float GodRayRadius = 48.0f;
 		scene::StarsEffect Stars{.Enabled = false};
+		scene::AuroraEffect Aurora{.Enabled = false};
 		scene::Environment EnvironmentState;
 		std::array<scene::VolumeState, scene::MAX_SCENE_VOLUMES> Volumes{};
 		size_t VolumeCount = 0;

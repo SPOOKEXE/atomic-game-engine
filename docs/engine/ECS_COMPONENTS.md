@@ -234,6 +234,7 @@ state until v0.19.
 | `scene.AtmosphereProcedural` | 24 | 4 | yes | . | . | . | . | Extra scattering controls on an `AtmosphereProcedural` instance: planet and atmosphere scale, Rayleigh and Mie strength, and bounded integration quality for the resident environment compute pass. |
 | `scene.Attachment` | 56 | 4 | yes | yes | . | . | . | A named point on a part: the authored local `Frame` plus the `WorldFrame` every host recomposes each tick. The cache puts an emitter and a lamp where their part is, and its reported write is what signals a change. |
 | `scene.AudioState` | 16 | 8 | yes | yes | . | . | yes | Resource: the world's one ear and master gain - listener mode, listener instance and volume, set through `SoundService` and consumed by the client mixer. |
+| `scene.AuroraEffect` | 44 | 4 | yes | yes | . | . | . | On a child of `Lighting`: the curtains of aurora the sky pass draws behind the clouds, with brightness, cover, speed, seed and the colours of foot and top. |
 | `scene.AuthoredAffordance` | 8 | 4 | yes | . | . | . | . | Opt-in bounded gameplay semantics on a BasePart, read by data-scene affordance queries without inferring meaning from geometry; ordinary parts do not allocate the row. |
 | `scene.AutomationState` | 200 | 8 | yes | . | . | . | yes | Resource: the emulated input a world's scripts asked for and have not been fed yet, and what it holds down. The host feeds it to its input adapter. Never saved or sent. |
 | `scene.AwakeWorld` | 4 | 4 | yes | . | . | . | yes | Held by an entity that wants the world to keep ticking, with a required `Reason` naming why. `world::DecideLifecycle` walks these rows. |
@@ -656,4 +657,4 @@ state until v0.19.
 
 ---
 
-552 components registered by the engine, 0 without a description.
+553 components registered by the engine, 0 without a description.

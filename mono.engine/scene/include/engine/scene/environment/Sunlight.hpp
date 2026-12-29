@@ -139,6 +139,9 @@ namespace engine::scene {
 		// and then the sky pass draws no stars.
 		StarsEffect Stars{.Enabled = false};
 
+		// The first AuroraEffect beneath `Lighting`, by the same rules.
+		AuroraEffect Aurora{.Enabled = false};
+
 		// The first skybox, atmosphere and cloud providers beneath `Lighting`.
 		// This is one resolved value rather than parallel renderer state, so a
 		// redraw signature and a render pass cannot select different siblings.

@@ -3069,6 +3069,9 @@ namespace engine::scene {
 		{"scene.StarsEffect",
 		 "On a child of `Lighting`: the procedural point-star field drawn per pixel in the sky pass, "
 		 "with density, size, brightness, tint, twinkle and horizon fade."},
+		{"scene.AuroraEffect",
+		 "On a child of `Lighting`: the curtains of aurora the sky pass draws behind the clouds, with "
+		 "brightness, cover, speed, seed and the colours of foot and top."},
 		{"scene.DepthOfFieldEffect",
 		 "On a child of `Lighting`: whether depth of field contributes and its blur intensity, focus "
 		 "distance, focus range and radius."},
@@ -4763,6 +4766,8 @@ namespace engine::scene {
 		RegisterRaytraceOptionsComponent();
 		// Appended for the same reason: the light a client's scripts set for its player.
 		RegisterUnsaved<LocalLighting>("scene.LocalLighting");
+		// Appended for the same reason; explicit padding keeps the generated form deterministic.
+		ecs::Components::Register<AuroraEffect>("scene.AuroraEffect");
 	}
 
 	void RegisterSceneClasses() {

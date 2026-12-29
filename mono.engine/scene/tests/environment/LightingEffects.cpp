@@ -23,6 +23,7 @@ using engine::ecs::Classes;
 using engine::ecs::Entity;
 using engine::ecs::NULL_ENTITY;
 using engine::ecs::Store;
+using engine::scene::AuroraEffect;
 using engine::scene::BloomEffect;
 using engine::scene::DepthOfFieldEffect;
 using engine::scene::FogEffect;
@@ -380,6 +381,56 @@ TEST_CASE("stars effect defaults, property clamps and resolution", "[scene][ligh
 	CHECK_FALSE(LightingOf(store).Stars.Enabled);
 	store.Destroy(stars);
 	CHECK(LightingOf(store).Stars.Seed == 9u);
+}
+
+TEST_CASE("an aurora is resolved within its ranges and survives a snapshot", "[scene][lighting-effects]") {
+	engine::scene::RegisterSceneClasses();
+	Store store("lighting-effects.aurora");
+	const Entity lighting = Lighting(store);
+	CHECK_FALSE(LightingOf(store).Aurora.Enabled);
+	const Entity first = Add(store, "AuroraEffect", lighting);
+	const Entity second = Add(store, "AuroraEffect", lighting);
+	AuroraEffect values;
+	values.Brightness = 3.0f;
+	values.Cover = 0.8f;
+	values.Speed = 2.0f;
+	values.Color = {0.2f, 0.9f, 0.5f};
+	values.CrownColor = {0.9f, 0.1f, 0.3f};
+	values.Seed = 12;
+	store.Set(first, values);
+
+	engine::core::ByteWriter writer;
+	REQUIRE(store.Save(writer));
+	Store restored("lighting-effects.aurora-restored");
+	engine::core::ByteReader reader(writer.Bytes());
+	REQUIRE(restored.Load(reader));
+	const auto shown = LightingOf(restored).Aurora;
+	CHECK(shown.Enabled);
+	CHECK(shown.Brightness == 3.0f);
+	CHECK(shown.Cover == 0.8f);
+	CHECK(shown.Speed == 2.0f);
+	CHECK(shown.Color == values.Color);
+	CHECK(shown.CrownColor == values.CrownColor);
+	CHECK(shown.Seed == 12u);
+
+	// Raw writes go past the properties' ranges, and what is drawn does not.
+	const float high = 1000.0f;
+	REQUIRE(store.SetProperty(first, Name("Cover"), &high, sizeof(high)));
+	CHECK(store.Get<AuroraEffect>(first)->Cover == 1.0f);
+	store.GetMutable<AuroraEffect>(first)->Brightness = high;
+	store.GetMutable<AuroraEffect>(first)->Speed = std::numeric_limits<float>::quiet_NaN();
+	CHECK(LightingOf(store).Aurora.Brightness == 20.0f);
+	CHECK(LightingOf(store).Aurora.Speed == 0.0f);
+	store.GetMutable<AuroraEffect>(first)->Cover = 0.0f;
+	CHECK_FALSE(LightingOf(store).Aurora.Enabled);
+
+	// The first one counts, also when it is off.
+	store.GetMutable<AuroraEffect>(first)->Cover = 0.5f;
+	store.GetMutable<AuroraEffect>(first)->Enabled = false;
+	CHECK_FALSE(LightingOf(store).Aurora.Enabled);
+	store.Destroy(first);
+	CHECK(LightingOf(store).Aurora.Enabled);
+	CHECK(store.Alive(second));
 }
 
 TEST_CASE("stars effect survives a store snapshot", "[scene][lighting-effects]") {

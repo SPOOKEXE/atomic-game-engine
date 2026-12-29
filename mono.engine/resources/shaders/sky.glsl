@@ -30,7 +30,15 @@ layout(set = 3, binding = 0) uniform Pass {
 	vec4 StarColour;
 	// x twinkle, y horizon fade, z seconds wrapped to one hour, w enabled.
 	vec4 StarMotion;
+	// rgb the light of the aurora's lower edge, w its brightness, zero for none.
+	vec4 AuroraFoot;
+	// rgb the light of its top, w how much of the sky it covers.
+	vec4 AuroraCrown;
+	// x seconds at the aurora's own speed, y where its layout starts.
+	vec4 AuroraMotion;
 } pass;
+
+#include "aurora.glsl"
 
 const float PI = 3.14159265358979323846;
 
@@ -163,6 +171,11 @@ vec3 SkyColour(sampler2D environment, vec2 uv) {
 		asin(clamp(direction.y, -1.0, 1.0)) / -PI + 0.5
 	);
 	vec3 colour = texture(environment, environmentUv).rgb;
+	// Before the stars, which then fade where it is bright.
+	if (pass.AuroraFoot.w > 0.0)
+		colour += Aurora(
+			direction, pass.AuroraFoot, pass.AuroraCrown, pass.AuroraMotion.x, pass.AuroraMotion.y, uv * pass.Target.xy
+		);
 	if (pass.StarMotion.w > 0.5) {
 		// The angle one scene pixel spans here, from the neighbouring pixel's ray.
 		float pixelAngle = length(ViewDirection(uv + vec2(1.0 / max(pass.Target.x, 1.0), 0.0)) - direction);

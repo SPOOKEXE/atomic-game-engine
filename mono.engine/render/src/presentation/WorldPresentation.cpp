@@ -639,8 +639,19 @@ namespace engine::render {
 				  lighting.Stars.Color.B,
 				  lighting.Stars.ColorVariation,
 				  lighting.Stars.Twinkle,
-				  lighting.Stars.HorizonFade})
+				  lighting.Stars.HorizonFade,
+				  lighting.Aurora.Brightness,
+				  lighting.Aurora.Cover,
+				  lighting.Aurora.Speed,
+				  lighting.Aurora.Color.R,
+				  lighting.Aurora.Color.G,
+				  lighting.Aurora.Color.B,
+				  lighting.Aurora.CrownColor.R,
+				  lighting.Aurora.CrownColor.G,
+				  lighting.Aurora.CrownColor.B})
 				signature = FoldPresentationObject(signature, value == 0 ? 0.0f : value);
+			signature = FoldPresentation(signature, lighting.Aurora.Seed);
+			signature = FoldPresentation(signature, lighting.Aurora.Enabled ? 1u : 0u);
 			signature = FoldPresentation(signature, lighting.Stars.Seed);
 			signature = FoldPresentation(signature, lighting.Stars.Enabled ? 1u : 0u);
 			signature = FoldPresentation(signature, lighting.RenderFeatures.Enable);
@@ -980,6 +991,9 @@ namespace engine::render {
 				objects = FoldPresentation(objects, view.LensTimeSeconds.has_value());
 				if (view.LensTimeSeconds) objects = FoldPresentationObject(objects, *view.LensTimeSeconds);
 			}
+			// A drifting aurora is another picture each frame, also over a world that stands still.
+			if (lighting.Aurora.Enabled && lighting.Aurora.Speed > 0.0f && view.LensTimeSeconds)
+				objects = FoldPresentationObject(objects, *view.LensTimeSeconds);
 			// Thousands of rows, so they come last: where anything above moved, the
 			// picture is another one whatever the rows say.
 			const bool moved =

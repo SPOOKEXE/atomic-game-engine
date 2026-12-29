@@ -41,7 +41,7 @@ namespace engine::render {
 		// As the view does it: an image nothing wrote, or a black one without stars, leaves
 		// the background it was cleared to.
 		if (!environment.IsValid() || State->EnvironmentSignature(Live.Command, environment.Texture) == 0 ||
-			(!State->Stars.Enabled &&
+			(!State->Stars.Enabled && !State->Aurora.Enabled &&
 			 State->IsBlackEnvironment(
 				 Prepared.CurrentLighting.EnvironmentState, Live.Command, environment.Texture
 			 )) ||
@@ -51,6 +51,7 @@ namespace engine::render {
 			Prepared.Uniforms,
 			PassUnclip::OfScene(viewProjection, glm::vec3{eye.X, eye.Y, eye.Z}),
 			State->Stars,
+			State->Aurora,
 			State->AnimationSeconds
 		);
 		sky.Target = {float(width), float(height), 1.0f, 1.0f};
