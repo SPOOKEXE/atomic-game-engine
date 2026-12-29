@@ -1922,8 +1922,8 @@ namespace engine::render {
 				sunShadow = generation->Shadows.Texture;
 			}
 		// Bake the field into the 3D texture the march reads, then march.
-		if (!EnsureWeatherBake(State->Device, generation->Bake)) return true;
 		PlanWeatherBake(uniforms);
+		if (!EnsureWeatherBake(State->Device, generation->Bake, uniforms)) return true;
 		Result.ComputeDispatches += PrepareWeatherBake(
 			Live.Command,
 			State->WeatherBakeCompute,

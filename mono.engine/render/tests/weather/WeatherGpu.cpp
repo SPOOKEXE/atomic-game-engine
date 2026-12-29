@@ -257,6 +257,55 @@ TEST_CASE(
 	CHECK(rays.DetailOrigin[2].w == Catch::Approx(64.0f));
 }
 
+TEST_CASE("the cloud bake holds the whole height of any layer", "[render][weather]") {
+	using engine::render::WeatherBake;
+	struct Layer {
+		float Bottom, Top, Cell;
+		// The cells one row of the bake takes.
+		float RowCells;
+	};
+	// A cumulus layer, a storm, the default layer, the tallest one with a row to
+	// each cell, one cell more, a storm ten kilometres tall, and the limits.
+	for (const Layer layer :
+		 {Layer{960, 1600, 64, 1},
+		  Layer{896, 1920, 64, 1},
+		  Layer{1000, 2600, 64, 1},
+		  Layer{0, 59 * 64, 64, 1},
+		  Layer{0, 60 * 64, 64, 2},
+		  Layer{1000, 11000, 64, 3},
+		  Layer{-32768, 32768, 64, 18},
+		  Layer{0, 1, 1, 1}}) {
+		for (const float eye : {layer.Bottom - 500, (layer.Bottom + layer.Top) / 2, layer.Top + 500}) {
+			INFO("layer " << layer.Bottom << " to " << layer.Top << " m, eye at " << eye << " m");
+			engine::render::WeatherRayUniforms rays;
+			rays.Minimum = {-16000, layer.Bottom, -16000, layer.Cell};
+			rays.Maximum = {16000, layer.Top, 16000, 0};
+			rays.Eye = {0, eye, 0, 0};
+			engine::render::PlanWeatherBake(rays);
+			CHECK(rays.BakeVoxels.w == layer.RowCells);
+			CHECK(glm::all(glm::lessThanEqual(glm::uvec3(rays.BakeVoxels), WeatherBake::CAPACITY)));
+			// Two rows past each end, for the cubic filter.
+			const float row = layer.Cell * layer.RowCells;
+			const float bottom = rays.BakeOrigin.y * layer.Cell;
+			CHECK(bottom + 2 * row <= layer.Bottom);
+			CHECK(bottom + (rays.BakeVoxels.y - 3) * row >= layer.Top);
+			// Each finer level covers the layer, or as much as it can hold of the
+			// part nearest the eye.
+			for (size_t level = 0; level < WeatherBake::DETAIL_LEVELS; ++level) {
+				REQUIRE(rays.DetailVoxels[level].w == 1.0f);
+				const float voxel = rays.DetailOrigin[level].w;
+				const float low = rays.DetailOrigin[level].y * voxel;
+				const float high = low + rays.DetailVoxels[level].y * voxel;
+				if (low > layer.Bottom || high < layer.Top)
+					CHECK(rays.DetailVoxels[level].y == float(WeatherBake::DETAIL_CAPACITY.y));
+				const float nearest = glm::clamp(eye, layer.Bottom, layer.Top);
+				CHECK(low <= nearest);
+				CHECK(high >= nearest);
+			}
+		}
+	}
+}
+
 TEST_CASE("weather GPU layout bounds the whole authored field", "[render][weather]") {
 	scene::WeatherCompute controls;
 	const auto grid = WeatherGridOf(controls);

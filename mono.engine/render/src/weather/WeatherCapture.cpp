@@ -266,8 +266,8 @@ namespace engine::render {
 			// seen through a portal matches the same cloud seen directly. Each
 			// march bakes just before it runs, so views can share one texture.
 			WeatherBake &bake = resident ? found->Bake : State->WeatherFallbackBake;
-			if (!EnsureWeatherBake(State->Device, bake)) return false;
 			PlanWeatherBake(rays);
+			if (!EnsureWeatherBake(State->Device, bake, rays)) return false;
 			// The canonical fallback's scratch bindings name no field contents.
 			Result.ComputeDispatches += PrepareWeatherBake(
 				Live.Command,

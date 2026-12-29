@@ -95,7 +95,8 @@ namespace engine::render {
 		// (no shadow map this frame) leaves every sample fully lit.
 		WeatherShadowLightingUniforms SunShadow{};
 		// The baked density box (`WeatherBake`): canonical cell origin and cell
-		// size, then the voxel counts in use and 1 when the march reads it.
+		// size, then the voxel counts in use and the cells in the height of a
+		// voxel, zero when the march must not read it.
 		glm::vec4 BakeOrigin{};
 		glm::vec4 BakeVoxels{};
 		// Clipmap levels (`WeatherBake::Detail`), finest first: origin in the
@@ -122,13 +123,19 @@ namespace engine::render {
 	void ApplyWeatherLook(WeatherRayUniforms &uniforms, const WeatherLook &look);
 
 	// Raw density baked from a world's field into a 3D texture covering the
-	// cloud band, one voxel per canonical cell. The march reads one filtered
+	// cloud band, one voxel per canonical cell. A layer with more cells in its
+	// height than the texture has rows takes several cells to a row instead, so
+	// the box always holds the whole height. The march reads one filtered
 	// texel per sample here instead of decoding eight field corners, which is
 	// almost all of its cost. Samples outside the box read the field directly.
 	struct WeatherBake {
-		// Voxels the texture holds; a box may use fewer.
-		static constexpr glm::uvec3 CAPACITY{512, 16, 512};
+		// The most voxels the texture holds; a box may use fewer.
+		static constexpr glm::uvec3 CAPACITY{512, 64, 512};
+		// The rows a new texture starts with. A taller box doubles them until it fits.
+		static constexpr uint32_t LEAST_ROWS = 16;
 		SDL_GPUTexture *Texture = nullptr;
+		// The rows `Texture` has.
+		uint32_t Rows = 0;
 		// Clipmap levels: finished density around the camera, smooth across
 		// cells and with the preset's sub-cell detail baked in, so near clouds
 		// show more than the field's 64 m cells. Level 0 has four voxels per
@@ -166,7 +173,8 @@ namespace engine::render {
 	// `Minimum` to `Maximum`, in whole canonical cells, centred on the eye when
 	// the band is wider than the texture. Fills `BakeOrigin` and `BakeVoxels`,
 	// and `DetailOrigin` and `DetailVoxels` for each clipmap level: the layer
-	// around the eye, inside the coarse box.
+	// around the eye, inside the coarse box. A level too short for the layer
+	// holds the part of its height nearest the eye.
 	void PlanWeatherBake(WeatherRayUniforms &uniforms);
 
 	struct LightUniforms;
@@ -386,7 +394,11 @@ namespace engine::render {
 		uint64_t sourceTick,
 		const void *command
 	);
-	// Makes the bake textures if they are missing. False when the device refuses.
-	[[nodiscard]] bool EnsureWeatherBake(SDL_GPUDevice *device, WeatherBake &bake);
+	// Makes the bake textures if they are missing, or taller if the box that
+	// `PlanWeatherBake` put in `uniforms` has more rows than they do. They never
+	// shrink, so views of layers of different heights can share one bake. False
+	// when the device refuses.
+	[[nodiscard]] bool
+	EnsureWeatherBake(SDL_GPUDevice *device, WeatherBake &bake, const WeatherRayUniforms &uniforms);
 	void ReleaseWeatherBake(SDL_GPUDevice *device, WeatherBake &bake);
 }

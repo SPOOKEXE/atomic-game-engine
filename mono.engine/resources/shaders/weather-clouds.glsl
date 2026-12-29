@@ -61,8 +61,9 @@ layout(set = 2, binding = 0) uniform Pass {
 	uvec4 ImageExtent;
 	WeatherSunShadow SunShadow;
 	// The baked density box: canonical cell origin and cell size, then the
-	// voxel counts and whether it is in use. Voxel v holds the field at
-	// canonical cell (origin + v), so hardware trilinear matches the field's.
+	// voxel counts and the cells in the height of a voxel, zero when not in use.
+	// With one cell to a voxel, voxel v holds the field at canonical cell
+	// (origin + v), so hardware trilinear matches the field's.
 	vec4 BakeOrigin;
 	vec4 BakeVoxels;
 	// Clipmap levels (`weather-detail.comp`), finest first: origin in the
@@ -361,10 +362,14 @@ void main() {
 	if (any(greaterThanEqual(column, voxels.xz))) return;
 	// Exact cell values: the LOD guard accepts no approximation error.
 	allowedDensityError = 0.0;
+	// A tall layer takes one cell in every few up a column. The field changes
+	// slowly over cells, so the march's filter fills the rest in closer than an
+	// average of them would.
+	ivec3 stride = ivec3(1, int(pass.BakeVoxels.w), 1);
 	for (int y = 0; y < voxels.y; ++y) {
 		ivec3 voxel = ivec3(column.x, y, column.y);
 		float density = 0.0;
-		if (effectiveField.Phase.z != 0xffffffffu) density = BakedCellDensity(ivec3(pass.BakeOrigin.xyz) + voxel);
+		if (effectiveField.Phase.z != 0xffffffffu) density = BakedCellDensity(ivec3(pass.BakeOrigin.xyz) + voxel * stride);
 		imageStore(bakeImage, voxel, vec4(density));
 	}
 }
@@ -376,7 +381,7 @@ void main() {
 // the baked counts, and voxel clouds, which keep their blocks, use trilinear.
 float BakedDensity(vec3 world, uint profile) {
 	if (pass.BakeVoxels.w == 0.0) return -1.0;
-	vec3 voxel = world / pass.BakeOrigin.w - pass.BakeOrigin.xyz;
+	vec3 voxel = (world / pass.BakeOrigin.w - pass.BakeOrigin.xyz) / vec3(1.0, pass.BakeVoxels.w, 1.0);
 	if (any(lessThan(voxel, vec3(0.0))) || any(greaterThan(voxel, pass.BakeVoxels.xyz - 1.0))) return -1.0;
 	if (profile != PROFILE_VOXEL && all(greaterThanEqual(voxel, vec3(1.5))) &&
 		all(lessThanEqual(voxel, pass.BakeVoxels.xyz - 2.5)))
@@ -387,7 +392,8 @@ float BakedDensity(vec3 world, uint profile) {
 
 // Finished density from one clipmap level, and how much of it to use: one
 // inside, falling to zero over the outer tenth of the level so the switch to
-// the next does not show as a line. Zero weight outside. Voxel clouds keep
+// the next does not show as a line. The bottom and top fade only where the
+// level stops short of the layer's own. Zero weight outside. Voxel clouds keep
 // their blocks, so they never read a level. Level 0's voxels are a quarter
 // cell and read trilinear; the coarser levels' voxels reach a whole cell, where
 // trilinear shows the voxel grid as blocks in distant cloud edges, so they
@@ -405,7 +411,10 @@ vec2 DetailSample(uint level, vec3 world) {
 					  : WeatherSmoothDensity(detailDensity2, voxel, counts.xyz);
 	if (density < 0.0) return vec2(0.0);
 	vec2 horizontal = min(fraction.xz, 1.0 - fraction.xz);
-	return vec2(density, smoothstep(0.0, 0.1, min(horizontal.x, horizontal.y)));
+	float inside = min(horizontal.x, horizontal.y);
+	if (origin.y * origin.w > pass.Minimum.y) inside = min(inside, fraction.y);
+	if ((origin.y + counts.y) * origin.w < pass.Maximum.y) inside = min(inside, 1.0 - fraction.y);
+	return vec2(density, smoothstep(0.0, 0.1, inside));
 }
 
 // The coarse path: the baked box, or the field itself outside it, shaped by

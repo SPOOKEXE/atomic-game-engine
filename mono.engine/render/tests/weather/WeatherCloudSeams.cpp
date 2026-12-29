@@ -89,7 +89,6 @@ namespace {
 			Pipelines[2] = Pipeline("weather-clouds.comp", 7, 5, 2, 0, 8, 8);
 			Pipelines[3] = Pipeline("weather-bake.comp", 0, 5, 1, 0, 8, 8);
 			Pipelines[4] = Pipeline("weather-detail.comp", 1, 0, 1, 0, 8, 8);
-			REQUIRE(EnsureWeatherBake(Device, Bake));
 			for (auto *pipeline : Pipelines)
 				REQUIRE(pipeline);
 			const std::array<uint32_t, 4> sizes{FIELD_BYTES, 128 * 16, 64 * 16, 64 * 16};
@@ -255,8 +254,9 @@ namespace {
 		REQUIRE(RecordWeatherSummary(
 			command, gpu.Pipelines[1], gpu.Buffers[0], gpu.Buffers[2], gpu.Buffers[1], rays.Field
 		));
+		if (bake) PlanWeatherBake(rays);
+		REQUIRE(EnsureWeatherBake(gpu.Device, gpu.Bake, rays));
 		if (bake) {
-			PlanWeatherBake(rays);
 			REQUIRE(RecordWeatherBake(
 				command,
 				gpu.Pipelines[3],
@@ -613,16 +613,18 @@ namespace {
 	}
 }
 
-// The bake holds the canonical density of every cell of its box, and the finest
-// clipmap level holds that density smoothed and textured.
-static void CheckBakesMatchCanonical(test::FixtureDevice &fixture) {
+// The bake holds the canonical density of every cell of its box, or of every few up a
+// column where a layer `thickness` cells tall has too many, and the finest clipmap
+// level holds that density smoothed and textured.
+static void CheckBakesMatchCanonical(test::FixtureDevice &fixture, float thickness) {
+	INFO("layer of " << thickness << " cells");
 	CloudDevice gpu{static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device)};
 	gpu.Initialise();
 	scene::WeatherCompute controls;
 	controls.Seed = 17;
 	controls.CellSizeMetres = 1;
 	controls.BaseHeightMetres = -8;
-	controls.ThicknessMetres = 10;
+	controls.ThicknessMetres = thickness;
 	controls.ExtentMetres = {16, 16, 16};
 	controls.Coverage = .6f;
 	controls.VapourMixingRatio = .029f;
@@ -643,7 +645,7 @@ static void CheckBakesMatchCanonical(test::FixtureDevice &fixture) {
 	rays.Eye = {0, -14, 10, 0};
 	rays.ClipToEye = PassUnclip::OfScene(glm::mat4(1), glm::vec3(rays.Eye));
 	rays.Minimum = {-8, -8, -8, 1};
-	rays.Maximum = {8, 2, 8, 100};
+	rays.Maximum = {8, -8 + thickness, 8, 100};
 	rays.Quality = {64, 0, 0, std::bit_cast<uint32_t>(1.0f)};
 	rays.Field = WeatherUniformsOf(compiled->Definition, *time, grid);
 	rays.LookKeys.x = 90210;
@@ -652,13 +654,17 @@ static void CheckBakesMatchCanonical(test::FixtureDevice &fixture) {
 	WeatherRayUniforms planned = rays;
 	PlanWeatherBake(planned);
 	const glm::ivec3 counts(planned.BakeVoxels), origin(planned.BakeOrigin);
+	const int rowCells = int(planned.BakeVoxels.w);
+	REQUIRE(rowCells == (thickness > 59 ? 2 : 1));
 	const auto baked = gpu.ReadVolume(gpu.Bake.Texture, glm::uvec3(counts));
 	std::vector<float> cells(baked.size());
 	size_t cloudy = 0, wrong = 0;
 	for (size_t index = 0; index < cells.size(); ++index) {
-		const glm::ivec3 cell =
-			origin +
-			glm::ivec3(index % counts.x, index / counts.x % counts.y, index / (size_t(counts.x) * counts.y));
+		const glm::ivec3 cell = origin + glm::ivec3(
+											 index % counts.x,
+											 index / counts.x % counts.y * rowCells,
+											 index / (size_t(counts.x) * counts.y)
+										 );
 		cells[index] =
 			float(weather::Evaluate(compiled->Definition, *time, {cell.x, cell.y, cell.z}).Codes[0]) / 255;
 		cloudy += cells[index] > 0;
@@ -683,7 +689,7 @@ static void CheckBakesMatchCanonical(test::FixtureDevice &fixture) {
 		);
 		const glm::vec3 world =
 			(glm::vec3(planned.DetailOrigin[0]) + glm::vec3(voxel) + .5f) * planned.DetailOrigin[0].w;
-		const glm::vec3 coarse = world - glm::vec3(origin);
+		const glm::vec3 coarse = (world - glm::vec3(origin)) / glm::vec3(1, rowCells, 1);
 		const bool inside = glm::all(glm::lessThanEqual(coarse, glm::vec3(counts - 1)));
 		const float expected =
 			inside ? CumulusDetail(SmoothCells(cells, counts, coarse), world, rays.LookKeys.x) : -1.0f;
@@ -738,8 +744,8 @@ static void CheckDetailIgnoresStaleVoxels(test::FixtureDevice &fixture) {
 	camera.NearPlane = .1f;
 	camera.FarPlane = 100;
 	camera.FieldOfViewRadians = .9f;
-	// Below the layer, whose height is more than the bake holds, so the box
-	// ends a few cells under the layer's top.
+	// Below the layer, whose height is more than the finest level holds, so its
+	// box ends under the layer's top.
 	const glm::vec3 eye(0, -6, 14);
 	const auto matrices =
 		scene::ResolveCamera(core::CFrame::LookAt({eye.x, eye.y, eye.z}, {0, 12, 0}), camera, 1);
@@ -755,7 +761,9 @@ static void CheckDetailIgnoresStaleVoxels(test::FixtureDevice &fixture) {
 	rays.Field = WeatherUniformsOf(compiled->Definition, *time, grid);
 	WeatherRayUniforms planned = rays;
 	PlanWeatherBake(planned);
-	REQUIRE(planned.BakeOrigin.y + planned.BakeVoxels.y < rays.Maximum.y);
+	REQUIRE(
+		(planned.DetailOrigin[0].y + planned.DetailVoxels[0].y) * planned.DetailOrigin[0].w < rays.Maximum.y
+	);
 	const auto reference = RenderClouds(gpu, rays, Pages(0, false), {}, 1, true, true, true);
 	float contrast = 0;
 	for (const auto &pixel : reference)
@@ -912,7 +920,8 @@ TEST_CASE(
 	CheckCameraInsideCloud(fixture);
 	CheckBakedCloudsSmooth(fixture);
 	CheckDetailIgnoresStaleVoxels(fixture);
-	CheckBakesMatchCanonical(fixture);
+	for (const float thickness : {10.0f, 80.0f})
+		CheckBakesMatchCanonical(fixture, thickness);
 }
 
 TEST_CASE("local lights brighten weather clouds and are shadowed", "[render][gpu][weather][.]") {
