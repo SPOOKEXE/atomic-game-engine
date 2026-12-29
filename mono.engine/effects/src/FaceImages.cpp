@@ -178,6 +178,7 @@ namespace engine::effects {
 		// thing that several writes name is looked at once.
 		struct Sync {
 			ecs::Store &Store;
+			// arch-waiver ecs-copy: the store's own row, for the length of one sync.
 			FaceImages &Faces;
 
 			std::vector<uint32_t> Carriers{};

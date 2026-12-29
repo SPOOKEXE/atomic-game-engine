@@ -230,7 +230,9 @@ namespace studio {
 		// face images that changed are copied, and those of the world this
 		// viewport shows, or none.
 		//@{
+		// arch-waiver ecs-copy: made for this program's eye, beside the one a world has for its own.
 		std::unordered_map<engine::core::Name, engine::effects::RibbonBuffer> Ribbons;
+		// arch-waiver ecs-copy: one of those.
 		const engine::effects::RibbonBuffer *DrawnRibbons = nullptr;
 		//@}
 		// Each drawn world's plants, kept the same way.
