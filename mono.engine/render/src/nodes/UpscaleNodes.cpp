@@ -40,7 +40,7 @@ namespace engine::render {
 		// `temporal-hints.comp`.
 		struct HintUniforms {
 			glm::mat4 Reprojection{1.0f};
-			glm::vec4 Distance{0.0f}, Size{0.0f}, Jitter{0.0f}, Marked{0.0f};
+			glm::vec4 Distance{0.0f}, Size{0.0f}, Jitter{0.0f}, Marked{0.0f}, Previous{0.0f};
 		};
 
 		// `temporal-upscale.comp`.
@@ -325,7 +325,8 @@ namespace engine::render {
 			{fromClip[0][3], fromClip[1][3], fromClip[2][3], fromClip[3][3]},
 			SizeAndReciprocal(width, height),
 			{view.Jitter.x, view.Jitter.y, history ? 1.0f : 0.0f, opaque.IsValid() ? 1.0f : 0.0f},
-			{mark.IsValid() ? 1.0f : 0.0f, depths.x, depths.y, glass.IsValid() ? 1.0f : 0.0f}
+			{mark.IsValid() ? 1.0f : 0.0f, depths.x, depths.y, glass.IsValid() ? 1.0f : 0.0f},
+			{view.PreviousJitter.x, view.PreviousJitter.y, 0.0f, 0.0f}
 		};
 		{
 			const std::array<SDL_GPUStorageTextureReadWriteBinding, 2> writes{

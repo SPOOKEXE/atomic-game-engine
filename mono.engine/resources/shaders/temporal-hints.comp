@@ -22,7 +22,8 @@ layout(set = 0, binding = 6) uniform sampler2D glassImage;
 // of its own: to 1 how translucent the pixel is, and to 2 how much of it is marked.
 layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D hintsImage;
 // x the distance from the eye, y how far the surface around moved by itself, in
-// drawn pixels, z the nearest depth around.
+// drawn pixels, z the nearest depth around, w how far that surface moved in one of the
+// frames before, fading while it stands.
 layout(set = 1, binding = 1, rgba32f) uniform writeonly image2D surfaceImage;
 layout(set = 2, binding = 0) uniform Hints {
 	// This frame's clip space to the last one's, neither jittered.
@@ -36,6 +37,8 @@ layout(set = 2, binding = 0) uniform Hints {
 	// x 1 with a mark image. y plus z times a depth of the last frame is that depth now. w 1
 	// with an image of what rays found at the glass.
 	vec4 Marked;
+	// xy the last frame's jitter in drawn pixels.
+	vec4 Previous;
 } hints;
 
 // How much nearer something must have been last frame, as a part of the
@@ -46,6 +49,11 @@ const float HIDDEN = 0.04;
 // Once the thing has gone by, the pixel moves differently from the frame before by
 // this many drawn pixels, and that colour goes too.
 const float LEFT_BEHIND = 0.15;
+
+// How much of a motion is remembered from one frame to the next. A picture drawn more
+// often than its world steps shows a moving thing standing still in between, and it
+// must be known as a moving one when it goes on.
+const float REMEMBERED = 0.8;
 
 // How far a point that stands still went on the screen since the last frame, right
 // and down, as a part of the image.
@@ -85,12 +93,14 @@ void main() {
 	vec4 was = hints.Reprojection * vec4(around, nearest, 1.0);
 	vec2 camera = CameraMotion(around, nearest);
 	float itself = was.w > 0.0 ? length((velocity - camera) * hints.Size.xy) : 0.0;
-	imageStore(surfaceImage, pixel, vec4(distance, itself, nearest, 0.0));
+	float moves = itself;
 
 	float hidden = 0.0;
 	if (hints.Jitter.z > 0.5) {
 		float expected = was.w * DistanceAt(around, nearest);
-		vec2 before = (uv - velocity) * hints.Size.xy - 0.5;
+		// Where the last frame drew it, jitter included: half a pixel off is the pixel
+		// beside it, and what that one says about an edge is not true here.
+		vec2 before = (uv - velocity) * hints.Size.xy + hints.Previous.xy - 0.5;
 		ivec2 corner = ivec2(floor(before));
 		// The farthest of the four: a history pixel that saw this surface at all
 		// is worth keeping, and the colour clip trims the rest.
@@ -101,7 +111,7 @@ void main() {
 		}
 		hidden = smoothstep(HIDDEN, 2.0 * HIDDEN, 1.0 - farthest / max(expected, 1e-6));
 		ivec2 same = clamp(ivec2(round(before)), ivec2(0), last);
-		vec3 there = texelFetch(previousSurface, same, 0).rgb;
+		vec4 there = texelFetch(previousSurface, same, 0);
 		there.b = hints.Marked.y + hints.Marked.z * there.b;
 		float moved = there.g;
 		float left = abs(moved - itself) / (1.0 + 0.5 * max(moved, itself));
@@ -109,8 +119,15 @@ void main() {
 		// slides over what is behind it now.
 		if (Nearer(there.b, nearest))
 			left = max(left, length((CameraMotion(around, there.b) - camera) * hints.Size.xy));
+		// What stood nearer and moved lately has gone from here, though it did not move in
+		// the frame before.
+		if (DistanceAt(around, there.b) < (1.0 - HIDDEN) * DistanceAt(around, nearest))
+			left = max(left, there.a);
+		else
+			moves = max(moves, REMEMBERED * there.a);
 		hidden = max(hidden, smoothstep(LEFT_BEHIND, 2.0 * LEFT_BEHIND, left));
 	}
+	imageStore(surfaceImage, pixel, vec4(distance, itself, nearest, moves));
 
 	float translucent = 0.0;
 	if (hints.Jitter.w > 0.5) {

@@ -124,10 +124,10 @@ namespace {
 		return steps;
 	}
 
-	void Prepare(Stage &stage) {
+	void Prepare(Stage &stage, const char *method = "fsr2", float scale = 2.0f / 3.0f) {
 		stage.View.Lighting.Ambient = stage.View.Lighting.OutdoorAmbient = {1, 1, 1};
 		AddGround(stage);
-		stage.Use(UpscaledFrame("fsr2", 2.0f / 3.0f) + ExportNode("image-export", "upscaled"));
+		stage.Use(UpscaledFrame(method, scale) + ExportNode("image-export", "upscaled"));
 	}
 }
 
@@ -193,13 +193,20 @@ TEST_CASE("what crosses a still ground leaves no ghost behind it", "[render][ups
 		int Layers;
 		// The most red light too much or too little on it and in the forty pixels behind.
 		float On, Behind;
+		// How many frames show it before it steps on, as when a picture is drawn more often
+		// than its world moves.
+		int Shown = 1;
+		const char *Method = "fsr2";
+		float Scale = 2.0f / 3.0f;
 	};
 	for (const Crossing &crossing :
 		 {Crossing{"a solid thing", 3.0f, 0.0f, 1, 0.05f, 0.05f},
 		  Crossing{"a puff of smoke", 3.0f, 0.82f, 6, 0.05f, 0.08f},
-		  Crossing{"a slow puff", 0.7f, 0.82f, 6, 0.037f, 0.014f}}) {
+		  Crossing{"a slow puff", 0.7f, 0.82f, 6, 0.037f, 0.014f},
+		  Crossing{"a thing in steps", 1.0f, 0.0f, 1, 0.07f, 0.004f, 2, "temporal", 1.0f},
+		  Crossing{"a thing in long steps", 1.0f, 0.0f, 1, 0.07f, 0.01f, 3, "temporal", 1.0f}}) {
 		Stage stage(WIDTH, HEIGHT);
-		Prepare(stage);
+		Prepare(stage, crossing.Method, crossing.Scale);
 		const size_t first = stage.Rows.size();
 		for (int layer = 0; layer < crossing.Layers; ++layer)
 			stage.Add({0, 0, -NEAR + 0.01f * float(layer)}, TILTED, {1.6f, 1.6f}, {0.8f, 0.1f, 0.1f})
@@ -207,7 +214,7 @@ TEST_CASE("what crosses a still ground leaves no ghost behind it", "[render][ups
 		// A puff rises and grows, and is thicker in its middle.
 		const bool puff = crossing.Layers > 1;
 		const auto put = [&](int frame) {
-			const auto left = float(frame - FRAMES);
+			const auto left = float(frame / crossing.Shown * crossing.Shown - FRAMES);
 			const glm::vec2 at(2.0f + crossing.Speed * left / NEAR_SCALE, puff ? 0.5f + 0.01f * left : 0.5f);
 			for (size_t row = first; row < stage.Rows.size(); ++row) {
 				stage.Rows[row].Frame.Position.X = at.x;
