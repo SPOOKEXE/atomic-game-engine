@@ -52,7 +52,7 @@ local function brush(feet: Vector3, speed: number, ear: Vector3)
 	end
 	local tallest, clip = 0, nil :: string?
 	local at = feet
-	for _, plant in VegetationService:GetPlantsNear(feet, 0.9, layer, { Ground = true, MaxPlants = 10 }) do
+	for _, plant in VegetationService:GetPlantsNear(feet, 0.9, layer, { Ground = true, MaxPlants = 10, Standing = true }) do
 		local answer = Choose.Brush(Senses.Form(plant.Species).Form, plant.Height, speed)
 		if answer ~= nil and plant.Height > tallest then
 			tallest, clip, at = plant.Height, answer, plant.Position + plant.Up * math.min(plant.Height * 0.6, 1.2)

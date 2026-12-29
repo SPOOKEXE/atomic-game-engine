@@ -169,6 +169,16 @@ check("who runs takes longer strides", Choose.Stride(8) > Choose.Stride(2) and C
 check("a walk is three quarters of a metre a step", math.abs(Choose.Stride(1.4) - 0.75) < 0.02)
 check("the floor of a house says what it is", Choose.Material("Stone") == "rock" and Choose.Material("Gravel") == "gravel")
 
+local ways: { [number]: { any } } = {}
+for along = -20, 20 do
+	Choose.Cover(ways, along * 1.5, -0.5, 1.7, "woodland Track")
+end
+Choose.Cover(ways, 100, 100, 7, "yard")
+check("a road is under the feet on it", Choose.Covered(ways, -13.2, 0.9) == "woodland Track")
+check("and not beside it", Choose.Covered(ways, -13.2, 1.6) == nil and Choose.Covered(ways, 60, 0) == nil)
+check("a wide yard reaches into the next square", Choose.Covered(ways, 106, 97) == "yard")
+check("a worn road is gravel", Choose.Material("ground/woodland.amat Track") == "gravel")
+
 print(`wild sound tests: {checks} checks, {#failures} failed`)
 local marker = Instance.new("Part")
 marker.Name = if #failures > 0 then "WildSoundTestsFailed" else "WildSoundTestsPassed"

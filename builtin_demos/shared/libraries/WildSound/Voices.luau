@@ -21,6 +21,8 @@ type Loop = {
 	At: Vector3?,
 	-- Where it has glided to on its way to `At`.
 	Here: Vector3,
+	-- Where its part stands.
+	Put: Vector3,
 	Level: number,
 	Wanted: number,
 	Speed: number,
@@ -118,6 +120,7 @@ function Voices.Hold(key: string, name: string, level: number, at: Vector3?, spe
 			Part = nil,
 			At = at,
 			Here = at or Vector3.zero,
+			Put = at or Vector3.zero,
 			Level = 0,
 			Wanted = 0,
 			Speed = speed or 1,
@@ -163,7 +166,7 @@ local function open(loop: Loop)
 	local clip = Clips[loop.Name]
 	local at = loop.At
 	if at ~= nil then
-		loop.Here = at
+		loop.Here, loop.Put = at, at
 		local part = emitter(loop.Name, at)
 		loop.Part = part
 		loop.Rows = { row(clip, loop.Name, part) }
@@ -300,8 +303,8 @@ function Voices.Step(seconds: number, ear: Vector3)
 				loop.Here += way * math.min(1, math.max(GLIDE / far, 2) * seconds)
 			end
 			local put = heardAt(loop.Here, Clips[loop.Name].Near, ear)
-			if (put - part.Position).Magnitude > 0.02 then
-				part.Position = put
+			if (put - loop.Put).Magnitude > 0.02 then
+				loop.Put, part.Position = put, put
 			end
 		end
 	end
@@ -332,6 +335,7 @@ function Voices.Shift(delta: Vector3)
 		if loop.At then
 			loop.At += delta
 			loop.Here += delta
+			loop.Put += delta
 		end
 	end
 end

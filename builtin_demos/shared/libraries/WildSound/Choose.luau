@@ -196,6 +196,46 @@ function Choose.Layer(rules: { Rule }, slope: number, height: number, water: num
 	return best
 end
 
+-- Roads and yards by the squares of eight metres they lie in: four numbers and names for each spot that is covered,
+-- x, z, how far it reaches (at most eight metres) and the name of its cover.
+export type Ways = { [number]: { any } }
+local SQUARE = 8
+
+local function square(x: number, z: number): number
+	return math.floor(x / SQUARE) * 1048576 + math.floor(z / SQUARE)
+end
+
+-- Covers the ground round a place.
+function Choose.Cover(ways: Ways, x: number, z: number, reach: number, name: string)
+	local key = square(x, z)
+	local spots = ways[key]
+	if spots == nil then
+		spots = {}
+		ways[key] = spots
+	end
+	table.insert(spots, x)
+	table.insert(spots, z)
+	table.insert(spots, reach)
+	table.insert(spots, name)
+end
+
+-- The name of what covers the ground at a place, or nil off the road.
+function Choose.Covered(ways: Ways, x: number, z: number): string?
+	for besideX = -1, 1 do
+		for besideZ = -1, 1 do
+			local spots = ways[square(x + besideX * SQUARE, z + besideZ * SQUARE)]
+			if spots ~= nil then
+				for at = 1, #spots, 4 do
+					if (spots[at] - x) ^ 2 + (spots[at + 1] - z) ^ 2 <= spots[at + 2] ^ 2 then
+						return spots[at + 3]
+					end
+				end
+			end
+		end
+	end
+	return nil
+end
+
 -- Which step is heard: water takes over from the ground, and grass under trees is litter.
 --
 -- @param ground What `Material` made of the ground.

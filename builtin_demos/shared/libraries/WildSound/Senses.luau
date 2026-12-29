@@ -2,6 +2,7 @@
 -- What stands and flows round an ear. A look takes several short turns, one at a time, so no frame pays for all of it:
 -- trees, the ground cover, water near, water far, the roof, how high one stands.
 local VegetationService = game:GetService("VegetationService")
+local WorldStreamingService = game:GetService("WorldStreamingService")
 
 local Choose = require("./Choose")
 
@@ -50,11 +51,16 @@ local FALL_DROP = 1.6
 local world = workspace
 local now: Sensed
 local seen: { [number]: { Water } } = {}
+local rules: { Choose.Rule } = {}
 local forms: { [string]: { Form: string, Needle: boolean } } = {}
 local layer: VegetationLayer? = nil
 local turn = 0
--- Where the world's zero lies now, up and down.
-local zeroHeight = 0
+-- Where the world's zero of the start lies now.
+local zero = Vector3.zero
+-- What roads and yards cover, from that zero, and those still to be read.
+local ways: Choose.Ways = {}
+local unread: { Instance } = {}
+local waysOld = true
 local trace: { At: Vector3, Down: boolean, Steps: number }? = nil
 
 local function fresh(): Sensed
@@ -80,7 +86,8 @@ now = fresh()
 function Senses.Reset(of: VegetationLayer?)
 	layer = of
 	now = fresh()
-	seen, forms, turn, trace, zeroHeight = {}, {}, 0, nil, 0
+	seen, forms, turn, trace, zero = {}, {}, 0, nil, Vector3.zero
+	waysOld = true
 end
 
 function Senses.Now(): Sensed
@@ -110,7 +117,7 @@ local function trees(ear: Vector3)
 	local broad, needle, shrub = 0, 0, 0
 	local crowns: { Crown } = {}
 	if Senses.Layer() ~= nil then
-		for _, plant in VegetationService:GetPlantsNear(ear, 48, layer, { Ground = false, MaxPlants = 90 }) do
+		for _, plant in VegetationService:GetPlantsNear(ear, 48, layer, { Ground = false, MaxPlants = 90, Standing = true }) do
 			-- A crown shades the ear by how much of its sky it fills.
 			local form = Senses.Form(plant.Species)
 			local fills = (plant.Height / (plant.Distance + 9)) ^ 2
@@ -146,7 +153,7 @@ local function cover(ear: Vector3)
 	now.Temperature = climate.Temperature
 	local blades = 0
 	local flower: Vector3? = nil
-	for _, plant in VegetationService:GetPlantsNear(feet, 2.6, on, { Ground = true, MaxPlants = 40 }) do
+	for _, plant in VegetationService:GetPlantsNear(feet, 2.6, on, { Ground = true, MaxPlants = 40, Standing = true }) do
 		local form = Senses.Form(plant.Species).Form
 		if form == "Grass" and plant.Height > 0.08 then
 			blades += 1
@@ -326,11 +333,70 @@ local function height(ear: Vector3)
 	now.Exposed = if count > 0 then math.clamp((ear.Y - 1.7 - sum / count) / 16, 0, 1) else 0
 end
 
+-- Reads one road or yard more, so that a town of them costs no frame anything one sees.
+local function survey()
+	local ground = world.Terrain
+	if waysOld then
+		waysOld = false
+		ways, unread = {}, {}
+		for _, child in ground:GetChildren() do
+			if (child:IsA("TerrainRoad") or child:IsA("TerrainPad")) and (child :: any).Layer >= 0 then
+				table.insert(unread, child)
+			end
+		end
+	end
+	local way = table.remove(unread) :: any
+	if way == nil or way.Parent ~= ground then
+		return
+	end
+	local name = nil :: string?
+	for _, rule in rules do
+		if rule.Index == way.Layer then
+			name = rule.Material
+		end
+	end
+	if name == nil then
+		return
+	end
+	if way:IsA("TerrainPad") then
+		local middle = WorldStreamingService:FromAbsolute({ X = way.Position.X, Y = 0, Z = way.Position.Z }) - zero
+		local frame = CFrame.new(middle) * CFrame.Angles(0, math.rad(way.Turn), 0)
+		local wide, deep = way.Size.X, way.Size.Y
+		local across, along = math.max(math.ceil(wide / 3), 1), math.max(math.ceil(deep / 3), 1)
+		for x = 1, across do
+			for z = 1, along do
+				local at = frame:PointToWorldSpace(Vector3.new(((x - 0.5) / across - 0.5) * wide, 0, ((z - 0.5) / along - 0.5) * deep))
+				Choose.Cover(ways, at.X, at.Z, 2.1, name)
+			end
+		end
+		return
+	end
+	local half = math.clamp(way.Width / 2, 0.4, 7)
+	local last: Vector3? = nil
+	local path = way:GetPath() :: { Vector3 }
+	for _, point in path do
+		local at = point - zero
+		-- A bridge goes over the gaps, and has a floor of its own.
+		local from = if last ~= nil and (at - last).Magnitude < 6 then last else at
+		local parts = math.max(math.ceil((at - from).Magnitude / half), 1)
+		for part = 1, parts do
+			local spot = from:Lerp(at, part / parts)
+			Choose.Cover(ways, spot.X, spot.Z, half * 1.12, name)
+		end
+		last = at
+	end
+	-- The ground makes a new road in the step after, so an empty one is asked again.
+	if #path == 0 then
+		table.insert(unread, 1, way)
+	end
+end
+
 local TURNS = 6 + #RINGS
 
 -- Takes the next turn of the look. All turns make one look.
 function Senses.Look(ear: Vector3, params: RaycastParams)
 	turn += 1
+	survey()
 	local step = turn % TURNS
 	if step == 0 then
 		trees(ear)
@@ -367,7 +433,7 @@ function Senses.LookNow(ear: Vector3, params: RaycastParams)
 end
 
 function Senses.Shift(delta: Vector3)
-	zeroHeight += delta.Y
+	zero += delta
 	for _, each in seen do
 		for _, water in each do
 			water.Position += delta
@@ -394,10 +460,9 @@ end
 
 -- --- the ground under a foot --------------------------------------------------
 
-local rules: { Choose.Rule } = {}
-
--- Reads the layers of the smooth ground again. They seldom change.
+-- Reads the layers of the smooth ground and its roads again. They seldom change.
 function Senses.ReadLayers()
+	waysOld = true
 	rules = {}
 	for _, child in world.Terrain:GetChildren() do
 		if child:IsA("TerrainLayer") then
@@ -436,6 +501,10 @@ function Senses.Ground(hit: RaycastResult): string?
 		end
 	end
 	if world.Terrain.Enabled and (hit.Instance:IsDescendantOf(world.Terrain) or hit.Instance == world.Terrain) then
+		local way = Choose.Covered(ways, hit.Position.X - zero.X, hit.Position.Z - zero.Z)
+		if way ~= nil then
+			return Choose.Material(way)
+		end
 		local slope = math.deg(math.acos(math.clamp(hit.Normal.Y, -1, 1)))
 		-- The banks a layer keeps to are those of creeks and lakes, not the beach.
 		local bank = math.huge
@@ -445,10 +514,15 @@ function Senses.Ground(hit: RaycastResult): string?
 				bank = math.min(bank, Vector3.new(way.X, 0, way.Z).Magnitude)
 			end
 		end
-		local name = Choose.Layer(rules, slope, hit.Position.Y - zeroHeight, bank)
+		local name = Choose.Layer(rules, slope, hit.Position.Y - zero.Y, bank)
 		return if name ~= nil then Choose.Material(name) else nil
 	end
-	return Choose.Material(hit.Instance.Name)
+	kind = Choose.Material(hit.Instance.Name)
+	if kind ~= nil then
+		return kind
+	end
+	-- Something built that says nothing: unseen floors are mostly those of wooden houses.
+	return if hit.Instance:IsA("BasePart") and (hit.Instance :: BasePart).Transparency >= 1 then "boards" else "rock"
 end
 
 return Senses
