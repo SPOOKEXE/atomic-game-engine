@@ -79,8 +79,9 @@ no trough lays the sand bare and no crest throws a sheet on dry land. What float
 - Where a wave runs into steep ground with at least a metre of water in front, it throws spray up and back: once for each
   wave, and more for a higher one. A beach has none. The shore's map has to show the rock, so it must be two cells wide.
 - A wave leaves things behind that outlast it. Foam drifts with the water and thins out in a few seconds, water runs off
-  rocks and down the sand, and wet ground is darker and shines, until it has dried from the top down in about a minute.
-  This works on terrain, meshes and parts alike.
+  rocks and down the sand, and wet ground is darker and mirrors the sun and the sky, until it has dried from the top down
+  in `ShoreDryTime`. The shine follows the ripples of the ground's own material, so a low sun breaks up into glints on it,
+  and gets duller and wider as the sand dries. This works on terrain, meshes and parts alike.
 - What floats goes with the same waves, and `GetSurfaceAt` finds no water where the ground is dry at that moment. That
   holds for a cave or a cellar under an island in the box too: it is dry. So is a hollow inland, lower than the sea, behind
   ten metres of ground that no wave climbs.
@@ -197,6 +198,8 @@ The box stands level with the world's axes. A change of its size, cell size or p
 | `Refraction`, `Roughness`, `Ripples` | How far the bed bends, how wide the sun's glitter is, and the waves too small to feel. |
 | `Caustics` | The net of sunlight on what lies under the water, 0 to 2. 1 is what the sun would make and 0 turns it off. |
 | `WetShore` | Metres above the water line the ground stays dark and wet. |
+| `ShoreShine` | How much ground that `ShoreWaves` left wet mirrors the sun and the sky, 0 to 2. 0 leaves it dark and hardly shining, and 2 is brighter than sand is. |
+| `ShoreDryTime` | Seconds until ground that a wave has left is dry again, 55 by default. |
 | `Spray` | Drops and mist at the foot of falls and where waves strike rock. 1 is the usual, 2 is twice as much and 0 is none. |
 
 A mirrored ray looks for the shore and the boats in the picture already drawn, and for the sky where that has no answer.
@@ -209,7 +212,8 @@ nodes do. `water-simulate` and `water-surface` are the `engine.water` composite,
 volumes of fog and particles. The lit scene has its `FogEffect` already, and the surface adds none to what shows through it
 or in it. `water-underwater` runs with the see-through things, for a camera below the surface; `Default 2D` leaves that one
 out. A pipeline file saved before v0.28 has none of them and draws no water until you add them. The `lit`,
-`depth` and `linear-depth` pictures the composite is given must be the same size.
+`depth` and `linear-depth` pictures the composite is given must be the same size. In a frame of your own, wire the
+`normal` picture to the composite as well: wet sand shines along the ripples in it, and evenly without it.
 
 Mirrors, portals and wormholes show a plainer surface on the same waves. It mirrors the sky and nothing else, bends
 nothing, and works out what shows through it from the body's depth, not from its bed. So a lake seen in one has no foam

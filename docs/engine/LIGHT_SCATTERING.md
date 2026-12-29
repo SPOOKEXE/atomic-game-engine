@@ -1,10 +1,11 @@
 # Light scattering
 
 Light that goes into a thing and comes out somewhere else: sand that glitters, wax and leaves that
-let light through, clouds with glowing edges, and fog that a lamp lights from inside. The
-`LightScattering` demo shows each, and X in it turns them all off and on.
+let light through, clouds with glowing edges, and fog that a lamp lights from inside. And things that
+shine while they are wet. The `LightScattering` demo shows each, and X in it turns all scattering off
+and on.
 
-Everything here is 0 by default, and 0 is the picture as it was.
+Everything that scatters is 0 by default, and 0 is the picture as it was.
 
 ## Materials
 
@@ -45,6 +46,54 @@ own repeats. The shipped `sand`, `ripples` and `beach` sparkle.
 **In a shader of your own** set `Sparkle` and `Scattering` of `SurfaceOutput`, or the outputs of the
 same names in a [material graph](MATERIAL_GRAPHS.md).
 
+## Wet parts and oil
+
+Ground that waves run over mirrors the sun until it is dry: see `ShoreShine` in [Water](WATER.md#how-it-looks). For a part,
+put a `SurfaceWetness` in it. Then `Splash` wets it, `Wipe` cleans it, rain wets it too, and it shines until it is dry.
+It needs no material:
+
+```lua
+-- in a client script
+local wet = Instance.new("SurfaceWetness")
+wet.DryTime = 30
+wet.Parent = part
+
+wet:Splash(point, 0.8) -- a place in the world and metres round it; a third number under 1 is less water
+wet:Wipe(point, 0.3)
+print(wet:GetWetness(point).Film) -- 0 dry to 1, a moment later than the splash
+```
+
+What is wet is a picture that each machine keeps for itself, so splash and wipe in a **client** script. The
+`SurfaceWetness` itself is sent to everyone as other instances are.
+
+The fluid is water unless you say otherwise, and it may change with age:
+
+```lua
+local oil = Instance.new("SurfaceWetness")
+oil.Color = Color3.fromRGB(168, 116, 48)
+oil.AgedColor = Color3.fromRGB(46, 36, 28)
+oil.AgedGloss = 0.25
+oil.AgeTime = 600
+oil.DryTime = 86400
+oil.Porosity = 0
+oil.Parent = floor
+```
+
+| `SurfaceWetness` property | Range | What it does |
+|---|---|---|
+| `Color`, `Gloss` | a colour, 0 to 1 | Fresh fluid: what the part's own colour is multiplied by, and how smooth the film is. White and 1 are water. |
+| `AgedColor`, `AgedGloss` | the same | The same of old fluid. |
+| `AgeTime` | 0 to 3600 | Seconds from fresh to old since fluid last came to a place. 0 never ages. |
+| `DryTime`, `SoakTime` | seconds | Until the film, and what the part drank, are all but gone. The mirror goes first, after about a sixth of `DryTime`, and then the part is only darker. |
+| `Porosity` | 0 to 1 | How much it darkens the part. Below 0 it goes by the roughness of the part. |
+
+One `SurfaceWetness` has one fluid: more oil makes the old oil at that place fresh again, and mud and oil on one part do
+not mix. The wetness lies over the UV map of the part's mesh. A box has one square for its six faces, so a splash on
+its top shows on its sides: use a `MeshPart` with `engine.Plane`, or a mesh with a map of its own.
+
+A part whose material or layers read its wetness already, with the `Wet` layer or `engine/wet` in a shader, is drawn by
+those. Any other gets the `Wet` layer on top by itself.
+
 ## Clouds and fog
 
 `CloudCompute.Scattering` makes thin edges glow toward the sun and the thick middle go dark, for the
@@ -72,6 +121,7 @@ reach reflections, as the stars do not.
 
 ## Limits
 
+- A `SurfaceWetness` does nothing on `Terrain`, which gets wet at a shore with `ShoreWaves` and nowhere else.
 - The full path tracer (`PathTraced`), impostors and geometry sent between servers for portals draw a
   material without scattering. A part you see through a portal in one world has it.
 - Under an ocean grains do not flash. Under other water they still do.
