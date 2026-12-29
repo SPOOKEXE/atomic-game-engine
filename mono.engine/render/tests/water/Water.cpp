@@ -574,6 +574,66 @@ TEST_CASE("water is drawn over, through and under", "[render][gpu][water][.]") {
 	CHECK(Apart(sea, falls) > 0.5);
 }
 
+TEST_CASE("a box of water has sides, a bottom and an inside", "[render][gpu][water][.]") {
+	Scene scene;
+	RenderCounterReader work(scene.Fixture.Render);
+	// The post stands behind the box, and the floor well under it.
+	scene.Rows[0].Frame.Position = {0, -6.5f, 0};
+	scene.Rows[1].Frame.Position = {1.0f, 0, -12};
+	scene.Rows[1].HalfExtent = {1.2f, 8, 0.6f};
+	const auto look = [&](const char *name, const Vector3 &eye, const Vector3 &at) {
+		scene.Seen.CameraFrame = core::CFrame::LookAt(eye, at);
+		scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+		return scene.Draw(name);
+	};
+	const Vector3 front{0, 0.5f, 7}, middle{0, 0, -4};
+	const test::CapturedImage none = look("box-none", front, middle);
+	const ecs::Entity box = scene.Store.CreateInstance(scene::WaterVolumeClass(), "Box");
+	REQUIRE(scene.Store.SetParent(box, scene.Workspace));
+	scene.Store.GetMutable<scene::WaterBody>(box)->Size = {4, 4, 4};
+	scene.Store.GetMutable<scene::Transform>(box)->Frame.Position = middle;
+	const test::CapturedImage wet = look("box-front", front, middle);
+	CHECK(work[RenderCounter::WaterSurfaces] == 1);
+	// Its side takes red from the post behind it and nothing from the picture round it.
+	const Mean postDry = MeanOf(none, .56, .45, .6, .55), postWet = MeanOf(wet, .56, .45, .6, .55);
+	CHECK(postWet.Red / postWet.Blue < 0.8 * postDry.Red / postDry.Blue);
+	for (const double left : {.05, .75}) {
+		const Mean dry = MeanOf(none, left, .1, left + .2, .9), beside = MeanOf(wet, left, .1, left + .2, .9);
+		CHECK(std::fabs(dry.Sum() - beside.Sum()) < 1.0);
+	}
+	// Over it and under it too. It hangs in the air, so its bottom shows from below.
+	const Mean below = MeanOf(look("box-below", {3, -5.5f, 3}, {0, -1, -4}), .45, .4, .55, .5);
+	scene.Store.GetMutable<scene::WaterBody>(box)->Enabled = false;
+	const Mean belowDry = MeanOf(look("box-below-none", {3, -5.5f, 3}, {0, -1, -4}), .45, .4, .55, .5);
+	scene.Store.GetMutable<scene::WaterBody>(box)->Enabled = true;
+	CHECK(std::fabs(below.Red - belowDry.Red) + std::fabs(below.Blue - belowDry.Blue) > 4.0);
+	look("box-above", {2, 6, 3}, middle);
+
+	// From inside, the floor and the post outside are seen through the water up to its side alone.
+	const uint64_t before = work[RenderCounter::WaterUnderwaterViews];
+	const test::CapturedImage inside = look("box-inside", {0, 0, -2.5f}, {0.3f, -0.2f, -12});
+	CHECK(work[RenderCounter::WaterUnderwaterViews] == before + 1);
+	scene.Store.GetMutable<scene::WaterBody>(box)->Size.Z = 40.0f;
+	const test::CapturedImage deep = look("box-inside-long", {0, 0, -2.5f}, {0.3f, -0.2f, -12});
+	const Mean near = MeanOf(inside, .5, .4, .6, .6), far = MeanOf(deep, .5, .4, .6, .6);
+	CHECK(far.Red / far.Blue < 0.9 * near.Red / near.Blue);
+
+	// Another box behind the first shows through it, and so does a lake under both.
+	scene.Store.GetMutable<scene::WaterBody>(box)->Size.Z = 4.0f;
+	const ecs::Entity other = scene.Store.CreateInstance(scene::WaterVolumeClass(), "Other");
+	REQUIRE(scene.Store.SetParent(other, scene.Workspace));
+	scene.Store.GetMutable<scene::WaterBody>(other)->Size = {6, 2.5f, 3};
+	scene.Store.GetMutable<scene::WaterAppearance>(other)->Colour = {0.6f, 0.05f, 0.05f};
+	scene.Store.GetMutable<scene::WaterAppearance>(other)->Turbidity = 0.9f;
+	scene.Store.GetMutable<scene::Transform>(other)->Frame.Position = {0, 0, -9};
+	const Mean through = MeanOf(look("box-two", front, middle), .45, .45, .52, .52);
+	const Mean alone = MeanOf(wet, .45, .45, .52, .52);
+	CHECK(through.Red / through.Blue > 1.2 * alone.Red / alone.Blue);
+	scene.Add(scene::WaterShape::Rectangle, {60, 3, 60});
+	scene.Store.GetMutable<scene::Transform>(box)->Frame.Position = {0, 1.5f, -4};
+	look("box-over-lake", {4, 5, 7}, {0, 0, -4});
+}
+
 TEST_CASE("sunlight falls through the waves in a net", "[render][gpu][water][.]") {
 	Scene scene;
 	scene.Rows[0].Frame.Position = {0, -2.0f, 0};

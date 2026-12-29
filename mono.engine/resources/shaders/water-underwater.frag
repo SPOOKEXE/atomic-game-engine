@@ -43,18 +43,24 @@ void main() {
 	over = WaterWavesOver(rest, step_.Pass.y, 0.0);
 	float surface = step_.Pass.z + over.Wave.Offset.y;
 	if (lens.y > surface || over.Film <= 0.0) discard;
+	bool enclosed = WaterEnclosed(body.Row);
+	if (enclosed && (lens.y < body.Row.Place.y - body.Row.Place.w ||
+						WaterEdge(body.Row, WaterToLocal(body.Row, lens.xz)) < 0.0))
+		discard;
 
 	float axial = textureLod(sceneDepth, inUv, 0.0).r;
 	vec3 far = WorldAtLinearDepth(
 		view.Row.InverseViewProjection, view.Row.CameraDepth, LensMiddle(view.Row.ViewProjection), inUv,
 		min(axial, view.Row.Screen.z * 0.999)
 	);
-	vec3 from = view.Row.Images.w > 0.0 ? lens : view.Row.Eye.xyz;
+	// An eye just outside a box may have the lens in it.
+	vec3 from = view.Row.Images.w > 0.0 || enclosed ? lens : view.Row.Eye.xyz;
 	vec3 ray = far - from;
 	float travelled = length(ray);
 	ray /= max(travelled, 1e-4);
 	// The way out, where nothing drew the surface.
 	if (ray.y > 1e-4) travelled = min(travelled, max(surface - from.y, 0.0) / ray.y + 0.5);
+	if (enclosed) travelled = min(travelled, WaterExit(body.Row, from, ray) + 0.02);
 
 	vec3 passed = exp(-body.Row.Absorption.rgb * travelled) * exp(-body.Row.Colour.a * travelled);
 	if (step_.Pass.x < 0.5) {

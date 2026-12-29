@@ -64,6 +64,7 @@ namespace engine::render {
 			case scene::WaterShape::Simulated:
 				return WaterKind::Cells;
 			case scene::WaterShape::Rectangle:
+			case scene::WaterShape::Box:
 				break;
 			}
 			return WaterKind::Rectangle;
@@ -157,6 +158,11 @@ namespace engine::render {
 				// The band along a shore is worked out from a surface at rest.
 				row.Look.w = 0.0f;
 			}
+			if (body.Enclosed) {
+				row.Rows = {1.0f, 0.0f, 0.0f, 0.0f};
+				// It wets nothing beside it.
+				row.Look.w = 0.0f;
+			}
 			draw.Bounds = body.Bounds;
 			draw.Bounds.Minimum = draw.Bounds.Minimum - Vector3{1.0f, 0.5f, 1.0f};
 			draw.Bounds.Maximum = draw.Bounds.Maximum + Vector3{1.0f, row.Look.w + 1.0f, 1.0f};
@@ -166,8 +172,8 @@ namespace engine::render {
 		// How far up a shore its waves wash, in metres: one and a half times the
 		// significant height.
 		float WashOf(const water::CompiledWater &body) {
-			// Water in cells has no waves.
-			if (body.Cells != nullptr) return 0.0f;
+			// Water in cells has no waves, and a box of water has no shore.
+			if (body.Cells != nullptr || body.Enclosed) return 0.0f;
 			float energy = 0.0f;
 			for (int32_t index = 0; index < body.Waves.Count; index++) {
 				const float rise = body.Waves.Waves[static_cast<size_t>(index)].Amplitude;
@@ -785,7 +791,65 @@ namespace engine::render {
 					joins = JoinsOf(set.Bodies, set.Field, river, run.Stretch);
 		}
 		seen.Bodies.insert(seen.Bodies.end(), rivers.begin(), rivers.end());
+		// Boxes after what stands behind them.
+		const auto boxes = std::ranges::stable_partition(seen.Bodies, [&](uint32_t index) {
+			return !set.Field.Bodies[index].Enclosed;
+		});
+		std::ranges::sort(boxes, std::ranges::greater{}, [&](uint32_t index) {
+			const core::AABB &bounds = set.Field.Bodies[index].Bounds;
+			const Vector3 eye = sight.EyeOver(bounds.Maximum.Y);
+			return (bounds.ClosestPoint(eye) - eye).MagnitudeSquared();
+		});
 		return seen;
+	}
+
+	namespace {
+		// The part of the picture a box may show in: low X and Y, high X and Y, from -1 to 1.
+		glm::vec4 RectOf(const glm::mat4 &viewProjection, const core::AABB &box) {
+			constexpr glm::vec4 ALL{-1.0f, -1.0f, 1.0f, 1.0f};
+			// One without an end has no corners.
+			if (!std::isfinite(box.Minimum.X + box.Maximum.X)) return ALL;
+			glm::vec4 rect{1.0f, 1.0f, -1.0f, -1.0f};
+			for (int corner = 0; corner < 8; corner++) {
+				const glm::vec4 at = viewProjection * glm::vec4{
+														  (corner & 1) != 0 ? box.Maximum.X : box.Minimum.X,
+														  (corner & 2) != 0 ? box.Maximum.Y : box.Minimum.Y,
+														  (corner & 4) != 0 ? box.Maximum.Z : box.Minimum.Z,
+														  1.0f
+													  };
+				// Part of it is behind the eye.
+				if (at.w <= 1.0e-3f) return ALL;
+				rect = {
+					std::min(rect.x, at.x / at.w),
+					std::min(rect.y, at.y / at.w),
+					std::max(rect.z, at.x / at.w),
+					std::max(rect.w, at.y / at.w)
+				};
+			}
+			return rect;
+		}
+	}
+
+	std::vector<WaterSeen> InTurns(const WaterSet &set, WaterSeen seen, const glm::mat4 &viewProjection) {
+		// Boxes past these see each other's insides but not their faces.
+		constexpr size_t MOST_TURNS = 5;
+		std::vector<WaterSeen> turns(1);
+		turns.front().Runs = std::move(seen.Runs);
+		std::vector<glm::vec4> drawn;
+		for (const uint32_t index : seen.Bodies) {
+			const glm::vec4 rect = RectOf(viewProjection, set.Bodies[index].Bounds);
+			const bool over =
+				set.Field.Bodies[index].Enclosed && std::ranges::any_of(drawn, [&](const glm::vec4 &other) {
+					return rect.x < other.z && other.x < rect.z && rect.y < other.w && other.y < rect.w;
+				});
+			if (over && turns.size() < MOST_TURNS) {
+				turns.emplace_back();
+				drawn.clear();
+			}
+			turns.back().Bodies.push_back(index);
+			drawn.push_back(rect);
+		}
+		return turns;
 	}
 
 	float WhiteCrestsFrom(const water::WaveSet &waves, float windSpeed) {

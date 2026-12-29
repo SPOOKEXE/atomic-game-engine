@@ -59,6 +59,7 @@ layout(set = 3, binding = 3) uniform Wakes {
 #include "water-level.glsl"
 #include "water-shore-memory.glsl"
 #include "water-caustics.glsl"
+#include "water-face.glsl"
 
 // The foam the waves of a shore left at `rest` and the place of its pattern, for `WaterFoam`.
 vec3 WaterLeft(WaterShoreSurface over, vec2 rest) {
@@ -75,6 +76,9 @@ const float FILM = 0.04, FLOOD_FILM = 0.01;
 const int REFLECTED_STEPS = 20;
 // How steeply a mirrored ray climbs before what it meets is taken at its word.
 const float REFLECTED_RISE = 0.06;
+
+// The way out of the water that mirrors: up, but for the faces of a box.
+vec3 mirrorsUp = vec3(0.0, 1.0, 0.0);
 
 float AxialDepth(vec3 world) {
 	return dot(view.Row.CameraDepth, vec4(world, 1.0));
@@ -103,9 +107,10 @@ float SceneDepthAt(vec2 uv) {
 vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade, inout vec4 seen) {
 	// A wave's back turns the ray down into the next wave, which mirrors much the
 	// same sky. Nothing on the shore is down there.
-	vec3 lifted = normalize(vec3(ray.x, max(abs(ray.y), 0.004), ray.z));
-	vec3 sky = SkyMirrored(lifted, toSun, shade);
-	float up = smoothstep(0.0, REFLECTED_RISE, ray.y);
+	float climbs = dot(ray, mirrorsUp);
+	vec3 lifted = normalize(ray + mirrorsUp * (max(abs(climbs), 0.004) - climbs));
+	vec3 sky = mirrorsUp.y > 0.5 ? SkyMirrored(lifted, toSun, shade) : SkyAlong(lifted);
+	float up = smoothstep(0.0, REFLECTED_RISE, climbs);
 	if (up <= 0.0 || view.Row.Wind.x > 0.0) return sky;
 	float reach = 0.15 + distance * 0.01;
 	vec4 start = vec4((view.Row.ViewProjection * vec4(from, 1.0)).xyw, AxialDepth(from));
@@ -145,7 +150,7 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade
 				vec2 edge = min(uv, 1.0 - uv);
 				float sure = up * smoothstep(0.0, 0.12, min(edge.x, edge.y));
 				// A solid under the surface is seen through it, not in it.
-				float met = left * (1.0 - smoothstep(0.5, 1.0, gap)) * smoothstep(-0.05, 0.05, lifted.y * far);
+				float met = left * (1.0 - smoothstep(0.5, 1.0, gap)) * smoothstep(-0.05, 0.05, dot(lifted, mirrorsUp) * far);
 				seen += vec4(textureLod(sceneImage, uv, 0.0).rgb, 1.0) * met * sure;
 				open += met * (1.0 - sure);
 				left -= met;
@@ -169,7 +174,7 @@ vec3 Reflected(vec3 from, vec3 mirror, float distance, float spread, vec3 toSun,
 	for (int index = 0; index < 4; index++) {
 		// The middles of four equal shares of the slopes. A slope turns a ray twice as far.
 		float share = index == 0 ? -1.15 : index == 1 ? -0.32 : index == 2 ? 0.32 : 1.15;
-		vec3 ray = normalize(mirror + vec3(0.0, share * spread * 2.0, 0.0));
+		vec3 ray = normalize(mirror + mirrorsUp * (share * spread * 2.0));
 		total += ReflectedAlong(from, ray, distance, toSun, shade, seen);
 	}
 	seen *= 0.25;
@@ -211,6 +216,11 @@ void main() {
 	vec3 toEye = view.Row.Eye.xyz - inWorld;
 	float distance_ = length(toEye);
 	vec3 eye = toEye / max(distance_, 1e-4);
+	bool enclosed = WaterEnclosed(body.Row), eyeIn = body.Row.Rows.z > 0.5;
+	// From the air the back of a box is hidden by its front.
+	if (enclosed && !eyeIn && dot(inNormal, eye) < 0.0) discard;
+	float sideways = WaterSideways(inNormal);
+	if (sideways > 0.5) mirrorsUp = inNormal;
 	float axial = AxialDepth(inWorld);
 	// What is behind, unbent, and the way it faces.
 	vec2 middle = LensMiddle(view.Row.ViewProjection);
@@ -222,18 +232,21 @@ void main() {
 
 	vec4 grain = WaterGrain(distance_, eye, footprint);
 	WaterShoreSurface over = WaterWavesOver(inRest, inWater.x, grain, 0.0);
-	vec3 waveNormal = WaterWaveNormal(inNormal, over.Wave.Normal);
+	vec3 waveNormal = sideways > 0.5 ? inNormal : WaterWaveNormal(inNormal, over.Wave.Normal);
 	WaterSheet sheet = SheetAt(inNormal, inFlow, inChannel, inWater.y, WaterAway(distance_) * view.Row.Images.z);
 	shown *= sheet.Cover;
 	if (shown < 0.004) discard;
-	bool under = WaterFromInside(waveNormal, eye, inWorld, inWater.y, sheet);
+	bool under = sideways > 0.5 ? dot(inNormal, eye) < 0.0 : WaterFromInside(waveNormal, eye, inWorld, inWater.y, sheet);
+	if (enclosed && under && !eyeIn) discard;
 
 	vec2 flow = inFlow.xz;
 	vec3 channel = WaterChannel(inChannel, inWater);
 	// The ripples a pixel cannot hold, on top of what else is in it.
 	float ripples;
-	vec3 normal = WaterMicroNormal(inWorld, waveNormal, flow, channel, body.Row.Wind.xy, view.Row.Images.y, view.Row.Eye.w,
-		rippled, body.Row.Look.z * (1.0 + inFlow.w * 2.0), ripples);
+	vec3 normal = sideways > 0.5
+					  ? WaterFaceNormal(inWorld, inNormal, footprint, ripples)
+					  : WaterMicroNormal(inWorld, waveNormal, flow, channel, body.Row.Wind.xy, view.Row.Images.y,
+							view.Row.Eye.w, rippled, body.Row.Look.z * (1.0 + inFlow.w * 2.0), ripples);
 
 	vec3 toSun = -normalize(view.Row.Sun.xyz);
 	vec3 sunlight = WaterSunlight(inWorld, toSun);
@@ -254,7 +267,15 @@ void main() {
 			colour = within * mix(0.6, 1.0, cosine);
 		} else {
 			float bend = pow(1.0 - clamp(dot(leaving, normal), 0.0, 1.0), 5.0);
-			vec2 seen = clamp(uv + normal.xz * 0.06 * refraction, vec2(0.0), vec2(1.0));
+			vec2 bend_ = normal.xz;
+			if (sideways > 0.5) {
+				// Only its ripples bend what stands behind a face.
+				vec3 off = normal - inNormal;
+				mat4 lens = view.Row.ViewProjection;
+				bend_ = vec2(dot(off, normalize(vec3(lens[0][0], lens[1][0], lens[2][0]))),
+					-dot(off, normalize(vec3(lens[0][1], lens[1][1], lens[2][1]))));
+			}
+			vec2 seen = clamp(uv + bend_ * 0.06 * refraction, vec2(0.0), vec2(1.0));
 			float solid = SceneDepthAt(seen);
 			float mirrored = 0.02 + 0.98 * bend;
 			colour = within * mirrored;
@@ -273,10 +294,13 @@ void main() {
 		float fresnel = WaterFresnel(lit, spread);
 
 		// How far the bend may go.
-		float behind = max(straight - axial, 0.0);
+		float behind = max(straight - axial, 0.0), towards = max(dot(view.Row.CameraDepth.xyz, -eye), 1e-4);
+		// Metres until sight comes out of a box again, and whether what is behind is past that.
+		float exit = enclosed ? WaterExit(body.Row, inWorld, -eye) : DEEPEST * 4.0;
+		bool beyond = behind / towards > exit + 0.02;
 		bool river = int(body.Row.Extent.w) == WATER_RIVER;
 		float shoreDepth = DEEPEST, levels = 0.0, risen = 1.0;
-		if (straight < view.Row.Screen.z * 0.99) {
+		if (straight < view.Row.Screen.z * 0.99 && !beyond && sideways <= 0.5) {
 			shoreDepth = WaterOverBed(seenBed);
 			// The bed goes on under the surface as it lies where it is seen.
 			vec2 before = inWorld.xz - seenBed.xz;
@@ -312,7 +336,7 @@ void main() {
 			max(smoothstep(20.0, 60.0, WaterAway(distance_)) * (1.0 - levels), max(sheet.Share, sheet.Bent)));
 		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, inChannel, sheet, waveNormal, over,
 			WaterLeft(over, inRest), footprint, shoreDepth, sunlight, toSun);
-		foam.a *= foamy;
+		foam.a *= foamy * (1.0 - sideways);
 		// Thick foam hides the rest, which is then worked out no closer than it shows.
 		bool hidden = foam.a > 0.85;
 
@@ -323,6 +347,14 @@ void main() {
 		float bends = 0.12 * min(behind, 2.0) / (1.0 + WaterAway(axial) * 0.12);
 		float shifts = min(bends, 0.18 * min(behind, 0.25) / max(WaterAway(axial), 0.5));
 		vec2 bend = (waveNormal.xz * bends + (normal.xz - waveNormal.xz) * shifts) * refraction;
+		if (sideways > 0.5) {
+			float all = min(behind / towards, exit + 200.0);
+			vec4 shows = view.Row.ViewProjection *
+						 vec4(WaterSeenThrough(inWorld, eye, normal, min(all, exit), all), 1.0);
+			bend = shows.w > view.Row.Screen.w
+					   ? (vec2(shows.x, -shows.y) / shows.w * 0.5 + 0.5 - uv) * refraction
+					   : vec2(0.0);
+		}
 		vec2 seen = clamp(uv + bend, vec2(0.001), vec2(0.999));
 		float solid = SceneDepthAt(seen);
 		if (solid < axial) {
@@ -334,7 +366,7 @@ void main() {
 		// Tens of kilometres off the depth image is hundreds of metres coarse, and a bed can
 		// read as before the water over it.
 		float thickness =
-			open ? DEEPEST : max(solid - axial, 0.0) / max(dot(view.Row.CameraDepth.xyz, -eye), 1e-4);
+			open ? DEEPEST : max(solid - axial, 0.0) / towards;
 		vec3 bed =
 			WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, middle, seen, solid);
 		float below = open ? DEEPEST : max(WaterOverBed(bed), 0.0);
@@ -344,12 +376,18 @@ void main() {
 		if (river) {
 			thickness = min(thickness, WaterSightLength(inWater.y, lit));
 			below = past ? inWater.y : min(below, inWater.y);
+		} else if (enclosed) {
+			// Light has not gone through the water to what is behind it.
+			past = thickness > exit + 0.02;
+			thickness = min(thickness, exit);
+			below = past || open ? 0.0 : clamp(inWater.z - bed.y, 0.0, inWater.y);
 		}
 		// Past the back of a fall there is air up to the rock.
 		thickness = mix(thickness, min(thickness, sheet.Thickness), sheet.Share);
 		below *= 1.0 - sheet.Share;
 		float scattered = 1.0 - exp(-body.Row.Colour.a * thickness);
-		if (!hidden) within = WaterWithin(WaterSunlightWithin(inWorld, eye, toSun, thickness, gl_FragCoord.xy), toSun);
+		if (!hidden && sideways <= 0.5)
+			within = WaterWithin(WaterSunlightWithin(inWorld, eye, toSun, thickness, gl_FragCoord.xy), toSun);
 		vec3 sky = vec3(0.0);
 		float left = (1.0 - scattered) * (1.0 - fresnel);
 		if (open && past) sky = SkyAlong(-eye) * WaterPassed(thickness, below, toSun, vec3(0.0), vec3(1.0)) * left;
@@ -357,7 +395,7 @@ void main() {
 			vec3 shown_ = textureLod(sceneImage, seen, 0.0).rgb;
 			vec3 sun = SunShareOf(seen, shown_, bed, facing, WaterSunlight(bed, toSun), toSun);
 			clear = WaterPassed(thickness, below, toSun, sun, vec3(1.0)) * left;
-			vec3 net = body.Row.Drying.w > 0.0 && !hidden ? WaterCaustics(bed, below, toSun) : vec3(1.0);
+			vec3 net = body.Row.Drying.w > 0.0 && !hidden && below > 0.0 ? WaterCaustics(bed, below, toSun) : vec3(1.0);
 			pictured = shown_ * WaterPassed(thickness, below, toSun, sun, net) * left;
 		}
 

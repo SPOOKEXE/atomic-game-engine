@@ -31,6 +31,9 @@ namespace engine::water {
 		// Guesses at the rest point under a place. Each doubles the digits that
 		// are right, and `SLOPE_LIMIT` in `Waves.cpp` keeps the first one close.
 		constexpr int INVERSE_STEPS = 4;
+		// The least metres from a side of a box in the air at which its waves are whole.
+		constexpr float BOX_FADE = 0.25f;
+
 		float Smooth(float value) {
 			const float clamped = std::clamp(value, 0.0f, 1.0f);
 			return clamped * clamped * (3.0f - 2.0f * clamped);
@@ -832,6 +835,8 @@ namespace engine::water {
 				water.Enclosed = true;
 				water.Settings.Shape = scene::WaterShape::Rectangle;
 				water.Position.Y += water.Settings.Size.Y * 0.5f;
+				// Its waves have to be gone where the sides begin.
+				water.Settings.ShoreFade = std::max(water.Settings.ShoreFade, BOX_FADE);
 			}
 			water.SurfaceY = water.Position.Y + water.Settings.Level + water.Settings.Displaced;
 

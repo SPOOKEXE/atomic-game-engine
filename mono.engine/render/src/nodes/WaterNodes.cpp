@@ -63,6 +63,9 @@ namespace engine::render {
 		// Behind them, where foam is drawn: what the waves left.
 		constexpr uint32_t MEMORY_IMAGES = 2;
 
+		// Of the four sides and the bottom of a box of water.
+		constexpr uint32_t BOX_CORNERS = 30;
+
 		struct UnderwaterStep {
 			glm::vec4 Pass{};
 		};
@@ -267,6 +270,12 @@ namespace engine::render {
 			return view;
 		}
 
+		// Whether a place is in the box of a body that ends in the air, or `margin` metres from it.
+		bool InBox(const water::CompiledWater &body, const Vector3 &place, float margin) {
+			return place.Y > body.BedY() - margin && place.Y < body.SurfaceY + body.Waves.Reach + margin &&
+				   body.EdgeAt(place.X, place.Z) > -margin;
+		}
+
 		// The water the lens is in or just over. With parallel rays the lens is as large as
 		// the picture, so its middle and its corners are asked, and only what is in the
 		// water of them counts.
@@ -275,6 +284,15 @@ namespace engine::render {
 			const auto at = [&](const Vector3 &place) {
 				auto water = set.Field.At(place);
 				if (water && place.Y >= water->Height + LENS_REACH) water.reset();
+				if (water) return water;
+				// The lens may be through the side of a box before the eye is.
+				for (const water::CompiledWater &body : set.Field.Bodies)
+					if (body.Enclosed && InBox(body, place, LENS_REACH)) {
+						water.emplace();
+						water->Body = body.Body;
+						water->Height = water->RestHeight = body.SurfaceY;
+						break;
+					}
 				return water;
 			};
 			if (HasEye(viewProjection)) return at({eye.x, eye.y, eye.z});
@@ -385,6 +403,10 @@ namespace engine::render {
 				const size_t grid =
 					river || simulated ? 0 : PlaceWaterGrid(row, draw.Kind, sight.EyeOver(row.Place.y));
 				BindShore(pass, water, set, set.Field.Bodies[index].Body, nearest, ownImages, true, row);
+				const bool enclosed = set.Field.Bodies[index].Enclosed;
+				if (enclosed)
+					row.Rows.z =
+						InBox(set.Field.Bodies[index], sight.EyeOver(row.Place.y), LENS_REACH) ? 1.0f : 0.0f;
 				if (smooth != nullptr)
 					BindShoreLeft(
 						pass, water, set, set.Field.Bodies[index].Body, smooth, ownImages + SHORE_IMAGES
@@ -425,6 +447,14 @@ namespace engine::render {
 				} else {
 					corners = WATER_GRID_SIDES[grid] * WATER_GRID_SIDES[grid] * 6u;
 					SDL_DrawGPUIndexedPrimitives(pass, corners, 1, water.GridFirst[grid], 0, 0);
+				}
+				if (enclosed) {
+					row.Rows.y = 1.0f;
+					SDL_PushGPUVertexUniformData(command, 1, &row, sizeof(row));
+					SDL_PushGPUFragmentUniformData(command, 1, &row, sizeof(row));
+					SDL_DrawGPUPrimitives(pass, BOX_CORNERS, 1, 0, 0);
+					corners += BOX_CORNERS;
+					draws++;
 				}
 				surfaces++;
 				draws++;
@@ -897,7 +927,10 @@ namespace engine::render {
 		if (const auto lens = LensWater(set, view.Eye, viewProjection); shines && lens) {
 			const auto body = std::ranges::find(set.Field.Bodies, lens->Body, &water::CompiledWater::Body);
 			const auto index = static_cast<size_t>(body - set.Field.Bodies.begin());
-			if (index < set.Bodies.size() && set.Bodies[index].Row.Drying.w > 0.0f) {
+			// Seen from outside, the faces of a box put the net on what is in it.
+			const bool within = index < set.Bodies.size() &&
+								(!body->Enclosed || InBox(*body, {view.Eye.x, view.Eye.y, view.Eye.z}, 0.0f));
+			if (within && set.Bodies[index].Row.Drying.w > 0.0f) {
 				SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
 				if (pass == nullptr) return false;
 				State->Graphics.Bind(pass, water.CausticsUnder, PackTargetFormats(lit.Format));
@@ -968,17 +1001,6 @@ namespace engine::render {
 			}
 			SDL_EndGPURenderPass(pass);
 		}
-		{
-			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(Live.Command);
-			const auto keep = [&](SDL_GPUTexture *from, SDL_GPUTexture *to) {
-				const SDL_GPUTextureLocation source{from, 0, 0, 0, 0, 0}, destination{to, 0, 0, 0, 0, 0};
-				SDL_CopyGPUTextureToTexture(copy, &source, &destination, lit.Width, lit.Height, 1, true);
-			};
-			keep(lit.Texture, scratch->Lit);
-			keep(linear.Texture, scratch->Depth);
-			SDL_EndGPUCopyPass(copy);
-		}
-
 		SDL_GPUColorTargetInfo distance = colour;
 		distance.texture = linear.Texture;
 		const std::array targets{colour, distance};
@@ -987,36 +1009,47 @@ namespace engine::render {
 		hidden.load_op = SDL_GPU_LOADOP_LOAD;
 		hidden.store_op = SDL_GPU_STOREOP_STORE;
 		hidden.cycle = false;
-		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, targets.data(), 2, &hidden);
-		if (pass == nullptr) return false;
-		State->Graphics.Bind(
-			pass,
-			State->WireframeMode ? State->Graphics.Lines(water.Surface) : water.Surface,
-			PackTargetFormats(std::array{lit.Format, linear.Format}, depth.Format)
-		);
-		SDL_SetGPUViewport(pass, &viewport);
-		SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), static_cast<uint32_t>(samplers.size()));
-		// Behind those of the shore and the net, which are each body's own.
-		constexpr uint32_t LATER = 5 + SHORE_IMAGES + MEMORY_IMAGES;
-		SDL_BindGPUFragmentSamplers(pass, LATER, &tint, 1);
-		SDL_BindGPUFragmentSamplers(pass, LATER + 1, made.data(), 3);
-		SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
-		DrawSurfaces(
-			Live.Command,
-			pass,
-			water,
-			set,
-			view,
-			sight,
-			seen,
-			nearest,
-			State->SurfaceSampler,
-			static_cast<uint32_t>(samplers.size()),
-			nets,
-			smooth,
-			Result
-		);
-		SDL_EndGPURenderPass(pass);
+		for (const WaterSeen &turn : InTurns(set, seen, viewProjection)) {
+			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(Live.Command);
+			const auto keep = [&](SDL_GPUTexture *from, SDL_GPUTexture *to) {
+				const SDL_GPUTextureLocation source{from, 0, 0, 0, 0, 0}, destination{to, 0, 0, 0, 0, 0};
+				SDL_CopyGPUTextureToTexture(copy, &source, &destination, lit.Width, lit.Height, 1, true);
+			};
+			keep(lit.Texture, scratch->Lit);
+			keep(linear.Texture, scratch->Depth);
+			SDL_EndGPUCopyPass(copy);
+
+			SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, targets.data(), 2, &hidden);
+			if (pass == nullptr) return false;
+			State->Graphics.Bind(
+				pass,
+				State->WireframeMode ? State->Graphics.Lines(water.Surface) : water.Surface,
+				PackTargetFormats(std::array{lit.Format, linear.Format}, depth.Format)
+			);
+			SDL_SetGPUViewport(pass, &viewport);
+			SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), static_cast<uint32_t>(samplers.size()));
+			// Behind those of the shore and the net, which are each body's own.
+			constexpr uint32_t LATER = 5 + SHORE_IMAGES + MEMORY_IMAGES;
+			SDL_BindGPUFragmentSamplers(pass, LATER, &tint, 1);
+			SDL_BindGPUFragmentSamplers(pass, LATER + 1, made.data(), 3);
+			SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
+			DrawSurfaces(
+				Live.Command,
+				pass,
+				water,
+				set,
+				view,
+				sight,
+				turn,
+				nearest,
+				State->SurfaceSampler,
+				static_cast<uint32_t>(samplers.size()),
+				nets,
+				smooth,
+				Result
+			);
+			SDL_EndGPURenderPass(pass);
+		}
 		return true;
 	}
 

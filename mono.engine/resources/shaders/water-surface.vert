@@ -2,8 +2,8 @@
 #extension GL_GOOGLE_include_directive : require
 
 // The water surface: a grid that is fine by the eye and coarse far off for a sea
-// or a lake, the cross-sections of a river, or the cells of a shallow-water
-// region. There is no vertex buffer: a corner knows its place from its index.
+// or a lake, the cross-sections of a river, the cells of a shallow-water
+// region, or the sides and the bottom of a box of water. There is no vertex buffer: a corner knows its place from its index.
 
 #include "water-common.glsl"
 
@@ -152,6 +152,29 @@ void main() {
 		white = smoothstep(0.8, 2.0, length(motion) / sqrt(9.81 * max(depth, 0.05)));
 		// No waves here. All the way to one is a piece another body draws.
 		fade = cell.y < 0.0 ? 1.0 : 0.0;
+	} else if (WaterEnclosed(body.Row) && body.Row.Rows.y > 0.5) {
+		// Four sides, and then the bottom. The waves have died away where they meet the top.
+		int face = gl_VertexIndex / 6;
+		vec2 corner = CornerOf(gl_VertexIndex % 6), local;
+		float down = 1.0;
+		if (face == 4) {
+			local = (corner * 2.0 - 1.0) * body.Row.Extent.xy;
+			outNormal = vec3(0.0, -1.0, 0.0);
+		} else {
+			float way = face % 2 == 0 ? 1.0 : -1.0, across = corner.x * 2.0 - 1.0;
+			vec2 out_ = face < 2 ? vec2(way, 0.0) : vec2(0.0, way);
+			local = (out_ + out_.yx * across) * body.Row.Extent.xy;
+			down = corner.y;
+			vec2 world = body.Row.Axes.xy * out_.x + body.Row.Axes.zw * out_.y;
+			outNormal = vec3(world.x, 0.0, world.y);
+		}
+		rest = WaterToWorld(body.Row, local);
+		outWorld = vec3(rest.x, surface - down * depth, rest.y);
+		outRest = rest;
+		outFlow = vec4(flow, 0.0);
+		outWater = vec3(0.0, depth, surface);
+		gl_Position = view.Row.ViewProjection * vec4(outWorld, 1.0);
+		return;
 	} else {
 		int side = int(body.Row.Grid.z) + 1;
 		vec2 unit = vec2(gl_VertexIndex % side, gl_VertexIndex / side) / body.Row.Grid.z * 2.0 - 1.0;

@@ -109,7 +109,9 @@ struct WaterBodyRow {
 	// x refraction, y roughness, z ripples, w metres of wet shore.
 	vec4 Look;
 	// x cells along X, y cells along Z, z metres a cell, w first row. A river: x sections,
-	// y quads along each stretch between two sections, z quads across.
+	// y quads along each stretch between two sections, z quads across. A rectangle: x 1 when
+	// it is a box in the air, y 1 while its sides and its bottom are drawn, z 1 when the eye
+	// is in it or about to be.
 	vec4 Rows;
 	// xy the wind over it along X and Z in metres a second, z metres its waves wash up a
 	// shore, w 1 where the ground is painted with it from afar, as `RiverSwitch` says.
@@ -178,6 +180,22 @@ float WaterEdgeOf(int kind, vec2 halfSize, vec2 local) {
 
 float WaterEdge(WaterBodyRow body, vec2 local) {
 	return WaterEdgeOf(int(body.Extent.w), body.Extent.xy, local);
+}
+
+// Whether the water ends in the air at its sides and its bottom, and not at ground.
+bool WaterEnclosed(WaterBodyRow body) {
+	return int(body.Extent.w) == WATER_RECTANGLE && body.Rows.x > 0.5;
+}
+
+// Metres until a ray leaves the box of an enclosed body, 0 where it does not enter it. The
+// waves on top do not count.
+float WaterExit(WaterBodyRow body, vec3 from, vec3 ray) {
+	vec3 at = vec3(WaterToLocal(body, from.xz), from.y - body.Place.y);
+	vec3 along = vec3(dot(ray.xz, body.Axes.xy), dot(ray.xz, body.Axes.zw), ray.y);
+	along = mix(vec3(1e-7), along, greaterThan(abs(along), vec3(1e-7)));
+	vec3 low = (vec3(-body.Extent.xy, -body.Place.w) - at) / along, high = (vec3(body.Extent.xy, 0.0) - at) / along;
+	vec3 last = max(low, high);
+	return max(min(last.x, min(last.y, last.z)), 0.0);
 }
 
 // Metres from a place to the edge of the water a river runs into, negative

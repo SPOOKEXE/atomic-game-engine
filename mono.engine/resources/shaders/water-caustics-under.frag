@@ -73,6 +73,7 @@ void main() {
 	rest = mix(direct + rest, view.Row.FogColour.rgb, haze) - direct * (1.0 - haze);
 	vec3 share = direct * (1.0 - haze) / max(direct * (1.0 - haze) + rest, vec3(1e-5));
 	bool inside = int(body.Row.Extent.w) == WATER_RIVER || WaterEdge(body.Row, WaterToLocal(body.Row, place.xz)) > 0.0;
+	if (WaterEnclosed(body.Row) && depth > body.Row.Place.w + 0.01) inside = false;
 	if (axial >= view.Row.Screen.z * 0.99 || depth <= 0.0 || !inside) discard;
 	outColour = vec4(1.0 + share * (net - 1.0), 1.0);
 }

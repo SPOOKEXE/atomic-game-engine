@@ -109,6 +109,7 @@ namespace engine::render {
 		glm::vec4 Absorption{};
 		glm::vec4 Foam{};
 		glm::vec4 Look{};
+		// Of a box in the air, x is 1 and the rest is filled where it is drawn.
 		glm::vec4 Rows{};
 		glm::vec4 Wind{};
 		// x seconds until the ground is dry that waves wet, y how much it shines until then,
@@ -612,7 +613,8 @@ namespace engine::render {
 
 	// The bodies of a world that a view has on screen, found once for all its passes.
 	struct WaterSeen {
-		// Indices into `WaterSet::Bodies`. Rivers last, over the water their mouths fade into.
+		// Indices into `WaterSet::Bodies`. Rivers after the water their mouths fade into, and then
+		// the boxes in the air, the furthest first.
 		std::vector<uint32_t> Bodies;
 		// One for each of `WaterSet::Rivers`.
 		std::vector<std::vector<RiverRun>> Runs;
@@ -620,4 +622,8 @@ namespace engine::render {
 
 	// Also finds the joins of the stretches in sight that `set` does not know yet.
 	WaterSeen SeenOf(WaterSet &set, const WaterSight &sight);
+
+	// Splits what is `seen` where a box of water stands before other water, which has to be in
+	// the copy of the picture that the box is seen through.
+	std::vector<WaterSeen> InTurns(const WaterSet &set, WaterSeen seen, const glm::mat4 &viewProjection);
 }

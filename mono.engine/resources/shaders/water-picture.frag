@@ -45,6 +45,7 @@ layout(set = 3, binding = 3) uniform Wakes {
 
 #include "water-lighting.glsl"
 #include "water-shore-memory.glsl"
+#include "water-face.glsl"
 
 // The foam the waves of a shore left at `rest` and the place of its pattern, for `WaterFoam`.
 vec3 WaterLeft(WaterShoreSurface over, vec2 rest) {
@@ -65,20 +66,27 @@ void main() {
 	vec3 toEye = view.Row.Eye.xyz - inWorld;
 	float distance_ = length(toEye);
 	vec3 eye = toEye / max(distance_, 1e-4);
+	bool enclosed = WaterEnclosed(body.Row), eyeIn = body.Row.Rows.z > 0.5;
+	// From the air the back of a box is hidden by its front.
+	if (enclosed && !eyeIn && dot(inNormal, eye) < 0.0) discard;
+	float sideways = WaterSideways(inNormal);
 	float footprint = WaterFootprint(distance_, eye), rippled = WaterRippleFootprint(distance_, eye);
 
 	vec4 grain = WaterGrain(distance_, eye, footprint);
 	WaterShoreSurface over = WaterWavesOver(inRest, inWater.x, grain, 0.0);
-	vec3 waveNormal = WaterWaveNormal(inNormal, over.Wave.Normal);
+	vec3 waveNormal = sideways > 0.5 ? inNormal : WaterWaveNormal(inNormal, over.Wave.Normal);
 	WaterSheet sheet = SheetAt(inNormal, inFlow, inChannel, inWater.y, WaterAway(distance_) * view.Row.Images.z);
 	shown *= sheet.Cover;
 	if (shown < 0.004) discard;
-	bool under = WaterFromInside(waveNormal, eye, inWorld, inWater.y, sheet);
+	bool under = sideways > 0.5 ? dot(inNormal, eye) < 0.0 : WaterFromInside(waveNormal, eye, inWorld, inWater.y, sheet);
+	if (enclosed && under && !eyeIn) discard;
 	vec3 channel = WaterChannel(inChannel, inWater);
 	// The ripples a pixel cannot hold, on top of what else is in it.
 	float ripples;
-	vec3 normal = WaterMicroNormal(inWorld, waveNormal, inFlow.xz, channel, body.Row.Wind.xy, view.Row.Images.y,
-		view.Row.Eye.w, rippled, body.Row.Look.z * (1.0 + inFlow.w * 2.0), ripples);
+	vec3 normal = sideways > 0.5
+					  ? WaterFaceNormal(inWorld, inNormal, footprint, ripples)
+					  : WaterMicroNormal(inWorld, waveNormal, inFlow.xz, channel, body.Row.Wind.xy, view.Row.Images.y,
+							view.Row.Eye.w, rippled, body.Row.Look.z * (1.0 + inFlow.w * 2.0), ripples);
 
 	vec3 toSun = -normalize(view.Row.Sun.xyz);
 	vec3 sunlight = WaterSunlight(inWorld, toSun);
@@ -110,12 +118,17 @@ void main() {
 		// Of a lake's depth only the deepest is known, so its bed is taken to rise to its
 		// shore, and where that lies is not known well enough to foam at.
 		int kind = int(body.Row.Extent.w);
-		bool lake = kind == WATER_RECTANGLE || kind == WATER_ELLIPSE;
+		bool lake = !enclosed && (kind == WATER_RECTANGLE || kind == WATER_ELLIPSE);
 		float below = over.IsShore ? max(over.Film, 0.0) : inWater.y;
 		if (lake) below = min(below, WaterEdge(body.Row, WaterToLocal(body.Row, inRest)) * BANK);
 		float thickness = kind == WATER_RIVER ? WaterSightLength(below, lit) : below / max(eye.y, 0.05);
 		thickness = mix(thickness, sheet.Thickness, sheet.Share);
 		below *= 1.0 - sheet.Share;
+		if (enclosed) {
+			// Most of what is behind a box is behind all of it, in the air.
+			thickness = WaterExit(body.Row, inWorld, -eye);
+			below = 0.0;
+		}
 		float scattered = 1.0 - exp(-body.Row.Colour.a * thickness);
 		within = WaterWithin(WaterSunlightWithin(inWorld, eye, toSun, thickness, gl_FragCoord.xy), toSun);
 		vec3 passed = WaterPassed(thickness, below, toSun, WaterSunShare(sunlight, toSun.y), vec3(1.0)) * (1.0 - scattered) * (1.0 - fresnel);
@@ -127,11 +140,15 @@ void main() {
 		colour += within * scattered * (1.0 - fresnel);
 
 		vec3 mirror = reflect(-eye, normal);
-		colour += SkyMirrored(normalize(vec3(mirror.x, max(abs(mirror.y), 0.004), mirror.z)), toSun, WaterShade(sunlight)) * fresnel;
+		colour += (sideways > 0.5
+					   ? SkyAlong(mirror)
+					   : SkyMirrored(normalize(vec3(mirror.x, max(abs(mirror.y), 0.004), mirror.z)), toSun, WaterShade(sunlight))) *
+				  fresnel;
 		colour += sunlight * SunGlitter(normal, eye, toSun, lit, roughness);
 
 		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, inChannel, sheet, waveNormal, over,
-			WaterLeft(over, inRest), footprint, lake ? inWater.y : below, sunlight, toSun);
+			WaterLeft(over, inRest), footprint, lake || enclosed ? inWater.y : below, sunlight, toSun);
+		foam.a *= 1.0 - sideways;
 		colour = mix(colour, foam.rgb, foam.a);
 		hidden = mix(hidden, 1.0, foam.a);
 	}
