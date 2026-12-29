@@ -78,6 +78,8 @@ void main() {
 	bool held = false;
 	// Negative until a volume's sun march first runs.
 	float sunHeld[MAX_VOLUMES];
+	float densities[MAX_VOLUMES];
+	float skies[MAX_VOLUMES];
 	for (uint index = 0u; index < MAX_VOLUMES; index++) sunHeld[index] = -1.0;
 	uint lights = MarchedLights(origin, ray, first, last);
 	// Steps are even, but where one meets the edge of a vortex it is taken again as short ones, or the edge
@@ -92,13 +94,10 @@ void main() {
 		float distanceAlongRay = along + 0.5 * stride;
 		vec3 point = origin + ray * distanceAlongRay;
 		float extinction = 0.0;
-		vec3 source = vec3(0.0);
-		// What the media here scatter of the lamps' light, which reaches them all alike.
-		vec3 scatter = vec3(0.0);
-		// The part of it in media that spread light.
-		vec3 spreading = vec3(0.0);
 		// Behind most of the medium nobody makes out its lumps.
 		bool lumpy = transmittance > 0.3;
+		// The volumes with something in them here.
+		uint filled = 0u;
 		for (uint remaining = crossed; remaining != 0u; remaining &= remaining - 1u) {
 			uint volumeIndex = uint(findLSB(remaining));
 			if (distanceAlongRay < enters[volumeIndex]) continue;
@@ -107,19 +106,36 @@ void main() {
 				crossed &= ~(1u << volumeIndex);
 				continue;
 			}
+			densities[volumeIndex] = DensityAt(pass.Volumes[volumeIndex], volumeIndex, point, lumpy, skies[volumeIndex]);
+			extinction += pass.Volumes[volumeIndex].ExtinctionNoise.x * densities[volumeIndex];
+			if (densities[volumeIndex] > 0.0) filled |= 1u << volumeIndex;
+			else sunHeld[volumeIndex] = -1.0;
+		}
+		// An edge is met by its thickness alone, before any light is worked out for a step to be taken again.
+		bool edge = sharp && brief < delta && transmittance > 0.5 && extinction * delta > 0.04 && briefs < MOST_BRIEFS;
+		if (edge) briefs++;
+		if (edge && stride == delta) {
+			stride = brief;
+			held = false;
+			continue;
+		}
+		vec3 source = vec3(0.0);
+		// What the media here scatter of the lamps' light, which reaches them all alike.
+		vec3 scatter = vec3(0.0);
+		// The part of it in media that spread light.
+		vec3 spreading = vec3(0.0);
+		for (uint remaining = filled; remaining != 0u; remaining &= remaining - 1u) {
+			uint volumeIndex = uint(findLSB(remaining));
 			Volume volume = pass.Volumes[volumeIndex];
-			float sky;
-			float density = DensityAt(volume, volumeIndex, point, lumpy, sky);
 			// The sun's march through this volume runs on even steps and is held
 			// for the odd one after, as local light is. A volume is one stretch
 			// of the ray, so the held value is always its own from the step before.
 			// Deep in the medium of a vortex the last one does.
 			if (((stepIndex & 1u) == 0u && (lumpy || volume.AxisY.w < 0.5)) || !(sunHeld[volumeIndex] >= 0.0))
 				sunHeld[volumeIndex] = hasDirectLight ? LightTransmittance(volume, volumeIndex, point) : 1.0;
-			extinction += volume.ExtinctionNoise.x * density;
-			vec3 scattered = volume.ColourDensity.rgb * density;
+			vec3 scattered = volume.ColourDensity.rgb * densities[volumeIndex];
 			scatter += scattered;
-			source += scattered * (pass.Ambient.rgb * sky + pass.Direct.rgb * sunHeld[volumeIndex]);
+			source += scattered * (pass.Ambient.rgb * skies[volumeIndex] + pass.Direct.rgb * sunHeld[volumeIndex]);
 			if (volume.Scatter.x > 0.0) {
 				spreading += scattered * volume.Scatter.x;
 				float through = sunHeld[volumeIndex];
@@ -140,13 +156,6 @@ void main() {
 			held = false;
 			along += stride;
 			stride = delta;
-			continue;
-		}
-		bool edge = sharp && brief < delta && transmittance > 0.5 && extinction * delta > 0.04 && briefs < MOST_BRIEFS;
-		if (edge) briefs++;
-		if (edge && stride == delta) {
-			stride = brief;
-			held = false;
 			continue;
 		}
 		if (!held || (stepIndex & 1u) == 0u) {

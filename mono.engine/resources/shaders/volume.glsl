@@ -246,16 +246,17 @@ float VortexMedium(Volume volume, uint index, vec3 world, bool lumpy, inout floa
 	float funnel = 0.0;
 	float lump = 0.0;
 	if (air.Funnel > 0.0) funnel = Eaten(air.Funnel, lumpy ? CarriedLumps(field, world, scale, seed) : 0.5, strength);
-	if (air.Lump > 0.0 && funnel < 1.0) {
+	// A funnel this thick hides the lump and its light, and a lump that is whole stays so whatever the noise.
+	if (air.Lump > 0.0 && funnel < 2.0 * LUMP_SHARE) {
 		float ragged = min(strength * 2.0, 0.8);
 		// Noise of two layers and two sizes keeps near its middle, so it is drawn out to deep hollows.
-		float torn = lumpy ? smoothstep(0.28, 0.7, CarriedLumps(field, world, scale * 0.3, seed)) : 0.5;
+		float torn = lumpy && air.Lump < 1.0 ? smoothstep(0.28, 0.7, CarriedLumps(field, world, scale * 0.3, seed)) : 0.5;
 		lump = LUMP_SHARE * Eaten(air.Lump, torn, ragged);
 		// The hollows lie deep in the smooth form of the lump. At its rim it is the storm cloud itself.
 		sky = mix(1.0, mix(1.3, 0.45, clamp(air.Lump / ragged, 0.0, 1.0)), air.Depth);
 	}
 	// The funnel stands in the light that comes in under the cloud.
-	if (funnel > lump) sky = mix(sky, mix(1.1, 0.55, air.Funnel), (funnel - lump) / funnel);
+	if (funnel > lump) sky = mix(sky, mix(1.1, 0.55, air.Funnel), smoothstep(LUMP_SHARE, 2.0 * LUMP_SHARE, funnel));
 	return max(funnel, lump);
 }
 
@@ -360,6 +361,8 @@ float LightTransmittance(Volume volume, uint volumeIndex, vec3 point) {
 			SmoothVortexMedium(volume, volumeIndex, shaded)
 			: DensityAt(volume, volumeIndex, shaded, true, sky, cache);
 		opticalDepth += density * (share.y - share.x) * along;
+		// No sun is left that a picture could show.
+		if (volume.ExtinctionNoise.x * opticalDepth > 7.0) return 0.0;
 	}
 	return open * exp(-volume.ExtinctionNoise.x * opticalDepth);
 }
