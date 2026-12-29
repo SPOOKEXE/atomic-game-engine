@@ -148,7 +148,12 @@ namespace engine::render {
 				const bool gone =
 					!entry.Held && (entry.State == Stage::Accepted ||
 									(entry.Shaded == Frame && AcceptsImpostorShade(entry.Match)));
-				if (same ? !gone : Frame < entry.Settled + IMPOSTOR_REST_FRAMES) return;
+				if (same && !gone) return;
+				if (!same && Frame < entry.Settled + IMPOSTOR_REST_FRAMES) {
+					// A still picture waits for it, or it would show the old texture for good.
+					Resting = true;
+					return;
+				}
 			}
 		}
 		// Two worlds that show one tree ask for one atlas.
