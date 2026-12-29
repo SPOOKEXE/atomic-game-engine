@@ -51,7 +51,7 @@ namespace engine::render {
 			bool Shared = false;
 			// Why it is refused. One that has it from the start is never made.
 			std::string Error = {};
-			// What `surfacePoint` is in it: whether it draws the plants of a scattered surface,
+			// What `surfacePoint` is in it: whether it draws the pieces of a scattered surface,
 			// one to a quad, and nothing else. See `SettleConstants`.
 			bool Points = false;
 			// Whether the rest is worth having without it. Its pipelines are then left null.

@@ -1,9 +1,9 @@
-// Finds every plant a stack of biomes grows on a mesh, once, and writes it down as a point. The
+// Finds every piece a stack of biomes grows on a mesh, once, and writes it down as a point. The
 // slices then draw a small quad for each point (`fin-corner.glsl`) and ask nothing about seats or
 // biomes, where `ReadScatter` alone has to look both up again for each pixel of each slice.
 //
 // Seats are the cells of `ScatterCells`, the same as there. A workgroup takes one triangle and one
-// plant and walks the cells within reach of the triangle's plane. A seat belongs to the triangle
+// piece and walks the cells within reach of the triangle's plane. A seat belongs to the triangle
 // that its foot on the skin lies in. The first run only counts, the second one writes.
 
 #include "engine-noise.glsl"
@@ -16,7 +16,7 @@ layout(set = 0, binding = 0) uniform sampler2D stack;
 layout(set = 0, binding = 1, std430) readonly buffer Vertices { uint words[]; } vertices;
 #endif
 layout(set = 0, binding = 2, std430) readonly buffer Indices { uint rows[]; } indices;
-// How many of each plant there are; the second run starts at where each one's begin.
+// How many of each piece there are; the second run starts at where each one's begin.
 layout(set = 1, binding = 0, std430) buffer Counts { uint rows[]; } counts;
 // `ScatterPoint` in ScatterPoints.hpp.
 layout(set = 1, binding = 1, std430) writeonly buffer Points { uvec4 rows[]; } points;
@@ -66,9 +66,9 @@ vec3 Barycentric(vec3 a, vec3 b, vec3 c, vec3 at) {
 	return vec3(1.0 - v - w, v, w);
 }
 
-// Whether a plant with the random numbers of its seat grows at a root, given turned in metres,
+// Whether a piece with the random numbers of its seat grows at a root, given turned in metres,
 // and how much of the place its biome has.
-bool Grows(ScatterPlant p, int biomes, int corners, vec3 root, vec3 cells, float up, float least, out float there) {
+bool Grows(ScatterPiece p, int biomes, int corners, vec3 root, vec3 cells, float up, float least, out float there) {
 	there = 1.0;
 	if (p.In >= 0) {
 		float own[SCATTER_MOST_BIOMES], left[SCATTER_MOST_BIOMES];
@@ -84,7 +84,7 @@ bool Grows(ScatterPlant p, int biomes, int corners, vec3 root, vec3 cells, float
 const float TUFT_NEAR = 0.55, TUFT_SPARE = 1.0;
 
 // Whether a tuft with its seat near the skin stands next to a foot. Everything is in spacings.
-bool HasTuft(ScatterPlant p, vec3 cell, vec3 foot, vec3 normal) {
+bool HasTuft(ScatterPiece p, vec3 cell, vec3 foot, vec3 normal) {
 	for (int at = 0; at < 27; at++) {
 		vec3 other = cell + vec3(at % 3, at / 3 % 3, at / 9) - 1.0;
 		vec3 to = other + 0.5 + (LookHash3(other) - 0.5) * ScatterStray(p) - foot;
@@ -94,19 +94,19 @@ bool HasTuft(ScatterPlant p, vec3 cell, vec3 foot, vec3 normal) {
 	return false;
 }
 
-ScatterPlant PlantAt(int index) {
-	int texel = SCATTER_PLANT + index * SCATTER_PLANT_TEXELS;
-	ScatterPlant p = ReadPlant(stack, texel, texelFetch(stack, ivec2(texel, 0), 0), job.Scale.w, 1.0);
+ScatterPiece PieceAt(int index) {
+	int texel = SCATTER_PIECE + index * SCATTER_PIECE_TEXELS;
+	ScatterPiece p = ReadPiece(stack, texel, texelFetch(stack, ivec2(texel, 0), 0), job.Scale.w, 1.0);
 	ReadShape(stack, texel, p);
 	return p;
 }
 
-// How dark it is under the plants that are taller than this one and near its root.
+// How dark it is under the pieces that are taller than this one and near its root.
 float ShadeAt(int before, int biomes, int corners, float seed, vec3 root, vec3 normal, float up, float tall) {
 	float most = 0.0;
 	for (int index = 0; index < before; index++) {
-		ScatterPlant p = PlantAt(index);
-		if (p.Kind == SCATTER_GRASS || p.Kind == SCATTER_SHINGLE) continue;
+		ScatterPiece p = PieceAt(index);
+		if (p.Shape == SHELL_SHAPE_TUFT || p.Shape == SHELL_SHAPE_SCALE) continue;
 		vec3 cells = ScatterCells(p, root, index, 0, seed), corner = floor(cells - 0.5);
 		for (int seat = 0; seat < corners; seat++) {
 			vec3 cell = corner + vec3(seat & 1, seat >> 1 & 1, seat >> 2 & 1);
@@ -118,7 +118,7 @@ float ShadeAt(int before, int biomes, int corners, float seed, vec3 root, vec3 n
 			if (close <= 0.0 || more.y > p.Density) continue;
 			float large = (1.0 - p.Uneven * 0.6 * more.x) * smoothstep(0.0, 0.12, close);
 			float reach = 0.4 * p.Width * p.Spacing * large, far = length(along) * p.Spacing;
-			if (tall * 0.5 >= p.Tall * large * (p.Kind == SCATTER_LEAVES ? 0.35 : 0.7)) continue;
+			if (tall * 0.5 >= p.Tall * large * (p.Shape == SHELL_SHAPE_RING ? 0.35 : 0.7)) continue;
 			float dark = 0.5 * (1.0 - smoothstep(reach * 0.35, reach * 1.45, far)), there;
 			if (dark <= most) continue;
 			if (Grows(p, biomes, corners, root + along * p.Spacing, cells + along, up, more.y, there)) most = dark;
@@ -141,12 +141,12 @@ void main() {
 	uint triangle = gl_WorkGroupID.x + gl_WorkGroupID.z * GROUPS_ACROSS;
 	if (triangle >= job.Triangles) return;
 	int index = int(gl_WorkGroupID.y);
-	ScatterPlant p = PlantAt(index);
+	ScatterPiece p = PieceAt(index);
 	if (p.Density <= 0.0 || p.Tall <= 0.0) return;
 	vec4 head = texelFetch(stack, ivec2(0, 0), 0), more_ = texelFetch(stack, ivec2(1, 0), 0);
 	int biomes = int(head.x), corners = int(more_.y);
 	float seed = more_.x;
-	bool grass = p.Kind == SCATTER_GRASS, shingle = p.Kind == SCATTER_SHINGLE;
+	bool tufted = p.Shape == SHELL_SHAPE_TUFT, scaled = p.Shape == SHELL_SHAPE_SCALE;
 
 	vec3 a, b, c, na, nb, nc;
 	uint first = job.FirstIndex + triangle * 3u;
@@ -162,9 +162,9 @@ void main() {
 	vec3 sides = abs(face);
 	int w = sides.x >= sides.y && sides.x >= sides.z ? 0 : sides.y >= sides.z ? 1 : 2, u = (w + 1) % 3, v = (w + 2) % 3;
 	// How far from the plane the middle of a cell may be whose seat still counts.
-	float depth = ((grass ? TUFT_SPARE : 0.75) + 0.5 * dot(sides, vec3(ScatterStray(p)))) / sides[w];
+	float depth = ((tufted ? TUFT_SPARE : 0.75) + 0.5 * dot(sides, vec3(ScatterStray(p)))) / sides[w];
 
-	for (int row = 0; row < (shingle ? int(p.Rows) : 1); row++) {
+	for (int row = 0; row < (scaled ? int(p.Rows) : 1); row++) {
 		vec3 shift = ScatterCells(p, vec3(0.0), index, row, seed), ca = a / p.Spacing + shift, cb = b / p.Spacing + shift, cc = c / p.Spacing + shift;
 		vec3 low = min(ca, min(cb, cc)), high = max(ca, max(cb, cc));
 		ivec2 least = ivec2(floor(vec2(low[u], low[v]) - 1.3)), most = ivec2(floor(vec2(high[u], high[v]) + 1.3));
@@ -190,10 +190,10 @@ void main() {
 				}
 				if (min(share.x, min(share.y, share.z)) < 0.0) continue;
 				float off = abs(dot(seat - foot, normal));
-				float close = 0.5 + (fract(more.z * 43.0) - 0.5) * (shingle ? 0.2 : 0.5) - off;
-				if (grass ? off > TUFT_SPARE : close <= 0.0) continue;
+				float close = 0.5 + (fract(more.z * 43.0) - 0.5) * (scaled ? 0.2 : 0.5) - off;
+				if (tufted ? off > TUFT_SPARE : close <= 0.0) continue;
 				// On skin that lies across the lattice the seats near it leave gaps.
-				if (grass && off > TUFT_NEAR && HasTuft(p, cell, foot, normal)) continue;
+				if (tufted && off > TUFT_NEAR && HasTuft(p, cell, foot, normal)) continue;
 
 				vec3 root = (foot - shift) * p.Spacing, rest = root * SHELL_TURN, stands = normal * SHELL_TURN;
 				float up = dot(stands, job.Up.xyz), level = stands.y, there;
@@ -205,20 +205,20 @@ void main() {
 					stands = Turned(back, stands);
 				}
 				if (!Grows(p, biomes, corners, root, foot, up, more.y, there)) continue;
-				// Tufts at the edge of their place are low, and plants that are nearly another
+				// Tufts at the edge of their place are low, and pieces that are nearly another
 				// part's are small, so that none is ever cut.
-				float large = grass ? (1.0 - p.Uneven * 0.5 * more.x) * mix(0.45, 1.0, there)
+				float large = tufted ? (1.0 - p.Uneven * 0.5 * more.x) * mix(0.45, 1.0, there)
 									: (1.0 - p.Uneven * 0.6 * more.x) * smoothstep(0.0, 0.12, close);
 				if (large < 0.05) continue;
 				uint slot = atomicAdd(counts.rows[index], 1u);
 				if (slot >= job.Capacity) continue;
 
-				// What stands over half of a plant leaves it in the dark.
+				// What stands over half of a piece leaves it in the dark.
 				float shade = ShadeAt(index, biomes, corners, seed, root, normal, up, p.Tall * large);
-				float spread, stalk, thin, reach = ScatterReach(p, spread, stalk, thin) * (grass ? 1.0 : large);
+				float spread, stalk, thin, reach = ScatterReach(p, spread, stalk, thin) * (tufted ? 1.0 : large);
 				// Which way it is turned. Shingles hang down the slope.
 				float turn = more.y / p.Density * 37.0;
-				if (shingle) {
+				if (scaled) {
 					vec3 right, ahead;
 					vec2 down = ScatterDown(normal, level, right, ahead), stray = fract(own * 7.0 + more).yz - 0.5;
 					vec2 way = down + stray * p.Lean * 1.6 + 1e-4;
@@ -227,7 +227,7 @@ void main() {
 				uint variant = uint(more.z * 97.0) % SCATTER_SHAPE_VARIANTS;
 				points.rows[slot * 2u] = uvec4(floatBitsToUint(rest), packSnorm2x16(Octahedral(stands)));
 				points.rows[slot * 2u + 1u] = uvec4(
-					(uint(index) * SCATTER_SHAPE_VARIANTS + variant) | (world ? 1u << 7 : 0u) | (grass ? 1u << 6 : 0u) | Byte(thin, 8) | uint(fract(turn) * 65535.0) << 16,
+					(uint(index) * SCATTER_SHAPE_VARIANTS + variant) | (world ? 1u << 7 : 0u) | (tufted ? 1u << 6 : 0u) | Byte(thin, 8) | uint(fract(turn) * 65535.0) << 16,
 					Byte(0.5 + (more.z - 0.5) * p.Vary * 0.7, 0) | Byte(mix(1.0, max(1.0 - shade, 0.15), head.w), 8) | Byte(p.Shine, 16),
 					packHalf2x16(vec2(reach, spread)),
 					packHalf2x16(vec2(p.Tall * large, stalk))

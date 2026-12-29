@@ -1271,6 +1271,15 @@ end
 declare extern type Enum_ShapeKind extends EnumItem with
 end
 
+declare extern type Enum_ShellMix extends EnumItem with
+end
+
+declare extern type Enum_ShellNoise extends EnumItem with
+end
+
+declare extern type Enum_ShellShape extends EnumItem with
+end
+
 declare extern type Enum_SizeConstraint extends EnumItem with
 end
 
@@ -2152,6 +2161,26 @@ declare Enum: {
 		Mesh: Enum_ShapeKind,
 		Capsule: Enum_ShapeKind,
 		PreciseConvexDecomposition: Enum_ShapeKind,
+	},
+	ShellMix: {
+		Inside: Enum_ShellMix,
+		Outside: Enum_ShellMix,
+		Joined: Enum_ShellMix,
+	},
+	ShellNoise: {
+		Smooth: Enum_ShellNoise,
+		Ridges: Enum_ShellNoise,
+		Cells: Enum_ShellNoise,
+		Spots: Enum_ShellNoise,
+		Everywhere: Enum_ShellNoise,
+	},
+	ShellShape: {
+		Tuft: Enum_ShellShape,
+		Ring: Enum_ShellShape,
+		Bloom: Enum_ShellShape,
+		Cap: Enum_ShellShape,
+		Dome: Enum_ShellShape,
+		Scale: Enum_ShellShape,
 	},
 	SizeConstraint: {
 		RelativeXY: Enum_SizeConstraint,
@@ -4568,21 +4597,28 @@ declare extern type MeshDeformer extends Instance with
 end
 
 declare extern type WeatherVortex extends Instance with
+	CloudBaseMetres: number
 	CoreRadiusMetres: number
 	CounterClockwise: boolean
 	DebrisDensity: number
+	DebrisHeightMetres: number
 	DowndraftMetresPerSecond: number
 	Enabled: boolean
 	Energy: number
+	FunnelFlare: number
 	GroundFriction: number
 	Humidity: number
 	InflowMetresPerSecond: number
 	InfluenceRadiusMetres: number
+	LeanMetres: Vector3
 	LifecycleSeconds: number
 	OriginMetres: Vector3
 	OriginSeconds: number
 	OutflowMetresPerSecond: number
 	PressureDropHectopascals: number
+	SuctionStrength: number
+	SuctionVortices: number
+	SwayMetres: number
 	TangentialMetresPerSecond: number
 	Tightness: number
 	TopHeightMetres: number
@@ -6598,7 +6634,7 @@ export type ScatterBiome = {
 	Name: string,
 	In: string?,
 	-- Smooth patches, winding paths, a patchwork, round spots, or all the ground.
-	Noise: "smooth" | "ridges" | "cells" | "spots" | "everywhere",
+	Noise: Enum_ShellNoise,
 	-- How wide its patches are, in sizes.
 	Size: number,
 	-- How many finer noises are laid over it.
@@ -6614,7 +6650,7 @@ export type ScatterBiome = {
 	-- How far it thins out at its edge.
 	Edge: number,
 	-- It lies inside the one it is in, takes what is outside it, or joins it.
-	Mix: "inside" | "outside" | "joined",
+	Mix: Enum_ShellMix,
 	-- How much of its ground the biomes before it lose.
 	Claim: number,
 	-- 1 only where the skin faces up, -1 only below, 0 anywhere.
@@ -6623,9 +6659,9 @@ export type ScatterBiome = {
 	Scale: number,
 	-- How dense everything in it stands.
 	Amount: number,
-	-- How tall its plants are.
+	-- How tall its pieces are.
 	Tall: number,
-	-- Multiplies the colours of its plants.
+	-- Multiplies the colours of its pieces.
 	Tint: Color3,
 	-- The colour of its ground.
 	Ground: Color3,
@@ -6634,11 +6670,11 @@ export type ScatterBiome = {
 	-- 0 leaves it out with all that is in it.
 	Show: boolean,
 }
-export type ScatterPlant = {
+export type ScatterPiece = {
 	Name: string,
 	In: string?,
-	-- Tufts of grass, rings of leaves, flowers, mushrooms, round things, or leaves that lie like shingles.
-	Kind: "grass" | "leaves" | "flower" | "mushroom" | "round" | "shingle",
+	-- A tuft of blades, a ring of leaves, a bloom on a stalk, a cap on a stem, a dome, or scales that lie over one another.
+	Shape: Enum_ShellShape,
 	-- How far one is from the next, in sizes.
 	Spacing: number,
 	-- The share of places that hold one.
@@ -6657,11 +6693,11 @@ export type ScatterPlant = {
 	Lean: number,
 	-- Blades across a tuft, leaves in a ring or petals.
 	Count: number,
-	-- Rings of leaves or petals over one another.
+	-- Rings of leaves or petals, or layers of scales, over one another.
 	Rows: number,
 	-- How wide a leaf, petal or blade is for its length.
 	Leaf: number,
-	-- 0 round ends, 1 sharp ones. Of a mushroom, how steep the cap is.
+	-- 0 round ends, 1 sharp ones. Of a cap, how steep it is.
 	Point: number,
 	-- -1 leaves droop, 0 they arch, 1 they rise to their ends.
 	Cup: number,
@@ -6669,15 +6705,15 @@ export type ScatterPlant = {
 	Stem: number,
 	-- The share of the height the bloom or the cap takes.
 	Head: number,
-	-- How strong the veins of a leaf, the spots of a cap or the lumps of a round thing are.
+	-- How strong the veins of a leaf, the spots of a cap or the lumps of a dome are.
 	Spots: number,
 	-- At the foot of a blade, the heart of a leaf or the rim of a cap.
 	Root: Color3,
 	-- And at the end or the top.
 	Tip: Color3,
-	-- The heart of a flower and the spots of a cap.
+	-- The heart of a bloom and the spots of a cap.
 	Heart: Color3,
-	-- The stalk of a flower or a mushroom.
+	-- The stalk of a bloom or a cap.
 	Stalk: Color3,
 	-- How much they differ in brightness.
 	Vary: number,
@@ -6690,7 +6726,7 @@ export type ScatterPlant = {
 }
 export type ScatterStack = {
 	Biomes: { ScatterBiome },
-	Plants: { ScatterPlant },
+	Pieces: { ScatterPiece },
 	-- Seen from close by; far off it takes fewer.
 	Layers: number,
 	-- 1 far apart at the ground and close at the tops, -1 the other way.
@@ -6699,68 +6735,68 @@ export type ScatterStack = {
 	Fins: number,
 	-- Another number is another place of the same kind.
 	Seed: number,
-	-- How dark it is under plants and between them.
+	-- How dark it is under pieces and between them.
 	Shade: number,
 }
 export type ScatterBiomeInput = {
 	Name: string,
 	In: string?,
-	Noise: ("smooth" | "ridges" | "cells" | "spots" | "everywhere")?,
-	Size: (number)?,
-	Detail: (number)?,
-	Rough: (number)?,
-	Warp: (number)?,
-	Seed: (number)?,
-	Cover: (number)?,
-	Edge: (number)?,
-	Mix: ("inside" | "outside" | "joined")?,
-	Claim: (number)?,
-	Facing: (number)?,
-	Scale: (number)?,
-	Amount: (number)?,
-	Tall: (number)?,
-	Tint: (Color3)?,
-	Ground: (Color3)?,
-	GroundAmount: (number)?,
-	Show: (boolean)?,
+	Noise: Enum_ShellNoise?,
+	Size: number?,
+	Detail: number?,
+	Rough: number?,
+	Warp: number?,
+	Seed: number?,
+	Cover: number?,
+	Edge: number?,
+	Mix: Enum_ShellMix?,
+	Claim: number?,
+	Facing: number?,
+	Scale: number?,
+	Amount: number?,
+	Tall: number?,
+	Tint: Color3?,
+	Ground: Color3?,
+	GroundAmount: number?,
+	Show: boolean?,
 }
-export type ScatterPlantInput = {
+export type ScatterPieceInput = {
 	Name: string,
 	In: string?,
-	Kind: ("grass" | "leaves" | "flower" | "mushroom" | "round" | "shingle")?,
-	Spacing: (number)?,
-	Density: (number)?,
-	Gather: (number)?,
-	Scatter: (number)?,
-	Width: (number)?,
-	Height: (number)?,
-	Uneven: (number)?,
-	Lean: (number)?,
-	Count: (number)?,
-	Rows: (number)?,
-	Leaf: (number)?,
-	Point: (number)?,
-	Cup: (number)?,
-	Stem: (number)?,
-	Head: (number)?,
-	Spots: (number)?,
-	Root: (Color3)?,
-	Tip: (Color3)?,
-	Heart: (Color3)?,
-	Stalk: (Color3)?,
-	Vary: (number)?,
-	Shine: (number)?,
-	Picture: (number)?,
-	Show: (boolean)?,
+	Shape: Enum_ShellShape?,
+	Spacing: number?,
+	Density: number?,
+	Gather: number?,
+	Scatter: number?,
+	Width: number?,
+	Height: number?,
+	Uneven: number?,
+	Lean: number?,
+	Count: number?,
+	Rows: number?,
+	Leaf: number?,
+	Point: number?,
+	Cup: number?,
+	Stem: number?,
+	Head: number?,
+	Spots: number?,
+	Root: Color3?,
+	Tip: Color3?,
+	Heart: Color3?,
+	Stalk: Color3?,
+	Vary: number?,
+	Shine: number?,
+	Picture: number?,
+	Show: boolean?,
 }
 export type ScatterStackInput = {
 	Biomes: { ScatterBiomeInput }?,
-	Plants: { ScatterPlantInput }?,
-	Layers: (number)?,
-	LayerCurve: (number)?,
-	Fins: (number)?,
-	Seed: (number)?,
-	Shade: (number)?,
+	Pieces: { ScatterPieceInput }?,
+	Layers: number?,
+	LayerCurve: number?,
+	Fins: number?,
+	Seed: number?,
+	Shade: number?,
 }
 export type ScatterPreset = { Name: string, Size: number, Height: number }
 export type ScatterAddOptions = { Name: string?, In: string?, Scale: number?, Amount: number? }
@@ -6775,7 +6811,7 @@ declare extern type ScatterService with
 	-- Its text, for `material:SetMaterialTexture("scatter", text)`.
 	function Write(self, stack: string | ScatterStack | ScatterStackInput): string
 	-- `stack` with `other` put in it as one biome that holds the rest: a small world of its own
-	-- inside the biome `In`, at `Scale`, with `Amount` of its plants.
+	-- inside the biome `In`, at `Scale`, with `Amount` of its pieces.
 	function Add(
 		self,
 		stack: string | ScatterStack | ScatterStackInput,

@@ -436,8 +436,8 @@ namespace engine::render {
 			return result;
 		}
 		std::string declared;
-		// Whether the program is the one for plants found ahead; see `ShaderBuild::Program`.
-		// The other is how much further off than its quad the plant is there, as a share of the distance.
+		// Whether the program is the one for pieces found ahead; see `ShaderBuild::Program`.
+		// The other is how much further off than its quad the piece is there, as a share of the distance.
 		if (layout.Shells.Points)
 			declared +=
 				"layout(constant_id = 0) const bool surfacePoint = false;\nfloat surfaceFarther = 0.0;\n";

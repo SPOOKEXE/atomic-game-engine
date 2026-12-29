@@ -1062,6 +1062,9 @@ declare namespace Enum {
 	interface ScrollingDirection extends EnumItem { readonly __enum: "ScrollingDirection"; }
 	interface ServiceScope extends EnumItem { readonly __enum: "ServiceScope"; }
 	interface ShapeKind extends EnumItem { readonly __enum: "ShapeKind"; }
+	interface ShellMix extends EnumItem { readonly __enum: "ShellMix"; }
+	interface ShellNoise extends EnumItem { readonly __enum: "ShellNoise"; }
+	interface ShellShape extends EnumItem { readonly __enum: "ShellShape"; }
 	interface SizeConstraint extends EnumItem { readonly __enum: "SizeConstraint"; }
 	interface SizeLimitMode extends EnumItem { readonly __enum: "SizeLimitMode"; }
 	interface SkyboxComputeShader extends EnumItem { readonly __enum: "SkyboxComputeShader"; }
@@ -1845,6 +1848,26 @@ declare namespace Enum {
 		readonly Mesh: ShapeKind;
 		readonly Capsule: ShapeKind;
 		readonly PreciseConvexDecomposition: ShapeKind;
+	};
+	const ShellMix: {
+		readonly Inside: ShellMix;
+		readonly Outside: ShellMix;
+		readonly Joined: ShellMix;
+	};
+	const ShellNoise: {
+		readonly Smooth: ShellNoise;
+		readonly Ridges: ShellNoise;
+		readonly Cells: ShellNoise;
+		readonly Spots: ShellNoise;
+		readonly Everywhere: ShellNoise;
+	};
+	const ShellShape: {
+		readonly Tuft: ShellShape;
+		readonly Ring: ShellShape;
+		readonly Bloom: ShellShape;
+		readonly Cap: ShellShape;
+		readonly Dome: ShellShape;
+		readonly Scale: ShellShape;
 	};
 	const SizeConstraint: {
 		readonly RelativeXY: SizeConstraint;
@@ -4223,21 +4246,28 @@ declare interface MeshDeformer extends Instance {
 }
 
 declare interface WeatherVortex extends Instance {
+	CloudBaseMetres: number;
 	CoreRadiusMetres: number;
 	CounterClockwise: boolean;
 	DebrisDensity: number;
+	DebrisHeightMetres: number;
 	DowndraftMetresPerSecond: number;
 	Enabled: boolean;
 	Energy: number;
+	FunnelFlare: number;
 	GroundFriction: number;
 	Humidity: number;
 	InflowMetresPerSecond: number;
 	InfluenceRadiusMetres: number;
+	LeanMetres: Vector3;
 	LifecycleSeconds: number;
 	OriginMetres: Vector3;
 	OriginSeconds: number;
 	OutflowMetresPerSecond: number;
 	PressureDropHectopascals: number;
+	SuctionStrength: number;
+	SuctionVortices: number;
+	SwayMetres: number;
 	TangentialMetresPerSecond: number;
 	Tightness: number;
 	TopHeightMetres: number;
@@ -6147,7 +6177,7 @@ interface ScatterBiome {
 	Name: string;
 	In?: string;
 	// Smooth patches, winding paths, a patchwork, round spots, or all the ground.
-	Noise: "smooth" | "ridges" | "cells" | "spots" | "everywhere";
+	Noise: Enum.ShellNoise;
 	// How wide its patches are, in sizes.
 	Size: number;
 	// How many finer noises are laid over it.
@@ -6163,7 +6193,7 @@ interface ScatterBiome {
 	// How far it thins out at its edge.
 	Edge: number;
 	// It lies inside the one it is in, takes what is outside it, or joins it.
-	Mix: "inside" | "outside" | "joined";
+	Mix: Enum.ShellMix;
 	// How much of its ground the biomes before it lose.
 	Claim: number;
 	// 1 only where the skin faces up, -1 only below, 0 anywhere.
@@ -6172,9 +6202,9 @@ interface ScatterBiome {
 	Scale: number;
 	// How dense everything in it stands.
 	Amount: number;
-	// How tall its plants are.
+	// How tall its pieces are.
 	Tall: number;
-	// Multiplies the colours of its plants.
+	// Multiplies the colours of its pieces.
 	Tint: Color3;
 	// The colour of its ground.
 	Ground: Color3;
@@ -6183,11 +6213,11 @@ interface ScatterBiome {
 	// 0 leaves it out with all that is in it.
 	Show: boolean;
 }
-interface ScatterPlant {
+interface ScatterPiece {
 	Name: string;
 	In?: string;
-	// Tufts of grass, rings of leaves, flowers, mushrooms, round things, or leaves that lie like shingles.
-	Kind: "grass" | "leaves" | "flower" | "mushroom" | "round" | "shingle";
+	// A tuft of blades, a ring of leaves, a bloom on a stalk, a cap on a stem, a dome, or scales that lie over one another.
+	Shape: Enum.ShellShape;
 	// How far one is from the next, in sizes.
 	Spacing: number;
 	// The share of places that hold one.
@@ -6206,11 +6236,11 @@ interface ScatterPlant {
 	Lean: number;
 	// Blades across a tuft, leaves in a ring or petals.
 	Count: number;
-	// Rings of leaves or petals over one another.
+	// Rings of leaves or petals, or layers of scales, over one another.
 	Rows: number;
 	// How wide a leaf, petal or blade is for its length.
 	Leaf: number;
-	// 0 round ends, 1 sharp ones. Of a mushroom, how steep the cap is.
+	// 0 round ends, 1 sharp ones. Of a cap, how steep it is.
 	Point: number;
 	// -1 leaves droop, 0 they arch, 1 they rise to their ends.
 	Cup: number;
@@ -6218,15 +6248,15 @@ interface ScatterPlant {
 	Stem: number;
 	// The share of the height the bloom or the cap takes.
 	Head: number;
-	// How strong the veins of a leaf, the spots of a cap or the lumps of a round thing are.
+	// How strong the veins of a leaf, the spots of a cap or the lumps of a dome are.
 	Spots: number;
 	// At the foot of a blade, the heart of a leaf or the rim of a cap.
 	Root: Color3;
 	// And at the end or the top.
 	Tip: Color3;
-	// The heart of a flower and the spots of a cap.
+	// The heart of a bloom and the spots of a cap.
 	Heart: Color3;
-	// The stalk of a flower or a mushroom.
+	// The stalk of a bloom or a cap.
 	Stalk: Color3;
 	// How much they differ in brightness.
 	Vary: number;
@@ -6239,7 +6269,7 @@ interface ScatterPlant {
 }
 interface ScatterStack {
 	Biomes: ScatterBiome[];
-	Plants: ScatterPlant[];
+	Pieces: ScatterPiece[];
 	// Seen from close by; far off it takes fewer.
 	Layers: number;
 	// 1 far apart at the ground and close at the tops, -1 the other way.
@@ -6248,13 +6278,13 @@ interface ScatterStack {
 	Fins: number;
 	// Another number is another place of the same kind.
 	Seed: number;
-	// How dark it is under plants and between them.
+	// How dark it is under pieces and between them.
 	Shade: number;
 }
 interface ScatterBiomeInput {
 	Name: string;
 	In?: string;
-	Noise?: "smooth" | "ridges" | "cells" | "spots" | "everywhere";
+	Noise?: Enum.ShellNoise;
 	Size?: number;
 	Detail?: number;
 	Rough?: number;
@@ -6262,7 +6292,7 @@ interface ScatterBiomeInput {
 	Seed?: number;
 	Cover?: number;
 	Edge?: number;
-	Mix?: "inside" | "outside" | "joined";
+	Mix?: Enum.ShellMix;
 	Claim?: number;
 	Facing?: number;
 	Scale?: number;
@@ -6273,10 +6303,10 @@ interface ScatterBiomeInput {
 	GroundAmount?: number;
 	Show?: boolean;
 }
-interface ScatterPlantInput {
+interface ScatterPieceInput {
 	Name: string;
 	In?: string;
-	Kind?: "grass" | "leaves" | "flower" | "mushroom" | "round" | "shingle";
+	Shape?: Enum.ShellShape;
 	Spacing?: number;
 	Density?: number;
 	Gather?: number;
@@ -6304,7 +6334,7 @@ interface ScatterPlantInput {
 }
 interface ScatterStackInput {
 	Biomes?: ScatterBiomeInput[];
-	Plants?: ScatterPlantInput[];
+	Pieces?: ScatterPieceInput[];
 	Layers?: number;
 	LayerCurve?: number;
 	Fins?: number;

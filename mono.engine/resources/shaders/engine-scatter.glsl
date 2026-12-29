@@ -1,10 +1,10 @@
-// engine/scatter: the plants of a stack of biomes, as things cut into the slices of
+// engine/scatter: the pieces of a stack of biomes, as things cut into the slices of
 // `engine/shell`. `scene/materials/ScatterStyle.hpp` says what each number does; its packer
-// writes the texels read here, plants sorted by height and hidden ones left out.
+// writes the texels read here, pieces sorted by height and hidden ones left out.
 //
-// A plant is asked for by its shape first, which is cheap and mostly says no. Only a place that
-// something covers reads the biomes, and at the plant's root, so an edge never cuts a plant.
-// Everything but grass is a height over the ground: a slice shows it where it lies within one
+// A piece is asked for by its shape first, which is cheap and mostly says no. Only a place that
+// something covers reads the biomes, and at the piece's root, so an edge never cuts a piece.
+// Everything but a tuft is a height over the ground: a slice shows it where it lies within one
 // gap below the slice, which leaves no steps to a slanted eye, and its normal is worked out.
 //
 // A driver pastes every call in and unrolls every loop whose end it knows, and then takes minutes
@@ -13,9 +13,9 @@
 
 #include "engine-scatter-shape.glsl"
 
-// How much of a plant is told apart. Finer than a pixel and a half it is a colour on the ground.
-float ScatterSeen(ScatterPlant p, float pixel) {
-	float feature = p.Kind == SCATTER_GRASS ? p.Spacing / p.Count * 1.4 : p.Spacing * p.Width * 0.5;
+// How much of a piece is told apart. Finer than a pixel and a half it is a colour on the ground.
+float ScatterSeen(ScatterPiece p, float pixel) {
+	float feature = p.Shape == SHELL_SHAPE_TUFT ? p.Spacing / p.Count * 1.4 : p.Spacing * p.Width * 0.5;
 	return 1.0 - smoothstep(0.35, 0.9, pixel / feature);
 }
 
@@ -24,7 +24,7 @@ float ScatterGap(Shell k, float most) {
 	return k.Height / clamp(k.Height / max(k.Pixel, 1e-6) / 1.5, 1.0, most);
 }
 
-// Whether the engine draws each plant of this part by itself, found ahead by `scatter-points.glsl`.
+// Whether the engine draws each piece of this part by itself, found ahead by `scatter-points.glsl`.
 // It does so for a surface with `#pragma points` once it knows them all.
 bool ScatterPointed() {
 	return lighting.ParameterState.w > 0.5;
@@ -49,31 +49,31 @@ bool ReadScatterBlade(sampler2D shape, int row, int fine, int level, vec4 tuft, 
 	return length(off) <= 0.62 * thick * pow(1.0 - along, 0.7);
 }
 
-// The one plant a small quad is of, out of the pictures `scatter-shapes.comp` baked: where
+// The one piece a small quad is of, out of the pictures `scatter-shapes.comp` baked: where
 // `surfacePoint` is set the two textures of the material hold those. It goes down the line of sight
-// through the slices the quad stands for. `seat` and `own` are what `PlacePlant` in fin-corner.glsl put
+// through the slices the quad stands for. `seat` and `own` are what `PlacePiece` in fin-corner.glsl put
 // into the vertex channels 2 and 3. `farther` is how much more than the quad's the distance is for each
-// height of the plant further down, and then for what was found.
+// height of the piece further down, and then for what was found.
 Scattered ReadScatterPoint(sampler2D shape, sampler2D look, Shell k, vec4 seat, vec4 own, inout float farther) {
 	Scattered made = Scattered(false, vec3(0.0), vec3(0.0), 0.0, 1.0, vec4(0.0));
 	ivec2 size = textureSize(shape, 0);
 	int tile = size.x / int(SCATTER_SHAPE_LAYERS), row = int(seat.w);
 	vec2 tiles = vec2(SCATTER_SHAPE_LAYERS, size.y / tile);
-	bool grass = own.z < 0.0;
+	bool tufted = own.z < 0.0;
 	float gap = floor(abs(own.w)) / 4000.0;
 	// Coarse where texels are fine, and where slices stand further apart than the baked ones reach.
 	vec2 x = dFdx(seat.xy), y = dFdy(seat.xy);
 	float texels = 0.5 * log2(max(min(dot(x, x), dot(y, y)), 1e-10)) + log2(float(tile) * 0.5);
-	float apart = grass ? 0.0 : ceil(log2(gap * SCATTER_SHAPE_LAYERS / SCATTER_SHAPE_DEEP));
+	float apart = tufted ? 0.0 : ceil(log2(gap * SCATTER_SHAPE_LAYERS / SCATTER_SHAPE_DEEP));
 	int level = int(clamp(max(floor(texels + 0.5), apart), 0.0, SCATTER_SHAPE_LEVELS - 1.0));
 	float step_ = exp2(float(level)), edge = step_ / float(tile);
-	vec4 tuft = grass ? texelFetch(shape, ivec2(tile + tile / 2, row * tile + tile / 2), 0) : vec4(0.0);
+	vec4 tuft = tufted ? texelFetch(shape, ivec2(tile + tile / 2, row * tile + tile / 2), 0) : vec4(0.0);
 
 	vec2 at = seat.xy, uv = vec2(0.0);
 	vec4 cut = vec4(0.0);
 	float rise = seat.z, spread = 1.0;
 	for (int slice = own.w < 0.0 ? int(SCATTER_SLICES) - 1 : 0; slice < int(SCATTER_SLICES) && rise >= 0.0; slice++) {
-		if (grass) {
+		if (tufted) {
 			// Blades fall apart from the tuft's middle as they rise. Back at their roots.
 			float fall = tuft.z * 4.0;
 			spread = 1.0 + fall * rise * rise;
@@ -82,7 +82,7 @@ Scattered ReadScatterPoint(sampler2D shape, sampler2D look, Shell k, vec4 seat, 
 			float layer = min(rise * SCATTER_SHAPE_LAYERS, SCATTER_SHAPE_LAYERS - 1e-3);
 			uv = (vec2(floor(layer), row) + clamp(at * 0.5 + 0.5, edge, 1.0 - edge)) / tiles;
 			cut = textureLod(shape, uv, float(level));
-			// All times how much of the texel the plant covers. `x` is up to where it does in this layer.
+			// All times how much of the texel the piece covers. `x` is up to where it does in this layer.
 			made.Hit = cut.a >= 0.5 && fract(layer / step_) * cut.a <= cut.x + 0.02;
 		}
 		if (made.Hit) break;
@@ -94,7 +94,7 @@ Scattered ReadScatterPoint(sampler2D shape, sampler2D look, Shell k, vec4 seat, 
 
 	vec2 slope;
 	vec4 worn;
-	if (grass) {
+	if (tufted) {
 		float far = length(at) * (1.0 + tuft.z * 4.0) * tuft.w;
 		worn = textureLod(look, vec2(clamp(rise / max(cut.w, 1e-3), 0.02, 0.98), float(row) + 0.5) / tiles, 0.0);
 		worn.rgb *= sqrt(0.75 + 0.5 * cut.z);
@@ -117,18 +117,18 @@ Scattered ReadScatterPoint(sampler2D shape, sampler2D look, Shell k, vec4 seat, 
 	return made;
 }
 
-// The plants and the ground at a fragment. `base` is how high above the skin their feet are, metres,
+// The pieces and the ground at a fragment. `base` is how high above the skin their feet are, metres,
 // `up` how far the skin faces up. `pictures` is a sheet of four by four, or unbound. With `pointed`
-// the plants are drawn by themselves, and this is the skin under them.
+// the pieces are drawn by themselves, and this is the skin under them.
 Scattered ReadScatter(sampler2D from, sampler2D pictures, bool pictured, Shell k, float size, float base, float up, bool pointed) {
 	Scattered made = Scattered(false, vec3(0.0), vec3(0.0), 0.0, 1.0, vec4(0.0));
 	vec4 head = texelFetch(from, ivec2(0, 0), 0);
-	int biomes = int(head.x), plants = int(head.y);
+	int biomes = int(head.x), pieces = int(head.y);
 	vec4 more_ = texelFetch(from, ivec2(1, 0), 0);
 	float seed = more_.x;
 	int corners = int(more_.y);
 	float h = k.S * k.Height - base;
-	// Under the feet of the plants there is only the colour they have from far off.
+	// Under the feet of the pieces there is only the colour they have from far off.
 	bool under = h < -1e-5;
 	float room = max(k.Height - base, 1e-5);
 	float gap = ScatterGap(k, head.z);
@@ -148,34 +148,34 @@ Scattered ReadScatter(sampler2D from, sampler2D pictures, bool pictured, Shell k
 	float shade = 1.0, best = -1.0;
 	vec4 speck = vec4(0.0);
 	vec3 other = vec3(0.0);
-	// First every seat near this place is noted, a bit for each, and only then are plants worked
+	// First every seat near this place is noted, a bit for each, and only then are pieces worked
 	// out, one noted seat after another. Pixels are shaded in batches that wait for one another, so
-	// a plant worked out inside the search would cost as if every seat had one.
+	// a piece worked out inside the search would cost as if every seat had one.
 	uvec4 near = uvec4(0u);
 	uvec2 whose = uvec2(0u);
 	int sets = 0;
-	for (int index = 0; index < plants && sets < 16; index++) {
-		int texel = SCATTER_PLANT + index * SCATTER_PLANT_TEXELS;
+	for (int index = 0; index < pieces && sets < 16; index++) {
+		int texel = SCATTER_PIECE + index * SCATTER_PIECE_TEXELS;
 		vec4 first = texelFetch(from, ivec2(texel, 0), 0);
 		// They come tallest first, so none after this one reaches here either.
 		if (h > first.y * room) break;
-		ScatterPlant p = ReadPlant(from, texel, first, size, room);
-		bool grass = p.Kind == SCATTER_GRASS, shingle = p.Kind == SCATTER_SHINGLE;
+		ScatterPiece p = ReadPiece(from, texel, first, size, room);
+		bool tufted = p.Shape == SHELL_SHAPE_TUFT, scaled = p.Shape == SHELL_SHAPE_SCALE;
 		float seen = ScatterSeen(p, k.Pixel);
-		if (skin && (seen < 1.0 || grass || shingle)) {
+		if (skin && (seen < 1.0 || tufted || scaled)) {
 			ReadShape(from, texel, p);
 			float there = p.In >= 0 ? here[p.In] : 1.0;
-			float covers = clamp(p.Density * there * (grass || shingle ? 1.0 : p.Width * p.Width * 0.5), 0.0, 1.0);
-			if (grass || shingle || pointed) shade *= 1.0 - covers * seen * 0.55;
-			if (grass || shingle) {
+			float covers = clamp(p.Density * there * (tufted || scaled ? 1.0 : p.Width * p.Width * 0.5), 0.0, 1.0);
+			if (tufted || scaled || pointed) shade *= 1.0 - covers * seen * 0.55;
+			if (tufted || scaled) {
 				made.Ground = mix(made.Ground, vec4(p.Root, 1.0), covers * seen * 0.8);
 			}
 			made.Ground = mix(made.Ground, vec4(mix(p.Root, p.Tip, 0.55), 1.0), covers * (1.0 - seen));
 		}
-		// Plants drawn by themselves cover the skin, and what is seen between them needs no more.
+		// Pieces drawn by themselves cover the skin, and what is seen between them needs no more.
 		if (under || seen <= 0.02 || pointed) continue;
 		// Shingles lie over one another, so they have a set of seats for each row.
-		for (int row = 0; row < (shingle ? int(p.Rows) : 1) && sets < 16; row++) {
+		for (int row = 0; row < (scaled ? int(p.Rows) : 1) && sets < 16; row++) {
 			vec3 cells = ScatterCells(p, foot, index, row, seed), corner = floor(cells - 0.5);
 			float nearest = 1e9;
 			uint found = 0u;
@@ -183,22 +183,22 @@ Scattered ReadScatter(sampler2D from, sampler2D pictures, bool pictured, Shell k
 				vec3 cell = corner + vec3(seat & 1, seat >> 1 & 1, seat >> 2 & 1);
 				vec3 to = cell + 0.5 + (LookHash3(cell) - 0.5) * ScatterStray(p) - cells;
 				float off = dot(to, normal), far = dot(to, to) - off * off;
-				if (grass) {
+				if (tufted) {
 					// Grass is of its nearest tuft.
 					far += off * off * 0.4;
 					if (far < nearest) found = 1u << seat;
 					nearest = min(nearest, far);
-				} else if (far < 0.36 * p.Width * p.Width * (shingle ? 2.73 : 1.0) && abs(off) < 0.75) {
+				} else if (far < 0.36 * p.Width * p.Width * (scaled ? 2.73 : 1.0) && abs(off) < 0.75) {
 					found |= 1u << seat;
 				}
 			}
 			near[sets >> 2] |= found << (sets & 3) * 8;
 			whose[sets >> 3] |= uint(index) << (sets & 7) * 4;
-			// Which row it is follows from how many sets before it are of the same plant.
+			// Which row it is follows from how many sets before it are of the same piece.
 			sets++;
 		}
 	}
-	// The plant that shades this place most. Whether it grows is asked at the end: a slice with
+	// The piece that shades this place most. Whether it grows is asked at the end: a slice with
 	// nothing on it needs no shade.
 	float over = 0.0, overLeast = 0.0;
 	vec3 overRoot = vec3(0.0);
@@ -213,9 +213,9 @@ Scattered ReadScatter(sampler2D from, sampler2D pictures, bool pictured, Shell k
 		int set = word * 4 + (bit >> 3), seat = bit & 7;
 		int index = int(whose[set >> 3] >> (set & 7) * 4 & 15u), row = 0;
 		while (row < 3 && set - row > 0 && int(whose[set - row - 1 >> 3] >> (set - row - 1 & 7) * 4 & 15u) == index) row++;
-		int texel = SCATTER_PLANT + index * SCATTER_PLANT_TEXELS;
-		ScatterPlant p = ReadPlant(from, texel, texelFetch(from, ivec2(texel, 0), 0), size, room);
-		bool grass = p.Kind == SCATTER_GRASS, shingle = p.Kind == SCATTER_SHINGLE;
+		int texel = SCATTER_PIECE + index * SCATTER_PIECE_TEXELS;
+		ScatterPiece p = ReadPiece(from, texel, texelFetch(from, ivec2(texel, 0), 0), size, room);
+		bool tufted = p.Shape == SHELL_SHAPE_TUFT, scaled = p.Shape == SHELL_SHAPE_SCALE;
 
 		vec3 cells = ScatterCells(p, foot, index, row, seed);
 		vec3 cell = floor(cells - 0.5) + vec3(seat & 1, seat >> 1 & 1, seat >> 2 & 1);
@@ -225,10 +225,10 @@ Scattered ReadScatter(sampler2D from, sampler2D pictures, bool pictured, Shell k
 		along -= normal * off;
 		// Every seat has its own distance from the skin at which it still grows. They are
 		// spread so that skin between two sheets of seats has as many as skin along one.
-		float close = 0.5 + (fract(more.z * 43.0) - 0.5) * (shingle ? 0.2 : 0.5) - abs(off);
-		if ((!grass && close <= 0.0) || more.y > p.Density) continue;
+		float close = 0.5 + (fract(more.z * 43.0) - 0.5) * (scaled ? 0.2 : 0.5) - abs(off);
+		if ((!tufted && close <= 0.0) || more.y > p.Density) continue;
 		float tall = p.Tall, reach = 0.0, far = length(along) * p.Spacing;
-		if (grass) {
+		if (tufted) {
 			if (best >= h + gap) continue;
 			tall *= 1.0 - p.Uneven * 0.5 * more.x;
 			// Blades have not fallen further apart than this at the slice.
@@ -237,13 +237,13 @@ Scattered ReadScatter(sampler2D from, sampler2D pictures, bool pictured, Shell k
 		} else {
 			// Those that are nearly another part's are small, so that none is ever cut.
 			float large = (1.0 - p.Uneven * 0.6 * more.x) * smoothstep(0.0, 0.12, close);
-			reach = (shingle ? 0.66 : 0.4) * p.Width * p.Spacing * large;
+			reach = (scaled ? 0.66 : 0.4) * p.Width * p.Spacing * large;
 			tall *= large;
 			if (far > reach * 1.5 || h > tall * 1.2) continue;
 		}
 		ReadShape(from, texel, p);
 		ScatterTop top;
-		if (grass) {
+		if (tufted) {
 			top = ScatterBlade(p, foot, along * p.Spacing, normal, tall, more.z, h, gap);
 		} else {
 			vec2 at = -vec2(dot(along, right), dot(along, ahead)) * p.Spacing;
@@ -251,7 +251,7 @@ Scattered ReadScatter(sampler2D from, sampler2D pictures, bool pictured, Shell k
 		}
 		if (top.Z < 0.0) {
 			// What it stands over is in its shade, whether the slice meets it or not.
-			if (grass || shingle || h >= tall * (p.Kind == SCATTER_LEAVES ? 0.35 : 0.7)) continue;
+			if (tufted || scaled || h >= tall * (p.Shape == SHELL_SHAPE_RING ? 0.35 : 0.7)) continue;
 			float dark = 0.5 * (1.0 - smoothstep(reach * 0.35, reach * 1.45, far));
 			if (dark <= over) continue;
 			over = dark;
@@ -275,8 +275,8 @@ Scattered ReadScatter(sampler2D from, sampler2D pictures, bool pictured, Shell k
 			if (more.y > p.Density * there * mix(1.0, smoothstep(0.45, 0.62, group), p.Gather)) continue;
 		}
 		// Tufts at the edge of their place are low, and then gone.
-		if (grass && h > tall * mix(0.45, 1.0, there)) continue;
-		if (!ScatterWear(from, pictures, pictured, p, top, k.Pixel, grass ? tall : reach, more.z, along, right, ahead, made)) continue;
+		if (tufted && h > tall * mix(0.45, 1.0, there)) continue;
+		if (!ScatterWear(from, pictures, pictured, p, top, k.Pixel, tufted ? tall : reach, more.z, along, right, ahead, made)) continue;
 		best = top.Z;
 		speck = p.Picture > 0 && pictured ? vec4(0.0) : top.Speck;
 		other = top.Other;

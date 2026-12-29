@@ -1,5 +1,5 @@
-// What the plants of a stack of biomes are shaped like. `scatter-shapes.comp` bakes them with it,
-// once, and `engine/scatter` cuts slices with it where no plants were found ahead.
+// What the pieces of a stack of biomes are shaped like. `scatter-shapes.comp` bakes them with it,
+// once, and `engine/scatter` cuts slices with it where no pieces were found ahead.
 #ifndef ENGINE_SCATTER_SHAPE
 #define ENGINE_SCATTER_SHAPE
 
@@ -32,7 +32,7 @@ const ScatterTop SCATTER_NOTHING =
 
 // A ring of leaves or petals about a seat, one row over another. `off` is from its middle, `rise`
 // how far it goes up, `own` its random numbers. `below` picks the highest that is not above `h`.
-ScatterTop ScatterRing(ScatterPlant p, vec2 off, float reach, float rise, vec3 own, float h, float thick) {
+ScatterTop ScatterRing(ScatterPiece p, vec2 off, float reach, float rise, vec3 own, float h, float thick) {
 	ScatterTop top = SCATTER_NOTHING;
 	float far = length(off);
 	if (far > reach) return top;
@@ -86,16 +86,16 @@ bool ScatterStalk(vec2 off, vec2 lean, float thick, float head, float h) {
 	return h <= head && length(off - lean * s * s) < thick * (1.25 - 0.35 * s);
 }
 
-// What one plant of any kind but grass holds over `off`, metres from its foot. `down` is the way
-// shingles hang, along the ground.
-ScatterTop ScatterShape(ScatterPlant p, vec2 off, float reach, float tall, vec3 own, vec2 down, float h, float gap) {
+// What one piece of any shape but a tuft holds over `off`, metres from its foot. `down` is the way
+// scales hang, along the ground.
+ScatterTop ScatterShape(ScatterPiece p, vec2 off, float reach, float tall, vec3 own, vec2 down, float h, float gap) {
 	ScatterTop top = SCATTER_NOTHING;
 	// Two slices thick, so that a leaf seen from the side is no comb.
 	float thick = max(gap * 2.1, reach * 0.05);
 	vec2 lean = (own.yz - 0.5) * p.Lean * reach * 0.9;
 	float far = length(off);
-	if (p.Kind == SCATTER_LEAVES) return ScatterRing(p, off, reach, tall, own, h, thick);
-	if (p.Kind == SCATTER_SHINGLE) {
+	if (p.Shape == SHELL_SHAPE_RING) return ScatterRing(p, off, reach, tall, own, h, thick);
+	if (p.Shape == SHELL_SHAPE_SCALE) {
 		// A leaf from its root up the slope to an end that stands off, over the next one's root.
 		vec2 x = normalize(down + (own.yz - 0.5) * p.Lean * 1.6 + 1e-4), y = vec2(-x.y, x.x);
 		vec2 at = vec2(dot(off, x), dot(off, y));
@@ -116,7 +116,7 @@ ScatterTop ScatterShape(ScatterPlant p, vec2 off, float reach, float tall, vec3 
 		top.Open = mix(0.2, 1.0, smoothstep(0.15, 0.85, z / tall));
 		return top;
 	}
-	if (p.Kind == SCATTER_ROUND) {
+	if (p.Shape == SHELL_SHAPE_DOME) {
 		float in_ = 1.0 - far * far / (reach * reach);
 		if (in_ <= 0.0) return top;
 		// Lumps are waves that no two share.
@@ -136,7 +136,7 @@ ScatterTop ScatterShape(ScatterPlant p, vec2 off, float reach, float tall, vec3 
 	float headHigh = tall * p.Head, head = tall - headHigh;
 	vec2 over = off - lean;
 	float wide = length(over);
-	if (p.Kind == SCATTER_MUSHROOM) {
+	if (p.Shape == SHELL_SHAPE_CAP) {
 		float t = wide / reach, sharp = mix(2.2, 0.85, p.Point);
 		// The cap: a dome or a cone with a lip that hangs a little under its foot.
 		float z = head + headHigh * (1.0 - pow(min(t, 1.0), sharp));
@@ -192,9 +192,9 @@ ScatterTop ScatterShape(ScatterPlant p, vec2 off, float reach, float tall, vec3 
 	return top;
 }
 
-// The blade of grass at a place: tufts whose blades fall apart from their middle as they rise.
+// The blade at a place: tufts whose blades fall apart from their middle as they rise.
 // `to` is the way from here to the tuft's middle along the skin, both in metres.
-ScatterTop ScatterBlade(ScatterPlant p, vec3 foot, vec3 to, vec3 normal, float tall, float own, float h, float gap) {
+ScatterTop ScatterBlade(ScatterPiece p, vec3 foot, vec3 to, vec3 normal, float tall, float own, float h, float gap) {
 	ScatterTop top = SCATTER_NOTHING;
 	float s = h / max(tall, 1e-5);
 	if (s > 1.0) return top;
@@ -221,10 +221,10 @@ ScatterTop ScatterBlade(ScatterPlant p, vec3 foot, vec3 to, vec3 normal, float t
 	return top;
 }
 
-// Shows what a slice cut. `along` is the way to the plant's middle, turned and in its spacings,
+// Shows what a slice cut. `along` is the way to the piece's middle, turned and in its spacings,
 // `large` how big it is, metres, and `random` its number.
 // @return Whether its picture, if it wears one, has no hole here.
-bool ScatterWear(sampler2D from, sampler2D pictures, bool pictured, ScatterPlant p, ScatterTop top, float pixel, float large, float random, vec3 along, vec3 right, vec3 ahead, inout Scattered made) {
+bool ScatterWear(sampler2D from, sampler2D pictures, bool pictured, ScatterPiece p, ScatterTop top, float pixel, float large, float random, vec3 along, vec3 right, vec3 ahead, inout Scattered made) {
 	vec3 colour = top.Colour;
 	if (p.Picture > 0 && pictured && top.Sheet.x >= 0.0) {
 		float cellAt = float(p.Picture - 1);
@@ -238,7 +238,7 @@ bool ScatterWear(sampler2D from, sampler2D pictures, bool pictured, ScatterPlant
 	}
 	made.Hit = true;
 	made.Colour = colour * (1.0 + (random - 0.5) * p.Vary * 1.4);
-	made.Away = p.Kind == SCATTER_GRASS ? -along * 0.8 * SHELL_TURN : -(right * top.Slope.x + ahead * top.Slope.y) * SHELL_TURN;
+	made.Away = p.Shape == SHELL_SHAPE_TUFT ? -along * 0.8 * SHELL_TURN : -(right * top.Slope.x + ahead * top.Slope.y) * SHELL_TURN;
 	made.Shine = p.Shine;
 	made.Open = top.Open;
 	return true;

@@ -1,7 +1,7 @@
 #pragma once
 
 // The Biome Editor: a window that mixes a stack of biomes. The picture is in the middle, the
-// biomes with their noises on its left, the plants and the presets on its right, and every number
+// biomes with their noises on its left, the pieces and the presets on its right, and every number
 // is a slider. A stack can be put into any biome of another one, at its own scale.
 //
 // @tier L12 · client
@@ -44,13 +44,13 @@ namespace studio {
 		std::string MaterialName;
 		// What the sliders show. It follows the Material until a widget is held.
 		engine::scene::ScatterMaterial Draft;
-		// The colour under the plants in the picture.
+		// The colour under the pieces in the picture.
 		engine::core::Color3 Colour{0.16f, 0.13f, 0.09f};
 		BiomeShape Shape = BiomeShape::Ground;
 
-		// What the boards show: a biome by name, a plant by its place in the stack, a preset by name.
+		// What the boards show: a biome by name, a piece by its place in the stack, a preset by name.
 		std::string Biome;
-		size_t Plant = 0;
+		size_t Piece = 0;
 		std::string Preset;
 		// The name in its box while somebody types.
 		std::string Named;

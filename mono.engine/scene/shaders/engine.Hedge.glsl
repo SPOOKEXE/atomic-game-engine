@@ -16,7 +16,7 @@
 #pragma parameter float wind = 0.4
 // What grows on the leaves, in the room between them and the height.
 #pragma texture scatter
-// Four by four pictures its plants may wear, as `engine.Scatter` has them.
+// Four by four pictures its pieces may wear, as `engine.Scatter` has them.
 #pragma texture pictures
 
 void Vertex(inout VertexInput v) {

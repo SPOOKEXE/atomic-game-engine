@@ -1,14 +1,15 @@
 --!strict
--- A mushroom glade, a flower bed and a forest floor, with no plant that is a mesh, a card or a
--- particle.
+-- A mushroom glade, a flower bed, a forest floor and a stony shore, with no leaf or stone that is a
+-- mesh, a card or a particle.
 --
--- Every leaf, blade, petal and cap here is cut out of thin layers of the part it grows on, by one
+-- Every leaf, blade, petal, scale and pebble here is cut out of thin layers of the part it grows on, by one
 -- shader, `engine.Scatter`. What grows where is a stack of biomes, one line of text in the
 -- Material's texture `scatter`:
 --
 --   * A biome is a noise that says where it lies. It can lie in another one, which makes it a
 --     micro-biome: the mushrooms grow in rings inside the glade
---   * Each biome has its own plants, and each plant a dozen numbers for its shape
+--   * Each biome has its own pieces. A piece has one of six shapes and a dozen numbers, and the same
+--     shapes make plants and the pebbles, scales, spikes and feathers of the shore
 --   * Stacks go into stacks. The bank behind the glade is the engine's meadow with that same glade
 --     put into its hollows by `ScatterService`, half as large
 --   * The petals of the bed are pictures of an image graph. Open `Petals` in the Image Composer
@@ -20,8 +21,8 @@
 --
 --     client --script builtin_demos/Biomes/Biomes.luau
 --
--- The attribute `View` names what the camera stands before: `Glade`, `Bed`, `Forest`, `Bank`,
--- `Rock2` or `Dome1`.
+-- The attribute `View` names what the camera stands before: `Glade`, `Bed`, `Forest`, `Shore`,
+-- `Bank`, `Rock2` or `Dome1`.
 
 local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -152,8 +153,8 @@ end
 
 type Stack = ScatterStack | ScatterStackInput | string
 
--- A Material that `stack` grows on. `size` is how many metres its noises and plants count as one,
--- `height` how high its tallest plant is. `colour` is a picture for the bare ground.
+-- A Material that `stack` grows on. `size` is how many metres its noises and pieces count as one,
+-- `height` how high its tallest piece is. `colour` is a picture for the bare ground.
 local function Grown(name: string, size: number, height: number, stack: Stack, colour: string?): Material
 	local material = Instance.new("Material")
 	material.Name = name
@@ -329,26 +330,26 @@ end
 
 -- --- the bed --------------------------------------------------------------------
 
--- A stack told as a table. Its plants wear the rows of `Petals`.
+-- A stack told as a table. Its pieces wear the rows of `Petals`.
 local BED: ScatterStackInput = {
 	Layers = 56,
 	Biomes = {
-		{ Name = "Bed", Noise = "everywhere", Facing = 1, Ground = Color3.fromRGB(38, 26, 18), GroundAmount = 1 },
-		{ Name = "Tulips", In = "Bed", Noise = "cells", Size = 0.8, Cover = 0.4 },
-		{ Name = "Gazanias", In = "Bed", Noise = "cells", Size = 0.8, Cover = 0.4, Seed = 3 },
+		{ Name = "Bed", Noise = Enum.ShellNoise.Everywhere, Facing = 1, Ground = Color3.fromRGB(38, 26, 18), GroundAmount = 1 },
+		{ Name = "Tulips", In = "Bed", Noise = Enum.ShellNoise.Cells, Size = 0.8, Cover = 0.4 },
+		{ Name = "Gazanias", In = "Bed", Noise = Enum.ShellNoise.Cells, Size = 0.8, Cover = 0.4, Seed = 3 },
 	},
-	Plants = {
-		{ Name = "Hosta", In = "Bed", Kind = "leaves", Spacing = 0.26, Density = 0.75, Width = 1, Height = 0.5, Count = 7,
+	Pieces = {
+		{ Name = "Hosta", In = "Bed", Shape = Enum.ShellShape.Ring, Spacing = 0.26, Density = 0.75, Width = 1, Height = 0.5, Count = 7,
 			Rows = 2, Leaf = 0.55, Cup = 0.1, Picture = 13 },
-		{ Name = "Under leaves", In = "Bed", Kind = "leaves", Spacing = 0.12, Width = 1, Height = 0.32, Count = 5, Leaf = 0.8,
+		{ Name = "Under leaves", In = "Bed", Shape = Enum.ShellShape.Ring, Spacing = 0.12, Width = 1, Height = 0.32, Count = 5, Leaf = 0.8,
 			Point = 0.4, Cup = 0, Root = Color3.fromRGB(8, 24, 6), Tip = Color3.fromRGB(34, 74, 20) },
-		{ Name = "Low leaves", In = "Bed", Kind = "leaves", Spacing = 0.1, Width = 1, Height = 0.2, Count = 4, Leaf = 0.95,
+		{ Name = "Low leaves", In = "Bed", Shape = Enum.ShellShape.Ring, Spacing = 0.1, Width = 1, Height = 0.2, Count = 4, Leaf = 0.95,
 			Point = 0.2, Cup = 0, Root = Color3.fromRGB(6, 18, 6), Tip = Color3.fromRGB(22, 54, 16) },
-		{ Name = "Pansy", In = "Bed", Kind = "flower", Spacing = 0.2, Density = 0.55, Width = 0.95, Height = 0.75, Count = 5,
+		{ Name = "Pansy", In = "Bed", Shape = Enum.ShellShape.Bloom, Spacing = 0.2, Density = 0.55, Width = 0.95, Height = 0.75, Count = 5,
 			Rows = 1, Leaf = 1.15, Cup = 0.2, Stem = 0.08, Head = 0.18, Heart = Color3.fromRGB(240, 200, 40), Picture = 5 },
-		{ Name = "Tulip", In = "Tulips", Kind = "flower", Spacing = 0.19, Density = 0.95, Width = 0.8, Height = 1, Count = 6,
+		{ Name = "Tulip", In = "Tulips", Shape = Enum.ShellShape.Bloom, Spacing = 0.19, Density = 0.95, Width = 0.8, Height = 1, Count = 6,
 			Rows = 2, Leaf = 0.95, Cup = 1, Stem = 0.1, Head = 0.4, Heart = Color3.fromRGB(230, 200, 60), Picture = 1 },
-		{ Name = "Gazania", In = "Gazanias", Kind = "flower", Spacing = 0.19, Density = 0.95, Width = 1, Height = 0.9,
+		{ Name = "Gazania", In = "Gazanias", Shape = Enum.ShellShape.Bloom, Spacing = 0.19, Density = 0.95, Width = 1, Height = 0.9,
 			Count = 11, Rows = 1, Leaf = 0.42, Cup = 0.25, Stem = 0.08, Head = 0.2, Heart = Color3.fromRGB(190, 120, 10),
 			Picture = 9 },
 	},
@@ -373,6 +374,24 @@ for index, row in { { -8.9, 0.5, -0.5, 0.42, 2.6, 0.5 }, { -7.7, 0.42, 0.6, 0.26
 	trunk.Shape = Enum.PartType.Cylinder
 	Place(trunk, `Trunk{index}`, Vector3.new(row[4], row[5], row[4]),
 		CFrame.new(row[1], row[2], row[3]) * CFrame.Angles(0, row[6], math.rad(87)), bark, Color3.fromRGB(62, 44, 31))
+end
+
+-- --- the shore ------------------------------------------------------------------
+
+-- Nothing here grows, and it is the same shader.
+Worn(Mound(1.9, 0.12, 9), "Shore", CFrame.new(16, 0.01, 0), Grown("ShoreStack", 1, 0.12, "Pebbles"))
+for index, row in {
+	{ Name = "Egg", Wide = 0.42, High = 0.58, Size = 0.8, Height = 0.09, Stack = "Dragon scales" },
+	{ Name = "Urchin", Wide = 0.4, High = 0.34, Size = 0.8, Height = 0.3, Stack = "Spikes" },
+	{ Name = "Nestling", Wide = 0.44, High = 0.42, Size = 0.8, Height = 0.07, Stack = "Feathers" },
+} do
+	local egg = Round(36, 24, function(way: Vector3): Vector3
+		-- The narrow end is up.
+		local wide = row.Wide * (1 - 0.14 * way.Y)
+		return Vector3.new(way.X * wide, way.Y * row.High, way.Z * wide)
+	end)
+	Worn(egg, row.Name, CFrame.new(14.9 + 1.1 * (index - 1), row.High + 0.05, 0.25 * (index % 2)),
+		Grown(`{row.Name}Stack`, row.Size, row.Height, row.Stack))
 end
 
 -- --- the bank -------------------------------------------------------------------

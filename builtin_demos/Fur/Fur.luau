@@ -549,15 +549,15 @@ end
 do
 	local FLOWERS = table.concat({
 		"scatter:layers=32",
-		"biome=Leaves;noise=everywhere",
+		"biome=Leaves;noise=Everywhere",
 		"biome=Pink;in=Leaves;size=0.9;cover=0.5;edge=0.5",
 		"biome=Lilac;in=Leaves;size=0.9;cover=0.45;edge=0.4;seed=6;claim=0.7",
-		"plant=White;in=Leaves;kind=flower;spacing=0.15;density=0.3;width=0.85;height=0.8;count=8;rows=1;leaf=0.6;"
+		"piece=White;in=Leaves;shape=Bloom;spacing=0.15;density=0.3;width=0.85;height=0.8;count=8;rows=1;leaf=0.6;"
 			.. "point=0.2;cup=0.25;stem=0;head=0.8;uneven=0.4;lean=0.7;root=0.8,0.76,0.6;tip=0.9,0.88,0.82;"
 			.. "heart=0.85,0.5,0.04;spots=0.2",
-		"plant=Rose;in=Pink;kind=flower;spacing=0.19;density=0.9;width=1;height=1;count=5;rows=3;leaf=1;point=0.1;"
+		"piece=Rose;in=Pink;shape=Bloom;spacing=0.19;density=0.9;width=1;height=1;count=5;rows=3;leaf=1;point=0.1;"
 			.. "cup=0.5;stem=0;head=0.9;uneven=0.4;lean=0.7;root=0.45,0.04,0.14;tip=0.85,0.3,0.45;heart=0.85,0.55,0.1",
-		"plant=Star;in=Lilac;kind=flower;spacing=0.16;density=0.9;width=1;height=0.9;count=6;rows=2;leaf=0.5;"
+		"piece=Star;in=Lilac;shape=Bloom;spacing=0.16;density=0.9;width=1;height=0.9;count=6;rows=2;leaf=0.5;"
 			.. "point=0.7;cup=0.2;stem=0;head=0.9;uneven=0.4;lean=0.7;root=0.16,0.06,0.38;tip=0.48,0.28,0.8;"
 			.. "heart=0.9,0.7,0.1",
 	}, "|")

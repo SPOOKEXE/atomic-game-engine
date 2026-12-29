@@ -43,18 +43,18 @@ TEST_CASE("Luau makes, mixes and asks a stack of biomes", "[scripting][scatter]"
 			assert(scatter:Write(scatter:Read(text)) == text, preset.Name .. ' comes back the same')
 		end
 
-		-- What is left out has its default, and a choice is a word.
+		-- What is left out has its default, and a choice is an enum, or the name of its member.
 		local stack = scatter:Read({
 			Layers = 32,
-			Biomes = {{Name = 'Meadow', Noise = 'everywhere'}, {Name = 'Path', In = 'Meadow', Noise = 'ridges', Cover = 0.3, Claim = 1}},
-			Plants = {{Name = 'Grass', In = 'Meadow', Kind = 'grass', Tip = Color3.new(0.5, 0.25, 0), Show = false}},
+			Biomes = {{Name = 'Meadow', Noise = Enum.ShellNoise.Everywhere}, {Name = 'Path', In = 'Meadow', Noise = 'Ridges', Cover = 0.3, Claim = 1}},
+			Pieces = {{Name = 'Grass', In = 'Meadow', Shape = Enum.ShellShape.Tuft, Tip = Color3.new(0.5, 0.25, 0), Show = false}},
 		})
 		assert(stack.Layers == 32 and stack.Fins == scatter:Read({}).Fins)
-		assert(stack.Biomes[2].Noise == 'ridges' and stack.Biomes[2].In == 'Meadow' and stack.Biomes[1].In == nil)
-		assert(stack.Plants[1].Show == false and stack.Plants[1].Tip.R == 0.5)
-		assert(scatter:Write(stack) == 'scatter:layers=32|biome=Meadow;noise=everywhere'
-			.. '|biome=Path;in=Meadow;noise=ridges;cover=0.3;claim=1'
-			.. '|plant=Grass;in=Meadow;tip=0.5,0.25,0;show=0', scatter:Write(stack))
+		assert(stack.Biomes[2].Noise == Enum.ShellNoise.Ridges and stack.Pieces[1].Shape == Enum.ShellShape.Tuft and stack.Biomes[2].In == 'Meadow' and stack.Biomes[1].In == nil)
+		assert(stack.Pieces[1].Show == false and stack.Pieces[1].Tip.R == 0.5)
+		assert(scatter:Write(stack) == 'scatter:layers=32|biome=Meadow;noise=Everywhere'
+			.. '|biome=Path;in=Meadow;noise=Ridges;cover=0.3;claim=1'
+			.. '|piece=Grass;in=Meadow;tip=0.5,0.25,0;show=0', scatter:Write(stack))
 
 		-- A stack in a stack: the preset is one biome that lies in the meadow.
 		local mixed = scatter:Add(stack, 'Mushroom glade', {Name = 'Fairy ring', In = 'Meadow', Scale = 0.25, Amount = 0.5})
@@ -65,7 +65,7 @@ TEST_CASE("Luau makes, mixes and asks a stack of biomes", "[scripting][scatter]"
 		end
 		assert(ring and ring.In == 'Meadow' and ring.Scale == 0.25 and ring.Amount == 0.5)
 		local out = scatter:Take(mixed, 'Fairy ring')
-		assert(#out.Plants == #scatter:Read('Mushroom glade').Plants, 'and it comes out whole')
+		assert(#out.Pieces == #scatter:Read('Mushroom glade').Pieces, 'and it comes out whole')
 
 		-- What a claimer takes, the ones before it do not have.
 		local onPath, offPath = 0, 0
@@ -98,8 +98,11 @@ TEST_CASE("Luau makes, mixes and asks a stack of biomes", "[scripting][scatter]"
 		end
 		refused("no stack named 'Medow'", scatter.Read, 'Medow')
 		refused("no field 'Covver'", scatter.Read, {Biomes = {{Name = 'A', Covver = 1}}})
-		refused('must be a Color3', scatter.Read, {Plants = {{Name = 'A', Tip = 1}}})
-		refused('one of grass', scatter.Write, {Plants = {{Name = 'A', Kind = 7 == 7}}})
+		refused('must be a Color3', scatter.Read, {Pieces = {{Name = 'A', Tip = 1}}})
+		refused("'Shape' must be an Enum.ShellShape: Tuft, Ring, Bloom, Cap, Dome, Scale", scatter.Write, {Pieces = {{Name = 'A', Shape = 1}}})
+		refused('must be an Enum.ShellShape', scatter.Write, {Pieces = {{Name = 'A', Shape = 'tuft'}}})
+		refused('must be an Enum.ShellShape', scatter.Write, {Pieces = {{Name = 'A', Shape = Enum.ShellNoise.Cells}}})
+		refused("'Show' must be a boolean", scatter.Write, {Pieces = {{Name = 'A', Show = 'yes'}}})
 		refused('must be a list', scatter.Write, {Biomes = {Name = 'A'}})
 		refused("no biome 'Sea'", scatter.Take, stack, 'Sea')
 		refused("no option named 'Skale'", scatter.Add, stack, 'Lawn', {Skale = 2})
@@ -114,10 +117,10 @@ TEST_CASE("JavaScript makes, mixes and asks a stack of biomes", "[scripting][sca
 		const scatter = game.GetService('ScatterService');
 		must(scatter.GetPresets().some((preset) => preset.Name === 'Meadow'), 'presets');
 		const stack = scatter.Read({
-			Biomes: [{Name: 'Meadow', Noise: 'everywhere'}, {Name: 'Path', In: 'Meadow', Cover: 0.3, Claim: 1}],
-			Plants: [{Name: 'Grass', In: 'Meadow', Tip: Color3.new(0.5, 0.25, 0)}],
+			Biomes: [{Name: 'Meadow', Noise: Enum.ShellNoise.Everywhere}, {Name: 'Path', In: 'Meadow', Cover: 0.3, Claim: 1}],
+			Pieces: [{Name: 'Grass', In: 'Meadow', Tip: Color3.new(0.5, 0.25, 0)}],
 		});
-		must(stack.Biomes[1].Cover > 0.29 && stack.Plants[0].Kind === 'grass' && stack.Plants[0].Show === true, 'read');
+		must(stack.Biomes[1].Cover > 0.29 && stack.Pieces[0].Shape === Enum.ShellShape.Tuft && stack.Pieces[0].Show === true, 'read');
 		must(scatter.Write(scatter.Write(stack)) === scatter.Write(stack), 'write');
 		const mixed = scatter.Add(stack, 'Lawn', {In: 'Path', Scale: 0.5});
 		must(mixed.Biomes.length > 2 && stack.Biomes.length === 2, 'add');

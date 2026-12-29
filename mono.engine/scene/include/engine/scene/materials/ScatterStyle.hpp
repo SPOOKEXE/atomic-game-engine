@@ -1,9 +1,9 @@
 #pragma once
 
-// Biomes in a stack and the small plants that grow in them, as one line of text.
+// Biomes in a stack and the small pieces that grow in them, as one line of text.
 //
 //   scatter:layers=48|biome=Meadow;size=2;cover=0.7|biome=Clover;in=Meadow;size=0.4
-//   |plant=Blades;in=Meadow;kind=grass|plant=Rosettes;in=Clover;kind=leaves;count=6
+//   |piece=Blades;in=Meadow;shape=Tuft|piece=Rosettes;in=Clover;shape=Ring;count=6
 //
 // The text is the value of a shader's `scatter` texture, as a strand style is of `strand`:
 // a Material keeps it, saves it and sends it, the renderer hands the shader its numbers and
@@ -16,6 +16,7 @@
 
 #include <engine/core/types/Color3.hpp>
 #include <engine/core/types/Vector3.hpp>
+#include <engine/scene/materials/ShellShapes.hpp>
 #include <engine/scene/materials/StyleFields.hpp>
 
 #include <array>
@@ -27,21 +28,16 @@
 #include <vector>
 
 namespace engine::scene {
-	enum class BiomeNoise : uint8_t { Smooth, Ridges, Cells, Spots, Everywhere };
-	// How a biome's own noise joins the weight of the biome it lies in.
-	enum class BiomeMix : uint8_t { Inside, Outside, Joined };
-	enum class PlantKind : uint8_t { Grass, Leaves, Flower, Mushroom, Round, Shingle };
-
 	// What every biome of a stack shares.
 	struct ScatterCommon {
-		// The slices the plants are cut into, and where they are close together; see
+		// The slices the pieces are cut into, and where they are close together; see
 		// `StrandStyle::LayerCurve`.
 		float Layers = 48.0f;
 		float LayerCurve = 0.0f;
 		float Fins = 0.6f;
 		// Another number is another place of the same kind.
 		float Seed = 0.0f;
-		// How dark it is under plants and between them.
+		// How dark it is under pieces and between them.
 		float Shade = 0.7f;
 
 		bool operator==(const ScatterCommon &) const = default;
@@ -50,7 +46,7 @@ namespace engine::scene {
 	// Where a biome lies and what it does to all that is in it. Sizes are shares of the
 	// Material's `size`, times the `Scale` of the biomes it is in.
 	struct BiomeNumbers {
-		// The noise.
+		// The noise, a `ShellNoise`.
 		//@{
 		float Noise = 0.0f;
 		float Size = 1.0f;
@@ -64,7 +60,7 @@ namespace engine::scene {
 		float Cover = 0.5f;
 		float Edge = 0.25f;
 		//@}
-		// How it is laid over the ones before it.
+		// How it is laid over the ones before it, a `ShellMix`.
 		//@{
 		float Mix = 0.0f;
 		// How much of its ground those before it lose.
@@ -89,8 +85,9 @@ namespace engine::scene {
 		bool operator==(const BiomeNumbers &) const = default;
 	};
 
-	struct PlantNumbers {
-		float Kind = 0.0f;
+	struct PieceNumbers {
+		// A `ShellShape`.
+		float Shape = 0.0f;
 		// Where it stands.
 		//@{
 		// How far one is from the next, a share of `size`.
@@ -100,7 +97,7 @@ namespace engine::scene {
 		float Gather = 0.0f;
 		float Scatter = 0.8f;
 		//@}
-		// Its shape. Widths are shares of `Spacing` and heights of the Material's `height`.
+		// Its form. Widths are shares of `Spacing` and heights of the Material's `height`.
 		//@{
 		float Width = 0.9f;
 		float Height = 0.5f;
@@ -114,7 +111,7 @@ namespace engine::scene {
 		// -1 leaves droop, 0 they arch, 1 they rise to their ends.
 		float Cup = 0.0f;
 		float Stem = 0.18f;
-		// The share of the height a flower's head or a mushroom's cap takes.
+		// The share of the height the bloom or the cap takes.
 		float Head = 0.45f;
 		float Spots = 0.4f;
 		//@}
@@ -131,7 +128,7 @@ namespace engine::scene {
 		//@}
 		float Show = 1.0f;
 
-		bool operator==(const PlantNumbers &) const = default;
+		bool operator==(const PieceNumbers &) const = default;
 	};
 
 	struct ScatterBiome {
@@ -144,32 +141,34 @@ namespace engine::scene {
 		bool operator==(const ScatterBiome &) const = default;
 	};
 
-	struct ScatterPlant {
+	struct ScatterPiece {
 		std::string Name;
 		// The biome it grows in, or empty for everywhere.
 		std::string In;
-		PlantNumbers Numbers;
+		PieceNumbers Numbers;
 
-		bool operator==(const ScatterPlant &) const = default;
+		bool operator==(const ScatterPiece &) const = default;
 	};
 
 	struct ScatterStyle {
 		ScatterCommon Common;
 		std::vector<ScatterBiome> Biomes;
-		std::vector<ScatterPlant> Plants;
+		std::vector<ScatterPiece> Pieces;
 
 		bool operator==(const ScatterStyle &) const = default;
 	};
 
 	inline constexpr size_t MAXIMUM_SCATTER_BIOMES = 12;
-	inline constexpr size_t MAXIMUM_SCATTER_PLANTS = 16;
+	inline constexpr size_t MAXIMUM_SCATTER_PIECES = 16;
 	inline constexpr size_t MAXIMUM_SCATTER_NAME = 32;
 
 	std::span<const StyleField> ScatterCommonFields();
+	// `StyleField::For` is of its `ShellNoise`: `Size` does nothing to a noise that is everywhere.
 	std::span<const StyleField> BiomeFields();
-	std::span<const StyleField> PlantFields();
-	// Whether a plant of that kind shows a field: `Head` means nothing to grass.
-	bool PlantUses(PlantKind kind, const StyleField &field);
+	// And here of its `ShellShape`: `Head` does nothing to a tuft.
+	std::span<const StyleField> PieceFields();
+	// The enums those fields choose from, for whoever tells scripts of them.
+	std::span<const StyleEnum *const> ShellEnums();
 	// The floats a table of fields indexes.
 	//@{
 	inline float *StyleValues(ScatterCommon &numbers) {
@@ -178,7 +177,7 @@ namespace engine::scene {
 	inline float *StyleValues(BiomeNumbers &numbers) {
 		return reinterpret_cast<float *>(&numbers);
 	}
-	inline float *StyleValues(PlantNumbers &numbers) {
+	inline float *StyleValues(PieceNumbers &numbers) {
 		return reinterpret_cast<float *>(&numbers);
 	}
 	//@}
@@ -235,14 +234,14 @@ namespace engine::scene {
 	std::vector<float> SampleBiomes(const ScatterStyle &style, const core::Vector3 &place, float up = 1.0f);
 
 	// What the shader reads, four numbers a texel: `engine-scatter.glsl` unpacks it. Hidden
-	// biomes and plants are not in it, plants are sorted by height, and everything a biome
+	// biomes and pieces are not in it, pieces are sorted by height, and everything a biome
 	// does to what is in it is done.
 	inline constexpr uint32_t SCATTER_HEAD_TEXELS = 2;
 	inline constexpr uint32_t SCATTER_BIOME_TEXELS = 5;
-	inline constexpr uint32_t SCATTER_PLANT_TEXELS = 9;
+	inline constexpr uint32_t SCATTER_PIECE_TEXELS = 9;
 	inline constexpr uint32_t SCATTER_TEXELS = SCATTER_HEAD_TEXELS +
 											   SCATTER_BIOME_TEXELS * MAXIMUM_SCATTER_BIOMES +
-											   SCATTER_PLANT_TEXELS * MAXIMUM_SCATTER_PLANTS;
+											   SCATTER_PIECE_TEXELS * MAXIMUM_SCATTER_PIECES;
 	std::array<float, SCATTER_TEXELS * 4> ScatterTexels(const ScatterStyle &style);
 
 	// Stacks to start from, and to put into others.

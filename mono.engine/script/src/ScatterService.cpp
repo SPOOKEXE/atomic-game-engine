@@ -31,6 +31,7 @@ namespace engine::script {
 	namespace {
 		using scene::ScatterStyle;
 		using scene::StyleField;
+		using scene::StyleKind;
 
 		constexpr size_t MAXIMUM_STACK_BYTES = 256 * 1024;
 
@@ -57,7 +58,7 @@ namespace engine::script {
 			return name;
 		}
 
-		// Appends every field of a style: a choice as its word, a switch as a boolean.
+		// Appends every field of a style: a choice as the member of its enum, a switch as a boolean.
 		void PutFields(ScriptValue &table, std::span<const StyleField> fields, const float *values) {
 			for (const StyleField &field : fields) {
 				const float *const from = values + field.Index;
@@ -65,9 +66,13 @@ namespace engine::script {
 				if (field.Count == 3) {
 					value.Tag = ValueTag::Color3;
 					value.Colour = {from[0], from[1], from[2]};
-				} else if (!field.Options.empty()) {
-					value = ScatterText(scene::StyleOption(field, static_cast<uint32_t>(from[0])));
-				} else if (field.Key == "show") {
+				} else if (field.Choice != nullptr) {
+					value = ScriptValue::Of(
+						EnumMember{
+							core::Name(field.Choice->Name), core::Name(scene::StyleMember(field, from[0]))
+						}
+					);
+				} else if (field.Kind == StyleKind::Switch) {
 					value.Tag = from[0] >= 0.5f ? ValueTag::True : ValueTag::False;
 					value.Boolean = from[0] >= 0.5f;
 				} else {
@@ -104,7 +109,6 @@ namespace engine::script {
 				});
 				if (field == fields.end())
 					RefuseScatter(call, std::string(what) + " has no field '" + key + "'");
-				std::string written = std::string(field->Key) + "=";
 				float *const to = values + field->Index;
 				if (field->Count == 3 && value.Tag == ValueTag::Color3) {
 					const float channels[] = {value.Colour.R, value.Colour.G, value.Colour.B};
@@ -114,27 +118,35 @@ namespace engine::script {
 					}
 					continue;
 				}
+				if (field->Choice != nullptr) {
+					// A member by itself or its name, as every property that is an enum takes both.
+					const EnumMember *const member = value.As<EnumMember>();
+					const bool named =
+						value.Tag == ValueTag::String && scene::SetStyleMember(*field, value.Text, to[0]);
+					if (named || (member != nullptr && member->Enum.Text() == field->Choice->Name &&
+								  scene::SetStyleMember(*field, member->Member.Text(), to[0])))
+						continue;
+					RefuseScatter(
+						call,
+						"'" + key + "' must be an Enum." + std::string(field->Choice->Name) + ": " +
+							scene::StyleMembers(*field)
+					);
+				}
 				if (field->Count == 1 && value.Tag == ValueTag::Number && std::isfinite(value.Number)) {
-					const auto number = static_cast<float>(value.Number);
-					to[0] = std::clamp(field->Whole ? std::round(number) : number, field->Least, field->Most);
+					to[0] = scene::FitStyleValue(*field, static_cast<float>(value.Number));
 					continue;
 				}
-				if (field->Key == "show" && (value.Tag == ValueTag::True || value.Tag == ValueTag::False)) {
+				if (field->Kind == StyleKind::Switch &&
+					(value.Tag == ValueTag::True || value.Tag == ValueTag::False)) {
 					to[0] = value.Tag == ValueTag::True ? 1.0f : 0.0f;
 					continue;
-				}
-				if (!field->Options.empty() && value.Tag == ValueTag::String) {
-					std::string problem;
-					if (scene::ReadStyleFields(written + value.Text, fields, values, what, &problem))
-						continue;
-					RefuseScatter(call, problem);
 				}
 				RefuseScatter(
 					call,
 					"'" + key + "' must be " +
-						(field->Count == 3		   ? std::string("a Color3")
-						 : !field->Options.empty() ? "one of " + std::string(field->Options)
-												   : std::string("a number"))
+						(field->Count == 3					? "a Color3"
+						 : field->Kind == StyleKind::Switch ? "a boolean"
+															: "a number")
 				);
 			}
 		}
@@ -142,7 +154,7 @@ namespace engine::script {
 		ScriptValue TableOf(const ScatterStyle &style) {
 			ScriptValue out{ValueTag::Map};
 			PutFields(out, scene::ScatterCommonFields(), reinterpret_cast<const float *>(&style.Common));
-			ScriptValue biomes{ValueTag::Array}, plants{ValueTag::Array};
+			ScriptValue biomes{ValueTag::Array}, pieces{ValueTag::Array};
 			const auto open = [](const std::string &name, const std::string &in) {
 				ScriptValue entry{ValueTag::Map};
 				entry.Entries.emplace_back("Name", ScatterText(name));
@@ -153,12 +165,12 @@ namespace engine::script {
 				ScriptValue &entry = biomes.Items.emplace_back(open(biome.Name, biome.In));
 				PutFields(entry, scene::BiomeFields(), reinterpret_cast<const float *>(&biome.Numbers));
 			}
-			for (const scene::ScatterPlant &plant : style.Plants) {
-				ScriptValue &entry = plants.Items.emplace_back(open(plant.Name, plant.In));
-				PutFields(entry, scene::PlantFields(), reinterpret_cast<const float *>(&plant.Numbers));
+			for (const scene::ScatterPiece &piece : style.Pieces) {
+				ScriptValue &entry = pieces.Items.emplace_back(open(piece.Name, piece.In));
+				PutFields(entry, scene::PieceFields(), reinterpret_cast<const float *>(&piece.Numbers));
 			}
 			out.Entries.emplace_back("Biomes", std::move(biomes));
-			out.Entries.emplace_back("Plants", std::move(plants));
+			out.Entries.emplace_back("Pieces", std::move(pieces));
 			return out;
 		}
 
@@ -186,7 +198,7 @@ namespace engine::script {
 				"a stack",
 				nullptr,
 				nullptr,
-				{"Biomes", "Plants"}
+				{"Biomes", "Pieces"}
 			);
 			const auto each = [&](const char *list, const auto &take) {
 				for (const auto &[key, value] : table.Entries) {
@@ -211,16 +223,16 @@ namespace engine::script {
 					&biome.In
 				);
 			});
-			each("Plants", [&](const ScriptValue &item) {
-				scene::ScatterPlant &plant = style.Plants.emplace_back();
+			each("Pieces", [&](const ScriptValue &item) {
+				scene::ScatterPiece &piece = style.Pieces.emplace_back();
 				TakeFields(
 					call,
 					item,
-					scene::PlantFields(),
-					scene::StyleValues(plant.Numbers),
-					"a plant",
-					&plant.Name,
-					&plant.In
+					scene::PieceFields(),
+					scene::StyleValues(piece.Numbers),
+					"a piece",
+					&piece.Name,
+					&piece.In
 				);
 			});
 			if (!scene::CheckScatterStyle(style, &problem)) RefuseScatter(call, problem);

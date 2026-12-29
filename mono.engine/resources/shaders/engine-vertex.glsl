@@ -52,10 +52,10 @@ layout(set = 1, binding = VERTEX_VALUES_BINDING) uniform VertexValues {
 	// x seconds, yz the wind along x and z, w the layer of a shelled surface.
 	vec4 View;
 #ifdef FIN_VERTEX
-	// `PlantValues` in RenderTypes.hpp, zero for a coat without plants.
-	vec4 Plants;
-	vec4 PlantSight;
-	vec4 PlantCoat;
+	// `PieceValues` in RenderTypes.hpp, zero for a coat without pieces.
+	vec4 Pieces;
+	vec4 PieceSight;
+	vec4 PieceCoat;
 #endif
 } lighting;
 #endif

@@ -17,14 +17,14 @@ namespace engine::render {
 		// `Job` in scatter-shapes.comp.
 		struct ShapeJob {
 			float Height, Tile, Level;
-			int32_t Plant, Pictured, Look;
+			int32_t Piece, Pictured, Look;
 		};
 
-		// A plant is 128 texels wide where the stack has room for that. The sheets of six plants
+		// A piece is 128 texels wide where the stack has room for that. The sheets of six pieces
 		// take 42 MB, those of one take 7.
-		uint32_t ShapeTile(uint32_t plants) {
+		uint32_t ShapeTile(uint32_t pieces) {
 			constexpr uint32_t WIDEST = 128, NARROWEST = 48, HIGHEST = 1536, STEP = 16;
-			return std::clamp(HIGHEST / (plants * ScatterShapes::VARIANTS) / STEP * STEP, NARROWEST, WIDEST);
+			return std::clamp(HIGHEST / (pieces * ScatterShapes::VARIANTS) / STEP * STEP, NARROWEST, WIDEST);
 		}
 
 		uint64_t ShapeKey(const ScatterShapes::Ask &ask) {
@@ -42,7 +42,7 @@ namespace engine::render {
 	}
 
 	const ScatterShapes::Sheets *ScatterShapes::Find(RendererAccess::Impl &state, const Ask &ask) {
-		if (ask.Plants == 0 || ask.Texels == nullptr) return nullptr;
+		if (ask.Pieces == 0 || ask.Texels == nullptr) return nullptr;
 		Trim(state);
 		const auto [found, fresh] = Entries.try_emplace(ShapeKey(ask));
 		Entry &entry = found->second;
@@ -50,27 +50,27 @@ namespace engine::render {
 		// The texels came to the device with the frame that asked first, and more views may ask in
 		// one frame.
 		if (fresh) entry.Asked = state.FrameCounter;
-		if (entry.Baked < ask.Plants && !entry.Refused && entry.Asked != state.FrameCounter) {
+		if (entry.Baked < ask.Pieces && !entry.Refused && entry.Asked != state.FrameCounter) {
 			entry.Asked = state.FrameCounter;
 			entry.Refused = (entry.Baked == 0 && !Make(state.Device, ask, entry)) || !Bake(state, ask, entry);
 			if (entry.Refused) {
-				ENGINE_WARN_EVERY(10.0, "render: the plants of a stack are not baked: {}", SDL_GetError());
+				ENGINE_WARN_EVERY(10.0, "render: the pieces of a stack are not baked: {}", SDL_GetError());
 				Drop(state.Device, entry);
 			} else {
 				++entry.Baked;
 			}
 		}
-		return !entry.Refused && entry.Baked >= ask.Plants ? &entry.Pictures : nullptr;
+		return !entry.Refused && entry.Baked >= ask.Pieces ? &entry.Pictures : nullptr;
 	}
 
 	bool ScatterShapes::Make(SDL_GPUDevice *device, const Ask &ask, Entry &entry) {
-		entry.Tile = ShapeTile(ask.Plants);
+		entry.Tile = ShapeTile(ask.Pieces);
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
 		info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 		info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
 		info.width = LAYERS * entry.Tile;
-		info.height = ask.Plants * VARIANTS * entry.Tile;
+		info.height = ask.Pieces * VARIANTS * entry.Tile;
 		info.layer_count_or_depth = 1;
 		info.num_levels = LEVELS;
 		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
@@ -84,7 +84,7 @@ namespace engine::render {
 	}
 
 	bool ScatterShapes::Bake(RendererAccess::Impl &state, const Ask &ask, const Entry &entry) {
-		ENGINE_PROFILE_CAT("bake scattered plants", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("bake scattered pieces", core::ProfileCategory::Render);
 		if (Pipeline == nullptr)
 			Pipeline = state.LoadComputePipeline("scatter-shapes.comp", 2, 0, 1, 0, 8, 8, 1);
 		SDL_GPUCommandBuffer *const command =
@@ -107,7 +107,7 @@ namespace engine::render {
 				.Height = ask.Height,
 				.Tile = float(tile),
 				.Level = float(level),
-				.Plant = int32_t(entry.Baked),
+				.Piece = int32_t(entry.Baked),
 				.Pictured = ask.Pictures != nullptr ? 1 : 0,
 				.Look = int32_t(look)
 			};

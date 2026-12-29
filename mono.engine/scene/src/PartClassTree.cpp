@@ -16,6 +16,7 @@
 #include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/ScatterStyle.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 
@@ -128,6 +129,10 @@ namespace engine::scene {
 				effects[index] = Describe(static_cast<SurfaceEffect>(index));
 			}
 			ecs::EnumTable::Register(SurfaceEffectEnum().Text(), effects);
+
+			// What a stack of biomes chooses from, for `ScatterService`.
+			for (const StyleEnum *const one : ShellEnums())
+				ecs::EnumTable::Register(one->Name, one->Members);
 
 			// The alpha modes, by the same rule: a member list registered once
 			// so a script setting `.AlphaMode = "Transparency"` is checked against it.

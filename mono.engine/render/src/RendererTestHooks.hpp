@@ -10,7 +10,7 @@ namespace engine::render::test_support {
 	// owns a real command buffer, so cleanup follows the partial-submit path.
 	ENGINE_TEST_HOOK(FrameBatchGroupFailure, "test.frame-batch-group-failure");
 
-	// Leaves the plants of scattered parts to the slices, to compare the two.
+	// Leaves the pieces of scattered parts to the slices, to compare the two.
 	ENGINE_TEST_HOOK(ScatterPointsOff, "test.scatter-points-off");
 
 	// Has rays pass every body of water by, to compare a picture with and without.

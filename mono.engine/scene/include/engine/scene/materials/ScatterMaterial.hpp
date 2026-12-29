@@ -28,7 +28,7 @@ namespace engine::scene {
 	// A stack and the numbers of `engine.Scatter` that go with it.
 	struct ScatterMaterial {
 		ScatterStyle Style;
-		// Metres the shares of the stack are of, and how tall its tallest plant is in them.
+		// Metres the shares of the stack are of, and how tall its tallest piece is in them.
 		float Size = 1.0f;
 		float Height = 0.25f;
 		float Wind = 0.3f;

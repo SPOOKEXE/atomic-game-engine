@@ -203,7 +203,7 @@ Fault injection and output overrides. `MONO_TEST_HOOKS` is off in every shipped 
 | `test.wormhole-step-output` | The lens pass writes each pixel's march step count instead of colour |
 | `test.wormhole-synchronous-bake` | A missing lens table is baked on the recording thread |
 | `test.wormhole-parallax-off` | The lens pass samples its cubes without parallax correction |
-| `test.scatter-points-off` | The plants of scattered parts stay with the slices and get no points |
+| `test.scatter-points-off` | The pieces of scattered parts stay with the slices and get no points |
 | `test.ray-water-off` | Traced rays go by every body of water, as if the world had none |
 | `test.weather-presentation-clock` | Weather presents at the hook's value in nanoseconds, not the live clock |
 | `test.portal-producer-restart` | A destination server stops its portal image producer at a lease request |

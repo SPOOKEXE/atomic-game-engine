@@ -302,7 +302,7 @@ TEST_CASE("a strand style shapes the coat its text describes", "[render][gpu][.]
 
 // Every preset grows something over the ball, and a biome lies on the picture where
 // `SampleBiomes` says it lies.
-TEST_CASE("a stack of biomes grows its plants where its noise says", "[render][gpu][.]") {
+TEST_CASE("a stack of biomes grows its pieces where its noise says", "[render][gpu][.]") {
 	Stage stage(640, 480);
 	REQUIRE(stage.Fixture.Render.AddMesh(core::Name("shells.ball"), Ball()));
 	const auto layout = Install(stage, "engine.Scatter");
@@ -325,7 +325,7 @@ TEST_CASE("a stack of biomes grows its plants where its noise says", "[render][g
 		ball.MaterialParameters[size] = wide;
 		ball.MaterialParameterMask = static_cast<uint16_t>(1u << height | 1u << size);
 		ball.MaterialTexture0 = stack.empty() ? core::Name{} : core::Name(stack);
-		// Its plants stand once their counts have come back from the device.
+		// Its pieces stand once their counts have come back from the device.
 		const uint64_t before = stage.Draw().Triangles;
 		for (int tries = 0; !stack.empty() && tries < 200 && stage.Draw().Triangles == before; ++tries)
 			SDL_Delay(1);
@@ -345,7 +345,12 @@ TEST_CASE("a stack of biomes grows its plants where its noise says", "[render][g
 	// Its ground alone, red where the biome is and blue where not, on a flat face.
 	ball.Mesh = flat;
 	ball.HalfExtent = flatExtent;
-	for (const char *noise : {"smooth", "ridges", "cells", "spots"}) {
+	for (const scene::ShellNoise kind :
+		 {scene::ShellNoise::Smooth,
+		  scene::ShellNoise::Ridges,
+		  scene::ShellNoise::Cells,
+		  scene::ShellNoise::Spots}) {
+		const std::string noise(scene::Describe(kind));
 		const std::string text = std::string(
 									 "scatter:biome=Red;size=0.5;cover=0.45;edge=0.05;detail=2;warp=0.4;"
 									 "ground=1,0,0;groundAmount=1;noise="
@@ -379,9 +384,9 @@ TEST_CASE("a stack of biomes grows its plants where its noise says", "[render][g
 	}
 }
 
-// The compute pass finds the plants once, and what is drawn of them is what the slices find for
+// The compute pass finds the pieces once, and what is drawn of them is what the slices find for
 // themselves in every pixel.
-TEST_CASE("plants found ahead are the plants the slices show", "[render][gpu][.]") {
+TEST_CASE("pieces found ahead are the pieces the slices show", "[render][gpu][.]") {
 	Stage stage(640, 480);
 	REQUIRE(stage.Fixture.Render.AddMesh(core::Name("shells.ball"), Ball()));
 	REQUIRE(stage.Fixture.Render.AddPackedMesh(core::Name("shells.packed"), Packed(Ball())));
@@ -409,7 +414,7 @@ TEST_CASE("plants found ahead are the plants the slices show", "[render][gpu][.]
 		HdrImage Image;
 		uint64_t Triangles = 0;
 	};
-	// Draws until the counts have come back and the plants stand, or for long enough to know that
+	// Draws until the counts have come back and the pieces stand, or for long enough to know that
 	// they never will.
 	const auto show = [&](const std::string &name, bool slices, bool stands) {
 		if (slices) test_support::ScatterPointsOff.Arm();
@@ -425,13 +430,13 @@ TEST_CASE("plants found ahead are the plants the slices show", "[render][gpu][.]
 		if (slices) test_support::ScatterPointsOff.Disarm();
 		return shown;
 	};
-	// They are cut out of the same shapes, but each plant is one of two that were baked, turned its own
+	// They are cut out of the same shapes, but each piece is one of two that were baked, turned its own
 	// way. So the pictures are alike and not the same.
-	constexpr std::string_view LEAVES = "scatter:plant=Leaf;kind=leaves;spacing=0.3;density=0.7;height=0.8;"
+	constexpr std::string_view LEAVES = "scatter:piece=Leaf;shape=Ring;spacing=0.3;density=0.7;height=0.8;"
 										"count=6;width=0.9;root=0.05,0.2,0.05;tip=0.2,0.6,0.1";
 	constexpr std::string_view MIXED =
-		"scatter:biome=Top;facing=1;noise=everywhere|plant=Cap;kind=mushroom;in=Top;"
-		"spacing=0.35;density=0.8;root=0.4,0.1,0.5;tip=0.6,0.2,0.8|plant=Lawn;kind=grass;height=0.5;"
+		"scatter:biome=Top;facing=1;noise=Everywhere|piece=Cap;shape=Cap;in=Top;"
+		"spacing=0.35;density=0.8;root=0.4,0.1,0.5;tip=0.6,0.2,0.8|piece=Lawn;shape=Tuft;height=0.5;"
 		"spacing=0.12;root=0.05,0.15,0.03;tip=0.3,0.6,0.1";
 	scene::ScatterStyle parsed;
 	REQUIRE(scene::ParseScatterStyle(LEAVES, parsed));

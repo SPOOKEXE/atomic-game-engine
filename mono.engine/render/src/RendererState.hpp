@@ -4201,19 +4201,19 @@ namespace engine::render {
 			// Null for a text that is no style.
 			SDL_GPUTexture *Texture = nullptr;
 			uint64_t Used = 0;
-			// Of a `scatter:` text, what finding its plants needs to know.
+			// Of a `scatter:` text, what finding its pieces needs to know.
 			ScatterStack Stack;
 		};
 		std::unordered_map<uint32_t, StrandEntry> Strands;
-		// The plants of scattered parts, made with the first of them.
-		std::shared_ptr<ScatterPoints> Plants;
-		std::shared_ptr<ScatterShapes> PlantShapes;
+		// The pieces of scattered parts, made with the first of them.
+		std::shared_ptr<ScatterPoints> Pieces;
+		std::shared_ptr<ScatterShapes> PieceShapes;
 		// Those of the part in a slot, or null while the slices have to look for them.
-		const ScatterPoints::Set *PlantsOf(const scene::SurfaceShells &shells, uint32_t slot);
+		const ScatterPoints::Set *PiecesOf(const scene::SurfaceShells &shells, uint32_t slot);
 		// What they look like, for a coat this tall whose other texture is `pictures`. Null while
 		// that is baked.
-		const ScatterShapes::Sheets *PlantSheetsOf(
-			uint32_t slot, const ScatterPoints::Set &plants, float height, SDL_GPUTexture *pictures
+		const ScatterShapes::Sheets *PieceSheetsOf(
+			uint32_t slot, const ScatterPoints::Set &pieces, float height, SDL_GPUTexture *pictures
 		);
 		uint64_t StrandClock = 0;
 		// The style of that name, read and uploaded the first time it is asked for.

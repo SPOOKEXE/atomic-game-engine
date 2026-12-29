@@ -3,22 +3,22 @@
 #ifndef ENGINE_NOISE
 #define ENGINE_NOISE
 
-// Seats of strands and plants lie in rows. Turned like this no row runs along an axis, or a ball would show it.
+// Seats of strands and pieces lie in rows. Turned like this no row runs along an axis, or a ball would show it.
 const mat3 SHELL_TURN = mat3(0.36, 0.48, -0.8, -0.8, 0.6, 0.0, 0.48, 0.64, 0.6);
 
-// The two ways along the skin that the shape of a plant is laid out in. `normal` is turned.
+// The two ways along the skin that the shape of a piece is laid out in. `normal` is turned.
 void ScatterFrame(vec3 normal, out vec3 right, out vec3 ahead) {
 	right = normalize(cross(normal, abs(normal.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
 	ahead = cross(normal, right);
 }
 
-// The pictures of `scatter-shapes.comp`: a row for each plant and variant, a tile for each layer from
+// The pictures of `scatter-shapes.comp`: a row for each piece and variant, a tile for each layer from
 // its foot up. `ScatterShapes.hpp` has the same numbers.
 const float SCATTER_SHAPE_LAYERS = 32.0, SCATTER_SHAPE_LEVELS = 4.0, SCATTER_SHAPE_SLOPE = 2.5;
 const uint SCATTER_SHAPE_VARIANTS = 2u;
 // How many layers a baked leaf goes down from its surface, and how many cells off a blade's root may be.
 const float SCATTER_SHAPE_DEEP = 2.1, SCATTER_SHAPE_NEAR = 1.5;
-// How many slices of a plant one quad shows, each a step further down the line of sight. As in
+// How many slices of a piece one quad shows, each a step further down the line of sight. As in
 // ScatterShapes.hpp. A pixel of a quad costs far more than a look into a sheet.
 const float SCATTER_SLICES = 8.0;
 

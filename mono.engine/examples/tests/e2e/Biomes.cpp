@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <memory>
+#include <set>
 #include <string>
 
 TEST_SUITE_ID("engine.examples.e2e.biomes")
@@ -59,17 +60,24 @@ TEST_CASE("the biomes demo grows stacks the engine reads, one inside another", "
 		std::string problem;
 		CHECK(scene::ParseScatterStyle(row.MaterialTexture0.Text(), style, &problem));
 		INFO(problem);
-		CHECK_FALSE(style.Plants.empty());
+		CHECK_FALSE(style.Pieces.empty());
 		return style;
 	};
 	for (const char *const name :
 		 {"Glade", "Rock1", "Rock2", "Rock3", "Dome1", "Dome2", "Dome3", "Forest", "Trunk1", "Trunk2"})
 		stackOf(name);
 
-	// The bed's plants wear the pictures of its image graph.
+	// The shore has every shape that is no plant's own.
+	std::set<scene::ShellShape> shapes;
+	for (const char *const name : {"Shore", "Egg", "Urchin", "Nestling"})
+		for (const scene::ScatterPiece &piece : stackOf(name).Pieces)
+			shapes.insert(static_cast<scene::ShellShape>(piece.Numbers.Shape));
+	CHECK(shapes == std::set{scene::ShellShape::Cap, scene::ShellShape::Dome, scene::ShellShape::Scale});
+
+	// The bed's pieces wear the pictures of its image graph.
 	const scene::ScatterStyle bed = stackOf("Bed");
-	CHECK(std::ranges::count_if(bed.Plants, [](const auto &plant) {
-			  return plant.Numbers.Picture > 0.0f;
+	CHECK(std::ranges::count_if(bed.Pieces, [](const auto &piece) {
+			  return piece.Numbers.Picture > 0.0f;
 		  }) == 4);
 	const auto &worn =
 		*world.Get<scene::MaterialRef>(scene::MaterialOf(world, world.FindFirstChild(workspace, "Bed")));

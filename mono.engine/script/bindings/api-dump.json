@@ -1870,21 +1870,28 @@
 			"superclass": "Instance",
 			"tags": [],
 			"members": [
+				{"kind":"property","name":"CloudBaseMetres","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"CoreRadiusMetres","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"CounterClockwise","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"DebrisDensity","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"DebrisHeightMetres","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"DowndraftMetresPerSecond","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Energy","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"FunnelFlare","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"GroundFriction","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Humidity","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"InflowMetresPerSecond","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"InfluenceRadiusMetres","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"LeanMetres","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
 				{"kind":"property","name":"LifecycleSeconds","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"OriginMetres","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
 				{"kind":"property","name":"OriginSeconds","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"OutflowMetresPerSecond","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"PressureDropHectopascals","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"SuctionStrength","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"SuctionVortices","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"SwayMetres","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"TangentialMetresPerSecond","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Tightness","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"TopHeightMetres","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -7211,6 +7218,35 @@
 			]
 		},
 		{
+			"name": "ShellMix",
+			"items": [
+				{"name":"Inside","value":0},
+				{"name":"Outside","value":1},
+				{"name":"Joined","value":2}
+			]
+		},
+		{
+			"name": "ShellNoise",
+			"items": [
+				{"name":"Smooth","value":0},
+				{"name":"Ridges","value":1},
+				{"name":"Cells","value":2},
+				{"name":"Spots","value":3},
+				{"name":"Everywhere","value":4}
+			]
+		},
+		{
+			"name": "ShellShape",
+			"items": [
+				{"name":"Tuft","value":0},
+				{"name":"Ring","value":1},
+				{"name":"Bloom","value":2},
+				{"name":"Cap","value":3},
+				{"name":"Dome","value":4},
+				{"name":"Scale","value":5}
+			]
+		},
+		{
 			"name": "SizeConstraint",
 			"items": [
 				{"name":"RelativeXY","value":0},
@@ -9967,9 +10003,9 @@
 				{"name":"Ground","type":"Color3"},
 				{"name":"GroundAmount","type":"number"},
 				{"name":"In","type":"string?"},
-				{"name":"Mix","type":"\"inside\" | \"joined\" | \"outside\""},
+				{"name":"Mix","type":"Enum.ShellMix"},
 				{"name":"Name","type":"string"},
-				{"name":"Noise","type":"\"cells\" | \"everywhere\" | \"ridges\" | \"smooth\" | \"spots\""},
+				{"name":"Noise","type":"Enum.ShellNoise"},
 				{"name":"Rough","type":"number"},
 				{"name":"Scale","type":"number"},
 				{"name":"Seed","type":"number"},
@@ -9992,9 +10028,9 @@
 				{"name":"Ground","type":"Color3?"},
 				{"name":"GroundAmount","type":"number?"},
 				{"name":"In","type":"string?"},
-				{"name":"Mix","type":"(\"inside\" | \"joined\" | \"outside\")?"},
+				{"name":"Mix","type":"Enum.ShellMix?"},
 				{"name":"Name","type":"string"},
-				{"name":"Noise","type":"(\"cells\" | \"everywhere\" | \"ridges\" | \"smooth\" | \"spots\")?"},
+				{"name":"Noise","type":"Enum.ShellNoise?"},
 				{"name":"Rough","type":"number?"},
 				{"name":"Scale","type":"number?"},
 				{"name":"Seed","type":"number?"},
@@ -10006,7 +10042,7 @@
 			]
 		},
 		{
-			"name": "ScatterPlant",
+			"name": "ScatterPiece",
 			"fields": [
 				{"name":"Count","type":"number"},
 				{"name":"Cup","type":"number"},
@@ -10016,7 +10052,6 @@
 				{"name":"Heart","type":"Color3"},
 				{"name":"Height","type":"number"},
 				{"name":"In","type":"string?"},
-				{"name":"Kind","type":"\"flower\" | \"grass\" | \"leaves\" | \"mushroom\" | \"round\" | \"shingle\""},
 				{"name":"Leaf","type":"number"},
 				{"name":"Lean","type":"number"},
 				{"name":"Name","type":"string"},
@@ -10025,6 +10060,7 @@
 				{"name":"Root","type":"Color3"},
 				{"name":"Rows","type":"number"},
 				{"name":"Scatter","type":"number"},
+				{"name":"Shape","type":"Enum.ShellShape"},
 				{"name":"Shine","type":"number"},
 				{"name":"Show","type":"boolean"},
 				{"name":"Spacing","type":"number"},
@@ -10038,7 +10074,7 @@
 			]
 		},
 		{
-			"name": "ScatterPlantInput",
+			"name": "ScatterPieceInput",
 			"fields": [
 				{"name":"Count","type":"number?"},
 				{"name":"Cup","type":"number?"},
@@ -10048,7 +10084,6 @@
 				{"name":"Heart","type":"Color3?"},
 				{"name":"Height","type":"number?"},
 				{"name":"In","type":"string?"},
-				{"name":"Kind","type":"(\"flower\" | \"grass\" | \"leaves\" | \"mushroom\" | \"round\" | \"shingle\")?"},
 				{"name":"Leaf","type":"number?"},
 				{"name":"Lean","type":"number?"},
 				{"name":"Name","type":"string"},
@@ -10057,6 +10092,7 @@
 				{"name":"Root","type":"Color3?"},
 				{"name":"Rows","type":"number?"},
 				{"name":"Scatter","type":"number?"},
+				{"name":"Shape","type":"Enum.ShellShape?"},
 				{"name":"Shine","type":"number?"},
 				{"name":"Show","type":"boolean?"},
 				{"name":"Spacing","type":"number?"},
@@ -10084,7 +10120,7 @@
 				{"name":"Fins","type":"number"},
 				{"name":"LayerCurve","type":"number"},
 				{"name":"Layers","type":"number"},
-				{"name":"Plants","type":"{ScatterPlant}"},
+				{"name":"Pieces","type":"{ScatterPiece}"},
 				{"name":"Seed","type":"number"},
 				{"name":"Shade","type":"number"}
 			]
@@ -10096,7 +10132,7 @@
 				{"name":"Fins","type":"number?"},
 				{"name":"LayerCurve","type":"number?"},
 				{"name":"Layers","type":"number?"},
-				{"name":"Plants","type":"{ScatterPlantInput}?"},
+				{"name":"Pieces","type":"{ScatterPieceInput}?"},
 				{"name":"Seed","type":"number?"},
 				{"name":"Shade","type":"number?"}
 			]

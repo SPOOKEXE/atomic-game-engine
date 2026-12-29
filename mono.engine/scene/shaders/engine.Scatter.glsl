@@ -1,12 +1,12 @@
 // Biomes over anything: grass, broad leaves, flowers, mushrooms, moss cushions and leaves that
 // lie like shingles, all cut out of thin layers of the part. The texture `scatter` holds a stack
-// of biomes and their plants as text, see `docs/engine/SCATTER.md`. Studio's Biome Editor makes it.
+// of biomes and their pieces as text, see `docs/engine/SCATTER.md`. Studio's Biome Editor makes it.
 #include "engine/shell"
 #include "engine/scatter"
 #pragma shells 48 height size
-#pragma points size world // the engine finds the plants ahead
+#pragma points size world // the engine finds the pieces ahead
 #pragma parameter float size = 1 // metres: every length of the stack is a share of it
-#pragma parameter float height = 0.25 // how tall the tallest plant is, in sizes
+#pragma parameter float height = 0.25 // how tall the tallest piece is, in sizes
 #pragma parameter float wind = 0.3
 #pragma parameter float world = 0 // 1 lays the biomes over the world, so parts side by side join
 #pragma texture scatter
@@ -26,14 +26,14 @@ void Vertex(inout VertexInput v) {
 
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	Shell k = ReadShell(i);
-	// A plant is its own colour, and most of a slice is thrown away.
+	// A piece is its own colour, and most of a slice is thrown away.
 	if (!surfacePoint && k.S <= 1e-4) DefaultSurface(i, o);
 	if (!surfacePoint && !scatterBound()) {
 		if (k.S > 1e-4) discard;
 		return;
 	}
 	float up = normalize(i.Normal).y;
-	// `surfacePoint` is known when a program is made: one is for plants alone and has no search. Its
+	// `surfacePoint` is known when a program is made: one is for pieces alone and has no search. Its
 	// two textures are the pictures the engine baked of them.
 	surfaceFarther = i.Attributes[1].w;
 	Scattered found = surfacePoint

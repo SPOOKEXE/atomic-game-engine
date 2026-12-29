@@ -57,7 +57,7 @@ namespace engine::scene {
 		std::array<float, 2> Default{1.0f, 1.0f};
 		uint32_t Factors = 0;
 
-		// From `#pragma points size world`: the plants of the `scatter:` text it wears are found
+		// From `#pragma points size world`: the pieces of the `scatter:` text it wears are found
 		// once and drawn each by itself, see `ScatterPoints.hpp` in the renderer. `Size` is
 		// where the parameter with the metres of a length of 1 sits, and `World` the one that
 		// lays the stack over the world and not over the mesh when it is 1.
@@ -72,11 +72,11 @@ namespace engine::scene {
 		// @return How far the outermost layer stands off the skin, in metres.
 		float Height(const float *values, uint32_t mask) const;
 
-		// How many metres a length of 1 is in the stack of a part whose plants are drawn as
-		// points, or 0 for a part whose plants are not.
+		// How many metres a length of 1 is in the stack of a part whose pieces are drawn as
+		// points, or 0 for a part whose pieces are not.
 		float PointSize(const float *values, uint32_t mask) const;
 
-		// Whether that stack lies over the world, so that moving the part moves its plants.
+		// Whether that stack lies over the world, so that moving the part moves its pieces.
 		bool PointsOnWorld(const float *values, uint32_t mask) const;
 	};
 

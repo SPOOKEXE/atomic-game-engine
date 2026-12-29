@@ -8,12 +8,46 @@
 //
 // @tier L7 · shared
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
 #include <string_view>
 
 namespace engine::scene {
+	// An enum as a table can hold it. Scripts know it by the same name.
+	struct StyleEnum {
+		std::string_view Name;
+		// By number.
+		std::span<const std::string_view> Members;
+	};
+
+	// The names of an enum's members, all from its `Describe`, which answers nothing past the last.
+	template <class E>
+	inline constexpr auto STYLE_MEMBERS = [] {
+		constexpr size_t COUNT = [] {
+			size_t count = 0;
+			while (!Describe(static_cast<E>(count)).empty())
+				++count;
+			return count;
+		}();
+		std::array<std::string_view, COUNT> members;
+		for (size_t at = 0; at < COUNT; ++at)
+			members[at] = Describe(static_cast<E>(at));
+		return members;
+	}();
+
+	enum class StyleKind : uint8_t {
+		Number,
+		// Only whole numbers mean something.
+		Whole,
+		// On from a half up.
+		Switch,
+		// Which member of `StyleField::Choice` it is.
+		Choice,
+	};
+
 	// One number of a style. A colour is three in a row.
 	struct StyleField {
 		// As written in the text.
@@ -26,17 +60,32 @@ namespace engine::scene {
 		uint32_t Count = 1;
 		float Least = 0.0f;
 		float Most = 1.0f;
-		// Of a choice: its words, separated by commas. The number is which of them.
-		std::string_view Options = {};
-		// Whether only whole numbers mean something.
-		bool Whole = false;
+		StyleKind Kind = StyleKind::Number;
+		const StyleEnum *Choice = nullptr;
+		// Of a field that means something only to some members of the enum that its table turns
+		// on: a bit for each of those. 0 is all of them.
+		uint32_t For = 0;
 	};
+
+	template <class E> constexpr uint32_t StyleBit(E member) {
+		return 1u << static_cast<uint32_t>(member);
+	}
+	// Whether the field means something to that member. Everything else an editor may hide.
+	template <class E> constexpr bool StyleUses(const StyleField &field, E member) {
+		return field.For == 0 || (field.For & StyleBit(member)) != 0;
+	}
 
 	// Whether the text in a texture slot is a style of any kind, and so no name of a file.
 	bool IsStyleText(std::string_view text);
 
-	// The word of a choice, or nothing when `at` is past the last.
-	std::string_view StyleOption(const StyleField &field, uint32_t at);
+	// The name of the member a choice's number is.
+	std::string_view StyleMember(const StyleField &field, float value);
+	// Sets a choice by the name of a member. False when there is no such member.
+	bool SetStyleMember(const StyleField &field, std::string_view name, float &value);
+	// "Inside, Outside, Joined", for a message.
+	std::string StyleMembers(const StyleField &field);
+	// `value` as the field may have it: in its range, and whole unless it is a plain number.
+	float FitStyleValue(const StyleField &field, float value);
 
 	const StyleField *FindStyleField(std::span<const StyleField> fields, std::string_view key);
 

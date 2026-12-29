@@ -1628,7 +1628,7 @@ namespace engine::render {
 				{.Words = words, .Slots = SURFACE_FRAGMENT_SLOTS, .Material = material, .Points = points}
 			);
 		};
-		// What the fin stages draw with: the same text, or the program of the plants alone, which
+		// What the fin stages draw with: the same text, or the program of the pieces alone, which
 		// takes a third of the time.
 		const auto finProgram = [&](std::span<const uint32_t> words, size_t whole) {
 			return variant.Shells.Points ? fragmentProgram(words, true) : whole;

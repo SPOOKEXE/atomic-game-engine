@@ -34,12 +34,14 @@ namespace studio {
 		using engine::ecs::Entity;
 		using engine::ecs::NULL_ENTITY;
 		using engine::ecs::Store;
-		using engine::scene::PlantKind;
 		using engine::scene::ScatterBiome;
 		using engine::scene::ScatterMaterial;
-		using engine::scene::ScatterPlant;
+		using engine::scene::ScatterPiece;
 		using engine::scene::ScatterStyle;
+		using engine::scene::ShellNoise;
+		using engine::scene::ShellShape;
 		using engine::scene::StyleField;
+		using engine::scene::StyleKind;
 
 		constexpr const char *PRESET_FILE = "biome-presets.json";
 		constexpr const char *STARTING_STACK = "Mushroom glade";
@@ -226,16 +228,13 @@ namespace studio {
 			biome = engine::scene::FindBiome(style, panel.Biome);
 			ImGui::Dummy({0.0f, engine::ui::Scaled(2.0f)});
 			engine::scene::BiomeNumbers usual;
-			// A noise that is everywhere has no shape and no edge.
-			const bool shaped = biome->Numbers.Noise != float(engine::scene::BiomeNoise::Everywhere);
+			const auto noise = static_cast<ShellNoise>(biome->Numbers.Noise);
 			SliderBoard board;
 			board.Fields = engine::scene::BiomeFields();
 			board.Values = engine::scene::StyleValues(biome->Numbers);
 			board.Usual = engine::scene::StyleValues(usual);
 			board.Shows = [&](const StyleField &field) {
-				if (field.Key == "show") return false;
-				return shaped || field.Group == "All in it" || field.Key == "noise" || field.Key == "claim" ||
-					   field.Key == "facing";
+				return field.Kind != StyleKind::Switch && engine::scene::StyleUses(field, noise);
 			};
 			(void)DrawSliderBoard(board);
 		}
@@ -267,10 +266,10 @@ namespace studio {
 					2.0f,
 					USUAL.Height,
 					"%.2f",
-					"How tall the tallest plant is, in sizes"
+					"How tall the tallest piece is, in sizes"
 				);
 				(void)BarSlider(
-					"##wind", "Wind", draft.Wind, 0.0f, 2.0f, USUAL.Wind, "%.2f", "How far the plants sway"
+					"##wind", "Wind", draft.Wind, 0.0f, 2.0f, USUAL.Wind, "%.2f", "How far the pieces sway"
 				);
 				if (BarChip("Over the world", draft.World, "Parts side by side share one pattern"))
 					draft.World = !draft.World;
@@ -278,57 +277,57 @@ namespace studio {
 			(void)DrawSliderBoard(board);
 		}
 
-		void DrawPlantTab(BiomeEditorPanel &panel) {
+		void DrawPieceTab(BiomeEditorPanel &panel) {
 			ScatterStyle &style = panel.Draft.Style;
-			const auto inked = [&](const ScatterPlant &plant) {
+			const auto inked = [&](const ScatterPiece &piece) {
 				for (size_t at = 0; at < style.Biomes.size(); ++at)
-					if (style.Biomes[at].Name == plant.In) return BiomeInk(at);
+					if (style.Biomes[at].Name == piece.In) return BiomeInk(at);
 				return engine::ui::MutedColour();
 			};
-			for (size_t at = 0; at < style.Plants.size(); ++at) {
-				ScatterPlant &plant = style.Plants[at];
-				if (ListRow(at, plant.Name, 0, inked(plant), plant.Numbers.Show, at == panel.Plant))
-					panel.Plant = at;
+			for (size_t at = 0; at < style.Pieces.size(); ++at) {
+				ScatterPiece &piece = style.Pieces[at];
+				if (ListRow(at, piece.Name, 0, inked(piece), piece.Numbers.Show, at == panel.Piece))
+					panel.Piece = at;
 			}
-			const bool chosen = panel.Plant < style.Plants.size();
-			const auto add = [&](ScatterPlant plant) {
-				style.Plants.push_back(std::move(plant));
-				panel.Plant = style.Plants.size() - 1;
+			const bool chosen = panel.Piece < style.Pieces.size();
+			const auto add = [&](ScatterPiece piece) {
+				style.Pieces.push_back(std::move(piece));
+				panel.Piece = style.Pieces.size() - 1;
 			};
-			ImGui::BeginDisabled(style.Plants.size() >= engine::scene::MAXIMUM_SCATTER_PLANTS);
-			if (BarChip("Add", false, "A new plant in the chosen biome")) add({"Plant", panel.Biome, {}});
+			ImGui::BeginDisabled(style.Pieces.size() >= engine::scene::MAXIMUM_SCATTER_PIECES);
+			if (BarChip("Add", false, "A new piece in the chosen biome")) add({"Piece", panel.Biome, {}});
 			ImGui::SameLine(0.0f, engine::ui::Scaled(4.0f));
 			ImGui::BeginDisabled(!chosen);
-			if (BarChip("Copy", false, "The same plant again")) add(style.Plants[panel.Plant]);
+			if (BarChip("Copy", false, "The same piece again")) add(style.Pieces[panel.Piece]);
 			ImGui::EndDisabled();
 			ImGui::EndDisabled();
 			ImGui::SameLine(0.0f, engine::ui::Scaled(4.0f));
 			ImGui::BeginDisabled(!chosen);
-			if (BarChip("Remove", false)) style.Plants.erase(style.Plants.begin() + ptrdiff_t(panel.Plant));
+			if (BarChip("Remove", false)) style.Pieces.erase(style.Pieces.begin() + ptrdiff_t(panel.Piece));
 			ImGui::EndDisabled();
 			panel.Settle();
-			if (panel.Plant >= style.Plants.size()) {
-				ImGui::TextDisabled("No plant yet");
+			if (panel.Piece >= style.Pieces.size()) {
+				ImGui::TextDisabled("No piece yet");
 				return;
 			}
-			ScatterPlant &plant = style.Plants[panel.Plant];
+			ScatterPiece &piece = style.Pieces[panel.Piece];
 			ImGui::Dummy({0.0f, engine::ui::Scaled(2.0f)});
-			NameBox(panel.Named, plant.Name, [&](const std::string &name) {
+			NameBox(panel.Named, piece.Name, [&](const std::string &name) {
 				if (engine::scene::IsScatterName(name))
-					plant.Name = name;
+					piece.Name = name;
 				else
 					panel.Status = "that is no name";
 			});
-			(void)InsideBox(style, plant.In);
+			(void)InsideBox(style, piece.In);
 			ImGui::Dummy({0.0f, engine::ui::Scaled(2.0f)});
-			engine::scene::PlantNumbers usual;
-			const auto kind = static_cast<PlantKind>(plant.Numbers.Kind);
+			engine::scene::PieceNumbers usual;
+			const auto shape = static_cast<ShellShape>(piece.Numbers.Shape);
 			SliderBoard board;
-			board.Fields = engine::scene::PlantFields();
-			board.Values = engine::scene::StyleValues(plant.Numbers);
+			board.Fields = engine::scene::PieceFields();
+			board.Values = engine::scene::StyleValues(piece.Numbers);
 			board.Usual = engine::scene::StyleValues(usual);
 			board.Shows = [&](const StyleField &field) {
-				return field.Key != "show" && engine::scene::PlantUses(kind, field);
+				return field.Kind != StyleKind::Switch && engine::scene::StyleUses(field, shape);
 			};
 			(void)DrawSliderBoard(board);
 		}
@@ -398,7 +397,7 @@ namespace studio {
 				"How large all in it is: a small world in a large one"
 			);
 			(void)BarSlider(
-				"##amount", "Amount", panel.PutAmount, 0.0f, 1.0f, 1.0f, "%.2f", "How dense its plants stand"
+				"##amount", "Amount", panel.PutAmount, 0.0f, 1.0f, 1.0f, "%.2f", "How dense its pieces stand"
 			);
 			ImGui::PopItemWidth();
 			ImGui::BeginDisabled(!stack);
@@ -560,7 +559,7 @@ namespace studio {
 		const ScatterStyle &style = Draft.Style;
 		if (engine::scene::FindBiome(style, Biome) == nullptr)
 			Biome = style.Biomes.empty() ? "" : style.Biomes.front().Name;
-		Plant = std::min(Plant, style.Plants.empty() ? size_t(0) : style.Plants.size() - 1);
+		Piece = std::min(Piece, style.Pieces.empty() ? size_t(0) : style.Pieces.size() - 1);
 	}
 
 	void BiomeEditorPanel::Shuffle() {
@@ -812,9 +811,9 @@ namespace studio {
 					std::to_string(engine::scene::MAXIMUM_SCATTER_BIOMES)
 			);
 			count(
-				"Plants",
-				std::to_string(style.Plants.size()) + " / " +
-					std::to_string(engine::scene::MAXIMUM_SCATTER_PLANTS)
+				"Pieces",
+				std::to_string(style.Pieces.size()) + " / " +
+					std::to_string(engine::scene::MAXIMUM_SCATTER_PIECES)
 			);
 			ImGui::EndTable();
 		}
@@ -823,7 +822,7 @@ namespace studio {
 
 		ImGui::BeginChild("right", {0.0f, 0.0f});
 		if (ImGui::BeginTabBar("##right")) {
-			tab("Plants", [&] { DrawPlantTab(panel); });
+			tab("Pieces", [&] { DrawPieceTab(panel); });
 			tab("Presets", [&] { DrawPresetTab(panel); });
 			ImGui::EndTabBar();
 		}

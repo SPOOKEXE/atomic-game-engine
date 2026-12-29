@@ -25,11 +25,9 @@ namespace studio {
 		const char *format,
 		std::string_view help
 	);
-	// A row of the same height with one of a few words, and one with a colour.
+	// A row of the same height with a list of the field's members, and one with a colour.
 	//@{
-	bool BarChoice(
-		const char *id, std::string_view label, float &value, std::string_view options, std::string_view help
-	);
+	bool BarChoice(const char *id, const engine::scene::StyleField &field, float &value);
 	bool BarColour(const char *id, std::string_view label, float *value, float most, std::string_view help);
 	//@}
 	// A small switch that is filled while it is on.

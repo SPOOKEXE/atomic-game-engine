@@ -15,6 +15,7 @@
 namespace studio {
 	namespace {
 		using engine::scene::StyleField;
+		using engine::scene::StyleKind;
 
 		constexpr float NARROWEST_COLUMN = 190.0f;
 
@@ -110,32 +111,27 @@ namespace studio {
 		return moved;
 	}
 
-	bool BarChoice(
-		const char *id, std::string_view label, float &value, std::string_view options, std::string_view help
-	) {
-		StyleField words;
-		words.Options = options;
+	bool BarChoice(const char *id, const StyleField &field, float &value) {
 		ImGui::BeginGroup();
 		const float wide = ImGui::CalcItemWidth();
-		BarName(label);
+		BarName(field.Label);
 		ImGui::SetNextItemWidth(wide - std::floor(wide * 0.45f));
 		ImGui::PushStyleVar(
 			ImGuiStyleVar_FramePadding,
 			{engine::ui::Scaled(5.0f), (BarHeight() - ImGui::GetFontSize()) * 0.5f}
 		);
-		const std::string shown(engine::scene::StyleOption(words, uint32_t(std::max(value, 0.0f))));
+		const std::string shown(engine::scene::StyleMember(field, value));
 		bool changed = false;
 		if (ImGui::BeginCombo(id, shown.c_str())) {
-			for (uint32_t at = 0; !engine::scene::StyleOption(words, at).empty(); ++at) {
-				const std::string word(engine::scene::StyleOption(words, at));
-				if (!ImGui::Selectable(word.c_str(), float(at) == value)) continue;
-				changed = value != float(at);
-				value = float(at);
+			for (const std::string_view member : field.Choice->Members) {
+				if (!ImGui::Selectable(std::string(member).c_str(), member == shown)) continue;
+				changed = member != shown;
+				(void)engine::scene::SetStyleMember(field, member, value);
 			}
 			ImGui::EndCombo();
 		}
 		ImGui::PopStyleVar();
-		BarHelp(help);
+		BarHelp(field.Help);
 		ImGui::EndGroup();
 		return changed;
 	}
@@ -237,9 +233,8 @@ namespace studio {
 				const std::string id = "##" + std::string(field->Key);
 				if (field->Count == 3)
 					changed = BarColour(id.c_str(), field->Label, value, field->Most, field->Help) || changed;
-				else if (!field->Options.empty())
-					changed =
-						BarChoice(id.c_str(), field->Label, *value, field->Options, field->Help) || changed;
+				else if (field->Choice != nullptr)
+					changed = BarChoice(id.c_str(), *field, *value) || changed;
 				else
 					changed = BarSlider(
 								  id.c_str(),
@@ -248,11 +243,11 @@ namespace studio {
 								  field->Least,
 								  field->Most,
 								  board.Usual[field->Index],
-								  field->Whole ? "%.0f" : "%.2f",
+								  field->Kind == StyleKind::Number ? "%.2f" : "%.0f",
 								  field->Help
 							  ) ||
 							  changed;
-				if (field->Whole) *value = std::round(*value);
+				if (field->Kind != StyleKind::Number) *value = std::round(*value);
 			}
 			if (board.More) board.More(name);
 			ImGui::PopItemWidth();

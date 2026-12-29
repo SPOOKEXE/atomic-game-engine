@@ -151,7 +151,7 @@ namespace engine::render {
 		return nullptr;
 	}
 
-	const ScatterPoints::Set *Renderer::Impl::PlantsOf(const scene::SurfaceShells &shells, uint32_t slot) {
+	const ScatterPoints::Set *Renderer::Impl::PiecesOf(const scene::SurfaceShells &shells, uint32_t slot) {
 		if (!shells.Points || test_support::ScatterPointsOff.Armed()) return nullptr;
 		const auto &values = SlotMaterialValues[slot];
 		const float size = shells.PointSize(&values.Values[0], static_cast<uint32_t>(values.Mask));
@@ -164,8 +164,8 @@ namespace engine::render {
 			if (!name.IsValid() || !scene::IsScatterStyle(name.Text())) continue;
 			const StrandEntry &entry = StrandsOf(name);
 			const GpuInstance &row = ActiveInstanceWorld->Instances.Row(resident);
-			if (!Plants) Plants = std::make_shared<ScatterPoints>();
-			return Plants->Find(
+			if (!Pieces) Pieces = std::make_shared<ScatterPoints>();
+			return Pieces->Find(
 				*this,
 				{.Mesh = *SlotMesh[slot],
 				 .Scale = row.Scale,
@@ -181,8 +181,8 @@ namespace engine::render {
 		return nullptr;
 	}
 
-	const ScatterShapes::Sheets *Renderer::Impl::PlantSheetsOf(
-		uint32_t slot, const ScatterPoints::Set &plants, float height, SDL_GPUTexture *pictures
+	const ScatterShapes::Sheets *Renderer::Impl::PieceSheetsOf(
+		uint32_t slot, const ScatterPoints::Set &pieces, float height, SDL_GPUTexture *pictures
 	) {
 		const core::Name names[2]{SlotMaterialTexture0[slot], SlotMaterialTexture1[slot]};
 		const bool second = !names[0].IsValid() || !scene::IsScatterStyle(names[0].Text());
@@ -190,12 +190,12 @@ namespace engine::render {
 		const core::Name owner = TextureContentOwnerWithFallback(
 			worn, SlotContentOwner[slot], SlotImageGraphWorld[slot], SlotImageGraphFallbackWorld[slot]
 		);
-		if (!PlantShapes) PlantShapes = std::make_shared<ScatterShapes>();
-		return PlantShapes->Find(
+		if (!PieceShapes) PieceShapes = std::make_shared<ScatterShapes>();
+		return PieceShapes->Find(
 			*this,
 			{.Text = text.Id(),
 			 .Texels = StrandsOf(text).Texture,
-			 .Plants = plants.Stack.Plants,
+			 .Pieces = pieces.Stack.Pieces,
 			 .Height = height,
 			 .Pictures = pictures,
 			 .PictureRevision = worn.IsValid() ? Textures.RevisionOf(worn, owner) : 0}
@@ -620,15 +620,15 @@ namespace engine::render {
 		float layerCurve = 0.0f, finValues = 0.0f;
 		const ShaderVariant *fins = nullptr;
 		uint32_t finInstance = 0;
-		// The plants the slices of a scattered part show, each a quad of its own, and the
+		// The pieces the slices of a scattered part show, each a quad of its own, and the
 		// variant that draws them until they stand. Null for a coat the slices cut out of the
 		// mesh.
-		const ScatterPoints::Set *plants = nullptr;
-		const ShaderVariant *planted = nullptr;
-		// How tall the coat of plants is in metres and in pixels where it is nearest, how many
+		const ScatterPoints::Set *pieces = nullptr;
+		const ShaderVariant *pieceShader = nullptr;
+		// How tall the coat of pieces is in metres and in pixels where it is nearest, how many
 		// metres a length of 1 is, how far round its standing quads reach, and the most slices a
-		// plant gets.
-		float plantHeight = 0.0f, plantPixels = 0.0f, plantSize = 1.0f, plantRound = 0.0f, plantLayers = 0.0f;
+		// piece gets.
+		float pieceHeight = 0.0f, piecePixels = 0.0f, pieceSize = 1.0f, pieceRound = 0.0f, pieceLayers = 0.0f;
 		const bool blended =
 			ActiveFamily == PipelineFamily::Transparent || ActiveFamily == PipelineFamily::HdrTransparent;
 		// One draw for one range of one mesh, over `run` consecutive instances. A
@@ -678,17 +678,17 @@ namespace engine::render {
 
 			if (lighting != nullptr) {
 				const WornMaterial &look = wornBy(names, slot);
-				if (planted != nullptr) {
+				if (pieceShader != nullptr) {
 					sheetsFirst = scene::IsScatterStyle(SlotMaterialTexture0[slot].Text());
-					sheets = PlantSheetsOf(
-						slot, *plants, plantHeight / plantSize, sheetsFirst ? look.Material1 : look.Material0
+					sheets = PieceSheetsOf(
+						slot, *pieces, pieceHeight / pieceSize, sheetsFirst ? look.Material1 : look.Material0
 					);
 				}
 				if (sheets == nullptr) {
-					// The slices look the plants up themselves until their pictures are there.
-					plants = nullptr;
-					planted = nullptr;
-					if (plantHeight > 0.0f) fins = nullptr;
+					// The slices look the pieces up themselves until their pictures are there.
+					pieces = nullptr;
+					pieceShader = nullptr;
+					if (pieceHeight > 0.0f) fins = nullptr;
 				}
 				SDL_GPUTexture *const height = look.Height;
 				SDL_GPUTexture *const packedPbr = look.PackedPbr;
@@ -809,7 +809,7 @@ namespace engine::render {
 					static_cast<float>(materialValues.Mask),
 					look.Material0 != nullptr ? 1.0f : 0.0f,
 					look.Material1 != nullptr ? 1.0f : 0.0f,
-					plants != nullptr ? 1.0f : 0.0f
+					pieces != nullptr ? 1.0f : 0.0f
 				};
 				uniforms.Transmission = glm::vec4{
 					SlotIndexOfRefraction[slot],
@@ -936,12 +936,12 @@ namespace engine::render {
 				if (layers != 0) pushVertexValues(0.0f);
 				issue();
 			};
-			if (planted != nullptr) {
-				// One draw for each kind of plant, tallest first, with all its slices.
+			if (pieceShader != nullptr) {
+				// One draw for each kind of piece, tallest first, with all its slices.
 				const TargetPipeline &pipeline =
-					ActiveFamily == PipelineFamily::GBuffer ? planted->FinGBuffer : planted->Fin;
+					ActiveFamily == PipelineFamily::GBuffer ? pieceShader->FinGBuffer : pieceShader->Fin;
 				encoder.Pipeline(Graphics.For(pipeline, ActiveFormats));
-				SDL_GPUBuffer *const rows[] = {plants->Points, Meshes.Indices()};
+				SDL_GPUBuffer *const rows[] = {pieces->Points, Meshes.Indices()};
 				encoder.VertexStorage(6, rows, 2);
 				const SDL_GPUTextureSamplerBinding baked[2]{
 					{(*sheets)[sheetsFirst ? 0 : 1], Textures.Sampler()},
@@ -950,27 +950,27 @@ namespace engine::render {
 				encoder.FragmentSamplers(11, baked, 2);
 				// A slice every pixel and a half: closer ones are not told apart.
 				constexpr float SPACING = 1.5f;
-				PlantValues values{.Values = vertexValues};
+				PieceValues values{.Values = vertexValues};
 				values.Values.View.w = 0.0f;
 				values.Sight = {
-					plantHeight * FocalPixels / SPACING, plantLayers, 0.0f, std::exp2(2.0f * layerCurve)
+					pieceHeight * FocalPixels / SPACING, pieceLayers, 0.0f, std::exp2(2.0f * layerCurve)
 				};
-				values.Coat.x = plantHeight;
-				for (uint32_t kind = 0; kind < plants->Stack.Plants; ++kind) {
-					const uint32_t first = kind == 0 ? 0 : plants->Ends[kind - 1];
-					const uint32_t many = plants->Ends[kind] - first;
+				values.Coat.x = pieceHeight;
+				for (uint32_t kind = 0; kind < pieces->Stack.Pieces; ++kind) {
+					const uint32_t first = kind == 0 ? 0 : pieces->Ends[kind - 1];
+					const uint32_t many = pieces->Ends[kind] - first;
 					// `ScatterSeen` in engine-scatter.glsl says when the ground shows it instead.
-					values.Sight.z = 0.9f * plants->Stack.Feature[kind] * plantSize * FocalPixels;
+					values.Sight.z = 0.9f * pieces->Stack.Feature[kind] * pieceSize * FocalPixels;
 					const float slabs = std::ceil(
 						std::clamp(
-							plantPixels * plants->Stack.Tall[kind] / SPACING,
+							piecePixels * pieces->Stack.Tall[kind] / SPACING,
 							1.0f,
-							std::max(plantLayers * plants->Stack.Tall[kind], 4.0f)
+							std::max(pieceLayers * pieces->Stack.Tall[kind], 4.0f)
 						) /
 						float(ScatterShapes::SLICES)
 					);
 					if (many == 0) continue;
-					values.Plants = {float(first), float(many), slabs, plantRound};
+					values.Pieces = {float(first), float(many), slabs, pieceRound};
 					// The stage for plain vertices, whatever the mesh is.
 					encoder.VertexUniform(1, &values, sizeof(values));
 					const uint32_t quads = many * (uint32_t(slabs) + (fins != nullptr ? 1u : 0u));
@@ -981,10 +981,10 @@ namespace engine::render {
 				encoder.Pipeline(Graphics.For(bound, ActiveFormats));
 				encoder.FragmentSamplers(11, own, 2);
 				if (slotFourPacked) encoder.VertexUniform(1, &packedDescriptor, sizeof(packedDescriptor));
-				// The other materials of the mesh have the skin alone, as the plants stand already.
+				// The other materials of the mesh have the skin alone, as the pieces stand already.
 				shellLayers = 0.0f;
 				fins = nullptr;
-				planted = nullptr;
+				pieceShader = nullptr;
 				pushVertexValues(0.0f);
 				issue();
 			} else {
@@ -1008,7 +1008,7 @@ namespace engine::render {
 				vertexValues.ParameterState.z = static_cast<float>(range.FirstIndex >> 16u);
 				vertexValues.ParameterState.w = static_cast<float>(range.VertexOffset);
 				vertexValues.View.w = finValues;
-				const PlantValues values{.Values = vertexValues};
+				const PieceValues values{.Values = vertexValues};
 				encoder.VertexUniform(static_cast<uint32_t>(vertexValuesSlot), &values, sizeof(values));
 				// Three edges of two triangles for each triangle of the mesh.
 				encoder.Corners(range.IndexCount * 6, run, finInstance);
@@ -1177,9 +1177,9 @@ namespace engine::render {
 		const auto dress = [&](const scene::SurfaceShells *shells, uint32_t at, float layers, float pixels) {
 			shellLayers = 0.0f;
 			fins = nullptr;
-			plants = nullptr;
-			planted = nullptr;
-			plantHeight = 0.0f;
+			pieces = nullptr;
+			pieceShader = nullptr;
+			pieceHeight = 0.0f;
 			if (!layered || shells == nullptr || vertexValuesSlot < 0) return;
 			shellLayers = layers;
 			const scene::StrandStyle *const style = StrandStyleOf(at);
@@ -1195,19 +1195,19 @@ namespace engine::render {
 			if (found == ShaderVariants.end()) return;
 			const bool gbuffer = ActiveFamily == PipelineFamily::GBuffer;
 			if ((gbuffer ? found->second.FinGBuffer : found->second.Fin) == nullptr) return;
-			if (layers > 0.0f) plants = PlantsOf(*shells, at);
-			if (plants != nullptr) {
-				planted = &found->second;
+			if (layers > 0.0f) pieces = PiecesOf(*shells, at);
+			if (pieces != nullptr) {
+				pieceShader = &found->second;
 				const auto &values = SlotMaterialValues[at];
 				const auto held = static_cast<uint32_t>(values.Mask);
-				plantHeight = shells->Height(&values.Values[0], held);
-				plantSize = shells->PointSize(&values.Values[0], held);
-				plantPixels = pixels;
-				plantRound = round / 63.0f;
-				plantLayers = style != nullptr ? style->Layers : float(shells->Count);
+				pieceHeight = shells->Height(&values.Values[0], held);
+				pieceSize = shells->PointSize(&values.Values[0], held);
+				piecePixels = pixels;
+				pieceRound = round / 63.0f;
+				pieceLayers = style != nullptr ? style->Layers : float(shells->Count);
 			}
-			// The fins of a surface with plants know nothing but plants.
-			if (round > 0.0f && pixels >= LEAST_FIN_PIXELS && (!shells->Points || plants != nullptr))
+			// The fins of a surface with pieces know nothing but pieces.
+			if (round > 0.0f && pixels >= LEAST_FIN_PIXELS && (!shells->Points || pieces != nullptr))
 				fins = &found->second;
 		};
 		while (slot < first + count) {
@@ -1325,10 +1325,10 @@ namespace engine::render {
 					// Fins have no arguments of the device's, so the level this side picked has them.
 					if (level != selectedLevel || levelDraw.Billboard) {
 						fins = nullptr;
-						// Plants stand on the finest mesh, once, whichever level is under them.
-						if (plants != nullptr) shellLayers = 0.0f;
-						plants = nullptr;
-						planted = nullptr;
+						// Pieces stand on the finest mesh, once, whichever level is under them.
+						if (pieces != nullptr) shellLayers = 0.0f;
+						pieces = nullptr;
+						pieceShader = nullptr;
 					}
 					finInstance = levelDraw.Row;
 					uint32_t lodArgument = levelDraw.FirstArgument;
@@ -1459,7 +1459,7 @@ namespace engine::render {
 					float layers = ShellLayersOf(*shells, part, eye, pixels);
 					const auto step = [](float value) { return std::ceil(std::log2(value + 1.0f)); };
 					members = 1;
-					// Plants are of one part, as parts of one mesh have sizes of their own.
+					// Pieces are of one part, as parts of one mesh have sizes of their own.
 					const bool alone = shells->Points;
 					for (const float share = step(layers); !alone && part + members < slot + run; ++members) {
 						const float next = ShellLayersOf(*shells, part + members, eye, other);

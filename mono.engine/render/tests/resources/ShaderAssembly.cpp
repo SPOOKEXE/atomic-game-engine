@@ -15,13 +15,16 @@
 #include <engine/scene/materials/MaterialLayers.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/materials/ScatterStyle.hpp>
 #include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <cctype>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <regex>
 #include <span>
@@ -636,6 +639,27 @@ TEST_CASE("a surface's Vertex runs in every engine vertex stage", "[render][shad
 			  .empty());
 }
 
+TEST_CASE("the shader numbers the choices of a stack as the engine does", "[render][shader]") {
+	std::ifstream file(testing::SourceRoot() / "mono.engine/resources/shaders/engine-scatter-stack.glsl");
+	const std::string stack((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+	REQUIRE_FALSE(stack.empty());
+	size_t named = 0;
+	for (const scene::StyleEnum *const choice : scene::ShellEnums())
+		for (size_t at = 0; at < choice->Members.size(); ++at, ++named) {
+			// `Dome` of `ShellShape` is `SHELL_SHAPE_DOME`.
+			REQUIRE(choice->Name.starts_with("Shell"));
+			std::string name = "SHELL_" + std::string(choice->Name.substr(5)) + "_";
+			name += choice->Members[at];
+			for (char &letter : name)
+				letter = static_cast<char>(std::toupper(static_cast<unsigned char>(letter)));
+			INFO(name);
+			CHECK(stack.find(name + " = " + std::to_string(at)) != std::string::npos);
+		}
+	const std::regex constant("SHELL_(SHAPE|NOISE|MIX)_[A-Z]+ = ");
+	const std::sregex_iterator first(stack.begin(), stack.end(), constant), last;
+	CHECK(static_cast<size_t>(std::distance(first, last)) == named);
+}
+
 TEST_CASE("a surface of shells knows its layer in every stage and stands up fins", "[render][shader]") {
 	const std::string body =
 		"#pragma shells 12 height\n#pragma parameter float height = 0.2\n"
@@ -659,7 +683,7 @@ TEST_CASE("a surface of shells knows its layer in every stage and stands up fins
 	}
 	// Both of the modules with noise in them fit one script.
 	Compiles(AssembleShader("both", "#include \"engine/look\"\n" + body, {}));
-	// One whose plants are found ahead can ask whether its program draws them.
+	// One whose pieces are found ahead can ask whether its program draws them.
 	Compiles(AssembleShader(
 		"grown",
 		"#pragma shells 12 height\n#pragma points height off\n#pragma parameter float height = 0.2\n"

@@ -16,11 +16,11 @@
 
 namespace engine::render {
 	namespace {
-		constexpr uint32_t PLANTS = uint32_t(scene::MAXIMUM_SCATTER_PLANTS);
-		constexpr uint32_t COUNT_BYTES = PLANTS * sizeof(uint32_t);
+		constexpr uint32_t PIECES = uint32_t(scene::MAXIMUM_SCATTER_PIECES);
+		constexpr uint32_t COUNT_BYTES = PIECES * sizeof(uint32_t);
 		// `GROUPS_ACROSS` in scatter-points.glsl, below the most groups a device takes one way.
 		constexpr uint32_t POINT_GROUPS = 32768;
-		// A triangle and a plant take a workgroup, and a seat a step of one. Meshes over these
+		// A triangle and a piece take a workgroup, and a seat a step of one. Meshes over these
 		// would hold up the frame that counts them.
 		constexpr uint64_t MOST_GROUPS = 1u << 20;
 		constexpr float MOST_SEATS = 4.0e6f;
@@ -80,18 +80,18 @@ namespace engine::render {
 	ScatterStack ScatterStack::Of(const std::array<float, scene::SCATTER_TEXELS * 4> &texels) {
 		ScatterStack stack;
 		const auto biomes = uint32_t(texels[0]);
-		stack.Plants = std::min(uint32_t(texels[1]), PLANTS);
+		stack.Pieces = std::min(uint32_t(texels[1]), PIECES);
 		for (uint32_t at = 0; at < biomes; ++at)
 			// How far a biome wants the skin to face up is the third number of its third texel.
 			if (texels[(scene::SCATTER_HEAD_TEXELS + at * scene::SCATTER_BIOME_TEXELS + 2) * 4 + 2] != 0.0f)
 				stack.Faces = true;
 		constexpr size_t FIRST =
 			scene::SCATTER_HEAD_TEXELS + scene::MAXIMUM_SCATTER_BIOMES * scene::SCATTER_BIOME_TEXELS;
-		for (uint32_t at = 0; at < stack.Plants; ++at) {
-			const size_t texel = (FIRST + at * scene::SCATTER_PLANT_TEXELS) * 4;
+		for (uint32_t at = 0; at < stack.Pieces; ++at) {
+			const size_t texel = (FIRST + at * scene::SCATTER_PIECE_TEXELS) * 4;
 			stack.Tall[at] = texels[texel + 1];
 			stack.Spacing[at] = texels[texel + 2];
-			// `ScatterSeen` in engine-scatter.glsl: a blade of grass, or half a plant of another kind.
+			// `ScatterSeen` in engine-scatter.glsl: a blade of a tuft, or half a piece of another shape.
 			const float width = texels[texel + 7], blades = std::max(texels[texel + 10], 1.0f);
 			stack.Feature[at] = stack.Spacing[at] * (texels[texel] == 0.0f ? 1.4f / blades : 0.5f * width);
 		}
@@ -99,7 +99,7 @@ namespace engine::render {
 	}
 
 	const ScatterPoints::Set *ScatterPoints::Find(RendererAccess::Impl &state, const Ask &ask) {
-		if (Broken || ask.Stack.Plants == 0 || ask.Texels == nullptr || ask.Size <= 0.0f) return nullptr;
+		if (Broken || ask.Stack.Pieces == 0 || ask.Texels == nullptr || ask.Size <= 0.0f) return nullptr;
 		Trim(state);
 		const auto [found, fresh] = Entries.try_emplace(PointKey(ask));
 		Entry &entry = found->second;
@@ -113,9 +113,9 @@ namespace engine::render {
 				glm::abs(ask.Scale) * glm::vec3(ask.Mesh.Extent.X, ask.Mesh.Extent.Y, ask.Mesh.Extent.Z);
 			const float area = 8.0f * (half.x * half.y + half.y * half.z + half.z * half.x);
 			float seats = 0.0f;
-			for (uint32_t at = 0; at < ask.Stack.Plants; ++at)
+			for (uint32_t at = 0; at < ask.Stack.Pieces; ++at)
 				seats += area / std::pow(std::max(ask.Stack.Spacing[at] * ask.Size, 1e-4f), 2.0f);
-			if (uint64_t(ask.Mesh.Whole.IndexCount / 3) * ask.Stack.Plants > MOST_GROUPS ||
+			if (uint64_t(ask.Mesh.Whole.IndexCount / 3) * ask.Stack.Pieces > MOST_GROUPS ||
 				!(seats <= MOST_SEATS) || ask.Mesh.JointCount != 0)
 				entry.Stage = Phase::Refused;
 		}
@@ -128,7 +128,7 @@ namespace engine::render {
 	}
 
 	bool ScatterPoints::Run(RendererAccess::Impl &state, const Ask &ask, Entry &entry, uint32_t points) {
-		ENGINE_PROFILE_CAT("find scattered plants", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("find scattered pieces", core::ProfileCategory::Render);
 		SDL_GPUComputePipeline *&pipeline = Pipelines[ask.Mesh.Packed ? 1 : 0];
 		if (pipeline == nullptr)
 			pipeline = ask.Mesh.Packed
@@ -171,8 +171,8 @@ namespace engine::render {
 		void *const mapped =
 			starts != nullptr ? SDL_MapGPUTransferBuffer(state.Device, starts, false) : nullptr;
 		if (mapped != nullptr) {
-			std::array<uint32_t, PLANTS> first{};
-			for (uint32_t at = 1; points != 0 && at < PLANTS; ++at)
+			std::array<uint32_t, PIECES> first{};
+			for (uint32_t at = 1; points != 0 && at < PIECES; ++at)
 				first[at] = entry.Found.Ends[at - 1];
 			std::memcpy(mapped, first.data(), COUNT_BYTES);
 			SDL_UnmapGPUTransferBuffer(state.Device, starts);
@@ -185,7 +185,7 @@ namespace engine::render {
 			SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
 			const SDL_GPUTransferBufferLocation from{starts, 0};
 			const SDL_GPUBufferRegion to{entry.Counts, 0, COUNT_BYTES};
-			gpu::UploadBuffer(copy, &from, &to, false, "scattered plants");
+			gpu::UploadBuffer(copy, &from, &to, false, "scattered pieces");
 			SDL_EndGPUCopyPass(copy);
 
 			SDL_GPUStorageBufferReadWriteBinding writes[2]{};
@@ -214,13 +214,13 @@ namespace engine::render {
 				SDL_PushGPUComputeUniformData(command, 1, &descriptor, sizeof(descriptor));
 			}
 			SDL_DispatchGPUCompute(
-				pass, std::min(triangles, POINT_GROUPS), ask.Stack.Plants, triangles / POINT_GROUPS + 1
+				pass, std::min(triangles, POINT_GROUPS), ask.Stack.Pieces, triangles / POINT_GROUPS + 1
 			);
 			SDL_EndGPUComputePass(pass);
 			if (points == 0) {
 				SDL_GPUCopyPass *const back = SDL_BeginGPUCopyPass(command);
 				const SDL_GPUTransferBufferLocation held{entry.Readback, 0};
-				gpu::DownloadBuffer(back, &to, &held, "scattered plants");
+				gpu::DownloadBuffer(back, &to, &held, "scattered pieces");
 				SDL_EndGPUCopyPass(back);
 				entry.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 				sent = entry.Fence != nullptr;
@@ -234,7 +234,7 @@ namespace engine::render {
 		else if (into != nullptr)
 			gpu::ReleaseBuffer(state.Device, into);
 		if (!sent) {
-			ENGINE_WARN_EVERY(10.0, "render: no room to find scattered plants: {}", SDL_GetError());
+			ENGINE_WARN_EVERY(10.0, "render: no room to find scattered pieces: {}", SDL_GetError());
 			Drop(state.Device, entry);
 		}
 		return sent;
@@ -246,10 +246,10 @@ namespace engine::render {
 		entry.Stage = Phase::Refused;
 		uint64_t all = 0;
 		if (const void *const mapped = SDL_MapGPUTransferBuffer(state.Device, entry.Readback, false)) {
-			std::array<uint32_t, PLANTS> counts{};
+			std::array<uint32_t, PIECES> counts{};
 			std::memcpy(counts.data(), mapped, COUNT_BYTES);
 			SDL_UnmapGPUTransferBuffer(state.Device, entry.Readback);
-			for (uint32_t at = 0; at < PLANTS; ++at) {
+			for (uint32_t at = 0; at < PIECES; ++at) {
 				all += counts[at];
 				entry.Found.Ends[at] = uint32_t(std::min<uint64_t>(all, MOST_POINTS + 1));
 			}
@@ -258,7 +258,7 @@ namespace engine::render {
 				entry.Stage = Phase::Ready;
 		}
 		ENGINE_DEBUG(
-			"render: {} scattered plants on a part, {}",
+			"render: {} scattered pieces on a part, {}",
 			all,
 			entry.Stage == Phase::Ready ? "drawn as points" : "left to the slices"
 		);

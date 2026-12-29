@@ -1,14 +1,14 @@
 #pragma once
 
-// The plants of a stack of biomes on one mesh, found once by a compute pass.
+// The pieces of a stack of biomes on one mesh, found once by a compute pass.
 //
 // Cut from slices alone, every pixel of every slice looks up which seats are near and which
 // biomes lie there. Neither changes from frame to frame. So `scatter-points.glsl` asks both once
-// for a mesh, a stack and a size, and writes a point for each plant that grows. A slice is then
-// one small quad for each plant that reaches it, and its pixels work out one plant and no more.
+// for a mesh, a stack and a size, and writes a point for each piece that grows. A slice is then
+// one small quad for each piece that reaches it, and its pixels work out one piece and no more.
 //
 // The first pass counts, and a few frames later its counts come back and a buffer that fits is
-// filled. Until then, and for a part with too many plants, the slices look them up themselves.
+// filled. Until then, and for a part with too many pieces, the slices look them up themselves.
 //
 // @tier L12 · client
 
@@ -27,7 +27,7 @@
 namespace engine::render {
 	struct MeshEntry;
 
-	// One plant in the buffer; `fin-corner.glsl` takes it apart.
+	// One piece in the buffer; `fin-corner.glsl` takes it apart.
 	struct ScatterPoint {
 		// Where it stands, in the space of the mesh times the scale of the instance.
 		std::array<float, 3> Root{};
@@ -42,19 +42,19 @@ namespace engine::render {
 
 	// What the renderer keeps of a stack's texels.
 	struct ScatterStack {
-		uint32_t Plants = 0;
-		// Whether a biome asks which way the skin faces, so that turning a part moves plants.
+		uint32_t Pieces = 0;
+		// Whether a biome asks which way the skin faces, so that turning a part moves pieces.
 		bool Faces = false;
-		// Of each plant, tallest first: its share of the height, how far apart they stand, and how
+		// Of each piece, tallest first: its share of the height, how far apart they stand, and how
 		// large what has to be told apart of it is, both as shares of the size.
-		std::array<float, scene::MAXIMUM_SCATTER_PLANTS> Tall{}, Spacing{}, Feature{};
+		std::array<float, scene::MAXIMUM_SCATTER_PIECES> Tall{}, Spacing{}, Feature{};
 
 		static ScatterStack Of(const std::array<float, scene::SCATTER_TEXELS * 4> &texels);
 	};
 
 	class ScatterPoints {
 	  public:
-		// More plants than these on one part are left to the slices.
+		// More pieces than these on one part are left to the slices.
 		static constexpr uint32_t MOST_POINTS = 1u << 18;
 
 		struct Ask {
@@ -62,7 +62,7 @@ namespace engine::render {
 			glm::vec3 Scale{1.0f};
 			glm::vec3 Place{0.0f};
 			glm::quat Turn{1.0f, 0.0f, 0.0f, 0.0f};
-			// Whether the stack lies over the world. Its plants are then found again wherever
+			// Whether the stack lies over the world. Its pieces are then found again wherever
 			// the part comes to rest, and left to the slices while it moves.
 			bool World = false;
 			// Metres a length of 1 is.
@@ -75,12 +75,12 @@ namespace engine::render {
 
 		struct Set {
 			SDL_GPUBuffer *Points = nullptr;
-			// Where the points of each plant end. They lie tallest plant first.
-			std::array<uint32_t, scene::MAXIMUM_SCATTER_PLANTS> Ends{};
+			// Where the points of each piece end. They lie tallest piece first.
+			std::array<uint32_t, scene::MAXIMUM_SCATTER_PIECES> Ends{};
 			ScatterStack Stack;
 		};
 
-		// The plants of a part, or null while they are looked for or when there are too many.
+		// The pieces of a part, or null while they are looked for or when there are too many.
 		// May be called while a pass is recorded: it submits commands of its own.
 		const Set *Find(RendererAccess::Impl &state, const Ask &ask);
 

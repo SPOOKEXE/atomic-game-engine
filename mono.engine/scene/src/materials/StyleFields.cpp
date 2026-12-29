@@ -12,20 +12,14 @@ namespace engine::scene {
 			return false;
 		}
 
-		// One value: a word of the field's choice or a number.
+		// One value: the name of a member for a choice, else a number.
 		bool ReadStyleValue(const StyleField &field, std::string_view one, float &value) {
-			for (uint32_t at = 0; !field.Options.empty(); ++at) {
-				const std::string_view word = StyleOption(field, at);
-				if (word.empty()) break;
-				if (word != one) continue;
-				value = static_cast<float>(at);
-				return true;
-			}
+			if (field.Choice != nullptr) return SetStyleMember(field, one, value);
 			float read = 0.0f;
 			const auto parsed = std::from_chars(one.data(), one.data() + one.size(), read);
 			if (parsed.ec != std::errc{} || parsed.ptr != one.data() + one.size() || !std::isfinite(read))
 				return false;
-			value = std::clamp(field.Whole ? std::round(read) : read, field.Least, field.Most);
+			value = FitStyleValue(field, read);
 			return true;
 		}
 	}
@@ -34,13 +28,30 @@ namespace engine::scene {
 		return IsStrandStyle(text) || IsScatterStyle(text);
 	}
 
-	std::string_view StyleOption(const StyleField &field, uint32_t at) {
-		std::string_view rest = field.Options;
-		for (; at > 0 && !rest.empty(); --at) {
-			const size_t comma = rest.find(',');
-			rest = comma == rest.npos ? std::string_view{} : rest.substr(comma + 1);
+	std::string_view StyleMember(const StyleField &field, float value) {
+		return field.Choice->Members[static_cast<size_t>(FitStyleValue(field, value))];
+	}
+
+	bool SetStyleMember(const StyleField &field, std::string_view name, float &value) {
+		const auto found = std::ranges::find(field.Choice->Members, name);
+		if (found == field.Choice->Members.end()) return false;
+		value = static_cast<float>(found - field.Choice->Members.begin());
+		return true;
+	}
+
+	std::string StyleMembers(const StyleField &field) {
+		std::string all;
+		for (const std::string_view member : field.Choice->Members) {
+			if (!all.empty()) all += ", ";
+			all += member;
 		}
-		return rest.substr(0, rest.find(','));
+		return all;
+	}
+
+	float FitStyleValue(const StyleField &field, float value) {
+		return std::clamp(
+			field.Kind == StyleKind::Number ? value : std::round(value), field.Least, field.Most
+		);
 	}
 
 	const StyleField *FindStyleField(std::span<const StyleField> fields, std::string_view key) {
@@ -74,9 +85,9 @@ namespace engine::scene {
 				if (!ReadStyleValue(*field, rest.substr(0, comma), values[field->Index + index]))
 					return StyleFail(
 						problem,
-						field->Options.empty()
+						field->Choice == nullptr
 							? "'" + key + "' takes " + std::to_string(field->Count) + " number(s)"
-							: "'" + key + "' is one of " + std::string(field->Options)
+							: "'" + key + "' is one of " + StyleMembers(*field)
 					);
 				rest.remove_prefix(std::min(comma + 1, rest.size()));
 			}
@@ -103,14 +114,13 @@ namespace engine::scene {
 			text += field.Key;
 			char separator = '=';
 			for (uint32_t index = 0; index < field.Count; ++index) {
-				const float value = std::clamp(from[index], field.Least, field.Most);
 				text += separator;
 				separator = ',';
-				const std::string_view word = StyleOption(field, static_cast<uint32_t>(value));
-				if (!word.empty()) {
-					text += word;
+				if (field.Choice != nullptr) {
+					text += StyleMember(field, from[index]);
 					continue;
 				}
+				const float value = std::clamp(from[index], field.Least, field.Most);
 				char number[32];
 				const auto written = std::to_chars(number, number + sizeof(number), value);
 				text.append(number, written.ptr);

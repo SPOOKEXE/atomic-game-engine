@@ -1,17 +1,23 @@
 // The text of a stack of biomes as `ScatterTexels` packs it, and what it says of a place: which
-// biomes lie there and where the seats of plants are. `engine/scatter` asks it for each pixel and
-// `scatter-points.glsl` once for each plant, so both see the same meadow.
+// biomes lie there and where the seats of pieces are. `engine/scatter` asks it for each pixel and
+// `scatter-points.glsl` once for each piece, so both see the same meadow.
 #ifndef ENGINE_SCATTER_STACK
 #define ENGINE_SCATTER_STACK
 
 #include "engine-noise.glsl"
 
 const int SCATTER_BIOME = 2, SCATTER_BIOME_TEXELS = 5, SCATTER_MOST_BIOMES = 12;
-const int SCATTER_PLANT = SCATTER_BIOME + SCATTER_BIOME_TEXELS * SCATTER_MOST_BIOMES, SCATTER_PLANT_TEXELS = 9;
+const int SCATTER_PIECE = SCATTER_BIOME + SCATTER_BIOME_TEXELS * SCATTER_MOST_BIOMES, SCATTER_PIECE_TEXELS = 9;
 // How far the blades of a tuft drawn by itself fall, as a share of what they do in the slices.
 const float SCATTER_POINT_LEAN = 0.45;
-const int SCATTER_GRASS = 0, SCATTER_LEAVES = 1, SCATTER_FLOWER = 2, SCATTER_MUSHROOM = 3, SCATTER_ROUND = 4,
-		  SCATTER_SHINGLE = 5;
+// `ShellShape`, `ShellNoise` and `ShellMix` of `scene/materials/ShellShapes.hpp`.
+//@{
+const int SHELL_SHAPE_TUFT = 0, SHELL_SHAPE_RING = 1, SHELL_SHAPE_BLOOM = 2, SHELL_SHAPE_CAP = 3,
+		  SHELL_SHAPE_DOME = 4, SHELL_SHAPE_SCALE = 5;
+const int SHELL_NOISE_SMOOTH = 0, SHELL_NOISE_RIDGES = 1, SHELL_NOISE_CELLS = 2, SHELL_NOISE_SPOTS = 3,
+		  SHELL_NOISE_EVERYWHERE = 4;
+const int SHELL_MIX_INSIDE = 0, SHELL_MIX_OUTSIDE = 1, SHELL_MIX_JOINED = 2;
+//@}
 
 // The noise of a biome, before its threshold. `BiomeNoiseAt` in ScatterStyle.cpp is the same.
 // `corners` is 8.
@@ -20,7 +26,7 @@ float BiomeNoiseAt(vec4 noise, float warp, vec3 at, int corners) {
 	float sum = 0.0, all = 0.0, strength = 1.0, often = 1.0;
 	// The first three steps are the pull that warps the rest.
 	vec3 pull = vec3(0.0), from = at;
-	bool cells = kind == 2 || kind == 3;
+	bool cells = kind == SHELL_NOISE_CELLS || kind == SHELL_NOISE_SPOTS;
 	for (int step_ = warp > 0.0 ? -3 : 0; step_ < (cells ? 0 : int(noise.z)); step_++) {
 		bool first = step_ < 0;
 		float value = LookNoise(first ? from * 0.9 + float(step_ * 36 + 119) : at * often + float(step_) * 19.0);
@@ -45,10 +51,10 @@ float BiomeNoiseAt(vec4 noise, float warp, vec3 at, int corners) {
 			best = far;
 			chosen = cell;
 		}
-		return kind == 2 ? LookHash(chosen + 71.0) : 1.0 - sqrt(best);
+		return kind == SHELL_NOISE_CELLS ? LookHash(chosen + 71.0) : 1.0 - sqrt(best);
 	}
 	sum /= all;
-	return kind == 1 ? 1.0 - abs(sum * 2.0 - 1.0) : sum;
+	return kind == SHELL_NOISE_RIDGES ? 1.0 - abs(sum * 2.0 - 1.0) : sum;
 }
 
 // How much of a place each biome has: its noise, laid over the biome it lies in, less what the
@@ -70,16 +76,16 @@ void ReadBiomes(sampler2D from, int count, int needs, int corners, vec3 at, floa
 		int in_ = int(laid.w);
 		float around = in_ >= 0 ? own[in_] : 1.0;
 		int mix_ = int(laid.x);
-		own[index] = mix_ == 1 ? around * (1.0 - weight) : mix_ == 0 ? around * weight : in_ >= 0 ? max(around, weight) : weight;
+		own[index] = mix_ == SHELL_MIX_OUTSIDE ? around * (1.0 - weight) : mix_ == SHELL_MIX_INSIDE ? around * weight : in_ >= 0 ? max(around, weight) : weight;
 		left[index] = own[index];
 		if (laid.y > 0.0)
 			for (int before = 0; before < index; before++) left[before] *= 1.0 - laid.y * own[index];
 	}
 }
 
-// One plant's numbers, lengths in metres.
-struct ScatterPlant {
-	int Kind, In, Needs;
+// One piece's numbers, lengths in metres.
+struct ScatterPiece {
+	int Shape, In, Needs;
 	float Tall, Spacing, Density, Gather, Stray, Width;
 	float Uneven, Lean, Count, Rows, Leaf, Point, Cup, Stem, Head, Spots, Vary, Shine;
 	int Picture;
@@ -87,17 +93,17 @@ struct ScatterPlant {
 };
 
 // What says where it stands. The rest is read by `ReadShape` once one is near: most slices of most
-// plants never get that far.
-ScatterPlant ReadPlant(sampler2D from, int texel, vec4 first, float size, float height) {
-	ScatterPlant p;
+// pieces never get that far.
+ScatterPiece ReadPiece(sampler2D from, int texel, vec4 first, float size, float height) {
+	ScatterPiece p;
 	vec4 second = texelFetch(from, ivec2(texel + 1, 0), 0), third = texelFetch(from, ivec2(texel + 2, 0), 0);
-	p.Kind = int(first.x), p.In = int(first.w), p.Tall = first.y * height, p.Spacing = first.z * size;
+	p.Shape = int(first.x), p.In = int(first.w), p.Tall = first.y * height, p.Spacing = first.z * size;
 	p.Density = second.x, p.Gather = second.y, p.Stray = second.z, p.Width = second.w;
 	p.Uneven = third.x, p.Lean = third.y, p.Count = third.z, p.Rows = third.w;
 	return p;
 }
 
-void ReadShape(sampler2D from, int texel, inout ScatterPlant p) {
+void ReadShape(sampler2D from, int texel, inout ScatterPiece p) {
 	vec4 t[6];
 	for (int at = 0; at < 6; at++) t[at] = texelFetch(from, ivec2(texel + 3 + at, 0), 0);
 	p.Leaf = t[0].x, p.Point = t[0].y, p.Cup = t[0].z, p.Stem = t[0].w;
@@ -108,17 +114,17 @@ void ReadShape(sampler2D from, int texel, inout ScatterPlant p) {
 
 // How far a seat may stray from the middle of its cell. Leaves may lie over their neighbours, heads
 // stand a little apart from them.
-float ScatterStray(ScatterPlant p) {
-	return p.Stray * (p.Kind == SCATTER_GRASS ? 0.8 : p.Kind == SCATTER_SHINGLE ? 0.6
-					  : p.Kind == SCATTER_LEAVES ? 1.0 - p.Width * 0.15 : max(0.95 - p.Width * 0.55, 0.3));
+float ScatterStray(ScatterPiece p) {
+	return p.Stray * (p.Shape == SHELL_SHAPE_TUFT ? 0.8 : p.Shape == SHELL_SHAPE_SCALE ? 0.6
+					  : p.Shape == SHELL_SHAPE_RING ? 1.0 - p.Width * 0.15 : max(0.95 - p.Width * 0.55, 0.3));
 }
 
-// A place in the cells of a plant's seats, one to a cell.
-vec3 ScatterCells(ScatterPlant p, vec3 foot, int index, int row, float seed) {
+// A place in the cells of a piece's seats, one to a cell.
+vec3 ScatterCells(ScatterPiece p, vec3 foot, int index, int row, float seed) {
 	return foot / p.Spacing + float(index) * 17.3 + seed + float(row) * vec3(5.37, 9.71, 7.53);
 }
 
-// The two ways of the ground at a place, and the way shingles hang there: down the slope, and on
+// The two ways of the ground at a place, and the way scales hang there: down the slope, and on
 // the level each its own way.
 vec2 ScatterDown(vec3 normal, float level, out vec3 right, out vec3 ahead) {
 	ScatterFrame(normal, right, ahead);
@@ -126,20 +132,20 @@ vec2 ScatterDown(vec3 normal, float level, out vec3 right, out vec3 ahead) {
 	return vec2(dot(fall, right), dot(fall, ahead)) * smoothstep(0.05, 0.3, 1.0 - abs(level));
 }
 
-// How far a plant of full size reaches: half the width of its tile, metres. `spread` is how that grows
+// How far a piece of full size reaches: half the width of its tile, metres. `spread` is how that grows
 // with the square of the height, `stalk` up to which share of it there is a stalk alone and `thin` how
 // much of the width that takes.
-float ScatterReach(ScatterPlant p, out float spread, out float stalk, out float thin) {
+float ScatterReach(ScatterPiece p, out float spread, out float stalk, out float thin) {
 	spread = 0.0, stalk = 0.0, thin = 1.0;
-	float reach = (p.Kind == SCATTER_SHINGLE ? 0.66 : 0.4) * p.Width * p.Spacing;
-	if (p.Kind == SCATTER_GRASS) {
+	float reach = (p.Shape == SHELL_SHAPE_SCALE ? 0.66 : 0.4) * p.Width * p.Spacing;
+	if (p.Shape == SHELL_SHAPE_TUFT) {
 		spread = p.Lean * SCATTER_POINT_LEAN * 2.4;
 		return p.Spacing * 0.65 * max(p.Width, 0.1) * (1.0 + spread);
 	}
-	if (p.Kind == SCATTER_SHINGLE) return reach * clamp(p.Leaf, 1.0, 1.42);
-	if (p.Kind == SCATTER_FLOWER || p.Kind == SCATTER_MUSHROOM) {
+	if (p.Shape == SHELL_SHAPE_SCALE) return reach * clamp(p.Leaf, 1.0, 1.42);
+	if (p.Shape == SHELL_SHAPE_BLOOM || p.Shape == SHELL_SHAPE_CAP) {
 		float lean = 0.64 * p.Lean;
-		stalk = p.Kind == SCATTER_FLOWER ? 0.75 * (1.0 - p.Head) : max(1.0 - 1.5 * p.Head, 0.0);
+		stalk = p.Shape == SHELL_SHAPE_BLOOM ? 0.75 * (1.0 - p.Head) : max(1.0 - 1.5 * p.Head, 0.0);
 		thin = min((lean + 0.7 * p.Stem + 0.06) / (1.0 + lean), 1.0);
 		return reach * (1.0 + lean);
 	}

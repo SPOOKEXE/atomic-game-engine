@@ -1957,22 +1957,20 @@ declare Png: {
 	// as comments. What a method answers has all of them; what it takes may leave any out.
 	void WriteScatterService(std::ostream &out, bool luau) {
 		using engine::scene::StyleField;
+		using engine::scene::StyleKind;
 		const char *const comment = luau ? "--" : "//";
 		const auto fields = [&](std::span<const StyleField> all, bool optional) {
 			for (const StyleField &field : all) {
-				std::string type = field.Count == 3 ? "Color3" : field.Key == "show" ? "boolean" : "number";
-				if (!field.Options.empty()) {
-					type.clear();
-					for (uint32_t at = 0; !engine::scene::StyleOption(field, at).empty(); ++at) {
-						type += at == 0 ? "\"" : " | \"";
-						type += std::string(engine::scene::StyleOption(field, at)) + "\"";
-					}
-				}
+				const std::string type = field.Choice != nullptr
+											 ? (luau ? "Enum_" : "Enum.") + std::string(field.Choice->Name)
+										 : field.Count == 3				   ? "Color3"
+										 : field.Kind == StyleKind::Switch ? "boolean"
+																		   : "number";
 				std::string name(field.Key);
 				name[0] = static_cast<char>(name[0] - 'a' + 'A');
 				if (!optional) out << "\t" << comment << " " << field.Help << ".\n";
 				if (luau)
-					out << "\t" << name << ": " << (optional ? "(" + type + ")?" : type) << ",\n";
+					out << "\t" << name << ": " << type << (optional ? "?" : "") << ",\n";
 				else
 					out << "\t" << name << (optional ? "?" : "") << ": " << type << ";\n";
 			}
@@ -1994,12 +1992,12 @@ declare Png: {
 			const std::string_view head =
 				luau ? "\tName: string,\n\tIn: string?,\n" : "\tName: string;\n\tIn?: string;\n";
 			table("ScatterBiome" + end, engine::scene::BiomeFields(), optional, head);
-			table("ScatterPlant" + end, engine::scene::PlantFields(), optional, head);
+			table("ScatterPiece" + end, engine::scene::PieceFields(), optional, head);
 			const std::string lists =
 				luau ? "\tBiomes: { ScatterBiome" + end + (optional ? " }?,\n" : " },\n") +
-						   "\tPlants: { ScatterPlant" + end + (optional ? " }?,\n" : " },\n")
-				: optional ? "\tBiomes?: ScatterBiomeInput[];\n\tPlants?: ScatterPlantInput[];\n"
-						   : "\tBiomes: ScatterBiome[];\n\tPlants: ScatterPlant[];\n";
+						   "\tPieces: { ScatterPiece" + end + (optional ? " }?,\n" : " },\n")
+				: optional ? "\tBiomes?: ScatterBiomeInput[];\n\tPieces?: ScatterPieceInput[];\n"
+						   : "\tBiomes: ScatterBiome[];\n\tPieces: ScatterPiece[];\n";
 			table("ScatterStack" + end, engine::scene::ScatterCommonFields(), optional, lists);
 		}
 		out
@@ -2016,7 +2014,7 @@ declare extern type ScatterService with
 	-- Its text, for `material:SetMaterialTexture("scatter", text)`.
 	function Write(self, stack: string | ScatterStack | ScatterStackInput): string
 	-- `stack` with `other` put in it as one biome that holds the rest: a small world of its own
-	-- inside the biome `In`, at `Scale`, with `Amount` of its plants.
+	-- inside the biome `In`, at `Scale`, with `Amount` of its pieces.
 	function Add(
 		self,
 		stack: string | ScatterStack | ScatterStackInput,

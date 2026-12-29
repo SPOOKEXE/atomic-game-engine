@@ -69,9 +69,9 @@ layout(location = 15) out float outShell;
 
 void main() {
 #ifdef FIN_VERTEX
-	bool plant = FinIsPlant();
+	bool piece = FinIsPiece();
 	uint vertex = 0u;
-	if (!plant) {
+	if (!piece) {
 		vertex = LoadFinCorner();
 		LoadFinVertex(vertex);
 	}
@@ -88,9 +88,9 @@ void main() {
 	vec4 rotation = InstanceRotation(instance);
 	vec4 channels[4];
 #ifdef FIN_VERTEX
-	if (plant) {
+	if (piece) {
 		channels = vec4[4](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0));
-		PlacePlant(scale, rotation, SeenFrom(frame.Anchor, position, vec3(0.0)), channels);
+		PlacePiece(scale, rotation, SeenFrom(frame.Anchor, position, vec3(0.0)), channels);
 	} else
 #endif
 	LoadEditableAttributes(vertex, channels);
@@ -98,7 +98,7 @@ void main() {
 	vec3 meshNormal = inNormal;
 	// A deformed part was skinned and deformed once by the post-skin stage.
 #ifdef FIN_VERTEX
-	if (!plant)
+	if (!piece)
 #endif
 	if (!LoadDeformedVertex(vertex, meshPosition, meshNormal, channels))
 		ApplySkin(inJoints, inWeights, meshPosition, meshNormal);
@@ -117,7 +117,7 @@ void main() {
 #ifdef AUTHORED_VERTEX
 	EngineRestVertex(inPosition, inNormal, scale);
 #ifdef FIN_VERTEX
-	if (!plant) RaiseFin(outNormal, SeenFrom(frame.Anchor, position, offset));
+	if (!piece) RaiseFin(outNormal, SeenFrom(frame.Anchor, position, offset));
 #endif
 	vec3 still = world.xyz;
 	EngineAuthoredVertex(world.xyz, outNormal, outTexCoord, channels, position, rotation);

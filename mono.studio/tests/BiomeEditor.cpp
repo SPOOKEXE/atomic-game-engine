@@ -160,7 +160,9 @@ TEST_CASE("a slider board drags, types in groups and goes back", "[studio][biome
 		board.Fields = engine::scene::BiomeFields();
 		board.Values = engine::scene::StyleValues(numbers);
 		board.Usual = engine::scene::StyleValues(usual);
-		board.Shows = [](const engine::scene::StyleField &field) { return field.Key != "show"; };
+		board.Shows = [](const engine::scene::StyleField &field) {
+			return field.Kind != engine::scene::StyleKind::Switch;
+		};
 		(void)studio::DrawSliderBoard(board);
 		ImGui::End();
 	};
@@ -226,7 +228,7 @@ TEST_CASE("the Biome Editor writes a drag as one edit and nests stacks", "[studi
 		material = store.CreateInstance(engine::scene::MaterialClass(), "Meadow");
 		MaterialRef &row = *store.GetMutable<MaterialRef>(material);
 		row.Shader = Name(engine::scene::SCATTER_SHADER);
-		row.MaterialTexture0 = Name("scatter:biome=Field;noise=everywhere|plant=Grass;in=Field");
+		row.MaterialTexture0 = Name("scatter:biome=Field;noise=Everywhere|piece=Grass;in=Field");
 	});
 	const auto stack = [&] {
 		std::optional<ScatterMaterial> held;
@@ -304,7 +306,7 @@ TEST_CASE("the Biome Editor writes a drag as one edit and nests stacks", "[studi
 	for (int frame = 0; frame < 2; ++frame)
 		panelpicture::Frame(draw);
 	panelpicture::SavePanelPicture("biome-editor presets");
-	panelpicture::Click(draw, panelpicture::TabAt("Plants"));
+	panelpicture::Click(draw, panelpicture::TabAt("Pieces"));
 	panel.Map = true;
 	for (int frame = 0; frame < 2; ++frame)
 		panelpicture::Frame(draw);
@@ -332,7 +334,7 @@ TEST_CASE("the Biome Editor writes a drag as one edit and nests stacks", "[studi
 	panel.Shuffle();
 	CHECK(panel.Draft != nested);
 	CHECK(panel.Draft.Style.Biomes.size() == nested.Style.Biomes.size());
-	CHECK(panel.Draft.Style.Plants == nested.Style.Plants);
+	CHECK(panel.Draft.Style.Pieces == nested.Style.Pieces);
 }
 
 TEST_CASE("the Biome Editor pictures its presets", "[studio][biomes][gpu][.]") {
