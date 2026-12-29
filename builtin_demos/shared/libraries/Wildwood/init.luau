@@ -356,7 +356,7 @@ function Wildwood.Ground(ground: Terrain, options: GroundOptions)
 	layer("Bare earth", "track", 3, Color3.new(0.5, 0.5, 0.42), { MinimumSlope = 32, SlopeBlend = 10, Cover = 0.25, PatchSize = 8 })
 	layer("Scree", "stones", 2.9, Color3.new(0.68, 0.68, 0.62), { MinimumSlope = 36, SlopeBlend = 10, Cover = 0.34, PatchSize = 16 })
 	-- Leaf mould, where crowns keep the light off: what a wood floor is before anything grows on it.
-	layer("Wood floor", "woodland", 3.2, Color3.new(0.4, 0.38, 0.35), { UnderTrees = 0.28, MaximumSlope = 41, SlopeBlend = 6 })
+	layer("Wood floor", "woodland", 1.7, Color3.new(0.4, 0.38, 0.35), { UnderTrees = 0.28, MaximumSlope = 41, SlopeBlend = 6 })
 	local beach = options.Beach or 0
 	if beach > 0 then
 		layer("Sand", "sand", 2.6, Color3.new(0.7, 0.77, 0.94), { MaximumHeight = beach, HeightBlend = beach * 0.6 })
@@ -406,6 +406,12 @@ function Wildwood.Sea(wind: number?): (WaterBody, WaterBody)
 	sea.WaveDirection = 130
 	sea.WaveCount = 16
 	sea.Ripples = 1.5
+	-- A northern sea, green grey with what grows and drifts in it: sand goes out of sight in a few metres and shows
+	-- little of the net of sunlight.
+	sea.Absorption = Color3.new(0.42, 0.17, 0.2)
+	sea.Color = Color3.fromRGB(38, 58, 54)
+	sea.Turbidity = 0.3
+	sea.Caustics = 0.35
 	-- Under full white, or the sun burns out the dents and folds in it, and warm against the blue of the sky on it.
 	sea.FoamColor = Color3.fromRGB(216, 218, 214)
 	sea.Parent = workspace
@@ -421,8 +427,8 @@ function Wildwood.Sea(wind: number?): (WaterBody, WaterBody)
 	-- Creeks are a hand or two deep: with the usual third of a metre they would be all foam.
 	fresh.ShoreFoamDepth = 0.04
 	fresh.FoamColor = sea.FoamColor
-	-- Drops are lit as if they stood in the open, and most falls here are in the shade of a wood.
-	fresh.Spray = 0.15
+	-- Drops are lit as if they stood in the open, and most falls here are in the shade of a wood, where they would glow.
+	fresh.Spray = 0
 	fresh.Parent = workspace
 	return sea, fresh
 end

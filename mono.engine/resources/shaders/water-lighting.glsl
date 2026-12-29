@@ -327,8 +327,9 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float pixe
 						1.0 - smoothstep(0.03, 0.08, pixel)) * 0.25;
 	// A sheet has broken up after 6 q^0.32 metres (Horeni 1956, measured up to a
 	// quarter of a cubic metre a second for each metre, as Castillo and Carrillo cite it).
-	// That is off a smooth weir. A lip of rock tears it, by eye, in half of that.
-	float torn = fallen / (3.0 * pow(over, 0.32));
+	// That is off a smooth weir. A lip of rock tears the thin sheet of a creek, by eye, in half
+	// of that, and hardly troubles a deep one.
+	float torn = fallen / (mix(3.0, 6.0, smoothstep(0.1, 0.35, over)) * pow(over, 0.32));
 	float broken = smoothstep(0.2, 1.6, torn);
 	// Near by the threads fall apart into drops.
 	float drops = broken * (1.0 - smoothstep(0.02, 0.045, pixel));
