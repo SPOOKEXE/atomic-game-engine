@@ -193,7 +193,7 @@ namespace engine::render {
 		// Whether an authored `Vertex` may put a vertex elsewhere. It reaches no function
 		// but the engine's, so a name in its own text says it.
 		bool PlacesVertices(std::string_view hook) {
-			for (const std::string_view name : {"Position", "MoveLocal", "Inflate", "Blow"})
+			for (const std::string_view name : {"Position", "MoveLocal", "Inflate", "Blow", "GrowShell"})
 				for (size_t at = hook.find(name); at != std::string_view::npos;
 					 at = hook.find(name, at + 1)) {
 					const size_t end = at + name.size();
@@ -309,13 +309,14 @@ namespace engine::render {
 		};
 
 		// Sorted by name for the lookup.
-		constexpr std::array<EngineModule, 9> ENGINE_MODULES{{
+		constexpr std::array<EngineModule, 10> ENGINE_MODULES{{
 			{"engine/brdf", &ENGINE_BRDF_GLSL, true, {}},
 			{"engine/ground", &ENGINE_GROUND_GLSL, false, {}},
 			{"engine/look", &ENGINE_LOOK_GLSL, false, {}},
 			{"engine/pass", &ENGINE_PASS_GLSL, true, {}},
 			{"engine/rain", &ENGINE_RAIN_GLSL, false, {}},
 			{"engine/raindrops", &ENGINE_RAINDROPS_GLSL, false, "engine/wet"},
+			{"engine/shell", &ENGINE_SHELL_GLSL, false, {}},
 			{"engine/surface", &ENGINE_SURFACE_GLSL, true, {}},
 			{"engine/wet", &ENGINE_WET_GLSL, false, "engine/rain"},
 			{"engine/wrinkle", &ENGINE_WRINKLE_GLSL, false, {}},
@@ -427,6 +428,12 @@ namespace engine::render {
 			return result;
 		}
 		result.Images = layout.Images;
+		result.Shells = layout.Shells;
+		const bool shelled = layout.Shells.Count != 0;
+		if (shelled && (!result.Surface || !Declares(WithoutComments(expansion.Out), "void", "Vertex"))) {
+			result.Error = label + ": shells need a Surface and a Vertex that moves v.Position by v.Shell";
+			return result;
+		}
 		std::string declared;
 		for (size_t slot = 0; slot < layout.Textures.size(); ++slot) {
 			const std::string &texture = layout.Textures[slot];
@@ -498,14 +505,20 @@ namespace engine::render {
 				{PACKED_OPAQUE_VERTEX_GLSL, 2},
 				{SHADOW_VERTEX_GLSL, 1},
 				{PACKED_SHADOW_VERTEX_GLSL, 2},
+				{OPAQUE_VERTEX_GLSL, 1},
+				{PACKED_OPAQUE_VERTEX_GLSL, 2},
 				{VELOCITY_VERTEX_GLSL, 1},
 				{PACKED_VELOCITY_VERTEX_GLSL, 2},
 			}};
 			for (size_t index = 0; index < stages.size(); ++index) {
 				const bool motion = index >= size_t(VertexStage::Velocity);
+				const bool fin = index == size_t(VertexStage::Fin) || index == size_t(VertexStage::PackedFin);
 				if (motion && !places) break;
+				if (fin && !shelled) continue;
 				std::string text = "#version 450\n#extension GL_GOOGLE_cpp_style_line_directive : require\n";
 				if (motion) text += "#define VERTEX_MOTION\n";
+				if (fin) text += "#define FIN_VERTEX\n";
+				if (shelled) text += "#define SURFACE_SHELLS\n";
 				text += "#define AUTHORED_VERTEX\n#define VERTEX_VALUES_BINDING " +
 						std::to_string(stages[index].second) + "\n#line 1 \"engine/vertex\"\n";
 				text += ENGINE_VERTEX_GLSL;
@@ -547,6 +560,7 @@ namespace engine::render {
 			if (result.Lit) text += "#define SURFACE_LIT\n";
 			if (gbuffer) text += "#define SURFACE_GBUFFER\n";
 			if (bake) text += "#define SURFACE_BAKE\n";
+			if (shelled) text += "#define SURFACE_SHELLS\n";
 			text += SURFACE_SHADING_GLSL;
 			text += "\n#line 1 \"engine/brdf\"\n";
 			text += ENGINE_BRDF_GLSL;

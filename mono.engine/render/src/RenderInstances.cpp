@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -104,6 +105,37 @@ namespace engine::render {
 		values.ParameterState.x = static_cast<float>(material.Mask);
 		values.View = {static_cast<float>(std::fmod(AnimationSeconds, 1000.0)), Wind.X, Wind.Z, 0.0f};
 		return values;
+	}
+
+	const scene::SurfaceShells *Renderer::Impl::ShellsOf(uint32_t slot) const {
+		const core::Name shader = SlotShader[slot];
+		if (!shader.IsValid() || WireframeMode) return nullptr;
+		const auto found = ShaderVariants.find(ShaderVariantKey(shader, SlotShaderOwner[slot]));
+		return found != ShaderVariants.end() && found->second.Shells.Count != 0 ? &found->second.Shells
+																				: nullptr;
+	}
+
+	float Renderer::Impl::ShellLayersOf(
+		const scene::SurfaceShells &shells, uint32_t slot, const glm::vec3 &eye, float &pixels
+	) {
+		pixels = 0.0f;
+		const float height = shells.Height(
+			&SlotMaterialValues[slot].Values[0], static_cast<uint32_t>(SlotMaterialValues[slot].Mask)
+		);
+		const std::vector<uint32_t> &residents = SlotAt(ActiveSlot).InstanceIndices;
+		if (height <= 0.0f || ActiveInstanceWorld == nullptr || slot >= residents.size()) return 0.0f;
+		const GpuInstance &row = ActiveInstanceWorld->Instances.Row(residents[slot]);
+		const core::Vector3 &extent = SlotMesh[slot]->Extent;
+		const float reach = glm::length(
+			glm::vec3{row.Scale[0], row.Scale[1], row.Scale[2]} * glm::vec3{extent.X, extent.Y, extent.Z}
+		);
+		const float distance =
+			glm::length(glm::vec3{row.Position[0], row.Position[1], row.Position[2]} - eye) - reach;
+		pixels = height * FocalPixels / std::max(distance, height);
+		// A layer every pixel and a half: closer ones are not told apart.
+		constexpr float LEAST = 0.75f, SPACING = 1.5f;
+		if (pixels < LEAST) return 0.0f;
+		return std::clamp(pixels / SPACING, 1.0f, static_cast<float>(shells.Count));
 	}
 
 	uint32_t Renderer::Impl::DrawSlots(
@@ -456,6 +488,13 @@ namespace engine::render {
 			lastWorn.Cell = Textures.CellOf(names.Colour, AnimationSeconds, textureOwner);
 			return lastWorn;
 		};
+		// How many layers over the skin the next draws of a shelled surface take, or 0, and
+		// the variant whose fins they add, with the row those start at.
+		float shellLayers = 0.0f;
+		const ShaderVariant *fins = nullptr;
+		uint32_t finInstance = 0;
+		const bool blended =
+			ActiveFamily == PipelineFamily::Transparent || ActiveFamily == PipelineFamily::HdrTransparent;
 		// One draw for one range of one mesh, over `run` consecutive instances. A
 		// nonzero udimTile discards fragments outside that tile (see udim.glsl).
 		const auto emitOne = [&](const MeshRange &range,
@@ -480,9 +519,20 @@ namespace engine::render {
 				resetShadowUniforms();
 				shadowUniformsDirty = false;
 			}
+			VertexValues vertexValues;
+			const auto pushVertexValues = [&](float layer) {
+				vertexValues.View.w = layer;
+				encoder.VertexUniform(
+					static_cast<uint32_t>(vertexValuesSlot), &vertexValues, sizeof(vertexValues)
+				);
+			};
 			if (vertexValuesSlot >= 0) {
-				const VertexValues values = VertexValuesOf(slot);
-				encoder.VertexUniform(static_cast<uint32_t>(vertexValuesSlot), &values, sizeof(values));
+				vertexValues = VertexValuesOf(slot);
+				// The motion image takes what stands anywhere in the coat from its outermost
+				// layer, which lies in front of all of it.
+				pushVertexValues(
+					ActiveFamily == PipelineFamily::Velocity && ShellsOf(slot) != nullptr ? 1.0f : 0.0f
+				);
 			}
 			const core::Name &texture = names.Colour;
 
@@ -686,39 +736,73 @@ namespace engine::render {
 				shadowUniformsDirty = true;
 			}
 
-			if (forcedArguments != nullptr) {
-				encoder.Indirect(
-					forcedArguments,
-					forcedArgument * static_cast<uint32_t>(sizeof(SDL_GPUIndexedIndirectDrawCommand)),
-					1
-				);
-				if (firstTile && visibilityPass == VisibilityPass::MainCamera)
-					RecordVisibilityCandidate(slot, run);
-			} else if (indirect != nullptr) {
-				// The counts live on the GPU. `run` here is the phase's upper
-				// bound, so the triangle tally can only overcount what the
-				// cull discarded - an estimate is honest for a number whose
-				// exact value never comes back to the CPU.
-				encoder.Indirect(
-					indirect->Arguments,
-					(indirect->FirstArgument + argument) *
-						static_cast<uint32_t>(sizeof(SDL_GPUIndexedIndirectDrawCommand)),
-					1
-				);
-			} else {
-				encoder.Indexed(
-					range.IndexCount,
-					run,
-					range.FirstIndex,
-					range.VertexOffset,
-					picks == nullptr ? slot : picks->Before[slot]
-				);
-				if (firstTile && visibilityPass == VisibilityPass::MainCamera)
-					RecordVisibilityDraw(slot, run);
+			const auto issue = [&] {
+				if (forcedArguments != nullptr) {
+					encoder.Indirect(
+						forcedArguments,
+						forcedArgument * static_cast<uint32_t>(sizeof(SDL_GPUIndexedIndirectDrawCommand)),
+						1
+					);
+				} else if (indirect != nullptr) {
+					// The counts live on the GPU. `run` here is the phase's upper
+					// bound, so the triangle tally can only overcount what the
+					// cull discarded - an estimate is honest for a number whose
+					// exact value never comes back to the CPU.
+					encoder.Indirect(
+						indirect->Arguments,
+						(indirect->FirstArgument + argument) *
+							static_cast<uint32_t>(sizeof(SDL_GPUIndexedIndirectDrawCommand)),
+						1
+					);
+				} else {
+					encoder.Indexed(
+						range.IndexCount,
+						run,
+						range.FirstIndex,
+						range.VertexOffset,
+						picks == nullptr ? slot : picks->Before[slot]
+					);
+				}
+				calls++;
+				if (tallyTriangles) triangles += static_cast<uint64_t>(range.IndexCount / 3) * run;
+			};
+			// Outermost layer first, so each one spares the pixels under it, and the skin
+			// last. Blended layers go over one another the other way round.
+			const auto layers = static_cast<uint32_t>(std::ceil(shellLayers));
+			const auto skin = [&] {
+				if (layers != 0) pushVertexValues(0.0f);
+				issue();
+			};
+			if (blended) skin();
+			for (uint32_t index = 0; index < layers; ++index) {
+				const uint32_t layer = blended ? index + 1 : layers - index;
+				pushVertexValues(std::min(static_cast<float>(layer) / shellLayers, 1.0f));
+				issue();
 			}
-			calls++;
-			if (tallyTriangles) {
-				triangles += static_cast<uint64_t>(range.IndexCount / 3) * run;
+			if (!blended) skin();
+			if (fins != nullptr) {
+				const TargetPipeline &pipeline =
+					ActiveFamily == PipelineFamily::GBuffer
+						? (slotFourPacked ? fins->PackedFinGBuffer : fins->FinGBuffer)
+						: (slotFourPacked ? fins->PackedFin : fins->Fin);
+				encoder.Pipeline(Graphics.For(pipeline, ActiveFormats));
+				SDL_GPUBuffer *const mesh[] = {Meshes.Vertices(), Meshes.Indices()};
+				encoder.VertexStorage(6, mesh, 2);
+				vertexValues.ParameterState.y = static_cast<float>(range.FirstIndex & 0xFFFFu);
+				vertexValues.ParameterState.z = static_cast<float>(range.FirstIndex >> 16u);
+				vertexValues.ParameterState.w = static_cast<float>(range.VertexOffset);
+				pushVertexValues(0.0f);
+				// Three edges of two triangles for each triangle of the mesh.
+				encoder.Corners(range.IndexCount * 6, run, finInstance);
+				encoder.Pipeline(Graphics.For(bound, ActiveFormats));
+				calls++;
+				if (tallyTriangles) triangles += static_cast<uint64_t>(range.IndexCount * 2) * run;
+			}
+			if (firstTile && visibilityPass == VisibilityPass::MainCamera) {
+				if (forcedArguments != nullptr)
+					RecordVisibilityCandidate(slot, run);
+				else if (indirect == nullptr)
+					RecordVisibilityDraw(slot, run);
 			}
 		};
 
@@ -864,6 +948,24 @@ namespace engine::render {
 		const auto selected = [&](uint32_t candidate) {
 			return (candidate >= mask.size() || mask[candidate] != 0) && rowsOf(candidate, 1) != 0;
 		};
+		// Whether the pass bound shows a coat in layers. Shadows and masks take the skin.
+		const bool layered = lighting != nullptr && (blended || ActiveFamily == PipelineFamily::Opaque ||
+													 ActiveFamily == PipelineFamily::HdrOpaque ||
+													 ActiveFamily == PipelineFamily::GBuffer);
+		// Sets what `emitOne` draws of a slot's coat, after `bindMesh`.
+		const auto dress = [&](const scene::SurfaceShells *shells, uint32_t at, float layers, float pixels) {
+			shellLayers = 0.0f;
+			fins = nullptr;
+			if (!layered || shells == nullptr || vertexValuesSlot < 0) return;
+			shellLayers = layers;
+			// Below this the layers stand closer than a fin could show.
+			constexpr float LEAST_FIN_PIXELS = 6.0f;
+			if (blended || pixels < LEAST_FIN_PIXELS || DrawPacketCapture != nullptr) return;
+			const auto found = ShaderVariants.find(ShaderVariantKey(SlotShader[at], SlotShaderOwner[at]));
+			if (found == ShaderVariants.end()) return;
+			const bool gbuffer = ActiveFamily == PipelineFamily::GBuffer;
+			if ((gbuffer ? found->second.FinGBuffer : found->second.Fin) != nullptr) fins = &found->second;
+		};
 		while (slot < first + count) {
 			// **A filtered-out slot ends the run and is stepped over.** The draw
 			// list is not re-ordered for it: the order is shared by every view
@@ -915,7 +1017,7 @@ namespace engine::render {
 				slot++;
 				continue;
 			}
-			if (selection == SlotSelection::LodOnly && !lod) {
+			if (selection == SlotSelection::Direct && !lod && ShellsOf(slot) == nullptr) {
 				slot++;
 				continue;
 			}
@@ -957,6 +1059,11 @@ namespace engine::render {
 				const uint32_t selectedLevel =
 					lodIndex < Lod.SelectedLevels.size() ? Lod.SelectedLevels[lodIndex] : 0;
 				const bool simpleShadow = lighting == nullptr && SlotShadowDetail[slot] == 0;
+				const scene::SurfaceShells *const shells = layered ? ShellsOf(slot) : nullptr;
+				float shellPixels = 0.0f;
+				const float shellCount =
+					shells != nullptr ? ShellLayersOf(*shells, slot, glm::vec3(lighting->Eye), shellPixels)
+									  : 0.0f;
 				for (uint32_t level = 0; level < draw.LevelCount; ++level) {
 					const LodDrawLevel &levelDraw = draw.Levels[level];
 					const MeshEntry &mesh = *levelDraw.Mesh;
@@ -970,6 +1077,10 @@ namespace engine::render {
 							SlotTwoSided[slot]
 						))
 						continue;
+					dress(shells, slot, levelDraw.Billboard ? 0.0f : shellCount, shellPixels);
+					// Fins have no arguments of the device's, so the level this side picked has them.
+					if (level != selectedLevel || levelDraw.Billboard) fins = nullptr;
+					finInstance = levelDraw.Row;
 					uint32_t lodArgument = levelDraw.FirstArgument;
 					const auto issue = [&](const LodDrawRange &cluster) {
 						const MeshRange &range = cluster.Range;
@@ -1005,11 +1116,6 @@ namespace engine::render {
 				slot++;
 				continue;
 			}
-			if (selection == SlotSelection::LodOnly) {
-				slot++;
-				continue;
-			}
-
 			const MeshEntry *const mesh = SlotMesh[slot];
 			const core::Name texture = SlotTexture[slot];
 
@@ -1068,7 +1174,10 @@ namespace engine::render {
 				const auto authored = ShaderVariants.find(ShaderVariantKey(shader, SlotShaderOwner[slot]));
 				resolvedBeforeGBuffer = authored != ShaderVariants.end() && authored->second.DrawnAhead();
 			}
-			if (resolvedBeforeGBuffer || (indirect != nullptr && phaseInstances == 0)) {
+			const scene::SurfaceShells *const shells = ShellsOf(slot);
+			// A coat waits until both occlusion phases are done, as a level of detail does.
+			if (resolvedBeforeGBuffer ||
+				(indirect != nullptr && (phaseInstances == 0 || shells != nullptr))) {
 				argument += DrawArgumentCount(*mesh);
 				slotRun++;
 				slot += run;
@@ -1090,39 +1199,67 @@ namespace engine::render {
 				continue;
 			}
 
-			if (mesh->Runs.empty()) {
-				// A mesh with no materials of its own - every built-in.
-				emit(
-					mesh->Whole,
-					texture,
-					{1.0f, 1.0f, 1.0f, 1.0f},
-					slot,
-					phaseInstances,
-					simpleShadow,
-					materialSamplerCount,
-					nullptr,
-					0,
-					true
-				);
-			} else {
-				for (size_t index = 0; index < mesh->Runs.size(); index++) {
-					// **The instance's texture wins when it has one.** That is
-					// what a `Material`'s `ColorMap` means: an imported mesh's own
-					// per-material sheets are the default, and a part may
-					// replace all of them at once.
+			// A coat takes as many layers as its nearest part needs, so a run of them is drawn in
+			// pieces that need about as many.
+			for (uint32_t part = slot; part < slot + run;) {
+				uint32_t members = slot + run - part;
+				if (layered && shells != nullptr) {
+					const glm::vec3 eye(lighting->Eye);
+					float pixels = 0.0f, other = 0.0f;
+					float layers = ShellLayersOf(*shells, part, eye, pixels);
+					const auto step = [](float value) { return std::ceil(std::log2(value + 1.0f)); };
+					members = 1;
+					for (const float share = step(layers); part + members < slot + run; ++members) {
+						const float next = ShellLayersOf(*shells, part + members, eye, other);
+						if (step(next) != share) break;
+						layers = std::max(layers, next);
+						pixels = std::max(pixels, other);
+					}
+					dress(shells, part, layers, pixels);
+				}
+				const uint32_t instances =
+					indirect != nullptr || shells == nullptr ? phaseInstances : rowsOf(part, members);
+				if (instances == 0) {
+					part += members;
+					continue;
+				}
+				finInstance = picks == nullptr ? part : picks->Before[part];
+				if (mesh->Runs.empty()) {
+					// A mesh with no materials of its own - every built-in.
 					emit(
-						mesh->Runs[index],
-						texture.IsValid() ? texture : mesh->Textures[index],
-						mesh->Colours[index],
-						slot,
-						phaseInstances,
+						mesh->Whole,
+						texture,
+						{1.0f, 1.0f, 1.0f, 1.0f},
+						part,
+						instances,
 						simpleShadow,
 						materialSamplerCount,
 						nullptr,
 						0,
 						true
 					);
+				} else {
+					for (size_t index = 0; index < mesh->Runs.size(); index++) {
+						// **The instance's texture wins when it has one.** That is
+						// what a `Material`'s `ColorMap` means: an imported mesh's own
+						// per-material sheets are the default, and a part may
+						// replace all of them at once.
+						emit(
+							mesh->Runs[index],
+							texture.IsValid() ? texture : mesh->Textures[index],
+							mesh->Colours[index],
+							part,
+							instances,
+							simpleShadow,
+							materialSamplerCount,
+							nullptr,
+							0,
+							true
+						);
+					}
 				}
+				dress(nullptr, part, 0.0f, 0.0f);
+				part += members;
 			}
 
 			slotRun++;

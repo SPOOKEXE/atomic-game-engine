@@ -859,14 +859,16 @@ namespace engine::render {
 			return buffer;
 		};
 
-		// Tessellation reads the canonical resident stream on the device. The CPU copy
-		// remains upload-only and never receives generated geometry.
+		// Tessellation reads the canonical resident stream on the device, and so do the fins
+		// of a shelled surface. The CPU copy remains upload-only and never receives generated
+		// geometry.
 		SDL_GPUBuffer *const vertices = roomFor(
 			VertexBuffer,
 			VertexCapacity,
 			HostVertices.size(),
 			VERTEX,
-			SDL_GPU_BUFFERUSAGE_VERTEX | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
+			SDL_GPU_BUFFERUSAGE_VERTEX | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
+				SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
 			HostVertices.size() * VERTEX,
 			0,
 			0
@@ -877,7 +879,8 @@ namespace engine::render {
 			IndexCapacity,
 			HostIndices.size(),
 			INDEX,
-			SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
+			SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
+				SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
 			HostIndices.size() * INDEX,
 			0,
 			0

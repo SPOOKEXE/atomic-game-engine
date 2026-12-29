@@ -44,6 +44,7 @@ void main() {
 	// The colour pass's displacement, so the shadow follows the surface.
 	if (!deformed) LoadEditableAttributes(uint(gl_VertexIndex), channels);
 	vec3 normal = InstanceWorldNormal(rotation, InstanceScale(instance), meshNormal);
+	EngineRestVertex(inPosition, inNormal, InstanceScale(instance));
 	vec3 still = world;
 	EngineAuthoredVertex(world, normal, outTexCoord, channels, position, rotation);
 	offset += world - still;

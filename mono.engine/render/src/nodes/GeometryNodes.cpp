@@ -886,7 +886,7 @@ namespace engine::render {
 			0,
 			Result.Triangles,
 			nullptr,
-			Impl::SlotSelection::LodOnly,
+			Impl::SlotSelection::Direct,
 			Impl::VisibilityPass::MainCamera,
 			Prepared.Pipeline->Name
 		);

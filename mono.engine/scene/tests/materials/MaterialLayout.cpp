@@ -76,3 +76,41 @@ TEST_CASE("a texture array declares its layers and a layer set names them", "[sc
 	const std::array bad{core::Name("a|b")};
 	CHECK(ComposeLayerSet(bad).empty());
 }
+
+TEST_CASE("a shelled surface says how many layers and which values are its height", "[scene][material]") {
+	const auto layout = ParseMaterialLayout(
+		"#pragma shells 24 height size\n#pragma parameter vec3 tint\n"
+		"#pragma parameter float height = 0.5\n#pragma parameter float size = 3\n"
+	);
+	REQUIRE(layout.Error.empty());
+	CHECK(layout.Shells.Count == 24);
+	SurfaceAppearance appearance;
+	const auto height = [&] {
+		return layout.Shells.Height(appearance.MaterialParameters, appearance.MaterialParameterMask);
+	};
+	CHECK(height() == 1.5f);
+	const float own = 0.25f, inward = -1.0f;
+	REQUIRE(SetMaterialParameter(appearance, *layout.Find("height"), &own, 1));
+	CHECK(height() == 0.75f);
+	// A coat never grows into the body.
+	REQUIRE(SetMaterialParameter(appearance, *layout.Find("size"), &inward, 1));
+	CHECK(height() == 0.0f);
+
+	CHECK(ParseMaterialLayout("#pragma parameter float a\n").Shells.Count == 0);
+	for (const char *bad :
+		 {"#pragma shells 24\n",
+		  "#pragma shells 1 a\n",
+		  "#pragma shells 65 a\n",
+		  "#pragma shells a 24\n",
+		  "#pragma shells 24 missing\n",
+		  "#pragma shells 24 wide\n",
+		  "#pragma shells 24 a a a\n",
+		  "#pragma shells 24 a, a\n",
+		  "#pragma shells 24 a\n#pragma shells 8 a\n"}) {
+		INFO(bad);
+		const auto refused = ParseMaterialLayout(
+			"#pragma parameter float a = 1\n#pragma parameter vec2 wide\n" + std::string(bad)
+		);
+		CHECK_FALSE(refused.Error.empty());
+	}
+}

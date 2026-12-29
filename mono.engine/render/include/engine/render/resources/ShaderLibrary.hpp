@@ -107,6 +107,9 @@ namespace engine::render {
 		// The named images a pass reads, in binding order.
 		std::vector<core::Name> Images;
 
+		// How the surface is drawn in layers; see `ShaderAssembly::Shells`.
+		scene::SurfaceShells Shells;
+
 		// Identity of accepted words, independent of source identity and revision.
 		// Zero when no program is accepted; failed edits preserve this with SpirV.
 		assets::ContentHash CodeHash;

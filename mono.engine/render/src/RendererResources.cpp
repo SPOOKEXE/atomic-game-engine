@@ -604,7 +604,8 @@ namespace engine::render {
 		std::span<const uint32_t> spirv,
 		core::Name owner,
 		std::span<const uint32_t> gbuffer,
-		std::span<const std::vector<uint32_t>> vertex
+		std::span<const std::vector<uint32_t>> vertex,
+		const scene::SurfaceShells &shells
 	) {
 		if (State == nullptr || State->Device == nullptr || !name.IsValid() || spirv.empty()) {
 			return false;
@@ -614,6 +615,7 @@ namespace engine::render {
 		hasher.Update(std::as_bytes(spirv));
 		for (const auto &stage : vertex)
 			hasher.Update(std::as_bytes(std::span(stage)));
+		if (shells.Count != 0) hasher.Update(std::as_bytes(std::span(&shells, 1)));
 		const auto hash = vertex.empty() ? assets::Hasher::Of(std::as_bytes(spirv)) : hasher.Finish();
 		const auto held = State->ShaderVariants.find(Impl::ShaderVariantKey(name, owner));
 		if (held != State->ShaderVariants.end() && held->second.CodeHash == hash) return true;
@@ -625,6 +627,7 @@ namespace engine::render {
 		// synchronisation point for a caller that already had one.
 		Impl::ShaderVariant variant;
 		variant.CodeHash = hash;
+		variant.Shells = shells;
 		auto build = State->DescribeVariant(variant, name, spirv, gbuffer, vertex, false);
 		if (!build) return false;
 		ShaderBuild::RunAll(std::array{&*build});
@@ -636,7 +639,8 @@ namespace engine::render {
 		std::span<const uint32_t> spirv,
 		core::Name owner,
 		std::span<const uint32_t> gbuffer,
-		std::span<const std::vector<uint32_t>> vertex
+		std::span<const std::vector<uint32_t>> vertex,
+		const scene::SurfaceShells &shells
 	) {
 		for (const auto words : {spirv, gbuffer}) {
 			if (words.empty() && !spirv.empty()) continue;
@@ -645,7 +649,7 @@ namespace engine::render {
 				return false;
 			}
 		}
-		return AddShader(name, spirv, owner, gbuffer, vertex);
+		return AddShader(name, spirv, owner, gbuffer, vertex, shells);
 	}
 
 	void SetTextureStreaming(Renderer &renderer, size_t budget, size_t uploadPerFrame, uint32_t baseSide) {
@@ -1308,6 +1312,7 @@ namespace engine::render {
 			if (!module->VertexSpirV[0].empty()) vertex = module->VertexSpirV;
 			auto &[variant, build] = surfaces[key];
 			variant.CodeHash = module->CodeHash;
+			variant.Shells = module->Shells;
 			build = State->DescribeVariant(variant, name, module->SpirV, module->GBufferSpirV, vertex, true);
 			if (build) builds.push_back(&*build);
 		}
@@ -1493,6 +1498,7 @@ namespace engine::render {
 			return DescribePass(edit.Pass, name, own.SpirV, own.Compute);
 		default: {
 			edit.Surface.CodeHash = own.CodeHash;
+			edit.Surface.Shells = own.Shells;
 			std::span<const std::vector<uint32_t>> vertex;
 			if (!own.VertexSpirV[0].empty()) vertex = own.VertexSpirV;
 			return DescribeVariant(edit.Surface, name, own.SpirV, own.GBufferSpirV, vertex, true);

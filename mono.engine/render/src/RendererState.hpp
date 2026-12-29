@@ -70,6 +70,7 @@
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/render/resources/TextureTable.hpp>
 #include <engine/scene/content/TileSets.hpp>
+#include <engine/scene/materials/MaterialLayout.hpp>
 
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_video.h>
@@ -1663,12 +1664,19 @@ namespace engine::render {
 			}
 			// Which authored texture slots are arrays; see `MaterialArraySlots`.
 			uint8_t ArraySlots = 0;
+			// How it is drawn in layers, and the pipelines that stand its edges up at the
+			// silhouette: into one colour and into the G-buffer. See `fin-corner.glsl`.
+			scene::SurfaceShells Shells;
+			TargetPipeline Fin;
+			TargetPipeline PackedFin;
+			TargetPipeline FinGBuffer;
+			TargetPipeline PackedFinGBuffer;
 			// Drawn ahead of the G-buffer rather than in it.
 			bool DrawnAhead() const {
 				return HdrOpaque != nullptr && GBuffer == nullptr;
 			}
 			// Every pipeline the variant may hold, some of them null.
-			std::array<TargetPipeline *, 14> Pipelines() {
+			std::array<TargetPipeline *, 18> Pipelines() {
 				return {
 					&Opaque,
 					&Transparent,
@@ -1683,7 +1691,11 @@ namespace engine::render {
 					&Shadow,
 					&PackedShadow,
 					&Velocity,
-					&PackedVelocity
+					&PackedVelocity,
+					&Fin,
+					&PackedFin,
+					&FinGBuffer,
+					&PackedFinGBuffer
 				};
 			}
 		};
@@ -4381,10 +4393,26 @@ namespace engine::render {
 		TargetPipeline VariantFor(const core::Name &shader, core::Name owner) const;
 		TargetPipeline PackedVariantFor(const core::Name &shader, core::Name owner) const;
 
+		// `Direct` draws what the occlusion plan's phases step over: levels of detail and
+		// surfaces of layers, whose draws their arguments do not describe.
 		enum class SlotSelection : uint8_t {
 			All,
-			LodOnly,
+			Direct,
 		};
+
+		// How many pixels a metre covers a metre from the eye in the view being recorded.
+		float FocalPixels = 1024.0f;
+
+		// The shells of the surface a slot wears, or null when it is drawn once.
+		const scene::SurfaceShells *ShellsOf(uint32_t slot) const;
+
+		// How many layers a slot's shells need as seen from `eye`, at most the count its
+		// shader asks for and 0 for a coat thinner than a pixel. Not whole: `DrawSlots`
+		// spreads the layers by it, so none of them pops as the eye comes closer.
+		//
+		// @param pixels Set to how tall the coat stands in the picture.
+		float
+		ShellLayersOf(const scene::SurfaceShells &shells, uint32_t slot, const glm::vec3 &eye, float &pixels);
 
 		// Issues the draws for one contiguous run of instance-buffer slots.
 		//

@@ -1,5 +1,7 @@
 // Hashes and noise `engine/vertex` and `engine/look` share, so a Vertex and the
 // Surface over it can agree on one displacement.
+#ifndef ENGINE_NOISE
+#define ENGINE_NOISE
 
 float LookHash(vec3 p) {
 	p = fract(p * 0.1031);
@@ -59,3 +61,4 @@ float LookFacets(vec3 direction, out vec3 face) {
 	}
 	return kept;
 }
+#endif

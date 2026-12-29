@@ -57,6 +57,8 @@ namespace {
 		{.StorageBuffers = 5, .Uniforms = 3},
 		{.StorageBuffers = 8, .Uniforms = 2},
 		{.StorageBuffers = 8, .Uniforms = 3},
+		{.StorageBuffers = 8, .Uniforms = 2},
+		{.StorageBuffers = 8, .Uniforms = 3},
 	}};
 
 	// Every program the engine assembles has to pass the check a game's has to.
@@ -520,8 +522,9 @@ TEST_CASE("every surface shader the engine ships compiles for each stage it draw
 		CHECK(assembled.Surface);
 		Compiles(assembled);
 		for (size_t stage = 0; stage < assembled.Vertex.size(); ++stage) {
-			// The motion image draws one that moves nothing with the engine's own stage.
-			if (stage >= size_t(VertexStage::Velocity) && assembled.Vertex[stage].empty()) continue;
+			// The motion image draws one that moves nothing with the engine's own stage, and
+			// only a coat of layers has fins.
+			if (stage >= size_t(VertexStage::Fin) && assembled.Vertex[stage].empty()) continue;
 			REQUIRE_FALSE(assembled.Vertex[stage].empty());
 			const auto compiled = compiler.Compile(assembled.Vertex[stage], ShaderStage::Vertex, file.Name());
 			INFO(compiled.Error);
@@ -586,7 +589,12 @@ TEST_CASE("a surface's Vertex runs in every engine vertex stage", "[render][shad
 	);
 	REQUIRE(assembled.Error.empty());
 	ShaderCompiler compiler;
-	for (const std::string &stage : assembled.Vertex) {
+	for (size_t index = 0; index < assembled.Vertex.size(); ++index) {
+		const std::string &stage = assembled.Vertex[index];
+		if (index == size_t(VertexStage::Fin) || index == size_t(VertexStage::PackedFin)) {
+			CHECK(stage.empty());
+			continue;
+		}
 		REQUIRE_FALSE(stage.empty());
 		const auto compiled = compiler.Compile(stage, ShaderStage::Vertex, "swaying");
 		INFO(compiled.Error);
@@ -626,4 +634,37 @@ TEST_CASE("a surface's Vertex runs in every engine vertex stage", "[render][shad
 	CHECK(AssembleShader("plain", "void Surface(SurfaceInput i, inout SurfaceOutput o) {}", {})
 			  .Vertex[0]
 			  .empty());
+}
+
+TEST_CASE("a surface of shells knows its layer in every stage and stands up fins", "[render][shader]") {
+	const std::string body =
+		"#pragma shells 12 height\n#pragma parameter float height = 0.2\n"
+		"#include \"engine/shell\"\n"
+		"void Vertex(inout VertexInput v) { GrowShell(v, height, vec3(0.0)); }\n"
+		"void Surface(SurfaceInput i, inout SurfaceOutput o) {\n"
+		"	Shell k = ReadShell(i);\n	if (!ReadStrand(k, EvenCoat(40.0)).Solid) discard;\n"
+		"	o.Albedo = vec3(i.Shell);\n}\n";
+	const auto assembled = AssembleShader("coat", body, {});
+	Compiles(assembled);
+	CHECK(assembled.Shells.Count == 12);
+	CHECK(assembled.Shells.Default[0] == 0.2f);
+	ShaderCompiler compiler;
+	for (size_t stage = 0; stage < assembled.Vertex.size(); ++stage) {
+		INFO("stage " << stage);
+		REQUIRE_FALSE(assembled.Vertex[stage].empty());
+		const auto compiled = compiler.Compile(assembled.Vertex[stage], ShaderStage::Vertex, "coat");
+		INFO(compiled.Error);
+		REQUIRE_FALSE(compiled.Failed);
+		Binds(compiled.SpirV, ShaderStage::Vertex, VERTEX_SLOTS[stage]);
+	}
+	// Both of the modules with noise in them fit one script.
+	Compiles(AssembleShader("both", "#include \"engine/look\"\n" + body, {}));
+	// Layers that nothing moves apart would be drawn over one another.
+	const auto still = AssembleShader(
+		"still",
+		"#pragma shells 12 height\n#pragma parameter float height = 0.2\n"
+		"void Surface(SurfaceInput i, inout SurfaceOutput o) {}\n",
+		{}
+	);
+	CHECK_FALSE(still.Error.empty());
 }

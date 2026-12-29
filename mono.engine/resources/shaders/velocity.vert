@@ -57,6 +57,7 @@ void main() {
 	// frame's normal is this one's, turned as the row was.
 	vec2 uvBefore = outTexCoord;
 	ReadVertexParameters();
+	EngineRestVertex(inPosition, inNormal, scale);
 	offset = AuthoredOffset(position, rotation, offset, InstanceWorldNormal(rotation, scale, meshNormal), outTexCoord, channels);
 	if (known) {
 		LoadPreviousValues(previous);

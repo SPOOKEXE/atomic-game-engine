@@ -484,6 +484,7 @@ namespace engine::render {
 		const float viewScale = Prepared.Pipeline->Upscale.Scale;
 		Prepared.SceneWidth = graph::ScaledExtent(Prepared.OutputWidth, viewScale);
 		Prepared.SceneHeight = graph::ScaledExtent(Prepared.OutputHeight, viewScale);
+		State->FocalPixels = 0.5f * static_cast<float>(Prepared.SceneHeight) * Input.VisibilityViewer.Zoom;
 
 		// **What the pass is drawing *onto*, which is not what it draws.** An
 		// offscreen target is allocated in blocks, so the attachment is at least

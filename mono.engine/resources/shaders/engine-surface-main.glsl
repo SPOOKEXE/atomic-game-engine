@@ -98,6 +98,11 @@ void main() {
 	i.Attributes[2] = inAttribute2;
 	i.Attributes[3] = inAttribute3;
 	i.Time = lighting.Mirror.y;
+#if defined(SURFACE_SHELLS) && !defined(SURFACE_BAKE)
+	i.Shell = inShell;
+#else
+	i.Shell = 0.0;
+#endif
 	SurfaceOutput o;
 	o.Albedo = inColour.rgb * lighting.BaseColour.rgb * inSurfaceColour;
 	o.Normal = i.Normal;

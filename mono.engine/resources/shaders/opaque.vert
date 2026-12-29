@@ -4,11 +4,19 @@
 // Instanced opaque geometry: attributes are the mesh; storage holds resident
 // instance rows and this view's ordered indices.
 
+#ifdef FIN_VERTEX
+// A fin is drawn without a vertex buffer: `fin-corner.glsl` reads the mesh as storage.
+vec3 inPosition, inNormal;
+vec2 inTexCoord;
+uvec4 inJoints;
+vec4 inWeights;
+#else
 layout(location = 0) in vec3 inPosition;
 layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec2 inTexCoord;
 layout(location = 3) in uvec4 inJoints;
 layout(location = 4) in vec4 inWeights;
+#endif
 
 // The resident-row storage declarations and their decode.
 #include "instance.glsl"
@@ -50,8 +58,22 @@ layout(location = 11) out vec4 outAttribute0;
 layout(location = 12) out vec4 outAttribute1;
 layout(location = 13) out vec4 outAttribute2;
 layout(location = 14) out vec4 outAttribute3;
+#ifdef SURFACE_SHELLS
+// Which layer this is, 0 the skin to 1; between two of them on a fin.
+layout(location = 15) out float outShell;
+#endif
+
+#ifdef FIN_VERTEX
+#include "fin-corner.glsl"
+#endif
 
 void main() {
+#ifdef FIN_VERTEX
+	uint vertex = LoadFinCorner();
+	LoadFinVertex(vertex);
+#else
+	uint vertex = uint(gl_VertexIndex);
+#endif
 	// **No model matrix is built.** The instance row carries the rotation, the
 	// scale and the translation separately, so the position is one quaternion
 	// rotate and an add - and the normal is the same rotate against a reciprocal
@@ -63,9 +85,9 @@ void main() {
 	vec3 meshPosition = inPosition;
 	vec3 meshNormal = inNormal;
 	vec4 channels[4];
-	LoadEditableAttributes(uint(gl_VertexIndex), channels);
+	LoadEditableAttributes(vertex, channels);
 	// A deformed part was skinned and deformed once by the post-skin stage.
-	if (!LoadDeformedVertex(uint(gl_VertexIndex), meshPosition, meshNormal, channels))
+	if (!LoadDeformedVertex(vertex, meshPosition, meshNormal, channels))
 		ApplySkin(inJoints, inWeights, meshPosition, meshNormal);
 
 	outNormal = InstanceWorldNormal(rotation, scale, meshNormal);
@@ -80,9 +102,16 @@ void main() {
 	vec3 offset = InstanceVertexOffset(rotation, scale, meshPosition);
 	vec4 world = vec4(offset + position, 1.0);
 #ifdef AUTHORED_VERTEX
+	EngineRestVertex(inPosition, inNormal, scale);
+#ifdef FIN_VERTEX
+	RaiseFin(outNormal, SeenFrom(frame.Anchor, position, offset));
+#endif
 	vec3 still = world.xyz;
 	EngineAuthoredVertex(world.xyz, outNormal, outTexCoord, channels, position, rotation);
 	offset += world.xyz - still;
+#ifdef SURFACE_SHELLS
+	outShell = engineShell;
+#endif
 #endif
 	outAttribute0 = channels[0];
 	outAttribute1 = channels[1];

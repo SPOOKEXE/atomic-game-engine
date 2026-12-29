@@ -285,15 +285,23 @@ namespace {
 			return *RendererAccess::State(Fixture.Render);
 		}
 		// What the material draws with, and the two pipelines of the pass after it. The four
-		// for display colour are left out: nothing here draws materials straight to that.
+		// for display colour are left out, as nothing here draws materials straight to that, and
+		// the four for fins, as this material has no layers.
 		std::vector<const void *> Drawn() {
 			std::vector<const void *> held;
 			auto &variant = State().ShaderVariants.at(Impl::ShaderVariantKey(WallName, OWNER));
-			const std::array display{
-				&variant.Opaque, &variant.Transparent, &variant.PackedOpaque, &variant.PackedTransparent
+			const std::array unused{
+				&variant.Opaque,
+				&variant.Transparent,
+				&variant.PackedOpaque,
+				&variant.PackedTransparent,
+				&variant.Fin,
+				&variant.PackedFin,
+				&variant.FinGBuffer,
+				&variant.PackedFinGBuffer
 			};
 			for (const TargetPipeline *pipeline : variant.Pipelines())
-				if (std::ranges::find(display, pipeline) == display.end()) held.push_back(pipeline->Handle);
+				if (std::ranges::find(unused, pipeline) == unused.end()) held.push_back(pipeline->Handle);
 			const auto &pass = State().PassPipelines.at(Impl::ShaderVariantKey(TintName, OWNER));
 			held.insert(held.end(), {pass.Scratch.Handle, pass.Composite.Handle});
 			return held;

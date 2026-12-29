@@ -9,6 +9,7 @@ struct SurfaceInput {
 	vec4 Tint;        // part colour and opacity
 	vec4 Attributes[4];
 	float Time;
+	float Shell;      // which layer of `#pragma shells`: 0 the skin to 1 the outermost
 };
 
 struct SurfaceOutput {
@@ -41,6 +42,9 @@ layout(location = 11) in vec4 inAttribute0;
 layout(location = 12) in vec4 inAttribute1;
 layout(location = 13) in vec4 inAttribute2;
 layout(location = 14) in vec4 inAttribute3;
+#if defined(SURFACE_SHELLS) && !defined(SURFACE_BAKE)
+layout(location = 15) in float inShell;
+#endif
 
 // Tangent-space normal `mapped` (0 to 1) at `uv`, in world space.
 vec3 ApplyNormalMap(vec3 normal, vec2 uv, vec3 mapped) {

@@ -205,6 +205,9 @@ namespace engine::render {
 			 {indices, instances, first, static_cast<uint32_t>(offset), instance}}
 		);
 	}
+	void DrawEncoder::Corners(uint32_t corners, uint32_t instances, uint32_t instance) {
+		if (!Packet) SDL_DrawGPUPrimitives(Pass, corners, instances, 0, instance);
+	}
 	void DrawEncoder::Indirect(SDL_GPUBuffer *arguments, uint32_t offset, uint32_t count) {
 		if (!Packet) return SDL_DrawGPUIndexedPrimitivesIndirect(Pass, arguments, offset, count);
 		Packet->Append(

@@ -41,6 +41,8 @@
 //
 // @tier L12 · client
 
+#include <engine/scene/materials/MaterialLayout.hpp>
+
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -78,16 +80,19 @@ namespace engine::render {
 	}
 
 	// The engine vertex stages a surface's `Vertex` hook is placed in.
-	// `Velocity` draws where a surface is and was, for the motion image.
+	// `Fin` stands the edges of a shelled surface up at its silhouette. `Velocity` draws
+	// where a surface is and was, for the motion image.
 	enum class VertexStage : uint8_t {
 		Opaque,
 		PackedOpaque,
 		Shadow,
 		PackedShadow,
+		Fin,
+		PackedFin,
 		Velocity,
 		PackedVelocity,
 	};
-	inline constexpr size_t VERTEX_STAGE_COUNT = 6;
+	inline constexpr size_t VERTEX_STAGE_COUNT = 8;
 
 	// What assembly produced.
 	struct ShaderAssembly {
@@ -104,7 +109,8 @@ namespace engine::render {
 		bool Pass = false;
 		// A surface's `void Vertex(inout VertexInput v)` inside each engine vertex
 		// stage it draws through, in `VertexStage` order; empty without one. The motion
-		// stages are empty as well for one that leaves `Position` alone.
+		// stages are empty as well for one that leaves `Position` alone, and the fin
+		// stages for one without shells.
 		std::array<std::string, VERTEX_STAGE_COUNT> Vertex;
 		// Whether the pass is `void Compute(PassInput i, ivec2 pixel)`, compiled
 		// for the compute stage.
@@ -116,6 +122,8 @@ namespace engine::render {
 		std::array<std::string, CONTENT_PROGRAM_COUNT> ContentPrograms;
 		// Whether it declared a Light as well.
 		bool Lit = false;
+		// How it is drawn in layers, from `#pragma shells`.
+		scene::SurfaceShells Shells;
 		// The named images a pass reads, in binding order.
 		std::vector<std::string> Images;
 		// Why there is no text; empty on success.

@@ -18,6 +18,9 @@ struct VertexInput {
 	vec3 Local;         // Position from Origin before that turn, in metres
 	float Time;         // seconds
 	vec3 Wind;          // along the ground at the eye, metres a second
+	float Shell;        // which layer of `#pragma shells`: 0 the skin to 1 the outermost
+	vec3 Rest;          // the mesh's own vertex before any pose, in metres
+	vec3 RestNormal;    // the normal there, unit length
 };
 
 // The material's values, under the name a surface's parameters read.
@@ -46,10 +49,25 @@ layout(set = 1, binding = VERTEX_VALUES_BINDING) uniform VertexValues {
 	vec4 Parameter2;
 	vec4 Parameter3;
 	vec4 ParameterState;
-	// x seconds, yz the wind along x and z.
+	// x seconds, yz the wind along x and z, w the layer of a shelled surface.
 	vec4 View;
 } lighting;
 #endif
+
+// What a stage tells `EngineAuthoredVertex` of the vertex besides where it is. A motion
+// stage draws one layer, whatever it read last frame.
+#ifdef VERTEX_MOTION
+float engineShell = vertexValues.Drawn.View.w;
+#else
+float engineShell = lighting.View.w;
+#endif
+vec3 engineRest = vec3(0.0), engineRestNormal = vec3(0.0, 1.0, 0.0);
+
+void EngineRestVertex(vec3 meshPosition, vec3 meshNormal, vec3 scale) {
+	engineRest = meshPosition * scale;
+	vec3 normal = meshNormal / max(abs(scale), vec3(1e-6)) * sign(scale + vec3(1e-9));
+	engineRestNormal = normal / max(length(normal), 1e-6);
+}
 
 void Vertex(inout VertexInput v);
 
@@ -86,6 +104,18 @@ void PassObjectSpace(inout VertexInput v) {
 	v.Attribute[3] = vec4(v.Local, 0.0);
 }
 
+// Stands the vertex off the skin for its layer of `#pragma shells`: `height` metres at the
+// outermost one, along the normal and bending by `lean` metres a metre towards the top, so
+// a strand keeps its length however far it leans. Hands `engine/shell` what it reads.
+void GrowShell(inout VertexInput v, float height, vec3 lean) {
+	vec3 along = v.Normal + lean * v.Shell;
+	// However far it leans it stays above the skin.
+	along += v.Normal * max(0.15 - dot(along, v.Normal), 0.0);
+	v.Position += normalize(along) * height * v.Shell;
+	v.Attribute[0] = vec4(v.Rest, height);
+	v.Attribute[1] = vec4(v.RestNormal, 0.0);
+}
+
 // Runs the author's Vertex over one engine vertex.
 void EngineAuthoredVertex(
 	inout vec3 position, inout vec3 normal, inout vec2 uv, inout vec4 attributes[4], vec3 origin, vec4 rotation
@@ -100,6 +130,9 @@ void EngineAuthoredVertex(
 	v.Local = TurnToWorld(vec4(-rotation.xyz, rotation.w), position - origin);
 	v.Time = lighting.View.x;
 	v.Wind = vec3(lighting.View.y, 0.0, lighting.View.z);
+	v.Shell = engineShell;
+	v.Rest = engineRest;
+	v.RestNormal = engineRestNormal;
 	Vertex(v);
 	position = v.Position;
 	normal = normalize(v.Normal);

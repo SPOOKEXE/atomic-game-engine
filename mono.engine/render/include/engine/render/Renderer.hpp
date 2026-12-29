@@ -47,6 +47,7 @@
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/VectorField.hpp>
+#include <engine/scene/materials/MaterialLayout.hpp>
 #include <engine/script/ComputeBridgeFwd.hpp>
 
 // `SurfaceView::Projection` is a matrix. glm has always arrived here through
@@ -833,12 +834,14 @@ namespace engine::render {
 		// @param vertex  The surface's `Vertex` hook in each engine vertex stage,
 		//                in `VertexStage` order, or empty for the engine's own. The
 		//                motion stages may be empty words; see `ShaderAssembly::Vertex`.
+		// @param shells  How the surface is drawn in layers; see `ShaderAssembly::Shells`.
 		bool AddShader(
 			const core::Name &name,
 			std::span<const uint32_t> spirv,
 			core::Name owner = {},
 			std::span<const uint32_t> gbuffer = {},
-			std::span<const std::vector<uint32_t>> vertex = {}
+			std::span<const std::vector<uint32_t>> vertex = {},
+			const scene::SurfaceShells &shells = {}
 		);
 
 		// Reflects and admits a material fragment against the renderer's named
@@ -848,7 +851,8 @@ namespace engine::render {
 			std::span<const uint32_t> spirv,
 			core::Name owner = {},
 			std::span<const uint32_t> gbuffer = {},
-			std::span<const std::vector<uint32_t>> vertex = {}
+			std::span<const std::vector<uint32_t>> vertex = {},
+			const scene::SurfaceShells &shells = {}
 		);
 
 		// Forgets a registered shader and frees its pipelines.

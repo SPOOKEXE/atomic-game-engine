@@ -75,6 +75,8 @@ namespace engine::render {
 		void Viewport(const SDL_GPUViewport &viewport);
 		void Scissor(const SDL_Rect &scissor);
 		void Indexed(uint32_t indices, uint32_t instances, uint32_t first, int32_t offset, uint32_t instance);
+		// Without vertex or index input. No packet holds one.
+		void Corners(uint32_t corners, uint32_t instances, uint32_t instance);
 		void Indirect(SDL_GPUBuffer *arguments, uint32_t offset, uint32_t count);
 
 	  private:

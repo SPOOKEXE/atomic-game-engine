@@ -663,6 +663,9 @@ namespace engine::render {
 				module.ContentSpirV = std::move(content);
 				for (const auto &program : module.ContentSpirV)
 					hasher.Update(std::as_bytes(std::span(program)));
+				// How many layers is not in the words.
+				module.Shells = assembled.Shells;
+				if (module.Shells.Count != 0) hasher.Update(std::as_bytes(std::span(&module.Shells, 1)));
 				module.CodeHash = hasher.Finish();
 				module.Content = assembled.Content;
 				module.Pass = assembled.Pass;

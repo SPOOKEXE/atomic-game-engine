@@ -1598,15 +1598,17 @@ namespace engine::render {
 		}
 		// A `Vertex` hook replaces the engine's vertex stages. Each keeps the
 		// storage it reads and adds the material's values after its own uniforms.
-		constexpr std::array<uint32_t, VERTEX_STAGE_COUNT> UNIFORMS{2, 3, 2, 3, 2, 3};
-		// The full-format stages also read the post-skin stage's rows, and the motion
-		// stages where everything was.
-		constexpr std::array<uint32_t, VERTEX_STAGE_COUNT> STORAGE{6, 5, 6, 5, 8, 8};
+		constexpr std::array<uint32_t, VERTEX_STAGE_COUNT> UNIFORMS{2, 3, 2, 3, 2, 3, 2, 3};
+		// The full-format stages also read the post-skin stage's rows, the fins the mesh
+		// itself and the motion stages where everything was.
+		constexpr std::array<uint32_t, VERTEX_STAGE_COUNT> STORAGE{6, 5, 6, 5, 8, 8, 8, 8};
 		constexpr std::array<const char *, VERTEX_STAGE_COUNT> PROGRAMS{
 			" vertex stage",
 			" packed vertex stage",
 			" shadow vertex stage",
 			" packed shadow vertex stage",
+			" fin vertex stage",
+			" packed fin vertex stage",
 			" motion vertex stage",
 			" packed motion vertex stage"
 		};
@@ -1633,13 +1635,15 @@ namespace engine::render {
 		std::array<size_t, VERTEX_STAGE_COUNT> vertex{};
 		if (!hookFits) vertex.fill(made.AddProgram({.Error = "a Vertex hook needs all its SPIR-V stages"}));
 		const size_t stages = moves ? vertexWords.size() : hookFits && variant.Moves ? MOTION : 0;
+		const bool fins = stages != 0 && !vertexWords[size_t(VertexStage::Fin)].empty();
 		for (size_t stage = 0; stage < stages; ++stage)
-			vertex[stage] = made.AddProgram(
-				{.Words = vertexWords[stage],
-				 .Stage = ShaderStage::Vertex,
-				 .Slots = {.StorageBuffers = STORAGE[stage], .Uniforms = UNIFORMS[stage]},
-				 .Suffix = PROGRAMS[stage]}
-			);
+			if (!vertexWords[stage].empty())
+				vertex[stage] = made.AddProgram(
+					{.Words = vertexWords[stage],
+					 .Stage = ShaderStage::Vertex,
+					 .Slots = {.StorageBuffers = STORAGE[stage], .Uniforms = UNIFORMS[stage]},
+					 .Suffix = PROGRAMS[stage]}
+				);
 		const auto engine = [&](SDL_GPUShader *shader) {
 			return made.AddProgram({.Shader = shader, .Shared = true});
 		};
@@ -1657,12 +1661,23 @@ namespace engine::render {
 			made.AddPipeline(packed, info, vertices[1], pixels);
 		};
 		const std::array drawn{opaqueVertex, packedVertex};
+		// A fin has two sides and reads the mesh as storage.
+		const auto addFins = [&](TargetPipeline &whole,
+								 TargetPipeline &packed,
+								 SDL_GPUGraphicsPipelineCreateInfo info,
+								 size_t pixels) {
+			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+			info.vertex_input_state = SDL_GPUVertexInputState{};
+			made.AddPipeline(whole, info, vertex[size_t(VertexStage::Fin)], pixels);
+			made.AddPipeline(packed, info, vertex[size_t(VertexStage::PackedFin)], pixels);
+		};
 		if (HdrOpaquePipeline != nullptr && HdrTransparentPipeline != nullptr) {
 			SDL_GPUColorTargetDescription target = VariantOpaqueTarget;
 			target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 			SDL_GPUGraphicsPipelineCreateInfo info = VariantOpaqueInfo;
 			info.target_info.color_target_descriptions = &target;
 			add(variant.HdrOpaque, variant.PackedHdrOpaque, info, drawn, fragment);
+			if (fins) addFins(variant.Fin, variant.PackedFin, info, fragment);
 			target = VariantBlendedTarget;
 			target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 			info = VariantBlendedInfo;
@@ -1670,13 +1685,16 @@ namespace engine::render {
 			add(variant.HdrTransparent, variant.PackedHdrTransparent, info, drawn, fragment);
 		} else {
 			add(variant.Opaque, variant.PackedOpaque, VariantOpaqueInfo, drawn, fragment);
+			if (fins) addFins(variant.Fin, variant.PackedFin, VariantOpaqueInfo, fragment);
 			add(variant.Transparent, variant.PackedTransparent, VariantBlendedInfo, drawn, fragment);
 		}
 		if (!gbufferWords.empty() && GBufferPipeline != nullptr) {
 			SDL_GPUGraphicsPipelineCreateInfo info = VariantOpaqueInfo;
 			info.target_info.color_target_descriptions = VariantGBufferTargets.data();
 			info.target_info.num_color_targets = static_cast<Uint32>(VariantGBufferTargets.size());
-			add(variant.GBuffer, variant.PackedGBuffer, info, drawn, fragmentProgram(gbufferWords));
+			const size_t gbuffer = fragmentProgram(gbufferWords);
+			add(variant.GBuffer, variant.PackedGBuffer, info, drawn, gbuffer);
+			if (fins) addFins(variant.FinGBuffer, variant.PackedFinGBuffer, info, gbuffer);
 		}
 		if (variant.Moves && ShadowFragmentShader != nullptr)
 			add(variant.Shadow,
