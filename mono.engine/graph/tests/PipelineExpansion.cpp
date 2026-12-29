@@ -356,6 +356,7 @@ TEST_CASE("edits outside a composite reach the nodes inside it by flat name", "[
 		Frame(edited("enable \"lighting\" no\n")) == Frame(edited(
 														 "enable \"ssao\" no\nenable \"ssao-upsample\" no\n"
 														 "enable \"deferred-lighting\" no\n"
+														 "enable \"bounced-light\" no\n"
 														 "enable \"screen-space-reflections\" no\n"
 														 "enable \"lighting-passes\" no\n"
 													 ))

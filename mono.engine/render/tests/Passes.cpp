@@ -609,6 +609,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"ssao",
 		"ssao-upsample",
 		"deferred-lighting",
+		"bounced-light",
 		"screen-space-reflections",
 		"lighting-passes",
 		"water-simulate",
@@ -685,6 +686,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"ssao",
 		"ssao-upsample",
 		"deferred-lighting",
+		"bounced-light",
 		"screen-space-reflections",
 		"lighting-passes",
 		"water-surface",
@@ -744,6 +746,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"ssao",
 		"ssao-upsample",
 		"deferred-lighting",
+		"bounced-light",
 		"screen-space-reflections",
 		"lighting-passes",
 		"water-surface",
@@ -906,6 +909,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"serial:ssao@graphics",
 		"serial:ssao-upsample@graphics",
 		"serial:deferred-lighting@graphics",
+		"serial:bounced-light@graphics",
 		"serial:screen-space-reflections@graphics",
 		"serial:lighting-passes@graphics",
 		"serial:water-surface@graphics",
@@ -938,14 +942,15 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"compute:2-2:weather-summary:weather-shadow-map",
 		"graphics:2-6:surface-wetness:last-frame:water-simulate:weather-history:delta-upload",
 		"compute:7-7:select-lod",
-		"graphics:7-21:local-shadows:surface-capture:gbuffer:terrain:foliage:impostors:particle-meshes:depth-"
+		"graphics:7-22:local-shadows:surface-capture:gbuffer:terrain:foliage:impostors:particle-meshes:depth-"
 		"linearise:decals:"
-		"ssao:ssao-upsample:deferred-lighting:screen-space-reflections:lighting-passes:water-surface:sky",
-		"compute:22-23:weather-integrate:weather-reconstruct",
-		"graphics:24-38:fog:mirror-overlay:transparent:highlights:water-underwater:transparent-passes:"
+		"ssao:ssao-upsample:deferred-lighting:bounced-light:screen-space-reflections:lighting-passes:"
+		"water-surface:sky",
+		"compute:23-24:weather-integrate:weather-reconstruct",
+		"graphics:25-39:fog:mirror-overlay:transparent:highlights:water-underwater:transparent-passes:"
 		"wormholes:shader-lenses:dof:"
 		"god-rays:bloom:tonemap:adornments:present:interface:overlay",
-		"transfer:39-39:output-image",
+		"transfer:40-40:output-image",
 	};
 	const std::vector<PlannedCommandBuffer> replannedBuffers = PlanCommandBuffers(package.Schedule);
 	REQUIRE_FALSE(package.Buffers.empty());

@@ -5,6 +5,10 @@
 // One thread a pixel traces `Counts.x` paths and adds each to the running sums, for
 // the tiles of one run. Neither how the samples were batched nor how the tiles were
 // spread over runs changes the sums.
+//
+// With `trace.Probes` set each tile is all that one probe has round it, as an octahedron with
+// its middle up. With `trace.Forward.w` above nought as well a probe measures: r is the distance
+// to the first surface, no more than that, g its square and b one where that shows its back.
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -29,6 +33,37 @@ vec3 Path(uvec2 pixel) {
 	return Follow(origin, direction, RAY_CAMERA | RAY_CAMERA_BLENDED | RAY_CAMERA_HAZE | RAY_GROUND, vec3(1.0), origin, -1.0, 0u, reached);
 }
 
+const uint PROBE_MASK = RAY_BOUNCE | RAY_BOUNCE_BLENDED | RAY_BOUNCE_HAZE | RAY_GROUND;
+
+vec3 FromProbe(uvec2 pixel) {
+	uvec2 tile = pixel / 8u;
+	uint probe = tile.y * trace.Probes.w + tile.x;
+	uvec3 place = uvec3(probe % trace.Probes.x, probe / trace.Probes.x % trace.Probes.y, probe / (trace.Probes.x * trace.Probes.y));
+	if (place.z >= trace.Probes.z) return vec3(0.0);
+	vec3 origin = trace.Eye.xyz + trace.Right.xyz * float(place.x) + trace.Up.xyz * float(place.y) + trace.Forward.xyz * float(place.z);
+	vec2 at = (vec2(pixel % 8u) + Sample(0u)) / 4.0 - 1.0;
+	vec3 direction = vec3(at.x, 1.0 - abs(at.x) - abs(at.y), at.y);
+	if (direction.y < 0.0)
+		direction.xz = (1.0 - abs(at.yx)) * vec2(at.x >= 0.0 ? 1.0 : -1.0, at.y >= 0.0 ? 1.0 : -1.0);
+	direction = normalize(direction);
+	if (trace.Forward.w <= 0.0) {
+		float reached;
+		PutInWaters(pathClears, WatersRound(origin));
+		return Follow(origin, direction, PROBE_MASK, vec3(1.0), origin, -1.0, 0u, reached);
+	}
+	groundSpread = GROUND_LIT;
+	float from = 0.0;
+	for (int passes = 0; passes < MOST_PASSES; ++passes) {
+		SceneHit hit;
+		if (!TraceScene(origin, direction, from, trace.Forward.w, PROBE_MASK & ~(RAY_BOUNCE_BLENDED | RAY_BOUNCE_HAZE), false, hit)) break;
+		Surface surface = SurfaceAt(hit, origin, direction);
+		if (surface.Opacity * (1.0 - surface.Passing) >= 0.5)
+			return vec3(hit.Distance, hit.Distance * hit.Distance, (surface.Flags & RAY_LEAVING) != 0u ? 1.0 : 0.0);
+		from = hit.Distance * 1.00001 + 1e-5;
+	}
+	return vec3(trace.Forward.w, trace.Forward.w * trace.Forward.w, 0.0);
+}
+
 void main() {
 	uint rank = PathTileRank();
 	if (PathTileMissing(rank)) return;
@@ -40,7 +75,7 @@ void main() {
 	vec4 sum = trace.Size.z == 0u ? vec4(0.0) : sums.Data[index];
 	for (uint step = 0u; step < trace.Counts.x; ++step) {
 		sampleIndex = trace.Size.z + step;
-		vec3 radiance = Path(pixel);
+		vec3 radiance = trace.Probes.w > 0u ? FromProbe(pixel) : Path(pixel);
 		// A path of broken numbers would stain its pixel for good.
 		if (any(isnan(radiance)) || any(isinf(radiance))) radiance = vec3(0.0);
 		float bright = Luminance(radiance);

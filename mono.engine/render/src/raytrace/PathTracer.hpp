@@ -31,7 +31,9 @@
 // @tier L12 · client
 
 #include <engine/core/Name.hpp>
+#include <engine/core/types/Vector3.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -64,6 +66,23 @@ namespace engine::render {
 		float MostMilliseconds = 4.0f;
 
 		bool operator==(const ReferenceSettings &) const = default;
+	};
+
+	// Places that each look all round, in the place of a view's camera. The picture then has a
+	// tile of `ProbeRays::SIDE` pixels squared a probe, in the order of their numbers: X first,
+	// then Y. A tile is an octahedron laid flat with its middle up.
+	struct ProbeRays {
+		static constexpr uint32_t SIDE = 8;
+
+		core::Vector3 First;
+		// From one probe to the next along each way of the grid.
+		core::Vector3 Across, Up, Along;
+		std::array<uint32_t, 3> Counts{1, 1, 1};
+		// Tiles in a row.
+		uint32_t Row = 1;
+		// Above nought the picture holds no light but the distance to the first surface, no more
+		// than this, its square, and one where that surface shows its back.
+		float Farthest = 0.0f;
 	};
 
 	enum class ReferencePhase : uint8_t {
@@ -111,6 +130,17 @@ namespace engine::render {
 	bool TraceReference(
 		Renderer &renderer,
 		const View &view,
+		uint32_t samples,
+		std::vector<float> &rgba,
+		const ReferenceSettings &settings
+	);
+
+	// The same from probes. It has a picture of its own in the view's slot, one for light and one
+	// for distances, and needs no target.
+	bool TraceProbes(
+		Renderer &renderer,
+		const View &view,
+		const ProbeRays &probes,
 		uint32_t samples,
 		std::vector<float> &rgba,
 		const ReferenceSettings &settings

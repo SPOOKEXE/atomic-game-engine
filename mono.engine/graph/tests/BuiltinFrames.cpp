@@ -165,6 +165,7 @@ TEST_CASE("a flat frame pays only for a flat world, and says how it snaps and so
 		  "skybox-compute",
 		  "surface-capture",
 		  "ssao",
+		  "bounced-light",
 		  "screen-space-reflections",
 		  "fog",
 		  "wormholes",

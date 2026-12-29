@@ -43,6 +43,10 @@ layout(set = 2, binding = 0) uniform TraceValues {
 	// the material row that heads the smooth ground's, or zero in a world without, w one
 	// where neither the sun nor a lamp casts shadows
 	vec4 Values;
+	// Probes in the place of a camera, each with one tile of the picture for the ways round it:
+	// how many along each way of their grid, and how many tiles in a row, or 0 for a camera.
+	// The first of them then stands at `Eye` with the next ones at `Right`, `Up` and `Forward`.
+	uvec4 Probes;
 } trace;
 
 // Where the eye would stand, were the way a path has come through mouths straight: by its

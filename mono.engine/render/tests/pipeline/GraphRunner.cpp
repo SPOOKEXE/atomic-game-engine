@@ -156,6 +156,7 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "ssao@0",
 				   "ssao-upsample@0",
 				   "deferred-lighting@0",
+				   "bounced-light@0",
 				   "screen-space-reflections@0",
 				   "lighting-passes@0",
 				   "water-simulate@0",

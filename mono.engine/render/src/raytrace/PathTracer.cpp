@@ -127,6 +127,8 @@ namespace engine::render {
 			uint64_t sky
 		) {
 			uint64_t signature = MixTrace(MixTrace(MixTrace(0, uniforms.Size.x), uniforms.Size.y), sky);
+			for (int part = 0; part < 4; ++part)
+				signature = MixTrace(signature, uniforms.Probes[part]);
 			for (const glm::vec4 &value :
 				 {uniforms.Eye,
 				  uniforms.Right,
@@ -570,26 +572,57 @@ namespace engine::render {
 		return true;
 	}
 
-	bool TraceReference(
+	namespace {
+		// Puts the rays of probes in the place of the camera's.
+		bool DescribeProbes(const View &view, const ProbeRays &probes, TraceUniforms &out) {
+			const auto &counts = probes.Counts;
+			if (probes.Row == 0 || counts[0] == 0 || counts[1] == 0 || counts[2] == 0) return false;
+			const uint64_t all = uint64_t(counts[0]) * counts[1] * counts[2];
+			if (all > (uint64_t(1) << 20) || probes.Row > all) return false;
+			const uint32_t rows = uint32_t((all + probes.Row - 1) / probes.Row);
+			if (!DescribeTrace(view, probes.Row * ProbeRays::SIDE, rows * ProbeRays::SIDE, out)) return false;
+			const auto row = [](const core::Vector3 &value, float last) {
+				return glm::vec4(value.X, value.Y, value.Z, last);
+			};
+			out.Eye = row(probes.First, 1.0f);
+			out.Right = row(probes.Across, 0.0f);
+			out.Up = row(probes.Up, 0.0f);
+			out.Forward = row(probes.Along, std::max(probes.Farthest, 0.0f));
+			out.Probes = {counts[0], counts[1], counts[2], probes.Row};
+			for (const glm::vec4 &value : {out.Eye, out.Right, out.Up, out.Forward})
+				if (!std::isfinite(glm::dot(value, value))) return false;
+			return true;
+		}
+	}
+
+	// `TraceReference` and `TraceProbes`, whose `probes` is null for a camera.
+	static bool TraceAndWait(
 		Renderer &renderer,
 		const View &view,
+		const ProbeRays *probes,
 		uint32_t samples,
 		std::vector<float> &rgba,
 		const ReferenceSettings &asked
 	) {
 		RendererAccess::RequireOwningThread(renderer, "TraceReference");
 		auto &State = RendererAccess::State(renderer);
-		if (State == nullptr || State->Device == nullptr || view.Target == nullptr) return false;
+		if (State == nullptr || State->Device == nullptr || (probes == nullptr && view.Target == nullptr))
+			return false;
 		ENGINE_PROFILE_CAT("reference path trace", core::ProfileCategory::Render);
 		const ReferenceSettings settings = Bounded(asked);
 		SDL_GPUDevice *const device = State->Device;
 		RayTraceState &rays = RaysOf(*State);
-		ReferencePicture &picture = PictureFor(*State, view.Slot, {});
-		rays.LastPicture = {view.Slot, core::Name().Id()};
+		static const core::Name PROBE_LIGHT("light-probes"), PROBE_DISTANCES("light-probe-distances");
+		const core::Name node = probes == nullptr		  ? core::Name()
+								: probes->Farthest > 0.0f ? PROBE_DISTANCES
+														  : PROBE_LIGHT;
+		ReferencePicture &picture = PictureFor(*State, view.Slot, node);
+		rays.LastPicture = {view.Slot, node.Id()};
 		ReferenceState &progress = picture.Progress;
 		progress.Phase = ReferencePhase::Unavailable;
 		TraceUniforms uniforms;
-		if (!DescribeTrace(view, view.Target->Width, view.Target->Height, uniforms) ||
+		if (!(probes != nullptr ? DescribeProbes(view, *probes, uniforms)
+								: DescribeTrace(view, view.Target->Width, view.Target->Height, uniforms)) ||
 			!LoadPipelines(*State, rays) || !SizePicture(device, picture, uniforms.Size.x, uniforms.Size.y))
 			return false;
 		RayScene &scene = SceneOf(*State, view);
@@ -708,6 +741,27 @@ namespace engine::render {
 		progress.Phase =
 			Converged(progress, settings) ? ReferencePhase::Converged : ReferencePhase::Accumulating;
 		return true;
+	}
+
+	bool TraceReference(
+		Renderer &renderer,
+		const View &view,
+		uint32_t samples,
+		std::vector<float> &rgba,
+		const ReferenceSettings &settings
+	) {
+		return TraceAndWait(renderer, view, nullptr, samples, rgba, settings);
+	}
+
+	bool TraceProbes(
+		Renderer &renderer,
+		const View &view,
+		const ProbeRays &probes,
+		uint32_t samples,
+		std::vector<float> &rgba,
+		const ReferenceSettings &settings
+	) {
+		return TraceAndWait(renderer, view, &probes, samples, rgba, settings);
 	}
 
 	bool TraceReference(
