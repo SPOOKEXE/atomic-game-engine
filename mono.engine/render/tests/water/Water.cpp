@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <string>
+#include <utility>
 
 TEST_SUITE_ID("engine.render.water")
 TEST_DEPENDS("engine.water.waterfield")
@@ -614,6 +615,108 @@ TEST_CASE("sunlight falls through the waves in a net", "[render][gpu][water][.]"
 		CHECK(Apart(draw("later", 1.0f, 0.4f), net) > 1.0);
 		// The sky alone makes none.
 		CHECK(Apart(draw("dark", 1.0f, 0.0f), draw("dark-plain", 0.0f, 0.0f)) == 0.0);
+	}
+}
+
+TEST_CASE(
+	"sunlight falls through the waves in a picture, or in lines under them", "[render][gpu][water][.]"
+) {
+	Scene scene;
+	scene.Rows[0].Frame.Position = {0, -2.0f, 0};
+	scene.Rows[1].Frame.Position = {0, 0, 500};
+	scene.Seen.Lighting.Direction = Vector3{0.02f, -1.0f, 0.01f}.Unit();
+	const ecs::Entity pool = scene.Add(scene::WaterShape::Rectangle, {60, 3, 60});
+	auto *waves = scene.Store.GetMutable<scene::WaterWaves>(pool);
+	auto *look = scene.Store.GetMutable<scene::WaterAppearance>(pool);
+	auto *pattern = scene.Store.GetMutable<scene::WaterCaustics>(pool);
+	look->Foam = look->Turbidity = look->Roughness = look->Refraction = look->Ripples = 0.0f;
+	look->Absorption = {0.0f, 0.0f, 0.0f};
+	// Stripes along the picture's height, a quarter of them bright: one to a copy.
+	assets::TextureData stripes;
+	stripes.Width = stripes.Height = 64;
+	stripes.Format = assets::TextureFormat::RGBA8_LINEAR;
+	for (uint32_t texel = 0; texel < 64 * 64; ++texel)
+		for (int channel = 0; channel < 4; ++channel)
+			stripes.Pixels.push_back(channel == 3 || texel % 64 < 16 ? std::byte{120} : std::byte{20});
+	const core::Name picture("water.stripes");
+	REQUIRE(scene.Fixture.Render.AddTexture(picture, stripes));
+
+	const auto draw = [&](const std::string &name, float caustics) {
+		look->Caustics = caustics;
+		scene.Seen.Lighting.Direct = {0.4f, 0.4f, 0.4f};
+		scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+		return scene.Draw(name.c_str());
+	};
+	// How much the light changes from column to column, and from row to row.
+	const auto bands = [](const test::CapturedImage &image) {
+		constexpr int PARTS = 32;
+		double across = 0.0, down = 0.0;
+		for (int part = 1; part < PARTS; part++) {
+			const double from = double(part - 1) / PARTS, middle = double(part) / PARTS,
+						 to = double(part + 1) / PARTS;
+			across +=
+				std::abs(MeanOf(image, middle, 0, to, 1).Sum() - MeanOf(image, from, 0, middle, 1).Sum());
+			down += std::abs(MeanOf(image, 0, middle, 1, to).Sum() - MeanOf(image, 0, from, 1, middle).Sum());
+		}
+		return std::pair{across / PARTS, down / PARTS};
+	};
+	// Straight down from above, and from under the surface.
+	const std::array eyes{
+		core::CFrame::LookAt({0, 6, 0}, {0, 0, 0}, {0, 0, -1}),
+		core::CFrame::LookAt({0, -0.3f, 0}, {0, -1.5f, 0}, {0, 0, -1}),
+	};
+	for (const core::CFrame &eye : eyes) {
+		scene.Seen.CameraFrame = eye;
+		const std::string where = eye.Position.Y > 0.0f ? "-above" : "-under";
+		INFO("eye" << where);
+		waves->Model = scene::WaterWaveModel::Calm;
+		*pattern = {};
+		const test::CapturedImage plain = draw("plain" + where, 0.0f);
+		const double before = MeanOf(plain, 0, 0, 1, 1).Sum();
+		pattern->Size = 0.5f;
+		pattern->Speed = 0.2f;
+		// Without ripples the engine's net is even, and so is a picture that is not here.
+		CHECK(Apart(draw("no-net" + where, 1.0f), plain) < 0.05);
+		pattern->Map = core::Name("water.not-here");
+		CHECK(Apart(draw("not-here" + where, 1.0f), plain) < 0.05);
+
+		pattern->Map = picture;
+		const test::CapturedImage own = draw("own" + where, 1.0f);
+		auto [across, down] = bands(own);
+		CAPTURE(across, down);
+		CHECK(Apart(own, plain) > 3.0);
+		CHECK(across > 4.0 * down);
+		CHECK(std::abs(MeanOf(own, 0, 0, 1, 1).Sum() - before) < 0.1 * before);
+		CHECK(Apart(draw("off" + where, 0.0f), plain) < 0.05);
+		for (int tick = 0; tick < 30; tick++)
+			scene.Store.AdvanceTick(1.0f / 30.0f);
+		CHECK(Apart(draw("own-later" + where, 1.0f), own) > 1.0);
+		// Lines have no waves to lie under here.
+		pattern->Lines = 1.0f;
+		CHECK(Apart(draw("calm" + where, 1.0f), plain) < 0.05);
+
+		// One swell along X, and then along Z: both turn with it.
+		waves->Model = scene::WaterWaveModel::Swell;
+		waves->Height = 0.02f;
+		waves->Length = 0.8f;
+		waves->Spread = 0.0f;
+		waves->Count = 1;
+		for (const float direction : {0.0f, 90.0f}) {
+			waves->Direction = direction;
+			const std::string way = where + (direction > 0.0f ? "-z" : "-x");
+			INFO(way);
+			for (const float lines : {0.0f, 1.0f}) {
+				pattern->Lines = lines;
+				const std::string name = (lines > 0.0f ? "lines" : "swell") + way;
+				const test::CapturedImage flat = draw(name + "-plain", 0.0f), lit = draw(name, 1.0f);
+				const auto [columns, rows] = bands(lit);
+				const double even = MeanOf(flat, 0, 0, 1, 1).Sum(), sum = MeanOf(lit, 0, 0, 1, 1).Sum();
+				CAPTURE(name, columns, rows, even, sum);
+				CHECK(Apart(lit, flat) > 3.0);
+				CHECK((direction > 0.0f ? rows : columns) > 2.0 * (direction > 0.0f ? columns : rows));
+				CHECK(std::abs(sum - even) < 0.15 * even);
+			}
+		}
 	}
 }
 

@@ -307,8 +307,7 @@ namespace engine::render {
 		scattered.format = SDL_GPU_TEXTUREFORMAT_R8G8_UNORM;
 		layer.target_info.color_target_descriptions = &scattered;
 		layer.target_info.num_color_targets = 1;
-		if (LayerPipeline != nullptr)
-			ScatterPipeline = SDL_CreateGPUGraphicsPipeline(state.Device, &layer);
+		if (LayerPipeline != nullptr) ScatterPipeline = SDL_CreateGPUGraphicsPipeline(state.Device, &layer);
 		layer.fragment_shader = ReliefFragment;
 		layer.target_info.color_target_descriptions = &baked[1];
 		layer.target_info.num_color_targets = 1;
@@ -649,9 +648,8 @@ namespace engine::render {
 				found = state.Textures.Peek(map, owner);
 				if (const auto stream = state.Textures.StreamOf(map, owner))
 					state.Textures.RequestDetail(stream, 1.0f / float(cover.Side), float(cover.Side));
-				wanted = scene::TerrainMix(
-					scene::TerrainMix(1, map.Id()), state.Textures.RevisionOf(map, owner)
-				);
+				wanted =
+					scene::TerrainMix(scene::TerrainMix(1, map.Id()), state.Textures.RevisionOf(map, owner));
 			}
 			// Until it is here the numbers count alone, as on a part.
 			if (found == nullptr) made = 0;
@@ -1209,9 +1207,7 @@ namespace engine::render {
 	) {
 		if (!DrawsPicture(picture)) return 0;
 		state.Graphics.Bind(pass, Picture, formats);
-		const SDL_GPUTextureSamplerBinding maps[]{
-			sun, {Maps[0], Tiled}, {Maps[1], Tiled}, {Maps[2], Tiled}
-		};
+		const SDL_GPUTextureSamplerBinding maps[]{sun, {Maps[0], Tiled}, {Maps[1], Tiled}, {Maps[2], Tiled}};
 		SDL_BindGPUFragmentSamplers(pass, 0, maps, uint32_t(std::size(maps)));
 		SDL_PushGPUFragmentUniformData(command, 0, &Rules, sizeof(Rules));
 		SDL_PushGPUFragmentUniformData(command, 1, &Colours, sizeof(Colours));

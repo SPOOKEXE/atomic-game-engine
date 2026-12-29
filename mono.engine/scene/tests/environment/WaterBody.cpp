@@ -1,6 +1,7 @@
 // The water classes: what an inserted one carries and what a script may write.
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
@@ -103,6 +104,7 @@ TEST_CASE("inserted water carries its rows and stands in the world", "[scene][wa
 		  "scene.WaterSource",
 		  "scene.WaterTile",
 		  "scene.WaterShore",
+		  "scene.WaterCaustics",
 		  "scene.Buoyancy"}) {
 		INFO(name);
 		CHECK(ecs::Components::Find(core::Name(name)).IsValid());
@@ -163,6 +165,13 @@ TEST_CASE("water from a file or another machine keeps to what a script may write
 			 {"Caustics", &WaterAppearance::Caustics}},
 			sent
 		);
+		CheckFields<WaterCaustics>(
+			WaterBodyClass(),
+			{{"CausticsSize", &WaterCaustics::Size},
+			 {"CausticsSpeed", &WaterCaustics::Speed},
+			 {"CausticsLines", &WaterCaustics::Lines}},
+			sent
+		);
 		CheckFields<WaterPoint>(
 			WaterPointClass(),
 			{{"Width", &WaterPoint::Width}, {"Depth", &WaterPoint::Depth}, {"Speed", &WaterPoint::Speed}},
@@ -190,6 +199,12 @@ TEST_CASE("water from a file or another machine keeps to what a script may write
 	body = {};
 	body.Shape = static_cast<WaterShape>(200);
 	CHECK_FALSE(Sent(body).has_value());
+	WaterCaustics net;
+	net.Map = core::Name("water.lines");
+	net.Speed = -2.0f;
+	REQUIRE(Sent(net).has_value());
+	CHECK(Sent(net)->Map == net.Map);
+	CHECK(Sent(net)->Speed == -2.0f);
 	WaterAppearance looks;
 	looks.Absorption.G = std::numeric_limits<float>::infinity();
 	CHECK_FALSE(Sent(looks).has_value());

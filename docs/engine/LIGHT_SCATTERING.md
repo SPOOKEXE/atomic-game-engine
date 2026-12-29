@@ -61,6 +61,11 @@ layer's own repeats. The shipped `sand`, `ripples` and `beach` sparkle.
 **In a shader of your own** set `Sparkle` and `Scattering` of `SurfaceOutput`, or the outputs of the
 same names in a [material graph](MATERIAL_GRAPHS.md).
 
+## Light under water
+
+Waves gather sunlight on the bed. `WaterBody.Caustics` is how much, `CausticsMap` takes a picture of your own for the
+pattern and `CausticsLines` draws it under the crests of the real waves: see [Water](WATER.md#caustics).
+
 ## Wet parts and oil
 
 Ground that waves run over mirrors the sun until it is dry: see `ShoreShine` in [Water](WATER.md#how-it-looks). For a part,

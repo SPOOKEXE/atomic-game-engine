@@ -534,6 +534,7 @@ state until v0.19.
 | `scene.WaterAppearance` | 80 | 4 | yes | . | . | . | . | How a WaterBody looks: colour, absorption, foam, spray, refraction, caustics, the wet band on its shore, and how ground its waves left shines and dries. |
 | `scene.WaterBalance` | 24 | 4 | yes | . | . | . | . | What fills and empties a WaterBody: catchment, inflow, evaporation and the levels it stays between. |
 | `scene.WaterBody` | 56 | 4 | yes | . | . | . | . | A body of water: its shape, size, level, current, density and how hard it pushes. `engine::water` floats bodies in it and the renderer draws it. |
+| `scene.WaterCaustics` | 16 | 4 | yes | . | . | . | . | The pattern of the light a WaterBody focuses on its bed: a picture of its own, or lines under its waves, in place of the engine's net. |
 | `scene.WaterCells` | 28 | 4 | yes | . | . | . | . | How a Simulated WaterBody is stepped as shallow water: its cells, its ground, its edges and what soaks away. |
 | `scene.WaterLedger` | 8 | 8 | yes | . | . | . | . | The authority's running account of one WaterBody: rain and inflow not yet worth a change of level. Saved, never sent. |
 | `scene.WaterPoint` | 12 | 4 | yes | . | . | . | . | One point a river runs through: width, depth and speed there. |
@@ -657,4 +658,4 @@ state until v0.19.
 
 ---
 
-553 components registered by the engine, 0 without a description.
+554 components registered by the engine, 0 without a description.

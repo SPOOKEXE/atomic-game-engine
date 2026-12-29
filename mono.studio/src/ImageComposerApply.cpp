@@ -244,7 +244,8 @@ namespace studio {
 			  "OcclusionMap",
 			  "HeightMap",
 			  "PackedPbrMap",
-			  "ScatterMap"})
+			  "ScatterMap",
+			  "CausticsMap"})
 			if (property == slot) return true;
 		return false;
 	}

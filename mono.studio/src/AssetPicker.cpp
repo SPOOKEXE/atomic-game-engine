@@ -68,6 +68,9 @@ namespace studio {
 			{"PackedPbrMap", AssetKind::Texture},
 			{"ScatterMap", AssetKind::Texture},
 
+			// `WaterBody.CausticsMap`.
+			{"CausticsMap", AssetKind::Texture},
+
 			// The extra textures a custom shader reads, on a part or its `Material`.
 			{"MaterialTexture0", AssetKind::Texture},
 			{"MaterialTexture1", AssetKind::Texture},

@@ -205,6 +205,32 @@ namespace engine::render {
 			return water.CausticsTile;
 		}
 
+		// The light a body's bed is seen in: the engine's tile, or a picture of the body's own.
+		struct NetImage {
+			SDL_GPUTexture *Texture = nullptr;
+			// What makes its mean one, or 0 for the tile.
+			float Even = 0.0f;
+		};
+
+		// The picture body `draw` names for its light, or none while it is not here.
+		NetImage PictureOf(RendererAccess::Impl &state, const View &view, const WaterDraw &draw) {
+			if (!draw.Net.IsValid()) return {};
+			const core::Name world =
+				view.ParticleWorldName.IsValid() ? view.ParticleWorldName : view.WorldName;
+			const core::Name owner = state.TextureContentOwnerWithFallback(
+				draw.Net, view.ContentOwnerOf(view.WorldName), world, view.WorldName
+			);
+			// It lies over metres of ground, so it is worth as much as a map of that size.
+			constexpr float SIDE = 1024.0f;
+			if (const auto stream = state.Textures.StreamOf(draw.Net, owner))
+				state.Textures.RequestDetail(stream, 1.0f / SIDE, SIDE);
+			SDL_GPUTexture *const found = state.Textures.Peek(draw.Net, owner);
+			if (found == nullptr) return {};
+			const glm::vec4 mean = state.Textures.MeanOf(draw.Net, owner).value_or(glm::vec4{0.25f});
+			// A picture as good as black would make a few specks blinding.
+			return {found, 3.0f / std::max(mean.r + mean.g + mean.b, 0.06f)};
+		}
+
 		// What the shaders size water by, for a picture `height` pixels high: x the metres a
 		// pixel covers a metre from the eye, and y how far off all water counts as in a
 		// flat picture, whose eye stands far behind it, or 0.
@@ -323,6 +349,8 @@ namespace engine::render {
 		//
 		// @param sight What `seen` was found with, and `view` made of.
 		// @param smooth For what waves left on a shore, or null for a shader without foam.
+		// @param nets   The light on the bed of each body, which goes behind the images of the
+		//               shore, or none for a shader without it.
 		void DrawSurfaces(
 			SDL_GPUCommandBuffer *command,
 			SDL_GPURenderPass *pass,
@@ -334,6 +362,8 @@ namespace engine::render {
 			SDL_GPUSampler *nearest,
 			SDL_GPUSampler *smooth,
 			uint32_t ownImages,
+			std::span<const NetImage> nets,
+			SDL_GPUSampler *netSampler,
 			FrameResult &result
 		) {
 			SDL_GPUBuffer *const sections = set.SectionRows != nullptr ? set.SectionRows : water.NoRows;
@@ -359,11 +389,17 @@ namespace engine::render {
 					BindShoreLeft(
 						pass, water, set, set.Field.Bodies[index].Body, smooth, ownImages + SHORE_IMAGES
 					);
+				if (!nets.empty()) {
+					row.Net.y = nets[index].Even;
+					const SDL_GPUTextureSamplerBinding net{nets[index].Texture, netSampler};
+					SDL_BindGPUFragmentSamplers(pass, ownImages + SHORE_IMAGES + MEMORY_IMAGES, &net, 1);
+				}
 				SDL_PushGPUVertexUniformData(command, 2, waves.data(), sizeof(waves));
 				SDL_PushGPUFragmentUniformData(command, 2, waves.data(), sizeof(waves));
 				if (river) {
 					uint32_t drawn = 0;
-					EachRun(set, seen, index, [&](const RiverRun &run, const WaterBodyRow &piece) {
+					EachRun(set, seen, index, [&](const RiverRun &run, WaterBodyRow piece) {
+						piece.Net = row.Net;
 						SDL_PushGPUVertexUniformData(command, 1, &piece, sizeof(piece));
 						SDL_PushGPUFragmentUniformData(command, 1, &piece, sizeof(piece));
 						const uint32_t corners = run.Steps * run.Quads[0] * run.Quads[1] * 6u;
@@ -515,7 +551,7 @@ namespace engine::render {
 			Made.CausticsUnder,
 			info,
 			shader("overlay.vert", ShaderStage::Vertex, 0, 0),
-			shader("water-caustics-under.frag", ShaderStage::Fragment, 3, 3)
+			shader("water-caustics-under.frag", ShaderStage::Fragment, 3 + SHORE_IMAGES, 4)
 		);
 		targets[0].blend_state = ADD;
 		Build.AddPipeline(
@@ -753,14 +789,24 @@ namespace engine::render {
 			}
 			SDL_EndGPURenderPass(pass);
 		}
-		// Without a sun there is no net.
-		const auto focuses = [&](const WaterBodyRow &row) {
-			return row.Drying.w > 0.0f && row.Look.z > 0.0f && view.Sun.y < 0.0f &&
-				   glm::vec3(view.SunColour) != glm::vec3(0.0f);
-		};
-		SDL_GPUTexture *caustics = nullptr;
-		if (std::ranges::any_of(seen.Bodies, [&](size_t index) { return focuses(set.Bodies[index].Row); }))
-			caustics = DrawCaustics(*State, Live.Command, water, set.Seconds, Result);
+		// Without a sun there is no net. One white texel is light spread evenly.
+		const bool shines = view.Sun.y < 0.0f && glm::vec3(view.SunColour) != glm::vec3(0.0f);
+		std::vector<NetImage> nets(set.Bodies.size(), {State->FallbackTexture, 0.0f});
+		SDL_GPUTexture *tile = nullptr;
+		for (const size_t index : seen.Bodies) {
+			const WaterDraw &draw = set.Bodies[index];
+			if (!shines || draw.Row.Drying.w <= 0.0f || draw.Row.Net.x >= 1.0f) continue;
+			// The ponds of a ground come one after another and share one picture.
+			const bool again =
+				index > 0 && set.Bodies[index - 1].Net == draw.Net && nets[index - 1].Even > 0.0f;
+			if (const NetImage own = again ? nets[index - 1] : PictureOf(*State, *Input.Source, draw);
+				own.Texture != nullptr)
+				nets[index] = own;
+			else if (draw.Row.Look.z > 0.0f) {
+				if (tile == nullptr) tile = DrawCaustics(*State, Live.Command, water, set.Seconds, Result);
+				if (tile != nullptr) nets[index].Texture = tile;
+			}
+		}
 		const std::array<SDL_GPUTextureSamplerBinding, 4> samplers{
 			SDL_GPUTextureSamplerBinding{scratch->Lit, smooth},
 			SDL_GPUTextureSamplerBinding{scratch->Depth, nearest},
@@ -825,10 +871,10 @@ namespace engine::render {
 			}
 			SDL_EndGPURenderPass(pass);
 		}
-		if (const auto lens = LensWater(set, view.Eye, viewProjection); caustics != nullptr && lens) {
+		if (const auto lens = LensWater(set, view.Eye, viewProjection); shines && lens) {
 			const auto body = std::ranges::find(set.Field.Bodies, lens->Body, &water::CompiledWater::Body);
 			const auto index = static_cast<size_t>(body - set.Field.Bodies.begin());
-			if (index < set.Bodies.size() && focuses(set.Bodies[index].Row)) {
+			if (index < set.Bodies.size() && set.Bodies[index].Row.Drying.w > 0.0f) {
 				SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
 				if (pass == nullptr) return false;
 				State->Graphics.Bind(pass, water.CausticsUnder, PackTargetFormats(lit.Format));
@@ -836,11 +882,18 @@ namespace engine::render {
 				const std::array<SDL_GPUTextureSamplerBinding, 3> own{
 					SDL_GPUTextureSamplerBinding{linear.Texture, nearest},
 					samplers[3],
-					SDL_GPUTextureSamplerBinding{caustics, smooth}
+					SDL_GPUTextureSamplerBinding{nets[index].Texture, smooth}
 				};
 				SDL_BindGPUFragmentSamplers(pass, 0, own.data(), static_cast<uint32_t>(own.size()));
+				WaterBodyRow row = set.Bodies[index].Row;
+				row.Net.y = nets[index].Even;
+				BindShore(
+					pass, water, set, lens->Body, nearest, static_cast<uint32_t>(own.size()), false, row
+				);
 				SDL_PushGPUFragmentUniformData(Live.Command, 0, &view, sizeof(view));
-				SDL_PushGPUFragmentUniformData(Live.Command, 1, &set.Bodies[index].Row, sizeof(WaterBodyRow));
+				SDL_PushGPUFragmentUniformData(Live.Command, 1, &row, sizeof(row));
+				const WaterWaveRows &waves = set.Waves[set.Bodies[index].Waves];
+				SDL_PushGPUFragmentUniformData(Live.Command, 3, waves.data(), sizeof(waves));
 				const glm::vec4 surface{lens->RestHeight, 0.0f, 0.0f, 0.0f};
 				SDL_PushGPUFragmentUniformData(Live.Command, 2, &surface, sizeof(surface));
 				SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
@@ -917,13 +970,6 @@ namespace engine::render {
 		);
 		SDL_SetGPUViewport(pass, &viewport);
 		SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), static_cast<uint32_t>(samplers.size()));
-		// One white texel is light spread evenly.
-		const SDL_GPUTextureSamplerBinding net{
-			caustics != nullptr ? caustics : State->FallbackTexture, smooth
-		};
-		SDL_BindGPUFragmentSamplers(
-			pass, static_cast<uint32_t>(samplers.size()) + SHORE_IMAGES + MEMORY_IMAGES, &net, 1
-		);
 		SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
 		DrawSurfaces(
 			Live.Command,
@@ -936,6 +982,8 @@ namespace engine::render {
 			nearest,
 			State->SurfaceSampler,
 			static_cast<uint32_t>(samplers.size()),
+			nets,
+			smooth,
 			Result
 		);
 		SDL_EndGPURenderPass(pass);
@@ -1009,6 +1057,8 @@ namespace engine::render {
 				State->Textures.PixelSampler(),
 				nullptr,
 				1,
+				{},
+				nullptr,
 				Result
 			);
 		}
@@ -1105,6 +1155,8 @@ namespace engine::render {
 			State->Textures.PixelSampler(),
 			State->SurfaceSampler,
 			static_cast<uint32_t>(samplers.size()),
+			{},
+			nullptr,
 			Result
 		);
 		if (around.IsValid()) EnterNamedPass(around);

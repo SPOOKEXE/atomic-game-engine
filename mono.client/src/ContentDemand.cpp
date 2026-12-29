@@ -17,6 +17,7 @@
 #include <engine/scene/content/TileSets.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
@@ -97,6 +98,11 @@ namespace client {
 		template <> struct Naming<engine::scene::TerrainLayer> {
 			static auto Of(const engine::scene::TerrainLayer &row) {
 				return std::array{row.Material};
+			}
+		};
+		template <> struct Naming<engine::scene::WaterCaustics> {
+			static auto Of(const engine::scene::WaterCaustics &row) {
+				return std::array{row.Map};
 			}
 		};
 		template <> struct Naming<engine::scene::MaterialRef> {
@@ -324,7 +330,8 @@ namespace client {
 			engine::effects::Trail,
 			engine::effects::Decal,
 			engine::effects::ProjectedDecal,
-			engine::effects::Texture>;
+			engine::effects::Texture,
+			engine::scene::WaterCaustics>;
 
 		// The names of one world. A resource of it, and never saved: a loaded world
 		// reads back an empty one and is walked once.

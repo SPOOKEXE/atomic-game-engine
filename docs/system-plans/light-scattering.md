@@ -118,3 +118,30 @@ starts the clock again where it lands.
 | W3 | guide, bindings, samples in the `LightScattering` demo | its e2e case, and captures |
 
 All three are built.
+
+## Light under water
+
+The engine's net of light on the bed is a Voronoi-like tile from waves of its own. A long swell over
+sand throws lines, and a stylised game wants its own drawing.
+
+- `scene.WaterCaustics` holds `CausticsMap`, `CausticsSize`, `CausticsSpeed` and `CausticsLines`. `Caustics` stays the
+  strength and the switch, for all of them.
+- A picture takes the place of the tile in the same sampler, so no water costs a texture read more. It is
+  divided by its mean, which the residency knows, so it adds no light.
+- Lines lie where the sum of the body's own waves is at a crest, weighed by how much each bends the surface: one more sum of
+  the waves for a pixel under water, and only where `CausticsLines` is above 0. Over a shore each incoming crest adds a band.
+
+| rejected | why |
+|---|---|
+| drawing the tile from the body's waves | one tile a body, and a sum of waves does not repeat over a tile |
+| the true depth of focus | long waves focus tens of metres down, so a shallow bed would show nothing |
+
+| join | when one side is missing |
+|---|---|
+| the picture is not here yet, or its name is wrong | the net |
+| a body without the component, from an older world | the net |
+| mirrors, portals, wormholes, traced rays | none of it, as before |
+
+Done when a `[gpu]` case shows, from above and from below: a picture of stripes shows as stripes, keeps the mean light, moves
+and turns with the swell, lines lie across the way of one wave, calm water has none, and `Caustics` at 0 is the old
+picture.

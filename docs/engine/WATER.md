@@ -197,6 +197,8 @@ The box stands level with the world's axes. A change of its size, cell size or p
 | `Foam`, `ShoreFoamDepth`, `FoamColor` | White water at shores, crests, rapids and round moving parts. `ShoreFoamDepth` is the most metres of water that foam at a shore. Waves wash up it no further than one and a half times their height, and a current no further than it could climb, so a calm pond and the banks of a creek stay clear. |
 | `Refraction`, `Roughness`, `Ripples` | How far the bed bends, how wide the sun's glitter is, and the waves too small to feel. |
 | `Caustics` | The net of sunlight on what lies under the water, 0 to 2. 1 is what the sun would make and 0 turns it off. |
+| `CausticsMap`, `CausticsSize`, `CausticsSpeed` | A picture of your own in place of the net, the metres one copy of it covers, 0.1 to 1000 and 4 by default, and the metres a second it moves, -20 to 20 and 0.15 by default. |
+| `CausticsLines` | 0 to 1: bright lines under the crests of the body's own waves in place of the net or the picture. |
 | `WetShore` | Metres above the water line the ground stays dark and wet. |
 | `ShoreShine` | How much ground that `ShoreWaves` left wet mirrors the sun and the sky, 0 to 2. 0 leaves it dark and hardly shining, and 2 is brighter than sand is. |
 | `ShoreDryTime` | Seconds until ground that a wave has left is dry again, 55 by default. |
@@ -251,6 +253,26 @@ pool.Caustics = 0 -- a pond that stands still
 One small tile of the net is drawn each frame for all water, from waves of its own, so it does not follow the waves and
 rings on the surface one by one, and calm water has it as well. `Ripples` under 0.5 weakens it and 0 takes it away.
 Mirrors, portals and wormholes do not show it.
+
+Not all water throws a net. `CausticsLines` draws the light where the water really rises and falls: a line under each
+crest that runs with it, as over ribbed sand in a long swell. The body's waves make the lines, so more `WaveSpread` lets
+them cross and a `Calm` body has none. `CausticsMap` takes any other pattern:
+
+```lua
+sea.CausticsLines = 1 -- light follows the waves
+
+pool.CausticsMap = "assets/tiles_of_light.atex" -- or a picture you drew
+pool.CausticsSize = 3
+pool.CausticsSpeed = 0.2
+```
+
+- The picture has to repeat. White is most light. It can be coloured, and an output of an Image Composer graph works as
+  well as a file.
+- Its own brightness does not matter: it is evened out so that no light is made or lost. A little grey between bright
+  lines looks better than black.
+- Its left to right runs the way a `Swell` goes, so draw crests from top to bottom. On other waves it runs along X.
+- The waves bend it and `Ripples` sway it, but `Ripples` at 0 does not take it away.
+- Until the picture has come, the net is there.
 
 ### Ripples
 

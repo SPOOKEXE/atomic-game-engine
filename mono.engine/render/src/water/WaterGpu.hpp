@@ -115,6 +115,11 @@ namespace engine::render {
 		// z 1 where the relief of the ground is at hand, w how strong the net of light on the
 		// bed is.
 		glm::vec4 Drying{};
+		// x how far lines under the waves take the place of that net, y what makes the mean of
+		// `WaterDraw::Net` one, filled where it is drawn, z how many copies of it went by.
+		glm::vec4 Net{};
+		// xy the picture's left to right over X and Z, in copies a metre.
+		glm::vec4 NetWay{};
 		std::array<WaterJoin, 2> Joins{};
 		// Filled where it is drawn, by `ShoreRowOf`.
 		WaterShoreRow Shore{};
@@ -145,6 +150,8 @@ namespace engine::render {
 		WaterBodyRow Row;
 		// Its waves in `WaterSet::Waves`.
 		uint32_t Waves = 0;
+		// The picture it has in place of the engine's net of light, or none.
+		core::Name Net;
 		// Everything drawn of it, wet shore included. An ocean's has no sides.
 		core::AABB Bounds;
 	};

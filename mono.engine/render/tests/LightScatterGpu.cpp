@@ -178,7 +178,9 @@ TEST_CASE("grains flash in light alone and light bleeds past the edge of shade",
 	}
 }
 
-TEST_CASE("what a surface scatters follows its colour, normal, roughness and scatter maps", "[render][gpu][.]") {
+TEST_CASE(
+	"what a surface scatters follows its colour, normal, roughness and scatter maps", "[render][gpu][.]"
+) {
 	Stage stage(320, 240);
 	stage.View.Camera.FieldOfViewRadians = 0.6f;
 	stage.Use(Raster());
@@ -232,7 +234,9 @@ TEST_CASE("what a surface scatters follows its colour, normal, roughness and sca
 		wall.MetalnessMap = one;
 		wall.MetalnessChannel = 0;
 		const glm::dvec3 metal = added("metal" + pass, 0, 320);
-		INFO("metal " << metal.r << " red and " << metal.b << " blue, paint " << paint.r << " and " << paint.b);
+		INFO(
+			"metal " << metal.r << " red and " << metal.b << " blue, paint " << paint.r << " and " << paint.b
+		);
 		CHECK(metal.r > paint.r * 0.8);
 		CHECK(metal.r > metal.b * 2.0);
 		wall.MetalnessMap = {};

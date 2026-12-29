@@ -3718,6 +3718,9 @@ namespace engine::scene {
 		{"scene.WaterAppearance",
 		 "How a WaterBody looks: colour, absorption, foam, spray, refraction, caustics, the wet band on its "
 		 "shore, and how ground its waves left shines and dries."},
+		{"scene.WaterCaustics",
+		 "The pattern of the light a WaterBody focuses on its bed: a picture of its own, or lines under its "
+		 "waves, in place of the engine's net."},
 		{"scene.WaterPoint", "One point a river runs through: width, depth and speed there."},
 		{"scene.Buoyancy",
 		 "Under a part, how that part answers water: its displaced volume, its drag, or nothing at all."},
@@ -4769,6 +4772,8 @@ namespace engine::scene {
 		RegisterUnsaved<LocalLighting>("scene.LocalLighting");
 		// Appended for the same reason; explicit padding keeps the generated form deterministic.
 		ecs::Components::Register<AuroraEffect>("scene.AuroraEffect");
+		// Appended for the same reason: the pattern of the light under water.
+		RegisterWaterCaustics();
 	}
 
 	void RegisterSceneClasses() {

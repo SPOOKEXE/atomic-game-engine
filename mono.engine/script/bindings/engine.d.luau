@@ -4645,6 +4645,11 @@ declare extern type WaterBody extends PVInstance with
 	Calming: number
 	Catchment: number
 	Caustics: number
+	CausticsLines: number
+	read CausticsMap: string
+	write CausticsMap: string?
+	CausticsSize: number
+	CausticsSpeed: number
 	CellSize: number
 	Color: Color3
 	Density: number

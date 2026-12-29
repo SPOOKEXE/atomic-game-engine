@@ -95,6 +95,22 @@ namespace engine::render {
 			return row;
 		}
 
+		// How the pattern of light lies `seconds` in, for `raising`, the body's waves.
+		void PackNet(
+			WaterBodyRow &row,
+			const scene::WaterCaustics &net,
+			const scene::WaterWaves *raising,
+			double seconds
+		) {
+			const float size = std::max(Within(net.Size, 0.1f, 1000.0f), 0.1f);
+			const double gone = double(Within(net.Speed, -20.0f, 20.0f)) / size * seconds;
+			row.Net = {Within(net.Lines, 0.0f, 1.0f), 0.0f, float(gone - std::floor(gone)), 0.0f};
+			// A sea turns with its wind, and the picture would turn about the middle of the world.
+			const bool swell = raising != nullptr && raising->Model == scene::WaterWaveModel::Swell;
+			const float way = swell ? glm::radians(raising->Direction) : 0.0f;
+			row.NetWay = {std::cos(way) / size, std::sin(way) / size, 0.0f, 0.0f};
+		}
+
 		WaterWaveRows PackWaves(const water::WaveSet &waves) {
 			WaterWaveRows rows{};
 			for (int32_t index = 0; index < waves.Count; index++) {
@@ -266,6 +282,7 @@ namespace engine::render {
 				return false;
 			for (size_t index = 0; index < a.Bodies.size(); index++)
 				if (a.Bodies[index].Waves != b.Bodies[index].Waves ||
+					a.Bodies[index].Net != b.Bodies[index].Net ||
 					std::memcmp(&a.Bodies[index].Row, &b.Bodies[index].Row, sizeof(WaterBodyRow)) != 0)
 					return false;
 			return std::ranges::equal(
@@ -844,6 +861,7 @@ namespace engine::render {
 		// the look and the waves of the one authored body.
 		ecs::Entity seen = ecs::NULL_ENTITY;
 		WaterBodyRow shared;
+		core::Name net;
 		const scene::WaterWaves *raising = nullptr;
 		glm::vec2 wind{0.0f};
 		float wash = 0.0f, whiteIn = 0.0f, whiteFrom = 0.0f;
@@ -854,12 +872,21 @@ namespace engine::render {
 				const auto *look = store.Get<scene::WaterAppearance>(body.Body);
 				shared = PackLook(look != nullptr ? *look : scene::WaterAppearance{});
 				raising = store.Get<scene::WaterWaves>(body.Body);
+				const auto *pattern = store.Get<scene::WaterCaustics>(body.Body);
+				net = pattern != nullptr ? pattern->Map : core::Name{};
+				PackNet(
+					shared,
+					pattern != nullptr ? *pattern : scene::WaterCaustics{},
+					raising,
+					next.Field.Seconds
+				);
 				next.Waves.push_back(PackWaves(body.Waves));
 				wash = WashOf(body);
 				seen = body.Body;
 			}
 			WaterDraw draw = Pack(body, shared);
 			draw.Waves = static_cast<uint32_t>(next.Waves.size() - 1);
+			draw.Net = net;
 			// Without weather it blows alike over all of them.
 			if (first || weather != ecs::NULL_ENTITY) wind = WindOn(store, weather, breeze, body, raising);
 			draw.Row.Wind = {wind.x, wind.y, wash, body.OfGround ? 1.0f : 0.0f};

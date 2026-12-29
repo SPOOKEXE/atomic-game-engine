@@ -4295,6 +4295,10 @@ declare interface WaterBody extends PVInstance {
 	Calming: number;
 	Catchment: number;
 	Caustics: number;
+	CausticsLines: number;
+	CausticsMap: string;
+	CausticsSize: number;
+	CausticsSpeed: number;
 	CellSize: number;
 	Color: Color3;
 	Density: number;

@@ -14,6 +14,8 @@ layout(location = 0) out vec4 outColour;
 layout(set = 2, binding = 0) uniform sampler2D sceneDepth;
 layout(set = 2, binding = 1) uniform sampler2D shadowImage;
 layout(set = 2, binding = 2) uniform sampler2D causticsImage;
+layout(set = 2, binding = 3) uniform sampler2DArray shoreNow;
+layout(set = 2, binding = 4) uniform sampler2DArray shoreLast;
 
 layout(set = 3, binding = 0) uniform View {
 	WaterView Row;
@@ -25,7 +27,11 @@ layout(set = 3, binding = 2) uniform Under {
 	// x the height of the surface at rest where the eye is.
 	vec4 Surface;
 } under;
+layout(set = 3, binding = 3) uniform Waves {
+	WaterWaveRow Row[WATER_MAXIMUM_WAVES];
+} waves;
 
+#include "water-waves.glsl"
 #include "water-caustics.glsl"
 
 void main() {

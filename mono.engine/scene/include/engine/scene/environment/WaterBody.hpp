@@ -11,6 +11,7 @@
 //
 // @tier L7 · shared
 
+#include <engine/core/Name.hpp>
 #include <engine/core/types/Color3.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/ClassId.hpp>
@@ -266,6 +267,23 @@ namespace engine::scene {
 		float Caustics = 1.0f;
 	};
 
+	// The pattern of the light a `WaterBody` focuses on what lies under it. How strong it is
+	// stands in `WaterAppearance::Caustics`.
+	//
+	// @since v0.28
+	struct WaterCaustics {
+		// A picture that repeats, of the light the waves make: white is most. Invalid is the
+		// engine's own net.
+		core::Name Map;
+		// Metres one copy of the picture covers.
+		float Size = 4.0f;
+		// Metres a second the picture moves the way the waves of a `Swell` run.
+		float Speed = 0.15f;
+		// How far bright lines under the crests of the body's own waves take the pattern's
+		// place, 0 to 1.
+		float Lines = 0.0f;
+	};
+
 	// One point a `River` runs through, a child of the body. Its position is the
 	// middle of the surface there, before the body's `Level` is added.
 	//
@@ -302,8 +320,11 @@ namespace engine::scene {
 	ecs::ClassId BuoyancyClass();
 	//@}
 
-	// Registers the components above, in this order. Append-only.
+	// Registers the components above but `WaterCaustics`, in this order. Append-only.
 	void RegisterWaterComponents();
+
+	// Registers `WaterCaustics`, which came after components of other files.
+	void RegisterWaterCaustics();
 
 	// Registers `WaterBody`, `WaterPoint` and `WaterSource` under `pvInstance`, and
 	// `WaterTile` and `Buoyancy` under `instance`.

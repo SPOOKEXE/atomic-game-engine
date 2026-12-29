@@ -156,6 +156,11 @@ namespace engine::scene {
 			Field<&WaterAppearance::ShoreDryTime, 1.0f, 86400.0f>{"ShoreDryTime"},
 			Field<&WaterAppearance::Caustics, 0.0f, 2.0f>{"Caustics"},
 		};
+		constexpr std::tuple CAUSTICS_FIELDS{
+			Field<&WaterCaustics::Size, 0.1f, 1000.0f>{"CausticsSize"},
+			Field<&WaterCaustics::Speed, -20.0f, 20.0f>{"CausticsSpeed"},
+			Field<&WaterCaustics::Lines, 0.0f, 1.0f>{"CausticsLines"},
+		};
 		constexpr std::tuple POINT_FIELDS{
 			Field<&WaterPoint::Width, 0.1f, 10000.0f>{"Width"},
 			Field<&WaterPoint::Depth, 0.01f, 1000.0f>{"Depth"},
@@ -239,6 +244,8 @@ namespace engine::scene {
 			DeclareFields(body, BALANCE_FIELDS);
 			DeclareFields(body, CELLS_FIELDS);
 			DeclareFields(body, APPEARANCE_FIELDS);
+			ecs::Classes::Property<&WaterCaustics::Map>(body, "CausticsMap");
+			DeclareFields(body, CAUSTICS_FIELDS);
 		}
 
 		void TagBodyProperties(ecs::ClassId body) {
@@ -260,7 +267,14 @@ namespace engine::scene {
 				  "Roughness",
 				  "Ripples",
 				  "WetShore",
-				  "Spray"})
+				  "Spray",
+				  "ShoreShine",
+				  "ShoreDryTime",
+				  "Caustics",
+				  "CausticsMap",
+				  "CausticsSize",
+				  "CausticsSpeed",
+				  "CausticsLines"})
 				TagProperty(body, property, "Rendering");
 			for (const std::string_view property :
 				 {"CellSize",
@@ -351,6 +365,17 @@ namespace engine::scene {
 			 "as the sand dries."},
 			{"ShoreDryTime", "Seconds until ground is dry that waves have wetted."},
 			{"Caustics", "The net of light the waves focus on what lies under them, 0 none to 2."},
+			{"CausticsMap",
+			 "A picture that repeats, or an Image Composer output, to use for that light in place of the "
+			 "net. "
+			 "White is most light."},
+			{"CausticsSize", "Metres one copy of CausticsMap covers."},
+			{"CausticsSpeed",
+			 "Metres a second CausticsMap moves, the way the waves of a Swell run. Its left to right "
+			 "is that way."},
+			{"CausticsLines",
+			 "How far bright lines under the crests of the body's own waves take the place of the net or "
+			 "the picture, 0 to 1. A Calm body has none."},
 		};
 	}
 
@@ -371,6 +396,36 @@ namespace engine::scene {
 		ecs::Components::Register<WaterShore>("scene.WaterShore");
 	}
 
+	void RegisterWaterCaustics() {
+		// By hand, since a name is another number in each process.
+		ecs::Components::Register<WaterCaustics>(
+			"scene.WaterCaustics",
+			[](core::ByteWriter &writer, const void *source, size_t count) {
+				for (const WaterCaustics &row :
+					 std::span(static_cast<const WaterCaustics *>(source), count)) {
+					writer.WriteName(row.Map);
+					writer.WriteFloat(row.Size);
+					writer.WriteFloat(row.Speed);
+					writer.WriteFloat(row.Lines);
+				}
+			},
+			[](core::ByteReader &reader, void *destination, size_t count) {
+				for (WaterCaustics &row : std::span(static_cast<WaterCaustics *>(destination), count)) {
+					row.Map = reader.ReadName();
+					row.Size = reader.ReadFloat();
+					row.Speed = reader.ReadFloat();
+					row.Lines = reader.ReadFloat();
+					const bool settled = std::apply(
+						[&](const auto &...field) { return (field.Settle(row) && ...); }, CAUSTICS_FIELDS
+					);
+					if (settled) continue;
+					row = {};
+					reader.Fail();
+				}
+			}
+		);
+	}
+
 	void RegisterWaterClasses(ecs::ClassId pvInstance, ecs::ClassId instance) {
 		ecs::EnumTable::Register(
 			WaterShapeEnum().Text(),
@@ -386,6 +441,7 @@ namespace engine::scene {
 			ecs::Components::Of<WaterLedger>(),
 			ecs::Components::Of<WaterAppearance>(),
 			ecs::Components::Of<WaterCells>(),
+			ecs::Components::Of<WaterCaustics>(),
 		};
 		const ecs::ClassId body = ecs::Classes::Register("WaterBody", pvInstance, components);
 		RegisterBodyProperties(body);

@@ -108,6 +108,12 @@ struct WaterBodyRow {
 	// What waves wet: x seconds until it is dry, y how much it shines until then, z 1 where the
 	// relief of the ground is at hand, w how strong the net of light on the bed is.
 	vec4 Drying;
+	// The pattern of that light. x how far lines under the waves take its place, y how often
+	// the mean of the body's own picture goes into 1, or 0 where it has none, z how far the
+	// picture has moved, in copies.
+	vec4 Net;
+	// xy the picture's left to right over X and Z, in copies a metre.
+	vec4 NetWay;
 	// A river's first end and its last.
 	WaterJoin Joins[2];
 	WaterShoreRow Shore;
