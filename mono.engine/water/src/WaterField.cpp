@@ -21,6 +21,7 @@
 #include <limits>
 #include <numbers>
 #include <span>
+#include <utility>
 
 namespace engine::water {
 	namespace {
@@ -33,6 +34,8 @@ namespace engine::water {
 		constexpr int INVERSE_STEPS = 4;
 		// The least metres from a side of a box in the air at which its waves are whole.
 		constexpr float BOX_FADE = 0.25f;
+		// Metres of water the waves of painted water are made for, which has no one depth.
+		constexpr float PAINTED_DEPTH = 10.0f;
 
 		float Smooth(float value) {
 			const float clamped = std::clamp(value, 0.0f, 1.0f);
@@ -293,6 +296,33 @@ namespace engine::water {
 			return false;
 		}
 
+		// The painted water a place is in, or the first one under it.
+		std::optional<WaterSample>
+		InPainted(const CompiledWater &water, const Vector3 &place, std::span<const Wave> waves) {
+			const std::array<double, 3> &zero = water.PaintedZero;
+			scene::PaintedWaterSpan span;
+			if (!scene::PaintedWaterAt(
+					*water.Painted, {place.X - zero[0], place.Y - zero[1], place.Z - zero[2]}, span
+				))
+				return std::nullopt;
+			RestWater rest;
+			rest.SurfaceY = static_cast<float>(span.Top + zero[1]);
+			rest.Depth = static_cast<float>(span.Top - span.Bottom);
+			rest.Fade = PaintedWaveShare(span.Normal.Y);
+			WavePoint point;
+			if (!waves.empty() && rest.Fade > 0.0f) {
+				float restX = place.X, restZ = place.Z;
+				(void)FindRest(waves, place.X, place.Z, rest.Fade, 1.0e-4f, restX, restZ, point);
+				const float below = std::max(rest.SurfaceY + point.Offset.Y - place.Y, 0.0f);
+				point = EvaluateWaves(waves, restX, restZ, rest.Fade, below);
+			}
+			WaterSample sample = SampleOf(water, rest, point);
+			// The waves lie on whatever slope was painted.
+			const Vector3 both = span.Normal + point.Normal - Vector3{0.0f, 1.0f, 0.0f};
+			sample.Normal = both.Magnitude() > 0.01f ? both.Unit() : span.Normal;
+			return sample;
+		}
+
 		std::optional<WaterSample>
 		SampleAt(const CompiledWater &water, const Vector3 &place, std::span<const Wave> waves) {
 			const core::AABB &bounds = water.Bounds;
@@ -300,6 +330,7 @@ namespace engine::water {
 				place.Z > bounds.Maximum.Z)
 				return std::nullopt;
 			if (water.Cells != nullptr) return InCells(water, place);
+			if (water.Painted != nullptr) return InPainted(water, place, waves);
 			if (OverShore(water.Shore, place.X, place.Z)) return OnShore(water, place);
 			const auto rest = RestAt(water, place.X, place.Z);
 			if (!rest || !(rest->Depth > 0.0f)) return std::nullopt;
@@ -322,6 +353,8 @@ namespace engine::water {
 		//            thing that has come out under it, where ground would have stopped it.
 		bool OverBed(const CompiledWater &water, const WaterSample &sample, float y, float top) {
 			if (water.Enclosed) return std::max(y, top) >= water.BedY();
+			// Only water a place is in or over was found.
+			if (water.Painted != nullptr) return true;
 			return y >= sample.Height - sample.Depth - water.Waves.Reach;
 		}
 
@@ -339,7 +372,9 @@ namespace engine::water {
 			std::optional<WaterSample> best;
 			if (!Finite(place)) return best;
 			EachNear(field, {place, place}, [&](const CompiledWater &water) {
-				const auto sample = SampleAt(water, place, WavesOver(water, shortest));
+				Vector3 asked = place;
+				if (water.Painted != nullptr) asked.Y = std::max(place.Y, top);
+				const auto sample = SampleAt(water, asked, WavesOver(water, shortest));
 				if (sample && OverBed(water, *sample, place.Y, top) &&
 					(!best || sample->Height > best->Height)) {
 					best = sample;
@@ -392,7 +427,7 @@ namespace engine::water {
 		bool FillFromOne(
 			const CompiledWater &water, const Vector3 &centre, float top, float reach, WaterPatch &patch
 		) {
-			if (water.Cells != nullptr) return false;
+			if (water.Cells != nullptr || water.Painted != nullptr) return false;
 			if (OverShore(water.Shore, centre.X, centre.Z)) {
 				FillOverShore(water, centre, reach, patch);
 				return true;
@@ -450,7 +485,10 @@ namespace engine::water {
 				}
 				point.Water = SampleOf(water, *here, moved);
 				point.Wet = OverBed(water, point.Water, centre.Y, top);
-				point.Box = water.Enclosed ? &water : nullptr;
+				if (water.Enclosed) {
+					point.Box = &water;
+					point.Bed = water.BedY();
+				}
 				patch.Any |= point.Wet;
 			}
 			if (one && spot && flat > 0.1f) {
@@ -623,6 +661,34 @@ namespace engine::water {
 			BoundSurface(water);
 			return water;
 		}
+
+		// The painted water of the world as a body, or nothing without any.
+		//
+		// @param body    The authored body, before anything was made of its shape.
+		// @param wavesOf Makes the waves of a body for a depth.
+		template <typename WavesOf>
+		std::optional<CompiledWater>
+		PaintedOf(ecs::Store &store, const CompiledWater &body, const WavesOf &wavesOf) {
+			scene::TerrainSnapshot painted = scene::PaintedWaterOf(store);
+			std::array<double, 3> low, high;
+			if (!scene::PaintedWaterBounds(painted, low, high)) return std::nullopt;
+			CompiledWater water = body;
+			water.OfGround = true;
+			water.Settings.Level = water.Settings.Displaced = 0.0f;
+			water.Painted = std::make_shared<const scene::TerrainSnapshot>(std::move(painted));
+			const world::WorldPoint origin = world::WorldPointOf(store, Vector3::Zero);
+			water.PaintedZero = {-origin.X, -origin.Y, -origin.Z};
+			wavesOf(water, PAINTED_DEPTH);
+			const auto cornerOf = [&](const std::array<double, 3> &at, float over) {
+				return Vector3{
+					static_cast<float>(at[0] - origin.X) + over,
+					static_cast<float>(at[1] - origin.Y) + over,
+					static_cast<float>(at[2] - origin.Z) + over
+				};
+			};
+			water.Bounds = {cornerOf(low, -water.Waves.Reach), cornerOf(high, water.Waves.Reach)};
+			return water;
+		}
 	}
 
 	namespace {
@@ -644,11 +710,16 @@ namespace engine::water {
 		return fadeMetres > 0.0f ? Smooth(edge / fadeMetres) : 1.0f;
 	}
 
+	float PaintedWaveShare(float up) {
+		return Smooth((up - 0.85f) / 0.13f);
+	}
+
 	float CompiledWater::EdgeAt(float x, float z) const {
 		return EdgeOf(*this, x, z);
 	}
 
 	float CompiledWater::SurfaceArea() const {
+		if (Painted != nullptr) return 0.0f;
 		switch (Settings.Shape) {
 		case scene::WaterShape::Ocean:
 		case scene::WaterShape::Simulated:
@@ -671,6 +742,7 @@ namespace engine::water {
 
 	float CompiledWater::Volume() const {
 		if (Cells != nullptr) return static_cast<float>(Cells->Grid.Volume());
+		if (Painted != nullptr) return 0.0f;
 		if (Settings.Shape != scene::WaterShape::River)
 			// The round hollow of a pond of the ground holds half of what a box would.
 			return SurfaceArea() * std::max(SurfaceY - Position.Y + Settings.Size.Y, 0.0f) *
@@ -690,7 +762,7 @@ namespace engine::water {
 	}
 
 	std::optional<float> CompiledWater::RestHeightAt(float x, float z) const {
-		if (Cells != nullptr || x < Bounds.Minimum.X || x > Bounds.Maximum.X || z < Bounds.Minimum.Z ||
+		if (Cells != nullptr || Painted != nullptr || x < Bounds.Minimum.X || x > Bounds.Maximum.X || z < Bounds.Minimum.Z ||
 			z > Bounds.Maximum.Z)
 			return std::nullopt;
 		const auto rest = RestAt(*this, x, z);
@@ -744,7 +816,12 @@ namespace engine::water {
 			if (const CompiledWater *from = nullptr;
 				const auto water = SampleIn(field, {point.X, centre.Y, point.Z}, top, 2.0f * reach, &from)) {
 				point.Water = *water;
-				point.Box = from->Enclosed ? from : nullptr;
+				if (from->Enclosed) {
+					point.Box = from;
+					point.Bed = from->BedY();
+				} else if (from->Painted != nullptr) {
+					point.Bed = water->RestHeight - water->Depth;
+				}
 				point.Wet = patch.Any = true;
 			}
 		return patch;
@@ -818,9 +895,27 @@ namespace engine::water {
 		std::ranges::sort(bodies, {}, &ecs::Entity::Id);
 
 		KeptRivers kept;
-		bool asksGround = false;
+		bool asksGround = false, painted = false;
 		// Found when the first body asks for the wind.
 		std::optional<ecs::Entity> provider;
+		const auto wavesOf = [&](CompiledWater &water, float depth) {
+			const auto *waves = store.Get<scene::WaterWaves>(water.Body);
+			if (waves == nullptr) return;
+			WaveConditions conditions;
+			conditions.Depth = depth;
+			conditions.Seconds = seconds;
+			conditions.OriginX = origin.X;
+			conditions.OriginZ = origin.Z;
+			if (waves->Model == scene::WaterWaveModel::WindSea) {
+				const Vector3 over{water.Position.X, water.SurfaceY, water.Position.Z};
+				if (!provider) provider = WeatherProviderOf(store);
+				if (const auto wind = WindOver(store, *provider, over)) {
+					conditions.Wind = *wind;
+					conditions.HasWind = true;
+				}
+			}
+			water.Waves = MakeWaves(*waves, conditions);
+		};
 		for (const ecs::Entity entity : bodies) {
 			CompiledWater water;
 			water.Body = entity;
@@ -850,10 +945,17 @@ namespace engine::water {
 			}
 			float depth = water.Settings.Size.Y + water.Settings.Level;
 			std::shared_ptr<const scene::RiverNetwork> network;
+			// Goes in after the rivers.
+			std::optional<CompiledWater> brushed;
 			if (water.Settings.Shape == scene::WaterShape::Terrain) {
+				// One body has it, however many ask.
+				if (!std::exchange(painted, true)) brushed = PaintedOf(store, water, wavesOf);
 				GroundWater ground = GroundWaterOf(store, wait);
 				asksGround |= ground.Asked;
-				if (ground.Channels == nullptr || ground.Channels->Pieces().empty()) continue;
+				if (ground.Channels == nullptr || ground.Channels->Pieces().empty()) {
+					if (brushed) field.Bodies.push_back(std::move(*brushed));
+					continue;
+				}
 				network = std::move(ground.Network);
 				water.Rivers = std::move(ground.Channels);
 				water.RiversZero = zero;
@@ -874,24 +976,12 @@ namespace engine::water {
 				if (water.Rivers == nullptr) continue;
 				depth = water.Rivers->Deepest();
 			}
-			if (!(depth > 0.0f)) continue;
-
-			if (const auto *waves = store.Get<scene::WaterWaves>(entity)) {
-				WaveConditions conditions;
-				conditions.Depth = depth;
-				conditions.Seconds = seconds;
-				conditions.OriginX = origin.X;
-				conditions.OriginZ = origin.Z;
-				if (waves->Model == scene::WaterWaveModel::WindSea) {
-					const Vector3 over{water.Position.X, water.SurfaceY, water.Position.Z};
-					if (!provider) provider = WeatherProviderOf(store);
-					if (const auto wind = WindOver(store, *provider, over)) {
-						conditions.Wind = *wind;
-						conditions.HasWind = true;
-					}
-				}
-				water.Waves = MakeWaves(*waves, conditions);
+			if (!(depth > 0.0f)) {
+				if (brushed) field.Bodies.push_back(std::move(*brushed));
+				continue;
 			}
+
+			wavesOf(water, depth);
 			if (water.Settings.ShoreWaves && water.Settings.Shape == scene::WaterShape::Ocean)
 				water.Shore = ShoreOf(store, entity);
 			if (water.Rivers == nullptr) {
@@ -913,6 +1003,7 @@ namespace engine::water {
 				field.Ponds.push_back({first, network->Ponds().size(), std::move(network), zero});
 			}
 			field.Bodies.push_back(std::move(water));
+			if (brushed) field.Bodies.push_back(std::move(*brushed));
 		}
 		// Only a world that has rivers, or had some, is given a place to keep them.
 		const WaterState *state = WaterStateOf(store);

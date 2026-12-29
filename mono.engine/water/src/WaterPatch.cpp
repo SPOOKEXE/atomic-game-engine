@@ -3,8 +3,10 @@
 #include <algorithm>
 
 namespace engine::water {
-	bool
-	WaterPatch::At(float x, float z, float &height, core::Vector3 &velocity, const Point *&nearest) const {
+	bool WaterPatch::At(
+		float x, float z, float &height, core::Vector3 &velocity, const Point *&nearest, float &wet
+	) const {
+		wet = 1.0f;
 		const auto heightOf = [&](const Point &point) {
 			const core::Vector3 &normal = point.Water.Normal;
 			return point.Water.Height -
@@ -43,6 +45,7 @@ namespace engine::water {
 		if (!(total > 0.0f)) return false;
 		height /= total;
 		velocity = velocity / total;
+		wet = std::min(total, 1.0f);
 		return true;
 	}
 }

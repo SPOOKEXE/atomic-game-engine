@@ -12,6 +12,7 @@
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/scene/terrain/TerrainLevels.hpp>
 #include <engine/testing/Suite.hpp>
@@ -462,6 +463,113 @@ TEST_CASE("edited ground survives a file and a message, and refuses broken bytes
 	// A replica is told its ground.
 	other.SetAdoptOnly(true);
 	CHECK_FALSE(EditTerrain(other, {.Extent = {4, 4, 4}}));
+}
+
+TEST_CASE("painted water stays where it is put, beside ground that knows nothing of it", "[scene][terrain]") {
+	RegisterSceneClasses();
+	ecs::Store store("painted-water");
+	InstallServices(store);
+	const ecs::Entity terrain = TerrainInstanceOf(store);
+	store.GetMutable<SmoothTerrain>(terrain)->Smooth = true;
+	REQUIRE(EditTerrain(store, {.Shape = TerrainBrushShape::Box, .Centre = {0, -8, 0}, .Extent = {12, 8, 12}}));
+	const TerrainSnapshot ground = TerrainSnapshotOf(store);
+	const auto bodies = [&](ecs::Store &world) {
+		size_t count = 0;
+		world.Each<const WaterBody>([&](ecs::Entity body, const WaterBody &water) {
+			CHECK(water.Shape == WaterShape::Terrain);
+			CHECK(world.ParentOf(body) == TerrainInstanceOf(world));
+			++count;
+		});
+		return count;
+	};
+	std::array<double, 3> low, high;
+	CHECK_FALSE(PaintedWaterBounds(PaintedWaterOf(store), low, high));
+	CHECK(bodies(store) == 0);
+
+	// Two slabs of water, one over the other, and a ball far off.
+	const auto slab = [](double y) {
+		return TerrainEdit{.Shape = TerrainBrushShape::Box, .Centre = {0, y, 0}, .Extent = {6, 2, 6}};
+	};
+	REQUIRE(EditTerrain(store, slab(10), TerrainMatter::Water));
+	const auto one = PaintedWaterOf(store).Volume;
+	REQUIRE(EditTerrain(store, slab(30), TerrainMatter::Water));
+	REQUIRE(EditTerrain(store, {.Centre = {100, 5, 0}, .Extent = {6, 6, 6}}, TerrainMatter::Water));
+	CHECK(bodies(store) == 1);
+	// The ground is the very same object: nothing that was made from it is made again.
+	CHECK(TerrainSnapshotOf(store).Volume == ground.Volume);
+
+	const auto check = [&](ecs::Store &world) {
+		const TerrainSnapshot water = PaintedWaterOf(world);
+		PaintedWaterSpan span;
+		const auto near = [](double value) { return Catch::Approx(value).margin(0.05); };
+		REQUIRE(PaintedWaterAt(water, {1.3, 10.2, 2.7}, span));
+		CHECK(span.Top == near(12));
+		CHECK(span.Bottom == near(8));
+		CHECK(span.Normal.Y > 0.999f);
+		// Between the two the lower is the one under a place, and over both the upper.
+		REQUIRE(PaintedWaterAt(water, {1.3, 20, 2.7}, span));
+		CHECK(span.Top == near(12));
+		REQUIRE(PaintedWaterAt(water, {1.3, 99, 2.7}, span));
+		CHECK(span.Top == near(32));
+		CHECK(span.Bottom == near(28));
+		REQUIRE(PaintedWaterAt(water, {1.3, 28.4, 2.7}, span));
+		CHECK(span.Top == near(32));
+		CHECK_FALSE(PaintedWaterAt(water, {1.3, 7.5, 2.7}, span));
+		CHECK_FALSE(PaintedWaterAt(water, {8.5, 10, 0}, span));
+		// A ball: its top leans out from its middle.
+		REQUIRE(PaintedWaterAt(water, {103, 5, 0}, span));
+		CHECK(span.Top == Catch::Approx(5 + std::sqrt(27.0)).margin(0.1));
+		CHECK(span.Bottom == Catch::Approx(5 - std::sqrt(27.0)).margin(0.1));
+		CHECK(span.Normal.X == Catch::Approx(0.5).margin(0.06));
+		CHECK_FALSE(PaintedWaterAt(water, {std::numeric_limits<double>::quiet_NaN(), 0, 0}, span));
+		REQUIRE(PaintedWaterBounds(water, low, high));
+		CHECK((low[0] <= -6 && low[1] <= 8 && high[0] >= 106 && high[1] >= 32));
+	};
+	check(store);
+
+	// A file, and the text of a saved document, keep water water.
+	core::ByteWriter saved;
+	REQUIRE(store.Save(saved));
+	ecs::Store restored("painted-water-restored");
+	core::ByteReader loader(saved.Bytes());
+	REQUIRE(restored.Load(loader));
+	check(restored);
+	ecs::Store other("painted-water-copy");
+	InstallServices(other);
+	other.GetMutable<SmoothTerrain>(TerrainInstanceOf(other))->Smooth = true;
+	store.Each<const TerrainRegion>([&](ecs::Entity instance, const TerrainRegion &region) {
+		std::string text;
+		REQUIRE(store.GetProperty(instance, core::Name("Bricks"), &text, sizeof(text)));
+		const ecs::Entity made =
+			other.CreateInstance(ecs::Classes::Find(core::Name("TerrainRegion")), "Region");
+		REQUIRE(other.SetParent(made, TerrainInstanceOf(other)));
+		REQUIRE(other.SetProperty(made, core::Name("Bricks"), &text, sizeof(text)));
+		CHECK(other.Get<TerrainRegion>(made)->Matter == region.Matter);
+	});
+	check(other);
+	std::vector<TerrainBrickKey> changed;
+	ChangedTerrainBricks(*ground.Volume, *TerrainSnapshotOf(other).Volume, changed);
+	CHECK(changed.empty());
+
+	// Whole bricks put back are an undo, and take the regions they empty with them.
+	const auto now = PaintedWaterOf(store).Volume;
+	ChangedTerrainBricks(*now, *one, changed);
+	REQUIRE(!changed.empty());
+	std::vector<TerrainPlacedBrick> before;
+	for (const TerrainBrickKey &key : changed) {
+		const auto held = std::ranges::find(one->Bricks(), key, &TerrainPlacedBrick::Key);
+		before.push_back({key, held == one->Bricks().end() ? nullptr : held->Brick});
+	}
+	REQUIRE(SetTerrainBricks(store, before, TerrainMatter::Water));
+	ChangedTerrainBricks(*one, *PaintedWaterOf(store).Volume, changed = {});
+	CHECK(changed.empty());
+	// Drained, there is none, and the ground still stands.
+	TerrainEdit drain = slab(10);
+	drain.Kind = TerrainEditKind::Subtract;
+	drain.Extent = {10, 6, 10};
+	REQUIRE(EditTerrain(store, drain, TerrainMatter::Water));
+	CHECK_FALSE(PaintedWaterBounds(PaintedWaterOf(store), low, high));
+	CHECK(TerrainSnapshotOf(store).Volume == ground.Volume);
 }
 
 TEST_CASE("ground from a file or the wire keeps to what a script may set", "[scene][terrain]") {

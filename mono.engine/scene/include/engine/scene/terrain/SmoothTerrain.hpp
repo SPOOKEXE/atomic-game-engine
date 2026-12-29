@@ -16,6 +16,9 @@
 // `TerrainLayer` instances say what covers the ground: a colour each, and the
 // slopes and heights it covers.
 //
+// Water can be painted beside the ground, with the same brushes and in regions of its
+// own. It stays where it was put, and where ground and water share a place the ground hides it.
+//
 // @tier L7 · shared
 
 #include <engine/core/Name.hpp>
@@ -68,6 +71,14 @@ namespace engine::scene {
 	inline constexpr int32_t TERRAIN_REGION = 2;
 	inline constexpr size_t TERRAIN_REGION_BRICKS = 8;
 
+	// What a brush puts down. Each has a field of its own.
+	enum class TerrainMatter : uint8_t {
+		Ground,
+		// Painted water. Nothing of it is there until somebody paints it.
+		Water,
+	};
+	inline constexpr size_t TERRAIN_MATTERS = 2;
+
 	// The edited bricks of one cube of the world, 32 voxels a side.
 	struct TerrainRegion {
 		// In regions from the world's zero.
@@ -78,6 +89,9 @@ namespace engine::scene {
 		std::array<uint64_t, TERRAIN_REGION_BRICKS> Signatures{};
 		// A signature of the bricks and the place. Never zero once written.
 		uint64_t Key = 0;
+		TerrainMatter Matter = TerrainMatter::Ground;
+		// Explicit padding.
+		std::array<uint8_t, 7> Reserved{};
 	};
 
 	// The most layers one world's ground has, and so the most a brush can paint.
@@ -183,17 +197,31 @@ namespace engine::scene {
 	// The ground now. Gathers the regions again when one has changed.
 	TerrainSnapshot TerrainSnapshotOf(ecs::Store &store, TerrainWait wait = TerrainWait::Always);
 
-	// Changes the ground. Creates and removes regions as it needs, so an empty
-	// world stays empty when a hole is filled again.
+	// The water that was painted, as a field whose inside is water. It has no height
+	// function and no rivers, so its volume is all of it, and that is empty in a world
+	// without any or without smooth ground.
+	TerrainSnapshot PaintedWaterOf(ecs::Store &store);
+
+	// Changes the ground, or the painted water. Creates and removes regions as it needs,
+	// so an empty world stays empty when a hole is filled again.
+	//
+	// The first water in a world without a `WaterBody` of the shape `Terrain` brings one, which
+	// says how it looks and moves: painted water is there only while such a body is enabled.
 	//
 	// @param edit  With its centre in metres from the world's zero.
 	// @param store A world this machine may write: a replica is told its ground.
 	// @return False when nothing was changed because the edit is refused.
-	bool EditTerrain(ecs::Store &store, const TerrainEdit &edit);
+	bool EditTerrain(
+		ecs::Store &store, const TerrainEdit &edit, TerrainMatter matter = TerrainMatter::Ground
+	);
 
 	// Puts whole bricks in, or takes them out where the handle is null. What an
 	// editor's undo and a script's voxels use.
-	bool SetTerrainBricks(ecs::Store &store, std::span<const TerrainPlacedBrick> bricks);
+	bool SetTerrainBricks(
+		ecs::Store &store,
+		std::span<const TerrainPlacedBrick> bricks,
+		TerrainMatter matter = TerrainMatter::Ground
+	);
 
 	// The bricks that differ between two volumes, in key order.
 	void ChangedTerrainBricks(
@@ -251,6 +279,32 @@ namespace engine::scene {
 		double z,
 		const std::array<float, 4> &heights,
 		TerrainFooting &out
+	);
+
+	// Where a line straight up and down goes through painted water.
+	struct PaintedWaterSpan {
+		// Metres from the world's zero.
+		//@{
+		double Top = 0.0;
+		double Bottom = 0.0;
+		//@}
+		// Of length one, out of the water at its top.
+		core::Vector3 Normal{0.0f, 1.0f, 0.0f};
+	};
+
+	// The painted water a place is in, or the first one under it. Water may hang over other
+	// water, and each is a span of its own.
+	//
+	// @param water From `PaintedWaterOf`.
+	// @param place Metres from the world's zero.
+	// @return False without any there.
+	bool PaintedWaterAt(
+		const TerrainSnapshot &water, const std::array<double, 3> &place, PaintedWaterSpan &out
+	);
+
+	// The box round all painted water, in metres from the world's zero. False without any.
+	bool PaintedWaterBounds(
+		const TerrainSnapshot &water, std::array<double, 3> &low, std::array<double, 3> &high
 	);
 
 	// A signature of the edits in a rectangle, in metres from the world's zero.

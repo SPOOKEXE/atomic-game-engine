@@ -19,6 +19,7 @@
 #include <engine/water/Shores.hpp>
 #include <engine/water/Waves.hpp>
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -77,13 +78,19 @@ namespace engine::water {
 		core::Vector3 RiversZero;
 		// Whether it is part of a `Terrain` body. Its rivers are one of these with the shape
 		// `River` and each pond is one with the shape `Ellipse`, all with the same `Body`.
-		// None has a level of its own.
+		// None has a level of its own. Its painted water is the last one, with the shape `Terrain`.
 		bool OfGround = false;
 		// Whether it is a `Box`: a `Rectangle` that stands in air instead of ground, so that it
 		// ends at its sides and its bed. `Position` is the middle of its top at rest.
 		bool Enclosed = false;
 		// Null for everything but a simulated body.
 		std::shared_ptr<const WaterRegion> Cells;
+		// The water that was painted, and where the world's zero is from the origin. Null for
+		// everything but the painted part of a `Terrain` body.
+		//@{
+		std::shared_ptr<const scene::TerrainSnapshot> Painted;
+		std::array<double, 3> PaintedZero{};
+		//@}
 		// The shore of an ocean, with a null `Map` for one without `ShoreWaves`.
 		ShoreView Shore;
 		// Everything the water can touch, waves included. Endless in X and Z
@@ -99,7 +106,7 @@ namespace engine::water {
 		[[nodiscard]] bool Reaches(const core::AABB &box) const;
 
 		// World Y of the surface at rest over a level place, `Level` and displaced
-		// water included, or nothing outside the shore and for a simulated body.
+		// water included, or nothing outside the shore and for a simulated or a painted body.
 		[[nodiscard]] std::optional<float> RestHeightAt(float x, float z) const;
 
 		// World Y of the bed of a body of the shape `Ocean`, `Rectangle` or `Ellipse`.
@@ -111,11 +118,11 @@ namespace engine::water {
 		// outside it.
 		[[nodiscard]] float EdgeAt(float x, float z) const;
 
-		// Square metres of surface at rest; zero for an ocean, which has no end, and
-		// for a simulated body, whose cells keep their own.
+		// Square metres of surface at rest; zero for an ocean, which has no end, for
+		// a simulated body, whose cells keep their own, and for painted water.
 		[[nodiscard]] float SurfaceArea() const;
 
-		// Cubic metres of water at the current level; zero for an ocean.
+		// Cubic metres of water at the current level; zero for an ocean and for painted water.
 		[[nodiscard]] float Volume() const;
 	};
 
@@ -181,4 +188,8 @@ namespace engine::water {
 	// The share of the authored wave height at a place `edge` metres from the
 	// shore. The shader has the same curve.
 	[[nodiscard]] float ShoreFadeAt(float edge, float fadeMetres);
+
+	// The share of their height the waves of painted water have where its surface faces up by
+	// `up`, the Y of its normal. Its sides have none. The shader has the same curve.
+	[[nodiscard]] float PaintedWaveShare(float up);
 }

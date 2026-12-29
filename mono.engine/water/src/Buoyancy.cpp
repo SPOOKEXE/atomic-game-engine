@@ -226,18 +226,20 @@ namespace engine::water {
 			// Half the height of the turned cell.
 			const float tall = std::fabs(axisX.Y) * cell.HalfSize.X + std::fabs(axisY.Y) * cell.HalfSize.Y +
 							   std::fabs(axisZ.Y) * cell.HalfSize.Z;
-			float surface = 0.0f;
+			float surface = 0.0f, covered = 1.0f;
 			Vector3 velocity;
-			if (!(tall > 0.0f) || !patch.At(at.X, at.Z, surface, velocity, nearest)) continue;
+			if (!(tall > 0.0f) || !patch.At(at.X, at.Z, surface, velocity, nearest, covered)) continue;
 			// The shares of the cell's height its water begins and ends at. Ground holds up what
-			// comes to a bed, so only a box of water ends there.
+			// comes to a bed, so only water in the air ends there.
 			const float to = std::clamp((surface - at.Y + tall) / (2.0f * tall), 0.0f, 1.0f);
-			float from = 0.0f, inside = 1.0f;
+			const float from = std::clamp((nearest->Bed - at.Y + tall) / (2.0f * tall), 0.0f, to);
+			float inside = 1.0f;
 			if (const CompiledWater *box = nearest->Box) {
-				from = std::clamp((box->BedY() - at.Y + tall) / (2.0f * tall), 0.0f, 1.0f);
 				inside = ShareInside(
 					*box, at, axisX * cell.HalfSize.X, axisY * cell.HalfSize.Y, axisZ * cell.HalfSize.Z
 				);
+			} else if (std::isfinite(nearest->Bed)) {
+				inside = covered;
 			}
 			const float share = (to - from) * inside;
 			if (!(share > 0.0f)) continue;
@@ -261,9 +263,9 @@ namespace engine::water {
 			part.RollMoment += cut.Area * offset.Z * offset.Z;
 			part.PitchMoment += cut.Area * offset.X * offset.X;
 		}
-		float surface = 0.0f;
+		float surface = 0.0f, covered = 1.0f;
 		Vector3 velocity;
-		if (patch.At(middle.X, middle.Z, surface, velocity, nearest)) part.SurfaceY = surface;
+		if (patch.At(middle.X, middle.Z, surface, velocity, nearest, covered)) part.SurfaceY = surface;
 		part.Body = nearest->Water.Body;
 		return part;
 	}

@@ -302,3 +302,107 @@ TEST_CASE("the ground's own rivers lie in their beds", "[water][field]") {
 	CHECK(water::CompileWater(store, 0.0).Bodies.empty());
 	CHECK(water::WaterStateOf(store)->GroundRivers == nullptr);
 }
+
+TEST_CASE("painted water floats what is in it, wherever it was put", "[water][buoyancy]") {
+	WaterWorld world;
+	ecs::Store &store = world.Store;
+	store.GetMutable<scene::SmoothTerrain>(scene::TerrainInstanceOf(store))->Smooth = true;
+	const auto paint = [&](std::array<double, 3> at, Vector3 half, bool drains = false) {
+		REQUIRE(
+			scene::EditTerrain(
+				store,
+				{.Kind = drains ? scene::TerrainEditKind::Subtract : scene::TerrainEditKind::Add,
+				 .Shape = scene::TerrainBrushShape::Box,
+				 .Centre = at,
+				 .Extent = half},
+				scene::TerrainMatter::Water
+			)
+		);
+	};
+	// A slab in the air from 8 to 14, and a pool under it from -4 to 0.
+	paint({0, 11, 0}, {6, 3, 6});
+	paint({0, -2, 0}, {6, 2, 6});
+	ecs::Entity body;
+	store.Each<const scene::WaterBody>([&](ecs::Entity entity, const scene::WaterBody &) { body = entity; });
+	store.Set(body, Calm());
+
+	const water::WaterField field = water::CompileWater(store, 0.0);
+	REQUIRE(field.Bodies.size() == 1);
+	const water::CompiledWater &water = field.Bodies.front();
+	CHECK((water.OfGround && water.Painted != nullptr && field.Of(body) == &water));
+	CHECK((water.SurfaceArea() == 0.0f && water.Volume() == 0.0f));
+	CHECK_FALSE(water::AddWater(store, body, 1.0f, {}, 1.0f));
+	const auto top = [&](Vector3 at) {
+		const auto sample = field.At(at);
+		return sample ? sample->Height : -100.0f;
+	};
+	CHECK(std::fabs(top({1, 10, 1}) - 14.0f) < 0.05f);
+	CHECK(std::fabs(top({1, 40, 1}) - 14.0f) < 0.05f);
+	CHECK(std::fabs(top({1, 5, 1})) < 0.05f);
+	CHECK(top({1, -5, 1}) == -100.0f);
+	CHECK(top({8, 11, 0}) == -100.0f);
+
+	std::vector<water::FloatCell> cells;
+	scene::Collider cube;
+	cube.Extent = {1.0f, 1.0f, 1.0f};
+	water::CutIntoCells(cube, {}, ecs::NULL_ENTITY, cells);
+	const auto wet = [&](Vector3 at) {
+		return water::Submerge(field, core::CFrame{at}, cells).Submerged;
+	};
+	CHECK(std::fabs(wet({0, 11, 0}) - 8.0f) < 0.01f);
+	CHECK(std::fabs(wet({0, 14.5f, 0}) - 2.0f) < 0.1f);
+	CHECK(std::fabs(wet({0, 7.5f, 0}) - 2.0f) < 0.1f);
+	CHECK((wet({6, 11, 0}) > 2.0f && wet({6, 11, 0}) < 6.0f));
+	CHECK(wet({8.1f, 11, 0}) == 0.0f);
+
+	// One floats in the slab, one falls past it, one sinks out of its bottom into the pool.
+	const ecs::Entity crate = world.Box({-2.5f, 10, 0}, {0.5f, 0.5f, 0.5f}, 500.0f);
+	const ecs::Entity beside = world.Box({9, 11, 0}, {0.5f, 0.5f, 0.5f}, 100.0f);
+	const ecs::Entity stone = world.Box({2.5f, 13, 0}, {0.5f, 0.5f, 0.5f}, 2500.0f);
+	world.Run(1.0f);
+	CHECK(std::fabs(world.At(beside).Y - 6.1f) < 0.2f);
+	world.Run(14.0f);
+	CHECK(std::fabs(world.At(crate).Y - 14.0f) < 0.06f);
+	CHECK(world.At(stone).Y < 0.0f);
+
+	// A crate asleep on the ground rises when a brush puts water round it, and one far from the
+	// brush goes on sleeping.
+	const ecs::Entity floor = scene::MakePart(
+		store, {.Frame = core::CFrame{{60, -1, 0}}, .Size = {80, 2, 40}}
+	);
+	store.SetParent(floor, world.Workspace);
+	const ecs::Entity near = world.Box({40, 0.5f, 0}, {0.5f, 0.5f, 0.5f}, 500.0f);
+	const ecs::Entity far = world.Box({90, 0.5f, 0}, {0.5f, 0.5f, 0.5f}, 500.0f);
+	world.Run(6.0f);
+	REQUIRE_FALSE(store.Has<scene::Motion>(near));
+	REQUIRE_FALSE(store.Has<scene::Motion>(far));
+	paint({40, 2, 0}, {6, 2, 6});
+	world.Run(6.0f);
+	CHECK(std::fabs(world.At(near).Y - 4.0f) < 0.1f);
+	CHECK_FALSE(store.Has<scene::Motion>(far));
+	// And sinks back when it is drained.
+	paint({40, 2, 0}, {9, 5, 9}, true);
+	world.Run(4.0f);
+	CHECK(std::fabs(world.At(near).Y - 0.5f) < 0.1f);
+
+	// Waves are whole on a level top and gone on a side.
+	CHECK(water::PaintedWaveShare(1.0f) == 1.0f);
+	CHECK(water::PaintedWaveShare(0.8f) == 0.0f);
+	scene::WaterWaves waves;
+	waves.Height = 0.5f;
+	waves.Length = 6.0f;
+	store.Set(body, waves);
+	float least = 100.0f, most = -100.0f;
+	for (int step = 0; step < 24; ++step) {
+		const auto sample = water::CompileWater(store, step * 0.25).At({1, 11, 1});
+		REQUIRE(sample.has_value());
+		CHECK(sample->WaveShare == 1.0f);
+		least = std::min(least, sample->Height), most = std::max(most, sample->Height);
+	}
+	CAPTURE(least, most);
+	CHECK((most - least > 0.2f && most < 15.0f && least > 13.0f));
+
+	// Gone with the body that says how it looks.
+	store.GetMutable<scene::WaterBody>(body)->Enabled = false;
+	CHECK(water::CompileWater(store, 0.0).Bodies.empty());
+}

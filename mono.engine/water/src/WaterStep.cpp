@@ -149,6 +149,40 @@ namespace engine::water {
 			wet = std::move(asleep);
 		}
 
+		// Wakes what sleeps where the painted water has changed: it may stand in water now that was
+		// not there. What was in the water already is in the care of `WakeSleepers`.
+		void WakeWherePainted(ecs::Store &store, const WaterField &field, WaterState &state) {
+			std::shared_ptr<const scene::TerrainVolume> now;
+			float voxel = 1.0f;
+			for (const CompiledWater &water : field.Bodies)
+				if (water.Painted != nullptr) {
+					now = water.Painted->Volume;
+					voxel = water.Painted->VoxelSize;
+				}
+			const auto before = std::exchange(state.Painted, now);
+			if (before == now || !state.Ready) return;
+			static const scene::TerrainVolume NONE;
+			std::array<double, 2> low, high;
+			if (!scene::ChangedTerrainArea(
+					before != nullptr ? *before : NONE, now != nullptr ? *now : NONE, voxel, low, high
+				))
+				return;
+			const world::WorldPoint origin = world::WorldPointOf(store, Vector3::Zero);
+			std::vector<ecs::Entity> asleep;
+			store.Query<const scene::Simulated, const scene::Transform>().Without<scene::Motion>().Each(
+				[&](ecs::Entity part, const auto &, const scene::Transform &placed) {
+					const Vector3 &at = placed.Frame.Position;
+					const double x = at.X + origin.X, z = at.Z + origin.Z;
+					// A wide part may reach in from outside.
+					constexpr double REACH = 8.0;
+					if (x > low[0] - REACH && x < high[0] + REACH && z > low[1] - REACH && z < high[1] + REACH)
+						asleep.push_back(part);
+				}
+			);
+			for (const ecs::Entity part : asleep)
+				(void)physics::SetSleeping(store, part, false);
+		}
+
 		// Adds what the water does to one part of `body` to the body's load.
 		void AddPart(
 			const Candidate &candidate,
@@ -445,10 +479,12 @@ namespace engine::water {
 		});
 		std::vector<WetBody> before = std::move(store.ResourceMutable<WaterState>()->Wet);
 		std::vector<WetBody> wet = before;
-		if (authority)
+		if (authority) {
 			WakeSleepers(store, field, wet);
-		else
+			WakeWherePainted(store, field, *store.ResourceMutable<WaterState>());
+		} else {
 			wet.clear();
+		}
 
 		static thread_local std::vector<Candidate> candidates;
 		{

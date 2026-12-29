@@ -22,6 +22,7 @@
 
 namespace engine::scene {
 	class RiverNetwork;
+	class TerrainVolume;
 }
 
 namespace engine::ecs {
@@ -107,6 +108,8 @@ namespace engine::water {
 		//@}
 		// The next ones of these while they are made, or null.
 		std::shared_ptr<ChannelCutting> Cutting;
+		// The painted water of the last step, which says where it changed.
+		std::shared_ptr<const scene::TerrainVolume> Painted;
 		uint64_t Tick = 0;
 		bool Ready = false;
 	};

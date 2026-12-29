@@ -11,6 +11,7 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/scene/terrain/TerrainSurface.hpp>
 
@@ -21,12 +22,16 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <map>
+#include <set>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 namespace engine::scene {
 	namespace {
-		constexpr uint32_t REGION_FORMAT = 0x31475254; // "TRG1"
+		// By `TerrainMatter`: "TRG1" and "TRW1".
+		constexpr std::array<uint32_t, TERRAIN_MATTERS> REGION_FORMATS{0x31475254, 0x31575254};
 		constexpr uint32_t MAXIMUM_REGION_BYTES =
 			64 + uint32_t(TERRAIN_REGION_BRICKS) * MAXIMUM_TERRAIN_BRICK_BYTES;
 		constexpr std::string_view RAW_REGION = "atomic-terrain-raw-1:";
@@ -62,12 +67,18 @@ namespace engine::scene {
 			std::array<int32_t, 3> Place{};
 		};
 
-		// What the regions came to when they were last gathered.
-		struct TerrainGathered {
+		// What the regions of the ground or of the water came to.
+		struct GatheredMatter {
 			std::shared_ptr<const TerrainVolume> Volume;
+			// Of the ground alone, which collides.
 			std::shared_ptr<const std::vector<detail::TerrainEditedColumn>> Columns;
 			// By entity.
 			std::shared_ptr<const std::vector<GatheredRegion>> Regions;
+		};
+
+		// The same of both when they were last gathered, by `TerrainMatter`.
+		struct TerrainGathered {
+			std::array<GatheredMatter, TERRAIN_MATTERS> Matters;
 			uint64_t Changes = 0;
 			uint64_t Members = 0;
 		};
@@ -99,11 +110,12 @@ namespace engine::scene {
 			key = TerrainMix(key, uint32_t(region.Z));
 			for (const uint64_t part : region.Signatures)
 				key = TerrainMix(key, part);
+			if (region.Matter != TerrainMatter::Ground) key = TerrainMix(key, uint64_t(region.Matter));
 			region.Key = key == 0 ? 1 : key;
 		}
 
 		void WriteRegion(core::ByteWriter &writer, const TerrainRegion &region) {
-			writer.WriteUInt32(REGION_FORMAT);
+			writer.WriteUInt32(REGION_FORMATS[size_t(region.Matter)]);
 			writer.WriteInt32(region.X);
 			writer.WriteInt32(region.Y);
 			writer.WriteInt32(region.Z);
@@ -116,8 +128,10 @@ namespace engine::scene {
 		}
 
 		bool ReadRegion(core::ByteReader &reader, TerrainRegion &out) {
-			if (reader.ReadUInt32() != REGION_FORMAT) return false;
+			const auto format = std::ranges::find(REGION_FORMATS, reader.ReadUInt32());
+			if (format == REGION_FORMATS.end()) return false;
 			TerrainRegion region;
+			region.Matter = TerrainMatter(format - REGION_FORMATS.begin());
 			region.X = reader.ReadInt32();
 			region.Y = reader.ReadInt32();
 			region.Z = reader.ReadInt32();
@@ -375,16 +389,16 @@ namespace engine::scene {
 			return out;
 		}
 
-		// The ground from its regions. Only what a changed region reaches is worked out
-		// again, so a dab costs the same in a world with much built in it.
-		TerrainGathered GatherTerrain(ecs::Store &store) {
-			store.Observe<TerrainRegion>();
-			const uint64_t changes = store.ComponentChangeVersion<TerrainRegion>();
-			const uint64_t members = store.ComponentMembershipVersion<TerrainRegion>();
-			TerrainGathered old;
-			if (const auto *held = store.Resource<TerrainGathered>(); held != nullptr) old = *held;
-			if (old.Volume != nullptr && old.Changes == changes && old.Members == members) return old;
-			ENGINE_PROFILE_CAT("gather terrain", core::ProfileCategory::Terrain);
+		struct RegionRow {
+			uint64_t Entity;
+			const TerrainRegion *Region;
+		};
+
+		// The ground or the water from its regions. Only what a changed region reaches is
+		// worked out again, so a dab costs the same in a world with much built in it.
+		//
+		// @param rows Of one matter, by entity.
+		GatheredMatter GatherMatter(std::span<const RegionRow> rows, GatheredMatter old, bool collides) {
 			// A full world may have left bricks out, which only all of them together say.
 			if (old.Volume == nullptr || old.Volume->Bricks().size() >= MAX_TERRAIN_BRICKS)
 				old = {
@@ -393,23 +407,13 @@ namespace engine::scene {
 					std::make_shared<const std::vector<GatheredRegion>>()
 				};
 
-			struct Row {
-				uint64_t Entity;
-				const TerrainRegion *Region;
-			};
-			std::vector<Row> rows;
-			store.Each<const TerrainRegion>([&](ecs::Entity entity, const TerrainRegion &region) {
-				rows.push_back({entity.Id, &region});
-			});
-			std::ranges::sort(rows, {}, &Row::Entity);
-
 			// Where a region came, went or has other bricks.
 			using Place = std::array<int32_t, 3>;
 			std::vector<Place> changed;
 			auto regions = std::make_shared<std::vector<GatheredRegion>>();
 			regions->reserve(rows.size());
 			auto was = old.Regions->begin();
-			for (const Row &row : rows) {
+			for (const RegionRow &row : rows) {
 				for (; was != old.Regions->end() && was->Entity < row.Entity; ++was)
 					changed.push_back(was->Place);
 				const GatheredRegion now{
@@ -429,17 +433,12 @@ namespace engine::scene {
 			const auto twice = std::ranges::unique(changed);
 			changed.erase(twice.begin(), twice.end());
 
-			if (changed.empty()) {
-				old.Regions = std::move(regions);
-				old.Changes = changes;
-				old.Members = members;
-				store.SetResource(TerrainGathered(old));
-				return old;
-			}
+			old.Regions = std::move(regions);
+			if (changed.empty()) return old;
 
 			// All regions at those places, because of two at one the first counts.
 			std::vector<TerrainPlacedBrick> fresh, bricks;
-			for (const Row &row : rows) {
+			for (const RegionRow &row : rows) {
 				if (!std::ranges::binary_search(changed, Place{row.Region->X, row.Region->Y, row.Region->Z}))
 					continue;
 				for (size_t index = 0; index < TERRAIN_REGION_BRICKS; ++index)
@@ -466,14 +465,45 @@ namespace engine::scene {
 
 			auto volume = std::make_shared<TerrainVolume>();
 			volume->Assign(std::move(bricks));
-			auto columns = std::make_shared<const std::vector<detail::TerrainEditedColumn>>(
-				EditedColumns(volume->Bricks(), *old.Columns, changed)
-			);
-			TerrainGathered gathered{
-				std::move(volume), std::move(columns), std::move(regions), changes, members
-			};
+			if (collides)
+				old.Columns = std::make_shared<const std::vector<detail::TerrainEditedColumn>>(
+					EditedColumns(volume->Bricks(), *old.Columns, changed)
+				);
+			old.Volume = std::move(volume);
+			return old;
+		}
+
+		// All regions of the world, as they are now.
+		TerrainGathered GatherTerrain(ecs::Store &store) {
+			store.Observe<TerrainRegion>();
+			const uint64_t changes = store.ComponentChangeVersion<TerrainRegion>();
+			const uint64_t members = store.ComponentMembershipVersion<TerrainRegion>();
+			TerrainGathered gathered;
+			if (const auto *held = store.Resource<TerrainGathered>(); held != nullptr) gathered = *held;
+			if (gathered.Matters[0].Volume != nullptr && gathered.Changes == changes &&
+				gathered.Members == members)
+				return gathered;
+			ENGINE_PROFILE_CAT("gather terrain", core::ProfileCategory::Terrain);
+			std::array<std::vector<RegionRow>, TERRAIN_MATTERS> rows;
+			store.Each<const TerrainRegion>([&](ecs::Entity entity, const TerrainRegion &region) {
+				rows[size_t(region.Matter)].push_back({entity.Id, &region});
+			});
+			for (size_t matter = 0; matter < TERRAIN_MATTERS; ++matter) {
+				std::ranges::sort(rows[matter], {}, &RegionRow::Entity);
+				gathered.Matters[matter] = GatherMatter(
+					rows[matter],
+					std::move(gathered.Matters[matter]),
+					TerrainMatter(matter) == TerrainMatter::Ground
+				);
+			}
+			gathered.Changes = changes;
+			gathered.Members = members;
 			store.SetResource(TerrainGathered(gathered));
 			return gathered;
+		}
+
+		const GatheredMatter &Of(const TerrainGathered &gathered, TerrainMatter matter) {
+			return gathered.Matters[size_t(matter)];
 		}
 
 		// What an untouched world is made of: turf, with rock where it is steep,
@@ -580,7 +610,7 @@ namespace engine::scene {
 		const Terrain recipe = TerrainSettings(store);
 		const SmoothTerrain settings = SmoothTerrainSettings(store);
 		TerrainSnapshot snapshot;
-		snapshot.Volume = GatherTerrain(store).Volume;
+		snapshot.Volume = Of(GatherTerrain(store), TerrainMatter::Ground).Volume;
 		snapshot.Height = recipe.Enabled ? FindTerrainGenerator(recipe.Generator) : nullptr;
 		snapshot.Seed = recipe.Seed;
 		snapshot.VerticalExtent = std::min(recipe.VerticalExtent, MAXIMUM_VERTICAL);
@@ -596,12 +626,46 @@ namespace engine::scene {
 		return snapshot;
 	}
 
-	std::shared_ptr<const std::vector<detail::TerrainEditedColumn>>
-	detail::TerrainEditedColumnsOf(ecs::Store &store) {
-		return GatherTerrain(store).Columns;
+	TerrainSnapshot PaintedWaterOf(ecs::Store &store) {
+		TerrainSnapshot snapshot;
+		const SmoothTerrain settings = SmoothTerrainSettings(store);
+		snapshot.Volume = settings.Smooth ? Of(GatherTerrain(store), TerrainMatter::Water).Volume
+										  : std::make_shared<const TerrainVolume>();
+		snapshot.VoxelSize = settings.VoxelSize;
+		const uint64_t key =
+			TerrainMix(uint64_t(TerrainMatter::Water), std::bit_cast<uint32_t>(snapshot.VoxelSize));
+		snapshot.Recipe = key == 0 ? 1 : key;
+		return snapshot;
 	}
 
-	bool SetTerrainBricks(ecs::Store &store, std::span<const TerrainPlacedBrick> bricks) {
+	std::shared_ptr<const std::vector<detail::TerrainEditedColumn>>
+	detail::TerrainEditedColumnsOf(ecs::Store &store) {
+		return Of(GatherTerrain(store), TerrainMatter::Ground).Columns;
+	}
+
+	namespace {
+		// Gives painted water something that says how it looks, unless the world has that.
+		void EnsurePaintedBody(ecs::Store &store, ecs::Entity terrain) {
+			bool any = false;
+			store.Each<const WaterBody>([&](ecs::Entity, const WaterBody &body) {
+				any |= body.Shape == WaterShape::Terrain;
+			});
+			if (any) return;
+			const ecs::Entity made = store.CreateInstance(WaterBodyClass(), "Water");
+			if (made == ecs::NULL_ENTITY) return;
+			store.GetMutable<WaterBody>(made)->Shape = WaterShape::Terrain;
+			// A pond's waves: a brush paints more of those than of seas.
+			auto *const waves = store.GetMutable<WaterWaves>(made);
+			waves->Height = 0.06f;
+			waves->Length = 5.0f;
+			waves->Steepness = 0.4f;
+			store.SetParent(made, terrain);
+		}
+	}
+
+	bool SetTerrainBricks(
+		ecs::Store &store, std::span<const TerrainPlacedBrick> bricks, TerrainMatter matter
+	) {
 		const ecs::Entity terrain = TerrainInstanceOf(store);
 		const ecs::ClassId regionClass = ecs::Classes::Find(RegionName());
 		if (terrain == ecs::NULL_ENTITY || !regionClass.IsValid() || store.AdoptOnly()) return false;
@@ -633,26 +697,28 @@ namespace engine::scene {
 			changed.back().Last = index + 1;
 		}
 		store.Each<const TerrainRegion>([&](ecs::Entity entity, const TerrainRegion &region) {
+			if (region.Matter != matter) return;
 			const Place place{region.X, region.Y, region.Z};
 			const auto at = std::ranges::lower_bound(changed, place, {}, &Change::At);
 			if (at == changed.end() || at->At != place) return;
 			// The one `GatherTerrain` reads.
 			if (at->Held == ecs::NULL_ENTITY || entity.Id < at->Held.Id) at->Held = entity;
 		});
-		const auto volume = GatherTerrain(store).Volume;
+		const auto volume = Of(GatherTerrain(store), matter).Volume;
 		if (volume->Bricks().size() + more > MAX_TERRAIN_BRICKS) {
 			for (const TerrainPlacedBrick &brick : bricks)
 				if (brick.Brick != nullptr && volume->Find(brick.Key) != nullptr) --more;
 			if (volume->Bricks().size() + more > MAX_TERRAIN_BRICKS) return false;
 		}
 
+		bool paints = false;
 		for (const auto &[place, begin, end, held] : changed) {
 			const bool stands = held != ecs::NULL_ENTITY;
 			TerrainRegion region;
 			if (stands)
 				region = *store.Get<TerrainRegion>(held);
 			else
-				region.X = place[0], region.Y = place[1], region.Z = place[2];
+				region.X = place[0], region.Y = place[1], region.Z = place[2], region.Matter = matter;
 			for (size_t index = begin; index < end; ++index) {
 				const TerrainPlacedBrick *const row = rows[index].second;
 				const size_t slot = BrickInRegion(row->Key);
@@ -672,19 +738,64 @@ namespace engine::scene {
 				continue;
 			}
 			if (empty) continue;
-			const ecs::Entity made = store.CreateInstance(regionClass, "TerrainRegion");
+			const ecs::Entity made = store.CreateInstance(
+				regionClass, matter == TerrainMatter::Ground ? "TerrainRegion" : "TerrainWater"
+			);
 			if (made == ecs::NULL_ENTITY) return false;
 			store.Set(made, std::move(region));
 			store.SetParent(made, terrain);
+			paints |= matter == TerrainMatter::Water;
 		}
+		if (paints) EnsurePaintedBody(store, terrain);
 		return true;
 	}
 
-	bool EditTerrain(ecs::Store &store, const TerrainEdit &edit) {
+	namespace {
+		// Adds to an edit of the water that bricks go which have none left in or beside them, so
+		// that nothing stays of what was drained.
+		void DropDryBricks(const TerrainVolume &held, std::vector<TerrainPlacedBrick> &made) {
+			std::map<TerrainBrickKey, const TerrainBrick *> after;
+			for (const TerrainPlacedBrick &brick : made)
+				after[brick.Key] = brick.Brick.get();
+			std::unordered_map<const TerrainBrick *, bool> known;
+			const auto isWet = [&](const TerrainBrickKey &key) {
+				const auto edited = after.find(key);
+				const TerrainBrick *const brick = edited != after.end() ? edited->second : held.Find(key);
+				if (brick == nullptr) return false;
+				const auto [found, fresh] = known.try_emplace(brick, false);
+				if (fresh)
+					found->second =
+						std::ranges::any_of(brick->Distance, [](int8_t distance) { return distance < 0; });
+				return found->second;
+			};
+			// Runs `with(key)` for a brick and the 26 round it, until it says true.
+			const auto anyRound = [](const TerrainBrickKey &key, const auto &with) {
+				for (int32_t near = 0; near < 27; ++near)
+					if (with(TerrainBrickKey{key.X + near % 3 - 1, key.Y + near / 3 % 3 - 1, key.Z + near / 9 - 1}))
+						return true;
+				return false;
+			};
+			std::set<TerrainBrickKey> drops;
+			for (const auto &edited : after)
+				anyRound(edited.first, [&](const TerrainBrickKey &key) {
+					const bool there = after.contains(key) || held.Find(key) != nullptr;
+					if (there && !drops.contains(key) && !anyRound(key, isWet)) drops.insert(key);
+					return false;
+				});
+			std::erase_if(made, [&](const TerrainPlacedBrick &brick) { return drops.contains(brick.Key); });
+			for (const TerrainBrickKey &key : drops)
+				made.push_back({key, nullptr});
+		}
+	}
+
+	bool EditTerrain(ecs::Store &store, const TerrainEdit &edit, TerrainMatter matter) {
 		ENGINE_PROFILE_CAT("edit terrain", core::ProfileCategory::Terrain);
-		const TerrainSnapshot snapshot = TerrainSnapshotOf(store);
+		const TerrainSnapshot snapshot =
+			matter == TerrainMatter::Ground ? TerrainSnapshotOf(store) : PaintedWaterOf(store);
 		std::vector<TerrainPlacedBrick> made;
-		return WorkOutTerrainEdit(snapshot.Field(), edit, made) && SetTerrainBricks(store, made);
+		if (!WorkOutTerrainEdit(snapshot.Field(), edit, made)) return false;
+		if (matter == TerrainMatter::Water) DropDryBricks(*snapshot.Volume, made);
+		return SetTerrainBricks(store, made, matter);
 	}
 
 	void ChangedTerrainBricks(
@@ -910,6 +1021,117 @@ namespace engine::scene {
 		return false;
 	}
 
+	namespace {
+		// Mixes the painted water of four columns round a vertical line, a corner at a time.
+		struct WaterLine {
+			const TerrainVolume &Volume;
+			std::array<int32_t, 2> Low;
+			std::array<float, 2> Part;
+			// The bricks of the four columns at one height.
+			std::array<const TerrainBrick *, 4> Bricks{};
+			int32_t Height = INT32_MIN;
+
+			// Voxels to the surface at the four corners of height `y`, below zero in the water.
+			std::array<float, 4> Corners(int32_t y) {
+				if (y >> 4 != Height) {
+					Height = y >> 4;
+					for (int32_t column = 0; column < 4; ++column)
+						Bricks[size_t(column)] = Volume.Find(
+							TerrainBrickOf(Low[0] + (column & 1), y, Low[1] + (column >> 1))
+						);
+				}
+				std::array<float, 4> four{};
+				for (int32_t column = 0; column < 4; ++column) {
+					const TerrainBrick *const brick = Bricks[size_t(column)];
+					const size_t corner = TerrainCornerOf(Low[0] + (column & 1), y, Low[1] + (column >> 1));
+					four[size_t(column)] =
+						(brick != nullptr ? float(brick->Distance[corner]) : 127.0f) / TERRAIN_DISTANCE_STEPS;
+				}
+				return four;
+			}
+			float Mix(const std::array<float, 4> &four) const {
+				return std::lerp(
+					std::lerp(four[0], four[1], Part[0]), std::lerp(four[2], four[3], Part[0]), Part[1]
+				);
+			}
+			float At(int32_t y) {
+				return Mix(Corners(y));
+			}
+		};
+	}
+
+	bool PaintedWaterAt(
+		const TerrainSnapshot &water, const std::array<double, 3> &place, PaintedWaterSpan &out
+	) {
+		if (water.Volume == nullptr || water.Volume->Empty()) return false;
+		const double voxel = water.VoxelSize;
+		const std::array<double, 3> at{place[0] / voxel, place[1] / voxel, place[2] / voxel};
+		if (!InReach(at[0], at[2]) || !(std::abs(at[1]) < double(1 << 27))) return false;
+		const std::array<int32_t, 2> low{int32_t(std::floor(at[0])), int32_t(std::floor(at[2]))};
+		// The heights of the bricks round the line. Between two of them is air.
+		static thread_local std::vector<int32_t> bands;
+		bands.clear();
+		for (int32_t x = low[0] >> 4; x <= (low[0] + 1) >> 4; ++x)
+			for (int32_t z = low[1] >> 4; z <= (low[1] + 1) >> 4; ++z)
+				water.Volume->Column(x, z, bands);
+		if (bands.empty()) return false;
+		const auto [lowest, highest] = std::ranges::minmax(bands);
+		const int32_t first = lowest * TERRAIN_BRICK - 1, last = (highest + 1) * TERRAIN_BRICK;
+
+		WaterLine line{*water.Volume, low, {float(at[0] - low[0]), float(at[2] - low[1])}};
+		const double start = std::clamp(at[1], double(first), double(last));
+		int32_t y = std::min(int32_t(std::floor(start)), last - 1);
+		const float under = line.At(y), over = line.At(y + 1);
+		if (std::lerp(under, over, float(start - y)) < 0.0f) {
+			// In water: up to its top. The corner over the place may be out of it already.
+			if (over < 0.0f)
+				for (++y; y < last && line.At(y + 1) < 0.0f;)
+					++y;
+		} else {
+			while (y >= first && line.At(y) >= 0.0f)
+				--y;
+			if (y < first) return false;
+		}
+		const std::array<float, 4> inside = line.Corners(y), outside = line.Corners(y + 1);
+		const float below = line.Mix(inside), above = line.Mix(outside);
+		const float up = std::clamp(below / (below - above), 0.0f, 1.0f);
+		std::array<float, 4> top{};
+		for (size_t corner = 0; corner < 4; ++corner)
+			top[corner] = std::lerp(inside[corner], outside[corner], up);
+		out.Top = (double(y) + up) * voxel;
+		// The slope of the field, which points out of the water.
+		out.Normal = core::Vector3{
+			std::lerp(top[1] - top[0], top[3] - top[2], line.Part[1]),
+			above - below,
+			std::lerp(top[2] - top[0], top[3] - top[1], line.Part[0])
+		}.Unit();
+		while (y >= first && line.At(y) < 0.0f)
+			--y;
+		const float dry = line.At(y), wet = line.At(y + 1);
+		out.Bottom = (double(y) + std::clamp(dry / (dry - wet), 0.0f, 1.0f)) * voxel;
+		return out.Top > out.Bottom;
+	}
+
+	bool PaintedWaterBounds(
+		const TerrainSnapshot &water, std::array<double, 3> &low, std::array<double, 3> &high
+	) {
+		if (water.Volume == nullptr || water.Volume->Empty()) return false;
+		const std::span<const TerrainPlacedBrick> bricks = water.Volume->Bricks();
+		TerrainBrickKey least = bricks.front().Key, most = least;
+		for (const TerrainPlacedBrick &brick : bricks) {
+			least = {
+				std::min(least.X, brick.Key.X), std::min(least.Y, brick.Key.Y), std::min(least.Z, brick.Key.Z)
+			};
+			most = {
+				std::max(most.X, brick.Key.X), std::max(most.Y, brick.Key.Y), std::max(most.Z, brick.Key.Z)
+			};
+		}
+		const double side = double(water.VoxelSize) * TERRAIN_BRICK;
+		low = {least.X * side, least.Y * side, least.Z * side};
+		high = {(most.X + 1) * side, (most.Y + 1) * side, (most.Z + 1) * side};
+		return true;
+	}
+
 	uint64_t TerrainEditSignature(
 		const TerrainSnapshot &ground, const std::array<double, 2> &low, const std::array<double, 2> &high
 	) {
@@ -1044,7 +1266,9 @@ namespace engine::scene {
 		Classes::Computed(region, RegionBricksProperty());
 		TagDeclaredProperties(region, core::Name("Terrain"));
 		constexpr ecs::PropertyDoc REGION_DOCS[] = {
-			{"Bricks", "The edited ground of one cube, 32 voxels a side, packed as text for a saved file."},
+			{"Bricks",
+			 "The edited ground or painted water of one cube, 32 voxels a side, packed as text for a saved "
+			 "file."},
 		};
 		Classes::Document(region, REGION_DOCS);
 
