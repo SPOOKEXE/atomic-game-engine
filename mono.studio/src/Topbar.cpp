@@ -360,6 +360,7 @@ namespace studio {
 		toggle("Windows", "Render", "Material Preview", &ShowMaterialPreview);
 		toggle("Windows", "Render", "Material Graph", &ShowMaterialGraph);
 		toggle("Windows", "Render", "Strand Editor", &ShowStrandEditor);
+		toggle("Windows", "Render", "Biome Editor", &ShowBiomeEditor);
 		toggle("Windows", "Render", "Effect Timeline", &ShowEffectTimeline);
 
 		toggle("Windows", "Engine", "DataStore Config", &ShowDataStores);

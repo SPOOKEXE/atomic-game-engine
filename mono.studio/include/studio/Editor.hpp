@@ -1137,6 +1137,7 @@ namespace studio {
 		friend struct RecoveryProbe;
 		friend struct VegetationPanelProbe;
 		friend struct StrandEditorProbe;
+		friend struct BiomeEditorProbe;
 		friend struct StreamingPanelProbe;
 		friend struct FactoryPluginProbe;
 		friend struct ViewportGuiControlsProbe;
@@ -1643,6 +1644,12 @@ namespace studio {
 		void OpenStrandEditor();
 		// Renders its picture into the preview slot and captures it.
 		bool RenderStrandPreviewSlot();
+		// The same for the window that mixes biomes: `src/BiomeEditor.hpp`.
+		//@{
+		void DrawBiomeEditor();
+		void OpenBiomeEditor();
+		bool RenderBiomePreviewSlot();
+		//@}
 		// Chooses the focused viewport's preview locale from `locales` or by name.
 		// Answers whether it changed.
 		bool DrawLocalePicker(const char *label, const std::vector<std::string> &locales);
@@ -7050,6 +7057,7 @@ namespace studio {
 		bool ShowStreamingCells = false;
 		bool ShowVegetation = false;
 		bool ShowStrandEditor = false;
+		bool ShowBiomeEditor = false;
 		bool ShowPhysicsSettings = false;
 		bool ShowSurfaceMasks = false;
 		bool ShowCdn = false;

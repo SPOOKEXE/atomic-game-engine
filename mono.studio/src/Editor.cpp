@@ -2736,7 +2736,7 @@ namespace studio {
 		GatherOpenPanels();
 
 		if (!PreviewWanted.empty() || ProceduralPreviewWanted || MaterialPreviewWanted ||
-			State->Vegetation.PictureWanted || State->Strands.PictureWanted) {
+			State->Vegetation.PictureWanted || State->Strands.PictureWanted || State->Biomes.PictureWanted) {
 			Candidates.push_back(PreviewSlot());
 		}
 
@@ -2808,6 +2808,7 @@ namespace studio {
 			if (MaterialPreviewWanted && RenderMaterialPreviewSlot()) return;
 			if (RenderVegetationPreviewSlot()) return;
 			if (RenderStrandPreviewSlot()) return;
+			if (RenderBiomePreviewSlot()) return;
 			if (RenderPreviewSlot()) {
 				PreviewWanted.clear();
 				return;

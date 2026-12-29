@@ -1336,6 +1336,9 @@ namespace studio {
 			if (Selection.size() == 1 && primaryClass == engine::scene::MaterialClass() &&
 				CoatOf(store, *primary) && ImGui::Button("Edit strands"))
 				OpenStrandEditor();
+			if (Selection.size() == 1 && primaryClass == engine::scene::MaterialClass() &&
+				engine::scene::ScatterOf(store, *primary) && ImGui::Button("Edit biomes"))
+				OpenBiomeEditor();
 
 			// A material graph's document is edited like a shader's source.
 			if (Selection.size() == 1 && oneClass &&

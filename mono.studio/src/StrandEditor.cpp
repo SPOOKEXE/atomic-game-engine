@@ -2,18 +2,12 @@
 
 #include "EditorState.hpp"
 #include "PartMaterials.hpp"
+#include "SliderBoard.hpp"
 
-#include <engine/assets/Builtin.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/Renderer.hpp>
-#include <engine/render/View.hpp>
-#include <engine/render/capture/SceneTextures.hpp>
-#include <engine/render/resources/ShaderAssembly.hpp>
-#include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/DrawInstance.hpp>
-#include <engine/scene/content/StockShaders.hpp>
-#include <engine/scene/materials/MaterialLayers.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/ui/Metrics.hpp>
@@ -21,7 +15,6 @@
 #include <engine/world/Universe.hpp>
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <functional>
 #include <numbers>
@@ -40,13 +33,6 @@ namespace studio {
 		using engine::scene::StrandField;
 		using engine::scene::StrandStyle;
 
-		// Who owns the picture's meshes, shader and captures in the renderer.
-		const Name STRAND_OWNER("studio.strand-editor");
-		const Name STRAND_SHADER("studio.strand-editor/coat");
-		constexpr uint32_t STRAND_PICTURE = 512;
-		// Frames a capture waits after the last, so the draw data that shows the older one
-		// has retired.
-		constexpr uint32_t STRAND_SPACING = 4;
 		// The widest a strand may be, which is the edge of the side view.
 		constexpr float WIDEST = 1.5f;
 
@@ -100,92 +86,78 @@ namespace studio {
 			draw.AddRect(from, to, ImGui::GetColorU32(ImGuiCol_Border));
 		}
 
-		// One slider that answers whether it moved, with its help on hover.
-		bool StrandSlider(
-			const char *label, float &value, float least, float most, const char *format, const char *help
-		) {
-			// Numbers with a wide range are set by their share and not by their distance.
-			const bool wide = least > 0.0f && most / least > 30.0f;
-			const bool moved = ImGui::SliderFloat(
-				label,
-				&value,
-				least,
-				most,
-				format,
-				ImGuiSliderFlags_AlwaysClamp | (wide ? ImGuiSliderFlags_Logarithmic : ImGuiSliderFlags_None)
-			);
-			ImGui::SetItemTooltip("%s", help);
-			return moved;
-		}
-
 		// The numbers beside the style that say how far the layers stand apart.
-		void DrawLayerSpacing(StrandCoat &coat) {
-			StrandSlider(
+		void DrawLayerSpacing(StrandCoat &coat, const StrandCoat &usual) {
+			(void)BarSlider(
+				"##height",
 				"Coat height",
 				coat.Height,
 				0.002f,
 				1.0f,
+				usual.Height,
 				"%.3f",
 				"How far the outermost layer stands off, in sizes"
 			);
-			float gap = coat.Height * coat.Size / std::max(coat.Style.Layers, 1.0f) * 1000.0f;
-			if (StrandSlider(
+			const auto between = [](const StrandCoat &of) {
+				return of.Height * of.Size / std::max(of.Style.Layers, 1.0f) * 1000.0f;
+			};
+			float gap = between(coat);
+			if (BarSlider(
+					"##gap",
 					"Layer gap",
 					gap,
 					0.05f,
 					100.0f,
+					between(usual),
 					"%.2f mm",
 					"The mean distance of two layers. Moves the coat height"
 				))
 				coat.Height =
 					std::clamp(gap / 1000.0f * coat.Style.Layers / std::max(coat.Size, 1e-3f), 0.002f, 1.0f);
-			StrandSlider("Size", coat.Size, 0.02f, 20.0f, "%.2f m", "What the shares above are of");
+			(void)BarSlider(
+				"##size",
+				"Size",
+				coat.Size,
+				0.02f,
+				20.0f,
+				usual.Size,
+				"%.2f m",
+				"What the shares above are of"
+			);
 		}
 
 		void DrawStrandSliders(StrandCoat &coat) {
-			const std::span<const StrandField> fields = engine::scene::StrandFields();
-			for (size_t at = 0; at < fields.size();) {
-				size_t end = at;
-				while (end < fields.size() && fields[end].Group == fields[at].Group)
-					++end;
-				const std::string group(fields[at].Group);
-				const bool open = ImGui::CollapsingHeader(group.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
-				for (; at < end; ++at) {
-					if (!open) continue;
-					const StrandField &field = fields[at];
-					const std::span<float> value = engine::scene::StrandValue(coat.Style, field);
-					const std::string label = std::string(field.Label) + "###" + std::string(field.Key);
-					const std::string help(field.Help);
-					if (field.Count == 3) {
-						ImGui::ColorEdit3(
-							label.c_str(), value.data(), ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR
-						);
-						ImGui::SetItemTooltip("%s", help.c_str());
-						for (float &channel : value)
-							channel = std::clamp(channel, field.Least, field.Most);
-					} else {
-						StrandSlider(
-							label.c_str(),
-							value[0],
-							field.Least,
-							field.Most,
-							field.Key == "layers" ? "%.0f" : "%.2f",
-							help.c_str()
-						);
-						if (field.Key == "layers") value[0] = std::round(value[0]);
-					}
-				}
-				if (!open) continue;
-				if (group == "Layers") DrawLayerSpacing(coat);
-				if (group == "Lie") {
-					StrandSlider("Droop", coat.Droop, 0.0f, 2.0f, "%.2f", "How far strands lean down");
-					StrandSlider("Wind", coat.Wind, 0.0f, 2.0f, "%.2f", "How far they lean with the wind");
-				}
-			}
-		}
-
-		uint64_t StrandKey(uint64_t key, float value) {
-			return (key ^ std::bit_cast<uint32_t>(value)) * 0x9e3779b97f4a7c15ull;
+			static const StrandCoat USUAL;
+			StrandStyle usual;
+			SliderBoard board;
+			board.Fields = engine::scene::StrandFields();
+			board.Values = engine::scene::StyleValues(coat.Style);
+			board.Usual = engine::scene::StyleValues(usual);
+			board.More = [&](std::string_view group) {
+				if (group == "Layers") DrawLayerSpacing(coat, USUAL);
+				if (group != "Lie") return;
+				(void)BarSlider(
+					"##droop",
+					"Droop",
+					coat.Droop,
+					0.0f,
+					2.0f,
+					USUAL.Droop,
+					"%.2f",
+					"How far strands lean down"
+				);
+				(void)BarSlider(
+					"##wind",
+					"Wind",
+					coat.Wind,
+					0.0f,
+					2.0f,
+					USUAL.Wind,
+					"%.2f",
+					"How far they lean with the wind"
+				);
+			};
+			(void)DrawSliderBoard(board);
 		}
 	}
 
@@ -461,26 +433,11 @@ namespace studio {
 			ImGui::GetContentRegionAvail().x,
 			ImGui::GetContentRegionAvail().y - ImGui::GetTextLineHeightWithSpacing()
 		);
-		if (panel.PictureHandle != nullptr && side > 8.0f) {
-			ImGui::Image(ImTextureRef(panel.PictureHandle), {side, side});
-			ImGui::SetCursorScreenPos(ImGui::GetItemRectMin());
-			ImGui::InvisibleButton("##picture", {side, side});
-			if (ImGui::IsItemActive()) {
-				panel.Orbit -= ImGui::GetIO().MouseDelta.x * 0.01f;
-				panel.Tip = std::clamp(panel.Tip + ImGui::GetIO().MouseDelta.y * 0.01f, -1.3f, 1.3f);
-			}
-			if (ImGui::IsItemHovered() && ImGui::GetIO().MouseWheel != 0.0f)
-				panel.Near =
-					std::clamp(panel.Near * std::exp2(ImGui::GetIO().MouseWheel * 0.25f), 0.05f, 8.0f);
-			ImGui::Text(
-				"%llu triangles in %u draws",
-				static_cast<unsigned long long>(panel.Triangles),
-				panel.DrawCalls
-			);
-			ImGui::SetItemTooltip("The picture takes as many layers as its size on screen needs");
-		} else if (side > 8.0f) {
-			ImGui::Dummy({side, side});
-		}
+		panel.ShowPicture(side);
+		ImGui::Text(
+			"%llu triangles in %u draws", static_cast<unsigned long long>(panel.Triangles), panel.DrawCalls
+		);
+		ImGui::SetItemTooltip("The picture takes as many layers as its size on screen needs");
 		if (!panel.ShaderError.empty()) {
 			ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::WarningColour());
 			ImGui::TextWrapped("%s", panel.ShaderError.c_str());
@@ -491,30 +448,26 @@ namespace studio {
 
 		// --- sliders ------------------------------------------------------------
 		ImGui::BeginChild("numbers", {0.0f, 0.0f}, ImGuiChildFlags_None);
-		ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.58f);
 		DrawStrandSliders(panel.Draft);
-		ImGui::PopItemWidth();
 		ImGui::EndChild();
 		ImGui::End();
 
 		// --- write --------------------------------------------------------------
 		panel.KeepPiece();
 		uint64_t key = uint64_t(panel.Shape) * 31 + uint64_t(panel.Piece) + 1;
-		for (const float value :
-			 {panel.Orbit, panel.Tip, panel.Near, panel.Colour.R, panel.Colour.G, panel.Colour.B})
-			key = StrandKey(key, value);
+		for (const float value : {panel.Colour.R, panel.Colour.G, panel.Colour.B})
+			key = ShellPicture::Fold(key, value);
 		const auto fold = [&key](const StrandCoat &coat) {
 			for (const StrandField &field : engine::scene::StrandFields())
 				for (const float value : engine::scene::StrandValue(coat.Style, field))
-					key = StrandKey(key, value);
+					key = ShellPicture::Fold(key, value);
 			for (const float value : {coat.Size, coat.Height, coat.Droop, coat.Wind})
-				key = StrandKey(key, value);
+				key = ShellPicture::Fold(key, value);
 		};
 		fold(panel.Draft);
 		for (const StrandCoat &coat : panel.Head)
 			fold(coat);
-		panel.PictureKey = key;
-		panel.PictureWanted = panel.ShaderError.empty() && key != panel.Pictured;
+		panel.Want(key);
 
 		// A drag is one edit, written when it is let go.
 		if (!edit && editable && held && panel.Material == chosen && panel.Draft != *held &&
@@ -538,50 +491,18 @@ namespace studio {
 	bool Editor::RenderStrandPreviewSlot() {
 		using namespace engine;
 		StrandEditorPanel &panel = State->Strands;
-		if (!panel.PictureWanted || Renderer.Backend().Device == nullptr || panel.PictureAge < STRAND_SPACING)
-			return false;
+		if (Renderer.Backend().Device == nullptr || !panel.PictureWanted) return false;
 		ENGINE_PROFILE_CAT("strand preview", core::ProfileCategory::Render);
-		// Compiled here rather than by a world, because no part of any world wears it.
-		if (!panel.ShaderTried) {
-			panel.ShaderTried = true;
-			const auto modules = [](std::string_view module) -> std::optional<std::string> {
-				if (const auto text = scene::StockShaderModule(module)) return std::string(*text);
-				return std::nullopt;
-			};
-			const render::ShaderAssembly assembled = render::AssembleShader(
-				STRAND_SHADER.Text(), scene::StockSurfaceShader(COAT_SHADER).value_or(""), modules
-			);
-			panel.ShaderError = assembled.Error;
-			const auto words = [&](const std::string &text, render::ShaderStage stage) {
-				if (text.empty() || !panel.ShaderError.empty()) return std::vector<uint32_t>{};
-				auto compiled = MaterialPreviewCompiler.Compile(text, stage, STRAND_SHADER.Text());
-				if (compiled.Failed) panel.ShaderError = compiled.Error;
-				return std::move(compiled.SpirV);
-			};
-			std::vector<std::vector<uint32_t>> vertex;
-			for (const std::string &stage : assembled.Vertex)
-				vertex.push_back(words(stage, render::ShaderStage::Vertex));
-			const auto forward = words(assembled.Forward, render::ShaderStage::Fragment);
-			const auto gbuffer = words(assembled.GBuffer, render::ShaderStage::Fragment);
-			if (panel.ShaderError.empty() &&
-				!Renderer.AddMaterialShader(
-					STRAND_SHADER, forward, STRAND_OWNER, gbuffer, vertex, assembled.Shells
-				))
-				panel.ShaderError = "the renderer refused the coat's shader";
-			if (!panel.ShaderError.empty()) return false;
-		}
-		static const Name BALL("studio.strand-editor/ball"), BLOCK("studio.strand-editor/block"),
-			JAW("studio.strand-editor/jaw");
-		const auto pieceMesh = [](size_t index) {
-			return Name("studio.strand-editor/head" + std::to_string(index));
+		const bool first = !panel.MeshesAdded;
+		if (!panel.Ready(Renderer, MaterialPreviewCompiler)) return false;
+		const Name jaw = panel.PictureName("jaw");
+		const auto pieceMesh = [&panel](size_t index) {
+			return panel.PictureName("head" + std::to_string(index));
 		};
-		if (!panel.MeshesAdded) {
-			(void)Renderer.AddMesh(BALL, assets::MakeBuiltin(assets::BuiltinMesh::Sphere), STRAND_OWNER);
-			(void)Renderer.AddMesh(BLOCK, assets::MakeBuiltin(assets::BuiltinMesh::Cube), STRAND_OWNER);
+		if (first) {
 			for (size_t index = 0; index < HEAD_PIECES; ++index)
-				(void)Renderer.AddMesh(pieceMesh(index), HeadShapes()[index].Mesh, STRAND_OWNER);
-			(void)Renderer.AddTexture(JAW, HeadStubbleMap(), STRAND_OWNER);
-			panel.MeshesAdded = true;
+				(void)Renderer.AddMesh(pieceMesh(index), HeadShapes()[index].Mesh, panel.PictureOwner);
+			(void)Renderer.AddTexture(jaw, HeadStubbleMap(), panel.PictureOwner);
 		}
 		if (LastPostProcessShader.IsValid()) {
 			Renderer.ClearPostProcessShader();
@@ -589,16 +510,18 @@ namespace studio {
 		}
 
 		// Texture slot 1 is the shader's `strand`.
-		const auto wearing = [](const StrandCoat &coat,
-								Name mesh,
-								const Vector3 &half,
-								const Vector3 &middle,
-								const Color3 &colour) {
+		const auto wearing = [&panel](
+								 const StrandCoat &coat,
+								 Name mesh,
+								 const Vector3 &half,
+								 const Vector3 &middle,
+								 const Color3 &colour
+							 ) {
 			scene::DrawInstance instance;
 			instance.Mesh = mesh;
 			instance.HalfExtent = half;
 			instance.Frame = core::CFrame(middle);
-			instance.Shader = STRAND_SHADER;
+			instance.Shader = panel.PictureShader;
 			instance.Tint = colour;
 			instance.MaterialTexture1 = Name(scene::FormatStrandStyle(coat.Style));
 			PutCoatValues(coat, instance.MaterialParameters, instance.MaterialParameterMask);
@@ -617,14 +540,14 @@ namespace studio {
 					(high + low) * 0.5f,
 					FindCoatPreset(shape.Preset)->Colour
 				));
-				if (index == size_t(HeadPiece::Stubble)) rows.back().MaterialTexture0 = JAW;
+				if (index == size_t(HeadPiece::Stubble)) rows.back().MaterialTexture0 = jaw;
 			}
 		} else {
 			// A coat is judged on something a few of its sizes across.
 			const float half = panel.Draft.Size;
 			rows.push_back(wearing(
 				panel.Draft,
-				panel.Shape == StrandShape::Ball ? BALL : BLOCK,
+				panel.PictureName(panel.Shape == StrandShape::Ball ? "ball" : "block"),
 				{half, half, half},
 				{},
 				panel.Colour
@@ -632,44 +555,7 @@ namespace studio {
 		}
 		const float radius =
 			panel.Shape == StrandShape::Head ? 1.55f : panel.Draft.Size * (1.0f + panel.Draft.Height);
-
-		scene::Camera camera;
-		camera.FieldOfViewRadians = 0.6109f;
-		const float away = radius / std::tan(camera.FieldOfViewRadians * 0.5f) * 1.08f;
-		// Coming nearer goes to the skin and not into it.
-		const float distance = radius * 0.75f + std::max(away - radius * 0.75f, 0.0f) / panel.Near;
-		camera.NearPlane = std::max(0.002f, radius * 0.01f);
-		camera.FarPlane = radius * 200.0f;
-		const Vector3 direction{
-			std::sin(panel.Orbit) * std::cos(panel.Tip),
-			std::sin(panel.Tip),
-			std::cos(panel.Orbit) * std::cos(panel.Tip)
-		};
-		render::SceneTarget target;
-		target.Width = target.Height = STRAND_PICTURE;
-		render::View view;
-		view.Camera = camera;
-		view.CameraFrame = core::CFrame::LookAt(direction * distance, {});
-		view.Instances = rows;
-		view.Target = &target;
-		view.Slot = PreviewSlot();
-		view.WorldName = STRAND_OWNER;
-		view.ContentOwner = STRAND_OWNER;
-		const auto drawn =
-			Renderer.Render(std::span<const render::View>(&view, 1), Overlay, nullptr, true, &Interface);
-		panel.DrawCalls = drawn.DrawCalls;
-		panel.Triangles = drawn.Triangles;
-
-		const int next = panel.PictureShown == 0 ? 1 : 0;
-		if (!panel.Pictures[next].IsValid())
-			panel.Pictures[next] = Name("studio.strand-editor/picture" + std::to_string(next));
-		if (render::CaptureSceneTexture(Renderer, PreviewSlot(), panel.Pictures[next]))
-			if (void *const handle = Renderer.TextureHandle(panel.Pictures[next]); handle != nullptr) {
-				panel.PictureHandle = handle;
-				panel.PictureShown = next;
-				panel.Pictured = panel.PictureKey;
-			}
-		panel.PictureAge = 0;
+		panel.Capture(Renderer, Overlay, Interface, PreviewSlot(), rows, radius);
 		return true;
 	}
 }

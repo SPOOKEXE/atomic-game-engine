@@ -1,7 +1,6 @@
 #include "StrandCoats.hpp"
 
-#include "PartMaterials.hpp"
-#include "RecordedWrite.hpp"
+#include "StyledMaterials.hpp"
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -42,11 +41,16 @@ namespace studio {
 			return (row.ParameterMask >> at & 1u) != 0 ? row.Parameters[at] : parameter->Default[part];
 		}
 
-		PropertyValue NameOf(std::string_view text) {
-			PropertyValue value;
-			value.Type = PropertyType::Name;
-			value.Name = Name(text);
-			return value;
+		StyledMaterial LookOf(const StrandCoat &coat, const char *description) {
+			StyledMaterial look;
+			look.Shader = COAT_SHADER;
+			look.Slot = 1;
+			look.Text = engine::scene::FormatStrandStyle(coat.Style);
+			look.Put = [coat](std::span<float, 16> values, uint16_t &mask) {
+				PutCoatValues(coat, values, mask);
+			};
+			look.Description = description;
+			return look;
 		}
 
 		StrandCoat CoatFrom(std::string_view style, float size, float height, float droop, float wind) {
@@ -236,24 +240,7 @@ namespace studio {
 		const StrandCoat &coat,
 		CommandLog &commands
 	) {
-		const auto *const row = store.Alive(material) ? store.Get<MaterialRef>(material) : nullptr;
-		if (row == nullptr) return false;
-		engine::scene::SurfaceAppearance values;
-		// Numbers of another shader mean something else in this one.
-		if (row->Shader.Text() == COAT_SHADER) {
-			std::ranges::copy(row->Parameters, std::begin(values.MaterialParameters));
-			values.MaterialParameterMask = row->ParameterMask;
-		}
-		PutCoatValues(coat, values.MaterialParameters, values.MaterialParameterMask);
-		PropertyValue numbers;
-		numbers.Type = PropertyType::String;
-		numbers.String = engine::scene::FormatMaterialParameters(values);
-		const auto write = [&](std::string_view name, const PropertyValue &value) {
-			return WriteRecorded(store, world, material, name, value, "Edit a coat of strands", commands);
-		};
-		bool changed = write("Shader", NameOf(COAT_SHADER));
-		changed = write("Parameters", numbers) || changed;
-		return write("MaterialTexture1", NameOf(engine::scene::FormatStrandStyle(coat.Style))) || changed;
+		return WriteStyledMaterial(store, world, material, LookOf(coat, "Edit a coat of strands"), commands);
 	}
 
 	Entity CreateCoat(
@@ -265,31 +252,9 @@ namespace studio {
 		CommandLog &commands,
 		Name map
 	) {
-		const PartMaterialsFolder folder = EnsurePartMaterialsFolder(store);
-		if (folder.Folder == NULL_ENTITY) return NULL_ENTITY;
-		std::string label = name;
-		for (size_t suffix = 2; store.FindFirstChild(folder.Folder, label) != NULL_ENTITY; ++suffix)
-			label = name + " " + std::to_string(suffix);
-		const Entity material = store.CreateInstance(engine::scene::MaterialClass(), label);
-		if (material == NULL_ENTITY) return NULL_ENTITY;
-		MaterialRef row;
-		row.Shader = Name(COAT_SHADER);
-		PutCoatValues(coat, row.Parameters, row.ParameterMask);
-		row.MaterialTexture0 = map;
-		row.MaterialTexture1 = Name(engine::scene::FormatStrandStyle(coat.Style));
-		store.Set(material, row);
-		(void)store.SetParent(material, folder.Folder);
-		// A new folder's record already holds the Material.
-		(void)commands.Track(world, material);
-		commands.RecordCreate(store, world, folder.Created ? folder.Folder : material, "New coat of strands");
-		PropertyValue worn;
-		worn.Type = PropertyType::Reference;
-		worn.Reference = material;
-		for (const Entity part : parts)
-			(void)WriteRecorded(
-				store, world, part, "MaterialInstance", worn, "Wear a coat of strands", commands
-			);
-		return material;
+		StyledMaterial look = LookOf(coat, "New coat of strands");
+		look.Other = map;
+		return CreateStyledMaterial(store, world, name, look, parts, commands);
 	}
 
 	std::span<const CoatPreset> CoatPresets() {

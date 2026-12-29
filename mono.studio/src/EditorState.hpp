@@ -12,6 +12,7 @@
 // @tier L13 · client
 
 #include "AssetImport.hpp"
+#include "BiomeEditor.hpp"
 #include "ClippedRows.hpp"
 #include "ComponentPanelLayout.hpp"
 #include "ContentProcessing.hpp"
@@ -335,6 +336,7 @@ namespace studio {
 
 		VegetationPanel Vegetation;
 		StrandEditorPanel Strands;
+		BiomeEditorPanel Biomes;
 		PhysicsSettingsPanel PhysicsSettings;
 		SurfaceMaskPanel SurfaceMasks;
 		// The document the Render Pipeline panel edits. Its canvas is drawn by

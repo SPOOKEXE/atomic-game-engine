@@ -5,6 +5,7 @@
 //
 // @tier L12 · client
 
+#include "ShellPicture.hpp"
 #include "StrandCoats.hpp"
 
 #include <engine/core/Name.hpp>
@@ -19,7 +20,9 @@
 namespace studio {
 	enum class StrandShape : uint8_t { Ball, Block, Head };
 
-	struct StrandEditorPanel {
+	struct StrandEditorPanel : ShellPicture {
+		StrandEditorPanel() : ShellPicture("studio.strand-editor", COAT_SHADER, 0.35f, 0.12f) {}
+
 		// The Material whose coat is edited, or null while the coat belongs to nobody yet.
 		engine::ecs::Entity Material;
 		engine::world::WorldId World;
@@ -33,26 +36,6 @@ namespace studio {
 		std::array<StrandCoat, HEAD_PIECES> Head = StartingHead();
 		HeadPiece Piece = HeadPiece::Hair;
 		std::string Status;
-
-		// Radians the picture is turned and tipped, and how near it is.
-		float Orbit = 0.35f;
-		float Tip = 0.12f;
-		float Near = 1.0f;
-
-		// Whether the preview slot has something new to draw, and what it drew last.
-		bool PictureWanted = false;
-		uint64_t PictureKey = 0;
-		uint64_t Pictured = 0;
-		uint32_t DrawCalls = 0;
-		uint64_t Triangles = 0;
-		// Two captures, so the one on screen is never the one being replaced.
-		std::array<engine::core::Name, 2> Pictures{};
-		int PictureShown = -1;
-		void *PictureHandle = nullptr;
-		uint32_t PictureAge = 0;
-		bool ShaderTried = false;
-		bool MeshesAdded = false;
-		std::string ShaderError;
 
 		// Each piece of the head with the preset it is made for.
 		static std::array<StrandCoat, HEAD_PIECES> StartingHead();
