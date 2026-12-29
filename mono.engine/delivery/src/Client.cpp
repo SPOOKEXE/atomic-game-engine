@@ -224,7 +224,7 @@ namespace engine::delivery {
 
 			bool Knows(std::string_view name) const override {
 				if (assets::IsPackagedName(name))
-					return assets::FindPackaged(Config.Packaged, name, Config.Profile).has_value();
+					return assets::HasPackaged(Config.Packaged, name, Config.Profile);
 				return Known && FindFor(std::string(name)) != nullptr;
 			}
 
