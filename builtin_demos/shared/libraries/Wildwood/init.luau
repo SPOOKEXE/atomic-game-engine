@@ -215,10 +215,10 @@ local RECIPES: { [string]: Recipe } = {
 		Placement = { Abundance = 0.17 },
 	},
 	["Bulrush"] = {
-		Size = { Height = 1.2 },
+		Size = { Height = 1.05 },
 		Leaves = { LeafColor = "#40592a", LeafAccent = "#6b7a3a" },
 		Flowers = { PetalColor = "#3b2415", PetalAccent = "#4a2f1c" },
-		Placement = { Abundance = 1.8, PatchSize = 9, PatchStrength = 1 },
+		Placement = { Abundance = 1.2, PatchSize = 9, PatchStrength = 1 },
 	},
 }
 

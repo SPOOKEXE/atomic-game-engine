@@ -329,7 +329,7 @@ function WildScout.Nature(land: Land): { [string]: View }
 		WildScout.Clear(land, WildScout.View(land, "Beech hall", deep, 1.7, WildScout.Outlook(land, deep, 2, 400), 2)),
 		WildScout.Clear(land, WildScout.View(land, "Forest floor", deep, 0.7, -deep.Down, -7)),
 		WildScout.Clear(land, WildScout.View(land, "Wooded slope", steep, 1.7, Vector3.new(-steep.Down.Z, 0, steep.Down.X), 3)),
-		{ Name = "Creek", Eye = Vector3.new(bank.X, 1.5, bank.Z), Aim = Vector3.new(bed.X, land.Height(bed.X, bed.Z) + 0.4, bed.Z) },
+		{ Name = "Creek", Eye = Vector3.new(bank.X, 2.4, bank.Z), Aim = Vector3.new(bed.X, land.Height(bed.X, bed.Z) + 0.4, bed.Z) },
 		WildScout.View(land, "Shore", sand, 1.9, beachWay(sand, toSea), -1),
 	} :: { View } do
 		views[view.Name] = view

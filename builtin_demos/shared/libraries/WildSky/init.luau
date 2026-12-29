@@ -220,8 +220,8 @@ end
 type Key = { Height: number, Zenith: Color3, Horizon: Color3, Sun: Color3, Power: number, Sky: number }
 local KEYS: { Key } = {
 	{ Height = -0.3, Zenith = Color3.fromRGB(18, 27, 52), Horizon = Color3.fromRGB(42, 54, 80), Sun = Color3.fromRGB(255, 120, 60), Power = 0, Sky = 1.5 },
-	{ Height = -0.06, Zenith = Color3.fromRGB(44, 58, 98), Horizon = Color3.fromRGB(172, 128, 118), Sun = Color3.fromRGB(255, 130, 70), Power = 0, Sky = 1.9 },
-	{ Height = 0.05, Zenith = Color3.fromRGB(76, 104, 156), Horizon = Color3.fromRGB(234, 190, 150), Sun = Color3.fromRGB(255, 168, 98), Power = 1.6, Sky = 1.55 },
+	{ Height = -0.06, Zenith = Color3.fromRGB(44, 58, 98), Horizon = Color3.fromRGB(172, 128, 118), Sun = Color3.fromRGB(255, 130, 70), Power = 0, Sky = 3 },
+	{ Height = 0.05, Zenith = Color3.fromRGB(76, 104, 156), Horizon = Color3.fromRGB(234, 190, 150), Sun = Color3.fromRGB(255, 168, 98), Power = 1.6, Sky = 2 },
 	{ Height = 0.25, Zenith = Color3.fromRGB(78, 122, 184), Horizon = Color3.fromRGB(216, 214, 206), Sun = Color3.fromRGB(255, 216, 166), Power = 2.2, Sky = 1 },
 	{ Height = 0.55, Zenith = Color3.fromRGB(70, 122, 192), Horizon = Color3.fromRGB(194, 212, 226), Sun = Color3.fromRGB(255, 240, 216), Power = 2.35, Sky = 1 },
 	{ Height = 1, Zenith = Color3.fromRGB(60, 116, 190), Horizon = Color3.fromRGB(186, 208, 226), Sun = Color3.fromRGB(255, 247, 232), Power = 2.5, Sky = 1 },
@@ -301,7 +301,7 @@ function WildSky.Set(sky: Sky)
 	end
 	local power = key.Power * now.Sun * (1 - 0.86 * closed)
 	local dull = Color3.fromRGB(168, 174, 182)
-	local horizon, zenith = key.Horizon:Lerp(dull, closed * 0.85 * key.Sky), key.Zenith:Lerp(dull, closed * 0.8 * key.Sky)
+	local horizon, zenith = key.Horizon:Lerp(dull, closed * 0.85 * math.min(key.Sky, 1)), key.Zenith:Lerp(dull, closed * 0.8 * math.min(key.Sky, 1))
 
 	local rim = horizon
 
@@ -312,7 +312,8 @@ function WildSky.Set(sky: Sky)
 	-- The engine's sun fades with its height; this one keeps its strength down to the haze.
 	Lighting.Brightness = power / math.max(toSun.Y, 0.12)
 	Lighting.SunColor = linear(key.Sun):Lerp(Color3.new(1, 1, 1), closed)
-	local soft = key.Sky * (1 - 0.25 * closed)
+	-- Under a closed sky dusk is only dim.
+	local soft = (key.Sky + (math.min(key.Sky, 0.8) - key.Sky) * closed) * (1 - 0.25 * closed)
 	-- With the sun down the land has its light from the blue overhead and little from the red rim.
 	local blue = zenith:Lerp(Color3.new(0.5, 0.56, 0.7), 0.45)
 	horizon = horizon:Lerp(blue, smooth(0.2, -0.03, down.Y) * 0.85)
