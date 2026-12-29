@@ -24,7 +24,11 @@ target_link_libraries(componentdoc PRIVATE
 	Engine::inputactions
 	Engine::graph
 	Engine::script
-	Engine::replication)
+	Engine::replication
+
+	# Spells a property's default the way a game file does.
+	Engine::game
+	Vendor::json)
 target_compile_options(componentdoc PRIVATE ${MONO_COMPILE_OPTIONS})
 
 set_target_properties(componentdoc PROPERTIES
