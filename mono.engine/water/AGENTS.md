@@ -24,7 +24,7 @@ guide.
   a world-sized coordinate passed to a sine.
 - The height is a function of the settings, the seed, the place and `WaterSeconds`, which is
   the server's clock. A replica draws its own toward each word of the server and never sets
-  it back for less than `WATER_CLOCK_JUMP`. Refuse a time that counts from when a machine began.
+  it back for less than `world::CLOCK_JUMP_SECONDS`. Refuse a time that counts from when a machine began.
 - A splash is noted with that clock and a place in the world, and `SplashAt` tells the rest.
   Refuse a flash that lasts for a tick of whoever draws it.
 - Wind changes amplitudes. Refuse a wavelength, direction or phase that depends on

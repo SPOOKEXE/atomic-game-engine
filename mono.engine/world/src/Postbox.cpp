@@ -127,8 +127,8 @@ namespace engine::world {
 		 "many it has spent since the last barrier.",
 		 true},
 		{"world.AuthorityTick",
-		 "On a replica, the authority tick it last applied and its own simulated time then, which carry the "
-		 "server clock forward between messages.",
+		 "On a replica, the authority tick it last applied, its own simulated time then, and how far the "
+		 "server's Unix clock is ahead of that time, drawn to each message rather than set.",
 		 true},
 		{"world.FarPlace",
 		 "Where a row the origin left far behind is from the true zero, in double, so it is back to the bit "

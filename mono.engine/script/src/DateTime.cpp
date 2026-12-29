@@ -19,6 +19,7 @@ namespace engine::script {
 		if (replica != nullptr && replica->Active) {
 			const auto *server = store.Resource<world::ServerClock>();
 			const auto *tick = store.Resource<world::AuthorityTick>();
+			if (tick != nullptr && tick->UnixOffset != 0.0) return tick->UnixOffset + store.Time().Elapsed;
 			if (server != nullptr && tick != nullptr) {
 				return server->UnixAtTickZero + static_cast<double>(tick->Tick) * server->TickDelta +
 					   (store.Time().Elapsed - tick->LocalElapsed);

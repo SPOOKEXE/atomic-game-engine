@@ -145,10 +145,8 @@ namespace engine::water {
 	//
 	// Word of the authority comes a little early or late each time. Once the water step
 	// has run, a replica's clock is drawn toward it instead of set, so it never stops or
-	// runs back for that. Off by more than `WATER_CLOCK_JUMP` seconds, it is set.
+	// runs back for that. Off by more than `world::CLOCK_JUMP_SECONDS`, it is set.
 	[[nodiscard]] double WaterSeconds(const ecs::Store &store);
-
-	inline constexpr double WATER_CLOCK_JUMP = 0.5;
 
 	// Prepares every enabled body in `Workspace` at `seconds`. Reads the wind of
 	// the world's weather for each `WindSea`.

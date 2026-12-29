@@ -943,7 +943,7 @@ namespace engine::replication {
 		if (result == ApplyStatus::Ok && tickAvailable && carriesState) {
 			static const bool registered = (world::RegisterWallClockTypes(), true);
 			(void)registered;
-			store.SetResource(world::AuthorityTick{tick, store.Time().Elapsed});
+			world::HearAuthorityTick(store, tick);
 		}
 		if (carriesState) ShareArriving(store);
 

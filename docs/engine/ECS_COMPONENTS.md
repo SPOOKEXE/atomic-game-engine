@@ -643,7 +643,7 @@ state until v0.19.
 
 | component | size | align | save | raw | pad | wire | hidden | what it is for |
 |---|---|---|---|---|---|---|---|---|
-| `world.AuthorityTick` | 16 | 8 | yes | yes | . | . | yes | On a replica, the authority tick it last applied and its own simulated time then, which carry the server clock forward between messages. |
+| `world.AuthorityTick` | 24 | 8 | yes | yes | . | . | yes | On a replica, the authority tick it last applied, its own simulated time then, and how far the server's Unix clock is ahead of that time, drawn to each message rather than set. |
 | `world.BusBudget` | 8 | 4 | yes | yes | . | . | yes | Per-world singleton capping bus traffic: how many requests this world may make per tick, and how many it has spent since the last barrier. |
 | `world.FarPlace` | 40 | 8 | yes | . | . | . | . | Where a row the origin left far behind is from the true zero, in double, so it is back to the bit when the origin returns. Kept by a shift and never sent. |
 | `world.Inbox` | 24 | 8 | yes | . | . | . | yes | Per-world singleton holding what reached this world at the last barrier, sorted by sender and sequence, and replaced wholesale each barrier rather than appended to. |

@@ -370,6 +370,16 @@ TEST_CASE("the clock a script reads is the world's anchored clock, never the wal
 		MustRun(*runtime, R"(
 			assert(math.abs(workspace:GetServerTimeNow() - 1800000001.0) < 1e-3, tostring(workspace:GetServerTimeNow()))
 		)");
+
+		// The next message is a tick of the server behind, which is drawn to and not jumped to.
+		engine::world::HearAuthorityTick(store, 4);
+		for (int tick = 0; tick < 6; tick++)
+			store.AdvanceTick(1.0f / 60.0f);
+		engine::world::HearAuthorityTick(store, 3);
+		MustRun(*runtime, R"(
+			local now = workspace:GetServerTimeNow()
+			assert(now > 1800000001.08 and now < 1800000001.1, tostring(now))
+		)");
 	}
 }
 

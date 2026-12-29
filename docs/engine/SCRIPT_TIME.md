@@ -25,7 +25,9 @@ no replication traffic on a quiet world. A client's replica notes the server
 tick of each update it applies, with its own simulated time at that moment.
 On a client, `os.time()`, `DateTime.now()` and `workspace:GetServerTimeNow()`
 are the server's time at that tick plus the client's own simulated time since.
-So a client and its server name the same second, and the client's value keeps
+An update comes some ticks early or late, so the value is drawn to each one and
+not set: it runs at most a tenth faster or slower and does not go back. If it is
+off by more than half a second, it is set. So a client and its server name the same second, and the client's value keeps
 moving when no update arrives. A client keeps its own UTC offset, so local time
 on a client is the client's time zone.
 

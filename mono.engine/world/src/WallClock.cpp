@@ -61,6 +61,27 @@ namespace engine::world {
 		return std::max(0.0, since(authority->Tick) + (store.Time().Elapsed - authority->LocalElapsed));
 	}
 
+	double DrawnClock(double kept, double heard, double passed) {
+		constexpr double DRAWN_A_SECOND = 3.0, FASTEST = 0.1;
+		const double off = heard - kept;
+		// Time that ran back is a restored world, which follows nothing yet.
+		if (std::fabs(off) > CLOCK_JUMP_SECONDS || passed < 0.0) return heard;
+		const double step = std::min(passed, CLOCK_STEP_SECONDS);
+		return kept + std::clamp(off * DRAWN_A_SECOND * step, -FASTEST * step, FASTEST * step);
+	}
+
+	void HearAuthorityTick(ecs::Store &store, uint64_t tick) {
+		AuthorityTick heard{.Tick = tick, .LocalElapsed = store.Time().Elapsed};
+		if (const auto *clock = store.Resource<ServerClock>(); clock != nullptr && clock->TickDelta > 0.0) {
+			heard.UnixOffset =
+				clock->UnixAtTickZero + static_cast<double>(tick) * clock->TickDelta - heard.LocalElapsed;
+			if (const auto *last = store.Resource<AuthorityTick>(); last != nullptr && last->UnixOffset != 0.0)
+				heard.UnixOffset =
+					DrawnClock(last->UnixOffset, heard.UnixOffset, heard.LocalElapsed - last->LocalElapsed);
+		}
+		store.SetResource(heard);
+	}
+
 	double SampleUnixSeconds() {
 		const auto now = std::chrono::system_clock::now().time_since_epoch();
 		const auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();

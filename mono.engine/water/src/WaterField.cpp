@@ -744,13 +744,8 @@ namespace engine::water {
 			state.HasClock = false;
 			return;
 		}
-		// The share of what is missing that a tick makes good, and the most of its own length,
-		// so that water runs a tenth faster or slower at the most.
-		constexpr double DRAWN = 0.05, FASTEST = 0.1;
-		const double off = AuthorityLead(*authority, *clock) - state.ClockLead;
-		const double most = FASTEST * static_cast<double>(store.Time().Delta);
-		state.ClockLead +=
-			!state.HasClock || std::fabs(off) > WATER_CLOCK_JUMP ? off : std::clamp(off * DRAWN, -most, most);
+		const double lead = AuthorityLead(*authority, *clock);
+		state.ClockLead = state.HasClock ? world::DrawnClock(state.ClockLead, lead, store.Time().Delta) : lead;
 		state.HasClock = true;
 	}
 
