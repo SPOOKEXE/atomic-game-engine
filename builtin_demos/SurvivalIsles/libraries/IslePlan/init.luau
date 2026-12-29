@@ -860,24 +860,30 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 	-- From each door to the nearest road, and along the beach from shed to shed: a line in the grass that feet have worn.
 	local feet = Random.new(options.Seed + 5003)
 	local paved = #roads
-	local function path(from: Vector2, to: Vector2)
-		local along = to - from
-		if along.Magnitude < 3 then
+	-- `through` is where a gate stands open on the way: up to there it goes straight over its own lot.
+	local function path(from: Vector2, to: Vector2, through: Vector2?)
+		if (to - from).Magnitude < 3 then
+			return
+		end
+		local start = through or from
+		local along = to - start
+		if along.Magnitude < 1 then
+			table.insert(roads, { Points = { from, to }, Width = FOOT, Wear = 0.85 })
 			return
 		end
 		-- Nobody builds a bridge for a footpath.
 		for step = 0, along.Magnitude, 2 do
-			local at = from + along.Unit * step
+			local at = start + along.Unit * step
 			if land.Shore(at.X, at.Y) < 1.5 or land.Height(at.X, at.Y) < 0.5 then
 				return
 			end
 		end
 		local across = Vector2.new(-along.Y, along.X) * feet:NextNumber(-0.09, 0.09)
-		table.insert(roads, {
-			Points = round({ from, from:Lerp(to, 0.35) + across, from:Lerp(to, 0.7) + across * 0.6, to }, FOOT),
-			Width = FOOT,
-			Wear = 0.85,
-		})
+		local points = round({ start, start:Lerp(to, 0.35) + across, start:Lerp(to, 0.7) + across * 0.6, to }, FOOT)
+		if through ~= nil then
+			table.insert(points, 1, from)
+		end
+		table.insert(roads, { Points = points, Width = FOOT, Wear = 0.85 })
 	end
 	-- The place of a road that is nearest to a point, and its way there.
 	local function beside(point: Vector2): (Vector2?, number)
@@ -916,10 +922,12 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 			elseif building.Name == "Boathouse" then
 				table.insert(sheds, before(building, 0.5))
 			else
-				local sill = before(building, -1.5)
-				local road, far = beside(sill)
+				-- A fence stands on the edge of the lot and opens before the door.
+				local kind = kinds[building.Name]
+				local gate = before(building, kind.Footprint.Y / 2 - kind.Door.Position.Z + 0.6)
+				local road, far = beside(gate)
 				if road ~= nil and far < 16 then
-					path(sill, road)
+					path(before(building, -1.5), road, gate)
 				end
 			end
 		end
