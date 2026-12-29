@@ -808,6 +808,7 @@ namespace engine::ecs {
 
 	void ClearWorldWithoutClock(StoreState &state) {
 		state.LayoutRevision++;
+		state.RootLookups = {};
 		state.Tables.clear();
 		state.TableBySet.clear();
 

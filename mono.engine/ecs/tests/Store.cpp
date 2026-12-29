@@ -501,8 +501,23 @@ TEST_CASE("root lookups follow renames reparenting and destruction", "[ecs][stor
 	CHECK(store.FindFirstRoot("Service") == (second.Id < service.Id ? second : service));
 	store.DestroyInstance(service);
 	CHECK(store.FindFirstRoot("Service") == second);
+
+	// Component edits move rows between tables and leave the answer standing.
+	store.Set(second, ecs_test::Visual{});
+	CHECK(store.FindFirstRoot("Service") == second);
+	store.Remove<ecs_test::Visual>(second);
+	CHECK(store.FindFirstRoot("Service") == second);
+
+	// A promotion moves a handle and writes neither a name nor a parent.
+	const Entity predicted = store.CreatePredictedInstance(folder, "Guess");
+	CHECK(store.FindFirstRoot("Guess") == predicted);
+	const Entity authoritative{second.Id + 1000};
+	REQUIRE(store.Promote(predicted, authoritative));
+	CHECK(store.FindFirstRoot("Guess") == authoritative);
+
 	store.Clear();
 	CHECK(store.FindFirstRoot("Service") == NULL_ENTITY);
+	CHECK(store.FindFirstRoot("Guess") == NULL_ENTITY);
 }
 
 TEST_CASE("immediate mutable access records the write without escaping the type", "[ecs][store]") {

@@ -1270,15 +1270,19 @@ namespace engine::ecs {
 		// called has no root.
 		if (!wanted.IsValid() && !name.empty()) return NULL_ENTITY;
 
-		// Roots, handles and names all come from the layout and the name
-		// column, so a remembered answer holds while both epochs repeat. Only
-		// the owning thread reaches here: `Each` below requires it.
+		// Roots and their names come from the parent and name columns, so a
+		// remembered answer holds while both epochs repeat, whatever tables the
+		// rows move between: a caller that adds components as it goes asks this
+		// for every row of a large world. Only the owning thread reaches here:
+		// `Each` below requires it.
 		const ComponentId names = Components::Of<InstanceName>();
-		const bool cacheable = !ComponentMutationEscaped(names);
+		const ComponentId parents = Components::Of<Hierarchy>();
+		const bool cacheable = !ComponentMutationEscaped(names) && !ComponentMutationEscaped(parents);
 		const uint64_t nameVersion = ComponentMutationVersion(names);
+		const uint64_t parentVersion = ComponentMutationVersion(parents);
 		if (cacheable) {
 			for (const StoreState::RootLookup &lookup : State->RootLookups) {
-				if (lookup.Valid && lookup.Name == wanted && lookup.Layout == State->LayoutRevision &&
+				if (lookup.Valid && lookup.Name == wanted && lookup.Parents == parentVersion &&
 					lookup.Names == nameVersion)
 					return lookup.Found;
 			}
@@ -1295,7 +1299,7 @@ namespace engine::ecs {
 			StoreState::RootLookup &slot = State->RootLookups[State->NextRootLookup];
 			State->NextRootLookup =
 				static_cast<uint8_t>((State->NextRootLookup + 1) % State->RootLookups.size());
-			slot = {wanted, found, State->LayoutRevision, nameVersion, true};
+			slot = {wanted, found, parentVersion, nameVersion, true};
 		}
 		return found;
 	}

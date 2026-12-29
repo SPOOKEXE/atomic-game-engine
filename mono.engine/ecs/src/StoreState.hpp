@@ -379,11 +379,13 @@ namespace engine::ecs {
 		uint64_t LayoutRevision = 0;
 
 		// Recent `Store::FindFirstRoot` answers. One stays valid while the
-		// layout and the instance-name epoch both repeat and names never escaped.
+		// parent and instance-name epochs both repeat and neither column
+		// escaped. A row that only moves to another table keeps it. A promotion
+		// and a clear drop them all, since neither moves those epochs.
 		struct RootLookup {
 			core::Name Name;
 			Entity Found;
-			uint64_t Layout = 0;
+			uint64_t Parents = 0;
 			uint64_t Names = 0;
 			bool Valid = false;
 		};
