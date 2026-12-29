@@ -343,6 +343,22 @@ TEST_CASE("draw list rows revision moves with every row writer", "[render][prese
 	CHECK(collect());
 	CHECK_FALSE(collect());
 
+	// An attribute of another name labels nothing, so the labels go with the last of the three.
+	label(added, "Note", "any");
+	CHECK_FALSE(collect());
+	for (const char *name : {"DataFactoryId", "DataFactorySemanticId", "DataFactoryPartId"})
+		REQUIRE(engine::ecs::SetAttribute(store, part, Name(name), engine::ecs::AttributeValue{}));
+	CHECK(collect());
+	CHECK(draw->ObjectLabels.empty());
+	CHECK(draw->SemanticLabels.empty());
+	CHECK(draw->PartLabels.empty());
+	for (const engine::scene::DrawInstance &row : draw->Instances) {
+		CHECK(row.ObjectLabel == 0);
+		CHECK(row.SemanticLabel == 0);
+		CHECK(row.PartLabel == 0);
+	}
+	CHECK_FALSE(collect());
+
 	// A replaced list never repeats a revision an earlier list published.
 	const uint64_t retired = draw->RowsRevision;
 	store.SetResource(engine::render::DrawList{});

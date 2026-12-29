@@ -86,11 +86,13 @@ namespace {
 	};
 
 	// Asks both, and says how many boxes the keeping one had to make.
-	size_t Agree(RowBounds &kept, const std::vector<DrawInstance> &rows, const Frustum &frustum) {
+	size_t Agree(
+		RowBounds &kept, const std::vector<DrawInstance> &rows, const Frustum &frustum, uint64_t revision = 0
+	) {
 		std::vector<uint32_t> expected, visible{9, 9};
 		AABB expectedBounds, bounds;
 		const size_t expectedCount = CullAndBound(rows, frustum, expected, expectedBounds);
-		const size_t count = kept.CullAndBound(rows, frustum, visible, bounds);
+		const size_t count = kept.CullAndBound(rows, frustum, visible, bounds, revision);
 		REQUIRE(count == expectedCount);
 		REQUIRE(visible == expected);
 		REQUIRE(bounds == expectedBounds);
@@ -156,6 +158,46 @@ TEST_CASE("kept row boxes answer as a fresh walk does through random edits", "[g
 		rows = world.Rows(130);
 		CHECK(Agree(kept, rows, view) == 130);
 	}
+}
+
+TEST_CASE("a promised list is not read again until its revision or its span moves", "[graph][row-bounds]") {
+	const RunningJobs jobs;
+	World world(31);
+	std::vector<DrawInstance> rows = world.Rows(20'000);
+	std::vector<DrawInstance> other = world.Rows(20'000);
+	RowBounds kept;
+	uint64_t revision = 1;
+	CHECK(Agree(kept, rows, world.View(), revision) == rows.size());
+	for (int step = 0; step < 30; ++step) {
+		// Another eye alone makes no box.
+		CHECK(Agree(kept, rows, world.View(), revision) == 0);
+		rows[world.Below(rows.size())].Frame = world.Place(200.0f);
+		const Frustum view = world.View();
+		CHECK(Agree(kept, rows, view, ++revision) == 1);
+		CHECK(Agree(kept, rows, view, revision) == 0);
+		if (step % 10 == 0) {
+			// The same number says nothing of another list, nor of one with fewer rows.
+			CHECK(Agree(kept, other, view, revision) > 0);
+			CHECK(Agree(kept, rows, view, revision) > 0);
+			rows.resize(rows.size() - 100);
+			Agree(kept, rows, view, revision);
+		}
+		if (step % 10 == 5) {
+			rows[7].Frame = world.Place(200.0f);
+			Agree(kept, rows, view);
+		}
+	}
+
+	// A broken promise shows that no row was read.
+	const Frustum view = world.View();
+	Agree(kept, rows, view, ++revision);
+	for (DrawInstance &row : rows)
+		row.Frame.Position.Y += 1.0f;
+	std::vector<uint32_t> visible;
+	AABB bounds;
+	kept.CullAndBound(rows, view, visible, bounds, revision);
+	CHECK(kept.Made() == 0);
+	CHECK(Agree(kept, rows, view, ++revision) == rows.size());
 }
 
 TEST_CASE("a list cut at a block's end forgets the rows after it", "[graph][row-bounds]") {

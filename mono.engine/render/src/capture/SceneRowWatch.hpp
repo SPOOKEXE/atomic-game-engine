@@ -22,7 +22,7 @@ namespace engine::render {
 
 	class SceneRowWatch {
 	  public:
-		// The longest list whose rows are kept.
+		// The longest list whose rows are kept. Of a longer one only a promise is believed.
 		static constexpr size_t MAXIMUM_ROWS = 65'536;
 		// A list with more than one changed row in this many is followed by a rest.
 		static constexpr size_t BUSY_SHARE = 4;
@@ -63,6 +63,7 @@ namespace engine::render {
 		Changes Result;
 		// The list a promise was given for.
 		const scene::DrawInstance *PromisedRows = nullptr;
+		size_t PromisedCount = 0;
 		uint64_t PromisedRevision = 0;
 		uint32_t Resting = 0;
 		// Whether `Last` is the list of the call before.

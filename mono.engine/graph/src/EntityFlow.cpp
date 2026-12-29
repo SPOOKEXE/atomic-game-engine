@@ -242,7 +242,8 @@ namespace engine::graph {
 		float aspect,
 		EntityFlow &entities,
 		Viewpoints &viewpoints,
-		RowBounds *kept
+		RowBounds *kept,
+		uint64_t revision
 	) {
 		const auto firstResource = [&](std::span<const ResourceId> ids, ResourceKind kind) {
 			for (const ResourceId id : ids) {
@@ -316,7 +317,7 @@ namespace engine::graph {
 				result.BoundedAll = true;
 				const Frustum frustum = Frustum::FromViewProjection(ViewProjectionOf(viewpoint, aspect));
 				if (kept != nullptr)
-					kept->CullAndBound(instances, frustum, into, result.Bounds);
+					kept->CullAndBound(instances, frustum, into, result.Bounds, revision);
 				else
 					CullAndBound(instances, frustum, into, result.Bounds);
 			} else {

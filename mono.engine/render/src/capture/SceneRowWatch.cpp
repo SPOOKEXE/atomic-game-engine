@@ -24,6 +24,7 @@ namespace engine::render {
 	void SceneRowWatch::Forget() {
 		Ready = false;
 		PromisedRows = nullptr;
+		PromisedCount = 0;
 		PromisedRevision = 0;
 		Resting = 0;
 	}
@@ -33,9 +34,15 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("watch scene rows", core::ProfileCategory::Render);
 		Result = {};
 		ChangedRows.clear();
+		const bool samePromise = revision != 0 && revision == PromisedRevision &&
+								 rows.data() == PromisedRows && rows.size() == PromisedCount;
 		if (rows.size() > MAXIMUM_ROWS) {
 			Forget();
 			Last = {};
+			PromisedRows = rows.data();
+			PromisedCount = rows.size();
+			PromisedRevision = revision;
+			Result.Known = samePromise;
 			return Result;
 		}
 		if (Resting > 0) {
@@ -46,11 +53,10 @@ namespace engine::render {
 		}
 
 		const bool comparable = Ready && Last.size() == rows.size();
-		const bool promised =
-			comparable && revision != 0 && revision == PromisedRevision && rows.data() == PromisedRows;
 		PromisedRows = rows.data();
+		PromisedCount = rows.size();
 		PromisedRevision = revision;
-		if (promised) {
+		if (comparable && samePromise) {
 			Result.Known = true;
 			return Result;
 		}

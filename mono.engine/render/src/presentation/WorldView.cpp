@@ -668,7 +668,7 @@ namespace engine::render {
 				view.Projection ? scene::ResolveSurfaceCamera(visibilityFrame, *view.Projection)
 								: scene::ResolveCamera(visibilityFrame, view.Camera, extent.X / extent.Y);
 			frustum = graph::Frustum::FromViewProjection(matrices.ViewProjection);
-			receivers = frame.Receivers.Collect(store, view.Instances, *frustum);
+			receivers = frame.Receivers.Collect(store, view.Instances, *frustum, view.InstanceRevision);
 		}
 		const core::Vector3 eye = view.SeenFrom().Position;
 		static thread_local std::vector<SceneLight> rest;

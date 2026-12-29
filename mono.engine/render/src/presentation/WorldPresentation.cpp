@@ -146,12 +146,22 @@ namespace engine::render {
 			}
 			if (receivers.empty()) return;
 			static thread_local scene::ReceiverIndex index;
+			static thread_local std::vector<core::AABB> boxed;
+			static thread_local size_t asked = 0;
 			static thread_local std::vector<core::Vector3> places;
 			static thread_local std::vector<scene::ReceiverDistance> distances;
 			places.clear();
 			for (const SceneLight &light : lights)
 				places.push_back(light.Position);
-			index.Build(receivers, places.size());
+			// An eye that stands still sees the same boxes, and the tree over them is most of
+			// the work. Compared by their bytes, so the answers are those of a fresh tree.
+			const bool standing = boxed.size() == receivers.size() && asked == places.size() &&
+								  std::memcmp(boxed.data(), receivers.data(), receivers.size_bytes()) == 0;
+			if (!standing) {
+				index.Build(receivers, places.size());
+				boxed.assign(receivers.begin(), receivers.end());
+				asked = places.size();
+			}
 			index.Nearest(places, distances);
 			for (size_t at = 0; at < lights.size(); at++) {
 				influences[at].ReceiverDistance =
@@ -183,9 +193,13 @@ namespace engine::render {
 			changed = true;
 		}
 
+		// Whether the world names nothing for a capture, which is most of them. Then no row
+		// has a label, and the rows are read only when some had one before.
 		bool ClearAbsentCaptureLabels(const ecs::Store &store, DrawList &drawList, bool &changed) {
 			const auto *attributes = store.Resource<ecs::AttributeTable>();
-			if (attributes != nullptr && attributes->HasValues()) return false;
+			if (attributes != nullptr && attributes->HasValues())
+				for (const char *name : {"DataFactoryId", "DataFactorySemanticId", "DataFactoryPartId"})
+					if (ecs::AnyAttributeNamed(store, core::Name(name))) return false;
 
 			// Clear retained rows once when their authored tables disappear. Fresh
 			// source rows and seam copies then keep their zero label defaults.
@@ -357,26 +371,8 @@ namespace engine::render {
 		}
 
 		// Assigns object, semantic and part labels; returns whether any row's
-		// label changed. A world naming none of the three attributes, which is
-		// most of them, zeroes every row's labels in one pass rather than three.
+		// label changed.
 		bool AssignCaptureLabels(ecs::Store &store, DrawList &drawList) {
-			if (!ecs::AnyAttributeNamed(store, core::Name("DataFactoryId")) &&
-				!ecs::AnyAttributeNamed(store, core::Name("DataFactorySemanticId")) &&
-				!ecs::AnyAttributeNamed(store, core::Name("DataFactoryPartId"))) {
-				bool changed = false;
-				drawList.ObjectLabels.clear();
-				drawList.SemanticLabels.clear();
-				drawList.PartLabels.clear();
-				drawList.ObjectLabelsValid = true;
-				drawList.SemanticLabelsValid = true;
-				drawList.PartLabelsValid = true;
-				for (scene::DrawInstance &instance : drawList.Instances) {
-					SetLabel(instance.ObjectLabel, 0, changed);
-					SetLabel(instance.SemanticLabel, 0, changed);
-					SetLabel(instance.PartLabel, 0, changed);
-				}
-				return changed;
-			}
 			bool changed = AssignObjectLabels(store, drawList);
 			changed = AssignAuthoredLabels(
 						  store,
@@ -1834,12 +1830,15 @@ namespace engine::render {
 	}
 
 	std::span<const core::AABB> LightReceivers::Collect(
-		ecs::Store &store, std::span<const scene::DrawInstance> instances, const graph::Frustum &frustum
+		ecs::Store &store,
+		std::span<const scene::DrawInstance> instances,
+		const graph::Frustum &frustum,
+		uint64_t revision
 	) {
 		Boxes.clear();
 		if (instances.empty() || !WantsLightReceivers(store)) return {};
 		core::AABB all;
-		Bounds.CullAndBound(instances, frustum, Visible, all);
+		Bounds.CullAndBound(instances, frustum, Visible, all, revision);
 		const std::span<const core::AABB> kept = Bounds.Boxes();
 		Boxes.reserve(Visible.size());
 		for (const uint32_t index : Visible)

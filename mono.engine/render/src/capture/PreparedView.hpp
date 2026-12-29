@@ -179,8 +179,10 @@ namespace engine::render {
 		bool SunTraced = false;
 		core::AABB DirectionalShadowBounds;
 
-		// The draw list after `scene::KeepLoaded`.
+		// The draw list after `scene::KeepLoaded`, and what promises that it is the same one
+		// as before, as `View::InstanceRevision` does. Zero promises nothing.
 		std::span<const scene::DrawInstance> Instances;
+		uint64_t InstanceRevision = 0;
 
 		// Every range the three scene passes submit. See `scene::ScenePlan`.
 		scene::ScenePlan Plan;

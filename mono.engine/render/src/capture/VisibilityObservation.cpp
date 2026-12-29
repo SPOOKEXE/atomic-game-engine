@@ -72,14 +72,13 @@ namespace engine::render {
 		return static_cast<size_t>(key);
 	}
 
-	VisibilityObservation *VisibilityObservations::Find(const scene::DrawInstance &instance, bool create) {
-		if (!Active || instance.Source == 0) return nullptr;
+	void VisibilityObservations::Observe(const scene::DrawInstance &instance) {
+		if (!Active || instance.Source == 0) return;
 		const core::Name world = instance.SourceWorld.IsValid() ? instance.SourceWorld : ViewWorld;
 		size_t slot = Hash(world, instance.Source) % Index.size();
 		for (size_t probe = 0; probe < Index.size(); probe++) {
 			const int32_t rowIndex = Index[slot];
 			if (rowIndex < 0) {
-				if (!create) return nullptr;
 				if (Count == Rows.size()) {
 					size_t overflowSlot = Hash(world, instance.Source) % OverflowIndex.size();
 					for (size_t omitted = 0; omitted < OverflowIndex.size(); omitted++) {
@@ -87,39 +86,53 @@ namespace engine::render {
 						if (existing < 0) {
 							if (OverflowCount == Overflow.size()) {
 								DroppedExact = false;
-								return nullptr;
+								return;
 							}
 							Overflow[OverflowCount] = VisibilityObservation{world, instance.Source};
 							OverflowIndex[overflowSlot] = static_cast<int32_t>(OverflowCount++);
 							Dropped++;
-							return nullptr;
+							return;
 						}
 						if (Overflow[static_cast<size_t>(existing)].World == world &&
 							Overflow[static_cast<size_t>(existing)].Entity == instance.Source)
-							return nullptr;
+							return;
 						overflowSlot = (overflowSlot + 1) % OverflowIndex.size();
 					}
 					DroppedExact = false;
-					return nullptr;
+					return;
 				}
 				Rows[Count] = VisibilityObservation{world, instance.Source};
 				Index[slot] = static_cast<int32_t>(Count);
-				return &Rows[Count++];
+				Count++;
+				return;
 			}
-			VisibilityObservation &row = Rows[static_cast<size_t>(rowIndex)];
-			if (row.World == world && row.Entity == instance.Source) return &row;
+			const VisibilityObservation &row = Rows[static_cast<size_t>(rowIndex)];
+			if (row.World == world && row.Entity == instance.Source) return;
 			slot = (slot + 1) % Index.size();
 		}
-		return nullptr;
 	}
 
-	void VisibilityObservations::Observe(const scene::DrawInstance &instance) {
-		(void)Find(instance, true);
+	int32_t VisibilityObservations::RowOf(const scene::DrawInstance &instance) const {
+		if (!Active || instance.Source == 0) return -1;
+		const core::Name world = instance.SourceWorld.IsValid() ? instance.SourceWorld : ViewWorld;
+		size_t slot = Hash(world, instance.Source) % INDEX_CAPACITY;
+		// Half of the index is always free, so the walk ends.
+		for (int32_t at = Index[slot]; at >= 0; at = Index[slot]) {
+			const VisibilityObservation &row = Rows[static_cast<size_t>(at)];
+			if (row.World == world && row.Entity == instance.Source) return at;
+			slot = (slot + 1) % INDEX_CAPACITY;
+		}
+		return -1;
+	}
+
+	bool VisibilityObservations::Holds(const scene::DrawInstance &instance) const {
+		return RowOf(instance) >= 0;
 	}
 
 	void VisibilityObservations::Submitted(const scene::DrawInstance &instance) {
-		VisibilityObservation *const row = Find(instance, false);
-		if (row == nullptr) return;
+		const int32_t at = RowOf(instance);
+		if (at < 0) return;
+		VisibilityObservation *const row = &Rows[static_cast<size_t>(at)];
 		if (scene::IsTransparent(instance)) {
 			row->State = VisibilityState::SubmittedBlended;
 			row->Cause = VisibilityCause::BlendedDraw;
@@ -129,15 +142,19 @@ namespace engine::render {
 		}
 	}
 	void VisibilityObservations::GpuIndirectCandidate(const scene::DrawInstance &instance) {
-		VisibilityObservation *const row = Find(instance, false);
-		if (row == nullptr || row->State != VisibilityState::Unavailable) return;
+		const int32_t at = RowOf(instance);
+		if (at < 0) return;
+		VisibilityObservation *const row = &Rows[static_cast<size_t>(at)];
+		if (row->State != VisibilityState::Unavailable) return;
 		row->State = VisibilityState::GpuIndirectCandidate;
 		row->Cause = VisibilityCause::GpuIndirectEligibility;
 	}
 
 	void VisibilityObservations::FrustumCulled(const scene::DrawInstance &instance) {
-		VisibilityObservation *const row = Find(instance, false);
-		if (row == nullptr || row->State == VisibilityState::SubmittedOpaqueOrMasked ||
+		const int32_t at = RowOf(instance);
+		if (at < 0) return;
+		VisibilityObservation *const row = &Rows[static_cast<size_t>(at)];
+		if (row->State == VisibilityState::SubmittedOpaqueOrMasked ||
 			row->State == VisibilityState::SubmittedBlended)
 			return;
 		row->State = VisibilityState::FrustumCulled;

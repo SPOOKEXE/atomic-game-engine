@@ -130,6 +130,28 @@ TEST_CASE("a kept promise is believed and a new revision is compared", "[render]
 	CHECK(RowsOf(watch.Observe(other, 6)) == std::vector<uint32_t>{7});
 }
 
+TEST_CASE("a list too long to keep is known for as long as it is promised", "[render][row-watch]") {
+	SceneRowWatch watch;
+	std::vector<DrawInstance> many(SceneRowWatch::MAXIMUM_ROWS + 1);
+	const std::vector<DrawInstance> others(many.size());
+	CHECK_FALSE(watch.Observe(many, 5).Known);
+	CHECK(watch.Observe(many, 5).Known);
+	CHECK(watch.Observe(many, 5).Rows.empty());
+
+	// A new revision, another list, a shorter one and no promise at all.
+	CHECK_FALSE(watch.Observe(many, 6).Known);
+	CHECK_FALSE(watch.Observe(others, 6).Known);
+	CHECK_FALSE(watch.Observe(many, 6).Known);
+	CHECK_FALSE(watch.Observe(std::span(many).first(SceneRowWatch::MAXIMUM_ROWS), 6).Known);
+	CHECK_FALSE(watch.Observe(many, 6).Known);
+	CHECK_FALSE(watch.Observe(many, 0).Known);
+	CHECK_FALSE(watch.Observe(many, 0).Known);
+	CHECK_FALSE(watch.Observe(many, 7).Known);
+	CHECK(watch.Observe(many, 7).Known);
+	watch.Forget();
+	CHECK_FALSE(watch.Observe(many, 7).Known);
+}
+
 TEST_CASE("a list that mostly moves rests and then starts anew", "[render][row-watch]") {
 	SceneRowWatch watch;
 	std::vector<DrawInstance> rows = Scene(2048);

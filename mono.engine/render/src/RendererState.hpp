@@ -1939,6 +1939,21 @@ namespace engine::render {
 		// allocating after its first one - the rule every buffer here follows.
 		std::vector<scene::DrawInstance> Drawable;
 		std::vector<uint32_t> DrawableHidden;
+		// What a list held when it was last looked through for absent meshes and hide
+		// distances. It holds while the list's caller promises the same rows and the meshes
+		// held are the same, and then no row is read again. See `ViewPreparation::SelectRows`.
+		struct RowFilter {
+			const scene::DrawInstance *Rows = nullptr;
+			size_t Count = 0;
+			// The rows' revision with everything else the answer comes from, or zero.
+			uint64_t Key = 0;
+			// Whether every row stays. When not, `Drawable` is what is left, and `Hidden` the
+			// eye-hidden rows of `HiddenOf` as indices into it.
+			bool Complete = true;
+			bool Hiders = false;
+			std::vector<uint32_t> HiddenOf;
+			std::vector<uint32_t> Hidden;
+		} FilteredRows;
 		// The rows left after `scene::HideByDistance`, and the eye-hidden indices
 		// remapped into them. Filled only when a row carries a hide distance.
 		std::vector<scene::DrawInstance> DrawableNear;
@@ -1947,6 +1962,17 @@ namespace engine::render {
 		// the view's rows with them appended. Filled only when there are any.
 		std::vector<scene::DrawInstance> DoorwayTwins;
 		std::vector<scene::DrawInstance> DrawableTwinned;
+
+		// The rows of a long list whose entities have a visibility row, ascending, and what
+		// list and world they were looked up for. See `ViewPreparation::RowsObserved`.
+		struct ObservedRowList {
+			const scene::DrawInstance *Rows = nullptr;
+			size_t Count = 0;
+			uint64_t Revision = 0;
+			core::Name World;
+			std::vector<uint32_t> Observed;
+			std::vector<std::vector<uint32_t>> Ranges;
+		} ObservedRows;
 
 		std::vector<uint32_t> SceneOrder;
 
@@ -1957,6 +1983,15 @@ namespace engine::render {
 		std::vector<uint32_t> SceneSlotOfSource;
 		// Per copy range `PreparedView::SceneRowFlags`, folded after the parallel copy.
 		std::vector<uint8_t> SceneRangeFlags;
+		// What `InspectSceneRows` said of a list that its caller promised, and for how many
+		// joint frames.
+		struct RowInspection {
+			const scene::DrawInstance *Rows = nullptr;
+			size_t Count = 0;
+			size_t Joints = 0;
+			uint64_t Revision = 0;
+			uint8_t Flags = 0;
+		} InspectedRows;
 		// The target whose own-world metadata still occupies the shared slot
 		// arrays. A repeated single-target view can retain that dense prefix.
 		size_t PackedMetadataTarget = std::numeric_limits<size_t>::max();

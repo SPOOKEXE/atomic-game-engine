@@ -111,10 +111,15 @@ namespace engine::graph {
 		std::span<const scene::DrawInstance> instances,
 		const Frustum &frustum,
 		std::vector<uint32_t> &visible,
-		core::AABB &bounds
+		core::AABB &bounds,
+		uint64_t revision
 	) {
 		ENGINE_PROFILE_CAT("graph.cull-bound", core::ProfileCategory::Render);
 		MadeCount = 0;
+		const bool promised = revision != 0 && revision == PromisedRevision &&
+							  instances.data() == PromisedRows && instances.size() == Placements.size();
+		PromisedRows = instances.data();
+		PromisedRevision = revision;
 		if (instances.empty()) {
 			Boxed.clear();
 			Placements.clear();
@@ -150,7 +155,7 @@ namespace engine::graph {
 						chunk.Made = 0;
 						chunk.Odd = false;
 						for (size_t block = first; block < last; block++) {
-							changed = Refresh(instances, block, known, chunk) || changed;
+							if (!promised) changed = Refresh(instances, block, known, chunk) || changed;
 							chunk.Odd = chunk.Odd || Blocks[block].Odd;
 						}
 						if (sameView && !changed) continue;

@@ -20,6 +20,9 @@ publishes, so this module cannot be `client`.
   OpenGL form clips the whole scene, so check this first when nothing draws.
 - `order-draw` orders what is see-through by `scene::OrderAlong` when rays are
   parallel, and by distance from the eye when they are not.
+- A nonzero revision passed to `CullAndBound` or `RunEntityNode` promises that the same
+  span holds the same rows as when it last had that revision. `RowBounds` then keeps its
+  boxes without reading a row, so a row edited under a promise stays where it was.
 
 ## Order is authored
 

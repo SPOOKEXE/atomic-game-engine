@@ -36,12 +36,15 @@ namespace engine::graph {
 		// @param frustum   The view.
 		// @param visible   Filled in with indices into `instances`. Cleared first.
 		// @param bounds    Set to the union of every row's box.
+		// @param revision  A number that promises the same rows while it and the span stay the
+		//                  same, so that they are not read again, or zero for no promise.
 		// @return How many are visible.
 		size_t CullAndBound(
 			std::span<const scene::DrawInstance> instances,
 			const Frustum &frustum,
 			std::vector<uint32_t> &visible,
-			core::AABB &bounds
+			core::AABB &bounds,
+			uint64_t revision = 0
 		);
 
 		// The box of each row of the last call, or nothing when they were not kept.
@@ -93,6 +96,9 @@ namespace engine::graph {
 		std::vector<uint8_t> SkinnedRows;
 		std::vector<Block> Blocks;
 		std::vector<Chunk> Chunks;
+		// The list the boxes are of, as its caller promised it.
+		const scene::DrawInstance *PromisedRows = nullptr;
+		uint64_t PromisedRevision = 0;
 		// The view the chunks' visible rows are of.
 		Frustum Seen;
 		size_t MadeCount = 0;

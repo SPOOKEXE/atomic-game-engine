@@ -40,6 +40,7 @@
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -79,6 +80,49 @@ namespace engine::render {
 			Asks Ask;
 			std::array<Answer, 64> Answers{};
 		};
+
+		// What `InspectDrawable` finds: a row whose mesh is not held, and a row that is drawn
+		// only from near by.
+		constexpr uint8_t ROWS_MISS_MESH = 1;
+		constexpr uint8_t ROWS_HIDE_AFAR = 2;
+
+		// Looks through a draw list for either. `held` answers for one row and may be asked
+		// by several workers at once.
+		template <class Asks>
+		uint8_t InspectDrawable(std::span<const scene::DrawInstance> rows, const Asks &held) {
+			constexpr size_t GRAIN = 4096;
+			std::atomic<uint8_t> found = 0;
+			parallel::Jobs::For(
+				(rows.size() + GRAIN - 1) / GRAIN,
+				1,
+				[&](size_t first, size_t end) {
+					HeldMeshes answers(held);
+					uint8_t mine = 0;
+					for (const scene::DrawInstance &row :
+						 rows.subspan(first * GRAIN, std::min(end * GRAIN, rows.size()) - first * GRAIN)) {
+						if (row.Mesh.IsValid() && !answers(row)) mine |= ROWS_MISS_MESH;
+						if (row.LodHideDistance > 0.0f) mine |= ROWS_HIDE_AFAR;
+					}
+					found.fetch_or(mine, std::memory_order_relaxed);
+				},
+				4
+			);
+			return found.load(std::memory_order_relaxed);
+		}
+
+		// What decides which rows of a promised list are drawn, besides the rows: the meshes
+		// held and whose they are. Zero without a promise.
+		uint64_t RowFilterKey(const View &source, uint64_t meshes) {
+			if (source.InstanceRevision == 0) return 0;
+			uint64_t key = scene::MixSignature(source.InstanceRevision, meshes);
+			key = scene::MixSignature(key, source.ContentOwner.Id());
+			key = scene::MixSignature(key, source.WorldName.Id());
+			for (const WorldContentOwner &binding : source.ForeignContentOwners) {
+				key = scene::MixSignature(key, binding.World.Id());
+				key = scene::MixSignature(key, binding.Owner.Id());
+			}
+			return scene::NonzeroSignature(key);
+		}
 
 		// Set beside the `PreparedView::SCENE_ROWS_*` flags when a row names a skin
 		// range past the palette, or an empty range that still has a start, so
@@ -671,9 +715,9 @@ namespace engine::render {
 		// buffer, which is every frame but those while something is still loading.
 		{
 			ENGINE_PROFILE_CAT("classify/filter mesh rows", core::ProfileCategory::Render);
-
-			State->DrawableHidden.clear();
-			HeldMeshes held([this, &source](const scene::DrawInstance &row) {
+			Impl::RowFilter &filter = State->FilteredRows;
+			const std::span<const scene::DrawInstance> all = Prepared.Instances;
+			const auto meshHeld = [this, &source](const scene::DrawInstance &row) {
 				return State->Meshes.Has(
 					row.Mesh,
 					State->ViewMeshOwner(
@@ -682,30 +726,43 @@ namespace engine::render {
 						row.SourceWorld.IsValid() ? row.SourceWorld : source.WorldName
 					)
 				);
-			});
-			bool complete = true;
-			for (const scene::DrawInstance &row : Prepared.Instances) {
-				if (!row.Mesh.IsValid() || held(row)) continue;
-				complete = false;
-				break;
+			};
+			const uint64_t key = RowFilterKey(source, State->Meshes.Edition());
+			const bool kept = key != 0 && key == filter.Key && filter.Rows == all.data() &&
+							  filter.Count == all.size() &&
+							  (filter.Complete || std::ranges::equal(filter.HiddenOf, source.EyeHiddenRows));
+			if (!kept) {
+				filter.Rows = all.data();
+				filter.Count = all.size();
+				filter.Key = key;
+				const uint8_t found = InspectDrawable(all, meshHeld);
+				filter.Complete = (found & ROWS_MISS_MESH) == 0;
+				filter.Hiders = (found & ROWS_HIDE_AFAR) != 0;
+				filter.HiddenOf.assign(source.EyeHiddenRows.begin(), source.EyeHiddenRows.end());
+				filter.Hidden.clear();
+				if (filter.Complete) {
+					State->Drawable.clear();
+				} else {
+					scene::KeepLoaded(
+						all,
+						HeldMeshes(meshHeld),
+						State->Drawable,
+						source.EyeHiddenRows,
+						source.EyeHiddenRows.empty() ? nullptr : &filter.Hidden
+					);
+				}
 			}
-			if (!complete) {
-				scene::KeepLoaded(
-					Prepared.Instances,
-					held,
-					State->Drawable,
-					source.EyeHiddenRows,
-					source.EyeHiddenRows.empty() ? nullptr : &State->DrawableHidden
-				);
-				Prepared.Instances = State->Drawable;
-			} else {
-				State->Drawable.clear();
+			Prepared.InstanceRevision = key;
+			if (filter.Complete) {
 				// No row was removed, so source indices remain the drawable indices.
 				State->DrawableHidden.assign(source.EyeHiddenRows.begin(), source.EyeHiddenRows.end());
+			} else {
+				Prepared.Instances = State->Drawable;
+				State->DrawableHidden.assign(filter.Hidden.begin(), filter.Hidden.end());
 			}
 
 			// Hide distances are per view: each view measures from its own eye.
-			if (scene::AnyLodHider(Prepared.Instances)) {
+			if (filter.Hiders) {
 				ENGINE_PROFILE_CAT("hide by distance", core::ProfileCategory::Render);
 				const scene::Viewer afar = Input.VisibilityViewer.Afar();
 				scene::HideByDistance(
@@ -718,6 +775,7 @@ namespace engine::render {
 				);
 				State->DrawableHidden.swap(State->DrawableNearHidden);
 				Prepared.Instances = State->DrawableNear;
+				Prepared.InstanceRevision = 0;
 			} else
 				State->DrawableNear.clear();
 		}
@@ -740,12 +798,16 @@ namespace engine::render {
 					State->DrawableTwinned.end(), State->DoorwayTwins.begin(), State->DoorwayTwins.end()
 				);
 				Prepared.Instances = State->DrawableTwinned;
+				Prepared.InstanceRevision = 0;
 			}
 		}
 
+		const scene::DrawInstance *const own = Prepared.Instances.data();
 		bool groupsChanged = false, bodiesChanged = false;
 		Prepared.Instances = AddGroups(*State, source, Prepared.Instances, Input.TargetSlot, groupsChanged);
 		Prepared.Instances = AddBodies(*State, source, Prepared.Instances, Input.TargetSlot, bodiesChanged);
+		// Rows with carriers behind them are another list, whose carriers nobody promises.
+		if (Prepared.Instances.data() != own) Prepared.InstanceRevision = 0;
 		Prepared.Damage.Objects = Prepared.Damage.Objects || groupsChanged || bodiesChanged;
 	}
 
@@ -912,6 +974,37 @@ namespace engine::render {
 		return true;
 	}
 
+	std::span<const uint32_t> ViewPreparation::RowsObserved() {
+		Impl::ObservedRowList &kept = State->ObservedRows;
+		const std::span<const scene::DrawInstance> rows = Prepared.Instances;
+		const core::Name world = Input.Source->WorldName;
+		if (Prepared.InstanceRevision != 0 && kept.Revision == Prepared.InstanceRevision &&
+			kept.Rows == rows.data() && kept.Count == rows.size() && kept.World == world)
+			return kept.Observed;
+		kept.Rows = rows.data();
+		kept.Count = rows.size();
+		kept.Revision = Prepared.InstanceRevision;
+		kept.World = world;
+		constexpr size_t GRAIN = 4096;
+		const size_t ranges = (rows.size() + GRAIN - 1) / GRAIN;
+		if (kept.Ranges.size() < ranges) kept.Ranges.resize(ranges);
+		parallel::Jobs::For(
+			ranges, 1, [&, &seen = std::as_const(State->VisibilityWorking)](size_t first, size_t last) {
+				for (size_t range = first; range < last; range++) {
+					std::vector<uint32_t> &found = kept.Ranges[range];
+					found.clear();
+					const size_t end = std::min(rows.size(), (range + 1) * GRAIN);
+					for (size_t row = range * GRAIN; row < end; row++)
+						if (seen.Holds(rows[row])) found.push_back(static_cast<uint32_t>(row));
+				}
+			}
+		);
+		kept.Observed.clear();
+		for (const std::vector<uint32_t> &found : std::span(kept.Ranges).first(ranges))
+			kept.Observed.insert(kept.Observed.end(), found.begin(), found.end());
+		return kept.Observed;
+	}
+
 	core::AABB ViewPreparation::RunEntityNodes() {
 		const core::CFrame &behaviourFrame = Input.VisibilityCameraFrame;
 		const View &source = *Input.Source;
@@ -941,6 +1034,9 @@ namespace engine::render {
 				State->VisibilityWorking.Observe(instance);
 			}
 		}
+		// With all tables full most rows have no entry, and only those that have one are asked
+		// after below. A shorter list is looked through as a whole.
+		const bool longList = State->VisibilityWorking.Saturated();
 
 		// **The whole CPU half of the pipeline.** Frustum culling, distance
 		// culling, tag filtering and the draw-order sort all run here, before a
@@ -953,11 +1049,13 @@ namespace engine::render {
 					continue;
 				}
 				std::span<const uint32_t> frustumInput;
+				bool frustumWhole = false;
 				if (node->Kind == core::Name("cull-frustum")) {
 					for (const graph::ResourceId resource : node->Reads) {
 						const graph::ResourceDesc *desc = Prepared.Pipeline->Graph.FindResourceDesc(resource);
 						if (desc != nullptr && desc->Kind == graph::ResourceKind::Entities) {
 							frustumInput = entityFlow.Get(desc->Name);
+							frustumWhole = entityFlow.IsWholeDrawList(desc->Name);
 							break;
 						}
 					}
@@ -972,12 +1070,21 @@ namespace engine::render {
 					CameraAspect(),
 					entityFlow,
 					viewpoints,
-					&State->SlotAt(Input.TargetSlot).Bounds
+					&State->SlotAt(Input.TargetSlot).Bounds,
+					Prepared.InstanceRevision
 				);
 				if (!run.Handled) {
 					continue;
 				}
-				if (!frustumInput.empty() && run.Output.IsValid()) {
+				if (longList && frustumWhole && run.Output.IsValid()) {
+					const std::span<const uint32_t> survivors = entityFlow.Get(run.Output);
+					auto survivor = survivors.begin();
+					for (const uint32_t row : RowsObserved()) {
+						survivor = std::lower_bound(survivor, survivors.end(), row);
+						if (survivor == survivors.end() || *survivor != row)
+							State->VisibilityWorking.FrustumCulled(Prepared.Instances[row]);
+					}
+				} else if (!frustumInput.empty() && run.Output.IsValid()) {
 					const std::span<const uint32_t> survivors = entityFlow.Get(run.Output);
 					size_t survivor = 0;
 					for (const uint32_t candidate : frustumInput) {
@@ -1531,10 +1638,14 @@ namespace engine::render {
 			const size_t rows = source.size();
 			const size_t ranges = (rows + COPY_GRAIN - 1) / COPY_GRAIN;
 			const size_t serial = rows < COPY_PARALLEL_MINIMUM ? std::numeric_limits<size_t>::max() : 2;
-			State->SceneRangeFlags.assign(ranges, 0);
 			const size_t joints = Input.JointFrames.size();
+			Impl::RowInspection &inspected = State->InspectedRows;
+			const bool known =
+				Prepared.InstanceRevision != 0 && inspected.Revision == Prepared.InstanceRevision &&
+				inspected.Rows == source.data() && inspected.Count == rows && inspected.Joints == joints;
+			State->SceneRangeFlags.assign(known ? 0 : ranges, 0);
 			parallel::Jobs::For(
-				ranges,
+				State->SceneRangeFlags.size(),
 				1,
 				[&](size_t firstRange, size_t endRange) {
 					for (size_t range = firstRange; range < endRange; range++) {
@@ -1546,10 +1657,11 @@ namespace engine::render {
 				},
 				serial
 			);
-			uint8_t flags = 0;
+			uint8_t flags = known ? inspected.Flags : 0;
 			for (const uint8_t range : State->SceneRangeFlags) {
 				flags |= range;
 			}
+			inspected = {source.data(), rows, joints, Prepared.InstanceRevision, flags};
 			Prepared.SceneRowFlags = flags & ~SCENE_ROWS_NEED_CLEARING;
 			State->SceneJointFrames.assign(Input.JointFrames.begin(), Input.JointFrames.end());
 			const auto riders = std::span(State->WormholeRiders)
@@ -1571,7 +1683,7 @@ namespace engine::render {
 								source.begin() + static_cast<ptrdiff_t>(end),
 								State->SceneInstanceRows.begin() + static_cast<ptrdiff_t>(begin)
 							);
-							if ((State->SceneRangeFlags[range] & SCENE_ROWS_NEED_CLEARING) != 0)
+							if ((flags & SCENE_ROWS_NEED_CLEARING) != 0)
 								ClearSceneRows(
 									std::span(State->SceneInstanceRows).subspan(begin, end - begin), joints
 								);
@@ -1603,12 +1715,11 @@ namespace engine::render {
 			ENGINE_PROFILE_CAT("order scene", core::ProfileCategory::Render);
 			const auto started =
 				profileCpuNodes ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-			// Only rows that are the caller's own carry its promise.
+			// A copy with rows changed for this view carries no promise.
 			const std::span<const scene::DrawInstance> rows = State->SceneInstances;
-			const bool own = rows.data() == Input.Source->Instances.data() &&
-							 rows.size() == Input.Source->Instances.size();
+			const bool own = rows.data() == Prepared.Instances.data();
 			Prepared.SceneRowChanges =
-				State->SlotAt(Input.TargetSlot).Rows.Observe(rows, own ? Input.Source->InstanceRevision : 0);
+				State->SlotAt(Input.TargetSlot).Rows.Observe(rows, own ? Prepared.InstanceRevision : 0);
 			if (!KeepWorldOrder()) {
 				Prepared.Plan = scene::OrderScene(rows, Prepared.SceneEye, State->SceneOrder, &State->Looks);
 				Impl::SceneSlot::SourcePlan &kept = State->SlotAt(Input.TargetSlot).SourceOrdering;

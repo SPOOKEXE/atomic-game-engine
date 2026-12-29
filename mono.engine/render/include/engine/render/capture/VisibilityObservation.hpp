@@ -83,6 +83,8 @@ namespace engine::render {
 		bool Saturated() const {
 			return Count == Rows.size() && OverflowCount == Overflow.size() && !DroppedExact;
 		}
+		// Whether an instance has a row, without which nothing said of it is kept.
+		bool Holds(const scene::DrawInstance &instance) const;
 		// Marks an instance submitted to an opaque or blended draw.
 		void Submitted(const scene::DrawInstance &instance);
 		// Marks an instance eligible for indirect GPU submission.
@@ -93,7 +95,8 @@ namespace engine::render {
 		VisibilitySnapshot Snapshot() const;
 
 	  private:
-		VisibilityObservation *Find(const scene::DrawInstance &instance, bool create);
+		// The index of its row, or -1.
+		int32_t RowOf(const scene::DrawInstance &instance) const;
 		static size_t Hash(core::Name world, uint64_t entity);
 
 		static constexpr size_t INDEX_CAPACITY = MAX_VISIBILITY_OBSERVATIONS * 2;

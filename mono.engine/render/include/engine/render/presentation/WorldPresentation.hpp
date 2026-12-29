@@ -458,10 +458,14 @@ namespace engine::render {
 		// @param store The world the lights are in.
 		// @param instances The camera's draw rows.
 		// @param frustum What it sees.
+		// @param revision The rows' `View::InstanceRevision`.
 		// @return A box for each visible row, valid until the next call. None when the world
 		//         has no more lights than fit, as their order then says nothing.
 		std::span<const core::AABB> Collect(
-			ecs::Store &store, std::span<const scene::DrawInstance> instances, const graph::Frustum &frustum
+			ecs::Store &store,
+			std::span<const scene::DrawInstance> instances,
+			const graph::Frustum &frustum,
+			uint64_t revision = 0
 		);
 
 	  private:

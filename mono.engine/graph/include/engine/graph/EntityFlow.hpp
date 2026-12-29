@@ -334,6 +334,7 @@ namespace engine::graph {
 	// @param viewpoints  Named viewpoints for this view.
 	// @param kept        The view's boxes of its last frame, for a cull of the whole
 	//                    draw list. Null works every box out again, to the same answer.
+	// @param revision    What promises `kept` the same rows. See `RowBounds::CullAndBound`.
 	// @return What was handled and produced.
 	EntityNodeRun RunEntityNode(
 		const RenderGraph &graph,
@@ -343,6 +344,7 @@ namespace engine::graph {
 		float aspect,
 		EntityFlow &entities,
 		Viewpoints &viewpoints,
-		RowBounds *kept = nullptr
+		RowBounds *kept = nullptr,
+		uint64_t revision = 0
 	);
 }

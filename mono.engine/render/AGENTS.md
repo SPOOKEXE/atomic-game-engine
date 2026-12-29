@@ -350,6 +350,14 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 - A new retained layer adds a row to Studio's `Cascaded Cache Hits` view and a test
   of its upward cascade.
 
+- `View::InstanceRevision` promises that a span holds the rows it held, and
+  `PreparedView::InstanceRevision` carries the promise on to the rows left to draw. A place
+  can have 370,000 rows, so under a promise the row filter, the boxes, the row flags, the
+  receiver tree and the row watch read none of them.
+- A new input to `SelectRows` goes into `RowFilterKey`, and a step that makes a list of its
+  own for one eye sets `PreparedView::InstanceRevision` to zero. `[promised]` compares the
+  pictures with and without a promise after each kind of change.
+
 ## Particles of the interface
 
 - `InterfacePass` turns `SubmitParticles` into quads in buffers of their own at each

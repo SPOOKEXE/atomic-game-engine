@@ -87,6 +87,9 @@ namespace engine::render {
 		//
 		// @return The bounds of every row, whatever survived.
 		core::AABB RunEntityNodes();
+		// The rows whose entities have a visibility row, ascending. Looked up again only for
+		// a list that nobody promises to be the last one.
+		std::span<const uint32_t> RowsObserved();
 		// Takes the parts an impostor stands for out of the camera's order.
 		void ChoosePartImpostors();
 		void FitSunShadow(const core::AABB &worldBounds);
