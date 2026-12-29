@@ -1,5 +1,6 @@
 #include "raytrace/PathTracer.hpp"
 
+#include "RayDoors.hpp"
 #include "RayScene.hpp"
 #include "RayWater.hpp"
 #include "ReferencePicture.hpp"
@@ -73,7 +74,7 @@ namespace engine::render {
 
 		bool LoadPipelines(RendererAccess::Impl &state, RayTraceState &rays) {
 			if (rays.TracePipeline == nullptr)
-				rays.TracePipeline = state.LoadComputePipeline("path-trace.comp", 3, 8, 0, 1, 8, 8, 3);
+				rays.TracePipeline = state.LoadComputePipeline("path-trace.comp", 4, 8, 0, 1, 8, 8, 4);
 			if (rays.ResolvePipeline == nullptr)
 				rays.ResolvePipeline = state.LoadComputePipeline("path-resolve.comp", 0, 1, 1, 1, 8, 8, 2);
 			return rays.TracePipeline != nullptr && rays.ResolvePipeline != nullptr &&
@@ -120,6 +121,7 @@ namespace engine::render {
 			ReferencePicture &picture,
 			const TraceUniforms &uniforms,
 			const RayWaters &waters,
+			const RayDoors &doors,
 			RayScene &scene,
 			const ReferenceSettings &settings,
 			uint64_t sky
@@ -138,12 +140,15 @@ namespace engine::render {
 			signature = MixTrace(MixTrace(signature, scene.Serial), scene.Revision());
 			signature = MixTrace(signature, uint64_t(uniforms.Values.w > 0.5f));
 			signature = MixTrace(signature, StillWaterKey(waters));
+			signature = MixTrace(signature, RayDoorKey(doors));
 			signature = MixTrace(MixTrace(signature, settings.Bounces), settings.Seed) | 1;
 			scene.WaterBodies = waters.Counts.x;
+			scene.Doors = doors.Counts.x;
 			if (signature == picture.Signature) return;
 			if (picture.Progress.Samples > 0) ++picture.Progress.Restarts;
 			picture.Signature = signature;
 			picture.Waters = waters;
+			picture.Doors = doors;
 			picture.Progress.Samples = picture.Progress.NoiseSamples = picture.Progress.Tiles = 0;
 			picture.Progress.Noise = 1.0f;
 			picture.Spent = 0.0;
@@ -319,6 +324,7 @@ namespace engine::render {
 				{scene.Colours.Texture, rays.Sampler},
 				{scene.Data.Texture, rays.Sampler},
 				{sky != nullptr ? sky : state.Textures.Default(), rays.Sampler},
+				{picture.Beyond, state.Textures.Sampler()},
 			};
 			SDL_BindGPUComputeSamplers(pass, 0, images, uint32_t(std::size(images)));
 			scene.Bind(pass);
@@ -326,6 +332,7 @@ namespace engine::render {
 			SDL_BindGPUComputeStorageBuffers(pass, 6, lights, uint32_t(std::size(lights)));
 			SDL_PushGPUComputeUniformData(command, 0, &uniforms, sizeof(uniforms));
 			SDL_PushGPUComputeUniformData(command, RAY_WATER_BLOCK, &picture.Waters, sizeof(picture.Waters));
+			SDL_PushGPUComputeUniformData(command, RAY_DOOR_BLOCK, &picture.Doors, sizeof(picture.Doors));
 			DispatchTiles(command, pass, tiles);
 			SDL_EndGPUComputePass(pass);
 		}
@@ -455,7 +462,8 @@ namespace engine::render {
 
 		const uint64_t sky = SkySignatureOf(state, frame.Command, frame.Environment);
 		uniforms.Outdoor.w = frame.Environment != nullptr ? 1.0f : 0.0f;
-		Match(picture, uniforms, RayWatersOf(state, view), scene, settings, sky);
+		Match(picture, uniforms, RayWatersOf(state, view), RayDoorsOf(state, view), scene, settings, sky);
+		picture.Beyond = RayDoorPicture(state, view, picture.Doors);
 		MatchRate(picture, uniforms, scene);
 		CollectRate(state.Device, picture, double(settings.MostMilliseconds));
 		CollectNoise(state.Device, picture);
@@ -610,7 +618,10 @@ namespace engine::render {
 			if (first) {
 				// Textures are scaled into the scene here, which may start it again.
 				sound = scene.Upload(*State, command);
-				Match(picture, uniforms, RayWatersOf(*State, view), scene, settings, 1);
+				Match(
+					picture, uniforms, RayWatersOf(*State, view), RayDoorsOf(*State, view), scene, settings, 1
+				);
+				picture.Beyond = RayDoorPicture(*State, view, picture.Doors);
 				MatchRate(picture, uniforms, scene);
 				CountTraceLights(uniforms, scene, settings.Bounces, settings.Seed);
 				target = progress.Samples + std::min(samples, MAXIMUM_REFERENCE_SAMPLES - progress.Samples);

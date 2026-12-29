@@ -103,7 +103,7 @@ namespace engine::render {
 		RayTraceState &rays = RaysOf(state);
 		if (rays.CacheFillPipeline == nullptr)
 			rays.CacheFillPipeline =
-				state.LoadComputePipeline("ray-cache-fill.comp", 6, 8, 0, 1, FILL_GROUP, FILL_GROUP, 3);
+				state.LoadComputePipeline("ray-cache-fill.comp", 7, 8, 0, 1, FILL_GROUP, FILL_GROUP, 4);
 		if (rays.CacheSettlePipeline == nullptr)
 			rays.CacheSettlePipeline =
 				state.LoadComputePipeline("ray-cache-settle.comp", 0, 0, 0, 1, SETTLE_GROUP, 1, 1);

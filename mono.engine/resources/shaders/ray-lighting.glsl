@@ -15,7 +15,7 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 
 #define RAY_SCENE_COLOUR 0
-#define RAY_SCENE_BUFFER 7
+#define RAY_SCENE_BUFFER 8
 #ifdef RAY_CACHED
 #define RAY_CACHE 8
 #define RAY_CACHE_ACCESS readonly
@@ -222,6 +222,7 @@ void Glass(ivec2 pixel) {
 		raySteps = 0u;
 		raySpent = false;
 		emittersWeighed = EMITTERS_WEIGHED;
+		pathEye = trace.Eye.xyz;
 		hazeSeen = vec3(0.0);
 		float reached = 0.0;
 		// Where the surface is not there, straight on is the one way.
@@ -383,6 +384,7 @@ void main() {
 		raySteps = 0u;
 		raySpent = false;
 		emittersWeighed = EMITTERS_WEIGHED;
+		pathEye = trace.Eye.xyz;
 		// Set again for every ray, as a path changes it on its way.
 		hazeSeen = leaf ? view : vec3(0.0);
 		if (shadows) {

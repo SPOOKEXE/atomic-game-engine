@@ -10,7 +10,8 @@
 // pairs of the seed, the pixel, the sample and the dimension, and nothing else.
 //
 // Define RAY_SCENE_COLOUR as 0 and RAY_SCENE_BUFFER as the number of samplers,
-// which are the colour array, the data array, the sky and then the pass's own.
+// which are the colour array, the data array, the sky, the pass's own and then the door's of
+// path-doors.glsl.
 // Define RAY_PLANTS where the scene holds plants leaf by leaf.
 
 #include "ray-scene.glsl"
@@ -19,6 +20,7 @@
 #include "ray-ground.glsl"
 #include "path-random.glsl"
 #include "path-water.glsl"
+#include "path-doors.glsl"
 
 layout(set = 0, binding = 1) uniform sampler2DArray dataLayers;
 layout(set = 0, binding = 2) uniform sampler2D environmentImage;
@@ -42,6 +44,10 @@ layout(set = 2, binding = 0) uniform TraceValues {
 	// where neither the sun nor a lamp casts shadows
 	vec4 Values;
 } trace;
+
+// Where the eye would stand, were the way a path has come through mouths straight: by its
+// distance ground and water tell how fine to be.
+vec3 pathEye = trace.Eye.xyz;
 
 float EnvironmentShare(uint index, uint first) {
 	return distribution.Data[index] - (index > first ? distribution.Data[index - 1u] : 0.0);
@@ -153,7 +159,7 @@ Surface SurfaceAt(SceneHit hit, vec3 origin, vec3 direction) {
 	vec2 uv = uintBitsToFloat(corners[0].xy) * parts.x + uintBitsToFloat(corners[1].xy) * parts.y + uintBitsToFloat(corners[2].xy) * parts.z;
 	RayMaterial material = RayMaterialAt(hit.Material, uv);
 	uint flags = floatBitsToUint(material.Tint.w);
-	if ((flags & RAY_LAYERS) != 0u) return GroundSurface(hit, origin, direction, trace.Eye.xyz);
+	if ((flags & RAY_LAYERS) != 0u) return GroundSurface(hit, origin, direction, pathEye);
 	bool pixelated = (flags & RAY_PIXELATED) != 0u;
 	vec2 at = RayCellCoordinate(material, uv);
 
@@ -285,7 +291,7 @@ vec3 Leave(Surface surface, vec3 direction) {
 float GroundSlip(vec3 position) {
 	if (trace.Values.z < 0.5) return 0.0;
 	vec3 held = rayMaterials.Data[uint(trace.Values.z) - 1u].Emission.xyz;
-	float away = distance(position, trace.Eye.xyz);
+	float away = distance(position, pathEye);
 	return away > held.y ? away * held.z : 0.0;
 }
 
@@ -368,7 +374,7 @@ vec3 FarGround(vec3 origin, vec3 direction) {
 	vec3 place = origin + direction * down;
 	float strength;
 	vec3 colour = GroundCover(head, place, vec3(0.0, 1.0, 0.0), vec4[4](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0)),
-		length(place - trace.Eye.xyz), down, strength).rgb;
+		length(place - pathEye), down, strength).rgb;
 	return colour * (trace.Sun.rgb * max(trace.ToSun.y, 0.0) + SkyTowards(vec3(0.0, 1.0, 0.0)));
 }
 
@@ -905,7 +911,7 @@ Surface WaterAt(int index, vec3 origin, vec3 direction, float away, bool leaving
 	surface.Position = origin + direction * away;
 	surface.Away = away;
 	// With parallel rays a pixel is as large everywhere.
-	float reach = trace.Eye.w > 0.5 ? distance(origin, trace.Eye.xyz) + away : 1.0;
+	float reach = trace.Eye.w > 0.5 ? distance(origin, pathEye) + away : 1.0;
 	vec3 level;
 	vec3 normal = WaterOutwards(index, surface.Position, direction, reach * 2.0 * length(trace.Up.xyz) / float(trace.Size.y), level);
 	surface.Facing = leaving ? -level : level;
@@ -999,6 +1005,9 @@ vec3 Follow(
 	// The light that fell on the last surface, where it scatters, and what of it came back.
 	vec3 fell = vec3(0.0), gave = vec3(0.0);
 	reached = 1e30;
+	pathEye = trace.Eye.xyz;
+	// How far the ray went before the mouths it came through.
+	float before = 0.0;
 	bool first = true;
 	Clears clears = pathClears;
 	pathClears.Deep = 0;
@@ -1028,12 +1037,20 @@ vec3 Follow(
 		Surface surface;
 		// `clearFrom` is how far along the ray it came into what it is in.
 		float nearest = 0.0, clearFrom = 0.0;
+		// The mouth it has just come out at.
+		int leftDoor = -1;
 		bool found;
 		// Straight through what is not there, or is clear.
 		hazeSeed = Hash(Hash(pixelSeed, sampleIndex), pairs);
 		for (;;) {
 			int water = -1;
 			float border = waters.Counts.x > 0u ? WaterBorder(origin, direction, nearest, clears, goesBy, water) : 1e30;
+			int door = -1;
+			if (doors.Counts.x > 0u) {
+				float opens_ = DoorBorder(origin, direction, nearest, leftDoor, door);
+				if (opens_ < border) border = opens_, water = -1;
+				else door = -1;
+			}
 			found = TraceScene(origin, direction, nearest, border, mask, false, hit);
 			bool wets = !found && water >= 0 && !raySpent;
 			if (wets) {
@@ -1041,10 +1058,12 @@ vec3 Follow(
 				hit.Instance = IS_WATER | uint(water);
 				found = true;
 			}
+			bool enters = !found && door >= 0 && !raySpent;
+			if (enters) hit.Distance = border;
 			int inside = ClearWater(clears);
-			if (clears.Deep > 0 && (found || (inside >= 0 && !raySpent))) {
+			if (clears.Deep > 0 && (found || enters || (inside >= 0 && !raySpent))) {
 				// What the ray was in on its way here.
-				float metres = max((found ? hit.Distance : WATER_ENDLESS) - clearFrom, 0.0);
+				float metres = max((found || enters ? hit.Distance : WATER_ENDLESS) - clearFrom, 0.0);
 				if (inside >= 0) {
 					float laid = min(drawn, metres);
 					drawn -= laid;
@@ -1060,7 +1079,7 @@ vec3 Follow(
 				clearFrom = hit.Distance;
 				// Too little is left for anyone to see what comes next.
 				if (max(carried.r, max(carried.g, carried.b)) < LEAST_CARRIED) {
-					if (first) reached = min(hit.Distance, WATER_ENDLESS);
+					if (first) reached = before + min(hit.Distance, WATER_ENDLESS);
 					return gathered;
 				}
 			}
@@ -1068,6 +1087,36 @@ vec3 Follow(
 			plain = plain && !hazeMet;
 			reachedByChance = reachedByChance || (first && hazeMet);
 #endif
+			if (enters && LeavesWorld(door)) {
+				vec3 light = carried * DoorShows(origin + direction * border);
+				if (first) reached = before + border;
+#ifdef RAY_SPLIT
+				if (plain) plainFound += light;
+				else
+#endif
+					gathered += light;
+				return gathered;
+			}
+			if (enters) {
+				// All of its light goes on from the other mouth, into the water round that one.
+				if (++passes > MOST_PASSES) return gathered + carried * gave;
+				float way = distance(pathEye, origin) + border;
+				leftDoor = ThroughDoor(door, border, origin, direction);
+				pathEye = origin - direction * way;
+				clears = NO_CLEARS;
+				PutInWaters(clears, WatersRound(origin));
+				goesBy = 0u;
+				drawn = 0.0;
+				overlaid = false;
+				// Nothing was aimed at from the far side, so what the path finds there counts whole.
+				likely = -1.0;
+				if (first) before += border;
+#ifdef RAY_CACHE
+				patch_ += border * opens;
+#endif
+				nearest = clearFrom = 0.0;
+				continue;
+			}
 			if (!found) break;
 			if (!wets && (rayInstances.Data[hit.Instance].Where.z & RAY_ANY_HAZE) != 0u) {
 				surface = HazeSurface(hit, origin, direction);
@@ -1114,10 +1163,11 @@ vec3 Follow(
 					}
 					if (crosses) clears = after;
 					clearFrom = 0.0;
+					leftDoor = -1;
 					origin = Leave(surface, direction);
 					// What is in clear things looks to be about where they are, and how far a ray went
 					// in them differs from one pixel to the next.
-					if (first) reached = hit.Distance;
+					if (first) reached = before + hit.Distance;
 					first = false;
 					nearest = 0.0;
 					continue;
@@ -1161,7 +1211,7 @@ vec3 Follow(
 			return gathered + carried * SkyTowards(direction) * weight;
 		}
 
-		if (first) reached = hit.Distance;
+		if (first) reached = before + hit.Distance;
 		first = false;
 
 		if (max(surface.Emission.r, max(surface.Emission.g, surface.Emission.b)) > 0.0) {

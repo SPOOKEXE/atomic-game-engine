@@ -477,6 +477,11 @@ boundary = "Traced rays go by every body of water, as if the world had none"
 
 [[hook]]
 family = "test"
+name = "test.ray-doors-off"
+boundary = "Traced rays go by the mouths of wormholes, as if the world had none"
+
+[[hook]]
+family = "test"
 name = "test.weather-presentation-clock"
 boundary = "Weather presents at the hook's value in nanoseconds, not the live clock"
 

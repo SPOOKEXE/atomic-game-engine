@@ -1,5 +1,6 @@
 #include "RayLighting.hpp"
 
+#include "RayDoors.hpp"
 #include "RayWater.hpp"
 #include "RendererState.hpp"
 #include "TraceInputs.hpp"
@@ -24,6 +25,7 @@ namespace engine::render {
 		constexpr SDL_GPUTextureFormat PLAIN = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
 		// What `ray-signal.glsl` keeps a shadow in.
 		constexpr SDL_GPUTextureFormat SHADE = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+		constexpr SDL_GPUTextureFormat DISTANCE = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
 		constexpr uint32_t RAY_GROUP = 8;
 
 		// `ray-lighting.glsl`'s jobs, and the program that does each.
@@ -167,7 +169,7 @@ namespace engine::render {
 			SDL_GPUComputePipeline *&pipeline = rays.LightingPipelines[size_t(job)];
 			if (pipeline == nullptr)
 				pipeline = state.LoadComputePipeline(
-					JOB_SHADERS[size_t(job)], 7, 8, RAY_IMAGES, Follows(job) ? 1 : 0, RAY_GROUP, RAY_GROUP, 3
+					JOB_SHADERS[size_t(job)], 8, 8, RAY_IMAGES, Follows(job) ? 1 : 0, RAY_GROUP, RAY_GROUP, 4
 				);
 			return pipeline;
 		}
@@ -331,6 +333,11 @@ namespace engine::render {
 			trace.ToSun.w = std::tan(radius);
 			const RayWaters waters = RayWatersOf(state, view);
 			scene.WaterBodies = waters.Counts.x;
+			const RayDoors doors = RayDoorsOf(state, view);
+			scene.Doors = doors.Counts.x;
+			// Light that is bounced comes through a mouth by itself.
+			if (settings.Paths || (settings.Indirect.Scale > 0 && settings.Gathers == RayIndirect::Bounce))
+				temporal.DoorsLit = doors.Counts.y;
 
 			const bool goesOn =
 				std::ranges::any_of(std::span(questions).first(asked), [](const Question &one) {
@@ -424,7 +431,10 @@ namespace engine::render {
 				for (size_t index = 0; index < traced.size(); ++index)
 					if ((programs[index] = PipelineOf(state, rays, traced[index].Job)) == nullptr)
 						return false;
-				const std::array<SDL_GPUTextureSamplerBinding, 7> reads{
+				const SDL_GPUTextureSamplerBinding beyond{
+					RayDoorPicture(state, view, doors), state.Textures.Sampler()
+				};
+				const std::array<SDL_GPUTextureSamplerBinding, 8> reads{
 					SDL_GPUTextureSamplerBinding{scene.Colours.Texture, rays.Sampler},
 					SDL_GPUTextureSamplerBinding{scene.Data.Texture, rays.Sampler},
 					SDL_GPUTextureSamplerBinding{
@@ -435,6 +445,7 @@ namespace engine::render {
 					SDL_GPUTextureSamplerBinding{frame.Normal, nearest},
 					SDL_GPUTextureSamplerBinding{frame.Material, nearest},
 					SDL_GPUTextureSamplerBinding{frame.Albedo, nearest},
+					beyond,
 				};
 				SDL_GPUBuffer *const lights[] = {scene.LightRows.Handle, shares};
 				SDL_GPUStorageBufferReadWriteBinding cells{};
@@ -443,14 +454,19 @@ namespace engine::render {
 					frame.Command, writes.data(), uint32_t(writes.size()), &cells, goesOn ? 1 : 0
 				);
 				if (pass == nullptr) return false;
-				const auto bind = [&](size_t samplers) {
-					SDL_BindGPUComputeSamplers(pass, 0, reads.data(), uint32_t(samplers));
+				const auto bind = [&](std::span<const SDL_GPUTextureSamplerBinding> samplers) {
+					SDL_BindGPUComputeSamplers(pass, 0, samplers.data(), uint32_t(samplers.size()));
 					scene.Bind(pass);
 					SDL_BindGPUComputeStorageBuffers(pass, 6, lights, uint32_t(std::size(lights)));
 				};
 				SDL_PushGPUComputeUniformData(frame.Command, RAY_WATER_BLOCK, &waters, sizeof(waters));
+				SDL_PushGPUComputeUniformData(frame.Command, RAY_DOOR_BLOCK, &doors, sizeof(doors));
 				if (caches) {
-					bind(6);
+					// The surfaces' colours are the one image it has no use for.
+					std::array<SDL_GPUTextureSamplerBinding, 7> fewer;
+					std::copy_n(reads.begin(), 6, fewer.begin());
+					fewer[6] = beyond;
+					bind(fewer);
 					FillRayCache(
 						rays,
 						frame.Command,
@@ -472,7 +488,7 @@ namespace engine::render {
 					// A shadow keeps its edges, and a quarter's rays are few already.
 					const bool rests = question.Job != RayJob::Shadow && scale < 4;
 					SDL_BindGPUComputePipeline(pass, programs[index]);
-					bind(reads.size());
+					bind(reads);
 					TraceUniforms sized = trace;
 					sized.Size.x = width;
 					sized.Size.y = height;
@@ -616,6 +632,8 @@ namespace engine::render {
 		// so, and the rasteriser's own light stands.
 		TraceUniforms trace;
 		std::array<uint32_t, 4> scales{};
+		temporal.GlassDepth = nullptr;
+		temporal.DoorsLit = 0;
 		const bool traced = DescribeTrace(view, frame.Width, frame.Height, trace) &&
 							Trace(state, view, temporal, settings, frame, images, trace, scales, dispatches);
 		if (!traced) scales = {};
@@ -652,6 +670,24 @@ namespace engine::render {
 					frame.Height
 				))
 				return false;
+			if (scales[GLASS] > 0 && view.Lighting.WormholeCount > 0) {
+				if (rays.GlassDepthPipeline == nullptr)
+					rays.GlassDepthPipeline = state.LoadComputePipeline(
+						"ray-glass-depth.comp", 2, 0, 1, 0, RAY_GROUP, RAY_GROUP, 1
+					);
+				if (rays.GlassDepthPipeline == nullptr ||
+					!state.Temporal->Ensure(images.GlassDepth, frame.Width, frame.Height, DISTANCE) ||
+					!run(
+						rays.GlassDepthPipeline,
+						std::array{frame.Depth, images.GlassGuides[now].Texture},
+						std::array{images.GlassDepth.Texture},
+						GlassUniforms{{int(frame.Width), int(frame.Height), int(scales[GLASS]), 0}},
+						frame.Width,
+						frame.Height
+					))
+					return false;
+				temporal.GlassDepth = images.GlassDepth.Texture;
+			}
 		}
 		if (settings.Paths) {
 			const scene::Viewer viewer = view.SeenFrom();
@@ -738,6 +774,7 @@ namespace engine::render {
 				visit(image);
 			visit(images.GlassPlain);
 			visit(images.MirrorPlain);
+			visit(images.GlassDepth);
 			visit(images.Shade);
 			for (auto &image : images.Unused)
 				visit(image);
@@ -749,9 +786,9 @@ namespace engine::render {
 		EachImage(images, [&bytes](const TemporalImage &image) {
 			if (image.Texture != nullptr)
 				bytes += uint64_t(image.Width) * image.Height *
-						 (image.Format == SHADE	  ? 4
-						  : image.Format == PLAIN ? 16
-												  : 8);
+						 (image.Format == SHADE || image.Format == DISTANCE ? 4
+						  : image.Format == PLAIN							? 16
+																			: 8);
 		});
 		return bytes;
 	}

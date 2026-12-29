@@ -12,6 +12,7 @@
 
 #include "RendererAccess.hpp"
 #include "raytrace/GeometryScene.hpp"
+#include "raytrace/RayDoors.hpp"
 #include "raytrace/RayGround.hpp"
 #include "raytrace/RayHaze.hpp"
 #include "raytrace/RayPoses.hpp"
@@ -276,6 +277,8 @@ namespace engine::render {
 		uint32_t LightCount = 0, EmitterCount = 0;
 		// Bodies of water the rays of the last traced picture could meet, see `RayWater.hpp`.
 		uint32_t WaterBodies = 0;
+		// Mouths of wormholes they could go through, two a pair; see `RayDoors.hpp`.
+		uint32_t Doors = 0;
 		// The emitters' area times radiance, summed.
 		float EmitterPower = 0.0f;
 		// Goes up when a lamp, the list of emitters or where one of them is is not what the device had.
@@ -747,6 +750,7 @@ namespace engine::render {
 		};
 		std::vector<World> Worlds;
 		SurfaceMeans Means;
+		RayBends Bends;
 		uint64_t Uses = 0;
 		// The log has said that some plants of a reference picture are haze.
 		bool ToldOfHaze = false;
@@ -763,7 +767,8 @@ namespace engine::render {
 		SDL_GPUComputePipeline *GuidePipeline = nullptr, *AccumulatePipeline = nullptr,
 							   *FilterPipeline = nullptr, *AccumulateShadowPipeline = nullptr,
 							   *FilterShadowPipeline = nullptr, *AnswerPipeline = nullptr,
-							   *ComposePipeline = nullptr, *GlassPipeline = nullptr;
+							   *ComposePipeline = nullptr, *GlassPipeline = nullptr,
+							   *GlassDepthPipeline = nullptr;
 		// `RayCache`'s.
 		SDL_GPUComputePipeline *CacheFillPipeline = nullptr, *CacheSettlePipeline = nullptr;
 		// By what is traced, each made when a frame first asks for it.

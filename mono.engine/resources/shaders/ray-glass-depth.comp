@@ -1,0 +1,28 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// How far off the nearest thing of each pixel is, the glass that rays answered for included,
+// which the scene's own depth leaves out. The mouths of wormholes are drawn over the finished
+// picture and by this stay behind a pane that stands before them.
+
+#include "ray-guide.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D depthImage;
+layout(set = 0, binding = 1) uniform sampler2D guideImage;
+layout(set = 1, binding = 0, r32f) uniform writeonly image2D nearestImage;
+
+layout(set = 2, binding = 0) uniform DepthValues {
+	ivec4 Size; // the scene, then scene pixels a traced side
+} values;
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(pixel, values.Size.xy))) return;
+	ivec2 traced = (values.Size.xy + values.Size.z - 1) / values.Size.z;
+	ivec2 at = ivec2(floor(TracedPosition(vec2(pixel) + 0.5, float(values.Size.z)) + 0.5));
+	float glass = texelFetch(guideImage, clamp(at, ivec2(0), traced - 1), 0).w;
+	float depth = texelFetch(depthImage, pixel, 0).r;
+	imageStore(nearestImage, pixel, vec4(glass > 0.0 ? min(glass, depth) : depth));
+}

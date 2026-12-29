@@ -287,6 +287,12 @@ namespace engine::render {
 		// Whether rays saw the sun for the whole of the last picture, so the next
 		// one's shadow map need not hold what is far off.
 		bool SunTraced = false;
+		// What rays leave for the mouths of wormholes, drawn after them. How far off the nearest
+		// thing is, glass included, or null without glass or mouths.
+		SDL_GPUTexture *GlassDepth = nullptr;
+		// The pairs whose light rays have brought to what the eye sees, a bit each in the order of
+		// `WorldLighting::Wormholes`.
+		uint32_t DoorsLit = 0;
 
 		// Maps this frame's clip space to last frame's.
 		glm::mat4 Reprojection() const;

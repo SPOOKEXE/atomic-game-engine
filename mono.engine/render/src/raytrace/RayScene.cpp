@@ -1931,6 +1931,7 @@ namespace engine::render {
 			  rays.AnswerPipeline,
 			  rays.ComposePipeline,
 			  rays.GlassPipeline,
+			  rays.GlassDepthPipeline,
 			  rays.CacheFillPipeline,
 			  rays.CacheSettlePipeline})
 			if (pipeline != nullptr) SDL_ReleaseGPUComputePipeline(state.Device, pipeline);

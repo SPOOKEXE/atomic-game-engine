@@ -141,6 +141,8 @@ namespace engine::render {
 		// What is seen without noise in glass and in the drawn mirrors, which is of one frame
 		// alone.
 		TemporalImage GlassPlain, MirrorPlain;
+		// The scene's depth with the glass in it, for the mouths of wormholes to stay behind.
+		TemporalImage GlassDepth;
 		// What this frame's rays found of the sun. All other light goes straight to the
 		// signal's `Light`.
 		TemporalImage Shade;

@@ -533,6 +533,8 @@ namespace engine::render {
 		// shape, and the other mouth's cube, whose lowest mips are the light.
 		struct MouthLight {
 			uint64_t Entity = 0;
+			// Of the snapshot's pairs.
+			size_t Pair = 0;
 			core::CFrame Frame;
 			wormhole::WormholeShape Shape;
 			double Lens = 0.0;
@@ -1412,6 +1414,7 @@ namespace engine::render {
 				for (size_t mouth = 0; mouth < 2; ++mouth)
 					lights[lightCount++] = {
 						mouth == 0 ? pair.EntityA : pair.EntityB,
+						plans[index].Pair,
 						mouth == 0 ? pair.FrameA : pair.FrameB,
 						shape,
 						lens,
@@ -1689,9 +1692,16 @@ namespace engine::render {
 		const SDL_Rect whole{0, 0, int(output.Width), int(output.Height)};
 		SDL_SetGPUScissor(pass, &whole);
 		SDL_GPUTexture *fallback = State->FallbackTexture;
+		// Rays that lit this picture know of glass before a mouth, which the depth leaves out,
+		// and have brought the light that mouths let through.
+		const bool traced = Live.LightTraced && Prepared.Temporal != nullptr;
+		SDL_GPUTexture *const nearest = traced && Prepared.Temporal->GlassDepth != nullptr
+											? Prepared.Temporal->GlassDepth
+											: depth.Texture;
+		const uint32_t doorsLit = traced ? Prepared.Temporal->DoorsLit : 0;
 		std::array bindings{
 			SDL_GPUTextureSamplerBinding{input.Texture, State->SurfaceSampler},
-			SDL_GPUTextureSamplerBinding{depth.Texture, resources.Nearest},
+			SDL_GPUTextureSamplerBinding{nearest, resources.Nearest},
 			SDL_GPUTextureSamplerBinding{fallback, State->SurfaceSampler},
 			SDL_GPUTextureSamplerBinding{fallback, State->SurfaceSampler},
 			SDL_GPUTextureSamplerBinding{fallback, resources.Nearest},
@@ -1833,7 +1843,7 @@ namespace engine::render {
 				State->SurfaceSampler,
 				picture,
 				std::span<const MouthLight>(lights.data(), lightCount),
-				[](const MouthLight &) { return true; }
+				[&](const MouthLight &light) { return (doorsLit >> light.Pair & 1u) == 0; }
 			);
 			State->Graphics.Bind(pass, State->WormholePipeline, PackTargetFormats(output.Format));
 		}

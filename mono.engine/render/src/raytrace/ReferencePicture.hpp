@@ -12,6 +12,7 @@
 #include "RendererAccess.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "raytrace/PathTracer.hpp"
+#include "raytrace/RayDoors.hpp"
 #include "raytrace/RayWater.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -80,6 +81,10 @@ namespace engine::render {
 		// The world's water as it stood when the picture began. Waves would start it anew each
 		// frame, so they stand still in it.
 		RayWaters Waters;
+		// And its wormholes.
+		RayDoors Doors;
+		// What this frame has of the world behind one of them.
+		SDL_GPUTexture *Beyond = nullptr;
 
 		TraceRate Rate;
 		// What the measured pieces of this picture took, and how many tiles they were.
