@@ -399,6 +399,9 @@ when the renderer is what is broken. Do not port them to ImGui or to a pipeline.
   One that draws an eye of its own lists for it first, outside any render pass.
 - `group-rows.comp`, `InstancePointRow` and `scene::PickInstanceMesh` say the same of one point, for the device
   and for rays. `tests/groups/InstanceGroupPicture.cpp` holds the first two against each other.
+- Listing for an eye is four compute passes over all groups, whose rows, tables, lists and counts lie in shared
+  buffers (`GroupRoom`, `GroupDevice::Lists`). Bind no buffer of one group in those passes: SDL makes the device
+  wait wherever a compute pass binds another buffer, which cost 0.7 ms with 23 groups.
 - The last word of a point's row is nought where the point is not drawn. `motion-rows.glsl` relies on it.
 
 ## Checking a change
