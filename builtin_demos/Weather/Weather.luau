@@ -110,7 +110,7 @@ if Air.Looks[first] == nil then
 end
 local hour = script:GetAttribute("Hour")
 
-local companion = Stage.Share((script :: any).DemoPanel, CFrame.lookAt(Vector3.new(62, 9, 5), Vector3.new(-100, 32, -14)))
+local companion = Stage.Share({ (script :: any).DemoPanel, (script :: any).DemoBoard }, CFrame.lookAt(Vector3.new(62, 9, 5), Vector3.new(-100, 32, -14)))
 companion:SetAttribute("Still", script:GetAttribute("Still"))
 companion:SetAttribute("Panel", script:GetAttribute("Panel"))
 

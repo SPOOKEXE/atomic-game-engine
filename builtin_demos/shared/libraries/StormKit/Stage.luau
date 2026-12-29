@@ -354,13 +354,15 @@ end
 
 -- Hands the modules that draw to the script on each player's machine, with its first view.
 --
--- @param rows The panel's rows, `DemoPanel`, which the demo holds beside this kit.
-function Stage.Share(rows: Instance, shot: CFrame): Instance
+-- @param panel `DemoPanel` and `DemoBoard`, which the demo holds beside this kit.
+function Stage.Share(panel: { Instance }, shot: CFrame): Instance
 	local scripts = StarterPlayer:FindFirstChild("StarterPlayerScripts")
 	local companion = scripts and scripts:FindFirstChild("DemoCamera")
 	assert(companion ~= nil, "DemoCamera is missing")
 	companion:SetAttribute("CFrame", shot)
-	rows.Parent = companion
+	for _, module in panel do
+		module.Parent = companion
+	end
 	script.Parent.StormView.Parent = companion
 	return companion
 end

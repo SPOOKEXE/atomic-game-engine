@@ -45,7 +45,7 @@ local function drop(far: number)
 end
 
 local hour = script:GetAttribute("Hour")
-local companion = Stage.Share((script :: any).DemoPanel, CFrame.lookAt(Vector3.new(92, 9, 6), Vector3.new(-100, 46, -14)))
+local companion = Stage.Share({ (script :: any).DemoPanel, (script :: any).DemoBoard }, CFrame.lookAt(Vector3.new(92, 9, 6), Vector3.new(-100, 46, -14)))
 companion:SetAttribute("Still", script:GetAttribute("Still"))
 companion:SetAttribute("Panel", script:GetAttribute("Panel"))
 
