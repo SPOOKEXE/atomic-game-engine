@@ -26,6 +26,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <type_traits>
 #include <utility>
 
 namespace engine::render {
@@ -38,6 +39,10 @@ namespace engine::render {
 		// How much nearer the eye an impostor stands while its mesh is still drawn,
 		// as a share of its size.
 		constexpr float PART_IMPOSTOR_PULL = 0.05f;
+		// How far from a part's middle its impostor stands alone at the nearest, whatever distance
+		// it was given, counted in its half extents. The square touches the round space of the
+		// atlas, which reaches 1.74 of them out, so an eye in there would see neither.
+		constexpr float PART_IMPOSTOR_NEAREST = 2.2f;
 
 		// `Material` of `part-impostor.frag`.
 		struct PartImpostorUniforms {
@@ -77,44 +82,47 @@ namespace engine::render {
 				   uint32_t(row.HeightChannel) << 16 | uint32_t(row.MetalnessChannel) << 24;
 		}
 
+		// The thinnest side of a row.
+		float PartThickness(const scene::DrawInstance &row) {
+			return std::min({row.HalfExtent.X, row.HalfExtent.Y, row.HalfExtent.Z});
+		}
+
 		// Whether a picture taken once can stand for a row at all. What moves, glows,
-		// shows another view or is drawn by a shader of its own cannot.
+		// shows another view or is drawn by a shader of its own cannot. Nor can what has no
+		// thickness, because the space an atlas is baked and looked into is divided by it.
 		bool PartImpostorPlain(const scene::DrawInstance &row) {
 			return row.SkinCount == 0 && row.Surface < 0 && !row.Shader.IsValid() && row.Effects.Count == 0 &&
 				   row.Effect == scene::SurfaceEffect::None && row.EmissiveStrength == 0.0f &&
 				   row.TransmissionFactor == 0.0f && !row.LodBillboard.IsValid() &&
-				   (row.Reveal == 0.0f || std::abs(row.Reveal) >= 1.0f);
+				   (row.Reveal == 0.0f || std::abs(row.Reveal) >= 1.0f) && PartThickness(row) > 0.0f;
 		}
 
-		// Everything of a row that its picture shows, apart from its tint.
+		// Everything of a row that its picture shows, apart from its tint. Its colour goes in as
+		// it is, because what rounds to one byte still ends in one atlas.
 		uint64_t PartImpostorKey(const scene::DrawInstance &row) {
-			uint64_t key = scene::MixSignature(row.Mesh.Id(), row.Texture.Id());
-			key = scene::MixSignature(key, PartImpostorPair(row.NormalMap.Id(), row.RoughnessMap.Id()));
-			key = scene::MixSignature(key, PartImpostorPair(row.OcclusionMap.Id(), row.MetalnessMap.Id()));
-			key = scene::MixSignature(key, PartImpostorPair(row.PackedPbrMap.Id(), row.SourceWorld.Id()));
-			key = scene::MixSignature(
-				key,
-				PartImpostorPair(
-					PackColour({row.SurfaceColour.R, row.SurfaceColour.G, row.SurfaceColour.B, 1.0f}),
-					PartImpostorChannels(row)
-				)
-			);
-			key = scene::MixSignature(
-				key,
-				PartImpostorPair(
-					PackAppearance(row.Alpha, row.AlphaCutoff, row.Resample),
-					std::bit_cast<uint32_t>(row.SpecularFactor)
-				)
-			);
-			key = scene::MixSignature(
-				key,
-				PartImpostorPair(
-					std::bit_cast<uint32_t>(row.LodTargetQuadArea), row.LodImpostorDistance > 0.0f ? 1u : 0u
-				)
-			);
-			for (const core::Name &mesh : row.LodMeshes)
-				key = scene::MixSignature(key, mesh.Id());
-			return key;
+			const core::Color3 &colour = row.SurfaceColour;
+			const auto pair = [](float high, float low) {
+				return PartImpostorPair(std::bit_cast<uint32_t>(high), std::bit_cast<uint32_t>(low));
+			};
+			ContentHash key;
+			key.Add(PartImpostorPair(row.Mesh.Id(), row.Texture.Id()))
+				.Add(PartImpostorPair(row.NormalMap.Id(), row.RoughnessMap.Id()))
+				.Add(PartImpostorPair(row.OcclusionMap.Id(), row.MetalnessMap.Id()))
+				.Add(PartImpostorPair(row.PackedPbrMap.Id(), row.SourceWorld.Id()))
+				.Add(pair(colour.R, colour.G))
+				.Add(PartImpostorPair(std::bit_cast<uint32_t>(colour.B), PartImpostorChannels(row)))
+				.Add(pair(row.AlphaCutoff, row.SpecularFactor))
+				.Add(
+					PartImpostorPair(
+						std::bit_cast<uint32_t>(row.LodTargetQuadArea),
+						uint32_t(row.Alpha) | uint32_t(row.Resample) << 8 |
+							(row.LodImpostorDistance > 0.0f ? 1u << 16 : 0u)
+					)
+				);
+			static_assert(std::extent_v<decltype(row.LodMeshes)> == 3);
+			key.Add(PartImpostorPair(row.LodMeshes[0].Id(), row.LodMeshes[1].Id()))
+				.Add(row.LodMeshes[2].Id());
+			return key.Value();
 		}
 	}
 
@@ -144,6 +152,7 @@ namespace engine::render {
 		Look &look = Looks.emplace_back();
 		look.Key = key;
 		look.Row = index;
+		look.Thickness = PartThickness(row);
 		look.Specular = row.SpecularFactor;
 		look.Asked = row.LodImpostorDistance > 0.0f;
 		const core::Name content = view.ContentOwnerOf(row.SourceWorld);
@@ -203,13 +212,17 @@ namespace engine::render {
 		Look &look = Looks[which];
 		if (!look.Fits) return 0;
 		const float distance = (part.Position - eye.Position).Magnitude();
-		const float share =
+		float share =
 			state.ImpostorsEverywhere ? 1.0f
 			: part.Asked > 0.0f
 				? scene::ImpostorShare(distance, part.Asked)
 				: scene::ImpostorShare(
 					  eye.Flat ? 1.0f : distance, scene::ImpostorDistance(part.Radius, look.Pixels, eye.Focal)
 				  );
+		if (distance < PART_IMPOSTOR_NEAREST * part.Radius) {
+			const core::Vector3 from = row.Frame.PointToObjectSpace(eye.Position) / row.HalfExtent;
+			share = std::min(share, scene::ImpostorShare(from.Magnitude(), PART_IMPOSTOR_NEAREST));
+		}
 		if (share <= 0.0f) return 0;
 		if (state.MeshDeform != nullptr && state.MeshDeform->HasDeformed() &&
 			state.MeshDeform->SkinWord(
@@ -217,6 +230,11 @@ namespace engine::render {
 			) != UINT32_MAX)
 			return 0;
 		++look.Wanting;
+		// The space of a thin part leaves fewer digits for the place it stands at.
+		if (const float thickness = PartThickness(row); thickness > look.Thickness) {
+			look.Thickness = thickness;
+			look.Row = part.Row;
+		}
 		if (look.Atlas == nullptr) return 0;
 		return share >= 1.0f ? WHOLE : std::clamp<uint32_t>(uint32_t(share * float(WHOLE)), 1, WHOLE - 1);
 	}

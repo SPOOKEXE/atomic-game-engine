@@ -229,8 +229,10 @@ namespace engine::render {
 			// The coarsest mesh's, and how wide it may be on the screen.
 			uint32_t Triangles = 0;
 			float Pixels = 0.0f;
-			// Any row of it, and how many could be impostors.
+			// The thickest row of it that could be one, which it is baked from, and how many
+			// could be impostors.
 			uint32_t Row = 0;
+			float Thickness = 0.0f;
 			uint32_t Wanting = 0;
 			uint32_t First = 0;
 			uint32_t Count = 0;
