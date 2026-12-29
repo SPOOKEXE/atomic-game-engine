@@ -143,6 +143,33 @@ every reader on every peer sees one tornado and nothing replicates per tick.
 influence, pressure falls by the deficit, the air cools as it expands into it,
 and the funnel adds condensate.
 
+`CloudBaseMetres` makes the funnel form as a real one does. Air drawn toward the
+middle condenses once it has lost as much pressure as it would on its way up to
+the cloud base, 0.12 hPa for each metre. The pressure is that of the vortex's own
+wind, `drop / (1 + (radius / core)^2)`. So a weak vortex shows a tip high under the
+cloud, a stronger one lets it down, and it reaches the ground at a drop of
+`0.12 * CloudBaseMetres`. Wind goes by the root of `Energy` and pressure by
+`Energy`, so dust whirls on the ground before the tip arrives. Round the funnel
+the cloud sinks as a lump, the wall cloud.
+
+| Control | What it does |
+|---|---|
+| `FunnelFlare` | The power of the pressure profile: 1 a trumpet, 0 a straight pipe |
+| `LeanMetres`, `SwayMetres` | Bend the column between its foot and its top; the wind bends with it |
+| `SuctionVortices`, `SuctionStrength` | Small whirls round the foot, each with a pressure drop and swirl of its own |
+| `DebrisHeightMetres` | A dust skirt, or a shroud up the whole column |
+
+A `Volume` that follows a vortex has its noise carried by it: the whole pattern
+turns with the storm, and near the core the wind draws it out. The noise eats into
+the edge of the cloud, which gives lumps, and leaves the inside thick.
+`SampleVortex` holds the smooth shape without the noise.
+
+Under a cloud base the lump and the funnel are one medium, thinner and with larger
+lumps where it is the wall cloud. Which `Volume` asks does not matter, so a narrow
+box round the funnel and a wide one over it show one cloud with no seam. The
+hollows between its lumps get less light of the sky, and a high sun hardly reaches
+it through the storm above.
+
 The vortex is authored flow, not a solved one. It does not feed back into the
 stateful solver or the layer's canonical cells.
 

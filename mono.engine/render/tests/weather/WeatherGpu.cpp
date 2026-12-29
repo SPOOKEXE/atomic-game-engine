@@ -1785,7 +1785,15 @@ void main() {
 	weak.CounterClockwise = false;
 	weak.UpperWindMetresPerSecond = {};
 	weak.GroundFriction = 0;
-	for (const auto &vortex : {scene::WeatherVortex{}, weak}) {
+	// A funnel out of a cloud base, bent and with small whirls round its foot.
+	scene::WeatherVortex born;
+	born.CloudBaseMetres = 300;
+	born.LeanMetres = {60, 0, -25};
+	born.SwayMetres = 30;
+	born.SuctionVortices = 3;
+	born.FunnelFlare = 0.4f;
+	born.DebrisHeightMetres = 90;
+	for (const auto &vortex : {scene::WeatherVortex{}, weak, born}) {
 		const auto field = scene::PrepareVortex(vortex, 4321.75);
 		struct {
 			VortexUniform Field;

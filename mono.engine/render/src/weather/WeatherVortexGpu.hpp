@@ -16,9 +16,11 @@ namespace engine::render {
 		glm::vec4 Upper{};
 		glm::vec4 TravelDebris{};
 		glm::vec4 Cloud{};
+		glm::vec4 Bend{};
+		glm::vec4 Suction{};
 		glm::vec4 Phases[3]{};
 	};
-	static_assert(sizeof(VortexUniform) == 160);
+	static_assert(sizeof(VortexUniform) == 192);
 
 	[[nodiscard]] inline VortexUniform VortexUniformOf(const scene::VortexField &field) {
 		const auto &phases = field.Phases;
@@ -31,7 +33,9 @@ namespace engine::render {
 			.Upper = {field.UpperWind.X, field.UpperWind.Z, field.UpperDirection.X, field.UpperDirection.Z},
 			.TravelDebris =
 				{field.Translation.X, field.Translation.Y, field.Translation.Z, field.DebrisDensity},
-			.Cloud = {field.Condensation, field.WallMoisture, field.StreamlineScale, 0.0f},
+			.Cloud = {field.Condensation, field.WallMoisture, field.StreamlineScale, field.CloudBase},
+			.Bend = {field.Lean.X, field.Lean.Z, field.Sway, field.FunnelMoisture},
+			.Suction = {field.SuctionVortices, field.SuctionStrength, field.FunnelPower, field.DebrisHeight},
 			.Phases = {
 				{phases[0], phases[1], phases[2], phases[3]},
 				{phases[4], phases[5], phases[6], phases[7]},

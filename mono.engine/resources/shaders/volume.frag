@@ -31,6 +31,8 @@ void main() {
 	uint crossed = 0u;
 	// Whether light spreads in one of them.
 	bool spreads = false;
+	// Whether one of them is the medium of a vortex, whose edge is sharp for steps through all of its box.
+	bool sharp = false;
 	float enters[MAX_VOLUMES];
 	float exits[MAX_VOLUMES];
 	for (uint volumeIndex = 0u; volumeIndex < MAX_VOLUMES; volumeIndex++) {
@@ -39,6 +41,7 @@ void main() {
 		float exit;
 		if (!Interval(pass.Volumes[volumeIndex], origin, ray, maximum, enter, exit)) continue;
 		crossed |= 1u << volumeIndex;
+		sharp = sharp || pass.Volumes[volumeIndex].AxisY.w > 0.5;
 		spreads = spreads || pass.Volumes[volumeIndex].Scatter.x > 0.0;
 		enters[volumeIndex] = enter;
 		exits[volumeIndex] = exit;
@@ -74,9 +77,14 @@ void main() {
 	float sunHeld[MAX_VOLUMES];
 	for (uint index = 0u; index < MAX_VOLUMES; index++) sunHeld[index] = -1.0;
 	uint lights = MarchedLights(origin, ray, first, last);
-	for (uint stepIndex = 0u; stepIndex < 64u; stepIndex++) {
-		if (stepIndex >= steps) break;
-		float distanceAlongRay = first + (float(stepIndex) + 0.5) * delta;
+	// Steps are even, but where one meets a sharp thick edge it is taken again as short ones, or the edge
+	// would show the steps as rings. They stay short until half the light is gone, which is what one sees.
+	// By then a ray took at most 14 short ones, as each lets through less than 0.95.
+	float along = first;
+	float stride = delta;
+	for (uint stepIndex = 0u; stepIndex < 128u; stepIndex++) {
+		if (stepIndex >= steps + (sharp ? 40u : 0u) || along >= last - 1e-3 * delta) break;
+		float distanceAlongRay = along + 0.5 * stride;
 		vec3 point = origin + ray * distanceAlongRay;
 		float extinction = 0.0;
 		vec3 source = vec3(0.0);
@@ -84,6 +92,8 @@ void main() {
 		vec3 scatter = vec3(0.0);
 		// The part of it in media that spread light.
 		vec3 spreading = vec3(0.0);
+		// Behind most of the medium nobody makes out its lumps.
+		bool lumpy = transmittance > 0.3;
 		for (uint remaining = crossed; remaining != 0u; remaining &= remaining - 1u) {
 			uint volumeIndex = uint(findLSB(remaining));
 			if (distanceAlongRay < enters[volumeIndex]) continue;
@@ -93,16 +103,18 @@ void main() {
 				continue;
 			}
 			Volume volume = pass.Volumes[volumeIndex];
-			float density = DensityAt(volume, volumeIndex, point, false);
+			float sky;
+			float density = DensityAt(volume, volumeIndex, point, lumpy, sky);
 			// The sun's march through this volume runs on even steps and is held
 			// for the odd one after, as local light is. A volume is one stretch
 			// of the ray, so the held value is always its own from the step before.
-			if ((stepIndex & 1u) == 0u || !(sunHeld[volumeIndex] >= 0.0))
+			// Deep in the medium of a vortex the last one does.
+			if (((stepIndex & 1u) == 0u && (lumpy || volume.AxisY.w < 0.5)) || !(sunHeld[volumeIndex] >= 0.0))
 				sunHeld[volumeIndex] = hasDirectLight ? LightTransmittance(volume, volumeIndex, point) : 1.0;
 			extinction += volume.ExtinctionNoise.x * density;
 			vec3 scattered = volume.ColourDensity.rgb * density;
 			scatter += scattered;
-			source += scattered * (pass.Ambient.rgb + pass.Direct.rgb * sunHeld[volumeIndex]);
+			source += scattered * (pass.Ambient.rgb * sky + pass.Direct.rgb * sunHeld[volumeIndex]);
 			if (volume.Scatter.x > 0.0) {
 				spreading += scattered * volume.Scatter.x;
 				float through = sunHeld[volumeIndex];
@@ -121,6 +133,14 @@ void main() {
 			// Between two media there is nothing left to go through once the last is behind.
 			if (crossed == 0u && distanceAlongRay > cloudExit) break;
 			held = false;
+			along += stride;
+			stride = delta;
+			continue;
+		}
+		bool edge = sharp && transmittance > 0.5 && extinction * delta > 0.25;
+		if (edge && stride == delta) {
+			stride = 0.2 * delta;
+			held = false;
 			continue;
 		}
 		if (!held || (stepIndex & 1u) == 0u) {
@@ -130,8 +150,13 @@ void main() {
 			held = true;
 		}
 		source += scatter * heldLocal + spreading * heldSpread;
-		scattering += transmittance * source * delta;
-		transmittance *= exp(-extinction * delta);
+		// The light of the whole step, dimmed on its way through the step itself, so a thick medium is as
+		// bright whether the steps through it are short or long.
+		float through = exp(-extinction * stride);
+		scattering += transmittance * source * (extinction * stride > 1e-3 ? (1.0 - through) / extinction : stride);
+		transmittance *= through;
+		along += stride;
+		if (!edge) stride = delta;
 		// What lies further adds at most this fraction of its own light, less than a picture
 		// can show, so a ray the media have made opaque stops. In dense fog this is most rays.
 		if (transmittance < 1e-3) break;

@@ -26,6 +26,8 @@ namespace engine::scene {
 
 	// Most vortices one weather layer publishes; later ones are ignored.
 	inline constexpr size_t MAX_WEATHER_VORTICES = 4;
+	// Most small whirls round the foot of one vortex.
+	inline constexpr int32_t MAX_SUCTION_VORTICES = 6;
 
 	// A tornado, as a child of the `WeatherCompute` whose wind, pressure and condensate it changes.
 	struct WeatherVortex {
@@ -75,6 +77,25 @@ namespace engine::scene {
 		// Seconds from birth at `OriginSeconds` to dissipation, after which it starts again. Zero
 		// keeps `Energy` steady.
 		float LifecycleSeconds = 0.0f;
+		// Height above the foot at which air condenses by itself. Below it the funnel comes down only
+		// as far as the pressure drop takes it, so a growing storm lets a tip down out of the cloud.
+		// Zero condenses the whole column at once.
+		float CloudBaseMetres = 0.0f;
+		// How much wider a funnel out of that cloud gets toward it: 1 is a trumpet, 0 a straight pipe.
+		float FunnelFlare = 1.0f;
+		// How high dust goes up round the foot before a third of it is left. Zero is a skirt, 6% of
+		// `TopHeightMetres`.
+		float DebrisHeightMetres = 0.0f;
+		// Where the top of the column stands from above its foot. The vertical part is ignored.
+		core::Vector3 LeanMetres;
+		// How far the column snakes to the sides between its foot and its top, as a dying one does.
+		float SwayMetres = 0.0f;
+		// Small whirls that go round the foot, up to `MAX_SUCTION_VORTICES`, and the share of the
+		// pressure drop each has to itself, 0 to 1. They come and go.
+		//@{
+		int32_t SuctionVortices = 0;
+		float SuctionStrength = 0.6f;
+		//@}
 		// Compares authored controls.
 		bool operator==(const WeatherVortex &) const = default;
 	};
@@ -102,6 +123,7 @@ namespace engine::scene {
 		float PressureDeficit = 0.0f;
 		float GroundFriction = 0.0f;
 		float DebrisDensity = 0.0f;
+		float DebrisHeight = 1.0f;
 		// 1 for anticlockwise seen from above, -1 for clockwise.
 		float Rotation = 1.0f;
 		// Horizontal upper wind at this energy, and its direction, or zero without one.
@@ -116,6 +138,23 @@ namespace engine::scene {
 		float Condensation = 0.0f;
 		float WallMoisture = 0.0f;
 		float StreamlineScale = 0.0f;
+		//@}
+		// Height of the cloud base above the foot, or zero, and how thick a funnel out of it is.
+		//@{
+		float CloudBase = 0.0f;
+		float FunnelMoisture = 0.0f;
+		// The power of core radii by which the pressure rises outward.
+		float FunnelPower = 2.0f;
+		//@}
+		// Horizontal way from above the foot to the top, and how far the column snakes.
+		//@{
+		core::Vector3 Lean;
+		float Sway = 0.0f;
+		//@}
+		// How many small whirls there are, and the share of the pressure drop each adds.
+		//@{
+		float SuctionVortices = 0.0f;
+		float SuctionStrength = 0.0f;
 		//@}
 		// Angles of the moving terms in 0..2pi, reduced in double so long sessions stay smooth.
 		std::array<float, 12> Phases{};
@@ -143,6 +182,8 @@ namespace engine::scene {
 	[[nodiscard]] float VortexLifecycle(double seconds, float lifecycleSeconds);
 	// Resolves the controls at `seconds` of the layer's clock.
 	[[nodiscard]] VortexField PrepareVortex(const WeatherVortex &vortex, double seconds);
+	// Where the middle of the column is at a height above its foot, from above the foot. Horizontal.
+	[[nodiscard]] core::Vector3 VortexCentreline(const VortexField &field, float aboveMetres);
 	// Samples a prepared vortex anywhere; far away everything tends to zero but the travel and lean,
 	// which `Influence` weighs out.
 	[[nodiscard]] VortexSample SampleVortex(const VortexField &field, core::Vector3 positionMetres);

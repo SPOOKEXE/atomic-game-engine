@@ -167,15 +167,103 @@ bool Interval(Volume volume, vec3 origin, vec3 direction, float maximum, out flo
 	return exit > enter;
 }
 
-// What the vortex of volume `index` makes of the medium at a point, or 1 without one.
-float VortexDensity(Volume volume, uint index, vec3 world) {
-	if (volume.AxisY.w < 0.5) return 1.0;
-	VortexSample air = SampleVortex(vortices.Fields[index], world);
-	return volume.AxisY.w < 1.5 ? air.Condensation : air.Debris;
+// The thickness of a storm's lump of cloud as a share of that of its funnel.
+const float LUMP_SHARE = 0.35;
+
+// Whether a vortex that hangs from a cloud base has no cloud at a point, for two comparisons: its funnel
+// is within 4.5 cores of its middle and its lump within the lowest 0.36 of the way down.
+bool ClearOfCloud(VortexField field, vec3 world) {
+	vec3 offset = world - field.CentreRotation.xyz;
+	if (field.Cloud.w <= 0.0 || offset.y > 0.64 * field.Cloud.w) return false;
+	offset.xz -= VortexCentreline(field, max(offset.y, 0.0));
+	return dot(offset.xz, offset.xz) > 20.25 * field.Size.x * field.Size.x;
 }
 
-// `mean` leaves the noise out, for a sample that stands for a long way through the medium.
-float DensityAt(Volume volume, uint index, vec3 world, bool mean, inout NoiseCache cache) {
+// How thick the medium of a vortex is at a point, 0 to 1, with its noise left out.
+float SmoothVortexMedium(Volume volume, uint index, vec3 world) {
+	if (volume.AxisY.w < 1.5 && ClearOfCloud(vortices.Fields[index], world)) return 0.0;
+	VortexSample air = SampleVortex(vortices.Fields[index], world);
+	if (volume.AxisY.w > 1.5) return air.Debris;
+	return vortices.Fields[index].Cloud.w > 0.0 ? max(air.Funnel, LUMP_SHARE * air.Lump) : air.Condensation;
+}
+
+// Two sizes of noise at once, 0 to 1.
+float Lumps(vec3 point) {
+	NoiseCache cache = NoiseCache(uvec3(0u), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false);
+	float coarse = Noise(point, cache);
+	cache.Valid = false;
+	return 0.68 * coarse + 0.32 * Noise(point * 2.7 + 19.0, cache);
+}
+
+// Noise that a vortex carries round and up. All of it turns with the storm, and nearer the middle the
+// wind draws it out further. That part starts over every few seconds, in two layers by turns, as a
+// pattern which is wound up for ever ends in threads.
+float CarriedLumps(VortexField field, vec3 world, float scale, float seed) {
+	vec3 offset = world - field.CentreRotation.xyz;
+	offset.xz -= VortexCentreline(field, max(offset.y, 0.0));
+	float core = length(offset.xz) / field.Size.x;
+	float drawn = min(2.0 * field.Speeds.x / (field.Size.x * (1.0 + core * core)), 1.5);
+	float rise = min(0.15 * field.Speeds.z, 9.0);
+	float cycle = field.Phases[1].z / 6.2831853;
+	float lumps = 0.0;
+	for (int layer = 0; layer < 2; layer++) {
+		float part = fract(cycle + 0.5 * float(layer));
+		// Radians a second is 1.7 for this phase, so a whole cycle is 3.7 seconds.
+		float seconds = (part - 0.5) * 3.7;
+		float angle = -field.CentreRotation.w * (field.Phases[2].z + drawn * seconds);
+		float c = cos(angle);
+		float s = sin(angle);
+		vec3 carried = vec3(c * offset.x - s * offset.z, offset.y - rise * seconds, s * offset.x + c * offset.z);
+		lumps += (1.0 - abs(2.0 * part - 1.0)) * Lumps(carried * scale + seed + 41.0 * float(layer));
+	}
+	return lumps;
+}
+
+// Cloud that stays thick inside and is eaten away at its edge, where the noise is high.
+float Eaten(float air, float lumps, float strength) {
+	return clamp((air - strength * lumps) / max(1.0 - strength, 0.1), 0.0, 1.0);
+}
+
+// How thick the medium of a vortex is, 0 to 1. The lump of cloud round a funnel is thinner than the
+// funnel, its own lumps are larger and it is far more ragged. All of this goes by the vortex and by no
+// box, so two volumes that share one vortex show one cloud, with no seam where they meet. `lumpy` false
+// leaves the noise out, which is most of the cost, for what lies too deep in to be made out.
+float VortexMedium(Volume volume, uint index, vec3 world, bool lumpy, inout float sky) {
+	VortexField field = vortices.Fields[index];
+	if (volume.AxisY.w < 1.5 && ClearOfCloud(field, world)) return 0.0;
+	VortexSample air = SampleVortex(field, world);
+	float scale = volume.ExtinctionNoise.y;
+	float strength = volume.ExtinctionNoise.z;
+	float seed = volume.ExtinctionNoise.w;
+	if (volume.AxisY.w > 1.5) {
+		if (air.Debris <= 0.0) return 0.0;
+		return air.Debris * mix(1.0, lumpy ? CarriedLumps(field, world, scale, seed) : 0.5, strength);
+	}
+	if (field.Cloud.w <= 0.0) {
+		if (air.Condensation <= 0.0) return 0.0;
+		return Eaten(air.Condensation, lumpy ? CarriedLumps(field, world, scale, seed) : 0.5, strength);
+	}
+	float funnel = 0.0;
+	float lump = 0.0;
+	if (air.Funnel > 0.0) funnel = Eaten(air.Funnel, lumpy ? CarriedLumps(field, world, scale, seed) : 0.5, strength);
+	if (air.Lump > 0.0 && funnel < 1.0) {
+		float ragged = min(strength * 2.0, 0.8);
+		// Noise of two layers and two sizes keeps near its middle, so it is drawn out to deep hollows.
+		float torn = lumpy ? smoothstep(0.28, 0.7, CarriedLumps(field, world, scale * 0.3, seed)) : 0.5;
+		lump = LUMP_SHARE * Eaten(air.Lump, torn, ragged);
+		// The hollows lie deep in the smooth form of the lump. At its rim it is the storm cloud itself.
+		sky = mix(1.0, mix(1.3, 0.45, clamp(air.Lump / ragged, 0.0, 1.0)), air.Depth);
+	}
+	// The funnel stands in the light that comes in under the cloud.
+	if (funnel > lump) sky = mix(sky, mix(1.1, 0.55, air.Funnel), (funnel - lump) / funnel);
+	return max(funnel, lump);
+}
+
+// `sky` is the share of the light from all round that gets here. In cloud that hangs from a storm the
+// hollows between its lumps get less than the lumps do, which is all that shows its form under an
+// overcast sky. `lumpy` is that of `VortexMedium`.
+float DensityAt(Volume volume, uint index, vec3 world, bool lumpy, out float sky, inout NoiseCache cache) {
+	sky = 1.0;
 	vec3 offset = world - volume.Origin.xyz;
 	vec3 local = vec3(dot(offset, volume.AxisX.xyz), dot(offset, volume.AxisY.xyz), dot(offset, volume.AxisZ.xyz));
 	float fade = 1.0;
@@ -187,15 +275,17 @@ float DensityAt(Volume volume, uint index, vec3 world, bool mean, inout NoiseCac
 		fade = smoothstep(0.0, volume.Origin.w, edge);
 	}
 	if (fade <= 0.0) return 0.0;
+	if (volume.AxisY.w > 0.5) {
+		return volume.ColourDensity.w * fade * VortexMedium(volume, index, world, lumpy, sky);
+	}
 	// The noise is the dearest part of a sample, and its mean is one half.
-	float signal = mean ? 0.5 : Noise(local * volume.ExtinctionNoise.y + volume.ExtinctionNoise.www, cache);
-	return volume.ColourDensity.w * fade * mix(1.0, signal, volume.ExtinctionNoise.z) *
-		VortexDensity(volume, index, world);
+	float signal = Noise(local * volume.ExtinctionNoise.y + volume.ExtinctionNoise.www, cache);
+	return volume.ColourDensity.w * fade * mix(1.0, signal, volume.ExtinctionNoise.z);
 }
 
-float DensityAt(Volume volume, uint index, vec3 world, bool mean) {
+float DensityAt(Volume volume, uint index, vec3 world, bool lumpy, out float sky) {
 	NoiseCache cache = NoiseCache(uvec3(0u), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false);
-	return DensityAt(volume, index, world, mean, cache);
+	return DensityAt(volume, index, world, lumpy, sky, cache);
 }
 
 bool CloudInterval(vec3 origin, vec3 direction, float maximum, out float enter, out float exit) {
@@ -241,14 +331,19 @@ float CloudDensityAt(vec3 world) {
 
 float LightTransmittance(Volume volume, uint volumeIndex, vec3 point) {
 	vec3 toLight = normalize(-pass.Direction.xyz);
+	// What hangs out of a storm cloud has it overhead, so only a low sun reaches it, in under the edge.
+	bool vortex = volume.AxisY.w > 0.5;
+	float open = vortex && vortices.Fields[volumeIndex].Cloud.w > 0.0
+		? mix(1.0, 0.1, smoothstep(0.1, 0.35, toLight.y)) : 1.0;
 	float enter;
 	float exit;
 	if (!Interval(volume, point + toLight * 0.01, toLight, pass.Planes.y, enter, exit)) {
-		return 1.0;
+		return open;
 	}
 	uint steps = uint(clamp(volume.Steps.y, 1.0, 32.0));
-	float delta = (exit - enter) / float(steps);
+	float along = exit - enter;
 	float opticalDepth = 0.0;
+	float sky;
 	// Reuse only one cell's corners within this volume's light ray. Each
 	// density sample still evaluates its own interpolation and edge fade.
 	NoiseCache cache = NoiseCache(uvec3(0u), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false);
@@ -256,10 +351,17 @@ float LightTransmittance(Volume volume, uint volumeIndex, vec3 point) {
 		if (index >= steps) {
 			break;
 		}
-		vec3 shaded = point + toLight * (enter + (float(index) + 0.5) * delta);
-		opticalDepth += DensityAt(volume, volumeIndex, shaded, false, cache) * delta;
+		vec2 share = vec2(index, index + 1u) / float(steps);
+		// A funnel is thin in a wide volume and even steps go past it, so there they grow from short to long.
+		if (vortex) share *= share;
+		vec3 shaded = point + toLight * (enter + 0.5 * (share.x + share.y) * along);
+		// The lumps of a vortex are too small to show in its own shadow, and are most of its cost.
+		float density = vortex ? volume.ColourDensity.w * mix(1.0, 0.5, volume.ExtinctionNoise.z) *
+			SmoothVortexMedium(volume, volumeIndex, shaded)
+			: DensityAt(volume, volumeIndex, shaded, true, sky, cache);
+		opticalDepth += density * (share.y - share.x) * along;
 	}
-	return exp(-volume.ExtinctionNoise.x * opticalDepth);
+	return open * exp(-volume.ExtinctionNoise.x * opticalDepth);
 }
 
 // The fraction of light that crosses every medium between `point` and a local
@@ -298,7 +400,7 @@ float LocalLightTransmittance(vec3 point, vec3 lightPosition, float most) {
 			density *= smoothstep(0.0, pass.Volumes[index].Origin.w,
 				round ? 1.0 - length(local) : min(min(inside.x, inside.y), inside.z));
 		}
-		if (pass.Volumes[index].AxisY.w > 0.5) density *= VortexDensity(pass.Volumes[index], index, point + toLight * middle);
+		if (pass.Volumes[index].AxisY.w > 0.5) density *= SmoothVortexMedium(pass.Volumes[index], index, point + toLight * middle);
 		opticalDepth += pass.Volumes[index].ExtinctionNoise.x * density * (exit - enter);
 		if (opticalDepth > most) return 0.0;
 	}
