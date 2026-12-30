@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -33,6 +34,7 @@ namespace engine::script {
 
 		{
 			ENGINE_PROFILE_CAT("editable mesh prepare", core::ProfileCategory::Script);
+			ENGINE_DELTA("script.meshes.edits.prepare");
 
 			// One mesh is already a substantial unit of work. Two requests cross the
 			// measured job handover floor even for modest 4k-vertex terrain chunks;

@@ -1,5 +1,6 @@
 #include "ProceduralState.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -38,6 +39,7 @@ namespace engine::script {
 
 		void Execute(Job &job) {
 			ENGINE_PROFILE("Procedural::Generate");
+			ENGINE_DELTA("script.procedural.regions.generate");
 			try {
 				procedural::RegionResult result;
 				const auto status = procedural::GenerateRegion(
