@@ -1058,7 +1058,7 @@ namespace engine::render {
 				selected.Count.x = 1.0f;
 				const bool point = selected.Direction[0].w <= -1.0f;
 				const uint32_t faceCount = LocalShadowFaceCount(selected, 0);
-				LampCasters casters = CastersOf(selected.Position[0]);
+				LampCasters casters = CastersOf(selected.Position[0], SHADOW_RESOLUTION);
 				for (uint32_t face = 0; face < faceCount; ++face) {
 					// A face that lights nothing in the picture needs no map, and others few pixels.
 					const PictureBox box =
@@ -1305,7 +1305,8 @@ namespace engine::render {
 				const bool shadows = Prepared.SceneLightShadows[lightRow];
 				const bool point = selected.Direction[0].w <= -1.0f;
 				const uint32_t faceCount = shadows && point ? 6u : 1u;
-				LampCasters casters = CastersOf(shadows ? selected.Position[0] : glm::vec4{0.0f});
+				LampCasters casters =
+					CastersOf(shadows ? selected.Position[0] : glm::vec4{0.0f}, SHADOW_RESOLUTION);
 				for (uint32_t face = 0; face < faceCount; ++face) {
 					PbrUniforms localUniforms = Prepared.Uniforms;
 					localUniforms.Shadow = glm::vec4{0.0f, 0.0f, -1.0f, 0.0f};
@@ -1578,9 +1579,10 @@ namespace engine::render {
 		if (context.Writes.size() != 1 || context.Reads.size() != 1) return false;
 		auto inputs = WeatherInputs();
 		if (!State->Caps.HasCompute || !State->WeatherFieldCompute || !inputs) {
-			// A painted cloud keeps the generation that holds its shadow map.
+			// A painted cloud keeps the generation that holds its shadow map, and so does a planet.
 			const auto *held = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
-			if (!DomeCloudCastsShadow(Prepared.CurrentLighting.EnvironmentState) ||
+			const auto &clouded = Prepared.CurrentLighting.EnvironmentState;
+			if ((!DomeCloudCastsShadow(clouded) && !EnvironmentModesOf(clouded).PlanetClouds) ||
 				(held != nullptr && held->Pages != nullptr))
 				State->ForgetWeatherWorld(Input.World);
 			return true;
@@ -1861,6 +1863,7 @@ namespace engine::render {
 	bool ViewRecording::RecordNodeWeatherIntegrate(const graph::RunContext &context) {
 		// The atlas of local light shadows is an optional seventh read.
 		if (context.Reads.size() < 6 || context.Reads.size() > 7 || context.Writes.size() != 2) return false;
+		if (PlanetCloudsHere()) return RecordPlanetClouds(context);
 		const auto inputs = WeatherInputs();
 		if (Live.WeatherFallbackApplied || !State->Caps.HasCompute || !State->WeatherRaysCompute || !inputs ||
 			!VisibleWeatherMedium(Prepared.CurrentLighting.EnvironmentState))
@@ -2028,6 +2031,7 @@ namespace engine::render {
 
 	bool ViewRecording::RecordNodeWeatherHistory(const graph::RunContext &context) {
 		if (!context.Reads.empty() || context.Writes.size() != 2) return false;
+		if (PlanetCloudsHere()) return true;
 		const auto inputs = WeatherInputs();
 		const auto generation = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
 		const bool empty =
@@ -2042,6 +2046,7 @@ namespace engine::render {
 
 	bool ViewRecording::RecordNodeWeatherReconstruct(const graph::RunContext &context) {
 		if (context.Reads.size() != 6 || context.Writes.size() != 2) return false;
+		if (PlanetCloudsHere()) return RecordPlanetCloudReconstruct(context);
 		const auto inputs = WeatherInputs();
 		const auto generation = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
 		const bool empty =

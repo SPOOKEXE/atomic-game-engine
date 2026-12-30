@@ -6,6 +6,7 @@
 #include "groups/InstanceGroups.hpp"
 
 #include <engine/core/Profiling.hpp>
+#include <engine/graph/Cull.hpp>
 
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
@@ -42,9 +43,10 @@ namespace engine::render {
 		uint32_t reflected,
 		uint32_t surfaceFirst,
 		uint32_t surface,
-		const glm::vec4 &positionAndRange
+		const glm::vec4 &positionAndRange,
+		uint32_t texels
 	)
-		: State(state), Reflected(reflected) {
+		: State(state), Reflected(reflected), Texels(texels) {
 		if (!(positionAndRange.w > 0.0f)) return;
 		ENGINE_PROFILE_CAT("lamp casters", core::ProfileCategory::Render);
 		const std::vector<uint32_t> &residents = state.SlotAt(state.ActiveSlot).InstanceIndices;
@@ -110,10 +112,19 @@ namespace engine::render {
 			});
 		};
 
+		// What is smaller than a texel darkens one by luck or none, as in the wide maps of the sun.
+		const graph::SmallestSeen smallest = graph::SmallestSeen::Of(viewProjection, float(Texels), 1.0f);
+		const auto tiny = [&](const auto &box) {
+			const core::Vector3 &at = box.Frame.Position;
+			const glm::vec4 &deep = smallest.Depth;
+			return 2.0f * box.Radius <
+				   smallest.Width * (deep.x * at.X + deep.y * at.Y + deep.z * at.Z + deep.w);
+		};
+
 		Ranges.clear();
 		for (const uint32_t entry : Slots) {
 			const uint32_t slot = entry & ~ALWAYS;
-			if ((entry & ALWAYS) == 0 && !sees(State.SlotBox[slot])) continue;
+			if ((entry & ALWAYS) == 0 && (tiny(State.SlotBox[slot]) || !sees(State.SlotBox[slot]))) continue;
 			if (!Ranges.empty()) {
 				Range &last = Ranges.back();
 				const uint32_t end = last.First + last.Count;

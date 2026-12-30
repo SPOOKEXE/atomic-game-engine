@@ -4,6 +4,7 @@
 #include "RendererAccess.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "nodes/LampCasters.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/GpuHeap.hpp"
 #include "weather/RainGpu.hpp"
@@ -396,7 +397,12 @@ namespace engine::render {
 			}
 		}
 		const RainMapPlacement placement = PlaceRainMap(eye, view.RainDirection, extent, RAIN_MAP_RESOLUTION);
-		if (!RecordCasterDepth(world.Depth, State->DepthFormat, placement.ViewProjection, nullptr, true))
+		// Rain comes from without end, so all casters are in its reach.
+		constexpr float REACH = 1.0e9f;
+		LampCasters casters = CastersOf({eye.X, eye.Y, eye.Z, REACH}, RAIN_MAP_RESOLUTION);
+		if (!RecordCasterDepth(
+				world.Depth, State->DepthFormat, placement.ViewProjection, nullptr, true, {}, true, &casters
+			))
 			return false;
 		world.Rows = placement.Rows;
 		world.ViewProjection = placement.ViewProjection;

@@ -139,6 +139,10 @@ TEST_CASE("a lamp's shadow map draws what can darken its light and no more", "[r
 	shade({0, 0}, 0.3f);
 	AddOwnMesh(stage, stage.Rows.size() - 1);
 	CHECK(shadowDraws() == nothing + 1);
+	// What is smaller than a texel there is not.
+	stage.Rows.back().HalfExtent = stage.Rows.back().HalfExtent * 0.0005f;
+	CHECK(shadowDraws() == nothing);
+	stage.Rows.back().HalfExtent = stage.Rows.back().HalfExtent * 2000.0f;
 	// On the edge of two it is drawn into both.
 	stage.Rows.back().Frame.Position.X = -BACK / 2;
 	CHECK(shadowDraws() == nothing + 2);
@@ -203,4 +207,37 @@ TEST_CASE("a lamp's shadow map draws what can darken its light and no more", "[r
 	brought.Frame.Position.X += 60.0f;
 	brought.Shader = core::Name("lamp.brought");
 	CHECK(wallAt(stage.Capture("image-export"), {2, 0}) < 0.02f * wallAt(open, {2, 0}));
+}
+
+TEST_CASE("the map of what the rain reaches draws what stands in it alone", "[render][gpu][rain][.]") {
+	Stage stage(128, 128);
+	stage.Add({0, 0, -AWAY}, glm::quat(1, 0, 0, 0), {40, 40}, {1, 1, 1}).CastShadow = false;
+	stage.View.RainMillimetresPerHour = 20.0f;
+	stage.View.RainDirection = {0.0f, -1.0f, 0.0f};
+	stage.View.RainExposureExtentMetres = 16.0f;
+	stage.Use(Raster());
+	// A frame that draws the map against one that keeps it.
+	const auto mapDraws = [&] {
+		uint32_t least = UINT32_MAX, most = 0;
+		for (int frame = 0; frame < 12; ++frame) {
+			const uint32_t draws = stage.Draw().DrawCalls;
+			if (frame < 4) continue;
+			least = std::min(least, draws);
+			most = std::max(most, draws);
+		}
+		return int(most - least);
+	};
+	const auto post = [&](glm::vec3 at) {
+		stage.Add(at, glm::quat(1, 0, 0, 0), {1, 1}, {1, 1, 1}).HalfExtent = {1, 1, 1};
+		AddOwnMesh(stage, stage.Rows.size() - 1);
+	};
+	const int nothing = mapDraws();
+	post({3, 0, 3});
+	CHECK(mapDraws() == nothing + 1);
+	// A roof far over the map still keeps the rain off.
+	post({-3, 900, 3});
+	CHECK(mapDraws() == nothing + 2);
+	for (int house = 0; house < 20; ++house)
+		post({60.0f + float(house) * 5.0f, 0, 60});
+	CHECK(mapDraws() == nothing + 2);
 }

@@ -27,13 +27,14 @@
 
 namespace engine::render {
 
-	LampCasters ViewRecording::CastersOf(const glm::vec4 &positionAndRange) const {
+	LampCasters ViewRecording::CastersOf(const glm::vec4 &positionAndRange, uint32_t texels) const {
 		return {
 			*State,
 			Prepared.ReflectedCasters,
 			Prepared.SceneReflected,
 			Prepared.SurfaceCasters,
-			positionAndRange
+			positionAndRange,
+			texels
 		};
 	}
 
@@ -82,7 +83,7 @@ namespace engine::render {
 		for (uint32_t row = 0; row < static_cast<uint32_t>(Prepared.SceneLights.Count.x); ++row) {
 			if (!Prepared.SceneLightShadows[row]) continue;
 			const float tile = static_cast<float>(LOCAL_SHADOW_TILE);
-			LampCasters casters = CastersOf(Prepared.SceneLights.Position[row]);
+			LampCasters casters = CastersOf(Prepared.SceneLights.Position[row], LOCAL_SHADOW_TILE);
 			for (uint32_t face = 0; face < LocalShadowFaceCount(Prepared.SceneLights, row); ++face) {
 				const AtlasQuadrant region{float(face) * tile, float(row) * tile, tile, tile, {}};
 				if (!RecordCasterDepth(
