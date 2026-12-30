@@ -220,7 +220,7 @@ function Crowd.Step(clock: number, eye: CFrame, now: Sheet.Now)
 	end
 	material:SetMaterialParameter("Move", Rect.new(now.Beat, mood.Jump, mood.Bang, clap))
 	local colour = Lights.Colour
-	material:SetMaterialParameter("Stage", Rect.new(colour.R, colour.G, colour.B, Lights.Strength * 0.4))
+	material:SetMaterialParameter("Stage", Rect.new(colour.R, colour.G, colour.B, math.max(Lights.Strength * 0.4, if now.Section.Kind == "Outro" then 0 else 0.3)))
 	material:SetMaterialParameter("Fire", math.min(Pyro.Glow * 0.08, 1.4) + Pyro.Flash)
 	local lights, sway = mood.Lights, mood.Sway
 	if now.Section.Kind == "Outro" then

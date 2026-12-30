@@ -341,10 +341,10 @@ end
 local WASH: { [string]: { Front: Color3, Back: Color3, F: number, B: number, Spot: number } } = {
 	Intro = { Front = RED, Back = RED, F = 0.05, B = 0.5, Spot = 0 },
 	Riff = { Front = GOLD, Back = AMBER, F = 0.55, B = 1.2, Spot = 0.35 },
-	Verse = { Front = AMBER, Back = BLUE, F = 0.3, B = 1.0, Spot = 0.9 },
+	Verse = { Front = AMBER, Back = BLUE, F = 0.55, B = 1.2, Spot = 0.9 },
 	Build = { Front = AMBER, Back = AMBER, F = 0.35, B = 1.0, Spot = 0.8 },
 	Chorus = { Front = GOLD, Back = WHITE, F = 0.7, B = 1.3, Spot = 0.8 },
-	Solo = { Front = ICE, Back = VIOLET, F = 0.4, B = 1.1, Spot = 1 },
+	Solo = { Front = ICE, Back = VIOLET, F = 0.6, B = 1.3, Spot = 1 },
 	Break = { Front = BLUE, Back = BLUE, F = 0.06, B = 0.55, Spot = 0.75 },
 	Finale = { Front = GOLD, Back = WHITE, F = 0.8, B = 1.5, Spot = 0.8 },
 	Outro = { Front = WHITE, Back = WHITE, F = 0.6, B = 1.3, Spot = 0.5 },

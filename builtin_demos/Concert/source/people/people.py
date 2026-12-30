@@ -547,6 +547,10 @@ def fan(index):
     feet = skin.table[:, [J.index(n) for n in ("foot_l", "foot_r", "ball_l", "ball_r")]].sum(1) > 0.5
     tile(skin_picture(skin_name), skin)
     skin.uvs[feet] = [0.999, 0.001]
+    iris = Image.open(human.DATA / "makehuman_system_assets_cc0/eyes/materials/brown_eye.png").convert("RGBA")
+    white = Image.new("RGB", iris.size, (190, 180, 170))
+    white.paste(iris, (0, 0), iris)
+    tile(white, human.Garment("low-poly").fit(points))
     if hair:
         lock = human.Garment(hair)
         piece = lock.fit(points)

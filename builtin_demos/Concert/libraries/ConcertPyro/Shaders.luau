@@ -72,11 +72,11 @@ float Body(SurfaceInput i) {
 
 -- A vertex shader is given the text of `Vertex` and no other function, so what it shares is put into it as macros.
 -- `STREAK` draws the quad from `at` along `speed`, never thinner than a pixel, and leaves in `thin` how much of the light
--- is left then.
+-- is left then. A spark right before the camera would be a glowing card, so it fades.
 local HELPERS = [[
 #define CHANCE(n) fract(sin((n) * 91.3458 + 7.13) * 47453.5453)
 #define GONE { v.Position = vec3(0.0, -400.0, 0.0); return; }
-#define STREAK(at, speed, wide, trail) vec3 along = normalize((speed) + vec3(0.0, 1e-3, 0.0)); vec3 across = normalize(cross(along, Eye.xyz - (at)) + vec3(1e-5, 0.0, 0.0)); float shown = max(wide, distance(at, Eye.xyz) * 0.0008); vec2 corner = v.UV - 0.5; v.Position = (at) + across * corner.x * shown * 2.0 + along * corner.y * (shown * 2.0 + length(speed) * (trail)); v.Normal = normalize(Eye.xyz - (at)); float thin = min((wide) / shown * 1.6, 1.0);
+#define STREAK(at, speed, wide, trail) vec3 along = normalize((speed) + vec3(0.0, 1e-3, 0.0)); vec3 across = normalize(cross(along, Eye.xyz - (at)) + vec3(1e-5, 0.0, 0.0)); float shown = max(wide, distance(at, Eye.xyz) * 0.0008); vec2 corner = v.UV - 0.5; v.Position = (at) + across * corner.x * shown * 2.0 + along * corner.y * (shown * 2.0 + length(speed) * (trail)); v.Normal = normalize(Eye.xyz - (at)); float thin = min((wide) / shown * 1.6, 1.0) * smoothstep(1.5, 6.0, distance(at, Eye.xyz));
 ]]
 
 -- Sparks a nozzle throws, again and again as long as it is fed. The value is the seconds since it was lit, sixteen at most.

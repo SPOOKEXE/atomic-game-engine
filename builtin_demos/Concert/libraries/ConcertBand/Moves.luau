@@ -235,7 +235,7 @@ function Moves.Singer(body: Body, microphone: Kit.Thing, song: Song, now: Now)
 	-- The microphone is before the mouth while there are words, and comes down between.
 	local soon = Sheet.Sings(song, clock + 0.35, LEAD) ~= nil or Sheet.Sings(song, clock - 0.25, LEAD) ~= nil or sings
 	local head = body.Frames[Body.Slot.head]
-	local mouth = head:PointToWorldSpace(V(0, -0.022, 0.128))
+	local mouth = head:PointToWorldSpace(V(0, -0.036, 0.134))
 	local rest = head:PointToWorldSpace(V(-0.10, -0.32, 0.24))
 	local at = if soon then mouth else mouth:Lerp(rest, 0.85)
 	local handle = head:VectorToWorldSpace(V(-0.42, -0.62, 0.66)).Unit
