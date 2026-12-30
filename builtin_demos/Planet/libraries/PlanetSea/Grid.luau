@@ -74,10 +74,16 @@ function Grid.Near(self: Grid, latitude: number, longitude: number, reach: numbe
 	end
 end
 
--- 0 to 1 from whole numbers alone, the same on every machine.
+-- Another one for each planet.
+local seed = 0
+function Grid.Sow(planet: number)
+	seed = planet * 2654435 % 4294967296
+end
+
+-- 0 to 1 from whole numbers and the planet's `Seed` alone, the same on every machine.
 function Grid.Hash(key: number, index: number, salt: number): number
 	local high, low = key // WIDE, key % WIDE
-	local h = bit32.bxor(high * 73856093 % 4294967296, low * 19349663 % 4294967296, index * 83492791 % 4294967296, salt * 265443576 % 4294967296)
+	local h = bit32.bxor(seed, high * 73856093 % 4294967296, low * 19349663 % 4294967296, index * 83492791 % 4294967296, salt * 265443576 % 4294967296)
 	h = bit32.bxor(h, bit32.rshift(h, 15))
 	h = (h % 65536 * 48271 + bit32.rshift(h, 16) * 40503 * 7) % 4294967296
 	h = bit32.bxor(h, bit32.rshift(h, 13))

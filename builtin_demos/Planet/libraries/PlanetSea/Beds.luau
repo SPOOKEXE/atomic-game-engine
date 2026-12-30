@@ -99,6 +99,16 @@ function Beds.Take(self: Bed, slot: Slot)
 	table.insert(home.Free, slot.First)
 end
 
+-- Lets go of groups that nothing was laid in, but for the last one.
+function Beds.Tidy(self: Bed)
+	for index = #self.Homes, 1, -1 do
+		if #self.Homes > 1 and self.Homes[index].Used == 0 then
+			self.Homes[index].Group:Destroy()
+			table.remove(self.Homes, index)
+		end
+	end
+end
+
 -- Writes one point. `up` is the way it stands and `turn` how far it is turned about that, in radians.
 function Beds.Write(to: buffer, index: number, at: Vector3, up: Vector3, turn: number, size: Vector3, colour: Color3, mesh: number, value: number)
 	local offset = index * POINT

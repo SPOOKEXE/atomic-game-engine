@@ -10,6 +10,9 @@ local Looks = {}
 local BELOW = [[
 #define RAISED(colour, n, open) ((colour) * vec3(0.17, 0.30, 0.31) * (0.5 - 0.5 * (n).y) * (0.3 + 0.7 * (open)))
 ]]
+local BELOW_ROUND = [[
+#define RAISED(colour, n, open) ((colour) * vec3(0.17, 0.30, 0.31) * (0.5 - 0.5 * dot((n), i.Attributes[2].xyz)) * (0.3 + 0.7 * (open)) * min(lighting.OutdoorAmbient.g * 4.0, 1.0))
+]]
 
 -- Limestone under a thin skin of polyps. Nothing here moves.
 local STONE = [[
@@ -78,6 +81,33 @@ void Vertex(inout VertexInput v) {
 	v.Position += (along * row.x + tremble * row.z) * swell;
 }
 ]]
+
+-- The same on a ball, where up is a plant's own +Y, after the world's clock. `eye` is where somebody looks from, and as
+-- its fourth number the metres at which a plant has shrunk into the ground, so that none comes or goes at once.
+-- `SMALL` does that much alone.
+local SMALL = [[
+	vec3 up = TurnToWorld(v.Rotation, vec3(0.0, 1.0, 0.0));
+	v.Attribute[2] = vec4(up, 0.0);
+	// Seen from its own foot, since a world that is a ball moves its zero with the eye.
+	v.Attribute[3] = vec4(TurnToWorld(v.Rotation, v.Local), v.Random);
+	float off = distance(v.Origin, eye.xyz) / max(eye.w, 1.0) * (0.86 + 0.14 * v.Random);
+	v.Position = mix(v.Origin, v.Position, 1.0 - smoothstep(0.7, 1.0, off));
+}
+]]
+local ROUND_EYE = "#pragma parameter vec4 eye = 0, 0, 0, 1000000\nvoid Vertex(inout VertexInput v) {\n"
+Looks.RoundStill = ROUND_EYE .. SMALL
+Looks.RoundCurrent = ROUND_EYE .. [[
+	vec4 row = v.Attribute[1];
+	vec3 over = TurnToWorld(v.Rotation, vec3(0.0, 1.0, 0.0));
+	// Two level ways that are the same for all that stand near each other.
+	vec3 beside = normalize(cross(over, abs(over.y) < 0.8 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))), ahead = cross(beside, over);
+	float when = dot(v.Origin, beside * 0.21 + ahead * 0.47) + row.y;
+	float there = sin(v.Time * 1.05 + when) * 0.75 + sin(v.Time * 0.47 + when * 0.6) * 0.4 + 0.25;
+	vec3 along = beside * 0.32 * sin(v.Time * 0.6 + when * 1.3) + ahead * there - over * 0.22 * there * there;
+	float small = row.y * 9.0 + dot(v.Local, vec3(5.0, 3.0, 6.0));
+	vec3 tremble = vec3(sin(v.Time * 2.3 + small), 0.5 * sin(v.Time * 1.9 + small * 1.3), cos(v.Time * 2.1 + small * 0.8));
+	v.Position += along * row.x + tremble * row.z;
+]] .. SMALL
 
 -- Flesh that light comes through: soft corals, anemones, plumes, grass.
 local FLESH = [[
@@ -179,38 +209,54 @@ local soft: { Material } = {}
 local told, ran = math.huge, false
 local before = math.huge
 
--- Makes every material. `Move` is for the ones that sway.
-function Looks.Make(): Set
-	local stone = Look.Shader("ReefCoralStone", STONE)
-	local flesh = Look.Shader("ReefCoralFlesh", FLESH)
-	local set: Set = {
-		Branch = Look.Material("ReefBranch", stone, {
+local function Dressed(name: string, stoneText: string, fleshText: string, fan: string, mantle: string): Set
+	local stone = Look.Shader(`{name}CoralStone`, stoneText)
+	local flesh = Look.Shader(`{name}CoralFlesh`, fleshText)
+	return {
+		Branch = Look.Material(`{name}Branch`, stone, {
 			Values = { tiles = 13, bump = 0.7, pale = 0.85, narrow = 3.5, mouth = 0.35 },
 			Pictures = { relief = "polyps" },
 		}),
-		Star = Look.Material("ReefStar", stone, {
+		Star = Look.Material(`{name}Star`, stone, {
 			Values = { tiles = 4.5, bump = 0.9, pale = 0.1, narrow = 2, mouth = 0.75, bleed = 0.15 },
 			Pictures = { relief = "polyps" },
 		}),
-		Brain = Look.Material("ReefBrain", stone, {
+		Brain = Look.Material(`{name}Brain`, stone, {
 			Values = { tiles = 3.4, bump = 1, pale = 0.08, narrow = 2, mouth = 0.6, bleed = 0.15 },
 			Pictures = { relief = "brain" },
 		}),
-		Sponge = Look.Material("ReefSponge", stone, {
+		Sponge = Look.Material(`{name}Sponge`, stone, {
 			Values = { tiles = 1.9, bump = 0.9, pale = 0.45, narrow = 5, mouth = 0, bleed = 0.5, wet = 0.2 },
 			Pictures = { relief = "rock" },
 		}),
-		Flesh = Look.Material("ReefFlesh", flesh, {
+		Flesh = Look.Material(`{name}Flesh`, flesh, {
 			Values = { grain = 60, pale = 0.75, narrow = 1.6, glow = 0.16, ends = Rect.new(0.85, 0.62, 0.50, 0.55) },
 			Pictures = { relief = "polyps" },
 		}),
-		Grass = Look.Material("ReefGrass", flesh, {
+		Grass = Look.Material(`{name}Grass`, flesh, {
 			Values = { grain = 8, bump = 0.1, pale = 0.3, narrow = 2, glow = 0.05, ends = Rect.new(0.45, 0.42, 0.18, 0.3) },
 			Pictures = { relief = "stripes" },
 		}),
-		Fan = Look.Material("ReefFan", Look.Shader("ReefCoralFan", FAN), { Pictures = { relief = "fan" } }),
-		Mantle = Look.Material("ReefMantle", Look.Shader("ReefClamMantle", MANTLE), { Pictures = { relief = "brain" } }),
+		Fan = Look.Material(`{name}Fan`, Look.Shader(`{name}CoralFan`, fan), { Pictures = { relief = "fan" } }),
+		Mantle = Look.Material(`{name}Mantle`, Look.Shader(`{name}ClamMantle`, mantle), { Pictures = { relief = "brain" } }),
 	}
+end
+
+-- Makes the materials of plants that stand on a ball. `eye` is told to each of them every frame, and `Move` is not for these.
+function Looks.Round(): Set
+	local function text(from: string): string
+		local below = Look.Changed(from, { { BELOW, BELOW_ROUND } })
+		if from == STONE then
+			return Looks.RoundStill .. Look.Changed(below, { { "vec3 p = i.WorldPosition", "vec3 p = i.Attributes[3].xyz + i.Attributes[3].w * 23.0" } })
+		end
+		return Look.Changed(below, { { CURRENT, Looks.RoundCurrent } })
+	end
+	return Dressed("Round", text(STONE), text(FLESH), text(FAN), text(MANTLE))
+end
+
+-- Makes every material. `Move` is for the ones that sway.
+function Looks.Make(): Set
+	local set = Dressed("Reef", STONE, FLESH, FAN, MANTLE)
 	soft = { set.Flesh, set.Grass, set.Fan, set.Mantle }
 	told, before = math.huge, math.huge
 	return set

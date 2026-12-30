@@ -131,15 +131,22 @@ end
 local BRIGHTNESS, AMBIENT, OUTDOOR = Lighting.Brightness, Lighting.Ambient, Lighting.OutdoorAmbient
 local shade, used = 0, 0
 
+local lit = 1
 local function adapt(part: number)
 	local next = shade + (used - shade) * part
-	if math.abs(next - shade) < 0.001 then
+	-- Under water there is less light the deeper it is, and an eye there has got used to it.
+	local light = 1
+	if sea ~= nil then
+		local depth, left = sea.Light()
+		light = left * (1 + 0.7 * math.min(depth, 3) / 3)
+	end
+	if math.abs(next - shade) < 0.001 and math.abs(light - lit) < 0.004 * lit then
 		return
 	end
-	shade = next
-	Lighting.Brightness = BRIGHTNESS * (1 + 1.4 * shade)
-	Lighting.OutdoorAmbient = OUTDOOR:Lerp(Color3.new(0.55, 0.62, 0.66), shade)
-	Lighting.Ambient = AMBIENT:Lerp(Color3.new(0.14, 0.16, 0.12), shade)
+	shade, lit = next, light
+	Lighting.Brightness = BRIGHTNESS * (1 + 1.4 * shade) * lit
+	Lighting.OutdoorAmbient = Color3.new():Lerp(OUTDOOR:Lerp(Color3.new(0.55, 0.62, 0.66), shade), lit)
+	Lighting.Ambient = Color3.new():Lerp(AMBIENT:Lerp(Color3.new(0.14, 0.16, 0.12), shade), lit)
 end
 
 local nextBiome = 1
@@ -471,39 +478,52 @@ RunService.Heartbeat:Connect(function(delta: number)
 end)
 
 -- Looks at the nearest animal of a kind, or of a biome, from so many metres off, where nothing stands between.
-local function showAnimal(name: string, metres: number)
+local function showAnimal(name: string, metres: number): boolean
 	if life == nil then
-		return
+		return false
 	end
-	local eye = camera.CFrame.Position
 	life.Calm = true
-	life:Settle(lifeClock(), eye)
-	local place, ahead, middle, kind = life:Nearest(eye, name)
+	local eye = camera.CFrame.Position
+	local latitude, longitude = degreesOn(aurelia, eye)
+	local place, ahead, middle, kind
+	for try = 0, 40 do
+		-- Rare ones may be some way off: further and further round the first place.
+		local out, turn = 0.45 * math.sqrt(try), try * 2.39996
+		local north, east = out * math.cos(turn) / 111, out * math.sin(turn) / 111 / math.cos(math.rad(latitude))
+		local from = if try == 0 then eye else aurelia:PointAt(latitude + north, longitude + east, aurelia:GetAltitudeAt(eye))
+		life:Settle(lifeClock(), from)
+		place, ahead, middle, kind = life:Nearest(from, name)
+		if place ~= nil then
+			break
+		end
+	end
 	if place == nil or kind == nil then
 		print(`Planet: no animal of {name} near here`)
-		return
+		return false
 	end
 	local up = workspace:GetUpAt(place)
 	-- From near by one animal fills the picture, from afar the group.
 	local aim = if metres > 15 then middle:Lerp(place, 0.5) else place
-	aim += up * kind.Length * 0.55
-	local low = 1.7
+	local wet = kind.Way == "Swim"
+	aim += up * (if wet then 0 else kind.Length * 0.55)
+	-- Higher from afar, to look over the grass.
+	local low = math.clamp(metres * 0.11, math.min(1.7, kind.Length * 3), 8)
 	local best, spot = -math.huge, eye
 	local side = ahead:Cross(up).Unit
 	for step = 0, 23 do
 		local turn = math.rad(step * 15 + 7)
 		local way = side * math.cos(turn) + ahead * math.sin(turn)
 		local from = place + way * metres
-		local foot = ground:FindGround(from + up * 40, up * -90)
-		if foot ~= nil and workspace:GetWaterAt(foot + up * 0.05) == nil or foot ~= nil and kind.Way == "Swim" then
-			local at = (foot :: Vector3) + up * low
+		local foot = ground:FindGround(from + up * 40, up * -140)
+		if foot ~= nil and (wet or workspace:GetWaterAt(foot + up * 0.05) == nil) then
+			local at = if wet then from + up * math.max((foot - from):Dot(up) + 0.5, 0.1) else foot + up * low
 			-- Open ground between, the sun behind the eye, and a side view rather than a tail.
 			local worth = way:Dot(PlanetFlight.Sunward) * 1.2 + math.abs(math.cos(turn)) * 0.6 + math.sin(turn) * 0.3
 			local line = aim - at
 			for part = 0.1, 0.9, 0.1 do
 				local on = at + line * part
 				local floor = ground:FindGround(on + up * 30, up * -60)
-				if floor ~= nil and (on - floor):Dot(up) < 0.4 then
+				if floor ~= nil and (on - floor):Dot(up) < 0.3 then
 					worth -= 1
 				end
 			end
@@ -512,7 +532,8 @@ local function showAnimal(name: string, metres: number)
 				if plant.Height > 1 then
 					local to = plant.Position - at
 					local along = to:Dot(line.Unit)
-					if along > -1 and along < line.Magnitude and (to - line.Unit * along - up * (to - line.Unit * along):Dot(up)).Magnitude < 0.6 + plant.Height * 0.16 then
+					local off = to - line.Unit * along
+					if along > -1 and along < line.Magnitude and (off - up * off:Dot(up)).Magnitude < 0.6 + plant.Height * 0.16 then
 						worth -= 1.5
 					end
 				end
@@ -525,6 +546,35 @@ local function showAnimal(name: string, metres: number)
 	mode, speed = `{kind.Name} from {metres} m`, 0
 	camera.CFrame = CFrame.lookAt(spot, aim, up)
 	print(`Planet: {kind.Name}, {metres} m off, {life.Count} animals in {life.Groups} groups`)
+	return true
+end
+
+-- What `Animal` and `From` ask for at the place that `View` names. The last line tells who takes the pictures in which
+-- frame each view stands still.
+local function showAnimals(biome: string)
+	local wanted, from = script:GetAttribute("Animal"), script:GetAttribute("From")
+	if wanted == nil or wanted == false then
+		return
+	end
+	local name = if type(wanted) == "string" and wanted ~= "true" then wanted else biome
+	for metres in string.gmatch(tostring(if from ~= nil then from else 25), "[%d%.]+") do
+		local far = tonumber(metres) or 25
+		if not showAnimal(name, far) then
+			break
+		end
+		-- The land and the woods have to stand before anybody can look past them.
+		local waited = 0
+		task.wait(1)
+		while camera.GroundChunksWaiting > 0 and waited < 12 do
+			waited += task.wait()
+		end
+		task.wait(1)
+		showAnimal(name, far)
+		task.wait(1)
+		print(`Planet: still at {math.floor(lifeRuns * 60 + 0.5)}`)
+		task.wait(0.75)
+	end
+	print("Planet: that was all")
 end
 
 local view = script:GetAttribute("View")
@@ -558,18 +608,7 @@ for index, place in PlanetBiomes.Places do
 			waited += task.wait()
 		end
 		showBiome(index)
-		local wanted = script:GetAttribute("Animal")
-		if wanted ~= nil and wanted ~= false then
-			local from = script:GetAttribute("From")
-			local name = if type(wanted) == "string" and wanted ~= "true" then wanted else place.Name
-			for metres in string.gmatch(tostring(if from ~= nil then from else 25), "[%d%.]+") do
-				-- The woods have to stand before anybody can look past them.
-				task.wait(3)
-				showBiome(index)
-				task.wait(0.5)
-				showAnimal(name, tonumber(metres) or 25)
-			end
-		end
+		showAnimals(place.Name)
 	end
 end
 for index, dive in PlanetSea.Dives do
@@ -579,5 +618,6 @@ for index, dive in PlanetSea.Dives do
 			waited += task.wait()
 		end
 		showDive(index)
+		showAnimals(PlanetLife.Kinds.Water)
 	end
 end

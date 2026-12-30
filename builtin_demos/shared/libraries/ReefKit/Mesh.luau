@@ -45,9 +45,18 @@ local function Grown(old: buffer, need: number): buffer
 	return larger
 end
 
+-- Called after each 256 points, for whoever builds while a game runs and waits a frame in it now and then.
+Mesh.Breathe = nil :: (() -> ())?
+
 -- Adds a point and returns its number, from 0.
 function Mesh.Point(b: Builder, at: Vector3, normal: Vector3, u: number?, v: number?): number
 	local index = b.Count
+	if index % 256 == 255 then
+		local breathe = Mesh.Breathe
+		if breathe then
+			breathe()
+		end
+	end
 	local offset = index * STRIDE
 	if offset + STRIDE > buffer.len(b.Points) then
 		b.Points = Grown(b.Points, offset + STRIDE)

@@ -15,7 +15,7 @@ export type Dive = {
 
 -- Found once on the map, by depth, warmth and rock.
 local Dives: { Dive } = {
-	{ Name = "Coral reef", Latitude = 4.61706, Longitude = 43.67714, Heading = 210, Pitch = -8, Over = 2.4 },
+	{ Name = "Coral reef", Latitude = 21.70106, Longitude = 151.94536, Heading = 150, Pitch = -10, Over = 2.6 },
 	{ Name = "Kelp wood", Latitude = -40.7491, Longitude = -66.66655, Heading = 90, Pitch = 4, Over = 3 },
 	{ Name = "Seagrass", Latitude = 7.19678, Longitude = -154.1349, Heading = 30, Pitch = -6, Over = 1.4 },
 }

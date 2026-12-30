@@ -38,6 +38,16 @@ function Look.Shader(name: string, source: string): string
 	return name
 end
 
+-- Text with each of some pieces put in place of another. Every one of them has to be there.
+function Look.Changed(text: string, changes: { { string } }): string
+	for _, change in changes do
+		local from, to = string.find(text, change[1], 1, true)
+		assert(from and to, `a shader has no "{change[1]}"`)
+		text = string.sub(text, 1, from - 1) .. change[2] .. string.sub(text, to + 1)
+	end
+	return text
+end
+
 export type Value = number | Rect
 export type Options = {
 	-- Of the shader, by name. A `Rect` fills a vec4.

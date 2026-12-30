@@ -21,6 +21,8 @@
 -- Hover: the place is metres from the part. Row 2: how far it darts, the seconds between two darts, the angle it
 -- faces between them, and how much it wriggles. Its pace says how unlike the others it faces, 0 to 1.
 
+local Look = require(script.Parent.Parent.ReefKit.Look)
+
 local Swim = {}
 
 Swim.Stream, Swim.Mill, Swim.Hover = 0, 1, 2
@@ -161,19 +163,9 @@ void Vertex(inout VertexInput v) {
 }
 ]]
 
--- Text with each of some pieces put in place of another. Every one of them has to be there.
-function Swim.Changed(text: string, changes: { { string } }): string
-	for _, change in changes do
-		local from, to = string.find(text, change[1], 1, true)
-		assert(from and to, `the shader of fish has no "{change[1]}"`)
-		text = string.sub(text, 1, from - 1) .. change[2] .. string.sub(text, to + 1)
-	end
-	return text
-end
-
 -- The same for a school that is anywhere on a ball: up is the part's own +Y, and `finish`, `bend`, `fear` and `other`
 -- are places from the part as the part is turned.
-Swim.Round = Swim.Changed(Swim.Vertex, {
+Swim.Round = Look.Changed(Swim.Vertex, {
 	{ "TurnToWorld(v.Rotation, vec3(0.0, 0.0, -bend.w))", "vec3(0.0, 0.0, -bend.w)" },
 	{ "at += v.Origin;", "" },
 	{
