@@ -55,7 +55,9 @@ set(same_bits "${CMAKE_CURRENT_SOURCE_DIR}/src/terrain/IslandGround.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/src/terrain/IsleMap.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/src/terrain/IslesGround.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/src/terrain/RiverNetwork.cpp"
-	"${CMAKE_CURRENT_SOURCE_DIR}/src/terrain/TerrainWorks.cpp")
+	"${CMAKE_CURRENT_SOURCE_DIR}/src/terrain/TerrainWorks.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/src/planets/PlanetGround.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/src/planets/Planets.cpp")
 if(MSVC)
 	set_source_files_properties(${same_bits} PROPERTIES COMPILE_OPTIONS "/fp:precise")
 else()

@@ -12,6 +12,7 @@
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/scene/terrain/TerrainSurface.hpp>
 
@@ -1325,6 +1326,7 @@ namespace engine::scene {
 		using ecs::Classes;
 		RegisterTerrainIslandClass(instance);
 		RegisterTerrainWorkClasses(instance);
+		RegisterTerrainPlanetClass(instance);
 		Classes::Property<&SmoothTerrain::Smooth>(terrain, "Smooth");
 		Classes::ClampedProperty<&SmoothTerrain::VoxelSize, MINIMUM_VOXEL_SIZE, MAXIMUM_VOXEL_SIZE>(
 			terrain, "VoxelSize"

@@ -108,6 +108,7 @@
 #include <engine/scene/meshes/InstanceGroup.hpp>
 #include <engine/scene/meshes/MorphTargets.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
@@ -3026,6 +3027,9 @@ namespace engine::scene {
 		 "On a `TerrainIsland`: where one island of the generator `Isles` lies, how large it is and what "
 		 "kind "
 		 "of land and shore it has."},
+		{"scene.TerrainPlanet",
+		 "On a `TerrainPlanet`: where a round body lies, how large it is, how hard it pulls and what its map "
+		 "is made from."},
 		{"scene.TerrainPad",
 		 "On a `TerrainPad`: a level place worked into smooth ground, how large it is and which layer covers "
 		 "it."},
@@ -4846,6 +4850,8 @@ namespace engine::scene {
 		RegisterTerrainWorkComponents();
 		// Appended for the same reason: the bounced light a client's scripts set for its player.
 		RegisterUnsaved<LocalBouncedLight>("scene.LocalBouncedLight");
+		// Appended for the same reason: the round bodies of the ground.
+		RegisterTerrainPlanetComponent();
 	}
 
 	void RegisterSceneClasses() {

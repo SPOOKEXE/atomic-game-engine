@@ -1,0 +1,72 @@
+#pragma once
+
+// The land of one round body: its height and its climate at a place on it.
+//
+// Both are pure functions of the planet's numbers, its map and the direction from its
+// middle. They give the same bits on every machine, because servers and clients stand on them.
+//
+// @tier L7 · shared
+
+#include <engine/scene/planets/Planets.hpp>
+
+#include <cstdint>
+#include <memory>
+
+namespace engine::scene {
+	// What the bake left: see `PlanetMap.hpp`.
+	class PlanetMap;
+
+	// What grows and lies at a place.
+	struct PlanetClimate {
+		// Mean degrees Celsius.
+		float Temperature = 15.0f;
+		// 0 is a desert, 1 a rain forest.
+		float Moisture = 0.5f;
+		// 0 is soft sediment, 1 hard rock.
+		float Rock = 0.5f;
+	};
+
+	class PlanetGround {
+	  public:
+		// @param planet Sanitized by this call.
+		// @param map    Of the land, or null for a ball of noise.
+		// @threadsafe
+		static std::shared_ptr<const PlanetGround>
+		Make(const TerrainPlanet &planet, std::shared_ptr<const PlanetMap> map);
+
+		// Metres over the planet's `Radius`, below zero under it.
+		//
+		// @param way From the middle to the place, of length one.
+		// @threadsafe
+		double HeightAt(const PlanetPlace &way) const;
+		// @param height Metres over the planet's `Radius`.
+		// @threadsafe
+		PlanetClimate ClimateAt(const PlanetPlace &way, double height) const;
+
+		// No land is higher and none deeper, in metres over the `Radius`.
+		double Highest() const {
+			return Top;
+		}
+		double Lowest() const {
+			return Bottom;
+		}
+		// Of the numbers and the map. Never zero.
+		uint64_t Signature() const {
+			return Key;
+		}
+		const TerrainPlanet &Planet() const {
+			return Of;
+		}
+		const PlanetMap *Map() const {
+			return Baked.get();
+		}
+
+	  private:
+		// arch-waiver ecs-copy: the numbers this land was made from. It never changes once made, and
+		// jobs read it while the store moves on.
+		TerrainPlanet Of;
+		std::shared_ptr<const PlanetMap> Baked;
+		uint64_t Key = 1;
+		double Top = 0.0, Bottom = 0.0;
+	};
+}
