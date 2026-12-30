@@ -278,6 +278,12 @@ namespace engine::ecs {
 		std::vector<std::pair<ComponentId, const void *>> Values;
 	};
 
+	// What `ReportWritten` remembers, in WrittenValues.cpp.
+	struct WrittenValues;
+	struct WrittenValuesDeleter {
+		void operator()(WrittenValues *values) const;
+	};
+
 	struct StoreState {
 		// Defaults per class index, so creating an instance does not take the
 		// class registry's lock and walk the ancestry once per component.
@@ -531,6 +537,9 @@ namespace engine::ecs {
 		// Collected before anything fires, because a listener may add or remove
 		// a component and move the rows out from under an iteration.
 		std::vector<Entity> Firing;
+
+		// The values the delta profiler compares writes with. Null while it is off.
+		std::unique_ptr<WrittenValues, WrittenValuesDeleter> Written;
 	};
 
 	// None of what follows checks thread affinity. That belongs at the call the
@@ -588,6 +597,11 @@ namespace engine::ecs {
 
 	// Hands the journal's readers the writes that are about to be cleared.
 	void NoteCleared(StoreState &state);
+
+	// Tells the delta profiler what was written since the last clear, by component: every
+	// write, and how many of the entities they went to came out different. A component here
+	// in each frame of a still world keeps everything that reads it busy.
+	void ReportWritten(StoreState &state);
 
 	// Takes a directory slot from one half of the index space.
 	//

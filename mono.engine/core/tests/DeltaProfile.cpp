@@ -155,7 +155,7 @@ TEST_CASE("verdicts tell waste from work that answers a change", "[deltaprofile]
 	const Counting counting;
 	DeltaSample sample;
 	for (int frame = 0; frame < 100; frame++) {
-		ENGINE_DELTA_ROWS("test.verdict.unchanged", 500, 0);
+		ENGINE_DELTA_ROWS("test.verdict.unchanged", 600, frame == 0 ? 600 : 0);
 		ENGINE_DELTA_ROWS("test.verdict.scan", 500, 3);
 		ENGINE_DELTA_ROWS("test.verdict.busy", 500, 400);
 		ENGINE_DELTA_ROWS("test.verdict.nothing", 0, 0);

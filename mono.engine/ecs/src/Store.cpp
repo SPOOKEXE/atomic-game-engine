@@ -3,7 +3,6 @@
 #include "Snapshot.hpp"
 #include "StoreState.hpp"
 
-#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FindName.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Log.hpp>
@@ -1987,23 +1986,7 @@ namespace engine::ecs {
 	void Store::ClearChanges() {
 		RequireOwningThread("ClearChanges");
 		NoteCleared(*State);
-		if (core::DeltaProfile::IsEnabled()) {
-			// What the host's frame wrote, by component: every write, and the entities
-			// they went to. A component here in each frame of a still world is what keeps
-			// everything that reads it busy.
-			for (const ComponentId watched : State->Watched) {
-				const uint64_t cleared = State->ComponentClearedChanges[watched.Index];
-				const uint64_t writes =
-					State->ComponentChanges[watched.Index] - std::max<uint64_t>(cleared, 1);
-				if (writes > 0)
-					core::DeltaProfile::Record(
-						"ecs.written",
-						Components::Describe(watched).Name.Text(),
-						writes,
-						State->ChangedEntities[watched.Index].size()
-					);
-			}
-		}
+		ReportWritten(*State);
 
 		const ComponentId id = Components::Of<DirtyBits>();
 		for (Archetype &table : State->Tables) {

@@ -57,7 +57,7 @@ namespace engine::core {
 	// Why a place is worth a look.
 	enum class DeltaVerdict : uint8_t {
 		None,
-		// Keeps running and never found anything new.
+		// Keeps running and hardly ever finds anything new.
 		Unchanged,
 		// Looks at many rows for the few that changed.
 		Scan,

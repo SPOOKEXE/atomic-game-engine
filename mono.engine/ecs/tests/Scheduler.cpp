@@ -1178,6 +1178,10 @@ TEST_CASE("the delta profiler tells systems that write from those that only work
 		store.ClearChanges();
 		DeltaProfile::EndFrame();
 	}
+	// The same value written again is a write and nothing new.
+	store.GetMutable<Moved>(entity);
+	store.ClearChanges();
+	DeltaProfile::EndFrame();
 	// A tick in which nobody writes leaves no row of its own.
 	store.ClearChanges();
 	DeltaProfile::EndFrame();
@@ -1195,8 +1199,8 @@ TEST_CASE("the delta profiler tells systems that write from those that only work
 	engine::core::DeltaCount written;
 	for (const engine::core::DeltaSource &source : sample.Sources)
 		if (source.Name.starts_with("ecs.written.") && source.Name.ends_with("Moved")) written = source.Total;
-	// Two writes a tick, to one entity.
-	CHECK(written == engine::core::DeltaCount{3, 6, 3});
+	// Two writes a tick to one entity, and then the empty one.
+	CHECK(written == engine::core::DeltaCount{4, 7, 3});
 	CHECK(sample.Frames.back() == engine::core::DeltaCount{});
 }
 

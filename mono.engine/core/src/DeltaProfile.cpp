@@ -16,6 +16,9 @@ namespace engine::core {
 		// tick at 60 or 20 a second where frames may be drawn at 240.
 		constexpr uint64_t JUDGED_FRAMES = 30;
 		constexpr uint32_t LONGEST_PAUSE = 15;
+		// Something new in this share of the frames or less is as good as never: what is seen
+		// for the first time counts as new.
+		constexpr double RARELY_CHANGED = 0.02;
 		// A scan looks at this many rows a frame and finds fewer than one in twenty new.
 		constexpr double SCANNED_ROWS = 64.0;
 		constexpr double SCANNED_CHANGED = 0.05;
@@ -219,7 +222,7 @@ namespace engine::core {
 	std::string_view DescribeDeltaVerdict(DeltaVerdict verdict) {
 		switch (verdict) {
 		case DeltaVerdict::Unchanged:
-			return "Keeps running and found nothing new. Compare a revision first and skip it.";
+			return "Keeps running and finds nothing new. Compare a revision first and skip it.";
 		case DeltaVerdict::Scan:
 			return "Looks at many rows for the few that changed. Walk a list of what changed.";
 		case DeltaVerdict::Split:
@@ -240,7 +243,9 @@ namespace engine::core {
 		if (!source.HasRows) return hits >= SPLIT_HITS ? DeltaVerdict::Split : DeltaVerdict::Always;
 		const double visited = PerFrame(source.Total.Visited, source.ActiveFrames);
 		const double changed = PerFrame(source.Total.Changed, source.ActiveFrames);
-		if (source.Total.Changed == 0) return visited > 0.0 ? DeltaVerdict::Unchanged : DeltaVerdict::None;
+		if (visited <= 0.0) return DeltaVerdict::None;
+		if (PerFrame(source.ChangedFrames, source.ActiveFrames) <= RARELY_CHANGED)
+			return DeltaVerdict::Unchanged;
 		if (visited >= SCANNED_ROWS && changed < visited * SCANNED_CHANGED) return DeltaVerdict::Scan;
 		if (hits >= SPLIT_HITS && visited < hits * SPLIT_ROWS) return DeltaVerdict::Split;
 		return DeltaVerdict::None;
