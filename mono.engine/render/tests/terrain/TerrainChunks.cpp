@@ -28,6 +28,7 @@
 #include <span>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace engine;
@@ -305,7 +306,7 @@ TEST_CASE("views of the same ground share its chunks", "[render][terrain]") {
 	CHECK(device.Kept.empty());
 }
 
-TEST_CASE("no chunk is taken for another, out to a far horizon", "[render][terrain]") {
+TEST_CASE("flat ground settles once in the detail asked for, out to a far horizon", "[render][terrain]") {
 	Workers workers;
 	scene::RegisterSceneClasses();
 	scene::RegisterTerrainGenerator(core::Name("terrain_chunks.Swells"), Swells);
@@ -322,7 +323,29 @@ TEST_CASE("no chunk is taken for another, out to a far horizon", "[render][terra
 	};
 	TerrainChunks chunks;
 	Places places;
-	places.Settle(chunks, request);
+	// One coarse set and one as it was asked for, and then no more: ground that is asked for over and over
+	// shows set after set and never settles.
+	size_t sets = 0;
+	uint64_t serial = 0;
+	const auto count = [&] {
+		sets += chunks.ShownSerial() != std::exchange(serial, chunks.ShownSerial()) ? 1 : 0;
+	};
+	const auto end = std::chrono::steady_clock::now() + std::chrono::minutes(5);
+	do {
+		places.Frame(chunks, request, 1000);
+		count();
+		REQUIRE(sets <= 2);
+		REQUIRE(std::chrono::steady_clock::now() < end);
+	} while (!chunks.Settled());
+	CHECK(sets == 2);
+	size_t unsettled = 0;
+	for (int frame = 0; frame < 100; ++frame) {
+		places.Frame(chunks, request, 1000);
+		count();
+		unsettled += chunks.Settled() && chunks.Working() == 0 ? 0 : 1;
+	}
+	CHECK(unsettled == 0);
+	CHECK(sets == 2);
 
 	std::vector<scene::TerrainChunkKey> selected;
 	const std::array<double, 2> heights = request.Ground.Heights();
@@ -336,7 +359,7 @@ TEST_CASE("no chunk is taken for another, out to a far horizon", "[render][terra
 		shown.push_back(chunk->Key);
 	std::ranges::sort(shown);
 	CHECK(std::ranges::adjacent_find(shown) == shown.end());
-	// Wherever the ground passes through the middle of a chunk, that chunk is shown.
+	// Wherever the ground passes through the middle of a chunk of the detail asked for, that chunk is shown.
 	size_t crossed = 0, missing = 0;
 	for (const scene::TerrainChunkKey &key : selected) {
 		const std::array<double, 3> low = scene::TerrainChunkCorner(key, request.Ground.VoxelSize);
