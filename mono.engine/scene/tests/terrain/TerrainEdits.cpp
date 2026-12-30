@@ -93,9 +93,16 @@ namespace {
 		std::map<TerrainBrickKey, std::vector<float>> Bricks;
 	};
 
+	// One brick in so many, spread evenly.
+	bool IsPicked(const TerrainBrickKey &key, int32_t every) {
+		return (key.X + key.Y * 3 + key.Z * 9) % every == 0;
+	}
+
 	// What an edit is meant to do, a corner at a time and with nothing left out.
+	//
+	// @param every Walks one brick in so many.
 	std::map<TerrainBrickKey, std::shared_ptr<const TerrainBrick>>
-	Walked(const TerrainField &field, const TerrainEdit &edit) {
+	Walked(const TerrainField &field, const TerrainEdit &edit, int32_t every = 1) {
 		std::map<TerrainBrickKey, std::shared_ptr<const TerrainBrick>> out;
 		std::array<int32_t, 3> low{}, high{};
 		REQUIRE(TerrainEditReach(edit, field.VoxelSize, low, high));
@@ -123,6 +130,7 @@ namespace {
 						height(cx, cz) = field.HeightAt(cx, cz);
 				for (int32_t by = first.Y; by <= last.Y; ++by) {
 					const TerrainBrickKey key{bx, by, bz};
+					if (!IsPicked(key, every)) continue;
 					const TerrainBrick *const old = field.Volume->Find(key);
 					auto brick = std::make_shared<TerrainBrick>();
 					bool differs = false, natural = true;
@@ -294,6 +302,31 @@ namespace {
 		}
 		return spot;
 	}
+
+	// Level land of a world with a map, and a flat beach of it.
+	//@{
+	Spot Plain(const std::shared_ptr<const RoundGround> &round) {
+		std::mt19937 random(9);
+		for (int place = 0; place < 4'000; ++place) {
+			Spot spot{round, AnyWay(random)};
+			if (LandOf(spot).HeightAt(spot.Way) < 40.0) continue;
+			Climb(spot, spot.Way, AnyWay(random), 40);
+			if (spot.Steep > 0.05 && spot.Steep < 0.4) return spot;
+		}
+		return {round};
+	}
+	Spot Beach(const std::shared_ptr<const RoundGround> &round) {
+		std::mt19937 random(9);
+		for (int shore = 0; shore < 4'000; ++shore) {
+			Spot spot{round, AnyWay(random)};
+			PlanetPlace up = Beside(spot.Way, AnyWay(random), 0.1);
+			if (!ShoreBetween(LandOf(spot), spot.Way, up)) continue;
+			Climb(spot, Beside(spot.Way, up, -50.0 / round->Bodies().front().Radius), up, 50);
+			if (spot.Steep > 0.02 && spot.Steep < 0.4) return spot;
+		}
+		return {round};
+	}
+	//@}
 
 	// A small world that has had the time to fold some land and to let rivers run.
 	std::shared_ptr<const RoundGround> Baked() {
@@ -532,6 +565,44 @@ TEST_CASE("an edit of a planet makes the bricks a walk over every corner makes",
 		}
 	}
 	CHECK(bricks > 400);
+}
+
+// What these store hangs on how deep the ground is far under them, where a dig stores the same
+// whatever the depth.
+TEST_CASE("a planet flattened or built upon is what a walk makes of it at any size", "[scene][terrain]") {
+	const std::array<std::pair<const char *, Spot>, 3> sites{
+		{{"level land", Plain(Baked())}, {"a beach", Beach(Baked())}, {"a wall", Cliff(8'000.0f)}}
+	};
+	size_t bricks = 0;
+	for (const auto &[name, spot] : sites) {
+		REQUIRE(spot.Steep > 0.0);
+		const RoundGround::Body &body = spot.Round->Bodies().front();
+		const double land = body.Radius + LandOf(spot).HeightAt(spot.Way);
+		for (const auto &[size, every] : {std::pair(6.0f, 1), std::pair(25.0f, 4), std::pair(100.0f, 67)})
+			for (const bool flattens : {true, false}) {
+				INFO(name << ", " << size << " m, flattens " << flattens);
+				TerrainEdit edit;
+				edit.Kind = flattens ? TerrainEditKind::Flatten : TerrainEditKind::Add;
+				edit.Extent = {size, size, size};
+				edit.Material = 3;
+				// Mostly in the ground, as whoever levels or founds something puts it.
+				for (size_t axis = 0; axis < 3; ++axis)
+					edit.Centre[axis] = body.Middle[axis] + spot.Way[axis] * (land - size * 0.2);
+				TerrainVolume volume;
+				TerrainField field;
+				field.Volume = &volume, field.Round = spot.Round.get();
+				const Bricks wanted = Walked(field, edit, every);
+				std::vector<TerrainPlacedBrick> made;
+				REQUIRE(WorkOutTerrainEdit(field, edit, made));
+				std::erase_if(made, [&](const TerrainPlacedBrick &brick) {
+					return !IsPicked(brick.Key, every);
+				});
+				CHECK(made.size() == wanted.size());
+				CHECK(Apart(wanted, made) == 0);
+				bricks += made.size();
+			}
+	}
+	CHECK(bricks > 100);
 }
 
 TEST_CASE("bricks put in and taken out a few at a time are those put in at once", "[scene][terrain]") {

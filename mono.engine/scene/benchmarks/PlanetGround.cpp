@@ -59,9 +59,15 @@ namespace {
 		return float(9.0 * std::sin(x * 0.05) * std::cos(z * 0.043));
 	}
 
-	// Digs balls into the surface, each `step` metres on from the last. The holes are thrown away.
+	// Digs balls into the surface, or makes another edit of them, each `step` metres on from the
+	// last. What comes out is thrown away.
 	// The benches start no workers, so it is what all threads of a game do together.
-	void Dig(bool round, float size, double step, int count) {
+	void
+	Dig(bool round,
+		float size,
+		double step,
+		int count,
+		scene::TerrainEditKind kind = scene::TerrainEditKind::Subtract) {
 		static const auto GROUND = [] {
 			scene::PlanetSet set;
 			set.Count = 1, set.Bodies[0].Planet.Radius = 60'000.0f;
@@ -86,9 +92,7 @@ namespace {
 				place = {out[0] * far, out[1] * far, out[2] * far};
 			}
 			scene::WorkOutTerrainEdit(
-				field,
-				{.Kind = scene::TerrainEditKind::Subtract, .Centre = place, .Extent = {size, size, size}},
-				made
+				field, {.Kind = kind, .Centre = place, .Extent = {size, size, size}, .Material = 3}, made
 			);
 			bricks += made.size();
 		}
@@ -122,4 +126,12 @@ BENCH("dig a ball of 100 m into flat ground", 1) {
 
 BENCH("dig a ball of 100 m into a planet where nobody dug", 1) {
 	Dig(true, 100.0f, 400.0, 1);
+}
+
+BENCH("flatten a ball of 25 m on a planet", 4) {
+	Dig(true, 25.0f, 40.0, 4, scene::TerrainEditKind::Flatten);
+}
+
+BENCH("build a ball of 25 m of its own material on a planet", 4) {
+	Dig(true, 25.0f, 40.0, 4, scene::TerrainEditKind::Add);
 }
