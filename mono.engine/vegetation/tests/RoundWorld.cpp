@@ -1,0 +1,627 @@
+// Plants on round bodies: as many on each square metre everywhere, along the up of their place,
+// the same on a server and its clients, and none in water or where somebody dug.
+
+#include "../src/PlantGeometry.hpp"
+#include "../src/RoundPlacement.hpp"
+
+#include <engine/core/math/Noise.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
+#include <engine/scene/planets/PlanetBiomes.hpp>
+#include <engine/scene/planets/PlanetFaces.hpp>
+#include <engine/scene/planets/Planets.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/testing/Suite.hpp>
+#include <engine/vegetation/Biomes.hpp>
+#include <engine/vegetation/Layer.hpp>
+#include <engine/vegetation/Streaming.hpp>
+#include <engine/world/WorldOrigin.hpp>
+
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+TEST_SUITE_ID("engine.vegetation.roundworld")
+TEST_DEPENDS("engine.vegetation.streaming")
+TEST_DEPENDS("engine.scene.planetbiomes")
+
+using namespace engine;
+using namespace engine::vegetation;
+using core::Vector3;
+using scene::PlanetPlace;
+
+namespace {
+	constexpr double RADIUS = 200'000.0;
+	constexpr VegetationBudget AMPLE{.Chunks = 64, .Individuals = 64, .Plants = 1 << 20};
+
+	double Length(const PlanetPlace &a) {
+		return std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+	}
+	PlanetPlace Unit(PlanetPlace a) {
+		const double by = 1.0 / Length(a);
+		for (double &axis : a)
+			axis *= by;
+		return a;
+	}
+	double Dot(const PlanetPlace &a, const PlanetPlace &b) {
+		return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+	}
+
+	// A ball in empty space with one layer on it, and somebody who looks at it.
+	struct Ball {
+		ecs::Store World;
+		ecs::Entity Eye, Layer;
+
+		explicit Ball(const VegetationLayer &layer, const scene::TerrainPlanet &planet = Bare())
+			: World("ball") {
+			RegisterVegetationClasses();
+			scene::InstallServices(World);
+			const ecs::Entity terrain = scene::TerrainInstanceOf(World);
+			World.GetMutable<scene::SmoothTerrain>(terrain)->Smooth = true;
+			World.GetMutable<scene::Terrain>(terrain)->Enabled = false;
+			const ecs::Entity body =
+				World.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")), "Planet");
+			*World.GetMutable<scene::TerrainPlanet>(body) = planet;
+			World.SetParent(body, terrain);
+			Eye = World.Create();
+			World.Set(Eye, scene::Transform{});
+			World.SetResource(scene::ActiveCamera{Eye});
+			Layer = World.CreateInstance(VegetationLayerClass(), "Layer");
+			World.Set(Layer, layer);
+			World.SetParent(Layer, scene::ServiceOf(World, ecs::Classes::Find(core::Name("Workspace"))));
+		}
+
+		// Warm and damp land all over, so that every place has trees.
+		static scene::TerrainPlanet Bare() {
+			scene::TerrainPlanet planet;
+			planet.Radius = static_cast<float>(RADIUS);
+			planet.Position = {};
+			planet.Relief = 400.0f;
+			planet.HasSea = false;
+			planet.Temperature = 22.0f;
+			return planet;
+		}
+		// Everything a planet grows, a few steps around.
+		static VegetationLayer Near() {
+			VegetationLayer layer;
+			layer.Biome = core::Name("Planet");
+			layer.ViewDistance = 40.0f;
+			layer.GroundDistance = 14.0f;
+			layer.FarDistance = 0.0f;
+			return layer;
+		}
+		// A layer of species that grow in any climate, stored in this world.
+		void GrowAnywhere(std::initializer_list<const char *> names) {
+			VegetationLayer layer = *World.Get<VegetationLayer>(Layer);
+			for (const char *name : names) {
+				REQUIRE(StoreSpecies(World, Undemanding(name)) != ecs::NULL_ENTITY);
+				layer.Species += std::string(layer.Species.empty() ? "" : ", ") + name;
+			}
+			layer.Biome = {};
+			World.Set(Layer, layer);
+		}
+		static SpeciesRecipe Undemanding(const char *name) {
+			SpeciesRecipe recipe = *FindBuiltInSpecies(name);
+			recipe.Temperature = {-100.0f, -99.0f, 99.0f, 100.0f};
+			recipe.Moisture = recipe.Fertility = {-0.1f, 0.0f, 1.0f, 1.1f};
+			ClampSpecies(recipe);
+			return recipe;
+		}
+
+		scene::TerrainSnapshot Ground() {
+			return scene::TerrainSnapshotOf(World);
+		}
+		// Puts the eye `over` metres above the ground on a side of the body, with the origin there.
+		void LookAt(const PlanetPlace &way, double over = 2.0) {
+			const scene::TerrainSnapshot ground = Ground();
+			const scene::RoundGround::Body &body = ground.Round->Bodies()[0];
+			const double out = body.Radius + body.Land->HeightAt(way) + over;
+			const world::WorldOrigin origin = world::WorldOriginOf(World);
+			std::array<int64_t, 3> steps{};
+			for (size_t axis = 0; axis < 3; ++axis)
+				steps[axis] = std::llround(way[axis] * out / origin.Step) - origin.Steps[axis];
+			REQUIRE(world::ShiftWorldOrigin(World, steps));
+			World.Set(
+				Eye,
+				scene::Transform{
+					core::CFrame(world::LocalPositionOf(World, {way[0] * out, way[1] * out, way[2] * out}))
+				}
+			);
+		}
+		void Tick(VegetationRole role) {
+			World.AdvanceTick(1.0f / 60.0f);
+			StreamVegetation(World, role, AMPLE);
+		}
+		void Settle(VegetationRole role = VegetationRole::Presented) {
+			for (int tick = 0; tick < 20000; ++tick) {
+				Tick(role);
+				if (tick > 90 && StatsOf(World, Layer).Waiting == 0) return;
+				std::this_thread::sleep_for(std::chrono::microseconds(200));
+			}
+			FAIL("the layer never finished growing");
+		}
+
+		// Where the trunks stand in the world, by the plant.
+		struct Trunk {
+			PlanetPlace At{};
+			Vector3 Up;
+		};
+		std::map<uint64_t, Trunk> Trunks() {
+			std::map<uint64_t, Trunk> out;
+			const ecs::ClassId trunk = ecs::Classes::Find(core::Name("VegetationTrunk"));
+			World.Each<const VegetationRow, const scene::Transform>(
+				[&](ecs::Entity entity, const VegetationRow &row, const scene::Transform &place) {
+					if (!World.IsA(entity, trunk) || row.Key == 0) return;
+					const world::WorldPoint at = world::WorldPointOf(World, place.Frame.Position);
+					const Trunk piece{{at.X, at.Y, at.Z}, place.Frame.UpVector()};
+					// One that bends is solid in several pieces. The lowest speaks for it.
+					const auto [held, first] = out.try_emplace(row.Key, piece);
+					if (!first && Length(piece.At) < Length(held->second.At)) held->second = piece;
+				}
+			);
+			return out;
+		}
+	};
+
+	// The plants of whole squares about the middle of a chunk, with its true area.
+	struct Stand {
+		std::array<size_t, STRATUM_COUNT> Count{};
+		double Area = 0.0;
+	};
+	Stand GrowAt(
+		const GeneratedGround &ground,
+		const RoundCells &cells,
+		const PlanetSpecies &species,
+		const PlacementSettings &settings,
+		ChunkKey first,
+		int shift,
+		int side,
+		bool cover
+	) {
+		Stand stand;
+		const auto demands = DemandOf(species.Recipes, settings.Density, cover);
+		for (int64_t z = 0; z < side; ++z)
+			for (int64_t x = 0; x < side; ++x) {
+				const ChunkKey key{first.X + x, first.Z + z, first.Face};
+				RoundSoil soil(ground, cells, settings.Zero, !cover);
+				std::vector<PlantInstance> plants;
+				float altitude = 0.0f;
+				PlaceRoundPlants(
+					species.Recipes,
+					species.Biomes,
+					settings,
+					soil,
+					demands,
+					key,
+					shift,
+					plants,
+					altitude,
+					cover
+				);
+				for (const PlantInstance &plant : plants)
+					++stand.Count[static_cast<size_t>(plant.Layer)];
+				// Two triangles on its corners.
+				std::array<PlanetPlace, 4> at{};
+				for (size_t corner = 0; corner < 4; ++corner) {
+					at[corner] = cells.WayIn(key, shift, double(corner & 1), double(corner >> 1));
+					for (double &axis : at[corner])
+						axis *= RADIUS;
+					// No corner is further from the middle than `HalfDiagonal` says.
+					REQUIRE(
+						SquaredBetween(at[corner], cells.MiddleOf(key, shift)) <=
+						std::pow(cells.HalfDiagonal(key, shift), 2.0)
+					);
+				}
+				const auto triangle = [](const PlanetPlace &a, const PlanetPlace &b, const PlanetPlace &c) {
+					const PlanetPlace u{b[0] - a[0], b[1] - a[1], b[2] - a[2]},
+						v{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+					return 0.5 * std::sqrt(Dot(u, u) * Dot(v, v) - Dot(u, v) * Dot(u, v));
+				};
+				stand.Area += triangle(at[0], at[1], at[2]) + triangle(at[3], at[1], at[2]);
+			}
+		return stand;
+	}
+}
+
+TEST_CASE("a planet has as many plants on a square metre at a corner of a face as in its middle") {
+	Ball ball(Ball::Near());
+	const GeneratedGround ground{{}, ball.Ground()};
+	const RoundCells cells(ground.Smooth->Round);
+	PlanetSpecies species;
+	for (const char *name : {"Oak", "Hazel", "Meadow Grass"}) {
+		SpeciesRecipe recipe = *FindBuiltInSpecies(name);
+		recipe.Slope = recipe.Temperature = recipe.Moisture = recipe.Fertility = recipe.Light =
+			recipe.WaterDistance = {-1e6f, -1e6f, 1e6f, 1e6f};
+		recipe.PatchStrength = 0.0f;
+		recipe.Abundance = 5.0f;
+		species.Recipes.push_back(recipe);
+		species.Biomes.push_back(0);
+	}
+	const PlacementSettings settings;
+	const int64_t side = cells.Side({});
+	REQUIRE(side % (1 << ROUND_WIDEST_SHIFT) == 0);
+	for (const bool cover : {false, true}) {
+		const int shift = cover ? 0 : 3, wide = cover ? 5 : 9;
+		std::array<Stand, 2> stands;
+		for (size_t place = 0; place < 2; ++place) {
+			const int64_t first = place == 0 ? (side >> shift) / 2 : (side >> shift) - wide;
+			stands[place] = GrowAt(ground, cells, species, settings, {first, first, 4}, shift, wide, cover);
+		}
+		// Squares at a corner are a good deal smaller, or this proves nothing.
+		REQUIRE(stands[1].Area < stands[0].Area * 0.8);
+		for (size_t stratum = 0; stratum < STRATUM_COUNT; ++stratum) {
+			if ((stratum == static_cast<size_t>(Stratum::Ground)) != cover) continue;
+			const double middle = double(stands[0].Count[stratum]) / stands[0].Area,
+						 corner = double(stands[1].Count[stratum]) / stands[1].Area;
+			INFO("stratum " << stratum << ": " << middle << " in the middle, " << corner << " at a corner");
+			REQUIRE(stands[0].Count[stratum] > 1500);
+			CHECK(std::abs(corner / middle - 1.0) < 0.03);
+		}
+	}
+
+	// Squares near a place are found once each, on every face that has some, whichever way they are
+	// looked for.
+	for (const PlanetPlace &way : {
+			 Unit({1.0, 1.0, 1.0}), Unit({1.0, 0.9999, 0.2}), PlanetPlace{0.0, 1.0, 0.0}, Unit({0.3, -1, 0.1})
+		 }) {
+		PlanetPlace foot = way;
+		for (double &axis : foot)
+			axis *= RADIUS;
+		std::vector<ChunkKey> found;
+		cells.Within(0, foot, 60.0, 0, found);
+		const std::set<ChunkKey> once(found.begin(), found.end());
+		CHECK(once.size() == found.size());
+		// Every place within reach lies in one of them.
+		for (double x = -60.0; x <= 60.0; x += 5.0)
+			for (double y = -60.0; y <= 60.0; y += 5.0)
+				for (double z = -60.0; z <= 60.0; z += 5.0) {
+					PlanetPlace near = Unit({foot[0] + x, foot[1] + y, foot[2] + z});
+					const scene::PlanetFacePlace place = scene::PlanetFaceAt(near);
+					for (double &axis : near)
+						axis *= RADIUS;
+					if (SquaredBetween(near, foot) > 60.0 * 60.0) continue;
+					REQUIRE(once.contains(
+						{std::min(int64_t(place.Across * double(side)), side - 1),
+						 std::min(int64_t(place.Down * double(side)), side - 1),
+						 int32_t(place.Face)}
+					));
+				}
+	}
+}
+
+TEST_CASE("trees of a planet stand along the up of their place, the same ones on every machine") {
+	// A pole, the equator where up is +X and -X, a corner where three faces meet, and a place that
+	// is none of these.
+	const std::array<PlanetPlace, 5> places{
+		PlanetPlace{0.0, 1.0, 0.0},
+		PlanetPlace{1.0, 0.0, 0.0},
+		PlanetPlace{-1.0, 0.0, 0.0},
+		Unit({1.0, 1.0, 1.0}),
+		Unit({0.4, -0.7, 0.2})
+	};
+	Ball client(Ball::Near()), server(Ball::Near());
+	for (Ball *ball : {&client, &server})
+		ball->GrowAnywhere({"Birch", "Hazel", "Meadow Grass"});
+	for (const PlanetPlace &way : places) {
+		INFO("at " << way[0] << ", " << way[1] << ", " << way[2]);
+		client.LookAt(way);
+		client.Settle();
+		server.LookAt(way);
+		server.Settle(VegetationRole::Colliders);
+		const std::map<uint64_t, Ball::Trunk> trunks = client.Trunks(), others = server.Trunks();
+		REQUIRE(trunks.size() > 10);
+		const scene::TerrainSnapshot ground = client.Ground();
+		for (const auto &[key, trunk] : trunks) {
+			// The wood leans a little by itself.
+			REQUIRE(Dot(Unit(trunk.At), {trunk.Up.X, trunk.Up.Y, trunk.Up.Z}) > 0.93);
+		}
+		const Vector3 eye = client.World.Get<scene::Transform>(client.Eye)->Frame.Position;
+		const std::vector<PlantNear> trees =
+			StandingPlantsNear(client.World, eye, 40.0f, client.Layer, false);
+		REQUIRE(trees.size() > 10);
+		for (const PlantNear &tree : trees) {
+			const world::WorldPoint at = world::WorldPointOf(client.World, tree.Plant.Position);
+			const PlanetPlace up = Unit({at.X, at.Y, at.Z});
+			// A degree.
+			REQUIRE(Dot(up, {tree.Plant.Up.X, tree.Plant.Up.Y, tree.Plant.Up.Z}) > 0.99984);
+			// On the very ground, or a little sunk into it.
+			const double over =
+				Length({at.X, at.Y, at.Z}) - RADIUS - ground.Round->Bodies()[0].Land->HeightAt(up);
+			REQUIRE(over < 0.01);
+			REQUIRE(over > -0.6);
+		}
+		// The server stands every trunk the client has near the eye, to the bit.
+		size_t shared = 0;
+		for (const auto &[key, trunk] : trunks) {
+			const auto held = others.find(key);
+			if (held == others.end()) continue;
+			++shared;
+			REQUIRE(held->second.At == trunk.At);
+			REQUIRE(held->second.Up == trunk.Up);
+		}
+		CHECK(shared == std::min(trunks.size(), others.size()));
+
+		// What is drawn stands the same way, grass too, and nothing is drawn that is no number.
+		size_t drawn = 0;
+		client.World.Each<const scene::FoliageField, const scene::Transform>(
+			[&](ecs::Entity, const scene::FoliageField &field, const scene::Transform &frame) {
+				for (const scene::FoliageBatch &batch : field.Batches)
+					for (const scene::FoliageInstance &plant : *batch.Instances) {
+						const world::WorldPoint at =
+							world::WorldPointOf(client.World, frame.Frame.Position + plant.Position);
+						const PlanetPlace up = Unit({at.X, at.Y, at.Z});
+						const Vector3 stands = scene::FoliageInstanceFrame(plant).UpVector();
+						REQUIRE(Dot(up, {stands.X, stands.Y, stands.Z}) > 0.8);
+						++drawn;
+					}
+			}
+		);
+		CHECK(drawn > trunks.size() * 20);
+
+		// Somebody who asks for plants is told of the same ones.
+		const std::vector<PlantNear> asked = PlantsNear(client.World, eye, 20.0f, client.Layer, false);
+		CHECK(asked.size() == StandingPlantsNear(client.World, eye, 20.0f, client.Layer, false).size());
+		CHECK(asked.size() > 3);
+
+		// The origin moves, and no tree does.
+		REQUIRE(world::ShiftWorldOrigin(client.World, {3, -2, 1}));
+		client.Settle();
+		const std::map<uint64_t, Ball::Trunk> after = client.Trunks();
+		REQUIRE(after.size() == trunks.size());
+		for (const auto &[key, trunk] : after)
+			REQUIRE(std::sqrt(SquaredBetween(trunk.At, trunks.at(key).At)) < 0.002);
+	}
+}
+
+TEST_CASE("nothing of a planet grows in its sea or where somebody dug, and digging moves no tree beside it") {
+	scene::TerrainPlanet planet = Ball::Bare();
+	planet.HasSea = true;
+	planet.Relief = 2000.0f;
+	Ball ball(Ball::Near(), planet);
+	ball.GrowAnywhere({"Birch", "Hazel", "Meadow Grass"});
+	const scene::TerrainSnapshot bare = ball.Ground();
+	const scene::PlanetGround &land = *bare.Round->Bodies()[0].Land;
+
+	// A shore: the first place along a meridian where the land comes out of the water.
+	PlanetPlace shore{};
+	double before = land.HeightAt({0.0, 0.0, 1.0});
+	for (double turn = 0.0; shore == PlanetPlace{} && turn < 1.5; turn += 5.0 / RADIUS) {
+		const PlanetPlace way = Unit({0.0, std::sin(turn), std::cos(turn)});
+		const double height = land.HeightAt(way);
+		if ((before < 0.0) != (height < 0.0)) shore = way;
+		before = height;
+	}
+	REQUIRE(shore != PlanetPlace{});
+	ball.LookAt(shore);
+	ball.Settle();
+	const auto standing = [&] {
+		std::map<uint64_t, PlanetPlace> out;
+		const Vector3 eye = ball.World.Get<scene::Transform>(ball.Eye)->Frame.Position;
+		for (const PlantNear &plant : StandingPlantsNear(ball.World, eye, 30.0f, ball.Layer, false)) {
+			const world::WorldPoint at = world::WorldPointOf(ball.World, plant.Plant.Position);
+			out.emplace(plant.Plant.Key, PlanetPlace{at.X, at.Y, at.Z});
+		}
+		return out;
+	};
+	const std::map<uint64_t, PlanetPlace> trees = standing();
+	REQUIRE(trees.size() > 10);
+	size_t wet = 0;
+	for (const auto &[key, at] : trees)
+		wet += land.HeightAt(Unit(at)) < 0.0 ? 1 : 0;
+	CHECK(wet == 0);
+	// The eye stands half in the water, so most of the ground about it could have been wrong.
+	size_t water = 0;
+	for (int x = -10; x <= 10; ++x)
+		for (int y = -10; y <= 10; ++y)
+			water +=
+				land.HeightAt(Unit({shore[0] + x * 3.0 / RADIUS, shore[1] + y * 3.0 / RADIUS, shore[2]})) <
+						0.0
+					? 1
+					: 0;
+	CHECK(water > 60);
+
+	// A pit, a heap and some paint, each round a tree of its own.
+	struct Work {
+		scene::TerrainEditKind Kind;
+		PlanetPlace At;
+	};
+	std::vector<Work> works;
+	for (const auto &[key, at] : trees) {
+		const bool apart =
+			std::ranges::all_of(works, [&](const Work &work) { return SquaredBetween(work.At, at) > 100.0; });
+		if (!apart || works.size() == 3) continue;
+		works.push_back(
+			{std::array{
+				 scene::TerrainEditKind::Subtract, scene::TerrainEditKind::Add, scene::TerrainEditKind::Paint
+			 }[works.size()],
+			 at}
+		);
+	}
+	REQUIRE(works.size() == 3);
+	constexpr double WIDE = 3.0;
+	for (const Work &work : works) {
+		scene::TerrainEdit edit;
+		edit.Kind = work.Kind;
+		edit.Centre = work.At;
+		edit.Extent = {static_cast<float>(WIDE), static_cast<float>(WIDE), static_cast<float>(WIDE)};
+		edit.Material = 3;
+		REQUIRE(scene::EditTerrain(ball.World, edit));
+	}
+	for (int tick = 0; tick < 30; ++tick)
+		ball.Tick(VegetationRole::Presented);
+	ball.Settle();
+	const std::map<uint64_t, PlanetPlace> left = standing();
+	size_t taken = 0;
+	for (const auto &[key, at] : trees) {
+		double nearest = 1e9;
+		for (const Work &work : works)
+			nearest = std::min(nearest, std::sqrt(SquaredBetween(work.At, at)));
+		const auto now = left.find(key);
+		INFO("a tree " << nearest << " m from the middle of an edit");
+		if (nearest < WIDE - 1.0) {
+			CHECK(now == left.end());
+			++taken;
+		} else if (nearest > WIDE + 2.0) {
+			REQUIRE(now != left.end());
+			REQUIRE(std::sqrt(SquaredBetween(now->second, at)) < 0.002);
+		}
+	}
+	CHECK(taken >= 3);
+	for (const auto &[key, at] : left)
+		REQUIRE(trees.contains(key));
+}
+
+TEST_CASE("far trees of a planet are the ones whose trunks stand near by") {
+	VegetationLayer layer = Ball::Near();
+	layer.FarDistance = 420.0f;
+	Ball ball(layer);
+	ball.GrowAnywhere({"Birch"});
+	const PlanetPlace way = Unit({1.0, 1.0, 1.0});
+	ball.LookAt(way);
+	ball.Settle();
+	CHECK(StatsOf(ball.World, ball.Layer).Tiles > 20);
+	std::vector<Vector3> drawn;
+	ball.World.Each<const scene::FoliageField, const scene::Transform>(
+		[&](ecs::Entity, const scene::FoliageField &field, const scene::Transform &frame) {
+			for (const scene::FoliageBatch &batch : field.Batches)
+				for (const scene::FoliageInstance &plant : *batch.Instances)
+					drawn.push_back(frame.Frame.Position + plant.Position);
+		}
+	);
+	const Vector3 eye = ball.World.Get<scene::Transform>(ball.Eye)->Frame.Position;
+	float furthest = 0.0f;
+	for (const Vector3 &at : drawn)
+		furthest = std::max(furthest, (at - eye).Magnitude());
+	CHECK(furthest > 400.0f);
+	const std::vector<PlantNear> trees = StandingPlantsNear(ball.World, eye, 40.0f, ball.Layer, false);
+	REQUIRE(trees.size() > 10);
+	for (const PlantNear &tree : trees)
+		REQUIRE(std::ranges::count_if(drawn, [&](const Vector3 &at) {
+					return (at - tree.Plant.Position).Magnitude() < 0.01f;
+				}) == 1);
+
+	// High over the ground nothing of it is grown, however far the layer reaches.
+	ball.LookAt(way, 5000.0);
+	ball.Settle();
+	const VegetationStats high = StatsOf(ball.World, ball.Layer);
+	CHECK(high.Tiles == 0);
+	CHECK(high.Chunks == 0);
+	// And so a planet that comes and goes takes its plants along.
+	ball.LookAt(way);
+	ball.Settle();
+	CHECK(StatsOf(ball.World, ball.Layer).Tiles > 20);
+	std::vector<ecs::Entity> bodies;
+	ball.World.Each<const scene::TerrainPlanet>([&](ecs::Entity entity, const scene::TerrainPlanet &) {
+		bodies.push_back(entity);
+	});
+	for (const ecs::Entity body : bodies)
+		ball.World.DestroyInstance(body);
+	for (int tick = 0; tick < 200; ++tick)
+		ball.Tick(VegetationRole::Presented);
+	CHECK(ball.Trunks().empty());
+}
+
+TEST_CASE("a layer of a whole planet grows each biome where the planet has it") {
+	Ball ball(Ball::Near());
+	const PlanetSpecies all = PlanetSpeciesOf(ball.World, Ball::Near());
+	REQUIRE(all.Recipes.size() == all.Biomes.size());
+	uint32_t grown = 0;
+	for (const uint32_t biomes : all.Biomes) {
+		CHECK(biomes != 0);
+		grown |= biomes;
+	}
+	// All of them but the ice.
+	CHECK(grown == (uint32_t{1} << scene::PLANET_BIOMES) - 2);
+
+	// One biome keeps to its own share, a list by biome takes the place of what grows there, and a
+	// plain one belongs to none.
+	VegetationLayer layer = Ball::Near();
+	layer.Biome = core::Name("Desert");
+	const uint32_t desert = uint32_t{1} << scene::FindPlanetBiome("Desert");
+	for (const uint32_t biomes : PlanetSpeciesOf(ball.World, layer).Biomes)
+		CHECK(biomes == desert);
+	layer.Biome = core::Name("Planet");
+	layer.Species = " Desert : Oak, Nothing At All ;Savanna:Oak, Fern";
+	const PlanetSpecies given = PlanetSpeciesOf(ball.World, layer);
+	const uint32_t both = desert | uint32_t{1} << scene::FindPlanetBiome("Savanna");
+	size_t deserts = 0;
+	for (size_t index = 0; index < given.Recipes.size(); ++index) {
+		if (given.Recipes[index].Name == "Oak") CHECK((given.Biomes[index] & both) == both);
+		if ((given.Biomes[index] & desert) != 0) ++deserts;
+	}
+	CHECK(deserts == 1);
+	layer.Species = "Oak, Fern";
+	layer.Biome = {};
+	const PlanetSpecies plain = PlanetSpeciesOf(ball.World, layer);
+	CHECK(plain.Recipes.size() == 2);
+	CHECK(plain.Biomes == std::vector<uint32_t>{0, 0});
+}
+
+TEST_CASE("plants of flat worlds stay where they stood before there were planets") {
+	// Species of its own, as the library's are drawn anew now and then.
+	std::vector<SpeciesRecipe> species(3);
+	for (size_t index = 0; index < species.size(); ++index) {
+		SpeciesRecipe &recipe = species[index];
+		recipe.Name = std::array{"First", "Second", "Third"}[index];
+		recipe.Layer = static_cast<Stratum>(index);
+		recipe.Spacing = std::array{5.0f, 2.0f, 0.5f}[index];
+		recipe.Spread = std::array{3.0f, 1.0f, 0.2f}[index];
+		recipe.Moisture = {0.2f, 0.4f, 0.8f, 1.0f};
+		recipe.PatchStrength = 0.6f;
+		recipe.SlopeAlign = 0.3f;
+	}
+	uint64_t hash = 1;
+	size_t count = 0;
+	for (const bool smooth : {false, true}) {
+		GeneratedGround ground;
+		ground.Recipe.Seed = 3;
+		ground.Recipe.Generator = core::Name("Hills");
+		ground.Recipe.VerticalExtent = 20.0f;
+		ground.Recipe.Enabled = true;
+		if (smooth) {
+			ground.Smooth.emplace();
+			ground.Smooth->Height = scene::FindTerrainGenerator(core::Name("Hills"));
+			ground.Smooth->Seed = 5;
+			ground.Smooth->VerticalExtent = 30.0f;
+		}
+		PlacementSettings settings;
+		settings.Seed = 9;
+		settings.Zero = {5120.0, -1024.0, -71680.0};
+		const PlacementArea area{{-40.0f, 10.0f}, {40.0f, 90.0f}};
+		const GatheredSites sites = GatherGenerated(
+			ground, settings.Zero, area, DemandOf(species, settings.Density), settings.Seed, true
+		);
+		std::vector<PlantInstance> plants;
+		PlacePlants(species, settings, {sites[0], sites[1], sites[2]}, area, plants);
+		count += plants.size();
+		for (const PlantInstance &plant : plants)
+			for (const float value :
+				 {plant.Position.X,
+				  plant.Position.Y,
+				  plant.Position.Z,
+				  plant.Up.X,
+				  plant.Up.Y,
+				  plant.Up.Z,
+				  plant.Turn,
+				  plant.Scale})
+				hash = core::math::noise::Mix(hash ^ std::bit_cast<uint32_t>(value));
+	}
+	CHECK(count > 5000);
+	CHECK(hash == 0x88077025d7773e2bull);
+}

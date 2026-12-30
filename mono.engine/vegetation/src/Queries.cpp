@@ -1,3 +1,4 @@
+#include "RoundPlacement.hpp"
 #include "Seeds.hpp"
 #include "Sites.hpp"
 #include "StreamState.hpp"
@@ -10,12 +11,37 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <tuple>
+#include <utility>
 
 namespace engine::vegetation {
 
 	namespace {
 		using core::Vector3;
+
+		// The ground of a world with planets, for a question from outside.
+		struct RoundWorld {
+			GeneratedGround Ground;
+			RoundCells Cells;
+		};
+		// None on flat ground, and none for a layer that grows on a painted mask.
+		std::optional<RoundWorld> RoundWorldOf(const ecs::Store &store, const VegetationLayer *layer) {
+			if (layer != nullptr && layer->Mask.IsValid()) return std::nullopt;
+			// To ask for the ground may begin its rivers, which changes nothing that is seen.
+			GeneratedGround ground = GroundOf(const_cast<ecs::Store &>(store));
+			if (!ground.Smooth || ground.Smooth->Round == nullptr) return std::nullopt;
+			RoundCells cells(ground.Smooth->Round);
+			return RoundWorld{std::move(ground), std::move(cells)};
+		}
+		// The ground under a place, whatever its height, as a plant that asks for nothing would find it.
+		RoundSite SiteUnder(const RoundWorld &round, const world::WorldPoint &place, const Vector3 &normal) {
+			const PlanetPlace at{place.X, place.Y, place.Z};
+			RoundSoil soil(round.Ground, round.Cells, {});
+			RoundSite site = soil.SiteAt(round.Cells.EyeAt(place).Body, round.Cells.Ground().UpAt(at));
+			site.Normal = normal;
+			return site;
+		}
 
 		void AppendNear(
 			ecs::Store &store,
@@ -26,10 +52,41 @@ namespace engine::vegetation {
 			bool ground,
 			std::vector<PlantNear> &out
 		) {
-			const std::vector<SpeciesRecipe> species = SpeciesOfLayer(store, layer);
-			if (species.empty()) return;
 			PlacementSettings settings = PlacementOf(layer);
 			settings.Zero = world::WorldPointOf(store, {});
+			std::vector<SpeciesRecipe> species;
+			std::vector<PlantInstance> plants;
+			const VegetationClearings *clearings = store.Get<VegetationClearings>(entity);
+			const auto report = [&] {
+				for (const PlantInstance &plant : plants) {
+					const float distance = (plant.Position - centre).Magnitude();
+					if (distance > radius || (clearings != nullptr && IsCleared(*clearings, plant.Position)))
+						continue;
+					const SpeciesRecipe &recipe = species[plant.Species];
+					const float height =
+						recipe.Height * AgeScale(VariantAge(recipe, plant.Variant)) * plant.Scale;
+					out.push_back({entity, recipe.Name, plant, height, distance});
+				}
+			};
+			if (const std::optional<RoundWorld> round = RoundWorldOf(store, &layer)) {
+				PlanetSpecies held = PlanetSpeciesOf(store, layer);
+				species = std::move(held.Recipes);
+				if (species.empty()) return;
+				const auto demands = DemandOf(species, settings.Density, ground);
+				const RoundEye eye = round->Cells.EyeAt(PlaceOf(settings.Zero, centre));
+				std::vector<ChunkKey> chunks;
+				if (eye.Over < radius + 1.0f)
+					round->Cells.Within(eye.Body, eye.Foot, radius + 1.0, 0, chunks);
+				RoundSoil soil(round->Ground, round->Cells, settings.Zero);
+				float altitude = 0.0f;
+				for (const ChunkKey &chunk : chunks)
+					PlaceRoundPlants(
+						species, held.Biomes, settings, soil, demands, chunk, 0, plants, altitude, ground
+					);
+				return report();
+			}
+			species = SpeciesOfLayer(store, layer);
+			if (species.empty()) return;
 			const auto demands = DemandOf(species, settings.Density, ground);
 			// A sunken plant's root is a little off its site.
 			const PlacementArea area =
@@ -45,18 +102,8 @@ namespace engine::vegetation {
 						  MovingGround(store, entity)
 					  )
 					: GatherGenerated(GroundOf(store), settings.Zero, area, demands, settings.Seed, ground);
-			std::vector<PlantInstance> plants;
 			PlacePlants(species, settings, {sites[0], sites[1], sites[2]}, area, plants, ground);
-			const VegetationClearings *clearings = store.Get<VegetationClearings>(entity);
-			for (const PlantInstance &plant : plants) {
-				const float distance = (plant.Position - centre).Magnitude();
-				if (distance > radius || (clearings != nullptr && IsCleared(*clearings, plant.Position)))
-					continue;
-				const SpeciesRecipe &recipe = species[plant.Species];
-				const float height =
-					recipe.Height * AgeScale(VariantAge(recipe, plant.Variant)) * plant.Scale;
-				out.push_back({entity, recipe.Name, plant, height, distance});
-			}
+			report();
 		}
 
 		// Whether the question is one, its radius cut to what may be asked.
@@ -124,6 +171,10 @@ namespace engine::vegetation {
 	ClimateAt(const ecs::Store &store, ecs::Entity layer, const Vector3 &position, const Vector3 &normal) {
 		const VegetationLayer *held = store.Get<VegetationLayer>(layer);
 		const world::WorldPoint place = world::WorldPointOf(store, position);
+		if (const std::optional<RoundWorld> round = RoundWorldOf(store, held))
+			return ClimateOf(
+				PlacementOf(held != nullptr ? *held : VegetationLayer{}), SiteUnder(*round, place, normal)
+			);
 		return SampleNear(
 			store, held, PlacementOf(held != nullptr ? *held : VegetationLayer{}).Climate, place, normal
 		);
@@ -135,6 +186,8 @@ namespace engine::vegetation {
 		const VegetationLayer *held = store.Get<VegetationLayer>(layer);
 		const PlacementSettings settings = PlacementOf(held != nullptr ? *held : VegetationLayer{});
 		const world::WorldPoint place = world::WorldPointOf(store, position);
+		if (const std::optional<RoundWorld> round = RoundWorldOf(store, held))
+			return GroundColourOf(settings, SiteUnder(*round, place, normal));
 		return GroundColour(
 			settings.Palette,
 			SampleNear(store, held, settings.Climate, place, normal),

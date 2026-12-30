@@ -167,7 +167,8 @@ namespace engine::vegetation {
 	core::CFrame FrameOf(const PlantInstance &plant) {
 		const Vector3 up = plant.Up;
 		// A direction square to `up`, turned about it.
-		const Vector3 level = (Vector3{1.0f, 0.0f, 0.0f} - up * up.X).Unit();
+		const Vector3 level = std::abs(up.X) > 0.999f ? (Vector3{0.0f, 0.0f, 1.0f} - up * up.Z).Unit()
+													  : (Vector3{1.0f, 0.0f, 0.0f} - up * up.X).Unit();
 		const Vector3 right = Turn(level, up, plant.Turn * 2.0f * PI);
 		return core::CFrame::FromMatrix(plant.Position, right, up);
 	}

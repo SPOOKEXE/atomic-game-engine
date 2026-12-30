@@ -10,6 +10,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/foliage/Trample.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/streaming/Viewers.hpp>
 #include <engine/vegetation/Streaming.hpp>
 
@@ -73,7 +74,7 @@ namespace engine::vegetation {
 							   !std::ranges::equal(viewers, Viewers, [](const Vector3 &a, const Vector3 &b) {
 								   return (a - b).MagnitudeSquared() < VIEWER_STEP * VIEWER_STEP;
 							   });
-			FollowMotion(viewers);
+			FollowMotion(viewers, scene::LocalPlanetsOf(store));
 			if (moved) Viewers = viewers;
 			Bodies = bodies;
 			Watched = watched;
@@ -179,13 +180,19 @@ namespace engine::vegetation {
 		};
 
 		// Keeps how each viewer moves, in metres a tick over the ground.
-		void FollowMotion(const std::vector<Vector3> &viewers) {
+		void FollowMotion(const std::vector<Vector3> &viewers, const scene::PlanetSet &planets) {
 			if (Before.size() != viewers.size()) {
 				Motion.assign(viewers.size(), {});
 			} else {
 				for (size_t index = 0; index < viewers.size(); ++index) {
 					Vector3 step = viewers[index] - Before[index];
-					step.Y = 0.0f;
+					if (planets.Any()) {
+						const Vector3 &at = viewers[index];
+						const Vector3 up = planets.UpAt({double(at.X), double(at.Y), double(at.Z)});
+						step = step - up * step.Dot(up);
+					} else {
+						step.Y = 0.0f;
+					}
 					if (step.MagnitudeSquared() < LEAP * LEAP)
 						Motion[index] = Motion[index] + (step - Motion[index]) * FOLLOW;
 					else

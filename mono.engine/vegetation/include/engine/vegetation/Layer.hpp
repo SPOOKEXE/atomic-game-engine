@@ -175,6 +175,24 @@ namespace engine::vegetation {
 	// `MAXIMUM_LAYER_SPECIES`. Names that mean nothing are skipped.
 	std::vector<SpeciesRecipe> SpeciesOfLayer(const ecs::Store &store, const VegetationLayer &layer);
 
+	// What `VegetationLayer::Biome` says for every biome of a planet at once.
+	inline constexpr std::string_view EVERY_BIOME = "Planet";
+
+	// The recipes a layer grows on round ground.
+	struct PlanetSpecies {
+		std::vector<SpeciesRecipe> Recipes;
+		// For each, the biomes it belongs to, a bit for each `scene::PlanetBiome`. It grows by its
+		// share of them. One with none grows wherever its own climate is.
+		std::vector<uint32_t> Biomes;
+	};
+	// A layer of one biome grows it only where the planet has it, and one of `EVERY_BIOME` grows all
+	// of them. Then `VegetationLayer::Species` may name the species of some:
+	// `Savanna: Acacia, Sedge; Desert: Agave`. A plain list grows wherever each species likes it.
+	//
+	// There is no limit to them, since a place has but a few biomes. `MAXIMUM_LAYER_SPECIES` holds
+	// for each biome.
+	PlanetSpecies PlanetSpeciesOf(const ecs::Store &store, const VegetationLayer &layer);
+
 	// Splits a layer's comma separated names, trimmed, without repeats: the first
 	// `MAXIMUM_LAYER_SPECIES` of them, which are all it grows.
 	std::vector<std::string> SplitSpecies(std::string_view text);

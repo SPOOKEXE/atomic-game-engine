@@ -73,7 +73,10 @@ namespace engine::vegetation {
 		// Two widths: drifts across a field, and mottling a few steps wide.
 		const float drift = noise::Fractal(Combine(seed, 0x6472696674ull), place.X / 23.0, place.Z / 23.0, 3);
 		const float mottle = noise::Fractal(Combine(seed, 0x6d6f74746cull), place.X / 4.5, place.Z / 4.5, 2);
-		const float vary = drift * 0.2f + mottle * 0.12f;
+		return GroundColour(palette, climate, light, drift * 0.2f + mottle * 0.12f);
+	}
+
+	Color3 GroundColour(const GroundPalette &palette, const ClimateSample &climate, float light, float vary) {
 		const float parched = 1.0f - Ramp(0.18f, 0.62f, climate.Moisture + vary);
 		const float hot = Ramp(20.0f, 34.0f, climate.Temperature + vary * 12.0f) *
 						  Ramp(0.0f, 0.5f, 0.8f - climate.Moisture);

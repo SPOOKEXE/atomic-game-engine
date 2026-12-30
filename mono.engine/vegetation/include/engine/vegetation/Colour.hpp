@@ -54,4 +54,10 @@ namespace engine::vegetation {
 		const world::WorldPoint &place,
 		uint64_t seed
 	);
+	// The same where the caller has its own noise.
+	//
+	// @param vary How far the place leans to the wet and warm side, about -0.3 to 0.3.
+	// @threadsafe
+	core::Color3
+	GroundColour(const GroundPalette &palette, const ClimateSample &climate, float light, float vary);
 }

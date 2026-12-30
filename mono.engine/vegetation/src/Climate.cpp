@@ -1,3 +1,4 @@
+#include "ClimateRules.hpp"
 #include "Seeds.hpp"
 
 #include <engine/vegetation/Climate.hpp>
@@ -9,11 +10,6 @@ namespace engine::vegetation {
 
 	namespace {
 		constexpr int CLIMATE_OCTAVES = 3;
-		// Metres above the water over which the ground dries out.
-		constexpr float SHORE = 5.0f;
-		// What the deepest gully gains over an even slope and the sharpest rib lacks.
-		constexpr float GATHERED_WATER = 0.15f;
-		constexpr float GATHERED_SOIL = 0.4f;
 
 		void Bound(float &value, float fallback, float minimum, float maximum) {
 			value = std::clamp(std::isfinite(value) ? value : fallback, minimum, maximum);
@@ -78,15 +74,15 @@ namespace engine::vegetation {
 		// How squarely the slope faces the noon sun.
 		const float sunny = std::clamp(normal.Z, -1.0f, 1.0f);
 		sample.Temperature = settings.Temperature + map(maps.Temperature) * settings.TemperatureVariation -
-							 height * 0.01f * settings.LapseRate + sunny * 5.0f;
+							 height * 0.01f * settings.LapseRate + sunny * SUN_WARMS;
 		sample.WaterDistance = std::clamp(height - std::max(settings.WaterLevel, water), -10000.0f, 10000.0f);
-		float moisture = settings.Moisture + map(maps.Moisture) * settings.MoistureVariation - sunny * 0.14f -
-						 steep * 0.2f + hollow * GATHERED_WATER;
+		float moisture = settings.Moisture + map(maps.Moisture) * settings.MoistureVariation -
+						 sunny * SUN_DRIES - steep * STEEP_DRIES + hollow * GATHERED_WATER;
 		const float shore = std::clamp(1.0f - sample.WaterDistance * (1.0f / SHORE), 0.0f, 1.0f);
 		moisture = moisture + (1.0f - moisture) * shore * shore;
 		sample.Moisture = std::clamp(moisture, 0.0f, 1.0f);
 		sample.Fertility = std::clamp(
-			settings.Fertility + map(maps.Fertility) * settings.FertilityVariation - steep * 0.35f +
+			settings.Fertility + map(maps.Fertility) * settings.FertilityVariation - steep * STEEP_BARES +
 				hollow * GATHERED_SOIL,
 			0.0f,
 			1.0f

@@ -5,12 +5,14 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/planets/PlanetBiomes.hpp>
 #include <engine/vegetation/Biomes.hpp>
 #include <engine/vegetation/Layer.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
 #include <nlohmann/json.hpp>
 
 namespace engine::vegetation {
@@ -148,6 +150,48 @@ namespace engine::vegetation {
 			SpeciesRecipe recipe;
 			if (FindSpecies(store, name, recipe)) species.push_back(std::move(recipe));
 		}
+		return species;
+	}
+
+	PlanetSpecies PlanetSpeciesOf(const ecs::Store &store, const VegetationLayer &layer) {
+		// By biome, and in the end those of a plain list, which belong to none.
+		std::array<std::vector<std::string>, scene::PLANET_BIOMES + 1> names;
+		const std::string_view called = layer.Biome.IsValid() ? layer.Biome.Text() : "Temperate Forest";
+		const bool every = called == EVERY_BIOME;
+		const std::string_view given = Trim(layer.Species);
+		if (every || given.empty())
+			for (size_t index = 0; index < scene::PLANET_BIOMES; ++index) {
+				const std::string_view name = scene::PlanetBiomeTable()[index].Name;
+				const Biome *biome = every || name == called ? FindBiome(name) : nullptr;
+				if (biome != nullptr) names[index].assign(biome->Planet.begin(), biome->Planet.end());
+			}
+		std::string_view text = given;
+		while (!text.empty()) {
+			const size_t end = std::min(text.find(';'), text.size());
+			const std::string_view part = text.substr(0, end);
+			text.remove_prefix(std::min(end + 1, text.size()));
+			const size_t colon = part.find(':');
+			const size_t biome = colon == std::string_view::npos
+									 ? scene::PLANET_BIOMES
+									 : scene::FindPlanetBiome(Trim(part.substr(0, colon)));
+			names[biome] = SplitSpecies(biome == scene::PLANET_BIOMES ? part : part.substr(colon + 1));
+		}
+		PlanetSpecies species;
+		std::map<std::string, size_t> known;
+		for (size_t index = 0; index < names.size(); ++index)
+			for (const std::string &name : names[index]) {
+				const auto [held, fresh] = known.try_emplace(name, species.Recipes.size());
+				if (fresh) {
+					SpeciesRecipe recipe;
+					if (!FindSpecies(store, name, recipe)) {
+						known.erase(held);
+						continue;
+					}
+					species.Recipes.push_back(std::move(recipe));
+					species.Biomes.push_back(0);
+				}
+				if (index < scene::PLANET_BIOMES) species.Biomes[held->second] |= uint32_t{1} << index;
+			}
 		return species;
 	}
 

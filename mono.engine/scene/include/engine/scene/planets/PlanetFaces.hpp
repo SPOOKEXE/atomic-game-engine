@@ -28,6 +28,15 @@ namespace engine::scene {
 	// The way to a place on a face, of length one.
 	// @threadsafe
 	PlanetPlace PlanetWayAt(const PlanetFacePlace &place);
+	// The same in two steps, for whoever has many places in rows: the first is most of the work, and
+	// one of it serves a whole column or row.
+	//
+	// @param place `Across` or `Down` of a place.
+	// @threadsafe
+	//@{
+	double PlanetTangentAt(double place);
+	PlanetPlace PlanetWayBetween(uint32_t face, double across, double down);
+	//@}
 	// The ground a small square covers there, as a share of what one in the middle of a face does.
 	// @threadsafe
 	double PlanetAreaAt(const PlanetFacePlace &place);

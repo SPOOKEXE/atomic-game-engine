@@ -18,6 +18,7 @@
 #include "PaintWatch.hpp"
 #include "PlantGeometry.hpp"
 #include "Publisher.hpp"
+#include "RoundCells.hpp"
 #include "SharedTiles.hpp"
 #include "Sites.hpp"
 #include "Squares.hpp"
@@ -54,6 +55,7 @@ namespace engine::vegetation {
 	// Tiles on a side of a grove, which is one foliage field.
 	inline constexpr int GROVE_SHIFT = 2;
 	inline constexpr int64_t GROVE_TILES = int64_t{1} << GROVE_SHIFT;
+	static_assert(TILE_SHIFT + GROVE_SHIFT == ROUND_WIDEST_SHIFT);
 
 	// Everything that decides where a layer's plants stand. A layer edited while
 	// chunks are in work gets a new one; the old lives until its plants go.
@@ -71,6 +73,10 @@ namespace engine::vegetation {
 		std::array<StratumDemand, STRATUM_COUNT> CanopyDemands;
 		// The generated ground, when the layer names no mask.
 		std::optional<GeneratedGround> Ground;
+		// How round ground is cut into squares, or null on flat ground. Then `Biomes` has those of a
+		// planet for each species, as `PlanetSpecies` does.
+		std::shared_ptr<const RoundCells> Cells;
+		std::vector<uint32_t> Biomes;
 		// Names each individual by what it is grown from, at
 		// `species * PLANT_VARIANTS + variant`. Two generations share those that
 		// did not change.
@@ -87,7 +93,7 @@ namespace engine::vegetation {
 		size_t Count = 0;
 		// What is drawn. Empty on a server.
 		std::vector<PackedPlants> Packed;
-		// Mean height of the roots.
+		// Mean height of the roots, on round ground over the zero height of the body.
 		float Height = 0.0f;
 		uint64_t Sites = 0;
 		// Whether they are the sites the caller had, so nothing else is filled in.
@@ -107,6 +113,24 @@ namespace engine::vegetation {
 		const GatheredSites &sites,
 		bool cover,
 		bool draws,
+		const std::atomic<bool> &cancelled,
+		std::optional<uint64_t> known = std::nullopt
+	);
+
+	// The same on round ground, whose sites are gathered here as well.
+	//
+	// @param ground What it is grown on, with what was dug.
+	// @param coarse Whether nobody is near enough to see how a trunk meets the ground.
+	PlacedPlants PlaceSquare(
+		const Generation &from,
+		const GeneratedGround &ground,
+		const std::array<StratumDemand, STRATUM_COUNT> &demands,
+		ChunkKey key,
+		int shift,
+		const core::Vector3 &frame,
+		bool cover,
+		bool draws,
+		bool coarse,
 		const std::atomic<bool> &cancelled,
 		std::optional<uint64_t> known = std::nullopt
 	);
@@ -240,6 +264,8 @@ namespace engine::vegetation {
 			float Largest = 1.0f;
 			// How many standing batches name it.
 			size_t Uses = 0;
+			// The tick it was found without any, or zero.
+			uint64_t Idle = 0;
 		};
 		struct StandingBatch {
 			uint64_t Individual = 0;
@@ -282,7 +308,9 @@ namespace engine::vegetation {
 			bool Rooted = true;
 			std::vector<ecs::Entity> Trunks;
 			bool Solid = false;
-			// Mean height of what stands on it.
+			// Of its middle, once somebody asked how far it is on round ground.
+			std::optional<PlanetPlace> Foot;
+			// Mean height of what stands on it, as `PlacedPlants` has it.
 			float Height = 0.0f;
 			bool HasHeight = false;
 			// To the nearest viewer: over the ground, and through the air. The
@@ -343,7 +371,34 @@ namespace engine::vegetation {
 		};
 
 		float Reach(VegetationRole role) const;
-		void Refit(ecs::Store &store, VegetationRole role, const VegetationLayer &wanted, uint64_t species);
+		// @return False when the ground is cut another way than before, so that all was taken down
+		//         and nothing more is to be done in this tick.
+		bool Refit(
+			ecs::Store &store,
+			FieldPool &pool,
+			VegetationRole role,
+			const VegetationLayer &wanted,
+			uint64_t species
+		);
+		// Where the field of a square of `1 << shift` chunks stands.
+		core::Vector3 FrameOf(ChunkKey key, int shift) const;
+		// Whether a clearing may reach into such a square.
+		bool Reaches(const VegetationClearing &clearing, ChunkKey key, int shift) const;
+		// Finds where on round ground everybody is.
+		void LookFrom(std::span<const core::Vector3> bodies, std::span<const core::Vector3> viewers);
+		// Appends the squares within `reach` of a place, in no order that is told.
+		void AppendNear(const core::Vector3 &place, float reach, int shift, std::vector<ChunkKey> &out) const;
+		// Metres from the nearest of some eyes to a square of `1 << shift` chunks on round ground.
+		//
+		// @param foot   Of its middle.
+		// @param height Of what stands there over the zero height, or null while nobody knows.
+		float AwayFrom(
+			std::span<const RoundEye> eyes,
+			ChunkKey key,
+			int shift,
+			const PlanetPlace &foot,
+			const float *height = nullptr
+		) const;
 		void RecheckIn(const core::AABB &box);
 		void WatchPaint(ecs::Store &store);
 		void WatchDigging(ecs::Store &store);
@@ -508,6 +563,9 @@ namespace engine::vegetation {
 		// How many of them, from the first, a viewer may be near before the next whole survey.
 		size_t Close = 0;
 		std::vector<core::Vector3> Seen;
+		// The viewers and the bodies on round ground.
+		std::vector<RoundEye> Eyes;
+		std::vector<RoundEye> BodyEyes;
 		// Who and what the last whole survey was for.
 		std::vector<core::Vector3> Reached;
 		std::vector<core::Vector3> ReachedBodies;

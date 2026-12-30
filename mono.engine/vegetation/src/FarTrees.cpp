@@ -28,6 +28,9 @@ namespace engine::vegetation {
 		// metres and not to each voxel. A tree is then some decimetres off, under a pixel this
 		// far away.
 		constexpr float FINE_REACH = 768.0f;
+		// The same on round ground, where near and far trees are the same ones and only their roots
+		// are set more or less closely on the ground.
+		constexpr float FINE_REACH_ROUND = 384.0f;
 		// Tiles placed at once.
 		constexpr size_t MAXIMUM_RING = 16;
 		// Groves filled in one tick. Each copies a few thousand trees.
@@ -42,7 +45,8 @@ namespace engine::vegetation {
 
 	bool LayerStream::FineWanted(const Tile &tile) const {
 		// Paint is read one way at any distance.
-		return !Now->Ground || tile.Across <= std::max(FINE_REACH, Settings.ViewDistance + KEEP_TILE);
+		const float reach = Now->Cells != nullptr ? FINE_REACH_ROUND : FINE_REACH;
+		return !Now->Ground || tile.Across <= std::max(reach, Settings.ViewDistance + KEEP_TILE);
 	}
 
 	bool LayerStream::Shown(ChunkKey chunk) const {
@@ -67,7 +71,10 @@ namespace engine::vegetation {
 		RingSeen.assign(viewers.begin(), viewers.end());
 		RingDue = true;
 		const world::WorldPoint &zero = Now->Settings.Zero;
-		const auto across = [&](ChunkKey key, float extent) {
+		const auto across = [&](ChunkKey key, int shift) {
+			if (Now->Cells != nullptr)
+				return AwayFrom(Eyes, key, shift, Now->Cells->MiddleOf(key, shift));
+			const float extent = CHUNK_EXTENT * static_cast<float>(int64_t{1} << shift);
 			float nearest = 1e9f;
 			for (const Vector3 &viewer : viewers)
 				nearest =
@@ -76,11 +83,11 @@ namespace engine::vegetation {
 		};
 		TileOrder.clear();
 		for (auto tile = Tiles.begin(); tile != Tiles.end();) {
-			tile->second.Across = across(tile->first, TILE_EXTENT);
+			tile->second.Across = across(tile->first, TILE_SHIFT);
 			// The tiles of a grove go together, or its field is filled for each of them.
 			if (reach <= 0.0f ||
 				(tile->second.Across > reach + KEEP_TILE &&
-				 across(Within(tile->first, GROVE_SHIFT), TILE_EXTENT * GROVE_TILES) > reach + KEEP_TILE)) {
+				 across(Within(tile->first, GROVE_SHIFT), TILE_SHIFT + GROVE_SHIFT) > reach + KEEP_TILE)) {
 				FellTile(tile->first, tile->second);
 				tile = Tiles.erase(tile);
 				continue;
@@ -91,11 +98,11 @@ namespace engine::vegetation {
 		if (reach > 0.0f) {
 			std::vector<ChunkKey> wanted;
 			for (const Vector3 &viewer : viewers)
-				SquaresWithin(PlaceOf(zero, viewer), reach, TILE_EXTENT, wanted);
+				AppendNear(viewer, reach, TILE_SHIFT, wanted);
 			for (const ChunkKey &key : wanted) {
 				const auto [tile, fresh] = Tiles.try_emplace(key);
 				if (!fresh) continue;
-				tile->second.Across = across(key, TILE_EXTENT);
+				tile->second.Across = across(key, TILE_SHIFT);
 				TileOrder.push_back({tile->second.Across, key, &tile->second});
 			}
 		}
@@ -172,8 +179,7 @@ namespace engine::vegetation {
 		}
 		auto batch = std::make_unique<Batch>();
 		const PlacementArea area = AreaOf(key, TILE_EXTENT, from->Settings.Zero);
-		const Vector3 frame =
-			FieldFrameOf(Within(key, GROVE_SHIFT), TILE_EXTENT * GROVE_TILES, from->Settings.Zero);
+		const Vector3 frame = FrameOf(Within(key, GROVE_SHIFT), TILE_SHIFT + GROVE_SHIFT);
 		std::optional<GeneratedGround> ground = from->Ground;
 		if (ground && ground->Smooth) ground->Smooth->Volume = Dug;
 		tile.Recheck = false;
@@ -186,8 +192,31 @@ namespace engine::vegetation {
 			fine,
 			batch->Scope.Start(
 				"vegetation.place-far",
-				[from, area, frame, paint, ground, fine, &cancelled, plants = claim.Plants] {
+				[from, key, area, frame, paint, ground, fine, &cancelled, plants = claim.Plants] {
 					const auto start = std::chrono::steady_clock::now();
+					const auto finish = [&](PlacedPlants placed) {
+						// A cancelled one holds a part of its trees.
+						if (cancelled.load(std::memory_order_relaxed)) return;
+						plants->Packed = std::move(placed.Packed);
+						plants->Milliseconds = std::chrono::duration<double, std::milli>(
+												   std::chrono::steady_clock::now() - start
+						)
+												   .count();
+						plants->Ready.store(true, std::memory_order_release);
+					};
+					if (from->Cells != nullptr)
+						return finish(PlaceSquare(
+							*from,
+							*ground,
+							from->CanopyDemands,
+							key,
+							TILE_SHIFT,
+							frame,
+							false,
+							true,
+							!fine,
+							cancelled
+						));
 					// With no site below the canopy, nothing else is placed.
 					const GatheredSites sites = paint->Ground != nullptr ? GatherPainted(
 																			   *paint->Ground,
@@ -207,14 +236,7 @@ namespace engine::vegetation {
 																			   nullptr,
 																			   !fine
 																		   );
-					PlacedPlants placed = PlaceArea(*from, area, frame, sites, false, true, cancelled);
-					// A cancelled one holds a part of its trees.
-					if (cancelled.load(std::memory_order_relaxed)) return;
-					plants->Packed = std::move(placed.Packed);
-					plants->Milliseconds =
-						std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
-							.count();
-					plants->Ready.store(true, std::memory_order_release);
+					finish(PlaceArea(*from, area, frame, sites, false, true, cancelled));
 				}
 			)
 		};
@@ -261,7 +283,7 @@ namespace engine::vegetation {
 		constexpr int64_t SIDE = int64_t{1} << TILE_SHIFT;
 		for (int64_t z = 0; z < SIDE; ++z)
 			for (int64_t x = 0; x < SIDE; ++x) {
-				const auto chunk = Chunks.find({key.X * SIDE + x, key.Z * SIDE + z});
+				const auto chunk = Chunks.find({key.X * SIDE + x, key.Z * SIDE + z, key.Face});
 				if (chunk == Chunks.end() || chunk->second.Woody.Packed.empty()) continue;
 				chunk->second.Woody.Dressed = false;
 				Dirty = true;
@@ -320,13 +342,10 @@ namespace engine::vegetation {
 		Region &grove,
 		std::span<const TilePlace> tiles
 	) {
-		constexpr float EXTENT = TILE_EXTENT * GROVE_TILES;
-		const world::WorldPoint &zero = Now->Settings.Zero;
-		const Vector3 frame = FieldFrameOf(key, EXTENT, zero);
-		const core::Vector2 corner = CornerOf(key, EXTENT, zero);
+		const Vector3 frame = FrameOf(key, TILE_SHIFT + GROVE_SHIFT);
 		std::vector<VegetationClearing> cleared;
 		for (const VegetationClearing &clearing : Clearings.Spheres)
-			if (Touches(clearing, corner, EXTENT))
+			if (Reaches(clearing, key, TILE_SHIFT + GROVE_SHIFT))
 				cleared.push_back({clearing.Centre - frame, clearing.Radius});
 		std::map<uint64_t, std::vector<scene::FoliageInstance>> trees;
 		for (const TilePlace &place : tiles) {
@@ -346,10 +365,8 @@ namespace engine::vegetation {
 
 	// Has the groves a clearing reaches filled again.
 	void LayerStream::MarkGroves(const VegetationClearing &clearing) {
-		constexpr float EXTENT = TILE_EXTENT * GROVE_TILES;
 		for (auto &[key, grove] : Groves)
-			if (Touches(clearing, CornerOf(key, EXTENT, Now->Settings.Zero), EXTENT))
-				grove.Stale = GrovesStale = true;
+			if (Reaches(clearing, key, TILE_SHIFT + GROVE_SHIFT)) grove.Stale = GrovesStale = true;
 	}
 
 	void LayerStream::ClearRing(ecs::Store &store, FieldPool &pool) {

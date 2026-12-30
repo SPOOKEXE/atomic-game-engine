@@ -20,13 +20,15 @@ namespace engine::vegetation {
 	struct ChunkKey {
 		int64_t X = 0;
 		int64_t Z = 0;
+		// On round ground which face of which body it is on, as `RoundCells` counts them.
+		int32_t Face = 0;
 		auto operator<=>(const ChunkKey &) const = default;
 	};
 
 	// The square of a grid `1 << shift` times as wide that holds this one.
 	inline ChunkKey Within(ChunkKey key, int shift) {
 		// Rounds down, below zero too.
-		return {key.X >> shift, key.Z >> shift};
+		return {key.X >> shift, key.Z >> shift, key.Face};
 	}
 
 	// The low corner of a square, on the ground.
