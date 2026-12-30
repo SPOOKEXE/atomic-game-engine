@@ -12,7 +12,7 @@ local Tracks = require(script.Parent.Tracks)
 type Show = Document.Show
 type Cue = Document.Cue
 
--- More than this many shells at once are too many for the particles: the oldest goes.
+-- More than this many shells at once are too many for the particles: the one nearest its end goes.
 local MOST = 96
 
 export type Work = { Id: string, Preset: any, Lift: number, Burn: number }
@@ -160,7 +160,11 @@ function Playback.New(kit: Kit): Playback
 			return
 		end
 		if #shots >= MOST then
-			(table.remove(shots, 1) :: Shot).Effect:Destroy()
+			local ends = 1
+			for index, shot in shots do
+				ends = if shot.OverAt < shots[ends].OverAt then index else ends
+			end
+			(table.remove(shots, ends) :: Shot).Effect:Destroy()
 		end
 		local effect = Template(work):Clone() :: VisualEffect
 		effect.CFrame = kit.Racks.Mouth(kind, foot, cue.Lean, cue.Near, cue.Id)

@@ -168,20 +168,30 @@ local function Finale(score: Score.Score, from: number)
 	score.Pair(from + 32, "FW-602", 5, -8)
 	score.Pair(from + 48, "FW-602", 5, -8)
 	local more = { "FW-211", "FW-113", "FW-104", "FW-110", "FW-105", "FW-218", "FW-107", "FW-113" }
+	local broad = { "FW-109", "FW-103", "FW-208", "FW-107" }
 	for bar = 1, 8 do
 		local beat = from + 32 + (bar - 1) * 4
 		score.Wall(beat, if bar % 2 == 0 then "FW-404" else "FW-114", 4, 2, 3)
 		score.Pair(beat, if bar % 2 == 0 then "FW-101" else "FW-209", 4, 11)
 		score.Put(beat + 1, more[bar], 0)
 		score.Pair(beat + 1.5, "FW-215", 2, 11)
+		-- The other half of the bar is held by the far ends of the line.
+		score.Pair(beat + 2, broad[bar % 4 + 1], 5, 12)
 		score.Pair(beat + 3, if bar % 2 == 0 then "FW-206" else "FW-207", 1, 17)
 		score.Run(beat + 2, BRIGHT, if bar % 2 == 0 then 1 else -1, 0.2, 5, 5)
 	end
 	-- Two bars that climb, one of drums, one of nothing but noise.
-	local climb = { "FW-103", "FW-110", "FW-101", "FW-112", "FW-206", "FW-102", "FW-215", "FW-101" }
+	local climb = { "FW-103", "FW-110", "FW-101", "FW-112", "FW-103", "FW-102", "FW-208", "FW-101" }
+	-- None of these burns on into the gold.
+	local ends = { "FW-103", "FW-208", "FW-102", "FW-101" }
 	for beat = 1, 8 do
 		score.Pair(from + 63 + beat, climb[beat], (beat - 1) % 4 + 1, 4 + beat)
+		-- Wider with every beat, until the whole line is lit.
+		score.Pair(from + 63 + beat, ends[(beat - 1) % 4 + 1], 5, 4 + beat * 2)
 		score.Pair(from + 63.5 + beat, "FW-214", 5 - (beat - 1) % 4, 6)
+		if beat % 2 == 1 or beat > 5 then
+			score.Wall(from + 63 + beat, mines[beat % 4 + 1], 4, 2, 4)
+		end
 	end
 end
 
