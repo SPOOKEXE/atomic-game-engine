@@ -105,15 +105,17 @@ namespace {
 		return set;
 	}
 
-	// The frame without the water passes, which no saved document drew in secret.
-	PipelineDocument WithoutWater(const PipelineDocument &document) {
+	// The frame without the passes for water and bounced light, which no saved document drew in secret.
+	PipelineDocument WithoutLater(const PipelineDocument &document) {
 		PipelineDocumentError error;
 		PipelineExpansion expansion;
 		REQUIRE(ExpandDocument(document, nullptr, expansion, error) == Status::Ok);
 		PipelineDocument kept;
 		bool dropping = false;
 		for (const Edit &edit : expansion.Flat.Edits()) {
-			if (edit.Kind == EditKind::AddNode) dropping = edit.NodeKind.Text().starts_with("water-");
+			if (edit.Kind == EditKind::AddNode)
+				dropping =
+					edit.NodeKind.Text().starts_with("water-") || edit.NodeKind == Name("bounced-light");
 			const bool ofNode = edit.Kind == EditKind::AddNode || edit.Kind == EditKind::Reads ||
 								edit.Kind == EditKind::Writes || edit.Kind == EditKind::Set;
 			if (!dropping || !ofNode) kept.Record(edit);
@@ -209,8 +211,8 @@ TEST_CASE(
 		cut("node \"transparent\"", "reads \"linear-depth\" \"linear-depth\"\n");
 		return frame;
 	};
-	CHECK(unwired(WithoutWater(DefaultPbrDocument())) == Frame(*saved.Find(Name("default"))));
-	CHECK(unwired(WithoutWater(DefaultPbrDataCaptureDocument())) == Frame(*saved.Find(Name("capture"))));
+	CHECK(unwired(WithoutLater(DefaultPbrDocument())) == Frame(*saved.Find(Name("default"))));
+	CHECK(unwired(WithoutLater(DefaultPbrDataCaptureDocument())) == Frame(*saved.Find(Name("capture"))));
 }
 
 TEST_CASE("a pass taken out of an older node is named, wired and switched like it", "[graph][composite]") {
