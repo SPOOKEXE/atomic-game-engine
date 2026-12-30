@@ -1182,6 +1182,12 @@ TEST_CASE("the delta profiler tells systems that write from those that only work
 	store.GetMutable<Moved>(entity);
 	store.ClearChanges();
 	DeltaProfile::EndFrame();
+	// A row that goes to another table and back.
+	struct Tag {};
+	store.Set(entity, Tag{});
+	store.Remove<Tag>(entity);
+	store.ClearChanges();
+	DeltaProfile::EndFrame();
 	// A tick in which nobody writes leaves no row of its own.
 	store.ClearChanges();
 	DeltaProfile::EndFrame();
@@ -1196,6 +1202,7 @@ TEST_CASE("the delta profiler tells systems that write from those that only work
 	};
 	CHECK(total("system.writes") == engine::core::DeltaCount{3, 3, 3});
 	CHECK(total("system.searches") == engine::core::DeltaCount{3, 3, 0});
+	CHECK(total("ecs.rows.moved") == engine::core::DeltaCount{1, 2, 2});
 	engine::core::DeltaCount written;
 	for (const engine::core::DeltaSource &source : sample.Sources)
 		if (source.Name.starts_with("ecs.written.") && source.Name.ends_with("Moved")) written = source.Total;

@@ -15,6 +15,7 @@ namespace engine::ecs {
 	// It exists only while the delta profiler counts.
 	struct WrittenValues {
 		std::vector<std::unordered_map<uint64_t, uint64_t>> ByComponent;
+		uint64_t Layout = 0;
 		core::ByteWriter Scratch;
 	};
 
@@ -72,8 +73,16 @@ namespace engine::ecs {
 			state.Written.reset();
 			return;
 		}
-		if (state.Written == nullptr) state.Written.reset(new WrittenValues);
+		if (state.Written == nullptr) {
+			state.Written.reset(new WrittenValues);
+			state.Written->Layout = state.LayoutRevision;
+		}
 		WrittenValues &values = *state.Written;
+		// Rows that were made, went or changed table. A cache that compares
+		// `Store::LayoutRevision` starts over for any one of them.
+		if (const uint64_t moved = state.LayoutRevision - std::exchange(values.Layout, state.LayoutRevision);
+			moved != 0)
+			core::DeltaProfile::Record("ecs", "rows.moved", moved, moved);
 		values.ByComponent.resize(state.ChangedEntities.size());
 
 		for (const ComponentId watched : state.Watched) {

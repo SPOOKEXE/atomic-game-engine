@@ -286,11 +286,12 @@ ran at all, how many rows it looked at and how many of those were new. It finds 
 frame: work that is done again although nothing changed, a walk over thousands of rows for the three that
 moved, and a job done once for each world where one batch would do.
 
-It counts three kinds of places. The first two need no mark:
+It counts these places. Only the last kind needs a mark:
 
 | Name | Rows | New |
 |---|---|---|
 | `ecs.written.NAME` | Writes to an observed component | Entities whose value is not the one it had before |
+| `ecs.rows.moved` | Rows that were made, removed or moved to another table, by a tag for example | The same |
 | `system.NAME` | Runs of a system that wrote or took over 50 us | Runs that wrote to the world |
 | `render.*`, `physics.*` and other modules | What the marked place says | What the marked place says |
 
