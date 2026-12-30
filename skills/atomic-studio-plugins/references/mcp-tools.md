@@ -32,7 +32,7 @@ tool. Read the schema a tool advertises for its arguments and limits. Longer des
 | `layer_table`, `module_get`, `module_may_link` | The module stack, one module's links, whether an edge is allowed. |
 | `test_run`, `test_result` | Starts suites without compiling, then reports them. |
 | `get_render_graph` | The installed render graph, schedule and memory profile. |
-| `screenshot` | Client: one PNG of the world and its interface. Studio: BMPs of the scene views, the whole window or both. |
+| `screenshot` | Client: one PNG of the world and its interface. Studio: BMPs of the scene views, the whole window or both, in a folder of that Studio's own which it removes as it closes. |
 | `render_observation_hooks`, `render_observation_records` | Named render hooks, then their frame, view, pass and stage records. The first call only turns recording on. |
 | `visibility_observations` | Facts about each object from the last main camera submission. |
 | `network_inspect`, `network_conditions` | Traffic and round trip; reads or changes the simulated network. Not in shipping builds. |

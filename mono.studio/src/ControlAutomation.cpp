@@ -1,7 +1,11 @@
 #include "ControlAutomation.hpp"
 
+#include <engine/parallel/Process.hpp>
+
 #include <algorithm>
 #include <cctype>
+#include <system_error>
+#include <utility>
 
 namespace studio::automation {
 
@@ -27,6 +31,47 @@ namespace studio::automation {
 		bool IncludesStudio(ScreenshotTarget target) {
 			return target == ScreenshotTarget::Studio || target == ScreenshotTarget::All;
 		}
+	}
+
+	std::filesystem::path
+	ScreenshotFolder::PathFor(const std::filesystem::path &temporary, uint64_t process) {
+		return temporary / "atomic-game-engine" / "screenshots" / ("studio-" + std::to_string(process));
+	}
+
+	std::filesystem::path ScreenshotFolder::Open(std::string &failure) {
+		std::error_code error;
+		const std::filesystem::path temporary = std::filesystem::temp_directory_path(error);
+		if (error) {
+			failure = "could not find the system temporary directory: " + error.message();
+			return {};
+		}
+		return Open(PathFor(temporary, engine::parallel::CurrentProcessId()), failure);
+	}
+
+	std::filesystem::path ScreenshotFolder::Open(std::filesystem::path folder, std::string &failure) {
+		std::error_code error;
+		std::filesystem::create_directories(folder, error);
+		if (error) {
+			failure = "could not create the screenshot directory: " + error.message();
+			return {};
+		}
+		Folder = std::move(folder);
+		return Folder;
+	}
+
+	void ScreenshotFolder::Keep(const std::filesystem::path &file) {
+		Files.insert(file);
+	}
+
+	void ScreenshotFolder::Clear() {
+		// A file somebody took away already is no failure, and the folder stays when it holds
+		// a file that is not Studio's.
+		std::error_code ignored;
+		for (const std::filesystem::path &file : Files)
+			std::filesystem::remove(file, ignored);
+		if (!Folder.empty()) std::filesystem::remove(Folder, ignored);
+		Files.clear();
+		Folder.clear();
 	}
 
 	bool ParseScreenshotTarget(std::string_view spelling, ScreenshotTarget &target) {

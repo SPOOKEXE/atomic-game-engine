@@ -1,10 +1,15 @@
 #include "ControlAutomation.hpp"
 
+#include <engine/parallel/Process.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <utility>
 
 TEST_SUITE_ID("studio.controlautomation")
 
@@ -59,6 +64,42 @@ TEST_CASE("control automation accepts only the public spellings and safe targets
 		CHECK(tasks[1].Slot == 1);
 		CHECK(tasks[2].Path == "/tmp/atomic/studio.bmp");
 		CHECK(tasks[2].Studio);
+	}
+
+	SECTION("two Studios write into folders of their own and each removes only its files") {
+		namespace fs = std::filesystem;
+		using studio::automation::ScreenshotFolder;
+		const uint64_t process = engine::parallel::CurrentProcessId();
+		const fs::path temporary =
+			fs::temp_directory_path() / ("atomic-screenshot-folders-" + std::to_string(process));
+		const auto write = [](const fs::path &file) { std::ofstream(file) << "picture"; };
+
+		std::string failure;
+		ScreenshotFolder first, second;
+		const fs::path one = first.Open(ScreenshotFolder::PathFor(temporary, 1), failure);
+		const fs::path two = second.Open(ScreenshotFolder::PathFor(temporary, 2), failure);
+		REQUIRE(failure.empty());
+		REQUIRE(one != two);
+		const auto planned = [&](const fs::path &folder) {
+			return PlanScreenshots(folder, ScreenshotTarget::Studio, {}, {}, failure).at(0).Path;
+		};
+		for (const auto &[folder, path] : {std::pair{&first, planned(one)}, {&second, planned(two)}}) {
+			folder->Keep(path);
+			write(path);
+		}
+		write(two / "mine.bmp");
+
+		first.Clear();
+		CHECK_FALSE(fs::exists(one));
+		CHECK(fs::exists(planned(two)));
+		second.Clear();
+		CHECK_FALSE(fs::exists(planned(two)));
+		CHECK(fs::exists(two / "mine.bmp"));
+
+		// The folder of the running program is one the operating system's id names.
+		CHECK(first.Open(failure) == ScreenshotFolder::PathFor(fs::temp_directory_path(), process));
+		first.Clear();
+		fs::remove_all(temporary);
 	}
 
 	SECTION("a named scene must be visible and Studio-only rejects the name") {

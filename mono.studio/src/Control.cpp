@@ -64,23 +64,6 @@ namespace studio {
 			return json{{"x", x}, {"y", y}, {"width", width}, {"height", height}};
 		}
 
-		std::filesystem::path ScreenshotDirectory(std::string &failure) {
-			std::error_code error;
-			const std::filesystem::path directory =
-				std::filesystem::temp_directory_path(error) / "atomic-game-engine" / "screenshots";
-			if (error) {
-				failure = "could not find the system temporary directory: " + error.message();
-				return {};
-			}
-
-			std::filesystem::create_directories(directory, error);
-			if (error) {
-				failure = "could not create the screenshot directory: " + error.message();
-				return {};
-			}
-			return directory;
-		}
-
 		json CameraPose(const engine::core::CFrame &frame) {
 			return {
 				{"position", {frame.Position.X, frame.Position.Y, frame.Position.Z}},
@@ -531,8 +514,10 @@ namespace studio {
 		registration.Add(
 			Tool{
 				"screenshot",
-				"Queues BMP screenshots under the system temporary directory. `scene` captures visible "
-				"scene views separately, `studio` captures the complete Studio window, and `all` does both. "
+				"Queues BMP screenshots in a folder of this Studio's own under the system temporary "
+				"directory. The answer names each file, the next call writes over it and Studio removes "
+				"it as it closes, so copy what is to stay. `scene` captures visible scene views separately, "
+				"`studio` captures the complete Studio window, and `all` does both. "
 				"A whole window is large to view: crop to the panel or region in question and save that as "
 				"PNG, and view each image once.",
 				[] {
@@ -603,7 +588,7 @@ namespace studio {
 						}
 					}
 
-					const std::filesystem::path directory = ScreenshotDirectory(failure);
+					const std::filesystem::path directory = editor->State->Screenshots.Open(failure);
 					if (!failure.empty()) {
 						return nullptr;
 					}
@@ -616,6 +601,7 @@ namespace studio {
 
 					json captures = json::array();
 					for (const automation::ScreenshotTask &task : tasks) {
+						editor->State->Screenshots.Keep(task.Path);
 						editor->ControlScreenshots.push_back(
 							Editor::ControlScreenshot{task.Path, task.Slot, task.Studio}
 						);

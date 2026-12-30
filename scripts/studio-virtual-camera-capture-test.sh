@@ -276,7 +276,7 @@ capture_phase() {
 	local path=""
 	local candidate=""
 	declare -A existing_screenshots=()
-	for candidate in "$screenshot_directory"/scene-*.bmp; do
+	for candidate in "$screenshot_directory"/*/scene-*.bmp; do
 		if [ -f "$candidate" ]; then
 			existing_screenshots["$candidate"]=$(stat -c '%y:%s' "$candidate")
 		fi

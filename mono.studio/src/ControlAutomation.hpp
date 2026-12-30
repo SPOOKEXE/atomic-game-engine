@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -42,6 +43,33 @@ namespace studio::automation {
 		std::string Scene;
 		size_t Slot = 0;
 		bool Studio = false;
+	};
+
+	// Where one Studio puts the pictures its tools take. Each process has a folder of its
+	// own, so two Studios never write one file.
+	class ScreenshotFolder {
+	  public:
+		// The folder of a process below `temporary`.
+		static std::filesystem::path PathFor(const std::filesystem::path &temporary, uint64_t process);
+
+		// Makes this process's folder where there is none.
+		//
+		// @return The folder, or an empty path with `failure` filled.
+		std::filesystem::path Open(std::string &failure);
+
+		// The same in a named place.
+		std::filesystem::path Open(std::filesystem::path folder, std::string &failure);
+
+		// Notes a file that Studio writes there.
+		void Keep(const std::filesystem::path &file);
+
+		// Removes the noted files, and the folder when nothing else is in it. For the end of
+		// the program.
+		void Clear();
+
+	  private:
+		std::filesystem::path Folder;
+		std::set<std::filesystem::path> Files;
 	};
 
 	// Parses the public MCP spelling of a screenshot target.

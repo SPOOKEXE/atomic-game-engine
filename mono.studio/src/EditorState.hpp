@@ -16,6 +16,7 @@
 #include "ClippedRows.hpp"
 #include "ComponentPanelLayout.hpp"
 #include "ContentProcessing.hpp"
+#include "ControlAutomation.hpp"
 #include "DeviceMonitor.hpp"
 #include "EffectGraph.hpp"
 #include "EffectTimeline.hpp"
@@ -367,6 +368,7 @@ namespace studio {
 		StrandEditorPanel Strands;
 		BiomeEditorPanel Biomes;
 		PlanetPanel Planets;
+		automation::ScreenshotFolder Screenshots;
 		PhysicsSettingsPanel PhysicsSettings;
 		SurfaceMaskPanel SurfaceMasks;
 		// The document the Render Pipeline panel edits. Its canvas is drawn by
