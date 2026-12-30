@@ -68,7 +68,7 @@ TEST_CASE("Every pixel in a river of round ground finds it by its square", "[ren
 	CHECK(table.FirstEntry == scene::RiverNetwork::SQUARES_ACROSS * scene::RiverNetwork::SQUARES_ACROSS + 1);
 	CHECK(table.Words[table.FirstEntry - 1] <= table.FirstRow - table.FirstEntry);
 	CHECK(table.Narrowest == 20.0f);
-	size_t dry = 0, asked = 0;
+	size_t dry = 0, asked = 0, blind = 0;
 	for (const scene::RiverStretch &stretch : stretches)
 		for (uint32_t at = stretch.First; at + 1 < stretch.First + stretch.Count; ++at) {
 			const glm::vec2 from{points[at].Position.X, points[at].Position.Z};
@@ -81,10 +81,15 @@ TEST_CASE("Every pixel in a river of round ground finds it by its square", "[ren
 					if (std::max(std::abs(place.x), std::abs(place.y)) >= float(scene::RIVER_LAND)) continue;
 					++asked;
 					dry += AwayIn(table, place) > 0.0f ? 1 : 0;
+					const glm::vec2 beside = place + across * side * (RIVERS_BESIDE - 5.0f);
+					if (std::max(std::abs(beside.x), std::abs(beside.y)) < float(scene::RIVER_LAND))
+						blind += AwayIn(table, beside) > RIVERS_BESIDE ? 1 : 0;
 				}
 		}
 	CHECK(asked > 40'000);
 	CHECK(dry == 0);
+	// A pixel that is wider than the river knows of it from beside.
+	CHECK(blind == 0);
 	// The way between the two is one piece of neither.
 	CHECK(AwayIn(table, {0.0f, 0.0f}) > 1.0e6f);
 	CHECK(PackTerrainRivers(std::span<const water::ChannelPoint>{}, {}).Words.empty());

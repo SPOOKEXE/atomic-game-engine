@@ -38,6 +38,10 @@ namespace engine::render {
 	};
 
 	TerrainRiverTable PackTerrainRivers(const scene::RiverNetwork &network);
+	// How many metres past its banks a square of the second `PackTerrainRivers` lists a river, for pixels
+	// that reach far out of theirs. `terrain-rivers.glsl` has the same.
+	inline constexpr float RIVERS_BESIDE = 192.0f;
+
 	// The same of rivers that no network has. What lies outside its squares is left out.
 	TerrainRiverTable PackTerrainRivers(
 		std::span<const water::ChannelPoint> points, std::span<const scene::RiverStretch> stretches

@@ -2,6 +2,8 @@
 
 #include "RiverWindows.hpp"
 
+#include <engine/core/FrameGraph.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/scene/planets/PlanetGround.hpp>
 
 #include <algorithm>
@@ -139,6 +141,10 @@ namespace engine::render {
 		row.Wind = glm::vec4(0.0f);
 		out.Seen = SeenOf(set, out.Sight);
 		if (out.Seen.Runs.empty() || out.Seen.Runs.front().empty()) return std::nullopt;
+		size_t shown = 0;
+		for (const auto &run : out.Seen.Runs.front())
+			shown += run.Steps;
+		core::FrameGraph::Count("planet.rivers", core::ProfileCategory::Terrain, double(shown));
 
 		const RoundAnchor &anchor = seas.Anchors[view.Ball];
 		const glm::dmat3 back = glm::transpose(glm::dmat3(anchor.AxisX, anchor.Up, anchor.AxisZ));

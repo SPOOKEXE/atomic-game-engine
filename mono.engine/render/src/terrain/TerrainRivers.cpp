@@ -116,8 +116,6 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("pack terrain rivers", core::ProfileCategory::Render);
 		constexpr float SIDE = scene::RiverNetwork::SQUARE_METRES;
 		constexpr int ACROSS = int(scene::RiverNetwork::SQUARES_ACROSS);
-		// How far past its banks a square lists water, for pixels that reach out of theirs.
-		constexpr float BESIDE = 0.25f * SIDE;
 		std::vector<std::pair<uint32_t, uint32_t>> listed;
 		TerrainRiverTable table;
 		table.Narrowest = std::numeric_limits<float>::max();
@@ -125,7 +123,7 @@ namespace engine::render {
 			for (uint32_t at = stretch.First; at + 1 < stretch.First + stretch.Count; ++at) {
 				const water::ChannelPoint &a = points[at], &b = points[at + 1];
 				table.Narrowest = std::min(table.Narrowest, a.Shape.Width);
-				const float aside = 0.5f * std::max(a.Shape.Width, b.Shape.Width) + BESIDE;
+				const float aside = 0.5f * std::max(a.Shape.Width, b.Shape.Width) + RIVERS_BESIDE;
 				const auto squareOf = [&](float metres) {
 					return int(std::floor((metres + float(scene::RIVER_LAND)) / SIDE));
 				};

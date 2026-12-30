@@ -409,8 +409,10 @@ TerrainSurface TerrainCovered(vec3 place, vec3 normal, TerrainCovers covers) {
 			// Gone before the window ends, however far from its middle the eye is.
 			there = from.y > 0.0 ? 1.0 - smoothstep(0.75, 1.0, off / float(terrainColours.RiverRows.w)) : 0.0;
 		}
-		vec3 river =
-			TerrainRiverAt(riverAt, riverX, riverY, terrainColours.RiverRows.xy, riverOff, terrainColours.Rivers.w);
+		vec3 river = TerrainRiverAt(
+			riverAt, riverX, riverY, terrainColours.RiverRows.xy, riverOff, terrainColours.Rivers.w,
+			ball > 0.0 ? 2.0 * RIVER_BESIDE : RIVER_SQUARE
+		);
 		float share = river.x * there;
 		if (share > 0.0) {
 			// Light goes down to the bed and up again.

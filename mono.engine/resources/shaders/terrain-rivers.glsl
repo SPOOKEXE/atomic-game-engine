@@ -12,6 +12,8 @@ layout(set = 2, binding = TERRAIN_RIVERS, std430) readonly buffer TerrainRiverTa
 const float RIVER_LAND = 75008.0;
 const float RIVER_SQUARE = 128.0;
 const int RIVER_SQUARES = 1172;
+// `RIVERS_BESIDE`, for the rivers of round ground.
+const float RIVER_BESIDE = 192.0;
 // The middle of `NarrowingAt`, whose bays are too small to see from here.
 const float RIVER_NARROWING = 0.84;
 const uint RIVER_POND = 0x80000000u;
@@ -29,7 +31,8 @@ vec4 RiverRow(uint first, uint row) {
 // @param atX    What that changes by to the next pixel along each side of the picture.
 // @param firsts The first entry and the first row of the table.
 // @param place  The same place from the eye, and `perMetre` as `RiverSwitch` takes them.
-vec3 TerrainRiverAt(vec2 at, vec2 atX, vec2 atY, uvec2 firsts, vec3 place, float perMetre) {
+// @param widest Metres across a pixel from which on it holds more water than its one square knows of.
+vec3 TerrainRiverAt(vec2 at, vec2 atX, vec2 atY, uvec2 firsts, vec3 place, float perMetre, float widest) {
 	vec3 found = vec3(0.0);
 	// The square under its middle. That one lists the water near it with all of its banks, so
 	// a pixel that reaches into the next misses slivers at the most.
@@ -71,8 +74,7 @@ vec3 TerrainRiverAt(vec2 at, vec2 atX, vec2 atY, uvec2 firsts, vec3 place, float
 		float width = max(abs(dot(out_, atX)) + abs(dot(out_, atY)), 0.05);
 		float share = max(min(away + width * 0.5, half_) - max(away - width * 0.5, -half_), 0.0) / width;
 		share *= RiverSwitch(width_, place, perMetre).x;
-		// Past these widths a pixel holds more water than its one square knows of.
-		share *= 1.0 - smoothstep(RIVER_SQUARE * 0.5, RIVER_SQUARE, width);
+		share *= 1.0 - smoothstep(widest * 0.5, widest, width);
 		if (share > found.x) found = vec3(share, depth, white);
 	}
 	return found;
