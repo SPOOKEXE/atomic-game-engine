@@ -16,6 +16,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/vegetation/Layer.hpp>
@@ -273,6 +274,46 @@ TEST_CASE("a fall under trees has darker spray than one in the open", "[game][wa
 	CHECK(shaded > 0.0f);
 	CHECK(shaded < 0.4f);
 	CHECK(world.Emitters().size() == 6);
+}
+
+TEST_CASE("the spray of a fall loses the sun behind a wall and at night", "[game][water][spray]") {
+	Falls world(true);
+	const ecs::Entity river = world.Fall();
+	world.Store.GetMutable<scene::WaterAppearance>(river)->FoamColour = {0.8f, 0.8f, 0.8f};
+	// The brightest of what is thrown in the next half second.
+	const auto thrown = [&] {
+		float light = 0.0f;
+		for (int tick = 0; tick < 30; tick++) {
+			world.Run(1);
+			for (const effects::ParticleBirths &burst :
+				 world.Store.Resource<effects::ParticleSystem>()->Births)
+				light = std::max(
+					light,
+					world.Store.Get<effects::ParticleEmitter>(burst.Emitter)->Colour.Keypoints[0].Value.G
+				);
+		}
+		return light;
+	};
+	world.Run(60);
+	const Vector3 toSun = scene::LightingOf(world.Store).Direction * -1.0f;
+	REQUIRE(toSun.Y > 0.2f);
+	CHECK(thrown() == 0.8f);
+
+	// A wall across the way to the sun, clear of the water.
+	scene::PartDesc desc;
+	const Vector3 middle = Vector3{2.0f, 1.0f, 0.0f} + toSun * 40.0f;
+	desc.Frame = core::CFrame::LookAt(middle, middle + toSun);
+	desc.Size = {40.0f, 40.0f, 2.0f};
+	const ecs::Entity wall = scene::MakePart(world.Store, desc);
+	world.Store.SetParent(wall, world.Workspace);
+	world.Run(180);
+	const float hidden = thrown();
+	CHECK(hidden > 0.02f);
+	CHECK(hidden < 0.6f);
+
+	world.Store.DestroyInstance(wall);
+	world.Run(180);
+	CHECK(thrown() == 0.8f);
 }
 
 TEST_CASE("each wave that runs into a rock throws spray up its face", "[game][water][spray]") {

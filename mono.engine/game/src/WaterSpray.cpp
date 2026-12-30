@@ -6,7 +6,10 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/game/WaterSpray.hpp>
+#include <engine/physics/PhysicsWorld.hpp>
+#include <engine/physics/Query.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
 #include <engine/vegetation/Streaming.hpp>
 #include <engine/water/Spray.hpp>
@@ -57,9 +60,24 @@ namespace engine::game {
 		constexpr float SHADE_REACH = 12.0f, SHADE_TREE = 4.0f, SHADE_CROWN = 0.4f;
 		// The share of the ground there that crowns cover from which on a fall is shaded.
 		constexpr float SHADE_COVER = 0.2f;
+		// What stands between a fall and the sun is looked for this far, trees no higher than this.
+		constexpr float SUN_REACH = 300.0f, SUN_TREE = 32.0f;
+		// Metres between two places on that way where trees are looked for, and round each of them.
+		constexpr float SUN_STEP = 10.0f, SUN_ROUND = 7.0f;
+		// Crowns in the way of the sun that take it all: what one lets through another stops.
+		constexpr int SUN_CROWNS = 2;
 		// Seconds until a fall is looked at again, for trees that came, grew or were felled.
 		constexpr float SHADE_HOLDS = 2.0f;
 		//@}
+
+		// The light a fall stands in.
+		enum class FallLight : uint8_t {
+			Open,
+			// Something stands before the sun, and the sky is over it.
+			Sunless,
+			// Under crowns.
+			Shaded
+		};
 
 		// The emitters of one body, all in the colour of its foam.
 		struct SprayCloud {
@@ -68,14 +86,14 @@ namespace engine::game {
 			Entity Drops;
 			Entity Mist;
 			core::Color3 Colour;
-			bool Shaded = false;
+			FallLight Light = FallLight::Open;
 		};
 
-		// Whether trees keep the light off a fall.
+		// What `LightOn` said of a fall.
 		struct FallShade {
 			uint64_t Id = 0;
 			float Left = 0.0f;
-			bool Shaded = false;
+			FallLight Light = FallLight::Open;
 		};
 
 		// Particles that are all gone after so many seconds.
@@ -228,23 +246,88 @@ namespace engine::game {
 			return covered * SHADE_CROWN * SHADE_CROWN > SHADE_COVER * SHADE_REACH * SHADE_REACH;
 		}
 
-		// `ShadedAt` for a fall, kept for `SHADE_HOLDS`.
-		bool IsShaded(const ecs::Store &store, WaterSpray &spray, const water::SpraySource &source) {
-			if (source.Kind != water::SprayKind::Fall) return false;
-			const auto held = std::ranges::find(spray.Shades, source.Id, &FallShade::Id);
-			if (held != spray.Shades.end()) return held->Shaded;
-			spray.Shades.push_back({source.Id, SHADE_HOLDS, ShadedAt(store, source.Place)});
-			return spray.Shades.back().Shaded;
+		// Whether rock, ground or trees stand between `place` and the sun.
+		//
+		// @param up    Unit, away from the ground.
+		// @param toSun Unit.
+		bool SunHidden(
+			const ecs::Store &store, const Vector3 &place, const Vector3 &up, const Vector3 &toSun
+		) {
+			const float rise = toSun.Dot(up);
+			if (rise < 0.02f) return true;
+			if (physics::HasPhysicsWorld(store) && physics::Raycast(store, {place, toSun}, SUN_REACH))
+				return true;
+			const Vector3 level = toSun - up * rise;
+			const float run = level.Magnitude();
+			if (run < 0.05f) return false;
+			const float farthest = std::min(SUN_TREE * run / rise, SUN_REACH);
+			// Two places share plants, and one crown is not two.
+			std::vector<Vector3> crowns;
+			for (float along = SUN_STEP * 0.5f; along < farthest; along += SUN_STEP)
+				for (const vegetation::PlantNear &plant : vegetation::StandingPlantsNear(
+						 store, place + level * (along / run), SUN_ROUND, ecs::NULL_ENTITY, false
+					 )) {
+					if (plant.Height < SHADE_TREE) continue;
+					// A crown is a ball over the bare part of the stem.
+					const Vector3 root = plant.Plant.Position,
+								  off = root + plant.Plant.Up * (plant.Height * 0.62f) - place;
+					const float ahead = off.Dot(toSun), reach = plant.Height * 0.3f;
+					if (ahead < 0.0f || (off - toSun * ahead).MagnitudeSquared() > reach * reach) continue;
+					if (std::ranges::find(crowns, root) != crowns.end()) continue;
+					crowns.push_back(root);
+					if (crowns.size() >= SUN_CROWNS) return true;
+				}
+			return false;
 		}
 
-		// The emitters of a body in the light or in the shade, made when it first sprays there.
-		SprayCloud *CloudOf(ecs::Store &store, WaterSpray &spray, Entity body, bool shaded) {
+		// The light on a fall, kept for about `SHADE_HOLDS`, so that not all falls are looked at in one step.
+		FallLight LightOn(
+			const ecs::Store &store,
+			WaterSpray &spray,
+			const water::SpraySource &source,
+			const Vector3 &up,
+			const Vector3 &toSun
+		) {
+			if (source.Kind != water::SprayKind::Fall) return FallLight::Open;
+			const auto held = std::ranges::find(spray.Shades, source.Id, &FallShade::Id);
+			if (held != spray.Shades.end()) return held->Light;
+			// Clear of the water and of the stones it lands on.
+			const Vector3 stands = source.Place + source.Out + up;
+			FallLight light = FallLight::Open;
+			if (ShadedAt(store, source.Place))
+				light = FallLight::Shaded;
+			else if (SunHidden(store, stands, up, toSun))
+				light = FallLight::Sunless;
+			spray.Shades.push_back({source.Id, SHADE_HOLDS * (0.75f + 0.5f * Roll(spray)), light});
+			return light;
+		}
+
+		// What is left of the light on a particle without the sun. The renderer gives it half of the sun and
+		// half of the light of the sky. In steps, or a day that goes by would change the emitters each frame.
+		core::Color3 SunlessShare(const scene::WorldLighting &lighting) {
+			const auto share = [](float ambient, float sky, float sun) {
+				const float still = ambient + 0.5f * sky;
+				return std::round(32.0f * still / std::max(still + 0.5f * sun, 1e-4f)) / 32.0f;
+			};
+			return {
+				share(lighting.Ambient.R, lighting.OutdoorAmbient.R, lighting.Direct.R),
+				share(lighting.Ambient.G, lighting.OutdoorAmbient.G, lighting.Direct.G),
+				share(lighting.Ambient.B, lighting.OutdoorAmbient.B, lighting.Direct.B)
+			};
+		}
+
+		// The emitters of a body for falls in one light, made when it first sprays there.
+		//
+		// @param sunless What `SunlessShare` says now.
+		SprayCloud *CloudOf(
+			ecs::Store &store, WaterSpray &spray, Entity body, FallLight light, const core::Color3 &sunless
+		) {
 			const auto *look = store.Get<scene::WaterAppearance>(body);
-			const core::Color3 colour =
-				(look != nullptr ? look->FoamColour : scene::WaterAppearance{}.FoamColour) *
-				(shaded ? SHADED_LIGHT : 1.0f);
+			core::Color3 colour = look != nullptr ? look->FoamColour : scene::WaterAppearance{}.FoamColour;
+			if (light == FallLight::Shaded) colour = colour * SHADED_LIGHT;
+			if (light == FallLight::Sunless) colour = colour * sunless;
 			auto held = std::ranges::find_if(spray.Clouds, [&](const SprayCloud &cloud) {
-				return cloud.Body == body && cloud.Shaded == shaded;
+				return cloud.Body == body && cloud.Light == light;
 			});
 			if (held == spray.Clouds.end()) {
 				// Of a strike the drops are five in eight and the white less than a third. The rows
@@ -255,7 +338,7 @@ namespace engine::game {
 					MakeEmitter(store, DropsOf(colour), MOST_PARTICLES * 3 / 4),
 					MakeEmitter(store, MistOf(colour), MOST_PARTICLES / 4),
 					colour,
-					shaded
+					light
 				};
 				if (cloud.White == ecs::NULL_ENTITY || cloud.Drops == ecs::NULL_ENTITY ||
 					cloud.Mist == ecs::NULL_ENTITY) {
@@ -438,8 +521,16 @@ namespace engine::game {
 			std::ranges::sort(throwing, {}, [&](const water::SpraySource &source) {
 				return (source.Place - eye.Place).MagnitudeSquared();
 			});
+			const scene::WorldLighting lighting = scene::LightingOf(store);
+			const core::Color3 sunless = SunlessShare(lighting);
 			for (const water::SpraySource &source : throwing) {
-				const SprayCloud *cloud = CloudOf(store, spray, source.Body, IsShaded(store, spray, source));
+				const SprayCloud *cloud = CloudOf(
+					store,
+					spray,
+					source.Body,
+					LightOn(store, spray, source, Vector3::YAxis, lighting.Direction * -1.0f),
+					sunless
+				);
 				if (cloud == nullptr) continue;
 				if (source.Kind == water::SprayKind::Fall)
 					ThrowFall(store, spray, *cloud, source);
