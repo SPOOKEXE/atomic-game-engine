@@ -33,7 +33,7 @@ local Oryx: Kinds.Species = {
 	Variants = { { Share = 0.8 }, { Share = 0.2, Size = 0.62 } },
 	Coat = {
 		Roughness = 0.86,
-		Shag = 0.9,
+		Shag = 1.7,
 		Paint = function(p: Vector3, out: Vector3, part: string, variant: number): Color3
 			if part == "Horn" then
 				return c(0.055, 0.045, 0.038):Lerp(c(0.02, 0.018, 0.016), soft(1.75, 2.0, p.Y))
@@ -41,12 +41,14 @@ local Oryx: Kinds.Species = {
 				return c(0.012, 0.008, 0.005)
 			end
 			local calf = variant == CALF
-			local white = if calf then c(0.52, 0.38, 0.23) else c(0.62, 0.55, 0.45)
+			local white = if calf then c(0.52, 0.38, 0.23) else c(0.54, 0.47, 0.375)
 			local rust = if calf then c(0.42, 0.25, 0.12) else c(0.33, 0.14, 0.055)
 			local colour = white
 			if part == "Leg" then
 				-- Rust comes down the fore legs and fades on the haunch.
 				colour = white:Lerp(rust, soft(0.95, 0.6, p.Y) * soft(0.3, -0.7, out.Z) * (if p.Z < 0 then 0.65 else 0.25))
+				-- A wash of it over the haunch, as on the flank.
+				colour = colour:Lerp(rust, soft(0.14, 0.04, math.abs(p.Y - 0.74)) * soft(0, 0.2, p.Z) * 0.25)
 				colour = colour:Lerp(rust, soft(0.05, 0.02, math.abs(p.Y - 0.42)) * soft(0, -0.6, out.Z) * 0.4)
 				colour = colour:Lerp(c(0.02, 0.017, 0.015), soft(0.062, 0.045, p.Y))
 				return Tone.Uneven(colour, p, 0.16, 0.12)
@@ -56,9 +58,11 @@ local Oryx: Kinds.Species = {
 				return white:Lerp(c(0.06, 0.032, 0.02), soft(0.66, 0.52, p.Y))
 			end
 			-- Rust on neck and breast, washed out over the shoulder and along the flank.
-			local neck = soft(-0.16, -0.46, p.Z + 0.12 * math.noise(p.X * 7, p.Y * 7, p.Z * 7)) * soft(-0.86, -0.78, p.Z)
+			local ragged = 0.16 * math.noise(p.X * 9, p.Y * 9, p.Z * 9)
+			local neck = soft(-0.12, -0.5, p.Z + 0.45 * (p.Y - 0.93) + ragged) * soft(-0.86, -0.78, p.Z)
 			colour = colour:Lerp(rust, neck * 0.95)
-			colour = colour:Lerp(rust, soft(0.09, 0.02, math.abs(p.Y - 0.76)) * soft(-0.3, -0.1, p.Z) * soft(0.42, 0.2, p.Z) * 0.35)
+			colour = colour:Lerp(rust, soft(0.11, 0.02, math.abs(p.Y - 0.79 + ragged * 0.4)) * soft(-0.35, -0.1, p.Z) * soft(0.5, 0.2, p.Z) * 0.4)
+			colour = colour:Lerp(rust, soft(0.1, 0.6, math.noise(p.X * 5, p.Y * 5, p.Z * 5 + 4)) * 0.3)
 			if p.Z < -0.76 and p.Y > 1.2 then
 				-- A brown blaze from the horns to the nose, and one through each eye.
 				local across = math.abs(p.X)
@@ -98,14 +102,14 @@ local Oryx: Kinds.Species = {
 			Knee = 4,
 			Ankle = 6,
 			Rows = {
-				{ 0.880, -0.310, 0.058, 0.100, 0.115, 0.078 },
-				{ 0.720, -0.345, 0.050, 0.074, 0.080, 0.096 },
-				{ 0.590, -0.375, 0.037, 0.043, 0.045, 0.100 },
+				{ 0.880, -0.300, 0.058, 0.140, 0.120, 0.106 },
+				{ 0.720, -0.340, 0.050, 0.092, 0.098, 0.090 },
+				{ 0.590, -0.372, 0.037, 0.050, 0.054, 0.094 },
 				{ 0.430, -0.395, 0.034, 0.037, 0.033, 0.096 },
 				{ 0.280, -0.382, 0.021, 0.022, 0.024, 0.094 },
 				{ 0.135, -0.375, 0.024, 0.022, 0.029, 0.092 },
-				{ 0.060, -0.400, 0.021, 0.025, 0.025, 0.092 },
-				{ 0.000, -0.420, 0.033, 0.047, 0.034, 0.092 },
+				{ 0.060, -0.398, 0.025, 0.027, 0.028, 0.092 },
+				{ 0.000, -0.420, 0.031, 0.043, 0.032, 0.092 },
 			},
 		})
 		body.Legs({
@@ -113,15 +117,15 @@ local Oryx: Kinds.Species = {
 			Knee = 5,
 			Ankle = 7,
 			Rows = {
-				{ 0.900, 0.380, 0.072, 0.150, 0.150, 0.068 },
-				{ 0.740, 0.355, 0.069, 0.120, 0.125, 0.090 },
+				{ 0.900, 0.380, 0.074, 0.170, 0.155, 0.092 },
+				{ 0.740, 0.355, 0.069, 0.132, 0.130, 0.092 },
 				{ 0.600, 0.380, 0.049, 0.070, 0.068, 0.100 },
 				{ 0.500, 0.440, 0.033, 0.042, 0.038, 0.096 },
 				{ 0.435, 0.482, 0.030, 0.033, 0.036, 0.094 },
 				{ 0.285, 0.462, 0.021, 0.023, 0.025, 0.092 },
 				{ 0.135, 0.445, 0.023, 0.022, 0.028, 0.090 },
-				{ 0.060, 0.420, 0.021, 0.025, 0.025, 0.090 },
-				{ 0.000, 0.400, 0.032, 0.045, 0.033, 0.090 },
+				{ 0.060, 0.422, 0.025, 0.027, 0.028, 0.090 },
+				{ 0.000, 0.400, 0.030, 0.042, 0.031, 0.090 },
 			},
 		})
 		body.Tail({ Rows = {

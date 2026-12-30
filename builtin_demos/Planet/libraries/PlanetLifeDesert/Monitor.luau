@@ -31,14 +31,14 @@ local Monitor: Kinds.Species = {
 	Coat = {
 		Pattern = "Stripes",
 		PatternSize = 0.075,
-		PatternColour = c(0.15, 0.085, 0.045),
+		PatternColour = c(0.10, 0.055, 0.03),
 		Roughness = 0.62,
 		Shag = 0,
 		Paint = function(p: Vector3, out: Vector3, part: string): Color3
 			if part == "Eye" then
 				return c(0.02, 0.012, 0.006)
 			end
-			local sand, pale = c(0.37, 0.25, 0.135), c(0.58, 0.49, 0.34)
+			local sand, pale = c(0.30, 0.19, 0.095), c(0.58, 0.49, 0.34)
 			local colour = sand:Lerp(pale, soft(0.1, -0.6, out.Y))
 			if part == "Horn" then
 				return c(0.05, 0.035, 0.025)
