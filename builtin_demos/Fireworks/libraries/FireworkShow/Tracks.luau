@@ -1,0 +1,25 @@
+--!strict
+-- The music a show may run to. `source/music/overture.py` writes the rows: how fast it goes, when
+-- its first beat is, and how loud it is in every tenth of a second, for the timeline to draw.
+
+export type Track = { Id: string, Name: string, Sound: string, Bpm: number, First: number, Seconds: number, Peaks: string }
+
+-- <tracks>
+local TRACKS: { Track } = {
+	{ Id = "Overture", Name = "Night Field Overture", Sound = "demoassets/Fireworks/audio/overture.mp3", Bpm = 96, First = 0.625, Seconds = 95.12, Peaks = "0000000000003a3c354f504e4d50525b6a6059646764655e6766715d5e67656c63606c637e615f696e647c645d5860697c7d80795c6e5e585e6465656258646d4a454b4c556b65575c4f59706557455047686354565b5f5c5351584f4c596f707f7a6354655357535c51859383929b7c7487848d797e706f70807485828b869f9b8c79887e7d798387879072755e85898e7e80818d93797e767d786e768d7b959881717781877569747f8b82787d6c76625f785c70777e7d7a726e6c6e6c747b7571737c858f8f7c887d748d917c8e828f6d7f92666973756e7162816f7670767b828781907d74748d829a93948a82808e8d8d879198918ea88b8b81817d859da897a99c888988a19fa0a0af959a969ba79480908d9691858a7f8fa68a85907b9796899d8176979088898c85b8b8b7c2d0d6dbd4c8bdb2b1c1a09a96867cd4c7aec3d7a591c4a090b6adb6d9e2c1a0918bb697786fad8cc0c49dd6cdaf8ab0b28a8e90a0dcbebd9b9470b3987d85706db1c2b4e7c6c6acc7bb9c93ad93d8dbbea0b5a4bbb19aacb0b7e4e0cdd1d6c5c5cdb89ea8a99becdcd3b4b097bba87d889a9dacc4c6dbcaad8ec5c5a49aa08fcdc4ac99c796a79389878480dbbbbbd5d9c1a6b49e9c8e838cdad7beab9f96b7a38292b1bcc8e0c2d7c9bc99c1959aaab9acc6bbb58b9190b492778eaa9fd1d4d3c8d5b3a1c0a79ea9997b8383766972696e66617060735f5a50585d64696960575c61606668676b695d665f5a6e7174787d777a746a5a68605c6a7267877c6e706e5e6c685d6570685a5f53545f555f6360606664656d7f7b6e79756d6061767d6e6d728086929881aab39cbfcac5e5d0ccc2a5a5adb08ec9bfa9c9c4c6cacae7c0c7b49f9c8d94d4ccc9a5a685bb8983d1d6c0c6d2c7b3b6cbafcec7d6c0b7a4bdccd5b1a797cd948eb9bec3d8cdcac09fd4bcdcb9baa7ac9ecfcac59b9192a9a896d5c7c4e4dcd4baafd3bad7ad9b85a597e6dfcdc7aa96bca1a1c1d3bfd3cdbfb9a4dec7ddb79ea1afacd0d2cbc8a5a6c1acacc9cab5e3dbded4c2e2d2d2cabd999994cdd5cfc0aeb0c5ad93d8c1c1dbe2d8d9cae1d7e3b8b4dadbdef1ddbfa09699c0978dc9c2d0c8d5c2aeb6d7bdd0b28b9a8c95e4dadbb5a1aad1b6b9e2d0c6d3c4cec7bfdcc7dbb9939dc4cedbdcb9b6bdacbbb39dd9e0bad0cbdececdd1c9ead2d3dbe2ebfffaf0ebcbcdd4beaea2a19f969699878ca093718371797fa0a284789790717c777d909d958b8b8f8871827882605c687668504d3d3632241e1d18130e0a0a080605040302020101010000000000000000000000000000000000000000000000" },
+}
+-- </tracks>
+
+local Tracks = {}
+Tracks.List = TRACKS
+
+function Tracks.Get(id: string): Track?
+	for _, track in TRACKS do
+		if track.Id == id then
+			return track
+		end
+	end
+	return nil
+end
+
+return Tracks

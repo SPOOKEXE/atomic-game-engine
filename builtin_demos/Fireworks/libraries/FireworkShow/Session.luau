@@ -1,0 +1,157 @@
+--!strict
+-- The one show everybody on a server works on: what it is now, what it was before each edit, and
+-- the store it is saved in.
+
+local DataStoreService = game:GetService("DataStoreService")
+
+local Document = require(script.Parent.Document)
+local Starter = require(script.Parent.Starter)
+type Show = Document.Show
+type Op = Document.Op
+
+-- How many edits can be taken back. A step holds only what differs from the next.
+local STEPS = 200
+local SHELF, LISTED = "fireworks/show/", "fireworks/shows"
+-- A store takes values of 64 KiB.
+local LARGEST = 60000
+
+export type Session = {
+	Show: Show,
+	Do: (op: Op) -> (boolean, string?, { number }),
+	-- Which saved shows there are.
+	Names: () -> { string },
+	CanUndo: () -> boolean,
+	CanRedo: () -> boolean,
+}
+
+local Session = {}
+
+function Session.New(stock: Document.Stock, look: (id: string) -> any, first: Show, changed: (old: Show, new: Show) -> ()): Session
+	local undo: { Show }, redo: { Show } = {}, {}
+	local names: { string } = {}
+	-- Text that arrives in pieces.
+	local pieces: { string } = {}
+	local self = {} :: Session
+	self.Show = first
+
+	local function Become(show: Show)
+		local old = self.Show
+		self.Show = show
+		changed(old, show)
+	end
+	local function Step(show: Show)
+		table.insert(undo, self.Show)
+		if #undo > STEPS then
+			table.remove(undo, 1)
+		end
+		table.clear(redo)
+		Become(show)
+	end
+
+	local function Save(): (boolean, string?)
+		local show = self.Show
+		local text = Document.ToText(show)
+		if #text > LARGEST then
+			return false, "the show is too large for the store: copy its text"
+		end
+		local _, status = DataStoreService:SetAsync(SHELF .. show.Name, text)
+		if status ~= "Ok" then
+			return false, `the store said {status}`
+		end
+		if table.find(names, show.Name) == nil then
+			table.insert(names, show.Name)
+			table.sort(names)
+			DataStoreService:SetAsync(LISTED, table.concat(names, "\n"))
+		end
+		return true, `saved {show.Name}`
+	end
+
+	function self.Do(op: Op): (boolean, string?, { number })
+		local kind = op.Op
+		if kind == "Undo" or kind == "Redo" then
+			local from, to = if kind == "Undo" then undo else redo, if kind == "Undo" then redo else undo
+			local show = table.remove(from)
+			if show == nil then
+				return false, if kind == "Undo" then "nothing to undo" else "nothing to redo", {}
+			end
+			table.insert(to, self.Show)
+			Become(show)
+			return true, nil, {}
+		elseif kind == "New" then
+			Step(Starter.Empty(stock))
+			return true, "a new show", {}
+		elseif kind == "Demo" then
+			Step(Starter.Show(stock, look, false))
+			return true, "the demo's own show", {}
+		elseif kind == "Save" then
+			local ok, why = Save()
+			return ok, why, {}
+		elseif kind == "Load" then
+			local text = DataStoreService:GetAsync(SHELF .. tostring(op.Name))
+			if type(text) ~= "string" then
+				return false, `there is no show {op.Name}`, {}
+			end
+			local show, why = Document.FromText(text, stock)
+			if show == nil then
+				return false, why, {}
+			end
+			Step(show)
+			return true, `opened {show.Name}`, {}
+		elseif kind == "Text" then
+			-- The text of a whole show, `Part` of `Of`.
+			local part, of = tonumber(op.Part) or 0, tonumber(op.Of) or 0
+			if type(op.Text) ~= "string" or part < 1 or part > of or of > 64 then
+				return false, "that text is broken", {}
+			end
+			if part == 1 then
+				table.clear(pieces)
+			end
+			if #pieces ~= part - 1 then
+				return false, "a piece of the text is missing", {}
+			end
+			table.insert(pieces, op.Text)
+			if part < of then
+				return true, nil, {}
+			end
+			local show, why = Document.FromText(table.concat(pieces), stock)
+			table.clear(pieces)
+			if show == nil then
+				return false, why, {}
+			end
+			Step(show)
+			return true, `read {show.Name}`, {}
+		end
+		local show, why, made = Document.Apply(self.Show, stock, op)
+		if show == nil then
+			return false, why, made
+		end
+		Step(show)
+		return true, nil, made
+	end
+
+	function self.Names()
+		return names
+	end
+	function self.CanUndo()
+		return #undo > 0
+	end
+	function self.CanRedo()
+		return #redo > 0
+	end
+
+	-- What earlier sessions saved, when the server keeps its store on a disk.
+	task.spawn(function()
+		local listed = DataStoreService:GetAsync(LISTED)
+		if type(listed) == "string" then
+			for _, name in string.split(listed, "\n") do
+				if name ~= "" and table.find(names, name) == nil then
+					table.insert(names, name)
+				end
+			end
+			changed(self.Show, self.Show)
+		end
+	end)
+	return self
+end
+
+return Session

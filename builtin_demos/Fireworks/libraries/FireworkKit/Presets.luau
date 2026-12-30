@@ -103,6 +103,8 @@ export type Launch = {
 	PuffLife: number,
 	PuffSize: number,
 	PuffOpacity: number,
+	Tint: { number }?, -- the colour of a comet's head, gold if left out
+	Hush: boolean?, -- no thump and no puff: a fountain has no lifting charge
 }
 export type Preset = {
 	Name: string,
@@ -665,4 +667,23 @@ local MINE: Preset = {
 	},
 }
 
-return { GOLD, SILVER, GOLD_RED, CROSSETTE, LIFETIME, COMET, CASCADE, EGGS, WILLOW, SATURN, PALM, STROBE, TRIPLE, MINE }
+return {
+	Shells = { GOLD, SILVER, GOLD_RED, CROSSETTE, LIFETIME, COMET, CASCADE, EGGS, WILLOW, SATURN, PALM, STROBE, TRIPLE, MINE },
+	-- What `Assortment.luau` makes more of them with.
+	With = With,
+	Star = STAR,
+	Spark = SPARK,
+	Smoke = SMOKE,
+	Launch = LAUNCH,
+	Comet = COMET,
+	Crackle = CRACKLE,
+	Glitter = GLITTER,
+	Peony = Peony,
+	Hue = Hue,
+	Shot = Shot,
+	Flare = Flare,
+	Boom = Boom,
+	Riding = Riding,
+	Break = Break,
+	Tints = { Amber = AMBER, Azure = AZURE, Scarlet = SCARLET, Violet = VIOLET, Pearl = PEARL, Leaf = LEAF, Rose = ROSE, Sea = SEA },
+}

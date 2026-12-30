@@ -374,6 +374,36 @@ function Shell.Length(preset: Preset): number
 	return math.max(longest, if preset.Mine ~= nil then Lingers(preset.Mine) else 0) + 1
 end
 
+-- How long after it starts the last star of a burst is out, whatever its smoke does.
+local function Shines(burst: Burst): number
+	local longest = 0
+	for _, star in burst.Stars do
+		local lived = star.Life[2] * (if star.Cut ~= nil then star.Cut[2] else 1)
+		local begun = if star.Again ~= nil then star.Again[1] * star.Again[2] else 0
+		longest = math.max(longest, begun + lived)
+		for _, pop in star.Pops or {} do
+			longest = math.max(longest, begun + lived * (if pop.At ~= nil then pop.At[2] else 1) + Shines(pop.Burst))
+		end
+	end
+	return longest
+end
+-- Seconds from the fuse to the first burst, and from there until the last star is out. A comet
+-- has no burst, so all of it burns.
+function Shell.Times(preset: Preset): (number, number)
+	local time = preset.Launch.Time
+	if preset.Mine ~= nil then
+		return 0, Shines(preset.Mine)
+	elseif #preset.Pops == 0 then
+		return 0, time
+	end
+	local first, last = math.huge, 0
+	for _, pop in preset.Pops do
+		first = math.min(first, time * (if pop.At ~= nil then pop.At[1] else 1))
+		last = math.max(last, time * (if pop.At ~= nil then pop.At[2] else 1) + Shines(pop.Burst))
+	end
+	return first, last - first
+end
+
 -- How many times each burst plays in one shell, at most.
 local function Plays(times: { [Burst]: number }, burst: Burst, count: number)
 	times[burst] = (times[burst] or 0) + count
@@ -518,20 +548,22 @@ function Shell.Build(preset: Preset): VisualEffect
 	end)
 	flash.DepthFade = 1
 	Event(effect, flash, 0, 1)
-	local puff = Haze("MouthSmoke", effect, launch.Smoke)
-	Lives(puff, { launch.PuffLife * 0.8, launch.PuffLife * 1.3 })
-	puff.Speed = NumberRange.new(0.6, 2.4)
-	puff.SpreadAngle = Vector2.new(70, 70)
-	puff.Drag = 1.6
-	puff.Size = Curve(function(age)
-		local size = launch.PuffSize * (0.48 + 0.97 * (1 - (1 - age) ^ 2.2))
-		return size, size * 0.2
-	end)
-	puff.Transparency = Clear(function(age)
-		return launch.PuffOpacity * 0.6 * math.min(age * launch.PuffLife / 0.1, 1) * (1 - age) ^ 1.25
-	end)
-	Event(effect, puff, 0, 7)
-	Event(effect, Noise("Thump", effect, "thump", -4, 26), 0, 1)
+	if not launch.Hush then
+		local puff = Haze("MouthSmoke", effect, launch.Smoke)
+		Lives(puff, { launch.PuffLife * 0.8, launch.PuffLife * 1.3 })
+		puff.Speed = NumberRange.new(0.6, 2.4)
+		puff.SpreadAngle = Vector2.new(70, 70)
+		puff.Drag = 1.6
+		puff.Size = Curve(function(age)
+			local size = launch.PuffSize * (0.48 + 0.97 * (1 - (1 - age) ^ 2.2))
+			return size, size * 0.2
+		end)
+		puff.Transparency = Clear(function(age)
+			return launch.PuffOpacity * 0.6 * math.min(age * launch.PuffLife / 0.1, 1) * (1 - age) ^ 1.25
+		end)
+		Event(effect, puff, 0, 7)
+		Event(effect, Noise("Thump", effect, "thump", -4, 26), 0, 1)
+	end
 	if preset.Mine ~= nil then
 		Plays(times, preset.Mine, 1)
 		Event(effect, Made(preset.Mine), 0, 1).Scale = GRAND
@@ -549,7 +581,10 @@ function Shell.Build(preset: Preset): VisualEffect
 	head.Size = NumberSequence.new(launch.Head)
 	if #preset.Pops == 0 then
 		Shine(head, 2.4, launch.Head, 1, 3.2 * 1.6)
-		head.Color = ColorSequence.new(Color3.new(1, 0.97, 0.78), Color3.new(1, 0.72, 0.36))
+		local tint = launch.Tint
+		head.Color = if tint ~= nil
+			then ColorSequence.new(Color3.new(tint[1], tint[2], tint[3]):Lerp(Color3.new(1, 1, 1), 0.25), Color3.new(tint[1], tint[2], tint[3]))
+			else ColorSequence.new(Color3.new(1, 0.97, 0.78), Color3.new(1, 0.72, 0.36))
 		head.Transparency = Clear(function(age)
 			return 1 - Smooth(0.76, 1, age)
 		end)
@@ -560,7 +595,7 @@ function Shell.Build(preset: Preset): VisualEffect
 	Event(effect, head, 0, 1)
 	Trails(effect, head, 1, launch)
 	-- Its fire lights the grass while it is near.
-	local tail: Presets.Lamp = { Tint = { 1, 0.6, 0.25 }, Light = 26, Reach = 40, Hold = launch.Time * 0.7, Fade = launch.Time * 0.3 }
+	local tail: Presets.Lamp = { Tint = launch.Tint or { 1, 0.6, 0.25 }, Light = 26, Reach = 40, Hold = launch.Time * 0.7, Fade = launch.Time * 0.3 }
 	local light, scale = Lamp(effect, tail)
 	local rides = AtEach(effect, head, light, Enum.EffectTrigger.ParticleBorn)
 	rides.FollowParticle = true
