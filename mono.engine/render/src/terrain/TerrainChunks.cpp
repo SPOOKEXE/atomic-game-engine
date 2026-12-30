@@ -31,6 +31,10 @@ namespace engine::render {
 		// Columns whose heights are kept: under 2 MiB.
 		constexpr size_t KEPT_HEIGHTS = 256;
 
+		// Tasks a set may have under way. The workers take those of all views in the order they
+		// were started, so the first chunks of a view wait for no more than this of any other's.
+		constexpr size_t MOST_MESHING = 64;
+
 		double ChunkSide(const scene::TerrainChunkKey &key, float voxel) {
 			return double(scene::TERRAIN_CHUNK_CELLS) * scene::TerrainCellSize(voxel, key.Level);
 		}
@@ -183,12 +187,12 @@ namespace engine::render {
 
 	TerrainChunks::TerrainChunks(TerrainChunkPool &pool)
 		: Pool(&pool), Edits(std::make_shared<TerrainEditSums>()),
-		  Scope("terrain", parallel::TaskLane::Background, core::ProfileCategory::Terrain) {}
+		  Scope("terrain pick", parallel::TaskLane::Background, core::ProfileCategory::Terrain) {}
 
 	TerrainChunks::TerrainChunks()
 		: Own(std::make_unique<TerrainChunkPool>()), Pool(Own.get()),
 		  Edits(std::make_shared<TerrainEditSums>()),
-		  Scope("terrain", parallel::TaskLane::Background, core::ProfileCategory::Terrain) {}
+		  Scope("terrain pick", parallel::TaskLane::Background, core::ProfileCategory::Terrain) {}
 
 	namespace {
 		// What the recipe makes where a column of chunks reads it, so that a new road makes the
@@ -404,6 +408,7 @@ namespace engine::render {
 		// A task a column, so the height function is read once for the chunks that
 		// lie above each other.
 		for (size_t columns = 1; set.Started < set.Fresh.size(); ++columns) {
+			if (set.Meshing->load(std::memory_order_relaxed) >= MOST_MESHING) break;
 			if (columns % 4 == 0 && core::Clock::Nanoseconds() > until) break;
 			std::vector<Wish> wishes;
 			const TerrainChunkPool::Column column =
@@ -413,7 +418,7 @@ namespace engine::render {
 				if (TerrainChunkPool::ColumnOf(wish.Key, round) != column) break;
 				if (Pool->Hold(wish)) wishes.push_back(wish);
 			}
-			if (!wishes.empty()) Pool->Mesh(set.Ground, std::move(wishes));
+			if (!wishes.empty()) Pool->Mesh(set.Ground, std::move(wishes), set.Meshing);
 		}
 	}
 
@@ -427,8 +432,11 @@ namespace engine::render {
 		return true;
 	}
 
-	void
-	TerrainChunkPool::Mesh(std::shared_ptr<const scene::TerrainSnapshot> ground, std::vector<Wish> wishes) {
+	void TerrainChunkPool::Mesh(
+		std::shared_ptr<const scene::TerrainSnapshot> ground,
+		std::vector<Wish> wishes,
+		std::shared_ptr<std::atomic<size_t>> meshing
+	) {
 		const bool round = ground->Round != nullptr;
 		const bool edited = !round && std::ranges::any_of(wishes, &Wish::Edited);
 		std::shared_ptr<const scene::TerrainColumn> heights;
@@ -442,12 +450,14 @@ namespace engine::render {
 		unwanted.reserve(wishes.size());
 		for (const Wish &wish : wishes)
 			unwanted.push_back(wish.Held->Unwanted);
+		meshing->fetch_add(1, std::memory_order_relaxed);
 		Meshing.push_back(Scope.Start(
 			"terrain.mesh",
 			[ground = std::move(ground),
 			 wishes = std::move(wishes),
 			 unwanted = std::move(unwanted),
 			 heights = std::move(heights),
+			 meshing = std::move(meshing),
 			 edited,
 			 round]() mutable {
 				ENGINE_PROFILE_CAT("mesh terrain column", core::ProfileCategory::Terrain);
@@ -477,6 +487,7 @@ namespace engine::render {
 					mesh.Surface.Indices.insert(mesh.Surface.Indices.end(), parents.begin(), parents.end());
 				}
 				if (edited) made.Heights = std::move(heights);
+				meshing->fetch_sub(1, std::memory_order_relaxed);
 				return made;
 			}
 		));

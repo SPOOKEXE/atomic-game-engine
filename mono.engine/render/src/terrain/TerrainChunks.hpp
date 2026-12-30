@@ -168,7 +168,13 @@ namespace engine::render {
 		// @return Whether it has to be meshed, which is then the caller's to start.
 		bool Hold(Wish &wish);
 		// Meshes chunks of one column in one task.
-		void Mesh(std::shared_ptr<const scene::TerrainSnapshot> ground, std::vector<Wish> wishes);
+		//
+		// @param meshing Counts the task until it ends.
+		void Mesh(
+			std::shared_ptr<const scene::TerrainSnapshot> ground,
+			std::vector<Wish> wishes,
+			std::shared_ptr<std::atomic<size_t>> meshing
+		);
 		// Ends one set's hold of a chunk.
 		void Drop(const Wish &wish);
 		// Ends the holds of `wishes` from the back, for a share of the frame.
@@ -313,6 +319,8 @@ namespace engine::render {
 			std::vector<uint32_t> Fresh, Gone;
 			// How many of `Fresh` are held, and how many of those are there to be drawn.
 			size_t Started = 0, Checked = 0;
+			// Its tasks that have not ended.
+			std::shared_ptr<std::atomic<size_t>> Meshing = std::make_shared<std::atomic<size_t>>(0);
 			std::vector<const Chunk *> Drawn;
 			// Of round ground, where those are.
 			std::vector<scene::TerrainChunkKey> Keys;
