@@ -13,6 +13,7 @@
 // reaches a public header.
 
 #include "SceneDepth.hpp"
+#include "foliage/CrownFrame.hpp"
 #include "pipeline/RenderNodeExecutor.hpp"
 #include "presentation/InstancePacking.hpp"
 
@@ -355,8 +356,7 @@ namespace engine::render {
 		// xy: where the fog starts and ends. zw: `LensMiddle`.
 		glm::vec4 Fog{};
 		glm::vec4 Shadow{};
-		// `CrownMap::Window`.
-		glm::vec4 Crowns{};
+		CrownFrame Crowns;
 
 		// The local participating media selected from the scene. Each entry is
 		// eight vec4 values so the CPU and GLSL layouts remain explicit and the
@@ -427,7 +427,7 @@ namespace engine::render {
 		glm::vec4 FogColour{};
 		glm::vec4 Fog{};
 		glm::vec4 Shadow{};
-		glm::vec4 Crowns{};
+		CrownFrame Crowns;
 
 		// x: density, y: radius in screen pixels, z: brightness, w: seed bits.
 		glm::vec4 StarShape{};

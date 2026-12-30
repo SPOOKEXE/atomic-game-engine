@@ -7,6 +7,7 @@
 
 #include "projection.glsl"
 #include "surface-planes.glsl"
+#include "crown-frame.glsl"
 
 const int PROBE_VOLUMES = 4;
 
@@ -40,8 +41,7 @@ layout(BOUNCE_VALUES, std140) uniform BounceValues {
 	vec4 Ambient, OutdoorAmbient, Direct;
 	// x where a plain fog starts, y where it ends.
 	vec4 Fog;
-	// The window of `CrownSky`.
-	vec4 Crowns;
+	CrownFrame Crowns;
 	ProbeVolume Volumes[PROBE_VOLUMES];
 } bounce;
 

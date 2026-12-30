@@ -89,7 +89,7 @@ namespace engine::render {
 	}
 
 	SDL_GPUTextureSamplerBinding ViewRecording::CrownBinding() const {
-		if (State->Foliage != nullptr && Prepared.Uniforms.Crowns.z > 0.0f)
+		if (State->Foliage != nullptr && Prepared.Uniforms.Crowns.Window.z > 0.0f)
 			return {State->Foliage->Crowned().Image, State->Foliage->Crowned().Sampler};
 		return {State->FallbackTexture, State->SurfaceSampler};
 	}
@@ -266,7 +266,10 @@ namespace engine::render {
 							std::ranges::any_of(source.Terrain->Layers, [](const scene::TerrainLayer &layer) {
 								return layer.UnderTrees > 0.0f;
 							});
-		if (State->Foliage->CrownsDue(camera.Eye, shaded || covers, shaded)) {
+		const scene::PlanetSet &planets = Prepared.CurrentLighting.EnvironmentState.Planets;
+		const scene::PlanetSet::Body *const body =
+			planets.Nearest({camera.Eye.X, camera.Eye.Y, camera.Eye.Z});
+		if (State->Foliage->CrownsDue(camera.Eye, body, shaded || covers, shaded)) {
 			Recording.BeginNodeProfile({});
 			Recording.EnterNamedPass(core::Name("crown-cover"));
 			State->Foliage->RecordCrowns(*State, Live.Command);
@@ -274,7 +277,7 @@ namespace engine::render {
 			Result.DrawCalls += State->Foliage->Counts().CrownDraws;
 			++Result.ComputeDispatches;
 		}
-		if (const CrownMap &crowns = State->Foliage->Crowned(); crowns.Window.z > 0.0f)
+		if (const CrownMap &crowns = State->Foliage->Crowned(); crowns.Frame.Window.z > 0.0f)
 			State->ActiveCrowns = crowns.Rows;
 	}
 }

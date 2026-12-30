@@ -27,11 +27,6 @@
 namespace engine::render {
 	namespace {
 		constexpr SDL_GPUTextureFormat CROWN_FORMAT = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-		// Metres a side.
-		constexpr float CROWN_SPAN = float(CROWN_SIDE) * CROWN_TEXEL;
-		// The map moves with the eye by this share of its side, a whole number of texels on
-		// every level that is read near the eye.
-		constexpr float CROWN_STEP = 1.0f / 16.0f;
 		// From straight up, the slant its second disc stands for: the middle of the rings of
 		// `CrownSky` that read it.
 		constexpr float CROWN_SLANT = 60.0f;
@@ -50,13 +45,14 @@ namespace engine::render {
 
 		// `Cover` of `crown-cover.vert`.
 		struct CrownUniforms {
-			glm::vec4 Window{0.0f}, Position{0.0f}, Rotation{0.0f}, Crown{0.0f}, Discs{0.0f};
+			CrownFrame Frame;
+			glm::vec4 Position{0.0f}, Rotation{0.0f}, Crown{0.0f}, Discs{0.0f};
 			glm::uvec4 Range{0};
 		};
 
 		// `Copy` of `crown-rows.comp`, which is also how its rows begin.
 		struct CrownRowsUniforms {
-			glm::vec4 Window{0.0f};
+			CrownFrame Frame;
 			glm::uvec4 Shape{0};
 		};
 
@@ -197,11 +193,16 @@ namespace engine::render {
 		return covers;
 	}
 
-	void FoliageDevice::ListCrowns(const glm::vec4 &window) {
+	void FoliageDevice::ListCrowns(const CrownFrame &frame) {
 		ENGINE_PROFILE_CAT("foliage crowns", core::ProfileCategory::Render);
 		CrownCalls.clear();
 		const Stock &stock = Now->Plants;
-		const glm::vec2 centre = glm::vec2(window) + CROWN_SPAN * 0.5f;
+		const glm::vec2 centre = glm::vec2(frame.Window) + CROWN_SPAN * 0.5f;
+		const bool round = frame.Origin.w > 0.0f;
+		const glm::vec3 sides[2] = {
+			round ? glm::vec3(frame.Across) : glm::vec3(1.0f, 0.0f, 0.0f),
+			round ? glm::vec3(frame.Along) : glm::vec3(0.0f, 0.0f, 1.0f)
+		};
 		for (const Plot &plot : stock.Plots) {
 			if (std::ranges::none_of(plot.Kinds, [&](uint32_t kind) {
 					return Now->Own.Ladders[kind].Row.Crown.w > 0.0f;
@@ -219,12 +220,20 @@ namespace engine::render {
 				if (reach < CROWN_TEXEL * CROWN_LEAST) continue;
 				const float away = reach + glm::length(crown.Centre) * largest + CROWN_TEXEL * 2.0f;
 				const glm::vec3 low(batch.Low), high(batch.High);
-				const glm::vec3 middle = plot.At + turn * ((low + high) * 0.5f);
-				const glm::vec3 half = glm::abs(turn[0]) * (high.x - low.x) * 0.5f +
-									   glm::abs(turn[1]) * (high.y - low.y) * 0.5f +
-									   glm::abs(turn[2]) * (high.z - low.z) * 0.5f + away;
-				if (std::abs(middle.x - centre.x) > half.x + CROWN_SPAN * 0.5f ||
-					std::abs(middle.z - centre.y) > half.z + CROWN_SPAN * 0.5f)
+				const glm::vec3 middle = plot.At + turn * ((low + high) * 0.5f), half = (high - low) * 0.5f;
+				const glm::vec3 lies = CrownPlace(frame, middle);
+				// Metres the box reaches along a side of the map. Below the zero height of a body
+				// places lie further apart on it than they are.
+				const auto wide = [&](const glm::vec3 &side) {
+					const float box = std::abs(glm::dot(turn[0], side)) * half.x +
+									  std::abs(glm::dot(turn[1], side)) * half.y +
+									  std::abs(glm::dot(turn[2], side)) * half.z + away;
+					if (!round) return box;
+					const float over = frame.Origin.w + lies.y - glm::length(half) - away;
+					return box * std::max(frame.Origin.w / std::max(over, frame.Origin.w * 0.5f), 1.0f);
+				};
+				if (std::abs(lies.x - centre.x) > wide(sides[0]) + CROWN_SPAN * 0.5f ||
+					std::abs(lies.z - centre.y) > wide(sides[1]) + CROWN_SPAN * 0.5f)
 					continue;
 				const float shade = scene::FoliageShadeOf(ladder.Look.CrownShade);
 				CrownCall &call = CrownCalls.emplace_back();
@@ -239,26 +248,27 @@ namespace engine::render {
 		}
 	}
 
-	bool FoliageDevice::CrownsDue(const core::Vector3 &eye, bool wanted, bool shades) {
+	bool FoliageDevice::CrownsDue(
+		const core::Vector3 &eye, const scene::PlanetSet::Body *body, bool wanted, bool shades
+	) {
 		if (Now == nullptr) return false;
 		Scene &scene = *Now;
 		scene.CrownShades = shades;
 		CrownMap &shade = scene.Shade;
-		shade.Window = glm::vec4(0.0f);
+		shade.Frame = {};
 		scene.CrownOwed = false;
 		if (!wanted || !Ready || Arena.Handle == nullptr || scene.Listed != Serial) return false;
 		if (std::ranges::none_of(scene.Own.Ladders, [](const Ladder &ladder) {
 				return ladder.Row.Crown.w > 0.0f;
 			}))
 			return false;
-		const float step = CROWN_SPAN * CROWN_STEP;
-		const glm::vec2 corner = glm::round(glm::vec2(eye.X, eye.Z) / step) * step - CROWN_SPAN * 0.5f;
+		const CrownStand stand = CrownStandOf(body, eye, scene.CrownStands);
 		// Everything the map may be made of. What of it is in the window is only listed when
 		// some of it is another.
 		const uint64_t from =
-			ContentHash().Add(scene.Plants.Content).Add(scene.Own.Content).AddRow(corner).Value();
+			ContentHash().Add(scene.Plants.Content).Add(scene.Own.Content).AddRow(stand).Value();
 		const bool drawn = shade.Image != nullptr;
-		if (drawn) shade.Window = scene.CrownWindow;
+		if (drawn) shade.Frame = scene.CrownDrawn;
 		if (drawn && scene.CrownFrom == from) return false;
 		if (!drawn) {
 			scene.CrownTurns = CROWN_TURNS;
@@ -271,19 +281,20 @@ namespace engine::render {
 			scene.CrownOwed = true;
 			return false;
 		}
-		const glm::vec4 window{corner, 1.0f / CROWN_SPAN, eye.Y};
-		ListCrowns(window);
+		const CrownFrame frame = CrownFrameOf(stand, eye);
+		ListCrowns(frame);
 		scene.CrownFrom = from;
 		ENGINE_DELTA_ROWS("render.foliage.crowns.list", scene.Plants.Rows.size(), CrownCalls.size());
 		// A sum, so the order of the fields does not count.
 		uint64_t calls = 0;
 		for (const CrownCall &call : CrownCalls)
 			calls += ContentHash().AddRow(call).Value();
-		const uint64_t key = ContentHash().Add(calls).AddRow(corner).Value();
+		const uint64_t key = ContentHash().Add(calls).AddRow(stand).Value();
 		if (drawn && key == scene.CrownKey) return false;
 		--scene.CrownTurns;
 		scene.CrownKey = key;
-		scene.CrownWindow = window;
+		scene.CrownStands = stand;
+		scene.CrownDrawn = frame;
 		return true;
 	}
 
@@ -292,9 +303,9 @@ namespace engine::render {
 		if (Now == nullptr || !LoadCrowns(state) || !LoadCrownMap(state.Device, Now->Shade)) return;
 		CrownMap &map = Now->Shade;
 		ENGINE_DELTA("render.foliage.crowns.draw");
-		const glm::vec4 &window = Now->CrownWindow;
+		const CrownFrame &frame = Now->CrownDrawn;
 		CrownUniforms uniforms;
-		uniforms.Window = window;
+		uniforms.Frame = frame;
 		SDL_GPUColorTargetInfo target{};
 		target.texture = Thick;
 		target.load_op = SDL_GPU_LOADOP_CLEAR;
@@ -335,12 +346,12 @@ namespace engine::render {
 		const SDL_GPUTextureSamplerBinding image{map.Image, CrownSampler};
 		SDL_BindGPUComputeSamplers(copy, 0, &image, 1);
 		const CrownRowsUniforms shape{
-			window, {CROWN_ROWS_SIDE, CROWN_ROWS_SKIP, uint32_t(std::bit_width(CROWN_ROWS_SIDE)), 0}
+			frame, {CROWN_ROWS_SIDE, CROWN_ROWS_SKIP, uint32_t(std::bit_width(CROWN_ROWS_SIDE)), 0}
 		};
 		SDL_PushGPUComputeUniformData(command, 0, &shape, sizeof(shape));
 		SDL_DispatchGPUCompute(copy, (CROWN_ROWS + 63) / 64, 1, 1);
 		SDL_EndGPUComputePass(copy);
-		map.Window = window;
+		map.Frame = frame;
 	}
 
 	bool FoliageDevice::LoadCrowns(RendererAccess::Impl &state) {

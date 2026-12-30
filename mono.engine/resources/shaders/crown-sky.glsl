@@ -6,20 +6,21 @@
 // w. The crowns hang above a point, so a ring of the sky is the average over a circle that
 // is wider the lower the ring and the higher the crowns, and a level of the map holds that.
 //
-// Before this, define CROWN_IMAGE and CROWN_WINDOW, the map and its window. A shader whose
+// Before this, define CROWN_IMAGE and CROWN_FRAME, the map and its `CrownFrame`. A shader whose
 // samplers are all taken defines CROWN_ROWS_BINDING instead, and reads the copy of the map
 // that `crown-rows.comp` made.
 
+#include "crown-frame.glsl"
+
 #ifdef CROWN_ROWS_BINDING
 layout(std430, set = 2, binding = CROWN_ROWS_BINDING) readonly buffer CrownRows {
-	// The window.
-	vec4 Window;
+	CrownFrame Frame;
 	// x: texels a side of the first level here. y: how many texels of the map one of them is
 	// across. z: how many levels there are, one after the other.
 	uvec4 Shape;
 	vec4 Texels[];
 } crownRows;
-#define CROWN_WINDOW crownRows.Window
+#define CROWN_FRAME crownRows.Frame
 
 vec4 CrownLevel(vec2 at, uint level) {
 	uint side = max(crownRows.Shape.x >> level, 1u);
@@ -50,7 +51,7 @@ vec4 CrownsOver(vec2 at, float across) {
 // @param metres How far from the point the ring passes the crowns.
 // @param slant  0 for the share straight down, 1 for the one on a slant.
 float CrownStops(vec2 at, float metres, float slant, float height) {
-	vec4 found = CrownsOver(at, metres * CROWN_WINDOW.z);
+	vec4 found = CrownsOver(at, metres * CROWN_FRAME.Window.z);
 	if (found.w < 1e-5) return 0.0;
 	float middle = found.y / found.w, tall = max(found.z / found.w, 0.1);
 	return mix(found.x, found.w, slant) * clamp((middle + tall - height) / (2.0 * tall), 0.0, 1.0);
@@ -58,8 +59,10 @@ float CrownStops(vec2 at, float metres, float slant, float height) {
 
 // @return 1 where no crown is near, and under a wood close to nought.
 float CrownSky(vec3 world) {
-	if (CROWN_WINDOW.z <= 0.0) return 1.0;
-	vec2 at = (world.xz - CROWN_WINDOW.xy) * CROWN_WINDOW.z;
+	vec4 window = CROWN_FRAME.Window;
+	if (window.z <= 0.0) return 1.0;
+	vec3 place = CrownPlace(CROWN_FRAME, world);
+	vec2 at = (place.xz - window.xy) * window.z;
 	vec2 edge = min(at, 1.0 - at);
 	float inside = clamp(min(edge.x, edge.y) * 16.0, 0.0, 1.0);
 	if (inside <= 0.0) return 1.0;
@@ -67,7 +70,7 @@ float CrownSky(vec3 world) {
 	// they hang.
 	vec4 around = CrownsOver(at, 0.125);
 	if (around.w < 1e-5) return 1.0;
-	float height = world.y - CROWN_WINDOW.w;
+	float height = place.y - window.w;
 	float above = max(around.y / around.w - height, 0.5 * around.z / around.w);
 	// Rings between 0, 30, 50, 70 and 90 degrees from straight up, each by its share of the
 	// light on level ground.

@@ -215,16 +215,17 @@ const float UNDER_WOOD = 24.0; // metres over which crowns are counted
 float TerrainUnderTrees(vec3 at, vec3 place, float least, float width) {
 	if (least <= 0.0) return 1.0;
 #ifdef CROWN_ROWS_BINDING
-	if (CROWN_WINDOW.z <= 0.0) return 0.0;
-	vec3 seen = at + terrainRules.Eye.xyz;
-	vec2 inside = (seen.xz - CROWN_WINDOW.xy) * CROWN_WINDOW.z, edge = min(inside, 1.0 - inside);
+	vec4 window = CROWN_FRAME.Window;
+	if (window.z <= 0.0) return 0.0;
+	vec3 seen = CrownPlace(CROWN_FRAME, at + terrainRules.Eye.xyz);
+	vec2 inside = (seen.xz - window.xy) * window.z, edge = min(inside, 1.0 - inside);
 	vec4 crowns = CrownsOver(inside, 0.0);
 	// A bush that stands on the ground is no roof over it.
 	if (min(edge.x, edge.y) <= 0.0 || crowns.w < 1e-4) return 0.0;
-	float hangs = crowns.y / crowns.w - (seen.y - CROWN_WINDOW.w);
+	float hangs = crowns.y / crowns.w - (seen.y - window.w);
 	float stops = crowns.x * (0.6 + 0.8 * TerrainNoise(place, 2.0, width)) * smoothstep(1.0, 2.5, hangs);
 	// Under a tree that stands alone the grass goes on: there is mould where crowns stand together.
-	float wood = smoothstep(0.14, 0.34, CrownsOver(inside, UNDER_WOOD * CROWN_WINDOW.z).x);
+	float wood = smoothstep(0.14, 0.34, CrownsOver(inside, UNDER_WOOD * window.z).x);
 	return smoothstep(0.6, 1.3, stops / least) * wood * smoothstep(0.0, 0.05, min(edge.x, edge.y));
 #else
 	return 0.0;

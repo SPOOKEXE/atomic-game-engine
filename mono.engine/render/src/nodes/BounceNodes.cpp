@@ -51,7 +51,7 @@ namespace engine::render {
 			glm::vec4 Trace{0.0f};
 			glm::vec4 Ambient{0.0f}, OutdoorAmbient{0.0f}, Direct{0.0f};
 			glm::vec4 Fog{0.0f};
-			glm::vec4 Crowns{0.0f};
+			CrownFrame Crowns;
 			std::array<ProbeVolumeRow, MOST_VOLUMES> Volumes{};
 		};
 

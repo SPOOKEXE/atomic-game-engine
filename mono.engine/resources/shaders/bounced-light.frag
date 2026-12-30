@@ -35,7 +35,7 @@ layout(set = 3, binding = 1) uniform StepValues {
 #include "engine-place-rows.glsl"
 #include "engine-air.glsl"
 #define CROWN_IMAGE crownImage
-#define CROWN_WINDOW bounce.Crowns
+#define CROWN_FRAME bounce.Crowns
 #include "crown-sky.glsl"
 
 // What the trace found for a pixel, from the texels round it that lie on its surface.

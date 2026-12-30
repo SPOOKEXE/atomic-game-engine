@@ -63,7 +63,8 @@ layout(set = 3, binding = 0) uniform Pass {
 	vec4 FogColour;
 	vec4 Fog;
 	vec4 Shadow;
-	vec4 Crowns;
+	// `CrownFrame`.
+	vec4 Crowns[4];
 	Volume Volumes[MAX_VOLUMES];
 	// x: how many. yz: the share of `weatherImage` that is filled, or 0 without one. w: 1 where
 	// the depth image has the size of the media.

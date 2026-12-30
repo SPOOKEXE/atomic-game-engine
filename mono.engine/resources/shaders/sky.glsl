@@ -23,7 +23,8 @@ layout(set = 3, binding = 0) uniform Pass {
 	// for none. w: one draws the sky, two leaves it empty.
 	vec4 Fog;
 	vec4 Shadow;
-	vec4 Crowns;
+	// `CrownFrame`.
+	vec4 Crowns[4];
 	// x density, y radius in pixels, z brightness, w seed bits.
 	vec4 StarShape;
 	// rgb tint, w colour variation.

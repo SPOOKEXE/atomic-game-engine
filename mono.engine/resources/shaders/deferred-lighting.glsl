@@ -38,6 +38,7 @@ layout(set = 2, binding = 10) uniform sampler2D sunTintImage;
 #include "portal-shadow-beams.glsl"
 #include "engine-place.glsl"
 #include "engine-air.glsl"
+#include "crown-frame.glsl"
 
 layout(set = 3, binding = 0) uniform Pass {
 	mat4 InverseViewProjection;
@@ -59,8 +60,7 @@ layout(set = 3, binding = 0) uniform Pass {
 	vec4 Fog;
 	// x: shadow map present. y: one shadow texel. w: how far off it shows plants, or 0.
 	vec4 Shadow;
-	// The window of `CrownSky`. z: 0 when no crown shades this view.
-	vec4 Crowns;
+	CrownFrame Crowns;
 	// `Volumes` to `GlowCells` of `PbrUniforms`.
 	vec4 Unused[134];
 	// `QuietWater`: the place and then the axes of each.
@@ -70,7 +70,7 @@ pass;
 
 #ifndef RAY_LIGHTING
 #define CROWN_IMAGE crownImage
-#define CROWN_WINDOW pass.Crowns
+#define CROWN_FRAME pass.Crowns
 #include "crown-sky.glsl"
 #endif
 

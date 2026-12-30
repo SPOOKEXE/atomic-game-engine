@@ -4,6 +4,7 @@
 #include "ambient-lighting.glsl"
 #include "surface-planes.glsl"
 #include "fog.glsl"
+#include "crown-frame.glsl"
 layout(location = 0) in vec2 inUv;
 layout(location = 0) out vec4 outResponse;
 layout(set = 2, binding = 0) uniform sampler2D albedoImage;
@@ -27,11 +28,10 @@ layout(set = 3, binding = 0) uniform Pass {
 	// xy: where the fog starts and ends. zw: `LensMiddle`.
 	vec4 Fog;
 	vec4 Shadow;
-	// The window of `CrownSky`. z: 0 when no crown shades this view.
-	vec4 Crowns;
+	CrownFrame Crowns;
 } pass;
 #define CROWN_IMAGE crownImage
-#define CROWN_WINDOW pass.Crowns
+#define CROWN_FRAME pass.Crowns
 #include "crown-sky.glsl"
 #define PLACE_SET 3
 #define PLACE_BINDING 1

@@ -28,6 +28,7 @@
 #include "RendererState.hpp"
 #include "SceneDepth.hpp"
 #include "capture/PictureLighting.hpp"
+#include "foliage/CrownFrame.hpp"
 #include "foliage/TrampleWindow.hpp"
 #include "impostor/ImpostorLibrary.hpp"
 
@@ -64,10 +65,7 @@ namespace engine::render {
 	// How far from the eye plants cast into the sun's maps and widen its fit, in metres,
 	// where rays shade what is further. Elsewhere `Lighting.ShadowDistance` says it.
 	inline constexpr float FOLIAGE_SHADOW_REACH = 512.0f;
-	// Texels a side of the map of crowns, metres a texel, and the smallest crown it shows, as
-	// a radius in texels.
-	inline constexpr uint32_t CROWN_SIDE = 512;
-	inline constexpr float CROWN_TEXEL = 1.0f;
+	// The smallest crown the map of crowns shows, as a radius in texels.
 	inline constexpr float CROWN_LEAST = 0.5f;
 	// Texels of the map one of the first copied level is across.
 	inline constexpr uint32_t CROWN_ROWS_SKIP = 2;
@@ -142,9 +140,8 @@ namespace engine::render {
 		SDL_GPUSampler *Sampler = nullptr;
 		// Its coarser levels, for a shader that has no sampler left.
 		SDL_GPUBuffer *Rows = nullptr;
-		// xz of its low corner, one over its side in metres, and the height its heights
-		// count from. A side of zero is a view no crown shades.
-		glm::vec4 Window{0.0f};
+		// How it lies in the world.
+		CrownFrame Frame;
 	};
 
 	// The world whose plants a view shows.
@@ -370,10 +367,12 @@ namespace engine::render {
 		// Whether the map of the crowns round an eye has to be drawn again. Call it once
 		// after `Prepare`, and `RecordCrowns` when it says so.
 		//
+		// @param body   The round body the eye is over, or null in a flat world.
 		// @param wanted Whether this view reads the map at all.
 		// @param shades Whether it is what the light of the sky goes by. Off, only `CrownRows`
 		//               has it.
-		bool CrownsDue(const core::Vector3 &eye, bool wanted, bool shades);
+		bool
+		CrownsDue(const core::Vector3 &eye, const scene::PlanetSet::Body *body, bool wanted, bool shades);
 
 		// Draws the map, outside any pass.
 		void RecordCrowns(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command);
@@ -385,7 +384,7 @@ namespace engine::render {
 		}
 		// Its coarser levels for whoever asks where trees stand, or null for a view without.
 		SDL_GPUBuffer *CrownRows() const {
-			return Now != nullptr && Now->Shade.Window.z > 0.0f ? Now->Shade.Rows : nullptr;
+			return Now != nullptr && Now->Shade.Frame.Window.z > 0.0f ? Now->Shade.Rows : nullptr;
 		}
 
 		// Whether an eye has anything to draw.
@@ -797,7 +796,8 @@ namespace engine::render {
 			std::vector<std::array<Buffer, 3>> Files;
 			// The map of crowns, where it lies and what it was made from.
 			CrownMap Shade;
-			glm::vec4 CrownWindow{0.0f};
+			CrownStand CrownStands;
+			CrownFrame CrownDrawn;
 			uint64_t CrownKey = 0;
 			// The rows, the ladders and the window that was last found to be the same map.
 			uint64_t CrownFrom = 0;
@@ -879,7 +879,7 @@ namespace engine::render {
 		bool LoadCrownMap(SDL_GPUDevice *device, CrownMap &map);
 		void ReleaseCrowns(SDL_GPUDevice *device);
 		// Lists the batches whose crowns the window of a map shows.
-		void ListCrowns(const glm::vec4 &window);
+		void ListCrowns(const CrownFrame &frame);
 		static void ReleaseCrownMap(SDL_GPUDevice *device, CrownMap &map);
 		bool Reserve(SDL_GPUDevice *device, Buffer &buffer, uint64_t bytes, SDL_GPUBufferUsageFlags usage);
 		// Brings a table to the device, as far as it is another there.

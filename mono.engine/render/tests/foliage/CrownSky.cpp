@@ -54,6 +54,7 @@ namespace {
 		ecs::Entity Field, Species;
 		std::vector<FoliageFieldView> Fields;
 		bool Settled = false;
+		glm::quat Turn{1.0f, 0.0f, 0.0f, 0.0f};
 
 		// @param side Trees each way from the middle, three metres apart. A frame's time goes with
 		//             its square, so a wood is no larger than what is asked of it needs.
@@ -92,6 +93,22 @@ namespace {
 			View.Camera.FarPlane = 6000.0f;
 			View.Lighting.OutdoorAmbient = {0.35f, 0.45f, 0.6f};
 			Use(Raster());
+		}
+
+		// Moves all of it to where `turn` takes the top of a ball of `radius` metres, or for zero lays it
+		// on level ground again. The world's zero goes along, as it does in a game.
+		void Stand(const glm::quat &turn, float radius) {
+			Turn = turn;
+			Store.Set(Field, scene::Transform{core::CFrame({}, turn)});
+			for (scene::DrawInstance &row : Rows)
+				row.Frame = core::CFrame({}, turn) * row.Frame;
+			scene::PlanetSet &planets = View.Lighting.EnvironmentState.Planets;
+			planets.Count = radius > 0.0f ? 1 : 0;
+			const glm::dvec3 middle = glm::dquat(turn) * glm::dvec3(0.0, -double(radius), 0.0);
+			planets.Bodies[0] = {{middle.x, middle.y, middle.z}, {.Radius = radius, .HasAir = false}};
+		}
+		void LookFrom(const core::Vector3 &eye, const core::Vector3 &at) {
+			View.CameraFrame = core::CFrame({}, Turn) * core::CFrame::LookAt(eye, at);
 		}
 
 		scene::FoliageSpecies &Look() {
@@ -214,7 +231,7 @@ TEST_CASE("a wood takes the light of the sky from its ground as rays do", "[rend
 	wood.View.Camera.FieldOfViewRadians = 0.9f;
 	wood.View.CameraFrame = core::CFrame::LookAt({-30, 1.7f, 0}, {-32, 0.0f, 0});
 	const double bright = ground(wood.Shaded(0.0f));
-	CHECK(wood.Plants().Crowned().Window.z == 0.0f);
+	CHECK(wood.Plants().Crowned().Frame.Window.z == 0.0f);
 	const double halfway = ground(wood.Shaded(0.4f)), dark = ground(wood.Shaded(1.0f));
 	// Only a mean over some thousand pixels is asked for, and a path through a wood is dear.
 	wood.Target.Width = 64;
@@ -237,6 +254,72 @@ TEST_CASE("a wood takes the light of the sky from its ground as rays do", "[rend
 	INFO("edge " << edge << " of " << open);
 	CHECK(edge < open * 0.9);
 	CHECK(edge > open * 0.4);
+}
+
+// Up is another way at each place of a planet, and a crown hangs over what is under it at all of them.
+TEST_CASE(
+	"a wood on a planet takes as much of the sky as in a flat world", "[render][foliage][gpu][planet]"
+) {
+	struct Place {
+		const char *Name;
+		core::Vector3 Eye, At;
+	};
+	constexpr std::array PLACES{
+		Place{"in the wood", {-30, 1.7f, 0}, {-32, 0, 0}},
+		Place{"at its edge", {4, 1.7f, 0}, {4, 0, 2}},
+		Place{"in the open", {40, 1.7f, 0}, {42, 0, 0}},
+		// Drawn by the shader that reads the copy of the map.
+		Place{"on glass in the wood", {-10, 3.0f, 4}, {-10, 1.0f, 4.01f}},
+	};
+	// What is left of the light of each place.
+	const auto shares = [&](const char *name, const glm::quat &turn, float radius) {
+		Wood wood(240, 135, 16, [](const core::Vector3 &at) {
+			return at.X < 0.0f && std::hypot(at.X + 10.0f, at.Z - 4.0f) > 3.0f;
+		});
+		wood.Add({-10, 1, 4}, UPWARDS, {8, 8}, {0.6f, 0.6f, 0.6f}).Transparency = 0.3f;
+		wood.View.Camera.FieldOfViewRadians = 0.7f;
+		wood.Stand(turn, radius);
+		std::array<double, PLACES.size()> left{};
+		for (size_t place = 0; place < PLACES.size(); ++place) {
+			wood.LookFrom(PLACES[place].Eye, PLACES[place].At);
+			std::array<double, 2> light{};
+			for (const float shade : {0.0f, 0.6f}) {
+				const HdrImage image = wood.Shaded(shade);
+				image.Save(
+					std::string("crowns ") + name + " " + PLACES[place].Name + (shade > 0.0f ? " shaded" : "")
+				);
+				for (const glm::vec4 &pixel : image.Pixels)
+					light[shade > 0.0f] += pixel.g / double(image.Pixels.size());
+			}
+			INFO(name << ", " << PLACES[place].Name << ": " << light[0]);
+			CHECK(light[0] > 0.02);
+			left[place] = light[1] / light[0];
+		}
+		return left;
+	};
+	const auto at = [](float north, float east) {
+		return glm::angleAxis(glm::radians(east), glm::vec3(0, 1, 0)) *
+			   glm::angleAxis(glm::radians(90.0f - north), glm::vec3(1, 0, 0));
+	};
+	const auto flat = shares("flat", {1, 0, 0, 0}, 0.0f);
+	CHECK(flat[0] < 0.4);
+	CHECK(flat[1] < 0.95);
+	CHECK(flat[3] < 0.6);
+	for (const auto &[name, north, east] :
+		 {std::tuple{"near the pole", 87.0f, 20.0f},
+		  {"at 32 north", 32.54f, -61.27f},
+		  {"near the equator", 2.0f, 140.0f},
+		  {"at the other pole", -90.0f, 0.0f}}) {
+		const auto round = shares(name, at(north, east), 1'000'000.0f);
+		for (size_t place = 0; place < PLACES.size(); ++place) {
+			INFO(
+				name << ", " << PLACES[place].Name << ": " << round[place] << ", in a flat world "
+					 << flat[place]
+			);
+			CHECK(round[place] == Catch::Approx(flat[place]).epsilon(0.05));
+			WARN(name << ", " << PLACES[place].Name << ": " << round[place] << ", flat " << flat[place]);
+		}
+	}
 }
 
 TEST_CASE("the map of crowns is drawn when something in it changed", "[render][foliage][gpu]") {
@@ -284,7 +367,7 @@ TEST_CASE("the map of crowns is drawn when something in it changed", "[render][f
 
 	// Nothing is left of it when the last plant with a shade goes.
 	wood.Settle(0.0f);
-	CHECK(wood.Plants().Crowned().Window.z == 0.0f);
+	CHECK(wood.Plants().Crowned().Frame.Window.z == 0.0f);
 	CHECK(RendererAccess::State(wood.Fixture.Render)->ActiveCrowns == nullptr);
 	wood.Settle(1.0f);
 	CHECK(RendererAccess::State(wood.Fixture.Render)->ActiveCrowns != nullptr);
@@ -294,12 +377,12 @@ TEST_CASE("the map of crowns is drawn when something in it changed", "[render][f
 		INFO(frame);
 		wood.Use(Preset(frame));
 		wood.Settle(1.0f);
-		CHECK(wood.Plants().Crowned().Window.z == 0.0f);
+		CHECK(wood.Plants().Crowned().Frame.Window.z == 0.0f);
 	}
 	for (const char *const frame : {"RasterUpscaled"}) {
 		wood.Use(Preset(frame));
 		wood.Settle(1.0f);
-		CHECK(wood.Plants().Crowned().Window.z > 0.0f);
+		CHECK(wood.Plants().Crowned().Frame.Window.z > 0.0f);
 	}
 }
 

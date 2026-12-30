@@ -95,21 +95,31 @@ namespace engine::render {
 				!module.get_type(resource.type_id).array.empty() ||
 				!module.get_buffer_block_flags(resource.id).get(spv::DecorationNonWritable))
 				return false;
-			// `Window`, `Shape` and `Texels`.
+			const auto row =
+				[&](const spirv_cross::SPIRType &type, uint32_t index, uint32_t offset, bool whole) {
+					const auto &field = module.get_type(type.member_types[index]);
+					return field.basetype ==
+							   (whole ? spirv_cross::SPIRType::UInt : spirv_cross::SPIRType::Float) &&
+						   field.width == 32 && field.vecsize == 4 && field.columns == 1 &&
+						   module.type_struct_member_offset(type, index) == offset;
+				};
+			// `Frame`, `Shape` and `Texels`.
 			const auto &block = module.get_type(resource.base_type_id);
 			if (block.member_types.size() != 3) return false;
-			for (uint32_t index = 0; index < 3; ++index) {
-				const auto &field = module.get_type(block.member_types[index]);
-				const auto kind = index == 1 ? spirv_cross::SPIRType::UInt : spirv_cross::SPIRType::Float;
-				if (field.basetype != kind || field.width != 32 || field.vecsize != 4 || field.columns != 1 ||
-					module.type_struct_member_offset(block, index) != index * 16)
+			const auto &frame = module.get_type(block.member_types[0]);
+			if (frame.basetype != spirv_cross::SPIRType::Struct || !frame.array.empty() ||
+				frame.member_types.size() * 16 != sizeof(CrownFrame) ||
+				module.type_struct_member_offset(block, 0) != 0)
+				return false;
+			for (uint32_t index = 0; index < frame.member_types.size(); ++index)
+				if (!row(frame, index, index * 16, false) ||
+					!module.get_type(frame.member_types[index]).array.empty())
 					return false;
-				if (index < 2 ? !field.array.empty()
-							  : field.array.size() != 1 || field.array[0] != 0 ||
-									module.type_struct_member_array_stride(block, index) != 16)
-					return false;
-			}
-			return true;
+			const auto &texels = module.get_type(block.member_types[2]);
+			return row(block, 1, sizeof(CrownFrame), true) &&
+				   module.get_type(block.member_types[1]).array.empty() &&
+				   row(block, 2, sizeof(CrownFrame) + 16, false) && texels.array.size() == 1 &&
+				   texels.array[0] == 0 && module.type_struct_member_array_stride(block, 2) == 16;
 		}
 	}
 	// Cooked binaries use the same admission as authoring, without compiling source at load time.
