@@ -2,6 +2,7 @@
 
 #include <engine/core/Clock.hpp>
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/terrain/RoundGround.hpp>
 
@@ -613,10 +614,19 @@ namespace engine::render {
 				  )
 				: 0;
 		const uint64_t now = core::Clock::Nanoseconds();
-		if (Late.Levels == 0)
-			LateSince = 0;
-		else if (LateSince == 0)
+		if (Late.Levels == 0) {
+			// Counts are of one frame, so for a run without a window the log keeps the long waits.
+			constexpr double TOLD = 1000.0;
+			if (Late.Milliseconds >= TOLD)
+				ENGINE_INFO(
+					"terrain: the ground under the eye was up to {} levels behind for {:.0f} ms",
+					LateMost,
+					Late.Milliseconds
+				);
+			LateSince = LateMost = 0;
+		} else if (LateSince == 0)
 			LateSince = now;
+		LateMost = std::max(LateMost, uint64_t(Late.Levels));
 		Late.Milliseconds = LateSince == 0 ? 0.0 : double(now - LateSince) * 1.0e-6;
 		core::FrameGraph::Count("planet.levels-behind", core::ProfileCategory::Terrain, double(Late.Levels));
 		core::FrameGraph::Count("planet.behind-time", core::ProfileCategory::Terrain, Late.Milliseconds);

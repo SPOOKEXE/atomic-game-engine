@@ -332,6 +332,8 @@ namespace engine::render {
 		Lag Late;
 		// When the set shown began to be too coarse, or zero.
 		uint64_t LateSince = 0;
+		// The most levels since then.
+		uint64_t LateMost = 0;
 		// Last, so it ends its tasks before anything above goes.
 		parallel::TaskScope Scope;
 	};
