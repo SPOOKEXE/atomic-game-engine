@@ -76,6 +76,7 @@
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/environment/VectorField.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
@@ -2866,6 +2867,9 @@ namespace studio {
 		float far = lens.FarPlane;
 		if (engine::scene::HasSmoothTerrain(store))
 			far = std::max(far, engine::scene::SmoothTerrainSettings(store).Horizon);
+		// Bodies are seen across space, from anywhere. What lies past the far plane gets no light.
+		constexpr float ACROSS_SPACE = 1.0e9f;
+		if (engine::scene::PlanetsOf(store).Any()) far = std::max(far, ACROSS_SPACE);
 		if (component != nullptr) {
 			lens = *component;
 			if (component->FarPlane != engine::scene::Camera{}.FarPlane) return;

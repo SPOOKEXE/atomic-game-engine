@@ -3604,6 +3604,13 @@ TEST_CASE(
 			store.Set(terrain, ground);
 		});
 		CHECK(studio::ViewportCameraProbe::Projection(editor, 0).Lens.FarPlane == 160'000.0f);
+		// A planet is lit from space too, 3,000 km off.
+		editor.Universe->Enter(other, [&](ecs::Store &store) {
+			const ecs::Entity planet =
+				store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")), "Far");
+			REQUIRE(store.SetParent(planet, scene::TerrainInstanceOf(store)));
+		});
+		CHECK(studio::ViewportCameraProbe::Projection(editor, 0).Lens.FarPlane > 3.0e6f);
 	}
 
 	SECTION("an unpresented viewport projects from its followed camera") {

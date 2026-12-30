@@ -1790,7 +1790,8 @@ namespace studio {
 
 		// Gives a free view the lens of the world's own camera. A far plane nobody set
 		// there keeps the one `lens` came with, or reaches to the ground's horizon when
-		// that is farther: the class default of 500 m would cut both off.
+		// that is farther, and across space in a world with planets: the class default
+		// of 500 m would cut all of them off.
 		//@{
 		static void TakeWorldLens(const engine::ecs::Store &store, engine::scene::Camera &lens);
 		static void
