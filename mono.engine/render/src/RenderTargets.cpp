@@ -1612,13 +1612,14 @@ namespace engine::render {
 		const char *vertexName,
 		const char *fragmentName,
 		uint32_t samplers,
-		bool behind
+		bool behind,
+		uint32_t uniforms
 	) {
 		if (pipeline != nullptr) {
 			return true;
 		}
 		SDL_GPUShader *vertex = LoadShader(vertexName, SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-		SDL_GPUShader *fragment = LoadShader(fragmentName, SDL_GPU_SHADERSTAGE_FRAGMENT, samplers, 1);
+		SDL_GPUShader *fragment = LoadShader(fragmentName, SDL_GPU_SHADERSTAGE_FRAGMENT, samplers, uniforms);
 		if (vertex != nullptr && fragment != nullptr) {
 			SDL_GPUColorTargetDescription target{};
 			target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;

@@ -164,6 +164,7 @@ namespace engine::scene {
 		environment.CloudLayer.Enabled = false;
 		environment.AirCompute.Enabled = false;
 		environment.Weather.Enabled = false;
+		environment.Planets = LocalPlanetsOf(store);
 
 		const ecs::Entity lighting = LightingService(store);
 		if (lighting == ecs::NULL_ENTITY) {

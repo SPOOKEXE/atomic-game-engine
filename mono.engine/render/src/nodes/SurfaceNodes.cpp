@@ -1,3 +1,4 @@
+#include "EnvironmentModes.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "foliage/FoliageDevice.hpp"
@@ -42,12 +43,21 @@ namespace engine::render {
 	) {
 		// As the view does it: an image nothing wrote, or a black one without stars, leaves
 		// the background it was cleared to.
+		const bool planet = EnvironmentModesOf(Prepared.CurrentLighting.EnvironmentState).Planet;
 		if (!environment.IsValid() || State->EnvironmentSignature(Live.Command, environment.Texture) == 0 ||
 			(!State->Stars.Enabled && !State->Aurora.Enabled &&
 			 State->IsBlackEnvironment(
 				 Prepared.CurrentLighting.EnvironmentState, Live.Command, environment.Texture
 			 )) ||
-			!State->EnsureCaptureSkyPipeline())
+			!(planet ? State->EnsureCaptureTriangle(
+						   State->CapturePlanetSkyPipeline,
+						   "capture-sky.vert",
+						   "capture-planet-sky.frag",
+						   1,
+						   true,
+						   2
+					   )
+					 : State->EnsureCaptureSkyPipeline()))
 			return;
 		SkyUniforms sky = SkyUniformsOf(
 			Prepared.Uniforms,
@@ -57,8 +67,19 @@ namespace engine::render {
 			State->AnimationSeconds
 		);
 		sky.Target = {float(width), float(height), 1.0f, 1.0f};
-		State->Graphics.Bind(pass, State->CaptureSkyPipeline, State->ActiveFormats);
-		const SDL_GPUTextureSamplerBinding binding{environment.Texture, Live.Sampler};
+		State->Graphics.Bind(
+			pass, planet ? State->CapturePlanetSkyPipeline : State->CaptureSkyPipeline, State->ActiveFormats
+		);
+		SDL_GPUTexture *const space = planet ? State->SpaceOf(environment.Texture) : environment.Texture;
+		const SDL_GPUTextureSamplerBinding binding{
+			space != nullptr ? space : State->FallbackTexture, Live.Sampler
+		};
+		if (planet) {
+			// The eye of a doorway may stand on another body.
+			PlaceRows place = PlaceRowsOf(Prepared.CurrentLighting, eye);
+			place.Head[9].w = space != nullptr ? 1.0f : 0.0f;
+			SDL_PushGPUFragmentUniformData(Live.Command, 1, &place, sizeof(place));
+		}
 		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &sky, sizeof(sky));
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);

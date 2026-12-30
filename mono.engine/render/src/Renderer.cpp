@@ -1059,6 +1059,10 @@ namespace engine::render {
 			SDL_ReleaseGPUComputePipeline(device, State->EnvironmentCloudCompute);
 			State->EnvironmentCloudCompute = nullptr;
 		}
+		if (State->PlanetEnvironmentCompute != nullptr) {
+			SDL_ReleaseGPUComputePipeline(device, State->PlanetEnvironmentCompute);
+			State->PlanetEnvironmentCompute = nullptr;
+		}
 		State->SunShadows.Release(device);
 		State->LocalShadowAtlases.Release(device);
 		// Lent to passes that may still be there, which find it without a device.

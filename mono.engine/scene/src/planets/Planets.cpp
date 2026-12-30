@@ -156,8 +156,10 @@ namespace engine::scene {
 		return body == nullptr ? place[1] : From(body->Middle, place).Length - double(body->Planet.Radius);
 	}
 
-	PlanetSet PlanetsOf(ecs::Store &store) {
+	PlanetSet PlanetsOf(const ecs::Store &held) {
 		PlanetSet set;
+		// Walks keep their plans in the store, and so are not const.
+		auto &store = const_cast<ecs::Store &>(held);
 		// Asked every tick, and most worlds have none.
 		if (store.Query<const TerrainPlanet>().Count() == 0) return set;
 		const ecs::Entity terrain = TerrainInstanceOf(store);
@@ -168,9 +170,9 @@ namespace engine::scene {
 				if (*left[index] != *right[index]) return *left[index] < *right[index];
 			return a.Seed < b.Seed;
 		};
-		store.Each<const TerrainPlanet>([&](ecs::Entity entity, const TerrainPlanet &held) {
+		store.Each<const TerrainPlanet>([&](ecs::Entity entity, const TerrainPlanet &row) {
 			if (!ShapesTerrain(store, entity, terrain)) return;
-			const TerrainPlanet planet = SanitizedPlanet(held);
+			const TerrainPlanet planet = SanitizedPlanet(row);
 			// By their numbers, for a client need not have made them in the server's order.
 			size_t at = set.Count;
 			while (at > 0 && before(planet, set.Bodies[at - 1].Planet))
@@ -184,7 +186,7 @@ namespace engine::scene {
 		return set;
 	}
 
-	PlanetSet LocalPlanetsOf(ecs::Store &store) {
+	PlanetSet LocalPlanetsOf(const ecs::Store &store) {
 		PlanetSet set = PlanetsOf(store);
 		if (!set.Any()) return set;
 		const world::WorldPoint zero = world::WorldPointOf(store, core::Vector3::Zero);

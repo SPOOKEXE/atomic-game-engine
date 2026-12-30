@@ -1975,6 +1975,10 @@ namespace engine::render {
 			Prepared.CurrentLighting.EnvironmentState.Weather.ShadowsEnabled = false;
 
 		State->Beams = BeamUniforms{};
+		Prepared.Place = PlaceRowsOf(
+			Prepared.CurrentLighting, {Prepared.CameraEye.x, Prepared.CameraEye.y, Prepared.CameraEye.z}
+		);
+		PutPlace(State->Beams, Prepared.Place);
 
 		// The interface upload must precede every scene pass that can draw a
 		// spatial collector. `Prepare` opens a copy pass and therefore cannot run

@@ -542,7 +542,7 @@ namespace engine::render {
 		glm::vec4 Parameters[3]{};
 	};
 
-	// The authored `Beams` block's array length. The arrays are unused and stay zero.
+	// The authored `Beams` block's array length.
 	constexpr uint32_t MAX_PORTAL_BEAMS = 6;
 
 	// The sun's wide maps, side by side in one atlas bound at the authored `beamMap`
@@ -608,8 +608,9 @@ namespace engine::render {
 	};
 
 	// The shadow atlas block every lit pass binds. Authored shaders declare this
-	// layout, so the portal fields remain: `Light`, `Back`, `Plane`, `Region`
-	// and `Count` are unused and always zero. Only the far sun cascade is live.
+	// layout, so the portal fields remain: `Light`, `Back`, `Plane` and `Region` hold the
+	// rows of `engine-place.glsl` and `engine-air.glsl`, see `PutPlace`, and `Count` is
+	// always zero.
 	struct BeamUniforms {
 		glm::mat4 Light[MAX_PORTAL_BEAMS];
 		glm::mat4 Back[MAX_PORTAL_BEAMS];

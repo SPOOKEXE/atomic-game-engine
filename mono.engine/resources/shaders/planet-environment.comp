@@ -1,0 +1,26 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// The sky of a planet around the eye, for what asks the world's environment image: reflections, the
+// light from all sides and rays that leave the scene. It has no sun in it, as those add it themselves.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D spaceImage;
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D environmentImage;
+
+#define PLACE_SET 2
+#define PLACE_BINDING 0
+#include "engine-place-rows.glsl"
+#include "planet-air.glsl"
+
+void main() {
+	ivec2 texel = ivec2(gl_GlobalInvocationID.xy), size = imageSize(environmentImage);
+	if (any(greaterThanEqual(texel, size))) return;
+	vec2 uv = (vec2(texel) + 0.5) / vec2(size);
+	float longitude = (uv.x * 2.0 - 1.0) * AIR_PI, latitude = (0.5 - uv.y) * AIR_PI;
+	vec3 way = vec3(cos(latitude) * sin(longitude), sin(latitude), cos(latitude) * cos(longitude));
+	AirBetween air = AirBeforeEye(way, AIR_ENDLESS);
+	vec3 past = air.Lands ? BareGround(way, air.Ground) * AIR_LIGHT.rgb : textureLod(spaceImage, uv, 0.0).rgb;
+	imageStore(environmentImage, texel, vec4(air.Light * AIR_LIGHT.rgb + air.Through * past, 1.0));
+}

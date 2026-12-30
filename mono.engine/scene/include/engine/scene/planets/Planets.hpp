@@ -117,9 +117,9 @@ namespace engine::scene {
 
 	// The bodies of a world, sanitized and in an order every machine agrees on.
 	//@{
-	PlanetSet PlanetsOf(ecs::Store &store);
+	PlanetSet PlanetsOf(const ecs::Store &store);
 	// With their middles relative to the world's origin, for whoever reads `Transform`s.
-	PlanetSet LocalPlanetsOf(ecs::Store &store);
+	PlanetSet LocalPlanetsOf(const ecs::Store &store);
 	//@}
 
 	// The component and the class. Called by the scene's own registration.

@@ -30,6 +30,7 @@
 #include <engine/scene/Enums.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
+#include <engine/scene/planets/Planets.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -341,6 +342,9 @@ namespace engine::scene {
 		SkyboxCompute SkyCompute;
 		Atmosphere Air;
 		AtmosphereProcedural AirCompute;
+		// The round bodies, relative to the world's origin. Where there is one the sky is that of the
+		// nearest, by its `HasAir`, and `Air` and `AirCompute` say what its air is like.
+		PlanetSet Planets;
 		Clouds CloudLayer;
 		CloudCompute CloudVolume;
 		// The drawn weather. Its shadow settings also hold for a cloud without

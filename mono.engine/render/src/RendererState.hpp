@@ -116,6 +116,7 @@ namespace engine::render {
 	class ImpostorLibrary;
 	class PartImpostors;
 	struct ShaderModule;
+	struct PlaceRows;
 	struct RayTraceState;
 	class StartupCompilation;
 	struct WormholeResources;
@@ -882,6 +883,12 @@ namespace engine::render {
 		TargetPipeline TonemapPipeline;
 		SDL_GPUComputePipeline *EnvironmentSkyCompute = nullptr;
 		SDL_GPUComputePipeline *EnvironmentCloudCompute = nullptr;
+		// Of worlds with round bodies, each made on first use.
+		//@{
+		SDL_GPUComputePipeline *PlanetEnvironmentCompute = nullptr;
+		TargetPipeline PlanetSkyPipeline;
+		TargetPipeline CapturePlanetSkyPipeline;
+		//@}
 		SDL_GPUComputePipeline *WeatherClockCompute = nullptr;
 		SDL_GPUComputePipeline *WeatherFieldCompute = nullptr;
 		SDL_GPUComputePipeline *WeatherShadowCompute = nullptr;
@@ -1193,6 +1200,8 @@ namespace engine::render {
 		struct EnvironmentTarget {
 			SDL_GPUTexture *SkyTarget = nullptr;
 			SDL_GPUTexture *CloudTarget = nullptr;
+			// What lies past the air in a cloud target that has the sky of a planet.
+			SDL_GPUTexture *Space = nullptr;
 			GraphHistoryGeneration Sky;
 			GraphHistoryGeneration Cloud;
 		};
@@ -1219,6 +1228,20 @@ namespace engine::render {
 			const std::function<void()> &beginWork,
 			bool weatherIntegrationEnabled = false
 		);
+		// The sky of a planet around the eye of `place`, in the place of the clouds. `space` is what
+		// lies past its air.
+		bool RecordPlanetEnvironment(
+			const PlaceRows &place,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPUTexture *space,
+			SDL_GPUTexture *destination,
+			uint32_t width,
+			uint32_t height,
+			uint32_t &dispatches,
+			const std::function<void()> &beginWork
+		);
+		// The `space` of an image made by that, or null.
+		SDL_GPUTexture *SpaceOf(SDL_GPUTexture *environment) const;
 		bool IsBlackEnvironment(
 			const scene::Environment &environment, const void *command, SDL_GPUTexture *texture
 		) const;
@@ -3933,7 +3956,7 @@ namespace engine::render {
 		void ForgetSunMaps();
 
 		// What every pass pushes. Only the sun cascade fields are written; the
-		// portal fields stay zero so the authored `Beams` layout keeps its shape.
+		// portal fields hold the round body under the eye and its air.
 		BeamUniforms Beams;
 
 		// --- the surface target ----------------------------------------------
@@ -4272,7 +4295,8 @@ namespace engine::render {
 			const char *vertexName,
 			const char *fragmentName,
 			uint32_t samplers,
-			bool behind
+			bool behind,
+			uint32_t uniforms = 1
 		);
 
 		// Fills the viewport with one colour and leaves depth alone: how an

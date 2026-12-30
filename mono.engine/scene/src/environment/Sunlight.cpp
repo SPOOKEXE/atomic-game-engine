@@ -98,7 +98,10 @@ namespace engine::scene {
 			// The equinox altitude is the only daylight signal the two authored
 			// solar properties provide. Below the horizon the directional term is
 			// zero rather than an upward light from beneath the world.
-			const float daylight = std::clamp(-lighting.Direction.Y, 0.0f, 1.0f);
+			// Round a planet the sun has a height of its own at every place, and the air and the
+			// ground take from it there: see `engine-air.glsl`.
+			const float daylight =
+				PlanetsOf(store).Any() ? 1.0f : std::clamp(-lighting.Direction.Y, 0.0f, 1.0f);
 			const float direct = std::max(authored->Brightness, 0.0f) * daylight;
 			lighting.Direct = core::Color3{direct, direct, direct};
 			if (const auto *sun = store.Get<SunTintSettings>(service)) {
@@ -194,6 +197,8 @@ namespace engine::scene {
 					}
 				}
 			});
+			// The sky of a planet has stars, unless a `StarsEffect` says otherwise.
+			if (!hasStars && PlanetsOf(store).Any()) lighting.Stars = ResolveStars(StarsEffect{});
 		}
 
 		// **Resolved here rather than left to whoever draws**, for the reason

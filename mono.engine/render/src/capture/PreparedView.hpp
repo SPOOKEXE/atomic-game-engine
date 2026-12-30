@@ -9,6 +9,7 @@
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "sky/AirModel.hpp"
 #include "weather/WeatherVortexGpu.hpp"
 
 #include <engine/core/Name.hpp>
@@ -240,6 +241,8 @@ namespace engine::render {
 
 		// The world's lighting, and the blocks the passes push from it.
 		scene::WorldLighting CurrentLighting;
+		// The round body under this view's eye, for every pass that asks which way is up.
+		PlaceRows Place;
 		LightUniforms SceneLights;
 		std::array<core::Name, MAX_SCENE_LIGHTS> SceneLightIds{};
 		std::array<bool, MAX_SCENE_LIGHTS> SceneLightShadows{};

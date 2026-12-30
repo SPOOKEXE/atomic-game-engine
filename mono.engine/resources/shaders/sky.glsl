@@ -45,6 +45,11 @@ const float PI = 3.14159265358979323846;
 // Cells along one cube-face edge. A cell spans about 0.7 degrees at a face centre.
 const float STAR_CELLS = 128.0;
 
+// How far a star stands over the horizon, as a sine.
+#ifndef STAR_LEVEL
+#define STAR_LEVEL(direction) direction.y
+#endif
+
 uint StarHash(uvec4 key) {
 	uint h = key.x * 0x8da6b343u ^ key.y * 0xd8163841u ^ key.z * 0xcb1ab31fu ^ key.w * 0x165667b1u;
 	h ^= h >> 16;
@@ -90,8 +95,8 @@ void StarFace(vec3 direction, out uint face, out vec2 uv) {
 // across face edges too, and keeps the brightest disc so a corner cell reached
 // twice never doubles. The disc radius is a fixed number of screen pixels.
 vec3 Stars(vec3 direction, vec3 background, float pixelAngle) {
-	float horizon = pass.StarMotion.y;
-	float elevation = horizon > 0.0 ? smoothstep(0.0, horizon, direction.y) : step(0.0, direction.y);
+	float horizon = pass.StarMotion.y, level = STAR_LEVEL(direction);
+	float elevation = horizon > 0.0 ? smoothstep(0.0, horizon, level) : step(0.0, level);
 	if (elevation <= 0.0) return vec3(0.0);
 
 	// A bright sky (day, lit cloud) hides stars the way it does outdoors.
@@ -163,14 +168,18 @@ vec3 ViewDirection(vec2 uv) {
 	return dot(direction, near.xyz) * near.w < 0.0 ? -direction : direction;
 }
 
-// The sky a pixel sees. `environment` is the world's completed environment image.
-vec3 SkyColour(sampler2D environment, vec2 uv) {
-	vec3 direction = ViewDirection(uv);
-	vec2 environmentUv = vec2(
+// Where the world's environment image holds a direction.
+vec2 SkyUv(vec3 direction) {
+	return vec2(
 		atan(direction.x, direction.z) / (2.0 * PI) + 0.5,
 		asin(clamp(direction.y, -1.0, 1.0)) / -PI + 0.5
 	);
-	vec3 colour = texture(environment, environmentUv).rgb;
+}
+
+// The sky a pixel sees. `environment` is the world's completed environment image.
+vec3 SkyColour(sampler2D environment, vec2 uv) {
+	vec3 direction = ViewDirection(uv);
+	vec3 colour = texture(environment, SkyUv(direction)).rgb;
 	// Before the stars, which then fade where it is bright.
 	if (pass.AuroraFoot.w > 0.0)
 		colour += Aurora(

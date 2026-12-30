@@ -462,7 +462,7 @@ namespace engine::render {
 	) const {
 		if (texture == nullptr) return false;
 		const EnvironmentUniformModes modes = EnvironmentModesOf(environment);
-		if (modes.Skybox != 0 || modes.Atmosphere != 0 || modes.Clouds != 0) return false;
+		if (modes.Skybox != 0 || modes.Atmosphere != 0 || modes.Clouds != 0 || modes.Planet) return false;
 
 		const uint64_t skySignature = BlackSkySignature(ActiveContentOwner);
 		for (const EnvironmentTarget &sky : Environments) {
@@ -492,6 +492,8 @@ namespace engine::render {
 		std::erase_if(Environments, [texture](const EnvironmentTarget &target) {
 			return target.SkyTarget == texture || target.CloudTarget == texture;
 		});
+		for (EnvironmentTarget &target : Environments)
+			if (target.Space == texture) target.Space = nullptr;
 	}
 
 	void Renderer::Impl::ReleaseEnvironments() {

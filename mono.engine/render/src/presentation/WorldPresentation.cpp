@@ -622,7 +622,17 @@ namespace engine::render {
 			return FoldPresentation(signature, static_cast<uint8_t>(pair.Shape));
 		}
 
+		// The bodies a world is lit by and has its sky from.
+		uint64_t FoldPlanets(uint64_t signature, const scene::PlanetSet &planets) {
+			for (const scene::PlanetSet::Body &body : planets.All()) {
+				signature = FoldPresentationObject(signature, body.Middle);
+				signature = FoldPresentation(signature, scene::PlanetSignature(body.Planet));
+			}
+			return signature;
+		}
+
 		uint64_t FoldWorldLighting(uint64_t signature, const scene::WorldLighting &lighting) {
+			signature = FoldPlanets(signature, lighting.EnvironmentState.Planets);
 			for (const float value :
 				 {lighting.Direction.X,
 				  lighting.Direction.Y,
@@ -855,7 +865,7 @@ namespace engine::render {
 			(environment.Textures.Front.IsValid() || environment.Textures.Back.IsValid() ||
 			 environment.Textures.Left.IsValid() || environment.Textures.Right.IsValid() ||
 			 environment.Textures.Up.IsValid() || environment.Textures.Down.IsValid());
-		return texturedSky || modes.Skybox == 2 || modes.Atmosphere != 0 || modes.Clouds != 0 ||
+		return texturedSky || modes.Skybox == 2 || modes.Atmosphere != 0 || modes.Clouds != 0 || modes.Planet ||
 			   CloudCastsShadow(environment);
 	}
 
@@ -1107,6 +1117,17 @@ namespace engine::render {
 					environmentSignature =
 						FoldPresentationObject(environmentSignature, environment.AirCompute);
 				}
+			}
+			if (environmentModes.Planet) {
+				environmentSignature = FoldPlanets(environmentSignature, environment.Planets);
+				environmentSignature = FoldPresentation(
+					environmentSignature,
+					(environment.HasAtmosphere ? 1u : 0u) | (environment.HasAtmosphereCompute ? 2u : 0u)
+				);
+				environmentSignature = FoldPresentationObject(environmentSignature, environment.Air);
+				environmentSignature = FoldPresentationObject(environmentSignature, environment.AirCompute);
+				// The sky of a place is another one as the eye climbs.
+				environmentSignature = FoldCFrame(environmentSignature, view.CameraFrame);
 			}
 			if (environmentModes.Clouds != 0) {
 				environmentSignature = FoldPresentation(environmentSignature, environmentModes.Clouds);

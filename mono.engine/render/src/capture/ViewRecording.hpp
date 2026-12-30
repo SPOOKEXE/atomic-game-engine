@@ -918,6 +918,14 @@ namespace engine::render {
 		bool RecordNodeSkyboxCompute(const graph::RunContext &context);
 		bool RecordNodeCloudsCompute(const graph::RunContext &context);
 		bool RecordNodeSky(const graph::RunContext &context);
+		// The sky and the air of a planet, from `sky`'s eye over all that is drawn.
+		bool RecordPlanetSky(
+			const graph::RunContext &context,
+			const Impl::NamedTexture &lit,
+			const Impl::NamedTexture &target,
+			const Impl::NamedTexture &environment,
+			const SkyUniforms &sky
+		);
 		bool RecordNodeFog(const graph::RunContext &context);
 		bool RecordNodeShaderLenses(const graph::RunContext &context);
 		bool RecordNodeWormholes(const graph::RunContext &context);

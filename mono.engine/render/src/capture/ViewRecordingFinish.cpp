@@ -517,7 +517,10 @@ namespace engine::render {
 			const bool readsSun = !worldSetup && Prepared.Damage.Scene && Prepared.HaveShadow &&
 								  !Prepared.Refuses(scene::RenderFeature::Shadows);
 			const bool sunOwed = readsSun && State->BatchSun != SunMaps();
-			if (readsSun && !sunOwed) State->Beams = State->BatchSunBeams;
+			if (readsSun && !sunOwed) {
+				State->Beams = State->BatchSunBeams;
+				PutPlace(State->Beams, Prepared.Place);
+			}
 			bool ownShadows = true;
 			if (!worldSetup && Prepared.Damage.Scene &&
 				(sunOwed || CloudCastsShadow(Prepared.CurrentLighting.EnvironmentState))) {

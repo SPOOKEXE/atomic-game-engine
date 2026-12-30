@@ -2232,6 +2232,20 @@ namespace engine::render {
 			);
 			return false;
 		}
+		if (EnvironmentModesOf(Prepared.CurrentLighting.EnvironmentState).Planet) {
+			const bool made = State->RecordPlanetEnvironment(
+				Prepared.Place,
+				Live.Command,
+				source.Texture,
+				target.Texture,
+				target.Width,
+				target.Height,
+				Result.ComputeDispatches,
+				[this, name = context.Name] { EnterNamedPass(name); }
+			);
+			if (made) StageHistoryWrites(context, Live.Command);
+			return made;
+		}
 		const bool recorded = State->RecordEnvironmentClouds(
 			Prepared.CurrentLighting.EnvironmentState,
 			Live.Command,
@@ -2368,11 +2382,11 @@ namespace engine::render {
 		Live.Activity.Sky =
 			empty ||
 			(environment.IsValid() && (!blackSky || State->Stars.Enabled || State->Aurora.Enabled)) ||
-			skyFallback || cloudFallback;
+			skyFallback || cloudFallback || modes.Planet;
 		if (!Live.Activity.Sky) return PublishIdentity(context, context.Reads[0], context.Writes[0]);
 		const auto target = GraphTexture(context.Writes[0], context, true);
 		if (!source.IsValid() || !target.IsValid() || source.Texture == target.Texture) return false;
-		if (skyFallback || cloudFallback) {
+		if (!modes.Planet && (skyFallback || cloudFallback)) {
 			if (RecordWeatherFallback(
 					context, source, depth, target, environment, true, cloudFallback, false
 				)) {
@@ -2401,9 +2415,46 @@ namespace engine::render {
 			PassUnclip::OfScene(Prepared.Matrices.ViewProjection, glm::vec3(Prepared.CameraEye));
 		const glm::vec2 fade = Input.Source != nullptr ? Input.Source->EdgeFade : glm::vec2(0.0f);
 		sky.Fog = {fade, 0.0f, empty ? 2.0f : 1.0f};
+		if (modes.Planet) return RecordPlanetSky(context, source, target, environment, sky);
 		Fullscreen(
 			context.Name,
 			State->SkyPipeline,
+			target,
+			bindings,
+			nullptr,
+			nullptr,
+			SDL_FColor{},
+			&sky,
+			sizeof(sky)
+		);
+		StageHistoryWrites(context, Live.Command);
+		return true;
+	}
+
+	bool ViewRecording::RecordPlanetSky(
+		const graph::RunContext &context,
+		const Impl::NamedTexture &lit,
+		const Impl::NamedTexture &target,
+		const Impl::NamedTexture &environment,
+		const SkyUniforms &sky
+	) {
+		const std::array formats{target.Format};
+		if (!State->EnsureFullscreen(State->PlanetSkyPipeline, "planet-sky.frag", 3, 2, formats))
+			return PublishIdentity(context, context.Reads[0], context.Writes[0]);
+		SDL_GPUTexture *const space = State->SpaceOf(environment.Texture);
+		const std::array bindings{
+			SDL_GPUTextureSamplerBinding{lit.Texture, Live.Sampler},
+			SDL_GPUTextureSamplerBinding{Live.DepthTarget.texture, Live.Sampler},
+			SDL_GPUTextureSamplerBinding{
+				space != nullptr ? space : State->FallbackTexture, Live.Sampler
+			},
+		};
+		PlaceRows place = Prepared.Place;
+		place.Head[9].w = space != nullptr ? 1.0f : 0.0f;
+		SDL_PushGPUFragmentUniformData(Live.Command, 1, &place, sizeof(place));
+		Fullscreen(
+			context.Name,
+			State->PlanetSkyPipeline,
 			target,
 			bindings,
 			nullptr,
