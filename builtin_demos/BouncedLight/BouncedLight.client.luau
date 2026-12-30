@@ -1,7 +1,8 @@
 --!strict
--- The views of BouncedLight.luau, the ball that rolls through its rooms, and two keys that compare:
--- P turns the baked probes off and on, B goes through the light found in the picture itself.
+-- The views of BouncedLight.luau, the ball that rolls through its rooms, and a panel that lights the
+-- same rooms in five ways. R goes back and forth between the baked light and the traced one.
 local DemoViews = require((script :: any).DemoViews)
+local Widgets = require((script :: any).DemoPanel)
 
 local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
@@ -62,15 +63,87 @@ RunService.RenderStepped:Connect(function(step: number)
 	ball.Position = PlaceAt(if gone > length then length * 2 - gone else gone)
 end)
 
-local toggle = game:GetService("ReplicatedStorage"):WaitForChild("ToggleProbes", 10) :: RemoteEvent?
-local QUALITIES = { Enum.BouncedLightQuality.Off, Enum.BouncedLightQuality.Half, Enum.BouncedLightQuality.Full }
-UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
-	if processed then return end
-	if input.KeyCode == Enum.KeyCode.P then
-		if toggle ~= nil then toggle:FireServer() end
-	elseif input.KeyCode == Enum.KeyCode.B then
-		local now = table.find(QUALITIES, Lighting.BouncedLight) or 1
-		Lighting.BouncedLight = QUALITIES[now % #QUALITIES + 1]
-		print(`light off the picture: {Lighting.BouncedLight.Name}`)
+type Way = { Name: string, Hint: string, Profile: string, Picture: Enum.BouncedLightQuality, Probes: boolean }
+local OFF, HALF = Enum.BouncedLightQuality.Off, Enum.BouncedLightQuality.Half
+local WAYS: { Way } = {
+	{ Name = "Flat", Hint = "One even light, indoors and out.", Profile = "", Picture = OFF, Probes = false },
+	{ Name = "Picture only", Hint = "Light off what is in view.", Profile = "", Picture = HALF, Probes = false },
+	{ Name = "Baked", Hint = "Probes and light off the picture.", Profile = "", Picture = HALF, Probes = true },
+	{
+		Name = "Ray traced",
+		Hint = "Rays for shade, bounces and gloss.",
+		Profile = "Ray Traced Quality",
+		Picture = OFF,
+		Probes = false,
+	},
+	{
+		Name = "Path traced",
+		Hint = "All light by rays, the one to match.",
+		Profile = "Path Traced",
+		Picture = OFF,
+		Probes = false,
+	},
+}
+local BAKED, TRACED = "Baked", "Ray traced"
+
+Widgets.ForTouch(UserInputService.TouchEnabled)
+local screen = Instance.new("ScreenGui")
+screen.Name = "LightPanel"
+screen.ResetOnSpawn = false
+local panel = Instance.new("Frame")
+panel.Name = "Panel"
+-- The pointer stops here, so a click on the panel does not turn the camera.
+panel.Active = true
+panel.AnchorPoint = Vector2.new(1, 0)
+panel.Position = UDim2.new(1, -8, 0, 8)
+panel.Size = UDim2.fromOffset(232, 0)
+panel.AutomaticSize = Enum.AutomaticSize.Y
+panel.BackgroundColor3 = Widgets.BACK
+panel.BorderColor3 = Widgets.LINE
+panel.BorderSizePixel = 1
+panel.Parent = screen
+Widgets.Stack(panel)
+
+-- A line of text of the panel's width.
+local function Line(name: string, text: string, size: number, colour: Color3): TextLabel
+	local label = Widgets.Label(panel, "", size, colour)
+	label.Name = name
+	label.Size = UDim2.new(1, 0, 0, Widgets.ROW)
+	label.Text = "  " .. text
+	return label
+end
+Line("Title", "Light", 14, Widgets.TEXT).Font = Enum.Font.Bold
+
+local names = {}
+for index, way in WAYS do
+	names[index] = way.Name
+end
+local toggle = game:GetService("ReplicatedStorage"):WaitForChild("ShowProbes", 10) :: RemoteEvent?
+local shown = ""
+local Show: (name: string) -> ()
+local grid = Widgets.Grid(panel, "Ways", names, 1, function(name: string)
+	Show(name)
+end)
+local hint = Line("Hint", "", 12, Widgets.MUTED)
+Line("Keys", "R: baked or ray traced", 12, Widgets.MUTED)
+
+function Show(name: string)
+	for _, way in WAYS do
+		if way.Name ~= name then continue end
+		shown = name
+		Lighting.RenderingProfile = way.Profile
+		Lighting.BouncedLight = way.Picture
+		local asks = toggle
+		if asks ~= nil then asks:FireServer(way.Probes) end
+		grid.Show(name, true)
+		hint.Text = "  " .. way.Hint
 	end
+end
+local first = script:GetAttribute("Light")
+Show(BAKED)
+if type(first) == "string" then Show(first) end
+screen.Parent = (game:GetService("Players").LocalPlayer :: any):WaitForChild("PlayerGui")
+
+UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
+	if not processed and input.KeyCode == Enum.KeyCode.R then Show(if shown == BAKED then TRACED else BAKED) end
 end)

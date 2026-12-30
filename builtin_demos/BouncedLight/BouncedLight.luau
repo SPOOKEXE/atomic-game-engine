@@ -7,7 +7,7 @@
 --
 -- The picture `assets/light/house.atex` was baked in Studio from what this script builds. Whoever
 -- moves a wall bakes it again: run the script in an edited world, press `Bake light` on `Probes`.
--- The client script has the views, the ball and the keys that turn each kind of light off.
+-- The client script has the views, the ball and the panel that puts baked and traced light side by side.
 
 -- The view it opens with, by its name in the client script.
 local VIEW = (script:GetAttribute("View") or "Room") :: string
@@ -34,9 +34,12 @@ air.Parent = Lighting
 local holder = StarterPlayer:FindFirstChild("StarterPlayerScripts")
 local shot = holder and holder:FindFirstChild("DemoCamera")
 if shot then
-	(script :: any).DemoViews.Parent = shot
+	local shared = script :: any
+	shared.DemoViews.Parent = shot
+	shared.DemoPanel.Parent = shot
 	shot:SetAttribute("Name", "Bounced Light Camera")
 	shot:SetAttribute("View", VIEW)
+	shot:SetAttribute("Light", script:GetAttribute("Light"))
 	shot:SetAttribute("FieldOfView", 70)
 	shot:SetAttribute("FarPlaneZ", 160)
 end
@@ -117,11 +120,10 @@ probes.Spacing = 1
 probes.Baked = "demoassets/BouncedLight/light/house.atex"
 probes.Parent = workspace
 
--- The volume is the server's, so a player's key asks here.
-local toggle = Instance.new("RemoteEvent")
-toggle.Name = "ToggleProbes"
-toggle.OnServerEvent:Connect(function()
-	probes.Enabled = not probes.Enabled
-	print(`baked probes {if probes.Enabled then "on" else "off"}`)
+-- The volume is the server's, so a player's panel asks here.
+local show = Instance.new("RemoteEvent")
+show.Name = "ShowProbes"
+show.OnServerEvent:Connect(function(_, on: any)
+	if type(on) == "boolean" then probes.Enabled = on end
 end)
-toggle.Parent = game:GetService("ReplicatedStorage")
+show.Parent = game:GetService("ReplicatedStorage")
