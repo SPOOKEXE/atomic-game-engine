@@ -301,7 +301,8 @@ TEST_CASE(
 	const std::array planes{
 		Plane{-1.1f, 0.7f, 4, 0.72f, 0.46f, 0xFF0000FFu},
 		Plane{0.65f, -0.5f, 3, 0.52f, 0.65f, 0xFF00FF00u},
-		Plane{0.65f, -0.5f, 6, 1.5f, 1.5f, 0xFFFF0000u},
+		// Wide enough to look larger than `graph::SMALLEST_PIXELS` in the picture of one pixel.
+		Plane{0.65f, -0.5f, 6, 3.0f, 3.0f, 0xFFFF0000u},
 	};
 	const auto instances = DrawPlanes(planes);
 	render::View view;
