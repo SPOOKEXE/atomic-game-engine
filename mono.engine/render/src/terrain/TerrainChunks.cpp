@@ -375,7 +375,8 @@ namespace engine::render {
 		set.Eye = eye;
 		set.Horizon = request.Horizon;
 		set.Detail = request.Detail;
-		if (!Front || (!Arrived && Elsewhere(request, eye)))
+		// Flat ground is never elsewhere: only its very first set is coarse.
+		if (!Front || (request.Ground.Round != nullptr && !Arrived && Elsewhere(request, eye)))
 			set.Detail = std::min(FIRST_DETAIL, request.Detail);
 		else {
 			// All of it can take a busy machine ten seconds, so an eye that has just come sees a
