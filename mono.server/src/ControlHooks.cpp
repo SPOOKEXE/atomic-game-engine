@@ -10,6 +10,7 @@
 #include <engine/control/features/ReplicationObservation.hpp>
 #include <engine/control/features/Script.hpp>
 #include <engine/control/features/Universe.hpp>
+#include <engine/control/features/UpdateCounts.hpp>
 #include <engine/net/ConditionOptions.hpp>
 #include <engine/script/DataScriptPackageTransaction.hpp>
 #include <engine/scripthost/Runtime.hpp>
@@ -77,7 +78,7 @@ namespace server {
 	}
 
 	void Server::ConfigureControlHooks() {
-		BuiltinControlHooks.resize(8);
+		BuiltinControlHooks.resize(9);
 		std::vector<ControlHookManifestEntry> manifest;
 		manifest.reserve(16);
 		const auto builtin =
@@ -108,6 +109,12 @@ namespace server {
 		});
 		builtin(7, "discovery", [this](engine::control::HookRegistration &) {
 			ControlSurface.AddDiscoveryTools();
+		});
+		// The loop switches the profiler on after this tick, when it sees the flag.
+		builtin(8, "updates", [this](engine::control::HookRegistration &) {
+			ControlSurface.Add(engine::control::UpdateCountsTool({.Unit = "tick", .Collect = [this] {
+																	  UpdatesAsked = true;
+																  }}));
 		});
 
 		const ServerProductControlHookContext productContext{.Host = *this, .Surface = ControlSurface};

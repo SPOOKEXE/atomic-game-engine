@@ -297,6 +297,15 @@ namespace server {
 		// @since v0.28
 		bool WatchFrames = false;
 
+		// Write what each tick updated here when the run ends, and what of it was for
+		// nothing: JSON for a `.json` path, otherwise Markdown. Empty writes none. It
+		// covers this process, and each child host writes its own beside it.
+		//
+		// @since v0.28
+		std::filesystem::path UpdatesReport;
+		// Seconds of the run left out of it. What loading does happens once.
+		double UpdatesAfter = 5.0;
+
 		// Benchmark report of `BenchmarkSeconds` of ticks, measured after the warm-up.
 		std::filesystem::path BenchmarkReport;
 		// Minimum wall-clock interval; tick and replay limits still end the run.
@@ -1334,6 +1343,8 @@ namespace server {
 		engine::control::HookLease ProductControlHook;
 		// The last ten ticks, idle until `WatchFrames` or `frame_statistics`.
 		std::unique_ptr<FrameProfiler> Profiler;
+		// Whether `update_counts` was called.
+		bool UpdatesAsked = false;
 		std::vector<engine::control::HookLease> BuiltinControlHooks;
 
 		Options Settings;

@@ -1,6 +1,7 @@
 #include "FrameProfiler.hpp"
 
 #include <engine/assets/LocalStore.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Log.hpp>
@@ -87,6 +88,8 @@ namespace server {
 
 	bool FrameProfiler::Save(std::filesystem::path &saved, std::string &failure) const {
 		const engine::core::FrameWindow ticks = FrameGraph::CopyRecent();
+		engine::core::DeltaSample updates;
+		engine::core::DeltaProfile::Read(updates);
 		saved = engine::core::NextFrameReportPath(
 			Folder.empty() ? engine::assets::ProfileDirectory() : Folder,
 			"server",
@@ -99,7 +102,8 @@ namespace server {
 			 .Frames = &ticks,
 			 .Systems = &Systems,
 			 .Counters = &Counters,
-			 .Heap = HeapProfile::IsCompiledIn() ? &Heap : nullptr},
+			 .Heap = HeapProfile::IsCompiledIn() ? &Heap : nullptr,
+			 .Deltas = engine::core::DeltaProfile::IsEnabled() ? &updates : nullptr},
 			failure
 		);
 	}

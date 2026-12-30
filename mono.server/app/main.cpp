@@ -227,6 +227,12 @@ int main(int argc, char **argv) {
 		"Start the benchmark warm-up after a client is admitted, and serve it until it leaves"
 	);
 	arguments.Value(
+		"updates-report",
+		"PATH",
+		"Write what each tick updated, and what of it for nothing, when the run ends; JSON for .json"
+	);
+	arguments.Value("updates-after", "SECONDS", "Leave this much of the start out of it (default 5)");
+	arguments.Value(
 		"heap-report", "PATH", "Write a heap profile when the run ends, and sample while running"
 	);
 	arguments.Value(
@@ -463,6 +469,14 @@ int main(int argc, char **argv) {
 	options.BenchmarkSeconds = arguments.GetNumber("benchmark-seconds", options.BenchmarkSeconds);
 	options.BenchmarkWarmup = arguments.GetNumber("benchmark-warmup", options.BenchmarkWarmup);
 	options.BenchmarkWaitForClient = arguments.Has("benchmark-wait-for-client");
+	if (auto report = arguments.Get("updates-report")) {
+		options.UpdatesReport = std::filesystem::path(*report);
+	}
+	options.UpdatesAfter = arguments.GetNumber("updates-after", options.UpdatesAfter);
+	if (!std::isfinite(options.UpdatesAfter) || options.UpdatesAfter < 0.0) {
+		std::fprintf(stderr, "--updates-after needs a number of seconds, zero or more\n");
+		return 2;
+	}
 	if (auto report = arguments.Get("heap-report")) {
 		options.HeapReport = std::filesystem::path(*report);
 	}
@@ -471,6 +485,7 @@ int main(int argc, char **argv) {
 	options.ProfilePath = server::ProcessOutputPath(options.ProfilePath, options.ProcessIndex);
 	options.BenchmarkReport = server::ProcessOutputPath(options.BenchmarkReport, options.ProcessIndex);
 	options.HeapReport = server::ProcessOutputPath(options.HeapReport, options.ProcessIndex);
+	options.UpdatesReport = server::ProcessOutputPath(options.UpdatesReport, options.ProcessIndex);
 	options.ProfileWindowTicks =
 		static_cast<uint64_t>(std::max<int64_t>(0, arguments.GetInteger("profile-window", 0)));
 	if (auto assets = arguments.Get("override-assets-directory")) {

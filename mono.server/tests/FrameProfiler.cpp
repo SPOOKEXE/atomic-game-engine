@@ -2,6 +2,7 @@
 
 #include "ProfilerKeys.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Metrics.hpp>
@@ -41,6 +42,7 @@ namespace {
 
 	struct CollectionOff {
 		~CollectionOff() {
+			engine::core::DeltaProfile::SetEnabled(false);
 			FrameGraph::SetRecentKept(false);
 			FrameGraph::SetEnabled(false);
 			engine::core::HeapProfile::SetSamplingEnabled(false);
@@ -103,6 +105,10 @@ TEST_CASE("a server's profiler steps, collects ticks and saves all four statisti
 		profiler.AfterTick(worlds);
 	}
 	profiler.AfterHeapSample();
+	// The server switches the update profiler with it and closes its ticks.
+	engine::core::DeltaProfile::SetEnabled(true);
+	ENGINE_DELTA("profilertest.work");
+	engine::core::DeltaProfile::EndFrame();
 
 	CHECK(profiler.Statistic() == FrameStatistic::Raw);
 	profiler.Type("e");
@@ -125,6 +131,7 @@ TEST_CASE("a server's profiler steps, collects ticks and saves all four statisti
 		CHECK(report.find(heading) != std::string::npos);
 	CHECK(report.find("profiler-test-work") != std::string::npos);
 	CHECK(report.find("profiler.test.count") != std::string::npos);
+	CHECK(report.find("places updated something in 1 ticks") != std::string::npos);
 
 	// F1 typed in two halves saves a second file beside the first.
 	CHECK(saved.parent_path() == folder);

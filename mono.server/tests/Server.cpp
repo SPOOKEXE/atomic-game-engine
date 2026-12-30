@@ -1,6 +1,7 @@
 #include <engine/assets/ContentHash.hpp>
 #include <engine/control/Server.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Metrics.hpp>
@@ -222,6 +223,52 @@ TEST_CASE("server tick limit cannot produce an incomplete benchmark", "[server][
 	CHECK(summary.Failed);
 	CHECK_FALSE(std::filesystem::exists(options.BenchmarkReport));
 	host.Shutdown();
+	FrameGraph::SetEnabled(false);
+}
+
+TEST_CASE(
+	"a server reports what its ticks updated, and stops counting before it measures", "[server][updates]"
+) {
+	using engine::core::DeltaProfile;
+	const std::filesystem::path path = std::filesystem::temp_directory_path() / "atomic-server-updates.json";
+	const auto text = [&path] {
+		std::ifstream file(path);
+		return std::string{std::istreambuf_iterator<char>(file), {}};
+	};
+	std::filesystem::remove(path);
+	server::Options options;
+	options.Entities = 4;
+	options.Unpaced = true;
+	bool collected = true;
+	SECTION("in a report of its own") {
+		options.MaximumTicks = 40;
+		options.UpdatesReport = path;
+		options.UpdatesAfter = 0.0;
+		server::Server host;
+		REQUIRE(host.Initialise(options));
+		CHECK_FALSE(host.Run().Failed);
+		collected = DeltaProfile::IsEnabled();
+		host.Shutdown();
+		CHECK(collected);
+		CHECK(text().find("\"unit\": \"tick\", \"closed_frames\": 40,") != std::string::npos);
+		CHECK(text().find("\"name\": \"system.") != std::string::npos);
+	}
+	SECTION("in a benchmark, from the second half of the warm-up") {
+		if (!engine::core::HeapProfile::IsCompiledIn()) SKIP("a benchmark needs the allocator hooks");
+		options.BenchmarkReport = path;
+		options.BenchmarkWarmup = 1.0;
+		options.BenchmarkSeconds = 0.2;
+		server::Server host;
+		REQUIRE(host.Initialise(options));
+		CHECK_FALSE(host.Run().Failed);
+		collected = DeltaProfile::IsEnabled();
+		host.Shutdown();
+		CHECK_FALSE(collected);
+		CHECK(text().find("\"update_frames\": 0,") == std::string::npos);
+		CHECK(text().find("\"updates\": [\n  {\"name\": ") != std::string::npos);
+	}
+	std::filesystem::remove(path);
+	DeltaProfile::SetEnabled(false);
 	FrameGraph::SetEnabled(false);
 }
 

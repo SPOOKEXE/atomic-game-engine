@@ -87,6 +87,8 @@ ephemeral one and logs it.
   also add the shared one. `host_link` and `host_players` fail with a message when the server is not listening.
 - `--graph` and the control tool `frame_statistics` share `FrameProfiler`. Only the driver reads its keys: a child host
   has the same terminal. Reports cover this process alone.
+- `followUpdates` in `Server::Run` is the only place that switches `core::DeltaProfile`. A new reader of it adds its
+  wish there: one that switched it off for itself would take it from the others.
 
 ## Hosts in other processes
 

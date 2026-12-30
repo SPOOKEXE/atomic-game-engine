@@ -15,6 +15,7 @@
 #include <engine/control/Surface.hpp>
 #include <engine/core/BenchmarkReport.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Flags.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
@@ -1156,6 +1157,12 @@ namespace server {
 		if (!Settings.HeapReport.empty()) {
 			driver.Hosts.Arguments.emplace_back("--heap-report");
 			driver.Hosts.Arguments.emplace_back(Settings.HeapReport.string());
+		}
+		if (!Settings.UpdatesReport.empty()) {
+			driver.Hosts.Arguments.emplace_back("--updates-report");
+			driver.Hosts.Arguments.emplace_back(Settings.UpdatesReport.string());
+			driver.Hosts.Arguments.emplace_back("--updates-after");
+			driver.Hosts.Arguments.emplace_back(std::to_string(Settings.UpdatesAfter));
 		}
 		if (Settings.ProfileWindowTicks > 0) {
 			driver.Hosts.Arguments.emplace_back("--profile-window");
@@ -5152,6 +5159,23 @@ namespace server {
 			engine::core::FrameGraph::SetEnabled(true);
 			engine::core::HeapProfile::SetSamplingEnabled(true);
 		}
+		// The update profiler goes by who reads it now, and is switched here alone.
+		bool reportingUpdates = false;
+		const auto followUpdates = [&] {
+			using engine::core::DeltaProfile;
+			const double elapsed =
+				static_cast<double>(engine::core::Clock::Nanoseconds() - started) / 1'000'000'000.0;
+			const bool begins =
+				!Settings.UpdatesReport.empty() && !reportingUpdates && elapsed >= Settings.UpdatesAfter;
+			reportingUpdates = reportingUpdates || begins;
+			DeltaProfile::SetEnabled(
+				Profiler->IsRunning() || reportingUpdates || UpdatesAsked ||
+				(benchmarking && schedule.CountsUpdates())
+			);
+			// Another reader may have collected since the start, and the report leaves that out.
+			if (begins) DeltaProfile::Reset();
+		};
+		followUpdates();
 
 		while (Running && !StopRequested.load()) {
 			if (Settings.ParentProcess != 0 && engine::parallel::ParentGone()) {
@@ -5435,6 +5459,8 @@ namespace server {
 
 			engine::core::FrameGraph::EndFrame();
 			ENGINE_PROFILE_FRAME();
+			// Every world's tick has joined by here, so none is cut in two.
+			engine::core::DeltaProfile::EndFrame();
 			Profiler->AfterTick(Worlds());
 
 			// **Counted, because a partial flamegraph must not look complete.**
@@ -5475,6 +5501,8 @@ namespace server {
 					benchmark.Begin(BenchmarkState::Read(true));
 				}
 			}
+			// After the benchmark took what was counted, and before it measures.
+			followUpdates();
 
 			totalTickSeconds += spent;
 			tickMilliseconds.push_back(static_cast<float>(spent * 1000.0));
@@ -5687,6 +5715,22 @@ namespace server {
 		// on. It costs one snapshot at the end of a run that is already over,
 		// and it says nothing when nothing was counted.
 		ReportMetrics("run total");
+
+		if (!Settings.UpdatesReport.empty()) {
+			engine::core::DeltaSample updates;
+			engine::core::DeltaProfile::Read(updates);
+			std::string failure;
+			if (engine::core::WriteDeltaReport(Settings.UpdatesReport, updates, "server", "tick", failure)) {
+				ENGINE_INFO(
+					"updates of {} tick(s) written to '{}'",
+					updates.ClosedFrames,
+					Settings.UpdatesReport.string()
+				);
+			} else {
+				ENGINE_ERROR("updates report: {}", failure);
+				summary.Failed = true;
+			}
+		}
 
 		if (!Settings.HeapReport.empty()) {
 			const engine::core::HeapTotals heap = engine::core::HeapProfile::Totals();
