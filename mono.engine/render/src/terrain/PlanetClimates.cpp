@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <bit>
-#include <cstring>
 #include <span>
 #include <utility>
 
@@ -38,23 +37,35 @@ namespace engine::render {
 			return made;
 		}
 
+		// @param own How many texels a face of these is long. Where that is less than `side` each is
+		//            several of the texture, whose smaller levels then are just these.
 		bool SendFace(
 			SDL_GPUDevice *device,
 			SDL_GPUCommandBuffer *command,
 			SDL_GPUTexture *to,
 			uint32_t side,
 			uint32_t layer,
-			std::span<const scene::PlanetTexel> texels
+			std::span<const scene::PlanetTexel> texels,
+			uint32_t own
 		) {
 			SDL_GPUTransferBufferCreateInfo info{};
 			info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-			info.size = uint32_t(texels.size_bytes());
+			info.size = side * side * uint32_t(sizeof(scene::PlanetTexel));
 			SDL_GPUTransferBuffer *const staging = gpu::CreateTransferBuffer(device, &info);
 			if (staging == nullptr) return false;
 			void *const mapped = SDL_MapGPUTransferBuffer(device, staging, false);
 			SDL_GPUCopyPass *copy = nullptr;
 			if (mapped != nullptr) {
-				std::memcpy(mapped, texels.data(), texels.size_bytes());
+				const std::span out(static_cast<scene::PlanetTexel *>(mapped), size_t(side) * side);
+				const uint32_t wide = side / own;
+				for (uint32_t row = 0; row < side; ++row) {
+					const std::span line = out.subspan(size_t(row) * side, side);
+					if (row % wide != 0)
+						std::ranges::copy(out.subspan(size_t(row - 1) * side, side), line.begin());
+					else
+						for (uint32_t column = 0; column < side; ++column)
+							line[column] = texels[size_t(row / wide) * own + column / wide];
+				}
 				SDL_UnmapGPUTransferBuffer(device, staging);
 				copy = SDL_BeginGPUCopyPass(command);
 			}
@@ -67,7 +78,7 @@ namespace engine::render {
 				region.layer = layer;
 				region.w = region.h = side;
 				region.d = 1;
-				gpu::UploadTexture(copy, &from, &region, false, texels.size_bytes(), "planet climate");
+				gpu::UploadTexture(copy, &from, &region, false, info.size, "planet climate");
 				SDL_EndGPUCopyPass(copy);
 			}
 			gpu::ReleaseTransferBuffer(device, staging);
@@ -92,29 +103,42 @@ namespace engine::render {
 		}
 	}
 
+	uint32_t PlanetClimates::SideFor(const scene::PlanetGround &land, uint32_t side) {
+		const uint32_t enough = scene::PlanetPictureSide(land);
+		while (side > 1 && side % 2 == 0 && side / 2 >= enough)
+			side /= 2;
+		return side;
+	}
+
 	PlanetClimates::Work::Work(std::shared_ptr<const scene::RoundGround> of, uint32_t side)
-		: Of(std::move(of)), Lands(LandsOf(*Of)), Side(side), Texels(size_t(side) * side * 6 * Lands.size()),
-		  Scope("planet climate", parallel::TaskLane::Background, core::ProfileCategory::Terrain) {}
+		: Of(std::move(of)), Side(side),
+		  Scope("planet climate", parallel::TaskLane::Background, core::ProfileCategory::Terrain) {
+		size_t texels = 0;
+		for (const scene::PlanetGround *const land : LandsOf(*Of)) {
+			const uint32_t own = SideFor(*land, side);
+			Lands.push_back({land, own, texels});
+			texels += size_t(own) * own * 6;
+		}
+		Texels.resize(texels);
+	}
 
 	bool PlanetClimates::Step(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command, Held &held) {
 		Work &work = *held.Next;
-		const uint32_t faces = uint32_t(work.Lands.size()) * 6, rows = faces * work.Side;
+		const uint32_t faces = uint32_t(work.Lands.size()) * 6;
 		if (work.Scope.Outstanding() > 0) work.Scope.Poll();
-		while (work.Rows < rows && work.Scope.Outstanding() < MOST_TASKS) {
-			// Of one body each.
-			const uint32_t ofBody = 6 * work.Side, first = work.Rows % ofBody;
-			const uint32_t count = std::min(std::max(TASK_TEXELS / work.Side, 1u), ofBody - first);
+		while (work.Land < work.Lands.size() && work.Scope.Outstanding() < MOST_TASKS) {
+			const Work::Painted &land = work.Lands[work.Land];
+			const uint32_t count = std::min(std::max(TASK_TEXELS / land.Side, 1u), 6 * land.Side - work.Rows);
 			const std::span<scene::PlanetTexel> out =
-				std::span(work.Texels).subspan(size_t(work.Rows) * work.Side, size_t(count) * work.Side);
-			work.Scope.Start(
-				"paint planet climate",
-				[land = work.Lands[work.Rows / ofBody], side = work.Side, first, out] {
-					scene::PaintPlanetPicture(*land, side, first, out);
-				}
-			);
+				std::span(work.Texels)
+					.subspan(land.First + size_t(work.Rows) * land.Side, size_t(count) * land.Side);
+			work.Scope.Start("paint planet climate", [land, first = work.Rows, out] {
+				scene::PaintPlanetPicture(*land.Ground, land.Side, first, out);
+			});
 			work.Rows += count;
+			if (work.Rows == 6 * land.Side) work.Rows = 0, ++work.Land;
 		}
-		if (work.Rows < rows || work.Scope.Outstanding() > 0) return false;
+		if (work.Land < work.Lands.size() || work.Scope.Outstanding() > 0) return false;
 		if (work.Cubes == nullptr) {
 			work.Cubes = MakeCubes(device, work.Side, faces / 6);
 			held.Refused = work.Cubes == nullptr;
@@ -123,16 +147,14 @@ namespace engine::render {
 		// Four megabytes a frame at most.
 		const size_t face = size_t(work.Side) * work.Side;
 		for (size_t sent = 0; work.Faces < faces && (sent == 0 || sent + face <= (1u << 20));
-			 sent += face, ++work.Faces)
-			if (!SendFace(
-					device,
-					command,
-					work.Cubes,
-					work.Side,
-					work.Faces,
-					std::span(work.Texels).subspan(work.Faces * face, face)
-				))
+			 sent += face, ++work.Faces) {
+			const Work::Painted &land = work.Lands[work.Faces / 6];
+			const size_t own = size_t(land.Side) * land.Side;
+			const std::span<const scene::PlanetTexel> texels =
+				std::span(work.Texels).subspan(land.First + work.Faces % 6 * own, own);
+			if (!SendFace(device, command, work.Cubes, work.Side, work.Faces, texels, land.Side))
 				return false;
+		}
 		if (work.Faces < faces) return false;
 		SDL_GenerateMipmapsForGPUTexture(command, work.Cubes);
 		return true;
@@ -148,7 +170,7 @@ namespace engine::render {
 			None = MakeCubes(device, 1, 1);
 			constexpr scene::PlanetTexel GREY{};
 			for (uint32_t face = 0; None != nullptr && face < 6; ++face)
-				SendFace(device, command, None, 1, face, {&GREY, 1});
+				SendFace(device, command, None, 1, face, {&GREY, 1}, 1);
 		}
 		if (round == nullptr || LandsOf(*round).empty()) return {None, 0, false};
 		ENGINE_PROFILE_CAT("planet climates", core::ProfileCategory::Render);

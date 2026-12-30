@@ -232,10 +232,15 @@ float TerrainUnderTrees(vec3 at, vec3 place, float least, float width) {
 const float TERRAIN_WAVER = 8.0; // `PLANET_PICTURE_WAVER`
 #ifdef TERRAIN_CLIMATES
 layout(set = 2, binding = TERRAIN_CLIMATES) uniform samplerCubeArray terrainClimates;
+// The level of a picture for ground that goes `width` radii from pixel to pixel. A body whose own picture is the
+// smaller one, `texels` for a radius, has that in a smaller level.
+float TerrainClimateLevel(float width, float texels) {
+	return log2(max(width, 1.0 / texels) * 0.5 * float(textureSize(terrainClimates, 0).x));
+}
 // Moisture, rock and the waver from 0 to 1.
 vec3 TerrainClimateFound(vec3 way, vec4 air, float radius, float width) {
 	if (air.z < 0.0) return vec3(air.z < -1.5 ? 0.0 : 0.5, 0.5, 128.0 / 255.0);
-	vec3 found = textureLod(terrainClimates, vec4(way, air.z), log2(max(width * abs(air.w) / radius, 1.0))).rgb;
+	vec3 found = textureLod(terrainClimates, vec4(way, air.z), TerrainClimateLevel(width / radius, abs(air.w))).rgb;
 	return air.w < 0.0 ? vec3(0.0, found.y, 128.0 / 255.0) : found;
 }
 // What wide patches do to the colour of the ground. `lean` is that for land, warm here and cold there. The dust of
@@ -256,13 +261,13 @@ vec3 TerrainRelief(vec3 at, vec3 normal, vec3 placeX, vec3 placeY) {
 	int body = TerrainBodyAt(at);
 	vec4 air = TERRAIN_AIR(body);
 	if (air.w >= 0.0 || air.z < 0.0) return normal;
-	float texels = sqrt(length(placeX) * length(placeY)) * -air.w / TERRAIN_BODY(body).w;
-	float share = smoothstep(0.05, 0.25, texels);
+	float width = sqrt(length(placeX) * length(placeY)) / TERRAIN_BODY(body).w;
+	float share = smoothstep(0.05, 0.25, width * -air.w);
 	if (share <= 0.0) return normal;
 	// As `PlanetEastOf` has them.
 	vec3 way = TerrainUp(at), east = vec3(way.z, 0.0, -way.x);
 	east = dot(east, east) < 1e-12 ? vec3(1.0, 0.0, 0.0) : normalize(east);
-	vec2 slope = (textureLod(terrainClimates, vec4(way, air.z), log2(max(texels, 1.0))).rb * 255.0 - 128.0) / 127.0 *
+	vec2 slope = (textureLod(terrainClimates, vec4(way, air.z), TerrainClimateLevel(width, -air.w)).rb * 255.0 - 128.0) / 127.0 *
 		TERRAIN_STEEPEST;
 	return normalize(mix(normal, normalize(way - east * slope.x - cross(way, east) * slope.y), share));
 }

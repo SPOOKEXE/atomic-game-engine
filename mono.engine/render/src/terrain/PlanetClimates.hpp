@@ -36,6 +36,9 @@ namespace engine::render {
 			SDL_GPUCommandBuffer *command,
 			const std::shared_ptr<const scene::RoundGround> &round,
 			uint64_t frame);
+		// How many texels of a picture `side` wide a face of one land really is, which has no finer
+		// ones to show.
+		static uint32_t SideFor(const scene::PlanetGround &land, uint32_t side);
 		// Lets go of the pictures that nobody asked for in `kept` frames.
 		void Sweep(SDL_GPUDevice *device, uint64_t frame, uint64_t kept);
 		void Release(SDL_GPUDevice *device);
@@ -45,11 +48,18 @@ namespace engine::render {
 		struct Work {
 			explicit Work(std::shared_ptr<const scene::RoundGround> of, uint32_t side);
 			std::shared_ptr<const scene::RoundGround> Of;
-			// Those of its lands that are painted.
-			std::vector<const scene::PlanetGround *> Lands;
+			// Those of its lands that are painted, no finer than each has something to show.
+			struct Painted {
+				const scene::PlanetGround *Ground = nullptr;
+				uint32_t Side = 0;
+				size_t First = 0;
+			};
+			std::vector<Painted> Lands;
 			uint32_t Side = 0;
 			std::vector<scene::PlanetTexel> Texels;
-			// Rows handed out, faces sent, and what they were sent to.
+			// The land whose rows are handed out and how many of them are, faces sent, and what they
+			// were sent to.
+			size_t Land = 0;
 			uint32_t Rows = 0, Faces = 0;
 			SDL_GPUTexture *Cubes = nullptr;
 			// Last, so that its tasks end before what they write to.

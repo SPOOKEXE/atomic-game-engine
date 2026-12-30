@@ -544,7 +544,8 @@ namespace engine::render {
 					planet.Temperature,
 					planet.SeaLevel,
 					climates != 0 || picture < 0.0f ? picture : -1.0f,
-					float(climates) * (scene::PlanetPictureHasRelief(*of.Land) ? -0.5f : 0.5f)
+					float(PlanetClimates::SideFor(*of.Land, climates)) *
+						(scene::PlanetPictureHasRelief(*of.Land) ? -0.5f : 0.5f)
 				};
 			}
 		}
