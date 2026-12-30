@@ -11,7 +11,7 @@ local Bear: Kinds.Species = {
 	Name = "Boreal Bear",
 	Rig = "Legs",
 	Way = "Herd",
-	PerKm2 = 7,
+	PerKm2 = 22,
 	Count = { 1, 3 },
 	Spread = 6,
 	Roam = 120,
@@ -26,7 +26,7 @@ local Bear: Kinds.Species = {
 	Feeding = 0.65,
 	Lying = 0.2,
 	Shy = 14,
-	Reach = 380,
+	Reach = 320,
 	Slope = 32,
 	Wade = 0.6,
 	Variants = { { Share = 0.4, Size = 1.12 }, { Share = 0.3 }, { Share = 0.3, Size = 0.5 } },
@@ -37,9 +37,9 @@ local Bear: Kinds.Species = {
 			if part == "Eye" then
 				return c(0.014, 0.008, 0.005)
 			end
-			local dark = if variant == 2 then c(0.080, 0.042, 0.022) else c(0.042, 0.023, 0.014)
-			local coat = if variant == 2 then c(0.205, 0.115, 0.056) elseif variant == 1 then c(0.105, 0.055, 0.028) else c(0.090, 0.048, 0.026)
-			local tips = if variant == 2 then c(0.36, 0.245, 0.135) else c(0.235, 0.150, 0.082)
+			local dark = if variant == 2 then c(0.064, 0.038, 0.023) else c(0.034, 0.021, 0.014)
+			local coat = if variant == 2 then c(0.160, 0.098, 0.055) elseif variant == 1 then c(0.080, 0.047, 0.027) else c(0.072, 0.042, 0.025)
+			local tips = if variant == 2 then c(0.33, 0.245, 0.150) else c(0.200, 0.138, 0.084)
 			if part == "Ear" then
 				return coat:Lerp(dark, soft(0.2, -0.5, out.Z) * 0.8)
 			elseif part == "Tail" then
@@ -61,9 +61,9 @@ local Bear: Kinds.Species = {
 			if p.Z < -0.66 then
 				-- The face is lighter towards the muzzle, dark round the eyes, and the nose black.
 				colour = colour:Lerp(tips:Lerp(coat, 0.35), soft(-0.86, -1.0, p.Z) * 0.75)
-				local eye = (Vector3.new(math.abs(p.X), p.Y, p.Z) - Vector3.new(0.086, 0.850, -0.925)).Magnitude
+				local eye = (Vector3.new(math.abs(p.X), p.Y, p.Z) - Vector3.new(0.094, 0.842, -0.940)).Magnitude
 				colour = colour:Lerp(dark, soft(0.075, 0.03, eye) * 0.75)
-				colour = colour:Lerp(c(0.012, 0.010, 0.010), soft(-1.082, -1.096, p.Z) * soft(-0.8, -0.35, out.Y))
+				colour = colour:Lerp(c(0.012, 0.010, 0.010), soft(-1.082, -1.096, if variant == 3 then p.Z - 0.045 else p.Z) * soft(-0.8, -0.35, out.Y))
 			end
 			return colour
 		end,
@@ -71,12 +71,12 @@ local Bear: Kinds.Species = {
 	Build = function(body: any, level: number, variant: number)
 		-- A cub has a shorter face on a larger head, and no hump to speak of.
 		local cub = variant == 3
-		local short, big, hump = if cub then 0.06 else 0, if cub then 1.18 else 1, if cub then 0.82 else 1
+		local short, big, hump = if cub then 0.045 else 0, if cub then 1.07 else 1, if cub then 0.82 else 1
 		local rows = {
-			{ -1.112 + short, 0.738, 0.026 * big, 0.020 * big, 0.022 * big },
-			{ -1.090 + short, 0.734, 0.052 * big, 0.042 * big, 0.052 * big },
-			{ -1.020 + short, 0.742, 0.072 * big, 0.058 * big, 0.088 * big },
-			{ -0.955 + short * 0.6, 0.766, 0.092 * big, 0.076 * big, 0.110 * big },
+			{ -1.112 + short, 0.738, 0.026, 0.020, 0.022 },
+			{ -1.090 + short, 0.734, 0.052, 0.042, 0.052 },
+			{ -1.020 + short * 0.7, 0.744, 0.072, 0.058, 0.088 },
+			{ -0.955 + short * 0.25, 0.766, 0.092, 0.076, 0.110 },
 			{ -0.890, 0.812, 0.148 * big, 0.118 * big, 0.142 * big },
 			{ -0.790, 0.830, 0.190 * big, 0.136 * big, 0.172 * big },
 			{ -0.670, 0.805, 0.196, 0.172, 0.210 },
@@ -133,7 +133,7 @@ local Bear: Kinds.Species = {
 		end
 		local lift = Vector3.new(big, if cub then 1.02 else 1, 1)
 		body.Ears({ Foot = Vector3.new(0.112, 0.880, -0.765) * lift, Tip = Vector3.new(0.168, 1.000, -0.760) * lift, Wide = 0.072, Thick = 0.028, Flick = 0.4 })
-		body.Eyes({ At = Vector3.new(0.082, 0.846, -0.932) * Vector3.new(big, 1, 1), Radius = 0.0145 })
+		body.Eyes({ At = Vector3.new(0.092, 0.838, -0.948) * Vector3.new(big, 1, 1), Radius = 0.0165 })
 	end,
 }
 

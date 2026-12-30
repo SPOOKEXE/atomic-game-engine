@@ -8,16 +8,16 @@ local Tools = require(script.Parent.Tools)
 local c, soft = Color3.new, Tools.Soft
 
 -- For the grey, the black and the pale one: guard hairs of the back, flank, legs and face, belly and cheeks.
-local BACK = { c(0.050, 0.044, 0.039), c(0.016, 0.015, 0.015), c(0.30, 0.255, 0.20) }
-local FLANK = { c(0.185, 0.155, 0.118), c(0.045, 0.040, 0.037), c(0.47, 0.42, 0.345) }
-local LEGS = { c(0.245, 0.175, 0.105), c(0.050, 0.043, 0.038), c(0.50, 0.44, 0.35) }
+local BACK = { c(0.066, 0.061, 0.057), c(0.016, 0.015, 0.015), c(0.30, 0.255, 0.20) }
+local FLANK = { c(0.250, 0.225, 0.190), c(0.045, 0.040, 0.037), c(0.47, 0.42, 0.345) }
+local LEGS = { c(0.300, 0.230, 0.155), c(0.050, 0.043, 0.038), c(0.50, 0.44, 0.35) }
 local PALE = { c(0.46, 0.415, 0.345), c(0.125, 0.110, 0.095), c(0.62, 0.58, 0.51) }
 
 local Wolf: Kinds.Species = {
 	Name = "Boreal Wolf",
 	Rig = "Legs",
 	Way = "Herd",
-	PerKm2 = 6,
+	PerKm2 = 14,
 	Count = { 4, 7 },
 	Spread = 9,
 	Roam = 160,
@@ -32,7 +32,7 @@ local Wolf: Kinds.Species = {
 	Feeding = 0.3,
 	Lying = 0.3,
 	Shy = 24,
-	Reach = 320,
+	Reach = 280,
 	Slope = 32,
 	Wade = 0.3,
 	Variants = { { Share = 0.62 }, { Share = 0.2 }, { Share = 0.18, Size = 0.94 } },

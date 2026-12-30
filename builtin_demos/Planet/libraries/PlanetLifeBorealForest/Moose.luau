@@ -36,7 +36,7 @@ local Moose: Kinds.Species = {
 	Name = "Boreal Moose",
 	Rig = "Legs",
 	Way = "Herd",
-	PerKm2 = 16,
+	PerKm2 = 58,
 	Count = { 1, 3 },
 	Spread = 12,
 	Roam = 90,
@@ -51,7 +51,7 @@ local Moose: Kinds.Species = {
 	Feeding = 0.65,
 	Lying = 0.2,
 	Shy = 20,
-	Reach = 400,
+	Reach = 320,
 	Slope = 26,
 	Wade = 0.9,
 	Variants = { { Share = 0.4 }, { Share = 0.4, Size = 0.9 }, { Share = 0.2, Size = 0.55 } },
@@ -66,8 +66,8 @@ local Moose: Kinds.Species = {
 			end
 			local calf = variant == 3
 			local dark = if calf then c(0.20, 0.095, 0.042) else c(0.048, 0.031, 0.021)
-			local warm = if calf then c(0.27, 0.14, 0.065) elseif variant == 2 then c(0.115, 0.072, 0.045) else c(0.088, 0.053, 0.032)
-			local pale = if calf then c(0.32, 0.20, 0.12) else c(0.27, 0.225, 0.17)
+			local warm = if calf then c(0.27, 0.14, 0.065) elseif variant == 2 then c(0.135, 0.088, 0.057) else c(0.112, 0.070, 0.044)
+			local pale = if calf then c(0.32, 0.20, 0.12) else c(0.31, 0.265, 0.205)
 			if part == "Leg" then
 				-- Dark thighs, and long stockings of pale grey.
 				local colour = Tools.Locks(dark:Lerp(warm, soft(-0.2, 0.65, out.Y)), p, 0.22, 0.55)
@@ -82,7 +82,7 @@ local Moose: Kinds.Species = {
 			-- Nearly black on belly and shoulder, browner along the back, grizzled over the hump.
 			local colour = dark:Lerp(warm, soft(-0.2, 0.65, out.Y))
 			local hump = soft(0.25, -0.1, p.Z) * soft(-0.95, -0.5, p.Z) * soft(0.3, 0.9, out.Y)
-			colour = colour:Lerp(c(0.17, 0.125, 0.085), hump * (if calf then 0.15 else 0.4))
+			colour = colour:Lerp(c(0.21, 0.16, 0.11), hump * (if calf then 0.15 else 0.4))
 			colour = colour:Lerp(pale, soft(-0.7, -0.95, out.Y) * soft(0.25, 0.6, p.Z) * 0.6)
 			colour = Tools.Locks(colour, p, 0.22, 0.55)
 			if part == "Lock" then
