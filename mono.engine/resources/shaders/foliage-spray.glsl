@@ -175,13 +175,13 @@ FoliageLeaflet FoliageFineSprayAt(vec2 uv, float spray) {
 
 // What needles cover of one twig, `along` it and `off` to one side. The needles lean toward its tip and are shorter
 // there. `count` is how many a spray's length has room for, and `apart` how far twigs, in x, and needles, in y, are
-// still wider than a pixel: without needles a twig is a strip that covers as much, and without twigs all of it is a
-// narrow leaf.
+// still wider than a pixel: without needles a twig is a spike that covers as much, `wide` at its foot to each side, and
+// without twigs all of it is a narrow leaf. A strip with a blunt end would make the spray the leaf of a fern.
 const float FOLIAGE_NEEDLE_REACH = 0.047;
-const float FOLIAGE_NEEDLE_NARROW = 0.66;
-bool FoliageTwigCovers(float along, float off, float far, vec2 apart, float count, float twig, float spray) {
+const float FOLIAGE_NEEDLE_NARROW = 0.62;
+bool FoliageTwigCovers(float along, float off, float far, vec2 apart, float wide, float count, float twig, float spray) {
 	float reach = FOLIAGE_NEEDLE_REACH * sqrt(clamp((far + FOLIAGE_NEEDLE_REACH * 0.6 - along) / (FOLIAGE_NEEDLE_REACH * 2.2), 0.0, 1.0));
-	if (apart.y <= 0.5) return along > 0.0 && along < far * mix(FOLIAGE_NEEDLE_NARROW, 1.0, apart.x) && off < mix(0.054, reach * 0.62, apart.x);
+	if (apart.y <= 0.5) return along > 0.0 && along < far * mix(FOLIAGE_NEEDLE_NARROW, 1.0, apart.x) && off < wide * mix(1.0, 1.05 * (1.0 - along / far), apart.x);
 	float foot = along - off * 0.8, needle = floor(foot * count);
 	float beside = abs(foot * count - needle - 0.5);
 	return foot > 0.0 && foot < far && beside < 0.47 * (1.0 - 0.62 * off / FOLIAGE_NEEDLE_REACH) && off < reach * (0.66 + 0.34 * FoliageLeafDraws(needle, twig, spray).x);
@@ -190,16 +190,18 @@ bool FoliageTwigCovers(float along, float off, float far, vec2 apart, float coun
 // The end of a fir's branch: a twig with eight smaller ones at each side, and needles on all of them. It counts in
 // lengths of the spray, which is about twice as long as wide.
 FoliageLeaflet FoliageNeedlesAt(vec2 uv, float spray) {
-	const float TWIGS = 8.0, WIDTH = 0.55, RISE = 0.62, SINE = 0.85;
+	const float WIDTH = 0.55, RISE = 0.62, SINE = 0.85;
 	vec2 wide = fwidth(uv);
 	float pixel = max(wide.x * WIDTH, wide.y), side = uv.x < 0.5 ? 0.0 : 1.0, out_ = abs(uv.x - 0.5) * WIDTH;
 	// Needles get fewer and wider with the distance, or a twig would lose its ragged edge three metres off. Each spray
 	// does so at a distance of its own.
 	float halved = clamp(ceil(log2(max(pixel * 170.0, 1e-3)) - FoliageLeafDraws(3.0, 0.0, spray).x), 0.0, 2.0);
 	float count = 64.0 * exp2(-halved);
-	vec2 apart = vec2(1.0 - smoothstep(0.35, 0.9, pixel * TWIGS * (1.0 + RISE)), 1.0 - smoothstep(0.4, 0.9, pixel * count));
-	float up = (uv.y - out_ * RISE) * TWIGS + 0.25 - 0.5 * side, twig = floor(up);
-	float foot = (twig + 0.25 + 0.5 * side) / TWIGS, above = (up - twig - 0.5) / TWIGS;
+	// Twigs do too, once, when their needles are gone.
+	float twigs = pixel * 17.0 < 0.7 + 0.6 * FoliageLeafDraws(5.0, 0.0, spray).x ? 8.0 : 4.0, foothold = 0.5 * SINE / twigs;
+	vec2 apart = vec2(1.0 - smoothstep(0.55, 1.1, pixel * twigs * (1.0 + RISE)), 1.0 - smoothstep(0.4, 0.9, pixel * count));
+	float up = (uv.y - out_ * RISE) * twigs + 0.25 - 0.5 * side, twig = floor(up);
+	float foot = (twig + 0.25 + 0.5 * side) / twigs, above = (up - twig - 0.5) / twigs;
 	FoliageLeaflet found;
 	found.Own = FoliageLeafDraws(twig, side, spray);
 	found.Uv = vec2(0.675, 0.55);
@@ -210,8 +212,8 @@ FoliageLeaflet FoliageNeedlesAt(vec2 uv, float spray) {
 	float far = max(room, 0.0) * WIDTH * 0.5 / SINE * (0.7 + 0.3 * found.Own.x);
 	float along = out_ / SINE + above * RISE * SINE, off = abs(above) * SINE;
 	bool grows = foot > 0.02 && foot < 0.94;
-	found.Covered = grows && FoliageTwigCovers(along, off, far, apart, count, twig * 2.0 + side + 3.0, spray);
-	if (FoliageTwigCovers(uv.y, out_, 0.9, apart, count, side + 1.0, spray) && (apart.y > 0.5 || out_ < 0.054 * apart.x)) found.Covered = true;
+	found.Covered = grows && FoliageTwigCovers(along, off, far, apart, foothold, count, twig * 2.0 + side + 3.0, spray);
+	if (FoliageTwigCovers(uv.y, out_, 0.9, apart, foothold, count, side + 1.0, spray) && (apart.y > 0.5 || out_ < foothold * apart.x)) found.Covered = true;
 	found.Twig = apart.x > 0.5 && ((out_ < 0.0045 && uv.y < 0.86) || (grows && off < 0.003 && along < far * 0.8));
 	found.Covered = found.Covered || found.Twig;
 	return found;

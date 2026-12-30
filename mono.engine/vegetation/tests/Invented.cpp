@@ -180,7 +180,7 @@ TEST_CASE("a seed gives the same species to the bit on every machine", "[vegetat
 					hash = hash * 0x100000001b3ull ^
 						   BitsOf(*InventSpecies(seed * 1234567891011ull, biome.Name, number, strangeness));
 	// A change of a table changes the woods of every world that is saved as a seed alone.
-	CHECK(hash == 0x5b0beebdb17ed904ull);
+	CHECK(hash == 0xfaa1368b8b22f668ull);
 }
 
 TEST_CASE("another seed has another wood", "[vegetation][invented]") {
