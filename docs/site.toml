@@ -96,6 +96,7 @@ pages = [
 	{ file = "docs/engine/SUN_SHADOWS.md" },
 	{ file = "docs/engine/LIGHT_SCATTERING.md" },
 	{ file = "docs/engine/FOG.md" },
+	{ file = "docs/engine/SKY_FROM_SPACE.md" },
 	{ file = "docs/engine/RENDER_CAMERAS.md" },
 	{ file = "docs/engine/VIEW_MODES.md" },
 	{ file = "docs/engine/HLOD.md" },

@@ -1,0 +1,106 @@
+# The sky of a planet
+
+A world with a `TerrainPlanet` has the sky of its nearest planet. It is blue by day, red where
+the sun is low, black where the air ends, and from space it is a thin blue edge round the ball.
+There is nothing to switch on: the planet's `Position`, `Radius` and `HasAir` say the rest.
+
+| What you want | Set |
+|---|---|
+| Air like the Earth's | Nothing. `HasAir` is on in a new `TerrainPlanet`. |
+| A moon: a black sky by day, hard shadows, stars at noon | `HasAir = false` |
+| Thicker or thinner air | `Atmosphere.Density` |
+| Haze that glows round a low sun | `Atmosphere.Haze`, `Atmosphere.Glare` |
+| Another planet's air | `AtmosphereProcedural.Shader`: `Thin`, `Mars`, `Alien` |
+| Stars | A `StarsEffect` under `Lighting` |
+| A picture of space behind it all | A `SkyboxTextures`, or a `SkyboxCompute` with `Shader = Nebula` |
+
+```luau
+local planet = Instance.new("TerrainPlanet")
+planet.Position = Vector3.new(0, -300000, 0)
+planet.Radius = 300000
+planet.HasAir = true
+planet.Parent = workspace.Terrain
+
+local air = Instance.new("AtmosphereProcedural")
+air.Shader = Enum.AtmosphereProceduralShader.Earth
+air.Samples = 12
+air.Parent = game:GetService("Lighting")
+```
+
+`Lighting` still turns the sun. As the planet is round, the same sun stands high over one side,
+low over another, and shines on nothing at the far one.
+
+## The numbers of the air
+
+The air comes from the first `Atmosphere` and the first `AtmosphereProcedural` under `Lighting`.
+Without them it is the Earth's.
+
+| Property | Round a planet |
+|---|---|
+| `Atmosphere.Density` | How much air there is. The usual 0.395 is the Earth's. |
+| `Atmosphere.Haze` | More haze: at 1 twice as much, at 10 eleven times. |
+| `Atmosphere.Glare` | How closely the glow keeps to the sun. |
+| `Atmosphere.Color`, `Decay` | What the air scatters, and what it takes away. |
+| `AtmosphereProcedural.Rayleigh`, `Mie` | How much gas, and how much haze. |
+| `PlanetRadius`, `AtmosphereHeight` | The planet whose air this is. See below. |
+| `Samples` | Steps along each ray, 1 to 64. More are smoother at the line between day and night. |
+| `Atmosphere.Offset` | Nothing. |
+
+The Earth's air reaches up 100 km. On a planet of 300 km radius that would be a third of the
+ball. So the air of a body smaller than `PlanetRadius` is lower by the root of the two radii, and
+as much denser: the sky over a head on the ground stays the same, and from space the edge is thin.
+With the usual `PlanetRadius`, air ends 21.7 km over a planet of 300 km radius. Set `PlanetRadius` to the
+planet's own radius for air of full height.
+
+`AtmosphereProcedural.ProceduralEnabled = false` takes the air away as `HasAir = false` does.
+
+## What the sky lights
+
+- **The sun** on any surface, plant, particle and ray is reddened by the air it came through, and
+  goes out where the planet stands before it. That makes the line of dusk on the ground.
+- **`OutdoorAmbient`** is what the sky gives at noon on the Earth. Elsewhere surfaces get their
+  share of it: less and bluer at dusk, none by night, none without air.
+- **`Ambient`** is the same everywhere, by night and in space as well. Keep it near black on a planet, or the
+  night side glows.
+- **Reflections** without a mirror follow the eye: its height, and the sun over its own horizon.
+- **Distance**: the air lies before all that is drawn, in mirrors, doorways and through glass too. A `FogEffect`
+  comes on top of it.
+
+Moonlight and starlight do not exist. Light the night yourself.
+
+## What it does not do yet
+
+- One planet has its air at a time, the nearest. Another in the same sky is a ball without.
+- A `CloudCompute` and `WeatherCompute` clouds are for flat worlds. The cloud dome is not drawn round a planet.
+- A `WaterBody` lies level along +Y and takes its light so. In a mirror it has no air before it.
+- The exposure does not change by itself. Space at noon is as bright as the ground.
+- A world without a `TerrainPlanet` has the sky it always had, and does not read `PlanetRadius`,
+  `AtmosphereHeight` and `Samples`.
+
+## In a shader
+
+An authored surface gets sun, skylight and air by itself. A shader of the engine that takes up,
+height or sunlight asks these, and all of them give the flat answer in a flat world:
+
+| You want | Call | In |
+|---|---|---|
+| Up at a place | `PlaceUp(world)` | `engine-place.glsl` |
+| Metres over the planet's zero | `PlaceAltitude(world)` | `engine-place.glsl` |
+| A direction as if up were +Y | `PlaceFacing(way, world)` | `engine-place.glsl` |
+| How much a surface faces up | `FacesUp(normal, world)` | `engine-place.glsl` |
+| What is left of the sun | `SunThroughAir(world)` | `engine-air.glsl` |
+| The share of the sky's light | `SkyOverPlace(world)` | `engine-air.glsl` |
+| The air on a way | `AirMarch(up, altitude, way, far, steps)` | `engine-air.glsl` |
+| The same without the pass's data | `UpBeside`, `AltitudeBeside`, `BallAlong` | `engine-round.glsl` |
+
+Never take `world.y` for a height or `normal.y` for a slope. Never write
+`length(world - middle) - radius`: on a big planet that is wrong by half a metre.
+
+The data is made once for each eye by `PlaceRowsOf` in `render/src/sky/AirModel.cpp`, so a mirror
+and a doorway have their own. A pass gets it with the uniforms of its lights.
+
+The model is that of Sébastien Hillaire,
+[A Scalable and Production Ready Sky and Atmosphere Rendering Technique](https://sebh.github.io/publications/egsr2020.pdf),
+2020: gas, haze and ozone, one scattering followed along the ray, and all later ones from a table.
+Where the paper looks up how much sunlight is left, a formula stands here, so any shader can ask
+without another picture bound.

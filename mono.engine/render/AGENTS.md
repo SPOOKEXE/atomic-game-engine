@@ -273,6 +273,21 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   which alone knows the colour of a run. With no coloured glass in view there is no pass, and white glass has to
   stay the same to the byte: `GlassColourGpu.cpp` holds that and the colours against the rays.
 
+## Up, height and the air of a planet
+
+- Up is +Y only in a flat world. A shader asks `engine-place.glsl` for up and height and
+  `engine-air.glsl` for what is left of the sun and the sky. Both give the flat answer to the bit
+  where the world has no `TerrainPlanet`.
+- `PlaceRowsOf` (`sky/AirModel.hpp`) makes the numbers for one eye. Whoever draws from another
+  eye, as a mirror, a doorway and a capture do, holds a `PictureFrom` while it records.
+- `WorldLighting::Direct` and `OutdoorAmbient` are the light above the air. Multiply by
+  `SunThroughAir` and `SkyOverPlace` at the surface, or once by `LightingHere` where a whole
+  picture has one place. Doing both darkens it twice.
+- The sky pass lays the air over all that has a depth. What is drawn after it, or into a picture that has
+  no such pass, does so itself: `ThroughAir`, with rows from `PlaceRows::WithAirBefore`.
+- The formulas are written twice, in `engine-air.glsl` and `AirModel.cpp`, and
+  `engine.render.planetair` and `engine.render.planetsky` hold both against plain sums.
+
 ## The sun's wide maps
 
 - The far, the middle and the outer map stay in `BeamTexture` from frame to frame, and

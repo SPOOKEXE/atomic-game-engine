@@ -17,6 +17,7 @@ so server, client and shader read the same values. Units are metres and m/s.
 | A sky from six pictures | `SkyboxTextures` | `Front`, `Back`, `Left`, `Right`, `Up`, `Down` content ids. |
 | Air over distance | `Atmosphere` | `Density` 0 to 1 (0.395), `Offset` -1 to 1, `Haze` and `Glare` 0 to 10, `Color`, `Decay`. |
 | Physical scattering | `AtmosphereProcedural` (an `AtmosphereComponent`) | `Shader` = `Earth`, `Thin`, `Mars`, `Alien`. `Rayleigh`, `Mie`, `PlanetRadius`, `AtmosphereHeight`, `Samples`, `ProceduralEnabled`. |
+| The sky of a planet, its dusk and its look from space | A `TerrainPlanet` with `HasAir`; without it a black sky by day | [SKY_FROM_SPACE.md](../../docs/engine/SKY_FROM_SPACE.md) |
 | Plain fog | `FogEffect` | See `atomic-rendering`. |
 | A cloud layer | `CloudCompute` | [clouds](references/clouds.md). |
 | Cloud shadows on the ground | `CloudCompute.Shadow*` | [clouds](references/clouds.md). |
@@ -41,6 +42,9 @@ so server, client and shader read the same values. Units are metres and m/s.
   disabled; a vortex also outside a `WeatherCompute`.
 - `CloudShadows` as an instance is retired. Use the `Shadow*` properties on the cloud.
 - A `Path Traced` frame draws no cloud shadows.
+- In a world with a `TerrainPlanet` the planet's air is the sky: `SkyboxCompute` counts only as
+  `Nebula`, behind the air, and no `CloudCompute` is drawn. Keep `Lighting.Ambient` near black, or the
+  night side glows.
 
 ## Demo code, not engine API
 
