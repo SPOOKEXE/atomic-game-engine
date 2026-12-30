@@ -1139,6 +1139,43 @@ namespace engine::render {
 		const auto colours = [&](const CaptureBlendSlot &slot) {
 			return EyeTint::Colours(*State, slot.Slot, slot.Source);
 		};
+		// Draws the particles, beams and trails as `eye` sees them in an open picture.
+		const auto drawFloating =
+			[&](SDL_GPURenderPass *pass, const glm::mat4 &viewProjection, const core::Vector3 &eye) {
+				// Quads turn to the picture's own right and up, which no clip plane moves.
+				const glm::mat4 rows = glm::transpose(viewProjection);
+				const glm::vec3 right = glm::normalize(glm::vec3(rows[0]));
+				const glm::vec3 up = glm::normalize(glm::vec3(rows[1]));
+				const core::CFrame frame =
+					core::CFrame::FromMatrix(eye, {right.x, right.y, right.z}, {up.x, up.y, up.z});
+				scene::Viewer seen = Input.VisibilityViewer;
+				seen.Position = eye;
+				if (Prepared.ParticleCount > 0)
+					Result.DrawCalls += State->DrawParticles(
+						Live.Command,
+						pass,
+						viewProjection,
+						frame,
+						seen,
+						Result.Triangles,
+						Result.ParticlesDrawn,
+						Result.Culled,
+						Prepared.SceneLights,
+						WorldColourTarget::Hdr
+					);
+				if (Prepared.RibbonCount > 0)
+					Result.DrawCalls += State->DrawRibbons(
+						Live.Command,
+						pass,
+						viewProjection,
+						frame,
+						seen,
+						Input.RibbonRuns,
+						Input.Source->RibbonFaces,
+						Result.Triangles,
+						WorldColourTarget::Hdr
+					);
+			};
 		// Draws the rows left in `blendOrder`, in that order, as `eye` sees them in an open picture
 		// of `size` pixels. None for one that lies over another, which has the sky.
 		const auto drawBlended = [&](SDL_GPURenderPass *pass,
@@ -1147,10 +1184,12 @@ namespace engine::render {
 									 const glm::mat4 &viewProjection,
 									 const core::Vector3 &eye,
 									 const glm::uvec2 &size) {
-			if (blendOrder.empty()) return;
+			// A picture over another has these from the one below it.
+			const bool floating = size.x > 0 && (Prepared.ParticleCount > 0 || Prepared.RibbonCount > 0);
+			if (blendOrder.empty() && !floating) return;
 			// The lens puts the sky where a picture has nothing, and would know nothing of the
-			// glass before it.
-			if (size.x > 0 && std::ranges::any_of(blendOrder, colours)) {
+			// glass, or of the particles, before it.
+			if (floating || (size.x > 0 && std::ranges::any_of(blendOrder, colours))) {
 				DrawCaptureSky(pass, environment, viewProjection, eye, size.x, size.y);
 				PrimeScenePass(pass, Prepared.SceneLights, WorldColourTarget::Hdr, State->ActiveFormats);
 			}
@@ -1188,6 +1227,7 @@ namespace engine::render {
 				);
 				order += count;
 			}
+			if (floating) drawFloating(pass, viewProjection, eye);
 		};
 		uint64_t capturedTexels = 0;
 		std::array<std::array<WormholeCube *, 2>, MAX_LIVE_WORMHOLE_PAIRS> cubes{};
