@@ -228,6 +228,12 @@ local function linear(colour: Color3): Color3
 	return Color3.new(colour.R ^ 2.2, colour.G ^ 2.2, colour.B ^ 2.2)
 end
 
+-- The way to the sun at an hour on a latitude, as the engine places it. By night it is under the land.
+local function sunOf(hour: number, degrees: number): Vector3
+	local angle, latitude = (hour - 12) / 24 * 2 * math.pi, math.rad(degrees)
+	return Vector3.new(math.sin(angle), math.cos(angle) * math.cos(latitude), math.cos(angle) * math.sin(latitude))
+end
+
 local function smooth(low: number, high: number, value: number): number
 	local t = math.clamp((value - low) / (high - low), 0, 1)
 	return t * t * (3 - 2 * t)
@@ -302,8 +308,7 @@ function WildSky.Set(sky: Sky)
 		(now :: any)[name] = value
 	end
 	-- As the engine places its sun, so clouds and haze are lit from where the shadows say.
-	local angle, latitude = (now.Hour - 12) / 24 * 2 * math.pi, math.rad(now.Latitude)
-	local toSun = Vector3.new(math.sin(angle), math.cos(angle) * math.cos(latitude), math.cos(angle) * math.sin(latitude))
+	local toSun = sunOf(now.Hour, now.Latitude)
 	local key = keyAt(toSun.Y)
 	local closed = smooth(0.6, 0.95, now.Cover)
 	-- The engine has one light in its sky. By night it is the moon, and it changes over while neither shines.
@@ -400,7 +405,31 @@ function WildSky.Air(name: string)
 	WildSky.Set(air)
 end
 
--- Opens the exposure where crowns stand over the camera, as an eye does that comes in from a meadow.
+-- How much of the sun reaches a place past the crowns that stand between, 0 to 1. A high sun counts as whole, for the
+-- light of a clearing at noon needs no other eye.
+local function sunAt(eye: Vector3, toSun: Vector3, layer: VegetationLayer): number
+	local low = smooth(0.5, 0.25, toSun.Y) * smooth(-0.05, 0.02, toSun.Y)
+	if low <= 0 then
+		return 1
+	end
+	local vegetation = game:GetService("VegetationService")
+	local flat = (toSun * Vector3.new(1, 0, 1)).Unit
+	local rise, open = math.max(toSun.Y, 0) / math.max(math.sqrt(1 - toSun.Y ^ 2), 0.1), 1
+	for _, far in { 10, 24, 38 } do
+		for _, plant in vegetation:GetPlantsNear(eye + flat * far, 8, layer, { Ground = false, Standing = true }) do
+			local off = plant.Position - eye
+			local along = off:Dot(flat)
+			local beside = (Vector3.new(off.X, 0, off.Z) - flat * along).Magnitude
+			if plant.Height > 6 and beside < 0.3 * plant.Height and off.Y + plant.Height > along * rise then
+				open *= 0.6
+			end
+		end
+	end
+	return 1 - low * (1 - open)
+end
+
+-- Opens the exposure where crowns stand over the camera, as an eye does that comes in from a meadow, and in a clearing
+-- that a low sun does not reach.
 --
 -- @param layer The wood. Its trees over six metres count.
 -- @param most  Stops to open under a closed wood.
@@ -428,7 +457,7 @@ function WildSky.Adapt(layer: VegetationLayer, most: number?)
 					open *= 1 - 0.55 * math.clamp(1.5 - 2.4 * out / plant.Height, 0, 1)
 				end
 			end
-			aim = limit * (1 - open)
+			aim = limit * math.max(1 - open, 0.85 * (1 - sunAt(eye, sunOf(tonumber(Lighting:GetAttribute("Hour")) or Lighting.ClockTime, Lighting.GeographicLatitude), layer)))
 		end
 		local next = if first and aim > 0 then aim else opened + (aim - opened) * (1 - math.exp(-passed * 1.6))
 		first = first and aim == 0
