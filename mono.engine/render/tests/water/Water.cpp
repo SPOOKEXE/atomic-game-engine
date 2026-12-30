@@ -413,6 +413,79 @@ TEST_CASE("the crests of a sea in a strong wind are white", "[render][gpu][water
 	CHECK(strong > 0.5);
 }
 
+// A lone white flake on still water a metre deep is what gives a round sea away.
+TEST_CASE(
+	"the crests of a round sea are white over deep water and not over a shoal",
+	"[render][gpu][water][planets][.]"
+) {
+	Scene scene;
+	const ecs::Entity planet =
+		scene.Store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")), "Planet");
+	auto *ball = scene.Store.GetMutable<scene::TerrainPlanet>(planet);
+	ball->Radius = 20'000;
+	ball->Position = {0, -20'000, 0};
+	ball->HasSea = true;
+	REQUIRE(scene.Store.SetParent(planet, scene::TerrainInstanceOf(scene.Store)));
+	const ecs::Entity sea = scene.Add(scene::WaterShape::Ocean, {1, 50, 1});
+	auto *waves = scene.Store.GetMutable<scene::WaterWaves>(sea);
+	waves->Model = scene::WaterWaveModel::WindSea;
+	waves->Fetch = 100.0f;
+	waves->Length = 60.0f;
+	waves->Count = 16;
+	auto *look = scene.Store.GetMutable<scene::WaterAppearance>(sea);
+	// The rim where the water ends is white by itself.
+	look->ShoreFoamDepth = 0.0f;
+	// From above, a shoal on the left half of the picture and sixty metres of water on the right.
+	scene.Rows[0].Frame.Position = {-100, -2.5f, 0};
+	scene.Rows[0].HalfExtent = {100, 0.5f, 200};
+	scene.Rows[1].Frame.Position = {100, -60.5f, 0};
+	scene.Rows[1].HalfExtent = {100, 0.5f, 200};
+	scene.Rows[1].Tint = scene.Rows[0].Tint;
+	scene.Seen.CameraFrame = core::CFrame::LookAt({0, 60, 0}, {0, 0, 0}, {0, 0, -1});
+
+	struct Caps {
+		// Pixels that foam makes brighter, and those of them it whitens by less than half of the most.
+		double Shoal = 0, Deep = 0, Thin = 0;
+	};
+	const auto capsOf = [&](float wind) {
+		waves->WindSpeed = wind;
+		Caps caps;
+		for (int moment = 0; moment < 4; moment++) {
+			for (int tick = 0; tick < 45; tick++)
+				scene.Store.AdvanceTick(1.0f / 30.0f);
+			scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+			look->Foam = 1.0f;
+			const test::CapturedImage white = scene.Draw("round white");
+			look->Foam = 0.0f;
+			const test::CapturedImage clear = scene.Draw("round clear");
+			const auto added = [&](uint32_t x, uint32_t y) {
+				const size_t at = size_t(y) * white.RowStrideBytes + size_t(x) * 4;
+				return std::to_integer<int>(white.Bytes[at]) - std::to_integer<int>(clear.Bytes[at]);
+			};
+			int most = 0;
+			for (uint32_t y = 0; y < HEIGHT; y++)
+				for (uint32_t x = 0; x < WIDTH; x++)
+					most = std::max(most, added(x, y));
+			for (uint32_t y = 0; y < HEIGHT; y++)
+				for (uint32_t x = 0; x < WIDTH; x++) {
+					// The step between the two beds lies in the middle.
+					if (added(x, y) < 12 || (x > WIDTH * 2 / 5 && x < WIDTH * 3 / 5)) continue;
+					(x < WIDTH / 2 ? caps.Shoal : caps.Deep)++;
+					if (x > WIDTH / 2 && added(x, y) * 2 < most) caps.Thin++;
+				}
+		}
+		return caps;
+	};
+	const Caps light = capsOf(5.0f), strong = capsOf(14.0f);
+	CAPTURE(strong.Shoal, strong.Deep, strong.Thin, light.Shoal, light.Deep);
+	CHECK(strong.Deep > 200);
+	CHECK(strong.Shoal < strong.Deep * 0.02);
+	CHECK(light.Deep < strong.Deep * 0.1);
+	CHECK(light.Shoal == 0);
+	// Torn and thin at the rim, not cut out of paper.
+	CHECK(strong.Thin > strong.Deep * 0.3);
+}
+
 TEST_CASE("the wind of the world's settings ripples water and raises none", "[render][gpu][water][.]") {
 	Scene scene;
 	const ecs::Entity lake = scene.Add(scene::WaterShape::Rectangle, {60, 4, 60});

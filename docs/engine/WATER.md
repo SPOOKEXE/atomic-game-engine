@@ -96,6 +96,10 @@ under one part in a hundred at 9 m/s, and seven at 18. A `WindSea` goes by its w
 so a long, low swell has none. `Foam` multiplies it. Waves too far off for a pixel to show go on to the horizon as streaks of
 light and dark with a white crest here and there, as many as near by.
 
+The sea and the lakes of a `TerrainPlanet` ask the ground too: water over a shoal takes the height out of a wave, the longest
+first, so in a still bay a metre deep no crest is white. Theirs are torn at the rim and let the water through where they are
+thin. Water of a flat world has the same crests at any depth, but for the shore, where the ground heaps them up.
+
 A point light glints on water as the sun does: a path of broken light runs from it to the eye. That takes a lamp in the
 picture, for one that something hides or that lies outside of the view has no path. At most eight lamps of a view do this,
 and no spot light.

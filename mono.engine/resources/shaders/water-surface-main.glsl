@@ -569,6 +569,10 @@ void main() {
 #endif
 		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, inChannel, sheet, waveNormal, over,
 			WaterLeft(over, inRest), footprint, shoreDepth, inWidth, sunlight, toSun);
+#ifdef WATER_ROUND
+		// Far off the bed is not known that well.
+		farSea.White *= mix(smoothstep(0.75, 1.0, WaterHeightLeft(shoreDepth)), 1.0, waterBall);
+#endif
 		foam.a = max(foam.a * foamy * (1.0 - sideways), farSea.White);
 		carries *= foam.a;
 		// The foam of two falls lies one over the other, and the clear water of the upper would hide the lower.

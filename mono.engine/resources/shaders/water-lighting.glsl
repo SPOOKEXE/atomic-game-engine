@@ -331,6 +331,30 @@ float FoamOver(float cover, float grain) {
 	return smoothstep(1.0 - cover, 1.35 - cover, grain + 0.18) * smoothstep(0.0, 0.12, cover);
 }
 
+#ifdef WATER_ROUND
+// The share of its height at sea that a wave still has over a bed so many metres down, by the depth
+// function of Kitaigorodskii: the longest feel the ground first. The waves of a ball are drawn as high
+// everywhere, so what goes by how steep they are has to ask.
+float WaterHeightLeft(float depth) {
+	float deep = sqrt(WATER_ROW(0).Shape.z * max(depth, 0.0));
+	return sqrt(deep < 1.0 ? 0.5 * deep * deep : 1.0 - 0.5 * pow(max(2.0 - deep, 0.0), 2.0));
+}
+
+// How white a crest of the open sea is, 0 to 1. It tears at its rim, lets the water through where it is
+// thin, and goes on for a while down the back of the wave.
+//
+// @param steep How crowded the water is there, `Crowding`.
+// @param from  Where that starts to be white.
+float WaterWhitecap(vec2 place, vec2 flow, float steep, float from, bool falls, float footprint) {
+	float cover = smoothstep((falls ? 0.78 : 0.94) * from, 1.75 * from, steep);
+	if (cover <= 0.0) return 0.0;
+	// A pixel that holds many tears shows their mean.
+	float seen = 1.0 - smoothstep(0.35, 1.4, footprint);
+	float torn = seen > 0.0 ? (0.45 * Carried(place, flow, 0.9) + 0.55 * Carried(place + 71.0, flow, 3.7) - 0.5) * 2.0 * seen : 0.0;
+	return smoothstep(0.0, 0.8, cover * 1.5 - 0.1 + torn) * smoothstep(0.0, 0.3, cover) * 0.8;
+}
+#endif
+
 // Foam round moving bodies and behind them.
 float WakeCover(vec2 place) {
 	float cover = 0.0;
@@ -554,8 +578,16 @@ vec4 WaterFoam(
 	// Over a shore the ground crowds the crests long before they break there.
 	float crowded = body.Row.Grid.w * (over.IsShore ? 1.0 + smoothstep(-SHORE_FELT_DEPTH, -SHORE_FELT_DEPTH * 0.5, over.Ground) : 1.0);
 	float crest = smoothstep(0.9 * crowded, 1.15 * crowded, over.Wave.Crowding) * share;
+#ifdef WATER_ROUND
+	float cap = share <= 0.0 ? 0.0 : WaterWhitecap(WATER_PATTERN(world).xz, flow.xz, over.Wave.Crowding * WaterHeightLeft(shoreDepth), crowded,
+		over.Wave.Velocity.y < 0.0, footprint) * share * min(body.Row.Absorption.a, 1.0);
+	crest = 0.0;
+#endif
 	float cover = max(max(shore * (1.0 - sheet.Share), crest), WakeCover(world.xz)) * body.Row.Absorption.a;
 	float foam = cover > 0.0 ? FoamOver(min(cover, 1.0), Carried(WATER_PATTERN(world).xz, flow.xz, 2.2)) : 0.0;
+#ifdef WATER_ROUND
+	foam = max(foam, cap);
+#endif
 	vec3 facing = waveNormal;
 	float open = 1.0, heaped = 1.0;
 	float riffle = int(body.Row.Extent.w) == WATER_RIVER && max(flow.w, channel.w) > 0.0 ? RiffleShare(channel.xy) : 1.0;
