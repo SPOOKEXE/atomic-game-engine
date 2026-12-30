@@ -1,6 +1,7 @@
 --!strict
--- The saiga: a sand-coloured antelope hardly taller than a sheep, here as large as they get, on thin legs, with a swollen nose that hangs over its
--- mouth. The buck has ringed horns of clear amber. They live in large herds.
+-- The saiga: a sand-coloured antelope hardly taller than a sheep, on thin legs, with a swollen nose that hangs over its
+-- mouth. Here they are as large as they get, or the grass would hide them. The buck has ringed horns of clear amber. They
+-- live in large herds.
 
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
 local Hair = require(script.Parent.Hair)
@@ -58,12 +59,13 @@ local Saiga: Kinds.Species = {
 			elseif part == "Nostril" then
 				return c(0.030, 0.020, 0.017)
 			end
-			local back = if variant == 3 then c(0.40, 0.275, 0.16) else c(0.340, 0.215, 0.115)
-			local pale = c(0.60, 0.53, 0.42)
+			-- Between the brown coat of summer, lost in the shade, and the white one of winter, lost among the sagebrush.
+			local back = if variant == 3 then c(0.45, 0.33, 0.21) else c(0.400, 0.275, 0.165)
+			local pale = c(0.63, 0.56, 0.46)
 			local colour = Hair.Worn(back, p, 0.13, 0.24)
 			if part == "Leg" then
 				colour = colour:Lerp(pale, soft(0.1, -0.6, out.X * math.sign(p.X)) * soft(0.25, 0.4, p.Y) * 0.8)
-				colour = colour:Lerp(c(0.34, 0.23, 0.135), soft(0.40, 0.15, p.Y) * 0.7)
+				colour = colour:Lerp(c(0.38, 0.27, 0.165), soft(0.40, 0.15, p.Y) * 0.7)
 				local under = 1 - 0.2 * soft(0.36, 0.46, p.Y)
 				colour = c(colour.R * under, colour.G * under, colour.B * under)
 				return colour:Lerp(c(0.030, 0.024, 0.020), soft(0.036, 0.024, p.Y))
