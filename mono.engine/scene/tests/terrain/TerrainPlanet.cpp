@@ -367,6 +367,12 @@ namespace {
 					  return key.Level > 3;
 				  }) == std::ptrdiff_t(wider.size()));
 			CHECK(TerrainLevelsBehind(few, eye, reach) == 3);
+			// However fast an eye goes by, a body that is far off stays as round as it is.
+			const PlanetPlace far = Along(body.Middle, way, body.Radius * 20.0);
+			rough.Finest = TERRAIN_LEVELS - 1;
+			SelectTerrainChunks(far, rough, few);
+			SelectTerrainChunks(far, reach, wider);
+			CHECK(few == wider);
 			const Mended made = Close(field, chunks, near, eye, CLOSED);
 			CHECK(made.Open == 0);
 			CHECK(made.Triangles > 15000);

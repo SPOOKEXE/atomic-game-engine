@@ -523,6 +523,48 @@ TEST_CASE("coming down on a planet shows ground at every frame", "[render][terra
 	CHECK(least < 1.0f);
 	CHECK(full());
 	CHECK(std::ranges::min(details()) > WHOLE);
+
+	// An eye that is put down from far away has coarse ground first and then more and more of it,
+	// and nothing of what was under way for the place it left. So has one whose planet only comes
+	// when there is a moon in the sky already.
+	const ecs::Entity other = store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")), "Moon");
+	scene::TerrainPlanet moon = planet;
+	moon.Radius = 20'000.0f;
+	moon.Position = {600'000.0f, 0.0f, 0.0f};
+	store.Set(other, moon);
+	const auto fine = [&] {
+		TerrainChunks::Request asked = request();
+		asked.Detail = 3.0f;
+		return asked;
+	};
+	for (const bool waits : {false, true}) {
+		INFO((waits ? "a planet that comes" : "an eye that leaps"));
+		eye = over(100'000.0, 0.0);
+		REQUIRE(store.SetParent(other, waits ? terrain : ecs::NULL_ENTITY));
+		REQUIRE(store.SetParent(body, waits ? ecs::NULL_ENTITY : terrain));
+		places.Settle(chunks, fine());
+		REQUIRE(chunks.ShownDetail() == 3.0f);
+		eye = over(60'000.0, 0.0);
+		for (int frame = 0; frame < 3; ++frame)
+			places.Frame(chunks, fine(), 0);
+		if (waits) REQUIRE(store.SetParent(body, terrain));
+		eye = over(20.0, 0.0);
+		std::vector<float> shown;
+		uint64_t last = chunks.ShownSerial();
+		const auto late = std::chrono::steady_clock::now() + std::chrono::minutes(5);
+		while (chunks.ShownDetail() != 3.0f || shown.empty()) {
+			places.Frame(chunks, fine(), 1000);
+			REQUIRE(std::chrono::steady_clock::now() < late);
+			if (chunks.ShownSerial() != last) {
+				shown.push_back(chunks.ShownDetail());
+				CHECK(covered(over(0.0, 0.0)));
+				CHECK(chunks.Coming() == 0);
+			} else if (shown.empty() && chunks.Coming() > 0)
+				CHECK(chunks.Coming() < 1000);
+			last = chunks.ShownSerial();
+		}
+		CHECK(shown == std::vector<float>{1.0f, 1.5f, 3.0f});
+	}
 }
 
 // A chunk that has slid all the way is the shape its parents make, whichever of its two
