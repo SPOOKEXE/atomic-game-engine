@@ -87,11 +87,9 @@ namespace engine::scene {
 				++looked;
 				moved += SameFrame(previous.Frame, transform.Frame) ? 0 : 1;
 			});
-		bodies.EachParallel(
-			[](ecs::Entity, PreviousTransform &previous, const Transform &transform) {
-				previous.Frame = transform.Frame;
-			}
-		);
+		bodies.EachParallel([](ecs::Entity, PreviousTransform &previous, const Transform &transform) {
+			previous.Frame = transform.Frame;
+		});
 		for (const ecs::Entity entity : written) {
 			if (!store.Alive(entity) || store.Has<CharacterLimb>(entity)) continue;
 			const Transform *transform = store.Get<Transform>(entity);

@@ -619,7 +619,8 @@ namespace engine::physics {
 			}
 
 			ENGINE_PROFILE_CAT("physics.welds-weigh", core::ProfileCategory::Physics);
-			if (!set.List.empty()) ENGINE_DELTA_ROWS("physics.welds.weigh", set.Members.size(), changed.size());
+			if (!set.List.empty())
+				ENGINE_DELTA_ROWS("physics.welds.weigh", set.Members.size(), changed.size());
 			for (RigidAssembly &assembly : set.List) {
 				ChargePhysicsWork(scope, PhysicsWorkStage::Welds, assembly.MemberCount);
 				assembly.Began = store.Get<scene::Transform>(assembly.Root)->Frame;

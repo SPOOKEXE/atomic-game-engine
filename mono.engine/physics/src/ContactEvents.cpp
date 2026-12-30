@@ -504,9 +504,9 @@ namespace engine::physics {
 			ENGINE_DELTA_ROWS(
 				"physics.contacts.events",
 				events.size(),
-				std::ranges::count_if(
-					events, [](const ContactEvent &event) { return event.Phase != ContactPhase::Persisted; }
-				)
+				std::ranges::count_if(events, [](const ContactEvent &event) {
+					return event.Phase != ContactPhase::Persisted;
+				})
 			);
 
 		WakeAll(store, world, waking);

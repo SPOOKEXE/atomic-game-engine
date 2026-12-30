@@ -1198,8 +1198,7 @@ namespace engine::physics {
 			CFrame To;
 		};
 		std::vector<Candidate> moved;
-		store
-			.Query<const scene::Transform, const scene::PreviousTransform>()
+		store.Query<const scene::Transform, const scene::PreviousTransform>()
 			.With<scene::Motion, scene::Simulated>()
 			.Without<
 				scene::WormholeRider,
@@ -1208,13 +1207,13 @@ namespace engine::physics {
 				scene::WormholeFramePiece,
 				scene::Camera,
 				scene::CharacterLimb>()
-			.Each([&](ecs::Entity entity,
-					  const scene::Transform &now,
-					  const scene::PreviousTransform &before) {
-				// A body at rest can still be swept up by a moving mouth.
-				if (!mouthsMoved && SameFrame(now.Frame, before.Frame)) return;
-				moved.push_back({entity, before.Frame, now.Frame});
-			});
+			.Each(
+				[&](ecs::Entity entity, const scene::Transform &now, const scene::PreviousTransform &before) {
+					// A body at rest can still be swept up by a moving mouth.
+					if (!mouthsMoved && SameFrame(now.Frame, before.Frame)) return;
+					moved.push_back({entity, before.Frame, now.Frame});
+				}
+			);
 		const PhysicsWorld *physics =
 			HasPhysicsWorld(store) ? PhysicsWorldOfRoot(store, ecs::NULL_ENTITY) : nullptr;
 		const std::span<const PathTurn> turns =
