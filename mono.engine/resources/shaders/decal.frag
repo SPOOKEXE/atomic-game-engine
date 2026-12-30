@@ -45,6 +45,28 @@ vec3 Neighbour(vec2 pixel, vec3 point, vec3 normal, float depth) {
 	return OnPlane(RayOrigin(pixel), RayDirection(pixel), point, normal, depth);
 }
 
+vec3 PointAt(ivec2 texel) {
+	vec2 pixel = vec2(texel) + 0.5;
+	return RayOrigin(pixel) + texelFetch(linearDepth, texel, 0).r * RayDirection(pixel);
+}
+
+// The step from `point` to the surface a pixel to one side, taken on the side that
+// lies closer, so an edge does not bend the shape beside it.
+vec3 StepAlong(ivec2 texel, ivec2 side, vec3 point) {
+	ivec2 after = min(texel + side, textureSize(linearDepth, 0) - 1), before = max(texel - side, ivec2(0));
+	vec3 forward = PointAt(after) - point, back = point - PointAt(before);
+	if (after == texel) return back;
+	if (before == texel) return forward;
+	return dot(forward, forward) < dot(back, back) ? forward : back;
+}
+
+// Which way the surface itself faces, without the relief of its material.
+vec3 ShapeNormal(ivec2 texel, vec3 point, vec3 surface) {
+	vec3 across = cross(StepAlong(texel, ivec2(1, 0), point), StepAlong(texel, ivec2(0, 1), point));
+	float size = length(across);
+	return size > 0.0 ? across * (dot(across, surface) < 0.0 ? -1.0 : 1.0) / size : surface;
+}
+
 void main() {
 	DecalRow row = decals.rows[inRow];
 	ivec2 texel = ivec2(gl_FragCoord.xy);
@@ -60,10 +82,16 @@ void main() {
 	if (stored.a < 0.5) discard;
 	vec3 surface = normalize(stored.xyz * 2.0 - 1.0);
 
-	vec3 stepX = Neighbour(gl_FragCoord.xy + vec2(1.0, 0.0), point, surface, depth) - point;
-	vec3 stepY = Neighbour(gl_FragCoord.xy + vec2(0.0, 1.0), point, surface, depth) - point;
+	// A cover lies on the ground, and not on the blades that stand in it.
+	if (stored.a < 0.9 && DecalHeightMix(row) > 0.0) discard;
+
+	// A tiled picture is read by the way the surface lies. By its relief, it would be
+	// read from another side at every bump.
+	vec3 shape = DecalTile(row) > 0.0 ? ShapeNormal(texel, point, surface) : surface;
+	vec3 stepX = Neighbour(gl_FragCoord.xy + vec2(1.0, 0.0), point, shape, depth) - point;
+	vec3 stepY = Neighbour(gl_FragCoord.xy + vec2(0.0, 1.0), point, shape, depth) - point;
 	DecalPaint paint;
-	if (!PaintDecal(row, local, surface, stepX, stepY, paint)) discard;
+	if (!PaintDecal(row, local, surface, shape, stepX, stepY, paint)) discard;
 
 	outAlbedo = vec4(paint.Colour, paint.Opacity * row.Colour.w);
 	outNormal = vec4(paint.Normal * 0.5 + 0.5, paint.Opacity * row.Surface.z);

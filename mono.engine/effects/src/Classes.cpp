@@ -456,6 +456,11 @@ namespace engine::effects {
 			{"Metalness", "Metalness that SurfaceWeight blends in, 0 to 1."},
 			{"DepthFade", "Share of the box's half depth over which the decal fades at both ends."},
 			{"EdgeFade", "Share of the half size over which the outline fades, 0 sharp to 1."},
+			{"TileSize",
+			 "Metres one copy of the maps covers, unstretched on any slope; 0 lays one over the box."},
+			{"HeightMix",
+			 "How far it thins out by ColorMap's alpha as a height, lowest first, 0 fade to 1; above 0 "
+			 "it spares plant leaves."},
 			{"AngleFadeStart", "Angle between surface and decal where it starts to fade, in degrees."},
 			{"AngleFadeEnd", "Angle between surface and decal where it is gone, in degrees."},
 			{"FadeDistance", "Camera distance where the decal is gone, in metres; 0 never fades."},
@@ -506,6 +511,8 @@ namespace engine::effects {
 			ecs::Classes::ClampedProperty<&Row::Metalness, 0.0f, 1.0f>(decal, "Metalness");
 			ecs::Classes::ClampedProperty<&Row::DepthFade, 0.0f, 1.0f>(decal, "DepthFade");
 			ecs::Classes::ClampedProperty<&Row::EdgeFade, 0.0f, 1.0f>(decal, "EdgeFade");
+			ecs::Classes::ClampedProperty<&Row::TileSize, 0.0f, 1000.0f>(decal, "TileSize");
+			ecs::Classes::ClampedProperty<&Row::HeightMix, 0.0f, 1.0f>(decal, "HeightMix");
 			ecs::Classes::ClampedProperty<&Row::AngleFadeStart, 0.0f, 180.0f>(decal, "AngleFadeStart");
 			ecs::Classes::ClampedProperty<&Row::AngleFadeEnd, 0.0f, 180.0f>(decal, "AngleFadeEnd");
 			ecs::Classes::ClampedProperty<&Row::FadeDistance, 0.0f, 100000.0f>(decal, "FadeDistance");
@@ -537,6 +544,8 @@ namespace engine::effects {
 			for (const std::string_view property :
 				 {"DepthFade",
 				  "EdgeFade",
+				  "TileSize",
+				  "HeightMix",
 				  "AngleFadeStart",
 				  "AngleFadeEnd",
 				  "FadeDistance",

@@ -284,6 +284,59 @@ TEST_CASE("projected decals paint the surfaces inside their boxes", "[render][gp
 		CHECK(At(shown, 80 - 16, 80 + 16) == At(bare, 80 - 16, 80 + 16));
 	}
 
+	SECTION("a tiled picture repeats at its size on every side and thins out by its height") {
+		// Eight texels a side: red in the upper left quarter and green in the rest.
+		assets::TextureData quarters;
+		quarters.Width = quarters.Height = 8;
+		quarters.Format = assets::TextureFormat::RGBA8;
+		quarters.Pixels.resize(8 * 8 * 4);
+		for (size_t texel = 0; texel < 64; ++texel) {
+			const bool red = texel % 8 < 4 && texel / 8 < 4;
+			quarters.Pixels[texel * 4 + (red ? 0 : 1)] = std::byte{255};
+			quarters.Pixels[texel * 4 + 3] = std::byte{255};
+		}
+		const core::Name name("decal-test.quarters");
+		REQUIRE(fixture.Render.AddTexture(name, quarters));
+		decals.Instances = {Paint({0, 0, -10}, toEye, {9, 9, 9}, {1, 1, 1})};
+		decals.Instances[0].ColourMap = name;
+		decals.Instances[0].TileSize = 4;
+		const CapturedImage front = draw("albedo");
+		// A tile is 32 pixels from the middle of the box on, whatever the size of the box.
+		for (const auto &[x, y] : std::array<std::array<int, 2>, 4>{{{8, 8}, {40, 8}, {-24, 8}, {8, 40}}})
+			CHECK(Red(At(front, uint32_t(80 + x), uint32_t(80 + y))));
+		for (const auto &[x, y] : std::array<std::array<int, 2>, 4>{{{24, 8}, {-8, 8}, {8, 24}, {8, -8}}})
+			CHECK(Green(At(front, uint32_t(80 + x), uint32_t(80 + y))));
+
+		// Laid from above, the wall is one of its upright sides and takes the same picture.
+		decals.Instances[0].Frame = core::CFrame::LookAt({0, 0, -10}, {0, 1, -10}, {0, 0, -1});
+		decals.Instances[0].FadeStartCosine = -.5f;
+		decals.Instances[0].FadeEndCosine = -.9f;
+		const CapturedImage above = draw("albedo");
+		CHECK(CountOf(above, Red) > 1000);
+		CHECK(Differing(above, front) < 100);
+
+		// Low on the left and high on the right. Half of the decal is left on the wall.
+		assets::TextureData steps = quarters;
+		for (size_t texel = 0; texel < 64; ++texel) {
+			steps.Pixels[texel * 4] = std::byte{255};
+			steps.Pixels[texel * 4 + 1] = std::byte{0};
+			steps.Pixels[texel * 4 + 3] = std::byte(texel % 8 < 4 ? 64 : 192);
+		}
+		const core::Name high("decal-test.steps");
+		REQUIRE(fixture.Render.AddTexture(high, steps));
+		decals.Instances = {Paint({0, 0, -9}, toEye, {9, 9, 2}, {1, 1, 1})};
+		decals.Instances[0].ColourMap = high;
+		decals.Instances[0].TileSize = 4;
+		decals.Instances[0].DepthFade = 1;
+		const CapturedImage faded = draw("albedo");
+		CHECK_FALSE(At(faded, 88, 80) == At(bare, 88, 80));
+		CHECK_FALSE(Red(At(faded, 104, 80)));
+		decals.Instances[0].HeightMix = 1;
+		const CapturedImage mixed = draw("albedo");
+		CHECK(At(mixed, 88, 80) == At(bare, 88, 80));
+		CHECK(Red(At(mixed, 104, 80)));
+	}
+
 	SECTION("a curve") {
 		// A ball in front of the wall, hit two hundred times on the side that faces us.
 		rows.push_back(box(2, {0, 0, -6}, {3, 3, 3}));

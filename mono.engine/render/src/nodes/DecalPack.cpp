@@ -502,6 +502,8 @@ namespace engine::render {
 		// Two equal angles are a hard edge, which the shader's ramp cannot be given.
 		const float end = std::min(decal.FadeEndCosine, decal.FadeStartCosine - 1.0e-3f);
 		row.Fades = {decal.DepthFade, decal.EdgeFade, decal.FadeStartCosine, end};
+		row.Maps.z = std::bit_cast<uint32_t>(decal.TileSize);
+		row.Maps.w = std::bit_cast<uint32_t>(decal.HeightMix);
 		row.Cell = {1.0f, 0.0f, 0.0f, decal.Shape == effects::DecalShape::Ellipse ? 1.0f : 0.0f};
 		return row;
 	}

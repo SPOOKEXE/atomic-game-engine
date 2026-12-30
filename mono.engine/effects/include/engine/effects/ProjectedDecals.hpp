@@ -120,6 +120,15 @@ namespace engine::effects {
 		float DepthFade = 0.25f;
 		// Share of the picture's half size over which its outline fades.
 		float EdgeFade = 0.0f;
+		// Metres one copy of the maps covers. Above zero they repeat, and each surface
+		// takes them from the side of the box it faces, so nothing is stretched. 0 lays
+		// one copy over the box.
+		float TileSize = 0.0f;
+		// How the decal thins out where a fade leaves only part of it. 0 fades all of it
+		// alike. 1 takes `ColourMap`'s alpha for a height and leaves out the lowest first,
+		// so soil stays in clods and leaves go one by one. Above zero it does not paint
+		// the leaves of plants, which stand in it.
+		float HeightMix = 0.0f;
 		// Angle between the surface and the decal, in degrees, where it starts to
 		// fade and where it is gone.
 		//@{
@@ -233,6 +242,8 @@ namespace engine::effects {
 		float FadeEndCosine = 0.17f;
 		//@}
 		float FadeDistance = 0.0f;
+		float TileSize = 0.0f;
+		float HeightMix = 0.0f;
 		int32_t SortOrder = 0;
 		// `scene::TagBits` a surface must share, and must not. Zero asks nothing.
 		//@{
@@ -246,7 +257,7 @@ namespace engine::effects {
 		DecalShape Shape = DecalShape::Box;
 		uint8_t Reserved[6] = {};
 	};
-	static_assert(sizeof(DecalInstance) == 176);
+	static_assert(sizeof(DecalInstance) == 184);
 
 	// Whether two decals differ in nothing but their place, size and opacity.
 	inline bool SameDecalLook(const DecalInstance &a, const DecalInstance &b) {

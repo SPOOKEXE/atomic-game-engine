@@ -95,11 +95,12 @@ namespace engine::render {
 			DecalChoice Choice;
 		};
 
-		// Consecutive rows with the same maps.
+		// Consecutive rows with the same maps, all of which repeat or none.
 		struct Batch {
 			uint32_t First = 0;
 			uint32_t Count = 0;
 			std::array<SDL_GPUTexture *, 5> Maps{};
+			bool Tiled = false;
 		};
 
 		SDL_GPUDevice *Device = nullptr;
@@ -116,6 +117,8 @@ namespace engine::render {
 		// Decal pictures end at the box, so the shared sampler's repeat would bring
 		// the far side's colour round the edge.
 		SDL_GPUSampler *Sampler = nullptr;
+		// For those with a `TileSize`, whose pictures have no end.
+		SDL_GPUSampler *TiledSampler = nullptr;
 		SDL_GPUTexture *Normals = nullptr;
 		SDL_GPUTextureFormat NormalsFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
 		uint32_t Width = 0;
@@ -145,6 +148,7 @@ namespace engine::render {
 			Staging.Release(Device);
 			if (Normals != nullptr) gpu::ParkTarget(Device, Normals);
 			if (Sampler != nullptr) SDL_ReleaseGPUSampler(Device, Sampler);
+			if (TiledSampler != nullptr) SDL_ReleaseGPUSampler(Device, TiledSampler);
 		}
 
 		bool EnsurePipeline(
@@ -225,7 +229,7 @@ namespace engine::render {
 		}
 
 		bool EnsureSampler() {
-			if (Sampler != nullptr) return true;
+			if (Sampler != nullptr && TiledSampler != nullptr) return true;
 			SDL_GPUSamplerCreateInfo sampler{};
 			sampler.min_filter = SDL_GPU_FILTER_LINEAR;
 			sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
@@ -237,8 +241,11 @@ namespace engine::render {
 			sampler.enable_anisotropy = true;
 			sampler.max_anisotropy = 4.0f;
 			sampler.max_lod = 32.0f;
-			Sampler = SDL_CreateGPUSampler(Device, &sampler);
-			return Sampler != nullptr;
+			if (Sampler == nullptr) Sampler = SDL_CreateGPUSampler(Device, &sampler);
+			sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+			sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+			if (TiledSampler == nullptr) TiledSampler = SDL_CreateGPUSampler(Device, &sampler);
+			return Sampler != nullptr && TiledSampler != nullptr;
 		}
 
 		bool EnsureNormals(SDL_GPUTextureFormat format, uint32_t width, uint32_t height) {
@@ -281,7 +288,8 @@ namespace engine::render {
 				const effects::DecalInstance &decal = frame.Instances[visible.Index];
 				if (last == nullptr || !effects::SameDecalLook(*last, decal)) {
 					const std::array maps = DecalMaps(decal);
-					if (last == nullptr || maps != bound) {
+					const bool tiled = decal.TileSize > 0.0f;
+					if (last == nullptr || maps != bound || tiled != Batches.back().Tiled) {
 						bound = maps;
 						sheet = {};
 						for (size_t map = 0; map < maps.size(); ++map) {
@@ -300,7 +308,10 @@ namespace engine::render {
 							}
 						}
 						Batches.push_back(
-							{.First = static_cast<uint32_t>(Rows.size()), .Count = 0, .Maps = textures}
+							{.First = static_cast<uint32_t>(Rows.size()),
+							 .Count = 0,
+							 .Maps = textures,
+							 .Tiled = tiled}
 						);
 					}
 					last = &decal;
@@ -356,7 +367,8 @@ namespace engine::render {
 				SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
 				for (size_t map = 0; map < batch.Maps.size(); ++map)
 					bindings[images.size() + map] = {
-						batch.Maps[map] != nullptr ? batch.Maps[map] : state.FallbackTexture, Sampler
+						batch.Maps[map] != nullptr ? batch.Maps[map] : state.FallbackTexture,
+						batch.Tiled ? TiledSampler : Sampler
 					};
 				SDL_BindGPUFragmentSamplers(
 					pass, 0, bindings.data(), static_cast<uint32_t>(images.size() + batch.Maps.size())

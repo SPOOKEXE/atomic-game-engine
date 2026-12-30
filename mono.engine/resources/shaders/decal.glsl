@@ -18,7 +18,8 @@ struct DecalRow {
 	vec4 Cell;
 	// One bit per receiver class it paints.
 	uvec4 Classes;
-	// x: which maps are bound. y: a float, how much deeper the box is for ground.
+	// x: which maps are bound. The rest are floats: how much deeper the box is for
+	// ground, metres a tile of its maps, and how far it thins out by their alpha.
 	uvec4 Maps;
 };
 
@@ -26,6 +27,16 @@ struct DecalRow {
 // that far from its true place at a distance.
 float DecalSlack(DecalRow row) {
 	return uintBitsToFloat(row.Maps.y);
+}
+
+// Metres one copy of the maps covers. Zero stretches one over the whole box.
+float DecalTile(DecalRow row) {
+	return uintBitsToFloat(row.Maps.z);
+}
+
+// 0 fades where the decal thins out, 1 leaves out what has the lowest alpha first.
+float DecalHeightMix(DecalRow row) {
+	return uintBitsToFloat(row.Maps.w);
 }
 
 const uint DECAL_COLOUR_MAP = 1u;

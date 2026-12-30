@@ -514,6 +514,8 @@ TEST_CASE("a decal keeps every authored field across a file, and its run stays h
 		  &ProjectedDecal::EmissiveStrength,
 		  &ProjectedDecal::DepthFade,
 		  &ProjectedDecal::EdgeFade,
+		  &ProjectedDecal::TileSize,
+		  &ProjectedDecal::HeightMix,
 		  &ProjectedDecal::AngleFadeStart,
 		  &ProjectedDecal::AngleFadeEnd,
 		  &ProjectedDecal::FadeDistance,
@@ -547,6 +549,17 @@ TEST_CASE("a decal keeps every authored field across a file, and its run stays h
 	CHECK(restored.MaxStamps == 12);
 	CHECK(restored.Receivers == DecalReceivers::Characters);
 	CHECK(restored.RandomSpin);
+
+	// One written before `TileSize` and `HeightMix` ends without them.
+	std::vector<std::byte> older(bytes.Bytes().begin(), bytes.Bytes().end() - 2 * sizeof(float));
+	older[0] = std::byte{1};
+	ByteReader first(older);
+	type.Read(first, &restored, 1);
+	CHECK_FALSE(first.Failed());
+	CHECK(first.Remaining() == 0);
+	CHECK(restored.RandomSpin);
+	CHECK(restored.TileSize == 0.0f);
+	CHECK(restored.HeightMix == 0.0f);
 
 	// A row of a format this build does not know is refused, not misread.
 	std::vector<std::byte> newer(bytes.Bytes().begin(), bytes.Bytes().end());
@@ -582,6 +595,8 @@ TEST_CASE("a decal's row is held to what a script may set", "[effects][decals][h
 		 {&Row::Metalness, "Metalness"},
 		 {&Row::DepthFade, "DepthFade"},
 		 {&Row::EdgeFade, "EdgeFade"},
+		 {&Row::TileSize, "TileSize"},
+		 {&Row::HeightMix, "HeightMix"},
 		 {&Row::AngleFadeStart, "AngleFadeStart"},
 		 {&Row::AngleFadeEnd, "AngleFadeEnd"},
 		 {&Row::FadeDistance, "FadeDistance"},

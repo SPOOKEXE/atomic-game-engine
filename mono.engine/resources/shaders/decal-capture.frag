@@ -65,7 +65,7 @@ void main() {
 	vec3 stepX = OnPlane(vec3(0.0), rightward, point, surface, away) - point;
 	vec3 stepY = OnPlane(vec3(0.0), downward, point, surface, away) - point;
 	DecalPaint paint;
-	if (!PaintDecal(row, local, surface, stepX, stepY, paint)) discard;
+	if (!PaintDecal(row, local, surface, surface, stepX, stepY, paint)) discard;
 
 	vec3 world = point + pass.Eye.xyz;
 	vec3 normal = normalize(mix(surface, paint.Normal, paint.Opacity * row.Surface.z));

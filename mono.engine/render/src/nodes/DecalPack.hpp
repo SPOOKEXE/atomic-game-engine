@@ -45,7 +45,8 @@ namespace engine::render {
 		glm::vec4 Cell{};
 		// One bit per receiver class it paints.
 		glm::uvec4 Classes{};
-		// x: which maps are bound, by `DecalMap`. y: `VisibleDecal::Slack`, as its bits.
+		// x: which maps are bound, by `DecalMap`. As their bits, y: `VisibleDecal::Slack`,
+		// z: `TileSize`, w: `HeightMix`.
 		glm::uvec4 Maps{};
 	};
 	static_assert(sizeof(DecalRow) == 176);

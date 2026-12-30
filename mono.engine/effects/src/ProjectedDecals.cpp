@@ -28,7 +28,7 @@ namespace engine::effects {
 
 	namespace {
 		// The first byte of every written row.
-		constexpr uint8_t DECAL_FORMAT = 1;
+		constexpr uint8_t DECAL_FORMAT = 2;
 
 		// How many live stamps a limit allows before the oldest start to fade.
 		// Under eight there is no reserve, so a small limit shows all it allows.
@@ -107,6 +107,8 @@ namespace engine::effects {
 			instance.FadeEndCosine =
 				std::min(std::cos(decal.AngleFadeEnd * RADIANS), instance.FadeStartCosine - 0.001f);
 			instance.FadeDistance = decal.FadeDistance;
+			instance.TileSize = decal.TileSize;
+			instance.HeightMix = decal.HeightMix;
 			instance.SortOrder = decal.SortOrder;
 			// A tag no instance carries has no bit. Nothing can match a required one,
 			// so the caller drops the decal, and nothing can carry an ignored one.
@@ -333,7 +335,10 @@ namespace engine::effects {
 	namespace {
 		// Visits every authored field once, so writing and reading cannot disagree. A
 		// range is the one the field's property clamps to.
-		template <class Row, class Visitor> void VisitDecal(Row &decal, Visitor &&visit) {
+		//
+		// @param format The one the bytes have. An older one ends sooner.
+		template <class Row, class Visitor>
+		void VisitDecal(Row &decal, Visitor &&visit, uint8_t format = DECAL_FORMAT) {
 			visit(decal.Size.X);
 			visit(decal.Size.Y);
 			visit(decal.Size.Z);
@@ -373,6 +378,9 @@ namespace engine::effects {
 			visit(decal.Shape);
 			visit(decal.Enabled);
 			visit(decal.RandomSpin);
+			if (format < 2) return;
+			visit(decal.TileSize, 0.0f, 1000.0f);
+			visit(decal.HeightMix, 0.0f, 1.0f);
 		}
 
 		struct FieldWriter {
@@ -441,12 +449,13 @@ namespace engine::effects {
 	void ReadProjectedDecals(core::ByteReader &reader, void *destination, size_t count) {
 		auto *decals = static_cast<ProjectedDecal *>(destination);
 		for (size_t index = 0; index < count; index++) {
-			if (reader.ReadUInt8() != DECAL_FORMAT) {
+			const uint8_t format = reader.ReadUInt8();
+			if (format == 0 || format > DECAL_FORMAT) {
 				reader.Fail();
 				return;
 			}
 			decals[index] = {};
-			VisitDecal(decals[index], FieldReader{reader});
+			VisitDecal(decals[index], FieldReader{reader}, format);
 		}
 	}
 }
