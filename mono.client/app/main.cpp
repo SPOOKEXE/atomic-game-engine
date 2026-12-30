@@ -222,6 +222,12 @@ int main(int argc, char **argv) {
 	arguments.Value("profile-folded", "PATH", "Write folded frame-graph stacks when the run ends");
 	arguments.Value("profile-folded-from", "FRAME", "Leave the frames before this one out of profile-folded");
 	arguments.Value(
+		"updates-report",
+		"PATH",
+		"Write what each frame updated, and what of it for nothing, when the run ends; JSON for .json"
+	);
+	arguments.Value("updates-after", "SECONDS", "Leave this much of the start out of it (default 5)");
+	arguments.Value(
 		"heap-report", "PATH", "Write a heap profile when the run ends, and sample while running"
 	);
 	arguments.Value("heap-growth-limit", "BYTES_PER_SECOND", "Exit 3 if a tag climbs faster than this");
@@ -498,6 +504,14 @@ int main(int argc, char **argv) {
 		options.ProfileFolded = std::filesystem::path(*folded);
 	}
 	options.ProfileFoldedFrom = arguments.GetInteger("profile-folded-from", 0);
+	if (auto report = arguments.Get("updates-report")) {
+		options.UpdatesReport = std::filesystem::path(*report);
+	}
+	options.UpdatesAfter = arguments.GetNumber("updates-after", options.UpdatesAfter);
+	if (!std::isfinite(options.UpdatesAfter) || options.UpdatesAfter < 0.0) {
+		std::fprintf(stderr, "--updates-after needs a number of seconds, zero or more\n");
+		return 2;
+	}
 	if (auto report = arguments.Get("heap-report")) {
 		options.HeapReport = std::filesystem::path(*report);
 	}
@@ -718,8 +732,9 @@ int main(int argc, char **argv) {
 		options.ShowFrameGraph = true;
 	}
 
-	// A profiling run wants the graph collecting, or it measures nothing.
-	if (options.ProfileSeconds > 0.0 && options.BenchmarkReport.empty()) {
+	// A profiling run wants the graph collecting, or it measures nothing. One that counts
+	// updates does not, because the overlay would be among them.
+	if (options.ProfileSeconds > 0.0 && options.BenchmarkReport.empty() && options.UpdatesReport.empty()) {
 		options.ShowFrameGraph = true;
 	}
 

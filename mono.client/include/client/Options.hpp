@@ -309,6 +309,15 @@ namespace client {
 		// @since v0.18
 		std::filesystem::path HeapReport;
 
+		// Write what was updated in each drawn frame here when the run ends, and what of it
+		// was for nothing: JSON for a `.json` path, otherwise Markdown. Empty writes none.
+		//
+		// @since v0.28
+		std::filesystem::path UpdatesReport;
+
+		// Seconds of the run left out of it. What loading does happens once.
+		double UpdatesAfter = 5.0;
+
 		// Writes what the measured part of the run did, before teardown. It lasts
 		// `ProfileSeconds` and requires allocator hooks.
 		std::filesystem::path BenchmarkReport;

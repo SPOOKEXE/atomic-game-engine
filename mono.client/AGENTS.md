@@ -139,6 +139,11 @@ needs it too. These stay out of a replica:
   and `MAXIMUM_SOUND_HELD_BYTES`. What no world uses goes first, and what still does not fit is refused. Only so many
   pixels decode at once. A new way to load either must count against the same budget.
 
+## Update counts
+
+`Client::FollowUpdates` is the only place that switches `core::DeltaProfile`. A new reader of it adds its wish there. A
+frame of it closes only when a picture was drawn, because most turns of the loop only wait for the next one.
+
 ## A split world
 
 `ClientShards.cpp` changes the host that serves this client and keeps the replica, its scripts and its content.

@@ -18,6 +18,7 @@
 #include <engine/control/Surface.hpp>
 #include <engine/core/Assert.hpp>
 #include <engine/core/BenchmarkReport.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/GpuTraffic.hpp>
 #include <engine/core/Log.hpp>
@@ -3732,8 +3733,23 @@ namespace client {
 		CounterWindow.Add(counters);
 	}
 
+	void Client::FollowUpdates(bool benchmarking) {
+		using engine::core::DeltaProfile;
+		const bool begins =
+			!Settings.UpdatesReport.empty() && !UpdatesReporting && Clock.Now() >= Settings.UpdatesAfter;
+		UpdatesReporting = UpdatesReporting || begins;
+		DeltaProfile::SetEnabled(
+			Settings.ShowFrameGraph || Debug.RecordsUpdates() || UpdatesReporting || benchmarking ||
+			UpdatesAsked
+		);
+		// Another reader may have collected since the start, and the report leaves that out.
+		if (begins) DeltaProfile::Reset();
+	}
+
 	void Client::WriteProfilerReport() {
 		FrameGraph::Flush();
+		engine::core::DeltaSample updates;
+		engine::core::DeltaProfile::Read(updates);
 		const engine::core::FrameWindow frames = FrameGraph::CopyRecent();
 		const std::filesystem::path path = engine::core::NextFrameReportPath(
 			engine::assets::ProfileDirectory(), "client", std::chrono::system_clock::now()
@@ -3745,7 +3761,8 @@ namespace client {
 			 .Frames = &frames,
 			 .Systems = &SystemWindow,
 			 .Counters = &CounterWindow,
-			 .Heap = HeapProfile::IsCompiledIn() ? &HeapSamples : nullptr},
+			 .Heap = HeapProfile::IsCompiledIn() ? &HeapSamples : nullptr,
+			 .Deltas = engine::core::DeltaProfile::IsEnabled() ? &updates : nullptr},
 			failure
 		);
 		if (saved) {
@@ -6170,6 +6187,8 @@ namespace client {
 			}
 			if (!PumpPresentationHost()) break;
 			if (benchmarking) LastFrame = {};
+			// A turn that draws nothing leaves the last frame's figures, for the panels.
+			LastFrame.Submitted = false;
 			if (!Settings.ProfileFolded.empty() && foldedFrom < 0 &&
 				FramesDrawn >= Settings.ProfileFoldedFrom) {
 				foldedFrom = FramesDrawn;
@@ -6182,6 +6201,8 @@ namespace client {
 				ENGINE_ERROR("the graphics device is lost, so the client closes: {}", loss);
 				return 1;
 			}
+			// Most turns draw nothing, and what they did belongs to the next that draws.
+			if (LastFrame.Submitted) engine::core::DeltaProfile::EndFrame();
 			if (benchmarking) {
 				const bool ready = !Settings.BenchmarkWaitForJoin ||
 								   (Connection && Connection->Joined() && Connection->Live());
@@ -6218,6 +6239,8 @@ namespace client {
 					benchmark.Begin(BenchmarkState::Read(true));
 				}
 			}
+			// After the benchmark took what was counted, and before it measures.
+			FollowUpdates(benchmarking && schedule.CountsUpdates());
 			PumpPlayPresentation();
 			if (PresentationLink && !PumpPresentationHost()) break;
 
@@ -6412,6 +6435,22 @@ namespace client {
 			}
 		}
 
+		if (!Settings.UpdatesReport.empty()) {
+			engine::core::DeltaSample updates;
+			engine::core::DeltaProfile::Read(updates);
+			std::string failure;
+			if (engine::core::WriteDeltaReport(Settings.UpdatesReport, updates, "client", "frame", failure)) {
+				ENGINE_INFO(
+					"updates of {} drawn frames written to {}",
+					updates.ClosedFrames,
+					Settings.UpdatesReport.string()
+				);
+			} else {
+				ENGINE_ERROR("updates report: {}", failure);
+				profileArtifactsWritten = false;
+			}
+		}
+
 		// Beside the frame graph and for the same reason: the tag tree describes
 		// what the world was holding, and a report written after teardown
 		// describes an empty one.
@@ -6463,6 +6502,12 @@ namespace client {
 				sample.GpuSpans.push_back({std::string(span.Name), 0, span.Milliseconds, span.Milliseconds});
 				sample.GpuMilliseconds += span.Milliseconds;
 			}
+		}
+		if (Debug.RecordsUpdates()) {
+			engine::core::DeltaSample updates;
+			engine::core::DeltaProfile::Read(updates);
+			sample.Updates = engine::core::BuildDeltaTree(updates);
+			sample.UpdateFrames = updates.ClosedFrames;
 		}
 		sample.ResidentBytes = engine::parallel::ResidentBytes();
 		sample.Connected = Connection != nullptr;

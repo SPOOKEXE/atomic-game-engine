@@ -1,8 +1,8 @@
 #pragma once
 
 // The F9 debug panel: a small Dear ImGui window over the running client with
-// five tabs: CPU FrameGraph, GPU FrameGraph, Network Diagnostics, CPU Heap and
-// GPU Heap. A frame graph tab records only while it is the tab on show.
+// six tabs: CPU FrameGraph, GPU FrameGraph, Updates, Network Diagnostics, CPU Heap
+// and GPU Heap. A frame graph tab and Updates record only while on show.
 //
 // It is the host overlay of `Renderer::Render`, so it is drawn by the pipeline it
 // reports on. The F3, F4 and F5 overlays stay as they are because they still
@@ -12,6 +12,7 @@
 // `DrawTrafficBreakdown` is shared with Studio's Network panel so both programs
 // show replication traffic the same way.
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/HeapProfile.hpp>
@@ -95,6 +96,10 @@ namespace client {
 		size_t GpuDropped = 0;
 		std::vector<DebugSpan> GpuSpans;
 
+		// Updates tab: every place that updated something since the tab came up.
+		std::vector<engine::core::DeltaNode> Updates;
+		uint64_t UpdateFrames = 0;
+
 		// Network Diagnostics tab. `Connected` false shows a single line.
 		bool Connected = false;
 		engine::render::NetworkStatistics Link;
@@ -142,6 +147,11 @@ namespace client {
 		bool RecordsCpu() const {
 			return Open && CpuTabShown && !Paused;
 		}
+		// Whether the Updates tab is on show. Pausing holds the picture and counts on,
+		// because the profiler forgets everything when it is switched off.
+		bool RecordsUpdates() const {
+			return Open && UpdatesTabShown;
+		}
 		// Whether the GPU Heap tab wants per-tag rows.
 		bool GpuHeapPrecise() const {
 			return Open && GpuHeapTabShown && GpuHeapPreciseRows;
@@ -164,6 +174,8 @@ namespace client {
 		void Shutdown();
 
 	  private:
+		void DrawUpdates(const DebugPanelSample &shown);
+
 		bool Open = false;
 		std::unique_ptr<engine::ui::Interface> Ui;
 
@@ -179,6 +191,7 @@ namespace client {
 		bool CpuTabShown = false;
 		bool GpuTabShown = false;
 		bool GpuHeapTabShown = false;
+		bool UpdatesTabShown = false;
 
 		// GPU FrameGraph tab switches.
 		bool GpuEnabled = true;
@@ -186,6 +199,10 @@ namespace client {
 
 		// GPU Heap tab switch.
 		bool GpuHeapPreciseRows = false;
+
+		// Updates tab controls.
+		std::array<char, 64> UpdateFilter{};
+		bool OnlySuspectUpdates = false;
 
 		// CPU Heap tab control.
 		std::array<char, 64> ComponentFilter{};

@@ -20,6 +20,7 @@
 #include <engine/control/features/RenderGraph.hpp>
 #include <engine/control/features/Script.hpp>
 #include <engine/control/features/Universe.hpp>
+#include <engine/control/features/UpdateCounts.hpp>
 #include <engine/core/Assert.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -375,6 +376,15 @@ namespace client {
 						 .Change = [this](const engine::net::NetworkProfile &to) { SimulateNetwork(to); },
 						 .Interrupt = [this](double seconds) { InterruptNetwork(seconds); }}
 					);
+				}
+			},
+			PermanentHook{
+				"client.updates",
+				[this] {
+					ControlSurface.Add(engine::control::UpdateCountsTool({.Unit = "frame", .Collect = [this] {
+																			  UpdatesAsked = true;
+																			  FollowUpdates(false);
+																		  }}));
 				}
 			},
 			PermanentHook{"builtin.discovery", [this] { ControlSurface.AddDiscoveryTools(); }},

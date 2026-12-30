@@ -171,6 +171,64 @@ namespace client {
 		Open = false;
 	}
 
+	void DebugPanel::DrawUpdates(const DebugPanelSample &shown) {
+		using engine::core::DeltaNode;
+		using engine::core::DeltaVerdict;
+		static constexpr ImVec4 SUSPECT_COLOUR{0.96f, 0.72f, 0.26f, 1.0f};
+		ImGui::SetNextItemWidth(160);
+		ImGui::InputTextWithHint("##updates", "filter", UpdateFilter.data(), UpdateFilter.size());
+		ImGui::SameLine();
+		ImGui::Checkbox("suspects", &OnlySuspectUpdates);
+		ImGui::SameLine();
+		if (ImGui::Button("Reset")) engine::core::DeltaProfile::Reset();
+		ImGui::SameLine();
+		ImGui::Text("%llu frames", static_cast<unsigned long long>(shown.UpdateFrames));
+		const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
+									  ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_Resizable;
+		if (!ImGui::BeginTable("updates", 6, flags)) return;
+		ImGui::TableSetupScrollFreeze(0, 1);
+		ImGui::TableSetupColumn("place", ImGuiTableColumnFlags_WidthStretch, 3.0f);
+		ImGui::TableSetupColumn("calls");
+		ImGui::TableSetupColumn("rows");
+		ImGui::TableSetupColumn("new");
+		ImGui::TableSetupColumn("ran in");
+		ImGui::TableSetupColumn("verdict", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+		ImGui::TableHeadersRow();
+		const double frames = static_cast<double>(std::max<uint64_t>(shown.UpdateFrames, 1));
+		for (const DeltaNode &node : shown.Updates) {
+			if (OnlySuspectUpdates && node.Suspects == 0) continue;
+			if (!Contains(node.Path, UpdateFilter.data())) continue;
+			ImGui::TableNextRow();
+			ImGui::TableNextColumn();
+			const float indent = 10.0f * static_cast<float>(node.Depth) + 0.001f;
+			ImGui::Indent(indent);
+			ImGui::TextUnformatted(node.Label.c_str());
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", node.Path.c_str());
+			ImGui::Unindent(indent);
+			ImGui::TableNextColumn();
+			ImGui::Text("%.1f", static_cast<double>(node.Total.Hits) / frames);
+			ImGui::TableNextColumn();
+			// A place that counts no rows, and all below it neither, has none to show.
+			if (node.Total.Visited > 0) ImGui::Text("%.1f", static_cast<double>(node.Total.Visited) / frames);
+			ImGui::TableNextColumn();
+			if (node.Total.Visited > 0) ImGui::Text("%.1f", static_cast<double>(node.Total.Changed) / frames);
+			ImGui::TableNextColumn();
+			ImGui::Text("%.0f%%", 100.0 * static_cast<double>(node.ActiveShare));
+			ImGui::TableNextColumn();
+			if (node.Verdict != DeltaVerdict::None) {
+				const std::string verdict(engine::core::GetDeltaVerdictName(node.Verdict));
+				ImGui::TextColored(SUSPECT_COLOUR, "%s", verdict.c_str());
+				if (ImGui::IsItemHovered()) {
+					const std::string advice(engine::core::DescribeDeltaVerdict(node.Verdict));
+					ImGui::SetTooltip("%s", advice.c_str());
+				}
+			} else if (node.Suspects > 0) {
+				ImGui::TextColored(SUSPECT_COLOUR, "%u below", node.Suspects);
+			}
+		}
+		ImGui::EndTable();
+	}
+
 	NetworkPanelChoice DebugPanel::Draw(const DebugPanelSample &sample) {
 		NetworkPanelChoice choice;
 		if (!Open || Ui == nullptr) return choice;
@@ -194,6 +252,7 @@ namespace client {
 		CpuTabShown = false;
 		GpuTabShown = false;
 		GpuHeapTabShown = false;
+		UpdatesTabShown = false;
 		const DebugPanelSample &shown = Held;
 
 		Ui->Begin(frameSeconds);
@@ -287,6 +346,11 @@ namespace client {
 							ImGui::EndTable();
 						}
 					}
+					ImGui::EndTabItem();
+				}
+				if (ImGui::BeginTabItem("Updates")) {
+					UpdatesTabShown = true;
+					DrawUpdates(shown);
 					ImGui::EndTabItem();
 				}
 				if (ImGui::BeginTabItem("Network Diagnostics")) {

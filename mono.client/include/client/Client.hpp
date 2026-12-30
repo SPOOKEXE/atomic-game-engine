@@ -315,6 +315,12 @@ namespace client {
 		// Adds this drawn frame's system times and counters to the F5 windows.
 		void KeepFrameRows(std::span<const engine::core::Counter> counters);
 
+		// Switches the update profiler by who reads it now: F5, the F9 tab, a report, a
+		// benchmark that warms up, or `update_counts`. Nothing else in the client switches it.
+		//
+		// @param benchmarking Whether a benchmark counts updates now.
+		void FollowUpdates(bool benchmarking);
+
 		// Saves raw, q50, q90 and max over the last ten frames, for F1.
 		void WriteProfilerReport();
 
@@ -1622,6 +1628,9 @@ namespace client {
 		// A one-second window over the rendered world's ticks, so the panel can
 		// show the rate the simulation achieved rather than the one it was asked for.
 		engine::core::RateMeter SimulationRate;
+		// Whether `update_counts` was called, and whether the updates report has begun.
+		bool UpdatesAsked = false;
+		bool UpdatesReporting = false;
 		int ProfilerScroll = 0;
 		// How deep the flamegraph is drawn, on - and =. Starts at everything
 		// that was recorded; a deep tree is unreadable and a shallow one hides
