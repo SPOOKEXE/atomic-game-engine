@@ -1372,6 +1372,154 @@ namespace sourcecheck {
 		return findings;
 	}
 
+	namespace {
+
+		// The first part a delta name in this file has: the module below `mono.engine`,
+		// or the program without its `mono.`.
+		std::string_view DeltaOwner(std::string_view path) {
+			if (path.starts_with("mono.engine/")) {
+				path.remove_prefix(std::string_view("mono.engine/").size());
+			} else if (path.starts_with("mono.")) {
+				path.remove_prefix(std::string_view("mono.").size());
+			}
+			return path.substr(0, path.find('/'));
+		}
+
+		// Lower case letters, digits and dashes in at least two parts between dots,
+		// starting with a letter.
+		bool IsDeltaName(std::string_view name) {
+			const auto isLetter = [](char c) { return c >= 'a' && c <= 'z'; };
+			const auto isStart = [&](char c) { return isLetter(c) || (c >= '0' && c <= '9'); };
+			if (name.empty() || !isLetter(name.front())) {
+				return false;
+			}
+			size_t dots = 0;
+			for (size_t at = 1; at < name.size(); at++) {
+				if (name[at] == '.') {
+					dots++;
+					at++;
+					if (at == name.size() || !isStart(name[at])) {
+						return false;
+					}
+				} else if (!isStart(name[at]) && name[at] != '-') {
+					return false;
+				}
+			}
+			return dots > 0;
+		}
+
+		// A macro's arguments, split as the preprocessor splits them: only parentheses
+		// protect a comma. Read from the original text, at the offsets of the stripped one,
+		// without the spaces that are outside a literal.
+		std::vector<std::string> MacroArguments(const File &file, size_t open) {
+			const std::string_view inside = Arguments(file.Stripped, open);
+			const std::string_view raw = std::string_view(file.Raw).substr(open + 1, inside.size());
+			std::vector<std::string> arguments(1);
+			int depth = 0;
+			bool quoted = false;
+			for (size_t at = 0; at < inside.size(); at++) {
+				quoted = quoted != (inside[at] == '"');
+				depth += (inside[at] == '(') - (inside[at] == ')');
+				if (inside[at] == ',' && depth == 0) {
+					arguments.emplace_back();
+				} else if (quoted || std::isspace(static_cast<unsigned char>(raw[at])) == 0) {
+					arguments.back() += raw[at];
+				}
+			}
+			return arguments;
+		}
+
+		// What is wrong with one mark, or nothing.
+		std::string DeltaFault(std::string_view owner, const std::vector<std::string> &arguments) {
+			static constexpr size_t LONGEST = 96;
+
+			const std::string &literal = arguments.front();
+			if (literal.size() < 2 || literal.front() != '"' || literal.find('"', 1) != literal.size() - 1) {
+				return "The name of a delta mark is not one literal. The table keeps every name it has seen, "
+					   "so a name made at run time goes through `DeltaProfile::Record`.";
+			}
+			const std::string name = literal.substr(1, literal.size() - 2);
+			if (!IsDeltaName(name)) {
+				return "`" + name +
+					   "` is no delta name. Write module, subject and what is done with dots between, in "
+					   "lower "
+					   "case, digits and dashes: `render.terrain.upload`.";
+			}
+			if (name.size() > LONGEST) {
+				return "`" + name + "` is longer than the 96 bytes that the profiler keeps of a name.";
+			}
+			if (name.substr(0, name.find('.')) != owner) {
+				return "`" + name + "` does not start with `" + std::string(owner) +
+					   "`, the module or program this file is in, so the reader looks in the wrong place.";
+			}
+			if (arguments.size() == 3 && arguments[1] == arguments[2]) {
+				return "`" + name + "` passes `" + arguments[1] +
+					   "` as visited and as changed, so it can never show a row looked at for nothing. Count "
+					   "what came out new, or say in a waiver why every row is.";
+			}
+			return {};
+		}
+	}
+
+	std::vector<Finding> CheckDeltaName(const Tree &tree) {
+		static constexpr std::string_view MARKS[] = {"ENGINE_DELTA", "ENGINE_DELTA_ROWS"};
+		static constexpr std::string_view READERS[] = {"DeltaProfile::Read", "JudgeDelta"};
+		// The modules that make or send a report. Programs and panels may read too.
+		static constexpr std::string_view REPORTERS[] = {"core", "control"};
+
+		std::vector<Finding> findings;
+		for (const File &file : tree.Files) {
+			if (file.Test) {
+				continue;
+			}
+			const std::string_view text = file.Stripped;
+			const std::string_view owner = DeltaOwner(file.Path);
+			for (size_t at = text.find("ENGINE_DELTA"); at != std::string_view::npos;
+				 at = text.find("ENGINE_DELTA", at + 1)) {
+				size_t open = at;
+				while (open < text.size() && IsIdentifierChar(text[open])) {
+					open++;
+				}
+				const std::string_view macro = text.substr(at, open - at);
+				if ((at > 0 && IsIdentifierChar(text[at - 1])) ||
+					std::ranges::find(MARKS, macro) == std::end(MARKS) || open >= text.size() ||
+					text[open] != '(') {
+					continue;
+				}
+				// The macros themselves.
+				const size_t line = text.rfind('\n', at) + 1;
+				if (text.substr(line, at - line).find('#') != std::string_view::npos) {
+					continue;
+				}
+				Finding finding;
+				finding.Message = DeltaFault(owner, MacroArguments(file, open));
+				if (finding.Message.empty()) {
+					continue;
+				}
+				finding.Rule = "delta-name";
+				finding.Path = file.Path;
+				finding.Line = LineAt(text, at);
+				Apply(finding, WaiverFor(file, finding.Rule, finding.Line));
+				findings.push_back(finding);
+			}
+
+			if (file.Path.starts_with("mono.engine/") &&
+				std::ranges::find(REPORTERS, owner) == std::end(REPORTERS) &&
+				file.Path.find("Panel") == std::string::npos) {
+				FindCalls(
+					findings,
+					file,
+					"delta-name",
+					READERS,
+					"reads the update counts outside a program, a panel and the report code. They are off "
+					"for a player: "
+					"read them to report, never to decide."
+				);
+			}
+		}
+		return findings;
+	}
+
 	std::vector<std::string> RuleNames() {
 		return {
 			"ecs-copy",
@@ -1382,7 +1530,8 @@ namespace sourcecheck {
 			"suite-id",
 			"depth-sense",
 			"environment-read",
-			"gpu-transfer"
+			"gpu-transfer",
+			"delta-name"
 		};
 	}
 
@@ -1433,6 +1582,9 @@ namespace sourcecheck {
 			report.Findings.push_back(finding);
 		}
 		for (const Finding &finding : CheckGpuTransfer(tree)) {
+			report.Findings.push_back(finding);
+		}
+		for (const Finding &finding : CheckDeltaName(tree)) {
 			report.Findings.push_back(finding);
 		}
 

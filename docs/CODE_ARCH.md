@@ -695,6 +695,7 @@ This is the current honest accounting.
 | **A shader that writes a bare 0 or 1 for a stored depth** | the same, rule `depth-sense` | `just source-check` |
 | **A setting read with `getenv` instead of a declared flag** | the same, rule `environment-read` | `just source-check` |
 | **Bytes between memory and the device moved outside the counted wrapper** | the same, rule `gpu-transfer` | `just source-check` |
+| **A mark of the update profiler with a wrong name, or one count passed twice** | the same, rule `delta-name` | `just source-check` |
 | That the source-text checks still bite | `mono.tools/sourcecheck/tests/fixtures/`, one folder each | `just source-check` |
 | **No code compiles twice**: a source in two targets, an included `.cpp`, a flag that names the checkout, a build time macro | `buildoverlap --check`, which lists every occurrence | a build of `all` with native Ninja; `just build-overlap --check` |
 | The server stages no shaders | `just check-server-is-headless` | manual |
@@ -730,6 +731,7 @@ over declarations, and each one's limit is written beside it in `Rules.hpp`.
 | `depth-sense` | in a GLSL file under a `shaders` directory, a bare 0 or 1 as the depth of a clip position that an inverse projection turns into a place, as the depth given to a function that does so, or beside a variable that is given to one | a stored depth that reaches no such function, and a number that goes through a variable of its own first. A depth in metres reaches none, so it is no false alarm. A number that is no plane, as the start of a line that is solved, takes a waiver |
 | `environment-read` | a call of `getenv` or one of its relatives in the C library, SDL and Windows, outside tests, benchmarks, fuzzers, `mono.tools` and `mono.build` | a walk over `environ`, or a read inside a vendored library. What the operating system says, such as a home folder, is no setting and takes a waiver |
 | `gpu-transfer` | one of the four SDL copy calls (`SDL_UploadToGPUBuffer`, `SDL_UploadToGPUTexture`, `SDL_DownloadFromGPUBuffer`, `SDL_DownloadFromGPUTexture`) anywhere but in `diagnostics/GpuTransfers.hpp`, outside tests, benchmarks and `mono.tools` | a raw wait for a fence, or a copy recorded through Vulkan |
+| `delta-name` | at `ENGINE_DELTA` and `ENGINE_DELTA_ROWS`: a name that is not one literal of lower case parts with dots, is over 96 bytes, or does not start with the module or program of the file; the same expression as visited and as changed. Also `DeltaProfile::Read` or `JudgeDelta` in `mono.engine` outside `core`, `control` and files named after a panel. Tests and benchmarks are left alone | two expressions that hold the same number, a name given to `DeltaProfile::Record`, or a mark that stands before the test that skips the work. Where every row is new by design, a waiver says why |
 
 **The compiler already owns half of the `name-id` rule.** `core::Name`'s only
 conversion operator is an `explicit operator bool`, so `WriteUInt32(name)` does

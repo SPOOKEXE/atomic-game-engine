@@ -433,7 +433,8 @@ TEST_CASE("Only the reporting rule declines to gate", "[sourcecheck]") {
 	CHECK(sourcecheck::Gating("depth-sense"));
 	CHECK(sourcecheck::Gating("environment-read"));
 	CHECK(sourcecheck::Gating("gpu-transfer"));
-	CHECK(sourcecheck::RuleNames().size() == 9);
+	CHECK(sourcecheck::Gating("delta-name"));
+	CHECK(sourcecheck::RuleNames().size() == 10);
 }
 
 TEST_CASE("A tests directory is read for includes and never reported against", "[sourcecheck]") {
@@ -713,4 +714,75 @@ TEST_CASE("bytes reach the device through the counted calls", "[tools][sourceche
 			"// arch-waiver gpu-transfer: before the table is made\nvoid A() { SDL_UploadToGPUBuffer(c); }\n"
 		) == 0
 	);
+}
+
+TEST_CASE(
+	"a mark of the update profiler has a name of its module and honest counts", "[tools][sourcecheck]"
+) {
+	const auto open = [](std::string_view path, std::string_view text) {
+		Builder builder;
+		builder.Add(path, text);
+		builder.Result.Files.back().Test = path.find("/tests/") != std::string_view::npos;
+		std::vector<size_t> lines;
+		for (const Finding &finding : sourcecheck::CheckDeltaName(builder.Result)) {
+			CHECK(finding.Rule == "delta-name");
+			if (finding.Status == State::Open) {
+				lines.push_back(finding.Line);
+			}
+		}
+		return lines;
+	};
+	using Lines = std::vector<size_t>;
+	constexpr std::string_view RENDER = "mono.engine/render/src/A.cpp";
+
+	// The module or the program comes first, and digits and dashes are fine after it.
+	CHECK(open(RENDER, "ENGINE_DELTA(\"render.terrain.lod-2.upload\");\n").empty());
+	CHECK(open("mono.client/src/A.cpp", "ENGINE_DELTA(\"client.views.gather\");\n").empty());
+	CHECK(open(RENDER, "ENGINE_DELTA_ROWS(\"render.a\", rows.size(), Count(rows, 1));\n").empty());
+	CHECK(open(RENDER, "ENGINE_DELTA(\"scene.a.b\");\n") == Lines{1});
+	CHECK(open("mono.client/src/A.cpp", "ENGINE_DELTA(\"render.a\");\n") == Lines{1});
+
+	for (const std::string name :
+		 {"render", "Render.a", "render..a", "render.a.", "render.-a", "render.a b", "render.a_b", ""}) {
+		CAPTURE(name);
+		CHECK(open(RENDER, "ENGINE_DELTA(\"" + name + "\");\n") == Lines{1});
+	}
+	const std::string longest = "render." + std::string(89, 'a');
+	CHECK(open(RENDER, "ENGINE_DELTA(\"" + longest + "\");\n").empty());
+	CHECK(open(RENDER, "ENGINE_DELTA(\"" + longest + "a\");\n") == Lines{1});
+
+	// One literal, and not a name put together.
+	CHECK(open(RENDER, "ENGINE_DELTA(name);\nENGINE_DELTA(\"render.\" \"a\");\n") == Lines{1, 2});
+
+	// Spelled twice, over two lines and with other spaces as well.
+	CHECK(
+		open(RENDER, "int a;\nENGINE_DELTA_ROWS(\"render.a\", rows.size(),\n\trows.size( ));\n") == Lines{2}
+	);
+	CHECK(open(RENDER, "ENGINE_DELTA_ROWS(\"render.a\", At(\"x\"), At(\"y\"));\n").empty());
+	CHECK(open(
+			  RENDER,
+			  "// arch-waiver delta-name: only the changed rows are gathered\n"
+			  "ENGINE_DELTA_ROWS(\"render.a\", n, n);\n"
+	)
+			  .empty());
+	CHECK(open(RENDER, "// arch-waiver delta-name:\nENGINE_DELTA_ROWS(\"render.a\", n, n);\n") == Lines{2});
+
+	// The macros, a mention and a name that only contains one are no marks.
+	CHECK(
+		open(
+			"mono.engine/core/include/A.hpp",
+			"#define ENGINE_DELTA(name) \\\n\tdo {} while (false)\n// ENGINE_DELTA(x)\nMY_ENGINE_DELTA(x);\n"
+		)
+			.empty()
+	);
+	CHECK(open("mono.engine/render/tests/A.cpp", "ENGINE_DELTA(name);\n").empty());
+
+	// Reading is for reports.
+	const std::string reads = "void A() { core::DeltaProfile::Read(sample); }\nauto b = JudgeDelta(s, 9);\n";
+	CHECK(open(RENDER, reads) == Lines{1, 2});
+	CHECK(open("mono.engine/core/src/A.cpp", reads).empty());
+	CHECK(open("mono.engine/control/src/A.cpp", reads).empty());
+	CHECK(open("mono.studio/src/A.cpp", reads).empty());
+	CHECK(open("mono.engine/render/src/diagnostics/DebugPanels.cpp", reads).empty());
+	CHECK(open(RENDER, "if (core::DeltaProfile::IsEnabled()) changed = Count();\n").empty());
 }

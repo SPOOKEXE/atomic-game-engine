@@ -36,7 +36,8 @@ int main(int argc, char **argv) {
 		"core::Name serialised as its Id(), a header in include/ that nothing outside\n"
 		"its module includes, two sources in one unity batch defining the same private\n"
 		"name, a test file with no TEST_SUITE_ID of its own, a shader that writes a bare\n"
-		"0 or 1 for a stored depth, and a setting read with getenv. Give it the repository root.\n"
+		"0 or 1 for a stored depth, a setting read with getenv, and a mark of the update\n"
+		"profiler with a wrong name or dishonest counts. Give it the repository root.\n"
 		"\n"
 		"  sourcecheck . --rule name-id\n"
 		"\n"
@@ -48,7 +49,7 @@ int main(int argc, char **argv) {
 		"rule",
 		"NAME",
 		"One of ecs-copy, world-pointer, name-id, public-header, unity-name, suite-id, depth-sense, "
-		"environment-read, gpu-transfer. May be repeated"
+		"environment-read, gpu-transfer, delta-name. May be repeated"
 	);
 	arguments.Flag("verbose", "List waived findings as well as open ones");
 

@@ -285,8 +285,31 @@ namespace sourcecheck {
 	// @return Findings, waived or open.
 	std::vector<Finding> CheckGpuTransfer(const Tree &tree);
 
+	// A mark of the update profiler has a name that the tree of names can hold, and
+	// honest counts.
+	//
+	// **Catches**, at `ENGINE_DELTA` and `ENGINE_DELTA_ROWS`,
+	// - a name that is not one literal, is over 96 bytes, or is not lower case parts
+	//   of letters, digits and dashes with dots between;
+	// - a name whose first part is not the folder under `mono.engine`, or the program,
+	//   that the file is in;
+	// - the same expression for the rows visited and the rows changed. Where every row
+	//   is known to be new, say so in a waiver.
+	//
+	// It also refuses `DeltaProfile::Read` and `JudgeDelta` in `mono.engine` outside
+	// `core`, `control` and files named after a panel, because no engine code may decide by these counts.
+	// Tests and benchmarks are left alone.
+	//
+	// **Does not catch** two different expressions that hold the same number, a name
+	// given to `DeltaProfile::Record`, or a mark put before the test that skips the work.
+	//
+	// @param tree The scanned tree.
+	// @return Findings, waived or open.
+	std::vector<Finding> CheckDeltaName(const Tree &tree);
+
 	// Every rule: §11's four in the order `docs/CODE_ARCH.md` lists them, then
-	// `unity-name`, `suite-id`, `depth-sense`, `environment-read` and `gpu-transfer`.
+	// `unity-name`, `suite-id`, `depth-sense`, `environment-read`, `gpu-transfer` and
+	// `delta-name`.
 	//
 	// @param tree The scanned tree.
 	// @return The findings and what the scan had to work with.
@@ -301,8 +324,8 @@ namespace sourcecheck {
 	bool Gating(std::string_view rule);
 
 	// The rule names, in §11's order, then `unity-name`, `suite-id`, `depth-sense`,
-	// `environment-read` and `gpu-transfer`.
+	// `environment-read`, `gpu-transfer` and `delta-name`.
 	//
-	// @return Nine names.
+	// @return Ten names.
 	std::vector<std::string> RuleNames();
 }

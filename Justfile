@@ -611,7 +611,7 @@ source-check: (build "sourcecheck")
 
         # The open findings on the rules that gate, which is what the exit
         # status has to agree with.
-        gating=$(printf '%s\n' "$out" | awk '/^(ecs-copy|world-pointer|name-id|unity-name|suite-id|depth-sense|environment-read|gpu-transfer) - / { total += $3 } END { print total + 0 }')
+        gating=$(printf '%s\n' "$out" | awk '/^(ecs-copy|world-pointer|name-id|unity-name|suite-id|depth-sense|environment-read|gpu-transfer|delta-name) - / { total += $3 } END { print total + 0 }')
 
         if [ -z "$want" ]; then
             if [ "$code" -ne 0 ] || printf '%s\n' "$out" | grep -q '^  open '; then
@@ -639,8 +639,8 @@ source-check: (build "sourcecheck")
     # A glob that matched nothing would leave `failures` at zero and print a
     # tick, which is the exact failure this recipe exists to refuse.
     count=$(find mono.tools/sourcecheck/tests/fixtures -mindepth 1 -maxdepth 1 -type d | wc -l)
-    if [ "$count" -lt 18 ]; then
-        echo "only $count fixture(s) under mono.tools/sourcecheck/tests/fixtures - there are eighteen."
+    if [ "$count" -lt 20 ]; then
+        echo "only $count fixture(s) under mono.tools/sourcecheck/tests/fixtures - there are twenty."
         exit 1
     fi
     echo "-- sourcecheck fixtures ok - $count fixture(s)"
