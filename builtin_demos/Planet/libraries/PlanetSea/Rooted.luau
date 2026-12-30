@@ -37,6 +37,7 @@ local FAR, REEF, KELP, GRASS, WEED, DRIFT = 1400, 84, 108, 36, 60, 64
 
 -- --- meshes --------------------------------------------------------------------
 
+-- `Shadow` is for what never moves, see the rock in `Dress`.
 export type Ladder = { Name: string, Make: (level: number) -> Mesh.Builder, Look: Material, Smooth: boolean?, Shadow: boolean? }
 
 -- Three meshes for near and far as one template. The middle of its box is its foot, for that is what a point places.
@@ -185,8 +186,6 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 				end,
 				Look = corals[kind.Skin],
 				Smooth = kind.Smooth,
-				-- Of the others nobody misses it, and each map of the sun would draw them again.
-				Shadow = kind.Wide >= 0.6,
 			})
 		end
 		for _, kind in list do
@@ -257,7 +256,7 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 	local near: { [string]: number } = { Reef = math.huge, Kelp = math.huge, Grass = math.huge }
 
 	local HEADS, RAFTS, MATS = 230, 64, 128
-	local far = layer("Patches", 192, FAR, 9, HEADS + RAFTS + MATS, nil, { dress.Rock, dress.Raft, dress.Mat }, function()
+	local far = layer("Patches", 192, FAR, 9, HEADS + RAFTS + MATS, nil, { dress.Raft, dress.Mat }, function()
 		local list: { Ladder } = {}
 		for form = 1, Rocks.Forms do
 			table.insert(list, { Name = "Head", Make = function(level) return Rocks.Make(form, level) end, Look = dress.Rock, Smooth = true, Shadow = true })
@@ -394,7 +393,6 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 						return Weeds.Kelp({ Tall = tall, Stems = 2 + form, Blades = 3.4, Long = 0.75, Wide = 0.1, Trail = 2.5, Crown = if form == 1 then 0 else 0.3 }, form + tall, level)
 					end,
 					Look = dress.Kelp,
-					Shadow = true,
 				})
 			end
 		end
@@ -659,7 +657,7 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 			for index, ladder in one.Ladders() do
 				parts[index] = Template(ladder)
 			end
-			one.Bed = Beds.new(one.Name, parts :: any, one.Room, one.Reach + 30, parent)
+			one.Bed = Beds.new(one.Name, parts :: any, one.Room, if one == far then FAR else one.Reach + 30, parent)
 			-- That took some frames, in which the world's zero may have moved.
 			one.Held[want.Key] = nil
 			one.Again = true

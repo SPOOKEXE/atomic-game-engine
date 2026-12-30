@@ -9,11 +9,16 @@ local Dress = {}
 -- `p` in metres, laid out from the foot of what is drawn, and another for each point of a group.
 local PLACE = "vec3 p = i.Attributes[3].xyz + i.Attributes[3].w * 23.0;\n"
 
--- Rock that corals built: films of algae, pink crusts, and from afar the blots that its corals are.
+-- Rock that corals built: films of algae, pink crusts, and from afar the blots that its corals are. Its points stay where they
+-- are: one shadow that moves has the wide maps of the sun drawn again in every frame. The group leaves out what is far off.
 local ROCK = [[
 #include "engine/look"
 #pragma texture relief
-]] .. Look.Relief .. Looks.RoundStill .. [[
+]] .. Look.Relief .. [[
+void Vertex(inout VertexInput v) {
+	v.Attribute[2] = vec4(TurnToWorld(v.Rotation, vec3(0.0, 1.0, 0.0)), 0.0);
+	v.Attribute[3] = vec4(TurnToWorld(v.Rotation, v.Local), v.Random);
+}
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	]] .. PLACE .. [[
 	vec3 n = normalize(i.Normal), up = i.Attributes[2].xyz, bump = vec3(0.0), fine = vec3(0.0);
