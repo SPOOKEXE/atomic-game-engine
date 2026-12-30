@@ -355,6 +355,8 @@ TEST_CASE("a bake lands on its planet as one step, and only there", "[studio][pl
 		REQUIRE(panel.Globe != nullptr);
 		CHECK_FALSE(panel.Globe->HasPlates);
 		CHECK(panel.Shown.starts_with("noise"));
+		desk.Frame();
+		desk.Frame();
 		CHECK(panel.PixelsFine);
 		desk.Picture("planet noise");
 
@@ -368,6 +370,17 @@ TEST_CASE("a bake lands on its planet as one step, and only there", "[studio][pl
 		desk.Frame();
 		CHECK(panel.Draft.Seed == 11);
 		CHECK(panel.Draft.Temperature == 20.0f);
+
+		// A preview says what it is of, whatever is asked for since, and is not made twice.
+		REQUIRE(panel.AskPreview());
+		panel.Draft.Seed = 12;
+		REQUIRE(desk.Settle());
+		CHECK(panel.Shown == "seed 11, as it would be");
+		CHECK_FALSE(desk.Row().Map.IsValid());
+		REQUIRE(panel.Tried.has_value());
+		CHECK_FALSE(studio::SameBake(*panel.Tried, panel.Draft));
+		panel.Draft.Seed = 11;
+		CHECK(studio::SameBake(*panel.Tried, panel.Draft));
 
 		REQUIRE(panel.AskBake());
 		// Two at once, of the panel or of another planet.

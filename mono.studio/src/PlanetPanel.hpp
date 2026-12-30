@@ -95,6 +95,8 @@ namespace studio {
 		std::shared_ptr<const PlanetGlobe> Globe;
 		// What the globe is of, in words.
 		std::string Shown;
+		// The numbers it was baked from, when it is one of a bake.
+		std::optional<engine::scene::TerrainPlanet> Tried;
 		// The ground a look was last asked for, so that each is looked at once.
 		uint64_t Looked = 0;
 
@@ -108,6 +110,7 @@ namespace studio {
 			engine::world::WorldId World;
 			engine::ecs::Entity Planet;
 			std::string Name;
+			engine::scene::TerrainPlanet Numbers;
 			bool Whole = false;
 		};
 		Order For;

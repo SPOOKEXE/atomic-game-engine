@@ -165,7 +165,7 @@ namespace studio {
 				});
 				break;
 			case GlobeLayer::Plates:
-				ImGui::TextDisabled("one colour a plate, darker under the sea");
+				ImGui::TextDisabled("Darker under the sea");
 				break;
 			case GlobeLayer::Biomes: {
 				const auto table = engine::scene::PlanetBiomeTable();
@@ -276,15 +276,17 @@ namespace studio {
 
 	bool PlanetPanel::AskPreview() {
 		if (Planet == NULL_ENTITY || Waiting != nullptr || !Work.Preview(Draft)) return false;
-		For = {World, Planet, Name, false};
+		For = {World, Planet, Name, Draft, false};
 		Status.clear();
 		return true;
 	}
 
 	bool PlanetPanel::AskBake() {
-		if (Planet == NULL_ENTITY || Waiting != nullptr || !Work.Bake(Draft, Side, Name, Baked()))
-			return false;
-		For = {World, Planet, Name, true};
+		if (Planet == NULL_ENTITY || Waiting != nullptr) return false;
+		// Nobody waits twice for the preview that is on show already.
+		const bool known = Globe != nullptr && Tried && SameBake(*Tried, Draft);
+		if (!Work.Bake(Draft, Side, Name, Baked(), known ? 0 : PLANET_PREVIEW_SIDE)) return false;
+		For = {World, Planet, Name, Draft, true};
 		Status.clear();
 		return true;
 	}
@@ -399,7 +401,8 @@ namespace studio {
 			// Another planet may be on show by now.
 			if (panel.For.World == panel.World && panel.For.Planet == panel.Planet) {
 				panel.Globe = std::move(globe);
-				panel.Shown = "seed " + std::to_string(panel.Draft.Seed) + ", as it would be";
+				panel.Shown = "seed " + std::to_string(panel.For.Numbers.Seed) + ", as it would be";
+				panel.Tried = panel.For.Numbers;
 			}
 		}
 		if (panel.Work.Poll()) {
@@ -472,8 +475,7 @@ namespace studio {
 							   ->Signature();
 			panel.Shown = baked->Content;
 		}
-		panel.Status =
-			changed ? "on " + order.Name + ". Publish the content to share it" : "the planet has it already";
+		if (!changed) panel.Status = "the planet has it already";
 		ENGINE_INFO(
 			"planets: {} baked in {:.1f} s, {}", baked->Content, baked->Seconds, Megabytes(baked->Bytes)
 		);
@@ -562,6 +564,7 @@ namespace studio {
 		}
 		if (auto globe = panel.Looks.TakeGlobe()) {
 			panel.Globe = std::move(globe);
+			panel.Tried.reset();
 			panel.Shown = map != nullptr	   ? std::string(held.Map.Text())
 						  : held.Map.IsValid() ? "noise, as its map is not here"
 											   : "noise, as it has no map";
@@ -685,13 +688,16 @@ namespace studio {
 		}
 
 		// --- what is known ------------------------------------------------------------
-		if (panel.Globe != nullptr || panel.Last) ImGui::Separator();
-		if (panel.Last) {
+		// An undo takes a bake off its planet, and what is known of it with it.
+		const bool baked = panel.Last && held.Map.Text() == panel.Last->Content;
+		if (panel.Globe != nullptr || baked) ImGui::Separator();
+		if (baked) {
 			const PlanetPanel::Result &last = *panel.Last;
 			Fact("Baked in", Text("%.1f s", last.Seconds));
 			Fact("File", Megabytes(last.Bytes));
 			ImGui::SetItemTooltip("%s", (panel.Baked() / last.Content).string().c_str());
 			Fact("Lakes", Text("%zu, %zu of them salt", last.Report.Lakes, last.Report.SaltLakes));
+			ImGui::TextDisabled("Publish the content to share it");
 		}
 		if (panel.Globe != nullptr) {
 			const PlanetGlobe &globe = *panel.Globe;
@@ -728,6 +734,8 @@ namespace studio {
 				ENGINE_PROFILE_CAT("planet globe", engine::core::ProfileCategory::Interface);
 				engine::assets::TextureData shape;
 				shape.Width = shape.Height = wanted;
+				// The interface writes what it samples, so a decoded texture would come out too dark.
+				shape.Format = engine::assets::TextureFormat::RGBA8_LINEAR;
 				if (Renderer.RefillTexture(Name(GLOBE_TEXTURE), shape, panel.Pixels))
 					panel.PictureHandle = Renderer.TextureHandle(Name(GLOBE_TEXTURE));
 			}
