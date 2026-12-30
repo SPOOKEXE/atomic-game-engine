@@ -10,6 +10,7 @@
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/terrain/RiverNetwork.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/water/RoundWater.hpp>
 #include <engine/water/ShoreSurface.hpp>
 #include <engine/water/WaterField.hpp>
 #include <engine/water/WaterRegion.hpp>
@@ -762,8 +763,8 @@ namespace engine::water {
 	}
 
 	std::optional<float> CompiledWater::RestHeightAt(float x, float z) const {
-		if (Cells != nullptr || Painted != nullptr || x < Bounds.Minimum.X || x > Bounds.Maximum.X || z < Bounds.Minimum.Z ||
-			z > Bounds.Maximum.Z)
+		if (Cells != nullptr || Painted != nullptr || x < Bounds.Minimum.X || x > Bounds.Maximum.X ||
+			z < Bounds.Minimum.Z || z > Bounds.Maximum.Z)
 			return std::nullopt;
 		const auto rest = RestAt(*this, x, z);
 		return rest ? std::optional(rest->SurfaceY) : std::nullopt;
@@ -774,7 +775,8 @@ namespace engine::water {
 	}
 
 	std::optional<WaterSample> WaterField::At(const Vector3 &place) const {
-		return SampleIn(*this, place, place.Y, 0.0f);
+		if (auto sample = SampleIn(*this, place, place.Y, 0.0f); sample || Round == nullptr) return sample;
+		return Round->At(place);
 	}
 
 	const CompiledWater *WaterField::Of(ecs::Entity body) const {
@@ -828,7 +830,9 @@ namespace engine::water {
 	}
 
 	bool WaterField::Reaches(const core::AABB &box) const {
-		bool reached = false;
+		bool reached =
+			Round != nullptr && Round->Reaches(box.Centre(), (box.Maximum - box.Centre()).Magnitude());
+		if (reached) return true;
 		EachNear(*this, box, [&](const CompiledWater &water) {
 			reached = water.Reaches(box);
 			return !reached;
@@ -878,6 +882,7 @@ namespace engine::water {
 		ENGINE_PROFILE_CAT("water.compile", core::ProfileCategory::Physics);
 		WaterField field;
 		field.Seconds = seconds;
+		field.Round = CompileRoundWater(store, seconds);
 		const world::WorldPoint origin = world::WorldPointOf(store, Vector3::Zero);
 		const Vector3 zero{
 			static_cast<float>(-origin.X), static_cast<float>(-origin.Y), static_cast<float>(-origin.Z)
@@ -886,6 +891,10 @@ namespace engine::water {
 		std::vector<ecs::Entity> bodies;
 		store.Query<const scene::WaterBody, const scene::Transform>().Without<scene::OutsideWorld>().Each(
 			[&](ecs::Entity entity, const scene::WaterBody &settings, const scene::Transform &placed) {
+				// Those two speak for the waters of the planets there.
+				if (field.Round != nullptr && (settings.Shape == scene::WaterShape::Ocean ||
+											   settings.Shape == scene::WaterShape::Terrain))
+					return;
 				if (settings.Enabled && Finite(settings.Size) && Finite(settings.Flow) &&
 					std::isfinite(settings.Level) && std::isfinite(settings.Displaced) &&
 					Finite(placed.Frame.Position))

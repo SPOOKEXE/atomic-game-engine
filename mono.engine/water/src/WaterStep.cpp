@@ -20,6 +20,7 @@
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/water/Buoyancy.hpp>
+#include <engine/water/RoundWater.hpp>
 #include <engine/water/WaterStep.hpp>
 
 #include <algorithm>
@@ -67,6 +68,41 @@ namespace engine::water {
 			float DragScale = 1.0f;
 			bool Moving = false;
 		};
+
+		// A part in the water of a round body: where its level frame stands, and who that water is of.
+		struct Levelled {
+			core::CFrame Frame;
+			double Altitude = 0.0;
+			bool Any = false;
+		};
+
+		// Lays a part in the water of a round body, in a level frame at its place.
+		WetPart SubmergeRound(
+			const RoundWater &round,
+			const core::CFrame &frame,
+			std::span<const FloatCell> cells,
+			Levelled &levelled
+		) {
+			const LevelWater level = round.LevelAt(frame.Position);
+			if (level.Field.Bodies.empty()) return {};
+			levelled = {level.Frame, level.Altitude, true};
+			return Submerge(level.Field, level.Frame.ToObjectSpace(frame), cells);
+		}
+
+		// A body as it is in a level frame. It is pushed with what it was.
+		physics::MovingBody InFrame(const physics::MovingBody &body, const core::CFrame &frame) {
+			physics::MovingBody local = body;
+			local.Centre = frame.PointToObjectSpace(body.Centre);
+			local.Linear = frame.VectorToObjectSpace(body.Linear);
+			local.Angular = frame.VectorToObjectSpace(body.Angular);
+			const Vector3 x = frame.RightVector(), y = frame.UpVector(), z = frame.ZVector();
+			const Vector3 spinX = frame.VectorToObjectSpace(body.SpinFrom(x));
+			const Vector3 spinY = frame.VectorToObjectSpace(body.SpinFrom(y));
+			const Vector3 spinZ = frame.VectorToObjectSpace(body.SpinFrom(z));
+			const std::array turned{spinX.X, spinY.Y, spinZ.Z, spinX.Y, spinX.Z, spinY.Z};
+			std::ranges::copy(turned, local.InverseInertia);
+			return local;
+		}
 
 		// What `Buoyancy` under a part asks for. False when it asks for nothing.
 		bool ReadBuoyancy(const ecs::Store &store, Candidate &candidate) {
@@ -232,17 +268,25 @@ namespace engine::water {
 			float Dragged = 0.0f;
 			// The least any of its parts has been still for.
 			float StillSeconds = 0.0f;
+			// The frame `Load` is in, of the first part that was in the water of a round body, and the
+			// body as it is there.
+			//@{
+			Levelled Level;
+			physics::MovingBody Local;
+			//@}
 		};
 
 		// Tells the picture where a part got wet, through the wetness it already has.
-		void WetSurface(ecs::Store &store, const WetBody &wet, float height) {
+		//
+		// @param up The way out of the water there.
+		void WetSurface(ecs::Store &store, const WetBody &wet, float height, const Vector3 &up) {
 			std::vector<ecs::Entity> surfaces;
 			store.EachChild(wet.Part, [&](ecs::Entity child) {
 				if (store.Has<scene::SurfaceWetness>(child)) surfaces.push_back(child);
 			});
 			for (const ecs::Entity surface : surfaces) {
 				scene::WetnessStroke stroke;
-				stroke.Point = wet.Position - Vector3{0.0f, height * 0.5f, 0.0f};
+				stroke.Point = wet.Position - up * (height * 0.5f);
 				stroke.Radius = std::max(height, wet.Radius);
 				stroke.Amount = 1.0f;
 				stroke.Kind = scene::WetnessStrokeKind::Splash;
@@ -253,18 +297,19 @@ namespace engine::water {
 		// Notes a splash, unless the part is deeper in than it can have come in a few ticks: that
 		// one was in the water already, and only now came into this machine's view.
 		//
+		// @param place  Where the surface was met.
 		// @param height Metres of it under water.
 		void NoteSplash(
 			const ecs::Store &store,
 			std::vector<WaterSplash> &splashes,
 			const WetBody &wet,
+			const Vector3 &place,
 			float height,
 			float seconds,
 			double now
 		) {
 			if (height > 3.0f * wet.Impact * seconds + 0.05f) return;
 			if (splashes.size() >= MAX_WATER_SPLASHES) splashes.erase(splashes.begin());
-			const Vector3 place{wet.Position.X, wet.SurfaceY, wet.Position.Z};
 			splashes.push_back({world::WorldPointOf(store, place), wet.Radius, wet.Impact, now});
 		}
 
@@ -456,7 +501,7 @@ namespace engine::water {
 		ENGINE_PROFILE_CAT("water.step", core::ProfileCategory::Physics);
 		// First, so that a world that was just loaded has its shores back for this tick.
 		StepShores(store, store.Time().Delta);
-		if (store.CountMatching<scene::WaterBody>() == 0) {
+		if (store.CountMatching<scene::WaterBody>() == 0 && !HasRoundWater(store)) {
 			// The last body is gone, so what it held is dry.
 			if (WaterState *state = EnsureWaterState(store); state != nullptr && state->Ready) {
 				for (const WetBody &wet : state->Wet)
@@ -493,7 +538,8 @@ namespace engine::water {
 			ENGINE_PROFILE_CAT("water.gather", core::ProfileCategory::Physics);
 			Gather(store, field, candidates);
 		}
-		// Water lies level along +Y, so what weighs a body there is the pull down it.
+		// Water lies level along +Y, but for that of a round body, so what weighs a body there is the
+		// pull down it.
 		const scene::WorldGravity pulls = scene::WorldGravityOf(store);
 		const auto weightAt = [&pulls](const core::Vector3 &at) { return std::max(-pulls.At(at).Y, 0.0f); };
 		const scene::ColliderShapes shapes(store);
@@ -513,6 +559,7 @@ namespace engine::water {
 		// three microseconds a part make a few dozen worth a worker.
 		constexpr size_t PARTS_A_WORKER = 32;
 		std::vector<WetPart> parts(candidates.size());
+		std::vector<Levelled> levels(field.Round != nullptr ? candidates.size() : 0);
 		if (!candidates.empty()) {
 			ENGINE_PROFILE_CAT("water.submerge", core::ProfileCategory::Physics);
 			parallel::Jobs::For(
@@ -523,6 +570,9 @@ namespace engine::water {
 					for (size_t index = begin; index < end; index++) {
 						CutIntoCells(near[index].Collider, shapes, near[index].Part, cells);
 						parts[index] = Submerge(field, near[index].Frame, cells);
+						if (field.Round != nullptr && !(parts[index].Submerged > 0.0f))
+							parts[index] =
+								SubmergeRound(*field.Round, near[index].Frame, cells, levels[index]);
 					}
 				},
 				PARTS_A_WORKER * 2
@@ -531,15 +581,25 @@ namespace engine::water {
 		for (size_t index = 0; index < candidates.size(); index++) {
 			Candidate &candidate = candidates[index];
 			const WetPart &part = parts[index];
+			const Levelled level = levels.empty() ? Levelled{} : levels[index];
 			// Gravity has already pulled this tick, which is not motion yet.
-			const float gravity = weightAt(candidate.Frame.Position);
+			const Vector3 pull = level.Any ? pulls.At(candidate.Frame.Position) : Vector3::Zero;
+			const float gravity = level.Any ? std::max(-pull.Dot(level.Frame.UpVector()), 0.0f)
+											: weightAt(candidate.Frame.Position);
 			if (authority && candidate.Moving) {
 				if (const auto *own = store.Get<scene::OwnGravity>(candidate.Part))
 					candidate.Velocity = candidate.Velocity - own->Pull * seconds;
+				else if (level.Any)
+					candidate.Velocity = candidate.Velocity - pull * seconds;
 				else
 					candidate.Velocity.Y += gravity * seconds;
 			}
 			if (!(part.Submerged > 0.0f)) continue;
+			// All below is about flat water, and what is kept of it is turned back.
+			if (level.Any) {
+				candidate.Frame = level.Frame.ToObjectSpace(candidate.Frame);
+				candidate.Velocity = level.Frame.VectorToObjectSpace(candidate.Velocity);
+			}
 			const float height = std::max(part.SurfaceY - part.Centre.Y, 0.0f) * 2.0f;
 			WetBody row{
 				.Part = candidate.Part,
@@ -552,7 +612,7 @@ namespace engine::water {
 				.Radius = std::max(candidate.Collider.Extent.X, candidate.Collider.Extent.Z),
 				.Submerged = std::min(part.Submerged / std::max(part.Volume, 1.0e-9f), 1.0f),
 				.Displaced = part.Submerged * candidate.VolumeScale,
-				.SurfaceY = part.SurfaceY
+				.SurfaceY = part.SurfaceY + float(level.Altitude)
 			};
 			if (candidate.Collider.Shape != scene::ShapeKind::Box &&
 				candidate.Collider.Shape != scene::ShapeKind::Mesh)
@@ -562,43 +622,84 @@ namespace engine::water {
 					return old.Part.Id;
 				});
 			const float meeting = (candidate.Velocity - part.WaterVelocity).Magnitude();
+			bool splashed = false;
 			if ((known == before.end() || known->Part != candidate.Part) && meeting > SPLASH_SPEED) {
 				row.Impact = meeting;
-				WetSurface(store, row, std::max(height, row.Radius));
-				NoteSplash(store, splashes, row, height, seconds, field.Seconds);
+				splashed = true;
 			}
 			const bool still = candidate.Velocity.Magnitude() < STILL_SPEED &&
 							   candidate.Spin.Magnitude() < STILL_SPEED &&
 							   part.WaterVelocity.Magnitude() < STILL_SPEED;
 			if (still && known != before.end() && known->Part == candidate.Part &&
-				std::fabs(known->SurfaceY - part.SurfaceY) < WAKE_RISE)
+				std::fabs(known->SurfaceY - row.SurfaceY) < WAKE_RISE)
 				row.StillSeconds = known->StillSeconds + seconds;
+			Vector3 surface{row.Position.X, part.SurfaceY, row.Position.Z};
+			if (level.Any) {
+				surface = level.Frame.PointToWorldSpace(surface);
+				row.Position = level.Frame.PointToWorldSpace(row.Position);
+				row.Velocity = level.Frame.VectorToWorldSpace(row.Velocity);
+			}
+			if (splashed) {
+				WetSurface(
+					store,
+					row,
+					std::max(height, row.Radius),
+					level.Any ? level.Frame.UpVector() : Vector3::YAxis
+				);
+				NoteSplash(store, splashes, row, surface, height, seconds, field.Seconds);
+			}
 			wet.push_back(row);
 
 			displace(row);
 			if (!authority || !candidate.Moving) continue;
 			const auto body = physics::MovingBodyOf(store, candidate.Part);
-			const CompiledWater *water = field.Of(part.Body);
-			if (!body || water == nullptr) continue;
+			const RoundDress *dress = level.Any ? field.Round->Of(part.Body) : nullptr;
+			const CompiledWater *water = level.Any ? nullptr : field.Of(part.Body);
+			if (!body || (water == nullptr && dress == nullptr)) continue;
 			const auto [at, fresh] = loadOf.try_emplace(body->Root.Id, loads.size());
-			if (fresh) loads.push_back({*body, {}, 0.0f, STILL_SECONDS});
+			if (fresh)
+				loads.push_back(
+					{*body,
+					 {},
+					 0.0f,
+					 STILL_SECONDS,
+					 level,
+					 level.Any ? InFrame(*body, level.Frame) : physics::MovingBody{}}
+				);
 			Loaded &load = loads[at->second];
 			load.StillSeconds = std::min(load.StillSeconds, wet.back().StillSeconds);
-			AddPart(candidate, part, water->Settings, gravity, load.Body, load.Load, load.Dragged);
+			WetPart laid = part;
+			if (load.Level.Any || level.Any) {
+				// Each part had a frame of its own, and the body is pushed in one. Its parts lie so
+				// close together that what they feel per metre of rise is as it was.
+				const core::CFrame between =
+					load.Level.Any ? load.Level.Frame.ToObjectSpace(level.Frame) : level.Frame;
+				laid.Centre = between.PointToWorldSpace(part.Centre);
+				laid.WaterVelocity = between.VectorToWorldSpace(part.WaterVelocity);
+				candidate.Frame = between * candidate.Frame;
+			}
+			AddPart(
+				candidate,
+				laid,
+				dress != nullptr ? dress->Settings : water->Settings,
+				gravity,
+				load.Level.Any ? load.Local : load.Body,
+				load.Load,
+				load.Dragged
+			);
 		}
 
 		for (Loaded &loaded : loads) {
 			WaterLoad &load = loaded.Load;
 			if (loaded.Dragged > 0.0f) load.WaterVelocity = load.WaterVelocity / loaded.Dragged;
 			if (load.Drag > 0.0f) load.DragArm = load.DragArm / load.Drag;
-			const MotionChange change = IntegrateLoad(
-				load,
-				loaded.Body.Mass,
-				loaded.Body.InverseInertia,
-				loaded.Body.Linear,
-				loaded.Body.Angular,
-				seconds
-			);
+			const physics::MovingBody &body = loaded.Level.Any ? loaded.Local : loaded.Body;
+			MotionChange change =
+				IntegrateLoad(load, body.Mass, body.InverseInertia, body.Linear, body.Angular, seconds);
+			if (loaded.Level.Any) {
+				change.Linear = loaded.Level.Frame.VectorToWorldSpace(change.Linear);
+				change.Angular = loaded.Level.Frame.VectorToWorldSpace(change.Angular);
+			}
 			(void)physics::PushBody(store, loaded.Body, change.Linear, change.Angular);
 			if (loaded.StillSeconds >= STILL_SECONDS)
 				(void)physics::SetSleeping(store, loaded.Body.Root, true);

@@ -1,0 +1,301 @@
+#include <engine/ecs/Store.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/planets/PlanetGround.hpp>
+#include <engine/scene/planets/PlanetMap.hpp>
+#include <engine/scene/terrain/RoundGround.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/water/RoundWater.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <numbers>
+#include <span>
+
+namespace engine::water {
+	namespace {
+		using core::Vector3;
+		using scene::PlanetPlace;
+
+		// Metres of water over no known ground.
+		constexpr float NO_BED = 4000.0f;
+		// Metres of depth that waves are made for, which slow long ones over less. A sea has one set.
+		constexpr float SEA_DEPTH = 200.0f, LAKE_DEPTH = 20.0f;
+		// How much of what is round a place has to be a lake for it to have water: ground that is
+		// none of the lake's hollow may lie lower than this far out.
+		constexpr double LEAST_LAKE = 0.02;
+		// The share of a lake from which its waves begin, and that at which they are whole.
+		constexpr float LAKE_CALM = 0.45f, LAKE_WHOLE = 0.75f;
+
+		float Smooth(float value) {
+			const float clamped = std::clamp(value, 0.0f, 1.0f);
+			return clamped * clamped * (3.0f - 2.0f * clamped);
+		}
+
+		// The sea nobody spoke for: as rough as so wide a water gets in a fresh breeze.
+		RoundDress PlainSea(ecs::Entity planet, double radius) {
+			RoundDress dress;
+			dress.Body = planet;
+			dress.Settings.Density = 1025.0f;
+			dress.Waving.Model = scene::WaterWaveModel::WindSea;
+			dress.Waving.WindSpeed = 8.0f;
+			dress.Waving.Fetch = float(std::clamp(radius * 1.0e-4, 0.1, 100.0));
+			dress.Waving.Length = float(std::clamp(radius * 0.01, 5.0, 90.0));
+			dress.Waving.Count = 14;
+			return dress;
+		}
+
+		RoundDress PlainLakes(ecs::Entity planet) {
+			RoundDress dress;
+			dress.Body = planet;
+			dress.Waving.Model = scene::WaterWaveModel::WindSea;
+			dress.Waving.WindSpeed = 5.0f;
+			dress.Waving.Fetch = 1.5f;
+			dress.Waving.Length = 9.0f;
+			return dress;
+		}
+
+		struct Way {
+			PlanetPlace Up{0.0, 1.0, 0.0};
+			// Metres from the middle.
+			double Out = 0.0;
+		};
+		Way WayOut(const PlanetPlace &middle, const Vector3 &place) {
+			Way way;
+			const PlanetPlace from{
+				double(place.X) - middle[0], double(place.Y) - middle[1], double(place.Z) - middle[2]
+			};
+			way.Out = std::sqrt(from[0] * from[0] + from[1] * from[1] + from[2] * from[2]);
+			// In the very middle every way is out.
+			if (way.Out > 1.0e-6) way.Up = {from[0] / way.Out, from[1] / way.Out, from[2] / way.Out};
+			return way;
+		}
+
+		double Along(const Vector3 &axis, const PlanetPlace &way) {
+			return double(axis.X) * way[0] + double(axis.Y) * way[1] + double(axis.Z) * way[2];
+		}
+	}
+
+	core::CFrame LevelFrame(const Vector3 &place, const PlanetPlace &up) {
+		const Vector3 over{float(up[0]), float(up[1]), float(up[2])};
+		return core::CFrame(place) * core::CFrame::FromRotationBetweenVectors(Vector3::YAxis, over);
+	}
+
+	float RoundWaveShare(float waveNumber, double radius, double cosine) {
+		const double length = 2.0 * std::numbers::pi / double(waveNumber);
+		const double none = std::min(4.0 * length, 0.05 * radius);
+		const double whole = std::min(24.0 * length, 0.3 * radius);
+		return Smooth(float((radius * cosine - none) / (whole - none)));
+	}
+
+	RoundWave RoundWaveAt(const Wave &wave, double radius, const PlanetPlace &up, const core::CFrame &frame) {
+		const Vector3 axis{wave.DirectionX, 0.0f, wave.DirectionZ};
+		const double sine = Along(axis, up);
+		// What of the axis lies along the ground, worked out that way so that it stays right close to
+		// where the wave begins, and in doubles: the last bit of a float is half a metre of the Earth.
+		const PlanetPlace level{double(axis.X) - sine * up[0], -sine * up[1], double(axis.Z) - sine * up[2]};
+		const double cosine = std::sqrt(level[0] * level[0] + level[1] * level[1] + level[2] * level[2]);
+		const Vector3 local = frame.VectorToObjectSpace({float(level[0]), float(level[1]), float(level[2])});
+		const double phase = double(wave.WaveNumber) * radius * std::atan2(sine, cosine) + double(wave.Phase);
+		return {local.X, local.Z, float(sine), float(std::remainder(phase, 2.0 * std::numbers::pi))};
+	}
+
+	WaveSet
+	RoundWavesAt(const WaveSet &waves, double radius, const PlanetPlace &up, const core::CFrame &frame) {
+		WaveSet set = waves;
+		for (int32_t index = 0; index < set.Count; index++) {
+			Wave &wave = set.Waves[size_t(index)];
+			const RoundWave here = RoundWaveAt(waves.Waves[size_t(index)], radius, up, frame);
+			const float cosine = std::sqrt(here.AxisX * here.AxisX + here.AxisZ * here.AxisZ);
+			wave.Phase = here.Phase;
+			wave.Amplitude *= RoundWaveShare(wave.WaveNumber, radius, cosine);
+			if (cosine > 1.0e-6f) {
+				wave.DirectionX = here.AxisX / cosine;
+				wave.DirectionZ = here.AxisZ / cosine;
+			}
+		}
+		return set;
+	}
+
+	const RoundWater::Ball &RoundWater::Nearest(const Vector3 &place) const {
+		const Ball *best = &Balls.front();
+		double least = std::numeric_limits<double>::infinity();
+		for (const Ball &ball : Balls)
+			if (const double off = std::abs(WayOut(ball.Middle, place).Out - ball.Radius); off < least) {
+				least = off;
+				best = &ball;
+			}
+		return *best;
+	}
+
+	LevelWater RoundWater::LevelAt(const Vector3 &place) const {
+		LevelWater out;
+		const Ball &ball = Nearest(place);
+		const Way way = WayOut(ball.Middle, place);
+		out.Altitude = way.Out - ball.Radius;
+		out.Frame = LevelFrame(place, way.Up);
+		const double bed = ball.Land != nullptr ? ball.Land->HeightAt(way.Up) : -double(NO_BED);
+		const scene::PlanetLake lake = ball.Land != nullptr ? ball.Land->LakeAt(way.Up) : scene::PlanetLake{};
+		const bool inLake = lake.Share > LEAST_LAKE && lake.Level > bed;
+		if (!inLake && !(ball.HasSea && ball.Sea > bed)) return out;
+
+		const RoundDress &dress = Dresses[inLake ? ball.LakeDress : ball.SeaDress];
+		CompiledWater water;
+		water.Body = dress.Body;
+		water.Settings = dress.Settings;
+		water.Settings.Shape = scene::WaterShape::Ocean;
+		water.Settings.Level = water.Settings.Displaced = 0.0f;
+		const double surface = inLake ? lake.Level : ball.Sea;
+		water.SurfaceY = float(surface - out.Altitude);
+		water.Position = {0.0f, water.SurfaceY, 0.0f};
+		water.Settings.Size.Y = float(surface - bed);
+		water.Waves = RoundWavesAt(dress.Waves, ball.Radius, way.Up, out.Frame);
+		if (inLake) {
+			const float share = Smooth((float(lake.Share) - LAKE_CALM) / (LAKE_WHOLE - LAKE_CALM));
+			for (int32_t index = 0; index < water.Waves.Count; index++)
+				water.Waves.Waves[size_t(index)].Amplitude *= share;
+		}
+		constexpr float ENDLESS = std::numeric_limits<float>::infinity();
+		water.Bounds = {
+			{-ENDLESS, water.BedY(), -ENDLESS}, {ENDLESS, water.SurfaceY + water.Waves.Reach, ENDLESS}
+		};
+		out.Field.Bodies.push_back(std::move(water));
+		return out;
+	}
+
+	std::optional<WaterSample> RoundWater::At(const Vector3 &place) const {
+		if (Balls.empty() || !std::isfinite(place.X + place.Y + place.Z)) return std::nullopt;
+		const LevelWater level = LevelAt(place);
+		std::optional<WaterSample> sample = level.Field.At(Vector3::Zero);
+		if (!sample) return sample;
+		sample->Height += float(level.Altitude);
+		sample->RestHeight += float(level.Altitude);
+		sample->Normal = level.Frame.VectorToWorldSpace(sample->Normal);
+		sample->Velocity = level.Frame.VectorToWorldSpace(sample->Velocity);
+		sample->Up = level.Frame.UpVector();
+		return sample;
+	}
+
+	bool RoundWater::Reaches(const Vector3 &place, float reach) const {
+		if (Balls.empty()) return false;
+		const Ball &ball = Nearest(place);
+		const Way way = WayOut(ball.Middle, place);
+		const double low = way.Out - ball.Radius - double(reach);
+		if (low > ball.Highest) return false;
+		if (ball.HasSea && low < ball.Sea + double(Dresses[ball.SeaDress].Waves.Reach)) return true;
+		if (ball.Land == nullptr) return false;
+		// A lake may begin beside the place, but its hollow does not reach further than its share.
+		const scene::PlanetLake lake = ball.Land->LakeAt(way.Up);
+		return lake.Share > 0.0 && low < lake.Level + double(Dresses[ball.LakeDress].Waves.Reach);
+	}
+
+	const RoundDress *RoundWater::Of(ecs::Entity body) const {
+		const auto found = std::ranges::find(Dresses, body, &RoundDress::Body);
+		return found != Dresses.end() ? &*found : nullptr;
+	}
+
+	bool HasRoundWater(ecs::Store &store) {
+		return store.CountMatching<scene::TerrainPlanet>() != 0;
+	}
+
+	std::shared_ptr<const RoundWater> CompileRoundWater(ecs::Store &store, double seconds) {
+		if (!HasRoundWater(store)) return nullptr;
+		const scene::PlanetSet planets = scene::LocalPlanetsOf(store);
+		if (!planets.Any()) return nullptr;
+		auto made = std::make_shared<RoundWater>();
+		std::shared_ptr<const scene::RoundGround> ground;
+		if (scene::HasSmoothTerrain(store))
+			ground = scene::TerrainSnapshotOf(store, scene::TerrainWait::Never).Round;
+
+		// Who speaks for which planet: the first of each shape, by its number.
+		struct Speaker {
+			ecs::Entity Body, Parent;
+			scene::WaterShape Shape;
+		};
+		std::vector<Speaker> speakers;
+		store.Query<const scene::WaterBody, const scene::Transform>().Without<scene::OutsideWorld>().Each(
+			[&](ecs::Entity entity, const scene::WaterBody &settings, const scene::Transform &) {
+				if (settings.Enabled && std::isfinite(settings.Level) &&
+					(settings.Shape == scene::WaterShape::Ocean ||
+					 settings.Shape == scene::WaterShape::Terrain))
+					speakers.push_back({entity, store.ParentOf(entity), settings.Shape});
+			}
+		);
+		std::ranges::sort(speakers, {}, [](const Speaker &speaker) { return speaker.Body.Id; });
+		std::vector<std::pair<ecs::Entity, scene::TerrainPlanet>> rows;
+		store.Each<const scene::TerrainPlanet>([&](ecs::Entity entity, const scene::TerrainPlanet &row) {
+			rows.emplace_back(entity, scene::SanitizedPlanet(row));
+		});
+		std::ranges::sort(rows, {}, [](const auto &row) { return row.first.Id; });
+
+		std::optional<ecs::Entity> provider;
+		const auto dressOf = [&](ecs::Entity planet, scene::WaterShape shape, double radius) {
+			const Speaker *speaker = nullptr;
+			for (const Speaker &each : speakers) {
+				if (each.Shape != shape) continue;
+				if (each.Parent == planet) {
+					speaker = &each;
+					break;
+				}
+				// One under another planet speaks for that.
+				if (speaker == nullptr && std::ranges::find(rows, each.Parent, [](const auto &row) {
+											  return row.first;
+										  }) == rows.end())
+					speaker = &each;
+			}
+			const bool sea = shape == scene::WaterShape::Ocean;
+			if (speaker != nullptr) {
+				const auto known = std::ranges::find(made->Dresses, speaker->Body, &RoundDress::Body);
+				if (known != made->Dresses.end()) return size_t(known - made->Dresses.begin());
+			}
+			RoundDress dress = sea ? PlainSea(planet, radius) : PlainLakes(planet);
+			WaveConditions conditions;
+			conditions.Depth = sea ? SEA_DEPTH : LAKE_DEPTH;
+			conditions.Seconds = seconds;
+			if (speaker != nullptr) {
+				dress.Body = speaker->Body;
+				dress.Settings = *store.Get<scene::WaterBody>(speaker->Body);
+				const auto *waving = store.Get<scene::WaterWaves>(speaker->Body);
+				dress.Waving = waving != nullptr ? *waving : scene::WaterWaves{};
+				if (dress.Waving.Model == scene::WaterWaveModel::WindSea) {
+					if (!provider) provider = WeatherProviderOf(store);
+					const Vector3 over = store.Get<scene::Transform>(speaker->Body)->Frame.Position;
+					if (const auto wind = WindOver(store, *provider, over)) {
+						conditions.Wind = *wind;
+						conditions.HasWind = true;
+					}
+				}
+			}
+			dress.Waves = MakeWaves(dress.Waving, conditions);
+			made->Dresses.push_back(dress);
+			return made->Dresses.size() - 1;
+		};
+		for (size_t index = 0; index < planets.Count; ++index) {
+			const scene::PlanetSet::Body &body = planets.Bodies[index];
+			RoundWater::Ball ball;
+			ball.Middle = body.Middle;
+			ball.Radius = double(body.Planet.Radius);
+			ball.HasSea = body.Planet.HasSea;
+			// While other numbers are on their way to the ground, its bodies may be fewer.
+			if (ground != nullptr && ground->Bodies().size() == planets.Count)
+				ball.Land = ground->Bodies()[index].Land;
+			const auto row =
+				std::ranges::find(rows, body.Planet, [](const auto &each) { return each.second; });
+			const ecs::Entity planet = row != rows.end() ? row->first : ecs::NULL_ENTITY;
+			ball.SeaDress = dressOf(planet, scene::WaterShape::Ocean, ball.Radius);
+			ball.LakeDress = dressOf(planet, scene::WaterShape::Terrain, ball.Radius);
+			ball.Sea = double(body.Planet.SeaLevel) + double(made->Dresses[ball.SeaDress].Settings.Level);
+			ball.Highest = ball.HasSea ? ball.Sea + double(made->Dresses[ball.SeaDress].Waves.Reach)
+									   : -std::numeric_limits<double>::infinity();
+			if (ball.Land != nullptr && ball.Land->Map() != nullptr)
+				ball.Highest = std::max(
+					ball.Highest,
+					double(ball.Land->Map()->About().Highest) +
+						double(made->Dresses[ball.LakeDress].Waves.Reach)
+				);
+			made->Balls.push_back(std::move(ball));
+		}
+		return made;
+	}
+}

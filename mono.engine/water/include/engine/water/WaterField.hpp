@@ -29,14 +29,16 @@ namespace engine::ecs {
 }
 
 namespace engine::water {
+	struct RoundWater;
 	struct WaterRegion;
 
 	// What the water is like over or under one place.
 	struct WaterSample {
 		ecs::Entity Body;
-		// World Y of the surface, waves included.
+		// World Y of the surface, waves included. Of the water of a round body it is metres over
+		// its zero height, as `scene::PlanetSet::AltitudeAt` has them.
 		float Height = 0.0f;
-		// World Y of the surface without its waves, and the share of the waves'
+		// The same without its waves, and the share of the waves'
 		// height that is left this near a shore.
 		//@{
 		float RestHeight = 0.0f;
@@ -44,6 +46,8 @@ namespace engine::water {
 		//@}
 		// Metres from the surface at rest to the bed.
 		float Depth = 0.0f;
+		// The way up there, which `Height` and `Depth` are measured along.
+		core::Vector3 Up{0.0f, 1.0f, 0.0f};
 		core::Vector3 Normal{0.0f, 1.0f, 0.0f};
 		// Of the water at the place asked about: waves, current and channel flow.
 		core::Vector3 Velocity;
@@ -140,6 +144,9 @@ namespace engine::water {
 		std::vector<CompiledWater> Bodies;
 		// In the order of `Bodies`.
 		std::vector<GroundPonds> Ponds;
+		// The seas and lakes of round bodies, or null in a flat world. Then no `Ocean` and no
+		// `Terrain` is among `Bodies`.
+		std::shared_ptr<const RoundWater> Round;
 		// The clock the waves were taken at, in seconds.
 		double Seconds = 0.0;
 
@@ -153,7 +160,8 @@ namespace engine::water {
 		// The water at `place`: of the bodies that reach it, the one whose
 		// surface stands highest. Nothing when `place` is under every bed or no
 		// body covers it. A place above the surface is answered, since the
-		// surface below it is what a falling thing asks about.
+		// surface below it is what a falling thing asks about. The water of a round body is asked
+		// after all others.
 		[[nodiscard]] std::optional<WaterSample> At(const core::Vector3 &place) const;
 	};
 

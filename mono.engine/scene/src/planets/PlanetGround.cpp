@@ -261,12 +261,25 @@ namespace engine::scene {
 		return std::clamp(height, Bottom, Top);
 	}
 
-	PlanetClimate PlanetGround::ClimateAt(const PlanetPlace &way, double height) const {
-		PlanetClimate climate;
+	PlanetLake PlanetGround::LakeAt(const PlanetPlace &way) const {
+		if (Baked == nullptr) return {};
+		// As `BakedHeightAt` asks, or the water would lie beside its hollow.
+		const PlanetMapPlace place =
+			Baked->At(Wavered(detail::Mix(uint64_t(Of.Seed) + 3) + 5, way, double(Of.Radius) / Cell));
+		return {place.Lake, place.Lake > 0.0 ? place.Water : 0.0};
+	}
+
+	// `TerrainClimateAt` of `terrain-weights.glsl` is the same.
+	double PlanetGround::EvenTemperatureAt(const PlanetPlace &way, double height) const {
 		// Colder to the poles by the square of the latitude's sine, whose mean is a third.
 		const double cold = (way[1] * way[1] - 1.0 / 3.0) * 45.0;
 		const double over = std::max(height - double(Of.SeaLevel), 0.0);
-		climate.Temperature = float(double(Of.Temperature) - cold - over * 0.0065);
+		return double(Of.Temperature) - cold - over * 0.0065;
+	}
+
+	PlanetClimate PlanetGround::ClimateAt(const PlanetPlace &way, double height) const {
+		PlanetClimate climate;
+		climate.Temperature = float(EvenTemperatureAt(way, height));
 		if (Baked == nullptr) {
 			const double damp = detail::Rolling(
 				detail::Mix(uint64_t(Of.Seed) + 2), {way[0] * 3.0, way[1] * 3.0, way[2] * 3.0}, 5

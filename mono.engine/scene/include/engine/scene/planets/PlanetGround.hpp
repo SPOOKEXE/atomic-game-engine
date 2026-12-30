@@ -26,6 +26,15 @@ namespace engine::scene {
 		float Rock = 0.5f;
 	};
 
+	// The lake round a place.
+	struct PlanetLake {
+		// 0 to 1, how much of what lies round it is this lake. Its shore runs near a half, and
+		// ground that is no part of it stands over its level for as long as this is over zero.
+		double Share = 0.0;
+		// Of its water, in metres over the planet's `Radius`.
+		double Level = 0.0;
+	};
+
 	class PlanetGround {
 	  public:
 		// @param planet Sanitized by this call.
@@ -48,6 +57,12 @@ namespace engine::scene {
 		// @param height Metres over the planet's `Radius`.
 		// @threadsafe
 		PlanetClimate ClimateAt(const PlanetPlace &way, double height) const;
+		// The temperature of `ClimateAt` by latitude and height alone, before its borders waver.
+		// @threadsafe
+		double EvenTemperatureAt(const PlanetPlace &way, double height) const;
+		// Whether there is water is for `HeightAt` to say: where it is under the `Level`.
+		// @threadsafe
+		PlanetLake LakeAt(const PlanetPlace &way) const;
 
 		// No land is higher and none deeper, in metres over the `Radius`.
 		double Highest() const {
