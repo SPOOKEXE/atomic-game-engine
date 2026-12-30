@@ -53,6 +53,8 @@ replicates it.
 - A production caller sets `CompileRequest::ScreenGuis`. The default admits
   templates and live copies together. `PlayerGui` also needs `Viewer`, and a null
   viewer admits nothing.
+- `CompileSemantics` with `SemanticCanvases::Screen` leaves out what hangs in the world. Only a reader that
+  has no use for signs asks for it: a test or a tool that looks for a control still wants `All`.
 - Hover is an input to the compile, so it is one frame late on purpose. Never write
   the lit colour into `Background::Color`, where scripts would read it.
 

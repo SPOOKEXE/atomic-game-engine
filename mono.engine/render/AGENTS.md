@@ -175,6 +175,11 @@ find what breaks them. What is there to use:
 - `CaptureSight` and `KeepSeen` do both for what a mirror, a cube or a doorway draws.
 - `FindUnseenCommands` finds what of an interface nobody sees. The list itself stays whole, since a
   pointer still meets what is hidden.
+- `InterfacePass::Runs` holds the neighbouring batches of one sign, which share a canvas, a transform, a light
+  and one visibility test. Clear `RunsKnown` wherever the mesh, the transforms or the set of canvases changes,
+  or signs are drawn at each other's places.
+- `ResolveSpatialCanvases` writes a canvas in place and then marks the written rows in one go. Keep both
+  halves: a row without its mark leaves a stale sign, and a mutable `Each` marks every sign in every frame.
 - Fog and the maps of lamps for it are skipped by `FogDraws`, which asks for a volume in view. One out of
   view still shades the ones in it, so do not drop single volumes.
 - A set of round ground takes over unseen only when `TerrainChunks::Slides` has already slid what the

@@ -97,6 +97,8 @@ call `Enter` from a tree node.
   `!IsItemToggledOpen()` guard means it can never be selected.
 - `SetCursorPos` with no item after it aborts in `EndChild`. `studio/AssetRow.hpp` shows the safe shape: one item per
   row, the rest painted.
+- A table that grows with the place goes through `ImGuiListClipper`. A row whose popup is open is submitted even out of
+  view (`IncludeItemByIndex`), or its popup closes when somebody scrolls.
 
 ## Layout and settings
 
