@@ -42,7 +42,8 @@ TEST_CASE(
 		pictures.Keep(images, faces);
 		for (size_t chunk = 0; chunk < faces.RunChunks.size(); ++chunk) {
 			bool any = false;
-			for (size_t image = chunk * CHUNK; image < std::min(IMAGES, (chunk + 1) * CHUNK); ++image) {
+			for (size_t image = chunk * CHUNK; image < std::min(images.size(), (chunk + 1) * CHUNK);
+				 ++image) {
 				const bool plain = !images[image].Texture.IsValid() || images[image].EyePull <= 0.0f;
 				const bool has =
 					plain || std::ranges::find(there, images[image].Texture.Text()) != there.end();
