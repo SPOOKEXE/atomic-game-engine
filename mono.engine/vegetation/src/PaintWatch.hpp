@@ -46,6 +46,9 @@ namespace engine::vegetation {
 			core::Vector3 HalfExtent;
 			core::Name Mesh;
 			uint64_t Revision = 0;
+			// Which triangles its mesh has. A mesh that has not arrived has none, and its
+			// surface is a box until then.
+			uint64_t Edition = 0;
 
 			bool operator==(const Shape &) const = default;
 		};

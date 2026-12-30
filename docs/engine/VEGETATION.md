@@ -41,6 +41,10 @@ carries about a quarter of the plants a mask at 1 does.
 Painting or erasing the mask grows only the ground under the brush again. So does
 changing a species: only the layers that use it grow again.
 
+Paint lies on the triangles a part has when it is painted, and a mesh from a file is a box
+until its file is read. So paint it once a ray meets its real shape, as
+`WildForest/libraries/ForestFall` does. Plants that already stand there move to the new shape.
+
 A script may move, turn or resize the painted parts. Plants stand on ground that
 rests:
 

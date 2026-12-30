@@ -4,6 +4,7 @@
 
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
@@ -143,6 +144,11 @@ namespace engine::vegetation {
 		if (const auto *bounds = store.Get<scene::Bounds>(surface)) look.HalfExtent = bounds->HalfExtent;
 		if (const auto *visual = store.Get<scene::Visual>(surface)) look.Mesh = visual->Mesh;
 		if (const auto *mesh = store.Get<scene::EditableMesh>(surface)) look.Revision = mesh->Revision;
+		uint64_t made = 0;
+		// A mesh that a script made is read from its own arrays.
+		const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
+		if (shapes != nullptr && look.Mesh.IsValid() && !scene::EditableMeshInstanceOf(look.Mesh, made))
+			if (const auto *row = shapes->MeshRowOf(look.Mesh)) look.Edition = row->Edition;
 		return look;
 	}
 

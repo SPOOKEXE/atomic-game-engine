@@ -10,6 +10,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Tasks.hpp>
+#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
@@ -752,6 +753,42 @@ TEST_CASE("paint is read on workers and not by the tick", "[vegetation][streamin
 	CHECK(garden.Trees().size() > 3);
 	CHECK(held > 0);
 	CHECK(onTick == 0);
+}
+
+TEST_CASE("plants of a painted mesh leave its box when its shape arrives", "[vegetation][streaming][paint]") {
+	VegetationLayer layer = Garden::Small();
+	layer.Mask = RED;
+	layer.ViewDistance = 48.0f;
+	Garden garden("vegetation_streaming.arrives", layer);
+	Store &store = garden.World;
+	const Name mesh("vegetation_streaming.ramp.amesh");
+	const Entity ramp = garden.Block({24.0f, 6.0f, 24.0f}, {0.0f, 3.0f, 0.0f});
+	Visual visual = *store.Get<Visual>(ramp);
+	visual.Mesh = mesh;
+	store.Set(ramp, visual);
+	REQUIRE(FillSurface(store, ramp, RED, 1.0f, UP).Surfaces == 1);
+	garden.Settle(VegetationRole::Presented);
+	const auto above = [&] {
+		size_t count = 0;
+		for (const Garden::Drawn &plant : garden.Plants(false))
+			// The slope goes up from 0 at -X to 6 at +X.
+			count += plant.At.Y > (plant.At.X + 12.0f) * 0.25f + 0.5f ? 1 : 0;
+		return count;
+	};
+	REQUIRE(above() > 1);
+
+	CollisionShapes shapes;
+	if (const auto *held = CollisionShapesOf(store)) shapes = *held;
+	const std::array<Vector3, 6> corners{
+		Vector3{-1, 0, -1}, Vector3{1, 0, -1}, Vector3{1, 0, 1}, Vector3{-1, 0, 1}, Vector3{1, 1, -1}, Vector3{1, 1, 1}
+	};
+	const std::array<uint32_t, 24> triangles{0, 1, 2, 0, 2, 3, 0, 3, 5, 0, 5, 4, 1, 4, 5, 1, 5, 2, 0, 4, 1, 3, 2, 5};
+	BakeCollisionShapes(shapes, mesh, corners, triangles);
+	store.SetResource(shapes);
+	for (int tick = 0; tick < 30; ++tick)
+		garden.Tick(VegetationRole::Presented);
+	garden.Settle(VegetationRole::Presented);
+	CHECK(above() == 0);
 }
 
 TEST_CASE("plants follow painted ground that a script moves", "[vegetation][streaming][paint][motion]") {
