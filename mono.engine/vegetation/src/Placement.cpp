@@ -462,8 +462,6 @@ namespace engine::vegetation {
 			//@{
 			static constexpr float DARKEST = 0.74f, LIGHTEST = 1.2f, WARMEST = 0.2f;
 			//@}
-			// Metres between two trees of a kind that stand one by one over the others.
-			static constexpr float GIANT = 12.0f;
 
 			RoundSpace(
 				std::span<const SpeciesRecipe> species,
@@ -569,7 +567,7 @@ namespace engine::vegetation {
 			// @param closest What sites are apart.
 			float SpacingFor(const SpeciesRecipe &recipe, float closest) const {
 				constexpr float CROWNS = 1.08f;
-				if (recipe.Layer != Stratum::Canopy || Wooded <= 0.0f || recipe.Spacing >= GIANT)
+				if (recipe.Layer != Stratum::Canopy || Wooded <= 0.0f || recipe.Spacing >= GIANT_SPACING)
 					return recipe.Spacing;
 				const float packed =
 					std::clamp(recipe.Spread * CROWNS, closest, std::max(recipe.Spacing, closest));
@@ -592,7 +590,7 @@ namespace engine::vegetation {
 					const float own = upTo - before;
 					before = upTo;
 					float here = ALONE;
-					if (Names[index].Spacing < GIANT) {
+					if (Names[index].Spacing < GIANT_SPACING) {
 						std::optional<SolidMap> &groves = Groves[index];
 						if (!groves)
 							groves.emplace(
@@ -838,10 +836,8 @@ namespace engine::vegetation {
 	std::vector<uint8_t>
 	IndividualsOf(std::span<const SpeciesRecipe> species, std::span<const uint32_t> biomes) {
 		// What the trees of a biome come to together, and the fewest one of them has.
-		constexpr int TREES = 12, FEWEST = 3;
-		// Plants that one looks over have fewer still.
-		constexpr float LOW = 2.0f;
-		constexpr uint8_t SHRUBS = 3, LOW_SHRUBS = 2;
+		constexpr int TREES = 11, FEWEST = 3;
+		constexpr uint8_t SHRUBS = 2;
 		// The last is for those without a biome.
 		std::array<int, scene::PLANET_BIOMES + 1> trees{};
 		const auto each = [&](size_t index, auto visit) {
@@ -854,8 +850,7 @@ namespace engine::vegetation {
 		std::vector<uint8_t> individuals(species.size(), static_cast<uint8_t>(PLANT_VARIANTS));
 		for (size_t index = 0; index < species.size(); ++index) {
 			const SpeciesRecipe &recipe = species[index];
-			if (recipe.Layer == Stratum::Understory)
-				individuals[index] = recipe.Height < LOW ? LOW_SHRUBS : SHRUBS;
+			if (recipe.Layer == Stratum::Understory) individuals[index] = SHRUBS;
 			if (recipe.Layer != Stratum::Canopy) continue;
 			int most = 1;
 			each(index, [&](int count) { most = std::max(most, count); });

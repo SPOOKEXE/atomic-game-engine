@@ -126,7 +126,8 @@ layer.Strangeness = 0.1 -- how far they are from what Earth has
 ```
 
 - `Invented` goes from 0, the default, to 1. That share of a biome's trees, shrubs and flowers gives its
-  place to new species, each as common as the one before it, so no biome has more kinds than it had.
+  place to new species, each as common as the one before it and as close to its neighbours, so no
+  biome has more kinds than it had and a closed forest stays closed.
   Grass, moss, dead wood and leaf litter stay.
 - Which ones go and what comes follows from the `Seed` of the `TerrainPlanet`, and on flat ground from the
   layer's. Two planets of one world have woods of their own, and two of one seed the same.
@@ -255,8 +256,8 @@ What differs from flat ground:
 - Density is by true area, so a wood is as dense at the corner of a cube face as in its
   middle.
 - A species has fewer individuals, because each has a [far picture](IMPOSTORS.md#what-it-costs) and a view
-  may take in three biomes. The trees of a biome have 12 between them, no species fewer than 3 or more
-  than 6. A shrub has 3, and 2 when it is lower than 2 metres.
+  may take in three biomes. The trees of a biome have 11 between them, no species fewer than 3 or more
+  than 6. A shrub has 2.
 
 ## Walking through it
 

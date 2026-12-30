@@ -35,6 +35,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -987,7 +988,7 @@ TEST_CASE("the far pictures of a biome and its neighbours have room, invented or
 						all.Recipes[index].Layer != Stratum::Ground)
 						looks += individuals[index];
 				CAPTURE(scene::PlanetBiomeTable()[biome].Name);
-				CHECK(looks <= 30);
+				CHECK(looks <= 24);
 			}
 		}
 	}
@@ -995,25 +996,29 @@ TEST_CASE("the far pictures of a biome and its neighbours have room, invented or
 	// A newcomer leaves no wider gap from crown to crown than the trees of its biome do, so a closed roof
 	// stays closed, and only what stands one by one is rare enough to.
 	const std::array<uint32_t, 4> many{4, 7, 21, 101};
+	// No tree stands closer than sites do, however narrow it is.
+	float closest = std::numeric_limits<float>::max();
 	const auto loosest = [&](const PlanetSpecies &grown, size_t planet, size_t biome) {
 		std::pair<float, float> gap{0.0f, 0.0f};
 		for (size_t index = 0; index < grown.Recipes.size(); ++index) {
 			const SpeciesRecipe &recipe = grown.Recipes[index];
 			const uint32_t row = grown.On(planet)[index];
 			if (row == NO_BIOME || (row >> biome & 1) == 0 || recipe.Layer != Stratum::Canopy) continue;
-			gap.first = std::max(gap.first, recipe.Spacing / recipe.Spread);
+			if (recipe.Spacing > closest) gap.first = std::max(gap.first, recipe.Spacing / recipe.Spread);
 			if (recipe.Spacing >= GIANT_SPACING) gap.second = std::max(gap.second, recipe.Abundance);
 		}
 		return gap;
 	};
 	layer.Invented = 0.0f;
 	const PlanetSpecies native = PlanetSpeciesOf(ball.World, layer, many);
+	for (const SpeciesRecipe &recipe : native.Recipes)
+		if (recipe.Layer == Stratum::Canopy) closest = std::min(closest, recipe.Spacing);
 	layer.Invented = 1.0f;
 	const PlanetSpecies strange = PlanetSpeciesOf(ball.World, layer, many);
 	for (size_t planet = 0; planet < many.size(); ++planet)
 		for (size_t biome = 0; biome < scene::PLANET_BIOMES; ++biome) {
 			const std::string_view name = scene::PlanetBiomeTable()[biome].Name;
-			if (!name.contains("Forest")) continue;
+			if (name.find("Forest") == std::string_view::npos) continue;
 			CAPTURE(name, many[planet]);
 			const auto [gap, common] = loosest(strange, planet, biome);
 			const auto [most, rare] = loosest(native, planet, biome);

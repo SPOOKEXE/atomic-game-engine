@@ -1,4 +1,5 @@
 #include "OwnInstances.hpp"
+#include "RoundPlacement.hpp"
 #include "Seeds.hpp"
 
 #include <engine/core/Log.hpp>
@@ -135,7 +136,13 @@ namespace engine::vegetation {
 				const auto stratum = static_cast<size_t>(made->Layer);
 				if (taken[stratum] == lots[stratum].size()) continue;
 				const size_t place = lots[stratum][taken[stratum]++].Place;
-				made->Abundance = species[place].Abundance;
+				const SpeciesRecipe &leaver = species[place];
+				made->Abundance = leaver.Abundance;
+				// Crown to crown as the one before it stood, or a common tree with the distances of a
+				// savanna opens the roof of a rain forest. Nor does a common one become a giant.
+				if (leaver.Spread > 0.0f) made->Spacing = leaver.Spacing * made->Spread / leaver.Spread;
+				if (leaver.Spacing < GIANT_SPACING)
+					made->Spacing = std::min(made->Spacing, GIANT_SPACING - 0.5f);
 				// Sites are as far apart as the closest species of all planets asks. No newcomer may move
 				// those of a planet it is not on.
 				made->Spacing = std::max(made->Spacing, closest[stratum]);

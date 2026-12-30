@@ -14,6 +14,9 @@
 
 namespace engine::vegetation {
 
+	// Metres between two trees of a kind that stand one by one over the others.
+	inline constexpr float GIANT_SPACING = 12.0f;
+
 	// How many of its `PLANT_VARIANTS` individuals each species of a body has. A far picture of one is a few
 	// megabytes, and where three biomes meet, thirty species stand in one view. The more trees a biome has,
 	// the fewer there are of each, for a wood of many kinds repeats itself less. It hangs on the species
