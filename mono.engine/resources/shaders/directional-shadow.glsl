@@ -3,17 +3,6 @@
 
 #include "sun-margin.glsl"
 
-// Four taps around `at`, which is where to ask in clip space with its depth ready to compare.
-float ShadowTaps(sampler2D shadowImage, vec3 at, float texel) {
-	vec2 uv = vec2(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5);
-	float lit = 0.0;
-	for (int index = 0; index < 4; index++) {
-		vec2 offset = vec2((index & 1) == 0 ? -0.5 : 0.5, (index & 2) == 0 ? -0.5 : 0.5) * texel;
-		lit += at.z <= texture(shadowImage, uv + offset).r ? 0.25 : 0.0;
-	}
-	return lit;
-}
-
 bool OutsideShadowMap(vec3 projected) {
 	return any(greaterThan(abs(projected.xy), vec2(1.0))) || projected.z > 1.0;
 }
@@ -26,8 +15,8 @@ float DirectionalShadowVisibility(sampler2D shadowImage, mat4 lightViewProjectio
 	if (shadow.x < 0.5) return 1.0;
 	vec3 projected = (lightViewProjection * vec4(world, 1.0)).xyz;
 	if (OutsideShadowMap(projected)) return 1.0;
-	return SunTexelsLit(shadowImage, vec4(1.0, 1.0, 0.0, 0.0), SunReceiver(lightViewProjection, projected, normal, shadow.y),
-		SunFacing(lightViewProjection, normal), shadow.y, vec2(0.0));
+	return SunTexelsBlended(shadowImage, vec4(1.0, 1.0, 0.0, 0.0),
+		SunReceiver(lightViewProjection, projected, normal, shadow.y), SunFacing(lightViewProjection, normal), shadow.y);
 }
 
 // How many metres of whatever the map holds a place lies under, seen from the sun, and none
@@ -46,12 +35,33 @@ float SunBuried(sampler2D shadowImage, vec3 projected, float perMetre, float tex
 	return under / max(perMetre, 1e-9);
 }
 
+// Texels of a lamp's map along the normal of a surface edge on to the lamp, and towards the lamp.
+const float LAMP_MARGIN_ALONG = 1.5;
+const float LAMP_MARGIN_TOWARDS = 1.0;
+
 // The same for one face of a local light, whose map widens with the distance.
+//
+// The receiver moves off its surface as `SunReceiver` has it, in texels as wide as they are there.
+// They are millimetres, so the way along the normal alone clears a slope.
+//
+// @param normal The receiver's, of either side.
 float LocalShadowMapVisibility(sampler2D shadowImage, mat4 lightViewProjection, vec4 shadow, vec3 world, vec3 normal, vec3 toLight) {
 	if (shadow.x < 0.5) return 1.0;
-	vec4 lightPosition = lightViewProjection * vec4(world, 1.0);
+	float away = (lightViewProjection * vec4(world, 1.0)).w;
+	vec3 across = vec3(lightViewProjection[0].x, lightViewProjection[1].x, lightViewProjection[2].x);
+	float texel = 2.0 * shadow.y * max(away, 0.0) / length(across);
+	float facing = dot(normal, toLight);
+	vec3 off = normal * (sign(facing) * LAMP_MARGIN_ALONG * sqrt(max(1.0 - facing * facing, 0.0)));
+	vec4 lightPosition = lightViewProjection * vec4(world + (off + toLight * LAMP_MARGIN_TOWARDS) * texel, 1.0);
 	vec3 projected = lightPosition.xyz / max(lightPosition.w, 1e-6);
-	if (OutsideShadowMap(projected)) return 1.0;
-	float bias = 0.0015 + 0.0045 * (1.0 - max(dot(normal, toLight), 0.0));
-	return ShadowTaps(shadowImage, projected - vec3(0.0, 0.0, bias), shadow.y);
+	if (projected.z > 1.0) return 1.0;
+	// Four texels, each compared by itself. The way off the surface may lead over the edge to the
+	// next face, whose map is not at hand, and the last texel of this one is right beside it.
+	vec2 own = clamp(
+		vec2(projected.x * 0.5 + 0.5, 0.5 - projected.y * 0.5) / shadow.y - 0.5, vec2(0.0), vec2(1.0 / shadow.y - 1.001)
+	);
+	vec2 share = fract(own);
+	vec4 lit = step(vec4(projected.z), textureGather(shadowImage, (floor(own) + 1.0) * shadow.y));
+	vec2 aside = mix(lit.wx, lit.zy, share.x);
+	return mix(aside.x, aside.y, share.y);
 }

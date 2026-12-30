@@ -748,10 +748,11 @@ namespace engine::render {
 		// --- shadow ---------------------------------------------------------
 		//
 		// The opaque pipeline with **no colour target at all** and neither face
-		// culled, for the maps of the sun and of the rain. The side towards the
+		// culled, for the maps of the sun, lamps and the rain. The side towards the
 		// light counts: with the far side alone a wall and the roof it stands
 		// under meet at one depth, and a line of light runs along the joint. A
-		// lit surface meets its own depth, which `sun-margin.glsl` clears.
+		// lit surface meets its own depth, which `sun-margin.glsl` clears, and
+		// `LocalShadowMapVisibility` for lamps.
 		SDL_GPUGraphicsPipelineCreateInfo shadow = opaque;
 		shadow.vertex_shader = shadowVertex;
 		shadow.fragment_shader = shadowFragment;
@@ -765,11 +766,6 @@ namespace engine::render {
 		shadow.target_info.num_color_targets = 0;
 
 		startup.Add(ShadowPipeline, "ShadowPipeline", shadow);
-		// The margin of a lamp's map is no more than a share of its depth, so only
-		// far sides go into it, which are behind the surface that would shade itself.
-		SDL_GPUGraphicsPipelineCreateInfo lampCaster = shadow;
-		lampCaster.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_FRONT;
-		startup.Add(LampCasterPipeline, "LampCasterPipeline", lampCaster);
 
 		// --- transparent ----------------------------------------------------
 		//
@@ -893,7 +889,6 @@ namespace engine::render {
 			"PackedWireframeTransparentPipeline"
 		);
 		packedPipeline(PackedMeshShadowPipeline, shadow, packedShadowVertex, "PackedMeshShadowPipeline");
-		packedPipeline(PackedLampCasterPipeline, lampCaster, packedShadowVertex, "PackedLampCasterPipeline");
 		if (hdrSupported) {
 			SDL_GPUGraphicsPipelineCreateInfo packedHdrOpaque = opaque;
 			packedHdrOpaque.target_info.color_target_descriptions = &hdrTarget;
@@ -951,7 +946,6 @@ namespace engine::render {
 		if (!DeferredPipelineReady(PackedOpaquePipeline) || !DeferredPipelineReady(PackedForwardPipeline) ||
 			!DeferredPipelineReady(PackedTransparentPipeline) ||
 			!DeferredPipelineReady(PackedMeshShadowPipeline) ||
-			!DeferredPipelineReady(PackedLampCasterPipeline) ||
 			(pbrSupported && (!DeferredPipelineReady(PackedGBufferPipeline) ||
 							  !DeferredPipelineReady(PackedGBufferTransparentPipeline) ||
 							  !DeferredPipelineReady(PackedDepthPeelPipeline))) ||
@@ -1281,10 +1275,8 @@ namespace engine::render {
 			   DeferredPipelineReady(PackedOpaquePipeline) && DeferredPipelineReady(PackedForwardPipeline) &&
 			   DeferredPipelineReady(PackedTransparentPipeline) &&
 			   DeferredPipelineReady(PackedMeshShadowPipeline) &&
-			   DeferredPipelineReady(PackedLampCasterPipeline) &&
 			   (!hdrSupported || (HdrOpaquePipeline != nullptr && HdrTransparentPipeline != nullptr)) &&
-			   ShadowPipeline != nullptr && LampCasterPipeline != nullptr && ImagePipeline != nullptr &&
-			   OverlayPipeline != nullptr &&
+			   ShadowPipeline != nullptr && ImagePipeline != nullptr && OverlayPipeline != nullptr &&
 			   (!pbrSupported ||
 				(GBufferPipeline != nullptr && GBufferTransparentPipeline != nullptr &&
 				 DepthPeelPipeline != nullptr && DepthLinearPipeline != nullptr &&
@@ -1723,13 +1715,12 @@ namespace engine::render {
 				);
 		}
 		variant.Outlines = variant.Moves && (!hookFits || !vertexWords[size_t(VertexStage::Shadow)].empty());
-		if (variant.Outlines && ShadowFragmentShader != nullptr) {
-			const size_t pixels = engine(ShadowFragmentShader);
-			SDL_GPUGraphicsPipelineCreateInfo info = VariantShadowInfo;
-			add(variant.Shadow, variant.PackedShadow, info, {vertex[2], vertex[3]}, pixels);
-			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_FRONT;
-			add(variant.LampShadow, variant.PackedLampShadow, info, {vertex[2], vertex[3]}, pixels);
-		}
+		if (variant.Outlines && ShadowFragmentShader != nullptr)
+			add(variant.Shadow,
+				variant.PackedShadow,
+				VariantShadowInfo,
+				{vertex[2], vertex[3]},
+				engine(ShadowFragmentShader));
 		if (moves) {
 			if (!Temporal) Temporal = std::make_shared<TemporalResources>(*this);
 			if (const SDL_GPUGraphicsPipelineCreateInfo *const rows = Temporal->RowsInfo())
@@ -1837,8 +1828,6 @@ namespace engine::render {
 		case PipelineFamily::Shadow:
 			// Only a surface that moves its vertices casts with its own pipeline.
 			return found->second.Shadow;
-		case PipelineFamily::LampShadow:
-			return found->second.LampShadow;
 		case PipelineFamily::Velocity:
 			return found->second.Velocity;
 		case PipelineFamily::Other:
@@ -1867,8 +1856,6 @@ namespace engine::render {
 			return found->second.PackedGBuffer;
 		case PipelineFamily::Shadow:
 			return found->second.PackedShadow;
-		case PipelineFamily::LampShadow:
-			return found->second.PackedLampShadow;
 		case PipelineFamily::Velocity:
 			return found->second.PackedVelocity;
 		case PipelineFamily::Other:

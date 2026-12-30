@@ -374,8 +374,8 @@ float ShadowFactor(vec3 normal, vec3 toLight) {
 	// a far cascade live, `SunCascade` answers out there instead.
 	float lit = 1.0, texel = lighting.Flags.y;
 	if (!OutsideShadowMap(projected))
-		lit = SunTexelsLit(shadowMap, vec4(1.0, 1.0, 0.0, 0.0), SunReceiver(toLight, projected, normal, texel),
-			SunFacing(toLight, normal), texel, vec2(0.0));
+		lit = SunTexelsBlended(shadowMap, vec4(1.0, 1.0, 0.0, 0.0), SunReceiver(toLight, projected, normal, texel),
+			SunFacing(toLight, normal), texel);
 	return SunCascade(lit, projected, inWorldPosition, normal);
 }
 

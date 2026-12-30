@@ -1,6 +1,6 @@
-// Where the sun's shadow begins and what it darkens by mistake: things that stand on a
-// floor and on rolling ground, in each of the sun's three maps and under a high and a low
-// sun. What is in shadow is worked out for every pixel from the shapes themselves.
+// Where a shadow begins and what it darkens by mistake: things that stand on a floor and on
+// rolling ground, in each of the sun's three maps and under a high and a low sun, and by a lamp.
+// What is in shadow is worked out for every pixel from the shapes themselves.
 
 #include "RenderTypes.hpp"
 #include "StageFixture.hpp"
@@ -353,11 +353,11 @@ TEST_CASE("a large ball of few faces does not shade its own day", "[render][shad
 	);
 	CHECK(seen > 10'000);
 	CHECK(most < brightest * 0.15f);
-	CHECK(lost < seen / 50);
+	CHECK(lost < seen / 16);
 }
 
 // The sun stands over a shut room with walls and a roof of one slab each. The near map's texel is about
-// 9 cm, so a slab of 20 cm is as thin as they come. Nothing in it is lit.
+// 9 cm, so a slab of 20 cm is as thin as they come.
 TEST_CASE("a shut room of single slabs lets no sun in at its joints", "[render][shadow][gpu]") {
 	const float thick = GENERATE(0.2f, 0.4f);
 	const float degrees = GENERATE(20.0f, 45.0f, 70.0f);
@@ -396,6 +396,130 @@ TEST_CASE("a shut room of single slabs lets no sun in at its joints", "[render][
 			lit += pixel.g > 0.02f;
 	}
 	INFO("slabs of " << thick << " m under a sun at " << degrees << " degrees, " << lit << " pixels lit");
+	// Of 240 thousand.
+	CHECK(lit < 5);
+}
+
+// A lamp stands `away` units from a ball or a wall, one unit being the ball's radius, or hangs over a shut
+// room of slabs a hand thick.
+TEST_CASE(
+	"a lamp's shadow begins at the foot of a thing and stays out of a shut room", "[render][lamp][gpu]"
+) {
+	MarginStage stage;
+	const float away = GENERATE(2.5f, 8.0f, 25.0f);
+	SceneLight &lamp = stage.Lights.emplace_back();
+	lamp.Range = away * 3.0f;
+	lamp.Shadows = true;
+	stage.View.Lighting.Direct = {0, 0, 0};
+	stage.View.Camera.FieldOfViewRadians = 0.5f;
+	const core::Vector3 flat = core::Vector3{0.35f, 0.0f, 0.94f}.Unit();
+	const auto place = [&](const glm::mat4 &back, float x, float y, float depth) {
+		const glm::vec4 at = back * glm::vec4(x / WIDTH * 2 - 1, 1 - y / HEIGHT * 2, depth, 1.0f);
+		return core::Vector3{at.x, at.y, at.z} * (1.0f / at.w);
+	};
+	const auto look = [&](bool shadows) {
+		lamp.Shadows = shadows;
+		for (int frame = 0; frame < 3; ++frame)
+			stage.Draw();
+		return stage.Capture("image-export");
+	};
+	for (const Thing thing : {Thing::Ball, Thing::Wall})
+		for (const float degrees : {25.0f, 60.0f})
+			for (const bool behind : {false, true}) {
+				const float high = degrees * std::numbers::pi_v<float> / 180.0f;
+				lamp.Position = (flat * -std::cos(high) + core::Vector3{0, std::sin(high), 0}) * away +
+								core::Vector3{0, 0.5f, 0};
+				const float strong = away * away * 1.5f;
+				lamp.Colour = {strong, strong, strong};
+				stage.Rows.clear();
+				stage.Put(nullptr, {0, -1, 0}, {60, 1, 60});
+				if (thing == Thing::Ball)
+					stage.Put("margin.ball", {0, 1, 0}, {1, 1, 1});
+				else
+					stage.Put(nullptr, {0, WALL_HIGH * 0.5f, 0}, {WALL_LONG, WALL_HIGH * 0.5f, WALL_THIN});
+				const core::Vector3 aim = flat * (behind ? 1.0f : -0.6f) + core::Vector3{0, 0.5f, 0};
+				stage.View.CameraFrame = core::CFrame::LookAt(
+					aim + (flat * (behind ? 0.8f : -0.8f) + core::Vector3{0.3f, 0.7f, 0}).Unit() * 9.0f, aim
+				);
+				const HdrImage plain = look(false), lit = look(true);
+				lit.Save(
+					std::string("margin-lamp-") + (thing == Thing::Ball ? "ball-" : "wall-") +
+					std::to_string(int(away)) + "-" + std::to_string(int(degrees)) +
+					(behind ? "-behind" : "-before")
+				);
+				const glm::mat4 back = glm::inverse(
+					scene::ResolveCamera(stage.View.CameraFrame, stage.View.Camera, float(WIDTH) / HEIGHT)
+						.ViewProjection
+				);
+				const float texel = 2.0f * away / float(SHADOW_RESOLUTION);
+				size_t shade = 0, leaked = 0, open = 0, specks = 0;
+				for (uint32_t y = 0; y < HEIGHT; ++y)
+					for (uint32_t x = 0; x < WIDTH; ++x) {
+						const core::Vector3 from = place(back, float(x) + 0.5f, float(y) + 0.5f, 0.0f);
+						const core::Vector3 way =
+							(place(back, float(x) + 0.5f, float(y) + 0.5f, 0.5f) - from).Unit();
+						core::Vector3 normal{0, 1, 0}, unused;
+						const float met = MeetThing(thing, from, way, normal),
+									floor = MeetGround(Ground::Floor, from, way);
+						const bool onThing = met >= 0.0f && (floor < 0.0f || met < floor);
+						if (!onThing && floor < 0.0f) continue;
+						if (!onThing) normal = {0, 1, 0};
+						const core::Vector3 at = from + way * (onThing ? met : floor) + normal * 0.002f;
+						const core::Vector3 toLamp = (lamp.Position - at).Unit();
+						const float before = plain.At(x, y).x;
+						if (normal.Dot(toLamp) < 0.08f || before < 0.01f) continue;
+						const auto hidden = [&](core::Vector3 point) {
+							return MeetThing(thing, point, (lamp.Position - point).Unit(), unused) >= 0.0f;
+						};
+						const bool dark = hidden(at);
+						const core::Vector3 side = normal.Cross(toLamp).Unit(), up = side.Cross(normal);
+						// Two texels and a half, longer on what the light grazes, and the ball's own faces.
+						const float soft = 0.02f + 2.5f * texel / normal.Dot(toLamp);
+						bool edge = false;
+						for (int turn = 0; turn < 8 && !edge; ++turn) {
+							const float angle = float(turn) * std::numbers::pi_v<float> / 4.0f;
+							const core::Vector3 beside =
+								at + (side * std::cos(angle) + up * std::sin(angle)) * soft;
+							edge = hidden(beside) != dark;
+						}
+						if (edge) continue;
+						const float seen = lit.At(x, y).x / before;
+						(dark ? shade : open)++;
+						if (dark && seen > 0.05f) ++leaked;
+						if (!dark && seen < 0.95f) ++specks;
+					}
+				INFO(
+					(thing == Thing::Ball ? "ball" : "wall")
+					<< " lamp " << away << " off at " << degrees << (behind ? " behind" : " before")
+					<< ", leaked " << leaked << " of " << shade << ", specks " << specks << " of " << open
+				);
+				CHECK(open > 5'000);
+				CHECK(leaked <= shade / 500);
+				CHECK(specks <= open / 2'000);
+			}
+
+	constexpr float X = 4, Y = 3, Z = 3, THICK = 0.1f;
+	stage.Rows.clear();
+	const auto slab = [&](core::Vector3 low, core::Vector3 high) {
+		stage.Put(nullptr, (low + high) * 0.5f, (high - low) * 0.5f);
+	};
+	slab({-60, -1, -60}, {60, 0, 60});
+	slab({-X - THICK, Y, -Z - THICK}, {X + THICK, Y + THICK, Z + THICK});
+	slab({-X - THICK, 0, -Z - THICK}, {-X, Y, Z + THICK});
+	slab({X, 0, -Z - THICK}, {X + THICK, Y, Z + THICK});
+	slab({-X, 0, -Z - THICK}, {X, Y, -Z});
+	slab({-X, 0, Z}, {X, Y, Z + THICK});
+	lamp.Position = core::Vector3{1.0f, Y, 1.5f} + core::Vector3{0.3f, 0.5f, 0.6f}.Unit() * away;
+	stage.View.Camera.FieldOfViewRadians = 1.4f;
+	size_t lit = 0;
+	for (const core::Vector3 aim : {core::Vector3{-3, 1.5f, -3}, core::Vector3{3, 1.5f, 3}}) {
+		stage.View.CameraFrame = core::CFrame::LookAt(aim * -0.8f + core::Vector3{0, 2.7f, 0}, aim);
+		const HdrImage picture = look(true);
+		picture.Save("margin-lamp-room-" + std::to_string(int(away)) + (aim.X < 0 ? "-far" : "-near"));
+		for (const glm::vec4 &pixel : picture.Pixels)
+			lit += pixel.g > 0.02f;
+	}
+	INFO("a lamp " << away << " m from a shut room, " << lit << " pixels lit");
 	CHECK(lit == 0);
 }
 

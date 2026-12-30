@@ -101,8 +101,7 @@ TEST_CASE("a lamp's shadow map draws what can darken its light and no more", "[r
 		stage.Draw();
 		return int(stage.Draw().DrawCalls) - int(without);
 	};
-	// A panel between the lamp and the wall that throws its shadow on the wall at `at`. Shadow
-	// maps draw what is turned away from the lamp, so it faces the wall.
+	// A panel between the lamp and the wall that throws its shadow on the wall at `at`.
 	const auto shade = [&](glm::vec2 at, float size) -> scene::DrawInstance & {
 		const glm::vec3 middle = glm::mix(LAMP, glm::vec3(at, -AWAY), 0.5f);
 		return stage.Add(

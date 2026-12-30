@@ -157,10 +157,7 @@ namespace engine::render {
 		}
 		if (casters) {
 			State->BindPipeline(
-				pass,
-				lamp != nullptr ? State->LampCasterPipeline : State->ShadowPipeline,
-				lamp != nullptr ? Impl::PipelineFamily::LampShadow : Impl::PipelineFamily::Shadow,
-				PackDepthFormat(format)
+				pass, State->ShadowPipeline, Impl::PipelineFamily::Shadow, PackDepthFormat(format)
 			);
 			State->BindInstanceBuffers(pass);
 			const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
