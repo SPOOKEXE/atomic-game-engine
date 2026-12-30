@@ -24,6 +24,7 @@
 #include <engine/scene/environment/GravityController.hpp>
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Runtime.hpp>
@@ -377,4 +378,106 @@ TEST_CASE("characters walk the ground of a planet on every side of it", "[game][
 		CHECK((pose.Position - walker.Begun).Magnitude() > 40.0f);
 		CHECK(pose.UpVector().Dot((pose.Position - row.Position).Unit()) > 0.9999f);
 	}
+}
+
+TEST_CASE(
+	"a character walks right round an asteroid and falls through a tunnel in it",
+	"[game][roundcharacters][slow]"
+) {
+	RoundWorld world;
+	scene::RegisterTerrainSystem(world.Systems);
+	const Entity terrain = scene::TerrainInstanceOf(world.Store);
+	world.Store.GetMutable<scene::Terrain>(terrain)->ViewDistance = 24.0f;
+	world.Store.GetMutable<scene::SmoothTerrain>(terrain)->Smooth = true;
+	const Entity rock = world.Store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")));
+	scene::TerrainPlanet row;
+	row.Position = {};
+	row.Radius = 250.0f;
+	row.Relief = 50.0f;
+	row.Seed = 14;
+	row.Craters = 1.0f;
+	row.HasSea = row.HasAir = false;
+	world.Store.Set(rock, row);
+	REQUIRE(world.Store.SetParent(rock, terrain));
+
+	const auto over = [&](const Vector3 &at) {
+		return float(scene::TerrainSnapshotOf(world.Store).Round->DistanceAt({at.X, at.Y, at.Z}));
+	};
+	Vector3 feet{0.0f, 250.0f, 0.0f};
+	for (int step = 0; step < 16; ++step)
+		feet.Y -= over(feet) - 0.2f;
+	world.Stand(feet);
+	REQUIRE(scene::AddRosterCharacter(world.Store, scene::AddPlayer(world.Store, "Walker"), world.Model));
+	for (int tick = 0; tick < 60; ++tick)
+		world.Step({});
+	REQUIRE(world.Row().Grounded);
+
+	// Round the X axis over both ends of Z and the far side, up and down the walls of craters.
+	const auto turned = [&] {
+		const Vector3 at = world.Pose().Position;
+		return std::atan2(at.Z, at.Y);
+	};
+	constexpr float FULL = 2.0f * 3.14159265f;
+	float round = 0.0f, last = turned(), lowest = 0.0f, nearest = 1.0e9f, furthest = 0.0f;
+	size_t ticks = 0, aloft = 0;
+	for (; round < FULL && ticks < 12'000; ++ticks) {
+		const Vector3 at = world.Pose().Position;
+		const Vector3 up = at.Unit();
+		// On along the circle, and back to it from beside.
+		world.Step((Vector3{1.0f, 0.0f, 0.0f}.Cross(up) - Vector3{at.X * 0.1f, 0.0f, 0.0f}).Unit());
+		const float now = turned();
+		round += std::remainder(now - last, FULL);
+		last = now;
+		const CFrame pose = world.Pose();
+		lowest = std::min(lowest, over(pose.Position - pose.UpVector() * 2.5f));
+		nearest = std::min(nearest, pose.Position.Magnitude());
+		furthest = std::max(furthest, pose.Position.Magnitude());
+		aloft += world.Row().Grounded ? 0 : 1;
+	}
+	INFO(
+		"round " << round << " in " << ticks << " ticks, " << aloft << " of them off the ground, " << nearest
+				 << " to " << furthest << " m from the middle, " << lowest << " m deep"
+	);
+	CHECK(round >= FULL);
+	CHECK(lowest > -0.5f);
+	CHECK(aloft < ticks / 4);
+	// It is a lump and no ball.
+	CHECK(furthest - nearest > 15.0f);
+
+	// A tunnel along Z, right through. Who steps in falls past the middle, where up turns over, and
+	// rises most of the way to the other end.
+	for (double along = -340.0; along <= 340.0; along += 10.0)
+		REQUIRE(
+			scene::EditTerrain(
+				world.Store,
+				{.Kind = scene::TerrainEditKind::Subtract,
+				 .Centre = {0.0, 0.0, along},
+				 .Extent = {12, 12, 12}}
+			)
+		);
+	world.Store.GetMutable<scene::Transform>(world.Root)->Frame =
+		CFrame::FromMatrix({0.0f, 0.0f, 290.0f}, Vector3{1.0f, 0.0f, 0.0f}, Vector3{0.0f, 0.0f, 1.0f});
+	world.Store.GetMutable<scene::Motion>(world.Root)->Linear = {};
+	float lowestAlong = 290.0f, fastest = 0.0f, aside = 0.0f;
+	size_t touched = 0;
+	CFrame far = world.Pose();
+	for (int tick = 0; tick < 1'500; ++tick) {
+		world.Step({});
+		const CFrame pose = world.Pose();
+		if (pose.Position.Z < lowestAlong) lowestAlong = pose.Position.Z, far = pose;
+		if (pose.Position.Z > lowestAlong + 5.0f) break;
+		aside = std::max(aside, std::hypot(pose.Position.X, pose.Position.Y));
+		fastest = std::max(fastest, world.Store.Get<scene::Motion>(world.Root)->Linear.Magnitude());
+		touched += world.Row().Grounded ? 1 : 0;
+	}
+	INFO(
+		"fell to " << lowestAlong << " m at up to " << fastest << " m/s, " << aside
+				   << " m beside the middle, " << touched << " ticks on ground"
+	);
+	CHECK(lowestAlong < -200.0f);
+	CHECK(fastest > 40.0f);
+	CHECK(aside < 9.0f);
+	CHECK(touched == 0);
+	CHECK(far.UpVector().Z < -0.99f);
+	CHECK(world.Unlike == 0);
 }
