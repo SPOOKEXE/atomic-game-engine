@@ -174,7 +174,8 @@ local function PlaceSigns()
 		if sign ~= nil then
 			local top = Foot(place).Position + Vector3.new(0, (Desk.Racks.Get(place.Rack) :: any).Size.Y + 0.35, 0)
 			local at = OnScreen(top)
-			sign.Visible = at ~= nil
+			-- On foot the name of the rack that is looked at is in the line above the hand.
+			sign.Visible = at ~= nil and not (Desk.Mode == "Walk" and Desk.Aimed == place.Id)
 			if at ~= nil then
 				sign.Position = UDim2.fromOffset(math.round(at.X) - 48, math.round(at.Y) - 8)
 			end

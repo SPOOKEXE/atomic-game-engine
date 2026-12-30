@@ -319,7 +319,12 @@ function Theme.Menu(at: Vector2, items: { Item }, wide: number?)
 	local screen = Theme.Over()
 	local space = screen.AbsoluteSize
 	local ROW = 22
-	local w, h = math.max(wide or 0, 176), math.min(#items * ROW + 8, space.Y - 16)
+	local least = 176
+	for _, item in items do
+		-- A note stands beside the text.
+		least = if item.Note ~= nil then 224 else least
+	end
+	local w, h = math.max(wide or 0, least), math.min(#items * ROW + 8, space.Y - 16)
 	local list = Theme.Make("ScrollingFrame", screen, {
 		Name = "Menu",
 		BackgroundTransparency = 0,

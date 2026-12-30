@@ -286,7 +286,7 @@ function Walk.Build()
 	for _, size in { UDim2.fromOffset(11, 1), UDim2.fromOffset(1, 11) } do
 		Theme.Make("Frame", screen, { Name = "Aim", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = size, BackgroundColor3 = Theme.TEXT, BackgroundTransparency = 0.2 })
 	end
-	prompt = Theme.Label(screen, "", { Name = "Prompt", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.5, 26), Size = UDim2.new(1, -40, 0, 18), TextXAlignment = Enum.TextXAlignment.Center, TextStrokeTransparency = 0.3, TextStrokeColor3 = Theme.BLACK })
+	prompt = Theme.Label(screen, "", { Name = "Prompt", AnchorPoint = Vector2.new(0.5, 0), Size = UDim2.new(1, -40, 0, 18), TextXAlignment = Enum.TextXAlignment.Center, TextStrokeTransparency = 0.3, TextStrokeColor3 = Theme.BLACK })
 	local WIDE = SLOTS * 58 + 4
 	local bar = Theme.Make("Frame", screen, { Name = "Hand", BackgroundTransparency = 0.15, BackgroundColor3 = Theme.PANEL, AnchorPoint = Vector2.new(0.5, 0), Size = UDim2.fromOffset(WIDE, 66) })
 	name = Theme.Label(bar, "", { Position = UDim2.fromOffset(6, 1), Size = UDim2.new(1, -12, 0, 18), TextXAlignment = Enum.TextXAlignment.Center })
@@ -318,8 +318,9 @@ function Walk.Build()
 		end
 	end)
 end
--- Puts what is in the hand right above the dock, whose top is at `y`.
+-- Puts what is in the hand right above the dock, whose top is at `y`, and what can be done above that.
 function Walk.Lay(y: number)
+	prompt.Position = UDim2.new(0.5, 0, 0, y - 94);
 	(screen:FindFirstChild("Hand") :: Frame).Position = UDim2.new(0.5, 0, 0, y - 72)
 end
 
