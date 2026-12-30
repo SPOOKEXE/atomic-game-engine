@@ -826,12 +826,16 @@ namespace engine::scene {
 		// nothing the survey reads can have moved.
 		struct Key {
 			uint64_t Identity = 0;
-			uint64_t Layout = 0;
+			// The layout, in a world with entities that are no instance; else zero.
+			// Bodies that wake and sleep move the layout and are no news here.
+			uint64_t Loose = 0;
 			uint64_t Parents = 0;
 			uint64_t Classes = 0;
 			uint64_t Names = 0;
 			uint64_t Replicates = 0;
 			uint64_t Services = 0;
+			uint64_t Local = 0;
+			uint64_t Withheld = 0;
 			uint64_t ClassRevision = 0;
 			bool operator==(const Key &) const = default;
 		};
@@ -840,10 +844,10 @@ namespace engine::scene {
 	};
 
 	// Brings `survey` current, collecting again only when the tree could have
-	// changed what it says: a relocation, creation, removal or reparent (the
-	// layout), a parent, class, name, `ecs::Replicate` or service-scope write,
-	// or a class flag. A steady tick of property writes costs a few compares,
-	// however many instances a withheld subtree holds.
+	// changed what it says: an instance made, removed or reparented, a class, name,
+	// `ecs::Replicate`, `ecs::ClientLocal`, `ecs::WithholdDescendants` or service-scope
+	// write, or a class flag. A steady tick of property writes, or of bodies that wake
+	// and sleep, costs a few compares, however many instances a withheld subtree holds.
 	//
 	// @return Whether it collected on this call.
 	bool RefreshClientVisibility(ecs::Store &store, ClientVisibilitySurvey &survey);

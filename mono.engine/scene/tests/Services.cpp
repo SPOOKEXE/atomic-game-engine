@@ -1543,14 +1543,30 @@ TEST_CASE(
 		store.Set(part, moved);
 		CHECK_FALSE(engine::scene::RefreshClientVisibility(store, survey));
 	}
+	// Nor does a body that wakes or sleeps, which only moves it to another table.
+	for (int tick = 0; tick < 4; tick++) {
+		if (store.Has<engine::scene::Simulated>(part))
+			store.Remove<engine::scene::Simulated>(part);
+		else
+			store.Set(part, engine::scene::Simulated{});
+		CHECK_FALSE(engine::scene::RefreshClientVisibility(store, survey));
+	}
 	CHECK(survey.Collections == 1);
+
+	// A tag that keeps an instance on this machine is news.
+	store.Set(part, engine::ecs::ClientLocal{});
+	CHECK(engine::scene::RefreshClientVisibility(store, survey));
+	CHECK(services_test::VisibilityException(survey.Exceptions, part) != nullptr);
+	store.Remove<engine::ecs::ClientLocal>(part);
+	CHECK(engine::scene::RefreshClientVisibility(store, survey));
+	CHECK(services_test::VisibilityException(survey.Exceptions, part) == nullptr);
 
 	// A reparent out of the withheld subtree is seen on the next refresh.
 	REQUIRE(store.SetParent(held.front(), workspace));
 	CHECK(engine::scene::RefreshClientVisibility(store, survey));
 	CHECK(services_test::VisibilityException(survey.Exceptions, held.front()) == nullptr);
 	CHECK(services_test::VisibilityException(survey.Exceptions, held.back()) != nullptr);
-	CHECK(survey.Collections == 2);
+	CHECK(survey.Collections == 4);
 }
 
 TEST_CASE("a scene's count leaves out every transient subtree once", "[scene][services]") {

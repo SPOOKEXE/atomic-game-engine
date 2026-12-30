@@ -1,5 +1,6 @@
 #include "PropertyTags.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Name.hpp>
@@ -1952,6 +1953,43 @@ namespace engine::scene {
 			return parentReplicated;
 		}
 
+		// What the instances above a row say to it, worked out once for each parent.
+		// The rows of a table that stand beside each other mostly share theirs, so a
+		// walk over the columns hardly ever leaves them.
+		//
+		// `Down(instance, above)` turns what is said to an instance into what it says
+		// to its own children. `Answer{}` is what a root is told.
+		template <class Answer, class Down> class FromAbove {
+		  public:
+			FromAbove(const Store &store, Down down) : Tree(store), Pass(std::move(down)) {}
+
+			const Answer &Under(Entity parent) {
+				if (parent == Last) return Said;
+				Last = parent;
+				Path.clear();
+				Entity at = parent;
+				auto known = Answers.end();
+				while (at != NULL_ENTITY && (known = Answers.find(at.Id)) == Answers.end()) {
+					Path.push_back(at);
+					at = Tree.ParentOf(at);
+				}
+				Said = at == NULL_ENTITY ? Answer{} : known->second;
+				for (size_t left = Path.size(); left > 0; left--) {
+					Said = Pass(Path[left - 1], Said);
+					Answers.emplace(Path[left - 1].Id, Said);
+				}
+				return Said;
+			}
+
+		  private:
+			const Store &Tree;
+			Down Pass;
+			std::unordered_map<uint64_t, Answer> Answers;
+			std::vector<Entity> Path;
+			Entity Last = NULL_ENTITY;
+			Answer Said{};
+		};
+
 		// Whether an instance carries `Replicate` and every `Replicate` on
 		// its way to the root says yes.
 		bool ReplicatesWithAncestors(const Store &store, Entity instance) {
@@ -2000,37 +2038,68 @@ namespace engine::scene {
 
 		const auto allowed = ClientVisibleServiceClasses();
 
-		// One walk down from every root. Each instance's answer is its own
-		// rows and its parent's answer, so nothing is visited twice and no
-		// ancestor is walked again for each descendant.
-		struct Visit {
-			Entity At;
-			Entity Parent;
-			bool ParentReplicated = false;
+		// Whether what is under an instance may replicate. A withheld subtree is placed
+		// like one outside every service, so its rows go and replication forgets it for
+		// every client.
+		const ClassId guiService = allowed.back();
+		FromAbove<bool, std::function<bool(Entity, bool)>> shown(store, [&](Entity at, bool above) {
+			const Entity parent = store.ParentOf(at);
+			if (parent == NULL_ENTITY && guiService.IsValid() && store.ClassOf(at) == guiService)
+				return false;
+			return ReplicatedLocation(store, at, parent, above, allowed) &&
+				   !store.Has<ecs::WithholdDescendants>(at);
+		});
+
+		// `ReplicatedLocation` for the rows of most tables, which only their class and
+		// their parent decide.
+		const ClassId camera = WorldCameraClass();
+		std::optional<ClassId> asked;
+		bool allows = false;
+		const auto placed = [&](const ecs::Hierarchy &node, ClassId klass) {
+			if (klass != asked) {
+				const ecs::ClassInfo &described = Classes::Describe(klass);
+				allows = !described.RuntimeLocal && !described.AuthorityOnly && klass != camera;
+				asked = klass;
+			}
+			if (!allows) return false;
+			if (node.Parent == NULL_ENTITY) return guiService.IsValid() && klass == guiService;
+			return shown.Under(node.Parent);
 		};
-		static thread_local std::vector<Visit> stack;
-		static thread_local std::vector<Entity> attach;
-		static thread_local std::vector<Entity> detach;
-		stack.clear();
-		attach.clear();
-		detach.clear();
-		store.EachRoot([&](Entity root) { stack.push_back({root, NULL_ENTITY, false}); });
-		while (!stack.empty()) {
-			const Visit visit = stack.back();
-			stack.pop_back();
-			const bool replicated =
-				ReplicatedLocation(store, visit.At, visit.Parent, visit.ParentReplicated, allowed);
-			const ecs::Replicate *row = store.Get<ecs::Replicate>(visit.At);
-			// An author's false is kept wherever the instance goes.
+
+		std::vector<Entity> attach;
+		std::vector<Entity> detach;
+		store.Query<const ecs::Hierarchy, const ecs::InstanceClass>()
+			.Without<ecs::Replicate, ecs::ClientLocal, ServiceComponent>()
+			.Each([&](Entity at, const ecs::Hierarchy &node, const ecs::InstanceClass &klass) {
+				if (placed(node, klass.Class)) attach.push_back(at);
+			});
+		// An author's false is kept wherever the instance goes.
+		store.Query<const ecs::Hierarchy, const ecs::InstanceClass, const ecs::Replicate>()
+			.Without<ecs::ClientLocal, ServiceComponent>()
+			.Each([&](Entity at,
+					  const ecs::Hierarchy &node,
+					  const ecs::InstanceClass &klass,
+					  const ecs::Replicate &row) {
+				if (row.Replicates && !placed(node, klass.Class)) detach.push_back(at);
+			});
+		const auto alone = [&](Entity at, const ecs::Hierarchy &node) {
+			const bool above = shown.Under(node.Parent);
+			const bool replicated = ReplicatedLocation(store, at, node.Parent, above, allowed);
+			const ecs::Replicate *row = store.Get<ecs::Replicate>(at);
 			if (replicated && row == nullptr)
-				attach.push_back(visit.At);
+				attach.push_back(at);
 			else if (!replicated && row != nullptr && row->Replicates)
-				detach.push_back(visit.At);
-			// A withheld subtree is placed like one outside every service, so
-			// its rows go and replication forgets it for every client.
-			const bool shown = replicated && !store.Has<ecs::WithholdDescendants>(visit.At);
-			store.EachChild(visit.At, [&](Entity child) { stack.push_back({child, visit.At, shown}); });
-		}
+				detach.push_back(at);
+		};
+		store.Query<const ecs::Hierarchy>().With<ServiceComponent>().Each(alone);
+		store.Query<const ecs::Hierarchy>().With<ecs::ClientLocal>().Without<ServiceComponent>().Each(alone);
+		// Where a row stands in its table hangs on what happened to the scene, and the
+		// order of these moves shows in every walk after them.
+		std::ranges::sort(attach, {}, &Entity::Id);
+		std::ranges::sort(detach, {}, &Entity::Id);
+		ENGINE_DELTA_ROWS(
+			"scene.replicate.sync", store.CountMatching<ecs::Hierarchy>(), attach.size() + detach.size()
+		);
 
 		// Structural changes after the walk, never during it.
 		for (const Entity entity : attach)
@@ -2311,6 +2380,13 @@ namespace engine::scene {
 		return PrivatePlayerOwningWithClass(store, instance, Classes::Find(core::Name("Player")));
 	}
 
+	namespace {
+		// Whether the world holds entities that are no instance and stand in no tree.
+		bool HasLooseEntities(Store &store) {
+			return store.EntityCount() != store.CountMatching<ecs::Hierarchy>();
+		}
+	}
+
 	void CollectClientVisibilityExceptions(Store &store, std::vector<ClientVisibilityException> &out) {
 		out.clear();
 		if (store.CountMatching<ServiceComponent>() == 0) return;
@@ -2318,44 +2394,92 @@ namespace engine::scene {
 		// Current before it is read: what was reparented, created or retagged
 		// since the last survey is placed by this, not by a stale row.
 		(void)SyncReplicate(store);
-		store.EachEntity([&](Entity entity) {
-			if (!ReplicatesWithAncestors(store, entity)) {
-				out.push_back({entity.Id, ClientVisibilityExceptionKind::Hidden, {}});
-				return;
-			}
 
-			const Entity owner = PlayerOwning(store, entity);
-			if (owner == NULL_ENTITY || entity == owner) return;
-			const Entity privateOwner = PrivatePlayerOwning(store, entity);
-			const auto kind = privateOwner == NULL_ENTITY ? ClientVisibilityExceptionKind::RequirePlayer
-														  : ClientVisibilityExceptionKind::OwnerOnly;
-			out.push_back({entity.Id, kind, privateOwner});
+		const std::array<core::Name, 4> containers{
+			core::Name(PLAYER_GUI_NAME),
+			core::Name(PLAYER_SCRIPTS_NAME),
+			core::Name(BACKPACK_NAME),
+			core::Name(STARTER_GEAR_NAME),
+		};
+		const ClassId player = PlayerClass();
+		struct Above {
+			// Somebody up there says it does not replicate.
+			bool Withheld = false;
+			bool UnderPlayer = false;
+			// The nearest player, and the one whose private container this is in.
+			Entity Owner{};
+			Entity Private{};
+		};
+		const auto privateOwner = [&](Entity at, const Above &above) {
+			const bool container =
+				above.UnderPlayer &&
+				std::ranges::find(containers, store.InstanceNameOf(at)) != containers.end();
+			return container ? above.Owner : above.Private;
+		};
+		FromAbove<Above, std::function<Above(Entity, const Above &)>> tree(
+			store, [&](Entity at, const Above &above) {
+				const ecs::Replicate *row = store.Get<ecs::Replicate>(at);
+				Above below;
+				below.Withheld = above.Withheld || (row != nullptr && !row->Replicates);
+				below.UnderPlayer = store.IsA(at, player);
+				below.Owner = below.UnderPlayer ? at : above.Owner;
+				below.Private = privateOwner(at, above);
+				return below;
+			}
+		);
+		store.Query<const ecs::Hierarchy>().Without<ecs::Replicate>().Each([&](Entity at,
+																			   const ecs::Hierarchy &) {
+			out.push_back({at.Id, ClientVisibilityExceptionKind::Hidden, {}});
 		});
+		store.Each<const ecs::Hierarchy, const ecs::Replicate>(
+			[&](Entity at, const ecs::Hierarchy &node, const ecs::Replicate &row) {
+				const Above &above = tree.Under(node.Parent);
+				if (above.Withheld || !row.Replicates) {
+					out.push_back({at.Id, ClientVisibilityExceptionKind::Hidden, {}});
+				} else if (above.Owner != NULL_ENTITY && !store.IsA(at, player)) {
+					const Entity owner = privateOwner(at, above);
+					const auto kind = owner == NULL_ENTITY ? ClientVisibilityExceptionKind::RequirePlayer
+														   : ClientVisibilityExceptionKind::OwnerOnly;
+					out.push_back({at.Id, kind, owner});
+				}
+			}
+		);
+		// What is no instance replicates nowhere.
+		if (HasLooseEntities(store))
+			store.EachEntity([&](Entity entity) {
+				if (!store.Has<ecs::Hierarchy>(entity))
+					out.push_back({entity.Id, ClientVisibilityExceptionKind::Hidden, {}});
+			});
+		ENGINE_DELTA_ROWS("scene.visibility.collect", store.CountMatching<ecs::Hierarchy>(), out.size());
 		std::sort(out.begin(), out.end(), [](const auto &left, const auto &right) {
 			return left.EntityId < right.EntityId;
 		});
 	}
 
 	namespace {
-		ClientVisibilitySurvey::Key SurveyKey(const Store &store, bool &escaped) {
+		ClientVisibilitySurvey::Key SurveyKey(Store &store, bool &escaped) {
 			const ecs::ComponentId watched[] = {
 				ecs::Components::Of<ecs::Hierarchy>(),
 				ecs::Components::Of<ecs::InstanceClass>(),
 				ecs::Components::Of<ecs::InstanceName>(),
 				ecs::Components::Of<ecs::Replicate>(),
 				ecs::Components::Of<ServiceComponent>(),
+				ecs::Components::Of<ecs::ClientLocal>(),
+				ecs::Components::Of<ecs::WithholdDescendants>(),
 			};
 			escaped = false;
 			for (const ecs::ComponentId id : watched)
 				escaped = escaped || store.ComponentMutationEscaped(id);
 			return {
 				.Identity = store.Identity(),
-				.Layout = store.LayoutRevision(),
+				.Loose = HasLooseEntities(store) ? store.LayoutRevision() : 0,
 				.Parents = store.ComponentMutationVersion(watched[0]),
 				.Classes = store.ComponentMutationVersion(watched[1]),
 				.Names = store.ComponentMutationVersion(watched[2]),
 				.Replicates = store.ComponentMutationVersion(watched[3]),
 				.Services = store.ComponentMutationVersion(watched[4]),
+				.Local = store.ComponentMutationVersion(watched[5]),
+				.Withheld = store.ComponentMutationVersion(watched[6]),
 				.ClassRevision = Classes::Revision(),
 			};
 		}
