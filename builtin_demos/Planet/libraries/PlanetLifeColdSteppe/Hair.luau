@@ -116,4 +116,22 @@ function Hair.Crest(body: any, rows: { Row }, many: { number }, wide: number, sp
 	end
 end
 
+-- A pair of flat dark spots on the skin, such as nostrils, for a few triangles: `at` on the right side, looking along `out`.
+function Hair.Spots(body: any, at: Vector3, out: Vector3, radius: number, part: string)
+	for side = -1, 1, 2 do
+		local turn = Vector3.new(side, 1, 1)
+		local middle, way = at * turn, (out * turn).Unit
+		local across = way:Cross(Vector3.yAxis).Unit
+		local up = across:Cross(way)
+		local rim: { number } = {}
+		for index = 0, 5 do
+			local angle = index * math.pi / 3
+			rim[index + 1] = body.Point(middle + (across * math.cos(angle) + up * math.sin(angle)) * radius, way, part)
+		end
+		for index = 2, 5 do
+			body.Triangle(rim[1], rim[index], rim[index + 1])
+		end
+	end
+end
+
 return Hair

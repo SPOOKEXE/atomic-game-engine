@@ -60,12 +60,12 @@ local Horse: Kinds.Species = {
 		Paint = function(p: Vector3, out: Vector3, part: string, variant: number): Color3
 			if part == "Eye" then
 				return c(0.010, 0.007, 0.005)
-			elseif part == "Horn" then
-				return c(0.012, 0.010, 0.009)
+			elseif part == "Nostril" then
+				return c(0.020, 0.015, 0.013)
 			end
 			-- Dun, redder on the back and paler to the belly. A foal is paler all over.
-			local back = if variant == 1 then c(0.205, 0.098, 0.036) else c(0.33, 0.185, 0.085)
-			local flank = if variant == 1 then c(0.310, 0.168, 0.072) else c(0.42, 0.265, 0.14)
+			local back = if variant == 1 then c(0.165, 0.074, 0.027) else c(0.28, 0.155, 0.072)
+			local flank = if variant == 1 then c(0.255, 0.132, 0.055) else c(0.42, 0.265, 0.14)
 			local pale = c(0.50, 0.40, 0.27)
 			local colour = Hair.Worn(back:Lerp(flank, soft(1.16, 0.88, p.Y)), p, 0.24, 0.22)
 			if part == "Leg" then
@@ -99,7 +99,7 @@ local Horse: Kinds.Species = {
 			colour = colour:Lerp(c(0.05, 0.03, 0.018), soft(0.034, 0.012, math.abs(p.X)) * soft(0.4, 0.8, out.Y) * trunk * 0.9)
 			-- The head: redder, a white muzzle with dark nostrils, a pale ring at the eye.
 			local head = soft(-0.95, -1.08, p.Z)
-			colour = colour:Lerp(Hair.Worn(c(0.190, 0.085, 0.032), p, 0.1, 0.2), head * 0.7)
+			colour = colour:Lerp(Hair.Worn(c(0.150, 0.064, 0.024), p, 0.1, 0.2), head * 0.7)
 			colour = colour:Lerp(pale, soft(0.05, 0.03, (p - Vector3.new(math.sign(p.X) * 0.075, 1.338, -1.125)).Magnitude) * 0.5)
 			colour = colour:Lerp(c(0.62, 0.55, 0.45), soft(-1.225, -1.285, p.Z + (p.Y - 1.10) * 0.3) * 0.9)
 			return colour:Lerp(c(0.09, 0.075, 0.065), soft(-1.325, -1.348, p.Z) * 0.8)
@@ -149,7 +149,7 @@ local Horse: Kinds.Species = {
 		body.Ears({ Foot = Vector3.new(0.050, 1.450, -0.995), Tip = Vector3.new(0.088, 1.610, -1.010), Wide = 0.036 })
 		body.Eyes({ At = Vector3.new(0.080, 1.342, -1.125), Radius = 0.019 })
 		if level == 1 then
-			body.Ball({ At = Vector3.new(0.038, 1.075, -1.336), Radius = Vector3.new(0.010, 0.016, 0.012), Pair = true, Skin = 1, Part = "Horn" })
+			Hair.Spots(body, Vector3.new(0.046, 1.090, -1.350), Vector3.new(0.75, 0.1, -0.7), 0.014, "Nostril")
 		end
 	end,
 }
