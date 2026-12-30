@@ -9717,7 +9717,7 @@ TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio
 					});
 				};
 				CHECK(has("path-trace") == (item.AsText() == "PathTraced"));
-				CHECK(has("ray-trace") == item.AsText().starts_with("Ray Traced"));
+				CHECK(has("ray-trace") == item.AsText().starts_with("RayTraced"));
 				traced += has("path-trace") || has("ray-trace") ? 1 : 0;
 			}
 			CHECK(traced == 3);
