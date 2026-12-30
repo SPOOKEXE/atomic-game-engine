@@ -49,6 +49,8 @@ namespace engine::scene::bake {
 		Flood(const std::vector<float> &height, const std::vector<uint8_t> &ends, double rise, uint64_t seed);
 		// Sends each cell's water the steepest way in place of the way the flood came.
 		void Steepen(uint64_t seed);
+		// Leaves no two ways that cross over a corner: both go to the lower of their two ends.
+		void Uncross();
 		void Gather(const std::vector<float> &runs);
 
 	  private:

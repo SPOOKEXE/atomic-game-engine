@@ -381,6 +381,7 @@ namespace engine::scene {
 				if (!Told.Tell(PlanetBakeStep::Water, 0.5)) return {};
 				drainage.Flood(surface, ends, 0.0, Seed);
 				drainage.Steepen(Seed + 3);
+				drainage.Uncross();
 				drainage.Gather(land.Runs);
 
 				// Into cells.
@@ -441,6 +442,14 @@ namespace engine::scene {
 						cells[beside].Water = cells[at].Water;
 						cells[beside].Height = std::max(cells[beside].Height, cells[at].Water);
 					}
+				}
+				// Nor does what runs to a shore climb to it.
+				for (const uint32_t at : drainage.Order) {
+					const uint8_t way = cells[at].Way & 15;
+					if (way == PlanetCell::NOWHERE || cells[at].IsLake()) continue;
+					const PlanetCell &to = cells[grid.Beside(at, way)];
+					if (to.IsSea()) continue;
+					cells[at].Height = std::max(cells[at].Height, to.IsLake() ? to.Water : to.Height);
 				}
 				report.Lakes = lakes.size();
 				report.SaltLakes = size_t(std::ranges::count_if(lakes, &Lake::Closed));

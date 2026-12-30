@@ -93,6 +93,37 @@ namespace engine::scene::bake {
 		});
 	}
 
+	void Drainage::Uncross() {
+		// A place in `Order` for each cell of land and none for an end, which lies lower than all.
+		std::vector<uint32_t> rank(Cells.Count, 0);
+		for (size_t index = 0; index < Order.size(); ++index)
+			rank[Order[index]] = uint32_t(index) + 1;
+		const auto slants = [&](uint32_t cell) { return Down[cell] >= 4 && Down[cell] < NOWHERE; };
+		// The way over an edge from one cell to another, or `NOWHERE`.
+		const auto across = [&](uint32_t from, uint32_t to) {
+			for (uint8_t way = 0; way < 4; ++way)
+				if (Cells.Beside(from, way) == to) return way;
+			return NOWHERE;
+		};
+		for (const uint32_t cell : Order) {
+			if (!slants(cell)) continue;
+			const uint32_t to = Cells.Beside(cell, Down[cell]);
+			for (uint32_t way = 0; way < 4; ++way) {
+				const uint32_t other = Cells.Beside(cell, way);
+				if (!slants(other)) continue;
+				const uint32_t end = Cells.Beside(other, Down[other]);
+				const uint8_t mine = across(cell, end), its = across(other, to);
+				if (mine == NOWHERE || its == NOWHERE || across(end, to) == NOWHERE) continue;
+				// Each end lies lower than what runs to it, so the lower lies below both.
+				if (rank[end] < rank[to])
+					Down[cell] = mine;
+				else
+					Down[other] = its;
+				break;
+			}
+		}
+	}
+
 	void Drainage::Gather(const std::vector<float> &runs) {
 		Water.assign(Cells.Count, 0.0f);
 		for (auto at = Order.rbegin(); at != Order.rend(); ++at) {

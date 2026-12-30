@@ -47,7 +47,16 @@ namespace {
 		// 0 is not known yet, 1 ends in a sea or a lake, 2 is on the way being followed.
 		std::vector<uint8_t> ends(cells.size(), 0);
 		std::vector<uint32_t> way;
-		size_t rises = 0, lost = 0, uneven = 0, leaks = 0, drowned = 0, dwindles = 0;
+		size_t rises = 0, lost = 0, uneven = 0, leaks = 0, drowned = 0, dwindles = 0, crossings = 0;
+		const auto runs = [&](uint32_t cell) {
+			const uint8_t to = cells[cell].Way & 15;
+			return to < 8 && !cells[cell].IsSea() ? PlanetMap::Beside(side, cell, to) : PlanetMap::NO_CELL;
+		};
+		const auto touch = [&](uint32_t one, uint32_t other) {
+			for (uint32_t way = 0; way < 4; ++way)
+				if (PlanetMap::Beside(side, one, way) == other) return true;
+			return false;
+		};
 		for (uint32_t cell = 0; cell < cells.size(); ++cell) {
 			way.clear();
 			uint32_t at = cell;
@@ -72,6 +81,15 @@ namespace {
 				ends[passed] = 1;
 
 			const PlanetCell &here = cells[cell];
+			// Two that run slantwise over one corner, each past the other.
+			if (const uint32_t to = runs(cell); to != PlanetMap::NO_CELL && !touch(cell, to))
+				for (uint32_t way = 0; way < 4; ++way) {
+					const uint32_t other = PlanetMap::Beside(side, cell, way), end = runs(other);
+					crossings += end != PlanetMap::NO_CELL && touch(cell, end) && !touch(other, end) &&
+										 touch(end, to) && touch(other, to)
+									 ? 1
+									 : 0;
+				}
 			if (!here.IsSea() && here.Water == PlanetCell::NO_WATER)
 				drowned += map.HeightOf(here) < double(map.About().SeaLevel) ? 1 : 0;
 			if (!here.IsLake()) continue;
@@ -82,13 +100,14 @@ namespace {
 				leaks += !cells[beside].IsLake() && cells[beside].Height < here.Water ? 1 : 0;
 			}
 		}
-		CAPTURE(rises, lost, uneven, leaks, drowned, dwindles);
+		CAPTURE(rises, lost, uneven, leaks, drowned, dwindles, crossings);
 		CHECK(rises == 0);
 		CHECK(lost == 0);
 		CHECK(uneven == 0);
 		CHECK(leaks == 0);
 		CHECK(drowned == 0);
 		CHECK(dwindles == 0);
+		CHECK(crossings == 0);
 	}
 }
 
