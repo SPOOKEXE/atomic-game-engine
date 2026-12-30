@@ -18,6 +18,7 @@
 #include "presentation/GpuDrawPackets.hpp"
 #include "resources/Tessellation.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -31,6 +32,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <exception>
 #include <limits>
 #include <vector>
@@ -159,6 +161,13 @@ namespace engine::render {
 				request.Factor = std::min(request.Factor, ceiling);
 			complete = BuildCompleteTessellationPlan(reduced, capacity, plan);
 		}
+		// A camera that stands gives the plan the device has already.
+		const std::vector<GpuTessellationPlan> &sent = State->Tessellation.Entries;
+		const bool held =
+			!State->Tessellation.Fallback && State->Tessellation.Plans != nullptr &&
+			State->Tessellation.Transfer != nullptr && sent.size() == plan.Entries.size() &&
+			std::memcmp(sent.data(), plan.Entries.data(), sent.size() * sizeof(GpuTessellationPlan)) == 0;
+		ENGINE_DELTA_ROWS("render.tessellation.plan", requests.size(), held ? 0 : plan.Entries.size());
 		State->Tessellation.Fallback = fallback || (!requests.empty() && !complete);
 		State->Tessellation.Entries = plan.Entries;
 		State->Tessellation.Count = static_cast<uint32_t>(plan.Entries.size());
@@ -185,21 +194,23 @@ namespace engine::render {
 			State->Tessellation.Transfer = gpu::CreateTransferBuffer(State->Device, &transfer);
 			if (State->Tessellation.Plans == nullptr || State->Tessellation.Transfer == nullptr) return false;
 		}
-		std::memcpy(
-			SDL_MapGPUTransferBuffer(State->Device, State->Tessellation.Transfer, false),
-			plan.Entries.data(),
-			plan.Entries.size() * sizeof(GpuTessellationPlan)
-		);
-		SDL_UnmapGPUTransferBuffer(State->Device, State->Tessellation.Transfer);
-		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(Live.Command);
-		SDL_GPUTransferBufferLocation source{State->Tessellation.Transfer, 0};
-		SDL_GPUBufferRegion destination{
-			State->Tessellation.Plans,
-			0,
-			static_cast<uint32_t>(plan.Entries.size() * sizeof(GpuTessellationPlan))
-		};
-		gpu::UploadBuffer(copy, &source, &destination, false, "tessellation plans");
-		SDL_EndGPUCopyPass(copy);
+		if (!held) {
+			std::memcpy(
+				SDL_MapGPUTransferBuffer(State->Device, State->Tessellation.Transfer, false),
+				plan.Entries.data(),
+				plan.Entries.size() * sizeof(GpuTessellationPlan)
+			);
+			SDL_UnmapGPUTransferBuffer(State->Device, State->Tessellation.Transfer);
+			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(Live.Command);
+			SDL_GPUTransferBufferLocation source{State->Tessellation.Transfer, 0};
+			SDL_GPUBufferRegion destination{
+				State->Tessellation.Plans,
+				0,
+				static_cast<uint32_t>(plan.Entries.size() * sizeof(GpuTessellationPlan))
+			};
+			gpu::UploadBuffer(copy, &source, &destination, false, "tessellation plans");
+			SDL_EndGPUCopyPass(copy);
+		}
 		if (State->Tessellation.Compute == nullptr)
 			State->Tessellation.Compute = State->LoadComputePipeline("tessellate.comp", 0, 3, 0, 3, 64, 1);
 		if (State->Tessellation.Compute == nullptr) return false;
