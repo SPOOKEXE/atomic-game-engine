@@ -456,7 +456,12 @@ function Herds.Move(herd: Herd, one: Member, clock: number, delta: number, ex: n
 		return
 	elseif way == "Hover" then
 		local air = species.Air :: any
-		local x, z = place(herd, one.Index, 0)
+		if not one.Placed then
+			-- A swarm stays where it is, so its home is asked for once.
+			one.AX, one.AZ = place(herd, one.Index, 0)
+			one.Placed = true
+		end
+		local x, z = one.AX, one.AZ
 		local y = herd.Land:Top(x, z)
 		one.PX, one.PZ = x + sin(clock * 0.11 + one.Index) * 1.2, z + cos(clock * 0.09 + one.Index * 2) * 1.2
 		one.PY = y + air.Height[1] + (air.Height[2] - air.Height[1]) * (0.5 + 0.5 * sin(clock * 0.23 + one.Index * 3))
@@ -635,10 +640,17 @@ function Herds.Move(herd: Herd, one: Member, clock: number, delta: number, ex: n
 		one.Gait = want
 	end
 
-	local y, sx, sz = herd.Land:Under(one, px, pz)
-	local above = min(one.High / 0.4, 1)
-	if above > 0 then
-		y += (herd.Land:Top(px, pz) - y) * above
+	-- High up it goes by a wide grid, or each beat of its wings would ask for ground that nobody asked for yet.
+	local above, sails = min(one.High / 0.4, 1), clamp((one.High - 1) / 2, 0, 1)
+	local y, sx, sz = 0, 0, 0
+	if sails < 1 then
+		y, sx, sz = herd.Land:Under(one, px, pz)
+		if above > 0 then
+			y += (herd.Land:Top(px, pz) - y) * above
+		end
+	end
+	if sails > 0 then
+		y += (herd.Land:Sail(px, pz) - y) * sails
 	end
 	y += one.High
 	if one.Placed and delta > 0 and above > 0 then
