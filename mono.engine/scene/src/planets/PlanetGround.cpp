@@ -34,7 +34,7 @@ namespace engine::scene {
 		// The finest furrows, in metres.
 		constexpr double NARROWEST = 45.0;
 		// Counts up when the same numbers and map come to give other land.
-		constexpr uint64_t LAID = 2;
+		constexpr uint64_t LAID = 3;
 		// How far the ground may lie off the map, as a share of its cell.
 		constexpr double OFF = 0.55;
 

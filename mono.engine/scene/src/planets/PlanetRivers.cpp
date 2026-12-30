@@ -222,10 +222,28 @@ namespace engine::scene {
 				way = Unit(Plus(way, Off(moved[at], detail::Wavered(seed + 5, way, 1.0 / wide)), 0.6));
 			nodes[at].Way = way;
 		}
+		// Metres across the narrowest way of a cell. Toward the corners of the cube they are smaller and
+		// lie aslant.
+		const auto across = [&](uint32_t cell) {
+			std::array<PlanetPlace, 4> to;
+			for (uint32_t way = 0; way < 4; ++way)
+				to[way] = Off(map.WayOf(PlanetMap::Beside(side, cell, way)), map.WayOf(cell));
+			double least = 1.0e300;
+			for (size_t a = 0; a < 4; ++a)
+				for (size_t b = 0; b < a; ++b) {
+					const PlanetPlace turned = Cross(to[a], to[b]);
+					const double wideA = Dot(to[a], to[a]), wideB = Dot(to[b], to[b]);
+					const double area = Dot(turned, turned);
+					if (area > 0.05 * wideA * wideB) least = std::min(least, area / std::max(wideA, wideB));
+				}
+			return std::sqrt(least) * radius;
+		};
 		for (Node &here : nodes) {
 			// The map has valleys as wide as its cells, and the land between them is too smooth to
-			// show those. This gives them back.
-			here.Reach = float((0.5 + 0.15 * detail::Step(5.0, 60.0, double(here.Width))) * made->Cell);
+			// show those. This gives them back. A cell asks for the rivers of those beside it and no
+			// further, and there the valley has to have ended.
+			const double wished = (0.5 + 0.15 * detail::Step(5.0, 60.0, double(here.Width))) * made->Cell;
+			here.Reach = float(std::min(wished, 0.85 * across(map.CellAt(here.Way))));
 			made->Widest = std::max(made->Widest, double(here.Reach));
 		}
 
@@ -773,73 +791,97 @@ namespace engine::scene {
 			}
 			if (least > 0.5 * std::max(course.Width.front(), course.Width.back()) + within + course.Bulge)
 				continue;
-			if (narrow == 0.0) {
+			Near best{};
+			double nearest = 1.0e300, nearReach = 0.0;
+			// How far the place counts as off the river as a whole, and not beside its water.
+			const double apart =
+				detail::Step(3.0, 20.0, least - 0.5 * std::max(course.Width.front(), course.Width.back()));
+			if (apart < 1.0 && narrow == 0.0) {
 				const double x = way[0] * Radius, y = way[1] * Radius, z = way[2] * Radius;
 				narrow = 0.84 + 0.1 * detail::Noise(Seed + 1, x / 22.0, y / 22.0, z / 22.0) +
 						 0.06 * detail::Noise(Seed + 2, x / 6.0, y / 6.0, z / 6.0);
 			}
-			Near best{};
-			double nearest = 1.0e300, nearReach = 0.0;
-			for (uint32_t piece = 0; piece < POINTS; ++piece) {
-				if (away[piece] > least + 2.0 * course.Bulge) continue;
-				const PlanetPlace &a = course.At[piece], &b = course.At[piece + 1];
-				const PlanetPlace &c = course.At[piece + 2], &d = course.At[piece + 3];
-				PlanetPlace one{}, two{}, three{};
-				for (size_t axis = 0; axis < 3; ++axis) {
-					one[axis] = 0.5 * (c[axis] - a[axis]);
-					two[axis] = 0.5 * (2.0 * a[axis] - 5.0 * b[axis] + 4.0 * c[axis] - d[axis]);
-					three[axis] = 0.5 * (3.0 * b[axis] - a[axis] - 3.0 * c[axis] + d[axis]);
-				}
-				const PlanetPlace off = Off(at, b);
-				const auto left = [&](double t) {
-					PlanetPlace out;
-					for (size_t axis = 0; axis < 3; ++axis)
-						out[axis] = off[axis] - t * (one[axis] + t * (two[axis] + t * three[axis]));
-					return out;
-				};
-				const auto runs = [&](double t) {
-					PlanetPlace out;
-					for (size_t axis = 0; axis < 3; ++axis)
-						out[axis] = one[axis] + t * (2.0 * two[axis] + t * 3.0 * three[axis]);
-					return out;
-				};
-				double t = share[piece];
-				for (int step = 0; step < 3; ++step) {
-					const PlanetPlace along = runs(t);
-					t = std::clamp(t + Dot(left(t), along) / std::max(Dot(along, along), 1.0e-9), 0.0, 1.0);
-				}
-				const PlanetPlace rest = left(t);
-				const double far = std::sqrt(Dot(rest, rest));
-				if (far >= nearest) continue;
-				nearest = far;
-				best.Half = 0.5 * detail::Mix(course.Width[piece], course.Width[piece + 1], t) * narrow;
-				best.Away = far - best.Half;
-				best.Spare = best.Half * (1.0 / narrow - 1.0);
-				best.Narrow = narrow;
-				best.Surface = detail::Mix(course.Level[piece], course.Level[piece + 1], t);
-				best.Depth = detail::Mix(course.Depth[piece], course.Depth[piece + 1], t);
-				best.Speed = detail::Mix(course.Speed[piece], course.Speed[piece + 1], t);
-				nearReach = detail::Mix(course.Reaches[0], course.Reaches[1], (piece + t) / POINTS);
-				const double beyond = far / std::max(best.Half, 1.0e-3);
-				best.Bed = best.Surface - best.Depth * (1.0 - beyond * beyond);
-				best.Along = runs(t);
-			}
-			// Inside a bend two parts of it are as near, one lower than the other. The land there takes
-			// from both, or it would have a step where the nearer one changes.
-			if (const double apart = detail::Step(2.0, 25.0, best.Away); apart > 0.0) {
-				const double round = 1.0 / (0.7 * least + 0.01);
-				double sum = 0.0, level = 0.0, reach = 0.0, half = 0.0;
+			if (apart < 1.0)
 				for (uint32_t piece = 0; piece < POINTS; ++piece) {
-					const double weight = 1.0 - (away[piece] - least) * round;
+					if (away[piece] > least + 2.0 * course.Bulge) continue;
+					const PlanetPlace &a = course.At[piece], &b = course.At[piece + 1];
+					const PlanetPlace &c = course.At[piece + 2], &d = course.At[piece + 3];
+					PlanetPlace one{}, two{}, three{};
+					for (size_t axis = 0; axis < 3; ++axis) {
+						one[axis] = 0.5 * (c[axis] - a[axis]);
+						two[axis] = 0.5 * (2.0 * a[axis] - 5.0 * b[axis] + 4.0 * c[axis] - d[axis]);
+						three[axis] = 0.5 * (3.0 * b[axis] - a[axis] - 3.0 * c[axis] + d[axis]);
+					}
+					const PlanetPlace off = Off(at, b);
+					const auto left = [&](double t) {
+						PlanetPlace out;
+						for (size_t axis = 0; axis < 3; ++axis)
+							out[axis] = off[axis] - t * (one[axis] + t * (two[axis] + t * three[axis]));
+						return out;
+					};
+					const auto runs = [&](double t) {
+						PlanetPlace out;
+						for (size_t axis = 0; axis < 3; ++axis)
+							out[axis] = one[axis] + t * (2.0 * two[axis] + t * 3.0 * three[axis]);
+						return out;
+					};
+					double t = share[piece];
+					for (int step = 0; step < 3; ++step) {
+						const PlanetPlace along = runs(t);
+						t = std::clamp(
+							t + Dot(left(t), along) / std::max(Dot(along, along), 1.0e-9), 0.0, 1.0
+						);
+					}
+					const PlanetPlace rest = left(t);
+					const double far = std::sqrt(Dot(rest, rest));
+					if (far >= nearest) continue;
+					nearest = far;
+					best.Half = 0.5 * detail::Mix(course.Width[piece], course.Width[piece + 1], t) * narrow;
+					best.Away = far - best.Half;
+					best.Spare = best.Half * (1.0 / narrow - 1.0);
+					best.Narrow = narrow;
+					best.Surface = detail::Mix(course.Level[piece], course.Level[piece + 1], t);
+					best.Depth = detail::Mix(course.Depth[piece], course.Depth[piece + 1], t);
+					best.Speed = detail::Mix(course.Speed[piece], course.Speed[piece + 1], t);
+					nearReach = detail::Mix(course.Reaches[0], course.Reaches[1], (piece + t) / POINTS);
+					const double beyond = far / std::max(best.Half, 1.0e-3);
+					best.Bed = best.Surface - best.Depth * (1.0 - beyond * beyond);
+					best.Along = runs(t);
+				}
+			// Further than a bend is round there is no one nearest place on the curve. The land there takes
+			// from every piece that is about as near, or it would have a step where another becomes the
+			// nearest, and a crease inside each bend.
+			if (apart > 0.0) {
+				const double soft = 0.25 * least + 0.01;
+				// What the bends of the bank are about, which the sides of a valley know nothing of.
+				constexpr double PLAIN = 0.92;
+				double sum = 0.0, level = 0.0, reach = 0.0, half = 0.0, off = 0.0;
+				uint32_t closest = 0;
+				for (uint32_t piece = 0; piece < POINTS; ++piece) {
+					const double weight = 1.0 - (away[piece] - least) / soft;
 					if (weight <= 0.0) continue;
+					if (away[piece] < away[closest]) closest = piece;
 					const double much = weight * weight, t = share[piece];
-					sum += much;
+					sum += much, off += much * away[piece];
 					level += much * detail::Mix(course.Level[piece], course.Level[piece + 1], t);
 					half += much * detail::Mix(course.Width[piece], course.Width[piece + 1], t);
 					reach += much * (piece + t);
 				}
+				off /= sum;
+				half *= 0.5 / sum * PLAIN;
+				if (apart >= 1.0) {
+					const double t = share[closest];
+					best.Narrow = PLAIN;
+					best.Depth = detail::Mix(course.Depth[closest], course.Depth[closest + 1], t);
+					best.Speed = detail::Mix(course.Speed[closest], course.Speed[closest + 1], t);
+					best.Bed = level / sum - best.Depth;
+					best.Along = Off(course.At[closest + 2], course.At[closest + 1]);
+				}
 				best.Surface = detail::Mix(best.Surface, level / sum, apart);
-				best.Half = detail::Mix(best.Half, 0.5 * half / sum * narrow, apart);
+				best.Half = detail::Mix(best.Half, half, apart);
+				best.Narrow = detail::Mix(best.Narrow, PLAIN, apart);
+				best.Spare = best.Half * (1.0 / best.Narrow - 1.0);
+				best.Away = detail::Mix(best.Away, off - half, apart);
 				nearReach = detail::Mix(
 					nearReach, detail::Mix(course.Reaches[0], course.Reaches[1], reach / sum / POINTS), apart
 				);
@@ -939,21 +981,34 @@ namespace engine::scene {
 				const double ground = std::max(bank + (land - bank) * shown, least);
 				if (ground < land && cuts < valleys.size()) valleys[cuts++] = {ground, ground - foot};
 			}
+			// It falls ever steeper, so that nothing is left of it where the river is no longer asked.
+			const double left = 1.0 - near.Away / near.Reach;
+			if (left <= 0.01) return;
 			const double rise = near.Surface + 0.1 * std::min(near.Away * 2.0, 1.0) -
-								0.5 * std::max(near.Away - near.Spare - 1.5, 0.0);
+								0.5 * std::max(near.Away - near.Spare - 1.5, 0.0) / (left * left);
 			if (held < lips.size()) lips[held++] = {rise, stands};
 		});
 		if (wet) return std::min(bed, over);
 		double cut = land;
 		for (size_t at = 0; at < cuts; ++at)
 			cut = std::min(cut, valleys[at].Ground);
-		// The land between two valleys is rounded off, or it would be a crest as sharp as a knife. The sum
-		// is over all of them alike, so that nothing jumps where another becomes the lowest.
+		// The land between two valleys is rounded off, or it would be a crest as sharp as a knife. All of
+		// this is a sum over them alike and goes to nothing where one begins or is at its foot. Whatever
+		// asks for the lowest leaves a groove along the crest, where another becomes that.
 		if (cuts > 1) {
-			double round = (land - cut) / 0.6;
-			for (size_t at = 0; at < cuts; ++at)
-				round = std::min(round, valleys[at].Room + 4.0 * (valleys[at].Ground - cut));
-			round *= 0.6;
+			double cubes = 0.0, squares = 0.0, tight = 0.0;
+			for (size_t at = 0; at < cuts; ++at) {
+				const auto &[ground, room] = valleys[at];
+				const double deep = land - ground;
+				cubes += deep * deep * deep, squares += deep * deep;
+			}
+			const double most = cubes / squares;
+			for (size_t at = 0; at < cuts; ++at) {
+				const auto &[ground, room] = valleys[at];
+				const double deep = land - ground, all = deep + room, share = 2.0 * all / (all + most);
+				tight += share * share * share * deep / (all * (room * room + 1.0e-6));
+			}
+			const double round = 0.8 / std::sqrt(tight + 1.0 / (most * most + 1.0e-6));
 			if (round > 1.0e-3) {
 				double less = -0.25 * round;
 				for (size_t at = 0; at < cuts; ++at) {
