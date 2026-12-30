@@ -164,6 +164,9 @@ DEMO:
 Add voxel mode (which separates cardinal facing direction Fnt/Bk/Lft/Rgt/Top/Bott faces into groups - only renders the two groups it can see).
 - [_] full procedural terrain studio tools (plugin)
 
+ENGINE:
+- [_] replication needs to become a graph as well so we can do the more advanced logic mentioned in the "sword-art-online-inspired mmorpg game" with precision changing depending on bots and distance from player.
+
 PHYSICS:
 - [_] improved custom version of lumen based on what it does? (real-time global illumination)
 - [_] improve physics to real-time (look at arxiv papers?)
@@ -200,16 +203,16 @@ AI/NAV:
 - [_] more advanced pathfinding where you can specify wall climbing and stuff, like a "can climb" zone or stuff lik that for ai too
 - [_] Pathed click-to-move: `ControlModule`'s ClickToMove mode follows a path around obstacles instead of walking a straight line to the clicked or tapped point.
 
-### v0.32
+### v0.31
 
 DEMOS:
 - [_] project demos:
-* space engineers asteroids + planets full demo, on top of the procedural planet demo of v0.28
+* space engineers asteroids + planets full demo. maybe also add a mix of Star Citizen into the space engineer demo - orbital paths, stations can move (i.e. orbits) and stuff. plan heavily and deeply before implementing, thinking about what features we want, what engine provides, what some nice additions that are generalised for multi-use could be (that aren't game specific).
 * huge medieval battle full ai war, ai magic battle with tons of particles and explosions and whatnot
 * ai village with daily tasks, occupations, relationships, and things like that (dwarf fortress style - personality, occupation, etc).
 * floating islands with village houses on them with bridges connecting them together, floating above clouds, minecraft-like
 * make scp secret labratory demo (40 player servers?). maybe we can also add spectating and watch 40 bots play the game.
-* make a giant sword-art-online-inspired mmorpg game and make 100 bots play it at once, lets optimise heaps, then scale to 200, 400 and 800 bots. we'll see what we can reach.
+* make a sword-art-online-inspired mmorpg game and make 100 bots play it at once, lets optimise heaps, then scale to 200, 400 and 800 bots. we'll see what we can reach. we can have a system that reduces precision depending on how many bots for example (i.e. float4 for rotation precision, full integer for position setting and we can interpolate if close or just teleport when far enough, etc).
 * make a moshi-monsters inspired game + datastores
 * make a wizard101-inspired game + datastores
 
