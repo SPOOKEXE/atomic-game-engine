@@ -71,10 +71,6 @@ namespace engine::water {
 			if (way.Out > 1.0e-6) way.Up = {from[0] / way.Out, from[1] / way.Out, from[2] / way.Out};
 			return way;
 		}
-
-		double Along(const Vector3 &axis, const PlanetPlace &way) {
-			return double(axis.X) * way[0] + double(axis.Y) * way[1] + double(axis.Z) * way[2];
-		}
 	}
 
 	core::CFrame LevelFrame(const Vector3 &place, const PlanetPlace &up) {
@@ -89,15 +85,27 @@ namespace engine::water {
 		return Eased(float((radius * cosine - none) / (whole - none)));
 	}
 
-	RoundWave RoundWaveAt(const Wave &wave, double radius, const PlanetPlace &up, const core::CFrame &frame) {
-		const Vector3 axis{wave.DirectionX, 0.0f, wave.DirectionZ};
-		const double sine = Along(axis, up);
+	double RoundWaveRise(int32_t index) {
+		// Steps of the golden ratio lie evenly however many there are. The first wave stays level.
+		const double turns = 0.5 + 0.6180339887498949 * double(index);
+		return 1.5 * (turns - std::floor(turns) - 0.5);
+	}
+
+	RoundWave RoundWaveAt(
+		const Wave &wave, double radius, const PlanetPlace &up, const core::CFrame &frame, double rise
+	) {
+		const double flat =
+			std::sqrt(1.0 - rise * rise) / std::hypot(double(wave.DirectionX), double(wave.DirectionZ));
+		const PlanetPlace axis{double(wave.DirectionX) * flat, rise, double(wave.DirectionZ) * flat};
+		const double sine = axis[0] * up[0] + axis[1] * up[1] + axis[2] * up[2];
 		// What of the axis lies along the ground, worked out that way so that it stays right close to
 		// where the wave begins, and in doubles: the last bit of a float is half a metre of the Earth.
-		const PlanetPlace level{double(axis.X) - sine * up[0], -sine * up[1], double(axis.Z) - sine * up[2]};
+		const PlanetPlace level{axis[0] - sine * up[0], axis[1] - sine * up[1], axis[2] - sine * up[2]};
 		const double cosine = std::sqrt(level[0] * level[0] + level[1] * level[1] + level[2] * level[2]);
 		const Vector3 local = frame.VectorToObjectSpace({float(level[0]), float(level[1]), float(level[2])});
-		const double phase = double(wave.WaveNumber) * radius * std::atan2(sine, cosine) + double(wave.Phase);
+		// From the top of the ball on.
+		const double turned = std::atan2(sine, cosine) - std::asin(rise);
+		const double phase = double(wave.WaveNumber) * radius * turned + double(wave.Phase);
 		return {local.X, local.Z, float(sine), float(std::remainder(phase, 2.0 * std::numbers::pi))};
 	}
 
@@ -106,7 +114,8 @@ namespace engine::water {
 		WaveSet set = waves;
 		for (int32_t index = 0; index < set.Count; index++) {
 			Wave &wave = set.Waves[size_t(index)];
-			const RoundWave here = RoundWaveAt(waves.Waves[size_t(index)], radius, up, frame);
+			const RoundWave here =
+				RoundWaveAt(waves.Waves[size_t(index)], radius, up, frame, RoundWaveRise(index));
 			const float cosine = std::sqrt(here.AxisX * here.AxisX + here.AxisZ * here.AxisZ);
 			wave.Phase = here.Phase;
 			wave.Amplitude *= RoundWaveShare(wave.WaveNumber, radius, cosine);
@@ -140,7 +149,8 @@ namespace engine::water {
 		const bool inLake = lake.Share > LEAST_LAKE && lake.Level > bed;
 		if (!inLake && !(ball.HasSea && ball.Sea > bed)) return out;
 
-		const RoundDress &dress = Dresses[inLake ? ball.LakeDress : ball.SeaDress];
+		out.Dress = inLake ? ball.LakeDress : ball.SeaDress;
+		const RoundDress &dress = Dresses[out.Dress];
 		CompiledWater water;
 		water.Body = dress.Body;
 		water.Settings = dress.Settings;

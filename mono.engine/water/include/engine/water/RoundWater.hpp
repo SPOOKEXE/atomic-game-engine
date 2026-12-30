@@ -64,6 +64,8 @@ namespace engine::water {
 		core::CFrame Frame;
 		// Metres that the place lies over the zero height of the body.
 		double Altitude = 0.0;
+		// Which of `RoundWater::Dresses` the water there wears, where `Field` has any.
+		size_t Dress = 0;
 	};
 
 	struct RoundWater {
@@ -89,8 +91,6 @@ namespace engine::water {
 		[[nodiscard]] const Ball &Nearest(const core::Vector3 &place) const;
 
 		// The water over and under a place.
-		//
-		// @param shortest Metres of the shortest wave worth having.
 		// @threadsafe
 		[[nodiscard]] LevelWater LevelAt(const core::Vector3 &place) const;
 
@@ -109,14 +109,27 @@ namespace engine::water {
 	// The frame at a place whose Y is `up`, turned from the world's axes by the shortest way.
 	[[nodiscard]] core::CFrame LevelFrame(const core::Vector3 &place, const scene::PlanetPlace &up);
 
+	// How far the way a wave starts in, `Wave::DirectionX` and `DirectionZ`, is raised out of the plane
+	// of the equator, as the sine of the angle. Were none of them raised, they would all run along the
+	// equator where they get to it, and the sea there would be one of straight furrows.
+	//
+	// @param index Of the wave in its set.
+	[[nodiscard]] double RoundWaveRise(int32_t index);
+
 	// How a wave looks from a place, in a frame there.
 	//
 	// @param wave   Of `RoundDress::Waves`.
 	// @param radius Of the ball the waves run on, in metres.
 	// @param up     Of length one.
 	// @param frame  Only how it is turned counts.
-	[[nodiscard]] RoundWave
-	RoundWaveAt(const Wave &wave, double radius, const scene::PlanetPlace &up, const core::CFrame &frame);
+	// @param rise   From `RoundWaveRise`.
+	[[nodiscard]] RoundWave RoundWaveAt(
+		const Wave &wave,
+		double radius,
+		const scene::PlanetPlace &up,
+		const core::CFrame &frame,
+		double rise = 0.0
+	);
 
 	// The share of its height a wave has that far from one of its two points, by the cosine that
 	// `RoundWave` tells of. The shader has the same curve.

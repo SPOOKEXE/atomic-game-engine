@@ -10,6 +10,7 @@
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/water/RoundLakes.hpp>
 #include <engine/water/RoundWater.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -128,7 +129,9 @@ TEST_CASE("The waves of a round sea have no seam", "[water][planets]") {
 			if (index % 5 == 0) {
 				const Wave &wave = waves.Waves[size_t(index / 5 % waves.Count)];
 				const double off = part() * 200.0 / radius;
-				up = Unit({wave.DirectionX, off, wave.DirectionZ});
+				const double rise = RoundWaveRise(index / 5 % waves.Count),
+							 flat = std::sqrt(1.0 - rise * rise);
+				up = Unit({wave.DirectionX * flat, rise + off, wave.DirectionZ * flat});
 			} else if (index % 5 == 1) {
 				up = Unit({part() * 3.0 / radius, index % 2 == 0 ? 1.0 : -1.0, part() * 3.0 / radius});
 			}
@@ -154,6 +157,22 @@ TEST_CASE("The waves of a round sea have no seam", "[water][planets]") {
 		const double height = 4.0 * std::sqrt(energy / PLACES);
 		CHECK(height > 0.8 * double(settings.Height));
 		CHECK(height < 1.001 * double(settings.Height));
+	}
+	// On the equator they do not all run one way, which would be a sea of furrows.
+	for (const PlanetPlace &side : {PlanetPlace{0, 0, 1}, {1, 0, 0}, {-0.7, 0, 0.7}, {0.5, 0.6, -0.6}}) {
+		const PlanetPlace up = Unit(side);
+		const WaveSet here = RoundWavesAt(waves, 1.0e6, up, LevelFrame({}, up));
+		double xx = 0.0, xz = 0.0, zz = 0.0;
+		for (int32_t index = 0; index < here.Count; ++index) {
+			const Wave &wave = here.Waves[size_t(index)];
+			const double energy = double(wave.Amplitude) * wave.Amplitude;
+			xx += energy * wave.DirectionX * wave.DirectionX;
+			xz += energy * wave.DirectionX * wave.DirectionZ;
+			zz += energy * wave.DirectionZ * wave.DirectionZ;
+		}
+		// The share of the waves that run across the way most of them do.
+		const double apart = std::sqrt((xx - zz) * (xx - zz) + 4.0 * xz * xz);
+		CHECK((xx + zz - apart) / (2.0 * (xx + zz)) > 0.1);
 	}
 	// On top of the ball they are those of a flat sea.
 	const PlanetPlace top{0.0, 1.0, 0.0};
@@ -220,6 +239,36 @@ TEST_CASE("The sea and the lakes of a map stand where it says, on every side", "
 	CHECK(wet > 40);
 	CHECK(dry > 20);
 	CHECK(sea > 20);
+
+	// What draws lakes finds the same one, and the mask of it says of every place what the water does.
+	const std::vector<RoundLake> lakes = LakesOf(*ball.Land->Map());
+	REQUIRE(lakes.size() == 1);
+	const RoundLake &lake = lakes.front();
+	CHECK(lake.Level == Catch::Approx(LAKE_LEVEL).margin(0.05));
+	CHECK(Dot(lake.Middle, LAKE) > std::cos(400.0 / double(RADIUS)));
+	CHECK(std::asin(lake.Reach) * double(RADIUS) > rim);
+	const uint32_t side = LakeMaskSide(lake, *ball.Land->Map());
+	std::vector<uint8_t> mask(size_t(side) * side);
+	// In two goes, as workers may paint it.
+	const size_t half = size_t(side / 2) * side;
+	PaintLakeMask(*ball.Land, lake, side, 0, std::span(mask).first(half));
+	PaintLakeMask(*ball.Land, lake, side, side / 2, std::span(mask).subspan(half));
+	const LakeAxes axes = AxesOf(lake);
+	double worst = 0.0;
+	for (uint32_t row = 0; row < side; ++row)
+		for (uint32_t column = 0; column < side; ++column) {
+			const double x = (2.0 * (column + 0.5) / side - 1.0) * lake.Reach,
+						 z = (2.0 * (row + 0.5) / side - 1.0) * lake.Reach,
+						 y = std::sqrt(1.0 - x * x - z * z);
+			PlanetPlace up;
+			for (size_t axis = 0; axis < 3; ++axis)
+				up[axis] = lake.Middle[axis] * y + axes.X[axis] * x + axes.Z[axis] * z;
+			const uint8_t painted = mask[size_t(row) * side + column];
+			worst = std::max(worst, std::abs(painted / 255.0 - double(ball.Land->LakeAt(up).Share)));
+			// None of it is cut off at the edge of the picture.
+			if (row == 0 || column == 0 || row + 1 == side || column + 1 == side) CHECK(painted == 0);
+		}
+	CHECK(worst < 0.01);
 
 	// A body of water of a game says how it looks and how high it stands. One under a planet is
 	// before one that is not, and neither is an endless flat sea.
