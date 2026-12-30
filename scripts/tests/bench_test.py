@@ -26,6 +26,7 @@ import machine  # noqa: E402
 import page  # noqa: E402
 import results  # noqa: E402
 import runs  # noqa: E402
+import updates  # noqa: E402
 
 SNAPSHOT = """atomic frame graph snapshot
 window   400 frames over 5.000 s (bounds: 5.0 s, 20000 frames)
@@ -58,7 +59,12 @@ def made_report(program: str, frames: int, **totals: float) -> dict:
 		"traffic": [{"label": "terrain", "active_frames": 3, "upload_bytes": 2048 * frames, "download_bytes": 0, "wait_ms": 1, "waits": 1}],
 		"heap_live": [{"path": "ecs", "live_bytes": 4096, "allocated_bytes": 1, "allocations": 1}], "heap_churn": [],
 		"heap_growth": [{"path": "ecs", "bytes_per_second": 2e5, "fit": 0.99}, {"path": "noise", "bytes_per_second": 9e9, "fit": 0.1}],
-		"counters": {},
+		"counters": {}, "update_frames": 50,
+		"updates": [
+			{"name": "render.slots", "verdict": "unchanged", "hits": 100, "visited": 5000, "changed": 0, "active_frames": 50, "changed_frames": 0},
+			{"name": "game.system.idle", "verdict": "always", "hits": 50, "active_frames": 50, "changed_frames": 0},
+			{"name": "render.busy", "verdict": "none", "hits": 50, "visited": 9000, "changed": 9000, "active_frames": 50, "changed_frames": 50},
+		],
 	}
 
 
@@ -365,6 +371,20 @@ server = here.name == "server"
 name = pathlib.Path(at("--game" if server or "--game" in sys.argv else "--script")).stem
 with open(os.environ["FAKE_LOG"], "a") as log:
 	log.write(here.name + " " + name + "\\n")
+if "--updates-report" in sys.argv:
+	assert "--benchmark-report" not in sys.argv and at("--updates-after") == "0"
+	if name == "Terrain":
+		sys.exit(0)
+	if "--listen" in sys.argv:
+		# It ends well when it is told to stop, as the real one does.
+		signal.signal(signal.SIGTERM, lambda *_: None)
+		print("replication listening on 127.0.0.1:4242 over datagram", flush=True)
+		signal.pause()
+	else:
+		assert at("--seconds" if server else "--profile-seconds") == "3"
+	flags = [sys.argv[index + 1] for index, word in enumerate(sys.argv) if word == "--flag"]
+	pathlib.Path(at("--updates-report")).write_text(f"# Updates of the {here.name} {name} {flags}\\n")
+	sys.exit(0)
 cost = float((here.parent / "cost").read_text())
 report = json.loads(os.environ["FAKE_" + here.name.upper()])
 report["totals"]["draw_calls"] = report["frames"] * 100 * cost
@@ -507,6 +527,42 @@ class Whole(Tree):
 		self.assertRegex(said, r"server_tick_ms_p50 +4\.00 ms")
 		self.assertRegex(said, r"cpu_ms_p50 +2\.00 ms")
 		self.assertIn("3 heap_scopes lost", said)
+
+	def test_what_was_updated_for_nothing_is_listed(self) -> None:
+		_, said = self.bench("demo.empty")
+		self.assertRegex(said, r"updated for nothing, a frame, (.*)`just updates demo\.empty`")
+		self.assertRegex(said, r"render\.slots +unchanged +2\.0 calls +100 rows +0\.0 new")
+		self.assertRegex(said, r"game\.system\.idle +always +1\.0 calls\n")
+		self.assertNotIn("render.busy", said)
+		# A build from before they were counted, and a run it left in the history.
+		old = {name: value for name, value in made_report("client", 100).items() if not name.startswith("update")}
+		with mock.patch.dict(os.environ, {"FAKE_CLIENT": json.dumps(old)}):
+			self.assertNotIn("updated for nothing", self.bench("demo.empty", "--again")[1])
+		row = results.History(bench.HISTORY).rows[0]
+		del row["notes"]["updates"], row["notes"]["update_frames"]
+		self.assertNotIn("updated for nothing", results.details(row))
+
+	def test_updates_are_counted_on_request(self) -> None:
+		def ask(*words: str) -> str:
+			said = io.StringIO()
+			with contextlib.redirect_stdout(said), contextlib.redirect_stderr(io.StringIO()):
+				self.assertEqual(updates.main(list(words)), 0)
+			return said.getvalue()
+
+		self.assertEqual(
+			ask("demo.island", "3", "--flag", "demo.attributes=View=Shore"),
+			"# Updates of the client Island ['demo.attributes=View=Shore']\n\n",
+		)
+		self.assertEqual(self.ran(), ["client Island"])
+		self.assertEqual(ask("link.island", "3"), "# Updates of the client Island []\n\n# Updates of the server Island []\n\n")
+		self.assertEqual(self.ran(), ["server Island", "client Island"])
+		for words, wrong in (
+			(["demo.*"], "is 4 entries"), (["demo.terrain", "3"], "the client wrote no report"), (["demo.nothing"], "nothing is called"),
+		):
+			with self.subTest(wrong), self.assertRaisesRegex(catalogue.Broken, wrong):
+				ask(*words)
+		# None of it is a measurement, so nothing goes into the history.
+		self.assertEqual(results.History(bench.HISTORY).rows, [])
 
 	def test_two_sessions_do_not_measure_each_other(self) -> None:
 		with bench.alone(), self.assertRaisesRegex(catalogue.Broken, "another `just bench`"):

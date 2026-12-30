@@ -278,26 +278,36 @@ def common(entry: Entry, assets: Path) -> list[str]:
 	return command
 
 
-def client_command(entry: Entry, build: Path, folder: Path) -> list[str]:
+def staged_client(entry: Entry, build: Path) -> list[str]:
+	"""A client that draws an entry's scene without a window. What it writes and when it ends is for the caller to add."""
 	assets = build / "assets/examples"
 	command = [
 		str(build / "client/client"), "--headless", "--entities", "0", "--frames", "1000000000", "--uncapped",
-		"--max-fps", str(RATE), "--width", str(WIDTH), "--height", str(HEIGHT),
-		"--profile-seconds", str(measured(entry)), "--benchmark-warmup", str(WARMUP),
-		"--benchmark-report", str(folder / "client.json"), "--frame-timings", str(folder / "timings.csv"),
-		"--profile-snapshot", str(folder / "frame.txt"), *common(entry, assets),
+		"--max-fps", str(RATE), "--width", str(WIDTH), "--height", str(HEIGHT), *common(entry, assets),
 	]
 	if entry.pipeline:
 		command += ["--render-pipeline", str(assets / entry.pipeline)]
 	return command
 
 
-def server_command(entry: Entry, build: Path, folder: Path) -> list[str]:
+def staged_server(entry: Entry, build: Path) -> list[str]:
 	command = common(entry, build / "assets/examples")
 	command[0] = "--game"
+	return [str(build / "server/server"), *command]
+
+
+def client_command(entry: Entry, build: Path, folder: Path) -> list[str]:
 	return [
-		str(build / "server/server"), "--benchmark-seconds", str(measured(entry)), "--benchmark-warmup", str(WARMUP),
-		"--benchmark-report", str(folder / "server.json"), *command,
+		*staged_client(entry, build), "--profile-seconds", str(measured(entry)), "--benchmark-warmup", str(WARMUP),
+		"--benchmark-report", str(folder / "client.json"), "--frame-timings", str(folder / "timings.csv"),
+		"--profile-snapshot", str(folder / "frame.txt"),
+	]
+
+
+def server_command(entry: Entry, build: Path, folder: Path) -> list[str]:
+	return [
+		*staged_server(entry, build), "--benchmark-seconds", str(measured(entry)), "--benchmark-warmup", str(WARMUP),
+		"--benchmark-report", str(folder / "server.json"),
 	]
 
 
@@ -370,6 +380,9 @@ def note(report: dict) -> dict[str, object]:
 	"""The lists of a report, and what it lost."""
 	lost = {name: count for name, count in report["dropped"].items() if count}
 	kept = {name: report[name][:8] for name in ("traffic", "heap_live", "heap_churn", "heap_growth")}
+	# A program from before the update profiler writes none.
+	idle = [one for one in report.get("updates", []) if one["verdict"] != "none"]
+	kept |= {"updates": idle[:8], "update_frames": report.get("update_frames", 0)}
 	return kept | {"counters": report["counters"], "dropped": lost, "frames": report["frames"], "turns": report["turns"]}
 
 

@@ -255,6 +255,16 @@ def judge(row: dict, line: float) -> str:
 	return "waits: neither the card nor the processor needs the whole time of a frame"
 
 
+def updates(notes: dict) -> list[list[str]]:
+	"""The places that worked on rows and changed few or none of them. Runs kept from before they were counted have none."""
+	frames = max(1, notes.get("update_frames", 0))
+	return [
+		[one["name"], one["verdict"], f"{one['hits'] / frames:.1f} calls",
+		 *([f"{one['visited'] / frames:.0f} rows", f"{one['changed'] / frames:.1f} new"] if "visited" in one else ["", ""])]
+		for one in notes.get("updates", [])
+	]
+
+
 def details(row: dict) -> str:
 	"""Everything about one run that a person can act on."""
 	values, notes, machine = row["values"], row["notes"], row["machine_state"]
@@ -276,6 +286,7 @@ def details(row: dict) -> str:
 			[one["label"], f"{show(one['upload_bytes'] / frames, 'B')} up", f"{show(one['download_bytes'] / frames, 'B')} down",
 			 f"{one['wait_ms'] / frames:.3f} ms waited"] for one in notes["traffic"]
 		]),
+		(f"updated for nothing, a {each}, counted before the measured time. `just updates {row['id']}` lists all", updates(notes)),
 		("heap held", [[one["path"], show(one["live_bytes"], "B")] for one in notes["heap_live"]]),
 		(f"heap churned a {each}", [
 			[one["path"], show(one["allocated_bytes"] / frames, "B"), f"{one['allocations'] / frames:.1f} blocks"]

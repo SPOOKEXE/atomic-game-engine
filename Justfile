@@ -2445,6 +2445,14 @@ linecount *args: (build "linecount")
 bench *args:
     @python3 scripts/bench/bench.py "$@"
 
+# What a demo updates in each frame and which of it was for nothing, by an id of
+# `just bench`. `just updates --help` says how to hold the camera still.
+[group('bench')]
+[doc("Run a demo without a window and list what it updated for nothing.")]
+[positional-arguments]
+updates *args:
+    @python3 scripts/bench/updates.py "$@"
+
 # The tool itself, on made-up programs, and that every entry can be read.
 [group('check')]
 [doc("Check the benchmark tool and its entries. Needs no GPU.")]

@@ -414,6 +414,28 @@ Results are kept under `.cache/bench/`: `history.jsonl` has every run and
 `last/<id>/` the files of the last one. `just bench --help` has the options and
 [PROFILING.md](docs/PROFILING.md) says how to read a result.
 
+`just updates ID [seconds]` finds what a program does again and again although nothing changed.
+It runs the entry without a window and prints, as Markdown, each place that updated something: how
+often, over how many rows, how many of them were new, and which are suspect.
+
+```sh
+just updates demo.terrain                # ten seconds, after ten that are left out for loading
+just updates link.rings 30               # thirty seconds of a server and a client
+just updates demo.oasis --preset dev --no-build --flag demo.attributes=View=NAME
+```
+
+The client and the server do the same by themselves. `--updates-report PATH` writes the report as
+the program ends, as JSON when the path ends in `.json`, and `--updates-after SECONDS` leaves the
+start out of it (default 5):
+
+```sh
+.cache/build/dev/client/client --headless --frames 1000000 --script SCENE.luau --profile-seconds 20 --updates-report updates.md
+.cache/build/dev/server/server --game SCENE.luau --seconds 20 --updates-report updates.json
+```
+
+In a running client they are in the `Updates` tab of F9 and in the report that F1 writes, and a
+running client or server answers them to the control tool `update_counts`.
+
 A benchmark binary also runs by itself. Select one benchmark by its exact
 original name with `--benchmark`; it combines
 with `--suite`, and missing, empty or unmatched selections fail before any
@@ -437,6 +459,7 @@ the backend submission call separately from engine submission bookkeeping.
 | Recipe | Purpose |
 |---|---|
 | `bench [ids, 'patterns' or @tags] [options]` | Measure demos, servers, links and functions, keep every result and compare builds. Without words it lists the ids. See below. |
+| `updates ID [seconds] [options]` | Run a demo, a server or a link without a window and list what it updated for nothing. |
 | `bench-check` | Check the benchmark tool and its entries. Needs no GPU. |
 | `domain-runtime-verify [build_preset]` | Build and verify image/audio heap probes and cold/warm procedural delivery against their full output checks. Default: `bench`. The manual build workflow runs the same checks on Linux, Windows and macOS when `domain_benchmarks=true`; output stays on stdout and timings remain invalid. |
 | `input-fuzz [runs] [compiler]` | Fuzz the input map and profile readers and the action evaluator with AddressSanitizer and UBSan. Defaults: `10000`, `clang++-21`. |
