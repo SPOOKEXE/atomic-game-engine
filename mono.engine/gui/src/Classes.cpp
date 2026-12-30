@@ -241,7 +241,7 @@ namespace engine::gui {
 				const int32_t count = *static_cast<const int32_t *>(value);
 				if (count < 0 || count > static_cast<int32_t>(LabelLocalizationArguments::MAXIMUM_ARGUMENTS))
 					return false;
-				auto *arguments = store.GetMutable<LabelLocalizationArguments>(instance);
+				auto *arguments = store.GetMutableImmediate<LabelLocalizationArguments>(instance);
 				if (arguments == nullptr) return false;
 				arguments->Count = static_cast<uint8_t>(count);
 				return true;
@@ -264,7 +264,7 @@ namespace engine::gui {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) {
-				auto *arguments = store.GetMutable<LabelLocalizationArguments>(instance);
+				auto *arguments = store.GetMutableImmediate<LabelLocalizationArguments>(instance);
 				if (arguments == nullptr) return false;
 				arguments->Values[Index].Name = *static_cast<const core::Name *>(value);
 				return true;
@@ -289,7 +289,7 @@ namespace engine::gui {
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) {
 				const auto &string = *static_cast<const std::string *>(value);
 				if (string.size() > LabelLocalizationArguments::MAXIMUM_STRING_BYTES) return false;
-				auto *arguments = store.GetMutable<LabelLocalizationArguments>(instance);
+				auto *arguments = store.GetMutableImmediate<LabelLocalizationArguments>(instance);
 				if (arguments == nullptr) return false;
 				arguments->Values[Index].String = string;
 				return true;
@@ -314,7 +314,7 @@ namespace engine::gui {
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) {
 				const double number = *static_cast<const double *>(value);
 				if (!std::isfinite(number)) return false;
-				auto *arguments = store.GetMutable<LabelLocalizationArguments>(instance);
+				auto *arguments = store.GetMutableImmediate<LabelLocalizationArguments>(instance);
 				if (arguments == nullptr) return false;
 				arguments->Values[Index].Number = number;
 				return true;
@@ -337,7 +337,7 @@ namespace engine::gui {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) {
-				auto *arguments = store.GetMutable<LabelLocalizationArguments>(instance);
+				auto *arguments = store.GetMutableImmediate<LabelLocalizationArguments>(instance);
 				if (arguments == nullptr) return false;
 				arguments->Values[Index].UnixSeconds = *static_cast<const int64_t *>(value);
 				return true;
@@ -369,7 +369,7 @@ namespace engine::gui {
 					) ||
 					ordinal >= 3)
 					return false;
-				auto *arguments = store.GetMutable<LabelLocalizationArguments>(instance);
+				auto *arguments = store.GetMutableImmediate<LabelLocalizationArguments>(instance);
 				if (arguments == nullptr) return false;
 				arguments->Values[Index].Type = static_cast<LocalizedArgumentType>(ordinal);
 				return true;
@@ -436,7 +436,7 @@ namespace engine::gui {
 					return false;
 				}
 
-				Component *component = store.GetMutable<Component>(instance);
+				Component *component = store.GetMutableImmediate<Component>(instance);
 				if (component == nullptr) {
 					return false;
 				}
@@ -510,8 +510,8 @@ namespace engine::gui {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				Component *component = store.GetMutable<Component>(instance);
-				StyleDirect *direct = store.GetMutable<StyleDirect>(instance);
+				Component *component = store.GetMutableImmediate<Component>(instance);
+				StyleDirect *direct = store.GetMutableImmediate<StyleDirect>(instance);
 				if (component == nullptr || direct == nullptr) {
 					return false;
 				}
@@ -2208,7 +2208,7 @@ namespace engine::gui {
 				return true;
 			};
 			ignoreInset.Set = [](ecs::Store &store, ecs::Entity subject, const void *value) {
-				auto *layer = store.GetMutable<Layer>(subject);
+				auto *layer = store.GetMutableImmediate<Layer>(subject);
 				if (layer == nullptr) return false;
 				const bool ignore = *static_cast<const bool *>(value);
 				if (!ignore)

@@ -1103,6 +1103,20 @@ TEST_CASE("every input that changes the picture moves the signature", "[gui][com
 		CHECK(world.List.Signature() == fresh());
 		CHECK_FALSE(world.Rebuild());
 
+		// An enum and a styled field are written as a script writes them, and the frames
+		// after it walk no more than before.
+		const Entity other = world.Make("TextLabel", screen);
+		const Name left("Left");
+		REQUIRE(world.Data.SetProperty(other, Name("TextXAlignment"), &left, sizeof(left)));
+		const Color3 red{1.0f, 0.0f, 0.0f};
+		REQUIRE(world.Data.SetProperty(other, Name("TextColor3"), &red, sizeof(red)));
+		CHECK(world.Rebuild());
+		CHECK(world.List.Signature() == fresh());
+		world.Rebuild();
+		before = passes();
+		CHECK_FALSE(world.Rebuild());
+		CHECK(passes() - before == still);
+
 		// A pointer somebody kept can write at any time, so its rows are read each frame.
 		engine::gui::Background *kept = world.Data.GetMutable<engine::gui::Background>(frame);
 		CHECK_FALSE(world.Rebuild());
