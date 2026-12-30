@@ -23,7 +23,8 @@ local Pelican: Kinds.Species = {
 	Lie = 0.08,
 	Shy = 0,
 	Reach = 550,
-	Air = { Height = { 22, 32 }, Speed = 10, Beat = 1.7 },
+	Shore = 2,
+	Air = { Height = { 22, 32 }, Speed = 7.8, Beat = 1.7 },
 	Coat = {
 		Pattern = "Feathers",
 		PatternSize = 0.055,

@@ -11,7 +11,7 @@ local Crab: Kinds.Species = {
 	Name = "Shore Land Crab",
 	Rig = "Legs",
 	Way = "Herd",
-	PerKm2 = 260,
+	PerKm2 = 90,
 	Count = { 5, 12 },
 	Spread = 5,
 	Roam = 12,
@@ -29,6 +29,7 @@ local Crab: Kinds.Species = {
 	Reach = 60,
 	Slope = 32,
 	Wade = 0.12,
+	Shore = 4,
 	Variants = { { Share = 0.5 }, { Share = 0.5 } },
 	Coat = {
 		Pattern = "Spots",

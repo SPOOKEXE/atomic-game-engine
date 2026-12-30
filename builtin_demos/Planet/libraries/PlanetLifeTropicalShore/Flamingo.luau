@@ -28,12 +28,13 @@ local Flamingo: Kinds.Species = {
 	Reach = 420,
 	Slope = 14,
 	Wade = 0.45,
+	Shore = 0.6,
 	Air = { Height = { 14, 26 }, Speed = 10, Beat = 2.3, Neck = 1.35 },
 	Variants = { { Share = 0.86 }, { Share = 0.14, Size = 0.82 } },
 	Coat = {
 		Pattern = "Feathers",
 		PatternSize = 0.05,
-		PatternColour = c(0.62, 0.34, 0.27),
+		PatternColour = c(0.47, 0.115, 0.08),
 		Roughness = 0.85,
 		Paint = function(p: Vector3, out: Vector3, part: string, variant: number): Color3
 			local young = variant == 2
@@ -68,7 +69,7 @@ local Flamingo: Kinds.Species = {
 			return colour:Lerp(c(0.60, 0.40, 0.33), soft(-0.312, -0.335, p.Z) * soft(1.1, 1.15, p.Y) * 0.8)
 		end,
 		Marks = function(p: Vector3, _out: Vector3, part: string): number
-			return if part == "Body" then soft(0.86, 0.72, p.Y) * 0.6 elseif part == "Leg" then 0 else 0.5
+			return if part == "Body" then soft(0.86, 0.72, p.Y) * 0.8 elseif part == "Leg" then 0 else 0.75
 		end,
 	},
 	Build = function(body: any, level: number)
