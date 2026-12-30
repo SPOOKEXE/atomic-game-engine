@@ -822,7 +822,8 @@ namespace studio {
 		// drag that started in the selected panel, but hovering another panel must
 		// never redirect keyboard, controller, mouse or wheel input into it. The
 		// one exception is a right or middle drag held on another panel's
-		// surface, which steers that panel until it is let go.
+		// surface, which steers that panel until it is let go and leaves the
+		// keyboard with it. See `EditorState::FlownViewport`.
 		constexpr size_t NONE = ~size_t{0};
 		size_t target = NONE;
 		if (SteeredViewport != NO_VIEWPORT && ViewportOpen(SteeredViewport)) {
@@ -832,6 +833,8 @@ namespace studio {
 			if (focused == nullptr || focused->Open) {
 				target = FocusedViewport;
 			}
+		} else if (State->FlownViewport != NO_VIEWPORT && ViewportOpen(State->FlownViewport)) {
+			target = State->FlownViewport;
 		}
 
 		// **A viewport showing a client is played, not flown**, with or without
@@ -926,7 +929,8 @@ namespace studio {
 		// `ExtraAt` returns null for index 0, which is the main viewport's own
 		// fields - the one place the extras array does not hold the state.
 		ViewportState *view = ExtraAt(target);
-		const bool focused = FocusedIsViewport && FocusedViewport == target;
+		const bool focused =
+			(FocusedIsViewport && FocusedViewport == target) || State->FlownViewport == target;
 		const float panelHeight = target < Overlays.size() ? Overlays[target].Height : 0.0f;
 
 		if (played == target) {
@@ -1543,11 +1547,9 @@ namespace studio {
 			// to learn.
 			//
 			// **`NoFocus` and `NoNavFocus`, so a press does not focus the panel by
-			// itself.** imgui focuses a button's window on any button's press and
-			// `ResolveFocusedViewport` follows that focus, so without them a
-			// right-drag to look around another panel would retarget the
-			// inspectors. The left click focuses in the claim below; right and
-			// middle only steer, except in a client's view.
+			// itself.** The claims below focus it, because the left button and the
+			// other two mean different things: a left click also retargets the
+			// inspectors, and a drag to look around another panel must not.
 			ImGui::InvisibleButton(
 				"##surface",
 				size,
@@ -1622,19 +1624,26 @@ namespace studio {
 			// does. See `FocusedViewport`.
 			if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) ViewControlHeld = false;
 
-			// **In a client's view any press is one in the game**, so it takes the
-			// keyboard too. A drag that only steered would hand the keys back to
-			// the panel before it when let go, and the character would stop with W
-			// still held.
-			if (hovered && IsReplicaWorld(ViewportWorld(index)) &&
-				(ImGui::IsMouseClicked(ImGuiMouseButton_Right) ||
-				 ImGui::IsMouseClicked(ImGuiMouseButton_Middle))) {
+			// **A right or middle press takes the keyboard too.** A drag that only
+			// steered would hand the keys back to the panel before it when let go,
+			// so W would fly nothing, or walk a character in the panel beside. In a
+			// client's view it is a press in the game like any other. In an edited
+			// or a server's view of another world the inspectors stay where they are.
+			if (hovered && (ImGui::IsMouseClicked(ImGuiMouseButton_Right) ||
+							ImGui::IsMouseClicked(ImGuiMouseButton_Middle))) {
+				const WorldId shown = ViewportWorld(index);
 				ImGui::SetWindowFocus();
-				EditThroughViewport(index);
-				FocusedIsViewport = true;
+				if (IsReplicaWorld(shown) || (index == FocusedViewport && shown == SelectionWorld)) {
+					State->FlownViewport = NO_VIEWPORT;
+					EditThroughViewport(index);
+					FocusedIsViewport = true;
+				} else {
+					State->FlownViewport = index;
+				}
 			}
 			if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
 				ImGui::SetWindowFocus();
+				State->FlownViewport = NO_VIEWPORT;
 				EditThroughViewport(index);
 				FocusedIsViewport = true;
 				ViewControlHeld = OverViewControls(index);
@@ -2022,6 +2031,7 @@ namespace studio {
 		if (context == nullptr || context->NavWindow == nullptr) {
 			// Keep the last viewport for reporting, but release its input.
 			FocusedIsViewport = false;
+			State->FlownViewport = NO_VIEWPORT;
 			Keybinds::SetScope(Scope::Global);
 			return;
 		}
@@ -2066,6 +2076,16 @@ namespace studio {
 			}
 
 			if (window == focused || window == context->NavWindow) {
+				// The keyboard flies this panel and the inspectors stay on theirs. A
+				// click on its tab moves them, as it does for any other panel.
+				const bool tabClicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+										window->DC.DockTabItemRect.Contains(ImGui::GetIO().MousePos);
+				if (State->FlownViewport == index && !tabClicked && !IsReplicaWorld(ViewportWorld(index))) {
+					FocusedIsViewport = false;
+					Keybinds::SetScope(Scope::Viewport);
+					return;
+				}
+				State->FlownViewport = NO_VIEWPORT;
 				EditThroughViewport(index);
 				FocusedIsViewport = true;
 				Keybinds::SetScope(Scope::Viewport);
@@ -2084,6 +2104,7 @@ namespace studio {
 		// viewport" does not, and a camera driven by the first would fly while
 		// somebody typed a number into a field. See `FocusedIsViewport`.
 		FocusedIsViewport = false;
+		State->FlownViewport = NO_VIEWPORT;
 	}
 
 	void Editor::DrawTransportTools() {

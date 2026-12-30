@@ -394,5 +394,9 @@ namespace studio {
 		ComponentPanelLayout ComponentLayout;
 		detail::ClippedRows ComponentRows;
 		//@}
+		// The panel a right or middle press gave the keyboard to while the inspectors
+		// stay on `Editor::FocusedViewport`, or `NO_VIEWPORT`. `Editor::DriveCamera`
+		// flies it until the keyboard goes elsewhere or a left click chooses a panel.
+		size_t FlownViewport = NO_VIEWPORT;
 	};
 }

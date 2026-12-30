@@ -1582,8 +1582,12 @@ namespace studio {
 			return editor.CurrentTool == Editor::ToolMode::Select;
 		}
 
-		static void SetMove(Editor &editor) {
-			editor.CurrentTool = Editor::ToolMode::Move;
+		static void SetSelected(Editor &editor, engine::ecs::Entity instance) {
+			editor.Selection = {instance};
+		}
+
+		static bool HasSelection(const Editor &editor) {
+			return !editor.Selection.empty();
 		}
 
 		static void AddPlugin(Editor &editor, LoadedCppPlugin &plugin) {
@@ -7862,18 +7866,24 @@ TEST_CASE("active toolbar tools can leave the viewport to the running game", "[s
 
 	// The first Select press removes Studio's selection and drag mode while the
 	// viewport surface stays active for subsequent game UI presses.
+	// The selection goes with it, since no click could clear it any more.
 	REQUIRE(studio::ToolsProbe::IsSelect(editor));
+	studio::ToolsProbe::SetSelected(editor, engine::ecs::Entity{7});
 	ClickTool(editor, studio::BuiltinStudioTool::SelectMode);
 	CHECK(studio::ToolsProbe::IsInactive(editor));
+	CHECK_FALSE(studio::ToolsProbe::HasSelection(editor));
 
 	// Selecting it again restores direct Studio selection. Any active gizmo
 	// also toggles off from its own button, so one click always provides the
 	// way to return a Play viewport to its game UI.
 	ClickTool(editor, studio::BuiltinStudioTool::SelectMode);
 	CHECK(studio::ToolsProbe::IsSelect(editor));
-	studio::ToolsProbe::SetMove(editor);
+	studio::ToolsProbe::SetSelected(editor, engine::ecs::Entity{7});
+	ClickTool(editor, studio::BuiltinStudioTool::MoveMode);
+	CHECK(studio::ToolsProbe::HasSelection(editor));
 	ClickTool(editor, studio::BuiltinStudioTool::MoveMode);
 	CHECK(studio::ToolsProbe::IsInactive(editor));
+	CHECK_FALSE(studio::ToolsProbe::HasSelection(editor));
 }
 
 TEST_CASE("transport controls read a run changed between controls", "[studio][tools][transport]") {

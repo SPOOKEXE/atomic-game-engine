@@ -53,6 +53,7 @@
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
@@ -75,6 +76,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <functional>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <memory>
@@ -92,6 +94,7 @@
 #include <studio/Viewports.hpp>
 #include <thread>
 #include <tuple>
+#include <utility>
 
 namespace studio {
 	struct ViewportCameraProbe {
@@ -2786,10 +2789,34 @@ namespace {
 		const auto previousScope = studio::Keybinds::CurrentScope();
 		const Probe::SideBySide worlds = Probe::PrepareSideBySide(editor);
 
+		// Another panel, when a case wants one.
+		std::function<void()> beside;
 		const auto frame = [&] {
 			ImGui::NewFrame();
 			Probe::DrawInterface(editor);
+			if (beside) beside();
 			ImGui::Render();
+		};
+		// How far each panel's camera goes while W is held.
+		const auto fly = [&] {
+			const std::array before{Probe::PoseOf(editor, 0).Position, Probe::PoseOf(editor, 1).Position};
+			io.AddKeyEvent(ImGuiKey_W, true);
+			for (int held = 0; held < 4; ++held)
+				frame();
+			io.AddKeyEvent(ImGuiKey_W, false);
+			frame();
+			return std::array{
+				(Probe::PoseOf(editor, 0).Position - before[0]).Magnitude(),
+				(Probe::PoseOf(editor, 1).Position - before[1]).Magnitude()
+			};
+		};
+		const auto press = [&](ImGuiMouseButton button, ImVec2 at) {
+			io.AddMousePosEvent(at.x, at.y);
+			frame();
+			io.AddMouseButtonEvent(button, true);
+			frame();
+			io.AddMouseButtonEvent(button, false);
+			frame();
 		};
 		for (int settle = 0; settle < 4; ++settle)
 			frame();
@@ -2832,6 +2859,15 @@ namespace {
 			frame();
 			io.AddMousePosEvent(second.x, second.y);
 			frame();
+
+			// Let go, the keys fly the panel that was pressed, wherever the pointer is.
+			INFO("button " << button);
+			io.AddMousePosEvent(first.x, first.y);
+			frame();
+			const auto [stood, flew] = fly();
+			CHECK(stood == 0.0f);
+			CHECK(flew > 0.1f);
+			CHECK(studio::Keybinds::CurrentScope() == studio::Scope::Viewport);
 		}
 
 		// The drag turned the second panel's camera and left the inspectors,
@@ -2841,11 +2877,51 @@ namespace {
 		CHECK(Probe::SelectionWorld(editor) == worlds.First);
 		CHECK(Probe::Selection(editor) == std::vector<engine::ecs::Entity>{worlds.Part});
 
+		// The keys leave with the keyboard, and a press brings them out of a text field to
+		// either panel, whose inspectors stay on the first.
+		std::array<char, 16> text{};
+		bool takeFocus = true;
+		beside = [&] {
+			ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+			ImGui::SetNextWindowSize(ImVec2(80.0f, 40.0f));
+			ImGui::Begin("Beside", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking);
+			if (std::exchange(takeFocus, false)) ImGui::SetKeyboardFocusHere();
+			ImGui::InputText("##text", text.data(), text.size());
+			ImGui::End();
+		};
+		for (const size_t panel : {size_t{1}, size_t{0}}) {
+			INFO("panel " << panel);
+			takeFocus = true;
+			for (int settle = 0; settle < 4; ++settle)
+				frame();
+			REQUIRE(io.WantTextInput);
+			REQUIRE_FALSE(Probe::HasViewportFocus(editor));
+			CHECK(fly() == std::array{0.0f, 0.0f});
+			press(ImGuiMouseButton_Right, panel == 0 ? first : second);
+			const std::array flown = fly();
+			CHECK(flown[panel] > 0.1f);
+			CHECK(flown[1 - panel] == 0.0f);
+			CHECK(Probe::Focused(editor) == 0);
+			CHECK(Probe::HasViewportFocus(editor) == (panel == 0));
+			CHECK(Probe::Selection(editor) == std::vector<engine::ecs::Entity>{worlds.Part});
+		}
+		beside = {};
+		frame();
+
+		// A click on the tab of the panel that is flown chooses it.
+		press(ImGuiMouseButton_Right, second);
+		REQUIRE(Probe::Focused(editor) == 0);
+		press(
+			ImGuiMouseButton_Left,
+			ImGui::FindWindowByName(Probe::Identity(editor, 1))->DC.DockTabItemRect.GetCenter()
+		);
+		CHECK(Probe::Focused(editor) == 1);
+		press(ImGuiMouseButton_Left, first);
+		REQUIRE(Probe::Focused(editor) == 0);
+		press(ImGuiMouseButton_Right, second);
+
 		// A left click is still how the second panel is chosen.
-		io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-		frame();
-		io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-		frame();
+		press(ImGuiMouseButton_Left, second);
 		CHECK(Probe::Focused(editor) == 1);
 		CHECK(Probe::SelectionWorld(editor) == worlds.Second);
 
@@ -2857,6 +2933,52 @@ namespace {
 		CHECK(Probe::Focused(editor) == 0);
 		CHECK(Probe::HasViewportFocus(editor));
 		CHECK_FALSE(Probe::AwaitsPlayed(editor));
+
+		// A hilly ground whose box holds the eye and the air in front of it: a floor and
+		// one far peak. What is clicked is what is seen, and at the sky that is nothing.
+		engine::ecs::Entity ground;
+		editor.Universe->Enter(worlds.First, [&](engine::ecs::Store &store) {
+			using namespace engine;
+			const ecs::Entity mesh = store.CreateInstance(ecs::Classes::Find(core::Name("EditableMesh")));
+			scene::EditableMeshGeometry geometry;
+			geometry.Positions = {
+				{-100.0f, 0.0f, -100.0f},
+				{-100.0f, 0.0f, 100.0f},
+				{100.0f, 0.0f, 100.0f},
+				{100.0f, 0.0f, -100.0f},
+				{100.0f, 60.0f, 100.0f},
+			};
+			geometry.Normals.assign(5, core::Vector3::YAxis);
+			geometry.UVs.assign(5, core::Vector2{});
+			geometry.Colours.assign(5, core::Color3(1, 1, 1));
+			geometry.Alphas.assign(5, 0.0f);
+			geometry.Indices = {0, 1, 2, 0, 2, 3, 1, 4, 2};
+			REQUIRE(scene::ReplaceEditableMesh(store, mesh, geometry) == scene::EditableMeshCommit::Applied);
+			ground = store.CreateInstance(scene::PartClass(), "Ground");
+			store.Set(ground, scene::Transform{core::CFrame(core::Vector3{0.0f, 30.0f, 0.0f})});
+			store.Set(ground, scene::Bounds{{100.0f, 30.0f, 100.0f}});
+			store.GetMutable<scene::Visual>(ground)->Mesh = scene::EditableMeshContentName(store, mesh);
+			store.Set(worlds.Part, scene::Transform{core::CFrame(core::Vector3{0.0f, 30.0f, 0.0f})});
+			store.Set(worlds.Part, scene::Bounds{{3.0f, 3.0f, 3.0f}});
+		});
+		Probe::PrepareTypingCamera(editor, worlds.First, worlds.Part);
+		frame();
+		const studio::PanelProjection seen = Probe::Projection(editor, 0);
+		const auto along = [&](float down) {
+			return ImVec2(
+				seen.ImageMin.x + seen.ImageSize.x * 0.5f, seen.ImageMin.y + seen.ImageSize.y * down
+			);
+		};
+		const auto selected = [&] { return Probe::Selection(editor); };
+		using Chosen = std::vector<engine::ecs::Entity>;
+		press(ImGuiMouseButton_Left, along(0.1f));
+		CHECK(selected() == Chosen{});
+		press(ImGuiMouseButton_Left, along(0.5f));
+		CHECK(selected() == Chosen{worlds.Part});
+		press(ImGuiMouseButton_Left, along(0.9f));
+		CHECK(selected() == Chosen{ground});
+		press(ImGuiMouseButton_Left, along(0.1f));
+		CHECK(selected() == Chosen{});
 		studio::Keybinds::SetScope(previousScope);
 	}
 
@@ -3139,6 +3261,33 @@ namespace {
 					lookRound(button);
 					front = {};
 					settle();
+				}
+				{
+					INFO("from the game to the server's view");
+					click(pictureOf(client));
+					REQUIRE(plays());
+					const ImVec2 at = pictureOf(server);
+					io.AddMousePosEvent(at.x, at.y);
+					frame();
+					io.AddMouseButtonEvent(button, true);
+					frame();
+					io.AddMouseButtonEvent(button, false);
+					settle();
+					const core::Vector3 before = Probe::PoseOf(editor, server).Position;
+					io.AddKeyEvent(ImGuiKey_W, true);
+					for (int step = 0; step < 4; ++step) {
+						frame();
+						CHECK_FALSE(plays());
+						editor.Universe->Enter(replica, [&](const ecs::Store &store) {
+							const auto *input = store.Resource<scene::InputState>();
+							CHECK((input == nullptr || !input->IsKeyDown(scene::KeyCode::W)));
+						});
+					}
+					io.AddKeyEvent(ImGuiKey_W, false);
+					frame();
+					CHECK((Probe::PoseOf(editor, server).Position - before).Magnitude() > 0.1f);
+					// The inspectors stay on the client.
+					CHECK(Probe::Focused(editor) == client);
 				}
 			}
 		}

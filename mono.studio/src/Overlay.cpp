@@ -37,6 +37,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/cameras/ViewportRay.hpp>
@@ -2351,6 +2352,49 @@ namespace studio {
 		return hovered >= 0 || Dragging.Axis >= 0;
 	}
 
+	namespace {
+		// Where a ray that enters a part's box at `boxed` meets the part as it is
+		// drawn, or nothing where it only crosses the empty space of the box.
+		//
+		// The box alone is not enough: that of a hilly ground holds the air over its
+		// hollows, and with the eye in there every click would pick the ground, the
+		// ones at the sky and at the trees included.
+		std::optional<engine::core::math::raycast::Hit> MeetDrawn(
+			const Store &store,
+			Entity part,
+			const Ray &ray,
+			float reach,
+			const engine::core::math::OrientedBox &box,
+			const engine::core::math::raycast::Hit &boxed
+		) {
+			const bool inside = boxed.Distance <= 0.0f;
+			const auto *visual = store.Get<engine::scene::Visual>(part);
+			// A plain box is its own drawing, and a posed skin is not where its mesh is.
+			if (!inside &&
+				(visual == nullptr || !visual->Mesh.IsValid() || store.Has<engine::scene::Skeleton>(part)))
+				return boxed;
+			if (const auto front = engine::scene::RaycastSurface(store, ray, reach, part))
+				return engine::core::math::raycast::Hit{true, front->Distance, front->Normal};
+			// Drawn faces look outward, so an eye inside a closed room sees through it.
+			if (inside) return std::nullopt;
+			// From outside a sheet may show its back, which the ray meets the other way.
+			const Ray local{
+				box.Frame.PointToObjectSpace(ray.Origin), box.Frame.VectorToObjectSpace(ray.Direction)
+			};
+			const auto within = engine::core::math::raycast::BoxWindow(
+				local, engine::core::AABB{-box.HalfExtent, box.HalfExtent}, reach
+			);
+			const Ray back{ray.PointAt(within.Exit), -ray.Direction};
+			// A little more, because a flat sheet lies exactly where the ray enters.
+			const float depth = (within.Exit - within.Entry) * 1.001f + 1e-3f;
+			if (const auto behind = engine::scene::RaycastSurface(store, back, depth, part))
+				return engine::core::math::raycast::Hit{
+					true, within.Exit - behind->Distance, -behind->Normal
+				};
+			return std::nullopt;
+		}
+	}
+
 	std::optional<engine::core::RayHit>
 	Editor::RaycastWorld(WorldId world, const Ray &ray, std::span<const Entity> ignore) {
 		if (!world.IsValid() || Universe == nullptr) {
@@ -2362,6 +2406,7 @@ namespace studio {
 		// part's own frame and size sit beside it for the exact test.
 		std::vector<engine::spatial::Proxy> proxies;
 		std::vector<std::pair<engine::core::CFrame, engine::core::Vector3>> parts;
+		std::optional<engine::core::RayHit> nearest;
 
 		Universe->Enter(world, [&](Store &store) {
 			store.Each<engine::scene::Transform, engine::scene::Bounds>(
@@ -2407,36 +2452,40 @@ namespace studio {
 					parts.emplace_back(transform.Frame, bounds.HalfExtent);
 				}
 			);
-		});
 
-		// One ray over boxes gathered for it: a straight pass. Building a grid
-		// here spent over five million cell entries on a large imported map,
-		// every time the cursor moved.
-		//
-		// **The part, not its bounding box.** The box of a rotated part reaches
-		// past its corners, so a click in the empty space beside a diagonal
-		// beam used to select the beam. A box the ray enters is tested again
-		// in the part's own frame, where it is axis-aligned; the rotation keeps
-		// the direction unit, so the distance needs no rescaling.
-		std::optional<engine::core::RayHit> nearest;
-		const auto exact = [&](const engine::spatial::Proxy &proxy, float, float reach) {
-			const auto &[frame, half] = parts[static_cast<size_t>(&proxy - proxies.data())];
-			const auto hit = engine::core::math::raycast::Box(ray, {frame, half}, reach);
-			if (!hit.Touched ||
-				(nearest && (hit.Distance > nearest->Distance ||
-							 (hit.Distance == nearest->Distance && proxy.Id >= nearest->Id)))) {
-				return reach;
-			}
-			nearest = engine::core::RayHit{proxy.Id, hit.Distance, ray.PointAt(hit.Distance), hit.Normal};
-			return hit.Distance;
-		};
-		engine::spatial::CastRay(
-			std::span<const engine::spatial::Proxy>{proxies},
-			ray,
-			PICK_REACH,
-			engine::spatial::LayerMask::All(),
-			exact
-		);
+			// One ray over boxes gathered for it: a straight pass. Building a grid
+			// here spent over five million cell entries on a large imported map,
+			// every time the cursor moved.
+			//
+			// **The part, not its bounding box.** The box of a rotated part reaches
+			// past its corners, so a click in the empty space beside a diagonal
+			// beam used to select the beam. A box the ray enters is tested again
+			// in the part's own frame, where it is axis-aligned; the rotation keeps
+			// the direction unit, so the distance needs no rescaling. What stands in
+			// the box is met last, see `MeetDrawn`.
+			const auto exact = [&](const engine::spatial::Proxy &proxy, float, float reach) {
+				const auto &[frame, half] = parts[static_cast<size_t>(&proxy - proxies.data())];
+				const engine::core::math::OrientedBox box{frame, half};
+				const auto behind = [&](float distance) {
+					return nearest && (distance > nearest->Distance ||
+									   (distance == nearest->Distance && proxy.Id >= nearest->Id));
+				};
+				const auto boxed = engine::core::math::raycast::Box(ray, box, reach);
+				if (!boxed.Touched || behind(boxed.Distance)) return reach;
+				const auto hit = MeetDrawn(store, Entity(proxy.Id), ray, PICK_REACH, box, boxed);
+				if (!hit || behind(hit->Distance)) return reach;
+				nearest =
+					engine::core::RayHit{proxy.Id, hit->Distance, ray.PointAt(hit->Distance), hit->Normal};
+				return hit->Distance;
+			};
+			engine::spatial::CastRay(
+				std::span<const engine::spatial::Proxy>{proxies},
+				ray,
+				PICK_REACH,
+				engine::spatial::LayerMask::All(),
+				exact
+			);
+		});
 		return nearest;
 	}
 

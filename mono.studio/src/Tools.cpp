@@ -266,9 +266,16 @@ namespace studio {
 		// **Every tool can be put down from its own button.** `None` is more than
 		// no handles: it leaves a running game's UI as the only left-click
 		// consumer in the viewport.
+		//
+		// Nothing in the viewport can clear a selection without a tool, so putting
+		// one down does it.
+		const auto toggle = [this](ToolMode mode) {
+			CurrentTool = CurrentTool == mode ? ToolMode::None : mode;
+			if (CurrentTool == ToolMode::None) ClearSelection();
+		};
 		if (all || DrawingBuiltinTool == BuiltinStudioTool::SelectMode) {
 			if (RunButton("Select", CurrentTool == ToolMode::Select, engine::ui::AccentColour())) {
-				CurrentTool = CurrentTool == ToolMode::Select ? ToolMode::None : ToolMode::Select;
+				toggle(ToolMode::Select);
 			}
 			if (ImGui::IsItemHovered()) {
 				ImGui::SetTooltip("click to select; click again to leave viewport input to the game");
@@ -278,9 +285,9 @@ namespace studio {
 			}
 		}
 
-		const auto tool = [this](ToolMode mode, const char *label, const char *tip) {
+		const auto tool = [this, &toggle](ToolMode mode, const char *label, const char *tip) {
 			if (RunButton(label, CurrentTool == mode, engine::ui::AccentColour())) {
-				CurrentTool = CurrentTool == mode ? ToolMode::None : mode;
+				toggle(mode);
 			}
 			if (ImGui::IsItemHovered()) {
 				ImGui::SetTooltip("%s", tip);
