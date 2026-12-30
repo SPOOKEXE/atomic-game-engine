@@ -44,6 +44,10 @@ guide.
 - `RoundWater` holds what a sea or lake is, and `LevelAt` lays it as level water under one place. Buoyancy, wetness and
   queries work in that frame. Refuse a second buoyancy for balls.
 - A lake at or under the level of the sea is a bay of it: ask `Ball::LakeOver` and not `LakeAt`.
+- `scene::PlanetRivers` is the one net of rivers. `PlanetGround::HeightAt` cuts their beds by it, `RoundWater` lays water in
+  them by it and `LayRivers` draws them by it. Refuse a second course of a river: water would run beside its bed.
+- `LayRivers` lays a river out as flat water in a window, for `RiverChannels` to cut. Its curve goes by the points of the
+  bed with three more between each two, because `RiverChannels` bends otherwise. `engine.water.roundrivers` holds both together.
 
 ## Shores
 
