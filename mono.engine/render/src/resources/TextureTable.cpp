@@ -5,6 +5,7 @@
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/assets/TextureBlocks.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/resources/DefaultTexture.hpp>
@@ -255,6 +256,7 @@ namespace engine::render {
 		uint32_t filledLevels
 	) {
 		ENGINE_PROFILE_CAT("texture upload", core::ProfileCategory::Assets);
+		ENGINE_DELTA("render.textures.upload");
 		const auto uploadSize = UploadedByteCount(image, storage);
 		if (Device == nullptr || !uploadSize || *uploadSize > std::numeric_limits<uint32_t>::max() ||
 			!detail::SupportsTextureFormat(Device, image.Format) || firstLevel >= image.LevelCount())
@@ -524,6 +526,7 @@ namespace engine::render {
 		}
 
 		ENGINE_PROFILE_CAT("texture refill", core::ProfileCategory::Assets);
+		ENGINE_DELTA("render.textures.refill");
 		SDL_GPUTransferBufferCreateInfo transferInfo{};
 		transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
 		transferInfo.size = static_cast<uint32_t>(bytes);

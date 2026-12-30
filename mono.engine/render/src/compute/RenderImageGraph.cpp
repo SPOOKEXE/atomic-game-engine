@@ -9,6 +9,7 @@
 #include <engine/assets/WorkLog.hpp>
 #include <engine/core/Clock.hpp>
 #include <engine/core/Config.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Log.hpp>
@@ -813,7 +814,8 @@ namespace engine::render {
 				plan = graph.Fused.emplace(graph.Fused.end());
 			else
 				plan = std::ranges::min_element(graph.Fused, {}, &ImageGraphFusedPlan::Used);
-			*plan = {.Key = key};
+			*plan = {};
+			plan->Key = key;
 		}
 		plan->Used = ++FusedClock;
 		if (plan->Refused) return nullptr;
@@ -993,6 +995,7 @@ namespace engine::render {
 		auto &State = RendererAccess::State(renderer);
 		RendererAccess::RequireOwningThread(renderer, "SetImageGraph");
 		ENGINE_PROFILE_CAT("imagegraph install", core::ProfileCategory::Images);
+		ENGINE_DELTA("render.imagegraph.install");
 		using namespace imagegraph_gpu_detail;
 		if (!State || !State->Device || !name.IsValid())
 			return Refuse(diagnostic, {}, "renderer or graph name unavailable");
@@ -1537,6 +1540,7 @@ namespace engine::render {
 		if (pending == state.PendingSubmissions.end()) return ImageGraphEvaluation::Pending;
 		const auto started = std::chrono::steady_clock::now();
 		std::array<SDL_GPUTexture *, imagegraph::Limits::MaximumNodes> textures{};
+		ENGINE_DELTA("render.imagegraph.evaluate");
 		std::array<ImageGraphGpuUniforms, imagegraph::Limits::MaximumNodes> uniforms{};
 		// Which nodes this evaluation works out, and which of them it needs a new texture for.
 		std::array<uint8_t, imagegraph::Limits::MaximumNodes> drawn{};

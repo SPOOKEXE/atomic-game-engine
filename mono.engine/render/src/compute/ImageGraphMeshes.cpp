@@ -2,6 +2,7 @@
 #include "resources/TextureFormatSupport.hpp"
 
 #include <engine/assets/Texture.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Float16.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -144,6 +145,7 @@ namespace engine::render {
 		imagegraph::Diagnostic &diagnostic
 	) {
 		ENGINE_PROFILE_CAT("imagegraph mesh attribute lowering", core::ProfileCategory::Images);
+		ENGINE_DELTA("render.imagegraph.meshes.lower");
 		const bool wide = resolved.Storage == imagegraph::Precision::Wide;
 		// Names are content keys, so forgetting old ones costs a re-lower at worst.
 		if (Named.size() > 4096) {

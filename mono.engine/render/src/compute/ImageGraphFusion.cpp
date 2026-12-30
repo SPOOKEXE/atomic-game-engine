@@ -2,6 +2,7 @@
 
 #include "resources/EngineShaderSources.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 
 #include <algorithm>
@@ -259,7 +260,7 @@ namespace engine::render {
 				const auto close = [&] {
 					if (open.empty()) return;
 					std::ranges::sort(open, {}, [&](size_t node) { return Place[node]; });
-					passes.push_back({.Nodes = {open.begin(), open.end()}});
+					passes.emplace_back().Nodes = {open.begin(), open.end()};
 					open.clear();
 				};
 				for (const auto &piece : pieces) {
@@ -541,6 +542,7 @@ vec4 StopColour(int index) {
 
 	std::vector<ImageGraphFusedPass> FuseImageGraph(const ImageGraphFusionInput &input) {
 		ENGINE_PROFILE_CAT("imagegraph fuse", core::ProfileCategory::Images);
+		ENGINE_DELTA("render.imagegraph.fuse");
 		Cutter cutter(input);
 		std::vector<ImageGraphFusedPass> passes = cutter.Cut();
 		for (ImageGraphFusedPass &pass : passes) {

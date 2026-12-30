@@ -18,6 +18,7 @@
 
 #include <engine/core/Clock.hpp>
 #include <engine/core/Config.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -1695,6 +1696,7 @@ namespace engine::render {
 			const View &view = views[viewIndex];
 			if (view.MeshDeformers.empty()) continue;
 			ENGINE_PROFILE_CAT("mesh deform parts", core::ProfileCategory::Cloth);
+			ENGINE_DELTA_ROWS("render.deform.parts.find", view.Instances.size(), view.MeshDeformers.size());
 			const core::Name world = view.MeshDeformWorld.IsValid() ? view.MeshDeformWorld : view.WorldName;
 			std::vector<uint64_t> parts;
 			for (const scene::MeshDeformRow &row : view.MeshDeformers)

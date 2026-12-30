@@ -10,6 +10,7 @@
 #include "resources/GpuHeap.hpp"
 #include "resources/ShaderBinary.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -486,6 +487,7 @@ namespace engine::render {
 	computegraph::Status
 	ComputeGraph::State::Install(const ComputeGraphProgram &program, computegraph::Diagnostic &diagnostic) {
 		ENGINE_PROFILE_CAT("compute graph compile", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.compute.compile");
 		if (!Device) return Refuse(diagnostic, computegraph::Status::DeviceUnavailable);
 		if (!Jobs.empty()) return Refuse(diagnostic, computegraph::Status::NotReady);
 		if (program.Kernels.size() != program.Definition.Kernels.size() || program.Kernels.size() > 64 ||
@@ -981,6 +983,7 @@ namespace engine::render {
 		const computegraph::Request &request, uint64_t &ticketOut, computegraph::Diagnostic &diagnostic
 	) {
 		ENGINE_PROFILE_CAT("compute graph submit", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.compute.submit");
 		Held->RequireThread();
 		uint64_t ticket = 0;
 		try {

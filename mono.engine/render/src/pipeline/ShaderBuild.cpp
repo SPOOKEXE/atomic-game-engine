@@ -1,8 +1,9 @@
 #include "pipeline/ShaderBuild.hpp"
-#include "resources/DeviceShaders.hpp"
 
+#include "resources/DeviceShaders.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/msl/Translate.hpp>
@@ -205,6 +206,7 @@ namespace engine::render {
 	void ShaderBuild::RunAll(std::span<ShaderBuild *const> builds) {
 		if (builds.empty()) return;
 		ENGINE_PROFILE_CAT("shader builds", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.shaders.build");
 		// **One batch for every shader, not one each.** Each pipeline is a driver
 		// compile, and a batch waits for its slowest: a cold driver cache costs that
 		// wait once instead of once per shader. The Metal path keeps one thread.

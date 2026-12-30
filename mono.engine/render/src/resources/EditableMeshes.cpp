@@ -2,6 +2,7 @@
 #include "resources/MeshDerived.hpp"
 
 #include <engine/assets/Mesh.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -496,6 +497,7 @@ namespace engine::render {
 			std::min<uint64_t>(store.CountMatching<engine::scene::Visual>() / ROWS_A_REFRESH, LONGEST);
 		if (scope.Measured != 0 && scope.Refreshes - scope.Measured <= pause) return;
 		ENGINE_PROFILE_CAT("editable mesh use", core::ProfileCategory::Assets);
+		ENGINE_DELTA("render.meshes.editable.measure");
 		scope.Measured = scope.Refreshes;
 		EachDrawnMesh(store, [&](core::Name name, engine::ecs::Entity entity, int level) {
 			const auto named = scope.QueuedNames.find(name.Id());

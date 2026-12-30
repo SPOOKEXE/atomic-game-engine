@@ -3,6 +3,7 @@
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/assets/MeshDecimate.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -631,6 +632,7 @@ namespace engine::render {
 			}
 		}
 		ENGINE_PROFILE_CAT("mesh levels", core::ProfileCategory::Assets);
+		ENGINE_DELTA("render.meshes.levels.take");
 
 		// A build that failed leaves no levels, and its source asks again.
 		static const std::vector<Level> none;

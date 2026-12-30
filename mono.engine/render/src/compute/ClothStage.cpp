@@ -8,6 +8,7 @@
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -573,6 +574,7 @@ namespace engine::render {
 			timing = state.Timestamps.Begin(command);
 			if (timing != VulkanTimestamps::NO_SLOT) state.Timestamps.Mark(command);
 		}
+		if (changed) ENGINE_DELTA("render.cloth.build");
 		if (changed && !state.Rebuild(command, wanted)) {
 			ENGINE_ERROR("device cloth: {}", SDL_GetError());
 			if (timing != VulkanTimestamps::NO_SLOT) state.Timestamps.Abandon(timing);

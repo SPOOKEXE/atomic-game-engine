@@ -2,6 +2,7 @@
 #include "RendererState.hpp"
 
 #include <engine/assets/Texture.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -58,6 +59,7 @@ namespace engine::render {
 		if (!scope.Gone.empty() &&
 			scope.SinceNames >= std::max(NAMES_EVERY, store.EntityCount() / NAMES_SHARE)) {
 			ENGINE_PROFILE_CAT("editable images named", core::ProfileCategory::Images);
+			ENGINE_DELTA("render.images.editable.names");
 			scope.SinceNames = 0;
 			std::unordered_set<uint32_t> spare;
 			for (const auto &[entity, name] : scope.Gone)
@@ -191,6 +193,7 @@ namespace engine::render {
 			spent += image.Pixels.size();
 
 			ENGINE_PROFILE_CAT("editable image upload", core::ProfileCategory::Images);
+			ENGINE_DELTA("render.images.editable.upload");
 			if (AddEditableTexture(renderer, revision.Name, image, owner)) {
 				uploaded++;
 			}
