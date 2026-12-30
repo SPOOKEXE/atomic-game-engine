@@ -72,33 +72,25 @@ end
 local THICK = 0.4
 local TOP = 3
 
--- Walls and roof have two leaves. The map the sun shades by holds the far side of each body, and what
--- lies within a hand of it is lit: one leaf would let a line of sun in where it meets the next wall.
-local function Leaves(name: string, low: Vector3, high: Vector3, colour: Color3, across: Vector3)
-	local half = (high - low) * across / 2
-	Box(name, low, high - half, colour)
-	Box(name, low + half, high, colour)
-end
-
 Box("Garden", Vector3.new(-40, -0.5, -40), Vector3.new(40, -0.1, 40), GRASS)
 Box("Floor", Vector3.new(-6.4, -0.4, -4.4), Vector3.new(6.4, 0, 4.4), WOOD)
-Leaves("Roof", Vector3.new(-6.8, TOP, -4.8), Vector3.new(6.8, TOP + 0.4, 4.8), WHITE, Vector3.yAxis)
-Leaves("Red wall", Vector3.new(-6 - THICK, 0, -4.4), Vector3.new(-6, TOP, 4.4), RED, Vector3.xAxis)
-Leaves("Green wall", Vector3.new(6, 0, -4.4), Vector3.new(6 + THICK, TOP, 4.4), GREEN, Vector3.xAxis)
-Leaves("Back wall", Vector3.new(-6, 0, -4 - THICK), Vector3.new(6, TOP, -4), WHITE, Vector3.zAxis)
+Box("Roof", Vector3.new(-6.8, TOP, -4.8), Vector3.new(6.8, TOP + 0.4, 4.8), WHITE)
+Box("Red wall", Vector3.new(-6 - THICK, 0, -4.4), Vector3.new(-6, TOP, 4.4), RED)
+Box("Green wall", Vector3.new(6, 0, -4.4), Vector3.new(6 + THICK, TOP, 4.4), GREEN)
+Box("Back wall", Vector3.new(-6, 0, -4 - THICK), Vector3.new(6, TOP, -4), WHITE)
 
 -- The wall to the garden, round a window and a door.
-Leaves("Front left", Vector3.new(-6, 0, 4), Vector3.new(-5, TOP, 4 + THICK), WHITE, Vector3.zAxis)
-Leaves("Under the window", Vector3.new(-5, 0, 4), Vector3.new(-1.4, 0.6, 4 + THICK), WHITE, Vector3.zAxis)
-Leaves("Over the window", Vector3.new(-5, 2.6, 4), Vector3.new(-1.4, TOP, 4 + THICK), WHITE, Vector3.zAxis)
-Leaves("Between", Vector3.new(-1.4, 0, 4), Vector3.new(-0.4, TOP, 4 + THICK), WHITE, Vector3.zAxis)
-Leaves("Over the door", Vector3.new(-0.4, 2.3, 4), Vector3.new(0.9, TOP, 4 + THICK), WHITE, Vector3.zAxis)
-Leaves("Front right", Vector3.new(0.9, 0, 4), Vector3.new(6, TOP, 4 + THICK), WHITE, Vector3.zAxis)
+Box("Front left", Vector3.new(-6, 0, 4), Vector3.new(-5, TOP, 4 + THICK), WHITE)
+Box("Under the window", Vector3.new(-5, 0, 4), Vector3.new(-1.4, 0.6, 4 + THICK), WHITE)
+Box("Over the window", Vector3.new(-5, 2.6, 4), Vector3.new(-1.4, TOP, 4 + THICK), WHITE)
+Box("Between", Vector3.new(-1.4, 0, 4), Vector3.new(-0.4, TOP, 4 + THICK), WHITE)
+Box("Over the door", Vector3.new(-0.4, 2.3, 4), Vector3.new(0.9, TOP, 4 + THICK), WHITE)
+Box("Front right", Vector3.new(0.9, 0, 4), Vector3.new(6, TOP, 4 + THICK), WHITE)
 
 -- The wall between the rooms, with a way through at the back.
-Leaves("Between rooms", Vector3.new(1.6, 0, -1.4), Vector3.new(1.6 + THICK, TOP, 4), WHITE, Vector3.xAxis)
-Leaves("Over the way", Vector3.new(1.6, 2.3, -2.8), Vector3.new(1.6 + THICK, TOP, -1.4), WHITE, Vector3.xAxis)
-Leaves("Corner", Vector3.new(1.6, 0, -4), Vector3.new(1.6 + THICK, TOP, -2.8), WHITE, Vector3.xAxis)
+Box("Between rooms", Vector3.new(1.6, 0, -1.4), Vector3.new(1.6 + THICK, TOP, 4), WHITE)
+Box("Over the way", Vector3.new(1.6, 2.3, -2.8), Vector3.new(1.6 + THICK, TOP, -1.4), WHITE)
+Box("Corner", Vector3.new(1.6, 0, -4), Vector3.new(1.6 + THICK, TOP, -2.8), WHITE)
 
 Box("Seat", Vector3.new(-5.7, 0, -2.4), Vector3.new(-4.7, 0.42, 0.6), CLOTH)
 Box("Back of the seat", Vector3.new(-5.95, 0, -2.4), Vector3.new(-5.7, 0.9, 0.6), CLOTH)
