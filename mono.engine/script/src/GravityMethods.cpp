@@ -8,6 +8,7 @@
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/GravityController.hpp>
+#include <engine/scene/planets/PlanetBiomes.hpp>
 #include <engine/scene/planets/PlanetGround.hpp>
 #include <engine/scene/planets/PlanetMap.hpp>
 #include <engine/scene/planets/Planets.hpp>
@@ -15,7 +16,9 @@
 #include <engine/world/WorldOrigin.hpp>
 
 #include <cmath>
+#include <memory>
 #include <string>
+#include <utility>
 
 namespace engine::script {
 	namespace {
@@ -113,20 +116,50 @@ namespace engine::script {
 			return value;
 		}
 
-		void GetClimateAt(ScriptCall &call) {
-			const scene::PlanetSet set = SubjectPlanet(call, "GetClimateAt");
-			const core::Vector3 local = PlaceArgument(call, "GetClimateAt");
+		// The land of a planet at the way to a place, or null while its `Map` is not there.
+		struct LandUnder {
+			std::shared_ptr<const scene::PlanetGround> Land;
+			scene::PlanetPlace Way{};
+			double Altitude = 0.0;
+		};
+		LandUnder SubjectLand(ScriptCall &call, const char *method) {
+			const scene::PlanetSet set = SubjectPlanet(call, method);
+			const core::Vector3 local = PlaceArgument(call, method);
 			const scene::PlanetSet::Body &body = set.Bodies[0];
 			auto map = scene::PlanetMapOf(call.World(), body.Planet.Map);
-			if (map == nullptr && body.Planet.Map.IsValid()) return call.ReturnNil();
+			if (map == nullptr && body.Planet.Map.IsValid()) return {};
 			const scene::PlanetPlace place{local.X, local.Y, local.Z};
 			const core::Vector3 up = set.UpAt(place);
-			const scene::PlanetClimate climate = scene::PlanetGround::Make(body.Planet, std::move(map))
-													 ->ClimateAt({up.X, up.Y, up.Z}, set.AltitudeAt(place));
+			return {
+				scene::PlanetGround::Make(body.Planet, std::move(map)),
+				{up.X, up.Y, up.Z},
+				set.AltitudeAt(place)
+			};
+		}
+
+		void GetClimateAt(ScriptCall &call) {
+			const LandUnder under = SubjectLand(call, "GetClimateAt");
+			if (under.Land == nullptr) return call.ReturnNil();
+			const scene::PlanetClimate climate = under.Land->ClimateAt(under.Way, under.Altitude);
 			ScriptValue out(ValueTag::Map);
 			out.Entries.emplace_back("Temperature", Plain(climate.Temperature));
 			out.Entries.emplace_back("Moisture", Plain(climate.Moisture));
 			out.Entries.emplace_back("Rock", Plain(climate.Rock));
+			call.ReturnValue(out);
+		}
+
+		void GetBiomeAt(ScriptCall &call) {
+			const LandUnder under = SubjectLand(call, "GetBiomeAt");
+			if (under.Land == nullptr) return call.ReturnNil();
+			// Of the land and not of the air over it, which is colder.
+			const scene::PlanetBiomeShares shares =
+				scene::PlanetBiomesAt(*under.Land, under.Way, under.Land->HeightAt(under.Way));
+			ScriptValue out(ValueTag::Map);
+			for (size_t index = 0; index < scene::PLANET_BIOMES; ++index)
+				if (shares[index] > 0.0f)
+					out.Entries.emplace_back(
+						std::string(scene::PlanetBiomeTable()[index].Name), Plain(shares[index])
+					);
 			call.ReturnValue(out);
 		}
 	}
@@ -140,6 +173,7 @@ namespace engine::script {
 			{"GetAltitudeAt", GetAltitudeAt, PLANET_CLASS},
 			{"PointAt", PointAt, PLANET_CLASS},
 			{"GetClimateAt", GetClimateAt, PLANET_CLASS},
+			{"GetBiomeAt", GetBiomeAt, PLANET_CLASS},
 		};
 		return METHODS;
 	}

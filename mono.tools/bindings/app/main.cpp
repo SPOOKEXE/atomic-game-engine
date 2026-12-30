@@ -5472,6 +5472,8 @@ declare task: {
 				out << "\t-- Nil while its `Map` is not loaded.\n";
 				out << "\tfunction GetClimateAt(self, position: Vector3): { Temperature: number, Moisture: "
 					   "number, Rock: number }?\n";
+				out << "\t-- The biomes of the ground there by name, whose shares add up to one. Nil likewise.\n";
+				out << "\tfunction GetBiomeAt(self, position: Vector3): { [string]: number }?\n";
 			}
 			if (name == "TerrainRoad") {
 				out << "\t-- The points it runs through. Y is not read.\n";
@@ -9893,6 +9895,8 @@ declare const task: {
 				out << "\t// Null while its `Map` is not loaded.\n";
 				out << "\tGetClimateAt(position: Vector3): { Temperature: number; Moisture: number; Rock: "
 					   "number } | null;\n";
+				out << "\t// The biomes of the ground there by name, whose shares add up to one. Null likewise.\n";
+				out << "\tGetBiomeAt(position: Vector3): Record<string, number> | null;\n";
 			}
 			if (name == "TerrainRoad") {
 				out << "\t// The points it runs through. Y is not read.\n";

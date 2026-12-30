@@ -25,5 +25,7 @@ namespace engine::script {
 	// - `PointAt(latitude, longitude, altitude?)` -> Vector3, the angles in degrees.
 	// - `GetClimateAt(position)` -> { Temperature, Moisture, Rock }, or nil while its `Map` is
 	//   not there.
+	// - `GetBiomeAt(position)` -> { [name]: share } of the ground under or over the position, or nil
+	//   likewise. The shares add up to one.
 	std::span<const InstanceMethod> GravityInstanceMethods();
 }

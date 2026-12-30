@@ -103,6 +103,14 @@ assert(math.abs(planet:GetAltitudeAt(pole)) < 1e-2)
 local warm, cold = planet:GetClimateAt(front), planet:GetClimateAt(pole)
 assert(warm.Temperature > cold.Temperature + 20, 'poles are cold')
 assert(warm.Moisture >= 0 and warm.Moisture <= 1 and warm.Rock >= 0 and warm.Rock <= 1)
+local total = 0
+for name, share in planet:GetBiomeAt(side) do
+	assert(type(name) == 'string' and share > 0)
+	total += share
+end
+assert(math.abs(total - 1) < 1e-3, 'all of a place is some biome')
+local low, high = planet:GetBiomeAt(pole), planet:GetBiomeAt(planet:PointAt(90, 0, 900))
+assert(low.Ice == high.Ice and low.Ice > 0.5, 'the air over it does not count')
 local crate = (workspace :: any).Crate
 assert(near(crate:GetGravityUp(), -Vector3.xAxis, 1e-5), 'the controller has it')
 assert(near(crate:GetGravity(), Vector3.new(30, 0, 0), 1e-3))
@@ -124,6 +132,10 @@ assert(near(crate:GetGravity(), Vector3.new(30, 0, 0), 1e-3))
 	const warm = planet.GetClimateAt(front), cold = planet.GetClimateAt(pole);
 	check(warm.Temperature > cold.Temperature + 20, 'poles are cold');
 	check(warm.Moisture >= 0 && warm.Moisture <= 1 && warm.Rock >= 0 && warm.Rock <= 1, 'shares');
+	let total = 0;
+	for (const share of Object.values(planet.GetBiomeAt(side))) total += share;
+	check(Math.abs(total - 1) < 1e-3, 'all of a place is some biome');
+	check(planet.GetBiomeAt(pole).Ice > 0.5, 'ice');
 	const crate = workspace.FindFirstChild("Crate");
 	check(near(crate.GetGravityUp(), [-1, 0, 0], 1e-5), 'the controller has it');
 	check(near(crate.GetGravity(), [30, 0, 0], 1e-3), 'its pull');
@@ -139,10 +151,12 @@ assert(near(crate:GetGravity(), Vector3.new(30, 0, 0), 1e-3))
 local planet = (workspace.Terrain :: any).Ball
 planet.Map = "worlds/nowhere.planet"
 assert(planet:GetClimateAt(planet:PointAt(10, 20)) == nil, 'no map, no climate')
+assert(planet:GetBiomeAt(planet:PointAt(10, 20)) == nil, 'and no biome')
 )"
 				 : R"(
 workspace.Terrain.FindFirstChild("Ball").Map = "worlds/nowhere.planet";
 if (workspace.Terrain.FindFirstChild("Ball").GetClimateAt(Vector3.zero) != null) throw new Error('no map, no climate');
+if (workspace.Terrain.FindFirstChild("Ball").GetBiomeAt(Vector3.zero) != null) throw new Error('and no biome');
 )");
 	}
 }
