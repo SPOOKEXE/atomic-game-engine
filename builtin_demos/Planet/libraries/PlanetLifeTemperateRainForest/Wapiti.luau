@@ -13,10 +13,10 @@ local Wapiti: Kinds.Species = {
 	Name = "Rainwood Wapiti",
 	Rig = "Legs",
 	Way = "Herd",
-	PerKm2 = 26,
+	PerKm2 = 60,
 	Count = { 5, 9 },
 	Spread = 15,
-	Roam = 80,
+	Roam = 70,
 	Length = 2.25,
 	Size = { 0.95, 1.06 },
 	Speed = { 1.2, 3.4, 12 },
@@ -28,7 +28,7 @@ local Wapiti: Kinds.Species = {
 	Feeding = 0.45,
 	Lying = 0.12,
 	Shy = 16,
-	Reach = 300,
+	Reach = 180,
 	Slope = 30,
 	Wade = 0.5,
 	Variants = { { Share = 0.2, Size = 1.05 }, { Share = 0.58, Size = 0.9 }, { Share = 0.22, Size = 0.56 } },
@@ -51,7 +51,7 @@ local Wapiti: Kinds.Species = {
 				local tip = math.max(soft(-1.32, -1.46, p.Z), soft(2.50, 2.78, p.Y + 0.25 * math.max(-0.6 - p.Z, 0)))
 				return c(0.135, 0.085, 0.048):Lerp(c(0.62, 0.54, 0.41), tip)
 			end
-			local tan = if variant == 1 then c(0.335, 0.235, 0.135) elseif variant == 2 then c(0.300, 0.190, 0.100) else c(0.31, 0.180, 0.085)
+			local tan = if variant == 1 then c(0.440, 0.290, 0.140) elseif variant == 2 then c(0.390, 0.235, 0.110) else c(0.37, 0.205, 0.090)
 			local dark = if variant == 1 then c(0.058, 0.036, 0.023) elseif variant == 2 then c(0.092, 0.055, 0.032) else c(0.150, 0.085, 0.045)
 			if part == "Ear" then
 				return dark:Lerp(pale, soft(0.0, -0.5, out.Z) * 0.75)
@@ -76,7 +76,7 @@ local Wapiti: Kinds.Species = {
 			-- The rump: cream, with a dark rim.
 			local rump = p.Z + 0.16 * math.min(p.Y - 1.12, 0)
 			colour = colour:Lerp(dark, soft(0.565, 0.60, rump) * 0.55)
-			colour = colour:Lerp(c(0.60, 0.49, 0.33), soft(0.615, 0.65, rump))
+			colour = colour:Lerp(c(0.72, 0.62, 0.44), soft(0.615, 0.65, rump))
 			if part == "Lock" then
 				-- The foot of a lock has the colour of the skin it grows from, so only its end is seen.
 				colour = times(colour, 0.70 + 0.75 * uneven(p * 7, 0.3))
@@ -146,7 +146,7 @@ local Wapiti: Kinds.Species = {
 		body.Ears({ Foot = Vector3.new(0.066, 1.835, -1.000), Tip = Vector3.new(0.235, 1.905, -0.930), Wide = 0.058 })
 		body.Eyes({ At = Vector3.new(0.0690, 1.792, -1.165), Radius = 0.0225 })
 
-		Fur.Cover(body, rows, { Many = { if bull then 90 else 560, 0, 0 }, From = if bull then 9.8 else 7, To = 14.5, Low = -0.75, High = 1, Long = 0.13, Wide = 0.038, Lift = 0.007, Out = 0.007, Fall = 0.35, Seed = 31 })
+		Fur.Cover(body, rows, { Many = { if bull then 90 else 560, 0, 0 }, From = if bull then 9.8 else 7, To = if bull then 13.4 else 14.3, Low = -0.75, High = 1, Long = 0.115, Wide = 0.032, Lift = 0.007, Out = 0.007, Fall = 0.35, Seed = 31 })
 		if not bull then
 			return
 		end
