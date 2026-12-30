@@ -82,6 +82,14 @@ shares no code with this.
   for the client, Studio and the server, and `FrameReport` writes the Markdown of
   all four. It picks figures by rank, so each is one a frame really had. The graph
   fills its own only between `SetRecentKept` calls, because it copies every frame.
+- **`DeltaProfile` counts and does not time.** A mark stands after every test that could have
+  skipped the work, and `changed` is what was really new. A mark that passes one count twice
+  hides the waste it was put there to show.
+- **Its names are literals that name a place in the code**, for the same reason as a heap tag:
+  the table is bounded and keeps its rows. `Record` is for the scheduler and the store, whose
+  names are known only at run time.
+- **Off, a mark is one relaxed load.** Work out a count outside its arguments only after
+  asking `IsEnabled`. Read the counts to report, never to decide, as with `Metrics`.
 - **A program switches `DeltaProfile` in one place**, from everything there that reads it:
   overlay, panel, report, benchmark and control tool. A reader that switches it by itself
   takes it from the others. That same place closes the frame, once for each one drawn or

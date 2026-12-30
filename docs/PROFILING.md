@@ -279,6 +279,128 @@ The card shades pixels in groups that finish together, so what one pixel of a gr
 - Take a shader apart by turning off one step after another. The sum of the steps is more than the
   whole, so judge each by the build in which only it is missing.
 
+## What is updated in a frame
+
+The frame graph says how long work took. The update profiler (`engine/core/DeltaProfile.hpp`) says that it
+ran at all, how many rows it looked at and how many of those were new. It finds the third way to waste a
+frame: work that is done again although nothing changed, a walk over thousands of rows for the three that
+moved, and a job done once for each world where one batch would do.
+
+It counts three kinds of places. The first two need no mark:
+
+| Name | Rows | New |
+|---|---|---|
+| `ecs.written.NAME` | Writes to an observed component | Entities whose value is not the one it had before |
+| `system.NAME` | Runs of a system that wrote or took over 20 us | Runs that wrote to the world |
+| `render.*`, `physics.*` and other modules | What the marked place says | What the marked place says |
+
+A system that keeps its result outside the store counts as one that found nothing new. Look at what it does
+before you call that waste.
+
+### Where to read it
+
+- **Studio**: the `Updates` panel, under Profilers. F1 saves the report.
+- **Client**: the `Updates` tab of F9, and a section of the report that F1 writes.
+- **Client and server**: `--updates-report PATH` writes it at the end, as JSON when the path ends in `.json`.
+  `--updates-after SECONDS` leaves out the start (default 5).
+- **`just updates ID`** runs a demo, a server or a link of `just bench` without a window and prints it.
+  `just bench` lists the suspects beside its times.
+- **The control tool `update_counts`** answers for a running client or server.
+
+### The verdicts
+
+A place is judged after 30 frames, and only while it keeps running. A tick runs in every few frames, and
+that counts as keeping on.
+
+| Verdict | It means | Then |
+|---|---|---|
+| `unchanged` | Found something new in 2 % of the frames it ran in, or fewer | Compare a revision first and skip the work |
+| `scan` | Looks at 64 rows or more in a frame, and fewer than 5 % are new | Walk the list of what changed |
+| `split` | Runs 8 times a frame or more, over fewer than 16 rows each time | Gather them, over all worlds, into one call |
+| `always` | Does not say how much was new | Count its rows, or skip it when nothing changed |
+
+A verdict is a place to look and not a fault. A test that fails cheaply may cost less than the memory that
+would avoid it. Measure the time before and after.
+
+### How to hunt
+
+1. Stand still in a world that has finished loading, and reset the counts. Whatever still runs has to
+   say why: particles, water, a clock on a screen.
+2. Start with `ecs.written.*`. A component that is written again with the same value moves its version, so
+   every reader that compares the version does its work again. One fixed writer quiets many readers.
+3. Then `system.*`, for the systems that run and write nothing.
+4. Then the marks, worst first. No mark where the time goes? Add one.
+5. Move one part, then the camera, and look again. About as many rows may be new as really moved.
+
+`just updates-audit` reads the source for the same shapes before anything runs, and `--since REF` keeps to the
+files that changed since then. It guesses. The profiler decides.
+
+### Mark a place
+
+Mark where the work starts, after every test that could have skipped it. Say how many rows it looks at
+and how many of them were new:
+
+```cpp
+if (revision == Built) return;
+Built = revision;
+const size_t rebuilt = RebuildMoved(chunks);
+ENGINE_DELTA_ROWS("render.terrain.chunks", chunks.size(), rebuilt);
+```
+
+Not like this:
+
+```cpp
+// No path. It also stands before the test, so a skipped frame counts as work.
+ENGINE_DELTA("Chunks");
+if (revision == Built) return;
+// Says that all of it is new, so no verdict can find it.
+ENGINE_DELTA_ROWS("render.terrain.chunks", chunks.size(), chunks.size());
+```
+
+- The name is a literal in small letters, module first, with dots. It names a place in the code and never an instance.
+- Use `ENGINE_DELTA` where there are no rows. Never give one count twice to be rid of a verdict.
+  `just source-check` refuses that, and a wrong name (`delta-name`).
+- Off, a mark costs one relaxed load and does not work out its arguments. Pass numbers the code has already. Where the
+  count costs time, ask `DeltaProfile::IsEnabled` first.
+- The counts are for reports. Nothing in the engine may decide by them.
+
+### Do only what changed
+
+Three shapes cover most cases. Use one of them before you make a new one.
+
+**A revision, compared before the work.** Keep the version the result was built from:
+
+```cpp
+store.Observe<Beam>(); // Once. A component nobody observes has version 0.
+
+const uint64_t version = store.ComponentChangeVersion<Beam>();
+if (version == Built) return;
+```
+
+`ComponentMembershipVersion<T>` moves only when an entity gains or loses the component.
+
+**The rows that changed.** `EachChanged<const T>` and `ChangedEntitiesOf<T>` hold the writes since the last
+`ClearChanges`. A reader that missed a clear has to look at everything once:
+
+```cpp
+if (Built < store.ComponentClearedChangeVersion<Beam>()) {
+	store.Each<const Beam>(rebuild);
+} else {
+	store.EachChanged<const Beam>(rebuild);
+}
+Built = version;
+```
+
+Neither tells of a row that is gone. `TakeMembership` (`engine/ecs/MembershipJournal.hpp`) does, and it can keep
+the writes that were cleared before the reader came. When it returns `false`, look at everything.
+
+**One batch over all worlds.** Gather in each world and do the work once: one buffer, one dispatch, one
+copy pass. Cloth does this. Every sheet of every world lies in one set of buffers (`render/src/compute/ClothStage.hpp`).
+
+**Writers decide whether the first two work.** A walk with a mutable `T &`, and `GetMutable<T>`, hand out a pointer that
+the store cannot follow. From then on, readers that ask `ComponentMutationEscaped`, such as replication, compare every
+row of that component in every pass. Walk `const T`, compare, and write what differs through `GetMutableImmediate<T>`.
+
 ## Faster scripts
 
 Scripts run on one thread, as bytecode unless they ask for native code. Take a profile first:

@@ -84,8 +84,11 @@ lists every hook, also the observation hooks that benchmarks and tools read.
 | Tracy | attach to a `dev` or `release` build; client `--enable-profiler SECONDS` waits for it |
 | Per-frame CSV | client `--frame-timings PATH` |
 | Job splits | `--flag engine.jobs.occupancy=true` |
+| What is updated for nothing | `just updates demo.island`; Updates panel in Studio, Updates tab of F9 in the client; `--updates-report PATH` (client, server) |
+| Code that may do so | `just updates-audit [PATH] [--since REF]` reads the source and guesses |
 
 - Add `ENGINE_PROFILE` or `ENGINE_PROFILE_CAT` around real work. One scope feeds Tracy, the frame graph and the heap tags.
+- Add `ENGINE_DELTA_ROWS("module.thing.verb", visited, changed)` where work repeats, after every test that could have skipped it.
 - Judge speed in `release`, and name preset, card and load. `just bench` times are void when another program used the machine. Its counts hold.
 - See [`PROFILING.md`](../../docs/PROFILING.md).
 

@@ -129,6 +129,11 @@ cmake --preset ci && cmake --build .cache/build/ci -j
 - [ ] **Is the cost proportional to what changed, or to how much exists?** A
       pass over every entity to find the three that moved is the shape to
       notice.
+- [ ] **Does a still world update nothing?** Stand still and read the update
+      profiler (`just updates ID`, or Studio's Updates panel). What still runs
+      has a reason, and new work that repeats has a mark that counts what was
+      new. The ways out are in
+      [`PROFILING.md`](PROFILING.md#what-is-updated-in-a-frame).
 - [ ] **Is instrumentation itself in the measurement?** A reserve, a
       reallocation or a log line inside the timed region distorts what it
       reports. A diagnostic helper called from a system counts - `CountMatching`
