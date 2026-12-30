@@ -22,8 +22,8 @@ PlanetBiomes.Places = {
 	{ Name = "Rain Forest", Latitude = -9.6536, Longitude = -172.5337, Heading = 135 },
 	{ Name = "Wetland", Latitude = 51.5806, Longitude = -71.7206, Heading = 225 },
 	{ Name = "Tropical Shore", Latitude = -5.7607, Longitude = -105.0744, Heading = 185 },
-	{ Name = "River", Latitude = -6.9889, Longitude = -63.5977, Heading = 155 },
-	{ Name = "Waterfall", Latitude = 5.9458, Longitude = -11.7749, Heading = 144 },
+	{ Name = "River", Latitude = -6.9903, Longitude = -63.5989, Heading = 140 },
+	{ Name = "Waterfall", Latitude = 5.94644, Longitude = -11.77404, Heading = 144 },
 } :: { Place }
 
 -- Behind the last trees the ground carries their tops: shading in the colour of the wood, out to the horizon and seen
