@@ -145,6 +145,22 @@ namespace engine::render {
 			Blend(SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_SRC_ALPHA);
 		constexpr SDL_GPUColorTargetBlendState ADD = Blend(SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ONE);
 
+		// `COVER` for a picture whose alpha says where anything was drawn.
+		constexpr SDL_GPUColorTargetBlendState PICTURED = [] {
+			SDL_GPUColorTargetBlendState blend =
+				Blend(SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
+			blend.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+			blend.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+			return blend;
+		}();
+		// The same for light that is added to what the step before has darkened. Where nothing was
+		// drawn the picture has its clear colour, which is no bed and would shine through deep water.
+		constexpr SDL_GPUColorTargetBlendState PICTURED_LIGHT = [] {
+			SDL_GPUColorTargetBlendState blend = PICTURED;
+			blend.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_DST_ALPHA;
+			return blend;
+		}();
+
 		// The pipelines every world with water draws with, once. They are described together,
 		// so that a frame which waits for them waits for the slowest and not for each in turn.
 		bool EnsureWaterPipelines(RendererAccess::Impl &state, WaterResources &water) {
@@ -306,6 +322,36 @@ namespace engine::render {
 			const glm::vec4 mean = state.Textures.MeanOf(name, owner).value_or(glm::vec4{0.25f});
 			// A picture as good as black would make a few specks blinding.
 			return {found, 3.0f / std::max(mean.r + mean.g + mean.b, 0.06f)};
+		}
+
+		// The light on the bed of each body that is `seen`, by its place in the set.
+		//
+		// @param sunlit Whether there is a sun. Without one there is no net.
+		// @param tile   Gives the engine's tile, or null while there is none.
+		template <typename Tile>
+		std::vector<NetImage> NetsOf(
+			RendererAccess::Impl &state,
+			const View &view,
+			const WaterSet &set,
+			std::span<const uint32_t> seen,
+			bool sunlit,
+			const Tile &tile
+		) {
+			// One white texel is light spread evenly.
+			std::vector<NetImage> nets(set.Bodies.size(), {state.FallbackTexture, 0.0f});
+			for (const size_t index : seen) {
+				const WaterDraw &draw = set.Bodies[index];
+				if (!sunlit || draw.Row.Drying.w <= 0.0f || draw.Row.Net.x >= 1.0f) continue;
+				// The ponds of a ground come one after another and share one picture.
+				const bool again =
+					index > 0 && set.Bodies[index - 1].Net == draw.Net && nets[index - 1].Even > 0.0f;
+				if (const NetImage own = again ? nets[index - 1] : PictureOf(state, view, draw.Net);
+					own.Texture != nullptr)
+					nets[index] = own;
+				else if (draw.Row.Look.z > 0.0f)
+					if (SDL_GPUTexture *const drawn = tile()) nets[index].Texture = drawn;
+			}
+			return nets;
 		}
 
 		// What the shaders size water by, for a picture `height` pixels high: x the metres a
@@ -819,14 +865,20 @@ namespace engine::render {
 			shader("water-river-round.frag", ShaderStage::Fragment, 12 + SHORE_IMAGES + MEMORY_IMAGES, 4, 1)
 		);
 
-		// A picture's alpha says where anything was drawn.
-		targets[0].blend_state = Blend(SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
-		targets[0].blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-		targets[0].blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
 		info.target_info.num_color_targets = 1;
+		chunks.target_info.num_color_targets = 1;
 		const size_t pictured =
-			shader("water-picture.frag", ShaderStage::Fragment, 2 + SHORE_IMAGES + MEMORY_IMAGES, 4, 1);
-		Build.AddPipeline(Made.Picture, info, surface, pictured);
+			shader("water-picture.frag", ShaderStage::Fragment, 3 + SHORE_IMAGES + MEMORY_IMAGES, 4, 1);
+		for (size_t step = 0; step < Made.Picture.size(); ++step) {
+			targets[0].blend_state = step == 0 ? DARKEN : PICTURED_LIGHT;
+			// The first step leaves the depth of the surface, on which the second lies.
+			info.depth_stencil_state.compare_op = chunks.depth_stencil_state.compare_op =
+				step == 0 ? SceneDepth::NEARER : SceneDepth::NEARER_OR_SAME;
+			Build.AddPipeline(Made.Picture[step], info, surface, pictured);
+			Build.AddPipeline(Made.PaintedPicture[step], chunks, brushed, pictured);
+		}
+		info.depth_stencil_state.compare_op = chunks.depth_stencil_state.compare_op = SceneDepth::NEARER;
+		targets[0].blend_state = PICTURED;
 		Build.AddPipeline(
 			Made.RoundPicture,
 			info,
@@ -841,8 +893,6 @@ namespace engine::render {
 				"water-river-picture-round.frag", ShaderStage::Fragment, 2 + SHORE_IMAGES + MEMORY_IMAGES, 4
 			)
 		);
-		chunks.target_info.num_color_targets = 1;
-		Build.AddPipeline(Made.PaintedPicture, chunks, brushed, pictured);
 		SDL_GPUGraphicsPipelineCreateInfo falls = info;
 		falls.depth_stencil_state.enable_depth_write = false;
 		Build.AddPipeline(Made.Falls, falls, surface, pictured);
@@ -1161,24 +1211,13 @@ namespace engine::render {
 			}
 			SDL_EndGPURenderPass(pass);
 		}
-		// Without a sun there is no net. One white texel is light spread evenly.
+		// Without a sun there is no net.
 		const bool shines = view.Sun.y < 0.0f && glm::vec3(view.SunColour) != glm::vec3(0.0f);
-		std::vector<NetImage> nets(set.Bodies.size(), {State->FallbackTexture, 0.0f});
 		SDL_GPUTexture *tile = nullptr;
-		for (const size_t index : seen.Bodies) {
-			const WaterDraw &draw = set.Bodies[index];
-			if (!shines || draw.Row.Drying.w <= 0.0f || draw.Row.Net.x >= 1.0f) continue;
-			// The ponds of a ground come one after another and share one picture.
-			const bool again =
-				index > 0 && set.Bodies[index - 1].Net == draw.Net && nets[index - 1].Even > 0.0f;
-			if (const NetImage own = again ? nets[index - 1] : PictureOf(*State, *Input.Source, draw.Net);
-				own.Texture != nullptr)
-				nets[index] = own;
-			else if (draw.Row.Look.z > 0.0f) {
-				if (tile == nullptr) tile = DrawCaustics(*State, Live.Command, water, set.Seconds, Result);
-				if (tile != nullptr) nets[index].Texture = tile;
-			}
-		}
+		const std::vector<NetImage> nets = NetsOf(*State, *Input.Source, set, seen.Bodies, shines, [&] {
+			if (tile == nullptr) tile = DrawCaustics(*State, Live.Command, water, set.Seconds, Result);
+			return tile;
+		});
 		const auto weather = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
 		const bool shades = weather != nullptr && weather->Shadows.Texture != nullptr &&
 							PlanetCloudCastsShadow(Prepared.CurrentLighting.EnvironmentState);
@@ -1447,6 +1486,9 @@ namespace engine::render {
 				State->Graphics.Bind(pass, water.Falls, formats);
 				SDL_SetGPUViewport(pass, &viewport);
 				SDL_BindGPUFragmentSamplers(pass, 0, &samplers[2], 2);
+				// Drawn in one step, which reads no net.
+				const SDL_GPUTextureSamplerBinding even{State->FallbackTexture, smooth};
+				SDL_BindGPUFragmentSamplers(pass, 2 + SHORE_IMAGES + MEMORY_IMAGES, &even, 1);
 				SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
 				WaterViewRow only = view;
 				only.Wind.y = 1.0f;
@@ -1878,6 +1920,11 @@ namespace engine::render {
 				continue;
 			(void)water.UploadDrawnCells(Live.Command, cells, *body->Cells);
 		}
+		// The net on their beds, which cannot be drawn within the pass of a picture.
+		if (std::ranges::any_of(set.Bodies, [](const WaterDraw &draw) {
+				return draw.Row.Drying.w > 0.0f && draw.Row.Net.x < 1.0f && draw.Row.Look.z > 0.0f;
+			}))
+			(void)DrawCaustics(*State, Live.Command, water, set.Seconds, Result);
 		set.PicturesFrame = State->FrameCounter;
 	}
 
@@ -1922,7 +1969,6 @@ namespace engine::render {
 		view.FogColour = lighting.FogColour;
 		view.Fog = lighting.Fog;
 		view.Wind.z = static_cast<float>(set.WakeCount);
-		State->Graphics.Bind(pass, water.Picture, formats);
 		const ShadowBinding shadow = ShadowBindings();
 		const std::array<SDL_GPUTextureSamplerBinding, 2> samplers{
 			SDL_GPUTextureSamplerBinding{
@@ -1959,7 +2005,6 @@ namespace engine::render {
 				Result
 			);
 			SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
-			State->Graphics.Bind(pass, water.Picture, formats);
 		}
 		if (round.Rivers && water.RoundRiverPicture != nullptr) {
 			State->Graphics.Bind(pass, water.RoundRiverPicture, formats);
@@ -1986,32 +2031,49 @@ namespace engine::render {
 				&round.Rivers->Rows
 			);
 			SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
-			State->Graphics.Bind(pass, water.Picture, formats);
 		}
-		DrawSurfaces(
-			Live.Command,
-			pass,
-			water,
-			set,
-			view,
-			sight,
-			seen,
-			State->Textures.PixelSampler(),
-			State->SurfaceSampler,
-			static_cast<uint32_t>(samplers.size()),
-			{},
-			nullptr,
-			{},
+		const std::vector<NetImage> nets = NetsOf(
 			*State,
-			PaintedPass{
-				.Device = State->PaintedWater.get(),
-				.Own = &water.PaintedPicture,
-				.Usual = &water.Picture,
-				.Formats = formats,
-				.Picture = place
-			},
-			Result
+			*Input.Source,
+			set,
+			seen.Bodies,
+			view.Sun.y < 0.0f && glm::vec3(view.SunColour) != glm::vec3(0.0f),
+			[&] { return water.CausticsSeconds == set.Seconds ? water.CausticsTile : nullptr; }
 		);
+		// Both steps of one body before the next, or a river that fades out over a lake would
+		// take the lake's light away.
+		WaterSeen one = seen;
+		for (const uint32_t body : seen.Bodies) {
+			one.Bodies.assign(1, body);
+			for (size_t step = 0; step < water.Picture.size(); ++step) {
+				view.Wind.x = static_cast<float>(step + 1);
+				State->Graphics.Bind(pass, water.Picture[step], formats);
+				DrawSurfaces(
+					Live.Command,
+					pass,
+					water,
+					set,
+					view,
+					sight,
+					one,
+					State->Textures.PixelSampler(),
+					State->SurfaceSampler,
+					static_cast<uint32_t>(samplers.size()),
+					nets,
+					State->Textures.Sampler(),
+					{},
+					*State,
+					PaintedPass{
+						.Device = State->PaintedWater.get(),
+						.Own = &water.PaintedPicture[step],
+						.Usual = &water.Picture[step],
+						.Formats = formats,
+						.Picture = place
+					},
+					Result
+				);
+			}
+		}
 		if (around.IsValid()) EnterNamedPass(around);
 		State->ActivePipeline = {};
 		PrimeScenePass(pass, Prepared.SceneLights, WorldColourTarget::Hdr, formats);

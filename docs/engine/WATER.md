@@ -315,9 +315,12 @@ out. A pipeline file saved before v0.28 has none of them and draws no water unti
 `depth` and `linear-depth` pictures the composite is given must be the same size. In a frame of your own, wire the
 `normal` picture to the composite as well: wet sand shines along the ripples in it, and evenly without it.
 
-Mirrors, portals and wormholes show a plainer surface on the same waves. It mirrors the sky and nothing else, bends
-nothing, and works out what shows through it from the body's depth, not from its bed. So a lake seen in one has no foam
-along its shore or round what floats in it, and no pale shallows.
+Mirrors, portals and wormholes show a plainer surface on the same waves. It mirrors the sky and nothing else and bends
+nothing. The bed shows through it in the same colours as in the view, with the net of light on it, so a sea does not
+change its colour as you go through a mouth. How deep the bed lies comes from the map of the shore, or from the body's
+depth where it has none. So a lake seen in one has no foam along its shore or round what floats in it, and its depth is
+a guess close to its edge. Round water, on a planet, tints what shows through it by one share for all colours and shows
+no net there.
 
 The [traced frames](RENDERING_PRESETS.md) show a box, a rectangle, an ellipse or an ocean behind glass and in mirrors as rays find
 it, sides and bed included. So a glass tank holds water you can look into from the side: give it a body the size of its

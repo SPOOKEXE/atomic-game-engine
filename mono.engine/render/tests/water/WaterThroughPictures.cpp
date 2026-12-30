@@ -35,6 +35,8 @@ namespace {
 	// The pixels water changed between two pictures of one place, and what they show.
 	struct Wet {
 		std::vector<uint8_t> Mask;
+		// The wet picture, a pixel each.
+		std::vector<glm::dvec3> Colours;
 		size_t Pixels = 0;
 		// Mean colour there, a byte a channel.
 		glm::dvec3 Before{}, After{};
@@ -43,6 +45,7 @@ namespace {
 	Wet Compare(const test::CapturedImage &dry, const test::CapturedImage &wet) {
 		Wet result;
 		result.Mask.assign(size_t(WIDTH) * HEIGHT, 0);
+		result.Colours.assign(size_t(WIDTH) * HEIGHT, {});
 		for (uint32_t y = 0; y < HEIGHT; ++y)
 			for (uint32_t x = 0; x < WIDTH; ++x) {
 				glm::dvec3 colour[2];
@@ -54,6 +57,7 @@ namespace {
 						std::to_integer<int>(wet.Bytes[y * wet.RowStrideBytes + x * 4 + channel]);
 					most = std::max(most, std::abs(colour[0][channel] - colour[1][channel]));
 				}
+				result.Colours[y * WIDTH + x] = colour[1];
 				if (most <= 12) continue;
 				result.Mask[y * WIDTH + x] = 1;
 				result.Pixels++;
@@ -117,13 +121,13 @@ TEST_CASE("mirrors, doorways and mouths show water and not its bed", "[render][g
 			test::WriteImagePreview(std::filesystem::path(folder) / (name + ".ppm"), image.View());
 		return image;
 	};
-	// Fills and empties one lake 40 m across round `x`, `z`, its surface at `height`.
+	// Fills and empties one lake `side` metres across round `x`, `z`, its surface at `height`.
 	ecs::Entity lake;
-	const auto fill = [&](float x, float height, float z) {
+	const auto fill = [&](float x, float height, float z, float side) {
 		lake = store.CreateInstance(scene::WaterBodyClass(), "Lake");
 		auto *body = store.GetMutable<scene::WaterBody>(lake);
 		body->Shape = scene::WaterShape::Rectangle;
-		body->Size = {40, height + 3.0f, 40};
+		body->Size = {side, height + 3.0f, side};
 		store.GetMutable<scene::Transform>(lake)->Frame.Position = {x, height, z};
 		auto *waves = store.GetMutable<scene::WaterWaves>(lake);
 		waves->Height = 0.15f;
@@ -134,15 +138,17 @@ TEST_CASE("mirrors, doorways and mouths show water and not its bed", "[render][g
 		Wet Picture;
 		uint64_t Surfaces = 0;
 	};
-	const auto show =
-		[&](const std::vector<scene::DrawInstance> &rows, Vector3 place, const std::string &name) {
-			const auto dry = take(rows, name + "-dry");
-			const uint64_t before = work[RenderCounter::WaterSurfaces];
-			fill(place.X, place.Y, place.Z);
-			const auto wet = take(rows, name + "-wet");
-			store.DestroyInstance(lake);
-			return Shown{Compare(dry, wet), work[RenderCounter::WaterSurfaces] - before};
-		};
+	const auto show = [&](const std::vector<scene::DrawInstance> &rows,
+						  Vector3 place,
+						  const std::string &name,
+						  float side = 40.0f) {
+		const auto dry = take(rows, name + "-dry");
+		const uint64_t before = work[RenderCounter::WaterSurfaces];
+		fill(place.X, place.Y, place.Z, side);
+		const auto wet = take(rows, name + "-wet");
+		store.DestroyInstance(lake);
+		return Shown{Compare(dry, wet), work[RenderCounter::WaterSurfaces] - before};
+	};
 	const auto waterAndNotBed = [](const Shown &shown) {
 		INFO(
 			shown.Picture.Pixels << " pixels went from " << shown.Picture.Before.x << ", "
@@ -195,20 +201,32 @@ TEST_CASE("mirrors, doorways and mouths show water and not its bed", "[render][g
 		pair.Size = {3.0f, 1.9f, 0.01f};
 		pair.Depth = pair.Softness = 0.01f;
 		view.Lighting.Wormholes[0] = pair;
-		const Shown through = show(rows, {200, 0, -22}, "doorway");
+		// So wide that no shore is near, where the picture has to guess how deep a lake is.
+		const Shown through = show(rows, {200, 0, -22}, "doorway", 100.0f);
 		waterAndNotBed(through);
 		// The same eye in the far place: the main surface lies on the same pixels
-		// and is not far from it in colour.
+		// and lets the same colours of the bed through.
 		view.Lighting.WormholeCount = 0;
 		view.CameraFrame.Position.X += 200;
-		const Shown there = show(rows, {200, 0, -22}, "doorway-there");
+		const Shown there = show(rows, {200, 0, -22}, "doorway-there", 100.0f);
 		size_t both = 0;
-		for (size_t at = 0; at < there.Picture.Mask.size(); ++at)
-			both += through.Picture.Mask[at] != 0 && there.Picture.Mask[at] != 0;
+		glm::dvec3 past{}, near{};
+		for (size_t at = 0; at < there.Picture.Mask.size(); ++at) {
+			if (through.Picture.Mask[at] == 0 || there.Picture.Mask[at] == 0) continue;
+			both++;
+			past += through.Picture.Colours[at];
+			near += there.Picture.Colours[at];
+		}
 		INFO(both << " of " << through.Picture.Pixels << " pixels are water without the doorway too");
 		CHECK(double(both) > double(through.Picture.Pixels) * 0.97);
-		INFO("blue " << through.Picture.After.z << " through it and " << there.Picture.After.z << " there");
-		CHECK(std::abs(through.Picture.After.z - there.Picture.After.z) < 40);
+		past /= double(both);
+		near /= double(both);
+		INFO(
+			"red, green and blue " << past.x << ", " << past.y << ", " << past.z << " through it and "
+								   << near.x << ", " << near.y << ", " << near.z << " there"
+		);
+		for (int channel = 0; channel < 3; ++channel)
+			CHECK(std::abs(past[channel] - near[channel]) < 8);
 	}
 	SECTION("a doorway into deep water shows its surface from below") {
 		pair.Shape = scene::WormholeShape::Box;

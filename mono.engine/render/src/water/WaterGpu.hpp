@@ -383,8 +383,9 @@ namespace engine::render {
 		TargetPipeline Surface;
 		// The same for the seas and lakes of round bodies.
 		TargetPipeline RoundSurface;
-		// The plainer surface of a mirror's or a doorway's picture.
-		TargetPipeline Picture;
+		// The plainer surface of a mirror's or a doorway's picture, in the two steps
+		// `water-picture-main.glsl` tells of.
+		std::array<TargetPipeline, 2> Picture;
 		TargetPipeline RoundPicture;
 		// The two for the rivers of round bodies.
 		//@{
@@ -395,10 +396,11 @@ namespace engine::render {
 		// depth of its far sides.
 		//@{
 		TargetPipeline Painted;
-		TargetPipeline PaintedPicture;
+		std::array<TargetPipeline, 2> PaintedPicture;
 		TargetPipeline PaintedBack;
 		//@}
-		// `Picture` for `WaterScratch::Falls`, over the depth of the scene and leaving it as it is.
+		// `Picture` in one step for `WaterScratch::Falls`, over the depth of the scene and leaving it as it
+		// is.
 		TargetPipeline Falls;
 		TargetPipeline Shore;
 		// The ground waves run up, wet or under a thin sheet.
