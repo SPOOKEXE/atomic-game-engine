@@ -14,6 +14,9 @@ It is the editor's toolkit. A game's interface is `gui`.
   `PaintGui` takes a `gui::DrawList` and an `ImDrawList`, with no store and no tree.
   It may be coarser than the client painter, but never disagree about where an
   element is.
+- `EncodedImages` finds the draws of textures the device decodes from sRGB and draws them
+  with a pipeline that encodes them again. Marked draw data is recorded through its
+  `RecordDrawData` only, detached windows too.
 - Do not port `render::OverlayImage`'s panels here. They must work when the renderer
   is broken, and ImGui is drawn by that renderer.
 

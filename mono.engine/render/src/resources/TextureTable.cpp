@@ -934,6 +934,16 @@ namespace engine::render {
 		return true;
 	}
 
+	uint64_t TextureTable::SRGBTextures(std::vector<const void *> &out, uint64_t seen) const {
+		// A level that streams in replaces the texture and moves the second one only.
+		const uint64_t now = TimingGeneration + ContentGeneration;
+		if (now == seen) return now;
+		out.clear();
+		for (const auto &[key, entry] : Textures)
+			if (entry.Texture != nullptr && assets::IsSRGB(entry.Format)) out.push_back(entry.Texture);
+		return now;
+	}
+
 	core::ChannelLayout TextureTable::LayoutOf(const core::Name &name, core::Name owner) const {
 		if (!name.IsValid()) return {};
 		const auto found = Textures.find(TextureKey(name, owner));

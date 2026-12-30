@@ -1,4 +1,5 @@
 #include "DrawSignature.hpp"
+#include "EncodedImages.hpp"
 #include "PlatformWindows.hpp"
 
 #include <engine/core/Log.hpp>
@@ -97,6 +98,10 @@ namespace engine::ui {
 		// Whether the backends are running. False headless, where the context
 		// exists and nothing draws it.
 		bool Drawable = false;
+
+		// Whose textures `Encoded` shows in their own colours. Null headless.
+		render::Renderer *Host = nullptr;
+		encoded_images_detail::EncodedImages Encoded;
 
 		// What the display size is, when there is no window to ask.
 		ImVec2 Display{0.0f, 0.0f};
@@ -285,6 +290,8 @@ namespace engine::ui {
 			discardContext();
 			return false;
 		}
+		State->Host = &renderer;
+		State->Encoded.Initialise(backend);
 
 		State->Ready = true;
 		State->Drawable = true;
@@ -332,6 +339,8 @@ namespace engine::ui {
 		// releases GPU objects it registered with the context, so destroying
 		// the context first leaves them to be freed by a device that has been
 		// told nothing about them.
+		State->Encoded.Shutdown();
+		State->Host = nullptr;
 		ImGui_ImplSDLGPU3_Shutdown();
 		ImGui_ImplSDL3_Shutdown();
 	}
@@ -447,6 +456,10 @@ namespace engine::ui {
 
 		ImGui::Render();
 		State->Draw = ImGui::GetDrawData();
+		if (State->Host != nullptr) {
+			ENGINE_PROFILE_CAT("ui.encoded images", core::ProfileCategory::Render);
+			State->Encoded.Mark(*State->Host);
+		}
 		{
 			ENGINE_PROFILE_CAT("ui.signature", core::ProfileCategory::Render);
 			State->DrawSignature = draw_signature_detail::DrawGeometrySignature(State->Draw);
@@ -466,7 +479,7 @@ namespace engine::ui {
 		ENGINE_PROFILE_CAT("ui.platform windows", core::ProfileCategory::Render);
 		ImGui::UpdatePlatformWindows();
 		if (!HasPlatformWindows()) return;
-		ImGui::RenderPlatformWindowsDefault();
+		ImGui::RenderPlatformWindowsDefault(nullptr, State->Host->Backend().Device);
 		// Secondary windows upload into the backend's shared geometry buffers.
 		// The main overlay must restore its vertices even if its chrome stayed still.
 		State->UploadedSignatureValid = false;
@@ -581,8 +594,8 @@ namespace engine::ui {
 		}
 		const ScopedContext context(State->Context);
 
-		ImGui_ImplSDLGPU3_RenderDrawData(
-			State->Draw,
+		encoded_images_detail::RecordDrawData(
+			*State->Draw,
 			static_cast<SDL_GPUCommandBuffer *>(commandBuffer),
 			static_cast<SDL_GPURenderPass *>(renderPass)
 		);

@@ -711,6 +711,15 @@ namespace engine::render {
 		// Missing textures return false, with the same exact owner lookup as the handle.
 		bool TextureSamplesSRGB(const core::Name &name, core::Name owner = {}) const;
 
+		// All handles for which `TextureSamplesSRGB` holds, for a painter that has a handle
+		// and no name. Ask each frame: a texture that streams changes its handle.
+		//
+		// @param out  Filled anew, or left alone when nothing changed since `seen`.
+		// @param seen What the last call answered for this `out`, or zero.
+		// @return What to pass as `seen` next time.
+		// @since v0.28
+		uint64_t SRGBTextures(std::vector<const void *> &out, uint64_t seen = 0) const;
+
 		// Where a texture's current animation cell sits.
 		//
 		// **For an interface painter, which has a name and no table.** The

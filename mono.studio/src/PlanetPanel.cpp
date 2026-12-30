@@ -734,7 +734,7 @@ namespace studio {
 				ENGINE_PROFILE_CAT("planet globe", engine::core::ProfileCategory::Interface);
 				engine::assets::TextureData shape;
 				shape.Width = shape.Height = wanted;
-				// The interface writes what it samples, so a decoded texture would come out too dark.
+				// Ready colours, which the interface shows without decoding and encoding them.
 				shape.Format = engine::assets::TextureFormat::RGBA8_LINEAR;
 				if (Renderer.RefillTexture(Name(GLOBE_TEXTURE), shape, panel.Pixels))
 					panel.PictureHandle = Renderer.TextureHandle(Name(GLOBE_TEXTURE));

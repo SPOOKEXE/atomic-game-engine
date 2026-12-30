@@ -513,6 +513,13 @@ namespace engine::render {
 		// Returns false for an absent name and leaves `format` alone.
 		bool FormatOf(const core::Name &name, assets::TextureFormat &format, core::Name owner = {}) const;
 
+		// The textures the device decodes from sRGB as they are sampled, in no order.
+		//
+		// @param out  Filled anew, or left alone when the answer is still `seen`.
+		// @param seen What this answered for the content of `out`, or zero.
+		// @return A number that moves with every texture that comes, goes or is replaced.
+		uint64_t SRGBTextures(std::vector<const void *> &out, uint64_t seen) const;
+
 		// Which channels the texture is known to repeat. Four plain channels for an absent
 		// name, an adopted texture and an image nothing was found in.
 		core::ChannelLayout LayoutOf(const core::Name &name, core::Name owner = {}) const;

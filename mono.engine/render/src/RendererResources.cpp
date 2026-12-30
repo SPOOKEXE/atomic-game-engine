@@ -594,6 +594,12 @@ namespace engine::render {
 			   assets::IsSRGB(format);
 	}
 
+	uint64_t Renderer::SRGBTextures(std::vector<const void *> &out, uint64_t seen) const {
+		if (State != nullptr) return State->Textures.SRGBTextures(out, seen);
+		out.clear();
+		return 0;
+	}
+
 	bool
 	Renderer::TextureSize(const core::Name &name, uint32_t &width, uint32_t &height, core::Name owner) const {
 		if (State == nullptr) {
