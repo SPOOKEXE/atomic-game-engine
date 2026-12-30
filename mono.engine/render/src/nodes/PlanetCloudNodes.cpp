@@ -175,7 +175,7 @@ namespace engine::render {
 		);
 		rows.Quality = {
 			0u,
-			std::clamp(environment.CloudVolume.Steps * 4u, 16u, 96u),
+			std::clamp(environment.CloudVolume.Steps * 6u, 24u, 144u),
 			std::bit_cast<uint32_t>(std::acos(std::clamp(cosine, -1.0f, 1.0f)) / 64.0f),
 			0u
 		};

@@ -69,7 +69,8 @@ void main() {
 				vec3 at = from + pass.ToSun.xyz * (along[level] + (float(step_) + 0.5) * length_);
 				float height = AltitudeBeside(PLACE_BODY.xyz, PLACE_BODY.w, PLACE_EYE.w, at);
 				PlanetCloudCover cover = PlanetCloudCoverAt(at, shows);
-				depth += PlanetCloudDensity(at, height, shows, cover) * length_;
+				float clear;
+				depth += PlanetCloudDensity(at, height, shows, cover, clear) * length_;
 			}
 		depths[level] = depth;
 	}

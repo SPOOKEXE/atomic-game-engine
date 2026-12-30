@@ -35,8 +35,16 @@ float PlanetCloudShown(float lump, float wide) {
 	return clamp(1.5 - 1.25 * wide / lump, 0.0, 1.0);
 }
 
+// How much of its lumps noise has to be over for clouds to cover `share` of the sky.
+float PlanetCloudOver(float share) {
+	return 0.5 - 0.82 * sin(asin(clamp(2.0 * share - 1.0, -1.0, 1.0)) / 3.0);
+}
+
 // How much a metre takes of the light at a place `height` metres over the zero height.
-float PlanetCloudDensity(vec3 at, float height, float wide, PlanetCloudCover cover) {
+//
+// @param clear Metres about the place without a thick cloud. Zero is in one or close by. The veils do not count.
+float PlanetCloudDensity(vec3 at, float height, float wide, PlanetCloudCover cover, out float clear) {
+	clear = 1e9;
 	vec4 heights = CLOUD_SHELL.Heights;
 	int preset = int(CLOUD_SHELL.Look.w);
 	float taken = 0.0;
@@ -88,11 +96,12 @@ float PlanetCloudDensity(vec3 at, float height, float wide, PlanetCloudCover cov
 	float share = cover.Share * smoothstep(0.0, 0.08, along) * wall;
 	if (preset == 1) share = cover.Share * smoothstep(0.0, 0.15, along) * smoothstep(1.0, 0.75, along);
 	if (share <= 0.0) return taken;
+	clear = 0.0;
 
 	// Groups of clouds, single clouds, and the lumps on them. Together they are over `over` in as much of the
 	// sky as there is to cover, and what is too fine for the sample says how sure that is.
 	const vec3 MUCH = vec3(0.34, 0.48, 0.18);
-	float over = 0.5 - 0.82 * sin(asin(clamp(2.0 * share - 1.0, -1.0, 1.0)) / 3.0);
+	float over = PlanetCloudOver(share);
 	vec3 parts = MUCH * MUCH * (1.0 - shown * shown);
 	float lost = sqrt((parts.x + parts.y + parts.z) / dot(MUCH, MUCH));
 	float edge = max(0.41 * lost, 0.07);
@@ -101,7 +110,12 @@ float PlanetCloudDensity(vec3 at, float height, float wide, PlanetCloudCover cov
 	if (shown.y > 0.0) sum += (PlanetCloudNoise(1, at).r - 0.5) * shown.y * MUCH.y;
 	// The finest only matter where there is a cloud, and not in its middle.
 	float ragged = CLOUD_SHELL.Look.y * (preset == 1 ? 0.4 : 1.0), most = MUCH.z * (0.5 + ragged);
-	if (sum + most <= over - edge) return taken;
+	if (sum + most <= over - edge) {
+		// Noise climbs by some three times its range over a lump at the most. Lower down there may be more cloud.
+		float slope = 3.0 * (MUCH.x * shown.x / lump.x + MUCH.y * shown.y / lump.y);
+		clear = max(PlanetCloudOver(cover.Share * max(wall, 1.0)) - edge - sum - most, 0.0) / max(slope, 1e-9);
+		return taken;
+	}
 	if (shown.z > 0.0 && sum - most < over + edge) {
 		float fine = PlanetCloudNoise(2, at).g - 0.5;
 		float near = PlanetCloudShown(1.0 / (CLOUD_SHELL.Cells[3].w * 10.0), wide);

@@ -118,6 +118,11 @@ void main() {
 	vec3 sunLight = AIR_LIGHT.rgb;
 	float strength = max(weatherShadow.Controls.x, 1e-3), spread = CLOUD_SHELL.Colour.w;
 
+	// A step that takes most of the light meets a cloud whole in one pixel and misses it in the next, which shows
+	// as a grid of dots. Light gets some `deepest` metres into a thick one, so near it they are this short, and shorter still close by the eye.
+	float deepest = 1.0 / max(CLOUD_SHELL.Look.x, 0.01), near = 1.5 * deepest, clear = 0.0;
+	// Where the steps begin to get longer, in metres from the eye.
+	const float SHORT = 200.0;
 	float through = 1.0, met = 0.0, weight = 0.0, at = enter;
 	vec3 light = vec3(0.0);
 	for (uint step_ = 0u; step_ < most && at < leave; ++step_) {
@@ -131,7 +136,12 @@ void main() {
 		// Evenly down through the clouds, close by the eye finer, and never so fine that the steps run out.
 		float wide = (height < low ? fine : min(coarse, max(fine, 0.35 * (height - low)))) / max(climbs, 1e-4);
 		wide = min(wide, max(fine * 0.35, 0.05 * at));
-		wide = max(wide, (leave - at) / float(most - step_));
+		wide = min(wide, max(max(clear, near * min(0.25 + at / (16.0 * near), 1.0)), 2.5 * at * angle));
+		// Those that are left have to reach the end, each longer than the last by the same share: how far a ray
+		// goes on must not say how well it sees the mist about the eye.
+		float left = float(most - step_);
+		float share = (leave - at) / (at + SHORT);
+		wide = max(wide, share < 0.01 ? (leave - at) / left : (at + SHORT) * (pow(1.0 + share, 1.0 / left) - 1.0));
 		wide = min(wide, leave - at);
 		float here = at + wide * start;
 		at += wide;
@@ -139,13 +149,15 @@ void main() {
 		more = here * (2.0 * ahead + here);
 		height = PLACE_EYE.w + more / (sqrt(max(out_ * out_ + more, 0.0)) + out_);
 		height += (fract(start + float(step_) * 0.61803399) - 0.5) * here * angle * max(1.0 - 6.0 * climbs, 0.0);
+		clear = 1e9;
 		if (height <= heights.x || height >= heights.z) continue;
 		float shows = here * angle;
 		// A step along a flat ray is longer than what a pixel shows, and has to stand for all of itself.
 		shows = max(shows, 0.2 * wide * (1.0 - climbs));
 		PlanetCloudCover cover = PlanetCloudCoverAt(place_, shows);
 		if (cover.Share <= 0.0 && cover.Veil <= 0.0) continue;
-		float takes = PlanetCloudDensity(place_, height, shows, cover);
+		float takes = PlanetCloudDensity(place_, height, shows, cover, clear);
+		clear = max(clear - (at - here), 0.0);
 		if (takes <= 0.0) continue;
 
 		vec3 world = PLACE_EYE.xyz + place_;
@@ -175,7 +187,9 @@ void main() {
 		}
 	}
 	if (weight <= 1e-5) return;
-	about.y = met / weight * 1e-3;
+	// The history follows the clouds by this distance. Mist about the eye has nothing to follow, and there the
+	// wind of one frame would take a pixel's history from far across the picture.
+	about.y = min(max(met / weight, 8.0 * deepest), drawn) * 1e-3;
 	about.w = 1.0;
 	vec3 there = ray * (met / weight);
 	light *= CLOUD_SHELL.Colour.rgb;

@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cmath>
+#include <complex>
 #include <numbers>
 #include <string>
 
@@ -101,6 +102,45 @@ namespace {
 		for (const glm::vec4 &pixel : image.Pixels)
 			sum += (Bright(pixel) - mean) * (Bright(pixel) - mean);
 		return std::sqrt(sum / double(image.Pixels.size()));
+	}
+
+	// The strength of a picture, of 255, at the wavelengths of the jitter in `planet-clouds.comp`, which
+	// repeats in both directions of a picture of twice the size.
+	//
+	// @param mirrored At those that slope the other way, where the march makes nothing and clouds as much as
+	// here.
+	double PatternOf(const HdrImage &image, bool mirrored) {
+		const double mean = MeanOf(image), wide = image.Width, high = image.Height;
+		std::vector<double> shown(image.Pixels.size());
+		double windowed = 0.0;
+		for (uint32_t y = 0; y < image.Height; ++y)
+			for (uint32_t x = 0; x < image.Width; ++x) {
+				const double window =
+					std::sin(double(PI) * (x + 0.5) / wide) * std::sin(double(PI) * (y + 0.5) / high);
+				shown[size_t(y) * image.Width + x] =
+					(Bright(image.Pixels[size_t(y) * image.Width + x]) - mean) * window * window;
+				windowed += window * window * window * window;
+			}
+		double power = 0.0;
+		for (int harmonic = 1; harmonic <= 2; ++harmonic) {
+			const double across = harmonic * 52.9829189 * 0.06711056,
+						 down = harmonic * 52.9829189 * 0.00583715;
+			const int column = int(std::lround((across - std::round(across)) * 0.5 * wide));
+			const int row = int(std::lround((down - std::round(down)) * 0.5 * high)) * (mirrored ? -1 : 1);
+			for (int v = row - 3; v <= row + 3; ++v)
+				for (int u = column - 3; u <= column + 3; ++u) {
+					std::complex<double> sum = 0.0;
+					const std::complex<double> turn = std::polar(1.0, -2.0 * double(PI) * u / wide);
+					for (uint32_t y = 0; y < image.Height; ++y) {
+						std::complex<double> line = 0.0, way = 1.0;
+						for (uint32_t x = 0; x < image.Width; ++x, way *= turn)
+							line += shown[size_t(y) * image.Width + x] * way;
+						sum += line * std::polar(1.0, -2.0 * double(PI) * v * y / high);
+					}
+					power += std::norm(sum);
+				}
+		}
+		return std::sqrt(2.0 * power / (windowed * wide * high));
 	}
 
 	// Of the brightness of two pictures: 1 is the same but for a tint, 0 has nothing in common.
@@ -287,6 +327,49 @@ TEST_CASE("clouds round a planet shade the ground under them, near and far", "[r
 		stage.Sky().HasClouds = false;
 		CHECK(DisplayError(clear, stage.Shot("no layer")) * 255.0f < 0.01f);
 	}
+}
+
+TEST_CASE("the march through the clouds of a planet leaves no pattern", "[render][gpu][planet]") {
+	// A step too long for a cloud meets it in one pixel and misses it in the next, and the picture has a grid
+	// of dots. Worst is low cloud about the eye, some tens of metres deep, and there the wind of one frame is
+	// far for the history too.
+	CloudStage stage(320, 180);
+	stage.Sky().CloudLayer.WindSpeed = 12.0f;
+	const PlanetCloudRows shell = PlanetCloudRowsOf(stage.Sky(), stage.Sky().Planets.Bodies[0], {}, 5'000.0);
+	const double base = shell.Heights.x, thick = shell.Heights.y;
+	double whitest = 0.0, bluest = 255.0;
+	const auto look = [&](const std::string &name, double metres, double speed, double time) {
+		for (int frame = 0; frame < 40; ++frame) {
+			stage.Sky().CloudTime = time + frame / 60.0;
+			stage.Eye(metres, 0.5f);
+			stage.View.CameraFrame.Position.X += float(speed * frame / 60.0);
+			stage.Draw();
+		}
+		const HdrImage image = stage.Capture("image-export");
+		image.Save("planetclouds pattern " + name);
+		const double pattern = PatternOf(image, false), beside = PatternOf(image, true), mean = MeanOf(image);
+		whitest = std::max(whitest, mean), bluest = std::min(bluest, mean);
+		INFO(name << ": pattern " << pattern << " of 255, beside it " << beside << ", mean " << mean);
+		CHECK(pattern < 0.1 + 1.6 * beside);
+		WARN(name << ": pattern " << pattern << " of 255, beside it " << beside << ", mean " << mean);
+	};
+	for (int hour = 0; hour < 6; ++hour) {
+		// The wind has brought other clouds by then.
+		const double time = 5'000.0 + 700.0 * hour;
+		const std::string at = " at " + std::to_string(int(time)) + " s";
+		look("mist" + at, base + 0.08 * thick, 0.0, time);
+		look("in flight" + at, base + 0.45 * thick, 50.0, time);
+		look("under" + at, base - 0.6 * thick, 0.0, time);
+	}
+	stage.Move({0.0, 0.0, 0.0});
+	stage.Down(1'500'000.0, 900'000.0);
+	const HdrImage space = stage.Shot("pattern from space", 40);
+	const double pattern = PatternOf(space, false), beside = PatternOf(space, true);
+	INFO("from space: pattern " << pattern << " of 255, beside it " << beside);
+	CHECK(pattern < 0.1 + 1.6 * beside);
+	WARN("from space: pattern " << pattern << " of 255, beside it " << beside << ", mean " << MeanOf(space));
+	// In clouds and between them, or it says nothing.
+	CHECK(whitest - bluest > 30.0);
 }
 
 TEST_CASE("nothing jumps on a flight through the clouds of a planet", "[render][gpu][planet]") {

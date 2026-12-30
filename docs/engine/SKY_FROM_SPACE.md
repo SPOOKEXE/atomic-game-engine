@@ -85,7 +85,7 @@ darkens the ground below.
 | `Shader` | `Storm` stands taller, `Stratus` lower. `Voxel` is made of blocks, which show from near. |
 | `WindDirection`, `WindSpeed` | The wind turns the whole weather round the planet: X is east, Y is south, at longitude zero. |
 | `Seed` | Another weather on the same planet. |
-| `Steps` | Four to each: more are smoother inside thick clouds, and dearer. |
+| `Steps` | Six to each: more are smoother in and about thick clouds, and dearer. |
 | `ShadowStrength`, `ShadowsEnabled` | Shadows on land, sea, lakes and all that stands there. |
 | `ShadowDistanceMetres` | How far the sharpest shadows reach. Coarser ones go round the whole planet. |
 
