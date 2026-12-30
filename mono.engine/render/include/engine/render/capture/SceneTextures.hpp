@@ -81,6 +81,12 @@ namespace engine::render {
 	// @since v0.10
 	bool CaptureSceneTexture(Renderer &renderer, size_t slot, const core::Name &name);
 
+	// The bit that stands for a published picture where several are told of together. Two
+	// may share one, and then a change to either counts for both.
+	inline uint64_t CameraPictureMark(core::Name name) {
+		return uint64_t(1) << (name.Id() % 64);
+	}
+
 	// Publishes what a scene slot currently holds as an ordinary sRGB colour
 	// texture, so a material, a decal and an interface image all read it as they
 	// would an uploaded picture.

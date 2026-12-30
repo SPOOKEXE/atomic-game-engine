@@ -582,6 +582,26 @@ TEST_CASE("a pass names the images it reads and compiles for its stage", "[rende
 	Binds(computed.SpirV, ShaderStage::Compute, {.Samplers = 10, .Uniforms = 1, .WrittenImages = 1});
 }
 
+TEST_CASE("a shader that never names the clock is known to draw the same at any time", "[render][shader]") {
+	const auto timed = [](const char *source, const ShaderModuleResolver &modules = {}) {
+		const auto assembled = AssembleShader("look", source, modules);
+		INFO(source << ": " << assembled.Error);
+		CHECK(assembled.Error.empty());
+		return assembled.Timed;
+	};
+	CHECK_FALSE(timed("vec4 Pass(PassInput i) { return Colour(i.UV).gbra; } // Time\n"));
+	CHECK_FALSE(timed("void Surface(SurfaceInput i, inout SurfaceOutput o) { o.Albedo = vec3(1); }\n"));
+	CHECK(timed("vec4 Pass(PassInput i) { return vec4(fract(i.Time)); }\n"));
+	CHECK(timed("vec4 Pass(PassInput i) { return vec4(lighting.View.x); }\n"));
+	const ShaderModuleResolver modules = [](std::string_view name) -> std::optional<std::string> {
+		if (name != "grain") return std::nullopt;
+		return "float Grain(PassInput i) { return fract(i.Time); }\n";
+	};
+	CHECK(timed("#include \"grain\"\nvec4 Pass(PassInput i) { return vec4(Grain(i)); }\n", modules));
+	// A whole program is not looked into.
+	CHECK(timed("#version 450\nlayout(location = 0) out vec4 c;\nvoid main() { c = vec4(1); }\n"));
+}
+
 TEST_CASE("a surface's Vertex runs in every engine vertex stage", "[render][shader]") {
 	const auto assembled = AssembleShader(
 		"swaying",

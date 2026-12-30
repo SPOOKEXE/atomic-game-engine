@@ -4,8 +4,9 @@
 //
 // Each due camera draws the displayed world from its own place into a scene
 // slot, with its own `RenderPass` children run over it, and the result becomes
-// the texture its `ContentId` names. The client and Studio share this object so
-// both draw a camera at the same moments.
+// the texture its `ContentId` names. A picture that would come out the same is kept, see
+// `PictureRest`. The client and Studio share this object so both draw a camera at the same
+// moments.
 //
 //     Cameras.Render(renderer, store, {view, lighting, extent, seconds, owners, hook});
 //
@@ -14,6 +15,7 @@
 #include <engine/core/Name.hpp>
 #include <engine/core/types/Vector2.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/render/presentation/PictureRest.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 
 #include <cstddef>
@@ -84,6 +86,7 @@ namespace engine::render {
 			double Last = 0.0;
 			uint32_t Requests = 0;
 			uint64_t Sequence = 0;
+			PictureRest Rest;
 			bool Drawn = false;
 			bool Seen = false;
 		};

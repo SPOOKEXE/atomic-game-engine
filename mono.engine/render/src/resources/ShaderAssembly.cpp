@@ -367,6 +367,14 @@ namespace engine::render {
 			result.Error = std::move(expansion.Error);
 			return result;
 		}
+		// `Time` of any input, the engine's own values, and the wind, which reads its clock itself.
+		if (result.Surface || result.Pass) {
+			const std::string words = WithoutComments(expansion.Out);
+			result.Timed = std::ranges::any_of(
+				std::array<std::string_view, 3>{"Time", "lighting", "WindSway"},
+				[&](std::string_view word) { return words.find(word) != std::string::npos; }
+			);
+		}
 		// A pass covers the picture and has no place in the scene.
 		const bool writesDepth = !result.Pass && KeepAuthorDepth(expansion.Out);
 		// A Light can live in a module the script includes.

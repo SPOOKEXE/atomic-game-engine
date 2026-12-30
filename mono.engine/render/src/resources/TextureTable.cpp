@@ -894,7 +894,29 @@ namespace engine::render {
 		const auto found = Textures.find(TextureKey(name, owner));
 		if (found == Textures.end()) return nullptr;
 		if (const auto &stream = found->second.Stream; stream != nullptr) MarkRead(stream->Touched);
+		NoteRead(found->second);
 		return found->second.Texture;
+	}
+
+	SDL_GPUTexture *TextureTable::FindForHost(const core::Name &name, core::Name owner) const {
+		if (!name.IsValid()) return nullptr;
+		const auto found = Textures.find(TextureKey(name, owner));
+		if (found == Textures.end()) return nullptr;
+		if (const auto &stream = found->second.Stream; stream != nullptr) MarkRead(stream->Touched);
+		return found->second.Texture;
+	}
+
+	void TextureTable::WatchReads(const core::Name &name, core::Name owner, uint64_t mark) {
+		if (const auto found = Textures.find(TextureKey(name, owner)); found != Textures.end())
+			found->second.Watched = mark;
+	}
+
+	uint64_t TextureTable::TakeWatchedReads() {
+		return std::atomic_ref(Reads).exchange(0, std::memory_order_relaxed);
+	}
+
+	void TextureTable::NoteRead(const Entry &entry) const {
+		if (entry.Watched != 0) std::atomic_ref(Reads).fetch_or(entry.Watched, std::memory_order_relaxed);
 	}
 
 	SDL_GPUTexture *TextureTable::FindWorn(const core::Name &name, core::Name owner) const {
@@ -902,6 +924,7 @@ namespace engine::render {
 		const auto found = Textures.find(TextureKey(name, owner));
 		if (found == Textures.end()) return nullptr;
 		if (const auto &stream = found->second.Stream; stream != nullptr) MarkRead(stream->Worn);
+		NoteRead(found->second);
 		return found->second.Texture;
 	}
 

@@ -75,6 +75,7 @@ namespace engine::render {
 		) override;
 		bool AffectsScene() const override;
 		std::optional<uint64_t> WorldContent() override;
+		uint64_t CameraPictures(const graph::Frustum *sight) override;
 		void Record(void *commandBuffer, void *pass) override;
 		// Records screen-space GUI and reports its completion.
 		OverlayRecordStatus RecordChecked(void *commandBuffer, void *pass) override;

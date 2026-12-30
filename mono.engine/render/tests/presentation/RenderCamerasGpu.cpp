@@ -170,8 +170,10 @@ TEST_CASE("a RenderCamera draws on request and on its rate", "[render][gpu][rend
 	held->AutoRender = true;
 	held->FPS = 10.0f;
 	size_t drawn = 0;
-	for (int frame = 0; frame < 120; ++frame)
+	for (int frame = 0; frame < 120; ++frame) {
+		row.Frame.Position.X = 0.01f * float(frame);
 		drawn += render(2.0 + frame / 60.0);
+	}
 	CHECK(drawn >= 19);
 	CHECK(drawn <= 21);
 
@@ -187,6 +189,214 @@ TEST_CASE("a RenderCamera draws on request and on its rate", "[render][gpu][rend
 	store.Destroy(camera);
 	CHECK(render(6.0) == 0);
 	CHECK_FALSE(fixture.Render.TextureSize(content, width, height, WORLD));
+}
+
+TEST_CASE(
+	"a RenderCamera is not drawn again while nothing in it changes", "[render][gpu][render-camera][.]"
+) {
+	gui::RegisterGuiClasses();
+	scene::RegisterSceneClasses();
+	FixtureDevice fixture;
+	fixture.Initialise();
+
+	ecs::Store store("render-cameras");
+	const ecs::Entity workspace = scene::InstallServices(store);
+	// One looks at a cube, one at a screen that shows the first one's picture, one away from both.
+	std::array<ecs::Entity, 3> cameras;
+	std::array<core::Name, 3> contents;
+	constexpr std::array<float, 3> STANDS{0.0f, 100.0f, 200.0f};
+	for (size_t at = 0; at < cameras.size(); ++at) {
+		cameras[at] = store.CreateInstance(scene::RenderCameraClass(), "Camera" + std::to_string(at));
+		REQUIRE(store.SetParent(cameras[at], workspace));
+		auto *lens = store.GetMutable<scene::Camera>(cameras[at]);
+		lens->ImageWidth = lens->ImageHeight = 64;
+		store.GetMutable<scene::RenderCamera>(cameras[at])->FPS = 0.0f;
+		store.Set(cameras[at], scene::Transform{core::CFrame(core::Vector3{STANDS[at], 0.0f, 0.0f})});
+		contents[at] = scene::RenderCameraContentName(store, cameras[at]);
+	}
+
+	const auto shader = [&](const char *name, const char *source) {
+		const ecs::Entity script = store.CreateInstance(scene::ShaderScriptClass(), name);
+		REQUIRE(store.SetParent(script, cameras[0]));
+		REQUIRE(scene::SetShaderSource(store, script, source));
+		const ecs::Entity pass = store.CreateInstance(scene::RenderPassClass(), std::string(name) + "Pass");
+		REQUIRE(store.SetParent(pass, cameras[0]));
+		store.GetMutable<scene::RenderPass>(pass)->Shader = core::Name(name);
+		store.GetMutable<scene::RenderPass>(pass)->Stage = scene::PassStage::Transparent;
+		store.GetMutable<scene::RenderPass>(pass)->Enabled = false;
+		return pass;
+	};
+	const ecs::Entity still =
+		shader("Still", "vec4 Pass(PassInput i) { return vec4(Colour(i.UV).gbr, 1.0); }");
+	const ecs::Entity grain =
+		shader("Grain", "vec4 Pass(PassInput i) { return vec4(vec3(fract(i.Time)), 1.0); }");
+	render::ShaderLibrary library;
+	REQUIRE(render::PrepareWorldShaders(store, WORLD, library, fixture.Render));
+
+	const core::Name cube(assets::BuiltinName(assets::BuiltinMesh::Cube));
+	std::array<scene::DrawInstance, 2> rows;
+	for (size_t at = 0; at < rows.size(); ++at) {
+		rows[at].Source = at + 1;
+		rows[at].Mesh = cube;
+		rows[at].Frame.Position = {STANDS[at], 0.0f, -4.0f};
+	}
+	rows[1].Texture = contents[0];
+	render::SceneTarget target{64, 64};
+	render::View view;
+	view.World = 43;
+	view.WorldName = WORLD;
+	view.ContentOwner = WORLD;
+	view.Target = &target;
+	view.Instances = rows;
+
+	render::RenderCameras pictures;
+	scene::WorldLighting lighting = scene::LightingOf(store);
+	double seconds = 0.0;
+	const auto step = [&] {
+		seconds += 1.0 / 60.0;
+		fixture.Render.SetAnimationTime(seconds);
+		return pictures.Render(
+			fixture.Render,
+			store,
+			{.Displayed = view,
+			 .Lighting = lighting,
+			 .Extent = {64.0f, 64.0f},
+			 .Seconds = seconds,
+			 .Owners = std::span(&WORLD, 1)}
+		);
+	};
+	// How many are drawn until none is, which has to come.
+	const auto settle = [&] {
+		size_t drawn = 0;
+		int quiet = 0;
+		for (int frame = 0; frame < 200 && quiet < 5; ++frame) {
+			const size_t now = step();
+			drawn += now;
+			quiet = now == 0 ? quiet + 1 : 0;
+		}
+		CHECK(quiet == 5);
+		return drawn;
+	};
+	const auto shot = [&](size_t at) {
+		auto *const texture =
+			static_cast<SDL_GPUTexture *>(fixture.Render.TextureHandle(contents[at], WORLD));
+		return CaptureTexture(fixture.Render, texture, contents[at], 64, 64, ImageFormat::Rgba8Unorm).Bytes;
+	};
+	const auto ask = [&](size_t at) { REQUIRE(scene::RequestCameraRender(store, cameras[at])); };
+
+	REQUIRE(settle() >= 3);
+
+	// What was kept is what would have been drawn.
+	const auto truth = [&](const char *what) {
+		INFO(what);
+		std::array<std::vector<std::byte>, 3> kept, fresh;
+		for (size_t at = 0; at < kept.size(); ++at)
+			kept[at] = shot(at);
+		for (int turn = 0; turn < 8; ++turn) {
+			for (size_t at = 0; at < cameras.size(); ++at)
+				ask(at);
+			CHECK(step() == 3);
+		}
+		for (size_t at = 0; at < fresh.size(); ++at) {
+			INFO("camera " << at);
+			fresh[at] = shot(at);
+			CHECK(fresh[at] == kept[at]);
+		}
+		settle();
+	};
+	truth("at rest");
+
+	// Each change is seen, and ends in rest again.
+	const auto changes = [&](const char *what, size_t at, const auto &change) {
+		INFO(what);
+		const auto before = shot(at);
+		change();
+		CHECK(settle() >= 1);
+		CHECK(shot(at) != before);
+		truth(what);
+	};
+	changes("a part", 0, [&] { rows[0].Frame.Position.X = 0.7f; });
+	changes("its colour, on a screen too", 1, [&] { rows[0].Tint = {1.0f, 0.1f, 0.1f}; });
+	changes("the light", 0, [&] { lighting.Ambient = {1.0f, 0.2f, 1.0f}; });
+	changes("the camera", 0, [&] {
+		store.Set(cameras[0], scene::Transform{core::CFrame(core::Vector3{0.0f, 0.5f, 0.0f})});
+	});
+	changes("a pass", 0, [&] { store.GetMutable<scene::RenderPass>(still)->Enabled = true; });
+	changes("the background", 0, [&] {
+		store.GetMutable<scene::RenderCamera>(cameras[0])->TransparentBackground = true;
+	});
+
+	// The one with the screen follows the first, and the one that looks away does not.
+	ask(0);
+	CHECK(step() == 2);
+	CHECK(step() == 0);
+	ask(2);
+	CHECK(step() == 1);
+	CHECK(step() == 0);
+
+	// What reads the clock never rests, and the screen shows it.
+	store.GetMutable<scene::RenderPass>(grain)->Enabled = true;
+	for (int frame = 0; frame < 20; ++frame)
+		(void)step();
+	const auto early = shot(1);
+	for (int frame = 0; frame < 20; ++frame)
+		CHECK(step() == 2);
+	CHECK(shot(1) != early);
+	store.GetMutable<scene::RenderPass>(grain)->Enabled = false;
+	settle();
+	lighting.Stars = {};
+	for (int frame = 0; frame < 20; ++frame)
+		CHECK(step() == 3);
+	lighting.Stars.Twinkle = 0.0f;
+	settle();
+
+	// A mirror in sight takes longer, and comes to rest too.
+	const ecs::Entity glass = scene::MakePart(
+		store, {.Frame = core::CFrame(core::Vector3{0.0f, 2.0f, -5.0f}), .Size = {3.0f, 1.0f, 0.1f}}
+	);
+	REQUIRE(store.SetParent(glass, workspace));
+	const ecs::Entity eye = store.CreateInstance(ecs::Classes::Find(core::Name("SurfaceCamera")), "Mirror");
+	REQUIRE(store.SetParent(eye, glass));
+	store.GetMutable<scene::SurfaceCamera>(eye)->Face = scene::NormalId::Back;
+	std::vector<render::SurfaceView> panes;
+	REQUIRE(render::CollectSurfaceViews(store, panes, &view) == 1);
+	std::vector<scene::DrawInstance> more(rows.begin(), rows.end());
+	more.reserve(rows.size() + 2);
+	scene::DrawInstance &pane = more.emplace_back();
+	pane.Source = glass.Id;
+	pane.Mesh = cube;
+	pane.Frame.Position = {0.0f, 2.0f, -5.0f};
+	pane.HalfExtent = {1.5f, 0.5f, 0.05f};
+	pane.Surface = panes[0].Index;
+	// What it shows of the world behind the camera.
+	scene::DrawInstance &behind = more.emplace_back(rows[0]);
+	behind.Source = glass.Id + 1;
+	behind.Frame.Position = {0.0f, 5.0f, 5.0f};
+	view.Instances = more;
+	settle();
+	truth("a mirror");
+	const auto mirrored = shot(0);
+	behind.Tint = {0.1f, 0.1f, 1.0f};
+	settle();
+	CHECK(shot(0) != mirrored);
+	truth("a mirror of another world");
+
+	// Four are drawn in a frame, but those that rest take no turn from the others.
+	std::vector<ecs::Entity> extras;
+	for (int extra = 0; extra < 4; ++extra) {
+		extras.push_back(store.CreateInstance(scene::RenderCameraClass(), "More" + std::to_string(extra)));
+		REQUIRE(store.SetParent(extras.back(), workspace));
+		auto *lens = store.GetMutable<scene::Camera>(extras.back());
+		lens->ImageWidth = lens->ImageHeight = 16;
+		store.GetMutable<scene::RenderCamera>(extras.back())->FPS = 0.0f;
+	}
+	CHECK(step() == 4);
+
+	// Dropped content comes back.
+	settle();
+	fixture.Render.DropTexture(contents[0], WORLD);
+	CHECK(settle() >= 1);
+	CHECK(fixture.Render.TextureHandle(contents[0], WORLD) != nullptr);
 }
 
 // A block that hides and a plant that ends, both at 18.5 metres, on a picture 24 metres

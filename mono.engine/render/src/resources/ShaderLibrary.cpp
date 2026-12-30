@@ -670,6 +670,7 @@ namespace engine::render {
 				module.Content = assembled.Content;
 				module.Pass = assembled.Pass;
 				module.Compute = assembled.Compute;
+				module.Timed = assembled.Timed;
 				module.Images.clear();
 				for (const std::string &image : assembled.Images)
 					module.Images.emplace_back(image);

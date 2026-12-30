@@ -233,6 +233,7 @@ namespace engine::ui {
 
 		// Records the world interface and reports its completion.
 		std::optional<uint64_t> WorldContent() override;
+		uint64_t CameraPictures(const graph::Frustum *sight) override;
 		render::OverlayRecordStatus RecordWorldChecked(
 			const render::WorldInterfaceCapture &capture,
 			bool alwaysOnTop,

@@ -27,7 +27,7 @@ A `RenderCamera` draws the world into a texture. `camera.ContentId` goes on
 
 | Property | Meaning |
 |---|---|
-| `AutoRender`, `FPS` | Default on at 30. `FPS = 0` draws each frame. |
+| `AutoRender`, `FPS` | Default on at 30. `FPS = 0` draws each frame. Skipped while nothing in the world changes; a pass or surface that reads `Time`, particles or a walking player keep it drawing. |
 | `Render()` | One picture, when `AutoRender` is off. A server call reaches every client. |
 | `ImageWidth`, `ImageHeight` | 0 means window size, inside `MaxImageWidth`, `MaxImageHeight`. |
 | `TransparentBackground` | No sky behind. |

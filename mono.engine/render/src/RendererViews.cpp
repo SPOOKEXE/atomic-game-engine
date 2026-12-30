@@ -605,6 +605,10 @@ namespace engine::render {
 				return false;
 			}
 			if (retired != nullptr) State->GraphResources.RetiredTextures.push_back(retired);
+			State->Textures.WatchReads(name, owner, CameraPictureMark(name));
+		} else {
+			++State->CameraPictureEpoch;
+			++State->CameraPictureEpochs[std::countr_zero(CameraPictureMark(name))];
 		}
 		SDL_SubmitGPUCommandBuffer(command);
 		++State->ResourceEpoch;

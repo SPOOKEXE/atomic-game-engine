@@ -580,7 +580,7 @@ namespace engine::render {
 		if (State == nullptr) {
 			return nullptr;
 		}
-		return State->Textures.Find(name, Impl::TextureContentOwner(name, owner));
+		return State->Textures.FindForHost(name, Impl::TextureContentOwner(name, owner));
 	}
 
 	uint64_t Renderer::TextureRevision() const {
@@ -1298,6 +1298,14 @@ namespace engine::render {
 				return !behind || !wanted(asks, name) || !accepted(module) || !suits(*module);
 			});
 		};
+		for (const auto names : {materials, passes})
+			for (const auto name : names) {
+				const auto *module = library.Find(name, owner);
+				if (accepted(module) && !module->Timed)
+					State->StillShaders.insert(Impl::ShaderVariantKey(name, owner));
+				else
+					State->StillShaders.erase(Impl::ShaderVariantKey(name, owner));
+			}
 		const auto any = [](const ShaderModule &) { return true; };
 		forget(Family::Surface, materials, [](const ShaderModule &module) { return !module.Content; });
 		forget(Family::Content, materials, [](const ShaderModule &module) { return module.Content; });

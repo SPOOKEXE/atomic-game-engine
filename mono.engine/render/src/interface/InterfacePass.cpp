@@ -12,10 +12,12 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/graph/Cull.hpp>
 #include <engine/gui/Video.hpp>
+#include <engine/render/capture/SceneTextures.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/RenderCameras.hpp>
 
 #include <SDL3/SDL_gpu.h>
 
@@ -1699,6 +1701,47 @@ namespace engine::render {
 		// A billboard sized in pixels is a share of the canvas it was laid out for.
 		number(Canvas.Y);
 		return scene::NonzeroSignature(content);
+	}
+
+	uint64_t InterfacePass::CameraPictures(const graph::Frustum *sight) {
+		if (SpatialCollectors.empty()) return 0;
+		uint64_t shown = 0;
+		for (const BatchRun &run : Runs()) {
+			if (run.Canvas == BatchRun::NONE) continue;
+			const gui::SpatialCanvas &canvas = SpatialCollectors[run.Canvas].Canvas;
+			if (!canvas.Visible) continue;
+			uint64_t marks = 0;
+			for (uint32_t batch = run.First; batch < run.End; ++batch)
+				if (const core::Name &image = Mesh.Batches()[batch].Image;
+					image.IsValid() && scene::IsRenderCameraContent(image.Text()))
+					marks |= CameraPictureMark(image);
+			if ((marks & ~shown) == 0) continue;
+			// How large a billboard is depends on who looks.
+			if (sight == nullptr || canvas.Kind != gui::SpatialCanvasKind::Surface) {
+				shown |= marks;
+				continue;
+			}
+			const gui::CollectorTransform placed = run.Transform != BatchRun::NONE
+													   ? Pending.Transforms[run.Transform]
+													   : gui::CollectorTransform{};
+			// Where the vertices of the run land, as `RecordWorldRange` places them.
+			const auto corner = [&](float x, float y) {
+				return canvas.Origin +
+					   canvas.AxisX *
+						   ((placed.Origin.X + x * placed.Scale.X) / std::max(canvas.Size.X, 1.0f)) +
+					   canvas.AxisY *
+						   ((placed.Origin.Y + y * placed.Scale.Y) / std::max(canvas.Size.Y, 1.0f));
+			};
+			const core::Vector3 first = corner(run.Clip.Min.X, run.Clip.Min.Y);
+			core::AABB box{first, first};
+			for (const core::Vector3 &at :
+				 {corner(run.Clip.Min.X, run.Clip.Max.Y),
+				  corner(run.Clip.Max.X, run.Clip.Min.Y),
+				  corner(run.Clip.Max.X, run.Clip.Max.Y)})
+				box = box.Union({at, at});
+			if (sight->Intersects(box)) shown |= marks;
+		}
+		return shown;
 	}
 
 	size_t InterfacePass::RunOf(std::span<const BatchRun> runs, size_t batch) {

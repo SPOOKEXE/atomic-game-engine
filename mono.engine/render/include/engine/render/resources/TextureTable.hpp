@@ -15,6 +15,7 @@
 
 #include <glm/vec4.hpp>
 
+#include <atomic>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -410,6 +411,18 @@ namespace engine::render {
 		SDL_GPUTexture *Peek(const core::Name &name, core::Name owner = {}) const;
 		//@}
 
+		// `Find` for a host that keeps the handle, which `TakeWatchedReads` does not tell of.
+		SDL_GPUTexture *FindForHost(const core::Name &name, core::Name owner = {}) const;
+
+		// Notes that a texture is looked up to be drawn, so that who records a view learns
+		// which of those it shows. Ends with the texture.
+		//
+		// @param mark What `TakeWatchedReads` gives for it, one bit.
+		//@{
+		void WatchReads(const core::Name &name, core::Name owner, uint64_t mark);
+		uint64_t TakeWatchedReads();
+		//@}
+
 		// What to sample when a drawable names no texture, or names one that is
 		// not here.
 		//
@@ -674,6 +687,9 @@ namespace engine::render {
 			// read on any recording thread, so only through `std::atomic_ref`.
 			mutable bool CellRead = false;
 
+			// The mark of `WatchReads`.
+			uint64_t Watched = 0;
+
 			// What `MeanOf` answers, taken as the pixels went up.
 			std::optional<glm::vec4> Mean;
 
@@ -766,6 +782,9 @@ namespace engine::render {
 			uint32_t filledLevels = 1
 		);
 
+		// Tells `TakeWatchedReads` of a look-up.
+		void NoteRead(const Entry &entry) const;
+
 		// One entry from an upload and the image it came from. See the body.
 		// `source` is the base level a retained copy is taken from.
 		static Entry Describe(
@@ -785,6 +804,10 @@ namespace engine::render {
 		SDL_GPUDevice *Device = nullptr;
 		uint64_t TimingGeneration = 1;
 		uint64_t ContentGeneration = 1;
+
+		// `TakeWatchedReads`. Written on recording threads, so only through `std::atomic_ref`.
+		alignas(std::atomic_ref<uint64_t>::required_alignment) mutable uint64_t Reads = 0;
+
 		SDL_GPUSampler *SharedSampler = nullptr;
 		SDL_GPUSampler *NearestSampler = nullptr;
 

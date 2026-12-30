@@ -1,4 +1,5 @@
 #include "../RenderFixture.hpp"
+#include "RendererState.hpp"
 #include "SceneDepth.hpp"
 
 #include <engine/assets/Texture.hpp>
@@ -6,12 +7,15 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/InterfaceParticles.hpp>
+#include <engine/graph/Frustum.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/ShapedText.hpp>
 #include <engine/gui/Video.hpp>
+#include <engine/render/capture/SceneTextures.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/pipeline/PipelineRecords.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -461,6 +465,55 @@ TEST_CASE(
 				);
 			}
 		}
+	}
+
+	{
+		// Which signs show a camera's picture, by where one looks.
+		InterfacePass interface;
+		REQUIRE(interface.Initialise(
+			fixture.Render.Backend().Device, static_cast<uint32_t>(SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM)
+		));
+		interface.SetImageSource([](const core::Name &) { return InterfaceImage{}; });
+		const std::array<core::Name, 3> images{
+			core::Name("render-camera://7"), core::Name("render-camera://8"), core::Name("interface.wood")
+		};
+		REQUIRE(CameraPictureMark(images[0]) != CameraPictureMark(images[1]));
+		ecs::Store world("interface.camera-pictures");
+		gui::DrawList list;
+		for (size_t at = 0; at < images.size(); ++at) {
+			const auto collector = world.CreateInstance(gui::GuiClass("SurfaceGui"), "Screen");
+			gui::SpatialCanvas canvas;
+			canvas.Size = {8, 8};
+			canvas.Origin = {-1.0f + 20.0f * float(at), 1, -5};
+			canvas.AxisX = {2, 0, 0};
+			canvas.AxisY = {0, -2, 0};
+			canvas.Normal = {0, 0, 1};
+			world.Set(collector, canvas);
+			gui::DrawCommand &picture = list.Commands.emplace_back();
+			picture.Kind = gui::DrawKind::Image;
+			picture.Bounds = picture.Clip = {{0, 0}, {8, 8}};
+			picture.Image = images[at];
+			picture.Collector = collector;
+			picture.Spatial = true;
+		}
+		interface.Submit(list, {8, 8}, {8, 8}, world);
+		auto &state = RendererAccess::State(fixture.Render);
+		SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(state->Device);
+		(void)interface.Prepare(command);
+		REQUIRE(SDL_SubmitGPUCommandBuffer(command));
+		const auto from = [&](const core::Vector3 &eye) {
+			const auto sight = graph::Frustum::FromViewProjection(
+				scene::ResolveCamera(core::CFrame(eye), {}, 1.0f).ViewProjection
+			);
+			return interface.CameraPictures(&sight);
+		};
+		CHECK(from({0, 0, 0}) == CameraPictureMark(images[0]));
+		CHECK(from({20, 0, 0}) == CameraPictureMark(images[1]));
+		CHECK(from({40, 0, 0}) == 0);
+		CHECK(from({0, 0, -10}) == 0);
+		CHECK(
+			interface.CameraPictures(nullptr) == (CameraPictureMark(images[0]) | CameraPictureMark(images[1]))
+		);
 	}
 
 	{

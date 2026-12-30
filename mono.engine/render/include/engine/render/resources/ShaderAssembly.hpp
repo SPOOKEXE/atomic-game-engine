@@ -120,6 +120,9 @@ namespace engine::render {
 		// A `Content` hook inside each engine program, in `ContentProgram` order;
 		// `IsContentCompute` says which are compute stages. `Forward` holds the first.
 		std::array<std::string, CONTENT_PROGRAM_COUNT> ContentPrograms;
+		// Whether what it draws may change with the clock alone. A guess from its words,
+		// which may be wrong only by saying yes.
+		bool Timed = true;
 		// Whether it declared a Light as well.
 		bool Lit = false;
 		// How it is drawn in layers, from `#pragma shells`.

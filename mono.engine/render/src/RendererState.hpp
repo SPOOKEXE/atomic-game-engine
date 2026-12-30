@@ -2125,6 +2125,14 @@ namespace engine::render {
 		) const;
 
 		uint64_t ResourceEpoch = 0;
+		// How many of those were new pictures in textures that a `RenderCamera` already had.
+		// And by the marks of the pictures, see `CameraPictureMark`.
+		//@{
+		uint64_t CameraPictureEpoch = 0;
+		std::array<uint64_t, 64> CameraPictureEpochs{};
+		//@}
+		// The authored surfaces and passes that draw the same at any time, by `ShaderVariantKey`.
+		std::unordered_set<uint64_t> StillShaders;
 
 		// How long animation has been running, as the caller measures it.
 		//

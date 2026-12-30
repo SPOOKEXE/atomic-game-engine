@@ -11,6 +11,10 @@
 #include <functional>
 #include <optional>
 
+namespace engine::graph {
+	struct Frustum;
+}
+
 namespace engine::render {
 	// The backend handles a hook needs to build its own pipelines.
 	//
@@ -246,6 +250,16 @@ namespace engine::render {
 		//         drawn anew every time.
 		virtual std::optional<uint64_t> WorldContent() {
 			return std::nullopt;
+		}
+
+		// Which pictures of a `RenderCamera` the world-space collectors show, for those change
+		// with nothing else changing. Asked after `Prepare`.
+		//
+		// @param sight Where to look, or null for anywhere.
+		// @return Their marks together, see `CameraPictureMark`. All from a hook that cannot tell.
+		virtual uint64_t CameraPictures(const graph::Frustum *sight) {
+			(void)sight;
+			return ~uint64_t(0);
 		}
 
 		// Records draw commands into the supplied image target.

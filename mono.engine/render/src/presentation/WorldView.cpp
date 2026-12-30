@@ -294,6 +294,11 @@ namespace engine::render {
 		return SpatialReady ? Spatial->WorldContent() : 0;
 	}
 
+	uint64_t WorldViewInterface::CameraPictures(const graph::Frustum *sight) {
+		if (typeid(*this) != typeid(WorldViewInterface)) return FrameOverlayHook::CameraPictures(sight);
+		return SpatialReady ? Spatial->CameraPictures(sight) : 0;
+	}
+
 	void WorldViewInterface::Record(void *commandBuffer, void *pass) {
 		if (ScreenReady) Screen->Record(commandBuffer, pass);
 	}

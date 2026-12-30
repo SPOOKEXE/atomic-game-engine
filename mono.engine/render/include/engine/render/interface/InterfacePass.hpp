@@ -326,6 +326,8 @@ namespace engine::render {
 		// change with nothing here changing.
 		std::optional<uint64_t> WorldContent() override;
 
+		uint64_t CameraPictures(const graph::Frustum *sight) override;
+
 		// How to resolve a content name to a texture.
 		//
 		// **The hook `ui::ImageSource` is on this side of the seam**, and it is

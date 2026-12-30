@@ -28,6 +28,24 @@ material.EmissiveMap = camera.ContentId
 several calls in one frame draw it once. It also works while `AutoRender` is on.
 The picture stays until the next one replaces it.
 
+### When nothing changes
+
+A camera that draws itself keeps its picture while a new one would be the same, and then
+costs next to nothing. After a change it draws a few more pictures, until shadows and the
+upscaler have settled, and rests again. `Render()` always draws.
+
+These wake it, in its sight or out of it:
+
+- a part, light, plant or setting that changes anywhere in the world, so also a player who walks
+- a change to the camera or to its passes
+- particles, ropes and cloth, moving water, rain, swaying plants, twinkling stars and a drifting
+  aurora, all the time they are there
+- a surface or a pass whose shader reads `Time`, a `ShaderLens`, and a frame with a program of
+  your own in it, all the time as well
+- a new picture on another camera's screen, if this one sees that screen
+
+So leave `Time` out of the look of a camera that watches a quiet room.
+
 A server script's call reaches every client. A client script can make its own
 cameras and call `Render()` on those; like any other instance, it cannot change
 one the server made.

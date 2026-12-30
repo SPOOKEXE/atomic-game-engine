@@ -573,6 +573,10 @@ namespace engine::ui {
 		return State->Spatial.WorldContent();
 	}
 
+	uint64_t Interface::CameraPictures(const graph::Frustum *sight) {
+		return State->Spatial.CameraPictures(sight);
+	}
+
 	render::OverlayRecordStatus Interface::RecordWorldChecked(
 		const render::WorldInterfaceCapture &capture,
 		bool alwaysOnTop,

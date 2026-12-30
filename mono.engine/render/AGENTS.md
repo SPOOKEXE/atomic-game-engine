@@ -291,6 +291,12 @@ find what breaks them. What is there to use:
   shadows fall). Do not let the mere presence of something redraw them all. What moves by itself
   goes in there with its bounds, and a `FrameOverlayHook` that draws in the world tells its
   `WorldContent`. A new way for a row out of sight to change a capture goes into `RowChangeSight`.
+- **A `RenderCamera` keeps its picture while nothing changes** (`PictureRest`, asked by
+  `RenderCameras`). What moves without a word to the host goes into its `Streams`, a shader that
+  reads the clock without naming `Time` into `ShaderAssembly::Timed`. Pictures of cameras are left
+  out of the resources it signs and asked about by their marks (`CameraPictureMark`), or else the
+  cameras of a world would wake one another for ever. Look textures up to draw them with `Find` or
+  `FindWorn`, which note the marks; `Peek` and `FindForHost` do not.
 - `Flags.z` selects the surface branch per draw, never per pass. Set for a whole
   pass, it makes the floor sample the reflection.
 - A surface camera parented to the world is not a pane. Another world seen through

@@ -649,6 +649,9 @@ namespace engine::render {
 				const auto &pass = lighting.Passes[index];
 				signature = FoldPresentation(signature, pass.Shader.Id());
 				signature = FoldPresentation(signature, pass.Demand.Id());
+				signature = FoldPresentation(signature, pass.Output.Id());
+				signature =
+					FoldPresentation(signature, uint32_t(pass.Stage) * 2u + (pass.ScreenFixed ? 1u : 0u));
 				signature = FoldPresentation(
 					signature, (pass.Composite ? 1u : 0u) | uint32_t(pass.ParameterMask) << 1u
 				);

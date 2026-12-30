@@ -107,6 +107,9 @@ namespace engine::render {
 		// The named images a pass reads, in binding order.
 		std::vector<core::Name> Images;
 
+		// Whether its pictures may change with the clock alone; see `ShaderAssembly::Timed`.
+		bool Timed = true;
+
 		// How the surface is drawn in layers; see `ShaderAssembly::Shells`.
 		scene::SurfaceShells Shells;
 

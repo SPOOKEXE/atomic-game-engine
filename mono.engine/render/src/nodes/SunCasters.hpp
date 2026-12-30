@@ -111,7 +111,10 @@ namespace engine::render {
 		// @return The last place of the far map while the middle one takes a step, else `here`.
 		SunPlace PlaceFar(size_t slot, const Scene &scene, const SunPlace &here, bool whole);
 		// Whether the far map of a view has yet to follow, so that the scene has to be drawn
-		// though nothing in it changes. Told once.
+		// though nothing in it changes. `TakeOwed` tells it once.
+		bool Owes(size_t slot) const {
+			return slot < Places.size() && Places[slot].Owed;
+		}
 		bool TakeOwed(size_t slot) {
 			return slot < Places.size() && std::exchange(Places[slot].Owed, false);
 		}

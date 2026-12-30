@@ -166,7 +166,6 @@ namespace engine::render {
 				due.push_back({index, entry.Drawn ? entry.Last : -1.0});
 		}
 		std::ranges::stable_sort(due, {}, &Due::Last);
-		if (due.size() > MAX_RENDER_CAMERA_DRAWS) due.resize(MAX_RENDER_CAMERA_DRAWS);
 		if (due.empty()) return 0;
 
 		if (Scene == nullptr) Scene = std::make_unique<WorldCameraFrame>();
@@ -179,26 +178,23 @@ namespace engine::render {
 			inner.IsValid())
 			base.Pipeline = inner;
 		size_t drawn = 0;
+		size_t kept = 0;
 		uint64_t pixels = 0;
 		for (const Due &item : due) {
+			if (drawn == MAX_RENDER_CAMERA_DRAWS) break;
 			Entry &entry = Entries[item.Index];
 			const auto camera = *store.Get<scene::RenderCamera>(entry.Instance);
 			const auto &lens = *store.Get<scene::Camera>(entry.Instance);
 			SceneTarget target = RenderCameraTarget(lens, frame.Extent);
 			target.Width = std::max(1u, uint32_t(std::round(float(target.Width) * allowed.Scale)));
 			target.Height = std::max(1u, uint32_t(std::round(float(target.Height) * allowed.Scale)));
-			// The rest wait, longest first, so a picture larger than the budget is
-			// still drawn, alone in its frame.
-			const uint64_t covered = uint64_t(target.Width) * target.Height;
-			if (allowed.Pixels != 0 && drawn != 0 && pixels + covered > allowed.Pixels) break;
-
 			View view = base;
 			view.CameraFrame = store.Get<scene::Transform>(entry.Instance)->Frame;
 			view.Camera = lens;
 			view.Target = &target;
 			view.Slot = entry.Slot;
 			view.CameraTemporalId = std::string(entry.Content.Text());
-			view.CameraTemporalSequence = ++entry.Sequence;
+			view.CameraTemporalSequence = entry.Sequence + 1;
 			view.CameraCut = !entry.Drawn;
 			view.TransparentBackground = camera.TransparentBackground;
 			view.Lighting = frame.Lighting;
@@ -207,11 +203,46 @@ namespace engine::render {
 			CollectWorldCameraScene(store, view, {float(target.Width), float(target.Height)}, *Scene);
 			BindWorldCameraScene(*Scene, store.Time().Elapsed, view);
 
+			// Kept on the rate's own beat, unless a frame was missed by a whole period.
+			const auto pass = [&] {
+				const double period = camera.FPS > 0.0f ? 1.0 / double(camera.FPS) : 0.0;
+				entry.Next = entry.Drawn && entry.Next + period > frame.Seconds ? entry.Next + period
+																				: frame.Seconds + period;
+				entry.Last = frame.Seconds;
+			};
+			// A lost device and dropped content take the picture along.
+			const bool there = std::ranges::all_of(Owners, [&](core::Name owner) {
+				return renderer.TextureHandle(entry.Content, owner) != nullptr;
+			});
+			if (!there) entry.Rest.Forget();
+			// A script that asks gets a picture also of what stands still.
+			if (entry.Rest.Keeps(renderer, view, frame.Spatial) && entry.Drawn &&
+				entry.Requests == camera.Requests) {
+				pass();
+				++kept;
+				continue;
+			}
+			// The rest wait, longest first, so a picture larger than the budget is
+			// still drawn, alone in its frame.
+			const uint64_t covered = uint64_t(target.Width) * target.Height;
+			if (allowed.Pixels != 0 && drawn != 0 && pixels + covered > allowed.Pixels) {
+				entry.Rest.Forget();
+				break;
+			}
+			++entry.Sequence;
+			entry.Rest.Begin(renderer);
 			const FrameResult result = renderer.Render(
 				std::span<const View>(&view, 1), nothing, frame.Spatial != nullptr ? &spatial : nullptr, false
 			);
-			if (!result.Submitted) continue;
-			scene::NoteCameraGround(store, entry.Instance, GroundShown(renderer));
+			entry.Rest.End(renderer, view, frame.Spatial);
+			if (!result.Submitted) {
+				entry.Rest.Forget();
+				continue;
+			}
+			const scene::CameraGround ground = GroundShown(renderer);
+			scene::NoteCameraGround(store, entry.Instance, ground);
+			// Its ground comes nearer only while it is drawn.
+			if (view.Terrain != nullptr && !ground.Whole) entry.Rest.Forget();
 			bool published = false;
 			{
 				// The first of a run also makes the pipeline that copies it.
@@ -221,19 +252,18 @@ namespace engine::render {
 						renderer, entry.Slot, entry.Content, owner, !camera.TransparentBackground
 					);
 			}
-			if (!published) continue;
-
-			// Kept on the rate's own beat, unless a frame was missed by a whole period.
-			const double period = camera.FPS > 0.0f ? 1.0 / double(camera.FPS) : 0.0;
-			entry.Next = entry.Drawn && entry.Next + period > frame.Seconds ? entry.Next + period
-																			: frame.Seconds + period;
-			entry.Last = frame.Seconds;
+			if (!published) {
+				entry.Rest.Forget();
+				continue;
+			}
+			pass();
 			entry.Requests = camera.Requests;
 			entry.Drawn = true;
 			++drawn;
 			pixels += covered;
 		}
 		core::Metrics::Count("render.camera.pictures", double(drawn));
+		core::Metrics::Count("render.camera.kept", double(kept));
 		core::Metrics::Count("render.camera.pixels", double(pixels));
 		return drawn;
 	}
