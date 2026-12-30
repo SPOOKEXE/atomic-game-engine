@@ -88,6 +88,11 @@ namespace engine::render {
 		}
 	}
 
+	bool RayCacheReady(RendererAccess::Impl &state) {
+		return RaysOf(state).CacheFillPipeline != nullptr ||
+			   state.ComputeReady({"ray-cache-fill.comp", 7, 8, 0, 1, FILL_GROUP, FILL_GROUP, 4});
+	}
+
 	bool PrepareRayCache(
 		RendererAccess::Impl &state,
 		const RayScene &scene,

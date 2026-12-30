@@ -37,6 +37,7 @@ namespace engine::render {
 			ComputeShape{"ray-lighting-occlusion.comp", 8, 8, 8, 0, 8, 8, 4},
 			ComputeShape{"ray-lighting-glass.comp", 8, 8, 8, 1, 8, 8, 4},
 			ComputeShape{"ray-lighting-path.comp", 8, 8, 8, 1, 8, 8, 4},
+			ComputeShape{"ray-cache-fill.comp", 7, 8, 0, 1, 8, 8, 4},
 		};
 		return SHAPES;
 	}

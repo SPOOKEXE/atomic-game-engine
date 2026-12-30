@@ -56,6 +56,9 @@ namespace engine::render {
 		glm::vec2 Jitter{0.0f};
 	};
 
+	// Whether `PrepareRayCache` answers without a long wait. If not, its slow program is on its way.
+	bool RayCacheReady(RendererAccess::Impl &state);
+
 	// Brings every cell up to what the last frame's paths found. Afterwards `Cells` is what the
 	// programs of `RayLighting` bind: the whole table, or for a view that keeps no light just
 	// enough to bind.

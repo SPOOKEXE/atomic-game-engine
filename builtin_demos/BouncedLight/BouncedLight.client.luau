@@ -71,14 +71,14 @@ local WAYS: { Way } = {
 	{ Name = "Baked", Hint = "Probes and light off the picture.", Profile = "", Picture = HALF, Probes = true },
 	{
 		Name = "Ray traced",
-		Hint = "Rays for shade, bounces and gloss.",
+		Hint = "Flat at first, until its shaders are built.",
 		Profile = "Ray Traced Quality",
 		Picture = OFF,
 		Probes = false,
 	},
 	{
 		Name = "Path traced",
-		Hint = "All light by rays, the one to match.",
+		Hint = "Flat at first too. The one to match.",
 		Profile = "Path Traced",
 		Picture = OFF,
 		Probes = false,

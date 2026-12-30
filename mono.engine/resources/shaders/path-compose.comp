@@ -40,11 +40,12 @@ layout(set = 2, binding = 0) uniform ComposeValues {
 	vec4 Background; // w the sky's distance
 	vec4 Fog;		 // x where it starts, y where it is whole
 	vec4 ToSun, Sun;
-	ivec4 Size; // the scene, then the scale
+	ivec4 Size; // the scene, the scale, then one while there is traced light
 	mat4 LightViewProjection;
 	vec4 Eye;
 	vec4 Shadow; // x one with plants in the maps, y a texel of the near one, w how far around a depth of z
 	vec4 Viewer; // where the light of the picture arrives, which fog counts from
+	vec4 Ambient, Outdoor; // the even light, and what comes from above, for a frame without traced light
 } values;
 
 void main() {
@@ -76,6 +77,9 @@ void main() {
 		EnlargedOf(specularLight, specularPlain, true, guideImage, pixel, traced, scale, normal, depth, slack, material.r).rgb, vec3(0.0)
 	);
 
+	bool rays = values.Size.w > 0;
+	if (!rays) diffuse = specular = values.Ambient.rgb + values.Outdoor.rgb * (0.5 + 0.5 * dot(normal, SunMarginLevel()));
+
 	vec2 at = (vec2(pixel) + 0.5) / vec2(values.Size.xy) * 2.0 - 1.0;
 	vec3 across = CameraAcross(values.Right, values.Up, at), along = CameraAlong(values.Eye, values.Forward, across);
 	vec3 world = CameraStart(values.Eye, across) + along * depth;
@@ -87,8 +91,9 @@ void main() {
 	Lobes sun = EvaluateLobes(DrawnSurface(vec3(0.0), normal, view, albedo.rgb, material), view, values.ToSun.xyz);
 	vec3 shone = (albedo.rgb * (1.0 - metalness) * sun.Diffuse + sun.Specular) * PI +
 		albedo.rgb * SurfaceTransmission(packed_.a, leaf, normal, view, values.ToSun.xyz);
-	vec3 seen = texelFetch(sunLight, pixel, 0).rgb;
-	float plants = PlantsMapped(across * CameraSpread(values.Eye, depth), depth, values.Shadow.wz);
+	vec3 seen = rays ? texelFetch(sunLight, pixel, 0).rgb : vec3(1.0);
+	// The maps hold all that casts in a frame that no ray lights.
+	float plants = rays ? PlantsMapped(across * CameraSpread(values.Eye, depth), depth, values.Shadow.wz) : 1.0;
 	if (plants > 0.0) {
 		vec4 near = values.LightViewProjection * vec4(world, 1.0);
 		float mapped = DirectionalShadowVisibility(shadowImage, values.LightViewProjection, values.Shadow, world, normal);

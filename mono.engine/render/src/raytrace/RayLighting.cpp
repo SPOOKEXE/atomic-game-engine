@@ -77,7 +77,7 @@ namespace engine::render {
 			glm::vec4 ToSun{0.0f}, Sun{0.0f};
 			glm::ivec4 Size{0};
 			glm::mat4 SunProjection{1.0f};
-			glm::vec4 Eye{0.0f}, Shadow{0.0f}, Viewer{0.0f};
+			glm::vec4 Eye{0.0f}, Shadow{0.0f}, Viewer{0.0f}, Ambient{0.0f}, Outdoor{0.0f};
 		};
 
 		// How each answer is treated on its way out of the noise.
@@ -320,9 +320,16 @@ namespace engine::render {
 					RayJob::Glass, settings.Refraction, {2.0f, 4.0f, true, 8, true, true}, GLASS
 				};
 
-			// Their programs take seconds to compile with a cold cache. The rasteriser lights the
-			// frames until all are there, and none is asked for only once another has come.
-			bool ready = true;
+			const bool goesOn =
+				std::ranges::any_of(std::span(questions).first(asked), [](const Question &one) {
+					return Follows(one.Job);
+				});
+			const bool caches = settings.Caches && goesOn;
+
+			// Their programs take seconds to compile with a cold cache. Until all are there the
+			// rasteriser lights the frames, or `path-compose.comp` by itself, and none is asked for
+			// only once another has come.
+			bool ready = !caches || RayCacheReady(state);
 			for (const Question &question : std::span(questions).first(asked))
 				ready = PipelineReady(state, rays, question.Job) && ready;
 			if (!ready) return false;
@@ -361,11 +368,6 @@ namespace engine::render {
 				temporal.DoorsLit = doors.Counts.y;
 			temporal.Doorways.Pairs = doors.Counts.y;
 
-			const bool goesOn =
-				std::ranges::any_of(std::span(questions).first(asked), [](const Question &one) {
-					return Follows(one.Job);
-				});
-			const bool caches = settings.Caches && goesOn;
 			if (goesOn) {
 				frame.Enter(RayPart::Cache);
 				if (!PrepareRayCache(state, scene, frame.Command, trace, images.Cache, caches, dispatches))
@@ -729,15 +731,17 @@ namespace engine::render {
 				{frame.Background.r, frame.Background.g, frame.Background.b, frame.Far},
 				frame.Fog,
 				trace.ToSun,
-				scales[2] > 0 ? trace.Sun : glm::vec4(0.0f),
-				{int(frame.Width), int(frame.Height), int(std::max(scales[0], 1u)), 0},
+				!traced || scales[2] > 0 ? trace.Sun : glm::vec4(0.0f),
+				{int(frame.Width), int(frame.Height), int(std::max(scales[0], 1u)), traced ? 1 : 0},
 				frame.SunProjection,
 				trace.Eye,
 				{frame.SunNear != nullptr ? 1.0f : 0.0f,
 				 frame.SunTexel,
 				 frame.PlantsMapped.y,
 				 frame.PlantsMapped.x},
-				{viewer.Position.X, viewer.Position.Y, viewer.Position.Z, 1.0f}
+				{viewer.Position.X, viewer.Position.Y, viewer.Position.Z, 1.0f},
+				trace.Ambient,
+				trace.Outdoor
 			};
 			SDL_PushGPUComputeUniformData(frame.Command, 1, &state.Beams, sizeof(state.Beams));
 			return run(
