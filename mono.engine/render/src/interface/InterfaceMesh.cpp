@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/interface/InterfaceMesh.hpp>
 
@@ -630,6 +631,7 @@ namespace engine::render {
 
 	void FindUnseenCommands(const gui::DrawList &list, float density, std::vector<uint8_t> &unseen) {
 		ENGINE_PROFILE_CAT("interface unseen", core::ProfileCategory::Interface);
+		ENGINE_DELTA("render.interface.unseen.find");
 		const size_t count = list.Commands.size();
 		unseen.assign(count, 0);
 		// The target pixels to a canvas unit where a command lies. Those next to it mostly lie there too.

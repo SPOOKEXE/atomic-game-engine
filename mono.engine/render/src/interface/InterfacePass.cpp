@@ -7,6 +7,7 @@
 #include "resources/SentBytes.hpp"
 #include "resources/ShaderAdmission.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -595,6 +596,7 @@ namespace engine::render {
 				image.UVMax,
 			};
 		};
+		ENGINE_DELTA("render.interface.mesh.build");
 		// Nobody else counts on the glyphs of the mesh this one replaces.
 		if (OwnKit) ++Kit->Frame;
 		Mesh.Build(
@@ -690,6 +692,8 @@ namespace engine::render {
 		for (const Part &part : parts)
 			for (const SentBytes::Range &range : part.Changed)
 				total += range.Size;
+		// In bytes: those held against what the device has, and those sent.
+		ENGINE_DELTA_ROWS("render.interface.mesh.compare", vertexBytes + indexBytes, total);
 		if (total > 0) {
 			const auto fail = [&] {
 				SentVertices->Forget();
@@ -754,6 +758,7 @@ namespace engine::render {
 		ParticleVertices.clear();
 		if (Particles.Runs.empty()) return false;
 		ENGINE_PROFILE_CAT("interface particles", core::ProfileCategory::Interface);
+		ENGINE_DELTA("render.interface.particles.build");
 
 		RunsByEmitter.clear();
 		for (const effects::InterfaceParticleRun &run : Particles.Runs)

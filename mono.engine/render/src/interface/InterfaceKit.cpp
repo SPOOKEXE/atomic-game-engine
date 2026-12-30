@@ -9,6 +9,7 @@
 #include "resources/GpuHeap.hpp"
 #include "resources/ShaderBinary.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/msl/Translate.hpp>
@@ -216,6 +217,7 @@ namespace engine::render {
 			if (changed(page)) pages.push_back(page);
 		if (pages.empty()) return true;
 		ENGINE_PROFILE_CAT("interface shaped glyph upload", core::ProfileCategory::Interface);
+		ENGINE_DELTA("render.interface.glyphs.upload");
 		SDL_GPUCommandBuffer *const commands = SDL_AcquireGPUCommandBuffer(Device);
 		if (commands == nullptr) return false;
 		SubmissionRange timing(Device, commands, "gpu glyph upload");

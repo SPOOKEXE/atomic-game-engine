@@ -2,6 +2,7 @@
 #include "EncodedImages.hpp"
 #include "PlatformWindows.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/Renderer.hpp>
@@ -462,6 +463,7 @@ namespace engine::ui {
 		}
 		{
 			ENGINE_PROFILE_CAT("ui.signature", core::ProfileCategory::Render);
+			ENGINE_DELTA("ui.draws.sign");
 			State->DrawSignature = draw_signature_detail::DrawGeometrySignature(State->Draw);
 		}
 	}
@@ -554,6 +556,7 @@ namespace engine::ui {
 		}
 		if (!State->UploadedSignatureValid || State->UploadedSignature != State->DrawSignature ||
 			texturesChanged) {
+			ENGINE_DELTA("ui.draws.upload");
 			ImGui_ImplSDLGPU3_PrepareDrawData(
 				State->Draw, static_cast<SDL_GPUCommandBuffer *>(commandBuffer)
 			);

@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/math/Segments.hpp>
 #include <engine/ecs/Store.hpp>
@@ -490,6 +491,11 @@ namespace engine::render {
 						  std::ranges::equal(Segments, PreviousSegments, SameStyle) &&
 						  std::ranges::equal(Fills, PreviousFills, SameFace);
 		Hosted = std::move(faces);
+		ENGINE_DELTA_ROWS(
+			"render.interface.adornments.build",
+			Segments.size() + Fills.size(),
+			same ? 0 : Segments.size() + Fills.size()
+		);
 		if (!same) OutputRevision = LastRevision.fetch_add(1, std::memory_order_relaxed) + 1;
 	}
 
