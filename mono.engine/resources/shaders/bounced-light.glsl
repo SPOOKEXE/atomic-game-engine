@@ -11,8 +11,8 @@
 const int PROBE_VOLUMES = 4;
 
 struct ProbeVolume {
-	// Rows that take a place in the world to one in probes from the first corner, where the
-	// probes stand at whole numbers.
+	// Rows that take a place in the world to one in probes from the first, so that they stand at
+	// whole numbers. The box goes on half a probe further on every side.
 	vec4 Across, Up, Along;
 	// xyz the probes along each axis, w how strong their light is.
 	vec4 Counts;
@@ -117,10 +117,11 @@ vec4 ProbeLightOf(int volume, vec3 world, vec3 normal, vec3 toEye) {
 	ProbeVolume box = bounce.Volumes[volume];
 	vec3 at = vec3(dot(box.Across, vec4(world, 1.0)), dot(box.Up, vec4(world, 1.0)), dot(box.Along, vec4(world, 1.0)));
 	vec3 most = box.Counts.xyz - 1.0;
-	vec3 inside = min(at, most - at) * box.Spacing.xyz;
-	float least = min(inside.x, min(inside.y, inside.z));
-	// A floor that lies in the side of the box is in it.
-	float share = box.Spacing.w > 0.0 ? clamp((least + 0.05) / box.Spacing.w, 0.0, 1.0) : float(least > -0.05);
+	vec3 inside = (min(at, most - at) + 0.5) * box.Spacing.xyz;
+	float nearest = min(box.Spacing.x, min(box.Spacing.y, box.Spacing.z));
+	// A wall that lies in the side of the box, or a little past it, is in it.
+	float least = min(inside.x, min(inside.y, inside.z)) + 0.25 * nearest;
+	float share = box.Spacing.w > 0.0 ? clamp(least / box.Spacing.w, 0.0, 1.0) : float(least > 0.0);
 	if (share <= 0.0) return vec4(0.0);
 	mat3 toBox = mat3(
 		normalize(box.Across.xyz), normalize(box.Up.xyz), normalize(box.Along.xyz)
@@ -128,7 +129,6 @@ vec4 ProbeLightOf(int volume, vec3 world, vec3 normal, vec3 toEye) {
 	vec3 facing = normal * toBox;
 	// The place is asked about a little off its surface, so that a wall does not hide it from
 	// the probes before it.
-	float nearest = min(box.Spacing.x, min(box.Spacing.y, box.Spacing.z));
 	vec3 off = (normal * 0.2 + toEye * 0.1) * nearest * toBox;
 	vec3 asked = at + off / box.Spacing.xyz;
 	vec3 low = clamp(floor(asked), vec3(0.0), max(most - 1.0, vec3(0.0)));
@@ -142,7 +142,7 @@ vec4 ProbeLightOf(int volume, vec3 world, vec3 normal, vec3 toEye) {
 		vec3 toProbe = (place - at) * box.Spacing.xyz;
 		vec3 from = (asked - place) * box.Spacing.xyz;
 		vec3 near = mix(1.0 - between, between, step);
-		float weight = max(near.x, 0.001) * max(near.y, 0.001) * max(near.z, 0.001);
+		float weight = max(near.x, 0.02) * max(near.y, 0.02) * max(near.z, 0.02);
 		// One behind the surface knows little of its light.
 		float ahead = dot(normalize(toProbe + vec3(1e-5)), facing) * 0.5 + 0.5;
 		weight *= ahead * ahead + 0.05;
@@ -159,8 +159,8 @@ vec4 ProbeLightOf(int volume, vec3 world, vec3 normal, vec3 toEye) {
 		light += kept.rgb * weight;
 		total += weight;
 	}
-	if (total < 1e-7) return vec4(0.0);
-	return vec4(light / total * box.Counts.w, share * smoothstep(1e-7, 1e-5, total));
+	if (total < 2e-6) return vec4(0.0);
+	return vec4(light / total * box.Counts.w, share * smoothstep(2e-6, 1e-4, total));
 }
 
 // The light of all volumes: the first ones count before the later.

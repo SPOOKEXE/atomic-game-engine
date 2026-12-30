@@ -28,7 +28,7 @@ namespace engine::render {
 		// The boxes one view is lit by at most. As `PROBE_VOLUMES` of bounced-light.glsl.
 		constexpr size_t MOST_VOLUMES = 4;
 		// How far the trace looks to each side, as a share of the picture's height.
-		constexpr float TRACE_REACH = 0.45f;
+		constexpr float TRACE_REACH = 0.9f;
 		// Metres a surface in the picture is taken to be thick.
 		constexpr float TRACE_THICKNESS = 0.4f;
 		constexpr uint32_t LIT_LEVELS = 4;
@@ -74,7 +74,7 @@ namespace engine::render {
 				axis.X * reciprocal,
 				axis.Y * reciprocal,
 				axis.Z * reciprocal,
-				(side * 0.5f - axis.Dot(middle)) * reciprocal
+				(side * 0.5f - axis.Dot(middle)) * reciprocal - 0.5f
 			};
 		}
 
@@ -82,13 +82,12 @@ namespace engine::render {
 			ProbeVolumeRow row;
 			const auto &counts = probes.Counts;
 			const core::Vector3 apart{
-				probes.Size.X / float(counts[0] - 1),
-				probes.Size.Y / float(counts[1] - 1),
-				probes.Size.Z / float(counts[2] - 1)
+				probes.Size.X / float(counts[0]),
+				probes.Size.Y / float(counts[1]),
+				probes.Size.Z / float(counts[2])
 			};
 			const core::Vector3 &middle = probes.Frame.Position;
-			row.Across =
-				RowOf(probes.Frame.VectorToWorldSpace({1, 0, 0}), middle, probes.Size.X, apart.X);
+			row.Across = RowOf(probes.Frame.VectorToWorldSpace({1, 0, 0}), middle, probes.Size.X, apart.X);
 			row.Up = RowOf(probes.Frame.VectorToWorldSpace({0, 1, 0}), middle, probes.Size.Y, apart.Y);
 			row.Along = RowOf(probes.Frame.VectorToWorldSpace({0, 0, 1}), middle, probes.Size.Z, apart.Z);
 			row.Counts = {float(counts[0]), float(counts[1]), float(counts[2]), probes.Intensity};
@@ -318,8 +317,7 @@ namespace engine::render {
 		};
 		uniforms.Trace = {TRACE_REACH, TRACE_THICKNESS, float(bounces.LitHeight), float(bounces.LitLevels)};
 		uniforms.Ambient = Prepared.Uniforms.Ambient;
-		uniforms.OutdoorAmbient =
-			glm::vec4(glm::vec3(Prepared.Uniforms.OutdoorAmbient), float(probes.Count));
+		uniforms.OutdoorAmbient = glm::vec4(glm::vec3(Prepared.Uniforms.OutdoorAmbient), float(probes.Count));
 		uniforms.Fog = Prepared.Uniforms.Fog;
 		uniforms.Crowns = Prepared.Uniforms.Crowns;
 		uniforms.Volumes = probes.Rows;
@@ -404,7 +402,9 @@ namespace engine::render {
 		size_t newest = 0;
 		for (const int32_t apart : BLURS) {
 			const glm::ivec4 step{apart, 0, 0, 0};
-			if (!dispatch(bounces.Blur, bounces.Gathered[newest], nearest, bounces.Gathered[1 - newest], &step))
+			if (!dispatch(
+					bounces.Blur, bounces.Gathered[newest], nearest, bounces.Gathered[1 - newest], &step
+				))
 				return false;
 			newest = 1 - newest;
 		}

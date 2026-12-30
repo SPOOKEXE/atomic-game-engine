@@ -69,12 +69,18 @@ namespace engine::scene {
 		}
 
 		constexpr ecs::PropertyDoc VOLUME_DOCS[] = {
-			{"Size", "Metres of the box in which its probes light things, round its Position."},
+			{"Size",
+			 "Metres of the box in which its probes light things, round its Position. Make it as big as the "
+			 "room, "
+			 "from wall to wall."},
 			{"Spacing",
 			 "Metres between two probes, 0.25 to 100. They stand further apart where the box would hold more "
 			 "than 16384. Bake again after a change."},
 			{"Intensity", "Multiplies the baked light, 0 to 16."},
-			{"Fade", "Metres inside the sides of the box over which its light fades in."},
+			{"Fade",
+			 "Metres inside the sides of the box over which its light fades in. 0 for a room, whose walls "
+			 "are the "
+			 "sides."},
 			{"Baked",
 			 "The picture that holds the baked light. The bake sets it. A script may name another of the "
 			 "same "
@@ -112,15 +118,15 @@ namespace engine::scene {
 			for (size_t axis = 0; axis < 3; ++axis) {
 				// A hair less, so that a box of whole steps gets no step more.
 				const float steps = std::ceil(std::max(sides[axis], 0.0f) / apart - 1e-3f);
-				grid.Counts[axis] = uint32_t(std::clamp(steps, 1.0f, float(MAXIMUM_PROBES))) + 1;
+				grid.Counts[axis] = uint32_t(std::clamp(steps, 1.0f, float(MAXIMUM_PROBES)));
 				total *= grid.Counts[axis];
 			}
 			if (total <= MAXIMUM_PROBES) break;
 		}
 		grid.Spacing = {
-			std::max(size.X, 0.0f) / float(grid.Counts[0] - 1),
-			std::max(size.Y, 0.0f) / float(grid.Counts[1] - 1),
-			std::max(size.Z, 0.0f) / float(grid.Counts[2] - 1),
+			std::max(size.X, 0.0f) / float(grid.Counts[0]),
+			std::max(size.Y, 0.0f) / float(grid.Counts[1]),
+			std::max(size.Z, 0.0f) / float(grid.Counts[2]),
 		};
 		return grid;
 	}

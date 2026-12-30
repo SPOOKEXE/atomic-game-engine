@@ -22,7 +22,7 @@ for more graphics card.
 game.Lighting.BouncedLight = Enum.BouncedLightQuality.Half -- Off, Half or Full
 ```
 
-Every pixel looks along lines through the picture for what is round it, up to 45 % of the picture's height away. What it
+Every pixel looks along lines through the picture for what is round it, up to 90 % of the picture's height away. What it
 finds gives its light, as far as nothing nearer hides it. From everywhere it finds nothing the pixel keeps the light of
 the probes there, or the flat `Ambient`. Corners therefore darken by themselves.
 
@@ -37,8 +37,8 @@ A `LightProbeVolume` is a box. In it stand places at even distances, the probes,
 it from all sides. Everything drawn in the box is lit by the eight probes round it, parts, meshes, smooth ground and
 characters that walk through. Nothing needs a second set of texture coordinates.
 
-1. In Studio, insert a `LightProbeVolume` and set `Position`, `Size` and `Spacing`. Make it a little smaller than the room
-   for a room, so that no probe stands in a wall. A whole street works too.
+1. In Studio, insert a `LightProbeVolume` and set `Position`, `Size` and `Spacing`. Make it as big as the room, from wall
+   to wall. A whole house or street works too.
 2. Press `Bake light` in its Properties. `Bake all` does every volume of the world. It takes from a second to some
    minutes, a little each frame, and needs a viewport that shows the world. An edit meanwhile starts it again.
 3. Save. The picture goes to the content store as `light/<world>/<number>.atex` and is published with the place. `Baked`
@@ -47,17 +47,17 @@ characters that walk through. Nothing needs a second set of texture coordinates.
 ```lua
 local probes = Instance.new("LightProbeVolume")
 probes.Position = Vector3.new(0, 4, 0)
-probes.Size = Vector3.new(20, 7, 14)
+probes.Size = Vector3.new(20, 8, 14)
 probes.Spacing = 1.5
 probes.Parent = workspace
 ```
 
 | Property | |
 |---|---|
-| `Size` | metres of the box, round its `Position` and turned with it |
+| `Size` | metres of the box, round its `Position` and turned with it. Each probe stands in the middle of its own cell, so none is in the walls of a room of that size |
 | `Spacing` | metres between two probes, 0.25 to 100. A box holds at most 16384 and spreads them further apart for that |
 | `Intensity` | multiplies the light, 0 to 16 |
-| `Fade` | metres inside the sides over which the light comes in, so that its edge does not show |
+| `Fade` | metres inside the sides over which the light comes in, so that the edge of a box in the open does not show. 0 for a room |
 | `Baked` | the picture. A script may set another one of the same `Size` and `Spacing`: bake by day and by night and change over |
 | `Enabled` | off, the flat `Ambient` lights the box |
 

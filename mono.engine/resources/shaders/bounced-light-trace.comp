@@ -23,7 +23,7 @@ layout(set = 0, binding = 0) uniform sampler2D litImage;
 layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D gathered;
 
 const float PI = 3.14159265359;
-const int SLICES = 3, STEPS = 8;
+const int SLICES = 3, STEPS = 12;
 const uint SECTORS = 32u;
 // The most light one place in the picture may give, so that a lamp two pixels wide does not
 // speckle the wall behind it.

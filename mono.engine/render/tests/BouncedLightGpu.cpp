@@ -135,9 +135,8 @@ namespace {
 			wall({0, 1.5f, 0}, {0, 1, 0}, glm::angleAxis(RIGHT, glm::vec3(1, 0, 0)), {4, 6});
 			wall({0, -1.5f, 0}, {0, -1, 0}, UPWARDS, {4, 6});
 			Add({0, -1.49f, 2}, UPWARDS, {4, 2}, red);
-			Probes.Size = {3.6f, 2.6f, 7.6f};
+			Probes.Size = {4, 3, 8};
 			Probes.Spacing = 0.7f;
-			Probes.Fade = 0.0f;
 			Middle.Position = core::Vector3{0, 0, 1};
 		}
 

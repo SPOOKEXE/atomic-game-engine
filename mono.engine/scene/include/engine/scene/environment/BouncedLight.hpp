@@ -50,7 +50,7 @@ namespace engine::scene {
 		// Multiplies the baked light.
 		float Intensity = 1.0f;
 		// Metres inside the box's sides over which its light fades in.
-		float Fade = 1.0f;
+		float Fade = 0.0f;
 		// The picture the bake wrote, or invalid before there is one.
 		core::Name Baked;
 		bool Enabled = true;
@@ -60,10 +60,11 @@ namespace engine::scene {
 	inline constexpr float MINIMUM_PROBE_SPACING = 0.25f;
 	inline constexpr float MAXIMUM_PROBE_SPACING = 100.0f;
 
-	// Where the probes of a box stand: the first in its lowest corner and the last in its highest.
+	// Where the probes of a box stand: each in the middle of its own cell. A box as big as a room
+	// therefore has none in the walls.
 	struct ProbeGrid {
-		// Along X, Y and Z, two or more each.
-		std::array<uint32_t, 3> Counts{2, 2, 2};
+		// Along X, Y and Z, one or more each.
+		std::array<uint32_t, 3> Counts{1, 1, 1};
 		core::Vector3 Spacing;
 
 		uint32_t Total() const {
@@ -83,7 +84,7 @@ namespace engine::scene {
 		core::Vector3 Size;
 		std::array<uint32_t, 3> Counts{};
 		float Intensity = 1.0f;
-		float Fade = 1.0f;
+		float Fade = 0.0f;
 		core::Name Baked;
 	};
 

@@ -110,8 +110,9 @@ namespace engine::render {
 	)
 		: Frame(frame), Grid(scene::ProbeGridOf(probes.Size, probes.Spacing)), Settings(settings) {
 		Settings.Samples = std::clamp(Settings.Samples, 1u, MAXIMUM_REFERENCE_SAMPLES);
-		// Past the farthest corner of the cells it stands at, a probe is not asked how far it sees.
-		Farthest = std::min(1.5f * Grid.Spacing.Magnitude(), MOST_DISTANCE);
+		// Past the farthest corner of the cells it stands at, a probe is not asked how far it sees. No
+		// further, or the mean of a way that half misses a wall says that it sees through the wall.
+		Farthest = std::min(1.05f * Grid.Spacing.Magnitude(), MOST_DISTANCE);
 	}
 
 	float ProbeBake::Progress() const {
