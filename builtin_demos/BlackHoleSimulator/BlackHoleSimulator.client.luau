@@ -1,37 +1,47 @@
 --!strict
--- The camera of BlackHoleSimulator.luau. The disk and the ship move on the authority, the view is
--- each player's own. `DemoTour` says which keys it takes.
+-- The camera of BlackHoleSimulator.luau. The ships move on the authority, the view is each
+-- player's own. `DemoTour` says which keys it takes.
 local DemoTour = require((script :: any).DemoTour)
 
 local v = Vector3.new
 
 DemoTour.Show(script, {
 	{
-		Name = "The disk",
-		Seconds = 16,
-		Eye = { v(-10, 11, 42), v(12, 7, 40), v(30, 4.5, 28) },
-		Aim = { v(0, 0, 0) },
+		Name = "The hole",
+		Seconds = 18,
+		Eye = { v(-40, 12, 92), v(-28, 9, 80), v(-14, 6, 72) },
+		Aim = { v(-22, 1, 0), v(-14, 1, 0), v(-6, 1, 0) },
 		FieldOfView = 46,
+		Roll = { -14, -8 },
+	},
+	{
+		Name = "The ring ship",
+		Seconds = 12,
+		Eye = { v(-66, 20, 56), v(-61, 18.5, 55) },
+		Aim = { v(-42, 11, 20) },
+		FieldOfView = 50,
+		Roll = { 6, 2 },
+	},
+	{
+		Name = "Down the disk",
+		Seconds = 14,
+		Eye = { v(-30, 9, 48), v(-22, 6, 46) },
+		Aim = { v(-7, 7, 0), v(-4, 5, 0) },
+		FieldOfView = 58,
+		Roll = { -66, -58 },
 	},
 	{
 		Name = "Edge on",
-		Seconds = 10,
-		Eye = { v(-26, 3.4, 30), v(-38, 1.2, 10) },
-		Aim = { v(0, 0.5, 0) },
-		FieldOfView = 46,
+		Seconds = 12,
+		Eye = { v(4, 3, 118), v(0, 7, 104) },
+		Aim = { v(0, 0, 0) },
+		FieldOfView = 40,
 	},
 	{
-		Name = "From the dock",
+		Name = "Another sky",
 		Seconds = 10,
-		Eye = { v(34.4, 9.6, 28.1), v(31.4, 8.8, 26.6) },
-		Aim = { v(15.5, 6.2, 15.8) },
+		Eye = { v(66, 18.5, 66), v(62, 17.4, 60) },
+		Aim = { v(50, 14.5, 46) },
 		FieldOfView = 56,
 	},
-	{
-		Name = "Through the gate",
-		Seconds = 10,
-		Eye = { v(30.0, 8.6, 20.8), v(25.4, 8.0, 21.2) },
-		Aim = { v(17.2, 7.7, 25.5) },
-		FieldOfView = 60,
-	},
-}, { Name = "Black Hole Camera", NearPlaneZ = 0.01, FarPlaneZ = 600 })
+}, { Name = "Black Hole Camera", NearPlaneZ = 0.01, FarPlaneZ = 900 })

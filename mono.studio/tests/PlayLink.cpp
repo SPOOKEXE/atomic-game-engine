@@ -52,6 +52,7 @@
 #include <engine/scene/characters/InputAutomation.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
+#include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
@@ -612,7 +613,7 @@ TEST_CASE(
 		INFO(error);
 		REQUIRE(error.empty());
 		// The lens travels in the Black Hole scene's first snapshot, alongside its
-		// star field and accretion shards, rather than being special-cased as a
+		// light program and ships, rather than being special-cased as a
 		// presentation-only local row.
 		fixture.Step(link, 32);
 
@@ -621,15 +622,16 @@ TEST_CASE(
 			REQUIRE(lensEntity != engine::ecs::NULL_ENTITY);
 			const auto *lens = store.Get<engine::scene::ShaderLens>(lensEntity);
 			REQUIRE(lens != nullptr);
-			CHECK(lens->Shader == Name("gravitational-lens"));
+			CHECK(lens->Shader == Name("hole-light"));
+			CHECK(engine::scene::LensShaderTextOf(store, lens->Shader).Found);
 			CHECK(lens->Radius > 20.0f);
 			CHECK(lens->InnerRadius > 0.0f);
 			CHECK(lens->Enabled);
 
-			// Its photon-ring glow is a separate LightEmitter and crosses with it.
+			// The glow of the wormhole beside it is a LightEmitter and crosses with it.
 			std::array<engine::scene::ShaderLensState, 2> resolved{};
 			REQUIRE(engine::scene::ResolveShaderLenses(store, resolved) == 2);
-			CHECK(resolved[0].Shader == Name("gravitational-lens"));
+			CHECK(resolved[0].Shader == Name("hole-light"));
 			CHECK(resolved[0].Radius == lens->Radius);
 			CHECK(resolved[0].Strength == lens->Strength);
 			CHECK(resolved[1].Shader == engine::scene::LightFieldShader());

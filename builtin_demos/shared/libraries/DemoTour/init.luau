@@ -22,6 +22,8 @@ export type Shot = {
 	Eye: { Vector3 },
 	Aim: { Vector3 },
 	FieldOfView: number?,
+	-- Degrees the camera leans to its left, or two it goes between.
+	Roll: { number }?,
 	-- What holds from this shot on, such as another light. Called each time the shot begins.
 	Begin: (() -> ())?,
 }
@@ -106,7 +108,9 @@ function DemoTour.Show(holder: Instance, shots: { Shot }, options: Options)
 			share = 0.5 - 0.5 * math.cos(math.pi * seconds / shot.Seconds)
 		end
 		camera.FieldOfView = shot.FieldOfView or 60
-		camera.CFrame = CFrame.lookAt(along(shot.Eye, share), along(shot.Aim, share))
+		local roll = shot.Roll
+		local lean = if roll == nil then 0 else roll[1] + ((roll[2] or roll[1]) - roll[1]) * share
+		camera.CFrame = CFrame.lookAt(along(shot.Eye, share), along(shot.Aim, share)) * CFrame.Angles(0, 0, math.rad(lean))
 	end
 
 	local function show(index: number)
