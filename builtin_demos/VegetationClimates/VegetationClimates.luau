@@ -27,10 +27,14 @@ local LEAN = 0.4
 
 Lighting.ClockTime = 10.5
 Lighting.GeographicLatitude = 40
-Lighting.Brightness = 1.4
-Lighting.OutdoorAmbient = Color3.fromRGB(172, 184, 198)
+-- The sun stands well over the light of the sky, or no shade of a plant could be seen.
+Lighting.Brightness = 2.5
+Lighting.OutdoorAmbient = Color3.fromRGB(84, 98, 124)
 -- Light off the ground, for what faces down.
-Lighting.Ambient = Color3.fromRGB(84, 88, 78)
+Lighting.Ambient = Color3.fromRGB(42, 46, 40)
+-- What the maps of the sun are too coarse for: the foot of a blade, a leaf over a leaf.
+Lighting.ContactShadowLength = 0.5
+Lighting.MicroShadows = 1
 
 local sky = Instance.new("SkyboxCompute")
 sky.Name = "Climate Sky"
@@ -136,6 +140,8 @@ layer.ViewDistance = 300
 -- The trees alone, so the wood is still there for a camera that flies far off the square.
 layer.FarDistance = 1500
 layer.GroundDistance = 64
+-- How much a crown shades its own leaves and what grows under it.
+layer.CrownShade = 0.45
 layer.Parent = workspace
 
 local EARTH = Color3.fromRGB(112, 92, 68)

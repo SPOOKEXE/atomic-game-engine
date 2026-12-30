@@ -77,6 +77,26 @@ material without an occlusion map neither. This is the micro shadowing of Danny 
 [Material Advances in Call of Duty: WWII](https://www.advances.realtimerendering.com/s2018/MaterialAdvancesInWWII.pdf),
 SIGGRAPH 2018.
 
+## Plants without shade
+
+Trees, bushes and trunks cast into the maps of the sun. Grass, flowers and herbs of a
+`VegetationLayer` do not: contact shadows are the only shade they throw. If a wood looks as though
+nothing in it cast any, look at these in turn:
+
+1. **The light of the sky.** Shade is only the place the sun does not reach, so it is as bright as
+   `OutdoorAmbient` and `Ambient` make it. Colours are turned into linear light: a sky of
+   (172, 184, 198) and an `Ambient` of (84, 88, 78) are together 1.05. A sun of `Brightness` 1.4
+   is 1.0 or less behind haze, so a shadow keeps more than half the light of open ground. Keep the
+   sun at 2.5 times the two or more. The plant demos have 2.5 to 3.6 for the sun against
+   (84, 98, 124) and (42, 46, 40), which are 0.56.
+2. **Contact and micro shadows.** They are off until a world asks: 0.5 and 1 suit plants.
+3. **`CrownShade`** of the layer or species, which darkens a crown inside and what grows under it:
+   0.3 to 0.6.
+4. **`FineShadowDistance`**, if the shade of twigs and thin trunks close by is too soft.
+
+Contact shadows follow plants that sway, as they come from the picture itself. A picture that is
+lit without stored surfaces, such as a mirror's, has none and keeps the shade of the maps.
+
 ## Far woods
 
 `ShadowDistance` says how far off plants of a `FoliageField` still cast shade: they thin out

@@ -28,10 +28,14 @@ local LEAN = 0.4
 
 Lighting.ClockTime = 9.2
 Lighting.GeographicLatitude = 50
-Lighting.Brightness = 1.4
-Lighting.OutdoorAmbient = Color3.fromRGB(172, 184, 198)
+-- The sun stands well over the light of the sky, or no shade of a plant could be seen.
+Lighting.Brightness = 3.2
+Lighting.OutdoorAmbient = Color3.fromRGB(84, 98, 124)
 -- Light off the ground, for what faces down.
-Lighting.Ambient = Color3.fromRGB(84, 88, 78)
+Lighting.Ambient = Color3.fromRGB(42, 46, 40)
+-- What the maps of the sun are too coarse for: the foot of a blade, a leaf over a leaf.
+Lighting.ContactShadowLength = 0.5
+Lighting.MicroShadows = 1
 
 local mist = Instance.new("FogEffect")
 mist.Name = "Morning Mist"
@@ -154,6 +158,8 @@ layer.Moisture = 0.6
 layer.ClimateScale = 160
 layer.ViewDistance = 260
 layer.GroundDistance = 48
+-- How much a crown shades its own leaves and what grows under it.
+layer.CrownShade = 0.45
 layer.Parent = workspace
 
 local EARTH = Color3.fromRGB(78, 62, 46)

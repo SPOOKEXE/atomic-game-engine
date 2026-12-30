@@ -35,10 +35,14 @@ local LEAN = 0.4
 
 Lighting.ClockTime = 15.5
 Lighting.GeographicLatitude = 48
-Lighting.Brightness = 1.4
-Lighting.OutdoorAmbient = Color3.fromRGB(172, 184, 198)
+-- The sun stands well over the light of the sky, or no shade of a plant could be seen.
+Lighting.Brightness = 3.6
+Lighting.OutdoorAmbient = Color3.fromRGB(84, 98, 124)
 -- Light off the ground, for what faces down.
-Lighting.Ambient = Color3.fromRGB(84, 88, 78)
+Lighting.Ambient = Color3.fromRGB(42, 46, 40)
+-- What the maps of the sun are too coarse for: the foot of a blade, a leaf over a leaf.
+Lighting.ContactShadowLength = 0.5
+Lighting.MicroShadows = 1
 
 local haze = Instance.new("FogEffect")
 haze.Name = "Meadow Haze"
@@ -166,6 +170,8 @@ layer.MoistureVariation = 0.32
 layer.ClimateScale = 70
 layer.ViewDistance = 150
 layer.GroundDistance = 72
+-- How much a crown shades its own leaves and what grows under it.
+layer.CrownShade = 0.45
 layer.Parent = workspace
 
 -- The ground takes the colour its plants have, and earth where nobody painted.

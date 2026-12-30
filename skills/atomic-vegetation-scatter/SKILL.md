@@ -25,7 +25,7 @@ Four systems grow things. Pick by whether each plant matters.
 | LOD and culling | `Lod1Distance`..`Lod3Distance`, `ImpostorDistance`, `CullDistance` | Metres for scale 1. 0 derives them; `ImpostorDistance` -1 never. |
 | Wind, walkers | `WindStrength`, `WindFlutter`, `BendStrength` | Weather wind; plants shake too much: lower `Workspace.WindScale`. At most 16 walkers within 60 m bend plants. |
 | Trails | `TrailSeconds`; `VegetationService:Trample(pos, radius, strength?)`, `GetTrample(pos)` 0 to 1 | 0 keeps none. Walked again lasts up to 3 times as long. Unanchored moving parts press too, but only with a trail. Server `Trample` reaches all players. Not saved. |
-| Look | `Translucency`, `CrownShade`, `AlphaCutoff`, `Roughness`, `ColourVariation`, `CastShadow` | `CrownShade` also darkens the sky light under the crown. |
+| Look | `Translucency`, `CrownShade`, `AlphaCutoff`, `Roughness`, `ColourVariation`, `CastShadow` | `CrownShade` also darkens the sky light under the crown. Shade of plants shows only under a sun well over the sky, and grass shades only by `Lighting.ContactShadowLength`: [SUN_SHADOWS.md](../../docs/engine/SUN_SHADOWS.md#plants-without-shade). |
 | Studio brush (Windows, Engine, Foliage) | `Spacing`, `MinimumScale`, `MaximumScale`, `MaximumSlope`, `AlignToGround`, `Sink` | Read by the brush, not by `AddPlants`. |
 | Procedural field | `Generator` with `Seed`, `Size`, `Density` | Generators are registered in C++. Not saved; cannot be painted. |
 

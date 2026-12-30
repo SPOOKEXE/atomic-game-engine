@@ -2,14 +2,20 @@
 // hollows of a material keep of the sun. See `contact-shadow.glsl`.
 
 #include "StageFixture.hpp"
+#include "foliage/FoliageShapes.hpp"
 
+#include <engine/ecs/Store.hpp>
+#include <engine/render/foliage/FoliageView.hpp>
+#include <engine/scene/Registration.hpp>
 #include <engine/scene/content/RenderFeatures.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
 #include <string>
+#include <vector>
 
 using namespace engine;
 using namespace engine::render;
@@ -114,6 +120,54 @@ TEST_CASE("a blade of grass shades the ground behind it and nothing else", "[ren
 		CHECK(stage.Light(there, behind + off) < 0.6f * lit);
 		CHECK(stage.Light(there, before + off) > 0.95f * lit);
 	}
+}
+
+// Grass is left out of the sun's maps, so this is the only shade it throws.
+TEST_CASE("a plant that casts nothing into the sun's maps still shades its foot", "[render][shadow][gpu]") {
+	GrassStage stage;
+	if (!stage.Fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	stage.Rows.pop_back();
+	FoliageShape blade;
+	blade.Box({-0.01f, 0.0f, -0.015f}, {0.01f, GrassStage::HEIGHT, 0.015f}, {1.0f, 1.0f, 1.0f});
+	blade.Mesh.ComputeBounds();
+	const core::Name mesh("contact.blade");
+	REQUIRE(stage.Fixture.Render.AddMesh(mesh, blade.Mesh));
+
+	scene::RegisterSceneClasses();
+	ecs::Store store("contact-plants");
+	const ecs::Entity field = store.CreateInstance(scene::FoliageFieldClass(), "Field");
+	store.Set(field, scene::Transform{});
+	const ecs::Entity species = store.CreateInstance(scene::FoliageSpeciesClass(), "Blade");
+	REQUIRE(store.SetParent(species, field));
+	{
+		auto &look = *store.GetMutable<scene::FoliageSpecies>(species);
+		look.Meshes[0] = mesh;
+		look.WindStrength = look.WindFlutter = look.Translucency = look.AlphaCutoff = 0.0f;
+		look.ImpostorDistance = -1.0f;
+		look.CastShadow = false;
+	}
+	const std::vector<scene::FoliageInstance> plants{scene::MakeFoliageInstance(core::CFrame{}, 1.0f)};
+	REQUIRE(scene::AddFoliage(store, field, core::Name("Blade"), plants));
+	std::vector<FoliageFieldView> fields;
+	CollectFoliage(store, fields);
+	stage.View.Foliage = fields;
+
+	float &reach = stage.View.Lighting.SunShadows.ContactLength;
+	const HdrImage with = stage.Shown();
+	with.Save("contact plant");
+	reach = 0.0f;
+	const HdrImage without = stage.Shown();
+	const core::Vector3 behind{0.05f, 0.0f, 0.0f}, before{-0.05f, 0.0f, 0.0f}, open{0.0f, 0.0f, 0.4f};
+	const float lit = stage.Light(without, open);
+	const core::Vector3 stem{0.0f, GrassStage::HEIGHT * 0.6f, 0.0f};
+	INFO("open ground " << lit << ", behind the plant " << stage.Light(with, behind));
+	REQUIRE(lit > 0.2f);
+	// The plant is in the picture, so it is a plant that shades here.
+	REQUIRE(std::abs(stage.Light(without, stem) - lit) > 0.05f * lit);
+	CHECK(stage.Light(without, behind) > 0.9f * lit);
+	CHECK(stage.Light(with, behind) < 0.6f * lit);
+	CHECK(stage.Light(with, before) > 0.97f * lit);
+	CHECK(stage.Light(with, open) > 0.97f * lit);
 }
 
 // What is behind a thing in the picture may be metres behind it, and nobody sees how thick it is.

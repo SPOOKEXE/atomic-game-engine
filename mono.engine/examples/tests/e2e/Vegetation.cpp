@@ -7,6 +7,7 @@
 #include <engine/examples/Scene.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/SurfaceMasks.hpp>
+#include <engine/scene/environment/Sunlight.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/vegetation/Layer.hpp>
@@ -165,4 +166,24 @@ TEST_CASE("the mixed forest changes up its ridge", "[examples][scene][vegetation
 		return vegetation::PlantsNear(demo.World, place, 9.0f, demo.Layer, false).size();
 	};
 	CHECK(standing({0.0f, 0.0f, 42.0f}) * 4 < standing({-60.0f, 0.0f, 42.0f}));
+}
+
+// Shade is what the sun does not reach, so under a sky nearly as bright as the sun there is none
+// to see, whatever the shadow maps hold.
+TEST_CASE("the light of the plant demos lets the shade of plants be seen", "[examples][scene][vegetation]") {
+	for (const char *script : {"VegetationClimates.luau", "MixedForest.luau", "PaintedMeadow.luau"}) {
+		INFO(script);
+		Demo demo(script);
+		const scene::WorldLighting light = scene::LightingOf(demo.World);
+		const auto bright = [](const engine::core::Color3 &colour) {
+			return 0.2126f * colour.R + 0.7152f * colour.G + 0.0722f * colour.B;
+		};
+		const float shade = bright(light.OutdoorAmbient) + bright(light.Ambient);
+		INFO("the sun " << bright(light.Direct) << ", out of it " << shade);
+		CHECK(bright(light.Direct) > 2.5f * shade);
+		// The maps are too coarse for blades and leaves, so the picture shades those.
+		CHECK(light.SunShadows.ContactLength >= 0.3f);
+		CHECK(light.SunShadows.MicroShadows > 0.0f);
+		CHECK(demo.World.Get<vegetation::VegetationLayer>(demo.Layer)->CrownShade >= 0.3f);
+	}
 }
