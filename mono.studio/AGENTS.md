@@ -90,6 +90,8 @@ call `Enter` from a tree node.
 
 ## ImGui traps
 
+- ImGui writes what it samples. A picture of ready colours goes up as `TextureFormat::RGBA8_LINEAR`: as `RGBA8` the
+  device decodes it and it comes out far too dark. The CPU pictures of the tests do not show this.
 - Ask about an item straight after submitting it. `BeginDragDropSource` and `IsItemClicked` read the last item, and a
   `Text()` in between changes it.
 - An id comes from the label. Pin it with `###` when the visible title can change, or the tab closes and loses focus.
