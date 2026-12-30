@@ -1511,6 +1511,44 @@ TEST_CASE("worlds that stand the same wood hold its plants once", "[vegetation][
 		CHECK(again.at(signature).second->Positions.SharesWith(row.second->Positions));
 }
 
+// Trees alone, at the distances and the budget a layer has when nobody sets them. All of them are drawn
+// from far tiles then, so without those the wood is bare trunks. Flat worlds keep their trees whatever
+// else learns to grow them, which the count holds.
+TEST_CASE("a wood with nothing below its trees draws every one of them", "[vegetation][streaming][far]") {
+	VegetationLayer layer = Garden::Small();
+	layer.Species = "Birch";
+	layer.GroundDistance = 0.0f;
+	layer.FarDistance = VegetationLayer{}.FarDistance;
+	Garden garden("vegetation_streaming.trees-alone", layer);
+	garden.Hills();
+	garden.World.Set(garden.Eye, Transform{CFrame(Vector3{200.0f, 10.0f, 40.0f})});
+	garden.Settle(VegetationRole::Presented, {});
+	const VegetationStats stats = StatsOf(garden.World, garden.Layer);
+	CHECK(stats.Tiles > 200);
+	CHECK(stats.NearestMissing == 0.0f);
+	CHECK(stats.Undrawn == 0);
+	CHECK(stats.GroundPlants == 0);
+	CHECK(stats.Trees == 89273);
+	CHECK(garden.Plants(true).size() == stats.Trees);
+	// Every trunk one can touch has its tree.
+	const std::set<std::array<int, 3>> trees = garden.Trees();
+	const auto trunks = garden.Rows("VegetationTrunk");
+	REQUIRE(trunks.size() > 5);
+	size_t bare = 0;
+	for (const auto &[key, trunk] : trunks) {
+		const Vector3 at = garden.World.Get<Transform>(trunk)->Frame.Position;
+		bare += std::ranges::any_of(
+					trees,
+					[&](const std::array<int, 3> &tree) {
+						return std::hypot(tree[0] * 0.01f - at.X, tree[2] * 0.01f - at.Z) < 2.0f;
+					}
+				)
+					? 0
+					: 1;
+	}
+	CHECK(bare == 0);
+}
+
 TEST_CASE("a replica grows a layer it may not write", "[vegetation][streaming]") {
 	Garden garden("vegetation_streaming.replica");
 	garden.Hills();
