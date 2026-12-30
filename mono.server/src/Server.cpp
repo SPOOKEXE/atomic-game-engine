@@ -2964,8 +2964,14 @@ namespace server {
 	void Server::SurveyTerrainEdits(engine::ecs::Store &store) {
 		if (!TerrainEdits) TerrainEdits = std::make_unique<engine::scene::TerrainInterest>();
 		std::vector<engine::scene::TerrainInterest::Viewer> viewers{{TERRAIN_VISITOR, {}}};
-		for (const auto &[slot, occupant] : Players)
-			viewers.push_back({TerrainViewerOf({slot, occupant.Generation}), occupant.Instance});
+		for (const auto &[slot, occupant] : Players) {
+			const engine::replication::ClientId client{slot, occupant.Generation};
+			viewers.push_back(
+				{TerrainViewerOf(client),
+				 occupant.Instance,
+				 Replication->Authority().StatusOf(client).Streaming}
+			);
+		}
 		TerrainEdits->Prepare(store, viewers);
 	}
 

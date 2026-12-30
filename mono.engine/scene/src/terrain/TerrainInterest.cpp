@@ -13,6 +13,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <limits>
 
 namespace engine::scene {
 	namespace {
@@ -24,6 +26,11 @@ namespace engine::scene {
 		constexpr double JUMPED_VOXELS = 512.0;
 		// Cubes of patches looked at in one call for those that can wait.
 		constexpr size_t INTEREST_CUBES = 16384;
+		// Regions somebody new is shown at first, one client in each call after that, and all
+		// clients together. Packing them for the wire is work of the server's tick, some 0.1 ms each.
+		constexpr size_t FIRST_REGIONS = 128;
+		constexpr size_t MORE_REGIONS = 16;
+		constexpr size_t ALL_REGIONS = 64;
 
 		// How far the furthest of some places is from where it was, or no number for others.
 		double MovedBetween(
@@ -59,12 +66,14 @@ namespace engine::scene {
 			return;
 		}
 		const SmoothTerrain settings = SmoothTerrainSettings(store);
+		// Another world gives its patches other numbers.
+		if (World != &edits) Standings.clear();
 		if (World != &edits || Detail != settings.Detail || VoxelSize != settings.VoxelSize) {
 			World = &edits;
 			Detail = settings.Detail;
 			VoxelSize = settings.VoxelSize;
 			for (auto &[id, standing] : Standings)
-				standing.Asked = false, standing.Near.clear();
+				standing.Asked = false;
 		}
 		const double seen = TerrainEditSeenFrom(1.0, Detail);
 		const StreamingSettings streaming = StreamingSettingsOf(store);
@@ -95,17 +104,24 @@ namespace engine::scene {
 			standing.Places.erase(twice.begin(), twice.end());
 		};
 		const auto lookRound = [&](Standing &standing) {
-			std::vector<uint8_t> near(numbers, 0);
+			std::vector<uint8_t> near(numbers, 0), shown(numbers, 0);
 			size_t cubes = 0;
+			standing.Waiting.clear();
 			for (const auto &place : standing.Places)
 				cubes += edits.Tree.EachNear(
-					place, seen, INTEREST_LETS_GO, [&](uint32_t patch, double nearness, double) {
-						near[patch] |= uint8_t(
-							nearness < 1.0 || (patch < standing.Near.size() && standing.Near[patch] != 0)
-						);
+					place, seen, INTEREST_LETS_GO, [&](uint32_t patch, double nearness, double away) {
+						// A number may be another patch's by now.
+						const bool same =
+							patch < standing.Near.size() && edits.At(patch).Born < standing.Patches;
+						if (nearness >= 1.0 && !(same && standing.Near[patch] != 0)) return;
+						near[patch] = 1;
+						shown[patch] = same ? standing.Shown[patch] : 0;
+						if (shown[patch] == 0) standing.Waiting.emplace_back(away, patch);
 					}
 				);
+			std::ranges::sort(standing.Waiting, std::greater{});
 			standing.Near = std::move(near);
+			standing.Shown = std::move(shown);
 			standing.Looked = standing.Places;
 			standing.Patches = edits.NextChange();
 			standing.Grades = edits.Grades;
@@ -113,15 +129,44 @@ namespace engine::scene {
 			return cubes;
 		};
 
+		// Shows more of what is within reach. Close by nothing may be missing, or somebody walks
+		// on ground they do not see.
+		const double close = TERRAIN_EDITS_NEAR / VoxelSize + MOVED_VOXELS;
+		struct Showing {
+			Standing *To;
+			bool Fresh, Busy;
+		};
+		size_t left = ALL_REGIONS;
+		const auto show = [&](const Showing &showing) {
+			Standing &standing = *showing.To;
+			size_t regions = 0;
+			const size_t most = showing.Busy	? 0
+								: showing.Fresh ? FIRST_REGIONS
+												: std::min(MORE_REGIONS, left);
+			while (!standing.Waiting.empty()) {
+				const auto [away, patch] = standing.Waiting.back();
+				if (regions >= most && away > close) break;
+				standing.Waiting.pop_back();
+				if (standing.Near[patch] == 0 || standing.Shown[patch] != 0) continue;
+				// One that is packed comes to the list again once it stands.
+				const size_t count = edits.At(patch).Standing.size();
+				standing.Shown[patch] = uint8_t(count != 0);
+				regions += count;
+			}
+			if (!showing.Fresh) left -= std::min(left, regions);
+		};
+
 		for (auto &[id, standing] : Standings)
 			standing.Here = false;
 		std::vector<Standing *> waiting;
+		std::vector<Showing> showing;
 		for (const Viewer &viewer : viewers) {
 			Standing &standing = Standings[viewer.Id];
 			standing.Here = true;
 			placesOf(viewer, standing);
 			const double moved = MovedBetween(standing.Looked, standing.Places);
 			if (!standing.Asked || moved >= JUMPED_VOXELS) {
+				showing.push_back({&standing, !standing.Asked, viewer.Busy});
 				lookRound(standing);
 				continue;
 			}
@@ -129,24 +174,38 @@ namespace engine::scene {
 				standing.Patches < edits.FirstChange)
 				waiting.push_back(&standing);
 			standing.Near.resize(numbers, 0);
+			standing.Shown.resize(numbers, 0);
+			const size_t before = standing.Waiting.size();
 			// The patches somebody just edited, came to or put back. One that is gone holds
 			// nothing, and its number may be another's by now.
 			for (uint64_t at = std::max(standing.Patches, edits.FirstChange); at < edits.NextChange(); ++at) {
 				const uint32_t patch = edits.Changes[size_t(at - edits.FirstChange)];
 				const detail::EditedGround::Patch &held = edits.At(patch);
-				double nearness = INTEREST_LETS_GO;
+				double nearness = INTEREST_LETS_GO, away = std::numeric_limits<double>::infinity();
 				if (!held.Standing.empty() || held.Pack != ecs::NULL_ENTITY)
-					for (const auto &place : standing.Places)
+					for (const auto &place : standing.Places) {
 						nearness = std::min(nearness, edits.Tree.Nearness(patch, place, seen));
-				const bool had = standing.Near[patch] != 0 && held.Born < standing.Patches;
+						away = std::min(away, edits.Tree.Away(patch, place));
+					}
+				const bool same = held.Born < standing.Patches;
+				const bool had = same && standing.Near[patch] != 0;
 				standing.Near[patch] = uint8_t(nearness < (had ? INTEREST_LETS_GO : 1.0));
+				if (!same || standing.Near[patch] == 0) standing.Shown[patch] = 0;
+				if (standing.Near[patch] != 0 && standing.Shown[patch] == 0)
+					standing.Waiting.emplace_back(away, patch);
 			}
 			if (standing.Patches >= edits.FirstChange) standing.Patches = edits.NextChange();
+			if (standing.Waiting.size() != before) std::ranges::sort(standing.Waiting, std::greater{});
+			showing.push_back({&standing, false, viewer.Busy});
 		}
 		std::erase_if(Standings, [](const auto &entry) { return !entry.second.Here; });
 		// In turns, so that a crowd that runs costs no more than a few of them.
 		for (size_t cubes = 0, count = 0; count < waiting.size() && cubes < INTEREST_CUBES; ++count)
 			cubes += lookRound(*waiting[Turn++ % waiting.size()]);
+		std::erase_if(showing, [](const Showing &one) { return one.To->Waiting.empty(); });
+		for (size_t count = 0; count < showing.size(); ++count)
+			show(showing[(Turn + count) % showing.size()]);
+		if (waiting.empty()) ++Turn;
 		core::Metrics::SetGauge("scene.terrain_edits.waiting", double(waiting.size()));
 	}
 
@@ -159,7 +218,7 @@ namespace engine::scene {
 		const auto sent = [&](uint32_t patch) {
 			if (patch == Row::PACKED) return false;
 			if (Flat) return true;
-			return standing != nullptr && patch < standing->Near.size() && standing->Near[patch] != 0;
+			return standing != nullptr && patch < standing->Shown.size() && standing->Shown[patch] != 0;
 		};
 		size_t at = 0;
 		for (const Row &row : *Rows) {

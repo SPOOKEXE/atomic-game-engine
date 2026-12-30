@@ -28,6 +28,8 @@
 #include <set>
 #include <span>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.replication.planetedits")
@@ -56,6 +58,8 @@ namespace {
 		ecs::Entity Player;
 		uint64_t Now = 0;
 		size_t Bytes = 0;
+		// Bytes a second the link takes, or nought for no limit.
+		double Rate = 0.0;
 
 		explicit Joining(bool round) {
 			(void)scene::InstallServices(Server);
@@ -103,7 +107,13 @@ namespace {
 		// @return The ticks it took until the client had joined, or all of them.
 		int Run(int ticks) {
 			for (int tick = 0; tick < ticks; tick++) {
-				Interest.Prepare(Server, std::array{scene::TerrainInterest::Viewer{VIEWER, Player}});
+				if (Rate > 0.0) Authority.SetAllowance(Handle, size_t(Rate / 60.0), size_t(Rate / 60.0));
+				Interest.Prepare(
+					Server,
+					std::array{
+						scene::TerrainInterest::Viewer{VIEWER, Player, Authority.StatusOf(Handle).Streaming}
+					}
+				);
 				Authority.Publish(Server, ++Now);
 				for (const auto &message : Authority.Outgoing(Handle)) {
 					Bytes += message.size();
@@ -216,6 +226,51 @@ TEST_CASE(
 	}
 	CHECK(field.Volume->Bricks().size() == 8);
 	CHECK(wrong == 0);
+}
+
+TEST_CASE(
+	"who joins beside a town is in at once, and has the ground nearest them first", "[replication][terrain]"
+) {
+	Joining pair(true);
+	// A town of 1.6 km a side, and a link that takes 20 megabits a second.
+	Dig(pair.Server, 0.0, 100);
+	const std::set<uint64_t> town = KeysOf(pair.Server);
+	pair.Join();
+	pair.Rate = 20'000'000.0 / 8.0;
+	// Voxels to the nearest region a client lacks, and to the furthest it has.
+	const auto reaches = [&] {
+		const std::set<uint64_t> held = KeysOf(pair.Client);
+		double lacks = 1.0e9, has = 0.0;
+		pair.Server.Each<const scene::TerrainRegion>([&](ecs::Entity, const scene::TerrainRegion &region) {
+			const double away = std::hypot((region.X + 0.5) * 32.0, (region.Z + 0.5) * 32.0);
+			if (held.contains(region.Key))
+				has = std::max(has, away);
+			else
+				lacks = std::min(lacks, away);
+		});
+		return std::pair(lacks, has);
+	};
+	int joined = 0;
+	while (joined < 600 && !pair.Replica.Joined())
+		joined = pair.Run(1);
+	CHECK(joined < 60);
+	auto [lacks, has] = reaches();
+	CHECK(lacks > scene::TERRAIN_EDITS_NEAR);
+	CHECK(KeysOf(pair.Client).size() < town.size() / 4);
+	size_t out = 0;
+	int ticks = joined;
+	while (ticks < 6000 && KeysOf(pair.Client).size() < town.size()) {
+		ticks = pair.Run(10);
+		std::tie(lacks, has) = reaches();
+		// A patch is 128 voxels wide, and some are on the way.
+		out += lacks + 600.0 < has ? 1 : 0;
+	}
+	CHECK(out == 0);
+	CHECK(KeysOf(pair.Client) == town);
+	WARN(
+		"joined after " << joined << " ticks, and all " << town.size() << " regions, " << pair.Bytes / 1024
+						<< " KiB, after " << ticks
+	);
 }
 
 TEST_CASE("a client of flat ground is sent every edit of it", "[replication][terrain]") {

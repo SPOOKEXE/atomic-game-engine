@@ -7,7 +7,8 @@
 // them stand in the world and go to every client. A planet has room for more than that, so
 // round ground is dealt with in patches of `TERRAIN_PATCH` regions a side:
 //
-//   - A server sends a client the patches within reach of its player (`TerrainInterest`).
+//   - A server sends a client the patches within reach of its player, the nearest first
+//     (`TerrainInterest`).
 //     Reach grows with how much was edited in one place, by the rule that chooses how finely
 //     ground is drawn, so a crater is there as soon as it could be seen.
 //   - Once more bricks are edited than a world keeps, the patches nobody is near go into
@@ -32,6 +33,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace engine::ecs {
@@ -160,7 +162,8 @@ namespace engine::scene {
 	};
 	TerrainEditsStatistics TerrainEditsStatisticsOf(ecs::Store &store);
 
-	// Which edits of round ground each client is sent. Everything on flat ground.
+	// Which edits of round ground each client is sent: those within reach of it, the nearest
+	// first, and more only as its connection takes them. Everything on flat ground.
 	class TerrainInterest {
 	  public:
 		struct Viewer {
@@ -168,6 +171,10 @@ namespace engine::scene {
 			uint64_t Id = 0;
 			// Its `Player`, or null for one that only looks in through a wormhole.
 			ecs::Entity Player;
+			// Whether bytes of what it was shown before still wait for its connection
+			// (`Authority::StatusOf`). It is shown nothing more meanwhile but what is within
+			// `TERRAIN_EDITS_NEAR`.
+			bool Busy = false;
 		};
 		// Regions or packs whose entities follow each other, and the number of their patch.
 		struct Row {
@@ -199,8 +206,13 @@ namespace engine::scene {
 			std::vector<std::array<double, 3>> Places;
 			// Where they were when `Near` was filled.
 			std::vector<std::array<double, 3>> Looked;
-			// By the number of a patch.
+			// By the number of a patch: whether it is within reach, and whether it is sent yet.
+			//@{
 			std::vector<uint8_t> Near;
+			std::vector<uint8_t> Shown;
+			//@}
+			// What is within reach and not sent, with the voxels to it, the furthest first.
+			std::vector<std::pair<double, uint32_t>> Waiting;
 			// The changes it has followed.
 			//@{
 			uint64_t Patches = 0;

@@ -444,7 +444,10 @@ namespace studio {
 			}
 		);
 		TerrainEdits_.Prepare(
-			store, std::array{engine::scene::TerrainInterest::Viewer{Handle.Index, Player_}}
+			store,
+			std::array{engine::scene::TerrainInterest::Viewer{
+				Handle.Index, Player_, Server.StatusOf(Handle).Streaming
+			}}
 		);
 	}
 
