@@ -3138,6 +3138,8 @@ WalkTunnelsPortal(bool gpu, bool authorityVisual = false, bool diagonal = true, 
 			engine::script::MakeScript(store, engine::examples::ExamplePath("Tunnels.luau"), "Tunnels");
 		REQUIRE(program != engine::ecs::NULL_ENTITY);
 		REQUIRE(store.SetParent(program, store.FindFirstRoot("ServerScriptService")));
+		// What stands round the tunnels comes from here, so the walk is through the whole demo.
+		REQUIRE(engine::examples::MountSceneLibraries(store, program, "Tunnels.luau") > 0);
 		REQUIRE(
 			engine::examples::MountDemoCamera(store, engine::examples::ExamplePath("Tunnels.luau")) !=
 			engine::ecs::NULL_ENTITY

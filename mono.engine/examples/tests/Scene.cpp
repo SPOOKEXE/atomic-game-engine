@@ -1722,17 +1722,17 @@ TEST_CASE("a scene's modules mount under a script nothing loaded", "[examples][s
 	CHECK(named == 1);
 }
 
-// A scene with no modules of its own gets none, which is every scene but four.
+// A scene with no modules of its own gets none.
 TEST_CASE("a scene with no modules mounts nothing", "[examples][scene]") {
 	const StagedAssets assets;
 
 	Store store("libraries.none");
 	engine::scene::RegisterSceneClasses();
 
-	const Entity holder = store.CreateInstance(engine::script::ScriptClass(), std::string("RingsScene"));
+	const Entity holder = store.CreateInstance(engine::script::ScriptClass(), std::string("CubeScene"));
 	REQUIRE(holder != engine::ecs::NULL_ENTITY);
 
-	CHECK(engine::examples::MountSceneLibraries(store, holder, "Rings.luau") == 0);
+	CHECK(engine::examples::MountSceneLibraries(store, holder, "Cube.luau") == 0);
 }
 
 TEST_CASE("a run gives the demo it starts attributes of its own", "[examples][scene]") {
