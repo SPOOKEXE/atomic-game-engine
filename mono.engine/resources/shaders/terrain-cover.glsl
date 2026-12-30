@@ -335,7 +335,8 @@ TerrainSurface TerrainCovered(vec3 place, vec3 normal, TerrainCovers covers) {
 	vec3 wrapped = TerrainPlaceOf(place);
 	float patches = TerrainNoise(wrapped, 8.0, width) * 0.35 + TerrainNoise(wrapped, 64.0, width) * 0.65;
 	float wide = TerrainNoise(wrapped, 512.0, width);
-	surface.Colour *= mix(0.78, 1.2, patches) * mix(vec3(1.08, 1.0, 0.86), vec3(0.92, 1.0, 1.02), wide);
+	surface.Colour *= mix(0.78, 1.2, patches) *
+		TerrainDust(place, width, mix(vec3(1.08, 1.0, 0.86), vec3(0.92, 1.0, 1.02), wide));
 	if (farShare > 0.0) {
 		float share = TerrainFarShown(place, covers);
 		vec4 far = terrainColours.Rows[farId];

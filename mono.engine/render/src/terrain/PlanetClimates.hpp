@@ -21,7 +21,8 @@ namespace engine::render {
 	class PlanetClimates {
 	  public:
 		struct Bound {
-			// A cube array, one cube for each body in the order of `RoundGround::Bodies`.
+			// A cube array, one cube for each body with a `PlanetPictureSide`, in the order of
+			// `RoundGround::Bodies`.
 			SDL_GPUTexture *Cubes = nullptr;
 			// Texels a face is long, or zero while there is no picture of these bodies yet.
 			uint32_t Side = 0;
@@ -44,6 +45,8 @@ namespace engine::render {
 		struct Work {
 			explicit Work(std::shared_ptr<const scene::RoundGround> of, uint32_t side);
 			std::shared_ptr<const scene::RoundGround> Of;
+			// Those of its lands that are painted.
+			std::vector<const scene::PlanetGround *> Lands;
 			uint32_t Side = 0;
 			std::vector<scene::PlanetTexel> Texels;
 			// Rows handed out, faces sent, and what they were sent to.

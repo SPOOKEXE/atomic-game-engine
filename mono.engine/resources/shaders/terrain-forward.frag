@@ -57,7 +57,9 @@ float SunShare(vec3 normal) {
 
 void main() {
 	vec4 painted[4] = vec4[4](inPainted0, inPainted1, inPainted2, inPainted3);
-	TerrainSurface surface = TerrainAt(inPlace, normalize(inNormal), painted, inShore);
+	TerrainSurface surface = TerrainAt(
+		inPlace, TerrainRelief(inPlace, normalize(inNormal), dFdx(inPlace), dFdy(inPlace)), painted, inShore
+	);
 	vec3 normal = surface.Normal;
 	vec3 toLight = -normalize(groundLight.Direction.xyz);
 	float lambert = max(dot(normal, toLight), 0.0);

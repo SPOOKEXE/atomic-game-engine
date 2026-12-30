@@ -104,6 +104,8 @@ feet, solid round each viewer, and dug and built on with the same brushes on eve
 - `Position` is its middle, `Radius` its zero height (250 m to 10,000 km), `Relief` the highest
   land without a `Map`. At most 8 of them count, and a world with one has no flat ground: no
   `Generator`, islands, roads, pads or rivers.
+- `Craters` from 0 to 1 makes a body without a `Map` a moon, or a lump of an asteroid under 20 km. Turn
+  `HasAir` and `HasSea` off, and it is grey dust with dark lava plains and pale rays.
 - `Vector3.yAxis` is not up there. Ask `workspace:GetUpAt(p)`. `planet:PointAt(latitude,
   longitude, altitude)` gives a place, and `FindGround` from it down along the up finds the land.
 - `Map` names a baked map with plates, rivers, lakes and climate. Bake it in Studio (Bake planet

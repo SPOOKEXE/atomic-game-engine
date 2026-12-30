@@ -58,6 +58,9 @@ namespace engine::scene {
 		float Gravity = 9.81f;
 		// Metres that the highest land of a body without a map stands over its zero height.
 		float Relief = 6'000.0f;
+		// How thick the craters lie on a body without a map, 0 to 1. With any it is the ground of a moon:
+		// dust, old lava in the lowest land of a large one, and a lump and no ball if it is small.
+		float Craters = 0.0f;
 		// Mean degrees Celsius at sea level.
 		float Temperature = 15.0f;
 		// What the bake makes the map from: the share of its surface that is land, for how many
@@ -88,6 +91,9 @@ namespace engine::scene {
 	inline constexpr std::array<float, 2> PLANET_AGE{0.0f, 500.0f};
 	inline constexpr std::array<uint32_t, 2> PLANET_PLATES{2, 64};
 	//@}
+	// From this radius on a body with craters is a ball with plains of lava and rays of dust. A smaller
+	// one is a lump.
+	inline constexpr float PLANET_HEAVY = 20'000.0f;
 	// The highest land and the deepest sea are at most this share of the radius away from it.
 	inline constexpr float PLANET_RELIEF_SHARE = 0.2f;
 

@@ -528,7 +528,7 @@ namespace engine::render {
 			for (int axis = 0; axis < 3; ++axis)
 				rules.Place[axis] = Wrapped(anchor[size_t(axis)] - body.Middle[size_t(axis)], TERRAIN_WRAP);
 			rules.Place.w = float(bodies.size());
-			for (size_t index = 0, next = 1; index < bodies.size(); ++index) {
+			for (size_t index = 0, next = 1, painted = 0; index < bodies.size(); ++index) {
 				const scene::RoundGround::Body &of = bodies[index];
 				const size_t row = &of == &body ? 0 : next++;
 				rules.Bodies[row] = {
@@ -538,11 +538,13 @@ namespace engine::render {
 					float(of.Radius)
 				};
 				const scene::TerrainPlanet &planet = of.Land->Planet();
+				// The pictures are of those bodies that need one, in the same order.
+				const float picture = scene::PlanetPictureSide(*of.Land) == 0 ? -2.0f : float(painted++);
 				rules.Airs[row] = {
 					planet.Temperature,
 					planet.SeaLevel,
-					climates != 0 ? float(index) : -1.0f,
-					float(climates) * 0.5f
+					climates != 0 || picture < 0.0f ? picture : -1.0f,
+					float(climates) * (scene::PlanetPictureHasRelief(*of.Land) ? -0.5f : 0.5f)
 				};
 			}
 		}

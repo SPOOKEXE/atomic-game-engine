@@ -7,6 +7,7 @@
 //
 // `+ - * /`, `floor` and the square root alone: see `IslandGround.cpp`.
 
+#include "PlanetCraters.hpp"
 #include "PlanetNoise.hpp"
 
 #include <engine/scene/planets/PlanetGround.hpp>
@@ -56,6 +57,15 @@ namespace engine::scene {
 		double Larger(double a, double b, double round) {
 			const double off = a - b;
 			return 0.5 * (a + b + std::sqrt(off * off + round * round));
+		}
+		// Of a body with craters.
+		detail::CraterNumbers CratersOn(const TerrainPlanet &planet) {
+			return {
+				detail::Mix(uint64_t(planet.Seed) + 1),
+				double(planet.Radius),
+				double(planet.Relief),
+				double(planet.Craters)
+			};
 		}
 		// A lattice of its own for each set of waves, or their lattices would show together.
 		PlanetPlace Turned(const PlanetPlace &at) {
@@ -129,6 +139,8 @@ namespace engine::scene {
 
 	double PlanetGround::HeightAt(const PlanetPlace &way, double cell) const {
 		if (Baked != nullptr) return BakedHeightAt(way, cell);
+		if (Of.Craters > 0.0f)
+			return std::clamp(detail::CrateredAt(CratersOn(Of), way, cell, false).Height, Bottom, Top);
 		const double noise = detail::Rolling(
 			detail::Mix(uint64_t(Of.Seed) + 1),
 			{way[0] * WAVES, way[1] * WAVES, way[2] * WAVES},
@@ -329,6 +341,14 @@ namespace engine::scene {
 	PlanetClimate PlanetGround::ClimateAt(const PlanetPlace &way, double height) const {
 		PlanetClimate climate;
 		climate.Temperature = float(EvenTemperatureAt(way, height));
+		if (Baked == nullptr && Of.Craters > 0.0f) {
+			const detail::CrateredGround ground = detail::CrateredAt(CratersOn(Of), way, 0.0, true);
+			climate.Rock = float(std::clamp(0.5 - 0.5 * ground.Dark + 0.5 * ground.Bright, 0.0, 1.0));
+			if (!Of.HasAir) {
+				climate.Moisture = 0.0f;
+				return climate;
+			}
+		}
 		if (Baked == nullptr) {
 			const double damp = detail::Rolling(
 				detail::Mix(uint64_t(Of.Seed) + 2), {way[0] * 3.0, way[1] * 3.0, way[2] * 3.0}, 5

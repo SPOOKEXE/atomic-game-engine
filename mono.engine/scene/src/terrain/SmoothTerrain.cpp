@@ -311,6 +311,11 @@ namespace engine::scene {
 			const auto from = [](TerrainLayer &layer, float moisture, float blend) {
 				layer.MinimumMoisture = moisture, layer.MoistureBlend = blend;
 			};
+			// A moon is dust all over, and what it is lighter and darker by its picture has.
+			if (planet.Craters > 0.0f && !planet.HasAir && !planet.Map.IsValid()) {
+				add({0.30f, 0.29f, 0.28f}, 1.0f);
+				return layers;
+			}
 			// Short pale grass, which is under all the others.
 			add({0.36f, 0.32f, 0.17f});
 			TerrainLayer &savanna = add({0.44f, 0.33f, 0.11f});

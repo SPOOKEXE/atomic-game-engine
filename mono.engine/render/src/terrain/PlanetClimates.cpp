@@ -74,23 +74,31 @@ namespace engine::render {
 			return copy != nullptr;
 		}
 
+		std::vector<const scene::PlanetGround *> LandsOf(const scene::RoundGround &round) {
+			std::vector<const scene::PlanetGround *> lands;
+			for (const scene::RoundGround::Body &body : round.Bodies())
+				if (scene::PlanetPictureSide(*body.Land) != 0) lands.push_back(body.Land.get());
+			return lands;
+		}
+
 		uint32_t SideOf(const scene::RoundGround &round) {
 			uint32_t side = FIRST_SIDE;
-			for (const scene::RoundGround::Body &body : round.Bodies())
-				side = std::max(side, scene::PlanetPictureSide(*body.Land));
-			while (side > FIRST_SIDE && uint64_t(side) * side * 6 * round.Bodies().size() > MOST_TEXELS)
+			const std::vector<const scene::PlanetGround *> lands = LandsOf(round);
+			for (const scene::PlanetGround *const land : lands)
+				side = std::max(side, scene::PlanetPictureSide(*land));
+			while (side > FIRST_SIDE && uint64_t(side) * side * 6 * lands.size() > MOST_TEXELS)
 				side /= 2;
 			return side;
 		}
 	}
 
 	PlanetClimates::Work::Work(std::shared_ptr<const scene::RoundGround> of, uint32_t side)
-		: Of(std::move(of)), Side(side), Texels(size_t(side) * side * 6 * Of->Bodies().size()),
+		: Of(std::move(of)), Lands(LandsOf(*Of)), Side(side), Texels(size_t(side) * side * 6 * Lands.size()),
 		  Scope("planet climate", parallel::TaskLane::Background, core::ProfileCategory::Terrain) {}
 
 	bool PlanetClimates::Step(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command, Held &held) {
 		Work &work = *held.Next;
-		const uint32_t faces = uint32_t(work.Of->Bodies().size()) * 6, rows = faces * work.Side;
+		const uint32_t faces = uint32_t(work.Lands.size()) * 6, rows = faces * work.Side;
 		if (work.Scope.Outstanding() > 0) work.Scope.Poll();
 		while (work.Rows < rows && work.Scope.Outstanding() < MOST_TASKS) {
 			// Of one body each.
@@ -100,7 +108,7 @@ namespace engine::render {
 				std::span(work.Texels).subspan(size_t(work.Rows) * work.Side, size_t(count) * work.Side);
 			work.Scope.Start(
 				"paint planet climate",
-				[land = work.Of->Bodies()[work.Rows / ofBody].Land, side = work.Side, first, out] {
+				[land = work.Lands[work.Rows / ofBody], side = work.Side, first, out] {
 					scene::PaintPlanetPicture(*land, side, first, out);
 				}
 			);
@@ -142,7 +150,7 @@ namespace engine::render {
 			for (uint32_t face = 0; None != nullptr && face < 6; ++face)
 				SendFace(device, command, None, 1, face, {&GREY, 1});
 		}
-		if (round == nullptr || round->Bodies().empty()) return {None, 0, false};
+		if (round == nullptr || LandsOf(*round).empty()) return {None, 0, false};
 		ENGINE_PROFILE_CAT("planet climates", core::ProfileCategory::Render);
 		auto held = std::ranges::find(Pictures, round->Signature(), &Held::Signature);
 		if (held == Pictures.end()) {

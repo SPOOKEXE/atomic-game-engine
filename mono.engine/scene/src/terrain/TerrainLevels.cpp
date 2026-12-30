@@ -55,6 +55,9 @@ namespace engine::scene {
 		constexpr double RISE = 500.0;
 		// Smaller ones are kept whole, as somebody may dig a tunnel through and see the far side.
 		constexpr double TUNNELLED = 4096.0;
+		// The craters of such a small body are its whole shape, and there is little of it. So its chunks
+		// are cut as if they were this much nearer.
+		constexpr double CRATERED = 0.4;
 
 		// How far two boxes are apart along the axis they are furthest apart on.
 		double Apart(
@@ -76,6 +79,8 @@ namespace engine::scene {
 				double Inner = 0.0, Outer = 0.0;
 				// Metres from the eye at which its coarsest chunks would be chosen.
 				double Coarsest = 0.0;
+				// How far off its chunks count as, for each metre they are.
+				double Counts = 1.0;
 				// From the middle to the eye, of length one, and the widest angle between that and
 				// a place that can be seen.
 				PlanetPlace ToEye{};
@@ -109,6 +114,8 @@ namespace engine::scene {
 					if (away > 1.0)
 						for (size_t axis = 0; axis < 3; ++axis)
 							body.ToEye[axis] = (eye[axis] - from.Middle[axis]) / away;
+					if (from.Radius <= TUNNELLED && from.Land->Planet().Craters > 0.0f)
+						body.Counts = CRATERED;
 					if (from.Radius > TUNNELLED && away > 1.0) {
 						// What is solid for certain stands in the way. In a shaft that is what is
 						// under the eye.
@@ -132,9 +139,14 @@ namespace engine::scene {
 			// How far off a chunk counts as. Grows by no more than a metre for each metre one goes,
 			// which is what keeps neighbours within a level of each other.
 			double AwayOf(const std::array<double, 3> &low, double side) const {
-				double away = Apart(low, side, Eye, 0.0);
-				for (const Body &body : Bodies)
-					away = std::min(away, body.Coarsest + Apart(low, side, body.Middle, body.Outer));
+				const double off = Apart(low, side, Eye, 0.0);
+				double away = off;
+				for (const Body &body : Bodies) {
+					const double beside = Apart(low, side, body.Middle, body.Outer);
+					away = std::min(away, body.Coarsest + beside);
+					if (body.Counts < 1.0)
+						away = std::min(away, off * body.Counts + beside * (1.0 - body.Counts));
+				}
 				return away;
 			}
 

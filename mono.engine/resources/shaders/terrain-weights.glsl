@@ -54,7 +54,8 @@ layout(set = 3, binding = TERRAIN_RULES) uniform TerrainRules {
 	// Their middles from the anchor and their radii, the one of `Round` first.
 	vec4 Bodies[8];
 	// Of each: the mean temperature of its sea and how high that lies, then which of the pictures
-	// has its climate, or below zero for none yet, and how many texels of it a radius is long.
+	// has its climate, or -1 for none yet and -2 for a small body that is dust all over, and how many
+	// texels of it a radius is long, below zero where it has the relief in place of the climate.
 	vec4 Airs[8];
 } terrainRules;
 #define TERRAIN_ROUND terrainRules.Round
@@ -233,8 +234,37 @@ const float TERRAIN_WAVER = 8.0; // `PLANET_PICTURE_WAVER`
 layout(set = 2, binding = TERRAIN_CLIMATES) uniform samplerCubeArray terrainClimates;
 // Moisture, rock and the waver from 0 to 1.
 vec3 TerrainClimateFound(vec3 way, vec4 air, float radius, float width) {
-	if (air.z < 0.0) return vec3(0.5);
-	return textureLod(terrainClimates, vec4(way, air.z), log2(max(width * air.w / radius, 1.0))).rgb;
+	if (air.z < 0.0) return vec3(air.z < -1.5 ? 0.0 : 0.5, 0.5, 128.0 / 255.0);
+	vec3 found = textureLod(terrainClimates, vec4(way, air.z), log2(max(width * abs(air.w) / radius, 1.0))).rgb;
+	return air.w < 0.0 ? vec3(0.0, found.y, 128.0 / 255.0) : found;
+}
+// What wide patches do to the colour of the ground. `lean` is that for land, warm here and cold there. The dust of
+// a body without air is one grey: old lava is dark, and what a young crater threw out is pale.
+vec3 TerrainDust(vec3 at, float width, vec3 lean) {
+	if (TERRAIN_ROUND.w <= 0.0) return lean;
+	int body = TerrainBodyAt(at);
+	vec4 air = TERRAIN_AIR(body);
+	if (air.z < -1.5) return vec3(1.0);
+	if (air.w >= 0.0 || air.z < 0.0) return lean;
+	return vec3(exp2(2.4 * TerrainClimateFound(TerrainUp(at), air, TERRAIN_BODY(body).w, width).y - 1.2));
+}
+// The normal of ground whose picture has its relief. The mesh is as fine near the eye, and in between
+// one goes over into the other. `placeX` and `placeY` are how far the ground goes to the next pixels.
+const float TERRAIN_STEEPEST = 0.75; // `PLANET_PICTURE_STEEPEST`
+vec3 TerrainRelief(vec3 at, vec3 normal, vec3 placeX, vec3 placeY) {
+	if (TERRAIN_ROUND.w <= 0.0) return normal;
+	int body = TerrainBodyAt(at);
+	vec4 air = TERRAIN_AIR(body);
+	if (air.w >= 0.0 || air.z < 0.0) return normal;
+	float texels = sqrt(length(placeX) * length(placeY)) * -air.w / TERRAIN_BODY(body).w;
+	float share = smoothstep(0.05, 0.25, texels);
+	if (share <= 0.0) return normal;
+	// As `PlanetEastOf` has them.
+	vec3 way = TerrainUp(at), east = vec3(way.z, 0.0, -way.x);
+	east = dot(east, east) < 1e-12 ? vec3(1.0, 0.0, 0.0) : normalize(east);
+	vec2 slope = (textureLod(terrainClimates, vec4(way, air.z), log2(max(texels, 1.0))).rb * 255.0 - 128.0) / 127.0 *
+		TERRAIN_STEEPEST;
+	return normalize(mix(normal, normalize(way - east * slope.x - cross(way, east) * slope.y), share));
 }
 #else
 vec3 TerrainClimateFound(vec3 way, vec4 air, float radius, float width);

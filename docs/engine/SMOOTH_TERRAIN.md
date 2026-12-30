@@ -319,6 +319,7 @@ end
 | `Position` | 0, -1000000, 0 | Its middle, in metres from the world's zero. |
 | `Radius` | 1000000 | Metres from its middle to its zero height, 250 to 10000000. |
 | `Relief` | 6000 | Metres the highest land without a map stands over the zero height. At most a fifth of `Radius`. |
+| `Craters` | 0 | How thick craters lie on a body without a map, 0 to 1. See [Moons and asteroids](#moons-and-asteroids). |
 | `Seed` | 1 | Another seed, another ball. |
 | `Map` | empty | The baked map of its land. Empty is a ball of noise. See [below](#a-planet-that-waits-for-its-map) for what it is until the map is there. |
 
@@ -340,6 +341,38 @@ The rest of its properties are about its pull, sea, air and climate. See
   With several bodies each has its own.
 - A planet with a radius under an 8192nd of its distance is not drawn as ground.
 - No planet may reach further than 134217728 voxels from the world's zero along an axis.
+
+### Moons and asteroids
+
+```lua
+--!strict
+local moon = Instance.new("TerrainPlanet")
+moon.Radius = 270000
+moon.Relief = 7000
+moon.Craters = 1
+moon.Gravity = 3.27
+moon.HasAir = false
+moon.HasSea = false
+moon.Position = Vector3.new(0, -270000, 0)
+moon.Parent = workspace.Terrain
+```
+
+With `Craters` over 0 a body without a map is ground that nothing ever washed or blew over. Craters lie
+on it from half its radius across down to some metres. Large ones have a flat floor, a slid wall and a peak,
+and small ones are bowls. Old ones are worn, and young ones break them. 1 is as thick as they lie, and
+0.5 leaves half of them out.
+
+- From 20 km of radius on a body is a ball. Old lava fills some of its lowest land, and a few young
+  craters have rays of dust. A smaller body is a lump, longer one way than the other, and grey all over.
+- Without air the lava is dark and the rays are pale, in any layer. So one grey `TerrainLayer` is enough,
+  and a Terrain without layers makes it by itself. `GetClimateAt` gives a `Rock` of 0 on lava, 0.5 on
+  dust and 1 on fresh dust there, and a `Moisture` of 0.
+- Beside a planet with layers, give the moon a `Temperature` that the planet never has, and a layer of
+  dust with a `MaximumTemperature` over all the others.
+- With air a body keeps its moisture and its climate, and has the craters alone.
+- A height costs about twice as much as one of a baked map.
+- An asteroid of up to 4 km of radius has chunks as fine as ground 2.5 times nearer, as its craters are its
+  whole shape.
 
 ### A planet that waits for its map
 

@@ -20,8 +20,9 @@
 
 namespace engine::scene {
 	namespace {
-		// `HasSea`, `HasAir` and what `LandState` is, as bits of one byte in a file.
-		constexpr uint8_t SEA_BIT = 1, AIR_BIT = 2, AWAITED_BIT = 4, MISSING_BIT = 8;
+		// `HasSea`, `HasAir`, what `LandState` is and whether its `Craters` follow, as bits of one byte in a
+		// file.
+		constexpr uint8_t SEA_BIT = 1, AIR_BIT = 2, AWAITED_BIT = 4, MISSING_BIT = 8, CRATERS_BIT = 16;
 
 		float Within(float value, const std::array<float, 2> &range, float fallback) {
 			return std::isfinite(value) ? std::clamp(value, range[0], range[1]) : fallback;
@@ -54,9 +55,11 @@ namespace engine::scene {
 				writer.WriteUInt8(uint8_t(
 					(planet.HasSea ? SEA_BIT : 0) | (planet.HasAir ? AIR_BIT : 0) |
 					(planet.LandState == PlanetLandState::Awaited ? AWAITED_BIT : 0) |
-					(planet.LandState == PlanetLandState::Missing ? MISSING_BIT : 0)
+					(planet.LandState == PlanetLandState::Missing ? MISSING_BIT : 0) |
+					(planet.Craters != 0.0f ? CRATERS_BIT : 0)
 				));
 				writer.WriteName(planet.Map);
+				if (planet.Craters != 0.0f) writer.WriteFloat(planet.Craters);
 			}
 		}
 
@@ -75,6 +78,7 @@ namespace engine::scene {
 								   : (bits & AWAITED_BIT) != 0 ? PlanetLandState::Awaited
 															   : PlanetLandState::Known;
 				planet.Map = reader.ReadName();
+				if ((bits & CRATERS_BIT) != 0) planet.Craters = reader.ReadFloat();
 				if (reader.Failed()) return;
 				planets[index] = SanitizedPlanet(planet);
 			}
@@ -102,6 +106,7 @@ namespace engine::scene {
 		planet.SeaLevel = std::clamp(Within(planet.SeaLevel, PLANET_SEA, plain.SeaLevel), -most, most);
 		planet.Gravity = Within(planet.Gravity, PLANET_GRAVITY, plain.Gravity);
 		planet.Relief = std::min(Within(planet.Relief, PLANET_RELIEF, plain.Relief), most);
+		planet.Craters = Within(planet.Craters, {0.0f, 1.0f}, plain.Craters);
 		planet.Temperature = Within(planet.Temperature, PLANET_TEMPERATURE, plain.Temperature);
 		planet.LandShare = Within(planet.LandShare, {0.0f, 1.0f}, plain.LandShare);
 		planet.Age = Within(planet.Age, PLANET_AGE, plain.Age);
@@ -118,6 +123,7 @@ namespace engine::scene {
 		key = TerrainMix(key, planet.Seed);
 		key = TerrainMix(key, planet.Plates);
 		key = TerrainMix(key, uint64_t(planet.HasSea) | uint64_t(planet.HasAir) << 1);
+		if (planet.Craters > 0.0f) key = TerrainMix(key, std::bit_cast<uint32_t>(planet.Craters));
 		// The text and not the number of the name, which another run numbers otherwise.
 		for (const char letter : planet.Map.Text())
 			key = TerrainMix(key, uint8_t(letter));
@@ -177,7 +183,7 @@ namespace engine::scene {
 			const auto left = Floats(a), right = Floats(b);
 			for (size_t index = 0; index < left.size(); ++index)
 				if (*left[index] != *right[index]) return *left[index] < *right[index];
-			return a.Seed < b.Seed;
+			return a.Seed != b.Seed ? a.Seed < b.Seed : a.Craters < b.Craters;
 		};
 		store.Each<const TerrainPlanet>([&](ecs::Entity entity, const TerrainPlanet &row) {
 			if (!ShapesTerrain(store, entity, terrain)) return;
@@ -235,6 +241,7 @@ namespace engine::scene {
 		Classes::ClampedProperty<&TerrainPlanet::Relief, PLANET_RELIEF[0], PLANET_RELIEF[1]>(
 			planet, "Relief"
 		);
+		Classes::ClampedProperty<&TerrainPlanet::Craters, 0.0f, 1.0f>(planet, "Craters");
 		Classes::ClampedProperty<&TerrainPlanet::Temperature, PLANET_TEMPERATURE[0], PLANET_TEMPERATURE[1]>(
 			planet, "Temperature"
 		);
@@ -255,6 +262,10 @@ namespace engine::scene {
 			{"Gravity",
 			 "Its pull at Radius in metres per second squared. Falls with the square of the distance."},
 			{"Relief", "Metres of the highest land without a map. At most a fifth of the radius."},
+			{"Craters",
+			 "How thick craters lie on a body without a map, 0 to 1. With any it is the ground of a moon, "
+			 "and "
+			 "a small body is a lump and no ball."},
 			{"Temperature", "Mean degrees Celsius at sea level. The poles are colder and the middle warmer."},
 			{"LandShare", "The share of its surface that a bake makes land, 0 to 1."},
 			{"Age", "For how many million years a bake moves its plates."},
