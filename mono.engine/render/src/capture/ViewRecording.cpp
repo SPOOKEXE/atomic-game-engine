@@ -25,6 +25,7 @@
 #include "water/WaterGpu.hpp"
 
 #include <engine/assets/Builtin.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -764,6 +765,7 @@ namespace engine::render {
 				filter.Rows = all.data();
 				filter.Count = all.size();
 				filter.Key = key;
+				ENGINE_DELTA("render.view.rows.filter");
 				const uint8_t found = InspectDrawable(all, meshHeld);
 				filter.Complete = (found & ROWS_MISS_MESH) == 0;
 				filter.Hiders = (found & ROWS_HIDE_AFAR) != 0;
@@ -793,6 +795,7 @@ namespace engine::render {
 			// Hide distances are per view: each view measures from its own eye.
 			if (filter.Hiders) {
 				ENGINE_PROFILE_CAT("hide by distance", core::ProfileCategory::Render);
+				ENGINE_DELTA("render.view.rows.near");
 				const scene::Viewer afar = Input.VisibilityViewer.Afar();
 				scene::HideByDistance(
 					Prepared.Instances,
@@ -1180,6 +1183,7 @@ namespace engine::render {
 		}
 		if (!source.ObjectLabels.empty()) {
 			ENGINE_PROFILE_CAT("order by label", core::ProfileCategory::Render);
+			ENGINE_DELTA("render.view.order.label");
 			const size_t opaque = std::min<size_t>(Prepared.OpaqueCount, State->DrawOrder.size());
 			scene::OrderByLabel(
 				State->VisibleInstances, std::span<uint32_t>(State->DrawOrder.data(), opaque)
@@ -1187,6 +1191,7 @@ namespace engine::render {
 		}
 		if (source.EyeRig != 0 || !source.EyeHiddenRows.empty()) {
 			ENGINE_PROFILE_CAT("eye body selection", core::ProfileCategory::Portals);
+			ENGINE_DELTA("render.view.eyebody.drop");
 			size_t kept = 0, opaqueKept = 0;
 			for (size_t index = 0; index < State->DrawOrder.size(); ++index) {
 				const uint32_t rowIndex = State->DrawOrder[index];
@@ -1409,6 +1414,7 @@ namespace engine::render {
 		Prepared.PlainOpaque = static_cast<uint32_t>(Prepared.OpaqueCount) - Prepared.SurfaceInCamera;
 		{
 			ENGINE_PROFILE_CAT("group looks", core::ProfileCategory::Render);
+			ENGINE_DELTA("render.view.looks.group");
 			scene::GroupByLook(
 				State->VisibleInstances,
 				std::span<uint32_t>(State->DrawOrder.data(), Prepared.PlainOpaque),
@@ -1862,6 +1868,7 @@ namespace engine::render {
 		// for each slot: a flight sorts and writes thousands of them again otherwise.
 		const bool drawn = Prepared.AcceptedCount > 0 || Prepared.CurrentLighting.WormholeCount > 0;
 		if (drawn && kept.Transparent > 0 && (kept.Eye != Prepared.SceneEye || !changes.Rows.empty())) {
+			ENGINE_DELTA("render.scene.blended.order");
 			scene::OrderSubset(
 				State->SceneInstances, kept.Blended, Prepared.SceneEye, State->BlendedOrder, State->SceneLooks
 			);
@@ -1908,6 +1915,7 @@ namespace engine::render {
 			const bool known =
 				Prepared.InstanceRevision != 0 && inspected.Revision == Prepared.InstanceRevision &&
 				inspected.Rows == source.data() && inspected.Count == rows && inspected.Joints == joints;
+			if (!known) ENGINE_DELTA("render.scene.rows.inspect");
 			State->SceneRangeFlags.assign(known ? 0 : ranges, 0);
 			parallel::Jobs::For(
 				State->SceneRangeFlags.size(),
@@ -1935,6 +1943,7 @@ namespace engine::render {
 			State->WormholeRiderSphereCount = 0;
 			if ((flags & SCENE_ROWS_NEED_CLEARING) != 0 || !riders.empty()) {
 				ENGINE_PROFILE_CAT("copy scene instances", core::ProfileCategory::Render);
+				ENGINE_DELTA("render.scene.rows.copy");
 				State->SceneInstanceRows.resize(rows);
 				parallel::Jobs::For(
 					ranges,
@@ -1988,6 +1997,7 @@ namespace engine::render {
 					.Rows.Observe(rows, own ? Prepared.InstanceRevision : 0, Prepared.AcceptedCount > 0);
 			State->SceneLooks = own ? Facts : nullptr;
 			if (!KeepWorldOrder()) {
+				ENGINE_DELTA_ROWS("render.scene.order", rows.size(), Prepared.SceneRowChanges.Rows.size());
 				State->SceneOrderTarget = std::numeric_limits<size_t>::max();
 				Prepared.Plan = scene::OrderScene(rows, Prepared.SceneEye, State->SceneOrder, &State->Looks);
 				Impl::SceneSlot::SourcePlan &kept = State->SlotAt(Input.TargetSlot).SourceOrdering;

@@ -6,6 +6,7 @@
 #include "resources/ShaderAdmission.hpp"
 
 #include <engine/assets/ContentHash.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/content/TileSets.hpp>
@@ -89,6 +90,7 @@ namespace engine::render {
 				// The bake reads the full vertex format; a packed mesh is drawn live.
 				if (mesh.Packed || mesh.Whole.IndexCount == 0) continue;
 				ENGINE_PROFILE_CAT("surface bake", core::ProfileCategory::Render);
+				ENGINE_DELTA("render.surfaces.bake");
 
 				// Its textures, resolved as a draw would; an array slot reads a layer set.
 				const auto material = [&](const core::Name &name, bool array) -> SDL_GPUTexture * {

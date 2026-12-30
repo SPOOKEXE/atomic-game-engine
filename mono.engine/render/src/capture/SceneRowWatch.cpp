@@ -1,5 +1,6 @@
 #include "capture/SceneRowWatch.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/parallel/Jobs.hpp>
 
@@ -43,6 +44,7 @@ namespace engine::render {
 
 	bool SceneRowWatch::Pair(std::span<const scene::DrawInstance> rows) {
 		ENGINE_PROFILE_CAT("pair scene rows", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.rows.pair");
 		const std::span<const scene::DrawInstance> last = Last;
 		Pairs.resize(rows.size());
 		RowsGone.clear();
@@ -219,6 +221,7 @@ namespace engine::render {
 			Result.PlacedOnly = Result.PlacedOnly && range.PlacedOnly;
 			swapped = swapped || range.Swapped;
 		}
+		ENGINE_DELTA_ROWS("render.rows.watch", rows.size(), ChangedRows.size());
 		Result.Known = true;
 		Result.Rows = ChangedRows;
 		// As many came as went, and all between the two is in another place now.

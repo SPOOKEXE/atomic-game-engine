@@ -20,6 +20,7 @@
 #include "weather/WeatherVortexGpu.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -1592,6 +1593,7 @@ namespace engine::render {
 			// without moving in the other.
 			{
 				ENGINE_PROFILE_CAT("particles.sort", core::ProfileCategory::Particles);
+				ENGINE_DELTA("render.particles.sort");
 				std::stable_sort(
 					ParticleOrder.begin(), ParticleOrder.end(), [batches](uint32_t left, uint32_t right) {
 						const render::ParticleBatch &a = batches[left];
@@ -1729,6 +1731,7 @@ namespace engine::render {
 		// Which batches the device can draw, by their place among them.
 		static thread_local std::vector<uint8_t> drawable;
 		if (refreshResident) {
+			ENGINE_PROFILE_CAT("particles.stage", core::ProfileCategory::Particles);
 			drawable.assign(batches.size(), 0);
 			const auto count = static_cast<uint32_t>(ParticleOrder.size());
 			const uint32_t start = Particles.UpdateFrom < count ? Particles.UpdateFrom : 0;
@@ -2130,6 +2133,7 @@ namespace engine::render {
 				particleWorld.Pool.SimulatedSeconds
 			)) {
 			ENGINE_PROFILE_CAT("particles.draw plan", core::ProfileCategory::Particles);
+			ENGINE_DELTA("render.particles.draws.plan");
 			const graph::Frustum frustum = graph::Frustum::FromViewProjection(viewProjection);
 			const double simulatedSeconds = particleWorld.Pool.SimulatedSeconds;
 			double rebuildAfter = std::numeric_limits<double>::infinity();

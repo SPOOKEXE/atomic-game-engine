@@ -25,6 +25,7 @@
 #include "weather/WeatherFallback.hpp"
 #include "weather/WeatherShadows.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 
@@ -283,6 +284,8 @@ namespace engine::render {
 									State->EnsureInstancePrefixCapacity(prefixBytes);
 		if (dirtyRows > 0) {
 			ENGINE_PROFILE_CAT("stage resident instances", core::ProfileCategory::Render);
+			// arch-waiver delta-name: only rows written since the last upload are walked
+			ENGINE_DELTA_ROWS("render.instances.rows.upload", dirtyRows, dirtyRows);
 			void *mapped = SDL_MapGPUTransferBuffer(State->Device, State->InstanceTransfer, true);
 			if (mapped == nullptr) {
 				ENGINE_ERROR("resident instances: SDL_MapGPUTransferBuffer: {}", SDL_GetError());

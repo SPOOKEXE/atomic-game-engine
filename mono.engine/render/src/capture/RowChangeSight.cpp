@@ -2,6 +2,7 @@
 
 #include "portal/SurfaceCapturePlan.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Cull.hpp>
 
@@ -122,6 +123,7 @@ namespace engine::render {
 			Everything = true;
 		} else {
 			// Too many to compare one by one, but they may all be what they were.
+			ENGINE_DELTA("render.rows.sign");
 			const uint64_t signature = scene::SignatureOf(scene.Rows);
 			Everything = std::exchange(Signature, signature) != signature;
 		}
