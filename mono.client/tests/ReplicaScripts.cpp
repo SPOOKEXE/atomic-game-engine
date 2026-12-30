@@ -644,6 +644,32 @@ TEST_CASE(
 			)
 		);
 
+		// The window starts hidden, and the button in the top left corner shows and
+		// hides it.
+		const Entity hidden = replica.World.FindFirstChild(screen, "Window");
+		const Entity toggle = replica.World.FindFirstChild(screen, "Toggle");
+		REQUIRE(hidden != NULL_ENTITY);
+		REQUIRE(toggle != NULL_ENTITY);
+		const auto shown = [&] { return replica.World.Get<engine::gui::Element>(hidden)->Visible; };
+		const auto press = [&] {
+			REQUIRE(scripts->Run(
+				javascript
+					? "game.GetService('Players').LocalPlayer.FindFirstChild('PlayerGui')"
+					  ".FindFirstChild('Chat').FindFirstChild('Toggle').VirtualLeftClick();\n"
+					: "game:GetService('Players').LocalPlayer.PlayerGui.Chat.Toggle:VirtualLeftClick()\n",
+				"toggle"
+			));
+			replica.Tick();
+		};
+		CHECK_FALSE(shown());
+		CHECK(replica.World.Get<engine::gui::Element>(toggle)->Visible);
+		press();
+		CHECK(shown());
+		press();
+		CHECK_FALSE(shown());
+		press();
+		REQUIRE(shown());
+
 		engine::script::TextChatMessage message;
 		message.Channel = "General";
 		message.SenderName = "Alice";
@@ -693,8 +719,6 @@ TEST_CASE(
 
 		// "/" shows a window the player hid and focuses the entry; what is typed and
 		// submitted is queued for the host.
-		const Entity hidden = replica.World.FindFirstChild(screen, "Window");
-		REQUIRE(hidden != NULL_ENTITY);
 		replica.World.GetMutable<engine::gui::Element>(hidden)->Visible = false;
 		auto *input = replica.World.ResourceMutable<engine::scene::InputState>();
 		REQUIRE(input != nullptr);
@@ -705,7 +729,7 @@ TEST_CASE(
 		const Entity entry = replica.World.FindFirstChild(screen, "Entry", true);
 		REQUIRE(entry != NULL_ENTITY);
 		CHECK(engine::gui::FocusedTextBox(replica.World) == entry);
-		CHECK(replica.World.Get<engine::gui::Element>(hidden)->Visible);
+		CHECK(shown());
 		REQUIRE(scripts->Run(
 			javascript ? "const entry = game.GetService('Players').LocalPlayer.FindFirstChild('PlayerGui')"
 						 ".FindFirstChild('Chat').FindFirstChild('Window').FindFirstChild('Entry');\n"
@@ -734,6 +758,21 @@ TEST_CASE(
 		replica.Tick();
 		CHECK(engine::script::TakeTextChatOutbox(replica.World).empty());
 		CHECK(replica.World.Get<engine::gui::Label>(entry)->Text.empty());
+
+		// Hiding the window while its entry has the keyboard lets go of it.
+		REQUIRE(scripts->Run(
+			javascript
+				? "entry.CaptureFocus();\n"
+				: "game:GetService('Players').LocalPlayer.PlayerGui.Chat.Window.Entry:CaptureFocus()\n",
+			"focus"
+		));
+		replica.Tick();
+		REQUIRE(engine::gui::FocusedTextBox(replica.World) == entry);
+		press();
+		CHECK_FALSE(shown());
+		CHECK(engine::gui::FocusedTextBox(replica.World) == NULL_ENTITY);
+		press();
+		REQUIRE(shown());
 
 		// Markup is shown as it was typed, a long line takes the room it needs,
 		// and the log scrolls to the newest line while keeping the older ones.

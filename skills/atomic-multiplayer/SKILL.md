@@ -42,6 +42,7 @@ the state of bodies they own. Most of the script API looks like Roblox and diffe
 | Who is here | `Players`, `Player` | `MaxPlayers` 50, `RespawnTime` 5 s by default. `CharacterAutoLoads` turns spawning off. |
 | Sides | `Team` under `Teams`, `Player.Team` | A `SpawnLocation` filters by `TeamColor`, matched as a `Color3` with a tolerance. |
 | Text chat | `ChatService`, `ChatChannel`, `ChatMember` | Channels `General` (all write) and `System` (server writes). No `TextChatService` script API. |
+| Chat window | `PlayerGui.Chat` | Starts hidden. The button in the top left, Tab or "/" shows it. `Enabled = false` takes the window and the button away. |
 | Server line | `ChatChannel:DisplaySystemMessage` | `SendAsync` is for clients only and answers a status string. |
 | Moderate | `ChatMember.Muted`, `CanSend`, `ChatChannel.ReadOnly`, `AutoJoin` | Checked on the server. No hosted filter, block or report. |
 

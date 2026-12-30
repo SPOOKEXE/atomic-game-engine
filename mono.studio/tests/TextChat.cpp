@@ -1,5 +1,6 @@
 #include <engine/game/Game.hpp>
 #include <engine/gui/Compile.hpp>
+#include <engine/gui/Components.hpp>
 #include <engine/gui/Layout.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -106,12 +107,17 @@ namespace {
 				CHECK(delivered(store) == expected);
 
 				// The play viewport compiles this replica's PlayerGui, where the
-				// default chat window shows both lines as text.
+				// default chat window shows both lines as text once it is open.
 				gui::CompileRequest request;
 				request.Display.Width = 800.0f;
 				request.Display.Height = 600.0f;
 				request.ScreenGuis = gui::ScreenGuiSource::PlayerGui;
 				request.Viewer = store.Resource<scene::LocalPlayer>()->Instance;
+				const ecs::Entity chat =
+					store.FindFirstChild(store.FindFirstChild(request.Viewer, "PlayerGui"), "Chat");
+				const ecs::Entity window = store.FindFirstChild(chat, "Window");
+				REQUIRE(window != ecs::NULL_ENTITY);
+				store.GetMutable<gui::Element>(window)->Visible = true;
 				gui::Layout(store, request.Display);
 				gui::Compiled list;
 				list.Rebuild(store, request);

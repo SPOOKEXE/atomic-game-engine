@@ -70,8 +70,9 @@ PlayerModule:ToggleChat()   -- shows or hides the default chat window
 The `ToggleChat` [input action](../../engine/INPUT_ACTIONS.md) (Tab until a game's map or
 a player says otherwise) calls `ToggleChat()`. It flips `PlayerGui.Chat.Window.Visible`
 and leaves `PlayerGui.Chat.Enabled` to the game, so a chat the game turned off stays
-off. Tab does nothing while a text box has the keyboard. "/" shows a hidden window
-again and focuses its entry.
+off. The window starts hidden. The button in the top left corner of the screen flips the
+same property. Tab does nothing while a text box has the keyboard. "/" shows a hidden
+window and focuses its entry.
 
 `GetCameras():SetEnabled(false)` unbinds the camera step;
 `GetControls():Disable()` stops writing intent (the character reads neutral).
