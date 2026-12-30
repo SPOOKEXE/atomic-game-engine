@@ -19,11 +19,11 @@ lake.Parent = workspace
 
 | `Shape` | What it is |
 |---|---|
-| `Ocean` | Everywhere at the height of `Position`. `Size.Y` is its depth. It has waves to 4 km from the eye and is flat from there to the horizon. |
+| `Ocean` | Everywhere at the height of `Position`. `Size.Y` is its depth. It has waves to 4 km from the eye and is flat from there to the horizon. In a world with a `TerrainPlanet` it speaks for the seas of planets instead. |
 | `Rectangle`, `Ellipse` | `Size.X` by `Size.Z`, turned with the body about Y. |
 | `Box` | A block of water with sides and a bottom, `Size` all round its middle, for a tank or water in the air. A `WaterVolume` begins as one, small and still. |
 | `River` | A channel through its `WaterPoint` children, in child order. |
-| `Terrain` | Every river and pond of the ground, where `Terrain.RiverCatchment` dug beds for them, and all water that was painted there. See Rivers and Painted water. |
+| `Terrain` | Every river and pond of the ground, where `Terrain.RiverCatchment` dug beds for them, and all water that was painted there. See Rivers and Painted water. On a planet, its lakes. |
 | `Simulated` | A box of water that runs where the ground lets it. See below. |
 
 Make the shape a little bigger than the hollow it stands in. The ground then cuts the shore, and the edge of the shape
@@ -206,7 +206,32 @@ the drag, and `Enabled = false` lets water pass through it.
 A part with a `SurfaceWetness` gets wet where it goes in. A `PhysicalParticleField` whose particles die on what they hit
 dies on water too. Any other floats and is carried along, on the level without waves.
 
+## Round a planet
+
+A `TerrainPlanet` with `HasSea` has a sea at its `SeaLevel` with no `WaterBody` at all, and each lake of its `Map` has
+water at its own level. To say how they look and move, add a `WaterBody` without a size:
+
+```lua
+local sea = Instance.new("WaterBody")
+sea.Shape = Enum.WaterShape.Ocean -- its sea. Enum.WaterShape.Terrain is its lakes
+sea.WaveModel = Enum.WaterWaveModel.WindSea
+sea.WindSpeed = 12
+sea.Parent = planet
+```
+
+One under a planet is for that planet, and any other is for all planets without one of their own. `Position` and `Size`
+do nothing there. `Level` goes on top of `SeaLevel`.
+
+- Up is away from the middle of the planet. What floats, what gets wet, `GetWaterAt` and `GetSurfaceAt` go by that on
+  every side, and `Normal` is a way in the world, not one over a level sea.
+- Each wave runs round the ball from one point to the point opposite. It has no seam. Near those two points it dies down,
+  and as each wave has two of its own, no place is without waves.
+- Near the eye the sea is a surface with waves. From 1500 m off, or 0.15 of the radius on a small planet, it is found
+  behind each pixel, up to space.
+- A lake whose level is not over the sea is a bay of the sea.
+
 ## Levels
+
 
 With `DynamicLevel` on, `Level` follows the rain on the body and on `Catchment` square metres of land round it, `Inflow`
 less `Evaporation`, and any `WaterSource` standing over it. It stays between `LowestLevel` and `OverflowLevel`, and what
@@ -381,3 +406,7 @@ An island or a wall gives no shelter. The wind blows as hard behind it, and ther
 
 A surface has one height over any place, so waves do not curl over. Blocks of water and painted water may hang over each other
 and over a lake. Characters do not swim.
+
+Round a planet `ShoreWaves` does nothing, so waves do not break on its coasts. Rays of traced light do not find its sea or
+lakes: they are drawn on the screen as without rays. At most 96 of its lakes are drawn at a time, the widest in the picture
+first.

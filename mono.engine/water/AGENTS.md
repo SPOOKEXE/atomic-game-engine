@@ -32,6 +32,19 @@ guide.
 - The sum of slopes stays under one. Past it the surface folds and the height over
   a place has more than one answer.
 
+## Round a planet
+
+- `RoundWaveAt` and `RoundWaveAtPlace` in `engine-water-round.glsl` are one function in two languages, and
+  `engine.render.water-round-gpu` compares them. Waves are added in the level frame of a place with `EvaluateWaves` or
+  `WaterWaves`. Refuse a third sum.
+- A wave runs from one point of the ball to its opposite, and `RoundWaveRise` leans the axes apart. With all of them level
+  the sea of the equator was furrows. `RoundWaveShare` ends a wave near its two points, where its way has no answer.
+- The way round is counted in doubles from the top of the ball. Refuse a float there: its last bit is half a metre of the
+  Earth.
+- `RoundWater` holds what a sea or lake is, and `LevelAt` lays it as level water under one place. Buoyancy, wetness and
+  queries work in that frame. Refuse a second buoyancy for balls.
+- A lake at or under the level of the sea is a bay of it: ask `Ball::LakeOver` and not `LakeAt`.
+
 ## Shores
 
 - `EvaluateShore` and `WaterShoreWaves` in `engine-water-shore.glsl` are one function in

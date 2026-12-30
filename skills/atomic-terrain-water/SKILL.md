@@ -109,6 +109,9 @@ feet, solid round each viewer, and dug and built on with the same brushes on eve
   `just planet-bake --side 2048 --radius 1000000 --seed 7 --output x.planet`, then ship it in a
   demo's `assets/planet` or publish it. Give the planet the `Radius` it was baked
   with: the heights of a map are metres and do not grow with another radius.
+- `HasSea` gives a sea at `SeaLevel`, and a `Map` its lakes, with no `WaterBody`. A `WaterBody` of
+  shape `Ocean` (sea) or `Terrain` (lakes) under the planet sets look and waves; `Position` and
+  `Size` do nothing. No breakers, no swimming.
 - `ReadHeights` gives zeros on a planet. A layer's heights and slopes count from the planet.
 - The origin follows the players. Keep places as `WorldStreamingService:ToAbsolute` tables, or
   add the shift of `OriginMoved`.
