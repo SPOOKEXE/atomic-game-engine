@@ -649,7 +649,7 @@ namespace engine::vegetation {
 
 	std::optional<SpeciesRecipe>
 	InventSpecies(uint64_t seed, std::string_view biome, uint32_t number, float strangeness) {
-		const auto *climate = std::ranges::find(CLIMATES, biome, &Climate::Name);
+		const auto climate = std::ranges::find(CLIMATES, biome, &Climate::Name);
 		if (climate == CLIMATES.end()) return std::nullopt;
 		strangeness = strangeness >= 0.0f ? std::min(strangeness, 1.0f) : 0.0f;
 		const World world(seed);
