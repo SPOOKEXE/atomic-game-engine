@@ -118,6 +118,7 @@ namespace {
 
 		Chamber() : Stage(EXTENT, EXTENT) {
 			Use(Raster());
+			View.ContentOwner = core::Name("chamber");
 			View.Lighting.Direction = core::Vector3{0, -0.55f, -0.83f};
 			View.Lighting.Direct = {4, 4, 4};
 			View.Lighting.Ambient = {0.4f, 0.45f, 0.5f};
@@ -150,7 +151,8 @@ namespace {
 				++calls;
 			INFO(calls << " calls for " << bake.Probes() << " probes, " << bake.Buried() << " buried");
 			REQUIRE(bake.Phase() == ProbeBakePhase::Done);
-			REQUIRE(Fixture.Render.AddTexture(core::Name(name), bake.Picture()));
+			// As a client keeps what it was sent: by the world it came for.
+			REQUIRE(Fixture.Render.AddTexture(core::Name(name), bake.Picture(), View.ContentOwner));
 			return bake.Picture();
 		}
 

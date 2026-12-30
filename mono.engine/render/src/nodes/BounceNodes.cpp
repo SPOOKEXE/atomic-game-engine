@@ -124,7 +124,7 @@ namespace engine::render {
 			size_t count = 0;
 			for (size_t index = 0; index < state.LightProbeCount; ++index) {
 				const scene::LightProbeState &probes = state.LightProbes[index];
-				SDL_GPUTexture *const picture = state.Textures.Find(probes.Baked);
+				SDL_GPUTexture *const picture = state.Textures.Find(probes.Baked, state.ActiveContentOwner);
 				if (picture != nullptr) found[count++] = {index, Away(probes, eye), picture};
 			}
 			if (count > MOST_VOLUMES) {
@@ -265,7 +265,7 @@ namespace engine::render {
 			State->LightProbes.begin(),
 			State->LightProbes.begin() + std::ptrdiff_t(State->LightProbeCount),
 			[this](const scene::LightProbeState &probes) {
-				return State->Textures.Find(probes.Baked) != nullptr;
+				return State->Textures.Find(probes.Baked, State->ActiveContentOwner) != nullptr;
 			}
 		);
 	}
