@@ -33,8 +33,9 @@ local Pigeon: Kinds.Species = {
 		PatternSize = 0.015,
 		PatternColour = c(0.10, 0.115, 0.140),
 		Roughness = 0.62,
-		Marks = function(p: Vector3, _out: Vector3, part: string): number
-			return if part == "Leg" then 0 elseif part == "Body" then (if p.Z < -0.10 then 0 else 0.22) else 0.6
+		Marks = function(_p: Vector3, _out: Vector3, part: string): number
+			-- The small feathers of the body are too fine to see one by one.
+			return if part == "Wing" or part == "Tail" then 0.6 else 0
 		end,
 		Paint = function(p: Vector3, out: Vector3, part: string): Color3
 			local slate, dark, white = c(0.215, 0.250, 0.305), c(0.030, 0.032, 0.038), c(0.68, 0.69, 0.70)
@@ -63,7 +64,7 @@ local Pigeon: Kinds.Species = {
 			colour = colour:Lerp(c(0.44, 0.40, 0.42), soft(-0.45, -0.85, out.Y) * soft(-0.05, 0.02, p.Z))
 			local side = soft(0.35, 0.75, math.abs(out.X))
 			colour = colour:Lerp(c(0.10, 0.20, 0.14), soft(-0.122, -0.112, p.Z) * soft(-0.092, -0.100, p.Z) * soft(0.2, 0.7, out.Z + side * 0.5) * 0.6)
-			return colour:Lerp(white, soft(0.021, 0.012, Tones.Far(p, 0.030, 0.160, -0.090)) * side)
+			return colour:Lerp(white, soft(0.016, 0.007, Tones.Far(p, 0.030, 0.160, -0.090)) * side)
 		end,
 	},
 	Build = function(body: any)

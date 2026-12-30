@@ -3,7 +3,7 @@
 -- body and lies up along the back in an S, its ears have tufts, its belly is white.
 
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
-local Fur = require(script.Parent.Fur)
+local Fur = require(script.Parent.Parent.PlanetLife.Fur)
 local Tones = require(script.Parent.Tones)
 
 local c, soft, uneven = Color3.new, Tones.Soft, Tones.Uneven

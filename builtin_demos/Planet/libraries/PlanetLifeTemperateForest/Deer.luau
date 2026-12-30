@@ -3,7 +3,7 @@
 -- the trunk is long, legs longer than the chest is deep, and a cream rump that shows as they run.
 
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
-local Fur = require(script.Parent.Fur)
+local Fur = require(script.Parent.Parent.PlanetLife.Fur)
 local Tones = require(script.Parent.Tones)
 
 local c, soft, uneven, times, far = Color3.new, Tones.Soft, Tones.Uneven, Tones.Times, Tones.Far
@@ -136,7 +136,7 @@ local Deer: Kinds.Species = {
 			{ 0.405, -0.450, 0.030, 0.036, 0.030, 0.104 },
 			{ 0.270, -0.436, 0.0185, 0.020, 0.023, 0.102 },
 			{ 0.125, -0.428, 0.0225, 0.022, 0.029, 0.100 },
-			{ 0.060, -0.455, 0.0200, 0.025, 0.022, 0.100 },
+			{ 0.058, -0.472, 0.0210, 0.030, 0.024, 0.100 },
 			{ 0.000, -0.476, 0.0300, 0.045, 0.030, 0.100 },
 		} })
 		body.Legs({ Front = false, Knee = 5, Ankle = 7, Rows = {
@@ -147,7 +147,7 @@ local Deer: Kinds.Species = {
 			{ 0.480, 0.618, 0.030, 0.035, 0.038, 0.110 },
 			{ 0.300, 0.596, 0.0205, 0.022, 0.026, 0.107 },
 			{ 0.125, 0.578, 0.0235, 0.022, 0.030, 0.105 },
-			{ 0.060, 0.550, 0.0200, 0.025, 0.022, 0.105 },
+			{ 0.058, 0.532, 0.0210, 0.030, 0.024, 0.105 },
 			{ 0.000, 0.528, 0.0300, 0.045, 0.030, 0.105 },
 		} })
 		body.Tail({ Sway = 0.4, Lift = 1.6, Rows = {
@@ -159,7 +159,7 @@ local Deer: Kinds.Species = {
 		body.Eyes({ At = HEAD + Vector3.new(0.0600, 1.672, -1.000), Radius = 0.0205 })
 
 		-- Short hair laid back over trunk and haunches, and the long mane of a stag.
-		Fur.Cover(body, rows, { Many = { if stag then 80 else 640, 0, 0 }, From = if stag then 9.6 else 6.6, To = 15.1, Low = -0.75, High = 1, Long = 0.10, Wide = 0.030, Lift = 0.005, Out = 0.006, Fall = 0.35, Seed = 21 })
+		Fur.Cover(body, rows, { Many = { if stag then 66 else 640, 0, 0 }, From = if stag then 9.6 else 6.6, To = 15.1, Low = -0.75, High = 1, Long = 0.10, Wide = 0.030, Lift = 0.005, Out = 0.006, Fall = 0.35, Seed = 21 })
 		if not stag then
 			return
 		end

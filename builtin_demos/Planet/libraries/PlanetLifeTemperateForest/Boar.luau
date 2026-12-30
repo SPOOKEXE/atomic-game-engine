@@ -3,7 +3,7 @@
 -- and rust-coloured young with cream stripes from neck to tail.
 
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
-local Fur = require(script.Parent.Fur)
+local Fur = require(script.Parent.Parent.PlanetLife.Fur)
 local Tones = require(script.Parent.Tones)
 
 local c, soft, uneven, times, far = Color3.new, Tones.Soft, Tones.Uneven, Tones.Times, Tones.Far
@@ -61,10 +61,10 @@ local Boar: Kinds.Species = {
 			colour = colour:Lerp(if young then c(0.30, 0.21, 0.13) else dark, soft(-0.3, -0.8, out.Y) * 0.7)
 			if young then
 				-- Three cream stripes on each flank, by the height round the trunk.
-				local round = math.asin(math.clamp(out.Y, -1, 1))
-				local wave = math.sin(round * 6.4 - 0.5 + 0.35 * math.noise(p.Z * 6, p.Y * 3))
-				local lies = soft(-0.46, -0.34, p.Z) * soft(0.60, 0.50, p.Z) * soft(-0.75, -0.45, round) * soft(1.52, 1.35, round)
-				colour = colour:Lerp(c(0.46, 0.33, 0.18), soft(0.25, 0.85, wave) * lies * 0.85)
+				local round = math.atan2((p.Y - 0.64) * 0.85, math.abs(p.X))
+				local wave = math.sin(round * 7.4 + 0.46 + 0.35 * math.noise(p.Z * 6, p.Y * 3))
+				local lies = soft(-0.46, -0.34, p.Z) * soft(0.60, 0.50, p.Z) * soft(-1.1, -0.8, round) * soft(1.5, 1.3, round)
+				colour = colour:Lerp(c(0.42, 0.30, 0.165), soft(0.4, 0.95, wave) * lies * 0.9)
 				colour = colour:Lerp(times(dark, 0.7), soft(0.0, -0.8, wave) * lies * 0.6)
 			end
 			if p.Z < -0.5 then
@@ -108,7 +108,7 @@ local Boar: Kinds.Species = {
 				table.remove(rows, index)
 			end
 		end
-		body.Spine({ Rows = rows, Head = if young then 6 else 7, Neck = if young then 8 else 9, Pivot = { 0.60, -0.20 }, Sides = if young then ({ 24, 14, 5 })[level] elseif level == 1 then 12 else nil })
+		body.Spine({ Rows = rows, Head = if young then 6 else 7, Neck = if young then 8 else 9, Pivot = { 0.60, -0.20 }, Sides = if young then ({ 26, 14, 5 })[level] elseif level == 1 then 12 else nil })
 		-- The legs of the young are longer for their size.
 		body.Legs({ Front = true, Knee = 4, Ankle = 6, Rows = {
 			{ 0.690, -0.200, 0.045, 0.145, 0.140, 0.092 },
@@ -117,7 +117,7 @@ local Boar: Kinds.Species = {
 			{ 0.250, -0.266, 0.027, 0.032, 0.030, 0.102 },
 			{ 0.150, -0.256, 0.0195, 0.022, 0.024, 0.100 },
 			{ 0.075, -0.250, 0.0220, 0.022, 0.028, 0.098 },
-			{ 0.036, -0.268, 0.0210, 0.026, 0.023, 0.098 },
+			{ 0.034, -0.280, 0.0210, 0.026, 0.023, 0.098 },
 			{ 0.000, -0.282, 0.0260, 0.036, 0.026, 0.098 },
 		} })
 		body.Legs({ Front = false, Knee = 5, Ankle = 7, Rows = {
@@ -128,7 +128,7 @@ local Boar: Kinds.Species = {
 			{ 0.245, 0.447, 0.025, 0.030, 0.033, 0.100 },
 			{ 0.150, 0.430, 0.0195, 0.022, 0.025, 0.098 },
 			{ 0.072, 0.420, 0.0220, 0.022, 0.028, 0.097 },
-			{ 0.034, 0.404, 0.0210, 0.026, 0.023, 0.097 },
+			{ 0.034, 0.394, 0.0210, 0.026, 0.023, 0.097 },
 			{ 0.000, 0.392, 0.0260, 0.036, 0.026, 0.097 },
 		} })
 		body.Tail({ Sway = 0.9, Lift = 1.8, Rows = {
@@ -141,8 +141,7 @@ local Boar: Kinds.Species = {
 		body.Ears({ Foot = Vector3.new(0.072, 0.735, -0.545), Tip = Vector3.new(0.135, 0.865, -0.510), Wide = 0.046 })
 		body.Eyes({ At = Vector3.new(0.0730, 0.640, -0.655), Radius = 0.0125 })
 		if young then
-			-- Their coat is short, and locks would blur the stripes.
-			Fur.Cover(body, rows, { Many = { 90, 0, 0 }, From = 6, To = 11.3, Low = -0.6, High = 1, Long = 0.060, Wide = 0.020, Lift = 0.006, Fall = 0.2, Seed = 4 })
+			-- Their coat is short and smooth, and locks would blur the stripes.
 			return
 		end
 		Fur.Cover(body, rows, { Many = { 410, 110, 0 }, From = 6.6, To = 14.2, Low = -0.85, High = 0.9, Long = 0.125, Wide = 0.024, Lift = 0.016, Out = 0.006, Fall = 0.30, Seed = 11 })

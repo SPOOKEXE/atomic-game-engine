@@ -3,7 +3,7 @@
 -- body and as thick as the belly, with a white end.
 
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
-local Fur = require(script.Parent.Fur)
+local Fur = require(script.Parent.Parent.PlanetLife.Fur)
 local Tones = require(script.Parent.Tones)
 
 local c, soft, uneven, times, far = Color3.new, Tones.Soft, Tones.Uneven, Tones.Times, Tones.Far
