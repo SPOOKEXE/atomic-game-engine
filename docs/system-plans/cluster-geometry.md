@@ -68,7 +68,7 @@ Paths are in `mono.engine`.
 | K1 | mesh table | `render/include/engine/render/resources/MeshTable.hpp:286`, `MeshTable.hpp:292` | one buffer pair, at most 16 M vertices and 64 M indices, host copy kept | dense meshes leave it |
 | K2 | pieces of 64 triangles in file order, with a box, none for bending or morphing meshes | `render/src/resources/MeshTable.cpp:72`, `MeshTable.cpp:104` | culling inside a mesh | goes |
 | K3 | levels | `scene/include/engine/scene/lod/LevelOfDetail.hpp:70`, properties `AutoLodEnabled`, `CustomLodLevels` | see above | small meshes only |
-| K4 | choice on the card | `render/src/resources/LodSelection.hpp:236`, `resources/shaders/lod-select.comp` | tests the view only. It reads **no depth**, though the module's guide says so | goes |
+| K4 | choice on the card | `render/src/resources/LodSelection.hpp:236`, `resources/shaders/lod-select.comp` | tests the view only. It reads **no depth**, though the module's guide says it does | goes |
 | K5 | simplifier | `assets/src/MeshDecimate.cpp`, used by `assetc`, `AutomaticMeshLod.cpp`, `ProxyMesh.cpp` | 1 M to 0.5 M in 4.9 s, to 0.125 M in 10.7 s of CPU `[M]` | S8 |
 | K6 | rays | `render/src/raytrace/RayMesh.cpp:151`, `render/src/raytrace/RayScene.cpp:656` | corners merged on a grid, from host vertices. Bending meshes whole. At most 1,048,576 triangles | takes a cut |
 | K7 | sun map | `render/src/nodes/CasterShapes.cpp` | own coarse casters. Meshes with levels draw their finest | asks for a cut |
