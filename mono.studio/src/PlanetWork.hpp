@@ -69,6 +69,9 @@ namespace studio {
 		PlanetWork(const PlanetWork &) = delete;
 		PlanetWork &operator=(const PlanetWork &) = delete;
 
+		// As in `PlanetBakeOptions`. Set while nothing runs.
+		uint32_t Samples = 0;
+
 		// Each answers false while something runs.
 		//@{
 		// A globe of a body as it is, with its map or without one.

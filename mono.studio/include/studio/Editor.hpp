@@ -1142,6 +1142,7 @@ namespace studio {
 		friend struct VegetationPanelProbe;
 		friend struct StrandEditorProbe;
 		friend struct BiomeEditorProbe;
+		friend struct PlanetPanelProbe;
 		friend struct StreamingPanelProbe;
 		friend struct FactoryPluginProbe;
 		friend struct RobloxImportProbe;
@@ -1674,9 +1675,8 @@ namespace studio {
 		void LandPlanet();
 		//@}
 		// Gives a planet's map to every open world and those to come, or takes it away with null.
-		void KeepPlanetMap(
-			engine::core::Name content, const std::shared_ptr<const engine::scene::PlanetMap> &map
-		);
+		void
+		KeepPlanetMap(engine::core::Name content, const std::shared_ptr<const engine::scene::PlanetMap> &map);
 		// Chooses the focused viewport's preview locale from `locales` or by name.
 		// Answers whether it changed.
 		bool DrawLocalePicker(const char *label, const std::vector<std::string> &locales);

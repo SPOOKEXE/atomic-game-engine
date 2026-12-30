@@ -142,6 +142,7 @@ namespace studio {
 	) {
 		PlanetBakeOptions options;
 		options.Side = side;
+		options.Samples = Samples;
 		options.KeepLayers = true;
 		options.Stop = &Stop;
 		options.Progress = [this, from, to](PlanetBakeStep step, float share) {
