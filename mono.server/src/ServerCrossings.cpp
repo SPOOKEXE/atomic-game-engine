@@ -4,6 +4,7 @@
 #include "CellInterest.hpp"
 #include "ShardClients.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -109,6 +110,7 @@ namespace server {
 		ENGINE_PROFILE_CAT("Server::PumpShardClients", core::ProfileCategory::Network);
 		ReceiveShardRoutes(nowSeconds);
 
+		ENGINE_DELTA("server.shards.clients.pump");
 		std::vector<uint32_t> gone;
 		std::vector<ecs::Entity> abandoned;
 		Worlds().Enter(PrimaryWorld, [&](ecs::Store &store) {

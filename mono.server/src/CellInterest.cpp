@@ -1,5 +1,6 @@
 #include "CellInterest.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -113,6 +114,7 @@ namespace server {
 
 	void CellInterest::Regroup(const Store &store) {
 		ENGINE_PROFILE_CAT("Server::GroupCells", engine::core::ProfileCategory::Network);
+		ENGINE_DELTA("server.cells.rows.group");
 		Space = Regions.Space;
 		Exceptions = engine::scene::StreamingExceptionsOf(store);
 		Subtrees.clear();
@@ -138,6 +140,7 @@ namespace server {
 
 	void CellInterest::FollowTree(Store &store) {
 		ENGINE_PROFILE_CAT("Server::FollowTree", engine::core::ProfileCategory::Network);
+		if (!Changed.empty()) ENGINE_DELTA("server.cells.tree.follow");
 		for (const Entity instance : Changed) {
 			if (instance == Taken.Workspace) continue;
 			const auto before = Spatial.GroupOf(instance);
@@ -275,6 +278,7 @@ namespace server {
 			return;
 		}
 		ENGINE_PROFILE_CAT("Server::PrepareCells", engine::core::ProfileCategory::Network);
+		ENGINE_DELTA("server.cells.viewers.observe");
 		const uint32_t refused = Regions.Refused;
 		Regions = engine::scene::StreamingRegionsOf(store);
 		if (Regions.Refused > refused)

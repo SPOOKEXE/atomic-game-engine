@@ -2951,6 +2951,7 @@ namespace server {
 			*Visibility = {};
 			return;
 		}
+		ENGINE_DELTA("server.visibility.survey");
 		(void)engine::scene::RefreshClientVisibility(store, *Visibility);
 	}
 
