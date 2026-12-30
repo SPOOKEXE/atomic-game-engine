@@ -542,8 +542,9 @@ local function showAnimal(name: string, metres: number): boolean
 		local way = side * math.cos(turn) + ahead * math.sin(turn)
 		local from = place + way * metres
 		local foot = ground:FindGround(from + up * 40, up * -140)
-		if foot ~= nil and (wet or workspace:GetWaterAt(foot + up * 0.05) == nil) then
-			local at = if wet then from + up * math.max((foot - from):Dot(up) + 0.5, 0.1) else foot + up * low
+		if wet or foot ~= nil and workspace:GetWaterAt(foot + up * 0.05) == nil then
+			-- Under water level with it, and never in the bed.
+			local at = if not wet then (foot :: Vector3) + up * low elseif foot ~= nil then from + up * math.max((foot - from):Dot(up) + 0.5, 0.1) else from
 			-- Open ground between, the sun behind the eye, and a side view rather than a tail.
 			local worth = way:Dot(PlanetFlight.Sunward) * 1.2 + math.abs(math.cos(turn)) * 0.6 + math.sin(turn) * 0.3
 			local line = aim - at

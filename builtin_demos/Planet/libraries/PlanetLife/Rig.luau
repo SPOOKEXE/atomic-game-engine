@@ -33,7 +33,7 @@ end
 function Rig.Stride(stride: { number }, gait: number): number
 	local walk, trot, run = stride[1], stride[2], stride[3]
 	if gait <= 0.6 then
-		return walk * (0.5 + 0.5 * math.max((gait - 0.4) / 0.2, 0))
+		return walk * (0.8 + 0.2 * math.max((gait - 0.4) / 0.2, 0))
 	elseif gait <= 0.8 then
 		return walk + (trot - walk) * (gait - 0.6) / 0.2
 	end
@@ -74,7 +74,7 @@ void Vertex(inout VertexInput v) {
 	bool bird = rig > 0.5 && rig < 1.5;
 	float flies = bird ? smoothstep(0.62, 0.7, go) : 0.0, glides = bird ? c : 0.0;
 	if (bird) c = 0.0;
-	float metres = mix(mix(stride.x * (0.5 + 0.5 * a), stride.y, b), stride.z, c), round_ = 6.2831853 * turn;
+	float metres = mix(mix(stride.x * (0.8 + 0.2 * a), stride.y, b), stride.z, c), round_ = 6.2831853 * turn;
 
 	if (rig < 1.5) {
 		// How far down the head is: a bird pecks, and looks up a little in between.

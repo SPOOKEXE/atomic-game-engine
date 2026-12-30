@@ -39,6 +39,8 @@ export type Member = {
 	-- What is drawn: the place, round the trunks and on the ground, and how the ground rises there along x and z.
 	PX: number, PY: number, PZ: number, SX: number, SZ: number,
 	Level: number,
+	-- How much its own place is higher than the shared grid says, how much that should be, and when it was last asked for.
+	Off: number, Wants: number, Asked: number,
 }
 
 export type Herd = {
@@ -600,7 +602,7 @@ function Herds.New(home: Cells.Home, land: Land.Land): Herd?
 			Leg = 0, AX = 0, AZ = 0, BX = 0, BZ = 0, CX = 0, CZ = 0, DX = 0, DZ = 0,
 			Length = 0, Starts = 0, Lasts = 0, Flies = false,
 			Free = false, Runs = 0, Away = 0, High = 0, Placed = false,
-			PX = 0, PY = 0, PZ = 0, SX = 0, SZ = 0, Level = 0,
+			PX = 0, PY = 0, PZ = 0, SX = 0, SZ = 0, Level = 0, Off = 0, Wants = 0, Asked = 0,
 		}
 	end
 	return herd

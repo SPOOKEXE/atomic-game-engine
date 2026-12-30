@@ -34,6 +34,8 @@ local MESHES, MOST = 32, 200
 local CEILING = 3000
 -- Probes of the ground in one frame before no more groups are laid out.
 local PROBES = 40
+-- Metres to the eye within which each animal feels the ground under itself.
+local NEAR = 45
 
 -- The kinds of a library beside this one, or none where it is missing or broken.
 local function kindsOf(library: string): { Species }
@@ -450,7 +452,7 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 			water = workspace:GetWaterAt(above)
 			place = if water ~= nil then planet:PointAt(home.Latitude, home.Longitude, planet.SeaLevel) else nil
 			local need = species.Water :: any
-			local sea = water ~= nil and (water :: WaterSample).Body.ClassName == "WaterBody" and ((water :: WaterSample).Body :: WaterBody).Shape == Enum.WaterShape.Ocean
+			local sea = water ~= nil and math.abs((water :: WaterSample).RestHeight - planet.SeaLevel) < 0.3
 			if water == nil or need.Salt and not sea or need.Fresh and sea then
 				return false
 			end
@@ -523,6 +525,24 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 		scannedX = math.huge
 	end
 
+	-- The shared grid is too coarse for a bump under the feet. An animal near the eye asks for its own place now and then.
+	local function feel(land: Land.Land, one: Herds.Member, clock: number, delta: number, square: number)
+		if one.High > 0 then
+			one.Off, one.Wants = 0, 0
+			return
+		end
+		one.PY += one.Off
+		if delta == 0 or square < NEAR * NEAR and clock > one.Asked then
+			one.Asked = clock + 0.2
+			Land.Probes += 1
+			local far = ground:GetDistance(land.Middle + land.Right * one.PX + land.Up * one.PY + land.Back * one.PZ) :: number?
+			one.Wants = one.Off - math.clamp(far or 0, -0.4, 0.4)
+		end
+		local on = (one.Wants - one.Off) * (if delta == 0 then 1 else math.min(8 * delta, 1))
+		one.Off += on
+		one.PY += on
+	end
+
 	local function step(clock: number, delta: number, eye: Vector3, limit: number)
 		Land.Probes = 0
 		if planet:GetClimateAt(eye) == nil then
@@ -572,10 +592,14 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 			local dx, dz = eyeX - herd.OX, eyeZ - herd.OZ
 			local ex, ey, ez = dx * herd.Cos + dz * herd.Sin, eyeY - herd.OY, dz * herd.Cos - dx * herd.Sin
 			local long = species.Length * species.Size[2]
+			local walks = species.Way == "Herd" or species.Way == "Flock"
 			-- Steps down in detail by how large it looks. Those that are there keep theirs a little longer.
 			local nearBy, farOff = math.clamp(long * 14, 6, 45), math.clamp(long * 32, 14, 70)
 			for _, one in herd.Members do
 				Herds.Move(herd, one, clock, delta, if life.Calm then 1e6 else ex, ey, ez)
+				if walks then
+					feel(land, one, clock, delta, (one.PX - ex) ^ 2 + (one.PZ - ez) ^ 2)
+				end
 				local ox, oy, oz = one.PX - ex, one.PY - ey, one.PZ - ez
 				local far = math.sqrt(ox * ox + oy * oy + oz * oz)
 				if far > species.Reach then
