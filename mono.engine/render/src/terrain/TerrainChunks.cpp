@@ -703,7 +703,9 @@ namespace engine::render {
 
 	void TerrainChunks::Glide(const Request &request) {
 		const uint64_t now = core::Clock::Nanoseconds();
-		const double passed = std::min(double(now - std::exchange(LastAt, now)) * 1.0e-9, 0.1);
+		const double since = double(now - std::exchange(LastAt, now)) * 1.0e-9;
+		// A long frame does not make up for the picture nobody saw.
+		const double passed = std::min(since, 0.1);
 		const std::array<double, 3> before = std::exchange(LastEye, request.Eye);
 		Asks = request.Detail;
 		if (before != request.Eye) MovedAt = now;
@@ -719,8 +721,8 @@ namespace engine::render {
 		// sooner, in which it halves, and over which the way of the eye is evened out.
 		constexpr double UP = 0.5, LINE = 2.0, DOWN = 0.2, EVEN = 0.15;
 		const double share = 1.0 - std::exp(-passed / EVEN);
-		for (size_t axis = 0; axis < 3 && passed > 0.0; ++axis)
-			Going[axis] += ((request.Eye[axis] - before[axis]) / passed - Going[axis]) * share;
+		for (size_t axis = 0; axis < 3 && since > 0.0; ++axis)
+			Going[axis] += ((request.Eye[axis] - before[axis]) / since - Going[axis]) * share;
 
 		std::array<float, scene::TERRAIN_LEVELS> shown =
 			TerrainDetailsShown(Front->Keys, request.Eye, request.Ground.VoxelSize, Front->Detail);
