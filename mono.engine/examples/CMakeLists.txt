@@ -112,6 +112,7 @@ set(shared_libraries
 	WormholeLight/DemoTour
 	Island/DemoViews
 	LightScattering/DemoViews
+	Oasis/DemoSet
 	Oasis/DemoViews
 	Lighting/DemoPanel
 	Tornado/DemoBoard

@@ -155,6 +155,14 @@ function DemoViews.Show(holder: Instance, views: { View }, flight: { Vector3 }, 
 		end
 		flown = nil
 		chosen = true
+		-- The first body a camera follows is followed from as far as the camera is, so it
+		-- goes behind this one before, wherever the last view was.
+		local character = body.Parent
+		local root = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+		if root ~= nil then
+			local at = (root :: BasePart).CFrame
+			camera.CFrame = CFrame.lookAt((at * CFrame.new(0, 4, 11)).Position, at.Position + Vector3.new(0, 1.5, 0))
+		end
 		camera.CameraSubject = body
 		camera.CameraType = Enum.CameraType.Custom
 		say("on foot")

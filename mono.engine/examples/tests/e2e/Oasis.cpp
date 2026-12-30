@@ -13,6 +13,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
@@ -26,6 +27,7 @@
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -137,6 +139,30 @@ TEST_CASE(
 	);
 	CHECK(seas == 1);
 	CHECK(pools == 1);
+
+	// Of the arch both sides stand on the ground, the far one on the cliff, high enough for a
+	// character. Of the round one the far side hangs over the sea.
+	const auto mouth = [&](const char *name) {
+		std::optional<engine::core::Vector3> place;
+		world.Each<const scene::Wormhole, const scene::Transform>(
+			[&](engine::ecs::Entity entity, const scene::Wormhole &, const scene::Transform &placed) {
+				if (world.InstanceNameOf(entity) == engine::core::Name(name)) place = placed.Frame.Position;
+			}
+		);
+		REQUIRE(place);
+		return *place;
+	};
+	for (const char *side : {"ArchA", "ArchB"}) {
+		const engine::core::Vector3 middle = mouth(side);
+		const double over = middle.Y - heightAt(middle.X, middle.Z);
+		INFO(side << " is " << over << " m over the ground");
+		CHECK(over > 2.7);
+		CHECK(over < 3.8);
+	}
+	CHECK(mouth("ArchB").Y > mouth("ArchA").Y + 5.0f);
+	const engine::core::Vector3 far = mouth("Over the sea");
+	CHECK(heightAt(far.X, far.Z) < 0.0);
+	CHECK(far.Y > 5.0f);
 
 	// The boulders are made after the camera is there, while the script sleeps.
 	const auto boulders = [&] {

@@ -9,13 +9,19 @@
 --   south-west  low rocks and boulders that the waves wash over
 --   middle      a pool of fresh water with reeds and palms
 --
+-- Two wormholes lead to the far sides of it: a stone arch by the pool opens on top of the
+-- cliff, and a round mouth on the beach over the breakers.
+--
 -- The sea is one `WaterBody` with `ShoreWaves` on. It finds the ground by itself, so
 -- nothing here says where a wave breaks. `docs/engine/WATER.md` tells how.
 --
--- Keys 1 to 7 step through fixed views, F flies the same way round the island every time
+-- Keys 1 to 9 step through fixed views, F flies the same way round the island every time
 -- and 0 goes on foot. Select `Sea` for its wind: `WaveDirection` says which way it
 -- blows, and with more `WindSpeed` or more `Fetch`, the open water it has crossed, the
 -- waves are higher.
+--
+-- Attributes to start it with: `View` is the name of a view with `_` for a space, or "Flight", and
+-- `Wormholes` set to false leaves the island whole.
 --
 -- Run it: `client --script Oasis.luau --stats`
 -- The ground wears the materials of `builtin_demos/shared/assets/image/ground`, which the build bakes, so nothing
@@ -386,9 +392,18 @@ local shot = starterPlayerScripts and starterPlayerScripts:FindFirstChild("DemoC
 if shot then
 	(script :: any).DemoViews.Parent = shot
 	shot:SetAttribute("Name", "Oasis Camera")
-	shot:SetAttribute("View", VIEW)
+	local view = script:GetAttribute("View")
+	shot:SetAttribute("View", if type(view) == "string" then view else VIEW)
+	shot:SetAttribute("Labels", script:GetAttribute("Labels"))
 	shot:SetAttribute("FieldOfView", 65)
 	shot:SetAttribute("FarPlaneZ", 20000)
+end
+
+-- --- the wormholes -------------------------------------------------------------
+
+local mouths = script:FindFirstChild("OasisMouths")
+if mouths ~= nil and script:GetAttribute("Wormholes") ~= false then
+	require(mouths :: any)(script, GroundAt)
 end
 
 -- --- what grows ----------------------------------------------------------------

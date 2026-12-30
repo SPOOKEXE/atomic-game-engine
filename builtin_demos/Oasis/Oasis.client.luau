@@ -13,6 +13,8 @@ local VIEWS = {
 	{ Name = "Lagoon", Eye = Vector3.new(48, 4.5, -48), Aim = Vector3.new(80, -3, -74) },
 	{ Name = "Pool", Eye = Vector3.new(21, 1.7, 9), Aim = Vector3.new(-2, 2.6, -11) },
 	{ Name = "From above", Eye = Vector3.new(105, 78, 165), Aim = Vector3.new(-4, 0, 4) },
+	{ Name = "Arch", Eye = Vector3.new(26, 2.2, 18.6), Aim = Vector3.new(33, 6.2, 11) },
+	{ Name = "Round mouth", Eye = Vector3.new(-4.6, 2, 51), Aim = Vector3.new(-2, 5, 60) },
 }
 
 -- The flight: places it goes over, in the same measure, each reached in the same time.
