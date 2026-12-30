@@ -82,6 +82,7 @@ namespace engine::render {
 
 	bool ViewRecording::CaptureWeatherVisible(const scene::WorldLighting &lighting) {
 		const auto &environment = lighting.EnvironmentState;
+		if (EnvironmentModesOf(environment).PlanetClouds) return true;
 		return VisibleWeatherMedium(environment) && scene::ValidWeatherCompute(environment.Weather) &&
 			   !(environment.Weather.Mode == scene::WeatherMode::Procedural &&
 				 environment.Weather.Coverage == 0);
@@ -110,9 +111,12 @@ namespace engine::render {
 		uint32_t backingHeight
 	) {
 		const auto &environment = lighting.EnvironmentState;
-		const bool weather = CaptureWeatherVisible(lighting);
+		const bool planet = State->Caps.HasCompute && State->WeatherTemporalCompute &&
+							State->WeatherReconstructCompute &&
+							CloudedPlanet(environment, camera.Position) != nullptr;
+		const bool weather = !EnvironmentModesOf(environment).PlanetClouds && CaptureWeatherVisible(lighting);
 		const bool sky = CaptureSkyFallback(lighting);
-		if (!weather && !sky) return true;
+		if (!weather && !sky && !planet) return true;
 		if (!colour || !depth || !width || !height) return false;
 		const bool cropped =
 			(backingWidth && backingWidth != width) || (backingHeight && backingHeight != height);
@@ -141,7 +145,9 @@ namespace engine::render {
 		}
 		const bool compute = weather && State->Caps.HasCompute && State->WeatherRaysCompute &&
 							 State->WeatherTemporalCompute && State->WeatherReconstructCompute && inputs;
-		if (!EnsureScratch(State->Device, scratch, width, height, compute, State->DepthFormat, cropped))
+		if (!EnsureScratch(
+				State->Device, scratch, width, height, compute || planet, State->DepthFormat, cropped
+			))
 			return false;
 		if (cropped) {
 			// Legacy portal targets may be larger than their rendered viewport. The
@@ -173,6 +179,17 @@ namespace engine::render {
 			}
 			return true;
 		};
+		if (planet && !sky) {
+			// No picture of the weather yet is a clear sky.
+			if (RecordPlanetCaptureClouds(
+					lighting, camera.Position, viewProjection, colour, depth, width, height
+				) &&
+				!present())
+				return false;
+			Count(RenderCounter::WeatherCaptureViews, 1);
+			StageHistoryWrites(context, Live.Command);
+			return true;
+		}
 		if (sky || !compute) {
 			const glm::vec4 eye{camera.Position.X, camera.Position.Y, camera.Position.Z, 0};
 			SkyUniforms capture = SkyUniformsOf(
@@ -204,7 +221,12 @@ namespace engine::render {
 					&lighting
 				))
 				return false;
-			if (compute && !present()) return false;
+			if ((compute || planet) && !present()) return false;
+			if (planet &&
+				!RecordPlanetCaptureClouds(
+					lighting, camera.Position, viewProjection, colour, depth, width, height
+				))
+				return true;
 		}
 		if (compute) {
 			auto *cells = resident ? found->Cells : scratch.Bindings;

@@ -991,6 +991,39 @@ namespace engine::render {
 		bool RecordNodeDeltaUpload(const graph::RunContext &context);
 		bool RecordNodeSelectLod(const graph::RunContext &context);
 		bool RecordNodeWeatherShadowMap(const graph::RunContext &context);
+		// The clouds of a planet, in place of what the nodes of the weather do in a flat world.
+		//@{
+		struct PlanetCloudPicture {
+			PlanetClouds::Bound Weather;
+			PlanetCloudMarchRows Rows;
+			SDL_GPUTexture *Shadow = nullptr;
+		};
+		// Whether the eye of this view sees a planet with clouds.
+		bool PlanetCloudsHere() const;
+		const scene::RoundGround *RoundGroundDrawn() const;
+		// @param width, height Of the picture of the clouds.
+		bool PlanPlanetClouds(
+			PlanetCloudPicture &picture,
+			const scene::WorldLighting &lighting,
+			const core::Vector3 &eye,
+			const glm::mat4 &viewProjection,
+			uint32_t width,
+			uint32_t height
+		);
+		bool RecordPlanetCloudShadow(const graph::RunContext &context);
+		bool RecordPlanetClouds(const graph::RunContext &context);
+		bool RecordPlanetCloudReconstruct(const graph::RunContext &context);
+		// Into the scratch composite of the captures.
+		bool RecordPlanetCaptureClouds(
+			const scene::WorldLighting &lighting,
+			const core::Vector3 &eye,
+			const glm::mat4 &viewProjection,
+			SDL_GPUTexture *colour,
+			SDL_GPUTexture *depth,
+			uint32_t width,
+			uint32_t height
+		);
+		//@}
 		bool RefuseWeather();
 		std::optional<WeatherGpuInputs> WeatherInputs();
 		// Ends a view that cannot draw: the batch owner drops its downloads, and

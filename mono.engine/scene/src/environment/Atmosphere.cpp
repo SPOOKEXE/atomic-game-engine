@@ -6,6 +6,8 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/world/Postbox.hpp>
+#include <engine/world/WallClock.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -157,6 +159,21 @@ namespace engine::scene {
 		return {clouds.WindDirection.X * speed, 0.0f, clouds.WindDirection.Y * speed};
 	}
 
+	namespace {
+		// Seconds of the authority's clock since its tick zero: the weather of a planet follows from the
+		// time alone, and has to be the same on every client.
+		double AuthoritySeconds(const ecs::Store &store) {
+			const double elapsed = store.Time().Elapsed;
+			const auto *server = store.Resource<world::ServerClock>();
+			const auto *replica = store.Resource<world::Replica>();
+			if (server == nullptr || replica == nullptr || !replica->Active) return elapsed;
+			const auto *heard = store.Resource<world::AuthorityTick>();
+			return heard != nullptr && heard->UnixOffset != 0.0
+					   ? heard->UnixOffset + elapsed - server->UnixAtTickZero
+					   : elapsed;
+		}
+	}
+
 	Environment EnvironmentOf(const ecs::Store &store) {
 		Environment environment;
 		environment.CloudTime = store.Time().Elapsed;
@@ -165,6 +182,7 @@ namespace engine::scene {
 		environment.AirCompute.Enabled = false;
 		environment.Weather.Enabled = false;
 		environment.Planets = LocalPlanetsOf(store);
+		if (environment.Planets.Any()) environment.CloudTime = AuthoritySeconds(store);
 
 		const ecs::Entity lighting = LightingService(store);
 		if (lighting == ecs::NULL_ENTITY) {

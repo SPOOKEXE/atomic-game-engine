@@ -1,0 +1,175 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Marches the clouds of a planet between the eye and what is drawn, from the ground to space.
+//
+// It writes the two images that `weather-clouds.comp` does for a flat world, so what comes after is shared,
+// but with distances in kilometres. All is measured from the eye: far from the world's zero nothing else
+// would be exact. The light has the air before the clouds on it.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#define PLACE_SET 2
+#define PLACE_BINDING 0
+#include "engine-place-rows.glsl"
+#include "engine-air.glsl"
+#include "projection.glsl"
+#include "medium-scatter.glsl"
+#include "planet-cloud-rows.glsl"
+
+layout(set = 0, binding = 0) uniform sampler2D depthImage;
+layout(set = 0, binding = 1) uniform samplerCube cloudCover;
+layout(set = 0, binding = 2) uniform sampler3D cloudNoise;
+#define WEATHER_SHADOW_SAMPLER_SET 0
+#define WEATHER_SHADOW_SAMPLER_BINDING 3
+#define WEATHER_SHADOW_INLINE_STATE
+layout(set = 1, binding = 0, rgba16f) writeonly uniform image2D outputImage;
+layout(set = 1, binding = 1, rgba16f) writeonly uniform image2D cloudDepthImage;
+
+struct PlanetCloudSun {
+	vec4 Regions[4];
+	vec4 Controls;
+	vec4 ToSun;
+	vec4 Receiver;
+};
+layout(set = 2, binding = 1) uniform Pass {
+	mat4 ClipToEye;
+	PlanetCloudShell Shell;
+	PlanetCloudSun Sun;
+	// rgb the light that is there everywhere.
+	vec4 Ambient;
+	// rgb what the sky gives at noon.
+	vec4 Sky;
+	// The size of the depth, and of the part of the image that is marched.
+	uvec4 Extents;
+	// The frame in the jitter, steps, and the bits of the angle of a pixel.
+	uvec4 Quality;
+} pass;
+#define CLOUD_SHELL pass.Shell
+#define weatherShadow pass.Sun
+#include "weather-shadow-lighting.glsl"
+#include "planet-cloud-field.glsl"
+
+vec3 FromEye(vec2 uv, float depth) {
+	vec4 place_ = pass.ClipToEye * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
+	return place_.xyz / place_.w;
+}
+
+float Phase(float g, float cosine) {
+	return (1.0 - g * g) / (12.566370614359 * max(pow(1.0 + g * g - 2.0 * g * cosine, 1.5), 1e-4));
+}
+
+// The metres along a ray where it goes in and out of a ball `height` metres over the zero height, or a
+// second one below the first for a way that misses it. `aside` is how far it goes by the middle, squared.
+vec2 Shell(float height, float ahead, float aside) {
+	float ball = PLACE_BODY.w + height, span = ball * ball - aside;
+	if (span <= 0.0) return vec2(1.0, -1.0);
+	float root = sqrt(span), high = PLACE_EYE.w - height;
+	float over = high * (2.0 * PLACE_BODY.w + PLACE_EYE.w + height);
+	return ahead > 0.0 ? vec2(-ahead - root, -over / (ahead + root)) : vec2(over / (root - ahead), root - ahead);
+}
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy), size = ivec2(pass.Extents.zw);
+	if (any(greaterThanEqual(pixel, size))) return;
+	vec2 uv = (vec2(pixel) + 0.5) / vec2(size);
+	ivec2 full = ivec2(pass.Extents.xy);
+	float depth = texelFetch(depthImage, clamp(ivec2(uv * vec2(full)), ivec2(0), full - 1), 0).r;
+	bool open = NothingDrawn(depth);
+	vec3 delta = FromEye(uv, depth);
+	float drawn = length(delta);
+	vec3 ray = delta / drawn;
+	vec4 about = vec4(open ? 1.0 : 0.0, 0.0, open ? 0.0 : drawn * 1e-3, 0.0);
+	imageStore(outputImage, pixel, vec4(0.0, 0.0, 0.0, 1.0));
+	imageStore(cloudDepthImage, pixel, about);
+	if (!(drawn > 0.0)) return;
+
+	vec3 up = PLACE_BODY.xyz;
+	float out_ = PLACE_BODY.w + PLACE_EYE.w, level = dot(up, ray), ahead = out_ * level;
+	vec3 beside = cross(up, ray);
+	float aside = out_ * out_ * dot(beside, beside);
+	float far = drawn;
+	if (open) {
+		float land = BallAlong(up, PLACE_BODY.w - AIR_SUN.w, PLACE_EYE.w + AIR_SUN.w, ray);
+		far = land >= 0.0 ? land : AIR_ENDLESS;
+	}
+	vec4 heights = CLOUD_SHELL.Heights;
+	vec2 lid = Shell(heights.z, ahead, aside), base = Shell(heights.x, ahead, aside);
+	if (lid.y < lid.x) return;
+	float enter = max(lid.x, 0.0), leave = min(lid.y, far);
+	// Under the base there is nothing.
+	bool dips = base.y > base.x && base.y > 0.0;
+	if (dips && base.x <= enter) enter = max(enter, base.y);
+	if (!(leave > enter)) return;
+
+	uint most = pass.Quality.y;
+	float angle = uintBitsToFloat(pass.Quality.z);
+	// Another place in the step for each pixel, and for each frame that is added up.
+	float start = fract(52.9829189 * fract(dot(vec2(pixel), vec2(0.06711056, 0.00583715))) + 0.61803399 * float(pass.Quality.x % 64u));
+	float low = heights.x + heights.y * 1.15;
+	float fine = heights.y / 9.0, coarse = (heights.z - low) / 14.0;
+	float cosine = dot(ray, AIR_SUN.xyz);
+	float phase = mix(Phase(0.72, cosine), Phase(-0.25, cosine), 0.4);
+	vec3 sunLight = AIR_LIGHT.rgb;
+	float strength = max(weatherShadow.Controls.x, 1e-3), spread = CLOUD_SHELL.Colour.w;
+
+	float through = 1.0, met = 0.0, weight = 0.0, at = enter;
+	vec3 light = vec3(0.0);
+	for (uint step_ = 0u; step_ < most && at < leave; ++step_) {
+		if (dips && at >= base.x && at < base.y) {
+			at = base.y;
+			if (at >= leave) break;
+		}
+		float more = at * (2.0 * ahead + at);
+		float height = PLACE_EYE.w + more / (sqrt(max(out_ * out_ + more, 0.0)) + out_);
+		float climbs = abs(ahead + at) / (PLACE_BODY.w + height);
+		// Evenly down through the clouds, close by the eye finer, and never so fine that the steps run out.
+		float wide = (height < low ? fine : min(coarse, max(fine, 0.35 * (height - low)))) / max(climbs, 1e-4);
+		wide = min(wide, max(fine * 0.35, 0.05 * at));
+		wide = max(wide, (leave - at) / float(most - step_));
+		wide = min(wide, leave - at);
+		float here = at + wide * start;
+		at += wide;
+		vec3 place_ = ray * here;
+		more = here * (2.0 * ahead + here);
+		height = PLACE_EYE.w + more / (sqrt(max(out_ * out_ + more, 0.0)) + out_);
+		if (height <= heights.x || height >= heights.z) continue;
+		float shows = here * angle;
+		PlanetCloudCover cover = PlanetCloudCoverAt(place_, shows);
+		if (cover.Share <= 0.0 && cover.Veil <= 0.0) continue;
+		float takes = PlanetCloudDensity(place_, height, shows, cover);
+		if (takes <= 0.0) continue;
+
+		vec3 world = PLACE_EYE.xyz + place_;
+		float leaves = exp(-takes * wide), part = through * (1.0 - leaves);
+		float shaded = clamp(1.0 - (1.0 - WeatherShadowFactor(world)) / strength, 0.0, 1.0);
+		vec3 sun = sunLight * SunThroughAir(world);
+		// The straight beam, and what bounces about inside, which goes deeper and is most of what is white.
+		float deep = sqrt(sqrt(shaded));
+		vec3 lit = sun * (phase * shaded + 0.17 * deep);
+		if (spread > 0.0) lit = mix(lit, sun * (phase * shaded + 0.17 * MediumGlow(shaded, cosine)), spread);
+		// The sky from above, and less of it down in the thick of it.
+		float inside = clamp((height - heights.x) / heights.y, 0.0, 1.0);
+		lit += (pass.Ambient.rgb + pass.Sky.rgb * SkyOverPlace(world)) * mix(0.35, 0.9, inside * 0.5 + 0.5 * deep);
+		light += part * lit;
+		met += part * here;
+		weight += part;
+		through *= leaves;
+		if (through < 0.004) {
+			through = 0.0;
+			break;
+		}
+	}
+	if (weight <= 1e-5) return;
+	about.y = met / weight * 1e-3;
+	about.w = 1.0;
+	vec3 there = ray * (met / weight);
+	light *= CLOUD_SHELL.Colour.rgb;
+	if (AirIsThere()) {
+		vec3 world = PLACE_EYE.xyz + there;
+		AirBetween air = AirTo(up, PLACE_EYE.w, there, PlaceAltitude(world), PlaceUp(world), 8);
+		light = light * air.Through + air.Light * AIR_LIGHT.rgb * (1.0 - through);
+	}
+	imageStore(outputImage, pixel, vec4(light, through));
+	imageStore(cloudDepthImage, pixel, about);
+}

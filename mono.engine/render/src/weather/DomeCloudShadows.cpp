@@ -2,6 +2,7 @@
 
 #include "EnvironmentModes.hpp"
 #include "pipeline/RenderCounters.hpp"
+#include "sky/PlanetClouds.hpp"
 
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/DrawInstance.hpp>
@@ -31,7 +32,7 @@ namespace engine::render {
 
 	bool CloudCastsShadow(const scene::Environment &environment) {
 		const auto &weather = environment.Weather;
-		return DomeCloudCastsShadow(environment) ||
+		return DomeCloudCastsShadow(environment) || PlanetCloudCastsShadow(environment) ||
 			   (environment.HasWeatherCompute && weather.Enabled && environment.HasClouds &&
 				weather.ShadowsEnabled && weather.ShadowStrength > 0 && weather.ShadowDistanceMetres > 0 &&
 				environment.CloudLayer.Density > 0 && environment.CloudLayer.Cover > 0);

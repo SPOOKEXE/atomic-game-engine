@@ -18,6 +18,9 @@ namespace engine::render {
 		// A world with round bodies has the sky of `engine-air.glsl`, and only what lies past the
 		// air from its sky instance.
 		bool Planet = false;
+		// And its clouds are a shell round the planet, of `sky/PlanetClouds.hpp`. Weather that a
+		// `WeatherCompute` simulates stays a box over one region.
+		bool PlanetClouds = false;
 	};
 
 	struct EnvironmentUniformShaders {
@@ -47,6 +50,8 @@ namespace engine::render {
 			// The other made skies, and the dome of clouds, are a view from flat ground.
 			if (modes.Skybox == 2 && environment.SkyCompute.Shader != scene::SkyboxComputeShader::Nebula)
 				modes.Skybox = 0;
+			modes.PlanetClouds = modes.Clouds == 2 && environment.CloudLayer.Cover > 0.0f &&
+								 environment.CloudLayer.Density > 0.0f;
 			if (modes.Clouds == 2) modes.Clouds = 0;
 		}
 		return modes;

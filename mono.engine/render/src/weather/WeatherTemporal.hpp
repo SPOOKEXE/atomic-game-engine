@@ -32,6 +32,12 @@ namespace engine::render {
 		WeatherTemporalKey Key;
 		glm::mat4 ViewProjection{1.0f};
 		glm::vec3 Eye{};
+		// For the clouds of a planet, whose `ViewProjection` is for ways out of the eye: the eye from the
+		// planet's middle, and `Environment::CloudTime`.
+		//@{
+		glm::dvec3 FromPlanet{0.0};
+		double CloudTime = 0.0;
+		//@}
 	};
 
 	struct WeatherTemporalHistory {

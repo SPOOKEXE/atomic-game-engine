@@ -16,7 +16,44 @@ layout(set = 3, binding = 3) uniform WeatherShadowLighting {
 } weatherShadow;
 #endif
 
+#include "planet-cloud-sun.glsl"
+
+// The same for the clouds of a planet, whose map lies across the sunlight: see `planet-cloud-shadow.comp`.
+// `Regions` are the middles of the cascades from the planet's, half their widths, and the heights the
+// four depths are over; `Receiver` is the planet's middle and its radius.
+float PlanetCloudShadow(vec3 world) {
+	vec3 from = world - weatherShadow.Receiver.xyz;
+	float height = length(from) - weatherShadow.Receiver.w;
+	if (height >= weatherShadow.Controls.z || weatherShadow.Controls.x <= 0.0) return 1.0;
+	vec3 right, over;
+	PlanetSunAxes(weatherShadow.ToSun.xyz, right, over);
+	vec2 across = vec2(dot(from, right), dot(from, over));
+	int cascades = int(-weatherShadow.Controls.w);
+	float texel = float(cascades) / float(textureSize(weatherShadowImage, 0).y);
+	vec4 depths = vec4(0.0);
+	float left = 1.0;
+	for (int cascade = 0; cascade < cascades && left > 0.0; ++cascade) {
+		vec4 region = weatherShadow.Regions[cascade];
+		vec2 local = (across - region.xy) / (2.0 * region.z) + 0.5;
+		vec2 within = min(local, 1.0 - local);
+		float edge = min(within.x, within.y);
+		if (edge <= 0.0) continue;
+		float part = left * (cascade + 1 < cascades ? smoothstep(0.0, 0.12, edge) : 1.0);
+		vec2 kept = clamp(local, vec2(0.5 * texel), vec2(1.0 - 0.5 * texel));
+		depths += part * textureLod(weatherShadowImage, vec2(kept.x, (float(cascade) + kept.y) / float(cascades)), 0.0);
+		left -= part;
+	}
+	vec4 levels = vec4(weatherShadow.Regions[0].w, weatherShadow.Regions[1].w, weatherShadow.Regions[2].w, weatherShadow.Regions[3].w);
+	float depth = height <= levels.x ? depths.x
+		: height <= levels.y ? mix(depths.x, depths.y, (height - levels.x) / (levels.y - levels.x))
+		: height <= levels.z ? mix(depths.y, depths.z, (height - levels.y) / (levels.z - levels.y))
+		: height <= levels.w ? mix(depths.z, depths.w, (height - levels.z) / (levels.w - levels.z))
+		: mix(depths.w, 0.0, (height - levels.w) / (weatherShadow.Controls.z - levels.w));
+	return mix(1.0, exp(-depth), weatherShadow.Controls.x);
+}
+
 float WeatherShadowFactor(vec3 world) {
+	if (weatherShadow.Controls.w < 0.0) return PlanetCloudShadow(world);
 	uint cascades = uint(weatherShadow.Controls.w);
 	if (cascades == 0u || weatherShadow.Controls.x <= 0.0 || weatherShadow.ToSun.y <= 0.0 ||
 		world.y >= weatherShadow.Controls.z) return 1.0;

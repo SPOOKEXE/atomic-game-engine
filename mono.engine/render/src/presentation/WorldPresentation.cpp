@@ -1270,6 +1270,11 @@ namespace engine::render {
 				// The sky of a place is another one as the eye climbs.
 				environmentSignature = FoldCFrame(environmentSignature, view.CameraFrame);
 			}
+			if (environmentModes.PlanetClouds) {
+				environmentSignature = FoldPresentationObject(environmentSignature, environment.CloudLayer);
+				environmentSignature = FoldPresentationObject(environmentSignature, environment.CloudVolume);
+				environmentSignature = FoldPresentationObject(environmentSignature, environment.CloudTime);
+			}
 			if (environmentModes.Clouds != 0) {
 				environmentSignature = FoldPresentation(environmentSignature, environmentModes.Clouds);
 				environmentSignature = FoldPresentationObject(environmentSignature, environment.CloudLayer);

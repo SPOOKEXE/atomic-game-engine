@@ -586,11 +586,13 @@ namespace engine::render {
 		}
 		WeatherGenerations.clear();
 		ReleaseWeatherBake(Device, WeatherFallbackBake);
+		PlanetWeather.Release(Device);
 		ReleaseWeatherTemporalHistories();
 	}
 
 	void Renderer::Impl::CommitEnvironmentWrites(SDL_GPUCommandBuffer *command) {
 		CommitWeatherTemporalWrites(command);
+		PlanetWeather.Commit(command);
 		for (WeatherGpuGeneration &generation : WeatherGenerations) {
 			CommitWeatherGpuClock(generation.Clock, command);
 			generation.Shadows.Commit(command);
@@ -642,6 +644,7 @@ namespace engine::render {
 
 	void Renderer::Impl::DiscardEnvironmentWrites(SDL_GPUCommandBuffer *command) {
 		DiscardWeatherTemporalWrites(command);
+		PlanetWeather.Discard(command);
 		for (WeatherGpuGeneration &generation : WeatherGenerations) {
 			DiscardWeatherGpuClock(generation.Clock, command);
 			generation.Shadows.Discard(command);

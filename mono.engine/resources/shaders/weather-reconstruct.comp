@@ -16,6 +16,7 @@ layout(set = 2, binding = 0) uniform Reconstruction {
 	mat4 ClipToEye;
 	mat4 PreviousViewProjection;
 	vec4 Eye;
+	// w: as in `weather-temporal.comp`.
 	vec4 PreviousEye;
 	vec4 CloudDisplacement;
 	vec4 Limits;
@@ -44,11 +45,22 @@ void main() {
 	vec4 cloud = vec4(0.0);
 	float total = 0.0;
 	bool allNeutral = true;
+	// The one whose surface lies nearest to this pixel's, for the edge of a planet: there rays side by side
+	// end far apart and none is close enough.
+	float closest = 3.0e38;
+	ivec2 closestPixel = base;
 	for (int y = 0; y < 2; ++y) for (int x = 0; x < 2; ++x) {
 		ivec2 samplePixel = clamp(base + ivec2(x, y), ivec2(0), halfExtent - 1);
 		vec4 metadata = texelFetch(cloudDepthImage, samplePixel, 0);
+		float depthDelta = abs(metadata.z * (1.0 + pass.PreviousEye.w) - surfaceDistance);
+		if (pass.PreviousEye.w > 0.0) {
+			float apart = (metadata.x >= .5) != sky ? 1.0e38 : sky ? 0.0 : depthDelta;
+			if (apart < closest) {
+				closest = apart;
+				closestPixel = samplePixel;
+			}
+		}
 		if ((metadata.x >= .5) != sky) continue;
-		float depthDelta = abs(metadata.z - surfaceDistance);
 		float depthTolerance = max(pass.Limits.z, surfaceDistance * pass.Limits.y);
 		if (!sky && depthDelta > depthTolerance) continue;
 		float weight = (x == 0 ? 1.0 - fraction.x : fraction.x) *
@@ -59,6 +71,11 @@ void main() {
 			allNeutral = false;
 		cloud += sampleCloud * weight;
 		total += weight;
+	}
+	if (total <= .000001 && pass.PreviousEye.w > 0.0) {
+		cloud = texelFetch(cloudsImage, closestPixel, 0);
+		total = 1.0;
+		allNeutral = cloud == vec4(0.0, 0.0, 0.0, 1.0);
 	}
 	// Preserve an exactly neutral medium without normalization or compositing roundoff.
 	if (allNeutral) {

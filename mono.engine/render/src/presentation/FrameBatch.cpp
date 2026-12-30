@@ -1,5 +1,6 @@
 #include "presentation/FrameBatch.hpp"
 
+#include "EnvironmentModes.hpp"
 #include "RendererState.hpp"
 #include "RendererTestHooks.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
@@ -412,7 +413,7 @@ namespace engine::render {
 			const auto &environment =
 				view.OverrideLighting ? view.Lighting.EnvironmentState : previousLighting.EnvironmentState;
 			if ((!environment.HasWeatherCompute || !environment.Weather.Enabled) &&
-				!DomeCloudCastsShadow(environment))
+				!DomeCloudCastsShadow(environment) && !EnvironmentModesOf(environment).PlanetClouds)
 				continue;
 			const uint32_t viewHeight =
 				view.Target && view.Target->IsValid() ? view.Target->Height : std::max(height, 1u);

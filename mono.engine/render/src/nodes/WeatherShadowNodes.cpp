@@ -15,6 +15,7 @@ namespace engine::render {
 	bool ViewRecording::RecordNodeWeatherShadowMap(const graph::RunContext &context) {
 		if (context.Reads.size() != 2 || context.Writes.size() != 1) return false;
 		const auto &environment = Prepared.CurrentLighting.EnvironmentState;
+		if (PlanetCloudsHere()) return RecordPlanetCloudShadow(context);
 		const auto &controls = environment.Weather;
 		const float effectiveDensity =
 			environment.CloudLayer.Density * std::clamp(environment.CloudLayer.Cover, 0.0f, 1.0f);

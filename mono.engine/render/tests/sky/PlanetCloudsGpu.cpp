@@ -1,0 +1,311 @@
+// The clouds round a planet as a frame draws them: from space, on the way down and on the ground, over a
+// shift of the world's origin, for two clients, and with what they take of the sun.
+
+#include "../StageFixture.hpp"
+#include "sky/PlanetClouds.hpp"
+
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <array>
+#include <cmath>
+#include <numbers>
+#include <string>
+
+TEST_SUITE_ID("engine.render.planetclouds")
+TEST_DEPENDS("engine.render.planetsky")
+
+namespace {
+	using namespace engine;
+	using namespace engine::render;
+	using namespace engine::render::test;
+
+	constexpr float RADIUS = 1'000'000.0f;
+	constexpr float PI = std::numbers::pi_v<float>;
+
+	float Bright(const glm::vec4 &pixel) {
+		return 255.0f * std::pow(std::clamp((pixel.r + pixel.g + pixel.b) / 3.0f, 0.0f, 1.0f), 1.0f / 2.2f);
+	}
+
+	// The zero of the world lies on top of a body, and there the eye climbs along +Y.
+	struct CloudStage : Stage {
+		// Where the body's top lies from the world's origin.
+		glm::dvec3 Shift{0.0};
+
+		CloudStage(uint32_t width, uint32_t height) : Stage(width, height) {
+			View.Lighting.Direct = {1.0f, 0.97f, 0.92f};
+			View.Lighting.OutdoorAmbient = {0.2f, 0.23f, 0.28f};
+			View.Lighting.Direction = {0.35f, -0.85f, 0.4f};
+			View.Camera.FarPlane = 4'000'000.0f;
+			scene::Environment &environment = Sky();
+			environment.Planets.Count = 1;
+			environment.Planets.Bodies[0].Planet = {.Radius = RADIUS};
+			environment.HasClouds = true;
+			environment.CloudLayer = {};
+			environment.CloudTime = 5'000.0;
+			Move({0.0, 0.0, 0.0});
+			Use(Raster());
+		}
+
+		scene::Environment &Sky() {
+			return View.Lighting.EnvironmentState;
+		}
+
+		void Move(const glm::dvec3 &shift) {
+			Shift = shift;
+			Sky().Planets.Bodies[0].Middle = {shift.x, shift.y - double(RADIUS), shift.z};
+		}
+
+		// @param up Radians over level.
+		void Eye(double metres, float up) {
+			View.CameraFrame = core::CFrame(
+				{float(Shift.x), float(Shift.y + metres), float(Shift.z)},
+				glm::angleAxis(up, glm::vec3(1, 0, 0))
+			);
+		}
+
+		// Straight down from a height on ground `wide` metres high in the picture.
+		void Down(double metres, double wide) {
+			Eye(metres, -PI / 2);
+			View.Camera.FieldOfViewRadians = float(2.0 * std::atan(wide * 0.5 / metres));
+		}
+
+		HdrImage Shot(const std::string &name, int frames = 10) {
+			for (int frame = 0; frame < frames; ++frame)
+				Draw();
+			HdrImage image = Capture("image-export");
+			image.Save("planetclouds " + name);
+			return image;
+		}
+
+		void Ground(float height, float wide) {
+			scene::DrawInstance &plate =
+				Add(glm::vec3(Shift) + glm::vec3{0, height, 0},
+					glm::angleAxis(-PI / 2, glm::vec3(1, 0, 0)),
+					{wide, wide},
+					{0.5f, 0.5f, 0.5f});
+			plate.CastShadow = false;
+		}
+	};
+
+	double MeanOf(const HdrImage &image) {
+		double sum = 0.0;
+		for (const glm::vec4 &pixel : image.Pixels)
+			sum += Bright(pixel);
+		return sum / double(image.Pixels.size());
+	}
+
+	double SpreadOf(const HdrImage &image) {
+		const double mean = MeanOf(image);
+		double sum = 0.0;
+		for (const glm::vec4 &pixel : image.Pixels)
+			sum += (Bright(pixel) - mean) * (Bright(pixel) - mean);
+		return std::sqrt(sum / double(image.Pixels.size()));
+	}
+
+	// Of the brightness of two pictures: 1 is the same but for a tint, 0 has nothing in common.
+	double Alike(const HdrImage &one, const HdrImage &other) {
+		const double first = MeanOf(one), second = MeanOf(other);
+		double both = 0.0, a = 0.0, b = 0.0;
+		for (size_t index = 0; index < one.Pixels.size(); ++index) {
+			const double x = Bright(one.Pixels[index]) - first, y = Bright(other.Pixels[index]) - second;
+			both += x * y, a += x * x, b += y * y;
+		}
+		return both / std::sqrt(std::max(a * b, 1e-9));
+	}
+}
+
+TEST_CASE("the weather of a planet follows from its seed and the time alone", "[render][planet]") {
+	scene::Environment environment;
+	environment.HasClouds = true;
+	environment.CloudLayer.Enabled = true;
+	environment.Planets.Count = 1;
+	scene::PlanetSet::Body &body = environment.Planets.Bodies[0];
+	body.Middle = {0.0, -double(RADIUS), 0.0};
+	body.Planet = {.Radius = RADIUS};
+	const core::Vector3 eye{300.0f, 2'000.0f, -40.0f};
+
+	REQUIRE(CloudedPlanet(environment, eye) == &body);
+	body.Planet.HasAir = false;
+	CHECK(CloudedPlanet(environment, eye) == nullptr);
+	body.Planet.HasAir = true;
+	environment.CloudLayer.Enabled = false;
+	CHECK(CloudedPlanet(environment, eye) == nullptr);
+	environment.CloudLayer.Enabled = true;
+
+	// A tile of noise lies at the same place wherever the world's origin does.
+	const PlanetCloudRows here = PlanetCloudRowsOf(environment, body, eye, 90'000.0);
+	const core::Vector3 shift{409'600.0f, -819'200.0f, 4'096.0f};
+	scene::PlanetSet::Body moved = body;
+	moved.Middle = {body.Middle[0] + shift.X, body.Middle[1] + shift.Y, body.Middle[2] + shift.Z};
+	const PlanetCloudRows there = PlanetCloudRowsOf(environment, moved, eye + shift, 90'000.0);
+	for (size_t size = 0; size < here.Cells.size(); ++size)
+		for (int axis = 0; axis < 3; ++axis) {
+			const float apart = std::abs(here.Cells[size][axis] - there.Cells[size][axis]);
+			CHECK(std::min(apart, 1.0f - apart) / here.Cells[size].w < 0.1f);
+		}
+
+	// The wind takes the clouds round, east for +X, by its metres a second.
+	const glm::dvec3 travel = PlanetCloudTravel(environment, body, {0, 0, 0}, 100.0, 110.0);
+	environment.CloudLayer.WindDirection = {1.0f, 0.0f};
+	const core::Vector3 side{RADIUS, -RADIUS, 0.0f};
+	const glm::dvec3 east = PlanetCloudTravel(environment, body, side, 100.0, 110.0);
+	CHECK(glm::length(travel) < 1.0);
+	CHECK(std::abs(glm::length(east) - 60.0) < 0.5);
+	CHECK(east.z < -59.0);
+
+	const PlanetCloudCoverRows one = PlanetCloudCoverRowsOf(environment, body, 90'000.0);
+	const PlanetCloudCoverRows same = PlanetCloudCoverRowsOf(environment, moved, 90'000.0);
+	environment.CloudVolume.Seed = 8;
+	const PlanetCloudCoverRows other = PlanetCloudCoverRowsOf(environment, body, 90'000.0);
+	environment.CloudVolume.Seed = 1;
+	CHECK(one.StormAt == same.StormAt);
+	CHECK(one.StormLook == same.StormLook);
+	CHECK(one.StormAt != other.StormAt);
+	// No storm comes or goes at once.
+	for (double time = 0.0; time < 60'000.0; time += 97.0) {
+		const PlanetCloudCoverRows before = PlanetCloudCoverRowsOf(environment, body, time);
+		const PlanetCloudCoverRows after = PlanetCloudCoverRowsOf(environment, body, time + 8.0);
+		for (size_t storm = 0; storm < PLANET_STORMS; ++storm) {
+			const bool replaced = before.StormAt[storm] != after.StormAt[storm];
+			const float grown = std::abs(after.StormLook[storm].x - before.StormLook[storm].x);
+			INFO("storm " << storm << " at " << time << " s grew by " << grown);
+			REQUIRE(grown < 0.03f);
+			if (replaced) REQUIRE(after.StormLook[storm].x < 0.03f);
+		}
+	}
+}
+
+TEST_CASE("clouds stay over their place from space to the ground", "[render][gpu][planet]") {
+	CloudStage stage(192, 192);
+	stage.Ground(0.0f, 900'000.0f);
+	stage.Rows[0].Tint = {0.02f, 0.05f, 0.1f};
+	SECTION("as the eye comes down") {
+		// The same 60 km of ground from four heights.
+		std::array<HdrImage, 4> from;
+		size_t index = 0;
+		for (const double metres : {1'500'000.0, 243'000.0, 90'000.0, 45'000.0}) {
+			stage.Down(metres, 60'000.0);
+			from[index++] = stage.Shot("down from " + std::to_string(int(metres)));
+		}
+		CHECK(SpreadOf(from[1]) > 12.0);
+		for (size_t each = 1; each < from.size(); ++each) {
+			const double alike = Alike(from[each - 1], from[each]);
+			INFO("pictures " << each - 1 << " and " << each << " are alike by " << alike);
+			CHECK(alike > 0.8);
+			WARN(
+				"alike by " << alike << ", mean " << MeanOf(from[each - 1]) << " and " << MeanOf(from[each])
+			);
+			CHECK(std::abs(MeanOf(from[each - 1]) - MeanOf(from[each])) < 12.0);
+		}
+	}
+	SECTION("as the origin of the world moves") {
+		stage.Down(30'000.0, 60'000.0);
+		const HdrImage before = stage.Shot("before the shift");
+		stage.Move({409'600.0, 0.0, -204'800.0});
+		stage.Rows.clear();
+		stage.Ground(0.0f, 900'000.0f);
+		stage.Rows[0].Tint = {0.02f, 0.05f, 0.1f};
+		stage.Down(30'000.0, 60'000.0);
+		// The very next frame, with what is kept from the last one.
+		const HdrImage after = stage.Shot("after the shift", 0);
+		const double apart = DisplayError(before, after) * 255.0;
+		INFO("apart by " << apart << " of 255");
+		CHECK(Alike(before, after) > 0.985);
+		CHECK(apart < 5.0);
+	}
+}
+
+TEST_CASE("two clients see the same weather at the same time of the server", "[render][gpu][planet]") {
+	const auto shot = [](double time, uint32_t seed, double late) {
+		CloudStage stage(160, 160);
+		stage.Sky().CloudVolume.Seed = seed;
+		// One was there before.
+		stage.Sky().CloudTime = time - late;
+		stage.Down(2'000'000.0, 1'800'000.0);
+		if (late > 0.0) stage.Shot("early", 2);
+		for (int frame = 0; frame < 12; ++frame) {
+			stage.Sky().CloudTime = time - (12 - frame) / 60.0;
+			stage.Draw();
+		}
+		stage.Sky().CloudTime = time;
+		return stage.Shot("client " + std::to_string(int(late)) + " " + std::to_string(seed));
+	};
+	const HdrImage one = shot(8'003.0, 1, 0.0), other = shot(8'003.0, 1, 20.0), third = shot(8'003.0, 2, 0.0);
+	const HdrImage later = shot(20'000.0, 1, 0.0);
+	INFO("apart by " << DisplayError(one, other) * 255.0f);
+	CHECK(DisplayError(one, other) * 255.0f < 1.5f);
+	CHECK(Alike(one, third) < 0.8);
+	CHECK(Alike(one, later) < 0.8);
+}
+
+TEST_CASE("clouds round a planet shade the ground under them, near and far", "[render][gpu][planet]") {
+	CloudStage stage(192, 192);
+	stage.Ground(0.0f, 900'000.0f);
+	stage.Sky().CloudLayer.WindSpeed = 0.0f;
+	const auto shaded = [&](const std::string &name) {
+		stage.Sky().Weather.ShadowsEnabled = false;
+		const HdrImage lit = stage.Shot(name + " unshaded");
+		stage.Sky().Weather.ShadowsEnabled = true;
+		const HdrImage dark = stage.Shot(name + " shaded");
+		const double lost = MeanOf(lit) - MeanOf(dark);
+		INFO(name << ": " << MeanOf(lit) << " lit, " << MeanOf(dark) << " shaded, spread " << SpreadOf(dark));
+		CHECK(lost > 4.0);
+		return std::array{lit, dark};
+	};
+	SECTION("near") {
+		stage.Down(900.0, 1'500.0);
+		stage.View.Camera.FieldOfViewRadians = 2.4f;
+		const auto [lit, dark] = shaded("near");
+		// Patches, and not all alike.
+		CHECK(SpreadOf(dark) > SpreadOf(lit) + 3.0);
+	}
+	SECTION("far, and under the cloud that casts it") {
+		// With the sun overhead a shadow lies under its cloud: where the ground is dark the sky is not clear.
+		stage.View.Lighting.Direction = {0, -1, 0};
+		stage.Down(1'000.0, 1'000.0);
+		stage.View.Camera.FieldOfViewRadians = 2.6f;
+		stage.Sky().Weather.ShadowStrength = 1.0f;
+		const HdrImage ground = stage.Shot("under the clouds");
+		CHECK(SpreadOf(ground) > 6.0);
+		stage.Sky().Weather.ShadowStrength = 0.7f;
+		stage.View.Lighting.Direction = {0.35f, -0.85f, 0.4f};
+		stage.Down(243'000.0, 200'000.0);
+		(void)shaded("far");
+	}
+	SECTION("none") {
+		stage.Down(900.0, 1'500.0);
+		stage.Sky().CloudLayer.Cover = 0.0f;
+		stage.Sky().Weather.ShadowsEnabled = true;
+		const HdrImage clear = stage.Shot("no clouds");
+		stage.Sky().HasClouds = false;
+		CHECK(DisplayError(clear, stage.Shot("no layer")) * 255.0f < 0.01f);
+	}
+}
+
+TEST_CASE("nothing jumps on a flight through the clouds of a planet", "[render][gpu][planet]") {
+	CloudStage stage(128, 128);
+	stage.Ground(0.0f, 900'000.0f);
+	stage.Rows[0].Tint = {0.05f, 0.1f, 0.1f};
+	constexpr int FRAMES = 420;
+	for (const float up : {-1.35f, 0.35f}) {
+		std::array<double, FRAMES + 1> means{};
+		for (int frame = 0; frame <= FRAMES; ++frame) {
+			stage.Sky().CloudTime = 5'000.0 + frame / 60.0;
+			stage.Eye(2.0 * std::pow(2'300'000.0 / 2.0, double(frame) / FRAMES), up);
+			means[size_t(frame)] = MeanOf(stage.Capture("image-export"));
+		}
+		// A step that its neighbours do not make.
+		double most = 0.0, where = 0.0;
+		for (int frame = 2; frame < FRAMES; ++frame) {
+			const double step = means[size_t(frame)] - means[size_t(frame - 1)];
+			const double before = means[size_t(frame - 1)] - means[size_t(frame - 2)];
+			const double after = means[size_t(frame + 1)] - means[size_t(frame)];
+			const double jump = std::min(std::abs(step - before), std::abs(step - after));
+			if (jump > most) most = jump, where = 2.0 * std::pow(2'300'000.0 / 2.0, double(frame) / FRAMES);
+		}
+		INFO("looking " << up << " up: " << most << " of 255 at " << where << " m");
+		CHECK(most < 5.0);
+		WARN("largest jump of the mean: " << most << " of 255 at " << where << " m");
+	}
+}

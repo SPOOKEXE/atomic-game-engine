@@ -56,6 +56,7 @@
 #include "scatter/ScatterPoints.hpp"
 #include "scatter/ScatterShapes.hpp"
 #include "sky/AirModel.hpp"
+#include "sky/PlanetClouds.hpp"
 #include "weather/GpuParticleFieldUniforms.hpp"
 #include "weather/WeatherGpu.hpp"
 #include "weather/WeatherTemporal.hpp"
@@ -894,6 +895,14 @@ namespace engine::render {
 		SDL_GPUComputePipeline *PlanetEnvironmentCompute = nullptr;
 		TargetPipeline PlanetSkyPipeline;
 		TargetPipeline CapturePlanetSkyPipeline;
+		PlanetClouds PlanetWeather;
+		// The weather round the planet that `eye` sees, where it has any.
+		PlanetClouds::Bound PlanetWeatherAt(
+			SDL_GPUCommandBuffer *command,
+			const scene::Environment &environment,
+			const core::Vector3 &eye,
+			const scene::RoundGround *ground
+		);
 		//@}
 		SDL_GPUComputePipeline *WeatherClockCompute = nullptr;
 		SDL_GPUComputePipeline *WeatherFieldCompute = nullptr;

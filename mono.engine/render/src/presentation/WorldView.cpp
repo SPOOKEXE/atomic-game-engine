@@ -590,8 +590,10 @@ namespace engine::render {
 		if (newWorld) frame.CloudDensity.reset();
 
 		// An inactive cloud clock cannot change the captured pixels.
-		if (EnvironmentModesOf(frame.Lighting.EnvironmentState).Clouds == 0 ||
-			frame.Lighting.EnvironmentState.CloudLayer.WindSpeed <= 0)
+		// The weather of a planet goes on without wind.
+		const EnvironmentUniformModes modes = EnvironmentModesOf(frame.Lighting.EnvironmentState);
+		if (!modes.PlanetClouds &&
+			(modes.Clouds == 0 || frame.Lighting.EnvironmentState.CloudLayer.WindSpeed <= 0))
 			frame.Lighting.EnvironmentState.CloudTime = 0;
 		frame.Joints.clear();
 		frame.InstanceRevision = 0;

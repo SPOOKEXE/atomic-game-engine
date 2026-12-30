@@ -358,6 +358,7 @@ namespace engine::scene {
 		// Deterministic animation time supplied by the world's simulation clock.
 		// It is resolved render state rather than authored component storage, so
 		// moving clouds do not dirty or replicate their recipe sixty times a second.
+		// Where there are round bodies it is the server's, so that every client has the same weather.
 		double CloudTime = 0.0;
 
 		// Selected providers and their availability.
