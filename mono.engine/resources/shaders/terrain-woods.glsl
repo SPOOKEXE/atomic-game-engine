@@ -18,6 +18,8 @@ const int CROWN_STEPS = 9;
 const float CROWN_STEM = 0.3;
 // How deep the crown of a tree on open land is, by that of one in a wood.
 const float CROWN_FLAT = 0.5;
+// Pixels of height at which the last crown has melted into the paint.
+const float CROWN_MELTS = 1.8;
 // How wide a crown looks: its boughs reach further than its leaves close.
 const float CROWN_SHOWS = 0.62, CROWN_SHOWS_ALONE = 0.44;
 // How much of the ground whole crowns hide where boughs lie over all of it.
@@ -203,11 +205,16 @@ void WoodKind(inout WoodStand wood, vec2 on, float pixel) {
 }
 
 // How many of the crowns at a place stand in the shell, and how many are left to the ground.
-float WoodCrowned(WoodStand wood, float away) {
+//
+// @param facing How far level ground there faces the eye.
+float WoodCrowned(WoodStand wood, float away, float facing) {
 	if (terrainWoods.Eye.z <= 0.0) return 0.0;
+	// A crown that is seen less than some two pixels high would be a dash.
+	float deep = 0.7 * wood.Height * mix(1.0, CROWN_FLAT, wood.Airy);
+	float high = (deep * sqrt(max(1.0 - facing * facing, 0.0)) + wood.Width * max(facing, 0.0)) * terrainWoods.Eye.x / away;
 	return smoothstep(terrainWoods.Eye.y * WOOD_GROWS, terrainWoods.Eye.y * WOOD_GROWN, away) *
 		(1.0 - smoothstep(terrainWoods.Eye.z * 0.6, terrainWoods.Eye.z, away)) *
-		smoothstep(0.3, 0.7, wood.Width * terrainWoods.Eye.x / away);
+		smoothstep(CROWN_MELTS, 2.0 * CROWN_MELTS, high);
 }
 
 // What a wood is seen to cover of the ground from one side: more than from above, as its crowns hide
@@ -401,7 +408,7 @@ WoodSeen WoodSeenOn(vec3 place, vec2 on, vec3 normal, float painted, float shore
 	seen.Glade = wood.Glade;
 	if ((wood.Cover <= 0.0 && wood.Part <= 0.001) || away < terrainWoods.Eye.y * WOOD_GROWS) return seen;
 	vec3 way = place / away;
-	float crowned = WoodCrowned(wood, away), stood = away < terrainWoods.Eye.y ? crowned : 1.0;
+	float crowned = WoodCrowned(wood, away, -dot(way, TerrainUp(place))), stood = away < terrainWoods.Eye.y ? crowned : 1.0;
 	seen.Hides = WoodHides(wood, -dot(way, normal)) * (stood - crowned);
 	seen.Floor = mix(1.0, 0.6, wood.Cover * stood);
 	if (crowned > 0.0) seen.Floor = min(seen.Floor, 1.0 - WoodShadow(place, wood, level, width) * crowned);

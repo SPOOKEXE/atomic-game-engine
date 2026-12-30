@@ -45,7 +45,7 @@ void main() {
 	vec3 way = seen / away;
 	WoodStand wood = WoodAt(inPlace, dot(normal, up), width, way, inAbove);
 	wood.Height = min(wood.Height, inAbove / WOOD_GIANT);
-	float crowned = WoodCrowned(wood, away);
+	float crowned = WoodCrowned(wood, away, -dot(way, up));
 	if (wood.Cover * crowned < 0.01 || wood.Height < 1.0) discard;
 	CoverOn(CoverTiles(inPlace).First, inPlace);
 	float pixel = away / terrainWoods.Eye.x * terrainColours.Kind.y;
