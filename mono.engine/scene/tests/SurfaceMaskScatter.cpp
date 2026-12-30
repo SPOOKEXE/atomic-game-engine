@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cmath>
 #include <map>
+#include <numbers>
 #include <set>
 #include <thread>
 #include <vector>
@@ -338,6 +339,24 @@ TEST_CASE("a request that makes no sense or asks for too much gives nothing", "[
 	std::vector<SurfacePoint> points(3);
 	CHECK(ScatterMask(store, Name("surface_mask_scatter_test.Never"), Asking(1.0f), points) == 0);
 	CHECK(points.empty());
+}
+
+TEST_CASE("a slope of any lean takes as many points as level ground", "[scene][surface-masks]") {
+	const auto on = [](float lean, float turn) {
+		Store store("surface_mask_scatter.slope");
+		const Entity block = Block(
+			store, {40.0f, 2.0f, 40.0f}, CFrame::Angles(0.0f, turn, 0.0f) * CFrame::Angles(0.0f, 0.0f, lean)
+		);
+		REQUIRE(FillSurface(store, block, GRASS, 1.0f).Surfaces == 1);
+		return static_cast<double>(Scatter(store, Asking(0.2f)).size());
+	};
+	const double level = on(0.0f, 0.0f);
+	REQUIRE(level > 30000.0);
+	// Along these, sums and differences of whole cells stay the same.
+	constexpr float EIGHTH = std::numbers::pi_v<float> / 4.0f;
+	for (const float lean : {-EIGHTH, EIGHTH})
+		for (const float turn : {0.0f, EIGHTH, 2.0f * EIGHTH})
+			CHECK(on(lean, turn) == Approx(level).epsilon(0.25));
 }
 
 TEST_CASE("parts lying on each other scatter as one and cost as many", "[scene][surface-masks]") {

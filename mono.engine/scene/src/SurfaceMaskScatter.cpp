@@ -503,10 +503,10 @@ namespace engine::scene {
 				bool operator==(const Cell &) const = default;
 			};
 			const auto bucketOf = [&](int64_t x, int64_t y, int64_t z) {
-				return static_cast<size_t>(Join(
-						   Join(static_cast<uint64_t>(x), static_cast<uint64_t>(y)), static_cast<uint64_t>(z)
-					   )) &
-					   (buckets - 1);
+				// `Join` adds its two, so x is mixed first: a slope along which x and y add up to the same
+				// would lie in a handful of buckets and be refused as too crowded.
+				const uint64_t column = Join(Mix(static_cast<uint64_t>(x)), static_cast<uint64_t>(y));
+				return static_cast<size_t>(Join(column, static_cast<uint64_t>(z))) & (buckets - 1);
 			};
 			std::vector<Cell> cells(count);
 			std::vector<uint32_t> starts(buckets + 1, 0), bucket(count);
