@@ -16,17 +16,17 @@ namespace engine::water {
 
 		// Cells past its own that the water of a lake may come to: the map is smoothed over about two,
 		// and the shore wavers by less than one.
-		constexpr double SHORE_CELLS = 3.5;
-		constexpr uint32_t MOST_SIDE = 512;
+		constexpr double LAKE_SHORE_CELLS = 3.5;
+		constexpr uint32_t LAKE_MOST_SIDE = 512;
 
-		double Dot(const PlanetPlace &a, const PlanetPlace &b) {
+		double LakeDot(const PlanetPlace &a, const PlanetPlace &b) {
 			return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 		}
-		PlanetPlace Even(const PlanetPlace &way) {
-			const double length = std::sqrt(Dot(way, way));
+		PlanetPlace LakeEven(const PlanetPlace &way) {
+			const double length = std::sqrt(LakeDot(way, way));
 			return {way[0] / length, way[1] / length, way[2] / length};
 		}
-		double CellAngle(uint32_t side) {
+		double LakeCellAngle(uint32_t side) {
 			return 0.5 * std::numbers::pi / double(side);
 		}
 	}
@@ -58,13 +58,14 @@ namespace engine::water {
 			}
 			RoundLake lake;
 			// One that goes all round the ball has no middle.
-			lake.Middle = Dot(sum, sum) > 1.0e-12 ? Even(sum) : map.WayOf(start);
+			lake.Middle = LakeDot(sum, sum) > 1.0e-12 ? LakeEven(sum) : map.WayOf(start);
 			lake.Level = map.WaterOf(cells[start]);
 			lake.Cells = uint32_t(own.size());
 			double least = 1.0;
 			for (const uint32_t cell : own)
-				least = std::min(least, Dot(lake.Middle, map.WayOf(cell)));
-			const double angle = std::acos(std::clamp(least, -1.0, 1.0)) + SHORE_CELLS * CellAngle(side);
+				least = std::min(least, LakeDot(lake.Middle, map.WayOf(cell)));
+			const double angle =
+				std::acos(std::clamp(least, -1.0, 1.0)) + LAKE_SHORE_CELLS * LakeCellAngle(side);
 			lake.Reach = std::sin(std::min(angle, 0.5 * std::numbers::pi));
 			lakes.push_back(lake);
 		}
@@ -78,7 +79,7 @@ namespace engine::water {
 		const PlanetPlace along =
 			std::abs(up[1]) < 0.7 ? PlanetPlace{0.0, 1.0, 0.0} : PlanetPlace{1.0, 0.0, 0.0};
 		LakeAxes axes;
-		axes.X = Even(
+		axes.X = LakeEven(
 			{along[1] * up[2] - along[2] * up[1],
 			 along[2] * up[0] - along[0] * up[2],
 			 along[0] * up[1] - along[1] * up[0]}
@@ -92,8 +93,8 @@ namespace engine::water {
 	}
 
 	uint32_t LakeMaskSide(const RoundLake &lake, const PlanetMap &map) {
-		const double cells = 2.0 * std::asin(std::min(lake.Reach, 1.0)) / CellAngle(map.About().Side);
-		return uint32_t(std::clamp(std::ceil(4.0 * cells), 8.0, double(MOST_SIDE)));
+		const double cells = 2.0 * std::asin(std::min(lake.Reach, 1.0)) / LakeCellAngle(map.About().Side);
+		return uint32_t(std::clamp(std::ceil(4.0 * cells), 8.0, double(LAKE_MOST_SIDE)));
 	}
 
 	void PaintLakeMask(

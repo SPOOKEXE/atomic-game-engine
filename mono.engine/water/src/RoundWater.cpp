@@ -19,22 +19,22 @@ namespace engine::water {
 		using scene::PlanetPlace;
 
 		// Metres of water over no known ground.
-		constexpr float NO_BED = 4000.0f;
+		constexpr float ROUND_NO_BED = 4000.0f;
 		// Metres of depth that waves are made for, which slow long ones over less. A sea has one set.
-		constexpr float SEA_DEPTH = 200.0f, LAKE_DEPTH = 20.0f;
+		constexpr float ROUND_SEA_DEPTH = 200.0f, ROUND_LAKE_DEPTH = 20.0f;
 		// How much of what is round a place has to be a lake for it to have water: ground that is
 		// none of the lake's hollow may lie lower than this far out.
-		constexpr double LEAST_LAKE = 0.02;
+		constexpr double ROUND_LEAST_LAKE = 0.02;
 		// The share of a lake from which its waves begin, and that at which they are whole.
-		constexpr float LAKE_CALM = 0.45f, LAKE_WHOLE = 0.75f;
+		constexpr float ROUND_LAKE_CALM = 0.45f, ROUND_LAKE_WHOLE = 0.75f;
 
-		float Eased(float value) {
+		float RoundEased(float value) {
 			const float clamped = std::clamp(value, 0.0f, 1.0f);
 			return clamped * clamped * (3.0f - 2.0f * clamped);
 		}
 
 		// The sea nobody spoke for: as rough as so wide a water gets in a fresh breeze.
-		RoundDress PlainSea(ecs::Entity planet, double radius) {
+		RoundDress PlainRoundSea(ecs::Entity planet, double radius) {
 			RoundDress dress;
 			dress.Body = planet;
 			dress.Settings.Density = 1025.0f;
@@ -46,7 +46,7 @@ namespace engine::water {
 			return dress;
 		}
 
-		RoundDress PlainLakes(ecs::Entity planet) {
+		RoundDress PlainRoundLakes(ecs::Entity planet) {
 			RoundDress dress;
 			dress.Body = planet;
 			dress.Waving.Model = scene::WaterWaveModel::WindSea;
@@ -56,13 +56,13 @@ namespace engine::water {
 			return dress;
 		}
 
-		struct Way {
+		struct RoundWay {
 			PlanetPlace Up{0.0, 1.0, 0.0};
 			// Metres from the middle.
 			double Out = 0.0;
 		};
-		Way WayOut(const PlanetPlace &middle, const Vector3 &place) {
-			Way way;
+		RoundWay RoundWayOut(const PlanetPlace &middle, const Vector3 &place) {
+			RoundWay way;
 			const PlanetPlace from{
 				double(place.X) - middle[0], double(place.Y) - middle[1], double(place.Z) - middle[2]
 			};
@@ -82,7 +82,7 @@ namespace engine::water {
 		const double length = 2.0 * std::numbers::pi / double(waveNumber);
 		const double none = std::min(4.0 * length, 0.05 * radius);
 		const double whole = std::min(24.0 * length, 0.3 * radius);
-		return Eased(float((radius * cosine - none) / (whole - none)));
+		return RoundEased(float((radius * cosine - none) / (whole - none)));
 	}
 
 	double RoundWaveRise(int32_t index) {
@@ -131,7 +131,7 @@ namespace engine::water {
 		const Ball *best = &Balls.front();
 		double least = std::numeric_limits<double>::infinity();
 		for (const Ball &ball : Balls)
-			if (const double off = std::abs(WayOut(ball.Middle, place).Out - ball.Radius); off < least) {
+			if (const double off = std::abs(RoundWayOut(ball.Middle, place).Out - ball.Radius); off < least) {
 				least = off;
 				best = &ball;
 			}
@@ -141,12 +141,12 @@ namespace engine::water {
 	LevelWater RoundWater::LevelAt(const Vector3 &place) const {
 		LevelWater out;
 		const Ball &ball = Nearest(place);
-		const Way way = WayOut(ball.Middle, place);
+		const RoundWay way = RoundWayOut(ball.Middle, place);
 		out.Altitude = way.Out - ball.Radius;
 		out.Frame = LevelFrame(place, way.Up);
-		const double bed = ball.Land != nullptr ? ball.Land->HeightAt(way.Up) : -double(NO_BED);
+		const double bed = ball.Land != nullptr ? ball.Land->HeightAt(way.Up) : -double(ROUND_NO_BED);
 		const scene::PlanetLake lake = ball.Land != nullptr ? ball.Land->LakeAt(way.Up) : scene::PlanetLake{};
-		const bool inLake = lake.Share > LEAST_LAKE && lake.Level > bed;
+		const bool inLake = lake.Share > ROUND_LEAST_LAKE && lake.Level > bed;
 		if (!inLake && !(ball.HasSea && ball.Sea > bed)) return out;
 
 		out.Dress = inLake ? ball.LakeDress : ball.SeaDress;
@@ -162,7 +162,8 @@ namespace engine::water {
 		water.Settings.Size.Y = float(surface - bed);
 		water.Waves = RoundWavesAt(dress.Waves, ball.Radius, way.Up, out.Frame);
 		if (inLake) {
-			const float share = Eased((float(lake.Share) - LAKE_CALM) / (LAKE_WHOLE - LAKE_CALM));
+			const float share =
+				RoundEased((float(lake.Share) - ROUND_LAKE_CALM) / (ROUND_LAKE_WHOLE - ROUND_LAKE_CALM));
 			for (int32_t index = 0; index < water.Waves.Count; index++)
 				water.Waves.Waves[size_t(index)].Amplitude *= share;
 		}
@@ -190,7 +191,7 @@ namespace engine::water {
 	bool RoundWater::Reaches(const Vector3 &place, float reach) const {
 		if (Balls.empty()) return false;
 		const Ball &ball = Nearest(place);
-		const Way way = WayOut(ball.Middle, place);
+		const RoundWay way = RoundWayOut(ball.Middle, place);
 		const double low = way.Out - ball.Radius - double(reach);
 		if (low > ball.Highest) return false;
 		if (ball.HasSea && low < ball.Sea + double(Dresses[ball.SeaDress].Waves.Reach)) return true;
@@ -259,9 +260,9 @@ namespace engine::water {
 				const auto known = std::ranges::find(made->Dresses, speaker->Body, &RoundDress::Body);
 				if (known != made->Dresses.end()) return size_t(known - made->Dresses.begin());
 			}
-			RoundDress dress = sea ? PlainSea(planet, radius) : PlainLakes(planet);
+			RoundDress dress = sea ? PlainRoundSea(planet, radius) : PlainRoundLakes(planet);
 			WaveConditions conditions;
-			conditions.Depth = sea ? SEA_DEPTH : LAKE_DEPTH;
+			conditions.Depth = sea ? ROUND_SEA_DEPTH : ROUND_LAKE_DEPTH;
 			conditions.Seconds = seconds;
 			if (speaker != nullptr) {
 				dress.Body = speaker->Body;
