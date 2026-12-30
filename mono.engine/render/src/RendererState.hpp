@@ -2341,6 +2341,8 @@ namespace engine::render {
 		std::vector<InstanceKey> SlotInstanceKey;
 		std::vector<uint8_t> SlotInstanceCurrent;
 		std::vector<uint32_t> SlotLod;
+		// Whether every `SlotLod` is `NO_LOD_DRAW`, so that packing has none to put back.
+		bool SlotLodPlain = true;
 
 		SDL_GPUBuffer *InstanceBuffer = nullptr;
 		SDL_GPUTransferBuffer *InstanceTransfer = nullptr;
@@ -3446,6 +3448,8 @@ namespace engine::render {
 			std::vector<uint32_t> InstanceIndices;
 			std::vector<InstanceSourceRow> InstanceSources;
 			std::vector<uint32_t> InstanceSourceOrder;
+			// Another number whenever the scene range of `InstanceIndices` was written.
+			uint64_t SceneIndexStamp = 0;
 			bool InstanceSourcesReady = false;
 			// `InstanceResidency::Generation` when `InstanceSources` was recorded.
 			uint64_t InstanceSourcesGeneration = 0;
@@ -3476,6 +3480,8 @@ namespace engine::render {
 				std::vector<uint32_t> Blended;
 			} SourceOrdering;
 			std::vector<uint32_t> SkinOffsets;
+			// Whether every one of `SkinOffsets` says that there is no skin.
+			bool SkinOffsetsPlain = true;
 			std::vector<uint32_t> JointWords;
 			uint64_t SkinOffsetSignature = 0;
 			uint64_t JointWordSignature = 0;

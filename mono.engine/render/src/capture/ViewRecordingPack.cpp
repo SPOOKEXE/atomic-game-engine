@@ -133,7 +133,11 @@ namespace engine::render {
 			State->SlotTags.Kept().resize(sceneCount);
 			State->SlotInstanceKey.resize(sceneCount);
 			State->SlotInstanceCurrent.resize(sceneCount);
-			State->SlotLod.assign(uploadCount, NO_LOD_DRAW);
+			// Written for every slot only after a view that chose levels. The rest of the
+			// time it is as long as the scene and says nothing.
+			if (!State->SlotLodPlain) State->SlotLod.clear();
+			State->SlotLod.resize(uploadCount, NO_LOD_DRAW);
+			State->SlotLodPlain = true;
 			State->SceneSlotOfSource.resize(sceneCount);
 			State->LodFrame.Clear();
 			State->Lod.Ready = false;
@@ -322,6 +326,7 @@ namespace engine::render {
 								State->ForgetSlotJoins(index);
 						}
 						const uint32_t *const only = metadataRetained ? moved.data() : nullptr;
+						if (!metadataRetained || !moved.empty()) target.SceneIndexStamp++;
 						constexpr size_t COPY_GRAIN = 1024;
 						constexpr size_t COPY_PARALLEL_MINIMUM = 4096;
 						parallel::Jobs::For(
@@ -357,6 +362,7 @@ namespace engine::render {
 							rememberSource(source, index);
 							if (metadataRetained) State->ForgetSlotJoins(index);
 							if (target.InstanceIndices[index] == before) continue;
+							target.SceneIndexStamp++;
 							target.InstanceCoverage = 0;
 							// It may be the slot of another row now, which the next rebuild finds out.
 							target.InstanceSourcesShared = true;
@@ -372,6 +378,7 @@ namespace engine::render {
 					}
 				} else {
 					target.InstanceCoverage = 0;
+					target.SceneIndexStamp++;
 					// At 100,000 resident rows this probe and metadata pass measured 10.9 ms
 					// serial in release, and a 10,000 row scene whose parts all move spent
 					// 1.7 ms here, most of it waiting on scattered scene rows. Four thousand
@@ -635,6 +642,7 @@ namespace engine::render {
 						billboardResident ? &billboardInstance : nullptr
 					)) {
 					State->SlotLod[slot] = draw;
+					State->SlotLodPlain = false;
 					// The rows before the camera's cast shadows into the picture from
 					// outside it too.
 					State->LodFrame.Selections.back().MinimumDistances.w = slot < sceneCount ? 1.0f : 0.0f;
@@ -777,7 +785,8 @@ namespace engine::render {
 
 		{
 			ENGINE_PROFILE_CAT("prepare skin palettes", core::ProfileCategory::Bones);
-			target.SkinOffsets.assign(std::max<uint32_t>(residency.SlotCount(), 1), UINT32_MAX);
+			if (!target.SkinOffsetsPlain) target.SkinOffsets.clear();
+			target.SkinOffsets.resize(std::max<uint32_t>(residency.SlotCount(), 1), UINT32_MAX);
 			const auto assignSkin = [&](uint32_t drawSlot, const scene::DrawInstance &instance) {
 				const uint32_t residentSlot = target.InstanceIndices[drawSlot];
 				const MeshEntry *mesh = State->SlotMesh[drawSlot];
@@ -807,6 +816,7 @@ namespace engine::render {
 			// which its own signature seed says without walking the slots.
 			const bool anySkin = (Prepared.SceneRowFlags & Prepared.SCENE_ROWS_SKINNED) != 0 ||
 								 (State->MeshDeform && State->MeshDeform->HasDeformed());
+			target.SkinOffsetsPlain = !anySkin;
 			uint64_t skinOffsetSignature = scene::MixSignature(2, target.SkinOffsets.size());
 			if (anySkin) {
 				const bool deformed = State->MeshDeform && State->MeshDeform->HasDeformed();
@@ -970,7 +980,9 @@ namespace engine::render {
 			target.ResidentIndices.Plan(
 				static_cast<uint32_t>(State->FrameCounter % IndexResidency::VERSIONS),
 				target.InstanceIndices,
-				indicesReallocated
+				indicesReallocated,
+				sceneCount,
+				target.SceneIndexStamp
 			);
 
 			if (target.ResidentIndices.DirtyCount() > 0) {

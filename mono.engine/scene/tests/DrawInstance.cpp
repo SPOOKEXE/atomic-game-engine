@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -401,6 +402,8 @@ TEST_CASE("kept row facts answer as the rows do", "[scene][drawinstance]") {
 		REQUIRE(facts->Has(index, RowFacts::IMPOSTOR) == engine::scene::MayEndInImpostor(instances[index]));
 	}
 	CHECK_FALSE(facts->Has(COUNT, RowFacts::SURFACE));
+	for (const auto fact : {RowFacts::TRANSPARENT, RowFacts::SURFACE, RowFacts::IMPOSTOR})
+		CHECK(facts->Any(fact));
 
 	std::vector<uint32_t> from;
 	for (uint32_t index = 0; index < COUNT; index += 1 + index % 2 * 2)
@@ -447,6 +450,76 @@ TEST_CASE("kept row facts answer as the rows do", "[scene][drawinstance]") {
 	// Facts of another list are not asked.
 	REQUIRE(engine::scene::OrderSubset(instances, from, eye, known, &kept) == opaque);
 	CHECK(kept.Read(other, 8) == nullptr);
+
+	// A list without a fact says so, whatever the last one had.
+	for (DrawInstance &row : other) {
+		row.Surface = -1;
+		row.Transparency = row.TransmissionFactor = 0.0f;
+	}
+	CHECK(kept.Read(other, 9) == nullptr);
+	facts = kept.Read(other, 9);
+	REQUIRE(facts != nullptr);
+	CHECK_FALSE(facts->Any(RowFacts::SURFACE));
+	CHECK_FALSE(facts->Any(RowFacts::TRANSPARENT));
+	CHECK(facts->Any(RowFacts::IMPOSTOR));
+	REQUIRE(engine::scene::OrderSubset(other, from, eye, known, facts) == from.size());
+	REQUIRE(known == from);
+	REQUIRE(engine::scene::PartitionSurfaces(other, known, facts) == 0);
+	REQUIRE(known == from);
+}
+
+TEST_CASE("blended rows sort by distance alone, and equal ones stay as they came", "[scene][drawinstance]") {
+	constexpr uint32_t COUNT = 3000;
+	std::vector<DrawInstance> instances(COUNT);
+	const float inf = std::numeric_limits<float>::infinity();
+	const float odd[] = {
+		0.0f, -0.0f, 1e-40f, -1e-40f, 1e30f, -1e30f, inf, -inf, std::numeric_limits<float>::quiet_NaN()
+	};
+	for (uint32_t index = 0; index < COUNT; index++) {
+		instances[index].Transparency = index % 7 == 0 ? 0.0f : 0.5f;
+		// Few places, so that many rows are as far as another, on both sides of nothing.
+		const float place = float(int(index * 7919 % 400) - 200) * 0.37f;
+		instances[index].Frame.Position = {index % 50 == 1 ? odd[index / 50 % std::size(odd)] : place, 0, 0};
+	}
+	engine::scene::RowFacts kept;
+	kept.Read(instances, 1);
+	const engine::scene::RowFacts *facts = kept.Read(instances, 1);
+	REQUIRE(facts != nullptr);
+
+	for (const uint32_t count : {0u, 1u, 2u, 40u, COUNT}) {
+		std::vector<uint32_t> from(count);
+		std::iota(from.begin(), from.end(), 0u);
+		// An index past the rows counts as farthest.
+		if (count == 40u) from.insert(from.begin() + 20, COUNT + 5);
+		for (const bool along : {true, false}) {
+			const Vector3 eye{along ? 1.0f : 3.0f, 0.0f, 0.0f};
+			const auto farness = [&](uint32_t index) {
+				if (index >= COUNT) return std::numeric_limits<float>::max();
+				const Vector3 at = instances[index].Frame.Position;
+				const float far = along ? at.Dot(eye) : (at - eye).MagnitudeSquared();
+				return std::isnan(far) ? std::numeric_limits<float>::max() : far;
+			};
+			std::vector<uint32_t> expected;
+			for (const uint32_t index : from)
+				if (index < COUNT && index % 7 == 0) expected.push_back(index);
+			const size_t opaque = expected.size();
+			for (const uint32_t index : from)
+				if (index >= COUNT || index % 7 != 0) expected.push_back(index);
+			std::stable_sort(
+				expected.begin() + std::ptrdiff_t(opaque),
+				expected.end(),
+				[&](uint32_t left, uint32_t right) { return farness(left) > farness(right); }
+			);
+			for (const engine::scene::RowFacts *asked : {facts, static_cast<decltype(facts)>(nullptr)}) {
+				std::vector<uint32_t> order;
+				const size_t head = along ? engine::scene::OrderAlong(instances, from, eye, order, asked)
+										  : engine::scene::OrderSubset(instances, from, eye, order, asked);
+				INFO(count << " rows, along " << along);
+				CHECK(head == opaque);
+				CHECK(order == expected);
+			}
+		}
+	}
 }
 
 // The arithmetic the shadow pass performs, exercised through the function the

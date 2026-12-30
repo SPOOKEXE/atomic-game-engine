@@ -5,6 +5,7 @@
 #include <engine/scene/RowFacts.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -253,41 +254,66 @@ namespace engine::scene {
 	namespace {
 		// A blended row while it is sorted.
 		struct BlendedRow {
-			float Farness;
-			// Its place in source order, which decides between equal distances.
-			uint32_t Place;
+			// Lower the farther away.
+			uint32_t Nearness;
 			uint32_t Index;
 		};
 
+		// A number that is lower the greater the distance, and the same for equal ones.
+		uint32_t NearnessOf(float distance) {
+			constexpr uint32_t SIGN = 0x8000'0000u;
+			// Minus zero is as far as zero, and has other bits.
+			const uint32_t bits = BitsOf(distance + 0.0f);
+			return (bits & SIGN) != 0 ? bits : ~bits & ~SIGN;
+		}
+
 		// Puts blended rows farthest first, and rows equally far in source order.
 		//
-		// The distances are taken once each, up front. A comparison that read them from
-		// the instances would touch two scattered rows every time it was asked.
+		// By the bytes of the distance, each pass keeping what the last one did: a flight
+		// sorts thousands of panes in every frame, and no two frames alike.
 		//
+		// @param count       How many rows there are. An index past them counts as farthest.
 		// @param transparent Row numbers in reverse source order, as both callers fill them.
+		// @param placeOf     Where the row of an index is.
 		// @param farness     How far away a position counts as.
-		template <class Farness>
+		template <class PlaceOf, class Farness>
 		void SortTransparent(
-			std::span<const DrawInstance> instances, std::span<uint32_t> transparent, const Farness &farness
+			size_t count, std::span<uint32_t> transparent, const PlaceOf &placeOf, const Farness &farness
 		) {
-			static thread_local std::vector<BlendedRow> rows;
+			constexpr size_t PASSES = 4, VALUES = 256;
+			static thread_local std::vector<BlendedRow> rows, moved;
 			rows.resize(transparent.size());
-			for (uint32_t place = 0; place < rows.size(); place++) {
+			moved.resize(transparent.size());
+			std::array<std::array<uint32_t, VALUES>, PASSES> starts{};
+			for (size_t place = 0; place < rows.size(); place++) {
 				const uint32_t index = transparent[transparent.size() - 1 - place];
 				float far = std::numeric_limits<float>::max();
-				if (index < instances.size()) {
-					const float distance = farness(instances[index].Frame.Position);
-					// Not a number would leave the sort without an order.
+				if (index < count) {
+					const float distance = farness(placeOf(index));
+					// Not a number is in no order with the others.
 					if (!std::isnan(distance)) far = distance;
 				}
-				rows[place] = {far, place, index};
+				const uint32_t nearness = NearnessOf(far);
+				rows[place] = {nearness, index};
+				for (size_t pass = 0; pass < PASSES; pass++)
+					starts[pass][nearness >> (8 * pass) & 0xFF]++;
 			}
-			std::sort(rows.begin(), rows.end(), [](const BlendedRow &left, const BlendedRow &right) {
-				return left.Farness != right.Farness ? left.Farness > right.Farness
-													 : left.Place < right.Place;
-			});
+			for (size_t pass = 0; pass < PASSES; pass++) {
+				uint32_t start = 0;
+				for (uint32_t &value : starts[pass])
+					start += std::exchange(value, start);
+				for (const BlendedRow &row : rows)
+					moved[starts[pass][row.Nearness >> (8 * pass) & 0xFF]++] = row;
+				rows.swap(moved);
+			}
 			for (size_t place = 0; place < rows.size(); place++)
 				transparent[place] = rows[place].Index;
+		}
+
+		auto PlaceIn(std::span<const DrawInstance> instances) {
+			return [instances](uint32_t index) -> const core::Vector3 & {
+				return instances[index].Frame.Position;
+			};
 		}
 
 		auto DistanceFrom(const core::Vector3 &eye) {
@@ -322,7 +348,12 @@ namespace engine::scene {
 		}
 
 		// Filling the tail backwards reversed it, which `SortTransparent` expects.
-		SortTransparent(instances, std::span<uint32_t>(order).subspan(opaque), DistanceFrom(eye));
+		SortTransparent(
+			instances.size(),
+			std::span<uint32_t>(order).subspan(opaque),
+			PlaceIn(instances),
+			DistanceFrom(eye)
+		);
 		return opaque;
 	}
 
@@ -346,6 +377,7 @@ namespace engine::scene {
 		// transparency a single pass and no comparisons.
 		size_t opaque = 0;
 		size_t transparent = from.size();
+		uint32_t *const placed = order.data();
 
 		const bool known = facts != nullptr && facts->Count() == instances.size();
 		for (const uint32_t index : from) {
@@ -365,13 +397,15 @@ namespace engine::scene {
 				continue;
 			}
 
-			if (known ? facts->Has(index, RowFacts::TRANSPARENT) : IsTransparent(instances[index])) {
-				// Filled from the back, so both halves are written in one pass
-				// without knowing either count in advance.
-				order[--transparent] = index;
-			} else {
-				order[opaque++] = index;
-			}
+			// Filled from both ends, so both halves are written in one pass without
+			// knowing either count in advance. Written to both places, of which one is
+			// written again: glass among walls is no pattern a branch could be guessed by.
+			const bool through =
+				known ? facts->Has(index, RowFacts::TRANSPARENT) : IsTransparent(instances[index]);
+			placed[opaque] = index;
+			placed[transparent - 1] = index;
+			opaque += through ? 0 : 1;
+			transparent -= through ? 1 : 0;
 		}
 
 		if (opaque == from.size()) {
@@ -380,7 +414,16 @@ namespace engine::scene {
 
 		// Rows equally far away keep world order, which is what makes a recording of a
 		// scene with coincident transparent faces replay.
-		SortTransparent(instances, std::span<uint32_t>(order).subspan(opaque), farness);
+		const std::span<uint32_t> blended = std::span<uint32_t>(order).subspan(opaque);
+		if (known)
+			SortTransparent(
+				instances.size(),
+				blended,
+				[facts](uint32_t index) -> const core::Vector3 & { return facts->PlaceOf(index); },
+				farness
+			);
+		else
+			SortTransparent(instances.size(), blended, PlaceIn(instances), farness);
 
 		return opaque;
 	}
@@ -455,6 +498,7 @@ namespace engine::scene {
 			return known ? facts->Has(index, RowFacts::SURFACE)
 						 : index < instances.size() && instances[index].Surface >= 0;
 		};
+		if (known && !facts->Any(RowFacts::SURFACE)) return 0;
 
 		// **The scan first, because the common scene has no mirror in it.**
 		// `stable_partition` allocates a temporary buffer whatever it finds, and
@@ -667,6 +711,7 @@ namespace engine::scene {
 		ENGINE_PROFILE_CAT("scene.row-facts", core::ProfileCategory::Render);
 		constexpr size_t GRAIN = 2048;
 		Facts.resize(rows.size());
+		Places.resize(rows.size());
 		RowLooks.resize(rows.size());
 		Hashes.resize(rows.size());
 		parallel::Jobs::For(
@@ -679,11 +724,15 @@ namespace engine::scene {
 						(IsTransparent(row) ? TRANSPARENT : 0) | (row.Surface >= 0 ? SURFACE : 0) |
 						(MayEndInImpostor(row) ? IMPOSTOR : 0)
 					);
+					Places[at] = row.Frame.Position;
 					Hashes[at] = scene::LookOf(row);
 				}
 			},
 			2
 		);
+		AnyFact = 0;
+		for (const uint8_t has : Facts)
+			AnyFact |= has;
 		std::unordered_map<uint64_t, uint32_t> numbers;
 		for (size_t at = 0; at < rows.size(); at++)
 			RowLooks[at] = at > 0 && Hashes[at] == Hashes[at - 1]
@@ -714,28 +763,39 @@ namespace engine::scene {
 
 		// `GroupByLook` over known looks. Every entry of the order has to be a known row.
 		bool GroupKnown(std::span<uint32_t> order, LookGrouping &storage, const RowFacts &facts) {
-			constexpr uint32_t NONE = std::numeric_limits<uint32_t>::max();
-			size_t runs = 1;
-			for (size_t at = 1; at < order.size(); at++)
-				runs += facts.LookOf(order[at]) != facts.LookOf(order[at - 1]) ? 1 : 0;
-			if (runs < MINIMUM_RUNS) return false;
-			// The number each look got in this order.
-			static thread_local std::vector<uint32_t> numbers;
-			numbers.assign(facts.Looks(), NONE);
-			storage.Starts.clear();
+			// How many entries each look has here, and then where its next one goes. All zero
+			// between calls, as only the looks that were met are put back: a place has more
+			// looks than a view shows.
+			static thread_local std::vector<uint32_t> places;
+			if (places.size() < facts.Looks()) places.resize(facts.Looks(), 0);
+			// The looks as they first appear. With its room made, nothing below can fail and
+			// leave counts behind.
+			std::vector<uint32_t> &met = storage.Starts;
+			met.clear();
+			met.reserve(facts.Looks());
 			storage.Groups.resize(order.size());
+			storage.Grouped.resize(order.size());
+			size_t runs = 0;
+			uint32_t previous = std::numeric_limits<uint32_t>::max();
 			for (size_t at = 0; at < order.size(); at++) {
-				uint32_t &number = numbers[facts.LookOf(order[at])];
-				if (number == NONE) {
-					if (storage.Starts.size() >= runs / 2) return false;
-					number = static_cast<uint32_t>(storage.Starts.size());
-					storage.Starts.push_back(0);
-				}
-				storage.Groups[at] = number;
-				storage.Starts[number]++;
+				const uint32_t look = facts.LookOf(order[at]);
+				storage.Groups[at] = look;
+				runs += look != previous ? 1 : 0;
+				previous = look;
+				if (places[look]++ == 0) met.push_back(look);
 			}
-			GatherGroups(order, storage);
-			return true;
+			const bool worth = runs >= MINIMUM_RUNS && met.size() <= runs / 2;
+			if (worth) {
+				uint32_t start = 0;
+				for (const uint32_t look : met)
+					start += std::exchange(places[look], start);
+				for (size_t at = 0; at < order.size(); at++)
+					storage.Grouped[places[storage.Groups[at]]++] = order[at];
+				std::copy(storage.Grouped.begin(), storage.Grouped.end(), order.begin());
+			}
+			for (const uint32_t look : met)
+				places[look] = 0;
+			return worth;
 		}
 	}
 
@@ -747,9 +807,12 @@ namespace engine::scene {
 	) {
 		constexpr size_t GRAIN = 2048;
 		if (order.size() < MINIMUM_RUNS) return false;
-		if (facts != nullptr && facts->Count() == instances.size() &&
-			std::ranges::all_of(order, [&](uint32_t row) { return row < facts->Count(); }))
-			return GroupKnown(order, storage, *facts);
+		if (facts != nullptr && facts->Count() == instances.size()) {
+			uint32_t last = 0;
+			for (const uint32_t row : order)
+				last = std::max(last, row);
+			if (last < facts->Count()) return GroupKnown(order, storage, *facts);
+		}
 
 		// Each entry first asks whether it continues the previous entry's look,
 		// marked in `Groups` before that holds group numbers. Only an entry that

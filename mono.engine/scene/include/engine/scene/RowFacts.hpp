@@ -50,6 +50,14 @@ namespace engine::scene {
 		bool Has(uint32_t row, Fact fact) const {
 			return row < Facts.size() && (Facts[row] & fact) != 0;
 		}
+		// Whether any row has a fact, so that a pass over all of them can be left out.
+		bool Any(Fact fact) const {
+			return (AnyFact & fact) != 0;
+		}
+		// Where the row is.
+		const core::Vector3 &PlaceOf(uint32_t row) const {
+			return Places[row];
+		}
 		// Rows of one look, as `GroupByLook` means it, have one number under `Looks`.
 		uint32_t LookOf(uint32_t row) const {
 			return RowLooks[row];
@@ -63,7 +71,9 @@ namespace engine::scene {
 		size_t Rows = 0;
 		uint64_t Promise = 0;
 		bool Ready = false;
+		uint8_t AnyFact = 0;
 		std::vector<uint8_t> Facts;
+		std::vector<core::Vector3> Places;
 		std::vector<uint32_t> RowLooks;
 		std::vector<uint64_t> Hashes;
 		uint32_t LookCount = 0;

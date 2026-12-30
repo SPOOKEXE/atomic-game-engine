@@ -8,6 +8,7 @@
 #include <engine/parallel/Jobs.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -30,6 +31,30 @@ namespace engine::graph {
 			static_assert(sizeof(Frustum) == Frustum::COUNT * 4 * sizeof(float));
 			return std::memcmp(&left, &right, sizeof(Frustum)) == 0;
 		}
+
+		// A plane of a view, with which corner of a box lies furthest along it.
+		struct Side {
+			explicit Side(const Plane &plane)
+				: Normal(plane.Normal), Distance(plane.Distance), X(Normal.X >= 0.0f), Y(Normal.Y >= 0.0f),
+				  Z(Normal.Z >= 0.0f) {}
+
+			// How far inside the corner furthest along it lies, summed as `Frustum::Intersects` does.
+			float Furthest(const core::AABB &box) const {
+				return Normal.X * (X ? box.Maximum.X : box.Minimum.X) +
+					   Normal.Y * (Y ? box.Maximum.Y : box.Minimum.Y) +
+					   Normal.Z * (Z ? box.Maximum.Z : box.Minimum.Z) + Distance;
+			}
+			// And the corner least far.
+			float Nearest(const core::AABB &box) const {
+				return Normal.X * (X ? box.Minimum.X : box.Maximum.X) +
+					   Normal.Y * (Y ? box.Minimum.Y : box.Maximum.Y) +
+					   Normal.Z * (Z ? box.Minimum.Z : box.Maximum.Z) + Distance;
+			}
+
+			core::Vector3 Normal;
+			float Distance;
+			bool X, Y, Z;
+		};
 	}
 
 	uint8_t RowBounds::TraitsOf(const scene::DrawInstance &row) {
@@ -106,19 +131,42 @@ namespace engine::graph {
 		const core::AABB *const boxes = Boxed.data();
 		const uint8_t *const traits = Traits.data();
 		const bool sizes = smallest.Width > 0.0f;
+		std::array<Side, Frustum::COUNT> sides{
+			Side(frustum.Planes[0]),
+			Side(frustum.Planes[1]),
+			Side(frustum.Planes[2]),
+			Side(frustum.Planes[3]),
+			Side(frustum.Planes[4]),
+			Side(frustum.Planes[5]),
+		};
 		for (size_t block = firstBlock; block < endBlock; block++) {
 			const Block &shared = Blocks[block];
-			const size_t begin = block * BLOCK_ROWS;
-			const size_t end = std::min(begin + BLOCK_ROWS, instances.size());
 			// **Neither shortcut can answer otherwise than the rows would.** A row's corner
 			// is nowhere further along a plane's normal than its block's, and rounding
-			// keeps that order through the products and the sums of a distance.
-			if (!shared.Skinned && !frustum.Intersects(shared.Bounds)) continue;
+			// keeps that order through the products and the sums of a distance. So a block
+			// beyond a plane has no row to see, and a plane the whole block lies inside of
+			// needs no row asked.
+			std::array<const Side *, Frustum::COUNT> cutting;
+			size_t cuts = 0;
+			bool outside = false;
+			for (const Side &side : sides) {
+				outside = side.Furthest(shared.Bounds) < 0.0f;
+				if (outside) break;
+				// Asked this way round, a distance that is no number is not inside.
+				if (!(side.Nearest(shared.Bounds) >= 0.0f)) cutting[cuts++] = &side;
+			}
+			if (outside && !shared.Skinned) continue;
 			if (sizes && smallest.LeavesOutAll(shared.Bounds, shared.Widest)) continue;
-			const bool all = frustum.Contains(shared.Bounds);
+			const size_t begin = block * BLOCK_ROWS;
+			const size_t end = std::min(begin + BLOCK_ROWS, instances.size());
 			for (size_t index = begin; index < end; index++) {
-				if (sizes && (traits[index] & SHOWS_SMALL) == 0 && smallest.LeavesOut(boxes[index])) continue;
-				if (all || MaySee(frustum, rows[index], boxes[index]))
+				const core::AABB &box = boxes[index];
+				if (sizes && (traits[index] & SHOWS_SMALL) == 0 && smallest.LeavesOut(box)) continue;
+				bool sees = !outside;
+				for (size_t cut = 0; cut < cuts && sees; cut++)
+					sees = !(cutting[cut]->Furthest(box) < 0.0f);
+				// The rows are large and lie scattered, so only one with bones is read.
+				if (sees || ((traits[index] & SKINNED) != 0 && MaySee(frustum, rows[index], box)))
 					visible.push_back(static_cast<uint32_t>(index));
 			}
 		}

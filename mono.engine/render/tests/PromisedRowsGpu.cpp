@@ -9,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <capture/SceneRowWatch.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -201,25 +202,40 @@ TEST_CASE("an eye that flies on sees what one that starts there sees", "[render]
 		wall[at].SpecularFactor = 0.25f * static_cast<float>(at / 5 % 4);
 	}
 	const std::vector<scene::DrawInstance> other = Boxes(9'000, -45.0f);
+	// One that has levels for a while and one that has bones, in the way of the last steps.
+	const size_t levelled = 6'010, boned = 6'012;
+	const core::Name BENT("promised-rows.bent");
+	assets::MeshData bent = assets::MakeBuiltin(assets::BuiltinMesh::Sphere);
+	bent.JointCount = 1;
+	for (assets::MeshVertex &vertex : bent.Vertices)
+		vertex.Weights[0] = 65535;
+	const std::array<core::CFrame, 1> pose{core::CFrame({0.0f, 2.0f, 0.0f})};
+	const auto prepare = [&](render::test::FixtureDevice &device) {
+		REQUIRE(device.Render.AddMesh(BENT, bent));
+		REQUIRE(device.Render.AddMesh(LATE, assets::MakeBuiltin(assets::BuiltinMesh::Sphere)));
+	};
+	prepare(fixture);
 
-	const auto shoot = [&](const std::vector<scene::DrawInstance> &rows,
-						   uint64_t revision,
-						   core::Vector3 eye) {
+	const auto shootOn = [&](render::test::FixtureDevice &device,
+							 const std::vector<scene::DrawInstance> &rows,
+							 uint64_t revision,
+							 core::Vector3 eye) {
 		render::View view;
 		view.Target = &target;
 		view.World = 983;
 		view.WorldName = core::Name("flown-rows");
 		view.Instances = rows;
 		view.InstanceRevision = revision;
+		view.JointFrames = pose;
 		view.Camera.FarPlane = 500;
 		view.CameraFrame.Position = eye;
 		view.OverrideLighting = true;
 		view.Lighting.Ambient = {1, 1, 1};
 		render::OverlayImage overlay;
-		const render::FrameResult drawn = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		const render::FrameResult drawn = device.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 		REQUIRE(drawn.Submitted);
 		auto shot = render::test::CaptureResource(
-			fixture.Render,
+			device.Render,
 			core::Name("composed-image"),
 			view.Slot,
 			target.Width,
@@ -228,20 +244,39 @@ TEST_CASE("an eye that flies on sees what one that starts there sees", "[render]
 		);
 		return std::pair{std::move(shot.Bytes), drawn.DrawCalls};
 	};
+	const auto shoot = [&](const std::vector<scene::DrawInstance> &rows, uint64_t which, core::Vector3 eye) {
+		return shootOn(fixture, rows, which, eye);
+	};
+	const auto eyeAt = [](int step) {
+		const float way = static_cast<float>(step);
+		return core::Vector3{14.0f * way - 50.0f, 3.0f * way - 9.0f, -4.0f - way};
+	};
 
 	uint64_t revision = 1;
 	const auto course = [&](bool afresh) {
 		std::vector<std::pair<std::vector<std::byte>, uint32_t>> shots;
-		for (int step = 0; step < 8; step++) {
-			const float way = static_cast<float>(step);
+		for (int step = 0; step < 12; step++) {
 			// Another list in the same picture has every row of the wall packed anew.
 			if (afresh) shoot(other, 1'000'000 + ++revision, {});
 			// Two rows change on the way, one solid and one see-through.
 			const bool changed = step >= 4;
 			wall[6'002].SpecularFactor = changed ? 0.9f : 0.5f;
 			wall[6'006].Transparency = changed ? 0.3f : 0.0f;
-			if (step == 0 || step == 4) ++revision;
-			shots.push_back(shoot(wall, revision, {14.0f * way - 50.0f, 3.0f * way - 9.0f, -4.0f - way}));
+			const bool special = step == 8 || step == 9;
+			for (const size_t row : {levelled, boned}) {
+				wall[row].Frame.Position = {row == boned ? 80.0f : 68.0f, 18.0f, -24.0f};
+				wall[row].HalfExtent = {2.5f, 2.5f, 2.5f};
+				wall[row].Transparency = 0.0f;
+			}
+			wall[levelled].LodStrategyMode =
+				special ? scene::LodStrategy::Authored : scene::LodStrategy::None;
+			wall[levelled].LodLevels = special ? 2 : 0;
+			wall[levelled].LodMeshes[0] = special ? LATE : core::Name{};
+			wall[levelled].LodMinimumDistances[0] = special ? 1.0f : 0.0f;
+			wall[boned].Mesh = BENT;
+			wall[boned].SkinCount = special ? 1 : 0;
+			if (step == 0 || step == 4 || step == 8 || step == 10) ++revision;
+			shots.push_back(shoot(wall, revision, eyeAt(step)));
 		}
 		return shots;
 	};
@@ -255,4 +290,13 @@ TEST_CASE("an eye that flies on sees what one that starts there sees", "[render]
 		if (at > 0) different += flown[at].first != flown[at - 1].first ? 1 : 0;
 	}
 	CHECK(different == flown.size() - 1);
+
+	// Once nothing has levels or bones any more, nothing of them is left: a renderer that never
+	// drew such a list draws the same.
+	render::test::FixtureDevice clean;
+	clean.Initialise();
+	prepare(clean);
+	const auto never = shootOn(clean, wall, 1, eyeAt(11));
+	CHECK(flown.back().first == never.first);
+	CHECK(flown.back().second == never.second);
 }

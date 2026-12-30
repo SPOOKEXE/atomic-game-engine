@@ -10,6 +10,7 @@
 #include "resources/InstanceResidency.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -20,7 +21,18 @@ namespace engine::render {
 	  public:
 		static constexpr uint32_t VERSIONS = 3;
 
-		void Plan(uint32_t version, std::span<const uint32_t> indices, bool bufferReplaced);
+		// Finds what the version's buffer lacks of a whitelist.
+		//
+		// @param standing How many indices at the front `stamp` speaks of.
+		// @param stamp    A number that promises the same indices there while it and `standing`
+		//                 stay the same, so that they are not compared, or zero for no promise.
+		void Plan(
+			uint32_t version,
+			std::span<const uint32_t> indices,
+			bool bufferReplaced,
+			size_t standing = 0,
+			uint64_t stamp = 0
+		);
 		void Acknowledge();
 
 		std::span<const InstanceUploadRange> DirtyRanges() const {
@@ -39,6 +51,9 @@ namespace engine::render {
 		struct VersionState {
 			std::vector<uint32_t> Indices;
 			bool Initialised = false;
+			// The promise the front of `Indices` was acknowledged under.
+			size_t Standing = 0;
+			uint64_t Stamp = 0;
 		};
 		struct RangeScratch {
 			std::vector<InstanceUploadRange> Ranges;
@@ -50,6 +65,8 @@ namespace engine::render {
 		std::vector<RangeScratch> Chunks;
 		std::vector<InstanceUploadRange> Ranges;
 		std::span<const uint32_t> Pending;
+		size_t PendingStanding = 0;
+		uint64_t PendingStamp = 0;
 		uint32_t PendingVersion = 0;
 		uint32_t Dirty = 0;
 	};

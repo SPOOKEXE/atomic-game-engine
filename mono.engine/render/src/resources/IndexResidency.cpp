@@ -7,9 +7,41 @@
 
 namespace engine::render {
 
-	void IndexResidency::Plan(uint32_t version, std::span<const uint32_t> indices, bool bufferReplaced) {
+	namespace {
+		// Calls `differ(first, count)` for each run of indices in a range that are not the same.
+		template <class Differ>
+		void CompareIndices(
+			const uint32_t *now, const uint32_t *before, size_t begin, size_t end, const Differ &differ
+		) {
+			// What stands is passed by the block.
+			constexpr size_t BLOCK = 128;
+			for (size_t index = begin; index < end;) {
+				if (index + BLOCK <= end &&
+					std::memcmp(now + index, before + index, BLOCK * sizeof(uint32_t)) == 0) {
+					index += BLOCK;
+					continue;
+				}
+				while (index < end && now[index] == before[index])
+					index++;
+				const size_t first = index;
+				while (index < end && now[index] != before[index])
+					index++;
+				if (index > first) differ(static_cast<uint32_t>(first), static_cast<uint32_t>(index - first));
+			}
+		}
+	}
+
+	void IndexResidency::Plan(
+		uint32_t version,
+		std::span<const uint32_t> indices,
+		bool bufferReplaced,
+		size_t standing,
+		uint64_t stamp
+	) {
 		PendingVersion = version % VERSIONS;
 		Pending = indices;
+		PendingStanding = standing;
+		PendingStamp = stamp;
 		Ranges.clear();
 		Dirty = 0;
 
@@ -20,76 +52,43 @@ namespace engine::render {
 		}
 
 		const size_t common = std::min(indices.size(), state.Indices.size());
-		constexpr size_t COMPARE_GRAIN = 4096;
-		constexpr size_t PARALLEL_MINIMUM = 16'384;
-		constexpr size_t BLOCK = 128;
-		if (common < PARALLEL_MINIMUM) {
-			size_t first = common;
-			for (size_t index = 0; index < common; index++) {
-				if (indices[index] != state.Indices[index]) {
-					if (first == common) {
-						first = index;
-					}
-					continue;
-				}
-				if (first != common) {
-					AddRange(static_cast<uint32_t>(first), static_cast<uint32_t>(index - first));
-					first = common;
-				}
-			}
-			if (first != common) {
-				AddRange(static_cast<uint32_t>(first), static_cast<uint32_t>(common - first));
-			}
+		const size_t kept =
+			stamp != 0 && stamp == state.Stamp && standing == state.Standing ? std::min(standing, common) : 0;
+		constexpr size_t COMPARE_GRAIN = 8192;
+		// One thread passes this many in some tens of microseconds, which is what waking
+		// others for them costs.
+		constexpr size_t PARALLEL_MINIMUM = 65'536;
+		const uint32_t *const now = indices.data();
+		const uint32_t *const before = state.Indices.data();
+		if (common - kept < PARALLEL_MINIMUM) {
+			CompareIndices(now, before, kept, common, [this](uint32_t first, uint32_t count) {
+				AddRange(first, count);
+			});
 		} else {
-			const size_t chunkCount = (common + COMPARE_GRAIN - 1) / COMPARE_GRAIN;
-			Chunks.resize(chunkCount);
+			const size_t chunkCount = (common - kept + COMPARE_GRAIN - 1) / COMPARE_GRAIN;
+			if (Chunks.size() < chunkCount) Chunks.resize(chunkCount);
 			parallel::Jobs::For(
 				chunkCount,
 				1,
 				[&](size_t firstChunk, size_t lastChunk) {
-					for (size_t chunkIndex = firstChunk; chunkIndex < lastChunk; chunkIndex++) {
-						const size_t begin = chunkIndex * COMPARE_GRAIN;
-						const size_t end = std::min(begin + COMPARE_GRAIN, common);
-						std::vector<InstanceUploadRange> &ranges = Chunks[chunkIndex].Ranges;
+					for (size_t chunk = firstChunk; chunk < lastChunk; chunk++) {
+						const size_t begin = kept + chunk * COMPARE_GRAIN;
+						std::vector<InstanceUploadRange> &ranges = Chunks[chunk].Ranges;
 						ranges.clear();
-						size_t first = end;
-						for (size_t index = begin; index < end; index++) {
-							// The scene's rows mostly stand, so they are passed by the block.
-							while (first == end && index + BLOCK <= end &&
-								   std::memcmp(
-									   &indices[index], &state.Indices[index], BLOCK * sizeof(uint32_t)
-								   ) == 0)
-								index += BLOCK;
-							if (index == end) break;
-							if (indices[index] != state.Indices[index]) {
-								if (first == end) {
-									first = index;
-								}
-								continue;
-							}
-							if (first != end) {
-								ranges.push_back({
-									static_cast<uint32_t>(first),
-									static_cast<uint32_t>(index - first),
-								});
-								first = end;
-							}
-						}
-						if (first != end) {
-							ranges.push_back({
-								static_cast<uint32_t>(first),
-								static_cast<uint32_t>(end - first),
-							});
-						}
+						CompareIndices(
+							now,
+							before,
+							begin,
+							std::min(begin + COMPARE_GRAIN, common),
+							[&ranges](uint32_t first, uint32_t count) { ranges.push_back({first, count}); }
+						);
 					}
 				},
 				2
 			);
-			for (size_t chunkIndex = 0; chunkIndex < chunkCount; chunkIndex++) {
-				for (const InstanceUploadRange &range : Chunks[chunkIndex].Ranges) {
+			for (const RangeScratch &chunk : std::span(Chunks).first(chunkCount))
+				for (const InstanceUploadRange &range : chunk.Ranges)
 					AddRange(range.First, range.Count);
-				}
-			}
 		}
 		if (indices.size() > common) {
 			AddRange(static_cast<uint32_t>(common), static_cast<uint32_t>(indices.size() - common));
@@ -106,6 +105,8 @@ namespace engine::render {
 		}
 		state.Indices.resize(Pending.size());
 		state.Initialised = true;
+		state.Standing = PendingStanding;
+		state.Stamp = PendingStamp;
 		Ranges.clear();
 		Dirty = 0;
 		Pending = {};

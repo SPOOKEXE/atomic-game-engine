@@ -57,6 +57,22 @@ namespace engine::render {
 		// Shared capture tree depth for a view without an explicit budget.
 		constexpr uint32_t DEFAULT_CAPTURE_DEPTH = 2;
 
+		// The first place from `at` on whose row is not before `row`, in an ascending list. It
+		// looks twice as far each time, so a near one costs little and a far one no more than a
+		// search of the whole list, which had asked for memory all over it.
+		size_t FirstFrom(std::span<const uint32_t> rows, size_t at, uint32_t row) {
+			size_t low = at, step = 1;
+			while (at < rows.size() && rows[at] < row) {
+				low = at + 1;
+				at += step;
+				step *= 2;
+			}
+			const auto end = rows.begin() + static_cast<ptrdiff_t>(std::min(at, rows.size()));
+			return static_cast<size_t>(
+				std::lower_bound(rows.begin() + static_cast<ptrdiff_t>(low), end, row) - rows.begin()
+			);
+		}
+
 		// Answers whether a row's mesh is held, asking the mesh table once for the rows of a
 		// view that draw the same one. Good for as long as the table does not change.
 		template <class Asks> class HeldMeshes {
@@ -1104,10 +1120,11 @@ namespace engine::render {
 				}
 				if (longList && frustumWhole && run.Output.IsValid()) {
 					const std::span<const uint32_t> survivors = entityFlow.Get(run.Output);
-					auto survivor = survivors.begin();
+					// Both ascend, and the next one asked after is seldom far.
+					size_t survivor = 0;
 					for (const uint32_t row : RowsObserved()) {
-						survivor = std::lower_bound(survivor, survivors.end(), row);
-						if (survivor == survivors.end() || *survivor != row)
+						survivor = FirstFrom(survivors, survivor, row);
+						if (survivor == survivors.size() || survivors[survivor] != row)
 							State->VisibilityWorking.FrustumCulled(State->ObservedRows.Places[row]);
 					}
 				} else if (!frustumInput.empty() && run.Output.IsValid()) {
@@ -1655,7 +1672,9 @@ namespace engine::render {
 		// for each slot: a flight sorts and writes thousands of them again otherwise.
 		const bool drawn = Prepared.AcceptedCount > 0 || Prepared.CurrentLighting.WormholeCount > 0;
 		if (drawn && kept.Transparent > 0 && (kept.Eye != Prepared.SceneEye || !changes.Rows.empty())) {
-			scene::OrderSubset(State->SceneInstances, kept.Blended, Prepared.SceneEye, State->BlendedOrder);
+			scene::OrderSubset(
+				State->SceneInstances, kept.Blended, Prepared.SceneEye, State->BlendedOrder, State->SceneLooks
+			);
 			std::copy(
 				State->BlendedOrder.begin(),
 				State->BlendedOrder.end(),
