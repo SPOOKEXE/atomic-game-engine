@@ -1,0 +1,527 @@
+--!strict
+--!native
+-- A glade with four waterfalls side by side: they leave a wooded shelf over a curved wall of rock, eight metres high, and
+-- land in a deep pool, from which a creek runs down to the next river.
+--
+--   local ForestFall = require((script :: any).ForestFall)
+--   local site = ForestFall.Find(land, toSun)
+--   if site ~= nil then ForestFall.Build(site, land, { wood }) end
+--
+-- The rock is a mesh (`source/fall/make.py`) and all ground round it is laid to fit, so the glade is the same on every land
+-- and only its place differs. Numbers here are in the frame of the glade: its origin is the middle of the pool at the
+-- height of its water, the wall stands at -Z and whoever looks at it stands at +Z. Call it on the server.
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local MaskService = game:GetService("MaskService")
+local VegetationService = game:GetService("VegetationService")
+
+local WildScout = require((script :: any).Parent.WildScout)
+
+local ForestFall = {}
+
+-- What `WildScout.Survey` answers.
+type Place = { X: number, Z: number, Height: number, Slope: number, Down: Vector3, Wood: number, River: number, Inland: number }
+type Land = { Places: { Place }, At: (x: number, z: number) -> Place?, Height: (x: number, z: number) -> number }
+export type Site = {
+	-- The frame of the glade over the world's zero.
+	Frame: CFrame,
+	-- Where the creek runs, from the pool on: the middle of its water.
+	Creek: { Vector3 },
+}
+
+-- Metres from the water of the pool to the shelf.
+local TOP = 8
+-- The falls as `source/fall/make.py` has them: the angle on the wall, half the width of the notch, how much lower
+-- than the shelf it leaves, how deep and fast the water comes
+-- and its way below the edge as metres out from the wall and height over the pool.
+type Fall = { At: number, Half: number, Low: number, Depth: number, Speed: number, Way: { { number } } }
+local LEVEL = TOP - 0.3
+local FREE = { { 2.4, 0 }, { 5.5, 0 }, { 9, 0 } }
+local FALLS: { Fall } = {
+	{ At = -61, Half = 0.8, Low = 1.5, Depth = 0.3, Speed = 1.3, Way = FREE },
+	{ At = -37, Half = 1.3, Low = 0.55, Depth = 0.32, Speed = 1.4, Way = FREE },
+	{ At = -21, Half = 0.4, Low = 0.1, Depth = 0.12, Speed = 0.7, Way = { { 1.5, 0 }, { 4, 0 }, { 6.5, 0 } } },
+	{ At = 4, Half = 2.9, Low = 0, Depth = 0.4, Speed = 1.7, Way = FREE },
+	{ At = 27, Half = 0.45, Low = 0.35, Depth = 0.12, Speed = 0.7, Way = { { 1.5, 0 }, { 4, 0 }, { 6.5, 0 } } },
+	{ At = 49, Half = 1.4, Low = 0.3, Depth = 0.3, Speed = 1.2, Way = { { 1.3, 5.2 }, { 2.4, 5.1 }, { 3.3, 2.6 }, { 4.5, 2.5 }, { 5.4, 0 }, { 8, 0 }, { 10.5, 0 } } },
+}
+-- The water on the shelf that feeds them.
+local SHELF = { Middle = Vector3.new(0, 0, -24), Half = Vector2.new(17, 6.5) }
+-- Where the creek leaves the pool, and metres of ground that are laid anew, from the middle.
+local MOUTH = Vector3.new(-7, 0, 11.5)
+local REACH = 44
+
+-- Stones that fell from the wall: the piece, where it lies, how it is turned, its size and its lean.
+local STONES: { { any } } = {
+	-- At the foot of the falls, where the water breaks on them.
+	{ "block_3", -8.6, 0.1, -5.6, 40, 0.9, 8 }, { "block_2", -5.6, 0.05, -8.6, 110, 0.9, -10 }, { "block_2", 3.9, 0, -10.2, 20, 1.1, 6 },
+	{ "block_3", 5.4, -0.25, -8.6, 200, 0.85, -6 }, { "block_1", -1.9, 0, -10.3, 75, 1, 0 }, { "block_1", 2.2, 0.1, -9.2, 300, 0.8, 12 },
+	-- In the pool and on its banks, as the last flood left them.
+	{ "block_3", -11.2, 0.15, 5.2, 15, 1.2, 5 }, { "block_2", -9.4, 0.05, 7.4, 160, 1, 0 }, { "block_4", -8.1, 0, 6.3, 70, 1.2, 0 },
+	{ "slab_1", 12.3, 0.1, 5.6, 25, 1.1, 4 }, { "block_2", 10.6, 0, 7.4, 230, 1, -5 }, { "block_4", 9.2, 0, 7.6, 130, 1.3, 0 },
+	{ "block_1", 4.2, 0.05, 12.0, 45, 1.1, 0 }, { "block_4", 5.7, 0.1, 12.2, 10, 1.2, 0 }, { "slab_2", 0.6, 0.02, 12.4, 80, 1, 3 },
+	{ "block_4", -1.4, 0.05, 12.1, 200, 1, 0 }, { "block_3", 13.2, 0.7, 9.0, 300, 0.9, 6 },
+	-- Steps in the mouth of the creek.
+	{ "slab_3", -7.4, -0.35, 13.4, 28, 1, 0 }, { "block_1", -10.1, 0.1, 13.0, 100, 1.2, 0 }, { "block_2", -4.9, 0.15, 13.6, 250, 0.9, 0 },
+}
+
+-- What is painted for the plants of the banks and for those of the rock.
+local BANK, LEDGES = "Fall bank", "Fall ledges"
+local MILD = { 0, 6, 22, 30 }
+local ANY = { 0, 0, 1, 1 }
+local PLANTS: { [string]: { [string]: any } } = {
+	-- White stars over dark leaves, in drifts.
+	["Fall Anemone"] = {
+		Form = "Flower",
+		Stratum = "Ground",
+		Size = { Height = 0.3, Spread = 0.26, SizeVariation = 0.3, Stems = 7 },
+		Stem = { StemRadius = 0.002, Lean = 18 },
+		Blades = { BladeCount = 12, BladeWidth = 0.03, BladeBend = 0.8 },
+		Leaves = { LeafColor = "#2c4a1e", LeafAccent = "#4a6a2c" },
+		Flowers = { FlowerCount = 9, PetalCount = 7, PetalLength = 0.034, PetalWidth = 0.6, PetalCup = 24, PetalColor = "#e8eaea", PetalAccent = "#f4f2f4", CenterColor = "#c8b040", CenterSize = 0.28, BloomStart = 0, BloomEnd = 1 },
+		Niche = { Temperature = MILD, Moisture = ANY, Fertility = ANY, Light = ANY, Slope = { 0, 0, 40, 55 } },
+		Placement = { Abundance = 2.4, Spacing = 0.2, PatchSize = 3.2, PatchStrength = 0.9, Collision = 0 },
+		Wind = { Flexibility = 0.8 },
+	},
+	-- Pink and taller, a few together.
+	["Fall Campion"] = {
+		Form = "Flower",
+		Stratum = "Ground",
+		Size = { Height = 0.5, Spread = 0.24, SizeVariation = 0.35, Stems = 5 },
+		Stem = { StemRadius = 0.0026, Lean = 16 },
+		Blades = { BladeCount = 12, BladeWidth = 0.028, BladeBend = 0.7 },
+		Leaves = { LeafColor = "#34501f", LeafAccent = "#55702f" },
+		Flowers = { FlowerCount = 9, PetalCount = 5, PetalLength = 0.042, PetalWidth = 0.75, PetalCup = 30, PetalColor = "#d8749a", PetalAccent = "#eab0c4", CenterColor = "#e8dcc0", CenterSize = 0.22, BloomStart = 0, BloomEnd = 1 },
+		Niche = { Temperature = MILD, Moisture = ANY, Fertility = ANY, Light = ANY, Slope = { 0, 0, 40, 55 } },
+		Placement = { Abundance = 1.3, Spacing = 0.26, PatchSize = 2.6, PatchStrength = 0.95, Collision = 0 },
+		Wind = { Flexibility = 0.8 },
+	},
+	-- Clouds of tiny white flowers over the rest.
+	["Fall Spray"] = {
+		Form = "Flower",
+		Stratum = "Understory",
+		Size = { Height = 0.95, Spread = 0.42, SizeVariation = 0.3, Stems = 4 },
+		Stem = { StemRadius = 0.003, Lean = 18 },
+		Blades = { BladeCount = 18, BladeWidth = 0.05, BladeBend = 0.8 },
+		Leaves = { LeafColor = "#35521f", LeafAccent = "#56742f" },
+		Flowers = { FlowerCount = 60, FlowerSpike = 0.12, PetalCount = 5, PetalLength = 0.014, PetalWidth = 0.8, PetalCup = 24, PetalColor = "#e2e4dc", PetalAccent = "#f0f0ea", CenterColor = "#c8c890", CenterSize = 0.2, BloomStart = 0, BloomEnd = 1 },
+		Niche = { Temperature = MILD, Moisture = ANY, Fertility = ANY, Light = ANY, Slope = { 0, 0, 40, 55 } },
+		Placement = { Abundance = 0.5, Spacing = 0.6, PatchSize = 4, PatchStrength = 0.9, Collision = 0 },
+		Wind = { Flexibility = 0.8 },
+	},
+	["Fall Fern"] = {
+		Form = "Fern",
+		Stratum = "Understory",
+		Size = { Height = 0.34, Spread = 0.42, SizeVariation = 0.5 },
+		Leaves = { LeafCount = 11, LeafLength = 0.55, LeafWidth = 0.34, LeafDroop = 0.95, LeafColor = "#2f4c1c", LeafAccent = "#54702c", Translucency = 0.8 },
+		Niche = { Temperature = MILD, Moisture = ANY, Fertility = ANY, Light = ANY, Slope = { 0, 0, 48, 64 } },
+		Placement = { Abundance = 2, Spacing = 0.4, PatchSize = 2.2, PatchStrength = 0.6, SlopeAlign = 0.6, Collision = 0 },
+		Wind = { Flexibility = 0.7 },
+	},
+	["Fall Ivy"] = {
+		Form = "Grass",
+		Stratum = "Ground",
+		Size = { Height = 0.16, Spread = 0.36, SizeVariation = 0.5 },
+		Blades = { BladeCount = 26, BladeWidth = 0.02, BladeBend = 1 },
+		Leaves = { LeafColor = "#33501e", LeafAccent = "#5c7630", Translucency = 0.7 },
+		Niche = { Temperature = MILD, Moisture = ANY, Fertility = ANY, Light = ANY, Slope = { 0, 0, 50, 68 } },
+		Placement = { Abundance = 4, Spacing = 0.18, PatchSize = 1.6, PatchStrength = 0.7, SlopeAlign = 0.5, Collision = 0 },
+		Wind = { Flexibility = 0.8 },
+	},
+}
+
+-- The world's zero as it lies now.
+local function now(): Vector3
+	return WildScout.Zero()
+end
+
+local function radius(angle: number): number
+	local a = math.rad(angle)
+	return 13 + 0.9 * math.sin(2.3 * a + 0.8) + 0.6 * math.sin(5.1 * a + 2)
+end
+local function smooth(low: number, high: number, x: number): number
+	local t = math.clamp((x - low) / (high - low), 0, 1)
+	return t * t * (3 - 2 * t)
+end
+local function out(angle: number, metres: number, height: number): Vector3
+	local a, r = math.rad(angle), radius(angle) - metres
+	return Vector3.new(math.sin(a) * r, height, -math.cos(a) * r)
+end
+
+-- The way each fall takes, from the middle of the shelf's water on.
+local function wayOf(fall: Fall): { Vector3 }
+	local way = {}
+	local lip = out(fall.At, 0, LEVEL)
+	local spring = Vector3.new(math.clamp(lip.X * 1.05, -13, 13), LEVEL, SHELF.Middle.Z + 2)
+	table.insert(way, spring)
+	-- Down to its notch, and out over the edge.
+	for _, metres in { -5, -2.4, 0.45 } do
+		table.insert(way, out(fall.At, metres, LEVEL - fall.Low * smooth(-5, 0, metres)))
+	end
+	for _, step in fall.Way do
+		table.insert(way, out(fall.At, step[1], step[2]))
+	end
+	return way
+end
+
+-- Metres from a point to a way, level, and how high the way is there.
+local function beside(way: { Vector3 }, x: number, z: number): (number, number)
+	local best, height = math.huge, 0
+	for index = 2, #way do
+		local a, b = way[index - 1], way[index]
+		local ax, az, dx, dz = a.X, a.Z, b.X - a.X, b.Z - a.Z
+		local along = math.clamp(((x - ax) * dx + (z - az) * dz) / math.max(dx * dx + dz * dz, 1e-6), 0, 1)
+		local away = math.sqrt((x - ax - dx * along) ^ 2 + (z - az - dz * along) ^ 2)
+		if away < best then
+			best, height = away, a.Y + (b.Y - a.Y) * along
+		end
+	end
+	return best, height
+end
+
+local CHANNELS = {} :: { { Way: { Vector3 }, Half: number } }
+for _, fall in FALLS do
+	local way = wayOf(fall)
+	-- Up to the wall only: from there the rock is the bed.
+	table.insert(CHANNELS, { Way = { way[1], way[2], way[3], out(fall.At, -1, LEVEL - fall.Low * smooth(-5, 0, -1)) }, Half = fall.Half })
+end
+
+-- The height of the ground of the glade, before it goes over into the land.
+local function laid(x: number, z: number): number
+	local away = math.sqrt(x * x + z * z)
+	local angle = math.deg(math.atan2(x, -z))
+	local off = math.abs(angle + 2)
+	local bumps = 0.5 * math.noise(x * 0.13, z * 0.13, 5.5) + 0.22 * math.noise(x * 0.4, z * 0.4, 9.1)
+	-- The shelf ends behind the wall, and its two arms come down to the banks.
+	local shelf = TOP - 6.2 * math.min(math.max(off - 58, 0) / 40, 1) ^ 1.3 + 0.25 + 0.6 * bumps + 0.05 * math.max(away - 16, 0)
+	local bank = 0.55 + 0.05 * math.max(away - 12, 0) + 0.5 * bumps * smooth(11, 16, away)
+	local high = bank + (shelf - bank) * smooth(118, 94, off)
+	local edge = radius(angle) + 1.5
+	if off > 96 then
+		edge += (12.6 + 0.8 * math.sin(angle * 0.11) - edge) * smooth(96, 116, off)
+	end
+	local height = high
+	if away < edge then
+		-- Deep under the falls and shallow to the bank the viewer stands on.
+		local floor = -2.8 + 2.6 * smooth(2, 13.5, away) * smooth(80, 130, off)
+		local shore = smooth(edge - 3.5, edge, away) * smooth(88, 116, off)
+		height = floor + (high - floor) * shore
+	end
+	if away > edge - 1 then
+		local pond = ((x - SHELF.Middle.X) / SHELF.Half.X) ^ 2 + ((z - SHELF.Middle.Z) / SHELF.Half.Y) ^ 2
+		height = math.min(height, LEVEL - 1.1 + 2.2 * smooth(0.45, 1.25, pond) + 9 * smooth(1.25, 1.6, pond))
+		for _, channel in CHANNELS do
+			local off, level = beside(channel.Way, x, z)
+			height = math.min(height, level - 0.5 + 3 * smooth(channel.Half * 0.75, channel.Half + 2.2, off) + 9 * smooth(channel.Half + 2, channel.Half + 3, off))
+		end
+	end
+	return height
+end
+
+-- Down from a place over the ground until it meets a river, a pond or the sea. Nil when it ends in a hollow.
+local function trace(land: Land, from: Vector3, toward: Vector3): { Vector3 }?
+	local way: { Vector3 } = { from }
+	local at: Vector3 = from
+	local heading: Vector3 = toward
+	for _ = 1, 90 do
+		local step, turned = at + Vector3.zero, heading + Vector3.zero
+		local least = math.huge
+		for turn = -70, 70, 10 do
+			local ahead = CFrame.Angles(0, math.rad(turn), 0):VectorToWorldSpace(heading)
+			local there = at + ahead * 4
+			-- A creek would rather go on than turn.
+			local height: number = land.Height(there.X, there.Z) + math.abs(turn) * 0.004
+			if height < least then
+				step, turned = Vector3.new(there.X, land.Height(there.X, there.Z), there.Z), ahead
+				least = height
+			end
+		end
+		if step.Y > at.Y + 0.45 then
+			return nil
+		end
+		heading = turned
+		at = Vector3.new(step.X, math.min(step.Y, at.Y - 0.03), step.Z)
+		local water = workspace:GetWaterAt(now() + Vector3.new(at.X, step.Y + 3, at.Z))
+		local level = if water ~= nil then water.RestHeight - now().Y else -math.huge
+		if level > step.Y - 0.1 or step.Y < 0.4 then
+			-- Two steps into it, at its height.
+			local met = math.max(level, 0)
+			table.insert(way, Vector3.new(at.X, met, at.Z))
+			table.insert(way, Vector3.new(at.X + heading.X * 2, met, at.Z + heading.Z * 2))
+			return way
+		end
+		table.insert(way, at)
+	end
+	return nil
+end
+
+-- The best place for the glade: a gentle slope in a closed wood that looks to the sun, with a way down for the creek.
+function ForestFall.Find(land: Land, toSun: Vector3): Site?
+	local sun = (toSun * Vector3.new(1, 0, 1)).Unit
+	local found = {} :: { { Place: Place, Score: number } }
+	for _, place in land.Places do
+		if place.Height < 25 or place.Height > 150 or place.Inland < 4 or place.Wood < 0.52 or place.River < 4 or place.Slope < 0.07 or place.Slope > 0.24 then
+			continue
+		end
+		local round = 0
+		for turn = 0, 7 do
+			local angle = turn / 4 * math.pi
+			local near = land.At(place.X + math.sin(angle) * 60, place.Z + math.cos(angle) * 60)
+			round += if near ~= nil then math.min(near.Wood, 0.6) / 8 else 0
+		end
+		local score = 2 * round - 4 * math.abs(place.Slope - 0.15) + 0.5 * math.min(place.Down:Dot(sun), 0.8)
+		table.insert(found, { Place = place, Score = score })
+	end
+	table.sort(found, function(a: { Score: number }, b: { Score: number })
+		return a.Score > b.Score
+	end)
+	for index = 1, math.min(#found, 60) do
+		local place = found[index].Place
+		local down = place.Down
+		-- The pool lies as high as the land before it, so the creek starts level.
+		local height = land.Height(place.X + down.X * 16, place.Z + down.Z * 16) - 0.6
+		local frame = CFrame.lookAlong(Vector3.new(place.X, height, place.Z), -down)
+		local mouth = frame:PointToWorldSpace(MOUTH)
+		local first = frame:PointToWorldSpace(MOUTH * 2.2)
+		local creek = trace(land, Vector3.new(first.X, height - 0.15, first.Z), frame:VectorToWorldSpace(Vector3.new(-0.35, 0, 1).Unit))
+		if creek ~= nil then
+			table.insert(creek, 1, Vector3.new(mouth.X, height - 0.02, mouth.Z))
+			local inside = frame:PointToWorldSpace(MOUTH * 0.55)
+			table.insert(creek, 1, Vector3.new(inside.X, height, inside.Z))
+			return { Frame = frame, Creek = creek }
+		end
+	end
+	return nil
+end
+
+local function water(name: string, shape: Enum.WaterShape): WaterBody
+	local body = Instance.new("WaterBody")
+	body.Name = name
+	body.Shape = shape
+	-- Clear mountain water over dark stone: red is gone after a metre and what comes back from the deep is blue.
+	body.Absorption = Color3.new(0.5, 0.11, 0.06)
+	body.Color = Color3.fromRGB(14, 62, 92)
+	body.Turbidity = 0.12
+	body.FoamColor = Color3.fromRGB(236, 242, 246)
+	body.ShoreFoamDepth = 0.05
+	body.Caustics = 0.8
+	body.WaveModel = Enum.WaterWaveModel.Swell
+	return body
+end
+
+local function river(name: string, points: { { At: Vector3, Width: number, Depth: number, Speed: number } }, parent: Instance): WaterBody
+	local body = water(name, Enum.WaterShape.River)
+	body.WaveHeight = 0.02
+	body.WaveLength = 1.5
+	for index, point in points do
+		local at = Instance.new("WaterPoint")
+		at.Name = string.format("%03d", index)
+		at.Position = now() + point.At
+		at.Width, at.Depth, at.Speed = point.Width, point.Depth, point.Speed
+		at.Parent = body
+	end
+	body.Parent = parent
+	return body
+end
+
+-- Lays the ground, the rock and the water, and takes away the plants of `woods` that would stand in them.
+function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): Folder
+	local ground = workspace.Terrain
+	local frame, zero = site.Frame, now()
+	local folder = Instance.new("Folder")
+	folder.Name = "Forest falls"
+
+	-- --- ground --------------------------------------------------------------
+	local side = 2 * REACH + 1
+	local corner = Vector3.new(math.floor(frame.X) - REACH, 0, math.floor(frame.Z) - REACH)
+	local heights = table.create(side * side) :: { number }
+	local low, high = math.huge, -math.huge
+	for row = 0, side - 1 do
+		for column = 0, side - 1 do
+			local x, z = corner.X + column, corner.Z + row
+			local own: number = land.Height(x, z)
+			local at = frame:PointToObjectSpace(Vector3.new(x, frame.Y, z))
+			local away = math.sqrt(at.X * at.X + at.Z * at.Z)
+			local share = 1 - smooth(25, REACH - 2, away)
+			local height = own
+			if share > 0 then
+				height += (frame.Y + laid(at.X, at.Z) - own) * share
+			end
+			table.insert(heights, height)
+			low, high = math.min(low, height), math.max(high, own, height)
+		end
+	end
+	-- What stands there goes first, for heights only add.
+	local floor = math.floor(low) - 3
+	local data = buffer.create(#heights * 4)
+	for index, height in heights do
+		buffer.writef32(data, (index - 1) * 4, height - floor)
+	end
+	local span = Vector3.new(side - 1, high + 4 - floor, side - 1)
+	assert(ground:DigBlock(zero + Vector3.new(corner.X, floor, corner.Z) + span / 2, span), "the ground of the falls cannot be dug")
+	assert(ground:FillHeights(zero + Vector3.new(corner.X, floor, corner.Z), 1, side, data), "the ground of the falls cannot be laid")
+	-- The bed of the creek, from where the glade ends.
+	for index = 2, #site.Creek - 2 do
+		local a, b = site.Creek[index], site.Creek[index + 1]
+		for step = 0, 2 do
+			ground:DigBall(zero + a:Lerp(b, step / 3) + Vector3.new(0, 0.95, 0), 1.75, 0.6)
+		end
+	end
+
+	-- --- water ---------------------------------------------------------------
+	local pool = water("Pool", Enum.WaterShape.Ellipse)
+	pool.Size = Vector3.new(38, 4, 38)
+	pool.Position = zero + frame.Position
+	pool.WaveHeight = 0.05
+	pool.WaveLength = 3
+	pool.WaveSpread = 180
+	pool.Ripples = 1.8
+	pool.ShoreFade = 0.4
+	pool.Parent = folder
+	local spring = water("Spring", Enum.WaterShape.Ellipse)
+	spring.Size = Vector3.new(SHELF.Half.X * 2.3, 2, SHELF.Half.Y * 2.3)
+	spring.CFrame = CFrame.new(zero.X, zero.Y, zero.Z) * frame * CFrame.new(SHELF.Middle + Vector3.new(0, LEVEL, 0))
+	spring.WaveHeight = 0.02
+	spring.Parent = folder
+	for number, fall in FALLS do
+		local points = {}
+		for index, at in wayOf(fall) do
+			local lands = index > 4
+			table.insert(points, { At = frame:PointToWorldSpace(at), Width = fall.Half * (if index == 1 then 3 elseif lands then 2.15 else 1.9), Depth = if index == 1 then 0.6 else fall.Depth, Speed = if index < 3 then 0.6 else fall.Speed })
+		end
+		river(`Fall {number}`, points, folder).Spray = 2
+	end
+	local creek = {}
+	for index, at in site.Creek do
+		table.insert(creek, { At = at, Width = if index == 1 then 5 elseif index == 2 then 3.6 else 2.6, Depth = 0.45, Speed = if index < 3 then 0.7 else 1.2 })
+	end
+	river("Creek of the falls", creek, folder)
+
+	-- --- rock ----------------------------------------------------------------
+	local shader = Instance.new("ShaderScript")
+	shader.Name = "FallRock"
+	shader.Source = require((script :: any).Face) :: any
+	shader.Parent = ReplicatedStorage
+	local rock = Instance.new("Material")
+	rock.Name = "FallRock"
+	rock.MaterialId = "demoassets/shared/image/ground/ledge.amat"
+	rock.Shader = "FallRock"
+	rock.Parent = ReplicatedStorage
+	local pieces = require((script :: any).Rocks) :: { [string]: { Mesh: string, Middle: Vector3, Size: Vector3 } }
+	local home = CFrame.new(zero.X, zero.Y, zero.Z) * frame
+	local function lay(name: string, at: CFrame, scale: number): MeshPart
+		local piece = pieces[name]
+		local part = Instance.new("MeshPart")
+		part.Name = name
+		part.MeshId = `demoassets/WildForest/mesh/fall/{piece.Mesh}.amesh`
+		part.Size = piece.Size * scale
+		part.CFrame = home * at * CFrame.new(piece.Middle.X * scale, piece.Middle.Y * scale, piece.Middle.Z * scale)
+		part.Anchored = true
+		part.CollisionShape = if string.sub(name, 1, 4) == "wall" then Enum.ShapeKind.Mesh else Enum.ShapeKind.Hull
+		part.MaterialInstance = rock
+		part:SetAttribute("Step", "Stone")
+		part.Parent = folder
+		return part
+	end
+	for name in pieces do
+		if string.sub(name, 1, 4) == "wall" then
+			-- Ferns and small green on its ledges, where the water leaves them alone.
+			MaskService:Fill(lay(name, CFrame.identity, 1), LEDGES, 0.8)
+		end
+	end
+	for _, stone in STONES do
+		lay(stone[1], CFrame.new(stone[2], stone[3], stone[4]) * CFrame.Angles(math.rad(stone[7] or 0), math.rad(stone[5]), 0), stone[6])
+	end
+
+	-- --- mist ----------------------------------------------------------------
+	for _, fall in FALLS do
+		if fall.Half > 0.6 then
+			local foot = fall.Way[#fall.Way - 2]
+			local mist = Instance.new("FogVolume")
+			mist.Name = "Mist"
+			mist.Shape = Enum.VolumeShape.Ellipsoid
+			mist.Bounds = Vector3.new(fall.Half * 2 + 4.5, 5.5, 5.5)
+			mist.CFrame = home * CFrame.new(out(fall.At, foot[1] + 0.9, 1)) * CFrame.Angles(0, -math.rad(fall.At), 0)
+			mist.Color = Color3.fromRGB(226, 236, 244)
+			mist.Density = 0.035
+			mist.Extinction = 0.5
+			mist.Falloff = 1
+			mist.NoiseScale = 0.45
+			mist.NoiseStrength = 0.7
+			mist.Parent = folder
+		end
+	end
+
+	-- --- plants --------------------------------------------------------------
+	local middle = zero + frame.Position
+	for _, wood in woods do
+		VegetationService:Clear(middle, 12.4, wood)
+		-- Nor does anything stand in the water of the shelf.
+		for x = -12, 12, 6 do
+			VegetationService:Clear(home:PointToWorldSpace(SHELF.Middle + Vector3.new(x, LEVEL, 0)), 5, wood)
+		end
+		for _, channel in CHANNELS do
+			for index = 1, #channel.Way - 1 do
+				VegetationService:Clear(home:PointToWorldSpace(channel.Way[index]:Lerp(channel.Way[index + 1], 0.5)), channel.Half + 1.2, wood)
+			end
+			VegetationService:Clear(home:PointToWorldSpace(channel.Way[#channel.Way]), channel.Half + 1, wood)
+		end
+	end
+	-- Nothing tall stands between the near bank and the falls.
+	for _, wood in woods do
+		for _, plant in VegetationService:GetPlantsNear(home:PointToWorldSpace(Vector3.new(4, 0, 8)), 15, wood, { Ground = false }) do
+			local at = home:PointToObjectSpace(plant.Position)
+			if plant.Height > 0.9 and at.Z > -4 and at.Z < 22 and math.abs(at.X - 3) < 13 then
+				VegetationService:Clear(plant.Position, 0.05, wood)
+			end
+		end
+	end
+	for name, recipe in PLANTS do
+		VegetationService:SetRecipe(name, recipe :: any)
+	end
+	local near = woods[1]
+	local function grow(name: string, mask: string, species: string, density: number)
+		local layer = near:Clone() :: VegetationLayer
+		layer.Name = name
+		layer.Mask = mask
+		layer.Species = species
+		layer.Density = density
+		layer.Fertility, layer.FertilityVariation, layer.Moisture = 0.6, 0, 0.8
+		layer.Temperature, layer.TemperatureVariation, layer.LapseRate = 14, 0, 0
+		layer.WaterLevel = -10000
+		layer.FarDistance = 0
+		layer.Parent = workspace
+	end
+	-- Flowers on the banks. Paint does not hold on smooth ground, so it is on thin plates just under the turf.
+	local beds = Instance.new("Folder")
+	beds.Name = "Flower beds"
+	beds.Parent = folder
+	local function floorAt(x: number, z: number): Vector3?
+		return ground:FindGround(home:PointToWorldSpace(Vector3.new(x, 6, z)), Vector3.new(0, -14, 0))
+	end
+	for turn = 98, 252, 7 do
+		for ring = 0, 2 do
+			local a, away = math.rad(turn + 3 * ring), 13.4 + 2 * ring
+			local x, z = math.sin(a) * away, -math.cos(a) * away
+			local here, east, south = floorAt(x, z), floorAt(x + 0.8, z), floorAt(x, z + 0.8)
+			if here == nil or east == nil or south == nil or home:PointToObjectSpace(here).Y < 0.12 then
+				continue
+			end
+			local up = (south - here):Cross(east - here).Unit
+			local bed = Instance.new("Part")
+			bed.Size = Vector3.new(2.1, 0.05, 2.1)
+			bed.CFrame = CFrame.fromMatrix(here - up * 0.05, (east - here).Unit, up)
+			bed.Anchored = true
+			bed.CanCollide, bed.CanTouch, bed.CanQuery, bed.CastShadow = false, false, false, false
+			bed.Transparency = 1
+			bed.Parent = beds
+			MaskService:Fill(bed, BANK, 1 - 0.3 * ring, Vector3.yAxis)
+		end
+	end
+	grow("Fall flowers", BANK, "Fall Anemone, Fall Campion, Fall Spray", 1)
+	grow("Fall ferns", LEDGES, "Fall Fern, Fall Ivy, Lush Grass", 2.4)
+	folder:SetAttribute("Frame", CFrame.new(frame.Position) * frame.Rotation)
+	folder.Parent = workspace
+	return folder
+end
+
+return ForestFall

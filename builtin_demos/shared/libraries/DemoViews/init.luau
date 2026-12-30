@@ -18,8 +18,9 @@ local WorldStreamingService = game:GetService("WorldStreamingService")
 local DemoViews = {}
 
 -- Where the eye is and what it looks at, in metres from the world's zero. The height of
--- an eye is over the ground or the sea under it, that of an aim is over the sea.
-export type View = { Name: string, Eye: Vector3, Aim: Vector3, Key: Enum.KeyCode? }
+-- an eye is over the ground or the sea under it, that of an aim is over the sea. A view may have
+-- a `Field` of view of its own, in degrees.
+export type View = { Name: string, Eye: Vector3, Aim: Vector3, Key: Enum.KeyCode?, Field: number? }
 
 local KEYS = {
 	Enum.KeyCode.One,
@@ -71,6 +72,7 @@ function DemoViews.Show(holder: Instance, views: { View }, flight: { Vector3 }, 
 	if type(farPlaneZ) == "number" then
 		camera.FarPlaneZ = farPlaneZ
 	end
+	local usual = camera.FieldOfView
 	camera.CameraSubject = nil
 	camera.Parent = workspace
 
@@ -115,6 +117,7 @@ function DemoViews.Show(holder: Instance, views: { View }, flight: { Vector3 }, 
 
 	local function show(view: View)
 		flown = nil
+		camera.FieldOfView = view.Field or usual
 		follow(CFrame.lookAt(overGround(view.Eye), zero + view.Aim))
 		say(view.Name)
 	end
@@ -125,6 +128,7 @@ function DemoViews.Show(holder: Instance, views: { View }, flight: { Vector3 }, 
 			table.insert(way, overGround(place) - zero)
 		end
 		flown = 0
+		camera.FieldOfView = usual
 		say("Flight")
 	end
 

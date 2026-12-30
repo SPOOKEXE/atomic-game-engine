@@ -21,9 +21,18 @@ local radius = script:GetAttribute("Radius") :: number
 local land = WildScout.Survey({ Radius = radius * 1.1, Step = 45, Layer = wood })
 
 local nature = WildScout.Nature(land)
+-- The falls, from the near bank of their pool.
+local glade = workspace:FindFirstChild("Forest falls")
+local falls = nil
+if glade ~= nil then
+	local frame = glade:GetAttribute("Frame") :: CFrame
+	local eye, aim = frame:PointToWorldSpace(Vector3.new(9.5, 0, 14.5)), frame:PointToWorldSpace(Vector3.new(-2.5, 2.6, -8))
+	falls = { Name = "Waterfalls", Eye = Vector3.new(eye.X, 1.7, eye.Z), Aim = aim, Field = 52 }
+end
 local VIEWS = {
 	nature.Hills, nature["Over the wood"], nature.Meadow, nature["Beech hall"], nature["Forest floor"], nature["Wooded slope"],
 	nature.Creek, nature.Shore,
+	falls or nature.Creek,
 	{ Name = "From above", Eye = Vector3.new(0, 900, radius * 1.12), Aim = Vector3.new(0, -100, radius * 0.1) },
 }
 

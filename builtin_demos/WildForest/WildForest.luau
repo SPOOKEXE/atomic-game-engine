@@ -17,6 +17,8 @@
 local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local ForestFall = require((script :: any).ForestFall)
+local WildScout = require((script :: any).WildScout)
 local WildSky = require((script :: any).WildSky)
 local Wildwood = require((script :: any).Wildwood)
 
@@ -52,11 +54,20 @@ Wildwood.Ground(ground, { Beach = 5, LowestTree = 6 })
 ground.Enabled = true
 game:GetService("WorldStreamingService").OriginDistance = 1024
 
-Wildwood.Grow({ Seed = number("Seed", 7) + 3, Wooded = number("Wooded", 0.7), PatchSize = number("PatchSize", 420), Beach = 5 })
+local wood = Wildwood.Grow({ Seed = number("Seed", 7) + 3, Wooded = number("Wooded", 0.7), PatchSize = number("PatchSize", 420), Beach = 5 })
 Wildwood.Sea()
 
 local air = script:GetAttribute("Air")
 WildSky.Air(if type(air) == "string" then air else "Noon")
+
+-- The falls lie where the land has a place for them, and look to the sun of a late morning.
+local land = WildScout.Survey({ Radius = RADIUS, Step = 45, Layer = wood })
+local site = ForestFall.Find(land, Vector3.new(-0.36, 0.71, 0.6))
+if site ~= nil then
+	ForestFall.Build(site, land, { wood })
+else
+	warn("wild forest: this land has no place for the falls")
+end
 local clearSight = WildSky.Now().Sight
 
 -- Small things and far trees cast shade here as far as they can be seen.
