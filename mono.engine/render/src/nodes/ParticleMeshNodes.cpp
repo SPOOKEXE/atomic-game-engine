@@ -19,6 +19,7 @@
 #include "pipeline/TargetPipelines.hpp"
 #include "presentation/ParticleCover.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -233,6 +234,7 @@ namespace engine::render {
 		ParticleMeshResources &resources = ParticleMeshResources::Of(*this);
 		if (!resources.Load(*this)) return;
 		ENGINE_PROFILE_CAT("draw mesh particles", core::ProfileCategory::Particles);
+		ENGINE_DELTA("render.particles.meshes.plan");
 		ParticleWorld &world = *ActiveParticleWorld;
 		const CoverView cover(viewProjection);
 		const graph::Frustum frustum = graph::Frustum::FromViewProjection(viewProjection);

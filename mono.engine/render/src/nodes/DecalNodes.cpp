@@ -24,6 +24,7 @@
 #include "resources/RowBuffer.hpp"
 #include "terrain/TerrainDevice.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/View.hpp>
@@ -456,6 +457,7 @@ namespace engine::render {
 			frame.World,
 			camera.Ground
 		);
+		ENGINE_DELTA_ROWS("render.decals.pack", frame.Instances.size(), resources.Visible.size());
 		resources.Pack(*State, frame);
 		if (resources.Rows.empty()) return true;
 		if (!resources.EnsurePipeline(*State, formats, depth.Format) ||
@@ -609,6 +611,7 @@ namespace engine::render {
 		);
 		if (resources.Visible.empty()) return true;
 		ENGINE_PROFILE_CAT("capture decals", core::ProfileCategory::Portals);
+		ENGINE_DELTA("render.decals.capture");
 		// A capture draws the scene's own slots, which start the draw list.
 		const size_t opaque = std::min<size_t>(Prepared.SceneOpaque, State->SceneOrder.size());
 		resources.Receivers.Build(

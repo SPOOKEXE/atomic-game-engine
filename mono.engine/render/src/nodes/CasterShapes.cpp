@@ -7,6 +7,7 @@
 #include "raytrace/RayMesh.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 
@@ -187,6 +188,7 @@ namespace engine::render {
 
 	void CasterShapes::Send(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command) {
 		++Sent;
+		ENGINE_DELTA("render.casters.shapes.upload");
 		All.clear();
 		for (auto &[mesh, held] : Meshes)
 			for (Copy &copy : held.Levels) {

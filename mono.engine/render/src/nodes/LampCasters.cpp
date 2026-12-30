@@ -5,6 +5,7 @@
 #include "bodies/BodyField.hpp"
 #include "groups/InstanceGroups.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Cull.hpp>
 
@@ -59,6 +60,7 @@ namespace engine::render {
 			};
 			return (nearest - lamp).MagnitudeSquared() <= positionAndRange.w * positionAndRange.w;
 		};
+		ENGINE_DELTA("render.lamps.casters.find");
 		if (state.SlotsTouching(touches, Slots)) {
 			size_t casting = 0;
 			for (const uint32_t slot : Slots)

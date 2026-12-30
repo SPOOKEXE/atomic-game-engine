@@ -14,6 +14,7 @@
 #include "capture/ViewRecording.hpp"
 #include "pipeline/RenderCounters.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/gui/Highlights.hpp>
@@ -117,6 +118,7 @@ namespace engine::render {
 			);
 			return at != sources.end() && at->World == world && at->Source == source ? &*at : nullptr;
 		};
+		ENGINE_DELTA("render.highlights.find");
 		std::array<uint32_t, gui::MAX_HIGHLIGHTS> rowsPerStyle{};
 		for (uint32_t index = 0; index < cameraCount; ++index) {
 			const uint32_t slot = Prepared.SceneCount + index;

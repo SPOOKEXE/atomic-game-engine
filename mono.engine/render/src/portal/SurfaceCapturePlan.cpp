@@ -1,5 +1,6 @@
 #include "portal/SurfaceCapturePlan.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Cull.hpp>
@@ -336,6 +337,7 @@ namespace engine::render {
 		if (count > packed.size()) {
 			return false;
 		}
+		ENGINE_DELTA("render.captures.slots.bound");
 		Slots.reserve(count);
 		for (uint32_t slot = 0; slot < count; ++slot) {
 			if (packed[slot] >= instances.size()) {
@@ -479,6 +481,7 @@ namespace engine::render {
 		if (uint64_t(first) + count > packed.size()) {
 			return false;
 		}
+		ENGINE_DELTA("render.captures.blended.order");
 		for (uint32_t offset = 0; offset < count; ++offset) {
 			const uint32_t slot = first + offset;
 			const uint32_t source = packed[slot];
@@ -642,6 +645,7 @@ namespace engine::render {
 
 	SurfaceCaptureStatus PlanSurfaceCaptures(const SurfaceCaptureRequest &request, SurfaceCapturePlan &plan) {
 		ENGINE_PROFILE_CAT("plan surface captures", core::ProfileCategory::Portals);
+		ENGINE_DELTA("render.captures.plan");
 		SurfaceCaptureRequest fitted = request;
 		if (request.PixelGoal != 0) {
 			fitted.PixelBudget = std::min(request.PixelBudget, request.PixelGoal);

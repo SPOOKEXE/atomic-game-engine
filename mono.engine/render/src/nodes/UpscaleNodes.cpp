@@ -18,6 +18,7 @@
 #include "impostor/PartImpostors.hpp"
 #include "upscale/TemporalViews.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 
@@ -140,6 +141,7 @@ namespace engine::render {
 									 ) ||
 									 movedImpostors;
 		}
+		ENGINE_DELTA_ROWS("render.motion.rows.find", opaque, view.Motion.Moved());
 		view.Motion.End(slot.JointWords);
 		SDL_GPUBuffer *const deformed =
 			view.DeformedReady ? view.DeformedVertices : State->EnsureEmptyStorage();

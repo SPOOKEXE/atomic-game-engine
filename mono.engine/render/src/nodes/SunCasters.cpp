@@ -10,6 +10,7 @@
 #include "groups/InstanceGroups.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Shadow.hpp>
@@ -63,6 +64,7 @@ namespace engine::render {
 		if (!Reserve(stream, std::max(uint32_t(stream.Rows.size()), 1u))) return false;
 		if (stream.Rows.empty() || stream.Rows == stream.Sent) return true;
 		ENGINE_PROFILE_CAT("sun casters.upload", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.sun.casters.upload");
 		const auto bytes = uint32_t(stream.Rows.size() * sizeof(uint32_t));
 		void *const mapped = SDL_MapGPUTransferBuffer(Device, stream.Transfer, true);
 		if (mapped == nullptr) {
@@ -474,6 +476,8 @@ namespace engine::render {
 			Due.clear();
 			for (size_t at = 0; at < ranges; ++at)
 				if (!Ranges[at].Stood) Due.push_back(uint32_t(at));
+			// The stretches of slots looked at, and those that had to be asked for casters again.
+			ENGINE_DELTA_ROWS("render.sun.casters.pick", ranges, Due.size());
 			ENGINE_PROFILE_CAT("sun casters.pick", core::ProfileCategory::Render);
 			parallel::Jobs::For(
 				Due.size(),
@@ -504,6 +508,7 @@ namespace engine::render {
 		}
 		if (nearest) {
 			ENGINE_PROFILE_CAT("sun casters.near", core::ProfileCategory::Render);
+			ENGINE_DELTA("render.sun.casters.near");
 			const bool few = FindNearby(state, maps[NEAR]);
 			constexpr size_t SHARE = 2048;
 			const size_t count = few ? Nearby.Slots.size() : end;
@@ -576,6 +581,7 @@ namespace engine::render {
 			std::array<std::vector<Run>, LEVELS> runs;
 			Coarse[map] = {};
 			if (maps[map].Texels == 0) continue;
+			ENGINE_DELTA("render.sun.casters.join");
 			const uint8_t bit = uint8_t(1u << map);
 			// Neighbours mostly share a mesh, so its copy is looked up once for them.
 			const MeshEntry *last = nullptr;

@@ -4,6 +4,7 @@
 #include "portal/WormholeLens.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -252,6 +253,7 @@ namespace engine::render {
 
 		Publish();
 		size_t drawn = 0;
+		if (planned != 0) ENGINE_DELTA("render.doorways.plan");
 		std::array<uint64_t, DOORWAY_DEPTH_COUNTERS.size()> byDepth{};
 		OverlayImage nothing;
 		for (size_t index = planned; index-- > 0;) {
