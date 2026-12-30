@@ -61,6 +61,8 @@ namespace engine::scene {
 		constexpr std::array<float, 2> LAYER_PATCH{1.0f, 4096.0f};
 		constexpr std::array<float, 2> LAYER_TURF_HEIGHT{0.0f, 4.0f};
 		constexpr std::array<float, 2> LAYER_TURF_SIZE{0.05f, 64.0f};
+		constexpr std::array<float, 2> LAYER_TEMPERATURE{-1000.0f, 1000.0f};
+		constexpr std::array<float, 2> LAYER_TEMPERATURE_BLEND{0.0f, 200.0f};
 		//@}
 		// Metres up and down a recipe may reach.
 		constexpr float MAXIMUM_VERTICAL = 100000.0f;
@@ -195,12 +197,37 @@ namespace engine::scene {
 			for (size_t index = 0; index < count; ++index) {
 				const TerrainLayer &layer = layers[index];
 				for (const float value :
-					 {layer.Colour.R,	  layer.Colour.G,	  layer.Colour.B,	   layer.Roughness,
-					  layer.MinimumSlope, layer.MaximumSlope, layer.MinimumHeight, layer.MaximumHeight,
-					  layer.SlopeBlend,	  layer.HeightBlend,  layer.From,		   layer.CrownSize,
-					  layer.TileSize,	  layer.NearWater,	  layer.TurfHeight,	   layer.TurfFrom,
-					  layer.TurfSize,	  layer.TurfColour.R, layer.TurfColour.G,  layer.TurfColour.B,
-					  layer.Cover,		  layer.PatchSize,	  layer.UnderTrees})
+					 {layer.Colour.R,
+					  layer.Colour.G,
+					  layer.Colour.B,
+					  layer.Roughness,
+					  layer.MinimumSlope,
+					  layer.MaximumSlope,
+					  layer.MinimumHeight,
+					  layer.MaximumHeight,
+					  layer.SlopeBlend,
+					  layer.HeightBlend,
+					  layer.From,
+					  layer.CrownSize,
+					  layer.TileSize,
+					  layer.NearWater,
+					  layer.TurfHeight,
+					  layer.TurfFrom,
+					  layer.TurfSize,
+					  layer.TurfColour.R,
+					  layer.TurfColour.G,
+					  layer.TurfColour.B,
+					  layer.Cover,
+					  layer.PatchSize,
+					  layer.UnderTrees,
+					  layer.MinimumTemperature,
+					  layer.MaximumTemperature,
+					  layer.TemperatureBlend,
+					  layer.MinimumMoisture,
+					  layer.MaximumMoisture,
+					  layer.MoistureBlend,
+					  layer.MinimumRock,
+					  layer.MaximumRock})
 					writer.WriteFloat(value);
 				writer.WriteUInt8(layer.Index);
 				writer.WriteBool(layer.Grows);
@@ -239,7 +266,15 @@ namespace engine::scene {
 					  Number{&layer.TurfColour.B, LAYER_COLOUR},
 					  Number{&layer.Cover, LAYER_SHARE},
 					  Number{&layer.PatchSize, LAYER_PATCH},
-					  Number{&layer.UnderTrees, LAYER_SHARE}}) {
+					  Number{&layer.UnderTrees, LAYER_SHARE},
+					  Number{&layer.MinimumTemperature, LAYER_TEMPERATURE},
+					  Number{&layer.MaximumTemperature, LAYER_TEMPERATURE},
+					  Number{&layer.TemperatureBlend, LAYER_TEMPERATURE_BLEND},
+					  Number{&layer.MinimumMoisture, LAYER_SHARE},
+					  Number{&layer.MaximumMoisture, LAYER_SHARE},
+					  Number{&layer.MoistureBlend, LAYER_SHARE},
+					  Number{&layer.MinimumRock, LAYER_SHARE},
+					  Number{&layer.MaximumRock, LAYER_SHARE}}) {
 					const float read = reader.ReadFloat();
 					// A number a script could not set is brought into its range, and one that
 					// is none keeps the default, so the file still opens.
@@ -552,6 +587,60 @@ namespace engine::scene {
 			layers[3].SlopeBlend = 8.0f;
 			for (size_t index = 0; index < layers.size(); ++index)
 				layers[index].Index = uint8_t(index);
+			return layers;
+		}
+
+		// What a planet is made of whose game says nothing: by its climate, as seen from space
+		// and from its ground. The first lies under all the others.
+		std::vector<TerrainLayer> PlanetLayers(const TerrainPlanet &planet) {
+			std::vector<TerrainLayer> layers;
+			const auto add = [&](const core::Color3 &colour, float roughness = 0.9f) -> TerrainLayer & {
+				TerrainLayer &layer = layers.emplace_back();
+				layer.Index = uint8_t(layers.size() - 1);
+				layer.Colour = colour;
+				layer.Roughness = roughness;
+				return layer;
+			};
+			const auto from = [](TerrainLayer &layer, float moisture, float blend) {
+				layer.MinimumMoisture = moisture, layer.MoistureBlend = blend;
+			};
+			// Dry grass.
+			add({0.36f, 0.31f, 0.15f});
+			TerrainLayer &desert = add({0.60f, 0.45f, 0.27f});
+			desert.MaximumMoisture = 0.1f, desert.MoistureBlend = 0.16f;
+			from(add({0.17f, 0.21f, 0.07f}), 0.42f, 0.18f);
+			// The floors of a wood in the north, in the middle and in the hot belt.
+			TerrainLayer &needles = add({0.06f, 0.075f, 0.04f});
+			from(needles, 0.62f, 0.22f);
+			TerrainLayer &leaves = add({0.06f, 0.10f, 0.035f});
+			from(leaves, 0.62f, 0.22f);
+			leaves.MinimumTemperature = 9.0f, leaves.TemperatureBlend = 8.0f;
+			TerrainLayer &jungle = add({0.035f, 0.085f, 0.022f});
+			from(jungle, 0.62f, 0.22f);
+			jungle.MinimumTemperature = 24.0f, jungle.TemperatureBlend = 7.0f;
+			TerrainLayer &tundra = add({0.23f, 0.21f, 0.14f});
+			tundra.MaximumTemperature = -6.0f, tundra.TemperatureBlend = 8.0f;
+			if (planet.HasSea) {
+				TerrainLayer &beach = add({0.55f, 0.46f, 0.31f});
+				beach.MaximumHeight = planet.SeaLevel + 2.5f, beach.HeightBlend = 3.0f;
+				// Mud of the shelf and of the deep.
+				TerrainLayer &shelf = add({0.15f, 0.20f, 0.19f});
+				shelf.MaximumHeight = planet.SeaLevel - 25.0f, shelf.HeightBlend = 25.0f;
+				TerrainLayer &deep = add({0.025f, 0.045f, 0.075f});
+				deep.MaximumHeight = planet.SeaLevel - 1'500.0f, deep.HeightBlend = 1'400.0f;
+			}
+			// Slopes bare of all that grows: earth and rubble where the rock is soft.
+			TerrainLayer &rubble = add({0.30f, 0.23f, 0.16f});
+			rubble.MinimumSlope = 34.0f, rubble.SlopeBlend = 12.0f;
+			rubble.MaximumRock = 0.45f;
+			TerrainLayer &stone = add({0.24f, 0.215f, 0.19f}, 0.8f);
+			stone.MinimumSlope = 32.0f, stone.SlopeBlend = 12.0f;
+			stone.MinimumRock = 0.5f;
+			TerrainLayer &snow = add({0.86f, 0.90f, 0.95f}, 0.6f);
+			snow.MaximumTemperature = -13.0f, snow.TemperatureBlend = 6.0f;
+			snow.MaximumSlope = 48.0f, snow.SlopeBlend = 12.0f;
+			TerrainLayer &ice = add({0.66f, 0.79f, 0.90f}, 0.35f);
+			ice.MaximumTemperature = -34.0f, ice.TemperatureBlend = 10.0f;
 			return layers;
 		}
 	}
@@ -1038,6 +1127,8 @@ namespace engine::scene {
 			rows.push_back({layer.Index, entity.Id, layer});
 		});
 		if (rows.empty()) {
+			if (const PlanetSet planets = PlanetsOf(store); planets.Any())
+				return PlanetLayers(planets.Bodies[0].Planet);
 			const Terrain recipe = TerrainSettings(store);
 			// No island of a few hundred metres has snow.
 			return PlainLayers(recipe.Generator == IslesName() ? ISLAND_HEIGHT[1] : recipe.VerticalExtent);
@@ -1692,6 +1783,33 @@ namespace engine::scene {
 			layer, "TurfSize"
 		);
 		Classes::Property<&TerrainLayer::TurfColour>(layer, "TurfColor");
+		Classes::
+			ClampedProperty<&TerrainLayer::MinimumTemperature, LAYER_TEMPERATURE[0], LAYER_TEMPERATURE[1]>(
+				layer, "MinimumTemperature"
+			);
+		Classes::
+			ClampedProperty<&TerrainLayer::MaximumTemperature, LAYER_TEMPERATURE[0], LAYER_TEMPERATURE[1]>(
+				layer, "MaximumTemperature"
+			);
+		Classes::ClampedProperty<
+			&TerrainLayer::TemperatureBlend,
+			LAYER_TEMPERATURE_BLEND[0],
+			LAYER_TEMPERATURE_BLEND[1]>(layer, "TemperatureBlend");
+		Classes::ClampedProperty<&TerrainLayer::MinimumMoisture, LAYER_SHARE[0], LAYER_SHARE[1]>(
+			layer, "MinimumMoisture"
+		);
+		Classes::ClampedProperty<&TerrainLayer::MaximumMoisture, LAYER_SHARE[0], LAYER_SHARE[1]>(
+			layer, "MaximumMoisture"
+		);
+		Classes::ClampedProperty<&TerrainLayer::MoistureBlend, LAYER_SHARE[0], LAYER_SHARE[1]>(
+			layer, "MoistureBlend"
+		);
+		Classes::ClampedProperty<&TerrainLayer::MinimumRock, LAYER_SHARE[0], LAYER_SHARE[1]>(
+			layer, "MinimumRock"
+		);
+		Classes::ClampedProperty<&TerrainLayer::MaximumRock, LAYER_SHARE[0], LAYER_SHARE[1]>(
+			layer, "MaximumRock"
+		);
 		Classes::Property<&TerrainLayer::Grows>(layer, "Grows");
 		TagDeclaredProperties(layer, core::Name("Terrain"));
 		constexpr ecs::PropertyDoc LAYER_DOCS[] = {
@@ -1702,8 +1820,10 @@ namespace engine::scene {
 			{"Roughness", "Surface roughness, 0 to 1, where the material has no map of it."},
 			{"MinimumSlope", "Flattest ground it grows on, in degrees from level."},
 			{"MaximumSlope", "Steepest ground it grows on, in degrees from level; past 90 is an overhang."},
-			{"MinimumHeight", "Lowest ground it grows on, in metres above the world's zero."},
-			{"MaximumHeight", "Highest ground it grows on, in metres above the world's zero."},
+			{"MinimumHeight",
+			 "Lowest ground it grows on, in metres above the world's zero or a planet's Radius."},
+			{"MaximumHeight",
+			 "Highest ground it grows on, in metres above the world's zero or a planet's Radius."},
 			{"SlopeBlend", "Degrees over which it fades out at the ends of its slopes."},
 			{"HeightBlend", "Metres over which it fades out at the ends of its heights."},
 			{"From",
@@ -1722,6 +1842,22 @@ namespace engine::scene {
 			{"TurfSize", "Metres between the tufts of that grass."},
 			{"TurfColor",
 			 "What colour the blades of that grass are, times the colour of the ground under them."},
+			{"MinimumTemperature",
+			 "Coldest ground of a planet it grows on, in mean degrees Celsius. Flat ground has no climate."},
+			{"MaximumTemperature",
+			 "Warmest ground of a planet it grows on, in mean degrees Celsius. Flat ground has no climate."},
+			{"TemperatureBlend", "Degrees over which it fades out at the ends of its temperatures."},
+			{"MinimumMoisture",
+			 "Driest ground of a planet it grows on: 0 is a desert, 1 a rain forest. Flat ground has no "
+			 "climate."},
+			{"MaximumMoisture",
+			 "Wettest ground of a planet it grows on: 0 is a desert, 1 a rain forest. Flat ground has no "
+			 "climate."},
+			{"MoistureBlend", "How much moisture it takes to fade out at the ends of its range."},
+			{"MinimumRock",
+			 "Softest rock of a planet it lies on, 0 to 1. It fades out over a fifth. Not for flat ground."},
+			{"MaximumRock",
+			 "Hardest rock of a planet it lies on, 0 to 1. It fades out over a fifth. Not for flat ground."},
 			{"Grows", "Whether it covers ground by itself; off leaves it to brushes and scripts."},
 		};
 		Classes::Document(layer, LAYER_DOCS);

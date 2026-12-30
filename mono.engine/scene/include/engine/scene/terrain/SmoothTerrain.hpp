@@ -113,7 +113,7 @@ namespace engine::scene {
 		float MinimumSlope = 0.0f;
 		float MaximumSlope = 90.0f;
 		//@}
-		// Metres above the world's zero.
+		// Metres above the world's zero, or above a round body's zero height.
 		//@{
 		float MinimumHeight = -1.0e6f;
 		float MaximumHeight = 1.0e6f;
@@ -152,6 +152,19 @@ namespace engine::scene {
 		float TurfFrom = 60.0f;
 		float TurfSize = 0.6f;
 		core::Color3 TurfColour{1.0f, 1.0f, 1.0f};
+		//@}
+		// The climate it likes on a round body, as `PlanetClimate` has it: mean degrees Celsius,
+		// moisture and how hard the rock is, and how wide the ends of the first two are. The ends
+		// of the rock are a fifth wide. Flat ground has no climate, so there these say nothing.
+		//@{
+		float MinimumTemperature = -1000.0f;
+		float MaximumTemperature = 1000.0f;
+		float TemperatureBlend = 6.0f;
+		float MinimumMoisture = 0.0f;
+		float MaximumMoisture = 1.0f;
+		float MoistureBlend = 0.15f;
+		float MinimumRock = 0.0f;
+		float MaximumRock = 1.0f;
 		//@}
 		// Which layer it is, which is what a painted corner stores.
 		uint8_t Index = 0;

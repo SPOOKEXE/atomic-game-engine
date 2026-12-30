@@ -605,6 +605,14 @@ TEST_CASE("ground from a file or the wire keeps to what a script may set", "[sce
 		sent.Cover = -3.0f;
 		sent.PatchSize = 0.0f;
 		sent.UnderTrees = 1.0e30f;
+		sent.MinimumTemperature = -1.0e30f;
+		sent.MaximumTemperature = none;
+		sent.TemperatureBlend = -2.0f;
+		sent.MinimumMoisture = 0.25f;
+		sent.MaximumMoisture = 9.0f;
+		sent.MoistureBlend = none;
+		sent.MinimumRock = -1.0f;
+		sent.MaximumRock = 0.75f;
 		sent.Material = core::Name("rock.amaterial");
 		sent.Index = 250;
 		core::ByteWriter writer;
@@ -636,6 +644,14 @@ TEST_CASE("ground from a file or the wire keeps to what a script may set", "[sce
 		CHECK(got.Cover == 0.0f);
 		CHECK(got.PatchSize == 1.0f);
 		CHECK(got.UnderTrees == 1.0f);
+		CHECK(got.MinimumTemperature == -1000.0f);
+		CHECK(got.MaximumTemperature == 1000.0f);
+		CHECK(got.TemperatureBlend == 0.0f);
+		CHECK(got.MinimumMoisture == 0.25f);
+		CHECK(got.MaximumMoisture == 1.0f);
+		CHECK(got.MoistureBlend == 0.15f);
+		CHECK(got.MinimumRock == 0.0f);
+		CHECK(got.MaximumRock == 0.75f);
 		CHECK(got.Material == sent.Material);
 		CHECK(got.Index == MAXIMUM_TERRAIN_LAYERS - 1);
 	}
