@@ -9,6 +9,7 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/graph/Cull.hpp>
 #include <engine/render/View.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 
@@ -222,6 +223,7 @@ namespace engine::render {
 		std::vector<std::array<uint32_t, 4>> table;
 		Kinds = {};
 		Culling.Kinds = {};
+		ShowsSmall = 0;
 		Carriers.clear();
 		CarrierKinds.clear();
 		const std::array<float, 3> &usual = state.Lod.DefaultDistances;
@@ -263,6 +265,7 @@ namespace engine::render {
 								   ? std::min(look.LodHideDistance, group.CullDistance)
 								   : std::max(look.LodHideDistance, group.CullDistance);
 			cull.ExtentHide = {finest->Extent.X, finest->Extent.Y, finest->Extent.Z, hide};
+			if (graph::ShowsWhenSmall(look)) ShowsSmall |= 1u << index;
 			std::array<float, 3> distances{};
 			if (rising(look.LodMinimumDistances))
 				std::ranges::copy(look.LodMinimumDistances, distances.begin());
@@ -543,7 +546,9 @@ namespace engine::render {
 		Culling.Counts[0] = Points;
 		Culling.Counts[2] = sight.Sides;
 		Culling.Draws = {Draws(), firstArgument, TableFrom, 0};
-		Culling.Lists = {Place.Order * GROUP_LISTS, Place.Point, RowsFrom[Now], 0};
+		Culling.Lists = {
+			Place.Order * GROUP_LISTS, Place.Point, RowsFrom[Now], sight.KeepsGlow ? ShowsSmall : 0
+		};
 	}
 
 	void InstanceGroupField::Step(
@@ -771,8 +776,13 @@ namespace engine::render {
 		sight.Focal = sight.Flat ? state.FocalPixels / viewer.Back : state.FocalPixels;
 		state.Groups->Camera = sight;
 		state.Groups->SceneEye = GroupEye::All;
+		// As small as a part may look, see `graph::SmallestSeen`.
+		sight.Least = graph::SMALLEST_PIXELS;
+		sight.KeepsGlow = true;
 		CullShown(state, command, GroupEye::Camera, sight);
+		// For pictures from elsewhere, which may stand beside a point.
 		sight.Sides = 0;
+		sight.Least = 0.0f;
 		CullShown(state, command, GroupEye::All, sight);
 	}
 

@@ -51,8 +51,10 @@ namespace engine::render {
 		// Pixels a metre covers at a distance of one, or everywhere with `Flat`.
 		float Focal = 0.0f;
 		bool Flat = false;
-		// Pixels a point must span to be listed.
+		// Pixels a point must span to be listed, and whether one that shows more than its box does is
+		// at any size.
 		float Least = 0.0f;
+		bool KeepsGlow = false;
 		// The light of a finer map of the sun that has the shadow of whatever stands well
 		// inside it, which is then left out.
 		std::optional<glm::mat4> Inside;
@@ -261,6 +263,8 @@ namespace engine::render {
 		GroupUniforms Uniforms;
 		GroupCullUniforms Culling;
 		std::array<Kind, scene::MAX_INSTANCE_MESHES> Kinds{};
+		// A bit for each of them that `graph::ShowsWhenSmall`.
+		uint32_t ShowsSmall = 0;
 		// Each draw's list, index count, first index and vertex offset.
 		std::vector<std::array<uint32_t, 4>> Table;
 		std::vector<scene::DrawInstance> Carriers;

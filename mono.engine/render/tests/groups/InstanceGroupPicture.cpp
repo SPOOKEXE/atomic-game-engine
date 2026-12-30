@@ -375,6 +375,32 @@ TEST_CASE("points choose levels and hide by distance as parts do", "[render][gro
 	stage.Many.Finish();
 	const HdrImage near = stage.Take(GroupStage::Shown::Points, "levels-near");
 	CHECK(DisplayError(whole, near) > 0.02f);
+
+	// Dust of a third of a pixel and less is left out, unless it glows.
+	stage.Many.View.CullDistance = 0.0f;
+	stage.Many.Points.clear();
+	for (int at = 0; at < 4000; ++at)
+		stage.Many.Points.push_back(
+			scene::MakeInstancePoint(
+				core::CFrame({float(at % 80) * 0.1f - 4.0f, 0.8f, 3.0f - float(at / 80) * 0.2f})
+			)
+		);
+	ball.HalfExtent = {0.009f, 0.009f, 0.009f};
+	ball.LodStrategyMode = scene::LodStrategy::None;
+	ball.LodHideDistance = 0.0f;
+	const HdrImage empty = stage.Take(GroupStage::Shown::Nothing, "dust-nothing");
+	const auto dust = [&](float glow) {
+		ball.EmissiveStrength = glow;
+		stage.Many.View.Meshes = {};
+		stage.Many.Weights.clear();
+		stage.Many.Add(ball, 1);
+		stage.Many.Finish();
+		return DisplayError(
+			stage.Take(GroupStage::Shown::Points, glow > 0.0f ? "dust-glows" : "dust"), empty
+		);
+	};
+	CHECK(dust(0.0f) == 0.0f);
+	CHECK(dust(20.0f) > 0.0001f);
 }
 
 TEST_CASE("points that change are drawn anew, and only where they changed", "[render][groups][gpu]") {

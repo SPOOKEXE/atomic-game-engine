@@ -28,7 +28,8 @@ layout(set = 2, binding = 0, std140) uniform GroupCullUniforms {
 	uvec4 Counts;
 	// Draws, the first of this eye's, and the first of the group's in the table.
 	uvec4 Draws;
-	// The group's first count, the first of its points in the lists, and its first row.
+	// The group's first count, the first of its points in the lists, its first row, and a bit for
+	// each mesh that is listed at any size.
 	uvec4 Lists;
 	// The light of a finer map, which has what stands well inside it.
 	mat4 Inside;

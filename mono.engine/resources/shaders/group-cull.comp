@@ -26,7 +26,10 @@ void main() {
 	if (kind.ExtentHide.w > 0.0 && away > kind.ExtentHide.w) return;
 	for (uint plane = 0u; plane < draw.Counts.z; plane++)
 		if (dot(draw.Planes[plane].xyz, middle) + draw.Planes[plane].w < -radius) return;
-	if (draw.Sight.y != 0.0 && 2.0 * radius * draw.Sight.x < draw.Sight.z) return;
+	// What looks smaller than that is left out, by how deep it lies in the picture. The far side of
+	// the box faces the way the eye looks.
+	float deep = draw.Sight.y != 0.0 ? 1.0 : abs(dot(draw.Planes[5].xyz, middle - draw.Eye.xyz));
+	if (2.0 * radius * draw.Sight.x < draw.Sight.z * deep && (draw.Lists.w >> index & 1u) == 0u) return;
 	if (draw.Sight.w > 0.0) {
 		// As `Holder` in SunCasters.cpp has it.
 		vec3 there = (draw.Inside * vec4(middle, 1.0)).xyz;
