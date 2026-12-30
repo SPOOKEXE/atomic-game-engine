@@ -20,6 +20,18 @@ namespace engine::render {
 		static_assert(offsetof(scene::DrawInstance, Frame) == 0);
 		static_assert(offsetof(scene::DrawInstance, HalfExtent) == sizeof(core::CFrame));
 		static_assert(offsetof(scene::DrawInstance, Tint) == PLACE_BYTES);
+		// The values an authored shader reads, which scripts change from frame to frame.
+		constexpr size_t VALUES = offsetof(scene::DrawInstance, MaterialParameters);
+		constexpr size_t VALUES_END = VALUES + sizeof(scene::DrawInstance::MaterialParameters);
+		static_assert(VALUES > PLACE_BYTES);
+
+		// Whether two rows are the same in all but their places and those values.
+		bool SameButValues(const std::byte *left, const std::byte *right) {
+			return std::memcmp(left + PLACE_BYTES, right + PLACE_BYTES, VALUES - PLACE_BYTES) == 0 &&
+				   std::memcmp(
+					   left + VALUES_END, right + VALUES_END, sizeof(scene::DrawInstance) - VALUES_END
+				   ) == 0;
+		}
 
 		constexpr uint32_t NOWHERE = UINT32_MAX;
 		// How many rows ahead the same thing is looked for, from the next one on.
@@ -40,6 +52,13 @@ namespace engine::render {
 
 	bool SceneRowWatch::Busy(size_t changed, size_t rows) {
 		return changed * BUSY_SHARE > rows && rows >= RANGE_ROWS;
+	}
+
+	bool SceneRowWatch::OrderIsOld(bool valued) {
+		if (OrderAge == 0 && !valued) return false;
+		if (++OrderAge < ORDER_FRAMES) return false;
+		OrderAge = 0;
+		return true;
 	}
 
 	bool SceneRowWatch::Pair(std::span<const scene::DrawInstance> rows) {
@@ -162,7 +181,10 @@ namespace engine::render {
 		}
 
 		const bool comparable = Ready && Last.size() == rows.size();
-		if (comparable && samePromise) return Result;
+		if (comparable && samePromise) {
+			Result.OrderStands = !OrderIsOld(false);
+			return Result;
+		}
 
 		// What was is needed until all is told.
 		if (tell && Ready && !comparable) (void)Match(rows);
@@ -179,6 +201,7 @@ namespace engine::render {
 					Range &range = Ranges[at];
 					range.Changed.clear();
 					range.PlacedOnly = true;
+					range.OrderStands = true;
 					range.Swapped = false;
 					const size_t begin = at * RANGE_ROWS;
 					const size_t end = std::min(rows.size(), begin + RANGE_ROWS);
@@ -190,11 +213,14 @@ namespace engine::render {
 						const auto *const old = reinterpret_cast<const std::byte *>(before + index);
 						const auto *const fresh = reinterpret_cast<const std::byte *>(now + index);
 						if (std::memcmp(old, fresh, sizeof(scene::DrawInstance)) == 0) continue;
-						range.PlacedOnly = range.PlacedOnly && std::memcmp(
-																   old + PLACE_BYTES,
-																   fresh + PLACE_BYTES,
-																   sizeof(scene::DrawInstance) - PLACE_BYTES
-															   ) == 0;
+						if (std::memcmp(
+								old + PLACE_BYTES,
+								fresh + PLACE_BYTES,
+								sizeof(scene::DrawInstance) - PLACE_BYTES
+							) != 0) {
+							range.PlacedOnly = false;
+							range.OrderStands = range.OrderStands && SameButValues(old, fresh);
+						}
 						if (tell)
 							range.Swapped = range.Swapped || !SameThing(before[index], now[index]);
 						else
@@ -219,9 +245,15 @@ namespace engine::render {
 		for (const Range &range : std::span(Ranges).first(ranges)) {
 			ChangedRows.insert(ChangedRows.end(), range.Changed.begin(), range.Changed.end());
 			Result.PlacedOnly = Result.PlacedOnly && range.PlacedOnly;
+			Result.OrderStands = Result.OrderStands && range.OrderStands;
 			swapped = swapped || range.Swapped;
 		}
 		ENGINE_DELTA_ROWS("render.rows.watch", rows.size(), ChangedRows.size());
+		// An order made anew for another reason knows of all values.
+		if (!Result.OrderStands)
+			OrderAge = 0;
+		else if (OrderIsOld(!Result.PlacedOnly))
+			Result.OrderStands = false;
 		Result.Known = true;
 		Result.Rows = ChangedRows;
 		// As many came as went, and all between the two is in another place now.

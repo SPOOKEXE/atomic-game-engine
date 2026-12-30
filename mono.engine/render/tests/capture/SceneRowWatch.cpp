@@ -312,3 +312,42 @@ TEST_CASE("a list that has little in common with the last one is a new one", "[r
 	// And that is no reason to rest.
 	CHECK(watch.Observe(rows, 0, true).Known);
 }
+
+TEST_CASE("values of a shader leave the order as it is, and are caught up with", "[render][row-watch]") {
+	SceneRowWatch watch;
+	std::vector<DrawInstance> rows = Scene(300);
+	watch.Observe(rows, 0);
+	const auto next = [&]() -> const SceneRowWatch::Changes & { return watch.Observe(rows, 0); };
+	CHECK(next().OrderStands);
+
+	rows[4].Frame.Position.Y = 2.0f;
+	CHECK(next().OrderStands);
+	rows[4].Texture = Name("row-watch.order");
+	CHECK_FALSE(next().OrderStands);
+	rows[4].MaterialParameterMask = 1;
+	CHECK_FALSE(next().OrderStands);
+	rows[4].Transparency = 0.5f;
+	CHECK_FALSE(next().OrderStands);
+	CHECK(next().OrderStands);
+
+	// A value that changes in each frame has the rows ordered once in a while.
+	size_t ordered = 0;
+	for (uint32_t frame = 0; frame < 3u * SceneRowWatch::ORDER_FRAMES; frame++) {
+		rows[4].MaterialParameters[15] += 1.0f;
+		const SceneRowWatch::Changes &changes = next();
+		REQUIRE(changes.Known);
+		REQUIRE_FALSE(changes.PlacedOnly);
+		REQUIRE(RowsOf(changes) == std::vector<uint32_t>{4});
+		ordered += changes.OrderStands ? 0 : 1;
+	}
+	CHECK(ordered == 3);
+
+	// And one that changed once has them ordered once more, promised or not.
+	for (const uint64_t promise : {uint64_t{0}, uint64_t{5}}) {
+		rows[7].MaterialParameters[0] += 1.0f;
+		ordered = 0;
+		for (uint32_t frame = 0; frame < 5u * SceneRowWatch::ORDER_FRAMES; frame++)
+			ordered += watch.Observe(rows, promise).OrderStands ? 0 : 1;
+		CHECK(ordered == 1);
+	}
+}

@@ -1855,8 +1855,9 @@ namespace engine::render {
 		Impl::SceneSlot &slot = State->SlotAt(Input.TargetSlot);
 		Impl::SceneSlot::SourcePlan &kept = slot.SourceOrdering;
 		const SceneRowWatch::Changes &changes = Prepared.SceneRowChanges;
-		// A row that only moved keeps its run and its look; anything else may change them.
-		if (!kept.Ready || !changes.Known || !changes.PlacedOnly ||
+		// A row that moved, or gave its shader other values, stays where it is; anything else may
+		// change its run or its look.
+		if (!kept.Ready || !changes.Known || !changes.OrderStands ||
 			slot.InstanceSourceOrder.size() != State->SceneInstances.size())
 			return false;
 		ENGINE_PROFILE_CAT("keep scene order", core::ProfileCategory::Render);

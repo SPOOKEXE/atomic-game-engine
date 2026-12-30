@@ -31,6 +31,8 @@ namespace engine::render {
 		// A list with more than one changed row in this many is followed by a rest.
 		static constexpr size_t BUSY_SHARE = 4;
 		static constexpr uint32_t REST_FRAMES = 16;
+		// How many lists the order stands for after a shader's values changed.
+		static constexpr uint8_t ORDER_FRAMES = 64;
 
 		struct Changes {
 			// Whether the last list had as many rows and was compared, or was promised to be
@@ -39,6 +41,11 @@ namespace engine::render {
 			// Whether the changed rows differ in nothing but where they are and how big, so
 			// that each still draws with the same things as before.
 			bool PlacedOnly = true;
+			// Whether the changed rows may stay in the order they were drawn in. The values an
+			// authored shader reads may be others too then, which only decide what is drawn
+			// together. False once in a while after such values, so that rows which came to
+			// look alike are drawn together again.
+			bool OrderStands = true;
 			// The changed rows, ascending.
 			std::span<const uint32_t> Rows;
 			// Whether `Came` and `Gone` hold all that differs, wherever it stands in the list.
@@ -71,6 +78,7 @@ namespace engine::render {
 			std::vector<uint32_t> Changed;
 			std::vector<scene::DrawInstance> Before;
 			bool PlacedOnly = true;
+			bool OrderStands = true;
 			// Whether another thing stands in the place of one.
 			bool Swapped = false;
 		};
@@ -82,6 +90,8 @@ namespace engine::render {
 		bool Pair(std::span<const scene::DrawInstance> rows);
 		// Keeps the changed rows for the next list, and first says what they were if `tell`.
 		void TakeUp(std::span<const scene::DrawInstance> rows, bool tell);
+		// Counts the lists since a shader's values changed, and says when they are enough.
+		bool OrderIsOld(bool valued);
 		// Whether so many changes are followed by a rest.
 		static bool Busy(size_t changed, size_t rows);
 
@@ -99,6 +109,8 @@ namespace engine::render {
 		uint64_t PromisedRevision = 0;
 		uint64_t Sequence = 0;
 		uint32_t Resting = 0;
+		// Lists since values changed that the order does not know of, zero for none.
+		uint8_t OrderAge = 0;
 		// Whether `Last` is the list of the call before.
 		bool Ready = false;
 	};

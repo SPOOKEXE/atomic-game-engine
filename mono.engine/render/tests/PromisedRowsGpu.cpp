@@ -3,7 +3,10 @@
 #include "RenderFixture.hpp"
 
 #include <engine/assets/Builtin.hpp>
+#include <engine/render/resources/ShaderAssembly.hpp>
+#include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/DrawInstance.hpp>
+#include <engine/testing/CountedWork.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -304,4 +307,81 @@ TEST_CASE("an eye that flies on sees what one that starts there sees", "[render]
 	prepare(clean);
 	CHECK(flown.back() == shootOn(clean, wall, 1, eyeAt(11)));
 	CHECK(flown[9] == shootOn(clean, passedOn, 2, eyeAt(9)));
+}
+
+TEST_CASE(
+	"values of a shader that change in each frame show, and nothing is ordered again",
+	"[render][gpu][promised][.]"
+) {
+	const render::SceneTarget target{192, 192};
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	const core::Name PAINT("promised-rows.paint");
+	const auto assembled = render::AssembleShader(
+		"paint",
+		"#pragma parameter vec3 tint = 0, 1, 0\n"
+		"void Surface(SurfaceInput i, inout SurfaceOutput o) { o.Albedo = tint; }\n",
+		{}
+	);
+	REQUIRE(assembled.Error.empty());
+	render::ShaderCompiler compiler;
+	const auto forward = compiler.Compile(assembled.Forward, render::ShaderStage::Fragment, "paint");
+	const auto gbuffer = compiler.Compile(assembled.GBuffer, render::ShaderStage::Fragment, "paint");
+	INFO(forward.Error << gbuffer.Error);
+	REQUIRE(fixture.Render.AddMaterialShader(PAINT, forward.SpirV, {}, gbuffer.SpirV));
+
+	const std::vector<scene::DrawInstance> other = Boxes(9'000, -45.0f);
+	uint64_t revision = 0;
+	const auto shoot = [&](const std::vector<scene::DrawInstance> &rows) {
+		render::View view;
+		view.Target = &target;
+		view.World = 987;
+		view.WorldName = core::Name("painted-rows");
+		view.Instances = rows;
+		view.InstanceRevision = ++revision;
+		view.Camera.FarPlane = 500;
+		view.OverrideLighting = true;
+		view.Lighting.Ambient = {1, 1, 1};
+		render::OverlayImage overlay;
+		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+		return render::test::CaptureResource(
+				   fixture.Render,
+				   core::Name("composed-image"),
+				   view.Slot,
+				   target.Width,
+				   target.Height,
+				   render::test::ImageFormat::Bgra8Unorm
+		)
+			.Bytes;
+	};
+	const auto course = [&](bool afresh) {
+		std::vector<scene::DrawInstance> wall = Boxes(12'000, -30.0f);
+		for (size_t at = 0; at < wall.size(); at++) {
+			wall[at].Mesh = {};
+			if (at % 10 == 0) wall[at].Shader = PAINT;
+		}
+		std::vector<std::vector<std::byte>> shots;
+		(void)shoot(wall);
+		for (int step = 0; step < 10; step++) {
+			// Painted boxes before the eye take another colour, and one goes to where it was not.
+			for (const size_t at : {9'150, 9'160, 9'450}) {
+				const std::array tint{step % 2 == 0 ? 1.0f : 0.0f, 0.1f * static_cast<float>(step), 0.2f};
+				std::ranges::copy(tint, std::begin(wall[at].MaterialParameters));
+				wall[at].MaterialParameterMask = 1;
+			}
+			wall[9'152].Frame.Position.Z += 0.5f;
+			if (afresh) (void)shoot(other);
+			const auto work = engine::testing::CountWork([&] { shots.push_back(shoot(wall)); });
+			// The mask is new in the first of them.
+			if (step > 0) CHECK((work["render.scene.order"].Hits > 0) == afresh);
+		}
+		return shots;
+	};
+	const auto kept = course(false);
+	const auto fresh = course(true);
+	for (size_t at = 0; at < kept.size(); at++) {
+		INFO("step " << at);
+		CHECK((kept[at] == fresh[at]));
+		if (at > 0) CHECK((kept[at] != kept[at - 1]));
+	}
 }
