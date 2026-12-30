@@ -119,7 +119,8 @@ void main() {
 	float strength = max(weatherShadow.Controls.x, 1e-3), spread = CLOUD_SHELL.Colour.w;
 
 	// A step that takes most of the light meets a cloud whole in one pixel and misses it in the next, which shows
-	// as a grid of dots. Light gets some `deepest` metres into a thick one, so near it they are this short, and shorter still close by the eye.
+	// as a grid of dots. Light gets some `deepest` metres into a thick one, so near it no step is much longer, and
+	// those close by the eye are shorter.
 	float deepest = 1.0 / max(CLOUD_SHELL.Look.x, 0.01), near = 1.5 * deepest, clear = 0.0;
 	// Where the steps begin to get longer, in metres from the eye.
 	const float SHORT = 200.0;

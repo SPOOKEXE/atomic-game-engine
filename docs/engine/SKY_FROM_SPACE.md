@@ -121,7 +121,7 @@ At 2560x1440 on an RTX 4090 the sky and the air before all that is drawn take 0.
 12 `Samples`, near the ground, and 0.23 ms from 2,316 km. With 24 it is 1.05 ms. The sky of a flat world takes
 0.06 ms, and that of a moon 0.1 ms.
 
-Clouds round the planet add 0.25 to 0.55 ms there, from space down to the ground, and 0.23 ms in a frame that
+Clouds round the planet add 0.35 to 0.6 ms there, from space down to the ground, and 0.23 ms in a frame that
 works out their shadows anew. The dearest place is in the middle of them. `Steps` and `Density` change that most.
 
 ## What it does not do yet
