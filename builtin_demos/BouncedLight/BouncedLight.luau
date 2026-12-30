@@ -21,6 +21,8 @@ Lighting.Brightness = 3.5
 Lighting.Ambient = Color3.fromRGB(70, 78, 92)
 Lighting.OutdoorAmbient = Color3.fromRGB(110, 126, 150)
 Lighting.BouncedLight = Enum.BouncedLightQuality.Half
+-- The edges of the sun on the floor are seen from close by.
+Lighting.FineShadowDistance = 10
 local sky = Instance.new("SkyboxCompute")
 sky.Seed = 9
 sky.Parent = Lighting

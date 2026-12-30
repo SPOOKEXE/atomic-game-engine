@@ -3806,7 +3806,8 @@ namespace engine::scene {
 		 true},
 		{"scene.SunShadowSettings",
 		 "On `Lighting`: how far the picture is searched towards the sun for small shade, how much of the "
-		 "sun hollows lose, and how far off plants cast; a service without one has the defaults."},
+		 "sun hollows lose, how far off plants cast, and how far from the eye the edges are fine; a service "
+		 "without one has the defaults."},
 		{"scene.SunTintSettings",
 		 "On `Lighting`: the colour the sun's light is multiplied by; a service without one is white."},
 		{"scene.LocalLighting",

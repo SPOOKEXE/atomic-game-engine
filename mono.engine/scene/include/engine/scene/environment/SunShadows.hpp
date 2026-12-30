@@ -7,9 +7,9 @@
 #include <engine/ecs/Classes.hpp>
 
 namespace engine::scene {
-	// `ContactShadowLength`, `MicroShadows` and `ShadowDistance` of `Lighting`: a component of its
-	// own on the service for `AmbientOcclusionSettings`' reasons. A service without one has these
-	// defaults, which draw what worlds drew before there was a choice.
+	// `ContactShadowLength`, `MicroShadows`, `ShadowDistance` and `FineShadowDistance` of
+	// `Lighting`: a component of its own on the service for `AmbientOcclusionSettings`' reasons. A service
+	// without one has these defaults, which draw what worlds drew before there was a choice.
 	//
 	// @since v0.28
 	struct SunShadowSettings {
@@ -19,6 +19,8 @@ namespace engine::scene {
 		float MicroShadows = 0.0f;
 		// Metres from the eye within which plants cast shade.
 		float Distance = 512.0f;
+		// Metres from the eye within which the sun has a map of small texels, or 0.
+		float FineDistance = 0.0f;
 
 		bool operator==(const SunShadowSettings &) const = default;
 	};
@@ -36,6 +38,8 @@ namespace engine::scene {
 	inline constexpr float MAXIMUM_CONTACT_LENGTH = 8.0f;
 	inline constexpr float MINIMUM_SHADOW_DISTANCE = 64.0f;
 	inline constexpr float MAXIMUM_SHADOW_DISTANCE = 4096.0f;
+	inline constexpr float MINIMUM_FINE_SHADOW_DISTANCE = 4.0f;
+	inline constexpr float MAXIMUM_FINE_SHADOW_DISTANCE = 64.0f;
 
 	// Settings with every number in the range its property documents, and the default for one that
 	// is none.

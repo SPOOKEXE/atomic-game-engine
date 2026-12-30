@@ -329,6 +329,8 @@ state until v0.19.
 | `scene.GpuParticleField` | 152 | 8 | yes | . | . | . | . | Authored configuration for a generic device-local particle field, including spawn samples, bounds, velocity response, visual layers and styles; live particle positions stay on the GPU. |
 | `scene.GpuParticleSource` | 16 | 8 | yes | . | . | . | . | On a `GpuParticleField`: the `WeatherCompute` whose precipitation it draws. The weather supplies where and how fast rain, snow and hail fall; the field supplies their look, a population cap and a rate scale. A `WeatherVortex` carries the field's own particles instead. |
 | `scene.Gravity` | 12 | 4 | yes | yes | . | . | yes | Per-world gravity acceleration applied to dynamic simulated bodies before physics integrates them; omitting the resource disables gravity, while `PrepareGravity` supplies Earth's default. |
+| `scene.GravityController` | 32 | 8 | yes | yes | . | . | . | On a `GravityController`: the way and the strength of the pull on what it is under. |
+| `scene.GravityReach` | 8 | 8 | yes | . | . | . | yes | Resource: what the marks of `scene.OwnGravity` were worked out from. Never sent. |
 | `scene.HeadsetState` | 232 | 4 | yes | yes | . | . | yes | Resource: a headset's tracked head, hands and floor in tracking space with the previous frame's poses, tracked flags and recenter requests, read by `VRService`. |
 | `scene.HostDerived` | 0 | 1 | . | . | . | . | yes | Tag on a part every host makes for itself from a replicated recipe, such as a chunk of generated ground or a plant's trunk. An authority's physics takes it in although it is local. |
 | `scene.Humanoid` | 96 | 8 | yes | yes | . | . | . | On a `Humanoid`: the tuning the bound controller reads (walk and jump speed, step height, slope limit, ground snap, hip height, auto-rotate, platform stand), health, and the ground facts, move direction and external velocity the character step commits. |
@@ -391,6 +393,7 @@ state until v0.19.
 | `scene.ObservationTrace` | 8 | 8 | yes | . | . | . | . | Optional caller-chosen id stamped on observation records about this body. It travels with the body through wormholes, so one id follows a player across worlds and processes. |
 | `scene.OfferedPiles` | 24 | 8 | yes | . | . | . | . | Piles over a border that go to another shard at the end of this tick. Never saved. |
 | `scene.OutsideWorld` | 0 | 1 | . | . | . | . | yes | Tag on an instance that is not `Workspace` or below it. Derived by `SyncWorldMembership` on each host; never authored, saved or replicated. |
+| `scene.OwnGravity` | 24 | 8 | yes | yes | . | . | . | On a body that a `GravityController` reaches: which one, and what last pulled the body. Worked out on each machine, and never sent. |
 | `scene.ParkedMotion` | 64 | 8 | yes | . | . | . | yes | Resource: which moving bodies physics leaves out of the tick under way because their region is over its quota, so gravity does not speed them up either. Empty between ticks. |
 | `scene.ParticleCollisionLog` | 88 | 8 | . | . | . | . | yes | Recent `PhysicalParticleField` hits, appended by `particles.physical` and read by each script runtime past its own cursor as `OnParticleCollision`. Bounded, local to each machine, never saved or replicated. |
 | `scene.PhysicalParticleField` | 84 | 4 | yes | yes | . | . | . | An emitter of particles that collide with anchored parts and fire `OnParticleCollision`: spawn box, velocity, acceleration, rate, lifetime, radius, response (bounce, stick or die), caps and seed. Live particles are stepped on each machine and never cross the wire. |
@@ -401,6 +404,7 @@ state until v0.19.
 | `scene.PhysicsRootMember` | 8 | 8 | yes | yes | . | . | yes | The physics-enabled `ViewportFrame` an instance below it simulates in. Workspace's bodies never carry it. Derived by `SyncWorldMembership` on each host; never authored, saved or replicated. |
 | `scene.Pivot` | 28 | 4 | yes | yes | . | . | . | The handle an instance is posed about, stored in its own frame and composed as `Transform::Frame * Offset`. `PivotOf`, `PivotTo` and the editor gizmo read it. |
 | `scene.PlacementCut` | 4 | 4 | yes | . | . | . | yes | On something `CutTo` put elsewhere: how many times. A view that finds another count forgets where it drew the thing before, so motion blur and temporal passes see no jump. |
+| `scene.PlanetMaps` | 24 | 8 | yes | . | . | . | yes | Resource: the baked maps this machine holds, by the name a `TerrainPlanet` asks for. Filled by its host, never saved or sent. |
 | `scene.PlayerCameraSettings` | 12 | 4 | yes | yes | . | . | . | On `StarterPlayer` and every `Player` (copied on join): camera zoom limits, `CameraMode` and whether shift lock is allowed. Stored only; the default camera script reads them. |
 | `scene.PlayerCharacters` | 80 | 8 | yes | yes | . | . | . | On a `Player`: the bounded roster of character models it keeps, the active one it possesses and the possession revision moves are stamped with. It backs `Player.Character` and the roster methods. |
 | `scene.PlayerIdentity` | 16 | 8 | yes | . | . | . | . | On a `Player`: the stable `UserId` a game keys saved data by, the display name shown instead of the instance name, and this player's own respawn delay. |
@@ -487,7 +491,7 @@ state until v0.19.
 | `scene.StreamingRegion` | 16 | 4 | yes | . | . | . | . | On a `StreamingRegion`: its number, shape, when it is loaded, and whether it is a cell of its own. |
 | `scene.StreamingSettings` | 76 | 4 | yes | . | . | . | . | On `WorldStreamingService`: the cell size, the load, leave and simulation ranges, what far cells do and the budgets. |
 | `scene.Sun` | 24 | 4 | yes | yes | . | . | yes | Per-world singleton directional light: the direction it shines and the ambient standing in for sky on the faces it misses. |
-| `scene.SunShadowSettings` | 12 | 4 | yes | yes | . | . | . | On `Lighting`: how far the picture is searched towards the sun for small shade, how much of the sun hollows lose, and how far off plants cast; a service without one has the defaults. |
+| `scene.SunShadowSettings` | 16 | 4 | yes | yes | . | . | . | On `Lighting`: how far the picture is searched towards the sun for small shade, how much of the sun hollows lose, how far off plants cast, and how far from the eye the edges are fine; a service without one has the defaults. |
 | `scene.SunTintSettings` | 12 | 4 | yes | yes | . | . | . | On `Lighting`: the colour the sun's light is multiplied by; a service without one is white. |
 | `scene.Surface` | 4 | 4 | yes | . | . | . | . | The physical material name a part feels like, resolved against the world's `SurfaceTable` once per contact. Separate, on purpose, from what the part looks like. |
 | `scene.SurfaceAppearance` | 268 | 4 | yes | . | yes | . | . | How a drawable's surface is rendered: the tint, emission, alpha and shader values a part authors, and the maps, factors and shader `ResolveMaterials` derives from its `Material`, which are never saved or sent. |
@@ -508,14 +512,15 @@ state until v0.19.
 | `scene.Team` | 12 | 4 | yes | yes | . | . | . | On a `Team` instance: the side's colour, which is the thing spawn pads are matched against. Deliberately nothing else. |
 | `scene.Tension` | 32 | 4 | yes | yes | . | . | . | Makes its parent part's drawn mesh report stretch and squash each frame: the attribute channel it writes, what it measures against (rest shape or a pattern attribute), slack, smoothing and memory. |
 | `scene.Terrain` | 32 | 8 | yes | . | . | . | . | Component: the authored recipe on the generated Terrain instance under Workspace. It stores the graph, seed, chunk extent and resolution, vertical extent and view distance, while generated ground remains derived. |
-| `scene.TerrainChunk` | 16 | 8 | yes | . | . | . | yes | Which chunk a generated `TerrainChunk` part is and which recipe built it. Local derived state: never saved or replicated, and a stale row is rebuilt. |
+| `scene.TerrainChunk` | 24 | 8 | yes | . | . | . | yes | Which chunk a generated `TerrainChunk` part is and which recipe built it. Local derived state: never saved or replicated, and a stale row is rebuilt. |
 | `scene.TerrainGathered` | 112 | 8 | yes | . | . | . | yes | Resource: the regions of the world as one sorted volume, made again when one changes. Never saved or sent. |
 | `scene.TerrainHeights` | 136 | 8 | yes | . | . | . | yes | Resource: the heights of the squares of ground last made solid, kept so that an edit builds them again quickly. Never saved or sent. |
 | `scene.TerrainIsland` | 52 | 4 | yes | yes | . | . | . | On a `TerrainIsland`: where one island of the generator `Isles` lies, how large it is and what kind of land and shore it has. |
 | `scene.TerrainLayer` | 100 | 4 | yes | . | . | . | . | On a `TerrainLayer`: the material or colour the ground is covered with, and the slopes and heights it covers. |
 | `scene.TerrainPad` | 44 | 4 | yes | . | yes | . | . | On a `TerrainPad`: a level place worked into smooth ground, how large it is and which layer covers it. |
+| `scene.TerrainPlanet` | 56 | 4 | yes | . | . | . | . | On a `TerrainPlanet`: where a round body lies, how large it is, how hard it pulls and what its map is made from. |
 | `scene.TerrainRegion` | 224 | 8 | yes | . | . | . | . | On a `TerrainRegion`: the edited bricks of one cube of ground, 32 voxels a side, and the water painted in it. Everywhere else the ground is what the recipe makes. |
-| `scene.TerrainRivers` | 64 | 8 | yes | . | . | . | yes | Resource: the islands, rivers, ponds, roads and pads of the recipe's ground, or the work that is making them. Never saved or sent: every machine makes the same. |
+| `scene.TerrainRivers` | 96 | 8 | yes | . | . | . | yes | Resource: the islands, rivers, ponds, roads and pads of the recipe's ground, or the work that is making them. Never saved or sent: every machine makes the same. |
 | `scene.TerrainRoad` | 48 | 8 | yes | . | . | . | . | On a `TerrainRoad`: the points a road runs through, its width and grade and which layer covers it. |
 | `scene.TextContent` | 32 | 8 | yes | . | . | . | . | The text a `StringValue` or `LocalizationTable` holds, verbatim and not interned. Written through the `Value` property and by Rojo `.txt`/`.csv` sync. |
 | `scene.TextureCatalogue` | 64 | 8 | yes | . | . | . | yes | Resource: the flipbook facts - grid, frame count and rate - the content pump learned about each loaded texture. |
@@ -674,4 +679,4 @@ state until v0.19.
 
 ---
 
-570 components registered by the engine, 0 without a description.
+575 components registered by the engine, 0 without a description.

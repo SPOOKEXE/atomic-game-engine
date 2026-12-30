@@ -800,12 +800,24 @@ namespace engine::render {
 		// Draws a map of the sun about a place away from the camera, as fine as the near
 		// map and with all that casts in it, for a picture of that place. Between passes,
 		// and before that picture's plants and ground are prepared.
-		// @param map A texture in the near map's format and size.
+		// @param map A texture in the near map's format and size, or the atlas of the wide maps.
 		// @param light From `graph::FitDirectionalLight`.
 		// @param seen How that picture looks at the plants.
+		// @param region Its place in the atlas, or null for a texture of its own.
+		// @param clear Whether to empty the texture first, all of it.
 		bool RecordPlaceSunMap(
-			SDL_GPUTexture *map, const glm::mat4 &light, const FoliageLook &seen, SunCasters &casters
+			SDL_GPUTexture *map,
+			const glm::mat4 &light,
+			const FoliageLook &seen,
+			SunCasters &casters,
+			const AtlasQuadrant *region = nullptr,
+			bool clear = true
 		);
+
+		// Draws the fine map close round the eye into the place of the atlas after the wide ones.
+		// @param place Which one that is.
+		// @return `false` if there is none in this frame, and the near map answers there too.
+		bool RecordFineSunMap(uint32_t place);
 
 		// Renders every shadow-casting local light's faces into the local shadow
 		// atlas that fog and particles read, and fills `LocalShadows`.

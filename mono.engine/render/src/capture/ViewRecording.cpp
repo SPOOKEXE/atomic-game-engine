@@ -1295,6 +1295,19 @@ namespace engine::render {
 			}
 		}
 
+		// Close round the eye with small texels, unless rays shade what is seen there or the near
+		// map of a small world is as fine by itself.
+		const float fine = State->SunShade.FineDistance;
+		Prepared.SunFine = false;
+		if (shadowed && fine > 0.0f && !Prepared.SunTraced) {
+			const float half = fine / std::sqrt(3.0f);
+			Prepared.FineLightViewProjection = graph::FitDirectionalLight(
+				core::AABB::FromCentre(Prepared.Focus, {half, half, half}), sun, SHADOW_RESOLUTION
+			);
+			Prepared.SunFine = SunTexel(Prepared.FineLightViewProjection, SHADOW_RESOLUTION) <
+							   SunTexel(Prepared.LightViewProjection, SHADOW_RESOLUTION);
+		}
+
 		// One wide map at a time follows the eye.
 		if (!shadowed || !Prepared.Damage.Scene || State->SunPicks == nullptr) return;
 		const SunCasters::Scene scene{Input.World, Prepared.Pipeline, sun};

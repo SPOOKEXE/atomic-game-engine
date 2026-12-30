@@ -7130,6 +7130,7 @@
 				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
 				{"name": "ClockTime", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LightingService"], "writes": ["scene.LightingService"]},
 				{"name": "ContactShadowLength", "type": "float", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SunShadowSettings"], "writes": ["scene.SunShadowSettings"]},
+				{"name": "FineShadowDistance", "type": "float", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SunShadowSettings"], "writes": ["scene.SunShadowSettings"]},
 				{"name": "Fixture", "type": "bool", "kind": "computed", "bytes": 1, "writable": false, "nullable": false, "reads": ["scene.Service"], "writes": []},
 				{"name": "GeographicLatitude", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LightingService"], "writes": ["scene.LightingService"]},
 				{"name": "MicroShadows", "type": "float", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SunShadowSettings"], "writes": ["scene.SunShadowSettings"]},
@@ -7865,6 +7866,23 @@
 			]
 		},
 		{
+			"name": "GravityController",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.GravityController"],
+			"properties": [
+				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
+				{"name": "Direction", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.GravityController"], "writes": ["scene.GravityController"]},
+				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.GravityController"], "writes": ["scene.GravityController"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Strength", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.GravityController"], "writes": ["scene.GravityController"]},
+				{"name": "Target", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.GravityController"], "writes": ["scene.GravityController"]}
+			]
+		},
+		{
 			"name": "GpuBodyField",
 			"parent": "PVInstance",
 			"constructible": true,
@@ -7960,6 +7978,32 @@
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
 				{"name": "Wear", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainRoad"], "writes": ["scene.TerrainRoad"]},
 				{"name": "Width", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainRoad"], "writes": ["scene.TerrainRoad"]}
+			]
+		},
+		{
+			"name": "TerrainPlanet",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.TerrainPlanet"],
+			"properties": [
+				{"name": "Age", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainPlanet"], "writes": ["scene.TerrainPlanet"]},
+				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
+				{"name": "Gravity", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainPlanet"], "writes": ["scene.TerrainPlanet"]},
+				{"name": "HasAir", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.TerrainPlanet"], "writes": ["scene.TerrainPlanet"]},
+				{"name": "HasSea", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.TerrainPlanet"], "writes": ["scene.TerrainPlanet"]},
+				{"name": "LandShare", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainPlanet"], "writes": ["scene.TerrainPlanet"]},
+				{"name": "Map", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainPlanet"], "writes": ["scene.TerrainPlanet"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "Plates", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainPlanet"], "writes": ["scene.TerrainPlanet"]},
+				{"name": "Position", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.TerrainPlanet"], "writes": ["scene.TerrainPlanet"]},
+				{"name": "Radius", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainPlanet"], "writes": ["scene.TerrainPlanet"]},
+				{"name": "Relief", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainPlanet"], "writes": ["scene.TerrainPlanet"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "SeaLevel", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainPlanet"], "writes": ["scene.TerrainPlanet"]},
+				{"name": "Seed", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainPlanet"], "writes": ["scene.TerrainPlanet"]},
+				{"name": "Temperature", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainPlanet"], "writes": ["scene.TerrainPlanet"]}
 			]
 		},
 		{

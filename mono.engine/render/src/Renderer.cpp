@@ -1095,6 +1095,7 @@ namespace engine::render {
 		State->Decals.reset();
 		State->RowMask.reset();
 		State->SunPicks.reset();
+		State->FineSunPicks.reset();
 		State->ClearCasters.reset();
 		State->ClearSeen.reset();
 		State->Adornments.reset();

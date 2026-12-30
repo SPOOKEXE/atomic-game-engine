@@ -7,6 +7,7 @@ levels, each for things of one size, and each pixel takes the finest level that 
 |---|---|---|---|
 | Micro shadows | hollows that only a material's occlusion map knows: joints between cobbles, bark, folds of a leaf | every pixel | of the material |
 | Contact shadows | what stands close by in the picture: blades, leaves, pebbles, crevices | every pixel, while the length is more than a pixel or two on the screen | a pixel |
+| Fine map | everything | `FineShadowDistance` round the camera, where a world asks for it | that distance by 1024: 1 cm at 12 m |
 | Near map | everything | 96 m round the camera | 9 cm |
 | Middle map | everything | 1000 m round the camera, in a world wider than 2 km | 1 m |
 | Outer map | everything that stands past the middle map, for far woods | `ShadowDistance`, in a world much wider than that | 2 m at 2000 m |
@@ -14,7 +15,7 @@ levels, each for things of one size, and each pixel takes the finest level that 
 
 The maps hold the side of each part that looks at the sun, so a wall and the roof on it shade the room up to their
 joint. A wall or a roof of one slab is enough, down to about 20 cm thick for the near map. A lit surface is kept out of
-its own shade by a margin of about two texels, which is as far as a thinner part may let light in behind it.
+its own shade by a margin of about two texels, which is as far as a thinner part may let light in behind it. The maps of lamps are drawn and read in the same way.
 
 Properties of `Lighting`:
 
@@ -23,6 +24,7 @@ Properties of `Lighting`:
 | `ContactShadowLength` | 0 to 8 m | 0 | How far the picture is searched towards the sun. 0 is off. |
 | `MicroShadows` | 0 to 1 | 0 | How much of the sun the hollows lose. |
 | `ShadowDistance` | 64 to 4096 m | 512 | How far from the camera plants cast. |
+| `FineShadowDistance` | 4 to 64 m, or 0 | 0 | How far from the camera edges are fine. 0 is off. |
 | `SunColor` | colour | white | What the sun's light is multiplied by. |
 
 ```luau
@@ -35,6 +37,15 @@ Lighting.SunColor = Color3.new(1, 0.82, 0.6)
 
 They are saved with the world and sent to every client. A world, a camera or a player that
 refuses the `Shadows` render feature gets none of the levels.
+
+## Fine edges close by
+
+An edge of the near map is made of steps, which a low sun draws out to 15 cm and more on a floor. They show in a
+room, in a street and at the feet of people. `FineShadowDistance` gives the surroundings of the camera a map of their
+own. Take the distance from which such edges are looked at: 10 to 20 m. Half the distance is half the texel, and past
+it the near map goes on. It is drawn again in every frame, with the things that fall in it.
+
+Rays need no such map, so a frame whose sunlight is traced draws none.
 
 ## Contact shadows
 
@@ -107,5 +118,5 @@ unless a part moves in them.
 On a flight over the island the outer map was drawn in one frame of six. The outer map takes
 16 MB more of the device.
 
-They are off, and `ShadowDistance` is 512, unless a world sets them, because they change how a
+They are off, the fine map as well, and `ShadowDistance` is 512, unless a world sets them, because they change how a
 world looks that was lit without them.

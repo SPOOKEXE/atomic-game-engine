@@ -370,14 +370,19 @@ TEST_CASE("fixture identity is read-only and Lighting inputs are bounded", "[sce
 	REQUIRE(shade("ContactShadowLength", 0.4f));
 	REQUIRE(shade("MicroShadows", 3.0f));
 	REQUIRE(shade("ShadowDistance", 1.0e9f));
+	REQUIRE(shade("FineShadowDistance", 0.5f));
 	CHECK_FALSE(shade("ShadowDistance", std::numeric_limits<float>::quiet_NaN()));
 	CHECK(
 		engine::scene::LightingOf(store).SunShadows ==
-		engine::scene::SunShadowSettings{0.4f, 1.0f, engine::scene::MAXIMUM_SHADOW_DISTANCE}
+		engine::scene::SunShadowSettings{
+			0.4f, 1.0f, engine::scene::MAXIMUM_SHADOW_DISTANCE, engine::scene::MINIMUM_FINE_SHADOW_DISTANCE
+		}
 	);
 	float metres = 0.0f;
 	REQUIRE(store.GetProperty(lighting, Name("ShadowDistance"), &metres, sizeof(metres)));
 	CHECK(metres == engine::scene::MAXIMUM_SHADOW_DISTANCE);
+	REQUIRE(shade("FineShadowDistance", -3.0f));
+	CHECK(engine::scene::LightingOf(store).SunShadows.FineDistance == 0.0f);
 
 	// The sun is white until it is given a colour, which multiplies its brightness.
 	const float bright = 2.0f, noon = 12.0f, equator = 0.0f;

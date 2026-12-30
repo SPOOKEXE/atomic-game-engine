@@ -2847,6 +2847,9 @@ declare interface Instance {
 	GetNetworkOwner(): Instance | null;
 	GetLinearVelocity(): Vector3;
 	GetAngularVelocity(): Vector3;
+	// What pulls this part, a `GravityController` over it included, and its way up.
+	GetGravity(): Vector3;
+	GetGravityUp(): Vector3;
 	GetAppliedForce(): Vector3;
 	GetAppliedTorque(): Vector3;
 	SetLinearVelocity(velocity: Vector3): void;
@@ -5827,6 +5830,10 @@ declare interface Workspace extends WorldRoot {
 	SphereCast(from: Vector3, radius: number, motion: Vector3, params?: RaycastParams): Instance[];
 	// Every part a volume touches. `GetPartBoundsInBox` takes a turned box.
 	GetWaterAt(position: Vector3): WaterSample | null;
+	// Away from the nearest `TerrainPlanet`, or +Y in a flat world.
+	GetUpAt(position: Vector3): Vector3;
+	// The world's or the planets' pull. A `GravityController` does not count.
+	GetGravityAt(position: Vector3): Vector3;
 	GetServerTimeNow(): number;
 }
 
@@ -5837,6 +5844,7 @@ declare interface Lighting extends Service {
 	Brightness: number;
 	ClockTime: number;
 	ContactShadowLength: number;
+	FineShadowDistance: number;
 	GeographicLatitude: number;
 	MicroShadows: number;
 	OutdoorAmbient: Color3;
@@ -6218,6 +6226,13 @@ declare interface RagdollLimb extends Instance {
 	UpperAngles: Vector3;
 }
 
+declare interface GravityController extends Instance {
+	Direction: Vector3;
+	Enabled: boolean;
+	Strength: number;
+	Target: Instance;
+}
+
 declare interface GpuBodyField extends PVInstance {
 	AngularDamping: number;
 	Bounds: Vector3;
@@ -6282,6 +6297,28 @@ declare interface TerrainRoad extends Instance {
 	GetPath(): Vector3[];
 	// Where it stops for a river or a pond, and goes on behind it.
 	GetBridges(): { From: Vector3; To: Vector3; Width: number; Water: number }[];
+}
+
+declare interface TerrainPlanet extends Instance {
+	Age: number;
+	Gravity: number;
+	HasAir: boolean;
+	HasSea: boolean;
+	LandShare: number;
+	Map: string;
+	Plates: number;
+	Position: Vector3;
+	Radius: number;
+	Relief: number;
+	SeaLevel: number;
+	Seed: number;
+	Temperature: number;
+	// Metres over its zero height.
+	GetAltitudeAt(position: Vector3): number;
+	// Degrees, and metres over its zero height, or none for on it.
+	PointAt(latitude: number, longitude: number, altitude?: number): Vector3;
+	// Null while its `Map` is not loaded.
+	GetClimateAt(position: Vector3): { Temperature: number; Moisture: number; Rock: number } | null;
 }
 
 declare interface TerrainRegion extends Instance {
@@ -9086,10 +9123,12 @@ declare const Instance: {
 		(className: "Seat", parent?: Instance): Seat;
 		(className: "RagdollController", parent?: Instance): RagdollController;
 		(className: "RagdollLimb", parent?: Instance): RagdollLimb;
+		(className: "GravityController", parent?: Instance): GravityController;
 		(className: "GpuBodyField", parent?: Instance): GpuBodyField;
 		(className: "TerrainIsland", parent?: Instance): TerrainIsland;
 		(className: "TerrainPad", parent?: Instance): TerrainPad;
 		(className: "TerrainRoad", parent?: Instance): TerrainRoad;
+		(className: "TerrainPlanet", parent?: Instance): TerrainPlanet;
 		(className: "TerrainLayer", parent?: Instance): TerrainLayer;
 	};
 };

@@ -53,10 +53,11 @@ TEST_CASE("a client's sun has the colour and the shade of the server's", "[repli
 	REQUIRE(write("ContactShadowLength", 0.4f));
 	REQUIRE(write("MicroShadows", 0.7f));
 	REQUIRE(write("ShadowDistance", 2500.0f));
+	REQUIRE(write("FineShadowDistance", 12.0f));
 	REQUIRE(write("Brightness", 2.0f));
 	REQUIRE(write("SunColor", engine::core::Color3{1.0f, 0.8f, 0.5f}));
 	run();
-	CHECK(LightingOf(client).SunShadows == SunShadowSettings{0.4f, 0.7f, 2500.0f});
+	CHECK(LightingOf(client).SunShadows == SunShadowSettings{0.4f, 0.7f, 2500.0f, 12.0f});
 	const auto sun = LightingOf(client).Direct;
 	CHECK(sun.R > 0.0f);
 	CHECK(sun == LightingOf(server).Direct);

@@ -148,15 +148,15 @@
 		"AtmosphereProcedural": {
 			"properties": {
 				"AtmosphereHeight": {
-					"description": "Thickness of the atmosphere above the surface, in metres.",
+					"description": "How far up the air reaches, in metres: 80000 is the Earth's, and twice that thins out half as fast. Only for the air round a TerrainPlanet.",
 					"default": "80000"
 				},
 				"Mie": {
-					"description": "Multiplier on how much light the air removes through Decay.",
+					"description": "Multiplier on how much light the air removes through Decay. Round a TerrainPlanet, how much haze there is.",
 					"default": "1"
 				},
 				"PlanetRadius": {
-					"description": "Radius of the planet the atmosphere wraps, in metres.",
+					"description": "Radius in metres of a planet whose air is as high as AtmosphereHeight says. Round a TerrainPlanet that is smaller the air is lower by the root of the two radii, and as much denser. A flat world does not read it.",
 					"default": "6371000"
 				},
 				"ProceduralEnabled": {
@@ -164,11 +164,11 @@
 					"default": "true"
 				},
 				"Rayleigh": {
-					"description": "Multiplier on scattered sky colour.",
+					"description": "Multiplier on scattered sky colour. Round a TerrainPlanet, how much gas there is.",
 					"default": "1"
 				},
 				"Samples": {
-					"description": "Scattering samples per ray, 1 to 64.",
+					"description": "Steps along each ray through the air round a TerrainPlanet, 1 to 64. More are smoother at the line between day and night, and cost more. A flat world does not read it.",
 					"default": "12"
 				},
 				"Shader": {
@@ -2213,6 +2213,25 @@
 				}
 			}
 		},
+		"GravityController": {
+			"properties": {
+				"Direction": {
+					"description": "The way down, in the world. Only its way counts, not its length. Zero is the world's own way down.",
+					"default": "0, 0, 0"
+				},
+				"Enabled": {
+					"description": "Whether it pulls. Off, the world does again.",
+					"default": "true"
+				},
+				"Strength": {
+					"description": "How hard it pulls, in metres per second squared, 0 to 1,000. At 0 a thing floats, and a character still stands the way it says.",
+					"default": "9.81"
+				},
+				"Target": {
+					"description": "A part to fall towards, wherever it goes. Goes before Direction."
+				}
+			}
+		},
 		"GuiBase": {
 			"properties": {}
 		},
@@ -3086,6 +3105,10 @@
 				},
 				"ContactShadowLength": {
 					"description": "Metres the picture is searched towards the sun, so that grass, leaves and stones shade what is right behind them, 0 to 8. 0 is off; 0.3 to 0.6 suits a meadow.",
+					"default": "0"
+				},
+				"FineShadowDistance": {
+					"description": "Metres from the camera within which the sun's shade has fine edges, 0 to 64. 0 is off; 10 to 20 suits rooms, streets and people. The smaller, the finer: at 12 a texel is about 1 cm.",
 					"default": "0"
 				},
 				"GeographicLatitude": {
@@ -6100,7 +6123,7 @@
 					"default": "true"
 				},
 				"Gravity": {
-					"description": "Acceleration the joints sag under, in metres per second squared, in world space.",
+					"description": "Acceleration the joints sag under, in metres per second squared, in world space. Where up is not +Y, on a planet or under a GravityController, it is turned with it.",
 					"default": "0, -20, 0"
 				},
 				"LocalInertia": {
@@ -6783,6 +6806,61 @@
 				"Wear": {
 					"description": "0 is a cover with a clean edge, 1 one that plants grow into.",
 					"default": "0.5"
+				}
+			}
+		},
+		"TerrainPlanet": {
+			"properties": {
+				"Age": {
+					"description": "For how many million years a bake moves its plates.",
+					"default": "250"
+				},
+				"Gravity": {
+					"description": "Its pull at Radius in metres per second squared. Falls with the square of the distance.",
+					"default": "9.81"
+				},
+				"HasAir": {
+					"description": "Whether it has a sky and clouds.",
+					"default": "true"
+				},
+				"HasSea": {
+					"description": "Whether it has a sea and lakes.",
+					"default": "true"
+				},
+				"LandShare": {
+					"description": "The share of its surface that a bake makes land, 0 to 1.",
+					"default": "0.32"
+				},
+				"Map": {
+					"description": "The baked map of its land. Empty is a ball of noise."
+				},
+				"Plates": {
+					"description": "How many plates a bake begins with, 2 to 64.",
+					"default": "28"
+				},
+				"Position": {
+					"description": "Its middle, in metres from the world's zero. By default the world's zero lies on its surface.",
+					"default": "0, -1e+06, 0"
+				},
+				"Radius": {
+					"description": "Metres from its middle to its zero height, 250 to 10,000,000.",
+					"default": "1e+06"
+				},
+				"Relief": {
+					"description": "Metres of the highest land without a map. At most a fifth of the radius.",
+					"default": "6000"
+				},
+				"SeaLevel": {
+					"description": "Metres of its sea over its zero height.",
+					"default": "0"
+				},
+				"Seed": {
+					"description": "What makes two planets with the same numbers different.",
+					"default": "1"
+				},
+				"Temperature": {
+					"description": "Mean degrees Celsius at sea level. The poles are colder and the middle warmer.",
+					"default": "15"
 				}
 			}
 		},
@@ -9083,7 +9161,7 @@
 					"default": "96"
 				},
 				"OriginDistance": {
-					"description": "How far the players may get from the world's origin before the origin moves to them, in metres. Positions stay exact near it. 0 never moves it and anything under 1024 counts as 1024. See `OriginMoved`.",
+					"description": "How far the players may get from the world's origin before the origin moves to them, in metres. Positions stay exact near it. 0 never moves it, or with a `TerrainPlanet` in the world from 2048 on. Anything under 1024 counts as 1024. See `OriginMoved`.",
 					"default": "0"
 				},
 				"PlaceholderFade": {

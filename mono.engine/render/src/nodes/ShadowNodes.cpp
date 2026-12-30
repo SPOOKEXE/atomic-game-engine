@@ -197,8 +197,10 @@ namespace engine::render {
 			Prepared.LightViewProjection,
 			Prepared.SunMiddle ? Prepared.MiddleLightViewProjection : glm::mat4{1.0f},
 			Prepared.SunCascade ? Prepared.FarLightViewProjection : glm::mat4{1.0f},
+			Prepared.SunFine ? Prepared.FineLightViewProjection : glm::mat4{1.0f},
 			Prepared.SunMiddle,
 			Prepared.SunCascade,
+			Prepared.SunFine,
 			Prepared.SunTraced,
 			Input.Source->EyeRig != 0 || !Input.Source->EyeHiddenRows.empty() ? Input.TargetSlot + 1 : 0,
 		};
@@ -224,8 +226,10 @@ namespace engine::render {
 		// one still writes it. The wide ones leave out what is smaller than a texel. If
 		// the rows cannot be picked, every map draws every mesh.
 		SunCasters *casters = nullptr;
-		const uint32_t wide = Prepared.SunOuter ? 3 : Prepared.SunMiddle ? 2 : 1;
-		const bool cascade = Prepared.SunCascade && State->EnsureBeams(wide);
+		const uint32_t wide = !Prepared.SunCascade ? 0 : Prepared.SunOuter ? 3 : Prepared.SunMiddle ? 2 : 1;
+		const bool atlas =
+			(wide > 0 || Prepared.SunFine) && State->EnsureBeams(wide + uint32_t(Prepared.SunFine));
+		const bool cascade = atlas && wide > 0;
 		const AtlasQuadrant farRegion = SunCascadeQuadrant(SUN_CASCADE_RESOLUTION, 0, State->BeamMaps);
 		if (Prepared.SunCascade) {
 			if (State->SunPicks == nullptr) State->SunPicks = std::make_shared<SunCasters>();
@@ -398,6 +402,16 @@ namespace engine::render {
 					SunCascadeQuadrant(SUN_CASCADE_RESOLUTION, 2, State->BeamMaps).Window;
 			}
 		}
+		if (atlas && Prepared.SunFine) {
+			// Timed by itself, like the wide ones.
+			EnterNamedPass(core::Name(std::string(context.Name.Text()) + ".fine"));
+			if (RecordFineSunMap(wide)) {
+				State->Beams.SunFine = Prepared.FineLightViewProjection;
+				State->Beams.SunFineRegion =
+					SunCascadeQuadrant(SUN_CASCADE_RESOLUTION, wide, State->BeamMaps).Window;
+				State->Beams.SunCascade.y = 1.0f / farRegion.Width;
+			}
+		}
 		// Rays find the colour of the sun behind clear things themselves, but the water of the
 		// picture is lit by the maps in every kind of frame.
 		if (Prepared.SceneTransparent > 0 && !test_support::SunTintOff.Armed() &&
@@ -420,8 +434,36 @@ namespace engine::render {
 		return true;
 	}
 
+	bool ViewRecording::RecordFineSunMap(uint32_t place) {
+		if (State->FineSunPicks == nullptr) State->FineSunPicks = std::make_shared<SunCasters>();
+		const AtlasQuadrant region = SunCascadeQuadrant(SUN_CASCADE_RESOLUTION, place, State->BeamMaps);
+		// Beside kept maps it wipes its own place, which holds none of them from now on.
+		const bool alone = place == 0;
+		if (alone)
+			State->BeamContent = {};
+		else if (!State->FineSunPicks->Wipes(*State) ||
+				 !State->FineSunPicks->Wipe(
+					 *State, Live.Command, State->BeamTexture, State->DepthFormat, region
+				 ))
+			return false;
+		if (place < State->BeamContent.size()) State->BeamContent[place] = 0;
+		FoliageLook seen;
+		seen.Used = true;
+		seen.Eye = Input.VisibilityViewer.Position;
+		seen.Lens = Input.VisibilityViewer.DetailScale();
+		seen.Away = Input.VisibilityViewer.Back;
+		return RecordPlaceSunMap(
+			State->BeamTexture, Prepared.FineLightViewProjection, seen, *State->FineSunPicks, &region, alone
+		);
+	}
+
 	bool ViewRecording::RecordPlaceSunMap(
-		SDL_GPUTexture *map, const glm::mat4 &light, const FoliageLook &seen, SunCasters &casters
+		SDL_GPUTexture *map,
+		const glm::mat4 &light,
+		const FoliageLook &seen,
+		SunCasters &casters,
+		const AtlasQuadrant *region,
+		bool clear
 	) {
 		ENGINE_PROFILE_CAT("sun map of a place", core::ProfileCategory::Render);
 		FoliageLook plants = seen;
@@ -448,7 +490,8 @@ namespace engine::render {
 			CullGroupsForMap(*State, Live.Command, GroupEye::SunNear, light, SHADOW_RESOLUTION);
 			State->SecondarySlotPicks = &casters.Picks(SunMap::Near);
 		}
-		const bool parts = RecordCasterDepth(map, State->ShadowFormat, light);
+		const SDL_GPUTextureFormat format = region != nullptr ? State->DepthFormat : State->ShadowFormat;
+		const bool parts = RecordCasterDepth(map, format, light, region, clear);
 		State->SecondarySlotPicks = nullptr;
 		if (!parts) return false;
 
@@ -460,7 +503,13 @@ namespace engine::render {
 		target.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
 		SDL_GPURenderPass *const pass = SDL_BeginGPURenderPass(Live.Command, nullptr, 0, &target);
 		if (pass == nullptr) return false;
-		const TargetFormats formats = PackDepthFormat(State->ShadowFormat);
+		if (region != nullptr) {
+			const SDL_GPUViewport viewport{region->X, region->Y, region->Width, region->Height, 0.0f, 1.0f};
+			const SDL_Rect scissor{int(region->X), int(region->Y), int(region->Width), int(region->Height)};
+			SDL_SetGPUViewport(pass, &viewport);
+			SDL_SetGPUScissor(pass, &scissor);
+		}
+		const TargetFormats formats = PackDepthFormat(format);
 		if (State->Foliage != nullptr)
 			Result.DrawCalls += State->Foliage->DrawPictureDepth(*State, Live.Command, pass, 0, formats);
 		if (State->Terrain != nullptr)

@@ -703,7 +703,8 @@ namespace engine::render {
 			for (const float value :
 				 {lighting.SunShadows.ContactLength,
 				  lighting.SunShadows.MicroShadows,
-				  lighting.SunShadows.Distance})
+				  lighting.SunShadows.Distance,
+				  lighting.SunShadows.FineDistance})
 				signature = FoldPresentationObject(signature, value);
 			signature = FoldPresentation(signature, lighting.PassCount);
 			for (size_t index = 0; index < lighting.PassCount; ++index) {
@@ -865,8 +866,8 @@ namespace engine::render {
 			(environment.Textures.Front.IsValid() || environment.Textures.Back.IsValid() ||
 			 environment.Textures.Left.IsValid() || environment.Textures.Right.IsValid() ||
 			 environment.Textures.Up.IsValid() || environment.Textures.Down.IsValid());
-		return texturedSky || modes.Skybox == 2 || modes.Atmosphere != 0 || modes.Clouds != 0 || modes.Planet ||
-			   CloudCastsShadow(environment);
+		return texturedSky || modes.Skybox == 2 || modes.Atmosphere != 0 || modes.Clouds != 0 ||
+			   modes.Planet || CloudCastsShadow(environment);
 	}
 
 	uint64_t
@@ -1017,7 +1018,8 @@ namespace engine::render {
 			if (const scene::TrampleTrail *const trail = view.Trampled;
 				trail != nullptr && !view.Foliage.empty()) {
 				objects = FoldPresentation(objects, trail->Next);
-				if (TrampleMoves(*trail, view.Foliage)) objects = FoldPresentationObject(objects, trail->Seconds);
+				if (TrampleMoves(*trail, view.Foliage))
+					objects = FoldPresentationObject(objects, trail->Seconds);
 			}
 			if (const TerrainView *const ground = view.Terrain; ground != nullptr) {
 				objects = FoldPresentation(objects, ground->Ground.Recipe);

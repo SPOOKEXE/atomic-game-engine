@@ -9,11 +9,11 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 560
-classes = 272
-properties = 5819
+components = 566
+classes = 274
+properties = 5847
 enums = 156
-functions = 349
+functions = 356
 
 services = 30
 service_methods = 349
@@ -3056,6 +3056,30 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.GravityController"]
+name = "scene.GravityController"
+kind = "Data"
+size = 32
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.GravityReach"]
+name = "scene.GravityReach"
+kind = "Data"
+size = 8
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.HeadsetState"]
 name = "scene.HeadsetState"
 kind = "Data"
@@ -3340,6 +3364,18 @@ alignment = 4
 trivial = true
 serialisable = true
 raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.LocalBouncedLight"]
+name = "scene.LocalBouncedLight"
+kind = "Data"
+size = 2
+alignment = 1
+trivial = true
+serialisable = true
+raw_serialisation = false
 padded = false
 wire_size = 0
 described = false
@@ -3788,6 +3824,18 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.OwnGravity"]
+name = "scene.OwnGravity"
+kind = "Data"
+size = 24
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.ParkedMotion"]
 name = "scene.ParkedMotion"
 kind = "Data"
@@ -3902,6 +3950,18 @@ kind = "Data"
 size = 4
 alignment = 4
 trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.PlanetMaps"]
+name = "scene.PlanetMaps"
+kind = "Data"
+size = 24
+alignment = 8
+trivial = false
 serialisable = true
 raw_serialisation = false
 padded = false
@@ -4943,7 +5003,7 @@ described = false
 ["components"."scene.SunShadowSettings"]
 name = "scene.SunShadowSettings"
 kind = "Data"
-size = 12
+size = 16
 alignment = 4
 trivial = true
 serialisable = true
@@ -5195,7 +5255,7 @@ described = false
 ["components"."scene.TerrainChunk"]
 name = "scene.TerrainChunk"
 kind = "Data"
-size = 16
+size = 24
 alignment = 8
 trivial = true
 serialisable = true
@@ -5264,6 +5324,18 @@ padded = true
 wire_size = 0
 described = false
 
+["components"."scene.TerrainPlanet"]
+name = "scene.TerrainPlanet"
+kind = "Data"
+size = 56
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.TerrainRegion"]
 name = "scene.TerrainRegion"
 kind = "Data"
@@ -5279,7 +5351,7 @@ described = false
 ["components"."scene.TerrainRivers"]
 name = "scene.TerrainRivers"
 kind = "Data"
-size = 64
+size = 96
 alignment = 8
 trivial = false
 serialisable = true
@@ -21190,6 +21262,121 @@ nullable = false
 reads = ["scene.ShaderLens"]
 writes = ["scene.ShaderLens"]
 
+["classes"."GravityController"]
+name = "GravityController"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.GravityController"]
+property_count = 9
+
+["classes"."GravityController"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."GravityController"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."GravityController"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."GravityController"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."GravityController"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."GravityController"."properties"."Enabled"]
+name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.GravityController"]
+writes = ["scene.GravityController"]
+
+["classes"."GravityController"."properties"."Direction"]
+name = "Direction"
+type = "Vector3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.GravityController"]
+writes = ["scene.GravityController"]
+
+["classes"."GravityController"."properties"."Target"]
+name = "Target"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.GravityController"]
+writes = ["scene.GravityController"]
+
+["classes"."GravityController"."properties"."Strength"]
+name = "Strength"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.GravityController"]
+writes = ["scene.GravityController"]
+
 ["classes"."GuiBase"]
 name = "GuiBase"
 creatable = false
@@ -29256,7 +29443,7 @@ name = "Lighting"
 creatable = false
 inherits = "Service"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Service", "scene.LightingService"]
-property_count = 55
+property_count = 56
 
 ["classes"."Lighting"."properties"."Parent"]
 name = "Parent"
@@ -29907,6 +30094,18 @@ writes = ["scene.SunShadowSettings"]
 
 ["classes"."Lighting"."properties"."ShadowDistance"]
 name = "ShadowDistance"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SunShadowSettings"]
+writes = ["scene.SunShadowSettings"]
+
+["classes"."Lighting"."properties"."FineShadowDistance"]
+name = "FineShadowDistance"
 type = "Float"
 value_size = 4
 kind = "Computed"
@@ -59857,6 +60056,229 @@ nullable = false
 reads = ["scene.TerrainPad"]
 writes = ["scene.TerrainPad"]
 
+["classes"."TerrainPlanet"]
+name = "TerrainPlanet"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.TerrainPlanet"]
+property_count = 18
+
+["classes"."TerrainPlanet"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."TerrainPlanet"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."TerrainPlanet"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."TerrainPlanet"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."TerrainPlanet"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."TerrainPlanet"."properties"."Map"]
+name = "Map"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainPlanet"]
+writes = ["scene.TerrainPlanet"]
+
+["classes"."TerrainPlanet"."properties"."Seed"]
+name = "Seed"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainPlanet"]
+writes = ["scene.TerrainPlanet"]
+
+["classes"."TerrainPlanet"."properties"."Position"]
+name = "Position"
+type = "Vector3"
+value_size = 12
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainPlanet"]
+writes = ["scene.TerrainPlanet"]
+
+["classes"."TerrainPlanet"."properties"."Radius"]
+name = "Radius"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainPlanet"]
+writes = ["scene.TerrainPlanet"]
+
+["classes"."TerrainPlanet"."properties"."SeaLevel"]
+name = "SeaLevel"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainPlanet"]
+writes = ["scene.TerrainPlanet"]
+
+["classes"."TerrainPlanet"."properties"."Gravity"]
+name = "Gravity"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainPlanet"]
+writes = ["scene.TerrainPlanet"]
+
+["classes"."TerrainPlanet"."properties"."Relief"]
+name = "Relief"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainPlanet"]
+writes = ["scene.TerrainPlanet"]
+
+["classes"."TerrainPlanet"."properties"."Temperature"]
+name = "Temperature"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainPlanet"]
+writes = ["scene.TerrainPlanet"]
+
+["classes"."TerrainPlanet"."properties"."LandShare"]
+name = "LandShare"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainPlanet"]
+writes = ["scene.TerrainPlanet"]
+
+["classes"."TerrainPlanet"."properties"."Age"]
+name = "Age"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainPlanet"]
+writes = ["scene.TerrainPlanet"]
+
+["classes"."TerrainPlanet"."properties"."Plates"]
+name = "Plates"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainPlanet"]
+writes = ["scene.TerrainPlanet"]
+
+["classes"."TerrainPlanet"."properties"."HasSea"]
+name = "HasSea"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainPlanet"]
+writes = ["scene.TerrainPlanet"]
+
+["classes"."TerrainPlanet"."properties"."HasAir"]
+name = "HasAir"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TerrainPlanet"]
+writes = ["scene.TerrainPlanet"]
+
 ["classes"."TerrainRegion"]
 name = "TerrainRegion"
 creatable = false
@@ -79759,6 +80181,13 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."GetAltitudeAt"]
+name = "GetAltitudeAt"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."GetAngularVelocity"]
 name = "GetAngularVelocity"
 owner = "Instance"
@@ -79866,6 +80295,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."GetChildren"]
 name = "GetChildren"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetClimateAt"]
+name = "GetClimateAt"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -80006,6 +80442,27 @@ scriptable = true
 
 ["classes"."Instance"."functions"."GetGraphDocument"]
 name = "GetGraphDocument"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetGravity"]
+name = "GetGravity"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetGravityAt"]
+name = "GetGravityAt"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetGravityUp"]
+name = "GetGravityUp"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -80417,6 +80874,13 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."GetUpAt"]
+name = "GetUpAt"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."GetVertexPosition"]
 name = "GetVertexPosition"
 owner = "Instance"
@@ -80692,6 +81156,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."PlayLocalSound"]
 name = "PlayLocalSound"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."PointAt"]
+name = "PointAt"
 owner = "Instance"
 kind = "Method"
 source = "neutral"

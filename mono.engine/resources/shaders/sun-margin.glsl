@@ -95,14 +95,21 @@ float SunTexelsLit(sampler2D map, vec4 region, vec3 at, vec3 facing, float texel
 	return mix(across.x, across.y, share.y);
 }
 
-// The same from four reads side by side, which blend three texels each way. From one read alone
-// an edge that runs askew over the map shows every texel of it as a stair.
-float SunTexelsBlended(sampler2D map, vec4 region, vec3 at, vec3 facing, float texel) {
+// The same from four reads side by side. From one read alone an edge that runs askew over the
+// map shows every texel of it as a stair.
+//
+// @param apart Texels from one read to the next. The answer is a blend of this many and two more
+//              each way, and beyond two the reads leave some out.
+float SunTexelsBlended(sampler2D map, vec4 region, vec3 at, vec3 facing, float texel, float apart) {
 	float lit = 0.0;
 	for (int index = 0; index < 4; index++) {
-		vec2 aside = vec2((index & 1) == 0 ? -0.5 : 0.5, (index & 2) == 0 ? -0.5 : 0.5);
+		vec2 aside = vec2((index & 1) == 0 ? -0.5 : 0.5, (index & 2) == 0 ? -0.5 : 0.5) * apart;
 		lit += SunTexelsLit(map, region, at, facing, texel, aside);
 	}
 	return lit * 0.25;
+}
+
+float SunTexelsBlended(sampler2D map, vec4 region, vec3 at, vec3 facing, float texel) {
+	return SunTexelsBlended(map, region, at, facing, texel, 1.0);
 }
 #endif

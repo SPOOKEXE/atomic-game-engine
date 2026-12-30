@@ -545,8 +545,8 @@ namespace engine::render {
 		struct SunMapsDrawn {
 			const void *Pipeline = nullptr;
 			uint64_t World = 0;
-			glm::mat4 Near{1.0f}, Middle{1.0f}, Far{1.0f};
-			bool HasMiddle = false, HasFar = false;
+			glm::mat4 Near{1.0f}, Middle{1.0f}, Far{1.0f}, Fine{1.0f};
+			bool HasMiddle = false, HasFar = false, HasFine = false;
 			// Whether the wide ones leave to rays what rays shadow.
 			bool Traced = false;
 			// The view whose own body casts nothing in them, counted from one, or none.
@@ -2187,6 +2187,8 @@ namespace engine::render {
 		std::shared_ptr<InstanceMask> RowMask;
 		// Which casters each map of the sun draws. See `nodes/SunCasters.hpp`.
 		std::shared_ptr<SunCasters> SunPicks;
+		// Those of the fine map close round the eye. See `Lighting.FineShadowDistance`.
+		std::shared_ptr<SunCasters> FineSunPicks;
 		// The colour clear things give the sun. See `nodes/SunTint.hpp`.
 		std::shared_ptr<SunTint> ClearCasters;
 		// The colour they give what the eye sees through them.

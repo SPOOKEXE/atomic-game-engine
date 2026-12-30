@@ -637,6 +637,11 @@ namespace engine::render {
 		// zero while there is none.
 		glm::mat4 SunOuter{1.0f};
 		glm::vec4 SunOuterRegion{0.0f, 0.0f, 0.0f, 0.0f};
+
+		// The map with small texels close round the eye, which is read before all others, and
+		// where it sits: a scale of zero while there is none.
+		glm::mat4 SunFine{1.0f};
+		glm::vec4 SunFineRegion{0.0f, 0.0f, 0.0f, 0.0f};
 	};
 
 	// How many indirect draw arguments one slot-run emits: one per non-empty

@@ -3132,6 +3132,9 @@ declare extern type Instance with
 	function GetNetworkOwner(self): Instance?
 	function GetLinearVelocity(self): Vector3
 	function GetAngularVelocity(self): Vector3
+	-- What pulls this part, a `GravityController` over it included, and its way up.
+	function GetGravity(self): Vector3
+	function GetGravityUp(self): Vector3
 	function GetAppliedForce(self): Vector3
 	function GetAppliedTorque(self): Vector3
 	function SetLinearVelocity(self, velocity: Vector3): ()
@@ -6267,6 +6270,10 @@ declare extern type Workspace extends WorldRoot with
 	function GetMaterialAt(self, position: Vector3, params: RaycastParams?): string?
 	-- The water over or under a point, waves included, or nil on dry land.
 	function GetWaterAt(self, position: Vector3): WaterSample?
+	-- Away from the nearest `TerrainPlanet`, or +Y in a flat world.
+	function GetUpAt(self, position: Vector3): Vector3
+	-- The world's or the planets' pull. A `GravityController` does not count.
+	function GetGravityAt(self, position: Vector3): Vector3
 	function GetServerTimeNow(self): number
 	function GetRainExposure(self, position: Vector3): number
 	function GetWormholeArm(self, origin: Vector3, direction: Vector3): {
@@ -6287,6 +6294,7 @@ declare extern type Lighting extends Service with
 	Brightness: number
 	ClockTime: number
 	ContactShadowLength: number
+	FineShadowDistance: number
 	GeographicLatitude: number
 	MicroShadows: number
 	OutdoorAmbient: Color3
@@ -6692,6 +6700,13 @@ declare extern type RagdollLimb extends Instance with
 	UpperAngles: Vector3
 end
 
+declare extern type GravityController extends Instance with
+	Direction: Vector3
+	Enabled: boolean
+	Strength: number
+	Target: Instance
+end
+
 declare extern type GpuBodyField extends PVInstance with
 	AngularDamping: number
 	Bounds: Vector3
@@ -6756,6 +6771,29 @@ declare extern type TerrainRoad extends Instance with
 	function GetPath(self): { Vector3 }
 	-- Where it stops for a river or a pond, and goes on behind it.
 	function GetBridges(self): { { From: Vector3, To: Vector3, Width: number, Water: number } }
+end
+
+declare extern type TerrainPlanet extends Instance with
+	Age: number
+	Gravity: number
+	HasAir: boolean
+	HasSea: boolean
+	LandShare: number
+	read Map: string
+	write Map: string?
+	Plates: number
+	Position: Vector3
+	Radius: number
+	Relief: number
+	SeaLevel: number
+	Seed: number
+	Temperature: number
+	-- Metres over its zero height.
+	function GetAltitudeAt(self, position: Vector3): number
+	-- Degrees, and metres over its zero height, or none for on it.
+	function PointAt(self, latitude: number, longitude: number, altitude: number?): Vector3
+	-- Nil while its `Map` is not loaded.
+	function GetClimateAt(self, position: Vector3): { Temperature: number, Moisture: number, Rock: number }?
 end
 
 declare extern type TerrainRegion extends Instance with
@@ -9904,10 +9942,12 @@ type CreatableInstances = {
 	Seat: Seat,
 	RagdollController: RagdollController,
 	RagdollLimb: RagdollLimb,
+	GravityController: GravityController,
 	GpuBodyField: GpuBodyField,
 	TerrainIsland: TerrainIsland,
 	TerrainPad: TerrainPad,
 	TerrainRoad: TerrainRoad,
+	TerrainPlanet: TerrainPlanet,
 	TerrainLayer: TerrainLayer,
 }
 

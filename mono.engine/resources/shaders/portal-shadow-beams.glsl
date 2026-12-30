@@ -42,25 +42,33 @@ layout(set = PORTAL_BEAM_UNIFORM_SET, binding = PORTAL_BEAM_UNIFORM_BINDING) uni
 	// The outer map, as wide as far woods cast. A region of zero while there is none.
 	mat4 SunOuter;
 	vec4 SunOuterRegion;
+	// The fine map close round the eye. A region of zero while there is none.
+	mat4 SunFine;
+	vec4 SunFineRegion;
 } beams;
 
 #include "sun-cascade-coverage.glsl"
 #include "engine-place.glsl"
 #include "sun-margin.glsl"
 
-// What one of the wide maps says of a receiver, 1 where it does not reach.
+// What one of these maps says of a receiver, 1 where it does not reach.
 //
 // A texel is a metre and more, and meets a crown of small leaves at one point: of four texels
 // the shade would be patches of chance, which show where the near map takes over.
 //
 // @param normal The receiver's, of either side.
-float SunWideLit(mat4 light, vec4 region, vec3 world, vec3 normal) {
+// @param apart  See `SunTexelsBlended`.
+float SunWideLit(mat4 light, vec4 region, vec3 world, vec3 normal, float apart) {
 	vec3 projected = (light * vec4(world, 1.0)).xyz;
 	if (any(greaterThan(abs(projected.xy), vec2(1.0))) || projected.z > 1.0) return 1.0;
 	float texel = beams.SunCascade.y;
 	return SunTexelsBlended(
-		beamMap, region, SunReceiver(light, projected, normal, texel), SunFacing(light, normal), texel
+		beamMap, region, SunReceiver(light, projected, normal, texel), SunFacing(light, normal), texel, apart
 	);
+}
+
+float SunWideLit(mat4 light, vec4 region, vec3 world, vec3 normal) {
+	return SunWideLit(light, region, world, normal, 1.0);
 }
 
 // The sun's visibility once the wide maps are folded in.
@@ -74,7 +82,7 @@ float SunWideLit(mat4 light, vec4 region, vec3 world, vec3 normal) {
 // @param nearProjected  The receiver in the near map's clip space.
 // @param world          The receiver.
 // @param normal         Its normal, of either side.
-float SunCascade(float nearVisibility, vec3 nearProjected, vec3 world, vec3 normal) {
+float SunBeyondFine(float nearVisibility, vec3 nearProjected, vec3 world, vec3 normal) {
 	if (beams.SunCascade.x < 0.5) {
 		return nearVisibility;
 	}
@@ -100,4 +108,15 @@ float SunCascade(float nearVisibility, vec3 nearProjected, vec3 world, vec3 norm
 		beyond = mix(outer, middle, held);
 	}
 	return mix(beyond, nearVisibility, coverage);
+}
+
+// The same with the fine map close round the eye, which answers wherever it reaches. In a small
+// world it may be there while the cascade is not.
+float SunCascade(float nearVisibility, vec3 nearProjected, vec3 world, vec3 normal) {
+	float held = 0.0;
+	if (beams.SunFineRegion.x > 0.0) held = SunNearCoverage((beams.SunFine * vec4(world, 1.0)).xyz);
+	// Its texels are small enough to blend more of them, which leaves less of the stairs of an edge.
+	float fine = held > 0.0 ? SunWideLit(beams.SunFine, beams.SunFineRegion, world, normal, 2.0) : 1.0;
+	if (held >= 1.0) return fine;
+	return mix(SunBeyondFine(nearVisibility, nearProjected, world, normal), fine, held);
 }

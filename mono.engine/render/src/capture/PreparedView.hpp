@@ -170,6 +170,10 @@ namespace engine::render {
 		bool SunCascade = false;
 		bool SunMiddle = false;
 		bool SunOuter = false;
+		// Close round the eye with small texels, for shade with fine edges. Only meaningful while
+		// `SunFine` is set: a world asks for it with `Lighting.FineShadowDistance`.
+		glm::mat4 FineLightViewProjection{1.0f};
+		bool SunFine = false;
 		// How many metres off plants cast into any of them.
 		float PlantsCast = 0.0f;
 		// What the far one is fitted around: this frame's place, or for a frame or two an

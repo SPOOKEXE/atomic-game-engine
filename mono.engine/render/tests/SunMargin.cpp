@@ -1,8 +1,10 @@
 // Where a shadow begins and what it darkens by mistake: things that stand on a floor and on
-// rolling ground, in each of the sun's three maps and under a high and a low sun, and by a lamp.
+// rolling ground, in each of the sun's maps and under a high and a low sun, and by a lamp.
 // What is in shadow is worked out for every pixel from the shapes themselves.
 
 #include "RenderTypes.hpp"
+#include "RendererAccess.hpp"
+#include "RendererState.hpp"
 #include "StageFixture.hpp"
 
 #include <engine/graph/Shadow.hpp>
@@ -144,8 +146,10 @@ namespace {
 	}
 
 	// Which of the sun's maps answers, by how far away and how large the things are.
-	enum class Map : uint8_t { Near, Middle, Far };
-	constexpr const char *MAPS[] = {"near", "middle", "far"};
+	enum class Map : uint8_t { Near, Middle, Far, Fine };
+	constexpr const char *MAPS[] = {"near", "middle", "far", "fine"};
+	// Of the fine map.
+	constexpr float FINE_REACH = 12.0f;
 
 	struct Found {
 		// Metres of floor behind the foot, away from the sun, that are lit and should not be.
@@ -181,10 +185,13 @@ namespace {
 			const core::Vector3 toSun = (flat * -std::cos(high) + core::Vector3{0, std::sin(high), 0}).Unit();
 			const float half = WORLD * std::sqrt(2.0f);
 			Found found;
-			found.Texel = map == Map::Near ? 2.0f * graph::DIRECTIONAL_SHADOW_REACH / float(SHADOW_RESOLUTION)
+			found.Texel = map == Map::Fine ? 2.0f * FINE_REACH / float(SHADOW_RESOLUTION)
+						  : map == Map::Near
+							  ? 2.0f * graph::DIRECTIONAL_SHADOW_REACH / float(SHADOW_RESOLUTION)
 						  : map == Map::Middle
 							  ? 2.0f * SUN_MIDDLE_REACH / float(SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION)
 							  : 2.0f * half / float(SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION);
+			View.Lighting.SunShadows.FineDistance = map == Map::Fine ? FINE_REACH : 0.0f;
 			// The ball of the near map is 1.6 m across, and in the others as many texels.
 			const float unit =
 				0.8f * found.Texel / (2.0f * graph::DIRECTIONAL_SHADOW_REACH / SHADOW_RESOLUTION);
@@ -202,7 +209,7 @@ namespace {
 				Put(nullptr,
 					{0, WALL_HIGH * 0.5f * unit, 0},
 					core::Vector3{WALL_LONG, WALL_HIGH * 0.5f, WALL_THIN} * unit);
-			const float away = (map == Map::Near ? 20.0f : 25.0f) * unit;
+			const float away = (map == Map::Near || map == Map::Fine ? 20.0f : 25.0f) * unit;
 			const core::Vector3 aim =
 				flat * ((behind ? 2.0f : -1.0f) * unit) + core::Vector3{0, 0.5f * unit, 0};
 			const core::Vector3 eye =
@@ -309,7 +316,10 @@ namespace {
 
 TEST_CASE("the shade of a ball under a low sun begins at its foot", "[render][shadow][gpu]") {
 	MarginStage stage;
-	const Found found = stage.Look(Map::Near, Ground::Floor, Thing::Ball, 15.0f, true);
+	// An edge may be off by some of the texels of the map that is asked for, so the fine map has to be read.
+	const Map map = GENERATE(Map::Near, Map::Fine);
+	const Found found = stage.Look(map, Ground::Floor, Thing::Ball, 15.0f, true);
+	CHECK((RendererAccess::State(stage.Fixture.Render)->Beams.SunFineRegion.x > 0.0f) == (map == Map::Fine));
 	INFO("lit for " << found.Strip << " m behind the foot, a texel is " << found.Texel << " m");
 	INFO(found.Leaked << " of " << found.Shadow << " pixels in shadow are lit");
 	INFO(found.Specks << " of " << found.Lit << " pixels in the sun are dark");
@@ -363,6 +373,7 @@ TEST_CASE("a shut room of single slabs lets no sun in at its joints", "[render][
 	const float degrees = GENERATE(20.0f, 45.0f, 70.0f);
 	Stage stage(WIDTH, HEIGHT);
 	stage.Use(Raster());
+	stage.View.Lighting.SunShadows.FineDistance = GENERATE(0.0f, FINE_REACH);
 	const auto slab = [&](core::Vector3 low, core::Vector3 high) {
 		scene::DrawInstance row;
 		row.Source = stage.Rows.size() + 1;
@@ -525,7 +536,7 @@ TEST_CASE(
 
 TEST_CASE("the margin of the sun's maps, in every one of them", "[.][margin-table]") {
 	MarginStage stage;
-	for (const Map map : {Map::Near, Map::Middle, Map::Far})
+	for (const Map map : {Map::Fine, Map::Near, Map::Middle, Map::Far})
 		for (const Ground ground : {Ground::Floor, Ground::Rolling})
 			for (const Thing thing : {Thing::Ball, Thing::Wall})
 				for (const float degrees : {5.0f, 15.0f, 45.0f, 80.0f}) {
