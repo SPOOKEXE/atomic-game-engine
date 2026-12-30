@@ -133,4 +133,22 @@ namespace engine::scene::bake {
 			return true;
 		}
 	};
+
+	// As above, for what takes seconds on a large map: leaves the rest out once it is stopped.
+	//
+	// @return False when it was stopped, and then not everything was run.
+	template <class F> bool Each(size_t count, size_t grain, const Watch &watch, F &&with) {
+		parallel::Jobs::For(
+			count,
+			grain,
+			[&](size_t begin, size_t end) {
+				for (size_t index = begin; index < end; ++index) {
+					if (index % 256 == 0 && watch.Stopped()) return;
+					with(index);
+				}
+			},
+			grain * 2
+		);
+		return !watch.Stopped();
+	}
 }

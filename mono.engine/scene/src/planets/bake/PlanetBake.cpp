@@ -203,7 +203,7 @@ namespace engine::scene {
 				land.Given.resize(count), land.Height.resize(count), land.Runs.resize(count);
 				land.Rock.resize(count), land.Steep.resize(count), land.Fold.resize(count);
 				const double finest = 0.5 * std::numbers::pi * EARTH / grid.Side;
-				Each(count, 256, [&](size_t cell) {
+				const bool whole = Each(count, 256, Told, [&](size_t cell) {
 					const Vec way = grid.WayOf(cell);
 					const ShapePlace place = Form->At(way, finest);
 					const double height = place.Height * Tall;
@@ -215,6 +215,7 @@ namespace engine::scene {
 					land.Runs[cell] = float(RunsOff(RainAt(way), ThirstOf(WarmthAt(Numbers, way, height))));
 					land.Fold[cell] = FoldCode(uint32_t(cell / (size_t(grid.Side) * grid.Side)), way, place);
 				});
+				if (!whole) return land;
 				(void)CloseSmallSeas(grid, land.Given, 1.5 * SHORE * Tall);
 				Each(count, 1'024, [&](size_t cell) {
 					land.Height[cell] =
@@ -332,7 +333,7 @@ namespace engine::scene {
 				// The floors of hollows, some of which the rivers have filled with silt.
 				std::vector<float> floor(count);
 				std::vector<uint8_t> ends(count);
-				Each(count, 1'024, [&](size_t cell) {
+				const bool whole = Each(count, 1'024, Told, [&](size_t cell) {
 					ends[cell] = land.IsSea(cell) ? 1 : 0;
 					if (land.IsSea(cell)) {
 						floor[cell] = land.Given[cell];
@@ -357,6 +358,7 @@ namespace engine::scene {
 							beach = land.IsSea(beside);
 					floor[cell] = float(std::max(bed, beach ? 1.5 * SHORE * Tall : -400.0 * Tall));
 				});
+				if (!whole) return {};
 				// The sea is level, whatever its floor is.
 				std::vector<float> &surface = land.Height;
 				Each(count, 4'096, [&](size_t cell) {
@@ -403,7 +405,7 @@ namespace engine::scene {
 				std::vector<PlanetCell> cells(count);
 				const double square = double(Numbers.Radius) * double(Numbers.Radius) / SECONDS_A_YEAR;
 				const bool flows = Numbers.HasSea && Numbers.HasAir;
-				Each(count, 512, [&](size_t at) {
+				const bool filled = Each(count, 512, Told, [&](size_t at) {
 					PlanetCell &cell = cells[at];
 					const Vec way = grid.WayOf(at);
 					const bool sea = land.IsSea(at), closed = !sea && ends[at] != 0;
@@ -432,6 +434,7 @@ namespace engine::scene {
 						flows && !sea ? PlanetMap::FlowCode(double(drainage.Water[at]) * square) : uint8_t(0);
 					cell.Fold = land.Fold[at];
 				});
+				if (!filled) return {};
 				// The dry cells round a lake know its level.
 				for (uint32_t at = 0; at < count; ++at) {
 					if (!cells[at].IsLake()) continue;
@@ -462,12 +465,13 @@ namespace engine::scene {
 				if (Options.KeepLayers) {
 					report.Layers.Plate.resize(count), report.Layers.Age.resize(count);
 					report.Layers.Uplift.resize(count);
-					Each(count, 256, [&](size_t cell) {
+					const bool known = Each(count, 256, Told, [&](size_t cell) {
 						const Crust &crust = Held[size_t(Form->At(grid.WayOf(cell), finest).Near)];
 						report.Layers.Plate[cell] = crust.Plate;
 						report.Layers.Age[cell] = crust.Land ? crust.Rested : crust.Age;
 						report.Layers.Uplift[cell] = crust.Lifted;
 					});
+					if (!known) return {};
 				}
 				return cells;
 			}
