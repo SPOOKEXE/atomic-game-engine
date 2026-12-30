@@ -1,6 +1,6 @@
 --!strict
--- A coral-red flamingo as tall as a man, for the bulrushes of these shores stand nearly two metres high. A dense flock
--- sieves the shallows and rests on the open sand behind them. One in seven is a grey young one.
+-- A coral-red flamingo as tall as a man, in a dense flock that rests and feeds on the open sand behind the bulrushes,
+-- which would hide it whole. One in seven is a grey young one.
 
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
 local soft = require(script.Parent.Tone).Soft
@@ -17,19 +17,19 @@ local Flamingo: Kinds.Species = {
 	Roam = 90,
 	Length = 0.68,
 	Size = { 1.24, 1.42 },
-	Speed = { 0.55, 1.2, 3 },
-	Stride = { 0.68, 1.0, 1.6 },
+	Speed = { 0.45, 1.7, 3 },
+	Stride = { 0.62, 0.8, 1.6 },
 	Lift = 0.12,
 	Feed = { 1.75, -0.2, 0.8 },
 	Lie = 0.34,
 	Stay = 110,
-	Feeding = 0.6,
-	Lying = 0.05,
+	Feeding = 0.4,
+	Lying = 0.12,
 	Shy = 24,
 	Reach = 420,
 	Slope = 14,
-	Wade = 0.7,
-	Shore = 3,
+	Shore = 6,
+	Bank = 1.2,
 	Air = { Height = { 14, 26 }, Speed = 10, Beat = 2.3, Neck = 1.35 },
 	Variants = { { Share = 0.86 }, { Share = 0.14, Size = 0.82 } },
 	Coat = {
@@ -50,8 +50,8 @@ local Flamingo: Kinds.Species = {
 				local joint = soft(0.05, 0.02, math.abs(p.Y - 0.37))
 				return (if young then c(0.34, 0.27, 0.23) else c(0.76, 0.34, 0.27)):Lerp(bare:Lerp(c(0.05, 0.03, 0.03), joint * 0.4), soft(0.55, 0.5, p.Y))
 			end
-			local body = if young then c(0.40, 0.33, 0.28) else c(0.74, 0.245, 0.175)
-			local deep = if young then c(0.30, 0.235, 0.20) else c(0.74, 0.135, 0.085)
+			local body = if young then c(0.40, 0.33, 0.28) else c(0.80, 0.33, 0.26)
+			local deep = if young then c(0.30, 0.235, 0.20) else c(0.78, 0.20, 0.135)
 			if part == "Wing" then
 				-- The flight feathers are black and show as a seam above, and whole from below.
 				local span = math.abs(p.X)

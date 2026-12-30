@@ -28,8 +28,8 @@ local Crab: Kinds.Species = {
 	Shy = 5,
 	Reach = 60,
 	Slope = 32,
-	Wade = 0.12,
-	Shore = 4,
+	Shore = 2.4,
+	Bank = 0.7,
 	Variants = { { Share = 0.5 }, { Share = 0.5 } },
 	Coat = {
 		Pattern = "Spots",
