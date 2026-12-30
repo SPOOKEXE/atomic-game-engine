@@ -95,6 +95,33 @@ namespace engine::gui {
 	// @return 0 to 1.
 	float ShapeCoverage(const ShapeEdges &edges, const core::Vector2 &point);
 
+	// How many marks a `DrawKind::Marks` command has each way.
+	//
+	// @since v0.28
+	struct MarkCount {
+		uint32_t Columns = 0;
+		uint32_t Rows = 0;
+	};
+
+	// The most marks one command may ask a painter for. One that asks for more has none.
+	inline constexpr uint32_t MAXIMUM_MARKS = 16384;
+
+	// Counts the marks of a command. None for one that is malformed.
+	//
+	// @since v0.28
+	MarkCount MarksOf(const DrawCommand &command);
+
+	// Where one mark is, in canvas pixels.
+	//
+	// @since v0.28
+	inline core::Rect MarkAt(const DrawCommand &command, uint32_t column, uint32_t row) {
+		const core::Vector2 corner{
+			command.Bounds.Min.X + static_cast<float>(column) * command.Tile.X,
+			command.Bounds.Min.Y + static_cast<float>(row) * command.Tile.Y,
+		};
+		return {corner, {corner.X + command.Thickness, corner.Y + command.Thickness}};
+	}
+
 	// One corner of a tessellated shape.
 	//
 	// @since v0.27

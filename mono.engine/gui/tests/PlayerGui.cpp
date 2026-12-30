@@ -1,4 +1,5 @@
 #include <engine/core/Bytes.hpp>
+#include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
@@ -246,4 +247,60 @@ TEST_CASE("client-made GUI under a server source moves into the drawn copy", "[g
 	world.Adopt();
 	CHECK(world.Replica.Alive(button));
 	CHECK(world.Replica.ParentOf(button) == copy);
+}
+
+TEST_CASE("a GUI copy that stood still still follows each kind of later server edit", "[gui][playergui]") {
+	using namespace engine;
+	gui::RegisterGuiClasses();
+	// One world with the source rows written in place, as a game without a server holds them.
+	ecs::Store store{"gui.settled"};
+	const auto instance = ecs::Classes::Find(core::Name("Instance"));
+	const auto player = store.CreateInstance(instance, "Ada");
+	const auto target = store.CreateInstance(instance, "PlayerGui");
+	store.SetParent(target, player);
+	const auto screen = store.CreateInstance(gui::GuiClass("ScreenGui"), "Hud");
+	store.SetParent(screen, target);
+	const auto first = store.CreateInstance(gui::GuiClass("TextLabel"), "First");
+	const auto second = store.CreateInstance(gui::GuiClass("TextLabel"), "Second");
+	store.SetParent(first, screen);
+	store.SetParent(second, screen);
+	const auto settle = [&] {
+		for (int refresh = 0; refresh < 4; ++refresh)
+			(void)gui::RefreshPlayerGuiProjection(store, player, ecs::NULL_ENTITY);
+	};
+	settle();
+	const auto copy = gui::FindPlayerGuiCopy(store, second);
+	REQUIRE(copy != ecs::NULL_ENTITY);
+
+	store.GetMutable<gui::Label>(second)->Text = "written";
+	settle();
+	CHECK(store.Get<gui::Label>(copy)->Text == "written");
+
+	const core::Name key("Score");
+	ecs::AttributeValue value;
+	value.Type = ecs::PropertyType::Double;
+	value.Double = 7.0;
+	REQUIRE(ecs::SetAttribute(store, second, key, value));
+	settle();
+	ecs::AttributeValue held;
+	REQUIRE(ecs::GetAttribute(store, copy, key, held));
+	CHECK(held.Double == 7.0);
+
+	store.SetInstanceName(second, "Renamed");
+	settle();
+	CHECK(store.InstanceNameOf(copy).Text() == "Renamed");
+
+	const auto third = store.CreateInstance(gui::GuiClass("TextLabel"), "Third");
+	store.SetParent(third, screen);
+	settle();
+	CHECK(gui::FindPlayerGuiCopy(store, third) != ecs::NULL_ENTITY);
+
+	// The rows after a removed one are still found.
+	store.DestroyInstance(first);
+	settle();
+	CHECK(gui::FindPlayerGuiCopy(store, second) == copy);
+	store.GetMutable<gui::Label>(second)->Text = "after";
+	settle();
+	CHECK(store.Get<gui::Label>(copy)->Text == "after");
+	CHECK(store.Get<gui::Label>(gui::FindPlayerGuiCopy(store, third)) != nullptr);
 }

@@ -102,6 +102,10 @@ replicates it.
 
 - A `ParticleLayer` child leaves one `Particles` command: the parent's rectangle, clip,
   tint and turn, and no particles. `effects` has those. The pointer goes through it.
+- The dots of a `NodeCanvas` are a few `Marks` commands, each a whole raster of equal
+  squares. A command for each dot made every later walk of the list slow: pick, route,
+  mesh and upload. `MarksOf` and `MarkAt` in `ShapeGeometry.hpp` say where they are, and
+  `TakesPointer` which kinds the pointer goes through.
 
 ## Input
 
@@ -157,6 +161,10 @@ Hosts call `script::ResetPlayerGui`, which remaps image graph keys around
 `gui::ResetPlayerGui`. It keeps survivors of `ResetOnSpawn`, so it is not
 `scene::CloneChildrenInto`. Keep the three-spawn, two-player test: two spawns
 cannot see a reset that works only every other time.
+
+`RefreshPlayerGuiProjection` skips a collector while its tree, names, classes, component
+kinds and attributes all repeat from a refresh that copied nothing. A refresh that comes to
+read anything else must add it to `Settle` and to the test in `RebindCollector`.
 
 ## Video, images and names
 

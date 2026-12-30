@@ -1816,6 +1816,18 @@ namespace engine::ui {
 				drawn += PaintText(command, into, space, images);
 				break;
 
+			case DrawKind::Marks: {
+				const gui::MarkCount count = gui::MarksOf(command);
+				for (uint32_t column = 0; column < count.Columns; ++column) {
+					for (uint32_t row = 0; row < count.Rows; ++row) {
+						const core::Rect mark = gui::MarkAt(command, column, row);
+						into->AddRectFilled(space.Point(mark.Min), space.Point(mark.Max), tint);
+					}
+				}
+				drawn++;
+				break;
+			}
+
 			case DrawKind::Particles:
 				break;
 			}

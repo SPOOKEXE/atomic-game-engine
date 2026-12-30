@@ -354,6 +354,9 @@ namespace engine::render {
 
 		void Push(const core::Rect &bounds, const core::Rect &uv, uint32_t colour, const Rotation &turn);
 
+		// Draws every mark of a `gui::DrawKind::Marks` command as a flat square.
+		void PushMarks(const gui::DrawCommand &command, const core::Vector2 &white, uint32_t colour);
+
 		// Draws a rounded fill or an outline from `gui::ResolveShapeEdges`.
 		//
 		// @param shape  The shape, in canvas pixels.

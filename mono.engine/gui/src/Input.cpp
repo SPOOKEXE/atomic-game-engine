@@ -295,8 +295,7 @@ namespace engine::gui {
 		bool ContainsCommand(
 			const Store &store, const DrawList &list, const DrawCommand &command, const Vector2 &point
 		) {
-			// The pointer goes through particles to what they are drawn over.
-			if (command.Kind == DrawKind::Particles) return false;
+			if (!TakesPointer(command.Kind)) return false;
 			const Vector2 logical = LogicalPoint(list, command.Collector, point);
 			const Vector2 local = Unrotated(command.Rotation, command.Bounds, logical);
 			core::Rect bounds = command.Bounds;
@@ -350,7 +349,7 @@ namespace engine::gui {
 		// objects that game input deliberately passes through.
 		for (size_t index = list.Commands.size(); index > 0; index--) {
 			const DrawCommand &command = list.Commands[index - 1];
-			if (command.Spatial || command.Kind == DrawKind::Particles) {
+			if (command.Spatial || !TakesPointer(command.Kind)) {
 				continue;
 			}
 

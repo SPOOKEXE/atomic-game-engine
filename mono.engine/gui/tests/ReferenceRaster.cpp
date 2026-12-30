@@ -362,3 +362,34 @@ TEST_CASE(
 		}
 	}
 }
+
+TEST_CASE("a command of many marks rasterizes as a rectangle for each", "[gui][reference]") {
+	DrawList one;
+	one.CanvasSize = {48.0f, 32.0f};
+	one.Commands.push_back(Rectangle({0.0f, 0.0f, 48.0f, 32.0f}, {0.1f, 0.1f, 0.1f}));
+	DrawList each = one;
+	DrawCommand marks = Rectangle({-2.0f, 3.0f, 32.0f, 23.0f}, {0.2f, 0.9f, 0.4f});
+	marks.Kind = DrawKind::Marks;
+	marks.Clip = {0.0f, 0.0f, 30.0f, 20.0f};
+	marks.Transparency = 0.25f;
+	marks.Thickness = 2.0f;
+	marks.Tile = {8.0f, 6.0f};
+	const MarkCount count = MarksOf(marks);
+	REQUIRE(count.Columns == 5);
+	REQUIRE(count.Rows == 4);
+	one.Commands.push_back(marks);
+	for (uint32_t column = 0; column < count.Columns; ++column) {
+		for (uint32_t row = 0; row < count.Rows; ++row) {
+			DrawCommand square = Rectangle(MarkAt(marks, column, row), marks.Tint);
+			square.Clip = marks.Clip;
+			square.Transparency = marks.Transparency;
+			each.Commands.push_back(square);
+		}
+	}
+	const ReferenceImage together = RasterizeReference(one, 48, 32);
+	REQUIRE(together.Valid());
+	CHECK(ReferenceImageHash(together) == ReferenceImageHash(RasterizeReference(each, 48, 32)));
+	each.Commands.pop_back();
+	each.Commands.erase(each.Commands.begin() + 6);
+	CHECK(ReferenceImageHash(together) != ReferenceImageHash(RasterizeReference(each, 48, 32)));
+}

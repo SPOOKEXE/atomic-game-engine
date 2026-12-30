@@ -42,8 +42,7 @@ namespace engine::gui::detail {
 	}
 	template <class Access, class Command>
 	bool PointerContains(const Access &access, const Command &command, Vector2 point) {
-		// The pointer goes through particles to what they are drawn over.
-		if (command.Kind == DrawKind::Particles) return false;
+		if (!TakesPointer(command.Kind)) return false;
 		const Vector2 logical = PointerLogical(access, command.Collector, point);
 		auto bounds = command.Bounds;
 		if (access.IsLink(command.Source) && bounds.Height() < 8.0f) {
@@ -79,8 +78,7 @@ namespace engine::gui::detail {
 		if (!pointer.Inside) return {};
 		for (size_t index = access.CommandCount(); index > 0; --index) {
 			const auto &command = access.CommandAt(index - 1);
-			if (command.Kind == DrawKind::Particles ||
-				!PointerCollectorAllowed(access, pointer, command.Collector))
+			if (!TakesPointer(command.Kind) || !PointerCollectorAllowed(access, pointer, command.Collector))
 				continue;
 			const auto point = PointerLogical(access, command.Collector, pointer.Position);
 			if (!command.Bounds.Contains(PointerUnrotated(command.Rotation, command.Bounds, point)) ||

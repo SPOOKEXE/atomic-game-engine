@@ -433,9 +433,45 @@ namespace engine::render {
 		vertex(bounds.Max.X, bounds.Max.Y, uv.Max.X, uv.Max.Y);
 		vertex(bounds.Min.X, bounds.Max.Y, uv.Min.X, uv.Max.Y);
 
-		constexpr uint32_t order[6] = {0, 1, 2, 0, 2, 3};
-		for (const uint32_t offset : order) {
-			IndexData.push_back(static_cast<uint32_t>(base + offset));
+		IndexData.insert(IndexData.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+	}
+
+	void InterfaceMesh::PushMarks(const gui::DrawCommand &command, const Vector2 &white, uint32_t colour) {
+		const gui::MarkCount count = gui::MarksOf(command);
+		const size_t marks = size_t{count.Columns} * count.Rows;
+		const size_t firstVertex = VertexData.size();
+		const size_t firstIndex = IndexData.size();
+		if (marks == 0 || firstVertex + marks * 4 > MAXIMUM_INTERFACE_VERTICES) return;
+
+		// Sized once and written in place: there are thousands, made again on each rebuild.
+		InterfaceVertex corner;
+		corner.U = white.X;
+		corner.V = white.Y;
+		corner.R = static_cast<uint8_t>(colour & 0xFFu);
+		corner.G = static_cast<uint8_t>((colour >> 8) & 0xFFu);
+		corner.B = static_cast<uint8_t>((colour >> 16) & 0xFFu);
+		corner.A = static_cast<uint8_t>((colour >> 24) & 0xFFu);
+		SetClip(corner, VertexClip);
+		VertexData.resize(firstVertex + marks * 4, corner);
+		IndexData.resize(firstIndex + marks * 6);
+		InterfaceVertex *vertex = VertexData.data() + firstVertex;
+		uint32_t *index = IndexData.data() + firstIndex;
+		auto base = static_cast<uint32_t>(firstVertex);
+		for (uint32_t column = 0; column < count.Columns; ++column) {
+			const float left = command.Bounds.Min.X + static_cast<float>(column) * command.Tile.X;
+			const float right = left + command.Thickness;
+			for (uint32_t row = 0; row < count.Rows; ++row, vertex += 4, index += 6, base += 4) {
+				const float top = command.Bounds.Min.Y + static_cast<float>(row) * command.Tile.Y;
+				const float bottom = top + command.Thickness;
+				vertex[0].X = vertex[3].X = left;
+				vertex[1].X = vertex[2].X = right;
+				vertex[0].Y = vertex[1].Y = top;
+				vertex[2].Y = vertex[3].Y = bottom;
+				index[0] = index[3] = base;
+				index[1] = base + 1;
+				index[2] = index[4] = base + 2;
+				index[5] = base + 3;
+			}
 		}
 	}
 
@@ -486,8 +522,12 @@ namespace engine::render {
 		for (const gui::ShapeVertex &vertex : Shape.Vertices) {
 			PushVertex(vertex, bounds, uv, colour, turn);
 		}
-		for (const uint32_t index : Shape.Indices) {
-			IndexData.push_back(base + index);
+		// In place, as a rounded shape has some hundred of these.
+		const size_t firstIndex = IndexData.size();
+		IndexData.resize(firstIndex + Shape.Indices.size());
+		uint32_t *index = IndexData.data() + firstIndex;
+		for (const uint32_t corner : Shape.Indices) {
+			*index++ = base + corner;
 		}
 	}
 
@@ -535,6 +575,7 @@ namespace engine::render {
 			switch (command.Kind) {
 			case gui::DrawKind::Rectangle:
 			case gui::DrawKind::Outline:
+			case gui::DrawKind::Marks:
 			case gui::DrawKind::Image:
 			case gui::DrawKind::Viewport:
 				return command.Transparency >= 1.0f && !command.Shader.IsValid();
@@ -833,6 +874,10 @@ namespace engine::render {
 			switch (command.Kind) {
 			case gui::DrawKind::Rectangle:
 				PushShape(shape, command.Bounds, solid, colour, turn, true);
+				break;
+
+			case gui::DrawKind::Marks:
+				PushMarks(command, white, colour);
 				break;
 
 			case gui::DrawKind::Outline: {

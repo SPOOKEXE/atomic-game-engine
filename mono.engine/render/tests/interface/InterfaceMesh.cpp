@@ -7,6 +7,7 @@
 // at a screen.
 
 #include <engine/core/Paths.hpp>
+#include <engine/gui/ShapeGeometry.hpp>
 #include <engine/gui/ShapedText.hpp>
 #include <engine/render/interface/InterfaceMesh.hpp>
 #include <engine/render/interface/ShapedGlyphAtlas.hpp>
@@ -19,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -864,4 +866,62 @@ TEST_CASE("an emitter's particles are a batch of their own, made into quads", "[
 	CHECK(made[0].Y == 44);
 	CHECK(std::abs(made[0].U + 1.0f / 20) < .0001f);
 	CHECK(std::abs(made[2].V - 1.1f) < .0001f);
+}
+
+TEST_CASE("one command of many marks draws what a square for each did", "[render][interfacemesh]") {
+	GlyphAtlas atlas;
+	engine::gui::DrawCommand marks = Rectangle(3.5f, 7.25f, 0.0f, 0.0f);
+	marks.Kind = engine::gui::DrawKind::Marks;
+	marks.Tint = {0.25f, 0.5f, 0.75f};
+	marks.Transparency = 0.4f;
+	marks.Thickness = 1.8f;
+	marks.Tile = {16.0f, 25.6f};
+	marks.Bounds.Max = marks.Bounds.Min + Vector2{16.0f * 6 + 1.8f, 25.6f * 4 + 1.8f};
+	const engine::gui::MarkCount count = engine::gui::MarksOf(marks);
+	REQUIRE(count.Columns == 7);
+	REQUIRE(count.Rows == 5);
+
+	engine::gui::DrawList one, each;
+	one.Commands.push_back(marks);
+	for (uint32_t column = 0; column < count.Columns; ++column) {
+		for (uint32_t row = 0; row < count.Rows; ++row) {
+			engine::gui::DrawCommand square = marks;
+			square.Kind = engine::gui::DrawKind::Rectangle;
+			square.Bounds = engine::gui::MarkAt(marks, column, row);
+			each.Commands.push_back(square);
+		}
+	}
+	InterfaceMesh together, apart;
+	together.Build(one, atlas);
+	apart.Build(each, atlas);
+	REQUIRE(together.Batches().size() == 1);
+	CHECK(together.Batches()[0].IndexCount == 7 * 5 * 6);
+	CHECK(together.Indices() == apart.Indices());
+	REQUIRE(together.Vertices().size() == apart.Vertices().size());
+	const auto fields = [](const engine::render::InterfaceVertex &vertex) {
+		return std::tuple{
+			vertex.X,
+			vertex.Y,
+			vertex.U,
+			vertex.V,
+			vertex.R,
+			vertex.G,
+			vertex.B,
+			vertex.A,
+			vertex.Inside,
+			vertex.ClipMinX,
+			vertex.ClipMaxY
+		};
+	};
+	bool same = true;
+	for (size_t index = 0; index < together.Vertices().size(); ++index)
+		same &= fields(together.Vertices()[index]) == fields(apart.Vertices()[index]);
+	CHECK(same);
+
+	// A malformed or endless one draws nothing.
+	for (const Vector2 step : {Vector2{0.0f, 1.0f}, Vector2{1.0e-6f, 1.0f}, Vector2{NAN, 1.0f}}) {
+		one.Commands[0].Tile = step;
+		together.Build(one, atlas);
+		CHECK(together.Indices().empty());
+	}
 }
