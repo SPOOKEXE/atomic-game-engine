@@ -60,8 +60,11 @@ ENGINE:
 - [x] procedural vegetation: trees, shrubs, ferns, grass, flowers, moss, cacti and mushrooms from recipes, chosen by temperature, moisture and fertility, on painted masks or generated terrain ([guide](docs/engine/VEGETATION.md))
 - [x] Security audit of what scripts reach outside: the parsers that untrusted peers reach (RFC 6455 in `mono.engine/net/src/websocket`, HTTP answers in `net/src/fetch`), the TLS and certificate checks on Mbed TLS (`net/src/tls`, `net/src/Stream.cpp`), the check on resolved addresses (`net/src/Dial.cpp`), and the allow lists and limits that hold scripts to what the host named (`game/ScriptNetwork.hpp`). See the guides for [WebSockets](docs/engine/SCRIPT_WEBSOCKETS.md) and [requests](docs/engine/SCRIPT_HTTP.md).
 - [x] One benchmark tool behind `just bench`, in place of `version-impact`, `demo-bench`, `demo-profile`, `demo-frame-rates` and the separate bench recipes: runs of a minute, or 30 seconds for the big worlds, over demos, servers, links and functions, an id for each entry (a new demo has one by itself, a second implementation is one entry), and frame time, heap, GPU memory and CPU to GPU traffic read from the existing profilers into a kept history ([plan](docs/system-plans/benchmark-tooling.md)).
-- [_] procedural planets: baked plates, climate and rivers, seeded detail near the eye, gravity to the middle, sky, sea, clouds, blended biomes, only edits saved ([plan](docs/system-plans/PLAN-procedural-planets.md))
 - [x] ability to change the "worlds gravity" for an entity. i.e. roblox gravity controller module but native and rotates character and whatnot. 'gravity controller' of sorts.
+- [_] procedural planets: baked plates, climate and rivers, seeded detail near the eye, gravity to the middle, sky, sea, clouds, blended biomes, only edits saved ([plan](docs/system-plans/PLAN-procedural-planets.md))
+- [_] go thorugh the engine and lets build a "delta change profiler" which tracks when we 'update' something due to a change. this way we can find spots that are always-updating when it should be delta-updating only. we keep finding lag issues where its always updating every frame, or its scanning over several worlds in sequential lists instead of a full batched call across each world for vectorised. basically its the same as frame graph but its a per-frame COUNTER instead, whenever its 'hit' we increment a string id for that location, then we can track it using the string dot hierarchy for the bar chart, showing what updated that frame.
+- [_] go through v0.28 additions and revisit and improve computations and code where you can. "delta change profiler" would be useful here.
+- [_] add documentation and code rules/tools for the "delta change profiler" as well to identify areas if possible.
 
 RENDERING:
 - [x] 2D Particle Emitters (no physics ones)
@@ -124,7 +127,6 @@ EXPORT-GAME:
 - [x] when client is run, lets have it auto check localhost + LAN for active servers (with a refresh button), or put in own ip for remote. maybe a 'address book' where you can put your own in?
 - [x] when server starts, list info in a terminal like IP, port, etc.
 - [x] when cdn starts, list info in a terminal like IP, port, key, etc.
-- [_] prove one full installer download, once a published release carries the per-component archives (v0.27.0 has none)
 
 BROWSER CLIENT (`mono.browserclient`, [plan](docs/system-plans/browser-client.md)): play on a server from a web page,
 with the desktop client compiled to WebAssembly and drawn with WebGPU.
@@ -165,8 +167,7 @@ Add voxel mode (which separates cardinal facing direction Fnt/Bk/Lft/Rgt/Top/Bot
 
 ENGINE:
 - [_] replication needs to become a graph as well so we can do the more advanced logic mentioned in the "sword-art-online-inspired mmorpg game" with precision changing depending on bots and distance from player.
-- [_] go thorugh the engine and lets build a "delta change profiler" which tracks when we 'update' something due to a change. this way we can find spots that are always-updating when it should be delta-updating only. we keep finding lag issues where its always updating every frame, or its scanning over several worlds in sequential lists instead of a full batched call across each world for vectorised. basically its the same as frame graph but its a per-frame COUNTER instead, whenever its 'hit' we increment a string id for that location, then we can track it using the string dot hierarchy for the bar chart, showing what updated that frame.
-- [_] go through v0.28 additions and revisit and improve computations and code where you can. "delta change profiler" would be useful here.
+- [_] prove one full installer download, once a published release carries the per-component archives (v0.27.0 has none)
 
 ESCAPE MENU ([plan](docs/system-plans/escape-menu.md)). One engine menu in the client and in Studio Play, written in scripts at a level that no game script or plugin can reach:
 - [_] The `Engine` script level: the menu's own universe, a capability that only the host grants, and a second interface pass on top of the game's.
