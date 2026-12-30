@@ -19,7 +19,7 @@
 
 namespace engine::scene {
 	namespace {
-		float Within(float value, const std::array<float, 2> &range, float fallback) {
+		float IslandWithin(float value, const std::array<float, 2> &range, float fallback) {
 			return std::isfinite(value) ? std::clamp(value, range[0], range[1]) : fallback;
 		}
 	}
@@ -27,12 +27,14 @@ namespace engine::scene {
 	TerrainIsland SanitizedIsland(TerrainIsland island) {
 		const TerrainIsland plain;
 		island.Position = {
-			Within(island.Position.X, ISLAND_PLACE, 0.0f), 0.0f, Within(island.Position.Z, ISLAND_PLACE, 0.0f)
+			IslandWithin(island.Position.X, ISLAND_PLACE, 0.0f),
+			0.0f,
+			IslandWithin(island.Position.Z, ISLAND_PLACE, 0.0f)
 		};
-		island.Radius = Within(island.Radius, ISLAND_RADIUS, plain.Radius);
+		island.Radius = IslandWithin(island.Radius, ISLAND_RADIUS, plain.Radius);
 		// No land is steeper than it is wide.
-		island.Height = std::min(Within(island.Height, ISLAND_HEIGHT, plain.Height), island.Radius);
-		island.Beach = Within(island.Beach, ISLAND_BEACH, plain.Beach);
+		island.Height = std::min(IslandWithin(island.Height, ISLAND_HEIGHT, plain.Height), island.Radius);
+		island.Beach = IslandWithin(island.Beach, ISLAND_BEACH, plain.Beach);
 		for (float TerrainIsland::*const share :
 			 {&TerrainIsland::Mountains,
 			  &TerrainIsland::Ruggedness,
@@ -40,7 +42,7 @@ namespace engine::scene {
 			  &TerrainIsland::Cliffs,
 			  &TerrainIsland::Lowland,
 			  &TerrainIsland::Terraces})
-			island.*share = Within(island.*share, ISLAND_SHARE, plain.*share);
+			island.*share = IslandWithin(island.*share, ISLAND_SHARE, plain.*share);
 		return island;
 	}
 
