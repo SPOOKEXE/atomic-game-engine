@@ -2,12 +2,14 @@
 
 #include "ControlAutomation.hpp"
 #include "DataFactoryHost.hpp"
+#include "EditorState.hpp"
 #include "PlayedInput.hpp"
 
 #include <engine/control/features/DataScene.hpp>
 #include <engine/control/features/Network.hpp>
 #include <engine/control/features/Script.hpp>
 #include <engine/control/features/Universe.hpp>
+#include <engine/control/features/UpdateCounts.hpp>
 
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_events.h>
@@ -98,7 +100,7 @@ namespace studio {
 		};
 		struct StudioControlManifest {
 			std::array<PermanentHook, 6> Factory;
-			std::array<PermanentHook, 9> Interactive;
+			std::array<PermanentHook, 10> Interactive;
 		};
 		const StudioControlManifest manifest{
 			.Factory =
@@ -145,6 +147,16 @@ namespace studio {
 							 .Change = [this](const engine::net::NetworkProfile &to) { SimulateNetwork(to); },
 							 .Interrupt = [this](double seconds) { InterruptNetwork(seconds); }},
 							true
+						);
+					}
+				},
+				PermanentHook{
+					"studio.updates",
+					[this] {
+						ControlSurface.Add(
+							engine::control::UpdateCountsTool({.Unit = "frame", .Collect = [this] {
+																   KeepCountingUpdates(State->Updates);
+															   }})
 						);
 					}
 				},

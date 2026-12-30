@@ -128,6 +128,15 @@
           ]
         },
         {
+          "id": "studio.updates",
+          "limits": {},
+          "revision": "v1",
+          "state": "active",
+          "tools": [
+            "update_counts"
+          ]
+        },
+        {
           "id": "builtin.discovery",
           "limits": {},
           "revision": "v1",
@@ -732,6 +741,38 @@
             "type": "object"
           },
           "name": "network_conditions"
+        },
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "limit": {
+                "description": "Places to answer with, 50 when left out.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "only_suspects": {
+                "description": "Leave out what is not suspect.",
+                "type": "boolean"
+              },
+              "reset": {
+                "description": "Forget every count after this answer, for a fresh measurement.",
+                "type": "boolean"
+              },
+              "statistic": {
+                "description": "What `shown` holds: the newest one, or half, nine in ten or all of the last ten are at or below it. raw when left out.",
+                "enum": [
+                  "raw",
+                  "q50",
+                  "q90",
+                  "max"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "name": "update_counts"
         },
         {
           "input_schema": {
@@ -2641,6 +2682,39 @@
           "type": "object"
         },
         "name": "test_run"
+      },
+      "update_counts": {
+        "description": "Which places of the engine updated something, how often, over how many rows, and how many rows were new. Finds what runs in every frame although nothing changed. `verdict` is `unchanged`, `scan`, `split` or `always` for a suspect, explained in `verdicts`, and `none` otherwise. Suspects come first, the worst on top. `total` is since collection began or `reset`, over `closed_frames`; `shown` is one statistic of the last ten. `visited` and `changed` are null where a place does not count rows. The first call switches collection on and holds nothing: call again after a few seconds. Collection stays on and costs about a microsecond for each system that runs.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "limit": {
+              "description": "Places to answer with, 50 when left out.",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "only_suspects": {
+              "description": "Leave out what is not suspect.",
+              "type": "boolean"
+            },
+            "reset": {
+              "description": "Forget every count after this answer, for a fresh measurement.",
+              "type": "boolean"
+            },
+            "statistic": {
+              "description": "What `shown` holds: the newest one, or half, nine in ten or all of the last ten are at or below it. raw when left out.",
+              "enum": [
+                "raw",
+                "q50",
+                "q90",
+                "max"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "update_counts"
       },
       "viewport_behavior_diagnostics": {
         "description": "One completed focused viewport's virtual behavior pose and bounded culling, LOD, light, particle, and portal evidence. This is a read-only product diagnostic for capture gates.",

@@ -305,7 +305,7 @@ before you call that waste.
   `--updates-after SECONDS` leaves out the start (default 5).
 - **`just updates ID`** runs a demo, a server or a link of `just bench` without a window and prints it.
   `just bench` lists the suspects beside its times.
-- **The control tool `update_counts`** answers for a running client or server.
+- **The control tool `update_counts`** answers for a running client, server or Studio.
 
 ### The verdicts
 
