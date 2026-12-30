@@ -147,13 +147,15 @@ void main() {
 
 		vec3 world = PLACE_EYE.xyz + place_;
 		float leaves = exp(-takes * wide), part = through * (1.0 - leaves);
-		float shaded = clamp(1.0 - (1.0 - WeatherShadowFactor(world)) / strength, 0.0, 1.0);
+		// The map knows four heights and not the skin of a cloud, so it is asked a little toward the sun.
+		float shaded = 1.0 - (1.0 - WeatherShadowFactor(world + AIR_SUN.xyz * 0.25 * heights.y)) / strength;
 		vec3 sun = sunLight * SunThroughAir(world);
-		// The straight beam, and what bounces about inside, which goes deeper and is most of what is white.
-		float deep = sqrt(sqrt(shaded)), bounced = 0.055 * sqrt(shaded) + 0.05 * deep;
-		// The feet and the gaps between heads get less of it, or every top would be one flat white.
+		// The straight beam, and what bounces about inside. That is most of what is white, and a thick
+		// cloud still lets much of it through. The feet and the gaps between heads get less.
+		float deep = 1.0 / (1.0 - 0.2 * log(clamp(shaded, 1e-6, 1.0)));
+		shaded = clamp(shaded, 0.0, 1.0);
 		float inside = clamp((height - heights.x) / heights.y, 0.0, 1.0), high = clamp((height - heights.x) / (heights.z - heights.x), 0.0, 1.0);
-		bounced *= 0.4 + 0.35 * inside + 0.3 * high;
+		float bounced = 0.125 * deep * (0.55 + 0.35 * inside + 0.2 * high);
 		vec3 lit = sun * (phase * shaded + bounced);
 		if (spread > 0.0) lit = mix(lit, sun * (phase * shaded + 0.13 * MediumGlow(shaded, cosine)), spread);
 		// The sky from above, and less of it down in the thick of it.
