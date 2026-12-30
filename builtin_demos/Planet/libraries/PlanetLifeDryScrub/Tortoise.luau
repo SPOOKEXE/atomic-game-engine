@@ -92,6 +92,8 @@ local Tortoise: Kinds.Species = {
 			local buff, dark = Fur.Worn(c(0.44, 0.290, 0.125), p, 0.05, 0.2), c(0.034, 0.024, 0.018)
 			if part == "Seam" then
 				return dark
+			elseif part == "Far" then
+				return buff:Lerp(dark, 0.15 + 0.7 * soft(-0.1, 0.1, math.noise(p.X * 17 + 2.7, p.Y * 17, p.Z * 17)))
 			end
 			-- Blotches round a plain middle, nearly all of them towards the seam.
 			local ink = math.noise(p.X * 41 + 5.1, p.Y * 41, p.Z * 41 + 2.2)
@@ -114,8 +116,8 @@ local Tortoise: Kinds.Species = {
 			{ 0.180, 0.112, 0.1300, 0.0400, 0.0560 },
 			{ 0.262, 0.112, 0.0300, 0.0200, 0.0300 },
 		} })
-		-- A dark dome under the plates, which shows in the seams, and closes the shell below.
-		local rings, sides = ({ 5, 4, 3 })[level], ({ 18, 12, 8 })[level]
+		-- A dark dome under the plates, which shows in the seams, and closes the shell below. Far off it is all there is.
+		local rings, sides = ({ 5, 4, 6 })[level], ({ 18, 12, 14 })[level]
 		local last: { number } = {}
 		for ring = 0, rings do
 			local rise = if ring == 0 then 0 else (ring - 1) / (rings - 1) * math.pi / 2
@@ -123,8 +125,8 @@ local Tortoise: Kinds.Species = {
 			for side = 0, sides - 1 do
 				local turn = side / sides * 2 * math.pi
 				local way = Vector3.new(math.cos(rise) * math.sin(turn), math.sin(rise), math.cos(rise) * math.cos(turn))
-				local at = if ring == 0 then shell(way, 0.80) - Vector3.yAxis * 0.012 else shell(way, 0.955)
-				now[side + 1] = body.Point(at, if ring == 0 then -Vector3.yAxis else way, "Seam")
+				local at = if ring == 0 then shell(way, 0.80) - Vector3.yAxis * 0.012 else shell(way, if level == 3 then 1.02 else 0.955)
+				now[side + 1] = body.Point(at, if ring == 0 then -Vector3.yAxis else way, if level == 3 and ring > 0 then "Far" else "Seam")
 			end
 			for side = 1, sides do
 				if ring > 0 then
@@ -136,12 +138,12 @@ local Tortoise: Kinds.Species = {
 			last = now
 		end
 		-- Each plate: a hump of rings from its middle to its seam, as {share of the way, height, lean of its skin, part}.
+		-- With few corners plates reach over their seams, or one sees through between them.
 		local corners = ({ 10, 7, 5 })[level]
 		local hump: { { any } } = if level == 1
 			then { { 0.50, 1.052, 0.25, "Inner" }, { 0.88, 1.018, 0.55, "Outer" }, { 0.99, 0.975, 0.50, "Seam" } }
-			elseif level == 2 then { { 0.80, 1.025, 0.40, "Outer" }, { 0.99, 0.975, 0.50, "Seam" } }
-			else { { 1, 0.985, 0.35, "Seam" } }
-		for _, from in PLATES do
+			else { { 0.80, 1.025, 0.40, "Outer" }, { 1.08, 0.972, 0.50, "Seam" } }
+		for _, from in if level < 3 then PLATES else {} do
 			local across = (if from.Y > 0.95 then Vector3.zAxis else Vector3.yAxis):Cross(from).Unit
 			local up = from:Cross(across)
 			local normal = (from / HALF).Unit

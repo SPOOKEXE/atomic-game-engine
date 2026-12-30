@@ -54,7 +54,7 @@ local Goat: Kinds.Species = {
 	Variants = { { Share = 0.26, Size = 1.08 }, { Share = 0.52, Size = 0.9 }, { Share = 0.22, Size = 0.6 } },
 	Coat = {
 		Roughness = 0.93,
-		Shag = 1.3,
+		Shag = 2.4,
 		Paint = function(p: Vector3, out: Vector3, part: string, variant: number): Color3
 			local billy = variant == 1
 			local dark, pale = c(0.030, 0.021, 0.016), c(0.54, 0.47, 0.37)
@@ -66,8 +66,8 @@ local Goat: Kinds.Species = {
 			elseif part == "BeardRoot" or part == "BeardLock" then
 				return if billy then c(0.050, 0.034, 0.024) else c(0.20, 0.125, 0.07)
 			end
-			local back = if billy then c(0.350, 0.280, 0.198) elseif variant == 2 then c(0.365, 0.222, 0.112) else c(0.40, 0.26, 0.145)
-			local colour = Fur.Worn(back, p, 0.13, 0.28)
+			local back = if billy then c(0.315, 0.245, 0.168) elseif variant == 2 then c(0.365, 0.222, 0.112) else c(0.40, 0.26, 0.145)
+			local colour = Fur.Worn(back, p, 0.10, 0.42)
 			if part == "Leg" then
 				-- Dark down the front as far as the knee, white bands under it, black hooves.
 				colour = colour:Lerp(pale, soft(0.0, -0.7, out.X * math.sign(p.X)) * soft(0.62, 0.45, p.Y) * 0.7)

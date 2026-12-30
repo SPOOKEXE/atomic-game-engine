@@ -94,8 +94,8 @@ local Jackal: Kinds.Species = {
 		end,
 	},
 	Build = function(body: any, level: number)
-		-- One more side far off, so that the saddle is still seen.
-		body.Spine({ Sides = ({ 14, 8, 6 })[level], Rows = SPINE, Head = 6, Neck = 8 })
+		-- More sides far off, so that the saddle is still seen.
+		body.Spine({ Sides = ({ 14, 8, 8 })[level], Rows = SPINE, Head = 6, Neck = 8 })
 		body.Legs({ Front = true, Knee = 4, Ankle = 6, Rows = {
 			{ 0.345, -0.112, 0.022, 0.036, 0.036, 0.030 },
 			{ 0.280, -0.122, 0.026, 0.044, 0.043, 0.047 },
