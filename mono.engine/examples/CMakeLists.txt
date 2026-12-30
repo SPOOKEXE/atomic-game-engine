@@ -132,6 +132,8 @@ set(shared_libraries
 	RecursionHall/DemoSet
 	RecursionHall/DemoTour
 	StressMirrors/MirrorFacets
+	StressParticles/DemoSet
+	StressParticles/DemoTour
 	SurvivalIsles/DemoBoard
 	SurvivalIsles/DemoPanel
 	SurvivalIsles/WildScout

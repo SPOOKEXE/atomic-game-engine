@@ -20,6 +20,7 @@
 --     client --script StressParticles.luau
 --     client --script StressParticles.luau --stats        # F3 for the counters
 --     client --script StressParticles.luau --frames 240 --uncapped
+--     client --script StressParticles.luau --flag demo.attributes=Stage=false    # the bare grid
 --
 -- In the studio it is `World -> New Scene from Example...`, and it is a scene to
 -- open with the frame graph rather than only with the frame time.
@@ -121,6 +122,7 @@ plate.Parent = workspace
 -- its position in this file and neither has to be counted.
 
 local bayIndex = 0
+local bays: { Part } = {}
 
 local function bay(name: string, colour: Color3): Part
 	local part = Instance.new("Part")
@@ -131,6 +133,7 @@ local function bay(name: string, colour: Color3): Part
 	part.Color = colour
 	part.Parent = workspace
 	bayIndex += 1
+	table.insert(bays, part)
 	return part
 end
 
@@ -450,6 +453,7 @@ local DIRECTIONS = {
 local half = HOSTS * SPACING * 0.5
 local hosts = 0
 local made = 0
+local grid: { Part } = {}
 
 for row = 0, HOSTS - 1 do
 	for column = 0, HOSTS - 1 do
@@ -461,6 +465,7 @@ for row = 0, HOSTS - 1 do
 		host.CFrame = CFrame.new(Vector3.new(column * SPACING - half, 1, row * SPACING - half))
 		host.Parent = workspace
 		hosts += 1
+		table.insert(grid, host)
 
 		for index = 1, EMITTERS_PER_HOST do
 			local emitter = Instance.new("ParticleEmitter")
@@ -518,6 +523,16 @@ demoCamera:SetAttribute('FarPlaneZ', 4000)
 -- particle system is limited by, so a camera looking down at the whole plane
 -- would measure the upload and the simulation while measuring almost no fill.
 demoCamera:SetAttribute('CFrame', CFrame.lookAt(Vector3.new(0, 9, -20), Vector3.new(0, 4, BAY_ROW_Z)))
+
+-- --- the stage ---------------------------------------------------------------
+--
+-- Night, colours, a ring of hosts and doorways over the field, and a camera film. It adds no
+-- emitter. The attribute `Stage` set to false leaves the bare grid, for measuring.
+local stage = script:FindFirstChild("StressStage")
+if stage ~= nil and script:GetAttribute("Stage") ~= false then
+	local dress: (LuaSourceContainer, { Part }, { Part }) -> () = require(stage) :: any
+	dress(script, grid, bays)
+end
 
 -- --- the one moving thing, and the one blinking thing ------------------------
 --
