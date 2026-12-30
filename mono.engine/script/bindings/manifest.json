@@ -4134,6 +4134,7 @@
 				{"name": "FadeInTime", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.ProjectedDecal"], "writes": ["effects.ProjectedDecal"]},
 				{"name": "FadeOutTime", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.ProjectedDecal"], "writes": ["effects.ProjectedDecal"]},
 				{"name": "Flatness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.ProjectedDecal"], "writes": ["effects.ProjectedDecal"]},
+				{"name": "HeightMix", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.ProjectedDecal"], "writes": ["effects.ProjectedDecal"]},
 				{"name": "IgnoreTag", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.ProjectedDecal"], "writes": ["effects.ProjectedDecal"]},
 				{"name": "Lifetime", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.ProjectedDecal"], "writes": ["effects.ProjectedDecal"]},
 				{"name": "MaxStamps", "type": "int32", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.ProjectedDecal"], "writes": ["effects.ProjectedDecal"]},
@@ -4156,6 +4157,7 @@
 				{"name": "SizeVariation", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.ProjectedDecal"], "writes": ["effects.ProjectedDecal"]},
 				{"name": "SortOrder", "type": "int32", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.ProjectedDecal"], "writes": ["effects.ProjectedDecal"]},
 				{"name": "SurfaceWeight", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.ProjectedDecal"], "writes": ["effects.ProjectedDecal"]},
+				{"name": "TileSize", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.ProjectedDecal"], "writes": ["effects.ProjectedDecal"]},
 				{"name": "Transparency", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["effects.ProjectedDecal"], "writes": ["effects.ProjectedDecal"]},
 				{"name": "WorldCFrame", "type": "CFrame", "kind": "computed", "bytes": 28, "writable": false, "nullable": false, "reads": ["scene.Attachment"], "writes": []},
 				{"name": "WorldPosition", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": false, "nullable": false, "reads": ["scene.Attachment"], "writes": []}

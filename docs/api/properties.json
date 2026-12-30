@@ -5009,6 +5009,10 @@
 					"description": "How far the surface's normal turns to the decal's axis, 0 to 1; for puddles.",
 					"default": "0"
 				},
+				"HeightMix": {
+					"description": "How far it thins out by ColorMap's alpha as a height, lowest first, 0 fade to 1; above 0 it spares plant leaves.",
+					"default": "0"
+				},
 				"IgnoreTag": {
 					"description": "Never paints parts with this tag."
 				},
@@ -5070,6 +5074,10 @@
 				},
 				"SurfaceWeight": {
 					"description": "How far the surface's roughness and metalness are replaced, 0 to 1.",
+					"default": "0"
+				},
+				"TileSize": {
+					"description": "Metres one copy of the maps covers, unstretched on any slope; 0 lays one over the box.",
 					"default": "0"
 				},
 				"Transparency": {

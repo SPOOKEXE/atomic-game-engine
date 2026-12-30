@@ -4937,6 +4937,7 @@ declare interface ProjectedDecal extends Attachment {
 	FadeInTime: number;
 	FadeOutTime: number;
 	Flatness: number;
+	HeightMix: number;
 	IgnoreTag: string;
 	Lifetime: number;
 	MaxStamps: number;
@@ -4954,6 +4955,7 @@ declare interface ProjectedDecal extends Attachment {
 	SizeVariation: number;
 	SortOrder: number;
 	SurfaceWeight: number;
+	TileSize: number;
 	Transparency: number;
 }
 

@@ -2711,6 +2711,7 @@
 				{"kind":"property","name":"FadeInTime","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"FadeOutTime","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Flatness","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"HeightMix","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"IgnoreTag","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"Lifetime","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"MaxStamps","type":"number","writable":true,"valueType":"int32","storage":"computed"},
@@ -2728,6 +2729,7 @@
 				{"kind":"property","name":"SizeVariation","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"SortOrder","type":"number","writable":true,"valueType":"int32","storage":"computed"},
 				{"kind":"property","name":"SurfaceWeight","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"TileSize","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Transparency","type":"number","writable":true,"valueType":"float","storage":"field"}
 			]
 		},

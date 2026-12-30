@@ -5327,6 +5327,7 @@ declare extern type ProjectedDecal extends Attachment with
 	FadeInTime: number
 	FadeOutTime: number
 	Flatness: number
+	HeightMix: number
 	read IgnoreTag: string
 	write IgnoreTag: string?
 	Lifetime: number
@@ -5349,6 +5350,7 @@ declare extern type ProjectedDecal extends Attachment with
 	SizeVariation: number
 	SortOrder: number
 	SurfaceWeight: number
+	TileSize: number
 	Transparency: number
 end
 
