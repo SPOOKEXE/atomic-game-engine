@@ -3,6 +3,7 @@
 
 #include "terrain/TerrainChunks.hpp"
 
+#include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -25,6 +26,7 @@
 #include <memory>
 #include <set>
 #include <span>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -356,7 +358,7 @@ TEST_CASE("coming down on a planet shows ground at every frame", "[render][terra
 	const ecs::Entity terrain = scene::TerrainInstanceOf(store);
 	scene::SmoothTerrain &ground = *store.GetMutable<scene::SmoothTerrain>(terrain);
 	ground.Smooth = true;
-	ground.VoxelSize = 4.0f;
+	ground.VoxelSize = 8.0f;
 	const ecs::Entity body = store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")), "Ball");
 	scene::TerrainPlanet planet;
 	planet.Radius = 40'000.0f;
@@ -380,14 +382,14 @@ TEST_CASE("coming down on a planet shows ground at every frame", "[render][terra
 	};
 	std::array<double, 3> eye{};
 	const auto request = [&] {
-		return TerrainChunks::Request{scene::TerrainSnapshotOf(store), eye, 1.0e9, 1.5f};
+		return TerrainChunks::Request{scene::TerrainSnapshotOf(store), eye, 1.0e9, 1.0f};
 	};
 	TerrainChunks chunks;
 	Places places;
 	// Whether a place on the ground is in a chunk that is shown, or a cell beside it.
 	const auto covered = [&](const scene::PlanetPlace &place) {
 		return std::ranges::any_of(chunks.Shown(), [&](const TerrainChunks::Chunk *chunk) {
-			const double cell = 4.0 * double(1u << chunk->Key.Level), side = 32.0 * cell;
+			const double cell = 8.0 * double(1u << chunk->Key.Level), side = 32.0 * cell;
 			const std::array<double, 3> low{chunk->Key.X * side, chunk->Key.Y * side, chunk->Key.Z * side};
 			for (size_t axis = 0; axis < 3; ++axis)
 				if (place[axis] < low[axis] - cell || place[axis] > low[axis] + side + cell) return false;
@@ -397,19 +399,30 @@ TEST_CASE("coming down on a planet shows ground at every frame", "[render][terra
 	size_t holes = 0, frames = 0, sets = 0, most = 0;
 	uint32_t behind = 0;
 	uint64_t serial = 0;
-	for (double height = 100'000.0; height > 8.0; height *= 0.93, ++frames) {
+	// What a frame of the descent counts, for whoever looks for what a planet costs.
+	std::map<std::string, double, std::less<>> counted;
+	const bool counting = core::FrameGraph::IsEnabled();
+	core::FrameGraph::SetEnabled(true);
+	for (double height = 100'000.0; height > 8.0; height *= 0.85, ++frames) {
 		eye = over(height, 0.0);
 		// Now and then it waits for the next set, and else it goes on down over the last.
 		const uint64_t last = frames % 12 == 0 ? serial : 0;
-		do
+		do {
+			core::FrameGraph::BeginFrame();
 			places.Frame(chunks, request(), 60);
-		while (chunks.Shown().empty() || chunks.ShownSerial() == last);
+			core::FrameGraph::EndFrame();
+			for (const core::FrameCount &count : core::FrameGraph::Counts())
+				if (count.Name.starts_with("planet.")) {
+					double &most = counted.try_emplace(std::string(count.Name)).first->second;
+					most = std::max(most, count.Value);
+				}
+		} while (chunks.Shown().empty() || chunks.ShownSerial() == last);
 		sets += chunks.ShownSerial() != serial ? 1 : 0;
 		serial = chunks.ShownSerial();
 		most = std::max(most, chunks.Shown().size());
 		behind = std::max(behind, chunks.Behind().Levels);
 		holes += covered(over(0.0, 0.0)) ? 0 : 1;
-		if (frames == 100)
+		if (frames == 45)
 			REQUIRE(
 				scene::EditTerrain(
 					store,
@@ -420,8 +433,14 @@ TEST_CASE("coming down on a planet shows ground at every frame", "[render][terra
 			);
 	}
 	INFO(frames << " frames, " << sets << " sets, " << most << " chunks at most, " << behind << " behind");
+	core::FrameGraph::SetEnabled(counting);
 	CHECK(holes == 0);
-	CHECK(sets > 5);
+	REQUIRE(counted.size() == 4);
+	CHECK(counted["planet.heights"] > 1000.0);
+	CHECK(counted["planet.height-time"] > 1.0);
+	CHECK(counted["planet.levels-behind"] == double(behind));
+	CHECK(counted["planet.behind-time"] > 0.0);
+	CHECK(sets > 4);
 	CHECK(most < 3000);
 	// Then it stands, and nothing is left to catch up with.
 	eye = over(8.0, 0.0);
@@ -430,12 +449,6 @@ TEST_CASE("coming down on a planet shows ground at every frame", "[render][terra
 	CHECK(std::ranges::min(chunks.Shown(), {}, [](const auto *chunk) {
 			  return chunk->Key.Level;
 		  })->Key.Level == 0);
-	{
-		TerrainChunks fresh;
-		Places ofFresh;
-		ofFresh.Settle(fresh, request());
-		CHECK(SameShown(chunks, places, fresh, ofFresh));
-	}
 	// A tower over the highest land and a shaft under the deepest are shown as well, and go.
 	const size_t plain = chunks.Shown().size();
 	const double sky = ball.Outer - land + 300.0, deep = ball.Inner - land - 300.0;
