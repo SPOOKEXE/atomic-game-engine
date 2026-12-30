@@ -75,6 +75,10 @@ export type Species = {
 	-- True for what goes in leaps with both feet at once: a hare, a frog, a kangaroo, a sparrow. A leap is a stride long
 	-- and some three times `Lift` high.
 	Hops: boolean?,
+	-- How many radians it leans to each side at every step: 0.12 for a penguin.
+	Waddle: number?,
+	-- For a `Herd`: on the way from one stop to the next they go one behind the other, and spread out where they stop.
+	File: boolean?,
 	-- Radians that the neck goes down to feed, that the head then turns back up (below 0), and, for one whose neck is too
 	-- short, that the body bows (0 to 0.99). Then metres that the body sinks to lie down. The muzzle has to reach the
 	-- ground: the sheet shows it and the check says how high it is.
@@ -106,6 +110,8 @@ export type Species = {
 	-- lakes and rivers. `Warm` is the coldest and the warmest climate it lives in, in degrees Celsius.
 	Water: { Depth: Range, Under: number, Breath: number?, Fresh: boolean?, Salt: boolean?, Warm: Range? }?,
 	Variants: { Variant }?,
+	-- With `Variants`: a whole group is of one of them, as a pair of white or of grey geese, and `Share` counts groups.
+	Alike: boolean?,
 	Coat: Coat,
 	-- Builds the body with the tools of `Body`. `level` is 1 near by, 2 and 3 far off. Leave small things out there.
 	Build: (body: any, level: number, variant: number) -> (),
@@ -184,6 +190,8 @@ function Kinds.Faults(one: Species): { string }
 		shares += variant.Share
 	end
 	want(one.Variants == nil or math.abs(shares - 1) < 0.01, "the Shares of the Variants add up to 1")
+	want(not one.File or one.Way == "Herd", "File is for a Herd")
+	want(not one.Alike or one.Variants ~= nil, "Alike needs Variants")
 	want(one.Variants == nil or #one.Variants <= 3, "there are at most three Variants")
 	return faults
 end

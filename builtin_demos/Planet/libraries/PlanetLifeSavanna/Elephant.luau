@@ -1,6 +1,6 @@
 --!strict
 -- Elephants of the open woods: cows with their calves, and now and then a bull with long tusks. The trunk is the
--- first part of the `Spine`, so it swings with the head; the ears are flat horns, for those may have any outline.
+-- first part of the `Spine`, so it swings with the head.
 
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
 local Tones = require(script.Parent.Tones)
@@ -128,7 +128,7 @@ local Elephant: Kinds.Species = {
 			{ 1.570, 0.800, 0.010, 0.012, 0.012 },
 		} })
 		-- Sections of the ear from its root at the cheek back to the edge: the middle of each, half its thickness, half its height.
-		body.Horn({ Pair = true, Part = "Ear", Skin = 0, Sides = if level == 3 then 4 else 8, Rows = {
+		body.Ears({ Rows = {
 			{ 0.330, 2.560, -1.740, 0.030, 0.260 },
 			{ 0.450, 2.480, -1.580, 0.034, 0.560 },
 			{ 0.600, 2.480, -1.330, 0.028, 0.680 },

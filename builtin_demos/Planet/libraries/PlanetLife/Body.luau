@@ -24,9 +24,11 @@ local Body = {}
 Body.Skin = { Coat = 0, Horn = 1, Eye = 2, Bare = 3 }
 
 -- Part: its two numbers; row 2; row 3.
--- Flesh 0: share of the neck's turn, share of the head's; neck y z, head y z; an ear's own pivot and how far it flicks.
+-- Flesh 0: share of the neck's turn, share of the head's; neck y z, head y z; an ear's own pivot and how far it flicks, or
+-- below 0 how far a large one fans.
 -- Leg 1: place along it (1 knee, 2 ankle, 3 toe), which leg; hip y z, knee y z; ankle y z, toe z, how far it sprawls.
--- Tail 2: place along it, how far it is lifted; root y z, metres to the tip, how far it sways; 0.
+-- Tail 2: place along it, how far it is lifted; root y z, metres to the tip, how far it sways; how far round it goes to
+-- lie on the ground, 0.
 -- Wing 3: place along it (1 elbow, 2 wrist, 3 tip), folded y; shoulder x y z, folded x; elbow x, wrist x, folded z, and how
 -- far the folded skin there looks up, as an angle.
 -- Mote 4: its own number, another; home x y z, how far it flies; 0.
@@ -344,37 +346,67 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 			end
 		end
 		local root = of.Rows[1]
+		-- The turn that keeps every row of it off the ground when the trunk has sunk to lie.
+		local round = 0
+		for index = 2, #of.Rows do
+			local row = of.Rows[index]
+			local drop, behind = root[2] - row[2], row[1] - root[1]
+			local far = math.sqrt(drop * drop + behind * behind)
+			local room = root[2] - (species.Lie or 0) - math.max(row[3], row[4], row[5]) * 1.2
+			if far > 1e-3 and drop > room then
+				round = math.max(round, math.atan2(drop, behind) - math.asin(math.clamp(room / far, -0.5, 1)))
+			end
+		end
+		round = if (species.Lie or 0) > 0 then round else 0
 		tube(rows, LIMB[level], Body.Skin.Coat, of.Part or "Tail", RINGS[level] * 0.7, function(t: number): { number }
-			return { PART.Tail, (t - 1) / (#rows - 1), of.Lift or 1, root[2], root[1], long, of.Sway or 1, 0, 0, 0, 0 }
+			return { PART.Tail, (t - 1) / (#rows - 1), of.Lift or 1, root[2], root[1], long, of.Sway or 1, round, 0, 0, 0 }
 		end)
 	end
 
 	-- A pair of ears, each a leaf from `Foot` to `Tip`, that flick now and then. `Wide` and `Thick` are half of each.
-	function self.Ears(of: { Foot: Vector3, Tip: Vector3, Wide: number, Thick: number?, Flick: number? })
-		if level > 2 then
+	-- Large ones that hang or stand out, as an elephant's, are laid out by `Rows` instead: {x, y, z, half the thickness,
+	-- half the height}, from the foot to the far edge. They fan by turns, `Fan` 1 as a rule, and are seen from afar.
+	function self.Ears(of: {
+		Foot: Vector3?, Tip: Vector3?, Wide: number?, Thick: number?, Flick: number?,
+		Rows: { Row }?, Fan: number?, Sides: number?,
+	})
+		if of.Rows ~= nil then
+			for side = -1, 1, 2 do
+				local rows: { Row } = {}
+				for index, row in of.Rows do
+					rows[index] = { row[1] * side, row[2], row[3], row[4], row[5], row[5] }
+				end
+				local own = flesh(Vector3.new(rows[1][1], rows[1][2], rows[1][3]))
+				own[8], own[9], own[10], own[11] = rows[1][1], rows[1][2], rows[1][3], -(of.Fan or 1)
+				tube(rows, of.Sides or ({ 8, 8, 4 })[level], Body.Skin.Coat, "Ear", RINGS[level] * 0.8, function(): { number }
+					return own
+				end)
+			end
 			return
 		end
+		local at, to, half = of.Foot, of.Tip, of.Wide
+		assert(at and to and half, "Ears need Foot, Tip and Wide, or Rows")
 		for side = -1, 1, 2 do
 			local turn = Vector3.new(side, 1, 1)
-			local foot, tip = of.Foot * turn, of.Tip * turn
+			local foot, tip = at * turn, to * turn
 			local way = (tip - foot).Unit
 			-- The hollow of the ear looks forward and out.
 			local face = Vector3.new(side * 0.6, 0, -0.8)
 			face = (face - way * face:Dot(way)).Unit
 			local across = way:Cross(face)
-			local thick = of.Thick or of.Wide * 0.35
-			local rings, sides = if level == 1 then 7 else 4, if level == 1 then 8 else 4
+			local thick = of.Thick or half * 0.35
+			local rings, sides = ({ 7, 4, 3 })[level], ({ 8, 4, 3 })[level]
 			local own = flesh(foot)
 			own[8], own[9], own[10], own[11] = foot.X, foot.Y, foot.Z, of.Flick or 1
 			lay(rings, sides, true, Body.Skin.Coat, "Ear", function(ring: number, s: number): Vector3
 				local t = ring / (rings - 1)
-				local wide = math.sin(math.clamp(0.12 + 0.88 * t ^ 0.8, 0, 1) * math.pi) ^ 0.8 * of.Wide
-				wide = if ring == rings - 1 then 0 else math.max(wide, of.Wide * 0.3)
+				local wide = math.sin(math.clamp(0.12 + 0.88 * t ^ 0.8, 0, 1) * math.pi) ^ 0.8 * half
+				wide = if ring == rings - 1 then 0 else math.max(wide, half * 0.3)
 				local angle = s / sides * 2 * math.pi
 				local x, y = math.cos(angle), math.sin(angle)
 				-- Pressed in on the side that looks forward.
 				local deep = if y > 0 then -0.55 * (1 - x * x) else 1
-				return foot:Lerp(tip, t) + across * (x * wide) - face * (math.abs(y) * thick * deep * wide / of.Wide)
+				return foot:Lerp(tip, t) + across * (x * wide) - face * (math.abs(y) * thick * deep * wide / half)
 			end, function(): { number }
 				return own
 			end)
@@ -521,15 +553,69 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 		end
 	end
 
+	-- A pair of wings by their outline, both sides of each. Off the near level they have no hem and a third of the corners.
+	local function leaves(home: Vector3, size: number, own: number, outline: { Row }, hem: number?, fly: number, part: string)
+		local middle = Vector3.zero
+		for _, one in outline do
+			middle += Vector3.new(one[1], 0, 0) / #outline
+		end
+		local hemmed = hem ~= nil and level == 1
+		for side = -1, 1, 2 do
+			local turn = Vector3.new(side, 1, 1)
+			for up = 1, -1, -2 do
+				local function corner(at: Vector3, name: string): number
+					at *= turn * size
+					return point(home + at, Vector3.yAxis * up, Body.Skin.Coat, name, { PART.Mote, own, at.X, home.X, home.Y, home.Z, fly, 0, 0, 0, 0 })
+				end
+				local function face(a: number, b: number, c: number)
+					if side * up > 0 then
+						triangle(a, c, b)
+					else
+						triangle(a, b, c)
+					end
+				end
+				local first = corner(middle, part)
+				local inner: { number }, outer: { number } = {}, {}
+				for index = 1, #outline, if level == 3 then 3 else 1 do
+					local edge = Vector3.new(outline[index][1], 0, outline[index][2])
+					table.insert(inner, corner(if hemmed then middle:Lerp(edge, hem :: number) else edge, part))
+					if hemmed then
+						table.insert(outer, corner(edge, "Hem"))
+					end
+				end
+				for index = 1, #inner do
+					local next = index % #inner + 1
+					face(first, inner[index], inner[next])
+					if hemmed then
+						face(inner[index], outer[index], outer[next])
+						face(inner[index], outer[next], inner[next])
+					end
+				end
+			end
+		end
+	end
+
 	-- A swarm of small flyers, each two wings and a body of `Size` metres that flies on its own up to `Fly` metres from a
-	-- home within `Room`, half the size of the cloud, whose middle is the animal's place.
-	function self.Motes(of: { Count: number, Size: number, Room: Vector3, Fly: number, Part: string? })
+	-- home within `Room`, half the size of the cloud, whose middle is the animal's place. `Count` can be three numbers,
+	-- one for each level. A wing is a slanted square, or has the `Outline` of {out, back} pairs, for a half span of 1, from the
+	-- body round the fore wing and the hind wing back to the body. `Paint` sees its two sides by the way they look, up or
+	-- down, and with `Hem`, 0 to 1, how much of the way from the wing's middle to its edge is "Wing" and not yet "Hem".
+	function self.Motes(of: {
+		Count: number | { number }, Size: number, Room: Vector3, Fly: number, Part: string?, Vary: number?,
+		Outline: { Row }?, Hem: number?,
+	})
 		local random = Random.new(Kinds.Hash(species.Name) % 2147483647 + variant)
-		local many = math.floor(of.Count * ({ 1, 0.5, 0.25 })[level])
+		local given = of.Count
+		local many = if type(given) == "table" then given[level] else math.floor(given * ({ 1, 0.5, 0.25 })[level])
+		local vary = of.Vary or 0.25
 		for _ = 1, many do
 			local home = Vector3.new(random:NextNumber(-1, 1), random:NextNumber(-1, 1), random:NextNumber(-1, 1)) * of.Room
 			local own = random:NextNumber()
-			local size = of.Size * random:NextNumber(0.75, 1.25)
+			local size = of.Size * random:NextNumber(1 - vary, 1 + vary)
+			if of.Outline ~= nil then
+				leaves(home, size, own, of.Outline, of.Hem, of.Fly, of.Part or "Wing")
+				continue
+			end
 			for side = -1, 1, 2 do
 				local first = count
 				for corner, at in { Vector3.new(0, 0, -0.5), Vector3.new(0, 0, 0.4), Vector3.new(side * 0.9, 0, 0.5), Vector3.new(side, 0, -0.45) } do

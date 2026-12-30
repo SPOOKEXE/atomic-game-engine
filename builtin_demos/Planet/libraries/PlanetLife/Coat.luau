@@ -36,9 +36,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec3 toward;
 	if (kind > 0.5 && paint.a > 0.004) {
 		if (kind < 1.5) {
-			// Across the body, broken up and forked, no two alike.
+			// Across the body and across a leg, broken up and forked, no two alike.
+			vec2 across = part > 0.5 && part < 1.5 ? p.yz : p.zy;
 			float bend = LookNoise(p / every * 0.45 + seed * 40.0) * 1.7 + LookNoise(p / every * 1.3 + seed * 9.0) * 0.35;
-			float s = sin((p.z / every + bend + abs(p.y) / every * 0.25) * 6.2831853);
+			float s = sin((across.x / every + bend + abs(across.y) / every * 0.25) * 6.2831853);
 			seen = smoothstep(-0.12, 0.28, s);
 		} else if (kind < 2.5) {
 			vec3 cell = LookCells(p / every + seed * 30.0, toward);
@@ -105,7 +106,8 @@ function Coat.Values(species: Kinds.Species): (Rect, Rect, Rect)
 	local second = coat.PatternColour or Color3.new()
 	local packed = math.floor(second.R * 255 + 0.5) + math.floor(second.G * 255 + 0.5) * 256 + math.floor(second.B * 255 + 0.5) * 65536
 	return Rect.new(species.Stride[1], species.Stride[2], species.Stride[3], species.Lift or species.Stride[1] * 0.07),
-		Rect.new(feed[1], feed[2], species.Lie or 0, (Rig.Kinds :: { [string]: number })[species.Rig] + (if species.Hops then 8 else 0) + math.clamp(feed[3] or 0, 0, 0.99)),
+		Rect.new(feed[1], feed[2], species.Lie or 0, (Rig.Kinds :: { [string]: number })[species.Rig] + (if species.Hops then 8 else 0)
+			+ (if species.Rig == "Bird" and species.Air == nil then 16 else 0) + math.floor(math.clamp(species.Waddle or 0, 0, 0.6) / 0.02 + 0.5) * 32 + math.clamp(feed[3] or 0, 0, 0.99)),
 		Rect.new(
 			PATTERNS[coat.Pattern or "None"] + math.clamp(if species.Air ~= nil then species.Air.Neck or 0 else 0, 0, 1.9) / 2,
 			coat.PatternSize or 0.1,

@@ -11,6 +11,9 @@ export type Land = {
 	At: (self: Land, x: number, z: number) -> (number, number, number),
 	-- The same height, or that of the water's surface where there is water: what flies counts from it.
 	Top: (self: Land, x: number, z: number) -> number,
+	-- The highest ground or water about a place, `wide` metres to each side at least, without a step from one place to
+	-- the next: what flies past there counts from it and clears the hills.
+	Over: (self: Land, x: number, z: number, wide: number) -> number,
 	-- Whether a kind may stand there: not too steep, in no more water than it wades through, and with `Shore` no higher
 	-- over the water than that and with water within some 40 m.
 	Fit: (self: Land, x: number, z: number, steepest: number, wade: number) -> boolean,
@@ -27,6 +30,8 @@ export type Land = {
 	Depths: { [number]: number },
 	Wet: { [number]: boolean },
 	Edges: { [number]: number },
+	Crests: { [number]: number },
+	Highest: { [number]: number },
 	Step: number,
 	-- Where the plane is now: its middle and its three axes.
 	Middle: Vector3,
@@ -111,6 +116,44 @@ local function Top(self: any, x: number, z: number): number
 	return y + near + (far - near) * fz
 end
 
+-- The ground or the water at a node of the wide grid.
+local function crest(self: any, ix: number, iz: number, wide: number): number
+	local key = (ix + 2048) * 4096 + iz + 2048
+	local known = self.Crests[key]
+	if known == nil then
+		local x, z = ix * wide, iz * wide
+		local y = probe(self, x, z)
+		local water = workspace:GetWaterAt(self.Middle + self.Right * x + self.Back * z + self.Up * (y + 0.05))
+		known = y + (if water ~= nil then water.Depth else 0)
+		self.Crests[key] = known
+	end
+	return known
+end
+
+local function highest(self: any, ix: number, iz: number, wide: number): number
+	local key = (ix + 2048) * 4096 + iz + 2048
+	local known = self.Highest[key]
+	if known == nil then
+		known = -math.huge
+		for i = ix - 1, ix + 1 do
+			for j = iz - 1, iz + 1 do
+				known = math.max(known, crest(self, i, j, wide))
+			end
+		end
+		self.Highest[key] = known
+	end
+	return known
+end
+
+local function Over(self: any, x: number, z: number, wide: number): number
+	local ix, iz = floor(x / wide), floor(z / wide)
+	local fx, fz = x / wide - ix, z / wide - iz
+	fx, fz = fx * fx * (3 - 2 * fx), fz * fz * (3 - 2 * fz)
+	local near = highest(self, ix, iz, wide) * (1 - fx) + highest(self, ix + 1, iz, wide) * fx
+	local far = highest(self, ix, iz + 1, wide) * (1 - fx) + highest(self, ix + 1, iz + 1, wide) * fx
+	return near + (far - near) * fz
+end
+
 -- Metres between two places that are asked for water, and how many of those lie within the 40 m of a shore, or within
 -- the 55 m for what lives behind its edge.
 local ASKED, ASKS, ASKS_BANK = 14, 3, 4
@@ -187,8 +230,8 @@ end
 -- `step` is metres from one probe to the next: 1.5 for an antelope, less for what is small.
 function Land.New(ground: Terrain, middle: Vector3, right: Vector3, up: Vector3, back: Vector3, step: number): Land
 	return {
-		At = At, Top = Top, Fit = Fit, Along = Along, Edge = Edge, Level = 0,
-		Heights = {}, Depths = {}, Wet = {}, Edges = {}, Step = step, Ground = ground, Last = 0,
+		At = At, Top = Top, Over = Over, Fit = Fit, Along = Along, Edge = Edge, Level = 0,
+		Heights = {}, Depths = {}, Wet = {}, Edges = {}, Crests = {}, Highest = {}, Step = step, Ground = ground, Last = 0,
 		Middle = middle, Right = right, Up = up, Back = back,
 	} :: any
 end

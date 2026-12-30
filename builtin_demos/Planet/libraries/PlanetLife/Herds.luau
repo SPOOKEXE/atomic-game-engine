@@ -182,33 +182,51 @@ local function lying(herd: Herd, number: number): boolean
 	return Chance(herd.Home.Seed, number, 41) < (herd.Species.Lying or 0)
 end
 
--- Seconds between two moves of an animal.
+-- Seconds between two moves of an animal. In a file all move together, or they would run into each other.
 local function beat(herd: Herd, index: number): number
+	if herd.Species.File then
+		return 16
+	end
 	return 13 + 9 * Chance(herd.Home.Seed, index, 51)
+end
+
+-- What part of a beat an animal is late by.
+local function late(herd: Herd, index: number): number
+	return Chance(herd.Home.Seed, if herd.Species.File then 0 else index, 52)
 end
 
 -- Where an animal stands after its move of that number.
 local function place(herd: Herd, index: number, leg: number): (number, number)
 	local species, seed = herd.Species, herd.Home.Seed
-	local x, z, number = middle(herd, (leg + Chance(seed, index, 52)) * beat(herd, index))
+	local clock, loose = (leg + late(herd, index)) * beat(herd, index), 1
+	if species.File then
+		-- Each is where the first one was a little earlier.
+		clock -= (index - 1) * species.Length * 1.7 / (species.Speed[1] * 0.8)
+	end
+	local x, z, number = middle(herd, clock)
+	if species.File then
+		local from, to = stop(herd, number), stop(herd, number + 1)
+		local off = min((x - from.X) ^ 2 + (z - from.Z) ^ 2, (x - to.X) ^ 2 + (z - to.Z) ^ 2)
+		loose = max(1 - sqrt(off) / (species.Spread * 1.5 + 1), 0)
+	end
 	-- Spread evenly like the seeds of a sunflower, and never quite.
 	local count = herd.Home.Count
 	if count > 1 then
-		local out = species.Spread * sqrt((index - 0.5 + 0.5 * Chance(seed, index, 53)) / count)
+		local out = species.Spread * sqrt((index - 0.5 + 0.5 * Chance(seed, index, 53)) / count) * loose
 		local turn = index * 2.39996 + (Chance(seed, index, 54) - 0.5) * 0.9 + number * 0.35
 		x += cos(turn) * out
 		z += sin(turn) * out
 	end
 	if not lying(herd, number) and species.Way ~= "Burrow" then
 		-- It feeds on in a loop round its place, and leaves its neighbours theirs.
-		local loop = min(species.Length * 3, if count > 1 then species.Spread * 0.6 / sqrt(count) else species.Length * 3)
+		local loop = loose * min(species.Length * 3, if count > 1 then species.Spread * 0.6 / sqrt(count) else species.Length * 3)
 		local turn = leg * 0.85 + seed % 6
 		x += cos(turn) * loop
 		z += sin(turn) * loop
 	end
 	-- Where that is in the water it stays nearer to the middle, whose way is known to be good.
 	if not herd.Land:Fit(x, z, herd.Steepest * 1.4, herd.Wade) then
-		local cx, cz = middle(herd, (leg + Chance(seed, index, 52)) * beat(herd, index))
+		local cx, cz = middle(herd, clock)
 		if herd.Land.Shore ~= nil then
 			-- A shore is narrow: elsewhere round the middle there is room before all crowd into it.
 			for try = 1, 5 do
@@ -246,7 +264,7 @@ local function startLeg(herd: Herd, one: Member, leg: number)
 	local far = sqrt((cx - bx) ^ 2 + (cz - bz) ^ 2)
 	local seconds = beat(herd, index)
 	one.Length = far
-	one.Starts = (leg + Chance(herd.Home.Seed, index, 52)) * seconds
+	one.Starts = (leg + late(herd, index)) * seconds
 	local speed = herd.Species.Speed[1] * one.Size
 	one.Flies = herd.Species.Way == "Flock" and far > max(herd.Species.Length * 8, 6)
 	if one.Flies then
@@ -258,7 +276,7 @@ end
 -- Where an animal of the ground is by itself: its place, the way it looks, and how much of its move lies behind it.
 local function own(herd: Herd, one: Member, clock: number): (number, number, number, number)
 	local seconds = beat(herd, one.Index)
-	local leg = floor(clock / seconds - Chance(herd.Home.Seed, one.Index, 52))
+	local leg = floor(clock / seconds - late(herd, one.Index))
 	if leg ~= one.Leg or not one.Placed then
 		startLeg(herd, one, leg)
 	end
@@ -303,6 +321,9 @@ local function own(herd: Herd, one: Member, clock: number): (number, number, num
 	return x, z, atan2(-vx, -vz), s
 end
 
+-- Metres between two places of a loop that are asked how high the ground is.
+local LOOP = 35
+
 -- Birds in the air that need no ground under them: rings and wedges.
 local function aloft(herd: Herd, one: Member, clock: number): (number, number, number, number, number, number)
 	local species, seed, index = herd.Species, herd.Home.Seed, one.Index
@@ -316,6 +337,8 @@ local function aloft(herd: Herd, one: Member, clock: number): (number, number, n
 		local turn = clock * pace + Chance(seed, index, 63) * TAU
 		local y = low + (high - low) * (0.5 + 0.5 * sin(clock * 0.05 * (0.7 + 0.6 * Chance(seed, index, 64)) + index * 2.1))
 		local vx, vz = -sin(turn) * pace, cos(turn) * pace
+		-- The whole ring is level, over the highest ground about its middle.
+		y += herd.Land:Over(mx, mz, max(species.Spread, 12))
 		return mx + cos(turn) * wide, y, mz + sin(turn) * wide, atan2(-vx, -vz), atan2(air.Speed ^ 2, wide * 9.81) * (if pace > 0 then -1 else 1), air.Speed
 	end
 	-- One great loop, the leader ahead and the others behind it to both sides.
@@ -338,6 +361,7 @@ local function aloft(herd: Herd, one: Member, clock: number): (number, number, n
 	local then_ = wide * (1 + 0.16 * sin(ahead * 2 + seed % 7)) + side
 	local x, z = cos(turn) * out, sin(turn) * out
 	local vx, vz = cos(ahead) * then_ - x, sin(ahead) * then_ - z
+	y += herd.Land:Over(x, z, LOOP)
 	return x, y, z, atan2(-vx, -vz), -atan2(air.Speed ^ 2, wide * 9.81), air.Speed
 end
 
@@ -380,20 +404,31 @@ local function steer(herd: Herd, one: Member, tx: number, tz: number, speed: num
 	return far
 end
 
+-- A value that goes to another one, no faster than `most`. An animal that was just laid out is there at once, so whoever
+-- comes later sees what the others see.
+local function ease(one: Member, from: number, to: number, most: number): number
+	return if one.Placed then from + clamp(to - from, -most, most) else to
+end
+
 -- Moves an animal on by one frame. `ex`, `ey` and `ez` are the eye on the group's plane.
 function Herds.Move(herd: Herd, one: Member, clock: number, delta: number, ex: number, ey: number, ez: number)
 	local species = herd.Species
 	local way = species.Way
 	if way == "Circle" or way == "Wing" then
 		local x, y, z, heading, bank, speed = aloft(herd, one, clock)
-		one.Pitch = 0
+		if one.Placed and delta > 0 then
+			one.Pitch += (clamp(atan2(y - one.PY, speed * delta), -0.5, 0.5) - one.Pitch) * min(3 * delta, 1)
+		else
+			one.Pitch = 0
+		end
 		one.PX, one.PY, one.PZ, one.Heading, one.Bank, one.Speed = x, y, z, heading, bank * 0.8, speed
 		local air = species.Air :: any
 		-- What soars beats its wings now and then, what flies on glides now and then.
 		local seed = Chance(herd.Home.Seed, one.Index, 68) * 40
 		local glides = if way == "Circle" then sin(clock * 0.21 + seed) < 0.86 else sin(clock * 0.5 + seed) > 0.72
-		one.Gait += clamp((if glides then 1 else 0.8) - one.Gait, -0.35 * delta, 0.35 * delta)
+		one.Gait = ease(one, one.Gait, if glides then 1 else 0.8, 0.35 * delta)
 		one.Turn = (one.Turn + air.Beat * delta) % 1
+		one.Placed = true
 		return
 	elseif way == "Hover" then
 		local air = species.Air :: any
@@ -428,8 +463,8 @@ function Herds.Move(herd: Herd, one: Member, clock: number, delta: number, ex: n
 			one.Heading = heading
 		end
 		one.PX, one.PY, one.PZ, one.Speed = x, y, z, speed
+		one.Gait = ease(one, one.Gait, max(Rig.Gait(species.Speed, speed), 0.6 + 0.4 * quick), 0.8 * delta)
 		one.Placed = true
-		one.Gait += clamp(max(Rig.Gait(species.Speed, speed), 0.6 + 0.4 * quick) - one.Gait, -0.8 * delta, 0.8 * delta)
 		one.Turn = (one.Turn + speed * delta / (Rig.Stride(species.Stride, one.Gait) * one.Size)) % 1
 		return
 	end
@@ -467,16 +502,16 @@ function Herds.Move(herd: Herd, one: Member, clock: number, delta: number, ex: n
 		local slot = clock / 11 + Chance(herd.Home.Seed, one.Index, 84) * 9
 		local down = clock < one.Away or Chance(herd.Home.Seed, one.Index, floor(slot) % 65536 + 1000) < 0.3
 		local to = if down then -species.Length * one.Size * 1.3 else 0
-		one.High += clamp(to - one.High, -3.5 * species.Length * delta, 0.7 * species.Length * delta)
+		one.High = ease(one, one.High, to, (if to < one.High then 3.5 else 0.7) * species.Length * delta)
 		if one.High < to + 0.01 and down then
 			one.Heading = Chance(herd.Home.Seed, one.Index, floor(slot) % 65536 + 2000) * TAU
 		end
 		one.X, one.Z, one.PX, one.PZ = x, z, x, z
 		one.PY = herd.Land:At(x, z) + one.High
-		one.Placed = true
 		local feeds = Chance(herd.Home.Seed, one.Index, floor(slot * 2) % 65536 + 3000) < (species.Feeding or 0.4)
-		one.Gait += clamp((if feeds then Rig.Feeds else Rig.Stands) - one.Gait, -0.4 * delta, 0.4 * delta)
+		one.Gait = ease(one, one.Gait, if feeds then Rig.Feeds else Rig.Stands, 0.4 * delta)
 		one.Speed = 0
+		one.Placed = true
 		return
 	end
 
@@ -521,9 +556,9 @@ function Herds.Move(herd: Herd, one: Member, clock: number, delta: number, ex: n
 			flying = one.High > 0.12
 		end
 	else
-		local ease = 1 - math.exp(-delta / lag)
-		one.X += (x - one.X) * ease
-		one.Z += (z - one.Z) * ease
+		local share = 1 - math.exp(-delta / lag)
+		one.X += (x - one.X) * share
+		one.Z += (z - one.Z) * share
 		one.High = height
 		local went = if delta > 0 then sqrt((one.X - before) ^ 2 + (one.Z - bz) ^ 2) / delta else 0
 		one.Speed = went
@@ -635,8 +670,8 @@ function Herds.New(home: Cells.Home, land: Land.Land): Herd?
 	for index = 1, home.Count do
 		local variant = 1
 		if variants ~= nil then
-			-- By turns and not by chance: a group of ten has its one male.
-			local part = (index - 0.5) / home.Count
+			-- By turns and not by chance: a group of ten has its one male. Those that are `Alike` throw once for all.
+			local part = if species.Alike then Chance(home.Seed, 0, 94) else (index - 0.5) / home.Count
 			while variant < #variants and part > variants[variant].Share do
 				part -= variants[variant].Share
 				variant += 1

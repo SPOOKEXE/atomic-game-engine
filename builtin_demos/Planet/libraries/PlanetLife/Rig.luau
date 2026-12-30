@@ -10,8 +10,8 @@
 -- | 0.2 | feeds with its head down | feeds | |
 -- | 0.4 | stands and looks about | the same | hangs still |
 -- | 0.6 | walks | walks | swims |
--- | 0.8 | trots | beats its wings | swims fast |
--- | 1 | gallops | glides | flees |
+-- | 0.8 | trots | beats its wings, or trots without `Air` | swims fast |
+-- | 1 | gallops | glides, or runs without `Air` | flees |
 --
 -- A foot on the ground goes back as fast as the body goes on, by whole turns of `stride` metres, so it stands still. The
 -- joints follow from where the foot is.
@@ -53,7 +53,7 @@ end
 
 Rig.Vertex = [[
 #pragma parameter vec4 stride = 1.2, 2.2, 3.6, 0.1 // metres of one turn of the legs at a walk, a trot and a gallop, and how high a foot is lifted
-#pragma parameter vec4 pose = 1.2, -0.6, 0.4, 0    // the neck's turn to feed, the head's, how far it sinks to lie, and which rig
+#pragma parameter vec4 pose = 1.2, -0.6, 0.4, 0    // the neck's turn to feed, the head's, how far it sinks to lie, and which rig: `Coat.Values` packs it
 #pragma parameter vec4 sky = 0, 1, 0, 400          // the way up here, and where it is no longer drawn
 #pragma parameter vec4 look = 0, 0.1, 0.8, 0       // of the coat, see `Coat`
 
@@ -64,16 +64,16 @@ void Vertex(inout VertexInput v) {
 	#define BACK(a, b) vec2((a).x * (b).x + (a).y * (b).y, (a).x * (b).y - (a).y * (b).x)
 	vec4 one = v.Attribute[1], two = v.Attribute[2], three = v.Attribute[3];
 	float word = floor(v.Value * 32767.0 + 0.5), go = floor(word / 256.0) / 127.0, turn = mod(word, 256.0) / 256.0;
-	float part = one.x, own = v.Random, t = v.Time, hops = floor(pose.w / 8.0), rig = floor(pose.w) - 8.0 * hops, bow = fract(pose.w), hips = v.UV.y;
+	float part = one.x, own = v.Random, t = v.Time, hops = mod(floor(pose.w / 8.0), 2.0), rig = mod(floor(pose.w), 8.0), bow = fract(pose.w), hips = v.UV.y;
 	float size = one.w > 1e-4 ? length(v.Rest) / one.w : 1.0;
 	vec3 q = v.Rest / size, n = v.RestNormal, rest = q;
 	// Shares of what it does.
 	float lies = 1.0 - smoothstep(0.0, 0.2, go), feeds = clamp(1.0 - abs(go - 0.2) / 0.2, 0.0, 1.0);
 	float goes = smoothstep(0.4, 0.45, go), a = clamp((go - 0.4) / 0.2, 0.0, 1.0), b = clamp((go - 0.6) / 0.2, 0.0, 1.0);
 	float c = clamp((go - 0.8) / 0.2, 0.0, 1.0), stands = (1.0 - goes) * (1.0 - lies);
-	bool bird = rig > 0.5 && rig < 1.5;
-	float flies = bird ? smoothstep(0.62, 0.7, go) : 0.0, glides = bird ? c : 0.0;
-	if (bird) c = 0.0;
+	bool bird = rig > 0.5 && rig < 1.5, wings = bird && mod(floor(pose.w / 16.0), 2.0) < 0.5;
+	float flies = wings ? smoothstep(0.62, 0.7, go) : 0.0, glides = wings ? c : 0.0, rolls = 0.02 * floor(pose.w / 32.0);
+	if (wings) c = 0.0;
 	float metres = mix(mix(stride.x * (0.8 + 0.2 * a), stride.y, b), stride.z, c), round_ = 6.2831853 * turn;
 
 	if (rig < 1.5) {
@@ -109,7 +109,16 @@ void Vertex(inout VertexInput v) {
 			float forward = 2.0 * fract(look.x) * flies;
 			if (bird) down = mix(down, 0.0, flies) + forward;
 			float back = pose.y * dips + feeds * 0.03 * sin(t * 5.0 + own * 60.0) - forward;
-			// An ear flicks about its own foot first.
+			if (three.w < 0.0) {
+				// A large ear fans: it swings out from its foot for a few beats, its edge behind the rest.
+				vec3 d = q - three.xyz;
+				float fans = smoothstep(-0.35, 0.35, sin(t * 0.41 + own * 90.0)), side = sign(three.x);
+				float s = three.w * side * (0.30 * fans * (0.6 + sin(t * 2.6 + own * 40.0 - 1.4 * abs(d.z) / max(hips, 0.1))) - 0.25 * c);
+				d.xz = TURN(d.xz, cos(s), sin(s));
+				n.xz = TURN(n.xz, cos(s), sin(s));
+				q = three.xyz + d;
+			}
+			// A small one flicks about its own.
 			if (three.w > 0.0) {
 				float flick = sin(t * 0.9 + own * 90.0 + sign(three.x) * 2.0);
 				float s = 0.5 * three.w * smoothstep(0.93, 1.0, flick) * sin(t * 26.0) + 0.5 * c;
@@ -147,6 +156,8 @@ void Vertex(inout VertexInput v) {
 			swish = swish * (1.0 - 0.6 * c) + 0.08 * goes * sway * sin(round_ * 2.0 - s * 2.0);
 			float lift = (0.55 * c + 0.12 * b) * one.z;
 			float k = swish * s, l = -lift * s;
+			// Lying it goes out behind along the ground, as far round as `Body` found that it has to.
+			l -= smoothstep(0.0, 0.2, s) * three.x * lies;
 			vec3 d = q - vec3(0.0, two.xy);
 			d.yz = TURN(d.yz, cos(l), sin(l));
 			n.yz = TURN(n.yz, cos(l), sin(l));
@@ -248,13 +259,19 @@ void Vertex(inout VertexInput v) {
 			n.yz = TURN(n.yz, bows.x, bows.y);
 			q.y += sink + heave - pitch * q.z;
 		}
+		if (rolls > 0.0) {
+			// A waddle: it leans over the foot that is down, and that foot stays where it is.
+			float s = rolls * goes * (1.0 - flies) * cos(round_ - 2.0) * (part > 0.5 && part < 1.5 ? clamp(1.0 - 0.5 * one.y, 0.0, 1.0) : 1.0);
+			q.xy = TURN(q.xy, cos(s), sin(s));
+			n.xy = TURN(n.xy, cos(s), sin(s));
+		}
 		if (rig < 0.5 && one.y < 1.0 && part < 0.5 && three.w == 0.0) q.x += 0.006 * metres * goes * sin(round_) * (1.0 - one.y);
 	} else if (rig < 4.5) {
 		// Snakes, fish and whales: a wave that runs down the body.
 		float strong, wave, phase;
 		if (rig < 2.5) {
 			// It lies in bends that stand still on the ground while the body goes through them.
-			phase = 6.2831853 * (rest.z / stride.x + turn);
+			phase = 6.2831853 * (rest.z / stride.x - turn);
 			strong = 0.16 * stride.x * (0.55 + 0.45 * goes);
 			wave = 6.2831853 / stride.x;
 		} else {

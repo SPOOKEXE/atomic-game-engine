@@ -135,6 +135,8 @@ type Stock = {
 	Looks: number,
 	-- How many are built so far, the far ones first.
 	Built: number,
+	-- Metres from its feet to its highest place.
+	Tall: number,
 }
 
 type Cell = {
@@ -284,7 +286,7 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 		local material = Coat.Material(species)
 		material:SetMaterialParameter("sky", Rect.new(up.X, up.Y, up.Z, species.Reach))
 		local drawn = drawnFor(looks * 3)
-		local made: Stock = { Species = species, Material = material, Drawn = drawn, First = drawn.Meshes + 1, Looks = looks, Built = 0 }
+		local made: Stock = { Species = species, Material = material, Drawn = drawn, First = drawn.Meshes + 1, Looks = looks, Built = 0, Tall = 0 }
 		drawn.Meshes += looks * 3
 		stocks[species] = made
 		table.insert(waiting, made)
@@ -304,6 +306,7 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 		if good then
 			local made = built :: Body.Built
 			local part = PlanetLife.Part(`{species.Name} {look}.{level}`, made, stock.Material)
+			stock.Tall = math.max(stock.Tall, made.High.Y - species.Length * 0.25)
 			-- Shadows of what is far off cost more than they show.
 			part.CastShadow = level < 3
 			local mesh = Instance.new("InstanceMesh")
@@ -716,7 +719,7 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 			groups += 1
 			local dx, dz = eyeX - herd.OX, eyeZ - herd.OZ
 			local ex, ey, ez = dx * herd.Cos + dz * herd.Sin, eyeY - herd.OY, dz * herd.Cos - dx * herd.Sin
-			local long = species.Length * species.Size[2]
+			local long = math.max(species.Length, stock.Tall) * species.Size[2]
 			local walks = species.Way == "Herd" or species.Way == "Flock"
 			-- Steps down in detail by how large it looks. Those that are there keep theirs a little longer.
 			local nearBy, farOff = math.clamp(long * 14, 6, 45), math.clamp(long * 32, 14, 70)
