@@ -33,6 +33,9 @@ namespace engine::scene {
 		Water,
 	};
 	inline constexpr size_t PLANET_BAKE_STEPS = 5;
+	// How many places the plates are worked out at. Another number gives another planet of the same
+	// seed, so it does not follow the side of the map.
+	inline constexpr uint32_t PLANET_BAKE_PLACES = 100'000;
 	// "plates", "shape" and so on.
 	const char *Describe(PlanetBakeStep step);
 
@@ -61,7 +64,7 @@ namespace engine::scene {
 	struct PlanetBakeOptions {
 		// Cells along a face of the map. A quick look takes 256 or 512.
 		uint32_t Side = 2048;
-		// How many places the plates are worked out at, or zero for what suits the map.
+		// Instead of `PLANET_BAKE_PLACES`, or zero. Fewer are faster.
 		uint32_t Samples = 0;
 		bool KeepLayers = false;
 		// Set by another thread to end the bake soon. May be null.

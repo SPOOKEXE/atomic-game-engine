@@ -501,7 +501,7 @@ TEST_CASE(
 	TerrainPlanet planet;
 	planet.Seed = 3;
 	PlanetBakeOptions small;
-	small.Side = 128;
+	small.Side = 128, small.Samples = 12'000;
 	HoldCliffs(BakePlanet(planet, small), 10);
 }
 

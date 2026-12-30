@@ -144,7 +144,7 @@ namespace engine::scene {
 			bool Maker::Drift() {
 				const uint32_t samples = Options.Samples != 0
 											 ? std::clamp(Options.Samples, 2'000u, 1'000'000u)
-											 : std::clamp(Options.Side * Options.Side / 4, 12'000u, 100'000u);
+											 : PLANET_BAKE_PLACES;
 				Places.emplace(samples);
 				Held = DriftPlates(Numbers, *Places, Told);
 				return !Held.empty();

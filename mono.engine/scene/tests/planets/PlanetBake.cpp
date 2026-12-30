@@ -168,6 +168,27 @@ TEST_CASE("one worker and many bake the same file, whose water runs to a sea or 
 	CHECK(BakePlanet(other, quick)->Signature() != BakePlanet(Planet(), quick)->Signature());
 }
 
+TEST_CASE("a small map is of the same planet as a large one", "[planetbake]") {
+	const bool started = parallel::Jobs::WorkerCount() > 0;
+	if (!started) parallel::Jobs::Start(6);
+	PlanetBakeOptions options = Small();
+	const auto large = BakePlanet(Planet(), options);
+	options.Side = 64;
+	const auto small = BakePlanet(Planet(), options);
+	if (!started) parallel::Jobs::Stop();
+	REQUIRE((large != nullptr && small != nullptr));
+	size_t same = 0, land = 0;
+	for (size_t cell = 0; cell < small->Cells().size(); ++cell) {
+		const size_t face = cell / (64 * 64), row = cell / 64 % 64, column = cell % 64;
+		const bool sea = large->Cells()[(face * 128 + row * 2) * 128 + column * 2].IsSea();
+		same += small->Cells()[cell].IsSea() == sea;
+		land += !sea;
+	}
+	INFO(land);
+	// Two planets of as much land agree on some six cells of ten.
+	CHECK(double(same) > 0.9 * double(small->Cells().size()));
+}
+
 TEST_CASE("every planet that can be asked for is baked", "[planetbake]") {
 	PlanetBakeOptions options = Small();
 	options.Side = 64, options.Samples = 2'000;

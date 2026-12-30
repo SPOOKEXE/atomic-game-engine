@@ -63,7 +63,11 @@ int main(int argc, char **argv) {
 	arguments.Value("output", "FILE", "Where the map goes");
 	arguments.Value("read", "FILE", "Draw this map and bake none");
 	arguments.Value("side", "N", "Cells along a face, a power of two from 64 to 8192 (default 2048)");
-	arguments.Value("samples", "N", "Places the plates are worked out at (default: what suits the map)");
+	arguments.Value(
+		"samples",
+		"N",
+		"Places the plates are worked out at (default 100000). Another number gives another planet"
+	);
 	arguments.Value("seed", "N", "What makes two planets of the same numbers different (default 1)");
 	arguments.Value("radius", "METRES", "Of the planet (default 1000000)");
 	arguments.Value("land", "SHARE", "Of its surface, 0 to 1 (default 0.32)");
