@@ -67,7 +67,8 @@ namespace engine::render {
 		const FarWoods *woods,
 		const scene::RoundGround *round,
 		const scene::PlanetPlace &eye,
-		float focalPixels
+		float focalPixels,
+		const glm::vec3 &sun
 	) {
 		TerrainWoodsUniforms out;
 		if (woods == nullptr || woods->From <= 0.0f || round == nullptr || round->Bodies().empty())
@@ -81,8 +82,12 @@ namespace engine::render {
 			round->Nearest(eye).Land->Planet().HasSea ? 1.0f : 0.0f
 		};
 		out.Table = {
-			FarWoods::COLDEST, 1.0f / (FarWoods::WARMEST - FarWoods::COLDEST), 1.0f / FarWoods::HIGHEST, 0.0f
+			FarWoods::COLDEST,
+			1.0f / (FarWoods::WARMEST - FarWoods::COLDEST),
+			1.0f / FarWoods::HIGHEST,
+			1.0f / std::max(woods->Stands, 0.01f)
 		};
+		out.Sun = glm::vec4(sun, 0.0f);
 		return out;
 	}
 

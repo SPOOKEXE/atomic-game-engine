@@ -22,6 +22,8 @@ const float CROWN_FLAT = 0.5;
 const float CROWN_SHOWS = 0.62, CROWN_SHOWS_ALONE = 0.44;
 // How much of the ground whole crowns hide where boughs lie over all of it.
 const float CROWN_CLOSES = 0.53;
+// And how much more where they stand under each other in storeys.
+const float CROWN_CLOSES_HIGH = 0.25;
 // The same for a copse, which one sees from its side all round.
 const float CROWN_CLOSES_COPSE = 0.72;
 // How much of the cover of copses stands between them, tree by tree.
@@ -29,7 +31,7 @@ const float WOOD_STRAYS = 0.25;
 // The light on the top of a crown and at its foot.
 const float CROWN_LIT = 1.75, CROWN_DARK = 1.2;
 // How bright a wood is beside an even cover of its colour, for the shade its crowns cast on each other.
-const float WOOD_SHADE = 1.0, WOOD_SHADE_CONES = 0.9;
+const float WOOD_SHADE = 1.15, WOOD_SHADE_CONES = 1.05;
 // Leaves let some light through, which comes out warmer. Needles do so less.
 const vec3 WOOD_LEAVES = vec3(1.22, 1.13, 1.05), WOOD_NEEDLES = vec3(1.1, 1.02, 1.15);
 // How bright a high wood is beside a low one, whose crowns stand less in each other's shade.
@@ -53,8 +55,10 @@ struct WoodStand {
 	float Airy;
 	// Whether it stands in copses and not in a forest.
 	float Copse;
+	// The part of the land that lies under woods.
+	float Part;
 };
-const WoodStand WOOD_NONE = WoodStand(0.0, 0.0, 1.0, 0.0, vec3(0.0), vec3(0.0), 0.0, 0.0, 0.0);
+const WoodStand WOOD_NONE = WoodStand(0.0, 0.0, 1.0, 0.0, vec3(0.0), vec3(0.0), 0.0, 0.0, 0.0, 0.0);
 
 // Metres from the middle of the body, too large to tell one metre from the next, and read that much smaller for a
 // noise that repeats as much later.
@@ -64,6 +68,7 @@ vec3 WoodWide(vec3 at) {
 }
 
 // `scene::WoodedAt`. Where a pixel is too wide for the copses, the share of the land they cover.
+const float WOOD_EDGES[11] = float[11](0.1809, 0.2895, 0.3587, 0.4112, 0.457, 0.5001, 0.5431, 0.5885, 0.6403, 0.7093, 0.8193);
 const float WOOD_TENTHS[11] = float[11](0.16, 0.295, 0.3624, 0.413, 0.457, 0.5, 0.543, 0.587, 0.6376, 0.705, 0.84);
 // @param foot Metres from the middle of the body at its zero height, as `TerrainPlaceOf` counts them.
 // @param wide What `WoodWide` gives.
@@ -85,9 +90,18 @@ float WoodedAt(float part, vec3 foot, vec3 wide, float width) {
 	if (shown <= 0.0) return part;
 	float tenth = clamp(1.0 - part, 0.0, 1.0) * 10.0;
 	int below = min(int(tenth), 9);
-	float edge = mix(WOOD_TENTHS[below], WOOD_TENTHS[below + 1], tenth - float(below));
+	float edge = mix(WOOD_EDGES[below], WOOD_EDGES[below + 1], tenth - float(below));
 	noise = TerrainNoise(foot, 64.0, 0.0) * 0.65 + TerrainNoise(foot, 32.0, 0.0) * 0.35;
-	return mix(part, smoothstep(-0.03, 0.03, noise - edge), shown);
+	return mix(part, smoothstep(-0.07, 0.07, noise - edge), shown);
+}
+
+// `scene::GroupedAt`.
+float WoodGrouped(float cover, vec3 foot, float width) {
+	float room = 1.0 - smoothstep(0.35, 0.55, cover);
+	if (room <= 0.0 || width > 96.0) return 1.0;
+	foot += terrainWoods.Shift.xyz + 4096.0;
+	float noise = TerrainNoise(foot, 128.0, width) * 0.65 + TerrainNoise(foot, 64.0, width) * 0.35;
+	return 1.0 + (1.8 * smoothstep(0.36, 0.64, noise) - 0.9) * room;
 }
 
 // @param level As `TerrainLevel` gives it.
@@ -114,12 +128,13 @@ WoodStand WoodAt(vec3 at, float level, float width, vec3 way, float shell) {
 	// Between copses the ground is that of open land already.
 	wood.Glade = min((1.0 - wooded) * 8.0, 1.0) * smoothstep(0.3, 0.7, stands.z);
 	wood.Copse = 1.0 - smoothstep(0.2, 0.5, stands.z);
+	wood.Part = stands.z;
 	float open = max(stands.y, stands.x * WOOD_STRAYS * wood.Copse);
 	wood.Cover = mix(open, stands.x, wooded);
 	// Trees by themselves, all over or as strays, and those of a light wood.
 	float alone = clamp((1.0 - wooded + wooded * stands.y / stands.x) * open / max(wood.Cover, 1e-3), 0.0, 1.0);
 	wood.Airy = mix(0.65 - 0.65 * smoothstep(0.3, 0.6, stands.x), 1.0 - 0.5 * smoothstep(0.15, 0.6, stands.x) * stands.y / stands.x, alone);
-	wood.Cover *= roots;
+	wood.Cover *= roots * WoodGrouped(stands.x * terrainWoods.Table.w, foot + on * max(shell - 0.5 * tall, 0.0), width);
 	wood.Height = stands.w * WOOD_TALLEST;
 	wood.Width = max(looks.w * WOOD_WIDEST, 2.0);
 	vec4 kinds = WoodPage(seek, 2.0);
@@ -134,7 +149,7 @@ WoodStand WoodAt(vec3 at, float level, float width, vec3 way, float shell) {
 // wood they lie over each other and let some ground through. On open land there are as many as trees stand there.
 float WoodClosed(WoodStand wood) {
 	return mix(
-		mix(CROWN_CLOSES, CROWN_CLOSES_COPSE, wood.Copse) * (1.0 - exp(-2.3 * wood.Cover)),
+		mix(CROWN_CLOSES, CROWN_CLOSES_COPSE, wood.Copse) * (1.0 - exp(-2.3 * wood.Cover)) + CROWN_CLOSES_HIGH * smoothstep(0.7, 1.0, wood.Cover),
 		CROWN_SHOWS_ALONE * CROWN_SHOWS_ALONE * wood.Cover, wood.Airy
 	);
 }
@@ -161,9 +176,6 @@ float WoodHides(WoodStand wood, float facing) {
 	return 1.0 - pow(1.0 - WoodClosed(wood), 1.0 + 0.35 * min(slant, 12.0) * wood.Height / wood.Width);
 }
 
-// How bright a wood is from far above, where one looks down into the shade between its crowns. Open land is lighter.
-const float WOOD_FAR = 0.68;
-
 // No wood is one green: stands some hundred metres wide lean to yellow or to blue, and from far off some
 // tracts of it are darker than others. The trees near by know nothing of those, so near them there are none.
 vec3 WoodGreens(vec3 at, float away, float width) {
@@ -173,7 +185,7 @@ vec3 WoodGreens(vec3 at, float away, float width) {
 		TerrainNoise(wide + 4096.0, 2048.0, width / WOOD_WIDER) * 0.3;
 	tone = clamp((tone - 0.5) * 2.2, -0.5, 0.5);
 	return mix(vec3(1.0), mix(vec3(1.16, 1.05, 0.84), vec3(0.84, 0.95, 1.16), TerrainNoise(foot + 4096.0, 256.0, width)) *
-		mix(vec3(1.0), vec3(1.25, 1.08, 0.9), tone) * exp2(0.9 * tone) * WOOD_FAR, far);
+		mix(vec3(1.0), vec3(1.25, 1.08, 0.9), tone) * exp2(0.9 * tone), far);
 }
 
 struct WoodCrown {
@@ -299,12 +311,28 @@ void WoodCrownLook(WoodCrown crown, WoodStand wood, vec2 at, vec3 way, vec3 slop
 	vec2 boughs = vec2(TerrainNoise(on, 4.0, pixel), TerrainNoise(on + 311.0, 4.0, pixel)) * 0.6 +
 		vec2(TerrainNoise(on + 127.0, 2.0, pixel), TerrainNoise(on + 53.0, 2.0, pixel)) * 0.4 - 0.5;
 	// Leaves hand light on to those behind them, so the side away from it is not dark.
-	normal = normalize(mix(slope, normal, 0.4 + 0.6 * crown.Alone) + vec3(boughs.x * 2.0, 0.0, boughs.y * 2.0) + (0.6 + 0.5 * wood.Pointed) * slope);
+	normal = normalize(mix(slope, normal, 0.4 + 0.6 * crown.Alone) + vec3(boughs.x * 2.0, 0.0, boughs.y * 2.0) + (1.1 + 0.2 * wood.Pointed) * slope);
 	// From further off groves would be spots all over a wood, so there they come nearer to each other.
 	float grove = mix(1.1, 0.35, smoothstep(1.0, 4.0, pixel * terrainWoods.Eye.x / terrainWoods.Eye.y));
 	float kind = grove * WoodGrove(on, pixel) + 1.4 * crown.Alone * (crown.Luck - 0.5);
 	light = mix(CROWN_LIT, CROWN_DARK, mix(0.4, crown.Down, 0.4 + 0.6 * crown.Alone)) * (1.0 + boughs.x + boughs.y);
-	colour = wood.Colour * max(1.0 + wood.Spread * kind, vec3(0.25)) * mix(0.93, 1.2, light) * mix(0.85, 1.0, crown.Alone);
+	// No two trees and no two stands are as bright as each other.
+	float bright = 1.0 + 1.0 * crown.Alone * (fract(crown.Luck * 7.31) - 0.5) + 0.2 * WoodGrove(on.yx + 500.0, pixel);
+	colour = wood.Colour * bright * max(1.0 + wood.Spread * kind, vec3(0.25)) * mix(0.93, 1.2, light) * mix(0.85, 1.0, crown.Alone);
+}
+
+// How much of the sun the trees of a copse keep from the open ground behind it.
+//
+// @param at As `WoodAt` has it, with the wood it found there.
+float WoodShadow(vec3 at, WoodStand wood, float level, float width) {
+	const float LONGEST = 3.0, DARKEST = 0.45;
+	vec3 up = TerrainUp(at), sun = terrainWoods.Sun.xyz;
+	float over = dot(sun, up), part = wood.Part;
+	if (over <= 0.05 || part <= 0.001 || part >= 0.999 || width > 32.0) return 0.0;
+	vec3 aside = (sun - up * over) / over;
+	aside *= min(1.0, LONGEST / max(length(aside), 1e-3));
+	vec3 foot = TerrainPlaceOf(at) - up * TerrainHeight(at) + aside * (0.5 * wood.Height);
+	return DARKEST * smoothstep(0.0, 0.25, over) * WoodedAt(part, foot, WoodWide(at), width) * WoodRoots(level);
 }
 
 // The woods of a place on the ground: whole where no crowns stand in the shell, and the shade
@@ -324,14 +352,16 @@ WoodSeen WoodSeenOn(vec3 place, vec3 normal, float painted, float shore, float w
 	WoodSeen seen = WoodSeen(0.0, 1.0, vec3(0.0), normal, 0.0);
 	float away = length(place), free = (1.0 - painted) * smoothstep(-0.5, 1.0, shore);
 	if (free <= 0.0) return seen;
-	WoodStand wood = WoodAt(place, TerrainLevel(normal, place), width, vec3(0.0), 0.0);
+	float level = TerrainLevel(normal, place);
+	WoodStand wood = WoodAt(place, level, width, vec3(0.0), 0.0);
 	wood.Cover *= free;
 	seen.Glade = wood.Glade;
-	if (wood.Cover <= 0.0 || away < terrainWoods.Eye.y * WOOD_GROWS) return seen;
+	if ((wood.Cover <= 0.0 && wood.Part <= 0.001) || away < terrainWoods.Eye.y * WOOD_GROWS) return seen;
 	vec3 way = place / away;
 	float crowned = WoodCrowned(wood, away), stood = away < terrainWoods.Eye.y ? crowned : 1.0;
 	seen.Hides = WoodHides(wood, -dot(way, normal)) * (stood - crowned);
 	seen.Floor = mix(1.0, 0.6, wood.Cover * stood);
+	if (crowned > 0.0) seen.Floor = min(seen.Floor, 1.0 - WoodShadow(place, wood, level, width) * crowned);
 	seen.Colour = wood.Colour * WoodGreens(place, away, width) * mix(WOOD_SHADE, WOOD_SHADE_CONES, wood.Pointed);
 	seen.Normal = normalize(normal + 0.6 * TerrainUp(place) - 0.65 * way);
 	return seen;

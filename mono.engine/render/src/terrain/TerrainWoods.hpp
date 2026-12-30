@@ -23,7 +23,7 @@ namespace engine::render {
 	inline constexpr float WOODS_SHELL = 64.0f;
 
 	struct TerrainWoodsUniforms {
-		glm::vec4 Eye{0.0f}, Shift{0.0f}, Table{0.0f};
+		glm::vec4 Eye{0.0f}, Shift{0.0f}, Table{0.0f}, Sun{0.0f};
 
 		bool operator==(const TerrainWoodsUniforms &) const = default;
 	};
@@ -33,11 +33,13 @@ namespace engine::render {
 	// @param round       The bodies of the ground.
 	// @param eye         Metres from the world's zero.
 	// @param focalPixels How many pixels a metre is one metre from the eye.
+	// @param sun         Towards it.
 	TerrainWoodsUniforms TerrainWoodsFor(
 		const scene::FarWoods *woods,
 		const scene::RoundGround *round,
 		const scene::PlanetPlace &eye,
-		float focalPixels
+		float focalPixels,
+		const glm::vec3 &sun
 	);
 
 	// Whether a chunk gets the shell whose box is as low and high from the eye.

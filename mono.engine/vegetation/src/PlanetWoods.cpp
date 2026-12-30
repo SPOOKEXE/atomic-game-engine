@@ -56,6 +56,14 @@ namespace engine::vegetation {
 		return scene::WoodedAt(PartOf(shares), foot, Shift);
 	}
 
+	float
+	PlanetWoods::GroupedAt(const scene::PlanetBiomeShares &shares, const scene::PlanetPlace &foot) const {
+		float whole = 0.0f;
+		for (size_t biome = 0; biome < WOODS.size(); ++biome)
+			whole += shares[biome] * WOODS[biome].Cover;
+		return scene::GroupedAt(whole, foot, Shift);
+	}
+
 	WoodSample PlanetWoods::At(
 		const scene::PlanetBiomeShares &shares, const scene::PlanetPlace &foot, float slope, float overWater
 	) const {
@@ -79,6 +87,7 @@ namespace engine::vegetation {
 		}
 		if (wood.Cover <= 0.0f) return wood;
 		const float by = 1.0f / wood.Cover;
+		wood.Cover *= GroupedAt(shares, foot);
 		wood.CrownWidth *= by;
 		wood.Height *= by;
 		wood.Colour = wood.Colour * by;

@@ -503,7 +503,7 @@ namespace engine::render {
 			// Those with the shell of crowns, whose rows are in `TurfTable` too.
 			//@{
 			Calls Woods;
-			TerrainWoodsUniforms WoodsOf;
+			glm::vec4 WoodsOf{0.0f};
 			//@}
 			// Made for a set, whoever looks.
 			uint64_t SightSet = 0;

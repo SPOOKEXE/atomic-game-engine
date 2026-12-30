@@ -449,6 +449,9 @@ namespace engine::vegetation {
 					recipe, Patches[index].At(Place.X / recipe.PatchSize, Place.Z / recipe.PatchSize)
 				);
 			}
+			static float ThinnedTo(uint16_t, const SpeciesRecipe &) {
+				return 1.0f;
+			}
 			static bool Grows(uint16_t) {
 				return true;
 			}
@@ -617,17 +620,22 @@ namespace engine::vegetation {
 			}
 			//@}
 			float ShareOf(uint16_t index, const SpeciesRecipe &recipe) {
-				float share = BiomeShare(index);
-				// What was named without a biome keeps to its own niche and to no copse.
-				if (recipe.Layer == Stratum::Canopy && Biomes[index] != 0) {
-					if (Wooded < 0.0f) Wooded = Woods.WoodedAt(Shares, Here->Foot);
-					const float thin = ThinShare(index);
-					share = thin + (share - thin) * Wooded;
-				}
+				const float share = BiomeShare(index);
 				if (recipe.PatchStrength <= 0.0f) return share;
 				std::optional<SolidMap> &patches = Patches[index];
 				if (!patches) patches.emplace(Combine(Settings.Seed, HashText(recipe.Name)), 2);
 				return share * PatchOf(recipe, NoiseAt(*patches, *Here, recipe.PatchSize));
+			}
+			// How much of that the open land between copses and between groups of trees leaves.
+			float ThinnedTo(uint16_t index, const SpeciesRecipe &recipe) {
+				// What was named without a biome keeps to its own niche and to no copse.
+				if (recipe.Layer != Stratum::Canopy || Biomes[index] == 0) return 1.0f;
+				if (Wooded < 0.0f) {
+					Wooded = Woods.WoodedAt(Shares, Here->Foot);
+					Grouped = Woods.GroupedAt(Shares, Here->Foot);
+				}
+				const float thin = ThinShare(index) / BiomeShare(index);
+				return (thin + (1.0f - thin) * Wooded) * Grouped;
 			}
 			// A biome's share already says how well its climate is met. What a species wants of warmth
 			// and wet then only leans it to one side of its biome.
@@ -742,6 +750,8 @@ namespace engine::vegetation {
 			scene::PlanetBiomeShares Shares{};
 			// As `PlanetWoods::WoodedAt` has it, or less than zero until a tree asks.
 			float Wooded = -1.0f;
+			// As `PlanetWoods::GroupedAt` has it, since then.
+			float Grouped = 1.0f;
 			SolidMap Fertile, Heights, Clumps, Drifts, Mottles;
 			PlanetWoods Woods;
 			// One for each species that somebody asked for.
@@ -816,18 +826,22 @@ namespace engine::vegetation {
 					plant.Climate = space.ClimateAt(site);
 
 					weights.clear();
-					float total = 0.0f;
+					// Of what may grow here, and of all that would if no part of the land were kept open.
+					float total = 0.0f, whole = 0.0f;
 					for (const uint16_t index : grown) {
 						const SpeciesRecipe &recipe = species[index];
 						if (!space.Belongs(index)) continue;
 						const float suits = space.SuitabilityFor(index, recipe, plant.Climate, plant.Light);
 						if (suits <= 0.0f) continue;
-						total += suits * recipe.Abundance * space.ShareOf(index, recipe);
+						const float own = suits * recipe.Abundance * space.ShareOf(index, recipe);
+						whole += own;
+						total += own * space.ThinnedTo(index, recipe);
 						weights.emplace_back(index, total);
 					}
 					if (stratum == static_cast<size_t>(Stratum::Canopy)) space.Gather(weights);
 					// Below one, part of the ground stays bare; above, species share it.
-					const float pick = random.Unit() * std::max(total, 1.0f);
+					const float shared = std::max(whole, 1.0f);
+					const float pick = random.Unit() * shared;
 					const auto chosen =
 						std::ranges::find_if(weights, [&](const auto &entry) { return pick < entry.second; });
 					if (chosen == weights.end()) continue;
@@ -836,7 +850,7 @@ namespace engine::vegetation {
 					const float apart = space.SpacingFor(recipe, apartBy);
 					const float reachOver = apart / apartBy;
 					const float rivals =
-						std::numbers::pi_v<float> * reachOver * reachOver * std::min(total, 1.0f);
+						std::numbers::pi_v<float> * reachOver * reachOver * std::min(total / shared, 1.0f);
 					const float paint = std::min(Space::WeightOf(site), 1.0f);
 					if (draw >= OfferFor(paint * chance, rivals) / paint) continue;
 					plant.Species = chosen->first;

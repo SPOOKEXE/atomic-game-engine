@@ -161,8 +161,10 @@ namespace engine::vegetation {
 				}
 		auto woods = std::make_shared<FarWoods>();
 		woods->From = from;
+		woods->Stands = stands;
 		woods->Shift = scene::WoodShiftOf(seed);
-		uint64_t signature = Combine(seed, std::bit_cast<uint32_t>(from));
+		uint64_t signature =
+			Combine(Combine(seed, std::bit_cast<uint32_t>(from)), std::bit_cast<uint32_t>(stands));
 		for (const std::array<uint8_t, 4> &texel : *pages)
 			signature = Combine(signature, std::bit_cast<uint32_t>(texel));
 		woods->Signature = signature == 0 ? 1 : signature;

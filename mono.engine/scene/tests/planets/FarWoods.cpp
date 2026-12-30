@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 
+using engine::scene::GroupedAt;
 using engine::scene::PlanetPlace;
 using engine::scene::WoodedAt;
 using engine::scene::WoodShift;
@@ -39,7 +40,7 @@ TEST_CASE("woods cover the part of the land that they were given, in copses with
 		}
 		INFO("asked for " << part << ", under woods " << under / PLACES << ", rims " << rim / PLACES);
 		CHECK(std::abs(under / PLACES - double(part)) < 0.02);
-		CHECK(rim / PLACES < 0.2);
+		CHECK(rim / PLACES < 0.45);
 	}
 	uint64_t draw = 5;
 	for (int place = 0; place < 1000; ++place) {
@@ -87,6 +88,26 @@ TEST_CASE("the rim of a forest has shapes some kilometres wide, and copses are s
 	CHECK(200'000.0 / begins < 300.0);
 }
 
+TEST_CASE("trees with room around them stand in groups, as many in all as were asked for") {
+	const WoodShift shift = engine::scene::WoodShiftOf(9);
+	uint64_t draw = 31;
+	double sum = 0.0, bare = 0.0, thick = 0.0;
+	constexpr int PLACES = 200'000;
+	for (int place = 0; place < PLACES; ++place) {
+		const PlanetPlace foot = Foot(draw);
+		const float grouped = GroupedAt(0.2f, foot, shift);
+		sum += double(grouped);
+		bare += grouped < 0.3f ? 1.0 : 0.0;
+		thick += grouped > 1.7f ? 1.0 : 0.0;
+		// A closed wood has no gaps to group them by.
+		CHECK(GroupedAt(0.6f, foot, shift) == 1.0f);
+	}
+	INFO("on average " << sum / PLACES << ", bare " << bare / PLACES << ", thick " << thick / PLACES);
+	CHECK(std::abs(sum / PLACES - 1.0) < 0.02);
+	CHECK(bare / PLACES > 0.15);
+	CHECK(thick / PLACES > 0.15);
+}
+
 // Trees are planted by it on every machine, so its bits are kept.
 TEST_CASE("woods stand at the same places on every machine") {
 	uint64_t draw = 1, hash = 1;
@@ -96,6 +117,7 @@ TEST_CASE("woods stand at the same places on every machine") {
 		hash = engine::core::math::noise::Mix(
 			hash ^ std::bit_cast<uint32_t>(WoodedAt(float(Part(draw)), foot, shift))
 		);
+		hash = engine::core::math::noise::Mix(hash ^ std::bit_cast<uint32_t>(GroupedAt(0.2f, foot, shift)));
 	}
-	CHECK(hash == 0x23a645fba7a5c72bull);
+	CHECK(hash == 0x72318d5f4b30e68eull);
 }

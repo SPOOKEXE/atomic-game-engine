@@ -10,8 +10,11 @@ layout(set = TERRAIN_UNIFORM_SET, binding = TERRAIN_WOODS) uniform TerrainWoods 
 	vec4 Eye;
 	// Where the pattern of the copses begins, and in w whether there is a sea.
 	vec4 Shift;
-	// The coldest of the table and one over how many degrees it has, one over its metres over the sea.
+	// The coldest of the table and one over how many degrees it has, one over its metres over the sea,
+	// and one over how much of the woods is grown.
 	vec4 Table;
+	// xyz: towards the sun.
+	vec4 Sun;
 } terrainWoods;
 
 const float WOOD_TALLEST = 80.0, WOOD_WIDEST = 32.0; // `scene::FarWoods`

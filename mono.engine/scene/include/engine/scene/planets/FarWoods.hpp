@@ -23,7 +23,7 @@ namespace engine::scene {
 	WoodShift WoodShiftOf(uint64_t seed);
 
 	// How much of the whole wood stands at a very place: 1 inside, 0 in the open, and less than one
-	// only on some metres of rim. The same bits on every machine.
+	// along a rim some 30 m wide, where its trees thin out. The same bits on every machine.
 	//
 	// Copses are some 60 to 100 m apart. Whole tracts of 2 to 16 km have more or fewer of them, and
 	// what is mostly wood has its glades in some of those, so that a forest has a shape from space.
@@ -32,6 +32,14 @@ namespace engine::scene {
 	// @param foot Metres from the middle of the body, at its zero height.
 	// @threadsafe
 	float WoodedAt(float part, const PlanetPlace &foot, const WoodShift &shift);
+
+	// How thick trees stand at a very place where they have room, by how thick they do on average: from
+	// next to none to twice as thick, in groups some 100 m apart. A closed wood has no room for any.
+	//
+	// @param cover The share of the ground under crowns where the wood of the place is whole.
+	// @param foot  As `WoodedAt` has it.
+	// @threadsafe
+	float GroupedAt(float cover, const PlanetPlace &foot, const WoodShift &shift);
 
 	// The wood of each climate.
 	struct FarWoods {
@@ -50,6 +58,8 @@ namespace engine::scene {
 
 		// Metres from the eye at which the last tree stands.
 		float From = 0.0f;
+		// How much of the woods the layer grows: its `Density`, up to all of them.
+		float Stands = 1.0f;
 		WoodShift Shift{};
 		// Three pages, warmth after warmth:
 		// 1. the shares under crowns in a wood and in the open, the part that is wood, the metres

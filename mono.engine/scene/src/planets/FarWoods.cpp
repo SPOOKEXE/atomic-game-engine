@@ -14,7 +14,15 @@ namespace engine::scene {
 		constexpr std::array<double, 11> TENTHS{
 			0.16, 0.295, 0.3624, 0.413, 0.457, 0.5, 0.543, 0.587, 0.6376, 0.705, 0.84
 		};
-		constexpr double RIM = 0.03;
+		// The edges at which a rim twice `RIM` wide leaves no wood, a tenth of it and so on. Measured too.
+		constexpr double RIM = 0.07;
+		constexpr std::array<double, 11> EDGES{
+			0.1809, 0.2895, 0.3587, 0.4112, 0.457, 0.5001, 0.5431, 0.5885, 0.6403, 0.7093, 0.8193
+		};
+		// How far to both sides of the middle of the noise groups of trees go from none to all.
+		constexpr double GROUPS = 0.14;
+		// Metres that the pattern of groups is moved by, or they would follow the copses.
+		constexpr double ASIDE = 4096.0;
 		constexpr double REPEAT = 65'536.0;
 		// What is read this much smaller repeats as much later.
 		constexpr double WIDER = 8.0;
@@ -66,10 +74,14 @@ namespace engine::scene {
 					);
 			return 1.0;
 		}
-		double NoiseOver(double share) {
+		double Smooth(double low, double high, double at) {
+			const double in = std::clamp((at - low) / (high - low), 0.0, 1.0);
+			return in * in * (3.0 - 2.0 * in);
+		}
+		double EdgeOf(double share) {
 			const double tenth = std::clamp(share, 0.0, 1.0) * 10.0;
 			const size_t below = std::min(size_t(tenth), size_t(9));
-			return Between(TENTHS[below], TENTHS[below + 1], tenth - double(below));
+			return Between(EDGES[below], EDGES[below + 1], tenth - double(below));
 		}
 	}
 
@@ -94,9 +106,19 @@ namespace engine::scene {
 		const double few = own + (2.0 * tract - 1.0) * std::min(own, open);
 		const double glades = std::clamp(tract / open - 0.5, 0.0, 1.0);
 		const double here = Between(few, glades, std::clamp(own * 2.5 - 0.75, 0.0, 1.0));
-		const double edge = NoiseOver(1.0 - here);
+		const double edge = EdgeOf(1.0 - here);
 		const double noise = NoiseAt(place, 64.0) * 0.65 + NoiseAt(place, 32.0) * 0.35;
-		const double in = std::clamp((noise - edge + RIM) / (2.0 * RIM), 0.0, 1.0);
-		return float(in * in * (3.0 - 2.0 * in));
+		return float(Smooth(edge - RIM, edge + RIM, noise));
+	}
+
+	float GroupedAt(float cover, const PlanetPlace &foot, const WoodShift &shift) {
+		const double room = 1.0 - Smooth(0.35, 0.55, double(cover));
+		if (room <= 0.0) return 1.0f;
+		PlanetPlace place{};
+		for (size_t axis = 0; axis < 3; ++axis)
+			place[axis] = foot[axis] + double(shift[axis]) + ASIDE;
+		const double noise = NoiseAt(place, 128.0) * 0.65 + NoiseAt(place, 64.0) * 0.35;
+		const double thick = 0.1 + 1.8 * Smooth(0.5 - GROUPS, 0.5 + GROUPS, noise);
+		return float(1.0 + (thick - 1.0) * room);
 	}
 }

@@ -72,6 +72,10 @@ namespace engine::vegetation {
 		// @param foot Metres from the middle of the body, at its zero height.
 		float WoodedAt(const scene::PlanetBiomeShares &shares, const scene::PlanetPlace &foot) const;
 
+		// How thick trees stand at a very place by how thick they do on average, where they have room:
+		// `scene::GroupedAt`.
+		float GroupedAt(const scene::PlanetBiomeShares &shares, const scene::PlanetPlace &foot) const;
+
 		// The wood at a place, as an eye far off sees it.
 		//
 		// @param slope     Degrees from level.

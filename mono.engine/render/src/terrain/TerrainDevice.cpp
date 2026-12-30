@@ -1223,7 +1223,7 @@ namespace engine::render {
 			Colours = TerrainColoursFor(ground.Layers, ground.Maps, eye, round);
 			Turf = Turfs ? TerrainTurfFor(ground.Layers, frame.FocalPixels) : TerrainTurfUniforms{};
 			Woods = WoodedSurface != nullptr && WoodedSeen != nullptr && WoodsSurface != nullptr
-						? TerrainWoodsFor(ground.Woods.get(), round, eye, frame.FocalPixels)
+						? TerrainWoodsFor(ground.Woods.get(), round, eye, frame.FocalPixels, state.Sun)
 						: TerrainWoodsUniforms{};
 			WoodTable =
 				Woods.Eye.y > 0.0f ? WoodPages.Get(state.Device, command, *ground.Woods, Serial) : nullptr;
@@ -1324,7 +1324,7 @@ namespace engine::render {
 		}
 		const std::array<float, 3> shift = TerrainShiftOf(list.Base, anchor);
 		Shift = {shift[0], shift[1], shift[2], 0.0f};
-		const bool turfed = list.TurfOf == Turf && list.WoodsOf == Woods &&
+		const bool turfed = list.TurfOf == Turf && list.WoodsOf == Woods.Eye &&
 							list.TurfLayers == ground.LayersKey && list.TurfWorks == ground.Ground.Works;
 		if (placed && stood && list.Looks == frame.Looks && turfed) return true;
 		if (list.SightSet != set) {
@@ -1389,7 +1389,7 @@ namespace engine::render {
 		list.OriginStep = origin.Step;
 		list.Looks = frame.Looks;
 		list.TurfOf = Turf;
-		list.WoodsOf = Woods;
+		list.WoodsOf = Woods.Eye;
 		list.TurfLayers = ground.LayersKey;
 		list.TurfWorks = ground.Ground.Works;
 		list.Carried = true;
