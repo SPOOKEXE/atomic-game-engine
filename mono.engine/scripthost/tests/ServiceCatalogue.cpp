@@ -461,6 +461,7 @@ TEST_CASE("every service member is reachable in both languages", "[scripting][se
 		 {"GetSpecies",
 		  "GetBiomes",
 		  "GetRecipe",
+		  "InventRecipe",
 		  "SetRecipe",
 		  "CreatePlant",
 		  "CreatePlantMesh",

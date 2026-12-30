@@ -23,6 +23,7 @@
 #include <engine/script/VegetationService.hpp>
 #include <engine/vegetation/Authoring.hpp>
 #include <engine/vegetation/Biomes.hpp>
+#include <engine/vegetation/Invented.hpp>
 #include <engine/vegetation/Layer.hpp>
 #include <engine/vegetation/Streaming.hpp>
 
@@ -139,13 +140,35 @@ namespace engine::script {
 			call.ReturnValue(biomes);
 		}
 
+		void ReturnRecipe(ScriptCall &call, const vegetation::SpeciesRecipe &recipe) {
+			ScriptValue table;
+			std::string failure;
+			if (!ReadJsonText(vegetation::WriteSpecies(recipe), table, failure))
+				RefuseVegetation(call, failure);
+			call.ReturnValue(table);
+		}
+
 		// `VegetationService:GetRecipe(species)` -> table
 		void ServiceGetRecipe(ScriptCall &call) {
-			ScriptValue recipe;
-			std::string failure;
-			if (!ReadJsonText(vegetation::WriteSpecies(RecipeAt(call, 0)), recipe, failure))
-				RefuseVegetation(call, failure);
-			call.ReturnValue(recipe);
+			ReturnRecipe(call, RecipeAt(call, 0));
+		}
+
+		// `VegetationService:InventRecipe(biome, { Seed?, Number?, Strangeness? })` -> table
+		//
+		// Nothing is stored: `SetRecipe` does that, under the recipe's own `Name` or any other.
+		void ServiceInventRecipe(ScriptCall &call) {
+			const std::string biome = call.AsBoundedString(0, 256);
+			OptionTable options(call, 1);
+			const uint64_t seed = options.Whole("Seed", 0), number = options.Whole("Number", 0);
+			const float strangeness = options.Number("Strangeness", 0.0f);
+			options.Finish();
+			if (number > 1000000) call.Raise("the option 'Number' must be at most 1000000");
+			if (!(strangeness >= 0.0f && strangeness <= 1.0f))
+				call.Raise("the option 'Strangeness' must be from 0 to 1");
+			const auto recipe =
+				vegetation::InventSpecies(seed, biome, static_cast<uint32_t>(number), strangeness);
+			if (!recipe) RefuseVegetation(call, "nothing grows in a biome named '" + biome + "'");
+			ReturnRecipe(call, *recipe);
 		}
 
 		// `VegetationService:SetRecipe(species, recipe)` -> `VegetationSpecies`
@@ -426,10 +449,11 @@ namespace engine::script {
 			call.ReturnValue(out);
 		}
 
-		constexpr std::array<ServiceMethod, 16> VEGETATION_METHODS{{
+		constexpr std::array<ServiceMethod, 17> VEGETATION_METHODS{{
 			{"GetSpecies", ServiceGetSpecies},
 			{"GetBiomes", ServiceGetBiomes},
 			{"GetRecipe", ServiceGetRecipe},
+			{"InventRecipe", ServiceInventRecipe},
 			{"SetRecipe", ServiceSetRecipe},
 			{"CreatePlant", ServiceCreatePlant},
 			{"CreatePlantMesh", ServiceCreatePlantMesh},

@@ -9,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <random>
@@ -319,6 +320,38 @@ TEST_CASE("the climate decides which species win", "[vegetation][placement]") {
 	CHECK(low.WaterDistance == 20.0f);
 	CHECK(SampleClimate(climate, {40.0, 20.0, 7.0}, south).Slope == Catch::Approx(45.0f).margin(0.02));
 	CHECK(SlopeOf(up) == Catch::Approx(0.0f).margin(0.02));
+}
+
+// The wind of a tree line blows one way, and nothing else about where plants stand follows from it.
+TEST_CASE("what the wind has bent leans one way, and other plants turn any way", "[vegetation][placement]") {
+	std::vector<SpeciesRecipe> species{*FindBuiltInSpecies("Wind Spruce"), *FindBuiltInSpecies("Spruce")};
+	for (SpeciesRecipe &recipe : species) {
+		recipe.Temperature = {-60.0f, -50.0f, 50.0f, 60.0f};
+		recipe.Moisture = recipe.Fertility = recipe.Light = {0.0f, 0.0f, 1.0f, 1.0f};
+	}
+	const PlacementArea area{{-60.0f, -60.0f}, {60.0f, 60.0f}};
+	PlacementSettings settings;
+	settings.Seed = 5;
+	const std::vector<PlantInstance> bent = Place(species, settings, area);
+	std::array<float, 2> least{1.0f, 1.0f}, most{};
+	std::array<size_t, 2> count{};
+	for (const PlantInstance &plant : bent) {
+		least[plant.Species] = std::min(least[plant.Species], plant.Turn);
+		most[plant.Species] = std::max(most[plant.Species], plant.Turn);
+		++count[plant.Species];
+	}
+	REQUIRE(count[0] > 20);
+	REQUIRE(count[1] > 20);
+	CHECK(most[0] - least[0] < 0.3f);
+	CHECK(most[1] - least[1] > 0.7f);
+	// The same places without the wind.
+	species[0].WindLean = 0.0f;
+	const std::vector<PlantInstance> calm = Place(species, settings, area);
+	REQUIRE(calm.size() == bent.size());
+	for (size_t index = 0; index < calm.size(); ++index) {
+		CHECK(calm[index].Position == bent[index].Position);
+		CHECK(calm[index].Scale == bent[index].Scale);
+	}
 }
 
 TEST_CASE("moving the world's origin moves the plants and changes none", "[vegetation][placement]") {

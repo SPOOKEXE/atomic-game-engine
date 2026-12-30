@@ -70,6 +70,18 @@ TEST_CASE("Luau writes species, plants a layer and harvests it", "[scripting][ve
 		vegetation:SetRecipe('Blue Spruce', {Form = 'Tree', Crown = 'Cone', Leaf = 'Needle', Size = {Height = 9}})
 		assert(table.find(vegetation:GetSpecies(), 'Blue Spruce'))
 
+		-- A species made up from a seed is the same each time, and is stored under its own name.
+		local mine = vegetation:InventRecipe('Savanna', {Seed = 7})
+		local again, other = vegetation:InventRecipe('Savanna', {Seed = 7}), vegetation:InventRecipe('Savanna', {Seed = 8})
+		assert(mine.Stratum == 'Canopy' and mine.Name == again.Name and mine.Size.Height == again.Size.Height)
+		assert(mine.Size.Height ~= other.Size.Height, 'another seed has other plants')
+		assert(vegetation:InventRecipe('Savanna', {Seed = 7, Number = 5}).Stratum == 'Ground', 'cover comes last')
+		assert(not table.find(vegetation:GetSpecies(), mine.Name), 'inventing stores nothing')
+		assert(vegetation:SetRecipe(mine.Name, mine).Name == mine.Name)
+		local stored = vegetation:GetRecipe(mine.Name)
+		assert(stored.Size.Height == mine.Size.Height and stored.Form == mine.Form)
+		assert(vegetation:CreatePlant(mine.Name).ClassName == 'Model')
+
 		local tree = vegetation:CreatePlant('Blue Spruce', {Seed = 3, Age = 1, CFrame = CFrame.new(5, 0, 5)})
 		assert(tree.ClassName == 'Model' and tree:FindFirstChild('Plant') and tree:FindFirstChild('Trunk'))
 		local bare = vegetation:CreatePlant('Blue Spruce', {Collide = false})
@@ -124,6 +136,11 @@ TEST_CASE("Luau writes species, plants a layer and harvests it", "[scripting][ve
 			assert(not ok and string.find(tostring(why), text, 1, true), text .. ' was expected, got ' .. tostring(why))
 		end
 		refused("no plant species named 'Oka'", vegetation.GetRecipe, 'Oka')
+		refused("biome named 'Savana'", vegetation.InventRecipe, 'Savana')
+		refused("biome named 'Ice'", vegetation.InventRecipe, 'Ice')
+		refused("no option named 'Sede'", vegetation.InventRecipe, 'Savanna', {Sede = 1})
+		refused("from 0 to 1", vegetation.InventRecipe, 'Savanna', {Strangeness = 2})
+		refused("at most 1000000", vegetation.InventRecipe, 'Savanna', {Number = 1000001})
 		refused('Hieght', vegetation.SetRecipe, 'Oak', {Size = {Hieght = 3}})
 		refused('cannot name', vegetation.SetRecipe, 'a,b', {})
 		refused('named fields', vegetation.SetRecipe, 'Oak', {1, 2})
@@ -153,6 +170,8 @@ TEST_CASE("JavaScript writes species, plants a layer and harvests it", "[scripti
 		must(vegetation.SetRecipe('Oak', {Size: {Height: 20}}).ClassName === 'VegetationSpecies', 'set');
 		must(vegetation.GetRecipe('Oak').Size.Height === 20, 'get');
 		must(vegetation.CreatePlant('Oak', {Seed: 2}).ClassName === 'Model', 'plant');
+		const odd = vegetation.InventRecipe('Tundra', {Seed: 3, Number: 1, Strangeness: 1});
+		must(odd.Stratum === 'Understory' && vegetation.SetRecipe(odd.Name, odd).Name === odd.Name, 'invented');
 		must(vegetation.CreatePlantMesh('Oak', {Level: 3}).ClassName === 'EditableMesh', 'mesh');
 
 		const floor = Instance.new('Part');

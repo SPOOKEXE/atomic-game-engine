@@ -729,6 +729,8 @@ namespace engine::vegetation {
 					if (!space.Stand(*plant.Site, recipe, instance.Position, instance.Up)) continue;
 					instance.Position = instance.Position - instance.Up * (recipe.Sink * plant.Scale);
 					instance.Turn = random.Unit();
+					// One wind blows over all of them, so what it has bent leans one way.
+					if (recipe.WindLean > 0.0f) instance.Turn *= 1.0f - 0.92f * std::min(recipe.WindLean, 1.0f);
 					instance.Scale = plant.Scale;
 					instance.Tint = TintOf(recipe, settings, space, plant, random);
 					out.push_back(instance);
