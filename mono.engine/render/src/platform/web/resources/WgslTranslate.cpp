@@ -293,7 +293,13 @@ namespace engine::render {
 				said = message;
 			}
 		);
-		optimizer.RegisterPass(spvtools::CreateSplitCombinedImageSamplerPass());
+		// The reader knows no constant that is settled later, and an input nobody reads may have a
+		// binding past those the pipeline counts.
+		optimizer.RegisterPass(spvtools::CreateFreezeSpecConstantValuePass())
+			.RegisterPass(spvtools::CreateFoldSpecConstantOpAndCompositePass())
+			.RegisterPass(spvtools::CreateEliminateDeadFunctionsPass())
+			.RegisterPass(spvtools::CreateDeadVariableEliminationPass())
+			.RegisterPass(spvtools::CreateSplitCombinedImageSamplerPass());
 		spvtools::OptimizerOptions options;
 		options.set_run_validator(false);
 		if (!optimizer.Run(rewritten.Out.data(), rewritten.Out.size(), &split, options)) {

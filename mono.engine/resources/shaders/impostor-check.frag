@@ -10,6 +10,5 @@ layout(location = 0) out vec4 outColour;
 
 void main() {
 	ImpostorHit hit = LookIntoImpostor();
-	gl_FragDepth = gl_FragCoord.z;
 	outColour = vec4(hit.Colour / IMPOSTOR_GAIN, hit.Coverage);
 }

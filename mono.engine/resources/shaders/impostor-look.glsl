@@ -35,7 +35,7 @@ layout(set = 2, binding = 2) uniform sampler2D impostorTraits;
 // Between the eye and the square there is nothing, so a surface is only ever farther.
 #ifdef IMPOSTOR_SHADOW
 layout(depth_greater) out float gl_FragDepth;
-#else
+#elif !defined(IMPOSTOR_WHOLE)
 layout(depth_less) out float gl_FragDepth;
 #endif
 

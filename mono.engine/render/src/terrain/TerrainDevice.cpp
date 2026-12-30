@@ -93,8 +93,9 @@ namespace engine::render {
 			return made;
 		}
 
+		// An even count of indices, because a copy to a buffer starts and ends at whole words.
 		TerrainBlocks::Room RoomOf(const TerrainChunks::Chunk &chunk) {
-			return {chunk.Vertices, chunk.Indices + chunk.ParentIndices};
+			return {chunk.Vertices, (chunk.Indices + chunk.ParentIndices + 1) & ~1u};
 		}
 
 		// The world whose ground a view shows.
