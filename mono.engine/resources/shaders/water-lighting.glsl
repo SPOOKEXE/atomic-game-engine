@@ -380,9 +380,9 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank
 	sheet.White = smoothstep(0.1, 0.42, torn + (strands - 0.5) * 0.5);
 	// The water draws together into strands and is thin between them, but nowhere quite gone,
 	// so no strand ends in the air. The thinner it is, the more shows through.
-	float dense = mix(6.0, mix(0.16, 1.7, low), broken) * exp((strands - 0.5) * 17.0 * broken);
+	float dense = mix(6.0, mix(0.16, 1.7, low), broken) * exp((strands - 0.5) * 16.0 * broken);
 	// Spray hangs between them, so no strand ends in the air.
-	dense = max(dense * sheet.Thickness / (sheet.Thickness + mix(0.002, 0.02, broken)), 0.27 * broken);
+	dense = max(dense * sheet.Thickness / (sheet.Thickness + mix(0.002, 0.02, broken)), 0.34 * broken);
 	// Its sides have the least water and fray first, each strand of them by itself.
 	dense *= smoothstep(0.0, 0.75, bank + (strands - 0.5) * 1.6 * smoothstep(0.0, 0.4, fallen) - 0.05);
 	// Where it strikes, it is thrown up as a mound of froth that hides what is behind it: high where
@@ -392,7 +392,7 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank
 		WaterJoin join = body.Row.Joins[end];
 		if (join.Shape.z > 0.5 && height > join.Shape.y - 0.2) above = min(above, height - join.Shape.y);
 	}
-	float now = view.Row.Eye.w, landed = (1.0 - smoothstep(0.9, 1.3, above)) * smoothstep(0.3, 1.0, fallen);
+	float now = view.Row.Eye.w, landed = (1.0 - smoothstep(0.7, 1.05, above)) * smoothstep(0.3, 1.0, fallen);
 	float froth = 0.0;
 	if (landed > 0.0) {
 		float heaves = StrandNoise(vec2(beside * 1.7, now * 1.5), 1536.0, 207u).x * 0.6 + StrandNoise(vec2(beside * 4.9, now * 3.0), 3072.0, 208u).y * 0.4;
