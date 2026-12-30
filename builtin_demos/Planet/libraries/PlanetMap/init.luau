@@ -123,8 +123,7 @@ function PlanetMap.new(ground: Terrain, rows: { Row }, sun: () -> Vector3, go: (
 		camera.Name = `Map of {row.Body.Name}`
 		camera.CameraType = Enum.CameraType.Scriptable
 		camera.FieldOfView = math.deg(FIELD)
-		-- Just round the body, for sixty thousand kilometres from the origin little of a depth is exact.
-		camera.NearPlaneZ, camera.FarPlaneZ = row.Body.Radius, row.Body.Radius * 8
+		camera.FarPlaneZ = row.Body.Radius * 8
 		camera.ImageWidth, camera.ImageHeight = pixels, pixels
 		camera.AutoRender = false
 		-- A bit off the light, so that the edge of the night is in the picture.
