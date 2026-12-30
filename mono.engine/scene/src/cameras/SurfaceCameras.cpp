@@ -20,8 +20,10 @@
 #include <engine/scene/environment/Sunlight.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -115,6 +117,12 @@ namespace engine::scene {
 			return aimed;
 		}
 
+		// A world in which no pane held a slot, and how often `Visual` had been written then.
+		struct NoHolders {
+			uint64_t Store = 0;
+			std::optional<uint64_t> Written;
+		};
+
 		// Takes a pane off its surface slot when nothing aims at it any more.
 		//
 		// **The only place a deleted mirror can be noticed.** The walk in
@@ -149,6 +157,20 @@ namespace engine::scene {
 			std::sort(aimed.begin(), aimed.end());
 			aimed.erase(std::unique(aimed.begin(), aimed.end()), aimed.end());
 
+			// A world without a mirror is asked every frame, and nobody was told a slot in it
+			// while no `Visual` was written. A pointer that got out can write unseen.
+			const ecs::ComponentId visuals = ecs::Components::Of<Visual>();
+			const bool counted = aimed.empty() && !store.ComponentMutationEscaped(visuals);
+			NoHolders *known = nullptr;
+			if (counted) {
+				static thread_local std::array<NoHolders, 8> worlds;
+				static thread_local size_t oldest = 0;
+				for (NoHolders &world : worlds)
+					if (world.Store == store.Identity()) known = &world;
+				if (known == nullptr) known = &(worlds[oldest++ % worlds.size()] = {store.Identity(), {}});
+				if (known->Written == store.ComponentMutationVersion(visuals)) return;
+			}
+
 			size_t holding = 0;
 			store.EachBatch<const Visual>([&](size_t rows, const Visual *visuals) {
 				for (size_t row = 0; row < rows; row++) {
@@ -157,6 +179,7 @@ namespace engine::scene {
 			});
 
 			if (holding <= aimed.size()) {
+				if (known != nullptr) known->Written = store.ComponentMutationVersion(visuals);
 				return;
 			}
 
@@ -165,10 +188,10 @@ namespace engine::scene {
 					return;
 				}
 
-				// `GetMutable` rather than `Set`: the row is already there, and
+				// `GetMutableImmediate` rather than `Set`: the row is already there, and
 				// the guarded-write argument below applies here too - this is
 				// reached only for a pane that is actually changing.
-				store.GetMutable<Visual>(part)->Surface = -1;
+				store.GetMutableImmediate<Visual>(part)->Surface = -1;
 			});
 		}
 
@@ -1024,7 +1047,7 @@ namespace engine::scene {
 
 			if (const Visual *visual = store.Get<Visual>(aim.Part);
 				visual != nullptr && visual->Surface != aim.Surface) {
-				store.GetMutable<Visual>(aim.Part)->Surface = aim.Surface;
+				store.GetMutableImmediate<Visual>(aim.Part)->Surface = aim.Surface;
 			}
 		}
 

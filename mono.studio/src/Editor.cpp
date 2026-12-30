@@ -570,7 +570,7 @@ namespace studio {
 
 		store.SetInstanceName(baseplate, "Baseplate");
 		// Roblox's "Dark stone grey", the colour of its Baseplate template.
-		if (auto *visual = store.GetMutable<engine::scene::Visual>(baseplate)) {
+		if (auto *visual = store.GetMutableImmediate<engine::scene::Visual>(baseplate)) {
 			visual->Tint = engine::core::Color3::FromRGB(99, 95, 98);
 		}
 		store.SetParent(baseplate, workspace);

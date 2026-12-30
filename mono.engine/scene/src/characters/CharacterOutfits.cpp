@@ -143,7 +143,7 @@ namespace engine::scene {
 		}
 
 		void Tint(ecs::Store &store, ecs::Entity part, const Color3 &colour) {
-			if (Visual *visual = store.GetMutable<Visual>(part)) {
+			if (Visual *visual = store.GetMutableImmediate<Visual>(part)) {
 				visual->Tint = colour;
 			}
 		}

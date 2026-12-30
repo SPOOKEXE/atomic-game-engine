@@ -481,7 +481,7 @@ namespace engine::scene {
 
 		// **Invisible, because the six visible parts are the character.** A
 		// seventh box the size of all of them would be a coffin around it.
-		if (Visual *visual = store.GetMutable<Visual>(root)) {
+		if (Visual *visual = store.GetMutableImmediate<Visual>(root)) {
 			visual->Visible = false;
 		}
 
@@ -507,7 +507,7 @@ namespace engine::scene {
 			store.SetInstanceName(entity, limb.Name);
 			store.SetParent(entity, model);
 
-			if (Visual *visual = store.GetMutable<Visual>(entity)) {
+			if (Visual *visual = store.GetMutableImmediate<Visual>(entity)) {
 				visual->Tint = ColourOf(desc, limb.Colour);
 			}
 

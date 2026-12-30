@@ -567,11 +567,12 @@ namespace engine::scene::part_detail {
 			const core::Name wanted = *static_cast<const core::Name *>(value);
 			for (const PartTypeRow &row : PART_TYPE_ROWS) {
 				if (wanted != core::Name(row.Name)) continue;
-				Visual *visual = store.GetMutable<Visual>(instance);
+				Visual *visual = store.GetMutableImmediate<Visual>(instance);
 				if (visual == nullptr) return false;
 				visual->Mesh = row.Mesh.empty() ? core::Name{} : core::Name(row.Mesh);
 				visual->Fitted = visual->Mesh;
-				if (Collider *collider = store.GetMutable<Collider>(instance)) collider->Shape = row.Collider;
+				if (Collider *collider = store.GetMutableImmediate<Collider>(instance))
+					collider->Shape = row.Collider;
 				return true;
 			}
 			return false;

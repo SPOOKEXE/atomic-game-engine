@@ -682,6 +682,22 @@ TEST_CASE(
 		CHECK(mirror.World.Get<Visual>(mirror.Pane)->Surface == 0);
 	}
 	{
+		// Panes are not looked through while no `Visual` is written, and one that comes
+		// with a slot nobody handed out, as a pasted copy does, is found all the same.
+		Mirror mirror;
+		mirror.World.DestroyInstance(mirror.Reflection);
+		for (int round = 0; round < 3; round++) {
+			CHECK(AimSurfaceCameras(mirror.World) == 0);
+			CHECK(AimSurfaceCameras(mirror.World) == 0);
+			Visual pasted = *mirror.World.Get<Visual>(mirror.Pane);
+			CHECK(pasted.Surface == -1);
+			pasted.Surface = 1;
+			mirror.World.Set(mirror.Pane, pasted);
+			CHECK(AimSurfaceCameras(mirror.World) == 0);
+			CHECK(mirror.World.Get<Visual>(mirror.Pane)->Surface == -1);
+		}
+	}
+	{
 		// With no active camera at all there is nothing to reflect, rather than
 		// a reflection aimed somewhere arbitrary.
 		Mirror mirror;
