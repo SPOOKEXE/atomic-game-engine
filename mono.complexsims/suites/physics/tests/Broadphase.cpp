@@ -16,6 +16,7 @@
 #include <engine/scene/Enums.hpp>
 #include <engine/spatial/HashGrid.hpp>
 #include <engine/spatial/LayerMask.hpp>
+#include <engine/testing/CountedWork.hpp>
 #include <engine/testing/Suite.hpp>
 
 // Private: the pair list's retained capacity and the two indexes' rebuild
@@ -615,6 +616,33 @@ TEST_CASE("still colliders come, move and go one at a time", "[physics][broadpha
 	CHECK(WorldOf(store).Pairs().size() == 1);
 
 	CHECK(WorldOf(store).StaticRebuilds() == built);
+}
+
+TEST_CASE("still colliders that stay cost the static index no work", "[physics][broadphase]") {
+	Store store("broadphase.stillwork");
+	PreparePhysicsWorld(store, UNIT_CELL);
+	std::vector<Entity> walls;
+	for (int index = 0; index < 40; ++index)
+		walls.push_back(Place(store, Placed{"", Vector3{float(index) * 3.0f, 0.0f, 0.0f}, false}));
+	Step(store);
+	store.ClearChanges();
+	Step(store);
+
+	const auto still = engine::testing::CountWork([&] { Step(store); });
+	for (const char *mark :
+		 {"physics.broadphase.still.grid",
+		  "physics.broadphase.still.gather",
+		  "physics.broadphase.still.members",
+		  "physics.broadphase.still.edit",
+		  "physics.broadphase.moving.index"}) {
+		INFO(mark);
+		CHECK(still[mark].Hits == 0);
+	}
+
+	store.Set<Transform>(walls[7], Transform{CFrame{Vector3{0.0f, 9.0f, 0.0f}}});
+	const auto moved = engine::testing::CountWork([&] { Step(store); });
+	CHECK(moved["physics.broadphase.still.edit"].Visited == 1);
+	CHECK(moved["physics.broadphase.still.gather"].Hits == 0);
 }
 
 TEST_CASE("a collider that gains a motion leaves the static index", "[physics][broadphase]") {

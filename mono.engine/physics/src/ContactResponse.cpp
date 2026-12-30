@@ -3,6 +3,7 @@
 #include "RootScope.hpp"
 #include "WorldResource.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -274,6 +275,7 @@ namespace engine::physics {
 		const scene::SurfaceTable &surfaces = authored == nullptr ? NOTHING : *authored;
 		CompiledContactRules &rules = PipelineInternals::SurfaceState(*scope.World).Rules;
 		if (surfaces == rules.Source) return;
+		ENGINE_DELTA("physics.contacts.rules");
 		rules.Compile(surfaces);
 		std::vector<ecs::Entity> asleep;
 		for (const RestingBody &body : scope.World->Sleepers())

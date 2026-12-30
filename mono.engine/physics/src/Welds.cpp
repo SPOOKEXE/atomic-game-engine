@@ -9,6 +9,7 @@
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
@@ -595,6 +596,7 @@ namespace engine::physics {
 					ChargePhysicsWork(scope, PhysicsWorkStage::Welds, kept.Work);
 				} else {
 					ENGINE_PROFILE_CAT("physics.welds-search", core::ProfileCategory::Physics);
+					ENGINE_DELTA("physics.welds.search");
 					// Stays so when the search runs out of budget halfway.
 					kept.Valid = false;
 					const uint64_t before = scope.Budget == nullptr ? 0 : scope.Budget->Used;
@@ -617,6 +619,7 @@ namespace engine::physics {
 			}
 
 			ENGINE_PROFILE_CAT("physics.welds-weigh", core::ProfileCategory::Physics);
+			if (!set.List.empty()) ENGINE_DELTA_ROWS("physics.welds.weigh", set.Members.size(), changed.size());
 			for (RigidAssembly &assembly : set.List) {
 				ChargePhysicsWork(scope, PhysicsWorkStage::Welds, assembly.MemberCount);
 				assembly.Began = store.Get<scene::Transform>(assembly.Root)->Frame;

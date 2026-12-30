@@ -2,6 +2,7 @@
 #include "RigidSolverState.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
@@ -162,6 +163,7 @@ namespace engine::physics {
 			table == nullptr ? std::span<const PairExclusion>{} : std::span{table->Pairs};
 		std::vector<PairExclusion> &held = PipelineInternals::Exclusions(*scope.World);
 		if (std::equal(wanted.begin(), wanted.end(), held.begin(), held.end())) return;
+		ENGINE_DELTA("physics.pairs.exclusions");
 		// Both are sorted. A pair named only now may be resting together.
 		std::vector<ecs::Entity> &released = PipelineInternals::Solver(*scope.World).Rest.Released;
 		for (const PairExclusion &pair : wanted)

@@ -7,6 +7,7 @@
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -105,6 +106,7 @@ namespace engine::physics {
 			// A walk nobody charges does not say what one would cost.
 			if (!known) return WalkLocalColliders(store, scope);
 			const uint64_t before = scope.Budget->Used;
+			ENGINE_DELTA("physics.colliders.local.count");
 			LocalColliderCounts counts = WalkLocalColliders(store, scope);
 			counts.Work = scope.Budget->Used - before;
 			counts.Key = key;
@@ -413,6 +415,13 @@ namespace engine::physics {
 					RebuildPhysicsGrid(scope, grid, dynamicProxies);
 				}
 			}
+			// The tree keeps the leaves that stayed in their boxes, the grid starts over.
+			if (dynamicCount != 0)
+				ENGINE_DELTA_ROWS(
+					"physics.broadphase.moving.index",
+					dynamicRecords.size(),
+					preflightSampled && useTree ? preflight.EscapedLeaves : dynamicRecords.size()
+				);
 			PipelineInternals::DynamicTreeActive(*world) = useTree;
 			if (compareRecovery) {
 				previous = dynamicBounds;

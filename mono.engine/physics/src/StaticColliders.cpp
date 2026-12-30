@@ -6,6 +6,7 @@
 #include "RigidSolverState.hpp"
 #include "WorkBudgetInternal.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
@@ -122,6 +123,7 @@ namespace engine::physics {
 				const bool many =
 					Owed.size() >= BULK_MINIMUM && Owed.size() * BULK_SHARE >= Grid.ProxyCount();
 				if (many || loose > allowed || skipped > allowed) {
+					ENGINE_DELTA_ROWS("physics.broadphase.still.grid", Records.size(), Owed.size());
 					Settle();
 					return;
 				}
@@ -310,6 +312,7 @@ namespace engine::physics {
 			WatchSleepers(editor.World, watched);
 
 			ENGINE_PROFILE_CAT("physics.statics-gather", core::ProfileCategory::Physics);
+			ENGINE_DELTA("physics.broadphase.still.gather");
 			editor.Records.clear();
 			editor.Shapes.clear();
 			editor.Vacant.clear();
@@ -445,6 +448,7 @@ namespace engine::physics {
 			if (!moved) return false;
 			ChargePhysicsWork(editor.Scope, PhysicsWorkStage::BroadphaseSync, editor.Records.size());
 			ENGINE_PROFILE_CAT("physics.statics-members", core::ProfileCategory::Physics);
+			ENGINE_DELTA_ROWS("physics.broadphase.still.members", editor.Records.size(), counted ? 1 : 0);
 			return !MembersHold(editor);
 		}
 
@@ -561,6 +565,8 @@ namespace engine::physics {
 			whole = world.StaticColliders() != expected;
 			if (!whole) {
 				if (editor.Edited) PipelineInternals::StaticPatchCount(world)++;
+				if (!changed.empty())
+					ENGINE_DELTA_ROWS("physics.broadphase.still.edit", changed.size(), owed.size());
 				editor.Index();
 			}
 		}

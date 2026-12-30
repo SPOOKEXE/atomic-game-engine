@@ -1,6 +1,7 @@
 #include "HeldCharacters.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -392,6 +393,7 @@ namespace engine::physics {
 		const std::vector<Entity> controllers = Controllers(store);
 		if (controllers.empty()) return 0;
 		ENGINE_PROFILE_CAT("character.ragdolls.carry", core::ProfileCategory::Physics);
+		ENGINE_DELTA("physics.characters.ragdolls.carry");
 		static const core::Name LIMP(scene::RAGDOLL_STATE);
 		size_t carried = 0;
 		for (const Entity controller : controllers) {

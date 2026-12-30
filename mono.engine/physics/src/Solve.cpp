@@ -10,6 +10,7 @@
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
@@ -932,6 +933,10 @@ namespace engine::physics {
 		RigidBlocks &blocks = state.Blocks;
 		{
 			ENGINE_PROFILE_CAT("physics.solve-prepare", core::ProfileCategory::Physics);
+			if (!bodies.empty())
+				ENGINE_DELTA_ROWS(
+					"physics.solver.bodies", bodies.size(), std::ranges::count(state.Movable, uint8_t{1})
+				);
 			state.Spent.assign(bodies.size(), 1.0f);
 			state.Start.resize(bodies.size());
 			// One the sweep stopped stands at its impact.

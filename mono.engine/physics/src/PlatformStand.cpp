@@ -1,5 +1,6 @@
 #include "HeldCharacters.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/BodyMotion.hpp>
@@ -128,6 +129,7 @@ namespace engine::physics {
 			!store.Has<scene::Collider>(root) || scene::ConstrainedAssembly(store, root).size() != 1)
 			return false;
 		ENGINE_PROFILE_CAT("character.platform.predict", core::ProfileCategory::Physics);
+		ENGINE_DELTA("physics.characters.platform.predict");
 		const scene::Transform placed = *store.Get<scene::Transform>(root);
 		const scene::RigidBody body = *store.Get<scene::RigidBody>(root);
 		const std::optional<scene::Motion> moving = Kept<scene::Motion>(store, root);

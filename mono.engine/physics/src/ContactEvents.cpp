@@ -6,6 +6,7 @@
 #include "RigidSolverState.hpp"
 #include "WorkBudgetInternal.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
@@ -499,6 +500,14 @@ namespace engine::physics {
 			waking.insert(waking.end(), chunks[index].Waking.begin(), chunks[index].Waking.end());
 		std::swap(last, now);
 		std::swap(stream.Last, stream.Now);
+		if (!events.empty())
+			ENGINE_DELTA_ROWS(
+				"physics.contacts.events",
+				events.size(),
+				std::ranges::count_if(
+					events, [](const ContactEvent &event) { return event.Phase != ContactPhase::Persisted; }
+				)
+			);
 
 		WakeAll(store, world, waking);
 		waking.clear();

@@ -3,6 +3,7 @@
 #include "SolidShapes.hpp"
 #include "StandingMoves.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/BodyMotion.hpp>
@@ -834,6 +835,7 @@ namespace engine::physics {
 		const CharacterMoveParams &params
 	) {
 		ENGINE_PROFILE_CAT("physics.move-character", core::ProfileCategory::Physics);
+		ENGINE_DELTA("physics.characters.move");
 		CharacterMoveResult result;
 		result.Frame = frame;
 		result.Velocity = velocity;

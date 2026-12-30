@@ -11,6 +11,7 @@
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/Store.hpp>
@@ -247,6 +248,7 @@ namespace engine::physics {
 
 		{
 			ENGINE_PROFILE_CAT("physics.continuous.rows", core::ProfileCategory::Physics);
+			if (bodyCount != 0) ENGINE_DELTA("physics.sweeps.gather");
 			Scoped(
 				store.Query<const scene::Transform, const scene::Motion, const scene::Collider>()
 					.With<scene::Simulated>()

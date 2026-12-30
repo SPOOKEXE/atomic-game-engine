@@ -10,6 +10,7 @@
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -626,6 +627,7 @@ namespace engine::physics {
 			}
 			PipelineInternals::PersistentManifolds(*world).swap(next);
 			PipelineInternals::PersistentCandidates(*world).swap(candidateNext);
+			ENGINE_DELTA_ROWS("physics.contacts.manifolds", pairs.size(), rebuilt);
 			observed.Set(PhysicsField::ReusedManifolds, reused);
 			observed.Set(PhysicsField::RebuiltManifolds, rebuilt);
 			observed.Set(PhysicsField::RejectedManifolds, rejected);
