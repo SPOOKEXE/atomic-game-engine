@@ -53,10 +53,10 @@ end
 local libraries = Instance.new("Folder")
 libraries.Name = "FireworksLibraries"
 for _, library in script:GetChildren() do
-	if library:IsA("ModuleScript") or library:IsA("Folder") then
-		library:Clone().Parent = libraries
-	end
+	library:Clone().Parent = libraries
 end
+-- They arrive one by one, so who waits for them is told how many there are.
+libraries:SetAttribute("Modules", #libraries:GetDescendants())
 libraries.Parent = ReplicatedStorage
 
 local kit, desk = (script :: any).FireworkKit, (script :: any).FireworkShow

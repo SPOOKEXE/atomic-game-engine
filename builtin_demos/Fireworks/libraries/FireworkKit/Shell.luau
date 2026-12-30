@@ -446,7 +446,11 @@ function Shell.Size(preset: Preset): (number, number)
 			for step = 1, 20 do
 				high = math.max(high, GRAND * Climb(star.Speed[2], star.Drag, star.Gravity, star.Life[2] * step / 20))
 			end
-			wide = math.max(wide, 2 * GRAND * Travel(star.Speed[2], star.Drag, star.Life[2]) * math.sin(math.rad(star.Cone or 0)))
+			local opens = 0
+			for _, pop in star.Pops or {} do
+				opens = math.max(opens, (pop.Scale or 1) * Out(pop.Burst))
+			end
+			wide = math.max(wide, 2 * GRAND * (Travel(star.Speed[2], star.Drag, star.Life[2]) * math.sin(math.rad(star.Cone or 0)) + opens))
 		end
 		return high, wide
 	end

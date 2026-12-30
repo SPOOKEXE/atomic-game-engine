@@ -125,11 +125,13 @@ TEST_CASE("shells climb, burst, leave trails and burst again at each star", "[ex
 	Store &world = field.World;
 
 	field.Run(0.1f);
-	CHECK(InScene(world, "Rack") != engine::ecs::NULL_ENTITY);
+	const Entity line = InScene(world, "FiringLine");
+	REQUIRE(line != engine::ecs::NULL_ENTITY);
+	CHECK(world.FindFirstChild(line, "Triple30") != engine::ecs::NULL_ENTITY);
 	CHECK(InScene(world, "Ground") != engine::ecs::NULL_ENTITY);
 	CHECK(NumberAttribute(world, "FireworksShots") == 0.0);
 
-	// The show opens half a second in, with the shell that has a red heart.
+	// The show opens within the first second, with the shell that has a red heart.
 	const std::string_view shown = "Gold Outer Red Inner";
 	field.Run(0.3f);
 	CHECK(InScene(world, shown) == engine::ecs::NULL_ENTITY);
@@ -219,4 +221,125 @@ TEST_CASE("shells climb, burst, leave trails and burst again at each star", "[ex
 	CHECK(NumberAttribute(world, "FireworksShots") == 1.0);
 	CHECK(NumberAttribute(world, "FireworksBursts") == 2.0);
 	CHECK(StringAttribute(world, "FireworksPreset") == "Cascade");
+}
+
+TEST_CASE("a show is edited, taken back, sent in pieces and read from its own text", "[examples][scene][fireworks]") {
+	const StagedAssets assets;
+	Field field;
+	field.Run(0.1f);
+	const bool ran = field.Runtime->Run(R"lua(
+		local libraries = game:GetService("ReplicatedStorage").FireworksLibraries
+		local Catalogue = require(libraries.FireworkKit.Catalogue)
+		local Racks = require(libraries.FireworkKit.Racks)
+		local Document = require(libraries.FireworkShow.Document)
+		local Session = require(libraries.FireworkShow.Session)
+		local Starter = require(libraries.FireworkShow.Starter)
+		local Tracks = require(libraries.FireworkShow.Tracks)
+		local stock = {
+			Work = function(id) return Catalogue.Get(id) ~= nil end,
+			Rack = function(id) return Racks.Get(id) ~= nil end,
+			Track = function(id) return Tracks.Get(id) ~= nil end,
+		}
+
+		-- The datasheet: a number, a name and a price for each, and numbers that can be true.
+		assert(#Catalogue.Entries >= 44, "the catalogue shrank")
+		for _, entry in Catalogue.Entries do
+			assert(Catalogue.Get(entry.Id) == entry and entry.Name ~= "" and entry.Cost > 0, entry.Id)
+			assert(entry.Lift >= 0 and entry.Burn > 0 and entry.High > 0, entry.Id .. " has no size")
+			assert(table.find(Catalogue.Kinds, entry.Kind) ~= nil, entry.Id .. " is of no kind")
+		end
+
+		-- What an editor holds is only ever made of what it was sent.
+		local held = nil
+		local session
+		local function send(old, new)
+			for _, change in Document.Changes(old, new) do
+				held = Document.Merge(held, change)
+			end
+		end
+		local first = Starter.Show(stock, Catalogue.Get, false)
+		send(nil, first)
+		session = Session.New(stock, Catalogue.Get, first, send)
+		local function same(what)
+			assert(Document.ToText(held) == Document.ToText(session.Show), what .. ": the editor has another show")
+		end
+		same("at first")
+		local begun = Document.ToText(first)
+		assert(Document.Count(first) > 90 and #first.Places == 9)
+
+		local place = first.Places[2].Id
+		local ok, _, made = session.Do({ Op = "Add", Cues = {
+			{ Time = 3, Work = "FW-201", Place = place, Lean = 12 },
+			{ Time = 4, Work = "FW-216", Place = place },
+		} })
+		assert(ok and #made == 2)
+		same("added")
+		-- All of them stop where the first has to, so they stay a second apart.
+		assert(session.Do({ Op = "Move", Ids = made, By = -10, Up = 1 }))
+		local a, b = session.Show.Cues[made[1]], session.Show.Cues[made[2]]
+		assert(a.Time == 0 and b.Time == 1 and a.Place == first.Places[3].Id and a.Lean == 12)
+		assert(session.Do({ Op = "Set", Ids = { made[1] }, Work = "FW-401", Near = -200 }))
+		assert(session.Show.Cues[made[1]].Work == "FW-401" and session.Show.Cues[made[1]].Near == -Document.STEEPEST)
+		same("changed")
+
+		-- Nonsense is refused whole and leaves everything as it was.
+		local before = session.Show
+		for _, op in {
+			{ Op = "Add", Cues = { { Time = 1, Work = "FW-201", Place = place }, { Time = 1, Work = "FW-999", Place = place } } },
+			{ Op = "Add", Cues = { { Time = 0 / 0, Work = "FW-201", Place = place } } },
+			{ Op = "Set", Ids = made, Place = 9999 },
+			{ Op = "Remove", Ids = { 9999 } },
+			{ Op = "AddPlace", X = 0, Z = 0, Turn = 0, Rack = "Cannon", Name = "A" },
+			{ Op = "Cost", Work = "FW-999", Cost = 1 },
+			{ Op = "Nothing" },
+			{ Op = "Text", Part = 2, Of = 3, Text = "cue" },
+		} do
+			assert(not session.Do(op), op.Op .. " was taken")
+			assert(session.Show == before, op.Op .. " changed the show")
+		end
+
+		-- A rack goes with all that is in it, and comes back with it.
+		local count = Document.Count(session.Show)
+		assert(session.Do({ Op = "RemovePlace", Id = first.Places[3].Id }))
+		assert(#session.Show.Places == 8 and Document.Count(session.Show) < count - 1)
+		same("a rack less")
+		assert(session.Do({ Op = "Undo" }))
+		assert(session.Show == before)
+		same("a rack again")
+		assert(session.Do({ Op = "Cost", Work = "FW-201", Cost = 12.5 }))
+		assert(session.Do({ Op = "Head", Name = "Harbour, late", Seconds = 5, Bpm = 1000 }))
+		assert(session.Show.Seconds > 80 and session.Show.Bpm == 300 and session.Show.Name == "Harbour  late")
+
+		-- Text in pieces is the same show again.
+		local text = Document.ToText(session.Show)
+		assert(session.Do({ Op = "New" }) and Document.Count(session.Show) == 0)
+		local PIECE = 1000
+		local of = math.ceil(#text / PIECE)
+		for part = 1, of do
+			local taken, why = session.Do({ Op = "Text", Part = part, Of = of, Text = string.sub(text, (part - 1) * PIECE + 1, part * PIECE) })
+			assert(taken, why)
+		end
+		assert(Document.ToText(session.Show) == text, "the text changed on its way")
+		same("read")
+		local broken, why = Document.FromText("show,A,60,,1,120,0\nrack,L,0,0,0,Fan5\nshell,1,FW-201,1,0,0", stock)
+		assert(broken == nil and string.find(why, "line 3") ~= nil, why)
+
+		-- A large edit in several messages is one step.
+		for _ = 1, 3 do
+			assert(session.Do({ Op = "Add", Group = "g", Cues = { { Time = 2, Work = "FW-101", Place = session.Show.Places[1].Id } } }))
+		end
+		assert(session.Do({ Op = "Undo" }) and Document.ToText(session.Show) == text)
+		while session.CanUndo() do
+			session.Do({ Op = "Undo" })
+		end
+		assert(Document.ToText(session.Show) == begun, "undo does not go all the way back")
+		same("undone")
+
+		assert(session.Do({ Op = "Save" }))
+		assert(table.find(session.Names(), first.Name) ~= nil)
+		assert(session.Do({ Op = "New" }) and session.Do({ Op = "Load", Name = first.Name }))
+		assert(Document.ToText(session.Show) == begun, "the store gave back another show")
+	)lua");
+	INFO(field.Runtime->LastError());
+	CHECK(ran);
 }

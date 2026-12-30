@@ -92,7 +92,7 @@ end
 local function Fountain(name: string, tint: { number }, high: number, seconds: number, over: any?): Preset
 	local PUFF = 0.05
 	local star = Peony(
-		7,
+		13,
 		{ high * 0.7, high },
 		{ 0.7, 1.25 },
 		tint,
@@ -100,13 +100,14 @@ local function Fountain(name: string, tint: { number }, high: number, seconds: n
 			Cone = 9,
 			Drag = 0.7,
 			Gravity = 9,
-			Size = 0.2,
-			Light = 2.4,
-			Glow = 0.25,
-			GlowSize = 5,
+			Size = 0.1,
+			SizeOver = { { 0, 0.26 }, { 1, 0.16 } },
+			Light = 0.002,
+			Spark = With(SPARK, { Rate = 22, Life = { 0.08, 0.2 }, Size = { 0.05, 0.09 }, Wander = 0.2, Light = 0.03, Tints = Hue(tint) }),
+			Glow = 0,
 			Jitter = 0,
 			Again = { math.floor(seconds / PUFF) - 1, PUFF },
-			Lamps = Riding(70, tint, 70, 0.4, 0.3),
+			Lamps = Riding(130, tint, 40, 0.4, 0.3),
 		}, over or {})
 	)
 	return {
@@ -281,7 +282,7 @@ Assortment.SilverMine = Mine("Silver Mine", {
 Assortment.CrackleMine = Mine("Crackle Mine", { Fan(LEMON, 46, { Pops = { { Burst = Presets.Crackle, Every = 2 } } }) }, LEMON)
 
 Assortment.SilverFountain = Fountain("Silver Fountain", SNOW, 17, 9)
-Assortment.GoldFountain = Fountain("Gold Fountain", AMBER, 14, 12, { Pops = { { Burst = Presets.Glitter, Every = 12 } } })
+Assortment.GoldFountain = Fountain("Gold Fountain", AMBER, 14, 12, { Pops = { { Burst = Presets.Glitter, Every = 26, Scale = 0.3 } } })
 Assortment.Candle = Cake("Candle 8 Shot", 8, 0.75, 0, SEA, Small("Puff", SCARLET))
 Assortment.Cake = Cake("Cake 25 Shot Fan", 25, 0.32, 19, LEMON, Small("Puff", VIOLET, LEMON))
 

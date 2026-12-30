@@ -39,11 +39,16 @@ function Session.New(stock: Document.Stock, look: (id: string) -> any, first: Sh
 		self.Show = show
 		changed(old, show)
 	end
-	local function Step(show: Show)
-		table.insert(undo, self.Show)
-		if #undo > STEPS then
-			table.remove(undo, 1)
+	-- A large edit comes in several messages with one name for all of them, and is one step.
+	local grouped: any = nil
+	local function Step(show: Show, group: any)
+		if group == nil or group ~= grouped then
+			table.insert(undo, self.Show)
+			if #undo > STEPS then
+				table.remove(undo, 1)
+			end
 		end
+		grouped = group
 		table.clear(redo)
 		Become(show)
 	end
@@ -75,13 +80,14 @@ function Session.New(stock: Document.Stock, look: (id: string) -> any, first: Sh
 				return false, if kind == "Undo" then "nothing to undo" else "nothing to redo", {}
 			end
 			table.insert(to, self.Show)
+			grouped = nil
 			Become(show)
 			return true, nil, {}
 		elseif kind == "New" then
-			Step(Starter.Empty(stock))
+			Step(Starter.Empty(stock), nil)
 			return true, "a new show", {}
 		elseif kind == "Demo" then
-			Step(Starter.Show(stock, look, false))
+			Step(Starter.Show(stock, look, false), nil)
 			return true, "the demo's own show", {}
 		elseif kind == "Save" then
 			local ok, why = Save()
@@ -95,7 +101,7 @@ function Session.New(stock: Document.Stock, look: (id: string) -> any, first: Sh
 			if show == nil then
 				return false, why, {}
 			end
-			Step(show)
+			Step(show, nil)
 			return true, `opened {show.Name}`, {}
 		elseif kind == "Text" then
 			-- The text of a whole show, `Part` of `Of`.
@@ -118,14 +124,14 @@ function Session.New(stock: Document.Stock, look: (id: string) -> any, first: Sh
 			if show == nil then
 				return false, why, {}
 			end
-			Step(show)
+			Step(show, nil)
 			return true, `read {show.Name}`, {}
 		end
 		local show, why, made = Document.Apply(self.Show, stock, op)
 		if show == nil then
 			return false, why, made
 		end
-		Step(show)
+		Step(show, op.Group)
 		return true, nil, made
 	end
 
