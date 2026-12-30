@@ -136,11 +136,12 @@ namespace engine::imagegraph {
 				execution.Extents[index] = extent;
 			}
 			execution.Order = detail::LiveOrder(plan, targets, execution.Extents);
-			execution.LiveBytes = detail::LiveBytes(plan, execution.Order, execution.Extents);
-			if (execution.LiveBytes > Limits::MaximumLiveBytes)
+			const uint64_t live = detail::LiveBytes(plan, execution.Order, execution.Extents);
+			if (live > std::min<uint64_t>(Limits::MaximumLiveBytes, SIZE_MAX))
 				return AdmissionFailure(
 					diagnostic, document->Nodes[execution.Target].Id, "live image budget exceeded"
 				);
+			execution.LiveBytes = size_t(live);
 			out = std::move(execution);
 			diagnostic = {};
 			return true;

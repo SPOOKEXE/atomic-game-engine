@@ -96,7 +96,7 @@ namespace engine::imagegraph::detail {
 	// at each node the input whose subtree peaks highest above what it leaves runs first.
 	inline std::vector<size_t>
 	LiveOrder(const Plan &plan, std::span<const size_t> targets, const std::vector<ImageExtent> &extents) {
-		std::vector<size_t> peak(extents.size());
+		std::vector<uint64_t> peak(extents.size());
 		std::vector<uint8_t> needed(extents.size());
 		std::vector<std::vector<size_t>> inputs(extents.size());
 		for (const size_t target : targets)
@@ -111,7 +111,7 @@ namespace engine::imagegraph::detail {
 			std::stable_sort(inputs[node].begin(), inputs[node].end(), [&](size_t a, size_t b) {
 				return peak[a] - extents[a].Bytes > peak[b] - extents[b].Bytes;
 			});
-			size_t held = 0;
+			uint64_t held = 0;
 			for (const size_t input : inputs[node]) {
 				peak[node] = std::max(peak[node], held + peak[input]);
 				held += extents[input].Bytes;
@@ -140,10 +140,10 @@ namespace engine::imagegraph::detail {
 		return readers;
 	}
 	// Peak bytes when `order` runs and each image is freed after its last reader.
-	inline size_t
+	inline uint64_t
 	LiveBytes(const Plan &plan, const std::vector<size_t> &order, const std::vector<ImageExtent> &extents) {
 		std::vector<uint32_t> readers = Readers(plan, order);
-		size_t live = 0, peak = 0;
+		uint64_t live = 0, peak = 0;
 		for (const size_t node : order) {
 			live += extents[node].Bytes;
 			peak = std::max(peak, live);

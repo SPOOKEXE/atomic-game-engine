@@ -41,8 +41,9 @@ namespace engine::imagegraph {
 		// Largest pixel storage a cache keeps across evaluations.
 		static constexpr size_t MaximumRetainedBytes = size_t(1024) * 1024 * 1024;
 		// Largest pixel storage live at once in one evaluation, freeing each image after
-		// its last reader. Wide intermediates count eight bytes per pixel.
-		static constexpr size_t MaximumLiveBytes = size_t(8192) * 1024 * 1024;
+		// its last reader. Wide intermediates count eight bytes per pixel. More than a browser
+		// page can address, so it is 64 bits wide everywhere.
+		static constexpr uint64_t MaximumLiveBytes = uint64_t(8192) * 1024 * 1024;
 		// The same for a graph a game runs, whose author the player did not choose.
 		static constexpr size_t MaximumRuntimeLiveBytes = size_t(1024) * 1024 * 1024;
 		// Largest total pixel work for one selected output: 1024 passes over an
