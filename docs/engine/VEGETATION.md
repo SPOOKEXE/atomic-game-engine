@@ -245,7 +245,7 @@ What differs from flat ground:
 - `Temperature`, `Moisture`, their variation, `LapseRate`, `ClimateScale` and
   `WaterLevel` do nothing. The planet has a climate and a sea of its own.
 - The limit of 48 species is for one place. A whole planet may have more.
-- Nothing grows in the sea, in a lake, where somebody dug or heaped up the ground, or
+- Nothing grows in the sea, in a lake, in the bed of a river, where somebody dug or heaped up the ground, or
   where it is painted. An edit takes the plants on it and moves no other.
 - The slope towards the equator is the warm one.
 - Trees of one kind stand together in groves some 200 metres wide, so a wood seen from

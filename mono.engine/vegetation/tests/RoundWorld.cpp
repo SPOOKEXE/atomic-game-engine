@@ -14,6 +14,10 @@
 #include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/planets/PlanetBiomes.hpp>
 #include <engine/scene/planets/PlanetFaces.hpp>
+#include <engine/scene/planets/PlanetGround.hpp>
+#include <engine/scene/planets/PlanetBake.hpp>
+#include <engine/scene/planets/PlanetMap.hpp>
+#include <engine/scene/planets/PlanetRivers.hpp>
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/testing/Suite.hpp>
@@ -490,6 +494,66 @@ TEST_CASE("nothing of a planet grows in its sea or where somebody dug, and diggi
 		REQUIRE(trees.contains(key));
 }
 
+TEST_CASE("no tree of a planet stands in a river, and the woods go on to its banks") {
+	scene::TerrainPlanet planet = Ball::Bare();
+	planet.Seed = 7;
+	planet.Relief = 5'000.0f;
+	planet.HasSea = true;
+	scene::PlanetBakeOptions options;
+	options.Side = 128, options.Samples = 4'000;
+	const auto land = scene::PlanetGround::Make(planet, scene::BakePlanet(planet, options));
+	const scene::PlanetRivers *const rivers = land->AllRivers();
+	REQUIRE(rivers != nullptr);
+	scene::PlanetSet set;
+	set.Bodies[0].Planet = planet, set.Count = 1;
+	Ball ball(Ball::Near(), planet);
+	GeneratedGround ground{{}, ball.Ground()};
+	ground.Smooth->Round = scene::RoundGround::Make(set, std::span(&land, 1));
+	const RoundCells cells(ground.Smooth->Round);
+	const PlanetSpecies species = PlanetSpeciesOf(ball.World, Ball::Near());
+	const PlacementSettings settings;
+	const auto demands = DemandOf(species.Recipes, settings.Density, false);
+
+	constexpr int SHIFT = 2;
+	size_t places = 0, deep = 0, wrong = 0, beside = 0;
+	for (const scene::PlanetRivers::Node &node : rivers->Nodes()) {
+		if (places >= 24) break;
+		if (node.Width < 12.0f || node.Level < 20.0f || land->LakeAt(node.Way).Share > 0.0f) continue;
+		const scene::PlanetClimate climate = land->ClimateAt(node.Way, node.Level);
+		if (climate.Temperature < 12.0f || climate.Moisture < 0.6f) continue;
+		++places;
+		const scene::PlanetFacePlace place = scene::PlanetFaceAt(node.Way);
+		const double side = double(cells.Side({}) >> SHIFT);
+		const ChunkKey key{int64_t(place.Across * side), int64_t(place.Down * side), int32_t(place.Face)};
+		RoundSoil soil(ground, cells, settings.Zero, true);
+		std::vector<PlantInstance> plants;
+		float altitude = 0.0f;
+		PlaceRoundPlants(
+			species.Recipes, species.Biomes, settings, soil, demands, key, SHIFT, plants, altitude, false
+		);
+		for (int z = 0; z < 24; ++z)
+			for (int x = 0; x < 24; ++x) {
+				scene::PlanetRiver river;
+				const PlanetPlace way = cells.WayIn(key, SHIFT, (x + 0.5) / 24.0, (z + 0.5) / 24.0);
+				deep += land->RiverAt(way, 0.0, river) && river.Away < -0.2 * river.Half ? 1 : 0;
+			}
+		for (const PlantInstance &plant : plants) {
+			if (plant.Layer != Stratum::Canopy) continue;
+			const PlanetPlace way = Unit({plant.Position.X, plant.Position.Y, plant.Position.Z});
+			scene::PlanetRiver river;
+			if (!land->RiverAt(way, 25.0, river)) continue;
+			// A tree is put on ground that is even over some metres, and so it may be a little off.
+			const bool wet = river.Away < -0.5 && land->HeightAt(way) < river.Surface - 0.1;
+			(wet ? wrong : beside) += 1;
+		}
+	}
+	INFO(places << " places, " << deep << " points in water, " << wrong << " trees there, " << beside << " beside");
+	CHECK(places > 8);
+	CHECK(deep > 500);
+	CHECK(wrong == 0);
+	CHECK(beside > 100);
+}
+
 TEST_CASE("far trees of a planet are the ones whose trunks stand near by") {
 	VegetationLayer layer = Ball::Near();
 	layer.FarDistance = 420.0f;
@@ -927,6 +991,35 @@ TEST_CASE("the far pictures of a biome and its neighbours have room, invented or
 			}
 		}
 	}
+
+	// A newcomer leaves no wider gap from crown to crown than the trees of its biome do, so a closed roof
+	// stays closed, and only what stands one by one is rare enough to.
+	const std::array<uint32_t, 4> many{4, 7, 21, 101};
+	const auto loosest = [&](const PlanetSpecies &grown, size_t planet, size_t biome) {
+		std::pair<float, float> gap{0.0f, 0.0f};
+		for (size_t index = 0; index < grown.Recipes.size(); ++index) {
+			const SpeciesRecipe &recipe = grown.Recipes[index];
+			const uint32_t row = grown.On(planet)[index];
+			if (row == NO_BIOME || (row >> biome & 1) == 0 || recipe.Layer != Stratum::Canopy) continue;
+			gap.first = std::max(gap.first, recipe.Spacing / recipe.Spread);
+			if (recipe.Spacing >= GIANT_SPACING) gap.second = std::max(gap.second, recipe.Abundance);
+		}
+		return gap;
+	};
+	layer.Invented = 0.0f;
+	const PlanetSpecies native = PlanetSpeciesOf(ball.World, layer, many);
+	layer.Invented = 1.0f;
+	const PlanetSpecies strange = PlanetSpeciesOf(ball.World, layer, many);
+	for (size_t planet = 0; planet < many.size(); ++planet)
+		for (size_t biome = 0; biome < scene::PLANET_BIOMES; ++biome) {
+			const std::string_view name = scene::PlanetBiomeTable()[biome].Name;
+			if (!name.contains("Forest")) continue;
+			CAPTURE(name, many[planet]);
+			const auto [gap, common] = loosest(strange, planet, biome);
+			const auto [most, rare] = loosest(native, planet, biome);
+			CHECK(gap <= most * 1.05f);
+			CHECK(common <= rare);
+		}
 
 	// Whoever asks for fewer gets a wood as old, with a young tree and a grown one in it.
 	SpeciesRecipe tree;

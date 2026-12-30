@@ -3,6 +3,7 @@
 #include "Seeds.hpp"
 
 #include <engine/core/Profiling.hpp>
+#include <engine/scene/planets/PlanetRivers.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -80,6 +81,8 @@ namespace engine::vegetation {
 		std::array<const Corner *, 4> Climate{};
 		// The heights that were asked for. The others are no numbers.
 		std::vector<double> Heights;
+		// Whether a river may run through it.
+		bool Watered = false;
 	};
 
 	RoundSoil::RoundSoil(
@@ -165,6 +168,13 @@ namespace engine::vegetation {
 				axis *= square.Body->Radius;
 			square.Climate[corner] = &CornerAt(key, across, down);
 		}
+		PlanetPlace middle{};
+		for (size_t axis = 0; axis < 3; ++axis)
+			middle[axis] = square.Feet[0][axis] + square.Feet[3][axis];
+		// Its sides need not be square, so a little more than half the way between two corners.
+		const double reach = 0.75 * std::sqrt(SquaredBetween(square.Feet[0], square.Feet[3]));
+		scene::PlanetRiver river;
+		square.Watered = square.Body->Land->RiverAt(Unit(middle), reach, river);
 		square.Heights.assign(
 			static_cast<size_t>((steps + 1) * (steps + 1)), std::numeric_limits<double>::quiet_NaN()
 		);
@@ -218,6 +228,11 @@ namespace engine::vegetation {
 		site.Climate.Moisture = static_cast<float>(even(&Corner::Moisture));
 		site.Climate.Rock = static_cast<float>(even(&Corner::Rock));
 		site.OverWater = static_cast<float>(height - even(&Corner::Water));
+		// The corners are too far apart for a river. Its banks are land like any other, and in its bed
+		// nothing takes root: `Spread` leaves out what is so deep.
+		if (scene::PlanetRiver river;
+			square.Watered && square.Body->Land->RiverAt(way, 0.0, river) && river.Away < 0.0)
+			site.OverWater = static_cast<float>(-DRY);
 		site.Hollow = static_cast<float>(even(&Corner::Hollow));
 	}
 
