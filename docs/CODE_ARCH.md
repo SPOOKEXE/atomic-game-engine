@@ -61,7 +61,7 @@ outside `mono.engine/`; `mono.cdn` is a program-band entry the `server` links.
 
 | Tool | What it is | In the graph |
 |---|---|---|
-| `architecture` | `CheckTargetGraph.cmake` and `expected_graph.json`, read by `just test-architecture`; `WriteModulePages.cmake` | script, not a target |
+| `architecture` | `CheckTargetGraph.cmake` and `expected_graph.json`, read by `just test-architecture` | script, not a target |
 | `sourcecheck` | the source-text architecture rules (§11) | yes, links nothing |
 | `testrunner` | the selective test runner, library and main | yes |
 | `assetc` | the asset compiler: bakes sources into a content store | yes |
@@ -170,7 +170,7 @@ checks it.
 | 2 | `graphcore` `parallel` `wormhole` | shared | shared dependency compilation, jobs, threads, processes, ipc, wormhole lensing |
 | 1 | `core` | shared | platform and values |
 
-The current graph has 69 module entries: 50 layered entries and 19 entries in
+The current graph has 70 module entries: 50 layered entries and 20 entries in
 the program band.
 
 **`testing` is L3 and linked by no program.** It owns scenario observations
@@ -185,9 +185,9 @@ sit above both adapters. Nothing but the program band links either module, so
 the move cost two `layer` fields and no edge - which is what §4's "a layer is a
 ceiling, not a slot" is for.
 
-Above L13 are 19 **program-band entries**: `apidump`, `assetc`, `buildoverlap`,
-`cachemiss`, `cdn`, `client`, `deadcode`, `docgen`, `launcher`, `linecount`,
-`loadtest`, `scriptcheck`, `server`, `shadercheck`, `smellscan`, `sourcecheck`,
+Above L13 are 20 **program-band entries**: `apidump`, `assetc`, `buildoverlap`,
+`cachemiss`, `cdn`, `client`, `deadcode`, `docgen`, `installer`, `launcher`,
+`linecount`, `loadtest`, `scriptcheck`, `server`, `shadercheck`, `smellscan`, `sourcecheck`,
 `studio`, `testrunner`, and `unified_tests`. These have no layer,
 and that absence is itself checked: **nothing that has a layer may link
 something that has not.** A program-band entry is the thing that links modules

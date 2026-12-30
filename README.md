@@ -28,7 +28,7 @@ Project Start Date: **1st August 2026**
 - **Node Systems:** Integrated node systems for graph-based operational work. Works like Blueprints.
 - **Multi-Deployment:** Play singleplayer, LAN, Peer2Peer and online. The architecture supports them all.
 - **Sandboxed:** You download the engine then play any game.
-- **Multi-Platform:** Windows, Linux, MacOS, Android, IOS and VR.
+- **Multi-Platform:** Windows, Linux and macOS, with an early browser client. Android, iOS and VR are planned.
 - **Permissive License:** You can do a lot of things with this engine, with attribution of course.
 
 ## Demos
