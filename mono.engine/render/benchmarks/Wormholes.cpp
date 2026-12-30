@@ -188,7 +188,7 @@ BENCH("wormhole lens and cubes | 4 mixed mouths", 1) {
 
 	render::OverlayImage overlay;
 	const core::Name lensPass("wormholes");
-	const core::Name cubePass("wormholes.cubes");
+	const core::Name cubePass("wormholes.cubes"), farPass("wormholes.far");
 	double lensMilliseconds = 0.0;
 	double cubeMilliseconds = 0.0;
 	uint32_t lensSamples = 0;
@@ -207,7 +207,7 @@ BENCH("wormhole lens and cubes | 4 mixed mouths", 1) {
 				lensMilliseconds += milliseconds;
 				++lensSamples;
 			}
-			if (const double milliseconds = times.Gpu(cubePass); milliseconds > 0.0) {
+			if (const double milliseconds = times.Gpu(cubePass) + times.Gpu(farPass); milliseconds > 0.0) {
 				cubeMilliseconds += milliseconds;
 				++cubeSamples;
 			}

@@ -53,7 +53,7 @@ namespace {
 		return values.empty() ? 0.0 : *std::ranges::max_element(values);
 	}
 
-	constexpr std::array<const char *, 8> PASSES{
+	constexpr std::array<const char *, 9> PASSES{
 		"shadow",
 		"gbuffer",
 		"foliage",
@@ -61,7 +61,8 @@ namespace {
 		"shadow.far",
 		"shadow.middle",
 		"surface-capture",
-		"wormholes.cubes"
+		"wormholes.cubes",
+		"wormholes.far"
 	};
 
 	// What some frames took, in milliseconds.
