@@ -7459,6 +7459,7 @@ export type AffordanceInteractionResult = "interacted" | "unknown_affordance" | 
 -- What `VegetationService` takes and answers. `docs/engine/VEGETATION.md` lists
 -- a recipe's fields.
 export type VegetationRecipe = { [string]: any }
+export type VegetationInventOptions = { Seed: number?, Number: number?, Strangeness: number? }
 export type VegetationPlantOptions = { Seed: number?, Age: number?, Season: number?, CFrame: CFrame?,
 	Collide: boolean? }
 export type VegetationMeshOptions = { Seed: number?, Age: number?, Season: number?, Level: number? }
@@ -7755,6 +7756,9 @@ declare extern type VegetationService with
 	-- The species of each built-in biome, by the biome's name.
 	function GetBiomes(self): { [string]: { string } }
 	function GetRecipe(self, species: string): VegetationRecipe
+	-- Makes up a species for a biome, the same for the same options on every machine.
+	-- Stores nothing: pass the recipe to `SetRecipe` under its `Name`.
+	function InventRecipe(self, biome: string, options: VegetationInventOptions?): VegetationRecipe
 	-- Fields left out keep what the species has now. A new name makes a species.
 	function SetRecipe(self, species: string, recipe: VegetationRecipe): Instance
 

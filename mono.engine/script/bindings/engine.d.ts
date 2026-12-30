@@ -6960,6 +6960,7 @@ type AffordanceInteractionResult = "interacted" | "unknown_affordance" | "no_cha
 // What `VegetationService` takes and answers. `docs/engine/VEGETATION.md` lists
 // a recipe's fields.
 type VegetationRecipe = Record<string, unknown>;
+interface VegetationInventOptions { Seed?: number; Number?: number; Strangeness?: number; }
 interface VegetationPlantOptions { Seed?: number; Age?: number; Season?: number; CFrame?: CFrame;
 	Collide?: boolean; }
 interface VegetationMeshOptions { Seed?: number; Age?: number; Season?: number; Level?: number; }
@@ -7237,6 +7238,7 @@ declare interface VegetationService {
 	GetSpecies(): string[];
 	GetBiomes(): Record<string, string[]>;
 	GetRecipe(species: string): VegetationRecipe;
+	InventRecipe(biome: string, options?: VegetationInventOptions): VegetationRecipe;
 	SetRecipe(species: string, recipe: VegetationRecipe): Instance;
 
 	CreatePlant(species: string, options?: VegetationPlantOptions): Model;

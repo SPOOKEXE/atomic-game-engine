@@ -6154,6 +6154,7 @@
 				{"kind":"method","name":"GetStats","parameters":[{"name":"layer","type":"Instance"}],"returns":"VegetationStats"},
 				{"kind":"method","name":"GetTrample","parameters":[{"name":"position","type":"Vector3"}],"returns":"number"},
 				{"kind":"method","name":"Harvest","parameters":[{"name":"position","type":"Vector3"},{"name":"radius","type":"number"},{"name":"layer","type":"Instance?"},{"name":"options","type":"VegetationQueryOptions?"}],"returns":"{VegetationPlant}"},
+				{"kind":"method","name":"InventRecipe","parameters":[{"name":"biome","type":"string"},{"name":"options","type":"VegetationInventOptions?"}],"returns":"VegetationRecipe"},
 				{"kind":"event","name":"LayerGrown","type":"VegetationLayerSignal","parameters":[{"name":"grown","type":"{ Layer: Instance }"}]},
 				{"kind":"event","name":"PlantsCleared","type":"VegetationAreaSignal","parameters":[{"name":"area","type":"VegetationArea"}]},
 				{"kind":"event","name":"PlantsRestored","type":"VegetationAreaSignal","parameters":[{"name":"area","type":"VegetationArea"}]},
@@ -10527,6 +10528,14 @@
 				{"name":"Slope","type":"number"},
 				{"name":"Temperature","type":"number"},
 				{"name":"WaterDistance","type":"number"}
+			]
+		},
+		{
+			"name": "VegetationInventOptions",
+			"fields": [
+				{"name":"Number","type":"number?"},
+				{"name":"Seed","type":"number?"},
+				{"name":"Strangeness","type":"number?"}
 			]
 		},
 		{
