@@ -30,6 +30,9 @@ namespace engine::render {
 		static_assert(SIDE == ProbeRays::SIDE);
 
 		constexpr uint32_t DISTANCE_SAMPLES = 64;
+		// What a way that met something, and one that met the back of it, has in blue. As `PROBE_BACK`
+		// of path-trace.comp.
+		constexpr uint32_t BACK = 1024;
 		// Milliseconds one call should take.
 		constexpr double MOST_WAIT = 30.0;
 		constexpr uint32_t MOST_RESTARTS = 16;
@@ -110,9 +113,8 @@ namespace engine::render {
 	)
 		: Frame(frame), Grid(scene::ProbeGridOf(probes.Size, probes.Spacing)), Settings(settings) {
 		Settings.Samples = std::clamp(Settings.Samples, 1u, MAXIMUM_REFERENCE_SAMPLES);
-		// Past the farthest corner of the cells it stands at, a probe is not asked how far it sees. No
-		// further, or the mean of a way that half misses a wall says that it sees through the wall.
-		Farthest = std::min(1.05f * Grid.Spacing.Magnitude(), MOST_DISTANCE);
+		// Past the farthest corner of the cells it stands at, a probe is not asked how far it sees.
+		Farthest = std::min(1.5f * Grid.Spacing.Magnitude(), MOST_DISTANCE);
 	}
 
 	float ProbeBake::Progress() const {
@@ -164,7 +166,7 @@ namespace engine::render {
 			Step = 1;
 			return State;
 		}
-		Baked = ProbePictureFrom(Grid.Total(), picture.Across, found, Distances, BuriedProbes);
+		Baked = ProbePictureFrom(Grid.Total(), picture.Across, found, Distances, Farthest, BuriedProbes);
 		State = ProbeBakePhase::Done;
 		return State;
 	}
@@ -244,6 +246,7 @@ namespace engine::render {
 		uint32_t row,
 		const std::vector<float> &light,
 		const std::vector<float> &distances,
+		float farthest,
 		uint32_t &buried
 	) {
 		const ProbePicture layout = ProbePictureOf(probes);
@@ -263,8 +266,14 @@ namespace engine::render {
 					(size_t(probe / row * SIDE + way / SIDE) * row * SIDE + probe % row * SIDE + way % SIDE) *
 					4;
 				given[way] = {light[pixel], light[pixel + 1], light[pixel + 2]};
-				measured[way] = {distances[pixel], distances[pixel + 1], 0.0f, 1.0f};
-				backs += distances[pixel + 2] / float(WAYS);
+				// The mean of the ways that met something. One that went by the edge of a wall would
+				// make the wall seem further off, and the probe light what is behind it.
+				const auto met = uint32_t(std::lround(distances[pixel + 2] * float(DISTANCE_SAMPLES)));
+				const float hits = float(met % BACK) / float(DISTANCE_SAMPLES);
+				measured[way] =
+					hits > 0.0f ? glm::vec4(distances[pixel] / hits, distances[pixel + 1] / hits, 0.0f, 1.0f)
+								: glm::vec4(farthest, farthest * farthest, 0.0f, 1.0f);
+				backs += float(met / BACK) / float(DISTANCE_SAMPLES * WAYS);
 			}
 			const bool inside = backs > MOST_BACKS;
 			buried += inside ? 1 : 0;

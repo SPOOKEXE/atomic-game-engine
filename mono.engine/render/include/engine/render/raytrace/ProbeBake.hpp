@@ -109,12 +109,14 @@ namespace engine::render {
 	// The picture of probes from what they saw: for each a tile of 8 by 8 ways as `TraceProbes`
 	// lays them out, `row` tiles a row, with the light in one and the distances in the other.
 	//
+	// @param farthest The distance a way has that met nothing.
 	// @param buried How many are taken to stand inside of something.
 	assets::TextureData ProbePictureFrom(
 		uint32_t probes,
 		uint32_t row,
 		const std::vector<float> &light,
 		const std::vector<float> &distances,
+		float farthest,
 		uint32_t &buried
 	);
 }

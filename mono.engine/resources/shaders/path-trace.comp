@@ -8,7 +8,8 @@
 //
 // With `trace.Probes` set each tile is all that one probe has round it, as an octahedron with
 // its middle up. With `trace.Forward.w` above nought as well a probe measures: r is the distance
-// to the first surface, no more than that, g its square and b one where that shows its back.
+// to the first surface nearer than that, g its square and b `PROBE_HIT`, and `PROBE_BACK` more where
+// it shows its back. A way that meets nothing adds nothing.
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -35,6 +36,9 @@ vec3 Path(uvec2 pixel) {
 
 const uint PROBE_MASK = RAY_BOUNCE | RAY_BOUNCE_BLENDED | RAY_BOUNCE_HAZE | RAY_GROUND;
 
+// As ProbeBake.cpp. Whole numbers far enough apart that a sum of them says how many there were of each.
+const float PROBE_HIT = 1.0, PROBE_BACK = 1024.0;
+
 vec3 FromProbe(uvec2 pixel) {
 	uvec2 tile = pixel / 8u;
 	uint probe = tile.y * trace.Probes.w + tile.x;
@@ -58,10 +62,10 @@ vec3 FromProbe(uvec2 pixel) {
 		if (!TraceScene(origin, direction, from, trace.Forward.w, PROBE_MASK & ~(RAY_BOUNCE_BLENDED | RAY_BOUNCE_HAZE), false, hit)) break;
 		Surface surface = SurfaceAt(hit, origin, direction);
 		if (surface.Opacity * (1.0 - surface.Passing) >= 0.5)
-			return vec3(hit.Distance, hit.Distance * hit.Distance, (surface.Flags & RAY_LEAVING) != 0u ? 1.0 : 0.0);
+			return vec3(hit.Distance, hit.Distance * hit.Distance, (surface.Flags & RAY_LEAVING) != 0u ? PROBE_HIT + PROBE_BACK : PROBE_HIT);
 		from = hit.Distance * 1.00001 + 1e-5;
 	}
-	return vec3(trace.Forward.w, trace.Forward.w * trace.Forward.w, 0.0);
+	return vec3(0.0);
 }
 
 void main() {
