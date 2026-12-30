@@ -1241,6 +1241,7 @@ TEST_CASE(
 	scene.Rows[1].HalfExtent = {12, 4, 1};
 	scene.Rows[1].Tint = {.9f, .1f, .05f};
 	const ecs::Entity river = scene.Add(scene::WaterShape::River, {1, 1, 1});
+	std::vector<ecs::Entity> points;
 	for (const Vector3 &place :
 		 {Vector3{0, 9.01f, -40},
 		  Vector3{0, 9, -20},
@@ -1253,6 +1254,7 @@ TEST_CASE(
 		shape->Width = 10;
 		shape->Depth = 0.4f;
 		REQUIRE(scene.Store.SetParent(point, river));
+		points.push_back(point);
 	}
 	const auto look = [&](const Vector3 &eye, const Vector3 &at, float foam, const char *name) {
 		scene.Seen.CameraFrame = core::CFrame::LookAt(eye, at);
@@ -1297,6 +1299,18 @@ TEST_CASE(
 	}
 	CAPTURE(thinnest);
 	CHECK(thinnest > 15.0);
+
+	// A thin sheet is white from the edge on, where the rock of the lip stirs all of it.
+	for (const ecs::Entity point : points)
+		scene.Store.GetMutable<scene::WaterPoint>(point)->Depth = 0.08f;
+	const test::CapturedImage film = look(eye, middle, 1.0f, "thin fall"),
+							  bare = look(eye, middle, 0.0f, "thin fall without foam");
+	// The first hand under the edge.
+	const double thin = MeanOf(film, .42, .312, .58, .318).Blue - MeanOf(bare, .42, .312, .58, .318).Blue;
+	CAPTURE(thin);
+	CHECK(thin > lip + 30.0);
+	for (const ecs::Entity point : points)
+		scene.Store.GetMutable<scene::WaterPoint>(point)->Depth = 0.4f;
 
 	// Rock right behind it, at the same height as the water in front of it, does not make a
 	// thin film of the sheet.

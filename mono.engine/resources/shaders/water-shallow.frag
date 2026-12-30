@@ -84,7 +84,7 @@ void main() {
 					 fresnel +
 				 sunlight * SunGlitter(normal, eye, toSun, lit,
 								WaterRoughness(0.0, footprint, stirred, ripples * ripples));
-	vec4 foam = WaterFoam(world, 0.0, vec4(body.Row.Flow.xyz, 0.0), vec4(0.0), WaterSheet(0.0, 0.0, 0.0, 0.0, 0.0, 1.0),
+	vec4 foam = WaterFoam(world, 0.0, vec4(body.Row.Flow.xyz, 0.0), vec4(0.0), WaterSheet(0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0),
 		lies, over, vec3(0.0), footprint, depth, 0.0, sunlight, toSun);
 	float haze = WaterHaze(distance_);
 	light = mix(light, foam.rgb, foam.a) * (1.0 - haze);

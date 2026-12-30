@@ -34,7 +34,8 @@ local TOP = 8
 -- The falls as `source/fall/make.py` has them: the angle on the wall, half the width of the notch, how much lower
 -- than the shelf it leaves, how deep and fast the water comes
 -- and its way below the edge as metres out from the wall, height over the pool and, where it is not the depth it left
--- the edge with, its depth. A step ends thin just over the pool, or it would take on the depth of its landing on the
+-- the edge with, its depth. Over a ledge the way goes down, or whoever stands below it would see the water there
+-- edge-on, as a cut between two falls. A step ends thin just over the pool, or it would take on the depth of its landing on the
 -- way down and fall as one clear pane.
 type Fall = { At: number, Half: number, Low: number, Depth: number, Speed: number, Way: { { number } } }
 -- One point of the middle line of a river.
@@ -47,11 +48,11 @@ local FREE = { { 2.4, 0.1 }, { 6, 0.09 }, { 11, 0.085 }, { 16, 0.08 } }
 local THIN = { { 1.5, 0.1 }, { 4, 0.09 }, { 8, 0.085 }, { 11, 0.08 } }
 local FALLS: { Fall } = {
 	{ At = -61, Half = 0.8, Low = 1.5, Depth = 0.1, Speed = 1.2, Way = FREE },
-	{ At = -37, Half = 1.3, Low = 1.2, Depth = 0.1, Speed = 1.4, Way = { { 1.2, 3.65 }, { 2.05, 3.55, 0.05 }, { 2.75, 0.9, 0.05 }, { 2.95, 0.1 }, { 6.5, 0.09 }, { 11, 0.085 }, { 16, 0.08 } } },
+	{ At = -37, Half = 1.3, Low = 1.2, Depth = 0.1, Speed = 1.4, Way = { { 1.2, 3.95 }, { 2.05, 3.55, 0.05 }, { 2.75, 0.9, 0.05 }, { 2.95, 0.1 }, { 6.5, 0.09 }, { 11, 0.085 }, { 16, 0.08 } } },
 	{ At = -21, Half = 0.4, Low = 0.1, Depth = 0.07, Speed = 0.8, Way = THIN },
 	{ At = 4, Half = 2.9, Low = 0, Depth = 0.12, Speed = 1.6, Way = FREE },
 	{ At = 27, Half = 0.45, Low = 0.8, Depth = 0.07, Speed = 0.8, Way = THIN },
-	{ At = 49, Half = 1.4, Low = 0.3, Depth = 0.09, Speed = 1.1, Way = { { 1.3, 5.2 }, { 2.4, 5.1, 0.05 }, { 3.3, 2.6, 0.05 }, { 4.5, 2.5, 0.05 }, { 5.2, 0.9, 0.05 }, { 5.4, 0.1 }, { 8, 0.09 }, { 12, 0.085 }, { 16, 0.08 } } },
+	{ At = 49, Half = 1.4, Low = 0.3, Depth = 0.09, Speed = 1.1, Way = { { 1.3, 5.6 }, { 2.4, 5.1, 0.05 }, { 3.3, 3, 0.05 }, { 4.5, 2.5, 0.05 }, { 5.2, 0.9, 0.05 }, { 5.4, 0.1 }, { 8, 0.09 }, { 12, 0.085 }, { 16, 0.08 } } },
 }
 -- The water on the shelf that feeds them.
 local SHELF = { Middle = Vector3.new(0, 0, -24), Half = Vector2.new(17, 6.5) }

@@ -329,6 +329,9 @@ struct WaterSheet {
 	float White;
 	// How much of the view behind it is covered.
 	float Cover;
+	// How white a thin sheet is stirred from the edge of its fall to where it has run off the ledge
+	// it struck. Much water bends over an edge clear.
+	float Stirred;
 };
 
 // @param channel The fall's place in its river, as `water-surface.vert` hands it over.
@@ -336,16 +339,23 @@ struct WaterSheet {
 // @param bank 0 at the sides of the river, 1 well inside.
 // @param height The height of the surface at rest there.
 // @param pixel Metres a pixel is wide there.
-WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank, float height, float pixel) {
-	WaterSheet sheet = WaterSheet(0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+// @param width Metres across the river, as `water-surface.vert` hands it over.
+WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank, float height, float pixel, float width) {
+	WaterSheet sheet = WaterSheet(0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0);
 	if (int(body.Row.Extent.w) != WATER_RIVER) return sheet;
 	// Its strands reach the water one by one, in no line.
 	float ragged = 0.5 * (StrandNoise(vec2(channel.y * 6.0, view.Row.Eye.w * 4.0), 4096.0, 204u).x - 0.5);
 	sheet.Share = 1.0 - smoothstep(0.35, 0.75, normal.y + ragged * smoothstep(0.5, 1.5, channel.z));
 	// Over the lip it bends down as clear as it came, before it is a sheet.
 	sheet.Bent = channel.z > 0.0 ? 1.0 - smoothstep(0.75, 0.98, normal.y) : 0.0;
-	if (max(sheet.Share, sheet.Bent) <= 0.0) return sheet;
 	float speed = length(flow.xyz), fallen = max(channel.z, 0.0);
+	if (fallen > 0.0) {
+		// By the middle of the stream, for at its sides every river is thin and slow.
+		float side = min(abs(2.0 * channel.y / max(abs(width), 1e-3)), 0.98);
+		float most = speed * depth / ((1.0 - side * side) * (1.0 - 0.7 * side * side));
+		sheet.Stirred = smoothstep(0.1, 0.6, channel.w) * (1.0 - smoothstep(0.1, 0.24, most));
+	}
+	if (max(sheet.Share, sheet.Bent) <= 0.0) return sheet;
 	float falling = sqrt(speed * speed + 19.62 * fallen);
 	// What goes over the edge in a second, for each metre of it. An edge of rock is no weir:
 	// where it is high little goes over and where it is low much, more so the shallower the river
@@ -405,9 +415,8 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank
 		froth = landed * whole * ends;
 		dense += 5.0 * froth;
 	}
-	// A thin sheet is white from the edge on, for the rock of the lip stirs all of it. Much water bends over it clear.
-	float stirred = smoothstep(0.1, 0.6, channel.w) * (1.0 - smoothstep(0.25, 0.6, speed * depth)) * (1.0 - smoothstep(1.5, 4.0, fallen));
-	sheet.White = max(sheet.White, max(froth, stirred * smoothstep(0.1, 0.5, strands)));
+	float stirred = sheet.Stirred * (1.0 - smoothstep(1.5, 4.0, fallen));
+	sheet.White = max(sheet.White, max(froth, stirred * smoothstep(0.2, 0.7, strands)));
 	sheet.Strands = mix(sheet.Strands, 0.62 + 0.38 * sheet.Strands, froth);
 	// Over the lip it is still whole water, and at its foot there is nothing but froth.
 	sheet.Cover = mix(1.0, 1.0 - exp(-dense), max(sheet.Share, sheet.Bent * landed));
@@ -555,6 +564,13 @@ vec4 WaterFoam(
 						  ? CarriedDown(vec3(channel.xy, 0.0), length(flow.xyz))
 						  : Carried(streak, vec2(length(flow.xyz) * 0.35, 0.0), 1.5);
 		foam = max(foam, FoamOver(clamp(breaks, 0.0, 1.0), grain));
+		// Nor is it clear on a ledge between two falls, which would cut them apart. It boils there.
+		if (sheet.Stirred > 0.0) {
+			vec3 boils = vec3(channel.y * 2.6, channel.x * 2.6 - view.Row.Eye.w * 1.5, view.Row.Eye.w * 0.5);
+			float lumps = 0.6 * LookNoise(boils) + 0.4 * LookNoise(boils * 2.9);
+			foam = max(foam, sheet.Stirred * smoothstep(0.6, 1.0, channel.w) * smoothstep(0.1, 0.4, lumps) * min(body.Row.Absorption.a, 1.0));
+			white *= mix(1.0, 0.6 + 0.55 * smoothstep(0.25, 0.7, lumps), sheet.Stirred * (1.0 - sheet.Share));
+		}
 		// It comes down as white in all places, and is a rapid with calm ones only from there on.
 		float falls = max(sheet.Share, sheet.Bent);
 		foam = mix(foam, sheet.White * min(body.Row.Absorption.a, 1.0) * mix(riffle, 1.0, falls), falls);
