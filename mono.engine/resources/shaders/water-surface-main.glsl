@@ -276,8 +276,10 @@ vec3 Reflected(vec3 from, vec3 mirror, float distance, float spread, vec3 toSun,
 #ifdef WATER_ROUND_RIVER
 	// Seen from above it mirrors little, and one ray does.
 	float second = 0.5 * smoothstep(0.05, 0.1, mirrorShare);
+	// The lower one stops at the horizon: turned back up from under it, it would pass over the bank that far water mirrors.
+	float apart = 3.2 * second * spread, lower = min(apart, max(dot(mirror, mirrorsUp), 0.0));
 	for (int index = 0; index < (second > 0.0 ? 2 : 1); index++) {
-		vec3 ray = normalize(mirror + mirrorsUp * ((index == 0 ? -1.6 : 1.6) * 2.0 * second * spread));
+		vec3 ray = normalize(mirror + mirrorsUp * (index == 0 ? -lower : apart));
 		vec4 met = vec4(0.0);
 		float weight = index == 0 ? 1.0 - second : second;
 		total += ReflectedAlong(from, ray, distance, toSun, shade, met) * weight;
