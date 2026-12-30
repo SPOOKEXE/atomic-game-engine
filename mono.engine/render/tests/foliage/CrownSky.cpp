@@ -342,6 +342,33 @@ TEST_CASE(
 	}
 }
 
+TEST_CASE("the shade under crowns stands still while the eye goes by", "[render][foliage][gpu][planet]") {
+	for (const float radius : {0.0f, 1'000'000.0f, 2'000.0f}) {
+		Wood wood(240, 240, 12, [](const core::Vector3 &at) { return at.X < 0.0f; });
+		wood.Stand(radius > 0.0f ? glm::angleAxis(1.0f, glm::vec3(1, 0, 0)) : glm::quat(1, 0, 0, 0), radius);
+		wood.View.Camera.FieldOfViewRadians = 0.12f;
+		const core::Vector3 spot{2.0f, 0.0f, 0.0f};
+		double last = 0.0, most = 0.0;
+		uint32_t maps = 0;
+		// Past it on the open side, over two or three steps of the map.
+		for (float along = -44.0f; along <= 44.0f; along += 4.0f) {
+			wood.LookFrom({26.0f, 14.0f, along}, spot);
+			if (last == 0.0) wood.Settle(0.6f);
+			wood.Draw();
+			maps += wood.Plants().Counts().CrownDraws;
+			const HdrImage image = wood.Capture("image-export");
+			const double light = LightAt(image, {120, 120});
+			REQUIRE(light > 0.02);
+			if (last > 0.0) most = std::max(most, std::abs(light / last - 1.0));
+			last = light;
+		}
+		INFO("radius " << radius << ": " << maps << " draws of the map, from step to step at most " << most);
+		CHECK(maps >= 2);
+		// A step moves the widest texels against the ground, in a flat world too.
+		CHECK(most < 0.05);
+	}
+}
+
 TEST_CASE("the map of crowns is drawn when something in it changed", "[render][foliage][gpu]") {
 	Wood wood(320, 180, 8, Everywhere);
 	const auto look = [&](float x) {
