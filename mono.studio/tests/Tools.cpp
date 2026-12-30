@@ -141,6 +141,13 @@ namespace studio {
 		static void DrawPalette(Editor &editor) {
 			editor.DrawPalette();
 		}
+		// Whether the settings of the client are still open after they were drawn once.
+		static bool ClientSettingsStayOpen(Editor &editor) {
+			ImGui::NewFrame();
+			editor.DrawClientSettings();
+			ImGui::Render();
+			return editor.ShowClientSettings;
+		}
 		static bool PaletteOpen(const Editor &editor) {
 			return editor.ShowPalette;
 		}
@@ -9567,6 +9574,15 @@ TEST_CASE("play and run from a client view act on the scene it shows", "[studio]
 	SECTION("Play stops the shown scene") {
 		studio::ToolsProbe::RunOperator(editor, studio::Action::Play);
 		CHECK(editor.ModeOf(world) == studio::RunMode::Edit);
+	}
+	SECTION("Client Settings open and close") {
+		studio::ToolsProbe::RunOperator(editor, studio::Action::ClientSettings);
+		CHECK(studio::ToolsProbe::ClientSettingsStayOpen(editor));
+		const ImGuiWindow *window = ImGui::FindWindowByName("Client Settings");
+		REQUIRE(window != nullptr);
+		CHECK(window->Active);
+		studio::ToolsProbe::RunOperator(editor, studio::Action::ClientSettings);
+		CHECK_FALSE(studio::ToolsProbe::ClientSettingsStayOpen(editor));
 	}
 	editor.EndAllRuns();
 }

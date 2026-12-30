@@ -2951,7 +2951,8 @@ namespace studio {
 			return;
 		}
 
-		const WorldId playing = ViewportWorld(FocusedViewport);
+		// The run belongs to the scene, so a client's view asks after the scene it plays.
+		const WorldId playing = RunScope();
 		if (ModeOf(playing) != RunMode::Play) {
 			ShowClientSettings = false;
 			return;
