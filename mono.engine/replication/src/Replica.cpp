@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Attributes.hpp>
@@ -385,6 +386,7 @@ namespace engine::replication {
 		// bytes as one coming down, and the only difference is whether the
 		// sender was allowed to say it. Authority entity values are accepted;
 		// resource values must also respect the reliable channel's accepted tick.
+		ENGINE_DELTA("replication.replica.values.apply");
 		bool posesWhole = true;
 		if (!ExpandPoses(delta, revision, posesWhole)) {
 			Stats_.Malformed++;
@@ -722,6 +724,7 @@ namespace engine::replication {
 			Stats_.Stale++;
 			return ApplyStatus::Stale;
 		}
+		ENGINE_DELTA("replication.replica.structure.apply");
 		if (!structure.Created.empty() && !structure.Destroyed.empty()) {
 			const std::unordered_set<ecs::Entity> created(structure.Created.begin(), structure.Created.end());
 			if (std::ranges::any_of(structure.Destroyed, [&](ecs::Entity entity) {

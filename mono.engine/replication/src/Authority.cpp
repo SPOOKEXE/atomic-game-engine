@@ -1,6 +1,7 @@
 #include "RowHash.hpp"
 
 #include <engine/core/Clock.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -883,6 +884,7 @@ namespace engine::replication {
 			 (!survey.GatheredLocal && survey.GatheredRows == carried &&
 			  survey.GatheredClasses == classWrites && !store.ComponentMutationEscaped(classes))))
 			return;
+		ENGINE_DELTA("replication.bearing.tables.gather");
 		survey.TableCount = 0;
 		for (BearingTable &table : survey.Tables) {
 			table.PresentIds.clear();
@@ -1212,6 +1214,7 @@ namespace engine::replication {
 
 	void Authority::GatherRows(ecs::Store &store, std::span<Authority *const> shared) {
 		ENGINE_PROFILE_CAT("Authority::GatherRows", core::ProfileCategory::Network);
+		ENGINE_DELTA("replication.rows.gather");
 
 		// **Written once where the clients are published on workers anyway.** A
 		// codec has to stand a worker there already, and with that many clients a
@@ -1604,6 +1607,16 @@ namespace engine::replication {
 	}
 
 	void Authority::ReportSignatures() {
+		// Every row whose bytes were hashed to find those that moved. A component that somebody holds
+		// a pointer to is hashed whole each time.
+		if (core::DeltaProfile::IsEnabled() && !ResignWork.empty()) {
+			size_t rows = 0, moved = 0;
+			for (const size_t slot : ResignWork) {
+				rows += Signatures[slot].Hashes.size();
+				moved += Signatures[slot].Changed.size();
+			}
+			ENGINE_DELTA_ROWS("replication.rows.sign", rows, moved);
+		}
 		static const core::LogCategory rowTrace("replication-row");
 		if (rowTrace.Enabled(core::LogLevel::Trace)) {
 			for (const size_t slot : ResignWork) {
@@ -1732,6 +1745,7 @@ namespace engine::replication {
 		// the thread that owns it. Writing and compressing the copy takes most of
 		// the time and touches nothing else.
 		ENGINE_PROFILE_CAT("Authority::CopyImage", core::ProfileCategory::Network);
+		ENGINE_DELTA("replication.images.copy");
 		Image image;
 		image.Entities.assign(entities.begin(), entities.end());
 		if (resourceOwners.has_value())
@@ -1861,6 +1875,7 @@ namespace engine::replication {
 	void Authority::PackImages(ImageSet &images) const {
 		if (images.Made.empty()) return;
 		ENGINE_PROFILE_CAT("Authority::PackImages", core::ProfileCategory::Network);
+		ENGINE_DELTA("replication.images.pack");
 		const parallel::Jobs::Itemised itemised;
 		parallel::Jobs::For(
 			images.Made.size(),
@@ -2057,6 +2072,7 @@ namespace engine::replication {
 	// this each tick until its snapshot lands.
 	void Authority::RetainStreamingChanges(const ecs::Store &store, Client &client, uint64_t tick) {
 		ENGINE_PROFILE_CAT("Authority::RetainStreaming", core::ProfileCategory::Network);
+		ENGINE_DELTA("replication.joining.changes.retain");
 		client.Unconfirmed.resize(Components.size());
 
 		// `StructureVisible` is `Known` in order, for as long as nothing has

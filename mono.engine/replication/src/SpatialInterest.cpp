@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/replication/SpatialInterest.hpp>
 
@@ -259,6 +260,7 @@ namespace engine::replication {
 	void SpatialInterest::Freeze(uint64_t tick) {
 		ENGINE_PROFILE_CAT("SpatialInterest::Freeze", core::ProfileCategory::Network);
 		Counted = {};
+		ENGINE_DELTA("replication.interest.cells.freeze");
 		Counted.OccupiedCells = Index.Size();
 		for (auto &[slot, client] : Clients) {
 			client.Seen.resize(Cells.size(), 0);
