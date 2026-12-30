@@ -173,11 +173,12 @@ namespace engine::vegetation {
 			  {&R::ForkWays, {2.6f, 4.4f}},
 			  {&R::Flatness, {0.1f, 0.7f}}}}
 		};
+		// A bare stem longer than its crown is deep looks like a ball on a stick.
 		constexpr Habit PILLAR{
 			"Meranti",
 			{0.7f, 1.0f},
-			{0.18f, 0.27f},
-			{{{&R::BareStem, {0.46f, 0.64f}}, {&R::RootHeight, {0.05f, 0.12f}}, {&R::ForkWays, {2.0f, 4.4f}}}}
+			{0.25f, 0.36f},
+			{{{&R::BareStem, {0.28f, 0.44f}}, {&R::RootHeight, {0.05f, 0.12f}}, {&R::ForkWays, {2.0f, 4.4f}}}}
 		};
 		constexpr Habit STILTS{
 			"Mangrove",
@@ -695,6 +696,13 @@ namespace engine::vegetation {
 				from.LeafCount * std::clamp(fuller, 0.6f, 1.5f) / (finer * finer), 900.0f, 7000.0f
 			);
 			recipe.LeafLength = from.LeafLength * std::clamp(std::sqrt(outline / fuller), 0.5f, 1.5f) * finer;
+			// A spray of needles is a twig. On a low tree one as long as an arm makes a yucca of it.
+			const float longest = 0.03f + 0.05f * recipe.Height;
+			if (recipe.Leaf == LeafShape::Needle && recipe.LeafLength > longest) {
+				const float shorter = recipe.LeafLength / longest;
+				recipe.LeafCount = std::min(recipe.LeafCount * shorter * shorter, 7000.0f);
+				recipe.LeafLength = longest;
+			}
 			if (recipe.BranchCount == from.BranchCount) recipe.BranchCount *= random.Range(0.85f, 1.2f);
 		} else {
 			recipe.LeafLength =
