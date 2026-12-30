@@ -1,6 +1,7 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Clock.hpp>
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/WorkerLanes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/testing/Suite.hpp>
@@ -278,11 +279,14 @@ TEST_CASE("parallel endpoint exchange reports each physics worker stage once", "
 	CHECK(countPhysics(parallel) == 4);
 	bool measuredExchangeWorlds = false;
 	for (size_t index = 0; index < parallel.Names.size(); ++index) {
-		if (parallel.Names[index] != "exchange worlds (pinned workers)") continue;
+		if (parallel.Names[index] != "jobs.assigned") continue;
 		bool sourceReported = false;
 		bool destinationReported = false;
 		for (size_t child = index + 1; child < parallel.Names.size(); child++) {
-			if (parallel.Parents[child] != index || !parallel.Reported[child]) continue;
+			const uint32_t lane = parallel.Parents[child];
+			if (lane >= child || !core::IsWorkerLane(parallel.Names[lane]) ||
+				parallel.Parents[lane] != index || !parallel.Reported[child])
+				continue;
 			sourceReported |= parallel.Names[child] == "phase-source";
 			destinationReported |= parallel.Names[child] == "phase-destination";
 		}

@@ -4,6 +4,7 @@
 #include <engine/core/FrameWindow.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Metrics.hpp>
+#include <engine/core/WorkerLanes.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -70,6 +71,8 @@ namespace engine::core {
 		// Where the next reported child of each span is placed.
 		std::vector<float> ChildEnds;
 		std::vector<float> ChildMilliseconds;
+		// Which spans `MarkLaneSpans` says have a place of their own.
+		std::vector<uint8_t> InLane;
 		float Milliseconds = 0.0f;
 		float UnmarkedMilliseconds = 0.0f;
 		float Categories[static_cast<size_t>(ProfileCategory::Count)] = {};
@@ -345,7 +348,7 @@ namespace engine::core {
 		// innermost long scope closes first, so it gets the wait and not its parents.
 		void NoteCoreWait(FrameRecord &record, size_t index) {
 			const FrameSpan &scope = record.Spans[index];
-			if (scope.Milliseconds < CORE_WAIT_SCOPE_MILLISECONDS || tracing != nullptr ||
+			if (scope.Milliseconds < CORE_WAIT_SCOPE_MILLISECONDS ||
 				!coreWaitsRecorded.load(std::memory_order_relaxed))
 				return;
 			const uint64_t waited = CoreWaitNanoseconds();
@@ -1128,10 +1131,12 @@ namespace engine::core {
 			PlaceCoreWaits(record);
 
 			// Reported worker spans are reconstructed after their join, so place them
-			// after the preceding direct child in the logical CPU tree. Device samples
+			// after the preceding direct child in the logical CPU tree. Those of a
+			// worker's lane have the time they ran at and keep it. Device samples
 			// have duration but no CPU start; keep them on their own time axis and do
 			// not let them move later CPU reports.
 			record.ChildEnds.assign(spans.size(), 0.0f);
+			MarkLaneSpans(spans, record.InLane);
 			// The direct children a span's self time excludes. Spans are in open
 			// order, so one pass reaches every child after its parent.
 			record.ChildMilliseconds.assign(spans.size(), 0.0f);
@@ -1148,7 +1153,7 @@ namespace engine::core {
 					const FrameSpan &parent = spans[span.Parent];
 					float &childEnd = record.ChildEnds[span.Parent];
 					childEnd = std::max(childEnd, parent.StartMilliseconds);
-					if (span.Reported) {
+					if (span.Reported && record.InLane[index] == 0) {
 						span.StartMilliseconds = childEnd;
 					}
 					childEnd = std::max(childEnd, span.StartMilliseconds + span.Milliseconds);
@@ -1991,11 +1996,15 @@ namespace engine::core {
 		StartNanoseconds = Clock::Nanoseconds();
 		if (trace.Data->Spans.empty()) trace.Data->StartNanoseconds = StartNanoseconds;
 		tracing = trace.Data.get();
+		if (coreWaitsRecorded.load(std::memory_order_relaxed)) tracing->CoreWaitSeen = CoreWaitNanoseconds();
 		Active = true;
 	}
 
 	FrameGraph::TraceRecording::~TraceRecording() {
 		if (!Active) return;
+		// Here, because the frame that takes the trace knows its spans by other numbers.
+		PlaceCoreWaits(*tracing);
+		tracing->CoreWaits.clear();
 		tracing = nullptr;
 		tracedNanoseconds += Clock::Nanoseconds() - StartNanoseconds;
 	}
@@ -2032,7 +2041,7 @@ namespace engine::core {
 			}
 			// Asked before both spans are marked reported, which would lose that
 			// this one had already come from a third thread.
-			if (!root && !CountsInParent(span, part.Spans[span.Parent])) span.Concurrent = true;
+			if (root ? span.Reported : !CountsInParent(span, part.Spans[span.Parent])) span.Concurrent = true;
 			if (!root) record.Spans[at].Summary = true;
 			span.Parent = at;
 			span.Depth += record.Depth;
@@ -2044,5 +2053,44 @@ namespace engine::core {
 		record.OwnerDropped += part.OwnerDropped;
 		// Kept whole rather than emptied, because the spans view its names.
 		record.Spliced.push_back(std::move(trace.Data));
+	}
+
+	// --- worker lanes ------------------------------------------------------------
+
+	namespace {
+		// Lanes past the last name share it. No pool here pins that many workers.
+		constexpr unsigned LANE_NAMES = 256;
+
+		std::string_view LaneName(unsigned worker) {
+			static const std::vector<std::string> names = [] {
+				std::vector<std::string> made;
+				made.reserve(LANE_NAMES);
+				for (unsigned index = 0; index < LANE_NAMES; index++)
+					made.push_back(std::string(WORKER_LANE_SPAN) + std::to_string(index));
+				return made;
+			}();
+			return names[std::min(worker, LANE_NAMES - 1)];
+		}
+	}
+
+	void SpliceLane(unsigned worker, uint64_t started, uint64_t ended, FrameGraph::Trace &trace) {
+		if (!FrameGraph::RecordsOnThisThread()) {
+			trace.Clear();
+			return;
+		}
+		FrameRecord &record = *Recorder();
+		const size_t lane = record.Spans.size();
+		{
+			const FrameGraph::ReportedScope scope(
+				LaneName(worker), ProfileCategory::Engine, MillisecondsBetween(started, ended)
+			);
+			FrameGraph::Splice(trace);
+		}
+		// The trace counts from its own start, which is the lane's.
+		const float from = MillisecondsBetween(record.StartNanoseconds, started);
+		for (size_t index = lane; index < record.Spans.size(); index++) {
+			FrameSpan &span = record.Spans[index];
+			span.StartMilliseconds = index == lane ? from : from + span.StartMilliseconds;
+		}
 	}
 }

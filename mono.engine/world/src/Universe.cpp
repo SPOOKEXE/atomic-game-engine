@@ -1,4 +1,5 @@
 #include "BusRouter.hpp"
+#include "ProfiledWorld.hpp"
 
 #include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
@@ -24,27 +25,6 @@ namespace engine::world {
 	}
 
 	Universe::~Universe() = default;
-
-	// The batch's bar is the *sum* across workers, so it exceeds the wall time of
-	// the scope around it whenever more than one of them ran: it says how much
-	// work there was, and the scope says how long it took. The spans are reported,
-	// so the two are never subtracted from each other.
-	void Universe::SpliceWorkerTraces(std::string_view batch, std::span<const float> milliseconds) {
-		if (!core::FrameGraph::IsEnabled()) return;
-		core::FrameGraph::ReportedScope workers(
-			batch, core::ProfileCategory::ECS, parallel::Jobs::LastBatch().BusyMilliseconds
-		);
-		for (size_t at = 0; at < ActiveList.size(); at++) {
-			World &world = *ActiveList[at];
-			// A world no work reached this time is left out.
-			if (world.Profile.IsEmpty() && milliseconds[at] < 0.01f) continue;
-			const std::string_view name = world.Name().Text();
-			core::FrameGraph::ReportedScope scope(
-				name.empty() ? std::string_view("world") : name, core::ProfileCategory::ECS, milliseconds[at]
-			);
-			core::FrameGraph::Splice(world.Profile);
-		}
-	}
 
 	bool Universe::IsOnDriverThread() const {
 		return std::this_thread::get_id() == Driver;
@@ -1355,13 +1335,9 @@ namespace engine::world {
 		// --- 3. the only parallel step ---
 		Ticking = true;
 
-		// **The flag is read here as well as inside `Jobs::ForWorkers`, and one is not
-		// enough.** Forcing the dispatch inline would already put every world on
-		// this thread - but this branch would still report an aggregate
-		// `worlds (pinned workers)` bar *beside* the real spans that are now being
-		// kept, and the flame graph would count the tick twice. A measurement
-		// instrument that makes the picture wrong in a new way is worse than no
-		// instrument, so the shape goes serial with the execution.
+		// The flag is read here as well as inside `Jobs::ForWorkers`, so that the graph
+		// calls worlds that are forced onto this thread by the name for that.
+		//
 		// **And a universe of one world ticks here rather than on a lane, which
 		// is a performance decision rather than a tidiness one.**
 		//
@@ -1405,17 +1381,10 @@ namespace engine::world {
 				for (size_t at = begin; at < end; at++) {
 					const size_t index = order[at];
 					World &world = *ActiveList[index];
-					const core::FrameGraph::TraceRecording recording(world.Profile);
+					const core::FrameGraph::Scope named(ProfiledName(world), core::ProfileCategory::ECS);
 					world.Tick(OwedList[index]);
 				}
 			});
-
-			WorkerMilliseconds.assign(ActiveList.size(), 0.0f);
-			for (size_t at = 0; at < ActiveList.size(); at++) {
-				if (OwedList[at] > 0)
-					WorkerMilliseconds[at] = ActiveList[at]->Statistics().LastTickMilliseconds;
-			}
-			SpliceWorkerTraces("worlds (pinned workers)", WorkerMilliseconds);
 		} else {
 			const bool serialRequested =
 				Settings_.Mode == ExecutionMode::WorldSerial || parallel::ForceSerialCompute();
@@ -1588,6 +1557,9 @@ namespace engine::world {
 			parallel::Jobs::ForWorkers(PresentationLanes, [this, &collect](size_t begin, size_t end) {
 				for (size_t index = begin; index < end; index++) {
 					const Presentation &request = PresentationRequests[index];
+					const core::FrameGraph::Scope named(
+						ProfiledName(*PresentationList[index]), core::ProfileCategory::ECS
+					);
 					PresentationList[index]->Present(request.FrameSeconds, request.Alpha);
 					if (collect) collect(request.World, PresentationList[index]->Storage());
 				}

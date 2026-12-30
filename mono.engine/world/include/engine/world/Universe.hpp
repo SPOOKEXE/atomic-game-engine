@@ -1086,9 +1086,6 @@ namespace engine::world {
 		};
 		bool ExchangeUsesWorkers(ExchangeWork work) const;
 		void DispatchExchangeWorlds(ExchangeWork work, const std::function<void(size_t)> &body);
-		// Puts what each active world recorded on its worker into this frame's graph,
-		// under one bar named `batch`. Call after the join.
-		void SpliceWorkerTraces(std::string_view batch, std::span<const float> milliseconds);
 		// A costly simulation stage must not send cheap exchange bookkeeping to
 		// the pool. Retain joined body cost separately for each dispatch stage.
 		std::array<float, static_cast<size_t>(ExchangeWork::Count)> ExchangeWorkMilliseconds{};
@@ -1224,8 +1221,6 @@ namespace engine::world {
 		// list is walked every frame and most frames it is nearly the same.
 		std::vector<World *> ActiveList;
 		std::vector<int> OwedList;
-		// Each active world's last tick, for its worker bar.
-		std::vector<float> WorkerMilliseconds;
 		std::vector<unsigned> ActiveLanes;
 		std::vector<unsigned> DispatchLanes;
 

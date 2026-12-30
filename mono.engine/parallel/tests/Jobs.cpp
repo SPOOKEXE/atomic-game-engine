@@ -4,6 +4,7 @@
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Paths.hpp>
+#include <engine/core/WorkerLanes.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Process.hpp>
 #include <engine/parallel/ProcessChannel.hpp>
@@ -259,19 +260,20 @@ TEST_CASE("assigned profiling reports task owners rather than the whole pool", "
 	CHECK(visits.load() == 2);
 	CHECK(Jobs::LastBatch().Participants == 2);
 
-	unsigned workerReports = 0;
-	unsigned bodyReports = 0;
+	unsigned lanes = 0;
 	unsigned emptyReports = 0;
 	bool joinIdle = false;
 	for (const auto &span : engine::core::FrameGraph::Spans()) {
-		if (span.Name == "jobs.assigned.worker") workerReports++;
-		if (span.Name == "jobs.assigned.body") bodyReports++;
+		if (engine::core::IsWorkerLane(span.Name)) {
+			CHECK(span.Reported);
+			CHECK(engine::core::FrameGraph::Spans()[span.Parent].Name == "jobs.assigned");
+			lanes++;
+		}
 		if (span.Name == "jobs.assigned.empty workers") emptyReports++;
 		if (span.Name == "jobs.join.assigned")
 			joinIdle = span.Category == engine::core::ProfileCategory::Idle;
 	}
-	CHECK(workerReports == 2);
-	CHECK(bodyReports == 2);
+	CHECK(lanes == 2);
 	CHECK(joinIdle);
 	const auto after = engine::core::Metrics::Get("jobs.assigned.empty_workers");
 	REQUIRE(after.has_value());
@@ -341,7 +343,7 @@ TEST_CASE("helpers' time is filed under the work that dispatched it", "[jobs][pr
 	CHECK(helpers == 1);
 }
 
-TEST_CASE("work a trace recorded is not reported again as a worker's body", "[jobs][profiling]") {
+TEST_CASE("what an assigned worker recorded is in its lane under the join", "[jobs][profiling]") {
 	using engine::core::FrameGraph;
 	using engine::core::ProfileCategory;
 	Pool pool{2};
@@ -358,21 +360,32 @@ TEST_CASE("work a trace recorded is not reported again as a worker's body", "[jo
 		}
 	} collecting;
 
-	FrameGraph::Trace trace;
-	const unsigned assignments[]{0};
+	const unsigned assignments[]{0, 0};
 	FrameGraph::BeginFrame();
 	Jobs::ForWorkers(assignments, [&](size_t, size_t) {
-		const FrameGraph::TraceRecording recording(trace);
 		const FrameGraph::Scope scope("tick", ProfileCategory::Cloth);
 		std::this_thread::sleep_for(std::chrono::milliseconds(20));
 	});
-	CHECK(Jobs::LastBatch().BusyMilliseconds >= 20.0f);
-	FrameGraph::Splice(trace);
+	CHECK(Jobs::LastBatch().BusyMilliseconds >= 40.0f);
 	FrameGraph::EndFrame();
 
-	CHECK(FrameGraph::CategoryMilliseconds(ProfileCategory::Cloth) >= 20.0f);
-	for (const auto &span : FrameGraph::Spans())
-		if (span.Name == "jobs.assigned.body") CHECK(span.Milliseconds < 20.0f);
+	CHECK(FrameGraph::CategoryMilliseconds(ProfileCategory::Cloth) >= 40.0f);
+	const auto &spans = FrameGraph::Spans();
+	REQUIRE(spans.size() == 5);
+	CHECK(spans[0].Name == "jobs.assigned");
+	CHECK(spans[1].Name == "jobs.join.assigned");
+	CHECK(spans[2].Name == "worker 0");
+	CHECK(spans[2].SelfMilliseconds < 20.0f);
+	for (const size_t tick : {size_t{3}, size_t{4}}) {
+		CHECK(spans[tick].Name == "tick");
+		CHECK(spans[tick].Parent == 2);
+	}
+	// One after the other, inside the dispatch.
+	CHECK(spans[4].StartMilliseconds >= spans[3].StartMilliseconds + 20.0f);
+	CHECK(
+		spans[2].StartMilliseconds + spans[2].Milliseconds <=
+		spans[0].StartMilliseconds + spans[0].Milliseconds + 0.01f
+	);
 }
 
 TEST_CASE("private wake gates alternate range and repeated pinned mappings", "[jobs]") {

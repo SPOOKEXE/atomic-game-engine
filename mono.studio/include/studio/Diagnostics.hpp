@@ -195,7 +195,8 @@ namespace studio {
 	// where there is room for it. Self and idle time stay as they were.
 	//
 	// Call this on a display copy, before `FitReportedDiagnosticTimeline`. Reported
-	// and GPU spans are left for that to place.
+	// and GPU spans are left for that to place, but for the lanes of workers
+	// (`core::WorkerLanes.hpp`), which move with the dispatch they belong to.
 	//
 	// @param frameMilliseconds The least the whole is wide.
 	// @return How wide it is.
@@ -203,6 +204,13 @@ namespace studio {
 	float NestDiagnosticTimeline(
 		std::vector<DiagnosticSpan> &spans, float frameMilliseconds, DiagnosticTimeline timeline
 	);
+
+	// Closes up what stands inside the lanes of workers, after spans were taken out of
+	// them: each keeps its distance from its parent's start where there is room for it.
+	// The lanes themselves and everything outside them stay.
+	//
+	// @since v0.28
+	void PackWorkerLanes(std::vector<DiagnosticSpan> &spans);
 
 	// The span `Jobs::For` files its helping threads' time under.
 	inline constexpr std::string_view HELPER_SPAN = "jobs.helpers";
@@ -224,7 +232,8 @@ namespace studio {
 	// their parent, so a projected subtree cannot overlap the next measured
 	// sibling. The helpers of a parallel loop are laid under the loop itself, from
 	// where the caller began to drain it to where it stopped waiting, because that
-	// is when they ran. GPU spans remain duration-only for a separate device-time scale.
+	// is when they ran. A worker's lane has its own times and keeps them. GPU spans
+	// remain duration-only for a separate device-time scale.
 	// Call this on a display copy: the table and tooltip retain producer time.
 	void FitReportedDiagnosticTimeline(std::vector<DiagnosticSpan> &spans, float frameMilliseconds);
 
@@ -243,7 +252,8 @@ namespace studio {
 	// Parent rows stay above children. Overlapping intervals move to a sibling
 	// row without changing their measured positions or durations, so an average
 	// can show overlap without claiming the work ran in parallel. An overlap no
-	// larger than the rounding of a float moves nothing.
+	// larger than the rounding of a float moves nothing. Each worker's lane has rows of
+	// its own, below those of the lane before it.
 	//
 	// @return How many rows the graph needs.
 	uint32_t LayoutDiagnosticRows(std::span<const DiagnosticSpan> spans, std::vector<uint32_t> &rows);

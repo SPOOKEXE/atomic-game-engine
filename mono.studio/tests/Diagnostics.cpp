@@ -9,6 +9,7 @@
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/core/WorkerLanes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/examples/Scene.hpp>
@@ -398,24 +399,21 @@ TEST_CASE("the profilers keep reported work and its ancestors", "[studio][diagno
 		CHECK(captured.front().Milliseconds == prior.front().Milliseconds);
 	}
 
-	SECTION("assigned join tooltip lists each reported world once") {
+	SECTION("the tooltip of a join lists its workers, each with its worlds") {
 		const std::vector<DiagnosticSpan> spans{
-			{.Name = "tick exchange input", .Depth = 0},
+			{.Name = "jobs.assigned", .Depth = 0},
 			{.Name = "jobs.join.assigned", .Depth = 1, .Parent = 0, .Milliseconds = 8.0f},
-			{.Name = "exchange worlds (pinned workers)",
-			 .Depth = 1,
-			 .Parent = 0,
-			 .Milliseconds = 12.0f,
-			 .Reported = true},
+			{.Name = "worker 0", .Depth = 1, .Parent = 0, .Milliseconds = 7.5f, .Reported = true},
 			{.Name = "server", .Depth = 2, .Parent = 2, .Milliseconds = 7.0f, .Reported = true},
 			{.Name = "ecs.systems", .Depth = 3, .Parent = 3, .Milliseconds = 6.0f, .Reported = true},
-			{.Name = "client", .Depth = 2, .Parent = 2, .Milliseconds = 5.0f, .Reported = true},
+			{.Name = "worker 1", .Depth = 1, .Parent = 0, .Milliseconds = 5.5f, .Reported = true},
+			{.Name = "client", .Depth = 2, .Parent = 5, .Milliseconds = 5.0f, .Reported = true},
+			{.Name = "jobs.assigned", .Depth = 0},
+			{.Name = "worker 0", .Depth = 1, .Parent = 7, .Milliseconds = 1.0f, .Reported = true},
 		};
-		const auto worlds = studio::AssignedJoinWorlds(spans, 1);
-		REQUIRE(worlds.size() == 2);
-		CHECK(worlds[0].Name == "server");
-		CHECK(worlds[1].Name == "client");
-		CHECK(studio::AssignedJoinWorlds(spans, 0).empty());
+		CHECK(studio::JoinedWorkerSpans(spans, 1) == std::vector<uint32_t>{2, 3, 5, 6});
+		CHECK(studio::JoinedWorkerSpans(spans, 0).empty());
+		CHECK(studio::JoinedWorkerSpans(spans, spans.size()).empty());
 	}
 
 	SECTION("studio profiling macros submit studio ownership") {
@@ -1012,6 +1010,176 @@ TEST_CASE("reported worker trees fit inside measured wall time", "[studio][diagn
 		CHECK(spans[1].StartMilliseconds == 0.0f);
 		CHECK(spans[1].Milliseconds == 100.0f);
 	}
+}
+
+TEST_CASE("workers' lanes are drawn one below the other under the join", "[studio][diagnostics]") {
+	using engine::core::ProfileCategory;
+	using studio::DiagnosticTimeline;
+	// Two workers under one join. The second one's world waits a moment in the middle.
+	const std::vector<DiagnosticSpan> recorded{
+		{.Name = "tick", .Depth = 0, .Milliseconds = 10.0f, .SelfMilliseconds = 2.0f},
+		{.Name = "jobs.assigned", .Depth = 1, .Parent = 0, .StartMilliseconds = 1.0f, .Milliseconds = 8.0f},
+		{.Name = "jobs.join.assigned",
+		 .Depth = 2,
+		 .Parent = 1,
+		 .StartMilliseconds = 1.0f,
+		 .Milliseconds = 8.0f,
+		 .SelfMilliseconds = 8.0f,
+		 .IdleMilliseconds = 8.0f,
+		 .Category = ProfileCategory::Idle},
+		{.Name = "worker 0",
+		 .Depth = 2,
+		 .Parent = 1,
+		 .StartMilliseconds = 1.5f,
+		 .Milliseconds = 3.0f,
+		 .Reported = true,
+		 .Summary = true},
+		{.Name = "Reef",
+		 .Depth = 3,
+		 .Parent = 3,
+		 .StartMilliseconds = 1.5f,
+		 .Milliseconds = 3.0f,
+		 .SelfMilliseconds = 1.0f,
+		 .Reported = true,
+		 .Summary = true},
+		{.Name = "physics",
+		 .Depth = 4,
+		 .Parent = 4,
+		 .StartMilliseconds = 2.5f,
+		 .Milliseconds = 2.0f,
+		 .SelfMilliseconds = 2.0f,
+		 .Category = ProfileCategory::Physics,
+		 .Reported = true},
+		{.Name = "worker 1",
+		 .Depth = 2,
+		 .Parent = 1,
+		 .StartMilliseconds = 2.0f,
+		 .Milliseconds = 7.0f,
+		 .Reported = true,
+		 .Summary = true},
+		{.Name = "Fur",
+		 .Depth = 3,
+		 .Parent = 6,
+		 .StartMilliseconds = 2.0f,
+		 .Milliseconds = 7.0f,
+		 .SelfMilliseconds = 1.0f,
+		 .Reported = true,
+		 .Summary = true},
+		{.Name = "physics",
+		 .Depth = 4,
+		 .Parent = 7,
+		 .StartMilliseconds = 2.0f,
+		 .Milliseconds = 4.0f,
+		 .SelfMilliseconds = 4.0f,
+		 .Category = ProfileCategory::Physics,
+		 .Reported = true},
+		{.Name = "script",
+		 .Depth = 4,
+		 .Parent = 7,
+		 .StartMilliseconds = 7.0f,
+		 .Milliseconds = 2.0f,
+		 .SelfMilliseconds = 2.0f,
+		 .Category = ProfileCategory::Script,
+		 .Reported = true},
+	};
+	const auto checkInside = [](const std::vector<DiagnosticSpan> &spans) {
+		for (size_t index = 0; index < spans.size(); index++) {
+			INFO(spans[index].Name << " " << index);
+			if (spans[index].Parent >= index) continue;
+			const DiagnosticSpan &parent = spans[spans[index].Parent];
+			CHECK(spans[index].StartMilliseconds >= parent.StartMilliseconds - 1.0e-4f);
+			CHECK(
+				spans[index].StartMilliseconds + spans[index].Milliseconds <=
+				parent.StartMilliseconds + parent.Milliseconds + 1.0e-4f
+			);
+		}
+	};
+	// No row holds work of two workers, and the join is above them all.
+	const auto checkRows = [](const std::vector<DiagnosticSpan> &spans) {
+		std::vector<uint32_t> rows;
+		LayoutDiagnosticRows(spans, rows);
+		const auto isUnder = [&](uint32_t index, std::string_view name) {
+			for (; index < spans.size(); index = spans[index].Parent)
+				if (spans[index].Name == name) return true;
+			return false;
+		};
+		uint32_t firstDeepest = 0, secondHighest = UINT32_MAX, join = 0;
+		for (uint32_t index = 0; index < spans.size(); index++) {
+			if (isUnder(index, "worker 0")) firstDeepest = std::max(firstDeepest, rows[index]);
+			if (isUnder(index, "worker 1")) secondHighest = std::min(secondHighest, rows[index]);
+			if (spans[index].Name == "jobs.join.assigned") join = rows[index];
+		}
+		CHECK(join < firstDeepest);
+		CHECK(firstDeepest < secondHighest);
+	};
+
+	SECTION("a frame as it was recorded keeps every time") {
+		std::vector<DiagnosticSpan> spans = recorded;
+		FitReportedDiagnosticTimeline(spans, 10.0f);
+		for (size_t index = 0; index < recorded.size(); index++) {
+			INFO(recorded[index].Name);
+			CHECK(spans[index].StartMilliseconds == recorded[index].StartMilliseconds);
+			CHECK(spans[index].Milliseconds == recorded[index].Milliseconds);
+		}
+		AppendUnaccountedDiagnosticSpans(spans);
+		// The gap in the second world is found like one on the frame's own thread, and
+		// lanes do not hide what their dispatch or the join leaves open.
+		const auto gap = std::ranges::find_if(spans, [](const DiagnosticSpan &span) {
+			return span.Name == "unaccounted" && span.Parent == 7;
+		});
+		REQUIRE(gap != spans.end());
+		CHECK(gap->StartMilliseconds == 6.0f);
+		CHECK(gap->Milliseconds == 1.0f);
+		CHECK(gap->Reported);
+		checkInside(spans);
+		checkRows(spans);
+	}
+
+	SECTION("a laid out window moves the lanes with their dispatch") {
+		std::vector<DiagnosticSpan> spans = recorded;
+		// Something before the dispatch is longer in the window than in the last frame.
+		spans.insert(
+			spans.begin() + 1, DiagnosticSpan{.Name = "before", .Depth = 1, .Parent = 0, .Milliseconds = 4.0f}
+		);
+		for (size_t index = 2; index < spans.size(); index++)
+			if (spans[index].Parent > 0) spans[index].Parent++;
+		// So is the second world's script, and the join a little shorter.
+		spans[10].Milliseconds = 4.0f;
+		spans[3].Milliseconds = 7.0f;
+		const float whole = studio::NestDiagnosticTimeline(spans, 10.0f, DiagnosticTimeline::ByPlace);
+		FitReportedDiagnosticTimeline(spans, whole);
+		CHECK(spans[2].StartMilliseconds >= 4.0f);
+		CHECK(spans[4].StartMilliseconds == Catch::Approx(spans[2].StartMilliseconds + 0.5f));
+		CHECK(spans[7].StartMilliseconds == Catch::Approx(spans[2].StartMilliseconds + 1.0f));
+		CHECK(spans[7].Milliseconds == Catch::Approx(8.0f));
+		CHECK(spans[10].Milliseconds == Catch::Approx(4.0f));
+		checkInside(spans);
+		checkRows(spans);
+	}
+
+	SECTION("a category taken out closes up inside its lane alone") {
+		studio::FrameGraphDisplay display;
+		display.Spans = recorded;
+		display.FrameMilliseconds = 10.0f;
+		display.HiddenCategories = 1u << static_cast<uint32_t>(ProfileCategory::Physics);
+		studio::BuildFrameGraphDisplay(display);
+		const std::vector<DiagnosticSpan> &spans = display.DisplaySpans;
+		const auto named = [&](std::string_view name) {
+			return std::ranges::find(spans, name, &DiagnosticSpan::Name);
+		};
+		REQUIRE(named("script") != spans.end());
+		CHECK(named("Fur")->StartMilliseconds == Catch::Approx(2.0f));
+		CHECK(named("Fur")->Milliseconds == Catch::Approx(3.0f));
+		CHECK(named("script")->Milliseconds == Catch::Approx(2.0f));
+		CHECK(named("jobs.join.assigned")->Milliseconds == Catch::Approx(8.0f));
+		checkInside(spans);
+		checkRows(spans);
+	}
+
+	CHECK(
+		studio::DescribeDiagnosticSpan("worker 3", ProfileCategory::Engine, true).find("worker thread") !=
+		std::string_view::npos
+	);
 }
 
 TEST_CASE("the timeline lays CPU, GPU and overlapping rows out in their lanes", "[studio][diagnostics]") {

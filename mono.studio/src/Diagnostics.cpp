@@ -33,6 +33,7 @@
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
+#include <engine/core/WorkerLanes.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Process.hpp>
 #include <engine/render/compute/ImageGraph.hpp>
@@ -206,6 +207,10 @@ namespace studio {
 		if (name == DROPPED_SPAN) {
 			return "Time in scopes that opened inside this parent and were not recorded: too deep, or past "
 				   "the span buffer.";
+		}
+		if (reported && engine::core::IsWorkerLane(name)) {
+			return "What one worker thread did while this thread waited for it, at the times it did it. "
+				   "The space before the bar is the worker waking up, the space after it a wait for others.";
 		}
 		if (name == engine::core::CORE_WAIT_SPAN) {
 			return "This thread was ready and every core was busy with other threads or programs. It is no "
@@ -633,63 +638,104 @@ namespace studio {
 		}
 	}
 
+	namespace {
+		// @param lanesOnly Leaves everything outside a worker's lane, and the lanes' own
+		//                  starts, as they are.
+		float NestTimeline(
+			std::vector<DiagnosticSpan> &spans,
+			float frameMilliseconds,
+			DiagnosticTimeline timeline,
+			bool lanesOnly
+		) {
+			const float frame = std::max(frameMilliseconds, 0.0f);
+			static thread_local std::vector<uint8_t> inLane;
+			engine::core::MarkLaneSpans(spans, inLane);
+			const auto placed = [&](size_t index) {
+				if (inLane[index] != 0) return true;
+				return !lanesOnly && !spans[index].Reported &&
+					   spans[index].Category != engine::core::ProfileCategory::Gpu;
+			};
+			// Lanes run beside each other and beside the wait that joins them. Each keeps its
+			// distance from the parent's start, whatever its siblings take.
+			const auto isLane = [&](size_t index) {
+				return inLane[index] != 0 && engine::core::IsWorkerLane(spans[index].Name);
+			};
+			// Slot zero stands for the frame, and each span has the one after its index.
+			const auto slotOf = [&spans](size_t index) {
+				const size_t parent = spans[index].Parent;
+				return parent < index ? parent + 1 : size_t{0};
+			};
+
+			static thread_local std::vector<float> inside;
+			static thread_local std::vector<float> measuredStart;
+			static thread_local std::vector<uint32_t> order;
+			inside.assign(spans.size() + 1, 0.0f);
+			// How far into each parent its lanes go.
+			static thread_local std::vector<float> reached;
+			reached.assign(spans.size() + 1, 0.0f);
+			measuredStart.assign(spans.size() + 1, 0.0f);
+			order.clear();
+			// Children come after their parents, so backwards each width is settled
+			// before the parent adds it up.
+			for (size_t index = spans.size(); index-- > 0;) {
+				DiagnosticSpan &span = spans[index];
+				measuredStart[index + 1] = span.StartMilliseconds;
+				if (!placed(index)) continue;
+				span.Milliseconds =
+					std::max({span.Milliseconds, inside[index + 1], reached[index + 1], 0.0f});
+				const size_t slot = slotOf(index);
+				if (!isLane(index)) {
+					inside[slot] += span.Milliseconds;
+				} else if (slot != 0) {
+					const float from =
+						std::max(span.StartMilliseconds - spans[slot - 1].StartMilliseconds, 0.0f);
+					reached[slot] = std::max(reached[slot], from + span.Milliseconds);
+				}
+			}
+			const float whole = std::max(frame, inside[0]);
+
+			for (size_t index = 0; index < spans.size(); index++)
+				if (placed(index)) order.push_back(static_cast<uint32_t>(index));
+			std::ranges::stable_sort(order, [&](uint32_t left, uint32_t right) {
+				const size_t leftSlot = slotOf(left);
+				const size_t rightSlot = slotOf(right);
+				if (leftSlot != rightSlot) return leftSlot < rightSlot;
+				return timeline == DiagnosticTimeline::ByStart &&
+					   measuredStart[left + 1] < measuredStart[right + 1];
+			});
+
+			// One parent's children at a time, and every parent before its children.
+			for (size_t at = 0; at < order.size();) {
+				const size_t slot = slotOf(order[at]);
+				const float parentStart = slot == 0 ? 0.0f : spans[slot - 1].StartMilliseconds;
+				const float parentEnd = slot == 0 ? whole : parentStart + spans[slot - 1].Milliseconds;
+				float remaining = inside[slot];
+				float cursor = parentStart;
+				for (; at < order.size() && slotOf(order[at]) == slot; at++) {
+					DiagnosticSpan &span = spans[order[at]];
+					const float wanted = parentStart + measuredStart[order[at] + 1] - measuredStart[slot];
+					if (isLane(order[at])) {
+						span.StartMilliseconds = std::max(wanted, parentStart);
+						continue;
+					}
+					// No later than leaves room for the siblings still to come.
+					span.StartMilliseconds = std::max(cursor, std::min(wanted, parentEnd - remaining));
+					cursor = span.StartMilliseconds + span.Milliseconds;
+					remaining -= span.Milliseconds;
+				}
+			}
+			return whole;
+		}
+	}
+
 	float NestDiagnosticTimeline(
 		std::vector<DiagnosticSpan> &spans, float frameMilliseconds, DiagnosticTimeline timeline
 	) {
-		const float frame = std::max(frameMilliseconds, 0.0f);
-		const auto placed = [](const DiagnosticSpan &span) {
-			return !span.Reported && span.Category != engine::core::ProfileCategory::Gpu;
-		};
-		// Slot zero stands for the frame, and each span has the one after its index.
-		const auto slotOf = [&spans](size_t index) {
-			const size_t parent = spans[index].Parent;
-			return parent < index ? parent + 1 : size_t{0};
-		};
+		return NestTimeline(spans, frameMilliseconds, timeline, false);
+	}
 
-		static thread_local std::vector<float> inside;
-		static thread_local std::vector<float> measuredStart;
-		static thread_local std::vector<uint32_t> order;
-		inside.assign(spans.size() + 1, 0.0f);
-		measuredStart.assign(spans.size() + 1, 0.0f);
-		order.clear();
-		// Children come after their parents, so backwards each width is settled
-		// before the parent adds it up.
-		for (size_t index = spans.size(); index-- > 0;) {
-			DiagnosticSpan &span = spans[index];
-			measuredStart[index + 1] = span.StartMilliseconds;
-			if (!placed(span)) continue;
-			span.Milliseconds = std::max({span.Milliseconds, inside[index + 1], 0.0f});
-			inside[slotOf(index)] += span.Milliseconds;
-		}
-		const float whole = std::max(frame, inside[0]);
-
-		for (size_t index = 0; index < spans.size(); index++)
-			if (placed(spans[index])) order.push_back(static_cast<uint32_t>(index));
-		std::ranges::stable_sort(order, [&](uint32_t left, uint32_t right) {
-			const size_t leftSlot = slotOf(left);
-			const size_t rightSlot = slotOf(right);
-			if (leftSlot != rightSlot) return leftSlot < rightSlot;
-			return timeline == DiagnosticTimeline::ByStart &&
-				   measuredStart[left + 1] < measuredStart[right + 1];
-		});
-
-		// One parent's children at a time, and every parent before its children.
-		for (size_t at = 0; at < order.size();) {
-			const size_t slot = slotOf(order[at]);
-			const float parentStart = slot == 0 ? 0.0f : spans[slot - 1].StartMilliseconds;
-			const float parentEnd = slot == 0 ? whole : parentStart + spans[slot - 1].Milliseconds;
-			float remaining = inside[slot];
-			float cursor = parentStart;
-			for (; at < order.size() && slotOf(order[at]) == slot; at++) {
-				DiagnosticSpan &span = spans[order[at]];
-				const float wanted = parentStart + measuredStart[order[at] + 1] - measuredStart[slot];
-				// No later than leaves room for the siblings still to come.
-				span.StartMilliseconds = std::max(cursor, std::min(wanted, parentEnd - remaining));
-				cursor = span.StartMilliseconds + span.Milliseconds;
-				remaining -= span.Milliseconds;
-			}
-		}
-		return whole;
+	void PackWorkerLanes(std::vector<DiagnosticSpan> &spans) {
+		NestTimeline(spans, 0.0f, DiagnosticTimeline::ByStart, true);
 	}
 
 	std::string_view
@@ -722,6 +768,14 @@ namespace studio {
 			lastChild[parentIndex] = childIndex;
 		}
 
+		// What stands in a worker's lane is at its own time already.
+		static thread_local std::vector<uint8_t> inLane;
+		engine::core::MarkLaneSpans(spans, inLane);
+		const auto projected = [&](size_t index) {
+			return spans[index].Reported && inLane[index] == 0 &&
+				   spans[index].Category != engine::core::ProfileCategory::Gpu;
+		};
+
 		for (size_t parentIndex = 0; parentIndex < count; parentIndex++) {
 			DiagnosticSpan &parent = spans[parentIndex];
 			if (parent.Category == engine::core::ProfileCategory::Gpu) {
@@ -744,7 +798,7 @@ namespace studio {
 			for (size_t childIndex = firstChild[parentIndex]; childIndex < count;
 				 childIndex = nextSibling[childIndex]) {
 				const DiagnosticSpan &child = spans[childIndex];
-				if (child.Reported && child.Category != engine::core::ProfileCategory::Gpu) {
+				if (projected(childIndex)) {
 					if (afterLoop && child.Name == HELPER_SPAN) {
 						helped = true;
 					} else {
@@ -760,7 +814,7 @@ namespace studio {
 
 			float gapStart = parentStart;
 			float gapEnd = parentEnd;
-			if (!parent.Reported) {
+			if (!parent.Reported || inLane[parentIndex] != 0) {
 				float coveredUntil = parentStart;
 				float widest = -1.0f;
 				struct ChildInterval {
@@ -772,7 +826,10 @@ namespace studio {
 				for (size_t childIndex = firstChild[parentIndex]; childIndex < count;
 					 childIndex = nextSibling[childIndex]) {
 					const DiagnosticSpan &child = spans[childIndex];
-					if (child.Reported || child.Milliseconds <= 0.0f) {
+					// A lane runs beside its parent's own thread and covers none of it.
+					const bool beside =
+						child.Reported && (inLane[childIndex] == 0 || engine::core::IsWorkerLane(child.Name));
+					if (beside || child.Milliseconds <= 0.0f) {
 						continue;
 					}
 
@@ -810,7 +867,7 @@ namespace studio {
 			for (size_t childIndex = firstChild[parentIndex]; childIndex < count;
 				 childIndex = nextSibling[childIndex]) {
 				DiagnosticSpan &child = spans[childIndex];
-				if (child.Reported && child.Category != engine::core::ProfileCategory::Gpu) {
+				if (projected(childIndex)) {
 					if (afterLoop && child.Name == HELPER_SPAN) {
 						child.StartMilliseconds = loopStart;
 						child.Milliseconds = std::max(loopEnd - loopStart, 0.0f);
@@ -868,8 +925,14 @@ namespace studio {
 		static thread_local std::vector<ChildInterval> children;
 		children.clear();
 		children.reserve(recorded);
-		for (const DiagnosticSpan &child : spans) {
-			if (child.Parent >= recorded || child.Milliseconds <= 0.0f || child.Reported) {
+		// A worker's lane is a thread's own time, so it has gaps like the frame's thread.
+		static thread_local std::vector<uint8_t> inLane;
+		engine::core::MarkLaneSpans(spans, inLane);
+		for (size_t index = 0; index < recorded; index++) {
+			const DiagnosticSpan &child = spans[index];
+			const bool beside =
+				child.Reported && (inLane[index] == 0 || engine::core::IsWorkerLane(child.Name));
+			if (child.Parent >= recorded || child.Milliseconds <= 0.0f || beside) {
 				continue;
 			}
 
@@ -921,7 +984,7 @@ namespace studio {
 			// Reported hierarchies are logical worker-time breakdowns rather than
 			// intervals on this thread. Inventing gaps between them would label
 			// concurrency as unaccounted wall time.
-			if (parent.Reported) {
+			if (parent.Reported && inLane[parentIndex] == 0) {
 				continue;
 			}
 			const float parentStart = parent.StartMilliseconds;
@@ -946,6 +1009,7 @@ namespace studio {
 						.SelfMilliseconds = milliseconds,
 						.Category = engine::core::ProfileCategory::Engine,
 						.Owner = parent.Owner,
+						.Reported = parent.Reported,
 					}
 				);
 			};
@@ -1025,14 +1089,35 @@ namespace studio {
 			}
 		}
 
+		// The lane each span belongs to, and the deepest row that the lanes of one parent
+		// have used. A worker's lane starts below everything of the one before it, so
+		// that two workers never share a row.
+		static thread_local std::vector<uint32_t> workerLane;
+		static thread_local std::vector<uint32_t> lanesDeepest;
+		workerLane.assign(spans.size(), engine::core::FrameGraph::NO_PARENT);
+		lanesDeepest.assign(spans.size() + 1, 0);
+		const auto lanesOf = [&spans](size_t root) {
+			return spans[root].Parent < root ? size_t{spans[root].Parent} : spans.size();
+		};
+
 		uint32_t rowCount = 1;
 		for (size_t index = 0; index < spans.size(); index++) {
 			const DiagnosticSpan &span = spans[index];
+			const bool isLane = span.Reported && engine::core::IsWorkerLane(span.Name);
+			if (isLane) {
+				workerLane[index] = static_cast<uint32_t>(index);
+			} else if (span.Parent < index) {
+				workerLane[index] = workerLane[span.Parent];
+			}
 			const size_t lane = span.Category == engine::core::ProfileCategory::Gpu ? 1 : 0;
 			const bool sameLaneParent =
 				span.Parent < index &&
 				(spans[span.Parent].Category == engine::core::ProfileCategory::Gpu) == (lane == 1);
-			const uint32_t firstRow = sameLaneParent ? rows[span.Parent] + 1 : 0;
+			uint32_t firstRow = sameLaneParent ? rows[span.Parent] + 1 : 0;
+			if (isLane) {
+				const uint32_t deepest = lanesDeepest[lanesOf(index)];
+				if (deepest > 0) firstRow = std::max(firstRow, deepest + 1);
+			}
 			const float start = span.StartMilliseconds;
 			const float end = start + std::max(span.Milliseconds, 0.0f);
 			uint32_t row = firstRow;
@@ -1069,6 +1154,12 @@ namespace studio {
 			}
 			rows[index] = row;
 			rowCount = std::max(rowCount, row + 1);
+			for (uint32_t root = workerLane[index]; root < spans.size();) {
+				uint32_t &deepest = lanesDeepest[lanesOf(root)];
+				deepest = std::max(deepest, row);
+				root = spans[root].Parent < root ? workerLane[spans[root].Parent]
+												 : engine::core::FrameGraph::NO_PARENT;
+			}
 		}
 		return rowCount;
 	}
@@ -2833,12 +2924,17 @@ namespace studio {
 				);
 				ImGui::PopStyleColor();
 				if (span.Name == "jobs.join.assigned" && source < spans.size()) {
-					const std::vector<DiagnosticSpan> worlds = AssignedJoinWorlds(spans, source);
-					if (!worlds.empty()) {
+					const std::vector<uint32_t> joined = JoinedWorkerSpans(spans, source);
+					if (!joined.empty()) {
 						ImGui::Separator();
-						ImGui::TextUnformatted("worker worlds (producer time)");
-						for (const DiagnosticSpan &world : worlds)
-							ImGui::Text("%s  %.3f ms", world.Name.c_str(), world.Milliseconds);
+						ImGui::TextUnformatted("this thread waited for");
+						for (const uint32_t index : joined)
+							ImGui::Text(
+								"%s%s  %.3f ms",
+								engine::core::IsWorkerLane(spans[index].Name) ? "" : "    ",
+								spans[index].Name.c_str(),
+								spans[index].Milliseconds
+							);
 					}
 				}
 			};

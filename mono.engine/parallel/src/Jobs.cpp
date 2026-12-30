@@ -7,6 +7,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/core/WorkerLanes.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Occupancy.hpp>
 
@@ -16,6 +17,7 @@
 #include <exception>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -30,11 +32,15 @@ namespace engine::parallel {
 	namespace {
 		struct Pool;
 
+		// What one worker did of a `ForWorkers`, for its lane of the frame graph.
 		struct AssignedReading {
-			uint64_t InclusiveNanoseconds = 0;
-			uint64_t BusyNanoseconds = 0;
+			uint64_t Started = 0;
+			uint64_t Ended = 0;
 			bool Entered = false;
 			bool TookTask = false;
+			// The caller did this lane's work, so the frame has it already.
+			bool OnCaller = false;
+			core::FrameGraph::Trace Trace;
 		};
 
 		// One dispatch. `Pool::Slot` is the batch workers are named for; a nested
@@ -394,8 +400,14 @@ namespace engine::parallel {
 		}
 
 		void DrainAssigned(Batch &batch, unsigned workerIndex) {
-			const uint64_t started = batch.CaptureAssigned ? core::Clock::Nanoseconds() : 0;
-			const uint64_t tracedBefore = core::FrameGraph::TracedNanoseconds();
+			AssignedReading *const reading =
+				batch.CaptureAssigned ? &batch.Owner->AssignedReadings[workerIndex] : nullptr;
+			std::optional<core::FrameGraph::TraceRecording> recording;
+			if (reading != nullptr) {
+				reading->OnCaller = core::FrameGraph::RecordsOnThisThread();
+				reading->Started = core::Clock::Nanoseconds();
+				recording.emplace(reading->Trace);
+			}
 			uint64_t busy = 0;
 			occupancy::Share share;
 			size_t ran = 0;
@@ -417,14 +429,12 @@ namespace engine::parallel {
 				batch.Participants.fetch_add(1, std::memory_order_relaxed);
 				Retire(batch, ran);
 			}
-			if (batch.CaptureAssigned) {
+			if (reading != nullptr) {
 				// Published before Inside retires, including workers that found no assigned task.
-				// What a trace recorded is on the graph by name already.
-				const uint64_t traced = core::FrameGraph::TracedNanoseconds() - tracedBefore;
-				const uint64_t inclusive = core::Clock::Nanoseconds() - started;
-				batch.Owner->AssignedReadings[workerIndex] = {
-					inclusive - std::min(traced, inclusive), busy - std::min(traced, busy), true, ran > 0
-				};
+				recording.reset();
+				reading->Ended = core::Clock::Nanoseconds();
+				reading->Entered = true;
+				reading->TookTask = ran > 0;
 			}
 		}
 
@@ -1061,7 +1071,8 @@ namespace engine::parallel {
 		WaitZero(pool.Inside);
 		batch.CaptureAssigned = core::FrameGraph::IsEnabled();
 		if (batch.CaptureAssigned) {
-			std::fill(pool.AssignedReadings.begin(), pool.AssignedReadings.end(), AssignedReading{});
+			for (AssignedReading &reading : pool.AssignedReadings)
+				reading.Entered = false;
 		}
 
 		Fill(batch, body, workerByIndex.size(), 1);
@@ -1105,24 +1116,16 @@ namespace engine::parallel {
 		if (batch.CaptureAssigned) {
 			uint64_t emptyNanoseconds = 0;
 			unsigned emptyWorkers = 0;
-			for (const AssignedReading &reading : pool.AssignedReadings) {
-				if (!reading.Entered) continue;
+			for (unsigned worker = 0; worker < pool.AssignedReadings.size(); worker++) {
+				AssignedReading &reading = pool.AssignedReadings[worker];
+				if (!reading.Entered || reading.OnCaller) continue;
 				if (!reading.TookTask) {
-					emptyNanoseconds += reading.InclusiveNanoseconds;
+					emptyNanoseconds += reading.Ended - reading.Started;
 					emptyWorkers++;
 					continue;
 				}
-				// Producer self time includes scanning, retirement and timer overhead, not wake/lock time.
-				core::FrameGraph::ReportedScope worker(
-					"jobs.assigned.worker",
-					core::ProfileCategory::Engine,
-					static_cast<float>(static_cast<double>(reading.InclusiveNanoseconds) / 1e6)
-				);
-				core::FrameGraph::Report(
-					"jobs.assigned.body",
-					core::ProfileCategory::Engine,
-					static_cast<float>(static_cast<double>(reading.BusyNanoseconds) / 1e6)
-				);
+				// The time to wake is not in the lane. It is the gap before it.
+				core::SpliceLane(worker, reading.Started, reading.Ended, reading.Trace);
 			}
 			// Preserve observed empty-worker scan overhead without per-worker trees.
 			core::Metrics::Count("jobs.assigned.empty_workers", emptyWorkers);

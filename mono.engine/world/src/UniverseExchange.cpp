@@ -1,4 +1,5 @@
 #include "BusRouter.hpp"
+#include "ProfiledWorld.hpp"
 
 #include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
@@ -100,7 +101,9 @@ namespace engine::world {
 		const auto run = [&](size_t begin, size_t end) {
 			for (size_t at = begin; at < end; ++at) {
 				ActiveList[at]->Storage().BindToCallingThread();
-				const core::FrameGraph::TraceRecording recording(ActiveList[at]->Profile);
+				const core::FrameGraph::Scope named(
+					ProfiledName(*ActiveList[at]), core::ProfileCategory::ECS
+				);
 				const uint64_t started = core::Clock::Nanoseconds();
 				body(at);
 				ExchangeWorldMilliseconds[at] =
@@ -109,7 +112,6 @@ namespace engine::world {
 		};
 		if (workers) {
 			parallel::Jobs::ForWorkers(ActiveLanes, run);
-			SpliceWorkerTraces("exchange worlds (pinned workers)", ExchangeWorldMilliseconds);
 		} else {
 			run(0, ActiveList.size());
 		}

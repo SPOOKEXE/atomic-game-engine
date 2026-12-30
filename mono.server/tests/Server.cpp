@@ -1251,7 +1251,7 @@ TEST_CASE("a tick reports itself to the frame graph and the metrics sink", "[ser
 	REQUIRE(named("Universe::Tick"));
 	REQUIRE(named("worlds (driver)"));
 	REQUIRE_FALSE(named("worlds (serial)"));
-	REQUIRE_FALSE(named("worlds (pinned workers)"));
+	REQUIRE_FALSE(named("jobs.join.assigned"));
 
 	const auto counters = Metrics::Drain();
 	REQUIRE(std::any_of(counters.begin(), counters.end(), [](const auto &counter) {

@@ -1,6 +1,7 @@
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/core/Random.hpp>
+#include <engine/core/WorkerLanes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/testing/Suite.hpp>
@@ -766,6 +767,14 @@ TEST_CASE("small world batches stay on the driver unless dispatch is forced", "[
 	const auto has = [](const std::vector<std::string> &names, std::string_view wanted) {
 		return std::find(names.begin(), names.end(), wanted) != names.end();
 	};
+	const auto inLane = [](const RecordedTree &tree, std::string_view child) {
+		return std::ranges::any_of(tree.Edges, [&](const std::pair<std::string, std::string> &edge) {
+			return engine::core::IsWorkerLane(edge.first) && edge.second == child;
+		});
+	};
+	const auto hasLanes = [](const RecordedTree &tree) {
+		return std::ranges::any_of(tree.Names, engine::core::IsWorkerLane);
+	};
 	const auto hasEdge = [](const RecordedTree &tree, std::string_view parent, std::string_view child) {
 		return std::find(
 				   tree.Edges.begin(), tree.Edges.end(), std::pair<std::string, std::string>{parent, child}
@@ -777,20 +786,21 @@ TEST_CASE("small world batches stay on the driver unless dispatch is forced", "[
 	const RecordedTree alone = tickWith(1, 0.0f);
 	CHECK(has(alone.Names, "worlds (driver)"));
 	CHECK_FALSE(has(alone.Names, "worlds (serial)"));
-	CHECK_FALSE(has(alone.Names, "worlds (pinned workers)"));
+	CHECK_FALSE(hasLanes(alone));
 
 	// A new pair has no measured cost yet and stays on the driver. Its first
 	// tick establishes the estimate used by the next frame.
 	const RecordedTree cheapPair = tickWith(2, 0.05f);
 	CHECK(has(cheapPair.Names, "worlds (driver)"));
-	CHECK_FALSE(has(cheapPair.Names, "worlds (pinned workers)"));
+	CHECK_FALSE(hasLanes(cheapPair));
 
 	// A zero floor forces the pair onto its assigned lanes. Each
 	// world records on its worker and its spans join the driver's graph after.
 	const RecordedTree pair = tickWith(2, 0.0f);
-	CHECK(has(pair.Names, "worlds (pinned workers)"));
+	CHECK(has(pair.Names, "jobs.join.assigned"));
 	CHECK_FALSE(has(pair.Names, "worlds (serial)"));
-	CHECK(hasEdge(pair, "worlds (pinned workers)", "world.branch.0"));
+	CHECK(inLane(pair, "world.branch.0"));
+	CHECK(inLane(pair, "world.branch.1"));
 	CHECK(hasEdge(pair, "world.branch.0", "World::Tick"));
 	CHECK(hasEdge(pair, "World::Tick", "ecs.systems"));
 	CHECK(hasEdge(pair, "World::Tick", "tick setup"));

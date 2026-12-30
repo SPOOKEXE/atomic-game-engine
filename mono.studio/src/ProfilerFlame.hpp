@@ -1,29 +1,30 @@
 #pragma once
 
+#include <engine/core/WorkerLanes.hpp>
+
 #include <studio/Diagnostics.hpp>
 #include <vector>
 
 namespace studio {
-	// Worker reports follow the measured join as siblings under the same stage.
-	// Return only direct world rows so nested systems do not double count.
-	inline std::vector<DiagnosticSpan>
-	AssignedJoinWorlds(std::span<const DiagnosticSpan> spans, size_t joinIndex) {
-		std::vector<DiagnosticSpan> worlds;
-		if (joinIndex >= spans.size() || spans[joinIndex].Name != "jobs.join.assigned") return worlds;
-		const uint32_t stage = spans[joinIndex].Parent;
-		if (stage >= spans.size()) return worlds;
+	// The lanes of the workers that one join waited for, each followed by its direct
+	// children, which are worlds. Lanes are siblings of the join and come after it.
+	//
+	// @return Indices into `spans`, in order.
+	inline std::vector<uint32_t> JoinedWorkerSpans(std::span<const DiagnosticSpan> spans, size_t joinIndex) {
+		std::vector<uint32_t> found;
+		if (joinIndex >= spans.size() || spans[joinIndex].Name != "jobs.join.assigned") return found;
+		const uint32_t dispatch = spans[joinIndex].Parent;
+		if (dispatch >= joinIndex) return found;
+		uint32_t lane = engine::core::FrameGraph::NO_PARENT;
 		for (size_t index = joinIndex + 1; index < spans.size(); ++index) {
-			const DiagnosticSpan &group = spans[index];
-			if (group.Parent != stage || !group.Reported ||
-				group.Name.find("pinned workers") == std::string::npos)
-				continue;
-			for (size_t child = index + 1; child < spans.size(); ++child) {
-				if (spans[child].Depth <= group.Depth) break;
-				if (spans[child].Parent == index && spans[child].Reported) worlds.push_back(spans[child]);
-			}
-			break;
+			const DiagnosticSpan &span = spans[index];
+			if (span.Depth <= spans[dispatch].Depth) break;
+			const bool isLane =
+				span.Parent == dispatch && span.Reported && engine::core::IsWorkerLane(span.Name);
+			if (isLane) lane = static_cast<uint32_t>(index);
+			if (isLane || span.Parent == lane) found.push_back(static_cast<uint32_t>(index));
 		}
-		return worlds;
+		return found;
 	}
 
 	inline void

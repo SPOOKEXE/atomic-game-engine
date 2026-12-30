@@ -167,10 +167,15 @@ benchmark binary reads only the environment.
 - Tracy records every thread directly. `FrameGraph` owns one thread and drops
   live scopes opened elsewhere, unless the worker holds a
   `FrameGraph::TraceRecording`. It records into a `Trace` kept with the work, and
-  the owner calls `FrameGraph::Splice` after the join. World ticks do this, so
-  their systems appear by name. A single duration still goes through
+  the owner calls `FrameGraph::Splice` after the join. A single duration still goes through
   `FrameGraph::Report`, `ReportNamed` or `ReportedScope`. Do not put a lock in the
   per-scope path to make worker spans appear live.
+- `Jobs::ForWorkers` records each worker by itself, so open scopes in its body and no
+  trace. Below `jobs.join.assigned` stands one lane for each worker, `worker 0` and so
+  on, with its worlds at the times they ran. The space before a lane is the worker
+  waking up or waiting for a core. The lane that ends last is what the join waited for.
+  How a lane is made, and which of its spans keep their times, is in
+  `engine/core/WorkerLanes.hpp`.
 - A reported span is producer work, not elapsed time on the frame-owning thread.
   It may overlap other reported work and must not be subtracted from its measured
   parent's self time. Preserve the producer's hierarchy and mark the result as

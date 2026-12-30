@@ -2,6 +2,8 @@
 
 #include "FrameGraphFlame.hpp"
 
+#include <engine/core/WorkerLanes.hpp>
+
 #include <algorithm>
 #include <studio/Diagnostics.hpp>
 #include <utility>
@@ -109,11 +111,22 @@ namespace studio {
 		}
 		removed.Close();
 
+		// What stands in a worker's lane moves with the lane. The wait beside it is on
+		// another thread and takes nothing out of it.
+		std::vector<uint8_t> inLane;
+		engine::core::MarkLaneSpans(spans, inLane);
+		std::vector<float> laneMoved(spans.size(), 0.0f);
+
 		// Where each span went, or where the nearest kept span above it did.
 		std::vector<uint32_t> placed(spans.size(), FrameGraph::NO_PARENT);
 		for (size_t index = 0; index < spans.size(); index++) {
 			const DiagnosticSpan &span = spans[index];
 			const uint32_t parent = span.Parent < index ? placed[span.Parent] : FrameGraph::NO_PARENT;
+			if (inLane[index] != 0) {
+				laneMoved[index] = engine::core::IsWorkerLane(span.Name)
+									   ? removed.Moved(span.StartMilliseconds) - span.StartMilliseconds
+									   : laneMoved[span.Parent];
+			}
 			if (IsHidden(span, hidden)) {
 				placed[index] = parent;
 				continue;
@@ -125,6 +138,7 @@ namespace studio {
 			copy.Milliseconds = std::max(span.Milliseconds - inside[index].Milliseconds, 0.0f);
 			copy.IdleMilliseconds = std::max(span.IdleMilliseconds - inside[index].IdleMilliseconds, 0.0f);
 			if (!span.Reported) copy.StartMilliseconds = removed.Moved(span.StartMilliseconds);
+			if (inLane[index] != 0) copy.StartMilliseconds += laneMoved[index];
 		}
 		return lost;
 	}
@@ -176,6 +190,8 @@ namespace studio {
 		if (display.Timeline != DiagnosticTimeline::Measured) {
 			display.TimelineMilliseconds =
 				NestDiagnosticTimeline(display.DisplaySpans, display.TimelineMilliseconds, display.Timeline);
+		} else if (display.HiddenCategories != 0) {
+			PackWorkerLanes(display.DisplaySpans);
 		}
 		FitReportedDiagnosticTimeline(display.DisplaySpans, display.TimelineMilliseconds);
 		AppendUnaccountedDiagnosticSpans(display.DisplaySpans);
