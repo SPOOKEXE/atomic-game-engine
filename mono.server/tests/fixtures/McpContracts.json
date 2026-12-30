@@ -3081,6 +3081,12 @@
         "name": "AGENTS.md (root)",
         "uri": "atomic://agents/root"
       },
+      "atomic://agents/scripts": {
+        "description": "The invariants specific to scripts. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (scripts)",
+        "uri": "atomic://agents/scripts"
+      },
       "atomic://agents/server": {
         "description": "The invariants specific to server. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -6851,6 +6857,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (root)",
         "uri": "atomic://agents/root"
+      },
+      "atomic://agents/scripts": {
+        "description": "The invariants specific to scripts. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (scripts)",
+        "uri": "atomic://agents/scripts"
       },
       "atomic://agents/server": {
         "description": "The invariants specific to server. AGENTS.md rule: read this before changing anything in it.",
