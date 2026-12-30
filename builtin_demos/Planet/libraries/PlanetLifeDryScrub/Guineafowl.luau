@@ -46,7 +46,7 @@ local Guineafowl: Kinds.Species = {
 	Air = { Height = { 1.8, 3.4 }, Speed = 8, Beat = 5.5, Wedge = false },
 	Coat = {
 		Pattern = "Spots",
-		PatternSize = 0.021,
+		PatternSize = 0.017,
 		PatternColour = c(0.62, 0.62, 0.60),
 		Roughness = 0.8,
 		Shag = 0.4,
@@ -64,15 +64,16 @@ local Guineafowl: Kinds.Species = {
 				return slate
 			end
 			-- Bare blue skin on head and neck with a black line down behind, red at the beak, and a violet collar.
-			local bare = soft(0.405, 0.435, p.Y)
+			local front = soft(-0.085, -0.115, p.Z)
+			local bare = soft(0.405, 0.435, p.Y) * front
 			local blue = c(0.115, 0.290, 0.430):Lerp(c(0.40, 0.52, 0.56), soft(0.505, 0.490, p.Y) * soft(-0.18, -0.21, p.Z) * 0.6)
 			blue = blue:Lerp(c(0.030, 0.028, 0.034), soft(0.3, 0.8, out.Z) * 0.9)
 			blue = blue:Lerp(c(0.42, 0.055, 0.035), soft(-0.222, -0.230, p.Z))
-			return slate:Lerp(c(0.105, 0.080, 0.125), soft(0.375, 0.405, p.Y)):Lerp(blue, bare)
+			return slate:Lerp(c(0.105, 0.080, 0.125), soft(0.375, 0.405, p.Y) * front):Lerp(blue, bare)
 		end,
 		Marks = function(p: Vector3, _out: Vector3, part: string): number
 			if part == "Body" then
-				return soft(0.385, 0.355, p.Y) * 0.9
+				return 0.9 * (1 - soft(0.355, 0.385, p.Y) * soft(-0.085, -0.115, p.Z))
 			end
 			return if part == "Wing" or part == "Tail" then 0.9 elseif part == "Leg" then soft(0.17, 0.20, p.Y) * 0.8 else 0
 		end,

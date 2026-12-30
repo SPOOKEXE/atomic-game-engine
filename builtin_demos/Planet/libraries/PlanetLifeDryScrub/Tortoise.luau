@@ -93,9 +93,9 @@ local Tortoise: Kinds.Species = {
 			if part == "Seam" then
 				return dark
 			end
-			-- Blotches in rays round a plain middle, more of them towards the seam.
+			-- Blotches round a plain middle, nearly all of them towards the seam.
 			local ink = math.noise(p.X * 41 + 5.1, p.Y * 41, p.Z * 41 + 2.2)
-			return buff:Lerp(dark, if part == "Outer" then soft(-0.22, 0.02, ink) * 0.95 elseif part == "Inner" then soft(0.02, 0.18, ink) * 0.9 else 0)
+			return buff:Lerp(dark, if part == "Outer" then 0.25 + 0.7 * soft(-0.15, 0.05, ink) elseif part == "Inner" then soft(0.15, 0.3, ink) * 0.8 else 0)
 		end,
 		Marks = function(_p: Vector3, _out: Vector3, part: string): number
 			return if part == "Leg" or part == "Body" then 0.6 else 0

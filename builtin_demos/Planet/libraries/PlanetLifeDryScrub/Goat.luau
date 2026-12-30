@@ -66,7 +66,7 @@ local Goat: Kinds.Species = {
 			elseif part == "BeardRoot" or part == "BeardLock" then
 				return if billy then c(0.050, 0.034, 0.024) else c(0.20, 0.125, 0.07)
 			end
-			local back = if billy then c(0.275, 0.215, 0.150) elseif variant == 2 then c(0.300, 0.180, 0.090) else c(0.34, 0.215, 0.12)
+			local back = if billy then c(0.350, 0.280, 0.198) elseif variant == 2 then c(0.365, 0.222, 0.112) else c(0.40, 0.26, 0.145)
 			local colour = Fur.Worn(back, p, 0.13, 0.28)
 			if part == "Leg" then
 				-- Dark down the front as far as the knee, white bands under it, black hooves.

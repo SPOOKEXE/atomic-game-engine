@@ -49,7 +49,7 @@ local Hawk: Kinds.Species = {
 				return cream:Lerp(c(0.52, 0.34, 0.05), soft(0.085, 0.070, p.Y))
 			elseif part == "Tail" then
 				-- Rust with one dark bar before a pale edge.
-				local rust = if out.Y > 0 then c(0.34, 0.120, 0.042) else c(0.50, 0.27, 0.155)
+				local rust = if out.Y > 0 then Fur.Worn(c(0.270, 0.098, 0.038), p, 0.03, 0.25) else c(0.50, 0.27, 0.155)
 				return rust:Lerp(dark, soft(0.014, 0.007, math.abs(p.Z - 0.338)) * 0.8)
 			elseif part == "Finger" then
 				return if out.Y > 0 then dark else cream:Lerp(dark, soft(0.48, 0.55, math.abs(p.X)))
@@ -108,8 +108,8 @@ local Hawk: Kinds.Species = {
 		end
 		-- Spread as a fan.
 		body.Tail({ Sway = 0.12, Lift = 0, Rows = {
-			{ 0.145, 0.199, 0.034, 0.014, 0.014 },
-			{ 0.225, 0.196, 0.072, 0.006, 0.006 },
+			{ 0.110, 0.200, 0.046, 0.016, 0.016 },
+			{ 0.210, 0.197, 0.070, 0.008, 0.008 },
 			{ 0.310, 0.193, 0.116, 0.004, 0.004 },
 			{ 0.360, 0.191, 0.124, 0.002, 0.002 },
 			{ 0.376, 0.190, 0.080, 0.001, 0.001 },
