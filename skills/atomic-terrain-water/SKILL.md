@@ -34,8 +34,10 @@ parts float on. The server owns water levels, pushing and floods; clients draw t
 | Rivers and ponds | `RiverCatchment` (km² per stream, 0 off), layer `NearWater` (m, up to 5) | `Island` and `Isles` only; 0.08 suits an island of 2 km. Beds are dry until a `Terrain` water body fills them. |
 
 Edits are saved and sent as `TerrainRegion` instances (32 voxels a side), made by the
-engine. A `TerrainChunk` is a local generated part, never saved or replicated; do not
-build or keep one.
+engine. On a planet, those nobody is near lie packed in `TerrainPack` instances: saved with
+the place, never sent, so go over edits with `GetEditedRegions`, not over instances. A
+`TerrainChunk` is a local generated part, never saved or replicated. Do not build or keep
+any of the three.
 
 Collision: chunks collide round each viewer and character (at most 512 squares of 32
 voxels). Big brushes turn solid over several ticks and old ground holds until then. Ground
