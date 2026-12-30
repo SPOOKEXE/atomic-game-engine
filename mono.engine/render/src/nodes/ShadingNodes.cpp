@@ -2419,7 +2419,22 @@ namespace engine::render {
 			PassUnclip::OfScene(Prepared.Matrices.ViewProjection, glm::vec3(Prepared.CameraEye));
 		const glm::vec2 fade = Input.Source != nullptr ? Input.Source->EdgeFade : glm::vec2(0.0f);
 		sky.Fog = {fade, 0.0f, empty ? 2.0f : 1.0f};
-		if (modes.Planet) return RecordPlanetSky(context, source, target, environment, sky);
+		if (modes.Planet) {
+			// An eye in space is so far from the world's zero that floats lose the near plane beside
+			// its place, so the matrix is made round the eye.
+			const glm::vec3 aside =
+				glm::vec3(Prepared.CameraEye) -
+				glm::vec3(
+					Input.CameraFrame.Position.X, Input.CameraFrame.Position.Y, Input.CameraFrame.Position.Z
+				);
+			sky.ClipToScene = PassUnclip::OfScene(
+				Prepared.Matrices.Projection *
+					glm::translate(glm::mat4(glm::mat3(Prepared.Matrices.View)), aside),
+				glm::vec3(0.0f)
+			);
+			if (!(Input.Viewer.Back > 0.0f)) sky.ClipToEye = sky.ClipToScene;
+			return RecordPlanetSky(context, source, target, environment, sky);
+		}
 		Fullscreen(
 			context.Name,
 			State->SkyPipeline,

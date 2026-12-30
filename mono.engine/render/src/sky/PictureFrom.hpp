@@ -22,7 +22,10 @@ namespace engine::render {
 			: State(state), Differs(lighting.EnvironmentState.Planets.Any()) {
 			if (!Differs) return;
 			Before = state.Place;
-			state.UsePlace(PlaceRowsOf(lighting, eye).WithAirBefore());
+			PlaceRows rows = PlaceRowsOf(lighting, eye).WithAirBefore();
+			// How low the ground of the same body goes.
+			if (rows.Head[0].w == Before.Head[0].w) rows.Head[7].w = Before.Head[7].w;
+			state.UsePlace(rows);
 			if (command != nullptr)
 				SDL_PushGPUFragmentUniformData(command, 2, &state.Beams, sizeof(state.Beams));
 		}

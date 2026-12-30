@@ -408,7 +408,10 @@ bool MeetsFarGround(vec3 origin, vec3 direction) {
 // What the air on a way of the path takes from it and adds. Too little to see on a short one.
 void ThroughAirBetween(vec3 origin, vec3 direction, float metres, inout vec3 gathered, inout vec3 carried) {
 	if (metres < 100.0 || !AirIsThere()) return;
-	AirBetween air = AirMarch(PlaceUp(origin), PlaceAltitude(origin), direction, metres, 6);
+	vec3 there = origin + direction * metres;
+	AirBetween air = AirTo(
+		PlaceUp(origin), PlaceAltitude(origin), direction * metres, PlaceAltitude(there), PlaceUp(there), 6
+	);
 	gathered += carried * air.Light * AIR_LIGHT.rgb;
 	carried *= air.Through;
 }

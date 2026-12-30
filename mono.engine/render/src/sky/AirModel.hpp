@@ -17,6 +17,10 @@
 #include <array>
 #include <cstddef>
 
+namespace engine::scene {
+	class RoundGround;
+}
+
 namespace engine::render {
 	struct BeamUniforms;
 
@@ -90,7 +94,14 @@ namespace engine::render {
 		PlaceRows WithAirBefore() const;
 	};
 	// For a view from `eye`. A flat world has +Y up, and all else zero.
-	PlaceRows PlaceRowsOf(const scene::WorldLighting &lighting, const core::Vector3 &eye);
+	//
+	// @param ground What is drawn of the bodies, or null. A way past its horizon meets no stand-in
+	//   for ground until it is as low as that ground goes.
+	PlaceRows PlaceRowsOf(
+		const scene::WorldLighting &lighting,
+		const core::Vector3 &eye,
+		const scene::RoundGround *ground = nullptr
+	);
 
 	// Lays them into the block of the sun's wide maps, which every lit pass binds.
 	void PutPlace(BeamUniforms &beams, const PlaceRows &rows);

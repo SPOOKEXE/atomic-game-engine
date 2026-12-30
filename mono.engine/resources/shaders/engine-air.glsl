@@ -29,7 +29,7 @@
 #define AIR_HAZE_TAKES AIR_HEAD(5)
 // xyz what a metre of ozone takes away, w the sine of half the width of the sun.
 #define AIR_OZONE AIR_HEAD(6)
-// xyz the way to the sun.
+// xyz the way to the sun, w how many metres under the zero height the ground that is drawn may lie.
 #define AIR_SUN AIR_HEAD(7)
 // rgb the light of the sun before the air, w in how many steps what is drawn adds the air before it
 // by itself, zero where the sky's pass does that after it.
@@ -139,7 +139,8 @@ AirBetween AirMarch(vec3 up, float altitude, vec3 way, float far, int steps) {
 	altitude = max(altitude, 1.0);
 	float out_ = radius + altitude, level = dot(up, way), ahead = out_ * level;
 	if (far >= AIR_ENDLESS) {
-		float ground = BallAlong(up, radius, altitude, way);
+		// Under the horizon of ground that lies low there is thick air, not a second ground.
+		float ground = BallAlong(up, radius - AIR_SUN.w, altitude + AIR_SUN.w, way);
 		air.Lands = ground >= 0.0;
 		if (air.Lands) air.Ground = far = ground;
 	}
@@ -205,13 +206,21 @@ AirBetween AirMarch(vec3 up, float altitude, vec3 way, float far, int steps) {
 	return air;
 }
 
+// The air from a place to one that is `along` further. Ground under the zero height lies in it as if it
+// were lifted there: over a deep sea bed there is a sea and not five more kilometres of the thickest air,
+// and yet land that lies low has its haze.
+AirBetween AirTo(vec3 up, float altitude, vec3 along, float altitudeThere, vec3 upThere, int steps) {
+	along += upThere * max(-altitudeThere, 0.0) - up * max(-altitude, 0.0);
+	float far = max(length(along), 1e-4);
+	return AirMarch(up, altitude, along / far, far, steps);
+}
+
 // `lit` at a place as the eye sees it through the air. The same where the sky's pass does that.
 vec3 ThroughAir(vec3 lit, vec3 world) {
 	int steps = int(AIR_LIGHT.w);
 	if (steps == 0) return lit;
-	vec3 way = world - PLACE_EYE.xyz;
-	float far = max(length(way), 1e-4);
-	AirBetween air = AirMarch(PLACE_BODY.xyz, PLACE_EYE.w, way / far, far, steps);
+	AirBetween air =
+		AirTo(PLACE_BODY.xyz, PLACE_EYE.w, world - PLACE_EYE.xyz, PlaceAltitude(world), PlaceUp(world), steps);
 	return lit * air.Through + air.Light * AIR_LIGHT.rgb;
 }
 

@@ -2009,8 +2009,11 @@ namespace engine::render {
 			Prepared.CurrentLighting.EnvironmentState.Weather.ShadowsEnabled = false;
 
 		State->Beams = BeamUniforms{};
+		const TerrainView *const drawnGround = Input.Source->Terrain;
 		Prepared.Place = PlaceRowsOf(
-			Prepared.CurrentLighting, {Prepared.CameraEye.x, Prepared.CameraEye.y, Prepared.CameraEye.z}
+			Prepared.CurrentLighting,
+			{Prepared.CameraEye.x, Prepared.CameraEye.y, Prepared.CameraEye.z},
+			drawnGround != nullptr ? drawnGround->Ground.Round.get() : nullptr
 		);
 		State->UsePlace(Prepared.Place);
 

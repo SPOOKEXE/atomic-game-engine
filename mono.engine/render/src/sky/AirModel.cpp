@@ -4,6 +4,8 @@
 
 #include "../RenderTypes.hpp"
 
+#include <engine/scene/terrain/RoundGround.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -261,7 +263,9 @@ namespace engine::render {
 		return tables;
 	}
 
-	PlaceRows PlaceRowsOf(const scene::WorldLighting &lighting, const core::Vector3 &eye) {
+	PlaceRows PlaceRowsOf(
+		const scene::WorldLighting &lighting, const core::Vector3 &eye, const scene::RoundGround *ground
+	) {
 		PlaceRows rows;
 		const scene::PlanetSet &planets = lighting.EnvironmentState.Planets;
 		const scene::PlanetPlace place{eye.X, eye.Y, eye.Z};
@@ -275,6 +279,12 @@ namespace engine::render {
 		rows.Head[0] = {up.X, up.Y, up.Z, body->Planet.Radius};
 		rows.Head[1].w = float(planets.AltitudeAt(place));
 		rows.Head[7] = glm::vec4(-Of(lighting.Direction), 0.0);
+		// Both lists have the order of `PlanetsOf`.
+		const size_t which = size_t(body - planets.Bodies.data());
+		if (ground != nullptr && which < ground->Bodies().size()) {
+			const scene::RoundGround::Body &drawn = ground->Bodies()[which];
+			rows.Head[7].w = float(std::max(drawn.Radius - drawn.Inner, 0.0));
+		}
 		const glm::dvec3 sun = PI * Of(lighting.Direct);
 		rows.Head[8] = glm::vec4(sun, 0.0);
 		rows.Head[6].w = float(SUN_HALF);

@@ -11,8 +11,13 @@ int AirSteps() {
 	return AirIsThere() ? int(AIR_HAZE_TAKES.w) : 0;
 }
 
-AirBetween AirBeforeEye(vec3 way, float far) {
-	return AirMarch(PLACE_BODY.xyz, PLACE_EYE.w, way, far, AirSteps());
+AirBetween AirBeforeEye(vec3 way) {
+	return AirMarch(PLACE_BODY.xyz, PLACE_EYE.w, way, AIR_ENDLESS, AirSteps());
+}
+// Before what is drawn `at` metres from the eye.
+AirBetween AirBeforePlace(vec3 at) {
+	vec3 world = PLACE_EYE.xyz + at;
+	return AirTo(PLACE_BODY.xyz, PLACE_EYE.w, at, PlaceAltitude(world), PlaceUp(world), AirSteps());
 }
 
 // Ground that is not drawn, as light toward the eye for one of sunlight.

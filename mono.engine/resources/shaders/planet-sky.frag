@@ -32,7 +32,7 @@ void main() {
 		vec3 at = seen.xyz / seen.w;
 		float far = length(at);
 		if (pass.Fog.y > 0.0) behind = smoothstep(pass.Fog.x, pass.Fog.y, far);
-		AirBetween air = AirBeforeEye(at / max(far, 1e-6), far);
+		AirBetween air = AirBeforePlace(at);
 		colour = lit.rgb * air.Through + air.Light * AIR_LIGHT.rgb;
 	}
 	if (behind > 0.0) colour = mix(colour, PlanetSkyColour(spaceImage, inUv), behind);
