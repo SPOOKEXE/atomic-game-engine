@@ -22,6 +22,9 @@ layout(set = 1, binding = TERRAIN_BLOCK) uniform Terrain {
 	// x: a level's reach in its own cells. y: the share of it where sliding
 	// starts. z: metres a voxel is wide. w: 1 to slide all the way, wherever a vertex is.
 	vec4 Morph;
+	// The share of that reach the vertices of each level have, four to a row. Under 1 where the
+	// next finer chunks came late, and then the level looks like the one above it.
+	vec4 Slides[6];
 	// xyz: that whole voxel from the eye, so that the rows stay while the eye moves.
 	vec4 Shift;
 	// xyz where places are measured from, in the view's own metres.
@@ -54,7 +57,8 @@ TerrainVertex LoadTerrainVertex() {
 	vec3 here = (corner + vec3(inPlace.xyz) * (inChunk.w / 256.0)) * terrain.Morph.z;
 	vec3 parent = (corner + vec3(inParent.xyz) * (inChunk.w / 256.0)) * terrain.Morph.z;
 	vec3 away = abs(here);
-	float reach = terrain.Morph.x * cell;
+	int level = findMSB(int(inChunk.w)) + (inPlace.w >> 8);
+	float reach = terrain.Morph.x * cell * terrain.Slides[level >> 2][level & 3];
 	float slide = clamp(
 		(max(away.x, max(away.y, away.z)) - reach * terrain.Morph.y) / (reach * (1.0 - terrain.Morph.y)), 0.0, 1.0
 	);

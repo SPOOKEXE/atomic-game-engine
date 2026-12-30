@@ -238,6 +238,16 @@ namespace engine::render {
 		float ShownDetail() const {
 			return Front ? Front->Detail : 1.0f;
 		}
+		// The detail its vertices are to slide by.
+		float SlideDetail() const {
+			return Sliding ? Asks : ShownDetail();
+		}
+		// The share of that which each level has. Under 1 on round ground, where the finer chunks
+		// for where the eye is by now are late. It goes up and down slowly, and two sets that are
+		// drawn with one share look the same where both can show it, so a set takes over unseen.
+		const std::array<float, scene::TERRAIN_LEVELS> &Slides() const {
+			return Shares;
+		}
 		// Chunks the device may forget. Emptied by the call.
 		std::vector<Chunk> TakeDropped() {
 			return Pool->TakeDropped();
@@ -271,6 +281,7 @@ namespace engine::render {
 			std::array<double, 3> Eye{};
 			double Horizon = 0.0;
 			float Detail = 1.0f;
+			uint8_t Finest = 0;
 			std::array<double, 2> Heights{};
 			// `TerrainEditSums::Places` of round ground, where edits say which chunks there are.
 			uint64_t Edits = 0;
@@ -285,6 +296,8 @@ namespace engine::render {
 			std::array<double, 3> Eye{};
 			double Horizon = 0.0;
 			float Detail = 1.0f;
+			// `TerrainReach::Finest`.
+			uint8_t Finest = 0;
 			std::shared_ptr<const Layout> Places;
 			// In the order of the layout. No longer written to once the set is shown, as the task
 			// that picks the next one reads it.
@@ -314,6 +327,12 @@ namespace engine::render {
 		void MeshMissing(Set &set, uint64_t starting);
 		void ShowIfWhole();
 		void Measure(const Request &request);
+		// Moves `Shares` on towards what the set shown and the one under way can both show.
+		void Glide(const Request &request);
+		// Where the eye will be about when a set asked for now is shown.
+		std::array<double, 3> Ahead(const Request &request) const;
+		// The finest level worth making chunks of for an eye that goes as it does.
+		uint8_t FinestFor(const Request &request) const;
 		void Leave(std::optional<Set> &set);
 		void LetGo();
 
@@ -334,7 +353,40 @@ namespace engine::render {
 		uint64_t LateSince = 0;
 		// The most levels since then.
 		uint64_t LateMost = 0;
+		// `Slides`, times `Asks`, the detail last asked for. Not in use on flat ground, where all of
+		// `Shares` are 1.
+		bool Sliding = false;
+		float Asks = 1.0f;
+		std::array<float, scene::TERRAIN_LEVELS> Shares = [] {
+			std::array<float, scene::TERRAIN_LEVELS> all;
+			all.fill(1.0f);
+			return all;
+		}();
+		// Whether all of the detail asked for has been shown since the eye came here. Until then
+		// each set is shown as it is, as soon as it is there.
+		bool Arrived = false;
+		// The eye of the last frame, when that was, and how it goes, in metres a second.
+		std::array<double, 3> LastEye{}, Going{};
+		uint64_t LastAt = 0;
+		// When the eye last went anywhere, and whether it has stood on round ground for some time.
+		// Then the set for just that place is shown, whichever way the eye came.
+		uint64_t MovedAt = 0;
+		bool Stands = false;
+		// When the set under way was asked for, and the seconds the last ones took.
+		uint64_t AskedAt = 0;
+		double Takes = 0.0;
 		// Last, so it ends its tasks before anything above goes.
 		parallel::TaskScope Scope;
 	};
+
+	// For each level, the most detail its vertices may slide by when a set of chunks is seen from
+	// a place: with more, a coarser chunk than that would have to be cut. No more than `most`.
+	//
+	// @param eye Metres from the world's zero.
+	std::array<float, scene::TERRAIN_LEVELS> TerrainDetailsShown(
+		std::span<const scene::TerrainChunkKey> chunks,
+		const std::array<double, 3> &eye,
+		float voxelSize,
+		float most
+	);
 }

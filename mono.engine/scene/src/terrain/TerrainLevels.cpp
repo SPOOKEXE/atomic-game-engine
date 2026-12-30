@@ -27,7 +27,7 @@ namespace engine::scene {
 					if (axis != 1) across = std::max(across, off);
 				}
 				if (across > Reach.Distance) return;
-				if (key.Level == 0 || away >= double(std::max(Reach.Detail, 1.0f)) * side) {
+				if (key.Level <= Reach.Finest || away >= double(std::max(Reach.Detail, 1.0f)) * side) {
 					Out.push_back(key);
 					return;
 				}
@@ -83,6 +83,7 @@ namespace engine::scene {
 			};
 			std::array<double, 3> Eye;
 			double VoxelSize, Detail, Furthest;
+			uint8_t Finest;
 			const RoundGround &Ground;
 			// Metres between the lowest and the highest ground of any body.
 			double Thickest = 0.0;
@@ -91,7 +92,8 @@ namespace engine::scene {
 
 			RoundWalk(const std::array<double, 3> &eye, const TerrainReach &reach)
 				: Eye(eye), VoxelSize(reach.VoxelSize), Detail(std::max(reach.Detail, 1.0f)),
-				  Furthest(reach.Distance), Ground(*reach.Round), Edited(&reach.Edited) {
+				  Furthest(reach.Distance), Finest(reach.Finest), Ground(*reach.Round),
+				  Edited(&reach.Edited) {
 				for (const RoundGround::Body &from : reach.Round->Bodies()) {
 					Body body{from.Middle, from.Inner, from.Outer};
 					Thickest = std::max(Thickest, from.Outer - from.Inner);
@@ -176,7 +178,7 @@ namespace engine::scene {
 				const std::array<double, 3> low{key.X * side, key.Y * side, key.Z * side};
 				if (Apart(low, side, Eye, 0.0) > Furthest) return;
 				if ((!Stands(low, side) || Clear(low, side)) && (!*Edited || !(*Edited)(key))) return;
-				if (key.Level == 0 || AwayOf(low, side) >= Detail * side) {
+				if (key.Level <= Finest || AwayOf(low, side) >= Detail * side) {
 					out.push_back(key);
 					return;
 				}

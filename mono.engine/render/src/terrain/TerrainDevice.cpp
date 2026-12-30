@@ -1142,11 +1142,20 @@ namespace engine::render {
 
 		Eye = TerrainVector(frame.Eye) + glm::vec3(eye[0] - at.X, eye[1] - at.Y, eye[2] - at.Z);
 		Rules.Eye = glm::vec4(Eye, 0.0f);
-		Morph = {2.0f * detail * float(scene::TERRAIN_CHUNK_CELLS), TerrainMorphStart(detail), voxel, 0.0f};
+		const float slides = held.Chunks.SlideDetail();
+		Morph = {2.0f * slides * float(scene::TERRAIN_CHUNK_CELLS), TerrainMorphStart(slides), voxel, 0.0f};
+		ContentHash slid;
+		for (size_t level = 0; level < held.Chunks.Slides().size(); ++level) {
+			const float share = held.Chunks.Slides()[level];
+			Slides[level / 4][glm::length_t(level % 4)] = share;
+			// In steps too small to see in a shadow, so a kept map is not drawn each frame.
+			slid.Add(uint64_t(std::lround(std::log2(std::max(share, 0.001f)) * 8.0f) + 256));
+		}
 		Zero = eye;
 		Shown = &held;
 		ShownContent = ContentHash()
 						   .Add(held.Chunks.ShownSerial())
+						   .Add(slid.Value())
 						   .AddRow(ground.Origin.Steps)
 						   .AddRow(ground.Origin.Step)
 						   .Value();
@@ -1377,6 +1386,7 @@ namespace engine::render {
 		const TerrainDrawUniforms uniforms{
 			fromEye,
 			glm::vec4(glm::vec3(Morph), above ? 1.0f : 0.0f),
+			Slides,
 			Shift,
 			glm::vec4(Eye, 0.0f),
 			Rules.Round
@@ -1551,7 +1561,7 @@ namespace engine::render {
 
 	DecalGround TerrainDevice::DetailOf(const TerrainView &ground) const {
 		if (Shown == nullptr) return {};
-		const float reach = Morph.x * ground.Ground.VoxelSize;
+		const float reach = Morph.x * ground.Ground.VoxelSize * Slides[0].x;
 		return {
 			.Eye = {Eye.x, Eye.y, Eye.z},
 			.Whole = reach * Morph.y,

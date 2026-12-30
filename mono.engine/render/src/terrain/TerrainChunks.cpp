@@ -120,6 +120,25 @@ namespace engine::render {
 		return std::min(std::max(0.7f, (width + 1.0f) / (2.0f * width) + 0.03f), 0.97f);
 	}
 
+	std::array<float, scene::TERRAIN_LEVELS> TerrainDetailsShown(
+		std::span<const scene::TerrainChunkKey> chunks,
+		const std::array<double, 3> &eye,
+		float voxelSize,
+		float most
+	) {
+		std::array<float, scene::TERRAIN_LEVELS> shown;
+		shown.fill(most);
+		for (const scene::TerrainChunkKey &key : chunks)
+			if (key.Level != 0)
+				shown[key.Level - 1] = std::min(
+					shown[key.Level - 1], float(ChunkAway(key, voxelSize, eye) / ChunkSide(key, voxelSize))
+				);
+		// Where even that level is missing the finer ones are too, whose reach is half as far.
+		for (size_t level = scene::TERRAIN_LEVELS - 1; level-- > 0;)
+			shown[level] = std::min(shown[level], shown[level + 1] * 2.0f);
+		return shown;
+	}
+
 	double TerrainAnchorStep(double clearance, float voxelSize) {
 		// Fine enough that nobody sees it move, and coarse enough for 32 bits: 24 of them
 		// count its steps out to 262,144 voxels.
@@ -207,12 +226,14 @@ namespace engine::render {
 	) {
 		const scene::TerrainSnapshot &ground = *set.Ground;
 		const bool round = ground.Round != nullptr;
-		auto out =
-			std::make_shared<Layout>(Layout{ground.Recipe, set.Eye, set.Horizon, set.Detail, heights, 0, {}});
+		auto out = std::make_shared<Layout>(
+			Layout{ground.Recipe, set.Eye, set.Horizon, set.Detail, set.Finest, heights, 0, {}}
+		);
 		std::vector<scene::TerrainChunkKey> keys;
 		if (round) {
 			out->Edits = edits.Places;
 			scene::TerrainReach reach = RoundReach(ground, set.Horizon, set.Detail);
+			reach.Finest = set.Finest;
 			if (!edits.Sums.empty())
 				reach.Edited = [&](const scene::TerrainChunkKey &key) { return edits.Sums.contains(key); };
 			scene::SelectTerrainChunks(set.Eye, reach, keys);
@@ -267,8 +288,8 @@ namespace engine::render {
 		const Layout *const last = set.Places.get();
 		const bool samePlaces = last != nullptr && last->Recipe == set.Ground->Recipe &&
 								last->Eye == set.Eye && last->Horizon == set.Horizon &&
-								last->Detail == set.Detail && last->Heights == heights &&
-								(!round || last->Edits == edits.Places);
+								last->Detail == set.Detail && last->Finest == set.Finest &&
+								last->Heights == heights && (!round || last->Edits == edits.Places);
 		if (!samePlaces) set.Places = LayOut(set, heights, edits);
 		set.Wishes = std::make_shared<std::vector<Wish>>(set.Places->Wishes);
 		if (!edits.Sums.empty())
@@ -330,7 +351,7 @@ namespace engine::render {
 
 	bool TerrainChunks::Wants(const Set &set, const Request &request) const {
 		return !SameGround(set, request) || set.Horizon != request.Horizon || set.Detail != request.Detail ||
-			   Moved(set, request);
+			   Moved(set, request) || (Stands && set.Eye != request.Eye) || set.Finest > FinestFor(request);
 	}
 
 	bool TerrainChunks::Moved(const Set &set, const Request &request) {
@@ -350,11 +371,20 @@ namespace engine::render {
 		set.Eye = eye;
 		set.Horizon = request.Horizon;
 		set.Detail = request.Detail;
-		// Also for an eye that comes down so fast that what is shown is too coarse even for that.
-		if (!Front || scene::TerrainLevelsBehind(
-						  Front->Keys, eye, RoundReach(request.Ground, request.Horizon, FIRST_DETAIL)
-					  ) != 0)
+		// Also for an eye that has come from so far away that what is shown is next to nothing.
+		constexpr uint32_t ELSEWHERE = 3;
+		if (!Front ||
+			(!Arrived && scene::TerrainLevelsBehind(
+							 Front->Keys, eye, RoundReach(request.Ground, request.Horizon, FIRST_DETAIL)
+						 ) >= ELSEWHERE))
 			set.Detail = std::min(FIRST_DETAIL, request.Detail);
+		else {
+			set.Finest = FinestFor(request);
+			// A vertex slides over one level, so only one more or less can take over unseen.
+			if (Arrived)
+				set.Finest = uint8_t(std::clamp(int(set.Finest), int(Front->Finest) - 1, Front->Finest + 1));
+		}
+		AskedAt = core::Clock::Nanoseconds();
 		if (Front) {
 			set.Places = Front->Places;
 			set.Before = Front->Wishes;
@@ -552,6 +582,8 @@ namespace engine::render {
 		if (Front)
 			for (const uint32_t index : Back->Gone)
 				Leaving.push_back((*Front->Wishes)[index]);
+		Takes =
+			std::lerp(double(core::Clock::Nanoseconds() - AskedAt) * 1.0e-9, Takes, Takes > 0.0 ? 0.5 : 0.0);
 		Front = std::move(Back);
 		Back.reset();
 		Front->Before.reset();
@@ -608,7 +640,7 @@ namespace engine::render {
 
 		// An eye that has not moved lacks nothing, but for the first set, which is coarse.
 		Late.Levels =
-			Front && (Front->Detail != request.Detail || Moved(*Front, request))
+			Front && (Front->Detail != request.Detail || Front->Finest != 0 || Moved(*Front, request))
 				? scene::TerrainLevelsBehind(
 					  Front->Keys, request.Eye, RoundReach(request.Ground, request.Horizon, request.Detail)
 				  )
@@ -632,6 +664,86 @@ namespace engine::render {
 		core::FrameGraph::Count("planet.behind-time", core::ProfileCategory::Terrain, Late.Milliseconds);
 	}
 
+	std::array<double, 3> TerrainChunks::Ahead(const Request &request) const {
+		if (request.Ground.Round == nullptr || !Arrived || Stands) return request.Eye;
+		// Half as long again as a set takes, for it is shown until the one after it comes.
+		const double seconds = std::min(Takes, 2.0) * 1.5;
+		const double metres = std::hypot(Going[0], Going[1], Going[2]) * seconds;
+		// A set leaves out what is behind the horizon of its place, with room for no more than this.
+		const double clearance = request.Ground.Round->ClearanceAt(request.Eye);
+		const double most = clearance * 0.25 + 256.0;
+		const double share = metres > most ? most / metres : 1.0;
+		const scene::PlanetPlace up = request.Ground.Round->UpAt(request.Eye);
+		std::array<double, 3> step{};
+		double rise = 0.0;
+		for (size_t axis = 0; axis < 3; ++axis) {
+			step[axis] = Going[axis] * seconds * share;
+			rise += step[axis] * up[axis];
+		}
+		// Not into the ground, from where there is no horizon.
+		const double lift = std::max(-clearance * 0.25 - rise, 0.0);
+		std::array<double, 3> ahead = request.Eye;
+		for (size_t axis = 0; axis < 3; ++axis)
+			ahead[axis] += step[axis] + up[axis] * lift;
+		return ahead;
+	}
+
+	uint8_t TerrainChunks::FinestFor(const Request &request) const {
+		if (request.Ground.Round == nullptr || Stands) return 0;
+		// Chunks of a level are kept to where the eye is their width off, times the detail. When it
+		// goes half as far while a set is made, most of what is made of that level is never seen.
+		const double metres = std::hypot(Going[0], Going[1], Going[2]) * Takes * 2.0;
+		const double reach =
+			double(request.Detail) * scene::TERRAIN_CHUNK_CELLS * double(request.Ground.VoxelSize);
+		uint8_t level = 0;
+		while (level + 1 < scene::TERRAIN_LEVELS && reach * double(1u << level) < metres)
+			++level;
+		return level;
+	}
+
+	void TerrainChunks::Glide(const Request &request) {
+		const uint64_t now = core::Clock::Nanoseconds();
+		const double passed = std::min(double(now - std::exchange(LastAt, now)) * 1.0e-9, 0.1);
+		const std::array<double, 3> before = std::exchange(LastEye, request.Eye);
+		Asks = request.Detail;
+		if (before != request.Eye) MovedAt = now;
+		constexpr uint64_t STILL = 300'000'000;
+		Stands = request.Ground.Round != nullptr && now - MovedAt > STILL;
+		Sliding = request.Ground.Round != nullptr && Front;
+		if (!Sliding) {
+			Shares.fill(1.0f);
+			Arrived = false;
+			return;
+		}
+		// Seconds in which the detail shown doubles, in which it goes from none to all if that is
+		// sooner, in which it halves, and over which the way of the eye is evened out.
+		constexpr double UP = 0.5, LINE = 2.0, DOWN = 0.2, EVEN = 0.15;
+		const double share = 1.0 - std::exp(-passed / EVEN);
+		for (size_t axis = 0; axis < 3 && passed > 0.0; ++axis)
+			Going[axis] += ((request.Eye[axis] - before[axis]) / passed - Going[axis]) * share;
+
+		std::array<float, scene::TERRAIN_LEVELS> shown =
+			TerrainDetailsShown(Front->Keys, request.Eye, request.Ground.VoxelSize, Front->Detail);
+		// With so little everywhere the eye has gone elsewhere, and nobody sees one picture turn
+		// into the other.
+		constexpr float LEAST = 0.25f;
+		if (*std::ranges::max_element(shown) < LEAST) Arrived = false;
+		// The next set may lack the finest of them, and has to be able to go on from here.
+		const size_t finest = !Arrived ? 0 : Picking ? Asked->Finest : Back ? Back->Finest : 0;
+		for (size_t level = 0; level < shown.size(); ++level) {
+			// None is zero, or the shader would divide by it.
+			const float wanted = std::max(level < finest ? 0.0f : shown[level] / Asks, 1.0e-3f);
+			float &held = Shares[level];
+			held = Arrived ? std::clamp(
+								 wanted,
+								 held * float(std::exp2(-passed / DOWN)),
+								 std::max(held * float(std::exp2(passed / UP)), held + float(passed / LINE))
+							 )
+						   : wanted;
+		}
+		Arrived = Arrived || Front->Detail == request.Detail;
+	}
+
 	void TerrainChunks::Update(const Request &request) {
 		Scope.Poll();
 		Pool->Tend();
@@ -642,12 +754,16 @@ namespace engine::render {
 		}
 		if (Back) MeshMissing(*Back, request.Starting);
 		ShowIfWhole();
+		Glide(request);
 		Measure(request);
 		LetGo();
 		if (!Picking && !Back) {
-			Current = Front && !Wants(*Front, request);
+			const bool wanted = Front && !Wants(*Front, request);
+			// What lacks its finest levels gets them as soon as the eye slows down.
+			Current = wanted && Front->Finest == 0;
 			// An edit alone keeps the eye, and with it which chunks there are.
-			if (!Current) Plan(request, Front && !Moved(*Front, request) ? Front->Eye : request.Eye);
+			if (!wanted)
+				Plan(request, Front && !Stands && !Moved(*Front, request) ? Front->Eye : Ahead(request));
 			return;
 		}
 		Current = false;

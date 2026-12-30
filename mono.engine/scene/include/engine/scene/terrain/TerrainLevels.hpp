@@ -35,6 +35,9 @@ namespace engine::scene {
 		// Whether somebody edited round ground in or near a chunk. Finds towers over the highest
 		// land and shafts under the deepest. May be empty.
 		std::function<bool(const TerrainChunkKey &)> Edited = {};
+		// The level no node is split below, for an eye that passes finer chunks faster than they
+		// are made.
+		uint8_t Finest = 0;
 	};
 
 	// The chunks, in key order.
@@ -49,7 +52,7 @@ namespace engine::scene {
 	double TerrainStep(const std::array<double, 3> &eye, const TerrainReach &reach);
 
 	// How many levels coarser the ground nearest to an eye is than it would be chosen for that
-	// eye now, zero when it is as fine or finer.
+	// eye now, zero when it is as fine or finer. `TerrainReach::Finest` is no excuse.
 	//
 	// @param selected Chosen for another eye.
 	uint32_t TerrainLevelsBehind(

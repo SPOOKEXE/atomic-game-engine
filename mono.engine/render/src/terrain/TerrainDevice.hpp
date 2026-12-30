@@ -111,6 +111,8 @@ namespace engine::render {
 	struct TerrainDrawUniforms {
 		PassClip ViewProjection;
 		glm::vec4 Morph{0.0f};
+		// `TerrainChunks::Slides`.
+		std::array<glm::vec4, (scene::TERRAIN_LEVELS + 3) / 4> Slides{};
 		// `TerrainShiftOf`.
 		glm::vec4 Shift{0.0f};
 		// xyz where places are measured from, in the view's own metres.
@@ -650,6 +652,7 @@ namespace engine::render {
 		glm::vec3 Eye{0.0f};
 		std::array<double, 3> Zero{};
 		glm::vec4 Morph{0.0f}, Shift{0.0f};
+		std::array<glm::vec4, (scene::TERRAIN_LEVELS + 3) / 4> Slides{};
 		TerrainRulesUniforms Rules;
 		TerrainColoursUniforms Colours;
 		TerrainTurfUniforms Turf;
