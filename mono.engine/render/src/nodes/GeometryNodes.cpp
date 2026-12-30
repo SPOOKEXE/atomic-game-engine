@@ -1365,6 +1365,31 @@ namespace engine::render {
 		return any ? State->ClearSeen->Image() : nullptr;
 	}
 
+	void ViewRecording::TintBehind(
+		SDL_GPURenderPass *pass,
+		const CaptureBlendSlot &thing,
+		const glm::mat4 &viewProjection,
+		const core::Vector3 &eye
+	) {
+		if (test_support::EyeTintOff.Armed() || !EyeTint::Colours(*State, thing.Slot, thing.Source)) return;
+		if (State->ClearSeen == nullptr) State->ClearSeen = std::make_shared<EyeTint>();
+		const TargetFormats formats = State->ActiveFormats;
+		State->ClearSeen->Behind(
+			*State,
+			Live.Command,
+			pass,
+			thing.Slot,
+			thing.Source,
+			viewProjection,
+			{eye.X, eye.Y, eye.Z},
+			Result.DrawCalls
+		);
+		PrimeScenePass(pass, Prepared.SceneLights, WorldColourTarget::Hdr, formats);
+		State->BindPipeline(
+			pass, State->HdrTransparentPipeline, Impl::PipelineFamily::HdrTransparent, formats
+		);
+	}
+
 	void ViewRecording::DrawBlended(
 		SDL_GPURenderPass *pass, const TargetFormats &formats, bool hdr, SDL_GPUTexture *takes, uint8_t turn
 	) {

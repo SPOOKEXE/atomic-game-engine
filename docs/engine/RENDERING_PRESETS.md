@@ -476,8 +476,11 @@ not used. Saved worlds hold them, so the bits stay.
   once without a `Thickness`, else by the metres the look goes in it, and panes in a row multiply. A
   built-in block and a ball bend that way as rays do, and any other mesh counts the straight one, so
   its colour fades to its rims. Of panes in a row only the nearest shows its own light. Haze in front
-  of coloured glass takes the colour as well, which darkens it. A mirror, a doorway and a view that
-  refuses refraction count each pane once and alone or, where they blend, not at all.
+  of coloured glass keeps its own. An eye within
+  a solid pays for the metres to its far side. A view that refuses refraction shows no colour.
+- Mirrors, doorways and wormholes show that colour as well. There a block takes light by all of its
+  depth, also where something stands in it, and glass close beside the far mouth of a ball does not
+  colour the world behind it.
 - Clear parts with a `Thickness` may stand in one another: water in a glass, or a ball of ice in
   both. The one a ray came into last rules where they overlap, up to three deep. Where two only touch,
   light crosses both sides at once.

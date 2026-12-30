@@ -81,6 +81,7 @@
 #include "diagnostics/GpuTransfers.hpp"
 #include "foliage/FoliageDevice.hpp"
 #include "impostor/PartImpostors.hpp"
+#include "nodes/EyeTint.hpp"
 #include "nodes/SunCasters.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "portal/SurfaceCapturePlan.hpp"
@@ -1134,43 +1135,59 @@ namespace engine::render {
 		};
 		static thread_local std::vector<uint8_t> cubeFree;
 		static thread_local std::vector<CaptureBlendSlot> blendOrder;
-		// Draws the rows left in `blendOrder`, in that order.
-		const auto drawBlended =
-			[&](SDL_GPURenderPass *pass, const FrameUniforms &camera, const LightingUniforms &lighting) {
-				if (blendOrder.empty()) return;
-				const auto shadow = ShadowBindings();
-				State->BindPipeline(
+		const auto colours = [&](const CaptureBlendSlot &slot) {
+			return EyeTint::Colours(*State, slot.Slot, slot.Source);
+		};
+		// Draws the rows left in `blendOrder`, in that order, as `eye` sees them in an open picture
+		// of `size` pixels. None for one that lies over another, which has the sky.
+		const auto drawBlended = [&](SDL_GPURenderPass *pass,
+									 const FrameUniforms &camera,
+									 const LightingUniforms &lighting,
+									 const glm::mat4 &viewProjection,
+									 const core::Vector3 &eye,
+									 const glm::uvec2 &size) {
+			if (blendOrder.empty()) return;
+			// The lens puts the sky where a picture has nothing, and would know nothing of the
+			// glass before it.
+			if (size.x > 0 && std::ranges::any_of(blendOrder, colours)) {
+				DrawCaptureSky(pass, environment, viewProjection, eye, size.x, size.y);
+				PrimeScenePass(pass, Prepared.SceneLights, WorldColourTarget::Hdr, State->ActiveFormats);
+			}
+			const auto shadow = ShadowBindings();
+			State->BindPipeline(
+				pass,
+				State->HdrTransparentPipeline,
+				Impl::PipelineFamily::HdrTransparent,
+				State->ActiveFormats
+			);
+			for (size_t order = 0; order < blendOrder.size();) {
+				uint32_t count = 1;
+				while (order + count < blendOrder.size() &&
+					   blendOrder[order + count].Slot == blendOrder[order].Slot + count &&
+					   !colours(blendOrder[order + count]))
+					++count;
+				TintBehind(pass, blendOrder[order], viewProjection, eye);
+				SDL_PushGPUVertexUniformData(Live.Command, 0, &camera, sizeof(camera));
+				Result.DrawCalls += State->DrawSlots(
+					Live.Command,
 					pass,
-					State->HdrTransparentPipeline,
-					Impl::PipelineFamily::HdrTransparent,
-					State->ActiveFormats
+					blendOrder[order].Slot,
+					count,
+					&lighting,
+					shadow.Texture,
+					shadow.Sampler,
+					nullptr,
+					State->SurfaceSampler,
+					0,
+					Result.Triangles,
+					nullptr,
+					Impl::SlotSelection::All,
+					Impl::VisibilityPass::Secondary,
+					Prepared.Pipeline->Name
 				);
-				for (size_t order = 0; order < blendOrder.size();) {
-					uint32_t count = 1;
-					while (order + count < blendOrder.size() &&
-						   blendOrder[order + count].Slot == blendOrder[order].Slot + count)
-						++count;
-					SDL_PushGPUVertexUniformData(Live.Command, 0, &camera, sizeof(camera));
-					Result.DrawCalls += State->DrawSlots(
-						Live.Command,
-						pass,
-						blendOrder[order].Slot,
-						count,
-						&lighting,
-						shadow.Texture,
-						shadow.Sampler,
-						nullptr,
-						State->SurfaceSampler,
-						0,
-						Result.Triangles,
-						nullptr,
-						Impl::SlotSelection::All,
-						Impl::VisibilityPass::Secondary,
-						Prepared.Pipeline->Name
-					);
-					order += count;
-				}
-			};
+				order += count;
+			}
+		};
 		uint64_t capturedTexels = 0;
 		std::array<std::array<WormholeCube *, 2>, MAX_LIVE_WORMHOLE_PAIRS> cubes{};
 		std::array<WormholeCube *, MAX_LIVE_WORMHOLE_PAIRS * 2> captured{};
@@ -1376,7 +1393,9 @@ namespace engine::render {
 					DrawWaterPicture(
 						pass, faceFrame, viewProjection, lighting, environment, cube->Face, face
 					);
-					if (!blendOrder.empty()) drawBlended(pass, faceFrame, lighting);
+					drawBlended(
+						pass, faceFrame, lighting, viewProjection, mouthFrame.Position, glm::uvec2(cube->Face)
+					);
 					// The next face's opaque rows are drawn with what the pass was opened with.
 					if (face + 1 < CUBE_FACES)
 						PrimeScenePass(
@@ -1491,9 +1510,8 @@ namespace engine::render {
 				false
 			);
 			if (!pass) return false;
-			const auto through = FrameUniforms::OfScene(
-				Prepared.Matrices.ViewProjection * ThroughDoorway(pair, partner), PictureSun()
-			);
+			const glm::mat4 view = Prepared.Matrices.ViewProjection * ThroughDoorway(pair, partner);
+			const auto through = FrameUniforms::OfScene(view, PictureSun());
 			SDL_PushGPUVertexUniformData(Live.Command, 0, &through, sizeof(through));
 			const std::vector<uint8_t> &marked = doorway[planIndex][partner];
 			const LightingUniforms lighting = LightingAt({.Position = {beyond.x, beyond.y, beyond.z}}, 0, 1);
@@ -1527,7 +1545,7 @@ namespace engine::render {
 					glm::length(glm::vec3(row.HalfExtent.X, row.HalfExtent.Y, row.HalfExtent.Z));
 				return eyeSide * glm::dot(centre - partnerCentre, partnerAxis) > radius;
 			});
-			drawBlended(pass, through, lighting);
+			drawBlended(pass, through, lighting, view, {beyond.x, beyond.y, beyond.z}, glm::uvec2(0));
 			SDL_EndGPURenderPass(pass);
 			State->ActivePipeline = {};
 			bodyLayers[index] = layer.Colour;
@@ -1647,7 +1665,8 @@ namespace engine::render {
 					DrawPartPicture(pass, 0, lighting, camera, viewProjection);
 					DrawWaterPicture(pass, camera, viewProjection, lighting, environment, output.Height, 0);
 				}
-				drawBlended(pass, camera, lighting);
+				const glm::uvec2 size = over ? glm::uvec2(0) : glm::uvec2(output.Width, output.Height);
+				drawBlended(pass, camera, lighting, viewProjection, beyond, size);
 				SDL_EndGPURenderPass(pass);
 				State->ActivePipeline = {};
 				return true;

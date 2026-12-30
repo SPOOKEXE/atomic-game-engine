@@ -2,6 +2,7 @@
 #include "diagnostics/GpuTransfers.hpp"
 #include "foliage/FoliageDevice.hpp"
 #include "impostor/PartImpostors.hpp"
+#include "nodes/EyeTint.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "terrain/TerrainDevice.hpp"
 
@@ -9,6 +10,7 @@
 #include <engine/effects/Ribbon.hpp>
 #include <engine/graph/Cull.hpp>
 #include <engine/graph/Frustum.hpp>
+#include <engine/scene/Tagging.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -636,7 +638,8 @@ namespace engine::render {
 				while (order + count < bank.CaptureBlendOrder.size()) {
 					const auto &next = bank.CaptureBlendOrder[order + count];
 					if (next.Slot != draw.Slot + count ||
-						State->SceneInstances[next.Source].Surface != surface) {
+						State->SceneInstances[next.Source].Surface != surface ||
+						EyeTint::Colours(*State, next.Slot, next.Source)) {
 						break;
 					}
 					++count;
@@ -644,6 +647,8 @@ namespace engine::render {
 				if (surface >= 0 && size_t(surface) < scene::MAX_SURFACES) {
 					drawPane(surface, draw.Slot, count, false);
 				} else {
+					if (scene::MatchesTags(State->SlotTags[draw.Slot], filter))
+						TintBehind(pass, draw, entry.Matrices.ViewProjection, entry.Frame.Position);
 					SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
 					Result.DrawCalls += State->DrawSlots(
 						Live.Command,

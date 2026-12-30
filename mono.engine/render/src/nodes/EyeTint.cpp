@@ -55,6 +55,28 @@ namespace engine::render {
 			const float off = std::max(std::abs(half.X - half.Y), std::abs(half.X - half.Z));
 			return row.Mesh == ball && off <= 0.01f * half.X ? 2.0f : 0.0f;
 		}
+
+		// All but `Ahead` of what a look from `eye` needs before it knows what it meets.
+		PlaceUniforms PlaceOf(const glm::mat4 &clip, const glm::vec3 &eye) {
+			const glm::vec3 lens(clip[0][3], clip[1][3], clip[2][3]);
+			PlaceUniforms place;
+			place.Eye = glm::vec4(eye, glm::dot(lens, lens) < 1e-12f ? 1.0f : 0.0f);
+			return place;
+		}
+
+		void Stand(PlaceUniforms &place, const scene::DrawInstance &row, const glm::vec3 &eye) {
+			const core::Vector3 middle = row.Frame.Position - core::Vector3{eye.x, eye.y, eye.z};
+			const core::Vector3 axes[] = {row.Frame.RightVector(), row.Frame.UpVector(), row.Frame.ZVector()};
+			const float halves[] = {row.HalfExtent.X, row.HalfExtent.Y, row.HalfExtent.Z};
+			place.Middle = {middle.X, middle.Y, middle.Z, Holds(row, eye) ? -1.0f : BendsAs(row)};
+			for (int axis = 0; axis < 3; ++axis)
+				place.Axes[axis] = {axes[axis].X, axes[axis].Y, axes[axis].Z, halves[axis]};
+			place.Stuff.x = std::clamp(row.IndexOfRefraction, 1.0f, 3.0f);
+		}
+
+		bool LetsThrough(const scene::DrawInstance &row) {
+			return row.TransmissionFactor > 0.00001f && row.Transparency < 1.0f;
+		}
 	}
 
 	EyeTint::~EyeTint() {
@@ -99,8 +121,7 @@ namespace engine::render {
 			if (slot >= drawn + state.DrawOrder.size()) break;
 			const scene::DrawInstance &row = state.SceneInstances[state.DrawOrder[slot - drawn]];
 			const MeshEntry *const mesh = state.SlotMesh[slot];
-			if (mesh == nullptr || !(row.TransmissionFactor > 0.00001f) || !(row.Transparency < 1.0f))
-				continue;
+			if (mesh == nullptr || !LetsThrough(row)) continue;
 			// The device alone knows where these are.
 			if (StandsForMany(state, slot)) continue;
 			coloured = coloured || !TakesNothing(row, *mesh);
@@ -125,26 +146,52 @@ namespace engine::render {
 		const SDL_GPUTextureSamplerBinding stops{view.Depth, state.Textures.Sampler()};
 		SDL_BindGPUFragmentSamplers(pass, 1, &stops, 1);
 
-		const glm::mat4 &clip = view.ViewProjection;
-		const glm::vec3 lens(clip[0][3], clip[1][3], clip[2][3]);
-		PlaceUniforms place;
-		place.Eye = glm::vec4(view.Eye, glm::dot(lens, lens) < 1e-12f ? 1.0f : 0.0f);
+		PlaceUniforms place = PlaceOf(view.ViewProjection, view.Eye);
 		place.Ahead = view.CameraDepth;
 		const auto put = [&](const ClearLook::Thing &thing) {
 			const scene::DrawInstance &row = *thing.Row;
-			const core::Vector3 middle =
-				row.Frame.Position - core::Vector3{view.Eye.x, view.Eye.y, view.Eye.z};
-			const core::Vector3 axes[] = {row.Frame.RightVector(), row.Frame.UpVector(), row.Frame.ZVector()};
-			const float halves[] = {row.HalfExtent.X, row.HalfExtent.Y, row.HalfExtent.Z};
-			place.Middle = {middle.X, middle.Y, middle.Z, Holds(row, view.Eye) ? -1.0f : BendsAs(row)};
-			for (int axis = 0; axis < 3; ++axis)
-				place.Axes[axis] = {axes[axis].X, axes[axis].Y, axes[axis].Z, halves[axis]};
-			place.Stuff.x = std::clamp(row.IndexOfRefraction, 1.0f, 3.0f);
+			Stand(place, row, view.Eye);
 			place.Stuff.y = thing.OverSky ? 0.99f * view.Far : 0.0f;
 			SDL_PushGPUFragmentUniformData(command, 1, &place, sizeof(place));
 		};
 		Look.Draw(state, command, pass, Clear, false, put, draws);
 		SDL_EndGPURenderPass(pass);
 		return true;
+	}
+
+	bool EyeTint::Colours(const RendererAccess::Impl &state, uint32_t slot, uint32_t source) {
+		const MeshEntry *const mesh = slot < state.SlotMesh.size() ? state.SlotMesh[slot] : nullptr;
+		const scene::DrawInstance &row = state.SceneInstances[source];
+		return mesh != nullptr && row.Surface < 0 && LetsThrough(row) && !TakesNothing(row, *mesh) &&
+			   !StandsForMany(state, slot);
+	}
+
+	void EyeTint::Behind(
+		RendererAccess::Impl &state,
+		SDL_GPUCommandBuffer *command,
+		SDL_GPURenderPass *pass,
+		uint32_t slot,
+		uint32_t source,
+		const glm::mat4 &viewProjection,
+		const glm::vec3 &eye,
+		uint32_t &draws
+	) {
+		if (!Before.Ensure(state, "glass-behind.frag", true, state.DepthFormat)) return;
+		const scene::DrawInstance &row = state.SceneInstances[source];
+		const auto frame = ShadowCasterUniforms::OfScene(viewProjection);
+		SDL_PushGPUVertexUniformData(command, 0, &frame, sizeof(frame));
+		PlaceUniforms place = PlaceOf(viewProjection, eye);
+		// Only the way itself matters here: metres count between the sides of the thing.
+		const glm::mat4 rows = glm::transpose(viewProjection);
+		glm::vec3 ahead = glm::normalize(glm::cross(glm::vec3(rows[0]), glm::vec3(rows[1])));
+		const core::Vector3 &at = row.Frame.Position;
+		if (glm::dot(ahead, glm::vec3(at.X, at.Y, at.Z) - eye) < 0.0f) ahead = -ahead;
+		place.Ahead = glm::vec4(ahead, -glm::dot(ahead, eye));
+		const ClearLook::Thing thing{slot, &row, false};
+		const auto put = [&](const ClearLook::Thing &) {
+			Stand(place, row, eye);
+			SDL_PushGPUFragmentUniformData(command, 1, &place, sizeof(place));
+		};
+		Before.Draw(state, command, pass, std::span(&thing, 1), false, put, draws);
 	}
 }

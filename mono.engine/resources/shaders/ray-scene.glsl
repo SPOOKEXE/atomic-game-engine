@@ -314,6 +314,25 @@ vec4 RayEnters(RayWide node, vec3 origin, vec3 inverse, float nearest, float far
 	return mix(vec4(RAY_MISSED), enters, bvec4(uvec4(meets) & uvec4(notEqual(node.Words, uvec4(RAY_NO_CHILD)))));
 }
 
+// Whether a place is in the box round the mesh of an instance.
+bool InBoxOf(uint instance, vec3 place) {
+	RayInstance held = rayInstances.Data[instance];
+	RayWide node = meshNodes.Data[floatBitsToUint(held.Position.w) >> 1];
+	vec3 offset = place - held.Position.xyz;
+	vec3 scale = vec3(node.Origin.w, uintBitsToFloat(node.Low.w), uintBitsToFloat(node.High.w));
+	for (int axis = 0; axis < 3; ++axis) {
+		float at = dot(held.Rows[axis].xyz, offset) + held.Rows[axis].w - node.Origin[axis];
+		uint low = 255u, high = 0u;
+		for (int child = 0; child < 4; ++child) {
+			if (node.Words[child] == RAY_NO_CHILD) continue;
+			low = min(low, node.Low[axis] >> (8 * child) & 255u);
+			high = max(high, node.High[axis] >> (8 * child) & 255u);
+		}
+		if (at < scale[axis] * float(low) || at > scale[axis] * float(high)) return false;
+	}
+	return true;
+}
+
 // Puts the nearer of two children first.
 #define RAY_IN_ORDER(a, b) \
 	if (enters.b < enters.a) { \

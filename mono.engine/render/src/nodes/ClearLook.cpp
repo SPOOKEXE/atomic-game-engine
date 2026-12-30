@@ -22,12 +22,17 @@ namespace engine::render {
 		};
 	}
 
-	bool ClearLook::Ensure(RendererAccess::Impl &state, const char *fragment, bool clips) {
+	bool ClearLook::Ensure(
+		RendererAccess::Impl &state, const char *fragment, bool clips, SDL_GPUTextureFormat depth
+	) {
 		if (std::exchange(Tried, true)) return Plain != nullptr && Packed != nullptr;
+		const bool behind = depth != SDL_GPU_TEXTUREFORMAT_INVALID;
+		Formats = PackTargetFormats(FORMAT, depth);
 		SDL_GPUShader *const vertex = state.LoadShader("shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 6);
 		SDL_GPUShader *const packedVertex =
 			state.LoadShader("packed-shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 5);
-		SDL_GPUShader *const pixel = state.LoadShader(fragment, SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 2);
+		SDL_GPUShader *const pixel =
+			state.LoadShader(fragment, SDL_GPU_SHADERSTAGE_FRAGMENT, behind ? 1 : 2, 2);
 		if (vertex != nullptr && packedVertex != nullptr && pixel != nullptr) {
 			SDL_GPUColorTargetDescription target{};
 			target.format = FORMAT;
@@ -37,13 +42,24 @@ namespace engine::render {
 					SDL_GPU_BLENDFACTOR_ONE;
 			target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
 			target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_MIN;
+			if (behind) {
+				target.blend_state.src_color_blendfactor = target.blend_state.src_alpha_blendfactor =
+					SDL_GPU_BLENDFACTOR_ZERO;
+				target.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_COLOR;
+				target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+			}
 			SDL_GPUGraphicsPipelineCreateInfo info = state.VariantOpaqueInfo;
 			info.fragment_shader = pixel;
 			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
 			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 			info.rasterizer_state.enable_depth_clip = clips;
-			info.depth_stencil_state = {};
+			if (behind)
+				info.depth_stencil_state.enable_depth_write = false;
+			else
+				info.depth_stencil_state = {};
 			info.target_info = {};
+			info.target_info.has_depth_stencil_target = behind;
+			info.target_info.depth_stencil_format = depth;
 			info.target_info.color_target_descriptions = &target;
 			info.target_info.num_color_targets = 1;
 			info.vertex_shader = vertex;
@@ -72,7 +88,6 @@ namespace engine::render {
 		state.BindInstanceBuffers(pass);
 		const SDL_GPUBufferBinding indices{state.Meshes.Indices(), 0};
 		SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-		const TargetFormats formats = PackTargetFormats(FORMAT);
 		int packed = -1;
 		for (const Thing &thing : things) {
 			const uint32_t slot = thing.Slot;
@@ -80,7 +95,7 @@ namespace engine::render {
 			const MeshEntry &mesh = *state.SlotMesh[slot];
 			if (int(mesh.Packed) != packed) {
 				packed = int(mesh.Packed);
-				state.Graphics.Bind(pass, mesh.Packed ? Packed : Plain, formats);
+				state.Graphics.Bind(pass, mesh.Packed ? Packed : Plain, Formats);
 				SDL_GPUBuffer *const bytes =
 					mesh.Packed ? state.Meshes.PackedVertices() : state.Meshes.Attributes();
 				if (bytes != nullptr) SDL_BindGPUVertexStorageBuffers(pass, 4, &bytes, 1);

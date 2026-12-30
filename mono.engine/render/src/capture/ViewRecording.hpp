@@ -594,6 +594,14 @@ namespace engine::render {
 		// Adds up what those of a turn of `Live.UnderWater` take of what is seen through them. Null
 		// where nothing is coloured or `depth`, metres to solid things, is no image.
 		SDL_GPUTexture *RecordEyeTint(SDL_GPUTexture *depth, uint8_t turn = RecordingState::NO_WATER);
+		// Colours what an open picture from `eye` has behind a clear thing with a colour, and gets
+		// the pass ready for the blended parts again. One without a colour changes nothing.
+		void TintBehind(
+			SDL_GPURenderPass *pass,
+			const CaptureBlendSlot &thing,
+			const glm::mat4 &viewProjection,
+			const core::Vector3 &eye
+		);
 		// Marches the media of the view up to the nearest thing with a colour in `takes`, which
 		// `RecordEyeTint` gave. Null where the view has no media.
 		SDL_GPUTexture *RecordHazeBefore(SDL_GPUTexture *takes);

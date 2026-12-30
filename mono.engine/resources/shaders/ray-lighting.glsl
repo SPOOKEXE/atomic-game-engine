@@ -182,12 +182,14 @@ void Glass(ivec2 pixel) {
 	imageStore(glassImage, pixel, vec4(0.0));
 	SceneHit hit;
 	Surface surface;
-	bool found = false;
+	// `began` says that the eye is in the glass, whose far side it looks at from within.
+	bool found = false, began = false;
 	for (int pass = 0; pass < MOST_PASSES && !found; ++pass) {
 		if (!TraceScene(origin, direction, nearest, farthest, RAY_CAMERA_BLENDED, false, hit)) return;
 		surface = SurfaceAt(hit, origin, direction);
 		bool within = (surface.Flags & (RAY_SOLID | RAY_LEAVING)) == (RAY_SOLID | RAY_LEAVING);
-		found = surface.Passing > 0.0 && surface.Opacity > 0.0 && !within;
+		began = within && pass == 0 && InBoxOf(hit.Instance, origin);
+		found = surface.Passing > 0.0 && surface.Opacity > 0.0 && (began || !within);
 		nearest = hit.Distance * 1.00001 + 1e-5;
 	}
 	if (!found) return;
@@ -197,7 +199,8 @@ void Glass(ivec2 pixel) {
 	bool solid = (surface.Flags & RAY_SOLID) != 0u;
 	Clears start = NO_CLEARS;
 	float drawn = 0.0;
-	if (waters.Counts.x > 0u) {
+	if (began) PutIn(start, surface, hit.Instance);
+	else if (waters.Counts.x > 0u) {
 		uint round_ = WatersRound(Leave(surface, view));
 		PutInWaters(start, round_);
 		// The rasteriser lays the water an eye is in over all it looks at, glass too: as far as
@@ -226,7 +229,7 @@ void Glass(ivec2 pixel) {
 		hazeSeen = vec3(0.0);
 		float reached = 0.0;
 		// Where the surface is not there, straight on is the one way.
-		bool missing = surface.Opacity < 1.0 && Sample(1u + PAIR_PASS).x >= surface.Opacity;
+		bool missing = began || (surface.Opacity < 1.0 && Sample(1u + PAIR_PASS).x >= surface.Opacity);
 		vec3 normal = surface.Alpha > 0.003 ? VisibleNormal(surface, view, Sample(1u + PAIR_DIRECTION)) : surface.Normal;
 		float reflects = DielectricFresnel(clamp(dot(view, normal), 0.0, 1.0), slower) * surface.Grazing;
 		// A sheet has a second side, which reflects some of what the first let by.
@@ -247,9 +250,13 @@ void Glass(ivec2 pixel) {
 		// right where the picture is sharpest: off the skin, through it, off the body, and last
 		// the smaller part at a border one of these came to. In a loop, since a program that has
 		// `Follow` in it more than once is much slower.
-		for (int way = 0; way < (missing ? 1 : 4); ++way) {
+		for (int way = 0; way < (missing && !began ? 1 : 4); ++way) {
+			if (began && way != 0 && way != 3) continue;
 			vec3 goes = off, carried = vec3(reflects);
-			if (missing) {
+			if (way == 3) {
+				goes = sideDirection;
+				carried = sideCarried;
+			} else if (missing) {
 				goes = direction;
 				carried = vec3(1.0);
 			} else if (way == 1) {
@@ -260,20 +267,18 @@ void Glass(ivec2 pixel) {
 			} else if (way == 2) {
 				goes = ScatterLobe(body, view, false, Sample(1u + PAIR_POINT));
 				carried = body.Albedo * ((1.0 - passing) * (1.0 - reflects));
-			} else if (way == 3) {
-				goes = sideDirection;
-				carried = sideCarried;
 			}
 			if (Luminance(carried) < 1e-3) continue;
 			pathClears = way == 3 ? sideClears : start;
 			pathDrawn = drawn;
 			if (way == 1 && solid && pathClears.Deep < MOST_CLEARS) PutIn(pathClears, surface, hit.Instance);
-			plainStart = !missing && way != 2 && surface.Alpha <= 0.003 && surface.Opacity >= 1.0;
+			plainStart = (began || !missing) && way != 2 && surface.Alpha <= 0.003 && surface.Opacity >= 1.0;
 			float gone;
-			light += Follow(way == 3 ? sideOrigin : Leave(surface, goes), goes, GATHERED, carried, surface.Position, -1.0, 1u, gone);
+			vec3 from = way == 3 ? sideOrigin : began ? origin : Leave(surface, goes);
+			light += Follow(from, goes, GATHERED, carried, surface.Position, -1.0, 1u, gone);
 			plain += plainFound;
-			if (missing) reached = gone;
-			else if (way == (reflects < 0.5 ? 1 : 0)) reached = gone, share = seenShare, seen = seenRoughness;
+			if (missing && !began) reached = gone;
+			else if (way == (began || reflects >= 0.5 ? 0 : 1)) reached = gone, share = seenShare, seen = seenRoughness;
 		}
 		sum += Bounded(light);
 		plains += Bounded(plain);

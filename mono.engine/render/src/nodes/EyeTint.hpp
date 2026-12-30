@@ -51,6 +51,27 @@ namespace engine::render {
 			uint32_t &draws
 		);
 
+		// Whether the thing in a slot gives light that goes through it a colour.
+		//
+		// @param source Its place in `State.SceneInstances`.
+		static bool Colours(const RendererAccess::Impl &state, uint32_t slot, uint32_t source);
+
+		// Colours what is drawn so far where the thing in a slot stands before it, for pictures that
+		// others look at: a mirror, a capture, the far side of a wormhole. The thing itself is
+		// drawn next. What the pass had bound and pushed is gone after.
+		//
+		// @param pass Open over light, with `State.DepthFormat` for its depth.
+		void Behind(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			uint32_t slot,
+			uint32_t source,
+			const glm::mat4 &viewProjection,
+			const glm::vec3 &eye,
+			uint32_t &draws
+		);
+
 		SDL_GPUTexture *Image() const {
 			return Takes;
 		}
@@ -61,7 +82,7 @@ namespace engine::render {
 		SDL_GPUDevice *Device = nullptr;
 		SDL_GPUTexture *Takes = nullptr;
 		uint32_t Width = 0, Height = 0;
-		ClearLook Look;
+		ClearLook Look, Before;
 		std::vector<ClearLook::Thing> Clear;
 	};
 }

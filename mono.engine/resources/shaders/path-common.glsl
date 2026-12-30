@@ -1182,6 +1182,12 @@ vec3 Follow(
 				bool leaves = (surface.Flags & RAY_LEAVING) != 0u;
 				int held = HeldAt(clears, hit.Instance);
 				bool bends = likely < 0.0 || likely > LIKELY_BENDS;
+				// Light leaves what it never came into: the ray began in there, as for an eye in glass.
+				if (leaves && held < 0 && bends && clears.Deep == 0 && InBoxOf(hit.Instance, origin)) {
+					PutIn(clears, surface, hit.Instance);
+					held = 0;
+					carried *= ClearLeaves(clears, hit.Distance);
+				}
 				if ((leaves ? held >= 0 : tinted && held < 0 && clears.Deep < MOST_CLEARS) && (bends || wets)) {
 					if (++passes > MOST_PASSES) return gathered;
 					Clears after = clears;

@@ -35,8 +35,16 @@ namespace engine::render {
 		//                 and `ClearLookUniforms` come first. Red to blue are added up and the
 		//                 least of alpha is kept.
 		// @param clips    Whether what is nearer than the near plane is left out.
+		// @param depth    The depth format of a picture to draw into. The shader then has one sampler
+		//                 and gives a share of light, by which what the picture has is multiplied
+		//                 wherever nothing solid is nearer.
 		// @return Whether there are any.
-		bool Ensure(RendererAccess::Impl &state, const char *fragment, bool clips);
+		bool Ensure(
+			RendererAccess::Impl &state,
+			const char *fragment,
+			bool clips,
+			SDL_GPUTextureFormat depth = SDL_GPU_TEXTUREFORMAT_INVALID
+		);
 
 		// Draws `things` with vertex uniforms already pushed.
 		//
@@ -56,6 +64,7 @@ namespace engine::render {
 
 	  private:
 		TargetPipeline Plain, Packed;
+		TargetFormats Formats = 0;
 		bool Tried = false;
 	};
 }

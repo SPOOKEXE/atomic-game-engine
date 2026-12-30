@@ -5,11 +5,15 @@
 #include "RendererTestHooks.hpp"
 #include "WetStage.hpp"
 
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <array>
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -30,13 +34,13 @@ namespace {
 		return glm::angleAxis(angle, glm::vec3(0, 1, 0));
 	}
 
-	// The middle of the picture.
-	glm::vec3 Middle(const HdrImage &image) {
+	// The middle of the picture, so many pixels out from it.
+	glm::vec3 Middle(const HdrImage &image, uint32_t reach = 10) {
 		glm::dvec3 sum(0.0);
-		for (uint32_t y = 125; y < 145; ++y)
-			for (uint32_t x = 230; x < 250; ++x)
+		for (uint32_t y = 135 - reach; y < 135 + reach; ++y)
+			for (uint32_t x = 240 - reach; x < 240 + reach; ++x)
 				sum += glm::dvec3(image.At(x, y));
-		return glm::vec3(sum / 400.0);
+		return glm::vec3(sum / double(4 * reach * reach));
 	}
 
 	std::string Told(glm::vec3 light) {
@@ -145,6 +149,10 @@ namespace {
 			 [=](Room &room, bool white) {
 				 room.Block({0.4f, 0.2f, -3}, AHEAD, {1.6f, 1.6f, 1.6f}, white ? WHITE : GREEN, 0.8f).Mesh =
 					 core::Name("engine.Sphere");
+			 }},
+			{"a block round the eye",
+			 [=](Room &room, bool white) {
+				 room.Block({0, 0, -1}, AHEAD, {3, 3, 4}, white ? WHITE : GREEN, 2.0f);
 			 }},
 			{"a pane with a picture", [=](Room &room, bool white) {
 				 scene::DrawInstance &pane = room.Block({0, 0, -3}, AHEAD, {1.6f, 1.6f, 0.1f}, WHITE, 0.1f);
@@ -263,5 +271,119 @@ TEST_CASE("a thin pane shows what is behind it in its place, however it is turne
 				moved += std::abs(seen.At(x, y).g - bare.At(x, y).g) > 0.1f ? 1 : 0;
 		INFO("turned " << turn << ": " << moved << " of 4800 pixels show something else");
 		CHECK(moved <= 180);
+	}
+}
+
+TEST_CASE("glass has its colour in a mirror and past a mouth", "[render][gpu][portal][wormhole][.]") {
+	Room room;
+	room.Use(Raster());
+	scene::RegisterSceneClasses();
+	// The eye has its back to the wall and the glass.
+	const glm::quat turned = Turned(std::numbers::pi_v<float>);
+	room.View.CameraFrame = core::CFrame({0, 0, 0}, turned);
+	std::array<SurfaceView, 1> surfaces;
+	struct Glass {
+		const char *Name;
+		std::function<void(Room &, core::Color3)> Add;
+		glm::vec3 Leaves;
+	};
+	const auto deep = [](core::Color3 colour, float times) {
+		return glm::pow(glm::vec3(colour.R, colour.G, colour.B), glm::vec3(times));
+	};
+	const std::vector<Glass> glasses{
+		{"a sheet",
+		 [](Room &stage, core::Color3 colour) { stage.Sheet({0, 0, -3}, AHEAD, colour); },
+		 deep(GREEN, 1.0f)},
+		{"a block",
+		 [](Room &stage, core::Color3 colour) {
+			 stage.Block({0, 0, -3}, AHEAD, {1.6f, 1.6f, 1.0f}, colour, 0.6f);
+		 },
+		 deep(GREEN, 1.0f / 0.6f)},
+		{"two in a row",
+		 [](Room &stage, core::Color3 colour) {
+			 stage.Block({0, 0, -2.5f}, AHEAD, {1.6f, 1.6f, 0.06f}, colour, 0.06f);
+			 stage.Sheet({0, 0, -3.5f}, AHEAD, colour);
+		 },
+		 deep(GREEN, 2.0f)},
+	};
+	const auto shows = [&](const std::string &where) {
+		const size_t solid = room.Rows.size();
+		for (const Glass &glass : glasses) {
+			const auto look = [&](core::Color3 colour) {
+				room.Rows.resize(solid);
+				glass.Add(room, colour);
+				// The far side is small in a ball.
+				return Middle(room.Seen(where + " " + glass.Name + (colour.R < 1.0f ? "" : " white"), 8), 2);
+			};
+			const glm::vec3 white = look({1, 1, 1}), left = look(GREEN) / white;
+			INFO(where << ", " << glass.Name << ": " << Told(left) << ", white " << Told(white));
+			CHECK(white.g > 0.3f);
+			for (int channel = 0; channel < 3; ++channel)
+				CHECK(std::abs(left[channel] - glass.Leaves[channel]) < 0.02f);
+		}
+		room.Rows.resize(solid);
+	};
+
+	// The wall behind the glass, then the sky there.
+	const auto check = [&](const std::string &where) {
+		shows(where);
+		const core::CFrame stood = room.Rows.front().Frame;
+		room.Rows.front().Frame.Position = {0, 0, 60};
+		scene::Environment &environment = room.View.Lighting.EnvironmentState;
+		environment.Skybox = scene::SkyboxSource::Compute;
+		environment.SkyCompute.Zenith = environment.SkyCompute.Horizon =
+			environment.SkyCompute.Ground = {0.7f, 0.7f, 0.7f};
+		environment.SkyCompute.SunSize = 0.0f;
+		environment.SkyCompute.Enabled = true;
+		shows(where + " to the sky");
+		environment = {};
+		room.Rows.front().Frame = stood;
+	};
+
+	SECTION("a mirror") {
+		scene::SurfacePane pane;
+		pane.Centre = {0, 0, 4};
+		pane.Normal = {0, 0, -1};
+		pane.First = {2, 0, 0};
+		pane.Second = {0, 1.5f, 0};
+		const auto eye = scene::ReflectCamera(pane, room.View.CameraFrame, {});
+		SurfaceView &surface = surfaces[0];
+		surface.Index = 0;
+		surface.Frame = eye.Frame;
+		surface.Projection = scene::SurfaceProjection(eye.Lens, eye.Frame);
+		surface.PaneCentre = pane.Centre;
+		surface.PaneNormal = pane.Normal;
+		surface.PaneFirst = pane.First;
+		surface.PaneSecond = pane.Second;
+		surface.Width = WIDTH;
+		surface.Height = HEIGHT;
+		scene::DrawInstance &row = room.Add({0, 0, 4.05f}, AHEAD, {4, 3}, {1, 1, 1});
+		row.Mesh = {};
+		row.HalfExtent.Z = 0.04f;
+		row.Surface = surface.Index;
+		row.CastShadow = false;
+		room.View.Surfaces = surfaces;
+		check("mirror");
+	}
+	SECTION("a mouth") {
+		test_support::WormholeSynchronousBake.Arm();
+		for (const scene::WormholeShape shape : {scene::WormholeShape::Box, scene::WormholeShape::Sphere}) {
+			const bool ball = shape == scene::WormholeShape::Sphere;
+			auto &light = room.View.Lighting;
+			light.WormholeCount = 1;
+			scene::WormholeState &pair = light.Wormholes[0];
+			pair = {};
+			// Out of the second one looks where the eye has its back.
+			pair.FrameA = core::CFrame({0, 0, 3}, turned);
+			pair.FrameB = core::CFrame({0, 0, 0.5f}, AHEAD);
+			pair.EntityA = 900;
+			pair.EntityB = 901;
+			pair.Shape = shape;
+			pair.Size = ball ? core::Vector3{1.5f, 1.5f, 1.5f} : core::Vector3{3, 2.4f, 0.1f};
+			pair.Depth = ball ? 0.25f : 0.01f;
+			pair.Softness = ball ? 0.2f : 0.01f;
+			check(ball ? "ball" : "door");
+		}
+		test_support::WormholeSynchronousBake.Disarm();
 	}
 }
