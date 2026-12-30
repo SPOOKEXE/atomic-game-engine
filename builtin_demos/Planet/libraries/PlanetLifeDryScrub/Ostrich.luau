@@ -50,7 +50,7 @@ local Ostrich: Kinds.Species = {
 	Variants = { { Share = 0.34 }, { Share = 0.66, Size = 0.95 } },
 	Coat = {
 		Pattern = "Feathers",
-		PatternSize = 0.075,
+		PatternSize = 0.055,
 		PatternColour = c(0.300, 0.235, 0.170),
 		Roughness = 0.94,
 		Paint = function(p: Vector3, out: Vector3, part: string, variant: number): Color3
@@ -97,7 +97,7 @@ local Ostrich: Kinds.Species = {
 			return colour
 		end,
 		Marks = function(p: Vector3, _out: Vector3, part: string, variant: number): number
-			return if part == "Body" then soft(1.55, 1.46, p.Y) * (if variant == 1 then 0.10 else 0.55) else 0
+			return if part == "Body" then soft(1.55, 1.46, p.Y) * (if variant == 1 then 0.03 else 0.26) else 0
 		end,
 	},
 	Build = function(body: any, level: number)
