@@ -418,13 +418,15 @@ local function BuildClock(): () -> ()
 	local flag = Theme.Make("Frame", head, { BackgroundColor3 = Theme.ACCENT, Position = UDim2.fromOffset(-3, 0), Size = UDim2.fromOffset(7, 5) })
 	flag.Name = "Flag"
 	local was, wasRest, fresh = "", "", true
+	local wasSeen, wasAt = true, Vector3.zero
 	Desk.On({ "Show" }, function()
 		fresh = true
 	end)
 	return function()
 		layer.Enabled = main.Enabled
-		local now = Desk.Time()
-		local text = Theme.Clock(now)
+		local now, playing = Desk.Time(), Desk.Playing()
+		-- Every change has the engine lay the editor out again, so a running clock shows tenths.
+		local text = if playing then Theme.Tenths(now) else Theme.Clock(now)
 		if text ~= was or fresh then
 			was, fresh = text, false
 			time.Text = text
@@ -435,10 +437,14 @@ local function BuildClock(): () -> ()
 				rest.Text = more
 			end
 		end
-		local x, y, tall, seen = Timeline.Head(now, Desk.Playing())
-		head.Visible = seen
-		if seen then
-			head.Position, head.Size = UDim2.fromOffset(math.round(x), y), UDim2.fromOffset(1, tall)
+		local x, y, tall, seen = Timeline.Head(now, playing)
+		if seen ~= wasSeen then
+			wasSeen, head.Visible = seen, seen
+		end
+		local spot = Vector3.new(math.round(x), y, tall)
+		if seen and spot ~= wasAt then
+			wasAt = spot
+			head.Position, head.Size = UDim2.fromOffset(spot.X, y), UDim2.fromOffset(1, tall)
 		end
 	end
 end

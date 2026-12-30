@@ -85,12 +85,14 @@ local function Pixel(): number
 end
 Stage.Pixel = Pixel
 local function OnScreen(at: Vector3): Vector2?
-	local own = camera.CFrame:PointToObjectSpace(at)
+	-- On foot it is the walker's camera.
+	local seen = workspace.CurrentCamera :: Camera
+	local own = seen.CFrame:PointToObjectSpace(at)
 	if own.Z > -0.2 then
 		return nil
 	end
 	local size = Theme.Over().AbsoluteSize
-	local wide = -own.Z * Pixel()
+	local wide = -own.Z * 2 * math.tan(math.rad(seen.FieldOfView / 2)) / math.max(size.Y, 1)
 	return Vector2.new(size.X / 2 + own.X / wide, size.Y / 2 - own.Y / wide)
 end
 local function Way(at: Vector2): Vector3
@@ -161,39 +163,61 @@ end
 
 -- --- names over the racks ------------------------------------------------------------------
 
-type Sign = { Gui: BillboardGui, Text: TextLabel, Stand: Part }
-local signs: { [number]: Sign } = {}
-local folder: Folder
+-- They are labels of the window and not signs in the world: one of those has the engine keep a copy
+-- of the whole editor for every frame.
+local signs: { [number]: TextLabel } = {}
+local layer: ScreenGui? = nil
 local named = true
+local function PlaceSigns()
+	for _, place in Desk.Show.Places do
+		local sign = signs[place.Id]
+		if sign ~= nil then
+			local top = Foot(place).Position + Vector3.new(0, (Desk.Racks.Get(place.Rack) :: any).Size.Y + 0.35, 0)
+			local at = OnScreen(top)
+			sign.Visible = at ~= nil
+			if at ~= nil then
+				sign.Position = UDim2.fromOffset(math.round(at.X) - 48, math.round(at.Y) - 8)
+			end
+		end
+	end
+end
 local function Signs()
+	if not named then
+		return
+	end
+	local screen = layer
+	if screen == nil then
+		screen = Theme.Screen("FireworkSigns", 5)
+		layer = screen
+	end
 	local wanted: { [number]: boolean } = {}
 	for _, place in Desk.Show.Places do
 		wanted[place.Id] = true
 		local sign = signs[place.Id]
 		if sign == nil then
-			local stand = Theme.Make("Part", folder, { Name = "Sign", Anchored = true, CanCollide = false, CanQuery = false, CastShadow = false, Transparency = 1, Size = Vector3.one * 0.1 })
-			local gui = Theme.Make("BillboardGui", stand, { Name = "Name", Adornee = stand, AlwaysOnTop = true, LightInfluence = 0, Size = UDim2.fromOffset(96, 16), MaxDistance = 1000 })
-			sign = { Gui = gui, Stand = stand, Text = Theme.Label(gui, "", { Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center, TextStrokeTransparency = 0.4, TextStrokeColor3 = Theme.BLACK }) }
+			sign = Theme.Label(screen :: ScreenGui, "", { Name = "Sign", Size = UDim2.fromOffset(96, 16), TextXAlignment = Enum.TextXAlignment.Center, TextStrokeTransparency = 0.4, TextStrokeColor3 = Theme.BLACK })
 			signs[place.Id] = sign
 		end
-		sign.Text.Text = place.Name
-		sign.Gui.Enabled = named
-		local lit = Desk.Rack == place.Id
-		sign.Text.TextColor3 = if lit then Theme.ACCENT elseif Desk.Aimed == place.Id then Theme.TEXT else Theme.MUTED
-		sign.Stand.Position = Foot(place).Position + Vector3.new(0, (Desk.Racks.Get(place.Rack) :: any).Size.Y + 0.35, 0)
+		local label = sign :: TextLabel
+		label.Text = place.Name
+		label.TextColor3 = if Desk.Rack == place.Id then Theme.ACCENT elseif Desk.Aimed == place.Id then Theme.TEXT else Theme.MUTED
 	end
 	for id, sign in signs do
 		if not wanted[id] then
-			sign.Stand:Destroy()
+			sign:Destroy()
 			signs[id] = nil
 		end
 	end
+	PlaceSigns()
 end
 
 -- Whether the names are shown, which are in the way of who only watches.
 function Stage.Named(on: boolean)
 	if named ~= on then
 		named = on
+		if layer ~= nil then
+			(layer :: ScreenGui).Enabled = on
+		end
 		Signs()
 	end
 end
@@ -362,7 +386,6 @@ end
 
 -- `view` is where a picture wants the camera, which then stays there.
 function Stage.Build(view: CFrame?, lens: number?)
-	folder = Theme.Make("Folder", workspace, { Name = "FireworkDesk" })
 	camera = Theme.Make("Camera", workspace, { Name = "Viewer", FieldOfView = lens or 58, FarPlaneZ = 2400, CameraType = Enum.CameraType.Scriptable })
 	workspace.CurrentCamera = camera
 	Stand(view or VIEWS[1])
@@ -400,12 +423,17 @@ function Stage.Build(view: CFrame?, lens: number?)
 		end
 	end)
 	-- After whatever walks has moved the camera.
+	local from, space = CFrame.identity, Vector2.zero
 	RunService.RenderStepped:Connect(function(delta: number)
 		if Desk.Mode == "Fly" then
 			Fly(math.min(delta, 0.1))
 		end
 		local seen = workspace.CurrentCamera :: Camera
-		local from = seen.CFrame
+		local size = Theme.Over().AbsoluteSize
+		if named and (seen.CFrame ~= from or size ~= space) then
+			PlaceSigns()
+		end
+		from, space = seen.CFrame, size
 		local pixel = 2 * math.tan(math.rad(seen.FieldOfView / 2)) / math.max(Theme.Over().AbsoluteSize.Y, 1)
 		Ghosts.Step(from.Position, pixel)
 		Plan(from, pixel)

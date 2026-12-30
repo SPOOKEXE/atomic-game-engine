@@ -591,6 +591,10 @@ function Theme.Clock(seconds: number): string
 	local held = math.max(math.floor(seconds * 100 + 0.5), 0)
 	return string.format("%d:%05.2f", held // 6000, held % 6000 / 100)
 end
+function Theme.Tenths(seconds: number): string
+	local held = math.max(math.floor(seconds * 10), 0)
+	return string.format("%d:%04.1f", held // 600, held % 600 / 10)
+end
 function Theme.Money(cost: number): string
 	local whole = string.format("%.0f", cost)
 	local parts = string.reverse((string.gsub(string.reverse(whole), "(%d%d%d)", "%1,")))
