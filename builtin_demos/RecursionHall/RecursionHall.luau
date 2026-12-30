@@ -134,6 +134,38 @@ end
 mirror("MirrorNorth", -LENGTH / 2 - 0.2, Enum.NormalId.Back)
 mirror("MirrorSouth", LENGTH / 2 + 0.2, Enum.NormalId.Front)
 
+-- What stands behind each mirror, laid out as its reflection. The picture in a doorway leaves
+-- mirrors out, so there the hall goes on through the place where one hangs.
+for _, side in { -1, 1 } do
+	local away, warm = side * LENGTH / 2, if side < 0 then EMBER else TIDE
+	for row = 1, 5 do
+		for lane = 0, 7 do
+			-- The first row past the glass is the last one before it again.
+			local dark = (row - 1 + lane) % 2 == 0
+			local tone = if dark then Color3.fromRGB(30, 32, 44) else Color3.fromRGB(150, 146, 140)
+			set:Block("Tile", v(2, 1, 2), CFrame.new(-7 + lane * 2, -0.5, away + side * (row * 2 - 1 + 0.4)), tone, STONE)
+		end
+	end
+	local middle = away + side * 5.6
+	set:Block("Ceiling", v(WIDTH + 1, 0.5, 10.4), CFrame.new(0, HEIGHT + 0.25, middle), Color3.fromRGB(44, 46, 66), PLASTER)
+	for _, across in { -1, 1 } do
+		local tint = if across < 0 then Color3.fromRGB(104, 72, 96) else Color3.fromRGB(62, 86, 112)
+		set:Block("SideWall", v(0.5, HEIGHT, 10.4), CFrame.new(across * (WIDTH / 2 + 0.25), HEIGHT / 2, middle), tint, PLASTER)
+		set:Neon("ColumnLight", v(0.06, HEIGHT - 2, 0.16), CFrame.new(across * (WIDTH / 2 - 0.1), HEIGHT / 2, away + side * 3), warm, 1.8)
+	end
+	set:Block("EndWall", v(WIDTH, HEIGHT, 0.5), CFrame.new(0, HEIGHT / 2, away + side * 10.6), Color3.fromRGB(70, 70, 84), PLASTER)
+	set:Block("Rib", v(WIDTH, 0.6, 0.8), CFrame.new(0, HEIGHT - 0.3, away + side * 3), Color3.fromRGB(120, 116, 128), PLASTER)
+	set:Neon("RibLight", v(WIDTH - 2, 0.06, 0.16), CFrame.new(0, HEIGHT - 0.62, away + side * 3), warm, 1.8)
+	local lamp = Instance.new("PointLight")
+	lamp.Color = warm:Lerp(Color3.new(1, 1, 1), 0.25)
+	lamp.Brightness = 11
+	lamp.Range = 12
+	lamp.Shadows = false
+	local holder = set:Block("RibLamp", v(0.1, 0.1, 0.1), CFrame.new(0, HEIGHT - 1, away + side * 4), Color3.new())
+	holder.Visible = false
+	lamp.Parent = holder
+end
+
 -- --- what stands and moves in it ------------------------------------------------
 
 -- Two lamps on posts, and rings of blocks that turn within one another between them.
