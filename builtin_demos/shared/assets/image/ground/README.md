@@ -19,6 +19,15 @@ repository's MIT licence.
 | `track` | the packed earth of a cart road, with grit, gravel and straw in its dips | 3 |
 | `regolith` | grey dust of a moon: pits over older pits, crumbs and broken stones | 4.2 |
 
+Two more are covers and no materials: pictures for a `ProjectedDecal` with `TileSize` and
+`HeightMix = 1`, which lays them over ground and rock alike. The alpha of `colour` is the order in
+which their parts go where they thin out. The library `GroundCover` lays them.
+
+| cover | shows | metres a tile |
+|---|---|---|
+| `litter` | fallen leaves with nothing between them, each with a random alpha of its own | 1.9 |
+| `soil` | dark crumbling earth with small stones and roots, its height as alpha | 2.3 |
+
 Name one as `demoassets/shared/image/ground/meadow.amat`, in a `TerrainLayer` or a `Material`. The levels are those of
 real ground in daylight, so a white `Color` is right to begin with. `Color` multiplies, and a demo
 may want its grass greener or its rock darker.

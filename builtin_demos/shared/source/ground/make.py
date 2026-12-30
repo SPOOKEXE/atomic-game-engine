@@ -566,9 +566,81 @@ def regolith(g: Graph) -> None:
     finish(g, colour, height, roughness, occlusion, relief, metres)
 
 
+# Covers: laid over ground and rock by a `ProjectedDecal` with `TileSize` and `HeightMix`. ----------
+
+
+def cover(g: Graph, colour: str, height: str, roughness: str, occlusion: str, rank: str, relief: float, metres: float) -> None:
+    """The maps of a cover. What has the lowest `rank` goes first where it thins out, and nothing lies where it is zero."""
+    g.output("colour", g.pick("0.r 0.g 0.b 1.r", colour, rank, name="cover"), "srgb")
+    g.output("normal", g.add("normal", [height], strength=round(relief * g.side / metres, 2)), "linear")
+    g.output("surface", g.surface("surface", roughness, occlusion, height), "linear")
+
+
+def litter(g: Graph) -> None:
+    """Fallen leaves of a broad-leaved wood, with nothing between them. Each goes as a whole."""
+    metres, relief = 1.9, 0.03
+    broad, long_ = leaf_stamp(g, 1, BROAD, 0.05, 7, 128), leaf_stamp(g, 2, ((0, 0.03), (0.2, 0.42), (0.5, 0.56), (0.8, 0.3), (1, 0.0)), -0.12, 8, 128)
+    low = g.scatter(long_, cells=22, copies=4, size_x=0.7, size_y=1.15, size_random=0.4, depth=0.4, lean=0.45, seed=71, name="low")
+    middle = g.scatter(broad, cells=17, copies=3, size_x=0.85, size_y=1.1, size_random=0.4, depth=0.4, lean=0.5, seed=72, name="middle")
+    top = g.scatter(long_, cells=13, copies=2, size_x=0.75, size_y=1.2, size_random=0.35, depth=0.4, lean=0.55, seed=73, name="top")
+    leaves = pile(g, lift(g, solid(g, low), 0, 0.45), lift(g, solid(g, middle), 0, 0.75))
+    leaves = pile(g, leaves, lift(g, solid(g, top), 0, 1))
+    height = g.pick("0.r 0.r 0.r one", leaves, name="height")
+    is_leaf = g.levels(height, 0.02, 0.06, name="is_leaf")
+    along = g.pick("0.g 0.g 0.g one", leaves)
+    brown = g.ramp(
+        leaves, (0, "#6a4a2c"), (0.14, "#8a6439"), (0.28, "#523925"), (0.42, "#9c7843"), (0.55, "#74502f"), (0.68, "#8d7a4c"),
+        (0.8, "#5f4630"), (0.9, "#a0733a"), (1, "#7b5a34"), factor="blue",
+    )
+    # Paler to the tip, spotted, and dark where one lies under the next.
+    brown = g.mix(brown, g.levels(along, 0, 1, 0.42, 0.58), 0.7, "overlay")
+    brown = g.mix(brown, g.noise(70, 5, 42, gain=0.72), 0.5, "overlay")
+    near = g.hollows(height, 5, 3)
+    occlusion = g.levels(g.times(near, g.hollows(height, 16, 2)), 0, 1, 0.25, 1, name="occlusion")
+    colour = g.mix(brown, g.levels(near, 0, 1, 0.4, 1), 0.8, "multiply")
+    # Every leaf has a random number of its own. A little is left even to the lowest, or it would never lie.
+    rank = g.times(is_leaf, g.levels(g.pick("0.b 0.b 0.b one", leaves), 0, 1, 0.12, 1), name="rank")
+    roughness = g.levels(along, 0, 1, 0.74, 0.86)
+    cover(g, colour, height, roughness, occlusion, rank, relief, metres)
+
+
+def soil(g: Graph) -> None:
+    """Dark crumbling earth of a wood with small stones, roots and needles. The hollows between its crumbs go first."""
+    metres, relief = 2.3, 0.05
+    a, b = stone_stamp(g, 1, 6, 0.6, 0.35, 96, 0.12), stone_stamp(g, 2, 5, 0.3, 0.5, 96)
+    thread = leaf_stamp(g, 3, ((0, 0.06), (0.5, 0.08), (1, 0.03)), 0.16, 0, 96)
+    lumps = g.levels(g.noise(7, 6, 1, gain=0.6), 0.25, 0.75, 0, 0.45, name="lumps")
+    fine = g.noise(150, 3, 2, gain=0.75, name="fine")
+    base = g.plus(lumps, g.levels(fine, 0.2, 0.8, 0, 0.07), name="base")
+    crumbs = g.scatter(a, cells=70, copies=6, size_x=0.95, size_y=0.8, size_random=0.7, depth=0.6, lean=0.2, seed=81, name="crumbs")
+    clods = g.scatter(a, g.levels(g.noise(6, 4, 5), 0.35, 0.7, 0.1, 0.8), cells=26, copies=3, size_x=0.9, size_y=0.75, size_random=0.7, depth=0.6, lean=0.2, seed=82, name="clods")
+    grit = g.scatter(b, g.levels(g.noise(5, 4, 6), 0.45, 0.75, 0.0, 0.5), cells=40, copies=2, size_x=0.7, size_y=0.55, size_random=0.7, depth=0.4, lean=0.3, seed=83, name="grit")
+    roots = g.scatter(thread, cells=9, copies=3, size_x=0.12, size_y=1.5, size_random=0.6, depth=0.4, lean=0.1, seed=84, name="roots")
+
+    def one(image: str) -> str:
+        return g.pick("0.r 0.r 0.r one", solid(g, image))
+
+    earth = g.plus(base, g.plus(g.levels(one(crumbs), 0, 1, 0, 0.13), g.levels(one(clods), 0, 1, 0, 0.26)), name="earth")
+    stone = g.plus(g.levels(lumps, 0, 0.45, 0, 0.45), g.levels(one(grit), 0, 1, 0, 0.36))
+    is_stone = g.times(g.levels(one(grit), 0.05, 0.15), g.levels(g.minus(stone, earth), 0, 0.03), name="is_stone")
+    is_root = g.levels(one(roots), 0.1, 0.4)
+    height = g.plus(g.mix(earth, stone, is_stone), g.levels(is_root, 0, 1, 0, 0.09), name="height")
+    colour = g.ramp(g.noise(9, 6, 12, gain=0.65), (0.25, "#231a12"), (0.5, "#33271b"), (0.75, "#453626"))
+    colour = g.mix(colour, g.levels(fine, 0.2, 0.8, 0.3, 0.7), 0.5, "overlay")
+    colour = g.mix(colour, g.ramp(solid(g, crumbs), (0, "#2a2017"), (0.4, "#4a3a29"), (0.7, "#372a1d"), (1, "#5a4934"), factor="blue"), g.levels(one(crumbs), 0.1, 0.5, 0, 0.6))
+    colour = g.mix(colour, g.ramp(solid(g, grit), (0, "#5b564e"), (0.4, "#7d766a"), (0.7, "#66594a"), (1, "#8d877c"), factor="blue"), is_stone)
+    colour = g.mix(colour, g.ramp(solid(g, roots), (0, "#5a4630"), (0.5, "#786146"), (1, "#473523"), factor="blue"), is_root)
+    near = g.hollows(height, 5, 5)
+    occlusion = g.levels(g.times(near, g.hollows(height, 20, 3)), 0, 1, 0.2, 1, name="occlusion")
+    colour = g.mix(colour, g.levels(near, 0, 1, 0.45, 1), 0.7, "multiply")
+    roughness = g.mix(g.grey(0.96), g.grey(0.82), is_stone)
+    cover(g, colour, height, roughness, occlusion, g.levels(height, 0.1, 0.62, 0.06, 1, name="rank"), relief, metres)
+
+
 GRAPHS = {
     "meadow": meadow, "woodland": woodland, "stones": stones, "pebbles": pebbles, "sand": sand, "ripples": ripples,
     "beach": beach, "crag": crag, "cliff": cliff, "ledge": ledge, "track": track, "regolith": regolith,
+    "litter": litter, "soil": soil,
 }
 
 
