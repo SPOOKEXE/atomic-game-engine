@@ -1046,6 +1046,7 @@ namespace engine::vegetation {
 			std::optional<GeneratedGround> ground = from->Ground;
 			if (ground && ground->Smooth) ground->Smooth->Volume = Dug;
 			planting.Job = ++Serials;
+			planting.Wanted = std::make_shared<const uint64_t>(planting.Job);
 			const std::atomic<bool> &cancelled = batch.Scope.CancelFlag();
 			batch.Places.push_back(
 				{key,
@@ -1065,7 +1066,9 @@ namespace engine::vegetation {
 					  draws,
 					  known,
 					  &demands,
-					  &cancelled] {
+					  &cancelled,
+					  wanted = std::weak_ptr(planting.Wanted)]() -> PlacedPlants {
+						 if (wanted.expired()) return {};
 						 if (from->Cells != nullptr)
 							 return PlaceSquare(
 								 *from,

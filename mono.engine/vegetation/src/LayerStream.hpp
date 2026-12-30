@@ -173,8 +173,12 @@ namespace engine::vegetation {
 
 		// @param lane `Frame` for the trunks a body may soon touch. The tick may have to wait
 		//             for them, so they go before all that is only looked at.
-		explicit Batch(parallel::TaskLane lane = parallel::TaskLane::Background)
-			: Scope("vegetation", lane, core::ProfileCategory::Terrain) {}
+		// @param name What takes turns with the other work. Far trees have turns of their own, for
+		//             an eye that flies low asks for more near plants than it has time to see.
+		explicit Batch(
+			parallel::TaskLane lane = parallel::TaskLane::Background, std::string_view name = "vegetation"
+		)
+			: Scope(name, lane, core::ProfileCategory::Terrain) {}
 
 		bool Empty() const {
 			return Places.empty() && Individuals.empty();
@@ -287,6 +291,8 @@ namespace engine::vegetation {
 			bool Recheck = false;
 			// The start of the work on it, or zero.
 			uint64_t Job = 0;
+			// Goes with the chunk. Work that starts after that has nobody left to do it for.
+			std::shared_ptr<const uint64_t> Wanted;
 			// Whether `Standing` is `Packed` less what was cleared.
 			bool Dressed = true;
 			// Whether it was dressed before, so that doing it again is an edit.

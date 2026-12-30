@@ -126,9 +126,10 @@ namespace {
 			World.AdvanceTick(1.0f / 60.0f);
 			StreamVegetation(World, role, budget);
 		}
-		// Ticks until nothing waits.
+		// Ticks until nothing waits. The limit is long, for workers on a machine in use may hardly run.
 		void Settle(VegetationRole role = VegetationRole::Presented, const VegetationBudget &budget = AMPLE) {
-			for (int tick = 0; tick < 4000; ++tick) {
+			const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+			for (int tick = 0; tick < 4000 || std::chrono::steady_clock::now() < until; ++tick) {
 				Tick(role, budget);
 				if (tick > 12 && StatsOf(World, Layer).Waiting == 0) return;
 				std::this_thread::sleep_for(std::chrono::microseconds(200));

@@ -200,7 +200,7 @@ namespace engine::vegetation {
 			tile.Next = Stand{from, std::move(claim.Plants), fine};
 			return;
 		}
-		auto batch = std::make_unique<Batch>();
+		auto batch = std::make_unique<Batch>(parallel::TaskLane::Background, "vegetation.far");
 		const PlacementArea area = AreaOf(key, TILE_EXTENT, from->Settings.Zero);
 		const Vector3 frame = FrameOf(Within(key, GROVE_SHIFT), TILE_SHIFT + GROVE_SHIFT);
 		std::optional<GeneratedGround> ground = from->Ground;
