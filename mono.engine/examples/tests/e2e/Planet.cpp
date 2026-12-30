@@ -1,5 +1,5 @@
 // The world of the planet demo and its flight: down from space, along the ground and out again,
-// over the land as the engine has it and never through it.
+// over the land as the engine has it and never through it. And what grows there.
 
 #include <engine/core/Flags.hpp>
 #include <engine/core/Paths.hpp>
@@ -85,11 +85,51 @@ workspace:SetAttribute("First", first.Altitude)
 workspace:SetAttribute("Last", last.Altitude)
 workspace:SetAttribute("LowOff", math.abs(low.Latitude - 18) + math.abs(low.Longitude + 45))
 local up = workspace:GetUpAt(planet:PointAt(18, -45, 0))
+-- What grows on the land between 60 degrees south and north, from a layer that has every biome.
+local vegetation = game:GetService("VegetationService")
+local plants, upright, tilt, high, kinds, biomes = 0, 0, 0, 0, {}, {}
+for latitude = -60, 60, 20 do
+	for longitude = -180, 160, 20 do
+		local above = planet:PointAt(latitude, longitude, 14000)
+		local found = ground:FindGround(above, workspace:GetUpAt(above) * -26000)
+		if found and planet:GetAltitudeAt(found) > planet.SeaLevel + 5 then
+			for _, plant in vegetation:GetPlantsNear(found, 12, ground["Plants of Aurelia"], { Ground = false }) do
+				plants += 1
+				kinds[plant.Species] = true
+				local up = workspace:GetUpAt(plant.Position)
+				-- A log or a cushion lies as the ground does.
+				if vegetation:GetRecipe(plant.Species).Placement.SlopeAlign == 0 then
+					upright += 1
+					tilt = math.max(tilt, math.deg(math.acos(math.min(plant.Up:Dot(up), 1))))
+				end
+				local root = ground:FindGround(plant.Position + up * 50, up * -100)
+				high = math.max(high, if root then (plant.Position - root):Dot(up) else 100)
+			end
+			for name in planet:GetBiomeAt(found) or {} do
+				biomes[name] = true
+			end
+		end
+	end
+end
+local function count(of)
+	local number = 0
+	for _ in of do
+		number += 1
+	end
+	return number
+end
+workspace:SetAttribute("Plants", plants)
+workspace:SetAttribute("Upright", upright)
+workspace:SetAttribute("Kinds", count(kinds))
+workspace:SetAttribute("Biomes", count(biomes))
+workspace:SetAttribute("Tilt", tilt)
+workspace:SetAttribute("High", high)
 workspace:SetAttribute("Sun", math.deg(math.asin(PlanetFlight.Sun(course, 34, 118):Dot(up))))
 )";
 
 TEST_CASE(
-	"the flight of the planet demo keeps over the land from space and back", "[examples][scene][planet]"
+	"the flight of the planet demo keeps over the land from space and back, and plants stand along its up",
+	"[examples][scene][planet]"
 ) {
 	const StagedAssets assets;
 	engine::core::Flags::Reset();
@@ -129,4 +169,11 @@ TEST_CASE(
 	CHECK(NumberAttribute(store, "Last") > 1'500'000.0);
 	CHECK(NumberAttribute(store, "LowOff") < 1e-6);
 	CHECK(std::abs(NumberAttribute(store, "Sun") - 34.0) < 0.01);
+	// Trees and bushes of many biomes, each along the up of its place and with its foot in the ground.
+	CHECK(NumberAttribute(store, "Biomes") >= 8.0);
+	CHECK(NumberAttribute(store, "Plants") > 100.0);
+	CHECK(NumberAttribute(store, "Kinds") >= 15.0);
+	CHECK(NumberAttribute(store, "Upright") > 80.0);
+	CHECK(NumberAttribute(store, "Tilt") < 1.0);
+	CHECK(NumberAttribute(store, "High") < 0.1);
 }
