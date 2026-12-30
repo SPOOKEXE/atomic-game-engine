@@ -1,6 +1,10 @@
 // An edit gives the bricks a walk over every corner gives, and ground with bricks in it is
 // meshed as a search for each corner has it.
 
+#include <engine/scene/planets/PlanetGround.hpp>
+#include <engine/scene/planets/PlanetMap.hpp>
+#include <engine/scene/planets/Planets.hpp>
+#include <engine/scene/terrain/RoundGround.hpp>
 #include <engine/scene/terrain/TerrainSurface.hpp>
 #include <engine/scene/terrain/TerrainVolume.hpp>
 #include <engine/testing/Suite.hpp>
@@ -78,6 +82,10 @@ namespace {
 		const float voxel = field.VoxelSize, strength = std::clamp(edit.Strength, 0.0f, 1.0f);
 		const TerrainBrickKey first = TerrainBrickOf(low[0], low[1], low[2]);
 		const TerrainBrickKey last = TerrainBrickOf(high[0], high[1], high[2]);
+		TerrainField wild = field;
+		wild.Volume = nullptr;
+		const PlanetPlace up =
+			field.Round != nullptr ? field.Round->UpAt(edit.Centre) : PlanetPlace{0.0, 1.0, 0.0};
 		constexpr int32_t WIDE = TERRAIN_BRICK + 2;
 		for (int32_t bx = first.X; bx <= last.X; ++bx)
 			for (int32_t bz = first.Z; bz <= last.Z; ++bz) {
@@ -102,13 +110,10 @@ namespace {
 							return field.DistanceAt(cx + x, cy + y, cz + z, height(cx + x, cz + z));
 						};
 						const float before = stands(0, 0, 0);
-						const float py = float(double(cy) * voxel - edit.Centre[1]);
-						const float brush = Brush(
-							edit,
-							float(double(cx) * voxel - edit.Centre[0]),
-							py,
-							float(double(cz) * voxel - edit.Centre[2])
-						);
+						const float px = float(double(cx) * voxel - edit.Centre[0]),
+									py = float(double(cy) * voxel - edit.Centre[1]),
+									pz = float(double(cz) * voxel - edit.Centre[2]);
+						const float brush = Brush(edit, px, py, pz);
 						const float inside =
 							std::clamp(-brush / std::max(edit.Extent.X * 0.5f, voxel), 0.0f, 1.0f);
 						uint8_t material = old != nullptr ? old->Material[corner] : TERRAIN_NATURAL;
@@ -124,12 +129,13 @@ namespace {
 												 6.0f;
 							after = before + (around - before) * strength * inside;
 						} else if (edit.Kind == TerrainEditKind::Flatten) {
-							after = before + (py - before) * strength * inside;
+							const float level = px * float(up[0]) + py * float(up[1]) + pz * float(up[2]);
+							after = before + (level - before) * strength * inside;
 						} else if (edit.Kind == TerrainEditKind::Paint && brush <= 0.0f) {
 							material = edit.Material;
 						}
 						const int8_t stored = Rounded(after, voxel);
-						const int8_t plain = Rounded(float(double(cy) * voxel) - height(cx, cz), voxel);
+						const int8_t plain = Rounded(wild.DistanceAt(cx, cy, cz, height(cx, cz)), voxel);
 						brick->Distance[corner] = stored;
 						brick->Material[corner] = material;
 						natural = natural && stored == plain && material == TERRAIN_NATURAL;
@@ -142,6 +148,90 @@ namespace {
 				}
 			}
 		return out;
+	}
+
+	using Bricks = std::map<TerrainBrickKey, std::shared_ptr<const TerrainBrick>>;
+
+	// How many bricks an edit made that are not what the walk made, or that have another's
+	// signature.
+	size_t Apart(const Bricks &wanted, const std::vector<TerrainPlacedBrick> &made) {
+		size_t apart = 0;
+		for (const TerrainPlacedBrick &brick : made) {
+			const auto at = wanted.find(brick.Key);
+			if (at == wanted.end() || (at->second == nullptr) != (brick.Brick == nullptr))
+				++apart;
+			else if (brick.Brick == nullptr)
+				apart += brick.Signature != 0 ? 1 : 0;
+			else if (*at->second != *brick.Brick || brick.Signature != TerrainBrickSignature(*brick.Brick))
+				++apart;
+		}
+		return apart;
+	}
+
+	PlanetPlace OutOf(PlanetPlace way) {
+		const double length = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+		for (double &part : way)
+			part /= length;
+		return way;
+	}
+
+	std::shared_ptr<const RoundGround>
+	RoundOf(const TerrainPlanet &planet, std::shared_ptr<const PlanetMap> map = nullptr) {
+		PlanetSet set;
+		set.Count = 1;
+		set.Bodies[0].Planet = SanitizedPlanet(planet);
+		set.Bodies[0].Middle = {planet.Position.X, planet.Position.Y, planet.Position.Z};
+		const std::shared_ptr<const PlanetGround> land = PlanetGround::Make(planet, std::move(map));
+		return RoundGround::Make(set, {&land, 1});
+	}
+
+	// The steepest place of some hundred shores of hard rock, now high and now low: a cliff.
+	std::pair<std::shared_ptr<const RoundGround>, PlanetPlace> Cliff() {
+		PlanetMapAbout about;
+		about.Side = 128;
+		about.Lowest = -1'500.0f, about.Highest = 1'500.0f;
+		std::vector<PlanetCell> cells(size_t(PlanetMap::FACES) * about.Side * about.Side);
+		std::mt19937 random(3);
+		for (PlanetCell &cell : cells) {
+			cell.Height = uint16_t(random() % 65'536);
+			cell.Water = cell.Height < 32'768 ? PlanetCell::SEA : PlanetCell::NO_WATER;
+			cell.Way = 15 << 4 | PlanetCell::NOWHERE;
+		}
+		TerrainPlanet planet;
+		planet.Radius = 1'000'000.0f;
+		planet.Seed = 3;
+		planet.Position = {1234.5f, -567.25f, 89.0f};
+		const auto round = RoundOf(planet, PlanetMap::Make(about, std::move(cells)));
+		REQUIRE(round != nullptr);
+		const PlanetGround &land = *round->Bodies().front().Land;
+		const auto part = [&] { return double(random()) / double(std::mt19937::max()) * 2.0 - 1.0; };
+		const auto beside = [](const PlanetPlace &from, const PlanetPlace &way, double far) {
+			return OutOf({from[0] + way[0] * far, from[1] + way[1] * far, from[2] + way[2] * far});
+		};
+		double steepest = 0.0;
+		PlanetPlace best{};
+		for (int shore = 0; shore < 600; ++shore) {
+			PlanetPlace dry = OutOf({part(), part(), part()});
+			PlanetPlace wet = beside(dry, {part(), part(), part()}, 0.1);
+			if (land.HeightAt(dry) < land.HeightAt(wet)) std::swap(dry, wet);
+			if (land.HeightAt(dry) < 1.0 || land.HeightAt(wet) > -1.0) continue;
+			for (int half = 0; half < 24; ++half) {
+				const PlanetPlace middle = OutOf({dry[0] + wet[0], dry[1] + wet[1], dry[2] + wet[2]});
+				(land.HeightAt(middle) > 1.0 ? dry : wet) = middle;
+			}
+			const PlanetPlace up = OutOf(beside(dry, wet, -1.0));
+			for (int step = 0; step < 24; ++step) {
+				const PlanetPlace one = beside(dry, up, step * 2.0e-6);
+				const double steep =
+					(land.HeightAt(beside(dry, up, (step + 1) * 2.0e-6)) - land.HeightAt(one)) / 2.0;
+				if (steep > steepest) steepest = steep, best = one;
+			}
+		}
+		CAPTURE(steepest);
+		REQUIRE(steepest > 1.5);
+		// On a steeper one a block of four corners that counts as far may have some that are not.
+		REQUIRE(steepest < 3.5);
+		return {round, best};
 	}
 
 	void Place(TerrainVolume &volume, std::vector<TerrainPlacedBrick> made) {
@@ -214,31 +304,127 @@ TEST_CASE("an edit makes the bricks a walk over every corner makes", "[scene][te
 				std::vector<TerrainPlacedBrick> made;
 				REQUIRE(WorkOutTerrainEdit(field, edits[index], made));
 				CHECK(made.size() == wanted.size());
-				size_t apart = 0;
+				CHECK(Apart(wanted, made) == 0);
 				std::set<const TerrainBrick *> bricks;
-				for (const TerrainPlacedBrick &brick : made) {
-					const auto at = wanted.find(brick.Key);
-					if (at == wanted.end() || (at->second == nullptr) != (brick.Brick == nullptr)) {
-						++apart;
-						continue;
-					}
-					if (brick.Brick == nullptr) {
-						apart += brick.Signature != 0 ? 1 : 0;
-						continue;
-					}
-					apart +=
-						*at->second != *brick.Brick || brick.Signature != TerrainBrickSignature(*brick.Brick)
-							? 1
-							: 0;
-					shared += bricks.insert(brick.Brick.get()).second ? 0 : 1;
-				}
-				CHECK(apart == 0);
+				for (const TerrainPlacedBrick &brick : made)
+					if (brick.Brick != nullptr) shared += bricks.insert(brick.Brick.get()).second ? 0 : 1;
 				if (index == 2) CHECK(made.empty());
 				Place(volume, std::move(made));
 			}
 			// The insides are one brick, held once.
 			CHECK(shared > 0);
 		}
+}
+
+// Round ground costs a height for every corner, so most are left out or kept from the last time
+// they were asked for. Neither may show in what is stored.
+TEST_CASE("an edit of a planet makes the bricks a walk over every corner makes", "[scene][terrain]") {
+	using Kind = TerrainEditKind;
+	struct Site {
+		const char *Name;
+		std::shared_ptr<const RoundGround> Round;
+		PlanetPlace Way;
+		float Voxel;
+	};
+	TerrainPlanet ball;
+	ball.Radius = 3'000.0f, ball.Relief = 500.0f;
+	// The place stands at the world's zero, where bricks of any size have the same numbers.
+	const PlanetPlace way = OutOf({0.3, 0.8, -0.5});
+	const double away = 3'000.0 + RoundOf(ball)->Bodies().front().Land->HeightAt(way);
+	ball.Position = {float(-way[0] * away), float(-way[1] * away), float(-way[2] * away)};
+	// Its hills are a few metres off from those of the first.
+	TerrainPlanet other = ball;
+	other.Relief = 515.0f;
+	const auto [cliff, wall] = Cliff();
+	const std::vector<Site> sites{
+		{"hills", RoundOf(ball), way, 1.0f},
+		// Bricks with the same numbers, of another planet and of the same one with other voxels.
+		{"other hills", RoundOf(other), way, 1.0f},
+		{"hills of half voxels", RoundOf(ball), way, 0.5f},
+		{"a cliff", cliff, wall, 1.0f},
+	};
+	size_t bricks = 0;
+	for (const Site &site : sites) {
+		REQUIRE(site.Round != nullptr);
+		const RoundGround::Body &body = site.Round->Bodies().front();
+		const double land = body.Radius + body.Land->HeightAt(site.Way);
+		const PlanetPlace side = OutOf({-site.Way[1], site.Way[0], 0.0});
+		const auto at = [&](double along, double up) {
+			std::array<double, 3> out;
+			for (size_t axis = 0; axis < 3; ++axis)
+				out[axis] = body.Middle[axis] + site.Way[axis] * (land + up) + side[axis] * along;
+			return out;
+		};
+		const std::vector<TerrainEdit> edits{
+			{.Kind = Kind::Subtract, .Centre = at(0, 0), .Extent = {4, 4, 4}},
+			// Beside it, so that some of its bricks are old, and then again for nothing.
+			{.Kind = Kind::Subtract, .Centre = at(3, -2), .Extent = {4, 4, 4}},
+			{.Kind = Kind::Subtract, .Centre = at(3, -2), .Extent = {4, 4, 4}},
+			{.Kind = Kind::Subtract, .Centre = at(-6, 1), .Extent = {5, 5, 5}, .Blend = 3.0f},
+			// Whole bricks of it in the ground, and as many in the air.
+			{.Kind = Kind::Subtract,
+			 .Shape = TerrainBrushShape::Box,
+			 .Centre = at(14, -8),
+			 .Extent = {15, 14, 13}},
+			{.Kind = Kind::Add, .Centre = at(-9, 2), .Extent = {6, 6, 6}, .Blend = 2.0f},
+			{.Kind = Kind::Add, .Centre = at(-14, 0), .Extent = {5, 5, 5}, .Material = 3},
+			// The hole filled up with what grew there.
+			{.Kind = Kind::Add, .Centre = at(2, -3), .Extent = {9, 9, 9}},
+			{.Kind = Kind::Smooth, .Centre = at(6, 0), .Extent = {6, 6, 6}, .Strength = 0.7f},
+			{.Kind = Kind::Flatten, .Centre = at(-4, 1), .Extent = {6, 6, 6}, .Strength = 0.9f},
+			{.Kind = Kind::Paint, .Centre = at(-20, 0), .Extent = {4, 4, 4}, .Material = 5},
+			{.Kind = Kind::Paint, .Centre = at(-20, 0), .Extent = {5, 5, 5}, .Material = TERRAIN_NATURAL},
+			{.Kind = Kind::Subtract, .Centre = at(-18, 0), .Extent = {3, 3, 3}, .Blend = 12.0f},
+		};
+		// Once with nothing kept of this ground, and once with all of it.
+		std::vector<Bricks> wanted;
+		std::vector<TerrainChunkSurface> meshes;
+		for (const bool again : {false, true}) {
+			TerrainVolume volume;
+			TerrainField field;
+			field.Volume = &volume, field.VoxelSize = site.Voxel, field.Round = site.Round.get();
+			for (size_t index = 0; index < edits.size(); ++index) {
+				INFO(site.Name << ", edit " << index << ", again " << again);
+				if (!again) wanted.push_back(Walked(field, edits[index]));
+				std::vector<TerrainPlacedBrick> made;
+				REQUIRE(WorkOutTerrainEdit(field, edits[index], made));
+				CHECK(made.size() == wanted[index].size());
+				CHECK(Apart(wanted[index], made) == 0);
+				if (index == 2) CHECK(made.empty());
+				bricks += made.size();
+				Place(volume, std::move(made));
+			}
+			// What is kept of the corners shows in no mesh either.
+			const std::array<double, 3> middle = at(0, 0);
+			std::array<int32_t, 3> chunk{};
+			for (size_t axis = 0; axis < 3; ++axis)
+				chunk[axis] = int32_t(std::floor(middle[axis] / site.Voxel / TERRAIN_CHUNK_CELLS));
+			TerrainField wild = field;
+			wild.Volume = nullptr;
+			size_t vertices = 0;
+			for (int32_t near = 0; near < 27; ++near) {
+				const TerrainChunkKey key{
+					chunk[0] + near % 3 - 1, chunk[1] + near / 3 % 3 - 1, chunk[2] + near / 9 - 1, 0
+				};
+				const auto around = TerrainSurroundings::Uniform(0);
+				const TerrainChunkSurface plain = MeshTerrainChunk(wild, key, around);
+				for (int time = 0; time < 2; ++time) {
+					const TerrainChunkSurface kept = MeshTerrainChunk(wild, key, around, true);
+					CHECK(kept.Indices == plain.Indices);
+					CHECK(kept.Vertices == plain.Vertices);
+				}
+				vertices += plain.Vertices.size();
+				TerrainChunkSurface dug = MeshTerrainChunk(field, key, around);
+				if (again) {
+					CHECK(dug.Indices == meshes[size_t(near)].Indices);
+					CHECK(dug.Vertices == meshes[size_t(near)].Vertices);
+				} else
+					meshes.push_back(std::move(dug));
+			}
+			CHECK(vertices > 1'000);
+		}
+	}
+	CHECK(bricks > 400);
 }
 
 TEST_CASE("bricks put in and taken out a few at a time are those put in at once", "[scene][terrain]") {

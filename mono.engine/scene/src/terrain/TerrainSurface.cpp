@@ -1,3 +1,5 @@
+#include "GrownCorners.hpp"
+
 #include <engine/core/Clock.hpp>
 #include <engine/scene/planets/PlanetGround.hpp>
 #include <engine/scene/planets/PlanetRivers.hpp>
@@ -284,9 +286,10 @@ namespace engine::scene {
 				const TerrainField &field,
 				const TerrainColumn &column,
 				const TerrainChunkKey &key,
-				const TerrainSurroundings &around
+				const TerrainSurroundings &around,
+				bool keeps = false
 			)
-				: Field(field), Column(column), Around(around), Step(1 << key.Level),
+				: Field(field), Column(column), Around(around), Keeps(keeps), Step(1 << key.Level),
 				  Origin{key.X * CELLS * Step, key.Y * CELLS * Step, key.Z * CELLS * Step}, Level(key.Level) {
 			}
 
@@ -377,6 +380,19 @@ namespace engine::scene {
 					size_t(EXACT_SIDE) * EXACT_SIDE * EXACT_SIDE, std::numeric_limits<float>::quiet_NaN()
 				);
 
+				// Edited ground is meshed again with every edit.
+				Keeps = Level == 0 && (Keeps || Edited);
+				const std::array<int32_t, 3> chunk{Origin[0] / CELLS, Origin[1] / CELLS, Origin[2] / CELLS};
+				if (Keeps)
+					if (const auto kept =
+							detail::GrownSidesOf(Field.Round->Signature(), Field.VoxelSize, chunk)) {
+						EachSide([&](size_t at, float &corner) { corner = kept->Inside[at] ? -1.0f : 1.0f; });
+						const bool isCut = kept->IsNear || (kept->Inside.any() && !kept->Inside.all());
+						if (!Edited && !isCut) return false;
+						if (Edited) Overlay();
+						return true;
+					}
+
 				RoundBlocks blocks(Field, Step);
 				using Row = std::array<int32_t, 3>;
 				const Row first{Origin[0] / Step, Origin[1] / Step, Origin[2] / Step};
@@ -449,9 +465,29 @@ namespace engine::scene {
 				);
 				Asked += blocks.Heights;
 				SideWithFiner(any);
+				if (Keeps) {
+					auto sides = std::make_shared<detail::GrownSides>();
+					sides->IsNear = any;
+					EachSide([&](size_t at, float corner) { sides->Inside[at] = corner < 0.0f; });
+					detail::KeepGrownSides(
+						Field.Round->Signature(), Field.VoxelSize, chunk, std::move(sides)
+					);
+				}
 				if (!Edited && !any && !(inside && outside)) return false;
 				if (Edited) Overlay();
 				return true;
+			}
+
+			// Runs `with(index, corner)` for the chunk's own corners, as `GrownSides` counts them.
+			template <class With> void EachSide(With &&with) {
+				size_t at = 0;
+				for (int32_t z = 0; z <= CELLS; ++z)
+					for (int32_t y = 0; y <= CELLS; ++y) {
+						float *const row =
+							&Corners[(size_t(z + 1) * CORNER_SIDE + size_t(y + 1)) * CORNER_SIDE + 1];
+						for (int32_t x = 0; x <= CELLS; ++x)
+							with(at++, row[x]);
+					}
 			}
 
 			// Takes the corners shared with finer chunks for what those take them for: with
@@ -508,11 +544,30 @@ namespace engine::scene {
 				return held;
 			}
 			float GrownFrom(int32_t x, int32_t y, int32_t z) const {
+				detail::GrownBrick *const kept = GrownBrickAt(x, y, z);
+				if (kept != nullptr)
+					if (const float held = kept->At(TerrainCornerOf(x, y, z)); !std::isnan(held)) return held;
 				++Asked;
 				const double voxel = Field.VoxelSize;
-				return float(
-					Field.Round->DistanceAt({double(x) * voxel, double(y) * voxel, double(z) * voxel})
-				);
+				const auto grown =
+					float(Field.Round->DistanceAt({double(x) * voxel, double(y) * voxel, double(z) * voxel}));
+				if (kept != nullptr) kept->Set(TerrainCornerOf(x, y, z), grown);
+				return grown;
+			}
+			// What is kept of the brick a corner is in, or null where nothing is to be.
+			detail::GrownBrick *GrownBrickAt(int32_t x, int32_t y, int32_t z) const {
+				if (!Keeps) return nullptr;
+				const TerrainBrickKey key = TerrainBrickOf(x, y, z);
+				size_t at = 0;
+				const std::array<int32_t, 3> brick{key.X, key.Y, key.Z};
+				for (size_t axis = 0; axis < 3; ++axis) {
+					const int32_t from = brick[axis] - (Origin[axis] >> 4) + 1;
+					if (from < 0 || from >= GROWN_SIDE) return nullptr;
+					at = at * size_t(GROWN_SIDE) + size_t(from);
+				}
+				if (Grown[at] == nullptr)
+					Grown[at] = detail::GrownBrickOf(Field.Round->Signature(), Field.VoxelSize, key, true);
+				return Grown[at].get();
 			}
 
 			// `DistanceAt` for round ground, whose corners in `Corners` may know only their side.
@@ -762,6 +817,8 @@ namespace engine::scene {
 			const TerrainField &Field;
 			const TerrainColumn &Column;
 			const TerrainSurroundings &Around;
+			// Whether what is read of round ground is kept for the next one who asks.
+			bool Keeps;
 			int32_t Step;
 			std::array<int32_t, 3> Origin;
 			uint8_t Level;
@@ -778,6 +835,10 @@ namespace engine::scene {
 			//@{
 			static constexpr int32_t EXACT_SIDE = TerrainColumn::SIDE;
 			mutable std::vector<float> Exact;
+			// The bricks the chunk and what it reads round it lie in, for those that keep them.
+			static constexpr int32_t GROWN_SIDE = CELLS / TERRAIN_BRICK + 2;
+			mutable std::array<std::shared_ptr<detail::GrownBrick>, size_t(GROWN_SIDE) * GROWN_SIDE * GROWN_SIDE>
+				Grown;
 			mutable uint64_t Asked = 0;
 			//@}
 			std::vector<uint16_t> CellRows;
@@ -843,13 +904,13 @@ namespace engine::scene {
 	}
 
 	TerrainChunkSurface MeshTerrainChunk(
-		const TerrainField &field, const TerrainChunkKey &key, const TerrainSurroundings &around
+		const TerrainField &field, const TerrainChunkKey &key, const TerrainSurroundings &around, bool keeps
 	) {
 		if (field.Round == nullptr)
 			return MeshTerrainChunk(field, SampleTerrainColumn(field, key.X, key.Z, key.Level), key, around);
 		const uint64_t began = core::Clock::Nanoseconds();
 		static const TerrainColumn NONE;
-		ChunkMesher mesher(field, NONE, key, around);
+		ChunkMesher mesher(field, NONE, key, around, keeps);
 		TerrainChunkSurface surface = mesher.Run();
 		RoundSpent &spent = Spent();
 		spent.Heights.fetch_add(mesher.Heights(), std::memory_order_relaxed);

@@ -147,6 +147,9 @@ namespace engine::scene {
 	// the surface does not pass through.
 	//
 	// @param column The heights of the chunk's own column.
+	// @param keeps  Whether what is read of round ground is kept for whoever asks for the same
+	//               next, as for what somebody stands on and may dig in. Only what the call costs
+	//               hangs on it. Ground with edits in it always is.
 	//@{
 	TerrainChunkSurface MeshTerrainChunk(
 		const TerrainField &field,
@@ -155,7 +158,10 @@ namespace engine::scene {
 		const TerrainSurroundings &around
 	);
 	TerrainChunkSurface MeshTerrainChunk(
-		const TerrainField &field, const TerrainChunkKey &key, const TerrainSurroundings &around
+		const TerrainField &field,
+		const TerrainChunkKey &key,
+		const TerrainSurroundings &around,
+		bool keeps = false
 	);
 	//@}
 

@@ -1,3 +1,5 @@
+#include "GrownCorners.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/terrain/RoundGround.hpp>
@@ -10,6 +12,7 @@
 #include <cstring>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <utility>
 
 namespace engine::scene {
@@ -122,43 +125,297 @@ namespace engine::scene {
 			return false;
 		}
 
-		// The ground of round bodies at the corners of a brick, as an edit stores it: past
-		// four voxels only the side counts, so most blocks of corners cost one height.
-		//
-		// @param coarse Whether that may be done. A wide fillet reads further.
-		void SampleRound(
-			const TerrainField &field,
-			const TerrainBrickKey &key,
-			bool coarse,
-			std::array<float, TERRAIN_BRICK_CORNERS> &out
-		) {
-			constexpr int32_t BLOCK = 4;
-			const double voxel = field.VoxelSize;
-			const double far = voxel * 14.0;
-			const std::array<double, 3> low{
-				double(key.X) * TERRAIN_BRICK, double(key.Y) * TERRAIN_BRICK, double(key.Z) * TERRAIN_BRICK
-			};
-			for (int32_t bz = 0; bz < TERRAIN_BRICK; bz += BLOCK)
-				for (int32_t by = 0; by < TERRAIN_BRICK; by += BLOCK)
-					for (int32_t bx = 0; bx < TERRAIN_BRICK; bx += BLOCK) {
-						const double middle = coarse ? field.Round->RoughAt(
-														   {(low[0] + bx + 1.5) * voxel,
-															(low[1] + by + 1.5) * voxel,
-															(low[2] + bz + 1.5) * voxel},
-														   far
-													   )
-													 : 0.0;
-						const bool near = std::abs(middle) <= far;
-						for (int32_t z = bz; z < bz + BLOCK; ++z)
-							for (int32_t y = by; y < by + BLOCK; ++y)
-								for (int32_t x = bx; x < bx + BLOCK; ++x)
-									out[TerrainCornerOf(x, y, z)] = near ? float(field.Round->DistanceAt(
-																			   {(low[0] + x) * voxel,
-																				(low[1] + y) * voxel,
-																				(low[2] + z) * voxel}
-																		   ))
-																		 : float(middle);
+		// Whether an edit asks of ground more than four voxels from its surface only on which side
+		// of it a corner is. Ground of its own material also asks which of the two is deeper.
+		bool AsksSides(const TerrainEdit &edit) {
+			return edit.Kind == TerrainEditKind::Subtract ||
+				   (edit.Kind == TerrainEditKind::Add && edit.Material == TERRAIN_NATURAL);
+		}
+
+		// The ground of round bodies as it grew at the corners of one brick, read a block of
+		// corners at a time and only where somebody asks, for each corner costs a height.
+		class RoundCorners {
+		  public:
+			static constexpr int32_t BLOCK = 4;
+			static constexpr size_t BLOCKS = TERRAIN_BRICK_CORNERS / (BLOCK * BLOCK * BLOCK);
+
+			// @param keeps Whether what is read is kept for whoever asks next.
+			RoundCorners(
+				const TerrainField &field, const TerrainEdit &edit, const TerrainBrickKey &key, bool keeps
+			)
+				: Ground(*field.Round), Voxel(field.VoxelSize), Key(key),
+				  // A wide fillet reads further.
+				  Coarse(edit.Blend <= field.VoxelSize * 8.0f),
+				  Sides(
+					  Coarse && AsksSides(edit) ? Voxel * 5.5 + double(std::max(edit.Blend, 0.0f)) * 1.25
+												: 0.0
+				  ),
+				  Kept(detail::GrownBrickOf(Ground.Signature(), field.VoxelSize, key, keeps)) {}
+
+			static size_t BlockOf(int32_t x, int32_t y, int32_t z) {
+				return size_t(
+					x / BLOCK + (y / BLOCK + z / BLOCK * (TERRAIN_BRICK / BLOCK)) * (TERRAIN_BRICK / BLOCK)
+				);
+			}
+			// Runs `with(x, y, z)` for the corners of a block.
+			template <class With> static void Each(size_t block, With &&with) {
+				constexpr int32_t SIDE = TERRAIN_BRICK / BLOCK;
+				const auto at = int32_t(block);
+				const int32_t bx = at % SIDE * BLOCK, by = at / SIDE % SIDE * BLOCK,
+							  bz = at / SIDE / SIDE * BLOCK;
+				for (int32_t z = bz; z < bz + BLOCK; ++z)
+					for (int32_t y = by; y < by + BLOCK; ++y)
+						for (int32_t x = bx; x < bx + BLOCK; ++x)
+							with(x, y, z);
+			}
+
+			// Reads a block. Several threads may read one brick as long as each has blocks of its own;
+			// `Took` then says that they are there.
+			void Read(size_t block) {
+				constexpr int32_t SIDE = TERRAIN_BRICK / BLOCK, FAR = BLOCK - 1;
+				const auto at = int32_t(block);
+				const std::array<int32_t, 3> low{
+					at % SIDE * BLOCK, at / SIDE % SIDE * BLOCK, at / SIDE / SIDE * BLOCK
+				};
+				const double far = Voxel * 14.0;
+				const auto fill = [&](float value) {
+					Each(block, [&](int32_t x, int32_t y, int32_t z) {
+						Values[TerrainCornerOf(x, y, z)] = value;
+					});
+				};
+				double middle = 0.0;
+				if (Coarse) {
+					middle = Ground.RoughAt(PlaceOf(low[0] + 1.5, low[1] + 1.5, low[2] + 1.5), far);
+					if (std::abs(middle) > far) return fill(float(middle));
+				}
+				// Off the ground at its eight ends, a block is off it in between: those are never more
+				// than two corners away.
+				uint32_t ends = 0;
+				if (Sides > 0.0 && std::abs(middle) > Voxel * 4.0) {
+					bool isOff = true;
+					for (; ends < 8 && isOff; ++ends) {
+						const int32_t x = low[0] + int32_t(ends & 1) * FAR,
+									  y = low[1] + int32_t(ends >> 1 & 1) * FAR,
+									  z = low[2] + int32_t(ends >> 2) * FAR;
+						const float value = Values[TerrainCornerOf(x, y, z)] = At(x, y, z);
+						isOff = std::abs(value) >= Sides && (value < 0.0f) == (middle < 0.0);
 					}
+					if (isOff) return fill(middle < 0.0 ? -float(far) : float(far));
+				}
+				Each(block, [&](int32_t x, int32_t y, int32_t z) {
+					const auto end = [](int32_t place) { return (place & (BLOCK - 1)) % FAR == 0; };
+					const uint32_t which = uint32_t((x & FAR) != 0) | uint32_t((y & FAR) != 0) << 1 |
+										   uint32_t((z & FAR) != 0) << 2;
+					if (end(x) && end(y) && end(z) && which < ends) return;
+					Values[TerrainCornerOf(x, y, z)] = At(x, y, z);
+				});
+			}
+			void Took(uint64_t blocks) {
+				Known |= blocks;
+			}
+
+			// The blocks of a set, a bit for each, are there from now on.
+			void Need(uint64_t blocks) {
+				for (uint64_t left = blocks & ~Known; left != 0; left &= left - 1)
+					Read(size_t(std::countr_zero(left)));
+				Known |= blocks;
+			}
+			// Metres from the ground, right to within four voxels of it and on the right side past that.
+			float Get(int32_t x, int32_t y, int32_t z) {
+				Need(uint64_t(1) << BlockOf(x, y, z));
+				return Values[TerrainCornerOf(x, y, z)];
+			}
+			const std::array<float, TERRAIN_BRICK_CORNERS> &All() {
+				Need(~uint64_t(0));
+				return Values;
+			}
+			uint64_t Has() const {
+				return Known;
+			}
+			const TerrainBrickKey &Of() const {
+				return Key;
+			}
+
+		  private:
+			PlanetPlace PlaceOf(double x, double y, double z) const {
+				return {
+					(double(Key.X) * TERRAIN_BRICK + x) * Voxel,
+					(double(Key.Y) * TERRAIN_BRICK + y) * Voxel,
+					(double(Key.Z) * TERRAIN_BRICK + z) * Voxel
+				};
+			}
+			float At(int32_t x, int32_t y, int32_t z) const {
+				const size_t corner = TerrainCornerOf(x, y, z);
+				if (Kept != nullptr)
+					if (const float held = Kept->At(corner); !std::isnan(held)) return held;
+				const auto grown = float(Ground.DistanceAt(PlaceOf(x, y, z)));
+				if (Kept != nullptr) Kept->Set(corner, grown);
+				return grown;
+			}
+
+			const RoundGround &Ground;
+			double Voxel;
+			TerrainBrickKey Key;
+			// Whether a block far from the ground is read as one.
+			bool Coarse;
+			// Metres from the ground past which only the side counts, or zero.
+			double Sides;
+			std::shared_ptr<detail::GrownBrick> Kept;
+			uint64_t Known = 0;
+			std::array<float, TERRAIN_BRICK_CORNERS> Values;
+		};
+		static_assert(RoundCorners::BLOCKS == 64);
+
+		// The blocks of a brick whose stored distances hang on the ground that is there. Where a
+		// shape is added or taken away more than four voxels deep they do not.
+		uint64_t BlocksOnGround(const TerrainEdit &edit, float voxel, const EditCorners &at) {
+			if (!AsksSides(edit)) return ~uint64_t(0);
+			// A list of heights may be deepest anywhere, and the others are the less deep the
+			// further a corner is from the middle along any axis.
+			const bool all = edit.Shape == TerrainBrushShape::Heights;
+			const auto isFurther = [](const std::array<float, TERRAIN_BRICK> &along, int32_t corner) {
+				const auto first = size_t(corner & ~(RoundCorners::BLOCK - 1));
+				const float low = std::abs(along[first]),
+							high = std::abs(along[first + RoundCorners::BLOCK - 1]);
+				return size_t(corner) == (low > high ? first : first + RoundCorners::BLOCK - 1);
+			};
+			uint64_t blocks = 0;
+			for (size_t block = 0; block < RoundCorners::BLOCKS; ++block)
+				RoundCorners::Each(block, [&](int32_t x, int32_t y, int32_t z) {
+					if (!all && !(isFurther(at.X, x) && isFurther(at.Y, y) && isFurther(at.Z, z))) return;
+					const float top = at.Tops[size_t(z) * TERRAIN_BRICK + size_t(x)];
+					if (BrushDistance(edit, at.X[size_t(x)], at.Y[size_t(y)], at.Z[size_t(z)], top) >
+						voxel * -4.0f)
+						blocks |= uint64_t(1) << block;
+				});
+			return blocks;
+		}
+
+		// Whether the ground grew just as solid, or as open, at every corner of a brick.
+		//
+		// @param up Which way is out of the ground.
+		bool GrewAlike(RoundCorners &round, const std::array<float, 3> &up, float voxel, bool solid) {
+			// The first to be otherwise is the one furthest out, or in.
+			const auto end = [&](size_t axis) { return (up[axis] >= 0.0f) == solid ? TERRAIN_BRICK - 1 : 0; };
+			const auto is = [&](float distance) { return Quantise(distance, voxel) == (solid ? -127 : 127); };
+			if (!is(round.Get(end(0), end(1), end(2)))) return false;
+			for (size_t block = 0; block < RoundCorners::BLOCKS; ++block) {
+				bool all = true;
+				RoundCorners::Each(block, [&](int32_t x, int32_t y, int32_t z) {
+					all = all && is(round.Get(x, y, z));
+				});
+				if (!all) return false;
+			}
+			return true;
+		}
+
+		// Whether a brick stores what grew there. Most of those asked about do not, so the corners
+		// that would show it come first.
+		//
+		// @param adds Whether ground was added, and not taken away.
+		bool IsAsGrown(
+			const TerrainBrick &brick,
+			RoundCorners &round,
+			const std::array<float, 3> &up,
+			float voxel,
+			bool adds
+		) {
+			const auto is = [&](size_t block) {
+				bool all = true;
+				RoundCorners::Each(block, [&](int32_t x, int32_t y, int32_t z) {
+					all = all &&
+						  brick.Distance[TerrainCornerOf(x, y, z)] == Quantise(round.Get(x, y, z), voxel);
+				});
+				return all;
+			};
+			const uint64_t had = round.Has();
+			for (uint64_t left = had; left != 0; left &= left - 1)
+				if (!is(size_t(std::countr_zero(left)))) return false;
+			// The deepest open corner was ground once, and the highest solid one was not.
+			size_t best = 0;
+			float furthest = std::numeric_limits<float>::lowest();
+			for (size_t corner = 0; corner < TERRAIN_BRICK_CORNERS; ++corner) {
+				if ((brick.Distance[corner] < 0) != adds) continue;
+				const float out = float(corner % TERRAIN_BRICK) * up[0] +
+								  float(corner / TERRAIN_BRICK % TERRAIN_BRICK) * up[1] +
+								  float(corner / TERRAIN_BRICK / TERRAIN_BRICK) * up[2];
+				if (const float far = adds ? out : -out; far > furthest) best = corner, furthest = far;
+			}
+			const auto first = int32_t(best);
+			if (!is(RoundCorners::BlockOf(
+					first % TERRAIN_BRICK,
+					first / TERRAIN_BRICK % TERRAIN_BRICK,
+					first / TERRAIN_BRICK / TERRAIN_BRICK
+				)))
+				return false;
+			for (uint64_t left = ~had; left != 0; left &= left - 1)
+				if (!is(size_t(std::countr_zero(left)))) return false;
+			return true;
+		}
+
+		// Sets the corners of an edit to those of a brick.
+		//@{
+		void SetAcross(const TerrainEdit &edit, float voxel, int32_t bx, int32_t bz, EditCorners &at) {
+			for (int32_t part = 0; part < TERRAIN_BRICK; ++part) {
+				at.X[size_t(part)] = float(double(bx * TERRAIN_BRICK + part) * voxel - edit.Centre[0]);
+				at.Z[size_t(part)] = float(double(bz * TERRAIN_BRICK + part) * voxel - edit.Centre[2]);
+			}
+			for (size_t z = 0; z < TERRAIN_BRICK; ++z)
+				for (size_t x = 0; x < TERRAIN_BRICK; ++x)
+					at.Tops[z * TERRAIN_BRICK + x] = TopOf(edit, at.X[x], at.Z[z]);
+		}
+		void SetUp(const TerrainEdit &edit, float voxel, int32_t by, EditCorners &at) {
+			for (int32_t y = 0; y < TERRAIN_BRICK; ++y)
+				at.Y[size_t(y)] = float(double(by * TERRAIN_BRICK + y) * voxel - edit.Centre[1]);
+		}
+		//@}
+
+		// Reads the round ground a small edit will ask for on every thread, a few blocks to each: it
+		// is nearly all of the work and lies in a handful of bricks.
+		std::vector<RoundCorners> ReadGroundAhead(
+			const TerrainField &field,
+			const TerrainEdit &edit,
+			const TerrainBrickKey &first,
+			const TerrainBrickKey &last
+		) {
+			const float voxel = field.VoxelSize;
+			const bool fills = edit.Kind == TerrainEditKind::Add || edit.Kind == TerrainEditKind::Subtract;
+			std::vector<RoundCorners> bricks;
+			// The bricks' blocks: one for each bit.
+			std::vector<uint64_t> asked;
+			std::vector<std::pair<uint32_t, uint32_t>> blocks;
+			// They stay where they are, for they are large.
+			bricks.reserve(
+				size_t(last.X - first.X + 1) * size_t(last.Y - first.Y + 1) * size_t(last.Z - first.Z + 1)
+			);
+			EditCorners at;
+			for (int32_t bz = first.Z; bz <= last.Z; ++bz)
+				for (int32_t bx = first.X; bx <= last.X; ++bx) {
+					SetAcross(edit, voxel, bx, bz, at);
+					for (int32_t by = first.Y; by <= last.Y; ++by) {
+						SetUp(edit, voxel, by, at);
+						const auto [least, most] = BrushRange(edit, at);
+						if (LeavesAlone(edit, voxel, least) || (fills && most <= voxel * -4.0f)) continue;
+						// What was edited before hides the ground.
+						if (field.Volume != nullptr && field.Volume->Find({bx, by, bz}) != nullptr) continue;
+						for (uint64_t left = asked.emplace_back(BlocksOnGround(edit, voxel, at)); left != 0;
+							 left &= left - 1)
+							blocks.emplace_back(uint32_t(bricks.size()), uint32_t(std::countr_zero(left)));
+						bricks.emplace_back(field, edit, TerrainBrickKey{bx, by, bz}, true);
+					}
+				}
+			parallel::Jobs::For(
+				blocks.size(),
+				2,
+				[&](size_t from, size_t to) {
+					for (size_t index = from; index < to; ++index)
+						bricks[blocks[index].first].Read(blocks[index].second);
+				},
+				2
+			);
+			for (size_t index = 0; index < bricks.size(); ++index)
+				bricks[index].Took(asked[index]);
+			return bricks;
 		}
 
 		// A brick with every corner alike, placed nowhere.
@@ -434,17 +691,16 @@ namespace engine::scene {
 		// the cost, and each such column is worked out by itself.
 		const int32_t across = last.X - first.X + 1, columns = across * (last.Z - first.Z + 1);
 		std::vector<std::vector<TerrainPlacedBrick>> found{size_t(columns)};
+		// A large edit has a column for every thread.
+		constexpr int32_t FEW_COLUMNS = 25;
+		std::vector<RoundCorners> ahead;
+		if (field.Round != nullptr && columns <= FEW_COLUMNS)
+			ahead = ReadGroundAhead(field, edit, first, last);
 		const auto column = [&](int32_t index) {
 			const int32_t bx = first.X + index % across, bz = first.Z + index / across;
 			std::vector<TerrainPlacedBrick> &out = found[size_t(index)];
 			EditCorners at;
-			for (int32_t part = 0; part < TERRAIN_BRICK; ++part) {
-				at.X[size_t(part)] = float(double(bx * TERRAIN_BRICK + part) * voxel - edit.Centre[0]);
-				at.Z[size_t(part)] = float(double(bz * TERRAIN_BRICK + part) * voxel - edit.Centre[2]);
-			}
-			for (size_t z = 0; z < TERRAIN_BRICK; ++z)
-				for (size_t x = 0; x < TERRAIN_BRICK; ++x)
-					at.Tops[z * TERRAIN_BRICK + x] = TopOf(edit, at.X[x], at.Z[z]);
+			SetAcross(edit, voxel, bx, bz, at);
 
 			// The ground's heights, with one more on every side for what evens it out. Only
 			// asked for when a brick of this column needs them.
@@ -471,39 +727,39 @@ namespace engine::scene {
 			TerrainBrick brick;
 			std::array<float, TERRAIN_BRICK_CORNERS> stands;
 			// The ground as it grew, where it is round.
-			std::array<float, TERRAIN_BRICK_CORNERS> round;
+			std::optional<RoundCorners> own;
 			for (int32_t by = first.Y; by <= last.Y; ++by) {
 				const TerrainBrickKey key{bx, by, bz};
 				std::array<float, TERRAIN_BRICK> ups;
-				for (int32_t y = 0; y < TERRAIN_BRICK; ++y) {
-					const double up = double(by * TERRAIN_BRICK + y) * voxel;
-					ups[size_t(y)] = float(up);
-					at.Y[size_t(y)] = float(up - edit.Centre[1]);
-				}
+				for (int32_t y = 0; y < TERRAIN_BRICK; ++y)
+					ups[size_t(y)] = float(double(by * TERRAIN_BRICK + y) * voxel);
+				SetUp(edit, voxel, by, at);
 				const auto [least, most] = BrushRange(edit, at);
 				if (LeavesAlone(edit, voxel, least)) continue;
 				sample();
-				if (field.Round != nullptr) SampleRound(field, key, edit.Blend <= voxel * 8.0f, round);
+				RoundCorners *round = nullptr;
+				if (field.Round != nullptr) {
+					const auto made = std::ranges::find(ahead, key, &RoundCorners::Of);
+					round = made != ahead.end() ? &*made : &own.emplace(field, edit, key, false);
+				}
 				const TerrainBrick *const old = field.Volume != nullptr ? field.Volume->Find(key) : nullptr;
 				// Added ground is the edit's own material except where the ground as it grew is
 				// deeper than the shape, and removed ground keeps what was built there.
 				bool alike = fills && most <= voxel * -4.0f;
 				// No corner of the ground as it grew is further in than the one, nor further out
 				// than the other.
-				float deepest = ups.front() - highest, clearest = ups.back() - lowest;
-				if (alike && field.Round != nullptr) {
-					const auto [inmost, outmost] = std::ranges::minmax(round);
-					deepest = inmost, clearest = outmost;
-				}
+				const float deepest = ups.front() - highest, clearest = ups.back() - lowest;
 				if (alike && !adds) alike = old == nullptr;
 				if (alike && adds && old == nullptr && edit.Material != TERRAIN_NATURAL)
-					alike = most < deepest + voxel;
+					alike = most < (round != nullptr ? std::ranges::min(round->All()) : deepest) + voxel;
 				if (alike) {
 					if (old != nullptr && *old == *within.Brick) continue;
 					// Whether the ground grew just as solid, or as open, over all of the brick.
-					const bool grown =
-						adds ? Quantise(clearest, voxel) == -127 : Quantise(deepest, voxel) == 127;
-					const bool natural = grown && within.Brick->Material.front() == TERRAIN_NATURAL;
+					const auto grown = [&] {
+						if (round != nullptr) return GrewAlike(*round, upward, voxel, adds);
+						return adds ? Quantise(clearest, voxel) == -127 : Quantise(deepest, voxel) == 127;
+					};
+					const bool natural = within.Brick->Material.front() == TERRAIN_NATURAL && grown();
 					if (!natural)
 						out.push_back({key, within.Brick, within.Signature});
 					else if (old != nullptr)
@@ -513,15 +769,24 @@ namespace engine::scene {
 
 				size_t corner = 0;
 				const auto grew = [&](int32_t x, int32_t y, int32_t z) {
-					return field.Round != nullptr ? round[TerrainCornerOf(x, y, z)]
-												  : ups[size_t(y)] - height(x, z);
+					return ups[size_t(y)] - height(x, z);
 				};
-				for (int32_t z = 0; z < TERRAIN_BRICK; ++z)
-					for (int32_t y = 0; y < TERRAIN_BRICK; ++y)
-						for (int32_t x = 0; x < TERRAIN_BRICK; ++x, ++corner)
-							stands[corner] =
-								old != nullptr ? float(old->Distance[corner]) * voxel / TERRAIN_DISTANCE_STEPS
-											   : grew(x, y, z);
+				if (old == nullptr && round != nullptr) {
+					// Deep in the shape it makes no difference what stands there.
+					const uint64_t reads = BlocksOnGround(edit, voxel, at);
+					round->Need(reads);
+					for (size_t block = 0; block < RoundCorners::BLOCKS; ++block)
+						RoundCorners::Each(block, [&](int32_t x, int32_t y, int32_t z) {
+							stands[TerrainCornerOf(x, y, z)] =
+								(reads >> block & 1) != 0 ? round->Get(x, y, z) : 0.0f;
+						});
+				} else
+					for (int32_t z = 0; z < TERRAIN_BRICK; ++z)
+						for (int32_t y = 0; y < TERRAIN_BRICK; ++y)
+							for (int32_t x = 0; x < TERRAIN_BRICK; ++x, ++corner)
+								stands[corner] = old != nullptr ? float(old->Distance[corner]) * voxel /
+																	  TERRAIN_DISTANCE_STEPS
+																: grew(x, y, z);
 				// The ground beside a corner, which is mostly in this brick too.
 				const auto beside = [&](int32_t x, int32_t y, int32_t z) {
 					if (((x | y | z) & ~(TERRAIN_BRICK - 1)) == 0) return stands[TerrainCornerOf(x, y, z)];
@@ -582,17 +847,18 @@ namespace engine::scene {
 							brick.Distance[corner] = stored;
 							brick.Material[corner] = material;
 							natural = natural && material == TERRAIN_NATURAL &&
-									  stored == Quantise(grew(x, y, z), voxel);
+									  (round != nullptr || stored == Quantise(grew(x, y, z), voxel));
 						}
 					}
 				}
-				if (old != nullptr ? brick == *old : natural) continue;
-				if (natural)
-					out.push_back({key, nullptr, 0});
-				else
+				if (old != nullptr && brick == *old) continue;
+				if (natural && round != nullptr) natural = IsAsGrown(brick, *round, upward, voxel, adds);
+				if (!natural)
 					out.push_back(
 						{key, std::make_shared<const TerrainBrick>(brick), TerrainBrickSignature(brick)}
 					);
+				else if (old != nullptr)
+					out.push_back({key, nullptr, 0});
 			}
 		};
 		parallel::Jobs::For(
