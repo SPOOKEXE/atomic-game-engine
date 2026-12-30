@@ -173,7 +173,7 @@ export type Shoals = {
 
 -- `strange` is how far the kinds that the planet makes up are from Earth's, and `invented` how many of the schools are of them.
 function Shoals.new(ground: Terrain, planet: TerrainPlanet, parent: Instance, invented: number, strange: number): Shoals
-	local asker = { Ground = ground, Planet = planet, Radius = planet.Radius }
+	local asker: Where.Asker = { Ground = ground, Planet = planet, Radius = planet.Radius }
 	local grid = Grid.new(planet.Radius, CELL)
 	local held: { [number]: Held } = {}
 	-- One bed for each water. The number of a kind in its list is that of its mesh.
@@ -187,6 +187,8 @@ function Shoals.new(ground: Terrain, planet: TerrainPlanet, parent: Instance, in
 	local atLatitude, atLongitude, stamp, count, alive = 1e9, 1e9, 0, 0, true
 	local all: { School } = {}
 	local reach = REACH
+	-- The reach at the last look round.
+	local looked = 0
 
 	local function drop(key: number, cell: Held)
 		for _, school in cell.Schools do
@@ -312,7 +314,10 @@ function Shoals.new(ground: Terrain, planet: TerrainPlanet, parent: Instance, in
 				drop(key, cell)
 			end
 		end
-		atLatitude, atLongitude = latitude, longitude
+		atLatitude, atLongitude, looked = latitude, longitude, reach
+		if not wanted then
+			atLatitude = 1e9
+		end
 	end
 	task.spawn(function()
 		-- The mesh of a large school takes some milliseconds, so it is made over some frames.
@@ -329,9 +334,12 @@ function Shoals.new(ground: Terrain, planet: TerrainPlanet, parent: Instance, in
 		end
 		while alive do
 			local moved = math.max(math.abs(latitude - atLatitude), math.abs(longitude - atLongitude) * math.cos(math.rad(latitude))) * metres
-			if wanted and (moved > 8 or #missing > 0) or not wanted and next(held) ~= nil then
+			if wanted and (moved > 8 or reach ~= looked) or not wanted and next(held) ~= nil then
 				look_()
-				for _ = 1, 3 do
+			end
+			if wanted and #missing > 0 then
+				-- Many are missing at a new place alone.
+				for _ = 1, if #missing > 12 then 3 else 1 do
 					local want = missing[#missing]
 					if want == nil or #all >= MOST then
 						break

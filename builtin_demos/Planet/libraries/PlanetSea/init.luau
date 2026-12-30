@@ -5,8 +5,9 @@
 --     RunService.Heartbeat:Connect(sea.Step)
 --
 -- `Where` says what a place under water is like and whom it suits, `Rooted` lays what grows there, `Shoals` are
--- the schools of small fish, `Water` has its colour and light, and `Dives` are good places to look at. What is large is in
--- `Animals`, for the kit of `PlanetLife`, which has all animals that go one by one.
+-- the schools of small fish, `Water` has its colour and light, and `Dives` are good places to look at, with `Watch` for
+-- those that go along with an animal. What is large is in `Animals`, for the kit of `PlanetLife`, which has all animals that
+-- go one by one.
 
 local Rooted = require(script.Rooted)
 local Shoals = require(script.Shoals)
@@ -14,6 +15,7 @@ local Water = require(script.Water)
 
 local PlanetSea = {}
 PlanetSea.Dives = require(script.Dives)
+PlanetSea.Watch = require(script.Watch)
 
 export type Sea = {
 	Step: (delta: number) -> (),
@@ -37,13 +39,20 @@ function PlanetSea.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, o
 	local rooted = Rooted.new(ground, planet, camera, folder)
 	local water = Water.new(planet, camera)
 	local shoals = Shoals.new(ground, planet, folder, set.Invented or 0.5, set.Strangeness or 0.1)
+	-- Metres to the ground, which are asked now and then alone from high up.
+	local above, age = 0, 0
 	return {
 		Step = function(delta: number)
 			debug.profilebegin("PlanetSea")
 			local eye = camera.CFrame.Position
 			local over = planet:GetAltitudeAt(eye)
 			water.Step(delta, eye, over)
-			local above = if over < 9000 then ground:GetDistance(eye) or math.huge else over
+			age += delta
+			if over >= 9000 then
+				above = over
+			elseif above < 3000 or age > 0.2 then
+				above, age = ground:GetDistance(eye) or math.huge, 0
+			end
 			rooted.Step(above)
 			-- Lakes and rivers lie high.
 			local low = math.min(over, above)

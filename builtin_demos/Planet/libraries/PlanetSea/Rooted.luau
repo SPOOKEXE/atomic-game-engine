@@ -29,7 +29,7 @@ local TAU = math.pi * 2
 local v3, rgb = Vector3.new, Color3.fromRGB
 
 -- Work for one frame, counted in questions to the ground, and in the first second at a new place.
-local CALM, HASTY = 30, 900
+local CALM, HASTY = 16, 900
 -- Points of a mesh that take as long as one such question.
 local POINTS = 24
 -- Metres round the eye that far things, corals, kelp, grass and weeds are laid in.
@@ -133,7 +133,6 @@ export type Rooted = {
 
 function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, parent: Instance): Rooted
 	Grid.Sow(planet.Seed)
-	local asker = { Ground = ground, Planet = planet, Radius = planet.Radius }
 	local dress = Dress.Make()
 	local corals = Looks.Round()
 
@@ -142,13 +141,16 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 	local worker: thread? = nil
 	local spent, haste, alive = 0, true, true
 	-- Everything that takes time says how much, and waits for the next frame when this one has had enough.
-	local function rest(work: number)
+	local function rest(work: number): boolean
 		spent += work
-		if spent >= (if haste then HASTY else CALM) then
-			spent = 0
-			task.wait()
+		if spent < (if haste then HASTY else CALM) then
+			return false
 		end
+		spent = 0
+		task.wait()
+		return true
 	end
+	local asker: Where.Asker = { Ground = ground, Planet = planet, Radius = planet.Radius, Rest = rest }
 	Mesh.Breathe = function()
 		if coroutine.running() == worker then
 			rest(256 / POINTS)
@@ -162,8 +164,7 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 	-- The place of the bed under a spot of a floor, and the water over it. The depths of a floor are its first guess. It may
 	-- take until another frame, in which the world has another zero, so places from before it are worth nothing.
 	local function footing(f: Where.Floor, east: number, north: number, depth: number): (Vector3, number)
-		if spent >= (if haste then HASTY else CALM) then
-			rest(0)
+		if rest(0) then
 			local middle = planet:PointAt(math.deg(math.asin(f.WayY)), math.deg(math.atan2(f.WayX, f.WayZ)), f.Level)
 			zero += middle - f.Middle
 			f.Middle = middle
@@ -494,8 +495,8 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 			if f.Salt then
 				local normal = slope(f, dx, dn)
 				local tide = Where.Tide(f, depth)
-				if luck > 0.84 and f.Warm > 12 and depth > -1.4 and depth < 0.1 then
-					-- Red ones on rocks, and on sand the colour of sand.
+				if luck > 0.84 and f.Warm > 12 and depth > -1.4 and depth < 1.4 then
+					-- They wade as well. Red ones on rocks, and on sand the colour of sand.
 					local foot = footing(f, east, north, depth)
 					put(foot, normal, Vector3.one * (0.7 + 0.9 * own * own), if f.Rock > 0.6 then rgb(188, 62, 36) elseif own < 0.5 then rgb(206, 178, 138) else rgb(178, 112, 70), CRAB + (if f.Rock < 0.6 and own > 0.5 then 1 else 0), try)
 					continue
@@ -665,7 +666,6 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 		if floor == nil then
 			return
 		end
-		spent += one.Side * one.Side * 2
 		-- No mesh is built before there is water for it.
 		if one.Bed == nil then
 			local parts = {}
@@ -782,7 +782,7 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 				end
 			end
 			local moved = math.max(math.abs(eyeLatitude - crownedLatitude), math.abs(eyeLongitude - crownedLongitude) * math.cos(math.rad(eyeLatitude))) * metres
-			if busy or moved > 2 then
+			if calm and (busy or moved > 2) then
 				survey()
 				crownedLatitude, crownedLongitude = eyeLatitude, eyeLongitude
 				busy = crowns() or busy
@@ -790,20 +790,22 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 			if not busy then
 				haste = false
 			end
-			task.wait()
+			-- High over the planet there is nothing to do.
+			task.wait(if calm then 0 else 0.2)
 		end
 	end
 
 	-- --- each frame ----------------------------------------------------------------------
 
-	local turn = 0
+	-- `toldAbove` is 1 where the kelp was told that the eye is over the water.
+	local turn, toldAbove = 0, 0
 	return {
-		Step = function(above: number)
+		Step = function(ground: number)
 			local now = camera.CFrame.Position
 			local way = workspace:GetUpAt(now)
 			local latitude, longitude = math.deg(math.asin(math.clamp(way.Y, -1, 1))), math.deg(math.atan2(way.X, way.Z))
 			over = planet:GetAltitudeAt(now)
-			low = math.min(over, above)
+			low = math.min(over, ground)
 			if over > FAR and low > WEED and next(far.Held) == nil and next(weeds.Held) == nil then
 				return
 			end
@@ -819,10 +821,15 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 			end
 			-- Every look has to know where the eye is, since things grow out of the ground by that. The layers take turns, unless
 			-- the eye has jumped, as it does when the world's zero moves.
+			local above = math.round(math.clamp(over, 0, 1) * 20) / 20
+			if above ~= toldAbove then
+				toldAbove = above
+				dress.Kelp:SetMaterialParameter("above", above)
+			end
 			turn = turn % #layers + 1
 			for index, one in layers do
 				local off = (now - one.Told).Magnitude
-				if (index == turn and off > 0 or not (off < 1)) and one.Bed ~= nil and #one.Bed.Homes > 0 then
+				if (index == turn and off > one.Reach * 0.003 or not (off < 1)) and one.Bed ~= nil and #one.Bed.Homes > 0 then
 					one.Told = now
 					for _, material in one.Looks do
 						material:SetMaterialParameter("eye", Rect.new(now.X, now.Y, now.Z, one.Reach))

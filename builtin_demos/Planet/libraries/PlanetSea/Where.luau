@@ -83,7 +83,8 @@ end
 -- Eight places round the middle of a cell, as shares of its half.
 local Look8 = { -0.85, -0.85, 0.85, 0.85, -0.85, 0.85, 0.85, -0.85, 0, 0.7, 0.7, 0, 0, -0.7, -0.7, 0 }
 
-export type Asker = { Ground: Terrain, Planet: TerrainPlanet, Radius: number }
+-- `Rest` is told of each few questions to the ground, and gives true if it waited for another frame.
+export type Asker = { Ground: Terrain, Planet: TerrainPlanet, Radius: number, Rest: ((questions: number) -> boolean)? }
 
 -- The floor of a cell, or nil where no water stands on it, and then true if the planet cannot tell yet. `side` is how many
 -- depths it has each way.
@@ -122,6 +123,10 @@ function Where.At(asker: Asker, cell: Grid.Cell, side: number): (Floor?, boolean
 	local depths = table.create(side * side, 0)
 	local deepest: number, shallowest: number = -math.huge, math.huge
 	for row = 0, side - 1 do
+		if asker.Rest ~= nil and asker.Rest(side * 2) then
+			-- The world may have another zero by now.
+			middle = planet:PointAt(cell.Latitude, cell.Longitude, level)
+		end
 		for column = 0, side - 1 do
 			local at = middle + east * cell.East * (column / (side - 1) * 2 - 1) + north * cell.North * (row / (side - 1) * 2 - 1)
 			local first: number = ground:GetDistance(at) or 0

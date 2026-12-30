@@ -48,6 +48,7 @@ local WEED = [[
 #pragma parameter float glow = 0.35
 #pragma parameter float wet = 0.5
 #pragma parameter vec4 tip = 0.5, 0.45, 0.15, 0.4 // colour of the ends, and how much of it there is
+#pragma parameter float above = 0 // 1 for an eye over the water, which sees the ends on it wet, dark and thinner with distance
 ]] .. Looks.RoundCurrent .. [[
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	]] .. PLACE .. [[
@@ -55,6 +56,11 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec3 colour = i.Tint.rgb * i.Tint.rgb * mix(0.65, 1.25, own);
 	colour *= mix(0.75, 1.2, LookNoise(p * 9.0));
 	colour = mix(colour, tip.rgb * tip.rgb, end * tip.a);
+	if (above > 0.0) {
+		float gone = smoothstep(8.0, 60.0, distance(i.WorldPosition, eye.xyz)) * above;
+		if (thin > 0.9 && abs(i.MeshUV.x - 0.5) * 2.0 > 1.0 - smoothstep(own * 0.75, own * 0.75 + 0.3, gone)) discard;
+		colour = mix(colour, colour * vec3(0.42, 0.46, 0.5), above);
+	}
 	// The rib down the middle of a leaf.
 	float rib = smoothstep(0.09, 0.02, abs(i.MeshUV.x - 0.5)) * thin;
 	colour = mix(colour, colour * 1.7 + 0.01, rib * 0.5);
@@ -64,7 +70,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	o.Specular = wet;
 	o.Occlusion = open;
 	o.Scattering = 0.8 * thin;
-	o.Emissive = colour * glow * thin * open * min(lighting.OutdoorAmbient.g * 2.0, 0.6);
+	o.Emissive = colour * glow * thin * open * min(lighting.OutdoorAmbient.g * 2.0, 0.6) * (1.0 - above);
 }
 ]]
 
@@ -91,17 +97,19 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 }
 ]]
 
--- Kelp that lies on the water as one sees it from afar. Near by the wood itself is there and it is not.
+-- Kelp that lies on the water as one sees it from afar. Near by the wood itself is there and it is not, and an eye that is low
+-- over the water sees the waves and no more than a few leaves.
 local RAFT = [[
 #include "engine/look"
 #pragma parameter vec4 eye = 0, 0, 0, 1000000
 void Vertex(inout VertexInput v) {
 	float off = distance(v.Origin, eye.xyz);
 	float here = smoothstep(62.0, 96.0, off) * (1.0 - smoothstep(0.75, 1.0, off / eye.w * (0.86 + 0.14 * v.Random)));
+	here *= smoothstep(0.015, 0.16, dot(eye.xyz - v.Origin, TurnToWorld(v.Rotation, vec3(0.0, 1.0, 0.0))) / max(off, 1.0));
 	v.Position = mix(v.Origin, v.Position + TurnToWorld(v.Rotation, vec3(0.0, 0.05 * sin(v.Time * 0.9 + v.Random * 30.0), 0.0)), here);
 }
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
-	vec3 colour = i.Tint.rgb * i.Tint.rgb * mix(0.7, 1.3, i.Attributes[0].z);
+	vec3 colour = i.Tint.rgb * i.Tint.rgb * mix(0.7, 1.3, i.Attributes[0].z) * vec3(0.55, 0.6, 0.62);
 	o.Albedo = colour;
 	o.Roughness = 0.35;
 	o.Specular = 0.5;

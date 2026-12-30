@@ -4,8 +4,8 @@
 -- Keys: F flies from space down to the ground, along it and out again, always the same way in the same time. Space
 -- stops the flight where it is and lets it go on. 1 to 8 look at the ball from its eight sides, N to NW. 0 stands
 -- on the ground below the eye, on whatever body that is, and 0 again flies on from there. B goes from one biome to the
--- next, a step over its ground. V goes under water: a reef, a kelp wood, a meadow of seagrass, whales, a lake, a river, the
--- deep, rocks between the tides, and crabs on a beach.
+-- next, a step over its ground. V goes under water: a reef, a kelp wood, a meadow of seagrass, mantas, whales, a lake, a
+-- river, the deep, and a shore of mangroves with crabs.
 -- W A S D E Q fly free from wherever the eye is, the right mouse button turns the look, and the wheel sets the speed. Tab
 -- opens the map of all bodies.
 --
@@ -180,10 +180,8 @@ end
 
 local nextDive = 1
 
--- The animal a dive is there for. `Place`, where it was in the last frame, and `Aim`, where the eye looks, are offsets from
--- the eye: the world's origin moves.
-type Watched = { Kind: string, Off: number, Under: number, Place: Vector3, Aim: Vector3, Way: Vector3 }
-local watched: Watched? = nil
+-- For the dives that go along with an animal.
+local watch = if life ~= nil then PlanetSea.Watch.new(life, aurelia, ground, camera) else nil
 
 -- The nearest animal of a kind, or of a biome. Rare ones may be some way off: it looks further and further round the eye.
 local function findAnimal(name: string): (Vector3?, Vector3, Vector3, any)
@@ -206,38 +204,10 @@ local function findAnimal(name: string): (Vector3?, Vector3, Vector3, any)
 	return nil, Vector3.zero, Vector3.zero, nil
 end
 
--- Keeps the eye beside the animal that is watched, a little ahead of it and as deep as the dive says.
-local function follow(delta: number)
-	local one = watched
-	if one == nil or life == nil then
-		return
-	end
-	local before = camera.CFrame.Position
-	local place, ahead = life:Nearest(before + one.Place, one.Kind)
-	if place == nil or (place - before - one.Place).Magnitude > 60 then
-		-- It has gone where nobody draws it, and the eye stays.
-		watched = nil
-		return
-	end
-	local up = workspace:GetUpAt(place)
-	one.Way = one.Way:Lerp(ahead, 1 - math.exp(-delta * 0.4)).Unit
-	local aim = (before + one.Aim):Lerp(place, 1 - math.exp(-delta * 3))
-	local side = one.Way:Cross(up).Unit
-	-- Not against the light.
-	side *= if side:Dot(PlanetFlight.Sunward) < 0 then -1 else 1
-	local eye = place + side * one.Off + one.Way * one.Off * 0.35
-	eye += up * (aurelia.SeaLevel - one.Under - aurelia:GetAltitudeAt(eye))
-	local bed = ground:GetDistance(eye)
-	eye += up * (if bed ~= nil then math.max(2 - bed, 0) else 0)
-	eye = before:Lerp(eye, 1 - math.exp(-delta * 1.2))
-	one.Place, one.Aim = place - eye, aim - eye
-	camera.CFrame = CFrame.lookAt(eye, aim, up)
-end
-
 local function showDive(index: number)
 	local dive = PlanetSea.Dives[index]
 	nextDive = index % #PlanetSea.Dives + 1
-	mode, speed, watched = dive.Name, 0, nil
+	mode, speed = dive.Name, 0
 	sunOver(dive.Latitude, dive.Longitude, dive.Heading)
 	takeCamera(dive.Field or 66)
 	local above = aurelia:PointAt(dive.Latitude, dive.Longitude, 9000)
@@ -258,11 +228,10 @@ local function showDive(index: number)
 	used = 0
 	adapt(1)
 	print(`Planet: dive, {dive.Name}`)
-	if dive.Watch ~= nil and script:GetAttribute("Animal") == nil then
-		local place, ahead = findAnimal(dive.Watch)
-		if place ~= nil then
-			watched = { Kind = dive.Watch, Off = dive.Off or 12, Under = dive.Under or 6, Place = place - camera.CFrame.Position, Aim = place - camera.CFrame.Position, Way = ahead }
-			follow(1000)
+	if watch ~= nil then
+		watch:Stop()
+		if dive.Watch ~= nil and script:GetAttribute("Animal") == nil then
+			watch:Find(dive.Watch, dive.Off or 12, dive.Under or 6, lifeClock(), PlanetFlight.Sunward)
 		end
 	end
 end
@@ -537,8 +506,8 @@ RunService.Heartbeat:Connect(function(delta: number)
 	if life ~= nil then
 		life:Step(lifeClock(), delta, camera.CFrame.Position)
 		-- After it, so that both have the same zero of the world.
-		if watched ~= nil and mode == PlanetSea.Dives[(nextDive - 2) % #PlanetSea.Dives + 1].Name then
-			follow(delta)
+		if watch ~= nil and mode == PlanetSea.Dives[(nextDive - 2) % #PlanetSea.Dives + 1].Name then
+			watch:Step(delta, PlanetFlight.Sunward)
 		end
 	end
 	tell(delta)
