@@ -587,6 +587,8 @@ namespace engine::script {
 			  ecs::Components::Of<JavaScriptSourceContainer>(),
 			  ecs::Components::Of<CodeSourceContainerSelector>(),
 			  ecs::Components::Of<Disabled>(),
+			  // A replica tries a script again whose text came after it.
+			  ecs::Components::Of<Program>(),
 			  ecs::Components::Of<ecs::ClientLocal>(),
 			  ecs::Components::Of<gui::PlayerGuiSource>(),
 			  ecs::Components::Of<gui::PlayerGuiCopy>(),
