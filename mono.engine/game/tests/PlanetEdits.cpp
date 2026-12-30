@@ -76,6 +76,7 @@ TEST_CASE("a planet's edits are saved with their place, packed or not, and load 
 			const ecs::Entity planet =
 				store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")), "Planet");
 			store.GetMutable<TerrainPlanet>(planet)->Radius = 500'000.0f;
+			store.GetMutable<TerrainPlanet>(planet)->Position = {};
 			store.SetParent(planet, terrain);
 			for (const int32_t level : {31'250, -31'250}) {
 				REQUIRE(SetTerrainBricks(store, Square(level, 176)));

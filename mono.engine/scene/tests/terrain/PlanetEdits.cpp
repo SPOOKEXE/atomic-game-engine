@@ -75,6 +75,7 @@ namespace {
 				Store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")), "Planet");
 			REQUIRE(planet != ecs::NULL_ENTITY);
 			Store.GetMutable<TerrainPlanet>(planet)->Radius = float(RADIUS);
+			Store.GetMutable<TerrainPlanet>(planet)->Position = {};
 			Store.SetParent(planet, Terrain);
 		}
 

@@ -70,6 +70,7 @@ namespace {
 				const ecs::Entity planet =
 					Server.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")), "Planet");
 				Server.GetMutable<scene::TerrainPlanet>(planet)->Radius = float(RADIUS);
+				Server.GetMutable<scene::TerrainPlanet>(planet)->Position = {};
 				Server.SetParent(planet, terrain);
 			}
 			Player = scene::AddPlayer(Server, "somebody");
