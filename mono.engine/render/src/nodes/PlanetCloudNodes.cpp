@@ -307,6 +307,9 @@ namespace engine::render {
 		uniforms.PreviousEye = {0.0f, 0.0f, 0.0f, PLANET_CLOUD_UNIT};
 		uniforms.Extents = {target.Width, target.Height, marched.x, marched.y};
 		uniforms.CloudDisplacement.w = float(environment.CloudEffect);
+		// A ray that grazes the shell meets its cloud a good part of the way nearer or further each time.
+		uniforms.Limits.y = 0.25f;
+		uniforms.Limits.w = 2.0f;
 		const WeatherTemporalKey &before = history.Accepted.Key;
 		const bool follows = history.Ready && !history.PendingCommand && !Prepared.CameraCut &&
 							 before.World == current.Key.World && before.Provider == current.Key.Provider &&

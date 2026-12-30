@@ -110,7 +110,8 @@ void main() {
 	float fed = mix(0.35 + 0.65 * smoothstep(0.1, 0.6, moist), 1.0, sea);
 	storm *= fed;
 	tall *= fed;
-	float weather = 0.5 + 0.85 * Rough(pulled, 8, 0.6, salt + 4u);
+	// Spread evenly over 0 to 1.
+	float weather = smoothstep(-0.55, 0.55, Rough(pulled, 8, 0.6, salt + 4u));
 
 	// Fronts: long thin lines where two kinds of air meet, in the middle latitudes.
 	float air = Rough(place * 0.62 + pull * 1.1 + 13.0, 6, 0.5, salt + 5u);
@@ -121,7 +122,7 @@ void main() {
 	float waver = away + 9.0 * pull.x;
 	float wet = exp(-waver * waver / 90.0);
 	float still = exp(-(waver - 24.0) * (waver - 24.0) / 110.0);
-	float share = 0.46 + 0.22 * wet - 0.27 * still + 0.16 * middling;
+	float share = 0.38 + 0.24 * wet - 0.25 * still + 0.16 * middling;
 	share *= mix(mix(0.22, 1.25, moist), 1.0, sea);
 	share += 0.45 * lift * (0.35 + moist);
 	share = clamp(share, 0.0, 0.95);
@@ -129,7 +130,7 @@ void main() {
 	share = asked <= 0.5 ? share * 2.0 * asked : 1.0 - (1.0 - share) * 2.0 * (1.0 - asked);
 	float much = clamp(asked * 2.0, 0.0, 1.0);
 
-	float cover = clamp((weather - (1.0 - share)) / 0.42 + 0.12 * share, 0.0, 1.0);
+	float cover = clamp((weather - (1.0 - share)) / 0.7 + 0.5, 0.0, 1.0) * smoothstep(0.0, 0.12, share);
 	cover = max(cover, front * (0.55 + 0.6 * weather) * much);
 	cover = mix(cover, cover * 0.25, dry * 0.85);
 	cover = max(cover, clamp(storm * 1.5 * (0.45 + weather), 0.0, 1.0) * much);

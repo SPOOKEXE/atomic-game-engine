@@ -44,10 +44,16 @@ float PlanetCloudDensity(vec3 at, float height, float wide, PlanetCloudCover cov
 	// Veils of ice, long down the wind.
 	float veil = 1.0 - abs(height - heights.w) / (0.07 * heights.w);
 	if (veil > 0.0 && cover.Veil > 0.0) {
-		float tile = 1.0 / CLOUD_SHELL.Cells[0].w;
-		float shown = PlanetCloudShown(tile / 12.0, wide);
-		float torn = shown > 0.0 ? mix(0.5, PlanetCloudNoise(0, at).g, shown) : 0.5;
-		taken = veil * cover.Veil * smoothstep(0.2, 0.9, torn + 0.35 * cover.Veil) * 0.0011;
+		// Whole tiles more to a metre, so that they still fit: longer east and west, and then finer.
+		const vec3 LONG = vec3(1.0, 4.0, 1.0);
+		vec4 cell = CLOUD_SHELL.Cells[0];
+		vec3 there = cell.xyz + PlanetCloudWay(at) * cell.w;
+		vec2 shown = vec2(PlanetCloudShown(0.05 / cell.w, wide), PlanetCloudShown(0.0125 / cell.w, wide));
+		float torn = 0.5;
+		if (shown.x > 0.0) torn += (textureLod(cloudNoise, there * LONG, 0.0).b - 0.5) * 0.7 * shown.x;
+		if (shown.y > 0.0) torn += (textureLod(cloudNoise, there * LONG * 5.0, 0.0).g - 0.5) * 0.45 * shown.y;
+		float thin = 0.35 + 0.35 * (1.0 - shown.x);
+		taken = veil * smoothstep(1.0 - cover.Veil - thin, 1.0 - cover.Veil + thin, torn) * min(cover.Veil * 4.0, 1.0) * 0.0006;
 	}
 
 	float thick = heights.y * (1.0 + cover.Tall * cover.Tall * (heights.z / heights.y - heights.x / heights.y - 1.0));
@@ -67,31 +73,33 @@ float PlanetCloudDensity(vec3 at, float height, float wide, PlanetCloudCover cov
 
 	// Flat below and round above. A tall one spreads out under the lid of the air.
 	float round_ = 1.0 - along * along;
-	float wall = mix(round_, 0.72 + 0.4 * smoothstep(0.7, 0.92, along) - smoothstep(0.93, 1.0, along), cover.Tall);
+	float wall = mix(round_, 0.84 + 0.24 * smoothstep(0.76, 0.92, along) - smoothstep(0.93, 1.0, along), cover.Tall);
 	float share = cover.Share * smoothstep(0.0, 0.08, along) * wall;
 	if (preset == 1) share = cover.Share * smoothstep(0.0, 0.15, along) * smoothstep(1.0, 0.75, along);
 	if (share <= 0.0) return taken;
 
-	// Groups of clouds, single clouds, and the lumps on them.
-	const vec3 MUCH = vec3(0.34, 0.5, 0.16);
-	vec3 lump = 1.0 / vec3(CLOUD_SHELL.Cells[0].w * 6.0, CLOUD_SHELL.Cells[1].w * 8.0, CLOUD_SHELL.Cells[2].w * 6.0);
+	// Groups of clouds, single clouds, and the lumps on them. Together they are over `over` in as much of the
+	// sky as there is to cover, and what is too fine for the sample says how sure that is.
+	const vec3 MUCH = vec3(0.34, 0.48, 0.18);
+	float over = 0.5 - 0.82 * sin(asin(clamp(2.0 * share - 1.0, -1.0, 1.0)) / 3.0);
+	vec3 lump = 1.0 / vec3(CLOUD_SHELL.Cells[0].w * 6.0, CLOUD_SHELL.Cells[1].w * 8.0, CLOUD_SHELL.Cells[2].w * 10.0);
 	vec3 shown = vec3(PlanetCloudShown(lump.x, wide), PlanetCloudShown(lump.y, wide), PlanetCloudShown(lump.z, wide));
-	vec3 noise = vec3(0.5);
-	if (shown.x > 0.0) noise.x = mix(0.5, PlanetCloudNoise(0, at).r, shown.x);
-	if (shown.y > 0.0) noise.y = mix(0.5, PlanetCloudNoise(1, at).r, shown.y);
-	float lost = 1.0 - dot(MUCH, shown);
-	float edge = mix(0.22, 1.0, lost);
-	float full = (dot(noise, MUCH) - (1.0 - share)) / edge + 0.5 * lost;
+	vec3 parts = MUCH * MUCH * (1.0 - shown * shown);
+	float lost = sqrt((parts.x + parts.y + parts.z) / dot(MUCH, MUCH));
+	float edge = max(0.41 * lost, 0.07);
+	float sum = 0.5;
+	if (shown.x > 0.0) sum += (PlanetCloudNoise(0, at).r - 0.5) * shown.x * MUCH.x;
+	if (shown.y > 0.0) sum += (PlanetCloudNoise(1, at).r - 0.5) * shown.y * MUCH.y;
 	// The finest only matter where there is a cloud, and not in its middle.
-	if (full <= -0.4 || full + 0.4 * lost >= 1.6) return full <= 0.0 ? taken : taken + CLOUD_SHELL.Look.x;
-	float ragged = CLOUD_SHELL.Look.y * (preset == 1 ? 0.4 : 1.0);
-	if (shown.z > 0.0) {
-		float fine = mix(0.5, PlanetCloudNoise(2, at).g, shown.z);
-		float near = PlanetCloudShown(1.0 / (CLOUD_SHELL.Cells[3].w * 6.0), wide);
-		if (near > 0.0) fine = mix(fine, PlanetCloudNoise(3, at).g, 0.35 * near);
-		full += (fine - 0.5) * MUCH.z * (1.0 + 2.5 * ragged) / edge;
+	float ragged = CLOUD_SHELL.Look.y * (preset == 1 ? 0.4 : 1.0), most = MUCH.z * (0.5 + ragged);
+	if (sum + most <= over - edge) return taken;
+	if (shown.z > 0.0 && sum - most < over + edge) {
+		float fine = PlanetCloudNoise(2, at).g - 0.5;
+		float near = PlanetCloudShown(1.0 / (CLOUD_SHELL.Cells[3].w * 10.0), wide);
+		if (near > 0.0) fine += (PlanetCloudNoise(3, at).g - 0.5) * 0.35 * near;
+		sum += fine * shown.z * MUCH.z * (0.6 + 0.8 * ragged);
 	}
-	full = clamp(full, 0.0, 1.0);
+	float full = smoothstep(over - edge, over + edge, sum);
 	// Where single clouds are lost, `full` is the share they cover: as much light comes through as
 	// between them, and not what a thin fog of the same water would let through.
 	float mean = -log(1.0 - 0.97 * full) * 1.6 / thick;

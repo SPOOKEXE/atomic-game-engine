@@ -58,7 +58,9 @@ void main() {
 	for (uint octave = 0u; octave < 4u; ++octave, much *= 0.55) smooth_ += Smooth(at, 6u << octave, octave) * much;
 	float coarse = Lumps(at, 8u, 11u) * 0.6 + Lumps(at, 16u, 12u) * 0.28 + Lumps(at, 32u, 13u) * 0.12;
 	float fine = Lumps(at, 10u, 14u) * 0.5 + Lumps(at, 20u, 15u) * 0.3 + Lumps(at, 40u, 16u) * 0.2;
-	// Spread over 0 to 1 evenly enough that a share of it is over one less that share.
-	float lumpy = 0.5 + 1.5 * (coarse - 0.52) + 0.75 * smooth_;
-	imageStore(tileImage, texel, clamp(vec4(lumpy, 0.5 + 1.7 * (fine - 0.52), 0.5 + smooth_, 1.0), 0.0, 1.0));
+	// Spread evenly over 0 to 1, by the mean and the spread that each has: a share of it is over one less
+	// that share.
+	vec3 raw = vec3(1.5 * coarse + 0.75 * smooth_, fine, smooth_);
+	const vec3 MEAN = vec3(0.7185, 0.481, 0.0), WIDE = 2.236 * vec3(0.211, 0.105, 0.154);
+	imageStore(tileImage, texel, vec4(smoothstep(MEAN - WIDE, MEAN + WIDE, raw), 1.0));
 }

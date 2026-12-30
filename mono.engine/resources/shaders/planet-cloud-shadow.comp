@@ -60,12 +60,16 @@ void main() {
 	for (int level = 3; level >= 0; --level) {
 		int steps = level == 3 ? 6 : 3;
 		float length_ = (along[level + 1] - along[level]) / float(steps);
+		// Low sunlight goes a long way in a step, and must not take one place for all of it.
+		float middle = 0.5 * (along[level + 1] + along[level]);
+		float climbs = clamp(abs(ahead + middle) / (PLACE_BODY.w + heights[level]), 0.0, 1.0);
+		float shows = max(wide, 0.25 * length_ * (1.0 - climbs));
 		if (length_ > 0.0)
 			for (int step_ = 0; step_ < steps; ++step_) {
 				vec3 at = from + pass.ToSun.xyz * (along[level] + (float(step_) + 0.5) * length_);
 				float height = AltitudeBeside(PLACE_BODY.xyz, PLACE_BODY.w, PLACE_EYE.w, at);
-				PlanetCloudCover cover = PlanetCloudCoverAt(at, wide);
-				depth += PlanetCloudDensity(at, height, wide, cover) * length_;
+				PlanetCloudCover cover = PlanetCloudCoverAt(at, shows);
+				depth += PlanetCloudDensity(at, height, shows, cover) * length_;
 			}
 		depths[level] = depth;
 	}

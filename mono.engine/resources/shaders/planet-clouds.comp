@@ -76,9 +76,10 @@ void main() {
 	ivec2 full = ivec2(pass.Extents.xy);
 	float depth = texelFetch(depthImage, clamp(ivec2(uv * vec2(full)), ivec2(0), full - 1), 0).r;
 	bool open = NothingDrawn(depth);
-	vec3 delta = FromEye(uv, depth);
-	float drawn = length(delta);
-	vec3 ray = delta / drawn;
+	float drawn = length(FromEye(uv, depth));
+	// Not from the depth of the sky: with a far plane that is thousands of kilometres out, that place may
+	// come out behind the eye.
+	vec3 ray = normalize(FromEye(uv, 0.5));
 	vec4 about = vec4(open ? 1.0 : 0.0, 0.0, open ? 0.0 : drawn * 1e-3, 0.0);
 	imageStore(outputImage, pixel, vec4(0.0, 0.0, 0.0, 1.0));
 	imageStore(cloudDepthImage, pixel, about);
@@ -94,7 +95,12 @@ void main() {
 		far = land >= 0.0 ? land : AIR_ENDLESS;
 	}
 	vec4 heights = CLOUD_SHELL.Heights;
-	vec2 lid = Shell(heights.z, ahead, aside), base = Shell(heights.x, ahead, aside);
+	uint most = pass.Quality.y;
+	float angle = uintBitsToFloat(pass.Quality.z);
+	// At the edge of the planet a pixel is taller than the shell. The steps go up and down in it, or the
+	// edge would be a row of teeth.
+	float blur = min(-min(ahead, 0.0) * angle, heights.z);
+	vec2 lid = Shell(heights.z + 0.5 * blur, ahead, aside), base = Shell(heights.x, ahead, aside);
 	if (lid.y < lid.x) return;
 	float enter = max(lid.x, 0.0), leave = min(lid.y, far);
 	// Under the base there is nothing.
@@ -102,8 +108,6 @@ void main() {
 	if (dips && base.x <= enter) enter = max(enter, base.y);
 	if (!(leave > enter)) return;
 
-	uint most = pass.Quality.y;
-	float angle = uintBitsToFloat(pass.Quality.z);
 	// Another place in the step for each pixel, and for each frame that is added up.
 	float start = fract(52.9829189 * fract(dot(vec2(pixel), vec2(0.06711056, 0.00583715))) + 0.61803399 * float(pass.Quality.x % 64u));
 	float low = heights.x + heights.y * 1.15;
@@ -133,8 +137,11 @@ void main() {
 		vec3 place_ = ray * here;
 		more = here * (2.0 * ahead + here);
 		height = PLACE_EYE.w + more / (sqrt(max(out_ * out_ + more, 0.0)) + out_);
+		height += (fract(start + float(step_) * 0.61803399) - 0.5) * here * angle * max(1.0 - 6.0 * climbs, 0.0);
 		if (height <= heights.x || height >= heights.z) continue;
 		float shows = here * angle;
+		// A step along a flat ray is longer than what a pixel shows, and has to stand for all of itself.
+		shows = max(shows, 0.2 * wide * (1.0 - climbs));
 		PlanetCloudCover cover = PlanetCloudCoverAt(place_, shows);
 		if (cover.Share <= 0.0 && cover.Veil <= 0.0) continue;
 		float takes = PlanetCloudDensity(place_, height, shows, cover);
@@ -145,11 +152,13 @@ void main() {
 		float shaded = clamp(1.0 - (1.0 - WeatherShadowFactor(world)) / strength, 0.0, 1.0);
 		vec3 sun = sunLight * SunThroughAir(world);
 		// The straight beam, and what bounces about inside, which goes deeper and is most of what is white.
-		float deep = sqrt(sqrt(shaded));
-		vec3 lit = sun * (phase * shaded + 0.17 * deep);
-		if (spread > 0.0) lit = mix(lit, sun * (phase * shaded + 0.17 * MediumGlow(shaded, cosine)), spread);
+		float deep = sqrt(sqrt(shaded)), bounced = 0.055 * sqrt(shaded) + 0.05 * deep;
+		// The feet and the gaps between heads get less of it, or every top would be one flat white.
+		float inside = clamp((height - heights.x) / heights.y, 0.0, 1.0), high = clamp((height - heights.x) / (heights.z - heights.x), 0.0, 1.0);
+		bounced *= 0.4 + 0.35 * inside + 0.3 * high;
+		vec3 lit = sun * (phase * shaded + bounced);
+		if (spread > 0.0) lit = mix(lit, sun * (phase * shaded + 0.13 * MediumGlow(shaded, cosine)), spread);
 		// The sky from above, and less of it down in the thick of it.
-		float inside = clamp((height - heights.x) / heights.y, 0.0, 1.0);
 		lit += (pass.Ambient.rgb + pass.Sky.rgb * SkyOverPlace(world)) * mix(0.35, 0.9, inside * 0.5 + 0.5 * deep);
 		light += part * lit;
 		met += part * here;
