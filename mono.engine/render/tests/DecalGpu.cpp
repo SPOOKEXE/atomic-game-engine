@@ -315,7 +315,8 @@ TEST_CASE("projected decals paint the surfaces inside their boxes", "[render][gp
 		decals.Instances[0].DepthFade = 0;
 		const CapturedImage above = draw("albedo");
 		CHECK(CountOf(above, Red) > 1000);
-		CHECK(Differing(above, front) < 100);
+		// But for the first and the last row of the box: an outline is smoothed there and an end is not.
+		CHECK(Differing(above, front) <= 2 * 144);
 
 		// Low on the left and high on the right. Half of the decal is left on the wall.
 		assets::TextureData steps = quarters;
