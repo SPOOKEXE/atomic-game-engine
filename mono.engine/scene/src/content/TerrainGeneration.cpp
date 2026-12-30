@@ -1,6 +1,7 @@
 #include "../terrain/IslandGround.hpp"
 #include "../terrain/TerrainStreaming.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/math/Noise.hpp>
@@ -470,6 +471,8 @@ namespace engine::scene {
 	size_t detail::StreamGround(
 		ecs::Store &store, ecs::Entity terrain, const GroundSquares &squares, size_t budget
 	) {
+		// Nothing to make, and nothing left of a ground that is gone.
+		if (terrain == ecs::NULL_ENTITY && store.CountMatching<TerrainChunk>() == 0) return 0;
 		std::vector<std::array<double, 3>> viewers;
 		std::shared_ptr<const GroundWanted> nearest;
 		// Some cubes that ground may pass through turn out empty and stand for none.
@@ -725,6 +728,9 @@ namespace engine::scene {
 		core::FrameGraph::Count(
 			"terrain chunks built", core::ProfileCategory::Terrain, static_cast<double>(built)
 		);
+		ENGINE_DELTA_ROWS(
+			"scene.terrain.chunks.stream", present.size() + wanted.size(), built + doomed.size()
+		);
 		// An old chunk waits for nothing while its square is out of reach. One beside its
 		// new chunk waits for that to be solid.
 		size_t old = 0, waiting = 0;
@@ -770,10 +776,10 @@ namespace engine::scene {
 
 	size_t StreamTerrain(ecs::Store &store, size_t maxBuilds) {
 		ENGINE_PROFILE_CAT("StreamTerrain", core::ProfileCategory::Terrain);
-		const Terrain recipe = TerrainSettings(store);
 		const ecs::Entity terrain = ChunkClass().IsValid() ? TerrainInstanceOf(store) : ecs::NULL_ENTITY;
 		if (terrain != ecs::NULL_ENTITY && HasSmoothTerrain(store))
 			return detail::StreamSmoothTerrain(store, terrain, maxBuilds);
+		const Terrain recipe = TerrainSettings(store);
 
 		const TerrainHeightFunction height =
 			GeneratesGround(recipe) ? FindTerrainGenerator(recipe.Generator) : nullptr;

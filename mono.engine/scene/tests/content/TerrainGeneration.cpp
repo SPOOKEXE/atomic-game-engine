@@ -15,6 +15,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/testing/CountedWork.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -310,4 +311,23 @@ TEST_CASE("ground that settled follows its viewers as ground that is looked at w
 		CHECK(step(kept) == 0);
 		CHECK(kept.Asked == before);
 	}
+}
+
+TEST_CASE("ground is looked over when somebody goes, and not while nobody does", "[scene][terrain]") {
+	RegisterSceneClasses();
+	Store store("terrain_generation.idle");
+	const auto stream = [&] { (void)StreamTerrain(store, ALL); };
+	CHECK(engine::testing::CountWork(stream)["scene.terrain.chunks.stream"].Hits == 0);
+	Hills(store, 1);
+	const Entity eye = Eye(store, {1.0f, 0.0f, 1.0f});
+	CHECK(engine::testing::CountWork(stream)["scene.terrain.chunks.stream"].Changed > 0);
+	stream();
+	CHECK(engine::testing::CountWork(stream)["scene.terrain.chunks.stream"].Hits == 0);
+	store.Set(eye, Transform{CFrame(Vector3{300.0f, 0.0f, 1.0f})});
+	CHECK(engine::testing::CountWork(stream)["scene.terrain.chunks.stream"].Changed > 0);
+	// A ground that is switched off goes, though nothing makes it any more.
+	TerrainOf(store).Enabled = false;
+	stream();
+	CHECK(Chunks(store).empty());
+	CHECK(engine::testing::CountWork(stream)["scene.terrain.chunks.stream"].Hits == 0);
 }
