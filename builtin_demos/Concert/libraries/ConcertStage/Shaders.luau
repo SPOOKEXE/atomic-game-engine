@@ -155,10 +155,26 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		c += vec3(0.16, 0.21, 0.30) * smoothstep(0.80, 1.0, drop) * step(0.5, chance) * smoothstep(0.5, 0.1, abs(fract((p.x + uv.y * 0.12) * 90.0) - 0.5));
 		c *= step(ridge, uv.y);
 		c += vec3(1.0, 0.5, 0.14) * exp(-length((p - vec2(0.9, ridge * 2.0 - 0.96)) * vec2(1.0, 1.0)) * 9.0) * (1.4 + 0.5 * sin(i.Time * 7.0) * warp);
-	} else if (s < 3.5) {     // the fires are lit: bars that climb with the drums
-		float column = floor((p.x + Aspect) * 4.0);
-		float high = fract(sin(column * 12.99) * 4375.5) * 0.45 + 0.55 * fract(Beat * 0.03125 + 0.01) + 0.25 * kick;
-		c = flames * step(uv.y, high) * 1.4 + vec3(1.0, 0.7, 0.3) * smoothstep(0.02, 0.0, abs(uv.y - high)) * snare;
+	} else if (s < 3.5) {     // the fires are lit: beacons on a ridge, one after another over eight bars
+		float ridge = 0.16 + 0.12 * LookNoise(vec3(p.x * 0.9, 7.0, 0.0)) + 0.02 * LookNoise(vec3(p.x * 7.0, 2.0, 0.0));
+		float part = fract(Beat * 0.03125) * 9.0 + 1.0, glow = 0.0;
+		for (int k = 0; k < 9; ++k) {
+			float lit = clamp((part - float(k)) * 1.6, 0.0, 1.0);
+			if (lit <= 0.0) { continue; }
+			// From the middle out, first to one side and then to the other.
+			float x = (k % 2 == 0 ? 1.0 : -1.0) * float((k + 1) / 2) * Aspect * 0.21;
+			float foot = 0.16 + 0.12 * LookNoise(vec3(x * 0.9, 7.0, 0.0));
+			float tall = (0.42 + 0.14 * kick + 0.10 * fract(float(k) * 0.618)) * lit;
+			vec2 at = vec2(p.x - x, uv.y - foot + 0.015) / tall;
+			float lick = LookFbm(vec3(at.x * 2.2 + float(k) * 3.7, at.y * 2.6 - i.Time * 2.4, i.Time * 0.6)) - 0.5;
+			at.x += lick * 0.75 * clamp(at.y + 0.1, 0.0, 1.0);
+			float wide = 0.34 * pow(clamp(1.0 - at.y, 0.0, 1.0), 0.8) * smoothstep(-0.06, 0.16, at.y);
+			float body = smoothstep(wide, wide * 0.25, abs(at.x)) * step(0.001, wide);
+			c += vec3(1.0, 0.26, 0.03) * body * 1.1 + vec3(1.0, 0.72, 0.28) * pow(body, 3.0) * (1.0 - 0.7 * at.y);
+			glow += lit * exp(-length(vec2(p.x - x, (uv.y - foot) * 1.5)) * 2.6);
+		}
+		c += vec3(0.55, 0.13, 0.02) * glow * (0.35 + 0.8 * warp) * (0.8 + 0.5 * snare);
+		c *= mix(0.06, 1.0, smoothstep(ridge - 0.008, ridge + 0.004, uv.y));
 	} else if (s < 4.5) {     // the chorus: the sign with fire going out from it
 		// Rings of fire run outward on every beat behind the sign, and sparks fly before them.
 		float r = length(p * vec2(0.62, 1.0)) + (warp - 0.5) * 0.35;

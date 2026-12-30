@@ -11,6 +11,7 @@ local Lights = require(script.Parent.ConcertLights)
 local Places = require(script.Parent.ConcertShow.Places)
 local Sheet = require(script.Parent.ConcertShow.Sheet)
 local Types = require(script.Parent.ConcertShow.Types)
+local Walk = require(script.Parent.ConcertShow.Walk)
 
 local Band = {}
 
@@ -114,7 +115,13 @@ function Band.Step(clock: number, _: CFrame, now: Sheet.Now)
 	for index, monk in choir do
 		Moves.Monk(monk.Body, index, monk.Home, song, now, lifted * ease * ease * (3 - 2 * ease))
 	end
-	Lights.Follow(singer:At("spine_03").Position)
+	local soloist, lit = Walk.Soloist(now), singer
+	for _, player in players do
+		if player.Who == soloist then
+			lit = player.Body
+		end
+	end
+	Lights.Follow(lit:At("spine_03").Position)
 end
 
 return Band

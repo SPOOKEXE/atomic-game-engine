@@ -213,6 +213,8 @@ local function bump(phase: number, sharp: number): number
 end
 
 local LOOKS: { [string]: Look3 } = {}
+-- The chest of the one whom the spot follows.
+local followed = Vector3.new(0, Places.Deck + 1.3, -2)
 
 -- Before it begins: red from behind, and searchlights over the sky.
 function LOOKS.Intro(head, now)
@@ -276,8 +278,7 @@ function LOOKS.Chorus(head, now)
 end
 
 function LOOKS.Solo(head, now)
-	-- All on the two who play, turning about them.
-	local who = if now.In < 4 then Vector3.new(-6.4, Places.Deck + 1.2, -2.9) else Vector3.new(6.4, Places.Deck + 1.2, -2.9)
+	-- A star of beams behind the one who plays.
 	if head.Group == "Search" then
 		return Vector3.new(head.Across * 0.4, 1, 0.4).Unit, ICE, 0.4
 	elseif head.Group == "Floor" or head.Group == "Rear" then
@@ -285,7 +286,7 @@ function LOOKS.Solo(head, now)
 		return aim(head, math.sin(turn) * 0.8, 0.45 + 0.3 * math.cos(turn)), if head.Index % 2 == 0 then ICE else VIOLET, 0.4 + 0.4 * now.Kick
 	end
 	local on = (head.Index + math.floor(now.Beat)) % 2 == 0
-	return toward(head, who), WHITE, if on then 0.55 else 0.18
+	return toward(head, followed + Vector3.new(0, 1.3, -2.6)), if on then WHITE else ICE, if on then 0.2 else 0.07
 end
 
 function LOOKS.Break(head, now)
@@ -343,7 +344,7 @@ local WASH: { [string]: { Front: Color3, Back: Color3, F: number, B: number, Spo
 	Verse = { Front = AMBER, Back = BLUE, F = 0.3, B = 1.0, Spot = 0.9 },
 	Build = { Front = AMBER, Back = AMBER, F = 0.35, B = 1.0, Spot = 0.8 },
 	Chorus = { Front = GOLD, Back = WHITE, F = 0.7, B = 1.3, Spot = 0.8 },
-	Solo = { Front = ICE, Back = VIOLET, F = 0.35, B = 1.1, Spot = 0 },
+	Solo = { Front = ICE, Back = VIOLET, F = 0.4, B = 1.1, Spot = 1 },
 	Break = { Front = BLUE, Back = BLUE, F = 0.06, B = 0.55, Spot = 0.75 },
 	Finale = { Front = GOLD, Back = WHITE, F = 0.8, B = 1.5, Spot = 0.8 },
 	Outro = { Front = WHITE, Back = WHITE, F = 0.6, B = 1.3, Spot = 0.5 },
@@ -405,8 +406,9 @@ function Lights.Step(_: number, _: CFrame, now: Sheet.Now)
 	Pyro.Tint(Lights.Colour, Lights.Strength * 0.5)
 end
 
--- The spot goes where the singer does.
+-- The spot goes where the singer does, or the one who plays the solo.
 function Lights.Follow(at: Vector3)
+	followed = at
 	local lamp = washes.Spot
 	if lamp then
 		lamp.Holder.CFrame = CFrame.lookAt(lamp.Holder.Position, at)

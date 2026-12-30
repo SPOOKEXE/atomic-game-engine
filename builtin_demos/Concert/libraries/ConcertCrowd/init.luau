@@ -92,8 +92,8 @@ void Vertex(inout VertexInput v) {
 	v.Position = v.Origin + TurnToWorld(v.Rotation, p);
 	v.Normal = TurnToWorld(v.Rotation, n);
 	// A light in a hand, and how far from the stage this one stands.
-	float hand = holds && right ? smoothstep(0.80, 0.98, fore) * smoothstep(0.16, 0.24, distance(v.Local, elbow)) : 0.0;
-	v.Attribute[0] = vec4(hand, r, 0.0, 0.0);
+	v.Attribute[0] = vec4(holds && right ? smoothstep(0.85, 0.99, fore) : 0.0, r, 0.0, 0.0);
+	v.Attribute[1] = vec4(v.Local - elbow - lowRest * 0.38, 0.0);
 }
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec3 seen = texture(picture, i.MeshUV).rgb;
@@ -108,7 +108,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec3 light = (Stage.rgb * Stage.w + vec3(1.0, 0.42, 0.11) * Fire) * facing * 420.0 / (far + 260.0);
 	float rim = pow(1.0 - max(dot(n, i.View), 0.0), 2.0) * max(dot(-i.View, way), 0.0);
 	light += (Stage.rgb * Stage.w + vec3(1.0, 0.42, 0.11) * Fire) * rim * 260.0 / (far + 260.0);
-	o.Emissive = o.Albedo * light + vec3(0.75, 0.88, 1.0) * i.Attributes[0].x * 26.0;
+	// What is held up: a small flame, or the lamp of a phone, and its shine on the fingers.
+	float held = length(i.Attributes[1].xyz);
+	vec3 lamp = mix(vec3(1.0, 0.62, 0.26), vec3(0.75, 0.88, 1.0), step(0.55, fract(i.Attributes[0].y * 7.3)));
+	o.Emissive = o.Albedo * light + lamp * i.Attributes[0].x * (smoothstep(0.055, 0.03, held) * 9.0 + 0.7 * exp(-held * 20.0));
 }
 ]]
 
