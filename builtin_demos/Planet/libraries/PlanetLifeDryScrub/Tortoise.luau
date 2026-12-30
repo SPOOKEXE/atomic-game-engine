@@ -10,7 +10,7 @@ local c, soft = Color3.new, Fur.Soft
 -- The shell: its middle, and half its size to the side, up and along.
 local MIDDLE, HALF = Vector3.new(0, 0.128, 0.020), Vector3.new(0.190, 0.182, 0.262)
 
--- The middle of each plate on the dome: five along the back, four on each flank, and a row round the rim.
+-- The way from the shell's middle to that of each plate: five along the back, four on each flank, and a row round the rim.
 local PLATES: { Vector3 } = {}
 do
 	local function plate(along: number, round: number)
@@ -22,27 +22,34 @@ do
 	end
 	for side = -1, 1, 2 do
 		for index = 0, 3 do
-			plate(-0.50 + index * 0.33, side * 0.60)
+			plate(-0.50 + index * 0.33, side * 0.58)
 		end
 		for index = 0, 8 do
 			local turn = (index + 0.5) / 9 * math.pi
-			table.insert(PLATES, Vector3.new(side * math.sin(turn) * 0.985, 0.13, -math.cos(turn) * 0.985))
+			table.insert(PLATES, Vector3.new(side * math.sin(turn), 0.12, -math.cos(turn)).Unit)
 		end
 	end
 end
 
--- How far a way out of the shell's middle is from its plate's middle, and by how much that is nearer than the next.
-local function plates(way: Vector3): (number, number)
-	local best, second = 9, 9
-	for _, one in PLATES do
-		local far = (one - way).Magnitude
-		if far < best then
-			best, second = far, best
-		elseif far < second then
-			second = far
+-- How far a plate goes from its middle `from` along `way`: to where the next one is as near, or to the rim.
+local function reach(from: Vector3, way: Vector3): number
+	local best = if way.Y < -1e-4 then from.Y / -way.Y else 2
+	for _, other in PLATES do
+		local to = other - from
+		local gains = way:Dot(to)
+		if gains > 1e-4 then
+			best = math.min(best, -from:Dot(to) / gains)
 		end
 	end
-	return best, second - best
+	return best
+end
+
+-- The place on the shell for a way out of its middle, `much` times as far as the plain dome.
+local function shell(way: Vector3, much: number): Vector3
+	local rim = 1 - soft(0, 0.32, way.Y)
+	-- Nicked over the neck, and drawn down over the tail.
+	local front, behind = soft(-0.86, -0.99, way.Z), soft(0.80, 1, way.Z)
+	return MIDDLE + way * HALF * (much + 0.06 * rim) + Vector3.new(0, front * 0.030 - behind * 0.020 - rim * 0.016, front * 0.012)
 end
 
 local Tortoise: Kinds.Species = {
@@ -77,15 +84,18 @@ local Tortoise: Kinds.Species = {
 				return c(0.012, 0.009, 0.007)
 			end
 			local skin = Fur.Worn(c(0.300, 0.225, 0.135), p, 0.03, 0.25)
-			if part ~= "Shell" then
-				return skin:Lerp(c(0.09, 0.07, 0.05), part == "Leg" and soft(0.022, 0.006, p.Y) * 0.7 or 0)
+			if part == "Leg" then
+				return skin:Lerp(c(0.09, 0.07, 0.05), soft(0.022, 0.006, p.Y) * 0.7)
+			elseif part == "Body" or part == "Tail" then
+				return skin
 			end
-			local buff, dark = c(0.42, 0.285, 0.130), c(0.050, 0.034, 0.024)
-			local best, edge = plates(((p - MIDDLE) / HALF).Unit)
-			-- Blotches all over a plate, thicker towards its seam; the middle is clean and pale.
-			local blotch = math.noise(p.X * 34 + 5.1, p.Y * 34, p.Z * 34 + 2.2) + 0.55 * math.noise(p.X * 70, p.Y * 70 + 3.3, p.Z * 70)
-			local colour = Fur.Worn(buff, p, 0.06, 0.18):Lerp(dark, soft(0.02, 0.16, blotch) * soft(0.05, 0.16, best) * 0.92)
-			return colour:Lerp(dark, soft(0.050, 0.012, edge) * 0.9)
+			local buff, dark = Fur.Worn(c(0.44, 0.290, 0.125), p, 0.05, 0.2), c(0.034, 0.024, 0.018)
+			if part == "Seam" then
+				return dark
+			end
+			-- Blotches in rays round a plain middle, more of them towards the seam.
+			local ink = math.noise(p.X * 41 + 5.1, p.Y * 41, p.Z * 41 + 2.2)
+			return buff:Lerp(dark, if part == "Outer" then soft(-0.22, 0.02, ink) * 0.95 elseif part == "Inner" then soft(0.02, 0.18, ink) * 0.9 else 0)
 		end,
 		Marks = function(_p: Vector3, _out: Vector3, part: string): number
 			return if part == "Leg" or part == "Body" then 0.6 else 0
@@ -93,7 +103,7 @@ local Tortoise: Kinds.Species = {
 	},
 	Build = function(body: any, level: number)
 		-- The trunk is under the shell from the fifth row on.
-		body.Spine({ Head = 3, Neck = 5, Rows = {
+		body.Spine({ Sides = ({ 9, 7, 4 })[level], Head = 3, Neck = 5, Rows = {
 			{ -0.372, 0.150, 0.0130, 0.0110, 0.0110 },
 			{ -0.352, 0.156, 0.0270, 0.0220, 0.0210 },
 			{ -0.312, 0.160, 0.0320, 0.0270, 0.0250 },
@@ -104,47 +114,61 @@ local Tortoise: Kinds.Species = {
 			{ 0.180, 0.112, 0.1300, 0.0400, 0.0560 },
 			{ 0.262, 0.112, 0.0300, 0.0200, 0.0300 },
 		} })
-		-- The dome is laid ring by ring from the rim to its top, with a hump for each plate and a flared rim.
-		local rings, sides = ({ 15, 8, 4 })[level], ({ 44, 22, 10 })[level]
-		local places: { { Vector3 } } = {}
+		-- A dark dome under the plates, which shows in the seams, and closes the shell below.
+		local rings, sides = ({ 5, 4, 3 })[level], ({ 18, 12, 8 })[level]
+		local last: { number } = {}
 		for ring = 0, rings do
-			places[ring] = {}
-			-- Ring 0 is drawn in under the rim.
-			local rise = if ring == 0 then -0.16 else (ring - 1) / (rings - 1) * math.pi / 2
+			local rise = if ring == 0 then 0 else (ring - 1) / (rings - 1) * math.pi / 2
+			local now: { number } = {}
 			for side = 0, sides - 1 do
 				local turn = side / sides * 2 * math.pi
 				local way = Vector3.new(math.cos(rise) * math.sin(turn), math.sin(rise), math.cos(rise) * math.cos(turn))
-				local best = plates(way)
-				local much = if ring == 0 then 0.86 else 1 + 0.075 * soft(0.26, 0.0, best) + 0.06 * soft(0.34, 0.0, rise)
-				local at = MIDDLE + way * HALF * much
-				-- Nicked over the neck and drawn down over the tail.
-				local front = soft(-0.86, -0.99, way.Z)
-				places[ring][side] = at + Vector3.new(0, front * 0.032 - soft(0.80, 1, way.Z) * 0.020 - (if ring <= 1 then 0.022 else 0), front * 0.012)
+				local at = if ring == 0 then shell(way, 0.80) - Vector3.yAxis * 0.012 else shell(way, 0.955)
+				now[side + 1] = body.Point(at, if ring == 0 then -Vector3.yAxis else way, "Seam")
 			end
-		end
-		local first: { { number } } = {}
-		for ring = 0, rings do
-			first[ring] = {}
-			for side = 0, sides - 1 do
-				local here = places[ring]
-				local turn = here[(side + 1) % sides] - here[(side - 1) % sides]
-				local along = places[math.min(ring + 1, rings)][side] - places[math.max(ring - 1, 0)][side]
-				local normal = turn:Cross(along)
-				normal = if ring == rings or normal.Magnitude < 1e-9 then Vector3.yAxis else normal.Unit
-				if normal:Dot(here[side] - MIDDLE) < 0 then
-					normal = -normal
+			for side = 1, sides do
+				if ring > 0 then
+					local next = side % sides + 1
+					body.Triangle(last[side], last[next], now[next])
+					body.Triangle(last[side], now[next], now[side])
 				end
-				first[ring][side] = body.Point(here[side], normal, "Shell")
 			end
+			last = now
 		end
-		for ring = 0, rings - 1 do
-			for side = 0, sides - 1 do
-				local next = (side + 1) % sides
-				local a, b, d, e = first[ring][side], first[ring][next], first[ring + 1][side], first[ring + 1][next]
-				body.Triangle(a, b, e)
-				if ring < rings - 1 then
-					body.Triangle(a, e, d)
+		-- Each plate: a hump of rings from its middle to its seam, as {share of the way, height, lean of its skin, part}.
+		local corners = ({ 10, 7, 5 })[level]
+		local hump: { { any } } = if level == 1
+			then { { 0.50, 1.052, 0.25, "Inner" }, { 0.88, 1.018, 0.55, "Outer" }, { 0.99, 0.975, 0.50, "Seam" } }
+			elseif level == 2 then { { 0.80, 1.025, 0.40, "Outer" }, { 0.99, 0.975, 0.50, "Seam" } }
+			else { { 1, 0.985, 0.35, "Seam" } }
+		for _, from in PLATES do
+			local across = (if from.Y > 0.95 then Vector3.zAxis else Vector3.yAxis):Cross(from).Unit
+			local up = from:Cross(across)
+			local normal = (from / HALF).Unit
+			local middle = body.Point(shell(from, 1.062), normal, "Middle")
+			local inner: { number }? = nil
+			local ways, far = {}, {}
+			for corner = 1, corners do
+				local turn = (corner - 0.5) / corners * 2 * math.pi
+				ways[corner] = across * math.cos(turn) + up * math.sin(turn)
+				far[corner] = reach(from, ways[corner])
+			end
+			for _, ring in hump do
+				local now: { number } = {}
+				for corner = 1, corners do
+					local way = (from + ways[corner] * far[corner] * ring[1]).Unit
+					now[corner] = body.Point(shell(way, ring[2]), ((way / HALF).Unit + ways[corner] * ring[3]).Unit, ring[4])
 				end
+				for corner = 1, corners do
+					local next = corner % corners + 1
+					if inner == nil then
+						body.Triangle(middle, now[corner], now[next])
+					else
+						body.Triangle(inner[corner], now[corner], now[next])
+						body.Triangle(inner[corner], now[next], inner[next])
+					end
+				end
+				inner = now
 			end
 		end
 		body.Legs({ Front = true, Knee = 2, Ankle = 4, Sprawl = 0.5, Rows = {

@@ -129,7 +129,7 @@ local Jackal: Kinds.Species = {
 		body.Eyes({ At = Vector3.new(0.0275, 0.4270, -0.3345), Radius = 0.0068 })
 		-- The hair of the saddle is the longest.
 		Fur.Cover(body, SPINE, { Many = { 260, 50, 0 }, From = 6.9, To = 13.4, Low = 0.45, High = 0.99, Long = 0.050, Wide = 0.013, Lift = 0.007, Fall = 0.15, Seed = 31, Part = "Saddle" })
-		Fur.Cover(body, SPINE, { Many = { 260, 0, 0 }, From = 5.9, To = 13.2, Low = -0.75, High = 0.40, Long = 0.038, Wide = 0.012, Lift = 0.003, Fall = 0.35, Seed = 32 })
+		Fur.Cover(body, SPINE, { Many = { 260, 0, 0 }, From = 6.7, To = 13.2, Low = -0.75, High = 0.40, Long = 0.038, Wide = 0.012, Lift = 0.003, Fall = 0.35, Seed = 32 })
 	end,
 }
 

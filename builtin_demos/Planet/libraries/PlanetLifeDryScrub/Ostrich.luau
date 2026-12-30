@@ -30,10 +30,10 @@ local Ostrich: Kinds.Species = {
 	Name = "Scrub Ostrich",
 	Rig = "Bird",
 	Way = "Herd",
-	PerKm2 = 9,
+	PerKm2 = 20,
 	Count = { 4, 9 },
-	Spread = 22,
-	Roam = 110,
+	Spread = 16,
+	Roam = 80,
 	Length = 1.2,
 	Size = { 1.08, 1.2 },
 	Speed = { 1.35, 4.5, 13 },
@@ -45,18 +45,20 @@ local Ostrich: Kinds.Species = {
 	Feeding = 0.4,
 	Lying = 0.12,
 	Shy = 24,
-	Reach = 420,
+	Reach = 320,
 	Slope = 22,
 	Variants = { { Share = 0.34 }, { Share = 0.66, Size = 0.95 } },
 	Coat = {
+		Pattern = "Feathers",
+		PatternSize = 0.075,
+		PatternColour = c(0.300, 0.235, 0.170),
 		Roughness = 0.94,
-		Shag = 1.2,
 		Paint = function(p: Vector3, out: Vector3, part: string, variant: number): Color3
 			local cock = variant == 1
 			if part == "Eye" then
 				return c(0.02, 0.011, 0.006)
 			end
-			local plume = if cock then c(0.017, 0.016, 0.018) else c(0.120, 0.087, 0.060)
+			local plume = if cock then c(0.017, 0.016, 0.018) else c(0.140, 0.102, 0.070)
 			local white = if cock then c(0.66, 0.63, 0.57) else c(0.36, 0.30, 0.235)
 			local bare = if cock then c(0.42, 0.265, 0.205) else c(0.33, 0.245, 0.190)
 			if part == "PlumeRoot" then
@@ -94,6 +96,9 @@ local Ostrich: Kinds.Species = {
 			end
 			return colour
 		end,
+		Marks = function(p: Vector3, _out: Vector3, part: string, variant: number): number
+			return if part == "Body" then soft(1.55, 1.46, p.Y) * (if variant == 1 then 0.10 else 0.55) else 0
+		end,
 	},
 	Build = function(body: any, level: number)
 		body.Spine({ Rows = SPINE, Head = 5, Neck = 9, Pivot = { 1.36, -0.45 } })
@@ -113,7 +118,13 @@ local Ostrich: Kinds.Species = {
 		-- Loose feathers that hang over one another, down over the root of the thigh.
 		Fur.Cover(body, SPINE, { Many = { 480, 170, 0 }, From = 9.6, To = 14.6, Low = -0.72, High = 0.98, Long = 0.150, Wide = 0.042, Lift = 0.016, Out = 0.004, Fall = 0.55, Seed = 11 })
 		-- The wing is a pad on the flank, and long plumes fall from its hind edge.
-		body.Ball({ At = Vector3.new(0.214, 1.285, 0.060), Radius = Vector3.new(0.066, 0.150, 0.290), Pair = true })
+		body.Horn({ Pair = true, Skin = 0, Part = "Body", Sides = ({ 9, 7, 4 })[level], Rows = {
+			{ 0.196, 1.270, -0.240, 0.020, 0.050 },
+			{ 0.224, 1.282, -0.100, 0.044, 0.118 },
+			{ 0.226, 1.285, 0.060, 0.054, 0.148 },
+			{ 0.206, 1.275, 0.220, 0.048, 0.122 },
+			{ 0.168, 1.262, 0.350, 0.018, 0.045 },
+		} })
 		local random = Random.new(5)
 		local many = ({ 46, 22, 9 })[level]
 		local wide = 0.058 * math.sqrt(46 / many)
