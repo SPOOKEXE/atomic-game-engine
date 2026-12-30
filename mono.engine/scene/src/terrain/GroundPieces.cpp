@@ -83,8 +83,11 @@ namespace engine::scene::detail {
 			static KeptColumns kept;
 			const GroundSquare &square = key.Square;
 			const TerrainField field = ground.Field();
-			const std::shared_ptr<const TerrainColumn> column = kept.Get(field, key.Ground, square);
-			const std::vector<int32_t> chunks = ChunksOf(ground, *column, edited);
+			const bool round = ground.Round != nullptr;
+			const std::shared_ptr<const TerrainColumn> column =
+				round ? nullptr : kept.Get(field, key.Ground, square);
+			const std::vector<int32_t> chunks =
+				round ? std::vector<int32_t>{square.Y} : ChunksOf(ground, *column, edited);
 			const TerrainSurroundings around = TerrainSurroundings::Uniform(0);
 			const double side = double(ground.VoxelSize) * TERRAIN_CHUNK_CELLS;
 			// What the mesh's own zero is above the world's.
@@ -92,8 +95,9 @@ namespace engine::scene::detail {
 			const float step = ground.VoxelSize / TERRAIN_VERTEX_STEPS;
 			EditableMeshGeometry mesh;
 			for (const int32_t chunk : chunks) {
-				const TerrainChunkSurface surface =
-					MeshTerrainChunk(field, *column, {square.X, chunk, square.Z, 0}, around);
+				const TerrainChunkKey place{square.X, chunk, square.Z, 0};
+				const TerrainChunkSurface surface = round ? MeshTerrainChunk(field, place, around)
+														  : MeshTerrainChunk(field, *column, place, around);
 				const auto first = uint32_t(mesh.Positions.size());
 				const float up = float(double(chunk) * side - base);
 				for (const TerrainVertex &vertex : surface.Vertices) {
@@ -132,8 +136,8 @@ namespace engine::scene::detail {
 			return out;
 		}
 
-		std::tuple<int32_t, int32_t> PlaceOf(const GroundSquare &square) {
-			return {square.X, square.Z};
+		std::tuple<int32_t, int32_t, int32_t> PlaceOf(const GroundSquare &square) {
+			return {square.X, square.Z, square.Y};
 		}
 	}
 
@@ -157,7 +161,9 @@ namespace engine::scene::detail {
 		struct KeyHash {
 			size_t operator()(const Key &of) const {
 				const uint64_t square = uint64_t(uint32_t(of.Square.X)) << 32 | uint32_t(of.Square.Z);
-				return size_t(TerrainMix(TerrainMix(of.Ground, of.Signature), square));
+				return size_t(
+					TerrainMix(TerrainMix(of.Ground, of.Signature), square) + uint32_t(of.Square.Y)
+				);
 			}
 		};
 		struct Table {
@@ -228,16 +234,104 @@ namespace engine::scene::detail {
 		});
 	}
 
+	void GroundPiecesHeld::Follow(const TerrainSnapshot &ground) {
+		// Cubes of places left long ago are worked out again if somebody comes back.
+		constexpr size_t MOST_KNOWN = 1u << 18;
+		if (Recipe != ground.Recipe || Grown.size() > MOST_KNOWN || Empties.size() > MOST_KNOWN) {
+			Recipe = ground.Recipe;
+			Grown.clear();
+			Empties.clear();
+		}
+		if (Volume == ground.Volume) return;
+		const auto add = [&](const TerrainPlacedBrick &brick, bool in) {
+			uint64_t part = TerrainMix(uint32_t(brick.Key.X), uint32_t(brick.Key.Y));
+			part = TerrainMix(TerrainMix(part, uint32_t(brick.Key.Z)), brick.Signature);
+			// A chunk reads two corners past its own.
+			const auto range = [](int32_t key) {
+				const int64_t low = int64_t(key) * TERRAIN_BRICK;
+				return std::pair{int32_t((low - 3) >> 5), int32_t((low + TERRAIN_BRICK + 1) >> 5)};
+			};
+			static_assert(TERRAIN_CHUNK_CELLS == 1 << 5);
+			const auto [x0, x1] = range(brick.Key.X);
+			const auto [y0, y1] = range(brick.Key.Y);
+			const auto [z0, z1] = range(brick.Key.Z);
+			for (int32_t x = x0; x <= x1; ++x)
+				for (int32_t y = y0; y <= y1; ++y)
+					for (int32_t z = z0; z <= z1; ++z) {
+						CubeEdits &edits = Edited[{x, z, y}];
+						edits.Sum += in ? part : uint64_t(0) - part;
+						edits.Bricks += in ? 1u : ~0u;
+						if (edits.Bricks == 0) Edited.erase({x, z, y});
+					}
+		};
+		const std::span<const TerrainPlacedBrick> before =
+			Volume != nullptr ? Volume->Bricks() : std::span<const TerrainPlacedBrick>();
+		const std::span<const TerrainPlacedBrick> after =
+			ground.Volume != nullptr ? ground.Volume->Bricks() : std::span<const TerrainPlacedBrick>();
+		auto old = before.begin(), now = after.begin();
+		while (old != before.end() || now != after.end()) {
+			if (now == after.end() || (old != before.end() && old->Key < now->Key))
+				add(*old++, false);
+			else if (old == before.end() || now->Key < old->Key)
+				add(*now++, true);
+			else {
+				if (old->Signature != now->Signature) add(*old, false), add(*now, true);
+				++old, ++now;
+			}
+		}
+		Volume = ground.Volume;
+	}
+
+	void GroundPiecesHeld::Passes(
+		const TerrainSnapshot &ground, std::span<const GroundSquare> cubes, std::span<uint8_t> out
+	) {
+		ENGINE_PROFILE_CAT("look for round ground", core::ProfileCategory::Terrain);
+		std::vector<GroundSquare> asked;
+		for (const GroundSquare &cube : cubes)
+			if (Grown.try_emplace(cube, false).second) asked.push_back(cube);
+		std::vector<uint8_t> answers(asked.size());
+		const TerrainField field = ground.Field();
+		parallel::Jobs::For(
+			asked.size(),
+			64,
+			[&](size_t from, size_t to) {
+				for (size_t index = from; index < to; ++index)
+					answers[index] =
+						RoundGroundIn(field, {asked[index].X, asked[index].Y, asked[index].Z, 0});
+			},
+			64
+		);
+		for (size_t index = 0; index < asked.size(); ++index)
+			Grown[asked[index]] = answers[index] != 0;
+		for (size_t index = 0; index < cubes.size(); ++index)
+			out[index] = SignatureOf(ground, cubes[index]) != 0;
+	}
+
+	uint64_t GroundPiecesHeld::SignatureOf(const TerrainSnapshot &ground, const GroundSquare &cube) const {
+		const auto edited = Edited.find(cube);
+		const auto grown = Grown.find(cube);
+		uint64_t key = 0;
+		if (edited != Edited.end())
+			key = TerrainMix(ground.Recipe, edited->second.Sum);
+		else if (grown == Grown.end() ? RoundGroundIn(ground.Field(), {cube.X, cube.Y, cube.Z, 0})
+									  : grown->second)
+			key = ground.Recipe;
+		else
+			return 0;
+		if (key == 0) key = 1;
+		const auto empty = Empties.find(cube);
+		return empty != Empties.end() && empty->second == key ? 0 : key;
+	}
+
 	void GroundPiecesHeld::Tend() {
 		if (Ahead.Outstanding() != 0) Ahead.Poll();
 	}
 
 	const TerrainEditedColumn *
 	EditedColumnAt(std::span<const TerrainEditedColumn> columns, const GroundSquare &square) {
-		const auto at =
-			std::ranges::lower_bound(columns, PlaceOf(square), {}, [](const TerrainEditedColumn &column) {
-				return std::tuple(column.X, column.Z);
-			});
+		const auto at = std::ranges::lower_bound(columns, square, {}, [](const TerrainEditedColumn &column) {
+			return GroundSquare{column.X, column.Z};
+		});
 		return at != columns.end() && at->X == square.X && at->Z == square.Z ? &*at : nullptr;
 	}
 }

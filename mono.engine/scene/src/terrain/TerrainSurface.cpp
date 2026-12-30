@@ -1,10 +1,16 @@
+#include <engine/core/Clock.hpp>
 #include <engine/scene/terrain/RiverNetwork.hpp>
+#include <engine/scene/terrain/RoundGround.hpp>
 #include <engine/scene/terrain/TerrainSurface.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <limits>
+#include <optional>
 #include <span>
 #include <unordered_map>
+#include <utility>
 
 namespace engine::scene {
 	namespace {
@@ -183,6 +189,67 @@ namespace engine::scene {
 			return vertex;
 		}
 
+		// What `RoundGroundSpent` gives.
+		struct RoundSpent {
+			std::atomic<uint64_t> Heights = 0, Nanoseconds = 0, Chunks = 0;
+		};
+		RoundSpent &Spent() {
+			static RoundSpent spent;
+			return spent;
+		}
+
+		// Round ground at the corners of one level, asked for block by block: first blocks of
+		// 16 corners, then of 4, and a corner itself only where the ground is near its block.
+		//
+		// What a corner of a far block gets is a number on the right side of zero. Whether a
+		// block is far hangs on the block alone, so all chunks of a level that have a corner
+		// take it for the same, and they meet without a hole however steep the ground is.
+		class RoundBlocks {
+		  public:
+			static constexpr int32_t SMALL = 4, LARGE = 16;
+
+			// @param step Voxels from corner to corner.
+			RoundBlocks(const TerrainField &field, int32_t step)
+				: Ground(*field.Round), Cell(double(step) * field.VoxelSize) {}
+
+			// The middle of a block, or zero when the ground may be near.
+			//
+			// @param block Counted in blocks of `side` corners from the world's zero.
+			double Far(const std::array<int32_t, 3> &block, int32_t side) {
+				// How far off the ground has to be, in blocks. A corner is at most 0.65 of a small
+				// one from its middle and 0.81 of a large one, so ground of 66 degrees is seen.
+				const double slack = (side == SMALL ? 1.5 : 2.0) * side * Cell;
+				PlanetPlace middle{};
+				for (size_t axis = 0; axis < 3; ++axis)
+					middle[axis] = (double(block[axis]) * side + (side - 1) * 0.5) * Cell;
+				++Heights;
+				const double away = Ground.RoughAt(middle, slack);
+				return std::abs(away) > slack ? away : 0.0;
+			}
+
+			// The same for the block of a corner, counted in corners from the world's zero. For
+			// corners that lie together.
+			double FarAt(const std::array<int32_t, 3> &corner) {
+				for (const int32_t side : {LARGE, SMALL}) {
+					std::array<int32_t, 3> block{};
+					for (size_t axis = 0; axis < 3; ++axis)
+						block[axis] = FloorDivide(corner[axis], side);
+					// A chunk's corners lie in far fewer blocks than eight bits count.
+					const uint32_t name = uint32_t(block[0] & 255) | uint32_t(block[1] & 255) << 8 |
+										  uint32_t(block[2] & 255) << 16 | uint32_t(side) << 24;
+					const auto [at, fresh] = Known.try_emplace(name, 0.0);
+					if (fresh) at->second = Far(block, side);
+					if (at->second != 0.0) return at->second;
+				}
+				return 0.0;
+			}
+
+			const RoundGround &Ground;
+			double Cell;
+			uint64_t Heights = 0;
+			std::unordered_map<uint32_t, double> Known;
+		};
+
 		// The distances and vertices one chunk needs.
 		class ChunkMesher {
 		  public:
@@ -194,6 +261,11 @@ namespace engine::scene {
 			)
 				: Field(field), Column(column), Around(around), Step(1 << key.Level),
 				  Origin{key.X * CELLS * Step, key.Y * CELLS * Step, key.Z * CELLS * Step}, Level(key.Level) {
+			}
+
+			// Heights of round ground that were worked out.
+			uint64_t Heights() const {
+				return Asked;
 			}
 
 			TerrainChunkSurface Run() {
@@ -244,6 +316,7 @@ namespace engine::scene {
 					high[axis] = Origin[axis] + (CELLS + WIDE) * Step;
 				}
 				Edited = Field.Volume != nullptr && Field.Volume->Touches(low, high);
+				if (Field.Round != nullptr) return SampleRound();
 				const double floor = double(Origin[1] - Step) * Field.VoxelSize;
 				const double ceiling = double(Origin[1] + (CELLS + 1) * Step) * Field.VoxelSize;
 				if (!Edited && (Column.Highest < floor || Column.Lowest > ceiling)) return false;
@@ -261,6 +334,165 @@ namespace engine::scene {
 					}
 				if (Edited) Overlay();
 				return true;
+			}
+
+			// `Sample` for round ground.
+			bool SampleRound() {
+				const double cell = double(Step) * Field.VoxelSize;
+				PlanetPlace middle{};
+				for (size_t axis = 0; axis < 3; ++axis)
+					middle[axis] = (double(Origin[axis] / Step) + CELLS * 0.5) * cell;
+				// Half the way across the corners read.
+				const double around = double(CELLS + 3) * 0.5 * 1.7320509 * cell;
+				if (!Edited && !Field.Round->MayPass(middle, around)) return false;
+				Corners.resize(size_t(CORNER_SIDE) * CORNER_SIDE * CORNER_SIDE);
+				Exact.assign(
+					size_t(EXACT_SIDE) * EXACT_SIDE * EXACT_SIDE, std::numeric_limits<float>::quiet_NaN()
+				);
+
+				RoundBlocks blocks(Field, Step);
+				using Row = std::array<int32_t, 3>;
+				const Row first{Origin[0] / Step, Origin[1] / Step, Origin[2] / Step};
+				bool any = false, inside = false, outside = false;
+				// Runs `with(block, low, high)` for the blocks that hold corners from `low` to
+				// `high`, which are counted from the chunk's low corner.
+				const auto each = [&](const Row &from, const Row &to, int32_t side, const auto &with) {
+					Row block{};
+					const auto range = [&](size_t axis) {
+						return std::pair{
+							FloorDivide(first[axis] + from[axis], side),
+							FloorDivide(first[axis] + to[axis], side)
+						};
+					};
+					const auto [x0, x1] = range(0);
+					const auto [y0, y1] = range(1);
+					const auto [z0, z1] = range(2);
+					for (block[2] = z0; block[2] <= z1; ++block[2])
+						for (block[1] = y0; block[1] <= y1; ++block[1])
+							for (block[0] = x0; block[0] <= x1; ++block[0]) {
+								Row low{}, high{};
+								for (size_t axis = 0; axis < 3; ++axis) {
+									low[axis] = std::max(from[axis], block[axis] * side - first[axis]);
+									high[axis] =
+										std::min(to[axis], (block[axis] + 1) * side - 1 - first[axis]);
+								}
+								with(block, low, high);
+							}
+				};
+				const auto fill = [&](const Row &low, const Row &high, float away) {
+					(away < 0.0f ? inside : outside) = true;
+					for (int32_t z = low[2]; z <= high[2]; ++z)
+						for (int32_t y = low[1]; y <= high[1]; ++y) {
+							float *const row =
+								&Corners[(size_t(z + 1) * CORNER_SIDE + size_t(y + 1)) * CORNER_SIDE + 1];
+							std::fill(row + low[0], row + high[0] + 1, away);
+						}
+				};
+				// Only the chunk's own corners say where the surface is. A vertex asks for the values
+				// it needs itself.
+				each(
+					{0, 0, 0},
+					{CELLS, CELLS, CELLS},
+					RoundBlocks::LARGE,
+					[&](const Row &large, const Row &from, const Row &to) {
+						if (const double away = blocks.Far(large, RoundBlocks::LARGE); away != 0.0)
+							return fill(from, to, float(away));
+						each(
+							from,
+							to,
+							RoundBlocks::SMALL,
+							[&](const Row &small, const Row &low, const Row &high) {
+								if (const double away = blocks.Far(small, RoundBlocks::SMALL); away != 0.0)
+									return fill(low, high, float(away));
+								any = true;
+								for (int32_t z = low[2]; z <= high[2]; ++z)
+									for (int32_t y = low[1]; y <= high[1]; ++y)
+										for (int32_t x = low[0]; x <= high[0]; ++x)
+											Corners
+												[(size_t(z + 1) * CORNER_SIDE + size_t(y + 1)) * CORNER_SIDE +
+												 size_t(x + 1)] = GrownAt(x, y, z);
+							}
+						);
+					}
+				);
+				Asked += blocks.Heights;
+				SideWithFiner(any);
+				if (!Edited && !any && !(inside && outside)) return false;
+				if (Edited) Overlay();
+				return true;
+			}
+
+			// Takes the corners shared with finer chunks for what those take them for: with
+			// blocks of another size a corner under a cliff may be on the other side there.
+			//
+			// @param any Set where one was not far.
+			void SideWithFiner(bool &any) {
+				if (Level == 0) return;
+				std::optional<RoundBlocks> blocks;
+				const auto sides = [](int32_t at) {
+					return std::pair{at == 0 ? -1 : 0, at == CELLS ? 1 : 0};
+				};
+				for (int32_t z = 0; z <= CELLS; ++z)
+					for (int32_t y = 0; y <= CELLS; ++y)
+						for (int32_t x = 0; x <= CELLS; ++x) {
+							const bool inner = x != 0 && x != CELLS && y != 0 && y != CELLS;
+							if (inner && z != 0 && z != CELLS) {
+								x = CELLS - 1;
+								continue;
+							}
+							const auto [x0, x1] = sides(x);
+							const auto [y0, y1] = sides(y);
+							const auto [z0, z1] = sides(z);
+							uint8_t finest = Level;
+							for (int32_t dz = z0; dz <= z1; ++dz)
+								for (int32_t dy = y0; dy <= y1; ++dy)
+									for (int32_t dx = x0; dx <= x1; ++dx)
+										finest = std::min(finest, Around.At(dx, dy, dz));
+							if (finest >= Level) continue;
+							if (!blocks) blocks.emplace(Field, Step / 2);
+							const double away = blocks->FarAt(
+								{(Origin[0] / Step + x) * 2,
+								 (Origin[1] / Step + y) * 2,
+								 (Origin[2] / Step + z) * 2}
+							);
+							float &corner = Corners
+								[(size_t(z + 1) * CORNER_SIDE + size_t(y + 1)) * CORNER_SIDE + size_t(x + 1)];
+							const float before =
+								std::exchange(corner, away != 0.0 ? float(away) : GrownAt(x, y, z));
+							any = any || away == 0.0 || (before < 0.0f) != (corner < 0.0f);
+						}
+				if (blocks) Asked += blocks->Heights;
+			}
+
+			// The round ground at a corner without the edits, worked out once. Counted from the
+			// chunk's low corner, no further out than `TerrainColumn::MARGIN`.
+			float GrownAt(int32_t x, int32_t y, int32_t z) const {
+				constexpr int32_t MARGIN = TerrainColumn::MARGIN;
+				float &held = Exact
+					[(size_t(z + MARGIN) * EXACT_SIDE + size_t(y + MARGIN)) * EXACT_SIDE +
+					 size_t(x + MARGIN)];
+				if (std::isnan(held))
+					held = GrownFrom(Origin[0] + x * Step, Origin[1] + y * Step, Origin[2] + z * Step);
+				return held;
+			}
+			float GrownFrom(int32_t x, int32_t y, int32_t z) const {
+				++Asked;
+				const double voxel = Field.VoxelSize;
+				return float(
+					Field.Round->DistanceAt({double(x) * voxel, double(y) * voxel, double(z) * voxel})
+				);
+			}
+
+			// `DistanceAt` for round ground, whose corners in `Corners` may know only their side.
+			float RoundDistanceAt(int32_t x, int32_t y, int32_t z) const {
+				if (const TerrainBrick *const brick = BrickAt(x, y, z))
+					return float(brick->Distance[TerrainCornerOf(x, y, z)]) * Field.VoxelSize /
+						   TERRAIN_DISTANCE_STEPS;
+				const int32_t ox = x - Origin[0], oy = y - Origin[1], oz = z - Origin[2];
+				const int32_t cx = ox >> Level, cy = oy >> Level, cz = oz >> Level;
+				const bool kept = ((ox | oy | oz) & (Step - 1)) == 0 && TerrainColumn::Holds(cx, cz) &&
+								  TerrainColumn::Holds(cy, cy);
+				return kept ? GrownAt(cx, cy, cz) : GrownFrom(x, y, z);
 			}
 
 			// Writes the bricks' distances over the ground's.
@@ -323,6 +555,7 @@ namespace engine::scene {
 
 			// The field at any corner a vertex reads.
 			float DistanceAt(int32_t x, int32_t y, int32_t z) const {
+				if (Field.Round != nullptr) return RoundDistanceAt(x, y, z);
 				const int32_t ox = x - Origin[0], oy = y - Origin[1], oz = z - Origin[2];
 				// A step is a power of two, and this is read for every vertex many times.
 				const int32_t part = Step - 1, cx = ox >> Level, cz = oz >> Level;
@@ -378,6 +611,7 @@ namespace engine::scene {
 						[(size_t(cell[2] + 1) * (CELLS + 2) + size_t(cell[1] + 1)) * (CELLS + 2) +
 						 size_t(cell[0] + 1)];
 					if (row != UNPLACED) return row;
+					if (Field.Round != nullptr) return row = Append(PlaceWide(cell, 1), cell, 1);
 					std::array<float, 8> corners{};
 					for (int32_t index = 0; index < 8; ++index)
 						corners[size_t(index)] = Corner(
@@ -514,6 +748,12 @@ namespace engine::scene {
 			// By whether each part of the key is odd.
 			mutable std::array<Found, 8> Near{};
 			std::vector<float> Corners;
+			// Of round ground, see `GrownAt`: what is not worked out yet is not a number.
+			//@{
+			static constexpr int32_t EXACT_SIDE = TerrainColumn::SIDE;
+			mutable std::vector<float> Exact;
+			mutable uint64_t Asked = 0;
+			//@}
 			std::vector<uint16_t> CellRows;
 			std::unordered_map<uint32_t, uint16_t> Coarse;
 			// By how wide the child is, one or two of the chunk's cells.
@@ -579,6 +819,63 @@ namespace engine::scene {
 	TerrainChunkSurface MeshTerrainChunk(
 		const TerrainField &field, const TerrainChunkKey &key, const TerrainSurroundings &around
 	) {
-		return MeshTerrainChunk(field, SampleTerrainColumn(field, key.X, key.Z, key.Level), key, around);
+		if (field.Round == nullptr)
+			return MeshTerrainChunk(field, SampleTerrainColumn(field, key.X, key.Z, key.Level), key, around);
+		const uint64_t began = core::Clock::Nanoseconds();
+		static const TerrainColumn NONE;
+		ChunkMesher mesher(field, NONE, key, around);
+		TerrainChunkSurface surface = mesher.Run();
+		RoundSpent &spent = Spent();
+		spent.Heights.fetch_add(mesher.Heights(), std::memory_order_relaxed);
+		spent.Nanoseconds.fetch_add(core::Clock::Nanoseconds() - began, std::memory_order_relaxed);
+		spent.Chunks.fetch_add(1, std::memory_order_relaxed);
+		return surface;
+	}
+
+	bool RoundGroundIn(const TerrainField &field, const TerrainChunkKey &key) {
+		const int32_t step = 1 << key.Level;
+		const double cell = double(step) * field.VoxelSize;
+		const std::array<int32_t, 3> chunk{key.X, key.Y, key.Z};
+		PlanetPlace middle{};
+		for (size_t axis = 0; axis < 3; ++axis)
+			middle[axis] = (double(chunk[axis]) + 0.5) * CELLS * cell;
+		// As steep as the blocks see.
+		const double slack = 2.0 * CELLS * cell;
+		if (!field.Round->MayPass(middle, CELLS * cell) ||
+			std::abs(field.Round->RoughAt(middle, slack)) > slack)
+			return false;
+		RoundBlocks blocks(field, step);
+		constexpr int32_t LARGE = RoundBlocks::LARGE / RoundBlocks::SMALL, SIDE = CELLS / RoundBlocks::LARGE;
+		bool inside = false, outside = false;
+		for (int32_t large = 0; large < SIDE * SIDE * SIDE; ++large) {
+			const std::array<int32_t, 3> at{
+				chunk[0] * SIDE + large % SIDE,
+				chunk[1] * SIDE + large / SIDE % SIDE,
+				chunk[2] * SIDE + large / SIDE / SIDE
+			};
+			const double away = blocks.Far(at, RoundBlocks::LARGE);
+			if (away != 0.0) {
+				(away < 0.0 ? inside : outside) = true;
+				continue;
+			}
+			for (int32_t small = 0; small < LARGE * LARGE * LARGE; ++small)
+				if (blocks.Far(
+						{at[0] * LARGE + small % LARGE,
+						 at[1] * LARGE + small / LARGE % LARGE,
+						 at[2] * LARGE + small / LARGE / LARGE},
+						RoundBlocks::SMALL
+					) == 0.0)
+					return true;
+		}
+		return inside && outside;
+	}
+
+	RoundGroundCost RoundGroundSpent() {
+		const RoundSpent &spent = Spent();
+		return {
+			spent.Heights.load(std::memory_order_relaxed),
+			spent.Nanoseconds.load(std::memory_order_relaxed),
+			spent.Chunks.load(std::memory_order_relaxed)
+		};
 	}
 }

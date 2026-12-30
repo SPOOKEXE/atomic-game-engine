@@ -88,22 +88,27 @@ namespace engine::scene {
 		using Wanted = detail::GroundWanted::Square;
 
 		// Horizontal distance squared from a point to a chunk's square.
-		double DistanceSquared(double x, double z, ChunkKey key, double extent) {
+		//
+		// @param at With a Y of zero over squares, whose own is zero as well.
+		double DistanceSquared(const std::array<double, 3> &at, ChunkKey key, double extent) {
+			const auto [x, y, z] = at;
 			const double minimumX = key.X * extent;
+			const double minimumY = key.Y * extent;
 			const double minimumZ = key.Z * extent;
 			const double dx = std::max({minimumX - x, 0.0, x - (minimumX + extent)});
 			const double dz = std::max({minimumZ - z, 0.0, z - (minimumZ + extent)});
-			return dx * dx + dz * dz;
+			const double dy = std::max({minimumY - y, 0.0, y - (minimumY + extent)});
+			return dx * dx + dz * dz + dy * dy;
 		}
 
 		// The active camera and every player-owned character's root, on the
-		// horizontal plane, in metres from the world's zero.
-		std::vector<std::pair<double, double>> Viewers(ecs::Store &store) {
-			std::vector<std::pair<double, double>> viewers;
+		// horizontal plane unless they look at cubes, in metres from the world's zero.
+		std::vector<std::array<double, 3>> Viewers(ecs::Store &store, bool cubes) {
+			std::vector<std::array<double, 3>> viewers;
 			const world::WorldOrigin origin = world::WorldOriginOf(store);
 			for (const core::Vector3 &viewer : ViewerPositions(store)) {
 				const world::WorldPoint at = world::WorldPointOf(origin, viewer);
-				viewers.emplace_back(at.X, at.Z);
+				viewers.push_back({at.X, cubes ? at.Y : 0.0, at.Z});
 			}
 			return viewers;
 		}
@@ -114,7 +119,11 @@ namespace engine::scene {
 		// Every chunk within `reach` of a viewer, nearest first, at most
 		// `most`.
 		std::vector<Wanted> WantedChunks(
-			const std::vector<std::pair<double, double>> &viewers, double extent, double reach, size_t most
+			const std::vector<std::array<double, 3>> &viewers,
+			double extent,
+			double reach,
+			size_t most,
+			const detail::GroundSquares &squares
 		) {
 			ENGINE_PROFILE_CAT("find ground squares", core::ProfileCategory::Terrain);
 			std::vector<Wanted> wanted;
@@ -124,45 +133,62 @@ namespace engine::scene {
 				std::min(std::ceil(reach / extent), static_cast<double>(MAXIMUM_CHUNK_RADIUS))
 			);
 			struct Looker {
-				double X, Z;
+				std::array<double, 3> At;
 				// The square it is in.
-				int64_t SquareX, SquareZ;
+				int64_t SquareX, SquareZ, SquareY;
 			};
 			std::vector<Looker> lookers;
-			for (const auto &[x, z] : viewers)
-				if (std::isfinite(x) && std::isfinite(z))
+			for (const std::array<double, 3> &at : viewers)
+				if (std::isfinite(at[0]) && std::isfinite(at[1]) && std::isfinite(at[2]))
 					lookers.push_back(
-						{x,
-						 z,
-						 static_cast<int64_t>(std::floor(x / extent)),
-						 static_cast<int64_t>(std::floor(z / extent))}
+						{at,
+						 static_cast<int64_t>(std::floor(at[0] / extent)),
+						 static_cast<int64_t>(std::floor(at[2] / extent)),
+						 static_cast<int64_t>(std::floor(at[1] / extent))}
 					);
+			const int64_t over = squares.Cubes ? radius : 0;
 			for (size_t at = 0; at < lookers.size(); ++at) {
 				const Looker &looker = lookers[at];
-				for (int64_t offsetZ = -radius; offsetZ <= radius; ++offsetZ) {
-					for (int64_t offsetX = -radius; offsetX <= radius; ++offsetX) {
-						const int64_t keyX = looker.SquareX + offsetX;
-						const int64_t keyZ = looker.SquareZ + offsetZ;
-						if (keyX < INT32_MIN || keyX > INT32_MAX || keyZ < INT32_MIN || keyZ > INT32_MAX)
+				const auto look = [&](int64_t keyX, int64_t keyY, int64_t keyZ) {
+					if (std::min({keyX, keyY, keyZ}) < INT32_MIN || std::max({keyX, keyY, keyZ}) > INT32_MAX)
+						return;
+					const ChunkKey key{
+						static_cast<int32_t>(keyX), static_cast<int32_t>(keyZ), static_cast<int32_t>(keyY)
+					};
+					double distance = DistanceSquared(looker.At, key, extent);
+					if (distance > reachSquared) return;
+					// Of a square that several see, the nearest of them counts, and the first
+					// of them has it in the list.
+					bool listed = false;
+					for (size_t other = 0; other < lookers.size() && !listed; ++other) {
+						const Looker &also = lookers[other];
+						if (other == at || std::abs(keyX - also.SquareX) > radius ||
+							std::abs(keyZ - also.SquareZ) > radius || std::abs(keyY - also.SquareY) > over)
 							continue;
-						const ChunkKey key{static_cast<int32_t>(keyX), static_cast<int32_t>(keyZ)};
-						double distance = DistanceSquared(looker.X, looker.Z, key, extent);
-						if (distance > reachSquared) continue;
-						// Of a square that several see, the nearest of them counts, and the first
-						// of them has it in the list.
-						bool listed = false;
-						for (size_t other = 0; other < lookers.size() && !listed; ++other) {
-							const Looker &also = lookers[other];
-							if (other == at || std::abs(keyX - also.SquareX) > radius ||
-								std::abs(keyZ - also.SquareZ) > radius)
-								continue;
-							const double from = DistanceSquared(also.X, also.Z, key, extent);
-							listed = other < at && from <= reachSquared;
-							distance = std::min(distance, from);
-						}
-						if (!listed) wanted.push_back({key, distance});
+						const double from = DistanceSquared(also.At, key, extent);
+						listed = other < at && from <= reachSquared;
+						distance = std::min(distance, from);
 					}
-				}
+					if (!listed) wanted.push_back({key, distance});
+				};
+				for (int64_t offsetY = -over; offsetY <= over; ++offsetY)
+					for (int64_t offsetZ = -radius; offsetZ <= radius; ++offsetZ)
+						for (int64_t offsetX = -radius; offsetX <= radius; ++offsetX)
+							look(
+								looker.SquareX + offsetX, looker.SquareY + offsetY, looker.SquareZ + offsetZ
+							);
+			}
+			if (squares.Cubes) {
+				std::vector<ChunkKey> keys;
+				keys.reserve(wanted.size());
+				for (const Wanted &want : wanted)
+					keys.push_back(want.Key);
+				std::vector<uint8_t> passes(keys.size());
+				squares.Passes(keys, passes);
+				size_t kept = 0;
+				for (size_t index = 0; index < wanted.size(); ++index)
+					if (passes[index] != 0) wanted[kept++] = wanted[index];
+				wanted.resize(kept);
 			}
 			// Distance then coordinates, so ties break the same way everywhere. Those too far
 			// away need no order.
@@ -184,18 +210,19 @@ namespace engine::scene {
 		//
 		// @param most How many there may be at once. With that many none comes.
 		double SlackOf(
-			const std::vector<std::pair<double, double>> &viewers,
+			const std::vector<std::array<double, 3>> &viewers,
 			const std::vector<ChunkKey> &standing,
 			double extent,
 			double reach,
 			double keep,
-			size_t most
+			size_t most,
+			bool cubes
 		) {
 			double slack = extent;
 			for (const ChunkKey &key : standing) {
 				double least = -1.0;
-				for (const auto &[x, z] : viewers)
-					least = std::max(least, keep - std::sqrt(DistanceSquared(x, z, key, extent)));
+				for (const std::array<double, 3> &at : viewers)
+					least = std::max(least, keep - std::sqrt(DistanceSquared(at, key, extent)));
 				slack = std::min(slack, least);
 			}
 			if (standing.size() >= most) return slack;
@@ -204,16 +231,24 @@ namespace engine::scene {
 			// One ring more than `WantedChunks` looks at: what is past it is further away
 			// than a square is wide.
 			const auto radius = static_cast<int64_t>(std::ceil(reach / extent)) + 1;
-			for (const auto &[x, z] : viewers) {
-				if (!std::isfinite(x) || !std::isfinite(z)) return 0.0;
-				const double cornerX = x - std::floor(x / extent) * extent;
-				const double cornerZ = z - std::floor(z / extent) * extent;
-				for (int64_t offsetZ = -radius; offsetZ <= radius; ++offsetZ)
-					for (int64_t offsetX = -radius; offsetX <= radius; ++offsetX) {
-						const ChunkKey key{static_cast<int32_t>(offsetX), static_cast<int32_t>(offsetZ)};
-						const double past = std::sqrt(DistanceSquared(cornerX, cornerZ, key, extent)) - reach;
-						if (past > 0.0) slack = std::min(slack, past);
-					}
+			const int64_t over = cubes ? radius : 0;
+			for (const std::array<double, 3> &at : viewers) {
+				std::array<double, 3> corner{};
+				for (size_t axis = 0; axis < 3; ++axis) {
+					if (!std::isfinite(at[axis])) return 0.0;
+					corner[axis] = at[axis] - std::floor(at[axis] / extent) * extent;
+				}
+				for (int64_t offsetY = -over; offsetY <= over; ++offsetY)
+					for (int64_t offsetZ = -radius; offsetZ <= radius; ++offsetZ)
+						for (int64_t offsetX = -radius; offsetX <= radius; ++offsetX) {
+							const ChunkKey key{
+								static_cast<int32_t>(offsetX),
+								static_cast<int32_t>(offsetZ),
+								static_cast<int32_t>(offsetY)
+							};
+							const double past = std::sqrt(DistanceSquared(corner, key, extent)) - reach;
+							if (past > 0.0) slack = std::min(slack, past);
+						}
 			}
 			return slack;
 		}
@@ -229,8 +264,8 @@ namespace engine::scene {
 			constexpr double ROUNDING = 1e-3;
 			for (size_t at = 0; at < now.Viewers.size(); ++at) {
 				const auto &was = settled.Viewers[at], &is = now.Viewers[at];
-				if (was != is &&
-					!(std::hypot(is.first - was.first, is.second - was.second) + ROUNDING < settled.Slack))
+				const double along = std::hypot(is[0] - was[0], is[2] - was[2]);
+				if (was != is && !(std::hypot(along, is[1] - was[1]) + ROUNDING < settled.Slack))
 					return false;
 			}
 			return true;
@@ -429,12 +464,16 @@ namespace engine::scene {
 	size_t detail::StreamGround(
 		ecs::Store &store, ecs::Entity terrain, const GroundSquares &squares, size_t budget
 	) {
-		std::vector<std::pair<double, double>> viewers;
+		std::vector<std::array<double, 3>> viewers;
 		std::shared_ptr<const GroundWanted> nearest;
+		// Some cubes that ground may pass through turn out empty and stand for none.
+		const size_t most = squares.Cubes ? squares.Most * 2 : squares.Most;
+		const uint64_t passes = squares.Cubes ? squares.Recipe : 0;
+		const std::shared_ptr<const void> edits = squares.Cubes ? squares.Source : nullptr;
 		const double keep = squares.Reach + squares.Extent * 0.5;
 		const double keepSquared = keep * keep;
 		if (terrain != ecs::NULL_ENTITY) {
-			viewers = Viewers(store);
+			viewers = Viewers(store, squares.Cubes);
 		}
 		// Without a request to observe, which would move every row under whoever holds one.
 		const ecs::ComponentId rows = ecs::Components::Of<TerrainChunk>();
@@ -463,13 +502,16 @@ namespace engine::scene {
 			}
 			if (const auto *held = store.Resource<TerrainHeightsHeld>()) nearest = held->Wanted;
 			if (nearest == nullptr || nearest->Viewers != viewers || nearest->Extent != squares.Extent ||
-				nearest->Reach != squares.Reach || nearest->Most != squares.Most) {
+				nearest->Reach != squares.Reach || nearest->Most != most || nearest->Recipe != passes ||
+				nearest->Source != edits) {
 				nearest = std::make_shared<const GroundWanted>(GroundWanted{
 					.Viewers = viewers,
 					.Extent = squares.Extent,
 					.Reach = squares.Reach,
-					.Most = squares.Most,
-					.Squares = WantedChunks(viewers, squares.Extent, squares.Reach, squares.Most)
+					.Most = most,
+					.Recipe = passes,
+					.Source = edits,
+					.Squares = WantedChunks(viewers, squares.Extent, squares.Reach, most, squares)
 				});
 				if (!store.HasResource<TerrainHeightsHeld>()) store.SetResource(TerrainHeightsHeld{});
 				store.ResourceMutable<TerrainHeightsHeld>()->Wanted = nearest;
@@ -486,12 +528,12 @@ namespace engine::scene {
 		std::map<ChunkKey, Standing> present;
 		std::vector<ecs::Entity> doomed;
 		const auto sort = [&](ecs::Entity entity, const TerrainChunk &chunk) {
-			const ChunkKey key{chunk.X, chunk.Z};
+			const ChunkKey key{chunk.X, chunk.Z, chunk.Y};
 			bool keep =
 				terrain != ecs::NULL_ENTITY && chunk.Signature != 0 && store.ParentOf(entity) == terrain;
 			if (keep) {
 				keep = std::any_of(viewers.begin(), viewers.end(), [&](const auto &viewer) {
-					return DistanceSquared(viewer.first, viewer.second, key, squares.Extent) <= keepSquared;
+					return DistanceSquared(viewer, key, squares.Extent) <= keepSquared;
 				});
 			}
 			const uint64_t signature = keep ? squares.Signature(key) : 0;
@@ -590,10 +632,11 @@ namespace engine::scene {
 			GroundSettled settled = standsOn();
 			// Squares that want no chunk, or a newer one, are among the nearest ones too,
 			// and which those are changes with every step.
-			const size_t most = old != 0 ? SIZE_MAX : squares.Most;
-			settled.Slack = wanted.size() >= squares.Most && standing.size() < most
-								? 0.0
-								: SlackOf(viewers, standing, squares.Extent, squares.Reach, keep, most);
+			const size_t full = old != 0 ? SIZE_MAX : squares.Most;
+			settled.Slack =
+				wanted.size() >= most && standing.size() < full
+					? 0.0
+					: SlackOf(viewers, standing, squares.Extent, squares.Reach, keep, full, squares.Cubes);
 			settled.Standing = present.size();
 			if (!store.HasResource<TerrainHeightsHeld>()) store.SetResource(TerrainHeightsHeld{});
 			store.ResourceMutable<TerrainHeightsHeld>()->Settled = std::move(settled);

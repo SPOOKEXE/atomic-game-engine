@@ -1,0 +1,137 @@
+// See `engine/scene/terrain/RoundGround.hpp`. One of the files `CMakeLists.txt` compiles
+// without fusing products: a server and its clients stand on what comes out of it.
+
+#include <engine/scene/terrain/RoundGround.hpp>
+#include <engine/scene/terrain/TerrainVolume.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace engine::scene {
+	namespace {
+		struct Offset {
+			PlanetPlace Way{};
+			double Length = 0.0;
+		};
+		Offset From(const PlanetPlace &middle, const PlanetPlace &place) {
+			const PlanetPlace way{place[0] - middle[0], place[1] - middle[1], place[2] - middle[2]};
+			return {way, std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2])};
+		}
+
+		// In the very middle every way is out.
+		PlanetPlace OutOf(const Offset &offset) {
+			if (!(offset.Length > 1.0e-6)) return {0.0, 1.0, 0.0};
+			return {
+				offset.Way[0] / offset.Length, offset.Way[1] / offset.Length, offset.Way[2] / offset.Length
+			};
+		}
+	}
+
+	std::shared_ptr<const RoundGround>
+	RoundGround::Make(const PlanetSet &planets, std::span<const std::shared_ptr<const PlanetGround>> lands) {
+		auto ground = std::make_shared<RoundGround>();
+		const std::span<const PlanetSet::Body> bodies = planets.All();
+		for (size_t index = 0; index < std::min(bodies.size(), lands.size()); ++index) {
+			const double radius = bodies[index].Planet.Radius;
+			const std::shared_ptr<const PlanetGround> &land = lands[index];
+			ground->Held.push_back(
+				{bodies[index].Middle, radius, radius + land->Lowest(), radius + land->Highest(), land}
+			);
+			ground->Key = TerrainMix(ground->Key, land->Signature());
+		}
+		if (ground->Held.empty()) return nullptr;
+		if (ground->Key == 0) ground->Key = 1;
+		return ground;
+	}
+
+	double RoundGround::DistanceAt(const PlanetPlace &place) const {
+		double least = std::numeric_limits<double>::max();
+		for (const Body &body : Held) {
+			const Offset out = From(body.Middle, place);
+			// Its highest land is no nearer than what is known, so its height changes nothing.
+			if (out.Length - body.Outer >= least) continue;
+			least = std::min(least, out.Length - body.Radius - body.Land->HeightAt(OutOf(out)));
+		}
+		return least;
+	}
+
+	double RoundGround::RoughAt(const PlanetPlace &place, double slack) const {
+		double least = std::numeric_limits<double>::max();
+		for (const Body &body : Held) {
+			const Offset out = From(body.Middle, place);
+			const double over = out.Length - body.Outer, under = out.Length - body.Inner;
+			if (over >= least) continue;
+			if (over > slack)
+				least = over;
+			else if (under < -slack)
+				least = std::min(least, under);
+			else
+				least = std::min(least, out.Length - body.Radius - body.Land->HeightAt(OutOf(out)));
+		}
+		return least;
+	}
+
+	bool RoundGround::MayPass(const PlanetPlace &place, double within) const {
+		return std::ranges::any_of(Held, [&](const Body &body) {
+			const double length = From(body.Middle, place).Length;
+			return length <= body.Outer + within && length >= body.Inner - within;
+		});
+	}
+
+	const RoundGround::Body &RoundGround::Nearest(const PlanetPlace &place) const {
+		const Body *best = &Held.front();
+		double least = std::numeric_limits<double>::max();
+		for (const Body &body : Held) {
+			const double away = From(body.Middle, place).Length - body.Radius;
+			if (away < least) best = &body, least = away;
+		}
+		return *best;
+	}
+
+	PlanetPlace RoundGround::UpAt(const PlanetPlace &place) const {
+		return OutOf(From(Nearest(place).Middle, place));
+	}
+
+	double RoundGround::ClearanceAt(const PlanetPlace &place) const {
+		double least = std::numeric_limits<double>::max();
+		for (const Body &body : Held)
+			least = std::min(least, From(body.Middle, place).Length - body.Outer);
+		return std::max(least, 0.0);
+	}
+
+	void RoundGround::Cross(
+		const PlanetPlace &from, const PlanetPlace &way, double reach, std::vector<Stretch> &out
+	) const {
+		for (const Body &body : Held) {
+			const Offset offset = From(body.Middle, from);
+			const double along = -(offset.Way[0] * way[0] + offset.Way[1] * way[1] + offset.Way[2] * way[2]);
+			// The square of how near the line comes to the middle.
+			double side = 0.0;
+			for (size_t axis = 0; axis < 3; ++axis) {
+				const double part = offset.Way[axis] + way[axis] * along;
+				side += part * part;
+			}
+			const auto half = [&](double radius) {
+				const double left = radius * radius - side;
+				return radius > 0.0 && left > 0.0 ? std::sqrt(left) : -1.0;
+			};
+			const double outer = half(body.Outer);
+			if (outer < 0.0) continue;
+			const auto add = [&](double first, double last) {
+				first = std::max(first, 0.0);
+				last = std::min(last, reach);
+				if (first < last) out.push_back({first, last});
+			};
+			// Through the solid inside it would have met ground, but for a tunnel, whose bricks
+			// are looked at by themselves.
+			const double inner = half(body.Inner);
+			if (inner < 0.0)
+				add(along - outer, along + outer);
+			else {
+				add(along - outer, along - inner);
+				add(along + inner, along + outer);
+			}
+		}
+	}
+}

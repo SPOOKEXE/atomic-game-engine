@@ -75,6 +75,11 @@ namespace engine::scene {
 
 		// `TerrainRecipeSignature` of the recipe it was built from; zero is stale.
 		uint64_t Signature = 0;
+
+		// Which of the cubes above each other it is, for round ground alone. Else zero.
+		int32_t Y = 0;
+		// Explicit padding.
+		uint32_t Reserved = 0;
 	};
 
 	// A non-zero process-local signature of everything that shapes a chunk:

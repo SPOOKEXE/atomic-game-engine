@@ -1,5 +1,6 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/scene/terrain/RoundGround.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/scene/terrain/TerrainVolume.hpp>
 
@@ -127,6 +128,45 @@ namespace engine::scene {
 			return false;
 		}
 
+		// The ground of round bodies at the corners of a brick, as an edit stores it: past
+		// four voxels only the side counts, so most blocks of corners cost one height.
+		//
+		// @param coarse Whether that may be done. A wide fillet reads further.
+		void SampleRound(
+			const TerrainField &field,
+			const TerrainBrickKey &key,
+			bool coarse,
+			std::array<float, TERRAIN_BRICK_CORNERS> &out
+		) {
+			constexpr int32_t BLOCK = 4;
+			const double voxel = field.VoxelSize;
+			const double far = voxel * 14.0;
+			const std::array<double, 3> low{
+				double(key.X) * TERRAIN_BRICK, double(key.Y) * TERRAIN_BRICK, double(key.Z) * TERRAIN_BRICK
+			};
+			for (int32_t bz = 0; bz < TERRAIN_BRICK; bz += BLOCK)
+				for (int32_t by = 0; by < TERRAIN_BRICK; by += BLOCK)
+					for (int32_t bx = 0; bx < TERRAIN_BRICK; bx += BLOCK) {
+						const double middle = coarse ? field.Round->RoughAt(
+														   {(low[0] + bx + 1.5) * voxel,
+															(low[1] + by + 1.5) * voxel,
+															(low[2] + bz + 1.5) * voxel},
+														   far
+													   )
+													 : 0.0;
+						const bool near = std::abs(middle) <= far;
+						for (int32_t z = bz; z < bz + BLOCK; ++z)
+							for (int32_t y = by; y < by + BLOCK; ++y)
+								for (int32_t x = bx; x < bx + BLOCK; ++x)
+									out[TerrainCornerOf(x, y, z)] = near ? float(field.Round->DistanceAt(
+																			   {(low[0] + x) * voxel,
+																				(low[1] + y) * voxel,
+																				(low[2] + z) * voxel}
+																		   ))
+																		 : float(middle);
+					}
+		}
+
 		// A brick with every corner alike, placed nowhere.
 		TerrainPlacedBrick AlikeBrick(int8_t distance, uint8_t material) {
 			auto brick = std::make_shared<TerrainBrick>();
@@ -202,6 +242,34 @@ namespace engine::scene {
 		return key;
 	}
 
+	uint64_t TerrainVolume::SignatureInBox(
+		const std::array<int32_t, 3> &low, const std::array<int32_t, 3> &high
+	) const {
+		const TerrainBrickKey from = TerrainBrickOf(low[0], low[1], low[2]);
+		const TerrainBrickKey to = TerrainBrickOf(high[0], high[1], high[2]);
+		uint64_t key = 0;
+		auto at = std::lower_bound(Placed.begin(), Placed.end(), from, ByKey{});
+		while (at != Placed.end() && at->Key.X <= to.X) {
+			// Steps over the rows outside the box, as its bricks are few of many.
+			const TerrainBrickKey &here = at->Key;
+			if (here.Y < from.Y || here.Y > to.Y || here.Z < from.Z || here.Z > to.Z) {
+				TerrainBrickKey next{here.X, from.Y, from.Z};
+				if (here.Y > to.Y || (here.Y == to.Y && here.Z > to.Z))
+					next = {here.X + 1, from.Y, from.Z};
+				else if (here.Y >= from.Y)
+					next = {here.X, here.Z > to.Z ? here.Y + 1 : here.Y, from.Z};
+				at = std::lower_bound(at, Placed.end(), next, ByKey{});
+				continue;
+			}
+			key = TerrainMix(key == 0 ? 1 : key, at->Signature);
+			key = TerrainMix(key, uint64_t(uint32_t(here.X)) << 32 | uint32_t(here.Z));
+			key = TerrainMix(key, uint32_t(here.Y));
+			if (key == 0) key = 1;
+			++at;
+		}
+		return key;
+	}
+
 	void TerrainVolume::Column(int32_t x, int32_t z, std::vector<int32_t> &heights) const {
 		const auto first =
 			std::lower_bound(Placed.begin(), Placed.end(), TerrainBrickKey{x, INT32_MIN, INT32_MIN}, ByKey{});
@@ -219,6 +287,10 @@ namespace engine::scene {
 		if (Volume != nullptr && !Volume->Empty())
 			if (const TerrainBrick *const brick = Volume->Find(TerrainBrickOf(x, y, z)))
 				return float(brick->Distance[TerrainCornerOf(x, y, z)]) * VoxelSize / TERRAIN_DISTANCE_STEPS;
+		if (Round != nullptr)
+			return float(
+				Round->DistanceAt({double(x) * VoxelSize, double(y) * VoxelSize, double(z) * VoxelSize})
+			);
 		return float(double(y) * VoxelSize) - height;
 	}
 
@@ -278,6 +350,11 @@ namespace engine::scene {
 			fills ? AlikeBrick(adds ? int8_t(-127) : int8_t(127), adds ? edit.Material : TERRAIN_NATURAL)
 				  : TerrainPlacedBrick{};
 
+		// Level ground lies across this way.
+		const PlanetPlace way =
+			field.Round != nullptr ? field.Round->UpAt(edit.Centre) : PlanetPlace{0.0, 1.0, 0.0};
+		const std::array<float, 3> upward{float(way[0]), float(way[1]), float(way[2])};
+
 		// The bricks above and below each other share their heights, which are most of
 		// the cost, and each such column is worked out by itself.
 		const int32_t across = last.X - first.X + 1, columns = across * (last.Z - first.Z + 1);
@@ -304,7 +381,7 @@ namespace engine::scene {
 			bool sampled = false;
 			float lowest = std::numeric_limits<float>::max(), highest = std::numeric_limits<float>::lowest();
 			const auto sample = [&] {
-				if (std::exchange(sampled, true)) return;
+				if (std::exchange(sampled, true) || field.Round != nullptr) return;
 				const int32_t more = edit.Kind == TerrainEditKind::Smooth ? 1 : 0;
 				for (int32_t z = -more; z < TERRAIN_BRICK + more; ++z)
 					for (int32_t x = -more; x < TERRAIN_BRICK + more; ++x) {
@@ -318,6 +395,8 @@ namespace engine::scene {
 			// Where a brick is worked out, and only those that are new are copied from.
 			TerrainBrick brick;
 			std::array<float, TERRAIN_BRICK_CORNERS> stands;
+			// The ground as it grew, where it is round.
+			std::array<float, TERRAIN_BRICK_CORNERS> round;
 			for (int32_t by = first.Y; by <= last.Y; ++by) {
 				const TerrainBrickKey key{bx, by, bz};
 				std::array<float, TERRAIN_BRICK> ups;
@@ -329,18 +408,26 @@ namespace engine::scene {
 				const auto [least, most] = BrushRange(edit, at);
 				if (LeavesAlone(edit, voxel, least)) continue;
 				sample();
+				if (field.Round != nullptr) SampleRound(field, key, edit.Blend <= voxel * 8.0f, round);
 				const TerrainBrick *const old = field.Volume != nullptr ? field.Volume->Find(key) : nullptr;
 				// Added ground is the edit's own material except where the ground as it grew is
 				// deeper than the shape, and removed ground keeps what was built there.
 				bool alike = fills && most <= voxel * -4.0f;
+				// No corner of the ground as it grew is further in than the one, nor further out
+				// than the other.
+				float deepest = ups.front() - highest, clearest = ups.back() - lowest;
+				if (alike && field.Round != nullptr) {
+					const auto [inmost, outmost] = std::ranges::minmax(round);
+					deepest = inmost, clearest = outmost;
+				}
 				if (alike && !adds) alike = old == nullptr;
 				if (alike && adds && old == nullptr && edit.Material != TERRAIN_NATURAL)
-					alike = most < (ups.front() - highest) + voxel;
+					alike = most < deepest + voxel;
 				if (alike) {
 					if (old != nullptr && *old == *within.Brick) continue;
 					// Whether the ground grew just as solid, or as open, over all of the brick.
-					const bool grown = adds ? Quantise(ups.back() - lowest, voxel) == -127
-											: Quantise(ups.front() - highest, voxel) == 127;
+					const bool grown =
+						adds ? Quantise(clearest, voxel) == -127 : Quantise(deepest, voxel) == 127;
 					const bool natural = grown && within.Brick->Material.front() == TERRAIN_NATURAL;
 					if (!natural)
 						out.push_back({key, within.Brick, within.Signature});
@@ -350,17 +437,24 @@ namespace engine::scene {
 				}
 
 				size_t corner = 0;
+				const auto grew = [&](int32_t x, int32_t y, int32_t z) {
+					return field.Round != nullptr ? round[TerrainCornerOf(x, y, z)]
+												  : ups[size_t(y)] - height(x, z);
+				};
 				for (int32_t z = 0; z < TERRAIN_BRICK; ++z)
 					for (int32_t y = 0; y < TERRAIN_BRICK; ++y)
 						for (int32_t x = 0; x < TERRAIN_BRICK; ++x, ++corner)
 							stands[corner] =
 								old != nullptr ? float(old->Distance[corner]) * voxel / TERRAIN_DISTANCE_STEPS
-											   : ups[size_t(y)] - height(x, z);
+											   : grew(x, y, z);
 				// The ground beside a corner, which is mostly in this brick too.
 				const auto beside = [&](int32_t x, int32_t y, int32_t z) {
 					if (((x | y | z) & ~(TERRAIN_BRICK - 1)) == 0) return stands[TerrainCornerOf(x, y, z)];
 					return field.DistanceAt(
-						bx * TERRAIN_BRICK + x, by * TERRAIN_BRICK + y, bz * TERRAIN_BRICK + z, height(x, z)
+						bx * TERRAIN_BRICK + x,
+						by * TERRAIN_BRICK + y,
+						bz * TERRAIN_BRICK + z,
+						field.Round != nullptr ? 0.0f : height(x, z)
 					);
 				};
 				bool natural = true;
@@ -401,7 +495,9 @@ namespace engine::scene {
 								break;
 							}
 							case TerrainEditKind::Flatten:
-								after = before + (at.Y[size_t(y)] - before) * strength * inside();
+								after = before + (at.X[size_t(x)] * upward[0] + at.Y[size_t(y)] * upward[1] +
+												  at.Z[size_t(z)] * upward[2] - before) *
+													 strength * inside();
 								break;
 							case TerrainEditKind::Paint:
 								if (brush <= 0.0f) material = edit.Material;
@@ -411,7 +507,7 @@ namespace engine::scene {
 							brick.Distance[corner] = stored;
 							brick.Material[corner] = material;
 							natural = natural && material == TERRAIN_NATURAL &&
-									  stored == Quantise(ups[size_t(y)] - height(x, z), voxel);
+									  stored == Quantise(grew(x, y, z), voxel);
 						}
 					}
 				}

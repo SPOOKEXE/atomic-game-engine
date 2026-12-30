@@ -31,6 +31,7 @@ namespace engine::core {
 
 namespace engine::scene {
 	class RiverNetwork;
+	class RoundGround;
 
 	// Corners along one side of a brick.
 	inline constexpr int32_t TERRAIN_BRICK = 16;
@@ -95,6 +96,8 @@ namespace engine::scene {
 		// `high`, both included, at any height. Zero where nobody changed the
 		// ground, and zero again when a change is taken back.
 		uint64_t Signature(const std::array<int32_t, 2> &low, const std::array<int32_t, 2> &high) const;
+		// The same for a box of corners.
+		uint64_t SignatureInBox(const std::array<int32_t, 3> &low, const std::array<int32_t, 3> &high) const;
 
 		// Adds the heights, in bricks, of the bricks over one square.
 		void Column(int32_t x, int32_t z, std::vector<int32_t> &heights) const;
@@ -133,10 +136,14 @@ namespace engine::scene {
 		float VoxelSize = 1.0f;
 		// The water whose beds are in `Ground`, or none.
 		const RiverNetwork *Rivers = nullptr;
+		// Round bodies in place of `Ground`, or none. They have no columns, so whoever
+		// shares a height between corners has to ask for this first.
+		const RoundGround *Round = nullptr;
 
 		// The height function at a corner's column, or far below with none.
 		float HeightAt(int32_t x, int32_t z) const;
-		// The distance at a corner whose column's height is `height`.
+		// The distance at a corner whose column's height is `height`. Round ground is
+		// measured at the corner itself.
 		float DistanceAt(int32_t x, int32_t y, int32_t z, float height) const;
 		float DistanceAt(int32_t x, int32_t y, int32_t z) const {
 			return DistanceAt(x, y, z, HeightAt(x, z));

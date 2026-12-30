@@ -16,6 +16,10 @@
 // `TerrainLayer` instances say what covers the ground: a colour each, and the
 // slopes and heights it covers.
 //
+// A `TerrainPlanet` under the Terrain makes the ground round. A world has flat ground or
+// planets and never both, so with one the recipe, its islands, rivers, roads and pads are
+// left out. Brushes, rays and collision work on every side of a planet as they do on a hill.
+//
 // Water can be painted beside the ground, with the same brushes and in regions of its
 // own. It stays where it was put, and where ground and water share a place the ground hides it.
 //
@@ -28,6 +32,7 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/terrain/RiverNetwork.hpp>
+#include <engine/scene/terrain/RoundGround.hpp>
 #include <engine/scene/terrain/TerrainIsles.hpp>
 #include <engine/scene/terrain/TerrainVolume.hpp>
 #include <engine/scene/terrain/TerrainWorks.hpp>
@@ -169,6 +174,8 @@ namespace engine::scene {
 		std::shared_ptr<const RiverNetwork> Rivers;
 		// The roads and pads worked into both. Null without any.
 		std::shared_ptr<const TerrainWorks> Works;
+		// The planets in place of all of the above, or null. Then `Height` is null as well.
+		std::shared_ptr<const RoundGround> Round;
 		uint64_t Seed = 0;
 		float VerticalExtent = 0.0f;
 		float VoxelSize = 1.0f;
@@ -260,6 +267,15 @@ namespace engine::scene {
 		std::array<double, 2> &high
 	);
 
+	// The same as a box, for round ground.
+	bool ChangedTerrainBox(
+		const TerrainVolume &before,
+		const TerrainVolume &after,
+		float voxelSize,
+		std::array<double, 3> &low,
+		std::array<double, 3> &high
+	);
+
 	// The layers of the world's ground by `Index`, the first of two that share
 	// one. Some plain ones when it has none.
 	std::vector<TerrainLayer> TerrainLayersOf(ecs::Store &store);
@@ -283,8 +299,33 @@ namespace engine::scene {
 	//
 	// @param x,z Metres from the world's zero, so a caller with a `Transform`
 	//            adds the origin with `world::WorldPointOf`.
-	// @return False over a hole that goes through, or without ground.
+	// @return False over a hole that goes through, or without ground. Always on round
+	//         ground, which has no columns: see `RoundFootingAt`.
 	bool TerrainFootingAt(const TerrainSnapshot &ground, double x, double z, TerrainFooting &out);
+
+	// The top of round ground over or under one place.
+	struct RoundFooting {
+		// Metres from the world's zero.
+		PlanetPlace Place{};
+		// Of length one: out of the ground, and out of the body.
+		//@{
+		core::Vector3 Normal{0.0f, 1.0f, 0.0f};
+		core::Vector3 Up{0.0f, 1.0f, 0.0f};
+		//@}
+		// Metres over the zero height of the body.
+		double Altitude = 0.0;
+		// The painted layer there, or `TERRAIN_NATURAL`.
+		uint8_t Material = TERRAIN_NATURAL;
+	};
+
+	// `TerrainFootingAt` for round ground: where something set down along the pull of the
+	// nearest body stands, edits included. Four heights where nobody edited. What was built
+	// more than `ROUND_FOOTING_ABOVE` voxels over the highest land is not looked for.
+	//
+	// @param place Metres from the world's zero, at any height.
+	// @return False over a hole that goes through, or on flat ground.
+	bool RoundFootingAt(const TerrainSnapshot &ground, const PlanetPlace &place, RoundFooting &out);
+	inline constexpr double ROUND_FOOTING_ABOVE = 256.0;
 
 	// The same where the caller already has the heights, which are nearly all of the cost. Things
 	// closer together than a voxel share their four columns.
@@ -328,13 +369,17 @@ namespace engine::scene {
 	uint64_t TerrainEditSignature(
 		const TerrainSnapshot &ground, const std::array<double, 2> &low, const std::array<double, 2> &high
 	);
+	// The same for a box, which is what round ground needs.
+	uint64_t TerrainEditSignatureInBox(
+		const TerrainSnapshot &ground, const std::array<double, 3> &low, const std::array<double, 3> &high
+	);
 
 	// Where a line first meets the ground, worked out from the field, so it needs
 	// no chunk near by.
 	//
 	// @param from      Metres from the world's zero.
 	// @param direction Of length one.
-	// @param reach     Metres the line goes, at most `MAXIMUM_TERRAIN_HORIZON`.
+	// @param reach     Metres the line goes, at most `MAXIMUM_TERRAIN_HORIZON` over flat ground.
 	// @param hit       Within a hundredth of a voxel of the ground.
 	// @return False when it meets none, or starts inside the ground.
 	bool TerrainHit(

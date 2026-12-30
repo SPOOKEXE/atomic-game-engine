@@ -11,10 +11,13 @@
 #include <engine/scene/terrain/TerrainSurface.hpp>
 
 #include <array>
+#include <functional>
 #include <span>
 #include <vector>
 
 namespace engine::scene {
+	class RoundGround;
+
 	// How far smooth ground is drawn and how finely.
 	struct TerrainReach {
 		float VoxelSize = 1.0f;
@@ -25,6 +28,13 @@ namespace engine::scene {
 		// The heights the surface lies between, in metres.
 		double Lowest = -512.0;
 		double Highest = 512.0;
+		// Round ground in place of what lies between those heights, or null. All of it that
+		// can be seen from the eye is chosen: `Distance` has no say, since the ground itself
+		// ends at its horizon.
+		const RoundGround *Round = nullptr;
+		// Whether somebody edited round ground in or near a chunk. Finds towers over the highest
+		// land and shafts under the deepest. May be empty.
+		std::function<bool(const TerrainChunkKey &)> Edited = {};
 	};
 
 	// The chunks, in key order.
@@ -32,6 +42,18 @@ namespace engine::scene {
 	// @param eye Metres from the world's zero.
 	void SelectTerrainChunks(
 		const std::array<double, 3> &eye, const TerrainReach &reach, std::vector<TerrainChunkKey> &out
+	);
+
+	// Metres an eye has to move before the finest chunks round it would be others, or more:
+	// a quarter of the width of one. High over a planet that is kilometres.
+	double TerrainStep(const std::array<double, 3> &eye, const TerrainReach &reach);
+
+	// How many levels coarser the ground nearest to an eye is than it would be chosen for that
+	// eye now, zero when it is as fine or finer.
+	//
+	// @param selected Chosen for another eye.
+	uint32_t TerrainLevelsBehind(
+		std::span<const TerrainChunkKey> selected, const std::array<double, 3> &eye, const TerrainReach &reach
 	);
 
 	// The levels round a chunk of a selection.

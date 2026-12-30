@@ -6,12 +6,14 @@
 #include "TerrainStreaming.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
+#include <engine/scene/planets/PlanetMap.hpp>
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/scene/terrain/TerrainSurface.hpp>
@@ -94,6 +96,11 @@ namespace engine::scene {
 			// one.
 			std::shared_ptr<const TerrainWorks> Works;
 			uint64_t WorksLand = 0, WorksOf = 0;
+			// The land of its planets, made from numbers and maps with that signature.
+			std::shared_ptr<const RoundGround> Round;
+			uint64_t RoundOf = 0;
+			// Whether somebody was told that a planet leaves flat ground out.
+			bool Refused = false;
 		};
 
 		core::Name IslesName() {
@@ -557,7 +564,9 @@ namespace engine::scene {
 
 	TerrainField TerrainSnapshot::Field() const {
 		const auto height = Works != nullptr ? WorkedHeight : GroundHeight;
-		return {Height != nullptr ? height : nullptr, this, Volume.get(), VoxelSize, Rivers.get()};
+		return {
+			Height != nullptr ? height : nullptr, this, Volume.get(), VoxelSize, Rivers.get(), Round.get()
+		};
 	}
 
 	uint64_t
@@ -572,6 +581,12 @@ namespace engine::scene {
 		std::array<double, 2> range{0.0, 0.0};
 		bool any = Height != nullptr;
 		if (any) range = {-double(VerticalExtent), double(VerticalExtent)};
+		if (Round != nullptr)
+			for (const RoundGround::Body &body : Round->Bodies()) {
+				const double low = body.Middle[1] - body.Outer, high = body.Middle[1] + body.Outer;
+				range = {any ? std::min(range[0], low) : low, any ? std::max(range[1], high) : high};
+				any = true;
+			}
 		if (Volume == nullptr) return range;
 		const double side = double(VoxelSize) * TERRAIN_BRICK;
 		for (const TerrainPlacedBrick &brick : Volume->Bricks()) {
@@ -668,6 +683,59 @@ namespace engine::scene {
 		}
 	}
 
+	namespace {
+		// The round ground of a world's planets, or null without any.
+		std::shared_ptr<const RoundGround> FindRound(ecs::Store &store, const Terrain &recipe, float voxel) {
+			const PlanetSet planets = PlanetsOf(store);
+			if (!planets.Any()) return nullptr;
+			uint64_t key = std::bit_cast<uint32_t>(voxel);
+			std::vector<std::shared_ptr<const PlanetMap>> maps;
+			for (const PlanetSet::Body &body : planets.All()) {
+				maps.push_back(body.Planet.Map.IsValid() ? PlanetMapOf(store, body.Planet.Map) : nullptr);
+				key = TerrainMix(key, PlanetSignature(body.Planet));
+				key = TerrainMix(key, maps.back() != nullptr ? maps.back()->Signature() : 0);
+			}
+			const auto *held = store.Resource<TerrainRivers>();
+			const bool flat = recipe.Enabled || store.CountMatching<TerrainIsland>() != 0 ||
+							  store.CountMatching<TerrainPad>() != 0 ||
+							  store.CountMatching<TerrainRoad>() != 0;
+			const bool tells = flat && (held == nullptr || !held->Refused);
+			if (held != nullptr && held->RoundOf == key && !tells) return held->Round;
+			TerrainRivers now = held != nullptr ? *held : TerrainRivers{};
+			if (tells) {
+				ENGINE_WARN(
+					"terrain: a world with a TerrainPlanet has no flat ground, islands, roads or pads"
+				);
+				now.Refused = true;
+			}
+			if (now.RoundOf != key) {
+				PlanetSet reached;
+				std::vector<std::shared_ptr<const PlanetGround>> lands;
+				for (size_t index = 0; index < planets.Count; ++index) {
+					const PlanetSet::Body &body = planets.Bodies[index];
+					auto land = PlanetGround::Make(body.Planet, std::move(maps[index]));
+					double furthest = 0.0;
+					for (const double part : body.Middle)
+						furthest =
+							std::max(furthest, std::abs(part) + double(body.Planet.Radius) + land->Highest());
+					if (!(furthest < double(1 << 27) * voxel)) {
+						ENGINE_WARN(
+							"terrain: a planet reaches past the lattice of its VoxelSize and has no ground"
+						);
+						continue;
+					}
+					reached.Bodies[reached.Count++] = body;
+					lands.push_back(std::move(land));
+				}
+				now.Round = RoundGround::Make(reached, lands);
+				now.RoundOf = key;
+			}
+			std::shared_ptr<const RoundGround> round = now.Round;
+			store.SetResource(std::move(now));
+			return round;
+		}
+	}
+
 	TerrainSnapshot TerrainSnapshotOf(ecs::Store &store, TerrainWait wait) {
 		const Terrain recipe = TerrainSettings(store);
 		const SmoothTerrain settings = SmoothTerrainSettings(store);
@@ -677,6 +745,15 @@ namespace engine::scene {
 		snapshot.Seed = recipe.Seed;
 		snapshot.VerticalExtent = std::min(recipe.VerticalExtent, MAXIMUM_VERTICAL);
 		snapshot.VoxelSize = settings.VoxelSize;
+		if (settings.Smooth) snapshot.Round = FindRound(store, recipe, settings.VoxelSize);
+		if (snapshot.Round != nullptr) {
+			snapshot.Height = nullptr;
+			snapshot.VerticalExtent = 0.0f;
+			const uint64_t round =
+				TerrainMix(snapshot.Round->Signature(), std::bit_cast<uint32_t>(snapshot.VoxelSize));
+			snapshot.Recipe = snapshot.Land = round == 0 ? 1 : round;
+			return snapshot;
+		}
 		const bool grows = recipe.Generator == IslesName();
 		if (snapshot.Height != nullptr &&
 			(grows || (settings.RiverCatchment > 0.0f && IsIslandGenerator(recipe.Generator)))) {
@@ -925,6 +1002,31 @@ namespace engine::scene {
 		return true;
 	}
 
+	bool ChangedTerrainBox(
+		const TerrainVolume &before,
+		const TerrainVolume &after,
+		float voxelSize,
+		std::array<double, 3> &low,
+		std::array<double, 3> &high
+	) {
+		std::vector<TerrainBrickKey> changed;
+		ChangedTerrainBricks(before, after, changed);
+		if (changed.empty()) return false;
+		// As in `ChangedTerrainArea`.
+		constexpr double ROUND = 2.0;
+		low = {1.0e300, 1.0e300, 1.0e300};
+		high = {-1.0e300, -1.0e300, -1.0e300};
+		for (const TerrainBrickKey &key : changed) {
+			const std::array<int32_t, 3> at{key.X, key.Y, key.Z};
+			for (size_t axis = 0; axis < 3; ++axis) {
+				const double first = double(at[axis]) * TERRAIN_BRICK;
+				low[axis] = std::min(low[axis], (first - ROUND) * voxelSize);
+				high[axis] = std::max(high[axis], (first + TERRAIN_BRICK + ROUND) * voxelSize);
+			}
+		}
+		return true;
+	}
+
 	std::vector<TerrainLayer> TerrainLayersOf(ecs::Store &store) {
 		struct Row {
 			uint8_t Index;
@@ -1014,7 +1116,7 @@ namespace engine::scene {
 
 	bool TerrainFootingAt(const TerrainSnapshot &ground, double x, double z, TerrainFooting &out) {
 		const double voxel = ground.VoxelSize;
-		if (!InReach(x / voxel, z / voxel)) return false;
+		if (ground.Round != nullptr || !InReach(x / voxel, z / voxel)) return false;
 		const TerrainField field = ground.Field();
 		const int32_t lowX = int32_t(std::floor(x / voxel)), lowZ = int32_t(std::floor(z / voxel));
 		std::array<float, 4> heights{};
@@ -1030,6 +1132,7 @@ namespace engine::scene {
 		const std::array<float, 4> &heights,
 		TerrainFooting &out
 	) {
+		if (ground.Round != nullptr) return false;
 		const TerrainField field = ground.Field();
 		const double voxel = ground.VoxelSize;
 		const std::array<double, 2> at{x / voxel, z / voxel};
@@ -1233,6 +1336,182 @@ namespace engine::scene {
 		);
 	}
 
+	uint64_t TerrainEditSignatureInBox(
+		const TerrainSnapshot &ground, const std::array<double, 3> &low, const std::array<double, 3> &high
+	) {
+		if (ground.Volume == nullptr || ground.Volume->Empty()) return 0;
+		std::array<int32_t, 3> from{}, to{};
+		for (size_t axis = 0; axis < 3; ++axis) {
+			constexpr double REACH = double(1 << 27);
+			const auto corner = [&](double at) {
+				return int32_t(std::clamp(std::floor(at / ground.VoxelSize), -REACH, REACH));
+			};
+			from[axis] = corner(low[axis]);
+			to[axis] = corner(high[axis]) + 1;
+		}
+		return ground.Volume->SignatureInBox(from, to);
+	}
+
+	namespace {
+		using Stretch = RoundGround::Stretch;
+
+		// `TerrainHit` on round ground.
+		bool RoundHit(
+			const TerrainSnapshot &ground,
+			const PlanetPlace &from,
+			const core::Vector3 &direction,
+			double reach,
+			PlanetPlace &hit
+		) {
+			const PlanetPlace way{direction.X, direction.Y, direction.Z};
+			const TerrainField field = ground.Field();
+			const double voxel = ground.VoxelSize;
+			if (TerrainDistanceAt(field, from) < 0.0f) return false;
+			// Where the line is near what somebody changed. An arch is only known four voxels
+			// round it, so no step may be longer there.
+			std::vector<Stretch> edits, open;
+			if (ground.Volume != nullptr)
+				for (const TerrainPlacedBrick &brick : ground.Volume->Bricks()) {
+					const std::array<int32_t, 3> key{brick.Key.X, brick.Key.Y, brick.Key.Z};
+					double first = 0.0, last = reach;
+					for (size_t axis = 0; axis < 3 && first <= last; ++axis) {
+						const double low = (double(key[axis]) * TERRAIN_BRICK - 5.0) * voxel - from[axis];
+						const double high = low + (TERRAIN_BRICK + 10.0) * voxel;
+						if (std::abs(way[axis]) < 1.0e-9) {
+							if (low > 0.0 || high < 0.0) last = -1.0;
+							continue;
+						}
+						const double one = low / way[axis], other = high / way[axis];
+						first = std::max(first, std::min(one, other));
+						last = std::min(last, std::max(one, other));
+					}
+					if (first <= last) edits.push_back({first, last});
+				}
+			const auto join = [](std::vector<Stretch> &parts) {
+				std::ranges::sort(parts, {}, &Stretch::From);
+				size_t kept = 0;
+				for (const Stretch &part : parts) {
+					if (kept != 0 && part.From <= parts[kept - 1].To)
+						parts[kept - 1].To = std::max(parts[kept - 1].To, part.To);
+					else
+						parts[kept++] = part;
+				}
+				parts.resize(kept);
+			};
+			join(edits);
+			ground.Round->Cross(from, way, reach, open);
+			open.insert(open.end(), edits.begin(), edits.end());
+			join(open);
+
+			const auto place = [&](double along) {
+				return PlanetPlace{
+					from[0] + way[0] * along, from[1] + way[1] * along, from[2] + way[2] * along
+				};
+			};
+			HeldColumns columns;
+			auto edit = edits.begin();
+			for (const Stretch &part : open) {
+				double before = part.From, last = part.From;
+				bool starts = true;
+				while (before <= part.To) {
+					while (edit != edits.end() && edit->To < before)
+						++edit;
+					const bool edited = edit != edits.end() && edit->From <= before;
+					// Between the samples as it is drawn, but only near it: that takes eight heights.
+					double away = edited ? 0.0 : ground.Round->DistanceAt(place(before));
+					if (std::abs(away) < voxel * 3.0)
+						away = double(DistanceIn(field, place(before), columns));
+					if (away < 0.0) {
+						// It began inside, or came out of nothing: a body is solid under its ground.
+						if (starts) {
+							if (before <= 0.0) return false;
+							hit = place(before);
+							return true;
+						}
+						double inside = before, outside = last;
+						while (inside - outside > voxel * 0.01) {
+							const double middle = (outside + inside) * 0.5;
+							(double(DistanceIn(field, place(middle), columns)) < 0.0 ? inside : outside) =
+								middle;
+						}
+						hit = place(outside);
+						return true;
+					}
+					starts = false;
+					last = before;
+					if (before >= part.To) break;
+					// A distance goes straight down, which is a few times the way to a steep slope.
+					double step = std::max(away * 0.3, voxel * 0.5);
+					if (edited)
+						step = std::min(step, voxel * 4.0);
+					else if (edit != edits.end())
+						step = std::min(step, std::max(edit->From - before, voxel * 0.5));
+					before = std::min(before + step, part.To);
+				}
+			}
+			return false;
+		}
+	}
+
+	bool RoundFootingAt(const TerrainSnapshot &ground, const PlanetPlace &place, RoundFooting &out) {
+		if (ground.Round == nullptr) return false;
+		const RoundGround::Body &body = ground.Round->Nearest(place);
+		const PlanetPlace up = ground.Round->UpAt(place);
+		const double voxel = ground.VoxelSize;
+		const auto at = [&](double over) {
+			PlanetPlace here{};
+			for (size_t axis = 0; axis < 3; ++axis)
+				here[axis] = body.Middle[axis] + up[axis] * (body.Radius + over);
+			return here;
+		};
+		const TerrainField field = ground.Field();
+		out.Up = {float(up[0]), float(up[1]), float(up[2])};
+		out.Material = TERRAIN_NATURAL;
+		out.Altitude = body.Land->HeightAt(up);
+		const double highest = body.Outer - body.Radius + ROUND_FOOTING_ABOVE * voxel;
+		const bool edited = [&] {
+			if (ground.Volume == nullptr || ground.Volume->Empty()) return false;
+			const PlanetPlace foot = at(out.Altitude), top = at(highest);
+			std::array<int32_t, 3> low{}, high{};
+			for (size_t axis = 0; axis < 3; ++axis) {
+				low[axis] = int32_t(std::floor(std::min(foot[axis], top[axis]) / voxel)) - 2;
+				high[axis] = int32_t(std::ceil(std::max(foot[axis], top[axis]) / voxel)) + 2;
+			}
+			return ground.Volume->Touches(low, high);
+		}();
+		PlanetPlace foot = at(out.Altitude);
+		if (edited) {
+			const core::Vector3 down{-out.Up.X, -out.Up.Y, -out.Up.Z};
+			if (!RoundHit(ground, at(highest), down, body.Radius + highest, foot)) return false;
+			double length = 0.0;
+			for (size_t axis = 0; axis < 3; ++axis)
+				length += (foot[axis] - body.Middle[axis]) * (foot[axis] - body.Middle[axis]);
+			out.Altitude = std::sqrt(length) - body.Radius;
+			// The corner just inside the ground.
+			std::array<int32_t, 3> corner{};
+			for (size_t axis = 0; axis < 3; ++axis)
+				corner[axis] = int32_t(std::floor((foot[axis] - up[axis] * voxel * 0.5) / voxel + 0.5));
+			out.Material = field.MaterialAt(corner[0], corner[1], corner[2]);
+		}
+		out.Place = foot;
+		std::array<double, 3> slope{};
+		const double here = edited ? 0.0 : ground.Round->DistanceAt(foot);
+		for (size_t axis = 0; axis < 3; ++axis) {
+			PlanetPlace next = foot, back = foot;
+			next[axis] += voxel;
+			back[axis] -= voxel;
+			slope[axis] =
+				edited ? double(TerrainDistanceAt(field, next)) - double(TerrainDistanceAt(field, back))
+					   : ground.Round->DistanceAt(next) - here;
+		}
+		const double steep = std::sqrt(slope[0] * slope[0] + slope[1] * slope[1] + slope[2] * slope[2]);
+		out.Normal =
+			steep > 1.0e-9
+				? core::Vector3{float(slope[0] / steep), float(slope[1] / steep), float(slope[2] / steep)}
+				: out.Up;
+		return true;
+	}
+
 	bool TerrainHit(
 		const TerrainSnapshot &ground,
 		const std::array<double, 3> &from,
@@ -1240,6 +1519,7 @@ namespace engine::scene {
 		double reach,
 		std::array<double, 3> &hit
 	) {
+		if (ground.Round != nullptr) return RoundHit(ground, from, direction, reach, hit);
 		const std::array<float, 3> way{direction.X, direction.Y, direction.Z};
 		const TerrainField field = ground.Field();
 		const auto place = [&](double along) {

@@ -87,7 +87,7 @@ namespace engine::scene::detail {
 			if (store.AdoptOnly()) return;
 			struct Buried {
 				ecs::Entity Model;
-				float Up;
+				core::Vector3 Up;
 			};
 			std::vector<Buried> buried;
 			const TerrainField field = ground.Field();
@@ -104,8 +104,11 @@ namespace engine::scene::detail {
 					return;
 				const world::WorldPoint at = world::WorldPointOf(origin, transform->Frame.Position);
 				if (int64_t(std::floor(at.X / side)) != square.X ||
-					int64_t(std::floor(at.Z / side)) != square.Z)
+					int64_t(std::floor(at.Z / side)) != square.Z ||
+					(ground.Round != nullptr && int64_t(std::floor(at.Y / side)) != square.Y))
 					return;
+				const PlanetPlace way = ground.Round != nullptr ? ground.Round->UpAt({at.X, at.Y, at.Z})
+																: PlanetPlace{0.0, 1.0, 0.0};
 				if (TerrainDistanceAt(field, {at.X, at.Y, at.Z}) >= 0.0f) return;
 				const float half =
 					collider->Extent.Y + (collider->Shape == ShapeKind::Capsule ? collider->Extent.X : 0.0f);
@@ -113,17 +116,22 @@ namespace engine::scene::detail {
 				// deeper was not buried by one.
 				const float highest = float(MAX_TERRAIN_EDIT_CORNERS) * ground.VoxelSize;
 				const auto open = [&](float up) {
-					return TerrainDistanceAt(field, {at.X, at.Y + up, at.Z}) >= 0.0f;
+					return TerrainDistanceAt(
+							   field, {at.X + way[0] * up, at.Y + way[1] * up, at.Z + way[2] * up}
+						   ) >= 0.0f;
 				};
 				for (float up = 0.0f; up <= highest; up += ground.VoxelSize * 0.25f)
 					if (open(up) && open(up + half * 2.0f)) {
-						buried.push_back({model, up + half});
+						const float rise = up + half;
+						buried.push_back(
+							{model, {float(way[0]) * rise, float(way[1]) * rise, float(way[2]) * rise}}
+						);
 						return;
 					}
 			});
 			for (const Buried &row : buried) {
 				core::CFrame frame = PivotOf(store, row.Model);
-				frame.Position.Y += row.Up;
+				frame.Position = frame.Position + row.Up;
 				(void)PivotTo(store, row.Model, frame);
 			}
 		}
@@ -142,6 +150,86 @@ namespace engine::scene::detail {
 		);
 	}
 
+	namespace {
+		// `StreamSmoothTerrain` round the bodies of a world, whose ground is cut into cubes.
+		size_t StreamRoundTerrain(
+			ecs::Store &store,
+			ecs::Entity terrain,
+			size_t maxBuilds,
+			const TerrainSnapshot &ground,
+			GroundPiecesHeld &held
+		) {
+			held.Follow(ground);
+			std::vector<std::shared_ptr<GroundPiece>> pieces;
+			std::vector<GroundSquare> later;
+			SolidChunks solid(store);
+			// A cube knows its edits by itself.
+			static const auto NONE = std::make_shared<const std::vector<TerrainEditedColumn>>();
+			const GroundSquares squares{
+				.Extent = double(ground.VoxelSize) * TERRAIN_CHUNK_CELLS,
+				.Reach = TerrainSettings(store).ViewDistance,
+				.Most = MAXIMUM_SMOOTH_SQUARES,
+				.Cubes = true,
+				.Passes = [&](std::span<const GroundSquare> cubes,
+							  std::span<uint8_t> out) { held.Passes(ground, cubes, out); },
+				.Recipe = ground.Recipe,
+				.Source = ground.Volume,
+				.Signature = [&](const GroundSquare &cube) { return held.SignatureOf(ground, cube); },
+				.Build =
+					[&](const GroundSquare &cube, uint64_t signature) {
+						const auto at = std::ranges::find(pieces, cube, [](const auto &piece) {
+							return piece->Of().Square;
+						});
+						const GroundMesh &made = (*at)->Get(ground, nullptr);
+						if (made.Mesh.Geometry.Indices.empty()) {
+							held.MarkEmpty(cube, signature);
+							return true;
+						}
+						return MakeGroundChunk(
+							store,
+							terrain,
+							{cube.X, cube.Z, signature, cube.Y},
+							made.Centre,
+							made.HalfExtent,
+							made.Mesh,
+							false
+						);
+					},
+				.Prepare =
+					[&](std::span<const GroundSquare> missing, std::span<const uint64_t> signatures) {
+						ENGINE_PROFILE_CAT("collide round terrain", core::ProfileCategory::Terrain);
+						for (size_t index = 0; index < missing.size(); ++index)
+							pieces.push_back(held.Hold(ground, missing[index], signatures[index]));
+						parallel::Jobs::For(
+							pieces.size(),
+							1,
+							[&](size_t from, size_t to) {
+								for (size_t index = from; index < to; ++index)
+									(void)pieces[index]->Get(ground, nullptr);
+							},
+							2
+						);
+					},
+				.Ahead =
+					[&](std::span<const GroundSquare> cubes, std::span<const uint64_t> signatures) {
+						later.assign(cubes.begin(), cubes.end());
+						held.MakeAhead(ground, NONE, cubes, signatures);
+					},
+				.Solid = [&](ecs::Entity chunk) { return solid(chunk); },
+				.Replaced = [&](const GroundSquare &cube) { RaiseBuried(store, ground, cube); },
+			};
+			const size_t changed = StreamGround(store, terrain, squares, maxBuilds);
+			if (changed != 0) {
+				store.Each<const TerrainChunk>([&](ecs::Entity, const TerrainChunk &chunk) {
+					later.push_back({chunk.X, chunk.Z, chunk.Y});
+				});
+				std::ranges::sort(later);
+				held.KeepOnly(later);
+			}
+			return changed;
+		}
+	}
+
 	size_t StreamSmoothTerrain(ecs::Store &store, ecs::Entity terrain, size_t maxBuilds) {
 		// A replica is held up by its server, so it need not wait.
 		const TerrainSnapshot ground =
@@ -155,6 +243,7 @@ namespace engine::scene::detail {
 			store.ResourceMutable<TerrainHeightsHeld>()->Pieces = held;
 		}
 		held->Tend();
+		if (ground.Round != nullptr) return StreamRoundTerrain(store, terrain, maxBuilds, ground, *held);
 		// Those of this call, and which squares the next calls want.
 		std::vector<std::shared_ptr<GroundPiece>> pieces;
 		std::vector<GroundSquare> later;

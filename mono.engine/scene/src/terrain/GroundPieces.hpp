@@ -22,6 +22,7 @@
 #include <memory>
 #include <mutex>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace engine::scene::detail {
@@ -98,9 +99,42 @@ namespace engine::scene::detail {
 			return Pieces.size();
 		}
 
+		// What the cubes of round ground come to.
+		//@{
+		// Brings the lists below up to date with the ground.
+		void Follow(const TerrainSnapshot &ground);
+		// Whether ground may be in each cube, for `GroundSquares::Passes`. On every thread.
+		void
+		Passes(const TerrainSnapshot &ground, std::span<const GroundSquare> cubes, std::span<uint8_t> out);
+		// What a cube is made from, or zero when nothing is in it as far as is known.
+		uint64_t SignatureOf(const TerrainSnapshot &ground, const GroundSquare &cube) const;
+		// Says that a cube turned out to have nothing in it.
+		void MarkEmpty(const GroundSquare &cube, uint64_t signature) {
+			Empties[cube] = signature;
+		}
+		//@}
+
 	  private:
 		// By square.
 		std::vector<std::shared_ptr<GroundPiece>> Pieces;
+		struct SquareHash {
+			size_t operator()(const GroundSquare &square) const {
+				const uint64_t across = uint64_t(uint32_t(square.X)) << 32 | uint32_t(square.Z);
+				return size_t(TerrainMix(across, uint32_t(square.Y)));
+			}
+		};
+		// Of the bricks that reach into a cube. A sum, so that one can be taken out again.
+		struct CubeEdits {
+			uint64_t Sum = 0;
+			uint32_t Bricks = 0;
+		};
+		uint64_t Recipe = 0;
+		// arch-waiver ecs-copy: the edits `Edited` was brought up to, which never change.
+		std::shared_ptr<const TerrainVolume> Volume;
+		std::unordered_map<GroundSquare, CubeEdits, SquareHash> Edited;
+		// Whether the ground as it grew may be in a cube, for those somebody was near.
+		std::unordered_map<GroundSquare, bool, SquareHash> Grown;
+		std::unordered_map<GroundSquare, uint64_t, SquareHash> Empties;
 		parallel::TaskScope Ahead{
 			"ground ahead", parallel::TaskLane::Background, core::ProfileCategory::Terrain
 		};

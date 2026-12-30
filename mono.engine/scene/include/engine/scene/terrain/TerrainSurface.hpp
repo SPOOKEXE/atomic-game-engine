@@ -32,9 +32,10 @@
 namespace engine::scene {
 	// Cells along one side of a chunk, at every level.
 	inline constexpr int32_t TERRAIN_CHUNK_CELLS = 32;
-	// Levels there can be. The last one's chunks are 1024 km wide with metre
-	// voxels.
-	inline constexpr uint8_t TERRAIN_LEVELS = 16;
+	// Levels there can be. The last one's chunks reach over half the lattice.
+	inline constexpr uint8_t TERRAIN_LEVELS = 24;
+	// Levels of flat ground, whose last one's chunks are 1024 km wide with metre voxels.
+	inline constexpr uint8_t TERRAIN_FLAT_LEVELS = 16;
 
 	// A chunk, counted in chunks of its own level from the world's zero.
 	struct TerrainChunkKey {
@@ -157,4 +158,20 @@ namespace engine::scene {
 		const TerrainField &field, const TerrainChunkKey &key, const TerrainSurroundings &around
 	);
 	//@}
+
+	// Whether the ground of round bodies may pass through a chunk. False is certain but
+	// for a spike steeper than the blocks of the mesher see, which it would not see either.
+	//
+	// @param field With a `Round`. Its edits are not looked at.
+	bool RoundGroundIn(const TerrainField &field, const TerrainChunkKey &key);
+
+	// What the round ground of every world of the process cost since it began, for the
+	// counters `planet.heights` and `planet.height-time`.
+	struct RoundGroundCost {
+		// Heights the mesher asked for, and the nanoseconds its chunks took.
+		uint64_t Heights = 0;
+		uint64_t Nanoseconds = 0;
+		uint64_t Chunks = 0;
+	};
+	RoundGroundCost RoundGroundSpent();
 }

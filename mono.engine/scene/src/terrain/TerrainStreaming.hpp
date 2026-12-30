@@ -23,10 +23,12 @@ namespace engine::ecs {
 }
 
 namespace engine::scene::detail {
-	// A square of ground, counted in squares from the world's zero.
+	// A square of ground, counted in squares from the world's zero. A cube where the ground is
+	// round, and `Y` is zero elsewhere.
 	struct GroundSquare {
 		int32_t X = 0;
 		int32_t Z = 0;
+		int32_t Y = 0;
 		auto operator<=>(const GroundSquare &) const = default;
 	};
 
@@ -44,8 +46,8 @@ namespace engine::scene::detail {
 		double Reach = 0.0;
 		uint64_t Recipe = 0;
 		std::shared_ptr<const void> Source;
-		// Metres from the world's zero.
-		std::vector<std::pair<double, double>> Viewers;
+		// Metres from the world's zero, with a Y of zero where squares are not cubes.
+		std::vector<std::array<double, 3>> Viewers;
 		// Metres one of them may go.
 		double Slack = 0.0;
 		// How many chunks stand.
@@ -61,6 +63,11 @@ namespace engine::scene::detail {
 		//@}
 		// The most of them there are at once, those nearest a viewer.
 		size_t Most = MAX_TERRAIN_CHUNKS;
+		// Whether squares are cubes, for ground that has no up of its own.
+		bool Cubes = false;
+		// Says of cubes whether anything may be in them, one to a byte, so that only those
+		// count to `Most`. Needed with `Cubes`.
+		std::function<void(std::span<const GroundSquare>, std::span<uint8_t>)> Passes{};
 		// Everything `Signature` reads: a number, and an object that is replaced when it
 		// changes.
 		//@{
@@ -149,9 +156,14 @@ namespace engine::scene::detail {
 			GroundSquare Key;
 			double DistanceSquared = 0.0;
 		};
-		std::vector<std::pair<double, double>> Viewers;
+		std::vector<std::array<double, 3>> Viewers;
 		double Extent = 0.0, Reach = 0.0;
 		size_t Most = 0;
+		// What `GroundSquares::Passes` hung on, for cubes alone.
+		//@{
+		uint64_t Recipe = 0;
+		std::shared_ptr<const void> Source;
+		//@}
 		// Nearest first.
 		std::vector<Square> Squares;
 	};
