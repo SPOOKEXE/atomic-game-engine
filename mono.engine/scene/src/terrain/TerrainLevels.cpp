@@ -47,6 +47,10 @@ namespace engine::scene {
 		constexpr double LEAST_CELLS = 40.0;
 		constexpr double LEAST_SEEN = 1.0 / 8192.0;
 		//@}
+		// How many of its widths a chunk's middle has to be off the ground for the chunk to be left
+		// out. Its corner is 0.87 of one away, so that is no chunk but one beside a wall that
+		// stands higher than two of them.
+		constexpr double CLEAR = 2.5;
 		// Smaller ones are kept whole, as somebody may dig a tunnel through and see the far side.
 		constexpr double TUNNELLED = 4096.0;
 
@@ -77,14 +81,18 @@ namespace engine::scene {
 			};
 			std::array<double, 3> Eye;
 			double VoxelSize, Detail;
+			const RoundGround &Ground;
+			// Metres between the lowest and the highest ground of any body.
+			double Thickest = 0.0;
 			const std::function<bool(const TerrainChunkKey &)> *Edited = nullptr;
 			std::vector<Body> Bodies;
 
 			RoundWalk(const std::array<double, 3> &eye, const TerrainReach &reach)
 				: Eye(eye), VoxelSize(reach.VoxelSize), Detail(std::max(reach.Detail, 1.0f)),
-				  Edited(&reach.Edited) {
+				  Ground(*reach.Round), Edited(&reach.Edited) {
 				for (const RoundGround::Body &from : reach.Round->Bodies()) {
 					Body body{from.Middle, from.Inner, from.Outer};
+					Thickest = std::max(Thickest, from.Outer - from.Inner);
 					double away = 0.0;
 					for (size_t axis = 0; axis < 3; ++axis)
 						away += (eye[axis] - from.Middle[axis]) * (eye[axis] - from.Middle[axis]);
@@ -149,10 +157,19 @@ namespace engine::scene {
 				});
 			}
 
+			// Whether the ground is far from all of a chunk. Costs a height, and most of what lies
+			// between the lowest and the highest land is far from it.
+			bool Clear(const std::array<double, 3> &low, double side) const {
+				const double slack = CLEAR * side;
+				if (slack * 2.0 > Thickest) return false;
+				const double half = side * 0.5;
+				return std::abs(Ground.RoughAt({low[0] + half, low[1] + half, low[2] + half}, slack)) > slack;
+			}
+
 			void Visit(const TerrainChunkKey &key, std::vector<TerrainChunkKey> &out) const {
 				const double side = SideOf(key.Level);
 				const std::array<double, 3> low{key.X * side, key.Y * side, key.Z * side};
-				if (!Stands(low, side) && (!*Edited || !(*Edited)(key))) return;
+				if ((!Stands(low, side) || Clear(low, side)) && (!*Edited || !(*Edited)(key))) return;
 				if (key.Level == 0 || AwayOf(low, side) >= Detail * side) {
 					out.push_back(key);
 					return;
