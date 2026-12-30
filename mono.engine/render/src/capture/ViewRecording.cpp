@@ -1408,15 +1408,13 @@ namespace engine::render {
 		Prepared.PlainOpaque = static_cast<uint32_t>(Prepared.OpaqueCount) - Prepared.SurfaceInCamera;
 		{
 			ENGINE_PROFILE_CAT("group looks", core::ProfileCategory::Render);
-			const std::span<uint32_t> plain(State->DrawOrder.data(), Prepared.PlainOpaque);
-			static thread_local std::vector<uint32_t> came;
-			if (core::DeltaProfile::IsEnabled()) came.assign(plain.begin(), plain.end());
-			scene::GroupByLook(State->VisibleInstances, plain, State->Looks, Facts);
-			if (core::DeltaProfile::IsEnabled() && came.size() == plain.size()) {
-				size_t regrouped = 0;
-				for (size_t at = 0; at < plain.size(); ++at)
-					regrouped += plain[at] != came[at] ? 1 : 0;
-			}
+			ENGINE_DELTA("render.view.looks.group");
+			scene::GroupByLook(
+				State->VisibleInstances,
+				std::span<uint32_t>(State->DrawOrder.data(), Prepared.PlainOpaque),
+				State->Looks,
+				Facts
+			);
 		}
 
 		// **Grouped by index within that run, because each index owns a
@@ -2465,7 +2463,7 @@ namespace engine::render {
 		Prepared.Uniforms.Ambient = State->Ambient;
 		Prepared.Uniforms.OutdoorAmbient =
 			glm::vec4(glm::vec3(State->OutdoorAmbient), SeaHeight(Recording.WaterOf()));
-		if (State->Foliage != nullptr) Prepared.Uniforms.Crowns = State->Foliage->Crowned().Frame;
+		if (State->Foliage != nullptr) Prepared.Uniforms.Crowns = State->Foliage->Crowned().Window;
 		Prepared.Uniforms.Direct = State->Direct;
 		const bool shades = !Prepared.Refuses(scene::RenderFeature::Shadows);
 		Prepared.Uniforms.Ambient.w = shades ? State->SunShade.MicroShadows : 0.0f;
