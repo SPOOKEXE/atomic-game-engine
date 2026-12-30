@@ -151,6 +151,62 @@ namespace engine::scene::detail {
 	}
 
 	namespace {
+		// `GroundSquares::Loose` for cubes `extent` metres wide.
+		std::vector<GroundSquare> CubesOfBodies(ecs::Store &store, double extent, bool resting) {
+			ENGINE_PROFILE_CAT("find ground under bodies", core::ProfileCategory::Terrain);
+			// Metres more than a body needs: it lies on ground beside its cube, and what hits it
+			// makes it faster than it was.
+			constexpr double ROOM = 4.0;
+			// Nothing is so large that more cubes than these on an axis matter.
+			constexpr int64_t MOST = 64;
+			const world::WorldOrigin origin = world::WorldOriginOf(store);
+			const double ahead = resting ? 0.0 : double(store.Time().Delta) * 2.0;
+			std::vector<GroundSquare> cubes;
+			const auto add = [&](const Transform &transform, const Collider &collider, const Motion *motion) {
+				if (collider.Trigger) return;
+				const world::WorldPoint at = world::WorldPointOf(origin, transform.Frame.Position);
+				const core::Vector3 going = motion != nullptr ? motion->Linear : core::Vector3{};
+				const double half = double(collider.Extent.Magnitude()) +
+									(collider.Shape == ShapeKind::Capsule ? double(collider.Extent.X) : 0.0) +
+									ROOM;
+				const std::array<double, 3> middle{at.X, at.Y, at.Z};
+				const std::array<double, 3> way{going.X * ahead, going.Y * ahead, going.Z * ahead};
+				std::array<int64_t, 3> low{}, high{};
+				for (size_t axis = 0; axis < 3; ++axis) {
+					const double from = (middle[axis] + std::min(way[axis], 0.0) - half) / extent;
+					const double to = (middle[axis] + std::max(way[axis], 0.0) + half) / extent;
+					if (!(from > double(INT32_MIN / 64)) || !(to < double(INT32_MAX / 64))) return;
+					low[axis] = int64_t(std::floor(from));
+					high[axis] = std::min(int64_t(std::floor(to)), low[axis] + MOST);
+				}
+				for (int64_t y = low[1]; y <= high[1]; ++y)
+					for (int64_t z = low[2]; z <= high[2]; ++z)
+						for (int64_t x = low[0]; x <= high[0]; ++x)
+							cubes.push_back({int32_t(x), int32_t(z), int32_t(y)});
+				// Bodies in a heap share theirs.
+				if (cubes.size() > 4096) {
+					std::ranges::sort(cubes);
+					cubes.erase(std::ranges::unique(cubes).begin(), cubes.end());
+				}
+			};
+			if (resting)
+				store.Query<const Transform, const Collider>().With<Simulated>().Without<OutsideWorld>().Each(
+					[&](ecs::Entity, const Transform &transform, const Collider &collider) {
+						add(transform, collider, nullptr);
+					}
+				);
+			else
+				store.Query<const Transform, const Collider, const Motion>().Without<OutsideWorld>().Each(
+					[&](ecs::Entity,
+						const Transform &transform,
+						const Collider &collider,
+						const Motion &motion) { add(transform, collider, &motion); }
+				);
+			std::ranges::sort(cubes);
+			cubes.erase(std::ranges::unique(cubes).begin(), cubes.end());
+			return cubes;
+		}
+
 		// `StreamSmoothTerrain` round the bodies of a world, whose ground is cut into cubes.
 		size_t StreamRoundTerrain(
 			ecs::Store &store,
@@ -227,6 +283,7 @@ namespace engine::scene::detail {
 				flown = true;
 				return held.Flown(ground, eye, squares.Extent, squares.Reach, squares.Most, wait);
 			};
+			squares.Loose = [&](bool resting) { return CubesOfBodies(store, squares.Extent, resting); };
 			squares.Made = [&](const GroundSquare &cube, uint64_t signature) {
 				return held.Made(cube, signature);
 			};

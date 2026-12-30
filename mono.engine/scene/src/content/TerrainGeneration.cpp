@@ -497,6 +497,24 @@ namespace engine::scene {
 			});
 			if (!flies) viewers = standers;
 		}
+		const auto isKept = [&](const ChunkKey &key) {
+			return std::ranges::any_of(viewers, [&](const auto &viewer) {
+				return DistanceSquared(viewer, key, squares.Extent) <= keepSquared;
+			});
+		};
+		// What must stand when the call returns, as far as chunks are kept at all: whether a
+		// body falls there may not hang on how far other threads are.
+		std::vector<ChunkKey> needed;
+		if (looks) {
+			needed = squares.Loose(false);
+			std::erase_if(needed, [&](const ChunkKey &key) { return !isKept(key); });
+			std::vector<uint8_t> passes(needed.size());
+			if (!needed.empty()) squares.Passes(needed, passes);
+			size_t kept = 0;
+			for (size_t index = 0; index < needed.size(); ++index)
+				if (passes[index] != 0) needed[kept++] = needed[index];
+			needed.resize(kept);
+		}
 		// Without a request to observe, which would move every row under whoever holds one.
 		const ecs::ComponentId rows = ecs::Components::Of<TerrainChunk>();
 		const auto standsOn = [&] {
@@ -514,7 +532,8 @@ namespace engine::scene {
 		};
 		if (terrain != ecs::NULL_ENTITY) {
 			if (const auto *held = store.Resource<TerrainHeightsHeld>();
-				held != nullptr && Holds(held->Settled, standsOn())) {
+				held != nullptr && Holds(held->Settled, standsOn()) &&
+				std::ranges::includes(held->Settled.Squares, needed)) {
 				core::FrameGraph::Count(
 					"terrain chunks",
 					core::ProfileCategory::Terrain,
@@ -550,18 +569,15 @@ namespace engine::scene {
 		size_t changed = 0;
 		std::map<ChunkKey, Standing> present;
 		std::vector<ecs::Entity> doomed;
+		std::vector<ChunkKey> doomedAt;
 		const auto sort = [&](ecs::Entity entity, const TerrainChunk &chunk) {
 			const ChunkKey key{chunk.X, chunk.Z, chunk.Y};
-			bool keep =
-				terrain != ecs::NULL_ENTITY && chunk.Signature != 0 && store.ParentOf(entity) == terrain;
-			if (keep) {
-				keep = std::any_of(viewers.begin(), viewers.end(), [&](const auto &viewer) {
-					return DistanceSquared(viewer, key, squares.Extent) <= keepSquared;
-				});
-			}
+			const bool keep = terrain != ecs::NULL_ENTITY && chunk.Signature != 0 &&
+							  store.ParentOf(entity) == terrain && isKept(key);
 			const uint64_t signature = keep ? squares.Signature(key) : 0;
 			if (signature == 0) {
 				doomed.push_back(entity);
+				doomedAt.push_back(key);
 				return;
 			}
 			Standing &standing = present[key];
@@ -587,7 +603,15 @@ namespace engine::scene {
 			replaced.push_back(key);
 		}
 		// What a flight has left behind is in nobody's way, and all of it at once takes long.
-		if (flies && replaced.empty() && doomed.size() > FLOWN_GONE) doomed.resize(FLOWN_GONE);
+		// What a body lies on goes at once, or the tick it falls in would hang on the others.
+		if (flies && replaced.empty() && doomed.size() == doomedAt.size() && doomed.size() > FLOWN_GONE) {
+			const std::vector<ChunkKey> under = squares.Loose(true);
+			size_t gone = 0, others = 0;
+			for (size_t index = 0; index < doomed.size(); ++index)
+				if (std::ranges::binary_search(under, doomedAt[index]) || others++ < FLOWN_GONE)
+					doomed[gone++] = doomed[index];
+			doomed.resize(gone);
+		}
 		if (!doomed.empty()) {
 			ENGINE_PROFILE_CAT("let ground squares go", core::ProfileCategory::Terrain);
 			for (const ecs::Entity entity : doomed)
@@ -602,13 +626,31 @@ namespace engine::scene {
 		const std::vector<Wanted> &wanted = nearest->Squares;
 		std::vector<ChunkKey> missing, later;
 		std::vector<uint64_t> signatures, laterSignatures;
+		// Those that nobody stands near are a flight's, and take no room from the others.
 		size_t held = present.size(), spent = 0;
+		if (flies)
+			held = size_t(std::ranges::count_if(present, [&](const auto &row) {
+				return std::ranges::any_of(standers, [&](const auto &at) {
+					return DistanceSquared(at, row.first, squares.Extent) <= keepSquared;
+				});
+			}));
+		for (const ChunkKey &key : needed) {
+			const auto standing = present.find(key);
+			if (standing != present.end() && standing->second.Chunk != ecs::NULL_ENTITY) continue;
+			missing.push_back(key);
+			signatures.push_back(squares.Signature(key));
+		}
+		const size_t bodies = missing.size();
+		const auto isAsked = [&](const ChunkKey &key) {
+			return std::binary_search(missing.begin(), missing.begin() + std::ptrdiff_t(bodies), key);
+		};
 		bool isSpent = false;
 		for (const Wanted &want : wanted) {
 			if (isSpent && (!squares.Ahead || later.size() >= GROUND_SQUARES_AHEAD)) break;
 			const auto standing = present.find(want.Key);
 			const bool replaces = standing != present.end();
 			if (replaces ? standing->second.Chunk != ecs::NULL_ENTITY : held >= squares.Most) continue;
+			if (isAsked(want.Key)) continue;
 			const uint64_t signature = squares.Signature(want.Key);
 			if (signature == 0) continue;
 			const size_t cost = squares.Cost ? squares.Cost(want.Key) : 1;
@@ -629,14 +671,17 @@ namespace engine::scene {
 		if (flown != nullptr) {
 			const double near = squares.Reach * squares.Reach;
 			size_t builds = 0;
+			held = std::max(held, present.size() + missing.size());
 			for (const Wanted &want : flown->Squares) {
 				if (builds >= FLOWN_BUILDS || waits >= GROUND_SQUARES_AHEAD) break;
 				const auto standing = present.find(want.Key);
 				const bool replaces = standing != present.end();
 				if (replaces ? standing->second.Chunk != ecs::NULL_ENTITY : held >= squares.Most) continue;
-				if (std::ranges::any_of(standers, [&](const auto &at) {
-						return DistanceSquared(at, want.Key, squares.Extent) <= near;
-					}))
+				if (std::ranges::any_of(
+						standers,
+						[&](const auto &at) { return DistanceSquared(at, want.Key, squares.Extent) <= near; }
+					) ||
+					isAsked(want.Key))
 					continue;
 				const uint64_t signature = squares.Signature(want.Key);
 				if (signature == 0) continue;
@@ -706,6 +751,9 @@ namespace engine::scene {
 				settled.Slack = flies ? std::min(settled.Slack, slack) : slack;
 			}
 			settled.Standing = present.size();
+			if (looks)
+				for (const auto &[key, row] : present)
+					if (row.Chunk != ecs::NULL_ENTITY) settled.Squares.push_back(key);
 			if (!store.HasResource<TerrainHeightsHeld>()) store.SetResource(TerrainHeightsHeld{});
 			store.ResourceMutable<TerrainHeightsHeld>()->Settled = std::move(settled);
 		}

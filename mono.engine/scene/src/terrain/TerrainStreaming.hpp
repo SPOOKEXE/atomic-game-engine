@@ -52,6 +52,8 @@ namespace engine::scene::detail {
 		double Slack = 0.0;
 		// How many chunks stand.
 		size_t Standing = 0;
+		// Which squares have the chunk they want, in order. Only where `GroundSquares::Loose` is.
+		std::vector<GroundSquare> Squares{};
 	};
 
 	struct GroundWanted;
@@ -98,6 +100,10 @@ namespace engine::scene::detail {
 		// @param wait  Set where these are not the last word, so that the next call has to ask again.
 		std::function<std::shared_ptr<const GroundWanted>(const std::array<double, 3> &eye, bool &wait)>
 			Flown{};
+		// The cubes that loose bodies touch, each once and in order: with `resting` all bodies,
+		// else those that move, with how far they may come in this tick. Needed with `Flown`, for
+		// when a cube of that is done may not say where a body ends up.
+		std::function<std::vector<GroundSquare>(bool resting)> Loose{};
 		// Whether the work for a cube of `Flown` is done. Needed with it.
 		std::function<bool(const GroundSquare &, uint64_t signature)> Made{};
 		// Called when a square's old chunk has gone and its new one is solid.

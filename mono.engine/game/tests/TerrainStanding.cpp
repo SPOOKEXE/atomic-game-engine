@@ -1,18 +1,28 @@
 // Somebody on smooth ground stands on it: where they appear, while it is dug and
-// built round them, when it closes over them, and when physics puts its bakes off.
+// built round them, when it closes over them, and when physics puts its bakes off. A loose
+// thing beside a lone camera does too, however busy the machine is.
 
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Tasks.hpp>
+#include <engine/physics/BodyMotion.hpp>
 #include <engine/physics/Characters.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/WorkBudget.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/planets/Planets.hpp>
+#include <engine/scene/terrain/RoundGround.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Runtime.hpp>
@@ -24,9 +34,12 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("engine.game.terrainstanding")
@@ -184,4 +197,135 @@ TEST_CASE("nobody falls through ground whose collider is being made", "[game][te
 	CHECK(world.Above(0) > -0.35f);
 	CHECK(world.Above(0) < 0.6f);
 	CHECK(world.Store.Get<scene::Transform>(world.Roots[0])->Frame.Position.Y > now.Y + 3.0f);
+}
+
+namespace {
+	// Keeps every worker busy until it is told otherwise.
+	struct Occupied {
+		Occupied() {
+			const size_t workers = parallel::Jobs::WorkerCount();
+			for (size_t worker = 0; worker < workers; ++worker)
+				(void)Scope.Start("occupied", [this] {
+					++Begun;
+					while (!Free.load())
+						std::this_thread::sleep_for(std::chrono::microseconds(200));
+				});
+			const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+			while (Begun.load() < workers && std::chrono::steady_clock::now() < end)
+				std::this_thread::yield();
+		}
+		~Occupied() {
+			Free = true;
+		}
+		std::atomic<size_t> Begun = 0;
+		std::atomic<bool> Free = false;
+		parallel::TaskScope Scope{"occupied", parallel::TaskLane::Background};
+	};
+}
+
+TEST_CASE(
+	"a loose thing beside a lone camera comes to rest in one place, however late the ground is",
+	"[game][terrain]"
+) {
+	const bool round = GENERATE(true, false);
+	INFO("round: " << round);
+	const bool idle = parallel::Jobs::WorkerCount() == 0;
+	if (idle) parallel::Jobs::Start(4);
+	constexpr float BALL = 0.5f;
+	// @param busy   For how many ticks no other thread does anything for the ground.
+	// @param leaves Whether the camera goes off for a second, so that the ground goes too.
+	const auto drop = [&](int busy, bool leaves) {
+		game::RegisterGameClasses();
+		scene::RegisterTerrainGenerator(core::Name("terrain_standing.Rolling"), Rolling);
+		ecs::Store store{"terrain-dropped"};
+		ecs::Scheduler systems;
+		const Entity workspace = scene::InstallServices(store);
+		physics::PreparePhysicsWorld(store);
+		scene::PrepareGravity(store);
+		scene::RegisterTerrainSystem(systems);
+		physics::RegisterPhysicsSystems(systems);
+		scene::RegisterGravitySystem(systems);
+		const Entity terrain = scene::TerrainInstanceOf(store);
+		auto &recipe = *store.GetMutable<scene::Terrain>(terrain);
+		recipe.ViewDistance = 128.0f;
+		store.GetMutable<scene::SmoothTerrain>(terrain)->Smooth = true;
+		if (round) {
+			scene::TerrainPlanet planet;
+			planet.Position = {100.0f, -200.0f, 300.0f};
+			planet.Radius = 3'000.0f;
+			planet.Relief = 40.0f;
+			const Entity body = store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")), "Ball");
+			store.Set(body, planet);
+			REQUIRE(store.SetParent(body, terrain));
+		} else {
+			recipe.Generator = core::Name("terrain_standing.Rolling");
+			recipe.VerticalExtent = 9.0f;
+			recipe.Enabled = true;
+		}
+		// Off the axes on a planet, so its cubes lie aslant.
+		const scene::PlanetPlace out{0.48, 0.64, -0.6}, beside{0.8, -0.6, 0.0};
+		const auto above = [&](double metres, double along) {
+			if (!round) return Vector3{float(along), Rolling(0, along, 0.0) * 9.0f + float(metres), 0.0f};
+			scene::PlanetPlace way{};
+			double length = 0.0;
+			for (size_t axis = 0; axis < 3; ++axis) {
+				way[axis] = out[axis] * 3'000.0 + beside[axis] * along;
+				length += way[axis] * way[axis];
+			}
+			length = std::sqrt(length);
+			for (double &part : way)
+				part /= length;
+			const auto ground = scene::TerrainSnapshotOf(store).Round;
+			REQUIRE(ground != nullptr);
+			const double high = 3'000.0 + ground->Bodies()[0].Land->HeightAt(way) + metres;
+			return Vector3{
+				float(100.0 + way[0] * high), float(-200.0 + way[1] * high), float(300.0 + way[2] * high)
+			};
+		};
+		const Entity eye = store.CreateInstance(ecs::Classes::Find(core::Name("Camera")), "Eye");
+		REQUIRE(store.SetParent(eye, workspace));
+		store.GetMutable<scene::Transform>(eye)->Frame = CFrame(above(12.0, 0.0));
+		store.SetResource(scene::ActiveCamera{eye});
+		std::vector<Entity> balls;
+		for (const double along : {4.0, 60.0, 110.0}) {
+			scene::PartDesc desc;
+			desc.Frame = CFrame(above(along == 60.0 ? 25.0 : 3.0, along));
+			desc.Size = Vector3{BALL * 2, BALL * 2, BALL * 2};
+			desc.Shape = scene::ShapeKind::Sphere;
+			desc.Simulated = true;
+			balls.push_back(scene::MakePart(store, desc));
+			REQUIRE(store.SetParent(balls.back(), workspace));
+		}
+		// One of them flies from cube to cube.
+		REQUIRE(physics::SetLinearVelocity(store, balls[1], Vector3{-18.0f, 0.0f, 9.0f}));
+
+		std::vector<Vector3> path;
+		{
+			auto occupied = std::make_unique<Occupied>();
+			for (int tick = 0; tick < 360; ++tick) {
+				if (tick == busy) occupied.reset();
+				if (leaves && (tick == 60 || tick == 120))
+					store.GetMutable<scene::Transform>(eye)->Frame =
+						CFrame(above(12.0, tick == 60 ? 900.0 : 0.0));
+				systems.Tick(store, 1.0f / 60.0f);
+				for (const Entity ball : balls)
+					path.push_back(store.Get<scene::Transform>(ball)->Frame.Position);
+			}
+		}
+		if (leaves) return path;
+		// None is under the ground, and each is on it.
+		const scene::TerrainSnapshot ground = scene::TerrainSnapshotOf(store);
+		for (size_t ball = 0; ball < balls.size(); ++ball) {
+			const Vector3 at = path[path.size() - balls.size() + ball];
+			INFO("ball " << ball << ", late for " << busy);
+			CHECK(std::abs(scene::TerrainDistanceAt(ground.Field(), {at.X, at.Y, at.Z}) - BALL) < 0.3f);
+		}
+		return path;
+	};
+	for (const bool leaves : {false, true}) {
+		INFO("the camera leaves: " << leaves);
+		const std::vector<Vector3> first = drop(0, leaves);
+		CHECK((drop(leaves ? 90 : 300, leaves) == first));
+	}
+	if (idle) parallel::Jobs::Stop();
 }
