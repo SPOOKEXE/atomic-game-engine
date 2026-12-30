@@ -9,7 +9,8 @@
 // captured can die before the task does.
 //
 // Tasks and `Jobs` share one set of threads, and a `Jobs` batch always goes
-// first. With no workers, or under `SetForceSerialCompute`, the thread that
+// first. Scopes of one lane take turns, a task each, and a scope's own tasks run
+// in the order they were started. With no workers, or under `SetForceSerialCompute`, the thread that
 // joins or polls a scope runs its tasks.
 //
 // @code

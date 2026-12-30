@@ -321,6 +321,48 @@ TEST_CASE("background work never holds up a tick", "[tasks]") {
 	background.Join();
 }
 
+TEST_CASE("a scope with much work never holds up another with little", "[tasks]") {
+	// One worker for background work, so what runs when is fixed.
+	Pool pool(2);
+	std::binary_semaphore started(0);
+	std::binary_semaphore release(0);
+	std::vector<int> ran;
+	{
+		TaskScope hold("hold", TaskLane::Background);
+		TaskScope much("much", TaskLane::Background);
+		TaskScope little("little", TaskLane::Background);
+		TaskScope yields("yields", TaskLane::Background);
+		hold.Start("hold", [&] {
+			started.release();
+			release.acquire();
+		});
+		started.acquire();
+		for (int index = 0; index < 500; ++index)
+			much.Start("much", [&ran, index] { ran.push_back(index); });
+		for (int index = 1000; index < 1005; ++index)
+			little.Start("little", [&ran, index] { ran.push_back(index); });
+		// One that goes back to the queue keeps its scope's turn, and takes no other's.
+		yields.Start("yields", [&ran]() -> Task<void> {
+			for (int index = 2000; index < 2005; ++index) {
+				ran.push_back(index);
+				co_await Yield();
+			}
+		});
+		release.release();
+		// Joining would run them here, beside the worker.
+		while (much.Outstanding() + little.Outstanding() + yields.Outstanding() + hold.Outstanding() != 0)
+			std::this_thread::yield();
+	}
+	REQUIRE(ran.size() == 510);
+	for (int turn = 0; turn < 5; ++turn) {
+		CHECK(ran[turn * 3] == turn);
+		CHECK(ran[turn * 3 + 1] == 1000 + turn);
+		CHECK(ran[turn * 3 + 2] == 2000 + turn);
+	}
+	for (int index = 15; index < 510; ++index)
+		CHECK(ran[index] == index - 10);
+}
+
 TEST_CASE("with no workers the thread that polls or joins does the work", "[tasks]") {
 	const auto check = [] {
 		const std::thread::id self = std::this_thread::get_id();
