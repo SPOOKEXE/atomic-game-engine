@@ -12,9 +12,10 @@ namespace engine::core {
 		constexpr size_t DELTA_SLOTS = DeltaProfile::MAXIMUM_SOURCES * 2;
 		constexpr uint32_t NO_DELTA_ROW = UINT32_MAX;
 
-		// Frames a verdict needs, and the share of them that counts as every frame.
+		// Frames a verdict needs, and how long a place that keeps running may pause. Worlds
+		// tick at 60 or 20 a second where frames may be drawn at 240.
 		constexpr uint64_t JUDGED_FRAMES = 30;
-		constexpr double EVERY_FRAME = 0.9;
+		constexpr uint32_t LONGEST_PAUSE = 15;
 		// A scan looks at this many rows a frame and finds fewer than one in twenty new.
 		constexpr double SCANNED_ROWS = 64.0;
 		constexpr double SCANNED_CHANGED = 0.05;
@@ -44,6 +45,8 @@ namespace engine::core {
 			uint64_t Hash = 0;
 			DeltaCount Total;
 			uint32_t Streak = 0;
+			uint32_t Gap = 0;
+			uint32_t LongestGap = 0;
 			uint64_t ActiveFrames = 0;
 			uint64_t ChangedFrames = 0;
 
@@ -123,6 +126,10 @@ namespace engine::core {
 			return slot;
 		}
 
+		uint32_t Narrow(uint64_t value) {
+			return static_cast<uint32_t>(std::min<uint64_t>(value, UINT32_MAX));
+		}
+
 		// The row of `name`, added on first sight. Once the table is full the rest
 		// share the overflow row, which the last row is held back for.
 		uint32_t DeltaRowFor(DeltaState &state, std::string_view name) {
@@ -137,6 +144,7 @@ namespace engine::core {
 			if (state.Slots[slot] != NO_DELTA_ROW) return state.Slots[slot];
 			const uint32_t index = state.Used++;
 			ClosedRow &row = state.Rows[index];
+			row.Gap = row.LongestGap = Narrow(state.ClosedFrames);
 			std::memcpy(row.Name.data(), name.data(), name.size());
 			row.NameLength = static_cast<uint8_t>(name.size());
 			row.Hash = hash;
@@ -175,7 +183,7 @@ namespace engine::core {
 				OpenRows[index].HasRows.store(false, std::memory_order_relaxed);
 				ClosedRow &row = state.Rows[index];
 				row.Total = {};
-				row.Streak = 0;
+				row.Streak = row.Gap = row.LongestGap = 0;
 				row.ActiveFrames = 0;
 				row.ChangedFrames = 0;
 			}
@@ -183,10 +191,6 @@ namespace engine::core {
 			state.HistoryNext = 0;
 			state.HistoryCount = 0;
 			state.ClosedFrames = 0;
-		}
-
-		uint32_t Narrow(uint64_t value) {
-			return static_cast<uint32_t>(std::min<uint64_t>(value, UINT32_MAX));
 		}
 
 		double PerFrame(uint64_t total, uint64_t frames) {
@@ -215,25 +219,23 @@ namespace engine::core {
 	std::string_view DescribeDeltaVerdict(DeltaVerdict verdict) {
 		switch (verdict) {
 		case DeltaVerdict::Unchanged:
-			return "Runs in nearly every frame and found nothing new. Compare a revision first and skip it.";
+			return "Keeps running and found nothing new. Compare a revision first and skip it.";
 		case DeltaVerdict::Scan:
 			return "Looks at many rows for the few that changed. Walk a list of what changed.";
 		case DeltaVerdict::Split:
 			return "Runs many times a frame over a few rows each. Gather them, over all worlds, into one "
 				   "call.";
 		case DeltaVerdict::Always:
-			return "Runs in nearly every frame and does not say how much was new. Count its rows, or skip it "
-				   "when nothing changed.";
+			return "Keeps running and does not say how much was new. Count its rows, or skip it when nothing "
+				   "changed.";
 		default:
 			return {};
 		}
 	}
 
 	DeltaVerdict JudgeDelta(const DeltaSource &source, uint64_t closedFrames) {
-		if (closedFrames < JUDGED_FRAMES || source.ActiveFrames == 0) return DeltaVerdict::None;
-		const double active = PerFrame(source.ActiveFrames, closedFrames);
-		// What runs now and then answers a change, whatever it looks at.
-		if (active < EVERY_FRAME) return DeltaVerdict::None;
+		if (closedFrames < JUDGED_FRAMES || source.ActiveFrames == 0 || source.LongestGap > LONGEST_PAUSE)
+			return DeltaVerdict::None;
 		const double hits = PerFrame(source.Total.Hits, source.ActiveFrames);
 		if (!source.HasRows) return hits >= SPLIT_HITS ? DeltaVerdict::Split : DeltaVerdict::Always;
 		const double visited = PerFrame(source.Total.Visited, source.ActiveFrames);
@@ -293,6 +295,8 @@ namespace engine::core {
 			const DeltaCount open = TakeOpen(index);
 			ClosedRow &row = state.Rows[index];
 			row.Streak = open.Hits > 0 ? row.Streak + 1 : 0;
+			row.Gap = open.Hits > 0 ? 0 : row.Gap + 1;
+			row.LongestGap = std::max(row.LongestGap, row.Gap);
 			row.ActiveFrames += open.Hits > 0 ? 1 : 0;
 			row.ChangedFrames += open.Changed > 0 ? 1 : 0;
 			row.Total += open;
@@ -341,6 +345,7 @@ namespace engine::core {
 			source.Shown = shown(index);
 			source.Total = row.Total;
 			source.Streak = row.Streak;
+			source.LongestGap = row.LongestGap;
 			source.ActiveFrames = row.ActiveFrames;
 			source.ChangedFrames = row.ChangedFrames;
 			source.HasRows = OpenRows[index].HasRows.load(std::memory_order_relaxed);

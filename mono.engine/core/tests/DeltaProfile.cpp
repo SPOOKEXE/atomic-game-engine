@@ -43,6 +43,7 @@ namespace {
 		"verdict.always",
 		"verdict.split",
 		"verdict.answer",
+		"verdict.tick",
 	};
 
 	// Counting on for one test, from nothing, and off after it.
@@ -161,8 +162,9 @@ TEST_CASE("verdicts tell waste from work that answers a change", "[deltaprofile]
 		ENGINE_DELTA("test.verdict.always");
 		for (int world = 0; world < 12; world++)
 			ENGINE_DELTA_ROWS("test.verdict.split", 2, 2);
-		// Answers a change every fourth frame, and then looks at everything.
-		if (frame % 4 == 0) ENGINE_DELTA_ROWS("test.verdict.answer", 5000, 1);
+		// A world that ticks once in four frames, and an answer to a rare change.
+		if (frame % 4 == 0) ENGINE_DELTA_ROWS("test.verdict.tick", 9, 0);
+		if (frame % 40 == 0) ENGINE_DELTA_ROWS("test.verdict.answer", 5000, 1);
 		DeltaProfile::EndFrame();
 		if (frame == 5) {
 			DeltaProfile::Read(sample);
@@ -176,6 +178,8 @@ TEST_CASE("verdicts tell waste from work that answers a change", "[deltaprofile]
 	CHECK(VerdictOf(sample, "test.verdict.nothing") == DeltaVerdict::None);
 	CHECK(VerdictOf(sample, "test.verdict.always") == DeltaVerdict::Always);
 	CHECK(VerdictOf(sample, "test.verdict.split") == DeltaVerdict::Split);
+	CHECK(VerdictOf(sample, "test.verdict.tick") == DeltaVerdict::Unchanged);
+	CHECK(SourceNamed(sample, "test.verdict.tick")->LongestGap == 3);
 	CHECK(VerdictOf(sample, "test.verdict.answer") == DeltaVerdict::None);
 	for (size_t index = 1; index < static_cast<size_t>(DeltaVerdict::Count); index++) {
 		CHECK_FALSE(DescribeDeltaVerdict(static_cast<DeltaVerdict>(index)).empty());
@@ -204,6 +208,7 @@ TEST_CASE("dots make a tree that adds places up", "[deltaprofile]") {
 		source.Shown = shown;
 		source.Total = {shown.Hits * active, shown.Visited * active, shown.Changed * active};
 		source.ActiveFrames = active;
+		source.LongestGap = active == 100 ? 0 : 50;
 		source.HasRows = shown.Visited > 0;
 		sample.Sources.push_back(source);
 	};

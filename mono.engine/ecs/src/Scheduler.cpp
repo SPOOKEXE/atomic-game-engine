@@ -1,4 +1,5 @@
 #include <engine/core/Clock.hpp>
+#include <engine/core/CoreWait.hpp>
 #include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
@@ -24,19 +25,31 @@ namespace engine::ecs {
 		// tick after tick, is what the profiler is for.
 		class SystemUpdates {
 		  public:
-			explicit SystemUpdates(const Store &store)
-				: Watched(store), Counting(core::DeltaProfile::IsEnabled()), Seen(Counting ? Writes() : 0) {}
+			explicit SystemUpdates(const Store &store) : Watched(store) {
+				if (!core::DeltaProfile::IsEnabled()) return;
+				Counting = true;
+				Seen = Writes();
+				Waited = core::CoreWaitNanoseconds();
+			}
 
 			void Ran(std::string_view system, uint64_t nanoseconds) {
 				if (!Counting) return;
 				const uint64_t writes = Writes();
 				const bool wrote = writes != std::exchange(Seen, writes);
-				if (wrote || nanoseconds >= A_LOOK_NANOSECONDS)
-					core::DeltaProfile::Record("system", system, 1, wrote ? 1 : 0);
+				if (!wrote && !Worked(nanoseconds)) return;
+				core::DeltaProfile::Record("system", system, 1, wrote ? 1 : 0);
 			}
 
 		  private:
 			static constexpr uint64_t A_LOOK_NANOSECONDS = 20'000;
+
+			// Asks for the time without a core only where it decides something, so what
+			// short systems lost before is taken off here as well.
+			bool Worked(uint64_t nanoseconds) {
+				if (nanoseconds < A_LOOK_NANOSECONDS) return false;
+				const uint64_t waited = core::CoreWaitNanoseconds();
+				return nanoseconds >= A_LOOK_NANOSECONDS + (waited - std::exchange(Waited, waited));
+			}
 
 			// Moves with every write the store can see. A pointer that escaped may write
 			// unseen, so a system can do more than this says and never less.
@@ -49,8 +62,9 @@ namespace engine::ecs {
 			}
 
 			const Store &Watched;
-			bool Counting;
-			uint64_t Seen;
+			bool Counting = false;
+			uint64_t Seen = 0;
+			uint64_t Waited = 0;
 		};
 	}
 

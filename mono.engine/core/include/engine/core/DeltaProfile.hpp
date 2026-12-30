@@ -57,13 +57,13 @@ namespace engine::core {
 	// Why a place is worth a look.
 	enum class DeltaVerdict : uint8_t {
 		None,
-		// Runs in nearly every frame and never found anything new.
+		// Keeps running and never found anything new.
 		Unchanged,
 		// Looks at many rows for the few that changed.
 		Scan,
 		// Runs many times a frame, over a few rows each time.
 		Split,
-		// Runs in nearly every frame and does not say how much was new.
+		// Keeps running and does not say how much was new.
 		Always,
 		Count,
 	};
@@ -83,6 +83,9 @@ namespace engine::core {
 		DeltaCount Total;
 		// Closed frames in a row, ending with the newest, in which it ran.
 		uint32_t Streak = 0;
+		// The most closed frames in a row in which it did not run, those before its first
+		// and after its last included. A tick of a world leaves some between its own.
+		uint32_t LongestGap = 0;
 		// Closed frames in which it ran.
 		uint64_t ActiveFrames = 0;
 		// Closed frames in which something was new to it.
@@ -91,7 +94,8 @@ namespace engine::core {
 		bool HasRows = false;
 	};
 
-	// Judges a place by its figures since the last reset.
+	// Judges a place by its figures since the last reset. Only one that keeps running is
+	// suspect: what runs now and then answers a change, whatever it looks at.
 	//
 	// @param closedFrames The frames they cover. Too few of them give `None`.
 	DeltaVerdict JudgeDelta(const DeltaSource &source, uint64_t closedFrames);
