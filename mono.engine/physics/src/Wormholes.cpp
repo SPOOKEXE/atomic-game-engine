@@ -1,5 +1,6 @@
 // See `engine/physics/Wormholes.hpp`.
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/physics/Clock.hpp>
@@ -1075,6 +1076,7 @@ namespace engine::physics {
 		});
 		if (store.AdoptOnly()) AdoptRidings(store, pairs);
 
+		if (!pairs.empty()) ENGINE_DELTA_ROWS("physics.wormholes.pairs", pairs.size(), mouthsMoved ? 1 : 0);
 		// Existing body riders: one tick along the surface.
 		std::vector<ecs::Entity> bodies;
 		std::vector<ecs::Entity> owned;
@@ -1146,22 +1148,44 @@ namespace engine::physics {
 			SyncRidings(store);
 			return bodies.size() + owned.size();
 		}
+		// Which mouths a part may be near is asked of every part there is, so a sphere round
+		// each mouth, a little too large, answers for nearly all of them.
+		struct Near {
+			const Pair *Of = nullptr;
+			MouthSide Side = MouthSide::A;
+			Vector3 Centre;
+			double Reach = 0.0;
+			float LooseSquared = 0.0f;
+		};
+		std::vector<Near> mouths;
+		mouths.reserve(pairs.size() * 2);
+		for (const Pair &pair : pairs) {
+			const double reach = 2.0 * wormhole::LensBound(pair.Shape, pair.State.LensRadius);
+			const auto loose = static_cast<float>(reach * 1.01 + 0.01);
+			for (const MouthSide side : {MouthSide::A, MouthSide::B})
+				mouths.push_back({&pair, side, FrameOf(pair, side).Position, reach, loose * loose});
+		}
 		std::vector<ecs::Entity> watch;
-		store.Each<const scene::Transform>([&](ecs::Entity entity, const scene::Transform &placed) {
-			if (store.Has<scene::Simulated>(entity) || store.Has<scene::WormholeTraveller>(entity) ||
-				store.Has<scene::Wormhole>(entity) || store.Has<scene::WormholeFramePiece>(entity) ||
-				store.Has<scene::Camera>(entity) || store.Has<scene::CharacterLimb>(entity) ||
-				store.Has<scene::WormholeRider>(entity))
+		auto unwatched = store.Query<const scene::Transform>()
+							 .Without<
+								 scene::Simulated,
+								 scene::WormholeTraveller,
+								 scene::Wormhole,
+								 scene::WormholeFramePiece,
+								 scene::Camera,
+								 scene::CharacterLimb,
+								 scene::WormholeRider>();
+		unwatched.Each([&](ecs::Entity entity, const scene::Transform &placed) {
+			for (const Near &mouth : mouths) {
+				const Vector3 apart = placed.Frame.Position - mouth.Centre;
+				if (!(apart.Dot(apart) <= mouth.LooseSquared)) continue;
+				if (!(PointToChart(*mouth.Of, mouth.Side, placed.Frame.Position).Length() < mouth.Reach))
+					continue;
+				watch.push_back(entity);
 				return;
-			for (const Pair &pair : pairs) {
-				const double reach = 2.0 * wormhole::LensBound(pair.Shape, pair.State.LensRadius);
-				for (const MouthSide side : {MouthSide::A, MouthSide::B})
-					if (PointToChart(pair, side, placed.Frame.Position).Length() < reach) {
-						watch.push_back(entity);
-						return;
-					}
 			}
 		});
+		ENGINE_DELTA_ROWS("physics.wormholes.watch", unwatched.Count(), watch.size());
 		for (const ecs::Entity entity : watch) {
 			const CFrame frame = store.Get<scene::Transform>(entity)->Frame;
 			store.Set(entity, scene::WormholeTraveller{frame, frame, CFrame{}, true});
@@ -1174,13 +1198,23 @@ namespace engine::physics {
 			CFrame To;
 		};
 		std::vector<Candidate> moved;
-		store.Each<const scene::Transform, const scene::PreviousTransform>(
-			[&](ecs::Entity entity, const scene::Transform &now, const scene::PreviousTransform &before) {
+		store
+			.Query<const scene::Transform, const scene::PreviousTransform>()
+			.With<scene::Motion, scene::Simulated>()
+			.Without<
+				scene::WormholeRider,
+				scene::WormholeTraveller,
+				scene::Wormhole,
+				scene::WormholeFramePiece,
+				scene::Camera,
+				scene::CharacterLimb>()
+			.Each([&](ecs::Entity entity,
+					  const scene::Transform &now,
+					  const scene::PreviousTransform &before) {
 				// A body at rest can still be swept up by a moving mouth.
 				if (!mouthsMoved && SameFrame(now.Frame, before.Frame)) return;
 				moved.push_back({entity, before.Frame, now.Frame});
-			}
-		);
+			});
 		const PhysicsWorld *physics =
 			HasPhysicsWorld(store) ? PhysicsWorldOfRoot(store, ecs::NULL_ENTITY) : nullptr;
 		const std::span<const PathTurn> turns =

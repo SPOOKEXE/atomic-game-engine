@@ -34,6 +34,7 @@
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
+#include <engine/testing/CountedWork.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/wormhole/Traverse.hpp>
 
@@ -405,6 +406,27 @@ TEST_CASE("A character stopped at w = 0 turns round, and walks through after", "
 	throat.Run(2.0);
 	CHECK(throat.At(body).X > 50.0f);
 	CHECK(throat.Count(WormholeCrossingKind::Commit) == 1);
+}
+
+TEST_CASE("Only parts that may enter a mouth are watched for one", "[physics][wormhole]") {
+	Throat throat(SHAPES[2], 60);
+	for (int index = 0; index < 20; ++index)
+		(void)throat.Ball({0.0f, 20.0f + float(index), 0.0f}, {});
+	engine::scene::PartDesc desc;
+	desc.Frame = CFrame{Vector3{0.0f, 0.0f, -20.0f}};
+	desc.Size = Vector3{0.1f, 0.1f, 0.1f};
+	const Entity part = engine::scene::MakePart(throat.World, desc);
+	throat.Tick(2);
+	// The balls and the pieces of the mouths' own frames are no parts an owner moves.
+	const auto far = engine::testing::CountWork([&] { throat.Tick(); });
+	CHECK(far["physics.wormholes.watch"].Visited == 1);
+	CHECK(far["physics.wormholes.watch"].Changed == 0);
+	CHECK_FALSE(throat.World.Has<engine::scene::WormholeTraveller>(part));
+
+	throat.World.Set(part, engine::scene::Transform{CFrame{Vector3{0.0f, 0.0f, -0.4f}}});
+	const auto near = engine::testing::CountWork([&] { throat.Tick(); });
+	CHECK(near["physics.wormholes.watch"].Changed == 1);
+	CHECK(throat.World.Has<engine::scene::WormholeTraveller>(part));
 }
 
 TEST_CASE("A part a script moves passes through and keeps moving smoothly", "[physics][wormhole]") {
