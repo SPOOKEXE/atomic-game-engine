@@ -82,18 +82,16 @@ def recoloured(path, tint, contrast=1.0, grey=1.0, size=1024):
 
 
 def emblem(size=512, ink=(214, 176, 92)):
-    """The sign of the band: a cog that is a sun, with a sword before it."""
+    """The sign of the band: an atom of three rings with a sword through it."""
     image = Image.new("RGBA", (size * 2, size * 2), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
     middle = size
-    at = lambda radius, turn: (middle + radius * np.sin(turn), middle - radius * np.cos(turn))
-    for tooth in range(12):
-        turn = tooth * np.pi / 6
-        long_ = 0.93 if tooth % 2 == 0 else 0.8
-        draw.polygon([at(size * 0.62, turn - 0.17), at(size * long_, turn - 0.04), at(size * long_, turn + 0.04), at(size * 0.62, turn + 0.17)], fill=ink)
-    draw.ellipse([middle - size * .66, middle - size * .66, middle + size * .66, middle + size * .66], fill=ink)
-    draw.ellipse([middle - size * .52, middle - size * .52, middle + size * .52, middle + size * .52], fill=(0, 0, 0, 0))
-    blade = size * 0.085
+    ring = np.linspace(0, 2 * np.pi, 160)
+    for turn in (np.pi / 2, np.pi / 2 + np.pi / 3, np.pi / 2 - np.pi / 3):
+        x, y = np.cos(ring) * size * .84, np.sin(ring) * size * .31
+        line = np.stack([middle + x * np.cos(turn) - y * np.sin(turn), middle + x * np.sin(turn) + y * np.cos(turn)], 1)
+        draw.line([tuple(point) for point in line], fill=ink, width=int(size * .075), joint="curve")
+    blade = size * 0.07
     draw.polygon([(middle - blade, middle - size * .5), (middle, middle - size * .98), (middle + blade, middle - size * .5), (middle + blade * .8, middle + size * .42), (middle - blade * .8, middle + size * .42)], fill=ink)
     draw.rounded_rectangle([middle - size * .34, middle + size * .38, middle + size * .34, middle + size * .48], 18, fill=ink)
     draw.rectangle([middle - size * .05, middle + size * .46, middle + size * .05, middle + size * .74], fill=ink)

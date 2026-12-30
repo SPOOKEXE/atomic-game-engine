@@ -104,17 +104,29 @@ Shaders.Wall = [[
 #pragma parameter float Glow = 1.0
 #pragma parameter float Aspect = 3.0
 #include "engine/look"
-mat2 Spin(float a) { return mat2(cos(a), -sin(a), sin(a), cos(a)); }
-// The sign of the band: a cog of eight teeth about a sword and a small core.
-float Sign(vec2 p, float turn) {
-	vec2 q = Spin(turn) * p;
-	float r = length(q), a = atan(q.y, q.x);
-	float tooth = smoothstep(-0.25, 0.25, cos(a * 8.0) - 0.2);
-	float ring = smoothstep(0.012, 0.0, abs(r - 0.70) - 0.085 - 0.09 * tooth * step(0.70, r));
-	float sword = smoothstep(0.012, 0.0, abs(p.x) - 0.055 * smoothstep(-1.02, -0.72, p.y)) * step(abs(p.y + 0.02), 1.0);
-	float guard = smoothstep(0.012, 0.0, abs(p.y - 0.52) - 0.05) * step(abs(p.x), 0.34);
-	float core = smoothstep(0.012, 0.0, abs(r - 0.27) - 0.04);
-	return clamp(max(max(ring, core), max(sword, guard)), 0.0, 1.0);
+// The sign of the band: an atom of three rings with a sword through it.
+float Ring(vec2 p, float a) {
+	vec2 q = vec2(p.x * cos(a) + p.y * sin(a), p.y * cos(a) - p.x * sin(a));
+	float e = length(q / vec2(0.90, 0.33));
+	return abs(e - 1.0) * e / length(q / vec2(0.81, 0.1089));
+}
+float Sign(vec2 p) {
+	float rings = min(Ring(p, 1.5708), min(Ring(p, 2.618), Ring(p, 0.5236)));
+	float line = smoothstep(0.045, 0.033, rings);
+	float blade = smoothstep(0.010, 0.0, abs(p.x) - 0.050 * smoothstep(1.06, 0.80, p.y)) * step(-0.62, p.y) * step(p.y, 1.06);
+	float guard = smoothstep(0.012, 0.0, max(abs(p.y + 0.50) - 0.042, abs(p.x) - 0.30));
+	float grip = smoothstep(0.012, 0.0, max(abs(p.y + 0.72) - 0.22, abs(p.x) - 0.034)) + smoothstep(0.012, 0.0, length(p + vec2(0.0, 0.97)) - 0.07);
+	return clamp(line + blade + guard + grip, 0.0, 1.0);
+}
+// Six small lights that run along the rings.
+float Runs(vec2 p, float beat) {
+	float sum = 0.0;
+	for (int k = 0; k < 6; ++k) {
+		float a = 0.5236 + 1.0472 * float(k % 3), t = beat * 0.7854 * (k < 3 ? 1.0 : -1.0) + float(k) * 1.9;
+		vec2 q = vec2(cos(t) * 0.90, sin(t) * 0.33);
+		sum += exp(-length(p - vec2(q.x * cos(a) - q.y * sin(a), q.x * sin(a) + q.y * cos(a))) * 26.0);
+	}
+	return sum;
 }
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec2 uv = i.MeshUV;
@@ -130,10 +142,11 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float s = Scene;
 	if (s < 0.5) {            // the watch: a red dusk and the sign that comes out of it
 		c = vec3(0.45, 0.03, 0.01) * smoothstep(0.75, 0.0, uv.y) * (0.5 + warp);
-		c += vec3(1.0, 0.25, 0.05) * Sign(p * 1.25, Beat * 0.02) * smoothstep(0.35, 0.65, warp + 0.35 * level);
+		c += vec3(1.0, 0.25, 0.05) * Sign(p * 1.18) * smoothstep(0.35, 0.65, warp + 0.35 * level);
 	} else if (s < 1.5) {     // the fanfare and the solos: the sign before fire
 		c = flames * 0.8;
-		c = mix(c, vec3(1.0, 0.82, 0.5) * (0.8 + 1.2 * kick), Sign(p * (1.18 - 0.05 * kick), Beat * 0.0982));
+		c = mix(c, vec3(1.0, 0.72, 0.36) * (0.8 + 1.2 * kick), Sign(p * (1.16 - 0.05 * kick)));
+		c += vec3(1.0, 0.85, 0.6) * Runs(p * 1.16, Beat) * 2.5;
 	} else if (s < 2.5) {     // the verse: rain over a black ridge with one lantern
 		float ridge = 0.20 + 0.10 * LookNoise(vec3(p.x * 1.1, 3.0, 0.0)) + 0.03 * LookNoise(vec3(p.x * 6.0, 1.0, 0.0));
 		c = mix(vec3(0.02, 0.05, 0.12), vec3(0.20, 0.10, 0.05), exp(-uv.y * 3.0)) * (0.5 + warp);
@@ -145,13 +158,20 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float column = floor((p.x + Aspect) * 4.0);
 		float high = fract(sin(column * 12.99) * 4375.5) * 0.45 + 0.55 * fract(Beat * 0.03125 + 0.01) + 0.25 * kick;
 		c = flames * step(uv.y, high) * 1.4 + vec3(1.0, 0.7, 0.3) * smoothstep(0.02, 0.0, abs(uv.y - high)) * snare;
-	} else if (s < 4.5) {     // the chorus: a rising sun
-		vec2 d = p - vec2(0.0, -0.35);
-		float a = atan(d.y, d.x), r = length(d);
-		float ray = smoothstep(-0.06, 0.06, sin(a * 12.0 + Beat * 0.1963));
-		c = mix(vec3(0.55, 0.05, 0.01), vec3(1.0, 0.55, 0.10), ray) * (0.55 + 0.6 * kick) * smoothstep(2.6, 0.3, r);
-		c = mix(c, vec3(1.0, 0.86, 0.55) * 1.6, smoothstep(0.62, 0.60, r));
-		c = mix(c, vec3(0.30, 0.02, 0.0), Sign(d * 1.9, -Beat * 0.049) * smoothstep(0.62, 0.60, r));
+	} else if (s < 4.5) {     // the chorus: the sign with fire going out from it
+		// Rings of fire run outward on every beat behind the sign, and sparks fly before them.
+		float r = length(p * vec2(0.62, 1.0)) + (warp - 0.5) * 0.35;
+		float wave = 0.0;
+		for (int k = 0; k < 3; ++k) {
+			float age = fract(Beat * 0.5) + float(k);
+			float far = age * 0.95;
+			wave += exp(-pow((r - far) / 0.11, 2.0)) * exp(-age * 0.75);
+		}
+		c = vec3(1.0, 0.24, 0.02) * wave * (0.55 + fire) * 1.3 + vec3(1.0, 0.62, 0.2) * pow(wave * fire * 1.5, 2.0);
+		c += flames * smoothstep(0.75, 0.0, uv.y) * 0.8;
+		c += vec3(0.20, 0.02, 0.0) * (0.4 + warp);
+		c = mix(c, vec3(1.0, 0.74, 0.38) * (0.9 + 1.1 * snare), Sign(p * (1.14 - 0.05 * kick)));
+		c += vec3(1.0, 0.9, 0.7) * Runs(p * 1.14, Beat * 2.0) * 3.0;
 	} else {                  // lights: a night sky with sparks going up
 		c = vec3(0.01, 0.02, 0.07) * (0.6 + warp);
 		vec2 g = vec2(p.x * 9.0, p.y * 9.0 - i.Time * 0.8), f = fract(g) - 0.5;
@@ -172,23 +192,29 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 Shaders.Banner = [[
 #include "engine/look"
 #pragma parameter float Aspect = 0.3
+// The sign of the band: an atom of three rings with a sword through it.
+float Ring(vec2 p, float a) {
+	vec2 q = vec2(p.x * cos(a) + p.y * sin(a), p.y * cos(a) - p.x * sin(a));
+	float e = length(q / vec2(0.90, 0.33));
+	return abs(e - 1.0) * e / length(q / vec2(0.81, 0.1089));
+}
 float Sign(vec2 p) {
-	float r = length(p), a = atan(p.y, p.x);
-	float tooth = smoothstep(-0.25, 0.25, cos(a * 8.0) - 0.2);
-	float ring = step(abs(r - 0.70), 0.085 + 0.09 * tooth * step(0.70, r));
-	float sword = step(abs(p.x), 0.055) * step(abs(p.y + 0.02), 1.0);
-	float guard = step(abs(p.y - 0.52), 0.05) * step(abs(p.x), 0.34);
-	return clamp(max(max(ring, step(abs(r - 0.27), 0.04)), max(sword, guard)), 0.0, 1.0);
+	float rings = min(Ring(p, 1.5708), min(Ring(p, 2.618), Ring(p, 0.5236)));
+	float line = smoothstep(0.045, 0.033, rings);
+	float blade = smoothstep(0.010, 0.0, abs(p.x) - 0.050 * smoothstep(1.06, 0.80, p.y)) * step(-0.62, p.y) * step(p.y, 1.06);
+	float guard = smoothstep(0.012, 0.0, max(abs(p.y + 0.50) - 0.042, abs(p.x) - 0.30));
+	float grip = smoothstep(0.012, 0.0, max(abs(p.y + 0.72) - 0.22, abs(p.x) - 0.034)) + smoothstep(0.012, 0.0, length(p + vec2(0.0, 0.97)) - 0.07);
+	return clamp(line + blade + guard + grip, 0.0, 1.0);
 }
 void Vertex(inout VertexInput v) {
 	float loose = 1.0 - v.UV.y;
 	v.Position.z += loose * 0.16 * sin(v.Time * 1.3 + v.UV.y * 5.0 + v.Origin.x) + 0.05 * loose * sin(v.Time * 3.1 + v.UV.x * 6.0);
 }
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
-	vec2 p = (i.MeshUV - vec2(0.5, 0.62)) * vec2(1.0, 1.0 / Aspect) * 2.5;
+	vec2 p = (i.MeshUV - vec2(0.5, 0.62)) * vec2(1.0, 1.0 / Aspect) * 2.6;
 	float fold = 0.8 + 0.2 * sin(i.MeshUV.x * 24.0 + LookNoise(i.WorldPosition) * 4.0);
 	float edge = step(0.45, abs(i.MeshUV.x - 0.5)) * step(abs(i.MeshUV.x - 0.5), 0.475);
-	o.Albedo = mix(vec3(0.11, 0.008, 0.006), vec3(0.62, 0.42, 0.14), max(Sign(p), edge)) * fold;
+	o.Albedo = mix(vec3(0.016, 0.015, 0.014), vec3(0.62, 0.40, 0.13), max(Sign(p), edge)) * fold;
 	o.Roughness = 0.9;
 	o.Emissive = o.Albedo * 0.10;
 }

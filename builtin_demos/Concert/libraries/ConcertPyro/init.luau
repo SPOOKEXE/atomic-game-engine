@@ -212,7 +212,7 @@ function Pyro.Step(clock: number, _: CFrame, _: Sheet.Now)
 	local whole = 0
 	for name, lamp in lamps do
 		local value = math.min(bright[name], 9) * flicker
-		lamp.Light.Brightness = value * (if name == "Far" then 5 else 3.2)
+		lamp.Light.Brightness = value * (if name == "Far" then 26 else 18)
 		lamp.Light.Enabled = value > 0.01
 		whole += value
 	end

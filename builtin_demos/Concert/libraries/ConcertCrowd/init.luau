@@ -218,8 +218,8 @@ function Crowd.Step(clock: number, eye: CFrame, now: Sheet.Now)
 	end
 	material:SetMaterialParameter("Move", Rect.new(now.Beat, mood.Jump, mood.Bang, clap))
 	local colour = Lights.Colour
-	material:SetMaterialParameter("Stage", Rect.new(colour.R, colour.G, colour.B, Lights.Strength * 0.55))
-	material:SetMaterialParameter("Fire", math.min(Pyro.Glow * 0.13, 2.2) + Pyro.Flash)
+	material:SetMaterialParameter("Stage", Rect.new(colour.R, colour.G, colour.B, Lights.Strength * 0.4))
+	material:SetMaterialParameter("Fire", math.min(Pyro.Glow * 0.08, 1.4) + Pyro.Flash)
 	material:SetMaterialParameter("Arms", Rect.new(mood.Arm, mood.Both, mood.Lights, mood.Sway))
 end
 

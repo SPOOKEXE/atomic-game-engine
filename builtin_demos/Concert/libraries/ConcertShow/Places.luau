@@ -12,7 +12,7 @@ Places.Rail = 3.6 -- the crowd's barrier
 
 -- The tank that the drums stand on, and the two walls of sandbags beside it for the choir.
 Places.Tank = Vector3.new(0, Places.Deck, -8.6)
-Places.Drums = Vector3.new(0, Places.Deck + 2.35, -8.9)
+Places.Drums = Vector3.new(0, Places.Deck + 2.35, -9.75)
 Places.Choir = 1.5 -- how high the choir stands over the deck
 
 export type Row = { Vector3 }

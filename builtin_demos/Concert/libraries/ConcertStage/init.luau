@@ -318,9 +318,9 @@ function Stage.Build(stage: Types.Stage)
 	local metal = Mesh.Part("TankMetal", Tank.Metal(), looks.Metal, at, root)
 	metal.Color = Color3.new(0.17, 0.155, 0.14)
 
-	screen("Wall", CFrame.new(0, DECK + 6.3, -14.6), 27, 8.4, 1.5)
+	screen("Wall", CFrame.new(0, DECK + 6.3, -14.6), 27, 8.4, 0.55)
 	for side = -1, 1, 2 do
-		screen("SideWall", CFrame.new(side * 27.2, 9.4, -2.6) * CFrame.Angles(0, math.rad(side * -9), 0), 8.6, 4.9, 1.2)
+		screen("SideWall", CFrame.new(side * 27.2, 9.4, -2.6) * CFrame.Angles(0, math.rad(side * -9), 0), 8.6, 4.9, 0.45)
 		local b = Mesh.New()
 		local rows, columns = 24, 8
 		for row = 0, rows do

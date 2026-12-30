@@ -38,7 +38,7 @@ void Vertex(inout VertexInput v) {
 	v.Normal = normalize(Eye.xyz - at);
 	// Seen along its length a beam is longer in the haze than from the side.
 	float side = length(cross(along, normalize(Eye.xyz - at)));
-	v.Attribute[1] = vec4(v.Value, far, wide, 1.0 / max(side, 0.22));
+	v.Attribute[1] = vec4(v.Value, far, wide, 1.0 / max(side, 0.45));
 }
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float x = (i.MeshUV.x - 0.5) * 2.0;
@@ -47,7 +47,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float smoke = 0.55 + 0.9 * LookFbm(i.WorldPosition * 0.33 + vec3(i.Time * 0.12, -i.Time * 0.05, i.Time * 0.08));
 	float fall = 1.0 / (1.0 + far * 0.16) * smoothstep(46.0, 24.0, far) * smoothstep(0.0, 0.25, far);
 	float air = smoothstep(0.0, 1.6, distance(i.WorldPosition, Eye.xyz));
-	Adds(o, i.Tint.rgb * i.Attributes[1].x * max(body, 0.0) * fall * smoke * i.Attributes[1].w * air * Haze * 1.5);
+	Adds(o, i.Tint.rgb * i.Attributes[1].x * max(body, 0.0) * fall * smoke * i.Attributes[1].w * air * Haze * 0.62);
 }
 ]]
 
@@ -92,8 +92,8 @@ local beamMaterial: Material
 type Wash = { Light: SpotLight, Holder: BasePart, Base: number }
 local washes: { [string]: Wash } = {}
 
-local AMBER, GOLD, RED, WHITE = Color3.new(1, 0.42, 0.08), Color3.new(1, 0.62, 0.2), Color3.new(1, 0.09, 0.03), Color3.new(1, 0.88, 0.72)
-local BLUE, ICE, VIOLET = Color3.new(0.10, 0.28, 1), Color3.new(0.55, 0.78, 1), Color3.new(0.45, 0.16, 1)
+local AMBER, GOLD, RED, WHITE = Color3.new(1, 0.27, 0.03), Color3.new(1, 0.46, 0.08), Color3.new(1, 0.04, 0.015), Color3.new(1, 0.80, 0.55)
+local BLUE, ICE, VIOLET = Color3.new(0.04, 0.16, 1), Color3.new(0.40, 0.68, 1), Color3.new(0.32, 0.07, 1)
 
 local function hang(group: string, count: number, from: Vector3, to: Vector3, down: boolean)
 	for index = 1, count do
@@ -186,12 +186,12 @@ function Lights.Build(stage: Types.Stage)
 	boxes:Show()
 
 	local root = stage.Root
-	wash("Spot", Vector3.new(0, 19, 30), Vector3.new(0, deck + 1.2, -2.1), 9, 60, 60, true, root)
-	wash("KeyLeft", Vector3.new(-13, roof, 7), Vector3.new(-5, deck, -4), 62, 34, 30, true, root)
-	wash("KeyRight", Vector3.new(13, roof, 7), Vector3.new(5, deck, -4), 62, 34, 30, true, root)
-	wash("BackLeft", Vector3.new(-9, roof - 1, -12.5), Vector3.new(-5, deck, -2), 74, 30, 34, false, root)
-	wash("BackRight", Vector3.new(9, roof - 1, -12.5), Vector3.new(5, deck, -2), 74, 30, 34, false, root)
-	wash("Drums", Vector3.new(0, roof - 1, -4.6), Vector3.new(0, deck + 2.4, -9), 48, 20, 16, false, root)
+	wash("Spot", Vector3.new(0, 19, 30), Vector3.new(0, deck + 1.2, -2.1), 9, 60, 900, true, root)
+	wash("KeyLeft", Vector3.new(-13, roof, 7), Vector3.new(-5, deck, -4), 62, 34, 210, true, root)
+	wash("KeyRight", Vector3.new(13, roof, 7), Vector3.new(5, deck, -4), 62, 34, 210, true, root)
+	wash("BackLeft", Vector3.new(-9, roof - 1, -12.5), Vector3.new(-5, deck, -2), 74, 30, 190, false, root)
+	wash("BackRight", Vector3.new(9, roof - 1, -12.5), Vector3.new(5, deck, -2), 74, 30, 190, false, root)
+	wash("Drums", Vector3.new(0, roof - 1, -4.6), Vector3.new(0, deck + 2.4, -9), 48, 20, 70, false, root)
 end
 
 -- One look: the way a head points, its colour and how bright it is.
