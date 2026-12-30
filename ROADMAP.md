@@ -101,6 +101,7 @@ RENDERING:
 - [x] Imposter Syndrome - more realistic 2-face LODs with realistic simplified rendering using pre-baked atlases (interpolate betwee bakes at approximations) (https://www.youtube.com/watch?v=qBPuZ-1StZc, also in game engine folder on drive). Built as octahedral impostors ([guide](docs/engine/IMPOSTORS.md)).
 - [x] More than 16 impostor atlases in the same memory: a mixed forest wants up to 42, and the trees without one stay coarse meshes. Packed into BC7, 64 fit ([guide](docs/engine/IMPOSTORS.md)).
 - [x] Impostors of thin trees keep their cover: some lost half of it.
+- [_] ensure engine checks for tiny pixel things being rendered and does not render unnecessary items (i.e. zindex + cull).
 
 PIPELINES:
 - [x] [asset-pipelines](docs/system-plans/asset-pipelines.md)
@@ -208,7 +209,9 @@ DEMOS:
 * ai village with daily tasks, occupations, relationships, and things like that (dwarf fortress style - personality, occupation, etc).
 * floating islands with village houses on them with bridges connecting them together, floating above clouds, minecraft-like
 * make scp secret labratory demo (40 player servers?). maybe we can also add spectating and watch 40 bots play the game.
-* make a giant mmorpg game and make 400 bots play it
+* make a giant sword-art-online-inspired mmorpg game and make 100 bots play it at once, lets optimise heaps, then scale to 200, 400 and 800 bots. we'll see what we can reach.
+* make a moshi-monsters inspired game + datastores
+* make a wizard101-inspired game + datastores
 
 ### FUTURE
 
