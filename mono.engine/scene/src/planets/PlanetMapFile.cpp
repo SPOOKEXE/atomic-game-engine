@@ -8,6 +8,8 @@
 // Anyone may have written the bytes. Every count is checked against what is there before
 // memory is asked for it, and a reader never sees a map that was read in part.
 
+#include "PlanetMapFile.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/planets/PlanetMap.hpp>
@@ -18,34 +20,31 @@
 #include <zstd.h>
 
 namespace engine::scene {
+	uint64_t detail::PlanetMapSum(std::span<const std::byte> bytes) {
+		uint64_t sum = 0x8c1f'36d2'0b7a'94e5ull ^ bytes.size();
+		const auto stir = [&](uint64_t word) { sum = (std::rotl(sum, 29) ^ word) * 0x9e3779b97f4a7c15ull; };
+		size_t at = 0;
+		const auto word = [&](size_t count) {
+			uint64_t value = 0;
+			for (size_t index = 0; index < count; ++index)
+				value |= uint64_t(bytes[at + index]) << (8 * index);
+			at += count;
+			return value;
+		};
+		while (at + 8 <= bytes.size())
+			stir(word(8));
+		if (at < bytes.size()) stir(word(bytes.size() - at));
+		sum ^= sum >> 32;
+		sum *= 0xd6e8feb86659fd93ull;
+		return sum ^ (sum >> 32);
+	}
+
 	namespace {
 		constexpr uint32_t MAGIC = 0x314C5041; // "APL1"
 		constexpr uint16_t VERSION = 1;
 		constexpr size_t PLANES = 8;
 		constexpr int PACK_LEVEL = 9;
 		constexpr size_t SUM_BYTES = 8;
-
-		// Of whole words, and of what is left of the last one.
-		uint64_t SumOf(std::span<const std::byte> bytes) {
-			uint64_t sum = 0x8c1f'36d2'0b7a'94e5ull ^ bytes.size();
-			const auto stir = [&](uint64_t word) {
-				sum = (std::rotl(sum, 29) ^ word) * 0x9e3779b97f4a7c15ull;
-			};
-			size_t at = 0;
-			const auto word = [&](size_t count) {
-				uint64_t value = 0;
-				for (size_t index = 0; index < count; ++index)
-					value |= uint64_t(bytes[at + index]) << (8 * index);
-				at += count;
-				return value;
-			};
-			while (at + 8 <= bytes.size())
-				stir(word(8));
-			if (at < bytes.size()) stir(word(bytes.size() - at));
-			sum ^= sum >> 32;
-			sum *= 0xd6e8feb86659fd93ull;
-			return sum ^ (sum >> 32);
-		}
 
 		uint16_t Fold(uint16_t difference) {
 			return uint16_t(difference << 1) ^ uint16_t(-(difference >> 15));
@@ -155,7 +154,7 @@ namespace engine::scene {
 		for (const auto &face : packed)
 			for (const std::vector<std::byte> &plane : face)
 				writer.WriteRaw(plane.data(), plane.size());
-		writer.WriteUInt64(SumOf(writer.Bytes()));
+		writer.WriteUInt64(detail::PlanetMapSum(writer.Bytes()));
 		return writer.TakeBytes();
 	}
 
@@ -170,7 +169,7 @@ namespace engine::scene {
 		if (bytes.size() < SUM_BYTES) return refuse("it is cut short");
 		const std::span<const std::byte> summed = bytes.first(bytes.size() - SUM_BYTES);
 		core::ByteReader last(bytes.last(SUM_BYTES));
-		if (last.ReadUInt64() != SumOf(summed)) return refuse("it is cut short or damaged");
+		if (last.ReadUInt64() != detail::PlanetMapSum(summed)) return refuse("it is cut short or damaged");
 
 		PlanetMapAbout about;
 		about.Side = reader.ReadUInt32();

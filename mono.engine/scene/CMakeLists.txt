@@ -101,6 +101,11 @@ if(MONO_FUZZ_SCENE)
 		SOURCES fuzz/MaterialGraph.cpp
 		INSTRUMENT engine_core engine_scene
 	)
+	mono_add_fuzzer(fuzz_planet_map
+		SOURCES fuzz/PlanetMap.cpp
+		INSTRUMENT engine_core engine_scene
+	)
+	target_include_directories(fuzz_planet_map PRIVATE src)
 endif()
 
 option(MONO_FUZZ_SURFACE_MASKS "Build the painted mask reader with libFuzzer and sanitizers" OFF)
