@@ -15,7 +15,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -1334,4 +1336,71 @@ TEST_CASE("a gradient writes the stops it has and not the ones it could", "[gui]
 	ByteReader attack(hostile.Bytes());
 	type.Read(attack, &decoded, 1);
 	CHECK(decoded.Color.Count <= engine::core::SEQUENCE_CAPACITY);
+}
+
+TEST_CASE("setting an interface property to the value it has marks nothing", "[gui][registration]") {
+	RegisterGuiClasses();
+	Store store("gui.equal");
+	alignas(16) std::byte value[4096];
+	const auto written = [&](const engine::ecs::PropertyDescriptor &property) {
+		uint64_t versions = 0;
+		for (const engine::ecs::ComponentId id : property.Writes->Ids())
+			versions += store.ComponentMutationVersion(id);
+		return versions;
+	};
+	for (const char *name :
+		 {"ScreenGui",
+		  "BillboardGui",
+		  "Frame",
+		  "TextLabel",
+		  "ImageLabel",
+		  "CanvasGroup",
+		  "UIStroke",
+		  "UIGradient",
+		  "UIScale",
+		  "UICorner",
+		  "UIPadding",
+		  "Highlight"}) {
+		INFO(name);
+		const auto id = Classes::Find(Name(name));
+		REQUIRE(id.IsValid());
+		const Entity instance = store.CreateInstance(id, name);
+		size_t steady = 0;
+		for (const auto &property : Classes::Describe(id).Properties) {
+			INFO(property.Name.Text());
+			if (!property.Writable || property.Kind != engine::ecs::PropertyKind::Field ||
+				property.Size > sizeof(value) || property.Type == engine::ecs::PropertyType::String)
+				continue;
+			const bool shared = property.Name.Text().starts_with("Next") ||
+								property.Name.Text().starts_with("Selection") ||
+								property.Name.Text() == "Theme" || property.Name.Text() == "Name" ||
+								property.Name.Text() == "InteractionEnabled";
+			std::memset(value, 0, sizeof(value));
+			if (shared || !store.GetProperty(instance, property.Name, value, property.Size)) continue;
+			// The first write may still say that a theme no longer decides here.
+			if (!store.SetProperty(instance, property.Name, value, property.Size)) continue;
+			const uint64_t before = written(property);
+			CHECK(store.SetProperty(instance, property.Name, value, property.Size));
+			CHECK(written(property) == before);
+			steady++;
+		}
+		CHECK(steady > 0);
+	}
+
+	// A new value counts, and so does the first direct write of a value a theme could give.
+	const Entity frame = store.CreateInstance(Classes::Find(Name("Frame")), "Fade");
+	const auto writes = [&](float transparency) {
+		const Name name("BackgroundTransparency");
+		const auto &properties = Classes::Describe(Classes::Find(Name("Frame"))).Properties;
+		const auto property = std::ranges::find(properties, name, &engine::ecs::PropertyDescriptor::Name);
+		REQUIRE(property != properties.end());
+		const uint64_t before = written(*property);
+		REQUIRE(store.SetProperty(frame, name, &transparency, sizeof(transparency)));
+		return written(*property) != before;
+	};
+	CHECK(writes(store.Get<Background>(frame)->Transparency));
+	CHECK(store.Get<StyleDirect>(frame)->Has(StyleDirectProperty::BackgroundTransparency));
+	CHECK(writes(0.5f));
+	CHECK(store.Get<Background>(frame)->Transparency == 0.5f);
+	CHECK_FALSE(writes(0.5f));
 }
