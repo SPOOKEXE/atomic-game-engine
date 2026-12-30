@@ -1517,10 +1517,14 @@ TEST_CASE("each planet has its own woods and shrubs from afar, and no tick has t
 	};
 	const auto among = tablesOf({4, 9, 11});
 	REQUIRE(among.size() == 3);
-	CHECK(among.at(4) != among.at(9));
-	CHECK(among.at(9) != among.at(11));
-	for (const uint32_t seed : {4u, 9u})
-		CHECK(tablesOf({seed}).at(seed) == among.at(seed));
+	// Compared first, for no one could read a table that is printed.
+	const bool unlike = among.at(4) != among.at(9) && among.at(9) != among.at(11);
+	CHECK(unlike);
+	for (const uint32_t seed : {4u, 9u}) {
+		const bool same = tablesOf({seed}).at(seed) == among.at(seed);
+		CAPTURE(seed);
+		CHECK(same);
+	}
 }
 
 TEST_CASE("shrubs and ground cover of a planet stand as LowPlants tells it to whoever draws them from afar") {
@@ -1541,6 +1545,15 @@ TEST_CASE("shrubs and ground cover of a planet stand as LowPlants tells it to wh
 		int Places = 0;
 		double Points = 0.0, Under = 0.0, Told = 0.0;
 	};
+	// Nothing grows on ice, so there is nothing to draw from afar.
+	scene::PlanetBiomeShares ice{};
+	ice[size_t(scene::PlanetBiome::Ice)] = 1.0f;
+	for (const Stratum stratum : {Stratum::Understory, Stratum::Ground})
+		for (const float warmth : {-40.0f, -18.0f, -5.0f}) {
+			const LowStand told = low.At(stratum, ice, {warmth, 0.5f, 0.5f});
+			CHECK(told.Cover == 0.0f);
+			CHECK(told.Hides == 0.0f);
+		}
 	for (const Stratum stratum : {Stratum::Understory, Stratum::Ground}) {
 		const bool cover = stratum == Stratum::Ground;
 		// Shrubs stand in thickets, so they need more ground than grass.

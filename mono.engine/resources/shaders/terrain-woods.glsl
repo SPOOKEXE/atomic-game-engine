@@ -476,7 +476,7 @@ const float SHRUBS_ALONE = 0.1;
 // How much smaller than a thicket a bush is, `BUSH` there.
 const float SHRUB_BUSH = 12.0;
 // The least size of a shrub by the mean, where the largest are 1 more, and the share of its square that they cover.
-const float SHRUB_LEAST = 0.4, SHRUB_COVERS = 0.67;
+const float SHRUB_LEAST = 0.4, SHRUB_COVERS = 0.89;
 // How far over the ground the middle of a shrub is, by half its height.
 const float SHRUB_SITS = 0.8;
 // What is left of ground cover out on bare sand, `TUFTS` there.
@@ -510,6 +510,20 @@ vec2 LowBare(vec3 place) {
 	);
 }
 
+// Four noises like `TerrainNoise` for the cost of one, of squares wider than a pixel.
+vec4 LowNoise(vec2 place, float metres) {
+	vec2 at = place / metres, whole = floor(at), part = at - whole;
+	part = part * part * (3.0 - 2.0 * part);
+	int mask = int(65536.0 / metres) - 1;
+	ivec2 low = ivec2(whole) & mask, high = (low + 1) & mask;
+	uvec4 n = uvec4(low.x, high.x, low.x, high.x) * 1597334677u ^ uvec4(low.yy, high.yy) * 3812015801u;
+	n = (n ^ (n >> 15)) * 2246822519u;
+	n ^= n >> 13;
+	return mix(
+		mix(unpackUnorm4x8(n.x), unpackUnorm4x8(n.y), part.x), mix(unpackUnorm4x8(n.z), unpackUnorm4x8(n.w), part.x), part.y
+	);
+}
+
 struct Shrub {
 	// Metres back from the ground to where the way meets it, or below zero for none.
 	float Back;
@@ -519,12 +533,13 @@ struct Shrub {
 	float Luck;
 };
 
-// How much of a bush is at a place in a thicket: they are some four metres wide, as `ThicketFor` of `Placement.cpp`
-// has them. Those that stand closer are in none.
+// How much of a full stand of shrubs is at a place: they gather in thickets, and in those in bushes some four metres
+// wide, as `ThicketFor` of `Placement.cpp` has them. Those that stand closer are in no bushes.
 //
 // @param aside From the place that `WoodAt` was asked for, metres.
-float ShrubBush(vec3 aside, float width) {
-	return mix(1.0, WoodThicket((woodFoot + aside) * SHRUB_BUSH, width * SHRUB_BUSH), woodBushes);
+float ShrubStands(vec3 aside, float width) {
+	vec3 foot = woodFoot + aside;
+	return mix(WoodThicket(foot, width), 1.0, SHRUBS_ALONE) * mix(1.0, WoodThicket(foot * SHRUB_BUSH, width * SHRUB_BUSH), woodBushes);
 }
 
 // The shrub that is met first on a straight way down to the ground.
@@ -536,20 +551,24 @@ float ShrubBush(vec3 aside, float width) {
 // @param way   Down to there, in the axes of the tile.
 // @param lean  How the ground rises along those axes.
 // @param size  The metres of a shrub across and up.
-// @param taken How many squares of a bush have one.
+// @param taken How many squares in the middle of a bush have one.
 // @param lot   Which lattice.
 Shrub ShrubOn(vec2 on, vec3 way, vec2 lean, vec2 size, float cell, float taken, uint lot) {
 	const mat2 TURN = mat2(0.8, 0.6, -0.6, 0.8);
 	Shrub found = Shrub(-1.0, vec3(0.0, 1.0, 0.0), 0.0, 0.5);
+	vec2 foot = vec2(0.0);
+	float chance = 1.0;
 	float falls = max(dot(lean, way.xz) - way.y, 0.08);
 	vec2 back = -way.xz / falls * size.y;
 	int around = int(13107.2 / cell + 0.5), blocks = 1 + int(min(length(back) / cell * 1.4, 2.0));
 	cell = 13107.2 / float(around);
-	on = TURN * on + float(lot) * 0.5 * cell;
+	on = TURN * on + vec2(0.0, 65536.0) + float(lot) * 0.5 * cell;
 	for (int block = 0; block < blocks; ++block) {
 		ivec2 low = ivec2(floor((on + TURN * back * (float(block) + 0.5) / float(blocks)) / cell - 0.5));
 		for (int index = 0; index < 4; ++index) {
-			ivec2 at = low + ivec2(index & 1, index >> 1), tile = ((at % around) + around) % around;
+			ivec2 at = low + ivec2(index & 1, index >> 1);
+			// None is under zero, and a remainder of whole numbers is dear.
+			ivec2 tile = at - around * ivec2((vec2(at) + 0.5) / float(around));
 			uint n = uint(tile.x) * 2654435769u ^ (uint(tile.y) + lot * 40503u) * 1597334677u;
 			n = (n ^ (n >> 15)) * 2246822519u;
 			n ^= n >> 13;
@@ -566,8 +585,8 @@ Shrub ShrubOn(vec2 on, vec3 way, vec2 lean, vec2 size, float cell, float taken, 
 			if (root <= 0.0) continue;
 			float far = (sqrt(root) - b) / a;
 			if (far <= 0.0 || far <= found.Back) continue;
-			// Dear, so only for one that is met.
-			if (number >= taken * ShrubBush(CoverBack(vec3(stem.x, 0.0, stem.y)), 0.0)) continue;
+			chance = number;
+			foot = stem;
 			vec3 met = start + go * far;
 			found = Shrub(
 				far, normalize(vec3(met.x / radius.x, met.y / radius.y, met.z / radius.x)),
@@ -575,6 +594,8 @@ Shrub ShrubOn(vec2 on, vec3 way, vec2 lean, vec2 size, float cell, float taken, 
 			);
 		}
 	}
+	// The pattern is dear, so it is asked once, for the one that is met.
+	if (found.Back >= 0.0 && chance >= taken * ShrubStands(CoverBack(vec3(foot.x, 0.0, foot.y)), 0.0)) found.Back = -1.0;
 	return found;
 }
 
@@ -600,26 +621,34 @@ LowSeen LowSeenOn(vec3 place, vec2 on, vec3 way, vec3 normal, vec3 sun, float sh
 		float grain = GRASS_GRAIN * exp2(whole);
 		float clear = 1.0 / (1.0 + 0.3 * max(octave - 1.0, 0.0) + 0.1 * slant);
 		// Sparse and dense patches, and slow ones of lighter and of darker grass.
-		float sparse = TerrainNoise(on + 33.0, 2.0, width) + 0.6 * TerrainNoise(on + 71.0, 8.0, width) - 0.8;
-		float slow = 0.5 * TerrainNoise(on + 93.0, 16.0, width) + 0.5 * TerrainNoise(on + 17.0, 32.0, width) - 0.5;
+		vec2 patches = mix(LowNoise(on + 71.0, 8.0).xy, vec2(0.5), smoothstep(2.0, 6.0, width));
+		float sparse = TerrainNoise(on + 33.0, 2.0, width) + 0.6 * patches.x - 0.8;
+		float slow = 0.4 * patches.y + 0.6 * TerrainNoise(on + 17.0, 32.0, width) - 0.5;
 		float left = woodStrand * mix(1.0, GRASS_ON_SAND, woodSand);
-		float above = clamp((1.0 - pow(1.0 - min(mean.a, 0.99), left)) * (1.0 + 1.1 * sparse), 0.0, 0.95);
+		float above = 1.0 - pow(1.0 - min(mean.a, 0.99), left);
+		// A closed cover has no patches.
+		above = clamp(above * (1.0 + 1.1 * sparse * (1.0 - above * above)), 0.0, 0.97);
 		float hides = 1.0 - pow(1.0 - above, 1.0 + 0.8 * min(slant, 3.0));
 		// Slices through the tufts from the top down, each further back on the way: so a tuft stands up.
 		vec2 back = -way.xz / max(-way.y, 0.2) * grain * (1.0 + part) * 1.2;
-		float over = 0.5 + 0.43 * (0.5 - above) - 0.026 * min(slant, 3.0), open = 1.0, lit = 0.0;
+		// Few tufts are as high as they have to be where next to nothing grows, and none where nothing does.
+		float over = 0.5 + 0.43 * (0.5 - above) + 0.1 * exp(-17.0 * above) - 0.9 * pow(max(above - 0.75, 0.0), 2.0) - 0.026 * min(slant, 3.0) * min(2.5 * above, 1.0), open = 1.0, lit = 0.0;
+		// Two octaves that lie across each other, as rough together as one alone.
+		float rough = 0.66 / sqrt(part * part + (1.0 - part) * (1.0 - part));
+		bool odd = (int(whole) & 1) == 1;
 		for (int slice = 2; slice >= 0; --slice) {
 			float up = 0.5 * float(slice);
-			vec2 at = on + back * up, turned = mat2(0.6, -0.45, 0.45, 0.6) * at + 311.0;
-			float tufts = 0.62 * mix(TerrainNoise(at, grain, 0.0), TerrainNoise(at, 2.0 * grain, 0.0), part) + 0.38 * TerrainNoise(turned, 2.0 * grain, 0.0);
-			float met = open * smoothstep(-0.05, 0.05, tufts - over - 0.1 * up);
+			vec2 at = on + back * up, turned = mat2(0.8, -0.6, 0.6, 0.8) * at + 65536.0;
+			vec2 fine = LowNoise(odd ? turned : at, grain).xy, wide = LowNoise(odd ? at : turned, 2.0 * grain).xy;
+			vec2 tufts = 0.5 + rough * (mix(fine, wide, part) - 0.5);
+			float met = open * smoothstep(-0.05, 0.05, tufts.x - over - 0.1 * up);
 			if (met <= 0.0) continue;
-			float luck = 0.6 * TerrainNoise(turned + 151.0, grain, 0.0) + 0.4 * TerrainNoise(at + 57.0, 4.0 * grain, 0.0) - 0.5;
-			lit += met * exp2(6.5 * clear * luck) * mix(1.0, 0.45 + 0.9 * up, clear);
+			lit += met * exp2(6.5 * clear * (tufts.y - 0.5)) * mix(1.0, 0.45 + 0.9 * up, clear);
 			open -= met;
+			if (open < 0.02) break;
 		}
 		float light = mix(1.0, lit / max(1.0 - open, 1e-3), step(open, 0.999)) * (1.0 + 0.7 * slow);
-		seen.Hides = mix(hides, 1.0 - open, clear) * grasses;
+		seen.Hides = mix(hides, 1.0 - open, clear) * grasses * smoothstep(0.0, 0.01, above);
 		seen.Colour = grass.rgb * grass.rgb * GRASS_LIT * (0.6 + 0.28 * min(slant, 4.0)) * light * mix(vec3(0.95, 1.0, 1.05), vec3(1.15, 1.0, 0.9), clamp(light - 0.5, 0.0, 1.0));
 		seen.Floor = 1.0 - GRASS_SHADE * grasses;
 	}
@@ -632,17 +661,18 @@ LowSeen LowSeenOn(vec3 place, vec2 on, vec3 way, vec3 normal, vec3 sun, float sh
 		vec3 lighter = darker.w < 0.95 ? max(all - dark * darker.w, 0.0) / (1.0 - darker.w) : all;
 		// In the middle of a bush.
 		float full = min(cover / (mix(WOOD_THICKETS, 1.0, SHRUBS_ALONE) * mix(1.0, WOOD_THICKETS, woodBushes)), 0.9);
-		full *= woodStrand * (1.0 - woodSand) * mix(WoodThicket(woodFoot, width), 1.0, SHRUBS_ALONE);
-		cover = full * ShrubBush(vec3(0.0), width);
+		full *= woodStrand * (1.0 - woodSand);
 		float alone = smoothstep(1.0, 2.6, min(size.x, size.y) / width);
+		// Shapes carry the pattern themselves, one by one.
+		if (alone < 1.0) cover = full * ShrubStands(vec3(0.0), width);
 		float sides = 1.0 - pow(1.0 - cover * stand.w, 1.0 + 0.8 * slant * size.y / size.x);
 		float hides = sides * (1.0 - alone), under = 1.0 - SHRUB_SHADE * cover * (1.0 - alone);
 		vec3 colour = all, facingSun = normalize(normal + vec3(0.0, 0.4, 0.0));
 		if (alone > 0.0) {
-			float cell = exp2(ceil(2.0 * log2(size.x * 1.25)) * 0.5);
+			float cell = exp2(ceil(4.0 * log2(size.x * 1.25)) * 0.25);
 			// So few squares are taken that no row shows. Where that is not enough, a second lattice has the rest.
 			float taken = -log(1.0 - full) * cell * cell / (SHRUB_COVERS * 0.785 * size.x * size.x);
-			vec2 lean = -normal.xz / max(normal.y, 0.2), lots = vec2(min(taken, 0.6), clamp(taken - 0.6, 0.0, 1.0));
+			vec2 lean = -normal.xz / max(normal.y, 0.2), lots = vec2(min(taken, 0.8), clamp(taken - 0.8, 0.0, 1.0));
 			Shrub shrub = ShrubOn(on, way, lean, size, cell, lots.x, 0u);
 			if (lots.y > 0.0) {
 				Shrub other = ShrubOn(on, way, lean, size, cell, lots.y, 1u);
@@ -655,7 +685,7 @@ LowSeen LowSeenOn(vec3 place, vec2 on, vec3 way, vec3 normal, vec3 sun, float sh
 				float leaves = 0.6 * TerrainNoise(leaf, coarse, 0.0) + 0.4 * TerrainNoise(leaf + 37.0, 0.5 * coarse, 0.0);
 				// Its leaves are thin at the rim, and dark below and between its boughs.
 				float rim = clamp(1.3 * abs(dot(shrub.Normal, way)), 0.0, 1.0);
-				leafy = alone * smoothstep(-0.12, 0.12, rim * (0.45 + 0.45 * stand.w) - 0.75 * leaves + 0.08);
+				leafy = alone * smoothstep(-0.12, 0.12, rim * (0.17 + 0.5 * stand.w + 0.25 * pow(stand.w, 8.0)) - 0.75 * leaves);
 				hides += leafy;
 				float kind = step(fract(shrub.Luck * 5.7), darker.w);
 				colour = mix(all, mix(lighter, dark, kind) * (0.7 + 0.6 * shrub.Luck) * mix(0.3, 1.0, shrub.Up) * (0.35 + 1.1 * leaves), alone);

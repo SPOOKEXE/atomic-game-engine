@@ -37,23 +37,26 @@ void main() {
 	vec2 metres = CoverMetres(inPlace);
 	WoodSeen wood = WoodSeenOn(inPlace, metres, normal, min(sum.x + sum.y + sum.z + sum.w, 1.0), inShore, width);
 	TerrainSurface surface = TerrainSurface(vec3(0.0), 0.9, normal, 1.0, 0.0, SCATTER_NONE);
-	// The layers are the dear part, and nothing shows of them under a closed wood.
+	// The layers are the dear part, and nothing shows of them under a closed wood or thick low plants.
 	if (wood.Hides < 0.97) {
 		terrainGlade = wood.Glade;
-		TerrainCovers covers = TerrainCoversAt(inPlace, normal, painted, inShore, placeX, placeY);
-		surface = TerrainLaid(inPlace, normal, covers);
-		TurfStand stand = TurfStandAt(inPlace, covers.Ids, covers.Weights, TerrainFarShown(inPlace, covers), inShore);
-		float grain = TurfGrain(stand, metres, width);
-		if (tiles.Share > 0.0) {
-			CoverOn(tiles.Second, inPlace);
-			grain = mix(grain, TurfGrain(stand, CoverMetres(inPlace), width), tiles.Share);
-		}
-		surface.Colour *= TurfFloor(stand) * grain;
-		CoverOn(tiles.First, inPlace);
 		float free = (1.0 - min(sum.x + sum.y + sum.z + sum.w, 1.0)) * smoothstep(-0.5, 1.0, inShore);
 		LowSeen low = LowSeenOn(
 			inPlace, metres, CoverTo(normalize(inPlace)), CoverTo(normal), CoverTo(terrainWoods.Sun.xyz), wood.Hides, free, width
 		);
+		if (low.Hides < 0.97) {
+			TerrainCovers covers = TerrainCoversAt(inPlace, normal, painted, inShore, placeX, placeY);
+			surface = TerrainLaid(inPlace, normal, covers);
+			TurfStand stand = TurfStandAt(inPlace, covers.Ids, covers.Weights, TerrainFarShown(inPlace, covers), inShore);
+			float grain = TurfGrain(stand, metres, width);
+			if (tiles.Share > 0.0) {
+				CoverOn(tiles.Second, inPlace);
+				grain = mix(grain, TurfGrain(stand, CoverMetres(inPlace), width), tiles.Share);
+			}
+			surface.Colour *= TurfFloor(stand) * grain;
+			CoverOn(tiles.First, inPlace);
+		} else
+			low.Hides = 1.0;
 		surface = LowOver(low, surface);
 		surface.Normal = normalize(mix(surface.Normal, CoverBack(low.Normal), low.Hides));
 	} else
