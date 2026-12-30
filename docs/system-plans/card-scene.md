@@ -121,8 +121,8 @@ One budget for all plans: **64 sights a frame**, 8 batches of 8. Each has a prio
 | order | sight | most |
 |---|---|---|
 | 1 | cameras of views; the two eyes of a headset are one sight round both | 4 |
-| 2 | sun areas with movers, near to far, then the rest | 8 |
-| 3 | mirrors, doorways, bent wormholes (six or none), by share of the picture | 24 |
+| 2 | sun areas with movers, near to far, then the rest | 12 |
+| 3 | mirrors, doorways, bent wormholes (six or none), by share of the picture | 20 |
 | 4 | lamp faces, by share of the picture | 24 |
 | 5 | render cameras, neural captures, impostor bakes | what is left |
 | 6 | small maps of far lamps | what is left |

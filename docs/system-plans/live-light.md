@@ -103,7 +103,7 @@ In 60 still frames own jumps by mistake 1,275 times among 11,348 cubes; the mean
 | kind | from | to | what crosses | owner | when | if missing or stale |
 |---|---|---|---|---|---|---|
 | join | [path light](path-light.md) | this | `TraceScene`; its slice that counts arrivals | they | in the shader | until then a frame uses the tree it has; late things give no light, and `light.late` counts them |
-| join | this | path light | `CachedLight`; the number of cubes, 262,144 or 524,288, sizes its guide (16.8 or 33.6 MB); a cube given up clears its row | this | in the shader | the path goes on |
+| join | this | path light | `CachedLight`; the number of cubes, 262,144 or 524,288, sizes its guide (34.9 or 52.7 MB); a cube given up clears its row | this | in the shader | the path goes on |
 | join | path light | this | the filter, `RayClean` (new there) | they | each frame | today's |
 | join | [many lights](many-lights.md) M1, before L1 | this | one table of lamps a world, for all its eyes | they | on change | K6b: one eye's lamps |
 | join | many lights | this | `PickLamp`, `GlowPicked` (new there): a ray that hits a patch picked as a lamp adds nothing for it | they | in the shader | `DirectLobes`; the ray adds the glow |

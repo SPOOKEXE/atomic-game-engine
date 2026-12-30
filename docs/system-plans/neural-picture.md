@@ -207,7 +207,7 @@ Frame budget may move between M and S, never turn b or c on.
 | history: 8 of light, 6 of state, 2 of 29.5 MB | card, by view | camera cut | 0 | only shown |
 | strengths, sizes, jitter | uniforms | each view | under 4 KB | only shown |
 
-Sum of a: 38 x 7.37 + 3 x 29.5 = 369 MB at 1440 lines, 207 at 1080, 829 at 2160. `neural` alone holds 25 and 3 of them today, 273 MB `[C]`. The classic filter's 118 MB (4 kinds of 32 bytes) are not made then. A second eye adds 162.
+Sum of a: 38 x 7.37 + 3 x 29.5 = 369 MB at 1440 lines, 207 at 1080, 829 at 2160. `neural` alone holds 25 and 3 of them today, 273 MB `[C]`. The classic filter's 181 MB (`Soft`, `Mirror`, `Lamp`, `Shadow` and its guides, 196 bytes by 921,600 pixels, by path light's table) are not made then. A second eye adds 162.
 
 | stage | thread or queue | may wait for | grain |
 |---|---|---|---|

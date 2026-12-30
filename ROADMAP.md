@@ -154,10 +154,9 @@ DEMO:
 - [_] terrain diffusion as a noise generation option
 - [_] U02 (Audio effects, spatial filtering, and acoustic zones, roll-off, echoing, raytraced-audio (ask user for references)).
 - [_] U03 (Streaming media, adaptive music, and voice transport)
-- [_] Renderer residency program: virtual geometry, virtual texturing, virtual shadow maps and GPU-driven submission, measured as one.
-- [_] Frame-budget policy: dynamic resolution, variable-rate shading and automatic quality allocation, over the upscalers of v0.28.
+- [_] Virtual texturing, what is left of the renderer residency program. Geometry, shadows and submission are under BETTER LIGHT.
 - [_] Frame capture and replay format for renderer diagnosis.
-- [_] Shared signed-distance-field service, only once two or more subsystems have a measured need.
+- [_] Shared signed-distance-field service, only once two or more subsystems have a measured need. [Live light](docs/system-plans/live-light.md) measured and has none.
 - [_] Engine-wide performance-budget regression suite based on real release scenes.
 - [_] Studio time-travel inspection and subsystem freezing, after recording exposes a stable snapshot contract.
 - [_] (procedural, node-based) terrain generator (refer to discord references) - editablemesh, greedymesh, noise layers, node graph with previews, chunk-based, etc.
@@ -186,6 +185,18 @@ VR AND BODY DEVICES ([named devices](docs/system-plans/vr-system.md#named-device
 - [_] Woojer and other audio vests: choice of audio output, and a felt low channel with its own level.
 - [_] OpenXR headsets: stereo picture, controllers with a fallback for unknown ones, then trackers, hands and gaze. First Quest 3 through SteamVR. The 13 headsets with 1 % or more on Steam and the Vive Pro Eye each get a row, tried or "should work". Needs SDL 3.6, as the browser client does.
 
+BETTER LIGHT ([what the videos about Nanite, Lumen and path tracing show, and who owns what](docs/system-plans/light-features.md)). Judged against `reference-trace`, at rest and moving:
+- [_] A judge that fails: `just light-check` measures the error of a view, how fast a switched lamp shows, and flicker.
+- [_] Card scene: the card lists what each eye, shadow map and mirror sees, 64 a frame, with levels ([plan](docs/system-plans/card-scene.md)).
+- [_] Card scene: fields of things from a rule (`PlaceShader`), such as a ring of rocks, with nothing sent. Two passes against hidden things, only if they pay.
+- [_] Shadow pages: the sun's shadows in 11 levels, sharp near and far, drawn again only where something moved, soft by the sun's true width ([plan](docs/system-plans/shadow-pages.md)).
+- [_] Shadow pages: lamp shadows that are kept, cast by plants and ground too, and small maps for 1,024 far lamps.
+- [_] Shadow pages: shafts of sun in fog, and shade on water at every distance.
+- [_] One table of a world's lamps for rays, in place of the 16 a view ([plan](docs/system-plans/many-lights.md), M1).
+- [_] Live light, the custom version of Lumen: light off other surfaces kept once for a world, with no bake, as levels of `Lighting.BouncedLight` ([plan](docs/system-plans/live-light.md)).
+- [_] Live light: fog, particles, water and glass take it, and rough reflections see beyond the screen.
+- [_] Rays: a thousand things that arrive at once cost no long frame, a guide to where light comes from, one shared filter ([plan](docs/system-plans/path-light.md), R0 to R2).
+
 LOOK, SOUND AND FEEL ([what the reference videos show, and the rules these plans share](docs/system-plans/video-features.md)). For one hero or a million rows, in batches, with hooks and steps an author can replace:
 - [_] The first new hook family widens the hook mask from 8 to 32 bits. The five families these plans add do not fit.
 - [_] Foliage styles: soft crowns, painted colours and faded edges, the same near, far, on the ground and in traced frames ([plan](docs/system-plans/foliage-look.md)).
@@ -201,7 +212,6 @@ LOOK, SOUND AND FEEL ([what the reference videos show, and the rules these plans
 - [_] Game feel: late and early jumps, soft camera follow and shake, painted followers, and a crowd of 10,000 fighters built to measure it.
 
 PHYSICS:
-- [_] improved custom version of lumen based on what it does? (real-time global illumination)
 - [_] improve physics to real-time (look at arxiv papers?)
 - [_] Split one large cloth sheet with colliders over workers: the ClothBench trampoline takes about 7 ms on one thread (docs/system-plans/cloth-performance.md).
 
@@ -231,6 +241,16 @@ PROCEDURAL WORLDS ([shared rules](docs/system-plans/video-features.md)):
 - [_] Plant graph: branches grown once and drawn many times, cards baked in the engine, forests that age with 527,000 trees round a viewer, trees that fall.
 - [_] Shallow braided water over gravel with wet ground, first from scripts, then from the flow of layered generation ([water plan](docs/system-plans/water-look.md), W7).
 
+BETTER LIGHT ([shared page](docs/system-plans/light-features.md)):
+- [_] Many lights: lists by place for thousands of lamps, each with a shadow, by page or by ray ([plan](docs/system-plans/many-lights.md)).
+- [_] Many lights: glowing parts, particles and rows of lamps (`LampBatch`) light their surroundings, in drawn and traced frames.
+- [_] Cluster geometry: a bench first, whether it pays, then meshes of up to 48 million triangles in clusters ([plan](docs/system-plans/cluster-geometry.md)).
+- [_] Cluster geometry: in picture, shadows, mirrors and rays, loaded by pages into a fixed pool, bending meshes too.
+- [_] Path light: true materials and glow in the rays, darker woods in mirrors, clouds over all paths ([plan](docs/system-plans/path-light.md)).
+- [_] Path light: stills and film that go on until the error asked for is reached.
+- [_] Frame budget: a table of levers with cost and error, a drawn size that follows the frame time, Automatic quality, shading at a lower rate by mask ([plan](docs/system-plans/frame-budget.md)).
+- [_] Frame budget: two eyes that share shadows, light kept by place and lists.
+
 CHARACTER:
 - [_] gtlf default character (unreal style)
 - [_] Player-independent characters, controller state, animation graphs, and
@@ -246,6 +266,12 @@ AI/NAV:
 - [_] Pathed click-to-move: `ControlModule`'s ClickToMove mode follows a path around obstacles instead of walking a straight line to the clicked or tapped point.
 
 ### v0.31
+
+BETTER LIGHT ([shared page](docs/system-plans/light-features.md)):
+- [_] Rays in hardware through a patch of SDL for Vulkan, only if a probe halves the time of rays ([plan](docs/system-plans/path-light.md)).
+- [_] A network of our own that cleans path traced frames and builds up their size, and Ray Reconstruction as an optional build ([plan](docs/system-plans/neural-picture.md)).
+- [_] A trained finish with masks and strength in the author's hands, and authors' own networks, only if an experiment beats rays at equal cost.
+- [_] Frames in between, off by default, for the player alone.
 
 DEMOS:
 - [_] project demos:

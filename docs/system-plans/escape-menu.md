@@ -150,10 +150,16 @@ file, the command line and Studio all read it. "As today" and the profile change
 | Graphics | Ray tracing | Game's choice, Off, Performance, Quality, Path traced | now, `RenderingProfile` |
 | Graphics | Upscaler, drawn size, shown size | what `UpscalerChoicesOf` gives, with its reasons | now, as today |
 | Graphics | Quality | Game's choice, Low, Medium, High. Scales plant, shadow and impostor distances | slice E4 |
+| Graphics | Automatic quality, frame rate to hold | an extra choice of the Quality row; the display's rate, or 60 to 240. A row set by hand stays as set | with [frame budget](frame-budget.md) |
+| Graphics | Bounced light | Game's choice, Off, Low, Medium, High | with slice L8 of [live light](live-light.md) |
+| Graphics | Model detail, model memory | Low to Ultra; 256 to 1,024 MiB, 512 at first | with [cluster geometry](cluster-geometry.md) |
+| Graphics | Light cleaner | Game's choice, Classic, Network small, Network, Ray Reconstruction | with slice N3 of [neural picture](neural-picture.md) |
+| Graphics | Trained finish | Game's choice, Off | with slice N6 of neural picture, if it is built |
 | Graphics | Particles, post processing | on, off | now, as today |
 | Graphics | Texture detail | memory in MiB, and sharpness at low angles from 1 to 16 | at next start until proved live |
 | Display | Vertical sync, most frames a second | on, off. 30 to 1000, or no limit | now, sync through `SetVerticalSync` |
 | Display | Interface size, text size | 50 to 200 % | now |
+| Display | Frames in between | off, on. Shows the delay it adds | with slice N7 of neural picture |
 | Display | Fullscreen | on, off | new: the client has no such option |
 | Display | Language | as today | now |
 | Sound | Master volume | 0 to 100 %, on top of the game's `MasterVolume` | now |

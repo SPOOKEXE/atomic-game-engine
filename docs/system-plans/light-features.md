@@ -18,9 +18,9 @@ a network of ours. [Rendering profiles](../engine/RENDERING_PRESETS.md), [bounce
 | [card scene](card-scene.md) | the world as rows on the graphics card, which picks what to draw by itself and can make rows of its own by the million | v0.29 |
 | [shadow pages](shadow-pages.md) | shadows of sun and lamps as sharp as the picture needs at every distance, drawn only where something moved | v0.29 |
 | [live light](live-light.md) | bounced light and reflections that know what is out of view, in every frame, with no bake | v0.29 |
-| [many lights](many-lights.md) | thousands of lamps and glowing things, each with a shadow, for a fixed cost | v0.30 |
+| [many lights](many-lights.md) | thousands of lamps and glowing things, each with a shadow, for a fixed cost | v0.30, one table of a world's lamps v0.29 |
 | [cluster geometry](cluster-geometry.md) | meshes of any size, drawn at about a triangle a pixel and loaded piece by piece | v0.30 |
-| [path light](path-light.md) | path traced frames with less noise, true materials in the rays, still pictures without limit, and rays in hardware | v0.30, hardware v0.31 |
+| [path light](path-light.md) | path traced frames with less noise, true materials in the rays, still pictures without limit, and rays in hardware | R0 to R2 v0.29, the rest v0.30, hardware v0.31 |
 | [frame budget](frame-budget.md) | a frame that holds its time, light spent where it is seen, and two eyes for little more than one | v0.30 |
 | [neural picture](neural-picture.md) | networks that clean and finish the picture, ours or a maker's, under the author's control | v0.31 |
 
@@ -83,7 +83,7 @@ Numbers with no run beside them are targets.
 | rays in hardware | path light | all others get them behind the same function |
 | light kept by place, for a world and not for a view | live light | path light ends its paths there, fog and particles read it |
 | cleaning noise: which kinds of light there are (lamp light is one), at what size, in how many bytes | path light | live light and many lights hand their light to the same filter. Neural picture may stand in its place, for the kinds and sizes it was trained on |
-| the judge of rule E1 | live light builds it in its first slice, among the tests of the demos (`mono.engine/examples`), and it fails when a limit is passed | all plans name their views and limits in it |
+| the judge of rule E1 | live light builds it in its first slice, `just light-check VIEW` (new) in the render module's tests, which already link the demos. It fails when a limit is passed | all plans name their views and limits in it |
 | motion, history and inputs of upscalers | [upscaling](upscaling.md) | neural picture adds inputs to it |
 | which lever moves when a frame is late, and what two eyes share | frame budget | each plan hands in the rows of its levers in its last slice. A memory limit is no lever. One set of shadow maps serves both eyes: shadow pages makes it round the middle of them. [VR system](vr-system.md) owns devices, eyes and lenses, [escape menu](escape-menu.md) what a player chose |
 | exposure, grade, width of the sun, haze, lumens | [look and light](look-and-light.md) | all read them |
@@ -104,7 +104,7 @@ number to read. `just test NAME` does not pick a suite by name today. A gate abo
 ## Order
 
 Two rows that can be built side by side. The first draws: card scene CS1 to CS4, shadow pages up to its lamps and small maps, the rest of card scene, many lights M4, then
-clusters. The second lights: many lights M1 (the lamps of a world), live light L1 and L2, path light R1 and R2, the rest of live light, many lights M5 and M6, then
+clusters. The second lights: many lights M1 (the lamps of a world), live light L1 and L2, path light R0 (many things arriving at once) to R2, the rest of live light, many lights M5 and M6, then
 the rest of path light, and neural picture last. The frame budget can start with the levers that exist and takes in each plan's as it lands. Its
 two eyes come after the first headset of v0.29, which draws each eye on its own until then.
 
