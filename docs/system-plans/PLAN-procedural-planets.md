@@ -1,6 +1,8 @@
 # Procedural planets plan
 
-**Status: being built since 2026-12-30, in v0.28.** Branch: new. Checked against `7dfc03ad5` on 2026-12-30.
+**Status: being built since 2026-12-30, in v0.28.** P2 is done. P1 and P3 to P8 are in part. P9, P11 and most of P12 are
+not begun. The `Planet` demo flies from space to the ground on F, and every slice is looked at on that flight. Branch: new.
+Checked against `7dfc03ad5` on 2026-12-30.
 
 [Terrain](terrain-system.md) owns flat ground and the node graph, and the [planet demo](FULL-PLANET-DEMO.md) owns
 the scene that shows this plan. Marks: `[M]` measured here, `[C]` read in the code, `[U]` said by the user, `[W]` from a
