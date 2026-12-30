@@ -1805,7 +1805,14 @@ namespace engine::game {
 			return settings;
 		}
 
+		// Refuses what `ReadFile`'s callers would refuse, while the file from before is still there.
 		bool WriteFile(const std::filesystem::path &path, const std::string &text, std::string &error) {
+			if (text.size() > MAXIMUM_WORLD_BYTES) {
+				error = "nothing was written: " + path.string() + " would take " +
+						std::to_string(text.size() >> 20) + " MiB, and only up to " +
+						std::to_string(MAXIMUM_WORLD_BYTES >> 20) + " MiB could be opened again";
+				return false;
+			}
 			// The parent directory, because "Save As" into a folder that does
 			// not exist yet is a thing somebody does once per project and a
 			// failure there reads as the editor refusing to save.

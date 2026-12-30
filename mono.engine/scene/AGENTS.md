@@ -309,6 +309,11 @@ The guide is [SMOOTH_TERRAIN.md](../../docs/engine/SMOOTH_TERRAIN.md).
 - Every machine grows the ground from its numbers, so `src/terrain` uses only
   `+ - * / floor sqrt`, and `CMakeLists.txt` turns off fused products for it. One
   `sin` or `pow` makes a player fall through a client's hill.
+- Ground that is not a `TerrainRegion` may still be edited: on a planet most of it lies in
+  `TerrainPack`s. Whoever reads or changes edits where nobody may be calls `BringTerrainEdits` first,
+  and one that goes over all of them uses `EditedTerrainRegions`, never `Each<TerrainRegion>`.
+- What the pager's workers do is taken in a fixed number of calls later, not when it is done, or a
+  replay moves patches in other ticks.
 - A changed shape changes the hashes in `tests/terrain/TerrainIsles.cpp`. Compare
   g++ at `-O0` with an optimised clang build before writing the new ones.
 - Islands and works are sorted by their numbers, never by entity: a replica may

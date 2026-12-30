@@ -488,11 +488,12 @@ Only what was changed is ever kept: the rest of a planet comes from its seed or 
   folder for its streaming cells. They come back before a player gets there. What is within 64 m of
   somebody is always there. A planet holds up to 4194304 edited bricks this way.
 - **On the wire.** A client is sent the edits near its player and no others: more as it goes, and what it
-  leaves is taken away again. How near is said by the rule that chooses how finely ground is drawn. With
-  a `Detail` of 3 a hole somebody dug is sent from about 1.5 km, a site of 128 m from 12 km, and a crater
+  leaves is taken away again. Whoever joins has the nearest few in the first moment, and the rest
+  follow, the nearest first, as fast as the connection takes them. How near is said by the rule that
+  chooses how finely ground is drawn. With a `Detail` of 3 a hole somebody dug is sent from about 1.5 km, a site of 128 m from 12 km, and a crater
   of 1 km from 50 to 100 km.
-- **In the place.** Packs are saved in the place file as they are, beside the regions. The file has to stay
-  under 512 MiB to load again, which is some 300000 dug bricks.
+- **In the place.** Packs are saved in the place file as they are, beside the regions. A file holds up to
+  512 MiB, which is some 300000 dug bricks. A save of more is refused and leaves the file as it was.
 
 `GetDistance` and `FindGround` see packed ground on the server. On a client they see what it was sent.
 
