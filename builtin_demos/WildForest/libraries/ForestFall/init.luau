@@ -33,7 +33,9 @@ export type Site = {
 local TOP = 8
 -- The falls as `source/fall/make.py` has them: the angle on the wall, half the width of the notch, how much lower
 -- than the shelf it leaves, how deep and fast the water comes
--- and its way below the edge as metres out from the wall and height over the pool.
+-- and its way below the edge as metres out from the wall, height over the pool and, where it is not the depth it left
+-- the edge with, its depth. A step ends thin just over the pool, or it would take on the depth of its landing on the
+-- way down and fall as one clear pane.
 type Fall = { At: number, Half: number, Low: number, Depth: number, Speed: number, Way: { { number } } }
 local LEVEL = TOP - 0.3
 -- Where a fall has landed its water lies a hand over the pool, or the pool would hide its foam.
@@ -47,7 +49,7 @@ local FALLS: { Fall } = {
 	{ At = -21, Half = 0.4, Low = 0.1, Depth = 0.12, Speed = 0.7, Way = THIN },
 	{ At = 4, Half = 2.9, Low = 0, Depth = 0.26, Speed = 1.5, Way = FREE },
 	{ At = 27, Half = 0.45, Low = 0.8, Depth = 0.12, Speed = 0.7, Way = THIN },
-	{ At = 49, Half = 1.4, Low = 0.3, Depth = 0.09, Speed = 1.1, Way = { { 1.3, 5.2 }, { 2.4, 5.1 }, { 3.3, 2.6 }, { 4.5, 2.5 }, { 5.4, 0.1 }, { 8, 0.09 }, { 12, 0.085 }, { 16, 0.08 } } },
+	{ At = 49, Half = 1.4, Low = 0.3, Depth = 0.09, Speed = 1.1, Way = { { 1.3, 5.2 }, { 2.4, 5.1, 0.05 }, { 3.3, 2.6, 0.05 }, { 4.5, 2.5, 0.05 }, { 5.2, 0.9, 0.05 }, { 5.4, 0.1 }, { 8, 0.09 }, { 12, 0.085 }, { 16, 0.08 } } },
 }
 -- The water on the shelf that feeds them.
 local SHELF = { Middle = Vector3.new(0, 0, -24), Half = Vector2.new(17, 6.5) }
@@ -456,7 +458,7 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 				At = frame:PointToWorldSpace(at),
 				Width = fall.Half * wide,
 				-- In deep water, for a thin and fast sheet would shoot on as clear as glass and foam only where it stops.
-				Depth = if index == 1 then 0.6 elseif after >= 0 then 1.8 else fall.Depth,
+				Depth = if index == 1 then 0.6 elseif after >= 0 then 1.8 else (fall.Way[index - (#way - #fall.Way)] or {})[3] or fall.Depth,
 				Speed = if index < 3 then 0.6 elseif after == 0 then 2.6 elseif after == 1 then 2 elseif after == 2 then 1.5 elseif after == 3 then 1.1 else fall.Speed,
 			})
 		end
@@ -589,6 +591,9 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 		-- And a small one on each ledge it strikes on its way down.
 		for index = 1, #fall.Way - DRIFTS - 1, 2 do
 			local ledge = fall.Way[index]
+			if ledge[2] - fall.Way[index + 1][2] > 0.5 then
+				continue
+			end
 			splash(`Splash {number} on ledge {index}`, out(fall.At, ledge[1] + 0.2, ledge[2] + 0.05), fall.At, fall.Half * 1.8, 0.5)
 		end
 	end
