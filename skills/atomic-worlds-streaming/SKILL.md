@@ -118,8 +118,9 @@ host's worlds come back from a checkpoint: scripts start again and must find wha
 ## Read next
 
 - Demos, one world: `WormholeDoors`, `WormholeBalls` (every shape), `WormholeBreath` (animated
-  throat), `WormholeFlythrough` (long throat), `WormholeLab` (lens), `WormholeLight`,
-  `Portals-1-world`, `NonEuclidean`, `Tunnels`.
+  throat), `WormholeFlythrough` (long throat), `WormholeLab` (lens), `WormholeLight` (traced
+  light through doorways), `Portals-1-world`, `NonEuclidean`, `Tunnels`, `Oasis` (a doorway and a
+  ball with plants and sea behind them), `Particles` (snow and sparks seen through doorways).
 - Demos, between worlds: `WormholeWorlds`, `WormholeLoop`, `WormholeHub` (4 worlds),
   `WormholeLightWorlds`, `CrossWorldSeam`, `ImmersivePortals`. Streaming: `StreamedTown`.
 - Source: `scene/portals/Wormhole.hpp`, the `wormhole` module (march and lens maths),

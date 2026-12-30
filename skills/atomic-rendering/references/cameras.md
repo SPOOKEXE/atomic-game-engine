@@ -56,5 +56,5 @@ A `SurfaceCamera` parented to a pane makes it a mirror. The engine fits its view
 - A mirror picture is one frame old by design, and runs no `RenderPass`es.
 - Portals and wormholes are a different thing: see the `Portals-1-world` demo.
 - Recursion depth is a frame setting: see [pipelines](pipelines.md#inner-views).
-- Demos: `Mirrors-1-world` (four effects and a faceted mirror), `Mirrors-4-worlds`,
+- Demos: `Mirrors-1-world` (four effects, a faceted mirror, and wormhole gates seen in mirrors), `Mirrors-4-worlds`,
   `StressMirrors` (a mirror ball).

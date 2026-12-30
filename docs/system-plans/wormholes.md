@@ -157,8 +157,11 @@ cube A or cube B, the 4D velocity maps back to a 3D direction.
    lacks every side the mouth's centre cannot see, which put streaks beside a
    pillar behind a door and moved them with the eye. The cubes of a flat
    doorway stay at the smallest face and only give its ambient light.
+7. Particles, beams and trails are drawn into the cubes and into the picture of a flat doorway,
+   after what is solid there. So snow or sparks behind a mouth are seen through it.
 
-Shadows and lights do not cross. A mouth can emit an ambient term sampled from
+In raster frames shadows and lights do not cross; [traced frames](light-through-things.md) carry
+bounced light through. A mouth can emit an ambient term sampled from
 the far cube's low mip, which replaces the seam light and beam shadow work. All
 of it is added to the scene before any mouth is drawn, so the light of mouths
 side by side on one wall adds up.
