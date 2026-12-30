@@ -1102,6 +1102,9 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 	end
 
 	-- What is worth a look from the beach, how high it stands and how much it is worth.
+	-- From this share of its distance on a house is seen for what it is: a hut at three hundred metres, or the lighthouse at
+	-- nine hundred.
+	local PLAIN = 0.0155
 	type Sight = { At: Vector3, Worth: number, Near: number, Tall: number }
 	local sights: { Sight } = {}
 	for _, building in buildings do
@@ -1119,7 +1122,7 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 		})
 	end
 	-- How much is seen from a place, the way in which most of it lies, and how tall the largest thing there is in the picture,
-	-- as a share of its distance. `slack` is metres the ground may be wrong by.
+	-- as a share of its distance, and how many houses are plain to see. `slack` is metres the ground may be wrong by.
 	local function outlook(at: Vector2, height: (number, number) -> number, slack: number): { number }
 		local eye = Vector3.new(at.X, math.max(height(at.X, at.Y), 0.4) + 1.7, at.Y)
 		local seen: { { Way: number, Worth: number, Tall: number } } = {}
@@ -1128,7 +1131,7 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 			local metres = off.Magnitude
 			if metres < 30 then
 				-- Nobody comes ashore on a doorstep.
-				return { -1, 0, 0 }
+				return { -1, 0, 0, 0 }
 			end
 			if metres < 1100 then
 				local covered = hidden(eye, sight.At, height, 0.2 + slack) - slack
@@ -1137,21 +1140,24 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 				end
 			end
 		end
-		local best, most, tallest = 0, 0, 0
+		local best, most, tallest, houses = 0, 0, 0, 0
 		for turn = 0, 35 do
 			local way = turn / 36 * 2 * math.pi
-			local sum, tall = 0, 0
+			local sum, tall, count = 0, 0, 0
 			for _, sight in seen do
 				local off = math.abs((sight.Way - way + math.pi) % (2 * math.pi) - math.pi)
-				tall = if off < 0.5 then math.max(tall, sight.Tall) else tall
+				if off < 0.5 then
+					tall = math.max(tall, sight.Tall)
+					count += if sight.Tall > PLAIN then 1 else 0
+				end
 				-- The middle of the picture counts for more than its sides.
 				sum += sight.Worth * math.max(1 - (off / 0.62) ^ 2, 0)
 			end
 			if sum > most then
-				best, most, tallest = way, sum, tall
+				best, most, tallest, houses = way, sum, tall, count
 			end
 		end
-		return { most, best, tallest }
+		return { most, best, tallest, houses }
 	end
 
 	-- How bad the ground is to land on: banks, holes and water where what the sea has left is to lie.
@@ -1211,7 +1217,7 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 		return one.Score > two.Score
 	end)
 	-- The best of the quick answers are looked at again over the true ground, and more of them while nothing is in view that
-	-- somebody would walk towards: a hut at three hundred metres, or the lighthouse at nine hundred.
+	-- somebody would walk towards, or only one lone house.
 	local chosen: Beach? = nil
 	local found = false
 	for index, beach in beaches do
@@ -1219,11 +1225,11 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 			break
 		end
 		local seen = outlook(beach.At, land.Height, 0)
-		local plain = seen[3] > 0.0155
-		beach.Score, beach.Way = seen[1] + beach.Base - 2.5 * uneven(beach.At, seen[2]) + (if plain then 3 else 0), seen[2]
+		local plain = seen[3] > PLAIN
+		beach.Score, beach.Way = seen[1] + beach.Base - 2.5 * uneven(beach.At, seen[2]) + (if plain then 3 else 0) + 0.7 * math.clamp(seen[4] - 1, 0, 2), seen[2]
 		if chosen == nil or beach.Score > (chosen :: Beach).Score then
 			chosen = beach
-			found = found or plain and beach.Score > 2.5
+			found = found or seen[4] > 1 and beach.Score > 3
 		end
 	end
 	if chosen ~= nil then

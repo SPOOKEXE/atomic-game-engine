@@ -179,15 +179,19 @@ end
 
 -- Something that lies in the water. The kit draws it where it floats on a calm sea, or, for a set with `Adrift`, only marks the
 -- place: an attachment "Float" with the pieces it is made of, for the player's machine to draw and to rock, see `IsleBoats`.
+-- `box` is the size of the hull that carries people, with its foot at `at`: whoever moves the boat has to move that too.
 -- Answers its number, for `Place.Line`.
-function Place.Float(set: Set, at: CFrame, assets: { string }, color: Color3?, far: number?): number
+function Place.Float(set: Set, at: CFrame, assets: { string }, color: Color3?, far: number?, box: Vector3?): number
 	set.Floating += 1
 	if set.Adrift then
-		Place.Mark(set, "Float", at, { Number = set.Floating, Assets = table.concat(assets, " "), Color = color or Color3.new(1, 1, 1), Far = far or 0 })
+		Place.Mark(set, "Float", at, { Number = set.Floating, Assets = table.concat(assets, " "), Color = color or Color3.new(1, 1, 1), Far = far or 0, Hull = box })
 		set.Anchor:SetAttribute("Floating", set.Floating)
 	else
 		for _, asset in assets do
 			Place.Piece(set, asset, at, { Color = color, Far = far })
+		end
+		if box ~= nil then
+			Place.Collider(set, at * CFrame.new(0, box.Y / 2, 0), box, "Thing")
 		end
 	end
 	return set.Floating

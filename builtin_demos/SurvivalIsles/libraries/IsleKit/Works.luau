@@ -102,9 +102,8 @@ function Works.Quay(set: Place.Set, head: number, random: Random, coats: { Color
 	end
 	-- A box that stops a body, and what may be found in it, stay where they are while the boat rocks.
 	local function float(at: CFrame, assets: { string }, box: Vector3): number
-		Place.Collider(set, at * CFrame.new(0, box.Y / 2, 0), box, "Thing")
 		Place.Loot(set, at * CFrame.new(0, box.Y, 0), "boat")
-		return Place.Float(set, at, assets, coat())
+		return Place.Float(set, at, assets, coat(), nil, box)
 	end
 	local function smack(x: number, z: number, turn: number): (number?, CFrame)
 		local at = CFrame.new(x, sea - 0.5, z) * CFrame.Angles(0, turn, sway(0.03))

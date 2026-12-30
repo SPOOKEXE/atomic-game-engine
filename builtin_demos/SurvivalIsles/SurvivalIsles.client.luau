@@ -178,7 +178,7 @@ local seen: View? = nil
 local function onFoot(at: Vector3, facing: number)
 	seen = nil
 	if walk == nil then
-		walk = WildWalk.Start({ At = at, Facing = facing })
+		walk = WildWalk.Start({ At = at, Facing = facing, Boxes = IsleBoats.Hulls })
 	else
 		walk.Put(at, facing)
 	end

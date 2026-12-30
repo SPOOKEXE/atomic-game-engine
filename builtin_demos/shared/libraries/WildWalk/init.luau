@@ -29,6 +29,9 @@ export type Options = {
 	Drive: ((seconds: number) -> (Vector3, number))?,
 	-- Plants of layers with `TrailSeconds` lie down where it goes. True without it.
 	Trail: boolean?,
+	-- Boxes that carry and stop a body although no cast finds them, such as hulls that this machine alone rocks on its waves:
+	-- where one program is server and player, physics leaves out what the player's scripts made.
+	Boxes: (() -> { BasePart })?,
 }
 export type Walk = {
 	Camera: Camera,
@@ -72,6 +75,8 @@ function WildWalk.Start(options: Options): Walk
 	params.Purpose = "Movement"
 
 	local feet, fall, onGround = options.At, 0, false
+	-- What the feet stand on, and where it was: a boat takes along who stands in it.
+	local footing, stood = nil :: BasePart?, CFrame.identity
 	local carried = Vector3.zero
 	local turn, tilt = math.rad(options.Facing or 0), 0
 	local eyes, bob, way, dip = EYE, 0, 0, 0
@@ -79,29 +84,64 @@ function WildWalk.Start(options: Options): Walk
 	local trails, trod = options.Trail ~= false, Vector3.zero
 	local connections: { RBXScriptConnection } = {}
 
-	-- What the feet stand on between `above` and `below` metres from them.
-	local function under(at: Vector3, above: number, below: number): (number?, Vector3)
+	-- How high the top of a box is over or under a place, or nil beside it. `wider` is metres it counts as wider.
+	local function top(box: BasePart, at: Vector3, wider: number): number?
+		local frame, half = box.CFrame, box.Size / 2
+		local up = frame.UpVector
+		if up.Y < 0.5 then
+			return nil
+		end
+		local lid = frame:PointToWorldSpace(Vector3.new(0, half.Y, 0))
+		local height = lid.Y - (up.X * (at.X - lid.X) + up.Z * (at.Z - lid.Z)) / up.Y
+		local own = frame:PointToObjectSpace(Vector3.new(at.X, height, at.Z))
+		return if math.abs(own.X) <= half.X + wider and math.abs(own.Z) <= half.Z + wider then height else nil
+	end
+	-- Out of the boxes that reach higher than a foot steps, by the shortest way.
+	local function clear(at: Vector3, tall: number): Vector3
+		for _, box in if options.Boxes ~= nil then options.Boxes() else {} do
+			local height = top(box, at, RADIUS)
+			if height == nil or height <= at.Y + STEP or height - box.Size.Y >= at.Y + tall then
+				continue
+			end
+			local frame, half = box.CFrame, box.Size / 2
+			local own = frame:PointToObjectSpace(at)
+			local x, z = half.X + RADIUS - math.abs(own.X), half.Z + RADIUS - math.abs(own.Z)
+			local out = if x < z then frame.RightVector * (x * math.sign(own.X)) else -frame.LookVector * (z * math.sign(own.Z))
+			at += Vector3.new(out.X, 0, out.Z)
+		end
+		return at
+	end
+
+	-- What the feet stand on between `above` and `below` metres from them: its height, which way it faces, and the part it
+	-- is, or nil for the ground.
+	local function under(at: Vector3, above: number, below: number): (number?, Vector3, BasePart?)
 		local from = at + Vector3.new(0, above, 0)
 		local down = Vector3.new(0, -(above + below), 0)
 		local floor = workspace:Spherecast(from + Vector3.new(0, RADIUS * 0.7, 0), RADIUS * 0.7, down, params)
-		local height, normal = nil :: number?, Vector3.yAxis
+		local height, normal, part = nil :: number?, Vector3.yAxis, nil :: BasePart?
 		if floor ~= nil and floor.Distance <= 0 then
 			-- It begins in the side of something the body leans on, so the middle alone is asked.
 			floor = workspace:Raycast(from, down, params)
 		end
 		if floor ~= nil and floor.Distance > 0 then
-			height, normal = floor.Position.Y, floor.Normal
+			height, normal, part = floor.Position.Y, floor.Normal, floor.Instance :: any
 		end
 		local ground = terrain:FindGround(from, down)
 		if ground ~= nil and (height == nil or ground.Y > height) then
-			height = ground.Y
+			height, part = ground.Y, nil
 			local e = terrain:FindGround(from + Vector3.new(0.35, 0.5, 0), down - Vector3.new(0, 1, 0))
 			local s = terrain:FindGround(from + Vector3.new(0, 0.5, 0.35), down - Vector3.new(0, 1, 0))
 			if e ~= nil and s ~= nil then
 				normal = (s - ground):Cross(e - ground).Unit
 			end
 		end
-		return height, normal
+		for _, box in if options.Boxes ~= nil then options.Boxes() else {} do
+			local lid = top(box, at, 0)
+			if lid ~= nil and lid <= at.Y + above and lid >= at.Y - below and (height == nil or lid > height) then
+				height, normal, part = lid, box.CFrame.UpVector, box
+			end
+		end
+		return height, normal, part
 	end
 
 	-- Goes as far as walls let it and slides along them.
@@ -134,7 +174,7 @@ function WildWalk.Start(options: Options): Walk
 		-- The floor just under it, so that one can be put into a house, or else what is found from the sky.
 		local height = under(at, STEP, 2.5) or under(at, 400, 800)
 		feet = Vector3.new(at.X, height or at.Y, at.Z)
-		fall, carried = 0, Vector3.zero
+		fall, carried, footing = 0, Vector3.zero, nil
 		if facing ~= nil then
 			turn, tilt = math.rad(facing), 0
 		end
@@ -163,6 +203,7 @@ function WildWalk.Start(options: Options): Walk
 	end
 	table.insert(connections, WorldStreamingService.OriginMoved:Connect(function(moved: Vector3)
 		feet += moved
+		footing = nil
 	end))
 
 	local function down(...: Enum.KeyCode): boolean
@@ -226,8 +267,15 @@ function WildWalk.Start(options: Options): Walk
 		-- Legs push hard on the ground and hardly in the air.
 		local grip = if onGround or swims then 11 else 1.6
 		carried = carried:Lerp(push * speed, 1 - math.exp(-grip * seconds))
+		if footing ~= nil and footing.Parent ~= nil and onGround then
+			local now = footing.CFrame
+			if now ~= stood then
+				feet = now * stood:PointToObjectSpace(feet)
+			end
+		end
+		footing = nil
 		local was = feet
-		feet = slide(feet, carried * seconds, tall)
+		feet = clear(slide(feet, carried * seconds, tall), tall)
 
 		if swims and water ~= nil then
 			fall += (water.Height - FLOATS - feet.Y) * 14 * seconds
@@ -246,7 +294,7 @@ function WildWalk.Start(options: Options): Walk
 			local drop = -fall * seconds
 			-- On the ground the feet follow it down a stair or a bank.
 			local reach = if onGround then STEP else math.max(drop, 0)
-			local height, normal = under(feet, STEP, reach + 0.02)
+			local height, normal, part = under(feet, STEP, reach + 0.02)
 			if height ~= nil and fall <= 0 and height >= feet.Y - reach - 0.02 then
 				if normal.Y < STEEP and height > was.Y + 0.004 then
 					-- Too steep to climb: back, and down along it.
@@ -258,6 +306,9 @@ function WildWalk.Start(options: Options): Walk
 						dip = math.min(-fall * 0.045, 0.35)
 					end
 					feet = Vector3.new(feet.X, height, feet.Z)
+					if part ~= nil then
+						footing, stood = part, part.CFrame
+					end
 				end
 				fall, onGround = 0, true
 			else

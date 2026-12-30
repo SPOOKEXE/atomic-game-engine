@@ -37,7 +37,7 @@ type Float = {
 	Mark: Attachment,
 	Hull: Hull,
 	Own: number, -- its own beat, so that no two move alike
-	Parts: { MeshPart },
+	Parts: { BasePart },
 	Offsets: { CFrame },
 	Moored: Vector3?, -- the buoy it swings about, in its own metres
 	Bed: number?, -- the ground under it, from its mark
@@ -47,7 +47,7 @@ type Float = {
 	Frame: CFrame,
 }
 type Line = { Part: MeshPart, Float: Float, Own: Vector3, Mark: Attachment, Other: Float?, To: Vector3 }
-type Harbour = { Model: Model, Folder: Folder, Floats: { Float }, Lines: { Line }, Middle: Attachment, Waited: number }
+type Harbour = { Model: Model, Folder: Folder, Floats: { Float }, Lines: { Line }, Bodies: { BasePart }, Middle: Attachment, Waited: number }
 
 local IsleBoats = {}
 
@@ -126,7 +126,7 @@ local function launch(model: Model): Harbour?
 	end
 	local folder = Instance.new("Folder")
 	folder.Name = "Boats"
-	local list: { Float } = {}
+	local list: { Float }, bodies: { BasePart } = {}, {}
 	for _, mark in anchor:GetChildren() do
 		if mark.Name ~= "Float" then
 			continue
@@ -138,9 +138,17 @@ local function launch(model: Model): Harbour?
 			Place.Piece(set, asset, CFrame.identity, { Color = mark:GetAttribute("Color") :: Color3, Far = if far > 0 then far else nil })
 		end
 		set.Anchor:Destroy()
-		local parts: { MeshPart }, offsets: { CFrame } = {}, {}
+		-- What carries people goes with the boat.
+		local hull = mark:GetAttribute("Hull")
+		if typeof(hull) == "Vector3" then
+			local body = Place.Collider(set, CFrame.new(0, hull.Y / 2, 0), hull, "Hull")
+			-- `WildWalk` is told of it by `Hulls`, and casts would find it on some machines only.
+			body.CanCollide, body.CanQuery = false, false
+			table.insert(bodies, body)
+		end
+		local parts: { BasePart }, offsets: { CFrame } = {}, {}
 		for _, part in set.Model:GetDescendants() do
-			if part:IsA("MeshPart") then
+			if part:IsA("BasePart") then
 				table.insert(parts, part)
 				table.insert(offsets, part.CFrame)
 			end
@@ -175,7 +183,15 @@ local function launch(model: Model): Harbour?
 		end
 		table.insert(lines, line)
 	end
-	return { Model = model, Folder = folder, Floats = list, Lines = lines, Middle = list[1].Mark, Waited = 1 }
+	return { Model = model, Folder = folder, Floats = list, Lines = lines, Bodies = bodies, Middle = list[1].Mark, Waited = 1 }
+end
+
+-- Of the harbour that the eye is at.
+local hulls: { BasePart } = {}
+
+-- The unseen boxes of the boats near the eye, which rock with them, for whoever walks there.
+function IsleBoats.Hulls(): { BasePart }
+	return hulls
 end
 
 function IsleBoats.Start(houses: Instance)
@@ -220,16 +236,21 @@ function IsleBoats.Start(houses: Instance)
 			look(eye)
 		end
 		if next(known) == nil then
+			hulls = {}
 			return
 		end
 		table.clear(moved)
 		table.clear(frames)
+		hulls = {}
 		for _, harbour in known do
 			if harbour.Model.Parent == nil then
 				-- Taken down since the last look.
 				continue
 			end
 			local far = (harbour.Middle.WorldPosition - eye).Magnitude
+			if far <= CLOSE and #hulls == 0 then
+				hulls = harbour.Bodies
+			end
 			harbour.Waited += passed
 			if far > CLOSE and beat % 4 ~= 0 then
 				continue
