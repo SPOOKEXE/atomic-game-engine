@@ -35,7 +35,7 @@ local Elephant: Kinds.Species = {
 		-- Cracked skin: the paint is what lies in the cracks, the pattern the dry skin between them.
 		Pattern = "Patches",
 		PatternSize = 0.055,
-		PatternColour = c(0.158, 0.135, 0.112),
+		PatternColour = c(0.205, 0.178, 0.150),
 		Roughness = 0.93,
 		Shag = 0,
 		Marks = function(p: Vector3, _out: Vector3, part: string): number
@@ -47,7 +47,7 @@ local Elephant: Kinds.Species = {
 			elseif part == "Eye" then
 				return c(0.018, 0.010, 0.006)
 			end
-			local grey = if variant == 3 then c(0.105, 0.085, 0.070) else c(0.115, 0.096, 0.080)
+			local grey = if variant == 3 then c(0.125, 0.103, 0.086) else c(0.140, 0.119, 0.100)
 			local colour = Tones.Worn(grey, p, 0.7, 0.45)
 			-- Red dust thrown on the back, dried mud up the legs, and shade in the folds below.
 			colour = colour:Lerp(c(0.24, 0.150, 0.090), soft(2.35, 2.95, p.Y + 0.5 * math.noise(p.Z * 1.6, p.X * 1.6, 0.3)) * 0.65)

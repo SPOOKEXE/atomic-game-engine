@@ -1,6 +1,6 @@
 --!strict
--- Zebras in a large herd. The stripes of trunk and neck are the shader's; those of the legs lie across them, so they
--- are painted on ring by ring.
+-- Zebras in a large herd, as tall as the largest there are, or the grass would hide them. The stripes of trunk and neck
+-- are the shader's; those of the legs lie across them, so they are painted on ring by ring.
 
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
 local Tones = require(script.Parent.Tones)
@@ -61,14 +61,14 @@ local Zebra: Kinds.Species = {
 	Spread = 24,
 	Roam = 110,
 	Length = 2.15,
-	Size = { 1.12, 1.26 },
+	Size = { 1.26, 1.40 },
 	Speed = { 1.25, 3.5, 13 },
 	Stride = { 1.5, 2.6, 5.0 },
 	Lift = 0.10,
 	Feed = { 1.46, -0.45 },
 	Lie = 0.52,
 	Stay = 85,
-	Feeding = 0.7,
+	Feeding = 0.45,
 	Lying = 0.06,
 	Shy = 22,
 	Reach = 420,
