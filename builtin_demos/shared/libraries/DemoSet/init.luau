@@ -135,20 +135,6 @@ function DemoSet.Doorway(self: Set, name: string, near: CFrame, far: CFrame, wid
 	return self:Mouths(name, near * up, far * up, width, height)
 end
 
--- A clear film that bends nothing, over an opening `frame` is in the middle of. The eye sees a
--- mouth as a drawn picture, and that has no light that bounced. What it sees through glass rays
--- answer for in a traced frame, and they have it.
-function DemoSet.Film(self: Set, frame: CFrame, width: number, height: number)
-	local held = ReplicatedStorage:FindFirstChild("Film")
-	local material = if held ~= nil then held :: Material else self:Glass("Film", 0.02)
-	material.IndexOfRefraction = 1
-	local film = self:Block("Film", Vector3.new(width, height, 0.02), frame * CFrame.new(0, 0, -0.08), Color3.new(1, 1, 1), material)
-	film.CanCollide = false
-	film.CanQuery = false
-	film.CanTouch = false
-	film.CastShadow = false
-end
-
 -- Hangs the camera tour under the script that starts it for each player.
 function DemoSet.HandTour(script: LuaSourceContainer, tour: Instance)
 	local player = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")

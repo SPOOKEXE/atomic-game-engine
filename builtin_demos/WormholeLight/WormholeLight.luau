@@ -109,8 +109,7 @@ local function room(name: string, at: Vector3, turn: number, tint: Color3, glow:
 	end
 	set:Ball(`{name}Mirror`, 2.2, (frame * CFrame.new(-4.2, 1.1, 1.6)).Position, Color3.fromRGB(235, 238, 242), MIRROR)
 	local lamp = set:Neon(`{name}Lamp`, v(6, 0.2, 6), frame * CFrame.new(0, HEIGHT - 0.4, 0), glow, 0)
-	-- What a doorway shows is a drawn picture, without light that bounced, so the room has a lamp
-	-- that such a picture knows too.
+	-- A raster frame has no light of glowing parts, so there the room gets it from a lamp.
 	local bulb = Instance.new("SurfaceLight")
 	bulb.Name = "Bulb"
 	bulb.Face = Enum.NormalId.Bottom
@@ -118,6 +117,7 @@ local function room(name: string, at: Vector3, turn: number, tint: Color3, glow:
 	bulb.Color = glow
 	bulb.Range = 14
 	bulb.Brightness = 0
+	bulb.Enabled = not TRACED
 	bulb.Parent = lamp
 	return { Panel = lamp, Bulb = bulb }, frame * CFrame.new(0, 0, half)
 end
@@ -133,9 +133,6 @@ set:Doorway("Blue", rightDoor, blueDoor, DOOR, DOOR_HEIGHT)
 set:Doorway("Loop", backDoor, frontDoor, DOOR, DOOR_HEIGHT)
 for _, foot in { leftDoor, rightDoor, backDoor, frontDoor } do
 	trim(foot)
-	if TRACED then
-		set:Film(foot * CFrame.new(0, DOOR_HEIGHT / 2, 0), DOOR, DOOR_HEIGHT)
-	end
 end
 
 -- --- what stands in the gallery -----------------------------------------------

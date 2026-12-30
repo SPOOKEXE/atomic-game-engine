@@ -63,7 +63,6 @@ return function(demo: Script)
 	local up, down = CFrame.Angles(math.pi / 2, 0, 0), CFrame.Angles(-math.pi / 2, 0, 0)
 	-- Turned alike about the way through, so what falls keeps its bearing.
 	set:Mouths("Well", CFrame.new(0, FLOOR, 0) * up, CFrame.new(0, TOP, 0) * down * CFrame.Angles(0, 0, math.pi), WELL, WELL)
-	set:Film(CFrame.new(0, FLOOR, 0) * up, WELL, WELL)
 
 	-- Pillars in two rings, each with a slit of light.
 	for index = 0, 11 do
