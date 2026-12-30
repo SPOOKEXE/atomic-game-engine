@@ -154,6 +154,7 @@
             "list_command_palette",
             "run_palette_command",
             "screenshot",
+            "bake_light_probes",
             "open_window",
             "set_window_geometry",
             "device_emulation"
@@ -927,6 +928,27 @@
             "type": "object"
           },
           "name": "screenshot"
+        },
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "enum": [
+                  "start",
+                  "status",
+                  "cancel"
+                ],
+                "type": "string"
+              },
+              "world": {
+                "description": "A world's name; default the active one.",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "name": "bake_light_probes"
         },
         {
           "input_schema": {
@@ -1748,6 +1770,28 @@
         },
         "name": "asset_import_status"
       },
+      "bake_light_probes": {
+        "description": "Bakes the light of the LightProbeVolumes of an edited world, a little each frame while a viewport shows that world. `start` asks for all of them, `status` tells how far they are and `cancel` stops. A finished volume names its picture in Baked, as one undo step.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "enum": [
+                "start",
+                "status",
+                "cancel"
+              ],
+              "type": "string"
+            },
+            "world": {
+              "description": "A world's name; default the active one.",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "bake_light_probes"
+      },
       "class_get": {
         "description": "One class: what it derives from, and every property it exposes with the type it carries, whether it can be written and whether a script can see it at all. This is the live class table rather than the checked-in manifest, so it describes what this process registered. Use instance_get to read the values off a particular instance.",
         "inputSchema": {
@@ -2472,7 +2516,7 @@
         "name": "run_palette_command"
       },
       "screenshot": {
-        "description": "Queues BMP screenshots under the system temporary directory. `scene` captures visible scene views separately, `studio` captures the complete Studio window, and `all` does both. A whole window is large to view: crop to the panel or region in question and save that as PNG, and view each image once.",
+        "description": "Queues BMP screenshots in a folder of this Studio's own under the system temporary directory. The answer names each file, the next call writes over it and Studio removes it as it closes, so copy what is to stay. `scene` captures visible scene views separately, `studio` captures the complete Studio window, and `all` does both. A whole window is large to view: crop to the panel or region in question and save that as PNG, and view each image once.",
         "inputSchema": {
           "properties": {
             "scene": {
