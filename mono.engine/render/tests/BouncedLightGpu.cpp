@@ -181,11 +181,14 @@ TEST_CASE("probes in even light keep that light", "[render][gpu][bounced][probes
 	stage.Add({0, -50, 0}, UPWARDS, {1, 1}, {1, 1, 1});
 	stage.View.Instances = stage.Rows;
 	scene::LightProbes probes;
-	probes.Size = {2, 2, 2};
+	// One probe alone, and a few.
+	const uint32_t wide = GENERATE(1u, 3u);
+	probes.Size = {2.0f * float(wide), 2, 2};
 	ProbeBake bake(core::CFrame(core::Vector3{0, 0, 0}), probes, {.Samples = 16});
 	for (int calls = 0; calls < 5000 && bake.Phase() == ProbeBakePhase::Working; ++calls)
 		(void)bake.Advance(stage.Fixture.Render, stage.View);
 	REQUIRE(bake.Phase() == ProbeBakePhase::Done);
+	CHECK(bake.Probes() == wide);
 	CHECK(bake.Buried() == 0);
 	CHECK(bake.Progress() == 1.0f);
 	const ProbePicture layout = ProbePictureOf(bake.Probes());

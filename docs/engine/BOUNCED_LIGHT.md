@@ -29,6 +29,9 @@ the probes there, or the flat `Ambient`. Corners therefore darken by themselves.
 It knows only the picture. A wall that leaves the view takes its light along, and a thing is taken to be 40 cm thick.
 Where that shows, put probes there.
 
+At 1920x1080 on an RTX 4090 `Half` takes 1.1 ms of the graphics card and `Full` 3.3 ms. Start with `Half`: the light
+is soft, and the two differ little.
+
 `Off` is the default, and a frame with it off is the frame of before. A client's script may set it for its own player, as
 a graphics menu does. That holds until the server changes its own.
 

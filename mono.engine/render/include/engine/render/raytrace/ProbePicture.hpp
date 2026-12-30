@@ -9,6 +9,7 @@
 //
 // @tier L9 · client
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -29,7 +30,7 @@ namespace engine::render {
 	inline ProbePicture ProbePictureOf(uint32_t probes) {
 		ProbePicture picture;
 		if (probes == 0) return picture;
-		picture.Across = uint32_t(std::ceil(std::sqrt(2.0 * double(probes))));
+		picture.Across = std::min(uint32_t(std::ceil(std::sqrt(2.0 * double(probes)))), probes);
 		picture.Down = (probes + picture.Across - 1) / picture.Across;
 		picture.Width = picture.Across * ProbePicture::TILE;
 		picture.Height = picture.Down * 2 * ProbePicture::TILE;

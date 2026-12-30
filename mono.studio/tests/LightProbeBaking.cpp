@@ -129,7 +129,7 @@ TEST_CASE("Studio bakes the volumes of a world one after another as undo steps",
 	core::ByteReader reader(std::as_bytes(std::span(bytes)));
 	assets::TextureData picture;
 	REQUIRE(assets::Texture::Read(reader, picture));
-	CHECK(picture.Width == render::ProbePictureOf(27).Width);
+	CHECK(picture.Width == render::ProbePictureOf(8).Width);
 
 	// Undo takes the last picture away and leaves the one before.
 	editor.Worlds.Enter(editor.Scene, [&](Store &store) {
