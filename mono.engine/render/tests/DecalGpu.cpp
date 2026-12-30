@@ -311,6 +311,8 @@ TEST_CASE("projected decals paint the surfaces inside their boxes", "[render][gp
 		decals.Instances[0].Frame = core::CFrame::LookAt({0, 0, -10}, {0, 1, -10}, {0, 0, -1});
 		decals.Instances[0].FadeStartCosine = -.5f;
 		decals.Instances[0].FadeEndCosine = -.9f;
+		// Its depth now runs up the wall, where it would fade.
+		decals.Instances[0].DepthFade = 0;
 		const CapturedImage above = draw("albedo");
 		CHECK(CountOf(above, Red) > 1000);
 		CHECK(Differing(above, front) < 100);
