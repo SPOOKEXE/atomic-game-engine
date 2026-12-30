@@ -769,7 +769,16 @@ namespace engine::scene {
 	void PlanetRivers::EachNear(const PlanetPlace &way, uint32_t cell, double within, F &&with) const {
 		const std::span<const uint32_t> beside = Beside(cell);
 		if (beside.empty()) return;
-		double narrow = 0.0;
+		// The bends of the banks at this place, asked for once: some hundred metres long, some dozen, and a
+		// few.
+		std::array<double, 3> bends{};
+		bool bent = false;
+		// The share of `half` metres that the bed has of them. Short bends are a few steps deep at any
+		// river, or ground whose cells are metres wide would have teeth there.
+		const auto narrowing = [&bends](double half) {
+			const double some = std::min(0.1, 1.5 / half), fine = std::min(0.06, 0.25 / half);
+			return 0.84 + (0.16 - some - fine) * bends[0] + some * bends[1] + fine * bends[2];
+		};
 		for (const uint32_t node : beside) {
 			const PlanetPlace turned = Off(way, Held[node].Way);
 			const PlanetPlace at{turned[0] * Radius, turned[1] * Radius, turned[2] * Radius};
@@ -794,12 +803,20 @@ namespace engine::scene {
 			Near best{};
 			double nearest = 1.0e300, nearReach = 0.0;
 			// How far the place counts as off the river as a whole, and not beside its water.
-			const double apart =
-				detail::Step(3.0, 20.0, least - 0.5 * std::max(course.Width.front(), course.Width.back()));
-			if (apart < 1.0 && narrow == 0.0) {
+			// Its bends leave the straight lines by `Bulge`.
+			const double apart = detail::Step(
+				3.0 + course.Bulge,
+				20.0 + 3.0 * course.Bulge,
+				least - 0.5 * std::max(course.Width.front(), course.Width.back())
+			);
+			if (apart < 1.0 && !bent) {
+				bent = true;
 				const double x = way[0] * Radius, y = way[1] * Radius, z = way[2] * Radius;
-				narrow = 0.84 + 0.1 * detail::Noise(Seed + 1, x / 22.0, y / 22.0, z / 22.0) +
-						 0.06 * detail::Noise(Seed + 2, x / 6.0, y / 6.0, z / 6.0);
+				bends = {
+					detail::Noise(Seed + 5, x / 130.0, y / 130.0, z / 130.0),
+					detail::Noise(Seed + 1, x / 22.0, y / 22.0, z / 22.0),
+					detail::Noise(Seed + 2, x / 6.0, y / 6.0, z / 6.0)
+				};
 			}
 			if (apart < 1.0)
 				for (uint32_t piece = 0; piece < POINTS; ++piece) {
@@ -836,7 +853,9 @@ namespace engine::scene {
 					const double far = std::sqrt(Dot(rest, rest));
 					if (far >= nearest) continue;
 					nearest = far;
-					best.Half = 0.5 * detail::Mix(course.Width[piece], course.Width[piece + 1], t) * narrow;
+					const double half = 0.5 * detail::Mix(course.Width[piece], course.Width[piece + 1], t);
+					const double narrow = narrowing(half);
+					best.Half = half * narrow;
 					best.Away = far - best.Half;
 					best.Spare = best.Half * (1.0 / narrow - 1.0);
 					best.Narrow = narrow;
