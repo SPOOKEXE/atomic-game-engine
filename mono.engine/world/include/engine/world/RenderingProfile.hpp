@@ -48,8 +48,8 @@ namespace engine::world {
 	core::Name FrameOfMember(core::Name member);
 	//@}
 
-	// The name written in a file, with the spelling the engine's frames had before v0.28
-	// ("Ray Traced Quality") read as today's. For readers of files only.
+	// The name written in a file or on a command line. The spelling the engine's frames had
+	// before v0.28 ("Ray Traced Quality") reads as today's. Scripts use the enum instead.
 	core::Name FrameNameInFile(std::string_view text);
 
 	// Registers the engine's members. Idempotent.

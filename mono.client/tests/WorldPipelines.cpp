@@ -8,6 +8,7 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/pipeline/Capabilities.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/RenderingProfile.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -284,9 +285,46 @@ TEST_CASE("a built-in frame is picked by name unless the game has its own", "[cl
 	}));
 
 	client::Options options;
-	options.RenderingProfile = "No Such Frame";
+	options.RenderingProfile = Name("NoSuchFrame");
 	client::Client client;
 	CHECK_FALSE(client.Initialise(options));
+}
+
+TEST_CASE(
+	"a command line names a frame by its enum member, or as it was once spelled", "[client][pipeline]"
+) {
+	using engine::world::FrameNameInFile;
+	const Name preset = engine::world::FrameName(engine::world::RenderingProfile::RayTracedQuality);
+	for (const char *written : {"RayTracedQuality", "Ray Traced Quality"}) {
+		INFO(written);
+		CHECK(FrameNameInFile(written) == preset);
+		PipelineSet profiles;
+		Name selected;
+		std::string error;
+		REQUIRE(client::LoadRenderPipelineFile(written, profiles, selected, error));
+		CHECK(selected == Name(client::COMMAND_LINE_RENDER_PIPELINE));
+		CHECK(profiles.Find(selected) != nullptr);
+	}
+
+	// A name nobody has is refused with all there are, and so is the member for no choice.
+	for (const char *written : {"RayTracedQualty", "WorldSetting", ""}) {
+		INFO(written);
+		PipelineSet profiles;
+		Name selected;
+		std::string error;
+		CHECK_FALSE(client::LoadRenderPipelineFile(written, profiles, selected, error));
+		CHECK(error.find(client::FrameChoices()) != std::string::npos);
+		CHECK(profiles.Count() == 0);
+		CHECK_FALSE(selected.IsValid());
+	}
+	for (const Name frame : engine::graph::BuiltinFrames())
+		CHECK(client::FrameChoices().find(frame.Text()) != std::string::npos);
+
+	// A game's own frame is a choice too, and one that replaces the engine's is listed once.
+	PipelineSet own;
+	REQUIRE(own.Set(Name("MyFrame"), engine::graph::DefaultPbrDocument()));
+	REQUIRE(own.Set(preset, engine::graph::DefaultPbrDocument()));
+	CHECK(client::FrameChoices(own) == client::FrameChoices() + ", MyFrame");
 }
 
 TEST_CASE("capability tiers fall through with reasons and runnable documents", "[client][pipeline]") {

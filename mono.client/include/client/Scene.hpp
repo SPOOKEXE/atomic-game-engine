@@ -294,6 +294,10 @@ namespace client {
 		engine::core::Name selected
 	);
 
+	// The frames `--rendering-profile` can name, separated by commas: the engine's, then
+	// those of `profiles` that the engine has none of.
+	std::string FrameChoices(const engine::graph::PipelineSet &profiles = {});
+
 	// The stable universe key assigned to a document named by --render-pipeline.
 	inline constexpr const char *COMMAND_LINE_RENDER_PIPELINE = "Command Line Render Pipeline";
 
@@ -304,7 +308,8 @@ namespace client {
 	//
 	// The file holds one document, or a set: a frame with the subgraphs it uses.
 	// A set's only frame is the one drawn, or the one named `main` when it has more.
-	// Where there is no such file, `path` may name one of `graph::BuiltinFrames`.
+	// Where there is no such file, `path` may name a frame of the engine, a member of
+	// `world::RenderingProfile`.
 	bool LoadRenderPipelineFile(
 		const std::filesystem::path &path,
 		engine::graph::PipelineSet &profiles,

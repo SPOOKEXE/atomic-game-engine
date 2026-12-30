@@ -83,6 +83,7 @@
 #include <engine/weather/Runtime.hpp>
 #include <engine/weather/StatefulRuntime.hpp>
 #include <engine/world/Postbox.hpp>
+#include <engine/world/RenderingProfile.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
@@ -1091,6 +1092,17 @@ namespace client {
 		return engine::render::InstallWorldPipeline(profiles, renderer, world, selected);
 	}
 
+	std::string FrameChoices(const engine::graph::PipelineSet &profiles) {
+		const std::span<const engine::core::Name> builtin = engine::graph::BuiltinFrames();
+		std::vector<engine::core::Name> frames(builtin.begin(), builtin.end());
+		for (const engine::core::Name own : engine::graph::FrameNames(profiles))
+			if (std::ranges::find(frames, own) == frames.end()) frames.push_back(own);
+		std::string choices;
+		for (const engine::core::Name frame : frames)
+			choices += (choices.empty() ? "" : ", ") + std::string(frame.Text());
+		return choices;
+	}
+
 	bool LoadRenderPipelineFile(
 		const std::filesystem::path &path,
 		engine::graph::PipelineSet &profiles,
@@ -1100,15 +1112,16 @@ namespace client {
 		std::ifstream input(path, std::ios::binary);
 		if (!input) {
 			// A built-in frame by name, whatever the set already calls by it.
-			for (const engine::core::Name frame : engine::graph::BuiltinFrames()) {
-				if (path != std::filesystem::path(frame.Text())) continue;
-				const engine::core::Name name(COMMAND_LINE_RENDER_PIPELINE);
-				profiles.Set(name, *engine::graph::BuiltinFrame(frame));
-				selected = name;
-				return true;
+			const engine::core::Name frame = engine::world::FrameNameInFile(path.string());
+			const engine::graph::PipelineDocument *builtin = engine::graph::BuiltinFrame(frame);
+			if (builtin == nullptr) {
+				error = "it is neither a file that opens nor one of " + FrameChoices();
+				return false;
 			}
-			error = "could not open";
-			return false;
+			const engine::core::Name name(COMMAND_LINE_RENDER_PIPELINE);
+			profiles.Set(name, *builtin);
+			selected = name;
+			return true;
 		}
 		const std::string text(std::istreambuf_iterator<char>(input), {});
 

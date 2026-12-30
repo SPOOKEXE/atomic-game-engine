@@ -32,7 +32,8 @@ game:GetService("Lighting").RenderingProfile = Enum.RenderingProfile.RayTracedQu
 - The light is a player's own in the same way: a `LocalScript` that sets `Brightness`,
   `ClockTime`, `GeographicLatitude`, `Ambient` or `OutdoorAmbient` of `Lighting` changes it
   for its own player, until the server changes the same property.
-- `client --rendering-profile PathTraced` draws every world that way on one machine.
+- `client --rendering-profile PathTraced` draws every world that way on one machine. It takes
+  a member of the enum, which `--help` lists. A name nobody has stops the client.
 - Studio lists the shipped frames beside the universe's own in the viewport's pipeline
   picker and in the render pipeline panel, where one can be opened and copied.
 

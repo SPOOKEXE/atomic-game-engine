@@ -26,6 +26,7 @@
 #include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/script/ComputeJobs.hpp>
 #include <engine/world/PortalTrace.hpp>
+#include <engine/world/RenderingProfile.hpp>
 
 #include <cctype>
 #include <client/Client.hpp>
@@ -193,12 +194,14 @@ int main(int argc, char **argv) {
 	arguments.Value(
 		"render-pipeline",
 		"FILE",
-		"Pipeline document, or the name of a built-in frame, for every demo world; incompatible with --game"
+		"Pipeline document, or a built-in frame as in --rendering-profile, for every demo world; "
+		"incompatible with --game"
 	);
 	arguments.Value(
 		"rendering-profile",
 		"NAME",
-		"Draw every world with this profile: one of the game's or a built-in, such as \"RasterUpscaled\""
+		"Draw every world with this member of Enum.RenderingProfile: a frame of the game's own, or one of " +
+			client::FrameChoices()
 	);
 	arguments.Value("enable-profiler", "SECONDS", "Wait for a Tracy profiler before starting");
 	arguments.Value("profile-seconds", "SECONDS", "Run for this long, then exit");
@@ -564,7 +567,7 @@ int main(int argc, char **argv) {
 		options.RenderPipelineFile = std::filesystem::path(*pipeline);
 	}
 	if (auto profile = arguments.Get("rendering-profile")) {
-		options.RenderingProfile = std::string(*profile);
+		options.RenderingProfile = engine::world::FrameNameInFile(*profile);
 	}
 	if (auto assets = arguments.Get("override-assets-directory")) {
 		options.AssetsDirectory = std::filesystem::path(*assets);

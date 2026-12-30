@@ -17,6 +17,7 @@
 //
 // @client
 
+#include <engine/core/Name.hpp>
 #include <engine/net/Conditions.hpp>
 #include <engine/render/diagnostics/ProfilerTab.hpp>
 #include <engine/scene/environment/UpscaleOptions.hpp>
@@ -370,10 +371,10 @@ namespace client {
 		// PBR selection. Game files own their embedded profile library instead.
 		std::filesystem::path RenderPipelineFile;
 
-		// The rendering profile every world draws with, over what it selects:
-		// one of the game's own or of `graph::BuiltinFrames`. Empty leaves each
-		// world its own.
-		std::string RenderingProfile;
+		// The rendering profile every world draws with, over what it selects: a
+		// member of `Enum.RenderingProfile`, the engine's or the game's own. Empty
+		// leaves each world its own.
+		engine::core::Name RenderingProfile;
 
 		// Supervised rendering of one game world over an inherited control channel.
 		std::string PresentationWorld;

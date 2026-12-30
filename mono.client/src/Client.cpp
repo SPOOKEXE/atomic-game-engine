@@ -1056,19 +1056,14 @@ namespace client {
 				return false;
 			}
 		}
-		if (!Settings.RenderingProfile.empty()) {
-			const engine::core::Name wanted(Settings.RenderingProfile);
-			if (engine::graph::FindFrame(RenderingProfiles, wanted) == nullptr) {
-				std::string names;
-				for (const engine::core::Name name : engine::graph::BuiltinFrames())
-					names += (names.empty() ? "" : ", ") + std::string(name.Text());
-				ENGINE_ERROR(
-					"--rendering-profile '{}' is not one of the game's profiles or a built-in: {}",
-					Settings.RenderingProfile,
-					names
-				);
-				return false;
-			}
+		if (Settings.RenderingProfile.IsValid() &&
+			engine::graph::FindFrame(RenderingProfiles, Settings.RenderingProfile) == nullptr) {
+			ENGINE_ERROR(
+				"--rendering-profile '{}' is not one of {}",
+				Settings.RenderingProfile.Text(),
+				FrameChoices(RenderingProfiles)
+			);
+			return false;
 		}
 
 		// The first is the one the panels report on and the one the composed
@@ -4284,7 +4279,7 @@ namespace client {
 
 			const auto installWorldPipeline = [&](engine::world::WorldId id) {
 				// The command line's goes before anything the world says.
-				engine::render::WorldFrame selected{engine::core::Name(Settings.RenderingProfile), {}, {}};
+				engine::render::WorldFrame selected{Settings.RenderingProfile, {}, {}};
 				if (Settings.Upscale.Method != engine::scene::Upscaler::Default)
 					selected.Upscale = engine::scene::ClampedUpscaleOptions(Settings.Upscale);
 				if (!selected.Profile.IsValid()) {
