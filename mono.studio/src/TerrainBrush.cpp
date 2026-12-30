@@ -3,10 +3,14 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Query.hpp>
+#include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
 #include <array>
+#include <memory>
+#include <utility>
+#include <vector>
 
 namespace studio {
 	namespace {
@@ -58,6 +62,40 @@ namespace studio {
 		const auto ground = SmoothGroundUnderRay(store, ray, part ? part->Distance : reach);
 		if (ground) return ground;
 		return part ? std::optional(BrushGround{part->Position, part->Normal}) : std::nullopt;
+	}
+
+	void BringUnderBrush(
+		Store &store,
+		const BrushGround &at,
+		const TerrainBrushSettings &settings,
+		std::shared_ptr<const engine::scene::TerrainVolume> &before
+	) {
+		if (before == nullptr || engine::scene::TerrainEditsStatisticsOf(store).Packs == 0) return;
+		const auto volume = [&] {
+			return settings.Matter == TerrainMatter::Water
+					   ? engine::scene::PaintedWaterOf(store).Volume
+					   : engine::scene::TerrainSnapshotOf(store, engine::scene::TerrainWait::Never).Volume;
+		};
+		const auto old = volume();
+		// A dab is sunk by at most its radius, and reads some voxels past its edge.
+		const double reach =
+			2.0 * settings.Radius + 8.0 * engine::scene::SmoothTerrainSettings(store).VoxelSize;
+		const engine::world::WorldPoint place = engine::world::WorldPointOf(store, at.Position);
+		engine::scene::BringTerrainEdits(
+			store,
+			{place.X - reach, place.Y - reach, place.Z - reach},
+			{place.X + reach, place.Y + reach, place.Z + reach}
+		);
+		const auto now = volume();
+		std::vector<engine::scene::TerrainBrickKey> keys;
+		engine::scene::ChangedTerrainBricks(*old, *now, keys);
+		if (keys.empty()) return;
+		std::vector<engine::scene::TerrainPlacedBrick> came;
+		for (const engine::scene::TerrainBrickKey &key : keys)
+			if (const auto *const brick = now->FindPlaced(key)) came.push_back(*brick);
+		auto more = std::make_shared<engine::scene::TerrainVolume>(*before);
+		more->Replace(came);
+		before = std::move(more);
 	}
 
 	bool DabTerrain(Store &store, const BrushGround &at, const TerrainBrushSettings &settings, float level) {

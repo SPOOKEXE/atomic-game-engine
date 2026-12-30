@@ -9,13 +9,17 @@
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/planets/Planets.hpp>
+#include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <memory>
 #include <studio/Commands.hpp>
+#include <vector>
 
 TEST_SUITE_ID("studio.terrain_brush")
 TEST_DEPENDS("engine.scene.smoothterrain")
@@ -167,6 +171,70 @@ TEST_CASE("a terrain stroke shapes ground no part stands for and undo takes it b
 		REQUIRE(commands.Redo());
 		CHECK(water() == Catch::Approx(1.0f).margin(0.1f));
 		CHECK(height() < -0.8f);
+	}
+	engine::parallel::Jobs::Stop();
+}
+
+TEST_CASE("a stroke over packed ground of a planet goes on from it and undo leaves it", "[studio][terrain]") {
+	using namespace engine::scene;
+	engine::parallel::Jobs::Start(1);
+	engine::game::RegisterGameClasses();
+	{
+		engine::world::Universe universe;
+		const auto world = universe.Create({.Name = Name("Ball")});
+		studio::CommandLog commands(universe);
+		constexpr float RADIUS = 200'000.0f;
+		// Two sites that are more than a world keeps. With nobody near, those furthest along -X go.
+		const auto site = [](float side) {
+			auto brick = std::make_shared<TerrainBrick>();
+			for (size_t corner = 0; corner < brick->Distance.size(); ++corner)
+				brick->Distance[corner] = int8_t(int(corner / 16 % 16) * 16 - 127);
+			std::vector<TerrainPlacedBrick> bricks;
+			const auto level = int32_t(side * RADIUS / 16.0f);
+			for (int32_t x = -90; x < 90; ++x)
+				for (int32_t z = -90; z < 90; ++z)
+					bricks.push_back({{x, level, z}, brick, 0});
+			return bricks;
+		};
+		const auto brickAt = [&](Store &store, float side) {
+			const auto volume = TerrainSnapshotOf(store).Volume;
+			const TerrainPlacedBrick *const placed =
+				volume->FindPlaced({-80, int32_t(side * RADIUS / 16.0f), 0});
+			return placed != nullptr ? placed->Signature : 0;
+		};
+		uint64_t dug = 0;
+		universe.Enter(world, [&](Store &store) {
+			InstallServices(store);
+			const auto terrain = TerrainInstanceOf(store);
+			store.GetMutable<SmoothTerrain>(terrain)->Smooth = true;
+			const auto planet =
+				store.CreateInstance(engine::ecs::Classes::Find(Name("TerrainPlanet")), "Planet");
+			store.GetMutable<TerrainPlanet>(planet)->Radius = RADIUS;
+			store.SetParent(planet, terrain);
+			REQUIRE(SetTerrainBricks(store, site(1.0f)));
+			dug = brickAt(store, 1.0f);
+			REQUIRE(dug != 0);
+			REQUIRE(SetTerrainBricks(store, site(-1.0f)));
+			for (int tick = 0; tick < 400; ++tick)
+				PageTerrainEdits(store);
+			REQUIRE(brickAt(store, 1.0f) == 0);
+			REQUIRE(TerrainEditsStatisticsOf(store).Bricks <= TERRAIN_BRICKS_KEPT);
+
+			std::shared_ptr<const TerrainVolume> before = TerrainSnapshotOf(store).Volume;
+			HoldTerrainEdits(store, true);
+			const studio::TerrainBrushSettings brush{.Mode = TerrainBrushMode::Raise, .Radius = 5.0f};
+			const studio::BrushGround under{{-1272.0f, RADIUS + 8.0f, 8.0f}, {0.0f, 1.0f, 0.0f}};
+			studio::BringUnderBrush(store, under, brush, before);
+			CHECK(brickAt(store, 1.0f) == dug);
+			REQUIRE(studio::DabTerrain(store, under, brush, 0.0f));
+			HoldTerrainEdits(store, false);
+			CHECK(brickAt(store, 1.0f) != dug);
+			const size_t changed = commands.RecordTerrain(store, world, *before, "Sculpt terrain");
+			CHECK(changed > 0);
+			CHECK(changed < 20);
+		});
+		REQUIRE(commands.Undo());
+		universe.Enter(world, [&](Store &store) { CHECK(brickAt(store, 1.0f) == dug); });
 	}
 	engine::parallel::Jobs::Stop();
 }

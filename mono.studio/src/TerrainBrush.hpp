@@ -79,6 +79,17 @@ namespace studio {
 		engine::ecs::Store &store, const BrushGround &at, const TerrainBrushSettings &settings, float level
 	);
 
+	// Takes what was edited under a brush out of its pack, so that a dab goes on from it.
+	//
+	// @param before The ground as the stroke found it, which gets what came out: that was there
+	//               all along, and undo must leave it.
+	void BringUnderBrush(
+		engine::ecs::Store &store,
+		const BrushGround &at,
+		const TerrainBrushSettings &settings,
+		std::shared_ptr<const engine::scene::TerrainVolume> &before
+	);
+
 	// What the panel and the brush remember between frames.
 	struct TerrainBrushPanel {
 		TerrainBrushSettings Brush;

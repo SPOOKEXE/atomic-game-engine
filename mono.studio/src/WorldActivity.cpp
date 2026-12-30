@@ -6,6 +6,7 @@
 #include <engine/scene/streaming/Viewers.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/vegetation/Layer.hpp>
 #include <engine/vegetation/Streaming.hpp>
 #include <engine/world/CellState.hpp>
@@ -59,6 +60,8 @@ namespace studio {
 			const bool smooth = engine::scene::HasSmoothTerrain(store);
 			out.GroundSquares = store.CountMatching<engine::scene::TerrainChunk>();
 			out.GroundEdits = store.CountMatching<engine::scene::TerrainRegion>();
+			if (store.CountMatching<engine::scene::TerrainPack>() != 0)
+				out.GroundEdits += engine::scene::TerrainEditsStatisticsOf(store).PackedRegions;
 			out.Ground = smooth || out.GroundSquares > 0;
 			// The grid is drawn from the squares themselves, so it has no other reach.
 			if (smooth) out.GroundRange = engine::scene::SmoothTerrainSettings(store).Horizon;

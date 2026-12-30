@@ -6,6 +6,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Values.hpp>
 #include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/world/Universe.hpp>
 
@@ -46,6 +47,7 @@ namespace studio {
 		if (!stroke.Active || Universe == nullptr || Commands == nullptr) return;
 		size_t bricks = 0;
 		Universe->Enter(stroke.World, [&](Store &store) {
+			engine::scene::HoldTerrainEdits(store, false);
 			if (stroke.Before != nullptr)
 				bricks = Commands->RecordTerrain(
 					store,
@@ -82,6 +84,7 @@ namespace studio {
 		bool smooth = false;
 		size_t bricks = 0;
 		size_t waterBricks = 0;
+		size_t packedBricks = 0;
 		std::vector<ListedLayer> layers;
 		if (Active.IsValid())
 			Universe->Enter(Active, [&](Store &store) {
@@ -93,6 +96,7 @@ namespace studio {
 								 .size();
 					const auto water = engine::scene::PaintedWaterOf(store).Volume;
 					if (water != nullptr) waterBricks = water->Bricks().size();
+					packedBricks = engine::scene::TerrainEditsStatisticsOf(store).PackedBricks;
 				}
 				store.Each<const engine::scene::TerrainLayer>([&](Entity instance,
 																  const engine::scene::TerrainLayer &layer) {
@@ -230,6 +234,11 @@ namespace studio {
 		ImGui::EndDisabled();
 
 		ImGui::Text("%zu edited bricks, %zu of water", bricks, waterBricks);
+		if (packedBricks != 0) {
+			ImGui::SameLine();
+			ImGui::Text("and %zu packed", packedBricks);
+			ImGui::SetItemTooltip("Edits far from the camera. They come back when it goes there");
+		}
 		if (!editable && Active.IsValid()) ImGui::TextUnformatted("Stop the world to sculpt it.");
 		if (!panel.Status.empty()) ImGui::TextUnformatted(panel.Status.c_str());
 		ImGui::End();
@@ -268,6 +277,8 @@ namespace studio {
 					settings.Matter == TerrainMatter::Water
 						? engine::scene::PaintedWaterOf(store).Volume
 						: engine::scene::TerrainSnapshotOf(store, engine::scene::TerrainWait::Never).Volume;
+				// The end of the stroke compares all of the ground with this.
+				engine::scene::HoldTerrainEdits(store, true);
 			}
 			// A key or a click elsewhere does not turn a stroke into one of the other matter.
 			settings.Matter = panel.Held.Active ? panel.Held.Matter : settings.Matter;
@@ -279,6 +290,7 @@ namespace studio {
 				return;
 			panel.Held.Last = under->Position;
 			panel.Held.Seconds = now;
+			BringUnderBrush(store, *under, settings, panel.Held.Before);
 			if (!DabTerrain(store, *under, settings, panel.Held.Level))
 				panel.Status = "the brush is too large for this voxel size, or the ground is full";
 		});
