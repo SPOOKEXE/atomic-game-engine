@@ -9,7 +9,9 @@ layout(set = 3, binding = TERRAIN_TURF) uniform TerrainTurf {
 	vec4 Rows[16];
 	// What the blades multiply the ground's colour by.
 	vec4 Colours[16];
-	// x: how many pixels a metre is one metre from the eye.
+	// x: how many pixels a metre is one metre from the eye. Of all layers with grass: y the metres
+	// of the tallest, z the least of the distances at which one is whole, w the metres between
+	// tufts, or zero where they differ.
 	vec4 Eye;
 } terrainTurf;
 
@@ -83,6 +85,14 @@ float TurfTuft(vec2 place, float size, float width) {
 	float leaves = mix(TurfLeaves(at), TurfLeaves(at * 0.5), octave - step);
 	float clumps = mix(TurfBumps(at * 0.2 + 17.0), TurfBumps(at * 0.1 + 17.0), octave - step);
 	return 0.2 + 0.8 * clamp(leaves * 0.95 + clumps * 0.6 - 0.1, 0.0, 1.0);
+}
+
+// Whether no layer's grass can reach `above` metres here, by its tuft and its distance alone. That
+// is next to nothing beside finding out which layers lie here, and true of most of a slice.
+bool TurfUnder(float above, vec3 place, vec2 metres, float width) {
+	float tall = terrainTurf.Eye.y * smoothstep(terrainTurf.Eye.z * TURF_START, max(terrainTurf.Eye.z, 1e-3), length(place));
+	if (terrainTurf.Eye.w > 0.0) tall *= TurfTuft(metres, terrainTurf.Eye.w, width);
+	return above > tall * 1.0001;
 }
 
 // What grass too far off for a tuft to show is multiplied by, 1 on average: light and dark in

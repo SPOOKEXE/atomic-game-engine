@@ -190,10 +190,11 @@ struct TerrainCovers {
 };
 
 // @param shore Metres from the edge of the nearest river, as `TerrainWeightsWide` wants it.
-TerrainCovers TerrainCoversAt(vec3 place, vec3 normal, vec4 painted[4], float shore) {
+// @param placeX, placeY How far the ground goes to the next pixels, for whoever drops some first.
+TerrainCovers TerrainCoversAt(vec3 place, vec3 normal, vec4 painted[4], float shore, vec3 placeX, vec3 placeY) {
 	TerrainCovers covers;
-	covers.PlaceX = dFdx(place) * terrainColours.Kind.y;
-	covers.PlaceY = dFdy(place) * terrainColours.Kind.y;
+	covers.PlaceX = placeX * terrainColours.Kind.y;
+	covers.PlaceY = placeY * terrainColours.Kind.y;
 	float width = max(length(covers.PlaceX), length(covers.PlaceY));
 	TerrainWorkCover works = TERRAIN_NO_WORKS;
 	if (terrainColours.RiverRows.z != 0u)
@@ -205,6 +206,9 @@ TerrainCovers TerrainCoversAt(vec3 place, vec3 normal, vec4 painted[4], float sh
 		place, normal, painted, works, shore, width, covers.Ids, covers.Weights, covers.FarId, covers.FarShare
 	);
 	return covers;
+}
+TerrainCovers TerrainCoversAt(vec3 place, vec3 normal, vec4 painted[4], float shore) {
+	return TerrainCoversAt(place, normal, painted, shore, dFdx(place), dFdy(place));
 }
 
 // How much of a place the layer with a `From` hides. It has the place whether or not the eye is

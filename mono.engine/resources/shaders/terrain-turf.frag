@@ -25,22 +25,25 @@ layout(location = 7) flat in float inAbove;
 #include "foliage-surface.glsl"
 
 void main() {
-	vec3 normal = normalize(inNormal);
-	vec4 painted[4] = vec4[4](inPainted0, inPainted1, inPainted2, inPainted3);
-	TerrainCovers covers = TerrainCoversAt(inPlace, normal, painted, inShore);
-	TurfStand stand = TurfStandAt(inPlace, covers.Ids, covers.Weights, TerrainFarShown(inPlace, covers), inShore);
-	if (inAbove >= stand.Tall) discard;
 	// Along the ground a pixel is far longer than wide, and the slices over each other hide
 	// what that makes, so the mean of the two will do.
-	float width = sqrt(length(covers.PlaceX) * length(covers.PlaceY));
-	float tuft = TurfTuft(inPlace.xz + terrainRules.Anchor.xz, stand.Size, width);
+	vec3 placeX = dFdx(inPlace), placeY = dFdy(inPlace);
+	float width = sqrt(length(placeX) * length(placeY)) * terrainColours.Kind.y;
+	vec2 metres = inPlace.xz + terrainRules.Anchor.xz;
+	if (TurfUnder(inAbove, inPlace, metres, width)) discard;
+	vec3 normal = normalize(inNormal);
+	vec4 painted[4] = vec4[4](inPainted0, inPainted1, inPainted2, inPainted3);
+	TerrainCovers covers = TerrainCoversAt(inPlace, normal, painted, inShore, placeX, placeY);
+	TurfStand stand = TurfStandAt(inPlace, covers.Ids, covers.Weights, TerrainFarShown(inPlace, covers), inShore);
+	if (inAbove >= stand.Tall) discard;
+	float tuft = TurfTuft(metres, stand.Size, width);
 	if (inAbove > stand.Tall * tuft) discard;
 	TerrainSurface surface = TerrainCovered(inPlace, normal, covers);
 	float share = inAbove / stand.Tall;
-	vec3 light = TurfLight(stand, share, tuft) * TurfGrain(stand, inPlace.xz + terrainRules.Anchor.xz, width);
+	vec3 light = TurfLight(stand, share, tuft) * TurfGrain(stand, metres, width);
 	WriteFoliage(
 		surface.Colour * light, normal, surface.Roughness, mix(1.0, 0.7 + 0.3 * share, stand.Contrast) * surface.Openness, 0.0, 0.0,
-		fract(inPlace.xz + terrainRules.Anchor.xz)
+		fract(metres)
 	);
 	outMaterial.a = TERRAIN_SPECULAR - TERRAIN_SPECULAR * surface.Dullness;
 }

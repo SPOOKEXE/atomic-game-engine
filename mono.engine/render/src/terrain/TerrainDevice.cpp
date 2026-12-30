@@ -560,6 +560,10 @@ namespace engine::render {
 				turf.Colours[layer.Index] = {
 					layer.TurfColour.R, layer.TurfColour.G, layer.TurfColour.B, 0.0f
 				};
+				const bool first = turf.Eye.y <= 0.0f;
+				turf.Eye.z = first ? layer.TurfFrom : std::min(turf.Eye.z, layer.TurfFrom);
+				turf.Eye.w = first || turf.Eye.w == layer.TurfSize ? layer.TurfSize : 0.0f;
+				turf.Eye.y = std::max(turf.Eye.y, layer.TurfHeight);
 			}
 		return turf;
 	}
