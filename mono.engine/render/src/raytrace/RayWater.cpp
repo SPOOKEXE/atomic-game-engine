@@ -118,7 +118,8 @@ namespace engine::render {
 
 	bool RaysMeetAllWater(const RendererAccess::Impl &state, const View &view) {
 		const WaterSet *set = SetOf(state, view);
-		return set == nullptr || (set->Bodies.size() <= MOST_RAY_WATERS &&
+		// To rays water is a level plane, which no sea of a planet is.
+		return set == nullptr || (set->Round == nullptr && set->Bodies.size() <= MOST_RAY_WATERS &&
 								  std::ranges::all_of(set->Bodies, IsPlane, &WaterDraw::Kind));
 	}
 
