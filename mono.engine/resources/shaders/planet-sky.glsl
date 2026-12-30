@@ -13,7 +13,7 @@ vec3 PlanetSkyColour(sampler2D space, vec2 uv) {
 	vec3 light = air.Light * AIR_LIGHT.rgb;
 	if (air.Lands) return light + air.Through * BareGround(way, air.Ground) * AIR_LIGHT.rgb;
 
-	vec3 past = texture(space, SkyUv(way)).rgb * AIR_GROUND.w + SunDisc(way, pixelAngle) * AIR_LIGHT.rgb;
+	vec3 past = texture(space, SkyUv(way)).rgb * AIR_GROUND.w;
 	if (pass.AuroraFoot.w > 0.0 && PLACE_EYE.w < AIR_GAS.w)
 		// Its curtains hang over level ground: the way as a stander sees it, by the shortest turn of up.
 		past += Aurora(
@@ -24,6 +24,7 @@ vec3 PlanetSkyColour(sampler2D space, vec2 uv) {
 			pass.AuroraMotion.y,
 			uv * pass.Target.xy
 		);
-	if (pass.StarMotion.w > 0.5) past += Stars(way, light + past, pixelAngle);
-	return light + past * air.Through;
+	// Day is as bright here as a wall in the sun, and an eye that sees that sees no star.
+	if (pass.StarMotion.w > 0.5) past += Stars(way, 8.0 * light + past, pixelAngle);
+	return light + past * air.Through + SunDisc(way, pixelAngle, air.Through) * AIR_LIGHT.rgb;
 }

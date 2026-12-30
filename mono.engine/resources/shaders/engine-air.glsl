@@ -178,13 +178,20 @@ AirBetween AirMarch(vec3 up, float altitude, vec3 way, float far, int steps) {
 		((2.0 + g2) * pow(max(1.0 + g2 - 2.0 * g * along, 1e-4), 1.5));
 	// Near the ground the first metres count most, and from outside all alike.
 	float bend = mix(2.0, 1.0, clamp(altitude / top, 0.0, 1.0));
-	float last = begins;
+	float last = begins, into = 2.0 * ahead * begins + begins * begins;
+	float lastHeight = altitude + into / (sqrt(max(out_ * out_ + into, 0.0)) + out_);
 	for (int step_ = 0; step_ < steps; ++step_) {
 		float next = begins + (ends - begins) * pow(float(step_ + 1) / float(steps), bend);
 		float wide = next - last, at = 0.5 * (last + next);
-		float more = 2.0 * ahead * at + at * at, height = altitude + more / (sqrt(max(out_ * out_ + more, 0.0)) + out_);
-		float high = max(height, 0.0);
-		vec4 dense = exp(-high * AIR_THIN);
+		vec2 more = 2.0 * ahead * vec2(at, next) + vec2(at * at, next * next);
+		vec2 heights = altitude + more / (sqrt(max(out_ * out_ + more, vec2(0.0))) + out_);
+		float height = heights.x, high = max(height, 0.0);
+		// What lies in the middle, and how much more the step has for thinning out along it: sinh(x) / x.
+		vec4 thins = (heights.y - lastHeight) * 0.5 * AIR_THIN;
+		thins *= thins;
+		vec4 dense = exp(-high * AIR_THIN) *
+			(1.0 + thins / 6.0 * (1.0 + thins / 20.0 * (1.0 + thins / 42.0 * (1.0 + thins / 72.0))));
+		lastHeight = heights.y;
 		vec3 gas = dense.x * AIR_GAS.xyz, haze = dense.y * AIR_HAZE.xyz, takes = AirTakes(dense);
 		float sun = (out_ * sunLevel + at * along) / (radius + height);
 		float lit = 1.0 - clamp(min(next, shade.y) - max(last, shade.x), 0.0, wide) / wide;
