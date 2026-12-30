@@ -58,8 +58,8 @@ namespace engine::scene {
 		float AudioRange = 128.0f;
 		// How far the middle of everybody may get from the world's origin before
 		// the origin moves there, in metres. Zero leaves it to
-		// `world::WorldOrigin::RebaseDistance`, and less than one step counts as
-		// one. Two parts laid on each other need a gap of about 0.15 mm at 1.3 km from the
+		// `world::WorldOrigin::RebaseDistance`, or to 2,048 m in a world with a round body, and less than one
+		// step counts as one. Two parts laid on each other need a gap of about 0.15 mm at 1.3 km from the
 		// origin and 0.6 mm at 5 km.
 		float OriginDistance = 0.0f;
 		// How far ahead a moving viewer is followed, in seconds.

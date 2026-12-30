@@ -67,6 +67,9 @@ presents.
 - **A signal, binding or service that exists and never fires is worse than an absent
   one.** Add the pump in both VMs in the same commit, and assert that it fired, as
   `engine.scripthost.guisurface` does.
+- A character controller's `ctx` has +Y as the character's own up, on every world.
+  A new direction or velocity in it is turned the same way, both in and out, and
+  `ctx.Upright` is what turns one to the world.
 - An absent member is better than one that does nothing. `SoundService.cpp` lists
   what is absent and why.
 - A `Traceback` is one class here, with the text, `insert` and the labels. An adapter

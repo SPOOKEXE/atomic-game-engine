@@ -56,6 +56,28 @@ SetQueryPassThrough = "Lets `Camera` or `Aim` queries pass through a part."
 SetSurface = "Makes or replaces a named surface. Fields you leave out take engine defaults. `SurfaceVelocity` makes a conveyor. Server only, at most 1024 surfaces."
 UnregisterCollisionGroup = "Removes a group. Its parts move to `Default`. Server only."
 
+[classes.GravityController]
+summary = "An object that gives the part, model or character it is under a way down of its own."
+details = """
+It pulls what it is under and all that is welded to it, instead of the world. A character under one turns its feet that way, smoothly, and walks on walls and ceilings. Set it on the server. The player's own machine predicts with it.
+
+- `Target` goes before `Direction`. With neither, down is the world's.
+- With two above one part, the nearest one has it.
+- `Strength` of 0 floats, and still says which way up is.
+"""
+example = '''
+local character = workspace:WaitForChild("Walker")
+
+local controller = Instance.new("GravityController")
+controller.Direction = Vector3.new(1, 0, 0) -- the wall at +X is the floor now
+controller.Strength = 20
+controller.Parent = character
+
+task.wait(5)
+controller.Enabled = false -- and the world has it back
+'''
+guides = ["docs/engine/GRAVITY.md", "skills/atomic-physics/SKILL.md"]
+
 [classes.BreakGroup]
 summary = "A model whose welded parts can break apart."
 details = """

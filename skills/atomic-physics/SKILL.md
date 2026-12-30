@@ -23,6 +23,7 @@ seconds and newtons. `workspace.Gravity` starts at 9.81 m/s².
 | What a joint carries | `GetConstraintForce`, `GetConstraintTorque` | Load over the last step, newtons and newton metres. |
 | Velocity | `SetLinearVelocity`, `SetAngularVelocity` and the getters | Methods, not properties. |
 | Who simulates | `SetNetworkOwner(player)`, `nil` for the server | Takes an unanchored part and its whole assembly. |
+| A way down of its own | `GravityController` under a part, model or character: `Direction` or `Target`, `Strength` | Characters walk on walls and ceilings, turned smoothly. Up is not always +Y: ask `workspace:GetUpAt`, `part:GetGravityUp`. See [GRAVITY.md](../../docs/engine/GRAVITY.md). |
 | Float or sink | `WaterBody` acts on every moving part; `Buoyancy` child changes it | `VolumeScale`, `DragScale`, `Enabled`. See [WATER.md](../../docs/engine/WATER.md). |
 
 ### Collision

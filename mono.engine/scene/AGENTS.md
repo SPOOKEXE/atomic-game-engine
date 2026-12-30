@@ -135,6 +135,11 @@ The build cannot refuse most of these, so they are conventions.
   container needs the scoping test in `server.replication`, both ways.
 - `PlayerCharacters` is the only record of who keeps a model, and only
   `SetActiveCharacter` hands out a player lease. No back-reference on the model.
+- `Vector3::YAxis` is not up. Ask `WorldGravityOf` once a pass and `WeightOf` a
+  row; `Gravity` read by hand misses planets and controllers. A flat world must
+  take the old path to the bit.
+- `OwnGravity` is worked out by `SyncGravityControllers` on each machine and never
+  sent. Only bodies that move carry it.
 - Input is `CharacterIntent`, written under the current lease.
   `Humanoid::MoveDirection` is the step's output.
 - `TakeDamage` is the only way to lose health from C++, and `IsDead` the only

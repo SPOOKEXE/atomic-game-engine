@@ -83,6 +83,36 @@ pad.Parent = workspace.Terrain
 '''
 guides = ["skills/atomic-terrain-water/SKILL.md", "docs/engine/SMOOTH_TERRAIN.md"]
 
+[classes.TerrainPlanet]
+summary = "A round world: a ball of ground with a pull to its middle, its own sea, air and climate."
+details = """
+Parent it to the `Terrain`. With `Terrain.Smooth` on it is ground that can be walked on, dug and built on, on every side. Everything falls to its middle, characters stand with their feet to it, and the world's origin follows the players round it. At most 8 of them count.
+
+- `Position` is its middle in metres from the world's zero, which is not where the origin is once that moved. What its methods take and give is a position like any other.
+- North is +Y. Longitude 0 is +Z, and longitude 90 is +X.
+"""
+example = '''
+local planet = Instance.new("TerrainPlanet")
+planet.Position = Vector3.new(0, -3000, 0)
+planet.Radius = 3000
+planet.Relief = 80
+planet.Parent = workspace.Terrain
+workspace.Terrain.Smooth = true
+
+local place = planet:PointAt(35, 120, 50)
+print(planet:GetAltitudeAt(place), workspace:GetUpAt(place))
+
+local climate = planet:GetClimateAt(place)
+if climate then
+	print(`{climate.Temperature} degrees`)
+end
+'''
+guides = ["docs/engine/GRAVITY.md", "docs/engine/SMOOTH_TERRAIN.md"]
+[classes.TerrainPlanet.members]
+GetAltitudeAt = "Returns how many metres a position is over the zero height of the planet. Below zero is under it."
+GetClimateAt = "Returns the `Temperature` in degrees Celsius, the `Moisture` from 0, a desert, to 1, a rain forest, and the hardness of the `Rock` from 0 to 1. Returns nil while the planet's `Map` is not loaded."
+PointAt = "Returns the position at a latitude and a longitude in degrees, `altitude` metres over the zero height of the planet. Without `altitude` it is on it. The ground there may be higher or lower."
+
 [classes.TerrainRoad]
 summary = "A road or path worked into smooth ground, level across and never steeper than its `Grade`."
 details = """

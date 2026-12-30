@@ -85,7 +85,7 @@ cells near them.
 | Events | `CellActivated`, `CellDeactivated`, `CellSuspended`, `CellResumed`, `CellFailed`, `RegionReady`, `RegionLeaving`, `PlayerEnteredRegion`, `PlayerLeftRegion` | |
 
 **Far distances.** `OriginDistance` moves the world's origin to its players
-(`OriginMoved(shift)`). Save and send `ToAbsolute(v)` tables, and turn them back with
+(`OriginMoved(shift)`). A world with a `TerrainPlanet` does it from 2,048 m on by itself. Save and send `ToAbsolute(v)` tables, and turn them back with
 `FromAbsolute`; a stored `Vector3` goes stale.
 
 ### One world over several processes

@@ -32,6 +32,7 @@ of the site. The build makes that page from the release tags.
 | Feature | New names | Guide |
 |---|---|---|
 | Smooth terrain | `TerrainLayer`, `Terrain.Smooth`, `Terrain:FillBall`, `Terrain:DigBall`, `Terrain:FlattenBall` | [SMOOTH_TERRAIN.md](../engine/SMOOTH_TERRAIN.md) |
+| Gravity per thing, walks on walls and ceilings, up on round worlds | `GravityController`, `Workspace:GetUpAt`, `Workspace:GetGravityAt`, `BasePart:GetGravity`, `BasePart:GetGravityUp`, `TerrainPlanet:PointAt` | [GRAVITY.md](../engine/GRAVITY.md) |
 | Water and fluid | `WaterBody`, `WaterSource`, `WaterPoint`, `Buoyancy`, `Workspace:GetWaterAt`, `AddWater` | [WATER.md](../engine/WATER.md) |
 | A box of water, and water painted into the ground | `WaterVolume`, `Terrain:FillWaterBall`, `Terrain:FillWaterBlock` | [WATER.md](../engine/WATER.md) |
 | Waves throw light on the bed | `WaterBody.Caustics` | [WATER.md](../engine/WATER.md) |

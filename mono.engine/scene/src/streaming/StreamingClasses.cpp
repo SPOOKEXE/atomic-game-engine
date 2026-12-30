@@ -58,8 +58,9 @@ namespace engine::scene {
 			{"AudioRange", "Distance at which the listener asks for cells, in metres."},
 			{"OriginDistance",
 			 "How far the players may get from the world's origin before the origin moves to them, in "
-			 "metres. Positions stay exact near it. 0 never moves it and anything under 1024 counts as "
-			 "1024. See `OriginMoved`."},
+			 "metres. Positions stay exact near it. 0 never moves it, or with a "
+			 "`TerrainPlanet` in the world from 2048 on. Anything under 1024 counts as 1024. See "
+			 "`OriginMoved`."},
 			{"LookaheadSeconds", "How far ahead a moving viewer is followed, in seconds."},
 			{"GraceSeconds", "How long a cell nobody wants stays loaded, in seconds."},
 			{"PlaceholderFade",

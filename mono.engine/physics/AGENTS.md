@@ -227,5 +227,7 @@ second.
 
 ## Not here
 
-Gravity is `scene::RegisterGravitySystem`, which a host registers. No query runs
+Gravity is `scene::RegisterGravitySystem`, which a host registers. What is here
+only wakes a sleeper whose pull turned (`WakeTurnedGravity`), and
+`MoveCharacter` takes the character's own up in `Up`. No query runs
 against a past tick; `replication::Rewind` holds positions only.
