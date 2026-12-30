@@ -254,7 +254,9 @@ or changes colour where one takes over. How far each reaches is a matter of pixe
 **Trees of its own.** A planet's seed also makes tree species that no other planet has. An invented species is a `SpeciesRecipe` like
 any other, a pure function of the seed, the biome and its number in that biome, and the biome bounds it: cold gives needles and
 narrow cones that shed snow, dry gives small leaves and thick stems, wet and warm gives height and wide leaves. Height, trunk, crown
-and spacing go together as they do in real trees, so none is a stick or a lollipop. The built-in species stay the default.
+and spacing go together as they do in real trees, so none is a stick or a lollipop. The built-in species stay the default: a
+`VegetationLayer` says how much of its wood is invented and how strange it may be, and only those two numbers are saved. A species needs up to
+six far pictures and a view has room for 64, so a temperate forest alone fills it `[M]`. How they are shared out belongs to P10c.
 
 **Rivers.** One net for the whole planet, made from the map's flow when the ground is made. Course, level, width and bed are pure
 functions of the map and the place, and the height of the ground has the valley cut into it. So there are no divides, no crossings and
