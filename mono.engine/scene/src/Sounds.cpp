@@ -1,6 +1,7 @@
 #include "PropertyTags.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -11,8 +12,11 @@
 #include <engine/world/WallClock.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <type_traits>
+#include <unordered_map>
+#include <vector>
 
 // One rule holds this file together: a machine writes a sound's row only when it
 // owns the row. A replica's own changes go to `LocalSound` and `LocalSoundGroup`
@@ -722,10 +726,50 @@ namespace engine::scene {
 	}
 
 	size_t AdvanceSounds(Store &store) {
+		// A sound that neither plays nor waits to be destroyed changes nothing in a
+		// tick, until somebody writes one of the rows it is worked out from. So a pass
+		// that wrote nothing leaves the list of the others, and the next one looks at
+		// those alone. Kept per thread and per store: a miss costs a walk.
+		struct Stirring {
+			std::array<uint64_t, 8> Key{};
+			std::vector<Entity> Sounds;
+			size_t All = 0;
+		};
+		static thread_local std::unordered_map<uint64_t, Stirring> settled;
+		const std::array<ecs::ComponentId, 6> read{
+			ecs::Components::Of<Sound>(),
+			ecs::Components::Of<SoundPlayback>(),
+			ecs::Components::Of<LocalSound>(),
+			ecs::Components::Of<SoundProgress>(),
+			ecs::Components::Of<ecs::InstanceProjection>(),
+			ecs::Components::Of<ecs::InstanceClass>(),
+		};
+		bool trusted = true;
+		for (const ecs::ComponentId id : read)
+			trusted = trusted && !store.ComponentMutationEscaped(id);
+		const auto current = [&] {
+			const SoundLengths *lengths = store.Resource<SoundLengths>();
+			std::array<uint64_t, 8> key{lengths != nullptr ? lengths->Revision + 1 : 0, store.AdoptOnly()};
+			for (size_t at = 0; at < read.size(); at++)
+				key[at + 2] = store.ComponentMutationVersion(read[at]);
+			return key;
+		};
+		const std::array<uint64_t, 8> before = current();
+		const auto known = trusted ? settled.find(store.Identity()) : settled.end();
+		const bool resting = known != settled.end() && known->second.Key == before;
+
 		// Collected first, because what follows writes to the store.
 		std::vector<Entity> sounds;
-		store.Each<const Sound>([&](Entity entity, const Sound &) { sounds.push_back(entity); });
+		size_t all = 0;
+		if (resting) {
+			sounds = known->second.Sounds;
+			all = known->second.All;
+		} else {
+			store.Each<const Sound>([&](Entity entity, const Sound &) { sounds.push_back(entity); });
+			all = sounds.size();
+		}
 
+		std::vector<Entity> stirring;
 		size_t playing = 0;
 		for (const Entity entity : sounds) {
 			if (!store.Alive(entity)) continue;
@@ -736,12 +780,20 @@ namespace engine::scene {
 				store.DestroyInstance(entity);
 				continue;
 			}
-			playing += AdvanceSound(store, entity) ? 1 : 0;
+			const bool plays = AdvanceSound(store, entity);
+			playing += plays ? 1 : 0;
+			if (plays || disposable) stirring.push_back(entity);
 			const FoundPlayback found = disposable ? FindPlayback(store, entity) : FoundPlayback{};
 			if (disposable && found.Row.Waiting && AnchorAge(store, found) > DISPOSABLE_WAIT_SECONDS)
 				store.DestroyInstance(entity);
 		}
-		core::FrameGraph::Count("sounds", core::ProfileCategory::Audio, static_cast<double>(sounds.size()));
+		if (trusted && !resting && current() == before) {
+			// A store seen once and gone is a few bytes.
+			if (settled.size() > 256) settled.clear();
+			settled[store.Identity()] = {before, std::move(stirring), all};
+		}
+		if (!sounds.empty()) ENGINE_DELTA_ROWS("scene.sounds.advance", sounds.size(), playing);
+		core::FrameGraph::Count("sounds", core::ProfileCategory::Audio, static_cast<double>(all));
 		core::FrameGraph::Count("sounds playing", core::ProfileCategory::Audio, static_cast<double>(playing));
 		return playing;
 	}

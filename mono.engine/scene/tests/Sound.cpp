@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -18,6 +19,9 @@ TEST_SUITE_ID("engine.scene.sound")
 TEST_DEPENDS("engine.scene.part")
 
 using Catch::Approx;
+using engine::core::DeltaProfile;
+using engine::core::DeltaSample;
+using engine::core::DeltaSource;
 using engine::core::Name;
 using engine::ecs::Classes;
 using engine::ecs::ClassId;
@@ -29,6 +33,7 @@ using engine::scene::MakePart;
 using engine::scene::PartDesc;
 using engine::scene::PauseSound;
 using engine::scene::PlaySound;
+using engine::scene::PlaySoundCopy;
 using engine::scene::PublishSoundLengths;
 using engine::scene::RecordSoundLength;
 using engine::scene::RegisterSceneClasses;
@@ -376,4 +381,67 @@ TEST_CASE("a client that joins late hears a looping track where the server is", 
 	CHECK(client.Reports() == Kinds{SoundEventKind::Loaded});
 	client.Run(13);
 	CHECK(client.Reports() == Kinds{SoundEventKind::DidLoop});
+}
+
+TEST_CASE("silent sounds are looked at again only once a row of theirs was written", "[scene][sound]") {
+	Played played("sound_test.rest");
+	Store &store = played.World;
+	std::vector<Entity> silent;
+	for (int made = 0; made < 40; made++) {
+		silent.push_back(NewSound(store));
+		REQUIRE(Write(store, silent.back(), "SoundId", Name("audio/later.wav")));
+	}
+	REQUIRE(PlaySound(store, played.Sound_));
+
+	// How many sounds a tick looked at.
+	const auto looked = [&](int ticks = 1) {
+		DeltaProfile::Reset();
+		DeltaProfile::SetEnabled(true);
+		played.Run(ticks);
+		DeltaProfile::EndFrame();
+		DeltaProfile::SetEnabled(false);
+		DeltaSample sample;
+		DeltaProfile::Read(sample);
+		for (const DeltaSource &source : sample.Sources)
+			if (source.Name == "scene.sounds.advance") return source.Shown.Visited;
+		return uint64_t{0};
+	};
+	CHECK(looked() == 41);
+	CHECK(looked(2) == 42);
+	CHECK(looked() == 1);
+
+	// A clip that arrives, for one that plays and for the silent ones.
+	SoundLengths lengths = *store.Resource<SoundLengths>();
+	RecordSoundLength(lengths, Name("audio/later.wav"), 1.0);
+	PublishSoundLengths(store, lengths);
+	(void)played.Reports();
+	CHECK(looked() == 41);
+	CHECK(played.Reports() == Kinds(40, SoundEventKind::Loaded));
+
+	// One that starts is heard to its end, and the first one to its own.
+	REQUIRE(PlaySound(store, silent[7]));
+	played.Run(7);
+	CHECK(SoundPlaying(store, silent[7]));
+	CHECK(looked() == 2);
+	played.Run(1);
+	CHECK_FALSE(SoundPlaying(store, silent[7]));
+	played.Run(8);
+	CHECK_FALSE(SoundPlaying(store, played.Sound_));
+	CHECK(looked() == 0);
+
+	// A new one, and one that is taken away.
+	const Entity late = NewSound(store);
+	CHECK(looked() == 42);
+	store.DestroyInstance(late);
+	played.Run(2);
+	CHECK(looked() == 0);
+
+	// A copy that waits for a clip that never comes is still destroyed.
+	REQUIRE(Write(store, silent[3], "SoundId", Name("audio/never.wav")));
+	const Entity copy = PlaySoundCopy(store, silent[3]);
+	REQUIRE(copy != NULL_ENTITY);
+	played.Run(3);
+	CHECK(looked() == 1);
+	played.Run(static_cast<int>(61.0f / TICK));
+	CHECK_FALSE(store.Alive(copy));
 }
