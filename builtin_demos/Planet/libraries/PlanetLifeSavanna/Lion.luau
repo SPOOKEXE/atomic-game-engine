@@ -21,7 +21,7 @@ local Lion: Kinds.Species = {
 	Lift = 0.08,
 	-- It only lowers its head a little.
 	Feed = { 0.32, -0.15 },
-	Lie = 0.46,
+	Lie = 0.42,
 	Stay = 100,
 	Feeding = 0.25,
 	Lying = 0.4,
@@ -49,7 +49,7 @@ local Lion: Kinds.Species = {
 			local colour = Tones.Worn(sand, p, 0.2, 0.28)
 			colour = colour:Lerp(c(0.145, 0.078, 0.036), soft(0.92, 1.06, p.Y) * soft(-0.75, -0.5, p.Z) * 0.5)
 			if part == "Leg" then
-				colour = colour:Lerp(pale, soft(0.0, -0.7, out.X * math.sign(p.X)) * soft(0.8, 0.6, p.Y) * 0.55)
+				colour = colour:Lerp(pale, soft(0.0, -0.7, out.X * math.sign(p.X)) * soft(0.8, 0.6, p.Y) * 0.3)
 				return colour:Lerp(pale, soft(0.10, 0.03, p.Y) * 0.35)
 			elseif part == "Ear" then
 				-- Black behind.
@@ -66,7 +66,7 @@ local Lion: Kinds.Species = {
 			end
 			if p.Z < -0.95 then
 				-- White chin and lips, a dark line under the eye, a dark nose.
-				colour = colour:Lerp(c(0.50, 0.42, 0.32), soft(-1.06, -1.13, p.Z) * soft(0.05, -0.45, out.Y) * 0.9)
+				colour = colour:Lerp(c(0.50, 0.42, 0.32), soft(-1.06, -1.13, p.Z) * soft(-0.05, -0.6, out.Y) * 0.75)
 				local side = Vector3.new(math.abs(p.X), p.Y, p.Z)
 				colour = colour:Lerp(pale, soft(0.045, 0.025, (side - Vector3.new(0.080, 1.080, -1.085)).Magnitude) * 0.8)
 				colour = colour:Lerp(dark, soft(0.034, 0.018, (side - Vector3.new(0.078, 1.110, -1.085)).Magnitude) * 0.85)
@@ -79,13 +79,13 @@ local Lion: Kinds.Species = {
 		local mane = variant == 1
 		body.Spine({
 			Rows = {
-				{ -1.205, 1.018, 0.046, 0.028, 0.062 },
-				{ -1.188, 1.026, 0.074, 0.048, 0.090 },
-				{ -1.120, 1.050, 0.082, 0.066, 0.112 },
+				{ -1.215, 1.022, 0.026, 0.020, 0.040 },
+				{ -1.196, 1.026, 0.060, 0.042, 0.076 },
+				{ -1.130, 1.046, 0.076, 0.062, 0.104 },
 				{ -1.050, 1.085, 0.098, 0.092, 0.140 },
 				{ -0.955, 1.100, 0.126, 0.100, 0.160 },
-				if mane then { -0.880, 1.085, 0.188, 0.170, 0.225 } else { -0.880, 1.090, 0.120, 0.106, 0.150 },
-				if mane then { -0.720, 1.010, 0.205, 0.215, 0.320 } else { -0.720, 1.015, 0.115, 0.125, 0.170 },
+				if mane then { -0.890, 1.080, 0.205, 0.195, 0.255 } else { -0.880, 1.090, 0.120, 0.106, 0.150 },
+				if mane then { -0.720, 1.010, 0.215, 0.225, 0.350 } else { -0.720, 1.015, 0.115, 0.125, 0.170 },
 				if mane then { -0.540, 0.925, 0.190, 0.205, 0.320 } else { -0.540, 0.925, 0.148, 0.180, 0.245 },
 				{ -0.300, 0.870, 0.176, 0.190, 0.275 },
 				{ 0.030, 0.845, 0.172, 0.160, 0.225 },
@@ -139,14 +139,14 @@ local Lion: Kinds.Species = {
 		body.Eyes({ At = Vector3.new(0.074, 1.112, -1.090), Radius = 0.0165 })
 		if level < 3 then
 			-- The nose.
-			body.Horn({ Skin = 0, Part = "Snout", Sides = 5, Rows = { { 0, 1.066, -1.165, 0.016, 0.010 }, { 0, 1.036, -1.214, 0.034, 0.018 } } })
+			body.Horn({ Skin = 0, Part = "Snout", Sides = 5, Rows = { { 0, 1.072, -1.175, 0.016, 0.010 }, { 0, 1.040, -1.224, 0.030, 0.018 } } })
 		end
 		if mane and level < 3 then
 			-- Locks that lie on the mane, back and down, and break its edge.
 			local many = if level == 1 then 8 else 5
 			for ring = 1, 3 do
-				local z = ({ -0.880, -0.740, -0.590 })[ring]
-				local y, wide, up, down = ({ 1.085, 1.020, 0.950 })[ring], ({ 0.188, 0.205, 0.195 })[ring], ({ 0.170, 0.213, 0.208 })[ring], ({ 0.225, 0.312, 0.325 })[ring]
+				local z = ({ -0.900, -0.760, -0.600 })[ring]
+				local y, wide, up, down = ({ 1.080, 1.030, 0.955 })[ring], ({ 0.205, 0.216, 0.200 })[ring], ({ 0.195, 0.224, 0.212 })[ring], ({ 0.255, 0.335, 0.340 })[ring]
 				for index = 1, many do
 					local angle = (index + 0.33 * ring) / many * 2 * math.pi
 					local x, high = math.sin(angle), math.cos(angle)
