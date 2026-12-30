@@ -116,9 +116,12 @@ namespace engine::scene {
 		// Reads a file from anywhere. Bytes that are not a whole map give null and leave nothing.
 		//
 		// @param why Told what was wrong with them, or null.
+		// @param widest The largest side to take. A few kilobytes may ask for 3 GB at the
+		//        largest a file can have, so whoever reads what a stranger sends says less.
 		// @threadsafe
-		static std::shared_ptr<const PlanetMap>
-		Read(std::span<const std::byte> bytes, std::string *why = nullptr);
+		static std::shared_ptr<const PlanetMap> Read(
+			std::span<const std::byte> bytes, std::string *why = nullptr, uint32_t widest = PLANET_MAP_SIDE[1]
+		);
 
 		// The same map gives the same bytes. Uses the workers.
 		std::vector<std::byte> Write() const;

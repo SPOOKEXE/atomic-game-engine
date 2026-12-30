@@ -264,6 +264,10 @@ TEST_CASE("a map's file gives it back, and no other bytes give anything", "[plan
 	CHECK(std::ranges::equal(again->Cells(), map->Cells()));
 	CHECK(again->Signature() == map->Signature());
 
+	CHECK(PlanetMap::Read(bytes, &why, SIDE) != nullptr);
+	CHECK(PlanetMap::Read(bytes, &why, SIDE - 1) == nullptr);
+	CHECK(why == "it is larger than is taken here");
+
 	// Any bit that is wrong is found by the sum.
 	std::mt19937 random(9);
 	for (int round = 0; round < 300; ++round) {

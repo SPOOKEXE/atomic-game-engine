@@ -158,7 +158,8 @@ namespace engine::scene {
 		return writer.TakeBytes();
 	}
 
-	std::shared_ptr<const PlanetMap> PlanetMap::Read(std::span<const std::byte> bytes, std::string *why) {
+	std::shared_ptr<const PlanetMap>
+	PlanetMap::Read(std::span<const std::byte> bytes, std::string *why, uint32_t widest) {
 		const auto refuse = [&](const char *reason) -> std::shared_ptr<const PlanetMap> {
 			if (why != nullptr) *why = reason;
 			return nullptr;
@@ -188,6 +189,7 @@ namespace engine::scene {
 		if (reader.Failed() || about.Side < PLANET_MAP_SIDE[0] || about.Side > PLANET_MAP_SIDE[1] ||
 			!std::has_single_bit(about.Side))
 			return refuse("its size is none a map has");
+		if (about.Side > widest) return refuse("it is larger than is taken here");
 
 		const size_t side = about.Side, count = side * side;
 		std::array<std::array<std::span<const std::byte>, PLANES>, FACES> packed;

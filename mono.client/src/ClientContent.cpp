@@ -797,6 +797,8 @@ namespace client {
 		engine::core::Name name,
 		const std::shared_ptr<const engine::scene::PlanetMap> &map
 	) {
+		// What the maps of a session may hold. A server names them, so it does not say how many.
+		constexpr size_t PLANET_BYTES = size_t(1) << 30;
 		std::unordered_set<uint32_t> named{name.Id()};
 		for (const engine::world::WorldId id : worlds)
 			Universe_->Enter(id, [&](engine::ecs::Store &store) {
@@ -811,11 +813,21 @@ namespace client {
 		std::vector<engine::core::Name> dropped;
 		for (const engine::world::WorldId id : worlds)
 			Universe_->Enter(id, [&](engine::ecs::Store &store) {
-				engine::scene::SetPlanetMap(store, name, map);
-				for (const auto &row : store.Resource<engine::scene::PlanetMaps>()->Rows)
-					if (!named.contains(row.Name.Id())) dropped.push_back(row.Name);
+				size_t held = map->Cells().size_bytes();
+				if (const auto *maps = store.Resource<engine::scene::PlanetMaps>()) {
+					for (const auto &row : maps->Rows) {
+						if (!named.contains(row.Name.Id()))
+							dropped.push_back(row.Name);
+						else if (row.Name != name)
+							held += row.Map->Cells().size_bytes();
+					}
+				}
 				for (const engine::core::Name gone : dropped)
 					engine::scene::SetPlanetMap(store, gone, nullptr);
+				if (held > PLANET_BYTES)
+					ENGINE_WARN("content: {} is not kept - no room for its map", name.Text());
+				else
+					engine::scene::SetPlanetMap(store, name, map);
 			});
 		for (const engine::core::Name gone : dropped)
 			for (const auto owner : content.Owners)

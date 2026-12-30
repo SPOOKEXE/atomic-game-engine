@@ -64,7 +64,7 @@ namespace client {
 		void DecodePlanet(std::span<const std::byte> bytes, DecodedContent &out) {
 			ENGINE_PROFILE_CAT("planet map decode", engine::core::ProfileCategory::Assets);
 			std::string why;
-			out.Planet = engine::scene::PlanetMap::Read(bytes, &why);
+			out.Planet = engine::scene::PlanetMap::Read(bytes, &why, ContentDecoder::PLANET_SIDE);
 			if (out.Planet == nullptr) out.Refusal = "is not a map this engine reads: " + why;
 		}
 	}

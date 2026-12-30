@@ -73,6 +73,9 @@ namespace client {
 		// How many bytes may wait here, encoded and decoded, before `Full`.
 		static constexpr size_t WAITING_BYTES = 64u * 1024u * 1024u;
 
+		// The widest face of a planet's map that is taken: 800 MB of cells.
+		static constexpr uint32_t PLANET_SIDE = 4096;
+
 		// How to read an asset.
 		struct Options {
 			// What the sound graph runs at. It never resamples while it plays.
