@@ -1369,7 +1369,7 @@ TEST_CASE(
 	const test::CapturedImage hung = look({0, 5, -6}, {0, 8.6f, -20}, 1.0f, "top edge");
 	scene.Store.DestroyInstance(river);
 	scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
-	const test::CapturedImage bare = scene.Draw("no water");
+	const test::CapturedImage dry = scene.Draw("no water");
 	// Rows of pixels from the top to the first that the water changed.
 	const auto topOf = [&](double column) {
 		const auto x = static_cast<uint32_t>(column * WIDTH);
@@ -1378,7 +1378,7 @@ TEST_CASE(
 			for (uint32_t channel = 0; channel < 3; channel++)
 				apart += std::abs(
 					std::to_integer<int>(hung.Bytes[y * hung.RowStrideBytes + x * 4 + channel]) -
-					std::to_integer<int>(bare.Bytes[y * bare.RowStrideBytes + x * 4 + channel])
+					std::to_integer<int>(dry.Bytes[y * dry.RowStrideBytes + x * 4 + channel])
 				);
 			if (apart > 9) return static_cast<double>(y);
 		}
