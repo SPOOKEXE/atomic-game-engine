@@ -224,7 +224,10 @@ namespace engine::scene {
 					middle[axis] = (double(block[axis]) * side + (side - 1) * 0.5) * Cell;
 				++Heights;
 				const double away = Ground.RoughAt(middle, slack);
-				return std::abs(away) > slack ? away : 0.0;
+				if (!(std::abs(away) > slack)) return 0.0;
+				return std::abs(away) < CLIFF && Ground.IsShore(middle, away) && !Holds(block, side, away)
+						   ? 0.0
+						   : away;
 			}
 
 			// The same for the block of a corner, counted in corners from the world's zero. For
@@ -244,6 +247,26 @@ namespace engine::scene {
 				return 0.0;
 			}
 
+		  private:
+			// Metres from a place at a shore past which no cliff beside it comes near.
+			static constexpr double CLIFF = 40.0;
+
+			// Whether a small block at a shore is as far from the ground at its corners as in its
+			// middle. A large one leaves that to its small ones.
+			bool Holds(const std::array<int32_t, 3> &block, int32_t side, double away) {
+				if (side != SMALL) return false;
+				for (int32_t corner = 0; corner < 8; ++corner) {
+					PlanetPlace place{};
+					for (size_t axis = 0; axis < 3; ++axis)
+						place[axis] = double(block[axis] * side + (corner >> axis & 1) * (side - 1)) * Cell;
+					++Heights;
+					const double there = Ground.DistanceAt(place);
+					if ((there < 0.0) != (away < 0.0) || std::abs(there) < 2.0 * Cell) return false;
+				}
+				return true;
+			}
+
+		  public:
 			const RoundGround &Ground;
 			double Cell;
 			uint64_t Heights = 0;

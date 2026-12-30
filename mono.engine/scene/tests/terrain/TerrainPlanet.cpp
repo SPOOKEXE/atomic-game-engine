@@ -12,6 +12,7 @@
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/planets/PlanetBake.hpp>
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/terrain/RoundGround.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
@@ -42,14 +43,15 @@ using namespace engine;
 using namespace engine::scene;
 
 namespace {
-	std::shared_ptr<const RoundGround> BodyOf(const TerrainPlanet &planet) {
+	std::shared_ptr<const RoundGround>
+	BodyOf(const TerrainPlanet &planet, std::shared_ptr<const PlanetMap> map = nullptr) {
 		PlanetSet set;
 		set.Count = 1;
 		set.Bodies[0].Planet = SanitizedPlanet(planet);
 		for (size_t axis = 0; axis < 3; ++axis)
 			set.Bodies[0].Middle[axis] =
 				axis == 0 ? planet.Position.X : (axis == 1 ? planet.Position.Y : planet.Position.Z);
-		const std::shared_ptr<const PlanetGround> land = PlanetGround::Make(planet, nullptr);
+		const std::shared_ptr<const PlanetGround> land = PlanetGround::Make(planet, std::move(map));
 		return RoundGround::Make(set, {&land, 1});
 	}
 
@@ -168,6 +170,56 @@ namespace {
 		return out;
 	}
 
+	// Metres along the furthest axis from a place to a chunk of one-metre voxels.
+	double AwayFrom(const TerrainChunkKey &key, const PlanetPlace &place) {
+		const double side = 32.0 * double(1u << key.Level);
+		const std::array<double, 3> low{key.X * side, key.Y * side, key.Z * side};
+		double away = 0.0;
+		for (size_t axis = 0; axis < 3; ++axis)
+			away = std::max({away, low[axis] - place[axis], place[axis] - low[axis] - side});
+		return away;
+	}
+
+	// How many cells of a chunk the ground passes, by a look at every corner, and in how many of
+	// them its mesh has no vertex. Without the cells along its sides, which a neighbour may move.
+	std::pair<size_t, size_t>
+	LeftOut(const TerrainField &field, const TerrainChunkKey &key, const std::vector<TerrainChunkKey> &all) {
+		constexpr int SIDE = 33;
+		const double cell = double(1u << key.Level);
+		std::vector<bool> under(size_t(SIDE) * SIDE * SIDE), held(under.size());
+		const auto of = [](int x, int y, int z) { return (size_t(z) * SIDE + size_t(y)) * SIDE + size_t(x); };
+		for (int z = 0; z < SIDE; ++z)
+			for (int y = 0; y < SIDE; ++y)
+				for (int x = 0; x < SIDE; ++x)
+					under[of(x, y, z)] =
+						field.Round->DistanceAt(
+							{(key.X * 32.0 + x) * cell, (key.Y * 32.0 + y) * cell, (key.Z * 32.0 + z) * cell}
+						) < 0.0;
+		for (const TerrainVertex &vertex :
+			 MeshTerrainChunk(field, key, TerrainSurroundingsOf(all, key)).Vertices) {
+			// One on a side of its cell is in both.
+			for (int corner = 0; corner < 8; ++corner) {
+				const auto in = [&](size_t axis) {
+					return std::clamp((int(vertex.Position[axis]) - (corner >> axis & 1)) / 256, 0, 31);
+				};
+				held[of(in(0), in(1), in(2))] = true;
+			}
+		}
+		size_t cells = 0, missed = 0;
+		for (int z = 2; z < 30; ++z)
+			for (int y = 2; y < 30; ++y)
+				for (int x = 2; x < 30; ++x) {
+					int count = 0;
+					for (int corner = 0; corner < 8; ++corner)
+						count +=
+							under[of(x + (corner & 1), y + (corner >> 1 & 1), z + (corner >> 2))] ? 1 : 0;
+					if (count == 0 || count == 8) continue;
+					++cells;
+					missed += held[of(x, y, z)] ? 0 : 1;
+				}
+		return {cells, missed};
+	}
+
 	// Several threads for the length of a test, where the process has none.
 	struct Hands {
 		Hands() : Mine(parallel::Jobs::WorkerCount() == 0) {
@@ -270,12 +322,7 @@ namespace {
 			constexpr double MESHED = 200.0, CLOSED = 130.0;
 			uint8_t most = 0;
 			for (const TerrainChunkKey &key : chunks) {
-				const double side = 32.0 * double(1u << key.Level);
-				const std::array<double, 3> low{key.X * side, key.Y * side, key.Z * side};
-				double away = 0.0;
-				for (size_t axis = 0; axis < 3; ++axis)
-					away = std::max({away, low[axis] - eye[axis], eye[axis] - low[axis] - side});
-				if (away < MESHED) near.push_back(key), most = std::max(most, key.Level);
+				if (AwayFrom(key, eye) < MESHED) near.push_back(key), most = std::max(most, key.Level);
 			}
 			CHECK(most >= 2);
 			const Mended made = Close(field, chunks, near, eye, CLOSED);
@@ -307,6 +354,113 @@ TEST_CASE("round ground closes on every side of a ball, over levels and cliffs",
 	const Hands hands;
 	HoldClosed({"a planet", 1'000'000.0f, 6'000.0f, 20, 1});
 	HoldClosed({"a wild moon", 60'000.0f, 12'000.0f, 2, 1});
+}
+
+namespace {
+	// A map has cliffs over the sea, steeper than noise ever is. What a mesh leaves out because its
+	// block looked far from the ground is held against a look at every corner.
+	//
+	// @param map  Of a planet with a radius of 1,000 km.
+	// @param most How many of the steepest walls found are looked at.
+	void HoldCliffs(const std::shared_ptr<const PlanetMap> &map, size_t most) {
+		TerrainPlanet planet;
+		planet.Radius = 1'000'000.0f;
+		planet.Seed = 3;
+		planet.Position = {1234.5f, -567.25f, 89.0f};
+		REQUIRE(map != nullptr);
+		const std::shared_ptr<const RoundGround> round = BodyOf(planet, map);
+		REQUIRE(round != nullptr);
+		const RoundGround::Body &body = round->Bodies().front();
+		TerrainField field;
+		field.Round = round.get();
+
+		// The steepest of many shores: between a place on land and one in the sea there is one.
+		struct Wall {
+			double Steep = 0.0;
+			PlanetPlace Way{};
+		};
+		const auto unit = [](PlanetPlace way) {
+			const double length = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+			for (double &part : way)
+				part /= length;
+			return way;
+		};
+		std::vector<Wall> walls(12'000);
+		parallel::Jobs::For(walls.size(), 64, [&](size_t from, size_t to) {
+			for (size_t at = from; at < to; ++at) {
+				std::mt19937 random(uint32_t(at) * 2654435761u + 5);
+				const auto part = [&] { return double(random()) / double(std::mt19937::max()) * 2.0 - 1.0; };
+				PlanetPlace land = unit({part(), part(), part()});
+				PlanetPlace sea = unit(Along(land, {part(), part(), part()}, 0.1));
+				if (body.Land->HeightAt(land) < body.Land->HeightAt(sea)) std::swap(land, sea);
+				if (body.Land->HeightAt(land) < 1.0 || body.Land->HeightAt(sea) > -1.0) continue;
+				for (int half = 0; half < 24; ++half) {
+					const PlanetPlace middle = unit({land[0] + sea[0], land[1] + sea[1], land[2] + sea[2]});
+					(body.Land->HeightAt(middle) > 1.0 ? land : sea) = middle;
+				}
+				const PlanetPlace up = unit(Along(land, sea, -1.0));
+				for (int step = 0; step < 24; ++step) {
+					const PlanetPlace one = unit(Along(land, up, step * 2.0 / body.Radius)),
+									  two = unit(Along(land, up, (step + 1) * 2.0 / body.Radius));
+					const double steep = (body.Land->HeightAt(two) - body.Land->HeightAt(one)) / 2.0;
+					if (steep > walls[at].Steep) walls[at] = {steep, one};
+				}
+			}
+		});
+		std::ranges::partial_sort(
+			walls, walls.begin() + ptrdiff_t(most), std::ranges::greater{}, &Wall::Steep
+		);
+		size_t looked = 0, left = 0;
+		for (size_t at = 0; at < most; ++at) {
+			const PlanetPlace &way = walls[at].Way;
+			INFO("a wall of " << walls[at].Steep << " at " << way[0] << ", " << way[1] << ", " << way[2]);
+			const PlanetPlace eye = Along(body.Middle, way, body.Radius + body.Land->HeightAt(way) + 2.0);
+			std::vector<TerrainChunkKey> chunks, near;
+			SelectTerrainChunks(eye, {.Distance = 1.0e9, .Detail = 0.5f, .Round = round.get()}, chunks);
+			for (const TerrainChunkKey &key : chunks)
+				if (AwayFrom(key, eye) < 60.0) near.push_back(key);
+			const Mended made = Close(field, chunks, near, eye, 35.0);
+			CHECK(made.Open == 0);
+			CHECK(made.Triangles > 5'000);
+			for (const TerrainChunkKey &key : near) {
+				if (AwayFrom(key, eye) > 25.0) continue;
+				const auto [cells, missed] = LeftOut(field, key, chunks);
+				looked += cells, left += missed;
+			}
+		}
+		INFO(looked << " cells with ground, " << left << " left out, the steepest wall " << walls[0].Steep);
+		CHECK(left == 0);
+		CHECK(looked > most * 5'000);
+		CHECK(walls[most - 1].Steep > 1.5);
+	}
+}
+
+TEST_CASE(
+	"the steepest cliff of a planet with a map closes, and none of its ground is left out", "[scene][terrain]"
+) {
+	const Hands hands;
+	// Hard rock, now high and now low.
+	PlanetMapAbout about;
+	about.Lowest = -4'000.0f, about.Highest = 4'000.0f;
+	std::vector<PlanetCell> cells(size_t(PlanetMap::FACES) * about.Side * about.Side);
+	std::mt19937 random(3);
+	for (PlanetCell &cell : cells) {
+		cell.Height = uint16_t(random() % 65'536);
+		cell.Water = cell.Height < 32'768 ? PlanetCell::SEA : PlanetCell::NO_WATER;
+		cell.Way = 15 << 4 | PlanetCell::NOWHERE;
+	}
+	HoldCliffs(PlanetMap::Make(about, std::move(cells)), 1);
+}
+
+TEST_CASE(
+	"the cliffs of a planet with a map close, and none of their ground is left out", "[scene][terrain][slow]"
+) {
+	const Hands hands;
+	TerrainPlanet planet;
+	planet.Seed = 3;
+	PlanetBakeOptions small;
+	small.Side = 128;
+	HoldCliffs(BakePlanet(planet, small), 10);
 }
 
 TEST_CASE("a ball is one closed skin, and one with a tunnel through it a ring", "[scene][terrain]") {

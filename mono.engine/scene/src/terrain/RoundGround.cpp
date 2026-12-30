@@ -1,6 +1,7 @@
 // See `engine/scene/terrain/RoundGround.hpp`. One of the files `CMakeLists.txt` compiles
 // without fusing products: a server and its clients stand on what comes out of it.
 
+#include <engine/scene/planets/PlanetMap.hpp>
 #include <engine/scene/terrain/RoundGround.hpp>
 #include <engine/scene/terrain/TerrainVolume.hpp>
 
@@ -70,6 +71,17 @@ namespace engine::scene {
 				least = std::min(least, out.Length - body.Radius - body.Land->HeightAt(OutOf(out)));
 		}
 		return least;
+	}
+
+	bool RoundGround::IsShore(const PlanetPlace &place, double away) const {
+		// Metres under and over the sea that a cliff of `PlanetGround` stands between.
+		constexpr double FOOT = 8.0, TOP = 40.0;
+		const Body &body = Nearest(place);
+		const PlanetMap *const map = body.Land->Map();
+		if (map == nullptr || !map->About().HasSea) return false;
+		const double land =
+			From(body.Middle, place).Length - body.Radius - away - double(map->About().SeaLevel);
+		return land > -FOOT && land < TOP;
 	}
 
 	bool RoundGround::MayPass(const PlanetPlace &place, double within) const {

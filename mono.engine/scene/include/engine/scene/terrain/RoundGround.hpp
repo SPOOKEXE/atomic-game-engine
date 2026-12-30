@@ -55,6 +55,12 @@ namespace engine::scene {
 		// @threadsafe
 		double RoughAt(const PlanetPlace &place, double slack) const;
 
+		// Whether the ground over or under a place is a shore that may stand as a cliff, so that
+		// its height says little about the ground a step aside.
+		//
+		// @param away What `RoughAt` gave for the place.
+		bool IsShore(const PlanetPlace &place, double away) const;
+
 		// Whether a place is no more than `within` metres from the heights a body's ground lies
 		// between. False is certain, and costs no height.
 		bool MayPass(const PlanetPlace &place, double within) const;
