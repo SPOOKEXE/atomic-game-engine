@@ -100,8 +100,9 @@ TEST_CASE("The rivers near a place of a planet are laid out over their beds", "[
 			for (const PlanetRivers::Point &point : rivers.PointsFrom(node)) {
 				const std::array<double, 2> at = window.To(point.Way);
 				if (std::hypot(at[0], at[1]) > window.Reach || point.Level < 0.05) continue;
-				unpainted += drawn(at) ? 0 : 1;
-				if (ball.Land->LakeAt(point.Way).Share > 0.0f) continue;
+				const float still = ball.Land->LakeAt(point.Way).Share;
+				unpainted += still < 0.9f && !drawn(at) ? 1 : 0;
+				if (still > 0.0f) continue;
 				++seen;
 				const auto spot = channels.At(float(at[0]), float(at[1]));
 				lost += !spot || std::abs(double(spot->SurfaceY) - point.Level) > 0.1 ? 1 : 0;

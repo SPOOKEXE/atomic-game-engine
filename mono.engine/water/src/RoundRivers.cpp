@@ -22,6 +22,9 @@ namespace engine::water {
 		constexpr double LAID_LEVEL = 0.02;
 		// How much of what is round a place has to be a lake for its water to cover the middle of a river.
 		constexpr float LAID_IN_LAKE = 0.3f;
+		// The same for a picture from afar. Ground drawn coarse covers the narrow arms of a lake, and a line
+		// goes on through those, but it would be seen on the bed of a wide one.
+		constexpr float LAID_IN_WIDE_LAKE = 0.9f;
 
 		double LaidDot(const PlanetPlace &a, const PlanetPlace &b) {
 			return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -154,10 +157,9 @@ namespace engine::water {
 
 		const auto still = [&](const PlanetRivers::Point &point) {
 			if (ball.HasSea && point.Level <= ball.Sea + LAID_LEVEL) return true;
-			// Ground drawn coarse from afar covers the narrow arms of a lake, and paint does not.
-			if (lines) return false;
 			const scene::PlanetLake lake = ball.Land->LakeAt(point.Way);
-			return lake.Share > LAID_IN_LAKE && point.Level <= double(lake.Level) + LAID_LEVEL;
+			return lake.Share > (lines ? LAID_IN_WIDE_LAKE : LAID_IN_LAKE) &&
+				   point.Level <= double(lake.Level) + LAID_LEVEL;
 		};
 		for (LaidChain &chain : chains) {
 			std::vector<LaidPoint> &points = chain.Points;

@@ -23,7 +23,7 @@ namespace engine::water {
 	enum class RiverDetail : uint8_t {
 		// Cross-sections of all of them, for water to be drawn by.
 		Channels,
-		// Where they run and no more, through lakes too, for a picture of a wide piece of the ground.
+		// Where they run and no more, through the narrow arms of lakes too, for a picture of a wide piece of the ground.
 		Lines,
 	};
 
