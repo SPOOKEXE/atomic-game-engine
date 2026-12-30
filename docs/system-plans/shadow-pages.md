@@ -47,7 +47,7 @@ One texel covers this many pixels, 2560x1440, 70 degrees high, world of 16 km `[
 | D4 | Do plants and ground throw shade from lamps? | yes | gardens at night stay flat |
 | D5 | Is fog in shade dark? | yes, it makes shafts | fog glows in closed rooms, as today |
 
-Assumed: no script or server reads shadows; `CastShadow`, `Light.Shadows`, `ShadowDistance` keep their meaning.
+Assumed: no script or server reads shadows.
 
 ## Known
 
@@ -73,12 +73,12 @@ Assumed: no script or server reads shadows; `CastShadow`, `Light.Shadows`, `Shad
 | U4 | how many drawn pages are hidden? | they are wasted | SP3 counts pages no pixel read | under a third read: use card scene's depth test | open |
 | U5 | which games' shaders read `shadowMap` or `beamMap`? | the slots change meaning | `grep -rl shadowMap builtin_demos` | flat copies, see One door | 3 files `[M]`, only `Tuft` reads one. Users' own: open |
 
-New pages a frame at 60 frames, sun at 30 degrees `[M]`: walk 5 m/s 1.4; drive 40 m/s 7; fly 250 m/s 12; turn by 90 degrees in half a second 17. 100 people within 48 m touch 125 to 192.
+New pages a frame at 60 frames, sun at 30 degrees `[M]`: walk 5 m/s 1.4; drive 40 m/s 7; fly 250 m/s 12; a turn by 90 degrees in half a second 17.
 
 ## Published state
 
 - Unreal: maps of 16,384 in pages of 128, one a doubling of distance. A turned light, moved things and bending materials end pages ([manual](https://dev.epicgames.com/documentation/en-us/unreal-engine/virtual-shadow-maps-in-unreal-engine)) `[W]`.
-- Fortnite's makers chose "to stop chasing caching for the sun" ([Epic](https://www.unrealengine.com/tech-blog/virtual-shadow-maps-in-fortnite-battle-royale-chapter-4), read as a search excerpt) `[W]`.
+- Fortnite's makers chose "to stop chasing caching for the sun" ([Epic](https://www.unrealengine.com/tech-blog/virtual-shadow-maps-in-fortnite-battle-royale-chapter-4), a search excerpt) `[W]`.
 
 ## Model
 
@@ -228,7 +228,7 @@ Not touched: physics, replication, sound, interface, rain's map, crowns' sky lig
 | stale, held, needed bits | processor | rows, scroll, sun | 960 when changed | shown |
 | lamp table, picked rows | card | square given, area drawn | 24 a changed lamp, 4 a row | shown |
 
-All D16. Today: near 16, each other map of the sun 16, lamps 24. Bits: jobs of 256 rows. Areas and picks: a job each. Drawing: recording, a pass for the sun, one for lamps. Nothing waits for the card.
+All D16. Today: each map of the sun 16, lamps 24. Bits: jobs of 256 rows. Areas and picks: a job each. Drawing: recording, a pass for the sun, one for lamps. Nothing waits for the card.
 
 ## Instruments
 
