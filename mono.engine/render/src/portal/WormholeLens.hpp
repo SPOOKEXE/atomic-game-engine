@@ -37,6 +37,10 @@ namespace engine::render {
 	// the cap the cube update cost allows.
 	inline constexpr uint32_t MIN_WORMHOLE_FACE = 16;
 	inline constexpr uint32_t MAX_WORMHOLE_FACE = 512;
+	// The largest face of a pair the eye is inside. Its cubes fill the whole view then, where a
+	// palm at the end of a beach is a few texels at 512. An eye is in one pair at a time, so that
+	// one is left out of WORMHOLE_PIXEL_BUDGET, and its mouths take turns to be drawn.
+	inline constexpr uint32_t INSIDE_WORMHOLE_FACE = 2 * MAX_WORMHOLE_FACE;
 	// Cube texels live in one view across every pair: one pair at the full
 	// face, or four at half of it, 3.1 Mpx. Past it the largest faces halve,
 	// farthest first, so mouths at one distance share it evenly.
@@ -138,7 +142,8 @@ namespace engine::render {
 	// needs to look as sharp as the scene around it), at most the larger
 	// mouth's screen extent, in powers of two with `MirrorCaptureExtent`'s
 	// hysteresis. Then the largest faces halve, farthest pair first, until
-	// the texels fit WORMHOLE_PIXEL_BUDGET; a pair at the floor is dropped. A
+	// the texels fit WORMHOLE_PIXEL_BUDGET; a pair at the floor is dropped. A pair
+	// the eye is inside may take INSIDE_WORMHOLE_FACE, outside that budget. A
 	// flat doorway (`IsFlatDoorway`) is never seen in its cubes, only lit by
 	// their lowest mips, so its faces stay at the floor.
 	//

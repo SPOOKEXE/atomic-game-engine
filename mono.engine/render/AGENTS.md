@@ -316,7 +316,12 @@ find what breaks them. What is there to use:
 
 - The `wormholes` node owns its cubes. Cube captures are timed as
   `wormholes.cubes`, apart from the lens. A cube that is only a source of light is drawn a
-  face a frame and timed as `wormholes.far`.
+  face a frame and timed as `wormholes.far`. The pair the eye is inside has larger cubes
+  (`INSIDE_WORMHOLE_FACE`), its two mouths drawn on alternate frames.
+- The lens shows the lit frame rather than a cube wherever the frame sees what a bent ray
+  meets (`SceneSees` in `wormhole.frag`). Only for rays that leave on the eye's own side: the
+  frame's trees would otherwise stand in the other side's sky. Leaves and grass never agree
+  in depth with a cube, so do not test for that alone.
 - `BorrowedSun` gives every picture of a far side that side's own map of the sun, by
   putting it where `ShadowBindings` and `Prepared.LightViewProjection` find it. Take
   the near map from those two, never from a copy made earlier in the frame. The map is

@@ -194,19 +194,22 @@ namespace engine::render {
 			if (!plan.Mouths[0].Visible && !plan.Mouths[1].Visible) continue;
 			nearest[count] = std::min(plan.Mouths[0].Distance, plan.Mouths[1].Distance);
 			uint32_t extent = 0;
+			uint32_t most = MAX_WORMHOLE_FACE;
 			for (const MouthFootprint &mouth : plan.Mouths) {
 				if (!mouth.Visible) continue;
-				extent = std::max(extent, mouth.EyeInside ? 2 * MAX_WORMHOLE_FACE : mouth.Extent);
+				if (mouth.EyeInside) most = INSIDE_WORMHOLE_FACE;
+				extent = std::max(extent, mouth.EyeInside ? 2 * INSIDE_WORMHOLE_FACE : mouth.Extent);
 			}
 			const uint32_t held = index < request.Held.size() ? request.Held[index] : 0;
-			plan.Face = IsFlatOpening(pair)
-							? MIN_WORMHOLE_FACE
-							: std::clamp(
-								  MirrorCaptureExtent(MAX_WORMHOLE_FACE, std::min(sharp, extent), held),
-								  MIN_WORMHOLE_FACE,
-								  MAX_WORMHOLE_FACE
-							  );
-			plan.RefreshInterval = RefreshIntervalFor(nearest[count]);
+			plan.Face =
+				IsFlatOpening(pair)
+					? MIN_WORMHOLE_FACE
+					: std::clamp(
+						  MirrorCaptureExtent(most, std::min(sharp, extent), held), MIN_WORMHOLE_FACE, most
+					  );
+			// At the larger face each mouth is drawn every other frame, in turn.
+			plan.RefreshInterval =
+				std::max(RefreshIntervalFor(nearest[count]), plan.Face > MAX_WORMHOLE_FACE ? 2u : 1u);
 			candidates[count++] = plan;
 		}
 
@@ -229,13 +232,13 @@ namespace engine::render {
 		const auto texels = [&] {
 			uint64_t total = 0;
 			for (size_t index = 0; index < live; ++index)
-				total += 12ull * out[index].Face * out[index].Face;
+				if (out[index].Face <= MAX_WORMHOLE_FACE) total += 12ull * out[index].Face * out[index].Face;
 			return total;
 		};
 		while (live != 0 && texels() > WORMHOLE_PIXEL_BUDGET) {
 			size_t shrink = live;
 			for (size_t index = live; index-- > 0;) {
-				if (out[index].Face > MIN_WORMHOLE_FACE &&
+				if (out[index].Face > MIN_WORMHOLE_FACE && out[index].Face <= MAX_WORMHOLE_FACE &&
 					(shrink == live || out[index].Face > out[shrink].Face))
 					shrink = index;
 			}

@@ -88,7 +88,8 @@ TEST_CASE("the wormhole budget keeps the nearest pairs and fits their cubes", "[
 	}
 	CHECK(texels <= WORMHOLE_PIXEL_BUDGET);
 
-	// Inside a lens, the mouth covers the whole image and takes the largest face.
+	// Inside a lens, the mouth covers the whole image and takes the largest face, and its two
+	// cubes are drawn in turn.
 	const std::array inside{pairs[1]};
 	const size_t near = PlanWormholes(
 		{.Pairs = inside,
@@ -103,8 +104,42 @@ TEST_CASE("the wormhole budget keeps the nearest pairs and fits their cubes", "[
 	CHECK(plans[0].Mouths[0].EyeInside);
 	CHECK(plans[0].Mouths[0].Rect.Width == 1920);
 	CHECK(plans[0].Mouths[0].Rect.Height == 1080);
-	CHECK(plans[0].Face == MAX_WORMHOLE_FACE);
-	CHECK(plans[0].RefreshInterval == 1);
+	CHECK(plans[0].Face == INSIDE_WORMHOLE_FACE);
+	CHECK(plans[0].RefreshInterval == 2);
+
+	// Other pairs in view keep the budget, and leave the one the eye is inside alone.
+	const size_t both = PlanWormholes(
+		{.Pairs = pairs,
+		 .ViewProjection = viewProjection,
+		 .Eye = {0.0f, 0.0f, -7.0f},
+		 .Width = 1920,
+		 .Height = 1080,
+		 .Held = {}},
+		plans
+	);
+	REQUIRE(both > 1);
+	CHECK(plans[0].Face == INSIDE_WORMHOLE_FACE);
+	texels = 0;
+	for (size_t index = 1; index < both; ++index) {
+		CHECK(plans[index].Face <= MAX_WORMHOLE_FACE);
+		texels += 12ull * plans[index].Face * plans[index].Face;
+	}
+	CHECK(texels <= WORMHOLE_PIXEL_BUDGET);
+
+	// A held face does not stay that large once the eye is out.
+	const std::array<uint32_t, 1> held{INSIDE_WORMHOLE_FACE};
+	REQUIRE(
+		PlanWormholes(
+			{.Pairs = inside,
+			 .ViewProjection = viewProjection,
+			 .Eye = {0, 0, 0},
+			 .Width = 1920,
+			 .Height = 1080,
+			 .Held = held},
+			plans
+		) == 1
+	);
+	CHECK(plans[0].Face <= MAX_WORMHOLE_FACE);
 }
 
 TEST_CASE("doorways side by side share the cube budget and stay as sharp as the view", "[render][wormhole]") {

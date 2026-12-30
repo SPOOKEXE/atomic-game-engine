@@ -44,7 +44,8 @@
 // hardware depth, 8 the layer of bodies beside the other mouth drawn through
 // a doorway (RiderCount.y 1 when bound). A cube texel with alpha 0 saw
 // nothing, so the environment shows there in its world direction. Parallax is
-// described at ExitColour.
+// described at ExitColour. A ray that leaves on the eye's own side shows the
+// lit frame where the frame sees what it meets (SceneSees).
 
 #include "projection.glsl"
 #include "wormhole-pass.glsl"
@@ -70,8 +71,9 @@ const float EXIT_AGREEMENT = 0.99999048;
 // Parallax refinements per exit (cube depth reads after the first two). A
 // wall seen edge-on from the mouth centre takes about ten.
 const int PARALLAX_STEPS = 10;
-// The depth edge test around a parallax sample: texels to either side, and
-// the relative depth step over which the sample moves to the farthest side.
+// How far to either side of a parallax sample that ended behind what the cube saw
+// the farthest is looked for, in texels, and how far behind that is, relative to
+// what was seen, from where it starts to move there to where it is there.
 const float EDGE_TEXELS = 1.5;
 const float EDGE_LOW = 0.15;
 const float EDGE_HIGH = 0.4;
@@ -91,11 +93,25 @@ const float SPHERE_BENT = 0.99756405;
 // radius off its centre, so a wall a few reaches away is misplaced by degrees
 // without it.
 const float PARALLAX_REACH_INSIDE = 8.0;
-// The relative depth difference within which the lit frame counts as
-// showing an exit's world point, and the share of the image toward each edge
-// over which the frame fades out for the cube.
+// Looks along an exit line for where the lit frame shows it.
+const int SCENE_STEPS = 3;
+// The most pixels the frame may be off such a line, from fully the frame to fully
+// the cube.
+const vec2 SCENE_OFF = vec2(1.0, 2.5);
+// The relative difference within which the frame and the cube saw one thing along
+// the line, and the pixels of parallax between the two within which it does not
+// matter: leaves and grass agree nowhere.
 const float SCENE_MATCH = 0.015;
-const float SCREEN_MARGIN = 0.04;
+const vec2 SCENE_APART = vec2(3.0, 8.0);
+// Cosines of the angle between the exit line and the eye's own ray to that place from which
+// the frame starts to do and does: water and wet ground look otherwise from elsewhere.
+const vec2 SCENE_ALIKE = vec2(0.94, 0.985);
+// The share of the image toward each edge over which the frame fades out for the cube: where
+// one saw a tree and the other past it, which a wide fade would show twice, and elsewhere.
+const vec2 SCREEN_MARGIN = vec2(0.03, 0.16);
+// The relative difference in distance between those two. Water is less: a cube has the depth of
+// its surface and the frame that of its bed.
+const vec2 SCENE_PAST = vec2(0.25, 0.5);
 // Sub-pixel offsets of the four rays an eye-in-throat pixel marches where
 // the half-resolution exits around it do not blend.
 const vec2 SEAM_SAMPLES[4] = vec2[4](vec2(-0.25, -0.25), vec2(0.25, -0.25), vec2(-0.25, 0.25), vec2(0.25, 0.25));
@@ -126,6 +142,10 @@ float CubeStripDistance(sampler2D depthStrip, vec3 direction) {
 // is: positive in front of what it saw, negative behind.
 float CubeGap(bool own, vec3 point) {
 	float distanceToPoint = length(point);
+	// The middle, which has no direction, is before all the cube saw.
+	if (distanceToPoint < 1e-4) {
+		return pass.Parallax.z;
+	}
 	vec3 toward = point / max(distanceToPoint, 1e-6);
 	return (own ? CubeStripDistance(ownDepth, toward) : CubeStripDistance(otherDepth, toward)) - distanceToPoint;
 }
@@ -161,30 +181,25 @@ vec3 Perpendicular(vec3 axis) {
 	return normalize(helper - axis * dot(helper, axis));
 }
 
-// How sharply the cube's depth steps around `direction`: the largest
-// difference between what the cube saw there and EDGE_TEXELS texels to either
-// side on two axes, over the nearer of the two. Near zero on a surface, about
-// one or more across a silhouette. `farthest` is the probe that saw farthest.
-float CubeDepthEdge(bool own, vec3 direction, out vec3 farthest) {
+// Of `direction` and EDGE_TEXELS texels to either side of it on two axes, where the
+// cube saw farthest.
+vec3 FarthestBeside(bool own, vec3 direction) {
 	float size = float(own ? textureSize(ownDepth, 0).y : textureSize(otherDepth, 0).y);
 	float offset = EDGE_TEXELS * 2.0 / size;
 	vec3 across = Perpendicular(direction);
 	vec3 up = cross(direction, across);
-	float centre = own ? CubeStripDistance(ownDepth, direction) : CubeStripDistance(otherDepth, direction);
-	float edge = 0.0;
-	float deepest = centre;
-	farthest = direction;
+	float deepest = own ? CubeStripDistance(ownDepth, direction) : CubeStripDistance(otherDepth, direction);
+	vec3 farthest = direction;
 	for (int index = 0; index < 4; ++index) {
 		vec3 axis = index < 2 ? across : up;
 		vec3 toward = normalize(direction + axis * (index % 2 == 0 ? offset : -offset));
 		float seen = own ? CubeStripDistance(ownDepth, toward) : CubeStripDistance(otherDepth, toward);
-		edge = max(edge, abs(seen - centre) / max(min(seen, centre), 1e-3));
 		if (seen > deepest) {
 			deepest = seen;
 			farthest = toward;
 		}
 	}
-	return edge;
+	return farthest;
 }
 
 // `LookupLens` in LensTable.cpp for a mouth-local ray from `side`.
@@ -428,14 +443,23 @@ MarchResult Trace(int mode, vec3 eye, vec3 ray) {
 	return unmarched;
 }
 
+// A world ray's angular momentum about the middle of the drawn mouth, in its chart.
+// For an eye in a throat, which draws as side A, that of the ray on the surface.
+vec3 MomentumOf(int mode, vec3 eye, vec3 ray) {
+	if (mode == 3) {
+		return cross(pass.EyeState.xyz, normalize(pass.RayToSurface * vec4(ray, 0.0)).xyz);
+	}
+	return cross((pass.WorldToMouth * vec4(eye, 1.0)).xyz, normalize(mat3(pass.WorldToMouth) * ray));
+}
+
 // The colour a library exit shows. Side A is mouth A's chart; side B's chart
 // is mouth B's frame reflected (Texel.z on X and Y, always on Z), so its cube
 // is read at the reflected direction. Lost rays show where they were heading.
-// `hit` is the world point the parallax search found, and `found` how much it
-// is trusted (0 without one).
-vec3 ExitColour(MarchResult result, vec3 momentum, out vec3 hit, out float found) {
-	hit = vec3(0.0);
-	found = 0.0;
+// `from` and `way` are the exit line in the world, `along` how far on it the cube
+// saw something, and `found` is 0 where none of that is known.
+vec3 ExitColour(MarchResult result, vec3 momentum, out vec3 from, out vec3 way, out float along, out float found) {
+	from = way = vec3(0.0);
+	along = found = 0.0;
 	float side = abs(result.Side) < 0.5 ? result.LastSide : result.Side;
 	vec3 direction = abs(result.Side) < 0.5 ? result.LastDirection : result.Direction;
 	float drawn = pass.Mode.y;
@@ -446,7 +470,8 @@ vec3 ExitColour(MarchResult result, vec3 momentum, out vec3 hit, out float found
 	// in the exit cube's axes: the drawn mouth's chart, put back through
 	// mouth B's reflection when B is drawn). A ball's surface keeps it in the
 	// chart, so a ray that goes through one takes that reflection when A is
-	// drawn instead. The cube's distance toward
+	// drawn instead. No other shape keeps it, so there a ray from an eye in the
+	// throat leaves from beside the eye. The cube's distance toward
 	// `local` says where along that line, past its point nearest the centre,
 	// the ray hits, and the cube is read toward that hit instead. One read
 	// lands short or long of a floor seen steeply from the centre, so the hit
@@ -456,16 +481,28 @@ vec3 ExitColour(MarchResult result, vec3 momentum, out vec3 hit, out float found
 	// inside the sphere, where it is. Faded out by Parallax reach.
 	if ((own ? pass.Parallax.x : pass.Parallax.y) > 0.5 && abs(result.Side) > 0.5) {
 		float lens = pass.Throat.z;
-		bool reflected = pass.Mode.x < 0.5 ? side > 0.0 : drawn > 0.0;
+		bool sphere = pass.Mode.x < 0.5;
+		bool inThroat = int(pass.Mode.z + 0.5) == 3;
+		if (inThroat && !sphere) {
+			momentum = cross(pass.EyeState.xyz, direction);
+		}
+		bool reflected = sphere || inThroat ? side > 0.0 : drawn > 0.0;
 		vec3 axial = reflected ? vec3(-momentum.xy * pass.Texel.z, momentum.z) : momentum;
 		vec3 line = local;
 		vec3 start = cross(line, axial);
 		float seen = own ? CubeStripDistance(ownDepth, line) : CubeStripDistance(otherDepth, line);
-		bool eyeInside = int(pass.Mode.z + 0.5) == 3 ||
+		bool eyeInside = inThroat ||
 			length((pass.WorldToMouth * vec4(pass.Eye.xyz, 1.0)).xyz) < lens;
 		float reach = pass.Ambient.w * lens * (eyeInside ? PARALLAX_REACH_INSIDE : 1.0);
 		float weight = 1.0 - smoothstep(0.5 * reach, reach, seen);
 		float discriminant = seen * seen - dot(start, start);
+		mat4 toWorld = own ? pass.OwnToWorld : pass.OtherToWorld;
+		if (toWorld[3].w > 0.5) {
+			from = (toWorld * vec4(start, 1.0)).xyz;
+			way = normalize(mat3(toWorld) * line);
+			along = sqrt(max(discriminant, 0.0));
+			found = 1.0;
+		}
 		if (weight > 0.0 && discriminant > 0.0) {
 			// Where the line meets what the cube saw: between its nearest
 			// point (in front of the hit) and the one-step estimate, by
@@ -512,24 +549,22 @@ vec3 ExitColour(MarchResult result, vec3 momentum, out vec3 hit, out float found
 					kept = max(kept, 0) + 1;
 				}
 			}
-			float along = low == high ? low
+			along = low == high ? low
 				: (lowGap > 0.0 && highGap < 0.0 ? low + (high - low) * lowGap / (lowGap - highGap) : high);
 			// A line that passes behind a near object meets no surface the cube
-			// saw. The search then ends on the object's silhouette, where the
-			// filtered depth ramps from the object to what is behind it, and
-			// every such eye ray lands on the same few edge texels: the edge
-			// smeared across the hidden background in streaks. Where the
-			// cube's depth steps around the sample, it moves to the side that
-			// saw farthest, so the hidden part shows the background beside
-			// the silhouette instead.
-			vec4 point = vec4(start + line * along, 1.0);
-			mat4 toWorld = own ? pass.OwnToWorld : pass.OtherToWorld;
-			hit = (toWorld * point).xyz;
-			found = toWorld[3].w > 0.5 ? weight : 0.0;
-			vec3 corrected = normalize(point.xyz);
-			vec3 farthest;
-			float edge = smoothstep(EDGE_LOW, EDGE_HIGH, CubeDepthEdge(own, corrected, farthest));
-			corrected = normalize(mix(corrected, farthest, edge));
+			// saw. The search then ends on the object's silhouette, and every such
+			// eye ray lands on the same few edge texels: the edge smeared across the
+			// hidden background in streaks. A point that far behind what the cube saw
+			// there moves to the side that saw farthest, so the hidden part shows the
+			// background beside the silhouette instead. One that is on a surface
+			// stays, or every leaf and blade, which are all edge, would be sky.
+			vec3 point = start + line * along;
+			vec3 corrected = normalize(point);
+			float behind = -CubeGap(own, point);
+			float edge = smoothstep(EDGE_LOW, EDGE_HIGH, behind / max(length(point) - behind, 1e-3));
+			if (edge > 0.0) {
+				corrected = normalize(mix(corrected, FarthestBeside(own, corrected), edge));
+			}
 			local = normalize(mix(line, corrected, weight));
 		}
 	}
@@ -543,48 +578,72 @@ vec3 ExitColour(MarchResult result, vec3 momentum, out vec3 hit, out float found
 	return mix(sky, texel.rgb, clamp(texel.a * 2.0, 0.0, 1.0));
 }
 
-// How surely the lit frame shows the world point `hit` (0 to 1), and where:
-// in front of the eye, on screen (fading over SCREEN_MARGIN of the image
-// toward its edges) and at the depth the frame has there, short of its far
-// plane (Parallax.w, the view's). Where it does, an exit shows the frame at
-// `uv` instead of the cube, so the lens bends the scene the eye sees rather
-// than blending in a second image of it seen from the mouth centre.
-float SceneSees(vec3 hit, out vec2 uv) {
+// How surely the lit frame shows what an exit line meets (0 to 1), and where. Where it
+// does, an exit shows the frame at `uv` instead of the cube, so the lens bends the scene
+// the eye sees rather than blending in a second, coarser image of it seen from the mouth
+// centre.
+//
+// Follows the line through the frame's own depth: the place on it where the cube saw
+// something is looked up in the frame, what the frame has there says how far along the
+// line that is, and so on. That holds when it ends on screen (fading over SCREEN_MARGIN of
+// the image toward its edges) within a pixel or two of the line, looked at from nearly the
+// same way (SCENE_ALIKE), on what the cube saw too or so near the eye's own ray that it
+// cannot be hidden from one and not from the other.
+float SceneSees(vec3 from, vec3 way, float along, out vec2 uv) {
 	uv = inUv;
-	vec4 clip = inverse(pass.InverseViewProjection) * vec4(hit, 1.0);
-	if (!(clip.w > 1e-6)) {
-		return 0.0;
+	mat4 toClip = inverse(pass.InverseViewProjection);
+	float expected = along, edge = 0.0, alike = 0.0;
+	vec2 size = 1.0 / pass.Texel.xy, before = vec2(0.0);
+	for (int look = 0; look <= SCENE_STEPS; ++look) {
+		vec4 clip = toClip * vec4(from + way * along, 1.0);
+		if (!(clip.w > 1e-6)) {
+			return 0.0;
+		}
+		before = uv;
+		uv = vec2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
+		vec2 inside = min(uv, 1.0 - uv);
+		edge = min(inside.x, inside.y);
+		vec3 eye;
+		vec3 ray;
+		if (!(edge > 0.0) || !RayAt(uv, eye, ray)) {
+			return 0.0;
+		}
+		alike = dot(ray, way);
+		if (look == SCENE_STEPS) {
+			break;
+		}
+		float forward = max(dot(pass.CameraDepth.xyz, ray), 1e-6);
+		float depth = textureLod(linearDepth, uv, 0.0).r - dot(pass.CameraDepth, vec4(eye, 1.0));
+		along = max(dot(eye + ray * (depth / forward) - from, way), 0.0);
 	}
-	vec2 ndc = clip.xy / clip.w;
-	uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-	vec2 inside = min(uv, 1.0 - uv);
-	float onScreen = smoothstep(0.0, SCREEN_MARGIN, min(inside.x, inside.y));
-	if (!(onScreen > 0.0)) {
-		return 0.0;
-	}
-	// The frame's far plane (sky) shows no point.
-	float frameDepth = textureLod(linearDepth, uv, 0.0).r;
-	if (!(frameDepth < 0.99 * pass.Parallax.w)) {
-		return 0.0;
-	}
-	float depth = dot(pass.CameraDepth, vec4(hit, 1.0));
-	float gap = abs(frameDepth - depth) / max(depth, 1e-3);
-	return onScreen * (1.0 - smoothstep(SCENE_MATCH, 2.0 * SCENE_MATCH, gap));
+	float off = length((uv - before) * size);
+	float same = 1.0 - smoothstep(SCENE_MATCH, 2.0 * SCENE_MATCH, abs(along - expected) / max(expected, 1e-3));
+	vec4 there = toClip * vec4(from + way * expected, 1.0);
+	float apart = there.w > 1e-6 ? length((there.xy / there.w * vec2(0.5, -0.5) + 0.5 - uv) * size) : 1e6;
+	float past = smoothstep(SCENE_PAST.x, SCENE_PAST.y, abs(along - expected) / max(max(along, expected), 1e-3));
+	float onScreen = smoothstep(0.0, mix(SCREEN_MARGIN.y, SCREEN_MARGIN.x, past), edge);
+	return onScreen * smoothstep(SCENE_ALIKE.x, SCENE_ALIKE.y, alike) * (1.0 - smoothstep(SCENE_OFF.x, SCENE_OFF.y, off)) *
+		max(same, 1.0 - smoothstep(SCENE_APART.x, SCENE_APART.y, apart));
 }
 
 // One exit's colour: the cube's, or the lit frame where it shows the same
-// point (SceneSees). `sceneWeight` eases a barely bent exit to the frame
+// line (SceneSees). `sceneWeight` eases a barely bent exit to the frame
 // under the pixel: the frame is read between the point and the pixel, and
 // the cube is blended only where the frame does not show the point.
 vec3 ShadeExit(MarchResult result, vec3 momentum, float sceneWeight) {
-	vec3 hit;
+	vec3 from;
+	vec3 way;
+	float along;
 	float found;
-	vec3 colour = ExitColour(result, momentum, hit, found);
+	vec3 colour = ExitColour(result, momentum, from, way, along, found);
 	vec3 under = texture(sceneColour, inUv).rgb;
 	colour = mix(colour, under, sceneWeight);
-	if (found > 0.0 && abs(result.Side) > 0.5) {
+	// The frame shows the side the eye is on. Its trees have no place in the other's sky.
+	float side = abs(result.Side) < 0.5 ? result.LastSide : result.Side;
+	float eyeSide = int(pass.Mode.z + 0.5) == 3 ? (pass.EyeState.w < 0.0 ? -1.0 : 1.0) : pass.Mode.y;
+	if (found > 0.0 && side * eyeSide > 0.0) {
 		vec2 uv;
-		float seen = found * SceneSees(hit, uv);
+		float seen = SceneSees(from, way, along, uv);
 		if (seen > 0.0) {
 			colour = mix(colour, textureLod(sceneColour, mix(uv, inUv, sceneWeight), 0.0).rgb, seen);
 		}
@@ -644,12 +703,11 @@ void main() {
 	if (!aimed) {
 		discard;
 	}
-	vec3 momentum = vec3(0.0);
+	vec3 momentum = MomentumOf(mode, eye, ray);
 	vec3 direction = vec3(0.0);
 	if (mode != 3) {
 		vec3 origin = (pass.WorldToMouth * vec4(eye, 1.0)).xyz;
 		direction = normalize(mat3(pass.WorldToMouth) * ray);
-		momentum = cross(origin, direction);
 		float enter;
 		bool meets = MeetsLens(origin, direction, enter);
 		// Geometry nearer than where the ray can first bend stays in front of
@@ -771,7 +829,7 @@ void main() {
 			if (!RayAt(inUv + SEAM_SAMPLES[index] * pass.Texel.xy, sampleEye, sampleRay)) {
 				sampleRay = ray;
 			}
-			colour += 0.25 * ShadeExit(Trace(mode, eye, sampleRay), momentum, sceneWeight);
+			colour += 0.25 * ShadeExit(Trace(mode, eye, sampleRay), MomentumOf(mode, eye, sampleRay), sceneWeight);
 		}
 	} else {
 		colour = ShadeExit(result, momentum, sceneWeight);
