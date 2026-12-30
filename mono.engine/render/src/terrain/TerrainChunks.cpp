@@ -440,6 +440,9 @@ namespace engine::render {
 							  : scene::MeshTerrainChunk(field, *heights, wish.Key, wish.Around)
 					);
 					mesh.Indices = uint32_t(mesh.Surface.Indices.size());
+					for (const scene::TerrainVertex &vertex : mesh.Surface.Vertices)
+						if (vertex.Material < scene::MAXIMUM_TERRAIN_LAYERS)
+							mesh.Painted |= 1u << vertex.Material;
 					const std::vector<uint16_t> parents = TerrainParentIndices(mesh.Surface);
 					mesh.Surface.Indices.insert(mesh.Surface.Indices.end(), parents.begin(), parents.end());
 				}
@@ -489,6 +492,7 @@ namespace engine::render {
 				chunk.Vertices = uint32_t(mesh.Surface.Vertices.size());
 				chunk.Indices = mesh.Indices;
 				chunk.ParentIndices = uint32_t(mesh.Surface.Indices.size()) - mesh.Indices;
+				chunk.Painted = mesh.Painted;
 				chunk.Surface = std::move(mesh.Surface);
 				if (chunk.Indices == 0)
 					chunk.Placed = true;

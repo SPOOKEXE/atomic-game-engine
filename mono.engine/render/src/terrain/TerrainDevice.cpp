@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <cstring>
 #include <iterator>
+#include <limits>
 #include <tuple>
 #include <utility>
 
@@ -563,6 +564,27 @@ namespace engine::render {
 		return turf;
 	}
 
+	bool TerrainMayHaveTurf(
+		const TerrainTurfUniforms &turf,
+		const TerrainRulesUniforms &rules,
+		uint32_t painted,
+		double low,
+		double high
+	) {
+		// More than the heights of a vertex here and in the shader round apart.
+		constexpr double SLACK = 0.1;
+		for (size_t index = 0; index < turf.Rows.size(); ++index) {
+			if (turf.Rows[index].x <= 0.0f) continue;
+			// The first layer is under all the others, wherever it would grow.
+			if (index == 0 || (painted >> index & 1) != 0) return true;
+			const glm::vec4 &height = rules.Rows[index].Height;
+			const double blend = std::max(height.z, 1e-3f) + SLACK;
+			if (rules.Rows[index].Slope.w > 0.0f && high > height.x - blend && low < height.y + blend)
+				return true;
+		}
+		return false;
+	}
+
 	TerrainTurfSlices::TerrainTurfSlices(const TerrainTurfUniforms &turf) : FocalPixels(turf.Eye.x) {
 		// `TURF_START` and `TURF_LEAST` of `terrain-turf.glsl`.
 		constexpr float START = 0.6f, LEAST = 0.7f;
@@ -1101,7 +1123,9 @@ namespace engine::render {
 		}
 		const std::array<float, 3> shift = TerrainShiftOf(list.Base, anchor);
 		Shift = {shift[0], shift[1], shift[2], 0.0f};
-		if (placed && stood && list.Looks == frame.Looks && list.TurfOf == Turf) return true;
+		const bool turfed = list.TurfOf == Turf && list.TurfLayers == ground.LayersKey &&
+							list.TurfWorks == ground.Ground.Works;
+		if (placed && stood && list.Looks == frame.Looks && turfed) return true;
 		if (list.SightSet != set) {
 			list.SightSet = set;
 			list.AllTriangles = 0;
@@ -1132,8 +1156,8 @@ namespace engine::render {
 			uploads.emplace_back(&own.Arguments, bytes);
 		}
 		constexpr size_t CAMERA = size_t(TerrainEye::Camera);
-		if (!placed || !stood || list.Looks[CAMERA] != frame.Looks[CAMERA] || list.TurfOf != Turf) {
-			ListTurf(list);
+		if (!placed || !stood || list.Looks[CAMERA] != frame.Looks[CAMERA] || !turfed) {
+			ListTurf(ground, list);
 			const auto rows = std::as_bytes(std::span<const TurfRow>(TurfRows));
 			const auto calls =
 				std::as_bytes(std::span<const SDL_GPUIndexedIndirectDrawCommand>(list.Turf.Rows));
@@ -1153,11 +1177,13 @@ namespace engine::render {
 		list.OriginStep = origin.Step;
 		list.Looks = frame.Looks;
 		list.TurfOf = Turf;
+		list.TurfLayers = ground.LayersKey;
+		list.TurfWorks = ground.Ground.Works;
 		list.Carried = true;
 		return true;
 	}
 
-	void TerrainDevice::ListTurf(Listed &list) {
+	void TerrainDevice::ListTurf(const TerrainView &ground, Listed &list) {
 		TurfRows.clear();
 		list.Turf.Rows.clear();
 		list.Turf.Runs.clear();
@@ -1169,12 +1195,32 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("list terrain turf", core::ProfileCategory::Render);
 		Calls::Look &out = list.Turf.Looks.front();
 		const std::span<const TerrainChunks::Chunk *const> chunks = Shown->Chunks.Shown();
+		// The layers of roads and pads, which may go over any chunk.
+		uint32_t laid = 0;
+		const auto lay = [&](const auto &works) {
+			for (const auto &work : works)
+				if (work.Layer >= 0) laid |= 1u << work.Layer;
+		};
+		if (ground.Ground.Works != nullptr) {
+			lay(ground.Ground.Works->Roads());
+			lay(ground.Ground.Works->Pads());
+		}
+		// Round a body a height is no Y.
+		constexpr double ANY = std::numeric_limits<double>::infinity();
+		const bool flat = ground.Ground.Round == nullptr;
 		for (const Run &run : camera.RunsOf(0)) {
 			const uint32_t first = uint32_t(list.Turf.Rows.size());
 			for (const auto &row : std::span(camera.Rows).subspan(run.First, run.Count)) {
 				const TerrainSight::Box box = list.Sight.BoxOf(row.first_instance, Zero);
 				const uint32_t count = slices.CountOf(box[0], box[1]);
-				if (count == 0) continue;
+				if (count == 0 || !TerrainMayHaveTurf(
+									  Turf,
+									  Rules,
+									  chunks[row.first_instance]->Painted | laid,
+									  flat ? Zero[1] + box[0].y : -ANY,
+									  flat ? Zero[1] + box[1].y : ANY
+								  ))
+					continue;
 				list.Turf.Rows.push_back(row);
 				list.Turf.Rows.back().num_instances = count;
 				list.Turf.Rows.back().first_instance = uint32_t(TurfRows.size());

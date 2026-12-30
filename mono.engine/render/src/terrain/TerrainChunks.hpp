@@ -93,6 +93,8 @@ namespace engine::render {
 			uint32_t Block = 0;
 			uint32_t FirstVertex = 0;
 			uint32_t FirstIndex = 0;
+			// The layers somebody painted on it, a bit for each.
+			uint32_t Painted = 0;
 			bool Meshed = false;
 			bool Placed = false;
 			// Sets that want it. With none it is let go.
@@ -149,6 +151,7 @@ namespace engine::render {
 				std::shared_ptr<std::atomic<bool>> Unwanted;
 				scene::TerrainChunkSurface Surface;
 				uint32_t Indices = 0;
+				uint32_t Painted = 0;
 			};
 			std::vector<Mesh> Surfaces;
 			uint64_t Recipe = 0;

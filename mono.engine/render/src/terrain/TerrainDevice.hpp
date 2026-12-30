@@ -128,6 +128,19 @@ namespace engine::render {
 	// @param focalPixels How many pixels a metre is one metre from the eye.
 	TerrainTurfUniforms TerrainTurfFor(std::span<const scene::TerrainLayer> layers, float focalPixels);
 
+	// Whether a layer with far grass may lie anywhere on a chunk, by what `TerrainWeightsWide`
+	// lets a layer cover.
+	//
+	// @param painted The layers painted on it, a bit for each.
+	// @param low, high Metres over the world's zero that it lies between.
+	bool TerrainMayHaveTurf(
+		const TerrainTurfUniforms &turf,
+		const TerrainRulesUniforms &rules,
+		uint32_t painted,
+		double low,
+		double high
+	);
+
 	// Which slices of far grass are drawn over a chunk.
 	struct TerrainTurfSlices {
 		// Metres the tallest grass of any layer stands.
@@ -429,6 +442,8 @@ namespace engine::render {
 			Calls Turf;
 			Buffer TurfTable;
 			TerrainTurfUniforms TurfOf;
+			uint64_t TurfLayers = 0;
+			std::shared_ptr<const scene::TerrainWorks> TurfWorks;
 			uint32_t TurfTriangles = 0;
 			//@}
 			// Made for a set, whoever looks.
@@ -529,7 +544,7 @@ namespace engine::render {
 		void PushDraw(SDL_GPUCommandBuffer *command, const PassClip &fromEye, bool above);
 		void BindBlock(SDL_GPURenderPass *pass, uint32_t block, const Buffer &rows);
 		// Lists the slices of far grass over the chunks the camera sees.
-		void ListTurf(Listed &list);
+		void ListTurf(const TerrainView &ground, Listed &list);
 		// Binds what the ground's own colours are read from.
 		void
 		BindCover(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass) const;

@@ -397,6 +397,25 @@ TEST_CASE(
 	const TerrainCounts &counts = world.Drawn().Counts();
 	CHECK(counts.TurfTriangles == 0);
 	const auto bare = world.Take("terrain-turf-none.bmp");
+	// Chunks that lie wholly under where a layer grows get no slices of its grass, and the ones
+	// it is painted on do. The first layer lies under all the others.
+	{
+		TerrainRulesUniforms rules;
+		TerrainTurfUniforms tall;
+		tall.Rows[1].x = TALL;
+		rules.Rows[1].Slope.w = 1.0f;
+		rules.Rows[1].Height = {10.0f, 40.0f, 2.0f, 0.0f};
+		CHECK(TerrainMayHaveTurf(tall, rules, 0, 0.0, 9.0));
+		CHECK(TerrainMayHaveTurf(tall, rules, 0, 41.0, 90.0));
+		CHECK_FALSE(TerrainMayHaveTurf(tall, rules, 0, 0.0, 7.5));
+		CHECK_FALSE(TerrainMayHaveTurf(tall, rules, 0, 42.5, 90.0));
+		CHECK_FALSE(TerrainMayHaveTurf(tall, rules, 1u << 2, 0.0, 7.5));
+		CHECK(TerrainMayHaveTurf(tall, rules, 1u << 1, 0.0, 7.5));
+		rules.Rows[1].Slope.w = 0.0f;
+		CHECK_FALSE(TerrainMayHaveTurf(tall, rules, 0, 0.0, 90.0));
+		tall.Rows[0].x = TALL;
+		CHECK(TerrainMayHaveTurf(tall, rules, 0, 0.0, 7.5));
+	}
 	// Grass that starts past where it is a pixel tall is none.
 	turf(TALL, 3900.0f);
 	CHECK(world.Take("terrain-turf-beyond.bmp") == bare);
