@@ -3,9 +3,9 @@
 -- white tufts behind the eyes, and dark plumes that droop over the tail. A party walks the grass and flies on together.
 
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
-local Hair = require(script.Parent.Hair)
+local Fur = require(script.Parent.Parent.PlanetLife.Fur)
 
-local c, soft = Color3.new, Hair.Soft
+local c, soft = Color3.new, Fur.Soft
 
 local GREY, BLACK, WHITE = c(0.310, 0.335, 0.360), c(0.016, 0.017, 0.020), c(0.66, 0.66, 0.64)
 
@@ -55,7 +55,7 @@ local Crane: Kinds.Species = {
 				local far = math.abs(p.X)
 				return GREY:Lerp(BLACK, math.max(soft(0.055, 0.095, p.Z) * soft(0.10, 0.18, far), soft(0.38, 0.46, far)))
 			end
-			local colour = Hair.Worn(GREY, p, 0.06, 0.12):Lerp(c(0.40, 0.42, 0.44), soft(0, -0.8, out.Y) * 0.5)
+			local colour = Fur.Worn(GREY, p, 0.06, 0.12):Lerp(c(0.40, 0.42, 0.44), soft(0, -0.8, out.Y) * 0.5)
 			-- Black from the face down the front of the neck, with a grey crown and nape.
 			local nape = soft(0.55, 0.95, out.Z) * soft(0.88, 0.84, p.Y) + soft(0.3, 0.8, out.Y) * soft(0.88, 0.91, p.Y)
 			return colour:Lerp(BLACK, soft(-0.10, -0.135, p.Z) * soft(0.56, 0.62, p.Y) * (1 - 0.8 * math.clamp(nape, 0, 1)))

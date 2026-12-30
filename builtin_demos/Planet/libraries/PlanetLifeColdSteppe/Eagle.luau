@@ -3,9 +3,9 @@
 -- young one has a white patch in each wing and a white tail with a dark end. It is only seen on the wing.
 
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
-local Hair = require(script.Parent.Hair)
+local Fur = require(script.Parent.Parent.PlanetLife.Fur)
 
-local c, soft = Color3.new, Hair.Soft
+local c, soft = Color3.new, Fur.Soft
 
 -- The feathers of the hand, from the front one to the last: the front edge of its root along z, how far out it ends, as
 -- `Wings` counts places, and where along z.
@@ -57,7 +57,7 @@ local Eagle: Kinds.Species = {
 			elseif part == "Wing" then
 				-- Coverts brown, with a paler band across them above, and dark flight feathers.
 				local arm = soft(0.62, 0.50, far)
-				local colour = Hair.Worn(DARK, p, 0.09, 0.3)
+				local colour = Fur.Worn(DARK, p, 0.09, 0.3)
 				colour = colour:Lerp(c(0.185, 0.110, 0.055), soft(0.2, 0.6, out.Y) * arm * soft(0.075, 0.02, math.abs(p.Z - 0.03)) * 0.8)
 				colour = colour:Lerp(c(0.085, 0.066, 0.052), soft(0.04, 0.10, p.Z) * soft(-0.1, -0.5, out.Y) * 0.8)
 				if variant == 2 then
@@ -65,7 +65,7 @@ local Eagle: Kinds.Species = {
 				end
 				return colour:Lerp(c(0.022, 0.017, 0.014), soft(0.80, 0.90, far))
 			end
-			local colour = Hair.Worn(DARK, p, 0.07, 0.3)
+			local colour = Fur.Worn(DARK, p, 0.07, 0.3)
 			return colour:Lerp(GOLD, soft(-0.17, -0.25, p.Z) * soft(-0.5, 0.2, out.Y) * soft(-0.36, -0.32, p.Z))
 		end,
 		Marks = function(p: Vector3, _out: Vector3, part: string): number

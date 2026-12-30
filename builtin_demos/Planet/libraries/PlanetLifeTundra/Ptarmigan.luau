@@ -2,7 +2,7 @@
 -- Ptarmigan in their summer coat: round grouse, barred brown over a white belly, feathered white down to the toes, with
 -- white wings that flash when a party goes up. The cock has a red comb over the eye.
 
-local Fur = require(script.Parent.Fur)
+local Fur = require(script.Parent.Parent.PlanetLife.Fur)
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
 
 local c, soft = Color3.new, Fur.Soft

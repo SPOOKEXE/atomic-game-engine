@@ -2,7 +2,7 @@
 -- The arctic fox: short in leg, muzzle and ear, with a brush nearly as long as its body. One still wears the white of
 -- the winter, the other is brown with pale flanks.
 
-local Fur = require(script.Parent.Fur)
+local Fur = require(script.Parent.Parent.PlanetLife.Fur)
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
 
 local c, soft = Color3.new, Fur.Soft
@@ -130,9 +130,9 @@ local Fox: Kinds.Species = {
 			{ 0.505, 0.094, 0.005, 0.005, 0.005 },
 		} })
 		if level == 1 then
-			Fur.Cover(body, rows, { Many = { 330, 0, 0 }, From = -0.17, To = 0.225, Low = -0.62, High = 0.95, Long = 0.046, Wide = 0.014, Lift = 0.004, Back = 1.5 })
+			Fur.Hang(body, rows, { Many = { 330, 0, 0 }, From = -0.17, To = 0.225, Low = -0.62, High = 0.95, Long = 0.046, Wide = 0.014, Lift = 0.004, Back = 1.5 })
 			-- The ruff behind the cheek.
-			Fur.Cover(body, rows, { Many = { 70, 0, 0 }, From = -0.212, To = -0.150, Low = -0.85, High = 0.45, Long = 0.050, Wide = 0.016, Lift = 0.012, Back = 1.1 })
+			Fur.Hang(body, rows, { Many = { 70, 0, 0 }, From = -0.212, To = -0.150, Low = -0.85, High = 0.45, Long = 0.050, Wide = 0.016, Lift = 0.012, Back = 1.1 })
 		end
 		body.Ears({ Foot = Vector3.new(0.034, 0.318, -0.202), Tip = Vector3.new(0.051, 0.380, -0.194), Wide = 0.024, Thick = 0.009 })
 		body.Eyes({ At = Vector3.new(0.0345, 0.299, -0.2565), Radius = 0.0068 })

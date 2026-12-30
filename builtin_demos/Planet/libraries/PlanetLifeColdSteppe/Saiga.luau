@@ -4,9 +4,9 @@
 -- live in large herds.
 
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
-local Hair = require(script.Parent.Hair)
+local Fur = require(script.Parent.Parent.PlanetLife.Fur)
 
-local c, soft = Color3.new, Hair.Soft
+local c, soft = Color3.new, Fur.Soft
 
 local SPINE = {
 	{ -0.655, 0.578, 0.036, 0.034, 0.040 },
@@ -62,7 +62,7 @@ local Saiga: Kinds.Species = {
 			-- Between the brown coat of summer, lost in the shade, and the white one of winter, lost among the sagebrush.
 			local back = if variant == 3 then c(0.45, 0.33, 0.21) else c(0.400, 0.275, 0.165)
 			local pale = c(0.63, 0.56, 0.46)
-			local colour = Hair.Worn(back, p, 0.13, 0.24)
+			local colour = Fur.Worn(back, p, 0.13, 0.24)
 			if part == "Leg" then
 				colour = colour:Lerp(pale, soft(0.1, -0.6, out.X * math.sign(p.X)) * soft(0.25, 0.4, p.Y) * 0.8)
 				colour = colour:Lerp(c(0.38, 0.27, 0.165), soft(0.40, 0.15, p.Y) * 0.7)
@@ -123,7 +123,7 @@ local Saiga: Kinds.Species = {
 		body.Eyes({ At = Vector3.new(0.0480, 0.752, -0.522), Radius = 0.0115 })
 		if level == 1 then
 			-- The nostrils, wide and side by side, look down and forward.
-			Hair.Spots(body, Vector3.new(0.019, 0.583, -0.660), Vector3.new(0.15, -0.55, -0.8), 0.013, "Nostril")
+			Fur.Spots(body, Vector3.new(0.019, 0.583, -0.660), Vector3.new(0.15, -0.55, -0.8), 0.013, "Nostril")
 		end
 		if variant == 1 then
 			body.Horn({ Pair = true, Rows = {

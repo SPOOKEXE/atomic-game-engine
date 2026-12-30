@@ -3,7 +3,7 @@
 -- that lie over the brow like parted hair, go down past the eyes and turn up at their ends. Bull, cow and calf,
 -- a third larger than those of the Earth, to stand over the birches.
 
-local Fur = require(script.Parent.Fur)
+local Fur = require(script.Parent.Parent.PlanetLife.Fur)
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
 
 local c, soft = Color3.new, Fur.Soft
@@ -128,9 +128,9 @@ local MuskOx: Kinds.Species = {
 		})
 		-- Shorter hair over hump and back, longer down the flanks, and the hem that swings over the shins.
 		local long = if calf then 0.6 else 1
-		Fur.Cover(body, rows, { Many = { 200, 70, 24 }, From = -0.70, To = 0.92, Low = 0.15, High = 0.98, Long = 0.24 * long, Wide = 0.085, Lift = 0.05, Back = 0.45 })
-		Fur.Cover(body, rows, { Many = { 205, 72, 30 }, From = -0.82, To = 0.94, Low = -0.55, High = 0.25, Long = 0.36 * long, Wide = 0.100, Lift = 0.035, Back = 0.12, Floor = 0.30 })
-		Fur.Cover(body, rows, { Many = { 74, 36, 14 }, From = -0.86, To = 0.90, Low = -0.94, High = -0.5, Long = 0.30 * long, Wide = 0.110, Lift = 0.02, Back = 0.05, Floor = 0.27, Both = true })
+		Fur.Hang(body, rows, { Many = { 200, 70, 24 }, From = -0.70, To = 0.92, Low = 0.15, High = 0.98, Long = 0.24 * long, Wide = 0.085, Lift = 0.05, Back = 0.45 })
+		Fur.Hang(body, rows, { Many = { 205, 72, 30 }, From = -0.82, To = 0.94, Low = -0.55, High = 0.25, Long = 0.36 * long, Wide = 0.100, Lift = 0.035, Back = 0.12, Floor = 0.30 })
+		Fur.Hang(body, rows, { Many = { 74, 36, 14 }, From = -0.86, To = 0.90, Low = -0.94, High = -0.5, Long = 0.30 * long, Wide = 0.110, Lift = 0.02, Back = 0.05, Floor = 0.27, Both = true })
 		body.Ears({ Foot = Vector3.new(0.115, 0.985, -0.850), Tip = Vector3.new(0.235, 0.965, -0.790), Wide = 0.036 })
 		body.Eyes({ At = Vector3.new(0.105, 0.895, -0.985), Radius = 0.018 })
 		if not calf then

@@ -3,7 +3,7 @@
 -- ones, and a calf. A long low head, broad hooves, dark legs under a pale belly. A third larger than
 -- those of the Earth, for the birches here stand chest high and hide what is smaller.
 
-local Fur = require(script.Parent.Fur)
+local Fur = require(script.Parent.Parent.PlanetLife.Fur)
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
 
 local c, soft = Color3.new, Fur.Soft
@@ -144,7 +144,7 @@ local Caribou: Kinds.Species = {
 		} })
 		-- The mane that hangs from the throat.
 		if not calf then
-			Fur.Cover(body, rows, { Many = { if bull then 55 else 60, if bull then 26 else 14, if bull then 2 else 0 }, From = -0.88, To = -0.42, Low = -0.99, High = -0.35, Long = if bull then 0.17 else 0.10, Wide = 0.060, Lift = 0.012, Back = 0.12, Both = true })
+			Fur.Hang(body, rows, { Many = { if bull then 55 else 60, if bull then 26 else 14, if bull then 2 else 0 }, From = -0.88, To = -0.42, Low = -0.99, High = -0.35, Long = if bull then 0.17 else 0.10, Wide = 0.060, Lift = 0.012, Back = 0.12, Both = true })
 		end
 		body.Ears({ Foot = Vector3.new(0.055, 1.225, -0.900), Tip = Vector3.new(0.170, 1.285, -0.840), Wide = 0.033 })
 		body.Eyes({ At = Vector3.new(0.058, 1.176, -1.032), Radius = 0.017 })

@@ -3,9 +3,9 @@
 -- a colony stands upright at the holes and keeps watch, and all are gone when somebody comes near.
 
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
-local Hair = require(script.Parent.Hair)
+local Fur = require(script.Parent.Parent.PlanetLife.Fur)
 
-local c, soft = Color3.new, Hair.Soft
+local c, soft = Color3.new, Fur.Soft
 
 -- On all fours, from the nose to the rump.
 local FLAT = {
@@ -75,7 +75,7 @@ local Marmot: Kinds.Species = {
 			local back, belly = c(0.225, 0.148, 0.074), c(0.255, 0.148, 0.064)
 			-- Which way its belly looks.
 			local under = if upright then -out.Z else -out.Y
-			local colour = Hair.Worn(back:Lerp(belly, soft(0.2, 0.8, under)), p, 0.07, 0.2)
+			local colour = Fur.Worn(back:Lerp(belly, soft(0.2, 0.8, under)), p, 0.07, 0.2)
 			local dark = c(0.040, 0.026, 0.017)
 			if part == "Tail" then
 				return colour:Lerp(dark, soft(0.32, 0.40, p.Z))

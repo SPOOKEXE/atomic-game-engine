@@ -3,7 +3,7 @@
 -- grass, and butterflies. The grass is half a metre high, so the backs of the large ones stand well over it.
 
 local Kinds = require(script.Parent.PlanetLife.Kinds)
-local Fur = require(script.Fur)
+local Fur = require(script.Parent.PlanetLife.Fur)
 
 local c = Color3.new
 
@@ -163,8 +163,8 @@ local Longhorn: Kinds.Species = {
 		coat[8] = { -0.500, 1.015, 0.320, 0.330 + crest * 0.5, 0.415 * belly }
 		coat[11] = { 0.480, 0.990, 0.335, 0.330, 0.360 * belly }
 		coat[12] = { 0.730, 1.010, 0.305, 0.300, 0.290 }
-		Fur.Cover(body, coat, { Many = { 345, 130, 34 }, From = -0.98, To = 0.89, Low = -0.6, High = 0.97, Long = 0.23, Wide = 0.088, Lift = 0.034, Back = 0.45, Seed = 5 })
-		Fur.Cover(body, rows, { Many = { 60, 32, 10 }, From = -0.95, To = 0.60, Low = -0.93, High = -0.55, Long = 0.15, Wide = 0.10, Lift = 0, Back = 0.12, Seed = 8, Both = true })
+		Fur.Hang(body, coat, { Many = { 345, 130, 34 }, From = -0.98, To = 0.89, Low = -0.6, High = 0.97, Long = 0.23, Wide = 0.088, Lift = 0.034, Back = 0.45, Seed = 5 })
+		Fur.Hang(body, rows, { Many = { 60, 32, 10 }, From = -0.95, To = 0.60, Low = -0.93, High = -0.55, Long = 0.15, Wide = 0.10, Lift = 0, Back = 0.12, Seed = 8, Both = true })
 		if level < 3 then
 			local random = Random.new(3)
 			for index = 1, if level == 1 then 30 else 12 do
@@ -312,7 +312,7 @@ local Roe: Kinds.Species = {
 			body.Horn({ Pair = true, Sides = 3, Skin = 0, Part = "Ear", Rows = { { 0.034, 0.985, -0.485, 0.026 }, { 0.118, 1.110, -0.460, 0.006 } } })
 		end
 		-- Short hair, laid back over the places where the legs come out of the trunk.
-		Fur.Cover(body, rows, { Many = { 400, 0, 0 }, From = -0.23, To = 0.38, Low = -0.62, High = 0.9, Long = 0.065, Wide = 0.030, Lift = 0.001, Back = 1.1, Seed = 21 })
+		Fur.Hang(body, rows, { Many = { 400, 0, 0 }, From = -0.23, To = 0.38, Low = -0.62, High = 0.9, Long = 0.065, Wide = 0.030, Lift = 0.001, Back = 1.1, Seed = 21 })
 		if variant == 1 then
 			body.Horn({ Pair = true, Sides = 6, Rows = {
 				{ 0.022, 0.990, -0.510, 0.0135 },
@@ -432,7 +432,7 @@ local Hare: Kinds.Species = {
 		coat[7] = { -0.085, 0.250, 0.064, 0.060, 0.070 }
 		coat[9] = { 0.120, 0.242, 0.090, 0.095, 0.090 }
 		coat[10] = { 0.200, 0.212, 0.080, 0.085, 0.084 }
-		Fur.Cover(body, coat, { Many = { 520, 90, 0 }, From = -0.20, To = 0.26, Low = -0.8, High = 0.98, Long = 0.042, Wide = 0.017, Lift = 0.005, Back = 1.0, Seed = 34 })
+		Fur.Hang(body, coat, { Many = { 520, 90, 0 }, From = -0.20, To = 0.26, Low = -0.8, High = 0.98, Long = 0.042, Wide = 0.017, Lift = 0.005, Back = 1.0, Seed = 34 })
 	end,
 }
 

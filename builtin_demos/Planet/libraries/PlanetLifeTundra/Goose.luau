@@ -2,7 +2,7 @@
 -- Snow geese on their way, in a wedge: white with black hands, and some of the dark kind with a white head. They only
 -- ever fly here, so the body is built level, with the neck laid forward as it lies in the air.
 
-local Fur = require(script.Parent.Fur)
+local Fur = require(script.Parent.Parent.PlanetLife.Fur)
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
 
 local c, soft = Color3.new, Fur.Soft

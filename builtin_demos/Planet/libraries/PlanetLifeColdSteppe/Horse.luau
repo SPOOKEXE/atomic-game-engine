@@ -3,9 +3,9 @@
 -- stands up and has no forelock, a dark line along the back and dark lower legs.
 
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
-local Hair = require(script.Parent.Hair)
+local Fur = require(script.Parent.Parent.PlanetLife.Fur)
 
-local c, soft = Color3.new, Hair.Soft
+local c, soft = Color3.new, Fur.Soft
 
 local SPINE = {
 	{ -1.350, 1.040, 0.036, 0.040, 0.046 },
@@ -67,7 +67,7 @@ local Horse: Kinds.Species = {
 			local back = if variant == 1 then c(0.165, 0.074, 0.027) else c(0.28, 0.155, 0.072)
 			local flank = if variant == 1 then c(0.255, 0.132, 0.055) else c(0.42, 0.265, 0.14)
 			local pale = c(0.50, 0.40, 0.27)
-			local colour = Hair.Worn(back:Lerp(flank, soft(1.16, 0.88, p.Y)), p, 0.24, 0.22)
+			local colour = Fur.Worn(back:Lerp(flank, soft(1.16, 0.88, p.Y)), p, 0.24, 0.22)
 			if part == "Leg" then
 				-- Pale inside above, black-brown from over the knee down, broken by a few faint bars.
 				colour = colour:Lerp(pale, soft(0.1, -0.7, out.X * math.sign(p.X)) * soft(0.6, 0.72, p.Y) * 0.6)
@@ -99,7 +99,7 @@ local Horse: Kinds.Species = {
 			colour = colour:Lerp(c(0.05, 0.03, 0.018), soft(0.034, 0.012, math.abs(p.X)) * soft(0.4, 0.8, out.Y) * trunk * 0.9)
 			-- The head: redder, a white muzzle with dark nostrils, a pale ring at the eye.
 			local head = soft(-0.95, -1.08, p.Z)
-			colour = colour:Lerp(Hair.Worn(c(0.150, 0.064, 0.024), p, 0.1, 0.2), head * 0.7)
+			colour = colour:Lerp(Fur.Worn(c(0.150, 0.064, 0.024), p, 0.1, 0.2), head * 0.7)
 			colour = colour:Lerp(pale, soft(0.05, 0.03, (p - Vector3.new(math.sign(p.X) * 0.075, 1.338, -1.125)).Magnitude) * 0.5)
 			colour = colour:Lerp(c(0.62, 0.55, 0.45), soft(-1.225, -1.285, p.Z + (p.Y - 1.10) * 0.3) * 0.9)
 			return colour:Lerp(c(0.09, 0.075, 0.065), soft(-1.325, -1.348, p.Z) * 0.8)
@@ -137,19 +137,19 @@ local Horse: Kinds.Species = {
 			{ 0.822, 0.300, 0.010, 0.010, 0.010 },
 		} })
 		-- The sheet ends below the tips of the locks, so that these make the edge.
-		local sheet: { Hair.Row } = {}
+		local sheet: { Fur.Row } = {}
 		for index, row in MANE do
 			local much = if level < 3 then 0.72 else 1
 			sheet[index] = { row[1], row[2], row[2] + (row[3] - row[2]) * much, row[1] + (row[4] - row[1]) * much }
 		end
 		body.Blade({ Part = "Mane", Thick = 0.024, Rows = sheet })
 		if level < 3 then
-			Hair.Crest(body, MANE, { 80, 30, 0 }, 0.030, 0.026)
+			Fur.Crest(body, MANE, { 80, 30, 0 }, 0.030, 0.026)
 		end
 		body.Ears({ Foot = Vector3.new(0.050, 1.450, -0.995), Tip = Vector3.new(0.088, 1.610, -1.010), Wide = 0.036 })
 		body.Eyes({ At = Vector3.new(0.080, 1.342, -1.125), Radius = 0.019 })
 		if level == 1 then
-			Hair.Spots(body, Vector3.new(0.046, 1.090, -1.350), Vector3.new(0.75, 0.1, -0.7), 0.014, "Nostril")
+			Fur.Spots(body, Vector3.new(0.046, 1.090, -1.350), Vector3.new(0.75, 0.1, -0.7), 0.014, "Nostril")
 		end
 	end,
 }
