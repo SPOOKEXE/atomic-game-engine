@@ -53,7 +53,7 @@ namespace engine::scene {
 		using core::Vector3;
 		using ecs::Entity;
 		using ecs::NULL_ENTITY;
-		constexpr uint32_t MAGIC = 0x32425450;
+		constexpr uint32_t PORTAL_TRANSFER_MAGIC = 0x32425450;
 		constexpr size_t MAXIMUM_COMPONENT_BYTES = 8192;
 		// Rows the copy carries in a form of its own rather than as the
 		// component's bytes: a tag mask means nothing without the world's table,
@@ -699,7 +699,7 @@ namespace engine::scene {
 		}
 
 		void EncodeBody(ByteWriter &writer, const PortalBodyCopy &body) {
-			writer.WriteUInt32(MAGIC);
+			writer.WriteUInt32(PORTAL_TRANSFER_MAGIC);
 			writer.WriteString(Describe(body.Kind));
 			writer.WriteString(body.Player);
 			writer.WriteString(body.Character);
@@ -1169,7 +1169,7 @@ namespace engine::scene {
 		}
 		const auto bytes = reader.ReadRawView(size);
 		ByteReader input(bytes);
-		if (input.ReadUInt32() != MAGIC) {
+		if (input.ReadUInt32() != PORTAL_TRANSFER_MAGIC) {
 			reader.Fail();
 			return false;
 		}

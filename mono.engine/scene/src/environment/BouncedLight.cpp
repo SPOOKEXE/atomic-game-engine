@@ -61,13 +61,13 @@ namespace engine::scene {
 			return property;
 		}
 
-		bool Finite(const core::Vector3 &value) {
+		bool FiniteLight(const core::Vector3 &value) {
 			return std::isfinite(value.X) && std::isfinite(value.Y) && std::isfinite(value.Z);
 		}
 
 		// What a file or another machine brings keeps to the limits of the properties.
 		bool Settle(LightProbes &row) {
-			if (!Finite(row.Size) || !std::isfinite(row.Spacing) || !std::isfinite(row.Intensity) ||
+			if (!FiniteLight(row.Size) || !std::isfinite(row.Spacing) || !std::isfinite(row.Intensity) ||
 				!std::isfinite(row.Fade))
 				return false;
 			for (float *const side : {&row.Size.X, &row.Size.Y, &row.Size.Z})
