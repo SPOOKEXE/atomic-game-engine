@@ -48,6 +48,8 @@ const float APART = 2300.0;
 // Long steps through clear air until one meets a cloud, then short ones from the step before.
 const int STEPS = 84;
 const float LONG = 34.0, SHORT = 7.0;
+// Places in a cloud that are lit, each for as much of what is seen of it.
+const int LIT = 6;
 
 uint Mixed(uint h) {
 	h ^= h >> 16;
@@ -135,8 +137,10 @@ vec4 Pass(PassInput i) {
 	float along = dot(ray, toSun);
 	// Light goes on through a cloud more than it turns: the rim before the sun shines.
 	float phase = 0.72 + 1.5 * pow(max(along, 0.0), 12.0) + 0.3 * along * along;
-	float left = 1.0, met = 0.0, weight = 0.0;
-	vec3 sum = vec3(0.0);
+	// What is seen of the cloud, by how much of it lies before: x its share and y that times the way to it.
+	vec2 seen[LIT];
+	for (int k = 0; k < LIT; ++k) seen[k] = vec2(0.0);
+	float left = 1.0;
 	float t = enters + (0.3 + 0.4 * shift) * long_, clear_ = 0.0;
 	for (int k = 0; k < STEPS && t < leaves; ++k, t += step_) {
 		vec3 at = eye + ray * t;
@@ -153,6 +157,18 @@ vec4 Pass(PassInput i) {
 			continue;
 		}
 		float stops = 1.0 - exp(-thick * min(step_, 260.0) * 0.016);
+		float share = stops * left;
+		seen[min(int((1.0 - left + 0.5 * share) * float(LIT)), LIT - 1)] += share * vec2(1.0, t);
+		left *= 1.0 - stops;
+		if (left < 0.02) break;
+	}
+	if (left >= 0.999) return vec4(0.0);
+	// Lit after the march and not in it: neighbours meet the cloud at other steps, and would wait for each other.
+	float met = 0.0, weight = 1.0 - left;
+	vec3 sum = vec3(0.0);
+	for (int k = 0; k < LIT; ++k) {
+		if (seen[k].x <= 0.0) continue;
+		vec3 at = eye + ray * (seen[k].y / seen[k].x);
 		// What lies between here and the sun.
 		float shade = 0.0, reach = 45.0;
 		for (int j = 0; j < 4; ++j) {
@@ -162,14 +178,9 @@ vec4 Pass(PassInput i) {
 		// Straight light, and what has been turned about many times and gets much further in.
 		float direct = exp(-shade * 0.011) + 0.34 * exp(-shade * 0.0022);
 		float h = clamp((at.y - BASE) / TALL, 0.0, 1.0);
-		vec3 lit = light.rgb * direct * phase * 0.78 + air.rgb * (0.5 + 0.75 * h);
-		sum += lit * stops * left;
-		met += t * stops * left;
-		weight += stops * left;
-		left *= 1.0 - stops;
-		if (left < 0.02) break;
+		sum += (light.rgb * direct * phase * 0.78 + air.rgb * (0.5 + 0.75 * h)) * seen[k].x;
+		met += seen[k].y;
 	}
-	if (weight <= 0.001) return vec4(0.0);
 	// Far clouds go into the haze and are gone where the sky itself is all haze.
 	float far = met / weight;
 	float clear = exp(-far / (haze.w * 3.2));
