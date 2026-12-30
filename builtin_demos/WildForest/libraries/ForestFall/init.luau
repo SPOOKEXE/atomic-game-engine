@@ -791,35 +791,42 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 			end
 		end
 	end
-	for _, light in lights or {} do
-		local sun = frame:VectorToObjectSpace(light)
-		local level = Vector3.new(sun.X, 0, sun.Z)
-		local toward, rise = level.Unit, sun.Y / level.Magnitude
-		-- Heights that are to be lit, and how far they lie from the middle: low on the wall, or its edge and the bank.
-		local rows = if sun.Z > 0 then { Vector3.new(0, 2, -10) } else { Vector3.new(0, 8, -11), Vector3.new(0, 0.5, 12) }
-		for along = 24, LANE, 14 do
-			local at = frame:PointToWorldSpace(toward * along)
-			local stood = zero + Vector3.new(at.X, land.Height(at.X, at.Z), at.Z)
-			for _, wood in woods do
-				for _, plant in VegetationService:GetPlantsNear(stood, 17, wood, { Ground = false }) do
-					local foot = home:PointToObjectSpace(plant.Position)
-					local head = foot.Y + plant.Height
-					local stands = false
-					for _, row in rows do
-						for x = -12, 14, 4 do
-							local from = foot - row - Vector3.new(x, 0, 0)
-							local away = from:Dot(toward)
-							local aside = (Vector3.new(from.X, 0, from.Z) - toward * away).Magnitude
-							stands = stands or away > 0 and aside < 1.5 + 0.16 * plant.Height and head > row.Y + away * rise
+	task.spawn(function()
+		for _, light in lights or {} do
+			local sun = frame:VectorToObjectSpace(light)
+			local level = Vector3.new(sun.X, 0, sun.Z)
+			local toward, rise = level.Unit, sun.Y / level.Magnitude
+			-- Heights that are to be lit, and how far they lie from the middle: low on the wall, or its edge and the bank.
+			local rows = if sun.Z > 0 then { Vector3.new(0, 2, -10) } else { Vector3.new(0, 8, -11), Vector3.new(0, 0.5, 12) }
+			for along = 24, LANE, 14 do
+				local at = frame:PointToWorldSpace(toward * along)
+				local height = land.Height(at.X, at.Z)
+				-- Each piece takes some 30 ms to work out, so they come one by one and nobody waits for them. The world's
+				-- zero may have gone elsewhere meanwhile.
+				task.wait()
+				local here = now()
+				local stood, glade = here + Vector3.new(at.X, height, at.Z), CFrame.new(here) * frame
+				for _, wood in woods do
+					for _, plant in VegetationService:GetPlantsNear(stood, 17, wood, { Ground = false }) do
+						local foot = glade:PointToObjectSpace(plant.Position)
+						local head = foot.Y + plant.Height
+						local stands = false
+						for _, row in rows do
+							for x = -12, 14, 4 do
+								local from = foot - row - Vector3.new(x, 0, 0)
+								local away = from:Dot(toward)
+								local aside = (Vector3.new(from.X, 0, from.Z) - toward * away).Magnitude
+								stands = stands or away > 0 and aside < 1.5 + 0.16 * plant.Height and head > row.Y + away * rise
+							end
 						end
-					end
-					if stands and plant.Height > 2.5 then
-						VegetationService:Clear(plant.Position, 0.05, wood)
+						if stands and plant.Height > 2.5 then
+							VegetationService:Clear(plant.Position, 0.05, wood)
+						end
 					end
 				end
 			end
 		end
-	end
+	end)
 	local near = woods[1]
 	local function grow(name: string, mask: string, species: string, density: number)
 		local layer = near:Clone() :: VegetationLayer
