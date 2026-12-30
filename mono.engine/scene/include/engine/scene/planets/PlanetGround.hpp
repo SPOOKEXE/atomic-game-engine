@@ -39,6 +39,12 @@ namespace engine::scene {
 		// @param way From the middle to the place, of length one.
 		// @threadsafe
 		double HeightAt(const PlanetPlace &way) const;
+		// The same without what is much finer than `cell`, for less: a mesh of cells that wide
+		// cannot show it. It is off by less than a tenth of `cell`.
+		//
+		// @param cell Metres.
+		// @threadsafe
+		double HeightAt(const PlanetPlace &way, double cell) const;
 		// @param height Metres over the planet's `Radius`.
 		// @threadsafe
 		PlanetClimate ClimateAt(const PlanetPlace &way, double height) const;
@@ -62,11 +68,15 @@ namespace engine::scene {
 		}
 
 	  private:
+		double BakedHeightAt(const PlanetPlace &way, double cell) const;
+
 		// arch-waiver ecs-copy: the numbers this land was made from. It never changes once made, and
 		// jobs read it while the store moves on.
 		TerrainPlanet Of;
 		std::shared_ptr<const PlanetMap> Baked;
 		uint64_t Key = 1;
 		double Top = 0.0, Bottom = 0.0;
+		// Metres that a cell of the map is wide in the middle of a face.
+		double Cell = 1.0;
 	};
 }

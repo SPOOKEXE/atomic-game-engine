@@ -74,6 +74,14 @@ namespace planetbake {
 		// Degrees that the sun stands over the horizon, on the left hand.
 		double Sun = 28.0;
 	};
+	// Places of a map worth a look, each from near the ground and from some way up: its highest
+	// summit, its steepest coast, a level one, its deepest lake, a desert and its largest river.
+	struct Stop {
+		std::string Name;
+		Flight From;
+	};
+	std::vector<Stop> Tour(const engine::scene::PlanetMap &map);
+
 	// The ground as it is walked on, with all that is finer than the map.
 	Picture DrawFlight(
 		const engine::scene::PlanetGround &ground, const Flight &flight, uint32_t width, uint32_t height

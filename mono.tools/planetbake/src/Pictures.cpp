@@ -278,6 +278,84 @@ namespace planetbake {
 		return text;
 	}
 
+	std::vector<Stop> Tour(const PlanetMap &map) {
+		enum { Summit, Cliff, Beach, Lake, Desert, River, KINDS };
+		constexpr std::array<const char *, KINDS> NAMES{
+			"summit", "cliff", "beach", "lake", "desert", "river"
+		};
+		struct Best {
+			double Score = 0.0;
+			uint32_t Cell = 0;
+		};
+		std::array<Best, KINDS> best{};
+		const auto offer = [&](int kind, double score, uint32_t cell) {
+			if (score > best[size_t(kind)].Score) best[size_t(kind)] = {score, cell};
+		};
+		const uint32_t side = map.About().Side;
+		const double sea = double(map.About().SeaLevel);
+		for (uint32_t at = 0; at < map.Cells().size(); ++at) {
+			const PlanetCell &cell = map.Cells()[at];
+			if (cell.IsSea()) continue;
+			const double height = map.HeightOf(cell);
+			const PlanetPlace way = map.WayOf(at);
+			// Not under the ice, but for the summit.
+			offer(Summit, height - sea, at);
+			if (std::abs(way[1]) > 0.75) continue;
+			if (cell.IsLake()) {
+				offer(Lake, map.WaterOf(cell) - height, at);
+				continue;
+			}
+			offer(River, PlanetMap::FlowOf(cell.Flow), at);
+			double tallest = height, lowest = height;
+			bool shore = false;
+			for (uint32_t to = 0; to < 8; ++to) {
+				const uint32_t beside = PlanetMap::Beside(side, at, to);
+				if (beside == PlanetMap::NO_CELL) continue;
+				shore |= map.Cells()[beside].IsSea();
+				if (map.Cells()[beside].IsSea()) continue;
+				tallest = std::max(tallest, map.HeightOf(map.Cells()[beside]));
+				lowest = std::min(lowest, map.HeightOf(map.Cells()[beside]));
+			}
+			const double level = 1.0 / (1.0 + tallest - lowest);
+			if (shore) {
+				offer(Cliff, (tallest - sea) * (1.0 + (cell.Way >> 4) / 15.0), at);
+				offer(Beach, level * (cell.Moisture + 1.0), at);
+			} else if (height > sea + 40.0)
+				offer(Desert, level * (255.0 - 2.0 * cell.Moisture) * (16.0 - (cell.Way >> 4)), at);
+		}
+		std::vector<Stop> stops;
+		const double cell = 0.5 * std::numbers::pi / side;
+		for (size_t kind = 0; kind < best.size(); ++kind) {
+			if (!(best[kind].Score > 0.0)) continue;
+			const PlanetPlace way = map.WayOf(best[kind].Cell);
+			const PlanetPlace east = Unit(Cross(
+				std::abs(way[1]) > 0.9999 ? PlanetPlace{0.0, 0.0, 1.0} : PlanetPlace{0.0, 1.0, 0.0}, way
+			));
+			const PlanetPlace north = Cross(way, east);
+			// From where the ground is lowest round it, so the place itself is in view.
+			for (const bool far : {false, true}) {
+				double lowest = 1.0e30, turn = 0.0;
+				const double off = cell * (far ? 9.0 : 3.0);
+				for (int part = 0; part < 16; ++part) {
+					const double angle = part * std::numbers::pi / 8.0;
+					const double height =
+						map.HeightAt(Unit(way + (north * std::cos(angle) + east * std::sin(angle)) * off));
+					if (height < lowest) lowest = height, turn = angle;
+				}
+				const PlanetPlace eye = Unit(way + (north * std::cos(turn) + east * std::sin(turn)) * off);
+				const PlanetPlace eyeEast = Unit(Cross({0.0, 1.0, 0.0}, eye)), eyeNorth = Cross(eye, eyeEast);
+				Flight flight;
+				flight.Latitude = std::asin(std::clamp(eye[1], -1.0, 1.0)) / DEGREE;
+				flight.Longitude = std::atan2(eye[0], eye[2]) / DEGREE;
+				flight.Heading = std::atan2(Dot(way, eyeEast), Dot(way, eyeNorth)) / DEGREE;
+				flight.Up = far ? 10'000.0 : 100.0;
+				flight.Pitch = far ? 25.0 : 4.0;
+				stops.push_back({std::string(NAMES[kind]) + (far ? "-far" : "-near"), flight});
+			}
+		}
+		return stops;
+	}
+
 	Picture DrawFlight(const PlanetGround &ground, const Flight &flight, uint32_t width, uint32_t height) {
 		Picture picture{width, height, std::vector<std::byte>(size_t(width) * height * 4)};
 		const double radius = double(ground.Planet().Radius), sea = double(ground.Planet().SeaLevel);
@@ -292,7 +370,17 @@ namespace planetbake {
 		const PlanetPlace right = east * std::cos(turn) + north * -std::sin(turn);
 		const PlanetPlace ahead = level * std::cos(pitch) + out * -std::sin(pitch);
 		const PlanetPlace over = Cross(right, ahead);
-		const double eye = radius + std::max(ground.HeightAt(out), wet ? sea : -1.0e9) + flight.Up;
+		// How high the water of a lake stands at a place whose ground is `land`, or of the sea.
+		const auto waterAt = [&](const PlanetPlace &way, double land) {
+			double level = wet ? sea : -1.0e9;
+			if (ground.Map() != nullptr)
+				if (const PlanetMapPlace place = ground.Map()->At(way);
+					place.Lake > 0.1 && place.Water > land)
+					level = std::max(level, place.Water);
+			return level;
+		};
+		const double land0 = ground.HeightAt(out), under = std::max(land0, waterAt(out, land0));
+		const double eye = radius + under + flight.Up;
 		const PlanetPlace from = out * eye;
 		const PlanetPlace sun = Unit(
 			right * (-std::cos(flight.Sun * DEGREE)) + level * 0.25 + out * std::sin(flight.Sun * DEGREE)
@@ -304,8 +392,9 @@ namespace planetbake {
 		const auto above = [&](const PlanetPlace &at, double &land, double &tall) {
 			const double length = std::sqrt(Dot(at, at));
 			tall = length - radius;
-			land = ground.HeightAt(at * (1.0 / length));
-			return tall - (wet ? std::max(land, sea) : land);
+			const PlanetPlace way = at * (1.0 / length);
+			land = ground.HeightAt(way);
+			return tall - std::max(land, waterAt(way, land));
 		};
 		engine::parallel::Jobs::For(
 			height,
@@ -369,11 +458,12 @@ namespace planetbake {
 								(ground.HeightAt(Unit(way * radius + on * metres)) - here) / metres;
 							const double steep = std::sqrt(toSide * toSide + toOn * toOn);
 							PlanetPlace normal = Unit(way + side * -toSide + on * -toOn);
-							const bool water = wet && here < sea;
-							const auto climate = ground.ClimateAt(way, here);
+							const double level = waterAt(way, here);
+							const bool water = here < level;
+							const auto climate = ground.ClimateAt(way, std::max(here, sea));
 							Colour cover;
 							if (water) {
-								cover = Sea(sea - here, double(climate.Temperature));
+								cover = Sea(level - here, double(climate.Temperature));
 								normal = way;
 							} else {
 								cover = Cover(double(climate.Temperature), double(climate.Moisture), steep);

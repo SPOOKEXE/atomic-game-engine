@@ -72,14 +72,16 @@ int main(int argc, char **argv) {
 	arguments.Value("sea-level", "METRES", "Over the planet's zero height (default 0)");
 	arguments.Value("temperature", "CELSIUS", "The mean at sea level (default 15)");
 	arguments.Value("workers", "N", "Threads beside the first one (default: all)");
-	arguments.Value("pictures", "FOLDER", "Draw the eight views from space");
+	arguments.Value("pictures", "FOLDER", "Where pictures go: the eight views from space");
 	arguments.Value("picture-side", "PIXELS", "Of those pictures (default 900)");
 	arguments.Flag("layers", "Draw the plates, their age, uplift, moisture and flow as well");
 	arguments.Value(
 		"flight",
 		"NAME,LAT,LON,HEADING,PITCH,UP",
-		"Draw the ground from UP metres over it. May be given more than once"
+		"Draw the ground from UP metres over it and no view from space. May be given more than once"
 	);
+
+	arguments.Flag("tour", "Draw a summit, coasts, a lake, a desert and a river, and no view from space");
 
 	const auto parsed = arguments.Parse(argc, argv);
 	if (parsed.VersionRequested) {
@@ -175,9 +177,19 @@ int main(int argc, char **argv) {
 		return all;
 	};
 	for (const planetbake::Layer layer : planetbake::LAYERS)
-		if ((layer == planetbake::Layer::Land || arguments.Has("layers")) && !draw(layer)) return 1;
-	if (!arguments.Has("flight")) return 0;
+		if (!arguments.Has("flight") && !arguments.Has("tour") &&
+			(layer == planetbake::Layer::Land || arguments.Has("layers")) && !draw(layer))
+			return 1;
+	if (!arguments.Has("flight") && !arguments.Has("tour")) return 0;
 	const auto ground = scene::PlanetGround::Make(planet, map);
+	const auto fly = [&](const std::string &name, const planetbake::Flight &flight) {
+		return WritePicture(
+			folder / (name + ".png"), planetbake::DrawFlight(*ground, flight, side * 16 / 9, side)
+		);
+	};
+	if (arguments.Has("tour"))
+		for (const planetbake::Stop &stop : planetbake::Tour(*map))
+			if (!fly(stop.Name, stop.From)) return 1;
 	for (const std::string_view asked : arguments.GetAll("flight")) {
 		const std::string row(asked);
 		const size_t comma = row.find(',');
@@ -194,11 +206,7 @@ int main(int argc, char **argv) {
 			std::fprintf(stderr, "planetbake: a flight is NAME,LAT,LON,HEADING,PITCH,UP\n");
 			return 2;
 		}
-		if (!WritePicture(
-				folder / (row.substr(0, comma) + ".png"),
-				planetbake::DrawFlight(*ground, flight, side * 16 / 9, side)
-			))
-			return 1;
+		if (!fly(row.substr(0, comma), flight)) return 1;
 	}
 	return 0;
 }

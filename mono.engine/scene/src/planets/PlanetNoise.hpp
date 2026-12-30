@@ -13,6 +13,11 @@
 
 namespace engine::scene::detail {
 	namespace {
+		// `std::floor`, which is a call on the oldest machines we build for.
+		[[maybe_unused]] double Floor(double x) {
+			const auto whole = double(int64_t(x));
+			return whole - (x < whole ? 1.0 : 0.0);
+		}
 		[[maybe_unused]] uint64_t Hash(uint64_t seed, int64_t x, int64_t y, int64_t z) {
 			return Mix(
 				seed + uint64_t(x) * 0x9e3779b97f4a7c15ull + uint64_t(y) * 0xa0761d6478bd642full +
@@ -22,7 +27,7 @@ namespace engine::scene::detail {
 
 		// Gradient noise, about -1 to 1, a hill or a hollow to a unit.
 		[[maybe_unused]] double Noise(uint64_t seed, double x, double y, double z) {
-			const double lowX = std::floor(x), lowY = std::floor(y), lowZ = std::floor(z);
+			const double lowX = Floor(x), lowY = Floor(y), lowZ = Floor(z);
 			const auto cellX = int64_t(lowX), cellY = int64_t(lowY), cellZ = int64_t(lowZ);
 			const double u = x - lowX, v = y - lowY, w = z - lowZ;
 			const auto corner = [&](int right, int up, int on) {
@@ -38,6 +43,27 @@ namespace engine::scene::detail {
 				);
 			};
 			return Mix(level(0), level(1), Smooth(w)) * 1.4;
+		}
+
+		// Three of it for little more than one, as a way to move a place by.
+		[[maybe_unused]] std::array<double, 3> Noises(uint64_t seed, double x, double y, double z) {
+			const double lowX = Floor(x), lowY = Floor(y), lowZ = Floor(z);
+			const auto cellX = int64_t(lowX), cellY = int64_t(lowY), cellZ = int64_t(lowZ);
+			const double u = x - lowX, v = y - lowY, w = z - lowZ;
+			const double shareX = Smooth(u), shareY = Smooth(v), shareZ = Smooth(w);
+			std::array<double, 3> sum{};
+			for (int corner = 0; corner < 8; ++corner) {
+				const int right = corner & 1, up = corner >> 1 & 1, on = corner >> 2;
+				const double weight = (right != 0 ? shareX : 1.0 - shareX) *
+									  (up != 0 ? shareY : 1.0 - shareY) * (on != 0 ? shareZ : 1.0 - shareZ);
+				const uint64_t hash = Hash(seed, cellX + right, cellY + up, cellZ + on);
+				const double a = Part(hash, 0), b = Part(hash, 21), c = Part(hash, 42);
+				const double alongX = u - right, alongY = v - up, alongZ = w - on;
+				sum[0] += weight * (a * alongX + b * alongY + c * alongZ);
+				sum[1] += weight * (b * alongX + c * alongY - a * alongZ);
+				sum[2] += weight * (c * alongX - a * alongY + b * alongZ);
+			}
+			return {sum[0] * 1.4, sum[1] * 1.4, sum[2] * 1.4};
 		}
 
 		// Octaves of it, each turned, so the lattice does not show. -1 to 1.
@@ -57,6 +83,45 @@ namespace engine::scene::detail {
 				};
 			}
 			return total > 0.0 ? sum / total : 0.0;
+		}
+
+		// About the sine of some whole turns, to a thousandth, with no branch to guess.
+		[[maybe_unused]] double Round(double turns) {
+			const double off = turns - Floor(turns + 0.5);
+			const double arch = off * (8.0 - 16.0 * std::abs(off));
+			return arch * (0.775 + 0.225 * std::abs(arch));
+		}
+
+		// `Furrows` on a ball: waves across `across`, which is of length one and lies along the
+		// ground, moved by a part of a wave round each lattice point. The way `across` and its
+		// opposite give the same height, for a fold has no front.
+		struct Fold {
+			// -1 to 1, and a quarter of a wave behind it.
+			double Height, Behind;
+			// How it rises, along `across`.
+			double Rise;
+		};
+		// @param at In units of `patch` waves.
+		[[maybe_unused]] Fold Folds(
+			uint64_t seed, const std::array<double, 3> &at, const std::array<double, 3> &across, double patch
+		) {
+			const double lowX = Floor(at[0]), lowY = Floor(at[1]), lowZ = Floor(at[2]);
+			const auto cellX = int64_t(lowX), cellY = int64_t(lowY), cellZ = int64_t(lowZ);
+			const double u = at[0] - lowX, v = at[1] - lowY, w = at[2] - lowZ;
+			const double shareX = Smooth(u), shareY = Smooth(v), shareZ = Smooth(w);
+			double cosines = 0.0, sines = 0.0;
+			for (int corner = 0; corner < 8; ++corner) {
+				const int right = corner & 1, up = corner >> 1 & 1, on = corner >> 2;
+				const double weight = (right != 0 ? shareX : 1.0 - shareX) *
+									  (up != 0 ? shareY : 1.0 - shareY) * (on != 0 ? shareZ : 1.0 - shareZ);
+				const uint64_t hash = Hash(seed, cellX + right, cellY + up, cellZ + on);
+				const double along = (u - right - 0.35 * Part(hash, 0)) * across[0] +
+									 (v - up - 0.35 * Part(hash, 21)) * across[1] +
+									 (w - on - 0.35 * Part(hash, 42)) * across[2];
+				const double turns = along * patch;
+				cosines += weight * Round(turns + 0.25), sines += weight * Round(turns);
+			}
+			return {cosines, sines, -2.0 * std::numbers::pi * sines};
 		}
 	}
 }
