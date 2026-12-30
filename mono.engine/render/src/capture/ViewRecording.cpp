@@ -1080,12 +1080,8 @@ namespace engine::render {
 					State->VisibilityWorking.Observe(instance);
 				}
 		}
-		// With all tables full most rows have no entry, and only those that have one are asked
-		// after below. A shorter list is looked through as a whole.
-		const bool longList = State->VisibilityWorking.Saturated();
-		if (longList) RowsObserved();
+		(void)RowsObserved();
 		Facts = State->SlotAt(Input.TargetSlot).Facts.Read(Prepared.Instances, Prepared.InstanceRevision);
-		State->ObservedRows.Asked = longList;
 
 		// **The whole CPU half of the pipeline.** Frustum culling, distance
 		// culling, tag filtering and the draw-order sort all run here, before a
@@ -1128,7 +1124,7 @@ namespace engine::render {
 				if (!run.Handled) {
 					continue;
 				}
-				if (longList && frustumWhole && run.Output.IsValid()) {
+				if (frustumWhole && run.Output.IsValid()) {
 					const std::span<const uint32_t> survivors = entityFlow.Get(run.Output);
 					// Both ascend, and the next one asked after is seldom far.
 					size_t survivor = 0;
@@ -1145,9 +1141,7 @@ namespace engine::render {
 							survivor++;
 							continue;
 						}
-						if (candidate < Prepared.Instances.size()) {
-							State->VisibilityWorking.FrustumCulled(Prepared.Instances[candidate]);
-						}
+						State->VisibilityWorking.FrustumCulled(State->ObservedRows.PlaceOf(candidate));
 					}
 				}
 				if (run.BoundedAll) {
@@ -1414,13 +1408,15 @@ namespace engine::render {
 		Prepared.PlainOpaque = static_cast<uint32_t>(Prepared.OpaqueCount) - Prepared.SurfaceInCamera;
 		{
 			ENGINE_PROFILE_CAT("group looks", core::ProfileCategory::Render);
-			ENGINE_DELTA("render.view.looks.group");
-			scene::GroupByLook(
-				State->VisibleInstances,
-				std::span<uint32_t>(State->DrawOrder.data(), Prepared.PlainOpaque),
-				State->Looks,
-				Facts
-			);
+			const std::span<uint32_t> plain(State->DrawOrder.data(), Prepared.PlainOpaque);
+			static thread_local std::vector<uint32_t> came;
+			if (core::DeltaProfile::IsEnabled()) came.assign(plain.begin(), plain.end());
+			scene::GroupByLook(State->VisibleInstances, plain, State->Looks, Facts);
+			if (core::DeltaProfile::IsEnabled() && came.size() == plain.size()) {
+				size_t regrouped = 0;
+				for (size_t at = 0; at < plain.size(); ++at)
+					regrouped += plain[at] != came[at] ? 1 : 0;
+			}
 		}
 
 		// **Grouped by index within that run, because each index owns a
@@ -2469,7 +2465,7 @@ namespace engine::render {
 		Prepared.Uniforms.Ambient = State->Ambient;
 		Prepared.Uniforms.OutdoorAmbient =
 			glm::vec4(glm::vec3(State->OutdoorAmbient), SeaHeight(Recording.WaterOf()));
-		if (State->Foliage != nullptr) Prepared.Uniforms.Crowns = State->Foliage->Crowned().Window;
+		if (State->Foliage != nullptr) Prepared.Uniforms.Crowns = State->Foliage->Crowned().Frame;
 		Prepared.Uniforms.Direct = State->Direct;
 		const bool shades = !Prepared.Refuses(scene::RenderFeature::Shadows);
 		Prepared.Uniforms.Ambient.w = shades ? State->SunShade.MicroShadows : 0.0f;

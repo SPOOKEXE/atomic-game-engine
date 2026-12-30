@@ -2750,11 +2750,13 @@ TEST_CASE(
 		plane.View.CameraFrame.Position = {0, 0, -back};
 		(void)plane.Capture();
 	};
-	const auto rowsRead = [] {
+	const auto gauged = [](const char *name) {
 		for (const core::Gauge &gauge : core::Metrics::Snapshot().Gauges)
-			if (gauge.Name == core::Name("textures.streaming.rows_read")) return gauge.Value;
+			if (gauge.Name == core::Name(name)) return gauge.Value;
 		return -1.0;
 	};
+	const auto rowsRead = [&] { return gauged("textures.streaming.rows_read"); };
+	const auto rowsNamed = [&] { return gauged("textures.streaming.rows_named"); };
 
 	SECTION("a picture shown far away and in the interface is whole, and coarse again after") {
 		for (int frame = 0; frame < 4; ++frame)
@@ -2803,6 +2805,8 @@ TEST_CASE(
 		CHECK(state().Resident == asked);
 		at(10);
 		CHECK(rowsRead() == 1);
+		// What the row wears was found for the last place, and holds for this one.
+		CHECK(rowsNamed() == 0);
 		CHECK(state().Requested < asked);
 		at(10);
 		CHECK(rowsRead() == 0);
@@ -2823,6 +2827,7 @@ TEST_CASE(
 		REQUIRE(renderer.AddTexture(wall, Chained(1024, 90)));
 		at(10);
 		CHECK(rowsRead() == 1);
+		CHECK(rowsNamed() == 1);
 		CHECK(state().Requested > near);
 		// The same rows from a ring of buffers, as the client hands them over: each is read once.
 		std::array<std::vector<scene::DrawInstance>, 3> ring;
@@ -2842,6 +2847,7 @@ TEST_CASE(
 		at(10);
 		at(10);
 		CHECK(rowsRead() == 1);
+		CHECK(rowsNamed() == 1);
 	}
 }
 

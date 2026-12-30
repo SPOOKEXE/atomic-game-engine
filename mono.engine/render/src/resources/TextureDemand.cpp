@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <mutex>
@@ -185,8 +186,8 @@ namespace engine::render {
 			for (const InstanceGroupView &group : view.Groups)
 				for (const InstanceMeshView &mesh : group.Meshes) {
 					scene::DrawInstance row = mesh.Look;
-					row.HalfExtent =
-						row.HalfExtent * (group.LargestScale * std::max(mesh.MaximumScale, mesh.MinimumScale));
+					row.HalfExtent = row.HalfExtent *
+									 (group.LargestScale * std::max(mesh.MaximumScale, mesh.MinimumScale));
 					const float before = 2.0f * Length(row.HalfExtent);
 					for (const Eye &eye : eyes) {
 						const core::Vector3 wanted =
@@ -211,10 +212,11 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("texture demand", core::ProfileCategory::Assets);
 		const uint64_t frame = ++DemandFrame;
 		std::vector<Eye> eyes;
-		std::vector<uint64_t> basis;
-		size_t rowsRead = 0;
+		std::vector<uint64_t> basis, content;
+		size_t rowsRead = 0, rowsNamed = 0;
 		// Ranges of rows are read at once, each into its own list, and asked for in order.
 		std::vector<std::vector<DetailAsk>> asks;
+		std::vector<std::vector<DetailSheet>> found;
 		std::mutex tileSets;
 		std::vector<scene::DrawInstance> nearest;
 		for (const View &view : views) {
@@ -259,21 +261,24 @@ namespace engine::render {
 
 			// The same rows seen from the same places ask for the same, so nothing is read again.
 			// A revision of zero says that nobody knows whether the rows are the same.
-			const bool still = !sweeps && view.InstanceRevision != 0;
-			if (still) {
+			content.clear();
+			if (view.InstanceRevision != 0) {
 				const auto rows = reinterpret_cast<uintptr_t>(view.Instances.data());
-				basis.insert(
-					basis.end(),
-					{uint64_t(rows),
-					 view.Instances.size(),
-					 view.InstanceRevision,
-					 ResourceEpoch,
-					 Textures.TimingRevision(),
-					 view.WorldName.Id(),
-					 view.ContentOwner.Id()}
-				);
+				content = {
+					uint64_t(rows),
+					view.Instances.size(),
+					view.InstanceRevision,
+					ResourceEpoch,
+					Textures.TimingRevision(),
+					view.WorldName.Id(),
+					view.ContentOwner.Id()
+				};
 				for (const auto &foreign : view.ForeignContentOwners)
-					basis.insert(basis.end(), {foreign.World.Id(), foreign.Owner.Id()});
+					content.insert(content.end(), {foreign.World.Id(), foreign.Owner.Id()});
+			}
+			const bool still = !sweeps && !content.empty();
+			if (still) {
+				basis.insert(basis.end(), content.begin(), content.end());
 				for (const InstanceGroupView &group : view.Groups) {
 					basis.insert(basis.end(), {group.Source.Id, group.Revision});
 					const core::Vector3 &at = group.Frame.Position;
@@ -293,7 +298,6 @@ namespace engine::render {
 				ENGINE_PROFILE_CAT("texture demand.points", core::ProfileCategory::Assets);
 				NearestPoints(view, eyes, nearest);
 			}
-			rowsRead += view.Instances.size() + nearest.size();
 
 			struct Worn {
 				TextureTable::StreamHandle Texture;
@@ -305,9 +309,11 @@ namespace engine::render {
 				const std::scoped_lock hold(tileSets);
 				return TileSetOf(name);
 			};
-			const auto read = [&](const scene::DrawInstance &instance,
-								  std::vector<Worn> &worn,
-								  std::vector<DetailAsk> &asked) {
+			// Lists what an instance wears, each with how much of it one world unit covers.
+			const auto listSheets = [&](const scene::DrawInstance &instance,
+										uint32_t row,
+										std::vector<Worn> &worn,
+										std::vector<DetailSheet> &sheetsWorn) {
 				const std::array names{
 					instance.Texture,
 					instance.NormalMap,
@@ -362,7 +368,6 @@ namespace engine::render {
 				wear(instance.LodBillboard, nullptr, 0);
 				if (worn.empty()) return;
 
-				const Sight sight = Look(instance, eyes);
 				const float across =
 					2 *
 					std::max({instance.HalfExtent.X, instance.HalfExtent.Y, instance.HalfExtent.Z, 1e-4f});
@@ -372,31 +377,80 @@ namespace engine::render {
 						sheet.Uv > 0 ? sheet.Uv / ScaleOf(instance.HalfExtent, sheet.On->Extent) : 1 / across;
 					if (instance.Shader.IsValid() && sheet.On != nullptr)
 						perUnit = std::min(perUnit, 1 / AUTHORED_SPAN);
-					asked.push_back(
-						{sheet.Texture,
-						 perUnit * sight.UnitsPerPixel,
-						 sight.Worth,
-						 perUnit * sight.SoonUnitsPerPixel}
-					);
+					sheetsWorn.push_back({row, perUnit, sheet.Texture});
 				}
 			};
-			asks.resize(std::max(asks.size(), view.Instances.size() / READ_GRAIN + 2));
-			for (auto &list : asks)
-				list.clear();
+			// Asks for sheets, of which those of one row follow each other. Returns how many rows.
+			const auto weigh = [&](std::span<const scene::DrawInstance> rows,
+								   std::span<const DetailSheet> sheets,
+								   std::vector<DetailAsk> &asked) {
+				Sight sight;
+				uint32_t row = UINT32_MAX;
+				size_t looked = 0;
+				for (const DetailSheet &sheet : sheets) {
+					if (sheet.Row != row) {
+						row = sheet.Row;
+						sight = Look(rows[row], eyes);
+						++looked;
+					}
+					asked.push_back(
+						{sheet.Texture,
+						 sheet.PerUnit * sight.UnitsPerPixel,
+						 sight.Worth,
+						 sheet.PerUnit * sight.SoonUnitsPerPixel}
+					);
+				}
+				return looked;
+			};
+			auto wearing =
+				content.empty() ? WornLists.end() : std::ranges::find(WornLists, content, &WornList::Basis);
+			if (wearing == WornLists.end()) {
+				wearing = std::ranges::min_element(WornLists, {}, &WornList::Frame);
+				wearing->Basis = content;
+				wearing->Sheets.clear();
+				const size_t ranges = (view.Instances.size() + READ_GRAIN - 1) / READ_GRAIN;
+				found.resize(std::max(found.size(), ranges));
+				rowsNamed += view.Instances.size();
+				parallel::Jobs::For(
+					view.Instances.size(),
+					READ_GRAIN,
+					[&](size_t begin, size_t end) {
+						std::vector<Worn> worn;
+						std::vector<DetailSheet> &some = found[begin / READ_GRAIN];
+						some.clear();
+						for (size_t index = begin; index < end; ++index)
+							listSheets(view.Instances[index], uint32_t(index), worn, some);
+					},
+					2 * READ_GRAIN
+				);
+				for (const auto &some : std::span(found).first(ranges))
+					wearing->Sheets.insert(wearing->Sheets.end(), some.begin(), some.end());
+			}
+			// Without a promise the list serves this view alone, and is the next to go.
+			wearing->Frame = content.empty() ? 0 : frame;
+			const std::span<const DetailSheet> sheets = wearing->Sheets;
+			asks.resize(std::max(asks.size(), sheets.size() / READ_GRAIN + 2));
+			for (auto &asked : asks)
+				asked.clear();
+			std::atomic<size_t> looked = 0;
 			parallel::Jobs::For(
-				view.Instances.size(),
+				sheets.size(),
 				READ_GRAIN,
 				[&](size_t begin, size_t end) {
-					std::vector<Worn> worn;
-					for (size_t index = begin; index < end; ++index)
-						read(view.Instances[index], worn, asks[begin / READ_GRAIN]);
+					looked.fetch_add(
+						weigh(view.Instances, sheets.subspan(begin, end - begin), asks[begin / READ_GRAIN]),
+						std::memory_order_relaxed
+					);
 				},
 				2 * READ_GRAIN
 			);
+			rowsRead += looked;
 			ENGINE_PROFILE_CAT("texture demand.ask", core::ProfileCategory::Assets);
 			std::vector<Worn> worn;
-			for (const scene::DrawInstance &row : nearest)
-				read(row, worn, asks.back());
+			std::vector<DetailSheet> nearestSheets;
+			for (size_t index = 0; index < nearest.size(); ++index)
+				listSheets(nearest[index], uint32_t(index), worn, nearestSheets);
+			rowsRead += weigh(nearest, nearestSheets, asks.back());
 			for (const auto &list : asks)
 				for (const DetailAsk &ask : list)
 					Textures.RequestDetail(ask.Texture, ask.Texels, ask.Worth, ask.Soon);
@@ -423,8 +477,12 @@ namespace engine::render {
 			}
 			all.resize(kept);
 		}
+		// Rows that wear something, weighed against a camera, and rows asked what they wear.
 		core::Metrics::SetGauge("textures.streaming.rows_read", double(rowsRead));
+		core::Metrics::SetGauge("textures.streaming.rows_named", double(rowsNamed));
 		if (frame % 256 == 0)
 			std::erase_if(EyeTracks, [&](const auto &track) { return track.second.Frame + 256 < frame; });
+		for (WornList &worn : WornLists)
+			if (worn.Frame + 256 < frame) worn = {};
 	}
 }

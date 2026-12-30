@@ -51,16 +51,13 @@ namespace engine::render {
 		// Of a long list only the first few thousand things are observed, and they stand at its
 		// front. The places of the others lie scattered and are not worth a look.
 		const std::vector<uint32_t> &observed = ObservedRows.Observed;
-		const uint32_t end = !ObservedRows.Asked ? sceneCount
-							 : observed.empty()	 ? 0
-												 : std::min(observed.back() + 1, sceneCount);
+		const uint32_t end = observed.empty() ? 0 : std::min(observed.back() + 1, sceneCount);
 		const std::span<const uint32_t> order(DrawOrder);
 		const size_t from = std::min<size_t>(first - sceneCount, order.size());
 		for (const uint32_t index : order.subspan(from, std::min<size_t>(count, order.size() - from))) {
 			if (index >= end) continue;
-			const scene::DrawInstance &row = SceneInstances[index];
-			if (const int32_t place = ObservedRows.PlaceIn(VisibilityWorking, index, row); place >= 0)
-				VisibilityWorking.Submitted(place, scene::IsTransparent(row));
+			if (const int32_t place = ObservedRows.PlaceOf(index); place >= 0)
+				VisibilityWorking.Submitted(place, scene::IsTransparent(SceneInstances[index]));
 		}
 	}
 	void Renderer::Impl::RecordVisibilityCandidate(uint32_t first, uint32_t count) {
@@ -70,9 +67,7 @@ namespace engine::render {
 			const uint32_t source = slot - sceneCount;
 			const uint32_t index = source < DrawOrder.size() ? DrawOrder[source] : sceneCount;
 			if (index < SceneInstances.size())
-				VisibilityWorking.GpuIndirectCandidate(
-					ObservedRows.PlaceIn(VisibilityWorking, index, SceneInstances[index])
-				);
+				VisibilityWorking.GpuIndirectCandidate(ObservedRows.PlaceOf(index));
 		}
 	}
 
@@ -302,23 +297,41 @@ namespace engine::render {
 		const uint32_t resident = view.InstanceIndices[slot];
 		// A posed mesh is not where its vertices say.
 		if (resident < view.SkinOffsets.size() && view.SkinOffsets[resident] != UINT32_MAX) return nullptr;
-		for (const core::Name name : {SlotMaterialTexture0[slot], SlotMaterialTexture1[slot]}) {
+		const GpuInstance &row = ActiveInstanceWorld->Instances.Row(resident);
+		const bool world = shells.PointsOnWorld(&values.Values[0], static_cast<uint32_t>(values.Mask));
+		const PiecesAsked asked{
+			.Frame = FrameCounter,
+			.Mesh = SlotMesh[slot],
+			.Scale = {row.Scale[0], row.Scale[1], row.Scale[2]},
+			.Size = size,
+			.Texts = {SlotMaterialTexture0[slot], SlotMaterialTexture1[slot]}
+		};
+		// Pieces that lie over the world are those of one part and not of its neighbour.
+		if (!world && LastPieces.Frame == asked.Frame && LastPieces.Mesh == asked.Mesh &&
+			LastPieces.Scale == asked.Scale && LastPieces.Size == asked.Size &&
+			LastPieces.Texts[0] == asked.Texts[0] && LastPieces.Texts[1] == asked.Texts[1])
+			return LastPieces.Found;
+		for (const core::Name name : asked.Texts) {
 			if (!name.IsValid() || !scene::IsScatterStyle(name.Text())) continue;
 			const StrandEntry &entry = StrandsOf(name);
-			const GpuInstance &row = ActiveInstanceWorld->Instances.Row(resident);
 			if (!Pieces) Pieces = std::make_shared<ScatterPoints>();
-			return Pieces->Find(
+			const ScatterPoints::Set *const found = Pieces->Find(
 				*this,
 				{.Mesh = *SlotMesh[slot],
 				 .Scale = row.Scale,
 				 .Place = row.Position,
 				 .Turn = UnpackRotation(row.Rotation),
-				 .World = shells.PointsOnWorld(&values.Values[0], static_cast<uint32_t>(values.Mask)),
+				 .World = world,
 				 .Size = size,
 				 .Text = name.Id(),
 				 .Texels = entry.Texture,
 				 .Stack = entry.Stack}
 			);
+			if (!world) {
+				LastPieces = asked;
+				LastPieces.Found = found;
+			}
+			return found;
 		}
 		return nullptr;
 	}
@@ -2001,8 +2014,8 @@ namespace engine::render {
 			}
 		}
 
-		// A window of no size and no texels.
-		constexpr uint32_t NO_CROWNS_BYTES = sizeof(glm::vec4) * 3;
+		// A window of no size, the shape and one texel.
+		constexpr uint32_t NO_CROWNS_BYTES = sizeof(CrownFrame) + sizeof(glm::vec4) * 2;
 		{
 			SDL_GPUBufferCreateInfo info{};
 			info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;

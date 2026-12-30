@@ -79,7 +79,7 @@ namespace engine::render {
 			size_t operator()(const Key &key) const;
 		};
 
-		std::vector<Part> Parts;
+		std::vector<Part> Parts, Placed;
 		std::vector<Draw> Draws, Sorted;
 		std::vector<uint32_t> Order, Places;
 		std::unordered_map<Key, uint32_t, KeyHash> Known;

@@ -67,20 +67,25 @@ namespace engine::render {
 		}
 		for (size_t place = 0; place < Sorted.size(); ++place)
 			Draws[Places[place]].First = Sorted[place].First;
-		// By draw, then by place in it. Only what has depth of its own is worth sorting by distance:
-		// skins hide each other as plain parts do.
-		std::ranges::sort(Parts, [this](const Part &left, const Part &right) {
-			if (left.Draw != right.Draw) return left.Draw < right.Draw;
-			if (Draws[left.Draw].Seen.Layers > 0.0f && left.Distance != right.Distance)
-				return left.Distance < right.Distance;
-			return left.Slot < right.Slot;
-		});
-		Order.resize(Parts.size());
-		for (size_t at = 0; at < Parts.size();) {
-			const Draw &draw = Draws[Parts[at].Draw];
-			for (uint32_t part = 0; part < draw.Count; ++part)
-				Order[draw.First + part] = Parts[at++].Slot;
-		}
+		// Each part goes to the next place of its draw, so those of one draw stay in the order they
+		// came in. Only what has depth of its own is worth sorting by distance: skins hide each other
+		// as plain parts do.
+		for (size_t draw = 0; draw < Draws.size(); ++draw)
+			Places[draw] = Draws[draw].First;
+		Placed.resize(Parts.size());
+		for (const Part &part : Parts)
+			Placed[Places[part.Draw]++] = part;
+		for (const Draw &draw : Sorted)
+			if (draw.Seen.Layers > 0.0f)
+				std::ranges::sort(
+					std::span(Placed).subspan(draw.First, draw.Count),
+					[](const Part &left, const Part &right) {
+						return left.Distance != right.Distance ? left.Distance < right.Distance
+															   : left.Slot < right.Slot;
+					}
+				);
+		Order.resize(Placed.size());
+		std::ranges::transform(Placed, Order.begin(), &Part::Slot);
 		return Sorted;
 	}
 }

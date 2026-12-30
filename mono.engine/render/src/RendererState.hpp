@@ -2009,8 +2009,8 @@ namespace engine::render {
 		std::vector<scene::DrawInstance> DoorwayTwins;
 		std::vector<scene::DrawInstance> DrawableTwinned;
 
-		// The rows of a long list whose entities have a visibility row, ascending, and what
-		// list and world they were looked up for. See `ViewPreparation::RowsObserved`.
+		// The rows whose entities have a visibility row, ascending, and what list and world they
+		// were looked up for. See `ViewPreparation::RowsObserved`.
 		struct ObservedRowList {
 			const scene::DrawInstance *Rows = nullptr;
 			size_t Count = 0;
@@ -2018,16 +2018,13 @@ namespace engine::render {
 			core::Name World;
 			std::vector<uint32_t> Observed;
 			std::vector<std::vector<uint32_t>> Ranges;
-			// `VisibilityObservations::PlaceOf` of every row.
+			// `VisibilityObservations::PlaceOf` of every row, which is a walk through a table that
+			// is half full. While the rows stay, a camera that moves only reads these.
 			std::vector<int16_t> Places;
-			// Whether this view's list is so long that most rows have no visibility row.
-			bool Asked = false;
 
 			// Where an outcome of this row is written down, or -1.
-			int32_t PlaceIn(
-				const VisibilityObservations &working, uint32_t row, const scene::DrawInstance &instance
-			) const {
-				return Asked && row < Places.size() ? Places[row] : working.PlaceOf(instance);
+			int32_t PlaceOf(uint32_t row) const {
+				return row < Places.size() ? Places[row] : -1;
 			}
 		} ObservedRows;
 
@@ -4547,6 +4544,16 @@ namespace engine::render {
 		std::unordered_map<uint32_t, StrandEntry> Strands;
 		// The pieces of scattered parts, made with the first of them.
 		std::shared_ptr<ScatterPoints> Pieces;
+		// What `PiecesOf` last looked for in this frame and what it got. Neighbouring slots
+		// mostly are parts of one size in one coat.
+		struct PiecesAsked {
+			uint64_t Frame = 0;
+			const MeshEntry *Mesh = nullptr;
+			glm::vec3 Scale{0.0f};
+			float Size = 0.0f;
+			core::Name Texts[2];
+			const ScatterPoints::Set *Found = nullptr;
+		} LastPieces;
 		std::shared_ptr<ScatterShapes> PieceShapes;
 		// Those of the part in a slot, or null while the slices have to look for them.
 		const ScatterPoints::Set *PiecesOf(const scene::SurfaceShells &shells, uint32_t slot);
@@ -4645,6 +4652,22 @@ namespace engine::render {
 		};
 		std::unordered_map<uint64_t, EyeTrack> EyeTracks;
 		uint64_t DemandFrame = 0;
+		// A texture that streams on one row of a draw list, and how much of it one world unit
+		// covers there.
+		struct DetailSheet {
+			uint32_t Row;
+			float PerUnit;
+			TextureTable::StreamHandle Texture;
+		};
+		// The sheets of all rows in their order, and what they were worked out from. No camera is
+		// in that, so one that moves over the same rows only weighs them again. A few lists are
+		// kept, for several worlds in one frame.
+		struct WornList {
+			std::vector<uint64_t> Basis;
+			std::vector<DetailSheet> Sheets;
+			uint64_t Frame = 0;
+		};
+		std::array<WornList, 4> WornLists;
 		// Draws the bakes `views` ask for that have not run at their revision.
 		void RunSurfaceBakes(std::span<const View> views);
 		// The array a `layers:` set names, each layer resolved within its own
