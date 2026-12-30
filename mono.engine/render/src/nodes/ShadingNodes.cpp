@@ -368,7 +368,9 @@ namespace engine::render {
 				: directional ? "ambient-directional-correct.frag"
 							  : "ambient-correct.frag",
 				static_cast<uint32_t>(samplerCount),
-				response || merge || directional ? 1 : 0,
+				response			   ? 2
+				: merge || directional ? 1
+									   : 0,
 				std::span(formats).first(merge ? 2 : 1)
 			))
 			return false;
@@ -383,8 +385,10 @@ namespace engine::render {
 		}
 		auto *pass = SDL_BeginGPURenderPass(Live.Command, targets, merge ? 2 : 1, nullptr);
 		if (!pass) return false;
-		if (response)
+		if (response) {
 			SDL_PushGPUFragmentUniformData(Live.Command, 0, &Prepared.Uniforms, sizeof(Prepared.Uniforms));
+			SDL_PushGPUFragmentUniformData(Live.Command, 1, &Prepared.Place, sizeof(Prepared.Place));
+		}
 		if (directional) {
 			struct CorrectionUniforms {
 				PassUnclip InverseViewProjection;
@@ -1903,7 +1907,7 @@ namespace engine::render {
 			weather::ExtinctionPerMetre(controls.CondensateScale) * appearance.Density *
 				std::clamp(appearance.Cover, 0.0f, 1.0f)
 		};
-		const auto cloudLighting = WeatherLightingOf(Prepared.CurrentLighting);
+		const auto cloudLighting = WeatherLightingOf(LightingHere(Prepared.CurrentLighting, State->Place));
 		uniforms.Sun = cloudLighting.Direction;
 		uniforms.SunColour = cloudLighting.Direct;
 		uniforms.Ambient = cloudLighting.Ambient;
@@ -2103,7 +2107,7 @@ namespace engine::render {
 			  State->Sun.y,
 			  State->Sun.z})
 			content = scene::MixSignature(content, std::bit_cast<uint32_t>(value));
-		const auto cloudLighting = WeatherLightingOf(Prepared.CurrentLighting);
+		const auto cloudLighting = WeatherLightingOf(LightingHere(Prepared.CurrentLighting, State->Place));
 		for (const auto colour : {cloudLighting.Direct, cloudLighting.Ambient, cloudLighting.Direction})
 			for (size_t lane = 0; lane < 3; ++lane)
 				content = scene::MixSignature(content, std::bit_cast<uint32_t>(colour[lane]));
@@ -2445,9 +2449,7 @@ namespace engine::render {
 		const std::array bindings{
 			SDL_GPUTextureSamplerBinding{lit.Texture, Live.Sampler},
 			SDL_GPUTextureSamplerBinding{Live.DepthTarget.texture, Live.Sampler},
-			SDL_GPUTextureSamplerBinding{
-				space != nullptr ? space : State->FallbackTexture, Live.Sampler
-			},
+			SDL_GPUTextureSamplerBinding{space != nullptr ? space : State->FallbackTexture, Live.Sampler},
 		};
 		PlaceRows place = Prepared.Place;
 		place.Head[9].w = space != nullptr ? 1.0f : 0.0f;
@@ -2464,6 +2466,8 @@ namespace engine::render {
 			sizeof(sky)
 		);
 		StageHistoryWrites(context, Live.Command);
+		// All that is drawn after this lays the air before itself.
+		State->UsePlace(Prepared.Place.WithAirBefore());
 		return true;
 	}
 
@@ -2501,7 +2505,10 @@ namespace engine::render {
 		SDL_BindGPUFragmentSamplers(
 			pass, 0, marchBindings.data(), static_cast<uint32_t>(marchBindings.size())
 		);
-		SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
+		PbrUniforms here = uniforms;
+		here.Direct *= State->Place.SunHere();
+		here.OutdoorAmbient *= State->Place.SkyHere();
+		SDL_PushGPUFragmentUniformData(Live.Command, 0, &here, sizeof(here));
 		SDL_PushGPUFragmentUniformData(Live.Command, 1, &Prepared.SceneLights, sizeof(Prepared.SceneLights));
 		SDL_PushGPUFragmentUniformData(
 			Live.Command, 2, &State->LocalShadowReads, sizeof(State->LocalShadowReads)

@@ -77,6 +77,6 @@ void main() {
 	float fog = PictureFog(away);
 	float cover = paint.Opacity * row.Colour.w;
 	outColour = vec4(
-		mix(lit, pass.FogColour.rgb, fog) * cover + paint.Emission * (paint.Opacity * (1.0 - fog)), cover
+		ThroughAir(mix(lit, pass.FogColour.rgb, fog), world) * cover + paint.Emission * (paint.Opacity * (1.0 - fog)), cover
 	);
 }

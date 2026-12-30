@@ -519,7 +519,7 @@ namespace engine::render {
 			const bool sunOwed = readsSun && State->BatchSun != SunMaps();
 			if (readsSun && !sunOwed) {
 				State->Beams = State->BatchSunBeams;
-				PutPlace(State->Beams, Prepared.Place);
+				State->UsePlace(Prepared.Place);
 			}
 			bool ownShadows = true;
 			if (!worldSetup && Prepared.Damage.Scene &&

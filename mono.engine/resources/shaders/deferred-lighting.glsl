@@ -36,6 +36,8 @@ layout(set = 2, binding = 10) uniform sampler2D sunTintImage;
 
 #define PORTAL_BEAM_SAMPLER_BINDING 7
 #include "portal-shadow-beams.glsl"
+#include "engine-place.glsl"
+#include "engine-air.glsl"
 
 layout(set = 3, binding = 0) uniform Pass {
 	mat4 InverseViewProjection;
@@ -102,7 +104,7 @@ float ShadowFactor(vec3 world, vec3 normal) {
 
 // In water grains lose their flash: it bends light almost as much as they do.
 bool InQuietWater(vec3 world) {
-	if (world.y < pass.OutdoorAmbient.w) return true;
+	if (PlaceAltitude(world) < pass.OutdoorAmbient.w) return true;
 	for (int body = 0; body < 16 && pass.Quiet[body].w != 0.0; body += 2) {
 		vec4 place = pass.Quiet[body], axes = pass.Quiet[body + 1];
 		vec3 off = world - place.xyz;
@@ -243,11 +245,12 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 		? LeavesMirror(dot(normal, viewDirection), dot(normal, toLight)) * pass.Direct.rgb
 		: SunHighlight(normal, viewDirection, toLight, roughness, pass.Direct.rgb));
 	vec3 diffuse = albedo.rgb * (1.0 - fresnel) * (1.0 - metalness);
-	vec3 outdoor = pass.OutdoorAmbient.rgb;
+	float up = FacesUp(normal, world);
+	vec3 outdoor = pass.OutdoorAmbient.rgb * SkyOverPlace(world);
 #ifndef RAY_LIGHTING
 	outdoor *= SurfaceLetsThrough(packed.a) ? CrownSkyOnLeaf(world, material.b) : CrownSky(world);
 #endif
-	vec3 ambient = AmbientRadiance(albedo.rgb, metalness, normal, pass.Ambient.rgb,
+	vec3 ambient = AmbientRadiance(albedo.rgb, metalness, up, pass.Ambient.rgb,
 		outdoor, occlusion);
 	vec3 unshadowedDirect = diffuse * lambert * pass.Direct.rgb + specular;
 	// Light through a leaf comes from its far side.
@@ -278,7 +281,7 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	float open_ = bounced.g;
 	if (occludes) bounced = vec4(0.0);
 	// Traced occlusion takes the place of the screen's; baked occlusion stays.
-	vec3 open = (pass.Ambient.rgb + pass.OutdoorAmbient.rgb * max(normal.y, 0.0)) *
+	vec3 open = (pass.Ambient.rgb + outdoor * up) *
 		mix(occlusion, open_ * material.b, occluded);
 	vec3 response = LayerReflectance(baseReflectance, roughness, max(dot(normal, viewDirection), 0.0));
 	// Bounced light stands for the ambient of both layers, and a reflection then
@@ -294,7 +297,7 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 		float facing = dot(normal, toLight);
 		shadowVisibility *= MicroLit(material.b, leaf ? abs(facing) : facing, pass.Ambient.w);
 	}
-	vec3 arriving = tint * WeatherShadowFactor(world);
+	vec3 arriving = tint * WeatherShadowFactor(world) * SunThroughAir(world);
 	vec3 transmittedDirect = unshadowedDirect * arriving;
 	vec3 direct = transmittedDirect * shadowVisibility;
 	SurfaceScatter scatter = ScatterAt(geometryUv, packed, world);

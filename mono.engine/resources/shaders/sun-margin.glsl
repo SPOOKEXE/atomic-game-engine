@@ -20,6 +20,15 @@ const float SUN_MARGIN_UP = 1.0;
 // nothing on what it touches.
 const float SUN_MARGIN_TOWARDS = 1.0;
 
+// The way up: near the eye the one there will do. A pass that includes `engine-place.glsl` before
+// this has it on a round body too.
+vec3 SunMarginLevel() {
+#ifdef ENGINE_PLACE_GLSL
+	if (PLACE_BODY.w > 0.0) return PLACE_BODY.xyz;
+#endif
+	return vec3(0.0, 1.0, 0.0);
+}
+
 // A normal of the world as the map sees it: xy across the map, z away from the sun.
 vec3 SunFacing(mat4 light, vec3 normal) {
 	return normalize(mat3(light) * normal * vec3(1.0, 1.0, 2.0));
@@ -46,11 +55,11 @@ vec3 SunReceiver(vec3 projected, vec3 facing, vec3 up, float steep, float texel)
 }
 
 vec3 SunReceiver(mat4 light, vec3 projected, vec3 normal, float texel) {
-	return SunReceiver(projected, SunFacing(light, normal), SunFacing(light, vec3(0.0, 1.0, 0.0)), 1.0 - abs(normal.y), texel);
+	return SunReceiver(projected, SunFacing(light, normal), SunFacing(light, SunMarginLevel()), 1.0 - abs(dot(normal, SunMarginLevel())), texel);
 }
 
 vec3 SunReceiver(vec3 toLight, vec3 projected, vec3 normal, float texel) {
-	return SunReceiver(projected, SunFacing(toLight, normal), SunFacing(toLight, vec3(0.0, 1.0, 0.0)), 1.0 - abs(normal.y), texel);
+	return SunReceiver(projected, SunFacing(toLight, normal), SunFacing(toLight, SunMarginLevel()), 1.0 - abs(dot(normal, SunMarginLevel())), texel);
 }
 
 // How much of the sun one of its maps lets through to a receiver.

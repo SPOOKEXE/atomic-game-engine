@@ -139,6 +139,8 @@ namespace engine::render {
 				  uniforms.Ambient,
 				  uniforms.Outdoor})
 				signature = MixTrace(signature, value);
+			for (const glm::vec4 &row : uniforms.Place.Head)
+				signature = MixTrace(signature, row);
 			signature = MixTrace(MixTrace(signature, scene.Serial), scene.Revision());
 			signature = MixTrace(signature, uint64_t(uniforms.Values.w > 0.5f));
 			signature = MixTrace(signature, StillWaterKey(waters));

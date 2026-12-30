@@ -175,8 +175,14 @@ namespace engine::render {
 			if (texture && names[index].IsValid()) faceMask |= 1u << index;
 			bindings[index + 3] = {texture ? texture : State->Textures.Missing(), Live.Sampler};
 		}
-		auto fallback =
-			WeatherFallbackOf(lighting, environment.IsValid(), drawSky, drawClouds, linearDepth, faceMask);
+		auto fallback = WeatherFallbackOf(
+			LightingHere(lighting, State->Place),
+			environment.IsValid(),
+			drawSky,
+			drawClouds,
+			linearDepth,
+			faceMask
+		);
 		// Captures crop depth independently while colour retains its target's backing size.
 		if (captureUniforms) fallback.Modes.x |= 128u;
 		EnterNamedPass(context.Name);

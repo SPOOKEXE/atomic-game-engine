@@ -198,7 +198,7 @@ namespace engine::render {
 				Composite,
 				"bounced-light.frag",
 				7 + uint32_t(MOST_VOLUMES),
-				2,
+				3,
 				std::array{image},
 				{
 					.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
@@ -349,6 +349,7 @@ namespace engine::render {
 			SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 			const StepUniforms which{{step, 0, 0, 0}, uniforms.Target};
 			SDL_PushGPUFragmentUniformData(Live.Command, 1, &which, sizeof(which));
+			SDL_PushGPUFragmentUniformData(Live.Command, 2, &Prepared.Place, sizeof(Prepared.Place));
 			const SDL_GPUViewport viewport{0, 0, float(lit.Width), float(lit.Height), 0, 1};
 			SDL_SetGPUViewport(pass, &viewport);
 			SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);

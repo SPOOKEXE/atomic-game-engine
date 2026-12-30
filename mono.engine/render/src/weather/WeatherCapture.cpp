@@ -220,7 +220,7 @@ namespace engine::render {
 			}
 			const auto &controls = environment.Weather;
 			const auto &appearance = environment.CloudLayer;
-			const auto light = WeatherLightingOf(lighting);
+			const auto light = WeatherLightingOf(LightingHere(lighting, State->Place));
 			WeatherRayUniforms rays;
 			// z selects the preset's presentation profile in weather-clouds.comp.
 			const glm::uvec2 marched = WeatherRayExtent((width + 1) / 2, (height + 1) / 2);

@@ -70,10 +70,31 @@ namespace engine::render {
 	struct PlaceRows {
 		std::array<glm::vec4, 12> Head{};
 		std::array<glm::vec4, 48> Table{};
+
+		// The way up at the eye.
+		glm::vec3 Up() const {
+			return Head[0].w > 0.0f ? glm::vec3(Head[0]) : glm::vec3{0.0f, 1.0f, 0.0f};
+		}
+		// What of the light of the sun and of the sky is there at the eye, one in a flat world: for
+		// particles, fog and water, which are all lit alike.
+		//@{
+		const glm::vec4 &SunHere() const {
+			return Head[10];
+		}
+		const glm::vec4 &SkyHere() const {
+			return Head[11];
+		}
+		//@}
+		// Whatever is drawn with these adds the air before itself. The pass of the sky does that for
+		// all that is drawn before it.
+		PlaceRows WithAirBefore() const;
 	};
 	// For a view from `eye`. A flat world has +Y up, and all else zero.
 	PlaceRows PlaceRowsOf(const scene::WorldLighting &lighting, const core::Vector3 &eye);
 
 	// Lays them into the block of the sun's wide maps, which every lit pass binds.
 	void PutPlace(BeamUniforms &beams, const PlaceRows &rows);
+
+	// `lighting` as it is at the eye of `rows`, for what is lit alike all over a view.
+	scene::WorldLighting LightingHere(scene::WorldLighting lighting, const PlaceRows &rows);
 }

@@ -9,6 +9,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/View.hpp>
+#include <engine/scene/terrain/RoundGround.hpp>
 
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -31,6 +32,7 @@ namespace engine::render {
 			glm::mat4 Sun{1.0f};
 			glm::vec4 Direction{0.0f}, Direct{0.0f}, Ambient{0.0f}, OutdoorAmbient{0.0f}, FogColour{0.0f},
 				Eye{0.0f}, Fog{0.0f}, Origin{0.0f};
+			PlaceRows Place;
 		};
 
 		// `Maps` of `terrain-layer.frag`.
@@ -468,8 +470,11 @@ namespace engine::render {
 		}
 	}
 
-	TerrainRulesUniforms
-	TerrainRulesFor(std::span<const scene::TerrainLayer> layers, const std::array<double, 3> &anchor) {
+	TerrainRulesUniforms TerrainRulesFor(
+		std::span<const scene::TerrainLayer> layers,
+		const std::array<double, 3> &anchor,
+		const scene::RoundGround *round
+	) {
 		TerrainRulesUniforms rules;
 		uint32_t count = 0;
 		for (const scene::TerrainLayer &layer : layers) {
@@ -489,6 +494,15 @@ namespace engine::render {
 		rules.Anchor = {
 			Wrapped(anchor[0], TERRAIN_WRAP), float(anchor[1]), Wrapped(anchor[2], TERRAIN_WRAP), float(count)
 		};
+		if (round != nullptr && !round->Bodies().empty()) {
+			const scene::RoundGround::Body &body = round->Nearest(anchor);
+			const scene::PlanetPlace up = round->UpAt(anchor);
+			const double away = std::hypot(
+				anchor[0] - body.Middle[0], anchor[1] - body.Middle[1], anchor[2] - body.Middle[2]
+			);
+			rules.Anchor.y = float(away - body.Radius);
+			rules.Round = {float(up[0]), float(up[1]), float(up[2]), float(std::max(away, 1.0))};
+		}
 		return rules;
 	}
 
@@ -985,7 +999,7 @@ namespace engine::render {
 		SendChunks(state, command, held);
 		const float detail = held.Chunks.ShownDetail();
 		if (!water) {
-			Rules = TerrainRulesFor(ground.Layers, eye);
+			Rules = TerrainRulesFor(ground.Layers, eye, ground.Ground.Round.get());
 			Colours = TerrainColoursFor(ground.Layers, ground.Maps, eye);
 			Turf = TurfSurface != nullptr ? TerrainTurfFor(ground.Layers, frame.FocalPixels)
 										  : TerrainTurfUniforms{};
@@ -1324,6 +1338,7 @@ namespace engine::render {
 		light.Eye = glm::vec4(glm::vec3(lighting.Eye) - Eye, 0.0f);
 		light.Fog = {lighting.Fog.x, lighting.Fog.y, lighting.Flags.y, 0.0f};
 		light.Origin = glm::vec4(glm::vec3(Eye), state.ActiveCrowns != nullptr ? 1.0f : 0.0f);
+		light.Place = state.Place;
 		const std::array rows = CoverRows(state);
 		SDL_BindGPUFragmentStorageBuffers(pass, 0, rows.data(), uint32_t(rows.size()));
 		SDL_PushGPUFragmentUniformData(command, 2, &light, sizeof(light));

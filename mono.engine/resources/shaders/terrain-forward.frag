@@ -22,8 +22,6 @@ layout(location = 0) out vec4 outColour;
 #define TERRAIN_RIVERS 5
 #include "terrain-cover.glsl"
 #include "fog.glsl"
-#include "directional-shadow.glsl"
-
 layout(set = 2, binding = 0) uniform sampler2D sunMap;
 
 layout(set = 3, binding = 2) uniform Light {
@@ -42,7 +40,15 @@ layout(set = 3, binding = 2) uniform Light {
 	vec4 Fog;
 	// xyz: the eye the ground was made for. w: whether crowns shade the light of the sky.
 	vec4 Origin;
+	// `PlaceRows`.
+	vec4 PlaceHead[12];
+	vec4 PlaceTable[48];
 } light;
+#define AIR_HEAD(row) light.PlaceHead[row]
+#define AIR_TABLE(row) light.PlaceTable[row]
+#include "engine-place.glsl"
+#include "engine-air.glsl"
+#include "directional-shadow.glsl"
 
 float SunShare(vec3 normal) {
 	return DirectionalShadowVisibility(sunMap, light.Sun, vec4(light.Direction.w, light.Fog.z, 0.0, 0.0), inPlace, normal);
@@ -54,23 +60,24 @@ void main() {
 	vec3 normal = surface.Normal;
 	vec3 toLight = -normalize(light.Direction.xyz);
 	float lambert = max(dot(normal, toLight), 0.0);
-	float sky = max(normal.y, 0.0) * (light.Origin.w > 0.5 ? CrownSky(inPlace + light.Origin.xyz) : 1.0);
+	vec3 world = inPlace + light.Origin.xyz, sun = light.Direct.rgb * SunThroughAir(world);
+	float sky = FacesUp(normal, world) * (light.Origin.w > 0.5 ? CrownSky(world) : 1.0);
 	vec3 lit = surface.Colour *
-		((light.Ambient.rgb + light.OutdoorAmbient.rgb * sky) * surface.Openness +
-		 light.Direct.rgb * lambert * SunShare(normal));
+		((light.Ambient.rgb + light.OutdoorAmbient.rgb * SkyOverPlace(world) * sky) * surface.Openness +
+		 sun * lambert * SunShare(normal));
 	if (Scatters(surface.Scatter)) {
 		vec3 depthRow = vec3(light.Sun[0].z, light.Sun[1].z, light.Sun[2].z);
 		float through = surface.Scatter.Bleed <= 0.0 ? 0.0 : light.Direction.w < 0.5 ? 1.0 : ScatterThrough(
 			surface.Scatter.Bleed,
 			SunBuried(sunMap, (light.Sun * vec4(inPlace, 1.0)).xyz, length(depthRow), light.Fog.z)
 		);
-		lit += light.Direct.rgb * SunScatterSeen(
+		lit += sun * SunScatterSeen(
 			surface.Scatter, normal, normalize(light.Eye.xyz - inPlace), toLight, surface.Colour, 0.0, surface.Roughness,
 			SunShare(normal), through
 		);
 	}
 	float fog = FogShare(light.Fog.xy, distance(inPlace, light.Eye.xyz));
-	lit = mix(lit, light.FogColour.rgb, fog);
+	lit = ThroughAir(mix(lit, light.FogColour.rgb, fog), world);
 	if (light.Direct.w > 0.5) {
 		lit = max(lit, vec3(0.0));
 		lit = clamp((lit * (2.51 * lit + 0.03)) / (lit * (2.43 * lit + 0.59) + 0.14), 0.0, 1.0);

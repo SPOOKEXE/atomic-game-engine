@@ -62,12 +62,12 @@ vec3 Light(SurfaceOutput s, LightSample l) {
 
 vec3 ShadeAuthored(SurfaceOutput s) {
 	vec3 base = mix(vec3(0.04), s.Albedo, s.Metalness) * clamp(s.Specular, 0.0, 1.0);
-	float sky = max(s.Normal.y, 0.0) * CrownSky(inWorldPosition);
+	float sky = FacesUp(s.Normal, inWorldPosition) * CrownSky(inWorldPosition);
 	vec3 lit = mix(s.Albedo, base, s.Metalness) *
-			   (lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * sky) * s.Occlusion + s.Emissive;
+			   (lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * SkyOverPlace(inWorldPosition) * sky) * s.Occlusion + s.Emissive;
 	LightSample sun;
 	sun.Direction = -normalize(lighting.Direction.xyz);
-	sun.Colour = lighting.Direct.rgb * WeatherShadowFactor(inWorldPosition);
+	sun.Colour = lighting.Direct.rgb * WeatherShadowFactor(inWorldPosition) * SunThroughAir(inWorldPosition);
 	sun.Shadow = ShadowFactor(normalize(inNormal), sun.Direction);
 	sun.IsSun = true;
 	sun.Distance = 0.0;
@@ -97,7 +97,7 @@ vec3 ShadeAuthored(SurfaceOutput s) {
 		l.Radius = abs(lights.Colour[index].w);
 		lit += Light(s, l);
 	}
-	return mix(lit, lighting.FogColour.rgb, FogFactor());
+	return ThroughAir(mix(lit, lighting.FogColour.rgb, FogFactor()), inWorldPosition);
 }
 
 void main() {

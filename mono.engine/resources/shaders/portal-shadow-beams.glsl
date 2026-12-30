@@ -45,6 +45,7 @@ layout(set = PORTAL_BEAM_UNIFORM_SET, binding = PORTAL_BEAM_UNIFORM_BINDING) uni
 } beams;
 
 #include "sun-cascade-coverage.glsl"
+#include "engine-place.glsl"
 #include "sun-margin.glsl"
 
 // What one of the wide maps says of a receiver, 1 where it does not reach.

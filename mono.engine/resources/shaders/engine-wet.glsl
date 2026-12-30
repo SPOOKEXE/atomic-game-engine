@@ -87,11 +87,12 @@ float PuddleWater(float flood, float height, float puddleMask) {
 // Water standing over a level face: a flat, rippled mirror with water's F0 of
 // 0.02 where `water` passes half, fading in over the shore.
 void ApplyStandingWater(inout SurfaceOutput o, SurfaceInput i, float water) {
-	float level = smoothstep(0.75, 0.95, i.Normal.y);
+	float level = smoothstep(0.75, 0.95, PlaceFacing(i.Normal, i.WorldPosition));
 	float pool = smoothstep(0.45, 0.6, water) * level;
 	if (pool <= 0.0) return;
 	float rain = RainVisibility(i.WorldPosition + i.Normal * 0.03);
 	vec3 surface = mix(vec3(0.0, 1.0, 0.0), RainRippleNormal(i.WorldPosition, i.Time), rain);
+	if (PlaceIsRound()) surface = FromLevel(surface, PlaceUp(i.WorldPosition));
 	o.Albedo *= mix(1.0, 0.5, pool);
 	o.Normal = normalize(mix(o.Normal, surface, pool));
 	o.Roughness = mix(o.Roughness, 0.02, pool);

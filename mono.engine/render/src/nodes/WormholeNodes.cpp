@@ -89,6 +89,7 @@
 #include "presentation/GpuCommandIdentity.hpp"
 #include "presentation/IdentityForwarding.hpp"
 #include "resources/GpuHeap.hpp"
+#include "sky/PictureFrom.hpp"
 #include "terrain/TerrainDevice.hpp"
 
 #include <engine/core/Log.hpp>
@@ -1272,6 +1273,7 @@ namespace engine::render {
 				ENGINE_PROFILE_CAT("wormhole.cube", core::ProfileCategory::Portals);
 				cube->Frame = mouthFrame;
 				const BorrowedSun sun(*State, FarSideSun, sunAbout(index, mouth));
+				const PictureFrom from(*State, Prepared.CurrentLighting, mouthFrame.Position);
 				// Riders and this mouth's doorway rows are left out.
 				cubeFree = riderFree;
 				const bool doorwayRows = index < live && doorwayRowsOf(index, mouth);
@@ -1496,6 +1498,9 @@ namespace engine::render {
 			const glm::vec4 beyond = ThroughDoorway(pair, draw.Mouth) * glm::vec4(eye.X, eye.Y, eye.Z, 1.0f);
 			EnterNamedPass(CUBE_PASS);
 			const BorrowedSun sun(*State, FarSideSun, sunAbout(planIndex, partner));
+			const PictureFrom from(
+				*State, Prepared.CurrentLighting, (partner == 0 ? pair.FrameA : pair.FrameB).Position
+			);
 			const SDL_GPUViewport whole{0, 0, float(output.Width), float(output.Height), 0, 1};
 			const SDL_FColor clear{0.0f, 0.0f, 0.0f, 0.0f};
 			SDL_GPURenderPass *pass = OpenScenePass(
@@ -1582,6 +1587,10 @@ namespace engine::render {
 			WormholeLayer &layer = resources.FarWorld;
 			if (!EnsureLayer(resources, layer, output.Width, output.Height, State->DepthFormat)) return false;
 			const BorrowedSun sun(*State, FarSideSun, sunAbout(planIndex, 1 - mouth));
+			const scene::WormholeState &joined = pairs[plans[planIndex].Pair];
+			const PictureFrom from(
+				*State, Prepared.CurrentLighting, (mouth == 0 ? joined.FrameB : joined.FrameA).Position
+			);
 			static thread_local std::vector<uint8_t> trailing;
 			const bool partnerRows = doorwayRowsOf(planIndex, 1 - mouth);
 			trailing = doorway[planIndex][1 - mouth];

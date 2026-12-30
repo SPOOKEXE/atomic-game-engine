@@ -63,11 +63,16 @@ namespace engine::render {
 			return air.Top * share * share;
 		}
 
-		// As `AirEcho` in the shader.
-		glm::dvec3 EchoAt(const AirNumbers &air, const AirTables &tables, double altitude, double over) {
+		// As `AirSunRow` in the shader, the other way round from `AirSunOfRow`.
+		double AirRowOfSun(double over) {
 			const double at = over < 0.0 ? 0.25 - 0.25 * std::sqrt(std::min(-over / 0.35, 1.0))
 										 : 0.25 + 0.75 * std::sqrt(std::min(over, 1.0));
-			const double row = at * double(AIR_SUNS - 1);
+			return at * double(AIR_SUNS - 1);
+		}
+
+		// As `AirEcho` in the shader.
+		glm::dvec3 EchoAt(const AirNumbers &air, const AirTables &tables, double altitude, double over) {
+			const double row = AirRowOfSun(over);
 			const double height =
 				std::sqrt(std::clamp(altitude / air.Top, 0.0, 1.0)) * double(AIR_FLOORS - 1);
 			const size_t sun = std::min(size_t(row), AIR_SUNS - 2);
@@ -263,6 +268,7 @@ namespace engine::render {
 		const scene::PlanetSet::Body *const body = planets.Nearest(place);
 		rows.Head[0] = {0.0f, 1.0f, 0.0f, 0.0f};
 		rows.Head[1] = {eye.X, eye.Y, eye.Z, eye.Y};
+		rows.Head[10] = rows.Head[11] = glm::vec4{1.0f};
 		if (body == nullptr) return rows;
 
 		const core::Vector3 up = planets.UpAt(place);
@@ -275,6 +281,10 @@ namespace engine::render {
 		const AirNumbers air = AirNumbersOf(lighting.EnvironmentState, body->Planet);
 		rows.Head[9] = glm::vec4(air.Ground / PI, 0.0);
 		rows.Head[2] = glm::vec4(1.0 / air.Thins);
+		const double altitude = std::max(planets.AltitudeAt(place), 0.0);
+		const double level = -glm::dot(Of(lighting.Direction), Of(up));
+		rows.Head[10] = glm::vec4(SunThroughAir(air, altitude, level), 1.0);
+		rows.Head[11] = {0.0f, 0.0f, 0.0f, 1.0f};
 		if (!(air.Top > 0.0)) return rows;
 		rows.Head[3] = glm::vec4(air.Gas, air.Top);
 		rows.Head[4] = glm::vec4(air.Haze, air.Ahead);
@@ -287,7 +297,31 @@ namespace engine::render {
 		static const glm::dvec3 USUAL = AirTablesOf(AirNumbersOf({}, {.Radius = 6'371'000.0f})).Sky.back();
 		for (size_t index = 0; index < tables.Sky.size(); ++index)
 			rows.Table[tables.Echo.size() + index] = glm::vec4(tables.Sky[index] / USUAL, 0.0);
+		const double row = AirRowOfSun(level + Dip(air.Radius, altitude));
+		const size_t sunRow = std::min(size_t(row), AIR_SUNS - 2);
+		rows.Head[11] = glm::vec4(
+			glm::mix(tables.Sky[sunRow], tables.Sky[sunRow + 1], row - double(sunRow)) / USUAL *
+				std::exp(-altitude / air.Thins.x),
+			1.0
+		);
 		return rows;
+	}
+
+	PlaceRows PlaceRows::WithAirBefore() const {
+		PlaceRows rows = *this;
+		// Few, for a mirror or a pane shows little of a far view.
+		rows.Head[8].w = rows.Head[3].w > 0.0f ? 6.0f : 0.0f;
+		return rows;
+	}
+
+	scene::WorldLighting LightingHere(scene::WorldLighting lighting, const PlaceRows &rows) {
+		const auto lit = [](core::Color3 &colour, const glm::vec4 &share) {
+			colour = {colour.R * share.x, colour.G * share.y, colour.B * share.z};
+		};
+		lit(lighting.Direct, rows.SunHere());
+		lit(lighting.OutdoorAmbient, rows.SkyHere());
+		if (auto &above = lighting.EnvironmentState.SkyAmbientAboveCloud) lit(*above, rows.SkyHere());
+		return lighting;
 	}
 
 	void PutPlace(BeamUniforms &beams, const PlaceRows &rows) {

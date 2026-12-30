@@ -39,5 +39,5 @@ void main() {
 		1.0, 1.0
 	);
 	lit += colour * material.Surface.z;
-	outColour = vec4(mix(lit, pass.FogColour.rgb, PictureFog(away)), 1.0);
+	outColour = vec4(ThroughAir(mix(lit, pass.FogColour.rgb, PictureFog(away)), inWorld), 1.0);
 }

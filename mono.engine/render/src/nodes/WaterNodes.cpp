@@ -297,7 +297,8 @@ namespace engine::render {
 			const LightUniforms &lights,
 			const glm::mat4 &viewProjection,
 			const WaterSet &set,
-			const TerrainDevice *terrain
+			const TerrainDevice *terrain,
+			const PlaceRows &place
 		) {
 			WaterViewRow view;
 			view.ViewProjection = PassClip::OfScene(viewProjection);
@@ -306,8 +307,8 @@ namespace engine::render {
 			view.Eye = {uniforms.Eye.x, uniforms.Eye.y, uniforms.Eye.z, set.Seconds};
 			view.CameraDepth = uniforms.CameraDepth;
 			view.Sun = uniforms.Direction;
-			view.SunColour = uniforms.Direct;
-			view.Ambient = uniforms.Ambient + uniforms.OutdoorAmbient;
+			view.SunColour = uniforms.Direct * place.SunHere();
+			view.Ambient = uniforms.Ambient + uniforms.OutdoorAmbient * place.SkyHere();
 			view.Shadow = uniforms.Shadow;
 			view.FogColour = uniforms.FogColour;
 			view.Fog = uniforms.Fog;
@@ -876,8 +877,9 @@ namespace engine::render {
 		const Impl::NamedTexture relief = ReadPort(context, core::Name("normal"));
 		SDL_GPUSampler *const nearest = State->Textures.PixelSampler();
 		const glm::mat4 &viewProjection = Prepared.Matrices.ViewProjection;
-		WaterViewRow view =
-			ViewRow(Prepared.Uniforms, Prepared.SceneLights, viewProjection, set, State->Terrain.get());
+		WaterViewRow view = ViewRow(
+			Prepared.Uniforms, Prepared.SceneLights, viewProjection, set, State->Terrain.get(), State->Place
+		);
 		view.Screen = {
 			1.0f / static_cast<float>(lit.Width),
 			1.0f / static_cast<float>(lit.Height),
@@ -1366,8 +1368,14 @@ namespace engine::render {
 			WaterSet &set = WorldOf(water, *Input.Source);
 			const TemporalView &kept = *Prepared.Temporal;
 			const glm::mat4 &viewProjection = Prepared.Matrices.ViewProjection;
-			WaterViewRow view =
-				ViewRow(Prepared.Uniforms, Prepared.SceneLights, viewProjection, set, State->Terrain.get());
+			WaterViewRow view = ViewRow(
+				Prepared.Uniforms,
+				Prepared.SceneLights,
+				viewProjection,
+				set,
+				State->Terrain.get(),
+				State->Place
+			);
 			const glm::vec2 pixel = PixelMetres(
 				viewProjection,
 				{view.Eye.x, view.Eye.y, view.Eye.z},
@@ -1478,8 +1486,8 @@ namespace engine::render {
 			environment.IsValid() ? 1.0f : 0.0f, rain != nullptr ? rain->Rate : 0.0f, pixel.x, pixel.y
 		};
 		view.Sun = lighting.Direction;
-		view.SunColour = lighting.Direct;
-		view.Ambient = lighting.Ambient + lighting.OutdoorAmbient;
+		view.SunColour = lighting.Direct * State->Place.SunHere();
+		view.Ambient = lighting.Ambient + lighting.OutdoorAmbient * State->Place.SkyHere();
 		view.Shadow = {lighting.Flags.x, lighting.Flags.y, 0.0f, 0.0f};
 		view.FogColour = lighting.FogColour;
 		view.Fog = lighting.Fog;
@@ -1551,8 +1559,9 @@ namespace engine::render {
 		if (water.NoShore == nullptr) return true;
 		WaterBodyRow row = draw.Row;
 		const glm::mat4 &viewProjection = Prepared.Matrices.ViewProjection;
-		WaterViewRow view =
-			ViewRow(Prepared.Uniforms, Prepared.SceneLights, viewProjection, set, State->Terrain.get());
+		WaterViewRow view = ViewRow(
+			Prepared.Uniforms, Prepared.SceneLights, viewProjection, set, State->Terrain.get(), State->Place
+		);
 		view.Screen = {
 			1.0f / static_cast<float>(image.Width),
 			1.0f / static_cast<float>(image.Height),

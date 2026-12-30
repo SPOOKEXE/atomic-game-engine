@@ -32,7 +32,14 @@ layout(set = 3, binding = 0) uniform Pass {
 	// x: 1 when there is a sun shadow map. y: one texel of it.
 	vec4 Shadow;
 	WeatherShadowState CloudShadow;
+	// `PlaceRows`.
+	vec4 PlaceHead[12];
+	vec4 PlaceTable[48];
 } pass;
+#define AIR_HEAD(row) pass.PlaceHead[row]
+#define AIR_TABLE(row) pass.PlaceTable[row]
+#include "engine-place.glsl"
+#include "engine-air.glsl"
 
 #define WEATHER_SHADOW_INLINE_STATE
 #define weatherShadow pass.CloudShadow
@@ -97,9 +104,9 @@ vec3 PictureLight(
 	vec3 diffuse = colour * (1.0 - fresnel) * (1.0 - metalness);
 	float cosine = max(dot(normal, toSun), 0.0);
 	vec3 lit = mix(colour, base, metalness) * open *
-		(pass.Ambient.rgb + pass.OutdoorAmbient.rgb * (max(normal.y, 0.0) * CrownSky(world)));
+		(pass.Ambient.rgb + pass.OutdoorAmbient.rgb * SkyOverPlace(world) * (FacesUp(normal, world) * CrownSky(world)));
 	lit += (diffuse * cosine * pass.Direct.rgb + fresnel * SunHighlight(normal, view, toSun, roughness, pass.Direct.rgb)) *
-		PictureSun(world, ground) * WeatherShadowFactor(world);
+		PictureSun(world, ground) * WeatherShadowFactor(world) * SunThroughAir(world);
 	return lit + PictureLamps(world, normal, view, colour, base, roughness, metalness, 0.0);
 }
 

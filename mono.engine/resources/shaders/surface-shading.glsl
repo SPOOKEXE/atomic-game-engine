@@ -1,7 +1,6 @@
 #include "reveal.glsl"
 #include "udim.glsl"
 #include "fog.glsl"
-#include "directional-shadow.glsl"
 
 layout(location = 0) in vec3 inNormal;
 layout(location = 1) in vec4 inColour;
@@ -34,6 +33,9 @@ layout(set = 2, binding = 2) uniform sampler2D colourMap;
 // would double-light every floor near a doorway.
 #define PORTAL_BEAM_SAMPLER_BINDING 3
 #include "portal-shadow-beams.glsl"
+#include "engine-place.glsl"
+#include "engine-air.glsl"
+#include "directional-shadow.glsl"
 layout(set = 2, binding = 4) uniform sampler2D normalMap;
 layout(set = 2, binding = 5) uniform sampler2D roughnessMap;
 layout(set = 2, binding = 6) uniform sampler2D occlusionMap;
@@ -448,7 +450,7 @@ void shadeSurface() {
 
 	// The outdoor term follows the final material normal. Computing it before
 	// the normal map made raised detail receive the sky light of the flat mesh.
-	float sky = max(normal.y, 0.0);
+	float sky = FacesUp(normal, inWorldPosition);
 
 	vec4 sampled = lighting.Surface.x > 0.5 ? texture(colourMap, cellUv) : vec4(1.0);
 	float roughness = lighting.Material.y > 0.5 ? texture(roughnessMap, cellUv).r : 0.65;
@@ -502,15 +504,16 @@ void shadeSurface() {
 	vec3 specular = fresnel * SunHighlight(normal, viewDirection, toLight, roughness, lighting.Direct.rgb);
 	vec3 diffuse = albedo * (1.0 - fresnel) * (1.0 - metalness);
 	vec3 ambientAlbedo = mix(albedo, baseReflectance, metalness);
-	vec3 ambient = ambientAlbedo * (lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * (sky * CrownSky(inWorldPosition))) * occlusion;
-	vec3 direct = (diffuse * lambert * lighting.Direct.rgb + specular) * shadow * WeatherShadowFactor(inWorldPosition);
+	vec3 ambient = ambientAlbedo * (lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * SkyOverPlace(inWorldPosition) * (sky * CrownSky(inWorldPosition))) * occlusion;
+	vec3 arriving = WeatherShadowFactor(inWorldPosition) * SunThroughAir(inWorldPosition);
+	vec3 direct = (diffuse * lambert * lighting.Direct.rgb + specular) * shadow * arriving;
 	SurfaceScatter scatter = MaterialScatter(cellUv);
 	vec3 lit = ambient + direct +
 		LocalLight(normal, viewDirection, albedo, baseReflectance, roughness, metalness, scatter) + emissive;
 	if (Scatters(scatter))
 		lit += SunScatter(scatter, normal, viewDirection, toLight, albedo, metalness, roughness, shadow) *
-			lighting.Direct.rgb * WeatherShadowFactor(inWorldPosition);
-	lit = mix(lit, lighting.FogColour.rgb, FogFactor());
+			lighting.Direct.rgb * arriving;
+	lit = ThroughAir(mix(lit, lighting.FogColour.rgb, FogFactor()), inWorldPosition);
 	// The surface's own grade. A pane's image keeps the camera's effect below.
 	lit = ContentGrade(lit, CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), ContentEffectOf(inAppearance), lighting.Mirror.y);
 

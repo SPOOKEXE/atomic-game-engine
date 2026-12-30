@@ -33,6 +33,10 @@ layout(set = 3, binding = 0) uniform Pass {
 #define CROWN_IMAGE crownImage
 #define CROWN_WINDOW pass.Crowns
 #include "crown-sky.glsl"
+#define PLACE_SET 3
+#define PLACE_BINDING 1
+#include "engine-place-rows.glsl"
+#include "engine-air.glsl"
 
 void main() {
     vec2 geometryUv = inUv * pass.Target.zw;
@@ -46,8 +50,8 @@ void main() {
     vec3 material = texture(materialImage, geometryUv).rgb;
     vec3 world = WorldAtLinearDepth(pass.InverseViewProjection, pass.CameraDepth, pass.Fog.zw, inUv, depth);
     float fog = FogShare(pass.Fog.xy, distance(world, pass.Eye.xyz));
-    vec3 outdoor = pass.OutdoorAmbient.rgb;
+    vec3 outdoor = pass.OutdoorAmbient.rgb * SkyOverPlace(world);
     outdoor *= SurfaceLetsThrough(packed.a) ? CrownSkyOnLeaf(world, material.b) : CrownSky(world);
-    outResponse.rgb = AmbientRadiance(albedo, SurfaceMetalness(packed.a, material.g), normal,
+    outResponse.rgb = AmbientRadiance(albedo, SurfaceMetalness(packed.a, material.g), FacesUp(normal, world),
                                      pass.Ambient.rgb, outdoor, material.b) * (1.0 - fog);
 }

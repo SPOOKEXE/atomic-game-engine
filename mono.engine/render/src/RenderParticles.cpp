@@ -1344,6 +1344,8 @@ namespace engine::render {
 			// xyz: where the camera is. w: how many pixels high a metre is where `w` is one,
 			// or 0 for a picture whose particles may be smaller than a pixel.
 			glm::vec4 Eye;
+			// xyz: the way up at the camera.
+			glm::vec4 WorldUp;
 		};
 
 		struct ParticleMaterial {
@@ -2076,6 +2078,7 @@ namespace engine::render {
 		uniforms.ViewProjection = PassClip::OfScene(viewProjection);
 		uniforms.CameraRight = axis(1.0f, 0.0f, 0.0f);
 		uniforms.CameraUp = axis(0.0f, 1.0f, 0.0f);
+		uniforms.WorldUp = glm::vec4(Place.Up(), 0.0f);
 
 		// **The forward the shader wants points from the eye into the scene**, and
 		// `CFrame`'s own forward is -Z - the engine's camera convention, which
@@ -2287,7 +2290,8 @@ namespace engine::render {
 				std::clamp(state.LightInfluence, 0.0f, 1.0f),
 				state.SoftParticles ? 1.0f : 0.0f,
 			};
-			material.Illumination = Ambient + OutdoorAmbient * 0.5f + Direct * 0.5f;
+			material.Illumination =
+				Ambient + OutdoorAmbient * Place.SkyHere() * 0.5f + Direct * Place.SunHere() * 0.5f;
 			// An HDR target is tone mapped later, so its fog blends in working space
 			// as the deferred and surface passes do; a display target takes it as authored.
 			material.FogColour = FogColour;
@@ -2876,7 +2880,7 @@ namespace engine::render {
 		struct FieldMaterial {
 			glm::vec4 Flags, Illumination, FogColour, Fog, Eye;
 		};
-		const auto &lighting = state.Lighting;
+		const scene::WorldLighting lighting = LightingHere(state.Lighting, Place);
 		FieldMaterial material{
 			{0, 0, .75f, 1},
 			{lighting.Ambient.R + lighting.OutdoorAmbient.R * .5f + lighting.Direct.R * .5f,
@@ -3221,19 +3225,18 @@ namespace engine::render {
 		const auto right = eye.VectorToWorldSpace({1, 0, 0}), up = eye.VectorToWorldSpace({0, 1, 0});
 		struct SplashFrame {
 			PassClip ViewProjection;
-			glm::vec4 CameraRight, CameraUp, Clock;
+			glm::vec4 CameraRight, CameraUp, Clock, WorldUp;
 		} frame{
 			PassClip::OfScene(viewProjection),
 			{right.X, right.Y, right.Z, 0.0f},
 			{up.X, up.Y, up.Z, 0.0f},
 			{float(std::fmod(AnimationSeconds, 1000.0)), float(RAIN_SPLASH_CAPACITY), 0.25f, 0.7f},
+			glm::vec4(Place.Up(), 0.0f),
 		};
 		SDL_PushGPUVertexUniformData(command, 0, &frame, sizeof(frame));
 		// Water lit by the sky and the sun, as the falling drops are.
 		const glm::vec4 light{
-			Ambient.x + OutdoorAmbient.x * 0.6f + Direct.x * 0.3f,
-			Ambient.y + OutdoorAmbient.y * 0.6f + Direct.y * 0.3f,
-			Ambient.z + OutdoorAmbient.z * 0.6f + Direct.z * 0.3f,
+			glm::vec3(Ambient + OutdoorAmbient * Place.SkyHere() * 0.6f + Direct * Place.SunHere() * 0.3f),
 			0.55f
 		};
 		SDL_PushGPUFragmentUniformData(command, 0, &light, sizeof(light));

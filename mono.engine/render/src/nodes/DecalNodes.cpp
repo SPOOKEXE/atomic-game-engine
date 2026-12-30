@@ -555,7 +555,8 @@ namespace engine::render {
 				 .FogColour = lighting.FogColour,
 				 .Fog = lighting.Fog,
 				 .Shadow = {lighting.Flags.x, lighting.Flags.y, 0.0f, 0.0f},
-				 .CloudShadow = clouds != nullptr ? *clouds : WeatherShadowLightingUniforms{}},
+				 .CloudShadow = clouds != nullptr ? *clouds : WeatherShadowLightingUniforms{},
+				 .Place = State->Place},
 			.Lights = &Prepared.SceneLights,
 			.Shadow = {shadow.Texture, shadow.Sampler},
 			.Clouds =

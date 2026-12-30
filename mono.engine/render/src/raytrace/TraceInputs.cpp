@@ -61,7 +61,8 @@ namespace engine::render {
 		const uint32_t refused = RefusedRenderFeatures(lighting.RenderFeatures, view.Camera.RenderFeatures);
 		out.Values.w = (refused & scene::FeatureBit(scene::RenderFeature::Shadows)) != 0 ? 1.0f : 0.0f;
 		out.Ambient = Light(lighting.Ambient);
-		out.Outdoor = Light(lighting.OutdoorAmbient);
+		out.Place = PlaceRowsOf(lighting, view.CameraFrame.Position);
+		out.Outdoor = Light(lighting.OutdoorAmbient) * out.Place.SkyHere();
 		out.Size.x = width;
 		out.Size.y = height;
 		for (const glm::vec4 &value :

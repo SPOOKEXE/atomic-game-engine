@@ -7,6 +7,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/render/View.hpp>
 #include <engine/render/terrain/TerrainView.hpp>
+#include <engine/scene/terrain/RoundGround.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -415,6 +416,7 @@ namespace engine::render {
 	void RayScene::CoverRayGround(RendererAccess::Impl &state, const View &view, uint32_t head) {
 		const TerrainView &ground = *view.Terrain;
 		uint64_t key = ground.LayersKey;
+		if (ground.Ground.Round != nullptr) key = scene::TerrainMix(key, ground.Ground.Round->Signature());
 		for (const float value : {Ground.MeanHeight(), Ground.Exact(), Ground.Slip()})
 			key = scene::TerrainMix(key, std::bit_cast<uint32_t>(value));
 		for (const int64_t steps : ground.Origin.Steps)
@@ -425,7 +427,7 @@ namespace engine::render {
 
 		const world::WorldPoint zero = world::WorldPointOf(ground.Origin, {});
 		const std::array<double, 3> anchor{zero.X, zero.Y, zero.Z};
-		const TerrainRulesUniforms rules = TerrainRulesFor(ground.Layers, anchor);
+		const TerrainRulesUniforms rules = TerrainRulesFor(ground.Layers, anchor, ground.Ground.Round.get());
 		const TerrainColoursUniforms colours = TerrainColoursFor(ground.Layers, ground.Maps, anchor);
 		const core::Name owner = view.ContentOwnerOf(view.WorldName);
 		const auto meanOf = [&](const core::Name &name) {
@@ -434,6 +436,7 @@ namespace engine::render {
 		std::array<RayMaterial, scene::MAXIMUM_TERRAIN_LAYERS + 1> rows{};
 		rows[0].Flags = ray_material::LAYERS;
 		rows[0].Base = rules.Anchor;
+		rows[0].Cell = rules.Round;
 		rows[0].Emission = {float(double(Ground.MeanHeight()) - zero.Y), Ground.Exact(), Ground.Slip()};
 		for (size_t index = 0, held = 0; index < scene::MAXIMUM_TERRAIN_LAYERS; ++index) {
 			while (held + 1 < ground.Layers.size() && ground.Layers[held + 1].Index <= index)

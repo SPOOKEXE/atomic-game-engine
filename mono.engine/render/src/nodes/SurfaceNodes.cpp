@@ -5,6 +5,7 @@
 #include "impostor/PartImpostors.hpp"
 #include "nodes/EyeTint.hpp"
 #include "pipeline/RenderCounters.hpp"
+#include "sky/PictureFrom.hpp"
 #include "terrain/TerrainDevice.hpp"
 
 #include <engine/core/Profiling.hpp>
@@ -75,8 +76,7 @@ namespace engine::render {
 			space != nullptr ? space : State->FallbackTexture, Live.Sampler
 		};
 		if (planet) {
-			// The eye of a doorway may stand on another body.
-			PlaceRows place = PlaceRowsOf(Prepared.CurrentLighting, eye);
+			PlaceRows place = State->Place;
 			place.Head[9].w = space != nullptr ? 1.0f : 0.0f;
 			SDL_PushGPUFragmentUniformData(Live.Command, 1, &place, sizeof(place));
 		}
@@ -385,6 +385,7 @@ namespace engine::render {
 				)) {
 				return false;
 			}
+			const PictureFrom from(*State, Prepared.CurrentLighting, entry.Frame.Position, Live.Command);
 			const uint64_t filter = Input.Surfaces[entry.Source].TagFilter;
 			const auto frame =
 				FrameUniforms::OfScene(entry.Matrices.ViewProjection, Prepared.LightViewProjection);

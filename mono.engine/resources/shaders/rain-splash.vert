@@ -19,6 +19,8 @@ layout(set = 1, binding = 0) uniform Frame {
 	vec4 CameraUp;
 	// x the clock, y the ring's capacity, z the crown's life, w the ring's.
 	vec4 Clock;
+	// xyz the way up at the camera.
+	vec4 WorldUp;
 } frame;
 
 layout(location = 0) out vec2 outCorner;
@@ -42,7 +44,7 @@ void main() {
 	}
 	// Rain mostly lands on level ground, so both stand on world up: the
 	// direction back up the fall would tilt a ring into the floor in wind.
-	vec3 up = vec3(0.0, 1.0, 0.0);
+	vec3 up = frame.WorldUp.xyz;
 	vec3 world;
 	if (kind == 0u) {
 		// The crown stands on the surface, six centimetres across.

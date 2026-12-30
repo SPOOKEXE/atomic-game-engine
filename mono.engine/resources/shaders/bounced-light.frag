@@ -30,6 +30,10 @@ layout(set = 3, binding = 1) uniform StepValues {
 	vec4 Gathered;
 } step_;
 
+#define PLACE_SET 3
+#define PLACE_BINDING 2
+#include "engine-place-rows.glsl"
+#include "engine-air.glsl"
 #define CROWN_IMAGE crownImage
 #define CROWN_WINDOW bounce.Crowns
 #include "crown-sky.glsl"
@@ -66,7 +70,8 @@ void main() {
 	float normalAlpha = textureLod(normalImage, geometry, 0.0).a;
 	float occluded = textureLod(occlusionImage, inUv, 0.0).r;
 	float crowns = SurfaceLetsThrough(normalAlpha) ? CrownSkyOnLeaf(surface.Place, material.b) : CrownSky(surface.Place);
-	vec3 even = bounce.Ambient.rgb + bounce.OutdoorAmbient.rgb * (max(surface.Normal.y, 0.0) * crowns);
+	vec3 even = bounce.Ambient.rgb +
+		bounce.OutdoorAmbient.rgb * SkyOverPlace(surface.Place) * (FacesUp(surface.Normal, surface.Place) * crowns);
 	vec4 probes = ProbeLight(surface.Place, surface.Normal, BounceToEye(surface.Place));
 	vec3 known = mix(even, probes.rgb, probes.a);
 	vec3 more;

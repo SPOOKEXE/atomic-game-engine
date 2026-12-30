@@ -35,9 +35,10 @@ namespace engine::render {
 		// Whether the lights are not what they were, after which they are what counts.
 		bool LightsChanged(const RayScene &scene, const TraceUniforms &trace, RayCache &cache) {
 			const auto bright = [](const glm::vec4 &colour) { return colour.r + colour.g + colour.b; };
+			const float sun = bright(trace.Sun * trace.Place.SunHere());
 			const std::array now{
-				bright(trace.Sun) * trace.ToSun.y,
-				bright(trace.Sun) * (trace.ToSun.x + trace.ToSun.z),
+				sun * trace.ToSun.y,
+				sun * (trace.ToSun.x + trace.ToSun.z),
 				bright(trace.Ambient) + bright(trace.Outdoor),
 				scene.EmitterPower
 			};

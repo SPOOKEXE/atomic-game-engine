@@ -4,6 +4,7 @@
 // drew, for the passes that add to one.
 
 #include "RenderTypes.hpp"
+#include "sky/AirModel.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <glm/mat4x4.hpp>
@@ -28,8 +29,12 @@ namespace engine::render {
 		glm::vec4 Fog{};
 		glm::vec4 Shadow{};
 		WeatherShadowLightingUniforms CloudShadow;
+		PlaceRows Place;
 	};
-	static_assert(sizeof(PictureLightUniforms) == 384, "std140 layout of picture-lighting.glsl's block");
+	static_assert(
+		sizeof(PictureLightUniforms) == 384 + sizeof(PlaceRows),
+		"std140 layout of picture-lighting.glsl's block"
+	);
 
 	// The blocks and images one picture is lit from.
 	struct PictureLighting {

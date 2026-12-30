@@ -270,7 +270,9 @@ TerrainSurface TerrainCovered(vec3 place, vec3 normal, TerrainCovers covers) {
 			// crowns many pixels wide, so those want the ground to face the eye more.
 			float squarely = facing / mix(2.5, 1.0, smoothstep(0.04, 0.2, covers / size));
 			float crowned = (1.0 - smoothstep(0.2, 0.5, covers / size)) * smoothstep(0.05, 0.12, squarely) *
-				smoothstep(0.2, 0.4, normal.y);
+				smoothstep(0.2, 0.4, TerrainLevel(normal, place));
+			// Crowns stand in the plane of x and z, so round the side of a body there are none.
+			if (TERRAIN_ROUND.w > 0.0) crowned *= smoothstep(0.7, 0.9, TerrainUp(place).y);
 			float shade = TERRAIN_WOOD;
 			if (crowned * share > 0.0) {
 				vec4 crown = TerrainCrowns(
@@ -303,7 +305,7 @@ TerrainSurface TerrainCovered(vec3 place, vec3 normal, TerrainCovers covers) {
 			surface.Colour = mix(surface.Colour, mix(water, vec3(0.8), river.z * 0.4), share);
 			// Ripples too small to see spread what the sky throws back.
 			surface.Roughness = mix(surface.Roughness, mix(0.16, 0.7, river.z), share);
-			surface.Normal = normalize(mix(surface.Normal, vec3(0.0, 1.0, 0.0), share));
+			surface.Normal = normalize(mix(surface.Normal, TerrainUp(place), share));
 			surface.Openness = mix(surface.Openness, 1.0, share);
 			// Water shines on grass as it does on stones.
 			surface.Dullness *= 1.0 - share;

@@ -2,17 +2,19 @@
 // edges that wander.
 //
 // Include after defining TERRAIN_RULES, a uniform binding of the fragment stage. A
-// stage that keeps the rules elsewhere defines TERRAIN_ANCHOR and TERRAIN_RULE(index)
-// instead, which give a `vec4` and a `TerrainRule` as the uniform below has them. One that
+// stage that keeps the rules elsewhere defines TERRAIN_ANCHOR, TERRAIN_ROUND and
+// TERRAIN_RULE(index) instead, which give what the uniform below has. One that
 // includes `crown-sky.glsl` before with CROWN_ROWS_BINDING knows what lies under trees.
 // `at` is metres from a point the caller picks, its anchor. Whoever fills the
 // uniform works out in doubles where the anchor is, so nothing here sees a large
 // number or a moved origin.
+#include "engine-round.glsl"
+
 struct TerrainRule {
 	// Least and most degrees from level, how wide the ends are, and one when the
 	// layer grows by itself, two when it is also a closed wood.
 	vec4 Slope;
-	// Least and most metres above the world's zero, how wide the ends are, and
+	// Least and most metres above the world's zero or a body's zero height, how wide the ends are, and
 	// metres from the eye at which it starts to show. Below zero that is how far from
 	// the edge of a river it lies.
 	vec4 Height;
@@ -28,15 +30,32 @@ const float TERRAIN_SPECULAR = 0.5;
 #ifdef TERRAIN_RULES
 layout(set = 3, binding = TERRAIN_RULES) uniform TerrainRules {
 	// xz: the anchor in the noise's repeat of 65536 m. y: its metres above the
-	// world's zero. w: how many layers.
+	// world's zero, or a body's zero height. w: how many layers.
 	vec4 Anchor;
 	TerrainRule Rows[16];
 	// xyz: the anchor in the metres the map of crowns is in.
 	vec4 Eye;
+	// On a round body the way up at the anchor, and metres from it to the middle. w is zero on
+	// flat ground.
+	vec4 Round;
 } terrainRules;
+#define TERRAIN_ROUND terrainRules.Round
 #define TERRAIN_ANCHOR terrainRules.Anchor
 #define TERRAIN_RULE(index) terrainRules.Rows[index]
 #endif
+
+// The way up at a place, and how high it lies.
+vec3 TerrainUp(vec3 at) {
+	return TERRAIN_ROUND.w <= 0.0 ? vec3(0.0, 1.0, 0.0) : UpBeside(TERRAIN_ROUND.xyz, TERRAIN_ROUND.w, at);
+}
+float TerrainHeight(vec3 at) {
+	if (TERRAIN_ROUND.w <= 0.0) return at.y + TERRAIN_ANCHOR.y;
+	return TERRAIN_ANCHOR.y + AltitudeBeside(TERRAIN_ROUND.xyz, TERRAIN_ROUND.w, 0.0, at);
+}
+// The sine of how level ground lies.
+float TerrainLevel(vec3 normal, vec3 at) {
+	return TERRAIN_ROUND.w <= 0.0 ? normal.y : dot(normal, TerrainUp(at));
+}
 
 float TerrainHash(ivec2 at) {
 	uint n = uint(at.x) * 1597334677u ^ uint(at.y) * 3812015801u;
@@ -132,7 +151,7 @@ void TerrainWeightsWide(
 	vec3 at, vec3 normal, vec4 painted[4], TerrainWorkCover works, float shore, float width, out uvec4 ids, out vec4 weights, out uint farId, out float farShare
 ) {
 	vec2 place = at.xz + TERRAIN_ANCHOR.xz;
-	float height = at.y + TERRAIN_ANCHOR.y, slope = degrees(acos(clamp(normal.y, -1.0, 1.0)));
+	float height = TerrainHeight(at), slope = degrees(acos(clamp(TerrainLevel(normal, at), -1.0, 1.0)));
 	// Edges wander, so no contour line shows.
 	float wander = TerrainNoise(place, 16.0, width) + TerrainNoise(place, 64.0, width) * 1.5 - 1.25;
 	int count = int(TERRAIN_ANCHOR.w);

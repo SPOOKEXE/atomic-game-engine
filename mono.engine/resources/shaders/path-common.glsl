@@ -14,6 +14,9 @@
 // path-doors.glsl.
 // Define RAY_PLANTS where the scene holds plants leaf by leaf.
 
+#define AIR_HEAD(row) trace.PlaceHead[row]
+#define AIR_TABLE(row) trace.PlaceTable[row]
+
 #include "ray-scene.glsl"
 #include "ray-environment.glsl"
 #include "path-scatter.glsl"
@@ -47,7 +50,13 @@ layout(set = 2, binding = 0) uniform TraceValues {
 	// how many along each way of their grid, and how many tiles in a row, or 0 for a camera.
 	// The first of them then stands at `Eye` with the next ones at `Right`, `Up` and `Forward`.
 	uvec4 Probes;
+	// `PlaceRows`.
+	vec4 PlaceHead[12];
+	vec4 PlaceTable[48];
 } trace;
+
+#include "engine-place.glsl"
+#include "engine-air.glsl"
 
 // Where the eye would stand, were the way a path has come through mouths straight: by its
 // distance ground and water tell how fine to be.
@@ -317,7 +326,7 @@ bool FromBeneath(SceneHit hit, vec3 direction) {
 vec3 OutOfGround(vec3 position, vec3 normal) {
 	float slip = GroundSlip(position);
 	if (slip <= 0.0) return position;
-	vec3 direction = normal.y < -0.1 ? normal : normalize(normal + vec3(0.0, 1.0, 0.0));
+	vec3 direction = PlaceFacing(normal, position) < -0.1 ? normal : normalize(normal + PlaceUp(position));
 	SceneHit hit;
 	if (!TraceScene(position, direction, 0.0, slip, RAY_GROUND, false, hit)) return position;
 	return FromBeneath(hit, direction) ? position + direction * hit.Distance : position;
@@ -384,13 +393,24 @@ vec3 Reach(Surface surface, vec3 direction, float distance) {
 
 vec3 SkyTowards(vec3 direction) {
 	if (trace.Outdoor.w > 0.5) return textureLod(environmentImage, EnvironmentCoordinate(direction), 0.0).rgb;
-	return trace.Ambient.rgb + (direction.y > 0.0 ? trace.Outdoor.rgb : vec3(0.0));
+	return trace.Ambient.rgb + (PlaceFacing(direction, pathEye) > 0.0 ? trace.Outdoor.rgb : vec3(0.0));
 }
 
 // Past the last of the smooth ground a ray that goes down finds more of it, and not the
-// sky under the horizon, so how far the ground here reaches makes little difference.
-bool MeetsFarGround(vec3 direction) {
-	return trace.Values.z > 0.5 && direction.y < 0.0;
+// sky under the horizon, so how far the ground here reaches makes little difference. On a round
+// body it is the ball at its zero height.
+bool MeetsFarGround(vec3 origin, vec3 direction) {
+	if (trace.Values.z <= 0.5) return false;
+	if (!PlaceIsRound()) return direction.y < 0.0;
+	return BallAlong(PlaceUp(origin), PLACE_BODY.w, max(PlaceAltitude(origin), 1.0), direction) >= 0.0;
+}
+
+// What the air on a way of the path takes from it and adds. Too little to see on a short one.
+void ThroughAirBetween(vec3 origin, vec3 direction, float metres, inout vec3 gathered, inout vec3 carried) {
+	if (metres < 100.0 || !AirIsThere()) return;
+	AirBetween air = AirMarch(PlaceUp(origin), PlaceAltitude(origin), direction, metres, 6);
+	gathered += carried * air.Light * AIR_LIGHT.rgb;
+	carried *= air.Through;
 }
 
 // The light such a ray brings: of level ground at the height the rest of it ends at, lit
@@ -398,16 +418,18 @@ bool MeetsFarGround(vec3 direction) {
 // has nothing below it to meet: far off the rays' ground is too coarse for a narrow cave, and
 // what is drawn in there is inside the rock to them.
 vec3 FarGround(vec3 origin, vec3 direction) {
-	const vec3 UP = vec3(0.0, 1.0, 0.0);
+	vec3 up = PlaceUp(origin);
 	SceneHit over;
-	if (TraceScene(origin, UP, 0.0, 1e30, RAY_GROUND, false, over) && FromBeneath(over, UP)) return vec3(0.0);
+	if (TraceScene(origin, up, 0.0, 1e30, RAY_GROUND, false, over) && FromBeneath(over, up)) return vec3(0.0);
 	uint head = uint(trace.Values.z) - 1u;
 	float down = max(origin.y - rayMaterials.Data[head].Emission.x, 1.0) / max(-direction.y, 1e-4);
+	if (PlaceIsRound()) down = BallAlong(up, PLACE_BODY.w, max(PlaceAltitude(origin), 1.0), direction);
 	vec3 place = origin + direction * down;
+	up = PlaceUp(place);
 	float strength;
-	vec3 colour = GroundCover(head, place, vec3(0.0, 1.0, 0.0), vec4[4](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0)),
+	vec3 colour = GroundCover(head, place, up, vec4[4](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0)),
 		length(place - pathEye), down, strength).rgb;
-	return colour * (trace.Sun.rgb * max(trace.ToSun.y, 0.0) + SkyTowards(vec3(0.0, 1.0, 0.0)));
+	return colour * (trace.Sun.rgb * SunThroughAir(place) * max(dot(trace.ToSun.xyz, up), 0.0) + SkyTowards(up));
 }
 
 // A local light's radiance over pi at a point, as the rasteriser falls it off.
@@ -535,7 +557,10 @@ Lobes DirectLobes(Surface surface, vec3 view, uint pairs, uint aims, bool apart)
 		if (sunApart) direction = trace.ToSun.xyz, alone = 1;
 #endif
 		Lobes lobes = EvaluateLobes(surface, view, direction);
-		aimed[count++] = Aimed(direction, trace.Values.w > 0.5 ? -1.0 : 1e30, lobes.Diffuse * PI * trace.Sun.rgb, lobes.Specular * PI * trace.Sun.rgb);
+		vec3 left = SunThroughAir(surface.Position);
+		aimed[count++] = Aimed(
+			direction, trace.Values.w > 0.5 ? -1.0 : 1e30, lobes.Diffuse * PI * trace.Sun.rgb * left, lobes.Specular * PI * trace.Sun.rgb * left
+		);
 	}
 
 	// One local light, chosen by how much it could give here.
@@ -598,7 +623,7 @@ Lobes DirectLobes(Surface surface, vec3 view, uint pairs, uint aims, bool apart)
 		float chosen;
 		vec3 direction = EnvironmentSample(Sample(pairs + PAIR_SKY), chosen);
 		Lobes lobes = EvaluateLobes(surface, view, direction);
-		if (chosen > 0.0 && !MeetsFarGround(direction) && Lit(lobes)) {
+		if (chosen > 0.0 && !MeetsFarGround(surface.Position, direction) && Lit(lobes)) {
 			lobes = Shared(surface, view, lobes, SkyTowards(direction), chosen, apart);
 			aimed[count++] = Aimed(direction, 1e30, lobes.Diffuse, lobes.Specular);
 		}
@@ -981,7 +1006,7 @@ vec3 WaterGives(int index, vec3 start, vec3 direction, float metres) {
 	vec3 light = trace.Ambient.rgb + (trace.Outdoor.w > 0.5 ? vec3(0.0) : trace.Outdoor.rgb);
 	float high = max(trace.ToSun.y, 0.0);
 	if (high * max(trace.Sun.r, max(trace.Sun.g, trace.Sun.b)) > 0.0) {
-		vec3 sun = trace.Sun.rgb * high;
+		vec3 sun = trace.Sun.rgb * SunThroughAir(start) * high;
 		if (trace.Values.w <= 0.5) {
 			// Asked once, at the middle of what one sees of the water.
 			float lost = body.Lost.a + dot(body.Lost.rgb, vec3(1.0 / 3.0));
@@ -1234,7 +1259,7 @@ vec3 Follow(
 			return gathered + carried * gave;
 		}
 		// The eye sees the ground end where the rasteriser draws it to.
-		bool past = !found && bounce > 0u && MeetsFarGround(direction);
+		bool past = !found && bounce > 0u && MeetsFarGround(origin, direction);
 #ifdef RAY_SPLIT
 		if (!found && plain && !past) {
 			plainFound += carried * SkyTowards(direction);
@@ -1242,7 +1267,12 @@ vec3 Follow(
 		}
 #endif
 		if (past) {
-			vec3 light = carried * FarGround(origin, direction);
+			vec3 light = vec3(0.0), beyond = carried;
+			if (PlaceIsRound())
+				ThroughAirBetween(
+					origin, direction, BallAlong(PlaceUp(origin), PLACE_BODY.w, max(PlaceAltitude(origin), 1.0), direction), light, beyond
+				);
+			light += beyond * FarGround(origin, direction);
 #ifdef RAY_SPLIT
 			if (plain) plainFound += light;
 			else
@@ -1258,6 +1288,7 @@ vec3 Follow(
 
 		if (first) reached = before + hit.Distance;
 		first = false;
+		ThroughAirBetween(origin, direction, hit.Distance, gathered, carried);
 
 		if (max(surface.Emission.r, max(surface.Emission.g, surface.Emission.b)) > 0.0) {
 			float weight = 1.0;

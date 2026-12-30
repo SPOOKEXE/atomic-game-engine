@@ -46,6 +46,8 @@ layout(set = 1, binding = 0) uniform Frame {
 	// xyz: where the camera is. w: how many pixels high a metre is where `w` is one, or 0
 	// for a picture whose particles may be smaller than a pixel.
 	vec4 Eye;
+	// xyz: the way up at the camera.
+	vec4 WorldUp;
 } frame;
 
 layout(location = 0) out vec2 outTexCoord;
@@ -103,7 +105,7 @@ void main() {
 	// World up rather than the camera's up when asked, so a column of smoke does
 	// not roll when the camera does.
 	int orientation = int(frame.Options.z + 0.5);
-	vec3 up = orientation == 1 ? vec3(0.0, 1.0, 0.0) : frame.CameraUp.xyz;
+	vec3 up = orientation == 1 ? frame.WorldUp.xyz : frame.CameraUp.xyz;
 	vec3 right = normalize(cross(up, frame.CameraForward.xyz));
 	vec3 quadUp = cross(frame.CameraForward.xyz, right);
 	if (orientation >= 2) {

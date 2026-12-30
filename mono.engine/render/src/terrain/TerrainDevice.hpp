@@ -67,6 +67,8 @@ namespace engine::render {
 		std::array<TerrainRuleRow, scene::MAXIMUM_TERRAIN_LAYERS> Rows{};
 		// xyz: the anchor in the view's own metres, where the map of crowns lies.
 		glm::vec4 Eye{0.0f};
+		// xyz the way up at the anchor, w metres from it to the middle of the body, zero on flat ground.
+		glm::vec4 Round{0.0f};
 	};
 	struct TerrainColoursUniforms {
 		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Rows{};
@@ -102,8 +104,13 @@ namespace engine::render {
 	// The layer rules for whoever covers ground from an anchor of its own.
 	//
 	// @param anchor Metres from the world's zero.
-	TerrainRulesUniforms
-	TerrainRulesFor(std::span<const scene::TerrainLayer> layers, const std::array<double, 3> &anchor);
+	// @param round The bodies of the ground, or null for flat ground. Heights are over the one
+	//        nearest to the anchor.
+	TerrainRulesUniforms TerrainRulesFor(
+		std::span<const scene::TerrainLayer> layers,
+		const std::array<double, 3> &anchor,
+		const scene::RoundGround *round = nullptr
+	);
 
 	// The colours and the maps' places from the same anchor. An index without a layer
 	// has what the one before it has, and bare ground what the lowest has.

@@ -81,7 +81,7 @@ layout(set = 2, binding = 13) uniform sampler2D reservedMap13;
 layout(set = 2, binding = 14) uniform sampler2D reservedMap14;
 layout(set = 2, binding = 15) uniform sampler2D reservedMap15;
 layout(set = 3, binding = 1) uniform ReservedLights { vec4 Unread; } reservedLights;
-layout(set = 3, binding = 2) uniform ReservedBeams { vec4 Unread; } reservedBeams;
+#include "engine-place-beams.glsl"
 #define CROWN_ROWS_BINDING 16
 #include "crown-sky.glsl"
 
@@ -147,10 +147,11 @@ void main() {
 	float rim = 1.0 - abs(dot(normal, facing));
 	float edge = smoothstep(0.62, 0.92, rim);
 
-	float sky = max(normal.y, 0.0) * CrownSky(inWorldPosition);
+	float sky = FacesUp(normal, inWorldPosition) * CrownSky(inWorldPosition);
 	vec3 lit = albedo *
-		(lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * sky + lighting.Direct.rgb * banded);
+		(lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * SkyOverPlace(inWorldPosition) * sky +
+		 lighting.Direct.rgb * SunThroughAir(inWorldPosition) * banded);
 	vec3 colour = mix(lit, albedo, edge);
-	vec3 fogged = mix(colour, lighting.FogColour.rgb, FogFactor());
+	vec3 fogged = ThroughAir(mix(colour, lighting.FogColour.rgb, FogFactor()), inWorldPosition);
 	outColour = vec4(ContentGrade(fogged, CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), ContentEffectOf(inAppearance), lighting.Mirror.y), alpha);
 }

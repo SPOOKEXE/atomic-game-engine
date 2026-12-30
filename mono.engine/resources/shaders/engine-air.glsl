@@ -15,7 +15,7 @@
 #define ENGINE_AIR_GLSL
 
 #ifndef AIR_TABLE
-#define AIR_TABLE(row) ((row) < 24 ? beams.Light[(row) >> 2][(row) & 3] : beams.Back[((row) - 24) >> 2][(row) & 3])
+#define AIR_TABLE(row) ((row) < 24 ? beams.Light[((row) >> 2) % 6][(row) & 3] : beams.Back[((row) >> 2) % 6][(row) & 3])
 #endif
 
 // One over the metres in which each part thins out to a third: gas, haze, and the two whose
@@ -31,7 +31,8 @@
 #define AIR_OZONE AIR_HEAD(6)
 // xyz the way to the sun.
 #define AIR_SUN AIR_HEAD(7)
-// rgb the light of the sun before the air.
+// rgb the light of the sun before the air, w in how many steps what is drawn adds the air before it
+// by itself, zero where the sky's pass does that after it.
 #define AIR_LIGHT AIR_HEAD(8)
 // rgb what ground that nobody draws gives back of the sun, w one where a pass of the sky has a picture
 // of what lies past the air.
@@ -135,16 +136,14 @@ AirBetween AirMarch(vec3 up, float altitude, vec3 way, float far, int steps) {
 	if (radius <= 0.0) return air;
 	altitude = max(altitude, 1.0);
 	float out_ = radius + altitude, level = dot(up, way), ahead = out_ * level;
-	// Metres squared the start lies outside a ball, and what is left of one beside the ray. Each is
-	// worked out in the way that keeps its digits, near the ball and far from it.
-	vec3 side = cross(up, way);
-	float aside = out_ * out_ * dot(side, side);
-	float over = altitude * (2.0 * radius + altitude);
-	float into = altitude < radius ? ahead * ahead - over : radius * radius - aside;
-	if (far >= AIR_ENDLESS && level < 0.0 && into > 0.0) {
-		air.Lands = true;
-		air.Ground = far = over / (-ahead + sqrt(into));
+	if (far >= AIR_ENDLESS) {
+		float ground = BallAlong(up, radius, altitude, way);
+		air.Lands = ground >= 0.0;
+		if (air.Lands) air.Ground = far = ground;
 	}
+	// Metres squared the start lies outside the body, and the ray goes by the middle.
+	vec3 side = cross(up, way);
+	float over = altitude * (2.0 * radius + altitude), aside = out_ * out_ * dot(side, side);
 	if (top <= 0.0) return air;
 	float edge = radius + top, span = edge * edge - aside;
 	float begins = 0.0;
@@ -195,6 +194,16 @@ AirBetween AirMarch(vec3 up, float altitude, vec3 way, float far, int steps) {
 		last = next;
 	}
 	return air;
+}
+
+// `lit` at a place as the eye sees it through the air. The same where the sky's pass does that.
+vec3 ThroughAir(vec3 lit, vec3 world) {
+	int steps = int(AIR_LIGHT.w);
+	if (steps == 0) return lit;
+	vec3 way = world - PLACE_EYE.xyz;
+	float far = max(length(way), 1e-4);
+	AirBetween air = AirMarch(PLACE_BODY.xyz, PLACE_EYE.w, way / far, far, steps);
+	return lit * air.Through + air.Light * AIR_LIGHT.rgb;
 }
 
 #endif

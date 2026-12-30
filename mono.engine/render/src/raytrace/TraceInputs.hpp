@@ -6,6 +6,7 @@
 
 #include "RayScene.hpp"
 #include "RendererAccess.hpp"
+#include "sky/AirModel.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <glm/vec4.hpp>
@@ -26,6 +27,7 @@ namespace engine::render {
 		glm::vec4 Values{0.0f};
 		// Probes along each way of their grid and tiles in a row, or a last of 0 for a camera.
 		glm::uvec4 Probes{0u};
+		PlaceRows Place;
 	};
 
 	// The size of a buffer of sky shares, which `ray-environment.glsl` lays out.

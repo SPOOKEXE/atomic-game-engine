@@ -25,9 +25,9 @@ void ShowPlant(vec3 world, vec3 albedo, vec3 normal, float roughness, float open
 		fresnel * (through > 0.0
 			? LeavesMirror(dot(normal, toEye), dot(normal, toSun)) * pass.Direct.rgb
 			: SunHighlight(normal, toEye, toSun, roughness, pass.Direct.rgb));
-	direct *= min(PictureSun(world, normal), 1.0 - shaded) * WeatherShadowFactor(world);
-	float sky = max(normal.y, 0.0) * (through > 0.0 ? CrownSkyOnLeaf(world, open) : CrownSky(world));
-	vec3 lit = albedo * (pass.Ambient.rgb + pass.OutdoorAmbient.rgb * sky) * open + direct +
+	direct *= min(PictureSun(world, normal), 1.0 - shaded) * WeatherShadowFactor(world) * SunThroughAir(world);
+	float sky = FacesUp(normal, world) * (through > 0.0 ? CrownSkyOnLeaf(world, open) : CrownSky(world));
+	vec3 lit = albedo * (pass.Ambient.rgb + pass.OutdoorAmbient.rgb * SkyOverPlace(world) * sky) * open + direct +
 		PictureLamps(world, normal, toEye, albedo, vec3(0.02), roughness, 0.0, through > 0.0 ? 1.0 : 0.0);
-	outColour = vec4(mix(lit, pass.FogColour.rgb, PictureFog(away)), 1.0);
+	outColour = vec4(ThroughAir(mix(lit, pass.FogColour.rgb, PictureFog(away)), world), 1.0);
 }

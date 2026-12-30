@@ -53,6 +53,7 @@
 #include "scatter/CoatDraws.hpp"
 #include "scatter/ScatterPoints.hpp"
 #include "scatter/ScatterShapes.hpp"
+#include "sky/AirModel.hpp"
 #include "weather/GpuParticleFieldUniforms.hpp"
 #include "weather/WeatherGpu.hpp"
 #include "weather/WeatherTemporal.hpp"
@@ -116,7 +117,6 @@ namespace engine::render {
 	class ImpostorLibrary;
 	class PartImpostors;
 	struct ShaderModule;
-	struct PlaceRows;
 	struct RayTraceState;
 	class StartupCompilation;
 	struct WormholeResources;
@@ -3958,6 +3958,13 @@ namespace engine::render {
 		// What every pass pushes. Only the sun cascade fields are written; the
 		// portal fields hold the round body under the eye and its air.
 		BeamUniforms Beams;
+		// The same rows by themselves, for passes that do not bind that block. They are those of the
+		// picture being drawn: the view's, or a mirror's.
+		PlaceRows Place;
+		void UsePlace(const PlaceRows &rows) {
+			Place = rows;
+			PutPlace(Beams, rows);
+		}
 
 		// --- the surface target ----------------------------------------------
 		//
