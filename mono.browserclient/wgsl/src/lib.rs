@@ -20,7 +20,8 @@ pub fn translate(words: &[u8]) -> Result<String, String> {
         block_ctx_dump_prefix: None,
         ..Default::default()
     };
-    let module = spv::parse_u8_slice(words, &options).map_err(|error| format!("reading: {error}"))?;
+    let mut module = spv::parse_u8_slice(words, &options).map_err(|error| format!("reading: {error}"))?;
+    count_layers(&mut module);
     let info = Validator::new(ValidationFlags::all(), Capabilities::all())
         .validate(&module)
         .map_err(|error| format!("checking: {}", chain(&error)))?;
@@ -30,6 +31,36 @@ pub fn translate(words: &[u8]) -> Result<String, String> {
     // refuses it.
     let text = text.replace("340282350000000000000000000000000000000f", "0x1.fffffep+127f");
     Ok(meetings(&module) + &text)
+}
+
+/// Turns the count of samples of an image that has layers and no samples into the count of its
+/// layers. SPIR-V has no word for that count alone, so the engine writes the other one.
+fn count_layers(module: &mut naga::Module) {
+    let (types, globals) = (&module.types, &module.global_variables);
+    let entries = module.entry_points.iter_mut().map(|entry| &mut entry.function);
+    for function in module.functions.iter_mut().map(|(_, function)| function).chain(entries) {
+        let layered: Vec<_> = function
+            .expressions
+            .iter()
+            .filter(|(_, expression)| {
+                let naga::Expression::ImageQuery { image, query: naga::ImageQuery::NumSamples } = expression else {
+                    return false;
+                };
+                let of = match function.expressions[*image] {
+                    naga::Expression::GlobalVariable(global) => globals[global].ty,
+                    naga::Expression::FunctionArgument(index) => function.arguments[index as usize].ty,
+                    _ => return false,
+                };
+                matches!(types[of].inner, naga::TypeInner::Image { arrayed: true, class, .. } if !class.is_multisampled())
+            })
+            .map(|(handle, _)| handle)
+            .collect();
+        for handle in layered {
+            if let naga::Expression::ImageQuery { query, .. } = &mut function.expressions[handle] {
+                *query = naga::ImageQuery::NumLayers;
+            }
+        }
+    }
 }
 
 type Bindings = BTreeSet<(u32, u32)>;

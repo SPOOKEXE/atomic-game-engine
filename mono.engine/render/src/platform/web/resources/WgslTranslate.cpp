@@ -20,6 +20,7 @@ namespace engine::render {
 			OP_TYPE_FLOAT = 22,
 			OP_TYPE_VECTOR = 23,
 			OP_TYPE_MATRIX = 24,
+			OP_TYPE_IMAGE = 25,
 			OP_TYPE_SAMPLER = 26,
 			OP_TYPE_POINTER = 32,
 			OP_CONSTANT = 43,
@@ -29,6 +30,9 @@ namespace engine::render {
 			OP_MEMBER_DECORATE = 72,
 			OP_COMPOSITE_CONSTRUCT = 80,
 			OP_COMPOSITE_EXTRACT = 81,
+			OP_IMAGE_QUERY_SIZE_LOD = 103,
+			OP_IMAGE_QUERY_SIZE = 104,
+			OP_IMAGE_QUERY_SAMPLES = 107,
 			OP_BITCAST = 124,
 			OP_IADD = 128,
 			OP_FSUB = 131,
@@ -76,6 +80,8 @@ namespace engine::render {
 			std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> Matrices;
 			// The type of each value that is a number.
 			std::unordered_map<uint32_t, uint32_t> Types;
+			// Image types with layers, and the values of one.
+			std::unordered_set<uint32_t> Layered;
 			uint32_t Unsigned = 0;
 			bool Multiplies = false;
 
@@ -93,8 +99,12 @@ namespace engine::render {
 						Vectors[{line[2], line[3]}] = line[1];
 					} else if (kind == OP_TYPE_MATRIX) {
 						Matrices[line[1]] = {line[2], line[3]};
+					} else if (kind == OP_TYPE_IMAGE) {
+						if (line[5] == 1) Layered.insert(line[1]);
 					} else if (line.size() > 2 && Numbers.contains(line[1])) {
 						Types.emplace(line[2], line[1]);
+					} else if (line.size() > 2 && Layered.contains(line[1])) {
+						Layered.insert(line[2]);
 					}
 					Multiplies = Multiplies || kind == OP_UMUL_EXTENDED;
 				});
@@ -179,9 +189,30 @@ namespace engine::render {
 			// The naga reader looks up the types an image is addressed with and expects to find them.
 			void CompleteVectors(uint32_t scalar) {
 				for (const uint32_t count : {2u, 3u}) {
-					if (Known.Vectors.contains({scalar, count})) continue;
-					Put(OP_TYPE_VECTOR, {Fresh(), scalar, count});
+					const auto [vector, missing] = Known.Vectors.try_emplace({scalar, count});
+					if (!missing) continue;
+					vector->second = Fresh();
+					Put(OP_TYPE_VECTOR, {vector->second, scalar, count});
 				}
+			}
+
+			// The size of an image with layers, whose layers WGSL asks for by themselves. SPIR-V has
+			// no word for that. The count of samples, which such an image has none of, stands for it
+			// until `mono.browserclient/wgsl` has read the module.
+			bool Measure(uint32_t kind, Line line) {
+				const auto type = Known.Numbers.find(line[1]);
+				if (!Known.Layered.contains(line[3]) || type == Known.Numbers.end() ||
+					type->second.second != 3)
+					return false;
+				const uint32_t scalar = type->second.first, size = Fresh(), layers = Fresh();
+				const uint32_t pair = Known.Vectors.at({scalar, 2});
+				if (kind == OP_IMAGE_QUERY_SIZE_LOD)
+					Put(kind, {pair, size, line[3], line[4]});
+				else
+					Put(kind, {pair, size, line[3]});
+				Put(OP_IMAGE_QUERY_SAMPLES, {scalar, layers, line[3]});
+				Put(OP_COMPOSITE_CONSTRUCT, {line[1], line[2], size, layers});
+				return true;
 			}
 
 			void Take(uint32_t kind, Line line) {
@@ -226,6 +257,10 @@ namespace engine::render {
 					// form of this one wrongly.
 					Put(OP_SREM, {line[1], line[2], line[3], line[4]});
 					return;
+				case OP_IMAGE_QUERY_SIZE_LOD:
+				case OP_IMAGE_QUERY_SIZE:
+					if (Measure(kind, line)) return;
+					break;
 				case OP_BIT_COUNT:
 					if (Known.TypeOf(line[3]) == line[1] || Known.TypeOf(line[3]) == 0) break;
 					Put(OP_BIT_COUNT, {Known.TypeOf(line[3]), Out[BOUND], line[3]});
