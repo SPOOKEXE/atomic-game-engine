@@ -104,7 +104,7 @@ end
 -- Makes the map, closed. `Go` is called with a body and a place, and `Sun` says which way the light comes from.
 function PlanetMap.new(ground: Terrain, rows: { Row }, sun: () -> Vector3, go: (TerrainPlanet, Place) -> ())
 	local map = { Open = false }
-	local screen = make("ScreenGui", nil, { Name = "PlanetMap", Enabled = false, DisplayOrder = 20, IgnoreGuiInset = true })
+	local screen = make("ScreenGui", nil, { Name = "PlanetMap", ResetOnSpawn = false, Enabled = false, DisplayOrder = 20, IgnoreGuiInset = true })
 	local back = make("Frame", screen, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = BLACK, Active = true })
 	local list = make("Frame", back, { Size = UDim2.new(0, SIDE, 1, 0) })
 	make("Frame", back, { Position = UDim2.fromOffset(SIDE, 0), Size = UDim2.new(0, 1, 1, 0), BackgroundColor3 = LINE })

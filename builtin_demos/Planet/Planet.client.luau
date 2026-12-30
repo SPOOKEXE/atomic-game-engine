@@ -195,10 +195,19 @@ local function flyFree()
 	free:Begin()
 end
 
+-- What the last key could not do, and when it was pressed.
+local refused, refusedAt = "", -math.huge
+
 local function stand()
 	local eye = camera.CFrame.Position
 	local body = free:Nearest(eye)
 	local latitude, longitude, way = degreesOn(body, eye)
+	local high = body.Relief * 2.4
+	local found = ground:FindGround(body:PointAt(latitude, longitude, high), way * -2 * high)
+	if found == nil or (body.HasSea and body:GetAltitudeAt(found) < body.SeaLevel - 1) then
+		refused, refusedAt = if found == nil then "no ground there yet" else "the sea is too deep to stand in", os.clock()
+		return
+	end
 	local look = camera.CFrame.LookVector
 	local pole = Vector3.yAxis - way * way.Y
 	local north = if pole.Magnitude > 1e-3 then pole.Unit else (Vector3.zAxis - way * way.Z).Unit
@@ -366,7 +375,7 @@ local function tell(delta: number)
 	local biome = if body == aurelia and altitude < 100000 then PlanetBiomes.NameAt(aurelia, eye) else ""
 	local wish = if mode == "Free" then ` of {metres(free.Wish)}/s` else "/s"
 	reading.Text = `{body.Name}   {metres(over)} over the ground   {metres(speed)}{wish}   {where}   {biome}   {camera.GroundChunks} chunks, {camera.GroundChunksWaiting} to come   {string.format("%.1f ms, worst %.1f", since / frames * 1000, worst * 1000)}\n`
-		.. `Tab map   WASDEQ fly   wheel speed   right mouse look   F fly from space   Space stop   1 to 8 sides   B biomes   0 on foot   [{mode}{if held then ", stopped" else ""}]`
+		.. `Tab map   WASDEQ fly   wheel speed   right mouse look   F fly from space   Space stop   1 to 8 sides   B biomes   0 on foot   [{mode}{if held then ", stopped" else ""}]{if os.clock() - refusedAt < 4 then `   {refused}` else ""}`
 	since, frames, worst = 0, 0, 0
 	used = if body == aurelia then PlanetBiomes.ShadeAt(aurelia, eye, over) else 0
 end
@@ -375,6 +384,7 @@ if script:GetAttribute("Labels") ~= false then
 	task.spawn(function()
 		local screen = Instance.new("ScreenGui")
 		screen.Name = "PlanetReadings"
+		screen.ResetOnSpawn = false
 		screen.Parent = assert(Players.LocalPlayer:WaitForChild("PlayerGui", 10))
 		reading.Parent = screen
 	end)
