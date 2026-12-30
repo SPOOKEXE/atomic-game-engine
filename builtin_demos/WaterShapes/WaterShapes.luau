@@ -9,7 +9,7 @@
 -- A crate drops on the block and into the pool every few seconds. The client script has the views.
 
 -- The view it opens with, by its name in the client script.
-local VIEW: string = script:GetAttribute("View") or "All"
+local VIEW = (script:GetAttribute("View") or "All") :: string
 
 local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
