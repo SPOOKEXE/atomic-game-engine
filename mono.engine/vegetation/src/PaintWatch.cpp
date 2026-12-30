@@ -2,6 +2,7 @@
 
 #include "Seeds.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/CollisionShapes.hpp>
@@ -75,6 +76,7 @@ namespace engine::vegetation {
 
 	void PaintWatch::ReadPaint(ecs::Store &store, const core::Name &mask, std::vector<core::AABB> &out) {
 		ENGINE_PROFILE("vegetation.read-paint");
+		ENGINE_DELTA("vegetation.paint.read");
 		std::set<uint64_t> painted;
 		for (const ecs::Entity entity : scene::PaintedSurfaces(store, mask)) {
 			const auto *masks = store.Get<scene::SurfaceMasks>(entity);

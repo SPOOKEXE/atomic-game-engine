@@ -7,6 +7,7 @@
 
 #include "LayerStream.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 
@@ -74,6 +75,7 @@ namespace engine::vegetation {
 			}))
 			return;
 		ENGINE_PROFILE("vegetation.survey-far");
+		ENGINE_DELTA("vegetation.far.tiles.survey");
 		RingReach = reach;
 		RingSeen.assign(viewers.begin(), viewers.end());
 		RingDue = true;
@@ -317,6 +319,7 @@ namespace engine::vegetation {
 	void LayerStream::FillGroves(ecs::Store &store, FieldPool &pool, size_t room) {
 		if (!GrovesStale && !(GrovesShort && pool.Fields < room)) return;
 		ENGINE_PROFILE("vegetation.fields-far");
+		ENGINE_DELTA("vegetation.far.fields.build");
 		std::map<ChunkKey, std::vector<TilePlace>> held;
 		std::vector<ChunkKey> order;
 		for (const TilePlace &place : TileOrder) {

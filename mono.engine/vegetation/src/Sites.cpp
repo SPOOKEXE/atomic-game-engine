@@ -2,6 +2,7 @@
 
 #include "Seeds.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/SurfaceMasks.hpp>
@@ -423,6 +424,7 @@ namespace engine::vegetation {
 		SharedSites *shared
 	) {
 		ENGINE_PROFILE("vegetation.sites-painted");
+		ENGINE_DELTA("vegetation.sites.painted.find");
 		return EachStratum(
 			area,
 			demands,
@@ -467,6 +469,7 @@ namespace engine::vegetation {
 		bool coarse
 	) {
 		ENGINE_PROFILE("vegetation.sites-generated");
+		ENGINE_DELTA("vegetation.sites.generated.find");
 		Ground height(generated, zero, coarse);
 		if (!height.Exists()) return {};
 		return EachStratum(

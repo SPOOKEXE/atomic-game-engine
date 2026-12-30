@@ -6,6 +6,7 @@
 #include "Seeds.hpp"
 #include "StreamState.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
@@ -835,6 +836,7 @@ namespace engine::vegetation {
 		std::span<const Vector3> farAhead
 	) {
 		ENGINE_PROFILE("vegetation.survey");
+		ENGINE_DELTA("vegetation.chunks.survey");
 		Unsurveyed = false;
 		Dirty = true;
 		LookFrom(bodies, viewers);
@@ -927,6 +929,7 @@ namespace engine::vegetation {
 		uint64_t tick, VegetationRole role, std::span<const Vector3> bodies, std::span<const Vector3> viewers
 	) {
 		ENGINE_PROFILE("vegetation.survey-near");
+		ENGINE_DELTA("vegetation.chunks.near.survey");
 		LookFrom(bodies, viewers);
 		const std::span<ChunkPlace> near = std::span(Order).first(Close);
 		for (ChunkPlace &place : near) {
@@ -969,6 +972,7 @@ namespace engine::vegetation {
 		ecs::Store &store, FieldPool &pool, VegetationRole role, const VegetationBudget &budget
 	) {
 		ENGINE_PROFILE("vegetation.work");
+		ENGINE_DELTA("vegetation.chunks.work");
 		const uint64_t tick = store.Time().Tick;
 		// Woody plants by the tick their trunks are due, so none is waited for along with
 		// another that has time. Those no body is near share the last.
@@ -1316,6 +1320,7 @@ namespace engine::vegetation {
 		const uint64_t tick = store.Time().Tick;
 		bool held = false;
 		ENGINE_PROFILE("vegetation.fields");
+		ENGINE_DELTA("vegetation.fields.build");
 		const auto due = [&](const Region &region) {
 			return region.Stale || (region.Refused && pool.Fields < room);
 		};
@@ -1424,6 +1429,7 @@ namespace engine::vegetation {
 		};
 		if (std::ranges::any_of(Timed, late)) {
 			ENGINE_PROFILE("vegetation.wait");
+			ENGINE_DELTA("vegetation.chunks.wait");
 			for (const std::unique_ptr<Batch> &batch : Timed)
 				if (late(batch)) batch->Scope.Join();
 		}
@@ -1444,6 +1450,7 @@ namespace engine::vegetation {
 	}
 
 	void LayerStream::PublishBatch(ecs::Store &store, FieldPool &pool, Batch &batch) {
+		ENGINE_DELTA("vegetation.chunks.publish");
 		Dirty = true;
 		for (PlaceJob &job : batch.Places)
 			PublishPlaced(job);
