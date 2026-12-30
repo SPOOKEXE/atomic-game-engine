@@ -1295,8 +1295,9 @@ namespace engine::render {
 		// The graph cull only changes what the view draws. Shadows still fit the
 		// whole world so an off-screen caster cannot disappear from the map.
 		const core::Vector3 sun{State->Sun.x, State->Sun.y, State->Sun.z};
-		Prepared.LightViewProjection =
-			graph::FitDirectionalLight(Prepared.DirectionalShadowBounds, sun, SHADOW_RESOLUTION);
+		Prepared.LightViewProjection = graph::FitDirectionalLight(
+			Prepared.DirectionalShadowBounds, sun, SHADOW_RESOLUTION, graph::DIRECTIONAL_SHADOW_SIZES
+		);
 		Prepared.FarLightViewProjection = Prepared.LightViewProjection;
 		Prepared.SunCascade = false;
 		Prepared.SunMiddle = false;
@@ -1365,7 +1366,8 @@ namespace engine::render {
 		core::AABB far = parts;
 		FitFoliageShadow(far, Prepared.FarPlace);
 		FitTerrainShadow(far, Prepared.FarPlace);
-		Prepared.FarLightViewProjection = graph::FitDirectionalLight(far, sun, SHADOW_RESOLUTION);
+		Prepared.FarLightViewProjection =
+			graph::FitDirectionalLight(far, sun, SHADOW_RESOLUTION, graph::DIRECTIONAL_SHADOW_SIZES);
 	}
 
 	bool ViewPreparation::IsCaptured() const {

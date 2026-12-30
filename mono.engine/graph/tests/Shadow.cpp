@@ -358,6 +358,46 @@ TEST_CASE("a spread-out world keeps fine shadow texels around the eye", "[graph]
 	CHECK(stepped == light);
 }
 
+TEST_CASE("a thing that falls off a world leaves the raster of the sun's map alone", "[graph][shadow]") {
+	// A character that stood on the edge of a field of balls and stepped off it made the
+	// shadow of each ball flicker: every frame of the fall fitted a wider map, and in each
+	// the edge of a shadow fell on other texels.
+	const AABB field{Vector3{-128.0f, -1.0f, -128.0f}, Vector3{128.0f, 6.0f, 128.0f}};
+	const Vector3 direction{-0.45f, -0.8f, -0.4f};
+	const auto rasters = [&](uint32_t sizes) {
+		size_t count = 0;
+		float width = 0.0f;
+		glm::vec2 phase{0.0f};
+		for (int frame = 0; frame < 120; ++frame) {
+			const float seconds = float(frame) / 60.0f;
+			const Vector3 falling{seconds * 8.0f, 4.0f - 30.0f * seconds * seconds, 136.0f};
+			const AABB world = field.Union(AABB::FromCentre(falling, Vector3{1.0f, 2.5f, 1.0f}));
+			const glm::mat4 light = FitDirectionalLight(world, direction, 2048, sizes);
+			for (const Vector3 &corner : {world.Minimum, world.Maximum}) {
+				const glm::vec3 clip = Project(light, corner);
+				CHECK(std::max({std::abs(clip.x), std::abs(clip.y), std::abs(clip.z - 0.5f) * 2.0f}) <= 1.0f);
+			}
+			// Where in its texel a fixed point of the world lies. A twentieth of a texel is
+			// far below what a shadow's soft edge shows.
+			const glm::vec2 texel = glm::vec2(Project(light, Vector3{10.0f, 0.0f, 20.0f})) * 1024.0f;
+			const glm::vec2 moved = texel - phase - glm::round(texel - phase);
+			if (TexelWidth(light) != Approx(width).epsilon(1e-5) || glm::length(moved) > 0.05f) ++count;
+			width = TexelWidth(light);
+			phase = texel;
+		}
+		return count;
+	};
+	CHECK(rasters(0) > 40);
+	CHECK(rasters(engine::graph::DIRECTIONAL_SHADOW_SIZES) <= 5);
+
+	// What that costs a map: the texels of the size above it at worst.
+	const float exact = TexelWidth(FitDirectionalLight(field, direction, 2048));
+	const float stepped =
+		TexelWidth(FitDirectionalLight(field, direction, 2048, engine::graph::DIRECTIONAL_SHADOW_SIZES));
+	CHECK(stepped >= exact * 0.999f);
+	CHECK(stepped < exact * 1.1f);
+}
+
 TEST_CASE("a small world keeps its whole-world shadow fit", "[graph][shadow]") {
 	const AABB world = AABB::FromCentre(Vector3::Zero, Vector3{30.0f, 2.0f, 30.0f});
 	const AABB domain = engine::graph::DirectionalShadowDomain(world, Vector3{200.0f, 0.0f, 0.0f});

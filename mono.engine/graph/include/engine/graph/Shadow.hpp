@@ -56,9 +56,19 @@ namespace engine::graph {
 	//                  light-space centre and quantises its radius so movement
 	//                  below one texel cannot make the map crawl. Zero keeps an
 	//                  exact fit for callers that do not own a raster target.
+	// @param sizes     How many sizes the map has between one radius and twice that. Zero
+	//                  has one for each texel, which suits bounds of a fixed size. For
+	//                  bounds that things move in, see `DIRECTIONAL_SHADOW_SIZES`.
 	// @return `Projection * View` for the light.
-	glm::mat4
-	FitDirectionalLight(const core::AABB &bounds, const core::Vector3 &direction, uint32_t texels = 0);
+	glm::mat4 FitDirectionalLight(
+		const core::AABB &bounds, const core::Vector3 &direction, uint32_t texels = 0, uint32_t sizes = 0
+	);
+
+	// The sizes a map of a whole world has. Another size is another raster, and with it the
+	// edge of every shadow lies elsewhere. One thing that walks along the edge of a world, or
+	// falls off it, would change a map with a size for each texel in every frame. With these
+	// the texels are 9 % wider at most, and the map changes a few times in such a fall.
+	constexpr uint32_t DIRECTIONAL_SHADOW_SIZES = 8;
 
 	// How far from the eye a focused directional shadow map reaches, in studs.
 	// `FitDirectionalLight` over the matching domain is a map `2 * reach` wide,

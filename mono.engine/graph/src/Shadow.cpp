@@ -149,7 +149,9 @@ namespace engine::graph {
 		return visible.size();
 	}
 
-	glm::mat4 FitDirectionalLight(const core::AABB &bounds, const core::Vector3 &direction, uint32_t texels) {
+	glm::mat4 FitDirectionalLight(
+		const core::AABB &bounds, const core::Vector3 &direction, uint32_t texels, uint32_t sizes
+	) {
 		const float length = direction.Magnitude();
 		if (length <= 0.0f) {
 			// The identity shadows nothing, which is the conservative answer: a
@@ -177,11 +179,12 @@ namespace engine::graph {
 
 		if (texels != 0) {
 			// A per-frame exact fit turns a moving eye rig into a moving raster
-			// grid. Round the radius in light-map-sized steps, then pad it for the
-			// half-texel centre snap below so no corner is clipped at a grid edge.
+			// grid. Round the radius up to one of a few sizes, or in light-map-sized steps,
+			// then pad it for the half-texel centre snap below so no corner is clipped at a
+			// grid edge.
 			const float texelCount = static_cast<float>(texels);
 			const float logRadius = std::log2(radius);
-			const float radiusStep = 2.0f / texelCount;
+			const float radiusStep = sizes != 0 ? 1.0f / static_cast<float>(sizes) : 2.0f / texelCount;
 			radius = std::exp2(std::ceil(logRadius / radiusStep) * radiusStep);
 			radius /= 1.0f - std::sqrt(0.5f) * 2.0f / texelCount;
 
