@@ -1,4 +1,5 @@
 #include <engine/core/Clock.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -14,6 +15,44 @@
 #include <utility>
 
 namespace engine::ecs {
+
+	namespace {
+		// What the delta profiler says of the systems of one run.
+		//
+		// A system is an update when it wrote to the store, or took long enough that it
+		// did not just look and return. One that takes that long and writes nothing, in
+		// tick after tick, is what the profiler is for.
+		class SystemUpdates {
+		  public:
+			explicit SystemUpdates(const Store &store)
+				: Watched(store), Counting(core::DeltaProfile::IsEnabled()), Seen(Counting ? Writes() : 0) {}
+
+			void Ran(std::string_view system, uint64_t nanoseconds) {
+				if (!Counting) return;
+				const uint64_t writes = Writes();
+				const bool wrote = writes != std::exchange(Seen, writes);
+				if (wrote || nanoseconds >= A_LOOK_NANOSECONDS)
+					core::DeltaProfile::Record("system", system, 1, wrote ? 1 : 0);
+			}
+
+		  private:
+			static constexpr uint64_t A_LOOK_NANOSECONDS = 20'000;
+
+			// Moves with every write the store can see. A pointer that escaped may write
+			// unseen, so a system can do more than this says and never less.
+			uint64_t Writes() const {
+				uint64_t sum = Watched.LayoutRevision() + Watched.ChangeVersion();
+				const auto count = static_cast<uint32_t>(Components::Count());
+				for (uint32_t index = 0; index < count; index++)
+					sum += Watched.ComponentMutationVersion(ComponentId{index});
+				return sum;
+			}
+
+			const Store &Watched;
+			bool Counting;
+			uint64_t Seen;
+		};
+	}
 
 	enum class Scheduler::Execution : uint8_t { Serial, ParallelReadOnly };
 
@@ -627,6 +666,7 @@ namespace engine::ecs {
 			EnsureSchedule(state.get());
 			runningSchedule = state->Compiled;
 		}
+		SystemUpdates updates(store);
 
 		for (uint8_t index = static_cast<uint8_t>(first);
 			 index <= static_cast<uint8_t>(last) && index < static_cast<uint8_t>(Phase::Count);
@@ -686,6 +726,7 @@ namespace engine::ecs {
 							label = state->Systems[wave.Systems[task]].Name;
 							category = state->Systems[wave.Systems[task]].Category;
 						}
+						updates.Ran(label, static_cast<uint64_t>(milliseconds[task] * 1e6f));
 						RecordTiming(state.get(), wave.Systems[task], milliseconds[task]);
 						core::FrameGraph::ReportNamed("parallel system", label, category, milliseconds[task]);
 					}
@@ -723,6 +764,7 @@ namespace engine::ecs {
 					const uint64_t finished = core::Clock::Nanoseconds();
 					const auto milliseconds =
 						static_cast<float>(static_cast<double>(finished - started) / 1'000'000.0);
+					updates.Ran(label, finished - started);
 					invocation->Finish(systemIndex, milliseconds);
 				}
 			}

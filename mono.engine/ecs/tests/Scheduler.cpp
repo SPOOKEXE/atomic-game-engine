@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
@@ -1147,6 +1148,56 @@ TEST_CASE("parallel self replacement keeps the running callable alive", "[schedu
 	CHECK_FALSE(destroyedDuringCall.load());
 	CHECK(scheduler.SystemRevision("self-0") == 2);
 	CHECK(scheduler.SystemRevision("self-1") == 2);
+}
+
+TEST_CASE("the delta profiler tells systems that write from those that only work", "[ecs][scheduler]") {
+	using engine::core::DeltaProfile;
+	struct Moved {
+		int Value = 0;
+	};
+	Store store("updates");
+	store.Observe<Moved>();
+	const Entity entity = store.Create();
+	store.Set(entity, Moved{});
+	store.ClearChanges();
+
+	Scheduler scheduler;
+	scheduler.Add("writes", Phase::Simulation, [entity](Store &world) {
+		world.GetMutable<Moved>(entity)->Value++;
+		world.GetMutable<Moved>(entity)->Value++;
+	});
+	// Waits longer than a look takes, and finds nothing to do.
+	scheduler.Add("searches", Phase::Simulation, [](Store &) {
+		const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(200);
+		while (std::chrono::steady_clock::now() < until) {}
+	});
+	DeltaProfile::SetEnabled(true);
+	DeltaProfile::Reset();
+	for (int tick = 0; tick < 3; tick++) {
+		scheduler.Tick(store, 0.1f);
+		store.ClearChanges();
+		DeltaProfile::EndFrame();
+	}
+	// A tick in which nobody writes leaves no row of its own.
+	store.ClearChanges();
+	DeltaProfile::EndFrame();
+	engine::core::DeltaSample sample;
+	DeltaProfile::Read(sample);
+	DeltaProfile::SetEnabled(false);
+
+	const auto total = [&sample](std::string_view name) {
+		for (const engine::core::DeltaSource &source : sample.Sources)
+			if (source.Name == name) return source.Total;
+		return engine::core::DeltaCount{};
+	};
+	CHECK(total("system.writes") == engine::core::DeltaCount{3, 3, 3});
+	CHECK(total("system.searches") == engine::core::DeltaCount{3, 3, 0});
+	engine::core::DeltaCount written;
+	for (const engine::core::DeltaSource &source : sample.Sources)
+		if (source.Name.starts_with("ecs.written.") && source.Name.ends_with("Moved")) written = source.Total;
+	// Two writes a tick, to one entity.
+	CHECK(written == engine::core::DeltaCount{3, 6, 3});
+	CHECK(sample.Frames.back() == engine::core::DeltaCount{});
 }
 
 TEST_CASE("scheduler registration witness tracks edits and assignment", "[ecs][scheduler]") {
