@@ -33,7 +33,7 @@ local Harrier: Kinds.Species = {
 		Paint = function(p: Vector3, out: Vector3, part: string, variant: number): Color3
 			local hen = variant == 1
 			local brown, cream = c(0.095, 0.050, 0.026), c(0.55, 0.44, 0.27)
-			local grey, black = c(0.38, 0.39, 0.41), c(0.014, 0.013, 0.014)
+			local grey, black = c(0.27, 0.28, 0.30), c(0.014, 0.013, 0.014)
 			if part == "Horn" then
 				return black
 			elseif part == "Eye" then

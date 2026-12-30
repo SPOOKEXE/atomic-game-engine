@@ -42,14 +42,13 @@ local Duck: Kinds.Species = {
 			elseif part == "Leg" then
 				return c(0.50, 0.16, 0.03)
 			elseif part == "Wing" then
-				-- The blue mirror between two white lines lies on the flank when the wing is folded.
+				-- The blue mirror lies on the flank when the wing is folded.
 				local span, plain = math.abs(p.X), if drake then c(0.20, 0.175, 0.155) else c(0.20, 0.135, 0.080)
 				local along = soft(0.17, 0.19, span) * soft(0.31, 0.29, span)
 				if out.Y < 0 then
 					return plain:Lerp(white, 0.5)
 				end
-				local colour = plain:Lerp(white, along * soft(0.018, 0.026, p.Z))
-				colour = colour:Lerp(c(0.025, 0.055, 0.42), along * soft(0.030, 0.038, p.Z) * soft(0.082, 0.074, p.Z))
+				local colour = plain:Lerp(c(0.020, 0.040, 0.26), along * soft(0.015, 0.045, p.Z))
 				return colour:Lerp(c(0.07, 0.058, 0.05), soft(0.30, 0.34, span) * 0.8)
 			elseif part == "Tail" then
 				return if drake then white:Lerp(black, soft(0.022, 0.008, math.abs(p.X)) * 0.9) else c(0.34, 0.25, 0.16)

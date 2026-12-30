@@ -44,7 +44,7 @@ local MarshDeer: Kinds.Species = {
 			elseif part == "Eye" then
 				return c(0.012, 0.008, 0.005)
 			end
-			local back = if variant == 1 then c(0.190, 0.098, 0.050) elseif variant == 2 then c(0.235, 0.130, 0.068) else c(0.27, 0.135, 0.062)
+			local back = if variant == 1 then c(0.225, 0.115, 0.058) elseif variant == 2 then c(0.285, 0.155, 0.080) else c(0.27, 0.135, 0.062)
 			local pale, dark = c(0.50, 0.42, 0.32), c(0.045, 0.032, 0.026)
 			local colour = Tones.Worn(back, p, 0.17, 0.5)
 			local trunk = soft(-0.80, -0.50, p.Z)

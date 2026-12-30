@@ -34,7 +34,7 @@ local Otter: Kinds.Species = {
 			elseif part == "Nose" then
 				return c(0.020, 0.015, 0.014)
 			end
-			local colour = Tones.Worn(c(0.120, 0.066, 0.036), p, 0.09, 0.35)
+			local colour = Tones.Worn(c(0.082, 0.045, 0.025), p, 0.09, 0.35)
 			if part == "Body" then
 				-- Pale from the lips down the throat.
 				colour = colour:Lerp(c(0.42, 0.34, 0.25), soft(-0.05, -0.55, out.Y) * soft(-0.12, -0.32, p.Z) * 0.9)
