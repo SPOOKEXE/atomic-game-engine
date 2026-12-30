@@ -1,5 +1,14 @@
 --!strict
--- Rings of orbiting, spinning parts.
+-- A cyclone of 512 blocks over a well that is as deep as its own sky.
+--
+-- The well in the floor and the frame in the air above are two mouths of one wormhole. Look down
+-- the well and you see the cyclone from above, with the well in its floor, and so on down. Glowing
+-- cubes fall through the eye of the storm, in at the well and out at the frame, and never land.
+-- The blocks, the floor and the pillars are lit by the burning blocks and by the cubes, with traced
+-- light.
+--
+-- The attribute `Stage` set to false leaves out all but the blocks, for tests and for measuring
+-- what moving 512 parts costs.
 --
 -- Written the way a Roblox script is written: `game:GetService`, `Instance.new`,
 -- properties by name, `part.Parent = workspace`, and behaviour on
@@ -27,6 +36,8 @@
 -- the scene tests cover its fixed-tick runs.
 
 local RunService = game:GetService("RunService")
+
+local STAGED = script:GetAttribute("Stage") ~= false
 
 local COUNT = 512
 local PER_RING = 64
@@ -96,6 +107,14 @@ for index = 0, COUNT - 1 do
 	-- beat. Anchoring removes `scene::Simulated` while retaining `RigidBody`, so
 	-- the dynamic queries never visit these parts.
 	part.Anchored = true
+	-- One block in eight burns, the outer ones hotter.
+	if STAGED and index % 8 == 0 then
+		local ember = Color3.fromRGB(255, 96, 24):Lerp(Color3.fromRGB(70, 190, 255), ring / rings)
+		part.Color = Color3.new(0, 0, 0)
+		part.EmissiveTint = ember
+		part.EmissiveStrength = 2.2
+		part.CastShadow = false
+	end
 	part.Parent = workspace
 
 	parts[index + 1] = part
@@ -110,7 +129,8 @@ for index = 0, COUNT - 1 do
 
 	table.insert(orbiters, {
 		Radius = INNER_RADIUS + ring * ringStep,
-		Height = range(index, 7, -5, 5),
+		-- A funnel: narrow at the foot, wide at the top.
+		Height = -5.5 + 11 * (ring / math.max(rings - 1, 1)) ^ 0.7 + range(index, 7, -1.4, 1.4),
 		-- Outer rings turn more slowly, which reads as depth without any depth
 		-- cue in the shading.
 		Speed = 0.45 / (1 + ring * 0.35),
@@ -153,5 +173,9 @@ RunService.Heartbeat:Connect(function(deltaTime: number)
 
 	workspace:BulkMoveTo(parts, placements)
 end)
+
+if STAGED then
+	(require((script :: any).CycloneStage) :: any)(script)
+end
 
 print(`rings: {COUNT} parts across {rings} ring(s), animated from script`)

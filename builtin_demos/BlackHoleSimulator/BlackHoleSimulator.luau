@@ -1,30 +1,55 @@
 --!strict
--- A self-contained gravitational-lensing scene built from ordinary scene parts.
+-- A black hole that eats a star, seen from a dock with a door to somewhere green.
 --
--- The background stars live on a fixed plane behind the hole. Two independent
--- instances compose the effect: a GravitationalLens bends the finished scene
--- round the event horizon, and a LightEmitter on the horizon adds the photon
--- ring's glow. Either one works without the other.
+-- Two independent instances compose the effect: a GravitationalLens bends the finished scene
+-- round the event horizon, the star field with it, and a LightEmitter on the
+-- horizon adds the photon ring's glow. Either one works without the other.
+--
+-- The disk is some six hundred blocks that go round as fast as their distance asks. A stream of
+-- them is pulled off a companion star, drawn longer the nearer it comes, and joins the disk. The
+-- dock, the ship and the planet are lit by the disk. The gate on the dock is a wormhole: a garden
+-- under a lamp stands behind it, and its light falls out on the deck.
 
 local RunService = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
 
 local BLACK_HOLE_RADIUS = 5.5
-local CAMERA_NEAR_PLANE = 0.01
 local DISK_INNER_RADIUS = 7.5
 local DISK_OUTER_RADIUS = 22
-local DISK_RING_COUNT = 4
-local DISK_SHARDS_PER_RING = 48
+local DISK_RING_COUNT = 10
+local DISK_SHARDS_PER_RING = 60
 local DISK_SHARD_COUNT = DISK_RING_COUNT * DISK_SHARDS_PER_RING
-local STAR_COUNT = 220
-local PHOTON_RING_COUNT = 24
-local STARFIELD_DEPTH = -44
+local STREAM_COUNT = 150
+local PHOTON_RING_COUNT = 48
+-- The star that is being eaten, and where its stream joins the disk.
+local STAR_AT = Vector3.new(-44, 9, -34)
+-- Colours change slowly, so each tick sets those of one shard in so many.
+local COLOUR_TURNS = 6
 
 -- This scene owns its exposure. Daylight would flatten the silhouette and make
 -- a missed star look like a weak lensing effect rather than missing contrast.
 Lighting.Brightness = 0
-Lighting.Ambient = Color3.fromRGB(64, 64, 80)
-Lighting.OutdoorAmbient = Color3.fromRGB(64, 64, 80)
+Lighting.Ambient = Color3.fromRGB(22, 22, 34)
+Lighting.OutdoorAmbient = Color3.fromRGB(22, 22, 34)
+
+local sky = Instance.new("SkyboxCompute")
+sky.Name = "Deep Space"
+sky.Shader = Enum.SkyboxComputeShader.Night
+sky.ZenithColor = Color3.fromRGB(4, 5, 14)
+sky.HorizonColor = Color3.fromRGB(16, 9, 34)
+sky.GroundColor = Color3.fromRGB(6, 8, 22)
+sky.Parent = Lighting
+local starField = Instance.new("StarsEffect")
+starField.Density = 0.75
+starField.Brightness = 1.3
+starField.HorizonFade = 0
+starField.Twinkle = 0.3
+starField.Parent = Lighting
+local bloom = Instance.new("BloomEffect")
+bloom.Intensity = 0.16
+bloom.Threshold = 1
+bloom.Radius = 12
+bloom.Parent = Lighting
 
 local function hashed(index: number, salt: number): number
 	local value = bit32.bxor(index * 0x9E3779B1, salt * 0x85EBCA77)
@@ -60,11 +85,13 @@ type DiskShard = {
 	Thickness: number,
 }
 
-type Star = {
+-- A block of the stream: how far along its way it is, 0 at the star and 1 in the disk.
+type Drop = {
 	PartIndex: number,
-	X: number,
-	Y: number,
-	Phase: number,
+	Along: number,
+	Speed: number,
+	Side: Vector3,
+	Spin: number,
 }
 
 type PhotonMarker = {
@@ -78,7 +105,7 @@ local movingParts: { Instance } = {}
 local visualParts: { Part } = {}
 local placements: { CFrame } = {}
 local diskShards: { DiskShard } = {}
-local stars: { Star } = {}
+local drops: { Drop } = {}
 local photonMarkers: { PhotonMarker } = {}
 
 local function addMovingPart(name: string, size: Vector3, colour: Color3, transparency: number): number
@@ -127,8 +154,8 @@ photonGlow.Parent = blackHole
 local corona = Instance.new("PointLight")
 corona.Name = "Accretion Glow"
 corona.Color = Color3.fromRGB(255, 120, 46)
-corona.Brightness = 2000
-corona.Range = 40
+corona.Brightness = 2600
+corona.Range = 90
 corona.Parent = blackHole
 
 for index = 0, DISK_SHARD_COUNT - 1 do
@@ -141,46 +168,65 @@ for index = 0, DISK_SHARD_COUNT - 1 do
 	local brightness = 0.5 + (1 - radiusAlpha) * 0.5
 	local partIndex = addMovingPart(
 		"Accretion Shard",
-		Vector3.new(range(index, 23, 0.35, 0.85), range(index, 29, 0.16, 0.34), range(index, 31, 1.4, 2.7)),
+		Vector3.new(range(index, 23, 0.4, 1.1), range(index, 29, 0.12, 0.3), range(index, 31, 0.9, 2.3)),
 		Color3.new(brightness, brightness * 0.23, 0.035),
-		0.08 + radiusAlpha * 0.34
+		0.04 + radiusAlpha * 0.4
 	)
 	table.insert(diskShards, {
 		PartIndex = partIndex,
 		Radius = radius,
 		Angle = angle,
 		AngularVelocity = 2.8 * (DISK_INNER_RADIUS / radius) ^ 1.5,
-		Height = range(index, 37, -0.8, 0.8) * radiusAlpha,
-		Thickness = range(index, 41, 0.4, 1.0),
+		Height = range(index, 37, -0.5, 0.5) * radiusAlpha,
+		Thickness = range(index, 41, 0.1, 0.4),
 	})
 	visualParts[partIndex].EmissiveTint = visualParts[partIndex].Color
 	visualParts[partIndex].EmissiveStrength = 8
 end
 
-for index = 0, STAR_COUNT - 1 do
-	local x = range(index, 53, -30, 30)
-	local y = range(index, 59, -18, 18)
-	local intensity = range(index, 61, 0.4, 1.0)
-	local partIndex = addMovingPart(
-		"Lensed Star",
-		Vector3.new(range(index, 67, 0.22, 0.48), range(index, 71, 0.22, 0.48), 0.1),
-		Color3.new(intensity * 0.72, intensity * 0.86, intensity),
-		0
-	)
-	table.insert(stars, {
+-- The companion star: a ball in a coat of blocks, all glowing, with a light of its own.
+local star = Instance.new("Part")
+star.Name = "Companion Star"
+star.Shape = Enum.PartType.Ball
+star.Size = Vector3.one * 13
+star.Position = STAR_AT
+star.Anchored = true
+star.CastShadow = false
+star.Color = Color3.new(0, 0, 0)
+star.EmissiveTint = Color3.fromRGB(120, 180, 255)
+star.EmissiveStrength = 1.7
+star.Parent = workspace
+local starLight = Instance.new("PointLight")
+starLight.Color = Color3.fromRGB(140, 190, 255)
+starLight.Brightness = 900
+starLight.Range = 60
+starLight.Parent = star
+
+-- The way of the stream: off the star, once round outside the disk and into its edge.
+local function streamAt(along: number): Vector3
+	local begins = math.atan2(STAR_AT.Z, STAR_AT.X)
+	local far = Vector3.new(STAR_AT.X, 0, STAR_AT.Z).Magnitude - 6
+	local radius = far + (DISK_OUTER_RADIUS - 3 - far) * along ^ 0.8
+	local angle = begins + 4.4 * along ^ 1.5
+	return Vector3.new(math.cos(angle) * radius, STAR_AT.Y * (1 - along) ^ 1.6, math.sin(angle) * radius)
+end
+
+for index = 0, STREAM_COUNT - 1 do
+	local size = range(index, 53, 0.35, 0.8)
+	local partIndex = addMovingPart("Stream Block", Vector3.one * size, Color3.new(0, 0, 0), 0)
+	table.insert(drops, {
 		PartIndex = partIndex,
-		X = x,
-		Y = y,
-		Phase = hashed(index, 73) * math.pi * 2,
+		Along = index / STREAM_COUNT,
+		Speed = range(index, 59, 0.045, 0.055),
+		Side = Vector3.new(range(index, 61, -1, 1), range(index, 67, -1, 1), range(index, 71, -1, 1)),
+		Spin = range(index, 73, -2, 2),
 	})
-	visualParts[partIndex].EmissiveTint = visualParts[partIndex].Color
-	visualParts[partIndex].EmissiveStrength = 12
 end
 
 for index = 0, PHOTON_RING_COUNT - 1 do
 	local partIndex = addMovingPart(
 		"Photon Ring",
-		Vector3.new(0.54, 0.54, 0.32),
+		Vector3.new(0.34, 0.34, 0.2),
 		Color3.fromRGB(255, 154, 54),
 		0.08
 	)
@@ -194,47 +240,63 @@ for index = 0, PHOTON_RING_COUNT - 1 do
 	visualParts[partIndex].EmissiveStrength = 16
 end
 
-local cameraTemplates = assert(game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts"), "the camera template container is missing")
-local cameraScript = assert(cameraTemplates:FindFirstChild("DemoCamera"), "the demo camera companion is missing")
-cameraScript:SetAttribute("CameraName", "Black Hole Camera")
-cameraScript:SetAttribute("FieldOfView", 46)
--- The horizon is intended for close inspection.
-cameraScript:SetAttribute("NearPlaneZ", CAMERA_NEAR_PLANE)
-cameraScript:SetAttribute("FarPlaneZ", 300)
+local DemoSet = require((script :: any).DemoSet)
+DemoSet.HandTour(script, (script :: any).DemoTour)
+local moveDock = ((require((script :: any).HoleDock) :: any) :: () -> (number) -> ())()
 
 local elapsedSeconds = 0
+local turn = 0
 
--- The tick advances each independent orbit, maps the warped star plane and
--- then submits all changed transforms together. No part is created per frame.
+-- The tick advances each independent orbit and the stream, and then submits all changed transforms together. No part is created per frame.
 RunService.Heartbeat:Connect(function(deltaTime: number)
 	local clampedDelta = math.clamp(deltaTime, 0, 0.1)
 	elapsedSeconds += clampedDelta
+	turn = (turn + 1) % COLOUR_TURNS
+	moveDock(elapsedSeconds)
 
-	for _, shard in diskShards do
+	for index, shard in diskShards do
 		shard.Angle += shard.AngularVelocity * clampedDelta
 		local x = math.cos(shard.Angle) * shard.Radius
 		local z = math.sin(shard.Angle) * shard.Radius
 		local y = shard.Height + math.sin(shard.Angle * 3 + elapsedSeconds * 2) * shard.Thickness
 		placements[shard.PartIndex] = CFrame.new(x, y, z) * CFrame.Angles(0, -shard.Angle, 0)
 
+		if index % COLOUR_TURNS ~= turn then
+			continue
+		end
 		-- The approaching edge is hotter and brighter. This is a visual cue for
 		-- relativistic beaming, not a claim of a full relativistic fluid solver.
 		local approaching = math.max(0, math.cos(shard.Angle))
 		local innerHeat = 1 - (shard.Radius - DISK_INNER_RADIUS) / (DISK_OUTER_RADIUS - DISK_INNER_RADIUS)
 		local colour = Color3.new(
-			0.58 + approaching * 0.42,
-			0.06 + innerHeat * 0.35 + approaching * 0.26,
-			0.015 + approaching * 0.11
+			0.75 + approaching * 0.25,
+			0.05 + innerHeat * 0.3 + approaching * 0.14,
+			0.01 + innerHeat ^ 3 * 0.2 + approaching * 0.04
 		)
 		visualParts[shard.PartIndex].Color = colour
 		visualParts[shard.PartIndex].EmissiveTint = colour
-		visualParts[shard.PartIndex].EmissiveStrength = 8 + approaching * 8
+		visualParts[shard.PartIndex].EmissiveStrength = 1.1 + innerHeat * 1.4 + approaching * 1.5
 	end
 
-	for _, star in stars do
-		local twinkle = 0.72 + math.sin(elapsedSeconds * 2 + star.Phase) * 0.28
-		placements[star.PartIndex] = CFrame.new(star.X, star.Y, STARFIELD_DEPTH)
-		visualParts[star.PartIndex].Transparency = 1 - twinkle
+	for index, drop in drops do
+		drop.Along += drop.Speed * clampedDelta
+		if drop.Along >= 1 then
+			drop.Along -= 1
+		end
+		local along = drop.Along
+		local at, ahead = streamAt(along), streamAt(math.min(along + 0.01, 1))
+		-- The stream is thin where it leaves the star, and wide where it joins the disk.
+		at += drop.Side * (0.5 + along * 1.4)
+		placements[drop.PartIndex] = if (ahead - at).Magnitude > 0.05
+			then CFrame.lookAt(at, at + (ahead - streamAt(along))) * CFrame.Angles(0, 0, drop.Spin * elapsedSeconds)
+			else CFrame.new(at)
+		if index % COLOUR_TURNS == turn then
+			local part = visualParts[drop.PartIndex]
+			part.EmissiveTint = Color3.fromRGB(120, 180, 255):Lerp(Color3.fromRGB(255, 110, 30), along ^ 0.7)
+			part.EmissiveStrength = 1.8
+			local size = part.Size
+			part.Size = Vector3.new(size.X, size.Y, size.X * (1 + 5 * along))
+		end
 	end
 
 	for _, marker in photonMarkers do

@@ -104,6 +104,12 @@ endforeach()
 # demo's modules hang under that demo's `Script`, so a world that never opens
 # `Magic.luau` has no trace of `MagicCore` in it. `<demo>/<library>`, one a line.
 set(shared_libraries
+	BlackHoleSimulator/DemoSet
+	BlackHoleSimulator/DemoTour
+	Rings/DemoSet
+	Rings/DemoTour
+	WormholeLight/DemoSet
+	WormholeLight/DemoTour
 	Island/DemoViews
 	LightScattering/DemoViews
 	Oasis/DemoViews

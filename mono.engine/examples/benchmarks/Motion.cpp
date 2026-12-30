@@ -1,5 +1,6 @@
 // Measures one tick of the shipped Luau rings scene, including its BulkMoveTo.
 
+#include <engine/core/Flags.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/examples/Scene.hpp>
@@ -17,11 +18,17 @@ namespace {
 		engine::ecs::Scheduler Systems;
 
 		MotionFixture() {
+			// Only the blocks, without the stage around them.
+			engine::examples::DeclareFlags();
+			engine::core::Flags::Set(
+				"demo.attributes", "Stage=false", engine::core::FlagSource::CommandLine
+			);
 			std::string error;
 			const std::string path = engine::examples::ExamplePath("Rings.luau");
 			if (!engine::examples::LoadScene(World, Systems, path, error)) {
 				throw std::runtime_error("could not load Rings.luau motion benchmark: " + error);
 			}
+			engine::core::Flags::Set("demo.attributes", "", engine::core::FlagSource::CommandLine);
 		}
 
 		void Tick() {

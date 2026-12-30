@@ -108,6 +108,7 @@ covers = "A physics tick with no renderer"
 [[entry]]
 id = "link.rings"
 scene = "Rings/Rings.luau"
+flags = { "demo.attributes" = "Stage=false" }
 tags = ["core", "net"]
 covers = "Moving parts sent to a client each tick"
 

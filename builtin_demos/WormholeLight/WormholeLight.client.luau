@@ -1,30 +1,37 @@
 --!strict
--- Client half of WormholeLight.luau: E cycles the near room's floor around
--- the doorway, the far room around its lamp, and a view through the doorway.
+-- The camera of WormholeLight.luau. `DemoTour`, which the demo hangs under this script, says which
+-- keys it takes.
+local DemoTour = require((script :: any).DemoTour)
 
-local UserInputService = game:GetService("UserInputService")
+local v = Vector3.new
 
-local FAR = Vector3.new(120, 0, 0)
-local VIEWS = {
-	CFrame.lookAt(Vector3.new(-6, 5, 9), Vector3.new(0, 0, 2)),
-	CFrame.lookAt(FAR + Vector3.new(-6, 5, -9), FAR + Vector3.new(0, 0, -2)),
-	CFrame.lookAt(Vector3.new(0, 2.5, 8), Vector3.new(0, 2.5, 0)),
-}
-
-local view = Instance.new("Camera")
-view.Name = "Viewer"
-view.FieldOfView = 70
-view.Parent = workspace
-workspace.CurrentCamera = view
-view.CameraType = Enum.CameraType.Scriptable
-
-local viewIndex = 1
-view.CFrame = VIEWS[viewIndex]
-
-UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
-	if processed or input.KeyCode ~= Enum.KeyCode.E then
-		return
-	end
-	viewIndex = viewIndex % #VIEWS + 1
-	view.CFrame = VIEWS[viewIndex]
-end)
+DemoTour.Show(script, {
+	{
+		Name = "Gallery",
+		Seconds = 12,
+		Eye = { v(-3, 3.4, 10.6), v(0, 3.8, 9.6), v(3.4, 3.2, 8.6) },
+		Aim = { v(0.6, 2.6, -4), v(0, 2.6, -4), v(-0.6, 2.4, -4) },
+		FieldOfView = 78,
+	},
+	{
+		Name = "Into the red room",
+		Seconds = 6,
+		Eye = { v(7.6, 3.4, 3.6), v(5, 3, 2.6) },
+		Aim = { v(-10, 2.6, -0.6) },
+		FieldOfView = 58,
+	},
+	{
+		Name = "Into the blue room",
+		Seconds = 6,
+		Eye = { v(-7.6, 3.4, 3.6), v(-5, 3, 2.6) },
+		Aim = { v(10, 2.6, -0.6) },
+		FieldOfView = 58,
+	},
+	{
+		Name = "Round and round",
+		Seconds = 6,
+		Eye = { v(3.6, 3.6, -5.4), v(2.6, 3.2, -7) },
+		Aim = { v(-0.4, 2.8, -13) },
+		FieldOfView = 64,
+	},
+}, { Name = "Viewer", Walks = true })

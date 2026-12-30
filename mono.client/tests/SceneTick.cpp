@@ -13,6 +13,7 @@
 #include "ScenarioChecks.hpp"
 #include "WorldSystems.hpp"
 
+#include <engine/core/Flags.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Paths.hpp>
@@ -161,6 +162,16 @@ namespace {
 				engine::physics::SetPhysicsPaused(World, true);
 			}
 
+			// Only the blocks of the rings, which are as many as ENTITIES.
+			const auto ask = [](std::string_view attributes) {
+				REQUIRE(engine::examples::DeclareFlags());
+				REQUIRE(
+					engine::core::Flags::Set(
+						"demo.attributes", attributes, engine::core::FlagSource::CommandLine
+					) == engine::core::FlagStatus::Applied
+				);
+			};
+			ask(scene == "Rings.luau" ? "Stage=false" : "");
 			const bool built = client::BuildScriptedWorld(
 				World,
 				Systems,
@@ -170,6 +181,7 @@ namespace {
 				ENTITIES,
 				&Scripts
 			);
+			ask("");
 			REQUIRE(built);
 			REQUIRE(Scripts != nullptr);
 		}
