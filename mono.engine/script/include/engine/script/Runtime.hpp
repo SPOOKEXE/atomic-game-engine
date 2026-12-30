@@ -1401,7 +1401,8 @@ namespace engine::script {
 		// reads can have changed, so the walk would find what it found then.
 		struct DiscoveryKey {
 			uint64_t Identity = 0;
-			uint64_t Layout = 0;
+			// Every component that a script or its place carries, in one sum.
+			uint64_t Scripts = 0;
 			uint64_t Classes = 0;
 			uint64_t Parents = 0;
 			uint64_t Names = 0;
@@ -1409,6 +1410,7 @@ namespace engine::script {
 			uint64_t ClassRevision = 0;
 			ecs::Entity LocalPlayer;
 			bool Joining = false;
+			bool Sharded = false;
 			bool operator==(const DiscoveryKey &) const = default;
 		};
 		std::optional<DiscoveryKey> LastDiscovery;

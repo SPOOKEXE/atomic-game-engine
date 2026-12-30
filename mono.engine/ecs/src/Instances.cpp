@@ -529,7 +529,7 @@ namespace engine::ecs {
 			static constexpr uint32_t LAST_EPOCH = 0x7FFFFFFF;
 
 			uint64_t Identity = 0;
-			uint64_t Layout = 0;
+			uint64_t Marked = 0;
 			uint64_t Classes = 0;
 			uint64_t Parents = 0;
 			uint64_t ClassRevision = 0;
@@ -544,22 +544,22 @@ namespace engine::ecs {
 
 	bool IsClientLocalInstance(const Store &store, Entity instance) {
 		const ComponentId classes = Components::Of<InstanceClass>();
-		// A snapshot apply writes parents as values without a reparent, so the
-		// parent column's version is part of the key alongside the layout.
+		// The versions of what the walk reads, and not the layout, which any row
+		// moves that gains a tag.
 		const ComponentId parents = Components::Of<Hierarchy>();
 		if (instance == NULL_ENTITY || store.ComponentMutationEscaped(classes) ||
 			store.ComponentMutationEscaped(parents))
 			return WalkClientLocal(store, instance);
 
 		thread_local LocalityMemo memo;
-		const uint64_t layout = store.LayoutRevision();
+		const uint64_t marked = store.ComponentMutationVersion(Components::Of<ClientLocal>());
 		const uint64_t classVersion = store.ComponentMutationVersion(classes);
 		const uint64_t parentVersion = store.ComponentMutationVersion(parents);
 		const uint64_t classRevision = Classes::Revision();
-		if (memo.Identity != store.Identity() || memo.Layout != layout || memo.Classes != classVersion ||
+		if (memo.Identity != store.Identity() || memo.Marked != marked || memo.Classes != classVersion ||
 			memo.Parents != parentVersion || memo.ClassRevision != classRevision) {
 			memo.Identity = store.Identity();
-			memo.Layout = layout;
+			memo.Marked = marked;
 			memo.Classes = classVersion;
 			memo.Parents = parentVersion;
 			memo.ClassRevision = classRevision;

@@ -90,6 +90,12 @@ namespace engine::ecs {
 		// Two stamps for the same components are equal only while the same
 		// entities carry them. A stamp nobody took equals none that was taken.
 		bool operator==(const RowStamp &) const = default;
+
+		// Both as one number that is never zero, for a key made of numbers. Serials
+		// count the journals of a process and stay small.
+		uint64_t Value() const {
+			return Serial << 40 ^ Moves;
+		}
 	};
 
 	// Says whether the rows that carry any of `subjects` are still the ones an

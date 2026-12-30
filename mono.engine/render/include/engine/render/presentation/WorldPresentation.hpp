@@ -79,8 +79,8 @@ namespace engine::render {
 		uint32_t First = 0;
 		// `DrawInstance::Cuts` of the row. After a cut the pose starts anew too.
 		uint16_t Cuts = 0;
-		// The rig's bones in walk order, that rig, and the store's layout and
-		// parent column they were gathered at.
+		// The rig's bones in walk order, that rig, and the store's count of bones
+		// that came and went and parent column they were gathered at.
 		//@{
 		std::vector<ecs::Entity> Bones;
 		ecs::Entity BonesOf;

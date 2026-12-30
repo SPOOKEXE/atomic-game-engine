@@ -1,4 +1,7 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Instance.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Attachments.hpp>
@@ -105,7 +108,8 @@ namespace engine::scene {
 			// is over, so they are looked at once a world has ticked. An edited one never does.
 			std::vector<uint32_t> Bodies;
 			uint64_t Identity = 0;
-			uint64_t Layout = 0;
+			ecs::RowStamp Rows{};
+			uint64_t Parents = 0;
 			// The writes that the last pass has seen, zero where nobody counts them.
 			uint64_t Transforms = 0;
 			uint64_t Attachments = 0;
@@ -113,7 +117,18 @@ namespace engine::scene {
 		};
 		// One per thread, as `ResolveBones` has it.
 		thread_local Kept kept;
-		if (!kept.Valid || kept.Identity != store.Identity() || kept.Layout != store.LayoutRevision()) {
+		static const std::array subjects{
+			ecs::Components::Of<Attachment>(),
+			ecs::Components::Of<Unpresented>(),
+			ecs::Components::Of<Transform>(),
+			ecs::Components::Of<CharacterLimb>(),
+			ecs::Components::Of<Motion>(),
+		};
+		const ecs::RowStamp rows = ecs::MembershipStamp(store, subjects);
+		const uint64_t parents = store.ComponentMutationVersion(ecs::Components::Of<ecs::Hierarchy>());
+		if (!kept.Valid || kept.Identity != store.Identity() || kept.Rows != rows ||
+			kept.Parents != parents) {
+			ENGINE_DELTA("scene.attachments.points.list");
 			kept.Points.clear();
 			kept.Reads.clear();
 			kept.Loose.clear();
@@ -140,7 +155,8 @@ namespace engine::scene {
 			);
 			std::ranges::sort(kept.Reads);
 			kept.Identity = store.Identity();
-			kept.Layout = store.LayoutRevision();
+			kept.Rows = rows;
+			kept.Parents = parents;
 			kept.Valid = true;
 		}
 		// Only what reads a row that was written since the last pass can be somewhere else. A camera

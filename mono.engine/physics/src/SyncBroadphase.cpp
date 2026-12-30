@@ -15,6 +15,7 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/Instance.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Broadphase.hpp>
@@ -89,9 +90,18 @@ namespace engine::physics {
 			if (store.AdoptOnly()) return {};
 			const ecs::ComponentId classes = ecs::Components::Of<ecs::InstanceClass>();
 			const ecs::ComponentId parents = ecs::Components::Of<ecs::Hierarchy>();
+			static const std::array subjects{
+				ecs::Components::Of<ecs::ClientLocal>(),
+				ecs::Components::Of<scene::Transform>(),
+				ecs::Components::Of<scene::Collider>(),
+				ecs::Components::Of<scene::Motion>(),
+				ecs::Components::Of<scene::HostDerived>(),
+				ecs::Components::Of<scene::OutsideWorld>(),
+				ecs::Components::Of<scene::PhysicsRootMember>(),
+			};
 			const std::array<uint64_t, 5> key{
 				store.Identity(),
-				store.LayoutRevision(),
+				ecs::MembershipStamp(store, subjects).Value(),
 				store.ComponentMutationVersion(classes),
 				store.ComponentMutationVersion(parents),
 				ecs::Classes::Revision(),

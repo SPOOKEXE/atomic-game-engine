@@ -1,6 +1,7 @@
 #include <engine/assets/AnimationPose.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/scene/Components.hpp>
@@ -118,13 +119,16 @@ namespace engine::render {
 		}
 
 		// The tracks under `animator` and the bones under `rig`, walked again
-		// only when the store's layout or parent column moved. Null when the
+		// only when a track, a bone or a parent came, went or moved. Null when the
 		// parent column has escaped and a kept answer cannot be trusted.
 		const AnimationCatalogue::AnimatorMembers *
 		MembersOf(ecs::Store &store, AnimationCatalogue &catalogue, ecs::Entity animator, ecs::Entity rig) {
 			const ecs::ComponentId parents = ecs::Components::Of<ecs::Hierarchy>();
 			if (store.ComponentMutationEscaped(parents)) return nullptr;
-			const uint64_t layout = store.LayoutRevision();
+			static const std::array subjects{
+				ecs::Components::Of<scene::AnimationTrack>(), ecs::Components::Of<scene::Bone>()
+			};
+			const uint64_t layout = ecs::MembershipStamp(store, subjects).Value();
 			const uint64_t parentVersion = store.ComponentMutationVersion(parents);
 			if (catalogue.MembersStore != store.Identity() || catalogue.MembersLayout != layout ||
 				catalogue.MembersParents != parentVersion) {

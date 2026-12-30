@@ -5,6 +5,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/characters/Animation.hpp>
@@ -12,6 +13,7 @@
 #include <engine/scene/meshes/Skinning.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -100,7 +102,8 @@ namespace engine::render {
 			}
 		}
 		const ecs::ComponentId hierarchy = ecs::Components::Of<ecs::Hierarchy>();
-		const uint64_t layout = store.LayoutRevision();
+		static const std::array bones{ecs::Components::Of<scene::Bone>()};
+		const uint64_t layout = ecs::MembershipStamp(store, bones).Value();
 		const uint64_t parents = store.ComponentMutationVersion(hierarchy);
 		// Parents a caller can still write through a reference tell of no change.
 		const bool escaped = store.ComponentMutationEscaped(hierarchy);

@@ -14,6 +14,7 @@
 // gates on that counter standing still - `Store::GetUnobserved` carries the
 // argument.
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Attachments.hpp>
@@ -21,6 +22,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -273,4 +275,53 @@ TEST_CASE("a pass over a world at rest misses no kind of movement", "[scene][att
 	check();
 	step(1.0f);
 	check();
+}
+
+TEST_CASE(
+	"a body that wakes or sleeps has neither attachments nor bones listed again", "[scene][attachments]"
+) {
+	using engine::core::DeltaProfile;
+	Store store = Fresh("attachments.sleepers");
+	Entity part = NULL_ENTITY;
+	const Entity point = Rig(store, Vector3{}, Vector3{0.0f, 1.0f, 0.0f}, part);
+	const Entity rig = store.CreateInstance(engine::scene::PartClass(), "Rig");
+	store.Set(rig, engine::scene::Skeleton{});
+	const Entity bone = store.CreateInstance(engine::scene::BoneClass(), "Bone");
+	REQUIRE(store.SetParent(bone, rig));
+
+	const auto lists = [&](std::string_view name) {
+		DeltaProfile::Reset();
+		DeltaProfile::SetEnabled(true);
+		ResolveAttachments(store);
+		engine::scene::ResolveBones(store);
+		DeltaProfile::EndFrame();
+		DeltaProfile::SetEnabled(false);
+		engine::core::DeltaSample sample;
+		DeltaProfile::Read(sample);
+		for (const engine::core::DeltaSource &source : sample.Sources)
+			if (source.Name == name) return source.Total.Hits;
+		return uint64_t{0};
+	};
+	constexpr std::string_view POINTS = "scene.attachments.points.list";
+	constexpr std::string_view RIGS = "scene.bones.rigs.gather";
+	CHECK(lists(POINTS) == 1);
+
+	for (const Entity sleeper : {part, rig, point, bone}) {
+		store.Set(sleeper, engine::scene::Simulated{});
+		CHECK(lists(POINTS) == 0);
+		store.Remove<engine::scene::Simulated>(sleeper);
+		CHECK(lists(RIGS) == 0);
+	}
+
+	// What they are listed by does count: another bone, one that moves to another rig, and
+	// a part that gets a body.
+	const Entity second = store.CreateInstance(engine::scene::BoneClass(), "Second");
+	CHECK(lists(RIGS) == 1);
+	REQUIRE(store.SetParent(second, bone));
+	CHECK(lists(RIGS) == 1);
+	store.Set(part, engine::scene::Motion{});
+	CHECK(lists(POINTS) == 1);
+	store.DestroyInstance(second);
+	CHECK(lists(RIGS) == 1);
+	CHECK(lists(RIGS) == 0);
 }

@@ -1,6 +1,9 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Instance.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Components.hpp>
@@ -10,6 +13,7 @@
 #include <engine/scene/meshes/Skinning.hpp>
 
 #include <algorithm>
+#include <array>
 #include <string>
 #include <vector>
 
@@ -89,14 +93,14 @@ namespace engine::scene {
 		};
 
 		// What `ResolveBones` keeps between passes over one store: the rigs and
-		// their gathered joints, valid while the store's identity and layout
-		// revision repeat (no bone or rig added, removed or reparented). A joint
-		// renumbered in place (`SetBones`) is a value write the layout revision
-		// misses, so `Compose` checks each bone's numbers as it reads it and a
-		// mismatch regathers that rig.
+		// their gathered joints, valid while the store's identity, the rows that
+		// are bones or rigs and the parents repeat. A joint renumbered in place
+		// (`SetBones`) is a value write those miss, so `Compose` checks each bone's
+		// numbers as it reads it and a mismatch regathers that rig.
 		struct RigCache {
 			uint64_t Identity = 0;
-			uint64_t Layout = 0;
+			ecs::RowStamp Rows{};
+			uint64_t Parents = 0;
 			bool Valid = false;
 			std::vector<RigState> Rigs;
 		};
@@ -174,11 +178,18 @@ namespace engine::scene {
 		// One cache per thread: a store is ticked by one thread at a time, and
 		// a thread switching between stores just regathers.
 		thread_local RigCache cache;
-		if (!cache.Valid || cache.Identity != store.Identity() || cache.Layout != store.LayoutRevision()) {
+		static const std::array subjects{
+			ecs::Components::Of<Skeleton>(), ecs::Components::Of<Bone>(), ecs::Components::Of<Unpresented>()
+		};
+		const ecs::RowStamp rows = ecs::MembershipStamp(store, subjects);
+		const uint64_t parents = store.ComponentMutationVersion(ecs::Components::Of<ecs::Hierarchy>());
+		if (!cache.Valid || cache.Identity != store.Identity() || cache.Rows != rows ||
+			cache.Parents != parents) {
 			// The rigs are gathered before any of them is composed, because
 			// `Gather` walks descendants and reads rows outside the query's own
 			// archetype. That is the shape `UpdateRespawns` uses for the same reason.
 			ENGINE_PROFILE_CAT("scene skinning rig gather", core::ProfileCategory::Bones);
+			ENGINE_DELTA("scene.bones.rigs.gather");
 			// A rig in storage (`Unpresented`: neither in Workspace nor in a
 			// ViewportFrame) is not shown, so it is not posed. Gaining or losing
 			// the marker moves the rig's archetype, which regathers.
@@ -192,7 +203,8 @@ namespace engine::scene {
 				Gather(store, rigs[i], cache.Rigs[i].Joints);
 			}
 			cache.Identity = store.Identity();
-			cache.Layout = store.LayoutRevision();
+			cache.Rows = rows;
+			cache.Parents = parents;
 			cache.Valid = true;
 		}
 
@@ -215,6 +227,7 @@ namespace engine::scene {
 		);
 
 		size_t resolved = 0;
+		size_t joints = 0;
 		// A rig the animation preview posed composes once as authored and once
 		// as previewed, so its rows stay authored and the palette sees the preview.
 		AnimationPreview *preview = store.ResourceMutable<AnimationPreview>();
@@ -224,6 +237,7 @@ namespace engine::scene {
 				Compose(store, state);
 			}
 			resolved += Write(store, state);
+			joints += state.Joints.size();
 			if (preview == nullptr || preview->Poses.empty()) continue;
 			bool posed = false;
 			for (const Joint &joint : state.Joints)
@@ -241,8 +255,7 @@ namespace engine::scene {
 		core::FrameGraph::Count(
 			"bones resolved", core::ProfileCategory::Bones, static_cast<double>(resolved)
 		);
-		// Writing `WorldFrame` is a value write, so the layout revision the
-		// cache keys on is unchanged by this pass.
+		if (joints != 0) ENGINE_DELTA_ROWS("scene.bones.rigs.pose", joints, resolved);
 		return resolved;
 	}
 

@@ -63,8 +63,8 @@ namespace engine::render {
 			// Descendants of the rig with a `Bone`.
 			std::vector<ecs::Entity> Bones;
 		};
-		// Members by animator, valid while the store, its layout and its parent
-		// column all repeat. Local and never saved.
+		// Members by animator, valid while the store, its count of tracks and
+		// bones that came and went, and its parent column all repeat. Local and never saved.
 		std::unordered_map<ecs::Entity, AnimatorMembers> Members;
 		uint64_t MembersStore = 0;
 		uint64_t MembersLayout = 0;

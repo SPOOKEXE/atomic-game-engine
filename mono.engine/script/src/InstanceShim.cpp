@@ -44,7 +44,7 @@ namespace engine::script {
 			static constexpr uint32_t LAST_EPOCH = 0x7FFFFFFF;
 
 			uint64_t Identity = 0;
-			uint64_t Layout = 0;
+			uint64_t Marked = 0;
 			uint64_t Classes = 0;
 			uint64_t Projections = 0;
 			uint64_t Parents = 0;
@@ -70,16 +70,18 @@ namespace engine::script {
 				return walk();
 
 			thread_local VisibilityMemo memo;
-			const uint64_t layout = store.LayoutRevision();
+			// Which rows are of this client alone, or a copy for one player.
+			const uint64_t marked = store.ComponentMutationVersion(ecs::Components::Of<ecs::ClientLocal>()) +
+									store.ComponentMutationVersion(ecs::Components::Of<gui::PlayerGuiCopy>());
 			const uint64_t classVersion = store.ComponentMutationVersion(classes);
 			const uint64_t projectionVersion = store.ComponentMutationVersion(projections);
 			const uint64_t parentVersion = store.ComponentMutationVersion(parents);
 			const uint64_t classRevision = ecs::Classes::Revision();
-			if (memo.Identity != store.Identity() || memo.Layout != layout || memo.Classes != classVersion ||
+			if (memo.Identity != store.Identity() || memo.Marked != marked || memo.Classes != classVersion ||
 				memo.Projections != projectionVersion || memo.Parents != parentVersion ||
 				memo.ClassRevision != classRevision) {
 				memo.Identity = store.Identity();
-				memo.Layout = layout;
+				memo.Marked = marked;
 				memo.Classes = classVersion;
 				memo.Projections = projectionVersion;
 				memo.Parents = parentVersion;

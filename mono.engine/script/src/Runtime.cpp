@@ -11,6 +11,8 @@
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/ToolActivation.hpp>
+#include <engine/scene/streaming/ShardBirths.hpp>
+#include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/script/AffordanceService.hpp>
 #include <engine/script/CharacterController.hpp>
@@ -563,11 +565,11 @@ namespace engine::script {
 
 	size_t Runtime::UpdateScripts() {
 		DeliverOriginMove();
-		// Everything the selection reads: membership, the Disabled tag and
-		// creation move the layout; a snapshot apply writes parents, classes,
-		// names and projections as values, which move their mutation versions.
-		// An escaped pointer to any of them could write without a version, so
-		// the walk then runs every time.
+		// Everything the selection reads. A mutation version moves with a value and
+		// with the rows that carry the component. Not the layout: a body that wakes
+		// moves that, and the walk climbs from every script there is. An escaped
+		// pointer to a parent, class, name or projection could write without a
+		// version, so the walk then runs every time.
 		const ecs::ComponentId watched[] = {
 			ecs::Components::Of<ecs::InstanceClass>(),
 			ecs::Components::Of<ecs::Hierarchy>(),
@@ -577,11 +579,23 @@ namespace engine::script {
 		bool escaped = false;
 		for (const ecs::ComponentId id : watched)
 			escaped = escaped || Store.ComponentMutationEscaped(id);
+		uint64_t scripts = 0;
+		for (const ecs::ComponentId id :
+			 {ecs::Components::Of<LuaSourceContainer>(),
+			  ecs::Components::Of<JavaScriptSourceContainer>(),
+			  ecs::Components::Of<CodeSourceContainerSelector>(),
+			  ecs::Components::Of<Disabled>(),
+			  ecs::Components::Of<ecs::ClientLocal>(),
+			  ecs::Components::Of<gui::PlayerGuiSource>(),
+			  ecs::Components::Of<gui::PlayerGuiCopy>(),
+			  ecs::Components::Of<scene::PlayerCharacters>(),
+			  ecs::Components::Of<scene::ShardBirth>()})
+			scripts += Store.ComponentMutationVersion(id);
 		const auto *local = Store.Resource<scene::LocalPlayer>();
 		const auto *replica = Store.Resource<world::Replica>();
 		const DiscoveryKey key{
 			.Identity = Store.Identity(),
-			.Layout = Store.LayoutRevision(),
+			.Scripts = scripts,
 			.Classes = Store.ComponentMutationVersion(watched[0]),
 			.Parents = Store.ComponentMutationVersion(watched[1]),
 			.Names = Store.ComponentMutationVersion(watched[2]),
@@ -589,6 +603,7 @@ namespace engine::script {
 			.ClassRevision = ecs::Classes::Revision(),
 			.LocalPlayer = local != nullptr ? local->Instance : ecs::NULL_ENTITY,
 			.Joining = replica != nullptr && replica->Active && !replica->Joined,
+			.Sharded = Store.HasResource<scene::WorldShard>(),
 		};
 		if (!escaped && LastDiscovery == key) {
 			Error.clear();
@@ -596,6 +611,7 @@ namespace engine::script {
 		}
 		LastDiscovery = key;
 
+		ENGINE_DELTA("script.discovery.walk");
 		std::vector<ecs::Entity> wanted = WantedScripts();
 
 		// Both lists are sorted by id, so one merge finds every started script
