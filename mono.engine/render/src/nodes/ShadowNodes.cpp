@@ -142,7 +142,7 @@ namespace engine::render {
 		target.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
 		target.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
 		// The faces of lamps are drawn and read one after another, and would keep a map each.
-		target.cycle = region == nullptr && lamp == nullptr;
+		target.cycle = region == nullptr && lamp == nullptr && State->CyclesTargets();
 		auto *pass = SDL_BeginGPURenderPass(Live.Command, nullptr, 0, &target);
 		if (pass == nullptr) return false;
 		if (region != nullptr) {
@@ -272,7 +272,7 @@ namespace engine::render {
 				shadowTarget.store_op = SDL_GPU_STOREOP_STORE;
 				shadowTarget.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
 				shadowTarget.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-				shadowTarget.cycle = true;
+				shadowTarget.cycle = State->CyclesTargets();
 
 				pass = SDL_BeginGPURenderPass(Live.Command, nullptr, 0, &shadowTarget);
 				if (!pass) return false;

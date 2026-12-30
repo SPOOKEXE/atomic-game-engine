@@ -372,7 +372,8 @@ namespace engine::render {
 				return nullptr;
 			}
 			const Impl::SceneSlot &history = State->SceneSlots[slot];
-			return history.HistoryReady ? history.History : nullptr;
+			// A graph that never reads it keeps none, and the picture is the scene's own.
+			return history.HistoryReady ? history.History : SceneTexture(slot);
 		}
 		if (role == Impl::ResourceRole::Scene) {
 			return SceneTexture(slot);

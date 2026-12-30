@@ -103,6 +103,8 @@ namespace engine::render {
 		// What the images the renderer makes for each view are stored as.
 		ViewImageFormats Formats;
 		UpscalePlan Upscale;
+		// Whether a node reads the picture of the frame before, which every view then keeps.
+		bool ReadsLastFrame = false;
 		detail::EnabledNodeIndex NodeLookup;
 		mutable FramePlanDiagnosticCache PlanDiagnostics;
 		// What every texture a node resolves asks each frame, worked out once by
@@ -114,6 +116,9 @@ namespace engine::render {
 		// What the frame allows each source of inner views.
 		graph::FrameRecursion Recursion;
 	};
+
+	// Whether an enabled node reads what a `last-frame` node gives.
+	bool ReadsLastFrame(const graph::RenderGraph &pipeline);
 
 	// The widest scope of any node that writes `resource`: `View` over `World`
 	// over `Frame`.

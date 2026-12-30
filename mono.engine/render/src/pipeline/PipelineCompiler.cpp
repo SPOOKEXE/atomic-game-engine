@@ -972,6 +972,7 @@ namespace engine::render {
 		std::vector<graph::PlannedCommandBuffer> buffers = graph::PlanCommandBuffers(schedule);
 		detail::EnabledNodeIndex nodeLookup;
 		nodeLookup.Rebuild(pipeline);
+		const bool readsLastFrame = ReadsLastFrame(pipeline);
 		const graph::FrameRecursion recursion = graph::RecursionOf(pipeline);
 		result.Package = InstalledPipeline{
 			.Name = name,
@@ -991,6 +992,7 @@ namespace engine::render {
 			.Images = std::move(images),
 			.Formats = {},
 			.Upscale = upscale,
+			.ReadsLastFrame = readsLastFrame,
 			.NodeLookup = std::move(nodeLookup),
 			.PlanDiagnostics = {},
 			.ResourceScopes = {},
@@ -999,6 +1001,24 @@ namespace engine::render {
 		};
 		IndexResources(*result.Package);
 		return result;
+	}
+
+	bool ReadsLastFrame(const graph::RenderGraph &pipeline) {
+		std::vector<uint8_t> kept(pipeline.ResourceCount() + 1, 0);
+		for (uint32_t value = 1; value <= pipeline.Count(); ++value) {
+			const graph::Node &node = *pipeline.Find(graph::NodeId{value});
+			if (node.Kind != core::Name("last-frame")) continue;
+			for (const graph::ResourceId written : node.Writes)
+				kept[written.Value] = 1;
+		}
+		for (uint32_t value = 1; value <= pipeline.Count(); ++value) {
+			const graph::Node &node = *pipeline.Find(graph::NodeId{value});
+			if (node.Enabled && std::ranges::any_of(node.Reads, [&](graph::ResourceId read) {
+					return kept[read.Value] != 0;
+				}))
+				return true;
+		}
+		return false;
 	}
 
 	graph::NodeScope WriterScope(const graph::RenderGraph &graph, graph::ResourceId resource) {

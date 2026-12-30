@@ -552,7 +552,7 @@ namespace engine::render {
 		colourTarget.clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 1.0f};
 		colourTarget.load_op = SDL_GPU_LOADOP_CLEAR;
 		colourTarget.store_op = SDL_GPU_STOREOP_STORE;
-		colourTarget.cycle = true;
+		colourTarget.cycle = State->CyclesTargets();
 		SDL_GPUDepthStencilTargetInfo depthTarget{};
 		depthTarget.texture = depth.Texture;
 		depthTarget.clear_depth = SceneDepth::EMPTY;
@@ -625,7 +625,7 @@ namespace engine::render {
 				gbufferTargets[target].store_op = SDL_GPU_STOREOP_STORE;
 				// Cycling is for the frame's first touch; the late pass
 				// must draw over the early pass's pixels, not fresh memory.
-				gbufferTargets[target].cycle = clear;
+				gbufferTargets[target].cycle = clear && State->CyclesTargets();
 			}
 			gbufferTargets[0].texture = pbr.Albedo.Texture;
 			gbufferTargets[1].texture = pbr.Normal.Texture;
@@ -643,7 +643,7 @@ namespace engine::render {
 
 			Live.DepthTarget.load_op = clear ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
 			Live.DepthTarget.store_op = SDL_GPU_STOREOP_STORE;
-			Live.DepthTarget.cycle = clear;
+			Live.DepthTarget.cycle = clear && State->CyclesTargets();
 
 			SDL_GPURenderPass *pass =
 				SDL_BeginGPURenderPass(Live.Command, gbufferTargets, 8, &Live.DepthTarget);

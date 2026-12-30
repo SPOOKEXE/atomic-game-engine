@@ -915,7 +915,13 @@ namespace engine::render {
 		static thread_local std::vector<SDL_Rect> cleared;
 		std::array<bool, scene::MAX_SURFACES> parents{};
 		rootOrder.clear();
-		if (Prepared.AtlasCaptures && !State->EnsureAtlasDepth(bank)) {
+		// The page's depth is as large as a shadow map, so a world without panes goes without it.
+		const bool paged =
+			Prepared.AtlasCaptures && std::ranges::any_of(captures.Postorder, [&](uint16_t index) {
+				const auto &entry = captures.Entries[index];
+				return entry.Depth == 1 && bank.Surfaces[entry.Slot].Atlas.has_value();
+			});
+		if (paged && !State->EnsureAtlasDepth(bank)) {
 			return false;
 		}
 		for (const uint16_t index : captures.Postorder) {

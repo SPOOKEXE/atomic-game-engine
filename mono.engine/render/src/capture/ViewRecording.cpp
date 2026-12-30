@@ -2353,7 +2353,7 @@ namespace engine::render {
 		Live.DepthTarget.store_op = SDL_GPU_STOREOP_STORE;
 		Live.DepthTarget.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
 		Live.DepthTarget.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-		Live.DepthTarget.cycle = true;
+		Live.DepthTarget.cycle = State->CyclesTargets();
 
 		// --- default PBR graph ---------------------------------------------
 		//

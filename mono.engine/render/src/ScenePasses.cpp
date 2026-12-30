@@ -838,7 +838,7 @@ namespace engine::render {
 		attachment.texture = target.Texture;
 		attachment.load_op = SDL_GPU_LOADOP_DONT_CARE;
 		attachment.store_op = SDL_GPU_STOREOP_STORE;
-		attachment.cycle = true;
+		attachment.cycle = State->CyclesTargets();
 		auto *pass = SDL_BeginGPURenderPass(Live.Command, &attachment, 1, nullptr);
 		if (pass == nullptr) return false;
 		State->Graphics.Bind(pass, pipeline, PackTargetFormats(target.Format));
@@ -944,7 +944,7 @@ namespace engine::render {
 		colour.clear_color = clear;
 		colour.load_op = SDL_GPU_LOADOP_CLEAR;
 		colour.store_op = SDL_GPU_STOREOP_STORE;
-		colour.cycle = true;
+		colour.cycle = State->CyclesTargets();
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
 		State->Graphics.Bind(pass, pipeline, PackTargetFormats(target.Format));
 		if (fragmentStorage != nullptr) SDL_BindGPUFragmentStorageBuffers(pass, 0, &fragmentStorage, 1);
@@ -1538,7 +1538,7 @@ namespace engine::render {
 				blit.destination.h = output.Height;
 				blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
 				blit.filter = SDL_GPU_FILTER_NEAREST;
-				blit.cycle = true;
+				blit.cycle = State->CyclesTargets();
 				SDL_BlitGPUTexture(Live.Command, &blit);
 				Count(RenderCounter::IdentityBlitCommands, 1);
 				published = true;
@@ -1568,7 +1568,7 @@ namespace engine::render {
 		SDL_GPUTextureLocation from{}, to{};
 		from.texture = source.Texture;
 		to.texture = target.Texture;
-		SDL_CopyGPUTextureToTexture(copy, &from, &to, target.Width, target.Height, 1, true);
+		SDL_CopyGPUTextureToTexture(copy, &from, &to, target.Width, target.Height, 1, State->CyclesTargets());
 		SDL_EndGPUCopyPass(copy);
 		Count(RenderCounter::IdentityCopyCommands, 1);
 		Count(RenderCounter::IdentityCopyBytes, target.Bytes());
@@ -1583,7 +1583,7 @@ namespace engine::render {
 		attachment.clear_color = colour;
 		attachment.load_op = SDL_GPU_LOADOP_CLEAR;
 		attachment.store_op = SDL_GPU_STOREOP_STORE;
-		attachment.cycle = true;
+		attachment.cycle = State->CyclesTargets();
 		auto *pass = SDL_BeginGPURenderPass(Live.Command, &attachment, 1, nullptr);
 		if (pass == nullptr) return false;
 		SDL_EndGPURenderPass(pass);
@@ -1609,7 +1609,7 @@ namespace engine::render {
 		colour.clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 1.0f};
 		colour.load_op = load;
 		colour.store_op = SDL_GPU_STOREOP_STORE;
-		colour.cycle = load == SDL_GPU_LOADOP_CLEAR;
+		colour.cycle = load == SDL_GPU_LOADOP_CLEAR && State->CyclesTargets();
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
 		if (pass == nullptr) return false;
 		State->BindPipeline(
@@ -1658,7 +1658,7 @@ namespace engine::render {
 		clearAo.clear_color = SDL_FColor{1.0f, 1.0f, 1.0f, 1.0f};
 		clearAo.load_op = SDL_GPU_LOADOP_CLEAR;
 		clearAo.store_op = SDL_GPU_STOREOP_STORE;
-		clearAo.cycle = true;
+		clearAo.cycle = State->CyclesTargets();
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &clearAo, 1, nullptr);
 		SDL_EndGPURenderPass(pass);
 		Count(RenderCounter::OcclusionClearCommands, 1);

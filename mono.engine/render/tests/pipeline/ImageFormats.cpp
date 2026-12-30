@@ -89,3 +89,21 @@ TEST_CASE("a finished picture keeps the window's format until a node asks", "[re
 	CHECK(UseOf(wide, "tonemapped").Asked);
 	CHECK(UseOf(wide, "tonemapped").Encoded);
 }
+
+TEST_CASE("only a graph that reads the frame before keeps it", "[render][graph]") {
+	// The default frame offers the image, and nothing in it takes the offer.
+	CHECK_FALSE(Compile("").ReadsLastFrame);
+
+	RegisterRenderNodeKinds();
+	RenderGraph graph;
+	const ResourceId before =
+		graph.AddResource({.Name = Name("before"), .Kind = ResourceKind::Colour, .External = true});
+	const ResourceId echo = graph.AddResource({.Name = Name("echo"), .Kind = ResourceKind::Colour});
+	graph.AddNode({.Name = Name("before"), .Kind = Name("last-frame"), .Writes = {before}});
+	CHECK_FALSE(engine::render::ReadsLastFrame(graph));
+	const NodeId reader =
+		graph.AddNode({.Name = Name("echo"), .Kind = Name("blit"), .Reads = {before}, .Writes = {echo}});
+	CHECK(engine::render::ReadsLastFrame(graph));
+	graph.SetEnabled(reader, false);
+	CHECK_FALSE(engine::render::ReadsLastFrame(graph));
+}

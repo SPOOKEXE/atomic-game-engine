@@ -291,7 +291,7 @@ namespace engine::render {
 		interfaceTarget.clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 0.0f};
 		interfaceTarget.load_op = SDL_GPU_LOADOP_CLEAR;
 		interfaceTarget.store_op = SDL_GPU_STOREOP_STORE;
-		interfaceTarget.cycle = true;
+		interfaceTarget.cycle = State->CyclesTargets();
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &interfaceTarget, 1, nullptr);
 		if (pass == nullptr) return false;
 		if (!drawInterface) {
@@ -712,7 +712,11 @@ namespace engine::render {
 		}
 		Live.SnapshotOutputValid = source.Width == target.Width && source.Height == target.Height;
 		ENGINE_PROFILE_CAT("keep image for the next frame", core::ProfileCategory::Render);
-		if (State->EnsureHistory(Input.TargetSlot, Prepared.OutputWidth, Prepared.OutputHeight)) {
+		// No size gives up what a graph that did read it left behind.
+		const bool kept = Prepared.Pipeline->ReadsLastFrame;
+		if (State->EnsureHistory(
+				Input.TargetSlot, kept ? Prepared.OutputWidth : 0, kept ? Prepared.OutputHeight : 0
+			)) {
 			Impl::SceneSlot &history = State->SlotAt(Input.TargetSlot);
 			const Impl::NamedTexture historyTarget{
 				history.History,

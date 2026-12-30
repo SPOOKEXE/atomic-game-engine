@@ -607,6 +607,14 @@ namespace engine::render {
 			return DownloadCommand;
 		}
 
+		// Whether a pass that replaces all of a target asks SDL for another copy of it, its `cycle`.
+		// The queue runs buffers in the order they are submitted, so only downloads recorded before
+		// the pass and submitted after it would see the new pixels. A copy more for every frame in
+		// flight costs the memory of the target each time.
+		bool CyclesTargets() const {
+			return DownloadCommand != nullptr;
+		}
+
 		// A frame that failed after downloads were recorded: the buffer is
 		// cancelled rather than submitted, and a pending preview stops waiting
 		// for pixels that will never arrive.

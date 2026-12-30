@@ -155,7 +155,7 @@ namespace engine::render {
 			clear.clear_color = {0, 0, 0, 1};
 			clear.load_op = SDL_GPU_LOADOP_CLEAR;
 			clear.store_op = SDL_GPU_STOREOP_STORE;
-			clear.cycle = true;
+			clear.cycle = CyclesTargets();
 			auto *pass = SDL_BeginGPURenderPass(command, &clear, 1, nullptr);
 			if (pass == nullptr) return false;
 			SDL_EndGPURenderPass(pass);
@@ -359,7 +359,7 @@ namespace engine::render {
 			SDL_GPUTextureLocation from{}, to{};
 			from.texture = source;
 			to.texture = destinationTexture;
-			SDL_CopyGPUTextureToTexture(copy, &from, &to, width, height, 1, true);
+			SDL_CopyGPUTextureToTexture(copy, &from, &to, width, height, 1, CyclesTargets());
 			SDL_EndGPUCopyPass(copy);
 			cache->Cloud.Stage(signature, command);
 			Count(RenderCounter::IdentityEnvironmentCopyCommands, 1);
