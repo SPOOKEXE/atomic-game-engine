@@ -2,6 +2,7 @@
 #include "WaterWeather.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -536,6 +537,7 @@ namespace engine::water {
 		static thread_local std::vector<Candidate> candidates;
 		{
 			ENGINE_PROFILE_CAT("water.gather", core::ProfileCategory::Physics);
+			ENGINE_DELTA("water.bodies.gather");
 			Gather(store, field, candidates);
 		}
 		// Water lies level along +Y, but for that of a round body, so what weighs a body there is the
@@ -562,6 +564,7 @@ namespace engine::water {
 		std::vector<Levelled> levels(field.Round != nullptr ? candidates.size() : 0);
 		if (!candidates.empty()) {
 			ENGINE_PROFILE_CAT("water.submerge", core::ProfileCategory::Physics);
+			ENGINE_DELTA("water.bodies.submerge");
 			parallel::Jobs::For(
 				candidates.size(),
 				PARTS_A_WORKER,

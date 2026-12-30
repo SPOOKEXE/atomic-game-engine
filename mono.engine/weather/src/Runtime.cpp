@@ -1,4 +1,5 @@
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -403,6 +404,7 @@ namespace engine::weather {
 			names != cache.NameWrites || hierarchy != cache.HierarchyWrites || acceptedChanges;
 		if (full) {
 			ENGINE_PROFILE_CAT("weather definition membership", core::ProfileCategory::Weather);
+			ENGINE_DELTA("weather.layers.all.compile");
 			std::erase_if(cache.Layers, [&](const auto &layer) {
 				return !store.Has<scene::WeatherCompute>(layer.Provider);
 			});
@@ -436,6 +438,7 @@ namespace engine::weather {
 
 		} else if (writes != cache.DefinitionWrites) {
 			ENGINE_PROFILE_CAT("weather changed definitions", core::ProfileCategory::Weather);
+			ENGINE_DELTA("weather.layers.changed.compile");
 			store.EachChangedBatch<scene::WeatherCompute>([&](const ecs::Entity *providers,
 															  const auto *controls,
 															  size_t count) {
@@ -559,6 +562,7 @@ namespace engine::weather {
 		core::FrameGraph::Count(
 			"weather layers", core::ProfileCategory::Weather, static_cast<double>(cache->Layers.size())
 		);
+		if (!cache->Layers.empty()) ENGINE_DELTA("weather.storms.step");
 		for (const auto &layer : cache->Layers) {
 			const auto *controlsPointer = scene::WeatherControlsOf(store, layer.Provider);
 			const auto *clockPointer = store.Get<scene::WeatherClock>(layer.Provider);

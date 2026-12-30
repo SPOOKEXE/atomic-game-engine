@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/terrain/RiverNetwork.hpp>
@@ -410,6 +411,7 @@ namespace engine::water {
 			const float amount = look != nullptr ? look->Spray : scene::WaterAppearance{}.Spray;
 			if (!(amount > 0.0f)) continue;
 			ENGINE_PROFILE_CAT("water.spray-sources", core::ProfileCategory::Particles);
+			ENGINE_DELTA("water.spray.sources.find");
 			if (water.Rivers != nullptr)
 				held.TakeFalls(
 					water,

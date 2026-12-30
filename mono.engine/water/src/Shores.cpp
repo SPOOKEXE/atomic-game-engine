@@ -4,6 +4,7 @@
 #include "WaterRegions.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -196,6 +197,7 @@ namespace engine::water {
 				: Ground(ground), Sea(sea), Place(place) {
 				ENGINE_PROFILE_CAT("water.shore-bake", core::ProfileCategory::Physics);
 				core::Metrics::Count("water.shore_bakes", 1.0);
+				ENGINE_DELTA("water.shores.bake");
 				auto whole = std::make_unique<ShoreBake>(ground, sea);
 				Total = whole->Rows();
 				const unsigned workers = parallel::ForceSerialCompute() ? 0 : parallel::Jobs::WorkerCount();
@@ -706,6 +708,7 @@ namespace engine::water {
 			const scene::TerrainSnapshot &ground
 		) {
 			ENGINE_PROFILE_CAT("water.shore-check", core::ProfileCategory::Physics);
+			ENGINE_DELTA("water.shores.ground.check");
 			uint64_t key = Join(Join(HASH_START, StandsIn(store, box, corner)), ground.Recipe);
 			const world::WorldPoint low = world::WorldPointOf(store, corner);
 			const double acrossX = static_cast<double>(box.CellMetres) * box.CellsX;
@@ -772,6 +775,7 @@ namespace engine::water {
 			bool isWatched
 		) {
 			ENGINE_PROFILE_CAT("water.shore-look", core::ProfileCategory::Physics);
+			ENGINE_DELTA("water.shores.ground.look");
 			const ShoreBox &box = shore.Box;
 			const auto across = static_cast<uint32_t>(box.CellsX);
 			const auto count = static_cast<uint32_t>(box.Count());
@@ -1155,6 +1159,7 @@ namespace engine::water {
 				bool hasTaken = false;
 				if (shore.Slice != nullptr && (!isWatched || shore.Slice->IsDone())) {
 					ENGINE_PROFILE_CAT("water.shore-take", core::ProfileCategory::Physics);
+					ENGINE_DELTA("water.shores.ground.take");
 					shore.Slice->Into(shore.Looked);
 					shore.Slice.reset();
 					hasTaken = shore.Cursor >= count;

@@ -2,6 +2,7 @@
 #include "WaterWeather.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
@@ -795,6 +796,7 @@ namespace engine::water {
 			regions.push_back(known != held->Regions.end() ? *known : std::make_shared<WaterRegion>());
 			regions.back()->Body = body;
 		}
+		ENGINE_DELTA("water.regions.step");
 		held->Regions = regions;
 		// Rows and resources may move from here on. `regions` keeps the grids.
 

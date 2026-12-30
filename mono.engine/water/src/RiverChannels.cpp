@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/types/Spline.hpp>
 #include <engine/spatial/Query.hpp>
@@ -207,6 +208,7 @@ namespace engine::water {
 	)
 		: Near(PIECE_CELL_METRES), Whole(Nowhere()), Rise(level) {
 		ENGINE_PROFILE_CAT("water.rivers", core::ProfileCategory::Physics);
+		ENGINE_DELTA("water.rivers.lay");
 		// Which of the kept ones each point is.
 		std::vector<uint32_t> places(points.size(), RiverStretch::NOWHERE);
 		for (const RiverStretch &stretch : stretches) {

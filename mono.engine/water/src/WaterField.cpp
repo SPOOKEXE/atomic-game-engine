@@ -2,6 +2,7 @@
 #include "WaterRegions.hpp"
 #include "WaterWeather.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -903,6 +904,7 @@ namespace engine::water {
 		);
 		std::ranges::sort(bodies, {}, &ecs::Entity::Id);
 
+		if (!bodies.empty() || field.Round != nullptr) ENGINE_DELTA("water.field.compile");
 		KeptRivers kept;
 		bool asksGround = false, painted = false;
 		// Found when the first body asks for the wind.
