@@ -787,8 +787,9 @@ namespace engine::scene {
 			if (disposable && found.Row.Waiting && AnchorAge(store, found) > DISPOSABLE_WAIT_SECONDS)
 				store.DestroyInstance(entity);
 		}
-		if (trusted && !resting && current() == before) {
-			// A store seen once and gone is a few bytes.
+		// Nothing is kept of a store without sounds, as its walk is free.
+		if (trusted && !resting && all != 0 && current() == before) {
+			// One seen once and gone is a few bytes.
 			if (settled.size() > 256) settled.clear();
 			settled[store.Identity()] = {before, std::move(stirring), all};
 		}
