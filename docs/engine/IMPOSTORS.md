@@ -210,14 +210,15 @@ borders in the demo `Planet` asked for 58 to 132 looks, seen from 70 metres up a
 
 | Biomes in view | Looks before | Without a picture before | Looks now | Without one now |
 |---|---|---|---|---|
-| Boreal, Temperate, Temperate Rain Forest | 72 | 8 | 48 | 0 |
-| Temperate, Temperate Rain, Dry Tropical, Rain Forest | 132 | 68 | 76 | 0 |
-| Boreal and Temperate Forest, Meadow | 58 | 0 | 51 | 0 |
-| Desert, Savanna, Dry Scrub | 77 | 13 | 41 | 0 |
-| Temperate, Dry Tropical, Rain Forest | 131 | 67 | 63 | 0 |
+| Boreal, Temperate, Temperate Rain Forest | 72 | 8 | 41 | 0 |
+| Temperate, Temperate Rain, Dry Tropical, Rain Forest | 132 | 68 | 66 | 0 |
+| Boreal and Temperate Forest, Meadow | 58 | 0 | 45 | 0 |
+| Desert, Savanna, Dry Scrub | 77 | 13 | 35 | 0 |
+| Temperate, Dry Tropical, Rain Forest | 131 | 67 | 56 | 0 |
 
-Of 12,507 places on land drawn by lot from that planet's map, 4 have species within 1,600 metres that ask for more
-than 80, 95 at most. Five to seven biomes meet there, and the looks with the fewest trees stay meshes.
+Of 12,507 places on land drawn by lot from that planet's map, none has species within 1,600 metres that ask for more
+than 80. The most crowded one, where six biomes meet, shows 72 looks and leaves none without a picture. With every
+species invented one place comes to 82, and there the looks with the fewest trees stay meshes.
 
 While something is baked, 30 MiB more are held (21 MiB without blocks), and given back 240
 frames later.
