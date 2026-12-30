@@ -52,9 +52,9 @@ local side = if sun.Y >= 0 then 1 else -1
 local across = math.sqrt(sun.Y ^ 2 + sun.Z ^ 2) * side
 Lighting.ClockTime = (12 + math.atan2(sun.X, across) * 12 / math.pi) % 24
 Lighting.GeographicLatitude = math.deg(math.atan2(sun.Z * side, sun.Y * side))
-Lighting.Brightness = 3
+Lighting.Brightness = 1.6
 Lighting.Ambient = Color3.new(0.004, 0.005, 0.008)
-Lighting.OutdoorAmbient = Color3.new(0.36, 0.4, 0.46)
+Lighting.OutdoorAmbient = Color3.new(0.2, 0.23, 0.28)
 local stars = Instance.new("StarsEffect")
 -- Points and no discs.
 stars.Density = 0.09
