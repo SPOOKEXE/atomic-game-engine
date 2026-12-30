@@ -1,12 +1,115 @@
 --!strict
 -- What the rock of the waterfall wears: a picture of broken ledges, dark and shining where water runs or splashes, with
--- moss on what looks up. The meshes carry how wet a place is in their UVs, as U + 16 * 0 to 15 (`source/fall/make.py`).
+-- moss on what looks up. The moss is fur, in thin layers with fins at its outline, and the stack in `scatter` stands in
+-- it: clover, rosettes, small blossoms, grass. The meshes carry how wet a place is in their UVs, as U + 16 * 0 to 15
+-- (`source/fall/make.py`).
 return [==[
-#include "engine/look"
+#include "engine/shell"
+#include "engine/scatter"
+#pragma shells 28 coat
+#pragma points metre world // the engine finds the plants ahead
+#pragma parameter float coat = 0.13   // metres from the rock to the highest flower
+#pragma parameter float metre = 1
+#pragma parameter float world = 1      // the plants lie over the world, so the parts of the wall join
+#pragma parameter float cushion = 0.3 // the share of that which is moss
 #pragma parameter float moss = 0.5
 #pragma parameter float soak = 0      // how wet it is all over, besides what the mesh says
+#pragma texture scatter
+#pragma texture pictures
+
+void Vertex(inout VertexInput v) {
+	float stir = 0.6 + 0.5 * sin(v.Time * 1.9 + dot(v.Position, vec3(1.1, 0.7, 1.4)));
+	vec3 skin = v.Position, normal = v.Normal;
+	GrowShell(v, coat, v.Wind * 0.03 * stir);
+	v.Attribute[0].xyz = skin;
+	v.Attribute[1].xyz = normal;
+}
+
+// How much moss there is, 0 none to 1. It sits on every ledge, hangs over its rim and likes spray, but not the
+// water itself.
+float Mossed(float damp, float broad, float mid, float height, float up) {
+	float likes = 0.30 * smoothstep(0.05, 0.45, damp) - 0.5 * smoothstep(0.86, 1.0, damp);
+	float grown = moss + likes + up * 0.85 - 0.92 + (mid - 0.5) * 0.7 + (broad - 0.5) * 0.9 + (0.5 - height) * 0.4;
+	return smoothstep(0.0, 0.2, grown);
+}
+
+vec3 MossColour(vec3 at, float height) {
+	float tuft = LookNoise(at * 46.0) * 0.6 + LookNoise(at * 17.0) * 0.4;
+	vec3 leaf = mix(vec3(0.014, 0.025, 0.006), vec3(0.052, 0.088, 0.018), smoothstep(0.2, 0.8, tuft) * (0.5 + 0.5 * height));
+	return mix(leaf, leaf * vec3(1.35, 1.12, 0.8), smoothstep(0.55, 0.85, LookNoise(at * 1.7 + 3.0)));
+}
+
+void Grown(Scattered found, vec3 out_, Shell k, inout SurfaceOutput o) {
+	o.Albedo = found.Colour * mix(0.5, 1.0, found.Open);
+	o.Roughness = mix(0.85, 0.4, found.Shine);
+	o.Specular = mix(0.15, 0.6, found.Shine);
+	o.Metalness = 0.0;
+	o.Occlusion = 0.35 + 0.65 * found.Open;
+	o.Normal = normalize(out_ + ShellToWorld(k, found.Away));
+	o.Alpha = 1.0;
+}
+
+// One plant that was found ahead. Of the rock under it only the place and the slope are known here, so it stands
+// where there is moss even with no water near.
+void Plant(SurfaceInput i, Shell k, inout SurfaceOutput o) {
+	vec3 out_ = normalize(i.Normal), at = i.WorldPosition - out_ * k.S * k.Height;
+	surfaceFarther = i.Attributes[1].w;
+	Scattered found = ReadScatterPoint(scatter, pictures, k, i.Attributes[2], i.Attributes[3], surfaceFarther);
+	float green = Mossed(0.1, LookNoise(at * vec3(0.45, 0.8, 0.45) + 7.0), LookNoise(at * vec3(2.3, 2.9, 2.3) + 31.0), 0.4, out_.y);
+	if (!found.Hit || green * smoothstep(0.35, 0.7, out_.y) < 0.45) discard;
+	Grown(found, out_, k, o);
+}
+
+// What stands on the rock at the height of this layer.
+void Coat(SurfaceInput i, Shell k, inout SurfaceOutput o) {
+	vec3 out_ = normalize(i.Normal), at = i.WorldPosition - out_ * k.S * k.Height;
+	float damp = clamp(max(floor(i.UV.x / 16.0) / 15.0, soak), 0.0, 1.0);
+	float height = texture(packedPbrMap, i.UV).b;
+	float green = Mossed(damp, LookNoise(at * vec3(0.45, 0.8, 0.45) + 7.0), LookNoise(at * vec3(2.3, 2.9, 2.3) + 31.0), height, out_.y);
+	if (green <= 0.02) discard;
+	// Cushions, thin at the rim of the moss and thick in its middle.
+	float swells = 0.35 + 0.65 * LookNoise(at * 5.0 + 11.0);
+	float deep = cushion * green * swells;
+	// Until the plants are found each layer looks for them itself.
+	if (scatterBound() && !ScatterPointed() && green * smoothstep(0.35, 0.7, out_.y) > 0.45) {
+		Scattered found = ReadScatter(scatter, pictures, picturesBound(), k, metre, 0.0, out_.y, false);
+		if (found.Hit) {
+			Grown(found, out_, k, o);
+			return;
+		}
+	}
+	if (k.S > deep) discard;
+	ShellCoat fur = EvenCoat(210.0);
+	fur.Tufts = 34.0;
+	fur.Clump = 0.65;
+	fur.Uneven = 0.6;
+	fur.Stray = 0.5;
+	fur.Fill = 0.25;
+	fur.Length = clamp(deep, 0.02, 1.0);
+	fur.Tip = vec3(1.9, 1.75, 1.5);
+	fur.Root = vec3(0.7);
+	ShellStrand blade = ReadStrand(k, fur);
+	if (!blade.Solid) discard;
+	o.Albedo = MossColour(at, height) * StrandColour(fur, blade, ShellSeen(k));
+	o.Roughness = 0.92;
+	o.Specular = 0.2;
+	o.Metalness = 0.0;
+	o.Occlusion = 0.4 + 0.6 * blade.Open;
+	o.Normal = normalize(out_ + ShellToWorld(k, blade.Away) * 0.7);
+	o.Alpha = 1.0;
+}
 
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	Shell k = ReadShell(i);
+	if (surfacePoint) {
+		Plant(i, k, o);
+		return;
+	}
+	surfaceFarther = 0.0;
+	if (k.S > 1e-4) {
+		Coat(i, k, o);
+		return;
+	}
 	float damp = clamp(max(floor(i.UV.x / 16.0) / 15.0, soak), 0.0, 1.0);
 	vec3 at = i.WorldPosition;
 	float broad = LookNoise(at * vec3(0.45, 0.8, 0.45) + 7.0);
@@ -35,16 +138,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	mapped.xy = mix(mapped.xy, vec2(0.5), 0.35 * wet);
 	vec3 normal = ApplyNormalMap(i.Normal, i.UV, mapped);
 
-	// Moss sits on every ledge, hangs over its rim and likes spray, but not the water itself.
-	float up = i.Normal.y * 0.7 + normal.y * 0.3;
-	float likes = 0.30 * smoothstep(0.05, 0.45, damp) - 0.5 * smoothstep(0.86, 1.0, damp);
-	float grown = moss + likes + up * 0.85 - 0.92 + (mid - 0.5) * 0.7 + (broad - 0.5) * 0.9 + (0.5 - height) * 0.4;
-	float green = smoothstep(0.0, 0.2, grown);
+	float green = Mossed(damp, broad, mid, height, i.Normal.y * 0.7 + normal.y * 0.3);
 	if (green > 0.0) {
-		float tuft = LookNoise(at * 46.0) * 0.6 + LookNoise(at * 17.0) * 0.4;
-		vec3 leaf = mix(vec3(0.014, 0.025, 0.006), vec3(0.052, 0.088, 0.018), smoothstep(0.2, 0.8, tuft) * (0.5 + 0.5 * height));
-		leaf = mix(leaf, leaf * vec3(1.35, 1.12, 0.8), smoothstep(0.55, 0.85, LookNoise(at * 1.7 + 3.0)));
-		albedo = mix(albedo, leaf, green * 0.95);
+		albedo = mix(albedo, MossColour(at, height), green * 0.95);
 		normal = normalize(mix(normal, normalize(i.Normal + (LookHash3(floor(at * 90.0)) - 0.5) * 0.6), green * 0.6));
 		rough = mix(rough, 0.92, green);
 	}

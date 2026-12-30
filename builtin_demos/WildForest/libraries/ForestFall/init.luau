@@ -91,6 +91,21 @@ local BUSHES: { { number } } = {
 -- The engine's own sixteen pictures of thrown water, which comes apart as it ages.
 local SPRAY = "engine.Spray"
 
+-- What stands in the moss of the rock, in metres: clover in patches with its white heads, rosettes and starflowers in
+-- others, and thin grass. `Face` leaves out what has no moss to stand in.
+local GREEN = table.concat({
+	"scatter:layers=28;shade=0.55",
+	"biome=Moss;noise=Everywhere",
+	"biome=Clover;in=Moss;size=1.3;detail=3;cover=0.55;edge=0.4",
+	"biome=Stars;in=Moss;size=0.8;detail=3;cover=0.4;edge=0.5;seed=7",
+	"piece=Clover;in=Clover;shape=Ring;spacing=0.085;width=1;height=0.62;count=3;rows=1;leaf=1.05;point=0;cup=0.15;spots=0.7;uneven=0.45;root=0.02,0.045,0.014;tip=0.058,0.115,0.032",
+	"piece=Low clover;in=Clover;shape=Ring;spacing=0.055;width=1;height=0.42;count=3;rows=1;leaf=1.05;point=0;cup=0.1;spots=0.6;root=0.015,0.035,0.011;tip=0.043,0.09,0.026",
+	"piece=Clover heads;in=Clover;shape=Bloom;spacing=0.2;density=0.28;width=0.38;height=1;count=14;rows=4;leaf=0.4;point=0.6;cup=0.6;stem=0.12;head=0.3;root=0.4,0.26,0.28;tip=0.78,0.74,0.7",
+	"piece=Rosette;in=Stars;shape=Ring;spacing=0.12;density=0.7;width=1;height=0.45;count=8;rows=2;leaf=0.42;point=0.5;cup=0.2;root=0.028,0.055,0.02;tip=0.08,0.14,0.045",
+	"piece=Starflower;in=Stars;shape=Bloom;spacing=0.13;density=0.35;width=0.42;height=0.72;count=5;rows=1;leaf=0.62;point=0.3;cup=0.2;stem=0.1;head=0.3;root=0.8,0.78,0.6;tip=0.85,0.85,0.8;heart=0.75,0.5,0.05",
+	"piece=Grass;in=Moss;shape=Tuft;spacing=0.12;density=0.3;height=0.55;count=6;leaf=0.5;lean=0.25;root=0.03,0.06,0.015;tip=0.12,0.17,0.045",
+}, "|")
+
 -- What is painted for the plants of the banks and for those of the rock.
 local BANK, LEDGES, EDGE = "Fall bank", "Fall ledges", "Fall edge"
 local MILD = { 0, 6, 22, 30 }
@@ -490,6 +505,7 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 	rock.Name = "FallRock"
 	rock.MaterialId = "demoassets/shared/image/ground/ledge.amat"
 	rock.Shader = "FallRock"
+	rock:SetMaterialTexture("scatter", GREEN)
 	rock.Parent = ReplicatedStorage
 	local drenched = rock:Clone() :: Material
 	drenched.Name = "FallRockWet"
