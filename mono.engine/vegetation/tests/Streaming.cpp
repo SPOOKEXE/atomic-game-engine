@@ -788,6 +788,7 @@ TEST_CASE("plants of a painted mesh leave its box when its shape arrives", "[veg
 	for (int tick = 0; tick < 30; ++tick)
 		garden.Tick(VegetationRole::Presented);
 	garden.Settle(VegetationRole::Presented);
+	CHECK(garden.Plants(false).size() > 1);
 	CHECK(above() == 0);
 }
 
