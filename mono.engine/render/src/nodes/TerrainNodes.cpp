@@ -1,6 +1,7 @@
 // The smooth ground of the view's world, drawn into the G-buffer after the parts
-// and before the plants. `TerrainDevice` prepared its draws before the first pass
-// opened; the sun's maps take the same chunks in `ShadowNodes.cpp`.
+// and the plants, since each pixel they hide saves it its layers. `TerrainDevice`
+// prepared its draws before the first pass opened; the sun's maps take the same
+// chunks in `ShadowNodes.cpp`.
 
 #include "capture/ViewPreparation.hpp"
 #include "capture/ViewRecording.hpp"
