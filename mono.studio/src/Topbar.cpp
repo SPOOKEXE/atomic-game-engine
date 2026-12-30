@@ -9,6 +9,8 @@
 
 #include "InsertTarget.hpp"
 
+#include "EditorState.hpp"
+
 #include <engine/core/Profiling.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -416,6 +418,7 @@ namespace studio {
 		command("Profilers", "Frame Graphs", "CPU FrameGraph", Action::ShowFrameGraph, ShowFrameGraph);
 		command("Profilers", "Frame Graphs", "GPU FrameGraph", Action::ShowGpuFrameGraph, ShowGpuFrameGraph);
 		toggle("Profilers", "Frame Graphs", "GPU Traffic", &ShowGpuTraffic);
+		toggle("Profilers", "Frame Graphs", "Updates", &State->Updates.Show);
 
 		command("Profilers", "Heaps", "CPU Heap", Action::ShowHeap, ShowHeap);
 		command("Profilers", "Heaps", "GPU Heap", Action::ShowGpuHeap, ShowGpuHeap);

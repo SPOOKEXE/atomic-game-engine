@@ -166,6 +166,13 @@ call `Enter` from a tree node.
 - A pinned moment is a copy. Do not work it out again from the history, which goes on changing.
 - The panel reads the work log and asks an origin only while it is drawn.
 
+## Updates
+
+- `core::DeltaProfile` has one switch for the whole process. In Studio only `CountUpdates` and `KeepCountingUpdates`
+  (`UpdatesPanel.hpp`) turn it. A tool that wants the counts calls the second one, or closing the panel ends its reading.
+- `UpdatesModel.hpp` holds everything the panel works out, without ImGui. It is rebuilt when a frame closed or a choice
+  changed. Pausing copies every kept frame, because the profiler overwrites its own within seconds.
+
 ## Debugger
 
 - A breakpoint captures the stack and locals and carries on. It never pauses: the VM runs on the editor's frame loop,

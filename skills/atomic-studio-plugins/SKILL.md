@@ -24,6 +24,7 @@ runtime. The `control` module serves the Model Context Protocol (MCP) from Studi
 | DataStore Config, DataStore Editor, Physics Settings | Stores, stored values, collision groups and contact feel. |
 | Network, Bus, Changes, Team Create, Team Chat, Control (MCP) | Content traffic, cross-world messages, diff, shared editing, the MCP server. |
 | CPU and GPU FrameGraph, CPU and GPU Heap, GPU Traffic, Statistics | Time and memory. |
+| Updates | What was updated in each frame, by the place that did it, with the rows it looked at and how many were new. Finds work that is done again although nothing changed. |
 | Script, Pipeline, Physics, Asset profilers, Content Processing | Where each subsystem's time goes. |
 | Toolbar Editor, Dock Widgets (UI menu) | Studio's own layout. |
 

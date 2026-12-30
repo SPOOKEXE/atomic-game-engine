@@ -89,6 +89,7 @@ namespace studio {
 		constexpr const char *FRAMEGRAPH = "CPU FrameGraph###Frame Graph";
 		constexpr const char *GPU_FRAMEGRAPH = "GPU FrameGraph";
 		constexpr const char *GPU_TRAFFIC = "GPU Traffic";
+		constexpr const char *UPDATES = "Updates";
 		constexpr const char *HEAP = "CPU Heap###Heap";
 		constexpr const char *GPU_HEAP = "GPU Heap";
 		constexpr const char *ROJO_SYNC = "Sync Rojo";
@@ -116,6 +117,7 @@ namespace studio {
 			{FRAMEGRAPH, PluginDock::Bottom},
 			{GPU_FRAMEGRAPH, PluginDock::Bottom},
 			{GPU_TRAFFIC, PluginDock::Bottom},
+			{UPDATES, PluginDock::Bottom},
 			{HEAP, PluginDock::Bottom},
 			{GPU_HEAP, PluginDock::Bottom},
 			{ROJO_SYNC, PluginDock::Right},
@@ -600,6 +602,7 @@ namespace studio {
 			Skinned(FRAMEGRAPH, [&] { DrawFrameGraph(); });
 			Skinned(GPU_FRAMEGRAPH, [&] { DrawGpuFrameGraph(); });
 			Skinned(GPU_TRAFFIC, [&] { DrawGpuTraffic(); });
+			Skinned(UPDATES, [&] { DrawUpdates(); });
 		}
 
 		// Beside it, and the same argument: a panel that walks the tag tree and
@@ -1820,6 +1823,7 @@ namespace studio {
 			{"frameGraph", "CPU FrameGraph", &ShowFrameGraph},
 			{"gpuFrameGraph", "GPU FrameGraph", &ShowGpuFrameGraph},
 			{"gpuTraffic", "GPU Traffic", &ShowGpuTraffic},
+			{"updates", "Updates", &State->Updates.Show},
 			{"heap", "CPU Heap", &ShowHeap},
 			{"gpuHeap", "GPU Heap", &ShowGpuHeap},
 			{"callStack", "Call Stack", &ShowCallStack},

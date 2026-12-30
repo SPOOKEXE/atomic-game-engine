@@ -1198,6 +1198,9 @@ namespace studio {
 		// "GPU Traffic": bytes up and down and CPU waits per frame, by source,
 		// from `core::GpuTraffic`.
 		void DrawGpuTraffic();
+		// "Updates": what was updated in each frame, by place, from
+		// `core::DeltaProfile`. See `UpdatesPanel.hpp`.
+		void DrawUpdates();
 
 		// Draws the "CPU Heap" panel. Coarse: process resident bytes and each
 		// world's ECS storage, in any build. Precise: the allocator tag tree,

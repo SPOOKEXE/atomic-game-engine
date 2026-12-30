@@ -42,6 +42,7 @@
 #include "StreamingPanel.hpp"
 #include "SurfaceMaskBrush.hpp"
 #include "TerrainBrush.hpp"
+#include "UpdatesPanel.hpp"
 #include "VegetationPanel.hpp"
 
 #include <engine/core/GpuTraffic.hpp>
@@ -400,5 +401,6 @@ namespace studio {
 		// stay on `Editor::FocusedViewport`, or `NO_VIEWPORT`. `Editor::DriveCamera`
 		// flies it until the keyboard goes elsewhere or a left click chooses a panel.
 		size_t FlownViewport = NO_VIEWPORT;
+		UpdatesPanel Updates;
 	};
 }
