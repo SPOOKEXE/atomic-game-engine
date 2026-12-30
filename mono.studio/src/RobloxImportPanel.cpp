@@ -250,36 +250,49 @@ namespace studio {
 					);
 					ImGui::TableSetupColumn("Engine class");
 					ImGui::TableHeadersRow();
-					for (const RobloxClassGap &gap : RobloxAnalysis.MissingClasses) {
-						ImGui::PushID(gap.ClassName.c_str());
-						ImGui::TableNextRow();
-						ImGui::TableNextColumn();
-						ImGui::TextUnformatted(gap.ClassName.c_str());
-						ImGui::TableNextColumn();
-						ImGui::Text("%zu", gap.Instances);
-						ImGui::TableNextColumn();
-						const auto mapped = RobloxClassMap.find(gap.ClassName);
-						const char *label =
-							mapped == RobloxClassMap.end() ? "Folder (fallback)" : mapped->second.c_str();
-						if (ImGui::Button(label)) {
-							ImGui::OpenPopup("Choose Engine Class");
-						}
-						if (ImGui::BeginPopup("Choose Engine Class")) {
-							if (const engine::ecs::ClassId chosen = DrawClassPicker("roblox-import-class");
-								chosen.IsValid()) {
-								changedSource = gap.ClassName;
-								changedTarget =
-									std::string(engine::ecs::Classes::Describe(chosen).Name.Text());
-								ImGui::CloseCurrentPopup();
+					// The row whose list is open is made wherever it is, or its list would close.
+					const ImGuiID choosingId = ImGui::GetID("##choosing");
+					const int choosing = ImGui::GetStateStorage()->GetInt(choosingId, -1);
+					ImGuiListClipper clipper;
+					const auto rowCount = static_cast<int>(RobloxAnalysis.MissingClasses.size());
+					clipper.Begin(rowCount);
+					if (choosing >= 0 && choosing < rowCount) clipper.IncludeItemByIndex(choosing);
+					while (clipper.Step()) {
+						for (int index = clipper.DisplayStart; index < clipper.DisplayEnd; index++) {
+							const RobloxClassGap &gap =
+								RobloxAnalysis.MissingClasses[static_cast<size_t>(index)];
+							ImGui::PushID(gap.ClassName.c_str());
+							ImGui::TableNextRow();
+							ImGui::TableNextColumn();
+							ImGui::TextUnformatted(gap.ClassName.c_str());
+							ImGui::TableNextColumn();
+							ImGui::Text("%zu", gap.Instances);
+							ImGui::TableNextColumn();
+							const auto mapped = RobloxClassMap.find(gap.ClassName);
+							const char *label =
+								mapped == RobloxClassMap.end() ? "Folder (fallback)" : mapped->second.c_str();
+							if (ImGui::Button(label)) {
+								ImGui::OpenPopup("Choose Engine Class");
+								ImGui::GetStateStorage()->SetInt(choosingId, index);
 							}
-							if (mapped != RobloxClassMap.end() && ImGui::Button("Use Folder fallback")) {
-								changedSource = gap.ClassName;
-								changedTarget.clear();
-								ImGui::CloseCurrentPopup();
+							if (ImGui::BeginPopup("Choose Engine Class")) {
+								if (const engine::ecs::ClassId chosen =
+										DrawClassPicker("roblox-import-class");
+									chosen.IsValid()) {
+									changedSource = gap.ClassName;
+									changedTarget =
+										std::string(engine::ecs::Classes::Describe(chosen).Name.Text());
+									ImGui::CloseCurrentPopup();
+								}
+								if (mapped != RobloxClassMap.end() && ImGui::Button("Use Folder fallback")) {
+									changedSource = gap.ClassName;
+									changedTarget.clear();
+									ImGui::CloseCurrentPopup();
+								}
+								ImGui::EndPopup();
 							}
-							ImGui::EndPopup();
+							ImGui::PopID();
 						}
-						ImGui::PopID();
 					}
 					ImGui::EndTable();
 				}
@@ -354,16 +367,22 @@ namespace studio {
 						);
 						ImGui::TableSetupColumn("Approximation");
 						ImGui::TableHeadersRow();
-						for (const RobloxClassSubstitution &substitution : RobloxAnalysis.Substitutions) {
-							ImGui::TableNextRow();
-							ImGui::TableNextColumn();
-							ImGui::TextUnformatted(substitution.SourceClass.c_str());
-							ImGui::TableNextColumn();
-							ImGui::TextUnformatted(substitution.TargetClass.c_str());
-							ImGui::TableNextColumn();
-							ImGui::Text("%zu", substitution.Instances);
-							ImGui::TableNextColumn();
-							ImGui::TextUnformatted(substitution.Note.c_str());
+						ImGuiListClipper clipper;
+						clipper.Begin(static_cast<int>(RobloxAnalysis.Substitutions.size()));
+						while (clipper.Step()) {
+							for (int index = clipper.DisplayStart; index < clipper.DisplayEnd; index++) {
+								const RobloxClassSubstitution &substitution =
+									RobloxAnalysis.Substitutions[static_cast<size_t>(index)];
+								ImGui::TableNextRow();
+								ImGui::TableNextColumn();
+								ImGui::TextUnformatted(substitution.SourceClass.c_str());
+								ImGui::TableNextColumn();
+								ImGui::TextUnformatted(substitution.TargetClass.c_str());
+								ImGui::TableNextColumn();
+								ImGui::Text("%zu", substitution.Instances);
+								ImGui::TableNextColumn();
+								ImGui::TextUnformatted(substitution.Note.c_str());
+							}
 						}
 						ImGui::EndTable();
 					}
