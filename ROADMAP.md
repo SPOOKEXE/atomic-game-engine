@@ -167,6 +167,13 @@ Add voxel mode (which separates cardinal facing direction Fnt/Bk/Lft/Rgt/Top/Bot
 ENGINE:
 - [_] replication needs to become a graph as well so we can do the more advanced logic mentioned in the "sword-art-online-inspired mmorpg game" with precision changing depending on bots and distance from player.
 
+ESCAPE MENU ([plan](docs/system-plans/escape-menu.md)). One engine menu in the client and in Studio Play, written in scripts at a level that no game script or plugin can reach:
+- [_] The `Engine` script level: the menu's own universe, a capability that only the host grants, and a second interface pass on top of the game's.
+- [_] One table of player settings, changed live and saved: ray tracing, upscaling, vertical sync, sizes, fullscreen, volume. A player's choice goes before the game's. The old keyboard menu goes.
+- [_] The same menu in every played panel of Studio, in place of the Client Settings window.
+- [_] Quality levels (Low, Medium, High) for plant, shadow and impostor distances.
+- [_] The Controls page and the browser client on the same menu.
+
 VR AND BODY DEVICES ([named devices](docs/system-plans/vr-system.md#named-devices), [body haptics](docs/system-plans/body-haptics.md), [device permissions](docs/system-plans/device-permissions.md)). Every popular device is supported:
 - [_] Device permissions first: engine settings that switch on suits, body trackers, hands and eyes with the person's own limits, before a game can use them. Scripts ask with `CanUseSuit`, `GetSuitMaxShock` and others. A key stops all.
 - [_] Full body trackers over OSC (SlimeVR, VMC) and from mocopi into virtual devices, with a recording. Needs no headset.

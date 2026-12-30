@@ -27,7 +27,8 @@ state through calls such as `CanUseSuit` (new) and `GetSuitMaxShock` (new).
 
 ## The settings
 
-On a page of their own in the client's menu, and the same page in Studio.
+On the Devices page of the [Escape menu](escape-menu.md), in the client and in Studio Play. That menu is out of reach of
+game scripts and plugins, so its slice E2 comes before A1.
 
 | setting | start | range | says to a game |
 |---|---|---|---|
