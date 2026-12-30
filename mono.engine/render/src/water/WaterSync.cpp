@@ -357,8 +357,10 @@ namespace engine::render {
 		if (CausticsTile != nullptr) gpu::ReleaseTexture(Device, CausticsTile);
 		if (GridIndices != nullptr) gpu::ReleaseBuffer(Device, GridIndices);
 		if (NoRows != nullptr) gpu::ReleaseBuffer(Device, NoRows);
+		if (Solids != nullptr) gpu::ReleaseBuffer(Device, Solids);
 		if (Simulate != nullptr) SDL_ReleaseGPUComputePipeline(Device, Simulate);
 		if (Remember != nullptr) SDL_ReleaseGPUComputePipeline(Device, Remember);
+		if (CountSolids != nullptr) SDL_ReleaseGPUComputePipeline(Device, CountSolids);
 	}
 
 	float SeaHeight(const WaterSet *set) {

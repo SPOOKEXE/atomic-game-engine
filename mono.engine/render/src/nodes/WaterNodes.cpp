@@ -770,14 +770,14 @@ namespace engine::render {
 		targets[1].format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
 		info.target_info.num_color_targets = 2;
 		const size_t seen =
-			shader("water-surface.frag", ShaderStage::Fragment, 12 + SHORE_IMAGES + MEMORY_IMAGES, 4, 1);
+			shader("water-surface.frag", ShaderStage::Fragment, 12 + SHORE_IMAGES + MEMORY_IMAGES, 4, 2);
 		Build.AddPipeline(Made.Surface, info, surface, seen);
 		const size_t round = shader("water-surface-round.vert", ShaderStage::Vertex, SHORE_IMAGES, 3, 2);
 		Build.AddPipeline(
 			Made.RoundSurface,
 			info,
 			round,
-			shader("water-surface-round.frag", ShaderStage::Fragment, 12 + SHORE_IMAGES + MEMORY_IMAGES, 4)
+			shader("water-surface-round.frag", ShaderStage::Fragment, 12 + SHORE_IMAGES + MEMORY_IMAGES, 4, 1)
 		);
 		SDL_GPUGraphicsPipelineCreateInfo chunks = info;
 		TerrainDevice::DescribeVertices(chunks);
@@ -983,6 +983,10 @@ namespace engine::render {
 		if (scratch == nullptr) {
 			ENGINE_ERROR("water: could not allocate {}x{} copies", lit.Width, lit.Height);
 			return true;
+		}
+		if (State->Caps.HasCompute && !std::exchange(water.SolidsTried, true)) {
+			water.CountSolids = State->LoadComputePipeline("water-solids.comp", 1, 0, 0, 1, 64, 1);
+			if (water.CountSolids == nullptr) ENGINE_ERROR("water solids: {}", SDL_GetError());
 		}
 		EnterNamedPass(context.Name);
 		const View &source = *Input.Source;
@@ -1371,6 +1375,10 @@ namespace engine::render {
 			keep(linear.Texture, scratch->Depth);
 			if (index == 0 && ground != scratch->Depth) keep(linear.Texture, ground);
 			SDL_EndGPUCopyPass(copy);
+			water.SolidsKnown = false;
+			if (view.Wind.x == 0.0f)
+				Result.ComputeDispatches +=
+					water.FindSolids(Live.Command, scratch->Depth, nearest, view.Screen.z);
 			if (falls != nullptr) {
 				SDL_GPUColorTargetInfo mirrored = colour;
 				mirrored.texture = falls;
@@ -1436,6 +1444,10 @@ namespace engine::render {
 				static_cast<uint32_t>(behind.size())
 			);
 			SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
+			// Round water reads the first. Flat water has the crowns there, which `DrawSurfaces` binds.
+			SDL_GPUBuffer *const solids = water.SolidsKnown ? water.Solids : water.NoRows;
+			const std::array rows{solids, solids};
+			SDL_BindGPUFragmentStorageBuffers(pass, 0, rows.data(), static_cast<uint32_t>(rows.size()));
 			if (index == 0 && !round.Surfaces.empty() && water.RoundSurface != nullptr) {
 				const auto bind = [&](const TargetPipeline &pipeline) {
 					State->Graphics.Bind(

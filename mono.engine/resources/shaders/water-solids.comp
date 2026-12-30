@@ -1,0 +1,62 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Counts the tiles of a picture that hold anything solid, see `water-solids.glsl`. The first turn
+// looks at every tile, the second adds them up.
+
+#include "water-solids.glsl"
+
+layout(local_size_x = 64, local_size_y = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D sceneDepth;
+layout(std430, set = 1, binding = 0) buffer Solids {
+	// 1 once the counts are there.
+	uint Ready;
+	uint Counts[];
+} solids;
+layout(set = 2, binding = 0) uniform Step {
+	// x the depth from which on there is only sky, y 1 to add up.
+	vec4 Row;
+} step_;
+
+shared uint sums[SOLID_COUNTS];
+
+// Whether any texel of a tile, or right beside it, is nearer than the sky.
+bool Holds(uvec2 tile) {
+	ivec2 size = textureSize(sceneDepth, 0);
+	ivec2 low = max(ivec2(tile * uvec2(size) / SOLID_TILES) - 1, ivec2(0));
+	ivec2 high = min(ivec2(((tile + 1u) * uvec2(size) + SOLID_TILES - 1u) / SOLID_TILES) + 1, size);
+	vec2 texel = 1.0 / vec2(size);
+	for (int y = low.y; y < high.y; y += 2)
+		for (int x = low.x; x < high.x; x += 2)
+			// The four texels round their common corner.
+			if (any(lessThan(textureGather(sceneDepth, vec2(x + 1, y + 1) * texel), vec4(step_.Row.x)))) return true;
+	return false;
+}
+
+void main() {
+	uint own = gl_LocalInvocationIndex;
+	if (step_.Row.y == 0.0) {
+		uvec2 tile = uvec2(own, gl_WorkGroupID.x);
+		solids.Counts[(tile.y + 1u) * SOLID_ROW + tile.x + 1u] = Holds(tile) ? 1u : 0u;
+		return;
+	}
+	// Along every row, then down every column.
+	for (uint row = own; row <= SOLID_TILES.y; row += 64u) {
+		uint sum = 0u;
+		sums[row * SOLID_ROW] = 0u;
+		for (uint x = 1u; x < SOLID_ROW; ++x) {
+			if (row > 0u) sum += solids.Counts[row * SOLID_ROW + x];
+			sums[row * SOLID_ROW + x] = sum;
+		}
+	}
+	barrier();
+	for (uint x = own; x < SOLID_ROW; x += 64u) {
+		uint sum = 0u;
+		for (uint row = 0u; row <= SOLID_TILES.y; ++row) {
+			sum += sums[row * SOLID_ROW + x];
+			solids.Counts[row * SOLID_ROW + x] = sum;
+		}
+	}
+	if (own == 0u) solids.Ready = 1u;
+}

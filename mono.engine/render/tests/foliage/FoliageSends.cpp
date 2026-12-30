@@ -218,7 +218,6 @@ TEST_CASE(
 	light.Wormholes[1].EntityA = light.Wormholes[0].EntityA + 10;
 	light.Wormholes[1].EntityB = light.Wormholes[0].EntityB + 10;
 	(void)walked.Show(patches);
-	const FoliageCounts &counts = walked.Counts();
 	// Every face of a cube has had its turn twice.
 	for (int frame = 0; frame < 26; ++frame)
 		walked.Scene.Draw();

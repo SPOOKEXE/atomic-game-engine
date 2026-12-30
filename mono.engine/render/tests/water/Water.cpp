@@ -1174,6 +1174,38 @@ TEST_CASE("a river clouds evenly from the feet to a flat glance", "[render][gpu]
 	CHECK(deep < shallow * 0.6);
 }
 
+TEST_CASE("water that knows where only sky is mirrors what it would by looking", "[render][gpu][water][.]") {
+	Scene scene;
+	scene.Add(scene::WaterShape::Rectangle, {900, 3, 900});
+	scene.Rows[1].CastShadow = false;
+	WaterResources *water = nullptr;
+	const auto both = [&](const std::string &name, Vector3 board, Vector3 eye, Vector3 to) {
+		scene.Rows[1].Frame.Position = board;
+		scene.Seen.CameraFrame = core::CFrame::LookAt(eye, to);
+		const auto draw = [&](const std::string &file) {
+			scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+			return scene.Draw(file.c_str());
+		};
+		const test::CapturedImage told = draw(name + " told");
+		water = RendererAccess::State(scene.Fixture.Render)->Water.get();
+		CHECK(water->SolidsKnown);
+		SDL_GPUComputePipeline *const kept = std::exchange(water->CountSolids, nullptr);
+		const test::CapturedImage looked = draw(name + " looked");
+		CHECK_FALSE(water->SolidsKnown);
+		water->CountSolids = kept;
+		INFO(name);
+		CHECK(told.Bytes == looked.Bytes);
+	};
+	// The floor under the water goes on to either side of the picture.
+	scene.Rows[1].HalfExtent = {3, 1, 0.2f};
+	both("a board ahead", {0, 2.5f, -10}, {0, 3, 6}, {0, 1, -10});
+	both("a board aside", {9, 1.5f, -12}, {0, 3, 6}, {0, 1, -10});
+	both("from high up", {4, 2, -20}, {0, 40, 30}, {0, 0, -40});
+	both("a thin mast far off", {-30, 2, -200}, {0, 2, 6}, {0, 1, -40});
+	both("over the eye", {0, 6, 4}, {0, 2, 6}, {0, 1.5f, -10});
+	both("leaning", {-5, 3, -14}, {0, 5, 6}, {3, 2, -4});
+}
+
 TEST_CASE("a lake mirrors the fall behind it, and what a stone hides is no sky", "[render][gpu][water][.]") {
 	Scene scene;
 	scene.Add(scene::WaterShape::Rectangle, {60, 3, 60});

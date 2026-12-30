@@ -435,6 +435,8 @@ namespace engine::render {
 		std::array<uint32_t, WATER_GRID_SIDES.size()> GridFirst{};
 		// Bound where a surface has no sections; never read.
 		SDL_GPUBuffer *NoRows = nullptr;
+		// What `FindSolids` counted.
+		SDL_GPUBuffer *Solids = nullptr;
 		TargetPipeline Motion;
 		TargetPipeline PaintedMotion;
 		TargetPipeline RoundMotion;
@@ -442,8 +444,12 @@ namespace engine::render {
 		TargetPipeline Scatter;
 		SDL_GPUComputePipeline *Simulate = nullptr;
 		SDL_GPUComputePipeline *Remember = nullptr;
+		SDL_GPUComputePipeline *CountSolids = nullptr;
 		bool SimulateTried = false;
 		bool RememberTried = false;
+		bool SolidsTried = false;
+		// Whether `Solids` are those of the picture that is mirrored now.
+		bool SolidsKnown = false;
 		bool PipelinesTried = false;
 		bool MotionTried = false;
 		bool UnderwaterTried = false;
@@ -516,6 +522,13 @@ namespace engine::render {
 			SDL_GPUSampler *nearest,
 			SDL_GPUSampler *smooth,
 			uint64_t frame
+		);
+		// Finds the parts of a picture that hold anything solid, with `CountSolids`, for the
+		// surfaces that mirror it next. Returns the dispatches recorded.
+		//
+		// @param depth Metres along the view, and `farPlane` or nearly so in the sky.
+		uint32_t FindSolids(
+			SDL_GPUCommandBuffer *command, SDL_GPUTexture *depth, SDL_GPUSampler *nearest, float farPlane
 		);
 		// Whether the images for what waves leave are still being made for a view.
 		[[nodiscard]] bool IsMakingMemories(const WaterSet &set, uint64_t frame) const;
