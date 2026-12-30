@@ -252,9 +252,9 @@ namespace {
 			return {};
 		}
 
-		// How many pixels the lighting takes for a leaf that lets light through or is
+		// Which pixels the lighting takes for a leaf that lets light through or is
 		// shaded by its own plant. The normal plane's alpha says it, in its top two bits.
-		size_t LeavesMarked() {
+		std::vector<bool> LeafPixels() {
 			Use(Raster() + ExportNode("normal-export", "normal"));
 			(void)Settled();
 			const CapturedImage normals = CaptureResource(
@@ -265,13 +265,30 @@ namespace {
 				Target.Height,
 				ImageFormat::Rgba8Unorm
 			);
-			size_t leaves = 0;
+			std::vector<bool> leaves;
+			leaves.reserve(size_t(normals.Width) * normals.Height);
 			for (uint32_t y = 0; y < normals.Height; ++y)
 				for (uint32_t x = 0; x < normals.Width; ++x) {
 					const std::byte alpha = normals.Bytes[y * normals.RowStrideBytes + x * 4 + 3];
-					leaves += std::to_integer<uint32_t>(alpha) >> 6 == 2;
+					leaves.push_back(std::to_integer<uint32_t>(alpha) >> 6 == 2);
 				}
 			return leaves;
+		}
+		size_t LeavesMarked() {
+			return size_t(std::ranges::count(LeafPixels(), true));
+		}
+
+		// The sun those pixels do not get because of their own plant, in whole pixels' worth.
+		double SunKept() {
+			const std::vector<bool> leaves = LeafPixels();
+			const std::vector<std::array<uint8_t, 4>> materials = Materials();
+			REQUIRE(materials.size() == leaves.size());
+			// `SURFACE_SUN_WHOLE` of surface-planes.glsl.
+			constexpr double WHOLE = 127.0;
+			double kept = 0.0;
+			for (size_t pixel = 0; pixel < leaves.size(); ++pixel)
+				if (leaves[pixel]) kept += std::max(1.0 - double(materials[pixel][3]) / WHOLE, 0.0);
+			return kept;
 		}
 
 		HdrImage Settled() {
@@ -474,9 +491,10 @@ TEST_CASE("a crown shades itself where its species says so", "[render][crowns][g
 // The mark says that a pixel carries a share of the sun or lets some through. By itself it adds
 // no shine: only what lets light through is lit as a leaf is.
 TEST_CASE("only what is shaded or lets light through is marked as a leaf", "[render][crowns][gpu]") {
-	// Of pixels of an impostor that neither lets light through nor shades itself, how many are
-	// marked: of a tree, and of one whose normals all agree.
+	// Of an impostor that neither lets light through nor shades itself, how many pixels are marked
+	// and how much sun they go without: of a tree, and of one whose normals all agree.
 	std::array<size_t, 2> marked{};
+	std::array<double, 2> kept{};
 	for (const bool agreeing : {false, true}) {
 		CrownPlant plant{.Name = "shape", .Mesh = FoliageTreeShape(60).Mesh, .Size = 2.0f};
 		if (agreeing)
@@ -496,17 +514,19 @@ TEST_CASE("only what is shaded or lets light through is marked as a leaf", "[ren
 			const size_t count = stage.LeavesMarked();
 			// Between corners that are not shaded nothing is, down to the last bit.
 			if (impostor)
-				marked[agreeing] = count;
+				marked[agreeing] = count, kept[agreeing] = stage.SunKept();
 			else
 				CHECK(count == 0);
 		}
 	}
 	INFO("marked " << marked[0] << ", where all normals agree " << marked[1]);
+	INFO("sun kept off " << kept[0] << " pixels, where all normals agree " << kept[1]);
 	// What a far pixel holds faces many ways and catches less sun than one face would, so an
 	// impostor has a share to carry. Where all of it faces one way only the rounding of its
-	// picture is left.
+	// picture is left. That marks many pixels where the atlas is packed, each by very little, so
+	// it is the light that is compared and not the count.
 	CHECK(marked[0] > 8000);
-	CHECK(marked[1] * 2 < marked[0]);
+	CHECK(kept[1] * 2.0 < kept[0]);
 }
 
 // Where rays light a plant too, its own shade must not count twice: it takes less from a
