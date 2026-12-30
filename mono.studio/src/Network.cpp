@@ -323,6 +323,7 @@ namespace studio {
 		// dead client and would be asked about a live one. `mono.client` clears
 		// its own set for this reason when it rebuilds; the editor did not.
 		ContentAsked.clear();
+		State->ContentPlanetMaps.Refused.clear();
 		ContentScannedAtRevision.clear();
 		GraphScannedAtRevision.clear();
 		ContentPending.clear();
@@ -586,6 +587,8 @@ namespace studio {
 				// and every pump walks over what it keeps.
 				(void)ContentClient->Cancel(id);
 				State->ContentMissing.Note(asked.Text());
+				if (engine::assets::FormOfName(asked.Text()) == engine::assets::ContentForm::Planet)
+					engine::scene::RefusePlanetMap(State->ContentPlanetMaps, asked);
 				continue;
 			}
 
@@ -684,6 +687,13 @@ namespace studio {
 		}
 		ContentPending.resize(kept);
 
+		// Asked of every world, as one may have opened since a file failed.
+		const std::vector<engine::core::Name> &never = State->ContentPlanetMaps.Refused;
+		if (const bool sources = !ContentClient->Exhausted(); !never.empty() || !sources)
+			EachOpenWorld([&](engine::ecs::Store &store) {
+				client::RefusePlanetMaps(store, never, sources);
+			});
+
 		// Appended after the walk, never during it - a mesh names its own
 		// sheets while this vector is being drained, and pushing to a container
 		// being iterated is what cost the client a whole debugging round.
@@ -746,6 +756,8 @@ namespace studio {
 		if (!asset.Refusal.empty()) {
 			ENGINE_WARN("content: {} {}", name.Text(), asset.Refusal);
 			RecordContentAssetFailure(name);
+			if (engine::assets::FormOfName(name.Text()) == engine::assets::ContentForm::Planet)
+				engine::scene::RefusePlanetMap(State->ContentPlanetMaps, name);
 			return;
 		}
 		// Two requests for one asset may be decoded side by side.
@@ -991,6 +1003,8 @@ namespace studio {
 			ContentStatus = "not asking for " + std::string(asset.Text()) + " - " +
 							engine::assets::Describe(form) + " content is turned off";
 			ENGINE_INFO("content: {}", ContentStatus);
+			if (form == engine::assets::ContentForm::Planet)
+				engine::scene::RefusePlanetMap(State->ContentPlanetMaps, asset);
 			return false;
 		}
 

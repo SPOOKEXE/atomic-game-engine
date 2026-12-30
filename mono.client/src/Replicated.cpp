@@ -53,6 +53,7 @@
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/planets/PlanetWait.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 #include <engine/script/CharacterController.hpp>
@@ -172,6 +173,9 @@ namespace client {
 		// **Not into a group region this machine does not have all of**, as
 		// `scene::StepPlayersAtRegions` holds the body on the authority.
 		//
+		// **Not near a planet whose map is not here yet**, with a store: there is no
+		// ground to walk on, so the pose stays the authority's until there is.
+		//
 		// @return Whether the bound `Step`, or the throat, advanced it.
 		bool AdvanceLocalPlayerPrediction(
 			LocalPlayerPrediction &prediction,
@@ -204,6 +208,13 @@ namespace client {
 					)
 				);
 				return true;
+			}
+			if (store != nullptr) {
+				const Vector3 &at = prediction.Frame.Position;
+				if (engine::scene::AwaitsGroundAt(
+						engine::scene::LocalAwaitedPlanetsOf(*store), {at.X, at.Y, at.Z}
+					))
+					return false;
 			}
 			const CFrame before = prediction.Frame;
 			const auto enter = [&](bool stepped) {

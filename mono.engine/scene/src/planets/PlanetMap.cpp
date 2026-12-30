@@ -325,6 +325,13 @@ namespace engine::scene {
 		return Gather<false>(way).Height;
 	}
 
+	namespace {
+		PlanetMaps &MapsOf(ecs::Store &store) {
+			if (!store.HasResource<PlanetMaps>()) store.SetResource(PlanetMaps{});
+			return *store.ResourceMutable<PlanetMaps>();
+		}
+	}
+
 	std::shared_ptr<const PlanetMap> PlanetMapOf(ecs::Store &store, core::Name name) {
 		if (const auto *maps = store.Resource<PlanetMaps>(); maps != nullptr && name.IsValid())
 			for (const PlanetMaps::Row &row : maps->Rows)
@@ -334,6 +341,10 @@ namespace engine::scene {
 
 	void SetPlanetMap(PlanetMaps &maps, core::Name name, std::shared_ptr<const PlanetMap> map) {
 		if (!name.IsValid()) return;
+		if (map != nullptr) {
+			std::erase(maps.Refused, name);
+			std::erase(maps.Told, name);
+		}
 		const auto held = std::ranges::find(maps.Rows, name, &PlanetMaps::Row::Name);
 		if (held == maps.Rows.end()) {
 			if (map != nullptr) maps.Rows.push_back({name, std::move(map)});
@@ -345,12 +356,43 @@ namespace engine::scene {
 	}
 
 	void SetPlanetMap(ecs::Store &store, core::Name name, std::shared_ptr<const PlanetMap> map) {
-		if (!store.HasResource<PlanetMaps>()) store.SetResource(PlanetMaps{});
-		SetPlanetMap(*store.ResourceMutable<PlanetMaps>(), name, std::move(map));
+		SetPlanetMap(MapsOf(store), name, std::move(map));
 	}
 
 	void MergePlanetMaps(ecs::Store &store, const PlanetMaps &from) {
 		for (const PlanetMaps::Row &row : from.Rows)
 			SetPlanetMap(store, row.Name, row.Map);
+		for (const core::Name name : from.Refused)
+			RefusePlanetMap(store, name);
+	}
+
+	void RefusePlanetMap(PlanetMaps &maps, core::Name name) {
+		if (!name.IsValid() ||
+			std::ranges::find(maps.Rows, name, &PlanetMaps::Row::Name) != maps.Rows.end() ||
+			std::ranges::find(maps.Refused, name) != maps.Refused.end())
+			return;
+		maps.Refused.push_back(name);
+	}
+
+	void RefusePlanetMap(ecs::Store &store, core::Name name) {
+		RefusePlanetMap(MapsOf(store), name);
+	}
+
+	void CompletePlanetMaps(ecs::Store &store) {
+		if (const auto *maps = store.Resource<PlanetMaps>(); maps == nullptr || !maps->Complete)
+			MapsOf(store).Complete = true;
+	}
+
+	PlanetLand PlanetLandOf(ecs::Store &store, const TerrainPlanet &planet) {
+		if (!planet.Map.IsValid()) return {};
+		const bool follows = store.AdoptOnly();
+		if (follows && planet.LandState != PlanetLandState::Known) return {planet.LandState, nullptr};
+		if (auto map = PlanetMapOf(store, planet.Map); map != nullptr)
+			return {PlanetLandState::Known, std::move(map)};
+		const auto *maps = store.Resource<PlanetMaps>();
+		const bool never =
+			!follows && maps != nullptr &&
+			(maps->Complete || std::ranges::find(maps->Refused, planet.Map) != maps->Refused.end());
+		return {never ? PlanetLandState::Missing : PlanetLandState::Awaited, nullptr};
 	}
 }

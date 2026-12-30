@@ -202,16 +202,43 @@ namespace engine::scene {
 			std::shared_ptr<const PlanetMap> Map;
 		};
 		std::vector<Row> Rows;
+		// Names that no map will ever come for: not there, or not to be read.
+		std::vector<core::Name> Refused;
+		// Of those, the ones somebody was told about.
+		std::vector<core::Name> Told;
+		// Whether the host puts in everything it has before the tick that asks for it, as a server
+		// does. Then a map that is not here never comes.
+		bool Complete = false;
 	};
 
 	// The map of that name, or null when the world has none.
 	std::shared_ptr<const PlanetMap> PlanetMapOf(ecs::Store &store, core::Name name);
 	// Puts a map under a name, or takes it out when `map` is null. The same map read twice is
-	// held once: the first stays.
+	// held once: the first stays. One that comes after it was refused counts.
 	//@{
 	void SetPlanetMap(PlanetMaps &maps, core::Name name, std::shared_ptr<const PlanetMap> map);
 	void SetPlanetMap(ecs::Store &store, core::Name name, std::shared_ptr<const PlanetMap> map);
 	//@}
-	// Gives a world every map a host holds, beside those it has.
+	// Gives a world every map a host holds, beside those it has, and what it refused.
 	void MergePlanetMaps(ecs::Store &store, const PlanetMaps &from);
+	// Says that no map will ever come for a name, unless it is there already. Said by the host once
+	// it knows, and never because time went by.
+	//@{
+	void RefusePlanetMap(PlanetMaps &maps, core::Name name);
+	void RefusePlanetMap(ecs::Store &store, core::Name name);
+	//@}
+	// Sets `PlanetMaps::Complete`.
+	void CompletePlanetMaps(ecs::Store &store);
+
+	// What the land of a body is made from here and now.
+	struct PlanetLand {
+		PlanetLandState State = PlanetLandState::Known;
+		// Null as well where the body names none, or the state says so.
+		std::shared_ptr<const PlanetMap> Map;
+	};
+	// Whoever makes ground, or says anything of it, asks this and not `PlanetMapOf`.
+	//
+	// In an authority the state follows from the maps it has. A replica takes what its server
+	// says, and waits for as long as it has not got a map the server does have.
+	PlanetLand PlanetLandOf(ecs::Store &store, const TerrainPlanet &planet);
 }

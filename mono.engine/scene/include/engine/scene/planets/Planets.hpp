@@ -30,6 +30,17 @@ namespace engine::scene {
 	// The most round bodies of one world. More are left out, by the order of `PlanetsOf`.
 	inline constexpr size_t MAXIMUM_PLANETS = 8;
 
+	// Whether the land of a body can be known yet, as the authority of its world decided. Everybody
+	// else follows that, so no two machines let a thing go on different ground.
+	enum class PlanetLandState : uint8_t {
+		// Its land is what its numbers and its map say. Whoever has not got that map waits for it.
+		Known,
+		// The authority waits for the map: the body has no ground at all.
+		Awaited,
+		// The map can never be read. The body is the ball of noise it is without one.
+		Missing,
+	};
+
 	// One round body, a child of the Terrain.
 	struct TerrainPlanet {
 		// A baked map of its land, or empty for a ball of noise.
@@ -58,8 +69,10 @@ namespace engine::scene {
 		//@}
 		bool HasSea = true;
 		bool HasAir = true;
+		// Written by `StepPlanetWait` alone. What a world does is asked of `PlanetLandOf`.
+		PlanetLandState LandState = PlanetLandState::Known;
 		// Explicit padding.
-		std::array<uint8_t, 2> Reserved{};
+		std::array<uint8_t, 1> Reserved{};
 
 		bool operator==(const TerrainPlanet &) const = default;
 	};

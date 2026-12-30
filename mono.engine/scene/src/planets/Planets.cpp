@@ -20,8 +20,8 @@
 
 namespace engine::scene {
 	namespace {
-		// `HasSea` and `HasAir`, as bits of one byte in a file.
-		constexpr uint8_t SEA_BIT = 1, AIR_BIT = 2;
+		// `HasSea`, `HasAir` and what `LandState` is, as bits of one byte in a file.
+		constexpr uint8_t SEA_BIT = 1, AIR_BIT = 2, AWAITED_BIT = 4, MISSING_BIT = 8;
 
 		float Within(float value, const std::array<float, 2> &range, float fallback) {
 			return std::isfinite(value) ? std::clamp(value, range[0], range[1]) : fallback;
@@ -51,7 +51,11 @@ namespace engine::scene {
 					writer.WriteFloat(*value);
 				writer.WriteUInt32(planet.Seed);
 				writer.WriteUInt32(planet.Plates);
-				writer.WriteUInt8(uint8_t((planet.HasSea ? SEA_BIT : 0) | (planet.HasAir ? AIR_BIT : 0)));
+				writer.WriteUInt8(uint8_t(
+					(planet.HasSea ? SEA_BIT : 0) | (planet.HasAir ? AIR_BIT : 0) |
+					(planet.LandState == PlanetLandState::Awaited ? AWAITED_BIT : 0) |
+					(planet.LandState == PlanetLandState::Missing ? MISSING_BIT : 0)
+				));
 				writer.WriteName(planet.Map);
 			}
 		}
@@ -67,6 +71,9 @@ namespace engine::scene {
 				const uint8_t bits = reader.ReadUInt8();
 				planet.HasSea = (bits & SEA_BIT) != 0;
 				planet.HasAir = (bits & AIR_BIT) != 0;
+				planet.LandState = (bits & MISSING_BIT) != 0   ? PlanetLandState::Missing
+								   : (bits & AWAITED_BIT) != 0 ? PlanetLandState::Awaited
+															   : PlanetLandState::Known;
 				planet.Map = reader.ReadName();
 				if (reader.Failed()) return;
 				planets[index] = SanitizedPlanet(planet);
@@ -99,6 +106,7 @@ namespace engine::scene {
 		planet.LandShare = Within(planet.LandShare, {0.0f, 1.0f}, plain.LandShare);
 		planet.Age = Within(planet.Age, PLANET_AGE, plain.Age);
 		planet.Plates = std::clamp(planet.Plates, PLANET_PLATES[0], PLANET_PLATES[1]);
+		if (planet.LandState > PlanetLandState::Missing) planet.LandState = PlanetLandState::Known;
 		planet.Reserved = {};
 		return planet;
 	}

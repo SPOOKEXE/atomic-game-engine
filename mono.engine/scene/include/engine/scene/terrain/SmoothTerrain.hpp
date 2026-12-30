@@ -189,6 +189,9 @@ namespace engine::scene {
 		std::shared_ptr<const TerrainWorks> Works;
 		// The planets in place of all of the above, or null. Then `Height` is null as well.
 		std::shared_ptr<const RoundGround> Round;
+		// The planets that have no ground yet, because their maps are on their way, or null.
+		// `Round` is without them, and null when there are no others.
+		std::shared_ptr<const PlanetSet> Awaited;
 		uint64_t Seed = 0;
 		float VerticalExtent = 0.0f;
 		float VoxelSize = 1.0f;
@@ -296,6 +299,11 @@ namespace engine::scene {
 	// How far a point is above the ground, in metres, negative inside it. The
 	// field between its samples.
 	float TerrainDistanceAt(const TerrainField &field, const std::array<double, 3> &place);
+	// The same of all the ground of a world.
+	//
+	// @return False where a planet that still waits for its map may turn out to have nearer ground.
+	bool
+	TerrainDistanceTo(const TerrainSnapshot &ground, const std::array<double, 3> &place, float &distance);
 
 	// The top of the ground over one point.
 	struct TerrainFooting {

@@ -166,7 +166,11 @@ namespace engine::game {
 			"content.packaged",
 			ecs::Phase::PreSimulation,
 			[reader = std::make_shared<PackagedContentReader>(root)](ecs::Store &store) {
-				if (!store.AdoptOnly()) (void)reader->Update(store);
+				if (store.AdoptOnly()) return;
+				(void)reader->Update(store);
+				// What its host holds came before the first tick and what ships has just been
+				// read, so a map that is not here now never comes.
+				if (store.CountMatching<scene::TerrainPlanet>() != 0) scene::CompletePlanetMaps(store);
 			},
 			ecs::SystemOrder{
 				{}, {}, {"animation.clip-timelines", "animation.root-motion", "character.step"}, {}

@@ -1,4 +1,5 @@
 #include <engine/assets/Builtin.hpp>
+#include <engine/assets/Packaged.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Store.hpp>
@@ -25,6 +26,7 @@
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/StyleFields.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/planets/PlanetMap.hpp>
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 
@@ -607,5 +609,21 @@ namespace client {
 		for (const Name &face : content.Sky)
 			Want(out, seen, face);
 		WantGraphSources(content.Kinds_[0], out, seen);
+	}
+
+	void
+	RefusePlanetMaps(engine::ecs::Store &store, std::span<const engine::core::Name> never, bool sources) {
+		if (store.CountMatching<engine::scene::TerrainPlanet>() == 0) return;
+		std::vector<Name> refused;
+		store.Each<const engine::scene::TerrainPlanet>([&](engine::ecs::Entity,
+														   const engine::scene::TerrainPlanet &planet) {
+			if (engine::scene::PlanetLandOf(store, planet).State != engine::scene::PlanetLandState::Awaited)
+				return;
+			if (std::ranges::find(never, planet.Map) != never.end() ||
+				(!sources && !engine::assets::IsPackagedName(planet.Map.Text())))
+				refused.push_back(planet.Map);
+		});
+		for (const Name name : refused)
+			engine::scene::RefusePlanetMap(store, name);
 	}
 }

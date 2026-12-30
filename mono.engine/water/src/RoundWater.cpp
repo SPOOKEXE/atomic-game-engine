@@ -4,6 +4,7 @@
 #include <engine/scene/planets/PlanetGround.hpp>
 #include <engine/scene/planets/PlanetMap.hpp>
 #include <engine/scene/planets/PlanetRivers.hpp>
+#include <engine/scene/planets/PlanetWait.hpp>
 #include <engine/scene/terrain/RoundGround.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/water/RoundWater.hpp>
@@ -149,6 +150,7 @@ namespace engine::water {
 
 	LevelWater RoundWater::LevelAt(const Vector3 &place) const {
 		LevelWater out;
+		if (Balls.empty()) return out;
 		const Ball &ball = Nearest(place);
 		const RoundWay way = RoundWayOut(ball.Middle, place);
 		out.Altitude = way.Out - ball.Radius;
@@ -256,6 +258,7 @@ namespace engine::water {
 		std::shared_ptr<const scene::RoundGround> ground;
 		if (scene::HasSmoothTerrain(store))
 			ground = scene::TerrainSnapshotOf(store, scene::TerrainWait::Never).Round;
+		const size_t awaited = scene::AwaitedPlanetsOf(store).Count;
 
 		// Who speaks for which planet: the first of each shape, by its number.
 		struct Speaker {
@@ -320,15 +323,20 @@ namespace engine::water {
 			made->Dresses.push_back(dress);
 			return made->Dresses.size() - 1;
 		};
-		for (size_t index = 0; index < planets.Count; ++index) {
+		for (size_t index = 0, waiting = 0; index < planets.Count; ++index) {
 			const scene::PlanetSet::Body &body = planets.Bodies[index];
+			// Nobody knows its shores yet, so it has no water either.
+			if (scene::PlanetLandOf(store, body.Planet).State == scene::PlanetLandState::Awaited) {
+				waiting++;
+				continue;
+			}
 			RoundWater::Ball ball;
 			ball.Middle = body.Middle;
 			ball.Radius = double(body.Planet.Radius);
 			ball.HasSea = body.Planet.HasSea;
 			// While other numbers are on their way to the ground, its bodies may be fewer.
-			if (ground != nullptr && ground->Bodies().size() == planets.Count)
-				ball.Land = ground->Bodies()[index].Land;
+			if (ground != nullptr && ground->Bodies().size() + awaited == planets.Count)
+				ball.Land = ground->Bodies()[index - waiting].Land;
 			const auto row =
 				std::ranges::find(rows, body.Planet, [](const auto &each) { return each.second; });
 			const ecs::Entity planet = row != rows.end() ? row->first : ecs::NULL_ENTITY;

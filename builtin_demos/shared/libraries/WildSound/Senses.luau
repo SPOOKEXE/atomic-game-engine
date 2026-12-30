@@ -213,7 +213,7 @@ local function waterAt(at: Vector3, high: number): WaterSample?
 	-- An ocean lies under the hills as well, and only the ground says where it is not seen.
 	local ground = world.Terrain
 	if ground.Enabled then
-		return if ground:GetDistance(Vector3.new(at.X, sample.RestHeight, at.Z)) > 0 then sample else nil
+		return if (ground:GetDistance(Vector3.new(at.X, sample.RestHeight, at.Z)) or 0) > 0 then sample else nil
 	end
 	local down = over.Y - sample.RestHeight
 	return if down > 0 and world:Raycast(over, Vector3.new(0, -down, 0)) ~= nil then nil else sample

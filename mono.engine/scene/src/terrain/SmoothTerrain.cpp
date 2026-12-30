@@ -16,6 +16,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/planets/PlanetMap.hpp>
+#include <engine/scene/planets/PlanetWait.hpp>
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/scene/terrain/TerrainSurface.hpp>
@@ -74,6 +75,10 @@ namespace engine::scene {
 			// The land of its planets, made from numbers and maps with that signature.
 			std::shared_ptr<const RoundGround> Round;
 			uint64_t RoundOf = 0;
+			// Those of them whose maps are on their way, and the ground and the painted water of
+			// the others with what they were taken from.
+			std::shared_ptr<const PlanetSet> Awaited;
+			std::array<std::shared_ptr<const TerrainVolume>, 2> Whole, Decided;
 			// Whether somebody was told that a planet leaves flat ground out.
 			bool Refused = false;
 		};
@@ -484,23 +489,29 @@ namespace engine::scene {
 	}
 
 	namespace {
-		// The round ground of a world's planets, or null without any.
-		std::shared_ptr<const RoundGround> FindRound(ecs::Store &store, const Terrain &recipe, float voxel) {
+		// The round ground of a world's planets, and those it does not know yet. Nothing without any.
+		void FindRound(ecs::Store &store, const Terrain &recipe, float voxel, TerrainSnapshot &snapshot) {
 			const PlanetSet planets = PlanetsOf(store);
-			if (!planets.Any()) return nullptr;
+			if (!planets.Any()) return;
 			uint64_t key = std::bit_cast<uint32_t>(voxel);
-			std::vector<std::shared_ptr<const PlanetMap>> maps;
+			std::vector<PlanetLand> known;
 			for (const PlanetSet::Body &body : planets.All()) {
-				maps.push_back(body.Planet.Map.IsValid() ? PlanetMapOf(store, body.Planet.Map) : nullptr);
+				known.push_back(PlanetLandOf(store, body.Planet));
+				const PlanetLand &land = known.back();
 				key = TerrainMix(key, PlanetSignature(body.Planet));
-				key = TerrainMix(key, maps.back() != nullptr ? maps.back()->Signature() : 0);
+				key = TerrainMix(key, land.Map != nullptr ? land.Map->Signature() : 0);
+				if (land.State == PlanetLandState::Awaited) key = TerrainMix(key, 1);
 			}
 			const auto *held = store.Resource<TerrainRivers>();
 			const bool flat = recipe.Enabled || store.CountMatching<TerrainIsland>() != 0 ||
 							  store.CountMatching<TerrainPad>() != 0 ||
 							  store.CountMatching<TerrainRoad>() != 0;
 			const bool tells = flat && (held == nullptr || !held->Refused);
-			if (held != nullptr && held->RoundOf == key && !tells) return held->Round;
+			if (held != nullptr && held->RoundOf == key && !tells) {
+				snapshot.Round = held->Round;
+				snapshot.Awaited = held->Awaited;
+				return;
+			}
 			TerrainRivers now = held != nullptr ? *held : TerrainRivers{};
 			if (tells) {
 				ENGINE_WARN(
@@ -509,11 +520,15 @@ namespace engine::scene {
 				now.Refused = true;
 			}
 			if (now.RoundOf != key) {
-				PlanetSet reached;
+				PlanetSet reached, awaited;
 				std::vector<std::shared_ptr<const PlanetGround>> lands;
 				for (size_t index = 0; index < planets.Count; ++index) {
 					const PlanetSet::Body &body = planets.Bodies[index];
-					auto land = PlanetGround::Make(body.Planet, std::move(maps[index]));
+					if (known[index].State == PlanetLandState::Awaited) {
+						awaited.Bodies[awaited.Count++] = body;
+						continue;
+					}
+					auto land = PlanetGround::Make(body.Planet, std::move(known[index].Map));
 					double furthest = 0.0;
 					for (const double part : body.Middle)
 						furthest =
@@ -528,11 +543,43 @@ namespace engine::scene {
 					lands.push_back(std::move(land));
 				}
 				now.Round = RoundGround::Make(reached, lands);
+				now.Awaited = awaited.Any() ? std::make_shared<const PlanetSet>(awaited) : nullptr;
+				now.Whole = now.Decided = {};
 				now.RoundOf = key;
 			}
-			std::shared_ptr<const RoundGround> round = now.Round;
+			snapshot.Round = now.Round;
+			snapshot.Awaited = now.Awaited;
 			store.SetResource(std::move(now));
-			return round;
+		}
+
+		// Leaves out of a snapshot what was built or poured on planets that still wait: without
+		// their ground it would hang in the air.
+		void LeaveOutAwaited(ecs::Store &store, TerrainMatter matter, TerrainSnapshot &snapshot) {
+			if (snapshot.Awaited == nullptr || snapshot.Volume->Empty()) return;
+			if (snapshot.Round == nullptr) {
+				static const auto none = std::make_shared<const TerrainVolume>();
+				snapshot.Volume = none;
+				return;
+			}
+			auto &held = *store.ResourceMutable<TerrainRivers>();
+			const size_t slot = matter == TerrainMatter::Ground ? 0 : 1;
+			if (held.Whole[slot] != snapshot.Volume) {
+				std::vector<TerrainPlacedBrick> kept;
+				for (const TerrainPlacedBrick &brick : snapshot.Volume->Bricks()) {
+					const auto middle = [&](int32_t at) {
+						return (double(at) + 0.5) * TERRAIN_BRICK * snapshot.VoxelSize;
+					};
+					if (!AwaitsGroundAt(
+							*snapshot.Awaited, {middle(brick.Key.X), middle(brick.Key.Y), middle(brick.Key.Z)}
+						))
+						kept.push_back(brick);
+				}
+				auto decided = std::make_shared<TerrainVolume>();
+				decided->Assign(std::move(kept));
+				held.Whole[slot] = snapshot.Volume;
+				held.Decided[slot] = std::move(decided);
+			}
+			snapshot.Volume = held.Decided[slot];
 		}
 	}
 
@@ -545,12 +592,17 @@ namespace engine::scene {
 		snapshot.Seed = recipe.Seed;
 		snapshot.VerticalExtent = std::min(recipe.VerticalExtent, MAXIMUM_VERTICAL);
 		snapshot.VoxelSize = settings.VoxelSize;
-		if (settings.Smooth) snapshot.Round = FindRound(store, recipe, settings.VoxelSize);
-		if (snapshot.Round != nullptr) {
+		if (settings.Smooth) FindRound(store, recipe, settings.VoxelSize, snapshot);
+		LeaveOutAwaited(store, TerrainMatter::Ground, snapshot);
+		// While its planets wait a world has no ground, and not the flat one it would have
+		// without them.
+		if (snapshot.Round != nullptr || snapshot.Awaited != nullptr) {
 			snapshot.Height = nullptr;
 			snapshot.VerticalExtent = 0.0f;
-			const uint64_t round =
-				TerrainMix(snapshot.Round->Signature(), std::bit_cast<uint32_t>(snapshot.VoxelSize));
+			const uint64_t round = TerrainMix(
+				snapshot.Round != nullptr ? snapshot.Round->Signature() : 0,
+				std::bit_cast<uint32_t>(snapshot.VoxelSize)
+			);
 			snapshot.Recipe = snapshot.Land = round == 0 ? 1 : round;
 			return snapshot;
 		}
@@ -591,6 +643,13 @@ namespace engine::scene {
 							  ? detail::EditedGround::Of(store).Volume(store, TerrainMatter::Water)
 							  : std::make_shared<const TerrainVolume>();
 		snapshot.VoxelSize = settings.VoxelSize;
+		if (settings.Smooth) {
+			FindRound(store, TerrainSettings(store), settings.VoxelSize, snapshot);
+			LeaveOutAwaited(store, TerrainMatter::Water, snapshot);
+			// It never says on what ground it lies.
+			snapshot.Round = nullptr;
+			snapshot.Awaited = nullptr;
+		}
 		const uint64_t key =
 			TerrainMix(uint64_t(TerrainMatter::Water), std::bit_cast<uint32_t>(snapshot.VoxelSize));
 		snapshot.Recipe = snapshot.Land = key == 0 ? 1 : key;
@@ -698,6 +757,11 @@ namespace engine::scene {
 
 	bool EditTerrain(ecs::Store &store, const TerrainEdit &edit, TerrainMatter matter) {
 		ENGINE_PROFILE_CAT("edit terrain", core::ProfileCategory::Terrain);
+		// Nothing says what is there to be dug or built on yet.
+		if (AwaitsGroundAt(
+				AwaitedPlanetsOf(store), edit.Centre, double(edit.Extent.Magnitude()) + double(edit.Blend)
+			))
+			return false;
 		BringEditedBox(store, edit);
 		const TerrainSnapshot snapshot =
 			matter == TerrainMatter::Ground ? TerrainSnapshotOf(store) : PaintedWaterOf(store);
@@ -846,6 +910,15 @@ namespace engine::scene {
 	float TerrainDistanceAt(const TerrainField &field, const std::array<double, 3> &place) {
 		HeldColumns columns;
 		return DistanceIn(field, place, columns);
+	}
+
+	bool
+	TerrainDistanceTo(const TerrainSnapshot &ground, const std::array<double, 3> &place, float &distance) {
+		distance = TerrainDistanceAt(ground.Field(), place);
+		if (ground.Awaited == nullptr) return true;
+		if (ground.Round == nullptr) return false;
+		// The nearest that ground may turn out to be which nobody knows yet.
+		return !AwaitsGroundAt(*ground.Awaited, place, std::max(double(distance), 0.0));
 	}
 
 	namespace {
@@ -1096,6 +1169,27 @@ namespace engine::scene {
 	namespace {
 		using Stretch = RoundGround::Stretch;
 
+		// How far along a line of length one it is to the first planet that waits, at most
+		// `reach`. Less than nothing from inside one.
+		double BeforeAwaited(
+			const PlanetSet &awaited, const PlanetPlace &from, const core::Vector3 &direction, double reach
+		) {
+			if (AwaitsGroundAt(awaited, from)) return -1.0;
+			const PlanetPlace way{direction.X, direction.Y, direction.Z};
+			for (const PlanetSet::Body &body : awaited.All()) {
+				double along = 0.0, square = 0.0;
+				for (size_t axis = 0; axis < 3; ++axis) {
+					const double off = body.Middle[axis] - from[axis];
+					along += off * way[axis];
+					square += off * off;
+				}
+				const double radius = PlanetReach(body.Planet);
+				const double half = radius * radius - (square - along * along);
+				if (along > 0.0 && half > 0.0) reach = std::min(reach, along - std::sqrt(half));
+			}
+			return reach;
+		}
+
 		// `TerrainHit` on round ground.
 		bool RoundHit(
 			const TerrainSnapshot &ground,
@@ -1195,7 +1289,8 @@ namespace engine::scene {
 	}
 
 	bool RoundFootingAt(const TerrainSnapshot &ground, const PlanetPlace &place, RoundFooting &out) {
-		if (ground.Round == nullptr) return false;
+		if (ground.Round == nullptr || (ground.Awaited != nullptr && AwaitsGroundAt(*ground.Awaited, place)))
+			return false;
 		const RoundGround::Body &body = ground.Round->Nearest(place);
 		const PlanetPlace up = ground.Round->UpAt(place);
 		const double voxel = ground.VoxelSize;
@@ -1260,7 +1355,9 @@ namespace engine::scene {
 		double reach,
 		std::array<double, 3> &hit
 	) {
-		if (ground.Round != nullptr) return RoundHit(ground, from, direction, reach, hit);
+		// Where nobody knows the ground yet the line ends, for what is behind may be hidden by it.
+		if (ground.Awaited != nullptr) reach = BeforeAwaited(*ground.Awaited, from, direction, reach);
+		if (ground.Round != nullptr) return reach >= 0.0 && RoundHit(ground, from, direction, reach, hit);
 		const std::array<float, 3> way{direction.X, direction.Y, direction.Z};
 		const TerrainField field = ground.Field();
 		const auto place = [&](double along) {

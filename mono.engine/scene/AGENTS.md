@@ -96,7 +96,8 @@ The build cannot refuse most of these, so they are conventions.
   or terrain chunk on a row: a stored derived fact goes stale in silence.
 - `Visual`, `SurfaceAppearance` and `Tags` are on `BasePart`, because the draw
   collection is a batched walk over fixed columns.
-- `Suspended` rows belong to a resting streaming cell. A walk that moves,
+- `Suspended` rows belong to a resting streaming cell, or wait for a planet's map
+  (`AwaitsGround`). A walk that moves,
   animates, runs or pushes rows leaves them out. Queries, contacts with running
   bodies and drawing keep them.
 
@@ -330,6 +331,11 @@ The guide is [SMOOTH_TERRAIN.md](../../docs/engine/SMOOTH_TERRAIN.md).
   ones only when the change of shape is meant.
 - Round ground a body needs is baked in the tick that needs it (`StreamGround`). Only ground round a
   lone camera may come late. Do not let a budget of time decide where something loose ends up.
+- Ask `PlanetLandOf` for the map of a body, never `PlanetMapOf`: a map that is not there yet is no
+  ball of noise. `TerrainSnapshot::Awaited` has the bodies `Round` leaves out.
+- `StepPlanetWait` writes `TerrainPlanet::LandState` in an authority alone. A host that knows a map
+  will never come says so with `RefusePlanetMap`, or `CompletePlanetMaps` when it holds all it will
+  ever hold. Never decide it by a clock.
 - `PlanetMap::Read` takes bytes from strangers. After a change to it run
   `just scene-fuzz`.
 

@@ -1583,6 +1583,17 @@ namespace engine::scene {
 			out.Cells.resize(world::cell_balance_limits::CELLS);
 	}
 
+	bool RestsInCell(const ecs::Store &store, Entity row) {
+		if (store.Has<ShardGhost>(row)) return true;
+		const auto *subtrees = store.Resource<SimulatedSubtrees>();
+		if (subtrees == nullptr) return false;
+		if (const auto *const owner = OwnerOf(*subtrees, row))
+			return subtrees->Subtrees[owner->second].Resting == 1;
+		const auto *shard = store.Resource<WorldShard>();
+		return shard != nullptr && !shard->IsHome() &&
+			   std::ranges::find(subtrees->Lasting, row) != subtrees->Lasting.end();
+	}
+
 	void WakeEveryCell(ecs::Store &store) {
 		if (auto *activities = store.ResourceMutable<CellActivities>()) {
 			for (CellActivity &cell : activities->Cells) {

@@ -14,6 +14,7 @@
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/planets/PlanetWait.hpp>
 #include <engine/scene/streaming/Viewers.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/scene/terrain/TerrainEdits.hpp>
@@ -796,6 +797,7 @@ namespace engine::scene {
 	}
 
 	void RegisterTerrainSystem(ecs::Scheduler &scheduler, std::shared_ptr<world::CellSpill> spill) {
+		RegisterPlanetWaitSystem(scheduler);
 		scheduler.Add(
 			"scene.terrain",
 			ecs::Phase::PreSimulation,

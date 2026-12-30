@@ -5454,7 +5454,7 @@ declare task: {
 					   "boolean\n";
 				out << "\tfunction Clear(self): boolean\n";
 				out << "\t-- Metres to the ground, negative inside it.\n";
-				out << "\tfunction GetDistance(self, position: Vector3): number\n";
+				out << "\tfunction GetDistance(self, position: Vector3): number?\n";
 				out << "\t-- Where a line as long as `direction` meets the ground, with no chunk needed.\n";
 				out << "\tfunction FindGround(self, origin: Vector3, direction: Vector3): Vector3?\n";
 				out << "\t-- The keys of all regions that were edited, each 32 voxels a side. Server only.\n";
@@ -9893,7 +9893,7 @@ declare const task: {
 				out << "\tPaintBall(centre: Vector3, radius: number, layer?: number): boolean;\n";
 				out << "\tClear(): boolean;\n";
 				out << "\t// Metres to the ground, negative inside it.\n";
-				out << "\tGetDistance(position: Vector3): number;\n";
+				out << "\tGetDistance(position: Vector3): number | null;\n";
 				out << "\t// Where a line as long as `direction` meets the ground, with no chunk needed.\n";
 				out << "\tFindGround(origin: Vector3, direction: Vector3): Vector3 | null;\n";
 				out << "\t// The keys of all regions that were edited, each 32 voxels a side. Server only.\n";

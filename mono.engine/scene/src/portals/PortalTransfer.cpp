@@ -30,6 +30,7 @@
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
+#include <engine/scene/planets/PlanetWait.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
@@ -498,7 +499,8 @@ namespace engine::scene {
 				   // what arrives.
 				   id == ecs::Components::Assigned<CellMember>() ||
 				   id == ecs::Components::Assigned<CellCoverage>() ||
-				   id == ecs::Components::Assigned<Suspended>();
+				   id == ecs::Components::Assigned<Suspended>() ||
+				   id == ecs::Components::Assigned<AwaitsGround>();
 		}
 
 		const PortalNodeCopy *Find(const PortalBodyCopy &body, std::string_view key) {

@@ -1325,6 +1325,8 @@ namespace client {
 			ImageGraphPacing GraphPacing;
 			std::vector<engine::core::Name> Wanted;
 			std::vector<engine::core::Name> Owners;
+			// Maps of planets that `Client` cannot bring.
+			std::vector<engine::core::Name> NoMaps;
 			// The streaming cells of each world that has them, by world index.
 			std::unordered_map<uint32_t, std::unique_ptr<CellView>> Cells;
 			bool Requested = false;

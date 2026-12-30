@@ -205,6 +205,8 @@ namespace engine::render {
 		}
 
 		double AltitudeOf(const water::RoundWater &round, const Vector3 &place) {
+			// None while its planets wait for their maps.
+			if (round.Balls.empty()) return 0.0;
 			const water::RoundWater::Ball &ball = round.Nearest(place);
 			return std::hypot(
 					   double(place.X) - ball.Middle[0],

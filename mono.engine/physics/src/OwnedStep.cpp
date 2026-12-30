@@ -9,6 +9,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/GravityController.hpp>
+#include <engine/scene/planets/PlanetWait.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 #include <engine/scene/vehicles/Vehicles.hpp>
 
@@ -35,18 +36,24 @@ namespace engine::physics {
 
 		// The bodies `player` owns, whole assemblies in id order, at most
 		// `MAXIMUM_OWNED_BODIES`. Not one a platform standing character is part of,
-		// which the server moves and the character's prediction follows.
+		// which the server moves and the character's prediction follows, and not one near a planet
+		// whose map is not here yet: it follows the server until there is ground to step it on.
 		std::vector<Entity> OwnedBy(ecs::Store &store, Entity player, bool &full) {
 			std::vector<Entity> owned;
 			full = false;
 			if (player == ecs::NULL_ENTITY) return owned;
+			const scene::PlanetSet awaited = scene::LocalAwaitedPlanetsOf(store);
 			for (const scene::OwnedAssembly &assembly : scene::OwnedAssemblies(store)) {
 				if (assembly.Player != player) continue;
 				const bool whole =
 					std::all_of(assembly.Parts.begin(), assembly.Parts.end(), [&](Entity part) {
 						const auto *hold = store.Get<scene::CharacterHold>(part);
-						return store.Has<scene::Transform>(part) && !store.Has<scene::OutsideWorld>(part) &&
-							   (hold == nullptr || hold->Kind != scene::HoldKind::Platform);
+						const auto *placed = store.Get<scene::Transform>(part);
+						if (placed == nullptr) return false;
+						const core::Vector3 &at = placed->Frame.Position;
+						return !store.Has<scene::OutsideWorld>(part) &&
+							   (hold == nullptr || hold->Kind != scene::HoldKind::Platform) &&
+							   !scene::AwaitsGroundAt(awaited, {at.X, at.Y, at.Z});
 					});
 				if (!whole) continue;
 				if (owned.size() + assembly.Parts.size() > MAXIMUM_OWNED_BODIES) {

@@ -110,6 +110,7 @@
 #include <engine/scene/meshes/MorphTargets.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/planets/PlanetMap.hpp>
+#include <engine/scene/planets/PlanetWait.hpp>
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
@@ -3222,6 +3223,9 @@ namespace engine::scene {
 		 "Tag on a body, character, animation or script in a streaming cell that rests: physics, "
 		 "animation "
 		 "and the script runtimes leave it as it is. Never sent."},
+		{"scene.AwaitsGround",
+		 "Tag on a body or character that is held, with `scene.Suspended`, because a planet beside it still "
+		 "waits for its map. Never sent."},
 		{"scene.WorldShard",
 		 "Resource: which shard of a distributed world this is and who owns every cell. Saved and never "
 		 "sent.",
@@ -4866,6 +4870,8 @@ namespace engine::scene {
 		RegisterGravityControllerComponents();
 		// Appended for the same reason: the maps those bodies name.
 		RegisterUnsaved<PlanetMaps>("scene.PlanetMaps");
+		// Appended for the same reason: what is held until such a map is there.
+		RegisterPlanetWaitComponent();
 	}
 
 	void RegisterSceneClasses() {

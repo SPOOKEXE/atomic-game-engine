@@ -46,6 +46,7 @@
 #include <engine/core/Name.hpp>
 
 #include <cstdint>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -116,4 +117,12 @@ namespace client {
 	// @param out   Appended to. A name already present is not appended again, so
 	//              every emitter and every viewport reuses one asset request.
 	void CollectWantedContent(engine::ecs::Store &store, std::vector<engine::core::Name> &out);
+
+	// Tells a world which of the maps that its planets wait for will never come, so that they
+	// become what they are without one. A world that follows a server waits all the same.
+	//
+	// @param never   Names no source had, or whose file could not be read.
+	// @param sources Whether there is a source, or may be one, for what does not ship with the
+	//                program.
+	void RefusePlanetMaps(engine::ecs::Store &store, std::span<const engine::core::Name> never, bool sources);
 }

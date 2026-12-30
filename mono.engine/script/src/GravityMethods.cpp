@@ -116,7 +116,7 @@ namespace engine::script {
 			return value;
 		}
 
-		// The land of a planet at the way to a place, or null while its `Map` is not there.
+		// The land of a planet at the way to a place, or null while it waits for its `Map`.
 		struct LandUnder {
 			std::shared_ptr<const scene::PlanetGround> Land;
 			scene::PlanetPlace Way{};
@@ -126,12 +126,12 @@ namespace engine::script {
 			const scene::PlanetSet set = SubjectPlanet(call, method);
 			const core::Vector3 local = PlaceArgument(call, method);
 			const scene::PlanetSet::Body &body = set.Bodies[0];
-			auto map = scene::PlanetMapOf(call.World(), body.Planet.Map);
-			if (map == nullptr && body.Planet.Map.IsValid()) return {};
+			scene::PlanetLand land = scene::PlanetLandOf(call.World(), body.Planet);
+			if (land.State == scene::PlanetLandState::Awaited) return {};
 			const scene::PlanetPlace place{local.X, local.Y, local.Z};
 			const core::Vector3 up = set.UpAt(place);
 			return {
-				scene::PlanetGround::Make(body.Planet, std::move(map)),
+				scene::PlanetGround::Make(body.Planet, std::move(land.Map)),
 				{up.X, up.Y, up.Z},
 				set.AltitudeAt(place)
 			};

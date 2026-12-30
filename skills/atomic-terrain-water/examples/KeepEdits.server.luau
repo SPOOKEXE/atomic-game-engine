@@ -63,6 +63,6 @@ task.wait() -- the regions are told of in the next beat
 print("regions saved", save())
 
 ground:Clear()
-print("metres to the ground after Clear", math.round(ground:GetDistance(place)))
+print("metres to the ground after Clear", math.round(ground:GetDistance(place) or 0))
 print("regions loaded", load())
-print("metres to the ground after load", math.round(ground:GetDistance(place)))
+print("metres to the ground after load", math.round(ground:GetDistance(place) or 0))

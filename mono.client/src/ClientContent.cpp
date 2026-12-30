@@ -164,6 +164,7 @@ namespace client {
 		content.Issued.clear();
 		content.Decoding.EachName([&](engine::core::Name name) { content.Decoding.Forget(name); });
 		content.Asked.clear();
+		content.NoMaps.clear();
 		content.ScannedAtRevision.clear();
 		content.GraphScannedAtRevision.clear();
 		for (auto &[world, view] : content.Cells)
@@ -453,6 +454,8 @@ namespace client {
 				// wait for; `delivery` has already counted it. A failed request is
 				// kept until somebody says so, and every pump walks over it.
 				(void)content.Client->Cancel(id);
+				if (engine::assets::FormOfName(asked.Text()) == engine::assets::ContentForm::Planet)
+					content.NoMaps.push_back(asked);
 				continue;
 			}
 
@@ -638,6 +641,14 @@ namespace client {
 		}
 		content.Pending.resize(kept);
 
+		// Asked of every world, as one may have opened since a file failed.
+		const bool sources = !content.PackagedOnly && !content.Client->Exhausted();
+		if (!content.NoMaps.empty() || !sources)
+			for (const engine::world::WorldId id : worlds)
+				Universe_->Enter(id, [&](engine::ecs::Store &store) {
+					RefusePlanetMaps(store, content.NoMaps, sources);
+				});
+
 		// Appended after the walk, never during it. See `RequestTexture`.
 		content.Pending.insert(content.Pending.end(), content.Issued.begin(), content.Issued.end());
 		content.Issued.clear();
@@ -671,6 +682,8 @@ namespace client {
 			Renderer.StopExpectingTexture(name, owner);
 		if (!asset.Refusal.empty()) {
 			ENGINE_WARN("content: {} {}", name.Text(), asset.Refusal);
+			if (engine::assets::FormOfName(name.Text()) == engine::assets::ContentForm::Planet)
+				content.NoMaps.push_back(name);
 			return;
 		}
 
@@ -824,11 +837,14 @@ namespace client {
 				}
 				for (const engine::core::Name gone : dropped)
 					engine::scene::SetPlanetMap(store, gone, nullptr);
-				if (held > PLANET_BYTES)
+				if (held > PLANET_BYTES) {
 					ENGINE_WARN("content: {} is not kept - no room for its map", name.Text());
-				else
+					engine::scene::RefusePlanetMap(store, name);
+				} else {
 					engine::scene::SetPlanetMap(store, name, map);
+				}
 			});
+		std::erase(content.NoMaps, name);
 		for (const engine::core::Name gone : dropped)
 			for (const auto owner : content.Owners)
 				content.Asked.erase(ContentRequestKey(owner, gone));
@@ -1009,6 +1025,7 @@ namespace client {
 				texture.Text(),
 				engine::assets::Describe(form)
 			);
+			if (form == engine::assets::ContentForm::Planet) content.NoMaps.push_back(texture);
 			return;
 		}
 

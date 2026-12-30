@@ -330,6 +330,8 @@ namespace engine::replication {
 		if (component == "scene.Suspended" || component == "scene.CellActivities" ||
 			component == "scene.SimulatedSubtrees")
 			return true;
+		// So is what it holds until a planet has its map.
+		if (component == "scene.AwaitsGround") return true;
 		// And so is which shard of a distributed world it runs.
 		if (component == "scene.WorldShard") return true;
 		// The token is a secret between the hosts and one client.

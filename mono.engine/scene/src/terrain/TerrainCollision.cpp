@@ -313,7 +313,9 @@ namespace engine::scene::detail {
 		}
 		held->Tend();
 		if (ground.Round != nullptr) return StreamRoundTerrain(store, terrain, maxBuilds, ground, *held);
-		const auto columns = TerrainEditedColumnsOf(store);
+		// What was built on planets that wait for their maps waits with them.
+		static const auto none = std::make_shared<const std::vector<TerrainEditedColumn>>();
+		const auto columns = ground.Awaited != nullptr ? none : TerrainEditedColumnsOf(store);
 		// Those of this call, and which squares the next calls want.
 		std::vector<std::shared_ptr<GroundPiece>> pieces;
 		std::vector<GroundSquare> later;

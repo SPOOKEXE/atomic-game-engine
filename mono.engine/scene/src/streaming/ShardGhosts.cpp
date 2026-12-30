@@ -18,6 +18,7 @@
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/planets/PlanetWait.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/ShardPassenger.hpp>
@@ -169,6 +170,7 @@ namespace engine::scene {
 				ecs::Components::Of<ecs::DirtyBits>(),
 				ecs::Components::Of<ecs::Hierarchy>(),
 				ecs::Components::Of<Suspended>(),
+				ecs::Components::Of<AwaitsGround>(),
 				ecs::Components::Of<ShardGhost>(),
 				ecs::Components::Of<ShardPassenger>()
 			};

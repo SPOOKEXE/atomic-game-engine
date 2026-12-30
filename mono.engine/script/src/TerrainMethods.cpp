@@ -180,7 +180,9 @@ namespace engine::script {
 			const std::array<double, 3> place = PlaceArgument(call, 0);
 			scene::BringTerrainEdits(call.World(), place, place);
 			const scene::TerrainSnapshot ground = scene::TerrainSnapshotOf(call.World());
-			call.ReturnNumber(scene::TerrainDistanceAt(ground.Field(), place));
+			float distance = 0.0f;
+			if (!scene::TerrainDistanceTo(ground, place, distance)) return call.ReturnNil();
+			call.ReturnNumber(distance);
 		}
 
 		void FindGround(ScriptCall &call) {
