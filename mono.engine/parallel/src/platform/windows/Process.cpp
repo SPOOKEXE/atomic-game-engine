@@ -580,6 +580,9 @@ namespace engine::parallel {
 		return counters.WorkingSetSize;
 	}
 
+	// The system does so by itself as blocks are freed.
+	void ReturnFreeMemory() {}
+
 	namespace {
 		// A handle to the parent `WatchParent` was given, or null.
 		HANDLE WatchedParent = nullptr;

@@ -287,6 +287,10 @@ namespace engine::render {
 		double FineWithin() const {
 			return Fine;
 		}
+		// How often the eye has come to a place it did not fly to, the first one among them.
+		uint32_t Landings() const {
+			return Landed;
+		}
 		// Whether the set shown is the one last asked for.
 		bool Settled() const {
 			return Current;
@@ -409,6 +413,7 @@ namespace engine::render {
 		// The eye of the last frame, when that was, and how it goes, in metres a second.
 		std::array<double, 3> LastEye{}, Going{};
 		uint64_t LastAt = 0;
+		uint32_t Landed = 1;
 		// When the eye last went anywhere, and whether it has stood on round ground for some time.
 		// Then the set for just that place is shown, whichever way the eye came.
 		uint64_t MovedAt = 0;

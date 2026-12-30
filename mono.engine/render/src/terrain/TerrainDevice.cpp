@@ -9,6 +9,7 @@
 #include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/parallel/Process.hpp>
 #include <engine/render/View.hpp>
 #include <engine/scene/terrain/RoundGround.hpp>
 
@@ -1244,6 +1245,11 @@ namespace engine::render {
 			return block.Vertices != nullptr;
 		}));
 		if (!Last.Settled) ArrivedFrame = state.FrameCounter;
+		// A place on a planet is hundreds of megabytes that came and went in pieces. Kept by the
+		// allocator they add up from place to place.
+		if (!water && round != nullptr && Last.Settled &&
+			std::exchange(held.Landed, held.Chunks.Landings()) != held.Chunks.Landings())
+			Ends.Start("return free memory", [] { parallel::ReturnFreeMemory(); });
 		if (round != nullptr && !held.Told) {
 			// A planet takes the longest of any ground to be there, so the log says how long.
 			const uint64_t now = core::Clock::Nanoseconds();

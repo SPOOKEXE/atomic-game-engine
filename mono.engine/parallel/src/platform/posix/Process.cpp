@@ -11,6 +11,9 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 #include <spawn.h>
 #if defined(__linux__)
 #include <sys/prctl.h>
@@ -322,6 +325,12 @@ namespace engine::parallel {
 		return static_cast<uint64_t>(resident) * static_cast<uint64_t>(sysconf(_SC_PAGESIZE));
 #else
 		return 0;
+#endif
+	}
+
+	void ReturnFreeMemory() {
+#if defined(__GLIBC__)
+		(void)malloc_trim(0);
 #endif
 	}
 }

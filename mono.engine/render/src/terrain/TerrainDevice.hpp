@@ -533,6 +533,8 @@ namespace engine::render {
 			// When a planet was first asked for and first shown, for one line of the log.
 			uint64_t AskedAt = 0, ShownAt = 0;
 			bool Told = false;
+			// The last of its `Landings` whose ground was whole.
+			uint32_t Landed = 0;
 		};
 
 		// The maps of one world's layers, shared by every view of it.
@@ -700,7 +702,8 @@ namespace engine::render {
 		uint64_t ArrivedFrame = 0;
 		bool Full = false;
 		TerrainCounts Last;
-		// Where grounds end that are let go, as each waits for its own tasks first.
+		// Where grounds end that are let go, as each waits for its own tasks first, and where the
+		// memory that the last place took is given back.
 		parallel::TaskScope Ends{
 			"terrain ends", parallel::TaskLane::Background, core::ProfileCategory::Terrain
 		};

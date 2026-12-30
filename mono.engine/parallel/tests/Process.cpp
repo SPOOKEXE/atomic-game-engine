@@ -383,6 +383,23 @@ TEST_CASE(
 	{ CHECK(engine::parallel::PeakResidentBytes() > 1024u * 1024u); }
 }
 
+#if defined(__GLIBC__)
+// Blocks too small for pages of their own, with one kept in every so many, so that the allocator
+// can neither give them back by itself nor give all of them back when it is asked.
+TEST_CASE("memory that was freed goes back to the system when asked", "[process]") {
+	constexpr size_t COUNT = 16'384, BYTES = 4000;
+	std::vector<std::vector<char>> blocks(COUNT);
+	for (std::vector<char> &block : blocks)
+		block.assign(BYTES, 1);
+	for (size_t index = 0; index < COUNT; ++index)
+		if (index % 64 != 0) std::vector<char>().swap(blocks[index]);
+	const uint64_t before = engine::parallel::ResidentBytes();
+	engine::parallel::ReturnFreeMemory();
+	CHECK(engine::parallel::ResidentBytes() + 32u * 1024u * 1024u < before);
+	CHECK(blocks[64] == std::vector<char>(BYTES, 1));
+}
+#endif
+
 // --- pool sizing ----------------------------------------------------------
 
 TEST_CASE("workers are divided between hosts rather than duplicated", "[process]") {

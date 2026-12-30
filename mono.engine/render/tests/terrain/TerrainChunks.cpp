@@ -618,6 +618,14 @@ TEST_CASE("coming down on a planet shows ground at every frame", "[render][terra
 		CHECK_FALSE(seen.TakeOver(scout, fine()));
 		eye = over(20.0, 0.0);
 		CHECK(seen.TakeOver(scout, fine()));
+		// A place it did not fly to, and only the once.
+		const uint32_t landings = seen.Landings();
+		seen.Update(fine());
+		CHECK(seen.Landings() == landings + 1);
+		eye = over(21.0, 0.0);
+		seen.Update(fine());
+		CHECK(seen.Landings() == landings + 1);
+		eye = over(20.0, 0.0);
 		seen.Update(fine());
 		CHECK(std::ranges::equal(seen.Shown(), scout.Shown()));
 		CHECK(seen.FineWithin() == scout.FineWithin());

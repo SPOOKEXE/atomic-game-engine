@@ -816,7 +816,7 @@ namespace engine::render {
 		const bool elsewhere = leapt || !Arrived ? Elsewhere(request, request.Eye) : Strange(request);
 		if (elsewhere) Arrived = false, Fine = 0.0;
 		// How far it was put says nothing of where it goes from here.
-		if (leapt) Going = {};
+		if (leapt) Going = {}, ++Landed;
 		// Seconds in which the detail shown doubles, in which it goes from none to all if that is
 		// sooner, in which it halves, and over which the way of the eye is evened out.
 		constexpr double UP = 0.5, LINE = 2.0, DOWN = 0.2, EVEN = 0.15;

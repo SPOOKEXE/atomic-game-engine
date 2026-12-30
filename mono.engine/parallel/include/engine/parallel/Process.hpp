@@ -294,6 +294,13 @@ namespace engine::parallel {
 	// @since v0.26
 	uint64_t ResidentBytes();
 
+	// Gives the memory that was freed and that the allocator keeps for later back to the system.
+	// Without it a process that has held much for a short while stays that large. Takes some
+	// milliseconds, in which others that allocate may wait: for a task, at a moment such as after
+	// a world has arrived. Only glibc needs it, and elsewhere it does nothing.
+	// @since v0.28
+	void ReturnFreeMemory();
+
 	// This process's id, the number `Process::Id` reports for a child.
 	uint64_t CurrentProcessId();
 
