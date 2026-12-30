@@ -2,6 +2,8 @@
 
 #include "RoundSea.hpp"
 
+#include <engine/ecs/Store.hpp>
+
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
@@ -19,6 +21,8 @@ namespace engine::render {
 		// Metres from the eye from which on the water is found behind each pixel and not by the mesh,
 		// and as a share of the ball.
 		constexpr double SEA_MESH_METRES = 1500.0, SEA_MESH_SHARE = 0.15;
+		// The foam of water nobody spoke for: more makes a crest one solid patch of white.
+		constexpr float SEA_PLAIN_FOAM = 0.5f;
 		// Metres that water in the ground goes down where nothing is known of it, for its foam.
 		constexpr float SEA_DEEP = 400.0f;
 
@@ -112,6 +116,8 @@ namespace engine::render {
 		for (const water::RoundDress &dress : water->Dresses) {
 			RoundLook look;
 			look.Row = WaterLookOf(store, dress.Body, seconds, look.Net);
+			if (store.Get<scene::WaterAppearance>(dress.Body) == nullptr)
+				look.Row.Absorption.a = SEA_PLAIN_FOAM;
 			look.Row.Axes = {1.0f, 0.0f, 0.0f, 1.0f};
 			look.Row.Extent = {1.0f, 1.0f, 0.0f, float(WaterKind::Ocean)};
 			const core::Vector3 &flow = dress.Settings.Flow;

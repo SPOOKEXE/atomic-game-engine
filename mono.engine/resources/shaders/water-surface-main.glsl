@@ -243,14 +243,24 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade
 vec3 Reflected(vec3 from, vec3 mirror, float distance, float spread, vec3 toSun, float shade, out vec4 seen) {
 	vec3 total = vec3(0.0);
 	seen = vec4(0.0);
-	for (int index = 0; index < 4; index++) {
-		// The middles of four equal shares of the slopes. A slope turns a ray twice as far.
+#ifdef WATER_ROUND
+	// A sea fills more of the picture than a pond, and its waves blur what it mirrors.
+	const int RAYS = 2;
+#else
+	const int RAYS = 4;
+#endif
+	for (int index = 0; index < RAYS; index++) {
+		// The middles of equal shares of the slopes. A slope turns a ray twice as far.
+#ifdef WATER_ROUND
+		float share = index == 0 ? -0.8 : 0.8;
+#else
 		float share = index == 0 ? -1.15 : index == 1 ? -0.32 : index == 2 ? 0.32 : 1.15;
+#endif
 		vec3 ray = normalize(mirror + mirrorsUp * (share * spread * 2.0));
 		total += ReflectedAlong(from, ray, distance, toSun, shade, seen);
 	}
-	seen *= 0.25;
-	return total * 0.25;
+	seen *= 1.0 / float(RAYS);
+	return total * (1.0 / float(RAYS));
 }
 
 // Metres of water straight up from a place on the bed that is seen through this pixel.
