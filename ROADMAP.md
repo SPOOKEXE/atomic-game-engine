@@ -167,15 +167,17 @@ Add voxel mode (which separates cardinal facing direction Fnt/Bk/Lft/Rgt/Top/Bot
 ENGINE:
 - [_] replication needs to become a graph as well so we can do the more advanced logic mentioned in the "sword-art-online-inspired mmorpg game" with precision changing depending on bots and distance from player.
 
-VR AND BODY DEVICES ([named devices](docs/system-plans/vr-system.md#named-devices), [body haptics](docs/system-plans/body-haptics.md)):
-- [_] Full body trackers over OSC (SlimeVR and others) into virtual devices, with a recording. Needs no headset.
+VR AND BODY DEVICES ([named devices](docs/system-plans/vr-system.md#named-devices), [body haptics](docs/system-plans/body-haptics.md), [device permissions](docs/system-plans/device-permissions.md)). Every popular device is supported:
+- [_] Device permissions first: engine settings that switch on suits, body trackers, hands and eyes with the person's own limits, before a game can use them. Scripts ask with `CanUseSuit`, `GetSuitMaxShock` and others. A key stops all.
+- [_] Full body trackers over OSC (SlimeVR, VMC) and from mocopi into virtual devices, with a recording. Needs no headset.
 - [_] Ready-made virtual devices for hands with 26 joints, body trackers with 17 roles, and eye gaze, in one shared module.
 - [_] Device emulator: early and dense PC headset classes, body trackers, gaze, finger poses and a virtual vest.
-- [_] Body haptics: effects by place on the body (`PlayHaptic`), one mixer with rumble, limits only the person can set, and a key that stops all.
+- [_] Body haptics: effects by place on the body (`PlayHaptic`), one mixer with rumble.
 - [_] Device bridge version 2, which also sends haptics out to a program.
 - [_] OWO suit: a program on the bridge. Needs an answer on their SDK's licence, and a tester with the suit.
+- [_] bHaptics, TrueGear and Razer Sensa HD: a program for each maker. bHaptics needs a word from them on their agreement, TrueGear a way in from a PC.
 - [_] Woojer and other audio vests: choice of audio output, and a felt low channel with its own level.
-- [_] OpenXR headsets, first Quest 3 through SteamVR, then Rift S, Index, Vive, Vive Pro Eye, the first Rift and Bigscreen Beyond: stereo picture, controllers, then trackers, hands and gaze. Needs SDL 3.6, as the browser client does.
+- [_] OpenXR headsets: stereo picture, controllers with a fallback for unknown ones, then trackers, hands and gaze. First Quest 3 through SteamVR. The 13 headsets with 1 % or more on Steam and the Vive Pro Eye each get a row, tried or "should work". Needs SDL 3.6, as the browser client does.
 
 PHYSICS:
 - [_] improved custom version of lumen based on what it does? (real-time global illumination)

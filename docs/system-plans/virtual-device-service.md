@@ -321,7 +321,8 @@ not have stay at their default and say so by their validity.
 **Outputs over the bridge.** A program may offer an output in its hello and then gets lines that say what to play.
 Suits such as OWO need this, since their SDK does not run everywhere we do. The hello of today refuses a member it
 does not know, so this is feed version 2, and version 1 keeps working. A script still cannot claim an output. The
-effects, limits and stops are in the [body haptics plan](body-haptics.md).
+effects are in the [body haptics plan](body-haptics.md), the person's switches and limits in the [device permissions
+plan](device-permissions.md).
 
 ## Useful extensions and validation
 

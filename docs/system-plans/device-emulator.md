@@ -97,16 +97,19 @@ Not built. Presets keep naming a class and not a product.
 | Preset | Picture for each eye | Stands for |
 |---|---|---|
 | `vr-standalone`, today | 2064 x 2208 | Quest 3 |
+| `vr-standalone-square` (new) | 2160 x 2160 | Steam Frame |
 | `vr-pc`, today | 1440 x 1600 | Index, Vive Pro Eye |
 | `vr-pc-early` (new) | 1080 x 1200 | the first Rift, Vive |
 | `vr-pc-dense` (new) | 2560 x 2560 | Bigscreen Beyond 2 |
 
-The fields of view of the new two have to be read from a runtime or the maker before they are written down.
+The fields of view of the new ones have to be read from a runtime or the maker before they are written down.
 
 Options for a headset, each writing the [ready-made virtual
 devices](virtual-device-service.md#planned-ready-made-devices-and-outputs) as a real source would:
 
 - **Trackers:** a standing, sitting and walking body with 3, 6, 8 or 17 trackers, and a button that loses one.
+- **Suit:** a made-up one that can be plugged in and pulled out, to walk through the
+  [permissions](device-permissions.md).
 - **Gaze:** the mouse while a key is held. Off is the start, as it is on a real headset.
 - **Fingers:** open, point, pinch and fist.
 - **Haptics:** the virtual vest of the [body haptics plan](body-haptics.md#slices).

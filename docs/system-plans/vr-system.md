@@ -202,29 +202,78 @@ origins, and sample queues; never share a role assignment implicitly.
 
 ## Named devices
 
-Asked for: the headsets, trackers and suits that a VR user told us they own or recommend, on top of the Rift S. Checked on 2026-12-30
-from public pages. Nothing in this table was run by us. "Linux" is the rating of the
-[Linux VR wiki](https://vronlinux.org/docs/hardware/) for Monado and SteamVR.
+Every popular device is supported. Popular means: a headset with 1 % or more in Valve's survey, and a tracker or
+suit that players can buy and that has a way in for a PC program. Checked on 2026-12-30 from public pages. We ran
+none of these.
 
-| Device | OpenXR controller profile | Linux | Particular to it |
-|---|---|---|---|
-| Quest 3 on a PC | `/interaction_profiles/meta/touch_plus_controller` | works through WiVRn, Steam Link and ALVR | Steam Link passes bare hands on as `XR_EXT_hand_tracking`. Standalone play needs an Android build, which the engine does not have |
-| Valve Index | `/interaction_profiles/valve/index_controller` | platinum, both | squeeze value and force, trackpad force |
-| HTC Vive | `/interaction_profiles/htc/vive_controller` | platinum, both | trackpad and no stick |
-| HTC Vive Pro Eye | `/interaction_profiles/htc/vive_controller`, and `/interaction_profiles/htc/vive_pro` for the buttons on the headset | platinum, both. Eye tracking through ReVision | eye tracking |
-| Bigscreen Beyond 2 and 2e | those of the controllers used with it | gold, both, with kernel patches. The eyes of the 2e need patched firmware | no controllers or base stations of its own. 2560 x 2560 for each eye at 75 Hz |
-| Oculus Rift, first model | `/interaction_profiles/oculus/touch_controller` | silver, through OpenHMD | controllers jitter with more than one camera |
-| Oculus Rift S | `/interaction_profiles/oculus/touch_controller` | bronze, and experimental controllers in Monado | we found no statement by Meta on when support ends |
-| Vive trackers, full body | `/interaction_profiles/htc/vive_tracker_htcx` | works on both | 17 roles, see below |
-| SlimeVR and other OSC trackers | none | works, over OSC | need no XR runtime at all |
-| OWO suit, Woojer vest | none | see the [haptics plan](body-haptics.md) | output only, and useful without a headset |
+Two rules keep the list short:
 
-They said "Oculus Rift" and "full body tracking" without a model or a maker. Ask before choosing what to
-test.
+- **Support is by standard, not by product.** OpenXR for headsets, controllers and trackers, OSC for trackers
+  without it, one program on the device bridge for each maker of suits.
+- **Supported means tried.** A device is on the supported list when one person has played with it on a named
+  system. Until then it is "should work", because the fallback profile covers it.
 
-**First hardware target.** Recommended: Quest 3 through SteamVR, then the Rift S. The Quest 3 is what that
-person uses today, it has a working route on Windows and Linux, and it brings controllers and bare hands in one device.
-The Rift S stays a target, with the weakest route on Linux.
+The person switches trackers, hands, eyes and suits on in the engine first, see the [device permissions
+plan](device-permissions.md).
+
+### Headsets
+
+Share is of Steam users with a headset, [November 2026](https://store.steampowered.com/hwsurvey/). These 13 are
+93 % of them. "Linux" is the [Linux VR wiki](https://vronlinux.org/docs/hardware/) of 2 December 2026: a grade for
+Monado, then SteamVR, or the ways to stream to it.
+
+| Headset | Share | Controller profile, under `/interaction_profiles/` | Linux | Particular to it |
+|---|---|---|---|---|
+| Quest 3 | 25.8 % | `meta/touch_plus_controller` | WiVRn, Steam Link, ALVR | bare hands through Steam Link |
+| Quest 2 | 20.5 % | `oculus/touch_controller` | the same three | |
+| Quest 3S | 11.0 % | `meta/touch_plus_controller` | the same three | |
+| Valve Index | 9.7 % | `valve/index_controller` | platinum, platinum | squeeze force, trackpad force |
+| Steam Frame | 8.8 % | `valve/frame_controller_valve`, with `XR_VALVE_frame_controller_interaction` | not listed | eye gaze through OpenXR. Also runs Linux ARM64, Android and Windows programs itself |
+| Pico 4 | 3.8 % | `bytedance/pico4_controller` | WiVRn, Steam Link, ALVR | |
+| Rift S | 3.1 % | `oculus/touch_controller` | bronze, bronze | no statement by Meta found on when support ends |
+| PlayStation VR2 | 2.3 % | not found, so the fallback | bronze or gold by driver, gold | on a PC Sony supports neither eye tracking, adaptive triggers nor headset vibration |
+| HTC Vive | 2.0 % | `htc/vive_controller` | platinum, platinum | trackpad and no stick |
+| Windows Mixed Reality | 1.8 % | `microsoft/motion_controller`, `hp/mixed_reality_controller` | gold with the Oasis driver for some | many makers |
+| Rift, first model | 1.7 % | `oculus/touch_controller` | silver, silver | controllers jitter with more than one camera |
+| Quest Pro | 1.5 % | `meta/touch_pro_controller` | WiVRn, Steam Link, ALVR | eye tracking |
+| Bigscreen Beyond | 1.2 % | those of the controllers used with it | gold, gold, with kernel patches | no controllers of its own. The 2e tracks eyes, with patched firmware on Linux |
+
+Under 1 % and covered by a profile or the fallback: Pimax, Vive Pro and Pro Eye (platinum on Linux, eyes through
+ReVision), Vive Pro 2, Pico Neo 3, Vive Focus Vision, XR Elite and Cosmos, Varjo Aero. The Vive Pro Eye was asked
+for by name, so it gets a row in N8 too.
+
+**The fallback.** `khr/generic_controller` has pose, two buttons, trigger, squeeze, stick and haptics, with no
+hardware of its own. A runtime that would pick Touch or Index bindings for an unknown controller has to pick
+these when a game suggests neither. The default action map binds it first, and each row above adds only what is
+particular to it.
+
+**First hardware target.** Recommended: Quest 3 through SteamVR. With the Quest 2 and 3S it is 57 % of the
+headsets, it works from Windows and Linux, and it brings controllers and bare hands. Then the Index or the Steam
+Frame, whichever a tester has, then the Rift S that was asked for first.
+
+### Trackers for the body
+
+| Tracker | Way in | Notes |
+|---|---|---|
+| Vive Tracker 3.0, Tundra | SteamVR, then OpenXR trackers with a role | need base stations |
+| Vive Ultimate Tracker | SteamVR through VIVE Hub, on Windows 10 or 11 | up to 5 on one dongle, no base stations |
+| SlimeVR | OSC, or its SteamVR driver | the first to do, since it needs no headset |
+| HaritoraX | its SteamVR driver, Windows 11 for the 2 Pro | no OSC output found |
+| Sony mocopi | its own UDP format, port 12351 by default, 27 joints | the body as a skeleton, not as trackers |
+| Quest 3 body tracking | through WiVRn or SteamVR, by the wiki | which extension reaches the game is not known |
+| PICO Motion Tracker | `XR_BD_motion_tracker`, paths `tracker1` to `tracker5` | whether it reaches a PC is not known |
+| Programs that speak [VMC](https://protocol.vmc.info/english) | OSC, port 39539 by default | bones by name with a quaternion |
+
+That a tracker seen by SteamVR also comes out of its OpenXR with a role is what the extension is for, and has to
+be tried for each make.
+
+### Suits and vests
+
+OWO, bHaptics, Woojer, TrueGear and Razer Sensa HD: the [body haptics plan](body-haptics.md#the-devices).
+
+### Still to ask the person who gave us the first list
+
+Which Oculus Rift, whose body trackers, and whether they would test.
 
 ### What stands in the way
 
@@ -236,9 +285,9 @@ The [browser client](browser-client.md) waits for the same release: move the pin
 
 Trackers over OSC, hands, gaze, the emulator and haptics do not wait for it.
 
-### Trackers on the body
+### One device for all body trackers
 
-Two sources, one device. `BodyTrackers` (new) is a virtual device definition with a `Pose` for each role, so a game
+Many sources, one device. `BodyTrackers` (new) is a virtual device definition with a `Pose` for each role, so a game
 does not learn where a pose came from:
 
 - **OpenXR.** `XR_HTCX_vive_tracker_interaction` gives a tracker a role path. The roles are `handheld_object`,
@@ -252,7 +301,7 @@ does not learn where a pose came from:
   assigns them once.
 
 17 poses fit the limit of 32 values. An OSC tracker has no validity flag: one that stops sending goes stale and
-is never held in place.
+is never held in place. VMC and mocopi send bones: the program on the bridge works the 17 roles out of them.
 
 ### Hands and fingers
 
@@ -271,7 +320,9 @@ clears the position-tracked flag: use that for effects and never for aiming.
 - Two uses: choosing what one looks at, and sharp drawing only where one looks. OpenXR 1.1 has a view
   configuration with four views for the second, `PRIMARY_STEREO_WITH_FOVEATED_INSET`. Its example draws 75 %
   fewer pixels. It joins the frame-budget work of v0.29 and comes after plain stereo.
-- Which runtimes give gaze for the Vive Pro Eye and the 2e is unknown. A
+- Valve names this extension for the Steam Frame
+  ([page](https://partner.steamgames.com/doc/steamhardware/steamframe/input)). Which runtimes give gaze for the
+  Vive Pro Eye, the 2e and the Quest Pro is unknown. A
   [forum thread](https://community.khronos.org/t/xr-ext-eye-gaze-interaction-questions/111300) says that SteamVR
   2.11 stopped reporting it.
 
@@ -281,12 +332,15 @@ Each step names its proof. The delivery stages below keep their numbers.
 
 | id | what | done when | needs |
 |---|---|---|---|
+| N0 | the switches and queries: slice A1 of the [permissions plan](device-permissions.md#slices) | its P1 to P4 | nothing |
 | N1 | `osc_trackers.py` (new) beside `hand_tracker.py`: OSC trackers into the device bridge, with a recording | 8 trackers move 8 marked parts, a known pose comes out within 1 mm and 0.1 degrees, one that stops goes stale | nothing |
 | N2 | `BodyTrackers`, `TrackedHand` and `Gaze` as one shared Luau module of definitions, with assignment and mount offsets | the same game script runs from the recording, the emulator and a live source | N1 |
 | N3 | emulator: more headset classes, trackers, gaze and fingers ([plan](device-emulator.md#planned-more-headset-classes-and-body-devices)) | each device above that has a pose can be played without owning it | N2 |
 | N4 | stages 1 and 2 on the first hardware target | both eyes drawn, right way round, and a clean end when the headset sleeps | SDL 3.6, a headset |
 | N5 | stages 3 and 4, with the controller profiles of the table | each control of one real controller seen once, and each other profile marked as not tried | N4 |
 | N6 | trackers, hands and gaze from OpenXR into the devices of N2 | the script of N2 runs unchanged | N5, trackers |
+| N7 | VMC and mocopi in the program of N1 | a recording of each moves the same body | N1 |
+| N8 | a table of what was tried: device, system, runtime, date | 14 headsets have a row, tried or "should work" | testers |
 
 ## Luau providers and computer vision
 
