@@ -178,10 +178,10 @@ namespace {
 	std::string ProbeSource() {
 		std::string rules = ShaderText("terrain-weights.glsl");
 		rules = Replaced(rules, "#include \"engine-round.glsl\"", ShaderText("engine-round.glsl"));
-		rules = Replaced(rules, "set = 2, binding = TERRAIN_CLIMATES", "set = 0, binding = 0");
-		rules = Replaced(rules, "set = 3, binding = TERRAIN_RULES", "set = 2, binding = 0");
 		return R"(#version 450
 layout(local_size_x = 64) in;
+#define TERRAIN_UNIFORM_SET 2
+#define TERRAIN_SAMPLER_SET 0
 #define TERRAIN_RULES 0
 #define TERRAIN_CLIMATES 0
 )" + rules + R"(
