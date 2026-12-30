@@ -1,0 +1,197 @@
+--!strict
+-- What the stage is painted with. All of it is worked out in the shaders, without pictures.
+
+local Shaders = {}
+
+-- Patches of four colours as an army paints them, with worn and muddy places.
+local CAMO = [[
+#include "engine/look"
+vec3 Camo(vec3 p) {
+	vec3 q = p * 0.42 + 0.35 * vec3(LookNoise(p * 0.9), LookNoise(p * 0.9 + 9.0), LookNoise(p * 0.9 + 17.0));
+	float a = LookNoise(q * 1.6), b = LookNoise(q * 1.9 + 31.0), c = LookNoise(q * 2.4 + 57.0);
+	vec3 paint = vec3(0.105, 0.110, 0.045);
+	paint = mix(paint, vec3(0.170, 0.125, 0.060), smoothstep(0.52, 0.535, a));
+	paint = mix(paint, vec3(0.040, 0.050, 0.024), smoothstep(0.55, 0.565, b));
+	return mix(paint, vec3(0.018, 0.017, 0.013), smoothstep(0.62, 0.635, c));
+}
+]]
+
+-- Boards painted over, scuffed by boots and a little wet, so that lamps and fire lie on them.
+Shaders.Deck = CAMO
+	.. [[
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	vec3 p = i.WorldPosition;
+	float scuff = LookFbm(vec3(p.x * 1.3, p.y, p.z * 4.0));
+	vec2 sheet = abs(fract(vec2(p.x / 2.44, p.z / 1.22)) - 0.5);
+	float seam = smoothstep(0.494, 0.4985, max(sheet.x, sheet.y * 0.99));
+	o.Albedo = Camo(p * 0.8) * (0.55 + 0.75 * scuff) * (1.0 - 0.75 * seam);
+	float wet = smoothstep(0.42, 0.62, LookFbm(p * 0.55 + 3.0));
+	o.Roughness = mix(0.52, 0.16, wet) + 0.12 * scuff + seam * 0.3;
+}
+]]
+
+-- Cloth over the front of the stage and the risers.
+Shaders.Camo = CAMO
+	.. [[
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	o.Albedo = Camo(i.WorldPosition * 1.15) * (0.65 + 0.6 * LookFbm(i.WorldPosition * 3.0));
+	o.Roughness = 0.88;
+}
+]]
+
+-- Painted steel of the tank: worn to the metal on its edges, mud below.
+Shaders.Steel = CAMO
+	.. [[
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	vec3 p = i.WorldPosition;
+	float rust = smoothstep(0.52, 0.68, LookFbm(p * 2.6)), chip = smoothstep(0.62, 0.66, LookFbm(p * 9.0));
+	vec3 c = Camo(p * 0.9) * (0.8 + 0.4 * LookFbm(p * 5.0));
+	c = mix(c, vec3(0.095, 0.036, 0.014), rust * 0.55);
+	c = mix(c, vec3(0.22, 0.20, 0.18), chip * 0.7);
+	float mud = smoothstep(3.1, 1.9, p.y + LookFbm(p * 2.0) * 0.9);
+	o.Albedo = mix(c, vec3(0.055, 0.040, 0.026), mud);
+	o.Metalness = chip * 0.8 * (1.0 - mud);
+	o.Roughness = mix(0.55, 0.92, mud) - 0.2 * chip;
+}
+]]
+
+-- Bare metal: trusses, tracks, chains, stands. The part's own colour darkens it.
+Shaders.Metal = [[
+#pragma parameter float Rough = 0.38
+#include "engine/look"
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	float worn = LookFbm(i.WorldPosition * 4.0);
+	o.Albedo = i.Tint.rgb * (0.45 + 0.6 * worn);
+	o.Metalness = 0.9;
+	o.Roughness = clamp(Rough + 0.3 * (worn - 0.4), 0.12, 1.0);
+}
+]]
+
+Shaders.Plain = [[
+#pragma parameter float Rough = 0.8
+void Surface(SurfaceInput i, inout SurfaceOutput o) { o.Albedo = i.Tint.rgb; o.Roughness = Rough; }
+]]
+
+-- Jute sacks full of sand.
+Shaders.Sack = [[
+#include "engine/look"
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	vec3 p = i.WorldPosition;
+	float weave = 0.8 + 0.2 * sin(p.x * 420.0) * sin(p.y * 420.0 + p.z * 300.0);
+	o.Albedo = mix(vec3(0.20, 0.155, 0.095), vec3(0.10, 0.085, 0.055), LookFbm(p * 2.2)) * weave * (0.7 + 0.5 * LookFbm(p * 7.0));
+	o.Roughness = 0.95;
+}
+]]
+
+-- The field: grass trodden to mud, straw and cups.
+Shaders.Field = [[
+#include "engine/look"
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	vec3 p = i.WorldPosition;
+	float wide = LookFbm(p * 0.22), fine = LookFbm(p * 3.1);
+	vec3 c = mix(vec3(0.036, 0.028, 0.018), vec3(0.030, 0.042, 0.014), smoothstep(0.45, 0.6, wide));
+	o.Albedo = c * (0.5 + fine);
+	o.Roughness = mix(0.55, 0.95, smoothstep(0.35, 0.5, wide));
+}
+]]
+
+-- The wall of light behind the band. `Scene` is the kind of the section, `Beat` the beats of the song, and the levels
+-- its loudness and drums.
+Shaders.Wall = [[
+#pragma parameter vec4 Now = 0.0, 0.0, 0.0, 0.0
+#pragma parameter float Scene = 0.0
+#pragma parameter float Beat = 0.0
+#pragma parameter float Glow = 1.0
+#pragma parameter float Aspect = 3.0
+#include "engine/look"
+mat2 Spin(float a) { return mat2(cos(a), -sin(a), sin(a), cos(a)); }
+// The sign of the band: a cog of eight teeth about a sword and a small core.
+float Sign(vec2 p, float turn) {
+	vec2 q = Spin(turn) * p;
+	float r = length(q), a = atan(q.y, q.x);
+	float tooth = smoothstep(-0.25, 0.25, cos(a * 8.0) - 0.2);
+	float ring = smoothstep(0.012, 0.0, abs(r - 0.70) - 0.085 - 0.09 * tooth * step(0.70, r));
+	float sword = smoothstep(0.012, 0.0, abs(p.x) - 0.055 * smoothstep(-1.02, -0.72, p.y)) * step(abs(p.y + 0.02), 1.0);
+	float guard = smoothstep(0.012, 0.0, abs(p.y - 0.52) - 0.05) * step(abs(p.x), 0.34);
+	float core = smoothstep(0.012, 0.0, abs(r - 0.27) - 0.04);
+	return clamp(max(max(ring, core), max(sword, guard)), 0.0, 1.0);
+}
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	vec2 uv = i.MeshUV;
+	vec2 p = (uv - 0.5) * vec2(Aspect, 1.0) * 2.0;
+	float kick = Now.x, snare = Now.y, level = Now.z, crash = Now.w;
+	// Smoke and embers that rise, hotter when the song is louder.
+	vec2 q = vec2(p.x * 0.9, p.y * 0.8 - i.Time * 0.35);
+	float warp = LookFbm(vec3(q * 1.3, i.Time * 0.12));
+	float fire = LookFbm(vec3(q * 1.8 + warp * 1.5, i.Time * 0.2 + 4.0));
+	float hot = smoothstep(0.38, 0.85, fire + 0.25 * level - uv.y * 0.30);
+	vec3 flames = vec3(1.0, 0.20, 0.02) * hot * 0.9 + vec3(1.0, 0.65, 0.2) * pow(hot, 3.0);
+	vec3 c = vec3(0.0);
+	float s = Scene;
+	if (s < 0.5) {            // the watch: a red dusk and the sign that comes out of it
+		c = vec3(0.45, 0.03, 0.01) * smoothstep(0.75, 0.0, uv.y) * (0.5 + warp);
+		c += vec3(1.0, 0.25, 0.05) * Sign(p * 1.25, Beat * 0.02) * smoothstep(0.35, 0.65, warp + 0.35 * level);
+	} else if (s < 1.5) {     // the fanfare and the solos: the sign before fire
+		c = flames * 0.8;
+		c = mix(c, vec3(1.0, 0.82, 0.5) * (0.8 + 1.2 * kick), Sign(p * (1.18 - 0.05 * kick), Beat * 0.0982));
+	} else if (s < 2.5) {     // the verse: rain over a black ridge with one lantern
+		float ridge = 0.20 + 0.10 * LookNoise(vec3(p.x * 1.1, 3.0, 0.0)) + 0.03 * LookNoise(vec3(p.x * 6.0, 1.0, 0.0));
+		c = mix(vec3(0.02, 0.05, 0.12), vec3(0.20, 0.10, 0.05), exp(-uv.y * 3.0)) * (0.5 + warp);
+		float drop = fract(uv.y * 3.0 + i.Time * 2.6 + LookNoise(vec3(floor(p.x * 60.0), 0.0, 0.0)) * 9.0);
+		c += vec3(0.25, 0.32, 0.42) * smoothstep(0.93, 1.0, drop) * step(0.55, fract(sin(floor(p.x * 60.0) * 91.7) * 4375.5));
+		c *= step(ridge, uv.y);
+		c += vec3(1.0, 0.5, 0.14) * exp(-length((p - vec2(0.9, ridge * 2.0 - 0.96)) * vec2(1.0, 1.0)) * 9.0) * (1.4 + 0.5 * sin(i.Time * 7.0) * warp);
+	} else if (s < 3.5) {     // the fires are lit: bars that climb with the drums
+		float column = floor((p.x + Aspect) * 4.0);
+		float high = fract(sin(column * 12.99) * 4375.5) * 0.45 + 0.55 * fract(Beat * 0.03125 + 0.01) + 0.25 * kick;
+		c = flames * step(uv.y, high) * 1.4 + vec3(1.0, 0.7, 0.3) * smoothstep(0.02, 0.0, abs(uv.y - high)) * snare;
+	} else if (s < 4.5) {     // the chorus: a rising sun
+		vec2 d = p - vec2(0.0, -0.35);
+		float a = atan(d.y, d.x), r = length(d);
+		float ray = smoothstep(-0.06, 0.06, sin(a * 12.0 + Beat * 0.1963));
+		c = mix(vec3(0.55, 0.05, 0.01), vec3(1.0, 0.55, 0.10), ray) * (0.55 + 0.6 * kick) * smoothstep(2.6, 0.3, r);
+		c = mix(c, vec3(1.0, 0.86, 0.55) * 1.6, smoothstep(0.62, 0.60, r));
+		c = mix(c, vec3(0.30, 0.02, 0.0), Sign(d * 1.9, -Beat * 0.049) * smoothstep(0.62, 0.60, r));
+	} else {                  // lights: a night sky with sparks going up
+		c = vec3(0.01, 0.02, 0.07) * (0.6 + warp);
+		vec2 g = vec2(p.x * 9.0, p.y * 9.0 - i.Time * 0.8), f = fract(g) - 0.5;
+		float n = fract(sin(dot(floor(g), vec2(12.99, 78.23))) * 43758.5);
+		c += vec3(1.0, 0.62, 0.28) * smoothstep(0.12, 0.0, length(f - (n - 0.5) * 0.6)) * step(0.82, n) * (0.5 + 0.5 * sin(i.Time * 3.0 + n * 40.0));
+	}
+	c += vec3(1.0, 0.8, 0.55) * crash * 0.35;
+	// Cells of light, as one sees them from close by.
+	vec2 cell = fract(i.WorldPosition.xy * 26.0) - 0.5;
+	float near = smoothstep(0.013, 0.005, length(fwidth(i.WorldPosition.xy)));
+	c *= mix(1.0, smoothstep(0.5, 0.2, length(cell)) * 2.0, near);
+	o.Albedo = vec3(0.006); o.Roughness = 0.5;
+	o.Emissive = c * Glow;
+}
+]]
+
+-- Banners: the same sign on heavy cloth.
+Shaders.Banner = [[
+#include "engine/look"
+#pragma parameter float Aspect = 0.3
+float Sign(vec2 p) {
+	float r = length(p), a = atan(p.y, p.x);
+	float tooth = smoothstep(-0.25, 0.25, cos(a * 8.0) - 0.2);
+	float ring = step(abs(r - 0.70), 0.085 + 0.09 * tooth * step(0.70, r));
+	float sword = step(abs(p.x), 0.055) * step(abs(p.y + 0.02), 1.0);
+	float guard = step(abs(p.y - 0.52), 0.05) * step(abs(p.x), 0.34);
+	return clamp(max(max(ring, step(abs(r - 0.27), 0.04)), max(sword, guard)), 0.0, 1.0);
+}
+void Vertex(inout VertexInput v) {
+	float loose = 1.0 - v.UV.y;
+	v.Position.z += loose * 0.16 * sin(v.Time * 1.3 + v.UV.y * 5.0 + v.Origin.x) + 0.05 * loose * sin(v.Time * 3.1 + v.UV.x * 6.0);
+}
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	vec2 p = (i.MeshUV - vec2(0.5, 0.62)) * vec2(1.0, 1.0 / Aspect) * 2.5;
+	float fold = 0.8 + 0.2 * sin(i.MeshUV.x * 24.0 + LookNoise(i.WorldPosition) * 4.0);
+	float edge = step(0.45, abs(i.MeshUV.x - 0.5)) * step(abs(i.MeshUV.x - 0.5), 0.475);
+	o.Albedo = mix(vec3(0.11, 0.008, 0.006), vec3(0.62, 0.42, 0.14), max(Sign(p), edge)) * fold;
+	o.Roughness = 0.9;
+	o.Emissive = o.Albedo * 0.10;
+}
+]]
+
+return Shaders
