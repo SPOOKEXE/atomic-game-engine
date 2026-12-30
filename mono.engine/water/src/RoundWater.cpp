@@ -28,7 +28,7 @@ namespace engine::water {
 		// The share of a lake from which its waves begin, and that at which they are whole.
 		constexpr float LAKE_CALM = 0.45f, LAKE_WHOLE = 0.75f;
 
-		float Smooth(float value) {
+		float Eased(float value) {
 			const float clamped = std::clamp(value, 0.0f, 1.0f);
 			return clamped * clamped * (3.0f - 2.0f * clamped);
 		}
@@ -86,7 +86,7 @@ namespace engine::water {
 		const double length = 2.0 * std::numbers::pi / double(waveNumber);
 		const double none = std::min(4.0 * length, 0.05 * radius);
 		const double whole = std::min(24.0 * length, 0.3 * radius);
-		return Smooth(float((radius * cosine - none) / (whole - none)));
+		return Eased(float((radius * cosine - none) / (whole - none)));
 	}
 
 	RoundWave RoundWaveAt(const Wave &wave, double radius, const PlanetPlace &up, const core::CFrame &frame) {
@@ -152,7 +152,7 @@ namespace engine::water {
 		water.Settings.Size.Y = float(surface - bed);
 		water.Waves = RoundWavesAt(dress.Waves, ball.Radius, way.Up, out.Frame);
 		if (inLake) {
-			const float share = Smooth((float(lake.Share) - LAKE_CALM) / (LAKE_WHOLE - LAKE_CALM));
+			const float share = Eased((float(lake.Share) - LAKE_CALM) / (LAKE_WHOLE - LAKE_CALM));
 			for (int32_t index = 0; index < water.Waves.Count; index++)
 				water.Waves.Waves[size_t(index)].Amplitude *= share;
 		}
