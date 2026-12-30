@@ -10,6 +10,7 @@
 #include "RoundSea.hpp"
 #include "WaterGpu.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/graph/Frustum.hpp>
@@ -1156,6 +1157,7 @@ namespace engine::render {
 			}
 			next.Bodies.push_back(draw);
 		}
+		ENGINE_DELTA("render.water.bodies.pack");
 		if (resources.Lakes != nullptr) resources.Lakes->Sweep(state->FrameCounter);
 		if (resources.RoundRivers != nullptr) resources.RoundRivers->Sweep(state->FrameCounter);
 		next.Round = SyncRoundSeas(held.Round, next.Field.Round, store, next.Field.Seconds);
@@ -1202,6 +1204,7 @@ namespace engine::render {
 		}
 		for (WaterCells &gone : held.Cells)
 			resources.Release(gone);
+		ENGINE_DELTA_ROWS("render.water.sync", next.Bodies.size(), next.Moving ? next.Bodies.size() : 0);
 		held = std::move(next);
 		return held.Bodies.size() + (held.Round != nullptr ? held.Round->Water->Balls.size() : 0);
 	}

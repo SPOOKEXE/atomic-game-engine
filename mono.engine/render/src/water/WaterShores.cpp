@@ -4,6 +4,7 @@
 #include "../resources/GpuHeap.hpp"
 #include "WaterGpu.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -137,6 +138,7 @@ namespace engine::render {
 			std::ranges::find_if(Shores, [](const WaterShoreImage &held) { return !held.IsWhole(); });
 		if (next == Shores.end() || std::exchange(ShoreFilledFrame, frame) == frame) return true;
 		ENGINE_PROFILE_CAT("water shore map", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.water.shores.upload");
 		const water::ShoreMap &map = *next->Map;
 		const std::span<const std::byte> rows = next->Filled == 0
 													? std::as_bytes(std::span(map.Cells))

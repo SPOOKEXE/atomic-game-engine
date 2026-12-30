@@ -6,6 +6,7 @@
 #include "resources/GpuHeap.hpp"
 #include "weather/WeatherFallback.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/DrawInstance.hpp>
 
@@ -360,6 +361,7 @@ namespace engine::render {
 		std::span<const glm::ivec4> keys
 	) {
 		ENGINE_PROFILE_CAT("weather residency upload", core::ProfileCategory::Weather);
+		ENGINE_DELTA("render.weather.residency.upload");
 		if (!device || !command || !pages || keys.empty() || keys.size() > WEATHER_MAX_BRICKS) return false;
 		SDL_GPUTransferBufferCreateInfo info{};
 		info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
@@ -877,6 +879,7 @@ namespace engine::render {
 		SDL_GPUBuffer *clock
 	) {
 		ENGINE_PROFILE_CAT("weather density bake", core::ProfileCategory::Weather);
+		ENGINE_DELTA("render.weather.density.bake");
 		if (!command || !pipeline || !cells || !summaries || !pages || !previousPages || !baked ||
 			uniforms.BakeVoxels.w == 0.0f)
 			return false;

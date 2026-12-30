@@ -4,6 +4,7 @@
 #include "pipeline/RenderCounters.hpp"
 #include "sky/PlanetClouds.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/DrawInstance.hpp>
 
@@ -98,6 +99,7 @@ namespace engine::render {
 		const DomeCloudShadowPlan &plan
 	) {
 		ENGINE_PROFILE_CAT("painted cloud shadows", core::ProfileCategory::Weather);
+		ENGINE_DELTA("render.weather.shadows.dome");
 		if (!command || !pipeline || !destination || !plan.Map.Enabled) return false;
 		SDL_GPUStorageTextureReadWriteBinding output{};
 		output.texture = destination;

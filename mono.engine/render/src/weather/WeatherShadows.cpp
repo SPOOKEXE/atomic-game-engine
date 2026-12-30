@@ -4,6 +4,7 @@
 #include "weather/DomeCloudShadows.hpp"
 #include "weather/WeatherGpu.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/weather/Consumers.hpp>
@@ -382,6 +383,7 @@ namespace engine::render {
 		SDL_GPUBuffer *clock
 	) {
 		ENGINE_PROFILE_CAT("weather cloud shadows", core::ProfileCategory::Weather);
+		ENGINE_DELTA("render.weather.shadows.map");
 		if (!command || !pipeline || !cells || !pages || !destination || !plan.Enabled) return false;
 		// A horizon layer casts around the receivers rather than around the extent.
 		const core::Vector3 casters = plan.Casters.Centre();

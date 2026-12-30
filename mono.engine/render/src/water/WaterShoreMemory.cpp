@@ -5,6 +5,7 @@
 #include "../resources/GpuHeap.hpp"
 #include "WaterGpu.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -80,6 +81,7 @@ namespace engine::render {
 
 	void MarkReach(const water::ShoreMap &map, size_t heading, ShoreReach &reach) {
 		ENGINE_PROFILE_CAT("water shore reach", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.water.shores.reach");
 		const size_t across = reach.Width / SHORE_PIECE, along = reach.Height / SHORE_PIECE;
 		const auto cellsX = static_cast<size_t>(map.CellsX), cellsZ = static_cast<size_t>(map.CellsZ);
 		// Each cell marks the pieces it lies in or touches, so that no foam ends in a line.

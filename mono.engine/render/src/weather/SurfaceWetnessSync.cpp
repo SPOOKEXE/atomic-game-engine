@@ -4,6 +4,7 @@
 #include "RendererState.hpp"
 #include "weather/RainGpu.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/weather/SurfaceWetness.hpp>
@@ -84,6 +85,7 @@ namespace engine::render {
 			}
 			++synced;
 		}
+		if (synced > 0) ENGINE_DELTA("render.weather.wetness.sync");
 		if (synced > 0) PrepareWetnessPipelines(*State, rain);
 		for (auto at = rain.Wetness.begin(); at != rain.Wetness.end();) {
 			if (at->first.Owner == owner.Id() && at->second.Seen != pass) {
