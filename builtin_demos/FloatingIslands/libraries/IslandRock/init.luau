@@ -24,8 +24,9 @@ export type Place = {
 	Rock: string,
 	-- Where the middle of its top is.
 	At: Vector3,
-	-- Degrees.
+	-- Degrees round the upright, and off it.
 	Turn: number,
+	Tilt: number?,
 	Scale: number,
 }
 -- Where a plant holds on, in the frame of its rock.
@@ -72,13 +73,13 @@ local PLANTS: { [string]: { [string]: any } } = {
 		Size = { Height = 1.5, Spread = 1.3, SizeVariation = 0.3, Stems = 9 },
 		Stem = { StemRadius = 0.016, BareStem = 0.03, Lean = 56, Crook = 0.4, BarkColor = "#5b4d3e", BarkAccent = "#3a3028" },
 		Branches = { BranchCount = 54, BranchAngleLow = 95, BranchAngleHigh = 45, BranchDroop = 0.5, TwigCount = 4, TwigDroop = 0.5 },
-		Leaves = { LeafCount = 2400, LeafLength = 0.11, LeafWidth = 0.6, LeafDroop = 0.5, LeafColor = "#2f4e1c", LeafAccent = "#668536", Translucency = 0.9 },
+		Leaves = { LeafCount = 2400, LeafLength = 0.11, LeafWidth = 0.6, LeafDroop = 0.5, LeafColor = "#2c451c", LeafAccent = "#546f30", Translucency = 0.6 },
 		Placement = { Abundance = 0 },
 	},
 	["Isle Grass"] = {
 		Form = "Grass", Stratum = "Ground",
 		Size = { Height = 0.42, Spread = 0.44, SizeVariation = 0.5 },
-		Blades = { BladeCount = 56, BladeWidth = 0.0115, BladeBend = 0.9 },
+		Blades = { BladeCount = 72, BladeWidth = 0.0125, BladeBend = 0.9 },
 		Leaves = { LeafColor = "#33481f", LeafAccent = "#5f7434", Translucency = 0.5, Evergreen = 0.6 },
 		Niche = { Temperature = MILD, Moisture = ANY, Fertility = ANY, Light = ANY, Slope = { 0, 0, 42, 56 } },
 		Placement = { Abundance = 7, Spacing = 0.14, PatchSize = 3, PatchStrength = 0.3, SlopeAlign = 0.7, Collision = 0 },
@@ -161,6 +162,19 @@ local function row(beds: Beds, species: string, at: CFrame, scale: number, tint:
 	table.insert(bed, { At = at, Scale = scale, Tint = tint })
 end
 
+-- The turn of a frame as X, Y, Z and W, from its largest part: by an axis and an angle a half turn comes out wrong.
+local function turnOf(frame: CFrame): { number }
+	local x, y, z = frame.RightVector, frame.UpVector, -frame.LookVector
+	local w, i, j, k = 1 + x.X + y.Y + z.Z, 1 + x.X - y.Y - z.Z, 1 - x.X + y.Y - z.Z, 1 - x.X - y.Y + z.Z
+	local most = math.max(w, i, j, k)
+	local q = if most == w then { y.Z - z.Y, z.X - x.Z, x.Y - y.X, w }
+		elseif most == i then { i, x.Y + y.X, z.X + x.Z, y.Z - z.Y }
+		elseif most == j then { x.Y + y.X, j, y.Z + z.Y, z.X - x.Z }
+		else { z.X + x.Z, y.Z + z.Y, k, x.Y - y.X }
+	local size = 2 * math.sqrt(most)
+	return { q[1] / size, q[2] / size, q[3] / size, q[4] / size }
+end
+
 local function plant(field: FoliageField, beds: Beds)
 	for species, bed in beds do
 		local bytes = buffer.create(#bed * 32)
@@ -170,9 +184,7 @@ local function plant(field: FoliageField, beds: Beds)
 			buffer.writef32(bytes, o + 4, place.Y)
 			buffer.writef32(bytes, o + 8, place.Z)
 			buffer.writef32(bytes, o + 12, each.Scale)
-			local axis, angle = each.At:ToAxisAngle()
-			local s = math.sin(angle / 2)
-			for k, value in { axis.X * s, axis.Y * s, axis.Z * s, math.cos(angle / 2) } do
+			for k, value in turnOf(each.At) do
 				buffer.writei16(bytes, o + 14 + k * 2, math.round(math.clamp(value, -1, 1) * 32767))
 			end
 			-- Lighter and darker, yellower and bluer, each a little.
@@ -304,7 +316,7 @@ function IslandRock.Build(places: { Place }): Isles
 	for index, place in places do
 		local rock = Rocks[place.Rock]
 		assert(rock, `there is no rock "{place.Rock}"`)
-		local home = CFrame.new(place.At) * CFrame.Angles(0, math.rad(place.Turn), 0)
+		local home = CFrame.new(place.At) * CFrame.Angles(0, math.rad(place.Turn), 0) * CFrame.Angles(math.rad(place.Tilt or 0), 0, 0)
 		local part = Instance.new("MeshPart")
 		part.Name = `Island {index} {place.Rock}`
 		part.MeshId = `demoassets/FloatingIslands/mesh/{place.Rock}.amesh`
@@ -377,7 +389,7 @@ function IslandRock.Grow(isles: Isles): VegetationLayer
 	layer.Name = "Island meadow"
 	layer.Mask = TOPS
 	layer.Species = "Isle Grass, Isle Fern, Isle Anemone, Isle Bell"
-	layer.Density = 1
+	layer.Density = 0.7
 	layer.Temperature, layer.TemperatureVariation, layer.LapseRate = 14, 0, 0
 	layer.Moisture, layer.MoistureVariation = 0.7, 0
 	layer.Fertility, layer.FertilityVariation = 0.6, 0

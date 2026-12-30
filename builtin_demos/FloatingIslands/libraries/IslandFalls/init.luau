@@ -4,6 +4,8 @@
 --
 --   IslandFalls.Pour(folder, home)                     -- pool, run and fall, in the frame of the island "great"
 --   IslandFalls.Veil(folder, rim, out, 40, 0.6)        -- only what is left of a fall seen from afar
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
 local IslandFalls = {}
 
 local POOL = { Middle = Vector3.new(-7, -0.72, 5), Radius = 5.2, Way = Vector3.new(-14, 0, 8).Unit }
@@ -54,34 +56,125 @@ local function source(name: string, frame: CFrame, size: Vector3, parent: Instan
 	return emitter
 end
 
--- What falls as drops and ends as mist, from a place on a rim.
+-- Water in the air: strands that hang together at the rim, part on their way and are gone at the foot. V is seconds since
+-- it left the rim, so a strand gets longer as it gets faster. U goes across.
+local SHEET = [[
+#include "engine/look"
+#pragma parameter float lasts = 6   // seconds until nothing is left
+#pragma parameter float full = 1
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	float across = i.MeshUV.x, since = i.MeshUV.y, gone = clamp(since / lasts, 0.0, 1.0);
+	float run = since - i.Time, sheet = i.Tint.r * 37.0;
+	// It sways, more the further it has come.
+	across += (LookNoise(vec3(since * 0.8, run * 0.5, sheet)) - 0.5) * 0.35 * gone;
+	float strand = LookNoise(vec3(across * 9.0, run * 2.2, sheet)) * 0.5 + LookNoise(vec3(across * 24.0, run * 4.6, sheet + 5.0)) * 0.32 + LookNoise(vec3(across * 60.0, run * 9.0, sheet + 9.0)) * 0.18;
+	// Bursts that went over the rim together.
+	float burst = LookNoise(vec3(across * 3.0, run * 2.6, sheet + 20.0));
+	float body = smoothstep(mix(0.26, 0.50, sqrt(gone)), mix(0.62, 0.78, gone), strand * 0.68 + burst * 0.32);
+	float side = 1.0 - pow(abs(across * 2.0 - 1.0), 2.2);
+	float ragged = smoothstep(0.0, 0.5, side + (strand - 0.5) * 1.8);
+	o.Albedo = mix(vec3(0.42, 0.50, 0.56), vec3(0.95), smoothstep(0.3, 0.62, strand));
+	// Drops send light on in every direction, so it is as bright from each side.
+	o.Normal = normalize(vec3(0.0, 1.0, 0.0) + i.View * 0.7);
+	o.Roughness = 0.9;
+	o.Specular = 0.1;
+	float there = clamp(body * ragged * full * (1.0 - smoothstep(0.45, 1.0, gone)) * mix(0.85, 0.5, gone), 0.0, 1.0);
+	// Solid with holes, other ones in every frame, which the smoothing of the picture makes one veil of. So it has a
+	// depth, and the sky and the mist know that it hangs before them.
+	float lot = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * mod(floor(i.Time * 60.0), 64.0) + sheet, vec2(0.06711056, 0.00583715))));
+	if (there <= lot) discard;
+	o.Alpha = 1.0;
+}
+]]
+
+-- Metres a drop has fallen, and how far it went out, after so many seconds: free at first, and then as fast as the air
+-- lets it.
+local FREE, FASTEST = 1.3, 12.7
+local function fallen(seconds: number): (number, number)
+	local first = math.min(seconds, FREE)
+	return 4.9 * first * first + FASTEST * (seconds - first), 1.9 * first + 0.45 * (seconds - first)
+end
+
+local function sheet(parent: Instance, from: Vector3, flat: Vector3, deep: number, full: number)
+	local lasts = FREE + (deep - 8.3) / FASTEST
+	local shader = ReplicatedStorage:FindFirstChild("IslandFall") :: ShaderScript?
+	if shader == nil then
+		local made = Instance.new("ShaderScript")
+		made.Name = "IslandFall"
+		made.Source = SHEET
+		made.Parent = ReplicatedStorage
+	end
+	local aside = flat:Cross(Vector3.yAxis).Unit
+	local ROWS, ACROSS = 60, 6
+	-- One behind the other, each turned a little, so it is a body from every side.
+	for layer, turned in { -0.5, 0.35, 1.15 } do
+		local wide = (aside * math.cos(turned) + flat * math.sin(turned)).Unit
+		local bytes, order = buffer.create((ROWS + 1) * (ACROSS + 1) * 32), buffer.create(ROWS * ACROSS * 48)
+		local low, high = Vector3.one * math.huge, -Vector3.one * math.huge
+		for row = 0, ROWS do
+			local since = lasts * row / ROWS
+			local down, out = fallen(since)
+			local width = (1.7 * full + 0.2) * (1 + 2 * (row / ROWS)) * (if layer == 3 then math.min(0.35 + row / 20, 1) else 1)
+			for column = 0, ACROSS do
+				local at = flat * (out + (layer - 2) * 0.16) - Vector3.yAxis * down + wide * width * (column / ACROSS - 0.5)
+				low, high = low:Min(at) :: any, high:Max(at) :: any
+				for index, value in { at.X, at.Y, at.Z, flat.X, flat.Y, flat.Z, column / ACROSS, since } do
+					buffer.writef32(bytes, (row * (ACROSS + 1) + column) * 32 + (index - 1) * 4, value)
+				end
+			end
+		end
+		for row = 0, ROWS - 1 do
+			for column = 0, ACROSS - 1 do
+				local a, o = row * (ACROSS + 1) + column, (row * ACROSS + column) * 48
+				local b = a + ACROSS + 1
+				-- Seen from both sides.
+				for index, corner in { a, a + 1, b, a + 1, b + 1, b, a, b, a + 1, a + 1, b, b + 1 } do
+					buffer.writeu32(order, o + (index - 1) * 4, corner)
+				end
+			end
+		end
+		local mesh = Instance.new("EditableMesh")
+		mesh.Name = `Fall {layer}`
+		mesh.Parent = ReplicatedStorage
+		assert(mesh:SetGeometryFromBuffer({ VertexCount = (ROWS + 1) * (ACROSS + 1), IndexFormat = "u32", Stride = 32, Position = 0, Normal = 12, UV = 24 }, bytes, order), "a fall was refused")
+		local material = Instance.new("Material")
+		material.Shader = "IslandFall"
+		material:SetMaterialParameter("lasts", lasts)
+		material:SetMaterialParameter("full", if layer == 3 then 0.7 else 1)
+		local part = Instance.new("MeshPart")
+		part.Name = mesh.Name
+		part.MeshId = mesh.ContentId
+		part.Size = high - low
+		part.Position = from + (low + high) / 2
+		part.Anchored = true
+		-- What the strands of this one are drawn from.
+		part.Color = Color3.new(0.2 + 0.25 * layer, 1, 1)
+		part.CastShadow = false
+		part.CanCollide, part.CanQuery, part.CanTouch = false, false, false
+		material.Parent = part
+		part.Parent = parent
+	end
+end
+
+-- What falls as strands and ends as mist, from a place on a rim.
 --
 -- @param out  Which way it leaves the rock.
 -- @param deep Metres until nothing is left of it.
 -- @param full 1 is a brook, less a trickle.
 function IslandFalls.Veil(parent: Instance, from: Vector3, out: Vector3, deep: number, full: number)
 	local flat = Vector3.new(out.X, 0, out.Z).Unit
+	sheet(parent, from, flat, deep, full)
 	local frame = CFrame.lookAlong(from, flat)
-	-- Drops soon fall no faster than the air lets them: some ten metres a second.
-	local lasts = deep / 9.5
-	local drops = source("Drops", frame, Vector3.new(1.7 * full + 0.3, 0.3, 0.4), parent)
-	drops.Rate = 150 * full
-	drops.Lifetime = NumberRange.new(lasts * 0.55, lasts)
-	drops.Speed = NumberRange.new(0.5, 7)
-	drops.SpreadAngle = Vector2.new(5, 5)
-	drops.Acceleration = flat * 0.9 + Vector3.new(0, -9.8, 0)
-	drops.Drag = 0.9
-	drops.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.1, 0.4), NumberSequenceKeypoint.new(0.4, 2.1, 0.8), NumberSequenceKeypoint.new(1, 4.6, 1.6) })
-	drops.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.3), NumberSequenceKeypoint.new(0.12, 0.62), NumberSequenceKeypoint.new(0.35, 0.82), NumberSequenceKeypoint.new(0.65, 0.93), NumberSequenceKeypoint.new(1, 1) })
-	local mist = source("Mist", frame - Vector3.new(0, deep * 0.35, 0) + flat * 2, Vector3.new(3, deep * 0.5, 3), parent)
-	mist.Rate = 9 * full
-	mist.Lifetime = NumberRange.new(4, 7)
-	mist.Speed = NumberRange.new(1, 4)
-	mist.SpreadAngle = Vector2.new(35, 35)
-	mist.Drag = 0.5
-	mist.Acceleration = Vector3.new(0.5, -0.8, 0.2)
-	mist.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 3, 1), NumberSequenceKeypoint.new(1, 10, 3) })
-	mist.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.3, 0.9), NumberSequenceKeypoint.new(1, 1) })
+	-- The mist it leaves in the air, all along its way.
+	local mist = source("Mist", frame - Vector3.new(0, deep * 0.5, 0) + flat * 4, Vector3.new(2.5, deep * 0.8, 2.5), parent)
+	mist.Rate = 22 * full
+	mist.Lifetime = NumberRange.new(2.5, 5)
+	mist.Speed = NumberRange.new(3, 8)
+	mist.SpreadAngle = Vector2.new(20, 20)
+	mist.Drag = 0.6
+	mist.Acceleration = Vector3.new(0.5, -1.6, 0.2)
+	mist.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 2, 0.7), NumberSequenceKeypoint.new(1, 8, 2.5) })
+	mist.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.3, 0.88), NumberSequenceKeypoint.new(1, 1) })
 end
 
 function IslandFalls.Pour(parent: Instance, home: CFrame)

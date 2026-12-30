@@ -130,8 +130,8 @@ function IslandVines.Hang(parent: Instance, ropes: { Rope }): { Hold }
 	material.Shader = "IslandRock"
 	material:SetMaterialParameter("metres", 1.6)
 	material:SetMaterialParameter("moss", 0.36)
-	material:SetMaterialParameter("stone", Rect.new(0.12, 0.085, 0.06, 1))
-	material:SetMaterialParameter("pale", Rect.new(0.2, 0.15, 0.11, 1))
+	material:SetMaterialParameter("stone", Rect.new(0.3, 0.215, 0.15, 1))
+	material:SetMaterialParameter("pale", Rect.new(0.5, 0.38, 0.27, 1))
 	material.Parent = ReplicatedStorage
 
 	local holds = {} :: { Hold }

@@ -98,28 +98,33 @@ if shot ~= nil then
 	shot:SetAttribute("FarPlaneZ", 12000)
 end
 
+-- No tree looks out of the cloud that the crags stand in.
+for _, spot in { Vector3.new(-430, LEVEL, -60), Vector3.new(-470, LEVEL, -210), Vector3.new(-380, LEVEL, -230) } do
+	VegetationService:Clear(spot, 150, wood)
+end
+
 -- --- the islands -----------------------------------------------------------------
 
-local function at(rock: string, x: number, y: number, z: number, turn: number, scale: number)
-	return { Rock = rock, At = Vector3.new(x, LEVEL + y, z), Turn = turn, Scale = scale }
+local function at(rock: string, x: number, y: number, z: number, turn: number, scale: number, tilt: number?)
+	return { Rock = rock, At = Vector3.new(x, LEVEL + y, z), Turn = turn, Scale = scale, Tilt = tilt }
 end
 local PLACES = {
 	-- Round the large one with the brook.
 	at("great", 0, 115, 0, 0, 1),
-	at("shelf", -72, 155, -19, 20, 1),
-	at("shelf", -39, 176, -48, 200, 1),
-	at("shelf", -106, 149, -84, 110, 1),
+	at("shelf", -72, 155, -19, 20, 1, 7),
+	at("shelf", -39, 176, -48, 200, 1, -6),
+	at("shelf", -106, 149, -84, 110, 1, 5),
 	at("shelf", -78, 119, -64, 250, 0.75),
-	at("great", 53, 180, -136, 130, 1),
-	at("clod", 84, 137, -73, 0, 1.3),
+	at("great", 53, 180, -136, 130, 0.95, 6),
+	at("clod", 84, 137, -73, 0, 1.3, -8),
 	at("shelf", 94, 129, -27, 60, 1),
-	at("great", 141, 182, -131, 200, 1),
+	at("great", 141, 182, -131, 200, 1, -5),
 	at("shelf", 75, 170, 20, 300, 1),
-	at("shelf", 178, 138, -30, 0, 1.1),
+	at("shelf", 178, 138, -30, 0, 1.1, 6),
 	at("clod", -30, 108, 62, 80, 1),
 	-- The crags in the west.
-	at("crag", -450, 116, -134, 0, 1),
-	at("spire", -365, 82, -290, 40, 1.2),
+	at("crag", -452, 126, -134, 0, 1.18),
+	at("spire", -365, 98, -290, 40, 1.2),
 	at("crag", -464, 160, -42, 140, 1.3),
 	at("crag", -384, 122, -72, 250, 1.1),
 	at("spire", -520, 95, -330, 200, 1.4),
@@ -131,9 +136,10 @@ local PLACES = {
 local isles = IslandRock.Build(PLACES)
 
 local function rope(from: number, to: number, sag: number, thick: number, ivy: number, curtain: number?, walk: boolean?)
-	local a = isles.Rim(from, PLACES[to].At)
-	local b = isles.Rim(to, PLACES[from].At)
-	return { From = a, To = b, Sag = sag, Thick = thick, Ivy = ivy, Curtain = curtain, Walk = walk }
+	local a, aOut = isles.Rim(from, PLACES[to].At)
+	local b, bOut = isles.Rim(to, PLACES[from].At)
+	-- Its ends are in the rock.
+	return { From = a - aOut * 1.4, To = b - bOut * 1.4, Sag = sag, Thick = thick, Ivy = ivy, Curtain = curtain, Walk = walk }
 end
 isles.Dress(IslandVines.Hang(isles.Folder, {
 	rope(1, 10, 0.12, 0.8, 0.1, 1.5, true),
@@ -158,10 +164,10 @@ end
 -- --- the air ---------------------------------------------------------------------
 
 local AIRS: { { Name: string, Sky: { [string]: number }, Mist: { [string]: number } } } = {
-	{ Name = "White", Sky = { Hour = 14.3, Latitude = -26, Cover = 0, Sight = 5000 }, Mist = { Cover = 0.34, Wisps = 0.45, Bright = 1, Streaks = 0.7 } },
-	{ Name = "Grey", Sky = { Hour = 11, Latitude = -40, Cover = 0, Sight = 2600 }, Mist = { Cover = 0.7, Wisps = 0.4, Bright = 0.8, Streaks = 1 } },
+	{ Name = "White", Sky = { Hour = 14.3, Latitude = -26, Cover = 0, Sight = 5000 }, Mist = { Cover = 0.42, Wisps = 0.42, Bright = 1, Streaks = 1 } },
+	{ Name = "Grey", Sky = { Hour = 11, Latitude = -40, Cover = 0, Sight = 2600 }, Mist = { Cover = 0.6, Wisps = 0.3, Bright = 0.8, Streaks = 1 } },
 	{ Name = "Clear", Sky = { Hour = 14.3, Latitude = -26, Cover = 0.35, Sight = 9000 }, Mist = { Cover = 0.2, Wisps = 0.12, Bright = 1, Streaks = 0 } },
-	{ Name = "Gold", Sky = { Hour = 17.3, Latitude = -30, Cover = 0, Sight = 4200 }, Mist = { Cover = 0.55, Wisps = 0.4, Bright = 1, Streaks = 0.6 } },
+	{ Name = "Gold", Sky = { Hour = 17.3, Latitude = -30, Cover = 0, Sight = 4200 }, Mist = { Cover = 0.55, Wisps = 0.4, Bright = 1, Streaks = 0.85 } },
 }
 local FILL = 2.4
 local current = 1

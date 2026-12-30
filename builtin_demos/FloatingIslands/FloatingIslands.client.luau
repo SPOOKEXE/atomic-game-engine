@@ -28,7 +28,7 @@ local VIEWS = {
 	view("Along the rim", Vector3.new(30, 122, 22), Vector3.new(0, 112, -2), 55),
 	view("Under the spikes", Vector3.new(6, 74, 34), Vector3.new(-4, 100, 0), 66),
 	view("The brook", Vector3.new(-42, 112, 34), Vector3.new(-16, 104, 6), 55),
-	view("From above", Vector3.new(120, 260, 190), Vector3.new(-10, 110, -40), 55),
+	view("From above", Vector3.new(70, 205, 120), Vector3.new(-10, 112, -45), 58),
 }
 local FLIGHT = {
 	up(140, 60, 220), up(60, 78, 120), up(28, 90, 62), up(48, 100, 0), up(20, 125, -70), up(-50, 135, -110), up(-150, 130, -60), up(-300, 110, 10), up(-425, 100, 10), up(-425, 100, -80), up(-420, 120, -180), up(-400, 150, -260),

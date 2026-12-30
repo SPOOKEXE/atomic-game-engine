@@ -174,7 +174,7 @@ def broken(x, y, z, d, kind, seed):
         d += whole * 0.5 * (1 - smooth(0.02, 0.06, bed)) * smooth(0.0, 0.4, noise(x * 0.12, y * 0.12, z * 0.12, seed + 7))
         # Lower down it is drawn out into upright ribs, as whatever runs down a rock for ages leaves it.
         rib = noise(wx * 0.62, wy * 0.06, wz * 0.62, seed + 17)
-        d -= 0.65 * rib * smooth(-3.0, -9.0, y)
+        d -= 0.65 * rib * smooth(-9.0, -17.0, y)
     else:
         a, joint = blocks(wx / 6.2, wy / 11.0, wz / 6.2, seed + 81)
         b, crack = blocks(wx / 2.3, wy / 4.6, wz / 2.3, seed + 91)
@@ -260,8 +260,9 @@ def slopes(points, eps, lobes, spikes, pools, top, kind, seed):
     return out
 
 
-def hang(r, lobes, top, seed, count, rim, length, radius):
-    """Spikes under a body: a curtain near its rim and single ones under its middle."""
+def hang(r, lobes, top, seed, count, rim, length, radius, bare=4.0):
+    """Spikes under a body: a curtain near its rim and single ones under its middle. None
+    begins less than `bare` metres under the top, so a face of rock is left above them."""
     none, out = np.zeros((0, 7)), []
     tries = 0
     while len(out) < count and tries < 40000:
@@ -278,10 +279,10 @@ def hang(r, lobes, top, seed, count, rim, length, radius):
         y = lobe[7] - lobe[3] * 1.05
         while y < lobe[7] and body(x, y, z, lobes, top, seed) > -0.6:
             y += 0.4
-        if y > lobe[7] - 4:
+        if y > lobe[7] - bare * r.uniform(0.8, 1.6):
             continue
         size = r.uniform(0.45, 1.0) ** 1.5
-        out.append((x, z, y + 1.5, 1.5 + length * size * (1.0 if near else 0.7) * r.uniform(0.6, 1.1), radius * (0.35 + 0.75 * size), r.uniform(-0.5, 0.5), r.uniform(-0.5, 0.5)))
+        out.append((x, z, y + 0.6, 0.6 + length * size * (1.0 if near else 0.7) * r.uniform(0.6, 1.1), radius * (0.35 + 0.75 * size), r.uniform(-0.5, 0.5), r.uniform(-0.5, 0.5)))
     return np.array(out) if out else none
 
 
@@ -289,13 +290,13 @@ def hang(r, lobes, top, seed, count, rim, length, radius):
 ROCKS = {
     # The one that everything else is arranged round: wide, its deepest point left of its middle.
     "great": dict(lobes=[(-1, 0, 19, 40, -1, 2, 1.15, 0), (12, -2, 14, 24, -3, 0, 0.8, 0.5), (-15, 3, 12, 13, 4, -1, 0.75, -0.6), (3, 9, 11, 17, -3, -5, 0.8, -0.4)],
-                  spikes=dict(count=260, rim=0.6, length=21, radius=1.15), pools=[(-7, 5, 5.2, -1.5, -21, 13, 1.5, -1.5)], top=1.2, kind=0, seed=7, ivy=13, trees=6.5, bushes=2.4, budget=120000),
+                  spikes=dict(count=230, rim=0.6, length=23, radius=1.15, bare=8.5), pools=[(-7, 5, 5.2, -1.5, -21, 13, 1.5, -1.5)], top=1.2, kind=0, seed=7, ivy=13, trees=6.5, bushes=2.4, budget=120000),
     "shelf": dict(lobes=[(0, 0, 13, 18, 3, 1, 1.0, 0), (9, 3, 9, 9, -2, 0, 0.7, 0.3), (-8, -3, 9, 10, 2, 1, 0.75, -0.3)],
-                  spikes=dict(count=170, rim=0.55, length=16, radius=0.85), top=1.0, kind=0, seed=21, ivy=9, trees=7, bushes=2.4, budget=60000),
+                  spikes=dict(count=170, rim=0.55, length=16, radius=0.85, bare=5), top=1.0, kind=0, seed=21, ivy=9, trees=7, bushes=2.4, budget=60000),
     "clod": dict(lobes=[(0, 0, 7.5, 11, 1.5, 0.5, 0.9, 0), (4, 1, 5.5, 6, -1, 0, 0.7, 0.2)],
                  spikes=dict(count=80, rim=0.55, length=9, radius=0.55), top=0.8, kind=0, seed=33, ivy=6, trees=6, bushes=2.2, budget=30000),
     # Pillars of limestone, higher than wide.
-    "crag": dict(lobes=[(0, 0, 14, 60, 3, 2, 0.55, 0), (-7, 3, 10, 44, 6, -1, 0.5, 6), (8, -4, 9.5, 36, -4, 3, 0.55, -4), (4, 9, 8, 30, -3, -5, 0.6, -11), (-12, -2, 6, 24, 4, 1, 0.6, -14)],
+    "crag": dict(lobes=[(0, 0, 15, 58, 3, 2, 0.32, 0), (-7, 3, 11, 50, 6, -1, 0.34, 6), (8, -4, 10.5, 45, -3, 3, 0.36, -4), (4, 9, 8, 30, -3, -5, 0.6, -11), (-12, -2, 6, 24, 4, 1, 0.6, -14)],
                  spikes=dict(count=40, rim=0.3, length=10, radius=1.2), top=3.5, kind=1, seed=45, ivy=22, trees=4.2, bushes=1.9, budget=110000),
     "spire": dict(lobes=[(0, 0, 9, 50, -2, 1, 0.4, 0), (4, 2, 6, 34, -3, -1, 0.45, -5), (-4, -3, 5.5, 30, 2, 2, 0.45, -8)],
                   spikes=dict(count=14, rim=0.3, length=7, radius=0.8), top=3.0, kind=1, seed=58, ivy=18, trees=4, bushes=1.9, budget=55000),
