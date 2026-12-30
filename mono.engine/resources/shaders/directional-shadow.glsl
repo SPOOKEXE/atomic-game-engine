@@ -38,6 +38,8 @@ float SunBuried(sampler2D shadowImage, vec3 projected, float perMetre, float tex
 // Texels of a lamp's map along the normal of a surface edge on to the lamp, and towards the lamp.
 const float LAMP_MARGIN_ALONG = 1.5;
 const float LAMP_MARGIN_TOWARDS = 1.0;
+// The least such a texel counts as, as a share of how far off the world's origin is: 15 mm at 5 km.
+const float LAMP_MARGIN_ROUNDING = 3e-6;
 
 // The same for one face of a local light, whose map widens with the distance.
 //
@@ -50,6 +52,8 @@ float LocalShadowMapVisibility(sampler2D shadowImage, mat4 lightViewProjection, 
 	float away = (lightViewProjection * vec4(world, 1.0)).w;
 	vec3 across = vec3(lightViewProjection[0].x, lightViewProjection[1].x, lightViewProjection[2].x);
 	float texel = 2.0 * shadow.y * max(away, 0.0) / length(across);
+	// Kilometres from the world's origin places are rounded by more than that.
+	texel = max(texel, length(world) * LAMP_MARGIN_ROUNDING);
 	float facing = dot(normal, toLight);
 	vec3 off = normal * (sign(facing) * LAMP_MARGIN_ALONG * sqrt(max(1.0 - facing * facing, 0.0)));
 	vec4 lightPosition = lightViewProjection * vec4(world + (off + toLight * LAMP_MARGIN_TOWARDS) * texel, 1.0);
