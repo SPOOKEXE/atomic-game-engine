@@ -10,7 +10,7 @@ local Library = script.Parent
 local Shots = require(Library.ReefShow.Shots)
 local Lay = require(script.Lay)
 local Plan = require(script.Plan)
-local Schools = require(script.Schools)
+local Schools = require(Library.ReefForms.Schools)
 
 local Fish = {}
 

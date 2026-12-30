@@ -22,6 +22,7 @@ local PlanetBiomes = require((script :: any).PlanetBiomes)
 local PlanetFlight = require((script :: any).PlanetFlight)
 local PlanetFree = require((script :: any).PlanetFree)
 local PlanetMap = require((script :: any).PlanetMap)
+local PlanetSea = require((script :: any).PlanetSea)
 local PlanetSystem = require((script :: any).PlanetSystem)
 local PlanetTravel = require((script :: any).PlanetTravel)
 
@@ -52,6 +53,7 @@ for _, row in PlanetSystem.Bodies do
 	table.insert(bodies, ground:WaitForChild(row.Name, 30) :: TerrainPlanet)
 end
 local free = PlanetFree.new(camera, ground, bodies)
+local sea = if script:GetAttribute("Sea") ~= false then PlanetSea.new(ground, aurelia, camera) else nil
 
 -- --- places ------------------------------------------------------------------
 
@@ -154,6 +156,33 @@ local function showBiome(index: number)
 	used = PlanetBiomes.ShadeAt(aurelia, eye, over)
 	adapt(1)
 	print(`Planet: {place.Name}`)
+end
+
+local nextDive = 1
+
+local function showDive(index: number)
+	local dive = PlanetSea.Dives[index]
+	nextDive = index % #PlanetSea.Dives + 1
+	mode, speed = dive.Name, 0
+	sunOver(dive.Latitude, dive.Longitude, dive.Heading)
+	takeCamera(66)
+	local above = aurelia:PointAt(dive.Latitude, dive.Longitude, 9000)
+	local up = workspace:GetUpAt(above)
+	local bed = ground:FindGround(above, up * -20000)
+	local eye = above
+	if dive.Over ~= nil and bed ~= nil then
+		eye = bed + up * dive.Over
+	else
+		local water = workspace:GetWaterAt(if bed ~= nil then bed + up * 0.5 else above)
+		local level = if water ~= nil then water.RestHeight else aurelia.SeaLevel
+		eye = aurelia:PointAt(dive.Latitude, dive.Longitude, level - (dive.Under or 3))
+	end
+	local north = (Vector3.yAxis - up * up.Y).Unit
+	local heading = math.rad(dive.Heading)
+	look(eye, north * math.cos(heading) + north:Cross(up) * math.sin(heading), up, math.rad(dive.Pitch))
+	used = 0
+	adapt(1)
+	print(`Planet: dive, {dive.Name}`)
 end
 
 local function showFlight()
@@ -339,6 +368,9 @@ UserInputService.InputBegan:Connect(function(input: InputObject, processed: bool
 	elseif input.KeyCode == Enum.KeyCode.B then
 		stepOff()
 		showBiome(nextBiome)
+	elseif input.KeyCode == Enum.KeyCode.V then
+		stepOff()
+		showDive(nextDive)
 	elseif mode ~= "On foot" and mode ~= "Free" and (PlanetFree.Keys[input.KeyCode] ~= nil or input.UserInputType == Enum.UserInputType.MouseButton2) then
 		flyFree()
 	else
@@ -381,7 +413,7 @@ local function tell(delta: number)
 	local biome = if body == aurelia and altitude < 100000 then PlanetBiomes.NameAt(aurelia, eye) else ""
 	local wish = if mode == "Free" then ` of {metres(free.Wish)}/s` else "/s"
 	reading.Text = `{body.Name}   {metres(over)} over the ground   {metres(speed)}{wish}   {where}   {biome}   {camera.GroundChunks} chunks, {camera.GroundChunksWaiting} to come   {string.format("%.1f ms, worst %.1f", since / frames * 1000, worst * 1000)}\n`
-		.. `Tab map   WASDEQ fly   wheel speed   right mouse look   F fly from space   Space stop   1 to 8 sides   B biomes   0 on foot   [{mode}{if held then ", stopped" else ""}]{if os.clock() - refusedAt < 4 then `   {refused}` else ""}`
+		.. `Tab map   WASDEQ fly   wheel speed   right mouse look   F fly from space   Space stop   1 to 8 sides   B biomes   V dives   0 on foot   [{mode}{if held then ", stopped" else ""}]{if os.clock() - refusedAt < 4 then `   {refused}` else ""}`
 	since, frames, worst = 0, 0, 0
 	used = if body == aurelia then PlanetBiomes.ShadeAt(aurelia, eye, over) else 0
 end
@@ -415,6 +447,9 @@ RunService.Heartbeat:Connect(function(delta: number)
 			local turns = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
 			speed = free:Step(delta, PlanetFree.Wanted(), if turns then UserInputService:GetMouseDelta() else Vector2.zero)
 		end
+	end
+	if sea ~= nil then
+		sea.Step(delta)
 	end
 	tell(delta)
 	adapt(1 - math.exp(-delta * 1.5))
@@ -451,5 +486,14 @@ for index, place in PlanetBiomes.Places do
 			waited += task.wait()
 		end
 		showBiome(index)
+	end
+end
+for index, dive in PlanetSea.Dives do
+	if dive.Name == view then
+		local waited = 0
+		while aurelia:GetClimateAt(aurelia:PointAt(0, 0, 0)) == nil and waited < 30 do
+			waited += task.wait()
+		end
+		showDive(index)
 	end
 end

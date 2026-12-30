@@ -161,4 +161,31 @@ void Vertex(inout VertexInput v) {
 }
 ]]
 
+-- Text with each of some pieces put in place of another. Every one of them has to be there.
+function Swim.Changed(text: string, changes: { { string } }): string
+	for _, change in changes do
+		local from, to = string.find(text, change[1], 1, true)
+		assert(from and to, `the shader of fish has no "{change[1]}"`)
+		text = string.sub(text, 1, from - 1) .. change[2] .. string.sub(text, to + 1)
+	end
+	return text
+end
+
+-- The same for a school that is anywhere on a ball: up is the part's own +Y, and `finish`, `bend`, `fear` and `other`
+-- are places from the part as the part is turned.
+Swim.Round = Swim.Changed(Swim.Vertex, {
+	{ "TurnToWorld(v.Rotation, vec3(0.0, 0.0, -bend.w))", "vec3(0.0, 0.0, -bend.w)" },
+	{ "at += v.Origin;", "" },
+	{
+		"v.Position = at + size * (right * local.x + up * local.y - ahead * local.z);",
+		"v.Position = v.Origin + TurnToWorld(v.Rotation, at + size * (right * local.x + up * local.y - ahead * local.z));",
+	},
+	{
+		"v.Normal = normalize(right * facing.x + up * facing.y - ahead * facing.z);",
+		"v.Normal = TurnToWorld(v.Rotation, normalize(right * facing.x + up * facing.y - ahead * facing.z));",
+	},
+	{ "vec4(ahead, light)", "vec4(TurnToWorld(v.Rotation, ahead), light)" },
+	{ "vec4(up, 0.0)", "vec4(TurnToWorld(v.Rotation, up), 0.0)" },
+})
+
 return Swim

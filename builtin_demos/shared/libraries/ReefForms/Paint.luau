@@ -2,6 +2,8 @@
 -- How every kind of fish is painted, for the fragment shader. One shader paints them all, so that they cost one
 -- pipeline; a point says which kind it is.
 
+local Swim = require(script.Parent.Swim)
+
 local Paint = {}
 
 Paint.Surface = [[
@@ -279,5 +281,13 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	o.Occlusion = fin ? 1.0 : mix(0.75, 1.0, smoothstep(-1.0, -0.2, h));
 }
 ]]
+
+-- The same on a ball, where up is that of the fish itself, which never leans far.
+Paint.Round = Swim.Changed(Paint.Surface, {
+	{ "smoothstep(-0.15, 0.75, -i.View.y)", "smoothstep(-0.15, 0.75, -dot(i.View, i.Attributes[3].xyz))" },
+	{ "clamp(0.6 - n.y, 0.0, 1.0)", "clamp(0.6 - dot(n, i.Attributes[3].xyz), 0.0, 1.0)" },
+	{ "reflect(-i.View, o.Normal).y", "dot(reflect(-i.View, o.Normal), i.Attributes[3].xyz)" },
+	{ "smoothstep(0.32, 0.62, -i.View.y)", "smoothstep(0.32, 0.62, -dot(i.View, i.Attributes[3].xyz))" },
+})
 
 return Paint

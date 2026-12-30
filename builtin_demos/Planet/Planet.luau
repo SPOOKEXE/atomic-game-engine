@@ -78,7 +78,7 @@ local shot = ((game:GetService("StarterPlayer") :: any).StarterPlayerScripts :: 
 if shot ~= nil then
 	(script :: any).PlanetFlight:Clone().Parent = shot;
 	(script :: any).PlanetBiomes:Clone().Parent = shot;
-	for _, name in { "PlanetSystem", "PlanetTravel", "PlanetFree", "PlanetMap" } do
+	for _, name in { "PlanetSystem", "PlanetTravel", "PlanetFree", "PlanetMap", "PlanetSea", "ReefForms", "ReefKit" } do
 		(script :: any)[name]:Clone().Parent = shot
 	end
 	shot:SetAttribute("Latitude", course.Latitude)

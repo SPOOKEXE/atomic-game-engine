@@ -8,7 +8,7 @@ local Library = script.Parent.Parent
 local Ground = require(Library.ReefBed.Ground)
 local Grown = require(Library.ReefBed.Grown)
 local Mesh = require(Library.ReefKit.Mesh)
-local Schools = require(script.Parent.Schools)
+local Schools = require(Library.ReefForms.Schools)
 local Swim = require(Library.ReefForms.Swim)
 
 local Lay = {}
