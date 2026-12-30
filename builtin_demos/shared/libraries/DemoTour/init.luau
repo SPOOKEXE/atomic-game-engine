@@ -7,7 +7,7 @@
 -- Space stops the camera where it is and lets it go on.
 --
 -- Attributes of the camera script choose what a run without a keyboard shows: `View` is the
--- name of a shot, with `_` for a space, and `Labels` set to false hides the line of names.
+-- name of a shot, with `_` for a space, or `Walk` for your character, and `Labels` set to false hides the line of names.
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -98,6 +98,7 @@ function DemoTour.Show(holder: Instance, shots: { Shot }, options: Options)
 			table.insert(names, if active then `[{index} {shot.Name}]` else `{index} {shot.Name}`)
 		end
 		table.insert(names, if filming and not walking then "[F film]" else "F film")
+		table.insert(names, if walking then "[0 walk]" else "0 walk")
 		label.Text = table.concat(names, "   ")
 	end
 
@@ -146,6 +147,7 @@ function DemoTour.Show(holder: Instance, shots: { Shot }, options: Options)
 
 	local first = 1
 	local wanted = holder:GetAttribute("View")
+	local walks = options.Walks or wanted == "Walk"
 	for index, shot in shots do
 		if type(wanted) == "string" and shot.Name == string.gsub(wanted, "_", " ") then
 			first, filming, chosen = index, false, true
@@ -191,7 +193,7 @@ function DemoTour.Show(holder: Instance, shots: { Shot }, options: Options)
 	end)
 
 	RunService.Heartbeat:Connect(function(passed: number)
-		if options.Walks and not chosen and human() ~= nil then
+		if walks and not chosen and human() ~= nil then
 			walk()
 		end
 		if walking or held then

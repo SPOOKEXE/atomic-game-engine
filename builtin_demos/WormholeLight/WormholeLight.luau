@@ -70,9 +70,10 @@ for _, side in { -1, 1 } do
 	local x, z = side * (WIDTH / 2 + WALL / 2), side * (LENGTH / 2 + WALL / 2)
 	set:Wall("SideWall", Vector2.new(LENGTH + 2, HEIGHT), WALL, CFrame.new(x, 0, 0) * CFrame.Angles(0, QUARTER, 0), WHITE, opening, SATIN)
 	set:Wall("EndWall", Vector2.new(WIDTH, HEIGHT), WALL, CFrame.new(0, 0, z), WHITE, opening, SATIN)
-	-- What closes the building behind a doorway, where nobody looks.
-	set:Block("Shell", v(0.4, HEIGHT, LENGTH), CFrame.new(side * (WIDTH / 2 + 1.2), HEIGHT / 2, 0), WHITE)
-	set:Block("Shell", v(WIDTH, HEIGHT, 0.4), CFrame.new(0, HEIGHT / 2, side * (LENGTH / 2 + 1.2)), WHITE)
+	-- What closes the building behind a doorway, where nobody looks. A body half through a doorway
+	-- is still in this place too, so no shell may stop it.
+	set:Block("Shell", v(0.4, HEIGHT, LENGTH), CFrame.new(side * (WIDTH / 2 + 1.2), HEIGHT / 2, 0), WHITE).CanCollide = false
+	set:Block("Shell", v(WIDTH, HEIGHT, 0.4), CFrame.new(0, HEIGHT / 2, side * (LENGTH / 2 + 1.2)), WHITE).CanCollide = false
 end
 
 -- A frame round an opening, so a doorway reads as one.
@@ -96,7 +97,7 @@ local function room(name: string, at: Vector3, turn: number, tint: Color3, glow:
 	set:Block(`{name}Floor`, v(SIDE + 1, 1, SIDE + 1), frame * CFrame.new(0, -0.5, 0), Color3.fromRGB(150, 150, 156), POLISHED)
 	set:Block(`{name}Ceiling`, v(SIDE + 1, 1, SIDE + 1), frame * CFrame.new(0, HEIGHT + 0.5, 0), WHITE, SATIN)
 	set:Wall(`{name}Front`, Vector2.new(SIDE, HEIGHT), WALL, frame * CFrame.new(0, 0, half + WALL / 2), WHITE, opening, SATIN)
-	set:Block(`{name}Shell`, v(SIDE, HEIGHT, 0.4), frame * CFrame.new(0, HEIGHT / 2, half + 1.2), WHITE)
+	set:Block(`{name}Shell`, v(SIDE, HEIGHT, 0.4), frame * CFrame.new(0, HEIGHT / 2, half + 1.2), WHITE).CanCollide = false
 	set:Block(`{name}Back`, v(SIDE, HEIGHT, WALL), frame * CFrame.new(0, HEIGHT / 2, -half - WALL / 2), tint, SATIN)
 	for _, side in { -1, 1 } do
 		set:Block(`{name}Side`, v(WALL, HEIGHT, SIDE + 1), frame * CFrame.new(side * (half + WALL / 2), HEIGHT / 2, 0), WHITE, SATIN)
