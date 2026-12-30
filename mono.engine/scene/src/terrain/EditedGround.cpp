@@ -267,7 +267,7 @@ namespace engine::scene::detail {
 		store.Observe<TerrainPack>();
 		const std::array<uint64_t, 4> before = Versions;
 		Stamp(store);
-		if (before == Versions && !Matters[0].All) return;
+		if (before == Versions && Filled) return;
 		ENGINE_PROFILE_CAT("gather terrain", core::ProfileCategory::Terrain);
 		const std::array subjects{ecs::Components::Of<TerrainRegion>(), ecs::Components::Of<TerrainPack>()};
 		std::vector<ecs::Entity> changed;
@@ -429,41 +429,56 @@ namespace engine::scene::detail {
 		if (known != Packs.end() && pack != nullptr && PackKeys[entity.Id] == pack->Key &&
 			Tree.KeyOf(known->second) == pack->Patch)
 			return;
+		// Only a region that is another afterwards is told of.
+		using Rows = std::span<const TerrainPack::Region>;
+		const Rows after = pack != nullptr ? Rows(pack->Regions) : Rows();
+		const auto stays = [](Rows rows, const TerrainPack::Region &row) {
+			const auto at = std::ranges::lower_bound(rows, row.Place, {}, &TerrainPack::Region::Place);
+			return at != rows.end() && at->Place == row.Place && at->Key == row.Key;
+		};
+		std::vector<TerrainPack::Region> before;
 		if (known != Packs.end()) {
 			const uint32_t number = known->second;
 			Patch &patch = Patches[number];
-			const std::vector<TerrainPack::Region> &rows = PackRows[entity.Id];
-			if (Tree.Count(number, -int32_t(rows.size()))) ++Grades;
-			for (const TerrainPack::Region &row : rows) {
+			before = std::move(PackRows[entity.Id]);
+			if (Tree.Count(number, -int32_t(before.size()))) ++Grades;
+			for (const TerrainPack::Region &row : before) {
 				patch.PackedBricks -= row.Bricks;
 				PackedBricks -= row.Bricks;
 				PackedBytes -= row.Size;
-				if (tells) Tell(row.Place);
+				if (tells && !stays(after, row)) Tell(row.Place);
 			}
-			PackedRegions -= rows.size();
-			if (patch.Pack == entity) patch.Pack = ecs::NULL_ENTITY;
+			PackedRegions -= before.size();
 			PackRows.erase(entity.Id);
 			PackKeys.erase(entity.Id);
 			Packs.erase(known);
+			if (patch.Pack == entity) patch.Pack = ecs::NULL_ENTITY;
+			if (patch.MorePacks > 0) {
+				--patch.MorePacks;
+				for (const auto &[other, at] : Packs)
+					if (at == number) patch.Pack = ecs::Entity{other};
+			}
 			Unlisted.push_back(entity.Id);
 			Changed(number);
 		}
 		if (pack == nullptr || pack->Regions.empty()) return;
 		const uint32_t number = JoinPatch(pack->Regions.front().Place);
 		Patch &patch = Patches[number];
+		if (patch.Pack != ecs::NULL_ENTITY) ++patch.MorePacks;
 		patch.Pack = entity;
 		if (Tree.Count(number, int32_t(pack->Regions.size()))) ++Grades;
 		for (const TerrainPack::Region &row : pack->Regions) {
 			patch.PackedBricks += row.Bricks;
 			PackedBricks += row.Bricks;
 			PackedBytes += row.Size;
-			if (tells) Tell(row.Place);
+			if (tells && !stays(before, row)) Tell(row.Place);
 		}
 		PackedRegions += pack->Regions.size();
 		PackRows[entity.Id] = pack->Regions;
 		PackKeys[entity.Id] = pack->Key;
 		if (!pack->Bytes->OnDisk()) Pages.Unlaid.push_back(entity);
 		Packs[entity.Id] = number;
+		++PacksMade;
 		Unlisted.push_back(entity.Id);
 		Changed(number);
 	}

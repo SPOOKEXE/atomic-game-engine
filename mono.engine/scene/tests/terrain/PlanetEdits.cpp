@@ -26,8 +26,11 @@
 #include <cstdint>
 #include <ctime>
 #include <filesystem>
+#include <map>
 #include <memory>
+#include <optional>
 #include <random>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -164,7 +167,9 @@ namespace {
 	}
 }
 
-TEST_CASE("a planet has three times the edits a world holds, on six sides, and all are there again") {
+TEST_CASE(
+	"a planet has three times the edits a world holds, on six sides, and all are there again", "[slow]"
+) {
 	World world;
 	const std::filesystem::path root =
 		std::filesystem::temp_directory_path() / ("planetedits-" + std::to_string(std::random_device{}()));
@@ -257,4 +262,296 @@ TEST_CASE("a planet has three times the edits a world holds, on six sides, and a
 		);
 	}
 	std::filesystem::remove_all(root);
+}
+
+TEST_CASE("a game keeps the edits of a planet itself, and a world saved with its packs has them again") {
+	World world;
+	ecs::Store &store = world.Store;
+	const std::filesystem::path root =
+		std::filesystem::temp_directory_path() / ("planetkeep-" + std::to_string(std::random_device{}()));
+	std::filesystem::create_directories(root);
+	{
+		world::CellSpill spill({.Root = root});
+		std::vector<TerrainPlacedBrick> bricks;
+		for (size_t side = 0; side < 2; ++side) {
+			const std::vector<TerrainPlacedBrick> site = Site(Sides()[side], 130);
+			bricks.insert(bricks.end(), site.begin(), site.end());
+		}
+		REQUIRE(bricks.size() > MAX_TERRAIN_BRICKS);
+		uint64_t heard = NextTerrainRegionChange(store);
+		for (size_t from = 0; from < bricks.size(); from += 6760)
+			REQUIRE(SetTerrainBricks(store, std::span(bricks).subspan(from, 6760)));
+		// Painted water in patches that have ground too.
+		std::vector<TerrainPlacedBrick> water;
+		for (size_t index = 0; index < bricks.size(); index += 997)
+			water.push_back(bricks[index]);
+		REQUIRE(SetTerrainBricks(store, water, TerrainMatter::Water));
+		for (int tick = 0; tick < 600; ++tick)
+			PageTerrainEdits(store, &spill);
+		TerrainEditsStatistics now = TerrainEditsStatisticsOf(store);
+		REQUIRE(now.Packs > 100);
+		REQUIRE(now.Regions > 0);
+		REQUIRE(spill.Statistics().Cells > 0);
+
+		// Whoever listens hears of each region once, and of none because it was moved.
+		std::vector<TerrainRegionKey> told;
+		TakeTerrainRegionChanges(store, heard, told);
+		const std::vector<TerrainRegionKey> all = EditedTerrainRegions(store);
+		CHECK(told == all);
+		TakeTerrainRegionChanges(store, heard, told);
+		CHECK(told.empty());
+
+		// A game reads all of it.
+		std::map<TerrainRegionKey, std::vector<std::byte>> kept;
+		for (const TerrainRegionKey &key : all)
+			REQUIRE(ReadTerrainRegion(store, key, kept[key]));
+		const auto wrongOf = [&](ecs::Store &where, size_t step) {
+			size_t wrong = EditedTerrainRegions(where) == all ? 0 : 1;
+			std::vector<std::byte> bytes;
+			for (size_t index = 0; index < all.size(); index += step)
+				wrong += !ReadTerrainRegion(where, all[index], bytes) || bytes != kept[all[index]] ? 1 : 0;
+			return wrong;
+		};
+
+		// The world saved while most of it is on the disk, and loaded into another.
+		{
+			core::ByteWriter saved;
+			REQUIRE(store.Save(saved));
+			World other(false);
+			core::ByteReader reader(saved.Bytes());
+			REQUIRE(other.Store.Load(reader));
+			CHECK(wrongOf(other.Store, 11) == 0);
+			CHECK(TerrainEditsStatisticsOf(other.Store).Packs == now.Packs);
+			// Its packs find a place on the disk of their own.
+			const size_t cells = spill.Statistics().Cells;
+			for (int tick = 0; tick < 300; ++tick)
+				PageTerrainEdits(other.Store, &spill);
+			CHECK(spill.Statistics().Cells > cells);
+			CHECK(wrongOf(other.Store, 1) == 0);
+		}
+
+		// The ground wiped, and the water after it.
+		CHECK(ClearTerrainEdits(store, TerrainMatter::Ground));
+		size_t ponds = 0;
+		for (const TerrainRegionKey &key : all)
+			ponds += key.Matter == TerrainMatter::Water ? 1 : 0;
+		REQUIRE(ponds > 0);
+		CHECK(EditedTerrainRegions(store).size() == ponds);
+		std::vector<std::byte> bytes;
+		for (const auto &[key, was] : kept)
+			if (key.Matter == TerrainMatter::Water)
+				CHECK((ReadTerrainRegion(store, key, bytes) && bytes == was));
+		TakeTerrainRegionChanges(store, heard, told);
+		CHECK(told.size() == all.size() - ponds);
+		CHECK(ClearTerrainEdits(store, TerrainMatter::Water));
+		CHECK_FALSE(ClearTerrainEdits(store, TerrainMatter::Water));
+		CHECK(EditedTerrainRegions(store).empty());
+		now = TerrainEditsStatisticsOf(store);
+		CHECK((now.Bricks == 0 && now.Regions == 0 && now.Packs == 0));
+		CHECK((now.PackedBricks == 0 && now.PackedRegions == 0 && now.PackedBytes == 0));
+
+		// Written back in one go, which is more than the world holds unpacked. Nobody is told, as
+		// it was the game that did it.
+		TakeTerrainRegionChanges(store, heard, told);
+		for (const auto &[key, was] : kept)
+			REQUIRE(WriteTerrainRegion(store, key, was) == nullptr);
+		CHECK(TerrainEditsStatisticsOf(store).Bricks <= MAX_TERRAIN_BRICKS);
+		TakeTerrainRegionChanges(store, heard, told);
+		CHECK(told.empty());
+		CHECK(wrongOf(store, 1) == 0);
+
+		// No bytes take one region away, packed or not, and leave those beside it.
+		for (const TerrainRegionKey &key : {all.front(), all[all.size() / 2], all.back()}) {
+			CHECK(WriteTerrainRegion(store, key, {}) == nullptr);
+			CHECK_FALSE(ReadTerrainRegion(store, key, bytes));
+			CHECK(EditedTerrainRegions(store).size() == all.size() - 1);
+			CHECK(WriteTerrainRegion(store, key, kept[key]) == nullptr);
+		}
+		CHECK(wrongOf(store, 11) == 0);
+
+		// Without its planet the world is flat and takes what it has room for out of the packs.
+		// The rest is not lost.
+		const ecs::Entity planet = store.FindFirstChild(world.Terrain, "Planet");
+		REQUIRE(planet != ecs::NULL_ENTITY);
+		store.DestroyInstance(planet);
+		for (int tick = 0; tick < 400; ++tick)
+			PageTerrainEdits(store, &spill);
+		now = TerrainEditsStatisticsOf(store);
+		CHECK(now.Bricks <= MAX_TERRAIN_BRICKS);
+		CHECK(now.Bricks > MAX_TERRAIN_BRICKS - 1000);
+		CHECK(wrongOf(store, 11) == 0);
+	}
+	std::filesystem::remove_all(root);
+}
+
+TEST_CASE("bytes of a region from anywhere are one region or are refused with a reason") {
+	World world;
+	ecs::Store &store = world.Store;
+	TerrainRegion region;
+	region.X = 15'625, region.Y = -3, region.Z = 40;
+	for (const size_t index : {0, 3, 6}) {
+		region.Bricks[index] = BrickAt(detail::BrickOfRegion(detail::PlaceOf(region), index));
+		region.Signatures[index] = TerrainBrickSignature(*region.Bricks[index]);
+	}
+	detail::SignRegion(region);
+	const TerrainRegionKey key = detail::PlaceOf(region);
+	const std::vector<std::byte> good = detail::PackRegion(region);
+	const auto refused = [&](const TerrainRegionKey &where, std::span<const std::byte> bytes) {
+		const char *const why = WriteTerrainRegion(store, where, bytes);
+		return why != nullptr && *why != 0 && EditedTerrainRegions(store).empty();
+	};
+
+	// Cut anywhere, or with more after it.
+	size_t taken = 0;
+	for (size_t size = 1; size < good.size(); ++size)
+		taken += refused(key, std::span(good).first(size)) ? 0 : 1;
+	std::vector<std::byte> bytes = good;
+	bytes.push_back(std::byte{0});
+	taken += refused(key, bytes) ? 0 : 1;
+	bytes.assign(MAXIMUM_TERRAIN_REGION_BYTES + 1, std::byte{'A'});
+	taken += refused(key, bytes) ? 0 : 1;
+	// Whole, but of somewhere else, or put outside the ground.
+	taken += refused({key.X, key.Y, key.Z, TerrainMatter::Water}, good) ? 0 : 1;
+	taken += refused({key.X + 1, key.Y, key.Z}, good) ? 0 : 1;
+	taken += refused({detail::MAXIMUM_REGION, 0, 0}, good) ? 0 : 1;
+	taken += refused({0, INT32_MIN, 0}, {}) ? 0 : 1;
+	CHECK(taken == 0);
+	// Any bit turned over. The few that zstd does not mind say the same region.
+	size_t same = 0, other = 0;
+	for (size_t bit = 0; bit < good.size() * 8; ++bit) {
+		bytes = good;
+		bytes[bit / 8] ^= std::byte(1u << (bit % 8));
+		TerrainRegion read;
+		if (detail::UnpackRegion(bytes, read) != nullptr) continue;
+		++same;
+		other += read.Key != region.Key || detail::PlaceOf(read) != key ? 1 : 0;
+	}
+	CHECK(other == 0);
+	CHECK(same < 64);
+
+	// The same for what is inside, as whoever forges a region packs it properly.
+	core::ByteWriter plain;
+	detail::WriteRegion(plain, region);
+	const std::vector<std::byte> inside(plain.Bytes().begin(), plain.Bytes().end());
+	size_t whole = 0;
+	for (size_t size = 0; size < inside.size(); ++size) {
+		core::ByteReader reader{std::span(inside).first(size)};
+		TerrainRegion read;
+		whole += detail::ReadRegion(reader, read) ? 1 : 0;
+	}
+	CHECK(whole == 0);
+	size_t outside = 0;
+	for (size_t at = 0; at < inside.size(); ++at) {
+		bytes = inside;
+		bytes[at] ^= std::byte(1u << (at % 8));
+		core::ByteReader reader(bytes);
+		TerrainRegion read;
+		if (detail::ReadRegion(reader, read) && !detail::InLattice(detail::PlaceOf(read))) ++outside;
+	}
+	CHECK(outside == 0);
+
+	// Names.
+	for (const char *const name :
+		 {"",
+		  ",",
+		  "1,2",
+		  "1,2,3,",
+		  "1,2,3,4",
+		  "01,2,3",
+		  "-0,2,3",
+		  "+1,2,3",
+		  " 1,2,3",
+		  "1,2,3 ",
+		  "1, 2,3",
+		  "1,2,3,Water",
+		  "1,2,3,ground",
+		  ",water",
+		  "1,2,3,water,water",
+		  "99999999999,0,0",
+		  "2147483647,0,0",
+		  "1.5,2,3",
+		  "a,b,c"}) {
+		INFO(name);
+		CHECK_FALSE(ParseTerrainRegionName(name).has_value());
+	}
+	for (const TerrainRegionKey &one :
+		 {key,
+		  TerrainRegionKey{-1, 0, 7, TerrainMatter::Water},
+		  TerrainRegionKey{-detail::MAXIMUM_REGION, detail::MAXIMUM_REGION - 1, 0, TerrainMatter::Water}}) {
+		const std::string name = TerrainRegionName(one);
+		CHECK(name.size() <= 40);
+		CHECK(ParseTerrainRegionName(name) == std::optional(one));
+	}
+
+	// It still takes what is whole.
+	CHECK(WriteTerrainRegion(store, key, good) == nullptr);
+	CHECK((ReadTerrainRegion(store, key, bytes) && bytes == good));
+}
+
+TEST_CASE("a forged or torn pack costs a world no more than what was in it") {
+	std::vector<TerrainRegion> regions;
+	for (int32_t at = 0; at < 3; ++at) {
+		TerrainRegion region;
+		region.X = 15'624 + at;
+		region.Bricks[1] = BrickAt(detail::BrickOfRegion(detail::PlaceOf(region), 1));
+		region.Signatures[1] = TerrainBrickSignature(*region.Bricks[1]);
+		detail::SignRegion(region);
+		regions.push_back(std::move(region));
+	}
+	detail::PackedPatch packed = detail::PackRegions(regions);
+	TerrainPack pack;
+	pack.Patch = detail::PatchOf(detail::PlaceOf(regions.front()));
+	pack.Regions = packed.Regions;
+	pack.Bytes = std::make_shared<const TerrainPackBytes>(std::move(packed.Bytes));
+	detail::SignPack(pack);
+	core::ByteWriter writer;
+	detail::WritePack(writer, pack);
+	const std::vector<std::byte> good(writer.Bytes().begin(), writer.Bytes().end());
+
+	size_t whole = 0;
+	for (size_t size = 0; size < good.size(); ++size) {
+		core::ByteReader reader{std::span(good).first(size)};
+		TerrainPack read;
+		whole += detail::ReadPack(reader, read) ? 1 : 0;
+	}
+	CHECK(whole == 0);
+
+	// Every byte turned over, one at a time, and what is not refused put into a world where
+	// somebody stands, twice over.
+	size_t worlds = 0;
+	const size_t rows = 20 + pack.Regions.size() * 26;
+	for (size_t at = 0; at < good.size(); at += at < rows ? 1 : 41) {
+		std::vector<std::byte> bytes = good;
+		bytes[at] ^= std::byte{0x15};
+		core::ByteReader reader(bytes);
+		TerrainPack read;
+		if (!detail::ReadPack(reader, read)) continue;
+		++worlds;
+		World world;
+		world.Stand({500'000.0, 0.0, 0.0});
+		for (int copy = 0; copy < 2; ++copy) {
+			const ecs::Entity made =
+				world.Store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPack")), "TerrainPack");
+			world.Store.Set(made, read);
+			world.Store.SetParent(made, world.Terrain);
+		}
+		for (int tick = 0; tick < 40; ++tick)
+			PageTerrainEdits(world.Store);
+		std::vector<std::byte> out;
+		size_t right = 0;
+		for (const TerrainRegion &region : regions)
+			if (ReadTerrainRegion(world.Store, detail::PlaceOf(region), out)) {
+				TerrainRegion back;
+				right += detail::UnpackRegion(out, back) == nullptr && back.Key == region.Key ? 1 : 0;
+			}
+		INFO("the byte at " << at);
+		// A row that lies may take the rows after it with it, as they say where theirs begin.
+		CHECK((at < rows || right >= 2));
+		const TerrainEditsStatistics now = TerrainEditsStatisticsOf(world.Store);
+		CHECK(now.Packs == 0);
+		CHECK(now.PackedBricks == 0);
+		CHECK(now.PackedBytes == 0);
+		CHECK(now.Bricks == EditedTerrainRegions(world.Store).size());
+	}
+	CHECK(worlds > 10);
 }

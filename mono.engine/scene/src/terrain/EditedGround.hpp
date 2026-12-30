@@ -198,6 +198,9 @@ namespace engine::scene::detail {
 			uint32_t Bricks = 0;
 			// Its pack, or null.
 			ecs::Entity Pack;
+			// Others at the same place, as only a damaged or a forged file has them. They come out
+			// one after the other.
+			uint32_t MorePacks = 0;
 			uint32_t PackedBricks = 0;
 			// The change that made it, for whoever knows patches by their numbers.
 			uint64_t Born = 0;
@@ -265,6 +268,8 @@ namespace engine::scene::detail {
 		uint64_t Grades = 1;
 		// The packs, by entity.
 		std::map<uint64_t, uint32_t> Packs;
+		// Rises with each pack that comes.
+		uint64_t PacksMade = 1;
 		size_t StandingRegions = 0, PackedRegions = 0, PackedBricks = 0;
 		uint64_t PackedBytes = 0;
 
@@ -302,6 +307,10 @@ namespace engine::scene::detail {
 			std::vector<std::array<double, 3>> Settled;
 			uint64_t SettledChange = 0;
 			//@}
+			// Where each viewer was when what is close to them was last seen to, and `PacksMade`
+			// then.
+			std::vector<std::array<double, 3>> Close;
+			uint64_t ClosePacks = 0;
 			// Packs that may be worth a place on the disk.
 			std::deque<ecs::Entity> Unlaid;
 			bool Held = false;

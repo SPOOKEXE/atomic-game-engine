@@ -40,7 +40,7 @@ namespace engine::scene {
 		constexpr uint64_t LOOK_CALLS = 15;
 		constexpr uint64_t JOB_CALLS = 8;
 		// Regions that go in, and that go out, in one call.
-		constexpr size_t MOVED_REGIONS = 64;
+		constexpr size_t MOVED_REGIONS = 32;
 		// Cubes of patches looked at in one call, and packs laid on the disk.
 		constexpr size_t PAGED_CUBES = 4096;
 		constexpr size_t LAID_PACKS = 8;
@@ -51,6 +51,10 @@ namespace engine::scene {
 		constexpr double STAYS = 0.75;
 		// Voxels nobody has to have gone further than for a look round to find what the last did.
 		constexpr double SETTLED_VOXELS = 8.0;
+
+		double Between(const std::array<double, 3> &one, const std::array<double, 3> &other) {
+			return std::hypot(one[0] - other[0], one[1] - other[1], one[2] - other[2]);
+		}
 
 		core::Name RegionClass() {
 			static const core::Name name("TerrainRegion");
@@ -388,8 +392,7 @@ namespace engine::scene {
 				const bool idle = pages.Jobs.empty() && pages.Bring.empty() && pages.PutAway.empty();
 				if (idle && pages.SettledChange == edits.NextChange() &&
 					std::ranges::equal(pages.Viewers, pages.Settled, [](const auto &now, const auto &before) {
-						return std::hypot(now[0] - before[0], now[1] - before[1], now[2] - before[2]) <
-							   SETTLED_VOXELS;
+						return Between(now, before) < SETTLED_VOXELS;
 					})) {
 					pages.Viewers.clear();
 					pages.NextLook = pages.Call + LOOK_CALLS;
@@ -414,6 +417,36 @@ namespace engine::scene {
 			DecidePatches(edits);
 			pages.Viewers.clear();
 			pages.NextLook = pages.Call + LOOK_CALLS;
+		}
+
+		// Brings what is close to somebody at once. Whoever stands is not looked at again until
+		// there is another pack.
+		void BringClose(ecs::Store &store, EditedGround &edits, float voxel) {
+			EditedGround::Paging &pages = edits.Pages;
+			const std::vector<VoxelPlace> viewers = NearViewers(store, voxel);
+			const bool all = pages.ClosePacks != edits.PacksMade || pages.Close.size() != viewers.size();
+			if (all) pages.Close = viewers;
+			const double close = TERRAIN_EDITS_NEAR / voxel, reach = close + SETTLED_VOXELS;
+			std::vector<uint32_t> packed;
+			for (size_t index = 0; index < viewers.size(); ++index) {
+				const VoxelPlace &place = viewers[index];
+				if (!all && Between(place, pages.Close[index]) < SETTLED_VOXELS) continue;
+				pages.Close[index] = place;
+				edits.Tree.EachIn(
+					{place[0] - reach, place[1] - reach, place[2] - reach},
+					{place[0] + reach, place[1] + reach, place[2] + reach},
+					[&](uint32_t number) {
+						if (edits.Tree.Away(number, place) > reach) return;
+						edits.At(number).Wanted = pages.Call;
+						if (edits.At(number).Pack != ecs::NULL_ENTITY) packed.push_back(number);
+					}
+				);
+			}
+			pages.ClosePacks = edits.PacksMade;
+			if (packed.empty()) return;
+			detail::SortOnce(packed);
+			pages.Waited += packed.size();
+			detail::BringPatches(store, edits, packed);
 		}
 
 		// Lays packs that are still in memory on the disk.
@@ -446,6 +479,7 @@ namespace engine::scene {
 				regions += edits.RowsOf(ecs::Entity{entity}).size();
 				patches.push_back(number);
 			}
+			detail::SortOnce(patches);
 			detail::BringPatches(store, edits, patches);
 			if (!patches.empty() || edits.Pages.ToldFull) return;
 			edits.Pages.ToldFull = true;
@@ -613,21 +647,7 @@ namespace engine::scene {
 			return;
 		}
 		const SmoothTerrain settings = SmoothTerrainSettings(store);
-		const double close = TERRAIN_EDITS_NEAR / settings.VoxelSize;
-		std::vector<uint32_t> packed;
-		for (const VoxelPlace &place : NearViewers(store, settings.VoxelSize))
-			edits.Tree.EachIn(
-				{place[0] - close, place[1] - close, place[2] - close},
-				{place[0] + close, place[1] + close, place[2] + close},
-				[&](uint32_t number) {
-					if (edits.Tree.Away(number, place) > close) return;
-					edits.At(number).Wanted = pages.Call;
-					if (edits.At(number).Pack != ecs::NULL_ENTITY) packed.push_back(number);
-				}
-			);
-		detail::SortOnce(packed);
-		pages.Waited += packed.size();
-		if (!packed.empty()) detail::BringPatches(store, edits, packed);
+		BringClose(store, edits, settings.VoxelSize);
 		FinishJobs(store, edits);
 		if (!pages.Held) {
 			LookRound(store, edits, settings);
