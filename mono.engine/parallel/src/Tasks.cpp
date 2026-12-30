@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <condition_variable>
+#include <map>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
@@ -25,6 +26,8 @@ namespace engine::parallel {
 		// What the coroutine asked for when it last stopped. `Finish` is what is
 		// left when it asked for nothing, which is only at its end.
 		enum class TaskRequest : uint8_t { Finish, Continue, Slot, Queue, Pause };
+
+		struct Turns;
 
 		struct TaskNode {
 			ScopeState *Scope = nullptr;
@@ -47,6 +50,7 @@ namespace engine::parallel {
 			// Time on threads other than the scope owner's, for the frame graph.
 			uint64_t ElsewhereNanoseconds = 0;
 
+			Link<TaskNode> InTurns;
 			Link<TaskNode> InScope;
 			Link<TaskNode> InAll;
 			Link<TaskNode> InWait;
@@ -79,6 +83,13 @@ namespace engine::parallel {
 
 		using WaitList = List<TaskNode, &TaskNode::InWait>;
 
+		// The ready tasks of all scopes of one lane that have the same name. A system may start a
+		// scope every tick, and is still one system.
+		struct Turns {
+			List<TaskNode, &TaskNode::InTurns> Ready;
+			Link<Turns> InLane;
+		};
+
 		// Time one task name spent on other threads, until the owner reports it.
 		struct TaskSpan {
 			std::string Name;
@@ -88,6 +99,7 @@ namespace engine::parallel {
 		struct ScopeState {
 			std::string Name;
 			TaskLane Lane = TaskLane::Frame;
+			Turns *Shared = nullptr;
 			core::ProfileCategory Category = core::ProfileCategory::Engine;
 			std::atomic<bool> Cancelled{false};
 			std::atomic<size_t> Outstanding{0};
@@ -95,8 +107,6 @@ namespace engine::parallel {
 			// Everything below is guarded by `Core::Guard`.
 			List<TaskNode, &TaskNode::InAll> All;
 			List<TaskNode, &TaskNode::InScope> Ready;
-			// In its lane's list while it has a ready task.
-			Link<ScopeState> InLane;
 			size_t Running = 0;
 			uint64_t NextOrder = 0;
 			std::exception_ptr Failure;
@@ -122,9 +132,11 @@ namespace engine::parallel {
 		// a hold is a few pointer writes.
 		struct Core {
 			std::mutex Guard;
-			// The scopes of each lane that have a ready task. They take turns, a task
-			// each, so one with thousands queued never holds up another's few.
-			detail::List<ScopeState, &ScopeState::InLane> Ready[2];
+			// Those of each lane that have a ready task, a task each in turn, so that a
+			// system with thousands queued never holds up another's few.
+			detail::List<detail::Turns, &detail::Turns::InLane> Ready[2];
+			// By the name of the scopes. Names are few, so none is ever taken out.
+			std::map<std::string, detail::Turns, std::less<>> Named[2];
 			// Paused tasks in no order. There are few, and each is looked at once
 			// per wake.
 			detail::WaitList Paused;
@@ -183,8 +195,10 @@ namespace engine::parallel {
 		// Under the guard. The caller wakes a worker once it has let go.
 		void MakeReady(Core &core, TaskNode &node) {
 			SetState(core, node, TaskState::Ready);
-			if (node.Scope->Ready.First == nullptr)
-				core.Ready[static_cast<size_t>(node.Scope->Lane)].PushBack(*node.Scope);
+			detail::Turns &turns = *node.Scope->Shared;
+			if (turns.Ready.First == nullptr)
+				core.Ready[static_cast<size_t>(node.Scope->Lane)].PushBack(turns);
+			turns.Ready.PushBack(node);
 			node.Scope->Ready.PushBack(node);
 			ReadyCount(node.Scope->Lane).fetch_add(1, std::memory_order_seq_cst);
 			Signal(*node.Scope);
@@ -201,9 +215,11 @@ namespace engine::parallel {
 
 		void TakeReady(Core &core, TaskNode &node) {
 			auto &lane = core.Ready[static_cast<size_t>(node.Scope->Lane)];
-			lane.Remove(*node.Scope);
+			detail::Turns &turns = *node.Scope->Shared;
+			lane.Remove(turns);
+			turns.Ready.Remove(node);
 			node.Scope->Ready.Remove(node);
-			if (node.Scope->Ready.First != nullptr) lane.PushBack(*node.Scope);
+			if (turns.Ready.First != nullptr) lane.PushBack(turns);
 			ReadyCount(node.Scope->Lane).fetch_sub(1, std::memory_order_seq_cst);
 			SetState(core, node, TaskState::Running);
 		}
@@ -437,7 +453,7 @@ namespace engine::parallel {
 			Core &core = Tasks();
 			std::unique_lock lock(core.Guard);
 			for (;;) {
-				ScopeState *turn = core.Ready[0].First;
+				detail::Turns *turn = core.Ready[0].First;
 				if (turn == nullptr && background) turn = core.Ready[1].First;
 				if (turn != nullptr) {
 					TaskNode *node = turn->Ready.First;
@@ -614,6 +630,9 @@ namespace engine::parallel {
 		State->Name = name;
 		State->Lane = lane;
 		State->Category = category;
+		Core &core = Tasks();
+		std::lock_guard lock(core.Guard);
+		State->Shared = &core.Named[static_cast<size_t>(lane)].try_emplace(State->Name).first->second;
 	}
 
 	TaskScope::~TaskScope() {

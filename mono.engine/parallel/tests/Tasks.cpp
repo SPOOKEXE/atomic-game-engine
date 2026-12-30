@@ -321,7 +321,7 @@ TEST_CASE("background work never holds up a tick", "[tasks]") {
 	background.Join();
 }
 
-TEST_CASE("a scope with much work never holds up another with little", "[tasks]") {
+TEST_CASE("a system with much work or many scopes never holds up another with little", "[tasks]") {
 	// One worker for background work, so what runs when is fixed.
 	Pool pool(2);
 	std::binary_semaphore started(0);
@@ -329,7 +329,8 @@ TEST_CASE("a scope with much work never holds up another with little", "[tasks]"
 	std::vector<int> ran;
 	{
 		TaskScope hold("hold", TaskLane::Background);
-		TaskScope much("much", TaskLane::Background);
+		// A scope a task, as a system has that starts one every tick.
+		std::vector<std::unique_ptr<TaskScope>> much;
 		TaskScope little("little", TaskLane::Background);
 		TaskScope yields("yields", TaskLane::Background);
 		hold.Start("hold", [&] {
@@ -338,7 +339,8 @@ TEST_CASE("a scope with much work never holds up another with little", "[tasks]"
 		});
 		started.acquire();
 		for (int index = 0; index < 500; ++index)
-			much.Start("much", [&ran, index] { ran.push_back(index); });
+			much.emplace_back(std::make_unique<TaskScope>("much", TaskLane::Background))
+				->Start("much", [&ran, index] { ran.push_back(index); });
 		for (int index = 1000; index < 1005; ++index)
 			little.Start("little", [&ran, index] { ran.push_back(index); });
 		// One that goes back to the queue keeps its scope's turn, and takes no other's.
@@ -350,7 +352,9 @@ TEST_CASE("a scope with much work never holds up another with little", "[tasks]"
 		});
 		release.release();
 		// Joining would run them here, beside the worker.
-		while (much.Outstanding() + little.Outstanding() + yields.Outstanding() + hold.Outstanding() != 0)
+		const auto busy = [](const auto &scope) { return scope->Outstanding() != 0; };
+		while (std::ranges::any_of(much, busy) ||
+			   little.Outstanding() + yields.Outstanding() + hold.Outstanding() != 0)
 			std::this_thread::yield();
 	}
 	REQUIRE(ran.size() == 510);
