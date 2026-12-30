@@ -236,15 +236,16 @@ namespace {
 	}
 }
 
-TEST_CASE("round ground closes on every side of a ball, over levels and cliffs", "[scene][terrain]") {
-	const Hands hands;
+namespace {
 	struct Kind {
 		const char *Name;
 		float Radius, Relief;
-		size_t Others;
+		// The ways out of its middle that are looked at, of `WaysOut(Others)`: each `Every`th.
+		size_t Others, Every;
 	};
-	for (const Kind &kind :
-		 {Kind{"a planet", 1'000'000.0f, 6'000.0f, 20}, Kind{"a wild moon", 60'000.0f, 12'000.0f, 2}}) {
+
+	// Meshes the ground round an eye 2 m over it on many sides, and holds that it is closed.
+	void HoldClosed(const Kind &kind) {
 		TerrainPlanet planet;
 		planet.Radius = kind.Radius;
 		planet.Relief = kind.Relief;
@@ -256,7 +257,9 @@ TEST_CASE("round ground closes on every side of a ball, over levels and cliffs",
 		field.Round = round.get();
 		size_t triangles = 0, inward = 0;
 		double steepest = 0.0;
-		for (const PlanetPlace &way : WaysOut(kind.Others)) {
+		const std::vector<PlanetPlace> ways = WaysOut(kind.Others);
+		for (size_t at = 0; at < ways.size(); at += kind.Every) {
+			const PlanetPlace &way = ways[at];
 			INFO(kind.Name << " at " << way[0] << ", " << way[1] << ", " << way[2]);
 			const PlanetPlace eye = Along(body.Middle, way, body.Radius + body.Land->HeightAt(way) + 2.0);
 			std::vector<TerrainChunkKey> chunks, near;
@@ -292,6 +295,18 @@ TEST_CASE("round ground closes on every side of a ball, over levels and cliffs",
 		INFO(kind.Name << ": " << triangles << " triangles, steepest " << steepest);
 		CHECK(inward * 200 < triangles);
 	}
+}
+
+TEST_CASE("round ground closes on a few sides of a ball, over levels and cliffs", "[scene][terrain]") {
+	const Hands hands;
+	HoldClosed({"a planet", 1'000'000.0f, 6'000.0f, 0, 5});
+	HoldClosed({"a wild moon", 60'000.0f, 12'000.0f, 0, 7});
+}
+
+TEST_CASE("round ground closes on every side of a ball, over levels and cliffs", "[scene][terrain][slow]") {
+	const Hands hands;
+	HoldClosed({"a planet", 1'000'000.0f, 6'000.0f, 20, 1});
+	HoldClosed({"a wild moon", 60'000.0f, 12'000.0f, 2, 1});
 }
 
 TEST_CASE("a ball is one closed skin, and one with a tunnel through it a ring", "[scene][terrain]") {
