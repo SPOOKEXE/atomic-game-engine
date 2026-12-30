@@ -20,6 +20,7 @@
 #include <engine/net/Conditions.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/net/Wire.hpp>
+#include <engine/net/quic/Certificate.hpp>
 #include <engine/physics/OwnedState.hpp>
 #include <engine/replication/LinkHistory.hpp>
 #include <engine/replication/Listener.hpp>
@@ -653,6 +654,13 @@ namespace server {
 		// @since v0.30
 		std::vector<std::string> PageOrigins;
 
+		// Whether those pages may also connect by WebTransport, to the UDP port clients use. A lost
+		// packet then holds up nothing behind it. The page has to be told the hash of this server's
+		// certificate, which `TellPages` logs.
+		//
+		// @since v0.30
+		bool PageWebTransport = false;
+
 		// The Ed25519 seed this server proves its identity with, as 64 hex
 		// characters, or empty for an ephemeral identity. A client must pin the
 		// public key through trusted discovery or configuration to identify this host.
@@ -1200,6 +1208,10 @@ namespace server {
 		//
 		// @return `false` when a port was asked for and could not be bound.
 		bool BeginListening();
+
+		// Logs what a page's address needs to reach this server over WebTransport, at the start and
+		// again when the certificate it names has had its week. Nothing when no page may.
+		void TellPages();
 		bool BeginPresentationProducer();
 		void PumpPresentationProducer();
 		void StopPresentationProducer();
@@ -1533,6 +1545,13 @@ namespace server {
 		// move-only and zeroes itself, and a copy would be a second place a
 		// secret lives.
 		std::optional<engine::assets::SigningKey> Identity;
+
+		// The certificate shown to pages at a date in seconds since 1970, or empty when none is, and
+		// the date `TellPages` speaks again.
+		//@{
+		std::function<std::shared_ptr<const engine::net::quic::PageCertificate>(int64_t)> PageCertificateAt;
+		int64_t PagesToldUntil = 0;
+		//@}
 
 		// The platform admission set. Restriction remains active after the final
 		// key is revoked so an empty live whitelist denies everybody.

@@ -146,6 +146,13 @@ namespace server {
 					"on "
 					"TCP at the same port number. Repeat the key for more"
 				);
+				built.Boolean(
+					"server.page-webtransport",
+					defaults.PageWebTransport,
+					"Let the pages of server.page-origins connect by WebTransport too, on the UDP port. The "
+					"log "
+					"says what their address needs"
+				);
 				built.List(
 					"server.admitted-keys",
 					"A client Ed25519 public key this server admits. Repeat the key for more"
@@ -403,6 +410,7 @@ namespace server {
 		options.IdentityKey = std::string(Flag("server.identity-key").Text());
 		const std::span<const std::string> pages = Flag("server.page-origins").Items();
 		options.PageOrigins.assign(pages.begin(), pages.end());
+		options.PageWebTransport = Flag("server.page-webtransport").Boolean();
 		const std::span<const std::string> admitted = Flag("server.admitted-keys").Items();
 		options.AdmittedKeys.assign(admitted.begin(), admitted.end());
 

@@ -244,6 +244,11 @@ int main(int argc, char **argv) {
 		"Let web pages of this browser origin, or * for any, join as clients, over TCP at the port of "
 		"--listen. Repeat it for more. None by default"
 	);
+	arguments.Flag(
+		"page-webtransport",
+		"Let those pages connect by WebTransport too, on the UDP port, where a lost packet holds up nothing. "
+		"The log says what their address needs"
+	);
 	engine::net::DeclareConditionOptions(arguments);
 	arguments.Value("max-clients", "N", "The hard cap on connected clients (default 64)");
 	arguments.Value(
@@ -413,6 +418,7 @@ int main(int argc, char **argv) {
 	for (const std::string_view origin : arguments.GetAll("page-origin")) {
 		options.PageOrigins.emplace_back(origin);
 	}
+	options.PageWebTransport = options.PageWebTransport || arguments.Has("page-webtransport");
 	for (const std::string_view key : arguments.GetAll("admit-key")) {
 		options.AdmittedKeys.emplace_back(key);
 	}

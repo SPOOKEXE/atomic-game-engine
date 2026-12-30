@@ -11,6 +11,7 @@
 #include <engine/examples/Scene.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
+#include <engine/net/quic/Connection.hpp>
 #include <engine/net/websocket/Client.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
@@ -40,6 +41,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -1684,6 +1686,45 @@ TEST_CASE("a web page and a desktop client play on one server", "[server][pages]
 	CHECK(pageJoined);
 	CHECK(desktopJoined);
 	host.Shutdown();
+
+	// Asked for by name, it answers a browser's own QUIC on the UDP port, with the certificate that
+	// follows from its identity.
+	options.PageWebTransport = true;
+	options.IdentityKey = std::string(64, '7');
+	server::Server tunnel;
+	REQUIRE(tunnel.Initialise(options));
+	const auto browser = net::MakeUdpTransport(0, {.MaximumDatagram = net::Transport::MAXIMUM_WRAPPED_BYTES});
+	REQUIRE(browser != nullptr);
+	net::quic::ConnectionSettings speaks;
+	speaks.Tls.Protocol = "h3";
+	speaks.Tls.Certificate = net::quic::PageCertificate::Make(
+		std::vector<std::byte>(32, std::byte{0x77}), int64_t(std::time(nullptr))
+	);
+	speaks.RawStreams = true;
+	const auto wire = net::quic::Connection::Connect(
+		*browser, net::Endpoint::LoopbackIPv4(tunnel.ListeningOn().Port), core::Clock::Seconds(), speaks
+	);
+	REQUIRE(wire != nullptr);
+	{
+		const std::jthread page([&] {
+			const double started = core::Clock::Seconds();
+			std::vector<std::byte> datagram;
+			for (double now = started;
+				 now < started + 30.0 && wire->State() == net::quic::ConnectionState::Handshaking;
+				 now = core::Clock::Seconds()) {
+				wire->Flush(now);
+				while (browser->Receive(datagram).Status == net::TransportStatus::Ok)
+					wire->Receive(datagram, now);
+				std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			}
+			tunnel.Stop();
+		});
+		tunnel.Run();
+	}
+	CHECK(wire->State() == net::quic::ConnectionState::Established);
+	tunnel.Shutdown();
+	options.PageWebTransport = false;
+	options.IdentityKey.clear();
 
 	// Nothing listens over TCP unless an origin is named.
 	options.PageOrigins.clear();

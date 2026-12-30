@@ -100,6 +100,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cctype>
 #include <cdn/Origin.hpp>
 #include <cdn/Service.hpp>
@@ -1070,6 +1071,7 @@ namespace server {
 			);
 			for (const std::string &origin : Settings.PageOrigins)
 				driver.Hosts.Arguments.insert(driver.Hosts.Arguments.end(), {"--page-origin", origin});
+			if (Settings.PageWebTransport) driver.Hosts.Arguments.push_back("--page-webtransport");
 			driver.Hosts.Arguments.insert(
 				driver.Hosts.Arguments.end(),
 				Settings.Network.Arguments.begin(),
@@ -2037,12 +2039,51 @@ namespace server {
 		if (next != before) store.Set(lighting, next);
 	}
 
+	void Server::TellPages() {
+		const int64_t now = int64_t(WallSeconds());
+		if (PageCertificateAt == nullptr || !Identity || now < PagesToldUntil) return;
+		// This week's certificate and the next one's, so what is logged works for a week at least.
+		const auto shown = PageCertificateAt(now);
+		const auto next = PageCertificateAt(now + engine::net::quic::PageCertificate::PERIOD_SECONDS);
+		if (shown == nullptr || next == nullptr) return;
+		PagesToldUntil = shown->ShownUntil();
+		ENGINE_INFO(
+			"a web page joins over WebTransport with ?server=ADDRESS:{}&key={}&cert={}&cert={}",
+			ListeningOn().Port,
+			Identity->Public().ToHex(),
+			engine::assets::ContentHash{std::bit_cast<std::array<uint8_t, 32>>(shown->Hash())}.ToHex(),
+			engine::assets::ContentHash{std::bit_cast<std::array<uint8_t, 32>>(next->Hash())}.ToHex()
+		);
+	}
+
 	bool Server::BeginListening() {
 		if (!Settings.Listening) {
 			return true;
 		}
 
-		std::unique_ptr<engine::net::Transport> bound = engine::net::MakeUdpTransport(Settings.ListenPort);
+		// **The identity is read before the socket is bound rather than after it.** Under QUIC the
+		// seed is the TLS one, so it is part of how the listener is built, and the certificate that web
+		// pages are shown follows from it.
+		std::array<std::byte, engine::assets::SigningKey::SEED_BYTES> seed{};
+		if (!Settings.IdentityKey.empty()) {
+			if (!ParseHex(Settings.IdentityKey, seed)) {
+				ENGINE_ERROR("server: --identity-key is not {} hex characters", seed.size() * 2);
+				return false;
+			}
+		} else {
+			const auto ephemeral = network::SessionKey::Draw();
+			if (!ephemeral) return false;
+			seed = ephemeral->Tag({});
+		}
+
+		engine::net::TransportSettings socket;
+		PageCertificateAt = nullptr;
+		if (Settings.PageWebTransport && Settings.PageOrigins.empty())
+			ENGINE_WARN("--page-webtransport does nothing without a --page-origin to let in");
+		const bool tunnels = Settings.PageWebTransport && !Settings.PageOrigins.empty();
+		if (tunnels) socket.MaximumDatagram = engine::net::Transport::MAXIMUM_WRAPPED_BYTES;
+		std::unique_ptr<engine::net::Transport> bound =
+			engine::net::MakeUdpTransport(Settings.ListenPort, socket);
 		if (bound == nullptr) {
 			ENGINE_ERROR("could not bind UDP port {}", Settings.ListenPort);
 			return false;
@@ -2052,11 +2093,21 @@ namespace server {
 			pages.Origins = Settings.PageOrigins;
 			// A page that reconnects holds two for a while.
 			pages.MaximumPages = 2 * (size_t(Settings.MaximumClients) + Settings.MaximumViewers);
+			if (tunnels) {
+				pages.Datagrams = engine::net::WebTransportSettings{
+					seed, [] { return engine::core::Clock::Seconds(); }, [] { return int64_t(WallSeconds()); }
+				};
+				PagesToldUntil = 0;
+				PageCertificateAt = [seed](int64_t at) {
+					return engine::net::quic::PageCertificate::Make(seed, at);
+				};
+			}
 			std::string refused;
 			bound = engine::net::MakePageTransport(std::move(bound), pages, &refused);
 			// A port the system chose for UDP can be taken for TCP, so another one is asked for.
 			for (int attempt = 0; bound == nullptr && Settings.ListenPort == 0 && attempt < 8; attempt++)
-				bound = engine::net::MakePageTransport(engine::net::MakeUdpTransport(0), pages, &refused);
+				bound =
+					engine::net::MakePageTransport(engine::net::MakeUdpTransport(0, socket), pages, &refused);
 			if (bound == nullptr) {
 				ENGINE_ERROR("no web page can join: {}", refused);
 				return false;
@@ -2077,21 +2128,6 @@ namespace server {
 		engine::replication::ListenerSettings streaming;
 		streaming.Authority.Audit.Enabled = true;
 		streaming.MaximumClients = size_t(Settings.MaximumClients) + Settings.MaximumViewers;
-
-		// **The identity is read before the listener rather than after it**, and
-		// under QUIC it has to be: the seed is the TLS one, so it is part of how
-		// the listener is built rather than something set on it afterwards.
-		std::array<std::byte, engine::assets::SigningKey::SEED_BYTES> seed{};
-		if (!Settings.IdentityKey.empty()) {
-			if (!ParseHex(Settings.IdentityKey, seed)) {
-				ENGINE_ERROR("server: --identity-key is not {} hex characters", seed.size() * 2);
-				return false;
-			}
-		} else {
-			const auto ephemeral = network::SessionKey::Draw();
-			if (!ephemeral) return false;
-			seed = ephemeral->Tag({});
-		}
 
 		streaming.Wire = Settings.Transport;
 		if (engine::net::Serves(Settings.Transport, engine::net::WireKind::Quic)) {
@@ -5111,6 +5147,8 @@ namespace server {
 			// reproduce, so it belongs where the frame is bookkept rather than
 			// where the world is simulated.
 			PumpDiscord(engine::core::Clock::Seconds());
+
+			TellPages();
 
 			// Beside the control surface, and for the same reason it is here:
 			// content delivery is not part of the tick. A fetch that completes
