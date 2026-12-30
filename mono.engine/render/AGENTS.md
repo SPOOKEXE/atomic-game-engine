@@ -150,6 +150,29 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 - Screen passes hand `DrawSlots` a zero tag filter: `Camera.ShowTags` and `HideTags`
   already left their list in `cull-frustum`. Only a surface camera filters as it draws.
 
+## What is sent and what is left out
+
+[`PROFILING.md`](../../docs/PROFILING.md#what-the-card-is-sent-and-what-it-draws) has the rules and how to
+find what breaks them. What is there to use:
+
+- A picture inside a view (a mirror, a cube, a doorway, a sun map of a place) prepares its plants and
+  ground under a `PictureOwner`. Two kinds of picture under one number send all their lists in every frame.
+- `SentBytes` finds the changed ranges of a list that is made again as a whole, such as the mesh of an
+  interface. Call `Forget` when the buffer is new or the command buffer never ran.
+- `graph::SmallestSeen` with `SMALLEST_PIXELS` is the one rule for too small, and `graph::ShowsWhenSmall`
+  says what is kept all the same. A shadow map asks with its own texels and a least of one.
+- `CaptureSight` and `KeepSeen` do both for what a mirror, a cube or a doorway draws.
+- `FindUnseenCommands` finds what of an interface nobody sees. The list itself stays whole, since a
+  pointer still meets what is hidden.
+- Fog and the maps of lamps for it are skipped by `FogDraws`, which asks for a volume in view. One out of
+  view still shades the ones in it, so do not drop single volumes.
+- Far grass has a draw only for chunks where `TerrainMayHaveTurf` holds. A new thing that grows it, a layer
+  or a painted stroke, has to be known there.
+- The mirror rays of water end at once where `water-solids.comp` found only sky ahead. It counts tiles of the
+  depth the rays read: give the rays another depth and it has to count that one.
+- The parameter `culling = "occlusion"` of `cull-frustum` is off in our pipelines. In Oasis and StreamedTown it
+  doubled the time of `gbuffer` and saved nothing.
+
 ## Textures and meshes
 
 - Bind every sampler a pipeline declares. `FallbackTexture`, one white texel,
@@ -251,7 +274,8 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 ## Wormholes and adornments
 
 - The `wormholes` node owns its cubes. Cube captures are timed as
-  `wormholes.cubes`, apart from the lens.
+  `wormholes.cubes`, apart from the lens. A cube that is only a source of light is drawn a
+  face a frame and timed as `wormholes.far`.
 - `BorrowedSun` gives every picture of a far side that side's own map of the sun, by
   putting it where `ShadowBindings` and `Prepared.LightViewProjection` find it. Take
   the near map from those two, never from a copy made earlier in the frame. The map is

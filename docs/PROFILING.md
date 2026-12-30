@@ -198,6 +198,58 @@ benchmark binary reads only the environment.
   a current level. Counters are drained rates; gauges are not. Read metrics to
   report them, never to steer engine behaviour.
 
+## What the card is sent and what it draws
+
+A frame is wasted in two ways that no time by itself shows: something is sent that the card
+already has, and something is drawn that nobody sees. Look for both before you make a pass faster.
+
+### Sent for nothing
+
+Stand still with the camera and read the bus traffic by label, in `just bench` or in Studio's GPU
+Traffic panel. Only what moves by itself may be there: particles, water, a clock on a screen.
+Every other label is a list that is made and sent again although nothing in it changed.
+
+- **Keep it on the card.** What stays the same from frame to frame has a buffer that stays too, and
+  the processor's copy of it stays the owner. Give each view and each picture in a view a buffer of
+  its own. Two that take turns in one buffer both send everything, in every frame.
+- **Send the difference.** Know what the buffer holds, by a revision or by the bytes that were sent,
+  and send the ranges that differ. Do not send the whole list because one row of it is new.
+- **Do not make what you will not send.** Compare the inputs first. A list that is built, compared
+  and thrown away still costs the processor its time.
+- **Send at one time.** Gather the changes of the frame, write them to one transfer buffer and
+  record one copy pass before the first draw. A copy between two passes makes the card wait.
+- **Take it as sent only once it is.** A frame that never reached the device has to send it again.
+- **Do not wait for the card.** Ask whether a result is there and use the last one until it is. Work
+  that depends on nothing in the frame goes to a compute pass, or to a queue of its own where the
+  backend has one, and an answer that may be a frame old is spread over several frames.
+
+### Drawn for nothing
+
+Ask of every pass, for each kind of thing in it:
+
+| Question | Then |
+|---|---|
+| Is it out of the view of *this* picture? A mirror, a cube and a shadow map have their own | Leave it out of the list |
+| Is it smaller than a pixel, or than a texel of the map? | Leave it out, unless it glows, bends or has a shader of its own |
+| Is it wholly behind something plain, or wholly see-through? | Leave it out, and out of passes that make pictures for it |
+| Can there be any of it here at all? | Skip the whole pass, from a bound that is known before it starts |
+| Does each pixel of a dear shader need all of it? | Find the answer once at low resolution, or end at the first test that settles it |
+| Is it looked at only through its light, or from far off? | Draw a part of it each frame |
+
+- A bound may be too wide and never too tight. Test it with something that just reaches in.
+- The picture has to be the same. Take the noise first, the same build twice, then compare the two builds.
+- Shadows, mirrors and light come from things outside the view. Cull them to their own view, not the eye's.
+- Measure even what must be faster. Leaving out what lies behind walls through a depth pyramid made
+  both demos it was tried in slower: the early depth test already did it for less.
+
+### Measuring a small gain
+
+- A card with little to do lowers its clock, and other programs share it. Run the two builds in turns,
+  several times, and compare the lowest tenth of the times of the pass. Whole frames say what a player gets.
+- Where times are too noisy, count: rows, draws, pixels, bytes. Put the count in the test.
+- Take a shader apart by turning off one step after another. The sum of the steps is more than the
+  whole, so judge each by the build in which only it is missing.
+
 ## Faster scripts
 
 Scripts run on one thread, as bytecode unless they ask for native code. Take a profile first:

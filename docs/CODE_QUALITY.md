@@ -148,6 +148,21 @@ cmake --preset ci && cmake --build .cache/build/ci -j
       `InstanceIndex` in `LuauInstances.cpp` searches `SIGNAL_MEMBERS` this
       way. `just smellscan --rule compare-chain` lists candidates.
 
+### Sent to the card and drawn
+
+The reasons are in [`PROFILING.md`](PROFILING.md#what-the-card-is-sent-and-what-it-draws).
+
+- [ ] **Does a still camera send nothing?** Read the traffic by label. Data that
+      did not change stays resident on the card.
+- [ ] **Does a change send only itself?** Changed ranges, not the whole buffer,
+      gathered into one copy pass for the frame.
+- [ ] **Does anything wait for the card?** Poll, and keep the last answer.
+- [ ] **Does each pass leave out what its own view cannot show?** Out of view,
+      under a pixel, behind something plain, see-through, or not there at all.
+      Glow, bones and authored shaders reach past their box.
+- [ ] **Is the picture the same?** Compared with the noise between two runs of
+      one build, and with a test where the thing just comes into view.
+
 ### Cascaded presentation caches
 
 - [ ] **Does each visible fact invalidate only its source layer?** Object,

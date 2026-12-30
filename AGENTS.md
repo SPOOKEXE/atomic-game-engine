@@ -95,6 +95,10 @@ module's `AGENTS.md` that it is a convention.
   `VENDOR_PUBLIC`.
 - **Reproduce a bug before you fix it.** A plausible wrong explanation stops the
   search.
+- **Send the graphics card only what changed, and draw only what is seen.** Data stays
+  resident there, changes go as deltas in one batch a frame, nothing waits for the card,
+  and a still camera sends nothing. Leave out what is off screen, under a pixel or hidden.
+  How to find the waste: [`PROFILING.md`](docs/PROFILING.md#what-the-card-is-sent-and-what-it-draws).
 - **Comment the decision, not the mechanics,** and keep it short. The line that
   looks wrong but is right is the one that needs a comment.
 - **A new benchmark gets an id in `just bench`** and writes its output beside the build.
