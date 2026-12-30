@@ -67,18 +67,25 @@ Numbers with no run beside them are targets.
 | thing | owner | the others |
 |---|---|---|
 | the rows of the world on the card, what is culled, what is hidden, indirect draws | card scene | clusters, shadow pages and mirrors ask it with views of their own. Plants and smooth ground keep their own path until card scene has a slice that moves them |
-| rows the card makes itself | card scene | [placement graph](placement-graph.md) writes rows that last, and its late step (PG8) uses the same door. Such rows never decide anything |
+| the number of sights (eyes, shadow areas, lamp faces, mirrors) the card lists in a frame | card scene: one number, filled by priority, each sight with a mask for still, moving or both. What does not fit is listed by the processor and counted | shadow pages, mirrors, two eyes and neural captures ask with a priority |
+| the picture of depth at smaller sizes that culling reads | card scene, which keeps it even if its own two passes are dropped | foliage look, cluster geometry |
+| the pieces of 64 triangles of today (`MeshClusters`) | card scene stops their cost, cluster geometry deletes them | - |
+| rows the card makes itself, and the function `Place` | card scene | [placement graph](placement-graph.md) writes rows that last, and its late step (PG8) is this function. Such rows never decide anything |
 | the shape of a dense mesh: clusters, levels, streaming, memory of geometry | cluster geometry | the tree of a mesh for rays is built from one of its cuts. Textures stay with [texture detail](../engine/TEXTURE_LOD.md) |
 | leaves and crowns | [foliage look](foliage-look.md), [plant graph](plant-graph.md), impostors | clusters may draw wood and rock |
 | what blocks the sun and a lamp, as maps | shadow pages | live light, water, fog and clouds ask by E2 |
 | which lamps and glowing things count at a place, and by what chance one is picked | many lights | live light and path light pick through it |
-| whether a lamp's shadow is a page or a ray | many lights | shadow pages gives the pages |
-| what a ray meets and what it sees there: trees, materials, plants, water | path light | live light and many lights trace through it. Nobody builds a second scene for rays |
+| whether a lamp's shadow is a page or a ray, and how much a lamp matters | many lights | shadow pages gives the pages, sets the size of a face, builds the small maps of far lamps in a slice of its own, and deletes the lamp maps of today. Many lights deletes only the choice of the nearest 16 |
+| the lamps of a world, for rays | many lights: one table for a world and not the 16 of a view. This part of it comes first, in v0.29 | the reference picture, live light |
+| glow of a surface | many lights says for each patch whether it is picked as a lamp. A ray that hits a picked patch adds nothing for it | live light, path light. What glow a material has comes from path light's pages |
+| what a ray meets and what it sees there: trees, materials, plants, water, and what it costs when many things arrive at once | path light | live light and many lights trace through it. Nobody builds a second scene for rays |
+| the free slots of a ray program: read buffers and uniform blocks are full today | path light, in one table: written buffers for the cubes, the guide, the lists of lamps and their tiles | live light, many lights, shadow pages (clouds) |
 | rays in hardware | path light | all others get them behind the same function |
 | light kept by place, for a world and not for a view | live light | path light ends its paths there, fog and particles read it |
-| cleaning noise | path light | live light and many lights hand their light to the same filter. Neural picture may stand in its place |
+| cleaning noise: which kinds of light there are (lamp light is one), at what size, in how many bytes | path light | live light and many lights hand their light to the same filter. Neural picture may stand in its place, for the kinds and sizes it was trained on |
+| the judge of rule E1 | live light builds it in its first slice, among the tests of the demos (`mono.engine/examples`), and it fails when a limit is passed | all plans name their views and limits in it |
 | motion, history and inputs of upscalers | [upscaling](upscaling.md) | neural picture adds inputs to it |
-| which lever moves when a frame is late, and what two eyes share | frame budget | each plan lists its levers. [VR system](vr-system.md) owns devices, eyes and lenses, [escape menu](escape-menu.md) what a player chose |
+| which lever moves when a frame is late, and what two eyes share | frame budget | each plan hands in the rows of its levers in its last slice. A memory limit is no lever. One set of shadow maps serves both eyes: shadow pages makes it round the middle of them. [VR system](vr-system.md) owns devices, eyes and lenses, [escape menu](escape-menu.md) what a player chose |
 | exposure, grade, width of the sun, haze, lumens | [look and light](look-and-light.md) | all read them |
 | a shared field of distances | nobody yet | only once two plans here have measured a need. Live light runs the first probe |
 
@@ -88,11 +95,18 @@ have no immediate plans for such features (`mono.vendor/sdl/include/SDL3/SDL_gpu
 budget the two eyes and the rate of shading, cluster geometry whatever its small triangles need. A patch is asked for only after the plan has measured the way
 without it, stands alone, and works on Vulkan first.
 
+**New bits of `RenderFeature`.** Bit 12 (4096) and up are free. The rim light of look and light starts on, the finish of neural picture starts off, and whoever
+lands first takes the lower bit. Bits 32 to 256 stay unused, as saved worlds hold them.
+
+**Gates.** `just render-check TAG` passes or fails, and measures no time. Times come from `just bench ID`, which fails nothing by itself, so a slice names the
+number to read. `just test NAME` does not pick a suite by name today. A gate about light also proves that the new part ran.
+
 ## Order
 
-Card scene comes first, as clusters and shadow pages both draw through it. Live light can start at once: its scene for rays exists. Many lights
-follows live light, path light follows many lights, and neural picture comes last. The frame budget can start with the levers that
-exist and takes in each plan's as it lands.
+Two rows that can be built side by side. The first draws: card scene CS1 to CS4, shadow pages up to its lamps and small maps, the rest of card scene, many lights M4, then
+clusters. The second lights: many lights M1 (the lamps of a world), live light L1 and L2, path light R1 and R2, the rest of live light, many lights M5 and M6, then
+the rest of path light, and neural picture last. The frame budget can start with the levers that exist and takes in each plan's as it lands. Its
+two eyes come after the first headset of v0.29, which draws each eye on its own until then.
 
 These plans take over three lines of the roadmap: the renderer residency program, the frame-budget policy, and the custom version of Lumen.
-Virtual texturing stays with that program, as [texture detail](../engine/TEXTURE_LOD.md) already loads by level.
+Textures stay with that program, as [texture detail](../engine/TEXTURE_LOD.md) already loads by level.
