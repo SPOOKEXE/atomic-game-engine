@@ -3195,13 +3195,20 @@ namespace studio {
 					(SDL_GetWindowFlags(Window) & SDL_WINDOW_INPUT_FOCUS) != 0
 				);
 				const uint64_t accessibilityEpoch = (store.Identity() << 16U) ^ static_cast<uint64_t>(index);
-				NativeAccessibility->Update(
-					client::ProjectAccessibilitySnapshot(
-						engine::gui::CompileSemantics(store, GuiLists[index].Commands()),
-						GuiLists[index].Commands()
-					),
-					accessibilityEpoch
-				);
+				const uint64_t listSignature = GuiLists[index].Signature();
+				if (State->AccessibilitySignature != listSignature ||
+					!NativeAccessibility->HasLegacyTree(accessibilityEpoch)) {
+					NativeAccessibility->Update(
+						client::ProjectAccessibilitySnapshot(
+							engine::gui::CompileSemantics(
+								store, GuiLists[index].Commands(), {}, engine::gui::SemanticCanvases::Screen
+							),
+							GuiLists[index].Commands()
+						),
+						accessibilityEpoch
+					);
+					State->AccessibilitySignature = listSignature;
+				}
 				for (const client::AccessibilityAction &action : NativeAccessibility->Drain()) {
 					if (!client::IsCurrentAccessibilityAction(
 							action, accessibilityEpoch, GuiLists[index].Commands()

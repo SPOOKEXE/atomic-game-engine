@@ -93,6 +93,28 @@ TEST_CASE("semantic snapshot follows the visible compiled tree", "[gui][accessib
 	);
 	CHECK(nodes[3].Editable);
 	CHECK(nodes[3].ReadingOrder == 3);
+
+	// A sign in the world is read with the others, and left out for a reader of the screen
+	// alone, whose tree is then the one there was without it.
+	const auto sign = store.CreateInstance(GuiClass("BillboardGui"), "Sign");
+	engine::gui::SpatialCanvas canvas;
+	canvas.Size = {200.0f, 50.0f};
+	store.Set(sign, canvas);
+	const auto words = store.CreateInstance(GuiClass("TextLabel"), "Words");
+	REQUIRE(store.SetParent(words, sign));
+	element.Position = {};
+	store.Set(words, element);
+	store.Set(words, label);
+	REQUIRE(compiled.Rebuild(store, request));
+	CHECK(CompileSemantics(store, compiled.Commands()).Nodes.size() == 5);
+	const auto screen =
+		CompileSemantics(store, compiled.Commands(), {}, engine::gui::SemanticCanvases::Screen);
+	REQUIRE(screen.Nodes.size() == nodes.size());
+	for (size_t index = 0; index < nodes.size(); ++index) {
+		CHECK(screen.Nodes[index].Instance == nodes[index].Instance);
+		CHECK(screen.Nodes[index].Name == nodes[index].Name);
+		CHECK(screen.Nodes[index].ReadingOrder == index);
+	}
 }
 
 TEST_CASE("semantic snapshots expose viewer language and protect password text", "[gui][accessibility]") {

@@ -356,6 +356,9 @@ namespace studio {
 		// The client world Play has just started, whose panel is still to get the
 		// keyboard. See `Editor::ResolveFocusedViewport`.
 		WorldId PlayedWorldToFocus;
+		// The draw list the native accessibility tree was made from. The tree is read by nobody
+		// on most machines, and a list with the same signature makes the same tree.
+		uint64_t AccessibilitySignature = 0;
 
 		// The Content Processing panel: which source it reads, and what it keeps of it.
 		ContentProcessingPanel Processing;

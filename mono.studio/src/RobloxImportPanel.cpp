@@ -166,7 +166,7 @@ namespace studio {
 			ImGui::TextUnformatted(RobloxImportPath.c_str());
 		}
 
-		const std::vector<std::string> extensions{".rbxl", ".rbxm", ".rbxlx", ".rbxmx"};
+		static const std::vector<std::string> extensions{".rbxl", ".rbxm", ".rbxlx", ".rbxmx"};
 		if (engine::ui::FilePrompt("Analyze Roblox File", RobloxImportPath, "Analyze", extensions, true)) {
 			(void)BeginRobloxAnalysis(RobloxImportPath);
 		}
@@ -316,20 +316,25 @@ namespace studio {
 						"Uses", ImGuiTableColumnFlags_WidthFixed, engine::ui::Scaled(65.0f)
 					);
 					ImGui::TableHeadersRow();
-					for (const RobloxPropertyGap &gap : gaps) {
-						ImGui::TableNextRow();
-						ImGui::TableNextColumn();
-						ImGui::TextUnformatted(gap.ClassName.c_str());
-						ImGui::TableNextColumn();
-						ImGui::TextUnformatted(gap.PropertyName.c_str());
-						ImGui::TableNextColumn();
-						ImGui::TextUnformatted(gap.SourceType.c_str());
-						ImGui::TableNextColumn();
-						ImGui::TextUnformatted(
-							gap.ExpectedType.empty() ? "missing" : gap.ExpectedType.c_str()
-						);
-						ImGui::TableNextColumn();
-						ImGui::Text("%zu", gap.Occurrences);
+					ImGuiListClipper clipper;
+					clipper.Begin(static_cast<int>(gaps.size()));
+					while (clipper.Step()) {
+						for (int index = clipper.DisplayStart; index < clipper.DisplayEnd; index++) {
+							const RobloxPropertyGap &gap = gaps[static_cast<size_t>(index)];
+							ImGui::TableNextRow();
+							ImGui::TableNextColumn();
+							ImGui::TextUnformatted(gap.ClassName.c_str());
+							ImGui::TableNextColumn();
+							ImGui::TextUnformatted(gap.PropertyName.c_str());
+							ImGui::TableNextColumn();
+							ImGui::TextUnformatted(gap.SourceType.c_str());
+							ImGui::TableNextColumn();
+							ImGui::TextUnformatted(
+								gap.ExpectedType.empty() ? "missing" : gap.ExpectedType.c_str()
+							);
+							ImGui::TableNextColumn();
+							ImGui::Text("%zu", gap.Occurrences);
+						}
 					}
 					ImGui::EndTable();
 				};
@@ -390,46 +395,56 @@ namespace studio {
 					ImGui::TableSetupColumn("Local asset");
 					ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, engine::ui::Scaled(105.0f));
 					ImGui::TableHeadersRow();
-					for (RobloxAssetChoice &choice : RobloxChoices) {
-						const std::string kind = Describe(choice.Kind);
-						const std::string_view filter(RobloxImportFilter);
-						if (!ContainsFolded(choice.Identifier, filter) &&
-							!ContainsFolded(choice.SourceUri, filter) && !ContainsFolded(kind, filter) &&
-							!ContainsFolded(choice.LocalAsset, filter)) {
-							continue;
-						}
-						ImGui::PushID(choice.Identifier.c_str());
-						ImGui::TableNextRow();
-						ImGui::TableNextColumn();
-						ImGui::TextUnformatted(choice.Identifier.c_str());
-						ImGui::TableNextColumn();
-						ImGui::TextUnformatted(kind.c_str());
-						ImGui::TableNextColumn();
-						ImGui::Text("%zu", choice.Uses);
-						ImGui::TableNextColumn();
-						ImGui::TextUnformatted(choice.SourceUri.c_str());
-						ImGui::TableNextColumn();
-						ImGui::TextUnformatted(
-							choice.LocalAsset.empty() ? "unmapped" : choice.LocalAsset.c_str()
-						);
-						ImGui::TableNextColumn();
-						if (ImGui::SmallButton("Choose...")) {
-							RobloxMappingIdentifier = choice.Identifier;
-							RobloxMappingBrowsePath = choice.LocalAsset;
-							ImGui::OpenPopup("Choose Local Roblox Asset");
-						}
-						if (!choice.LocalAsset.empty()) {
-							ImGui::SameLine();
-							if (ImGui::SmallButton("Clear")) {
-								choice.LocalAsset.clear();
-								RobloxMappings.erase(choice.Identifier);
-								std::string error;
-								if (!SaveRobloxAssetMappings(RobloxMappings, error)) {
-									RobloxImportStatus = std::move(error);
+					// Only the rows in sight are made, so which rows the filter keeps comes first.
+					const std::string_view filter(RobloxImportFilter);
+					std::vector<size_t> kept;
+					for (size_t index = 0; !filter.empty() && index < RobloxChoices.size(); index++) {
+						const RobloxAssetChoice &choice = RobloxChoices[index];
+						if (ContainsFolded(choice.Identifier, filter) ||
+							ContainsFolded(choice.SourceUri, filter) ||
+							ContainsFolded(Describe(choice.Kind), filter) ||
+							ContainsFolded(choice.LocalAsset, filter))
+							kept.push_back(index);
+					}
+					ImGuiListClipper clipper;
+					clipper.Begin(static_cast<int>(filter.empty() ? RobloxChoices.size() : kept.size()));
+					while (clipper.Step()) {
+						for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++) {
+							const auto at = static_cast<size_t>(row);
+							RobloxAssetChoice &choice = RobloxChoices[filter.empty() ? at : kept[at]];
+							ImGui::PushID(choice.Identifier.c_str());
+							ImGui::TableNextRow();
+							ImGui::TableNextColumn();
+							ImGui::TextUnformatted(choice.Identifier.c_str());
+							ImGui::TableNextColumn();
+							ImGui::TextUnformatted(Describe(choice.Kind));
+							ImGui::TableNextColumn();
+							ImGui::Text("%zu", choice.Uses);
+							ImGui::TableNextColumn();
+							ImGui::TextUnformatted(choice.SourceUri.c_str());
+							ImGui::TableNextColumn();
+							ImGui::TextUnformatted(
+								choice.LocalAsset.empty() ? "unmapped" : choice.LocalAsset.c_str()
+							);
+							ImGui::TableNextColumn();
+							if (ImGui::SmallButton("Choose...")) {
+								RobloxMappingIdentifier = choice.Identifier;
+								RobloxMappingBrowsePath = choice.LocalAsset;
+								ImGui::OpenPopup("Choose Local Roblox Asset");
+							}
+							if (!choice.LocalAsset.empty()) {
+								ImGui::SameLine();
+								if (ImGui::SmallButton("Clear")) {
+									choice.LocalAsset.clear();
+									RobloxMappings.erase(choice.Identifier);
+									std::string error;
+									if (!SaveRobloxAssetMappings(RobloxMappings, error)) {
+										RobloxImportStatus = std::move(error);
+									}
 								}
 							}
+							ImGui::PopID();
 						}
-						ImGui::PopID();
 					}
 					ImGui::EndTable();
 				}
