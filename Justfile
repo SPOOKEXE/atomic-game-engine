@@ -506,7 +506,7 @@ weather-metal:
 # Every check except the [slow] cases. Run before a pull request; pre-push runs it.
 [group('check')]
 [doc("Run the pull-request gate: static checks and `test-pr`. The pre-push hook runs it.")]
-check-pr: format-check em-dash-check build-profile-check clean-build-check linker-check ninja-lock-check configure-lock-check compiler-cache-check header-batching-check patched-imgui-check luau-bump-check device-feed-check bench-check shader-cache-check client-only-configuration-check build test-pr test-architecture source-check docs-pages-check skills-check hooks-check shader-check check-one-node-graph bindings-check components-check typecheck typecheck-editor determinism replay-check client-smoke orphan-check apple-library-check
+check-pr: format-check em-dash-check build-profile-check clean-build-check linker-check ninja-lock-check configure-lock-check compiler-cache-check header-batching-check patched-imgui-check luau-bump-check device-feed-check updates-audit-check bench-check shader-cache-check client-only-configuration-check build test-pr test-architecture source-check docs-pages-check skills-check hooks-check shader-check check-one-node-graph bindings-check components-check typecheck typecheck-editor determinism replay-check client-smoke orphan-check apple-library-check
     @echo "check-pr ok - format, em dashes, build profile, build cleanup, compiler cache, header batching, Luau bump, shader cache, client-only configuration, build, tests without [slow], architecture, source rules, skills, shaders, bindings, typecheck, editor, determinism, replay, orphans"
 
 # Every check there is: `check-pr`, then the [slow] cases it leaves out.
@@ -2365,6 +2365,24 @@ schema-dump: (build "schemadump")
 [doc("Scan C++ for string-comparison chains and unnamed integer dispatch.")]
 smellscan *args: (build "smellscan")
     @./{{build}}/tools/smellscan {{args}}
+
+# Places in the C++ that may do the same work in every frame although nothing changed.
+#
+# Reads text, needs no build, and never fails: each line is a place to look at.
+# `just updates ID` measures the same in a running demo, and that one decides.
+#
+#   just updates-audit mono.engine/render --top 20
+#   just updates-audit --since v0.27.0 --rule row-walk
+[group('docs')]
+[doc("List C++ that may update in every frame without a change.")]
+updates-audit *args:
+    @python3 scripts/checks/updates-audit.py {{args}}
+
+# The audit against small trees with places that it must find and places that it must not.
+[group('check')]
+[doc("Check that the updates audit finds what it should and respects a guard.")]
+updates-audit-check:
+    python3 scripts/tests/updates_audit_test.py
 
 # Which input changed when ccache missed an object it had already stored.
 #
