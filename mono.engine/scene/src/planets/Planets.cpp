@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <numbers>
 
 namespace engine::scene {
 	namespace {
@@ -193,6 +194,16 @@ namespace engine::scene {
 		for (PlanetSet::Body &body : std::span(set.Bodies).first(set.Count))
 			body.Middle = {body.Middle[0] - zero.X, body.Middle[1] - zero.Y, body.Middle[2] - zero.Z};
 		return set;
+	}
+
+	PlanetPlace PlanetWay(double latitude, double longitude) {
+		constexpr double DEGREE = std::numbers::pi / 180.0;
+		const double ring = std::cos(latitude * DEGREE);
+		return {
+			ring * std::sin(longitude * DEGREE),
+			std::sin(latitude * DEGREE),
+			ring * std::cos(longitude * DEGREE)
+		};
 	}
 
 	void RegisterTerrainPlanetComponent() {

@@ -57,6 +57,7 @@
 #include "ClothMethods.hpp"
 #include "FoliageMethods.hpp"
 #include "GltfCodec.hpp"
+#include "GravityMethods.hpp"
 #include "ImageGraphReadback.hpp"
 #include "InstanceGroupMethods.hpp"
 #include "MeshDeformMethods.hpp"
@@ -3295,6 +3296,8 @@ namespace engine::script {
 			rows.insert(rows.end(), terrain.begin(), terrain.end());
 			const std::span<const InstanceMethod> works = TerrainWorkInstanceMethods();
 			rows.insert(rows.end(), works.begin(), works.end());
+			const std::span<const InstanceMethod> gravity = GravityInstanceMethods();
+			rows.insert(rows.end(), gravity.begin(), gravity.end());
 			const std::span<const InstanceMethod> vehicles = VehicleInstanceMethods();
 			rows.insert(rows.end(), vehicles.begin(), vehicles.end());
 			const std::span<const InstanceMethod> sound = SoundServiceInstanceMethods();

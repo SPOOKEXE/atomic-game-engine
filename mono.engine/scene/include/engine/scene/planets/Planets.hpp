@@ -122,6 +122,10 @@ namespace engine::scene {
 	PlanetSet LocalPlanetsOf(const ecs::Store &store);
 	//@}
 
+	// The way out of a body at a latitude and a longitude in degrees, of length one. North is +Y,
+	// and longitude counts from +Z towards +X. Its last bits differ between machines.
+	PlanetPlace PlanetWay(double latitude, double longitude);
+
 	// The component and the class. Called by the scene's own registration.
 	//@{
 	void RegisterTerrainPlanetComponent();
