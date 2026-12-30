@@ -53,6 +53,7 @@ Extend the camera, input, character, navigation, audio, and session paths linked
 | [Camera and cinematics](camera-and-cinematics.md) | Per-view camera output, tracked head pose, lens ownership, and comfort-aware transitions |
 | [Input system](input-system.md) | XR action samples, focus loss, rebinding, and fixed-tick intent |
 | [Virtual device service](virtual-device-service.md) | Bounded external and scripted device ingress through the shared device and action path |
+| [Body haptics](body-haptics.md) | Controller and tracker haptics, suits and vests |
 | [Characters](characters/overview.md) | Character intent, possession, aim, and locomotion |
 | [Navigation AI](navigation-ai-system.md) | Shared-room agents and bounded collision queries |
 | [Audio system](audio-system.md) | Listener pose, spatial audio, and copied presentation state |
@@ -198,6 +199,94 @@ calibration only when its stable provider identity and schema still match; other
 user to confirm the source. Let users swap or clear role assignments, then bump the calibration
 revision. Multiple local people use separate session-scoped inventories, calibration state,
 origins, and sample queues; never share a role assignment implicitly.
+
+## Named devices
+
+Asked for: the headsets, trackers and suits that a VR user told us they own or recommend, on top of the Rift S. Checked on 2026-12-30
+from public pages. Nothing in this table was run by us. "Linux" is the rating of the
+[Linux VR wiki](https://vronlinux.org/docs/hardware/) for Monado and SteamVR.
+
+| Device | OpenXR controller profile | Linux | Particular to it |
+|---|---|---|---|
+| Quest 3 on a PC | `/interaction_profiles/meta/touch_plus_controller` | works through WiVRn, Steam Link and ALVR | Steam Link passes bare hands on as `XR_EXT_hand_tracking`. Standalone play needs an Android build, which the engine does not have |
+| Valve Index | `/interaction_profiles/valve/index_controller` | platinum, both | squeeze value and force, trackpad force |
+| HTC Vive | `/interaction_profiles/htc/vive_controller` | platinum, both | trackpad and no stick |
+| HTC Vive Pro Eye | `/interaction_profiles/htc/vive_controller`, and `/interaction_profiles/htc/vive_pro` for the buttons on the headset | platinum, both. Eye tracking through ReVision | eye tracking |
+| Bigscreen Beyond 2 and 2e | those of the controllers used with it | gold, both, with kernel patches. The eyes of the 2e need patched firmware | no controllers or base stations of its own. 2560 x 2560 for each eye at 75 Hz |
+| Oculus Rift, first model | `/interaction_profiles/oculus/touch_controller` | silver, through OpenHMD | controllers jitter with more than one camera |
+| Oculus Rift S | `/interaction_profiles/oculus/touch_controller` | bronze, and experimental controllers in Monado | we found no statement by Meta on when support ends |
+| Vive trackers, full body | `/interaction_profiles/htc/vive_tracker_htcx` | works on both | 17 roles, see below |
+| SlimeVR and other OSC trackers | none | works, over OSC | need no XR runtime at all |
+| OWO suit, Woojer vest | none | see the [haptics plan](body-haptics.md) | output only, and useful without a headset |
+
+They said "Oculus Rift" and "full body tracking" without a model or a maker. Ask before choosing what to
+test.
+
+**First hardware target.** Recommended: Quest 3 through SteamVR, then the Rift S. The Quest 3 is what that
+person uses today, it has a working route on Windows and Linux, and it brings controllers and bare hands in one device.
+The Rift S stays a target, with the weakest route on Linux.
+
+### What stands in the way
+
+`SDL_CreateGPUXRSession` and its swapchains let SDL's GPU interface draw into an OpenXR session. They are in SDL's
+main branch and marked for 3.6.0 ([header](https://github.com/libsdl-org/SDL/blob/main/include/SDL3/SDL_openxr.h)).
+Our pin is 3.4.22 and has no such header, and there was no 3.6.0 tag on 2026-12-30. The renderer draws only
+through SDL's GPU interface, so a headset picture waits for that release, or for the calls carried as a patch.
+The [browser client](browser-client.md) waits for the same release: move the pin once for both.
+
+Trackers over OSC, hands, gaze, the emulator and haptics do not wait for it.
+
+### Trackers on the body
+
+Two sources, one device. `BodyTrackers` (new) is a virtual device definition with a `Pose` for each role, so a game
+does not learn where a pose came from:
+
+- **OpenXR.** `XR_HTCX_vive_tracker_interaction` gives a tracker a role path. The roles are `handheld_object`,
+  `waist`, `chest`, `camera`, `keyboard`, and left and right of `foot`, `shoulder`, `elbow`, `knee`, `wrist` and
+  `ankle`. A role may be unset, change while running, or name two trackers, of which the runtime picks one. The
+  persistent path is opaque and stays in the adapter.
+- **OSC.** VRChat's format has eight trackers and a head: `/tracking/trackers/1/position` and `/rotation`, three
+  floats each, in metres, left-handed with Y up, Euler degrees applied in the order Z, X, Y
+  ([page](https://docs.vrchat.com/docs/osc-trackers)). SlimeVR sends it to port 9000 by default
+  ([page](https://docs.slimevr.dev/server/osc-information.html)). The numbers carry no role, so the person
+  assigns them once.
+
+17 poses fit the limit of 32 values. An OSC tracker has no validity flag: one that stops sending goes stale and
+is never held in place.
+
+### Hands and fingers
+
+`XR_EXT_hand_tracking` has 26 joints for each hand. One device for a hand holds 26 poses and leaves 6 values, for
+tracked, pinch, grip and the like. Index controllers report how hard they are squeezed. Whether a runtime also
+turns their finger sensors into the 26 joints has to be checked on each. `XR_EXT_hand_tracking_data_source`
+is there to tell measured fingers from ones worked out of a controller, and the two are never shown as the same.
+
+### Eyes
+
+`XR_EXT_eye_gaze_interaction` gives one gaze pose, not one for each eye. A runtime may give a poorer one, and then
+clears the position-tracked flag: use that for effects and never for aiming.
+
+- The specification calls eye data sensitive personal information. It is off until the person allows it, stays
+  on the client, is not recorded or sent, and a game asks for it by name.
+- Two uses: choosing what one looks at, and sharp drawing only where one looks. OpenXR 1.1 has a view
+  configuration with four views for the second, `PRIMARY_STEREO_WITH_FOVEATED_INSET`. Its example draws 75 %
+  fewer pixels. It joins the frame-budget work of v0.29 and comes after plain stereo.
+- Which runtimes give gaze for the Vive Pro Eye and the 2e is unknown. A
+  [forum thread](https://community.khronos.org/t/xr-ext-eye-gaze-interaction-questions/111300) says that SteamVR
+  2.11 stopped reporting it.
+
+### Order for these devices
+
+Each step names its proof. The delivery stages below keep their numbers.
+
+| id | what | done when | needs |
+|---|---|---|---|
+| N1 | `osc_trackers.py` (new) beside `hand_tracker.py`: OSC trackers into the device bridge, with a recording | 8 trackers move 8 marked parts, a known pose comes out within 1 mm and 0.1 degrees, one that stops goes stale | nothing |
+| N2 | `BodyTrackers`, `TrackedHand` and `Gaze` as one shared Luau module of definitions, with assignment and mount offsets | the same game script runs from the recording, the emulator and a live source | N1 |
+| N3 | emulator: more headset classes, trackers, gaze and fingers ([plan](device-emulator.md#planned-more-headset-classes-and-body-devices)) | each device above that has a pose can be played without owning it | N2 |
+| N4 | stages 1 and 2 on the first hardware target | both eyes drawn, right way round, and a clean end when the headset sleeps | SDL 3.6, a headset |
+| N5 | stages 3 and 4, with the controller profiles of the table | each control of one real controller seen once, and each other profile marked as not tried | N4 |
+| N6 | trackers, hands and gaze from OpenXR into the devices of N2 | the script of N2 runs unchanged | N5, trackers |
 
 ## Luau providers and computer vision
 

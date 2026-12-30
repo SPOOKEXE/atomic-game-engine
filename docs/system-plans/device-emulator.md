@@ -90,6 +90,27 @@ is hidden from it.
 A finger belongs to the panel it landed on: playing another panel lifts it. A Play
 client's panel takes the device of the panel its run was started from.
 
+## Planned: more headset classes and body devices
+
+Not built. Presets keep naming a class and not a product.
+
+| Preset | Picture for each eye | Stands for |
+|---|---|---|
+| `vr-standalone`, today | 2064 x 2208 | Quest 3 |
+| `vr-pc`, today | 1440 x 1600 | Index, Vive Pro Eye |
+| `vr-pc-early` (new) | 1080 x 1200 | the first Rift, Vive |
+| `vr-pc-dense` (new) | 2560 x 2560 | Bigscreen Beyond 2 |
+
+The fields of view of the new two have to be read from a runtime or the maker before they are written down.
+
+Options for a headset, each writing the [ready-made virtual
+devices](virtual-device-service.md#planned-ready-made-devices-and-outputs) as a real source would:
+
+- **Trackers:** a standing, sitting and walking body with 3, 6, 8 or 17 trackers, and a button that loses one.
+- **Gaze:** the mouse while a key is held. Off is the start, as it is on a real headset.
+- **Fingers:** open, point, pinch and fist.
+- **Haptics:** the virtual vest of the [body haptics plan](body-haptics.md#slices).
+
 ## Not emulated
 
 - Lens distortion and per-eye asymmetric projection. Each eye is a symmetric

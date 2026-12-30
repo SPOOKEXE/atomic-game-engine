@@ -167,6 +167,16 @@ Add voxel mode (which separates cardinal facing direction Fnt/Bk/Lft/Rgt/Top/Bot
 ENGINE:
 - [_] replication needs to become a graph as well so we can do the more advanced logic mentioned in the "sword-art-online-inspired mmorpg game" with precision changing depending on bots and distance from player.
 
+VR AND BODY DEVICES ([named devices](docs/system-plans/vr-system.md#named-devices), [body haptics](docs/system-plans/body-haptics.md)):
+- [_] Full body trackers over OSC (SlimeVR and others) into virtual devices, with a recording. Needs no headset.
+- [_] Ready-made virtual devices for hands with 26 joints, body trackers with 17 roles, and eye gaze, in one shared module.
+- [_] Device emulator: early and dense PC headset classes, body trackers, gaze, finger poses and a virtual vest.
+- [_] Body haptics: effects by place on the body (`PlayHaptic`), one mixer with rumble, limits only the person can set, and a key that stops all.
+- [_] Device bridge version 2, which also sends haptics out to a program.
+- [_] OWO suit: a program on the bridge. Needs an answer on their SDK's licence, and a tester with the suit.
+- [_] Woojer and other audio vests: choice of audio output, and a felt low channel with its own level.
+- [_] OpenXR headsets, first Quest 3 through SteamVR, then Rift S, Index, Vive, Vive Pro Eye, the first Rift and Bigscreen Beyond: stereo picture, controllers, then trackers, hands and gaze. Needs SDL 3.6, as the browser client does.
+
 PHYSICS:
 - [_] improved custom version of lumen based on what it does? (real-time global illumination)
 - [_] improve physics to real-time (look at arxiv papers?)
@@ -251,7 +261,8 @@ ENGINE+TOOLS:
   Far Cry VR and Space Marine VR references from Zero Latency Adelaide when
   POVs arrive. Check OpenXR profiles for Vive wands, Rift S Oculus Touch, Valve
   Index, and the simple-controller fallback; targets remain unverified and
-  runtime-dependent. Check Cosmos and Focus separately. See the [VR system
+  runtime-dependent. Check Cosmos and Focus separately. The devices themselves are
+  in v0.29; image clarity, magnification and rig mapping stay here. See the [VR system
   plan](docs/system-plans/vr-system.md), [input system
   plan](docs/system-plans/input-system.md), and [virtual device service
   plan](docs/system-plans/virtual-device-service.md).

@@ -300,6 +300,29 @@ and tick for input replay; replay injects committed samples without rerunning a
 model, transport, or preprocessor. Record cancellation transitions too. Raw
 ingress traces are a separate opt-in diagnostic and are not required for replay.
 
+## Planned: ready-made devices and outputs
+
+Not built. Today each game writes its own schema for a hand or a tracker, and a program on the bridge can send
+but not receive.
+
+**Ready-made definitions**, as one shared Luau module, so that a game, a recording, a program and later an XR
+runtime agree on the names. All fit the limit of 32 values:
+
+| Definition | Values | Fed by |
+|---|---|---|
+| `TrackedHand`, one for each hand | 26 joint poses, tracked, pinch, grip | MediaPipe, the emulator, OpenXR hands |
+| `BodyTrackers`, one for a person | 17 poses, one for each tracker role | OSC trackers such as SlimeVR, the emulator, OpenXR trackers |
+| `Gaze`, one for a person | a pose, and whether it is good enough to aim by | the emulator, OpenXR eye gaze |
+
+A full set for one person is four devices of the 32. The [VR plan](vr-system.md#named-devices) has the roles, the
+formats and the order of work. A MediaPipe hand has 21 landmarks and no wrist position in the room: joints it does
+not have stay at their default and say so by their validity.
+
+**Outputs over the bridge.** A program may offer an output in its hello and then gets lines that say what to play.
+Suits such as OWO need this, since their SDK does not run everywhere we do. The hello of today refuses a member it
+does not know, so this is feed version 2, and version 1 keeps working. A script still cannot claim an output. The
+effects, limits and stops are in the [body haptics plan](body-haptics.md).
+
 ## Useful extensions and validation
 
 Include these with the first device slice: status reason and last-data age,
