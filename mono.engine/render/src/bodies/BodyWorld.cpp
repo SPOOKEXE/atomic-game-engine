@@ -6,6 +6,7 @@
 #include "raytrace/RayScene.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/physics/Shapes.hpp>
@@ -322,6 +323,7 @@ namespace engine::render {
 
 		if (obstacles.Revision != Revision) {
 			Revision = obstacles.Revision;
+			ENGINE_DELTA("render.bodies.world.match");
 			std::vector<ecs::Entity> sources;
 			if (Sources != nullptr) sources = *Sources;
 			bool renamed = Sources == nullptr;

@@ -4,6 +4,7 @@
 #include "diagnostics/SubmissionTimings.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 
@@ -108,6 +109,7 @@ namespace engine::render {
 
 	bool ScatterShapes::Bake(RendererAccess::Impl &state, const Ask &ask, const Entry &entry) {
 		ENGINE_PROFILE_CAT("bake scattered pieces", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.scatter.shapes.bake");
 		if (Pipeline == nullptr)
 			Pipeline = state.LoadComputePipeline("scatter-shapes.comp", 2, 0, 1, 0, 8, 8, 1);
 		SDL_GPUCommandBuffer *const command =

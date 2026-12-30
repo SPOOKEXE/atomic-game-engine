@@ -6,6 +6,7 @@
 #include "resources/GpuHeap.hpp"
 #include "resources/PackedMeshDescriptor.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 
@@ -162,6 +163,7 @@ namespace engine::render {
 
 	bool ScatterPoints::Run(RendererAccess::Impl &state, const Ask &ask, Entry &entry, uint32_t points) {
 		ENGINE_PROFILE_CAT("find scattered pieces", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.scatter.points.find");
 		SDL_GPUComputePipeline *&pipeline = Pipelines[ask.Mesh.Packed ? 1 : 0];
 		if (pipeline == nullptr)
 			pipeline = ask.Mesh.Packed

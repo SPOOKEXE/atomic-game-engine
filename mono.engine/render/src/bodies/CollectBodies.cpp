@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -156,6 +157,7 @@ namespace engine::render {
 		if (time.Tick == obstacles.Tick && changes == obstacles.Changes && signature == obstacles.Regions)
 			return;
 
+		ENGINE_DELTA("render.bodies.obstacles.collect");
 		const scene::ColliderShapes baked(store);
 		const scene::SurfaceTable *const surfaces = store.Resource<scene::SurfaceTable>();
 		std::vector<GpuBodyObstacles::Held> kept;

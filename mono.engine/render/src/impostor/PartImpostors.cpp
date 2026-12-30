@@ -11,6 +11,7 @@
 #include "presentation/InstancePacking.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Frustum.hpp>
@@ -284,6 +285,7 @@ namespace engine::render {
 			Shown.push_back({index, fade});
 			ShownLooks.push_back(which);
 		}
+		ENGINE_DELTA_ROWS("render.impostors.parts.choose", head, Shown.size());
 		if (kept != head) {
 			std::copy(
 				order.begin() + std::ptrdiff_t(head), order.end(), order.begin() + std::ptrdiff_t(kept)
@@ -336,6 +338,7 @@ namespace engine::render {
 			Candidates.Count = rows.size();
 			Candidates.Promise = promise;
 			Candidates.Everywhere = everywhere;
+			ENGINE_DELTA("render.impostors.candidates.list");
 			for (uint32_t index = 0; index < rows.size(); ++index) {
 				const scene::DrawInstance &row = rows[index];
 				if ((everywhere ? row.LodImpostorDistance >= 0.0f : scene::MayEndInImpostor(row)) &&
@@ -344,6 +347,7 @@ namespace engine::render {
 			}
 		}
 		if (Candidates.Rows.empty() || !Load(state) || Picture == nullptr) return;
+		ENGINE_DELTA("render.impostors.pictures.choose");
 		std::vector<ShadowRow> shown;
 		for (uint32_t picture = 0; picture < looks.size(); ++picture) {
 			const PartPictureLook &look = looks[picture];

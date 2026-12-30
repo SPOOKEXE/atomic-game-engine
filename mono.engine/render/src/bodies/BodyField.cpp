@@ -5,6 +5,7 @@
 #include "presentation/InstancePacking.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -812,6 +813,7 @@ namespace engine::render {
 		SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(state.Device);
 		if (command == nullptr) return false;
 		SubmissionRange timing(state.Device, command, "gpu device bodies");
+		ENGINE_DELTA("render.bodies.fields.step");
 		if (ShapesDirty) UploadShapes(state, command);
 		if (!Waking.empty()) UploadWakes(state, command);
 		Recording recording{command, kernels, {}};

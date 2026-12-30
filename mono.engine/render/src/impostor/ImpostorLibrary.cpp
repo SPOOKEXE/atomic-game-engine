@@ -7,6 +7,7 @@
 #include "presentation/GpuCommandIdentity.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -939,6 +940,7 @@ namespace engine::render {
 			Ledger.Stick();
 			return;
 		}
+		ENGINE_DELTA("render.impostors.atlas.draw");
 		Recorded = GpuCommandIdentity(command);
 		Drawn = 0;
 		bool done = true;

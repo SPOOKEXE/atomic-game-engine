@@ -6,6 +6,7 @@
 #include "diagnostics/SubmissionTimings.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/bodies/GpuCasts.hpp>
@@ -133,6 +134,7 @@ namespace engine::render {
 			!LoadBodyKernels(state, device))
 			return {};
 		ENGINE_PROFILE_CAT("device body casts", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.bodies.casts.queue");
 
 		BodyDevice::CastBatch batch;
 		batch.Asked.assign(casts.begin(), casts.end());

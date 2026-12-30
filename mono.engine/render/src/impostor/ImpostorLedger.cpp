@@ -2,6 +2,7 @@
 
 #include "ContentHash.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 
 #include <algorithm>
@@ -192,6 +193,7 @@ namespace engine::render {
 		if (Unread.empty() || ReadAt == Frame) return;
 		ReadAt = Frame;
 		ENGINE_PROFILE_CAT("read impostor meshes", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.impostors.meshes.read");
 		std::ranges::stable_sort(Unread, std::greater{}, &Reading::Worth);
 		size_t most = IMPOSTOR_FRAME_VERTICES;
 		for (const Reading &reading : Unread) {
