@@ -28,6 +28,9 @@ publishes, so this module cannot be `client`.
 - A nonzero revision passed to `CullAndBound` or `RunEntityNode` promises that the same
   span holds the same rows as when it last had that revision. `RowBounds` then keeps its
   boxes without reading a row, so a row edited under a promise stays where it was.
+- `RowBounds::Look` reads the kept boxes and never a row, but for one with bones: a row is hundreds
+  of bytes, and one field of it costs a trip to memory. Keep what a new test needs beside the box,
+  as `Traits` does.
 
 ## Order is authored
 

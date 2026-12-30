@@ -249,10 +249,13 @@ TEST_CASE("an eye that flies on sees what one that starts there sees", "[render]
 	};
 	const auto eyeAt = [](int step) {
 		const float way = static_cast<float>(step);
-		return core::Vector3{14.0f * way - 50.0f, 3.0f * way - 9.0f, -4.0f - way};
+		// Slower once it is before the two rows of the last steps.
+		const float along = 14.0f * std::min(way, 8.0f) + 2.0f * std::max(way - 8.0f, 0.0f);
+		return core::Vector3{along - 50.0f, 3.0f * std::min(way, 5.0f) - 9.0f, -4.0f - way};
 	};
 
 	uint64_t revision = 1;
+	std::vector<scene::DrawInstance> passedOn;
 	const auto course = [&](bool afresh) {
 		std::vector<std::pair<std::vector<std::byte>, uint32_t>> shots;
 		for (int step = 0; step < 12; step++) {
@@ -262,41 +265,43 @@ TEST_CASE("an eye that flies on sees what one that starts there sees", "[render]
 			const bool changed = step >= 4;
 			wall[6'002].SpecularFactor = changed ? 0.9f : 0.5f;
 			wall[6'006].Transparency = changed ? 0.3f : 0.0f;
-			const bool special = step == 8 || step == 9;
 			for (const size_t row : {levelled, boned}) {
-				wall[row].Frame.Position = {row == boned ? 80.0f : 68.0f, 18.0f, -24.0f};
+				wall[row].Frame.Position = {row == boned ? 69.0f : 62.0f, 8.0f, -24.0f};
 				wall[row].HalfExtent = {2.5f, 2.5f, 2.5f};
 				wall[row].Transparency = 0.0f;
 			}
-			wall[levelled].LodStrategyMode =
-				special ? scene::LodStrategy::Authored : scene::LodStrategy::None;
-			wall[levelled].LodLevels = special ? 2 : 0;
-			wall[levelled].LodMeshes[0] = special ? LATE : core::Name{};
-			wall[levelled].LodMinimumDistances[0] = special ? 1.0f : 0.0f;
+			// The levels go from one row to the other, and then both have none.
+			for (const auto &[row, when] : {std::pair{levelled, 8}, std::pair{boned, 9}}) {
+				const bool levels = step == when;
+				wall[row].LodStrategyMode = levels ? scene::LodStrategy::Authored : scene::LodStrategy::None;
+				wall[row].LodLevels = levels ? 2 : 0;
+				wall[row].LodMeshes[0] = levels ? LATE : core::Name{};
+				wall[row].LodMinimumDistances[0] = levels ? 1.0f : 0.0f;
+			}
 			wall[boned].Mesh = BENT;
-			wall[boned].SkinCount = special ? 1 : 0;
-			if (step == 0 || step == 4 || step == 8 || step == 10) ++revision;
+			wall[boned].SkinCount = step == 8 || step == 9 ? 1 : 0;
+			if (step == 0 || step == 4 || step >= 8) ++revision;
+			if (step == 9) passedOn = wall;
 			shots.push_back(shoot(wall, revision, eyeAt(step)));
 		}
 		return shots;
 	};
 	const auto flown = course(false);
 	const auto fresh = course(true);
-	size_t different = 0;
 	for (size_t at = 0; at < flown.size(); at++) {
 		INFO("step " << at);
 		CHECK(flown[at].first == fresh[at].first);
 		CHECK(flown[at].second == fresh[at].second);
-		if (at > 0) different += flown[at].first != flown[at - 1].first ? 1 : 0;
+		if (at == 0) continue;
+		// Pictures that never change would agree about nothing.
+		CHECK(flown[at].first != flown[at - 1].first);
 	}
-	CHECK(different == flown.size() - 1);
 
-	// Once nothing has levels or bones any more, nothing of them is left: a renderer that never
-	// drew such a list draws the same.
+	// Nothing is left of the levels and bones a list had before: a renderer that never drew
+	// such a list draws the same.
 	render::test::FixtureDevice clean;
 	clean.Initialise();
 	prepare(clean);
-	const auto never = shootOn(clean, wall, 1, eyeAt(11));
-	CHECK(flown.back().first == never.first);
-	CHECK(flown.back().second == never.second);
+	CHECK(flown.back() == shootOn(clean, wall, 1, eyeAt(11)));
+	CHECK(flown[9] == shootOn(clean, passedOn, 2, eyeAt(9)));
 }

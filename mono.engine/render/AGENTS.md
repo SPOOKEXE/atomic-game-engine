@@ -133,6 +133,10 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 - `SlotPicks` lists the slots that were picked, in order, and `DrawSlots` jumps from one to the
   next. Do not give it a value for each slot of the scene: a hundred thousand of them were
   written and walked for four sun maps of a few hundred things.
+- What stands in a flight is neither written nor compared again. Code that writes the scene range of
+  `InstanceIndices` moves `SceneIndexStamp`, or the device keeps the old rows there. Code that puts
+  a level in `SlotLod` or a skin in `SkinOffsets` clears the `Plain` flag beside it, or the next view
+  splits its draws there and bends what has no bones.
 - `SlotRunOf` gives runs of slots that look alike one number, however far apart they are, so
   `SlotsAlikeFrom` joins a draw without reading rows. What splits a draw goes into the look.
 - The blended rows of the scene range are sorted only when a capture or a doorway draws them.
