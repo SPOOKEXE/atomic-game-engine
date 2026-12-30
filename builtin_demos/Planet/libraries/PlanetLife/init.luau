@@ -119,6 +119,10 @@ type Drawn = {
 	Free: { number },
 	Used: number,
 	Shown: boolean,
+	-- Whether a point changed since they were last sent, its number among the groups, and when one of its herds was near.
+	Changed: boolean,
+	Order: number,
+	Near: number,
 }
 
 type Stock = {
@@ -263,7 +267,7 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 			buffer.writeu32(points, slot * POINT + 40, HIDDEN)
 			table.insert(free, slot)
 		end
-		local made: Drawn = { Group = group, Meshes = 0, Points = points, Free = free, Used = 0, Shown = false }
+		local made: Drawn = { Group = group, Meshes = 0, Points = points, Free = free, Used = 0, Shown = false, Changed = true, Order = #drawns + 1, Near = 0 }
 		table.insert(drawns, made)
 		return made
 	end
@@ -318,6 +322,7 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 			buffer.writeu32(drawn.Points, one.Slot * POINT + 40, HIDDEN)
 			table.insert(drawn.Free, one.Slot)
 			drawn.Used -= 1
+			drawn.Changed = true
 			one.Slot = -1
 		end
 	end
@@ -334,6 +339,7 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 			one.Slot = free
 			drawn.Used += 1
 		end
+		drawn.Changed = true
 		local c, s = herd.Cos, herd.Sin
 		local x, z = one.PX, one.PZ
 		local offset = one.Slot * POINT
@@ -553,6 +559,7 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 	end
 
 	local ticks, sorted = 0, 0
+	local lastFrame = CFrame.identity
 	local function nearer(a: Herds.Herd, b: Herds.Herd): boolean
 		return a.Far < b.Far
 	end
@@ -603,7 +610,13 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 			herd.Owed += delta
 			local out = herd.Far - species.Spread - species.Roam * 0.5
 			local every = if out < 45 then 1 elseif out < 110 then 2 else 4
-			if every > 1 and delta > 0 and herd.Shown > 0 and (ticks + herd.Home.Seed) % every ~= 0 then
+			local drawn = stock.Drawn
+			if every == 1 then
+				drawn.Near = ticks
+			end
+			-- To send a group costs more than to move a herd: with nothing near in it, all its herds move in the same frame.
+			local turn = if drawn.Near >= ticks - 1 then herd.Home.Seed else drawn.Order
+			if every > 1 and delta > 0 and herd.Shown > 0 and (ticks + turn) % every ~= 0 then
 				count += herd.Shown
 				groups += 1
 				continue
@@ -655,10 +668,16 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 		life.Count, life.Groups = count, groups
 
 		local frame = CFrame.fromMatrix(middle, right, up, back)
+		-- The world's origin follows the eye, and the points' frame with it.
+		local moved = frame ~= lastFrame
+		lastFrame = frame
 		for _, drawn in drawns do
 			if drawn.Used > 0 then
-				drawn.Group.CFrame = frame
-				drawn.Group:SetPoints(drawn.Points)
+				if drawn.Changed or moved then
+					drawn.Changed = false
+					drawn.Group.CFrame = frame
+					drawn.Group:SetPoints(drawn.Points)
+				end
 				if not drawn.Shown then
 					drawn.Group.Enabled, drawn.Shown = true, true
 				end
