@@ -1464,8 +1464,10 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	// simulation, and playing effects fire their events between the scripts and the emitters. Named
 	// input actions are sampled before all of it, and once more before the frame's scripts. Vegetation
 	// takes up finished chunks and asks for the ones that came near. Falls and waves on rock throw their
-	// spray before the emitters are read. The taps of a pad are let go after the scripts heard them.
-	REQUIRE(timings.size() == 77);
+	// spray before the emitters are read. The taps of a pad are let go after the scripts heard them. Plants
+	// are trodden down by what stands on them. Which gravity controller has which body is settled before
+	// anything asks what pulls it, and sleepers whose pull turned are woken before the simulation.
+	REQUIRE(timings.size() == 80);
 	const auto hasTiming = [&timings](const std::string_view name) {
 		return std::ranges::any_of(timings, [name](const auto &timing) { return timing.Name == name; });
 	};
@@ -1488,6 +1490,9 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	CHECK(hasTiming("scene.terrain"));
 	CHECK(hasTiming("step-decals"));
 	CHECK(hasTiming("vegetation.stream"));
+	CHECK(hasTiming("vegetation.trample"));
+	CHECK(hasTiming("scene.gravity-controllers"));
+	CHECK(hasTiming("physics.turned-gravity"));
 	for (const auto name :
 		 {"wormhole.frames",
 		  "wormhole.ride",
