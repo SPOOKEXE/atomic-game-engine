@@ -1,4 +1,5 @@
 #include <engine/core/Clock.hpp>
+#include <engine/core/CoreWait.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -347,6 +348,76 @@ TEST_CASE("the time of dropped scopes stays with the span they opened in", "[fra
 	{ ENGINE_PROFILE("clean"); }
 	FrameGraph::EndFrame();
 	CHECK(FrameGraph::Spans().front().DroppedMilliseconds == 0.0f);
+}
+
+TEST_CASE("a scope that lost its core says for how long", "[framegraph]") {
+	using engine::core::CORE_WAIT_SPAN;
+	Collecting collecting;
+	struct Recorded {
+		Recorded() {
+			engine::core::SetCoreWaitsRecorded(true);
+		}
+		~Recorded() {
+			engine::core::SetCoreWaitsRecorded(false);
+		}
+	} recorded;
+
+	// Twice as many busy threads as cores, so every one of them has to wait.
+	std::atomic<bool> stop{false};
+	std::vector<std::thread> others;
+	for (unsigned index = 0; index < std::max(std::thread::hardware_concurrency(), 1u) * 2; index++)
+		others.emplace_back([&stop] {
+			while (!stop.load(std::memory_order_relaxed)) {}
+		});
+	size_t waits = 0;
+	for (int frame = 0; frame < 200 && waits < 3; frame++) {
+		FrameGraph::BeginFrame();
+		{
+			ENGINE_PROFILE("work");
+			BurnMilliseconds(5.0);
+			{ ENGINE_PROFILE("short"); }
+			FrameGraph::Report("reported", ProfileCategory::Render, 1.0f);
+			FrameGraph::RecordNamed("call", {}, ProfileCategory::Script, 0.01f);
+		}
+		FrameGraph::EndFrame();
+		const auto &spans = FrameGraph::Spans();
+		for (size_t index = 0; index < spans.size(); index++) {
+			if (spans[index].Name != CORE_WAIT_SPAN) continue;
+			waits++;
+			const auto &wait = spans[index];
+			// Under the scope that did the work, and never under a time told by others.
+			REQUIRE(wait.Parent < index);
+			const auto &work = spans[wait.Parent];
+			CHECK(work.Name == "work");
+			CHECK(wait.Depth == work.Depth + 1);
+			CHECK(wait.Category == ProfileCategory::Idle);
+			// Inside it, and out of what it cost.
+			CHECK(wait.Milliseconds > 0.0f);
+			CHECK(wait.StartMilliseconds >= work.StartMilliseconds);
+			CHECK(
+				wait.StartMilliseconds + wait.Milliseconds <=
+				work.StartMilliseconds + work.Milliseconds + 0.001f
+			);
+			CHECK(work.IdleMilliseconds == wait.Milliseconds);
+			CHECK(work.SelfMilliseconds <= work.Milliseconds - wait.Milliseconds + 0.001f);
+		}
+	}
+	stop = true;
+	for (std::thread &other : others)
+		other.join();
+	if (engine::core::CoreWaitNanoseconds() == 0)
+		SKIP("this system does not say how long a thread waited for a core");
+	CHECK(waits > 0);
+
+	// Off, a frame holds its scopes and nothing else.
+	engine::core::SetCoreWaitsRecorded(false);
+	FrameGraph::BeginFrame();
+	{
+		ENGINE_PROFILE("work");
+		BurnMilliseconds(1.0);
+	}
+	FrameGraph::EndFrame();
+	CHECK(FrameGraph::Spans().size() == 1);
 }
 
 TEST_CASE("a worker's spans too deep to join leave their time with the last that did", "[framegraph]") {

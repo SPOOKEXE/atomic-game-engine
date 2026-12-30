@@ -61,6 +61,11 @@ and the server all keep the last ten frames and read them four ways:
   `FrameGraph::MAXIMUM_DEPTH` or `MAXIMUM_SPANS` leaves its time in the parent's
   `DroppedMilliseconds`, which Studio draws as `dropped spans`, apart from
   `unaccounted`. A scope refused on another thread is counted and costs no time.
+- `waiting for a core` is time in which the thread was ready and every core was busy
+  with something else, often a build or another run. It is `Idle` and no work of the
+  scope around it. Linux alone says so: `FrameGraph` asks in each scope of a quarter of
+  a millisecond or more once a program called `SetCoreWaitsRecorded`, as Studio and the
+  client do. Without it, a long block in another place each frame is the same thing.
 - Read a flame graph as a time-ordered hierarchy, not as a ranked bar chart.
   Use the retained history, an event-scheduler rule or a written snapshot for
   intermittent spikes. An interval average is useful for steady cost and can

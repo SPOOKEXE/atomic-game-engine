@@ -4,6 +4,7 @@
 #include "ProfilerFlame.hpp"
 #include "TimelineBar.hpp"
 
+#include <engine/core/CoreWait.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>
@@ -477,6 +478,10 @@ TEST_CASE("the profilers keep reported work and its ancestors", "[studio][diagno
 		CHECK(
 			DescribeDiagnosticSpan("unaccounted", engine::core::ProfileCategory::Engine, false)
 				.find("not covered") != std::string_view::npos
+		);
+		CHECK(
+			DescribeDiagnosticSpan(engine::core::CORE_WAIT_SPAN, engine::core::ProfileCategory::Idle, false)
+				.find("every core was busy") != std::string_view::npos
 		);
 		// A pass on the GPU is no CPU work.
 		for (const std::string_view pass : {"gpu foliage", "gpu frame", "unaccounted"}) {

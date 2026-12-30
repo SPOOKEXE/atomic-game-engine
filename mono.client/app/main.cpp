@@ -8,6 +8,7 @@
 #include <engine/control/Server.hpp>
 #include <engine/core/Arguments.hpp>
 #include <engine/core/Config.hpp>
+#include <engine/core/CoreWait.hpp>
 #include <engine/core/DriverShaders.hpp>
 #include <engine/core/Flags.hpp>
 #include <engine/core/FrameGraph.hpp>
@@ -781,6 +782,8 @@ int main(int argc, char **argv) {
 	// The profiler's sums and averages run beside the frame, not in it. A
 	// benchmark reads each frame back as it ends, so it keeps them inline.
 	engine::core::FrameGraph::SetBackgroundAnalysis(!arguments.Has("benchmark-report"));
+	// A machine at work takes the core from the frame now and then. The graph says so.
+	engine::core::SetCoreWaitsRecorded(true);
 	const int runResult = client.Run();
 	engine::core::FrameGraph::SetBackgroundAnalysis(false);
 	if (frameChannel) {

@@ -25,6 +25,7 @@
 
 #include <engine/assets/LocalStore.hpp>
 #include <engine/core/Clock.hpp>
+#include <engine/core/CoreWait.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/GpuTraffic.hpp>
@@ -207,6 +208,10 @@ namespace studio {
 		if (name == DROPPED_SPAN) {
 			return "Time in scopes that opened inside this parent and were not recorded: too deep, or past "
 				   "the span buffer.";
+		}
+		if (name == engine::core::CORE_WAIT_SPAN) {
+			return "This thread was ready and every core was busy with other threads or programs. It is no "
+				   "work of the scope around it, and in the next frame it may be in another one.";
 		}
 		if (name == HELPER_SPAN) {
 			return "What the other threads that ran this parallel loop spent on it, added up. The bar "

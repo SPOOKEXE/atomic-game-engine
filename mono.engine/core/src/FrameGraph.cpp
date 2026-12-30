@@ -1,4 +1,5 @@
 #include <engine/core/Clock.hpp>
+#include <engine/core/CoreWait.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/FrameWindow.hpp>
 #include <engine/core/HeapProfile.hpp>
@@ -44,6 +45,10 @@ namespace engine::core {
 		// for none, and at which depth. Everything under it is dropped as well.
 		uint64_t DroppedSince = 0;
 		uint32_t DroppedDepth = 0;
+
+		// The `CORE_WAIT_SPAN`s, and what the thread had waited when it was last asked.
+		std::vector<size_t> CoreWaits;
+		uint64_t CoreWaitSeen = 0;
 
 		// Names copied for spans whose text does not outlive the call. A
 		// deque because a span keeps a view into the string and a vector
@@ -281,6 +286,7 @@ namespace engine::core {
 			record.FoldTargets.clear();
 			record.Depth = 0;
 			record.DroppedSince = 0;
+			record.CoreWaits.clear();
 			record.NameCount = 0;
 			record.Counts.clear();
 			record.OwnerDropped = 0;
@@ -325,6 +331,50 @@ namespace engine::core {
 				return nullptr;
 			}
 			return state->Building.get();
+		}
+
+		std::atomic<bool> coreWaitsRecorded{false};
+
+		// Shorter scopes do not ask, which costs a system call. What they waited goes to
+		// the next longer one that closes around or after them.
+		constexpr float CORE_WAIT_SCOPE_MILLISECONDS = 0.25f;
+		// Less is the scheduler at work and explains nothing.
+		constexpr float CORE_WAIT_MILLISECONDS = 0.1f;
+
+		// Adds what the thread waited for a core below the scope that just closed. The
+		// innermost long scope closes first, so it gets the wait and not its parents.
+		void NoteCoreWait(FrameRecord &record, size_t index) {
+			const FrameSpan &scope = record.Spans[index];
+			if (scope.Milliseconds < CORE_WAIT_SCOPE_MILLISECONDS || tracing != nullptr ||
+				!coreWaitsRecorded.load(std::memory_order_relaxed))
+				return;
+			const uint64_t waited = CoreWaitNanoseconds();
+			const float milliseconds =
+				std::min(MillisecondsBetween(record.CoreWaitSeen, waited), scope.Milliseconds);
+			record.CoreWaitSeen = waited;
+			// A scope that waits on purpose is named for it already.
+			if (milliseconds < CORE_WAIT_MILLISECONDS || scope.Category == ProfileCategory::Idle ||
+				scope.Depth + 1 >= FrameGraph::MAXIMUM_DEPTH ||
+				record.Spans.size() >= FrameGraph::MAXIMUM_SPANS)
+				return;
+			const FrameSpan wait{
+				.Name = CORE_WAIT_SPAN,
+				.Depth = scope.Depth + 1,
+				.Parent = static_cast<uint32_t>(index),
+				.StartMilliseconds = scope.StartMilliseconds,
+				.Milliseconds = milliseconds,
+				.Category = ProfileCategory::Idle,
+				.Owner = scope.Owner,
+			};
+			record.CoreWaits.push_back(record.Spans.size());
+			record.Spans.push_back(wait);
+		}
+
+		// Takes that back for a span whose duration somebody else measured.
+		void ForgetCoreWait(FrameRecord &record, size_t index) {
+			if (record.CoreWaits.empty() || record.Spans[record.CoreWaits.back()].Parent != index) return;
+			record.Spans.pop_back();
+			record.CoreWaits.pop_back();
 		}
 
 		// Whether a child's time is part of its parent's. A reported child ran
@@ -756,6 +806,10 @@ namespace engine::core {
 		return record->Open.empty() ? ProfileCategory::Engine : record->Spans[record->Open.back()].Category;
 	}
 
+	void SetCoreWaitsRecorded(bool recorded) {
+		coreWaitsRecorded.store(recorded, std::memory_order_relaxed);
+	}
+
 	void FrameGraph::BeginFrame() {
 		auto &state = Get();
 		if (!state.Enabled.load(std::memory_order_relaxed)) {
@@ -788,6 +842,7 @@ namespace engine::core {
 		// frame with three spans in it.
 		state.OffThreadDroppedThisFrame.store(0, std::memory_order_relaxed);
 		state.Owner.store(std::this_thread::get_id(), std::memory_order_relaxed);
+		if (coreWaitsRecorded.load(std::memory_order_relaxed)) record.CoreWaitSeen = CoreWaitNanoseconds();
 		record.StartNanoseconds = Clock::Nanoseconds();
 		state.Recording.store(true, std::memory_order_relaxed);
 	}
@@ -1036,6 +1091,33 @@ namespace engine::core {
 	}
 
 	namespace {
+		// The kernel says how long a scope waited for a core and not when. It is drawn in
+		// the widest stretch that no child covers, and never longer than that: a child that
+		// covers the rest was itself too short to ask.
+		void PlaceCoreWaits(FrameRecord &record) {
+			std::vector<FrameSpan> &spans = record.Spans;
+			for (const size_t index : record.CoreWaits) {
+				FrameSpan &wait = spans[index];
+				const FrameSpan &scope = spans[wait.Parent];
+				float covered = scope.StartMilliseconds;
+				float start = covered;
+				float widest = 0.0f;
+				const auto stretch = [&](float until) {
+					if (until - covered <= widest) return;
+					widest = until - covered;
+					start = covered;
+				};
+				for (size_t child = wait.Parent + 1; child < index; child++) {
+					if (spans[child].Parent != wait.Parent || !CountsInParent(spans[child], scope)) continue;
+					stretch(spans[child].StartMilliseconds);
+					covered = std::max(covered, spans[child].StartMilliseconds + spans[child].Milliseconds);
+				}
+				stretch(scope.StartMilliseconds + scope.Milliseconds);
+				wait.StartMilliseconds = start;
+				wait.Milliseconds = std::min(wait.Milliseconds, widest);
+			}
+		}
+
 		// Fills in everything a frame's spans imply: where reported work is
 		// placed, self and idle time, the category and owner totals. Reads no
 		// shared state, so it needs no lock.
@@ -1043,6 +1125,7 @@ namespace engine::core {
 			std::vector<FrameSpan> &spans = record.Spans;
 			const float total = MillisecondsBetween(record.StartNanoseconds, record.EndNanoseconds);
 			record.Milliseconds = total;
+			PlaceCoreWaits(record);
 
 			// Reported worker spans are reconstructed after their join, so place them
 			// after the preceding direct child in the logical CPU tree. Device samples
@@ -1710,6 +1793,7 @@ namespace engine::core {
 		span.Milliseconds =
 			MillisecondsBetween(record->StartNanoseconds, Clock::Nanoseconds()) - span.StartMilliseconds;
 		record->Open.pop_back();
+		NoteCoreWait(*record, index);
 	}
 
 	FrameGraph::Scope::Scope(std::string_view name, ProfileCategory category, ProfileOwner owner) {
@@ -1754,6 +1838,7 @@ namespace engine::core {
 			return;
 		}
 		if (FrameRecord *record = Recorder()) {
+			ForgetCoreWait(*record, Index);
 			FrameSpan &span = record->Spans[Index];
 			span.Milliseconds = Milliseconds;
 			span.Reported = true;
@@ -1794,6 +1879,7 @@ namespace engine::core {
 		// the number worth showing is the one the producer reported.
 		const size_t index = Push(name.empty() ? fallback : Intern(*record, name), category, owner);
 		Pop(index);
+		ForgetCoreWait(*record, index);
 		FrameSpan &span = record->Spans[index];
 		span.Milliseconds = milliseconds;
 		span.Reported = true;
@@ -1844,6 +1930,7 @@ namespace engine::core {
 
 		const size_t index = Push(name.empty() ? fallback : Intern(record, name), category, owner);
 		Pop(index);
+		ForgetCoreWait(record, index);
 		if (folding) {
 			record.FoldTargets.push_back(index);
 		}
