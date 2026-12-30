@@ -1,0 +1,48 @@
+#pragma once
+
+// The rivers of a round body near one place, laid out as those of flat water, for whoever draws
+// them: the water at a place itself is `RoundWater::At`.
+//
+// A place on such water is told by metres along the ground from the middle of the window, over X
+// and Z, and by its height over the zero height of the body. So a river falls there as much as it
+// does on the ball, and `RiverChannels` cuts it as it cuts any other.
+//
+// @tier L9 · shared
+
+#include <engine/scene/planets/Planets.hpp>
+#include <engine/water/RiverChannels.hpp>
+#include <engine/water/RoundWater.hpp>
+
+#include <array>
+#include <memory>
+
+namespace engine::water {
+	struct RiverWindow {
+		// The way out through its middle, and what its X and Z go along there.
+		//@{
+		scene::PlanetPlace Up{0.0, 1.0, 0.0};
+		scene::PlanetPlace AxisX{1.0, 0.0, 0.0}, AxisZ{0.0, 0.0, 1.0};
+		//@}
+		double Radius = 1.0;
+		// Metres from the middle that every river is known to.
+		double Reach = 0.0;
+		// Null where none runs.
+		std::shared_ptr<const RiverChannels> Channels;
+
+		// Metres over X and Z along the ground to a place, and the way back.
+		//@{
+		[[nodiscard]] std::array<double, 2> To(const scene::PlanetPlace &way) const;
+		[[nodiscard]] scene::PlanetPlace WayAt(double x, double z) const;
+		//@}
+	};
+
+	// Lays out the rivers within `reach` metres of a place. Where one runs through still water it is
+	// left out, and it goes under that a little way in.
+	//
+	// It asks every river of the ball and takes some milliseconds: a task for a worker.
+	//
+	// @param reach At most a tenth of the radius counts.
+	// @threadsafe
+	[[nodiscard]] RiverWindow
+	LayRivers(const RoundWater::Ball &ball, const scene::PlanetPlace &up, double reach);
+}
