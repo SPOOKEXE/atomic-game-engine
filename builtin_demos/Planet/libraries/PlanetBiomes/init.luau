@@ -26,18 +26,8 @@ PlanetBiomes.Places = {
 	{ Name = "Waterfall", Latitude = 5.94644, Longitude = -11.77404, Heading = 144 },
 } :: { Place }
 
--- Behind the last trees the ground carries their tops: shading in the colour of the wood, out to the horizon and seen
--- from space. Each row ends where its forests do, so open meadows stay meadows. The ground's own rows end before these.
-local FAR_WOODS = {
-	{ Index = 13, Name = "Far leaf woods", Color = Color3.new(0.107, 0.168, 0.031),
-		Rules = { MinimumTemperature = 7, TemperatureBlend = 3, MinimumMoisture = 0.48, MoistureBlend = 0.07 } },
-	{ Index = 14, Name = "Far needle woods", Color = Color3.new(0.082, 0.128, 0.031),
-		Rules = { MinimumTemperature = -2, MaximumTemperature = 5.5, TemperatureBlend = 2.5, MinimumMoisture = 0.37, MoistureBlend = 0.05 } },
-	{ Index = 15, Name = "Far rain woods", Color = Color3.new(0.028, 0.06, 0.021),
-		Rules = { MinimumTemperature = 8, MaximumTemperature = 18, TemperatureBlend = 2.5, MinimumMoisture = 0.82, MoistureBlend = 0.08 } },
-}
-
--- Plants the whole planet: one layer that grows every biome where the climate has it, and the woods past its last tree.
+-- Plants the whole planet: one layer that grows every biome where the climate has it. The engine draws
+-- the woods past its last tree.
 -- `invented` is how much of each biome are species that this planet's `Seed` made up, and `strangeness` how far those are
 -- from what grows on Earth, both from 0 to 1.
 function PlanetBiomes.Plant(ground: Terrain, invented: number, strangeness: number): VegetationLayer
@@ -51,23 +41,6 @@ function PlanetBiomes.Plant(ground: Terrain, invented: number, strangeness: numb
 	plants.Invented = invented
 	plants.Strangeness = strangeness
 	plants.Parent = ground
-	for _, wood in FAR_WOODS do
-		local layer = Instance.new("TerrainLayer")
-		layer.Name = wood.Name
-		layer.Index = wood.Index
-		layer.Color = wood.Color
-		layer.Roughness = 1
-		-- Well before the trees end, so that the ground between two far ones is the wood's as well.
-		layer.From = 450
-		layer.CrownSize = 9
-		layer.MaximumSlope = 36
-		layer.SlopeBlend = 8
-		layer.MinimumHeight = 3
-		for property, value in wood.Rules do
-			(layer :: any)[property] = value
-		end
-		layer.Parent = ground
-	end
 	return plants
 end
 

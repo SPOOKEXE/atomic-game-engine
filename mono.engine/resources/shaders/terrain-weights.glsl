@@ -38,8 +38,14 @@ struct TerrainRule {
 // How strongly ground reflects whose material leaves nothing out: half as strongly as a part.
 const float TERRAIN_SPECULAR = 0.5;
 
+// Those of the fragment stage, unless who includes it says others.
+#ifndef TERRAIN_UNIFORM_SET
+#define TERRAIN_UNIFORM_SET 3
+#define TERRAIN_SAMPLER_SET 2
+#endif
+
 #ifdef TERRAIN_RULES
-layout(set = 3, binding = TERRAIN_RULES) uniform TerrainRules {
+layout(set = TERRAIN_UNIFORM_SET, binding = TERRAIN_RULES) uniform TerrainRules {
 	// xz: the anchor in the noise's repeat of 65536 m. y: its metres above the
 	// world's zero, or a body's zero height. w: how many layers.
 	vec4 Anchor;
@@ -231,7 +237,7 @@ float TerrainUnderTrees(vec3 at, vec3 place, float least, float width) {
 // the rest is latitude and height.
 const float TERRAIN_WAVER = 8.0; // `PLANET_PICTURE_WAVER`
 #ifdef TERRAIN_CLIMATES
-layout(set = 2, binding = TERRAIN_CLIMATES) uniform samplerCubeArray terrainClimates;
+layout(set = TERRAIN_SAMPLER_SET, binding = TERRAIN_CLIMATES) uniform samplerCubeArray terrainClimates;
 // The level of a picture for ground that goes `width` radii from pixel to pixel. A body whose own picture is the
 // smaller one, `texels` for a radius, has that in a smaller level.
 float TerrainClimateLevel(float width, float texels) {

@@ -25,6 +25,7 @@
 
 #include <engine/parallel/Tasks.hpp>
 #include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/planets/FarWoods.hpp>
 #include <engine/vegetation/Streaming.hpp>
 
 #include <array>
@@ -239,6 +240,11 @@ namespace engine::vegetation {
 			const core::Vector3 &centre, float radius, bool ground, std::vector<PlantNear> &out
 		) const;
 
+		// How its woods go on past the last tree, or null on flat ground and for a layer that ends near by.
+		const std::shared_ptr<const scene::FarWoods> &Woods() const {
+			return FarOff;
+		}
+
 		// Painted surfaces whose plants are down because they move.
 		std::span<const ecs::Entity> Moving() const {
 			return Paint.Moving();
@@ -380,6 +386,8 @@ namespace engine::vegetation {
 		};
 
 		float Reach(VegetationRole role) const;
+		// Brings `FarOff` up to the rules of now.
+		void TendWoods(VegetationRole role);
 		// @return False when the ground is cut another way than before, so that all was taken down
 		//         and nothing more is to be done in this tick.
 		bool Refit(
@@ -590,6 +598,12 @@ namespace engine::vegetation {
 		// By the region of a chunk.
 		std::map<ChunkKey, Region> Regions;
 		bool RegionsStale = false;
+		// As `Woods` gives it, and the rules and the distance it was made for.
+		//@{
+		std::shared_ptr<const scene::FarWoods> FarOff;
+		uint64_t FarOffRules = 0;
+		float FarOffFrom = 0.0f;
+		//@}
 		// Whether regions far away wait whose chunks came or went, and until which tick.
 		bool RegionsHeld = false;
 		uint64_t HeldUntil = 0;

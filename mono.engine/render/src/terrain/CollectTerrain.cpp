@@ -101,6 +101,8 @@ namespace engine::render {
 			key = LayerSignature(key, layer, view->Maps.back());
 		}
 		view->LayersKey = key == 0 ? 1 : key;
+		const auto *const woods = store.Resource<scene::FarWoodsShown>();
+		view->Woods = woods != nullptr && view->Ground.Round != nullptr ? woods->Woods : nullptr;
 		view->Rivers.reset();
 		// Those of a round body are there without anybody who speaks for them.
 		if (view->Ground.Round != nullptr) view->Rivers = scene::WaterAppearance{};

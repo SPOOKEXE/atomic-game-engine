@@ -1,0 +1,42 @@
+// The table of `scene::FarWoods`: how the woods of each climate stand.
+//
+// Include after `terrain-weights.glsl`, with TERRAIN_WOODS a uniform binding of the stage and
+// TERRAIN_WOODS_TABLE one of its samplers.
+layout(set = TERRAIN_SAMPLER_SET, binding = TERRAIN_WOODS_TABLE) uniform sampler3D terrainWoodPages;
+layout(set = TERRAIN_UNIFORM_SET, binding = TERRAIN_WOODS) uniform TerrainWoods {
+	// x: how many pixels a metre is one metre from the eye. y: metres from there at which the last
+	// tree stands, zero for no woods. z: metres at which the crowns end. w: metres the shell lies
+	// over the ground.
+	vec4 Eye;
+	// Where the pattern of the copses begins, and in w whether there is a sea.
+	vec4 Shift;
+	// The coldest of the table and one over how many degrees it has, one over its metres over the sea.
+	vec4 Table;
+} terrainWoods;
+
+const float WOOD_TALLEST = 80.0, WOOD_WIDEST = 32.0; // `scene::FarWoods`
+const vec3 WOOD_TEXELS = vec3(64.0, 32.0, 8.0);
+// The top of a giant, by the height of its wood.
+const float WOOD_GIANT = 1.25;
+
+vec4 WoodPage(vec3 at, float page) {
+	return textureLod(terrainWoodPages, vec3(at.xy, (at.z + page) / 3.0), 0.0);
+}
+
+// What nearly every tree wants of slope: 1 on land up to 25 degrees steep, 0 from 40 on.
+//
+// @param level As `TerrainLevel` gives it.
+float WoodRoots(float level) {
+	return smoothstep(0.0, 1.0, (40.0 - degrees(acos(clamp(level, -1.0, 1.0)))) / 15.0);
+}
+
+// Where in the table a place is.
+//
+// @param over Metres over the sea.
+vec3 WoodSeek(vec3 climate, float over) {
+	vec3 seek = vec3(
+		(climate.x - terrainWoods.Table.x) * terrainWoods.Table.y, climate.y,
+		terrainWoods.Shift.w > 0.5 ? over * terrainWoods.Table.z : 1.0
+	);
+	return (clamp(seek, 0.0, 1.0) * (WOOD_TEXELS - 1.0) + 0.5) / WOOD_TEXELS;
+}

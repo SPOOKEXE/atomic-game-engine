@@ -4,38 +4,36 @@
 // Both ask `WoodAt` how much of a place lies under crowns, from the table and the pattern of
 // `scene::FarWoods`, by which the trees near by stand as well.
 //
-// Include after `terrain-weights.glsl` and what gives `CoverTo` and `CoverMetres`, with
-// TERRAIN_WOODS a uniform binding of the fragment stage and TERRAIN_WOODS_TABLE one of its samplers.
-layout(set = 2, binding = TERRAIN_WOODS_TABLE) uniform sampler3D terrainWoodPages;
-layout(set = 3, binding = TERRAIN_WOODS) uniform TerrainWoods {
-	// x: how many pixels a metre is one metre from the eye. y: metres from there at which the last
-	// tree stands, zero for no woods. z: metres at which the crowns end. w: metres the shell lies
-	// over the ground.
-	vec4 Eye;
-	// Where the pattern of the copses begins, and in w whether there is a sea.
-	vec4 Shift;
-	// The coldest of the table and one over how many degrees it has, one over its metres over the sea.
-	vec4 Table;
-} terrainWoods;
+// Include after `terrain-weights.glsl` and what gives `CoverTo` and `CoverMetres`, with what
+// `terrain-woods-table.glsl` wants.
+#include "terrain-woods-table.glsl"
 
-const float WOOD_TALLEST = 80.0, WOOD_WIDEST = 32.0; // `scene::FarWoods`
-const vec3 WOOD_TEXELS = vec3(64.0, 32.0, 8.0);
 // How a crown stands in its square of the lattice: as a share of that, the least radius and how
 // much more some have. With every square taken this much of the ground is covered.
 const float CROWN_LEAST = 0.46, CROWN_MORE = 0.24, CROWN_COVERS = 0.835;
 // The top of the lowest crown and of the few that stand over the others, by the height of the wood.
-const float CROWN_TOPS = 0.82, CROWN_GIANT = 1.3;
+const float CROWN_TOPS = 0.82, CROWN_GIANT = WOOD_GIANT;
 const int CROWN_STEPS = 9;
+// How wide it is under its boughs, by its radius.
+const float CROWN_STEM = 0.3;
+// How deep the crown of a tree on open land is, by that of one in a wood.
+const float CROWN_FLAT = 0.5;
 // How wide a crown looks: its boughs reach further than its leaves close.
-const float CROWN_SHOWS = 0.62;
+const float CROWN_SHOWS = 0.62, CROWN_SHOWS_ALONE = 0.44;
 // How much of the ground whole crowns hide where boughs lie over all of it.
 const float CROWN_CLOSES = 0.53;
+// The same for a copse, which one sees from its side all round.
+const float CROWN_CLOSES_COPSE = 0.72;
+// How much of the cover of copses stands between them, tree by tree.
+const float WOOD_STRAYS = 0.25;
 // The light on the top of a crown and at its foot.
 const float CROWN_LIT = 1.75, CROWN_DARK = 1.2;
 // How bright a wood is beside an even cover of its colour, for the shade its crowns cast on each other.
 const float WOOD_SHADE = 1.0, WOOD_SHADE_CONES = 0.9;
-// Leaves let some light through, which comes out warmer.
-const vec3 WOOD_LEAVES = vec3(1.22, 1.13, 1.05);
+// Leaves let some light through, which comes out warmer. Needles do so less.
+const vec3 WOOD_LEAVES = vec3(1.22, 1.13, 1.05), WOOD_NEEDLES = vec3(1.1, 1.02, 1.15);
+// How bright a high wood is beside a low one, whose crowns stand less in each other's shade.
+const float WOOD_HIGH = 0.74;
 // The shares of `terrainWoods.Eye.y` between which the crowns grow up under the last trees.
 const float WOOD_GROWS = 0.55, WOOD_GROWN = 0.97;
 
@@ -51,12 +49,12 @@ struct WoodStand {
 	vec3 Spread;
 	// Whether it is a glade in a forest.
 	float Glade;
+	// How much of it is trees that each stand alone on open land, whose crowns are flat and full of holes.
+	float Airy;
+	// Whether it stands in copses and not in a forest.
+	float Copse;
 };
-const WoodStand WOOD_NONE = WoodStand(0.0, 0.0, 1.0, 0.0, vec3(0.0), vec3(0.0), 0.0);
-
-vec4 WoodPage(vec3 at, float page) {
-	return textureLod(terrainWoodPages, vec3(at.xy, (at.z + page) / 3.0), 0.0);
-}
+const WoodStand WOOD_NONE = WoodStand(0.0, 0.0, 1.0, 0.0, vec3(0.0), vec3(0.0), 0.0, 0.0, 0.0);
 
 // Metres from the middle of the body, too large to tell one metre from the next, and read that much smaller for a
 // noise that repeats as much later.
@@ -99,39 +97,46 @@ WoodStand WoodAt(vec3 at, float level, float width, vec3 way, float shell) {
 	if (terrainWoods.Eye.y <= 0.0) return WOOD_NONE;
 	float height = TerrainHeight(at), over = height - TERRAIN_AIR(TerrainBodyAt(at)).y;
 	bool sea = terrainWoods.Shift.w > 0.5;
-	// What nearly every tree wants of slope, and no roots in water.
-	float roots = smoothstep(0.0, 1.0, (40.0 - degrees(acos(clamp(level, -1.0, 1.0)))) / 15.0) *
-		(sea ? smoothstep(0.2, 1.0, over) : 1.0);
+	float roots = WoodRoots(level) * (sea ? smoothstep(0.2, 1.0, over) : 1.0);
 	if (roots <= 0.0) return WOOD_NONE;
-	vec3 climate = TerrainClimateAt(at, height, width);
-	vec3 seek = vec3(
-		(climate.x - terrainWoods.Table.x) * terrainWoods.Table.y, climate.y, sea ? over * terrainWoods.Table.z : 1.0
-	);
-	seek = (clamp(seek, 0.0, 1.0) * (WOOD_TEXELS - 1.0) + 0.5) / WOOD_TEXELS;
+	vec3 seek = WoodSeek(TerrainClimateAt(at, height, width), over);
 	vec4 stands = WoodPage(seek, 0.0);
 	if (stands.x < 0.004) return WOOD_NONE;
 	vec4 looks = WoodPage(seek, 1.0);
 	vec3 up = TerrainUp(at), foot = TerrainPlaceOf(at) - up * height;
 	float falls = max(-dot(way, up), 0.04);
-	if (shell > 0.0) foot += (way + up * falls) * (max(shell - 0.7 * WOOD_TALLEST * stands.w, 0.0) / falls);
-	float wooded = WoodedAt(stands.z, foot, WoodWide(at), width);
+	vec3 on = (way + up * falls) / falls, wide = WoodWide(at);
+	float tall = shell > 0.0 ? WOOD_TALLEST * stands.w : 0.0;
+	float wooded = WoodedAt(stands.z, foot + on * max(shell - 0.7 * tall, 0.0), wide, width);
+	// The front of a copse is seen down to the feet of its first trees.
+	if (tall > 0.0 && wooded < 0.9) wooded = max(wooded, WoodedAt(stands.z, foot + on * max(shell - 0.2 * tall, 0.0), wide, width));
 	WoodStand wood;
 	// Between copses the ground is that of open land already.
-	wood.Glade = min((1.0 - wooded) * 3.0, 1.0) * smoothstep(0.3, 0.7, stands.z);
-	wood.Cover = mix(stands.y, stands.x, wooded) * roots;
+	wood.Glade = min((1.0 - wooded) * 8.0, 1.0) * smoothstep(0.3, 0.7, stands.z);
+	wood.Copse = 1.0 - smoothstep(0.2, 0.5, stands.z);
+	float open = max(stands.y, stands.x * WOOD_STRAYS * wood.Copse);
+	wood.Cover = mix(open, stands.x, wooded);
+	// Trees by themselves, all over or as strays, and those of a light wood.
+	float alone = clamp((1.0 - wooded + wooded * stands.y / stands.x) * open / max(wood.Cover, 1e-3), 0.0, 1.0);
+	wood.Airy = mix(0.65 - 0.65 * smoothstep(0.3, 0.6, stands.x), 1.0 - 0.5 * smoothstep(0.15, 0.6, stands.x) * stands.y / stands.x, alone);
+	wood.Cover *= roots;
 	wood.Height = stands.w * WOOD_TALLEST;
 	wood.Width = max(looks.w * WOOD_WIDEST, 2.0);
 	vec4 kinds = WoodPage(seek, 2.0);
 	wood.Pointed = kinds.x;
 	wood.Spread = kinds.yzw;
-	wood.Colour = looks.rgb * looks.rgb * WOOD_LEAVES;
+	wood.Colour = looks.rgb * looks.rgb * mix(WOOD_LEAVES, WOOD_NEEDLES, kinds.x) *
+		mix(1.0, WOOD_HIGH, smoothstep(12.0, 27.0, wood.Height));
 	return wood;
 }
 
-// The share of the ground that crowns hide from above, whose boughs would cover `cover` of it side by side. They
-// lie over each other and let some ground through.
-float WoodClosed(float cover) {
-	return CROWN_CLOSES * (1.0 - exp(-2.3 * cover));
+// The share of the ground that crowns hide from above, whose boughs would cover `Cover` of it side by side. In a
+// wood they lie over each other and let some ground through. On open land there are as many as trees stand there.
+float WoodClosed(WoodStand wood) {
+	return mix(
+		mix(CROWN_CLOSES, CROWN_CLOSES_COPSE, wood.Copse) * (1.0 - exp(-2.3 * wood.Cover)),
+		CROWN_SHOWS_ALONE * CROWN_SHOWS_ALONE * wood.Cover, wood.Airy
+	);
 }
 
 // Groves of one kind of tree, some 200 m wide: -1 for the darkest to 1, and 0 where a pixel holds many.
@@ -153,7 +158,7 @@ float WoodCrowned(WoodStand wood, float away) {
 // what is between them.
 float WoodHides(WoodStand wood, float facing) {
 	float slant = sqrt(max(1.0 - facing * facing, 0.0)) / max(facing, 0.05);
-	return 1.0 - pow(1.0 - WoodClosed(wood.Cover), 1.0 + 0.35 * min(slant, 12.0) * wood.Height / wood.Width);
+	return 1.0 - pow(1.0 - WoodClosed(wood), 1.0 + 0.35 * min(slant, 12.0) * wood.Height / wood.Width);
 }
 
 // How bright a wood is from far above, where one looks down into the shade between its crowns. Open land is lighter.
@@ -192,29 +197,38 @@ struct WoodCrown {
 // @param from   The ground right under where the way enters the shell, metres on the tile's plane.
 // @param way    From the eye.
 // @param normal Of the ground.
+// @param bend   How the ground falls away under the way, one over the metres of its round. Over a ridge the way comes
+//               out again on the other side, and no crown stands there.
 // @param pixel  How many metres a pixel is wide.
-WoodCrown WoodCrownAlong(vec2 from, vec3 way, vec3 normal, float shell, WoodStand wood, float grown, float pixel) {
+WoodCrown WoodCrownAlong(vec2 from, vec3 way, vec3 normal, float bend, float shell, WoodStand wood, float grown, float pixel) {
 	WoodCrown found = WoodCrown(-1.0, normal, 1.0, 0.5, 1.0);
 	vec2 lean = -normal.xz / max(normal.y, 0.2);
 	float falls = dot(lean, way.xz) - way.y;
 	if (falls <= 1e-3) return found;
 	// One size of squares for a stretch of wood, and wider ones where a pixel would hold several crowns.
-	float own = wood.Width * CROWN_SHOWS / (2.0 * CROWN_LEAST + CROWN_MORE), alone = clamp(own / (pixel * 2.4), 0.0, 1.0);
+	float own = wood.Width * mix(CROWN_SHOWS, CROWN_SHOWS_ALONE, wood.Airy) / (2.0 * CROWN_LEAST + CROWN_MORE), alone = clamp(own / (pixel * 2.4), 0.0, 1.0);
 	float wide = log2(max(own, pixel * 2.4));
 	wide = clamp(floor(2.0 * wide + TerrainNoise(from, 64.0, 0.0) - 0.25) * 0.5, 1.0, 10.0);
 	// An even count of squares goes round the tile's repeat.
 	int around = 2 * int(32768.0 / exp2(wide) + 0.5);
 	float cell = 65536.0 / float(around);
-	float tall = wood.Height, deep = clamp(tall * 0.7, 1.0, cell * mix(0.9, 1.9, wood.Pointed));
+	float tall = wood.Height, deep = clamp(tall * mix(0.7, 0.8, wood.Pointed), 1.0, cell * mix(0.9, 4.5, wood.Pointed)) * mix(1.0, CROWN_FLAT, wood.Airy);
 	float stride = 1.2 * cell / max(length(way.xz), 1e-3), lowest = CROWN_TOPS * tall - deep;
 	// Of the way: from where it comes under the tops until it is past the lowest foot. One that runs level
 	// starts at the tops of most crowns, or its steps would end over them.
 	float top = min(CROWN_GIANT * tall, CROWN_TOPS * tall + float(CROWN_STEPS) * stride * falls);
-	float start = max(shell - top, 0.0) / falls, stop = (shell - max(lowest, 0.0)) / falls;
+	float flat2 = max(dot(way.xz, way.xz), 1e-6);
+	bend *= flat2;
+	float misses = falls * falls - 2.0 * bend * max(shell - top, 0.0);
+	if (misses < 0.0) return found;
+	float start = 2.0 * max(shell - top, 0.0) / (falls + sqrt(misses)), deepest = shell;
+	float leaves = falls * falls - 2.0 * bend * (shell - max(lowest, 0.0));
+	float stop = 2.0 * deepest / (falls + sqrt(max(falls * falls - 2.0 * bend * deepest, 0.0)));
 	int steps = int(min(ceil((stop - start) / stride), float(CROWN_STEPS)));
 	// One that stands for several has some of the ground between them in its colour.
-	float taken = mix(1.0, min(WoodClosed(wood.Cover) / CROWN_COVERS, 1.0), alone);
-	float nearest = 1e9;
+	float closed = WoodClosed(wood), taken = min(closed / CROWN_COVERS, 1.0);
+	taken = mix(mix(taken, 1.0, smoothstep(0.28, 0.42, closed)), taken, alone);
+	float nearest = 1e9, stout = CROWN_STEM * mix(1.0, CROWN_FLAT, wood.Airy);
 	for (int stage = 0; stage <= steps; ++stage) {
 		bool met = nearest < 1e8;
 		vec2 here = from + way.xz * min(start + stride * float(stage), stop);
@@ -235,7 +249,8 @@ WoodCrown WoodCrownAlong(vec2 from, vec3 way, vec3 normal, float shell, WoodStan
 			vec2 stem = (vec2(at) + vec2(0.5 + aside, 0.5) + (luck.xy - 0.5) * 0.7) * cell - from;
 			// How far the top lies under the start of the way.
 			float tops = luck.w > 0.95 ? CROWN_GIANT : CROWN_TOPS + 0.3 * luck.w;
-			float under = shell - dot(lean, stem) - tall * tops * risen;
+			float ahead = dot(stem, way.xz);
+			float under = shell - dot(lean, stem) - tall * tops * risen + 0.5 * bend * ahead * ahead / (flat2 * flat2);
 			// A crown is as wide as the root of `ball * d + cone * d * d`, `d` metres under its top.
 			float middle = deep * 0.6, sharp = clamp(wood.Pointed * 1.6 - 0.6 * luck.y, 0.0, 1.0);
 			float ball = radius * radius * 2.0 / middle * (1.0 - sharp);
@@ -244,6 +259,14 @@ WoodCrown WoodCrownAlong(vec2 from, vec3 way, vec3 normal, float shell, WoodStan
 			float b = -dot(way.xz, stem) + 0.5 * ball * way.y - cone * under * way.y;
 			float c = dot(stem, stem) + ball * under - cone * under * under;
 			float root = b * b - a * c;
+			// The stem and what grows round it, or one would see the sky under the crowns of a ridge.
+			float beside = ahead / flat2, foot = -beside * way.y - under;
+			vec2 off = beside * way.xz - stem;
+			if (beside > 0.0 && beside < nearest && foot > 0.5 * deep && foot < tall * tops * risen &&
+				dot(off, off) < stout * stout * radius * radius) {
+				nearest = beside;
+				found = WoodCrown(beside, normalize(vec3(off.x, 0.0, off.y) - 0.5 * way), 1.0, luck.x, alone);
+			}
 			if (root <= 0.0) continue;
 			root = sqrt(root);
 			float one = (-b - root) / a, two = (-b + root) / a;
@@ -252,7 +275,7 @@ WoodCrown WoodCrownAlong(vec2 from, vec3 way, vec3 normal, float shell, WoodStan
 				if (along <= 0.0 || down <= 0.0 || down >= deep) continue;
 				if (along < nearest) {
 					nearest = along;
-					vec2 off = along * way.xz - stem;
+					off = along * way.xz - stem;
 					found = WoodCrown(along, normalize(vec3(off.x, 0.5 * ball + cone * down, off.y)), down / deep, luck.x, alone);
 				}
 				break;
@@ -261,7 +284,7 @@ WoodCrown WoodCrownAlong(vec2 from, vec3 way, vec3 normal, float shell, WoodStan
 		if (met) return found;
 	}
 	// Still over the feet of the crowns, so what is seen is some crown further on.
-	if (found.Along < 0.0 && start + stride * float(steps) < stop * 0.98 && taken * grown > 0.5)
+	if (found.Along < 0.0 && leaves > 0.0 && start + stride * float(steps) < stop * 0.98 && taken * grown > 0.5)
 		found = WoodCrown(start + stride * float(steps), normalize(normal - 0.6 * way), 0.3, 0.5, alone);
 	return found;
 }
@@ -276,7 +299,7 @@ void WoodCrownLook(WoodCrown crown, WoodStand wood, vec2 at, vec3 way, vec3 slop
 	vec2 boughs = vec2(TerrainNoise(on, 4.0, pixel), TerrainNoise(on + 311.0, 4.0, pixel)) * 0.6 +
 		vec2(TerrainNoise(on + 127.0, 2.0, pixel), TerrainNoise(on + 53.0, 2.0, pixel)) * 0.4 - 0.5;
 	// Leaves hand light on to those behind them, so the side away from it is not dark.
-	normal = normalize(mix(slope, normal, 0.4 + 0.6 * crown.Alone) + vec3(boughs.x * 2.0, 0.0, boughs.y * 2.0) + 0.6 * slope);
+	normal = normalize(mix(slope, normal, 0.4 + 0.6 * crown.Alone) + vec3(boughs.x * 2.0, 0.0, boughs.y * 2.0) + (0.6 + 0.5 * wood.Pointed) * slope);
 	// From further off groves would be spots all over a wood, so there they come nearer to each other.
 	float grove = mix(1.1, 0.35, smoothstep(1.0, 4.0, pixel * terrainWoods.Eye.x / terrainWoods.Eye.y));
 	float kind = grove * WoodGrove(on, pixel) + 1.4 * crown.Alone * (crown.Luck - 0.5);

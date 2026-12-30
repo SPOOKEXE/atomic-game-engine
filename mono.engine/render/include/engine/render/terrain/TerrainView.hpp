@@ -11,10 +11,12 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/planets/FarWoods.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -42,6 +44,8 @@ namespace engine::render {
 		std::vector<scene::MaterialMaps> Maps;
 		// How the water in the ground's rivers looks, or nothing while they are dry.
 		std::optional<scene::WaterAppearance> Rivers;
+		// How the woods of round ground go on past the last tree, or null.
+		std::shared_ptr<const scene::FarWoods> Woods;
 		// Signatures of the layers and of the edits. Never zero.
 		//@{
 		uint64_t LayersKey = 0;

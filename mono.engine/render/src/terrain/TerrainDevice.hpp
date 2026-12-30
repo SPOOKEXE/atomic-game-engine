@@ -23,6 +23,7 @@
 #include "TerrainRivers.hpp"
 #include "TerrainSight.hpp"
 #include "TerrainTiles.hpp"
+#include "TerrainWoods.hpp"
 #include "nodes/DecalPack.hpp"
 #include "pipeline/ShaderBuild.hpp"
 
@@ -275,9 +276,9 @@ namespace engine::render {
 
 	// What ground is drawn with, once for every world.
 	struct TerrainPipelines {
-		TargetPipeline Surface, Shadow, Picture, Mask;
+		TargetPipeline Surface, Shadow, Picture, Mask, WoodedSurface, WoodsSurface;
 		// For ground under far grass: the depth of both first, then the colours of what of them is seen.
-		TargetPipeline SurfaceDepth, SurfaceSeen, TurfDepth, TurfSeen;
+		TargetPipeline SurfaceDepth, SurfaceSeen, WoodedSeen, TurfDepth, TurfSeen;
 		// Those that write the maps of the layers.
 		TargetPipeline Layer, Relief, Scatter;
 	};
@@ -497,6 +498,11 @@ namespace engine::render {
 			std::shared_ptr<const scene::TerrainWorks> TurfWorks;
 			uint32_t TurfTriangles = 0;
 			//@}
+			// Those with the shell of crowns, whose rows are in `TurfTable` too.
+			//@{
+			Calls Woods;
+			TerrainWoodsUniforms WoodsOf;
+			//@}
 			// Made for a set, whoever looks.
 			uint64_t SightSet = 0;
 			TerrainSight Sight;
@@ -596,6 +602,8 @@ namespace engine::render {
 		void BindBlock(SDL_GPURenderPass *pass, uint32_t block, const Buffer &rows);
 		// Lists the slices of far grass over the chunks the camera sees.
 		void ListTurf(const TerrainView &ground, Listed &list);
+		// Lists the shell of crowns over them, after the grass.
+		void ListWoods(Listed &list);
 		// Binds what the ground's own colours are read from.
 		void
 		BindCover(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass) const;
@@ -645,6 +653,9 @@ namespace engine::render {
 		RoundRiverPaint RoundRivers;
 		PlanetClimates Climates;
 		SDL_GPUTexture *ClimateCubes = nullptr;
+		TerrainWoodPages WoodPages;
+		// Of the view prepared last, or null where no woods go on past its trees.
+		SDL_GPUTexture *WoodTable = nullptr;
 		// Whether pictures of a climate were on a frame that was not submitted.
 		bool ClimatesLost = false;
 
@@ -674,6 +685,7 @@ namespace engine::render {
 		TerrainRulesUniforms Rules;
 		TerrainColoursUniforms Colours;
 		TerrainTurfUniforms Turf;
+		TerrainWoodsUniforms Woods;
 		// Of the pictures prepared last, or null without any.
 		const Calls *Inner = nullptr;
 		SDL_GPUTransferBuffer *Staging = nullptr;

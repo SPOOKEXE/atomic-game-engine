@@ -1,0 +1,69 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// The crowns of a wood too far off for trees: a shell over the ground, in which each pixel looks for
+// the crown it meets first. Where there is none, the ground shows.
+layout(location = 0) in vec3 inNormal;
+// On the ground under the shell.
+layout(location = 1) in vec3 inPlace;
+layout(location = 2) in float inPainted;
+layout(location = 3) in float inShore;
+layout(location = 4) in float inAbove;
+
+// Of the crown, which is further off than the shell. Told so, the device still tests before it shades.
+layout(depth_less) out float gl_FragDepth;
+
+#define TERRAIN_RULES 0
+#define TERRAIN_CLIMATES 3
+#define TERRAIN_WOODS 3
+#define TERRAIN_WOODS_TABLE 4
+#include "terrain-weights.glsl"
+#define TERRAIN_COLOURS 1
+#define TERRAIN_MAPS 0
+#define CROWN_ROWS_BINDING 5
+#include "crown-sky.glsl"
+#define TERRAIN_RIVERS 6
+#include "terrain-cover.glsl"
+#include "foliage-surface.glsl"
+
+// How fast the normal leans over along the ground under the way, for one metre. Hollows count as level.
+float GroundBend(vec3 way, vec3 normal) {
+	vec3 along = way - normal * dot(way, normal), x = dFdx(inPlace), y = dFdy(inPlace);
+	along /= max(length(along), 1e-4);
+	float xx = dot(x, x), xy = dot(x, y), yy = dot(y, y), size = max(xx * yy - xy * xy, 1e-12);
+	vec2 steps = vec2(yy * dot(x, along) - xy * dot(y, along), xx * dot(y, along) - xy * dot(x, along)) / size;
+	return max(dot(dFdx(inNormal) * steps.x + dFdy(inNormal) * steps.y, along), 0.0);
+}
+
+void main() {
+	// What somebody painted is no wood.
+	if (inPainted > 0.02 || inShore < 0.0) discard;
+	vec3 up = TerrainUp(inPlace), normal = normalize(inNormal);
+	float width = sqrt(length(dFdx(inPlace)) * length(dFdy(inPlace))) * terrainColours.Kind.y;
+	vec3 seen = inPlace + up * inAbove;
+	float away = length(seen);
+	vec3 way = seen / away;
+	WoodStand wood = WoodAt(inPlace, dot(normal, up), width, way, inAbove);
+	wood.Height = min(wood.Height, inAbove / WOOD_GIANT);
+	float crowned = WoodCrowned(wood, away);
+	if (wood.Cover * crowned < 0.01 || wood.Height < 1.0) discard;
+	CoverOn(CoverTiles(inPlace).First, inPlace);
+	float pixel = away / terrainWoods.Eye.x * terrainColours.Kind.y;
+	// Needle trees are the dark ones of a mixed wood, and stand in groves of their own.
+	float dark = 0.5 - 0.5 * WoodGrove(CoverMetres(inPlace), pixel);
+	wood.Pointed = smoothstep(-0.15, 0.15, wood.Pointed - 1.0 + dark) * step(0.02, wood.Pointed);
+	WoodCrown crown = WoodCrownAlong(CoverMetres(inPlace), CoverTo(way), CoverTo(normal), GroundBend(way, normal), inAbove, wood, crowned, pixel);
+	if (crown.Along < 0.0) discard;
+	// Among the last trees where it is. Past them nearer, or the swells of the ground would come before it,
+	// which it was not looked for behind. Depth goes by one over the distance.
+	float along = mix(crown.Along, min(crown.Along * 0.3, 60.0), smoothstep(0.9, 1.0, away / terrainWoods.Eye.y));
+	gl_FragDepth = gl_FragCoord.z * away / (away + along);
+	vec3 facing = crown.Normal, colour;
+	float light;
+	WoodCrownLook(crown, wood, CoverMetres(inPlace), CoverTo(way), CoverTo(normal), pixel, facing, colour, light);
+	facing = CoverBack(facing);
+	WriteFoliage(
+		colour * WoodGreens(inPlace, away, width), facing, 0.75, min(light, 1.0), 1.0 - clamp(light, 0.0, 1.0),
+		0.7, vec2(0.0)
+	);
+}

@@ -1,5 +1,6 @@
 #include "LayerStream.hpp"
 
+#include "FarWoodsTable.hpp"
 #include "GrownPlants.hpp"
 #include "RoundPlacement.hpp"
 #include "Seeds.hpp"
@@ -198,6 +199,7 @@ namespace engine::vegetation {
 		{
 			ENGINE_PROFILE("vegetation.watch");
 			if (!Refit(store, pool, role, *store.Get<VegetationLayer>(Layer), species)) return;
+			TendWoods(role);
 			WatchPaint(store);
 			WatchDigging(store);
 			WatchClearings(store);
@@ -499,6 +501,24 @@ namespace engine::vegetation {
 		Pruned = nullptr;
 		Adrift = true;
 		return false;
+	}
+
+	void LayerStream::TendWoods(VegetationRole role) {
+		const bool far =
+			Now->Cells != nullptr && role == VegetationRole::Presented && Settings.Density > 0.0f;
+		const float from = far ? FarReachOf(Settings) : 0.0f;
+		if (from <= 0.0f) {
+			FarOff.reset();
+			return;
+		}
+		if (FarOff != nullptr && FarOffRules == Now->Rules && FarOffFrom == from) return;
+		FarOffRules = Now->Rules;
+		FarOffFrom = from;
+		// One table serves all planets.
+		std::vector<uint32_t> biomes(Now->Species.size());
+		for (size_t row = 0; row < Now->Biomes.size(); ++row)
+			biomes[row % biomes.size()] |= Now->Biomes[row] & ((1u << scene::PLANET_BIOMES) - 1);
+		FarOff = MakeFarWoods(Now->Species, biomes, Now->Settings.Seed, Now->Settings.Density, from);
 	}
 
 	Vector3 LayerStream::FrameOf(ChunkKey key, int shift) const {

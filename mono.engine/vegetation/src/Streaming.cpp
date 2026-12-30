@@ -138,6 +138,7 @@ namespace engine::vegetation {
 					species
 				);
 			}
+			TellWoods(store);
 		}
 
 		void Refresh(ecs::Entity which) {
@@ -187,6 +188,18 @@ namespace engine::vegetation {
 				return a.Id < b.Id;
 			}
 		};
+
+		// Says how the woods of the layer that reaches furthest go on past its last tree.
+		void TellWoods(ecs::Store &store) const {
+			std::shared_ptr<const scene::FarWoods> woods;
+			for (const auto &[entity, layer] : Layers)
+				if (const auto &own = layer->Woods();
+					own != nullptr && (woods == nullptr || own->From > woods->From))
+					woods = own;
+			const auto *const told = store.Resource<scene::FarWoodsShown>();
+			if ((told != nullptr ? told->Woods : nullptr) != woods)
+				store.SetResource(scene::FarWoodsShown{std::move(woods)});
+		}
 
 		// Keeps how each viewer moves, in metres a tick over the ground.
 		void FollowMotion(const std::vector<Vector3> &viewers, const scene::PlanetSet &planets) {
