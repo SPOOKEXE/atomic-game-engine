@@ -298,9 +298,9 @@ another world.
 - `ReceiverIndex` takes a limit with a question. Give it one where only the nearest few of
   thousands are wanted: a lamp's range is a whole house of boxes, its middle is one step away.
 - `ResolveAttachments` keeps which part an attachment hangs from while `LayoutRevision` stands.
-  What moves an attachment under another part has to go through the store, which moves it. With no
-  write counted since the last pass it does nothing, so a new kind of part that moves by a write
-  through a query has to set `Kept::Unreported`.
+  What moves an attachment under another part has to go through the store, which moves it. A pass
+  looks only at points whose rows were written since the last one, so a new kind of part that moves
+  by a write through a query has to put its points in `Kept::Loose`.
 
 ## Islands, roads and pads
 

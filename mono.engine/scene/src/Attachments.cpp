@@ -10,8 +10,10 @@
 #include <engine/scene/characters/LocalIntent.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <numeric>
 #include <span>
 #include <utility>
 #include <vector>
@@ -93,22 +95,26 @@ namespace engine::scene {
 		};
 		struct Kept {
 			std::vector<Hanging> Points;
+			// Which points read an entity: the point itself and its part. Sorted.
+			std::vector<std::pair<uint64_t, uint32_t>> Reads;
+			// Those that every pass looks at. A part of one moves without a report, as a limb is
+			// posed and a body steps by a write through a query, or it hangs from another
+			// attachment and reads more than two rows.
+			std::vector<uint32_t> Loose;
 			uint64_t Identity = 0;
 			uint64_t Layout = 0;
 			// The writes that the last pass has seen, zero where nobody counts them.
 			uint64_t Transforms = 0;
 			uint64_t Attachments = 0;
-			// Whether a part of one moves without a report: a limb is posed, and a body steps,
-			// by a write through a query.
-			bool Unreported = false;
 			bool Valid = false;
 		};
 		// One per thread, as `ResolveBones` has it.
 		thread_local Kept kept;
 		if (!kept.Valid || kept.Identity != store.Identity() || kept.Layout != store.LayoutRevision()) {
 			kept.Points.clear();
+			kept.Reads.clear();
+			kept.Loose.clear();
 			kept.Transforms = kept.Attachments = 0;
-			kept.Unreported = false;
 			// An attachment in storage (`Unpresented`) keeps its last world frame:
 			// nothing draws, emits or constrains from it there, and a script read of
 			// `WorldCFrame` computes on demand. A ViewportFrame's contents resolve.
@@ -116,21 +122,54 @@ namespace engine::scene {
 				[&store](ecs::Entity entity, const Attachment &) {
 					core::CFrame local;
 					const ecs::Entity part = AttachmentPart(store, entity, local);
-					kept.Points.push_back({entity, part, store.ParentOf(entity) == part});
-					kept.Unreported =
-						kept.Unreported || store.Has<CharacterLimb>(part) || store.Has<Motion>(part);
+					const auto at = static_cast<uint32_t>(kept.Points.size());
+					const bool straight = store.ParentOf(entity) == part;
+					kept.Points.push_back({entity, part, straight});
+					if (!straight || store.Has<CharacterLimb>(part) || store.Has<Motion>(part)) {
+						kept.Loose.push_back(at);
+						return;
+					}
+					kept.Reads.emplace_back(entity.Id, at);
+					if (part != ecs::NULL_ENTITY) kept.Reads.emplace_back(part.Id, at);
 				}
 			);
+			std::ranges::sort(kept.Reads);
 			kept.Identity = store.Identity();
 			kept.Layout = store.LayoutRevision();
 			kept.Valid = true;
 		}
-		// With no write to a part or to an attachment since the last pass, every point is where it was.
+		// Only what reads a row that was written since the last pass can be somewhere else. A camera
+		// that flies through a place of thousands of attachments is written for every frame, and
+		// none of them reads it.
 		const uint64_t transforms = store.ComponentChangeVersion<Transform>();
 		const uint64_t attachments = store.ComponentChangeVersion<Attachment>();
-		if (!kept.Unreported && transforms != 0 && attachments != 0 && transforms == kept.Transforms &&
-			attachments == kept.Attachments)
-			return kept.Points.size();
+		const std::array<std::span<const ecs::Entity>, 2> written{
+			transforms == kept.Transforms ? std::span<const ecs::Entity>{}
+										  : store.ChangedEntitiesOf<Transform>(),
+			attachments == kept.Attachments ? std::span<const ecs::Entity>{}
+											: store.ChangedEntitiesOf<Attachment>()
+		};
+		// Not all of them are named where a tick cleared writes that no pass has seen. And looking
+		// up many names is dearer than looking at every point.
+		const bool named = kept.Transforms != 0 && kept.Attachments != 0 &&
+						   store.ComponentClearedChangeVersion<Transform>() <= kept.Transforms &&
+						   store.ComponentClearedChangeVersion<Attachment>() <= kept.Attachments &&
+						   written[0].size() + written[1].size() <= kept.Points.size() / 4;
+		static thread_local std::vector<uint32_t> asked;
+		if (named) {
+			asked = kept.Loose;
+			for (const auto list : written)
+				for (const ecs::Entity entity : list)
+					for (auto at = std::ranges::lower_bound(kept.Reads, std::pair{entity.Id, uint32_t{0}});
+						 at != kept.Reads.end() && at->first == entity.Id;
+						 ++at)
+						asked.push_back(at->second);
+			std::ranges::sort(asked);
+			asked.erase(std::unique(asked.begin(), asked.end()), asked.end());
+		} else {
+			asked.resize(kept.Points.size());
+			std::iota(asked.begin(), asked.end(), 0u);
+		}
 
 		// **What moved, gathered before anything is written.**
 		//
@@ -154,18 +193,19 @@ namespace engine::scene {
 		// threshold below which a signal is silently dropped.
 		constexpr size_t GRAIN = 512, PARALLEL_MINIMUM = 2048;
 		const std::span<const Hanging> points = kept.Points;
-		const size_t ranges = (points.size() + GRAIN - 1) / GRAIN;
+		const std::span<const uint32_t> looked = asked;
+		const size_t ranges = (looked.size() + GRAIN - 1) / GRAIN;
 		static thread_local std::vector<std::vector<std::pair<ecs::Entity, core::CFrame>>> found;
 		if (found.size() < ranges) found.resize(ranges);
 		parallel::Jobs::For(
 			ranges,
 			1,
-			[&reader = std::as_const(store), points, out = found.data()](size_t first, size_t last) {
+			[&reader = std::as_const(store), points, looked, out = found.data()](size_t first, size_t last) {
 				for (size_t range = first; range < last; range++) {
 					out[range].clear();
-					const size_t end = std::min(points.size(), (range + 1) * GRAIN);
+					const size_t end = std::min(looked.size(), (range + 1) * GRAIN);
 					for (size_t at = range * GRAIN; at < end; at++) {
-						const Hanging &point = points[at];
+						const Hanging &point = points[looked[at]];
 						const Attachment *const row = reader.Get<Attachment>(point.Point);
 						if (row == nullptr) continue;
 						const Transform *const part =

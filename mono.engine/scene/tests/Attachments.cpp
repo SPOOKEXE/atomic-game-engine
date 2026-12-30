@@ -209,12 +209,20 @@ TEST_CASE("a pass over a world at rest misses no kind of movement", "[scene][att
 	Entity part, other;
 	const Entity point = Rig(store, {1.0f, 0.0f, 0.0f}, {0.0f, 2.0f, 0.0f}, part);
 	(void)Rig(store, {5.0f, 0.0f, 0.0f}, {0.0f, 2.0f, 0.0f}, other);
+	// So many that a pass goes by the names of what was written.
+	Entity still;
+	for (int index = 0; index < 60; index++)
+		(void)Rig(store, {float(index), 9.0f, 0.0f}, {0.0f, 2.0f, 0.0f}, still);
+	const Entity camera = store.Create();
+	store.Set(camera, Transform{});
 	const auto check = [&] {
-		CHECK(ResolveAttachments(store) == 2);
-		const CFrame wanted = ResolveAttachment(store, point);
-		CHECK(store.Get<Attachment>(point)->WorldFrame.Position == wanted.Position);
+		CHECK(ResolveAttachments(store) == 62);
+		store.Each<const Attachment>([&](Entity entity, const Attachment &row) {
+			CHECK(row.WorldFrame.Position == ResolveAttachment(store, entity).Position);
+		});
 		const uint64_t writes = store.ComponentChangeVersion<Attachment>();
-		CHECK(ResolveAttachments(store) == 2);
+		store.GetMutable<Transform>(camera)->Frame.Position.X += 1.0f;
+		CHECK(ResolveAttachments(store) == 62);
 		CHECK(store.ComponentChangeVersion<Attachment>() == writes);
 	};
 	check();
@@ -226,15 +234,31 @@ TEST_CASE("a pass over a world at rest misses no kind of movement", "[scene][att
 	check();
 	store.GetMutable<Attachment>(point)->Frame = CFrame(Vector3{0.0f, 4.0f, 0.0f});
 	check();
+	// Two writes between two passes, the first of them cleared and the second not.
+	store.GetMutable<Transform>(part)->Frame = CFrame(Vector3{4.0f, 0.0f, 0.0f});
+	store.ClearChanges();
+	store.GetMutable<Transform>(other)->Frame = CFrame(Vector3{6.0f, 0.0f, 0.0f});
+	check();
 	REQUIRE(store.SetParent(point, other));
 	check();
 	REQUIRE(store.SetParent(point, part));
+	check();
+	// What hangs from an attachment moves with the part of that one.
+	const Entity end = store.CreateInstance(engine::scene::AttachmentClass(), "End");
+	REQUIRE(store.SetParent(end, point));
+	CHECK(ResolveAttachments(store) == 63);
+	store.GetMutable<Transform>(part)->Frame = CFrame(Vector3{8.0f, 0.0f, 0.0f});
+	CHECK(ResolveAttachments(store) == 63);
+	CHECK(store.Get<Attachment>(end)->WorldFrame.Position == ResolveAttachment(store, end).Position);
+	store.DestroyInstance(end);
 	check();
 
 	// A body steps and a limb is posed by a write through a query, which nobody counts.
 	const auto step = [&](float along) {
 		const uint64_t writes = store.ComponentChangeVersion<Transform>();
-		store.Each<Transform>([&](Entity, Transform &placed) { placed.Frame.Position.X += along; });
+		store.Each<Transform>([&](Entity entity, Transform &placed) {
+			if (entity == part) placed.Frame.Position.X += along;
+		});
 		CHECK(store.ComponentChangeVersion<Transform>() == writes);
 	};
 	store.Set(part, engine::scene::Motion{});
