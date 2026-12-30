@@ -6,6 +6,7 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -32,6 +33,7 @@
 #include <random>
 #include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("engine.scene.planetedits");
@@ -381,6 +383,48 @@ TEST_CASE("a game keeps the edits of a planet itself, and a world saved with its
 		CHECK(now.Bricks > MAX_TERRAIN_BRICKS - 1000);
 		CHECK(wrongOf(store, 11) == 0);
 	}
+	std::filesystem::remove_all(root);
+}
+
+TEST_CASE("patches move in the same ticks however busy the machine is") {
+	const std::filesystem::path root =
+		std::filesystem::temp_directory_path() / ("planetsame-" + std::to_string(std::random_device{}()));
+	std::filesystem::create_directories(root);
+	// What stands after each tick, by entity and content.
+	const auto play = [&](world::CellSpill *spill, bool dawdles) {
+		World world;
+		std::vector<uint64_t> ticks;
+		const ecs::Entity player = world.Stand(Sides()[0]);
+		for (size_t side = 0; side < 2; ++side)
+			REQUIRE(SetTerrainBricks(world.Store, Site(Sides()[side], 130)));
+		for (int tick = 0; tick < 240; ++tick) {
+			// Off to the other side, and back before all of the first has been put away.
+			if (tick == 60) world.Stand(Sides()[1], player);
+			if (tick == 150) world.Stand(Sides()[0], player);
+			if (tick == 100) REQUIRE(SetTerrainBricks(world.Store, Site(Sides()[2], 8)));
+			PageTerrainEdits(world.Store, spill);
+			if (dawdles && tick % 9 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			uint64_t sum = 0;
+			world.Store.Each<const TerrainRegion>([&](ecs::Entity entity, const TerrainRegion &region) {
+				sum += (entity.Id * 0x9E3779B97F4A7C15ull) ^ region.Key;
+			});
+			world.Store.Each<const TerrainPack>([&](ecs::Entity entity, const TerrainPack &pack) {
+				sum += (entity.Id * 0xC2B2AE3D27D4EB4Full) ^ pack.Key;
+			});
+			ticks.push_back(sum);
+			world.Store.ClearChanges();
+		}
+		CHECK(TerrainEditsStatisticsOf(world.Store).Brought > 0);
+		return ticks;
+	};
+	const bool idle = parallel::Jobs::WorkerCount() == 0;
+	const std::vector<uint64_t> alone = play(nullptr, false);
+	if (idle) parallel::Jobs::Start(4);
+	{
+		world::CellSpill spill({.Root = root});
+		CHECK(play(&spill, true) == alone);
+	}
+	if (idle) parallel::Jobs::Stop();
 	std::filesystem::remove_all(root);
 }
 
