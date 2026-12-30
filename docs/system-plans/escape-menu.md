@@ -125,7 +125,10 @@ the game does with its focus. While it is open the pointer is free, and no key, 
 3. `Raster Upscaled`, or `Default PBR` where that cannot run.
 
 A fallback that traces rays itself is passed over, with one warning for the author, so a game can shape the
-alternative and never undo the choice. The same rule serves a device that cannot trace. With the fallback an author
+alternative and never undo the choice. In Studio the setting is a dropdown in both
+panels, drawn by the one that `RenderingProfile` has, and it lists only frames without rays: the engine's and the
+game's own. A script writes the frame's name, since a fixed enum could not hold a game's own frames. The same rule
+serves a device that cannot trace. With the fallback an author
 can light a hall that would be nearly black without rays. Upscaler and quality need no fallback: off is the full size,
 and a level only scales what the game asked for.
 
@@ -194,7 +197,7 @@ A span "engine menu" around its script step, layout and submit, and a counter of
 | id | what | done when | command | stop when |
 |---|---|---|---|---|
 | E1 | the wall: engine `Universe`, `Engine` origin, second pass, a menu with resume and quit behind a flag | P1: a hostile script and a hostile plugin, in both languages, try every way to list, find, message, clone and destroy, and reach 0 menu instances. P2: a package that asks for the capability is refused. P3: the three budgets hold | `just test-pr`, then `just client-smoke` | the pass cannot draw on top without changing the game's picture |
-| E2 | the table, the file, Graphics, Display and Sound pages, the game's rows, mouse, keys, pad and touch | P4: each row survives a restart. P5: a damaged file gives start values and one log line. P6: a script error shows the fallback. P7: ray tracing changes in a running, joined game within 1 s, and the server's `RenderingProfile` is unchanged. P14: with Off, a game's raster fallback is drawn, one that traces is refused, and without any the engine's is drawn: 0 rays in all three. P8: with a text box that takes focus back each frame, two presses open the menu | `just test-pr` | U4 breaks games and cannot be told in advance |
+| E2 | the table, the file, Graphics, Display and Sound pages, the game's rows, mouse, keys, pad and touch | P4: each row survives a restart. P5: a damaged file gives start values and one log line. P6: a script error shows the fallback. P7: ray tracing changes in a running, joined game within 1 s, and the server's `RenderingProfile` is unchanged. P15: both frame names and every enum on `Lighting` are dropdowns in the Properties and Components panels. P14: with Off, a game's raster fallback is drawn, one that traces is refused, and without any the engine's is drawn: 0 rays in all three. P8: with a text box that takes focus back each frame, two presses open the menu | `just test-pr` | U4 breaks games and cannot be told in advance |
 | E3 | Studio Play, one menu for each played panel | P9: two played clients have two menus, and one's Escape does not open the other's. A playtest plugin passes P1 | `just test-pr` | a panel cannot take its own Escape |
 | E4 | quality levels, as scales the renderer applies to what the game asked for | P10: in the Forest demo Low takes at least 30 % less GPU time than High. P11: no world property changes | `just bench @big` | Low saves under 10 % |
 | E5 | the Controls page in scripts | P12: the cases of `mono.client/tests/ControlsMenu.cpp` pass | `just test-pr` | none |
