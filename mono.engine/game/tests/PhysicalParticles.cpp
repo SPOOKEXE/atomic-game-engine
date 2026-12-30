@@ -8,10 +8,13 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
 #include <engine/scene/environment/WeatherVortex.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/weather/Runtime.hpp>
@@ -21,6 +24,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 
 TEST_SUITE_ID("engine.game.physicalparticles")
@@ -187,6 +191,53 @@ TEST_CASE("physical particles die on water or float along it", "[game][particles
 		CHECK(particle.Velocity[0] == Approx(2 * 65536).margin(65536 / 4));
 	}
 	CHECK(carried > 0);
+}
+
+TEST_CASE(
+	"physical particles float up in the sea of a planet on every side of it",
+	"[game][particles][water][planets]"
+) {
+	Register();
+	constexpr float RADIUS = 60'000.0f;
+	const float slant = std::sqrt(1.0f / 3.0f);
+	for (const core::Vector3 up :
+		 {core::Vector3{0, 1, 0}, {0, -1, 0}, {1, 0, 0}, {0, 0, -1}, {-slant, -slant, slant}}) {
+		INFO("up " << up.X << " " << up.Y << " " << up.Z);
+		ecs::Store store("particles.water.round");
+		(void)scene::InstallServices(store);
+		physics::PreparePhysicsWorld(store);
+		// The zero of the world lies on the sea, so heights are small numbers.
+		scene::TerrainPlanet row;
+		row.Radius = RADIUS;
+		row.Position = up * -RADIUS;
+		const ecs::Entity planet = store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")));
+		store.Set(planet, row);
+		store.SetParent(planet, scene::TerrainInstanceOf(store));
+		const ecs::Entity field = Field(store, scene::ParticleResponse::Bounce);
+		store.Set(field, scene::Transform{core::CFrame(up * 20.0f)});
+		auto *falls = store.GetMutable<scene::PhysicalParticleField>(field);
+		falls->Velocity = up * -14.0f;
+		falls->Acceleration = up * -9.81f;
+		ecs::Scheduler scheduler;
+		game::RegisterPhysicalParticleSystem(scheduler);
+		for (int tick = 0; tick < 230; ++tick)
+			scheduler.Tick(store, 1.0f / 60.0f);
+
+		size_t afloat = 0;
+		for (const auto &particle : Particles(store)) {
+			const core::Vector3 place{
+				float(particle.Position[0]) / 65536.0f,
+				float(particle.Position[1]) / 65536.0f,
+				float(particle.Position[2]) / 65536.0f
+			};
+			const float over = (place + up * RADIUS).Magnitude() - RADIUS;
+			CHECK(over > -4.0f);
+			if (particle.Age < 200) continue;
+			++afloat;
+			CHECK(over == Approx(0.0f).margin(0.3f));
+		}
+		CHECK(afloat > 0);
+	}
 }
 
 TEST_CASE("two worlds stepping one field hold the same particles", "[game][particles]") {
