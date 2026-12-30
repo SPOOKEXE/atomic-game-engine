@@ -371,14 +371,13 @@ namespace engine::render {
 		set.Eye = eye;
 		set.Horizon = request.Horizon;
 		set.Detail = request.Detail;
-		// Also for an eye that has come from so far away that what is shown is next to nothing.
-		constexpr uint32_t ELSEWHERE = 3;
-		if (!Front ||
-			(!Arrived && scene::TerrainLevelsBehind(
-							 Front->Keys, eye, RoundReach(request.Ground, request.Horizon, FIRST_DETAIL)
-						 ) >= ELSEWHERE))
+		if (!Front || (!Arrived && Elsewhere(request, eye)))
 			set.Detail = std::min(FIRST_DETAIL, request.Detail);
 		else {
+			// All of it can take a busy machine ten seconds, so an eye that has just come sees a
+			// quarter of that first.
+			if (request.Ground.Round != nullptr && !Arrived && Front->Detail < request.Detail * 0.5f)
+				set.Detail = request.Detail * 0.5f;
 			set.Finest = FinestFor(request);
 			// A vertex slides over one level, so only one more or less can take over unseen.
 			if (Arrived)
@@ -701,7 +700,37 @@ namespace engine::render {
 		return level;
 	}
 
-	void TerrainChunks::Glide(const Request &request) {
+	bool TerrainChunks::Strange(const Request &request) const {
+		if (Front->Ground->Round == nullptr) return true;
+		const scene::RoundGround::Body *nearest = nullptr;
+		double least = 0.0;
+		for (const scene::RoundGround::Body &body : request.Ground.Round->Bodies()) {
+			const double away = std::hypot(
+									request.Eye[0] - body.Middle[0],
+									request.Eye[1] - body.Middle[1],
+									request.Eye[2] - body.Middle[2]
+								) -
+								body.Outer;
+			if (nearest == nullptr || away < least) nearest = &body, least = away;
+		}
+		return nearest != nullptr &&
+			   std::ranges::none_of(
+				   Front->Ground->Round->Bodies(), [&](const scene::RoundGround::Body &body) {
+					   return body.Land->Signature() == nearest->Land->Signature() &&
+							  body.Middle == nearest->Middle;
+				   }
+			   );
+	}
+
+	bool TerrainChunks::Elsewhere(const Request &request, const std::array<double, 3> &eye) const {
+		constexpr uint32_t LEVELS = 3;
+		return Strange(request) ||
+			   scene::TerrainLevelsBehind(
+				   Front->Keys, eye, RoundReach(request.Ground, request.Horizon, FIRST_DETAIL)
+			   ) >= LEVELS;
+	}
+
+	bool TerrainChunks::Glide(const Request &request) {
 		const uint64_t now = core::Clock::Nanoseconds();
 		const double since = double(now - std::exchange(LastAt, now)) * 1.0e-9;
 		// A long frame does not make up for the picture nobody saw.
@@ -715,8 +744,16 @@ namespace engine::render {
 		if (!Sliding) {
 			Shares.fill(1.0f);
 			Arrived = false;
-			return;
+			return false;
 		}
+		// An eye that went further in one frame than the ground is away has not flown there. Nobody
+		// sees one picture turn into the other.
+		constexpr double LEAP = 256.0;
+		const bool leapt =
+			std::hypot(request.Eye[0] - before[0], request.Eye[1] - before[1], request.Eye[2] - before[2]) >
+			std::max(LEAP, request.Ground.Round->ClearanceAt(request.Eye));
+		const bool elsewhere = leapt || !Arrived ? Elsewhere(request, request.Eye) : Strange(request);
+		if (elsewhere) Arrived = false;
 		// Seconds in which the detail shown doubles, in which it goes from none to all if that is
 		// sooner, in which it halves, and over which the way of the eye is evened out.
 		constexpr double UP = 0.5, LINE = 2.0, DOWN = 0.2, EVEN = 0.15;
@@ -726,10 +763,6 @@ namespace engine::render {
 
 		std::array<float, scene::TERRAIN_LEVELS> shown =
 			TerrainDetailsShown(Front->Keys, request.Eye, request.Ground.VoxelSize, Front->Detail);
-		// With so little everywhere the eye has gone elsewhere, and nobody sees one picture turn
-		// into the other.
-		constexpr float LEAST = 0.25f;
-		if (*std::ranges::max_element(shown) < LEAST) Arrived = false;
 		// The next set may lack the finest of them, and has to be able to go on from here.
 		const size_t finest = !Arrived ? 0 : Picking ? Asked->Finest : Back ? Back->Finest : 0;
 		for (size_t level = 0; level < shown.size(); ++level) {
@@ -743,7 +776,8 @@ namespace engine::render {
 							 )
 						   : wanted;
 		}
-		Arrived = Arrived || Front->Detail == request.Detail;
+		Arrived = Arrived || (!elsewhere && Front->Detail == request.Detail);
+		return leapt && elsewhere;
 	}
 
 	void TerrainChunks::Update(const Request &request) {
@@ -756,9 +790,15 @@ namespace engine::render {
 		}
 		if (Back) MeshMissing(*Back, request.Starting);
 		ShowIfWhole();
-		Glide(request);
+		const bool leapt = Glide(request);
 		Measure(request);
 		LetGo();
+		if (leapt && (Picking || Back)) {
+			// Nobody will see what is under way for the place the eye was at.
+			Current = false;
+			Plan(request, request.Eye);
+			return;
+		}
 		if (!Picking && !Back) {
 			const bool wanted = Front && !Wants(*Front, request);
 			// What lacks its finest levels gets them as soon as the eye slows down.

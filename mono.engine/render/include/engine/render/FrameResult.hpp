@@ -311,7 +311,7 @@ namespace engine::render {
 	// @since v0.28
 	// @client
 	struct GroundResidency {
-		// Chunks shown, and those meshed that the device does not have yet.
+		// Chunks shown, and those that are still to come before the next ones are.
 		uint32_t Chunks = 0;
 		uint32_t ChunksWaiting = 0;
 		// Device memory of the chunks of every world's ground.

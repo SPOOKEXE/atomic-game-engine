@@ -1146,7 +1146,7 @@ namespace engine::render {
 			if (RiverRows == nullptr) return;
 		}
 		const std::span<const TerrainChunks::Chunk *const> chunks = held.Chunks.Shown();
-		Last.ChunksWaiting = uint32_t(held.Chunks.Waiting().size());
+		Last.ChunksWaiting = uint32_t(held.Chunks.Coming());
 		Last.Settled = held.Chunks.Settled() && climates && !RiversArriving;
 		Last.Chunks = uint32_t(chunks.size());
 		const TerrainBlocks::Room open = Rooms.Size();

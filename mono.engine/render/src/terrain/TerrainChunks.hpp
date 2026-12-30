@@ -263,6 +263,11 @@ namespace engine::render {
 			return Late;
 		}
 
+		// Chunks the next set still lacks, one at least while there is nothing to show. None
+		// while it is being picked, which is a matter of milliseconds.
+		size_t Coming() const {
+			return Back ? Back->Fresh.size() - Back->Checked : Front ? 0 : 1;
+		}
 		// Whether the set shown is the one last asked for.
 		bool Settled() const {
 			return Current;
@@ -327,8 +332,16 @@ namespace engine::render {
 		void MeshMissing(Set &set, uint64_t starting);
 		void ShowIfWhole();
 		void Measure(const Request &request);
+		// Whether the body of round ground that the eye is nearest to was not there yet, or another
+		// one, when what is shown was made. A planet waits for its map, and its moon does not.
+		bool Strange(const Request &request) const;
+		// Whether what is shown was made for so far away that it is next to nothing at `eye`, or
+		// without the ground there.
+		bool Elsewhere(const Request &request, const std::array<double, 3> &eye) const;
 		// Moves `Shares` on towards what the set shown and the one under way can both show.
-		void Glide(const Request &request);
+		//
+		// @return Whether the eye was put to another place in this frame, which nothing was made for.
+		bool Glide(const Request &request);
 		// Where the eye will be about when a set asked for now is shown.
 		std::array<double, 3> Ahead(const Request &request) const;
 		// The finest level worth making chunks of for an eye that goes as it does.
