@@ -61,11 +61,12 @@ Wildwood.Sea()
 local air = script:GetAttribute("Air")
 WildSky.Air(if type(air) == "string" then air else "Noon")
 
--- The falls lie where the land has a place for them, and look to the sun of a late morning.
+-- The falls lie where the land has a place for them, and look to the sun of a late morning. That of the early morning
+-- comes to them up the valley.
 local land = WildScout.Survey({ Radius = RADIUS, Step = 45, Layer = wood })
 local site = ForestFall.Find(land, Vector3.new(-0.36, 0.71, 0.6))
 if site ~= nil then
-	ForestFall.Build(site, land, { wood })
+	ForestFall.Build(site, land, { wood }, WildSky.SunIn("Morning"))
 else
 	warn("wild forest: this land has no place for the falls")
 end

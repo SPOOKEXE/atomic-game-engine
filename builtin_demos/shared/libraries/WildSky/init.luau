@@ -428,6 +428,13 @@ local function sunAt(eye: Vector3, toSun: Vector3, layer: VegetationLayer): numb
 	return 1 - low * (1 - open)
 end
 
+-- The way to the sun in the air of that name, for whoever builds with its light in mind.
+function WildSky.SunIn(name: string): Vector3
+	local air = AIRS[name]
+	assert(air, `there is no air "{name}"`)
+	return sunOf(air.Hour or now.Hour, air.Latitude or now.Latitude)
+end
+
 -- Opens the exposure where crowns stand over the camera, as an eye does that comes in from a meadow, and in a clearing
 -- that a low sun does not reach.
 --

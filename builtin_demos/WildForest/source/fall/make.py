@@ -30,26 +30,35 @@ MANIFEST = DEMO / "libraries/ForestFall/Rocks.luau"
 FALLS = [
     {"at": -61, "half": 0.8, "low": 1.5, "ledges": []},
     {"at": -37, "half": 1.3, "low": 1.2, "ledges": [(3.45, 2.2)]},
-    {"at": -21, "half": 0.4, "low": 0.1, "ledges": []},
+    {"at": -14.5, "half": 0.4, "low": 0.5, "ledges": []},
     {"at": 4, "half": 2.9, "low": 0.0, "ledges": []},
-    {"at": 27, "half": 0.45, "low": 0.8, "ledges": []},
+    {"at": 21, "half": 0.45, "low": 0.8, "ledges": []},
     {"at": 49, "half": 1.4, "low": 0.3, "ledges": [(5.0, 2.5), (2.4, 4.7)]},
 ]
 TOP = 8.0
 ENDS = 98
+# The rock behind the shelf, over which the brook comes that feeds it all: a smaller wall round a middle of its own, as
+# high as the other one. `shift` takes its beds from another place of the same noise.
+UPPER = {"falls": [{"at": 0, "half": 1.5, "low": 0.0, "ledges": [(5.6, 1.5), (2.6, 2.6)]}], "radius": 9.0, "ends": 52, "shift": 300.0}
 # Metres between two corners of the wall's net.
 NET = 0.115
+# How often the net is worn smooth.
+WORN = 2
 
 
-def radius(angle):
+def radius(angle, upper=False):
     """Metres from the middle of the pool to the wall: no circle, but bays between ribs."""
     a = np.radians(angle)
+    if upper:
+        return UPPER["radius"] + 0.5 * np.sin(4.1 * a + 1.0) - 0.5 * np.sin(1.0)
     bays = 1 - smooth(60, 90, np.abs(angle))
     return 13.0 + (0.9 + 0.6 * bays) * np.sin(2.3 * a + 0.8) + (0.6 + 0.3 * bays) * np.sin(5.1 * a + 2.0)
 
 
-def top(angle):
+def top(angle, upper=False):
     """How high the wall is. Its arms go down to the banks."""
+    if upper:
+        return TOP + 0.5 * smooth(8, 24, np.abs(angle)) - 5.5 * smooth(24, UPPER["ends"], np.abs(angle)) ** 1.4
     far = np.maximum(0.0, np.abs(np.asarray(angle) + 2) - 58) / 40
     return TOP - 6.2 * np.minimum(far, 1) ** 1.3
 
@@ -117,14 +126,17 @@ def proud(angle, y):
     return out
 
 
-def ledges(angle, y, out):
+def ledges(angle, y, out, upper=False):
     """The same where water comes down: it stands back under a lip, or steps out in ledges the water breaks on."""
-    for fall in FALLS:
-        across = np.abs(angle - fall["at"]) * math.pi / 180 * radius(angle) / fall["half"]
+    for fall in UPPER["falls"] if upper else FALLS:
+        across = np.abs(angle - fall["at"]) * math.pi / 180 * radius(angle, upper) / fall["half"]
         rag = 0.35 * octaves(np.stack([angle * 0.21, y * 0.5, np.zeros(y.shape)], -1), 8, 2)
-        inside = 1 - smooth(0.85, 1.55, across + 0.4 * rag)
         lip = smooth(TOP - fall["low"] - 1.7, TOP - fall["low"] - 1.0, y + 0.4 * rag)
-        out = out + inside * ((-0.55 + 0.35 * out - out) * (1 - lip) + (0.5 + 0.12 * out - out) * lip)
+        # The beds go on behind the water, and what it has worn away ends as raggedly for a thread as for a wide fall:
+        # as many metres to its side, or each thread would stand in a slot of its own.
+        worn = 1 - smooth(0.5, 1.5, (across - 0.85) * fall["half"] + 1.6 * rag)
+        out = out + worn * (1 - lip) * (-0.45 - 0.3 * out)
+        out = out + (1 - smooth(0.85, 1.55, across + 0.4 * rag)) * lip * (0.5 + 0.12 * out - out)
         for height, far in fall["ledges"]:
             # A ledge is what is left of a bed: broken at its front, thinner to its sides and with the relief of the wall.
             wide = np.clip(1.75 - across - 0.9 * rag, 0, 1) ** 0.6
@@ -134,48 +146,59 @@ def ledges(angle, y, out):
     return out
 
 
-def crown(angle):
+def crown(angle, upper=False):
     """The height of the edge, with the notches the water leaves by."""
     rag = octaves(np.stack([angle * 0.11, np.zeros(angle.shape), np.ones(angle.shape)], -1), 21, 3)
-    edge = top(angle) + 0.34 * rag + 0.1
-    for fall in FALLS:
-        across = np.abs(angle - fall["at"]) * math.pi / 180 * radius(angle) / fall["half"]
+    edge = top(angle, upper) + 0.55 * rag + 0.1
+    for fall in UPPER["falls"] if upper else FALLS:
+        across = np.abs(angle - fall["at"]) * math.pi / 180 * radius(angle, upper) / fall["half"]
         edge = edge + (TOP - 0.62 - fall["low"] + 0.07 * rag - edge) * (1 - smooth(0.9, 1.25, across + 0.15 * rag))
     return edge
 
 
-def wetness(x, y, z):
+def wetness(x, y, z, upper=False):
     """How wet the rock is there, 0 to 1: all of it behind a fall and at the water line, some of it for metres around."""
     angle, wet = math.degrees(math.atan2(x, -z)), max(0.0, min(1.0, 1.15 - y / 0.9))
-    for fall in FALLS:
+    for fall in UPPER["falls"] if upper else FALLS:
         off = abs(angle - fall["at"]) * math.pi / 180 * math.hypot(x, z) - fall["half"]
         reach = 1.2 + 0.22 * max(TOP - y, 0)
         wet = max(wet, min(1.0, 1.1 - off / reach) if y < TOP - 0.3 or off < 0.2 else 0)
     return wet
 
 
-def wall(b, low, high):
+def wall(b, low, high, upper=False):
     """The part of the wall between two angles, as a net over the rock that goes on over the edge and back into the ground."""
-    count = max(2, round(math.radians(high - low) * 13.5 / NET))
-    angles = np.linspace(low, high, count + 1)
+    count = max(2, round(math.radians(high - low) * (radius(0, True) if upper else 13.5) / NET))
+    # Some columns more on each side, so that a corner at a joint is worn by the same neighbours in both pieces.
+    pad = 4
+    angles = low + (high - low) / count * np.arange(-pad, count + pad + 1)
+    shift = UPPER["shift"] if upper else 0.0
     rows, back = round((TOP + 1.5) / NET), 14
-    edge = crown(angles)
+    edge = crown(angles, upper)
     points = []
     for k in range(rows + back + 1):
         t = min(k / rows, 1.0)
         y = -1.5 + (edge + 1.5) * t
-        out = ledges(angles, y, proud(angles, y))
+        out = ledges(angles, y, proud(angles + shift, y), upper)
+        # Its two ends turn into the ground, for behind the net there is nothing.
+        last = UPPER["ends"] if upper else ENDS
+        out = out - 2.4 * smooth(last - 9, last, np.abs(angles)) ** 1.5
         # The edge itself is broken off.
         out = out - 0.22 * smooth(0.965, 1.0, np.full(y.shape, t))
         if k > rows:
             behind = (k - rows) * 0.24
             out = out - behind
-            bumps = octaves(np.stack([angles * 0.35, np.full(y.shape, behind * 1.4), np.zeros(y.shape)], -1), 66, 3)
+            bumps = octaves(np.stack([(angles + shift) * 0.35, np.full(y.shape, behind * 1.4), np.zeros(y.shape)], -1), 66, 3)
             y = y + 0.12 * bumps * smooth(0, 0.5, behind) - 0.03 * behind
-        r = radius(angles) - out
+        r = radius(angles, upper) - out
         a = np.radians(angles)
         points.append(np.stack([np.sin(a) * r, y, -np.cos(a) * r], -1))
     points = np.array(points)
+    # Weather takes the edges off: without it one block meets the next in a fold as thin as paper.
+    for _ in range(WORN):
+        mean = (points[:-2, 1:-1] + points[2:, 1:-1] + points[1:-1, :-2] + points[1:-1, 2:]) / 4
+        points[1:-1, 1:-1] += 0.5 * (mean - points[1:-1, 1:-1])
+    points = points[:, pad:-pad]
     ids = [[b.point(p) for p in row] for row in points]
     for k in range(rows + back):
         for n in range(count):
@@ -189,10 +212,10 @@ def wall(b, low, high):
                 axis = int(np.argmax(np.abs(normal)))
                 b.faces.append([i[m] for m in tri])
                 b.uvs.append([((-w[2], w[1]), (w[0], -w[2]), (w[0], w[1]))[axis] for w in c])
-                wet = round(15 * wetness(*(sum(c) / 3)))
+                wet = round(15 * wetness(*(sum(c) / 3), upper))
                 b.uvs[-1] = [(u / 3 + 8 + 16 * wet, v / 3 + 8) for u, v in b.uvs[-1]]
                 b.looks.append("Rock")
-                b.sharp.append(math.cos(math.radians(42)))
+                b.sharp.append(math.cos(math.radians(55)))
 
 
 def step_bed(b, wide, deep, thick):
@@ -209,6 +232,7 @@ PARTS = 7
 for k in range(PARTS):
     wide = 2 * ENDS / PARTS
     piece(f"fall/wall_{k + 1}", low=-ENDS + k * wide, high=-ENDS + (k + 1) * wide)(wall)
+piece("fall/wall_upper", low=-UPPER["ends"], high=UPPER["ends"], upper=True)(wall)
 piece("fall/slab_1", wide=3.6, deep=2.6, thick=0.8)(step_bed)
 piece("fall/slab_2", wide=2.6, deep=2.0, thick=0.6)(step_bed)
 piece("fall/slab_3", wide=4.6, deep=2.2, thick=1.0)(step_bed)

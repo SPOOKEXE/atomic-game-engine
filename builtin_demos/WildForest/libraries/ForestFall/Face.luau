@@ -29,7 +29,7 @@ void Vertex(inout VertexInput v) {
 // water itself.
 float Mossed(float damp, float broad, float mid, float height, float up) {
 	float likes = 0.30 * smoothstep(0.05, 0.45, damp) - 0.5 * smoothstep(0.86, 1.0, damp);
-	float grown = moss + likes + up * 0.85 - 0.92 + (mid - 0.5) * 0.7 + (broad - 0.5) * 0.9 + (0.5 - height) * 0.4;
+	float grown = moss + likes + up * 0.85 - 0.92 + (mid - 0.5) * 0.8 + (broad - 0.5) * 1.9 + (0.5 - height) * 0.4;
 	return smoothstep(0.0, 0.2, grown);
 }
 
@@ -134,7 +134,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float slime = wet * smoothstep(0.45, 0.8, LookNoise(at * vec3(1.6, 0.5, 1.6) + 50.0));
 	soaked = mix(soaked, vec3(0.020, 0.030, 0.012), 0.55 * slime);
 	vec3 albedo = mix(stone, soaked, wet);
-	float rough = mix(clamp(packed_.r, 0.6, 1.0), 0.24 + 0.22 * mid, wet);
+	float rough = mix(clamp(packed_.r, 0.6, 1.0), 0.36 + 0.24 * mid, wet);
 	mapped.xy = mix(mapped.xy, vec2(0.5), 0.35 * wet);
 	vec3 normal = ApplyNormalMap(i.Normal, i.UV, mapped);
 
