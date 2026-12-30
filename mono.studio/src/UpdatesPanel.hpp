@@ -22,6 +22,8 @@ namespace studio {
 		// Whether a control tool or anything else beside the panel wants the counts. It
 		// stands until that asker clears it.
 		bool WantedByControl = false;
+		// Whether a frame graph is seen, whose saved report has a section of the counts.
+		bool WantedByGraph = false;
 		// Whether counting was switched on by Studio, which then may switch it off.
 		bool Counting = false;
 
@@ -43,7 +45,7 @@ namespace studio {
 	// cleared. The control tool `update_counts` collects with this.
 	void KeepCountingUpdates(UpdatesPanel &panel);
 
-	// Counts while the panel or a control tool wants it, and closes the frame. Call it
+	// Counts while the panel, a frame graph or a control tool wants it, and closes the frame. Call it
 	// once for each frame of Studio. Counting that somebody else switched on stays on.
 	void CountUpdates(UpdatesPanel &panel);
 }

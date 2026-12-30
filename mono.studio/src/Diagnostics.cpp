@@ -27,6 +27,7 @@
 #include <engine/assets/LocalStore.hpp>
 #include <engine/core/Clock.hpp>
 #include <engine/core/CoreWait.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/GpuTraffic.hpp>
@@ -1568,6 +1569,8 @@ namespace studio {
 		};
 		const engine::core::FrameWindow frames = framesOf(FrameGraphState);
 		const engine::core::FrameWindow device = framesOf(GpuFrameGraphState);
+		engine::core::DeltaSample updates;
+		engine::core::DeltaProfile::Read(updates);
 		const std::filesystem::path path = engine::core::NextFrameReportPath(
 			engine::assets::ProfileDirectory(), "studio", std::chrono::system_clock::now()
 		);
@@ -1579,7 +1582,8 @@ namespace studio {
 			 .Gpu = device.Frames() > 0 ? &device : nullptr,
 			 .Systems = &ReportSystems,
 			 .Counters = &ReportCounters,
-			 .Heap = engine::core::HeapProfile::IsCompiledIn() ? &ReportHeap : nullptr},
+			 .Heap = engine::core::HeapProfile::IsCompiledIn() ? &ReportHeap : nullptr,
+			 .Deltas = engine::core::DeltaProfile::IsEnabled() ? &updates : nullptr},
 			failure
 		);
 		if (saved) {

@@ -2598,6 +2598,7 @@ namespace studio {
 		// call closes here. Pausing the panel holds its reading, not this.
 		engine::core::GpuTraffic::SetEnabled(GpuTrafficVisible);
 		engine::core::GpuTraffic::EndFrame();
+		State->Updates.WantedByGraph = FrameGraphVisible || GpuFrameGraphVisible;
 		CountUpdates(State->Updates);
 		const engine::render::ProfilingTier others =
 			gpuGraph || ShowRenderPipeline			? engine::render::ProfilingTier::Full

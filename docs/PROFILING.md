@@ -305,7 +305,8 @@ before you call that waste.
 
 ### Where to read it
 
-- **Studio**: the `Updates` panel, under Profilers. F1 saves the report.
+- **Studio**: the `Updates` panel, under Profilers. F1 saves the report. The report that F1 saves in a frame
+  graph panel has a section of it too.
 - **Client**: the `Updates` tab of F9, and a section of the report that F1 writes.
 - **Client and server**: `--updates-report PATH` writes it at the end, as JSON when the path ends in `.json`.
   `--updates-after SECONDS` leaves out the start (default 5).

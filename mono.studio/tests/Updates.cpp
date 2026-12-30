@@ -331,6 +331,13 @@ TEST_CASE("the updates panel counts while it is seen and no longer", "[studio][u
 	panel.WantedByControl = false;
 	studio::CountUpdates(panel);
 	CHECK_FALSE(DeltaProfile::IsEnabled());
+	// The report of a frame graph has a section of the counts.
+	panel.WantedByGraph = true;
+	studio::CountUpdates(panel);
+	CHECK(DeltaProfile::IsEnabled());
+	panel.WantedByGraph = false;
+	studio::CountUpdates(panel);
+	CHECK_FALSE(DeltaProfile::IsEnabled());
 	// What Studio did not switch on it leaves on, and closes its frames.
 	DeltaProfile::SetEnabled(true);
 	panel.Visible = true;

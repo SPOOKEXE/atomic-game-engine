@@ -482,7 +482,7 @@ namespace studio {
 
 	namespace {
 		void SwitchUpdateCounting(UpdatesPanel &panel) {
-			const bool wanted = panel.Visible || panel.WantedByControl;
+			const bool wanted = panel.Visible || panel.WantedByGraph || panel.WantedByControl;
 			if (wanted && !DeltaProfile::IsEnabled()) {
 				DeltaProfile::SetEnabled(true);
 				panel.Counting = true;
