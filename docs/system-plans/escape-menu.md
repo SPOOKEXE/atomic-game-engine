@@ -23,13 +23,15 @@ program has no screen and gets no menu, and no server can see or change what a p
 
 ## Decisions for you
 
-| # | question | recommended | if not |
-|---|---|---|---|
-| D1 | may a player override what the game chose, such as its ray tracing? | yes, always. Each row starts at "Game's choice", and a game cannot lock a row | a game could forbid it, and a slow machine is stuck with what the author liked |
-| D2 | may a game know what the player chose? | only what is really drawn, as `Lighting.RenderingProfile` answers now. No list of settings | games get a fingerprint of the machine, and can nag about it |
-| D3 | does the game stop while the menu is open? | no. It gets no input, and sees `GuiService.MenuIsOpen`, as now | a local world could pause, a joined one never can: two behaviours |
+None open. Settled by you on 2026-12-30:
 
-Settled by you: scripted, at a level of its own above the others. This plan calls the level `Engine` (new).
+| # | question | answer |
+|---|---|---|
+| D1 | may a player override what the game chose, such as its ray tracing? | yes, always, and a game cannot lock a row. When a player turns something off, the game may name what is drawn instead, and the engine has a default |
+| D2 | may a game know what the player chose? | only what is really drawn, as `Lighting.RenderingProfile` answers now. No list of settings |
+| D3 | does the game stop while the menu is open? | no. It gets no input, and sees `GuiService.MenuIsOpen`, as now |
+
+Also settled: scripted, at a level of its own above the others. This plan calls the level `Engine` (new).
 
 Assumed, say if wrong: Studio Play keeps its own saved values, so a test at low quality does not change how you play.
 
@@ -60,6 +62,7 @@ focus back each frame can keep the menu from opening. This is read from the code
 | U2 | can two interface passes share a frame without a second upload while both are still? | the open budget | submit two unchanged lists, count uploaded bytes | no: join the two lists before the pass | open |
 | U3 | which profiles run on which device? | a row must say why it is grey | ask the renderer on each backend that CI has, and in the browser | no answer to ask for: try it, and go back when it fails | open |
 | U4 | what happens to a game with a frame of its own? | the ray tracing row would replace the author's picture | set the profile in a flat game and in one with its own graph | it breaks: the row is grey there and says so | open |
+| U6 | can the host tell from a frame whether it traces rays, also inside a subgraph? | the fallback rule | start from the node kinds that `mono.engine/render/src/pipeline/PipelineCompiler.cpp:248` already tests, and walk the compiled graph of the five shipped frames and of one with a hidden tracing node | no: the author's frame carries a mark, and one without it counts as tracing | open |
 | U5 | where can the browser client keep a file? | no storage code was found for it | write and read one value over a reload | nowhere: values last as long as the page | open |
 
 ## Joins
@@ -114,6 +117,17 @@ What the walls do not stop, and we say so in [the security page](../SECURITY_SUR
 the game does with its focus. While it is open the pointer is free, and no key, click, touch or pad press reaches the game.
 
 **Who wins:** command line, then the player, then the game's client script, then the server's world.
+
+**What is drawn when a player turns ray tracing off**, first that fits:
+
+1. The game's own frame, if it traces no rays. Off then changes nothing.
+2. The frame the game names in `Lighting.RenderingFallback` (new), saved and replicated like `RenderingProfile`.
+3. `Raster Upscaled`, or `Default PBR` where that cannot run.
+
+A fallback that traces rays itself is passed over, with one warning for the author, so a game can shape the
+alternative and never undo the choice. The same rule serves a device that cannot trace. With the fallback an author
+can light a hall that would be nearly black without rays. Upscaler and quality need no fallback: off is the full size,
+and a level only scales what the game asked for.
 
 Rivals:
 
@@ -180,7 +194,7 @@ A span "engine menu" around its script step, layout and submit, and a counter of
 | id | what | done when | command | stop when |
 |---|---|---|---|---|
 | E1 | the wall: engine `Universe`, `Engine` origin, second pass, a menu with resume and quit behind a flag | P1: a hostile script and a hostile plugin, in both languages, try every way to list, find, message, clone and destroy, and reach 0 menu instances. P2: a package that asks for the capability is refused. P3: the three budgets hold | `just test-pr`, then `just client-smoke` | the pass cannot draw on top without changing the game's picture |
-| E2 | the table, the file, Graphics, Display and Sound pages, the game's rows, mouse, keys, pad and touch | P4: each row survives a restart. P5: a damaged file gives start values and one log line. P6: a script error shows the fallback. P7: ray tracing changes in a running, joined game within 1 s, and the server's `RenderingProfile` is unchanged. P8: with a text box that takes focus back each frame, two presses open the menu | `just test-pr` | U4 breaks games and cannot be told in advance |
+| E2 | the table, the file, Graphics, Display and Sound pages, the game's rows, mouse, keys, pad and touch | P4: each row survives a restart. P5: a damaged file gives start values and one log line. P6: a script error shows the fallback. P7: ray tracing changes in a running, joined game within 1 s, and the server's `RenderingProfile` is unchanged. P14: with Off, a game's raster fallback is drawn, one that traces is refused, and without any the engine's is drawn: 0 rays in all three. P8: with a text box that takes focus back each frame, two presses open the menu | `just test-pr` | U4 breaks games and cannot be told in advance |
 | E3 | Studio Play, one menu for each played panel | P9: two played clients have two menus, and one's Escape does not open the other's. A playtest plugin passes P1 | `just test-pr` | a panel cannot take its own Escape |
 | E4 | quality levels, as scales the renderer applies to what the game asked for | P10: in the Forest demo Low takes at least 30 % less GPU time than High. P11: no world property changes | `just bench @big` | Low saves under 10 % |
 | E5 | the Controls page in scripts | P12: the cases of `mono.client/tests/ControlsMenu.cpp` pass | `just test-pr` | none |

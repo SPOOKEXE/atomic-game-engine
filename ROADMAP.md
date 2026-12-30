@@ -169,7 +169,7 @@ ENGINE:
 
 ESCAPE MENU ([plan](docs/system-plans/escape-menu.md)). One engine menu in the client and in Studio Play, written in scripts at a level that no game script or plugin can reach:
 - [_] The `Engine` script level: the menu's own universe, a capability that only the host grants, and a second interface pass on top of the game's.
-- [_] One table of player settings, changed live and saved: ray tracing, upscaling, vertical sync, sizes, fullscreen, volume. A player's choice goes before the game's. The old keyboard menu goes.
+- [_] One table of player settings, changed live and saved: ray tracing, upscaling, vertical sync, sizes, fullscreen, volume. A player's choice goes before the game's, and a game may name what is drawn when ray tracing is off. The old keyboard menu goes.
 - [_] The same menu in every played panel of Studio, in place of the Client Settings window.
 - [_] Quality levels (Low, Medium, High) for plant, shadow and impostor distances.
 - [_] The Controls page and the browser client on the same menu.
