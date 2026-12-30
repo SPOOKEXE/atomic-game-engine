@@ -4,7 +4,9 @@
 #include "SolidMap.hpp"
 
 #include <engine/core/Profiling.hpp>
+#include <engine/vegetation/Layer.hpp>
 #include <engine/vegetation/Placement.hpp>
+#include <engine/vegetation/PlanetWoods.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -31,7 +33,6 @@ namespace engine::vegetation {
 		constexpr double CLUMP_WIDTH = 1.7;
 		constexpr uint64_t HEIGHTS = 0x5357415244;
 		constexpr uint64_t GROVES = 0x47524f564553;
-		constexpr uint64_t COPSES = 0x434f50534553;
 		constexpr uint64_t CLUMPS = 0x434c554d50;
 
 		// One site with a species chosen, before spacing thins them.
@@ -331,6 +332,9 @@ namespace engine::vegetation {
 			bool Inside(const Site &site) const {
 				return Area.Contains(site.Position);
 			}
+			static float SpacingFor(const SpeciesRecipe &recipe, float) {
+				return recipe.Spacing;
+			}
 			static float WeightOf(const Site &site) {
 				return site.Weight;
 			}
@@ -452,6 +456,8 @@ namespace engine::vegetation {
 			//@{
 			static constexpr float DARKEST = 0.74f, LIGHTEST = 1.2f, WARMEST = 0.2f;
 			//@}
+			// Metres between two trees of a kind that stand one by one over the others.
+			static constexpr float GIANT = 12.0f;
 
 			RoundSpace(
 				std::span<const SpeciesRecipe> species,
@@ -464,8 +470,8 @@ namespace engine::vegetation {
 				: Settings(settings), Biomes(biomes), Soil(soil), Gathered(std::move(sites)),
 				  Fertile(Combine(settings.Seed, SOILS), 3), Heights(Combine(settings.Seed, HEIGHTS), 3),
 				  Clumps(Combine(settings.Seed, CLUMPS), 2), Drifts(Combine(settings.Seed, DRIFTS), 3),
-				  Mottles(Combine(settings.Seed, MOTTLES), 2), Copses(Combine(settings.Seed, COPSES), 2),
-				  Patches(species.size()), Groves(species.size()), Names(species) {
+				  Mottles(Combine(settings.Seed, MOTTLES), 2), Woods(settings.Seed), Patches(species.size()),
+				  Groves(species.size()), Names(species) {
 				// Whoever asks for a chunk of a face looks at its plants along the same two axes.
 				const scene::PlanetFaceAxes axes =
 					scene::PlanetFaceAxesOf(static_cast<uint32_t>(key.Face) % scene::PLANET_FACES);
@@ -517,7 +523,7 @@ namespace engine::vegetation {
 				float share = BiomeShare(index);
 				// What was named without a biome keeps to its own niche and to no copse.
 				if (recipe.Layer == Stratum::Canopy && Biomes[index] != 0) {
-					if (Wooded < 0.0f) Wooded = WoodedHere();
+					if (Wooded < 0.0f) Wooded = Woods.WoodedAt(Shares, Here->Foot);
 					const float thin = ThinShare(index);
 					share = thin + (share - thin) * Wooded;
 				}
@@ -541,6 +547,19 @@ namespace engine::vegetation {
 										 Suitability(recipe.Moisture, climate.Moisture);
 				return suits;
 			}
+			// Metres to the next plant of a kind. In a closed wood trees stand crown to crown, however far
+			// apart their recipe has them in the open. Giants keep their distance.
+			//
+			// @param closest What sites are apart.
+			float SpacingFor(const SpeciesRecipe &recipe, float closest) const {
+				constexpr float CROWNS = 1.08f;
+				if (recipe.Layer != Stratum::Canopy || Wooded <= 0.0f || recipe.Spacing >= GIANT)
+					return recipe.Spacing;
+				const float packed =
+					std::clamp(recipe.Spread * CROWNS, closest, std::max(recipe.Spacing, closest));
+				const float closed = Wooded * PlanetWoods::ClosedIn(Shares);
+				return recipe.Spacing + (std::min(packed, recipe.Spacing) - recipe.Spacing) * closed;
+			}
 			// Trees of one kind stand together in groves some hundred metres wide. Mixed tree by tree, a wood
 			// seen from above is speckle. Giants stand one by one over all of them. How many trees there are
 			// in all stays as it was.
@@ -549,9 +568,8 @@ namespace engine::vegetation {
 			void Gather(std::span<std::pair<uint16_t, float>> weights) {
 				constexpr double GROVE = 190.0;
 				constexpr float FEWEST = 0.05f;
-				// Metres between two trees of a kind that are giants, and what they get of their weight
-				// everywhere, which is about what a grove has on average.
-				constexpr float GIANT = 12.0f, ALONE = 0.4f;
+				// What giants get of their weight everywhere, about what a grove has on average.
+				constexpr float ALONE = 0.4f;
 				if (weights.size() < 2) return;
 				float before = 0.0f, sum = 0.0f;
 				for (auto &[index, upTo] : weights) {
@@ -597,62 +615,12 @@ namespace engine::vegetation {
 			}
 
 		  private:
-			// How trees stand in a biome, by `scene::PlanetBiome`.
-			enum class Woods : uint8_t {
-				None,
-				// Thinly all over, as `Spacing` and `Abundance` have it.
-				Thin,
-				// In copses with open land between them.
-				Copses,
-				Closed,
-			};
-			static constexpr std::array<Woods, scene::PLANET_BIOMES> WOODS{
-				Woods::None,
-				Woods::None,
-				Woods::Closed,
-				Woods::Thin,
-				Woods::Closed,
-				Woods::Closed,
-				Woods::Copses,
-				Woods::Thin,
-				Woods::Thin,
-				Woods::Thin,
-				Woods::Closed,
-				Woods::Closed,
-				Woods::Copses,
-				Woods::Thin
-			};
-
-			// How much of the full wood stands at the site: 1 in a forest and in every copse. Towards open
-			// land a forest breaks up into copses.
-			float WoodedHere() {
-				// The part of a biome of copses that lies under them, and metres from one to the next.
-				constexpr float UNDER_COPSES = 0.14f;
-				constexpr double COPSE = 85.0;
-				// The noise under which a tenth of the land lies, two tenths and so on.
-				constexpr std::array<float, 11> TENTHS{
-					-0.85f, -0.42f, -0.281f, -0.177f, -0.087f, 0.0f, 0.087f, 0.177f, 0.281f, 0.42f, 0.85f
-				};
-				float closed = 0.0f, copses = 0.0f;
-				for (size_t biome = 0; biome < WOODS.size(); ++biome) {
-					if (WOODS[biome] == Woods::Closed) closed += Shares[biome];
-					if (WOODS[biome] == Woods::Copses) copses += Shares[biome];
-				}
-				const float part = Ramp(0.0f, 0.95f, closed) + UNDER_COPSES * copses;
-				if (part >= 0.999f) return 1.0f;
-				if (part <= 0.001f) return 0.0f;
-				const float tenth = (1.0f - part) * 10.0f;
-				const auto below = static_cast<size_t>(tenth);
-				const float edge =
-					TENTHS[below] + (TENTHS[below + 1] - TENTHS[below]) * (tenth - static_cast<float>(below));
-				return Ramp(edge - 0.05f, edge + 0.05f, NoiseAt(Copses, *Here, COPSE));
-			}
 			// The share of a species' biomes in which trees stand thinly.
 			float ThinShare(uint16_t index) const {
 				float share = 0.0f;
 				for (uint32_t left = Biomes[index]; left != 0; left &= left - 1) {
 					const auto biome = static_cast<size_t>(std::countr_zero(left));
-					if (WOODS[biome] == Woods::Thin) share += Shares[biome];
+					if (BiomeWoods()[biome].Stands == WoodStand::Thin) share += Shares[biome];
 				}
 				return share;
 			}
@@ -675,9 +643,10 @@ namespace engine::vegetation {
 			// The site whose climate was asked for last, and the biomes there.
 			const Site *Here = nullptr;
 			scene::PlanetBiomeShares Shares{};
-			// As `WoodedHere` has it, or less than zero until a tree asks.
+			// As `PlanetWoods::WoodedAt` has it, or less than zero until a tree asks.
 			float Wooded = -1.0f;
-			SolidMap Fertile, Heights, Clumps, Drifts, Mottles, Copses;
+			SolidMap Fertile, Heights, Clumps, Drifts, Mottles;
+			PlanetWoods Woods;
 			// One for each species that somebody asked for.
 			std::vector<std::optional<SolidMap>> Patches, Groves;
 			std::span<const SpeciesRecipe> Names;
@@ -762,7 +731,8 @@ namespace engine::vegetation {
 					if (chosen == weights.end()) continue;
 					const SpeciesRecipe &recipe = species[chosen->first];
 					// Never above `chance`, so the test before the climate lost no plant.
-					const float reachOver = recipe.Spacing / apartBy;
+					const float apart = space.SpacingFor(recipe, apartBy);
+					const float reachOver = apart / apartBy;
 					const float rivals =
 						std::numbers::pi_v<float> * reachOver * reachOver * std::min(total, 1.0f);
 					const float paint = std::min(Space::WeightOf(site), 1.0f);
@@ -776,7 +746,7 @@ namespace engine::vegetation {
 						size = SizeOf(space.SwardHere(), plant.Clump, size);
 					}
 					plant.Scale = (1.0f + size * recipe.SizeVariation) * (0.75f + 0.25f * plant.Health);
-					plant.Spacing = recipe.Spacing;
+					plant.Spacing = apart;
 					plant.Crown = CrownRadius(recipe, plant.Variant, plant.Scale);
 					plant.Priority = core::math::noise::Mix(plant.Hash);
 					candidates.push_back(plant);
@@ -819,7 +789,8 @@ namespace engine::vegetation {
 					instance.Position = instance.Position - instance.Up * (recipe.Sink * plant.Scale);
 					instance.Turn = random.Unit();
 					// One wind blows over all of them, so what it has bent leans one way.
-					if (recipe.WindLean > 0.0f) instance.Turn *= 1.0f - 0.92f * std::min(recipe.WindLean, 1.0f);
+					if (recipe.WindLean > 0.0f)
+						instance.Turn *= 1.0f - 0.92f * std::min(recipe.WindLean, 1.0f);
 					instance.Scale = plant.Scale;
 					instance.Tint = TintOf(recipe, settings, space, plant, random);
 					out.push_back(instance);

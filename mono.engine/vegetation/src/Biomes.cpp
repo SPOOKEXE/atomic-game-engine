@@ -79,7 +79,7 @@ namespace engine::vegetation {
 			"Feather Grass",
 			"Meadow Grass"
 		};
-		constexpr std::array<std::string_view, 9> RAIN_FOREST{
+		constexpr std::array<std::string_view, 14> RAIN_FOREST{
 			"Kapok",
 			"Meranti",
 			"Mahogany",
@@ -87,16 +87,23 @@ namespace engine::vegetation {
 			"Tree Fern",
 			"Elephant Ear",
 			"Fern",
+			"Sword Fern",
+			"Prayer Plant",
+			"Carpet Fern",
+			"Leaf Litter",
+			"Fallen Log",
 			"Red Ginger",
 			"Coltsfoot"
 		};
-		constexpr std::array<std::string_view, 10> TEMPERATE_RAIN{
+		constexpr std::array<std::string_view, 12> TEMPERATE_RAIN{
 			"Redwood",
 			"Hemlock",
 			"Bigleaf Maple",
 			"Sword Fern",
 			"Fallen Log",
 			"Fern",
+			"Carpet Fern",
+			"Leaf Litter",
 			"Moss",
 			"Coltsfoot",
 			"Short Grass",

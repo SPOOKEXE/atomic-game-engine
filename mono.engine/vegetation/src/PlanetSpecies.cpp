@@ -252,7 +252,7 @@ namespace engine::vegetation {
 			r.LeafCount = 5600.0f;
 			r.LeafLength = 1.45f;
 			r.LeafWidth = 0.5f;
-			r.LeafColour = Color3::FromRGB(44, 74, 44);
+			r.LeafColour = Color3::FromRGB(54, 88, 50);
 			r.LeafAccent = Color3::FromRGB(84, 112, 60);
 			r.Temperature = {2.0f, 7.0f, 16.0f, 20.0f};
 			r.Moisture = {0.62f, 0.76f, 1.0f, 1.0f};
@@ -287,7 +287,7 @@ namespace engine::vegetation {
 			r.LeafLength = 1.3f;
 			r.LeafWidth = 0.5f;
 			r.LeafDroop = 0.6f;
-			r.LeafColour = Color3::FromRGB(48, 82, 44);
+			r.LeafColour = Color3::FromRGB(60, 98, 50);
 			r.LeafAccent = Color3::FromRGB(98, 126, 66);
 			r.Temperature = {0.0f, 5.0f, 15.0f, 20.0f};
 			r.Moisture = {0.6f, 0.74f, 1.0f, 1.0f};
@@ -925,8 +925,8 @@ namespace engine::vegetation {
 			r.LeafLength = 2.3f;
 			r.LeafWidth = 0.4f;
 			r.LeafDroop = 0.5f;
-			r.LeafColour = Color3::FromRGB(62, 108, 40);
-			r.LeafAccent = Color3::FromRGB(124, 156, 66);
+			r.LeafColour = Color3::FromRGB(38, 74, 28);
+			r.LeafAccent = Color3::FromRGB(78, 110, 46);
 			r.Temperature = {12.0f, 17.0f, 32.0f, 38.0f};
 			r.Moisture = {0.6f, 0.7f, 1.0f, 1.0f};
 			r.Light = {0.02f, 0.08f, 0.9f, 1.0f};
@@ -959,6 +959,72 @@ namespace engine::vegetation {
 			return r;
 		}
 
+		// Low broad leaves in the shade between the trunks, where little else grows.
+		SpeciesRecipe PrayerPlant(SpeciesRecipe r) {
+			r.Name = "Prayer Plant";
+			r.Height = 0.5f;
+			r.Spread = 0.5f;
+			r.SizeVariation = 0.45f;
+			r.BladeCount = 16.0f;
+			r.BladeWidth = 0.2f;
+			r.LeafColour = Color3::FromRGB(38, 76, 32);
+			r.LeafAccent = Color3::FromRGB(78, 112, 48);
+			r.Light = {0.01f, 0.04f, 0.9f, 1.0f};
+			r.Spacing = 0.7f;
+			r.Abundance = 3.2f;
+			r.PatchSize = 9.0f;
+			r.PatchStrength = 0.3f;
+			r.Shade = 0.3f;
+			return r;
+		}
+
+		// Knee-low fronds that stand as close as grass where the light is too weak for grass.
+		SpeciesRecipe CarpetFern(SpeciesRecipe r) {
+			r.Name = "Carpet Fern";
+			r.Layer = Stratum::Ground;
+			r.Height = 0.34f;
+			r.Spread = 0.36f;
+			r.LeafCount = 9.0f;
+			r.LeafLength = 0.46f;
+			r.LeafWidth = 0.3f;
+			r.LeafDroop = 0.4f;
+			r.LeafColour = Color3::FromRGB(44, 84, 34);
+			r.LeafAccent = Color3::FromRGB(84, 120, 50);
+			r.Evergreen = 1.0f;
+			r.Temperature = {4.0f, 9.0f, 34.0f, 40.0f};
+			r.Moisture = {0.56f, 0.68f, 1.0f, 1.0f};
+			r.Light = {0.0f, 0.02f, 0.75f, 1.0f};
+			r.Spacing = 0.42f;
+			r.Abundance = 2.6f;
+			r.PatchSize = 4.0f;
+			r.PatchStrength = 0.7f;
+			r.Shade = 0.0f;
+			return r;
+		}
+
+		SpeciesRecipe LeafLitter(SpeciesRecipe r) {
+			r.Name = "Leaf Litter";
+			r.Form = PlantForm::Litter;
+			r.Height = 0.05f;
+			r.Spread = 0.45f;
+			r.BladeCount = 24.0f;
+			r.BladeWidth = 0.15f;
+			r.LeafColour = Color3::FromRGB(84, 58, 36);
+			r.LeafAccent = Color3::FromRGB(122, 88, 48);
+			r.AutumnColour = Color3::FromRGB(96, 62, 34);
+			r.Evergreen = 1.0f;
+			r.Temperature = {4.0f, 9.0f, 34.0f, 40.0f};
+			r.Moisture = {0.4f, 0.56f, 1.0f, 1.0f};
+			r.Light = {0.0f, 0.0f, 0.7f, 1.0f};
+			r.Spacing = 0.45f;
+			r.Abundance = 3.0f;
+			r.PatchSize = 6.0f;
+			r.PatchStrength = 0.3f;
+			r.GroundTint = 0.2f;
+			r.Flexibility = 0.0f;
+			return r;
+		}
+
 		SpeciesRecipe RedGinger(SpeciesRecipe r) {
 			r.Name = "Red Ginger";
 			r.Height = 1.1f;
@@ -984,7 +1050,7 @@ namespace engine::vegetation {
 			r.Moisture = {0.6f, 0.7f, 1.0f, 1.0f};
 			r.Light = {0.04f, 0.12f, 1.0f, 1.0f};
 			r.Fertility = {0.1f, 0.3f, 1.0f, 1.0f};
-			r.Abundance = 0.6f;
+			r.Abundance = 0.2f;
 			r.Spacing = 0.7f;
 			r.BloomStart = 0.0f;
 			r.BloomEnd = 1.0f;
@@ -1143,6 +1209,9 @@ namespace engine::vegetation {
 			{"Meranti", Mahogany},
 			{"Palm", TreeFern},
 			{"Coltsfoot", ElephantEar},
+			{"Elephant Ear", PrayerPlant},
+			{"Fern", CarpetFern},
+			{"Coltsfoot", LeafLitter},
 			{"Lupin", RedGinger},
 			{"Spruce", SwampCypress},
 			{"Oak", Mangrove},

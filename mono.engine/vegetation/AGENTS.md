@@ -36,8 +36,10 @@ guide for someone using it.
 - Which species stands there follows from lattices of the untouched ground (8 m for what has a
   stem, 1 m for cover, 32 m for climate and water). Edits only take plants away afterwards. A
   choice made on edited ground would move the neighbours of every hole.
-- `WOODS` in `Placement.cpp` says how trees stand in each biome, and `WoodedHere` where its copses
-  are. A tree that falls to a neighbour still pushes out others, so a wide `Spacing` with much
+- `PlanetWoods` says how trees stand in each biome and where its copses are, for placement and for
+  whoever draws woods from afar. Its numbers of cover, crown and colour are measured: a test that
+  fails on them after a change of species says the new ones.
+- A tree that falls to a neighbour still pushes out others, so a wide `Spacing` with much
   `Abundance` thins the whole wood: giants get a small `Abundance`.
 - Thinning by `PlanetAreaAt` keeps density true to area. Never place by u and v without it.
 

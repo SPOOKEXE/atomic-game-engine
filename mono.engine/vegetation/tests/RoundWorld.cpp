@@ -19,6 +19,7 @@
 #include <engine/testing/Suite.hpp>
 #include <engine/vegetation/Biomes.hpp>
 #include <engine/vegetation/Layer.hpp>
+#include <engine/vegetation/PlanetWoods.hpp>
 #include <engine/vegetation/Streaming.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
@@ -34,6 +35,7 @@
 #include <memory>
 #include <numbers>
 #include <set>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -183,8 +185,6 @@ namespace {
 	// The plants of whole squares about the middle of a chunk, with its true area.
 	struct Stand {
 		std::array<size_t, STRATUM_COUNT> Count{};
-		// Square metres under the crowns of its trees, each counted whole.
-		double Crowns = 0.0;
 		double Area = 0.0;
 	};
 	Stand GrowAt(
@@ -217,13 +217,8 @@ namespace {
 					altitude,
 					cover
 				);
-				for (const PlantInstance &plant : plants) {
+				for (const PlantInstance &plant : plants)
 					++stand.Count[static_cast<size_t>(plant.Layer)];
-					if (plant.Layer != Stratum::Canopy) continue;
-					const double crown =
-						CrownRadius(species.Recipes[plant.Species], plant.Variant, plant.Scale);
-					stand.Crowns += std::numbers::pi * crown * crown;
-				}
 				// Two triangles on its corners.
 				std::array<PlanetPlace, 4> at{};
 				for (size_t corner = 0; corner < 4; ++corner) {
@@ -619,58 +614,143 @@ TEST_CASE("a layer of a whole planet grows each biome where the planet has it") 
 	CHECK(plain.Biomes == std::vector<uint32_t>{0, 0});
 }
 
-// A forest shows no floor from the air, and open land is open.
-TEST_CASE("forests of a planet close their roof, a meadow has copses and tundra no trees") {
-	struct Wood {
-		const char *Biome;
-		// Mean degrees of the ball, so that the biome is found on it.
-		float Temperature;
-		// Of the biome, at a place that counts.
-		float Share;
-		// Square metres of crowns over one of land.
-		double Least, Most;
+// What draws woods from afar takes them from `PlanetWoods`, so its numbers are held against trees that
+// stand: every biome on some of its places, a grid of points on each, under a crown or not.
+TEST_CASE("forests of a planet close their roof, open land is open, and both are as PlanetWoods says") {
+	scene::TerrainPlanet planet = Ball::Bare();
+	// With this seed it has every biome.
+	planet.Seed = 4;
+	planet.Temperature = 14.0f;
+	planet.HasSea = true;
+	Ball ball(Ball::Near(), planet);
+	const GeneratedGround ground{{}, ball.Ground()};
+	const RoundCells cells(ground.Smooth->Round);
+	const PlanetSpecies species = PlanetSpeciesOf(ball.World, Ball::Near());
+	const scene::PlanetGround &land = *ground.Smooth->Round->Bodies()[0].Land;
+	const PlacementSettings settings;
+	const auto demands = DemandOf(species.Recipes, settings.Density, false);
+	PlanetWoods woods(settings.Seed);
+
+	// Of one biome: how many points there were and under a crown, and what was told and what stood,
+	// summed over them.
+	struct Seen {
+		int Places = 0;
+		double Points = 0.0, Under = 0.0, Told = 0.0;
+		WoodSample Is, Said;
 	};
-	for (const Wood &wood : std::initializer_list<Wood>{
-			 {"Rain Forest", 26.0f, 0.95f, 1.3, 4.0},
-			 {"Temperate Rain Forest", 13.0f, 0.95f, 1.0, 4.0},
-			 {"Meadow", 11.0f, 0.62f, 0.02, 0.4},
-			 {"Tundra", -10.0f, 0.95f, 0.0, 0.0},
-			 {"Savanna", 27.0f, 0.95f, 0.05, 0.5}
-		 }) {
-		scene::TerrainPlanet planet = Ball::Bare();
-		planet.Temperature = wood.Temperature;
-		Ball ball(Ball::Near(), planet);
-		const GeneratedGround ground{{}, ball.Ground()};
-		const RoundCells cells(ground.Smooth->Round);
-		const PlanetSpecies species = PlanetSpeciesOf(ball.World, Ball::Near());
-		const scene::PlanetGround &land = *ground.Smooth->Round->Bodies()[0].Land;
-		const size_t biome = scene::FindPlanetBiome(wood.Biome);
-		REQUIRE(biome < scene::PLANET_BIOMES);
-		Stand sum;
-		int places = 0;
-		for (uint64_t draw = 0; draw < 20000 && places < 24; ++draw) {
-			const auto axis = [&](uint64_t which) {
-				return double(core::math::noise::Mix(draw * 3 + which) >> 11) / 4503599627370496.0 - 1.0;
-			};
-			const PlanetPlace way = Unit({axis(0), axis(1), axis(2)});
-			if (scene::PlanetBiomesAt(land, way, land.HeightAt(way))[biome] < wood.Share) continue;
-			const scene::PlanetFacePlace place = scene::PlanetFaceAt(way);
-			const double side = double(cells.Side({}) >> 3);
-			const ChunkKey key{int64_t(place.Across * side), int64_t(place.Down * side), int32_t(place.Face)};
-			const Stand here = GrowAt(ground, cells, species, {}, key, 3, 1, false);
-			for (size_t stratum = 0; stratum < STRATUM_COUNT; ++stratum)
-				sum.Count[stratum] += here.Count[stratum];
-			sum.Crowns += here.Crowns;
-			sum.Area += here.Area;
-			++places;
-		}
-		INFO(
-			wood.Biome << ": " << places << " places, " << sum.Crowns / sum.Area << " of crowns, "
-					   << double(sum.Count[0]) / sum.Area * 1e4 << " trees a hectare"
+	std::array<Seen, scene::PLANET_BIOMES> biomes{};
+	const auto add = [](WoodSample &sum, const WoodSample &one, double by) {
+		const auto weight = static_cast<float>(by);
+		sum.CrownWidth += one.CrownWidth * weight;
+		sum.Height += one.Height * weight;
+		sum.Colour = sum.Colour + one.Colour * weight;
+	};
+	constexpr int SHIFT = 3, POINTS = 14, PLACES = 14;
+	for (uint64_t draw = 0; draw < 40000; ++draw) {
+		const auto axis = [&](uint64_t which) {
+			return double(core::math::noise::Mix(draw * 3 + which) >> 11) / 4503599627370496.0 - 1.0;
+		};
+		const PlanetPlace way = Unit({axis(0), axis(1), axis(2)});
+		const double high = land.HeightAt(way);
+		if (high < 0.3) continue;
+		const scene::PlanetBiomeShares shares = scene::PlanetBiomesAt(land, way, high);
+		const size_t biome = size_t(std::ranges::max_element(shares) - shares.begin());
+		Seen &seen = biomes[biome];
+		if (shares[biome] < 0.5f || seen.Places >= PLACES) continue;
+		++seen.Places;
+		const scene::PlanetFacePlace place = scene::PlanetFaceAt(way);
+		const double side = double(cells.Side({}) >> SHIFT);
+		const ChunkKey key{int64_t(place.Across * side), int64_t(place.Down * side), int32_t(place.Face)};
+		RoundSoil soil(ground, cells, settings.Zero, true);
+		std::vector<PlantInstance> plants;
+		float altitude = 0.0f;
+		PlaceRoundPlants(
+			species.Recipes, species.Biomes, settings, soil, demands, key, SHIFT, plants, altitude, false
 		);
-		REQUIRE(places > 4);
-		CHECK(sum.Crowns / sum.Area >= wood.Least);
-		CHECK(sum.Crowns / sum.Area <= wood.Most);
+		std::erase_if(plants, [](const PlantInstance &plant) { return plant.Layer != Stratum::Canopy; });
+		std::vector<PlanetPlace> feet;
+		for (const PlantInstance &plant : plants) {
+			feet.push_back(Unit({plant.Position.X, plant.Position.Y, plant.Position.Z}));
+			for (double &at : feet.back())
+				at *= RADIUS;
+		}
+		const auto footAt = [&](double across, double down) {
+			PlanetPlace foot = cells.WayIn(key, SHIFT, across, down);
+			for (double &at : foot)
+				at *= RADIUS;
+			return foot;
+		};
+		// Not at the rim, where crowns of the next square hang in.
+		for (int z = 1; z < POINTS - 1; ++z)
+			for (int x = 1; x < POINTS - 1; ++x) {
+				const PlanetPlace foot = footAt((x + 0.5) / POINTS, (z + 0.5) / POINTS);
+				const PlanetPlace here = Unit(foot);
+				const double height = land.HeightAt(here);
+				const PlanetPlace beside = footAt((x + 1.0) / POINTS, (z + 0.5) / POINTS),
+								  below = footAt((x + 0.5) / POINTS, (z + 1.0) / POINTS);
+				const double rise = std::hypot(
+					(land.HeightAt(Unit(beside)) - height) / std::sqrt(SquaredBetween(beside, foot)),
+					(land.HeightAt(Unit(below)) - height) / std::sqrt(SquaredBetween(below, foot))
+				);
+				const WoodSample said = woods.At(
+					scene::PlanetBiomesAt(land, here, height),
+					foot,
+					static_cast<float>(std::atan(rise) * 180.0 / std::numbers::pi),
+					scene::PlanetOverWaterAt(land, here, height)
+				);
+				++seen.Points;
+				seen.Told += said.Cover;
+				add(seen.Said, said, said.Cover);
+				// The highest crown over the point is the one seen.
+				const PlantInstance *top = nullptr;
+				float topmost = 0.0f;
+				for (size_t index = 0; index < plants.size(); ++index) {
+					const PlantInstance &plant = plants[index];
+					const SpeciesRecipe &recipe = species.Recipes[plant.Species];
+					const double crown = CrownRadius(recipe, plant.Variant, plant.Scale);
+					if (SquaredBetween(feet[index], foot) > crown * crown) continue;
+					if (top != nullptr && recipe.Height * plant.Scale <= topmost) continue;
+					top = &plant;
+					topmost = recipe.Height * plant.Scale;
+				}
+				if (top == nullptr) continue;
+				const SpeciesRecipe &recipe = species.Recipes[top->Species];
+				++seen.Under;
+				add(seen.Is,
+					{1.0f,
+					 2.0f * CrownRadius(recipe, top->Variant, top->Scale),
+					 topmost,
+					 recipe.LeafColour * top->Tint},
+					1.0);
+			}
+	}
+	for (size_t biome = 0; biome < scene::PLANET_BIOMES; ++biome) {
+		const Seen &seen = biomes[biome];
+		const BiomeWood &wood = BiomeWoods()[biome];
+		const double cover = seen.Under / seen.Points, told = seen.Told / seen.Points;
+		const auto is = static_cast<float>(1.0 / std::max(seen.Under, 1.0)),
+				   said = static_cast<float>(1.0 / std::max(seen.Told, 1e-6));
+		INFO(
+			scene::PlanetBiomeTable()[biome].Name
+			<< ": " << seen.Places << " places, under crowns " << cover << ", told " << told << ". Crowns "
+			<< seen.Is.CrownWidth * is << " m wide, told " << seen.Said.CrownWidth * said << ", "
+			<< seen.Is.Height * is << " m high, told " << seen.Said.Height * said << ", colour "
+			<< seen.Is.Colour.R * is << " " << seen.Is.Colour.G * is << " " << seen.Is.Colour.B * is
+			<< ", told " << seen.Said.Colour.R * said << " " << seen.Said.Colour.G * said << " "
+			<< seen.Said.Colour.B * said
+		);
+		CHECK(seen.Places > 4);
+		CHECK(std::abs(cover - told) < 0.08);
+		// The woods of the dry tropics have light crowns, and what is a tree in tundra stands where
+		// the next wood begins.
+		const bool light = biome == size_t(scene::PlanetBiome::DryTropicalForest);
+		if (wood.Stands == WoodStand::Closed) CHECK(cover > (light ? 0.25 : 0.55));
+		if (wood.Stands == WoodStand::None) CHECK(cover < 0.08);
+		if (wood.Stands == WoodStand::Thin || wood.Stands == WoodStand::Copses) CHECK(cover < 0.4);
+		if (seen.Under < 40.0 || wood.Stands == WoodStand::None) continue;
+		CHECK(std::abs(seen.Is.CrownWidth * is / (seen.Said.CrownWidth * said) - 1.0f) < 0.2f);
+		CHECK(std::abs(seen.Is.Height * is / (seen.Said.Height * said) - 1.0f) < 0.2f);
+		CHECK(std::abs(seen.Is.Colour.G * is / (seen.Said.Colour.G * said) - 1.0f) < 0.3f);
 	}
 }
 
