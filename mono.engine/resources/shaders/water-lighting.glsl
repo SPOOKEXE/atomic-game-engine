@@ -382,21 +382,32 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank
 	// so no strand ends in the air. The thinner it is, the more shows through.
 	float dense = mix(6.0, mix(0.16, 1.7, low), broken) * exp((strands - 0.5) * 17.0 * broken);
 	// Spray hangs between them, so no strand ends in the air.
-	dense = max(dense * sheet.Thickness / (sheet.Thickness + mix(0.002, 0.02, broken)), 0.17 * broken);
+	dense = max(dense * sheet.Thickness / (sheet.Thickness + mix(0.002, 0.02, broken)), 0.27 * broken);
 	// Its sides have the least water and fray first, each strand of them by itself.
 	dense *= smoothstep(0.0, 0.75, bank + (strands - 0.5) * 1.6 * smoothstep(0.0, 0.4, fallen) - 0.05);
-	// Where it strikes, it is thrown up as froth that hides what is behind it, here higher and
-	// there lower.
+	// Where it strikes, it is thrown up as a mound of froth that hides what is behind it: high where
+	// much comes down, low at the sides, with lumps that heave and a torn crown.
 	float above = 1.0 - smoothstep(0.25, 0.6, normal.y);
 	for (int end = 0; end < 2; end++) {
 		WaterJoin join = body.Row.Joins[end];
 		if (join.Shape.z > 0.5 && height > join.Shape.y - 0.2) above = min(above, height - join.Shape.y);
 	}
-	float froth = (1.0 - smoothstep(0.1, 0.5, above - 1.4 * (strands - 0.35))) * smoothstep(0.3, 1.0, fallen);
-	dense += 5.0 * froth * smoothstep(0.0, 0.3, bank);
+	float now = view.Row.Eye.w, landed = (1.0 - smoothstep(0.9, 1.3, above)) * smoothstep(0.3, 1.0, fallen);
+	float froth = 0.0;
+	if (landed > 0.0) {
+		float heaves = StrandNoise(vec2(beside * 1.7, now * 1.5), 1536.0, 207u).x * 0.6 + StrandNoise(vec2(beside * 4.9, now * 3.0), 3072.0, 208u).y * 0.4;
+		float flecks = StrandNoise(vec2(beside * 9.0, now * 6.0 - above * 7.0), 6144.0, 209u).z - 0.5;
+		float inside = smoothstep(0.0, 0.8, bank + 0.7 * (heaves - 0.5) + 0.3 * flecks);
+		float crown = (0.15 + 1.1 * smoothstep(0.25, 0.75, heaves)) * inside + 0.35 * flecks;
+		// Right at the water there are no holes in it.
+		float whole = max(1.0 - smoothstep(-0.2, 0.25, above - crown), 1.0 - smoothstep(0.15, 0.45, above));
+		froth = landed * whole * smoothstep(0.05, 0.35, inside);
+		dense += 5.0 * froth;
+	}
 	sheet.White = max(sheet.White, froth);
 	sheet.Strands = mix(sheet.Strands, 0.62 + 0.38 * sheet.Strands, froth);
-	sheet.Cover = mix(1.0, 1.0 - exp(-dense), sheet.Share);
+	// Over the lip it is still whole water, and at its foot there is nothing but froth.
+	sheet.Cover = mix(1.0, 1.0 - exp(-dense), max(sheet.Share, sheet.Bent * landed));
 	return sheet;
 }
 
