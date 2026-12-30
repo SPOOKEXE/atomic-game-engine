@@ -28,8 +28,7 @@ local SHADER = [[
 #pragma parameter float Fire = 0.0
 void Vertex(inout VertexInput v) {
 // The shader of the points is given the text of this function alone, so what it calls are macros. BRING turns as the
-// shortest turn from one way to another does.
-#define MIDDLE vec3(0.0, 1.2, 0.0)
+// shortest turn from one way to another does. In a group the origin of a point is the mesh's own zero, here the feet.
 #define CHANCE(r, n) fract(sin((r) * 911.7 + (n) * 37.31) * 43758.5453)
 #define BRING(p, f, t) ((p) * dot(f, t) + cross(cross(f, t), (p)) + cross(f, t) * dot(cross(f, t), (p)) / max(1.0 + dot(f, t), 0.02))
 #define NOD(p, a) vec3((p).x, (p).y * cos(a) - (p).z * sin(a), (p).y * sin(a) + (p).z * cos(a))
@@ -37,7 +36,7 @@ void Vertex(inout VertexInput v) {
 	vec4 own = v.Attribute[0], a1 = v.Attribute[1], a2 = v.Attribute[2];
 	float r = v.Random;
 	vec4 home = vec4(-v.Rotation.xyz, v.Rotation.w);
-	vec3 p = v.Local + MIDDLE, n = TurnToWorld(home, v.Normal);
+	vec3 p = v.Local, n = TurnToWorld(home, v.Normal);
 	float side = own.z < 0.0 ? -1.0 : 1.0;
 	float upper = abs(own.z), fore = abs(own.w);
 	vec3 mirror = vec3(side, 1.0, 1.0);
@@ -90,10 +89,10 @@ void Vertex(inout VertexInput v) {
 	if (jumps) p.y += 0.24 * max(0.0, sin(3.1416 * phase)) * (0.6 + 0.6 * CHANCE(r, 12.0));
 	else p.y -= 0.03 * pulse * smoothstep(0.3, 0.9, p.y) * step(0.01, Move.y + Move.z + Arms.x);
 
-	v.Position = v.Origin + TurnToWorld(v.Rotation, p - MIDDLE);
+	v.Position = v.Origin + TurnToWorld(v.Rotation, p);
 	v.Normal = TurnToWorld(v.Rotation, n);
 	// A light in a hand, and how far from the stage this one stands.
-	float hand = holds && right ? smoothstep(0.80, 0.98, fore) * smoothstep(0.16, 0.24, distance(v.Local + MIDDLE, elbow)) : 0.0;
+	float hand = holds && right ? smoothstep(0.80, 0.98, fore) * smoothstep(0.16, 0.24, distance(v.Local, elbow)) : 0.0;
 	v.Attribute[0] = vec4(hand, r, 0.0, 0.0);
 }
 void Surface(SurfaceInput i, inout SurfaceOutput o) {

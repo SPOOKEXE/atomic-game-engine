@@ -17,7 +17,7 @@ local Mesh = require(script.Parent.Parent.ConcertKit.Mesh)
 local Film = {}
 
 -- In the order they are made and stepped. Fire comes first, for the light it throws on all others.
-local PARTS = { "Pyro", "Lights", "Stage", "Band", "Crowd" }
+local PARTS = { "Pyro", "Lights", "Stage", "Band", "Crowd", "Sound" }
 
 -- Two cameras, and a cut goes to the other one: a picture made from those before it begins anew when another camera is
 -- on the screen.

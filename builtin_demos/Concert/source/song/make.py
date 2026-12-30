@@ -95,7 +95,7 @@ def _make(name, stems):
 
 # Loudness of each part in the mix, dB under full scale where it plays, and how much of it goes into the room.
 MIX = {"rhythm": (-19.5, .06), "solo": (-20.5, .22), "bass": (-20, 0), "drums": (-16, .14), "orchestra": (-24, .3), "organ": (-24, .5),
-       "siren": (-31, .6), "crowd": (-32, .1), "lead": (-17.2, .2), "choir": (-21, .4), "gang": (-20.5, .35)}
+       "siren": (-31, .6), "crowd": (-32, .1), "lead": (-15.4, .18), "choir": (-20, .36), "gang": (-20.5, .35)}
 
 
 def _level(track):
@@ -112,7 +112,7 @@ def mix(stems, out):
         track = np.load(f"{stems}/{name}.npy").astype(np.float64)
         tracks[name] = track * 10 ** (loud / 20) / _level(track)
     voices = np.sqrt(np.convolve((tracks["lead"] ** 2).mean(0)[::64], np.ones(200) / 200, "same"))
-    duck = 1 - 0.3 * np.clip(voices / 0.09, 0, 1)
+    duck = 1 - 0.38 * np.clip(voices / 0.09, 0, 1)
     duck = np.interp(np.arange(band.COUNT), np.arange(len(duck)) * 64, duck)
     for name in ("rhythm", "orchestra", "solo"):
         tracks[name] = tracks[name] * duck
