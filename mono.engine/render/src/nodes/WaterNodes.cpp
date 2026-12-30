@@ -1390,8 +1390,9 @@ namespace engine::render {
 			SDL_EndGPUCopyPass(copy);
 			water.SolidsKnown = false;
 			if (view.Wind.x == 0.0f)
-				Result.ComputeDispatches +=
-					water.FindSolids(Live.Command, scratch->Depth, nearest, view.Screen.z);
+				Result.ComputeDispatches += water.FindSolids(
+					Live.Command, scratch->Depth, nearest, view.Screen.z, SeabedRowsOf(set.Round.get(), view, viewProjection)
+				);
 			if (falls != nullptr) {
 				SDL_GPUColorTargetInfo mirrored = colour;
 				mirrored.texture = falls;

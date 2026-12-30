@@ -25,6 +25,8 @@ namespace engine::render {
 		constexpr double SEA_MESH_METRES = 1500.0, SEA_MESH_SHARE = 0.15;
 		// The foam of water nobody spoke for: more makes a crest one solid patch of white.
 		constexpr float SEA_PLAIN_FOAM = 0.5f;
+		// Metres under the level of a sea from which on its bed counts as open, in a trough too.
+		constexpr double SEABED_LEAST = 2.0;
 		// Metres that water in the ground goes down where nothing is known of it, for its foam.
 		constexpr float SEA_DEEP = 400.0f;
 
@@ -151,6 +153,35 @@ namespace engine::render {
 			return ball.Middle == next.Middle && ball.Radius == next.Radius && ball.Sea == next.Sea &&
 				   ball.HasSea == next.HasSea && ball.Land == next.Land;
 		});
+	}
+
+	SeabedRows
+	SeabedRowsOf(const RoundSeas *seas, const WaterViewRow &view, const glm::mat4 &viewProjection) {
+		SeabedRows rows;
+		if (seas == nullptr || seas->Water == nullptr || seas->Water->Balls.empty()) return rows;
+		const water::RoundWater::Ball &ball =
+			seas->Water->Nearest(core::Vector3{view.Eye.x, view.Eye.y, view.Eye.z});
+		if (!ball.HasSea) return rows;
+		const glm::dvec3 from = glm::dvec3(view.Eye) - SeaPlaceOf(ball.Middle);
+		const double away = glm::length(from), over = away - ball.Radius - ball.Sea;
+		const double reach = seas->Water->Dresses[ball.SeaDress].Waves.Reach;
+		// From under the waves the surface mirrors the bed.
+		if (!(over > reach)) return rows;
+		// Clip x, y and w of a way to look, which a place far from the zero of the world has no part in.
+		const glm::dmat4 clip = glm::transpose(glm::dmat4(viewProjection));
+		const glm::dmat3 looks = glm::inverse(
+			glm::transpose(glm::dmat3(glm::dvec3(clip[0]), glm::dvec3(clip[1]), glm::dvec3(clip[3])))
+		);
+		const auto towards = [&](double x, double y) {
+			const glm::dvec3 way = looks * glm::dvec3(x, y, 1.0);
+			return way / glm::dot(way, glm::dvec3(view.CameraDepth));
+		};
+		const glm::dvec3 corner = towards(-1.0, 1.0);
+		rows.Corner = glm::vec4(glm::vec3(corner), float(away));
+		rows.Across = glm::vec4(glm::vec3(towards(1.0, 1.0) - corner), 0.0f);
+		rows.Down = glm::vec4(glm::vec3(towards(-1.0, -1.0) - corner), 0.0f);
+		rows.Eye = glm::vec4(glm::vec3(from / away), float(over + reach + SEABED_LEAST));
+		return rows;
 	}
 
 	std::optional<RoundSeaView> RoundSeaViewOf(

@@ -17,9 +17,23 @@ layout(std430, set = 1, binding = 0) buffer Solids {
 layout(set = 2, binding = 0) uniform Step {
 	// x the depth from which on there is only sky, y 1 to add up.
 	vec4 Row;
+	// `SeabedRows` of `RoundSea.hpp`.
+	vec4 Corner;
+	vec4 Across;
+	vec4 Down;
+	vec4 Eye;
 } step_;
 
 shared uint sums[SOLID_COUNTS];
+
+// Whether what is seen `depth` metres along the view lies under the sea round a ball.
+bool UnderSea(vec2 uv, float depth) {
+	vec3 way = (step_.Corner.xyz + step_.Across.xyz * uv.x + step_.Down.xyz * uv.y) * depth;
+	float along = dot(way, step_.Eye.xyz);
+	float middle = max(step_.Corner.w + along, 1.0);
+	// The ground falls away with the square of how far it is, and is never higher than this.
+	return step_.Eye.w + along + (dot(way, way) - along * along) / (2.0 * middle) < 0.0;
+}
 
 // Whether any texel of a tile, or right beside it, is nearer than the sky.
 bool Holds(uvec2 tile) {
@@ -28,9 +42,16 @@ bool Holds(uvec2 tile) {
 	ivec2 high = min(ivec2(((tile + 1u) * uvec2(size) + SOLID_TILES - 1u) / SOLID_TILES) + 1, size);
 	vec2 texel = 1.0 / vec2(size);
 	for (int y = low.y; y < high.y; y += 2)
-		for (int x = low.x; x < high.x; x += 2)
+		for (int x = low.x; x < high.x; x += 2) {
 			// The four texels round their common corner.
-			if (any(lessThan(textureGather(sceneDepth, vec2(x + 1, y + 1) * texel), vec4(step_.Row.x)))) return true;
+			vec2 at = vec2(x + 1, y + 1) * texel;
+			vec4 depths = textureGather(sceneDepth, at);
+			if (!any(lessThan(depths, vec4(step_.Row.x)))) continue;
+			if (step_.Corner.w <= 0.0) return true;
+			const vec2 beside[4] = vec2[4](vec2(-0.5, 0.5), vec2(0.5, 0.5), vec2(0.5, -0.5), vec2(-0.5, -0.5));
+			for (int one = 0; one < 4; ++one)
+				if (depths[one] < step_.Row.x && !UnderSea(at + beside[one] * texel, depths[one])) return true;
+		}
 	return false;
 }
 

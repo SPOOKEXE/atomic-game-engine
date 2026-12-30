@@ -112,6 +112,20 @@ namespace engine::render {
 		//@}
 	};
 
+	// Of the picture of a view, how far each texel lies over a level a little under the sea of a ball,
+	// for `water-solids.comp`. Nothing that lies lower is mirrored by the sea or stands before what is.
+	struct SeabedRows {
+		// From the eye to the upper left corner of the picture a metre along the view, and from
+		// there over its whole width and height. `Corner.w` is how far the eye is from the middle of
+		// the ball, 0 for a view whose picture has no such ground.
+		glm::vec4 Corner{0.0f}, Across{0.0f}, Down{0.0f};
+		// The way up at the eye, and how far it is over the level.
+		glm::vec4 Eye{0.0f};
+	};
+	// @param seas Null where the world has no round water.
+	// @param viewProjection What `view` was made of.
+	SeabedRows SeabedRowsOf(const RoundSeas *seas, const WaterViewRow &view, const glm::mat4 &viewProjection);
+
 	// One surface to draw: what `DrawSurfaces` pushes for flat water.
 	struct RoundSurface {
 		WaterBodyRow Row;

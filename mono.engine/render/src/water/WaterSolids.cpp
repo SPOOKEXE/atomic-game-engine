@@ -3,6 +3,7 @@
 
 #include "../diagnostics/GpuTransfers.hpp"
 #include "../resources/GpuHeap.hpp"
+#include "RoundSea.hpp"
 #include "WaterGpu.hpp"
 
 #include <engine/core/Profiling.hpp>
@@ -17,7 +18,11 @@ namespace engine::render {
 	}
 
 	uint32_t WaterResources::FindSolids(
-		SDL_GPUCommandBuffer *command, SDL_GPUTexture *depth, SDL_GPUSampler *nearest, float farPlane
+		SDL_GPUCommandBuffer *command,
+		SDL_GPUTexture *depth,
+		SDL_GPUSampler *nearest,
+		float farPlane,
+		const SeabedRows &bed
 	) {
 		SolidsKnown = false;
 		if (CountSolids == nullptr) return 0;
@@ -41,8 +46,11 @@ namespace engine::render {
 			const SDL_GPUTextureSamplerBinding read{depth, nearest};
 			SDL_BindGPUComputeSamplers(pass, 0, &read, 1);
 			// `ReflectedAlong` takes the same share of the far plane for the sky.
-			const glm::vec4 row{farPlane * 0.99f, adds ? 1.0f : 0.0f, 0.0f, 0.0f};
-			SDL_PushGPUComputeUniformData(command, 0, &row, sizeof(row));
+			const struct {
+				glm::vec4 Row;
+				SeabedRows Bed;
+			} step{{farPlane * 0.99f, adds ? 1.0f : 0.0f, 0.0f, 0.0f}, bed};
+			SDL_PushGPUComputeUniformData(command, 0, &step, sizeof(step));
 			SDL_DispatchGPUCompute(pass, adds ? 1 : SOLID_TILES.y, 1, 1);
 			SDL_EndGPUComputePass(pass);
 		}

@@ -88,8 +88,11 @@ vec3 WaterLeft(WaterShoreSurface over, vec2 rest) {
 const float DEEPEST = 400.0;
 // Metres of water over the bed that show in full. A flood spreads in a thinner film.
 const float FILM = 0.04, FLOOD_FILM = 0.01;
-// Steps a mirrored ray takes over the picture, each 1.4 times the last.
+// Steps a mirrored ray takes over the picture, each so many times the last.
 const int REFLECTED_STEPS = 20;
+const float REFLECTED_GROWTH = 1.4;
+// So many steps go this times the first, times one less than their number's power of the growth.
+const float REFLECTED_START = 1.0 / (REFLECTED_GROWTH - 1.0);
 // How far all of them go, in lengths of the first.
 const float REFLECTED_REACH = 2089.2;
 // How steeply a mirrored ray climbs at least over the picture. One that hardly climbs would meet
@@ -178,7 +181,27 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade
 	// Where it last went behind something, and whether that may stand for what is there.
 	vec2 into = vec2(0.0);
 	float hidden = 0.0;
-	for (int index = 0; index < REFLECTED_STEPS; index++) {
+#ifdef WATER_ROUND
+	// Over a sea most steps pass nothing at all. The first that may is found by halving.
+	int first = 0;
+	vec2 begins = clamp(last, 0.0, 1.0);
+	if (!OpenBetween(begins, end) && OpenBetween(begins, begins))
+		for (int most = REFLECTED_STEPS; first < most;) {
+			int middle = (first + most + 1) / 2;
+			float travelled = reach * REFLECTED_START * (pow(REFLECTED_GROWTH, float(middle)) - 1.0);
+			if (travelled < whole && OpenBetween(begins, clamp(OverPicture(start, along, travelled).xy, 0.0, 1.0))) {
+				first = middle;
+				before = travelled;
+			} else {
+				most = middle - 1;
+			}
+		}
+	reach *= pow(REFLECTED_GROWTH, float(first));
+	last = OverPicture(start, along, before).xy;
+#else
+	const int first = 0;
+#endif
+	for (int index = first; index < REFLECTED_STEPS; index++) {
 		// In the open with nothing ahead, it meets the sky.
 		if (behind <= 0.0 && OpenBetween(clamp(last, 0.0, 1.0), end)) {
 			hidden = 0.0;
@@ -230,7 +253,7 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade
 		before = travelled;
 		behind = beyond;
 		last = at.xy;
-		reach *= 1.4;
+		reach *= REFLECTED_GROWTH;
 	}
 #ifdef WATER_ROUND
 	hidden *= held;

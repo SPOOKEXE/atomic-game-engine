@@ -285,6 +285,7 @@ namespace engine::render {
 	};
 
 	struct RoundSeas;
+	struct SeabedRows;
 	class LakeMasks;
 
 	// One world's water, as the last `SyncWater` found it.
@@ -527,8 +528,13 @@ namespace engine::render {
 		// surfaces that mirror it next. Returns the dispatches recorded.
 		//
 		// @param depth Metres along the view, and `farPlane` or nearly so in the sky.
+		// @param bed   The bed of a sea round a ball, which counts as open.
 		uint32_t FindSolids(
-			SDL_GPUCommandBuffer *command, SDL_GPUTexture *depth, SDL_GPUSampler *nearest, float farPlane
+			SDL_GPUCommandBuffer *command,
+			SDL_GPUTexture *depth,
+			SDL_GPUSampler *nearest,
+			float farPlane,
+			const SeabedRows &bed
 		);
 		// Whether the images for what waves leave are still being made for a view.
 		[[nodiscard]] bool IsMakingMemories(const WaterSet &set, uint64_t frame) const;
