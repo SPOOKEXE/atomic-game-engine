@@ -1,5 +1,6 @@
 --!strict
--- A coral-red flamingo as tall as a child of eight, that sieves the shallows in a dense flock. One in seven is a grey young one.
+-- A coral-red flamingo as tall as a man, for the bulrushes of these shores stand nearly two metres high. A dense flock
+-- sieves the shallows and rests on the open sand behind them. One in seven is a grey young one.
 
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
 local soft = require(script.Parent.Tone).Soft
@@ -12,10 +13,10 @@ local Flamingo: Kinds.Species = {
 	Way = "Flock",
 	PerKm2 = 5,
 	Count = { 12, 24 },
-	Spread = 11,
+	Spread = 14,
 	Roam = 90,
 	Length = 0.68,
-	Size = { 1.0, 1.16 },
+	Size = { 1.24, 1.42 },
 	Speed = { 0.55, 1.2, 3 },
 	Stride = { 0.68, 1.0, 1.6 },
 	Lift = 0.12,
@@ -27,8 +28,8 @@ local Flamingo: Kinds.Species = {
 	Shy = 24,
 	Reach = 420,
 	Slope = 14,
-	Wade = 0.45,
-	Shore = 0.6,
+	Wade = 0.7,
+	Shore = 3,
 	Air = { Height = { 14, 26 }, Speed = 10, Beat = 2.3, Neck = 1.35 },
 	Variants = { { Share = 0.86 }, { Share = 0.14, Size = 0.82 } },
 	Coat = {
