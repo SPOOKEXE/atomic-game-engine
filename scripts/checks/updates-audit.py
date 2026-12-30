@@ -44,13 +44,13 @@ SKIP_FOLDERS = {
 }
 RULES = {
     "world-loop": "one step for each world; gather in every world, then do the work in one batch",
-    "mark-all": "the readers of the component find work in every tick; compare first, or write the changed rows",
+    "mark-all": "no reader can trust the component's version after this; compare, then write by GetMutableImmediate",
     "rebuild": "filled again although no revision is compared; keep it, and touch the changed rows",
     "upload-all": "sent whole with no compare before; send the ranges that changed",
     "row-walk": "compare the component's version first, walk the changed rows, or keep a list by MembershipJournal",
     "unmarked-system": "the update profiler cannot say what is looked at here; add ENGINE_DELTA_ROWS",
 }
-BASE = {"world-loop": 6.0, "mark-all": 5.0, "rebuild": 5.0, "upload-all": 3.5, "row-walk": 3.5, "unmarked-system": 1.0}
+BASE = {"world-loop": 5.0, "mark-all": 5.0, "rebuild": 5.0, "upload-all": 3.5, "row-walk": 3.5, "unmarked-system": 1.0}
 MAXIMUM_HOPS = 5
 
 # Comments and literals, longest forms first. A quote after a digit is a separator.
@@ -91,10 +91,11 @@ NODE = re.compile(r"\bSet\s*\(\s*(?:\w+::)*Name\s*\([^)]*\)\s*,\s*&\s*(?:\w+::)*
 FOR = re.compile(r"\bfor\s*\(")
 PLURAL = re.compile(r"\b(?:\w*Worlds|worlds|\w*Scenes|scenes|\w*Views|views|\w*Viewports|viewports|Runs|Extras|\w*Universe)\b")
 ENTER = re.compile(r"(?:\.|->)\s*Enter\w*\s*\(")
+# `Each<T>(`, `Query<T>().Without<U>().Each(`, and a query kept in a variable for later.
 EACH = r"(?:Each|EachBatch|EachParallel|EachBatchParallel|EachBatchEntities\w*)\s*"
 WALK = re.compile(
     r"(?:\.|->)\s*(?:template\s+)?(?:" + EACH + r"<(?P<each>[^;(){}]*)>\s*\("
-    r"|Query\s*<(?P<query>[^;(){}]*)>\s*\(\)(?:\s*\.\s*With\w*\s*<[^;(){}]*>\s*\(\))*\s*\.\s*" + EACH + r"\()"
+    r"|Query\s*<(?P<query>[^;(){}]*)>\s*\(\)(?:\s*\.\s*With\w*\s*<[^;(){}]*>\s*\(\))*\s*(?:\.\s*" + EACH + r"\(|;))"
 )
 HEAVY = re.compile(
     r"(?:Collect|Gather|Build|Rebuild|Compile|Render|Extract|Prepare|Publish|Sync|Update|Simulate|Refresh"
@@ -382,7 +383,7 @@ def in_loops(text, start, at):
         if body <= at < end and match.start() > best:
             best, kind = match.start(), "for"
     for match in WALK.finditer(text, start, at):
-        if closing(text, match.end() - 1) > at and match.start() > best:
+        if text[match.end() - 1] == "(" and closing(text, match.end() - 1) > at and match.start() > best:
             best, kind = match.start(), "Each"
     return kind
 

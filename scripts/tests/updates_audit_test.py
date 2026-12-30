@@ -99,6 +99,9 @@ class Audit(unittest.TestCase):
         self.assertIn("SyncLamps > Asked", self.findings()[0]["runs"])
         self.assertEqual(self.system("if (Seen != revision) {\nAsked(store);\n}"), [])
         self.assertEqual(self.system("LoadLamps(store);"), [])
+        # A query is a walk, also one that is kept for a later line. A count is none.
+        self.assertEqual(self.system("auto lit = store.Query<const Light>().Without<Held>();\nlit.Each(Turn);"), [("row-walk", 2)])
+        self.assertEqual(self.system("if (store.Query<const Light>().Count() == 0) return;"), [])
         # A system written in place.
         self.write("mono.engine/lamps/src/Lamps.cpp", REGISTER % walk)
         self.assertEqual(self.rules("--rule", "row-walk"), [("row-walk", 4)])
