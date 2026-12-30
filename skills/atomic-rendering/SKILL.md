@@ -99,7 +99,7 @@ drawn, with no device types, and `mono.engine/graphcore` compiles node graphs.
 
 - [VIEW_MODES.md](../../docs/engine/VIEW_MODES.md), [RENDER_CAMERAS.md](../../docs/engine/RENDER_CAMERAS.md),
   [RENDERING_PRESETS.md](../../docs/engine/RENDERING_PRESETS.md).
-- Demos: `Lighting` (compare every light mode), `LightScattering`, `ViewModes`,
+- Demos: `Lighting` (compare every light mode), `BouncedLight` (baked probes in a house), `LightScattering`, `ViewModes`,
   `RenderFeaturesDemo` (masks, mirrors, LOD), `RenderGraphStation` (shared subgraph),
   `RecursionHall` (mirror depth and budgets), `SecurityCameras`, `BlackHoleSimulator`,
   `Mirrors-1-world`, `Mirrors-4-worlds`, `StressMirrors`, `TownCadence` (update rates),

@@ -107,7 +107,7 @@ specific game, follow the genre table later in this document instead.
 | 7 | [P01: solved general constraints](#p01-solve-the-existing-generic-constraints) | Physics games, vehicles, ragdolls | L | Makes existing authored joint data do useful runtime work. |
 | 8 | [R03: material graph](#r03-material-graphs-instances-and-permutation-control) | Artists across genres | L | Makes existing shader support practical without hand-authoring every GLSL program. |
 | 9 | [G04: team vision](#g04-team-vision-fog-of-war-and-gameplay-relevance) | MOBAs, RTS games, tactical shooters | M/L | Connects game visibility to authoritative information disclosure. |
-| 10 | [R01: baked lighting and probes](#r01-baked-lighting-reflection-probes-and-a-deliberate-gi-path) | Indoor shooters, RPGs, low-end clients | L | Offers controllable indirect light without starting with a full real-time GI system. |
+| 10 | [R01: baked lighting and probes](#r01-baked-lighting-reflection-probes-and-a-deliberate-gi-path) | Indoor shooters, RPGs, low-end clients | L | Bounced light and baked probes are built. Reflection probes are what is left. |
 | 11 | [W02: world cell streaming](#w02-world-cell-streaming-with-explicit-activation) | Open worlds, MMOs, survival games | XL | Needs lifecycle and content contracts, not just distance culling. |
 | 12 | [W07: multiplayer fault and load scenes](#w07-repeatable-multiplayer-fault-scenes-and-load-profiles) | All multiplayer development | M/L | Proves the features together under latency, churn, and content pressure. |
 

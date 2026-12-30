@@ -2,7 +2,8 @@
 -- A house lit by the sun through one window and one door, and by a glowing panel in the back room.
 --
 -- What light the walls hand on is baked into a box of light probes: the red wall tints the floor
--- beside it, the green one the back room, and the living room gets darker away from the day. The ball that rolls in from the garden is lit by the same probes as the walls it passes.
+-- beside it, the green one the back room, and the living room gets darker away from the day. The
+-- ball that rolls in from the garden is lit by the same probes as the walls it passes.
 --
 -- The picture `assets/light/house.atex` was baked in Studio from what this script builds. Whoever
 -- moves a wall bakes it again: run the script in an edited world, press `Bake light` on `Probes`.
