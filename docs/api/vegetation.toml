@@ -57,6 +57,8 @@ summary = "A stand of trees, shrubs and ground cover grown from recipes by clima
 details = """
 It needs a `Mask` painted on a part, or generated terrain. `Species` or `Biome` says what grows, and the climate properties say where. It grows only near viewers.
 
+On a planet, `Biome = "Planet"` grows every biome where the planet has it. The planet then gives the temperature, the moisture and the sea, so those properties of the layer do nothing there.
+
 Trunks collide near a viewer. A felled tree vanishes, so use `VegetationService:CreatePlant` to animate a fall.
 """
 guides = ["docs/engine/VEGETATION.md"]

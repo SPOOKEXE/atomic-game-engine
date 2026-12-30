@@ -273,8 +273,12 @@ namespace engine::vegetation {
 		constexpr ecs::PropertyDoc LAYER_DOCS[] = {
 			{"Mask",
 			 "The painted surface mask it grows on. Empty grows on the ground Workspace.Terrain generates."},
-			{"Biome", "The built-in set of species it grows. Empty is Temperate Forest."},
-			{"Species", "Species names separated by commas, grown in place of the biome's."},
+			{"Biome",
+			 "The built-in set of species it grows. Empty is Temperate Forest. Planet grows every biome of a "
+			 "planet where the planet has it."},
+			{"Species",
+			 "Species names separated by commas, grown in place of the biome's. On a planet each "
+			 "biome may have a list: Savanna: Acacia, Sedge; Desert: Agave."},
 			{"Seed", "Picks where plants stand and which individuals grow."},
 			{"Density", "How densely it grows, 0 to 4; 1 is what the species were made for."},
 			{"ViewDistance", "How far from a viewer trees and shrubs are grown, in metres."},

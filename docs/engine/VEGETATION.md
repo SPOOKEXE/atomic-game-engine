@@ -31,8 +31,8 @@ layer.Parent = workspace
 
 `Biome` names a built-in set: Boreal Forest, Desert, Meadow, Savanna, Temperate
 Forest, Tropical Shore or Wetland. `Species` lists names separated by commas and
-is used in place of the biome. A layer grows at most 48 species. With `Mask`
-empty the layer grows on the generated terrain. On smooth terrain, digging
+is used in place of the biome. A layer grows at most 48 species in one place. With `Mask`
+empty the layer grows on the generated terrain, see [On a planet](#on-a-planet) for a round one. On smooth terrain, digging
 or heaping up the ground grows only the plants there again.
 
 The weight of the paint is the share of a full stand that grows: a mask at 0.25
@@ -125,6 +125,51 @@ the wide shadow maps of the sun drawn again. What you clear or edit shows at onc
   it a `TerrainLayer` with a `From` and a `CrownSize` goes on to the horizon, see
   [Smooth terrain](SMOOTH_TERRAIN.md).
 - A clearing or a hole that is dug takes far trees too.
+
+## On a planet
+
+A layer without a `Mask` grows on the ground of a round planet as it does on flat ground.
+Every plant stands along the up of its place, trunks too.
+
+```lua
+local layer = Instance.new("VegetationLayer")
+layer.Biome = "Planet" -- every biome, where the planet has it
+layer.Parent = workspace
+```
+
+`"Planet"` grows the species of whichever biomes the place has. The planet decides them from
+its own warmth, moisture, slope, rock and height over the sea. The 14 biomes are Ice, Tundra,
+Boreal Forest, Cold Steppe, Temperate Forest, Temperate Rain Forest, Meadow, Dry Scrub,
+Desert, Savanna, Dry Tropical Forest, Rain Forest, Wetland and Tropical Shore. A place has a share of
+each, and the shares add up to 1:
+
+```lua
+for name, share in workspace.Terrain.Aurelia:GetBiomeAt(position) or {} do
+	print(name, share)
+end
+```
+
+Towards a border the one biome's plants get fewer as the next one's get more, over some
+hundred metres. There is no line. Another `Biome`, such as `"Desert"`, grows only where the
+planet has that biome. `Species` names your own, one list for each biome:
+
+```lua
+layer.Species = "Savanna: Acacia, Sedge; Desert: Agave"
+```
+
+A biome you do not name keeps its built-in species. A list without a biome before it grows
+wherever each species likes the climate.
+
+What differs from flat ground:
+
+- `Temperature`, `Moisture`, their variation, `LapseRate`, `ClimateScale` and
+  `WaterLevel` do nothing. The planet has a climate and a sea of its own.
+- The limit of 48 species is for one place. A whole planet may have more.
+- Nothing grows in the sea, in a lake, where somebody dug or heaped up the ground, or
+  where it is painted. An edit takes the plants on it and moves no other.
+- The slope towards the equator is the warm one.
+- Density is by true area, so a wood is as dense at the corner of a cube face as in its
+  middle.
 
 ## Walking through it
 

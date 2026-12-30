@@ -28,7 +28,7 @@ namespace engine::vegetation {
 		// Metres from one tall stretch of ground cover to the next, and its map.
 		constexpr double SWARD = 9.0;
 		// The same of one clump in it.
-		constexpr double CLUMP = 1.7;
+		constexpr double CLUMP_WIDTH = 1.7;
 		constexpr uint64_t HEIGHTS = 0x5357415244;
 		constexpr uint64_t CLUMPS = 0x434c554d50;
 
@@ -358,7 +358,7 @@ namespace engine::vegetation {
 				return SuitabilityOf(recipe, climate, light);
 			}
 			float ClumpHere() {
-				return Clumps.At(Place.X / CLUMP, Place.Z / CLUMP);
+				return Clumps.At(Place.X / CLUMP_WIDTH, Place.Z / CLUMP);
 			}
 			float SwardHere() {
 				return Heights.At(Place.X / SWARD, Place.Z / SWARD);
@@ -518,7 +518,7 @@ namespace engine::vegetation {
 				return suits;
 			}
 			float ClumpHere() {
-				return NoiseAt(Clumps, *Here, CLUMP);
+				return NoiseAt(Clumps, *Here, CLUMP_WIDTH);
 			}
 			float SwardHere() {
 				return NoiseAt(Heights, *Here, SWARD);

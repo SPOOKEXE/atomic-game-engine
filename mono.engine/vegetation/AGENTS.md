@@ -27,6 +27,17 @@ guide for someone using it.
 - Climate, patches and ground colour are functions of a place in the world, not of
   a position relative to its origin, so moving the origin changes nothing.
 
+## On a planet
+
+- `ChunkKey::Face` is body * 6 + face, and 0 on flat ground. Flat ground takes the old code line
+  for line: a test holds a hash of its plants, and it must not change.
+- A site's foot is its place at zero height in doubles from the body's middle. Which chunk it is in
+  follows from its cell alone, so every asker finds it once.
+- Which species stands there follows from lattices of the untouched ground (8 m for what has a
+  stem, 1 m for cover, 32 m for climate and water). Edits only take plants away afterwards. A
+  choice made on edited ground would move the neighbours of every hole.
+- Thinning by `PlanetAreaAt` keeps density true to area. Never place by u and v without it.
+
 ## Growing
 
 - Every level of a plant stays inside `PLANT_TRIANGLES` for any recipe
