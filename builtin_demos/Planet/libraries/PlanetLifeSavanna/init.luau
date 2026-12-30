@@ -46,9 +46,9 @@ local Kob: Kinds.Species = {
 			local pale = c(0.62, 0.54, 0.43)
 			local colour = back
 			if part == "Leg" then
-				-- Dark down the front, a white band over the hoof, and the hoof black.
-				colour = back:Lerp(c(0.42, 0.24, 0.11), 0.4):Lerp(c(0.05, 0.035, 0.025), soft(0.2, -0.75, out.Z) * soft(0.72, 0.5, p.Y) * 0.9)
-				colour = colour:Lerp(pale, soft(0.6, 0.72, p.Y) * soft(0.2, -0.3, out.Y) * 0.4)
+				-- The coat of the trunk on the haunch, pale inside, dark down the front, a white band over the hoof, and the hoof black.
+				colour = back:Lerp(pale, soft(0.1, -0.7, out.X * math.sign(p.X)) * 0.6)
+				colour = colour:Lerp(c(0.05, 0.035, 0.025), soft(0.2, -0.75, out.Z) * soft(0.62, 0.42, p.Y) * 0.9)
 				colour = colour:Lerp(pale, soft(0.05, 0.07, p.Y) * soft(0.15, 0.11, p.Y))
 				return colour:Lerp(c(0.02, 0.017, 0.015), soft(0.055, 0.04, p.Y))
 			elseif part == "Ear" then

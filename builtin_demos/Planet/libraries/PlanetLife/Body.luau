@@ -26,7 +26,7 @@ Body.Skin = { Coat = 0, Horn = 1, Eye = 2, Bare = 3 }
 -- Part: its two numbers; row 2; row 3.
 -- Flesh 0: share of the neck's turn, share of the head's; neck y z, head y z; an ear's own pivot and how far it flicks.
 -- Leg 1: place along it (1 knee, 2 ankle, 3 toe), which leg; hip y z, knee y z; ankle y z, toe z, how far it sprawls.
--- Tail 2: place along it, 0; root y z, metres to the tip, how far it sways; 0.
+-- Tail 2: place along it, how far it is lifted; root y z, metres to the tip, how far it sways; 0.
 -- Wing 3: place along it (1 elbow, 2 wrist, 3 tip), folded y; shoulder x y z, folded x; elbow x, wrist x, folded z, and how
 -- far the folded skin there looks up, as an angle.
 -- Mote 4: its own number, another; home x y z, how far it flies; 0.
@@ -292,7 +292,13 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 			local neck, head = share(t)
 			table.insert(spine, { Place = Vector3.new(0, read(rows, t, 2), read(rows, t, 3)), Neck = neck, Head = head })
 		end
-		tube(rows, of.Sides or ROUND[level], Body.Skin.Coat, "Body", RINGS[level], function(t: number): { number }
+		local density = RINGS[level]
+		if species.Rig == "Snake" then
+			-- Enough rings for each of its bends to be round.
+			local bends = (of.Rows[#of.Rows][1] - of.Rows[1][1]) / species.Stride[1]
+			density = math.max(density, bends * ({ 14, 9, 5 })[level] / (#rows - 1))
+		end
+		tube(rows, of.Sides or (if species.Rig == "Snake" then ({ 10, 7, 4 })[level] else ROUND[level]), Body.Skin.Coat, "Body", density, function(t: number): { number }
 			local neck, head = share(t)
 			return { PART.Flesh, neck, head, neckPivot.Y, neckPivot.Z, headPivot.Y, headPivot.Z, 0, 0, 0, 0 }
 		end)
@@ -326,8 +332,9 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 		end
 	end
 
-	-- A tail: rows as those of the spine, from its root to its tip. `Sway` is how far it swings, 1 as a rule.
-	function self.Tail(of: { Rows: { Row }, Sway: number?, Part: string? })
+	-- A tail: rows as those of the spine, from its root to its tip. `Sway` is how far it swings and
+	-- `Lift` how high it streams at a run, both 1 as a rule. A lizard has 0 for the second.
+	function self.Tail(of: { Rows: { Row }, Sway: number?, Lift: number?, Part: string? })
 		local rows: { Row } = {}
 		local long = 0
 		for index, row in of.Rows do
@@ -338,7 +345,7 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 		end
 		local root = of.Rows[1]
 		tube(rows, LIMB[level], Body.Skin.Coat, of.Part or "Tail", RINGS[level] * 0.7, function(t: number): { number }
-			return { PART.Tail, (t - 1) / (#rows - 1), 0, root[2], root[1], long, of.Sway or 1, 0, 0, 0, 0 }
+			return { PART.Tail, (t - 1) / (#rows - 1), of.Lift or 1, root[2], root[1], long, of.Sway or 1, 0, 0, 0, 0 }
 		end)
 	end
 

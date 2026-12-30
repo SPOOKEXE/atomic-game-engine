@@ -3,7 +3,7 @@
 --
 -- From the top: the side, three quarters, the front, the back and each other look; then feeding, lying and looking up,
 -- the meshes for further off at the same size, and a bird from above; then six steps of a walk; six of a trot; six of
--- a gallop. Lines on the floor are 0.5 m apart, thick ones 1 m.
+-- a gallop. Those of a low animal are seen from above. Lines on the floor are 0.5 m apart, thick ones 1 m.
 
 local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
@@ -87,8 +87,10 @@ function Sheet.Show(species: Kinds.Species, wide: number)
 		add(5, step + 1, if flies then 90 else 90, if flies and step > 2 then Rig.Glides else if flies then Rig.Trots else Rig.Runs, step / 6)
 	end
 
+	-- What is long and low swings to the sides, so its steps are shown from above.
+	local flat = tall < long * 0.42 and species.Rig ~= "Whale"
 	local cellX = if flies then math.max(long, spans.X * 1.7) else long * 1.05
-	local cellY = tall * 1.18
+	local cellY = if flat then long * 0.4 else tall * (if flies then 1.12 else 0.98)
 	local points = buffer.create(#all * 48)
 	for index, one in all do
 		local offset = (index - 1) * 48
@@ -98,7 +100,14 @@ function Sheet.Show(species: Kinds.Species, wide: number)
 		for axis = 24, 32, 4 do
 			buffer.writef32(points, offset + axis, size)
 		end
-		if one.Above then
+		if flat and one.Row > 2 then
+			-- Turned to the side and tipped by 60 degrees, one after the other.
+			local yaw, tip = math.rad(-one.Yaw) / 2, math.rad(60) / 2
+			buffer.writef32(points, offset + 4, (0.2 - (one.Row - 1)) * cellY)
+			buffer.writef32(points, offset + 12, math.cos(yaw) * math.sin(tip))
+			buffer.writef32(points, offset + 16, math.sin(yaw) * math.cos(tip))
+			buffer.writef32(points, offset + 20, math.sin(yaw) * math.sin(tip))
+		elseif one.Above then
 			-- Tipped up to show its back.
 			buffer.writef32(points, offset + 4, (0.42 - (one.Row - 1)) * cellY)
 			buffer.writef32(points, offset + 12, math.sin(math.rad(90) / 2))
@@ -121,7 +130,7 @@ function Sheet.Show(species: Kinds.Species, wide: number)
 		part.Parent = workspace
 	end
 	local mark = if species.Length > 0.45 then 0.5 else 0.1
-	for row = 0, 4 do
+	for row = 0, if flat then 1 else 4 do
 		local y = -row * cellY
 		board(Vector3.new(0, y - 0.01 * tall, -0.6 * cellX), Vector3.new(cellX * 6.6, 0.02 * tall, cellX * 1.6), 0.24)
 		for index = -20, 20 do
@@ -131,7 +140,8 @@ function Sheet.Show(species: Kinds.Species, wide: number)
 			end
 		end
 	end
-	board(Vector3.new(0, 0, -1.6 * cellX - 2), Vector3.new(cellX * 40, cellY * 40, 0.1), 0.42)
+	-- Far behind, where no shadow falls on it.
+	board(Vector3.new(0, 0, -60 * cellX), Vector3.new(cellX * 90, cellY * 90, 0.1), 0.42)
 
 	-- From far off with a narrow field, so that nothing is drawn askew.
 	local width, height = cellX * 6.5, cellY * 5.1
@@ -141,7 +151,7 @@ function Sheet.Show(species: Kinds.Species, wide: number)
 	camera.FieldOfView = 5
 	camera.NearPlaneZ, camera.FarPlaneZ = need, need * 40
 	local far = need / 2 / math.tan(math.rad(2.5))
-	local middle = Vector3.new(0, -2 * cellY + tall * 0.42, 0)
+	local middle = Vector3.new(0, -2 * cellY + (if flat then cellY * 0.3 else tall * 0.42), 0)
 	camera.CFrame = CFrame.lookAt(middle + Vector3.new(0, far * 0.05, far), middle)
 	camera.Parent = workspace
 	workspace.CurrentCamera = camera

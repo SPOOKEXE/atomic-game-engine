@@ -139,7 +139,7 @@ void Vertex(inout VertexInput v) {
 			float s = one.y, long_ = two.z, sway = two.w;
 			float swish = sway * (0.10 * sin(t * 1.3 + own * 50.0 - s * 1.5) + 0.34 * smoothstep(0.55, 1.0, sin(t * 0.61 + own * 70.0)) * sin(t * 6.0 + own * 9.0 - s * 1.8));
 			swish = swish * (1.0 - 0.6 * c) + 0.08 * goes * sway * sin(round_ * 2.0 - s * 2.0);
-			float lift = 0.55 * c * sway + 0.12 * b * sway;
+			float lift = (0.55 * c + 0.12 * b) * one.z;
 			float k = swish * s, l = -lift * s;
 			vec3 d = q - vec3(0.0, two.xy);
 			d.yz = TURN(d.yz, cos(l), sin(l));
