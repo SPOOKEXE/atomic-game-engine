@@ -174,6 +174,20 @@ namespace engine::render {
 			return pipeline;
 		}
 
+		// Whether `PipelineOf` answers without a long wait.
+		bool PipelineReady(const RendererAccess::Impl &state, const RayTraceState &rays, RayJob job) {
+			return rays.LightingPipelines[size_t(job)] != nullptr || state.ComputeReady(
+																		 {JOB_SHADERS[size_t(job)],
+																		  8,
+																		  8,
+																		  RAY_IMAGES,
+																		  Follows(job) ? 1u : 0u,
+																		  RAY_GROUP,
+																		  RAY_GROUP,
+																		  4}
+																	 );
+		}
+
 		// One compute pass over an image. Nothing is cycled: the device runs these
 		// in order, and a fresh copy a pass would be a lot of memory.
 		struct Pass {
@@ -305,6 +319,13 @@ namespace engine::render {
 				questions[asked++] = {
 					RayJob::Glass, settings.Refraction, {2.0f, 4.0f, true, 8, true, true}, GLASS
 				};
+
+			// Their programs take seconds to compile with a cold cache. The rasteriser lights the
+			// frames until all are there, and none is asked for only once another has come.
+			bool ready = true;
+			for (const Question &question : std::span(questions).first(asked))
+				ready = PipelineReady(state, rays, question.Job) && ready;
+			if (!ready) return false;
 
 			for (const Question &question : std::span(questions).first(asked))
 				scales[question.Signal] = question.Effect.Scale;

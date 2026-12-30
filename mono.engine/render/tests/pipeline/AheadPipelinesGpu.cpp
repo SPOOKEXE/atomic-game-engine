@@ -150,12 +150,13 @@ TEST_CASE("pipelines made ahead are handed out once and draw alike", "[render][s
 	};
 	// The first who asks and the second both get one, and never the same.
 	for (int ask = 0; ask < 2; ++ask)
-		for (const ComputeShape &shape : AheadPipelines::Slowest()) {
-			INFO(shape.Name);
-			SDL_GPUComputePipeline *const made = load(shape);
-			CHECK(made != nullptr);
-			CHECK(held.insert(made).second);
-		}
+		for (const std::span list : {AheadPipelines::Slowest(), AheadPipelines::OnAsking()})
+			for (const ComputeShape &shape : list) {
+				INFO(shape.Name);
+				SDL_GPUComputePipeline *const made = load(shape);
+				CHECK(made != nullptr);
+				CHECK(held.insert(made).second);
+			}
 	CHECK(complaints.Lines.empty());
 	ComputeShape other = AheadPipelines::Slowest().front();
 	++other.Uniforms;
@@ -230,6 +231,33 @@ TEST_CASE("pipelines are made ahead a few at a time, and not while a frame waits
 		pass(true);
 		CHECK(reaches(shapes.size() - 1));
 		CHECK(std::ranges::find(begun, shapes[asked].Name) == begun.end());
+	}
+	begun.clear();
+	pass(false);
+	{
+		// A frame that can do without one asks whether it is there. That begins it alone, once and
+		// though the rest is held, and says when it has come.
+		AheadPipelines ahead(nullptr, shapes, make);
+		const ComputeShape &rare = AheadPipelines::OnAsking().front();
+		for (int frame = 0; frame < 3; ++frame) {
+			CHECK_FALSE(ahead.Ready(rare));
+			CHECK_FALSE(ahead.Ready(shapes[1]));
+		}
+		CHECK(reaches(2));
+		CHECK(ahead.Arrivals() == 0);
+		pass(true);
+		const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		while (ahead.Arrivals() < 2 && std::chrono::steady_clock::now() < end)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		CHECK(ahead.Arrivals() == 2);
+		CHECK(ahead.Ready(rare));
+		CHECK(ahead.Ready(shapes[1]));
+		ComputeShape other = rare;
+		other.Name = "nobody-lists-this.comp";
+		CHECK(ahead.Ready(other));
+		// None of those is made with the rest.
+		ahead.Resume();
+		CHECK(reaches(shapes.size() + 1));
 	}
 }
 

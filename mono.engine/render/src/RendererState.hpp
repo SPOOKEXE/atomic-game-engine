@@ -1706,8 +1706,6 @@ namespace engine::render {
 			bool Outlines = false;
 			TargetPipeline Shadow;
 			TargetPipeline PackedShadow;
-			TargetPipeline LampShadow;
-			TargetPipeline PackedLampShadow;
 			// The motion image's, of a hook that puts vertices elsewhere; see
 			// `VertexStage`.
 			TargetPipeline Velocity;
@@ -1730,12 +1728,27 @@ namespace engine::render {
 				return HdrOpaque != nullptr && GBuffer == nullptr;
 			}
 			// Every pipeline the variant may hold, some of them null.
-			std::array<TargetPipeline *, 20> Pipelines() {
-				return {&Opaque,	   &Transparent,	   &HdrOpaque,		 &HdrTransparent,
-						&PackedOpaque, &PackedTransparent, &PackedHdrOpaque, &PackedHdrTransparent,
-						&GBuffer,	   &PackedGBuffer,	   &Shadow,			 &PackedShadow,
-						&LampShadow,   &PackedLampShadow,  &Velocity,		 &PackedVelocity,
-						&Fin,		   &PackedFin,		   &FinGBuffer,		 &PackedFinGBuffer};
+			std::array<TargetPipeline *, 18> Pipelines() {
+				return {
+					&Opaque,
+					&Transparent,
+					&HdrOpaque,
+					&HdrTransparent,
+					&PackedOpaque,
+					&PackedTransparent,
+					&PackedHdrOpaque,
+					&PackedHdrTransparent,
+					&GBuffer,
+					&PackedGBuffer,
+					&Shadow,
+					&PackedShadow,
+					&Velocity,
+					&PackedVelocity,
+					&Fin,
+					&PackedFin,
+					&FinGBuffer,
+					&PackedFinGBuffer
+				};
 			}
 		};
 
@@ -1876,11 +1889,9 @@ namespace engine::render {
 			// Anything with no variants: the shadow, overlay, particle and
 			// ribbon passes. A slot's shader is ignored while one is bound.
 			Other,
-			// The maps of the sun and of the rain: the engine's pipeline, or a deforming
-			// surface's own.
+			// The maps of the sun, of the rain and of lamps: the engine's pipeline, or a
+			// deforming surface's own.
 			Shadow,
-			// The same for the map of a lamp.
-			LampShadow,
 			GBuffer,
 			DepthPeel,
 			Opaque,
@@ -3892,9 +3903,6 @@ namespace engine::render {
 		// more draw over data that is already on the device.
 		TargetPipeline ShadowPipeline;
 		TargetPipeline PackedMeshShadowPipeline;
-		// The same for the maps of lamps, which hold the far sides of things alone.
-		TargetPipeline LampCasterPipeline;
-		TargetPipeline PackedLampCasterPipeline;
 		// One shadow map in each depth format the installed documents ask for, so two
 		// views of different documents do not make it again every frame.
 		struct ShadowMaps {
@@ -4524,6 +4532,11 @@ namespace engine::render {
 		) const;
 		// As above, without a look at what was made ahead.
 		SDL_GPUComputePipeline *MakeComputePipeline(const ComputeShape &shape) const;
+		// Whether `LoadComputePipeline` answers a frame without a long wait. Before a window it does
+		// not for a slow one that is on its way; without one nobody sees the wait, and every frame is whole.
+		bool ComputeReady(const ComputeShape &shape) const {
+			return Window == nullptr || Ahead == nullptr || Ahead->Ready(shape);
+		}
 
 		// The slow pipelines that no start needs. For programs whose picture goes on, as an
 		// unseen one has nobody who waits. `ReadyAhead` makes them ready to be made, once, and

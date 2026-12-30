@@ -552,8 +552,9 @@ namespace engine::render {
 			const uint64_t foliage = FoliageMotionSignature(state, seconds);
 			const uint64_t impostors = ImpostorWorkSignature(state);
 			const uint64_t terrain = TerrainMotionSignature(state, seconds);
+			const uint64_t programs = state.Ahead == nullptr ? 0 : state.Ahead->Arrivals();
 			uint64_t moving = textures;
-			for (const uint64_t part : {bodies, foliage, impostors, terrain})
+			for (const uint64_t part : {bodies, foliage, impostors, terrain, programs})
 				if (part != 0) moving = scene::MixSignature(moving, part);
 			return moving;
 		}

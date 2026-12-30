@@ -45,6 +45,8 @@ namespace engine::render {
 		// The engine's own, each beside those that are asked for with it. Each states the shape its owner
 		// asks for.
 		static std::span<const ComputeShape> Slowest();
+		// Slow ones of worlds that few programs show. They are made once `Ready` is asked for them.
+		static std::span<const ComputeShape> OnAsking();
 
 		// Nothing is begun before `Resume` or `Take`.
 		AheadPipelines(SDL_GPUDevice *device, std::span<const ComputeShape> shapes, Maker make);
@@ -60,6 +62,20 @@ namespace engine::render {
 		//         before, was refused, or no task has begun it.
 		// @threadsafe
 		SDL_GPUComputePipeline *Take(const ComputeShape &shape);
+
+		// Whether `Take` answers without a wait. If not, the pipeline is on its way from now on, held or
+		// not, for a frame that can do without it until then.
+		//
+		// @return `true` as well for one that is not made ahead.
+		// @threadsafe
+		bool Ready(const ComputeShape &shape);
+
+		// How many that `Ready` was asked for have come since. A picture drawn without one is out of
+		// date when this changes.
+		// @threadsafe
+		uint64_t Arrivals() const {
+			return Arrived.load(std::memory_order_acquire);
+		}
 
 		// For other pipelines that are made ahead. It ends before the device does.
 		parallel::TaskScope &Tasks() {
@@ -80,14 +96,20 @@ namespace engine::render {
 		// @threadsafe
 		void Begin(parallel::TaskScope &scope);
 		void Make(size_t index);
+		// `Slowest`, and after them `OnAsking`.
+		const ComputeShape &ShapeAt(size_t index) const;
+		// The place of a shape, or null when it is not made here, which is said if only its name is.
+		std::optional<size_t> PlaceOf(const ComputeShape &shape) const;
 
 		SDL_GPUDevice *Device;
 		std::span<const ComputeShape> Shapes;
 		std::vector<std::atomic<SDL_GPUComputePipeline *>> Made;
 		SharedWork Work;
 		Maker MakeOne;
-		// Guards the four after it. They are begun from `First` on, and round to it.
+		std::atomic<uint64_t> Arrived = 0;
+		// Guards the five after it. They are begun from `First` on, and round to it.
 		std::mutex Mutex;
+		std::vector<bool> Wanted;
 		size_t First = 0, Begun = 0, Running = 0;
 		bool Held = true;
 		std::optional<parallel::TaskScope> Scope;

@@ -32,8 +32,32 @@ namespace engine::render {
 		return SHAPES;
 	}
 
+	std::span<const ComputeShape> AheadPipelines::OnAsking() {
+		static constexpr std::array SHAPES{
+			ComputeShape{"ray-lighting-occlusion.comp", 8, 8, 8, 0, 8, 8, 4},
+			ComputeShape{"ray-lighting-glass.comp", 8, 8, 8, 1, 8, 8, 4},
+			ComputeShape{"ray-lighting-path.comp", 8, 8, 8, 1, 8, 8, 4},
+		};
+		return SHAPES;
+	}
+
+	const ComputeShape &AheadPipelines::ShapeAt(size_t index) const {
+		return index < Shapes.size() ? Shapes[index] : OnAsking()[index - Shapes.size()];
+	}
+
+	std::optional<size_t> AheadPipelines::PlaceOf(const ComputeShape &shape) const {
+		for (size_t index = 0; index < Made.size(); ++index) {
+			if (ShapeAt(index).Name != shape.Name) continue;
+			if (ShapeAt(index) == shape) return index;
+			ENGINE_WARN("{} is made ahead for other bindings than it is asked for", shape.Name);
+			return std::nullopt;
+		}
+		return std::nullopt;
+	}
+
 	AheadPipelines::AheadPipelines(SDL_GPUDevice *device, std::span<const ComputeShape> shapes, Maker make)
-		: Device(device), Shapes(shapes), Made(shapes.size()), Work(shapes.size()), MakeOne(std::move(make)),
+		: Device(device), Shapes(shapes), Made(shapes.size() + OnAsking().size()), Work(Made.size()),
+		  MakeOne(std::move(make)), Wanted(Made.size()),
 		  Scope(
 			  std::in_place, "render.ahead", parallel::TaskLane::Background, core::ProfileCategory::Render
 		  ) {}
@@ -41,12 +65,25 @@ namespace engine::render {
 	void AheadPipelines::Make(size_t index) {
 		if (!Work.Take(index)) return;
 		try {
-			Made[index].store(MakeOne(Shapes[index]));
+			Made[index].store(MakeOne(ShapeAt(index)));
 		} catch (const std::exception &failure) {
 			// Finished all the same, or whoever takes it would wait without end.
-			ENGINE_ERROR("{}: {}", Shapes[index].Name, failure.what());
+			ENGINE_ERROR("{}: {}", ShapeAt(index).Name, failure.what());
 		}
 		Work.Finish(index);
+		const std::scoped_lock lock(Mutex);
+		if (Wanted[index]) Arrived.fetch_add(1, std::memory_order_release);
+	}
+
+	bool AheadPipelines::Ready(const ComputeShape &shape) {
+		const std::optional<size_t> index = PlaceOf(shape);
+		if (!index || Work.Done(*index, *index + 1)) return true;
+		const std::scoped_lock lock(Mutex);
+		if (!Wanted[*index]) {
+			Wanted[*index] = true;
+			(void)Scope->Start("render.compute-asked", [this, at = *index] { Make(at); });
+		}
+		return false;
 	}
 
 	void AheadPipelines::Begin(parallel::TaskScope &scope) {
@@ -85,23 +122,19 @@ namespace engine::render {
 	}
 
 	SDL_GPUComputePipeline *AheadPipelines::Take(const ComputeShape &shape) {
-		const auto found = std::ranges::find(Shapes, shape.Name, &ComputeShape::Name);
-		if (found == Shapes.end()) return nullptr;
-		if (*found != shape) {
-			ENGINE_WARN("{} is made ahead for other bindings than it is asked for", shape.Name);
-			return nullptr;
-		}
-		const auto index = static_cast<size_t>(found - Shapes.begin());
-		if (Work.Take(index)) {
-			Work.Finish(index);
+		const std::optional<size_t> index = PlaceOf(shape);
+		if (!index) return nullptr;
+		if (Work.Take(*index)) {
+			Work.Finish(*index);
+			if (*index >= Shapes.size()) return nullptr;
 			{
 				const std::scoped_lock lock(Mutex);
-				if (Begun == 0) First = index;
+				if (Begun == 0) First = *index;
 			}
 			Resume();
 			return nullptr;
 		}
-		Work.Wait(index);
-		return Made[index].exchange(nullptr);
+		Work.Wait(*index);
+		return Made[*index].exchange(nullptr);
 	}
 }
