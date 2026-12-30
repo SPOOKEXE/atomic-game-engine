@@ -85,6 +85,10 @@ function WildWalk.Start(options: Options): Walk
 		local down = Vector3.new(0, -(above + below), 0)
 		local floor = workspace:Spherecast(from + Vector3.new(0, RADIUS * 0.7, 0), RADIUS * 0.7, down, params)
 		local height, normal = nil :: number?, Vector3.yAxis
+		if floor ~= nil and floor.Distance <= 0 then
+			-- It begins in the side of something the body leans on, so the middle alone is asked.
+			floor = workspace:Raycast(from, down, params)
+		end
 		if floor ~= nil and floor.Distance > 0 then
 			height, normal = floor.Position.Y, floor.Normal
 		end
