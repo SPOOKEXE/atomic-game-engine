@@ -6297,6 +6297,7 @@ TEST_CASE("a script reads every CFrame member, and Angles is Roblox's XYZ order"
 
 		near(CFrame.identity.Position.Magnitude, 0, 'identity')
 		near(CFrame.lookAlong(Vector3.new(0, 0, 0), Vector3.new(0, 0, -1)).LookVector.Z, -1, 'lookAlong')
+		near(CFrame.lookAlong(Vector3.new(6e7, 0, 6e7), Vector3.new(0, 0.6, -0.8)).LookVector.Y, 0.6, 'far lookAlong')
 		near(CFrame.fromRotationBetweenVectors(Vector3.new(1, 0, 0), Vector3.new(0, 1, 0))
 			:VectorToWorldSpace(Vector3.new(1, 0, 0)).Y, 1, 'fromRotationBetweenVectors')
 
@@ -6360,6 +6361,7 @@ TEST_CASE("a script reads every CFrame member, and Angles is Roblox's XYZ order"
 		near(f.sub(Vector3.new(1, 0, 0)).X, 2, 'sub');
 		near(CFrame.identity.Position.Magnitude, 0, 'identity');
 		near(CFrame.lookAlong(Vector3.new(0, 0, 0), Vector3.new(0, 0, -1)).LookVector.Z, -1, 'lookAlong');
+		near(CFrame.lookAlong(Vector3.new(6e7, 0, 6e7), Vector3.new(0, 0.6, -0.8)).LookVector.Y, 0.6, 'far lookAlong');
 		near(CFrame.fromMatrix(Vector3.new(0, 0, 0), Vector3.new(2, 0, 0), Vector3.new(0.3, 4, 0))
 			.RightVector.Magnitude, 1, 'fromMatrix');
 	)");

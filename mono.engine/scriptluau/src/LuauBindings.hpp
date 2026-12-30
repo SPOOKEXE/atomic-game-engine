@@ -963,6 +963,9 @@ namespace engine::script {
 	core::Color3 *PushColor3(lua_State *state);
 	core::CFrame *PushCFrame(lua_State *state);
 
+	// `CFrame.lookAlong`. Turned at zero, since far out `at + way` is `at`.
+	core::CFrame LookingAlong(const core::Vector3 &at, const core::Vector3 &way, const core::Vector3 &up);
+
 	// Reads a value of each type, raising a Luau type error when the argument
 	// is something else. A `Vector3` is a native vector and is returned by
 	// value; the others are tagged userdata, since `Vector3` and `Color3` are

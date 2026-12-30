@@ -1164,10 +1164,11 @@ namespace engine::script {
 				return JS_ThrowTypeError(context, "lookAlong needs an at and a direction");
 			}
 			const core::Vector3 *up = argc > 2 ? AsVector3(context, argv[2]) : nullptr;
-			return MakeCFrame(
-				context,
-				core::CFrame::LookAt(*at, *at + *direction, up != nullptr ? *up : core::Vector3::YAxis)
-			);
+			// Turned at zero, since far out `at + direction` is `at`.
+			core::CFrame frame =
+				core::CFrame::LookAt({}, *direction, up != nullptr ? *up : core::Vector3::YAxis);
+			frame.Position = *at;
+			return MakeCFrame(context, frame);
 		}
 
 		// `CFrame.lookAt(from, to, up)` - see the Luau side for why a camera

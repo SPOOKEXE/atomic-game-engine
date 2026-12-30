@@ -506,7 +506,7 @@ namespace engine::script {
 			const Vector3 direction = CheckVector3(state, 2);
 			const Vector3 up = lua_isvector(state, 3) ? CheckVector3(state, 3) : Vector3::YAxis;
 
-			*PushCFrame(state) = CFrame::LookAt(at, at + direction, up);
+			*PushCFrame(state) = LookingAlong(at, direction, up);
 			return 1;
 		}
 
@@ -1081,6 +1081,12 @@ namespace engine::script {
 		void *memory = NewTypedUserdata(state, sizeof(core::CFrame), TAG_CFRAME, "CFrame");
 		auto *value = new (memory) core::CFrame();
 		return value;
+	}
+
+	core::CFrame LookingAlong(const core::Vector3 &at, const core::Vector3 &way, const core::Vector3 &up) {
+		core::CFrame frame = core::CFrame::LookAt({}, way, up);
+		frame.Position = at;
+		return frame;
 	}
 
 	core::Vector3 CheckVector3(lua_State *state, int index) {

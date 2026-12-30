@@ -291,9 +291,9 @@ namespace engine::script {
 		constexpr auto LOOK_AT_UP =
 			+[](Vector3 from, Vector3 to, Vector3 up) { return CFrame::LookAt(from, to, up); };
 		constexpr auto LOOK_ALONG =
-			+[](Vector3 at, Vector3 way) { return CFrame::LookAt(at, at + way, Vector3::YAxis); };
+			+[](Vector3 at, Vector3 way) { return LookingAlong(at, way, Vector3::YAxis); };
 		constexpr auto LOOK_ALONG_UP =
-			+[](Vector3 at, Vector3 way, Vector3 up) { return CFrame::LookAt(at, at + way, up); };
+			+[](Vector3 at, Vector3 way, Vector3 up) { return LookingAlong(at, way, up); };
 		constexpr auto EULER_XYZ =
 			+[](float x, float y, float z) { return CFrame::FromEulerAnglesXYZ(x, y, z); };
 		constexpr auto EULER_YXZ = +[](float x, float y, float z) { return CFrame::Angles(x, y, z); };
