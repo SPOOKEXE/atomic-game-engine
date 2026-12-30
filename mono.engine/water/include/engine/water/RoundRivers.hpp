@@ -14,9 +14,19 @@
 #include <engine/water/RoundWater.hpp>
 
 #include <array>
+#include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace engine::water {
+	// How much of the rivers a window has.
+	enum class RiverDetail : uint8_t {
+		// Cross-sections of all of them, for water to be drawn by.
+		Channels,
+		// Where they run and no more, through lakes too, for a picture of a wide piece of the ground.
+		Lines,
+	};
+
 	struct RiverWindow {
 		// The way out through its middle, and what its X and Z go along there.
 		//@{
@@ -26,8 +36,13 @@ namespace engine::water {
 		double Radius = 1.0;
 		// Metres from the middle that every river is known to.
 		double Reach = 0.0;
-		// Null where none runs.
+		// Null where none runs, and for `RiverDetail::Lines`.
 		std::shared_ptr<const RiverChannels> Channels;
+		// Of `RiverDetail::Lines`: the points in the middle of the rivers, a stretch after the other.
+		//@{
+		std::vector<ChannelPoint> Points;
+		std::vector<RiverStretch> Stretches;
+		//@}
 
 		// Metres over X and Z along the ground to a place, and the way back.
 		//@{
@@ -41,8 +56,12 @@ namespace engine::water {
 	//
 	// It asks every river of the ball and takes some milliseconds: a task for a worker.
 	//
-	// @param reach At most a tenth of the radius counts.
+	// @param reach At most a tenth of the radius counts, and a quarter for `RiverDetail::Lines`.
 	// @threadsafe
-	[[nodiscard]] RiverWindow
-	LayRivers(const RoundWater::Ball &ball, const scene::PlanetPlace &up, double reach);
+	[[nodiscard]] RiverWindow LayRivers(
+		const RoundWater::Ball &ball,
+		const scene::PlanetPlace &up,
+		double reach,
+		RiverDetail detail = RiverDetail::Channels
+	);
 }

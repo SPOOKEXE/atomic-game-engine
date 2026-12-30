@@ -16,6 +16,7 @@
 #include "PlanetClimates.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "RoundRiverPaint.hpp"
 #include "SceneDepth.hpp"
 #include "TerrainBlocks.hpp"
 #include "TerrainChunks.hpp"
@@ -100,6 +101,7 @@ namespace engine::render {
 		std::array<glm::vec4, TERRAIN_NEAR_TILES> TileMetres{};
 		std::array<glm::vec4, TERRAIN_NEAR_TILES * scene::MAXIMUM_TERRAIN_LAYERS> TilePlaces{};
 		std::array<glm::vec4, TERRAIN_NEAR_TILES * scene::MAXIMUM_TERRAIN_LAYERS> TileWraps{};
+		std::array<glm::vec4, 3> RiverWindow{};
 	};
 	struct TerrainTurfUniforms {
 		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Rows{};
@@ -624,7 +626,9 @@ namespace engine::render {
 		SDL_GPUBuffer *RiverRows = nullptr;
 		// `scene::RiverSwitchMetres` of the ground prepared last, or zero without rivers.
 		float RiverMetres = 0.0f;
+		bool RiversArriving = false;
 		TerrainRivers Rivers;
+		RoundRiverPaint RoundRivers;
 		PlanetClimates Climates;
 		SDL_GPUTexture *ClimateCubes = nullptr;
 		// Whether pictures of a climate were on a frame that was not submitted.

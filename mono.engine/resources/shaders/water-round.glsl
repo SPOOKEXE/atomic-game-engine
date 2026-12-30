@@ -54,13 +54,12 @@ mat4 waterThere;
 // How far the pixel shows the ball itself and not the mesh, 0 to 1.
 float waterBall = 0.0;
 
-// Lays the frame round the water that rests at `rest`, a place in the pattern.
+// Lays the frame round the water that rests at `rest`, a place in the pattern, `level` metres high.
 //
 // @param place Where that is.
-void WaterFrameAt(vec2 rest, RoundPlace place) {
-	float level = rows.Rows.Ball.y;
+// @param turn  From the frame of the pixel to that of the anchor.
+void WaterFrameAt(vec2 rest, float level, RoundPlace place, mat3 turn) {
 	vec3 there = WaterRoundAt(place, level), here = vec3(rest.x, level, rest.y);
-	mat3 turn = mat3(FromLevel(vec3(1.0, 0.0, 0.0), place.Up), place.Up, FromLevel(vec3(0.0, 0.0, 1.0), place.Up));
 	mat3 back = transpose(turn);
 	vec3 moved = there - turn * here;
 	waterThere = mat4(vec4(turn[0], 0.0), vec4(turn[1], 0.0), vec4(turn[2], 0.0), vec4(moved, 1.0));
@@ -96,6 +95,10 @@ void WaterFrameAt(vec2 rest, RoundPlace place) {
 	}
 	RoundWave wind = RoundWaveAtPlace(rows.Rows.Wind.xyz, 1.0, rows.Rows.Ball.x, place);
 	body.Row.Wind.xy = wind.Way * rows.Rows.Wind.w;
+#ifdef WATER_ROUND_RIVER
+	// Its window may lie turned.
+	body.Row.Wind.xy = (back * FromLevel(vec3(body.Row.Wind.x, 0.0, body.Row.Wind.y), place.Up)).xz;
+#endif
 }
 
 // Where the pixel's ray meets the ball the water is, seen from outside, or false where it goes by.
@@ -119,6 +122,16 @@ bool WaterOnBall(vec3 way, out vec3 at) {
 }
 
 #ifndef WATER_ROUND_NO_SURFACE
+#ifdef WATER_ROUND_RIVER
+// As `water-surface.vert` hands them over, in the window the river was laid out in.
+layout(location = 0) in vec3 inWorld;
+layout(location = 1) in vec2 inRest;
+layout(location = 2) in vec4 inFlow;
+layout(location = 3) in vec3 inWater;
+layout(location = 4) in vec3 inNormal;
+layout(location = 5) in vec4 inChannel;
+layout(location = 6) in float inWidth;
+#else
 layout(location = 0) in vec3 meshWorld;
 layout(location = 1) in vec2 meshRest;
 
@@ -132,6 +145,7 @@ vec3 inNormal = vec3(0.0, 1.0, 0.0);
 vec4 inChannel = vec4(0.0);
 float inWidth = 0.0;
 //@}
+#endif
 
 // How sure it is that a pixel shows water and no land, 0 to 1. Far off the ground is made of flat
 // triangles, whose middles hang metres under the ball, and low land there under the sea.
@@ -146,6 +160,15 @@ float WaterClearsGround(float ground, float axial) {
 }
 
 // @return The depth to write.
+#ifdef WATER_ROUND_RIVER
+float WaterGoRound() {
+	mat3 turn;
+	RoundPlace place = WaterWindowAt(
+		inRest, rows.Rows.Ball.x, rows.Rows.LakeX.xyz, rows.Rows.LakeZ.xyz, rows.Rows.Window.xyz, turn);
+	WaterFrameAt(inRest, inWorld.y, place, turn);
+	return gl_FragCoord.z;
+}
+#else
 float WaterGoRound() {
 	vec3 at = meshWorld;
 	vec2 rest = meshRest;
@@ -161,7 +184,8 @@ float WaterGoRound() {
 	RoundPlace place = RoundPlaceAt(rest - rows.Rows.Ball.zw, rows.Rows.Ball.x);
 	float share = WaterLakeShare(place.Up);
 	if (share < LAKE_LEAST) discard;
-	WaterFrameAt(rest, place);
+	WaterFrameAt(rest, rows.Rows.Ball.y, place,
+		mat3(FromLevel(vec3(1.0, 0.0, 0.0), place.Up), place.Up, FromLevel(vec3(0.0, 0.0, 1.0), place.Up)));
 	inWorld = transpose(mat3(waterThere)) * (at - waterThere[3].xyz);
 	inRest = rest;
 	inFlow.xyz = body.Row.Flow.xyz;
@@ -170,6 +194,7 @@ float WaterGoRound() {
 	vec4 clip = viewThere.Row.ViewProjection * vec4(at, 1.0);
 	return clamp(clip.z / clip.w, 0.0, 1.0);
 }
+#endif
 #endif
 
 #endif

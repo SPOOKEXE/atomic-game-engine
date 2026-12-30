@@ -36,6 +36,7 @@ namespace engine::render {
 		glm::vec4 Reach{};
 		glm::vec4 LakeX{};
 		glm::vec4 LakeZ{};
+		glm::vec4 Window{};
 		glm::vec4 Wind{};
 		//@{
 		glm::vec4 Direct{};
@@ -65,6 +66,10 @@ namespace engine::render {
 		// Metres along the ground to a place, over X and Z.
 		[[nodiscard]] glm::dvec2 To(const glm::dvec3 &up, double radius) const;
 	};
+
+	// The axes of `anchor` after it was carried along the ground to `up`, without a turn about the way up.
+	// Its pattern stays.
+	void CarrySeaAnchor(RoundAnchor &anchor, const glm::dvec3 &up);
 
 	// How the water of some body looks, packed.
 	struct RoundLook {
@@ -182,6 +187,17 @@ namespace engine::render {
 	// `wakes` in the frame of a view, whose places are of the world.
 	WaterWakes
 	RoundWakesOf(const RoundSeas &seas, const RoundSeaView &view, const WaterWakes &wakes, uint32_t count);
+
+	// The same for an anchor of one's own.
+	WaterWakes WakesFrom(
+		const water::RoundWater::Ball &ball,
+		const RoundAnchor &anchor,
+		const WaterWakes &wakes,
+		uint32_t count
+	);
+
+	// `RoundWaterRows::Wind` over water that wears `dress`.
+	glm::vec4 RoundWindOf(const RoundSeas &seas, const RoundSeaView &view, size_t dress);
 
 	// The sea of the ball, or none where it has none.
 	std::optional<RoundSurface> RoundSeaOf(const RoundSeas &seas, const RoundSeaView &view);

@@ -182,6 +182,9 @@ namespace engine::render {
 			std::vector<uint32_t> Pieces;
 		};
 		std::vector<Round> Rounds{};
+		// Metres that a place so many metres off lies under the level of the eye for the square of them:
+		// on a ball, and zero in a flat world.
+		float Sinks = 0.0f;
 
 		// The pieces that lie in `reach`, over X and Z, and some beside it.
 		const std::vector<uint32_t> &PiecesRound(const core::AABB &reach);
@@ -287,6 +290,7 @@ namespace engine::render {
 	struct RoundSeas;
 	struct SeabedRows;
 	class LakeMasks;
+	class RiverWindows;
 
 	// One world's water, as the last `SyncWater` found it.
 	struct WaterSet {
@@ -381,6 +385,11 @@ namespace engine::render {
 		// The plainer surface of a mirror's or a doorway's picture.
 		TargetPipeline Picture;
 		TargetPipeline RoundPicture;
+		// The two for the rivers of round bodies.
+		//@{
+		TargetPipeline RoundRiver;
+		TargetPipeline RoundRiverPicture;
+		//@}
 		// The same two for water that was painted, whose vertices `TerrainDevice` has, and the
 		// depth of its far sides.
 		//@{
@@ -419,6 +428,7 @@ namespace engine::render {
 		std::vector<WaterShoreImage> Shores;
 		// Made when a planet's map is first drawn.
 		std::shared_ptr<LakeMasks> Lakes;
+		std::shared_ptr<RiverWindows> RoundRivers;
 		// Bound where a surface has no shore; never read.
 		SDL_GPUTexture *NoShore = nullptr;
 		// Bound where nothing remembers a shore; dry and without foam.
@@ -441,6 +451,7 @@ namespace engine::render {
 		TargetPipeline Motion;
 		TargetPipeline PaintedMotion;
 		TargetPipeline RoundMotion;
+		TargetPipeline RoundRiverMotion;
 		TargetPipeline Absorb;
 		TargetPipeline Scatter;
 		SDL_GPUComputePipeline *Simulate = nullptr;

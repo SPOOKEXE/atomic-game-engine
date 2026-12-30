@@ -39,7 +39,7 @@ TEST_CASE("The rivers near a place of a planet are laid out over their beds", "[
 	ball.Land = scene::PlanetGround::Make(recipe, scene::BakePlanet(recipe, options));
 	const PlanetRivers &rivers = *ball.Land->AllRivers();
 
-	size_t sections = 0, beside = 0, high = 0, wrong = 0, meetings = 0, seen = 0, lost = 0;
+	size_t sections = 0, beside = 0, high = 0, wrong = 0, meetings = 0, seen = 0, lost = 0, unpainted = 0;
 	double off = 0.0;
 	for (uint32_t from = 100; from < rivers.Nodes().size(); from += rivers.Nodes().size() / 9) {
 		const PlanetPlace up = rivers.Nodes()[from].Way;
@@ -77,15 +77,31 @@ TEST_CASE("The rivers near a place of a planet are laid out over their beds", "[
 		for (const RiverStretch &stretch : channels.Stretches())
 			meetings += stretch.Into != RiverStretch::NOWHERE ? 1 : 0;
 
+		// For a picture of a wide piece of the ground there are the same ones, without sections.
+		const RiverWindow wide = LayRivers(ball, up, 60'000.0, RiverDetail::Lines);
+		CHECK(wide.Channels == nullptr);
+		CHECK(wide.Reach == 60'000.0);
+		const auto drawn = [&](const std::array<double, 2> &at) {
+			return std::ranges::any_of(wide.Points, [&](const ChannelPoint &point) {
+				return std::hypot(double(point.Position.X) - at[0], double(point.Position.Z) - at[1]) < 0.5;
+			});
+		};
+		size_t ends = 0;
+		for (const RiverStretch &stretch : wide.Stretches) {
+			CHECK(stretch.First == ends);
+			ends += stretch.Count;
+		}
+		CHECK(ends == wide.Points.size());
+
 		// And every one that runs in the open near by is among them.
 		for (uint32_t node = 0; node < rivers.Nodes().size(); ++node) {
 			if (rivers.Nodes()[node].Next == PlanetRivers::NOWHERE) continue;
 			if (Dot(rivers.Nodes()[node].Way, up) < std::cos(1.1 * window.Reach / ball.Radius)) continue;
 			for (const PlanetRivers::Point &point : rivers.PointsFrom(node)) {
 				const std::array<double, 2> at = window.To(point.Way);
-				if (std::hypot(at[0], at[1]) > window.Reach || point.Level < 0.05 ||
-					ball.Land->LakeAt(point.Way).Share > 0.0f)
-					continue;
+				if (std::hypot(at[0], at[1]) > window.Reach || point.Level < 0.05) continue;
+				unpainted += drawn(at) ? 0 : 1;
+				if (ball.Land->LakeAt(point.Way).Share > 0.0f) continue;
 				++seen;
 				const auto spot = channels.At(float(at[0]), float(at[1]));
 				lost += !spot || std::abs(double(spot->SurfaceY) - point.Level) > 0.1 ? 1 : 0;
@@ -104,4 +120,5 @@ TEST_CASE("The rivers near a place of a planet are laid out over their beds", "[
 	CHECK(high * 10'000 < sections);
 	CHECK(wrong == 0);
 	CHECK(lost == 0);
+	CHECK(unpainted == 0);
 }

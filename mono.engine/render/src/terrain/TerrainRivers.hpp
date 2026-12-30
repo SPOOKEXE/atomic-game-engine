@@ -10,11 +10,13 @@
 
 #include <engine/scene/terrain/RiverNetwork.hpp>
 #include <engine/scene/terrain/TerrainWorks.hpp>
+#include <engine/water/RiverChannels.hpp>
 
 #include <SDL3/SDL_gpu.h>
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace engine::render {
@@ -36,6 +38,16 @@ namespace engine::render {
 	};
 
 	TerrainRiverTable PackTerrainRivers(const scene::RiverNetwork &network);
+	// The same of rivers that no network has. What lies outside its squares is left out.
+	TerrainRiverTable PackTerrainRivers(
+		std::span<const water::ChannelPoint> points, std::span<const scene::RiverStretch> stretches
+	);
+
+	// Copies the words of such a table to a new buffer that fragments read. Between passes.
+	//
+	// @return Null when there is no room, and SDL has the reason.
+	SDL_GPUBuffer *
+	SendTerrainWords(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command, std::span<const uint32_t> words);
 
 	// Appends the roads and pads that have a layer, and brings the words to a multiple of
 	// four first. Eight words lead them: how many squares lie along x and along z, the low

@@ -47,21 +47,19 @@ namespace engine::render {
 		}
 	}
 
-	namespace {
-		// The axes of `anchor` after it was carried along the ground to `up`, without a turn about the
-		// way up.
-		void CarrySeaAnchor(RoundAnchor &anchor, const glm::dvec3 &up) {
-			const glm::dvec3 axis = glm::cross(anchor.Up, up);
-			const double cosine = glm::dot(anchor.Up, up);
-			// Straight across the ball every way is as short, and X stays where it is.
-			if (cosine > -0.999999)
-				anchor.AxisX = anchor.AxisX * cosine + glm::cross(axis, anchor.AxisX) +
-							   axis * (glm::dot(axis, anchor.AxisX) / (1.0 + cosine));
-			anchor.Up = up;
-			anchor.AxisX = glm::normalize(anchor.AxisX - up * glm::dot(anchor.AxisX, up));
-			anchor.AxisZ = glm::cross(anchor.AxisX, up);
-		}
+	void CarrySeaAnchor(RoundAnchor &anchor, const glm::dvec3 &up) {
+		const glm::dvec3 axis = glm::cross(anchor.Up, up);
+		const double cosine = glm::dot(anchor.Up, up);
+		// Straight across the ball every way is as short, and X stays where it is.
+		if (cosine > -0.999999)
+			anchor.AxisX = anchor.AxisX * cosine + glm::cross(axis, anchor.AxisX) +
+						   axis * (glm::dot(axis, anchor.AxisX) / (1.0 + cosine));
+		anchor.Up = up;
+		anchor.AxisX = glm::normalize(anchor.AxisX - up * glm::dot(anchor.AxisX, up));
+		anchor.AxisZ = glm::cross(anchor.AxisX, up);
+	}
 
+	namespace {
 		// `view` with all its places and ways in another frame.
 		//
 		// @param viewProjection What `view` was made of.
@@ -86,7 +84,8 @@ namespace engine::render {
 			out.Sun = turned(view.Sun);
 			for (glm::vec4 &lamp : out.LampPlace)
 				lamp = placed(lamp);
-			out.Paint = glm::vec4(0.0f);
+			// `WaterShown` has the eye itself there.
+			out.Paint = glm::vec4(0.0f, 0.0f, 0.0f, view.Paint.w);
 			return out;
 		}
 	}
@@ -299,8 +298,15 @@ namespace engine::render {
 
 	WaterWakes
 	RoundWakesOf(const RoundSeas &seas, const RoundSeaView &view, const WaterWakes &wakes, uint32_t count) {
-		const water::RoundWater::Ball &ball = seas.Water->Balls[view.Ball];
-		const RoundAnchor &anchor = seas.Anchors[view.Ball];
+		return WakesFrom(seas.Water->Balls[view.Ball], seas.Anchors[view.Ball], wakes, count);
+	}
+
+	WaterWakes WakesFrom(
+		const water::RoundWater::Ball &ball,
+		const RoundAnchor &anchor,
+		const WaterWakes &wakes,
+		uint32_t count
+	) {
 		WaterWakes out = wakes;
 		for (uint32_t index = 0; index < count; ++index) {
 			WaterWake &wake = out[index];
@@ -313,6 +319,21 @@ namespace engine::render {
 			wake.Motion.w = 0.0f;
 		}
 		return out;
+	}
+
+	glm::vec4 RoundWindOf(const RoundSeas &seas, const RoundSeaView &view, size_t dress) {
+		const glm::vec2 &wind = seas.Looks[dress].Wind;
+		const float speed = glm::length(wind);
+		if (!(speed > 0.0f)) return glm::vec4(0.0f);
+		const RoundAnchor &anchor = seas.Anchors[view.Ball];
+		water::Wave blows;
+		blows.DirectionX = wind.x / speed;
+		blows.DirectionZ = wind.y / speed;
+		blows.WaveNumber = 1.0f;
+		const water::RoundWave here = water::RoundWaveAt(
+			blows, seas.Water->Balls[view.Ball].Radius, SeaPlaceOf(anchor.Up), SeaFrameOf(anchor)
+		);
+		return {here.AxisX, here.Sine, here.AxisZ, speed};
 	}
 
 	namespace {
@@ -353,14 +374,7 @@ namespace engine::render {
 					{wave.Sharpness, wave.AngularFrequency, here.Phase, here.Sine}
 				};
 			}
-			if (const float speed = glm::length(look.Wind); speed > 0.0f) {
-				water::Wave blows;
-				blows.DirectionX = look.Wind.x / speed;
-				blows.DirectionZ = look.Wind.y / speed;
-				blows.WaveNumber = 1.0f;
-				const water::RoundWave here = water::RoundWaveAt(blows, ball.Radius, up, frame);
-				out.Rows.Wind = {here.AxisX, here.Sine, here.AxisZ, speed};
-			}
+			out.Rows.Wind = RoundWindOf(seas, view, dressed);
 			// Under water the mesh is all there is, for the ball is seen from inside.
 			const double mesh = over > 0.0 ? std::min(SEA_MESH_METRES, SEA_MESH_SHARE * ball.Radius) : 1.0e9;
 			out.Rows.Reach = {float(mesh), float(reach), 0.0f, seas.GroundCell};

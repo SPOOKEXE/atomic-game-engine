@@ -6,6 +6,7 @@
 #include "../diagnostics/GpuTransfers.hpp"
 #include "../resources/GpuHeap.hpp"
 #include "LakeMasks.hpp"
+#include "RiverWindows.hpp"
 #include "RoundSea.hpp"
 #include "WaterGpu.hpp"
 
@@ -703,7 +704,12 @@ namespace engine::render {
 		for (const uint32_t piece : river.PiecesRound(reach)) {
 			const uint32_t row = river.Rows[piece];
 			const water::RiverPiece &cut = cuts[piece];
-			const core::AABB &bounds = cut.Bounds;
+			core::AABB bounds = cut.Bounds;
+			if (river.Sinks > 0.0f) {
+				const float x = std::max(from.X - bounds.Minimum.X, bounds.Maximum.X - from.X),
+							z = std::max(from.Z - bounds.Minimum.Z, bounds.Maximum.Z - from.Z);
+				bounds.Minimum.Y -= (x * x + z * z) * river.Sinks;
+			}
 			if (row == WaterRiver::ABSENT || bounds.Maximum.X < reach.Minimum.X ||
 				bounds.Minimum.X > reach.Maximum.X || bounds.Maximum.Z < reach.Minimum.Z ||
 				bounds.Minimum.Z > reach.Maximum.Z ||
@@ -1134,6 +1140,7 @@ namespace engine::render {
 			next.Bodies.push_back(draw);
 		}
 		if (resources.Lakes != nullptr) resources.Lakes->Sweep(state->FrameCounter);
+		if (resources.RoundRivers != nullptr) resources.RoundRivers->Sweep(state->FrameCounter);
 		next.Round = SyncRoundSeas(held.Round, next.Field.Round, store, next.Field.Seconds);
 		if (!LieAsBefore(held, next))
 			for (WaterRiver &river : next.Rivers)
@@ -1141,10 +1148,12 @@ namespace engine::render {
 		next.WakeCount = PackWakes(store, next.Field.Seconds, next.Field.Round.get(), next.Wakes);
 		next.Seconds = static_cast<float>(std::fmod(next.Field.Seconds, WATER_CLOCK_SECONDS));
 
-		next.Moving = !SamePicture(held, next) || !SameRoundSeas(held.Round.get(), next.Round.get()) ||
-					  resources.IsFillingShores(next.Field, state->FrameCounter) ||
-					  resources.IsMakingMemories(held, state->FrameCounter) ||
-					  (next.Round != nullptr && resources.Lakes != nullptr && resources.Lakes->Arriving());
+		next.Moving =
+			!SamePicture(held, next) || !SameRoundSeas(held.Round.get(), next.Round.get()) ||
+			resources.IsFillingShores(next.Field, state->FrameCounter) ||
+			resources.IsMakingMemories(held, state->FrameCounter) ||
+			(next.Round != nullptr && resources.Lakes != nullptr && resources.Lakes->Arriving()) ||
+			(next.Round != nullptr && resources.RoundRivers != nullptr && resources.RoundRivers->Arriving());
 		next.Revision = next.Moving ? ++resources.Revisions : held.Revision;
 		// A second sync in one frame finds the clock where the first left it.
 		const double step = next.Field.Seconds - held.Field.Seconds;

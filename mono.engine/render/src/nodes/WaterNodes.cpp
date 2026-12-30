@@ -26,6 +26,7 @@
 #include "terrain/TerrainDevice.hpp"
 #include "upscale/TemporalViews.hpp"
 #include "water/LakeMasks.hpp"
+#include "water/RiverWindows.hpp"
 #include "water/RoundSea.hpp"
 #include "water/WaterGpu.hpp"
 #include "weather/RainGpu.hpp"
@@ -190,6 +191,16 @@ namespace engine::render {
 				);
 				if (info.vertex_shader != nullptr && info.fragment_shader != nullptr)
 					water.RoundMotion = state.Graphics.Create(info);
+				state.Graphics.ReleaseShader(info.vertex_shader);
+				state.Graphics.ReleaseShader(info.fragment_shader);
+				info.vertex_shader = state.LoadShader(
+					"water-river-round.vert", SDL_GPU_SHADERSTAGE_VERTEX, SHORE_IMAGES, 3, 2
+				);
+				info.fragment_shader = state.LoadShader(
+					"water-river-motion-round.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1 + SHORE_IMAGES, 4
+				);
+				if (info.vertex_shader != nullptr && info.fragment_shader != nullptr)
+					water.RoundRiverMotion = state.Graphics.Create(info);
 				state.Graphics.ReleaseShader(info.vertex_shader);
 				state.Graphics.ReleaseShader(info.fragment_shader);
 				info.fragment_shader = fragment;
@@ -474,6 +485,7 @@ namespace engine::render {
 		//               shore, or none for a shader without it.
 		// @param scenes What the first sampler is for a river, and with the falls in it for all
 		//               other water, or none to leave it. A river would see itself fall through itself.
+		// @param round  For the rivers of a round body, in place of the waves they do not have.
 		void DrawSurfaces(
 			SDL_GPUCommandBuffer *command,
 			SDL_GPURenderPass *pass,
@@ -490,7 +502,8 @@ namespace engine::render {
 			std::span<const SDL_GPUTextureSamplerBinding> scenes,
 			RendererAccess::Impl &state,
 			const PaintedPass &painted,
-			FrameResult &result
+			FrameResult &result,
+			const RoundWaterRows *round = nullptr
 		) {
 			SDL_GPUBuffer *const sections = set.SectionRows != nullptr ? set.SectionRows : water.NoRows;
 			const auto bindRows = [&](SDL_GPUBuffer *cells) {
@@ -499,7 +512,8 @@ namespace engine::render {
 			};
 			bindRows(water.NoRows);
 			SDL_GPUBuffer *const crowns = state.CrownRowsBound();
-			SDL_BindGPUFragmentStorageBuffers(pass, 0, &crowns, 1);
+			// Those of the trees are of a flat world.
+			if (round == nullptr) SDL_BindGPUFragmentStorageBuffers(pass, 0, &crowns, 1);
 			const SDL_GPUBufferBinding indices{water.GridIndices, 0};
 			SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 			SDL_PushGPUVertexUniformData(command, 0, &view, sizeof(view));
@@ -530,8 +544,13 @@ namespace engine::render {
 					const SDL_GPUTextureSamplerBinding net{nets[index].Texture, netSampler};
 					SDL_BindGPUFragmentSamplers(pass, ownImages + SHORE_IMAGES + MEMORY_IMAGES, &net, 1);
 				}
-				SDL_PushGPUVertexUniformData(command, 2, waves.data(), sizeof(waves));
-				SDL_PushGPUFragmentUniformData(command, 2, waves.data(), sizeof(waves));
+				if (round != nullptr) {
+					SDL_PushGPUVertexUniformData(command, 2, round, sizeof(*round));
+					SDL_PushGPUFragmentUniformData(command, 2, round, sizeof(*round));
+				} else {
+					SDL_PushGPUVertexUniformData(command, 2, waves.data(), sizeof(waves));
+					SDL_PushGPUFragmentUniformData(command, 2, waves.data(), sizeof(waves));
+				}
 				if (brushed) {
 					row.Rows.z =
 						NearPainted(set.Field.Bodies[index], sight.EyeOver(row.Place.y)) ? 1.0f : 0.0f;
@@ -614,12 +633,13 @@ namespace engine::render {
 		struct RoundPass {
 			std::optional<RoundSeaView> View;
 			std::vector<RoundSurface> Surfaces;
+			std::optional<RiverView> Rivers;
 			WaterWakes Wakes{};
 			// Whether it is drawn with the map of what clouds shade, see `ShadeRoundSea`.
 			bool Clouded = false;
 		};
 
-		// What `view` sees of the seas and lakes of `set`. No picture with parallel rays has any.
+		// What `view` sees of the seas, lakes and rivers of `set`. No picture with parallel rays has any.
 		//
 		// @param command Null inside a pass. Lakes whose mask is not on the device then stay out.
 		// @param clouds  What the sun has to come through, for a pass that binds the map.
@@ -654,6 +674,9 @@ namespace engine::render {
 				lake.Mask = water.Lakes->MaskOf(command, land.get(), lake.Lake, frame);
 				if (lake.Mask != nullptr) pass.Surfaces.push_back(std::move(lake));
 			}
+			if (water.RoundRivers == nullptr) water.RoundRivers = std::make_shared<RiverWindows>(water);
+			pass.Rivers =
+				water.RoundRivers->ViewOf(command, *set.Round, *pass.View, set.Wakes, set.WakeCount, frame);
 			return pass;
 		}
 
@@ -788,6 +811,13 @@ namespace engine::render {
 		SDL_GPUGraphicsPipelineCreateInfo chunks = info;
 		TerrainDevice::DescribeVertices(chunks);
 		Build.AddPipeline(Made.Painted, chunks, brushed, seen);
+		const size_t river = shader("water-river-round.vert", ShaderStage::Vertex, SHORE_IMAGES, 3, 2);
+		Build.AddPipeline(
+			Made.RoundRiver,
+			info,
+			river,
+			shader("water-river-round.frag", ShaderStage::Fragment, 12 + SHORE_IMAGES + MEMORY_IMAGES, 4, 1)
+		);
 
 		// A picture's alpha says where anything was drawn.
 		targets[0].blend_state = Blend(SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
@@ -802,6 +832,14 @@ namespace engine::render {
 			info,
 			round,
 			shader("water-picture-round.frag", ShaderStage::Fragment, 2 + SHORE_IMAGES + MEMORY_IMAGES, 4)
+		);
+		Build.AddPipeline(
+			Made.RoundRiverPicture,
+			info,
+			river,
+			shader(
+				"water-river-picture-round.frag", ShaderStage::Fragment, 2 + SHORE_IMAGES + MEMORY_IMAGES, 4
+			)
 		);
 		chunks.target_info.num_color_targets = 1;
 		Build.AddPipeline(Made.PaintedPicture, chunks, brushed, pictured);
@@ -1161,11 +1199,14 @@ namespace engine::render {
 		};
 		// The net on the ground under round water, whose sun stands over the way up at the eye.
 		NetImage roundNet{State->FallbackTexture, 0.0f};
-		if (!round.Surfaces.empty() && glm::vec3(view.SunColour) != glm::vec3(0.0f) &&
-			std::abs(round.View->Altitude - double(round.Surfaces.front().Row.Place.y)) < ROUND_NET_METRES) {
+		const bool byStill =
+			!round.Surfaces.empty() &&
+			std::abs(round.View->Altitude - double(round.Surfaces.front().Row.Place.y)) < ROUND_NET_METRES;
+		if ((byStill || round.Rivers) && glm::vec3(view.SunColour) != glm::vec3(0.0f)) {
 			// All of them share one picture, which is that of the sea where there is one.
-			if (const NetImage own = PictureOf(*State, *Input.Source, round.Surfaces.front().Net);
-				own.Texture != nullptr)
+			const core::Name netOf =
+				byStill ? round.Surfaces.front().Net : round.Rivers->Set->Bodies.front().Net;
+			if (const NetImage own = PictureOf(*State, *Input.Source, netOf); own.Texture != nullptr)
 				roundNet = own;
 			else if (tile == nullptr)
 				tile = DrawCaustics(*State, Live.Command, water, set.Seconds, Result);
@@ -1391,7 +1432,11 @@ namespace engine::render {
 			water.SolidsKnown = false;
 			if (view.Wind.x == 0.0f)
 				Result.ComputeDispatches += water.FindSolids(
-					Live.Command, scratch->Depth, nearest, view.Screen.z, SeabedRowsOf(set.Round.get(), view, viewProjection)
+					Live.Command,
+					scratch->Depth,
+					nearest,
+					view.Screen.z,
+					SeabedRowsOf(set.Round.get(), view, viewProjection)
 				);
 			if (falls != nullptr) {
 				SDL_GPUColorTargetInfo mirrored = colour;
@@ -1462,7 +1507,9 @@ namespace engine::render {
 			SDL_GPUBuffer *const solids = water.SolidsKnown ? water.Solids : water.NoRows;
 			const std::array rows{solids, solids};
 			SDL_BindGPUFragmentStorageBuffers(pass, 0, rows.data(), static_cast<uint32_t>(rows.size()));
-			if (index == 0 && !round.Surfaces.empty() && water.RoundSurface != nullptr) {
+			const bool stills = !round.Surfaces.empty() && water.RoundSurface != nullptr,
+					   rivers = round.Rivers && water.RoundRiver != nullptr;
+			if (index == 0 && (stills || rivers)) {
 				const auto bind = [&](const TargetPipeline &pipeline) {
 					State->Graphics.Bind(
 						pass,
@@ -1470,7 +1517,7 @@ namespace engine::render {
 						painted.Formats
 					);
 				};
-				bind(water.RoundSurface);
+				if (stills) bind(water.RoundSurface);
 				SDL_PushGPUFragmentUniformData(Live.Command, 3, round.Wakes.data(), sizeof(round.Wakes));
 				BindShoreLeft(
 					pass,
@@ -1485,17 +1532,44 @@ namespace engine::render {
 					pass, uint32_t(samplers.size()) + SHORE_IMAGES + MEMORY_IMAGES, &net, 1
 				);
 				if (round.Clouded) SDL_BindGPUFragmentSamplers(pass, LATER, &clouds, 1);
-				DrawRoundSurfaces(
-					Live.Command,
-					pass,
-					water,
-					set,
-					round,
-					nearest,
-					State->SurfaceSampler,
-					uint32_t(samplers.size()),
-					Result
-				);
+				if (stills)
+					DrawRoundSurfaces(
+						Live.Command,
+						pass,
+						water,
+						set,
+						round,
+						nearest,
+						State->SurfaceSampler,
+						uint32_t(samplers.size()),
+						Result
+					);
+				if (rivers) {
+					bind(water.RoundRiver);
+					const RiverView &seenRivers = *round.Rivers;
+					SDL_PushGPUFragmentUniformData(
+						Live.Command, 3, seenRivers.Wakes.data(), sizeof(seenRivers.Wakes)
+					);
+					DrawSurfaces(
+						Live.Command,
+						pass,
+						water,
+						*seenRivers.Set,
+						seenRivers.View,
+						seenRivers.Sight,
+						seenRivers.Seen,
+						nearest,
+						State->SurfaceSampler,
+						uint32_t(samplers.size()),
+						std::span(&roundNet, 1),
+						smooth,
+						{},
+						*State,
+						{},
+						Result,
+						&seenRivers.Rows
+					);
+				}
 				if (round.Clouded) SDL_BindGPUFragmentSamplers(pass, LATER, &tint, 1);
 				SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
 				bind(water.Surface);
@@ -1688,6 +1762,13 @@ namespace engine::render {
 			const WaterMotionRow motion{
 				kept.ViewProjection, kept.PreviousViewProjection, {set.Step, 0.0f, 0.0f, 0.0f}
 			};
+			const auto motionThere = [&](const RoundPass &round) {
+				return WaterMotionRow{
+					glm::mat4(glm::dmat4(kept.ViewProjection) * round.View->ToWorld),
+					glm::mat4(glm::dmat4(kept.PreviousViewProjection) * round.View->ToWorld),
+					motion.Clock
+				};
+			};
 			// Its masks were made for the surface this view has already drawn.
 			const RoundPass round = RoundPassOf(
 				nullptr,
@@ -1702,11 +1783,7 @@ namespace engine::render {
 			);
 			if (!round.Surfaces.empty() && water.RoundMotion != nullptr) {
 				State->Graphics.Bind(pass, water.RoundMotion, PackTargetFormats(drawn));
-				const WaterMotionRow there{
-					glm::mat4(glm::dmat4(kept.ViewProjection) * round.View->ToWorld),
-					glm::mat4(glm::dmat4(kept.PreviousViewProjection) * round.View->ToWorld),
-					motion.Clock
-				};
+				const WaterMotionRow there = motionThere(round);
 				SDL_PushGPUFragmentUniformData(Live.Command, 3, &there, sizeof(there));
 				DrawRoundSurfaces(
 					Live.Command,
@@ -1718,6 +1795,31 @@ namespace engine::render {
 					State->SurfaceSampler,
 					1,
 					Result
+				);
+				State->Graphics.Bind(pass, water.Motion, PackTargetFormats(drawn));
+			}
+			if (round.Rivers && water.RoundRiverMotion != nullptr) {
+				State->Graphics.Bind(pass, water.RoundRiverMotion, PackTargetFormats(drawn));
+				const WaterMotionRow there = motionThere(round);
+				SDL_PushGPUFragmentUniformData(Live.Command, 3, &there, sizeof(there));
+				DrawSurfaces(
+					Live.Command,
+					pass,
+					water,
+					*round.Rivers->Set,
+					round.Rivers->View,
+					round.Rivers->Sight,
+					round.Rivers->Seen,
+					State->Textures.PixelSampler(),
+					nullptr,
+					1,
+					{},
+					nullptr,
+					{},
+					*State,
+					{},
+					Result,
+					&round.Rivers->Rows
 				);
 				State->Graphics.Bind(pass, water.Motion, PackTargetFormats(drawn));
 			}
@@ -1855,6 +1957,33 @@ namespace engine::render {
 				State->SurfaceSampler,
 				static_cast<uint32_t>(samplers.size()),
 				Result
+			);
+			SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
+			State->Graphics.Bind(pass, water.Picture, formats);
+		}
+		if (round.Rivers && water.RoundRiverPicture != nullptr) {
+			State->Graphics.Bind(pass, water.RoundRiverPicture, formats);
+			SDL_PushGPUFragmentUniformData(
+				Live.Command, 3, round.Rivers->Wakes.data(), sizeof(round.Rivers->Wakes)
+			);
+			DrawSurfaces(
+				Live.Command,
+				pass,
+				water,
+				*round.Rivers->Set,
+				round.Rivers->View,
+				round.Rivers->Sight,
+				round.Rivers->Seen,
+				State->Textures.PixelSampler(),
+				State->SurfaceSampler,
+				static_cast<uint32_t>(samplers.size()),
+				{},
+				nullptr,
+				{},
+				*State,
+				{},
+				Result,
+				&round.Rivers->Rows
 			);
 			SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
 			State->Graphics.Bind(pass, water.Picture, formats);

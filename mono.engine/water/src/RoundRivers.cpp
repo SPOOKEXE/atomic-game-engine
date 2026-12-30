@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace engine::water {
@@ -85,10 +86,12 @@ namespace engine::water {
 		return out;
 	}
 
-	RiverWindow LayRivers(const RoundWater::Ball &ball, const PlanetPlace &up, double reach) {
+	RiverWindow
+	LayRivers(const RoundWater::Ball &ball, const PlanetPlace &up, double reach, RiverDetail detail) {
+		const bool lines = detail == RiverDetail::Lines;
 		RiverWindow window;
 		window.Radius = ball.Radius;
-		window.Reach = std::min(reach, 0.1 * ball.Radius);
+		window.Reach = std::min(reach, (lines ? 0.25 : 0.1) * ball.Radius);
 		window.Up = up;
 		// Any way along the ground does. The one across the axis it leans on least is never short.
 		const size_t least = std::abs(up[0]) < 0.6 ? 0 : 1;
@@ -151,6 +154,8 @@ namespace engine::water {
 
 		const auto still = [&](const PlanetRivers::Point &point) {
 			if (ball.HasSea && point.Level <= ball.Sea + LAID_LEVEL) return true;
+			// Ground drawn coarse from afar covers the narrow arms of a lake, and paint does not.
+			if (lines) return false;
 			const scene::PlanetLake lake = ball.Land->LakeAt(point.Way);
 			return lake.Share > LAID_IN_LAKE && point.Level <= double(lake.Level) + LAID_LEVEL;
 		};
@@ -211,6 +216,7 @@ namespace engine::water {
 					at + 2 < points.size() ? &points[at + 2] : &beyond
 				};
 				finer.push_back(points[at]);
+				if (lines) continue;
 				std::vector<double> shares{0.25, 0.5, 0.75};
 				for (const auto &[node, meets] : chain.Meets) {
 					const double share = meets - points[at].At;
@@ -263,6 +269,11 @@ namespace engine::water {
 				}
 				from = to;
 			}
+		}
+		if (lines) {
+			window.Points = std::move(all);
+			window.Stretches = std::move(stretches);
+			return window;
 		}
 		for (const auto &[stretch, which] : waits) {
 			const PlanetRivers::Node &last = nodes[chains[which].Nodes.back()];

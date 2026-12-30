@@ -985,17 +985,47 @@ namespace engine::render {
 		RiverMetres = 0.0f;
 		Colours.Rivers = {float(eye[0]), float(eye[2]), 0.0f, 0.0f};
 		Colours.RiverRows = {0u, 0u, bound.FirstWork, 0u};
-		if (bound.FirstRow == 0) return;
+		RiversArriving = false;
+		if (!ground.Rivers.has_value()) return;
 		const scene::WaterAppearance &look = *ground.Rivers;
-		RiverMetres = scene::RiverSwitchMetres(detail);
-		// Where `RiverSwitch` begins to paint the narrowest.
-		const float first = 0.8f * std::min(bound.Narrowest * RiverMetres, RIVER_SWITCH_LAST);
-		Colours.Rivers = {float(eye[0]), float(eye[2]), first, RiverMetres};
-		Colours.RiverRows = {bound.FirstEntry, bound.FirstRow, bound.FirstWork, 0u};
-		Colours.RiverColour = {look.Colour.R, look.Colour.G, look.Colour.B, look.Turbidity};
-		Colours.RiverClear = {
-			1.0f - look.Absorption.R, 1.0f - look.Absorption.G, 1.0f - look.Absorption.B, 0.0f
+		const auto painted = [&](float narrowest, uint32_t entry, uint32_t row, uint32_t fades) {
+			RiverMetres = scene::RiverSwitchMetres(detail);
+			// Where `RiverSwitch` begins to paint the narrowest.
+			Colours.Rivers.z = 0.8f * std::min(narrowest * RiverMetres, RIVER_SWITCH_LAST);
+			Colours.Rivers.w = RiverMetres;
+			Colours.RiverRows = {entry, row, bound.FirstWork, fades};
+			Colours.RiverColour = {look.Colour.R, look.Colour.G, look.Colour.B, look.Turbidity};
+			Colours.RiverClear = {
+				1.0f - look.Absorption.R, 1.0f - look.Absorption.G, 1.0f - look.Absorption.B, 0.0f
+			};
 		};
+		// The roads of a round ground would need the same buffer.
+		if (const scene::RoundGround *const round = ground.Ground.Round.get();
+			round != nullptr && ground.Ground.Works == nullptr) {
+			if (round->Bodies().empty()) return;
+			const scene::RoundGround::Body *const body = &round->Nearest({eye[0], eye[1], eye[2]});
+			const scene::PlanetPlace from{
+				eye[0] - body->Middle[0], eye[1] - body->Middle[1], eye[2] - body->Middle[2]
+			};
+			const RoundRiverPaint::Bound far = RoundRivers.Get(state.Device, command, *body, from, Serial);
+			RiversArriving = far.Arriving;
+			if (far.Rows == nullptr) return;
+			RiverRows = far.Rows;
+			painted(far.Narrowest, far.FirstEntry, far.FirstRow, uint32_t(far.Fades));
+			Colours.RiverClear.w = float(body->Radius);
+			const auto axis = [&](const scene::PlanetPlace &way) {
+				return glm::vec4(
+					float(way[0]),
+					float(way[1]),
+					float(way[2]),
+					float(way[0] * from[0] + way[1] * from[1] + way[2] * from[2])
+				);
+			};
+			Colours.RiverWindow = {axis(far.Window->AxisX), axis(far.Window->Up), axis(far.Window->AxisZ)};
+			return;
+		}
+		if (bound.FirstRow == 0) return;
+		painted(bound.Narrowest, bound.FirstEntry, bound.FirstRow, 0);
 	}
 
 	// --- One frame ------------------------------------------------------------
@@ -1077,6 +1107,7 @@ namespace engine::render {
 				return true;
 			});
 			Rivers.Sweep(state.Device, Serial, TERRAIN_KEPT_FRAMES);
+			RoundRivers.Sweep(state.Device, Serial, TERRAIN_KEPT_FRAMES);
 			Climates.Sweep(state.Device, Serial, TERRAIN_KEPT_FRAMES);
 		}
 		const bool water = Use == TerrainUse::Water;
@@ -1113,7 +1144,7 @@ namespace engine::render {
 		}
 		const std::span<const TerrainChunks::Chunk *const> chunks = held.Chunks.Shown();
 		Last.ChunksWaiting = uint32_t(held.Chunks.Waiting().size());
-		Last.Settled = held.Chunks.Settled() && climates;
+		Last.Settled = held.Chunks.Settled() && climates && !RiversArriving;
 		Last.Chunks = uint32_t(chunks.size());
 		const TerrainBlocks::Room open = Rooms.Size();
 		Last.Bytes = uint64_t(open.Vertices) * sizeof(scene::TerrainVertex) +
@@ -1640,6 +1671,7 @@ namespace engine::render {
 		Covers.clear();
 		if (Blank != nullptr) gpu::ReleaseTexture(state.Device, std::exchange(Blank, nullptr));
 		Rivers.Release(state.Device);
+		RoundRivers.Release(state.Device);
 		Climates.Release(state.Device);
 		for (SDL_GPUGraphicsPipeline **const pipeline : {&LayerPipeline, &ReliefPipeline, &ScatterPipeline})
 			if (*pipeline != nullptr)

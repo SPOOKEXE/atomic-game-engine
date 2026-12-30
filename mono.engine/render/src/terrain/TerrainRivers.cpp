@@ -24,34 +24,49 @@ namespace engine::render {
 	namespace {
 		constexpr uint32_t POND = 1u << 31, WORK_PAD = 1u << 31;
 
-		SDL_GPUBuffer *
-		SendWords(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command, std::span<const uint32_t> words) {
-			SDL_GPUBufferCreateInfo info{};
-			info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
-			info.size = uint32_t(words.size_bytes());
-			SDL_GPUTransferBufferCreateInfo way{};
-			way.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-			way.size = info.size;
-			SDL_GPUBuffer *buffer = gpu::CreateBuffer(device, &info);
-			SDL_GPUTransferBuffer *const staging = gpu::CreateTransferBuffer(device, &way);
-			void *const mapped =
-				staging != nullptr ? SDL_MapGPUTransferBuffer(device, staging, false) : nullptr;
-			SDL_GPUCopyPass *const copy =
-				buffer != nullptr && mapped != nullptr ? SDL_BeginGPUCopyPass(command) : nullptr;
-			if (mapped != nullptr) {
-				if (copy != nullptr) std::memcpy(mapped, words.data(), words.size_bytes());
-				SDL_UnmapGPUTransferBuffer(device, staging);
-			}
-			if (copy != nullptr) {
-				const SDL_GPUTransferBufferLocation from{staging, 0};
-				const SDL_GPUBufferRegion to{buffer, 0, info.size};
-				gpu::UploadBuffer(copy, &from, &to, false, "terrain rivers");
-				SDL_EndGPUCopyPass(copy);
-			} else if (buffer != nullptr)
-				gpu::ReleaseBuffer(device, std::exchange(buffer, nullptr));
-			if (staging != nullptr) gpu::ReleaseTransferBuffer(device, staging);
-			return buffer;
+		// The row of a piece of a river that runs to `next`. Its shape is that of the start.
+		void AddRiverRow(
+			std::vector<uint32_t> &words,
+			const core::Vector3 &at,
+			const scene::WaterPoint &shape,
+			const core::Vector3 &next
+		) {
+			const float way = std::hypot(next.X - at.X, next.Z - at.Z);
+			const float slope = std::max(at.Y - next.Y, 0.0f) / std::max(way, 0.1f);
+			for (const float value : {at.X, at.Z, shape.Width * 0.5f})
+				words.push_back(std::bit_cast<uint32_t>(value));
+			words.push_back(
+				glm::packHalf2x16({shape.Depth, water::RapidsOf(slope, shape.Speed, shape.Depth)})
+			);
 		}
+	}
+
+	SDL_GPUBuffer *
+	SendTerrainWords(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command, std::span<const uint32_t> words) {
+		SDL_GPUBufferCreateInfo info{};
+		info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+		info.size = uint32_t(words.size_bytes());
+		SDL_GPUTransferBufferCreateInfo way{};
+		way.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+		way.size = info.size;
+		SDL_GPUBuffer *buffer = gpu::CreateBuffer(device, &info);
+		SDL_GPUTransferBuffer *const staging = gpu::CreateTransferBuffer(device, &way);
+		void *const mapped = staging != nullptr ? SDL_MapGPUTransferBuffer(device, staging, false) : nullptr;
+		SDL_GPUCopyPass *const copy =
+			buffer != nullptr && mapped != nullptr ? SDL_BeginGPUCopyPass(command) : nullptr;
+		if (mapped != nullptr) {
+			if (copy != nullptr) std::memcpy(mapped, words.data(), words.size_bytes());
+			SDL_UnmapGPUTransferBuffer(device, staging);
+		}
+		if (copy != nullptr) {
+			const SDL_GPUTransferBufferLocation from{staging, 0};
+			const SDL_GPUBufferRegion to{buffer, 0, info.size};
+			gpu::UploadBuffer(copy, &from, &to, false, "terrain rivers");
+			SDL_EndGPUCopyPass(copy);
+		} else if (buffer != nullptr)
+			gpu::ReleaseBuffer(device, std::exchange(buffer, nullptr));
+		if (staging != nullptr) gpu::ReleaseTransferBuffer(device, staging);
+		return buffer;
 	}
 
 	TerrainRiverTable PackTerrainRivers(const scene::RiverNetwork &network) {
@@ -79,19 +94,82 @@ namespace engine::render {
 			const scene::RiverPoint &point = points[at];
 			const scene::RiverPoint &next = points[std::min(at + 1, points.size() - 1)];
 			table.Narrowest = std::min(table.Narrowest, point.Width);
-			// Of the piece that starts here. The last point of a stretch starts none.
-			const float way = std::hypot(next.X - point.X, next.Z - point.Z);
-			const float slope = std::max(point.Y - next.Y, 0.0f) / std::max(way, 0.1f);
-			row(point.X,
-				point.Z,
-				point.Width * 0.5f,
-				glm::packHalf2x16({point.Depth, water::RapidsOf(slope, point.Speed, point.Depth)}));
+			// The last point of a stretch starts no piece.
+			AddRiverRow(
+				table.Words,
+				{point.X, point.Y, point.Z},
+				{point.Width, point.Depth, point.Speed},
+				{next.X, next.Y, next.Z}
+			);
 		}
 		for (const scene::RiverPond &pond : ponds) {
 			table.Narrowest = std::min(table.Narrowest, 2.0f * std::min(pond.HalfX, pond.HalfZ));
 			row(pond.X, pond.Z, pond.HalfX, std::bit_cast<uint32_t>(pond.HalfZ));
 			row(pond.TurnX, pond.TurnZ, 0.0f, glm::packHalf2x16({pond.Depth, 0.0f}));
 		}
+		return table;
+	}
+
+	TerrainRiverTable PackTerrainRivers(
+		std::span<const water::ChannelPoint> points, std::span<const scene::RiverStretch> stretches
+	) {
+		ENGINE_PROFILE_CAT("pack terrain rivers", core::ProfileCategory::Render);
+		constexpr float SIDE = scene::RiverNetwork::SQUARE_METRES;
+		constexpr int ACROSS = int(scene::RiverNetwork::SQUARES_ACROSS);
+		// How far past its banks a square lists water, for pixels that reach out of theirs.
+		constexpr float BESIDE = 0.25f * SIDE;
+		std::vector<std::pair<uint32_t, uint32_t>> listed;
+		TerrainRiverTable table;
+		table.Narrowest = std::numeric_limits<float>::max();
+		for (const scene::RiverStretch &stretch : stretches)
+			for (uint32_t at = stretch.First; at + 1 < stretch.First + stretch.Count; ++at) {
+				const water::ChannelPoint &a = points[at], &b = points[at + 1];
+				table.Narrowest = std::min(table.Narrowest, a.Shape.Width);
+				const float aside = 0.5f * std::max(a.Shape.Width, b.Shape.Width) + BESIDE;
+				const auto squareOf = [&](float metres) {
+					return int(std::floor((metres + float(scene::RIVER_LAND)) / SIDE));
+				};
+				const auto [lowX, highX] = std::minmax(a.Position.X, b.Position.X);
+				const auto [lowZ, highZ] = std::minmax(a.Position.Z, b.Position.Z);
+				const glm::vec2 way{b.Position.X - a.Position.X, b.Position.Z - a.Position.Z};
+				for (int z = std::max(squareOf(lowZ - aside), 0);
+					 z <= std::min(squareOf(highZ + aside), ACROSS - 1);
+					 ++z)
+					for (int x = std::max(squareOf(lowX - aside), 0);
+						 x <= std::min(squareOf(highX + aside), ACROSS - 1);
+						 ++x) {
+						const glm::vec2 off{
+							(float(x) + 0.5f) * SIDE - float(scene::RIVER_LAND) - a.Position.X,
+							(float(z) + 0.5f) * SIDE - float(scene::RIVER_LAND) - a.Position.Z
+						};
+						const float share =
+							std::clamp(glm::dot(off, way) / std::max(glm::dot(way, way), 1e-3f), 0.0f, 1.0f);
+						// Half the way from corner to corner of a square.
+						if (glm::length(off - way * share) < aside + 0.7072f * SIDE)
+							listed.emplace_back(uint32_t(z * ACROSS + x), at);
+					}
+			}
+		if (listed.empty()) return {};
+		std::ranges::sort(listed);
+		table.FirstEntry = uint32_t(ACROSS * ACROSS + 1);
+		table.FirstRow = uint32_t(table.FirstEntry + listed.size() + 3) & ~3u;
+		table.Words.reserve(table.FirstRow + points.size() * 4);
+		size_t from = 0;
+		for (uint32_t square = 0; square < table.FirstEntry; ++square) {
+			while (from < listed.size() && listed[from].first < square)
+				++from;
+			table.Words.push_back(uint32_t(from));
+		}
+		for (const auto &[square, point] : listed)
+			table.Words.push_back(point);
+		table.Words.resize(table.FirstRow, 0);
+		for (size_t at = 0; at < points.size(); ++at)
+			AddRiverRow(
+				table.Words,
+				points[at].Position,
+				points[at].Shape,
+				points[std::min(at + 1, points.size() - 1)].Position
+			);
 		return table;
 	}
 
@@ -165,7 +243,7 @@ namespace engine::render {
 		const std::shared_ptr<const scene::TerrainWorks> &works,
 		uint64_t frame
 	) {
-		if (None == nullptr) None = SendWords(device, command, std::array<uint32_t, 4>{});
+		if (None == nullptr) None = SendTerrainWords(device, command, std::array<uint32_t, 4>{});
 		if (network == nullptr && works == nullptr) return {None};
 		const auto found = std::ranges::find_if(Tables, [&](const Held &held) {
 			return held.Of == network && held.Works == works;
@@ -180,7 +258,11 @@ namespace engine::render {
 		if (table.Words.empty()) table.Words.resize(4);
 		const uint32_t first = works != nullptr ? PackTerrainWorks(*works, table.Words) : 0;
 		Bound sent{
-			SendWords(device, command, table.Words), table.FirstEntry, table.FirstRow, table.Narrowest, first
+			SendTerrainWords(device, command, table.Words),
+			table.FirstEntry,
+			table.FirstRow,
+			table.Narrowest,
+			first
 		};
 		if (sent.Rows == nullptr) {
 			ENGINE_WARN("terrain: no room for the roads and the rivers far off: {}", SDL_GetError());

@@ -102,7 +102,9 @@ namespace engine::render {
 		}
 		view->LayersKey = key == 0 ? 1 : key;
 		view->Rivers.reset();
-		if (view->Ground.Rivers != nullptr)
+		// Those of a round body are there without anybody who speaks for them.
+		if (view->Ground.Round != nullptr) view->Rivers = scene::WaterAppearance{};
+		if (view->Ground.Rivers != nullptr || view->Ground.Round != nullptr)
 			store.Each<const scene::WaterBody>([&](ecs::Entity entity, const scene::WaterBody &body) {
 				if (!body.Enabled || body.Shape != scene::WaterShape::Terrain) return;
 				const auto *const look = store.Get<scene::WaterAppearance>(entity);

@@ -30,6 +30,7 @@ layout(set = 3, binding = TERRAIN_COLOURS) uniform TerrainColours {
 	// painted on the ground. w: `perMetre` of `RiverSwitch`, zero for no rivers.
 	vec4 Rivers;
 	// Their first entry and first row, and in z the first word of the roads and pads, zero for none.
+	// w: metres from the eye that they are painted to round a body.
 	uvec4 RiverRows;
 	// The colour deep water scatters back, and in w the share of that a metre adds.
 	vec4 RiverColour;
@@ -48,6 +49,10 @@ layout(set = 3, binding = TERRAIN_COLOURS) uniform TerrainColours {
 	vec4 TileMetres[4];
 	vec4 TilePlaces[64];
 	vec4 TileWraps[64];
+	// Round a body the rivers lie in a window of the ground (`water::RiverWindow`): the ways its X, its
+	// up and its Z go along, and in w how far that way the eye is from the middle of the body.
+	// `RiverClear.w` is the radius, zero on flat ground.
+	vec4 RiverWindow[3];
 } terrainColours;
 
 // The tile that is being read, and the eye from the middle of the body in its axes. Without a body
@@ -381,13 +386,32 @@ TerrainSurface TerrainCovered(vec3 place, vec3 normal, TerrainCovers covers) {
 		surface.Scatter.Bleed *= 1.0 - share;
 		surface.Scatter.Spark *= 1.0 - share;
 	}
-	float off = max(max(abs(place.x), abs(place.y)), abs(place.z));
+	float ball = terrainColours.RiverClear.w;
+	float off = ball > 0.0 ? length(place) : max(max(abs(place.x), abs(place.y)), abs(place.z));
 	if (terrainColours.Rivers.w > 0.0 && off > terrainColours.Rivers.z) {
-		vec3 river = TerrainRiverAt(
-			place.xz + terrainColours.Rivers.xy, placeX.xz, placeY.xz, terrainColours.RiverRows.xy, place,
-			terrainColours.Rivers.w
-		);
-		float share = river.x;
+		vec2 riverAt = place.xz + terrainColours.Rivers.xy, riverX = placeX.xz, riverY = placeY.xz;
+		vec3 riverOff = place;
+		float there = 1.0;
+		if (ball > 0.0) {
+			mat3 window = mat3(
+				terrainColours.RiverWindow[0].xyz, terrainColours.RiverWindow[1].xyz, terrainColours.RiverWindow[2].xyz
+			);
+			vec3 from = place * window +
+				vec3(terrainColours.RiverWindow[0].w, terrainColours.RiverWindow[1].w, terrainColours.RiverWindow[2].w);
+			// Metres along the ground from its middle. The series is the arc of a tangent, good past the
+			// quarter of a radius that a window reaches.
+			float lean = dot(from.xz, from.xz) / (from.y * from.y);
+			float arc = 1.0 - lean * (1.0 / 3.0 - lean * (0.2 - lean * (1.0 / 7.0 - lean / 9.0)));
+			riverAt = from.xz * (ball / from.y * arc);
+			riverX = (placeX * window).xz;
+			riverY = (placeY * window).xz;
+			riverOff = vec3(off, 0.0, 0.0);
+			// Gone before the window ends, however far from its middle the eye is.
+			there = from.y > 0.0 ? 1.0 - smoothstep(0.75, 1.0, off / float(terrainColours.RiverRows.w)) : 0.0;
+		}
+		vec3 river =
+			TerrainRiverAt(riverAt, riverX, riverY, terrainColours.RiverRows.xy, riverOff, terrainColours.Rivers.w);
+		float share = river.x * there;
 		if (share > 0.0) {
 			// Light goes down to the bed and up again.
 			vec3 water = surface.Colour * pow(terrainColours.RiverClear.rgb, vec3(river.y * 2.0)) +

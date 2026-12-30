@@ -22,7 +22,13 @@ float WaterShown(vec2 rest, vec3 water, float up, float width) {
 	if (kind == WATER_CELLS && (water.y < 1e-3 || water.x > 0.999)) return 0.0;
 	vec3 place = vec3(rest.x, water.z, rest.y);
 	float shown = kind == WATER_RIVER ? 1.0 - WaterJoined(body.Row, place, water.x) * smoothstep(0.45, 0.8, up) : 1.0;
-	return width > 0.0 ? shown * RiverSwitch(width, place - view.Row.Paint.xyz, view.Row.Paint.w).y : shown;
+#ifdef WATER_ROUND_RIVER
+	// On a ball no axis is the way up, so what counts is how far off it is.
+	vec3 off = vec3(length(place - view.Row.Eye.xyz), 0.0, 0.0);
+#else
+	vec3 off = place - view.Row.Paint.xyz;
+#endif
+	return width > 0.0 ? shown * RiverSwitch(width, off, view.Row.Paint.w).y : shown;
 }
 
 // Where in its channel water is, for its ripples, from what `water-surface.vert` hands

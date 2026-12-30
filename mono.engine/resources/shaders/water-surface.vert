@@ -30,6 +30,7 @@ layout(set = 1, binding = 2) uniform Waves {
 
 #include "water-waves.glsl"
 #include "water-micro-normal.glsl"
+#include "water-ribbon.glsl"
 
 // The place itself, and where its point rests.
 layout(location = 0) out vec3 outWorld;
@@ -45,22 +46,10 @@ layout(location = 5) out vec4 outChannel;
 // `WaterShown`'s width. Below 0 for a river that no ground is painted for.
 layout(location = 6) out float outWidth;
 
-// Metres a river's mouth is kept over the waves of the water it opens into.
-const float MOUTH_CLEARANCE = 0.15;
-// Metres a sheet that falls is drawn before the rock.
-const float FALL_CLEARANCE = 1.0;
-// Metres before the shore of that water at which it starts.
-const float MOUTH_REACH = 3.0;
-
 float Stretched(float unit, vec2 stretch) {
 	// Even when the exponent is nothing.
 	if (stretch.y < 1e-3) return unit * stretch.x;
 	return sign(unit) * stretch.x * (exp(abs(unit) * stretch.y) - 1.0);
-}
-
-vec2 CornerOf(int corner) {
-	return vec2(corner == 1 || corner == 2 || corner == 4 ? 1.0 : 0.0,
-		corner == 2 || corner == 4 || corner == 5 ? 1.0 : 0.0);
 }
 
 vec4 CellAt(ivec2 at) {
@@ -78,39 +67,16 @@ void main() {
 	outChannel = vec4(0.0);
 	outWidth = 2.0 * min(body.Row.Extent.x, body.Row.Extent.y) * body.Row.Wind.w;
 	if (kind == WATER_RIVER) {
-		// Quads along the river between two cross-sections, and across it.
-		int alongs = int(body.Row.Rows.y), acrosses = int(body.Row.Rows.z);
-		int quad = gl_VertexIndex / 6;
-		vec2 corner = CornerOf(gl_VertexIndex % 6);
-		int across = quad % acrosses;
-		int along = quad / acrosses;
-		float share = (float(along % alongs) + corner.y) / float(alongs);
-		int first = int(body.Row.Rows.w) + along / alongs;
-		WaterSection a = sections.Row[first], b = sections.Row[first + 1];
-		float side = (float(across) + corner.x) / float(acrosses) * 2.0 - 1.0;
-		vec4 centre = mix(a.Centre, b.Centre, share);
-		vec2 right = normalize(mix(a.Right.xy, b.Right.xy, share));
-		rest = centre.xz + right * side * centre.w;
-		outWidth = centre.w * (body.Row.Wind.w > 0.0 ? 2.0 : -2.0);
-		surface = centre.y;
-		depth = mix(a.Right.z, b.Right.z, share) * (1.0 - side * side);
-		fade = WaterShoreFade(centre.w * (1.0 - abs(side)), min(body.Row.Extent.z, centre.w));
-		vec3 along3 = normalize(mix(a.Along.xyz, b.Along.xyz, share));
-		outNormal = normalize(cross(vec3(right.x, 0.0, right.y), along3));
-		flow += along3 *
-				(mix(a.Right.w, b.Right.w, share) * (1.0 - 0.7 * side * side));
-		white = mix(a.Along.w, b.Along.w, share);
-		// Counted from a whole turn, so that a long river keeps its last digits.
-		float turned = floor(a.Way.x / CHANNEL_TURN) * CHANNEL_TURN;
-		a.Way.x -= turned;
-		b.Way.x -= turned;
-		vec4 way = mix(a.Way, b.Way, share);
-		outChannel = vec4(way.x, side * centre.w, way.yz);
-		// `ChannelSection::DipAt`. `depth` stays what came to the lip: the water is thinner
-		// there because it runs faster, and as much of it goes over.
-		surface -= way.w * (1.0 - side * side);
-		float tilt = 2.0 * way.w * side / centre.w * outNormal.y;
-		outNormal = normalize(outNormal - vec3(right.x, 0.0, right.y) * tilt);
+		WaterRibbon ribbon = WaterRibbonAt(gl_VertexIndex);
+		rest = ribbon.Rest;
+		outWidth = ribbon.Width;
+		surface = ribbon.Surface;
+		depth = ribbon.Depth;
+		fade = ribbon.Fade;
+		outNormal = ribbon.Normal;
+		flow += ribbon.Flow;
+		white = ribbon.White;
+		outChannel = ribbon.Channel;
 	} else if (kind == WATER_CELLS) {
 		ivec2 size = ivec2(body.Row.Rows.xy);
 		int quad = gl_VertexIndex / 6;
@@ -207,15 +173,10 @@ void main() {
 	outWater = vec3(fade, depth, surface);
 	gl_Position = view.Row.ViewProjection * vec4(outWorld, 1.0);
 	if (kind == WATER_RIVER) {
-		// Only its depth moves, toward the eye. Water that falls runs over the bulges of its
-		// rock, which would stand out of the thin sheet with a cut edge.
+		// Only its depth moves, toward the eye.
 		vec3 toEye = view.Row.Eye.xyz - outWorld;
 		float away = max(length(toEye), 1e-3);
-		float nearer = FALL_CLEARANCE * (1.0 - smoothstep(0.35, 0.75, outNormal.y));
-		// The mouth lies over the waves it fades into, or the two would cut through each
-		// other. It moves from before the shore, so it is clear of them by the time it is there.
-		if (WaterNearJoin(body.Row, vec3(rest.x, surface, rest.y), MOUTH_REACH) > 0.0)
-			nearer = max(nearer, MOUTH_CLEARANCE / max(abs(toEye.y) / away, 0.05));
+		float nearer = WaterRibbonNearer(vec3(rest.x, surface, rest.y), outNormal, abs(toEye.y) / away);
 		if (nearer > 0.0) {
 			vec4 moved = view.Row.ViewProjection * vec4(outWorld + toEye * min(nearer / away, 0.5), 1.0);
 			gl_Position.z = moved.z / moved.w * gl_Position.w;
