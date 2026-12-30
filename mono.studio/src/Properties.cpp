@@ -194,6 +194,12 @@ namespace studio {
 			return changed;
 		}
 
+		// Whether a property names a frame, so both panels offer `DrawRenderingProfile` for it.
+		bool NamesFrame(const PropertyDescriptor &property) {
+			static const Name RENDERING_PROFILE("RenderingProfile");
+			return property.Name == RENDERING_PROFILE;
+		}
+
 		// `Lighting.RenderingProfile`: the frames this universe can draw, or none of them. A name
 		// from elsewhere stays shown, for it is what the world will look for.
 		bool DrawRenderingProfile(Name &value, const engine::graph::PipelineSet &profiles) {
@@ -1739,8 +1745,7 @@ namespace studio {
 							wrote = DrawRenderEffectNode(changed.Name, choices);
 							break;
 						}
-						static const Name RENDERING_PROFILE("RenderingProfile");
-						if (descriptor->Name == RENDERING_PROFILE) {
+						if (NamesFrame(*descriptor)) {
 							wrote = DrawRenderingProfile(changed.Name, RenderingProfiles);
 							break;
 						}
@@ -2494,13 +2499,14 @@ namespace studio {
 							const std::optional<RenderEffectStage> effectStage =
 								RenderEffectStageOf(property.Name);
 							const bool changed =
-								effectStage
-									? DrawRenderEffectNode(
-										  value.Name,
-										  *effectStage == RenderEffectStage::Compute
-											  ? effectChoices.Compute
-											  : effectChoices.PostProcess
-									  )
+								effectStage ? DrawRenderEffectNode(
+												  value.Name,
+												  *effectStage == RenderEffectStage::Compute
+													  ? effectChoices.Compute
+													  : effectChoices.PostProcess
+											  )
+								: NamesFrame(property)
+									? DrawRenderingProfile(value.Name, RenderingProfiles)
 									: DrawSchemaValue(store, field, value, ComponentConfigDrafts[key]);
 							if (changed && property.Writable) {
 								propertyEdit = PropertyEdit{
