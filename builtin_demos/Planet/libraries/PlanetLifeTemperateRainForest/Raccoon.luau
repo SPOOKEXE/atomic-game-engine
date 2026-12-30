@@ -109,10 +109,11 @@ local Raccoon: Kinds.Species = {
 			{ 0.011, 0.160, 0.0165, 0.0400, 0.0230, 0.055 },
 			{ 0.000, 0.160, 0.0160, 0.0480, 0.0210, 0.055 },
 		} })
-		-- Rows close enough together that each ring of the tail has its own.
+		-- Rows close enough together that each ring of the tail has its own, off the near mesh too, which has fewer to a row.
 		local tail: { { number } } = {}
-		for index = 0, if level == 1 then 10 else 5 do
-			local t = index / (if level == 1 then 10 else 5)
+		local parts = ({ 10, 18, 4 })[level]
+		for index = 0, parts do
+			local t = index / parts
 			local thick = (0.020 + 0.026 * soft(0, 0.35, t)) * (1 - 0.75 * soft(0.82, 1, t))
 			table.insert(tail, { 0.236 + 0.262 * t, 0.226 - 0.105 * t ^ 0.8, thick, thick, thick })
 		end

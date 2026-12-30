@@ -14,7 +14,7 @@ local Wapiti: Kinds.Species = {
 	Rig = "Legs",
 	Way = "Herd",
 	PerKm2 = 60,
-	Count = { 5, 9 },
+	Count = { 6, 11 },
 	Spread = 15,
 	Roam = 70,
 	Length = 2.25,
@@ -51,8 +51,8 @@ local Wapiti: Kinds.Species = {
 				local tip = math.max(soft(-1.32, -1.46, p.Z), soft(2.50, 2.78, p.Y + 0.25 * math.max(-0.6 - p.Z, 0)))
 				return c(0.135, 0.085, 0.048):Lerp(c(0.62, 0.54, 0.41), tip)
 			end
-			local tan = if variant == 1 then c(0.440, 0.290, 0.140) elseif variant == 2 then c(0.390, 0.235, 0.110) else c(0.37, 0.205, 0.090)
-			local dark = if variant == 1 then c(0.058, 0.036, 0.023) elseif variant == 2 then c(0.092, 0.055, 0.032) else c(0.150, 0.085, 0.045)
+			local tan = if variant == 1 then c(0.460, 0.330, 0.185) elseif variant == 2 then c(0.410, 0.275, 0.150) else c(0.40, 0.245, 0.120)
+			local dark = if variant == 1 then c(0.085, 0.053, 0.033) elseif variant == 2 then c(0.145, 0.092, 0.054) else c(0.190, 0.115, 0.062)
 			if part == "Ear" then
 				return dark:Lerp(pale, soft(0.0, -0.5, out.Z) * 0.75)
 			elseif part == "Tail" then
@@ -85,7 +85,7 @@ local Wapiti: Kinds.Species = {
 				-- A dark face, paler at the cheek and round the eye, light under the chin, and a black wet nose.
 				local nose = if variant == 3 then p.Z - 0.07 else p.Z
 				colour = colour:Lerp(times(dark, 1.9), soft(0.2, 0.8, math.abs(out.X)) * soft(-1.04, -1.12, p.Z) * soft(-1.36, -1.24, p.Z) * 0.6)
-				colour = colour:Lerp(pale, soft(0.056, 0.030, far(p, 0.070, 1.790, -1.150)) * 0.5)
+				colour = colour:Lerp(pale, soft(0.066, 0.030, far(p, 0.070, 1.790, -1.150)) * 0.7)
 				colour = colour:Lerp(pale, soft(-0.3, -0.8, out.Y) * soft(-1.30, -1.40, nose) * 0.8)
 				colour = colour:Lerp(black, soft(-1.430, -1.452, nose) * soft(-0.6, -0.1, out.Y))
 			end
