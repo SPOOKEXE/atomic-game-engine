@@ -54,6 +54,8 @@ Looks.List = {
 	Scorch = { Shader = "Scorch", Clear = 0.02, Shadow = false },
 	Shock = { Shader = "Shock", Clear = 0.02, Shadow = false },
 	Sun = { Shader = "Sun", Shadow = false },
+	Wing = { Shader = "Wing", Clear = 0.02, Shadow = false },
+	Void = { Shader = "Void", Shadow = false },
 	World = { Shader = "World" },
 	Rings = { Shader = "Rings", Clear = 0.02, Shadow = false },
 	Ember = { Color = Color3.new(0.10, 0.09, 0.10), Shader = "Plain", Glow = 0, Tint = Color3.new(1, 0.4, 0.1) },

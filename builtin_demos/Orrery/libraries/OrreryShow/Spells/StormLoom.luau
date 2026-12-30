@@ -36,7 +36,7 @@ local function Make(stage: Stage.Stage)
 	local rim = Stage.Sigil(folder, centre, WIDE * 1.12, 0, v(0.42, 0.16, 1), 0.3, true)
 	local eye = Stage.Sigil(folder, place * CFrame.new(0, HIGH - 1.5, 0), WIDE * 0.55, 3, v(0.42, 0.16, 1), -0.7, true)
 	local mark = Stage.Sigil(folder, place * CFrame.new(0, 0.05, 0), 3.4, 1, v(0.42, 0.16, 1), 0.25, true)
-	local pegs: { { Part: Part, At: Vector3, Born: number } } = {}
+	local pegs: { { Part: BasePart, At: Vector3, Born: number } } = {}
 	for index = 1, PEGS do
 		local turn = index / PEGS * math.pi * 2
 		local at = centre:PointToWorldSpace(v(math.sin(turn) * WIDE, 0, math.cos(turn) * WIDE))

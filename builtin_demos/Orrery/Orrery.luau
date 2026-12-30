@@ -11,6 +11,7 @@
 -- | `OrreryMage` | the mage: her body, poses, and what hangs from her |
 -- | `OrrerySet` | the observatory and its sky |
 -- | `OrreryShow` | the director, its cameras, and one module for each spell |
+-- | `HoleLight` | shared with BlackHoleSimulator: light that bends round a black hole |
 --
 -- Run it: `client --script Orrery.luau`
 --
@@ -45,9 +46,7 @@ end)
 local libraries = Instance.new("Folder")
 libraries.Name = "OrreryLibraries"
 for _, library in script:GetChildren() do
-	if string.sub(library.Name, 1, 6) == "Orrery" then
-		library.Parent = libraries
-	end
+	library.Parent = libraries
 end
 -- A player's side has to know when it has them all.
 libraries:SetAttribute("Modules", #libraries:GetDescendants())

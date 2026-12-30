@@ -42,7 +42,7 @@ export type Show = typeof(setmetatable(
 		_idle: number,
 		_clock: number,
 		_aim: Vector3,
-		_ring: Part,
+		_ring: BasePart,
 		_ringLook: Material,
 		_key: PointLight,
 		_keyMount: Part,

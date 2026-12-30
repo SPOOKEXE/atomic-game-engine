@@ -90,7 +90,7 @@ function Stage.Ease(kind: string?, t: number): number
 	return t * t * t * (t * (t * 6 - 15) + 10)
 end
 
-export type Sigil = { Part: Part, Look: Material, Radius: number }
+export type Sigil = { Part: BasePart, Look: Material, Radius: number }
 
 -- A ring of writing that stands in the plane of `frame`, or lies on the floor if `flat`. `kind` is 0 to 3, see Shaders.Glyph.
 function Stage.Sigil(parent: Instance, frame: CFrame, radius: number, kind: number, colour: Vector3, spin: number, flat: boolean?): Sigil

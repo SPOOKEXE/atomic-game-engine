@@ -50,9 +50,19 @@ function Shapes.Move(placed: Placed, frame: CFrame, scale: any?)
 	end
 end
 
-function Shapes.Part(shape: "Block" | "Ball" | "Cylinder", size: Vector3, frame: CFrame, look: string, parent: Instance, own: boolean?): Part
-	local part = Instance.new("Part")
-	part.Shape = (Enum.PartType :: any)[shape]
+-- A ball is a mesh with many sides, as a blast wave grows until its corners show.
+function Shapes.Part(shape: "Block" | "Ball" | "Cylinder", size: Vector3, frame: CFrame, look: string, parent: Instance, own: boolean?): BasePart
+	local part: BasePart
+	if shape == "Ball" then
+		local ball = Instance.new("MeshPart")
+		ball.MeshId = Manifest.orb[1].Mesh
+		ball.AutoLodEnabled = false
+		part = ball
+	else
+		local plain = Instance.new("Part")
+		plain.Shape = (Enum.PartType :: any)[shape]
+		part = plain
+	end
 	part.Size = size
 	part.CFrame = frame
 	Still(part)
@@ -62,7 +72,7 @@ function Shapes.Part(shape: "Block" | "Ball" | "Cylinder", size: Vector3, frame:
 end
 
 -- A flat round disc that lies on its face, `radius` wide.
-function Shapes.Disc(radius: number, thick: number, at: Vector3, look: string, parent: Instance, own: boolean?): Part
+function Shapes.Disc(radius: number, thick: number, at: Vector3, look: string, parent: Instance, own: boolean?): BasePart
 	return Shapes.Part("Cylinder", Vector3.new(thick, radius * 2, radius * 2), CFrame.new(at) * CFrame.Angles(0, 0, math.pi / 2), look, parent, own)
 end
 

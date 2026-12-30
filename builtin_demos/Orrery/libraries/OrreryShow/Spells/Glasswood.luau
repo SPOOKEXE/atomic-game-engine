@@ -59,7 +59,7 @@ local function Make(stage: Stage.Stage)
 	local runner = Shapes.Mount(stage.Frame, folder)
 	local lead = Fx.Light(runner, MINT, 0, 9)
 	local fizz = Fx.Emit(runner, "Spark", { Rate = 0, Color = Fx.Hues(PALE, MINT), Speed = NumberRange.new(1, 5), Scale = 0.06, SpreadAngle = Vector2.new(60, 60), Brightness = 2.5 })
-	local cracks: { { Part: Part, Born: number } } = {}
+	local cracks: { { Part: BasePart, Born: number } } = {}
 	for index = 1, 5 do
 		local t = (index - 0.5) / 5
 		local part = Shapes.Part("Block", v(4.6, 0.012, 4.6), stage.Frame * CFrame.new(0, 0.014 + index * 0.0015, 1.4 + (far - 1) * t), "Scorch", folder, true)

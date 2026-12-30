@@ -687,7 +687,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float light = rim * 1.1 + drape * 0.32 + line * (0.16 + blow * 0.9) + blow * 0.8;
 	float shown = smoothstep(rise, rise - 0.06, n.y) ;
 	float hem = smoothstep(0.05, 0.0, abs(n.y - rise + 0.03)) * step(rise, 0.99);
-	float cover = clamp(0.05 + rim * 0.55 + drape * 0.22 + line * 0.18 + blow * 0.7, 0.0, 1.0) * shown + hem;
+	float cover = clamp(0.02 + rim * 0.55 + drape * 0.11 + line * 0.15 + blow * 0.7, 0.0, 1.0) * shown + hem;
 	Shine(o, (mix(shade, vec3(1.0), clamp(blow * 0.25, 0.0, 0.7)) * (light + 0.12) + shade * hem * 3.0) * power / max(cover, 0.25), cover, i.Tint.a);
 }
 ]]
@@ -821,6 +821,60 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float cover = smoothstep(0.30, 0.65, bands) * gap * smoothstep(0.46, 0.52, r) * smoothstep(1.0, 0.96, r) * fade;
 	vec3 colour = mix(vec3(0.62, 0.48, 0.34), vec3(0.78, 0.86, 1.0), smoothstep(0.5, 1.0, r)) * (0.5 + 0.7 * ice);
 	Shine(o, colour * 0.9, cover * 0.8, i.Tint.a);
+}
+]]
+
+-- Nothing: a ball that gives no light back, with a hair of light at its rim.
+Shaders.Void = MAGIC .. [[
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	Look k = ReadLook(i, 1.0);
+	float facing = clamp(dot(normalize(k.N), k.V), 0.0, 1.0);
+	LookUnlit(o, vec3(1.0, 0.72, 0.42) * smoothstep(0.30, 0.02, facing) * 2.2);
+	o.Alpha = i.Tint.a;
+}
+]]
+
+-- One wing of a moth of light, on a flat part whose X runs from the body to the tip and +Z forward. Fore wing and hind wing,
+-- veins, a hem of dust and two eyes.
+Shaders.Wing = MAGIC .. [[
+#pragma parameter float side = 1
+#pragma parameter float size = 1
+#pragma parameter float fade = 1
+#pragma parameter float power = 1
+
+// How far inside a petal that starts at the body: its tip lies at `turn`, `tall` long and `wide` broad.
+float Petal(vec2 p, float turn, float tall, float wide) {
+	vec2 q = vec2(p.x * cos(turn) + p.y * sin(turn), -p.x * sin(turn) + p.y * cos(turn));
+	float along = clamp(q.x / tall, 0.0, 1.0);
+	float broad = wide * pow(along, 0.55) * sqrt(max(1.0 - pow(along, 5.0), 0.0));
+	return min(broad - abs(q.y - 0.05 * sin(along * 3.0)), min(q.x, tall - q.x) * 1.5);
+}
+
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	Look k = ReadLook(i, 1.0);
+	if (abs(k.N.y) < 0.7) discard;
+	vec2 p = vec2(k.P.x * side + size * 0.5, k.P.z) / size;
+	float flutter = 0.012 * sin(p.x * 22.0 + p.y * 17.0);
+	float fore = Petal(p, 0.50, 0.99, 0.25) + flutter, hind = Petal(p, -0.62, 0.76, 0.26) + flutter * 1.6;
+	float in_ = max(fore, hind);
+	float pixel = max(length(dFdx(p)), length(dFdy(p)));
+	if (in_ < -pixel) discard;
+	bool front = fore > hind - 0.03;
+	float turn = front ? 0.50 : -0.62, tall = front ? 0.99 : 0.76;
+	float a = atan(p.y, max(p.x, 1e-3)) - turn, r = length(p);
+	float hem = smoothstep(0.050, 0.0, in_);
+	float vein = smoothstep(0.075 + pixel * 6.0, 0.0, abs(fract(a * (front ? 8.0 : 7.0) + 0.5 + 0.10 * sin(r * 7.0)) - 0.5) * 2.0 * r) * smoothstep(0.02, 0.3, r);
+	float cross_ = Stroke(abs(fract(r * 5.0 / tall + 0.18 * cos(a * 6.0)) - 0.5) - 0.02, 0.03, pixel * 5.0) * 0.35;
+	vec2 eyeAt = front ? vec2(0.60, 0.34) : vec2(0.43, -0.29);
+	float d = length(p - eyeAt);
+	float eye = Stroke(d - 0.070, 0.009, pixel) + Stroke(d - 0.045, 0.006, pixel) + smoothstep(0.026 + pixel, 0.020, d);
+	float dust = smoothstep(0.55, 0.95, LookNoise(vec3(p * 46.0, i.Time * 0.6))) * (0.4 + hem);
+	float sheen = LookFbm(vec3(p * 5.0, i.Time * 0.25));
+	vec3 body = mix(vec3(0.16, 0.46, 1.0), vec3(0.95, 0.36, 0.78), smoothstep(0.25, 0.95, r + (sheen - 0.5) * 0.7));
+	body = mix(body, vec3(1.0, 0.80, 0.42), eye * 0.7 + 0.35 * hem * sheen);
+	float light = 0.16 + 0.30 * sheen + vein * 0.75 + cross_ + hem * 0.9 + eye * 1.5 + dust * 1.3 + 0.8 * exp(-r * 7.0);
+	float cover = clamp(0.16 + 0.22 * sheen + vein * 0.5 + hem * 0.6 + eye + dust * 0.6, 0.0, 1.0) * smoothstep(-pixel, pixel, in_);
+	Shine(o, body * light * power * 1.4, cover * fade, i.Tint.a);
 }
 ]]
 

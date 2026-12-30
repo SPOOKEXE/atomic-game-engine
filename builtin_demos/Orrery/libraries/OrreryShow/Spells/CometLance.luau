@@ -36,7 +36,7 @@ local function Make(stage: Stage.Stage)
 	-- The forge: three rings before her, and the lance that grows through them.
 	local muzzle = stage.Frame:PointToWorldSpace(v(0, 1.75, 1.5))
 	local way = CFrame.lookAt(muzzle, stage.Aim + v(0, 0.2, 0))
-	local rings: { { Part: Part, Look: Material, Off: number, Wide: number, Born: number } } = {}
+	local rings: { { Part: BasePart, Look: Material, Off: number, Wide: number, Born: number } } = {}
 	for index, ring in { { 0, 1.25, 2.7, 0 }, { 0.75, 0.85, 3.2, 1 }, { 1.35, 0.55, 3.6, 3 } } do
 		local part = Shapes.Part("Block", v(ring[2] * 2, ring[2] * 2, 0.006), way * CFrame.new(0, 0, -ring[1]), "Glyph", folder, true)
 		local look = part.MaterialInstance :: Material

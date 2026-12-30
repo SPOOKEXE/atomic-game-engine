@@ -16,7 +16,7 @@ Back to [SKILL.md](../SKILL.md).
 - A lens adds no light. Put a `LightEmitter` for the glow; it is drawn after every lens so
   it is not bent. `LightEmitter.ShapeStyle` is `Volume` (bright at centre) or `Surface`.
 - A lens program can not `#include`. It gets the picture, linear depth and all lenses: copy the head of
-  `builtin_demos/BlackHoleSimulator/libraries/HoleLight`, which marches bent light through a disk of gas.
+  `builtin_demos/shared/libraries/HoleLight`, which marches bent light through a disk of gas.
 - Demo `BlackHoleSimulator`.
 
 ## Wetness
