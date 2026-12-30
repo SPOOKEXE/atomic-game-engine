@@ -6,12 +6,13 @@ and the attributes that hold one picture.
 | Folder | What is in it |
 |---|---|
 | `libraries/ReefShow` | the film: one clock, the shots and their cameras |
-| `libraries/ReefKit` | builds meshes point by point, makes shaders and materials |
 | `libraries/ReefBed` | the sea floor as a distance to rock, the meshes drawn round it, and where corals are so that fish keep out of them |
 | `libraries/ReefCoral` | everything that grows, and where it is planted: 25,000 points of one `InstanceGroup` a kind |
 | `libraries/ReefFish` | schools: one mesh each, which a vertex shader lets swim |
 | `libraries/ReefBeasts` | sharks, turtle and ray |
 | `libraries/ReefWater` | the sea, its light, what drifts in it, sound |
+| `../shared/libraries/ReefKit` | builds meshes point by point, makes shaders and materials |
+| `../shared/libraries/ReefForms` | the meshes and looks of every coral, fish and big animal; the `Planet` demo has them in its seas too |
 | `assets/image` | Image Composer graphs, baked to pictures by the build |
 | `source` | what writes the graphs and the sounds |
 

@@ -2,11 +2,11 @@
 -- The big animals of the reef: sharks, a hammerhead, a turtle, a manta and a ray.
 
 local Shots = require(script.Parent.ReefShow.Shots)
-local Loft = require(script.Loft)
-local Manta = require(script.Manta)
+local Loft = require(script.Parent.ReefForms.Loft)
+local Manta = require(script.Parent.ReefForms.Manta)
 local Paths = require(script.Paths)
-local Shark = require(script.Shark)
-local Turtle = require(script.Turtle)
+local Shark = require(script.Parent.ReefForms.Shark)
+local Turtle = require(script.Parent.ReefForms.Turtle)
 
 local Beasts = {}
 

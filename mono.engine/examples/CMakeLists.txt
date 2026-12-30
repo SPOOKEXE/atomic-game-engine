@@ -146,8 +146,12 @@ set(shared_libraries
 	Mirrors-1-world/MirrorFacets
 	Particles/DemoSet
 	Particles/DemoTour
+	Planet/ReefForms
+	Planet/ReefKit
 	RecursionHall/DemoSet
 	RecursionHall/DemoTour
+	Reef/ReefForms
+	Reef/ReefKit
 	StressMirrors/MirrorFacets
 	StressParticles/DemoSet
 	StressParticles/DemoTour

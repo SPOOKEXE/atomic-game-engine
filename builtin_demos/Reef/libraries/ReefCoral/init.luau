@@ -1,17 +1,17 @@
 --!native
 --!strict
 --!optimize 2
--- All that grows on the reef: which kind stands where, how large, and of what colour. `Stony` and `Tender` make the
--- meshes, `Kinds` says what each kind likes, `Looks` how it looks and moves.
+-- All that grows on the reef: which kind stands where, how large, and of what colour. In `ReefForms`, `Stony` and
+-- `Tender` make the meshes, `Kinds` says what each kind likes, `Looks` how it looks and moves.
 --
 -- Large ones are planted first and the rest fills in between, as patches of one kind that run into each other. How
 -- fine a mesh is depends on how near the camera of the shot comes. It changes at a cut and never within a shot.
 -- `Beds` holds them all as points of a few instance groups, so thousands cost no more than their triangles.
 
 local Beds = require(script.Beds)
-local Kinds = require(script.Kinds)
-local Looks = require(script.Looks)
-local Tender = require(script.Tender)
+local Kinds = require(script.Parent.ReefForms.Kinds)
+local Looks = require(script.Parent.ReefForms.Looks)
+local Tender = require(script.Parent.ReefForms.Tender)
 local Ground = require(script.Parent.ReefBed.Ground)
 local Grown = require(script.Parent.ReefBed.Grown)
 local Mesh = require(script.Parent.ReefKit.Mesh)

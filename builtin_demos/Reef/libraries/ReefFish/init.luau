@@ -2,7 +2,8 @@
 -- All small and middle fish of the reef. A school is one mesh, and its shader puts every fish of it where it is at
 -- a second of the film. This module says when a school is there and what it keeps away from.
 --
--- `Species` has the outlines, `Body` makes meshes of them, `Swim` is how they move and `Paint` how they look.
+-- In `ReefForms`, `Species` has the outlines, `Body` makes meshes of them, `Swim` is how they move and `Paint` how they
+-- look.
 -- `Lay` finds each fish a place that is clear of the ground, and `Plan` says which schools there are.
 
 local Library = script.Parent

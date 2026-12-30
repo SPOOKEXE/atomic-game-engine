@@ -8,10 +8,10 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Kit = script.Parent.Parent.ReefKit
 local Look = require(Kit.Look)
 local Mesh = require(Kit.Mesh)
-local Body = require(script.Parent.Body)
-local Paint = require(script.Parent.Paint)
-local Species = require(script.Parent.Species)
-local Swim = require(script.Parent.Swim)
+local Body = require(script.Parent.Parent.ReefForms.Body)
+local Paint = require(script.Parent.Parent.ReefForms.Paint)
+local Species = require(script.Parent.Parent.ReefForms.Species)
+local Swim = require(script.Parent.Parent.ReefForms.Swim)
 
 local Schools = {}
 
