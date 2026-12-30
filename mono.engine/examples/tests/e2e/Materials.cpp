@@ -85,9 +85,7 @@ namespace {
 
 		static void Ask(std::string_view attributes) {
 			engine::examples::DeclareFlags();
-			engine::core::Flags::Set(
-				"demo.attributes", attributes, engine::core::FlagSource::CommandLine
-			);
+			engine::core::Flags::Set("demo.attributes", attributes, engine::core::FlagSource::CommandLine);
 		}
 	};
 

@@ -91,7 +91,10 @@ TEST_CASE("the black-hole camera keeps close visual detail beyond its near plane
 	CHECK_FALSE(defaultFrustum.Intersects(nearby));
 }
 
-TEST_CASE("the black hole bends light with a program of its own, beside a wormhole that glows", "[examples][black-hole]") {
+TEST_CASE(
+	"the black hole bends light with a program of its own, beside a wormhole that glows",
+	"[examples][black-hole]"
+) {
 	const StagedAssets assets;
 	engine::ecs::Store store("black-hole-glow");
 	engine::ecs::Scheduler systems;
