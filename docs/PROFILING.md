@@ -334,6 +334,7 @@ would avoid it. Measure the time before and after.
    say why: particles, water, a clock on a screen.
 2. Start with `ecs.written.*`. A component that is written again with the same value moves its version, so
    every reader that compares the version does its work again. One fixed writer quiets many readers.
+   Is the writer a script that sets a property again? Declare that property as `Classes::Property<Member, true>`.
 3. Then `system.*`, for the systems that run and write nothing.
 4. Then the marks, worst first. No mark where the time goes? Add one.
 5. Move one part, then the camera, and look again. About as many rows may be new as really moved.
