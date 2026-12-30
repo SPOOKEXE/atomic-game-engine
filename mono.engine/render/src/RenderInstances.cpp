@@ -1793,8 +1793,7 @@ namespace engine::render {
 				const bool samePlainShadow =
 					plainShadow && SlotShadowDetail[next] == 0 && SlotCarries[next] == 0 &&
 					!SlotShader[next].IsValid() && (finest || SlotLod[next] == NO_LOD_DRAW) &&
-					SlotMesh[next] == mesh &&
-					SlotContentOwner[next] == SlotContentOwner[slot];
+					SlotMesh[next] == mesh && SlotContentOwner[next] == SlotContentOwner[slot];
 				// Plain shadows run on over slots that look different, so only the first of
 				// them says what the run binds.
 				if (!samePlainShadow && !SlotsShareRun(plainShadow ? slot : previous, next, finest)) {
