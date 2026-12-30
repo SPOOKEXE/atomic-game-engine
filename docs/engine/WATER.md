@@ -254,11 +254,16 @@ The box stands level with the world's axes. A change of its size, cell size or p
 | `ShoreDryTime` | Seconds until ground that a wave has left is dry again, 55 by default. |
 | `Spray` | Drops and mist at the foot of falls and where waves strike rock. 1 is the usual, 2 is twice as much and 0 is none. |
 
+The spray of a fall is lit as a whole. Trees over it take most of its light. Rock, ground or trees between it and the sun, up to
+300 m off, take the sun's part and leave the sky's. Both are looked for about every two seconds.
+
 Trees keep the light of the sky from foam and from falls, as they do from the ground, if their plants have a
 `CrownShade`. A river then mirrors less of the sky where the picture does not show what stands over it.
 
 A mirrored ray looks for the shore and the boats in the picture already drawn, and for the sky where that has no answer.
-What is off screen is not mirrored. The sun goes by its shadow: water in the shade does not mirror it. Put the ends of a river inside the lake or sea it runs into, at the same height: its
+Past the top and the sides of the picture it is taken to go on as it ends there, so a pond in a wood mirrors dark crowns and
+no pale sky, and what is off screen has no true image. Falls and other water are not in that picture either, so a pool does
+not mirror the falls over it. The sun goes by its shadow: water in the shade does not mirror it. Put the ends of a river inside the lake or sea it runs into, at the same height: its
 surface fades into the other's over the first four metres. Rain draws rings close to the eye and dulls the mirror further
 off.
 
