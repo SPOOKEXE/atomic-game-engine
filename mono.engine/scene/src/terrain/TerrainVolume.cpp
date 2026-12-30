@@ -278,7 +278,7 @@ namespace engine::scene {
 			void Cut(size_t block) {
 				const TerrainEdit &edit = Of.Edit;
 				if (CutWhole(block)) return;
-				bool isGrown = true;
+				bool isGrown = true, isApart = false;
 				Each(block, [&](const detail::GroundBounds::Block &ground, int32_t x, int32_t y, int32_t z) {
 					const size_t corner = TerrainCornerOf(x, y, z);
 					const float px = At.X[size_t(x)], py = At.Y[size_t(y)], pz = At.Z[size_t(z)];
@@ -319,19 +319,26 @@ namespace engine::scene {
 							keep(0, [&](int32_t cx, int32_t cy, int32_t cz) { return Stands(cx, cy, cz); });
 					Made.Distance[corner] = stored.Distance;
 					Made.Material[corner] = stored.Material;
-					isGrown = isGrown && (Old != nullptr || isLeft || IsGrown(ground, x, y, z, stored));
+					if (Old != nullptr)
+						isApart = isApart || IsApart(ground, x, y, z, stored);
+					else
+						isGrown = isGrown && (isLeft || IsGrown(ground, x, y, z, stored));
 				});
-				Grew[block] = isGrown ? 1 : 0;
+				if (Old != nullptr)
+					Grew[block] = isApart ? Growth::Apart : Growth::Unknown;
+				else
+					Grew[block] = isGrown ? Growth::Same : Growth::Apart;
 			}
 
 			// What came of it, or nothing if that is what was there.
 			std::optional<TerrainPlacedBrick> Finish(bool isWithin) {
 				const TerrainBrick &made = isWithin ? *Of.Within.Brick : Made;
 				if (Old != nullptr && made == *Old) return std::nullopt;
-				// Whoever cut a brick of ground that nobody had touched has compared it.
-				const bool isGrown = isWithin || Old != nullptr
+				// Whoever cut it has mostly seen a corner that is not.
+				const auto has = [&](Growth growth) { return std::ranges::find(Grew, growth) != Grew.end(); };
+				const bool isGrown = isWithin
 										 ? IsAsGrown(made)
-										 : std::ranges::all_of(Grew, [](uint8_t is) { return is != 0; });
+										 : !has(Growth::Apart) && (!has(Growth::Unknown) || IsAsGrown(made));
 				if (isGrown)
 					return Old != nullptr ? std::optional(TerrainPlacedBrick{Key, nullptr, 0}) : std::nullopt;
 				if (isWithin) return TerrainPlacedBrick{Key, Of.Within.Brick, Of.Within.Signature};
@@ -346,7 +353,7 @@ namespace engine::scene {
 			// @return False where they may not, and then nothing is done.
 			bool CutWhole(size_t block) {
 				const TerrainEdit &edit = Of.Edit;
-				if (Old != nullptr || edit.Shape == TerrainBrushShape::Heights) return false;
+				if (edit.Shape == TerrainBrushShape::Heights) return false;
 				const std::array<int32_t, 3> low = LowOf(block);
 				constexpr double HALF = (BLOCK - 1) * 0.5;
 				// No corner is further from the middle, and no distance changes by more than the way.
@@ -360,6 +367,16 @@ namespace engine::scene {
 				if (!isLeft &&
 					(edit.Kind == TerrainEditKind::Smooth || edit.Kind == TerrainEditKind::Flatten))
 					return false;
+				if (Old != nullptr) {
+					if (!isLeft) return false;
+					EachRow(low, [&](size_t corner) {
+						for (size_t at = corner; at < corner + BLOCK; ++at)
+							Made.Distance[at] = std::max(Old->Distance[at], int8_t(-127)),
+							Made.Material[at] = Old->Material[at];
+					});
+					Grew[block] = Growth::Unknown;
+					return true;
+				}
 				const detail::GroundBounds::Range grown =
 					Bounds.At(Bounds.Of(low, BLOCK), low[0] + HALF, low[1] + HALF, low[2] + HALF);
 				const float least = grown.Least - around, most = grown.Most + around;
@@ -379,14 +396,18 @@ namespace engine::scene {
 				const bool isApart =
 					stored.Material != TERRAIN_NATURAL || stored.Distance < from || stored.Distance > to;
 				if (!isApart && from != to) return false;
-				Grew[block] = isApart ? 0 : 1;
-				for (int32_t z = low[2]; z < low[2] + BLOCK; ++z)
-					for (int32_t y = low[1]; y < low[1] + BLOCK; ++y) {
-						const size_t corner = TerrainCornerOf(low[0], y, z);
-						std::fill_n(Made.Distance.data() + corner, BLOCK, stored.Distance);
-						std::fill_n(Made.Material.data() + corner, BLOCK, stored.Material);
-					}
+				Grew[block] = isApart ? Growth::Apart : Growth::Same;
+				EachRow(low, [&](size_t corner) {
+					std::fill_n(Made.Distance.data() + corner, BLOCK, stored.Distance);
+					std::fill_n(Made.Material.data() + corner, BLOCK, stored.Material);
+				});
 				return true;
+			}
+			// Runs `with(corner)` for the first of each row of a block.
+			template <class With> static void EachRow(const std::array<int32_t, 3> &low, With &&with) {
+				for (int32_t z = low[2]; z < low[2] + BLOCK; ++z)
+					for (int32_t y = low[1]; y < low[1] + BLOCK; ++y)
+						with(TerrainCornerOf(low[0], y, z));
 			}
 			// The low corner of a block.
 			static std::array<int32_t, 3> LowOf(size_t block) {
@@ -447,7 +468,28 @@ namespace engine::scene {
 				return grown;
 			}
 
-			// Whether what a corner stores is what grew there. Mostly that shows without a height.
+			// Between which stored distances what grew at a corner is, for what costs no height.
+			std::pair<int8_t, int8_t>
+			StoredGrown(const detail::GroundBounds::Block &ground, int32_t x, int32_t y, int32_t z) const {
+				const float known = Kept->At(TerrainCornerOf(x, y, z));
+				const detail::GroundBounds::Range grown = std::isnan(known)
+															  ? Bounds.At(ground, x, y, z)
+															  : detail::GroundBounds::Range{known, known};
+				return {Quantise(grown.Least, Of.Voxel), Quantise(grown.Most, Of.Voxel)};
+			}
+			// Whether what a corner stores is surely not what grew there.
+			bool IsApart(
+				const detail::GroundBounds::Block &ground,
+				int32_t x,
+				int32_t y,
+				int32_t z,
+				const Stored &stored
+			) const {
+				if (stored.Material != TERRAIN_NATURAL) return true;
+				const auto [least, most] = StoredGrown(ground, x, y, z);
+				return stored.Distance < least || stored.Distance > most;
+			}
+			// Whether it is just that. Mostly this shows without a height.
 			bool IsGrown(
 				const detail::GroundBounds::Block &ground,
 				int32_t x,
@@ -456,10 +498,7 @@ namespace engine::scene {
 				const Stored &stored
 			) const {
 				if (stored.Material != TERRAIN_NATURAL) return false;
-				const float known = Kept->At(TerrainCornerOf(x, y, z));
-				if (!std::isnan(known)) return stored.Distance == Quantise(known, Of.Voxel);
-				const detail::GroundBounds::Range grown = Bounds.At(ground, x, y, z);
-				const int8_t least = Quantise(grown.Least, Of.Voxel), most = Quantise(grown.Most, Of.Voxel);
+				const auto [least, most] = StoredGrown(ground, x, y, z);
 				if (stored.Distance < least || stored.Distance > most) return false;
 				return least == most || stored.Distance == Quantise(Grown(x, y, z), Of.Voxel);
 			}
@@ -486,7 +525,8 @@ namespace engine::scene {
 			std::shared_ptr<detail::GrownBrick> Kept;
 			TerrainBrick Made;
 			// Whether a block that was cut is as it grew.
-			std::array<uint8_t, BLOCKS> Grew;
+			enum class Growth : uint8_t { Same, Apart, Unknown };
+			std::array<Growth, BLOCKS> Grew;
 		};
 		static_assert(RoundEdit::BLOCKS == 64);
 
