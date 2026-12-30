@@ -196,8 +196,10 @@ local function GroundAt(x: number, z: number): number
 	-- A stack that the sea left standing before the cliff.
 	local off = math.sqrt((x - STACK.X) ^ 2 + ((z - STACK.Z) * 1.35) ^ 2) + math.noise(x * 0.35, z * 0.35, 3.9) * 2.4
 	height = math.max(height, Stepped(Mix(STACK.Y, -8, Smooth(1.5, 7, off)), 1.4, 0.8))
-	-- Past the shallows the bed drops out of sight before the ground ends.
-	height = math.max(height, -12) - 24 * Smooth(118, 160, math.sqrt(x * x + z * z))
+	-- Past the shallows the bed drops out of sight before the ground ends, nearer in one place
+	-- than in the next: from above, the light water would end in a circle.
+	local away = math.sqrt(x * x + z * z) + math.noise(x * 0.021, z * 0.021, 4.4) * 20 + math.noise(x * 0.06, z * 0.06, 8.2) * 7
+	height = math.max(height, -12) - 24 * Smooth(114, 162, away)
 	local pool = math.sqrt((x - POOL.X) ^ 2 + (z - POOL.Z) ^ 2) / POOL_RADIUS
 	pool += math.noise(x * 0.12, z * 0.12, 6.6) * 0.25
 	local bowl = math.min(POOL.Y - 2.4 * (1 - pool ^ 2), height)
@@ -327,7 +329,8 @@ Layer(COVERS.Grass.Layer, "Grass", "meadow", 2.4, Color3.new(1.18, 1.30, 1.20), 
 	TurfSize = 0.45,
 	TurfColor = GRASS_BLADES,
 })
-Layer(3, "Cliff", "cliff", 12, Color3.new(1.25, 1.25, 1.25), { MinimumSlope = 36, SlopeBlend = 8 })
+-- Not on the bed, which is as steep where it drops away: a dark ring would show through the water.
+Layer(3, "Cliff", "cliff", 12, Color3.new(1.25, 1.25, 1.25), { MinimumSlope = 36, SlopeBlend = 8, MinimumHeight = -2.5, HeightBlend = 2 })
 Layer(COVERS.Shingle.Layer, "Shingle", "pebbles", 2.2, Color3.new(0.8, 0.8, 0.8), { MinimumHeight = 900 })
 Layer(COVERS.Rock.Layer, "Shelf", "ledge", 5, Color3.new(0.9, 0.9, 0.9), { MinimumHeight = 900 })
 Layer(COVERS.Dry.Layer, "Dry grass", "meadow", 3.1, Color3.new(1.45, 1.25, 1.40), {
