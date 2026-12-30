@@ -1466,8 +1466,9 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	// takes up finished chunks and asks for the ones that came near. Falls and waves on rock throw their
 	// spray before the emitters are read. The taps of a pad are let go after the scripts heard them. Plants
 	// are trodden down by what stands on them. Which gravity controller has which body is settled before
-	// anything asks what pulls it, and sleepers whose pull turned are woken before the simulation.
-	REQUIRE(timings.size() == 80);
+	// anything asks what pulls it, and sleepers whose pull turned are woken before the simulation. What
+	// moves near a planet whose map is still on its way is held before anything moves.
+	REQUIRE(timings.size() == 81);
 	const auto hasTiming = [&timings](const std::string_view name) {
 		return std::ranges::any_of(timings, [name](const auto &timing) { return timing.Name == name; });
 	};
@@ -1476,6 +1477,7 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	CHECK(hasTiming("scene.faces"));
 	CHECK(hasTiming("deform.strands"));
 	CHECK(hasTiming("water.spray"));
+	CHECK(hasTiming("scene.planet-wait"));
 	CHECK(hasTiming("evaluate-animations"));
 	CHECK(hasTiming("resolve-bones"));
 	CHECK(hasTiming("sync-rendered-tick"));
