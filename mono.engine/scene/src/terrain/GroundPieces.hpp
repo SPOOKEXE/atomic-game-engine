@@ -129,6 +129,14 @@ namespace engine::scene::detail {
 			return Pieces.size();
 		}
 
+		// Whether the new ground of an edited cube is only begun in this call and stands after the
+		// next one, for `GroundSquares::PutOff`. So the threads mesh it between two ticks.
+		bool PutOff(const GroundSquare &cube) const;
+		// Ends a call.
+		//
+		// @param later The cubes it did not build and began on.
+		void EndCall(std::span<const GroundSquare> later);
+
 		// What the cubes of round ground come to.
 		//@{
 		// Brings the lists below up to date with the ground.
@@ -165,6 +173,9 @@ namespace engine::scene::detail {
 		// Whether the ground as it grew may be in a cube, for those somebody was near.
 		std::unordered_map<GroundSquare, bool, SquareHash> Grown;
 		std::unordered_map<GroundSquare, uint64_t, SquareHash> Empties;
+		// The cubes the last call left to this one. Said by the calls alone and not by which pieces
+		// are ready or held, which hangs on how many threads there are.
+		std::vector<GroundSquare> Late;
 		// One look round a camera that flies. The task has it until `Found` is set.
 		struct Flight {
 			std::shared_ptr<const TerrainSnapshot> Ground;

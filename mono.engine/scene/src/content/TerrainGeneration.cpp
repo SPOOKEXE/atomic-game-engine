@@ -646,6 +646,7 @@ namespace engine::scene {
 			return std::binary_search(missing.begin(), missing.begin() + std::ptrdiff_t(bodies), key);
 		};
 		bool isSpent = false;
+		size_t putOff = 0;
 		for (const Wanted &want : wanted) {
 			if (isSpent && (!squares.Ahead || later.size() >= GROUND_SQUARES_AHEAD)) break;
 			const auto standing = present.find(want.Key);
@@ -664,6 +665,12 @@ namespace engine::scene {
 				continue;
 			}
 			spent += cost;
+			if (replaces && squares.PutOff && squares.PutOff(want.Key)) {
+				later.push_back(want.Key);
+				laterSignatures.push_back(signature);
+				++putOff;
+				continue;
+			}
 			missing.push_back(want.Key);
 			signatures.push_back(signature);
 			held += replaces ? 0 : 1;
@@ -725,7 +732,7 @@ namespace engine::scene {
 			if (row.Old == ecs::NULL_ENTITY) continue;
 			(row.Chunk == ecs::NULL_ENTITY ? old : waiting)++;
 		}
-		if (changed + built + missing.size() + doomed.size() + waiting + waits == 0 && !unsure &&
+		if (changed + built + missing.size() + doomed.size() + waiting + waits + putOff == 0 && !unsure &&
 			!store.ComponentMutationEscaped(rows)) {
 			std::vector<ChunkKey> standing;
 			for (const auto &[key, row] : present)
@@ -758,7 +765,7 @@ namespace engine::scene {
 			if (!store.HasResource<TerrainHeightsHeld>()) store.SetResource(TerrainHeightsHeld{});
 			store.ResourceMutable<TerrainHeightsHeld>()->Settled = std::move(settled);
 		}
-		return changed + built;
+		return changed + built + putOff;
 	}
 
 	size_t StreamTerrain(ecs::Store &store, size_t maxBuilds) {

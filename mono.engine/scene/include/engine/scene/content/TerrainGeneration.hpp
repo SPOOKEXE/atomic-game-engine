@@ -117,9 +117,12 @@ namespace engine::scene {
 	// height of 32 voxels somebody edited there. When the recipe does not `GeneratesGround`, or names no
 	// registered generator, every chunk is removed and nothing is built.
 	//
+	// Round ground that was edited is meshed on other threads and replaced by the call after the
+	// one that finds it changed.
+	//
 	// @param store     The world.
 	// @param maxBuilds Most chunks built by this call.
-	// @return How many chunks were built or removed.
+	// @return How many chunks were built, begun for the next call or removed.
 	size_t StreamTerrain(ecs::Store &store, size_t maxBuilds = TERRAIN_CHUNK_BUILDS_PER_TICK);
 
 	// Runs `PageTerrainEdits` and `StreamTerrain` in `PreSimulation`, before

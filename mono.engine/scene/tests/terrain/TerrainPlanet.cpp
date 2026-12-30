@@ -790,6 +790,68 @@ TEST_CASE("the cubes round somebody on a planet are solid, whoever works them ou
 	CHECK((one == many));
 }
 
+TEST_CASE("a hole in a planet opens under the feet a call later, whoever works it out", "[scene][terrain]") {
+	TerrainPlanet planet;
+	planet.Radius = 3'000.0f;
+	planet.Relief = 60.0f;
+	planet.Position = {};
+	const PlanetPlace way = WaysOut(1)[14];
+	// What stands after each call, of one hole and then of one a call.
+	const auto dig = [&] {
+		World world(planet);
+		const double land = 3'000.0 + TerrainSnapshotOf(world.Store).Round->Bodies()[0].Land->HeightAt(way);
+		// A camera would wait for nobody's thread. Somebody who stands there does.
+		const PlanetPlace from = Along({}, way, land + 3.0);
+		const ecs::Entity root = world.Store.Create(), somebody = world.Store.Create();
+		world.Store.Set(root, Transform{core::CFrame({float(from[0]), float(from[1]), float(from[2])})});
+		world.Store.Set(somebody, Character{.Root = root, .Humanoid = {}});
+		world.Store.Set(somebody, RosterMember{});
+		world.Look(from);
+		(void)world.Settle();
+		std::vector<Cubes> out{StandsIn(world.Store)};
+		const auto hole = [&](double deep) {
+			REQUIRE(EditTerrain(
+				world.Store,
+				{.Kind = TerrainEditKind::Subtract,
+				 .Centre = Along({}, way, land - deep),
+				 .Extent = {2, 2, 2}}
+			));
+			(void)StreamTerrain(world.Store);
+			out.push_back(StandsIn(world.Store));
+		};
+		hole(0.0);
+		CHECK(StreamTerrain(world.Store) > 0);
+		out.push_back(StandsIn(world.Store));
+		CHECK((out[1] == out[0]));
+		CHECK((out[2] != out[1]));
+		// The old cube goes once the new one is solid.
+		(void)StreamTerrain(world.Store);
+		out.push_back(StandsIn(world.Store));
+		const core::Vector3 down{float(-way[0]), float(-way[1]), float(-way[2])};
+		float metres = 0.0f;
+		REQUIRE(Lands(out[3], {float(from[0]), float(from[1]), float(from[2])}, down, metres));
+		CHECK(metres == Catch::Approx(5.0f).margin(0.5f));
+		// Whoever digs on and on does not wait for the last hole.
+		size_t moved = 0;
+		for (int call = 1; call <= 12; ++call) {
+			hole(call * 0.5);
+			moved += out.back() != out[out.size() - 2] ? 1 : 0;
+		}
+		CHECK(moved >= 6);
+		(void)world.Settle();
+		out.push_back(StandsIn(world.Store));
+		REQUIRE(Lands(out.back(), {float(from[0]), float(from[1]), float(from[2])}, down, metres));
+		CHECK(metres == Catch::Approx(11.0f).margin(0.5f));
+		return out;
+	};
+	const bool idle = parallel::Jobs::WorkerCount() == 0;
+	const std::vector<Cubes> one = dig();
+	if (idle) parallel::Jobs::Start(5);
+	const std::vector<Cubes> many = dig();
+	if (idle) parallel::Jobs::Stop();
+	CHECK((one == many));
+}
+
 TEST_CASE("a camera that flies over a planet waits for no ground, and somebody does", "[scene][terrain]") {
 	const Hands hands;
 	TerrainPlanet planet;

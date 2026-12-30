@@ -330,6 +330,10 @@ The rest of its properties are about its pull, sea, air and climate. See
 - `Horizon` is not read. A planet is drawn as far as it can be seen, and `Detail` works as before.
 - All brushes, `GetDistance` and `FindGround` work on every side. `FlattenBall` pulls the ground to
   the centre's height over the planet's middle.
+- A dig costs about what it costs on flat ground: a ball of 4 m well under a millisecond of the
+  tick. The first one at a place takes longer than those beside it, and more so in mountains. What
+  bodies collide with is made on other threads and opens a tick later, in the same tick on every
+  machine.
 - `ReadHeights` gives zeros and `ReadWater` sixes, since a grid of columns has no place on a ball.
   Use `FindGround`.
 - The heights and slopes of a layer count from the planet's zero height and from the up of the place.
@@ -467,11 +471,12 @@ The same ball with a baked map, whose heights take longer to work out:
 | 2 m over a sea bed | 0.4 s | 3.3 s | 2904 | 160 MiB |
 | 2 m on a mountain | 0.4 to 0.5 s | 5.6 to 6.7 s | 3510 | 200 MiB |
 
-Four counts tell what a planet costs, in the group Terrain: `planet.heights`, how many heights of
+Five counts tell what a planet costs, in the group Terrain: `planet.heights`, how many heights of
 the land were worked out in a frame, `planet.height-time`, the nanoseconds for each with its share
 of the mesh, `planet.levels-behind`, how many sizes coarser than it should be the ground under the eye
 is, and `planet.behind-time`, for how many milliseconds that has been so. When it was so for a second
 or more, the log says for how long and by how many sizes once it is over.
+The fifth, `planet.rivers`, is how many cross-sections of its rivers are drawn as water.
 
 An eye that flies fast and low goes without the finest ground, which it would have passed before it is
 made. Each size of ground slides into the next, so none of this is seen as a jump.

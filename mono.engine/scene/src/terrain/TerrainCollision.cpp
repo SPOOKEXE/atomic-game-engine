@@ -279,6 +279,7 @@ namespace engine::scene::detail {
 				.Solid = [&](ecs::Entity chunk) { return solid(chunk); },
 				.Replaced = [&](const GroundSquare &cube) { RaiseBuried(store, ground, cube); },
 			};
+			squares.PutOff = [&](const GroundSquare &cube) { return held.PutOff(cube); };
 			squares.Flown = [&](const std::array<double, 3> &eye, bool &wait) {
 				flown = true;
 				return held.Flown(ground, eye, squares.Extent, squares.Reach, squares.Most, wait);
@@ -288,6 +289,7 @@ namespace engine::scene::detail {
 				return held.Made(cube, signature);
 			};
 			const size_t changed = StreamGround(store, terrain, squares, maxBuilds);
+			held.EndCall(later);
 			// A flight also lets go of what it began and has left behind.
 			if (changed != 0 || (flown && held.Count() != 0)) {
 				store.Each<const TerrainChunk>([&](ecs::Entity, const TerrainChunk &chunk) {

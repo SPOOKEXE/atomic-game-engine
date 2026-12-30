@@ -96,7 +96,7 @@ namespace engine::scene::detail {
 			EditableMeshGeometry mesh;
 			for (const int32_t chunk : chunks) {
 				const TerrainChunkKey place{square.X, chunk, square.Z, 0};
-				const TerrainChunkSurface surface = round ? MeshTerrainChunk(field, place, around)
+				const TerrainChunkSurface surface = round ? MeshTerrainChunk(field, place, around, true)
 														  : MeshTerrainChunk(field, *column, place, around);
 				const auto first = uint32_t(mesh.Positions.size());
 				const float up = float(double(chunk) * side - base);
@@ -341,6 +341,14 @@ namespace engine::scene::detail {
 
 	void GroundPiecesHeld::Tend() {
 		if (Ahead.Outstanding() != 0) Ahead.Poll();
+	}
+
+	bool GroundPiecesHeld::PutOff(const GroundSquare &cube) const {
+		return std::ranges::find(Late, cube) == Late.end();
+	}
+
+	void GroundPiecesHeld::EndCall(std::span<const GroundSquare> later) {
+		Late.assign(later.begin(), later.end());
 	}
 
 	bool GroundPiecesHeld::Made(const GroundSquare &square, uint64_t signature) const {

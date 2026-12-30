@@ -106,6 +106,13 @@ namespace engine::scene::detail {
 		std::function<std::vector<GroundSquare>(bool resting)> Loose{};
 		// Whether the work for a cube of `Flown` is done. Needed with it.
 		std::function<bool(const GroundSquare &, uint64_t signature)> Made{};
+		// Whether to leave a square whose chunk is old to the next call, and only to begin on its
+		// new one now. Not asked of what a loose body touches. Empty is never.
+		//
+		// It may not hang on how far other threads are, or ground would change in another tick on
+		// another machine. Nor may it say so again of a square that `Ahead` was called with last
+		// time, or ground that is edited in every tick would never change.
+		std::function<bool(const GroundSquare &)> PutOff{};
 		// Called when a square's old chunk has gone and its new one is solid.
 		std::function<void(const GroundSquare &)> Replaced{};
 	};
@@ -120,7 +127,7 @@ namespace engine::scene::detail {
 	// @param terrain   Their parent, or none to take every chunk away.
 	// @param budget    What this call may build, in `Cost`, nearest first. At least one
 	//                  chunk is built, and always those a viewer stands on.
-	// @return How many chunks were built or taken away.
+	// @return How many chunks were built, put off or taken away.
 	size_t StreamGround(ecs::Store &store, ecs::Entity terrain, const GroundSquares &squares, size_t budget);
 
 	// Makes one chunk: a part of its own that collides as its mesh.

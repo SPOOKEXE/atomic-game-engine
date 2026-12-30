@@ -316,6 +316,15 @@ The guide is [SMOOTH_TERRAIN.md](../../docs/engine/SMOOTH_TERRAIN.md).
   and one that goes over all of them uses `EditedTerrainRegions`, never `Each<TerrainRegion>`.
 - What the pager's workers do is taken in a fixed number of calls later, not when it is done, or a
   replay moves patches in other ticks.
+- Every corner of round ground costs a height, half a microsecond in a lowland and three times that in
+  mountains. `GrownCorners.hpp` keeps those near the surface for the whole process, by
+  `RoundGround::Signature`, so whatever a height hangs on belongs into that. It may change what an
+  answer costs and never the answer.
+- An edit of round ground skips the blocks of corners whose stored bytes it cannot change. A new kind
+  of edit, or one that joins wider than its `Blend`, has to be ruled out in `AsksSides` first.
+  `tests/terrain/TerrainEdits.cpp` compares with a walk over every corner.
+- `GroundSquares::PutOff` hangs on what the last call left over, never on whether a worker is done, or
+  a hole opens in other ticks on a slower machine.
 - A changed shape changes the hashes in `tests/terrain/TerrainIsles.cpp`. Compare
   g++ at `-O0` with an optimised clang build before writing the new ones.
 - Islands and works are sorted by their numbers, never by entity: a replica may
