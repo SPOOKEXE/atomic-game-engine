@@ -58,14 +58,14 @@ local Longhorn: Kinds.Species = {
 				-- Pale, with dark tips.
 				return c(0.46, 0.38, 0.25):Lerp(c(0.05, 0.04, 0.032), soft(0.40, 0.56, math.abs(p.X)))
 			end
-			local base = if variant == 1 then c(0.042, 0.028, 0.02) elseif variant == 2 then c(0.27, 0.098, 0.028) else c(0.36, 0.19, 0.075)
-			local light = if variant == 1 then c(0.12, 0.066, 0.036) elseif variant == 2 then c(0.41, 0.165, 0.052) else c(0.55, 0.36, 0.18)
+			local base = if variant == 1 then c(0.042, 0.028, 0.02) elseif variant == 2 then c(0.195, 0.082, 0.030) else c(0.36, 0.19, 0.075)
+			local light = if variant == 1 then c(0.12, 0.066, 0.036) elseif variant == 2 then c(0.39, 0.18, 0.07) else c(0.55, 0.36, 0.18)
 			-- Bleached on the back by the sun, and in streaks.
 			local colour = base:Lerp(light, uneven(p, 0.24) * 0.5 + soft(0.2, 1, out.Y) * 0.3)
 			if part == "Root" then
-				return times(colour, 0.62)
+				return times(colour, 0.42)
 			elseif part == "Lock" then
-				return colour:Lerp(light, 0.2 + 0.6 * uneven(p * 7, 0.31))
+				return colour:Lerp(light, 0.15 + 0.85 * uneven(p * 7, 0.31))
 			elseif part == "Leg" then
 				colour = times(colour, 0.6 + 0.4 * soft(0.3, 0.7, p.Y))
 				return colour:Lerp(c(0.022, 0.018, 0.015), soft(0.085, 0.06, p.Y))
@@ -163,7 +163,7 @@ local Longhorn: Kinds.Species = {
 		coat[8] = { -0.500, 1.015, 0.320, 0.330 + crest * 0.5, 0.415 * belly }
 		coat[11] = { 0.480, 0.990, 0.335, 0.330, 0.360 * belly }
 		coat[12] = { 0.730, 1.010, 0.305, 0.300, 0.290 }
-		Fur.Cover(body, coat, { Many = { 345, 130, 34 }, From = -0.98, To = 0.89, Low = -0.6, High = 0.97, Long = 0.20, Wide = 0.09, Lift = 0.022, Back = 0.45, Seed = 5 })
+		Fur.Cover(body, coat, { Many = { 345, 130, 34 }, From = -0.98, To = 0.89, Low = -0.6, High = 0.97, Long = 0.23, Wide = 0.088, Lift = 0.034, Back = 0.45, Seed = 5 })
 		Fur.Cover(body, rows, { Many = { 60, 32, 10 }, From = -0.95, To = 0.60, Low = -0.93, High = -0.55, Long = 0.15, Wide = 0.10, Lift = 0, Back = 0.12, Seed = 8, Both = true })
 		if level < 3 then
 			local random = Random.new(3)
@@ -222,7 +222,7 @@ local Roe: Kinds.Species = {
 			elseif part == "Horn" then
 				return c(0.085, 0.055, 0.035):Lerp(c(0.42, 0.36, 0.27), soft(1.14, 1.21, p.Y))
 			end
-			local red = if variant == 3 then c(0.23, 0.105, 0.042) else c(0.31, 0.128, 0.042)
+			local red = if variant == 3 then c(0.23, 0.105, 0.042) else c(0.255, 0.115, 0.045)
 			local dull, pale = c(0.15, 0.085, 0.045), c(0.56, 0.47, 0.35)
 			local colour = red:Lerp(dull, uneven(p, 0.11) * 0.45)
 			if part == "Root" or part == "Lock" then
