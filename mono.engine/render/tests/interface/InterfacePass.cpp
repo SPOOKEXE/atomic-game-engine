@@ -439,6 +439,54 @@ TEST_CASE(
 	}
 
 	{
+		// Of a mesh in which one thing changes only that is sent, and the picture is whole. A
+		// frame that never reached the device has all of it sent again.
+		constexpr size_t TILES = 400;
+		InterfacePass interface;
+		REQUIRE(interface.Initialise(fixture.Render.Backend().Device, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM));
+		ecs::Store world("interface.delta-fixture");
+		gui::DrawList list;
+		for (size_t tile = 0; tile < TILES; ++tile) {
+			gui::DrawCommand &command = list.Commands.emplace_back();
+			command.Kind = gui::DrawKind::Rectangle;
+			// The last one to cover the corner that is read is the one at the front.
+			const float away = tile % 2 == 0 ? 0.0f : 4.0f;
+			command.Bounds = command.Clip = {{away, away}, {away + 4, away + 4}};
+			command.Tint = {0, 0, 1};
+		}
+		const auto draw = [&] {
+			interface.Submit(list, {8, 8}, {8, 8}, world);
+			return InterfacePixel(fixture.Render, interface, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false);
+		};
+		CHECK(draw()[2] == 1);
+		const uint64_t whole = interface.LastUploadedBytes();
+		CHECK(whole > TILES * 4 * sizeof(InterfaceVertex));
+
+		for (size_t tile = TILES - 2; tile < TILES; ++tile)
+			list.Commands[tile].Tint = {0, 1, 0};
+		const auto green = draw();
+		CHECK(green[1] == 1);
+		CHECK(green[2] == 0);
+		CHECK(interface.LastUploadedBytes() > 0);
+		CHECK(interface.LastUploadedBytes() * 20 < whole);
+
+		// Two more are only two more, and fewer are nothing new.
+		list.Commands.push_back(list.Commands.back());
+		list.Commands.push_back(list.Commands[TILES - 2]);
+		for (size_t tile = TILES; tile < TILES + 2; ++tile)
+			list.Commands[tile].Tint = {1, 0, 0};
+		CHECK(draw()[0] == 1);
+		CHECK(interface.LastUploadedBytes() > whole); // The buffer had no room and is a new one.
+		list.Commands.resize(TILES);
+		CHECK(draw()[1] == 1);
+		CHECK(interface.LastUploadedBytes() * 20 < whole);
+
+		interface.CompleteFrame(false);
+		CHECK(draw()[1] == 1);
+		CHECK(interface.LastUploadedBytes() == whole);
+	}
+
+	{
 		// An emulated phone lays out on its canvas and draws into a smaller panel. The retained
 		// target is canvas-sized, so its scissor must be too, or only its top-left corner
 		// survives: a 16 x 16 canvas into an 8 x 8 target keeps its bottom-right quadrant, on

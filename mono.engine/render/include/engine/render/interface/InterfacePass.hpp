@@ -60,6 +60,7 @@ namespace engine::render {
 	struct WorldCameraFrame;
 	class ShaderLibrary;
 	class InterfaceKit;
+	class SentBytes;
 	struct InterfacePipelines;
 
 	// One interface image resolved for the current frame.
@@ -518,6 +519,8 @@ namespace engine::render {
 		//@}
 		uint32_t VertexCapacity = 0;
 		uint32_t IndexCapacity = 0;
+		// What the two buffers hold.
+		std::shared_ptr<SentBytes> SentVertices, SentIndices;
 		uint32_t TransferCapacity = 0;
 		core::Vector2 CompositeCanvas;
 

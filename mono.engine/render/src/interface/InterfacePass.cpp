@@ -4,6 +4,7 @@
 #include "pipeline/TargetPipelines.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/Primitives.hpp"
+#include "resources/SentBytes.hpp"
 #include "resources/ShaderAdmission.hpp"
 
 #include <engine/core/Log.hpp>
@@ -121,6 +122,8 @@ namespace engine::render {
 		Shutdown();
 		if (kit == nullptr || kit->Device == nullptr) return false;
 		Kit = std::move(kit);
+		SentVertices = std::make_shared<SentBytes>();
+		SentIndices = std::make_shared<SentBytes>();
 		ScreenFormat = PassFormat = Kit->Format;
 		if (Kit->Fonts->Faces().empty()) *Kit->Fonts = Fonts;
 		return true;
@@ -189,6 +192,8 @@ namespace engine::render {
 		CompositeVertexBuffer = nullptr;
 		IndexBuffer = nullptr;
 		VertexBuffer = nullptr;
+		if (SentVertices) SentVertices->Forget();
+		if (SentIndices) SentIndices->Forget();
 		HeldPages.clear();
 		MeshFonts = 0;
 		Particles = {};
@@ -592,80 +597,82 @@ namespace engine::render {
 		// once and closed it would otherwise reallocate on the frame it opened
 		// again - and a buffer reallocation mid-frame is a stall the panel gets
 		// blamed for.
-		if (VertexBuffer == nullptr || VertexCapacity < vertexBytes) {
-			if (VertexBuffer != nullptr) {
-				gpu::ReleaseBuffer(gpu, static_cast<SDL_GPUBuffer *>(VertexBuffer));
+		const auto grow =
+			[&](void *&buffer, uint32_t &capacity, uint32_t bytes, SDL_GPUBufferUsageFlags usage) {
+				if (buffer != nullptr && capacity >= bytes) return false;
+				if (buffer != nullptr) gpu::ReleaseBuffer(gpu, static_cast<SDL_GPUBuffer *>(buffer));
+				SDL_GPUBufferCreateInfo info{};
+				info.usage = usage;
+				info.size = bytes;
+				buffer = gpu::CreateBuffer(gpu, &info);
+				capacity = buffer != nullptr ? bytes : 0;
+				return true;
+			};
+		if (grow(VertexBuffer, VertexCapacity, vertexBytes, SDL_GPU_BUFFERUSAGE_VERTEX))
+			SentVertices->Forget();
+		if (grow(IndexBuffer, IndexCapacity, indexBytes, SDL_GPU_BUFFERUSAGE_INDEX)) SentIndices->Forget();
+		if (VertexBuffer == nullptr || IndexBuffer == nullptr) return false;
+
+		// One word that changes makes the whole mesh again, and nearly all of it comes out as
+		// it was. Only what did not goes to the device, all of it in one copy.
+		struct Part {
+			void *Buffer;
+			std::span<const std::byte> Bytes;
+			std::span<const SentBytes::Range> Changed;
+			std::string_view Label;
+		};
+		const std::span<const std::byte> vertexData = std::as_bytes(std::span(Mesh.Vertices()));
+		const std::span<const std::byte> indexData = std::as_bytes(std::span(Mesh.Indices()));
+		const std::array parts{
+			Part{VertexBuffer, vertexData, SentVertices->Change(vertexData), "interface vertices"},
+			Part{IndexBuffer, indexData, SentIndices->Change(indexData), "interface indices"},
+		};
+		uint32_t total = 0;
+		for (const Part &part : parts)
+			for (const SentBytes::Range &range : part.Changed)
+				total += range.Size;
+		if (total > 0) {
+			const auto fail = [&] {
+				SentVertices->Forget();
+				SentIndices->Forget();
+				return false;
+			};
+			if (TransferBuffer == nullptr || TransferCapacity < total) {
+				if (TransferBuffer != nullptr)
+					gpu::ReleaseTransferBuffer(gpu, static_cast<SDL_GPUTransferBuffer *>(TransferBuffer));
+				SDL_GPUTransferBufferCreateInfo info{};
+				info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+				info.size = total;
+				TransferBuffer = gpu::CreateTransferBuffer(gpu, &info);
+				TransferCapacity = TransferBuffer != nullptr ? total : 0;
 			}
-			SDL_GPUBufferCreateInfo info{};
-			info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
-			info.size = vertexBytes;
-			VertexBuffer = gpu::CreateBuffer(gpu, &info);
-			VertexCapacity = VertexBuffer != nullptr ? vertexBytes : 0;
-		}
+			if (TransferBuffer == nullptr) return fail();
+			auto *staging = static_cast<SDL_GPUTransferBuffer *>(TransferBuffer);
 
-		if (IndexBuffer == nullptr || IndexCapacity < indexBytes) {
-			if (IndexBuffer != nullptr) {
-				gpu::ReleaseBuffer(gpu, static_cast<SDL_GPUBuffer *>(IndexBuffer));
-			}
-			SDL_GPUBufferCreateInfo info{};
-			info.usage = SDL_GPU_BUFFERUSAGE_INDEX;
-			info.size = indexBytes;
-			IndexBuffer = gpu::CreateBuffer(gpu, &info);
-			IndexCapacity = IndexBuffer != nullptr ? indexBytes : 0;
-		}
-
-		if (VertexBuffer == nullptr || IndexBuffer == nullptr) {
-			return false;
-		}
-
-		const uint32_t total = vertexBytes + indexBytes;
-		if (TransferBuffer == nullptr || TransferCapacity < total) {
-			if (TransferBuffer != nullptr) {
-				gpu::ReleaseTransferBuffer(gpu, static_cast<SDL_GPUTransferBuffer *>(TransferBuffer));
-			}
-			SDL_GPUTransferBufferCreateInfo info{};
-			info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-			info.size = total;
-			TransferBuffer = gpu::CreateTransferBuffer(gpu, &info);
-			TransferCapacity = TransferBuffer != nullptr ? total : 0;
-		}
-
-		if (TransferBuffer == nullptr) {
-			return false;
-		}
-
-		auto *staging = static_cast<SDL_GPUTransferBuffer *>(TransferBuffer);
-
-		// **Cycled, because this buffer was written last frame and may still be
-		// in flight.** Without it the copy would overwrite bytes a queued frame
-		// has not read yet, which draws last frame's interface at this frame's
-		// positions - a tearing that only appears under load.
-		if (auto *mapped = static_cast<uint8_t *>(SDL_MapGPUTransferBuffer(gpu, staging, true))) {
-			std::memcpy(mapped, Mesh.Vertices().data(), vertexBytes);
-			std::memcpy(mapped + vertexBytes, Mesh.Indices().data(), indexBytes);
+			// **Cycled, because this buffer was written last frame and may still be
+			// in flight.** Without it the copy would overwrite bytes a queued frame
+			// has not read yet, which draws last frame's interface at this frame's
+			// positions - a tearing that only appears under load.
+			auto *mapped = static_cast<std::byte *>(SDL_MapGPUTransferBuffer(gpu, staging, true));
+			if (mapped == nullptr) return fail();
+			for (const Part &part : parts)
+				for (const SentBytes::Range &range : part.Changed)
+					mapped = std::ranges::copy(part.Bytes.subspan(range.Offset, range.Size), mapped).out;
 			SDL_UnmapGPUTransferBuffer(gpu, staging);
-		} else {
-			return false;
+
+			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(static_cast<SDL_GPUCommandBuffer *>(commandBuffer));
+			SDL_GPUTransferBufferLocation from{staging, 0};
+			for (const Part &part : parts)
+				for (const SentBytes::Range &range : part.Changed) {
+					const SDL_GPUBufferRegion to{
+						static_cast<SDL_GPUBuffer *>(part.Buffer), range.Offset, range.Size
+					};
+					// Only what is sent whole may take another buffer: the rest of this one stays.
+					gpu::UploadBuffer(copy, &from, &to, range.Size == part.Bytes.size(), part.Label);
+					from.offset += range.Size;
+				}
+			SDL_EndGPUCopyPass(copy);
 		}
-
-		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(static_cast<SDL_GPUCommandBuffer *>(commandBuffer));
-
-		SDL_GPUTransferBufferLocation from{};
-		from.transfer_buffer = staging;
-		from.offset = 0;
-
-		SDL_GPUBufferRegion to{};
-		to.buffer = static_cast<SDL_GPUBuffer *>(VertexBuffer);
-		to.offset = 0;
-		to.size = vertexBytes;
-		gpu::UploadBuffer(copy, &from, &to, true, "interface vertices");
-
-		from.offset = vertexBytes;
-		to.buffer = static_cast<SDL_GPUBuffer *>(IndexBuffer);
-		to.size = indexBytes;
-		gpu::UploadBuffer(copy, &from, &to, true, "interface indices");
-
-		SDL_EndGPUCopyPass(copy);
 		MeshDirty = false;
 		LastUploadBytes += total;
 		Uploads++;
@@ -1439,6 +1446,11 @@ namespace engine::render {
 			Targets.Complete(key, submitted);
 		}
 		PendingTargetWrites.clear();
+		if (submitted || SentVertices == nullptr) return;
+		// What was to be copied never was.
+		SentVertices->Forget();
+		SentIndices->Forget();
+		MeshDirty = true;
 	}
 
 	bool InterfacePass::DrawScreenInto(uint32_t format) {
