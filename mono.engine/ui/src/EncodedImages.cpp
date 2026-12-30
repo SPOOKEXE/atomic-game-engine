@@ -14,12 +14,12 @@
 namespace engine::ui::encoded_images_detail {
 	namespace {
 		// The pass `RecordDrawData` is in, for the callbacks it runs.
-		thread_local SDL_GPURenderPass *Pass = nullptr;
+		thread_local SDL_GPURenderPass *RecordingPass = nullptr;
 
 		void BindEncoding(const ImDrawList *, const ImDrawCmd *command) {
-			if (Pass != nullptr)
+			if (RecordingPass != nullptr)
 				SDL_BindGPUGraphicsPipeline(
-					Pass, static_cast<SDL_GPUGraphicsPipeline *>(command->UserCallbackData)
+					RecordingPass, static_cast<SDL_GPUGraphicsPipeline *>(command->UserCallbackData)
 				);
 		}
 
@@ -108,9 +108,9 @@ namespace engine::ui::encoded_images_detail {
 	}
 
 	void RecordDrawData(ImDrawData &draw, SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass) {
-		Pass = pass;
+		RecordingPass = pass;
 		ImGui_ImplSDLGPU3_RenderDrawData(&draw, command, pass);
-		Pass = nullptr;
+		RecordingPass = nullptr;
 	}
 
 	void EncodedImages::Initialise(const render::BackendHandles &backend) {

@@ -14,7 +14,8 @@
 
 namespace engine::render {
 	namespace {
-		SDL_GPUShader *Load(SDL_GPUDevice *device, std::string_view name, SDL_GPUShaderStage stage) {
+		SDL_GPUShader *
+		LoadPanelShader(SDL_GPUDevice *device, std::string_view name, SDL_GPUShaderStage stage) {
 			const ShaderBinary binary = ShaderBinaryFor(device);
 			const std::vector<uint8_t> code = BuiltInShaderCode(name);
 			if (code.empty()) return nullptr;
@@ -34,8 +35,9 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("panel image pipeline", core::ProfileCategory::Interface);
 		auto *const device = static_cast<SDL_GPUDevice *>(backend.Device);
 		if (device == nullptr) return nullptr;
-		SDL_GPUShader *const vertex = Load(device, "panel-image.vert", SDL_GPU_SHADERSTAGE_VERTEX);
-		SDL_GPUShader *const fragment = Load(device, "panel-image.frag", SDL_GPU_SHADERSTAGE_FRAGMENT);
+		SDL_GPUShader *const vertex = LoadPanelShader(device, "panel-image.vert", SDL_GPU_SHADERSTAGE_VERTEX);
+		SDL_GPUShader *const fragment =
+			LoadPanelShader(device, "panel-image.frag", SDL_GPU_SHADERSTAGE_FRAGMENT);
 
 		SDL_GPUVertexBufferDescription buffer{};
 		buffer.pitch = 20;
