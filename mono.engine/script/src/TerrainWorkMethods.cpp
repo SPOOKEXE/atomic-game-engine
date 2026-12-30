@@ -2,6 +2,7 @@
 
 #include "TerrainWorkMethods.hpp"
 
+#include <engine/core/Log.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
@@ -14,6 +15,7 @@
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <string>
 #include <utility>
@@ -70,9 +72,20 @@ namespace engine::script {
 			call.ReturnBytes(std::as_bytes(std::span(values)));
 		}
 
+		// Tells once for a world that a grid along x and z says nothing on a planet.
+		void RefuseRound(ScriptCall &call, const scene::TerrainSnapshot &ground) {
+			static std::atomic<const void *> told = nullptr;
+			if (ground.Round != nullptr && told.exchange(&call.World()) != &call.World())
+				ENGINE_WARN(
+					"terrain: ReadHeights and ReadWater read flat ground, so on a planet they give nothing: "
+					"use FindGround"
+				);
+		}
+
 		void ReadHeights(ScriptCall &call) {
 			const Places places = PlacesOf(call);
 			const scene::TerrainSnapshot ground = scene::TerrainSnapshotOf(call.World());
+			RefuseRound(call, ground);
 			const scene::TerrainField field = ground.Field();
 			// Of the height that a script calls zero.
 			const double zero = world::WorldPointOf(call.World(), {}).Y;
@@ -84,6 +97,7 @@ namespace engine::script {
 		void ReadWater(ScriptCall &call) {
 			const Places places = PlacesOf(call);
 			const scene::TerrainSnapshot ground = scene::TerrainSnapshotOf(call.World());
+			RefuseRound(call, ground);
 			ReturnPlaces(call, places, [&](double x, double z) {
 				scene::RiverShore shore;
 				const bool near = ground.Rivers != nullptr && ground.Rivers->ShoreAt(x, z, shore);

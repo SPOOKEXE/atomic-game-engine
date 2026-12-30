@@ -216,3 +216,56 @@ check(strand.GetPoints().length === 2 && strand.GetPoints()[1].Y === 2, 'a stran
 		REQUIRE(ran);
 	}
 }
+
+TEST_CASE("a planet is found, dug and built on from both languages", "[script][terrain]") {
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		scene::RegisterSceneClasses();
+		ecs::Store store("terrain-planet-methods");
+		scene::InstallServices(store);
+		const auto runtime = script::MakeRuntime(store, language);
+		const char *source = language == Language::Luau ? R"(
+local ground = workspace.Terrain
+ground.Smooth = true
+local planet = Instance.new('TerrainPlanet')
+planet.Position = Vector3.new(0, -2000, 0)
+planet.Radius = 2000
+planet.Relief = 20
+planet.Parent = ground
+for _, way in {Vector3.yAxis, -Vector3.yAxis, Vector3.xAxis, Vector3.new(1, 1, -1).Unit} do
+    local sky = planet.Position + way * 2100
+    local place = ground:FindGround(sky, way * -300)
+    assert(place, 'there is ground on every side')
+    assert(math.abs((place - planet.Position).Magnitude - 2000) < 21)
+    assert(math.abs(ground:GetDistance(place + way * 5) - 5) < 1)
+    assert(ground:DigBall(place, 6))
+    local deep = ground:FindGround(sky, way * -300)
+    assert(math.abs((place - deep).Magnitude - 6) < 0.5)
+    assert(ground:FillBall(place, 9, 4))
+    local tall = ground:FindGround(sky, way * -300)
+    assert(math.abs((place - tall).Magnitude - 9) < 0.5)
+end
+local heights = ground:ReadHeights(Vector3.zero, 1, 4, 4)
+assert(buffer.len(heights) == 64 and buffer.readf32(heights, 20) == 0, 'a grid says nothing here')
+assert(buffer.readf32(ground:ReadWater(Vector3.zero, 1, 1, 1), 0) == 6)
+)"
+														: R"(
+const check = (good, what) => { if (!good) throw new Error(what); };
+const ground = workspace.Terrain;
+ground.Smooth = true;
+const planet = Instance.new('TerrainPlanet');
+planet.Position = Vector3.new(0, -2000, 0);
+planet.Radius = 2000;
+planet.Relief = 20;
+planet.Parent = ground;
+const place = ground.FindGround(Vector3.new(0, -4100, 0), Vector3.new(0, 300, 0));
+check(place && Math.abs(place.Y + 4000) < 21, 'under it as well');
+check(ground.DigBall(place, 6), 'dug');
+const deep = ground.FindGround(Vector3.new(0, -4100, 0), Vector3.new(0, 300, 0));
+check(Math.abs(deep.Y - place.Y - 6) < 0.5, 'deeper is up there');
+check(new Float32Array(ground.ReadHeights(Vector3.zero, 1, 2, 2))[1] === 0, 'a grid says nothing here');
+)";
+		const bool ran = runtime->Run(source, "planet");
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+	}
+}
