@@ -41,6 +41,9 @@ namespace engine::physics {
 		// feet on the ground when `From` is lower than a standing middle.
 		float Lift = 0.0f;
 
+		// Which way it stands, unit length.
+		core::Vector3 Up{0.0f, 1.0f, 0.0f};
+
 		// Whether to look beside `From` before above it: all round at one height,
 		// out to just clear of `Through`, before the next height up.
 		bool Aside = false;
@@ -57,13 +60,14 @@ namespace engine::physics {
 
 	// Where `root` gets up from lying at `from`: the nearest place it fits, with its
 	// feet on the ground under it. `mask` is what it stands on, and `ignore`
-	// what does not count, sorted by id.
+	// what does not count, sorted by id. `up` is which way it stands.
 	std::optional<core::CFrame> FindGetUpFrame(
 		const ecs::Store &store,
 		ecs::Entity root,
 		const core::CFrame &from,
 		const spatial::LayerMask &mask,
-		std::span<const ecs::Entity> ignore
+		std::span<const ecs::Entity> ignore,
+		const core::Vector3 &up
 	);
 
 	// Puts every seated character where its seat is, at its speed. After a step.

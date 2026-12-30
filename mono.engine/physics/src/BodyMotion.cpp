@@ -19,6 +19,8 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/content/FittedShapes.hpp>
+#include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/GravityController.hpp>
 
 #include <algorithm>
 #include <array>
@@ -243,6 +245,32 @@ namespace engine::physics {
 		world->Wake(body);
 		if (!store.Has<scene::Motion>(body)) store.Set<scene::Motion>(body, {});
 		return true;
+	}
+
+	size_t WakeTurnedGravity(ecs::Store &store) {
+		if (store.Query<const scene::OwnGravity>().Count() == 0) return 0;
+		// What a target drifts by while something rests on it does not count.
+		constexpr float LEAST_CHANGE = 1.0e-3f;
+		constexpr float LEAST_SHARE = 0.01f;
+		const scene::WorldGravity world = scene::WorldGravityOf(store);
+		std::vector<ecs::Entity> turned;
+		store.Query<const scene::OwnGravity, const scene::RigidBody, const scene::Transform>()
+			.With<scene::Simulated>()
+			.Without<scene::Motion>()
+			.Each([&](ecs::Entity body,
+					  const scene::OwnGravity &own,
+					  const scene::RigidBody &rigid,
+					  const scene::Transform &placed) {
+				if (rigid.Kind != scene::BodyKind::Dynamic) return;
+				const core::Vector3 pull = scene::WeightOf(store, world, body, placed.Frame.Position).Pull;
+				if ((pull - own.Pull).Magnitude() > LEAST_CHANGE + LEAST_SHARE * own.Pull.Magnitude())
+					turned.push_back(body);
+			});
+		std::sort(turned.begin(), turned.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
+		size_t woken = 0;
+		for (const ecs::Entity body : turned)
+			woken += SetSleeping(store, body, false) ? 1 : 0;
+		return woken;
 	}
 
 	bool SetLinearVelocity(ecs::Store &store, ecs::Entity body, const core::Vector3 &velocity) {

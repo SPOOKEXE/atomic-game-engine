@@ -90,7 +90,16 @@ namespace engine::script {
 		// arch-waiver ecs-copy: the tuning `ctx` shows, copied per step so the
 		// module reads one consistent value set; nothing writes it back.
 		scene::Humanoid Tuning;
+		// What pulls it, along whichever way that is.
 		core::Vector3 Gravity{0.0f, -9.81f, 0.0f};
+		// Which way it stands, and the turn from +Y to that. `OwnUp` says that this is
+		// not simply +Y, for ever: it stands on a round body or under a
+		// `GravityController`.
+		//@{
+		bool OwnUp = false;
+		core::Vector3 Up{0.0f, 1.0f, 0.0f};
+		core::CFrame Upright;
+		//@}
 		core::Vector3 RootMotion;
 		float RootMotionYaw = 0.0f;
 		// The ticks since this character's last step times the fixed delta.
@@ -121,8 +130,18 @@ namespace engine::script {
 		const physics::CharacterMoveResult &Move(const core::Vector3 &velocity);
 
 		// Stages `direction`'s level heading as the facing; a zero direction
-		// is ignored. What `ctx:Face` calls.
+		// is ignored. Said as the module says it (`Told`). What `ctx:Face` calls.
 		void Face(const core::Vector3 &direction);
+
+		// A direction or a velocity of the world as the module sees it, and back. **To the
+		// module +Y is always up**, so one controller walks floors, walls and planets.
+		//@{
+		core::Vector3 Told(const core::Vector3 &world) const;
+		core::Vector3 Meant(const core::Vector3 &told) const;
+		//@}
+
+		// The pose as the module sees it: the true place, turned as if up were +Y.
+		core::CFrame ToldFrame() const;
 	};
 
 	// What `Animate(ctx)` reads, after the commit or the predicted step.
@@ -133,7 +152,8 @@ namespace engine::script {
 		core::Name State;
 		float StateElapsed = 0.0f;
 		// `ctx.CFrame`: the committed root, or the predicted one; absent for
-		// a humanoid with no placed root.
+		// a humanoid with no placed root. Both are told as `Step` is told them,
+		// with +Y up.
 		std::optional<core::CFrame> Frame;
 		core::Vector3 Velocity;
 		bool Grounded = false;

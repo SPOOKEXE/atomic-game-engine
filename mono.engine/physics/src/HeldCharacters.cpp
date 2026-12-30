@@ -9,6 +9,7 @@
 #include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Ragdoll.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 
 #include <algorithm>
@@ -50,8 +51,14 @@ namespace engine::physics {
 
 		// `frame` upright, with its heading. One that points straight up or down
 		// faces the way its top does.
-		CFrame Upright(const CFrame &frame) {
+		CFrame Upright(const CFrame &frame, const Vector3 &up) {
 			Vector3 ahead = frame.LookVector();
+			if (up != Vector3::YAxis) {
+				Vector3 level = ahead - up * ahead.Dot(up);
+				if (level.MagnitudeSquared() < 1e-4f)
+					level = frame.UpVector() - up * frame.UpVector().Dot(up);
+				return CFrame::FromMatrix(frame.Position, level.Unit().Cross(up), up);
+			}
 			if (ahead.X * ahead.X + ahead.Z * ahead.Z < 1e-4f) ahead = frame.UpVector();
 			const float yaw = std::atan2(-ahead.X, -ahead.Z);
 			return CFrame(frame.Position) * CFrame::FromAxisAngle({0.0f, 1.0f, 0.0f}, yaw);
@@ -120,7 +127,7 @@ namespace engine::physics {
 		std::sort(passed.begin(), passed.end(), ById);
 		way.Ignore = passed;
 
-		const CFrame start = Upright(search.From);
+		const CFrame start = Upright(search.From, search.Up);
 		const auto fits = [&](const Vector3 &offset) -> std::optional<CFrame> {
 			const CFrame at = start * CFrame(offset);
 			std::array<Entity, 1> found{};
@@ -164,7 +171,9 @@ namespace engine::physics {
 			const Vector3 apart = placed->Frame.Position - start.Position;
 			reach = std::max(
 				reach,
-				std::hypot(apart.X, apart.Z) + std::hypot(shape->Extent.X, shape->Extent.Y, shape->Extent.Z)
+				(search.Up == Vector3::YAxis ? std::hypot(apart.X, apart.Z)
+											 : (apart - search.Up * apart.Dot(search.Up)).Magnitude()) +
+					std::hypot(shape->Extent.X, shape->Extent.Y, shape->Extent.Z)
 			);
 		}
 		reach = std::min(reach + std::max(capsule.Extent.X, capsule.Extent.Z), FARTHEST_ASIDE);
@@ -183,19 +192,21 @@ namespace engine::physics {
 		Entity root,
 		const CFrame &from,
 		const spatial::LayerMask &mask,
-		std::span<const Entity> ignore
+		std::span<const Entity> ignore,
+		const Vector3 &up
 	) {
 		const scene::Collider *capsule = store.Get<scene::Collider>(root);
 		if (capsule == nullptr || !HasPhysicsWorld(store)) return std::nullopt;
 		StandingSearch search;
 		search.Ignore = ignore;
 		search.From = from;
+		search.Up = up;
 		PhysicsQueryParams ground;
 		ground.Mask = mask;
 		ground.Triggers = QueryTriggers::Exclude;
 		ground.Ignore = ignore;
 		const float height = CapsuleHalfHeight(*capsule) + STANDING_GAP;
-		if (const auto hit = Raycast(store, core::Ray{from.Position, {0.0f, -1.0f, 0.0f}}, height, ground))
+		if (const auto hit = Raycast(store, core::Ray{from.Position, -up}, height, ground))
 			search.Lift = height - hit->Distance;
 		return FindStandingFrame(store, root, search);
 	}
@@ -242,6 +253,8 @@ namespace engine::physics {
 			search.From = placed->Frame;
 			search.Through = through;
 			search.Aside = part != ecs::NULL_ENTITY;
+			search.Up =
+				scene::WeightOf(store, scene::WorldGravityOf(store), held.Root, placed->Frame.Position).Up;
 			const auto at = FindStandingFrame(store, held.Root, search);
 			if (!at) continue;
 			released +=

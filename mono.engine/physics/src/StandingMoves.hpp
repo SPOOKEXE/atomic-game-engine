@@ -28,7 +28,7 @@ namespace engine::physics {
 		uint64_t Body = 0;
 		// The pose, the velocity, the capsule, the time and the numbers of
 		// `CharacterMoveParams`.
-		std::array<float, 18> Numbers{};
+		std::array<float, 21> Numbers{};
 		// The colliders gathered for the move, in the order they came.
 		std::span<const SolidShape> Shapes;
 	};

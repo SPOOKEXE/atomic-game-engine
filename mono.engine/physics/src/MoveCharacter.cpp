@@ -10,6 +10,7 @@
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/scene/characters/Upright.hpp>
 #include <engine/scene/content/FittedShapes.hpp>
 
 #include <algorithm>
@@ -80,6 +81,9 @@ namespace engine::physics {
 
 		// How near two upright capsules' axes are to count as one axis, in metres.
 		constexpr float SHARED_AXIS = 0.01f;
+
+		// A speed or a length below this share of the whole is a zero that was turned.
+		constexpr float TURNED_ZERO = 1e-6f;
 
 		// The radius of the core segment a touching contact is measured from.
 		// Not zero, so the support function keeps a direction to answer with.
@@ -540,16 +544,21 @@ namespace engine::physics {
 		};
 
 		// The support's velocity at `point`: its linear velocity plus its spin
-		// about its centre. Zero for a support that is gone or still.
+		// about its centre, with its turn about `up`. Zero for a support that is gone or
+		// still.
 		Vector3 SupportVelocityAt(
-			const ecs::Store &store, ecs::Entity support, const Vector3 &point, float &yawRate
+			const ecs::Store &store,
+			ecs::Entity support,
+			const Vector3 &point,
+			const Vector3 &up,
+			float &yawRate
 		) {
 			yawRate = 0.0f;
 			if (support == ecs::NULL_ENTITY || !store.Alive(support)) return {};
 			const scene::Motion *motion = store.Get<scene::Motion>(support);
 			const scene::Transform *placed = store.Get<scene::Transform>(support);
 			if (motion == nullptr || placed == nullptr) return {};
-			yawRate = motion->Angular.Y;
+			yawRate = motion->Angular.Dot(up);
 			return motion->Linear + motion->Angular.Cross(point - placed->Frame.Position);
 		}
 
@@ -559,6 +568,259 @@ namespace engine::physics {
 				scene::ActiveAffordance(store, hit.Owner, scene::AuthoredAffordanceKind::Climbable) !=
 				nullptr;
 			result.Hits[result.HitCount++] = CharacterHit{hit.Owner, hit.Normal, climbable};
+		}
+	}
+
+	namespace {
+		// What a move is made with, worked out once from its parameters.
+		struct Going {
+			Capsule Shape;
+			float Skin = 0.0f;
+			float StepHeight = 0.0f;
+			float SnapDistance = 0.0f;
+			float Hover = 0.0f;
+			float Slope = 0.0f;
+			bool WasGrounded = false;
+		};
+
+		// The move itself, of a capsule that stands along +Y at `from` in the space of
+		// `world`. Fills the velocity, the ground and the hits of `result`.
+		//
+		// @return Where the capsule's body ends.
+		Vector3 Resolve(
+			const ecs::Store &store,
+			ecs::Entity body,
+			Gathered &world,
+			const Vector3 &from,
+			const Vector3 &velocity,
+			Vector3 travel,
+			const Going &going,
+			CharacterMoveResult &result
+		) {
+			const Capsule &capsule = going.Shape;
+			const float skin = going.Skin;
+			const float stepHeight = going.StepHeight;
+			const float snapDistance = going.SnapDistance;
+			const float slope = going.Slope;
+			const bool wasGrounded = going.WasGrounded;
+			float hover = going.Hover;
+			const float walkableY = std::cos(slope) - 1e-4f;
+			const auto walkable = [walkableY](const Vector3 &normal) { return normal.Y >= walkableY; };
+			for (size_t index = 0; index < world.Count; ++index)
+				world.Bounds[index] = ShapeReach(world.Shapes[index].Shape);
+
+			// A body that is to stand higher than it does is lifted first, as far as
+			// what is over it lets it; the gap is then what there is room for.
+			Vector3 start = from;
+			if (hover > 0.0f) {
+				const Mover lifting(world, capsule, body);
+				const SweepHit under = lifting.Sweep(start, Vector3{0.0f, -hover, 0.0f}, true);
+				if (under.Hit && hover - under.Distance > 2.0f * GROUND_CONTACT_OFFSET) {
+					const float wanted = hover - under.Distance + GROUND_CONTACT_OFFSET;
+					const SweepHit over = lifting.Sweep(start, Vector3{0.0f, wanted, 0.0f});
+					const float lift = over.Hit ? std::clamp(over.Distance - skin, 0.0f, wanted) : wanted;
+					start.Y += lift;
+					hover = std::clamp(under.Distance + lift - GROUND_CONTACT_OFFSET, 0.0f, hover);
+				}
+			}
+
+			// The move itself is of a capsule that reaches over the gap to the ground,
+			// with its middle half the gap lower.
+			const Vector3 sunk{0.0f, hover * 0.5f, 0.0f};
+			const Capsule standing{capsule.Radius, std::max(capsule.HalfSegment + hover * 0.5f, 0.0f)};
+			const Mover mover(world, standing, body);
+			const Vector3 begun = start - sunk;
+			Vector3 position = mover.Depenetrate(begun);
+			Vector3 resolved = velocity;
+			const bool rising = velocity.Y > RISING_SPEED;
+			// The steep faces met, as they are and as walls.
+			Planes faces, walls;
+			// Whether `way` climbs no more than ground that can be stood on.
+			const auto gentle = [&](const Vector3 &way) {
+				return std::abs(way.Y) <= (std::sin(slope) + 1e-4f) * way.Magnitude();
+			};
+
+			for (size_t slide = 0; slide < MAXIMUM_CHARACTER_SLIDES; ++slide) {
+				const float length = travel.Magnitude();
+				if (!(length > MOVE_EPSILON)) break;
+				result.Slides++;
+				const SweepHit hit = mover.Sweep(position, travel);
+				if (!hit.Hit) {
+					position = position + travel;
+					travel = {};
+					break;
+				}
+
+				const Vector3 direction = travel / length;
+				const float open = hit.Distance - skin;
+				// A skin of travel is next to no gap before a face the travel nearly runs
+				// along, so the gap is kept as well.
+				const float into = std::max(-direction.Dot(hit.Normal), SWEEP_TANGENT);
+				const float moved =
+					std::max(0.0f, std::min(open, hit.Distance - GROUND_CONTACT_OFFSET / into));
+				position = position + direction * moved;
+				travel = travel * (1.0f - moved / length);
+				RecordHit(store, result, hit);
+
+				// A steep face met while on the ground is a wall: try to climb it as
+				// a step first, and otherwise slide along it level so the walk does
+				// not ride up it. A walkable contact that stops the capsule dead is
+				// tried as a step too: that is a rounded base resting on a ledge's
+				// edge, which a slide along the contact never gets over.
+				const bool steep = !walkable(hit.Normal);
+				const bool stuck = open <= MOVE_EPSILON;
+				const bool walking = wasGrounded && !rising;
+				if ((steep || stuck) && hit.Normal.Y >= 0.0f && walking) {
+					const Vector3 level = Horizontal(travel);
+					if (stepHeight > 0.0f && level.Magnitude() > MOVE_EPSILON) {
+						const float lift = stepHeight + skin;
+						const SweepHit up = mover.Sweep(position, Vector3{0.0f, lift, 0.0f});
+						const float raised = up.Hit ? std::max(0.0f, up.Distance - skin) : lift;
+						const Vector3 top = position + Vector3{0.0f, raised, 0.0f};
+						const SweepHit ahead = mover.Sweep(top, level);
+						const float forward =
+							ahead.Hit ? std::max(0.0f, ahead.Distance - skin) : level.Magnitude();
+						const Vector3 across = top + level.Unit() * forward;
+						const float drop = raised + skin;
+						const SweepHit down = mover.Sweep(across, Vector3{0.0f, -drop, 0.0f}, true);
+						const float rise = raised - (down.Hit ? down.Distance : drop) + GROUND_CONTACT_OFFSET;
+						const Vector3 landed =
+							across -
+							Vector3{0.0f, std::max(0.0f, down.Distance - GROUND_CONTACT_OFFSET), 0.0f};
+						// A landing no higher than where it started is not a step, and
+						// neither is one whose contact is higher than a step: a rounded
+						// base resting on the edge of a taller ledge sits lower than
+						// the edge, and would ride up it on the next tick.
+						const float feetBefore = position.Y - standing.FeetOffset();
+						const float contact =
+							landed.Y - standing.HalfSegment - down.Normal.Y * capsule.Radius;
+						if (forward > skin && down.Hit && walkable(mover.StoodOn(landed, down.Normal)) &&
+							rise > STEP_TOLERANCE && contact - feetBefore <= stepHeight + STEP_TOLERANCE) {
+							position = landed;
+							travel = {};
+							result.Stepped = true;
+							break;
+						}
+					}
+				}
+
+				// Walkable ground only stops a fall. The climb up a slope is the
+				// travel's, so the velocity a motor reads back does not take off, also
+				// not when a jump runs into the slope. Walking up it keeps its pace.
+				if (!steep) {
+					// Travel that runs along the face is neither let near it nor turned by it,
+					// and would end where it began. A level walk meets the top of a low ledge
+					// so from its rim, where the sweep can stop a little late. A hair higher it
+					// goes over.
+					if (direction.Dot(hit.Normal) > -SWEEP_TANGENT) {
+						const Vector3 off = hit.Normal * GROUND_CONTACT_OFFSET;
+						if (!mover.Sweep(position, off).Hit) position = position + off;
+					}
+					const float before = travel.Magnitude();
+					travel = Clip(travel, hit.Normal);
+					const float after = travel.Magnitude();
+					if (wasGrounded && hit.Normal.Y > 0.0f && after > MOVE_EPSILON)
+						travel = travel * (before / after);
+					travel = (walking ? walls : faces).Along(travel);
+					if (resolved.Y < 0.0f) resolved.Y = 0.0f;
+					continue;
+				}
+
+				// A body this near a face touches it all along its way, and a rounding
+				// error then ends each move where it began.
+				const float gap = (hit.Distance - moved) * into;
+				if (gap < GROUND_CONTACT_OFFSET - SETTLE_TOLERANCE) {
+					const Vector3 off = hit.Normal * (GROUND_CONTACT_OFFSET - gap);
+					if (!mover.Sweep(position, off).Hit) position = position + off;
+				}
+
+				// A steep face is a wall going up and a slide coming down: a push
+				// against it never lifts the body.
+				const Vector3 out = hit.Normal.Y >= 0.0f ? LevelOut(hit.Normal) : hit.Normal;
+				faces.Add(hit.Normal);
+				walls.Add(out);
+				if (!walking) {
+					travel = faces.Along(Clip(travel, out));
+					resolved = faces.Along(Clip(resolved, out));
+					continue;
+				}
+				const Vector3 up = faces.Along(travel);
+				travel = walls.Along(travel);
+				resolved = walls.Along(resolved);
+				// Between two steep faces that meet in a gentle bed, the bed is walked.
+				if (!(travel.Magnitude() > MOVE_EPSILON) && gentle(up)) travel = up;
+			}
+
+			// The ground under the feet: snapped to while walking, never while
+			// rising, and only stood on when walkable.
+			result.GroundNormal = Vector3{0.0f, 1.0f, 0.0f};
+			if (!rising && !(resolved.Y > RISING_SPEED)) {
+				const float reach = skin + (wasGrounded ? snapDistance : skin);
+				const SweepHit ground = mover.Sweep(position, Vector3{0.0f, -reach, 0.0f}, true);
+				const Vector3 rest{position.X, position.Y - ground.Distance, position.Z};
+				const Vector3 stood = ground.Hit ? mover.StoodOn(rest, ground.Normal) : Vector3{};
+				if (ground.Hit && walkable(stood)) {
+					// Settles onto the contact offset from either side, so a capsule
+					// left touching the floor is lifted clear of it again; one already
+					// resting there is not moved at all.
+					const float height = mover.Height(position, ground, ground.Distance);
+					if (std::abs(height - GROUND_CONTACT_OFFSET) > SETTLE_TOLERANCE)
+						position.Y -= height - GROUND_CONTACT_OFFSET;
+					result.Grounded = true;
+					result.GroundNormal = stood;
+					result.GroundEntity = ground.Owner;
+					if (resolved.Y < 0.0f) resolved.Y = 0.0f;
+				} else if (const Rest rest = mover.RestAt(position, HOLD_REACH * skin, walkableY);
+						   rest.Touching) {
+					// Nothing to stand on, but steep faces under it. Where they leave no
+					// way down that is steep itself, as in a ditch, they hold the body:
+					// it can walk along and jump there, and is not stuck falling.
+					result.GroundNormal = rest.Normal;
+					if (gentle(rest.Down)) {
+						position = rest.Position;
+						result.Grounded = true;
+						result.GroundEntity = rest.Owner;
+						if (resolved.Y < 0.0f) resolved.Y = 0.0f;
+					}
+				}
+			}
+
+			result.Velocity = resolved;
+			// A body that did not move keeps its very bytes.
+			return position == begun ? start : position + sunk;
+		}
+
+		// The shapes of `world` as a capsule at `origin` with this up sees them, where +Y
+		// is up. The move then reads heights off Y however the capsule stands.
+		void Turn(const Gathered &world, const Vector3 &origin, const CFrame &upright, Gathered &turned) {
+			const CFrame back = upright.Inverse();
+			turned.Count = world.Count;
+			for (size_t index = 0; index < world.Count; ++index) {
+				const SolidShape &solid = world.Shapes[index];
+				CFrame near = solid.Shape.Frame;
+				near.Position = near.Position - origin;
+				turned.Shapes[index] = SolidShape{
+					solid.Owner,
+					ShapeInstance{
+						back * near,
+						solid.Shape.Extent,
+						solid.Shape.Shape,
+						solid.Shape.Hull,
+						solid.Shape.Mesh,
+						solid.Shape.Compound
+					},
+					solid.Edition
+				};
+			}
+		}
+
+		// `velocity` in the capsule's space. What is left of a zero after a turn there and
+		// back is a zero again, or a body that stands would creep.
+		Vector3 Settled(const CFrame &upright, const Vector3 &velocity) {
+			const Vector3 local = upright.VectorToObjectSpace(velocity);
+			const float least = std::max(velocity.Magnitude(), 1.0f) * TURNED_ZERO;
+			const auto settle = [least](float value) { return std::abs(value) < least ? 0.0f : value; };
+			return {settle(local.X), settle(local.Y), settle(local.Z)};
 		}
 	}
 
@@ -582,28 +844,29 @@ namespace engine::physics {
 		const float skin = capsule.Radius * CHARACTER_SKIN_FRACTION;
 		const float stepHeight = std::max(params.StepHeight, 0.0f);
 		const bool wasGrounded = params.GroundEntity != ecs::NULL_ENTITY;
-		float hover = std::max(params.Hover, -2.0f * capsule.HalfSegment);
+		const float hover = std::max(params.Hover, -2.0f * capsule.HalfSegment);
 		const float lowered = wasGrounded ? std::max(params.StoodHover - hover, 0.0f) : 0.0f;
 		const float snapDistance = std::max(params.GroundSnapDistance, 0.0f) + lowered;
 		const float slope =
 			std::clamp(params.MaxSlopeAngle, 0.0f, 90.0f) * (std::numbers::pi_v<float> / 180.0f);
-		const float walkableY = std::cos(slope) - 1e-4f;
-		const auto walkable = [walkableY](const Vector3 &normal) { return normal.Y >= walkableY; };
+		// Upright along +Y the world is the capsule's own space already.
+		const bool tilted = params.Up != Vector3::YAxis;
+		const CFrame upright = tilted ? scene::UprightOf(params.Up) : CFrame();
 
 		// The support's carry, measured at the feet.
-		const Vector3 feet = frame.Position - Vector3{0.0f, capsule.FeetOffset() + hover, 0.0f};
+		const Vector3 feet = frame.Position - params.Up * (capsule.FeetOffset() + hover);
 		float yawRate = 0.0f;
 		if (params.CarrySupport)
-			result.SupportVelocity = SupportVelocityAt(store, params.GroundEntity, feet, yawRate);
+			result.SupportVelocity = SupportVelocityAt(store, params.GroundEntity, feet, params.Up, yawRate);
 
-		Vector3 travel = (velocity + result.SupportVelocity) * delta;
+		const Vector3 travel = (velocity + result.SupportVelocity) * delta;
 
 		// One gather for the whole move: the travel, a step's lift and the
 		// ground probe beneath, all inside one box.
 		Gathered world;
 		{
 			const ShapeInstance start{
-				CFrame(frame.Position),
+				CFrame(frame.Position) * upright,
 				Vector3{capsule.Radius, capsule.HalfSegment, capsule.Radius},
 				scene::ShapeKind::Capsule
 			};
@@ -619,7 +882,8 @@ namespace engine::physics {
 		}
 
 		// A body that stands asks this again every tick.
-		const bool stands = wasGrounded && result.Complete && velocity.X == 0.0f && velocity.Z == 0.0f &&
+		const Vector3 asked = tilted ? Settled(upright, velocity) : velocity;
+		const bool stands = wasGrounded && result.Complete && asked.X == 0.0f && asked.Z == 0.0f &&
 							result.SupportVelocity == Vector3{} && yawRate == 0.0f;
 		StandingQuestion question;
 		if (stands) {
@@ -642,196 +906,33 @@ namespace engine::physics {
 				 params.MaxSlopeAngle,
 				 params.GroundSnapDistance,
 				 params.Hover,
-				 params.StoodHover},
+				 params.StoodHover,
+				 params.Up.X,
+				 params.Up.Y,
+				 params.Up.Z},
 				std::span<const SolidShape>(world.Shapes).first(world.Count)
 			};
 			if (const std::optional<CharacterMoveResult> kept = FindStandingMove(store, question))
 				return *kept;
 		}
-		for (size_t index = 0; index < world.Count; ++index)
-			world.Bounds[index] = ShapeReach(world.Shapes[index].Shape);
 
-		// A body that is to stand higher than it does is lifted first, as far as
-		// what is over it lets it; the gap is then what there is room for.
-		Vector3 start = frame.Position;
-		if (hover > 0.0f) {
-			const Mover lifting(world, capsule, body);
-			const SweepHit under = lifting.Sweep(start, Vector3{0.0f, -hover, 0.0f}, true);
-			if (under.Hit && hover - under.Distance > 2.0f * GROUND_CONTACT_OFFSET) {
-				const float wanted = hover - under.Distance + GROUND_CONTACT_OFFSET;
-				const SweepHit over = lifting.Sweep(start, Vector3{0.0f, wanted, 0.0f});
-				const float lift = over.Hit ? std::clamp(over.Distance - skin, 0.0f, wanted) : wanted;
-				start.Y += lift;
-				hover = std::clamp(under.Distance + lift - GROUND_CONTACT_OFFSET, 0.0f, hover);
-			}
+		const Going going{capsule, skin, stepHeight, snapDistance, hover, slope, wasGrounded};
+		if (!tilted) {
+			result.Frame.Position =
+				Resolve(store, body, world, frame.Position, velocity, travel, going, result);
+		} else {
+			Gathered turned;
+			Turn(world, frame.Position, upright, turned);
+			const Vector3 way = Settled(upright, travel);
+			const Vector3 moved = Resolve(store, body, turned, {}, asked, way, going, result);
+			result.Frame.Position = frame.Position + upright.VectorToWorldSpace(moved);
+			result.Velocity = upright.VectorToWorldSpace(result.Velocity);
+			result.GroundNormal = upright.VectorToWorldSpace(result.GroundNormal);
+			for (size_t index = 0; index < result.HitCount; ++index)
+				result.Hits[index].Normal = upright.VectorToWorldSpace(result.Hits[index].Normal);
 		}
-
-		// The move itself is of a capsule that reaches over the gap to the ground,
-		// with its middle half the gap lower.
-		const Vector3 sunk{0.0f, hover * 0.5f, 0.0f};
-		const Capsule standing{capsule.Radius, std::max(capsule.HalfSegment + hover * 0.5f, 0.0f)};
-		const Mover mover(world, standing, body);
-		const Vector3 begun = start - sunk;
-		Vector3 position = mover.Depenetrate(begun);
-		Vector3 resolved = velocity;
-		const bool rising = velocity.Y > RISING_SPEED;
-		// The steep faces met, as they are and as walls.
-		Planes faces, walls;
-		// Whether `way` climbs no more than ground that can be stood on.
-		const auto gentle = [&](const Vector3 &way) {
-			return std::abs(way.Y) <= (std::sin(slope) + 1e-4f) * way.Magnitude();
-		};
-
-		for (size_t slide = 0; slide < MAXIMUM_CHARACTER_SLIDES; ++slide) {
-			const float length = travel.Magnitude();
-			if (!(length > MOVE_EPSILON)) break;
-			result.Slides++;
-			const SweepHit hit = mover.Sweep(position, travel);
-			if (!hit.Hit) {
-				position = position + travel;
-				travel = {};
-				break;
-			}
-
-			const Vector3 direction = travel / length;
-			const float open = hit.Distance - skin;
-			// A skin of travel is next to no gap before a face the travel nearly runs
-			// along, so the gap is kept as well.
-			const float into = std::max(-direction.Dot(hit.Normal), SWEEP_TANGENT);
-			const float moved = std::max(0.0f, std::min(open, hit.Distance - GROUND_CONTACT_OFFSET / into));
-			position = position + direction * moved;
-			travel = travel * (1.0f - moved / length);
-			RecordHit(store, result, hit);
-
-			// A steep face met while on the ground is a wall: try to climb it as
-			// a step first, and otherwise slide along it level so the walk does
-			// not ride up it. A walkable contact that stops the capsule dead is
-			// tried as a step too: that is a rounded base resting on a ledge's
-			// edge, which a slide along the contact never gets over.
-			const bool steep = !walkable(hit.Normal);
-			const bool stuck = open <= MOVE_EPSILON;
-			const bool walking = wasGrounded && !rising;
-			if ((steep || stuck) && hit.Normal.Y >= 0.0f && walking) {
-				const Vector3 level = Horizontal(travel);
-				if (stepHeight > 0.0f && level.Magnitude() > MOVE_EPSILON) {
-					const float lift = stepHeight + skin;
-					const SweepHit up = mover.Sweep(position, Vector3{0.0f, lift, 0.0f});
-					const float raised = up.Hit ? std::max(0.0f, up.Distance - skin) : lift;
-					const Vector3 top = position + Vector3{0.0f, raised, 0.0f};
-					const SweepHit ahead = mover.Sweep(top, level);
-					const float forward =
-						ahead.Hit ? std::max(0.0f, ahead.Distance - skin) : level.Magnitude();
-					const Vector3 across = top + level.Unit() * forward;
-					const float drop = raised + skin;
-					const SweepHit down = mover.Sweep(across, Vector3{0.0f, -drop, 0.0f}, true);
-					const float rise = raised - (down.Hit ? down.Distance : drop) + GROUND_CONTACT_OFFSET;
-					const Vector3 landed =
-						across - Vector3{0.0f, std::max(0.0f, down.Distance - GROUND_CONTACT_OFFSET), 0.0f};
-					// A landing no higher than where it started is not a step, and
-					// neither is one whose contact is higher than a step: a rounded
-					// base resting on the edge of a taller ledge sits lower than
-					// the edge, and would ride up it on the next tick.
-					const float feetBefore = position.Y - standing.FeetOffset();
-					const float contact = landed.Y - standing.HalfSegment - down.Normal.Y * capsule.Radius;
-					if (forward > skin && down.Hit && walkable(mover.StoodOn(landed, down.Normal)) &&
-						rise > STEP_TOLERANCE && contact - feetBefore <= stepHeight + STEP_TOLERANCE) {
-						position = landed;
-						travel = {};
-						result.Stepped = true;
-						break;
-					}
-				}
-			}
-
-			// Walkable ground only stops a fall. The climb up a slope is the
-			// travel's, so the velocity a motor reads back does not take off, also
-			// not when a jump runs into the slope. Walking up it keeps its pace.
-			if (!steep) {
-				// Travel that runs along the face is neither let near it nor turned by it,
-				// and would end where it began. A level walk meets the top of a low ledge
-				// so from its rim, where the sweep can stop a little late. A hair higher it
-				// goes over.
-				if (direction.Dot(hit.Normal) > -SWEEP_TANGENT) {
-					const Vector3 off = hit.Normal * GROUND_CONTACT_OFFSET;
-					if (!mover.Sweep(position, off).Hit) position = position + off;
-				}
-				const float before = travel.Magnitude();
-				travel = Clip(travel, hit.Normal);
-				const float after = travel.Magnitude();
-				if (wasGrounded && hit.Normal.Y > 0.0f && after > MOVE_EPSILON)
-					travel = travel * (before / after);
-				travel = (walking ? walls : faces).Along(travel);
-				if (resolved.Y < 0.0f) resolved.Y = 0.0f;
-				continue;
-			}
-
-			// A body this near a face touches it all along its way, and a rounding
-			// error then ends each move where it began.
-			const float gap = (hit.Distance - moved) * into;
-			if (gap < GROUND_CONTACT_OFFSET - SETTLE_TOLERANCE) {
-				const Vector3 off = hit.Normal * (GROUND_CONTACT_OFFSET - gap);
-				if (!mover.Sweep(position, off).Hit) position = position + off;
-			}
-
-			// A steep face is a wall going up and a slide coming down: a push
-			// against it never lifts the body.
-			const Vector3 out = hit.Normal.Y >= 0.0f ? LevelOut(hit.Normal) : hit.Normal;
-			faces.Add(hit.Normal);
-			walls.Add(out);
-			if (!walking) {
-				travel = faces.Along(Clip(travel, out));
-				resolved = faces.Along(Clip(resolved, out));
-				continue;
-			}
-			const Vector3 up = faces.Along(travel);
-			travel = walls.Along(travel);
-			resolved = walls.Along(resolved);
-			// Between two steep faces that meet in a gentle bed, the bed is walked.
-			if (!(travel.Magnitude() > MOVE_EPSILON) && gentle(up)) travel = up;
-		}
-
-		// The ground under the feet: snapped to while walking, never while
-		// rising, and only stood on when walkable.
-		result.GroundNormal = Vector3{0.0f, 1.0f, 0.0f};
-		if (!rising && !(resolved.Y > RISING_SPEED)) {
-			const float reach = skin + (wasGrounded ? snapDistance : skin);
-			const SweepHit ground = mover.Sweep(position, Vector3{0.0f, -reach, 0.0f}, true);
-			const Vector3 rest{position.X, position.Y - ground.Distance, position.Z};
-			const Vector3 stood = ground.Hit ? mover.StoodOn(rest, ground.Normal) : Vector3{};
-			if (ground.Hit && walkable(stood)) {
-				// Settles onto the contact offset from either side, so a capsule
-				// left touching the floor is lifted clear of it again; one already
-				// resting there is not moved at all.
-				const float height = mover.Height(position, ground, ground.Distance);
-				if (std::abs(height - GROUND_CONTACT_OFFSET) > SETTLE_TOLERANCE)
-					position.Y -= height - GROUND_CONTACT_OFFSET;
-				result.Grounded = true;
-				result.GroundNormal = stood;
-				result.GroundEntity = ground.Owner;
-				if (resolved.Y < 0.0f) resolved.Y = 0.0f;
-			} else if (const Rest rest = mover.RestAt(position, HOLD_REACH * skin, walkableY);
-					   rest.Touching) {
-				// Nothing to stand on, but steep faces under it. Where they leave no
-				// way down that is steep itself, as in a ditch, they hold the body:
-				// it can walk along and jump there, and is not stuck falling.
-				result.GroundNormal = rest.Normal;
-				if (gentle(rest.Down)) {
-					position = rest.Position;
-					result.Grounded = true;
-					result.GroundEntity = rest.Owner;
-					if (resolved.Y < 0.0f) resolved.Y = 0.0f;
-				}
-			}
-		}
-
-		result.Velocity = resolved;
-		result.Frame = frame;
-		// A body that did not move keeps its very bytes.
-		position = position == begun ? start : position + sunk;
-		result.Frame.Position = position;
 		if (yawRate != 0.0f && delta > 0.0f)
-			result.Frame = CFrame(position) *
-						   CFrame::FromAxisAngle(Vector3{0.0f, 1.0f, 0.0f}, yawRate * delta) *
+			result.Frame = CFrame(result.Frame.Position) * CFrame::FromAxisAngle(params.Up, yawRate * delta) *
 						   CFrame(Vector3{}, frame.Rotation());
 		if (stands && result.Grounded) KeepStandingMove(store, question, result);
 		return result;

@@ -19,6 +19,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Ragdoll.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 
@@ -277,7 +278,14 @@ namespace engine::physics {
 
 			CFrame from = RootOf(store, bodies.front());
 			from.Position = store.Get<scene::Transform>(bodies.front())->Frame.Position;
-			const std::optional<CFrame> at = FindGetUpFrame(store, root, from, hold->Mask, ignored);
+			const std::optional<CFrame> at = FindGetUpFrame(
+				store,
+				root,
+				from,
+				hold->Mask,
+				ignored,
+				scene::WeightOf(store, scene::WorldGravityOf(store), root, from.Position).Up
+			);
 			if (!at) return false;
 			const Vector3 velocity = WholeVelocity(store, bodies);
 			for (const Entity body : bodies)

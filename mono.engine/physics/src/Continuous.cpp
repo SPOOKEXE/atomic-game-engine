@@ -26,6 +26,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/content/FittedShapes.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/GravityController.hpp>
 #include <engine/spatial/HashGrid.hpp>
 #include <engine/spatial/Query.hpp>
 
@@ -118,10 +119,10 @@ namespace engine::physics {
 			return clock == nullptr ? 0 : std::max(clock->StepInTick - 1, 0);
 		}
 
-		// How much of the tick's gravity the bodies carry ahead of this step.
-		core::Vector3 GravityAhead(const ecs::Store &store, const core::Vector3 &gravity) {
+		// For how much of the tick the bodies carry its gravity ahead of this step.
+		float GravitySecondsAhead(const ecs::Store &store) {
 			const float spent = static_cast<float>(StepsDone(store)) * PhysicsStepSeconds(store);
-			return gravity * std::max(store.Time().Delta - spent, 0.0f);
+			return std::max(store.Time().Delta - spent, 0.0f);
 		}
 
 		// Writes what the continuous islands settled on. A body carries its own
@@ -420,8 +421,9 @@ namespace engine::physics {
 			proxies[body].Bounds =
 				core::AABB{proxies[body].Bounds.Minimum - by, proxies[body].Bounds.Maximum + by};
 		}
-		const scene::Gravity *gravity = chosen ? store.Resource<scene::Gravity>() : nullptr;
-		const core::Vector3 falling = gravity == nullptr ? core::Vector3::Zero : gravity->Acceleration;
+		const scene::WorldGravity pulls = chosen ? scene::WorldGravityOf(store) : scene::WorldGravity{};
+		const bool uneven = pulls.Round() || (chosen && store.Query<const scene::OwnGravity>().Count() != 0);
+		const float secondsAhead = GravitySecondsAhead(store);
 		const SweepTables tables{
 			store,
 			*world,
@@ -434,8 +436,10 @@ namespace engine::physics {
 			dynamicSweep ? &movingIndex : nullptr,
 			delta,
 			rulesPass,
-			GravityAhead(store, falling),
-			falling,
+			pulls.Flat * secondsAhead,
+			pulls.Flat,
+			uneven ? &pulls : nullptr,
+			secondsAhead,
 		};
 		if (dynamicSweep) {
 			ENGINE_PROFILE_CAT("physics.continuous.index", core::ProfileCategory::Physics);

@@ -83,6 +83,7 @@
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/script/Runtime.hpp>
 
@@ -102,7 +103,8 @@ namespace client {
 	struct PredictedStep {
 		engine::game::MoveInput Move;
 		float Seconds = 0.0f;
-		engine::core::Vector3 Gravity;
+		// What pulled it at `Frame`.
+		engine::scene::Weight Weight;
 		engine::core::CFrame Frame;
 		engine::core::Vector3 Linear;
 		engine::core::Vector3 Angular;

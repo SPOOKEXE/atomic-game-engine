@@ -17,6 +17,7 @@
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 
@@ -310,6 +311,7 @@ namespace engine::game {
 			}
 		);
 
+		const scene::WorldGravity pulls = scene::WorldGravityOf(store);
 		auto &drives = store.ResourceMutable<scene::RootMotionDrives>()->Bodies;
 		for (const RigMove &move : moves) {
 			const ecs::Entity body = CharacterBody(store, move.Rig);
@@ -320,8 +322,13 @@ namespace engine::game {
 				const core::CFrame rigWorld = rigPlaced != nullptr ? rigPlaced->Frame : bodyPlaced->Frame;
 				const core::Vector3 world = rigWorld.VectorToWorldSpace(move.Local.Position);
 				scene::RootMotionDrive &drive = drives[body];
-				drive.Linear.X += world.X / delta;
-				drive.Linear.Z += world.Z / delta;
+				if (scene::HasOwnUp(store, pulls, body)) {
+					const core::Vector3 up = bodyPlaced->Frame.UpVector();
+					drive.Linear = drive.Linear + (world - up * world.Dot(up)) * (1.0f / delta);
+				} else {
+					drive.Linear.X += world.X / delta;
+					drive.Linear.Z += world.Z / delta;
+				}
 				drive.YawRadiansPerSecond += scene::RootMotionYaw(move.Local) / delta;
 				continue;
 			}

@@ -12,6 +12,8 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 
+#include <cstddef>
+
 namespace engine::ecs {
 	class Store;
 }
@@ -41,6 +43,12 @@ namespace engine::physics {
 	// bodies it slept with wake when the next step begins, as they do for every
 	// operation below that says it wakes.
 	bool SetSleeping(ecs::Store &store, ecs::Entity body, bool sleeping);
+
+	// Wakes every sleeping body whose own pull is no longer the one it fell asleep under:
+	// its `GravityController` was made, turned, moved or taken away. Before gravity.
+	//
+	// @return How many it woke.
+	size_t WakeTurnedGravity(ecs::Store &store);
 
 	// Sets a simulated body's linear velocity and wakes it. Static bodies and
 	// non-finite values are refused. On the root of a standing character the part

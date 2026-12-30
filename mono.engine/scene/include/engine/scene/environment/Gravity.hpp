@@ -54,6 +54,8 @@ namespace engine::scene {
 		core::Vector3 Pull;
 		// Of length one: the way its feet point away from, also where nothing pulls.
 		core::Vector3 Up = core::Vector3::YAxis;
+
+		bool operator==(const Weight &) const = default;
 	};
 
 	// All that pulls in one world: its `Gravity`, or its round bodies.
@@ -82,7 +84,7 @@ namespace engine::scene {
 	};
 
 	// Nothing pulls in a world with neither a `Gravity` nor a round body.
-	WorldGravity WorldGravityOf(ecs::Store &store);
+	WorldGravity WorldGravityOf(const ecs::Store &store);
 
 	// What pulls `body` at `local`: its `GravityController`, or the world.
 	//
@@ -91,6 +93,25 @@ namespace engine::scene {
 	// @param local Relative to the world's origin. A prediction asks for where it is going.
 	Weight WeightOf(
 		const ecs::Store &store, const WorldGravity &world, ecs::Entity body, const core::Vector3 &local
+	);
+
+	// Whether the up of `body` is its own to follow: on a round body, and under a
+	// `GravityController` or just let go by one. Everything else stands along +Y.
+	bool HasOwnUp(const ecs::Store &store, const WorldGravity &world, ecs::Entity body);
+
+	// An acceleration that was authored for ground that is level along +Y, such as the
+	// `Gravity` of a cloth, turned to the up of a place.
+	//
+	// @param near  What it hangs on. That or the nearest thing above it under a
+	//              `GravityController` has its up from there.
+	// @param local Relative to the world's origin.
+	// @return `authored` itself, to the bit, where up is +Y.
+	core::Vector3 TurnedGravity(
+		const ecs::Store &store,
+		const WorldGravity &world,
+		ecs::Entity near,
+		const core::Vector3 &local,
+		const core::Vector3 &authored
 	);
 
 	// The moving bodies physics leaves out of the tick under way.

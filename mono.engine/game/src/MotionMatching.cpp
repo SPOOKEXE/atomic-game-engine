@@ -16,6 +16,8 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/MotionMatching.hpp>
+#include <engine/scene/characters/Upright.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 
@@ -88,12 +90,21 @@ namespace engine::game {
 				const scene::Transform *placed = store.Get<scene::Transform>(body);
 				if (placed == nullptr) return false;
 				out.Root = placed->Frame;
-				out.Velocity = Level(humanoid->MoveDirection) * humanoid->WalkSpeed;
+				// All of it is said as if its own up were +Y, as its controller is told.
+				const bool own = scene::HasOwnUp(store, scene::WorldGravityOf(store), body);
+				const CFrame upright = own ? scene::UprightOf(placed->Frame.UpVector()) : CFrame();
+				const auto level = [&](const Vector3 &way) {
+					return Level(own ? scene::IntoUpright(upright, way) : way);
+				};
+				if (own)
+					out.Root =
+						CFrame(placed->Frame.Position) * (upright.Inverse() * placed->Frame.RotationOnly());
+				out.Velocity = level(humanoid->MoveDirection) * humanoid->WalkSpeed;
 				const scene::CharacterIntent *intent = store.Get<scene::CharacterIntent>(character->Humanoid);
-				if (intent != nullptr) out.Facing = Level(intent->FacingDirection);
+				if (intent != nullptr) out.Facing = level(intent->FacingDirection);
 				if (out.Facing.Magnitude() < 1e-3f && humanoid->AutoRotate) out.Facing = out.Velocity;
 				if (const scene::Motion *motion = store.Get<scene::Motion>(body))
-					out.RealSpeed = Level(motion->Linear).Magnitude();
+					out.RealSpeed = level(motion->Linear).Magnitude();
 				return true;
 			}
 			return false;

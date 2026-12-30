@@ -56,7 +56,7 @@ namespace engine::scene {
 		}
 	}
 
-	WorldGravity WorldGravityOf(ecs::Store &store) {
+	WorldGravity WorldGravityOf(const ecs::Store &store) {
 		const Gravity *gravity = store.Resource<Gravity>();
 		return {gravity == nullptr ? core::Vector3{} : gravity->Acceleration, LocalPlanetsOf(store)};
 	}

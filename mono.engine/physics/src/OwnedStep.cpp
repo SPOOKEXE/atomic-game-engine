@@ -8,6 +8,7 @@
 #include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/GravityController.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 #include <engine/scene/vehicles/Vehicles.hpp>
 
@@ -158,14 +159,17 @@ namespace engine::physics {
 		// Gives the dynamic bodies of `owned` one tick of the world's gravity, as
 		// `scene.gravity` does on the server.
 		void Fall(ecs::Store &store, const std::vector<Entity> &owned) {
-			const scene::Gravity *gravity = store.Resource<scene::Gravity>();
-			if (gravity == nullptr) return;
-			const core::Vector3 gained = gravity->Acceleration * store.Time().Delta;
+			scene::SyncGravityControllers(store);
+			const scene::WorldGravity world = scene::WorldGravityOf(store);
 			for (const Entity part : owned) {
 				const scene::RigidBody *body = store.Get<scene::RigidBody>(part);
+				const scene::Transform *placed = store.Get<scene::Transform>(part);
 				scene::Motion *motion = store.GetMutable<scene::Motion>(part);
-				if (body != nullptr && motion != nullptr && body->Kind == scene::BodyKind::Dynamic)
-					motion->Linear = motion->Linear + gained;
+				if (body != nullptr && placed != nullptr && motion != nullptr &&
+					body->Kind == scene::BodyKind::Dynamic)
+					motion->Linear =
+						motion->Linear +
+						scene::WeightOf(store, world, part, placed->Frame.Position).Pull * store.Time().Delta;
 			}
 		}
 

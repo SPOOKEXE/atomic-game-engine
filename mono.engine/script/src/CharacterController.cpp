@@ -21,7 +21,9 @@
 #include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/RootMotion.hpp>
+#include <engine/scene/characters/Upright.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/GravityController.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/script/CharacterController.hpp>
@@ -33,6 +35,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -55,6 +58,11 @@ namespace engine::script {
 		// looks down -Z.
 		float YawOf(const Vector3 &direction) {
 			return std::atan2(-direction.X, -direction.Z);
+		}
+
+		// `frame` as a module sees it on a body that stands along `upright`.
+		CFrame AsLevel(const CFrame &frame, const CFrame &upright) {
+			return CFrame(frame.Position) * (upright.Inverse() * frame.RotationOnly());
 		}
 
 		// `frame` turned to face `facing` about +Y, position kept.
@@ -82,8 +90,6 @@ namespace engine::script {
 			frame.Intent = scene::CommandOf(store, humanoid);
 			if (const scene::CharacterState *state = store.Get<scene::CharacterState>(humanoid))
 				frame.State = *state;
-			if (const scene::Gravity *gravity = store.Resource<scene::Gravity>())
-				frame.Gravity = gravity->Acceleration;
 			if (const scene::RootMotionDrives *drives = store.Resource<scene::RootMotionDrives>()) {
 				if (const auto drive = drives->Bodies.find(root); drive != drives->Bodies.end()) {
 					frame.RootMotion = drive->second.Linear;
@@ -91,6 +97,26 @@ namespace engine::script {
 				}
 			}
 			return true;
+		}
+
+		// Takes what pulls the character where it is, and turns it on towards standing
+		// that way. The way it stands is what the whole step counts as up.
+		void Stand(ecs::Store &store, const scene::WorldGravity &world, CharacterStepFrame &frame) {
+			const scene::Weight weight = scene::WeightOf(store, world, frame.Root, frame.Frame.Position);
+			frame.OwnUp = scene::HasOwnUp(store, world, frame.Root);
+			// A world that says nothing of gravity still pulls its characters.
+			if (frame.OwnUp || store.HasResource<scene::Gravity>()) frame.Gravity = weight.Pull;
+			if (!frame.OwnUp) return;
+			// One that was never stepped has just been put there, and stands at once.
+			const float most =
+				store.Has<scene::CharacterRoot>(frame.Root)
+					? scene::UprightingStep(scene::TiltFrom(frame.Frame, weight.Up), frame.DeltaTime)
+					: std::numeric_limits<float>::infinity();
+			frame.Frame = scene::Uprighted(frame.Frame, weight.Up, most);
+			frame.Up = frame.Frame.UpVector();
+			frame.Upright = scene::UprightOf(frame.Up);
+			// Nothing under it is written as +Y by whoever let it go.
+			if (!frame.Grounded && frame.GroundNormal == Vector3::YAxis) frame.GroundNormal = frame.Up;
 		}
 
 		// `ExternalVelocity` after `seconds` of decay. A body in the air has
@@ -106,7 +132,10 @@ namespace engine::script {
 		// The pose `frame` ends the step at: the last move's, turned to the
 		// staged facing.
 		CFrame EndPose(const CharacterStepFrame &frame) {
-			return frame.StagedFacing ? Facing(frame.Frame, *frame.StagedFacing) : frame.Frame;
+			if (!frame.StagedFacing) return frame.Frame;
+			if (!frame.OwnUp) return Facing(frame.Frame, *frame.StagedFacing);
+			const CFrame turned = frame.Upright * Facing(CFrame(), *frame.StagedFacing);
+			return CFrame(frame.Frame.Position) * turned;
 		}
 
 		// The yaw rate that turned `from` into `to` over `seconds`, in (-pi, pi]
@@ -120,6 +149,12 @@ namespace engine::script {
 			while (turn <= -PI)
 				turn += 2.0f * PI;
 			return turn / seconds;
+		}
+
+		// The spin the step gave it: about its own up, and not what righted it.
+		Vector3 SpinOf(const CharacterStepFrame &frame, const CFrame &from, const CFrame &to, float seconds) {
+			if (!frame.OwnUp) return Vector3{0.0f, YawRate(from, to, seconds), 0.0f};
+			return frame.Up * YawRate(AsLevel(from, frame.Upright), AsLevel(to, frame.Upright), seconds);
 		}
 
 		// Keeps `scene::ClimbingAffordance` on `root` matching the surface the
@@ -218,6 +253,14 @@ namespace engine::script {
 			return true;
 		}
 
+		// Turns the pose and the velocity of a character that stands its own way into how
+		// its module is told them.
+		void TellLevel(CharacterAnimateFrame &frame) {
+			const CFrame upright = scene::UprightOf(frame.Frame->UpVector());
+			frame.Frame = AsLevel(*frame.Frame, upright);
+			frame.Velocity = scene::IntoUpright(upright, frame.Velocity);
+		}
+
 		size_t HandedRequests(const CharacterStepFrame &frame) {
 			return frame.State.RequestCount;
 		}
@@ -225,6 +268,11 @@ namespace engine::script {
 		// The step a character takes with no `Step` bound: level velocity
 		// dropped, gravity kept, no state change.
 		void Fall(CharacterStepFrame &frame) {
+			if (frame.OwnUp) {
+				const float up = frame.Grounded ? 0.0f : frame.Velocity.Dot(frame.Up);
+				(void)frame.Move(frame.Up * up + frame.Gravity * frame.DeltaTime);
+				return;
+			}
 			const float rising = frame.Grounded ? 0.0f : frame.Velocity.Y;
 			(void)frame.Move(Vector3{0.0f, rising, 0.0f} + frame.Gravity * frame.DeltaTime);
 		}
@@ -240,6 +288,7 @@ namespace engine::script {
 		params.GroundEntity = Grounded ? GroundEntity : ecs::NULL_ENTITY;
 		// The support carries the body once a step, on its first move.
 		params.CarrySupport = Moves == 0;
+		params.Up = Up;
 		Last = physics::MoveCharacter(*World, Root, *Collider, Frame, velocity, DeltaTime, params);
 		LastRequested = velocity;
 		Tuning.StoodHipHeight = Tuning.HipHeight;
@@ -261,6 +310,18 @@ namespace engine::script {
 		if (!(level.Magnitude() > DIRECTION_EPSILON) || !std::isfinite(level.X) || !std::isfinite(level.Z))
 			return;
 		StagedFacing = level.Unit();
+	}
+
+	Vector3 CharacterStepFrame::Told(const Vector3 &world) const {
+		return OwnUp ? scene::IntoUpright(Upright, world) : world;
+	}
+
+	Vector3 CharacterStepFrame::Meant(const Vector3 &told) const {
+		return OwnUp ? Upright.VectorToWorldSpace(told) : told;
+	}
+
+	CFrame CharacterStepFrame::ToldFrame() const {
+		return OwnUp ? AsLevel(Frame, Upright) : Frame;
 	}
 
 	CharacterControllerBinding::CharacterControllerBinding(Runtime &runtime) : Owner(runtime) {}
@@ -466,6 +527,7 @@ namespace engine::script {
 				fidelity->LastStepTick = tick;
 
 		const float fixed = static_cast<float>(store.Time().Delta);
+		const scene::WorldGravity pulls = scene::WorldGravityOf(store);
 		size_t stepped = 0;
 		uint32_t stalest = 0;
 		const auto step = [&](const Due &character) {
@@ -475,6 +537,7 @@ namespace engine::script {
 			frame.DeltaTime = delta;
 			frame.Tier = character.Tier;
 			frame.ExternalVelocity = Decayed(frame.Tuning, delta);
+			Stand(store, pulls, frame);
 			const CFrame before = frame.Frame;
 			// A dormant character only falls and lands.
 			if (bound && character.Tier != scene::SimulationTier::Dormant) {
@@ -494,7 +557,7 @@ namespace engine::script {
 			const CFrame ended = EndPose(frame);
 			if (scene::Transform *placed = store.GetMutable<scene::Transform>(character.Root))
 				placed->Frame = ended;
-			const scene::Motion motion{frame.Velocity, Vector3{0.0f, YawRate(before, ended, delta), 0.0f}};
+			const scene::Motion motion{frame.Velocity, SpinOf(frame, before, ended, delta)};
 			if (scene::Motion *current = store.GetMutable<scene::Motion>(character.Root))
 				*current = motion;
 			else
@@ -510,7 +573,8 @@ namespace engine::script {
 				0)
 				store.Set(character.Humanoid, committed);
 
-			const Vector3 level{frame.Velocity.X, 0.0f, frame.Velocity.Z};
+			const Vector3 told = frame.Told(frame.Velocity);
+			const Vector3 level{told.X, 0.0f, told.Z};
 			scene::CommitCharacterState(
 				store, character.Humanoid, frame.StagedState, delta, HandedRequests(frame), level.Magnitude()
 			);
@@ -556,6 +620,7 @@ namespace engine::script {
 		std::vector<CharacterAnimateFrame> frames;
 		const float fixed = static_cast<float>(store.Time().Delta);
 		const uint64_t tick = store.Time().Tick;
+		const scene::WorldGravity pulls = scene::WorldGravityOf(store);
 		const ecs::ClassId animatorClass = scene::AnimatorClass();
 		// Only characters in Workspace animate, as Roblox runs `Animate` only
 		// there; a template rig in storage costs nothing. Nor does one that rests.
@@ -584,6 +649,7 @@ namespace engine::script {
 					frame.Velocity = motion->Linear;
 				if (const scene::Transform *placed = store.Get<scene::Transform>(root))
 					frame.Frame = placed->Frame;
+				if (frame.Frame && scene::HasOwnUp(store, pulls, root)) TellLevel(frame);
 				if (const scene::CharacterState *state = store.Get<scene::CharacterState>(row)) {
 					frame.State = state->Name;
 					frame.StateElapsed = state->Elapsed;
@@ -712,8 +778,9 @@ namespace engine::script {
 		frame.DeltaTime = seconds;
 		frame.Predicting = true;
 		frame.ExternalVelocity = Decayed(character.Humanoid, seconds);
-		if (const scene::Gravity *gravity = store.Resource<scene::Gravity>())
-			frame.Gravity = gravity->Acceleration;
+		// Nobody steps a replica, so its marks are brought up to date here.
+		scene::SyncGravityControllers(store);
+		Stand(store, scene::WorldGravityOf(store), frame);
 		const CFrame before = frame.Frame;
 		if (bound) {
 			if (!binding.Step(frame)) return false;
@@ -724,7 +791,7 @@ namespace engine::script {
 		const CFrame ended = EndPose(frame);
 		character.Frame = ended;
 		character.Velocity = frame.Velocity;
-		character.Angular = Vector3{0.0f, YawRate(before, ended, seconds), 0.0f};
+		character.Angular = SpinOf(frame, before, ended, seconds);
 		character.Humanoid.StoodHipHeight = frame.Tuning.StoodHipHeight;
 		character.Humanoid.Grounded = frame.Grounded;
 		character.Humanoid.GroundNormal = frame.GroundNormal;
@@ -754,6 +821,10 @@ namespace engine::script {
 		frame.StateElapsed = character.State.Elapsed;
 		frame.Frame = character.Frame;
 		frame.Velocity = character.Velocity;
+		if (const scene::Humanoid *row = store.Get<scene::Humanoid>(humanoid)) {
+			const ecs::Entity root = row->RootPart == ecs::NULL_ENTITY ? humanoid : row->RootPart;
+			if (scene::HasOwnUp(store, scene::WorldGravityOf(store), root)) TellLevel(frame);
+		}
 		frame.Grounded = character.Humanoid.Grounded;
 		frame.Predicting = true;
 		frame.DeltaTime = std::isfinite(seconds) ? std::max(seconds, 0.0f) : 0.0f;

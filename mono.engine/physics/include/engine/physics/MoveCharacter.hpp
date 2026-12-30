@@ -1,7 +1,7 @@
 #pragma once
 
 // The one movement primitive a character has: an upright capsule swept through
-// the world's colliders.
+// the world's colliders. Upright is along `CharacterMoveParams::Up`.
 //
 // **Mechanism, never policy.** `MoveCharacter` is handed a velocity and a time
 // and answers where the capsule ends up: it slides along what it meets, steps
@@ -84,6 +84,11 @@ namespace engine::physics {
 		// Whether the support's carry is added. A step that moves twice rides
 		// the support on its first move only.
 		bool CarrySupport = true;
+
+		// Which way the capsule stands, unit length. Every height, slope and step
+		// of the move is measured along it, so a wall is a floor to a capsule
+		// whose up points out of it.
+		core::Vector3 Up{0.0f, 1.0f, 0.0f};
 	};
 
 	// One surface a move ran into.
@@ -112,7 +117,7 @@ namespace engine::physics {
 		core::Vector3 SupportVelocity;
 
 		// The ground under the feet at the end of the move. In the air it is the
-		// steep face the capsule slides down, or straight up when it touches none.
+		// steep face the capsule slides down, or the move's `Up` when it touches none.
 		core::Vector3 GroundNormal{0.0f, 1.0f, 0.0f};
 
 		// The ground's entity, or null when airborne.

@@ -18,6 +18,12 @@
 --                      AutoRotate, StepHeight, MaxSlopeAngle,
 --                      GroundSnapDistance, HipHeight, Health, MaxHealth
 --   DeltaTime, Predicting, Tier, Gravity, RootMotion, RootMotionYaw
+--   Upright            turns a direction of ctx into the world's
+-- Every direction and velocity in ctx, and every one given to its methods, has
+-- +Y as the character's own up. On a planet, or on a wall under a
+-- GravityController, the engine turns them, so a Step that treats Y as height
+-- works everywhere. To cast a ray, use ctx.CFrame.Position (the true place) and
+-- ctx.Upright:VectorToWorldSpace(direction).
 --   ctx:Move(velocity) -> hits   ctx:SetState(name)   ctx:Face(direction)
 -- Step must be a pure function of ctx: it is replayed for prediction.
 local Motor = require(script.Motor)

@@ -51,11 +51,12 @@ namespace engine::physics {
 		}
 	}
 
-	std::optional<CFrame> FindPlatformStandEnd(const ecs::Store &store, Entity root, const CFrame &from) {
+	std::optional<CFrame> FindPlatformStandEnd(ecs::Store &store, Entity root, const CFrame &from) {
 		const auto *collider = store.Get<scene::Collider>(root);
 		if (collider == nullptr) return std::nullopt;
 		const std::array<Entity, 1> self{root};
-		return FindGetUpFrame(store, root, from, collider->Mask, self);
+		const Vector3 up = scene::WeightOf(store, scene::WorldGravityOf(store), root, from.Position).Up;
+		return FindGetUpFrame(store, root, from, collider->Mask, self, up);
 	}
 
 	size_t StepPlatformStands(ecs::Store &store) {
@@ -133,8 +134,8 @@ namespace engine::physics {
 		const bool stepped = store.Has<scene::CharacterRoot>(root);
 
 		Vector3 falling = linear;
-		if (const auto *gravity = store.Resource<scene::Gravity>())
-			falling = falling + gravity->Acceleration * store.Time().Delta;
+		falling = falling + scene::WeightOf(store, scene::WorldGravityOf(store), root, frame.Position).Pull *
+								store.Time().Delta;
 		store.GetMutable<scene::Transform>(root)->Frame = frame;
 		if (body.Kind != scene::BodyKind::Dynamic)
 			store.GetMutable<scene::RigidBody>(root)->Kind = scene::BodyKind::Dynamic;

@@ -539,9 +539,13 @@ namespace engine::physics {
 
 				// The impact happens at the speed the bodies have by now, so the
 				// gravity still to come is set aside and given back after it.
-				const Vector3 ahead = Tables.GravityLeft(now);
-				ImpactSide firstSide = SideOf(first, ahead);
-				ImpactSide secondSide = second != nullptr ? SideOf(*second, ahead) : ImpactSide{};
+				const auto left = [&](const Actor &actor) {
+					return Tables.GravityLeft(actor.Root, actor.Frame.Position, now);
+				};
+				const Vector3 firstAhead = left(first);
+				const Vector3 secondAhead = second != nullptr ? left(*second) : Vector3{};
+				ImpactSide firstSide = SideOf(first, firstAhead);
+				ImpactSide secondSide = second != nullptr ? SideOf(*second, secondAhead) : ImpactSide{};
 				const Vector3 point = Middle(contacts);
 				const Vector3 speed = secondSide.At(point) - firstSide.At(point);
 				const auto [pressed, rubbed] = SolveImpact(firstSide, secondSide, contacts, normal, response);
@@ -561,9 +565,9 @@ namespace engine::physics {
 				contact.MaterialB = (ordered ? secondSurface : firstSurface).Material;
 				Result.Contacts.push_back(contact);
 
-				const bool firstMoved = Deflect(first, firstSide, normal, ahead, now);
+				const bool firstMoved = Deflect(first, firstSide, normal, firstAhead, now);
 				const bool secondMoved =
-					second != nullptr && Deflect(*second, secondSide, normal, ahead, now);
+					second != nullptr && Deflect(*second, secondSide, normal, secondAhead, now);
 				if (firstMoved && !Search(firstIndex, now, NO_ACTOR)) return false;
 				return !secondMoved || Search(secondIndex, now, firstMoved ? firstIndex : NO_ACTOR);
 			}

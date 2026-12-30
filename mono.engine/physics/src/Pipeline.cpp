@@ -473,6 +473,17 @@ namespace engine::physics {
 		});
 		scheduler.SetCategory("physics.editable-mesh", core::ProfileCategory::Physics);
 
+		// After the marks are known and before anything is weighed by them.
+		scheduler.Add(
+			"physics.turned-gravity",
+			ecs::Phase::PreSimulation,
+			[](ecs::Store &store) {
+				if (!store.AdoptOnly() && !IsPhysicsPaused(store)) (void)WakeTurnedGravity(store);
+			},
+			ecs::SystemOrder{{}, {}, {"scene.gravity"}, {"scene.gravity-controllers"}}
+		);
+		scheduler.SetCategory("physics.turned-gravity", core::ProfileCategory::Physics);
+
 		// One system per phase rather than one per step. `SyncBroadphase`
 		// reading what integration and the rigid assemblies wrote is a tight dependency, so
 		// this pipeline remains one indivisible scheduled operation. Each step opens its own

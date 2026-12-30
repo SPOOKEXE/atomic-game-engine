@@ -459,11 +459,6 @@ namespace client {
 			prediction.Confirmed = confirmed;
 		}
 
-		engine::core::Vector3 GravityOf(const Store &store) {
-			const auto *gravity = store.Resource<engine::scene::Gravity>();
-			return gravity != nullptr ? gravity->Acceleration : engine::core::Vector3{};
-		}
-
 		// Keeps what the prediction is before it takes a step, for `ConfirmsPrediction`.
 		void NoteStep(
 			const Store &store,
@@ -476,7 +471,9 @@ namespace client {
 			trail.push_back(
 				{move,
 				 seconds,
-				 GravityOf(store),
+				 engine::scene::WeightOf(
+					 store, engine::scene::WorldGravityOf(store), prediction.Root, prediction.Frame.Position
+				 ),
 				 prediction.Frame,
 				 prediction.Linear,
 				 prediction.Angular,
@@ -608,9 +605,12 @@ namespace client {
 				store.Has<engine::scene::WormholeRiding>(rig.Root) || RestingThere(store, rig))
 				return false;
 			const auto taken = std::span(trail).last(pending.size());
-			const auto gravity = GravityOf(store);
+			const engine::scene::WorldGravity world = engine::scene::WorldGravityOf(store);
 			for (size_t at = 0; at < pending.size(); ++at)
-				if (!SameStep(taken[at], pending[at]) || taken[at].Gravity != gravity) return false;
+				if (!SameStep(taken[at], pending[at]) ||
+					taken[at].Weight !=
+						engine::scene::WeightOf(store, world, rig.Root, taken[at].Frame.Position))
+					return false;
 			const auto *motion = store.Get<engine::scene::Motion>(rig.Root);
 			const auto *state = store.Get<engine::scene::CharacterState>(rig.Humanoid);
 			return Confirms(

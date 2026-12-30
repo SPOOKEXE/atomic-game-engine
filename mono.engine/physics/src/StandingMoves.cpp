@@ -72,7 +72,7 @@ namespace engine::physics {
 		struct HeldMove {
 			bool Used = false;
 			uint64_t Body = 0;
-			std::array<float, 18> Numbers{};
+			std::array<float, 21> Numbers{};
 			std::vector<HeldShape> Shapes;
 			CharacterMoveResult Answer;
 

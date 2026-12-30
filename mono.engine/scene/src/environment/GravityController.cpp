@@ -9,7 +9,9 @@
 #include <engine/scene/Constraints.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Upright.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/GravityController.hpp>
 
@@ -144,8 +146,13 @@ namespace engine::scene {
 		if (marked != 0)
 			store.Each<const OwnGravity>([&](Entity part, const OwnGravity &own) {
 				if (own.Controller == ecs::NULL_ENTITY) {
-					// One asleep keeps its mark until it has been woken for the change.
-					if (store.Has<Motion>(part) || !store.Has<Simulated>(part)) gone.push_back(part);
+					// One asleep keeps its mark until it has been woken for the change, and
+					// a character until it is back on its feet.
+					const Transform *placed = store.Get<Transform>(part);
+					const bool leans = placed != nullptr && store.Has<CharacterRoot>(part) &&
+									   placed->Frame.UpVector() != Vector3::YAxis;
+					if ((store.Has<Motion>(part) && !leans) || !store.Has<Simulated>(part))
+						gone.push_back(part);
 				} else if (!same && !wanted.contains(part.Id)) {
 					freed.push_back(part);
 				}
@@ -189,6 +196,24 @@ namespace engine::scene {
 			return {world.At(local), world.UpAt(local)};
 		down = down.Unit();
 		return {down * controller->Strength, -down};
+	}
+
+	bool HasOwnUp(const ecs::Store &store, const WorldGravity &world, ecs::Entity body) {
+		return world.Round() || store.Has<OwnGravity>(body);
+	}
+
+	Vector3 TurnedGravity(
+		const ecs::Store &store,
+		const WorldGravity &world,
+		Entity near,
+		const Vector3 &local,
+		const Vector3 &authored
+	) {
+		Entity owner = near;
+		while (owner != ecs::NULL_ENTITY && !store.Has<OwnGravity>(owner))
+			owner = store.ParentOf(owner);
+		if (!world.Round() && owner == ecs::NULL_ENTITY) return authored;
+		return UprightOf(WeightOf(store, world, owner, local).Up).VectorToWorldSpace(authored);
 	}
 
 	void RegisterGravityControllerComponents() {
