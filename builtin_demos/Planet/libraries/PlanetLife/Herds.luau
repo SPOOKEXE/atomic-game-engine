@@ -65,6 +65,9 @@ export type Herd = {
 	Wake: number,
 	Far: number,
 	Checked: number,
+	-- How many of it are drawn, and the seconds since it last moved.
+	Shown: number,
+	Owed: number,
 	-- Where the plane's middle is in the frame of the points, and how it is turned there.
 	OX: number, OY: number, OZ: number, Cos: number, Sin: number,
 }
@@ -552,7 +555,7 @@ function Herds.New(home: Cells.Home, land: Land.Land): Herd?
 		Home = home, Species = species, Land = land, Members = {}, Stops = {}, Straight = {}, Trunks = {},
 		Steepest = math.tan(math.rad(species.Slope or 22)), Wade = species.Wade or 0,
 		Every = (species.Stay or 70) + (if species.Way == "Flock" then 25 else species.Roam * 2 / (species.Speed[1] * 0.8)),
-		Ring = species.Roam, Wake = 0, Far = 0, Checked = 0,
+		Ring = species.Roam, Wake = 0, Far = 0, Checked = 0, Shown = 0, Owed = 0,
 		OX = 0, OY = 0, OZ = 0, Cos = 1, Sin = 0,
 	}
 	if species.Way == "Swim" then

@@ -58,7 +58,7 @@ export type Species = {
 	Name: string,
 	Rig: Rig,
 	Way: Way,
-	-- Groups on a square kilometre where the biome is whole. About half a square kilometre is in reach.
+	-- Groups on a square kilometre where the biome is whole. Reach 400 m holds half a square kilometre, 60 m a hundredth.
 	PerKm2: number,
 	-- How many there are in a group.
 	Count: Range,
@@ -93,8 +93,8 @@ export type Species = {
 	Air: { Height: Range, Speed: number, Beat: number, Wedge: boolean?, Neck: number? }?,
 	-- For what swims: metres under the surface, and how much deeper than that the water has to be. `Breath` is
 	-- how many seconds lie between two times that it comes up, or nil. `Fresh` keeps it out of the sea, and `Salt` out of
-	-- lakes and rivers.
-	Water: { Depth: Range, Under: number, Breath: number?, Fresh: boolean?, Salt: boolean? }?,
+	-- lakes and rivers. `Warm` is the coldest and the warmest climate it lives in, in degrees Celsius.
+	Water: { Depth: Range, Under: number, Breath: number?, Fresh: boolean?, Salt: boolean?, Warm: Range? }?,
 	Variants: { Variant }?,
 	Coat: Coat,
 	-- Builds the body with the tools of `Body`. `level` is 1 near by, 2 and 3 far off. Leave small things out there.
@@ -148,7 +148,9 @@ function Kinds.Faults(one: Species): { string }
 	want(#one.Name > 2, "it needs a Name")
 	range("Count", one.Count, 1)
 	range("Size", one.Size, 0.01)
-	want(one.PerKm2 > 0 and one.PerKm2 <= 60, "PerKm2 is over 0 and at most 60")
+	want(one.PerKm2 > 0 and one.PerKm2 <= 300, "PerKm2 is over 0 and at most 300")
+	local met = one.PerKm2 * (one.Count[1] + one.Count[2]) / 2 * math.pi * (one.Reach / 1000) ^ 2
+	want(met <= 70, `{math.floor(met)} of them would be in reach at once, and 70 is the most: lower PerKm2, Count or Reach`)
 	want(#one.Speed == 3 and #one.Stride == 3, "Speed and Stride have three numbers: walk, trot, run")
 	for index = 1, math.min(#one.Speed, #one.Stride) do
 		want(one.Speed[index] > 0 and one.Stride[index] > 0, "Speed and Stride are over 0")

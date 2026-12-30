@@ -64,7 +64,7 @@ function Cells.Homes(
 		for _, one in species[biome] or {} do
 			local own = hashes[one]
 			-- Whole groups by the area, and one more by chance for what is left over.
-			local groups = math.min(math.floor(one.PerKm2 * area * share + Chance(cell, own, 1)), 8)
+			local groups = math.min(math.floor(one.PerKm2 * area * share + Chance(cell, own, 1)), 40)
 			for index = 1, groups do
 				local mine = bit32.bxor(math.floor(Chance(cell, own, index * 7 + 2) * 4294967296), own)
 				table.insert(homes, {

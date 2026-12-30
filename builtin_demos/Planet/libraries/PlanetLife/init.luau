@@ -33,7 +33,7 @@ local MESHES, MOST = 32, 200
 -- Over this many metres above the ground nothing lives.
 local CEILING = 3000
 -- Probes of the ground in one frame before no more groups are laid out.
-local PROBES = 40
+local PROBES = 20
 -- Metres to the eye within which each animal feels the ground under itself.
 local NEAR = 45
 
@@ -185,6 +185,8 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 	-- The way from the planet's middle to it, in full numbers.
 	local ax, ay, az = 0, 1, 0
 	local scannedX, scannedZ = math.huge, math.huge
+	-- Where the eye was when all groups in its reach were last laid out.
+	local laidX, laidZ = math.huge, math.huge
 
 	local function wayOf(lat: number, lon: number): (number, number, number)
 		local a, b = math.rad(lat), math.rad(lon)
@@ -404,6 +406,7 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 	-- The cells in reach of a place, those that are new filled with their groups' homes.
 	local function scan(eyeX: number, eyeZ: number, eye: Vector3)
 		scannedX, scannedZ = eyeX, eyeZ
+		laidX = math.huge
 		local lat, lon = degreesAt(eye)
 		local seen: { [number]: boolean } = {}
 		Cells.Around(radius, lat, lon, reach, function(row: number, column: number)
@@ -490,6 +493,9 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 
 	-- Lays out the groups that came into reach, until the frame has probed the ground enough.
 	local function layOut(eyeX: number, eyeZ: number, limit: number)
+		if (eyeX - laidX) ^ 2 + (eyeZ - laidZ) ^ 2 < 15 * 15 then
+			return
+		end
 		for _, cell in cells do
 			for index, home in cell.Homes do
 				if cell.Herds[index] ~= nil then
@@ -514,6 +520,7 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 				end
 			end
 		end
+		laidX, laidZ = eyeX, eyeZ
 	end
 
 	local function hideAll()
@@ -543,6 +550,11 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 		one.PY += on
 	end
 
+	local ticks, sorted = 0, 0
+	local function nearer(a: Herds.Herd, b: Herds.Herd): boolean
+		return a.Far < b.Far
+	end
+
 	local function step(clock: number, delta: number, eye: Vector3, limit: number)
 		Land.Probes = 0
 		if planet:GetClimateAt(eye) == nil then
@@ -564,14 +576,16 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 		layOut(eyeX, eyeZ, limit)
 		buildOne()
 
-		-- Nearest groups first, so that those past the most there may be are the furthest.
+		ticks += 1
 		for _, herd in herds do
 			local dx, dy, dz = eyeX - herd.OX, eyeY - herd.OY, eyeZ - herd.OZ
 			herd.Far = math.sqrt(dx * dx + dy * dy + dz * dz)
 		end
-		table.sort(herds, function(a: Herds.Herd, b: Herds.Herd): boolean
-			return a.Far < b.Far
-		end)
+		if ticks % 16 == 0 or delta == 0 or #herds ~= sorted then
+			-- Nearest groups first, so that those past the most there may be are the furthest.
+			table.sort(herds, nearer)
+			sorted = #herds
+		end
 		local count, groups = 0, 0
 		for _, herd in herds do
 			local species = herd.Species
@@ -580,8 +594,20 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 			land.Middle = middle + right * herd.OX + up * herd.OY + back * herd.OZ
 			if herd.Far > species.Reach + species.Roam + species.Spread + 40 or stock.Built < stock.Looks or count + #herd.Members > MOST or Land.Probes > limit * 4 then
 				drop(herd)
+				herd.Shown = 0
 				continue
 			end
+			-- What is far off moves every second or fourth frame: a step of a pixel or less.
+			herd.Owed += delta
+			local out = herd.Far - species.Spread - species.Roam * 0.5
+			local every = if out < 45 then 1 elseif out < 110 then 2 else 4
+			if every > 1 and delta > 0 and herd.Shown > 0 and (ticks + herd.Home.Seed) % every ~= 0 then
+				count += herd.Shown
+				groups += 1
+				continue
+			end
+			local passed, before = herd.Owed, count
+			herd.Owed = 0
 			if herd.Far < 160 and clock > herd.Checked + 4 and Land.Probes < limit and species.Way ~= "Wing" and species.Way ~= "Circle" then
 				herd.Checked = clock
 				plants = plants or ground:FindFirstChildWhichIsA("VegetationLayer")
@@ -596,9 +622,9 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 			-- Steps down in detail by how large it looks. Those that are there keep theirs a little longer.
 			local nearBy, farOff = math.clamp(long * 14, 6, 45), math.clamp(long * 32, 14, 70)
 			for _, one in herd.Members do
-				Herds.Move(herd, one, clock, delta, if life.Calm then 1e6 else ex, ey, ez)
+				Herds.Move(herd, one, clock, passed, if life.Calm then 1e6 else ex, ey, ez)
 				if walks then
-					feel(land, one, clock, delta, (one.PX - ex) ^ 2 + (one.PZ - ez) ^ 2)
+					feel(land, one, clock, passed, (one.PX - ex) ^ 2 + (one.PZ - ez) ^ 2)
 				end
 				local ox, oy, oz = one.PX - ex, one.PY - ey, one.PZ - ez
 				local far = math.sqrt(ox * ox + oy * oy + oz * oz)
@@ -622,6 +648,7 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 				show(herd, stock, one, level)
 				count += 1
 			end
+			herd.Shown = count - before
 		end
 		life.Count, life.Groups = count, groups
 
