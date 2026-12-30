@@ -6,6 +6,7 @@
 #include "raytrace/RayScene.hpp"
 #include "raytrace/TraceInputs.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/graph/Frustum.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -67,6 +68,7 @@ namespace engine::render {
 
 		RayBend Bake(const wormhole::WormholeShape &shape, double lensRadius) {
 			ENGINE_PROFILE_CAT("ray bend", core::ProfileCategory::Portals);
+			ENGINE_DELTA("render.raytrace.doors.bend");
 			RayBend bend;
 			bend.Shape = shape;
 			bend.LensRadius = lensRadius;

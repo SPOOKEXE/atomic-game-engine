@@ -1,6 +1,7 @@
 
 #include "raytrace/GeometryScene.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/parallel/Jobs.hpp>
 
@@ -670,6 +671,11 @@ namespace engine::render {
 				break;
 			}
 		}
+		ENGINE_DELTA_ROWS(
+			"render.raytrace.meshes.build",
+			report.MeshesBuilt + Makings.size() + BuildQueue.size(),
+			report.MeshesBuilt
+		);
 		size_t triangles = 0;
 		for (const Making &making : Makings)
 			triangles += making.Built.Shape ? making.Built.Shape->Indices.size() / 3 : 0;
@@ -836,6 +842,7 @@ namespace engine::render {
 			mesh.PoseQueued = false;
 			chosen.push_back({index});
 		}
+		ENGINE_DELTA_ROWS("render.raytrace.meshes.refit", chosen.size() + PoseQueue.size(), chosen.size());
 		// Each has rows and boxes of its own.
 		parallel::Jobs::For(
 			chosen.size(),
@@ -1218,6 +1225,7 @@ namespace engine::render {
 	void GeometryScene::RebuildInstances(uint64_t work, bool worn, GeometryUpdate &report) {
 		if (!InstanceBuild && !worn) return;
 		ENGINE_PROFILE_CAT("ray scene instance tree", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.raytrace.tree.build");
 		if (!InstanceBuild) {
 			std::vector<BvhBox> boxes(Parts.size());
 			for (size_t slot = 0; slot < Parts.size(); ++slot)
@@ -1304,6 +1312,7 @@ namespace engine::render {
 		bool worn = false;
 		if (!InstanceBuild && Moves > 0 && Moves * 8 >= TopNodes.size()) {
 			Moves = 0;
+			ENGINE_DELTA("render.raytrace.tree.measure");
 			worn = BvhCost(TopNodes) > InstanceCost * budget.RebuildCost;
 		}
 		// A crowd is quicker built than put in one by one, and still comes in meanwhile. A tree

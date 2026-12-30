@@ -5,6 +5,7 @@
 #include "terrain/RoundCover.hpp"
 #include "terrain/TerrainDevice.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/View.hpp>
 #include <engine/render/terrain/TerrainView.hpp>
@@ -253,6 +254,7 @@ namespace engine::render {
 			Held += piece.Triangles;
 			Pieces.emplace(chunk.FirstVertex, piece);
 		}
+		ENGINE_DELTA_ROWS("render.raytrace.ground.take", waiting.size(), taken);
 		if (waiting.empty()) builds.clear();
 		if (taken != 0) Work->Chunks.Place(taken);
 		if (full) Refuse(scene);
@@ -290,6 +292,7 @@ namespace engine::render {
 
 	void RayGround::Swap(GeometryScene &scene) {
 		ENGINE_PROFILE_CAT("show ray ground", core::ProfileCategory::Render);
+		ENGINE_DELTA_ROWS("render.raytrace.ground.show", Shown.size() + Next.size(), Next.size());
 		for (const uint32_t id : Shown)
 			Pieces.at(id).Shown = false;
 		Visible = 0;

@@ -1,6 +1,7 @@
 #include "raytrace/PathTracer.hpp"
 #include "raytrace/TraceInputs.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -126,6 +127,7 @@ namespace engine::render {
 	ProbeBakePhase ProbeBake::Advance(Renderer &renderer, const View &view) {
 		if (State != ProbeBakePhase::Working) return State;
 		ENGINE_PROFILE_CAT("light probe bake", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.raytrace.probes.bake");
 		const bool light = !Distances.empty();
 		const ProbePicture picture = ProbePictureOf(Grid.Total());
 		ProbeRays rays;

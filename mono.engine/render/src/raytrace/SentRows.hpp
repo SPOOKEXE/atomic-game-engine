@@ -53,6 +53,14 @@ namespace engine::render {
 			return Ranges;
 		}
 
+		// How many rows `Changed` covers.
+		size_t ChangedRows() const {
+			size_t rows = 0;
+			for (const GeometryRange &range : Ranges)
+				rows += range.Count;
+			return rows;
+		}
+
 	  private:
 		static constexpr uint32_t GAP = 4;
 		std::vector<Row> Held;

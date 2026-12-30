@@ -15,6 +15,7 @@
 #include "RendererState.hpp"
 #include "foliage/FoliageDevice.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/View.hpp>
@@ -409,6 +410,7 @@ namespace engine::render {
 				PlantFields = signature;
 				PlantEpoch = state.ResourceEpoch;
 				PlantStamps = 0;
+				ENGINE_DELTA("render.raytrace.plants.stamp");
 				for (const FoliageFieldView &field : view.Foliage)
 					for (const scene::FoliageSpecies &species : field.Species)
 						PlantStamps = MixPlants(PlantStamps, PlantStamp(state, view, species));
@@ -425,6 +427,7 @@ namespace engine::render {
 		}
 		if (signature == PlantSignature) return;
 		ENGINE_PROFILE_CAT("ray scene plants", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.raytrace.plants.place");
 		PlantSignature = signature;
 		if (PlantBox == NO_GEOMETRY) PlantBox = Geometry.AddMesh(UnitBox());
 

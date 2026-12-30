@@ -6,6 +6,7 @@
 #include "diagnostics/SubmissionTimings.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 
@@ -101,6 +102,7 @@ namespace engine::render {
 		if (held.RayPipeline == nullptr)
 			held.RayPipeline = state.LoadComputePipeline("geometry-rays.comp", 1, 7, 0, 1, GROUP, 1);
 		if (held.RayPipeline == nullptr || held.Sampler == nullptr) return {};
+		ENGINE_DELTA("render.raytrace.rays.queue");
 		RayScene &scene = Prepare(state, view, options);
 
 		RayBatch batch;

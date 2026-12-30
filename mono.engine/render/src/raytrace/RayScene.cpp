@@ -6,6 +6,7 @@
 #include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -296,14 +297,17 @@ namespace engine::render {
 			Read = true;
 			Behind = Crowded = false;
 			RefusedAt = 0;
+			size_t renewed = 0;
 			for (size_t index = 0; index < rows.size(); ++index) {
 				if (RowStates[index] == ROW_SAME) continue;
+				++renewed;
 				Part &part = Parts[RowParts[index]];
 				part.Used = true;
 				part.Row = rows[index];
 				part.Hidden = RowStates[index] == ROW_HIDDEN;
 				PlacePart(state, view, RowParts[index], read);
 			}
+			ENGINE_DELTA_ROWS("render.raytrace.rows.match", rows.size(), renewed);
 		} else if (Behind || (RefusedAt != 0 && Geometry.TriangleCount() < RefusedAt) ||
 				   (Crowded && Geometry.InstanceCount() < MAXIMUM_SCENE_INSTANCES)) {
 			// The rows are as they were, so only what waits has anything to gain.
@@ -576,6 +580,7 @@ namespace engine::render {
 			}
 			PlacePart(state, view, uint32_t(index), read);
 		}
+		ENGINE_DELTA_ROWS("render.raytrace.parts.grade", count, done);
 	}
 
 	void RayScene::KeepInBudget() {
@@ -863,6 +868,7 @@ namespace engine::render {
 		const std::span<const uint32_t> taken = Turns.Take(PoseWaits, Count, budget);
 		for (size_t index = 0; index < PosedParts.size(); ++index)
 			Parts[PosedParts[index]].PoseDue = PoseWaits[index].Due;
+		ENGINE_DELTA_ROWS("render.raytrace.poses.skin", PosedParts.size(), taken.size());
 		struct Pose {
 			uint32_t Part;
 			std::span<const assets::MeshVertex> Vertices;
@@ -1436,6 +1442,7 @@ namespace engine::render {
 
 	void RayScene::GatherLamps(const View &view) {
 		GatheredLights.assign(view.Lights.begin(), view.Lights.end());
+		ENGINE_DELTA("render.raytrace.lamps.gather");
 		Lights.clear();
 		for (const SceneLight &light : view.Lights) {
 			if (Lights.size() == MOST_LIGHTS) break;
@@ -1530,6 +1537,7 @@ namespace engine::render {
 			Materials[row].Flags ^= ray_material::LISTED;
 			MaterialsDirty = true;
 		}
+		ENGINE_DELTA("render.raytrace.emitters.gather");
 		Emitters.clear();
 		double total = 0.0;
 		for (const Emitter &emitter : shining) {
@@ -1685,6 +1693,9 @@ namespace engine::render {
 					*map = Data.MapOf(*map);
 				SentMaterials.Put(index, material);
 			}
+			ENGINE_DELTA_ROWS(
+				"render.raytrace.materials.send", Materials.size(), SentMaterials.ChangedRows()
+			);
 			rows(MaterialRows, SentMaterials.Rows(), SentMaterials.Changed());
 		}
 		if (LightsDirty) {
@@ -1700,6 +1711,9 @@ namespace engine::render {
 			}
 			for (uint32_t emitter = 0; emitter < Emitters.size(); ++emitter)
 				SentLights.Put(before + emitter, Emitters[emitter]);
+			ENGINE_DELTA_ROWS(
+				"render.raytrace.lights.send", SentLights.Rows().size(), SentLights.ChangedRows()
+			);
 			rows(LightRows, SentLights.Rows(), SentLights.Changed());
 			lightsChanged = lightsChanged || !SentLights.Changed().empty();
 		}
@@ -1723,6 +1737,7 @@ namespace engine::render {
 		for (const Send &part : sends)
 			total += part.Size;
 		Done.Bytes += total;
+		ENGINE_DELTA("render.raytrace.scene.upload");
 		// One that is large for once has a buffer of its own, so that none of that stays. A second
 		// one soon after it says that something large moves every frame.
 		const bool large = total > STAGING_BYTES;

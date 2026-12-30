@@ -2,6 +2,7 @@
 
 #include "RayPoints.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/render/View.hpp>
@@ -13,6 +14,7 @@
 namespace engine::render {
 	void RayPoints::Choose(const View &view, const core::Vector3 &eye) {
 		ENGINE_PROFILE_CAT("ray points choose", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.raytrace.points.choose");
 		Eye = eye;
 		Slack = -1.0f;
 		Picks.clear();
@@ -85,6 +87,7 @@ namespace engine::render {
 			revision = Joined;
 			return Rows;
 		}
+		ENGINE_DELTA("render.raytrace.points.join");
 		if (!chosen) Choose(view, eye);
 		if (!same) Rows.assign(view.Instances.begin(), view.Instances.end());
 		const size_t own = view.Instances.size();
