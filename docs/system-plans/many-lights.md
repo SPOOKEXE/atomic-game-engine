@@ -26,8 +26,6 @@ only), particles 3.1 (when asked), two other worlds 26.0: **83.1 MB at most**. 2
 New views: `LampCity` (new) at three sizes, `Concert`, `IceThrone`. Lamp light alone against all lamps added up: under 1.5 of 255 in the city, 5 in the hall.
 The judge sees 16 lamps today (K7), so earlier errors of `Concert` and `LampField` are void after M1 and measured anew.
 
-From the films `[W]`: thousands of sources need good cleaning (Path to Real Time, 36:09); small glowing spots flicker (Stop Guessing, 43:37).
-
 ## Decisions for you
 
 | # | question | recommended | if not |
@@ -50,9 +48,9 @@ Assumed, say if wrong: all of this is only shown. No script reads how light a pl
 | K5 | shadows | `applyLocalShadowCorrections`, `nodes/ShadingNodes.cpp:1031`: a map of 2048 by 2048 for each face, each frame, nothing kept: up to 96 a view. Fog and particles read an atlas of 256 a face | sharp | shadow pages, SP7 |
 | K6 | shapes | `LightKind`, `scene/Components.hpp:1370`. Drawn highlights are as wide as the ball. A `Surface` lamp is a cone from one point (`environment/LocalLight.cpp`), though its comment says the whole face. No light profile exists | ball, cone | M7 |
 | K7 | lamps for rays | `GatherLamps`, `raytrace/RayScene.cpp:1437`: at most 64, but it is handed the view's 16. **The reference sees 16 too** | picked by arriving light: reads every lamp twice | M1, M5 |
-| K8 | glowing triangles | `GatherEmitters`, `raytrace/RayScene.cpp:1482`: 65,536, whole materials left out when full. Chance is area by colour, blind to the texture | 8 tries by power, `path-common.glsl:464` | M6: the cause of specks |
+| K8 | glowing triangles | `GatherEmitters`, `raytrace/RayScene.cpp:1482`: 65,536, whole materials left out when full. Chance is area by colour, blind to the texture | 8 tries by power, `path-common.glsl:464` | M6: specks, as in Stop Guessing, 43:37 `[W]` |
 | K9 | effects | `MAX_EFFECT_FLASHES`, `effects/VisualEffects.hpp:175` | 32 lamps at particles | rows |
-| K10 | smooth ground in mirrors and doorways | `terrain-forward.frag` has no lamp code | dark | M3 |
+| K10 | smooth ground in mirrors | `terrain-forward.frag` has no lamp code | dark | M3 |
 | K11 | doorway pictures from another process | `MAX_PORTAL_CAPTURE_LIGHTS` 16, `portal/PortalExchange.hpp:124` | a fixed message | stays 16, filled by the strongest rows |
 | K12 | limits a stage | `mono.vendor/sdl/src/gpu/SDL_sysgpu.h:29`: 16 samplers, 8 storage buffers, 8 storage textures, 4 uniform slots | `opaque.frag` and `water-surface.frag` use all 16 samplers, and water 2 buffers and 4 uniforms | 3 read buffers: rows, cells, small maps. Water then has 5. **No new texture** |
 | K13 | scenes | `LampField` of `Lighting`: 512 lamps, bench `demo.lighting.lampfield`. `Concert`: 112 drawn heads and blinders that light nothing; 10 real lamps stand in | parts for the bench | M1, M7 |
@@ -67,7 +65,6 @@ Assumed, say if wrong: all of this is only shown. No script reads how light a pl
 | lamps that reach a point, mean | 33 | 27 | 32 | 763 | 7,715 |
 | shown error of a list of 64 | 0.12 | 0.67 | 0.64 | 2.84 | 4.59 |
 | step at a cell's edge, worst twentieth | 0.17 | 0.93 | 0.55 | 3.61 | 2.92 |
-| light from the strongest 8, median | 0.95 | 0.94 | - | 0.39 | 0.14 |
 | noise of one pick, by power (true value is 1) | 9.89 | 34.4 | 127 | 3.9 | 4.8 |
 | one pick from the cell's list | 0.60 | 0.67 | - | 0.37 | 0.32 |
 
@@ -89,7 +86,7 @@ A pick weighed at the pixel itself leaves only the noise of shadows. A tree of 1
 | U1 | Do lists on the card reach the probe's error and time in a built town? | everything reads them | M2 and M3, 100 to 10,000 lamps | over 2 ms: 48 entries. Over 1.5 of 255: another merged lamp | open |
 | U2 | Does a refitted tree keep still while lamps move? | flicker | M3: 1,000 heads swing | over 1 of 255 a frame: moving lamps get a tree of their own | open |
 | U3 | Does reuse between pixels beat lists? | last table | M5, equal time, 1,000 and 10,000 | 20 % less error in both, at rest and moving: it goes in | open |
-| U4 | How fine must light of particles be gathered? | blocks | 10,000 embers over 20 by 20 m, CPU | size of the leaf | `[M]` 0.5 m: 1.8 of 255; 1 m: 8.1. So 0.5 m near |
+| U4 | How fine must light of particles be gathered? | blocks | 10,000 embers, CPU | size of the leaf | `[M]` 0.5 m: 1.8 of 255; 1 m: 8.1. So 0.5 m near |
 | U5 | Is a map of 32 texels a face fine enough where no page is? | light through thin walls | M4, a wall of 10 cm, no page | over 2 of 255: 64 texels for the nearest 256 lamps, 12.6 MB too | open |
 
 ## Joins
@@ -149,14 +146,14 @@ To take a page, a lamp must be 1.25 times as strong as the weakest that has one.
 **Glowing things.** A patch is picked by the light it sends to the point, with its texture's mean, near by one of 4 by 4 colours. Light from a patch comes
 by pick or by the ray that hits it, never both: `GlowPicked` says which. Every patch has a row or a parent, so none is all or nothing (K8).
 
-**Shapes.** Ball (today), tube, panel, and panel with a picture. A profile of a real lamp comes from an [IES file](https://webstore.ansi.org/preview-pages/IESNA/preview_ANSI%2BIESNA%2BLM-63-02.pdf), 32 by 32
+**Shapes.** Ball (today), tube, panel, and panel with a picture. A profile of a real lamp comes from an IES file, 32 by 32
 half floats, 2 KB; 256 of them are 0.5 MB in the lamp buffer, not a texture (K12). Falloff and `Range` stay for lamps that exist. Panels take true
 area light times the same window, so `Lumens` holds near them too.
 
 **Fog.** A grid of 80 x 45 x 64 along the view holds lamp light: 230,400 cells of 8 bytes, two frames, 3.7 MB. Each entry is tested in its map. Particles
 read one place of it instead of looping. Shafts that swing trail by at most 4 frames.
 
-**Rivals.** Lists in slices of the view: made again when the eye moves, none behind it, 1.27 against 0.67 of 255 in the city of 10,000 `[M]`. A walk down the tree for each pixel, 8 tries: noise 1.88
+**Rivals.** Lists in slices of the view: made again when the eye moves, 1.27 against 0.67 of 255 in the city of 10,000 `[M]`. A walk down the tree for each pixel, 8 tries: noise 1.88
 against 0.67 `[M]`, no use without rays; kept for places outside the cells.
 
 ### What an author touches
@@ -245,7 +242,7 @@ light's L1) on demos. A bench gives times only, to hold against the cost column.
 
 | id | what | done when | command | cost limit at 1,000 lamps | stop when |
 |---|---|---|---|---|---|
-| M1, **v0.29** | The lamps of a WORLD in one table, changed rows only. The reference reads all rows, other rays the 64 strongest at the eye. Scene `LampCity` in `Lighting`, from parts of K13 and `StormKit`'s town, 100 to 10,000 lamps | P1: the reference of 1,000 lamps differs by over 5 of 255 from one with 16. P2: worlds with 16 or fewer equal to the byte, and 0 bytes sent when still. P3: errors of `Concert` and `LampField` written anew | `just render-check "[manylights]"`, `just bench demo.lighting.neonhall` | 0.1 ms | `NeonHall` over 5 % slower: rays keep 16 until M5 |
+| M1, **v0.29** | The lamps of a WORLD in one table, changed rows only. The reference reads all rows, other rays the 64 strongest at the eye. Scene `LampCity` in `Lighting`, from parts of K13 and `StormKit`'s town, 100 to 10,000 lamps | P1: the reference of 1,000 lamps differs by over 5 of 255 from one with 16. P2: worlds with 16 or fewer equal to the byte, and 0 bytes sent when still. P3: `Concert` and `LampField` measured anew | `just render-check "[manylights]"`, `just bench demo.lighting.neonhall` | 0.1 ms | `NeonHall` over 5 % slower: rays keep 16 until M5 |
 | M2 | Lists of 64 made by a worker, read by one function in all 8 shaders. A test pass adds up whole lists; frames get today's 16 | P4: at 10,000 under 1.5 of 255 from all lamps added up, and the nearest 16 fail that test. P5: frames equal to the byte. P6: no `MAX_LIGHTS` left | `just render-check "[manylights]"`, `just shader-check` | 0.1 more than today | over 3 of 255: change the merged lamp before all else |
 | M3 | Tree and cells on the card, behind a switch. Smooth ground in mirrors | P7: still: 0 bytes, 0 cells. P8: a flight at 30 m/s changes no pixel by over 1 of 255 a frame beyond the same flight with all lamps added up. P9: 1,000 swinging heads, 48 KB a frame | `just render-check "[manylights]"`, `just bench demo.lighting.lampcity-1000` (new) | 1.2 ms; 1.5 at 10,000; 0.2 at 20 | U2 fails twice: moving lamps apart |
 | M4 | Pages and small maps through `LampSeen`, importance sent. D1: the choice of the nearest 16 goes | P10: a lamp 5 m before a wall of 10 cm, **with and without a page**, adds under 2 of 255 on the floor from 0.25 m behind it on. P11: past 200 torches, no step over 2 of 255 a frame. P12: after a cut to a new place under 10 of 255 from the settled picture at frame 1, under 2 at frame 22, 0 lamps without a map at frame 112. P13: views of E1 no worse than today | `just render-check "[manylights]"`, `just light-check Concert` (new) | 0.3 ms | U5 |
