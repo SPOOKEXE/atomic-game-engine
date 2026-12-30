@@ -98,11 +98,12 @@ namespace engine::vegetation {
 				size_t Place;
 			};
 			std::array<std::vector<Lot>, STRATUM_COUNT> lots;
-			std::array<float, STRATUM_COUNT> closest;
+			std::array<float, STRATUM_COUNT> closest, widest{};
 			closest.fill(std::numeric_limits<float>::max());
 			for (const SpeciesRecipe &recipe : species) {
-				float &spacing = closest[static_cast<size_t>(recipe.Layer)];
-				spacing = std::min(spacing, recipe.Spacing);
+				const auto stratum = static_cast<size_t>(recipe.Layer);
+				closest[stratum] = std::min(closest[stratum], recipe.Spacing);
+				widest[stratum] = std::max(widest[stratum], recipe.Spacing);
 			}
 			const uint64_t draw = Combine(Combine(seed, LEAVERS), HashText(biome));
 			for (const size_t place : grown) {
@@ -144,8 +145,10 @@ namespace engine::vegetation {
 				if (leaver.Spacing < GIANT_SPACING)
 					made->Spacing = std::min(made->Spacing, GIANT_SPACING - 0.5f);
 				// Sites are as far apart as the closest species of all planets asks. No newcomer may move
-				// those of a planet it is not on.
-				made->Spacing = std::max(made->Spacing, closest[stratum]);
+				// those of a planet it is not on. And each site looks around itself as far as the widest
+				// asks: a broad herb in place of a toadstool, which stands thirteen times its width from
+				// the next, would have every blade of grass look eleven metres far.
+				made->Spacing = std::clamp(made->Spacing, closest[stratum], widest[stratum]);
 				comers.push_back({place, std::move(*made)});
 			}
 			return comers;

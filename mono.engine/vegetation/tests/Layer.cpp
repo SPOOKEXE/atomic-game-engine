@@ -242,6 +242,22 @@ TEST_CASE("a layer on flat ground gives a part of its biome to species of its se
 	CHECK_FALSE(SpeciesOfLayer(store, layer) == own);
 	--layer.Seed;
 
+	// None asks for more room than the plants of its stratum do, or placing them takes seconds.
+	std::array<float, STRATUM_COUNT> widest{};
+	for (const SpeciesRecipe &recipe : BuiltInSpecies()) {
+		float &most = widest[static_cast<size_t>(recipe.Layer)];
+		most = std::max(most, recipe.Spacing);
+	}
+	for (const Biome &other : BuiltInBiomes()) {
+		VegetationLayer strange = layer;
+		strange.Biome = Name(other.Name);
+		for (strange.Seed = 0; strange.Seed < 40; ++strange.Seed)
+			for (const SpeciesRecipe &recipe : SpeciesOfLayer(store, strange)) {
+				INFO(other.Name << " " << strange.Seed << " " << recipe.Name);
+				CHECK(recipe.Spacing <= widest[static_cast<size_t>(recipe.Layer)]);
+			}
+	}
+
 	// One of them that is stored under its name is what grows from then on.
 	const size_t tree = static_cast<size_t>(std::ranges::find(left, true) - left.begin());
 	SpeciesRecipe taller = own[tree];
