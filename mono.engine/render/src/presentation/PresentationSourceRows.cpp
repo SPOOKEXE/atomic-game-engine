@@ -2,6 +2,7 @@
 
 #include "presentation/PresentationSource.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
@@ -11,6 +12,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <span>
 #include <vector>
 
@@ -53,6 +55,7 @@ namespace engine::render {
 				frame = presented;
 			}
 			drawList.RowsPlaced += drawList.MovingSources;
+			ENGINE_DELTA_ROWS("render.draws.place", drawList.MovingSources, drawList.MovingSources);
 			return true;
 		}
 
@@ -150,6 +153,7 @@ namespace engine::render {
 		drawList.MovingSources = movingSources.load(std::memory_order_relaxed);
 		drawList.HasInterpolation = drawList.MovingSources != 0;
 		drawList.RowsPlaced += loose + rigged;
+		ENGINE_DELTA_ROWS("render.draws.place", loose + rigged, drawList.MovingSources);
 		changed |= placed.load(std::memory_order_relaxed);
 		return !sourceOrderChanged.load(std::memory_order_relaxed) && loose + rigged == capacity;
 	}
@@ -166,6 +170,7 @@ namespace engine::render {
 		if (!drawList.DrawableSourcesReady || sources.size() > std::max(FEW, ids.size() / LOOKUP_SHARE))
 			return false;
 		ENGINE_PROFILE_CAT("patch draw rows", core::ProfileCategory::Simulation);
+		size_t renewed = 0;
 		for (const ecs::Entity source : sources) {
 			const auto found = std::lower_bound(ids.begin(), ids.end(), source.Id);
 			if (found == ids.end() || *found != source.Id) continue;
@@ -190,9 +195,13 @@ namespace engine::render {
 			made.ObjectLabel = row.ObjectLabel;
 			made.SemanticLabel = row.SemanticLabel;
 			made.PartLabel = row.PartLabel;
+			// A write of what was there is no new list, or all that follows would look at it again.
+			if (std::memcmp(&row, &made, sizeof(row)) == 0) continue;
 			row = made;
 			changed = true;
+			renewed++;
 		}
+		ENGINE_DELTA_ROWS("render.draws.patch", sources.size(), renewed);
 		return true;
 	}
 }

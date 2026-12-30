@@ -126,6 +126,12 @@ TEST_CASE(
 	CHECK(work(0.5f) == Work{2, 0, 1});
 	CHECK(work(0.5f) == Work{0, 0, 0});
 
+	// Written with what it has, it is looked at, and no picture has to look at the list again.
+	paint(23, 0.5f);
+	CHECK(work(0.5f) == Work{1, 0, 0});
+	paint(23, 0.75f);
+	CHECK(work(0.5f) == Work{1, 0, 1});
+
 	// The unseen part's look and place change no row.
 	world.Store.ClearChanges();
 	world.Write<scene::Visual>(7, [](scene::Visual &visual) { visual.Tint.R = 0.1f; });
