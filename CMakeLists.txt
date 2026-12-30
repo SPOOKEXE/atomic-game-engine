@@ -24,6 +24,9 @@ if(NOT MONO_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
 		"  docs/RELEASING.md is what that file means.")
 endif()
 
+# Before project(), which runs the first compiler checks.
+include("${CMAKE_CURRENT_SOURCE_DIR}/mono.build/ConfigureLock.cmake")
+
 project(atomic
 	VERSION ${MONO_VERSION}
 	DESCRIPTION "A 3D game engine for Roblox developers"

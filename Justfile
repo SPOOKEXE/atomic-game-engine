@@ -158,8 +158,26 @@ ccache size="":
 # Configure one preset. Safe to re-run; CMake reuses the cache.
 [group('setup')]
 [doc("Configure the selected preset.")]
-configure:
-    cmake --preset {{preset}}
+configure: (_configure "always")
+
+# Configures of one tree through `just` queue up here, because a second one that
+# merely starts deletes the running one's compiler checks. For those started
+# another way see mono.build/ConfigureLock.cmake. `needed` configures only when
+# there is no build, or when CMakePresets.json is newer than it.
+[private]
+_configure when:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p "{{build}}"
+    if command -v flock > /dev/null; then
+        exec 8> "{{build}}/.configure.queue"
+        flock 8
+    fi
+    if [ "{{when}}" = always ]; then
+        cmake --preset {{preset}}
+    elif [ ! -f {{build}}/build.ninja ] || [ CMakePresets.json -nt {{build}}/CMakeCache.txt ]; then
+        cmake --preset {{preset}} > /dev/null
+    fi
 
 # Build everything, or one target. `just build engine_ecs` builds one module.
 #
@@ -177,12 +195,9 @@ configure:
 # test.
 [group('setup')]
 [doc("Build the selected preset, optionally one target.")]
-build target="":
+build target="": (_configure "needed")
     #!/usr/bin/env bash
     set -euo pipefail
-    if [ ! -f {{build}}/build.ninja ] || [ CMakePresets.json -nt {{build}}/CMakeCache.txt ]; then
-        cmake --preset {{preset}} > /dev/null
-    fi
     # ccache appends one comment-delimited outcome per compiler call. Keeping the
     # log in the build tree makes its cumulative history match this preset rather
     # than mixing debug, release and unrelated checkouts. ccache runs from the
@@ -194,12 +209,9 @@ build target="":
 # A partial log is still useful after a failed compile, and its exit status wins.
 [group('setup')]
 [doc("Build and report current-invocation edge, compiler-cache, and wall-clock timing.")]
-build-profile target="":
+build-profile target="": (_configure "needed")
     #!/usr/bin/env bash
     set -euo pipefail
-    if [ ! -f {{build}}/build.ninja ] || [ CMakePresets.json -nt {{build}}/CMakeCache.txt ]; then
-        cmake --preset {{preset}} > /dev/null
-    fi
     export CCACHE_STATSLOG="$PWD/{{build}}/ccache-stats.log"
     python3 scripts/toolchain/build-profile.py --build-dir "{{build}}" --stats-log "$CCACHE_STATSLOG" --run cmake --build --preset {{preset}} {{ if target == "" { "" } else { "--target " + target } }}
 
@@ -304,6 +316,12 @@ linker-check:
 [doc("Check that concurrent Ninja commands keep every object's recorded headers.")]
 ninja-lock-check:
     bash mono.build/tests/NinjaLock.sh
+
+# Start configures of a small tree during another one.
+[group('build-check')]
+[doc("Check that configures of one tree at once leave no compiler check answered wrongly.")]
+configure-lock-check:
+    bash mono.build/tests/ConfigureLock.sh
 
 # Compile small, PCH and unity targets through the shared batching helper.
 [group('build-check')]
@@ -488,7 +506,7 @@ weather-metal:
 # Every check except the [slow] cases. Run before a pull request; pre-push runs it.
 [group('check')]
 [doc("Run the pull-request gate: static checks and `test-pr`. The pre-push hook runs it.")]
-check-pr: format-check em-dash-check build-profile-check clean-build-check linker-check ninja-lock-check compiler-cache-check header-batching-check patched-imgui-check luau-bump-check device-feed-check bench-check shader-cache-check client-only-configuration-check build test-pr test-architecture source-check docs-pages-check skills-check hooks-check shader-check check-one-node-graph bindings-check components-check typecheck typecheck-editor determinism replay-check client-smoke orphan-check apple-library-check
+check-pr: format-check em-dash-check build-profile-check clean-build-check linker-check ninja-lock-check configure-lock-check compiler-cache-check header-batching-check patched-imgui-check luau-bump-check device-feed-check bench-check shader-cache-check client-only-configuration-check build test-pr test-architecture source-check docs-pages-check skills-check hooks-check shader-check check-one-node-graph bindings-check components-check typecheck typecheck-editor determinism replay-check client-smoke orphan-check apple-library-check
     @echo "check-pr ok - format, em dashes, build profile, build cleanup, compiler cache, header batching, Luau bump, shader cache, client-only configuration, build, tests without [slow], architecture, source rules, skills, shaders, bindings, typecheck, editor, determinism, replay, orphans"
 
 # Every check there is: `check-pr`, then the [slow] cases it leaves out.
