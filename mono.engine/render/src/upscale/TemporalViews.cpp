@@ -318,7 +318,8 @@ namespace engine::render {
 				  &view.Surface[1],
 				  &view.Range[0],
 				  &view.Range[1],
-				  &view.Hints})
+				  &view.Hints[0],
+				  &view.Hints[1]})
 				ReleaseImage(device, *image);
 			Fsr2Images &fsr = view.Fsr;
 			for (auto *pair : {&fsr.Exposure, &fsr.Velocity, &fsr.LockStatus, &fsr.LumaHistory})
@@ -530,7 +531,7 @@ namespace engine::render {
 	bool TemporalResources::EnsureUpscale() {
 		if (!UpscaleTried) {
 			UpscaleTried = true;
-			Hints = State.LoadComputePipeline("temporal-hints.comp", 7, 0, 2, 0, 8, 8);
+			Hints = State.LoadComputePipeline("temporal-hints.comp", 8, 0, 2, 0, 8, 8);
 			Accumulate = State.LoadComputePipeline("temporal-upscale.comp", 4, 0, 2, 0, 8, 8);
 		}
 		return Hints != nullptr && Accumulate != nullptr;

@@ -339,8 +339,9 @@ namespace engine::render {
 		for (TemporalImage &surface : view.Surface)
 			if (!temporal.Ensure(surface, width, height, SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT))
 				return false;
-		if (!temporal.Ensure(view.Hints, width, height, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT))
-			return false;
+		for (TemporalImage &hinted : view.Hints)
+			if (!temporal.Ensure(hinted, width, height, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT))
+				return false;
 
 		SDL_GPUSampler *const nearest = State->Textures.PixelSampler();
 		const glm::mat4 fromClip = PassUnclip::OfScene(Prepared.OutputMatrices.Projection).Matrix();
@@ -359,13 +360,13 @@ namespace engine::render {
 		};
 		{
 			const std::array<SDL_GPUStorageTextureReadWriteBinding, 2> writes{
-				SDL_GPUStorageTextureReadWriteBinding{view.Hints.Texture, 0, 0, true, 0, 0, 0},
+				SDL_GPUStorageTextureReadWriteBinding{view.Hints[now].Texture, 0, 0, true, 0, 0, 0},
 				SDL_GPUStorageTextureReadWriteBinding{view.Surface[now].Texture, 0, 0, true, 0, 0, 0},
 			};
 			SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(Live.Command, writes.data(), 2, nullptr, 0);
 			if (pass == nullptr) return false;
 			SDL_BindGPUComputePipeline(pass, temporal.Hints);
-			const std::array<SDL_GPUTextureSamplerBinding, 7> reads{
+			const std::array<SDL_GPUTextureSamplerBinding, 8> reads{
 				SDL_GPUTextureSamplerBinding{source.Texture, nearest},
 				SDL_GPUTextureSamplerBinding{opaque.IsValid() ? opaque.Texture : source.Texture, nearest},
 				SDL_GPUTextureSamplerBinding{depth.Texture, nearest},
@@ -376,6 +377,9 @@ namespace engine::render {
 				SDL_GPUTextureSamplerBinding{mark.IsValid() ? mark.Texture : State->FallbackTexture, nearest},
 				SDL_GPUTextureSamplerBinding{
 					glass.IsValid() ? glass.Texture : State->FallbackTexture, nearest
+				},
+				SDL_GPUTextureSamplerBinding{
+					history ? view.Hints[before].Texture : State->FallbackTexture, nearest
 				},
 			};
 			SDL_BindGPUComputeSamplers(pass, 0, reads.data(), static_cast<uint32_t>(reads.size()));
@@ -417,7 +421,7 @@ namespace engine::render {
 			SDL_BindGPUComputePipeline(pass, temporal.Accumulate);
 			const std::array<SDL_GPUTextureSamplerBinding, 4> reads{
 				SDL_GPUTextureSamplerBinding{source.Texture, nearest},
-				SDL_GPUTextureSamplerBinding{view.Hints.Texture, nearest},
+				SDL_GPUTextureSamplerBinding{view.Hints[now].Texture, nearest},
 				SDL_GPUTextureSamplerBinding{
 					history ? view.Colour[before].Texture : State->FallbackTexture, Live.Sampler
 				},

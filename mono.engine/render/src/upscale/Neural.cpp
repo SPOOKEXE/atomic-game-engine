@@ -127,7 +127,7 @@ namespace engine::render {
 		};
 		const std::array last{
 			source.Texture,
-			view.Hints.Texture,
+			view.Hints[now].Texture,
 			view.Surface[now].Texture,
 			history ? view.Colour[before].Texture : blank,
 			history ? view.NeuralState[before][0].Texture : blank,

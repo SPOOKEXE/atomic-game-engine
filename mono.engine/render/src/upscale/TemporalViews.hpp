@@ -297,7 +297,9 @@ namespace engine::render {
 		// colours each pixel took lately.
 		// Which of each pair holds the frame before is `Phase & 1`.
 		std::array<TemporalImage, 2> Colour, Surface, Range;
-		TemporalImage Hints;
+		// What `temporal-hints.comp` says of each pixel. The frame before's tells where
+		// something translucent stood, which is still in the history.
+		std::array<TemporalImage, 2> Hints;
 		Fsr2Images Fsr;
 		LatePassImages Late;
 		// By the name of the node that traces them.

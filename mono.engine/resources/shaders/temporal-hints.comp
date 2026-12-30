@@ -18,8 +18,11 @@ layout(set = 0, binding = 3) uniform sampler2D velocityImage;
 layout(set = 0, binding = 4) uniform sampler2D previousSurface;
 layout(set = 0, binding = 5) uniform sampler2D markImage;
 layout(set = 0, binding = 6) uniform sampler2D glassImage;
+// What this pass said of the frame before.
+layout(set = 0, binding = 7) uniform sampler2D previousHints;
 // xy the motion, z 1 where the history belongs to something else, w what has no motion
-// of its own: to 1 how translucent the pixel is, and to 2 how much of it is marked.
+// of its own: to 1 how translucent the pixel is or was lately, and to 2 how much of it
+// is marked.
 layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D hintsImage;
 // x the distance from the eye, y how far the surface around moved by itself, in
 // drawn pixels, z the nearest depth around, w how far that surface moved in one of the
@@ -66,6 +69,46 @@ float DistanceAt(vec2 ndc, float depth) {
 	return 1.0 / max(dot(hints.Distance, vec4(ndc, depth, 1.0)), 1e-9);
 }
 
+// How translucent a drawn pixel is, to 1, and to 2 how much of it is marked.
+float Translucent(ivec2 pixel) {
+	float translucent = 0.0;
+	if (hints.Jitter.w > 0.5) {
+		vec3 all = Compress(texelFetch(sourceImage, pixel, 0).rgb);
+		vec4 behind = texelFetch(opaqueImage, pixel, 0);
+		// Traced glass is as solid a picture as what it covers, so only smoke before it counts.
+		if (hints.Marked.w > 0.5) {
+			vec4 glass = texelFetch(glassImage, pixel, 0);
+			if (glass.a > 0.0) behind = glass;
+		}
+		vec3 solid = Compress(behind.rgb);
+		vec3 change = abs(all - solid);
+		translucent = smoothstep(0.01, 0.2, max(change.r, max(change.g, change.b)));
+	}
+	// What moves with no motion to follow says so itself.
+	if (hints.Marked.x > 0.5) translucent = max(translucent, 2.0 * clamp(texelFetch(markImage, pixel, 0).r, 0.0, 1.0));
+	return translucent;
+}
+
+// What has no motion, such as a spark, may be gone from a pixel whose history still holds it.
+// The jitter alone takes an edge over a pixel too, and then one of the four samples around the
+// place of the frame before still shows the thing. So a pixel remembers how translucent it was
+// for as long as one of those is, and only then has the thing left. x how translucent the pixel
+// is with that, y how much of it left or came since the last frame. `before` is where in the
+// last frame's pixels this one was.
+vec2 Lately(ivec2 pixel, vec2 before, float now) {
+	ivec2 last = ivec2(hints.Size.xy) - 1, same = ivec2(round(before));
+	float was = min(texelFetch(previousHints, clamp(same, ivec2(0), last), 0).w, 1.0), seen = min(now, 1.0);
+	if (abs(was - seen) < 0.02) return vec2(now, 0.0);
+	bool less = was > seen;
+	ivec2 corner = ivec2(floor(less ? vec2(pixel) + vec2(same) - before : before));
+	float most = 0.0;
+	for (int tap = 0; tap < 4; ++tap) {
+		ivec2 at = clamp(corner + ivec2(tap & 1, tap >> 1), ivec2(0), last);
+		most = max(most, less ? Translucent(at) : texelFetch(previousHints, at, 0).w);
+	}
+	return vec2(less ? max(now, min(was, most)) : now, max(max(was, seen) - most, 0.0));
+}
+
 void main() {
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
 	ivec2 last = ivec2(hints.Size.xy) - 1;
@@ -96,11 +139,12 @@ void main() {
 	float moves = itself;
 
 	float hidden = 0.0;
+	vec2 before = vec2(pixel);
 	if (hints.Jitter.z > 0.5) {
 		float expected = was.w * DistanceAt(around, nearest);
 		// Where the last frame drew it, jitter included: half a pixel off is the pixel
 		// beside it, and what that one says about an edge is not true here.
-		vec2 before = (uv - velocity) * hints.Size.xy + hints.Previous.xy - 0.5;
+		before = (uv - velocity) * hints.Size.xy + hints.Previous.xy - 0.5;
 		ivec2 corner = ivec2(floor(before));
 		// The farthest of the four: a history pixel that saw this surface at all
 		// is worth keeping, and the colour clip trims the rest.
@@ -129,20 +173,11 @@ void main() {
 	}
 	imageStore(surfaceImage, pixel, vec4(distance, itself, nearest, moves));
 
-	float translucent = 0.0;
-	if (hints.Jitter.w > 0.5) {
-		vec3 all = Compress(texelFetch(sourceImage, pixel, 0).rgb);
-		vec4 behind = texelFetch(opaqueImage, pixel, 0);
-		// Traced glass is as solid a picture as what it covers, so only smoke before it counts.
-		if (hints.Marked.w > 0.5) {
-			vec4 glass = texelFetch(glassImage, pixel, 0);
-			if (glass.a > 0.0) behind = glass;
-		}
-		vec3 solid = Compress(behind.rgb);
-		vec3 change = abs(all - solid);
-		translucent = smoothstep(0.01, 0.2, max(change.r, max(change.g, change.b)));
+	float translucent = Translucent(pixel);
+	if (hints.Jitter.z > 0.5) {
+		vec2 lately = Lately(pixel, before, translucent);
+		translucent = lately.x;
+		hidden = max(hidden, lately.y);
 	}
-	// What moves with no motion to follow says so itself.
-	if (hints.Marked.x > 0.5) translucent = max(translucent, 2.0 * clamp(texelFetch(markImage, pixel, 0).r, 0.0, 1.0));
 	imageStore(hintsImage, pixel, vec4(velocity, hidden, translucent));
 }
