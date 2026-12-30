@@ -16,6 +16,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -235,6 +236,90 @@ namespace {
 		}
 		return result;
 	}
+}
+
+TEST_CASE(
+	"signs of several draws are placed, shown and left out as one, whatever changes between two pictures",
+	"[render][gpu][interfacepass][.]"
+) {
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	gui::RegisterGuiClasses();
+	InterfacePass interface;
+	REQUIRE(interface.Initialise(fixture.Render.Backend().Device, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT));
+	ecs::Store world("interface.sign-runs");
+	const auto hud = world.CreateInstance(gui::GuiClass("ScreenGui"), "Hud");
+	const auto green = world.CreateInstance(gui::GuiClass("SurfaceGui"), "Green");
+	const auto blue = world.CreateInstance(gui::GuiClass("SurfaceGui"), "Blue");
+	// The picture is two metres wide and high. A sign stands with its middle at `middle`.
+	const auto stand = [&](ecs::Entity sign, float middle, float width = 2.0f) {
+		gui::SpatialCanvas canvas;
+		canvas.Size = {8, 8};
+		canvas.Origin = {middle - width * .5f, width * .5f, .5f};
+		canvas.AxisX = {width, 0, 0};
+		canvas.AxisY = {0, -width, 0};
+		canvas.Normal = {0, 0, 1};
+		canvas.LightInfluence = 0;
+		canvas.AlwaysOnTop = true;
+		world.Set(sign, canvas);
+	};
+	// A red board, and a smaller plate on it that is a draw of its own.
+	gui::DrawList list;
+	const auto paint = [&](ecs::Entity collector, const core::Color3 &plate) {
+		gui::DrawCommand command;
+		command.Kind = gui::DrawKind::Rectangle;
+		command.Collector = collector;
+		command.Spatial = collector != hud;
+		command.Bounds = command.Clip = {{0, 0}, {8, 8}};
+		command.Tint = {1, 0, 0};
+		list.Commands.push_back(command);
+		command.Bounds = command.Clip = {{3, 3}, {5, 5}};
+		command.Tint = plate;
+		command.Resample = gui::ResampleMode::Pixelated;
+		list.Commands.push_back(command);
+	};
+	paint(hud, {1, 1, 1});
+	paint(green, {0, 1, 0});
+	paint(blue, {0, 0, 1});
+	uint64_t signature = 1;
+	const auto expect = [&](const char *when, size_t draws, const std::array<float, 3> &middle) {
+		INFO(when);
+		interface.Submit(list, {8, 8}, {8, 8}, world, signature);
+		const auto seen =
+			InterfacePixel(fixture.Render, interface, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, true, draws);
+		for (size_t channel = 0; channel < middle.size(); ++channel)
+			CHECK(std::abs(seen[channel] - middle[channel]) < .001f);
+	};
+	constexpr std::array<float, 3> RED{1, 0, 0}, GREEN{0, 1, 0}, BLUE{0, 0, 1}, NOTHING{0, 0, 0};
+
+	stand(green, 0);
+	stand(blue, 5);
+	expect("one is out of the picture", 2, GREEN);
+	stand(green, -5);
+	stand(blue, 0);
+	expect("only the canvases changed", 2, BLUE);
+	world.Remove<gui::SpatialCanvas>(green);
+	expect("the first is no sign any more", 2, BLUE);
+	stand(green, 0);
+	stand(blue, 5);
+	expect("and is one again, behind the other in the store", 2, GREEN);
+	stand(green, 1.4f);
+	expect("its plate is past the edge and its board is not", 1, NOTHING);
+	stand(green, 0, .1f);
+	expect("its board is seen and its plate is under a pixel", 1, RED);
+	stand(green, 0, .02f);
+	expect("all of it is under a pixel", 0, NOTHING);
+
+	// Shown at a quarter in the corner of its canvas, it leaves the middle to the other one.
+	stand(green, 0);
+	stand(blue, 0);
+	std::ranges::rotate(list.Commands, list.Commands.begin() + 4);
+	list.Transforms = {{blue, {0, 0}, {1, 1}}, {hud, {0, 0}, {1, 1}}, {green, {0, 0}, {.25f, .25f}}};
+	signature = 2;
+	expect("painted in another order, with a transform", 4, BLUE);
+	list.Transforms = {{green, {0, 0}, {1, 1}}};
+	signature = 3;
+	expect("and with only one that has a transform", 4, GREEN);
 }
 
 TEST_CASE(

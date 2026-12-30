@@ -504,43 +504,93 @@ namespace engine::render {
 				 canvas && held != nullptr && SameCanvas(*held, *canvas)}
 			);
 		});
-		const size_t surfaces = pending.size();
-		std::vector<const gui::Billboard *> billboards;
-		store.Each<const gui::Billboard>([&](Entity collector, const gui::Billboard &billboard) {
-			pending.push_back({.Collector = collector, .Canvas = {}});
-			billboards.push_back(&billboard);
-		});
-		// Every one of them is another size from another place, and an imported town has
-		// thousands, so a camera that moves has them worked out on every core.
+		// With no camera a billboard is only unmeasured, and keeps its offset. With a camera that
+		// still could not size it, it is never drawable.
+		const auto unsized = [&](Entity collector) {
+			return Pending{.Collector = collector, .Canvas = {}, .Hide = seen != nullptr};
+		};
+
+		// Every billboard is another size from another place, and an imported town has thousands, so
+		// a camera that moves has them worked out on every core. Each worker writes the canvas a
+		// billboard already has where it lies, and what was written is marked after, in one go.
+		enum class Outcome : uint8_t { Same, Written, Unsized };
+		struct Row {
+			Entity Collector;
+			const gui::Billboard *Billboard;
+			// Only this call may write through it, and only until the marks below.
+			gui::SpatialCanvas *Canvas;
+			Outcome Result = Outcome::Unsized;
+		};
+		const size_t billboards = store.CountMatching<gui::Billboard>();
+		std::vector<Row> rows;
+		rows.reserve(billboards);
+		// Asked for as const, since a mutable term would tell the store that canvases can change
+		// without a mark from here on, and the interface would look all of them over each frame.
+		store.Each<const gui::Billboard, const gui::SpatialCanvas>(
+			[&](Entity collector, const gui::Billboard &billboard, const gui::SpatialCanvas &canvas) {
+				rows.push_back({collector, &billboard, const_cast<gui::SpatialCanvas *>(&canvas)});
+			}
+		);
+		if (rows.size() != billboards) {
+			store.Each<const gui::Billboard>([&](Entity collector, const gui::Billboard &billboard) {
+				if (store.Get<gui::SpatialCanvas>(collector) != nullptr) return;
+				const auto canvas =
+					ResolveBillboardCanvas(store, collector, billboard, screen, seen, eyeFrame);
+				pending.push_back(
+					canvas ? Pending{.Collector = collector, .Canvas = *canvas, .Resolved = true}
+						   : unsized(collector)
+				);
+			});
+		}
 		constexpr size_t BILLBOARD_GRAIN = 128, BILLBOARD_FLOOR = 512;
 		parallel::Jobs::For(
-			billboards.size(),
+			rows.size(),
 			BILLBOARD_GRAIN,
 			[&, &reader = std::as_const(store)](size_t begin, size_t end) {
 				for (size_t at = begin; at < end; ++at) {
-					Pending &entry = pending[surfaces + at];
-					const auto canvas = ResolveBillboardCanvas(
-						reader, entry.Collector, *billboards[at], screen, seen, eyeFrame
-					);
-					entry.Resolved = canvas.has_value();
-					// With no camera a billboard is only unmeasured, and keeps its offset.
-					// With a camera that still could not size it, it is never drawable.
-					entry.Hide = !canvas.has_value() && seen != nullptr;
+					Row &row = rows[at];
+					const auto canvas =
+						ResolveBillboardCanvas(reader, row.Collector, *row.Billboard, screen, seen, eyeFrame);
 					if (!canvas) continue;
-					entry.Canvas = *canvas;
-					const auto *held = reader.Get<gui::SpatialCanvas>(entry.Collector);
-					entry.Held = held != nullptr && SameCanvas(*held, entry.Canvas);
+					row.Result = SameCanvas(*row.Canvas, *canvas) ? Outcome::Same : Outcome::Written;
+					if (row.Result == Outcome::Written) *row.Canvas = *canvas;
 				}
 			},
 			BILLBOARD_FLOOR
 		);
 
 		size_t resolved = 0;
+		bool written = false;
+		for (const Row &row : rows) {
+			if (row.Result == Outcome::Unsized)
+				pending.push_back(unsized(row.Collector));
+			else
+				++resolved;
+			written = written || row.Result == Outcome::Written;
+		}
+		// A write tells everything that watches the interface to look again, so a still sign seen by
+		// a still camera makes none.
+		if (written) {
+			// The marks go through the tables in the order the rows were met in.
+			auto keep = [&rows, next = size_t{0}](Entity entity) mutable {
+				if (next >= rows.size() || rows[next].Collector != entity)
+					next =
+						static_cast<size_t>(std::ranges::find(rows, entity, &Row::Collector) - rows.begin());
+				return next < rows.size() && rows[next++].Result == Outcome::Written;
+			};
+			store.MarkChangedWhereRaw(
+				ecs::Components::Of<gui::SpatialCanvas>(),
+				ecs::Components::Of<gui::Billboard>(),
+				{},
+				[](void *context, Entity entity) {
+					return (*static_cast<decltype(keep) *>(context))(entity);
+				},
+				&keep
+			);
+		}
 
 		for (const Pending &entry : pending) {
 			if (entry.Resolved) {
-				// A write tells everything that watches the interface to look again,
-				// so a still sign seen by a still camera makes none.
 				if (!entry.Held) store.Set(entry.Collector, entry.Canvas);
 				resolved++;
 				continue;

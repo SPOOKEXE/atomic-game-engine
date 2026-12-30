@@ -31,6 +31,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <string_view>
@@ -499,6 +500,32 @@ TEST_CASE("a moving camera compiles no interface whose canvases keep their size"
 	const uint64_t writes = world.Data.ComponentMutationVersion(canvases);
 	CHECK_FALSE(frame());
 	CHECK(world.Data.ComponentMutationVersion(canvases) == writes);
+
+	// Nor does a store that watches canvases miss one that was written, or hear of one that was
+	// not. One on a ball that stands still, sized in pixels, changes only with the camera.
+	world.Data.Observe(canvases);
+	const Entity late = world.Collector("BillboardGui", balls[2]);
+	world.Data.Set(late, pixels);
+	(void)frame();
+	const auto heard = [&] {
+		std::vector<Entity> rows;
+		world.Data.EachChanged<engine::gui::SpatialCanvas>([&](Entity row, const auto &) {
+			rows.push_back(row);
+		});
+		world.Data.ClearChanges();
+		return rows;
+	};
+	CHECK(std::ranges::count(heard(), late) == 1);
+	(void)frame();
+	CHECK(heard().empty());
+	world.Data.Set(balls[2], engine::scene::Transform{CFrame(Vector3{12.0f, 3.0f, 0.0f})});
+	(void)frame();
+	const std::vector<Entity> moved = heard();
+	CHECK(std::ranges::count(moved, late) == 1);
+	CHECK(std::ranges::count(moved, tag) == 0);
+	CHECK(world.Resolved(late)->Origin.Y == Approx(3.0f));
+	CHECK_FALSE(world.Data.ComponentMutationEscaped(canvases));
+	world.Data.Destroy(late);
 
 	// Out of range and back again are both changes of what is drawn.
 	world.Data.Set(eye, engine::scene::Transform{CFrame(Vector3{0.0f, 2.0f, 200.0f})});
