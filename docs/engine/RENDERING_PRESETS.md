@@ -268,6 +268,11 @@ Changes under 4 percent of the light, and mirrors, take as long as `history` doe
 and [ReSTIR GI](https://research.nvidia.com/publication/2021-06_restir-gi-path-resampling-real-time-path-tracing)
 were read and not built.
 
+A room whose light comes in at a mouth of a wormhole is lit from one small part of what is
+round it, which rays sent by chance seldom find. Up to half of the rays off such a surface are
+aimed at a place in an opening, more the wider it looks from there, and count for less in
+turn, so the light is as bright as before with fewer blotches.
+
 ## Light kept by place
 
 Most of a path's cost comes after the second surface it meets, for light too spread out to show
@@ -276,7 +281,7 @@ paths end at the first cube that is known:
 
 - A cube is 25 centimetres wide up to 8 metres from the eye and twice as wide each time the
   distance doubles. It keeps the light of each of six ways to face apart.
-- 16,384 paths a frame look for that light, whatever the size of the picture: three of four
+- 36,864 paths a frame look for that light, whatever the size of the picture: three of four
   off the surfaces in view, the rest round the eye. They end in cubes too, so the light in
   them has come off any number of surfaces.
 - A path of the picture ends at a cube only where it stands for more than the cube holds, and
@@ -284,8 +289,9 @@ paths end at the first cube that is known:
   light from there.
 - Where a wall goes through a cube, a short ray asks whether a place is on the same side of it
   as the light that was kept.
-- When a light changes or moves, cubes average two paths until 16 frames after, where they
-  average 32 at rest.
+- While lights change or move, and for 16 frames after, cubes average 12 paths where they
+  average 32 at rest. A cube that gets four paths in one frame then goes by those alone, so
+  one near the eye follows a lamp at once and one in a wide hall stays free of blotches.
 - A cube nothing came by for 60 frames is given up.
 
 A table of 262,144 cubes takes 10.5 MB for each view and never grows. With no room left in it

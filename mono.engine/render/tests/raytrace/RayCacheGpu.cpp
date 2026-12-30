@@ -54,10 +54,16 @@ namespace {
 		return rays.begin()->second->Cache;
 	}
 
-	// How many of the table's cells are in use.
-	uint32_t CellsUsed(Stage &stage) {
+	struct CellCount {
+		// In use, and those that know enough paths for others to end at.
+		uint32_t Used = 0, Known = 0;
+	};
+
+	CellCount CountCells(Stage &stage) {
+		// As `ray-cache.glsl` lays them out, and `CACHE_ENOUGH` of `path-common.glsl`.
+		constexpr uint32_t LIGHT = 2 * RAY_CACHE_CELLS, ENOUGH = 4;
 		SDL_GPUDevice *const device = RendererAccess::State(stage.Fixture.Render)->Device;
-		const uint32_t bytes = RAY_CACHE_CELLS * 4;
+		const uint32_t bytes = 6 * RAY_CACHE_CELLS * 4;
 		SDL_GPUTransferBufferCreateInfo info{};
 		info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
 		info.size = bytes;
@@ -65,9 +71,9 @@ namespace {
 		REQUIRE(back != nullptr);
 		SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(device);
 		SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
-		const SDL_GPUBufferRegion keys{CacheOf(stage).Cells, 0, bytes};
+		const SDL_GPUBufferRegion cells{CacheOf(stage).Cells, 0, bytes};
 		const SDL_GPUTransferBufferLocation to{back, 0};
-		SDL_DownloadFromGPUBuffer(copy, &keys, &to);
+		SDL_DownloadFromGPUBuffer(copy, &cells, &to);
 		SDL_EndGPUCopyPass(copy);
 		SDL_GPUFence *const fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 		REQUIRE(SDL_WaitForGPUFences(device, true, &fence, 1));
@@ -75,10 +81,15 @@ namespace {
 		const auto *const words =
 			static_cast<const uint32_t *>(SDL_MapGPUTransferBuffer(device, back, false));
 		REQUIRE(words != nullptr);
-		const auto free = std::ranges::count(std::span(words, RAY_CACHE_CELLS), 0u);
+		CellCount count;
+		for (uint32_t cell = 0; cell < RAY_CACHE_CELLS; ++cell) {
+			if (words[cell] == 0) continue;
+			++count.Used;
+			if ((words[LIGHT + 4 * cell + 3] & 0xffffu) >= ENOUGH) ++count.Known;
+		}
 		SDL_UnmapGPUTransferBuffer(device, back);
 		SDL_ReleaseGPUTransferBuffer(device, back);
-		return RAY_CACHE_CELLS - uint32_t(free);
+		return count;
 	}
 
 	float MeanLight(const HdrImage &image) {
@@ -219,6 +230,34 @@ TEST_CASE("light kept by place follows a lamp that moves", "[render][gpu][raytra
 	}
 }
 
+// A cell of a wide hall gets a path only now and then, and one lamp that trembles must not make it
+// forget the few it has: without cells to end at, every path goes on and the hall is full of blotches.
+TEST_CASE("light kept by place stays known while a lamp moves", "[render][gpu][raytrace][.]") {
+	Stage stage(WIDTH, HEIGHT);
+	stage.Add({0, -3, -15}, UPWARDS, {40, 40}, WHITE);
+	stage.Add({0, 3, -15}, DOWNWARDS, {40, 40}, WHITE);
+	stage.Add({0, 0, -35}, AHEAD, {40, 6}, WHITE);
+	stage.Add({-20, 0, -15}, RIGHTWARDS, {40, 6}, WHITE);
+	stage.Add({20, 0, -15}, LEFTWARDS, {40, 6}, WHITE);
+	scene::DrawInstance &lamp = stage.Add({0, 2.5f, -12}, DOWNWARDS, {2, 2}, WHITE);
+	lamp.EmissiveTint = {1.0f, 0.9f, 0.7f};
+	lamp.EmissiveStrength = 20.0f;
+	stage.View.CameraFrame.Position = {0, 0, -1};
+	stage.Use(Traced("Path Traced", true));
+	const auto known = [&](bool moves) {
+		for (int frame = 0; frame < 96; ++frame) {
+			if (moves) stage.Rows.back().Frame.Position.X = frame % 2 == 0 ? 0.002f : 0.0f;
+			stage.Draw();
+		}
+		const CellCount cells = CountCells(stage);
+		REQUIRE(cells.Used > 1000);
+		return float(cells.Known) / float(cells.Used);
+	};
+	const float still = known(false), moving = known(true);
+	INFO("cells that know enough: " << still << " with a still lamp, " << moving << " with a moving one");
+	CHECK(moving >= 0.9f * still);
+}
+
 // A camera that crosses a wide floor comes to ever new cells. Those it left are given up, and
 // the table is as large on the last frame as on the first.
 TEST_CASE("light kept by place stays within its table", "[render][gpu][raytrace][.]") {
@@ -239,13 +278,13 @@ TEST_CASE("light kept by place stays within its table", "[render][gpu][raytrace]
 	for (int frame = 0; frame < 600; ++frame) {
 		stage.View.CameraFrame.Position.Z -= 1.0f;
 		stage.Draw();
-		if (frame % 100 == 99) most = std::max(most, CellsUsed(stage));
+		if (frame % 100 == 99) most = std::max(most, CountCells(stage).Used);
 	}
 	CHECK(CacheOf(stage).Bytes == RAY_CACHE_BYTES);
 	// Standing still, all but the cells in reach are let go of.
 	for (int frame = 0; frame < 300; ++frame)
 		stage.Draw();
-	const uint32_t rested = CellsUsed(stage);
+	const uint32_t rested = CountCells(stage).Used;
 	INFO("cells used at most " << most << " of " << RAY_CACHE_CELLS << ", at rest " << rested);
 	CHECK(most > 1000);
 	CHECK(most < RAY_CACHE_CELLS * 3 / 4);

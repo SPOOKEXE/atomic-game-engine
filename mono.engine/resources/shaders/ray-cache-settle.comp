@@ -11,7 +11,7 @@ layout(local_size_x = 64) in;
 
 layout(set = 2, binding = 0) uniform SettleValues {
 	// x one to empty the table, y the most paths an average counts as, z the frames a cell
-	// is kept without a path
+	// is kept without a path, w the paths in one frame that need none from before, or 0
 	uvec4 Limits;
 } settle;
 
@@ -35,7 +35,7 @@ void main() {
 		rayCells.Data[light + 3u] = known;
 		return;
 	}
-	uint paths = min(CachePaths(known), settle.Limits.y);
+	uint paths = settle.Limits.w != 0u && came >= settle.Limits.w ? 0u : min(CachePaths(known), settle.Limits.y);
 	float part = float(came) / float(paths + came);
 	for (uint channel = 0u; channel < 3u; ++channel) {
 		float held = uintBitsToFloat(rayCells.Data[light + channel]);

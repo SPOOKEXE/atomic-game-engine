@@ -96,6 +96,101 @@ float DoorBorder(vec3 origin, vec3 direction, float nearest, int passes, out int
 	return border;
 }
 
+// --- light through doors ------------------------------------------------------
+//
+// A room that is lit through a doorway gets all of its light from one small part of what is round
+// it. Rays sent by chance find that part so seldom that their noise shows as blotches, so some of
+// them are aimed at a place in an opening. Their density says how many, and the light stays right.
+
+struct DoorAim {
+	float Share;			   // of the rays that go to a door
+	float Each[MOST_DOORS]; // that share by mouth
+};
+
+float DoorSpread(HeldDoor door) {
+	int kind = int(abs(door.Shape.x));
+	if (kind == DOOR_DISC) return 3.14159265 * door.Shape.y * door.Shape.y;
+	if (kind == DOOR_BOX) return 4.0 * door.Shape.y * door.Shape.z;
+	return 1.7320508 * door.Shape.y * door.Shape.y;
+}
+
+// One less the cosine of how wide a ball looks over from its middle.
+float BallCap(float radius, float away) {
+	float sine = radius / away, squared = sine * sine;
+	return squared / (1.0 + sqrt(max(1.0 - squared, 0.0)));
+}
+
+// How many of the rays off a surface go to which door: more to one that takes up more of what
+// lights it, and never so many that the rest of the world is left to chance.
+DoorAim DoorsAround(vec3 at, vec3 normal) {
+	DoorAim aim;
+	aim.Share = 0.0;
+	float sum = 0.0;
+	for (int index = 0; index < MOST_DOORS; ++index) {
+		aim.Each[index] = 0.0;
+		if (index >= int(doors.Counts.x) || (LeavesWorld(index) && index + 1 != int(doors.Counts.z))) continue;
+		HeldDoor door = doors.Mouths[index];
+		vec3 off = DoorMiddle(index) - at;
+		float away = length(off), facing = dot(off, normal) / max(away, 1e-6), takes;
+		if (int(abs(door.Shape.x)) == DOOR_SPHERE) {
+			if (away <= door.Shape.y) continue;
+			takes = 2.0 * BallCap(door.Shape.y, away);
+		} else {
+			float spread = DoorSpread(door), towards = abs(DoorPlace(door.In, at).z) / max(away, 1e-6);
+			takes = spread * towards / (away * away + spread);
+		}
+		// A part of a wide door is still before a surface that faces along it.
+		aim.Each[index] = takes * clamp(facing + 0.5 * takes, 0.0, 1.0);
+		if (aim.Each[index] < 1e-3) aim.Each[index] = 0.0;
+		sum += aim.Each[index];
+	}
+	if (sum <= 0.0) return aim;
+	aim.Share = 0.5 * sum / (sum + 0.1);
+	for (int index = 0; index < MOST_DOORS; ++index) aim.Each[index] *= aim.Share / sum;
+	return aim;
+}
+
+// A way to a place in one of the openings. `point.x` is less than `aim.Share`.
+vec3 TowardsDoor(DoorAim aim, vec3 at, vec2 point) {
+	int index = 0;
+	for (; index < int(doors.Counts.x) - 1 && point.x >= aim.Each[index]; ++index) point.x -= aim.Each[index];
+	point.x = clamp(point.x / max(aim.Each[index], 1e-9), 0.0, 0.99999994);
+	HeldDoor door = doors.Mouths[index];
+	int kind = int(abs(door.Shape.x));
+	float turn = 6.28318531 * point.x;
+	if (kind == DOOR_SPHERE) {
+		vec3 off = DoorMiddle(index) - at;
+		float away = length(off), up = 1.0 - point.y * BallCap(door.Shape.y, away);
+		off /= away;
+		vec3 across = normalize(cross(off, abs(off.x) < 0.9 ? vec3(1, 0, 0) : vec3(0, 1, 0)));
+		return normalize(off * up + (across * cos(turn) + cross(off, across) * sin(turn)) * sqrt(max(1.0 - up * up, 0.0)));
+	}
+	vec2 place;
+	if (kind == DOOR_DISC) place = vec2(cos(turn), sin(turn)) * (door.Shape.y * sqrt(point.y));
+	else if (kind == DOOR_BOX) place = (point * 2.0 - 1.0) * door.Shape.yz;
+	else {
+		float down = sqrt(point.y);
+		place = door.Shape.y * vec2((2.0 * point.x - 1.0) * down, (2.0 - 3.0 * down) / 1.7320508);
+	}
+	return normalize(DoorPlace(door.Out, vec3(place, 0.0)) - at);
+}
+
+// How likely a ray is sent this way at a door, over the unit sphere. Its share is in it.
+float DoorDensity(DoorAim aim, vec3 at, vec3 direction) {
+	float density = 0.0;
+	for (int index = 0; index < int(doors.Counts.x); ++index) {
+		if (aim.Each[index] <= 0.0) continue;
+		HeldDoor door = doors.Mouths[index];
+		float met = DoorMet(door, at, direction, 0.0);
+		if (met >= 1e30) continue;
+		if (int(abs(door.Shape.x)) == DOOR_SPHERE)
+			density += aim.Each[index] / (6.28318531 * BallCap(door.Shape.y, distance(DoorMiddle(index), at)));
+		else
+			density += aim.Each[index] * met * met / (DoorSpread(door) * max(abs(DoorWay(door.In, direction).z), 1e-6));
+	}
+	return density;
+}
+
 float BendAt(int row, int sample_) {
 	int at = row * BEND_SAMPLES + sample_;
 	uint two = doors.Bends[at >> 3][at >> 1 & 3];

@@ -1388,8 +1388,20 @@ vec3 Follow(
 #endif
 			gave = direct.Diffuse;
 			fell = direct.Diffuse / max(surface.Albedo, vec3(0.05));
-			direction = Scatter(surface, view, lobe.x, Sample(pairs + PAIR_DIRECTION));
+			vec2 point = Sample(pairs + PAIR_DIRECTION);
+			DoorAim aim;
+			aim.Share = 0.0;
+			// Its smooth layer needs its own ways.
+			if (doors.Counts.x > 0u && surface.Alpha > 0.09 && surface.Metal < 0.5 && (surface.Flags & RAY_HAZE) == 0u)
+				aim = DoorsAround(surface.Position, surface.Normal);
+			if (point.x < aim.Share) direction = TowardsDoor(aim, surface.Position, point);
+			else {
+				point.x = min((point.x - aim.Share) / (1.0 - aim.Share), 0.99999994);
+				direction = Scatter(surface, view, lobe.x, point);
+			}
 			vec3 value = Evaluate(surface, view, direction, likely);
+			if (likely > 0.0 && aim.Share > 0.0)
+				likely = likely * (1.0 - aim.Share) + DoorDensity(aim, surface.Position, direction);
 			if (likely <= 0.0) return gathered;
 			carried *= value / likely;
 #ifdef RAY_CACHE

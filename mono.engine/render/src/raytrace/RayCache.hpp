@@ -28,7 +28,7 @@ namespace engine::render {
 	inline constexpr uint32_t RAY_CACHE_CELLS = 262'144;
 	inline constexpr uint32_t RAY_CACHE_BYTES = RAY_CACHE_CELLS * 10 * 4;
 	// Paths a frame that look for light to keep, across and down the picture.
-	inline constexpr uint32_t RAY_CACHE_ACROSS = 128, RAY_CACHE_DOWN = 128;
+	inline constexpr uint32_t RAY_CACHE_ACROSS = 192, RAY_CACHE_DOWN = 192;
 
 	struct TraceUniforms;
 
@@ -43,6 +43,8 @@ namespace engine::render {
 		std::array<float, 4> Lights{};
 		uint64_t LightChanges = 0;
 		uint32_t Restless = 0;
+		// Frames more they are kept shorter still, after a change of lights that had been at rest.
+		uint32_t Fresh = 0;
 		// Frames more its paths are followed whole, since those that end at other cells would bring
 		// the old light back. An empty table has none, and fills faster without.
 		uint32_t Whole = 0;

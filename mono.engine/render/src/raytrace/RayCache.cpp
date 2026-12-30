@@ -19,8 +19,15 @@ namespace engine::render {
 		// The most paths an average counts as, and the frames a cell that nothing comes by keeps
 		// its place.
 		constexpr uint32_t SETTLED_PATHS = 32, LONGEST_REST = 60;
-		// The same while the lights change, and for how long after.
-		constexpr uint32_t RESTLESS_PATHS = 2, RESTLESS_FRAMES = 16;
+		// The same while the lights change, and for how long after. A cell of a large room gets one
+		// path in a few frames: with fewer than this its light is a blotch for as long as one lamp
+		// moves, and below `CACHE_ENOUGH` of `path-common.glsl` nobody may use it at all.
+		constexpr uint32_t RESTLESS_PATHS = 12, RESTLESS_FRAMES = 16;
+		// Paths in one frame that say enough without the ones before, while the lights change.
+		constexpr uint32_t ENOUGH_AT_ONCE = 4;
+		// The most paths an average counts as right after still lights changed or the table was
+		// emptied, so that what was found first does not hold the rest back.
+		constexpr uint32_t FRESH_PATHS = 2, FRESH_FRAMES = 16;
 		// A sun that creeps over the sky changes nothing one would see from frame to frame.
 		constexpr float SEEN_CHANGE = 0.03f;
 		constexpr uint32_t SETTLE_GROUP = 64, FILL_GROUP = 8;
@@ -64,8 +71,11 @@ namespace engine::render {
 			cells.buffer = cache.Cells;
 			SDL_GPUComputePass *const pass = SDL_BeginGPUComputePass(command, nullptr, 0, &cells, 1);
 			if (pass == nullptr) return false;
+			const uint32_t paths = cache.Fresh > 0		? FRESH_PATHS
+								   : cache.Restless > 0 ? RESTLESS_PATHS
+														: SETTLED_PATHS;
 			const SettleUniforms uniforms{
-				{empties ? 1u : 0u, cache.Restless > 0 ? RESTLESS_PATHS : SETTLED_PATHS, LONGEST_REST, 0u}
+				{empties ? 1u : 0u, paths, LONGEST_REST, cache.Restless > 0 ? ENOUGH_AT_ONCE : 0u}
 			};
 			SDL_BindGPUComputePipeline(pass, rays.CacheSettlePipeline);
 			SDL_PushGPUComputeUniformData(command, 0, &uniforms, sizeof(uniforms));
@@ -117,7 +127,9 @@ namespace engine::render {
 		const bool empties = cache.Scene != scene.Serial;
 		cache.Scene = scene.Serial;
 		cache.Whole = cache.Whole > 0 ? cache.Whole - 1 : 0;
+		cache.Fresh = cache.Fresh > 0 ? cache.Fresh - 1 : 0;
 		if (LightsChanged(scene, trace, cache) || empties) {
+			if (cache.Restless == 0 || empties) cache.Fresh = FRESH_FRAMES;
 			// Not again and again for a lamp that keeps moving: whole paths end at the bounce
 			// limit, and the light past it would be missing for as long.
 			if (cache.Restless == 0 && !empties) cache.Whole = RESTLESS_FRAMES;

@@ -121,9 +121,19 @@ vec3 Gather(Surface surface, vec3 view, bool specular, bool aimed, out float rea
 		direction = reflect(-view, surface.Normal);
 		carried = Fresnel(surface, max(dot(surface.Normal, view), 1e-3));
 	} else {
-		direction = ScatterLobe(surface, view, specular, Sample(1u + PAIR_DIRECTION));
+		vec2 point = Sample(1u + PAIR_DIRECTION);
+		DoorAim aim;
+		aim.Share = 0.0;
+		if (!specular && doors.Counts.x > 0u) aim = DoorsAround(surface.Position, surface.Normal);
+		if (point.x < aim.Share) direction = TowardsDoor(aim, surface.Position, point);
+		else {
+			point.x = min((point.x - aim.Share) / (1.0 - aim.Share), 0.99999994);
+			direction = ScatterLobe(surface, view, specular, point);
+		}
 		Lobes lobes = EvaluateLobes(surface, view, direction);
 		float density = specular ? lobes.SpecularDensity : lobes.DiffuseDensity;
+		if (density > 0.0 && aim.Share > 0.0)
+			density = density * (1.0 - aim.Share) + DoorDensity(aim, surface.Position, direction);
 		if (density <= 0.0) return vec3(0.0);
 		carried = (specular ? lobes.Specular : lobes.Diffuse) / density;
 		if (aimed) likely = density;
