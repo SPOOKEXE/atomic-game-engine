@@ -72,9 +72,9 @@ local Wolf: Kinds.Species = {
 			if p.Z < -0.38 then
 				local x = math.abs(p.X)
 				-- White cheeks, lips and throat; a grey crown and bridge of the nose; a black nose.
-				colour = colour:Lerp(flank, soft(-0.42, -0.50, p.Z) * soft(0.0, 0.7, out.Y) * 0.7)
-				colour = colour:Lerp(pale, soft(0.25, -0.25, out.Y) * 0.9)
-				colour = colour:Lerp(back, soft(0.055, 0.025, (Vector3.new(x, p.Y, p.Z) - Vector3.new(0.056, 0.826, -0.540)).Magnitude) * 0.8)
+				colour = colour:Lerp(flank:Lerp(back, 0.35), soft(-0.42, -0.50, p.Z) * soft(0.0, 0.6, out.Y) * 0.85)
+				colour = colour:Lerp(pale, soft(0.15, -0.35, out.Y) * 0.85)
+				colour = colour:Lerp(back, soft(0.060, 0.022, (Vector3.new(x, p.Y, p.Z) - Vector3.new(0.056, 0.826, -0.540)).Magnitude) * 0.8)
 				colour = colour:Lerp(pale, soft(0.026, 0.012, (Vector3.new(x, p.Y, p.Z) - Vector3.new(0.036, 0.866, -0.530)).Magnitude) * 0.7)
 				colour = colour:Lerp(black, soft(-0.698, -0.708, p.Z) * soft(-0.75, -0.3, out.Y))
 			end
@@ -85,13 +85,13 @@ local Wolf: Kinds.Species = {
 		local rows = {
 			{ -0.722, 0.744, 0.013, 0.012, 0.012 },
 			{ -0.704, 0.744, 0.028, 0.026, 0.030 },
-			{ -0.640, 0.756, 0.035, 0.032, 0.043 },
-			{ -0.572, 0.776, 0.045, 0.043, 0.056 },
+			{ -0.640, 0.756, 0.037, 0.034, 0.047 },
+			{ -0.572, 0.776, 0.050, 0.046, 0.062 },
 			{ -0.525, 0.802, 0.076, 0.064, 0.074 },
-			{ -0.455, 0.808, 0.108, 0.074, 0.104 },
-			{ -0.385, 0.780, 0.120, 0.098, 0.140 },
-			{ -0.300, 0.725, 0.126, 0.132, 0.180 },
-			{ -0.180, 0.665, 0.126, 0.170, 0.215 },
+			{ -0.455, 0.808, 0.118, 0.074, 0.118 },
+			{ -0.385, 0.780, 0.146, 0.106, 0.165 },
+			{ -0.300, 0.725, 0.152, 0.140, 0.200 },
+			{ -0.180, 0.665, 0.140, 0.172, 0.222 },
 			{ -0.030, 0.640, 0.126, 0.172, 0.210 },
 			{ 0.140, 0.640, 0.120, 0.158, 0.172 },
 			{ 0.300, 0.655, 0.106, 0.140, 0.125 },
@@ -144,10 +144,10 @@ local Wolf: Kinds.Species = {
 			{ 0.670, 0.255, 0.006, 0.006, 0.006 },
 		} })
 		if level == 1 then
-			Tools.Fur(body, rows, -0.44, 0.46, 260, 0.10)
+			Tools.Fur(body, rows, -0.47, 0.47, 300, 0.088)
 		end
 		body.Ears({ Foot = Vector3.new(0.060, 0.858, -0.462), Tip = Vector3.new(0.084, 0.965, -0.472), Wide = 0.042 })
-		body.Eyes({ At = Vector3.new(0.050, 0.822, -0.548), Radius = 0.0115 })
+		body.Eyes({ At = Vector3.new(0.050, 0.822, -0.548), Radius = 0.0125 })
 	end,
 }
 

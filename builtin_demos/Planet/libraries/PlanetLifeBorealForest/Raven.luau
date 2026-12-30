@@ -25,10 +25,10 @@ local Raven: Kinds.Species = {
 	Coat = {
 		Pattern = "Feathers",
 		PatternSize = 0.028,
-		PatternColour = c(0.034, 0.040, 0.062),
+		PatternColour = c(0.026, 0.030, 0.044),
 		Roughness = 0.42,
 		Marks = function(p: Vector3, _out: Vector3, part: string): number
-			return if part == "Leg" then 0 elseif part == "Body" and p.Z < -0.12 then 0.2 else 0.75
+			return if part == "Leg" then 0 elseif part == "Body" then (if p.Z < -0.10 then 0 else 0.3) else 0.75
 		end,
 		Paint = function(_p: Vector3, out: Vector3, part: string): Color3
 			if part == "Horn" then
@@ -59,9 +59,9 @@ local Raven: Kinds.Species = {
 		})
 		body.Horn({ Rows = {
 			{ 0, 0.229, -0.192, 0.015, 0.021 },
-			{ 0, 0.230, -0.232, 0.011, 0.017 },
-			{ 0, 0.222, -0.262, 0.007, 0.011 },
-			{ 0, 0.209, -0.280, 0.002, 0.003 },
+			{ 0, 0.231, -0.232, 0.011, 0.017 },
+			{ 0, 0.227, -0.264, 0.007, 0.012 },
+			{ 0, 0.219, -0.286, 0.002, 0.003 },
 		} })
 		body.Eyes({ At = Vector3.new(0.027, 0.240, -0.172), Radius = 0.006 })
 		body.Legs({

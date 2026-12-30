@@ -37,8 +37,8 @@ local Hare: Kinds.Species = {
 			if part == "Eye" then
 				return c(0.02, 0.011, 0.006)
 			end
-			local white, black = c(0.62, 0.60, 0.56), c(0.022, 0.017, 0.014)
-			local back = c(0.175, 0.105, 0.058)
+			local white, black = c(0.56, 0.54, 0.50), c(0.022, 0.017, 0.014)
+			local back = c(0.115, 0.074, 0.046)
 			-- The second one is further on: white creeps up its flanks in patches.
 			local snow = (if variant == 2 then 0.30 else 0.0) + 0.45 * math.noise(p.X * 22, p.Y * 22, p.Z * 16)
 			if part == "Ear" then
@@ -47,10 +47,12 @@ local Hare: Kinds.Species = {
 			elseif part == "Tail" then
 				return white:Lerp(back, soft(0.3, 0.8, out.Y) * 0.6)
 			end
-			local colour = back:Lerp(c(0.29, 0.175, 0.095), soft(0.6, -0.1, out.Y))
+			local colour = back:Lerp(c(0.215, 0.135, 0.078), soft(0.6, -0.1, out.Y))
 			colour = Tools.Locks(colour, p, 0.05, 0.6)
 			colour = colour:Lerp(white, soft(-0.25, -0.7, out.Y - snow))
-			if part == "Leg" then
+			if part == "Lock" then
+				return colour:Lerp(if math.noise(p.X * 130, p.Y * 130, p.Z * 130) > 0 then c(0.30, 0.21, 0.13) else black, 0.22)
+			elseif part == "Leg" then
 				return colour:Lerp(white, soft(0.125, 0.075, p.Y - snow * 0.05))
 			end
 			if p.Z < -0.16 then
@@ -61,24 +63,24 @@ local Hare: Kinds.Species = {
 			return colour
 		end,
 	},
-	Build = function(body: any)
-		body.Spine({
-			Head = 5,
-			Neck = 7,
-			Rows = {
-				{ -0.262, 0.218, 0.011, 0.011, 0.013 },
-				{ -0.242, 0.226, 0.027, 0.025, 0.027 },
-				{ -0.200, 0.244, 0.038, 0.037, 0.041 },
-				{ -0.155, 0.240, 0.040, 0.038, 0.046 },
-				{ -0.120, 0.216, 0.046, 0.046, 0.054 },
-				{ -0.070, 0.194, 0.060, 0.060, 0.066 },
-				{ -0.005, 0.190, 0.070, 0.074, 0.074 },
-				{ 0.070, 0.190, 0.078, 0.086, 0.083 },
-				{ 0.140, 0.172, 0.076, 0.084, 0.080 },
-				{ 0.190, 0.146, 0.046, 0.054, 0.052 },
-				{ 0.208, 0.134, 0.012, 0.014, 0.014 },
-			},
-		})
+	Build = function(body: any, level: number)
+		local rows = {
+			{ -0.262, 0.218, 0.011, 0.011, 0.013 },
+			{ -0.242, 0.226, 0.027, 0.025, 0.027 },
+			{ -0.200, 0.244, 0.038, 0.037, 0.041 },
+			{ -0.155, 0.240, 0.040, 0.038, 0.046 },
+			{ -0.120, 0.216, 0.046, 0.046, 0.054 },
+			{ -0.070, 0.194, 0.060, 0.060, 0.066 },
+			{ -0.005, 0.190, 0.070, 0.074, 0.074 },
+			{ 0.070, 0.190, 0.078, 0.086, 0.083 },
+			{ 0.140, 0.172, 0.076, 0.084, 0.080 },
+			{ 0.190, 0.146, 0.046, 0.054, 0.052 },
+			{ 0.208, 0.134, 0.012, 0.014, 0.014 },
+		}
+		body.Spine({ Head = 5, Neck = 7, Rows = rows })
+		if level == 1 then
+			Tools.Fur(body, rows, -0.12, 0.17, 150, 0.045)
+		end
 		body.Legs({
 			Front = true,
 			Knee = 3,
