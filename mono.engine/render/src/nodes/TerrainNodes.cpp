@@ -184,7 +184,9 @@ namespace engine::render {
 			{float(step(eye.X) - reach), float(low), float(step(eye.Z) - reach)},
 			{float(step(eye.X) + reach), float(high), float(step(eye.Z) + reach)}
 		);
-		bounds = Prepared.Instances.empty() && source.Foliage.empty() ? land : bounds.Union(land);
+		// Things may stand all round a ball, and a map over all of them has texels hundreds of metres wide.
+		const bool alone = Prepared.Instances.empty() && source.Foliage.empty();
+		bounds = alone || ground.Ground.Round != nullptr ? land : bounds.Union(land);
 	}
 
 	void ViewPreparation::PreparePaintedWater(const TerrainFrame &ground) {
@@ -229,14 +231,17 @@ namespace engine::render {
 		frame.FocalPixels = State->FocalPixels;
 		frame.Looks[size_t(TerrainEye::Camera)] = {drawn, Prepared.BehaviourMatrices.ViewProjection, true};
 		frame.Looks[size_t(TerrainEye::SunNear)] = {shadowed, Prepared.LightViewProjection, false};
+		// A planet is seen from far up, where its cells are many texels of these maps wide. The level above
+		// would then stand out of the ground it shades by more than their margin.
+		const bool above = source.Terrain == nullptr || source.Terrain->Ground.Round == nullptr;
 		frame.Looks[size_t(TerrainEye::SunMiddle)] = {
-			shadowed && Prepared.SunMiddle, Prepared.MiddleLightViewProjection, false, true
+			shadowed && Prepared.SunMiddle, Prepared.MiddleLightViewProjection, false, above
 		};
 		frame.Looks[size_t(TerrainEye::SunOuter)] = {
-			shadowed && Prepared.SunOuter, Prepared.OuterLightViewProjection, false, true
+			shadowed && Prepared.SunOuter, Prepared.OuterLightViewProjection, false, above
 		};
 		frame.Looks[size_t(TerrainEye::SunFar)] = {
-			shadowed && Prepared.SunCascade, Prepared.FarLightViewProjection, false, true
+			shadowed && Prepared.SunCascade, Prepared.FarLightViewProjection, false, above
 		};
 		State->TimeDeviceWork("terrain-prepare", Live.Command, Live.TimingSlot, [&] {
 			State->Terrain->Prepare(*State, Live.Command, source, source.Terrain, frame);
