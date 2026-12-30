@@ -1154,7 +1154,11 @@ namespace engine::script {
 												  (humanoid->WalkSpeed * static_cast<float>(seconds));
 			}
 			// Height belongs to gravity and ground contact, which the solver keeps.
-			displacement.Y = 0;
+			const core::Vector3 up = transform->Frame.UpVector();
+			if (up == core::Vector3::YAxis)
+				displacement.Y = 0;
+			else
+				displacement = displacement - up * displacement.Dot(up);
 			if (!store.HasResource<physics::PhysicsWorld>()) return false;
 			const core::CFrame from = transform->Frame;
 			physics::SyncBroadphase(store);
