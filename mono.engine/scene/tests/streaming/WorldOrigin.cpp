@@ -9,12 +9,15 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/environment/FallHeight.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
@@ -25,6 +28,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -298,4 +302,75 @@ TEST_CASE("the origin follows everybody while one origin serves them", "[scene][
 	REQUIRE(ShiftWorldOrigin(store, {1, 0, 0}));
 	CHECK(world::OriginMoveSince(store, seen) == Vector3{-3'072.0f, 0.0f, 1'024.0f});
 	CHECK_FALSE(world::OriginMoveSince(store, seen));
+}
+
+TEST_CASE("on a planet the origin follows by itself, also an eye that flies free", "[scene][world-origin]") {
+	OriginScene world;
+	ecs::Store &store = world.Store;
+	const Entity player = scene::AddPlayer(store, "Ada", true, 1);
+	const Entity body = scene::LoadCharacter(store, player, CFrame(Vector3{0.0f, 5.0f, 0.0f}));
+	REQUIRE(body != ecs::NULL_ENTITY);
+	const Entity ada = store.Get<scene::Character>(body)->Root;
+	const Entity camera = store.CreateInstance(ecs::Classes::Find(core::Name("Camera")));
+	REQUIRE(store.SetParent(camera, world.Workspace));
+	store.SetResource(scene::ActiveCamera{camera});
+	const auto put = [&](Entity thing, const world::WorldPoint &at) {
+		store.Set(thing, scene::Transform{CFrame(world::LocalPositionOf(store, at))});
+	};
+	const auto steps = [&] { return world::WorldOriginOf(store).Steps; };
+	using Steps = std::array<int64_t, 3>;
+
+	// A flat world goes on as it was: nobody asked.
+	put(ada, {30'000.0, 5.0, 0.0});
+	put(camera, {30'000.0, 9.0, 0.0});
+	CHECK_FALSE(scene::FollowWorldOrigin(store));
+
+	const Entity planet = store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")));
+	REQUIRE(store.SetParent(planet, scene::TerrainInstanceOf(store)));
+	CHECK(scene::FollowWorldOrigin(store));
+	CHECK(steps() == Steps{29, 0, 0});
+	put(ada, {31'000.0, 5.0, 0.0});
+	put(camera, {31'000.0, 9.0, 0.0});
+	CHECK_FALSE(scene::FollowWorldOrigin(store));
+
+	// From orbit the eye has it, and the body it left gets its place back to the bit.
+	const Vector3 stood = world.At(ada);
+	put(camera, {31'000.0, 500'000.0, 0.0});
+	CHECK(scene::FollowWorldOrigin(store));
+	CHECK(steps() == Steps{30, 488, 0});
+	CHECK(std::abs(world.At(camera).Y) <= 512.0f);
+	put(camera, {31'000.0, 9.0, 0.0});
+	CHECK(scene::FollowWorldOrigin(store));
+	CHECK(steps() == Steps{30, 0, 0});
+	CHECK(world.At(ada) == stood - Vector3{1'024.0f, 0.0f, 0.0f});
+
+	// With a second player the bodies have it, wherever this machine looks from.
+	const Entity other = scene::AddPlayer(store, "Bea");
+	const Entity second = scene::LoadCharacter(store, other, CFrame(world.At(ada)));
+	REQUIRE(second != ecs::NULL_ENTITY);
+	put(camera, {31'000.0, 500'000.0, 0.0});
+	CHECK_FALSE(scene::FollowWorldOrigin(store));
+	store.DestroyInstance(other);
+	store.DestroyInstance(second);
+
+	// What cannot move is named, with what to do, sooner than in a flat world.
+	const Entity sky = store.CreateInstance(ecs::Classes::Find(core::Name("WeatherCompute")));
+	put(ada, {40'000.0, 5.0, 0.0});
+	put(camera, {40'000.0, 9.0, 0.0});
+	CHECK_FALSE(scene::FollowWorldOrigin(store));
+	CHECK(steps() == Steps{30, 0, 0});
+	const std::string advice = scene::OriginAdviceOf(store);
+	CHECK(advice.find("which weather keeps where it is") != std::string::npos);
+	CHECK(advice.find("Take weather out of this world") != std::string::npos);
+	store.Destroy(sky);
+	CHECK(scene::FollowWorldOrigin(store));
+	CHECK(scene::OriginAdviceOf(store).empty());
+
+	// Falling past a planet is counted from its ground, and flying over it is no fall.
+	put(ada, {40'000.0, 50'000.0, 0.0});
+	put(camera, {40'000.0, 50'000.0, 0.0});
+	CHECK(scene::FollowWorldOrigin(store));
+	CHECK(scene::OriginAdviceOf(store).empty());
+	put(ada, {40'000.0, -20'000.0, 0.0});
+	CHECK(scene::OriginAdviceOf(store).find("below the zero height of a planet") != std::string::npos);
 }

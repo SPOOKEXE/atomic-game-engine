@@ -23,10 +23,13 @@ namespace engine::scene {
 
 	// Moves the origin to the step nearest the middle of everybody when that is
 	// farther from it than `StreamingSettings::OriginDistance`, or than
-	// `world::WorldOrigin::RebaseDistance` in a world whose settings name none.
+	// `world::WorldOrigin::RebaseDistance` in a world whose settings name none. A world
+	// with a `TerrainPlanet` that names neither moves it past 2,048 m.
 	//
 	// Everybody is the players' characters, or the streaming leases when there
-	// are no characters, or the active camera when there are neither. While they
+	// are no characters, or the active camera when there are neither. With one
+	// character and a planet it is the camera alone once that is more than
+	// `world::EXACT_REACH` from the character: an eye that flies free. While they
 	// lie as far from their middle as the middle is from the origin, it stays:
 	// moving would take it away from one of them. Does nothing on a replica,
 	// which follows its authority.
