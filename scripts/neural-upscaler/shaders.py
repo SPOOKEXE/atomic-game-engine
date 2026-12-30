@@ -18,7 +18,7 @@ HEAD = "#version 450\n#extension GL_GOOGLE_include_directive : require\n\n"
 # The images a pass reads for one group of four inputs, in the order `neural-gather.comp` fills them,
 # as the places of those in the inputs of `Network.forward`.
 GATHERED = [index for spot in range(4) for index in (5 + spot, 9 + spot, 13 + spot, 17 + spot)]
-GATHERED += [0, 1, 2, *range(21, 34)]
+GATHERED += [0, 1, 2, *range(21, 38)]
 
 
 def number(value):
@@ -93,7 +93,7 @@ def write(network, folder):
                 *step(x, y, read == 0),
                 f"{declare(x, y)}h{read} = texelFetch(historyImage, {spot}, 0);",
             ], f"h{read}"
-        name = "ABCD"[read - 4]
+        name = "ABCDE"[read - 4]
         return [f"{declare(x, y)}f{name} = texelFetch(feature{name}, at, 0);"], f"f{name}"
 
     def middle(x, y, read):
@@ -118,7 +118,7 @@ def write(network, folder):
     # The jitter is one value for the whole picture, so its nine weights are one.
     jitter = first[:, 3:5].sum((2, 3))
     text = HEAD + WRITTEN + '\n#include "neural-common.glsl"\n\n'
-    text += images(["historyImage", *(f"feature{name}" for name in "ABCD")]) + outputs(groups) + START
+    text += images(["historyImage", *(f"feature{name}" for name in "ABCDE")]) + outputs(groups) + START
     text += layer(first[:, GATHERED], weights["first.bias"], gathered, "sum")
     for group in range(groups):
         block = ", ".join(number(jitter[4 * group + row][axis]) for axis in range(2) for row in range(4))

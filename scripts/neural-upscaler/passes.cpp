@@ -1,7 +1,7 @@
 // Runs the network's shaders by themselves on an SDL device. `passes.py` builds and calls it.
 //
 //   passes once SHADERS LAYERS FOLDER WIDTH HEIGHT JITTER_X JITTER_Y
-//       reads src, hnt, srf, last, stateA, stateB and stateC of FOLDER and writes picture there
+//       reads src, hnt, srf, last, stateA, stateB, stateC and eye of FOLDER and writes picture there
 //   passes time SHADERS LAYERS WIDTH HEIGHT
 //       prints what a frame costs the device, from fences around many of them
 //
@@ -124,8 +124,8 @@ int main(int count, char **words) {
 	SDL_GPUSampler *const sampler = SDL_CreateGPUSampler(Device, &linear);
 
 	const std::array pipelines{
-		Load(shaders + "neural-gather.spv", 7, 7),
-		Load(shaders + "neural-first.spv", 5, layers),
+		Load(shaders + "neural-gather.spv", 7, 8),
+		Load(shaders + "neural-first.spv", 6, layers),
 		Load(shaders + "neural-middle.spv", layers, layers),
 		Load(shaders + "neural-resolve.spv", 4 + layers, 4),
 	};
@@ -138,20 +138,27 @@ int main(int count, char **words) {
 			state.push_back(Make(width, height));
 	// The history, what the network reads beside it, and the box of the colours lately.
 	std::vector<Image> gathered{Make(2 * width, 2 * height)}, first, middle;
-	for (int image = 0; image < 6; ++image)
+	for (int image = 0; image < 7; ++image)
 		gathered.push_back(Make(width, height));
 	for (uint32_t layer = 0; layer < layers; ++layer) {
 		first.push_back(Make(width, height));
 		middle.push_back(Make(width, height));
 	}
-	const std::vector<Image> seen(gathered.begin(), gathered.begin() + 5);
-	std::vector<Image> answers{gathered[0], gathered[1], gathered[5], gathered[6]};
+	const std::vector<Image> seen(gathered.begin(), gathered.begin() + 6);
+	std::vector<Image> answers{gathered[0], gathered[1], gathered[6], gathered[7]};
 	answers.insert(answers.end(), middle.begin(), middle.end());
 
 	struct {
 		int Drawn[4];
 		float Jitter[4];
-	} uniforms{{int(width), int(height), 0, 0}, {0.1f, -0.2f, 1.0f, 0.0f}};
+		// The matrix from this frame's clip space to the last one's, and the height of a drawn pixel a
+		// metre away.
+		float Eye[20];
+	} uniforms{
+		{int(width), int(height), 0, 0},
+		{0.1f, -0.2f, 1.0f, 0.0f},
+		{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0.01f}
+	};
 	const std::array inputs{source, hints, surface, pictures[0], states[0][0], states[0][1], states[0][2]};
 	if (once) {
 		uniforms.Jitter[0] = float(atof(words[7]));
@@ -161,6 +168,8 @@ int main(int count, char **words) {
 			std::vector<char> data = Read(folder + names[index]);
 			Move(inputs[index], data, true);
 		}
+		const std::vector<char> eye = Read(folder + "eye");
+		memcpy(uniforms.Eye, eye.data(), std::min(eye.size(), sizeof uniforms.Eye));
 	} else {
 		// Halves between an eighth and a half, and no motion.
 		srand(1);

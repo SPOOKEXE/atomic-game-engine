@@ -8,8 +8,9 @@ from upscale import bilinear, fetch, from_ycocg, history, pair, pixels, step, to
 
 # What a drawn pixel gives: its colour, the jitter, four output pixels of history with their weights,
 # whether something else stood here, how translucent it is, three speeds, what the network kept for
-# itself, and the darkest and the lightest it was around here lately.
+# itself, the darkest and the lightest it was around here lately, and what `camera_motion` says.
 OWN = 6
+CAMERA = 4
 INPUTS = 3 + 2 + 12 + 4 + 5 + OWN + 2
 # What goes on to the next frame at the drawn size: what the network keeps for itself, and the box of
 # the colours lately, low and high.
@@ -34,13 +35,15 @@ class Network(nn.Module):
     @param most_kept About how many frames a still pixel averages.
     @param closes_moving What `CLOSES_STILL` is where the picture moves. Less keeps more of a thin
                      thing the eye passes, and more of what a shadow left.
+    @param camera    Whether it is told how the eye moved.
     """
 
-    def __init__(self, channels=24, range_=4.0, most_kept=32.0, closes_moving=0.5):
+    def __init__(self, channels=24, range_=4.0, most_kept=32.0, closes_moving=0.5, camera=True):
         super().__init__()
         self.settings = {"channels": channels, "range_": range_, "most_kept": most_kept, "closes_moving": closes_moving}
+        self.settings["camera"] = camera
         self.range, self.most_kept, self.closes_moving = range_, most_kept, closes_moving
-        self.first = nn.Conv2d(INPUTS, channels, 3, padding=1, padding_mode="replicate")
+        self.first = nn.Conv2d(INPUTS + CAMERA * camera, channels, 3, padding=1, padding_mode="replicate")
         self.middle = nn.Conv2d(channels, channels, 3, padding=1, padding_mode="replicate")
         self.last = nn.Conv2d(channels, OUTPUTS, 1)
         # Untrained it answers next to nothing, which is a fixed filter that already works.
@@ -51,7 +54,7 @@ class Network(nn.Module):
     def multiply_adds(self):
         """Of one drawn pixel."""
         channels = self.settings["channels"]
-        return 9 * INPUTS * channels + 9 * channels * channels + channels * OUTPUTS
+        return 9 * self.first.in_channels * channels + 9 * channels * channels + channels * OUTPUTS
 
     def start(self, count, height, width, device):
         """The picture and the state before the first frame."""
@@ -67,8 +70,9 @@ class Network(nn.Module):
     def forward(self, drawn, jitter, last, state):
         """One frame.
 
-        @param drawn  [N, 9, h, w]: colour, motion in parts of the picture, whether something else
-                      stood here, translucency, the surface's own motion in pixels, and that of late.
+        @param drawn  [N, 13, h, w]: colour, motion in parts of the picture, whether something else
+                      stood here, translucency, the surface's own motion in pixels, that of late, and what
+                      `camera_motion` gives.
         @param last   [N, 4, 2h, 2w]: the picture before, and how much was added up in it.
         @return The picture and the state, for the next frame too.
         """
@@ -102,6 +106,9 @@ class Network(nn.Module):
             root(low[:, :1]) * stays,
             root(high[:, :1]) * stays,
         ]
+        if self.settings["camera"]:
+            grew, motion, metres = drawn[:, 9:10], drawn[:, 10:12], drawn[:, 12:13]
+            inputs += [grew / (0.02 + grew.abs()), soft(motion), ((metres + 9) / 11).clamp(0, 1)]
 
         answers = self.last(F.relu(self.middle(F.relu(self.first(torch.cat(inputs, 1))))))
 
@@ -162,6 +169,7 @@ def save(network, path, **more):
 
 def load(path, device="cpu"):
     kept = torch.load(path, map_location=device)
-    network = Network(**kept["settings"]).to(device)
+    # The first networks were not told how the eye moved.
+    network = Network(**{"camera": False, **kept["settings"]}).to(device)
     network.load_state_dict(kept["weights"])
     return network.eval()

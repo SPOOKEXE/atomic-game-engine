@@ -3,6 +3,7 @@
 
 // First pass of the engine's own network, see `neural-common.glsl`.
 
+#include "projection.glsl"
 #include "neural-common.glsl"
 
 layout(set = 0, binding = 0) uniform sampler2D sourceImage;
@@ -24,10 +25,12 @@ layout(set = 1, binding = 2, rgba16f) uniform writeonly image2D featureB;
 // darkest and of the lightest it was around here lately.
 layout(set = 1, binding = 3, rgba16f) uniform writeonly image2D featureC;
 layout(set = 1, binding = 4, rgba16f) uniform writeonly image2D featureD;
+// What the eye did since the last frame, see `CameraMotion`.
+layout(set = 1, binding = 5, rgba16f) uniform writeonly image2D featureE;
 // The box of the colours lately. In w how much of it is from this very place, and in the
 // other's how far it may close on this frame's.
-layout(set = 1, binding = 5, rgba16f) uniform writeonly image2D lowImage;
-layout(set = 1, binding = 6, rgba16f) uniform writeonly image2D highImage;
+layout(set = 1, binding = 6, rgba16f) uniform writeonly image2D lowImage;
+layout(set = 1, binding = 7, rgba16f) uniform writeonly image2D highImage;
 
 // The history by Catmull-Rom in five bilinear taps, as in `temporal-upscale.comp`.
 vec4 History(vec2 uv, vec2 size) {
@@ -56,6 +59,31 @@ vec3 Root(vec3 colour) {
 	return sqrt(max(colour, vec3(1e-8)));
 }
 
+// Where the eye is, how it is turned and how wide it sees, now and in the frame before, as a
+// drawn pixel feels it. x how much the picture grew here, as when the eye comes nearer or zooms
+// in, y how far a point far off moved, as when it turns, z how much more this surface did, as
+// when it slides past, w how many metres of the surface are in the pixel. Each is squeezed into
+// what a network reads well. Places in the world would say nothing: a pixel cannot tell which
+// demo it is in.
+vec4 CameraMotion(ivec2 cell, vec4 surface) {
+	vec2 size = vec2(neural.Drawn.xy);
+	vec2 ndc = ClipCoordinates((vec2(cell) + 0.5 - neural.Jitter.xy) / size);
+	float metres = clamp((log2(surface.r * neural.Eye.x) + 9.0) / 11.0, 0.0, 1.0);
+	vec4 before = neural.Reprojection * vec4(ndc, surface.b, 1.0);
+	if (neural.Jitter.z < 0.5 || before.w <= 0.0) return vec4(0.0, 0.0, 0.0, metres);
+	vec2 here = before.xy / before.w;
+	vec4 far = neural.Reprojection * vec4(ndc, DEPTH_FAR, 1.0);
+	vec2 turned = (ndc - far.xy / max(far.w, 1e-9)) * 0.5 * size;
+	vec2 moved = (ndc - here) * 0.5 * size;
+	// How a small square facing the eye here was drawn in the last frame.
+	vec2 across = neural.Reprojection[0].xy - here * neural.Reprojection[0].w;
+	vec2 up = neural.Reprojection[1].xy - here * neural.Reprojection[1].w;
+	float area = abs(across.x * up.y - across.y * up.x) / (before.w * before.w);
+	float grew = -0.5 * log2(max(area, 1e-6));
+	vec2 motion = vec2(length(turned), length(moved - turned));
+	return vec4(grew / (0.02 + abs(grew)), motion / (1.0 + motion), metres);
+}
+
 void main() {
 	ivec2 cell = ivec2(gl_GlobalInvocationID.xy), last = neural.Drawn.xy - 1;
 	if (any(greaterThan(cell, last))) return;
@@ -80,6 +108,7 @@ void main() {
 	imageStore(featureA, cell, vec4(Root(Weighed(texelFetch(sourceImage, cell, 0).rgb)), hint.z));
 	vec3 motion = vec3(length(hint.xy * drawn), surface.g, surface.a);
 	imageStore(featureB, cell, vec4(0.5 * hint.w, motion / (1.0 + motion)));
+	imageStore(featureE, cell, CameraMotion(cell, surface));
 	vec2 before = (vec2(cell) + 0.5) / drawn - hint.xy;
 	float kept = OnPicture(before) ? 1.0 - hint.z : 0.0;
 	vec4 stateA = vec4(0.0), stateB = vec4(0.0), stateC = vec4(0.0);

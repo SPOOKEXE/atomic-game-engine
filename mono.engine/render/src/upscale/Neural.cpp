@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <span>
 
@@ -31,14 +32,16 @@ namespace engine::render {
 		struct NeuralUniforms {
 			glm::ivec4 Drawn{0};
 			glm::vec4 Jitter{0.0f};
+			glm::mat4 Reprojection{1.0f};
+			glm::vec4 Eye{0.0f};
 		};
 	}
 
 	bool TemporalResources::EnsureNeural() {
 		if (!NeuralTried) {
 			NeuralTried = true;
-			Neural[GATHER] = State.LoadComputePipeline("neural-gather.comp", 7, 0, 7, 0, 8, 8);
-			Neural[FIRST] = State.LoadComputePipeline("neural-first.comp", 5, 0, LAYERS, 0, 8, 8);
+			Neural[GATHER] = State.LoadComputePipeline("neural-gather.comp", 7, 0, 8, 0, 8, 8);
+			Neural[FIRST] = State.LoadComputePipeline("neural-first.comp", 6, 0, LAYERS, 0, 8, 8);
 			Neural[MIDDLE] = State.LoadComputePipeline("neural-middle.comp", LAYERS, 0, LAYERS, 0, 8, 8);
 			Neural[RESOLVE] = State.LoadComputePipeline("neural-resolve.comp", 4 + LAYERS, 0, 4, 0, 8, 8);
 		}
@@ -79,7 +82,11 @@ namespace engine::render {
 		const size_t now = view.Phase & 1, before = 1 - now;
 		if (!RecordUpscaleHints(context, source, history)) return false;
 		const NeuralUniforms uniforms{
-			{int(width), int(height), 0, 0}, {view.Jitter.x, view.Jitter.y, history ? 1.0f : 0.0f, 0.0f}
+			{int(width), int(height), 0, 0},
+			{view.Jitter.x, view.Jitter.y, history ? 1.0f : 0.0f, 0.0f},
+			view.Reprojection(),
+			// A metre away, half the picture is one over this part of the projection high.
+			{2.0f / (std::abs(view.Projection[1][1]) * float(height)), 0.0f, 0.0f, 0.0f}
 		};
 		SDL_PushGPUComputeUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 
@@ -122,6 +129,7 @@ namespace engine::render {
 			features[1].Texture,
 			features[2].Texture,
 			features[3].Texture,
+			features[4].Texture,
 			images.Box[0].Texture,
 			images.Box[1].Texture
 		};
@@ -140,7 +148,7 @@ namespace engine::render {
 			view.NeuralState[now][1].Texture,
 			view.NeuralState[now][2].Texture
 		};
-		if (!run(GATHER, last, gathered) || !run(FIRST, std::span(gathered).first(5), layers[0]) ||
+		if (!run(GATHER, last, gathered) || !run(FIRST, std::span(gathered).first(6), layers[0]) ||
 			!run(MIDDLE, layers[0], layers[1]) || !run(RESOLVE, answers, kept))
 			return false;
 		view.KeptPhase = view.Phase;

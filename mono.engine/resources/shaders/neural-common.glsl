@@ -20,6 +20,10 @@ layout(set = 2, binding = 0) uniform Neural {
 	ivec4 Drawn;
 	// xy the jitter in drawn pixels, z 1 with a history.
 	vec4 Jitter;
+	// This frame's clip space to the last one's, neither jittered.
+	mat4 Reprojection;
+	// x the height of a drawn pixel a metre away.
+	vec4 Eye;
 } neural;
 
 // Bright samples count for less in a mean, but not by as much as in the temporal

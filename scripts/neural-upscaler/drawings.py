@@ -57,6 +57,10 @@ class Scenes:
             return torch.stack([angle.cos(), angle.sin()], -1)[..., None, :] * speed[..., None, None] * going
 
         nearness = each(0.2, 1.6).sort(1, descending=True).values
+        # As if the ground were far off and what is nearer stood that much closer to the eye.
+        self.turned = nearness[:, -1:].expand(-1, LAYERS)
+        self.past = nearness - self.turned
+        self.metres = uniform(-9, -2, count, 1, device=device) - torch.log2(self.past + 0.02)
         self.camera = moving(0.5, -4, 2.3)[:, None] * nearness[..., None, None]
         own = moving(0.2, -3, 2.3, LAYERS)
         own[:, -1] = 0
@@ -103,6 +107,12 @@ class Scenes:
         )
         return picked.movedim(1, 2).reshape(self.count, -1, *layer.shape[2:])
 
+    def eye(self, frame, layer):
+        """What `camera_motion` would say of the layer at each pixel. The eye slides here, so nothing grows."""
+        went = torch.linalg.vector_norm(self.camera[:, -1, frame], dim=-1, keepdim=True) / self.turned
+        said = torch.stack([torch.zeros_like(went), went * self.turned, went * self.past, self.metres], -1)
+        return self.of(said, layer)
+
 
 def draw(count, frames, size, jitter):
     """What a run of a demo gives, already cut: drawn, truth and a history to start from.
@@ -137,7 +147,8 @@ def draw(count, frames, size, jitter):
             moves = torch.where(nearer, moves, moves.maximum(0.8 * late))
             hidden = hidden.maximum(step(0.15, 0.3, left))
             clear = torch.zeros_like(hidden)
-            drawn.append(torch.cat([colour, speed / size, hidden, clear, itself, moves], 1))
+            eye = scenes.eye(frame, around)
+            drawn.append(torch.cat([colour, speed / size, hidden, clear, itself, moves, eye], 1))
         kept = own, around, itself, moves
     held = uniform(1, 32, count, 1, 1, 1, device=device) * chance(0.6, count, 1, 1, 1, device=device)
     start = torch.cat([truth[0], held.expand(-1, -1, 2 * size, 2 * size)], 1) * (held > 0)

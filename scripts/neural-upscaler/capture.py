@@ -13,8 +13,10 @@ import shutil
 import subprocess
 
 import numpy as np
+import torch
 
 from demos import CHOOSE, DATA, DRAWN, JUDGED, LENGTH, LOADING, LOOKS, REPOSITORY, TARGET, TEST, TRAIN, looked_at, runs
+from upscale import camera_motion
 
 HERE = pathlib.Path(__file__).resolve().parent
 SDL = REPOSITORY / "mono.vendor/sdl"
@@ -50,8 +52,10 @@ def stage(demo, folder):
     for script in copy.rglob("*.luau"):
         script.write_text(UNTRACED.sub(r"\1do end", script.read_text()))
     motion = (HERE / "motion.luau").read_text().replace("LOADING", str(LOADING.get(demo, 0) / 60))
-    with open(copy / f"{demo}.client.luau", "a") as script:
-        script.write(motion)
+    # At the top, as a demo's own lines may wait for something and never come to their end.
+    client = copy / f"{demo}.client.luau"
+    mode, own = client.read_text().split("\n", 1)
+    client.write_text(f"{mode}\n{motion}\n{own}")
     return copy / f"{demo}.luau"
 
 
@@ -108,21 +112,42 @@ class Frames:
     """What the hook wrote of one demo."""
 
     def __init__(self, folder, demo):
-        self.folder, self.late = folder, LOADING.get(demo, 0)
+        self.folder, self.late, self.wide = folder, LOADING.get(demo, 0), None
 
     def read(self, frame, kind, size, precision=np.float16):
         path = self.folder / f"{frame + self.late}.{kind}"
         return np.fromfile(path, precision).reshape(size[1], size[0], 4)
 
+    def note(self, frame):
+        return np.array((self.folder / f"{frame + self.late}.txt").read_text().split(), np.float32)
+
+    def eye(self, frame):
+        """What the shaders are told of the eye: the matrix to the last frame's clip space, a column after
+        another, and the height of a drawn pixel a metre away."""
+        if self.wide is None:
+            said = re.findall(r"\beye\s+([0-9.]+)", (self.folder / "temporal.log").read_text())
+            self.wide = [float(degrees) for degrees in said]
+            if len(self.wide) <= frame + self.late:
+                raise ValueError(f"the camera spoke in {len(self.wide)} frames only")
+        high = 2 * np.tan(np.radians(self.wide[frame + self.late]) / 2) / DRAWN[1]
+        return np.array([*self.note(frame)[7:23], high], np.float32)
+
+    def surface(self, frame):
+        return self.read(frame, "srf", DRAWN, np.float32)
+
     def inputs(self, frame):
-        """The nine channels `Network.forward` takes."""
+        """The thirteen channels `Network.forward` takes."""
         colour, hints = (self.read(frame, kind, DRAWN) for kind in ("src", "hnt"))
-        surface = self.read(frame, "srf", DRAWN, np.float32).astype(np.float16)
-        return np.concatenate([colour[..., :3], hints, surface[..., 1:2], surface[..., 3:4]], -1)
+        note, eye, surface = self.note(frame), torch.from_numpy(self.eye(frame)), self.surface(frame)
+        distance, own, depth, late = torch.from_numpy(surface).unbind(-1)
+        reprojection = eye[:16].view(4, 4).T
+        motion = camera_motion(reprojection, torch.from_numpy(note[4:6]), depth, distance, eye[16])
+        motion[:3] *= float(note[6])
+        beside = torch.cat([torch.stack([own, late]), motion]).movedim(0, -1).numpy()
+        return np.concatenate([colour[..., :3], hints, beside.astype(np.float16)], -1)
 
     def jitter(self, frames):
-        notes = [(self.folder / f"{frame + self.late}.txt").read_text().split() for frame in frames]
-        return np.array([note[4:6] for note in notes], np.float32)
+        return np.stack([self.note(frame)[4:6] for frame in frames])
 
 
 def pack(path, frames, read):
@@ -152,6 +177,9 @@ def capture(client, demo, folder, into):
     client.run(demo, folder, "temporal", count, [JUDGED], LOOKS)
     pack(into / "in.npy", span, frames.inputs)
     np.save(into / "jitter.npy", frames.jitter(span))
+    # What `passes.py` gives the shaders in place of the camera's four channels.
+    np.save(into / "eye.npy", np.stack([frames.eye(frame) for frame in span]))
+    np.save(into / "surface.npy", np.stack([frames.surface(frame) for frame in looks]))
     pack(into / "temporal.npy", looks, lambda frame: frames.read(frame, "out", TARGET)[..., :3])
     client.run(demo, folder, "large", count, results=LOOKS)
     pack(into / "ref.npy", looks, lambda frame: frames.read(frame, "ref", TARGET)[..., :3])
@@ -164,6 +192,8 @@ def main():
     parser.add_argument("demos", nargs="*", metavar="DEMO")
     parser.add_argument("--client", type=pathlib.Path, required=True)
     chosen = parser.parse_args()
+    # One small picture at a time is no work for many threads, which wait for each other on a busy machine.
+    torch.set_num_threads(1)
     DATA.mkdir(parents=True, exist_ok=True)
     client = Client(chosen.client.resolve())
     for demo in chosen.demos or [*TEST, *CHOOSE, *TRAIN]:

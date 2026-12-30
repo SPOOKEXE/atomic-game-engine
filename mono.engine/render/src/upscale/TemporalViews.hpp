@@ -233,7 +233,7 @@ namespace engine::render {
 		static constexpr uint32_t LAYERS = 6;
 
 		TemporalImage History;
-		std::array<TemporalImage, 4> Features;
+		std::array<TemporalImage, 5> Features;
 		std::array<TemporalImage, 2> Box;
 		std::array<std::array<TemporalImage, LAYERS>, 2> Layers;
 	};

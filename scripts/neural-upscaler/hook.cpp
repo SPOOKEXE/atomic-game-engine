@@ -4,7 +4,8 @@
 //
 //   N.src  the drawn picture         N.hnt, N.srf  what `temporal-hints.comp` wrote
 //   N.out  the picture built up      N.ref         a large picture averaged down
-//   N.txt  the two sizes, the jitter and whether there was a history
+//   N.txt  the two sizes, the jitter, whether there was a history, and the matrix from this frame's
+//          clip space to the last one's, a column after another
 //
 // HOOK_DIR     where to
 // HOOK_ENTRY   the address of `SDL_DYNAPI_entry` in the client, in hexadecimal
@@ -52,10 +53,12 @@ namespace {
 	struct ComputePass {
 		SDL_GPUCommandBuffer *Command = nullptr;
 		std::vector<SDL_GPUTexture *> Writes, Reads;
-		float Uniforms[12]{};
+		float Uniforms[36]{};
 		Uint32 UniformBytes = 0;
 	} Compute;
+	// What `temporal-hints.comp` was given and wrote last.
 	SDL_GPUTexture *Surface = nullptr;
+	float Reprojection[16]{};
 
 	// The render pass being recorded, and the picture `upscale-sharpen.frag` reads in it.
 	SDL_GPUCommandBuffer *DrawCommand = nullptr;
@@ -210,7 +213,10 @@ namespace {
 	void EndCompute(SDL_GPUComputePass *pass) {
 		REAL(SDL_EndGPUComputePass)(pass);
 		const auto &[command, writes, reads, uniforms, bytes] = Compute;
-		if (writes.size() == 2 && reads.size() == 7) Surface = writes[1];
+		if (writes.size() == 2 && reads.size() == 8 && bytes == sizeof Compute.Uniforms) {
+			Surface = writes[1];
+			memcpy(Reprojection, uniforms, sizeof Reprojection);
+		}
 		if (writes.size() != 2 || reads.size() != 4 || bytes != 48 || uniforms[4] != float(TargetWidth()) ||
 			std::abs(uniforms[2] * uniforms[0] - 1.0f) > 0.01f)
 			return;
@@ -229,7 +235,7 @@ namespace {
 		snprintf(
 			text,
 			sizeof text,
-			"%g %g %g %g %g %g %g\n",
+			"%g %g %g %g %.9g %.9g %g",
 			uniforms[4],
 			uniforms[5],
 			uniforms[0],
@@ -239,6 +245,10 @@ namespace {
 			uniforms[10]
 		);
 		Note = text;
+		for (const float value : Reprojection) {
+			snprintf(text, sizeof text, " %.9g", value);
+			Note += text;
+		}
 	}
 
 	SDL_GPURenderPass *BeginRender(

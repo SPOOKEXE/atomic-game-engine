@@ -105,7 +105,7 @@ def varied(drawn, truth, start, jitter):
             jitter[..., axis] *= -1
     if torch.rand(1) < 0.5:
         drawn, truth, start = (picture.transpose(-1, -2) for picture in (drawn, truth, start))
-        drawn = drawn[:, :, [0, 1, 2, 4, 3, 5, 6, 7, 8]]
+        drawn = torch.cat([drawn[:, :, :3], drawn[:, :, 3:5].flip(2), drawn[:, :, 5:]], 2)
         jitter = jitter.flip(-1)
     colours = torch.randperm(3, device=drawn.device)
     light = torch.exp2(torch.rand(count, 1, 1, 1, 1, device=drawn.device) * 3 - 1.5)
@@ -138,6 +138,7 @@ def main():
     parser.add_argument("--channels", type=int, default=24)
     parser.add_argument("--range", type=float, default=4.0)
     parser.add_argument("--closes-moving", type=float, default=0.5)
+    parser.add_argument("--blind", action="store_true", help="tell it nothing of the camera, to compare")
     parser.add_argument("--steps", type=int, default=8000)
     parser.add_argument("--frames", type=int, default=15, help=f"at most {LENGTH - 1}")
     parser.add_argument("--batch", type=int, default=4, help="squares out of demos")
@@ -152,7 +153,8 @@ def main():
 
     demos = [[Run(inputs) for inputs in (DATA / "frames" / demo).glob("in-*.npy")] for demo in TRAIN]
     demos = [demo for demo in demos if demo]
-    network = Network(chosen.channels, chosen.range, closes_moving=chosen.closes_moving).cuda()
+    network = Network(chosen.channels, chosen.range, closes_moving=chosen.closes_moving, camera=not chosen.blind)
+    network = network.cuda()
     print(f"{len(demos)} demos, {network.multiply_adds()} multiply-adds a drawn pixel", flush=True)
     optimiser = torch.optim.AdamW(network.parameters(), chosen.rate, weight_decay=1e-5, betas=(0.9, 0.99))
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimiser, chosen.rate, chosen.steps, pct_start=0.1)

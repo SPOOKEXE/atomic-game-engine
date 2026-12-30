@@ -27,9 +27,10 @@ LOADING = {"Rally": 300}
 # Frames of one run to learn from.
 LENGTH = 16
 # A judged demo is upscaled from the first of these frames on, for that many.
-JUDGED = (45, 160)
-# The frames looked at, as first and count. `motion.luau` stands still in the first and third.
-LOOKS = [(66, 4), (96, 4), (138, 4), (160, 4), (196, 4)]
+JUDGED = (45, 230)
+# The frames looked at, as first and count. `motion.luau` stands still in the first and third, and
+# zooms in the last.
+LOOKS = [(66, 4), (96, 4), (138, 4), (160, 4), (196, 4), (268, 4)]
 STILL = {*range(66, 70), *range(138, 142)}
 
 
@@ -38,6 +39,6 @@ def looked_at():
 
 
 def runs(demo):
-    """Where the three runs of a training demo start: one of each kind of motion in turn."""
+    """Where the four runs of a training demo start: one of each kind of motion in turn, and the zoom."""
     index = TRAIN.index(demo)
-    return [[50, 130][index % 2], [92, 192][index // 2 % 2], [150, 226][index // 4 % 2]]
+    return [[50, 130][index % 2], [92, 192][index // 2 % 2], [150, 226][index // 4 % 2], 260]

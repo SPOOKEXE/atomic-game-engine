@@ -39,6 +39,39 @@ def from_ycocg(colour, axis):
     return torch.stack([y - green + orange, y + green, y - green - orange], axis)
 
 
+def camera_motion(reprojection, jitter, depth, distance, pixel):
+    """What `neural-gather.comp` knows of each drawn pixel from where the eye is, how it is turned and
+    how wide it sees, now and in the frame before.
+
+    @param reprojection [4, 4] From this frame's clip space to the last one's.
+    @param depth        [h, w] The nearest around, as the scene stores it.
+    @param distance     [h, w] From the eye.
+    @param pixel        The height of a drawn pixel a metre away.
+    @return [4, h, w]: the logarithm of how much the picture grew here, how many pixels a point far off
+            moved, how many more this surface did, and the logarithm of the metres in a pixel of it.
+    """
+    height, width = depth.shape
+    size = pair(width, height, depth)
+    clip = (pixels(height, width, depth) - jitter.view(1, 2, 1, 1)) / size * 2 - 1
+    x, y = clip[0, 0], -clip[0, 1]
+
+    def before(at):
+        was = torch.einsum("ij,jhw->ihw", reprojection, torch.stack([x, y, at, torch.ones_like(at)]))
+        return was[:2] / was[3].clamp_min(1e-9), was[3]
+
+    def moved(place):
+        return (torch.stack([x, y]) - place) * 0.5 * size[0]
+
+    here, w = before(depth)
+    turned = moved(before(torch.zeros_like(depth))[0])
+    across, up = (reprojection[:2, axis, None, None] - here * reprojection[3, axis] for axis in (0, 1))
+    area = (across[0] * up[1] - across[1] * up[0]).abs() / w.clamp_min(1e-9) ** 2
+    grew = -0.5 * torch.log2(area.clamp_min(1e-6))
+    past = torch.linalg.vector_norm(moved(here) - turned, dim=0)
+    motion = torch.stack([grew, torch.linalg.vector_norm(turned, dim=0), past]) * (w > 0)
+    return torch.cat([motion, torch.log2(distance * pixel)[None]])
+
+
 def pair(first, second, like):
     return torch.tensor([first, second], device=like.device, dtype=torch.float32).view(1, 2, 1, 1)
 

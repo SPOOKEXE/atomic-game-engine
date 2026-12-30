@@ -12,7 +12,7 @@ import subprocess
 import numpy as np
 import torch
 
-from demos import CHOOSE, DATA, REPOSITORY
+from demos import CHOOSE, DATA, JUDGED, REPOSITORY, looked_at
 from judge import on_device
 from network import load
 from shaders import SHADERS
@@ -42,7 +42,10 @@ def picture(tensor):
     return tensor[0].movedim(0, -1).cpu().numpy().astype(np.float16)
 
 
-def compare(network, demo, program, folder, frames=40):
+def compare(network, demo, program, folder, look=17):
+    """@param look Which of the frames looked at, see `demos.py`: the last is of the eye turning, sliding and
+    walking by then, and the one after them of its zooming in."""
+    frames = looked_at()[look] - JUDGED[0] + 1
     drawn = np.load(DATA / "frames" / demo / "in.npy", mmap_mode="r")[:frames]
     jitter = np.load(DATA / "frames" / demo / "jitter.npy")
     height, width = drawn.shape[1:3]
@@ -52,13 +55,13 @@ def compare(network, demo, program, folder, frames=40):
         before = last.half().float(), state.half().float()
         with torch.no_grad():
             last, state = network(on_device(drawn[index])[None], torch.from_numpy(jitter[index]).cuda(), *before)
-    frame, blank = drawn[-1], np.zeros((height, width, 2), np.float16)
-    surface = np.concatenate([blank[..., :1], frame[..., 7:8], blank[..., :1], frame[..., 8:9]], -1)
+    frame, blank = drawn[-1], np.zeros((height, width, 1), np.float16)
     kept = picture(before[1])
     inputs = {
-        "src": np.concatenate([frame[..., :3], blank[..., :1]], -1),
+        "src": np.concatenate([frame[..., :3], blank], -1),
         "hnt": frame[..., 3:7],
-        "srf": surface.astype(np.float32),
+        "srf": np.load(DATA / "frames" / demo / "surface.npy", mmap_mode="r")[look],
+        "eye": np.load(DATA / "frames" / demo / "eye.npy")[frames - 1],
         "last": picture(before[0]),
         "stateA": kept[..., :4],
         "stateB": kept[..., 4:8],
@@ -92,7 +95,7 @@ if __name__ == "__main__":
     chosen = parser.parse_args()
     trained = load(DATA / "networks" / f"{chosen.name}.pt", "cuda")
     program, folder = built(chosen.sdl)
-    worst = max(compare(trained, demo, program, folder) for demo in CHOOSE)
+    worst = max(compare(trained, demo, program, folder, look) for demo in CHOOSE for look in (17, 23))
     for lines in (1440, 2160):
         run(program, "time", folder, trained, lines * 16 // 9, lines)
     if worst > MOST_APART:
