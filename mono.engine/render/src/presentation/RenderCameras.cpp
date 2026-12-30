@@ -177,6 +177,12 @@ namespace engine::render {
 		if (const core::Name inner = renderer.InnerPipeline(base.Pipeline, graph::RecursionSource::Camera);
 			inner.IsValid())
 			base.Pipeline = inner;
+		{
+			std::vector<PictureRest *> pictures;
+			for (Entry &entry : Entries)
+				pictures.push_back(&entry.Rest);
+			Rows.Follow(renderer, base, pictures);
+		}
 		size_t drawn = 0;
 		size_t kept = 0;
 		uint64_t pixels = 0;

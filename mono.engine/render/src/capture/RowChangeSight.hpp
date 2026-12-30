@@ -54,6 +54,8 @@ namespace engine::render {
 			std::optional<SunFall> Sun;
 			// Whether a change shows wherever it is.
 			bool Everywhere = false;
+			// Rows that look otherwise each time though nothing in them changes.
+			std::span<const uint32_t> Moving = {};
 		};
 
 		// Takes up what changed. Once after each `SceneRowWatch::Observe`, or else what was asked
@@ -62,6 +64,9 @@ namespace engine::render {
 
 		// Whether a picture may have changed by it. The rows have to be there still.
 		bool ShowsIn(const CaptureSight &sight) const;
+
+		// Whether the shadow of a changed row may fall in the light of a lamp.
+		bool ShadesIn(const core::Vector3 &lamp, float range) const;
 
 		// Whether nothing changed at all.
 		bool Empty() const {

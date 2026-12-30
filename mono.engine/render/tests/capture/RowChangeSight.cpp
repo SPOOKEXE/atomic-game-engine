@@ -185,6 +185,47 @@ TEST_CASE("a changed row shows where it was, where it is and where its shadow fa
 	}
 }
 
+TEST_CASE("a lamp asks for what may throw a shadow near it", "[render][row-sight]") {
+	Followed room;
+	(void)room.Shows();
+	CHECK_FALSE(room.Shows());
+	CHECK_FALSE(room.Changes.ShadesIn({200, 0, -20}, 10.0f));
+
+	room.Rows[1].Frame.Position.X = 210;
+	CHECK_FALSE(room.Shows());
+	// Where it was and where it is, and only as far as the lamp shines.
+	CHECK(room.Changes.ShadesIn({195, 0, -20}, 4.5f));
+	CHECK_FALSE(room.Changes.ShadesIn({195, 0, -20}, 3.5f));
+	CHECK(room.Changes.ShadesIn({215, 0, -20}, 4.5f));
+	CHECK_FALSE(room.Changes.ShadesIn({0, 0, -20}, 50.0f));
+
+	room.Rows[1].CastShadow = false;
+	(void)room.Shows();
+	room.Rows[1].Frame.Position.X = 211;
+	CHECK_FALSE(room.Shows());
+	CHECK_FALSE(room.Changes.ShadesIn({215, 0, -20}, 10.0f));
+}
+
+TEST_CASE("a row that moves by itself shows wherever it is in sight", "[render][row-sight]") {
+	Followed room;
+	(void)room.Shows();
+	const auto shows = [&](uint32_t row) {
+		room.Changes.Follow(
+			{.Rows = room.Rows,
+			 .Joints = {},
+			 .Changes = room.Watch.Observe(room.Rows, 0, true),
+			 .Revised = false,
+			 .Sun = room.Sun,
+			 .Everywhere = false,
+			 .Moving = std::span(&row, 1)}
+		);
+		return room.Changes.ShowsIn(room.Sight);
+	};
+	CHECK(shows(2));
+	CHECK_FALSE(shows(1));
+	CHECK_FALSE(room.Changes.Empty());
+}
+
 TEST_CASE("a stretch of changed rows is looked through where one of it may show", "[render][row-sight]") {
 	Followed list;
 	for (int row = 0; row < 900; ++row)

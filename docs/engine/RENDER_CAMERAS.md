@@ -34,17 +34,29 @@ A camera that draws itself keeps its picture while a new one would be the same, 
 costs next to nothing. After a change it draws a few more pictures, until shadows and the
 upscaler have settled, and rests again. `Render()` always draws.
 
-These wake it, in its sight or out of it:
+These wake it when they show in its picture, and leave it asleep when they do not:
 
-- a part, light, plant or setting that changes anywhere in the world, so also a player who walks
-- a change to the camera or to its passes
-- particles, ropes and cloth, moving water, rain, swaying plants, twinkling stars and a drifting
-  aurora, all the time they are there
-- a surface or a pass whose shader reads `Time`, a `ShaderLens`, and a frame with a program of
-  your own in it, all the time as well
-- a new picture on another camera's screen, if this one sees that screen
+- a part that moves or changes, also a player who walks. It counts where it was, where it is, and
+  where its shadow falls, that of the sun and that of a lamp in the picture
+- a part whose shader reads `Time`, particles, trails and beams
+- a `SurfaceGui`, and a `BillboardGui` such as a name over somebody's head
+- a new picture on another camera's screen
 
-So leave `Time` out of the look of a camera that watches a quiet room.
+These wake it from anywhere:
+
+- a part that is added or removed, a part at the edge of the world that moves, and more than a
+  quarter of a world of many parts moving at once
+- a change to the light, the sky, the ground or the plants, and to the camera or its passes
+- simulated bodies, ropes and cloth, moving water, rain, swaying plants, twinkling stars and a
+  drifting aurora, all the time they are there
+- a pass whose shader reads `Time`, a `ShaderLens`, and a frame with a program of your own in it,
+  all the time as well
+
+A camera that sees a mirror or a wormhole, or whose frame traces rays, wakes for a change
+anywhere, for those show what stands elsewhere.
+
+So leave `Time` out of the look of a camera that watches a quiet room, and reuse parts where you
+would add and remove some in every frame.
 
 A server script's call reaches every client. A client script can make its own
 cameras and call `Render()` on those; like any other instance, it cannot change

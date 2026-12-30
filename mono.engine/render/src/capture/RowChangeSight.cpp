@@ -139,9 +139,32 @@ namespace engine::render {
 				Add(scene.Rows[changes.Rows[at]], sun);
 			}
 			if (!scene.Joints.empty()) AddPosed(scene, sun);
+			Everything = Everything || scene.Moving.size() > MAXIMUM_ROWS;
+			if (!Everything)
+				for (const uint32_t index : scene.Moving)
+					Add(scene.Rows[index], sun);
 			Everything = Everything || (scene.Everywhere && !Traces.empty());
 		}
 		Joints.assign(scene.Joints.begin(), scene.Joints.end());
+	}
+
+	bool RowChangeSight::ShadesIn(const core::Vector3 &lamp, float range) const {
+		if (Everything) return true;
+		const auto near = [&](const core::AABB &box) {
+			const core::Vector3 at{
+				std::clamp(lamp.X, box.Minimum.X, box.Maximum.X),
+				std::clamp(lamp.Y, box.Minimum.Y, box.Maximum.Y),
+				std::clamp(lamp.Z, box.Minimum.Z, box.Maximum.Z)
+			};
+			return (at - lamp).MagnitudeSquared() <= range * range;
+		};
+		for (size_t block = 0; block < Blocks.size(); ++block) {
+			if (!near(Blocks[block].Body)) continue;
+			const size_t first = block * BLOCK, last = std::min(first + BLOCK, Traces.size());
+			for (size_t at = first; at < last; ++at)
+				if (Casts(*Traces[at].Row) && near(ReachOf(*Traces[at].Row))) return true;
+		}
+		return false;
 	}
 
 	bool RowChangeSight::ShowsIn(const CaptureSight &sight) const {

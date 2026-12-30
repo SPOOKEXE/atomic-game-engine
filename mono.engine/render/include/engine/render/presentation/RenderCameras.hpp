@@ -98,6 +98,7 @@ namespace engine::render {
 		bool WarnedFull = false;
 		std::vector<core::Name> Owners;
 		std::vector<Entry> Entries;
+		PictureRows Rows;
 		// Reused by each camera in turn.
 		std::unique_ptr<WorldCameraFrame> Scene;
 	};

@@ -25,6 +25,7 @@
 #include <array>
 #include <cstdlib>
 #include <filesystem>
+#include <random>
 #include <span>
 #include <string>
 #include <vector>
@@ -171,7 +172,7 @@ TEST_CASE("a RenderCamera draws on request and on its rate", "[render][gpu][rend
 	held->FPS = 10.0f;
 	size_t drawn = 0;
 	for (int frame = 0; frame < 120; ++frame) {
-		row.Frame.Position.X = 0.01f * float(frame);
+		row.Frame.Position = {11.0f, 1.0f, 2.0f + 0.01f * float(frame)};
 		drawn += render(2.0 + frame / 60.0);
 	}
 	CHECK(drawn >= 19);
@@ -397,6 +398,163 @@ TEST_CASE(
 	fixture.Render.DropTexture(contents[0], WORLD);
 	CHECK(settle() >= 1);
 	CHECK(fixture.Render.TextureHandle(contents[0], WORLD) != nullptr);
+}
+
+// Two cameras stand in one place. One rests when it can, the other is asked for each picture.
+TEST_CASE(
+	"a RenderCamera sleeps through what it cannot see, and its picture stays the true one",
+	"[render][gpu][render-camera][.]"
+) {
+	gui::RegisterGuiClasses();
+	scene::RegisterSceneClasses();
+	FixtureDevice fixture;
+	fixture.Initialise();
+	ecs::Store store("render-cameras");
+	const ecs::Entity workspace = scene::InstallServices(store);
+	std::array<ecs::Entity, 2> cameras;
+	std::array<core::Name, 2> contents;
+	for (size_t at = 0; at < cameras.size(); ++at) {
+		cameras[at] = store.CreateInstance(scene::RenderCameraClass(), "Twin" + std::to_string(at));
+		REQUIRE(store.SetParent(cameras[at], workspace));
+		auto *lens = store.GetMutable<scene::Camera>(cameras[at]);
+		lens->ImageWidth = lens->ImageHeight = 96;
+		store.GetMutable<scene::RenderCamera>(cameras[at])->FPS = 0.0f;
+		store.Set(cameras[at], scene::Transform{core::CFrame(core::Vector3{0.0f, 3.0f, 12.0f})});
+		contents[at] = scene::RenderCameraContentName(store, cameras[at]);
+	}
+	// A lamp beside the picture, whose light falls into it.
+	const ecs::Entity stand = scene::MakePart(
+		store, {.Frame = core::CFrame(core::Vector3{14.0f, 3.0f, 0.0f}), .Size = {0.2f, 0.2f, 0.2f}}
+	);
+	REQUIRE(store.SetParent(stand, workspace));
+	const ecs::Entity lamp = store.CreateInstance(ecs::Classes::Find(core::Name("PointLight")), "Lamp");
+	REQUIRE(store.SetParent(lamp, stand));
+	auto light = *store.Get<scene::Light>(lamp);
+	light.Range = 24.0f;
+	light.Brightness = 4.0f;
+	light.Shadows = true;
+	store.Set(lamp, light);
+
+	const core::Name cube(assets::BuiltinName(assets::BuiltinMesh::Cube));
+	const auto box = [&](const core::Vector3 &at, const core::Vector3 &half) {
+		scene::DrawInstance row;
+		row.Mesh = cube;
+		row.Frame.Position = at;
+		row.HalfExtent = half;
+		return row;
+	};
+	std::vector<scene::DrawInstance> rows{
+		box({0, -1, 0}, {80, 0.5f, 80}), box({0, 1, -8}, {4, 1.5f, 0.5f}), box({0, 30, -78}, {1, 1, 1})
+	};
+	constexpr size_t FIRST = 3, MOVERS = 6;
+	for (size_t part = 0; part < MOVERS; ++part) {
+		rows.push_back(box({60, 1, 60}, {1, 0.4f + 0.3f * float(part), 1}));
+		rows.back().Tint = {float(part % 2), float(part % 3) * 0.5f, 0.4f};
+	}
+	for (size_t at = 0; at < rows.size(); ++at)
+		rows[at].Source = at + 1;
+	render::SceneTarget target{96, 96};
+	render::View view;
+	view.World = 44;
+	view.WorldName = WORLD;
+	view.ContentOwner = WORLD;
+	view.Target = &target;
+	view.Instances = rows;
+
+	render::RenderCameras pictures;
+	scene::WorldLighting lighting = scene::LightingOf(store);
+	lighting.Stars = {};
+	lighting.Stars.Twinkle = 0.0f;
+	lighting.Direction = core::Vector3{-0.6f, -0.7f, -0.2f}.Unit();
+	double seconds = 0.0;
+	// Whether the first one was drawn.
+	const auto step = [&] {
+		seconds += 1.0 / 60.0;
+		fixture.Render.SetAnimationTime(seconds);
+		REQUIRE(scene::RequestCameraRender(store, cameras[1]));
+		const size_t drawn = pictures.Render(
+			fixture.Render,
+			store,
+			{.Displayed = view,
+			 .Lighting = lighting,
+			 .Extent = {96.0f, 96.0f},
+			 .Seconds = seconds,
+			 .Owners = std::span(&WORLD, 1)}
+		);
+		REQUIRE(drawn >= 1);
+		return drawn == 2;
+	};
+	const auto same = [&] {
+		std::array<std::vector<std::byte>, 2> taken;
+		for (size_t at = 0; at < taken.size(); ++at) {
+			auto *const texture =
+				static_cast<SDL_GPUTexture *>(fixture.Render.TextureHandle(contents[at], WORLD));
+			taken[at] =
+				CaptureTexture(fixture.Render, texture, contents[at], 96, 96, ImageFormat::Rgba8Unorm).Bytes;
+		}
+		return taken[0] == taken[1];
+	};
+	const auto settle = [&] {
+		int quiet = 0;
+		for (int frame = 0; frame < 100 && quiet < 3; ++frame)
+			quiet = step() ? 0 : quiet + 1;
+		CHECK(quiet == 3);
+		CHECK(same());
+	};
+	settle();
+
+	const auto put = [&](size_t part, const core::Vector3 &at) { rows[FIRST + part].Frame.Position = at; };
+	// Someone who walks about behind it wakes nobody.
+	for (int frame = 0; frame < 30; ++frame) {
+		put(0, {40.0f + 0.3f * float(frame), 1.0f, 50.0f});
+		CHECK_FALSE(step());
+	}
+	CHECK(same());
+	// In sight, by the shadow of the sun, by that of the lamp, and as the last one leaves again.
+	const auto wakes = [&](const char *what, const core::Vector3 &at) {
+		INFO(what);
+		put(0, at);
+		CHECK(step());
+		settle();
+		put(0, {40, 1, 50});
+		CHECK(step());
+		settle();
+	};
+	wakes("in sight", {1, 1, 0});
+	wakes("a shadow of the sun", {24, 26, 8});
+	// The sun now throws that one's aside.
+	lighting.Direction = core::Vector3{0.7f, -0.7f, 0.0f}.Unit();
+	settle();
+	wakes("a shadow of the lamp", {12.0f, 2, 0});
+	put(0, {12.0f, 40, 0});
+	CHECK(step());
+	settle();
+	put(0, {12.0f, 41, 0});
+	CHECK(step());
+	settle();
+
+	// Anything anywhere: kept or not, the picture is the one of its twin.
+	std::mt19937 random(5);
+	const auto between = [&](float low, float high) {
+		return std::uniform_real_distribution<float>(low, high)(random);
+	};
+	int kept = 0, drawn = 0;
+	for (int frame = 0; frame < 200; ++frame) {
+		if (frame % 50 == 0)
+			lighting.Direction = core::Vector3{between(-1, 1), between(-0.9f, -0.3f), between(-1, 1)}.Unit();
+		const size_t part = size_t(frame / 12) % MOVERS;
+		if (frame % 12 == 0) {
+			rows[FIRST + part].Frame = core::CFrame::FromAxisAngle(
+				core::Vector3{between(-1, 1), 1, between(-1, 1)}.Unit(), between(0, 3)
+			);
+			put(part, {between(-60, 60), between(0, 28), between(-60, 60)});
+		}
+		(step() ? drawn : kept)++;
+		INFO("frame " << frame);
+		CHECK(same());
+	}
+	CHECK(kept > 40);
+	CHECK(drawn > 40);
 }
 
 // A block that hides and a plant that ends, both at 18.5 metres, on a picture 24 metres

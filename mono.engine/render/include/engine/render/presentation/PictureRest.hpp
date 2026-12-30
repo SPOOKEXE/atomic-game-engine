@@ -2,6 +2,7 @@
 
 // Tells whether a picture drawn earlier still shows what a new one would.
 //
+//     rows.Follow(renderer, view, everyRest);
 //     if (rest.Keeps(renderer, view, hook)) return;
 //     rest.Begin(renderer);
 //     ...Renderer::Render...
@@ -13,11 +14,37 @@
 // @tier L12 · client
 
 #include <cstdint>
+#include <memory>
+#include <span>
 
 namespace engine::render {
 	class FrameOverlayHook;
+	class PictureRest;
 	class Renderer;
 	struct View;
+
+	// Which rows of a world changed, looked up once for all the pictures drawn of it.
+	//
+	// A part that moves counts for the pictures that show it where it was or where it is, or
+	// its shadow, and for no other.
+	class PictureRows {
+	  public:
+		PictureRows();
+		PictureRows(const PictureRows &) = delete;
+		PictureRows &operator=(const PictureRows &) = delete;
+		~PictureRows();
+
+		// Takes up the rows of this frame and tells every picture. To be called in each frame
+		// that draws one of them, before the first, with the same pictures: one that is not due
+		// has to hear of a part that passes through meanwhile.
+		//
+		// @param view What the pictures have in common: the rows, whose they are and their bones.
+		void Follow(const Renderer &renderer, const View &view, std::span<PictureRest *const> pictures);
+
+	  private:
+		struct State;
+		std::unique_ptr<State> Held;
+	};
 
 	class PictureRest {
 	  public:
@@ -46,16 +73,22 @@ namespace engine::render {
 		}
 
 	  private:
-		// What the last picture was drawn from, or zero.
+		friend class PictureRows;
+		// Where the last picture was drawn from, and what reaches into it from outside.
+		struct Sight;
+
+		// What the last picture was drawn from beside the rows, or zero.
 		uint64_t Signature = 0;
-		uint64_t Rows = 0;
+		std::shared_ptr<const Sight> Last;
+		// Whether a row changed for it since.
+		bool Stale = false;
 		// The marks of the pictures it shows, and how often those were drawn by then.
 		//@{
 		uint64_t Shown = 0;
 		uint64_t Pictures = 0;
 		//@}
 		uint32_t Settle = 0;
-		// Whether a row or a pass of those moves on the clock, by what that was found for.
+		// Whether a pass or a group of those moves on the clock, by what that was found for.
 		//@{
 		uint64_t ClockKey = 0;
 		bool Clocked = true;

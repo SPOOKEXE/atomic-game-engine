@@ -11,8 +11,12 @@
 
 #include <engine/core/types/AABB.hpp>
 
+#include <glm/mat4x4.hpp>
+
+#include <array>
 #include <cstdint>
 #include <span>
+#include <utility>
 
 namespace engine::render {
 	// Whether a view got as far as recording.
@@ -119,6 +123,10 @@ namespace engine::render {
 		// Ends the signature of the mirrors with the maps of the sun, and takes up which rows
 		// changed.
 		void FollowSurfaceRows();
+		// Notes how the shadows of this picture fall, for who asks later whether it stands.
+		void NoteSunFall();
+		// The maps of the sun beside the one every shadowed picture has, and whether each is live.
+		std::array<std::pair<bool, const glm::mat4 *>, 4> FinerAndWiderSuns() const;
 
 		// Copies and orders the rows the shadow and capture passes draw.
 		void OrderWorldRows();

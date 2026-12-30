@@ -297,9 +297,13 @@ find what breaks them. What is there to use:
   shadows fall). Do not let the mere presence of something redraw them all. What moves by itself
   goes in there with its bounds, and a `FrameOverlayHook` that draws in the world tells its
   `WorldContent`. A new way for a row out of sight to change a capture goes into `RowChangeSight`.
-- **A `RenderCamera` keeps its picture while nothing changes** (`PictureRest`, asked by
-  `RenderCameras`). What moves without a word to the host goes into its `Streams`, a shader that
-  reads the clock without naming `Time` into `ShaderAssembly::Timed`. Pictures of cameras are left
+- **A `RenderCamera` keeps its picture while nothing it shows changes** (`PictureRest`, asked by
+  `RenderCameras`). `PictureRows` compares the rows once a frame and tells every camera, also one
+  that is not due; `PictureRest::Sight` holds what a row out of sight can reach a picture by: the
+  sun, lamps, mirrors, traced light. A new way goes in there. What moves without a word to the host
+  goes into `Streams`, a shader that reads the clock without naming `Time` into
+  `ShaderAssembly::Timed`. A `FrameOverlayHook` answers for one eye when it is given an
+  `InterfaceSight`. Pictures of cameras are left
   out of the resources it signs and asked about by their marks (`CameraPictureMark`), or else the
   cameras of a world would wake one another for ever. Look textures up to draw them with `Find` or
   `FindWorn`, which note the marks; `Peek` and `FindForHost` do not.

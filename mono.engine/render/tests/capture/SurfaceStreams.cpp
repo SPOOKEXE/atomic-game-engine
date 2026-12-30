@@ -10,12 +10,14 @@
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
+#include <engine/render/presentation/PictureRest.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <glm/ext/matrix_clip_space.hpp>
 
 #include <array>
@@ -321,5 +323,144 @@ TEST_CASE(
 		hook = &unknown;
 		CHECK(pictures() == 1);
 		CHECK(pictures() == 1);
+	}
+}
+
+TEST_CASE("a picture rests while what streams is out of its sight", "[render][gpu][surface-streams]") {
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	auto &renderer = fixture.Render;
+	const Name cube("surface-streams.cube");
+	REQUIRE(renderer.AddMesh(cube, assets::MakeBuiltin(assets::BuiltinMesh::Cube)));
+	scene::DrawInstance wall;
+	wall.Source = 1;
+	wall.Mesh = cube;
+	wall.Frame.Position = {0, 0, -30};
+	wall.HalfExtent = {20, 20, 0.5f};
+	render::SceneTarget target{64, 64};
+	render::View view;
+	// Its particles have no world of their own to name, as in the client.
+	view.World = 9;
+	view.WorldName = Name("surface-streams.world");
+	view.Target = &target;
+	view.Instances = std::span(&wall, 1);
+	view.OverrideLighting = true;
+	view.Lighting.Ambient = {1, 1, 1};
+	view.Lighting.Stars.Twinkle = 0.0f;
+	const Vector3 seen{0, 0, -6}, unseen{0, 0, 40};
+
+	render::PictureRest rest;
+	render::PictureRows rows;
+	render::OverlayImage overlay;
+	render::InterfacePass interface;
+	render::FrameOverlayHook *hook = nullptr;
+	// Whether the picture was drawn, and with it what every frame draws beside it.
+	render::SceneTarget small{8, 8};
+	const auto draws = [&] {
+		render::PictureRest *const all[]{&rest};
+		rows.Follow(renderer, view, all);
+		const bool drawn = !rest.Keeps(renderer, view, hook);
+		if (drawn) {
+			rest.Begin(renderer);
+			REQUIRE(renderer.Render(std::span(&view, 1), overlay, hook, false).Submitted);
+			rest.End(renderer, view, hook);
+			view.ParticleDelta = 0.0f;
+		}
+		render::View other = view;
+		other.Slot = 1;
+		other.Target = &small;
+		REQUIRE(renderer.Render(std::span(&other, 1), overlay, hook, false).Submitted);
+		return drawn;
+	};
+	const auto settles = [&](const auto &frame) {
+		int quiet = 0;
+		for (int turn = 0; turn < 80 && quiet < 3; ++turn)
+			quiet = frame() ? 0 : quiet + 1;
+		CHECK(quiet == 3);
+	};
+	settles(draws);
+
+	SECTION("particles") {
+		Sparks sparks;
+		(void)sparks.Add(unseen);
+		const auto frame = [&] {
+			sparks.Step(view);
+			return draws();
+		};
+		settles(frame);
+		for (int still = 0; still < 5; ++still)
+			CHECK_FALSE(frame());
+		const ecs::Entity near = sparks.Add(seen);
+		(void)frame();
+		for (int moving = 0; moving < 3; ++moving)
+			CHECK(frame());
+		sparks.Store.DestroyInstance(near);
+		settles(frame);
+	}
+
+	SECTION("ribbons") {
+		Strips strips;
+		strips.Add(unseen);
+		strips.Show(view);
+		for (int step = 0; step < 3; ++step) {
+			strips.Vertices[0].Position.X += 0.1f;
+			strips.Show(view);
+			CHECK_FALSE(draws());
+		}
+		Strips both = strips;
+		both.Add(seen);
+		both.Show(view);
+		CHECK(draws());
+		settles(draws);
+		both.Vertices[4].Position.X += 0.1f;
+		both.Show(view);
+		CHECK(draws());
+		settles(draws);
+		strips.Show(view);
+		CHECK(draws());
+		settles(draws);
+	}
+
+	// A sign on a face, and a name over somebody's head, which has its size in pixels.
+	SECTION("signs") {
+		const auto backend = renderer.Backend();
+		REQUIRE(interface.Initialise(backend.Device, backend.ColourFormat));
+		hook = &interface;
+		Signs signs;
+		const bool name = GENERATE(false, true);
+		INFO("a name " << name);
+		const auto put = [&](const Vector3 &at) {
+			auto &canvas = *signs.Store.GetMutable<gui::SpatialCanvas>(signs.Board);
+			canvas.Origin = at;
+			canvas.Normal = {0, 0, 1};
+			if (!name) return;
+			canvas.Kind = gui::SpatialCanvasKind::Billboard;
+			canvas.BillboardPixels = {20, 10};
+		};
+		const auto frame = [&] {
+			interface.Submit(signs.List, {64, 64}, {64, 64}, signs.Store);
+			return draws();
+		};
+		put(unseen);
+		settles(frame);
+		for (int step = 0; step < 5; ++step) {
+			put(unseen + Vector3{0.2f * float(step), 0, 0});
+			CHECK_FALSE(frame());
+		}
+		put(seen);
+		CHECK(frame());
+		settles(frame);
+		signs.List.Commands.back().Tint = {0, 1, 0};
+		// What is on a sign is known once it was prepared, a frame later.
+		(void)frame();
+		CHECK(frame());
+		settles(frame);
+		// Its anchor is past the edge, and a part of it is not.
+		put({name ? 5.0f : -6.0f, 0, -6});
+		CHECK(frame());
+		settles(frame);
+		put(unseen);
+		CHECK(frame());
+		settles(frame);
 	}
 }

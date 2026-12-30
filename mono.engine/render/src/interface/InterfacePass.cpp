@@ -1646,8 +1646,21 @@ namespace engine::render {
 		return content = scene::NonzeroSignature(content);
 	}
 
-	std::optional<uint64_t> InterfacePass::WorldContent() {
+	struct InterfacePass::Looker {
+		explicit Looker(const InterfaceSight &sight)
+			: ViewProjection(sight.ViewProjection), Camera(sight.Camera),
+			  Viewer(scene::ViewerOf(Camera, ViewProjection * Camera.ToMatrix())), Afar(Viewer.Afar()),
+			  Height(static_cast<float>(sight.Height)) {}
+
+		glm::mat4 ViewProjection;
+		core::CFrame Camera;
+		scene::Viewer Viewer, Afar;
+		float Height;
+	};
+
+	std::optional<uint64_t> InterfacePass::WorldContent(const InterfaceSight *sight) {
 		if (SpatialCollectors.empty() || Mesh.Batches().empty()) return 0;
+		const std::optional<Looker> from = sight != nullptr ? std::optional<Looker>(*sight) : std::nullopt;
 		uint64_t content = 0;
 		const auto fold = [&](uint64_t word) { content = scene::MixSignature(content, word); };
 		const auto number = [&](float value) { fold(std::bit_cast<uint32_t>(value)); };
@@ -1658,7 +1671,7 @@ namespace engine::render {
 		for (const BatchRun &run : Runs()) {
 			if (run.Canvas == BatchRun::NONE) continue;
 			const gui::SpatialCanvas &canvas = SpatialCollectors[run.Canvas].Canvas;
-			if (!canvas.Visible) continue;
+			if (!canvas.Visible || (from && !InSight(run, *from))) continue;
 			// Not how far the eye is, which each picture measures from its own.
 			for (const core::Vector2 &size : {canvas.Size, canvas.BillboardStuds, canvas.BillboardPixels})
 				pair(size);
@@ -1703,45 +1716,68 @@ namespace engine::render {
 		return scene::NonzeroSignature(content);
 	}
 
-	uint64_t InterfacePass::CameraPictures(const graph::Frustum *sight) {
+	uint64_t InterfacePass::CameraPictures(const InterfaceSight *sight) {
 		if (SpatialCollectors.empty()) return 0;
+		const std::optional<Looker> from = sight != nullptr ? std::optional<Looker>(*sight) : std::nullopt;
 		uint64_t shown = 0;
 		for (const BatchRun &run : Runs()) {
-			if (run.Canvas == BatchRun::NONE) continue;
-			const gui::SpatialCanvas &canvas = SpatialCollectors[run.Canvas].Canvas;
-			if (!canvas.Visible) continue;
+			if (run.Canvas == BatchRun::NONE || !SpatialCollectors[run.Canvas].Canvas.Visible) continue;
 			uint64_t marks = 0;
 			for (uint32_t batch = run.First; batch < run.End; ++batch)
 				if (const core::Name &image = Mesh.Batches()[batch].Image;
 					image.IsValid() && scene::IsRenderCameraContent(image.Text()))
 					marks |= CameraPictureMark(image);
-			if ((marks & ~shown) == 0) continue;
-			// How large a billboard is depends on who looks.
-			if (sight == nullptr || canvas.Kind != gui::SpatialCanvasKind::Surface) {
-				shown |= marks;
-				continue;
-			}
-			const gui::CollectorTransform placed = run.Transform != BatchRun::NONE
-													   ? Pending.Transforms[run.Transform]
-													   : gui::CollectorTransform{};
-			// Where the vertices of the run land, as `RecordWorldRange` places them.
-			const auto corner = [&](float x, float y) {
-				return canvas.Origin +
-					   canvas.AxisX *
-						   ((placed.Origin.X + x * placed.Scale.X) / std::max(canvas.Size.X, 1.0f)) +
-					   canvas.AxisY *
-						   ((placed.Origin.Y + y * placed.Scale.Y) / std::max(canvas.Size.Y, 1.0f));
-			};
-			const core::Vector3 first = corner(run.Clip.Min.X, run.Clip.Min.Y);
-			core::AABB box{first, first};
-			for (const core::Vector3 &at :
-				 {corner(run.Clip.Min.X, run.Clip.Max.Y),
-				  corner(run.Clip.Max.X, run.Clip.Min.Y),
-				  corner(run.Clip.Max.X, run.Clip.Max.Y)})
-				box = box.Union({at, at});
-			if (sight->Intersects(box)) shown |= marks;
+			if ((marks & ~shown) != 0 && (!from || InSight(run, *from))) shown |= marks;
 		}
 		return shown;
+	}
+
+	std::optional<SpatialQuad>
+	InterfacePass::QuadOf(const gui::SpatialCanvas &canvas, const Looker &from) const {
+		if (!canvas.Visible || canvas.Size.X <= 0.0f || canvas.Size.Y <= 0.0f) return std::nullopt;
+		const float distance = (from.Afar.Position - canvas.Origin).Magnitude() * from.Afar.DistanceScale();
+		if (canvas.MaxDistance > 0.0f && distance > canvas.MaxDistance) return std::nullopt;
+		const core::Vector3 toCamera = from.Viewer.Position - canvas.Origin;
+		if (canvas.Kind == gui::SpatialCanvasKind::Surface) {
+			if (!CanvasFacesViewer(canvas.Normal, toCamera)) return std::nullopt;
+			return SpatialQuad{canvas.Origin, canvas.AxisX, canvas.AxisY, canvas.Normal};
+		}
+		// **The billboard's quad, worked out where a test can reach it.** `tests/Primitives.cpp`
+		// holds that it is centred on its anchor, and that its normal is *not* the cross product
+		// of its axes.
+		const float canvasHeight = Canvas.Y > 0.0f ? Canvas.Y : from.Height;
+		return BillboardQuad(
+			canvas.Origin,
+			from.Camera.RightVector(),
+			from.Camera.UpVector(),
+			toCamera,
+			canvas.BillboardStuds,
+			canvas.BillboardPixels,
+			CanvasPixelsPerStud(from.ViewProjection, canvas.Origin, from.Camera.UpVector(), canvasHeight),
+			from.Camera.LookVector() * -1.0f
+		);
+	}
+
+	bool InterfacePass::InSight(const BatchRun &run, const Looker &from) const {
+		const gui::SpatialCanvas &canvas = SpatialCollectors[run.Canvas].Canvas;
+		const std::optional<SpatialQuad> quad = QuadOf(canvas, from);
+		if (!quad) return false;
+		const gui::CollectorTransform placed =
+			run.Transform != BatchRun::NONE ? Pending.Transforms[run.Transform] : gui::CollectorTransform{};
+		const core::Vector2 size{std::max(canvas.Size.X, 1.0f), std::max(canvas.Size.Y, 1.0f)};
+		const auto along = [&](const core::Vector2 &at) {
+			return core::Vector2{
+				(placed.Origin.X + at.X * placed.Scale.X) / size.X,
+				(placed.Origin.Y + at.Y * placed.Scale.Y) / size.Y
+			};
+		};
+		const core::Vector2 low = along(run.Clip.Min), high = along(run.Clip.Max);
+		return MayBeSeen(
+			from.ViewProjection,
+			quad->Origin + quad->AxisX * low.X + quad->AxisY * low.Y,
+			quad->AxisX * (high.X - low.X),
+			quad->AxisY * (high.Y - low.Y)
+		);
 	}
 
 	size_t InterfacePass::RunOf(std::span<const BatchRun> runs, size_t batch) {
@@ -1768,9 +1804,6 @@ namespace engine::render {
 		auto *command = static_cast<SDL_GPUCommandBuffer *>(capture.Command);
 		auto *pass = static_cast<SDL_GPURenderPass *>(capture.Pass);
 		const glm::mat4 &viewProjection = capture.ViewProjection;
-		const core::CFrame &camera = capture.Camera;
-		const scene::Viewer viewer = scene::ViewerOf(camera, viewProjection * camera.ToMatrix());
-		const scene::Viewer afar = viewer.Afar();
 		const core::Color3 &ambient = capture.Ambient;
 		const core::Vector3 &sun = capture.Sun;
 		const uint32_t height = capture.Height;
@@ -1811,60 +1844,23 @@ namespace engine::render {
 			graph::SmallestSeen::Of(viewProjection, static_cast<float>(height), graph::SMALLEST_PIXELS);
 		const auto endBatch = firstBatch + std::min(batchCount, batches.size() - firstBatch);
 		const PassClip clip = PassClip::OfScene(viewProjection);
+		const Looker from({viewProjection, capture.Camera, height});
 		const std::span<const BatchRun> runs = Runs();
 		for (size_t next = RunOf(runs, firstBatch); next < runs.size() && runs[next].First < endBatch;
 			 ++next) {
 			const BatchRun &run = runs[next];
 			if (run.Canvas == BatchRun::NONE) continue;
 			const gui::SpatialCanvas &spatial = SpatialCollectors[run.Canvas].Canvas;
-			if (!spatial.Visible || spatial.AlwaysOnTop != alwaysOnTop || spatial.Size.X <= 0.0f ||
-				spatial.Size.Y <= 0.0f)
-				continue;
+			if (spatial.AlwaysOnTop != alwaysOnTop) continue;
 			const gui::CollectorTransform *const transform =
 				run.Transform != BatchRun::NONE ? &Pending.Transforms[run.Transform] : nullptr;
 			const core::Vector2 transformOrigin =
 				transform != nullptr ? transform->Origin : core::Vector2::Zero;
 			const core::Vector2 transformScale =
 				transform != nullptr ? transform->Scale : core::Vector2{1.0f, 1.0f};
-			core::Vector3 origin = spatial.Origin;
-			core::Vector3 axisX = spatial.AxisX;
-			core::Vector3 axisY = spatial.AxisY;
-			core::Vector3 normal = spatial.Normal;
-			const core::Vector3 toCamera = viewer.Position - spatial.Origin;
-			const float distance = (afar.Position - spatial.Origin).Magnitude() * afar.DistanceScale();
-
-			if (spatial.MaxDistance > 0.0f && distance > spatial.MaxDistance) {
-				continue;
-			}
-
-			if (spatial.Kind == gui::SpatialCanvasKind::Surface) {
-				if (!CanvasFacesViewer(normal, toCamera)) {
-					continue;
-				}
-			} else {
-				// **The billboard's quad, worked out where a test can reach it.**
-				// The pixels-per-stud measurement, the studs-plus-pixels size and
-				// the centring on the anchor were all inline here until v0.19,
-				// which is the gap `docs/retired/ARCH_REVIEW.md` B recorded and
-				// `src/Primitives.hpp` closes. `tests/Primitives.cpp` holds the
-				// two facts that were never asserted: the quad is centred on its
-				// anchor, and its normal is *not* the cross product of its axes.
-				const float canvasHeight = Canvas.Y > 0.0f ? Canvas.Y : static_cast<float>(height);
-				const SpatialQuad quad = BillboardQuad(
-					spatial.Origin,
-					camera.RightVector(),
-					camera.UpVector(),
-					toCamera,
-					spatial.BillboardStuds,
-					spatial.BillboardPixels,
-					CanvasPixelsPerStud(viewProjection, spatial.Origin, camera.UpVector(), canvasHeight),
-					camera.LookVector() * -1.0f
-				);
-				origin = quad.Origin;
-				axisX = quad.AxisX;
-				axisY = quad.AxisY;
-				normal = quad.Normal;
-			}
+			const std::optional<SpatialQuad> quad = QuadOf(spatial, from);
+			if (!quad) continue;
+			const auto &[origin, axisX, axisY, normal] = *quad;
 			// Nothing is drawn outside the clip. Placed as interface_spatial.vert does.
 			const core::Vector2 size{std::max(spatial.Size.X, 1.0f), std::max(spatial.Size.Y, 1.0f)};
 			const auto along = [&](const core::Vector2 &at) {

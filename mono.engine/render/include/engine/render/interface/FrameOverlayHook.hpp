@@ -11,10 +11,6 @@
 #include <functional>
 #include <optional>
 
-namespace engine::graph {
-	struct Frustum;
-}
-
 namespace engine::render {
 	// The backend handles a hook needs to build its own pipelines.
 	//
@@ -58,6 +54,14 @@ namespace engine::render {
 	// The attachment contract for world-space UI. Display uses Backend().ColourFormat;
 	// Hdr uses RGBA16F and preserves radiance until the portal's display conversion.
 	enum class WorldColourTarget : uint8_t { Display, Hdr };
+
+	// Who looks at the world's interface, for one who asks what of it is in the picture.
+	struct InterfaceSight {
+		glm::mat4 ViewProjection{1.0f};
+		core::CFrame Camera;
+		// Pixels of the picture, up.
+		uint32_t Height = 0;
+	};
 
 	// Where and how world-space interface records into an open pass: the main
 	// view, a mirror or surface capture, or one batch's RGBA16F/D32F scratch
@@ -245,19 +249,21 @@ namespace engine::render {
 		// Tells what `RecordWorld` would draw now apart from what it drew before, so that a
 		// picture it is in can be kept. Asked after `Prepare`.
 		//
+		// @param sight Who looks, or null for anyone from anywhere.
 		// @return The same number for the same pixels from the same eye, zero when nothing is
 		//         drawn, or none from a hook that cannot tell. A picture with such a hook is
 		//         drawn anew every time.
-		virtual std::optional<uint64_t> WorldContent() {
+		virtual std::optional<uint64_t> WorldContent(const InterfaceSight *sight) {
+			(void)sight;
 			return std::nullopt;
 		}
 
 		// Which pictures of a `RenderCamera` the world-space collectors show, for those change
 		// with nothing else changing. Asked after `Prepare`.
 		//
-		// @param sight Where to look, or null for anywhere.
+		// @param sight Who looks, or null for anyone from anywhere.
 		// @return Their marks together, see `CameraPictureMark`. All from a hook that cannot tell.
-		virtual uint64_t CameraPictures(const graph::Frustum *sight) {
+		virtual uint64_t CameraPictures(const InterfaceSight *sight) {
 			(void)sight;
 			return ~uint64_t(0);
 		}

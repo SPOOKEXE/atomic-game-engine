@@ -289,12 +289,12 @@ namespace engine::render {
 		return Spatial && Spatial->AffectsScene();
 	}
 
-	std::optional<uint64_t> WorldViewInterface::WorldContent() {
+	std::optional<uint64_t> WorldViewInterface::WorldContent(const InterfaceSight *sight) {
 		if (typeid(*this) != typeid(WorldViewInterface)) return std::nullopt;
-		return SpatialReady ? Spatial->WorldContent() : 0;
+		return SpatialReady ? Spatial->WorldContent(sight) : 0;
 	}
 
-	uint64_t WorldViewInterface::CameraPictures(const graph::Frustum *sight) {
+	uint64_t WorldViewInterface::CameraPictures(const InterfaceSight *sight) {
 		if (typeid(*this) != typeid(WorldViewInterface)) return FrameOverlayHook::CameraPictures(sight);
 		return SpatialReady ? Spatial->CameraPictures(sight) : 0;
 	}

@@ -502,9 +502,8 @@ TEST_CASE(
 		(void)interface.Prepare(command);
 		REQUIRE(SDL_SubmitGPUCommandBuffer(command));
 		const auto from = [&](const core::Vector3 &eye) {
-			const auto sight = graph::Frustum::FromViewProjection(
-				scene::ResolveCamera(core::CFrame(eye), {}, 1.0f).ViewProjection
-			);
+			const core::CFrame stand(eye);
+			const InterfaceSight sight{scene::ResolveCamera(stand, {}, 1.0f).ViewProjection, stand, 64};
 			return interface.CameraPictures(&sight);
 		};
 		CHECK(from({0, 0, 0}) == CameraPictureMark(images[0]));

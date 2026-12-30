@@ -62,6 +62,7 @@ namespace engine::render {
 	class InterfaceKit;
 	class SentBytes;
 	struct InterfacePipelines;
+	struct SpatialQuad;
 
 	// One interface image resolved for the current frame.
 	//
@@ -322,11 +323,11 @@ namespace engine::render {
 			return !SpatialCollectors.empty();
 		}
 
-		// None while a world-space collector shows particles or a viewport, whose pixels
-		// change with nothing here changing.
-		std::optional<uint64_t> WorldContent() override;
+		// None while a world-space collector in sight shows particles or a viewport, whose
+		// pixels change with nothing here changing.
+		std::optional<uint64_t> WorldContent(const InterfaceSight *sight) override;
 
-		uint64_t CameraPictures(const graph::Frustum *sight) override;
+		uint64_t CameraPictures(const InterfaceSight *sight) override;
 
 		// How to resolve a content name to a texture.
 		//
@@ -571,6 +572,11 @@ namespace engine::render {
 		// The runs of the mesh in paint order, looked up again after the mesh, the transforms or
 		// which collectors have a canvas changed.
 		std::span<const BatchRun> Runs();
+		// Where a collector stands for who looks, or none if it is not drawn for them at all.
+		struct Looker;
+		std::optional<SpatialQuad> QuadOf(const gui::SpatialCanvas &canvas, const Looker &from) const;
+		// Whether any of a run may be in the picture.
+		bool InSight(const BatchRun &run, const Looker &from) const;
 		// The run a batch is in.
 		static size_t RunOf(std::span<const BatchRun> runs, size_t batch);
 		std::vector<BatchRun> BatchRuns;

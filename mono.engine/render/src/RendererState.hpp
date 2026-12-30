@@ -3489,6 +3489,12 @@ namespace engine::render {
 			// The rows `InstanceSources` was recorded from, and the boxes of the view's.
 			SceneRowWatch Rows;
 			RowChangeSight RowChanges;
+			// Whether its frame has shadows of the sun, and how those fell the last time. Unset
+			// while nothing casts one.
+			//@{
+			bool SunShadows = false;
+			std::optional<RowChangeSight::SunFall> SunFall;
+			//@}
 			graph::RowBounds Bounds;
 			// The list `Bounds` holds the boxes of, and `FrameCounter` when they were made.
 			std::span<const scene::DrawInstance> BoundsOf;

@@ -284,6 +284,7 @@ namespace engine::render {
 		OpenTimings();
 		PrepareEffects();
 		PrepareShadowsAndInterface();
+		NoteSunFall();
 		ChooseSurfaces();
 		if (!OpenPassTargets()) return ViewStart::Abandoned;
 		FillUniforms();
@@ -1647,7 +1648,8 @@ namespace engine::render {
 			uint64_t In(int16_t slot) {
 				if (Everywhere) return AcceptedView::MOVING;
 				if (!Any()) return 0;
-				if (Interface != nullptr && !std::exchange(Asked, true)) Signs = Interface->WorldContent();
+				if (Interface != nullptr && !std::exchange(Asked, true))
+					Signs = Interface->WorldContent(nullptr);
 				if (!Signs) return AcceptedView::MOVING;
 				if (!Particles && !Ribbons) return *Signs;
 				Sights.clear();
@@ -1700,56 +1702,68 @@ namespace engine::render {
 		};
 	}
 
+	std::array<std::pair<bool, const glm::mat4 *>, 4> ViewPreparation::FinerAndWiderSuns() const {
+		return {{
+			{Prepared.SunFine, &Prepared.FineLightViewProjection},
+			{Prepared.SunMiddle, &Prepared.MiddleLightViewProjection},
+			{Prepared.SunOuter, &Prepared.OuterLightViewProjection},
+			{Prepared.SunCascade, &Prepared.FarLightViewProjection},
+		}};
+	}
+
+	void ViewPreparation::NoteSunFall() {
+		Impl::SceneSlot &slot = State->SlotAt(Input.TargetSlot);
+		slot.SunShadows = Recording.GraphEnabled(core::Name("shadow"));
+		slot.SunFall.reset();
+		if (!Prepared.HaveShadow) return;
+		float texel = SunTexel(Prepared.LightViewProjection, SHADOW_RESOLUTION);
+		float reach = texel * float(SHADOW_RESOLUTION);
+		for (const auto &[live, light] : FinerAndWiderSuns()) {
+			if (!live) continue;
+			const float wide = SunTexel(*light, SUN_CASCADE_RESOLUTION);
+			texel = std::max(texel, wide);
+			reach = std::max(reach, wide * float(SUN_CASCADE_RESOLUTION));
+		}
+		// What `SunTexelsBlended` and `SunReceiver` look aside at most, and a texel of the caster.
+		constexpr float SHADOW_TEXELS_ASIDE = 5.0f;
+		const View &source = *Input.Source;
+		// The maps are as deep as they are wide, and nothing below them lies in shadow.
+		slot.SunFall = RowChangeSight::SunFall{
+			core::Vector3{State->Sun.x, State->Sun.y, State->Sun.z}.Unit(),
+			SHADOW_TEXELS_ASIDE * texel,
+			reach,
+			std::nullopt
+		};
+		if (source.Terrain == nullptr && source.Foliage.empty() && source.Groups.empty() &&
+			source.Bodies.empty() && Prepared.RibbonCount == 0 && Recording.WaterOf() == nullptr)
+			slot.SunFall->Ground = Prepared.RowsBounds;
+	}
+
 	void ViewPreparation::FollowSurfaceRows() {
-		std::optional<RowChangeSight::SunFall> sun;
 		uint64_t &signature = Prepared.SurfaceSignature;
 		signature = scene::MixSignature(signature, Prepared.HaveShadow);
 		if (Prepared.HaveShadow) {
 			// Every row that casts moves the shadows a little when the maps are fitted anew.
 			signature = MixMatrix(signature, Prepared.LightViewProjection);
-			float texel = SunTexel(Prepared.LightViewProjection, SHADOW_RESOLUTION);
-			float reach = texel * float(SHADOW_RESOLUTION);
-			const auto map = [&](bool live, const glm::mat4 &light) {
+			for (const auto &[live, light] : FinerAndWiderSuns()) {
 				signature = scene::MixSignature(signature, live);
-				if (!live) return;
-				signature = MixMatrix(signature, light);
-				const float wide = SunTexel(light, SUN_CASCADE_RESOLUTION);
-				texel = std::max(texel, wide);
-				reach = std::max(reach, wide * float(SUN_CASCADE_RESOLUTION));
-			};
-			map(Prepared.SunFine, Prepared.FineLightViewProjection);
-			map(Prepared.SunMiddle, Prepared.MiddleLightViewProjection);
-			map(Prepared.SunOuter, Prepared.OuterLightViewProjection);
-			map(Prepared.SunCascade, Prepared.FarLightViewProjection);
-
-			// What `SunTexelsBlended` and `SunReceiver` look aside at most, and a texel of the caster.
-			constexpr float SHADOW_TEXELS_ASIDE = 5.0f;
-			const View &source = *Input.Source;
-			// The maps are as deep as they are wide, and nothing below them lies in shadow.
-			sun = RowChangeSight::SunFall{
-				core::Vector3{State->Sun.x, State->Sun.y, State->Sun.z}.Unit(),
-				SHADOW_TEXELS_ASIDE * texel,
-				reach,
-				std::nullopt
-			};
-			if (source.Terrain == nullptr && source.Foliage.empty() && source.Groups.empty() &&
-				source.Bodies.empty() && Prepared.RibbonCount == 0 && Recording.WaterOf() == nullptr)
-				sun->Ground = Prepared.RowsBounds;
+				if (live) signature = MixMatrix(signature, *light);
+			}
 		}
 		// Clouds over a capture are lit by lamps whose shadows no box here holds, and a hole in
 		// space shows what is elsewhere.
 		const bool lampClouds =
 			ViewRecording::CaptureWeatherVisible(Prepared.CurrentLighting) &&
 			std::ranges::find(Prepared.SceneLightShadows, true) != Prepared.SceneLightShadows.end();
-		State->SlotAt(Input.TargetSlot)
-			.RowChanges.Follow(
-				{State->SceneInstances,
-				 State->SceneJointFrames,
-				 Prepared.SceneRowChanges,
-				 State->SceneInstances.data() == Prepared.Instances.data() && Prepared.InstanceRevision != 0,
-				 sun,
-				 lampClouds || Prepared.CurrentLighting.WormholeCount > 0}
-			);
+		Impl::SceneSlot &slot = State->SlotAt(Input.TargetSlot);
+		slot.RowChanges.Follow(
+			{State->SceneInstances,
+			 State->SceneJointFrames,
+			 Prepared.SceneRowChanges,
+			 State->SceneInstances.data() == Prepared.Instances.data() && Prepared.InstanceRevision != 0,
+			 slot.SunFall,
+			 lampClouds || Prepared.CurrentLighting.WormholeCount > 0}
+		);
 	}
 
 	void ViewPreparation::ChooseSurfaces() {

@@ -569,11 +569,11 @@ namespace engine::ui {
 		return State->Spatial.RecordWorld(capture, alwaysOnTop, target);
 	}
 
-	std::optional<uint64_t> Interface::WorldContent() {
-		return State->Spatial.WorldContent();
+	std::optional<uint64_t> Interface::WorldContent(const render::InterfaceSight *sight) {
+		return State->Spatial.WorldContent(sight);
 	}
 
-	uint64_t Interface::CameraPictures(const graph::Frustum *sight) {
+	uint64_t Interface::CameraPictures(const render::InterfaceSight *sight) {
 		return State->Spatial.CameraPictures(sight);
 	}
 
