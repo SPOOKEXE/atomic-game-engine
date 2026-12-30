@@ -144,7 +144,7 @@ local GREEN = table.concat({
 }, "|")
 
 -- What is painted for the plants of the banks and for those of the rock.
-local BANK, LEDGES, EDGE = "Fall bank", "Fall ledges", "Fall edge"
+local BANK, LEDGES, EDGE, SEAM = "Fall bank", "Fall ledges", "Fall edge", "Fall seam"
 local MILD = { 0, 6, 22, 30 }
 local ANY = { 0, 0, 1, 1 }
 local PLANTS: { [string]: { [string]: any } } = {
@@ -220,6 +220,17 @@ local PLANTS: { [string]: { [string]: any } } = {
 		Niche = { Temperature = MILD, Moisture = ANY, Fertility = ANY, Light = ANY, Slope = { 0, 0, 48, 64 } },
 		Placement = { Abundance = 2, Spacing = 0.4, PatchSize = 2.2, PatchStrength = 0.6, SlopeAlign = 0.6, Collision = 0 },
 		Wind = { Flexibility = 0.7 },
+	},
+	-- Leaves that stand up from those that are only painted.
+	["Fall Leaves"] = {
+		Form = "Litter",
+		Stratum = "Ground",
+		Size = { Height = 0.045, Spread = 0.8, SizeVariation = 0.35 },
+		Blades = { BladeCount = 46, BladeWidth = 0.06 },
+		Leaves = { LeafColor = "#41352a", LeafAccent = "#73634b", AutumnColor = "#5f442e", Evergreen = 1, Translucency = 0.1 },
+		Niche = { Temperature = MILD, Moisture = ANY, Fertility = ANY, Light = ANY, Slope = { 0, 0, 50, 68 } },
+		Placement = { Abundance = 5, Spacing = 0.2, PatchSize = 3, PatchStrength = 0.3, SlopeAlign = 1, Sink = 0, Collision = 0 },
+		Wind = { Flexibility = 0 },
 	},
 	["Fall Ivy"] = {
 		Form = "Grass",
@@ -364,6 +375,8 @@ local function laid(x: number, z: number): number
 		local shore = smooth(edge - 3.5, edge, away) * smooth(88, 116, off)
 		height = floor + (high - floor) * shore
 	end
+	-- Turf comes up over the back of both arms of the wall, whose meshes end in the air there.
+	height += 0.28 * smooth(edge + 0.5, edge + 2, away) * smooth(edge + 7, edge + 4, away) * smooth(60, 68, off) * smooth(120, 110, off)
 	if away > edge - 1 then
 		local pond = ((x - SHELF.Middle.X) / SHELF.Half.X) ^ 2 + ((z - SHELF.Middle.Z) / SHELF.Half.Y) ^ 2
 		height = math.min(height, LEVEL - 1.1 + 2.2 * smooth(0.45, 1.25, pond) + 9 * smooth(1.25, 1.6, pond))
@@ -927,8 +940,9 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 	-- --- soil and leaves -------------------------------------------------------
 	-- They lie over the seams of ground and rock, so that a stone stands in the earth and not on it.
 	local covers = GroundCover.Holder("Soil and leaves", home, folder)
-	-- `share` is of the leaves. `glade` is where the glade is by now, for the world's zero may have moved.
-	local function cover(glade: CFrame, x: number, z: number, from: number, size: number, share: number, depth: number)
+	-- `share` is of the leaves. `glade` is where the glade is by now, for the world's zero may have moved. It returns the
+	-- frame of the ground there, whose Y is how the ground lies, if there is any.
+	local function cover(glade: CFrame, x: number, z: number, from: number, size: number, share: number, depth: number): CFrame?
 		local function under(east: number, south: number): Vector3?
 			local at = ground:FindGround(glade:PointToWorldSpace(Vector3.new(x + east, from, z + south)), Vector3.new(0, -14, 0))
 			return if at ~= nil then glade:PointToObjectSpace(at) else nil
@@ -936,12 +950,14 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 		local here, east, south = under(0, 0), under(0.7, 0), under(0, 0.7)
 		-- None where water stands.
 		if here == nil or here.Y < 0.12 or (here.Y > TOP - 2.5 and here.Y < LEVEL + 0.05 and here.Z < -10) then
-			return
+			return nil
 		end
 		local up = if east ~= nil and south ~= nil then (south - here):Cross(east - here).Unit else Vector3.yAxis
 		local turn = (x * 97 + z * 53) % 360
 		GroundCover.Lay("Soil", here, { Size = size, Depth = depth, Up = up, Turn = turn, Parent = covers })
 		GroundCover.Lay("Litter", here, { Size = size * 1.25, Depth = depth, Up = up, Turn = turn + 70, Share = share, Parent = covers })
+		local right = Vector3.zAxis:Cross(up)
+		return glade * CFrame.fromMatrix(here, if right.Magnitude > 0.1 then right.Unit else Vector3.xAxis, up)
 	end
 	for _, stone in STONES do
 		local size = pieces[stone[1]].Size * stone[6]
@@ -980,7 +996,11 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 				end
 			end
 			if seam ~= nil then
-				cover(glade, seam.X, seam.Z, TOP + 3, 3.4, 0.75, 1)
+				local lies = cover(glade, seam.X, seam.Z, TOP + 3, 3.4, 0.75, 1)
+				-- None on a steep place, where they would slide.
+				if lies ~= nil and lies.UpVector.Y > 0.72 then
+					bedAt(lies.Position, lies.UpVector, lies.RightVector, 1.1, SEAM, 0.6)
+				end
 			end
 		end
 	end)
@@ -990,6 +1010,7 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 	end
 	grow("Fall flowers", BANK, "Fall Anemone, Fall Campion, Fall Spray", 1)
 	grow("Fall bushes", EDGE, "Fall Shrub", 1)
+	grow("Fall leaves", SEAM, "Fall Leaves", 1)
 	grow("Fall ferns", LEDGES, "Fall Fern, Fall Ivy, Lush Grass", 2.4)
 	folder:SetAttribute("Frame", CFrame.new(frame.Position) * frame.Rotation)
 	folder.Parent = workspace

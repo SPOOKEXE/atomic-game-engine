@@ -577,29 +577,42 @@ def cover(g: Graph, colour: str, height: str, roughness: str, occlusion: str, ra
 
 
 def litter(g: Graph) -> None:
-    """Fallen leaves of a broad-leaved wood, with nothing between them. Each goes as a whole."""
-    metres, relief = 1.9, 0.03
+    """Fallen leaves of a broad-leaved wood, with nothing between them but the shade they cast. Each goes as a whole."""
+    metres, relief = 1.5, 0.03
     broad, long_ = leaf_stamp(g, 1, BROAD, 0.05, 7, 128), leaf_stamp(g, 2, ((0, 0.03), (0.2, 0.42), (0.5, 0.56), (0.8, 0.3), (1, 0.0)), -0.12, 8, 128)
-    low = g.scatter(long_, cells=22, copies=4, size_x=0.7, size_y=1.15, size_random=0.4, depth=0.4, lean=0.45, seed=71, name="low")
-    middle = g.scatter(broad, cells=17, copies=3, size_x=0.85, size_y=1.1, size_random=0.4, depth=0.4, lean=0.5, seed=72, name="middle")
-    top = g.scatter(long_, cells=13, copies=2, size_x=0.75, size_y=1.2, size_random=0.35, depth=0.4, lean=0.55, seed=73, name="top")
-    leaves = pile(g, lift(g, solid(g, low), 0, 0.45), lift(g, solid(g, middle), 0, 0.75))
+    # They hardly lean, or one would cut through the next, and lie at heights of their own.
+    low = g.scatter(long_, cells=21, copies=4, size_x=0.72, size_y=1.1, size_random=0.4, depth=0.85, lean=0.08, seed=71, name="low")
+    middle = g.scatter(broad, cells=17, copies=3, size_x=0.8, size_y=1.0, size_random=0.45, depth=0.85, lean=0.1, seed=72, name="middle")
+    top = g.scatter(long_, cells=14, copies=2, size_x=0.78, size_y=1.15, size_random=0.4, depth=0.85, lean=0.1, seed=73, name="top")
+    leaves = pile(g, lift(g, solid(g, low), 0, 0.5), lift(g, solid(g, middle), 0, 0.78))
     leaves = pile(g, leaves, lift(g, solid(g, top), 0, 1))
+    # The same pile a little aside is the shade on what lies below, and goes with its leaf.
+    aside = g.pick("0.r 1.r zero one", g.grey(0.62), g.grey(0.7))
+    under = g.bend(leaves, aside, 26, name="under")
+
+    def there(image: str) -> str:
+        return g.levels(g.pick("0.r 0.r 0.r one", image), 0.02, 0.05)
+
+    def number(image: str) -> str:
+        # A little is left even to the lowest, or it would never lie.
+        return g.levels(g.pick("0.b 0.b 0.b one", image), 0, 1, 0.12, 1)
+
     height = g.pick("0.r 0.r 0.r one", leaves, name="height")
-    is_leaf = g.levels(height, 0.02, 0.06, name="is_leaf")
+    is_leaf = there(leaves)
     along = g.pick("0.g 0.g 0.g one", leaves)
     brown = g.ramp(
-        leaves, (0, "#6a4a2c"), (0.14, "#8a6439"), (0.28, "#523925"), (0.42, "#9c7843"), (0.55, "#74502f"), (0.68, "#8d7a4c"),
-        (0.8, "#5f4630"), (0.9, "#a0733a"), (1, "#7b5a34"), factor="blue",
+        leaves, (0, "#5a4430"), (0.12, "#94754c"), (0.24, "#4a3626"), (0.36, "#a98a5c"), (0.48, "#7a5232"), (0.58, "#8c8060"),
+        (0.68, "#5e4630"), (0.78, "#9a6c3c"), (0.88, "#6e5a42"), (1, "#b09468"), factor="blue",
     )
-    # Paler to the tip, spotted, and dark where one lies under the next.
-    brown = g.mix(brown, g.levels(along, 0, 1, 0.42, 0.58), 0.7, "overlay")
-    brown = g.mix(brown, g.noise(70, 5, 42, gain=0.72), 0.5, "overlay")
-    near = g.hollows(height, 5, 3)
-    occlusion = g.levels(g.times(near, g.hollows(height, 16, 2)), 0, 1, 0.25, 1, name="occlusion")
-    colour = g.mix(brown, g.levels(near, 0, 1, 0.4, 1), 0.8, "multiply")
-    # Every leaf has a random number of its own. A little is left even to the lowest, or it would never lie.
-    rank = g.times(is_leaf, g.levels(g.pick("0.b 0.b 0.b one", leaves), 0, 1, 0.12, 1), name="rank")
+    # Paler to the tip, spotted, with dark ribs, and dark where one lies under the next.
+    brown = g.mix(brown, g.levels(along, 0, 1, 0.4, 0.6), 0.7, "overlay")
+    brown = g.mix(brown, g.noise(70, 5, 42, gain=0.72), 0.55, "overlay")
+    ribs, near = g.hollows(height, 2, 14), g.hollows(height, 7, 4)
+    occlusion = g.levels(g.times(near, g.hollows(height, 16, 2)), 0, 1, 0.2, 1, name="occlusion")
+    colour = g.mix(brown, g.levels(ribs, 0, 1, 0.45, 1), 0.8, "multiply")
+    colour = g.mix(colour, g.levels(near, 0, 1, 0.3, 1), 0.9, "multiply")
+    colour = g.mix(g.ramp(height, (0, "#1c140d"), (1, "#1c140d")), colour, is_leaf)
+    rank = g.mix(g.times(there(under), number(under)), number(leaves), is_leaf, name="rank")
     roughness = g.levels(along, 0, 1, 0.74, 0.86)
     cover(g, colour, height, roughness, occlusion, rank, relief, metres)
 

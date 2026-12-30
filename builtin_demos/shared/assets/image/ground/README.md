@@ -25,7 +25,7 @@ which their parts go where they thin out. The library `GroundCover` lays them.
 
 | cover | shows | metres a tile |
 |---|---|---|
-| `litter` | fallen leaves with nothing between them, each with a random alpha of its own | 1.9 |
+| `litter` | fallen leaves with nothing between them but their shade, each with a random alpha of its own | 1.5 |
 | `soil` | dark crumbling earth with small stones and roots, its height as alpha | 2.3 |
 
 Name one as `demoassets/shared/image/ground/meadow.amat`, in a `TerrainLayer` or a `Material`. The levels are those of

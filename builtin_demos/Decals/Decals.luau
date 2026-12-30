@@ -331,7 +331,7 @@ local earth = Cover("soil", Vector3.new(11, 6, 3), 2.3, CFrame.new(-8, 0, -3.6) 
 -- Earth sticks to the side of a thing. Leaves slide off it.
 earth.AngleFadeStart, earth.AngleFadeEnd = 80, 125
 earth.SortOrder = -3
-local leaves = Cover("litter", Vector3.new(10, 6, 2), 1.9, CFrame.new(-7, 0, -2.6) * UP)
+local leaves = Cover("litter", Vector3.new(10, 6, 2), 1.5, CFrame.new(-7, 0, -2.6) * UP)
 leaves.Color = Color3.fromRGB(190, 180, 185)
 leaves.Transparency = 0.15
 leaves.SortOrder = -2
