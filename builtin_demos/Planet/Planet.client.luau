@@ -204,10 +204,10 @@ RunService.Heartbeat:Connect(function(delta: number)
 	if mode == "Flight" and flown ~= nil then
 		if not held then
 			seconds += delta
-		end
-		if seconds >= flown.Seconds then
-			seconds, held = flown.Seconds, true
-			print("Planet: the flight is over")
+			if seconds >= flown.Seconds then
+				seconds, held = flown.Seconds, true
+				print("Planet: the flight is over")
+			end
 		end
 		showFlight()
 	end
