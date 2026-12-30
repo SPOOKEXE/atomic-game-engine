@@ -1,5 +1,6 @@
 // The Markdown half of FrameWindow.hpp.
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameWindow.hpp>
 #include <engine/core/Version.hpp>
 
@@ -142,6 +143,24 @@ namespace engine::core {
 			}
 			out += "```\n";
 		}
+
+		bool
+		WriteReportText(const std::filesystem::path &path, const std::string &text, std::string &failure) {
+			std::error_code error;
+			if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), error);
+			if (error) {
+				failure = "cannot make " + path.parent_path().string() + ": " + error.message();
+				return false;
+			}
+			std::ofstream out(path, std::ios::binary | std::ios::trunc);
+			out << text;
+			out.close();
+			if (!out) {
+				failure = "cannot write " + path.string();
+				return false;
+			}
+			return true;
+		}
 	}
 
 	std::string FormatFrameReport(const FrameReport &report) {
@@ -173,25 +192,30 @@ namespace engine::core {
 			if (report.Counters != nullptr) AppendRows(out, "Counters", report.Counters->Read(statistic));
 			if (report.Heap != nullptr) AppendHeap(out, report.Heap->Read(statistic), report.Heap->Samples());
 		}
+		if (report.Deltas != nullptr) {
+			Append(out, "\n## Updates\n\nCounted since collection began, over every %s.\n\n", unit.c_str());
+			out += FormatDeltaReport(*report.Deltas, report.Unit);
+		}
 		return out;
 	}
 
 	bool
 	WriteFrameReport(const std::filesystem::path &path, const FrameReport &report, std::string &failure) {
-		std::error_code error;
-		if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), error);
-		if (error) {
-			failure = "cannot make " + path.parent_path().string() + ": " + error.message();
-			return false;
-		}
-		std::ofstream out(path, std::ios::binary | std::ios::trunc);
-		out << FormatFrameReport(report);
-		out.close();
-		if (!out) {
-			failure = "cannot write " + path.string();
-			return false;
-		}
-		return true;
+		return WriteReportText(path, FormatFrameReport(report), failure);
+	}
+
+	bool WriteDeltaReport(
+		const std::filesystem::path &path,
+		const DeltaSample &sample,
+		std::string_view program,
+		std::string_view unit,
+		std::string &failure
+	) {
+		if (path.extension() == ".json") return WriteReportText(path, FormatDeltaJson(sample, unit), failure);
+		std::string out;
+		Append(out, "# %s update report\n\n", std::string(program).c_str());
+		Append(out, "Version %s. ", std::string(Version()).c_str());
+		return WriteReportText(path, out + FormatDeltaReport(sample, unit), failure);
 	}
 
 	std::filesystem::path NextFrameReportPath(

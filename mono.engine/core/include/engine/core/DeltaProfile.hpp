@@ -200,6 +200,23 @@ namespace engine::core {
 	// Arranges a sample as a tree, siblings by name.
 	std::vector<DeltaNode> BuildDeltaTree(const DeltaSample &sample);
 
+	// One place with what the profiler makes of it.
+	struct DeltaRank {
+		// Points into the sample that was ranked.
+		const DeltaSource *Source = nullptr;
+		DeltaVerdict Verdict = DeltaVerdict::None;
+	};
+
+	// Every place of a sample in the order to read them: the suspects first, by how much
+	// they did for nothing in a frame, and then the rest by how much they did.
+	std::vector<DeltaRank> RankDeltas(const DeltaSample &sample);
+
+	// The sample as JSON, its places in the order of `RankDeltas`. A place that does not
+	// count rows has null for `visited` and `changed`.
+	//
+	// @param unit What one frame is: `frame`, or `tick` for a server.
+	std::string FormatDeltaJson(const DeltaSample &sample, std::string_view unit = "frame");
+
 	// The sample as Markdown: the suspects, worst first, and then the whole tree
 	// with its figures per frame.
 	//

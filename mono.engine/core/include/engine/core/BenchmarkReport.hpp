@@ -8,6 +8,7 @@
 // the difference. Only times are collected a frame at a time.
 // @tier L0 · shared
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/GpuTraffic.hpp>
 #include <engine/core/HeapProfile.hpp>
@@ -52,6 +53,9 @@ namespace engine::core {
 		std::vector<HeapGrowth> Growth;
 		std::vector<Total> Counters;
 		GpuTrafficSample Traffic;
+		// What the update profiler holds, when it is on. A run reports the one it began
+		// with, see `BenchmarkSchedule::CountsUpdates`.
+		DeltaSample Updates;
 
 		// Reads the process as it is now. The heap totals are read on the side of
 		// the measured time, so what this allocates is not in the result.
@@ -107,6 +111,12 @@ namespace engine::core {
 		//            start of the run.
 		// @param ready Whether the other program is there. True without one.
 		Phase Advance(double now, bool ready);
+		// Whether the update profiler should run now: in the second half of the warm-up.
+		// It costs about a microsecond for each system that runs, which would show in the
+		// times of the measured part and in no older build.
+		bool CountsUpdates() const {
+			return State == Phase::Warming && Now - ReadyAt >= Warmup / 2.0;
+		}
 		// Seconds measured up to the last `Advance`, zero before measuring.
 		double Measured() const {
 			return Now - MeasuredFrom;
@@ -125,7 +135,7 @@ namespace engine::core {
 	  public:
 		// Room for a minute at 240 frames a second. A longer run grows it.
 		static constexpr size_t EXPECTED_FRAMES = 60 * 240;
-		// Labels and heap tags listed one by one, largest first.
+		// Labels, heap tags and update places listed one by one, largest first.
 		static constexpr size_t LISTED = 16;
 
 		// Makes the room for the times, so that keeping them does not show as the

@@ -104,6 +104,10 @@ namespace engine::core {
 		GpuTraffic::Read(state.Traffic);
 		// The history is for a panel; the sources hold the totals.
 		state.Traffic.Frames.clear();
+		if (DeltaProfile::IsEnabled()) {
+			DeltaProfile::Read(state.Updates);
+			state.Updates.Frames.clear();
+		}
 		if (beginning) state.Heap = HeapProfile::Totals();
 		return state;
 	}
@@ -333,6 +337,25 @@ namespace engine::core {
 								<< ", \"active_frames\": " << sources[index].ActiveFrames << ", ";
 					WriteTraffic(output, sources[index].Moved);
 					output << '}';
+				}
+			}
+			{
+				// From before the measured time, so it says what the program does over and
+				// over and nothing about this minute's times.
+				report.Key("update_frames") << Initial.Updates.ClosedFrames;
+				Block list(report.Key("updates"), '[', ']');
+				const std::vector<DeltaRank> ranks = RankDeltas(Initial.Updates);
+				for (size_t index = 0; index < std::min(ranks.size(), LISTED); index++) {
+					const DeltaSource &source = *ranks[index].Source;
+					list.Next() << "{\"name\": " << Quoted(source.Name)
+								<< ", \"verdict\": " << Quoted(GetDeltaVerdictName(ranks[index].Verdict))
+								<< ", \"hits\": " << source.Total.Hits;
+					// A place that does not count its rows has none here.
+					if (source.HasRows)
+						output << ", \"visited\": " << source.Total.Visited
+							   << ", \"changed\": " << source.Total.Changed;
+					output << ", \"active_frames\": " << source.ActiveFrames
+						   << ", \"changed_frames\": " << source.ChangedFrames << '}';
 				}
 			}
 			writeTags(report.Key("heap_live"), [](const Tag &tag) { return tag.Now->LiveBytes; });

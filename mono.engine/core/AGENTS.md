@@ -82,6 +82,10 @@ shares no code with this.
   for the client, Studio and the server, and `FrameReport` writes the Markdown of
   all four. It picks figures by rank, so each is one a frame really had. The graph
   fills its own only between `SetRecentKept` calls, because it copies every frame.
+- **A program switches `DeltaProfile` in one place**, from everything there that reads it:
+  overlay, panel, report, benchmark and control tool. A reader that switches it by itself
+  takes it from the others. That same place closes the frame, once for each one drawn or
+  each tick.
 - Depth still moves past `MAXIMUM_DEPTH`. Skip that and every later sibling is
   recorded too deep.
 - Every tracked span gets a slot every frame, with zero when it did not run, or one

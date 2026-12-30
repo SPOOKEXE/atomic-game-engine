@@ -241,6 +241,50 @@ TEST_CASE("dots make a tree that adds places up", "[deltaprofile]") {
 		CHECK((nodes[index].Parent == DeltaNode::NO_PARENT || nodes[index].Parent < index));
 }
 
+TEST_CASE("a sample is ranked by what was done for nothing, and written as JSON", "[deltaprofile]") {
+	const auto place = [](std::string_view name, DeltaCount total, uint64_t changedFrames, bool rows) {
+		DeltaSource source;
+		source.Name = name;
+		source.Total = total;
+		source.ActiveFrames = 100;
+		source.ChangedFrames = changedFrames;
+		source.HasRows = rows;
+		return source;
+	};
+	DeltaSample sample;
+	sample.ClosedFrames = 100;
+	sample.Sources = {
+		place("a.busy", {100, 90000, 90000}, 100, true),
+		place("b.quoted \"one\"", {100, 0, 0}, 0, false),
+		place("c.scan", {100, 10000, 100}, 100, true),
+		place("d.calm", {100, 100, 100}, 100, true),
+	};
+	std::vector<std::string_view> order;
+	for (const DeltaRank &rank : RankDeltas(sample))
+		order.push_back(rank.Source->Name);
+	// The largest of all does nothing in vain, so both suspects come before it.
+	CHECK(order == std::vector<std::string_view>{"c.scan", "b.quoted \"one\"", "a.busy", "d.calm"});
+
+	CHECK(
+		FormatDeltaJson(sample, "tick") ==
+		"{\"schema\": 1, \"unit\": \"tick\", \"closed_frames\": 100, \"sources\": [\n"
+		"  {\"name\": \"c.scan\", \"verdict\": \"scan\", \"hits\": 100, \"visited\": 10000, \"changed\": "
+		"100, "
+		"\"active_frames\": 100, \"changed_frames\": 100},\n"
+		"  {\"name\": \"b.quoted \\\"one\\\"\", \"verdict\": \"always\", \"hits\": 100, \"visited\": null, "
+		"\"changed\": null, \"active_frames\": 100, \"changed_frames\": 0},\n"
+		"  {\"name\": \"a.busy\", \"verdict\": \"none\", \"hits\": 100, \"visited\": 90000, \"changed\": "
+		"90000, "
+		"\"active_frames\": 100, \"changed_frames\": 100},\n"
+		"  {\"name\": \"d.calm\", \"verdict\": \"none\", \"hits\": 100, \"visited\": 100, \"changed\": 100, "
+		"\"active_frames\": 100, \"changed_frames\": 100}\n]}\n"
+	);
+	CHECK(
+		FormatDeltaJson({}) ==
+		"{\"schema\": 1, \"unit\": \"frame\", \"closed_frames\": 0, \"sources\": [\n]}\n"
+	);
+}
+
 TEST_CASE("names past the table share one row", "[deltaprofile]") {
 	const Counting counting;
 	const size_t names = DeltaProfile::MAXIMUM_SOURCES + 20;

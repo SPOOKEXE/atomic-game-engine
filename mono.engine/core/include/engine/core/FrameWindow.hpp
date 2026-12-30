@@ -29,6 +29,7 @@
 #include <vector>
 
 namespace engine::core {
+	struct DeltaSample;
 
 	// Which of the retained frames' figures a reading shows.
 	enum class FrameStatistic : uint8_t {
@@ -276,6 +277,9 @@ namespace engine::core {
 		const FrameRowWindow *Systems = nullptr;
 		const FrameRowWindow *Counters = nullptr;
 		const HeapWindow *Heap = nullptr;
+		// What the update profiler counted since it was switched on. It has one section
+		// of its own, because its figures are not those of the ten frames.
+		const DeltaSample *Deltas = nullptr;
 	};
 
 	// The report as Markdown: one section for each statistic, and in each the
@@ -286,6 +290,20 @@ namespace engine::core {
 	//
 	// @param failure Why not, when it returns false.
 	bool WriteFrameReport(const std::filesystem::path &path, const FrameReport &report, std::string &failure);
+
+	// Writes the update profiler's sample to a file of its own, making the folder when
+	// it is not there: as JSON when the path ends in `.json`, otherwise as Markdown.
+	//
+	// @param program The program it is about, such as `client`.
+	// @param unit What one frame of it is: `frame`, or `tick` for a server.
+	// @param failure Why not, when it returns false.
+	bool WriteDeltaReport(
+		const std::filesystem::path &path,
+		const DeltaSample &sample,
+		std::string_view program,
+		std::string_view unit,
+		std::string &failure
+	);
 
 	// A name for a new report in `directory`, by local time, that no file has yet.
 	std::filesystem::path NextFrameReportPath(

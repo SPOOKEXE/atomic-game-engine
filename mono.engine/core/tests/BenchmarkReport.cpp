@@ -11,6 +11,7 @@
 #include <sstream>
 
 TEST_SUITE_ID("engine.core.benchmarkreport")
+TEST_DEPENDS("engine.core.deltaprofile")
 TEST_DEPENDS("engine.core.framegraph")
 TEST_DEPENDS("engine.core.gputraffic")
 TEST_DEPENDS("engine.core.heapprofile")
@@ -107,6 +108,17 @@ TEST_CASE("a benchmark reports only what happened inside its time", "[benchmarkr
 	initial.Counters = {{"net.sent", 7}, {"still", 3}};
 	initial.Traffic.Sources = {Label("loading", 9000, 4, 4), Label("rows", 100, 1, 1)};
 
+	initial.Updates.ClosedFrames = 100;
+	for (size_t place = 0; place < 40; place++)
+		initial.Updates.Sources.push_back(
+			{.Name = place == 30 ? "render.scan" : "render.busy",
+			 .Shown = {},
+			 .Total = {100, place == 30 ? 100u : 1000u, place == 30 ? 0u : 1000u},
+			 .ActiveFrames = 100,
+			 .ChangedFrames = place == 30 ? 0u : 100u,
+			 .HasRows = true}
+		);
+
 	BenchmarkState final;
 	final.Heap = {.LiveBytes = 80, .LiveBlocks = 2, .TotalBytes = 700, .TotalBlocks = 14, .PeakBytes = 300};
 	final.Tags = {{"root", 60, 410, 9}, {"root;textures", 15, 200, 4}, {"root;new \"one\"", 5, 90, 1}};
@@ -146,6 +158,18 @@ TEST_CASE("a benchmark reports only what happened inside its time", "[benchmarkr
 	CHECK(report.find("\"late\"") < report.find("\"rows\""));
 	CHECK(Number(report, "traffic", "active_frames") == 1);
 
+	// The updates are those of the warm-up, the one for nothing first and the rest cut off.
+	CHECK(Number(report, "update_frames", "update_frames") == 100);
+	const size_t updates = report.find("\"updates\": [");
+	const size_t listed = report.find(']', updates);
+	CHECK(report.find("\"render.scan\", \"verdict\": \"unchanged\"", updates) < report.find("render.busy"));
+	CHECK(Number(report, "updates", "visited") == 100);
+	CHECK(Number(report, "updates", "changed_frames") == 0);
+	size_t rows = 0;
+	for (size_t at = updates; (at = report.find("{\"name\"", at)) < listed; at++)
+		rows++;
+	CHECK(rows == BenchmarkReport::LISTED);
+
 	CHECK(Number(report, "heap_live", "live_bytes") == 60);
 	CHECK(Number(report, "heap_churn", "allocated_bytes") == 100);
 	CHECK(report.find("root;new \\\"one\\\"") != std::string::npos);
@@ -157,6 +181,11 @@ TEST_CASE("a benchmark reports only what happened inside its time", "[benchmarkr
 
 TEST_CASE("a benchmark reads the instruments of this process", "[benchmarkreport]") {
 	GpuTraffic::SetEnabled(true);
+	DeltaProfile::SetEnabled(true);
+	DeltaProfile::EndFrame();
+	CHECK(BenchmarkState::Read(true).Updates.ClosedFrames == 1);
+	DeltaProfile::SetEnabled(false);
+	CHECK(BenchmarkState::Read(true).Updates.ClosedFrames == 0);
 	Metrics::Count("benchmarkreport.test", 5);
 	BenchmarkReport benchmark;
 	benchmark.Begin(BenchmarkState::Read(true));
@@ -217,9 +246,15 @@ TEST_CASE("a benchmark is measured a fixed time after the other program came", "
 	using Phase = BenchmarkSchedule::Phase;
 	BenchmarkSchedule alone(10);
 	CHECK(alone.Advance(2, true) == Phase::Warming);
+	// The update profiler runs in the second half of the warm-up and never while measuring.
+	CHECK_FALSE(alone.CountsUpdates());
+	CHECK(alone.Advance(6.9, true) == Phase::Warming);
+	CHECK_FALSE(alone.CountsUpdates());
 	CHECK(alone.Advance(11, true) == Phase::Warming);
+	CHECK(alone.CountsUpdates());
 	CHECK(alone.Measured() == 0);
 	CHECK(alone.Advance(12.5, true) == Phase::Measuring);
+	CHECK_FALSE(alone.CountsUpdates());
 	CHECK(alone.Measured() == 0);
 	CHECK(alone.Advance(20, true) == Phase::Measuring);
 	CHECK(alone.Measured() == 7.5);

@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/FrameWindow.hpp>
 #include <engine/testing/Suite.hpp>
@@ -440,7 +441,7 @@ TEST_CASE("The report has a section for every statistic", "[core][framewindow]")
 		figures.Rows.push_back({.Node = 1, .Name = "world", .Depth = 1, .InclusiveBytes = 2048});
 		heap.Add(std::move(figures));
 	}
-	const FrameReport report{
+	FrameReport report{
 		.Program = "client",
 		.Frames = &frames,
 		.Gpu = &device,
@@ -448,6 +449,13 @@ TEST_CASE("The report has a section for every statistic", "[core][framewindow]")
 		.Counters = &counters,
 		.Heap = &heap,
 	};
+
+	DeltaSample deltas;
+	deltas.ClosedFrames = 60;
+	deltas.Sources = {
+		{.Name = "render.rows", .Shown = {}, .Total = {60, 60, 0}, .ActiveFrames = 60, .HasRows = true},
+	};
+	report.Deltas = &deltas;
 
 	const std::filesystem::path folder =
 		std::filesystem::temp_directory_path() / "engine-core-framewindow-test" / "made";
@@ -461,6 +469,17 @@ TEST_CASE("The report has a section for every statistic", "[core][framewindow]")
 	// A folder in the file's place cannot be written.
 	CHECK_FALSE(WriteFrameReport(folder, report, failure));
 	CHECK_FALSE(failure.empty());
+
+	// The same sample as a file of its own, in the form its name asks for.
+	const auto written = [&](const std::filesystem::path &file) {
+		REQUIRE(WriteDeltaReport(file, deltas, "server", "tick", failure));
+		std::ifstream in(file, std::ios::binary);
+		return std::string{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+	};
+	CHECK(written(folder / "updates.json") == FormatDeltaJson(deltas, "tick"));
+	const std::string markdown = written(folder / "deeper" / "updates.md");
+	CHECK(markdown.starts_with("# server update report\n"));
+	CHECK(markdown.ends_with(FormatDeltaReport(deltas, "tick")));
 
 	std::ifstream in(path, std::ios::binary);
 	const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
@@ -496,8 +515,15 @@ TEST_CASE("The report has a section for every statistic", "[core][framewindow]")
 		CHECK(section.find(totals[index]) != std::string::npos);
 		CHECK(section.find(live[index]) != std::string::npos);
 	}
-	CHECK(
-		FormatFrameReport({.Program = "server", .Unit = "tick", .Frames = &frames}).find("### Heap") ==
-		std::string::npos
-	);
+	// What was updated is there once, after the statistics.
+	const size_t updates = text.find("\n## Updates\n");
+	REQUIRE(updates != std::string::npos);
+	CHECK(updates > text.find("\n## max\n"));
+	CHECK(text.find("render.rows") > updates);
+	CHECK(text.find("unchanged ", updates) != std::string::npos);
+	CHECK(text.find("\n## Updates\n", updates + 1) == std::string::npos);
+
+	const std::string bare = FormatFrameReport({.Program = "server", .Unit = "tick", .Frames = &frames});
+	CHECK(bare.find("### Heap") == std::string::npos);
+	CHECK(bare.find("## Updates") == std::string::npos);
 }

@@ -420,6 +420,59 @@ namespace engine::core {
 		return nodes;
 	}
 
+	std::vector<DeltaRank> RankDeltas(const DeltaSample &sample) {
+		std::vector<DeltaRank> ranks;
+		ranks.reserve(sample.Sources.size());
+		for (const DeltaSource &source : sample.Sources)
+			ranks.push_back({&source, JudgeDelta(source, sample.ClosedFrames)});
+		// A call counts as a row, so that places without rows have a rank as well.
+		const auto weight = [](const DeltaRank &rank) {
+			const DeltaCount &total = rank.Source->Total;
+			const uint64_t useful =
+				rank.Verdict == DeltaVerdict::None ? 0 : std::min(total.Changed, total.Visited);
+			return total.Hits + total.Visited - useful;
+		};
+		std::stable_sort(
+			ranks.begin(), ranks.end(), [&weight](const DeltaRank &left, const DeltaRank &right) {
+				const bool suspect = left.Verdict != DeltaVerdict::None;
+				if (suspect != (right.Verdict != DeltaVerdict::None)) return suspect;
+				return weight(left) > weight(right);
+			}
+		);
+		return ranks;
+	}
+
+	std::string FormatDeltaJson(const DeltaSample &sample, std::string_view unit) {
+		// System names come from scripts too, so a name can hold anything.
+		const auto quoted = [](std::string_view text) {
+			std::string out = "\"";
+			for (const char character : text) {
+				if (character == '"' || character == '\\') out += '\\';
+				out += static_cast<unsigned char>(character) < 0x20 ? ' ' : character;
+			}
+			return out += '"';
+		};
+		std::string out = "{\"schema\": 1, \"unit\": " + quoted(unit) +
+						  ", \"closed_frames\": " + std::to_string(sample.ClosedFrames) + ", \"sources\": [";
+		std::string_view before = "\n";
+		for (const DeltaRank &rank : RankDeltas(sample)) {
+			const DeltaSource &source = *rank.Source;
+			const auto rows = [&source](uint64_t count) {
+				return source.HasRows ? std::to_string(count) : std::string("null");
+			};
+			out += before;
+			out += "  {\"name\": " + quoted(source.Name) +
+				   ", \"verdict\": " + quoted(GetDeltaVerdictName(rank.Verdict)) +
+				   ", \"hits\": " + std::to_string(source.Total.Hits) +
+				   ", \"visited\": " + rows(source.Total.Visited) +
+				   ", \"changed\": " + rows(source.Total.Changed) +
+				   ", \"active_frames\": " + std::to_string(source.ActiveFrames) +
+				   ", \"changed_frames\": " + std::to_string(source.ChangedFrames) + '}';
+			before = ",\n";
+		}
+		return out += "\n]}\n";
+	}
+
 	std::string FormatDeltaReport(const DeltaSample &sample, std::string_view unit) {
 		std::string out;
 		const auto append = [&out](const char *format, auto... values) {
@@ -435,23 +488,8 @@ namespace engine::core {
 			one.c_str()
 		);
 
-		struct Suspect {
-			const DeltaSource *Source;
-			DeltaVerdict Verdict;
-			// Rows looked at for nothing, and calls where no rows are known.
-			double Waste;
-		};
-		std::vector<Suspect> suspects;
-		for (const DeltaSource &source : sample.Sources) {
-			const DeltaVerdict verdict = JudgeDelta(source, sample.ClosedFrames);
-			if (verdict == DeltaVerdict::None) continue;
-			const uint64_t kept = std::min(source.Total.Changed, source.Total.Visited);
-			const uint64_t waste = source.HasRows ? source.Total.Visited - kept : 0;
-			suspects.push_back({&source, verdict, PerFrame(waste + source.Total.Hits, sample.ClosedFrames)});
-		}
-		std::stable_sort(suspects.begin(), suspects.end(), [](const Suspect &left, const Suspect &right) {
-			return left.Waste > right.Waste;
-		});
+		std::vector<DeltaRank> suspects = RankDeltas(sample);
+		std::erase_if(suspects, [](const DeltaRank &rank) { return rank.Verdict == DeltaVerdict::None; });
 		const auto figures = [&](const DeltaCount &total, bool hasRows) {
 			append("%10.1f", PerFrame(total.Hits, sample.ClosedFrames));
 			if (hasRows)
@@ -469,7 +507,7 @@ namespace engine::core {
 			out += "\n### Suspects\n\n";
 			for (size_t index = 1; index < static_cast<size_t>(DeltaVerdict::Count); index++) {
 				const auto verdict = static_cast<DeltaVerdict>(index);
-				if (std::none_of(suspects.begin(), suspects.end(), [verdict](const Suspect &suspect) {
+				if (std::none_of(suspects.begin(), suspects.end(), [verdict](const DeltaRank &suspect) {
 						return suspect.Verdict == verdict;
 					}))
 					continue;
@@ -484,7 +522,7 @@ namespace engine::core {
 				"new",
 				one.c_str()
 			);
-			for (const Suspect &suspect : suspects) {
+			for (const DeltaRank &suspect : suspects) {
 				append("%-10s ", std::string(GetDeltaVerdictName(suspect.Verdict)).c_str());
 				figures(suspect.Source->Total, suspect.Source->HasRows);
 				out += "  " + std::string(suspect.Source->Name) + '\n';
