@@ -1,7 +1,6 @@
 # Procedural planets plan
 
-**Status: being built since 2026-12-30, in v0.28.** P1 to P9 and P11 are done, but for the Studio panel of P4, the look of rivers near by and the misses in the
-next paragraph. P10 is in part. Most of P12 is not begun. The `Planet` demo flies from space to the ground on F, and every slice is looked at on that flight. Branch: new.
+**Status: being built since 2026-12-30, in v0.28.** P1 to P9 and P11 are done, but for the look of rivers near by and the misses in the next paragraph. P10 is in part. Most of P12 is not begun. The `Planet` demo flies from space to the ground on F, and every slice is looked at on that flight. Branch: new.
 Checked against `7dfc03ad5` on 2026-12-30.
 
 Missed so far, for the rounds of optimisation in P12 `[M]`: a height on a map's mountain costs 1.1 µs (goal 1), the first view of one took
