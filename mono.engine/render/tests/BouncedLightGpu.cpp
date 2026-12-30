@@ -3,6 +3,7 @@
 
 #include "raytrace/Truth.hpp"
 
+#include <engine/assets/Builtin.hpp>
 #include <engine/render/raytrace/ProbeBake.hpp>
 #include <engine/render/raytrace/ProbePicture.hpp>
 #include <engine/scene/environment/BouncedLight.hpp>
@@ -118,7 +119,6 @@ namespace {
 
 		Chamber() : Stage(EXTENT, EXTENT) {
 			Use(Raster());
-			View.ContentOwner = core::Name("chamber");
 			View.Lighting.Direction = core::Vector3{0, -0.55f, -0.83f};
 			View.Lighting.Direct = {4, 4, 4};
 			View.Lighting.Ambient = {0.4f, 0.45f, 0.5f};
@@ -151,8 +151,7 @@ namespace {
 				++calls;
 			INFO(calls << " calls for " << bake.Probes() << " probes, " << bake.Buried() << " buried");
 			REQUIRE(bake.Phase() == ProbeBakePhase::Done);
-			// As a client keeps what it was sent: by the world it came for.
-			REQUIRE(Fixture.Render.AddTexture(core::Name(name), bake.Picture(), View.ContentOwner));
+			REQUIRE(Fixture.Render.AddTexture(core::Name(name), bake.Picture()));
 			return bake.Picture();
 		}
 
@@ -213,7 +212,7 @@ TEST_CASE("probes in even light keep that light", "[render][gpu][bounced][probes
 TEST_CASE("probes light a room by what is behind the eye", "[render][gpu][bounced][probes]") {
 	Chamber room;
 	const HdrImage flat = room.Shot("room-flat");
-	(void)room.Bake("room-light");
+	const assets::TextureData light = room.Bake("room-light");
 	room.Place("room-light");
 	const HdrImage baked = room.Shot("room-probes");
 	room.View.Lighting.BouncedLight = BouncedLightQuality::Full;
@@ -244,6 +243,23 @@ TEST_CASE("probes light a room by what is behind the eye", "[render][gpu][bounce
 		CHECK(seen.g > wanted.g * 0.6f);
 		CHECK(seen.g < wanted.g * 1.5f);
 	}
+	// A client keeps what it was sent by the world it came for, and finds it there.
+	room.Rows.clear();
+	scene::DrawInstance &block = room.Add({0, 0, -1}, glm::quat(1, 0, 0, 0), {1, 1}, {0.8f, 0.8f, 0.8f});
+	block.Mesh = core::Name(assets::BuiltinName(assets::BuiltinMesh::Cube));
+	block.Texture = {};
+	room.View.CameraFrame = core::CFrame({0, 0, 1});
+	room.View.Lighting.Direct = {0, 0, 0};
+	room.View.ContentOwner = core::Name("chamber");
+	const auto face = [&](const char *name) {
+		return Mean(room.Shot(name), EXTENT / 2 - 8, EXTENT / 2 - 8, EXTENT / 2 + 8, EXTENT / 2 + 8);
+	};
+	const glm::vec3 before = face("sent-before");
+	REQUIRE(room.Fixture.Render.AddTexture(core::Name("room-light"), light, room.View.ContentOwner));
+	const glm::vec3 after = face("sent-after");
+	CAPTURE(before.r, before.b, after.r, after.b);
+	CHECK(before.b > before.r * 1.1f);
+	CHECK(after.r > after.b * 1.1f);
 }
 
 TEST_CASE("the day outside does not shine through a wall of a dark room", "[render][gpu][bounced][probes]") {
