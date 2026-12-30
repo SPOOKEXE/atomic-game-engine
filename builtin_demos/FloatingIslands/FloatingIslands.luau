@@ -120,7 +120,7 @@ local PLACES = {
 	at("clod", 84, 137, -73, 0, 1.3, -8),
 	at("shelf", 94, 129, -27, 60, 1),
 	at("great", 141, 182, -131, 200, 1, -5),
-	at("shelf", 75, 150, 20, 300, 1),
+	at("shelf", 75, 145, 20, 300, 1),
 	at("shelf", 178, 138, -30, 70, 1.1, 6),
 	at("clod", -30, 108, 62, 80, 1),
 	-- The crags in the west.
@@ -148,7 +148,7 @@ local function rope(from: number, to: number, sag: number, thick: number, ivy: n
 	return made
 end
 isles.Dress(IslandVines.Hang(isles.Folder, {
-	rope(1, 10, 0.07, 0.8, 0.1, 1.5, true),
+	rope(1, 10, 0.05, 0.8, 0.1, 1.5, true),
 	rope(2, 3, 0.16, 0.4, 0.2),
 	rope(1, 5, 0.14, 0.6, 0.4, 3, true),
 	rope(8, 11, 0.12, 0.5, 0.2, 2, true),
@@ -194,7 +194,12 @@ local function breathe()
 	WildSky.Set({ Sun = 1, Open = 0, Warm = 0 })
 	WildSky.Set(air.Sky)
 	IslandMist.Set({ Top = LEVEL + (if risen then 100 else 64) })
-	IslandMist.Set(air.Mist)
+	-- Water has the colour of the haze and less of it.
+	local haze = IslandMist.Set(air.Mist)
+	local grey = (haze.R + haze.G + haze.B) / 3
+	local white = haze:Lerp(Color3.new(grey, grey, grey), 0.6)
+	local bright = 1.25 * air.Mist.Bright
+	IslandFalls.Light(Color3.new(white.R * bright, white.G * bright, white.B * bright), Color3.new(white.R * 0.56, white.G * 0.58, white.B * 0.6))
 	-- Mist all round sends light to the shaded side of a rock too.
 	local out, under = Lighting.OutdoorAmbient, Lighting.Ambient
 	Lighting.OutdoorAmbient = Color3.new(out.R * FILL, out.G * FILL, out.B * FILL)

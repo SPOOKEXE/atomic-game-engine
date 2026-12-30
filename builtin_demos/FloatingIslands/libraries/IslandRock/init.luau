@@ -220,7 +220,7 @@ local function species(field: FoliageField)
 		made.Parent = field
 	end
 	for way = 1, WAYS do
-		kind(`Mat{way}`, { Weave.Mat(way, 110, 0.105), Weave.Mat(way + 10, 34, 0.2, 1.2), Weave.Mat(way + 20, 7, 0.5, 1.2) }, { 26, 80 }, { Translucency = 0.6, CullDistance = 1200, ImpostorDistance = -1 })
+		kind(`Mat{way}`, { Weave.Mat(way, 110, 0.105), Weave.Mat(way + 10, 34, 0.2, 1.2), Weave.Mat(way + 20, 7, 0.5, 1.2) }, { 26, 80 }, { Translucency = 0.95, CullDistance = 1200, ImpostorDistance = -1 })
 		for index, drop in HANGS do
 			kind(`Hang{index}{way}`, {
 				Weave.Strand(way + index * 10, drop, 6, 0.1, 0.15),

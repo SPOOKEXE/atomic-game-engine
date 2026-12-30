@@ -110,6 +110,7 @@ vec4 Thick(vec3 at, float time, float near, float away) {
 			// Round heaps with sharp folds between them.
 			float fold = abs(Solid(p / 47.0) * 2.0 - 1.0) * 0.62;
 			if (near > 0.0) fold += near * (abs(Solid(p / 17.0 + 5.0) * 2.0 - 1.0) * 0.36 + abs(Solid(p / 6.5 + 9.0) * 2.0 - 1.0) * 0.18);
+			if (away < 130.0) fold += (1.0 - smoothstep(50.0, 130.0, away)) * abs(Solid(p / 2.6 + 13.0) * 2.0 - 1.0) * 0.12;
 			bulge = smoothstep(0.12, 0.62, fold / (1.0 + 0.5 * near));
 			float body = under / 10.0 + fold * 2.3 - 0.8;
 			// It hangs over the valley and does not lie on its floor.
@@ -276,7 +277,9 @@ end
 local now = { Top = 190, Cover = 0.55, Wisps = 0.5, Bright = 1, Streaks = 0.7 }
 
 -- Sets what is given and keeps the rest.
-function IslandMist.Set(mist: Mist)
+--
+-- @return The colour of the haze, linear, as the passes take it.
+function IslandMist.Set(mist: Mist): Color3
 	for name, value in mist :: any do
 		(now :: any)[name] = value
 	end
@@ -298,6 +301,7 @@ function IslandMist.Set(mist: Mist)
 	for _, each in { field, over } do
 		each:SetMaterialParameter("air", Rect.new(rim.R * 0.82 * now.Bright, rim.G * 0.86 * now.Bright, rim.B * 0.92 * now.Bright, now.Wisps))
 	end
+	return rim
 end
 
 return IslandMist

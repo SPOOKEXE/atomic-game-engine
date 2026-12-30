@@ -70,7 +70,9 @@ local function wound(rope: Rope, seed: number, parent: Instance, material: Mater
 			local open = 1 + 1.6 * (math.max(0, 1 - metres / 4) ^ 2 + math.max(0, 1 - (whole - metres) / 4) ^ 2)
 			local out = stem.Out * open * (0.85 + 0.25 * math.sin(metres * 0.7 + stem.Wave))
 			local slack = stem.Slack * (0.5 - 0.5 * math.cos(metres / 13 * 2 * math.pi + stem.Wave)) * math.min(metres / 6, (whole - metres) / 6, 1)
-			return here + aside * math.cos(angle) * out + up * math.sin(angle) * out - Vector3.new(0, slack, 0)
+			-- And bend down into it.
+			local dives = 1.6 * (math.max(0, 1 - metres / 2) ^ 2 + math.max(0, 1 - (whole - metres) / 2) ^ 2)
+			return here + aside * math.cos(angle) * out + up * math.sin(angle) * out - Vector3.new(0, slack + dives, 0)
 		end
 		for ring = 0, rings do
 			local t = from + (to - from) * ring / rings

@@ -136,7 +136,7 @@ end
 assert(ends >= 8 and ends % 2 == 0, `{ends} ends`)
 )");
 	// No mesh is read here, so an island is the box around it: the pool lies in the first one, its brook only
-	// falls, and three sheets of water go over an edge.
+	// falls, and three falls go over an edge.
 	suite.Does(R"(
 local pool, brook, great = isles.Pool, isles.Brook, island(1)
 local at, half = great.CFrame:PointToObjectSpace(pool.Position), great.Size / 2
@@ -152,9 +152,9 @@ local last = great.CFrame:PointToObjectSpace(way[#way].Position)
 assert(math.abs(last.X) < half.X + 1 and math.abs(last.Z) < half.Z + 1, `the brook leaves the island at {last}`)
 local falls = 0
 for _, part in isles:GetChildren() do
-	if string.find(part.Name, '^Fall ') then falls += 1 end
+	if part.Name == 'Fall mist' then falls += 1 end
 end
-assert(falls >= 3, `{falls} sheets of water`)
+assert(falls == 3 and Lighting:FindFirstChild('IslandStream') ~= nil, `{falls} falls`)
 )");
 	// Every air is another, the cloud rises on demand, and nonsense changes nothing.
 	suite.Does(R"(

@@ -4,7 +4,8 @@
 --
 --   IslandFalls.Pour(folder, home)                     -- pool, run and fall, in the frame of the island "great"
 --   IslandFalls.Veil(folder, rim, out, 40, 0.6)        -- only what is left of a fall seen from afar
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
+--   IslandFalls.Light(bright, shade)                   -- draws them, again after every change of the air
+local Lighting = game:GetService("Lighting")
 
 local IslandFalls = {}
 
@@ -20,7 +21,7 @@ local function water(name: string, shape: Enum.WaterShape): WaterBody
 	body.Shape = shape
 	-- Clear water over dark stone, as in the falls of `WildForest`.
 	body.Absorption = Color3.new(0.46, 0.125, 0.085)
-	body.Color = Color3.fromRGB(12, 62, 74)
+	body.Color = Color3.fromRGB(22, 44, 44)
 	body.Turbidity = 0.07
 	body.ShoreFoamDepth = 0.05
 	body.Caustics = 0.8
@@ -56,105 +57,126 @@ local function source(name: string, frame: CFrame, size: Vector3, parent: Instan
 	return emitter
 end
 
--- Water in the air: strands that hang together at the rim, part on their way and are gone at the foot. V is seconds since
--- it left the rim, so a strand gets longer as it gets faster. U goes across.
-local SHEET = [[
-#include "engine/look"
-#pragma parameter float lasts = 6   // seconds until nothing is left
-#pragma parameter float full = 1
-void Surface(SurfaceInput i, inout SurfaceOutput o) {
-	float across = i.MeshUV.x, since = i.MeshUV.y, gone = clamp(since / lasts, 0.0, 1.0);
-	float run = since - i.Time, sheet = i.Tint.r * 37.0;
-	// It sways, more the further it has come.
-	across += (LookNoise(vec3(since * 0.8, run * 0.5, sheet)) - 0.5) * 0.35 * gone;
-	float strand = LookNoise(vec3(across * 9.0, run * 2.2, sheet)) * 0.5 + LookNoise(vec3(across * 24.0, run * 4.6, sheet + 5.0)) * 0.32 + LookNoise(vec3(across * 60.0, run * 9.0, sheet + 9.0)) * 0.18;
-	// Bursts that went over the rim together.
-	float burst = LookNoise(vec3(across * 3.0, run * 2.6, sheet + 20.0));
-	float body = smoothstep(mix(0.38, 0.50, sqrt(gone)), mix(0.62, 0.74, gone), strand * 0.68 + burst * 0.32);
-	float side = 1.0 - pow(abs(across * 2.0 - 1.0), 2.2);
-	float ragged = smoothstep(0.1, 0.9, side + (strand - 0.5) * 2.4) * smoothstep(0.02, 0.3, side);
-	o.Albedo = mix(vec3(0.42, 0.50, 0.56), vec3(0.95), smoothstep(0.3, 0.62, strand));
-	// Drops send light on in every direction, so it is as bright from each side.
-	o.Normal = normalize(vec3(0.0, 1.0, 0.0) + i.View * 0.7);
-	o.Roughness = 0.9;
-	o.Specular = 0.1;
-	float there = clamp(body * ragged * full * (1.0 - smoothstep(0.15, 0.95, gone)) * mix(0.52, 0.4, gone), 0.0, 1.0);
-	// Solid with holes, other ones in every frame, which the smoothing of the picture makes one veil of. So it has a
-	// depth, and the sky and the mist know that it hangs before them.
-	// Each pixel goes through all shares evenly from frame to frame, which leaves the least to smooth.
-	float lot = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + 0.61803399 * mod(floor(i.Time * 60.0), 512.0) + sheet);
-	if (there <= lot) discard;
-	o.Alpha = 1.0;
+-- Seconds a drop falls freely, and metres a second once the air holds it.
+local FREE, FASTEST = 1.3, 12.7
+
+-- Water in the air, a soft body along the way its drops take. Every pixel looks for where it passes nearest to that way,
+-- so there is no sheet with edges, and rock and leaves stand before it or behind it as they should. It is laid over the
+-- mist, for a surface that lets light through is lost under the passes of the sky.
+local STREAM = [[
+#pragma parameter vec4 bright = 1, 1, 1, 0
+#pragma parameter vec4 shade = 0.6, 0.65, 0.7, 0
+
+float Dot(vec2 p) {
+	p = fract(p * vec2(0.1031, 0.1147));
+	p += dot(p, p.yx + 33.33);
+	return fract((p.x + p.y) * p.x * 17.0);
+}
+float Noise(vec2 p) {
+	vec2 c = floor(p), f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(Dot(c), Dot(c + vec2(1, 0)), f.x), mix(Dot(c + vec2(0, 1)), Dot(c + vec2(1, 1)), f.x), f.y);
+}
+
+// How far out and how far down a drop is after so many seconds.
+vec2 Fallen(float since) {
+	float first = min(since, FREE), rest = since - first;
+	return vec2(1.9 * first + 0.45 * rest, 4.9 * first * first + FASTEST * rest);
+}
+
+// @param from Its place on the rim and the metres it falls.
+// @param way  Where it goes, level, and how much water it is.
+vec4 Stream(vec4 from, vec4 way, vec3 eye, vec3 ray, float ends, float time) {
+	if (from.w <= 0.0) return vec4(0.0);
+	float lasts = FREE + (from.w - 8.3) / FASTEST;
+	// The nearest place, first among some and then between the best and its neighbours.
+	float best = 1e9, since = 0.0, span = lasts / 14.0;
+	for (int k = 0; k <= 14; ++k) {
+		float s = span * float(k);
+		vec2 f = Fallen(s);
+		vec3 to = from.xyz + way.xyz * f.x - vec3(0.0, f.y, 0.0) - eye;
+		float off = length(to - ray * max(dot(to, ray), 0.0));
+		if (off < best) { best = off; since = s; }
+	}
+	if (best > 14.0) return vec4(0.0);
+	vec3 to = vec3(0.0);
+	for (int k = 0; k < 7; ++k) {
+		span *= 0.5;
+		float least = 1e9, chosen = since;
+		for (int side = -1; side <= 1; ++side) {
+			float s = clamp(since + span * float(side), 0.0, lasts);
+			vec2 f = Fallen(s);
+			vec3 at = from.xyz + way.xyz * f.x - vec3(0.0, f.y, 0.0) - eye;
+			float off = length(at - ray * max(dot(at, ray), 0.0));
+			if (off < least) { least = off; chosen = s; to = at; }
+		}
+		since = chosen;
+	}
+	float far = dot(to, ray), gone = since / lasts;
+	if (far < 0.3) return vec4(0.0);
+	vec3 off = ray * far - to;
+	// Metres to the side of the middle, as seen.
+	float aside = dot(off, normalize(cross(ray, vec3(0.0, 1.0, 0.0)) + vec3(1e-5)));
+	aside += (Noise(vec2(since * 0.9 - time * 0.35, way.w * 9.0)) - 0.5) * 3.2 * gone;
+	float wide = way.w * (0.46 + 2.7 * gone), run = since - time;
+	// Off its ends there is nothing.
+	float past = length(off - dot(off, vec3(0.0, 1.0, 0.0)) * vec3(0.0, 1.0, 0.0));
+	float body = exp(-1.5 * (aside * aside) / (wide * wide)) * (1.0 - smoothstep(0.15, 0.6, length(off) - past));
+	// Strands that came over the rim together. What is finer than a pixel is left out.
+	float pixel = far * 0.0011, salt = way.w * 40.0;
+	float strands = 0.5 + (Noise(vec2(aside * 2.2 / (0.6 + gone), run * 2.2 + salt)) - 0.5) * 0.9
+		+ (Noise(vec2(aside * 6.0 / (0.6 + gone) + 9.0, run * 5.0 + salt)) - 0.5) * 0.6 * (1.0 - smoothstep(0.05, 0.16, pixel))
+		+ (Noise(vec2(aside * 17.0 / (0.6 + gone) + 5.0, run * 9.0 + salt)) - 0.5) * 0.45 * (1.0 - smoothstep(0.02, 0.06, pixel));
+	float there = smoothstep(0.0, 1.0, body * 1.25 - 0.28 * (1.0 - body) + (strands - 0.5) * mix(0.9, 1.5, gone));
+	there *= mix(0.82, 0.5, smoothstep(0.0, 0.5, gone)) * (1.0 - smoothstep(0.35, 1.0, gone)) * smoothstep(0.0, 0.06, since + 0.02);
+	there *= smoothstep(-0.25, 0.35, ends - far) * exp(-far / 1100.0) * smoothstep(0.02, 0.2, body);
+	return vec4(mix(shade.rgb, bright.rgb, smoothstep(0.25, 0.75, strands + 0.25 * gone)), there);
+}
+
+vec4 Before(vec4 sum, vec4 next) {
+	return sum + vec4(next.rgb, 1.0) * next.a * (1.0 - sum.a);
+}
+
+vec4 Pass(PassInput i) {
+	vec3 eye = CameraPosition(), ray = CameraRay(i.UV);
+	float ends = IsSky(i.UV) ? 1e6 : i.Depth / max(dot(ray, CameraRay(vec2(0.5))), 0.2);
+	vec4 sum = vec4(0.0);
+//STREAMS
+	return vec4(sum.a > 0.0001 ? sum.rgb / sum.a : vec3(0.0), sum.a);
 }
 ]]
 
--- Metres a drop has fallen, and how far it went out, after so many seconds: free at first, and then as fast as the air
--- lets it.
-local FREE, FASTEST = 1.3, 12.7
-local function fallen(seconds: number): (number, number)
-	local first = math.min(seconds, FREE)
-	return 4.9 * first * first + FASTEST * (seconds - first), 1.9 * first + 0.45 * (seconds - first)
+-- One line of the program for each fall. They stand still, so their places are written into it.
+local streams = {} :: { string }
+local function drawn(): RenderPass
+	local found = Lighting:FindFirstChild("IslandStream")
+	if found ~= nil then
+		return found :: RenderPass
+	end
+	local source = STREAM
+	source = string.gsub(source, "//STREAMS", table.concat(streams, "\n"))
+	source = string.gsub(source, "FREE", string.format("%.2f", FREE))
+	source = string.gsub(source, "FASTEST", string.format("%.2f", FASTEST))
+	local shader = Instance.new("ShaderScript")
+	shader.Name = "IslandStreamShader"
+	shader.Source = source
+	shader.Parent = Lighting
+	local made = Instance.new("RenderPass")
+	made.Name = "IslandStream"
+	made.Shader = shader.Name
+	made.Stage = Enum.PassStage.Transparent
+	-- After the mist.
+	made.Order = 7
+	made.Parent = Lighting
+	return made
 end
 
-local function sheet(parent: Instance, from: Vector3, flat: Vector3, deep: number, full: number)
-	local lasts = FREE + (deep - 8.3) / FASTEST
-	local shader = ReplicatedStorage:FindFirstChild("IslandFall") :: ShaderScript?
-	if shader == nil then
-		local made = Instance.new("ShaderScript")
-		made.Name = "IslandFall"
-		made.Source = SHEET
-		made.Parent = ReplicatedStorage
-	end
-	local aside = flat:Cross(Vector3.yAxis).Unit
-	local ROWS, ACROSS = 60, 6
-	-- One behind the other, each turned a little, so it is a body from every side.
-	for layer, turned in { -0.5, 0.35, 1.15 } do
-		local wide = (aside * math.cos(turned) + flat * math.sin(turned)).Unit
-		local bytes, order = buffer.create((ROWS + 1) * (ACROSS + 1) * 32), buffer.create(ROWS * ACROSS * 48)
-		local low, high = Vector3.one * math.huge, -Vector3.one * math.huge
-		for row = 0, ROWS do
-			local since = lasts * row / ROWS
-			local down, out = fallen(since)
-			local width = (1.25 * full + 0.2) * (1 + 3.4 * (row / ROWS)) * (if layer == 3 then math.min(0.35 + row / 20, 1) else 1)
-			for column = 0, ACROSS do
-				local at = flat * (out + (layer - 2) * 0.16) - Vector3.yAxis * down + wide * width * (column / ACROSS - 0.5)
-				low, high = low:Min(at) :: any, high:Max(at) :: any
-				for index, value in { at.X, at.Y, at.Z, flat.X, flat.Y, flat.Z, column / ACROSS, since } do
-					buffer.writef32(bytes, (row * (ACROSS + 1) + column) * 32 + (index - 1) * 4, value)
-				end
-			end
-		end
-		for row = 0, ROWS - 1 do
-			for column = 0, ACROSS - 1 do
-				local a, o = row * (ACROSS + 1) + column, (row * ACROSS + column) * 48
-				local b = a + ACROSS + 1
-				-- Seen from both sides.
-				for index, corner in { a, a + 1, b, a + 1, b + 1, b, a, b, a + 1, a + 1, b, b + 1 } do
-					buffer.writeu32(order, o + (index - 1) * 4, corner)
-				end
-			end
-		end
-		local mesh = Instance.new("EditableMesh")
-		mesh.Name = `Fall {layer}`
-		mesh.Parent = ReplicatedStorage
-		assert(mesh:SetGeometryFromBuffer({ VertexCount = (ROWS + 1) * (ACROSS + 1), IndexFormat = "u32", Stride = 32, Position = 0, Normal = 12, UV = 24 }, bytes, order), "a fall was refused")
-		local material = Instance.new("Material")
-		material.Shader = "IslandFall"
-		material:SetMaterialParameter("lasts", lasts)
-		material:SetMaterialParameter("full", if layer == 3 then 0.7 else 1)
-		local part = Instance.new("MeshPart")
-		part.Name = mesh.Name
-		part.MeshId = mesh.ContentId
-		part.Size = high - low
-		part.Position = from + (low + high) / 2
-		part.Anchored = true
-		-- What the strands of this one are drawn from.
-		part.Color = Color3.new(0.2 + 0.25 * layer, 1, 1)
-		part.CastShadow = false
-		part.CanCollide, part.CanQuery, part.CanTouch = false, false, false
-		material.Parent = part
-		part.Parent = parent
-	end
+-- The light on all falls, linear: where they are thick, and between their strands. It draws them too, so call it once
+-- all have been made and after every change of the air.
+function IslandFalls.Light(bright: Color3, shade: Color3)
+	local pass = drawn()
+	pass:SetMaterialParameter("bright", Rect.new(bright.R, bright.G, bright.B, 0))
+	pass:SetMaterialParameter("shade", Rect.new(shade.R, shade.G, shade.B, 0))
 end
 
 -- What falls as strands and ends as mist, from a place on a rim.
@@ -164,10 +186,10 @@ end
 -- @param full 1 is a brook, less a trickle.
 function IslandFalls.Veil(parent: Instance, from: Vector3, out: Vector3, deep: number, full: number)
 	local flat = Vector3.new(out.X, 0, out.Z).Unit
-	sheet(parent, from, flat, deep, full)
+	table.insert(streams, string.format("	sum = Before(sum, Stream(vec4(%.3f, %.3f, %.3f, %.2f), vec4(%.4f, 0.0, %.4f, %.2f), eye, ray, ends, i.Time));", from.X, from.Y, from.Z, deep, flat.X, flat.Z, full))
 	local frame = CFrame.lookAlong(from, flat)
 	-- The mist it leaves in the air, all along its way.
-	local mist = source("Mist", frame - Vector3.new(0, deep * 0.5, 0) + flat * 4, Vector3.new(2.5, deep * 0.8, 2.5), parent)
+	local mist = source("Fall mist", frame - Vector3.new(0, deep * 0.5, 0) + flat * 4, Vector3.new(2.5, deep * 0.8, 2.5), parent)
 	mist.Rate = 22 * full
 	mist.Lifetime = NumberRange.new(2.5, 5)
 	mist.Speed = NumberRange.new(3, 8)
