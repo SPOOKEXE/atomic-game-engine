@@ -29,7 +29,7 @@ local TAU = math.pi * 2
 local v3, rgb = Vector3.new, Color3.fromRGB
 
 -- Work for one frame, counted in questions to the ground, and in the first second at a new place.
-local CALM, HASTY = 90, 900
+local CALM, HASTY = 30, 900
 -- Points of a mesh that take as long as one such question.
 local POINTS = 24
 -- Metres round the eye that far things, corals, kelp, grass and weeds are laid in.
@@ -111,10 +111,12 @@ type Layer = {
 	Looks: { Material },
 	-- What of the far cells has to be there before this is laid at all.
 	Wants: string?,
-	Fill: (floor: Where.Floor, points: buffer, zero: Vector3, held: Held) -> number,
+	Fill: (floor: Where.Floor, points: buffer, held: Held) -> number,
 	Held: { [number]: Held },
 	Count: number,
 	Missing: { Want },
+	-- Where its looks were told that the eye is.
+	Told: Vector3,
 	-- Where the eye was at the last look round, on the ball.
 	Latitude: number,
 	Longitude: number,
@@ -122,7 +124,8 @@ type Layer = {
 }
 
 export type Rooted = {
-	Step: () -> (),
+	-- `low` is metres from the eye to the ground.
+	Step: (low: number) -> (),
 	-- Cells that have something in them, points, and whether anything is still to come.
 	Count: () -> (number, number, boolean),
 	Destroy: () -> (),
@@ -154,8 +157,17 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 
 	-- --- laying --------------------------------------------------------------------
 
-	-- The place of the bed under a spot of a floor, and the water over it. The depths of a floor are its first guess.
+	-- What the points of the cell that is being laid are counted from.
+	local zero = Vector3.zero
+	-- The place of the bed under a spot of a floor, and the water over it. The depths of a floor are its first guess. It may
+	-- take until another frame, in which the world has another zero, so places from before it are worth nothing.
 	local function footing(f: Where.Floor, east: number, north: number, depth: number): (Vector3, number)
+		if spent >= (if haste then HASTY else CALM) then
+			rest(0)
+			local middle = planet:PointAt(math.deg(math.asin(f.WayY)), math.deg(math.atan2(f.WayX, f.WayZ)), f.Level)
+			zero += middle - f.Middle
+			f.Middle = middle
+		end
 		local at = f.Middle + f.East * east + f.North * north - f.Up * depth
 		local off = ground:GetDistance(at) or 0
 		spent += 1
@@ -203,6 +215,8 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 	local worths = table.create(#reef, 0)
 	-- Writes one coral. `normal` and the place are the world's, `up` is straight up and `key` its own chance.
 	local function coral(points: buffer, index: number, at: Vector3, normal: Vector3, up: Vector3, depth: number, open: number, scale: number, key: number, luck: number, f: Where.Floor): number
+		-- Asking every kind how it likes a place takes as long as some questions to the ground.
+		spent += 2
 		local level = normal:Dot(up)
 		local place: Kinds.Place = { At = v3(0, -4 - depth * 0.25, 0), Normal = v3(0, level, 0), Open = open, Up = level, High = 1 }
 		local whole = 0
@@ -247,7 +261,7 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 	local function layer(name: string, metres: number, reach: number, side: number, room: number, wants: string?, dressed: { Material }, ladders: () -> { Ladder }, fill: any): Layer
 		local one: Layer = {
 			Name = name, Grid = Grid.new(planet.Radius, metres), Reach = reach, Side = side, Room = room, Ladders = ladders, Looks = dressed, Wants = wants,
-			Fill = fill, Held = {}, Count = 0, Missing = {}, Latitude = 1e9, Longitude = 1e9, Again = true,
+			Fill = fill, Held = {}, Count = 0, Missing = {}, Told = Vector3.one * math.huge, Latitude = 1e9, Longitude = 1e9, Again = true,
 		}
 		table.insert(layers, one)
 		return one
@@ -266,7 +280,7 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 		end
 		table.insert(list, { Name = "Mat", Make = function(level) return Weeds.Mat(1, level) end, Look = dress.Mat })
 		return list
-	end, function(f: Where.Floor, points: buffer, zero: Vector3, held: Held): number
+	end, function(f: Where.Floor, points: buffer, held: Held): number
 		local index, key = 0, f.Key
 		if not f.Salt then
 			return 0
@@ -318,7 +332,7 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 	-- On the ground between the heads.
 	local garden = layer("Corals", 16, REEF, 3, CORALS, "Reef", coralLooks, function()
 		return coralLadders
-	end, function(f: Where.Floor, points: buffer, zero: Vector3): number
+	end, function(f: Where.Floor, points: buffer): number
 		local index, key = 0, f.Key
 		for try = 1, CORALS - 2 do
 			local east, north = (Hash(key, try, 1) * 2 - 1) * f.HalfEast, (Hash(key, try, 2) * 2 - 1) * f.HalfNorth
@@ -349,7 +363,7 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 		local f, bed = record.Floor :: Where.Floor, garden.Bed :: Beds.Bed
 		local middle = planet:PointAt(math.deg(math.asin(f.WayY)), math.deg(math.atan2(f.WayX, f.WayZ)), f.Level)
 		local foot = middle + f.East * head.East + f.North * head.North - f.Up * head.Depth
-		local home, zero = bed:HomeAt(foot)
+		local home, from = bed:HomeAt(foot)
 		local points = buffer.create(CORALS * Beds.Point)
 		local key = f.Key * 131 + number
 		-- The turn that `Beds.Write` gave the rock: about +Y first, and then from +Y to straight up.
@@ -361,23 +375,24 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 			local turn = try * 2.39996 + Hash(key, 0, 1) * TAU
 			local x, z = math.cos(turn) * q * Rocks.Wide * 0.86, math.sin(turn) * q * Rocks.Wide * 0.86
 			local high = Rocks.Height(head.Form, x, z)
+			-- All of these places are counted from the head, so they stand it when the world gets another zero.
+			rest(0)
 			if high > 0.1 then
 				local normal = stand:VectorToWorldSpace(Rocks.Normal(head.Form, x, z))
 				local at = foot + stand:VectorToWorldSpace(v3(x, high, z)) * head.Size
 				local luck = Hash(key, try, 2)
 				if luck < 0.03 then
-					index = little(points, index, "Anemone", Kinds.Anemone, at - zero, normal, key, try)
+					index = little(points, index, "Anemone", Kinds.Anemone, at - from, normal, key, try)
 				elseif luck < 0.06 then
-					index = little(points, index, "Feathers", Kinds.Feathers, at - zero, normal, key, try)
+					index = little(points, index, "Feathers", Kinds.Feathers, at - from, normal, key, try)
 				elseif luck < 0.075 and index < CORALS - 1 and normal:Dot(f.Up) > 0.8 then
-					little(points, index, "Clam", Kinds.Clam, at - zero, normal, key, try)
-					index = little(points, index + 1, "Mantle", Kinds.Mantle, at - zero, normal, key, try)
+					little(points, index, "Clam", Kinds.Clam, at - from, normal, key, try)
+					index = little(points, index + 1, "Mantle", Kinds.Mantle, at - from, normal, key, try)
 				else
-					index = coral(points, index, at - zero, normal, f.Up, head.Depth, math.clamp(0.4 + high * 0.4, 0.3, 1), 0.65 + 0.15 * head.Size, key, try, f)
+					index = coral(points, index, at - from, normal, f.Up, head.Depth, math.clamp(0.4 + high * 0.4, 0.3, 1), 0.65 + 0.15 * head.Size, key, try, f)
 				end
 			end
 		end
-		rest(count * 0.5)
 		head.Slot = bed:Lay(home, points, index)
 	end
 
@@ -397,7 +412,7 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 			end
 		end
 		return list
-	end, function(f: Where.Floor, points: buffer, zero: Vector3): number
+	end, function(f: Where.Floor, points: buffer): number
 		local index, key = 0, f.Key
 		for try = 1, 40 do
 			local east, north = (Hash(key, try, 1) * 2 - 1) * f.HalfEast, (Hash(key, try, 2) * 2 - 1) * f.HalfNorth
@@ -428,7 +443,7 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 			})
 		end
 		return list
-	end, function(f: Where.Floor, points: buffer, zero: Vector3): number
+	end, function(f: Where.Floor, points: buffer): number
 		local index, key = 0, f.Key
 		for try = 1, 110 do
 			local east, north = (Hash(key, try, 1) * 2 - 1) * f.HalfEast, (Hash(key, try, 2) * 2 - 1) * f.HalfNorth
@@ -466,7 +481,7 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 		add("Star", 1, Kinds.Star.Make, corals.Star)
 		add("Crab", 2, Crabs.Make, crab)
 		return list
-	end, function(f: Where.Floor, points: buffer, zero: Vector3): number
+	end, function(f: Where.Floor, points: buffer): number
 		local index, key = 0, f.Key
 		local function put(at: Vector3, up: Vector3, size: Vector3, colour: Color3, mesh: number, try: number)
 			Beds.Write(points, index, at - zero, up, Hash(key, try, 5) * TAU, size, shade(colour, Hash(key, try, 6), 0.4), mesh, Hash(key, try, 7))
@@ -556,7 +571,7 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 	local drifts = Drift.Make()
 	layer("Drift", 32, DRIFT, 3, 24, nil, { drifts.Look }, function()
 		return drifts.Ladders
-	end, function(f: Where.Floor, points: buffer, zero: Vector3): number
+	end, function(f: Where.Floor, points: buffer): number
 		local index, key = 0, f.Key
 		if not f.Salt or f.Deepest < 4 then
 			return 0
@@ -664,9 +679,10 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 			return
 		end
 		local bed = one.Bed :: Beds.Bed
-		local home, zero = bed:HomeAt(floor.Middle)
+		local home, from = bed:HomeAt(floor.Middle)
+		zero = from
 		local points = buffer.create(one.Room * Beds.Point)
-		local count = one.Fill(floor, points, zero, held)
+		local count = one.Fill(floor, points, held)
 		if count > 0 then
 			held.Slot = bed:Lay(home, points, count)
 			one.Count += 1
@@ -738,9 +754,12 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 	end
 
 	local function work()
+		-- The map of climates comes some time after the ball.
+		local mapped = false
 		while alive do
 			local busy = false
-			local calm = math.min(over, low) < FAR and planet:GetClimateAt(eye) ~= nil
+			mapped = mapped or planet:GetClimateAt(eye) ~= nil
+			local calm = mapped and math.min(over, low) < FAR
 			for _, one in layers do
 				local reach = if calm then reachOf(one) else 0
 				if reach <= 0 and next(one.Held) == nil then
@@ -777,14 +796,14 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 
 	-- --- each frame ----------------------------------------------------------------------
 
-	local toldAt = Vector3.one * math.huge
+	local turn = 0
 	return {
-		Step = function()
+		Step = function(above: number)
 			local now = camera.CFrame.Position
 			local way = workspace:GetUpAt(now)
 			local latitude, longitude = math.deg(math.asin(math.clamp(way.Y, -1, 1))), math.deg(math.atan2(way.X, way.Z))
 			over = planet:GetAltitudeAt(now)
-			low = math.min(over, ground:GetDistance(now) or math.huge)
+			low = math.min(over, above)
 			if over > FAR and low > WEED and next(far.Held) == nil and next(weeds.Held) == nil then
 				return
 			end
@@ -798,14 +817,15 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 					work()
 				end)
 			end
-			-- Every look has to know where the eye is, since things grow out of the ground by that.
-			if now ~= toldAt then
-				toldAt = now
-				for _, one in layers do
-					if one.Bed ~= nil and #one.Bed.Homes > 0 then
-						for _, material in one.Looks do
-							material:SetMaterialParameter("eye", Rect.new(now.X, now.Y, now.Z, one.Reach))
-						end
+			-- Every look has to know where the eye is, since things grow out of the ground by that. The layers take turns, unless
+			-- the eye has jumped, as it does when the world's zero moves.
+			turn = turn % #layers + 1
+			for index, one in layers do
+				local off = (now - one.Told).Magnitude
+				if (index == turn and off > 0 or not (off < 1)) and one.Bed ~= nil and #one.Bed.Homes > 0 then
+					one.Told = now
+					for _, material in one.Looks do
+						material:SetMaterialParameter("eye", Rect.new(now.X, now.Y, now.Z, one.Reach))
 					end
 				end
 			end

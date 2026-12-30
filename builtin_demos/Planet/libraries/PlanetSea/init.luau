@@ -43,9 +43,10 @@ function PlanetSea.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, o
 			local eye = camera.CFrame.Position
 			local over = planet:GetAltitudeAt(eye)
 			water.Step(delta, eye, over)
-			rooted.Step()
+			local above = if over < 9000 then ground:GetDistance(eye) or math.huge else over
+			rooted.Step(above)
 			-- Lakes and rivers lie high.
-			local low = math.min(over, ground:GetDistance(eye) or math.huge)
+			local low = math.min(over, above)
 			if low < 3000 then
 				local way = workspace:GetUpAt(eye)
 				shoals.Step(eye, math.deg(math.asin(math.clamp(way.Y, -1, 1))), math.deg(math.atan2(way.X, way.Z)), water.Depth, low)

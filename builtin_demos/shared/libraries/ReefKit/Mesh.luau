@@ -45,7 +45,7 @@ local function Grown(old: buffer, need: number): buffer
 	return larger
 end
 
--- Called after each 256 points, for whoever builds while a game runs and waits a frame in it now and then.
+-- Called after each 256 points or 8 copies, for whoever builds while a game runs and waits a frame in it now and then.
 Mesh.Breathe = nil :: (() -> ())?
 
 -- Adds a point and returns its number, from 0.
@@ -143,6 +143,10 @@ function Mesh.Repeat(one: Builder, count: number, row: (copy: number, rows: buff
 	local bytes = one.Count * STRIDE
 	for copy = 0, count - 1 do
 		local start, first = copy * bytes, copy * one.Count
+		local breathe = Mesh.Breathe
+		if breathe and copy % 8 == 7 then
+			breathe()
+		end
 		buffer.copy(b.Points, start, one.Points, 0, bytes)
 		row(copy, rows)
 		for index = 0, one.Count - 1 do

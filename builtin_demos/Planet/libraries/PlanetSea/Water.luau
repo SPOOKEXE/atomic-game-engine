@@ -67,16 +67,19 @@ function Water.new(planet: TerrainPlanet, camera: Camera): Water
 
 	local waters = { { Body = sea, At = PLAIN, Given = PLAIN }, { Body = lake, At = PLAIN, Given = PLAIN } }
 	local since, shown = math.huge, false
+	-- The height of the water that the eye is in, and how high it was when that was asked.
+	local level: number?, asked, age = nil, math.huge, 0
 	local self: Water = nil :: any
 	self = {
 		Depth = 0,
 		Light = 1,
 		Step = function(delta: number, eye: Vector3, over: number)
-			local depth = 0
-			if over < 9000 then
-				local water = workspace:GetWaterAt(eye)
-				depth = if water ~= nil then math.max(water.RestHeight - over, 0) else 0
+			age += delta
+			if age > 0.1 or not (math.abs(over - asked) < 2) then
+				local water = if over < 9000 then workspace:GetWaterAt(eye) else nil
+				level, asked, age = if water ~= nil then water.RestHeight else nil, over, 0
 			end
+			local depth = if level ~= nil then math.max(level - over, 0) else 0
 			-- Blue water takes half the light in some 20 m, and leaves a little of it for a long way down.
 			local light = math.exp(-0.026 * depth) * 0.985 + 0.015 * math.exp(-0.004 * depth)
 			self.Light += (light - self.Light) * (if math.abs(depth - self.Depth) > 15 then 1 else 1 - math.exp(-delta * 6))

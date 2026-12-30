@@ -315,6 +315,18 @@ function Shoals.new(ground: Terrain, planet: TerrainPlanet, parent: Instance, in
 		atLatitude, atLongitude = latitude, longitude
 	end
 	task.spawn(function()
+		-- The mesh of a large school takes some milliseconds, so it is made over some frames.
+		local mine, breaths, others = coroutine.running(), 0, Mesh.Breathe
+		Mesh.Breathe = function()
+			if coroutine.running() == mine then
+				breaths += 1
+				if breaths % 4 == 0 then
+					task.wait()
+				end
+			elseif others ~= nil then
+				others()
+			end
+		end
 		while alive do
 			local moved = math.max(math.abs(latitude - atLatitude), math.abs(longitude - atLongitude) * math.cos(math.rad(latitude))) * metres
 			if wanted and (moved > 8 or #missing > 0) or not wanted and next(held) ~= nil then
