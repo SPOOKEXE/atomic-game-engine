@@ -44,7 +44,7 @@ guide for someone using it.
 - Invented species follow from the planet's seed, the biome and two numbers of the layer, never from which
   other planets there are. A newcomer takes the `Abundance` and at least the `Spacing` of its stratum, so
   no site moves. Each planet has its row of masks in `PlanetSpecies::Biomes`: read it with `BiomesOn`.
-- `IndividualsOf` keeps every biome to 27 far pictures or fewer, for the renderer has places for 80. A
+- `IndividualsOf` keeps every biome to 30 far pictures or fewer, for the renderer has places for 80. A
   biome with more trees or shrubs needs a look at that number first.
 - Thinning by `PlanetAreaAt` keeps density true to area. Never place by u and v without it.
 

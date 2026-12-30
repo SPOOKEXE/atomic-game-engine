@@ -247,7 +247,8 @@ TEST_CASE("a layer on flat ground gives a part of its biome to species of its se
 	SpeciesRecipe taller = own[tree];
 	taller.Height *= 1.5f;
 	REQUIRE(StoreSpecies(store, taller) != engine::ecs::NULL_ENTITY);
-	CHECK(SpeciesOfLayer(store, layer)[tree] == taller);
+	// Its text has 8 bits for a colour.
+	CHECK(WriteSpecies(SpeciesOfLayer(store, layer)[tree]) == WriteSpecies(taller));
 	// Named species are what was asked for.
 	layer.Species = "Oak, Daisy, No One";
 	CHECK(SpeciesOfLayer(store, layer)[0] == *FindBuiltInSpecies("Oak"));

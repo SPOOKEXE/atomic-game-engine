@@ -366,6 +366,9 @@ namespace engine::vegetation {
 					recipe, Patches[index].At(Place.X / recipe.PatchSize, Place.Z / recipe.PatchSize)
 				);
 			}
+			static bool Grows(uint16_t) {
+				return true;
+			}
 			bool Belongs(uint16_t) const {
 				return true;
 			}
@@ -523,9 +526,15 @@ namespace engine::vegetation {
 				Wooded = -1.0f;
 				return SampleRound(Settings, site, NoiseAt(Fertile, site, Settings.Climate.Scale));
 			}
+			// Whether this body has the species at all, and whether its biomes are here.
+			//@{
+			bool Grows(uint16_t index) const {
+				return Biomes[index] != NO_BIOME;
+			}
 			bool Belongs(uint16_t index) const {
 				return BiomeShare(index) > 0.0f;
 			}
+			//@}
 			float ShareOf(uint16_t index, const SpeciesRecipe &recipe) {
 				float share = BiomeShare(index);
 				// What was named without a biome keeps to its own niche and to no copse.
@@ -682,11 +691,17 @@ namespace engine::vegetation {
 			shades.reserve(STRATUM_COUNT);
 			std::vector<Plant> candidates;
 			std::vector<std::pair<uint16_t, float>> weights;
+			std::vector<uint16_t> grown;
 
 			for (size_t stratum = 0; stratum < STRATUM_COUNT; ++stratum) {
 				if (!reaches[stratum].Any) continue;
 				if (stratum == static_cast<size_t>(Stratum::Ground) && !ground) break;
 				candidates.clear();
+				grown.clear();
+				for (uint16_t index = 0; index < species.size(); ++index)
+					if (static_cast<size_t>(species[index].Layer) == stratum &&
+						species[index].Abundance > 0.0f && space.Grows(index))
+						grown.push_back(index);
 				const std::span<const typename Space::Site> sites = space.Sites(stratum, demands[stratum]);
 				const auto apartBy = static_cast<float>(space.SpacingOf(stratum, demands[stratum]));
 				size_t polled = 0;
@@ -721,10 +736,8 @@ namespace engine::vegetation {
 
 					weights.clear();
 					float total = 0.0f;
-					for (uint16_t index = 0; index < species.size(); ++index) {
+					for (const uint16_t index : grown) {
 						const SpeciesRecipe &recipe = species[index];
-						if (static_cast<size_t>(recipe.Layer) != stratum || recipe.Abundance <= 0.0f)
-							continue;
 						if (!space.Belongs(index)) continue;
 						const float suits = space.SuitabilityFor(index, recipe, plant.Climate, plant.Light);
 						if (suits <= 0.0f) continue;
