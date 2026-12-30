@@ -100,7 +100,7 @@ so that you can tell where you are by the outline of the trees alone:
 |---|---|
 | Boreal Forest | Spruce, Pine and Birch over heather |
 | Cold Steppe | a lone low Steppe Elm, Sagebrush, Steppe Fescue, Tussock Grass |
-| Desert | Saguaro, Joshua Tree and Quiver Tree, tufts of leaves on bare arms |
+| Desert | Saguaro, Joshua Tree and Quiver Tree, tufts of leaves on bare arms, patches of Golden Barrel in open sand |
 | Dry Scrub | Olive, Stone Pine, Dragon Tree and Juniper with Lavender and Rock Rose |
 | Dry Tropical Forest | Bottle Tree, Baobab and Flame Tree, wide stems and flat red crowns |
 | Meadow | grasses and flowers, copses of Oak and Birch on a planet |
@@ -239,7 +239,7 @@ How trees stand follows the biome, for your own species as well:
 - Where two biomes meet, each has as many trees and shrubs as its share of the place. One with less than a
   fifth or so has few of them, and under a tenth none. Its grass still mixes in.
 - Shrubs stand in thickets some 50 metres wide with few of them between, closer together than their
-  `Spacing` says, so that there are as many in all.
+  `Spacing` says, so that there are as many in all. Desert has half as many, and wide stretches of sand.
 
 Trees of one kind gather in groves of about 190 metres. A tree whose `Spacing` is 12 metres or more
 stands by itself between the others, over the roof of the wood. A list without a biome keeps to

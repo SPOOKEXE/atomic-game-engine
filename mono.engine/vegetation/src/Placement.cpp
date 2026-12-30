@@ -564,6 +564,8 @@ namespace engine::vegetation {
 			// The part of their shrubs that stands between the thickets, and what thickets and gaps have on
 			// average. The ground draws the shrubs far off by the same numbers.
 			static constexpr float LONE = 0.1f, THICK = LONE + (1.0f - LONE) * scene::THICKETS;
+			// The part of its grass that bare sand has.
+			static constexpr float TUFTS = 0.12f;
 			// What `scene::GroupedAt` is on average, beside its most.
 			static constexpr float GROUPS = 1.0f / 1.9f;
 
@@ -628,6 +630,7 @@ namespace engine::vegetation {
 				Woody = PlanetWoods::WoodySharesOf(Shares);
 				Wooded = -1.0f;
 				Thicket = -1.0f;
+				Sand = -1.0f;
 				return SampleRound(Settings, site, NoiseAt(Fertile, site, Settings.Climate.Scale));
 			}
 			// Whether this body has the species at all, and whether its biomes are here.
@@ -652,7 +655,8 @@ namespace engine::vegetation {
 			// falls in, and are not thinned at all: that would leave more room to ferns than to hazels.
 			float ThicketHere() {
 				if (Thicket < 0.0f) {
-					float open = LONE + (1.0f - LONE) * scene::ThicketAt(Here->Foot, Shift);
+					const float open =
+						(LONE + (1.0f - LONE) * scene::ThicketAt(Here->Foot, Shift)) * (1.0f - OpenSand());
 					Thicket = open + (1.0f - open) * Roofed();
 				}
 				return Thicket;
@@ -670,7 +674,7 @@ namespace engine::vegetation {
 			// where a few of those are left the ground is as full as with all.
 			float StandOf(uint16_t index, const SpeciesRecipe &recipe) {
 				if (Biomes[index] == 0) return 1.0f;
-				if (recipe.Layer == Stratum::Ground) return 1.0f;
+				if (recipe.Layer == Stratum::Ground) return 1.0f - (1.0f - TUFTS) * OpenSand();
 				if (recipe.Layer == Stratum::Understory)
 					return ThicketHere() * std::min(ShareIn(Woody, index) / ShareIn(Shares, index), 1.0f);
 				const float thin = ThinPart(index);
@@ -768,6 +772,20 @@ namespace engine::vegetation {
 			}
 
 		  private:
+			// How far a place is out on the bare sand of a desert. That lies in stretches of some 400 metres,
+			// half of the land, with more thickets and grass between them.
+			float OpenSand() {
+				if (Sand >= 0.0f) return Sand;
+				constexpr double WIDE = 0.125;
+				const float desert = Shares[size_t(scene::PlanetBiome::Desert)];
+				Sand = 0.0f;
+				if (desert > 0.0f) {
+					const scene::PlanetPlace &foot = Here->Foot;
+					Sand = desert *
+						   (1.0f - scene::ThicketAt({foot[0] * WIDE, foot[1] * WIDE, foot[2] * WIDE}, Shift));
+				}
+				return Sand;
+			}
 			void LookForWood() {
 				if (Wooded >= 0.0f) return;
 				Wooded = Woods.WoodedAt(Shares, Here->Foot);
@@ -824,6 +842,8 @@ namespace engine::vegetation {
 			float Grouped = 1.0f;
 			// As `ThicketHere` has it, or less than zero until a shrub asks.
 			float Thicket = -1.0f;
+			// As `OpenSand` has it, or less than zero until a plant asks.
+			float Sand = -1.0f;
 			SolidMap Fertile, Heights, Clumps, Drifts, Mottles;
 			scene::WoodShift Shift;
 			PlanetWoods Woods;

@@ -130,7 +130,7 @@ namespace engine::vegetation {
 			"Short Grass"
 		};
 		constexpr std::array<std::string_view, 6> DESERT_PLANET{
-			"Saguaro", "Joshua Tree", "Quiver Tree", "Barrel Cactus", "Agave", "Feather Grass"
+			"Saguaro", "Joshua Tree", "Quiver Tree", "Golden Barrel", "Agave", "Feather Grass"
 		};
 		constexpr std::array<std::string_view, 16> MEADOW_PLANET{
 			"Oak",

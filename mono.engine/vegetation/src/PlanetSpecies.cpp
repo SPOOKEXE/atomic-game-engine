@@ -468,6 +468,23 @@ namespace engine::vegetation {
 			return r;
 		}
 
+		// Young ones the size of a fist beside old ones up to the hip.
+		SpeciesRecipe GoldenBarrel(SpeciesRecipe r) {
+			r.Name = "Golden Barrel";
+			r.Height = 0.75f;
+			r.SizeVariation = 0.6f;
+			r.Spread = 0.42f;
+			r.StemRadius = 0.35f;
+			r.Ribs = 22.0f;
+			r.BarkColour = Color3::FromRGB(104, 122, 74);
+			r.BarkAccent = Color3::FromRGB(168, 152, 92);
+			r.PetalColour = Color3::FromRGB(226, 190, 62);
+			r.PetalAccent = Color3::FromRGB(238, 214, 120);
+			r.PatchSize = 24.0f;
+			r.Abundance = 0.2f;
+			return r;
+		}
+
 		// Forks again and again, with leaves only where it ends.
 		SpeciesRecipe DragonTree(SpeciesRecipe r) {
 			r.Name = "Dragon Tree";
@@ -1216,6 +1233,7 @@ namespace engine::vegetation {
 			{"Oak", Olive},
 			{"Spruce", Juniper},
 			{"Pine", StonePine},
+			{"Barrel Cactus", GoldenBarrel},
 			{"Palm", DragonTree},
 			{"Hazel", RockRose},
 			{"Lupin", Lavender},
