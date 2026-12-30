@@ -101,7 +101,7 @@ RENDERING:
 - [x] Imposter Syndrome - more realistic 2-face LODs with realistic simplified rendering using pre-baked atlases (interpolate betwee bakes at approximations) (https://www.youtube.com/watch?v=qBPuZ-1StZc, also in game engine folder on drive). Built as octahedral impostors ([guide](docs/engine/IMPOSTORS.md)).
 - [x] More than 16 impostor atlases in the same memory: a mixed forest wants up to 42, and the trees without one stay coarse meshes. Packed into BC7, 64 fit ([guide](docs/engine/IMPOSTORS.md)).
 - [x] Impostors of thin trees keep their cover: some lost half of it.
-- [_] ensure engine checks for tiny pixel things being rendered and does not render unnecessary items (i.e. zindex + cull).
+- [x] ensure engine checks for tiny pixel things being rendered and does not render unnecessary items (i.e. zindex + cull).
 
 PIPELINES:
 - [x] [asset-pipelines](docs/system-plans/asset-pipelines.md)
