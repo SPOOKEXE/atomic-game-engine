@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Instance.hpp>
@@ -285,6 +286,7 @@ namespace engine::render {
 				32
 			);
 		}
+		ENGINE_DELTA_ROWS("render.foliage.fields.collect", fields.size(), moved.size() + due.size());
 		for (const size_t index : moved)
 			fields[index].Bounds = FoliageBoundsOf(fields[index]);
 		static std::atomic<bool> warned{false};

@@ -13,6 +13,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/render/foliage/FoliageView.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/testing/CountedWork.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <algorithm>
@@ -176,6 +177,19 @@ TEST_CASE("plants that stay send nothing, wherever the camera looks", "[render][
 		CHECK(sent.Uploads == 0);
 	};
 	quiet("standing still");
+	// An eye that stands draws what was filed for it, and one that turns has its plants filed anew.
+	const auto culls = [&] {
+		return engine::testing::CountWork([&] { walked.Scene.Draw(); })["render.foliage.eye.cull"].Hits;
+	};
+	CHECK(culls() == 0);
+	look(walked, 0.0f, 0.1f);
+	CHECK(culls() > 0);
+	CHECK(culls() == 0);
+	const HdrImage filed = walked.Scene.Capture("image-export");
+	look(walked, 0.0f, 0.0f);
+	walked.Scene.Draw();
+	look(walked, 0.0f, 0.1f);
+	CHECK(DisplayError(filed, walked.Scene.Capture("image-export")) == 0.0f);
 	// Turning all the way round, with a step at a time.
 	for (int step = 1; step <= 8; ++step) {
 		look(walked, 0.2f * float(step), 0.8f * float(step));

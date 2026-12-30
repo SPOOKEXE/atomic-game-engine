@@ -6,6 +6,7 @@
 #include "raytrace/RayMesh.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -625,6 +626,7 @@ namespace engine::render {
 		std::ranges::sort(due, {}, [&](size_t index) {
 			return (view.Foliage[index].Frame.Position - eye).MagnitudeSquared();
 		});
+		ENGINE_DELTA_ROWS("render.foliage.fields.hold", holds.size(), due.size());
 		for (const size_t index : due)
 			Hold(view.Foliage[index], *holds[index]);
 	}
@@ -780,6 +782,8 @@ namespace engine::render {
 		}
 		if (!due.empty()) {
 			ENGINE_PROFILE_CAT("foliage plants read", core::ProfileCategory::Render);
+			// arch-waiver delta-name: only meshes not read before are listed
+			ENGINE_DELTA_ROWS("render.foliage.plants.read", due.size(), due.size());
 			// A field brings all its species in one frame.
 			parallel::Jobs::For(
 				due.size(),
@@ -1016,6 +1020,7 @@ namespace engine::render {
 			}
 		}
 		tables.Read = read;
+		ENGINE_DELTA("render.foliage.species.read");
 		tables.Impostors = tables.Shades = 0;
 		tables.Ladders.assign(stock.Kinds.size(), {});
 		for (uint32_t kind = 0; kind < stock.Kinds.size(); ++kind) {
@@ -1151,6 +1156,7 @@ namespace engine::render {
 		Stock &stock = Now->Plants;
 		stock.Places.resize(view.Foliage.size(), 0);
 		bool changed = false;
+		size_t moved = 0;
 		double gone = 0.0;
 		for (size_t index = 0; index < view.Foliage.size(); ++index) {
 			const FoliageFieldView &field = view.Foliage[index];
@@ -1178,6 +1184,7 @@ namespace engine::render {
 			if (!stands && (plot.Revision != field.Revision || plot.Plants != held.Version)) {
 				FillPlot(field, held, plot);
 				changed = true;
+				++moved;
 			} else if (plot.Turn != turn) {
 				plot.At = at;
 				plot.Turn = turn;
@@ -1188,6 +1195,7 @@ namespace engine::render {
 				}
 				plot.Version = plot.Placed = ++Versions;
 				changed = true;
+				++moved;
 			} else if (plot.At != at) {
 				// One that only goes keeps its rows, and what eyes know of them holds for as far
 				// as it went.
@@ -1199,6 +1207,7 @@ namespace engine::render {
 					if (stock.Rows[row].Range[1] != 0) stock.Rows[row].Position = glm::vec4(at, 0.0f);
 				plot.Placed = ++Versions;
 				changed = true;
+				++moved;
 			}
 		}
 		for (uint32_t place = 0; place < stock.Plots.size(); ++place) {
@@ -1216,6 +1225,7 @@ namespace engine::render {
 		stock.Rows.resize(stock.Room.End());
 		stock.Gone += gone;
 		if (changed) stock.Content = ++Versions;
+		ENGINE_DELTA_ROWS("render.foliage.batches.list", view.Foliage.size(), moved);
 		Now->Listed = Serial;
 	}
 
@@ -1414,6 +1424,7 @@ namespace engine::render {
 		const Stock &stock = Now->Plants;
 		const glm::vec3 now = FoliageVector(look.Eye);
 		eye.Merged = now;
+		ENGINE_DELTA("render.foliage.eye.merge");
 		eye.Gone = stock.Gone;
 		eye.Uses.assign(tables.Ladders.size(), {});
 		eye.BucketRows.assign(tables.Ladders.size() * FOLIAGE_KIND_BUCKETS, {});
@@ -1543,6 +1554,7 @@ namespace engine::render {
 			Last.Walked += uint32_t(stale.size());
 			changed = true;
 		}
+		ENGINE_DELTA_ROWS("render.foliage.eye.walk", stock.Plots.size(), stale.size());
 		if (changed) {
 			if (look.Kept) Last.WideFiled = false;
 			if (eye.ChunkRoom.End() > 2 * eye.ChunkRoom.Used() + FOLIAGE_GAPS) PackChunks(eye);
@@ -1590,6 +1602,7 @@ namespace engine::render {
 		RendererAccess::Impl &state, const View &view, const FoliageLook &look, const Tables &tables, Eye &eye
 	) {
 		ENGINE_PROFILE_CAT("foliage draws", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.foliage.draws.list");
 		const core::Name contentOwner = view.ContentOwnerOf(view.WorldName);
 		const float focal =
 			view.Target != nullptr ? 0.5f * float(view.Target->Height) * view.SeenFrom().Zoom : 1024.0f;
@@ -1846,6 +1859,7 @@ namespace engine::render {
 			total += upload.Bytes;
 		if (total == 0) return true;
 		ENGINE_PROFILE_CAT("foliage uploads", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.foliage.tables.upload");
 		if (total > UINT32_MAX) return false;
 		if (Staging == nullptr || StagingBytes < total) {
 			if (Staging != nullptr) gpu::ReleaseTransferBuffer(state.Device, Staging);
@@ -1988,13 +2002,20 @@ namespace engine::render {
 			ListDraws(state, view, look, tables, eye);
 			if (eye.Draws.empty()) continue;
 			eye.ViewProjection = look.ViewProjection;
-			// A map that is kept reads what was filed for it the last time. `Content` says what is
-			// drawn into it, and the rest where on the device it lies.
+			// An eye whose cull would read what it read the last time draws what was filed then.
+			// `Content` says what is drawn into a map that is kept, and the rest where on the
+			// device it lies. Pictures lend each other the buffers that are filed into.
 			uint64_t filed = 0;
-			if (look.Kept) {
-				filed = ContentHash()
-							.Add(eye.Content)
-							.Add(eye.Layout)
+			if (look.Kept || !pictures) {
+				ContentHash read;
+				if (look.Kept)
+					read.Add(eye.Content);
+				else
+					read.Add(FoliageLookContent(look))
+						.Add(look.Fades ? 1 : 0)
+						.Add(stock.Content)
+						.Add(tables.Content);
+				filed = read.Add(eye.Layout)
 							.AddRows(std::span<const std::array<uint32_t, 4>>(eye.TableRows))
 							.Value();
 				if (eye.Filed == filed) continue;
@@ -2069,6 +2090,7 @@ namespace engine::render {
 		for (const auto &[index, filed] : due) {
 			Eye &eye = tables.Eyes[index];
 			Count(RenderCounter::FoliagePlantsTested, eye.Candidates);
+			ENGINE_DELTA("render.foliage.eye.cull");
 			ready = ready && Cull(command, looks[index], tables, eye);
 			if (ready) eye.Filed = filed;
 		}
@@ -2421,6 +2443,8 @@ namespace engine::render {
 		}
 		Arriving.erase(Arriving.begin(), Arriving.begin() + std::ptrdiff_t(taken));
 		Count(RenderCounter::FoliagePlantsUploaded, sent);
+		// arch-waiver delta-name: a run of plants is sent once, when it arrives
+		ENGINE_DELTA_ROWS("render.foliage.plants.upload", sent, sent);
 		return true;
 	}
 

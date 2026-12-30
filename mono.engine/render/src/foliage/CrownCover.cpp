@@ -6,6 +6,7 @@
 #include "foliage/FoliageDevice.hpp"
 #include "raytrace/GeometryScene.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -273,6 +274,7 @@ namespace engine::render {
 		const glm::vec4 window{corner, 1.0f / CROWN_SPAN, eye.Y};
 		ListCrowns(window);
 		scene.CrownFrom = from;
+		ENGINE_DELTA_ROWS("render.foliage.crowns.list", scene.Plants.Rows.size(), CrownCalls.size());
 		// A sum, so the order of the fields does not count.
 		uint64_t calls = 0;
 		for (const CrownCall &call : CrownCalls)
@@ -289,6 +291,7 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("draw crowns from above", core::ProfileCategory::Render);
 		if (Now == nullptr || !LoadCrowns(state) || !LoadCrownMap(state.Device, Now->Shade)) return;
 		CrownMap &map = Now->Shade;
+		ENGINE_DELTA("render.foliage.crowns.draw");
 		const glm::vec4 &window = Now->CrownWindow;
 		CrownUniforms uniforms;
 		uniforms.Window = window;

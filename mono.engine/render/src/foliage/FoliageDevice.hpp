@@ -746,7 +746,7 @@ namespace engine::render {
 			uint64_t Content = 0, BatchContent = 0;
 			// Another when any chunk row is, and when any bucket is as well.
 			uint64_t ChunksVersion = 0, Layout = 0;
-			// For a kept map everything its plants were filed from.
+			// Everything its plants were filed from, or zero where they have to be filed again.
 			uint64_t Filed = 0;
 		};
 
