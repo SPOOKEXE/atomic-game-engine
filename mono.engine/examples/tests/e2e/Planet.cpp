@@ -88,6 +88,10 @@ workspace:SetAttribute("LowOff", math.abs(low.Latitude - 18) + math.abs(low.Long
 local up = workspace:GetUpAt(planet:PointAt(18, -45, 0))
 -- What grows on the land between 60 degrees south and north, from a layer that has every biome.
 local vegetation = game:GetService("VegetationService")
+-- How far apart two numbers next to each other are there in 32 bits: an eighth of a metre at 1,049 km.
+local function stepAt(coordinate)
+	return 2 ^ (math.floor(math.log(math.max(math.abs(coordinate), 1), 2)) - 23)
+end
 local plants, upright, tilt, high, kinds, biomes = 0, 0, 0, 0, {}, {}
 for latitude = -60, 60, 20 do
 	for longitude = -180, 160, 20 do
@@ -104,7 +108,11 @@ for latitude = -60, 60, 20 do
 					tilt = math.max(tilt, math.deg(math.acos(math.min(plant.Up:Dot(up), 1))))
 				end
 				local root = ground:FindGround(plant.Position + up * 50, up * -100)
-				high = math.max(high, if root then (plant.Position - root):Dot(up) else 100)
+				-- What both places lose by being written so far from the middle of the world is no gap.
+				local lost = math.abs(up.X) * stepAt(plant.Position.X)
+					+ math.abs(up.Y) * stepAt(plant.Position.Y)
+					+ math.abs(up.Z) * stepAt(plant.Position.Z)
+				high = math.max(high, if root then (plant.Position - root):Dot(up) - lost else 100)
 			end
 			for name in planet:GetBiomeAt(found) or {} do
 				biomes[name] = true
@@ -237,7 +245,7 @@ TEST_CASE(
 	CHECK(NumberAttribute(store, "Kinds") >= 15.0);
 	CHECK(NumberAttribute(store, "Upright") > 80.0);
 	CHECK(NumberAttribute(store, "Tilt") < 1.0);
-	CHECK(NumberAttribute(store, "High") < 0.1);
+	CHECK(NumberAttribute(store, "High") < 0.01);
 
 	const bool dived = runtime->Run(WATERS, "waters");
 	INFO(runtime->LastError());
