@@ -295,7 +295,7 @@ float TerrainFarShown(vec3 place, TerrainCovers covers) {
 	return covers.FarShare * smoothstep(start * 0.75, start * 1.25, length(place));
 }
 
-TerrainSurface TerrainCovered(vec3 place, vec3 normal, TerrainCovers covers) {
+TerrainSurface TerrainLaid(vec3 place, vec3 normal, TerrainCovers covers) {
 	vec3 placeX = covers.PlaceX, placeY = covers.PlaceY;
 	float width = max(length(placeX), length(placeY));
 	uvec4 ids = covers.Ids;
@@ -387,6 +387,11 @@ TerrainSurface TerrainCovered(vec3 place, vec3 normal, TerrainCovers covers) {
 		surface.Scatter.Bleed *= 1.0 - share;
 		surface.Scatter.Spark *= 1.0 - share;
 	}
+	return surface;
+}
+
+// A surface with the rivers on it that are too far off for water of their own.
+TerrainSurface TerrainRivered(vec3 place, vec3 placeX, vec3 placeY, TerrainSurface surface) {
 	float ball = terrainColours.RiverClear.w;
 	float off = ball > 0.0 ? length(place) : max(max(abs(place.x), abs(place.y)), abs(place.z));
 	if (terrainColours.Rivers.w > 0.0 && off > terrainColours.Rivers.z) {
@@ -439,6 +444,14 @@ TerrainSurface TerrainCovered(vec3 place, vec3 normal, TerrainCovers covers) {
 	return surface;
 }
 
+TerrainSurface TerrainCovered(vec3 place, vec3 normal, TerrainCovers covers) {
+	return TerrainRivered(place, covers.PlaceX, covers.PlaceY, TerrainLaid(place, normal, covers));
+}
+
 TerrainSurface TerrainAt(vec3 place, vec3 normal, vec4 painted[4], float shore) {
 	return TerrainCovered(place, normal, TerrainCoversAt(place, normal, painted, shore));
 }
+
+#ifdef TERRAIN_WOODS
+#include "terrain-woods.glsl"
+#endif

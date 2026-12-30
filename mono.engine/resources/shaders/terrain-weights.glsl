@@ -287,6 +287,12 @@ struct TerrainWorkCover {
 };
 const TerrainWorkCover TERRAIN_NO_WORKS = TerrainWorkCover(uvec2(0u), vec2(0.0));
 
+#ifdef TERRAIN_WOODS
+// How far a place is a glade in a forest, which has the ground of the grassland beside it.
+float terrainGlade = 0.0;
+const float TERRAIN_GLADE_DAMP = 0.42; // the moisture of such land
+#endif
+
 // The four layers that cover a place most.
 //
 // `painted` has one for the layer somebody painted there, all zero for none.
@@ -318,6 +324,9 @@ void TerrainWeightsWide(
 #ifndef TERRAIN_FLAT
 	if (onBody) {
 		climate = TerrainClimateAt(at, height, width);
+#ifdef TERRAIN_WOODS
+		climate.y = mix(climate.y, min(climate.y, TERRAIN_GLADE_DAMP), terrainGlade);
+#endif
 		drift = TerrainNoise(place, 128.0, width) + TerrainNoise(place, 512.0, width) * 1.5 - 1.25;
 	}
 #endif
