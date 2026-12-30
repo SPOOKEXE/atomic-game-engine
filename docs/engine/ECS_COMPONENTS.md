@@ -246,6 +246,7 @@ state until v0.19.
 | `scene.Bone` | 116 | 4 | yes | yes | . | . | . | One joint of a rig on a `Bone` instance: its rest frame, the animated offset on top of it, its inverse bind frame, its resolved world frame, and its palette slot and parent slot. |
 | `scene.BoneSolves` | 48 | 8 | yes | . | . | . | yes | The last solve of each IK bone controller: each bone before and after, and how far the tip ended from its target; never saved or sent. |
 | `scene.BoolValue` | 4 | 1 | yes | yes | . | . | . | The boolean stored by a `BoolValue` instance. |
+| `scene.BouncedLightSettings` | 1 | 1 | yes | . | . | . | . | `Lighting.BouncedLight`: whether light off the surfaces in the picture is traced off, at half or at full resolution; a service without one traces none. |
 | `scene.Bounds` | 12 | 4 | yes | yes | . | . | . | Half the extent of a part on each local axis. Render culling reads it every frame, the broad phase every tick, and the `Size` property writes it. |
 | `scene.BreakGroup` | 12 | 4 | yes | yes | . | . | . | How a structure of welded pieces comes apart: whether it breaks by itself, how many fallen pieces it may have and how long they stay. |
 | `scene.BreakLimits` | 12 | 4 | yes | yes | . | . | . | The push from one part and the sustained force from all of them that a part stands before physics reports it broken. Read when a step publishes its contacts. |
@@ -350,7 +351,9 @@ state until v0.19.
 | `scene.LayeredShaders` | 120 | 8 | yes | . | . | . | yes | Per-world singleton holding the surfaces `ResolveMaterials` generates from layer stacks, and what each part's stack was built from. Derived and never saved. |
 | `scene.Light` | 28 | 4 | yes | yes | . | . | . | A point, spot or surface light: colour, brightness, range, cone angle, face and enabled flag. The client walks these rows and fills its lighting uniforms. |
 | `scene.LightEmitter` | 24 | 4 | yes | yes | . | . | . | A glow placed by its parent part or attachment: colour, brightness, reach and whether it peaks at the centre or on the inscribed sphere. Resolved into the lens snapshot and drawn additively after every lens, so a glow needs no lens and a lens never glows. |
+| `scene.LightProbes` | 32 | 4 | yes | . | yes | . | . | On a `LightProbeVolume`: the box its probes stand in, how far apart, and the picture their baked light is in. |
 | `scene.LightingService` | 44 | 4 | yes | yes | . | . | . | On the single `Lighting` service instance: ambient and outdoor ambient colour, sun brightness, time of day, geographic latitude and the default render feature policy. |
+| `scene.LocalBouncedLight` | 2 | 1 | yes | . | . | . | yes | Resource: the `Lighting.BouncedLight` the scripts of a joined machine set for that machine alone, kept until the server changes its own. Never saved or replicated. |
 | `scene.LocalLighting` | 88 | 4 | yes | . | . | . | yes | Resource: the ambient light, brightness, hour and latitude the scripts of a joined machine set for that machine alone, each kept until the server changes the same field. Never saved or replicated. |
 | `scene.LocalMoveIntent` | 88 | 8 | yes | yes | . | . | yes | Resource on a client: the local player's move, facing and jump request from `Player:Move`, `Player:SetFacingDirection` and `Humanoid.Jump`, with the portal crossing the move was read against, and the `HipHeight` and `PlatformStand` a script set on its own character. Sent as a move input or applied through the player's lease; never replicated. |
 | `scene.LocalPlayer` | 8 | 8 | yes | yes | . | . | yes | Resource: the `Player` this host is looking through, or null on a server. It backs the `Players.LocalPlayer` property. |
@@ -506,12 +509,12 @@ state until v0.19.
 | `scene.Tension` | 32 | 4 | yes | yes | . | . | . | Makes its parent part's drawn mesh report stretch and squash each frame: the attribute channel it writes, what it measures against (rest shape or a pattern attribute), slack, smoothing and memory. |
 | `scene.Terrain` | 32 | 8 | yes | . | . | . | . | Component: the authored recipe on the generated Terrain instance under Workspace. It stores the graph, seed, chunk extent and resolution, vertical extent and view distance, while generated ground remains derived. |
 | `scene.TerrainChunk` | 16 | 8 | yes | . | . | . | yes | Which chunk a generated `TerrainChunk` part is and which recipe built it. Local derived state: never saved or replicated, and a stale row is rebuilt. |
-| `scene.TerrainGathered` | 64 | 8 | yes | . | . | . | yes | Resource: the regions of the world as one sorted volume, made again when one changes. Never saved or sent. |
+| `scene.TerrainGathered` | 112 | 8 | yes | . | . | . | yes | Resource: the regions of the world as one sorted volume, made again when one changes. Never saved or sent. |
 | `scene.TerrainHeights` | 136 | 8 | yes | . | . | . | yes | Resource: the heights of the squares of ground last made solid, kept so that an edit builds them again quickly. Never saved or sent. |
 | `scene.TerrainIsland` | 52 | 4 | yes | yes | . | . | . | On a `TerrainIsland`: where one island of the generator `Isles` lies, how large it is and what kind of land and shore it has. |
 | `scene.TerrainLayer` | 100 | 4 | yes | . | . | . | . | On a `TerrainLayer`: the material or colour the ground is covered with, and the slopes and heights it covers. |
 | `scene.TerrainPad` | 44 | 4 | yes | . | yes | . | . | On a `TerrainPad`: a level place worked into smooth ground, how large it is and which layer covers it. |
-| `scene.TerrainRegion` | 216 | 8 | yes | . | . | . | . | On a `TerrainRegion`: the edited bricks of one cube of ground, 32 voxels a side. Everywhere else the ground is what the recipe makes. |
+| `scene.TerrainRegion` | 224 | 8 | yes | . | . | . | . | On a `TerrainRegion`: the edited bricks of one cube of ground, 32 voxels a side, and the water painted in it. Everywhere else the ground is what the recipe makes. |
 | `scene.TerrainRivers` | 64 | 8 | yes | . | . | . | yes | Resource: the islands, rivers, ponds, roads and pads of the recipe's ground, or the work that is making them. Never saved or sent: every machine makes the same. |
 | `scene.TerrainRoad` | 48 | 8 | yes | . | . | . | . | On a `TerrainRoad`: the points a road runs through, its width and grade and which layer covers it. |
 | `scene.TextContent` | 32 | 8 | yes | . | . | . | . | The text a `StringValue` or `LocalizationTable` holds, verbatim and not interned. Written through the `Value` property and by Rojo `.txt`/`.csv` sync. |
@@ -638,7 +641,7 @@ state until v0.19.
 |---|---|---|---|---|---|---|---|---|
 | `water.Regions` | 24 | 8 | yes | . | . | . | yes | Resource: the grid of every Simulated WaterBody: ground, depth and motion. Saved by the authority, never sent; a replica reads scene.WaterTile rows into its own. |
 | `water.Shores` | 56 | 8 | yes | . | . | . | yes | Resource: the ground and the wave map of every Ocean with ShoreWaves. Saved by the authority without the maps, never sent; a replica makes its own from scene.WaterTile rows. |
-| `water.State` | 208 | 8 | yes | . | . | . | yes | Resource: which parts the last water step found in the water, the water it asked and the channels of its rivers. Derived on each machine; never saved or sent. |
+| `water.State` | 224 | 8 | yes | . | . | . | yes | Resource: which parts the last water step found in the water, the water it asked and the channels of its rivers. Derived on each machine; never saved or sent. |
 
 ## `weather`
 
@@ -671,4 +674,4 @@ state until v0.19.
 
 ---
 
-558 components registered by the engine, 0 without a description.
+570 components registered by the engine, 0 without a description.
