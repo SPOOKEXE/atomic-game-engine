@@ -46,7 +46,7 @@ local Iguana: Kinds.Species = {
 			elseif part == "Leg" then
 				-- The colour of the flank at the hip, rusty at the elbow and knee, dark at the toes.
 				local out_ = math.abs(p.X)
-				return green:Lerp(rust, soft(0.05, 0.11, out_) * 0.42):Lerp(dark, soft(0.05, 0.008, p.Y) * 0.75)
+				return green:Lerp(rust, soft(0.05, 0.11, out_) * 0.24):Lerp(dark, soft(0.05, 0.008, p.Y) * 0.75)
 			elseif part == "Tail" then
 				return green:Lerp(grey, soft(0.25, 0.6, p.Z))
 			end
