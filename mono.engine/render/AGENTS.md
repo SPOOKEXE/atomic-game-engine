@@ -342,6 +342,13 @@ find what breaks them. What is there to use:
   no such pass, does so itself: `ThroughAir`, with rows from `PlaceRows::WithAirBefore`.
 - The formulas are written twice, in `engine-air.glsl` and `AirModel.cpp`, and
   `engine.render.planetair` and `engine.render.planetsky` hold both against plain sums.
+- The clouds of a planet (`sky/PlanetClouds.hpp`, `nodes/PlanetCloudNodes.cpp`) follow from seeds and
+  `Environment::CloudTime` alone, so clients agree. Keep state and frame counts out of them.
+- They share the temporal, upsampling and shadow passes of flat weather. `PreviousEye.w > 0` and
+  `Controls.w < 0` say that the rows are a planet's.
+- `State->Sun` is the way light goes, `AIR_SUN` the way to the sun.
+- From space half a pixel aside is a kilometre of height. Send a ray through the middle of the texel its
+  depth is from, by `WayThrough`.
 
 ## The sun's wide maps
 

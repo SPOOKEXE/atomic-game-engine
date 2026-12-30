@@ -77,7 +77,7 @@ darkens the ground below.
 
 | Property | Round a planet |
 |---|---|
-| `Cover` | How much of the sky is clouded. Deserts get less, wet belts more. 0.36 leaves most land in view. |
+| `Cover` | How much of the sky is clouded. Deserts get less, wet belts more. At 0.36 a good part of the land is in view from space. |
 | `Density` | How little light comes through. |
 | `Color`, `Scattering`, `Detail` | As over flat land. |
 | `Height`, `Thickness` | Base and depth of fair weather clouds, each times 5 km. Storms tower to 12 km. |
