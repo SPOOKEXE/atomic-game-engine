@@ -229,9 +229,8 @@ namespace engine::scene {
 	// @param edit  With its centre in metres from the world's zero.
 	// @param store A world this machine may write: a replica is told its ground.
 	// @return False when nothing was changed because the edit is refused.
-	bool EditTerrain(
-		ecs::Store &store, const TerrainEdit &edit, TerrainMatter matter = TerrainMatter::Ground
-	);
+	bool
+	EditTerrain(ecs::Store &store, const TerrainEdit &edit, TerrainMatter matter = TerrainMatter::Ground);
 
 	// Puts whole bricks in, or takes them out where the handle is null. What an
 	// editor's undo and a script's voxels use.
@@ -316,14 +315,12 @@ namespace engine::scene {
 	// @param water From `PaintedWaterOf`.
 	// @param place Metres from the world's zero.
 	// @return False without any there.
-	bool PaintedWaterAt(
-		const TerrainSnapshot &water, const std::array<double, 3> &place, PaintedWaterSpan &out
-	);
+	bool
+	PaintedWaterAt(const TerrainSnapshot &water, const std::array<double, 3> &place, PaintedWaterSpan &out);
 
 	// The box round all painted water, in metres from the world's zero. False without any.
-	bool PaintedWaterBounds(
-		const TerrainSnapshot &water, std::array<double, 3> &low, std::array<double, 3> &high
-	);
+	bool
+	PaintedWaterBounds(const TerrainSnapshot &water, std::array<double, 3> &low, std::array<double, 3> &high);
 
 	// A signature of the edits in a rectangle, in metres from the world's zero.
 	// Zero where there are none. With `TerrainSnapshot::Recipe` it says whether

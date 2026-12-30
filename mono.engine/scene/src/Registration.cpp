@@ -3023,10 +3023,12 @@ namespace engine::scene {
 		 "again quickly. Never saved or sent.",
 		 true},
 		{"scene.TerrainIsland",
-		 "On a `TerrainIsland`: where one island of the generator `Isles` lies, how large it is and what kind "
+		 "On a `TerrainIsland`: where one island of the generator `Isles` lies, how large it is and what "
+		 "kind "
 		 "of land and shore it has."},
 		{"scene.TerrainPad",
-		 "On a `TerrainPad`: a level place worked into smooth ground, how large it is and which layer covers it."},
+		 "On a `TerrainPad`: a level place worked into smooth ground, how large it is and which layer covers "
+		 "it."},
 		{"scene.TerrainRoad",
 		 "On a `TerrainRoad`: the points a road runs through, its width and grade and which layer covers it."},
 		{"scene.TerrainRivers",

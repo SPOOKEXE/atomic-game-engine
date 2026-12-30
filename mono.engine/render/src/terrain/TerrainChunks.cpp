@@ -191,8 +191,7 @@ namespace engine::render {
 				// Below, level with or above: two bits each.
 				around = around << 2 | uint64_t(level + 1 - key.Level);
 			wish.Signature = scene::TerrainMix(
-				scene::TerrainMix(RecipeOverColumn(ground, key), ChunkKeyHash{}(key)),
-				around
+				scene::TerrainMix(RecipeOverColumn(ground, key), ChunkKeyHash{}(key)), around
 			);
 			wishes.push_back(wish);
 		}

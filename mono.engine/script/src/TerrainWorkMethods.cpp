@@ -49,7 +49,8 @@ namespace engine::script {
 			for (const double count : {columns, rows})
 				if (!(count >= 1.0) || count > MOST_COLUMNS || count != std::floor(count))
 					call.Raise("reading the ground needs 1 to 4096 columns and rows");
-			if (columns * rows > MOST_PLACES) call.Raise("reading the ground takes 2097152 places at the most");
+			if (columns * rows > MOST_PLACES)
+				call.Raise("reading the ground takes 2097152 places at the most");
 			const world::WorldPoint point =
 				world::WorldPointOf(call.World(), {corner.Vector3.X, 0.0f, corner.Vector3.Z});
 			return {point.X, point.Z, spacing, size_t(columns), size_t(rows)};
@@ -58,17 +59,14 @@ namespace engine::script {
 		// Fills a float for each place, row by row on every thread there is.
 		template <class F> void ReturnPlaces(ScriptCall &call, const Places &places, const F &valueAt) {
 			std::vector<float> values(places.Columns * places.Rows);
-			parallel::Jobs::For(
-				places.Rows,
-				1,
-				[&](size_t begin, size_t end) {
-					for (size_t row = begin; row < end; ++row)
-						for (size_t column = 0; column < places.Columns; ++column)
-							values[row * places.Columns + column] = valueAt(
-								places.X + double(column) * places.Spacing, places.Z + double(row) * places.Spacing
-							);
-				}
-			);
+			parallel::Jobs::For(places.Rows, 1, [&](size_t begin, size_t end) {
+				for (size_t row = begin; row < end; ++row)
+					for (size_t column = 0; column < places.Columns; ++column)
+						values[row * places.Columns + column] = valueAt(
+							places.X + double(column) * places.Spacing,
+							places.Z + double(row) * places.Spacing
+						);
+			});
 			call.ReturnBytes(std::as_bytes(std::span(values)));
 		}
 
@@ -120,7 +118,8 @@ namespace engine::script {
 			const auto [works, index] = FinishedRoad(call);
 			if (index >= 0) {
 				const scene::TerrainWorks::Road &road = works->Roads()[size_t(index)];
-				for (const scene::TerrainWorks::Point &point : works->Points().subspan(road.First, road.Count))
+				for (const scene::TerrainWorks::Point &point :
+					 works->Points().subspan(road.First, road.Count))
 					out.Items.push_back(PlaceValue(call, point.X, point.Y, point.Z));
 			}
 			call.ReturnValue(out);

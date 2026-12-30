@@ -118,8 +118,12 @@ namespace engine::scene {
 			Classes::Register("TerrainIsland", instance, std::array{ecs::Components::Of<TerrainIsland>()});
 		Classes::Property<&TerrainIsland::Position>(island, "Position");
 		Classes::Property<&TerrainIsland::Seed>(island, "Seed");
-		Classes::ClampedProperty<&TerrainIsland::Radius, ISLAND_RADIUS[0], ISLAND_RADIUS[1]>(island, "Radius");
-		Classes::ClampedProperty<&TerrainIsland::Height, ISLAND_HEIGHT[0], ISLAND_HEIGHT[1]>(island, "Height");
+		Classes::ClampedProperty<&TerrainIsland::Radius, ISLAND_RADIUS[0], ISLAND_RADIUS[1]>(
+			island, "Radius"
+		);
+		Classes::ClampedProperty<&TerrainIsland::Height, ISLAND_HEIGHT[0], ISLAND_HEIGHT[1]>(
+			island, "Height"
+		);
 		Classes::ClampedProperty<&TerrainIsland::Beach, ISLAND_BEACH[0], ISLAND_BEACH[1]>(island, "Beach");
 		Classes::ClampedProperty<&TerrainIsland::Mountains, 0.0f, 1.0f>(island, "Mountains");
 		Classes::ClampedProperty<&TerrainIsland::Ruggedness, 0.0f, 1.0f>(island, "Ruggedness");
@@ -129,7 +133,8 @@ namespace engine::scene {
 		Classes::ClampedProperty<&TerrainIsland::Terraces, 0.0f, 1.0f>(island, "Terraces");
 		TagDeclaredProperties(island, core::Name("Terrain"));
 		constexpr ecs::PropertyDoc DOCS[] = {
-			{"Position", "Its middle, in metres from the world's zero. The sea is at height zero, whatever Y says."},
+			{"Position",
+			 "Its middle, in metres from the world's zero. The sea is at height zero, whatever Y says."},
 			{"Seed", "What makes two islands with the same numbers different."},
 			{"Radius", "Metres from its middle to the shore, on average."},
 			{"Height", "Metres of its highest land over the sea. No more than its radius."},
@@ -139,7 +144,8 @@ namespace engine::scene {
 			{"Coast", "0 is a round shore, 1 is bays, capes, stacks and skerries."},
 			{"Cliffs", "The share of the shore that is cliff and not beach, 0 to 1."},
 			{"Lowland", "The share of the land that is low and gentle, fit to build on, 0 to 1."},
-			{"Terraces", "How much harder some layers of the rock are, 0 to 1: steps with shelves over them."},
+			{"Terraces",
+			 "How much harder some layers of the rock are, 0 to 1: steps with shelves over them."},
 		};
 		Classes::Document(island, DOCS);
 	}

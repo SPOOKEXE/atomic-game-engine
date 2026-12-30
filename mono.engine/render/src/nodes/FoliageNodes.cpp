@@ -174,9 +174,8 @@ namespace engine::render {
 			return std::round(metres / FOLIAGE_SHADOW_STEP) * FOLIAGE_SHADOW_STEP;
 		};
 		const core::Vector3 &eye = place.Focus;
-		const auto plants = FoliageCasterBounds(
-			source.Foliage, {step(eye.X), step(eye.Y), step(eye.Z)}, Prepared.PlantsCast
-		);
+		const auto plants =
+			FoliageCasterBounds(source.Foliage, {step(eye.X), step(eye.Y), step(eye.Z)}, Prepared.PlantsCast);
 		if (plants) bounds = Prepared.Instances.empty() ? *plants : bounds.Union(*plants);
 	}
 

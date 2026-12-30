@@ -471,7 +471,9 @@ TEST_CASE("painted water stays where it is put, beside ground that knows nothing
 	InstallServices(store);
 	const ecs::Entity terrain = TerrainInstanceOf(store);
 	store.GetMutable<SmoothTerrain>(terrain)->Smooth = true;
-	REQUIRE(EditTerrain(store, {.Shape = TerrainBrushShape::Box, .Centre = {0, -8, 0}, .Extent = {12, 8, 12}}));
+	REQUIRE(
+		EditTerrain(store, {.Shape = TerrainBrushShape::Box, .Centre = {0, -8, 0}, .Extent = {12, 8, 12}})
+	);
 	const TerrainSnapshot ground = TerrainSnapshotOf(store);
 	const auto bodies = [&](ecs::Store &world) {
 		size_t count = 0;

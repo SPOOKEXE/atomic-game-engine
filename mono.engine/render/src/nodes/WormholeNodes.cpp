@@ -809,11 +809,10 @@ namespace engine::render {
 				return std::max({std::abs(seen.x), std::abs(seen.y), std::abs(2.0f * seen.z - 1.0f)}) < 0.8f;
 			};
 			if (holds(view.LightViewProjection)) return false;
-			const glm::mat4 &wide = view.SunMiddle && holds(view.MiddleLightViewProjection)
-										? view.MiddleLightViewProjection
-									: view.SunOuter && holds(view.OuterLightViewProjection)
-										? view.OuterLightViewProjection
-										: view.FarLightViewProjection;
+			const glm::mat4 &wide =
+				view.SunMiddle && holds(view.MiddleLightViewProjection) ? view.MiddleLightViewProjection
+				: view.SunOuter && holds(view.OuterLightViewProjection) ? view.OuterLightViewProjection
+																		: view.FarLightViewProjection;
 			const glm::mat4 &lens = view.Matrices.ViewProjection;
 			const float across = glm::length(glm::vec3(lens[0][1], lens[1][1], lens[2][1])) * float(height);
 			const float pixel = 2.0f * (parallel ? 1.0f : away) / across;

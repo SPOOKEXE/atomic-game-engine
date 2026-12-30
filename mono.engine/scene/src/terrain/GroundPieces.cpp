@@ -147,7 +147,9 @@ namespace engine::scene::detail {
 	GroundPiece::Key
 	GroundPiece::KeyOf(const TerrainSnapshot &ground, const GroundSquare &square, uint64_t signature) {
 		return {
-			TerrainMix(RecipeOverSquare(ground, square), std::bit_cast<uintptr_t>(ground.Height)), signature, square
+			TerrainMix(RecipeOverSquare(ground, square), std::bit_cast<uintptr_t>(ground.Height)),
+			signature,
+			square
 		};
 	}
 

@@ -82,9 +82,11 @@ namespace engine::scene {
 					const double away = Length(fromX, fromZ);
 					if (away > radius * 1.7) continue;
 					// No rock is round.
-					const double edge = here * radius * (1.0 + 0.5 * Rolling(seed + 5, x, z, radius * 1.3, 3));
+					const double edge =
+						here * radius * (1.0 + 0.5 * Rolling(seed + 5, x, z, radius * 1.3, 3));
 					const double inside = std::clamp(1.0 - away / edge, 0.0, 1.0);
-					const double top = Mix(high[0], high[1], size * size * 0.6 + 0.4 * (0.5 + 0.5 * Part(more, 20)));
+					const double top =
+						Mix(high[0], high[1], size * size * 0.6 + 0.4 * (0.5 + 0.5 * Part(more, 20)));
 					if (inside <= 0.0) continue;
 					const double rise = std::min(inside * sharp, 1.0);
 					const double rough = 1.0 + 0.45 * Rolling(seed + 6, x, z, 13.0, 3) * inside;
@@ -109,7 +111,8 @@ namespace engine::scene {
 			const double fromZ = z - (lowZ + 0.5 + 0.18 * Part(hash, 20)) * CELL;
 			const double away = Length(fromX, fromZ);
 			if (away > radius * 1.25) return 0.0;
-			const double inside = 1.0 - Step(0.0, 1.0, away / (radius * (1.0 + 0.8 * Rolling(seed + 1, x, z, 85.0, 3))));
+			const double inside =
+				1.0 - Step(0.0, 1.0, away / (radius * (1.0 + 0.8 * Rolling(seed + 1, x, z, 85.0, 3))));
 			return 8.0 * level * inside;
 		}
 
@@ -125,14 +128,24 @@ namespace engine::scene {
 				const double atX = x - island.Position.X, atZ = z - island.Position.Z;
 				const IsleMap::Place place = maps[index]->At(atX, atZ);
 				if (!place.Known) {
-					out.Inland = out.Known ? Joined(out.Inland, place.Inland, 90.0) : std::max(out.Inland, place.Inland);
+					out.Inland = out.Known ? Joined(out.Inland, place.Inland, 90.0)
+										   : std::max(out.Inland, place.Inland);
 					continue;
 				}
 				if (!out.Known) {
 					const double inland = std::max(out.Inland, place.Inland);
-					out = {place.Height,		   inland,			   place.Cliff,			 place.Low,
-						   place.SlopeX,		   place.SlopeZ,	   double(island.Ruggedness), double(island.Coast),
-						   double(island.Beach), true};
+					out = {
+						place.Height,
+						inland,
+						place.Cliff,
+						place.Low,
+						place.SlopeX,
+						place.SlopeZ,
+						double(island.Ruggedness),
+						double(island.Coast),
+						double(island.Beach),
+						true
+					};
 					continue;
 				}
 				// The island a place lies further inside of says what kind of land it is.
@@ -141,7 +154,9 @@ namespace engine::scene {
 				const double over = Step(-14.0, 14.0, place.Height - out.Height);
 				out.SlopeX = Mix(out.SlopeX, place.SlopeX, over);
 				out.SlopeZ = Mix(out.SlopeZ, place.SlopeZ, over);
-				out.Height = Joined(out.Height, place.Height, std::clamp(2.0 * std::min(out.Height, place.Height), 0.01, 14.0));
+				out.Height = Joined(
+					out.Height, place.Height, std::clamp(2.0 * std::min(out.Height, place.Height), 0.01, 14.0)
+				);
 				out.Cliff = Mix(out.Cliff, place.Cliff, share);
 				out.Low = Mix(out.Low, place.Low, share);
 				out.Rugged = Mix(out.Rugged, double(island.Ruggedness), share);
@@ -168,17 +183,30 @@ namespace engine::scene {
 				// Deep water comes close to a cliff, and lies far out from a beach.
 				sea = BedAt(away) * (1.0 + 0.16 * Rolling(seed + 2, x, z, 700.0, 4)) -
 					  5.0 * cliff * Step(4.0, 40.0, away) * (1.0 - Step(120.0, 390.0, away));
-				if (away > 30.0) sea += 0.5 * Rolling(seed + 13, x, z, 90.0, 3) * Step(30.0, 90.0, away) * (1.0 - Step(250.0, 390.0, away));
+				if (away > 30.0)
+					sea += 0.5 * Rolling(seed + 13, x, z, 90.0, 3) * Step(30.0, 90.0, away) *
+						   (1.0 - Step(250.0, 390.0, away));
 				if (lay.Coast > 0.05 && lay.Inland < 0.0) {
 					// Stacks off a cliff, and further out rocks the waves break on.
-					const double near = Step(-150.0, -80.0, lay.Inland) * (1.0 - Step(-34.0, -14.0, lay.Inland));
+					const double near =
+						Step(-150.0, -80.0, lay.Inland) * (1.0 - Step(-34.0, -14.0, lay.Inland));
 					const double stacks = near * Step(0.2, 0.6, cliff);
 					if (stacks > 0.2)
 						sea = RocksAt(
-							rocks + 4, x, z, sea, 74.0, 0.55 * lay.Coast, {7.0, 17.0}, {4.0, 30.0}, 2.2, stacks
+							rocks + 4,
+							x,
+							z,
+							sea,
+							74.0,
+							0.55 * lay.Coast,
+							{7.0, 17.0},
+							{4.0, 30.0},
+							2.2,
+							stacks
 						);
 					// They lie in shoals, with open water between.
-					const double far = Step(-420.0, -330.0, lay.Inland) * (1.0 - Step(-90.0, -40.0, lay.Inland)) *
+					const double far = Step(-420.0, -330.0, lay.Inland) *
+									   (1.0 - Step(-90.0, -40.0, lay.Inland)) *
 									   Step(0.12, 0.3, Rolling(rocks + 6, x, z, 620.0, 2));
 					if (far > 0.2)
 						sea = RocksAt(
@@ -210,7 +238,8 @@ namespace engine::scene {
 						(downX * turnX - downZ * turnZ) / steep,
 						(downX * turnZ + downZ * turnX) / steep
 					);
-					const double deep = wave * Mix(0.02, 0.125, lay.Rugged) * steep * steep / (0.16 + steep * steep);
+					const double deep =
+						wave * Mix(0.02, 0.125, lay.Rugged) * steep * steep / (0.16 + steep * steep);
 					land += cut.Height * deep;
 					downX += (cut.X * turnX + cut.Z * turnZ) * deep / wave;
 					downZ += (cut.Z * turnX - cut.X * turnZ) * deep / wave;
@@ -224,7 +253,8 @@ namespace engine::scene {
 			// Rock stands out of the steepest land, and not all along it.
 			double crags = Step(0.62, 1.1, slope) * lay.Rugged;
 			if (crags > 0.0) crags *= Step(-0.12, 0.4, Rolling(seed + 17, x, z, 310.0, 3));
-			land += rough * Mix(0.9, 0.45, lay.Low) * (1.0 + 2.2 * std::min(slope, 1.2)) + rough * crags * 7.0;
+			land +=
+				rough * Mix(0.9, 0.45, lay.Low) * (1.0 + 2.2 * std::min(slope, 1.2)) + rough * crags * 7.0;
 			if (crags > 0.0) {
 				const double lies = 9.0 * nooks + 0.06 * (x + 0.6 * z);
 				land = Mix(land, Ledges(seed, land + lies, 15.0) - lies, 0.75 * std::min(crags * 1.6, 1.0));
@@ -250,7 +280,8 @@ namespace engine::scene {
 			// A cliff: rocks at its foot, a face with ledges, and a round edge on top.
 			double wall = 0.0;
 			if (cliff > 0.001) {
-				const double foot = 1.6 * Step(-16.0, 5.0, inland) * (0.6 + 1.6 * Rolling(seed + 16, x, z, 9.0, 3));
+				const double foot =
+					1.6 * Step(-16.0, 5.0, inland) * (0.6 + 1.6 * Rolling(seed + 16, x, z, 9.0, 3));
 				// Buttresses stand out of it and clefts run up between them.
 				const double cleft = Rolling(seed + 20, x, z, 38.0, 3);
 				const double within = inland - 3.0 - 9.0 * Step(-0.1, 0.45, cleft) * Step(12.0, 60.0, land);
@@ -262,7 +293,10 @@ namespace engine::scene {
 				const double band = Mix(thick, Ledges(seed + 21, thick, 6.0), 0.5) - lies;
 				const double bare = Step(0.0, 0.08, face) * (1.0 - Step(0.75, 1.0, face));
 				wall = std::max(Mix(rise, band, 0.9 * bare), inland < 24.0 ? foot : 0.0);
-				if (inland <= 3.0) wall = std::max(Mix(sea, 0.3, Step(-26.0, 3.0, inland)), Mix(sea, foot, Step(-16.0, -4.0, inland)));
+				if (inland <= 3.0)
+					wall = std::max(
+						Mix(sea, 0.3, Step(-26.0, 3.0, inland)), Mix(sea, foot, Step(-16.0, -4.0, inland))
+					);
 			}
 			const double height = Mix(shore, wall, cliff);
 			return inland <= 0.0 ? std::max(height, sea) : height;
@@ -295,7 +329,9 @@ namespace engine::scene {
 
 	float TerrainIsles::HeightAt(double x, double z) const {
 		if (!std::isfinite(x) || !std::isfinite(z)) return float(-DEEPEST);
-		return float(std::clamp(Shape(Seed, Rocks, x, z, LayAt(Islands, Maps, x, z)), -double(Reach), double(Reach)));
+		return float(
+			std::clamp(Shape(Seed, Rocks, x, z, LayAt(Islands, Maps, x, z)), -double(Reach), double(Reach))
+		);
 	}
 	float TerrainIsles::InlandAt(double x, double z) const {
 		if (!std::isfinite(x) || !std::isfinite(z)) return -1.0e9f;

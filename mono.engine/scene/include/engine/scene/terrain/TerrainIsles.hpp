@@ -114,6 +114,8 @@ namespace engine::scene {
 		size_t Bytes() const;
 
 	  private:
+		// arch-waiver ecs-copy: the numbers this land was grown from. It never changes once made, and
+		// jobs read it while the store moves on.
 		std::vector<TerrainIsland> Islands;
 		// By island.
 		std::vector<std::shared_ptr<const IsleMap>> Maps;

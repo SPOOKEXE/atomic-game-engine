@@ -155,7 +155,8 @@ namespace engine::vegetation {
 	// How far its leaves have turned to their autumn colour, 0 to 1.
 	float AutumnInSeason(const SpeciesRecipe &recipe, float season);
 	// The recipe with its leaves in the colour of the season. A plant's own tint can only brighten its mesh
-	// a little, so dark summer leaves turn to autumn in the mesh, in eight steps, and by tint the rest of the way.
+	// a little, so dark summer leaves turn to autumn in the mesh, in eight steps, and by tint the rest of the
+	// way.
 	SpeciesRecipe InSeason(SpeciesRecipe recipe, float season);
 	// Whether its flowers are open.
 	bool BloomsInSeason(const SpeciesRecipe &recipe, float season);

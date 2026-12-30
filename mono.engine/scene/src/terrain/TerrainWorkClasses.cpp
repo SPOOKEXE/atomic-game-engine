@@ -41,8 +41,15 @@ namespace engine::scene {
 			for (size_t index = 0; index < count; ++index) {
 				const TerrainPad &pad = pads[index];
 				for (const float value :
-					 {pad.Position.X, pad.Position.Y, pad.Position.Z, pad.Size.X, pad.Size.Y, pad.Turn, pad.Rounding,
-					  pad.Blend, pad.Wear})
+					 {pad.Position.X,
+					  pad.Position.Y,
+					  pad.Position.Z,
+					  pad.Size.X,
+					  pad.Size.Y,
+					  pad.Turn,
+					  pad.Rounding,
+					  pad.Blend,
+					  pad.Wear})
 					writer.WriteFloat(value);
 				writer.WriteInt32(pad.Layer);
 				writer.WriteBool(pad.FollowsGround);
@@ -54,8 +61,15 @@ namespace engine::scene {
 			for (size_t index = 0; index < count; ++index) {
 				TerrainPad pad;
 				for (float *const value :
-					 {&pad.Position.X, &pad.Position.Y, &pad.Position.Z, &pad.Size.X, &pad.Size.Y, &pad.Turn,
-					  &pad.Rounding, &pad.Blend, &pad.Wear})
+					 {&pad.Position.X,
+					  &pad.Position.Y,
+					  &pad.Position.Z,
+					  &pad.Size.X,
+					  &pad.Size.Y,
+					  &pad.Turn,
+					  &pad.Rounding,
+					  &pad.Blend,
+					  &pad.Wear})
 					*value = reader.ReadFloat();
 				pad.Layer = reader.ReadInt32();
 				pad.FollowsGround = reader.ReadBool();
@@ -166,10 +180,10 @@ namespace engine::scene {
 		};
 		pad.Size = {Within(pad.Size.X, PAD_SIZE, plain.Size.X), Within(pad.Size.Y, PAD_SIZE, plain.Size.Y)};
 		// One turn is enough, and keeps the sum exact.
-		pad.Turn = std::isfinite(pad.Turn) ? float(double(pad.Turn) - 360.0 * std::floor(double(pad.Turn) / 360.0))
-										   : 0.0f;
-		pad.Rounding =
-			Within(pad.Rounding, {0.0f, std::min(pad.Size.X, pad.Size.Y) * 0.5f}, plain.Rounding);
+		pad.Turn = std::isfinite(pad.Turn)
+					   ? float(double(pad.Turn) - 360.0 * std::floor(double(pad.Turn) / 360.0))
+					   : 0.0f;
+		pad.Rounding = Within(pad.Rounding, {0.0f, std::min(pad.Size.X, pad.Size.Y) * 0.5f}, plain.Rounding);
 		pad.Rounding = std::min(pad.Rounding, std::min(pad.Size.X, pad.Size.Y) * 0.5f);
 		pad.Blend = Within(pad.Blend, WORK_BLEND, plain.Blend);
 		pad.Wear = Within(pad.Wear, {0.0f, 1.0f}, plain.Wear);
@@ -257,8 +271,15 @@ namespace engine::scene {
 		EachWork<TerrainPad>(store, [&](const TerrainPad &pad) {
 			uint64_t key = MixFloats(
 				0x9ad,
-				{pad.Position.X, pad.Position.Y, pad.Position.Z, pad.Size.X, pad.Size.Y, pad.Turn, pad.Rounding,
-				 pad.Blend, pad.Wear}
+				{pad.Position.X,
+				 pad.Position.Y,
+				 pad.Position.Z,
+				 pad.Size.X,
+				 pad.Size.Y,
+				 pad.Turn,
+				 pad.Rounding,
+				 pad.Blend,
+				 pad.Wear}
 			);
 			sum += TerrainMix(key, uint64_t(uint32_t(pad.Layer)) << 1 | uint64_t(pad.FollowsGround));
 		});
@@ -299,7 +320,8 @@ namespace engine::scene {
 		TagDeclaredProperties(pad, core::Name("Terrain"));
 		constexpr ecs::PropertyDoc PAD_DOCS[] = {
 			{"Position",
-			 "Its middle, in metres from the world's zero. Y is its height when it does not follow the ground."},
+			 "Its middle, in metres from the world's zero. Y is its height when it does not follow the "
+			 "ground."},
 			{"FollowsGround", "Lays it at the mean height of the ground under it, whatever Y says."},
 			{"Size", "Metres along its own x and z."},
 			{"Turn", "Degrees it is turned about Y, as a part is."},
@@ -307,7 +329,8 @@ namespace engine::scene {
 			{"Blend",
 			 "Metres round it over which the ground comes back to what it was, and more where it cuts deep."},
 			{"Wear", "0 is a cover with a clean edge, 1 one that plants grow into."},
-			{"Layer", "The Index of the TerrainLayer that covers it, or -1 for what covers the ground there."},
+			{"Layer",
+			 "The Index of the TerrainLayer that covers it, or -1 for what covers the ground there."},
 		};
 		Classes::Document(pad, PAD_DOCS);
 
@@ -320,18 +343,24 @@ namespace engine::scene {
 		Classes::ClampedProperty<&TerrainRoad::Wear, 0.0f, 1.0f>(road, "Wear");
 		Classes::Computed(road, LayerProperty<TerrainRoad>());
 		TagDeclaredProperties(road, core::Name("Terrain"));
-		constexpr ecs::PropertyDoc ROAD_DOCS[] = {
-			{"Points",
-			 "What it runs through, in order, as text: x,z;x,z in metres from the world's zero. SetPoints takes "
-			 "a list."},
-			{"Width", "Metres across."},
-			{"Blend",
-			 "Metres beside it over which the ground comes back to what it was, and more where it cuts deep."},
-			{"Grade", "The most it climbs, in metres for each metre along. The ground is cut and filled for it."},
-			{"Wear",
-			 "0 is paved. 1 is two wheel tracks with plants between them, or one path when it is too narrow."},
-			{"Layer", "The Index of the TerrainLayer that covers it, or -1 for what covers the ground there."},
-		};
+		constexpr ecs::PropertyDoc ROAD_DOCS[] =
+			{
+				{"Points",
+				 "What it runs through, in order, as text: x,z;x,z in metres from the world's zero. "
+				 "SetPoints takes "
+				 "a list."},
+				{"Width", "Metres across."},
+				{"Blend",
+				 "Metres beside it over which the ground comes back to what it was, and more where it cuts "
+				 "deep."},
+				{"Grade",
+				 "The most it climbs, in metres for each metre along. The ground is cut and filled for it."},
+				{"Wear",
+				 "0 is paved. 1 is two wheel tracks with plants between them, or one path when it is too "
+				 "narrow."},
+				{"Layer",
+				 "The Index of the TerrainLayer that covers it, or -1 for what covers the ground there."},
+			};
 		Classes::Document(road, ROAD_DOCS);
 	}
 }

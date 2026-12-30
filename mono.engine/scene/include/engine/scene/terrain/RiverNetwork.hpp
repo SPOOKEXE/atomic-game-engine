@@ -42,8 +42,9 @@ namespace engine::scene {
 		// Islands are the same when they grew from the same numbers.
 		bool operator==(const RiverRecipe &other) const {
 			return Height == other.Height && (Isles == nullptr) == (other.Isles == nullptr) &&
-				   (Isles == nullptr || Isles->Signature() == other.Isles->Signature()) && Seed == other.Seed &&
-				   VerticalExtent == other.VerticalExtent && Catchment == other.Catchment;
+				   (Isles == nullptr || Isles->Signature() == other.Isles->Signature()) &&
+				   Seed == other.Seed && VerticalExtent == other.VerticalExtent &&
+				   Catchment == other.Catchment;
 		}
 	};
 

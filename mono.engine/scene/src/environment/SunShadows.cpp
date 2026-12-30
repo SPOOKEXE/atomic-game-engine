@@ -66,16 +66,19 @@ namespace engine::scene {
 			TagProperty(lighting, "SunColor", "Lighting");
 		}
 
-		constexpr ecs::PropertyDoc DOCS[] = {
-			{"SunColor", "The colour of the sun's light, by which `Brightness` is multiplied."},
-			{"ContactShadowLength",
-			 "Metres the picture is searched towards the sun, so that grass, leaves and stones shade what is "
-			 "right behind them, 0 to 8. 0 is off; 0.3 to 0.6 suits a meadow."},
-			{"MicroShadows",
-			 "How much of the sun the hollows in a material's occlusion map lose when it stands low, 0 to 1."},
-			{"ShadowDistance",
-			 "Metres from the camera within which plants cast shade from the sun, 64 to 4096. Parts and "
-			 "terrain cast at any distance."},
+		constexpr ecs::PropertyDoc DOCS[] =
+			{
+				{"SunColor", "The colour of the sun's light, by which `Brightness` is multiplied."},
+				{"ContactShadowLength",
+				 "Metres the picture is searched towards the sun, so that grass, leaves and stones shade "
+				 "what is "
+				 "right behind them, 0 to 8. 0 is off; 0.3 to 0.6 suits a meadow."},
+				{"MicroShadows",
+				 "How much of the sun the hollows in a material's occlusion map lose when it stands low, 0 "
+				 "to 1."},
+				{"ShadowDistance",
+				 "Metres from the camera within which plants cast shade from the sun, 64 to 4096. Parts and "
+				 "terrain cast at any distance."},
 		};
 	}
 

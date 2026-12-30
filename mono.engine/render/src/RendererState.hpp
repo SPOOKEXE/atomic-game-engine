@@ -2189,6 +2189,8 @@ namespace engine::render {
 		scene::BouncedLightQuality BouncedLight = scene::BouncedLightQuality::Off;
 		std::array<scene::LightProbeState, scene::MAX_SCENE_LIGHT_PROBES> LightProbes{};
 		size_t LightProbeCount = 0;
+		// arch-waiver ecs-copy: the clamped snapshot `SetLighting` hands over with the rest of a frame's
+		// lighting. The renderer has no store to read it from, and never writes it back.
 		scene::SunShadowSettings SunShade;
 
 		// What is in each slot of the instance buffer, filled in the same loop

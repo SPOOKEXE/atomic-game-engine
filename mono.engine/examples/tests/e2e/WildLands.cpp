@@ -1,5 +1,5 @@
-// The forest and the survival islands without a picture: a wood on hills with water in the valleys, and islands that
-// are planned, built, lived on and remade from one number.
+// The forest and the survival islands without a picture: a wood on hills with water in the valleys, and
+// islands that are planned, built, lived on and remade from one number.
 
 #include <engine/core/Flags.hpp>
 #include <engine/core/Paths.hpp>
@@ -25,7 +25,8 @@ TEST_DEPENDS("engine.scripthost.vegetationservice")
 namespace {
 	constexpr float TICK = 1.0f / 20.0f;
 
-	// What every check may name: the player, the state and the wishes of the islands, and the height of the ground.
+	// What every check may name: the player, the state and the wishes of the islands, and the height of the
+	// ground.
 	constexpr const char *KNOWN = R"(
 local Players, Replicated = game:GetService('Players'), game:GetService('ReplicatedStorage')
 local Vegetation = game:GetService('VegetationService')
@@ -132,7 +133,10 @@ assert(lighting.ContactShadowLength == 0 and lighting.MicroShadows == 0 and ligh
 )");
 }
 
-TEST_CASE("every seed is an island with a harbour, houses on dry level ground and roads round them", "[examples][isles]") {
+TEST_CASE(
+	"every seed is an island with a harbour, houses on dry level ground and roads round them",
+	"[examples][isles]"
+) {
 	WildSuite suite("SurvivalIsles.luau", "Place=The isle,Panel=false");
 	const auto remade = [&](const std::string &asks) {
 		suite.Does("keep('made', state:GetAttribute('Made'))\n" + asks);
@@ -198,10 +202,14 @@ control:FireServer('Hour', 'noon') control:FireServer(7, 7) control:FireServer('
 control:FireServer('Swing', 'hard') control:FireServer('Search') control:FireServer('Fire', 3)
 )");
 	suite.Go(1);
-	suite.Does("for _, name in { 'Made', 'Seed', 'Hour' } do assert(state:GetAttribute(name) == was(name), name) end");
+	suite.Does(
+		"for _, name in { 'Made', 'Seed', 'Hour' } do assert(state:GetAttribute(name) == was(name), name) end"
+	);
 }
 
-TEST_CASE("one lives on an island: searches a house, fells a tree, burns its wood and eats", "[examples][isles]") {
+TEST_CASE(
+	"one lives on an island: searches a house, fells a tree, burns its wood and eats", "[examples][isles]"
+) {
 	WildSuite suite("SurvivalIsles.luau", "Place=Harbour,Panel=false");
 	suite.Go(20);
 	suite.Does(R"(
@@ -242,7 +250,10 @@ control:FireServer('Here', was('near'))
 )");
 	for (int blow = 0; blow < 12; ++blow) {
 		// The player's own machine keeps saying where its camera is, so each blow says it again.
-		suite.Does("control:FireServer('Here', was('near')) control:FireServer('Swing', { was('near'), was('tree') + Vector3.new(0, 1.2, 0) - was('near') })");
+		suite.Does(
+			"control:FireServer('Here', was('near')) control:FireServer('Swing', { was('near'), was('tree') "
+			"+ Vector3.new(0, 1.2, 0) - was('near') })"
+		);
 		suite.Go(0.5f);
 	}
 	suite.Go(8);

@@ -90,7 +90,8 @@ TEST_CASE("a client has the islands, roads and pads of its server", "[replicatio
 	server.GetMutable<scene::TerrainPad>(pad)->Position = {10.0f, 0.0f, 80.0f};
 
 	const auto same = [&] {
-		const scene::TerrainSnapshot here = scene::TerrainSnapshotOf(server), there = scene::TerrainSnapshotOf(client);
+		const scene::TerrainSnapshot here = scene::TerrainSnapshotOf(server),
+									 there = scene::TerrainSnapshotOf(client);
 		REQUIRE(here.Isles != nullptr);
 		REQUIRE(there.Isles != nullptr);
 		CHECK(here.Recipe == there.Recipe);
@@ -99,7 +100,10 @@ TEST_CASE("a client has the islands, roads and pads of its server", "[replicatio
 		for (double x = -300.0; x < 800.0; x += 17.0)
 			for (double z = -300.0; z < 300.0; z += 17.0) {
 				const float land = here.LandAt(x, z);
-				apart += land != there.LandAt(x, z) || here.Works->Shape(x, z, land) != there.Works->Shape(x, z, land) ? 1 : 0;
+				apart += land != there.LandAt(x, z) ||
+								 here.Works->Shape(x, z, land) != there.Works->Shape(x, z, land)
+							 ? 1
+							 : 0;
 			}
 		CHECK(apart == 0);
 		return there.Recipe;
