@@ -29,6 +29,7 @@ tool. Read the schema a tool advertises for its arguments and limits. Longer des
 | `log_level` | Reads or sets log severity by category. |
 | `metrics_read` | Counters, gauges and distributions. |
 | `profile_frame` | The last frame as a flame graph. The first call only turns collection on. |
+| `update_counts` | Which places updated something, over how many rows, and which of them did it for nothing. The first call only turns collection on. |
 | `layer_table`, `module_get`, `module_may_link` | The module stack, one module's links, whether an edge is allowed. |
 | `test_run`, `test_result` | Starts suites without compiling, then reports them. |
 | `get_render_graph` | The installed render graph, schedule and memory profile. |
