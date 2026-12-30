@@ -20,6 +20,7 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/parallel/Tasks.hpp>
 #include <engine/scene/DrawInstance.hpp>
+#include <engine/scene/RowFacts.hpp>
 
 #include <SDL3/SDL_gpu.h>
 #include <glm/mat4x4.hpp>
@@ -80,7 +81,8 @@ namespace engine::render {
 			const PartImpostorEye &eye,
 			std::span<const scene::DrawInstance> rows,
 			std::vector<uint32_t> &order,
-			size_t &opaque
+			size_t &opaque,
+			const scene::RowFacts *facts = nullptr
 		);
 
 		// Forgets the last view's.
@@ -108,13 +110,16 @@ namespace engine::render {
 		// Finds and sends the parts that some pictures show as impostors, once the rows are
 		// packed, outside any pass. They replace the ones asked for before.
 		//
-		// @param slots How many of the first slots the pictures draw, all of them opaque.
+		// @param slots   How many of the first slots the pictures draw, all of them opaque.
+		// @param promise A number that promises the same rows while it and their span stay
+		//                the same, or zero for none. See `View::InstanceRevision`.
 		void SelectPictures(
 			RendererAccess::Impl &state,
 			SDL_GPUCommandBuffer *command,
 			const View &view,
 			uint32_t slots,
-			std::span<const PartPictureLook> looks
+			std::span<const PartPictureLook> looks,
+			uint64_t promise = 0
 		);
 
 		// Takes the slots an impostor stands for in one of them out of what its meshes are
@@ -273,10 +278,9 @@ namespace engine::render {
 			float Radius = 0.0f;
 			// The distance an author gave, or nought.
 			float Asked = 0.0f;
-			// Its row, and its slot where that is known.
-			uint32_t Row = 0, Slot = 0;
+			uint32_t Row = 0;
 		};
-		static Candidate CandidateOf(const scene::DrawInstance &row, uint32_t index, uint32_t slot);
+		static Candidate CandidateOf(const scene::DrawInstance &row, uint32_t index);
 		// Whether an eye sees one small enough for some impostor.
 		static bool SmallEnough(const Candidate &part, const PartImpostorEye &eye);
 		// How far the hand-over of a small enough part has come, in 63rds, and nought while
@@ -346,9 +350,17 @@ namespace engine::render {
 		std::vector<LookRun> Pictured;
 		std::vector<HiddenSlot> Hidden;
 		RowBuffer PictureRows;
-		// Every part of the view that may end in an impostor, listed for the first picture.
-		std::vector<Candidate> Candidates;
-		bool Listed = false;
+		// Every row that may end in an impostor, listed for the first picture and kept as long
+		// as its rows are promised to be the same.
+		struct CandidateList {
+			std::vector<Candidate> Rows;
+			const scene::DrawInstance *Of = nullptr;
+			size_t Count = 0;
+			uint64_t Promise = 0;
+			bool Everywhere = false;
+			// Whether it is of the view at hand.
+			bool Listed = false;
+		} Candidates;
 
 		bool Tried = false;
 		TargetPipeline BakeWhole, BakePacked, Surface, Motion, Shadow, Picture;

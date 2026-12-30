@@ -85,6 +85,7 @@ namespace engine::render {
 			// The light of a finer map that is read in place of this one wherever it reaches. What
 			// stands well inside it is left out, so that whoever moves there does not end this one.
 			std::optional<glm::mat4> Inside = std::nullopt;
+			bool operator==(const Map &) const = default;
 		};
 		using Maps = std::array<Map, size_t(SunMap::Count)>;
 
@@ -186,9 +187,16 @@ namespace engine::render {
 		};
 		std::vector<Placed> Places;
 		SDL_GPUDevice *Device = nullptr;
-		SDL_GPUBuffer *Buffer = nullptr;
-		SDL_GPUTransferBuffer *Transfer = nullptr;
-		uint32_t Capacity = 0;
+		// Rows on the device, that maps draw by.
+		struct Stream {
+			SDL_GPUBuffer *Buffer = nullptr;
+			SDL_GPUTransferBuffer *Transfer = nullptr;
+			uint32_t Capacity = 0;
+			std::vector<uint32_t> Rows;
+		};
+		// The near map's, which are others in every frame of an eye that moves, and those of
+		// the wide ones, one map after another.
+		Stream Close, Wide;
 		// What the maps draw for a slot, a bit for each map in each field.
 		struct Pick {
 			uint32_t Slot = 0;
@@ -210,10 +218,42 @@ namespace engine::render {
 			std::vector<Run> Runs;
 			uint32_t Rows = 0;
 		};
-		// The slots that any map draws, in their order, for each range of slots.
+		// What is kept of a scene slot while its row stands. See `SlotStamps`.
+		struct Known {
+			// Of where it stands and how large it is, or zero while nobody asked.
+			uint64_t Place = 0;
+			uint32_t Stamp = 0;
+			// The wide maps it is in, a bit each, over the number of the maps that was asked for.
+			uint32_t Wide = 0;
+		};
+		std::vector<Known> Remembered;
+		// Counts how often the wide maps moved, and where they were last.
+		uint32_t WidePlaces = 1;
+		Maps WideTold;
+		// What was asked for when `Kept` was picked.
+		struct Question {
+			uint32_t Reflected = 0, SurfaceFirst = 0, Surface = 0, WidePlaces = 0;
+			uint8_t Every = 0;
+			bool Copies = false;
+			bool operator==(const Question &) const = default;
+		};
+		std::optional<Question> Answered;
+		// The coarse copies that `Wide` was joined with, when it can stand.
+		std::optional<uint64_t> Joined;
+		// A range of slots, whose picks stand while its rows do if all of them are plain:
+		// nothing but the row and the maps says what such a one casts.
+		struct Range {
+			std::vector<uint32_t> Stamps;
+			bool Plain = false, Stood = false;
+		};
+		std::vector<Range> Ranges;
+		// The slots the near map may draw, in their order, and those that it does draw, for
+		// each range.
+		std::vector<uint32_t> NearSlots;
+		std::vector<std::vector<uint32_t>> CloseSlots;
+		// The slots that any wide map draws, in their order, for each range.
 		std::vector<std::vector<Pick>> Kept;
 		std::vector<PartImpostors::ShadowRow> Cast;
-		std::vector<uint32_t> Rows;
 		std::array<std::vector<uint32_t>, CasterShapes::CELLS.size()> CoarseSlots;
 		std::array<std::vector<uint32_t>, size_t(SunMap::Count)> Before;
 		std::array<SlotPicks, size_t(SunMap::Count)> Picked;
@@ -224,8 +264,10 @@ namespace engine::render {
 		bool PipelineTried = false, EmptyTried = false;
 
 		bool LoadPipeline(RendererAccess::Impl &state);
-		bool Reserve(uint32_t rows);
+		bool Reserve(Stream &stream, uint32_t rows);
+		bool Send(Stream &stream, SDL_GPUCommandBuffer *command);
 		// `ContentHash` of the mesh a slot casts, or zero if it may change by itself.
-		static uint64_t ContentOf(RendererAccess::Impl &state, uint32_t slot, uint32_t resident);
+		static uint64_t
+		ContentOf(RendererAccess::Impl &state, uint32_t slot, uint32_t resident, Known &known);
 	};
 }

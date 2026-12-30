@@ -102,35 +102,35 @@ namespace engine::render {
 			ENGINE_PROFILE_CAT("prepare instance metadata", core::ProfileCategory::Render);
 			target.InstanceIndices.resize(uploadCount);
 
-			State->SlotMesh.resize(uploadCount);
-			State->SlotTexture.resize(uploadCount);
-			State->SlotContentOwner.resize(uploadCount);
-			State->SlotShaderOwner.resize(uploadCount);
-			State->SlotImageGraphWorld.resize(uploadCount);
-			State->SlotImageGraphFallbackWorld.resize(uploadCount);
-			State->SlotNormalMap.resize(uploadCount);
-			State->SlotRoughnessMap.resize(uploadCount);
-			State->SlotOcclusionMap.resize(uploadCount);
-			State->SlotHeightMap.resize(uploadCount);
-			State->SlotMetalnessMap.resize(uploadCount);
-			State->SlotEmissiveMap.resize(uploadCount);
-			State->SlotPackedPbrMap.resize(uploadCount);
-			State->SlotSpecularFactor.resize(uploadCount);
-			State->SlotTransmissionFactor.resize(uploadCount);
-			State->SlotIndexOfRefraction.resize(uploadCount);
-			State->SlotThickness.resize(uploadCount);
-			State->SlotScatterMap.resize(uploadCount);
-			State->SlotScatter.resize(uploadCount);
-			State->SlotMaterialTexture0.resize(uploadCount);
-			State->SlotMaterialValues.resize(uploadCount);
-			State->SlotMaterialTexture1.resize(uploadCount);
-			State->SlotPackedPbrChannels.resize(uploadCount);
-			State->SlotResample.resize(uploadCount);
-			State->SlotShadowDetail.resize(uploadCount);
+			State->SlotMesh.Kept().resize(sceneCount);
+			State->SlotTexture.Kept().resize(sceneCount);
+			State->SlotContentOwner.Kept().resize(sceneCount);
+			State->SlotShaderOwner.Kept().resize(sceneCount);
+			State->SlotImageGraphWorld.Kept().resize(sceneCount);
+			State->SlotImageGraphFallbackWorld.Kept().resize(sceneCount);
+			State->SlotNormalMap.Kept().resize(sceneCount);
+			State->SlotRoughnessMap.Kept().resize(sceneCount);
+			State->SlotOcclusionMap.Kept().resize(sceneCount);
+			State->SlotHeightMap.Kept().resize(sceneCount);
+			State->SlotMetalnessMap.Kept().resize(sceneCount);
+			State->SlotEmissiveMap.Kept().resize(sceneCount);
+			State->SlotPackedPbrMap.Kept().resize(sceneCount);
+			State->SlotSpecularFactor.Kept().resize(sceneCount);
+			State->SlotTransmissionFactor.Kept().resize(sceneCount);
+			State->SlotIndexOfRefraction.Kept().resize(sceneCount);
+			State->SlotThickness.Kept().resize(sceneCount);
+			State->SlotScatterMap.Kept().resize(sceneCount);
+			State->SlotScatter.Kept().resize(sceneCount);
+			State->SlotMaterialTexture0.Kept().resize(sceneCount);
+			State->SlotMaterialValues.Kept().resize(sceneCount);
+			State->SlotMaterialTexture1.Kept().resize(sceneCount);
+			State->SlotPackedPbrChannels.Kept().resize(sceneCount);
+			State->SlotResample.Kept().resize(sceneCount);
+			State->SlotShadowDetail.Kept().resize(sceneCount);
 			State->SlotBox.resize(sceneCount);
-			State->SlotTwoSided.resize(uploadCount);
-			State->SlotShader.resize(uploadCount);
-			State->SlotTags.resize(uploadCount);
+			State->SlotTwoSided.Kept().resize(sceneCount);
+			State->SlotShader.Kept().resize(sceneCount);
+			State->SlotTags.Kept().resize(sceneCount);
 			State->SlotInstanceKey.resize(sceneCount);
 			State->SlotInstanceCurrent.resize(sceneCount);
 			State->SlotLod.assign(uploadCount, NO_LOD_DRAW);
@@ -227,7 +227,8 @@ namespace engine::render {
 				static_cast<float>(instance.MetalnessChannel),
 			};
 			State->SlotResample[drawSlot] = instance.Resample;
-			State->SlotShadowDetail[drawSlot] = instance.Alpha != scene::AlphaMode::Opaque;
+			// The other modes only mix colours, and `shadow.frag` cuts holes for this one alone.
+			State->SlotShadowDetail[drawSlot] = instance.Alpha == scene::AlphaMode::Transparency;
 			State->SlotBox[drawSlot] = {instance.Frame, instance.HalfExtent, instance.HalfExtent.Magnitude()};
 			State->SlotTwoSided[drawSlot] = instance.Surface >= 0;
 			State->SlotShader[drawSlot] = instance.Shader;
@@ -501,6 +502,7 @@ namespace engine::render {
 				if (!metadataRetained) {
 					State->SlotJoins.assign(sceneCount, Impl::SlotJoin::Unknown);
 					State->SlotRunsKnown = 0;
+					State->SlotStamps.assign(sceneCount, ++State->LastSlotStamp);
 				}
 				if (!sourceOrderRetained) {
 					ENGINE_PROFILE_CAT("resident.scene.order store", core::ProfileCategory::Render);
@@ -510,97 +512,38 @@ namespace engine::render {
 			}
 			{
 				ENGINE_PROFILE_CAT("resident.camera", core::ProfileCategory::Render);
-				// Table by table within each range, so a pass reads one table and
-				// writes its own tail. Row by row it walked some sixty streams at
-				// once, more than the prefetchers follow: 100,000 visible rows took
-				// 2.6 to 3.0 ms that way and 1.8 to 1.9 ms this way
-				// (`engine.render.bench.scene-preparation`, loaded machine). The same split of the
-				// probe's metadata writes measured no change and was not kept.
 				const size_t cameraRows = State->DrawOrder.size();
 				// The tail of the last view still stands when it was gathered in this order
-				// from these scene slots, and then only the changed rows are gathered again.
-				// An occlusion plan moves the tail's indices about, so it never does.
-				const bool tailRetained = metadataRetained && sourceOrderRetained &&
-										  State->PackedCameraReady && !occlusionCulling &&
-										  State->PackedCameraOrder == State->DrawOrder;
-				State->ChangedCameraRows.clear();
-				if (tailRetained && followChanges && !changes.Rows.empty()) {
-					State->SourceRowChanged.resize(sceneCount, 0);
-					uint8_t *const changed = State->SourceRowChanged.data();
-					for (const uint32_t source : changes.Rows)
-						changed[source] = 1;
-					const uint32_t *const order = State->DrawOrder.data();
-					for (size_t index = 0; index < cameraRows; index++)
-						if (changed[order[index]] != 0)
-							State->ChangedCameraRows.push_back(static_cast<uint32_t>(index));
-					for (const uint32_t source : changes.Rows)
-						changed[source] = 0;
-				}
-				if (!tailRetained) {
+				// from these scene slots, and none of them has another row since. An occlusion
+				// plan moves the tail's indices about, so it never does.
+				const bool ordered = metadataRetained && sourceOrderRetained && State->PackedCameraReady &&
+									 !occlusionCulling && State->PackedCameraOrder == State->DrawOrder;
+				State->PackedCameraReady = !occlusionCulling;
+				if (!ordered || (followChanges && !changes.Rows.empty())) {
+					// What is in a slot is told by its scene slot, which `SlotTable` looks up, so
+					// where that is and its row are all a camera slot needs.
 					State->CameraSlots.resize(cameraRows);
 					uint32_t *const slots = State->CameraSlots.data();
 					const uint32_t *const order = State->DrawOrder.data();
 					const uint32_t *const slotOf = State->SceneSlotOfSource.data();
-					for (size_t index = 0; index < cameraRows; index++)
-						slots[index] = slotOf[order[index]];
-					State->PackedCameraOrder.assign(State->DrawOrder.begin(), State->DrawOrder.end());
+					const uint32_t *const rows = target.InstanceIndices.data();
+					uint32_t *const tail = target.InstanceIndices.data() + cameraBase;
+					constexpr size_t CAMERA_ROWS_GRAIN = 8192;
+					constexpr size_t CAMERA_ROWS_PARALLEL_MINIMUM = 32'768;
+					parallel::Jobs::For(
+						cameraRows,
+						CAMERA_ROWS_GRAIN,
+						[=](size_t begin, size_t end) {
+							for (size_t index = begin; index < end; index++) {
+								slots[index] = slotOf[order[index]];
+								tail[index] = rows[slots[index]];
+							}
+						},
+						CAMERA_ROWS_PARALLEL_MINIMUM
+					);
 				}
-				State->PackedCameraReady = !occlusionCulling;
-				// The camera rows to gather, or null for all of them.
-				const uint32_t *const only = tailRetained ? State->ChangedCameraRows.data() : nullptr;
-				const auto mapCameraRows = [&](size_t begin, size_t end) {
-					const uint32_t *const slots = State->CameraSlots.data();
-					// Plain pointers: an unoptimised build spends more on a vector's index
-					// operator than on the copy, twenty-seven times for each visible row.
-					const auto gather = [&](auto &table) {
-						auto *const rows = table.data();
-						if (only != nullptr) {
-							for (size_t at = begin; at < end; at++)
-								rows[cameraBase + only[at]] = rows[slots[only[at]]];
-							return;
-						}
-						auto *const tail = rows + cameraBase;
-						for (size_t index = begin; index < end; index++)
-							tail[index] = rows[slots[index]];
-					};
-					gather(target.InstanceIndices);
-					gather(State->SlotMesh);
-					gather(State->SlotTexture);
-					gather(State->SlotContentOwner);
-					gather(State->SlotShaderOwner);
-					gather(State->SlotImageGraphWorld);
-					gather(State->SlotImageGraphFallbackWorld);
-					gather(State->SlotNormalMap);
-					gather(State->SlotRoughnessMap);
-					gather(State->SlotOcclusionMap);
-					gather(State->SlotHeightMap);
-					gather(State->SlotMetalnessMap);
-					gather(State->SlotEmissiveMap);
-					gather(State->SlotPackedPbrMap);
-					gather(State->SlotPackedPbrChannels);
-					gather(State->SlotSpecularFactor);
-					gather(State->SlotTransmissionFactor);
-					gather(State->SlotIndexOfRefraction);
-					gather(State->SlotThickness);
-					gather(State->SlotScatterMap);
-					gather(State->SlotScatter);
-					gather(State->SlotMaterialTexture0);
-					gather(State->SlotMaterialTexture1);
-					gather(State->SlotMaterialValues);
-					gather(State->SlotResample);
-					gather(State->SlotShadowDetail);
-					gather(State->SlotTwoSided);
-					gather(State->SlotShader);
-					gather(State->SlotTags);
-				};
-				constexpr size_t CAMERA_ROWS_GRAIN = 4096;
-				constexpr size_t CAMERA_ROWS_PARALLEL_MINIMUM = 16'384;
-				parallel::Jobs::For(
-					tailRetained ? State->ChangedCameraRows.size() : cameraRows,
-					CAMERA_ROWS_GRAIN,
-					mapCameraRows,
-					CAMERA_ROWS_PARALLEL_MINIMUM
-				);
+				if (!ordered)
+					State->PackedCameraOrder.assign(State->DrawOrder.begin(), State->DrawOrder.end());
 			}
 		}
 

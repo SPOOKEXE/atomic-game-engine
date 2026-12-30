@@ -14,6 +14,7 @@
 #include "RendererState.hpp"
 #include "RendererTestHooks.hpp"
 #include "bodies/BodyField.hpp"
+#include "compute/MeshDeformStage.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "groups/InstanceGroups.hpp"
@@ -49,7 +50,8 @@ namespace engine::render {
 		for (uint32_t slot = first; slot < first + count; slot++) {
 			const uint32_t source = slot - sceneCount;
 			const uint32_t index = source < DrawOrder.size() ? DrawOrder[source] : sceneCount;
-			if (index < SceneInstances.size()) VisibilityWorking.Submitted(SceneInstances[index]);
+			if (index < SceneInstances.size() && ObservedRows.MayHold(index))
+				VisibilityWorking.Submitted(SceneInstances[index]);
 		}
 	}
 	void Renderer::Impl::RecordVisibilityCandidate(uint32_t first, uint32_t count) {
@@ -58,7 +60,8 @@ namespace engine::render {
 		for (uint32_t slot = first; slot < first + count; slot++) {
 			const uint32_t source = slot - sceneCount;
 			const uint32_t index = source < DrawOrder.size() ? DrawOrder[source] : sceneCount;
-			if (index < SceneInstances.size()) VisibilityWorking.GpuIndirectCandidate(SceneInstances[index]);
+			if (index < SceneInstances.size() && ObservedRows.MayHold(index))
+				VisibilityWorking.GpuIndirectCandidate(SceneInstances[index]);
 		}
 	}
 
@@ -250,6 +253,24 @@ namespace engine::render {
 		}
 		CoatedLooks.push_back({.Slot = slot, .Coat = CoatLookOf(shells, slot), .Pointed = pointed});
 		return count;
+	}
+
+	const graph::RowBounds *Renderer::Impl::RowsKept() {
+		const SceneSlot &slot = SlotAt(ActiveSlot);
+		// A mesh bent on the device leaves its row's box, and the row does not say so.
+		if (slot.BoundsFrame != FrameCounter || SceneInstances.empty() ||
+			(MeshDeform != nullptr && MeshDeform->HasDeformed()))
+			return nullptr;
+		const bool same = slot.BoundsOf.data() == SceneInstances.data() &&
+						  slot.BoundsOf.size() == SceneInstances.size() &&
+						  slot.Bounds.Boxes().size() == SceneInstances.size();
+		return same ? &slot.Bounds : nullptr;
+	}
+
+	void Renderer::Impl::AddBodySlots(std::vector<uint32_t> &slots) const {
+		if (Bodies == nullptr) return;
+		for (uint32_t slot = 0; slot < std::min(Bodies->SlotCarriers.size(), SceneOrder.size()); ++slot)
+			if (Bodies->SlotCarriers[slot] != 0) slots.push_back(slot);
 	}
 
 	const Renderer::Impl::StrandEntry *Renderer::Impl::StrandEntryOf(uint32_t slot) {

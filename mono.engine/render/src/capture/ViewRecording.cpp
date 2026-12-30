@@ -639,36 +639,36 @@ namespace engine::render {
 			State->BlendedOrder,
 			State->SceneSlotOfSource,
 			State->DrawOrder,
-			State->SlotMesh,
-			State->SlotTexture,
-			State->SlotContentOwner,
-			State->SlotShaderOwner,
-			State->SlotImageGraphWorld,
-			State->SlotImageGraphFallbackWorld,
-			State->SlotNormalMap,
-			State->SlotRoughnessMap,
-			State->SlotOcclusionMap,
-			State->SlotHeightMap,
-			State->SlotMetalnessMap,
-			State->SlotEmissiveMap,
-			State->SlotPackedPbrMap,
-			State->SlotSpecularFactor,
-			State->SlotTransmissionFactor,
-			State->SlotIndexOfRefraction,
-			State->SlotThickness,
-			State->SlotScatterMap,
-			State->SlotScatter,
-			State->SlotMaterialTexture0,
-			State->SlotMaterialValues,
-			State->SlotMaterialTexture1,
-			State->SlotPackedPbrChannels,
-			State->SlotResample,
-			State->SlotShadowDetail,
+			State->SlotMesh.Kept(),
+			State->SlotTexture.Kept(),
+			State->SlotContentOwner.Kept(),
+			State->SlotShaderOwner.Kept(),
+			State->SlotImageGraphWorld.Kept(),
+			State->SlotImageGraphFallbackWorld.Kept(),
+			State->SlotNormalMap.Kept(),
+			State->SlotRoughnessMap.Kept(),
+			State->SlotOcclusionMap.Kept(),
+			State->SlotHeightMap.Kept(),
+			State->SlotMetalnessMap.Kept(),
+			State->SlotEmissiveMap.Kept(),
+			State->SlotPackedPbrMap.Kept(),
+			State->SlotSpecularFactor.Kept(),
+			State->SlotTransmissionFactor.Kept(),
+			State->SlotIndexOfRefraction.Kept(),
+			State->SlotThickness.Kept(),
+			State->SlotScatterMap.Kept(),
+			State->SlotScatter.Kept(),
+			State->SlotMaterialTexture0.Kept(),
+			State->SlotMaterialValues.Kept(),
+			State->SlotMaterialTexture1.Kept(),
+			State->SlotPackedPbrChannels.Kept(),
+			State->SlotResample.Kept(),
+			State->SlotShadowDetail.Kept(),
 			State->SlotBox,
-			State->SlotTwoSided,
-			State->SlotShader,
+			State->SlotTwoSided.Kept(),
+			State->SlotShader.Kept(),
 			State->SlotWetness,
-			State->SlotTags,
+			State->SlotTags.Kept(),
 			State->SlotInstanceKey,
 			State->SlotInstanceCurrent,
 			State->SlotLod,
@@ -676,9 +676,8 @@ namespace engine::render {
 			State->CameraSlots,
 			State->SlotJoins,
 			State->SlotRuns,
-			State->MovedSlots,
-			State->SourceRowChanged,
-			State->ChangedCameraRows
+			State->SlotStamps,
+			State->MovedSlots
 		);
 		Impl::SceneSlot &slot = State->SlotAt(Input.TargetSlot);
 		offer(
@@ -1009,6 +1008,9 @@ namespace engine::render {
 		kept.Observed.clear();
 		for (const std::vector<uint32_t> &found : std::span(kept.Ranges).first(ranges))
 			kept.Observed.insert(kept.Observed.end(), found.begin(), found.end());
+		kept.Holds.assign(rows.size(), 0);
+		for (const uint32_t row : kept.Observed)
+			kept.Holds[row] = 1;
 		return kept.Observed;
 	}
 
@@ -1027,6 +1029,9 @@ namespace engine::render {
 		fallbackViewpoint.Lens = Input.Camera;
 		fallbackViewpoint.Projection = Prepared.BehaviourMatrices.ViewProjection;
 		fallbackViewpoint.Fitted = true;
+		// The picture as it is shown. A label picture keeps every thing it names, however small.
+		if (source.ObjectLabels.empty())
+			fallbackViewpoint.Height = static_cast<float>(Prepared.UpscaledHeight);
 
 		Prepared.OpaqueCount = 0;
 		core::Name orderedEntities;
@@ -1044,12 +1049,17 @@ namespace engine::render {
 		// With all tables full most rows have no entry, and only those that have one are asked
 		// after below. A shorter list is looked through as a whole.
 		const bool longList = State->VisibilityWorking.Saturated();
+		if (longList) RowsObserved();
+		Facts = State->SlotAt(Input.TargetSlot).Facts.Read(Prepared.Instances, Prepared.InstanceRevision);
+		State->ObservedRows.Asked = longList;
 
 		// **The whole CPU half of the pipeline.** Frustum culling, distance
 		// culling, tag filtering and the draw-order sort all run here, before a
 		// single GPU call, and every one of them walks the draw list.
 		{
 			ENGINE_PROFILE_CAT("entity nodes", core::ProfileCategory::Render);
+			Impl::SceneSlot &slot = State->SlotAt(Input.TargetSlot);
+			const uint64_t calls = slot.Bounds.Calls();
 			for (const graph::NodeId id : Prepared.Pipeline->EntityNodes) {
 				const graph::Node *node = Prepared.Pipeline->Graph.Find(id);
 				if (node == nullptr) {
@@ -1078,7 +1088,8 @@ namespace engine::render {
 					entityFlow,
 					viewpoints,
 					&State->SlotAt(Input.TargetSlot).Bounds,
-					Prepared.InstanceRevision
+					Prepared.InstanceRevision,
+					Facts
 				);
 				if (!run.Handled) {
 					continue;
@@ -1118,6 +1129,10 @@ namespace engine::render {
 						std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started)
 							.count();
 				}
+			}
+			if (slot.Bounds.Calls() != calls) {
+				slot.BoundsOf = Prepared.Instances;
+				slot.BoundsFrame = State->FrameCounter;
 			}
 		}
 		if (!worldBoundsReady) {
@@ -1351,7 +1366,9 @@ namespace engine::render {
 			// exists to prevent. They are one function now, and it is the tested
 			// one.
 			Prepared.SurfaceInCamera = static_cast<uint32_t>(scene::PartitionSurfaces(
-				State->VisibleInstances, std::span<uint32_t>(State->DrawOrder.data(), Prepared.OpaqueCount)
+				State->VisibleInstances,
+				std::span<uint32_t>(State->DrawOrder.data(), Prepared.OpaqueCount),
+				Facts
 			));
 		}
 		Prepared.PlainOpaque = static_cast<uint32_t>(Prepared.OpaqueCount) - Prepared.SurfaceInCamera;
@@ -1360,7 +1377,8 @@ namespace engine::render {
 			scene::GroupByLook(
 				State->VisibleInstances,
 				std::span<uint32_t>(State->DrawOrder.data(), Prepared.PlainOpaque),
-				State->Looks
+				State->Looks,
+				Facts
 			);
 		}
 
@@ -1401,7 +1419,10 @@ namespace engine::render {
 
 			Prepared.TransparentSurfaces = static_cast<uint32_t>(scene::PartitionSurfaces(
 				State->VisibleInstances,
-				std::span<uint32_t>(State->DrawOrder.data() + Prepared.OpaqueCount, Prepared.TransparentCount)
+				std::span<uint32_t>(
+					State->DrawOrder.data() + Prepared.OpaqueCount, Prepared.TransparentCount
+				),
+				Facts
 			));
 		}
 		Prepared.PlainTransparent = Prepared.TransparentCount - Prepared.TransparentSurfaces;

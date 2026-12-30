@@ -67,7 +67,9 @@ namespace engine::render {
 		) {
 			state.Impostors->Bind(pass, atlas);
 			const ImpostorLookUniforms seen{
-				eye, glm::vec4(atlas.Box.Centre, anywhere ? 1.0f : 0.0f), glm::vec4(atlas.Box.Half, atlas.Thin)
+				eye,
+				glm::vec4(atlas.Box.Centre, anywhere ? 1.0f : 0.0f),
+				glm::vec4(atlas.Box.Half, atlas.Thin)
 			};
 			SDL_PushGPUVertexUniformData(command, 1, &seen, sizeof(seen));
 		}
@@ -112,13 +114,11 @@ namespace engine::render {
 				.Add(pair(colour.R, colour.G))
 				.Add(PartImpostorPair(std::bit_cast<uint32_t>(colour.B), PartImpostorChannels(row)))
 				.Add(pair(row.AlphaCutoff, row.SpecularFactor))
-				.Add(
-					PartImpostorPair(
-						std::bit_cast<uint32_t>(row.LodTargetQuadArea),
-						uint32_t(row.Alpha) | uint32_t(row.Resample) << 8 |
-							(row.LodImpostorDistance > 0.0f ? 1u << 16 : 0u)
-					)
-				);
+				.Add(PartImpostorPair(
+					std::bit_cast<uint32_t>(row.LodTargetQuadArea),
+					uint32_t(row.Alpha) | uint32_t(row.Resample) << 8 |
+						(row.LodImpostorDistance > 0.0f ? 1u << 16 : 0u)
+				));
 			static_assert(std::extent_v<decltype(row.LodMeshes)> == 3);
 			key.Add(PartImpostorPair(row.LodMeshes[0].Id(), row.LodMeshes[1].Id()))
 				.Add(row.LodMeshes[2].Id());
@@ -137,8 +137,7 @@ namespace engine::render {
 		Cast.clear();
 		Pictured.clear();
 		Hidden.clear();
-		Candidates.clear();
-		Listed = false;
+		Candidates.Listed = false;
 		Last = {};
 		Sent = false;
 	}
@@ -182,14 +181,12 @@ namespace engine::render {
 		return found->second;
 	}
 
-	PartImpostors::Candidate
-	PartImpostors::CandidateOf(const scene::DrawInstance &row, uint32_t index, uint32_t slot) {
+	PartImpostors::Candidate PartImpostors::CandidateOf(const scene::DrawInstance &row, uint32_t index) {
 		return {
 			row.Frame.Position,
 			row.HalfExtent.Magnitude(),
 			std::max(row.LodImpostorDistance, 0.0f),
 			index,
-			slot,
 		};
 	}
 
@@ -212,13 +209,12 @@ namespace engine::render {
 		Look &look = Looks[which];
 		if (!look.Fits) return 0;
 		const float distance = (part.Position - eye.Position).Magnitude();
-		float share =
-			state.ImpostorsEverywhere ? 1.0f
-			: part.Asked > 0.0f
-				? scene::ImpostorShare(distance, part.Asked)
-				: scene::ImpostorShare(
-					  eye.Flat ? 1.0f : distance, scene::ImpostorDistance(part.Radius, look.Pixels, eye.Focal)
-				  );
+		float share = state.ImpostorsEverywhere ? 1.0f
+					  : part.Asked > 0.0f		? scene::ImpostorShare(distance, part.Asked)
+												: scene::ImpostorShare(
+												  eye.Flat ? 1.0f : distance,
+												scene::ImpostorDistance(part.Radius, look.Pixels, eye.Focal)
+											);
 		if (distance < PART_IMPOSTOR_NEAREST * part.Radius) {
 			const core::Vector3 from = row.Frame.PointToObjectSpace(eye.Position) / row.HalfExtent;
 			share = std::min(share, scene::ImpostorShare(from.Magnitude(), PART_IMPOSTOR_NEAREST));
@@ -254,22 +250,24 @@ namespace engine::render {
 		const PartImpostorEye &eye,
 		std::span<const scene::DrawInstance> rows,
 		std::vector<uint32_t> &order,
-		size_t &opaque
+		size_t &opaque,
+		const scene::RowFacts *facts
 	) {
 		Clear();
 		if (state.Impostors == nullptr || state.WireframeMode || state.UntexturedMode) return;
 		ENGINE_PROFILE_CAT("choose part impostors", core::ProfileCategory::Render);
 		const bool everywhere = state.ImpostorsEverywhere;
+		const bool known = !everywhere && facts != nullptr && facts->Count() == rows.size();
 		size_t kept = 0;
 		const size_t head = std::min(opaque, order.size());
 		for (size_t at = 0; at < head; ++at) {
 			const uint32_t index = order[at];
 			order[kept++] = index;
-			if (index >= rows.size()) continue;
+			if (index >= rows.size() || (known && !facts->Has(index, scene::RowFacts::IMPOSTOR))) continue;
 			const scene::DrawInstance &row = rows[index];
 			if (everywhere ? row.LodImpostorDistance < 0.0f : !scene::MayEndInImpostor(row)) continue;
 			// Most rows are too large for any impostor, and are left without a look.
-			const Candidate part = CandidateOf(row, index, 0);
+			const Candidate part = CandidateOf(row, index);
 			if ((!everywhere && !SmallEnough(part, eye)) || !PartImpostorPlain(row)) continue;
 			uint32_t which = 0;
 			const uint32_t fade = FadeOf(state, view, eye, row, part, which);
@@ -316,39 +314,48 @@ namespace engine::render {
 		SDL_GPUCommandBuffer *command,
 		const View &view,
 		uint32_t slots,
-		std::span<const PartPictureLook> looks
+		std::span<const PartPictureLook> looks,
+		uint64_t promise
 	) {
 		Pictured.clear();
 		Hidden.clear();
-		if (state.Impostors == nullptr || state.WireframeMode || state.UntexturedMode) return;
+		if (state.Impostors == nullptr || state.WireframeMode || state.UntexturedMode ||
+			std::ranges::none_of(looks, &PartPictureLook::Used))
+			return;
 		ENGINE_PROFILE_CAT("choose picture impostors", core::ProfileCategory::Portals);
 		const std::span<const scene::DrawInstance> rows = state.SceneInstances;
 		const std::vector<uint32_t> &residents = state.SlotAt(state.ActiveSlot).InstanceIndices;
 		const bool everywhere = state.ImpostorsEverywhere;
-		if (!std::exchange(Listed, true)) {
-			const uint32_t end =
-				uint32_t(std::min({size_t(slots), state.SceneOrder.size(), residents.size()}));
-			for (uint32_t slot = 0; slot < end; ++slot) {
-				const uint32_t index = state.SceneOrder[slot];
-				if (index >= rows.size()) continue;
+		const size_t end = std::min({size_t(slots), state.SceneOrder.size(), residents.size()});
+		if (!std::exchange(Candidates.Listed, true) &&
+			(promise == 0 || promise != Candidates.Promise || rows.data() != Candidates.Of ||
+			 rows.size() != Candidates.Count || everywhere != Candidates.Everywhere)) {
+			Candidates.Rows.clear();
+			Candidates.Of = rows.data();
+			Candidates.Count = rows.size();
+			Candidates.Promise = promise;
+			Candidates.Everywhere = everywhere;
+			for (uint32_t index = 0; index < rows.size(); ++index) {
 				const scene::DrawInstance &row = rows[index];
-				if ((everywhere ? row.LodImpostorDistance < 0.0f : !scene::MayEndInImpostor(row)) ||
-					!PartImpostorPlain(row))
-					continue;
-				// The slot of bodies or of a group stands for many things, not for its row.
-				if (StandsForMany(state, slot)) continue;
-				Candidates.push_back(CandidateOf(row, index, slot));
+				if ((everywhere ? row.LodImpostorDistance >= 0.0f : scene::MayEndInImpostor(row)) &&
+					PartImpostorPlain(row))
+					Candidates.Rows.push_back(CandidateOf(row, index));
 			}
 		}
-		if (Candidates.empty() || !Load(state) || Picture == nullptr) return;
+		if (Candidates.Rows.empty() || !Load(state) || Picture == nullptr) return;
 		std::vector<ShadowRow> shown;
 		for (uint32_t picture = 0; picture < looks.size(); ++picture) {
 			const PartPictureLook &look = looks[picture];
 			if (!look.Used) continue;
 			const graph::Frustum frustum = graph::Frustum::FromViewProjection(look.ViewProjection);
-			for (const Candidate &part : Candidates) {
-				if ((!everywhere && !SmallEnough(part, look.Eye)) ||
-					(part.Slot < look.Drawn.size() && look.Drawn[part.Slot] == 0) ||
+			for (const Candidate &part : Candidates.Rows) {
+				if (!everywhere && !SmallEnough(part, look.Eye)) continue;
+				const uint32_t slot = part.Row < state.SceneSlotOfSource.size()
+										  ? state.SceneSlotOfSource[part.Row]
+										  : UINT32_MAX;
+				// The slot of bodies or of a group stands for many things, not for its row.
+				if (slot >= end || StandsForMany(state, slot) ||
+					(slot < look.Drawn.size() && look.Drawn[slot] == 0) ||
 					!frustum.Intersects(part.Position, part.Radius) ||
 					// An impostor holds only the side that faces the eye. Where a mirror or a
 					// doorway cuts that away, the mesh still shows what is behind it.
@@ -357,8 +364,8 @@ namespace engine::render {
 				uint32_t which = 0;
 				const uint32_t fade = FadeOf(state, view, look.Eye, rows[part.Row], part, which);
 				if (fade == 0) continue;
-				shown.push_back({residents[part.Slot], which, picture, fade});
-				if (fade == WHOLE) Hidden.push_back({picture, part.Slot});
+				shown.push_back({residents[slot], which, picture, fade});
+				if (fade == WHOLE) Hidden.push_back({picture, slot});
 			}
 		}
 		WantAll(state, view, rows);

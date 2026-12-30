@@ -5,6 +5,7 @@
 #include "ContentHash.hpp"
 #include "SceneDepth.hpp"
 #include "bodies/BodyField.hpp"
+#include "compute/MeshDeformStage.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "groups/InstanceGroups.hpp"
 #include "resources/GpuHeap.hpp"
@@ -22,8 +23,10 @@
 
 namespace engine::render {
 	SunCasters::~SunCasters() {
-		if (Buffer != nullptr) gpu::ReleaseBuffer(Device, Buffer);
-		if (Transfer != nullptr) gpu::ReleaseTransferBuffer(Device, Transfer);
+		for (const Stream *stream : {&Close, &Wide}) {
+			if (stream->Buffer != nullptr) gpu::ReleaseBuffer(Device, stream->Buffer);
+			if (stream->Transfer != nullptr) gpu::ReleaseTransferBuffer(Device, stream->Transfer);
+		}
 	}
 
 	SunPlace SunCasters::PlaceFar(size_t slot, const Scene &scene, const SunPlace &here, bool whole) {
@@ -35,23 +38,45 @@ namespace engine::render {
 		return last.Far;
 	}
 
-	bool SunCasters::Reserve(uint32_t rows) {
-		if (rows <= Capacity) return true;
-		if (Buffer != nullptr) gpu::ReleaseBuffer(Device, Buffer);
-		if (Transfer != nullptr) gpu::ReleaseTransferBuffer(Device, Transfer);
-		Capacity = std::max(rows, Capacity * 2);
+	bool SunCasters::Reserve(Stream &stream, uint32_t rows) {
+		if (rows <= stream.Capacity) return true;
+		if (stream.Buffer != nullptr) gpu::ReleaseBuffer(Device, stream.Buffer);
+		if (stream.Transfer != nullptr) gpu::ReleaseTransferBuffer(Device, stream.Transfer);
+		stream.Capacity = std::max(rows, stream.Capacity * 2);
 		SDL_GPUBufferCreateInfo buffer{};
 		buffer.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
-		buffer.size = Capacity * uint32_t(sizeof(uint32_t));
-		Buffer = gpu::CreateBuffer(Device, &buffer);
+		buffer.size = stream.Capacity * uint32_t(sizeof(uint32_t));
+		stream.Buffer = gpu::CreateBuffer(Device, &buffer);
 		SDL_GPUTransferBufferCreateInfo transfer{};
 		transfer.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
 		transfer.size = buffer.size;
-		Transfer = gpu::CreateTransferBuffer(Device, &transfer);
-		if (Buffer != nullptr && Transfer != nullptr) return true;
-		ENGINE_ERROR("sun casters: a buffer of {} rows: {}", Capacity, SDL_GetError());
-		Capacity = 0;
+		stream.Transfer = gpu::CreateTransferBuffer(Device, &transfer);
+		if (stream.Buffer != nullptr && stream.Transfer != nullptr) return true;
+		ENGINE_ERROR("sun casters: a buffer of {} rows: {}", stream.Capacity, SDL_GetError());
+		stream.Capacity = 0;
 		return false;
+	}
+
+	bool SunCasters::Send(Stream &stream, SDL_GPUCommandBuffer *command) {
+		// An empty stream still has to be bound.
+		if (!Reserve(stream, std::max(uint32_t(stream.Rows.size()), 1u))) return false;
+		if (stream.Rows.empty()) return true;
+		ENGINE_PROFILE_CAT("sun casters.upload", core::ProfileCategory::Render);
+		const auto bytes = uint32_t(stream.Rows.size() * sizeof(uint32_t));
+		void *const mapped = SDL_MapGPUTransferBuffer(Device, stream.Transfer, true);
+		if (mapped == nullptr) {
+			ENGINE_ERROR("sun casters: SDL_MapGPUTransferBuffer: {}", SDL_GetError());
+			return false;
+		}
+		std::memcpy(mapped, stream.Rows.data(), bytes);
+		SDL_UnmapGPUTransferBuffer(Device, stream.Transfer);
+		SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
+		if (copy == nullptr) return false;
+		const SDL_GPUTransferBufferLocation from{stream.Transfer, 0};
+		const SDL_GPUBufferRegion to{stream.Buffer, 0, bytes};
+		gpu::UploadBuffer(copy, &from, &to, true, "sun-casters");
+		SDL_EndGPUCopyPass(copy);
+		return true;
 	}
 
 	bool SunCasters::LoadPipeline(RendererAccess::Impl &state) {
@@ -127,7 +152,8 @@ namespace engine::render {
 		return true;
 	}
 
-	uint64_t SunCasters::ContentOf(RendererAccess::Impl &state, uint32_t slot, uint32_t resident) {
+	uint64_t
+	SunCasters::ContentOf(RendererAccess::Impl &state, uint32_t slot, uint32_t resident, Known &known) {
 		const MeshEntry *const mesh = state.SlotMesh[slot];
 		const std::vector<uint32_t> &skins = state.SlotAt(state.ActiveSlot).SkinOffsets;
 		// Bones and deformers move it on the device. A part with levels casts its finest mesh, for
@@ -145,17 +171,19 @@ namespace engine::render {
 				 (variant->second.Outlines && state.SlotShadowDetail[slot] != 0)))
 				return 0;
 		}
-		const GpuInstance &row = state.ActiveInstanceWorld->Instances.Row(resident);
+		// The rows lie scattered, so where a thing stands is read once.
+		const auto row = [&]() -> const GpuInstance & {
+			return state.ActiveInstanceWorld->Instances.Row(resident);
+		};
+		if (known.Place == 0)
+			known.Place =
+				ContentHash().AddRow(row().Position).AddRow(row().Rotation).AddRow(row().Scale).Value();
 		ContentHash content;
-		content.AddRow(row.Position)
-			.AddRow(row.Rotation)
-			.AddRow(row.Scale)
-			.Add(mesh->Revision)
-			.Add(state.SlotTwoSided[slot] ? 1 : 0);
+		content.Add(known.Place).Add(mesh->Revision).Add(state.SlotTwoSided[slot] ? 1 : 0);
 		if (state.SlotShadowDetail[slot] == 0) return content.Value();
 
 		// One with holes, which its texture and its alpha cut.
-		content.AddRow(row);
+		content.AddRow(row());
 		const auto textured = [&](const core::Name &name) {
 			if (!name.IsValid()) return true;
 			if (scene::IsTileSet(name.Text())) return false;
@@ -189,8 +217,10 @@ namespace engine::render {
 	) {
 		ENGINE_PROFILE_CAT("pick sun casters", core::ProfileCategory::Render);
 		Device = state.Device;
-		Contents = {};
 		Told = maps;
+		const std::optional<Question> answered = std::exchange(Answered, std::nullopt);
+		const std::optional<uint64_t> joined = std::exchange(Joined, std::nullopt);
+		const std::array<uint64_t, size_t(SunMap::Count)> contents = std::exchange(Contents, {});
 		const std::vector<uint32_t> &residents = state.SlotAt(state.ActiveSlot).InstanceIndices;
 		const uint32_t end = slots.Surface > 0 ? slots.SurfaceFirst + slots.Surface : slots.Reflected;
 		if (end == 0 || end > state.SceneOrder.size() || end > residents.size() ||
@@ -241,29 +271,57 @@ namespace engine::render {
 		for (size_t map = 0; map < MAPS; ++map)
 			if (maps[map].Texels != 0 && maps[map].Inside) inside[map].emplace(*maps[map].Inside);
 
-		const auto pick = [&](Pick &picked) {
+		// The near map moves with the eye and covers little, so the boxes of the view say who
+		// may be in it. The wide ones move in steps, and between two of them a slot is in what
+		// it was in while its row stands.
+		constexpr size_t NEAR = size_t(SunMap::Near);
+		const bool found =
+			maps[NEAR].Texels != 0 &&
+			state.SlotsTouching([&](const core::AABB &box) { return tests[NEAR].Reaches(box); }, NearSlots);
+		const bool few = found && wide == 0;
+		constexpr uint32_t PLACES = 1u << (32 - MAPS);
+		if (!std::equal(maps.begin() + 1, maps.end(), WideTold.begin() + 1)) {
+			WideTold = maps;
+			WidePlaces = WidePlaces + 1 < PLACES ? WidePlaces + 1 : 1;
+			if (WidePlaces == 1) Remembered.clear();
+		}
+		const bool stamped = state.SlotStamps.size() >= end;
+		if (Remembered.size() < end) Remembered.resize(end);
+		const auto casts = [&](size_t map, const auto &box) {
+			return tests[map].Casts(box.Frame, box.HalfExtent, box.Radius) &&
+				   !(inside[map] && inside[map]->Holds(box.Frame.Position, box.Radius));
+		};
+
+		// `near` says whether it may be in the near map. Clears `plain` for one whose picks
+		// may be others though its row stands.
+		const auto pick = [&](Pick &picked, bool near, bool &plain) {
 			const uint32_t slot = picked.Slot, row = state.SceneOrder[slot];
 			// A device body slot stands for bodies its row does not bound.
 			if (row >= state.SceneInstances.size() ||
 				(state.Bodies != nullptr && state.Bodies->CarrierAt(slot) != nullptr)) {
 				picked.Mesh = every;
 				picked.Changing = wide;
+				plain = false;
 				return;
 			}
 			const GroupDevice::Carrier *const group =
 				state.Groups != nullptr ? state.Groups->CarrierAt(slot) : nullptr;
 			const auto &box = state.SlotBox[slot];
-			uint32_t in = 0;
-			for (size_t map = 0; map < MAPS; ++map)
-				if ((every >> map & 1) != 0)
-					in |= uint32_t(
-							  tests[map].Casts(box.Frame, box.HalfExtent, box.Radius) &&
-							  !(inside[map] && inside[map]->Holds(box.Frame.Position, box.Radius))
-						  )
-						  << map;
+			Known &known = Remembered[slot];
+			const uint32_t stamp = stamped ? state.SlotStamps[slot] : 0;
+			if (known.Stamp != stamp || stamp == 0) known = {0, stamp, 0};
+			if (wide != 0 && known.Wide >> MAPS != WidePlaces) {
+				known.Wide = WidePlaces << MAPS;
+				for (size_t map = 1; map < MAPS; ++map)
+					if ((wide >> map & 1) != 0 && casts(map, box)) known.Wide |= 1u << map;
+			}
+			uint32_t in = known.Wide & wide;
+			if (near && casts(NEAR, box)) in |= 1u;
 			picked.Mesh = uint8_t(in);
 			if ((in & wide) != 0) {
-				picked.Content = ContentOf(state, slot, residents[slot]);
+				picked.Content = ContentOf(state, slot, residents[slot], known);
+				plain = plain && picked.Content != 0 && group == nullptr &&
+						state.SlotShadowDetail[slot] == 0 && !state.SlotShader[slot].IsValid();
 				if (group != nullptr && picked.Content != 0)
 					picked.Content = ContentHash().Add(picked.Content).Add(group->Field->Content()).Value();
 				if (picked.Content == 0) {
@@ -302,28 +360,91 @@ namespace engine::render {
 		};
 		// Finding a look takes some ten times as long as the tests.
 		const uint32_t range = looks && simple ? 1024 : 2048;
-		Kept.resize((size_t(end) + range - 1) / range);
-		{
+		const auto near = [&](uint32_t slot) { return (every & 1) != 0 && casts(NEAR, state.SlotBox[slot]); };
+		bool stands = false;
+		if (few) {
+			// Who may be in the near map is all there is to look at when no other is drawn.
+			ENGINE_PROFILE_CAT("sun casters.near", core::ProfileCategory::Render);
+			Kept.clear();
+			CloseSlots.resize(1);
+			CloseSlots[0].clear();
+			for (const uint32_t slot : NearSlots) {
+				if (slot >= end || (slot >= slots.Reflected && slot < slots.SurfaceFirst)) continue;
+				const bool bodies = state.SceneOrder[slot] >= state.SceneInstances.size() ||
+									(state.Bodies != nullptr && state.Bodies->CarrierAt(slot) != nullptr);
+				if (bodies || near(slot)) CloseSlots[0].push_back(slot);
+			}
+		} else {
 			ENGINE_PROFILE_CAT("sun casters.test", core::ProfileCategory::Render);
+			const size_t ranges = (size_t(end) + range - 1) / range;
+			Kept.resize(ranges);
+			CloseSlots.resize(ranges);
+			Ranges.resize(ranges);
+			// Nothing that is not in the rows may speak for a slot, or its picks are made anew.
+			const bool steady = stamped && !(looks && simple) &&
+								(state.Bodies == nullptr || state.Bodies->SlotCarriers.empty()) &&
+								(state.Groups == nullptr || state.Groups->SlotCarriers.empty()) &&
+								(state.MeshDeform == nullptr || !state.MeshDeform->HasDeformed());
+			const Question question{
+				slots.Reflected, slots.SurfaceFirst, slots.Surface, WidePlaces, every, copies
+			};
+			const bool same = steady && answered == question;
+			if (steady) Answered = question;
 			parallel::Jobs::For(
-				Kept.size(),
+				ranges,
 				1,
 				[&](size_t first, size_t last) {
 					for (size_t at = first; at < last; ++at) {
+						Range &told = Ranges[at];
+						std::vector<uint32_t> &nearest = CloseSlots[at];
+						nearest.clear();
+						const uint32_t from = uint32_t(at) * range, until = std::min(end, from + range);
+						const auto stamps = steady ? std::span(state.SlotStamps).subspan(from, until - from)
+												   : std::span<uint32_t>();
+						const bool finest = std::all_of(
+							state.SlotLod.begin() + from, state.SlotLod.begin() + until, [](uint32_t draw) {
+								return draw == NO_LOD_DRAW;
+							}
+						);
+						told.Stood = same && told.Plain && finest && std::ranges::equal(told.Stamps, stamps);
+						auto next = std::lower_bound(NearSlots.begin(), NearSlots.end(), from);
+						if (told.Stood && found) {
+							for (; next != NearSlots.end() && *next < until; ++next)
+								if ((*next < slots.Reflected || *next >= slots.SurfaceFirst) && near(*next))
+									nearest.push_back(*next);
+							continue;
+						}
 						std::vector<Pick> &kept = Kept[at];
-						kept.clear();
-						const uint32_t until = std::min(end, uint32_t(at + 1) * range);
-						for (uint32_t slot = uint32_t(at) * range; slot < until; ++slot) {
+						if (!told.Stood) kept.clear();
+						bool plain = steady && finest;
+						for (uint32_t slot = from; slot < until; ++slot) {
+							bool maybe = (every & 1) != 0;
+							if (found) {
+								maybe = next != NearSlots.end() && *next == slot;
+								if (maybe) ++next;
+							}
 							if (slot >= slots.Reflected && slot < slots.SurfaceFirst) continue;
+							if (told.Stood) {
+								if (near(slot)) nearest.push_back(slot);
+								continue;
+							}
 							Pick picked;
 							picked.Slot = slot;
-							pick(picked);
+							pick(picked, maybe, plain);
+							if ((picked.Mesh & 1) != 0) nearest.push_back(slot);
+							picked.Mesh &= wide;
 							if (picked.Mesh != 0) kept.push_back(picked);
 						}
+						if (told.Stood) continue;
+						told.Plain = plain;
+						told.Stamps.assign(stamps.begin(), stamps.end());
 					}
 				},
 				3
 			);
+			// The rows of the wide maps stand as well then, and are on the device already.
+			stands = joined.has_value() && *joined == Copies.Edition() && Copies.Waiting() == 0 &&
+					 std::ranges::all_of(Ranges, &Range::Stood);
 		}
 
 		Cast.clear();
@@ -336,10 +457,35 @@ namespace engine::render {
 		// Without the impostors every mesh stays.
 		const bool impostors = parts != nullptr && parts->SendShadows(state, command, Cast);
 
-		Rows.clear();
-		for (size_t map = 0; map < MAPS; ++map) {
+		{
+			ENGINE_PROFILE_CAT("sun casters.join near", core::ProfileCategory::Render);
+			Close.Rows.clear();
+			std::vector<uint32_t> &before = Before[NEAR];
+			before.resize(size_t(end) + 1);
+			// Every slot up to here knows how many rows lie before it.
+			uint32_t told = 0;
+			for (const std::vector<uint32_t> &nearest : CloseSlots)
+				for (const uint32_t slot : nearest) {
+					std::fill(before.begin() + told, before.begin() + slot + 1, uint32_t(Close.Rows.size()));
+					told = slot + 1;
+					Close.Rows.push_back(residents[slot]);
+				}
+			std::fill(before.begin() + told, before.end(), uint32_t(Close.Rows.size()));
+			if (!Send(Close, command)) return false;
+			Picked[NEAR] = {Close.Buffer, before, uint8_t(SunGroups(SunMap::Near))};
+		}
+		if (stands) {
+			Contents = contents;
+			Joined = joined;
+			Copies.KeepAll();
+			return true;
+		}
+
+		std::vector<uint32_t> &rows = Wide.Rows;
+		rows.clear();
+		for (size_t map = 1; map < MAPS; ++map) {
 			ENGINE_PROFILE_CAT("sun casters.join map", core::ProfileCategory::Render);
-			Before[map].assign(size_t(end) + 1, uint32_t(Rows.size()));
+			Before[map].assign(size_t(end) + 1, uint32_t(rows.size()));
 			for (std::vector<uint32_t> &level : CoarseSlots)
 				level.clear();
 			// A sum, since the order the rows are drawn in does not show.
@@ -352,11 +498,11 @@ namespace engine::render {
 			// Neighbours mostly share a mesh, so its copy is looked up once for them.
 			const MeshEntry *last = nullptr;
 			std::array<const CasterShapes::Shape *, LEVELS> shapes{};
-			std::array<bool, LEVELS> found{};
+			std::array<bool, LEVELS> looked{};
 			// Every slot up to here knows how many rows lie before it.
 			uint32_t told = 0;
 			const auto tell = [&](uint32_t until) {
-				std::fill(Before[map].begin() + told, Before[map].begin() + until, uint32_t(Rows.size()));
+				std::fill(Before[map].begin() + told, Before[map].begin() + until, uint32_t(rows.size()));
 				told = until;
 			};
 			for (const std::vector<Pick> &kept : Kept)
@@ -376,9 +522,9 @@ namespace engine::render {
 					if (level < LEVELS) {
 						if (state.SlotMesh[slot] != last) {
 							last = state.SlotMesh[slot];
-							found = {};
+							looked = {};
 						}
-						if (!std::exchange(found[level], true))
+						if (!std::exchange(looked[level], true))
 							shapes[level] = Copies.Find(state, *last, level);
 						shape = shapes[level];
 					}
@@ -389,7 +535,7 @@ namespace engine::render {
 							: ContentHash().Add(picked.Content).Add(shape->First).Add(shape->Count).Value();
 					if (shape == nullptr) {
 						tell(slot + 1);
-						Rows.push_back(residents[slot]);
+						rows.push_back(residents[slot]);
 						continue;
 					}
 					// Sizes alternate from row to row, so each level's rows lie together.
@@ -399,37 +545,20 @@ namespace engine::render {
 					CoarseSlots[level].push_back(residents[slot]);
 				}
 			tell(end + 1);
-			if (map != size_t(SunMap::Near) && !changing) Contents[map] = ContentHash().Add(content).Value();
+			if (!changing) Contents[map] = ContentHash().Add(content).Value();
 			for (size_t level = 0; level < LEVELS; ++level) {
 				for (Run run : runs[level]) {
-					run.First += uint32_t(Rows.size());
+					run.First += uint32_t(rows.size());
 					Coarse[map].Runs.push_back(run);
 				}
 				Coarse[map].Rows += uint32_t(CoarseSlots[level].size());
-				Rows.insert(Rows.end(), CoarseSlots[level].begin(), CoarseSlots[level].end());
+				rows.insert(rows.end(), CoarseSlots[level].begin(), CoarseSlots[level].end());
 			}
 		}
-		// An empty stream still has to be bound.
-		if (!Reserve(std::max(uint32_t(Rows.size()), 1u))) return false;
-		if (!Rows.empty()) {
-			ENGINE_PROFILE_CAT("sun casters.upload", core::ProfileCategory::Render);
-			const auto bytes = uint32_t(Rows.size() * sizeof(uint32_t));
-			void *const mapped = SDL_MapGPUTransferBuffer(Device, Transfer, true);
-			if (mapped == nullptr) {
-				ENGINE_ERROR("sun casters: SDL_MapGPUTransferBuffer: {}", SDL_GetError());
-				return false;
-			}
-			std::memcpy(mapped, Rows.data(), bytes);
-			SDL_UnmapGPUTransferBuffer(Device, Transfer);
-			SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
-			if (copy == nullptr) return false;
-			const SDL_GPUTransferBufferLocation from{Transfer, 0};
-			const SDL_GPUBufferRegion to{Buffer, 0, bytes};
-			gpu::UploadBuffer(copy, &from, &to, true, "sun-casters");
-			SDL_EndGPUCopyPass(copy);
-		}
-		for (size_t map = 0; map < MAPS; ++map)
-			Picked[map] = {Buffer, Before[map], uint8_t(SunGroups(SunMap(map)))};
+		if (!Send(Wide, command)) return false;
+		for (size_t map = 1; map < MAPS; ++map)
+			Picked[map] = {Wide.Buffer, Before[map], uint8_t(SunGroups(SunMap(map)))};
+		if (!few) Joined = Copies.Edition();
 		return true;
 	}
 
@@ -444,7 +573,7 @@ namespace engine::render {
 		const std::vector<Run> &runs = Coarse[size_t(map)].Runs;
 		if (runs.empty()) return 0;
 		state.Graphics.Bind(pass, Pipeline, formats);
-		state.BindInstanceBuffers(pass, Buffer);
+		state.BindInstanceBuffers(pass, Wide.Buffer);
 		const SDL_GPUBufferBinding corners{Copies.Corners(), 0};
 		SDL_BindGPUVertexBuffers(pass, 0, &corners, 1);
 		const auto uniforms = ShadowCasterUniforms::OfMap(light);

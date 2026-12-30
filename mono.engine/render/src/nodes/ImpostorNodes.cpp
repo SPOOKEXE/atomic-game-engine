@@ -60,7 +60,12 @@ namespace engine::render {
 			!Input.Source->ObjectLabels.empty())
 			return;
 		State->PartImpostorDraws->SelectPictures(
-			*State, Live.Command, *Input.Source, Prepared.SceneReflected, looks
+			*State,
+			Live.Command,
+			*Input.Source,
+			Prepared.SceneReflected,
+			looks,
+			State->SceneInstances.data() == Prepared.Instances.data() ? Prepared.InstanceRevision : 0
 		);
 	}
 
@@ -120,7 +125,7 @@ namespace engine::render {
 			.Flat = projection[3][3] != 0.0f,
 		};
 		State->PartImpostorDraws->Select(
-			*State, *Input.Source, eye, Prepared.Instances, State->DrawOrder, Prepared.OpaqueCount
+			*State, *Input.Source, eye, Prepared.Instances, State->DrawOrder, Prepared.OpaqueCount, Facts
 		);
 	}
 }

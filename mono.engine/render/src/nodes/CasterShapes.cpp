@@ -186,6 +186,7 @@ namespace engine::render {
 	}
 
 	void CasterShapes::Send(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command) {
+		++Sent;
 		All.clear();
 		for (auto &[mesh, held] : Meshes)
 			for (Copy &copy : held.Levels) {

@@ -209,3 +209,69 @@ TEST_CASE(
 	// The second picture of a still world sends none of its 86 KB.
 	CHECK(crossed[1] + 80'000 < whole[1]);
 }
+
+// Images that lie together and look alike are one draw. Told in the other direction none
+// follows the one before it, so each is drawn by itself, and the picture has to be the same.
+TEST_CASE("neighbouring images that look alike are drawn together", "[render][gpu][faceimage][.]") {
+	scene::RegisterSceneClasses();
+	effects::RegisterEffectClasses();
+	const render::SceneTarget target{192, 192};
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	ecs::Store store("face-images.joined");
+	constexpr int COUNT = 5000;
+	for (int at = 0; at < COUNT; at++) {
+		scene::PartDesc part;
+		part.Size = {0.4f, 0.4f, 0.4f};
+		part.Frame.Position = {(float(at % 100) - 50.0f) * 0.5f, (float(at / 100) - 25.0f) * 0.5f, -60.0f};
+		const ecs::Entity carrier = scene::MakePart(store, part);
+		effects::Decal image;
+		image.Face = scene::NormalId::Back;
+		image.Colour = {float(at % 7) / 7.0f, float(at % 11) / 11.0f, 1.0f};
+		// These have no picture and stand between the others.
+		if (at % 1000 == 999) image.Image = core::Name("rbxassetid://1");
+		const ecs::Entity decal = store.CreateInstance(ecs::Classes::Find(core::Name("Decal")), "Sign");
+		REQUIRE(store.SetParent(decal, carrier));
+		store.Set(decal, image);
+	}
+	effects::RibbonBuffer ribbons;
+	effects::BuildRibbons(store, {}, 0, ribbons);
+	REQUIRE(ribbons.Runs.size() == COUNT);
+
+	struct Shot {
+		uint64_t Draws = 0, Triangles = 0;
+		std::vector<std::byte> Bytes;
+	};
+	const auto shoot = [&](std::span<const effects::RibbonRun> runs, const effects::FaceImageStretch *faces) {
+		render::View view;
+		view.Target = &target;
+		view.World = 979;
+		view.WorldName = core::Name("face-images-joined");
+		view.Camera.FarPlane = 500;
+		view.OverrideLighting = true;
+		view.Lighting.Ambient = {1, 1, 1};
+		view.RibbonVertices = ribbons.Vertices;
+		view.RibbonRuns = runs;
+		view.RibbonFaces = faces;
+		render::OverlayImage overlay;
+		(void)fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		const auto result = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		REQUIRE(result.Submitted);
+		auto shot = render::test::CaptureResource(
+			fixture.Render,
+			core::Name("composed-image"),
+			view.Slot,
+			target.Width,
+			target.Height,
+			render::test::ImageFormat::Bgra8Unorm
+		);
+		return Shot{result.DrawCalls, result.Triangles, std::move(shot.Bytes)};
+	};
+	const Shot joined = shoot(ribbons.Runs, &ribbons.Faces);
+	const std::vector<effects::RibbonRun> turned(ribbons.Runs.rbegin(), ribbons.Runs.rend());
+	const Shot apart = shoot(turned, nullptr);
+	CHECK(joined.Bytes == apart.Bytes);
+	CHECK(joined.Triangles == apart.Triangles);
+	// Five without a picture, and the rest in the pieces those leave.
+	CHECK(apart.Draws - joined.Draws == COUNT - 5 - 5);
+}

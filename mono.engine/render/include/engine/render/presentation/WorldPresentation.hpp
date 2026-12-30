@@ -19,6 +19,7 @@
 #include <engine/render/capture/DataCapture.hpp>
 #include <engine/render/presentation/PresentationDamage.hpp>
 #include <engine/scene/DrawInstance.hpp>
+#include <engine/scene/environment/ReceiverIndex.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
@@ -419,6 +420,8 @@ namespace engine::render {
 		ecs::Store &store, ParticleFrame &frame, const ParticleBatchSelection &selection = {}
 	);
 
+	class LightReceivers;
+
 	// Collects and orders the lights relevant to one camera.
 	//
 	// A light stands where its part is drawn in this picture. Lights without a
@@ -436,13 +439,15 @@ namespace engine::render {
 	// @param lights Cleared and filled, preserving capacity.
 	// @param rest When given, cleared and filled with the lights over the cap, for `LampGlowField`.
 	//             They come in no order and without a housing or a factory id.
+	// @param kept When given, what `receivers` came from, which may answer for them.
 	// @return The number of lights written.
 	size_t CollectLights(
 		ecs::Store &store,
 		const core::Vector3 &eye,
 		std::span<const core::AABB> receivers,
 		std::vector<SceneLight> &lights,
-		std::vector<SceneLight> *rest = nullptr
+		std::vector<SceneLight> *rest = nullptr,
+		const LightReceivers *kept = nullptr
 	);
 
 	// Whether `CollectLights` has more to order than fits, so that the visible receivers are
@@ -455,7 +460,8 @@ namespace engine::render {
 	// The visible receivers `CollectLights` orders one camera's lights by.
 	//
 	// Keep one for each camera. It holds the boxes of that camera's rows, so a frame makes
-	// them again only for the rows that moved.
+	// them again only for the rows that moved. Of rows that stand still it also keeps a tree,
+	// which a camera that moves only marks its visible rows in.
 	//
 	// @since v0.28
 	class LightReceivers {
@@ -464,19 +470,37 @@ namespace engine::render {
 		// @param instances The camera's draw rows.
 		// @param frustum What it sees.
 		// @param revision The rows' `View::InstanceRevision`.
+		// @param smallest What looks smaller asks for no light.
 		// @return A box for each visible row, valid until the next call. None when the world
-		//         has no more lights than fit, as their order then says nothing.
+		//         has no more lights than fit, as their order then says nothing, and none
+		//         when `Nearest` answers.
 		std::span<const core::AABB> Collect(
 			ecs::Store &store,
 			std::span<const scene::DrawInstance> instances,
 			const graph::Frustum &frustum,
-			uint64_t revision = 0
+			uint64_t revision = 0,
+			const graph::SmallestSeen &smallest = {}
 		);
 
+		// How near each place is to the visible rows, from the tree.
+		//
+		// @return Whether there was one, and anything visible in it.
+		bool
+		Nearest(std::span<const core::Vector3> places, std::vector<scene::ReceiverDistance> &distances) const;
+
 	  private:
+		// Frames that rows have to stand still for a tree over them to be worth making.
+		static constexpr uint32_t STANDS = 8;
+
 		graph::RowBounds Bounds;
 		std::vector<uint32_t> Visible;
 		std::vector<core::AABB> Boxes;
+		scene::ReceiverIndex Tree;
+		const scene::DrawInstance *Rows = nullptr;
+		size_t Count = 0;
+		uint64_t Promise = 0;
+		uint32_t Stood = 0;
+		bool Answers = false;
 	};
 
 	// Convenience for collectors outside a camera view. The camera point is the

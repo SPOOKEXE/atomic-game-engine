@@ -133,6 +133,7 @@ namespace engine::render {
 			std::span<const SceneLight> lights,
 			const core::Vector3 &eye,
 			std::span<const core::AABB> receivers,
+			const LightReceivers *kept,
 			std::vector<LightInfluence> &influences
 		) {
 			influences.resize(lights.size());
@@ -144,7 +145,7 @@ namespace engine::render {
 					.EyeDistance = distance,
 				};
 			}
-			if (receivers.empty()) return;
+			if (receivers.empty() && kept == nullptr) return;
 			static thread_local scene::ReceiverIndex index;
 			static thread_local std::vector<core::AABB> boxed;
 			static thread_local size_t asked = 0;
@@ -153,6 +154,15 @@ namespace engine::render {
 			places.clear();
 			for (const SceneLight &light : lights)
 				places.push_back(light.Position);
+			const auto measure = [&] {
+				for (size_t at = 0; at < lights.size(); at++) {
+					influences[at].ReceiverDistance =
+						std::max(std::sqrt(distances[at].NearestSquared) - lights[at].Range, 0.0f);
+					influences[at].ReceiverCentreDistance = std::sqrt(distances[at].CentreSquared);
+				}
+			};
+			if (kept != nullptr && kept->Nearest(places, distances)) return measure();
+			if (receivers.empty()) return;
 			// An eye that stands still sees the same boxes, and the tree over them is most of
 			// the work. Compared by their bytes, so the answers are those of a fresh tree.
 			const bool standing = boxed.size() == receivers.size() && asked == places.size() &&
@@ -163,11 +173,7 @@ namespace engine::render {
 				asked = places.size();
 			}
 			index.Nearest(places, distances);
-			for (size_t at = 0; at < lights.size(); at++) {
-				influences[at].ReceiverDistance =
-					std::max(std::sqrt(distances[at].NearestSquared) - lights[at].Range, 0.0f);
-				influences[at].ReceiverCentreDistance = std::sqrt(distances[at].CentreSquared);
-			}
+			measure();
 		}
 
 		bool LightInfluenceBefore(const LightInfluence &left, const LightInfluence &right) {
@@ -1869,17 +1875,40 @@ namespace engine::render {
 		ecs::Store &store,
 		std::span<const scene::DrawInstance> instances,
 		const graph::Frustum &frustum,
-		uint64_t revision
+		uint64_t revision,
+		const graph::SmallestSeen &smallest
 	) {
 		Boxes.clear();
+		Answers = false;
 		if (instances.empty() || !WantsLightReceivers(store)) return {};
 		core::AABB all;
-		Bounds.CullAndBound(instances, frustum, Visible, all, revision);
+		Bounds.CullAndBound(instances, frustum, Visible, all, revision, smallest);
 		const std::span<const core::AABB> kept = Bounds.Boxes();
+		if (revision == 0 || revision != Promise || instances.data() != Rows || instances.size() != Count) {
+			Rows = instances.data();
+			Count = instances.size();
+			Promise = revision;
+			Stood = 0;
+		} else if (Stood < STANDS && ++Stood == STANDS) {
+			ENGINE_PROFILE_CAT("light receivers.tree", core::ProfileCategory::Render);
+			Tree.Build(kept, std::numeric_limits<size_t>::max());
+		}
+		if (Stood == STANDS && !Visible.empty()) {
+			Tree.Show(Visible);
+			Answers = true;
+			return {};
+		}
 		Boxes.reserve(Visible.size());
 		for (const uint32_t index : Visible)
 			Boxes.push_back(kept[index]);
 		return Boxes;
+	}
+
+	bool LightReceivers::Nearest(
+		std::span<const core::Vector3> places, std::vector<scene::ReceiverDistance> &distances
+	) const {
+		if (Answers) Tree.Nearest(places, distances);
+		return Answers;
 	}
 
 	size_t CollectLights(
@@ -1887,7 +1916,8 @@ namespace engine::render {
 		const core::Vector3 &eye,
 		std::span<const core::AABB> receivers,
 		std::vector<SceneLight> &lights,
-		std::vector<SceneLight> *rest
+		std::vector<SceneLight> *rest,
+		const LightReceivers *kept
 	) {
 		lights.clear();
 		if (rest != nullptr) rest->clear();
@@ -1995,7 +2025,7 @@ namespace engine::render {
 			static thread_local std::vector<size_t> order;
 			static thread_local std::vector<SceneLight> selected;
 			static thread_local std::vector<Origin> selectedOrigins;
-			MeasureInfluences(lights, eye, receivers, influences);
+			MeasureInfluences(lights, eye, receivers, kept, influences);
 			order.resize(lights.size());
 			std::iota(order.begin(), order.end(), size_t{0});
 			// Equal ones keep the order they were found in.

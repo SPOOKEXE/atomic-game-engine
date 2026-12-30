@@ -24,7 +24,9 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/effects/Particles.hpp>
+#include <engine/graph/Cull.hpp>
 #include <engine/graph/Frustum.hpp>
+#include <engine/parallel/Jobs.hpp>
 
 #include <SDL3/SDL_gpu.h>
 #include <glm/geometric.hpp>
@@ -43,6 +45,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -3010,8 +3013,50 @@ namespace engine::render {
 		return count;
 	}
 
+	namespace {
+		// How many images on faces one draw takes at most, so that sixteen bits name a corner.
+		constexpr uint32_t JOINED_FACES = 4096;
+	}
+
+	uint64_t Renderer::Impl::MakeRibbonIndices(SDL_GPUCopyPass *copy) {
+		if (std::exchange(RibbonIndicesSent, true)) return 0;
+		// Six for each image: its four corners, then its last one and the first of the next
+		// again, which makes triangles without an area between the two.
+		std::vector<uint16_t> strung;
+		strung.reserve(size_t{JOINED_FACES} * 6);
+		for (uint32_t corner = 0; corner < JOINED_FACES * 4; corner += 4)
+			for (const uint32_t step : {0u, 1u, 2u, 3u, 3u, 4u})
+				strung.push_back(uint16_t(corner + step));
+		const auto bytes = uint32_t(strung.size() * sizeof(uint16_t));
+		SDL_GPUBufferCreateInfo bufferInfo{};
+		bufferInfo.usage = SDL_GPU_BUFFERUSAGE_INDEX;
+		bufferInfo.size = bytes;
+		SDL_GPUTransferBufferCreateInfo transferInfo{};
+		transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+		transferInfo.size = bytes;
+		SDL_GPUTransferBuffer *const transfer = gpu::CreateTransferBuffer(Device, &transferInfo);
+		void *const mapped =
+			transfer == nullptr ? nullptr : SDL_MapGPUTransferBuffer(Device, transfer, false);
+		if (mapped != nullptr) {
+			std::memcpy(mapped, strung.data(), bytes);
+			SDL_UnmapGPUTransferBuffer(Device, transfer);
+			if (RibbonIndices == nullptr) RibbonIndices = gpu::CreateBuffer(Device, &bufferInfo);
+		} else if (RibbonIndices != nullptr) {
+			gpu::ReleaseBuffer(Device, std::exchange(RibbonIndices, nullptr));
+		}
+		if (RibbonIndices == nullptr) {
+			ENGINE_WARN("ribbon indices, so each image on a face is a draw: {}", SDL_GetError());
+		} else {
+			const SDL_GPUTransferBufferLocation source{transfer, 0};
+			const SDL_GPUBufferRegion destination{RibbonIndices, 0, bytes};
+			gpu::UploadBuffer(copy, &source, &destination, false, "ribbon indices");
+		}
+		if (transfer != nullptr) gpu::ReleaseTransferBuffer(Device, transfer);
+		return RibbonIndices == nullptr ? 0 : bytes;
+	}
+
 	uint64_t Renderer::Impl::UploadRibbons(SDL_GPUCopyPass *copy, std::string_view label) {
-		uint64_t bytes = 0;
+		uint64_t bytes = MakeRibbonIndices(copy);
 		for (const RibbonUploads::Range &range : RibbonsHeld.Planned()) {
 			constexpr auto SIZE = static_cast<uint32_t>(sizeof(effects::RibbonVertex));
 			const SDL_GPUTransferBufferLocation source{RibbonTransfer, range.First * SIZE};
@@ -3035,34 +3080,72 @@ namespace engine::render {
 	}
 
 	namespace {
-		// Runs in a row that a view has to look at.
-		struct RunStretch {
-			size_t First = 0;
-			size_t Count = 0;
-			bool Faces = false;
-		};
+		// Whether a run is an image on a face. Only those are pulled by a share of the distance.
+		bool OnFace(const effects::RibbonRun &run) {
+			return run.EyePull > 0.0f && run.Count == 4;
+		}
 
-		// The runs without the chunks of face images that are out of sight, in
-		// the order they are drawn in.
-		void SeenStretches(
-			size_t runs,
+		// Whether two runs are drawn with the same uniforms, texture and pipeline.
+		bool LooksLike(const effects::RibbonRun &left, const effects::RibbonRun &right) {
+			return left.EyePull == right.EyePull && left.ZOffset == right.ZOffset &&
+				   left.Texture == right.Texture && left.RepeatV == right.RepeatV &&
+				   left.Effect == right.Effect && left.Additive == right.Additive;
+		}
+
+		// The runs a view draws, in their order. A world may have a hundred thousand face
+		// images, so those are looked through on every core, and left out are the ones out of
+		// sight, the ones too small to see and the ones whose picture is not there.
+		//
+		// @param pictured Whether there is a picture for a run. Asked on any thread, and once
+		//        for neighbours that name the same one.
+		void SeenRuns(
+			std::span<const effects::RibbonRun> runs,
 			const effects::FaceImageStretch *faces,
 			const graph::Frustum &frustum,
-			std::vector<RunStretch> &out
+			const graph::SmallestSeen &smallest,
+			const auto &pictured,
+			std::vector<uint32_t> &out
 		) {
+			constexpr size_t CHUNK = effects::FACE_IMAGE_CHUNK;
 			out.clear();
-			if (faces == nullptr || faces->Runs == 0) {
-				out.push_back({0, runs});
-				return;
+			const auto rest = [&](size_t first, size_t end) {
+				for (size_t run = first; run < end; ++run)
+					if (frustum.Intersects(runs[run].Box)) out.push_back(uint32_t(run));
+			};
+			if (faces == nullptr || faces->Runs == 0) return rest(0, runs.size());
+			const size_t begin = faces->FirstRun, end = begin + faces->Runs, chunks = faces->RunChunks.size();
+			rest(0, begin);
+			// Room for all of a chunk, and how many of it are seen.
+			static thread_local std::vector<uint32_t> found, counts;
+			found.resize(chunks * CHUNK);
+			counts.assign(chunks, 0);
+			parallel::Jobs::For(
+				chunks,
+				16,
+				[&, seen = found.data(), count = counts.data()](size_t first, size_t last) {
+					for (size_t chunk = first; chunk < last; ++chunk) {
+						if (!frustum.Intersects(faces->RunChunks[chunk].Box)) continue;
+						const size_t from = begin + chunk * CHUNK, until = std::min(from + CHUNK, end);
+						const effects::RibbonRun *asked = nullptr;
+						bool there = false;
+						for (size_t run = from; run < until; ++run) {
+							const effects::RibbonRun &image = runs[run];
+							if (smallest.LeavesOut(image.Box) || !frustum.Intersects(image.Box)) continue;
+							if (asked == nullptr || asked->Texture != image.Texture) {
+								asked = &image;
+								there = pictured(image);
+							}
+							if (there) seen[chunk * CHUNK + count[chunk]++] = uint32_t(run);
+						}
+					}
+				},
+				32
+			);
+			for (size_t chunk = 0; chunk < chunks; ++chunk) {
+				const auto first = found.begin() + ptrdiff_t(chunk * CHUNK);
+				out.insert(out.end(), first, first + ptrdiff_t(counts[chunk]));
 			}
-			const size_t end = size_t{faces->FirstRun} + faces->Runs;
-			out.push_back({0, faces->FirstRun});
-			for (size_t chunk = 0; chunk < faces->RunChunks.size(); chunk++) {
-				if (!frustum.Intersects(faces->RunChunks[chunk].Box)) continue;
-				const size_t first = faces->FirstRun + chunk * effects::FACE_IMAGE_CHUNK;
-				out.push_back({first, std::min(effects::FACE_IMAGE_CHUNK, end - first), true});
-			}
-			out.push_back({end, runs - end});
+			rest(end, runs.size());
 		}
 	}
 
@@ -3078,7 +3161,8 @@ namespace engine::render {
 		WorldColourTarget target,
 		TransparentLayerPhase layer,
 		uint32_t firstVertex,
-		float captureCorner
+		float captureCorner,
+		uint32_t shownHeight
 	) {
 		TargetPipeline selectedPipeline =
 			target == WorldColourTarget::Hdr ? HdrRibbonPipeline : RibbonPipeline;
@@ -3109,13 +3193,33 @@ namespace engine::render {
 		bool blendedBound = false;
 		bool additiveBound = false;
 		const graph::Frustum frustum = graph::Frustum::FromViewProjection(viewProjection);
-		static thread_local std::vector<RunStretch> stretches;
-		SeenStretches(runs.size(), faces, frustum, stretches);
+		// A picture on a face shows its own box and nothing more, so one smaller than
+		// `cull-frustum` keeps is left out as its part is.
+		const graph::SmallestSeen smallest =
+			graph::SmallestSeen::Of(viewProjection, static_cast<float>(shownHeight), graph::SMALLEST_PIXELS);
+		const auto pictureOf = [&](const effects::RibbonRun &run) {
+			return Textures.Find(
+				run.Texture,
+				TextureContentOwnerWithFallback(
+					run.Texture, ActiveContentOwner, ActiveLocalImageGraphWorld, ActiveImageGraphWorld
+				)
+			);
+		};
+		// An image on a face whose picture has not arrived would lie there as a flat board of
+		// its tint, so there is nothing until there is a picture.
+		const auto pictured = [&](const effects::RibbonRun &run) {
+			return !run.Texture.IsValid() || run.EyePull <= 0.0f || pictureOf(run) != nullptr;
+		};
+		static thread_local std::vector<uint32_t> seen;
+		SeenRuns(runs, faces, frustum, smallest, pictured, seen);
+		if (RibbonIndices != nullptr) {
+			const SDL_GPUBufferBinding indices{RibbonIndices, 0};
+			SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+		}
 		// The run whose uniforms and texture are bound. A world mostly has many ribbons of a
 		// few looks, and what a pass has been told holds until it is told otherwise.
 		const effects::RibbonRun *worn = nullptr;
-		// Whether that run is an image on a face whose picture has not arrived. It would lie
-		// there as a flat board of its tint, so there is nothing until there is a picture.
+		// Whether that run has nothing to show.
 		bool blank = false;
 
 		// **Two passes over the runs rather than one**, so each pipeline is bound
@@ -3123,16 +3227,20 @@ namespace engine::render {
 		// not group by blend mode - grouping there would be a shared module
 		// ordering work for a pipeline it cannot name.
 		for (int additive = 0; additive < 2; additive++) {
-			const auto draw = [&](const effects::RibbonRun &run) {
-				if (run.Additive != (additive == 1) || run.Count < 4) {
-					return;
-				}
-				if (!frustum.Intersects(run.Box)) return;
-
-				if (run.Additive) {
-					if (selectedAdditive == nullptr) {
-						return;
+			for (size_t at = 0, next = 0; at < seen.size(); at = next) {
+				const effects::RibbonRun &run = runs[seen[at]];
+				next = at + 1;
+				// Images on faces that lie together and look alike are one draw, in their order.
+				uint32_t joined = 1;
+				if (RibbonIndices != nullptr && OnFace(run))
+					for (; next < seen.size() && joined < JOINED_FACES; ++next, ++joined) {
+						const effects::RibbonRun &other = runs[seen[next]];
+						if (other.First != run.First + joined * 4 || !OnFace(other) || !LooksLike(run, other))
+							break;
 					}
+				if (run.Additive != (additive == 1) || run.Count < 4) continue;
+				if (run.Additive) {
+					if (selectedAdditive == nullptr) continue;
 					if (!additiveBound) {
 						BindPipeline(pass, selectedAdditive, PipelineFamily::Other, ActiveFormats);
 						additiveBound = true;
@@ -3143,19 +3251,11 @@ namespace engine::render {
 					blendedBound = true;
 				}
 
-				if (worn == nullptr || worn->EyePull != run.EyePull || worn->ZOffset != run.ZOffset ||
-					worn->Texture != run.Texture || worn->RepeatV != run.RepeatV ||
-					worn->Effect != run.Effect) {
+				if (worn == nullptr || !LooksLike(*worn, run)) {
 					worn = &run;
-					SDL_GPUTexture *const texture = Textures.Find(
-						run.Texture,
-						TextureContentOwnerWithFallback(
-							run.Texture, ActiveContentOwner, ActiveLocalImageGraphWorld, ActiveImageGraphWorld
-						)
-					);
-					// Only an image on a face is pulled by a share of the distance.
-					blank = texture == nullptr && run.Texture.IsValid() && run.EyePull > 0.0f;
-					if (blank) return;
+					blank = !pictured(run);
+					if (blank) continue;
+					SDL_GPUTexture *const texture = pictureOf(run);
 
 					uniforms.CameraForward.w = run.EyePull * viewer.DistanceScale();
 					uniforms.Options =
@@ -3180,22 +3280,20 @@ namespace engine::render {
 					binding.sampler = Textures.Sampler();
 					SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
 				}
-				if (blank) return;
+				if (blank) continue;
 
-				// A strip, so the vertex count is the run's own and `first_vertex`
-				// selects its slice. No instancing: one run is one ribbon.
-				SDL_DrawGPUPrimitives(pass, run.Count, 1, run.First, 0);
+				// A strip, so the vertex count is the run's own and `first_vertex` selects its
+				// slice. The strips of images that go together are strung on the indices.
+				if (joined > 1)
+					SDL_DrawGPUIndexedPrimitives(pass, joined * 6 - 2, 1, 0, int32_t(run.First), 0);
+				else
+					SDL_DrawGPUPrimitives(pass, run.Count, 1, run.First, 0);
 				draws++;
 
 				// A strip of `n` vertices is `n - 2` triangles, and the `< 4`
 				// guard above means this is never negative. Counted for
 				// `DrawParticles`' reason.
-				triangles += static_cast<uint64_t>(run.Count) - 2;
-			};
-			for (const RunStretch &stretch : stretches) {
-				// A face image is never added.
-				if (additive == 1 && stretch.Faces) continue;
-				std::ranges::for_each(runs.subspan(stretch.First, stretch.Count), draw);
+				triangles += uint64_t(joined) * (run.Count - 2);
 			}
 		}
 

@@ -22,6 +22,7 @@
 #include "RenderTypes.hpp"
 #include "capture/SceneRowWatch.hpp"
 #include "capture/ScratchTrim.hpp"
+#include "capture/SlotTable.hpp"
 #include "capture/SurfaceOcclusion.hpp"
 #include "compute/ImageGraphGpu.hpp"
 #include "diagnostics/GpuTransfers.hpp"
@@ -76,6 +77,7 @@
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/render/resources/TextureTable.hpp>
+#include <engine/scene/RowFacts.hpp>
 #include <engine/scene/content/TileSets.hpp>
 #include <engine/scene/materials/MaterialLayout.hpp>
 #include <engine/scene/materials/ScatterStyle.hpp>
@@ -1996,6 +1998,15 @@ namespace engine::render {
 			core::Name World;
 			std::vector<uint32_t> Observed;
 			std::vector<std::vector<uint32_t>> Ranges;
+			// One for each of `Observed`, for every row.
+			std::vector<uint8_t> Holds;
+			// Whether this view's list is so long that most rows have no visibility row.
+			bool Asked = false;
+
+			// Whether an outcome of this row can be written down at all.
+			bool MayHold(uint32_t row) const {
+				return !Asked || row >= Holds.size() || Holds[row] != 0;
+			}
 		} ObservedRows;
 
 		std::vector<uint32_t> SceneOrder;
@@ -2031,11 +2042,12 @@ namespace engine::render {
 		// `SlotRunsKnown` slots. Two slots with one number and all between them look alike.
 		std::vector<uint32_t> SlotRuns;
 		size_t SlotRunsKnown = 0;
+		// Per scene slot, a number that is another one whenever its row is written again, for
+		// who keeps something it made of the row. Never zero.
+		std::vector<uint32_t> SlotStamps;
+		uint32_t LastSlotStamp = 0;
 		// The scene slots that hold another row than in this target's last view.
 		std::vector<uint32_t> MovedSlots;
-		// Per source row, whether it changed in the view being packed.
-		std::vector<uint8_t> SourceRowChanged;
-		std::vector<uint32_t> ChangedCameraRows;
 		std::vector<uint32_t> BlendedOrder;
 		TargetPipeline ImagePipeline;
 		TargetPipeline OverlayPipeline;
@@ -2231,42 +2243,44 @@ namespace engine::render {
 		// **Parallel arrays rather than a struct**, because the draw loop
 		// compares consecutive entries to find its runs and does it far more
 		// often than it reads them.
-		std::vector<const MeshEntry *> SlotMesh;
-		std::vector<core::Name> SlotTexture;
-		std::vector<core::Name> SlotContentOwner;
+		//
+		// A `SlotTable` keeps the scene's slots and answers for the camera's too.
+		SlotTable<const MeshEntry *> SlotMesh{CameraSlots};
+		SlotTable<core::Name> SlotTexture{CameraSlots};
+		SlotTable<core::Name> SlotContentOwner{CameraSlots};
 		// Each slot's shader namespace; see `ShaderOwnerOf`.
-		std::vector<core::Name> SlotShaderOwner;
-		std::vector<core::Name> SlotImageGraphWorld;
-		std::vector<core::Name> SlotImageGraphFallbackWorld;
-		std::vector<core::Name> SlotNormalMap;
-		std::vector<core::Name> SlotRoughnessMap;
-		std::vector<core::Name> SlotOcclusionMap;
-		std::vector<core::Name> SlotHeightMap;
-		std::vector<core::Name> SlotMetalnessMap;
-		std::vector<core::Name> SlotEmissiveMap;
-		std::vector<core::Name> SlotPackedPbrMap;
-		std::vector<glm::vec4> SlotPackedPbrChannels;
-		std::vector<float> SlotSpecularFactor;
-		std::vector<float> SlotTransmissionFactor;
-		std::vector<float> SlotIndexOfRefraction;
-		std::vector<float> SlotThickness;
-		std::vector<core::Name> SlotScatterMap;
+		SlotTable<core::Name> SlotShaderOwner{CameraSlots};
+		SlotTable<core::Name> SlotImageGraphWorld{CameraSlots};
+		SlotTable<core::Name> SlotImageGraphFallbackWorld{CameraSlots};
+		SlotTable<core::Name> SlotNormalMap{CameraSlots};
+		SlotTable<core::Name> SlotRoughnessMap{CameraSlots};
+		SlotTable<core::Name> SlotOcclusionMap{CameraSlots};
+		SlotTable<core::Name> SlotHeightMap{CameraSlots};
+		SlotTable<core::Name> SlotMetalnessMap{CameraSlots};
+		SlotTable<core::Name> SlotEmissiveMap{CameraSlots};
+		SlotTable<core::Name> SlotPackedPbrMap{CameraSlots};
+		SlotTable<glm::vec4> SlotPackedPbrChannels{CameraSlots};
+		SlotTable<float> SlotSpecularFactor{CameraSlots};
+		SlotTable<float> SlotTransmissionFactor{CameraSlots};
+		SlotTable<float> SlotIndexOfRefraction{CameraSlots};
+		SlotTable<float> SlotThickness{CameraSlots};
+		SlotTable<core::Name> SlotScatterMap{CameraSlots};
 		// `LightingUniforms::Scatter`, without its last lane.
-		std::vector<glm::vec3> SlotScatter;
+		SlotTable<glm::vec3> SlotScatter{CameraSlots};
 		// An authored material's values per slot.
 		struct MaterialValues {
 			float Values[16] = {};
 			uint16_t Mask = 0;
 			bool operator==(const MaterialValues &) const = default;
 		};
-		std::vector<core::Name> SlotMaterialTexture0;
-		std::vector<core::Name> SlotMaterialTexture1;
-		std::vector<MaterialValues> SlotMaterialValues;
+		SlotTable<core::Name> SlotMaterialTexture0{CameraSlots};
+		SlotTable<core::Name> SlotMaterialTexture1{CameraSlots};
+		SlotTable<MaterialValues> SlotMaterialValues{CameraSlots};
 		// What the `Vertex` of a slot's surface reads this frame.
 		VertexValues VertexValuesOf(uint32_t slot) const;
-		std::vector<scene::SurfaceResampleMode> SlotResample;
+		SlotTable<scene::SurfaceResampleMode> SlotResample{CameraSlots};
 		// Whether a shadow run needs per-material alpha state.
-		std::vector<uint8_t> SlotShadowDetail;
+		SlotTable<uint8_t> SlotShadowDetail{CameraSlots};
 		// The box of each scene slot's thing, so that a pass can choose among the slots
 		// without reading their rows, which are large and lie scattered.
 		struct Box {
@@ -2277,7 +2291,7 @@ namespace engine::render {
 		};
 		std::vector<Box> SlotBox;
 		// Whether the slot is a surface's part and draws both faces.
-		std::vector<uint8_t> SlotTwoSided;
+		SlotTable<uint8_t> SlotTwoSided{CameraSlots};
 
 		// Which shader each slot asks for, or an invalid name for the engine's.
 		//
@@ -2285,7 +2299,7 @@ namespace engine::render {
 		// loop compares consecutive entries far more often than it uses one -
 		// the same reason every array here is parallel rather than a struct. The
 		// lookup happens once per run, where the pipeline is bound.
-		std::vector<core::Name> SlotShader;
+		SlotTable<core::Name> SlotShader{CameraSlots};
 
 		// The part each slot draws when it has a `SurfaceWetness` state image,
 		// else zero; empty while no part has one. Refreshed every pack while
@@ -2301,7 +2315,7 @@ namespace engine::render {
 		}
 
 		// Each slot's tag mask, for the surface passes that filter by one.
-		std::vector<uint64_t> SlotTags;
+		SlotTable<uint64_t> SlotTags{CameraSlots};
 
 		std::vector<InstanceKey> SlotInstanceKey;
 		std::vector<uint8_t> SlotInstanceCurrent;
@@ -2564,7 +2578,36 @@ namespace engine::render {
 			SlotJoins[sceneSlot] = SlotJoin::Unknown;
 			if (sceneSlot + 1 < SlotJoins.size()) SlotJoins[sceneSlot + 1] = SlotJoin::Unknown;
 			SlotRunsKnown = std::min(SlotRunsKnown, sceneSlot);
+			if (sceneSlot < SlotStamps.size()) SlotStamps[sceneSlot] = ++LastSlotStamp;
 		}
+
+		// Finds the scene slots of the things that may touch some place by the boxes the view
+		// was culled with, and so without a look at every slot.
+		//
+		// @param touches See `graph::RowBounds::Gather`.
+		// @param slots   Filled in with scene slots in their order, those of things that may be
+		//                drawn outside their box always among them.
+		// @return `false` when the boxes of this view are not at hand, and nothing is known.
+		template <class Touches> bool SlotsTouching(Touches touches, std::vector<uint32_t> &slots) {
+			const graph::RowBounds *const kept = RowsKept();
+			if (kept == nullptr || SceneSlotOfSource.size() < SceneInstances.size()) return false;
+			kept->Gather(touches, slots);
+			size_t found = 0;
+			for (const uint32_t row : slots) {
+				const uint32_t slot = SceneSlotOfSource[row];
+				if (slot < SceneOrder.size() && SceneOrder[slot] == row) slots[found++] = slot;
+			}
+			slots.resize(found);
+			AddBodySlots(slots);
+			std::sort(slots.begin(), slots.end());
+			slots.erase(std::unique(slots.begin(), slots.end()), slots.end());
+			return true;
+		}
+		// The boxes of this view's rows, or null when they were not made in this frame or say
+		// too little about where the rows are drawn.
+		const graph::RowBounds *RowsKept();
+		// Adds the scene slots that stand for bodies on the device.
+		void AddBodySlots(std::vector<uint32_t> &slots) const;
 
 		// Whether everything a run binds that is written with a slot's row agrees.
 		bool SlotsLookAlike(uint32_t slot, uint32_t next) const {
@@ -2846,6 +2889,9 @@ namespace engine::render {
 		SDL_GPUBuffer *RibbonBuffer = nullptr;
 		SDL_GPUTransferBuffer *RibbonTransfer = nullptr;
 		uint32_t RibbonCapacity = 0;
+		// Strings the strips of images on faces together. Null where it could not be made.
+		SDL_GPUBuffer *RibbonIndices = nullptr;
+		bool RibbonIndicesSent = false;
 		RibbonUploads RibbonsHeld;
 
 		// Grows the ribbon buffer, on `ReserveParticles`'s terms.
@@ -2864,16 +2910,14 @@ namespace engine::render {
 		//
 		// @return How many bytes crossed.
 		uint64_t UploadRibbons(SDL_GPUCopyPass *copy, std::string_view label);
+		// Makes and sends `RibbonIndices`, unless they are on their way.
+		uint64_t MakeRibbonIndices(SDL_GPUCopyPass *copy);
 
 		// Draws the runs `effects::BuildRibbons` produced.
 		//
-		// **One draw call per run and no grouping**, which is the opposite of the
-		// particle path and is right for the opposite reason: a run is already a
-		// whole beam or a whole trail, so a scene has tens of them where it has
-		// tens of thousands of emitters. Grouping would save a bind on a count
-		// that does not need saving, and it cannot merge two runs anyway - they
-		// are separate strips, and a strip drawn as one primitive would connect
-		// the end of one to the start of the next.
+		// **One draw call for each beam and trail.** A scene has tens of them, and two strips
+		// cannot be one primitive as they are. Images on faces come by the hundred thousand,
+		// so neighbours that look alike are one draw, strung together by `RibbonIndices`.
 		//
 		// @param faces Which runs are face images, so that whole chunks of them
 		//        out of sight are left out, or null when nobody knows.
@@ -2883,6 +2927,8 @@ namespace engine::render {
 		//        for captures that share one upload of several faced copies.
 		// @param captureCorner A capture atlas cell's corner, as `DrawParticles`
 		//        takes it.
+		// @param shownHeight How many pixels high the picture is shown, to leave out face
+		//        images too small to see in it. Zero draws every one.
 		// @return How many draw calls were issued.
 		uint32_t DrawRibbons(
 			SDL_GPUCommandBuffer *command,
@@ -2896,7 +2942,8 @@ namespace engine::render {
 			WorldColourTarget target = WorldColourTarget::Display,
 			TransparentLayerPhase layer = TransparentLayerPhase::None,
 			uint32_t firstVertex = 0,
-			float captureCorner = 0.0f
+			float captureCorner = 0.0f,
+			uint32_t shownHeight = 0
 		);
 
 		// --- the device-resident pool -----------------------------------------
@@ -3348,6 +3395,10 @@ namespace engine::render {
 			// The rows `InstanceSources` was recorded from, and the boxes of the view's.
 			SceneRowWatch Rows;
 			graph::RowBounds Bounds;
+			// The list `Bounds` holds the boxes of, and `FrameCounter` when they were made.
+			std::span<const scene::DrawInstance> BoundsOf;
+			uint64_t BoundsFrame = 0;
+			scene::RowFacts Facts;
 			ScratchTrim RowTrim;
 			// What `InstanceSourceOrder` was ordered as. Kept only for a scene without
 			// surfaces, whose runs are these counts and no table.

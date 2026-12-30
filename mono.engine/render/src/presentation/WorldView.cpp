@@ -668,11 +668,17 @@ namespace engine::render {
 				view.Projection ? scene::ResolveSurfaceCamera(visibilityFrame, *view.Projection)
 								: scene::ResolveCamera(visibilityFrame, view.Camera, extent.X / extent.Y);
 			frustum = graph::Frustum::FromViewProjection(matrices.ViewProjection);
-			receivers = frame.Receivers.Collect(store, view.Instances, *frustum, view.InstanceRevision);
+			receivers = frame.Receivers.Collect(
+				store,
+				view.Instances,
+				*frustum,
+				view.InstanceRevision,
+				graph::SmallestSeen::Of(matrices.ViewProjection, extent.Y, graph::SMALLEST_PIXELS)
+			);
 		}
 		const core::Vector3 eye = view.SeenFrom().Position;
 		static thread_local std::vector<SceneLight> rest;
-		CollectLights(store, eye, receivers, frame.Lights, &rest);
+		CollectLights(store, eye, receivers, frame.Lights, &rest, frustum ? &frame.Receivers : nullptr);
 		frame.VolumeCount = scene::ResolveVolumes(
 			store, frustum ? VolumeSightOf(eye, *frustum) : scene::VolumeSight{.Eye = eye}, frame.Volumes
 		);

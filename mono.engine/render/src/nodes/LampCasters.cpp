@@ -49,6 +49,22 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("lamp casters", core::ProfileCategory::Render);
 		const std::vector<uint32_t> &residents = state.SlotAt(state.ActiveSlot).InstanceIndices;
 		const core::Vector3 lamp{positionAndRange.x, positionAndRange.y, positionAndRange.z};
+		const auto touches = [&](const core::AABB &box) {
+			const core::Vector3 nearest{
+				std::clamp(lamp.X, box.Minimum.X, box.Maximum.X),
+				std::clamp(lamp.Y, box.Minimum.Y, box.Maximum.Y),
+				std::clamp(lamp.Z, box.Minimum.Z, box.Maximum.Z),
+			};
+			return (nearest - lamp).MagnitudeSquared() <= positionAndRange.w * positionAndRange.w;
+		};
+		if (state.SlotsTouching(touches, Slots)) {
+			size_t casting = 0;
+			for (const uint32_t slot : Slots)
+				if (slot < reflected || (slot >= surfaceFirst && slot - surfaceFirst < surface))
+					Slots[casting++] = slot | (Bounded(state, slot, residents) ? 0u : ALWAYS);
+			Slots.resize(casting);
+			return;
+		}
 		const auto look = [&](uint32_t first, uint32_t count) {
 			for (uint32_t slot = first; slot < first + count; ++slot) {
 				if (slot < state.SlotBox.size()) {

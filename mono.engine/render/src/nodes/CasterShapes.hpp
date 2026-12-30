@@ -67,6 +67,15 @@ namespace engine::render {
 		SDL_GPUBuffer *Corners() const {
 			return Buffer;
 		}
+		// Keeps every copy though nobody asks for one, as while a map is left as it was drawn.
+		void KeepAll() {
+			for (auto &[mesh, held] : Meshes)
+				held.Used = Count;
+		}
+		// Counts how often the corners were sent, after which a `Shape` may lie elsewhere.
+		uint64_t Edition() const {
+			return Sent;
+		}
 		// Copies asked for that are not there yet.
 		size_t Waiting() const;
 
@@ -91,7 +100,7 @@ namespace engine::render {
 
 		std::unordered_map<const MeshEntry *, Held> Meshes;
 		std::vector<glm::vec3> All;
-		uint64_t Count = 0;
+		uint64_t Count = 0, Sent = 0;
 		// Vertices read since the last update.
 		size_t Read = 0;
 		bool Dirty = false;

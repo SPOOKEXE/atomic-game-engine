@@ -151,6 +151,8 @@ namespace engine::render {
 
 		// The box of each of `Prepared.Instances`, or nothing when no node bounded them.
 		std::span<const core::AABB> RowBoxes;
+		// What is known of the rows of the view, or null.
+		const scene::RowFacts *Facts = nullptr;
 
 		ViewRecording &Recording;
 		Renderer &Owner;

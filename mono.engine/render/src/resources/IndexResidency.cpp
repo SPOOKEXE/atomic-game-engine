@@ -3,6 +3,7 @@
 #include <engine/parallel/Jobs.hpp>
 
 #include <algorithm>
+#include <cstring>
 
 namespace engine::render {
 
@@ -21,6 +22,7 @@ namespace engine::render {
 		const size_t common = std::min(indices.size(), state.Indices.size());
 		constexpr size_t COMPARE_GRAIN = 4096;
 		constexpr size_t PARALLEL_MINIMUM = 16'384;
+		constexpr size_t BLOCK = 128;
 		if (common < PARALLEL_MINIMUM) {
 			size_t first = common;
 			for (size_t index = 0; index < common; index++) {
@@ -52,6 +54,13 @@ namespace engine::render {
 						ranges.clear();
 						size_t first = end;
 						for (size_t index = begin; index < end; index++) {
+							// The scene's rows mostly stand, so they are passed by the block.
+							while (first == end && index + BLOCK <= end &&
+								   std::memcmp(
+									   &indices[index], &state.Indices[index], BLOCK * sizeof(uint32_t)
+								   ) == 0)
+								index += BLOCK;
+							if (index == end) break;
 							if (indices[index] != state.Indices[index]) {
 								if (first == end) {
 									first = index;

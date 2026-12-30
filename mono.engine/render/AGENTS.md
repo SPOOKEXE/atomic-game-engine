@@ -125,6 +125,17 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   far plane: shadow depth is clamped, so a caster sunward of the map still casts.
 - `SunCasters` chooses casters from `SlotBox`, never from the rows: they are large and
   lie scattered, and reading them took 160 ns each.
+- A pass that asks which things are near a place uses `SlotsTouching`, not a walk of all
+  the slots. An imported place has 150,000 of them, and three lamps cost 4 ms that way.
+- `SunCasters` keeps the picks of the wide maps for each range of slots while the slots'
+  `SlotStamps` repeat. Something that changes what a part casts, but not its row, has to
+  clear `plain` in the pick, or its shadow stays as it was.
+- Code that writes a scene slot again calls `ForgetSlotJoins`, which also moves its stamp.
+- What is in a slot is a `SlotTable`: kept once for the scene slot, and a camera slot finds it
+  there. Do not copy such facts for the camera's slots. Thirty of them were a third of all
+  processor time of a flight over 150,000 parts.
+- Images on faces come by the hundred thousand. `DrawRibbons` leaves out the ones whose picture
+  is not there before its loop, and draws neighbours that look alike in one call.
 - Screen passes hand `DrawSlots` a zero tag filter: `Camera.ShowTags` and `HideTags`
   already left their list in `cull-frustum`. Only a surface camera filters as it draws.
 

@@ -473,7 +473,8 @@ TEST_CASE("parts and eyes at the edge of what an impostor holds", "[render][impo
 		 {Shape{"flat", {1, 0.01f, 1}, 5},
 		  Shape{"bar", {0.02f, 1.5f, 0.02f}, 5},
 		  Shape{"long", {200, 1, 1}, 600},
-		  Shape{"tiny", {1e-3f, 1e-3f, 1e-3f}, 5},
+		  // Some two pixels wide here. What spans less than `graph::SMALLEST_PIXELS` is not drawn.
+		  Shape{"tiny", {5e-3f, 5e-3f, 5e-3f}, 1.2f},
 		  Shape{"huge", {500, 500, 500}, 2500}}) {
 		alone(crate.c_str(), {0, 0, -shape.Away}, shape.Half);
 		check(shape.Name, 0.06f, 1);

@@ -1217,7 +1217,10 @@ namespace engine::render {
 						Input.Source->RibbonFaces,
 						Result.Triangles,
 						WorldColourTarget::Hdr,
-						layer
+						layer,
+						0,
+						0.0f,
+						Prepared.UpscaledHeight
 					);
 			}
 			SDL_EndGPURenderPass(pass);
@@ -1333,7 +1336,7 @@ namespace engine::render {
 	bool ViewRecording::GlassInView() const {
 		if (Prepared.Refuses(scene::RenderFeature::Refraction)) return false;
 		const uint32_t first = Prepared.SceneCount + static_cast<uint32_t>(Prepared.OpaqueCount);
-		const std::vector<float> &factors = State->SlotTransmissionFactor;
+		const SlotTable<float> &factors = State->SlotTransmissionFactor;
 		for (uint32_t index = 0; index < Prepared.PlainTransparent && first + index < factors.size(); ++index)
 			if (factors[first + index] > 0.00001f) return true;
 		return false;
@@ -1775,7 +1778,11 @@ namespace engine::render {
 					Input.RibbonRuns,
 					Input.Source->RibbonFaces,
 					Result.Triangles,
-					worldTarget
+					worldTarget,
+					TransparentLayerPhase::None,
+					0,
+					0.0f,
+					Prepared.UpscaledHeight
 				);
 			}
 
