@@ -1,6 +1,7 @@
 // The instance packing phase of a view recording: scene rows become device
 // layout rows and only changed ranges are staged for upload.
 
+#include "ContentHash.hpp"
 #include "DisplayColour.hpp"
 #include "bodies/BodyField.hpp"
 #include "capture/ViewPreparation.hpp"
@@ -9,6 +10,7 @@
 #include "weather/RainGpu.hpp"
 
 #include <engine/assets/Builtin.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -325,6 +327,9 @@ namespace engine::render {
 							for (const uint32_t index : moved)
 								State->ForgetSlotJoins(index);
 						}
+						ENGINE_DELTA_ROWS(
+							"render.instances.slots.write", rows, metadataRetained ? moved.size() : rows
+						);
 						const uint32_t *const only = metadataRetained ? moved.data() : nullptr;
 						if (!metadataRetained || !moved.empty()) target.SceneIndexStamp++;
 						constexpr size_t COPY_GRAIN = 1024;
@@ -353,6 +358,10 @@ namespace engine::render {
 					}
 					if (followChanges && !changes.Rows.empty()) {
 						ENGINE_PROFILE_CAT("resident.scene.changed rows", core::ProfileCategory::Render);
+						// arch-waiver delta-name: the list holds only rows that changed
+						ENGINE_DELTA_ROWS(
+							"render.instances.rows.follow", changes.Rows.size(), changes.Rows.size()
+						);
 						for (const uint32_t source : changes.Rows) {
 							const uint32_t index = State->SceneSlotOfSource[source];
 							const scene::DrawInstance &instance = State->SceneInstances[source];
@@ -497,6 +506,14 @@ namespace engine::render {
 							}
 						}
 					}
+					if (core::DeltaProfile::IsEnabled())
+						ENGINE_DELTA_ROWS(
+							"render.instances.rows.probe",
+							rows,
+							std::ranges::count_if(State->SlotInstanceCurrent, [](uint8_t state) {
+								return (state & ~RESIDENT_CLAIMED) != RESIDENT_CURRENT;
+							})
+						);
 					// Of two rows with one slot the later one's look is drawn, so neither can
 					// be followed without the other.
 					residency.BeginClaims();
@@ -529,6 +546,7 @@ namespace engine::render {
 									 !occlusionCulling && State->PackedCameraOrder == State->DrawOrder;
 				State->PackedCameraReady = !occlusionCulling;
 				if (!ordered || (followChanges && !changes.Rows.empty())) {
+					ENGINE_DELTA("render.instances.camera.gather");
 					// What is in a slot is told by its scene slot, which `SlotTable` looks up, so
 					// where that is and its row are all a camera slot needs.
 					State->CameraSlots.resize(cameraRows);
@@ -562,14 +580,17 @@ namespace engine::render {
 			if (rain == nullptr || rain->Wetness.empty()) {
 				State->SlotWetness.clear();
 			} else {
+				size_t wet = 0;
 				State->SlotWetness.assign(uploadCount, 0);
 				for (uint32_t slot = 0; slot < uploadCount; ++slot) {
 					const uint32_t row =
 						slot < sceneCount ? State->SceneOrder[slot] : State->DrawOrder[slot - cameraBase];
 					const uint64_t part = State->SceneInstances[row].Source;
-					if (rain->Find(State->WetnessOwnerOf(slot), part) != nullptr)
-						State->SlotWetness[slot] = part;
+					if (rain->Find(State->WetnessOwnerOf(slot), part) == nullptr) continue;
+					State->SlotWetness[slot] = part;
+					++wet;
 				}
+				ENGINE_DELTA_ROWS("render.instances.wetness.find", uploadCount, wet);
 			}
 		}
 
@@ -648,6 +669,7 @@ namespace engine::render {
 					State->LodFrame.Selections.back().MinimumDistances.w = slot < sceneCount ? 1.0f : 0.0f;
 				}
 			}
+			ENGINE_DELTA_ROWS("render.instances.lod.list", uploadCount, State->LodFrame.Draws.size());
 		}
 
 		// --- the occlusion plan --------------------------------
@@ -664,6 +686,7 @@ namespace engine::render {
 		State->OcclusionFrame.Reset();
 		if (occlusionCulling && plainOpaque > 0) {
 			ENGINE_PROFILE_CAT("occlusion plan", core::ProfileCategory::Render);
+			ENGINE_DELTA("render.instances.occlusion.plan");
 			Impl::OcclusionPlan &occlusionPlan = State->OcclusionFrame;
 
 			// Drawn as an occluder when its widest world extent
@@ -828,35 +851,43 @@ namespace engine::render {
 				for (const uint32_t offset : target.SkinOffsets) {
 					skinOffsetSignature = scene::MixSignature(skinOffsetSignature, offset);
 				}
+				ENGINE_DELTA_ROWS(
+					"render.instances.skins.place",
+					sceneCount + target.SkinOffsets.size(),
+					target.SkinOffsetSignature != skinOffsetSignature ? target.SkinOffsets.size() : 0
+				);
 			}
 			target.SkinOffsetsDirty = target.SkinOffsetsDirty || !target.SkinOffsetsReady ||
 									  target.SkinOffsetSignature != skinOffsetSignature;
 			target.SkinOffsetSignature = skinOffsetSignature;
 			target.SkinOffsetsReady = true;
 
-			target.JointWords.assign(
-				std::max<size_t>(State->SceneJointFrames.size() * GPU_JOINT_WORDS, GPU_JOINT_WORDS), 0
-			);
-			for (size_t index = 0; index < State->SceneJointFrames.size(); index++) {
-				const core::CFrame &frame = State->SceneJointFrames[index];
-				const PackedRotation rotation = PackRotation(frame.Rotation());
-				const size_t word = index * GPU_JOINT_WORDS;
-				target.JointWords[word] = std::bit_cast<uint32_t>(frame.Position.X);
-				target.JointWords[word + 1] = std::bit_cast<uint32_t>(frame.Position.Y);
-				target.JointWords[word + 2] = std::bit_cast<uint32_t>(frame.Position.Z);
-				target.JointWords[word + 3] = rotation.Words[0];
-				target.JointWords[word + 4] = rotation.Words[1];
-				target.JointWords[word + 5] = rotation.Words[2];
-				target.JointWords[word + 6] = rotation.Words[3];
+			// Packing a joint costs several times what reading it does, and a crowd that
+			// stands still is read in every picture.
+			const std::span<const core::CFrame> joints(State->SceneJointFrames);
+			const uint64_t poses = ContentHash().AddRows(joints).Value();
+			const bool posed = !target.JointWordsReady || target.JointWordSignature != poses;
+			ENGINE_DELTA_ROWS("render.instances.joints.pack", joints.size(), posed ? joints.size() : 0);
+			if (posed) {
+				target.JointWords.assign(
+					std::max<size_t>(joints.size() * GPU_JOINT_WORDS, GPU_JOINT_WORDS), 0
+				);
+				for (size_t index = 0; index < joints.size(); index++) {
+					const core::CFrame &frame = joints[index];
+					const PackedRotation rotation = PackRotation(frame.Rotation());
+					const size_t word = index * GPU_JOINT_WORDS;
+					target.JointWords[word] = std::bit_cast<uint32_t>(frame.Position.X);
+					target.JointWords[word + 1] = std::bit_cast<uint32_t>(frame.Position.Y);
+					target.JointWords[word + 2] = std::bit_cast<uint32_t>(frame.Position.Z);
+					target.JointWords[word + 3] = rotation.Words[0];
+					target.JointWords[word + 4] = rotation.Words[1];
+					target.JointWords[word + 5] = rotation.Words[2];
+					target.JointWords[word + 6] = rotation.Words[3];
+				}
+				target.JointWordsDirty = true;
+				target.JointWordSignature = poses;
+				target.JointWordsReady = true;
 			}
-			uint64_t jointWordSignature = scene::MixSignature(1, target.JointWords.size());
-			for (const uint32_t word : target.JointWords) {
-				jointWordSignature = scene::MixSignature(jointWordSignature, word);
-			}
-			target.JointWordsDirty = target.JointWordsDirty || !target.JointWordsReady ||
-									 target.JointWordSignature != jointWordSignature;
-			target.JointWordSignature = jointWordSignature;
-			target.JointWordsReady = true;
 
 			const auto ensureSkinBuffer = [&](SDL_GPUBuffer *&buffer,
 											  SDL_GPUTransferBuffer *&transfer,

@@ -4,6 +4,7 @@
 #include <engine/assets/Mesh.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/testing/CountedWork.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <glm/gtc/quaternion.hpp>
@@ -201,4 +202,21 @@ TEST_CASE(
 			);
 		previous = actual;
 	}
+
+	// Joints are packed for the device when they moved, not for every picture.
+	view.Slot = 0;
+	view.Instances = std::span(&skinned, 1);
+	const auto packed = [&](size_t pose) {
+		view.JointFrames = poses[pose];
+		return engine::testing::CountWork([&] {
+			(void)Capture(renderer, view);
+		})["render.instances.joints.pack"];
+	};
+	(void)packed(1);
+	CHECK(packed(1).Visited == 2);
+	CHECK(packed(1).Changed == 0);
+	CHECK(packed(0).Changed == 2);
+	CHECK(packed(0).Changed == 0);
+	CHECK(packed(1).Changed == 2);
+	CHECK(test::CompareImages(previous.View(), Capture(renderer, view).View(), {}).MismatchedPixels == 0);
 }
