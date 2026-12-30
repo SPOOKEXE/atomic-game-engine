@@ -959,49 +959,73 @@ namespace engine::vegetation {
 			// Triangles looked at. More change no share by half a hundredth.
 			constexpr size_t SAMPLES = 1000;
 			const size_t step = std::max<size_t>(mesh.Triangles() / SAMPLES, 1) | 1;
+			// They lie all over the mesh, so what the six sides need of each is read once.
+			struct Sample {
+				// Twice its area along its normal.
+				Vector3 Spanned;
+				// In half crowns from the middle.
+				Vector3 Place;
+				std::array<Color3, 3> Colours;
+				std::array<float, 3> Lights{};
+				float Fill = 1.0f;
+				bool Wood = false;
+			};
+			const Vector3 half = skeleton.CrownHalf;
+			std::vector<Sample> samples;
+			samples.reserve(mesh.Triangles() / step + 1);
+			for (size_t at = 0; at + 2 < mesh.Indices.size(); at += 3 * step) {
+				const std::array<const PlantVertex *, 3> corners{
+					&mesh.Vertices[mesh.Indices[at]],
+					&mesh.Vertices[mesh.Indices[at + 1]],
+					&mesh.Vertices[mesh.Indices[at + 2]]
+				};
+				const Vector3 &a = corners[0]->Position, &b = corners[1]->Position, &c = corners[2]->Position;
+				Sample &sample = samples.emplace_back();
+				sample.Spanned = (b - a).Cross(c - a);
+				sample.Place = ((a + b + c) / 3.0f - skeleton.CrownCentre) / half;
+				sample.Fill = FillOf(corners[0]->Cut);
+				sample.Wood = corners[0]->Tissue == PlantTissue::Wood;
+				if (!lit) continue;
+				for (size_t corner = 0; corner < corners.size(); ++corner) {
+					sample.Colours[corner] = corners[corner]->Colour;
+					sample.Lights[corner] = LightOf(*corners[corner]);
+				}
+			}
 			std::array<float, 2> areas{};
 			std::array<Color3, 2> lights{};
 			for (int side = 0; side < 6; ++side) {
 				const float turn = static_cast<float>(side) * PI / 3.0f, up = side % 2 == 0 ? 0.0f : 0.64f;
 				const float flat = std::sqrt(1.0f - up * up);
 				const Vector3 way{flat * std::cos(turn), up, flat * std::sin(turn)};
-				const Vector3 squeezed = way / skeleton.CrownHalf;
+				const Vector3 squeezed = way / half;
 				const float stretch = squeezed.Magnitude();
-				const auto each = [&](auto &&visit) {
-					for (size_t at = 0; at + 2 < mesh.Indices.size(); at += 3 * step) {
-						const PlantVertex &a = mesh.Vertices[mesh.Indices[at]];
-						const PlantVertex &b = mesh.Vertices[mesh.Indices[at + 1]];
-						const PlantVertex &c = mesh.Vertices[mesh.Indices[at + 2]];
-						float area = 0.5f * (b.Position - a.Position).Cross(c.Position - a.Position).Dot(way);
-						if (outer && a.Tissue != PlantTissue::Wood) area = std::abs(area);
-						area *= FillOf(a.Cut);
-						if (area > 0.0f) visit(a, b, c, area);
-					}
+				const auto areaOf = [&](const Sample &sample) {
+					const float area = 0.5f * sample.Spanned.Dot(way);
+					return (outer && !sample.Wood ? std::abs(area) : area) * sample.Fill;
 				};
 				float leaves = 0.0f;
-				each([&](const PlantVertex &a, const PlantVertex &, const PlantVertex &, float area) {
-					if (a.Tissue != PlantTissue::Wood) leaves += area;
-				});
-				const Vector3 half = skeleton.CrownHalf;
+				for (const Sample &sample : samples)
+					if (!sample.Wood) leaves += std::max(areaOf(sample), 0.0f);
 				const float dense =
 					leaves * static_cast<float>(step) / (4.0f / 3.0f * PI * half.X * half.Y * half.Z);
-				each([&](const PlantVertex &a, const PlantVertex &b, const PlantVertex &c, float area) {
-					const Vector3 place =
-						((a.Position + b.Position + c.Position) / 3.0f - skeleton.CrownCentre) / half;
-					const float along = place.Dot(squeezed) / stretch;
-					const float inside = along * along - place.Dot(place) + 1.0f;
+				for (const Sample &sample : samples) {
+					const float area = areaOf(sample);
+					if (!(area > 0.0f)) continue;
+					const float along = sample.Place.Dot(squeezed) / stretch;
+					const float inside = along * along - sample.Place.Dot(sample.Place) + 1.0f;
 					float before = 0.0f;
 					if (inside > 0.0f) {
 						const float root = std::sqrt(inside);
 						before = (std::max(root - along, 0.0f) - std::max(-root - along, 0.0f)) / stretch;
 					}
 					const float seen = area * std::exp(-dense * before);
-					const size_t kind = a.Tissue == PlantTissue::Wood ? 1 : 0;
+					const size_t kind = sample.Wood ? 1 : 0;
 					areas[kind] += seen;
-					if (!lit) return;
-					for (const PlantVertex *corner : {&a, &b, &c})
-						lights[kind] = lights[kind] + corner->Colour * (seen / 3.0f * LightOf(*corner));
-				});
+					if (!lit) continue;
+					for (size_t corner = 0; corner < sample.Colours.size(); ++corner)
+						lights[kind] =
+							lights[kind] + sample.Colours[corner] * (seen / 3.0f * sample.Lights[corner]);
+				}
 			}
 			CrownView view;
 			if (areas[0] <= 0.0f || areas[1] <= 0.0f) return view;
@@ -1101,6 +1125,9 @@ namespace engine::vegetation {
 		for (size_t level = 0; level < PLANT_LEVELS; ++level) {
 			const LevelPlan &plan = PLANS[level];
 			PlantBuilder builder(plant.Levels[level]);
+			// A list of megabytes that grows by halves is copied over and over.
+			plant.Levels[level].Indices.reserve(PLANT_TRIANGLES[level] * 3);
+			plant.Levels[level].Vertices.reserve(PLANT_TRIANGLES[level] * 2);
 			// Wood may take most of the budget of a bare tree and half of a leafy one.
 			const auto wood = static_cast<size_t>(
 				static_cast<float>(PLANT_TRIANGLES[level]) * (skeleton.Leaves.empty() ? 0.95f : 0.5f)
