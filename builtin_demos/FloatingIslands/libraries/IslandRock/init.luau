@@ -366,7 +366,16 @@ function IslandRock.Build(places: { Place }): Isles
 				end
 			end
 			assert(found, "an island with no ivy has no rim")
-			return home:PointToWorldSpace(found.At * place.Scale), home:VectorToWorldSpace(found.Normal)
+			-- Halfway up to the lip over that face: whoever comes over a rope from lower down stands before a wall, and a
+			-- rope from higher up ends in the air.
+			local at = found.At
+			local lip, inward = at.Y, (at - found.Normal * 1.4) * Vector3.new(1, 0, 1)
+			for _, hold in holds[place.Rock] do
+				if hold.Kind == MAT and hold.Normal.Y > 0.5 and (hold.At * Vector3.new(1, 0, 1) - inward).Magnitude < 1.6 then
+					lip = math.max(lip, hold.At.Y)
+				end
+			end
+			return home:PointToWorldSpace(Vector3.new(at.X, (at.Y + lip) / 2, at.Z) * place.Scale), home:VectorToWorldSpace(found.Normal)
 		end,
 	}
 end
@@ -382,6 +391,20 @@ local function isRead(part: MeshPart): boolean
 	return workspace:Raycast(corner + Vector3.new(0, 1, 0), down, only) == nil and workspace:Raycast(middle, down, only) ~= nil
 end
 
+-- Calls back once a ray meets the rock of an island and not the box around it.
+function IslandRock.WhenRead(part: MeshPart, done: () -> ())
+	task.spawn(function()
+		for _ = 1, 300 do
+			if isRead(part) then
+				done()
+				return
+			end
+			task.wait(0.1)
+		end
+		warn(`IslandRock: the mesh of {part.Name} never came`)
+	end)
+end
+
 -- Grass, ferns and flowers on every top, for whoever comes near. It waits for the meshes, so it answers at once and
 -- plants later.
 function IslandRock.Grow(isles: Isles): VegetationLayer
@@ -389,7 +412,7 @@ function IslandRock.Grow(isles: Isles): VegetationLayer
 	layer.Name = "Island meadow"
 	layer.Mask = TOPS
 	layer.Species = "Isle Grass, Isle Fern, Isle Anemone, Isle Bell"
-	layer.Density = 0.7
+	layer.Density = 0.45
 	layer.Temperature, layer.TemperatureVariation, layer.LapseRate = 14, 0, 0
 	layer.Moisture, layer.MoistureVariation = 0.7, 0
 	layer.Fertility, layer.FertilityVariation = 0.6, 0
@@ -400,15 +423,12 @@ function IslandRock.Grow(isles: Isles): VegetationLayer
 	layer.LushColor = Color3.fromRGB(64, 88, 30)
 	layer.Parent = workspace
 	for _, part in isles.Parts do
-		task.spawn(function()
-			for _ = 1, 300 do
-				if isRead(part) then
-					MaskService:Fill(part, TOPS, 1, Vector3.yAxis)
-					return
-				end
-				task.wait(0.1)
-			end
-			warn(`IslandRock: the mesh of {part.Name} never came, so no grass grows on it`)
+		-- Nobody comes near enough to see grass on a crag, and its tall sides are much to look through for a top.
+		if string.find(part.Name, "crag") or string.find(part.Name, "spire") or string.find(part.Name, "stack") then
+			continue
+		end
+		IslandRock.WhenRead(part, function()
+			MaskService:Fill(part, TOPS, 1, Vector3.yAxis)
 		end)
 	end
 	return layer

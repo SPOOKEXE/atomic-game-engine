@@ -123,6 +123,58 @@ local function wound(rope: Rope, seed: number, parent: Instance, material: Mater
 	made.Parent = parent
 end
 
+-- A box nobody sees, whose top goes from one place to another.
+local function tread(parent: Instance, name: string, a: Vector3, b: Vector3, thick: number)
+	local plank = Instance.new("Part")
+	plank.Name = name
+	plank.Size = Vector3.new(math.max(thick * 3, 1.4), 0.2, (b - a).Magnitude + 0.25)
+	plank.CFrame = CFrame.lookAt((a + b) / 2, b) * CFrame.new(0, -0.1, 0)
+	plank.Anchored = true
+	plank.Transparency = 1
+	plank.CastShadow = false
+	plank:SetAttribute("Step", "Wood")
+	plank.Parent = parent
+end
+
+-- Leads one end of a rope with `Walk` onto its island, for the rock is seldom as high as the rope there. `rock` has to be
+-- read by now.
+function IslandVines.Land(parent: Instance, rope: Rope, atEnd: boolean, rock: MeshPart)
+	local only = RaycastParams.new()
+	only.FilterType = "Include"
+	only.FilterDescendantsInstances = { rock }
+	local length = (rope.To - rope.From).Magnitude
+	local over = Vector3.new(0, rope.Thick * 0.9, 0)
+	local last = if atEnd then rope.To else rope.From
+	-- Up to where the rock is steepest seen from the rope, as wide as a body, so nothing of it is over the way. The way
+	-- leaves the rope earlier where the rock is high.
+	local gentlest, from, aim = math.huge, nil :: Vector3?, nil :: Vector3?
+	for _, back in { 3, 5, 7, 9 } do
+		local start = on(rope, if atEnd then 1 - math.min(back / length, 0.4) else math.min(back / length, 0.4)) + over
+		local flat = (last - start) * Vector3.new(1, 0, 1)
+		local inward = flat.Unit
+		local aside = inward:Cross(Vector3.yAxis)
+		local steepest, crest = -math.huge, nil :: Vector3?
+		for far = 1, flat.Magnitude + 2.5, 0.25 do
+			for lane = -0.45, 0.45, 0.45 do
+				local hit = workspace:Raycast(start + inward * far + aside * lane + Vector3.new(0, 12, 0), Vector3.new(0, -24, 0), only)
+				if hit ~= nil and (hit.Position.Y + 0.05 - start.Y) / far > steepest then
+					steepest = (hit.Position.Y + 0.05 - start.Y) / far
+					crest = start + inward * far + Vector3.new(0, steepest * far, 0)
+				end
+			end
+		end
+		if crest ~= nil and steepest < gentlest then
+			gentlest, from, aim = steepest, start, crest
+		end
+		if gentlest < 0.6 then
+			break
+		end
+	end
+	if from ~= nil and aim ~= nil then
+		tread(parent, "Landing", from, aim, rope.Thick)
+	end
+end
+
 function IslandVines.Hang(parent: Instance, ropes: { Rope }): { Hold }
 	local material = Instance.new("Material")
 	material.Name = "Island roots"
@@ -159,18 +211,9 @@ function IslandVines.Hang(parent: Instance, ropes: { Rope }): { Hold }
 			end
 		end
 		if rope.Walk then
-			local steps = math.ceil(length / 1.6)
+			local steps, over = math.ceil(length / 1.6), Vector3.new(0, rope.Thick * 0.9, 0)
 			for step = 1, steps do
-				local a, b = on(rope, (step - 1) / steps), on(rope, step / steps)
-				local plank = Instance.new("Part")
-				plank.Name = "Footing"
-				plank.Size = Vector3.new(math.max(rope.Thick * 3, 1.4), 0.2, (b - a).Magnitude + 0.25)
-				plank.CFrame = CFrame.lookAt((a + b) / 2 + Vector3.new(0, rope.Thick * 0.9 - 0.1, 0), b + Vector3.new(0, rope.Thick * 0.9 - 0.1, 0))
-				plank.Anchored = true
-				plank.Transparency = 1
-				plank.CastShadow = false
-				plank:SetAttribute("Step", "Wood")
-				plank.Parent = parent
+				tread(parent, "Footing", on(rope, (step - 1) / steps) + over, on(rope, step / steps) + over, rope.Thick)
 			end
 		end
 	end

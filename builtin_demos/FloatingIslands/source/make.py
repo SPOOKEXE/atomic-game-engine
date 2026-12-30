@@ -195,7 +195,9 @@ def dug(x, y, z, d, pools):
     for n in range(pools.shape[0]):
         cx, cz, radius, floor, ox, oz, half, low = pools[n]
         far = math.sqrt((x - cx) ** 2 + (z - cz) ** 2) / radius
-        d = max(d, -max(far * radius - radius, floor + 1.1 * far ** 4 - y) * 0.7)
+        # Stones on its bed. A level one ends as a few long triangles, over which paint can not be scattered.
+        stones = 0.3 * noise(x * 0.9, 0.0, z * 0.9, 41) + 0.12 * noise(x * 2.6, 0.0, z * 2.6, 43)
+        d = max(d, -max(far * radius - radius, floor + 1.1 * far ** 4 + stones - y) * 0.7)
         # The way out, a groove that goes on past the rim.
         wx, wz = ox - cx, oz - cz
         long = math.sqrt(wx * wx + wz * wz)
@@ -203,7 +205,7 @@ def dug(x, y, z, d, pools):
         along = (x - cx) * wx + (z - cz) * wz
         aside = abs((x - cx) * wz - (z - cz) * wx) + 0.35 * noise(along * 0.5, 0.0, y * 0.4, 77)
         ground = floor + (low - floor) * min(max(along / long, 0.0), 1.0)
-        groove = max(aside - half, ground + 0.5 * (aside / half) ** 4 - y, -along, along - long - 5)
+        groove = max(aside - half, ground + 0.5 * (aside / half) ** 4 + 0.3 * stones - y, -along, along - long - 5)
         d = max(d, -groove * 0.7)
     return d
 
@@ -365,6 +367,8 @@ def carve(name, step):
         if len(faces) > rock["budget"] * 1.05:
             points, faces = fast_simplification.simplify(points.astype(np.float32), faces.astype(np.int32), target_count=rock["budget"], agg=hard)
     points = points.astype(np.float64)
+    a, b, c = (points[faces[:, k]] for k in range(3))
+    faces = faces[np.linalg.norm(np.cross(b - a, c - a), axis=1) > 1e-5]
     normals = slopes(points, 0.14, *args)
     # Outside is where the field grows.
     a, b, c = (points[faces[:, k]] for k in range(3))

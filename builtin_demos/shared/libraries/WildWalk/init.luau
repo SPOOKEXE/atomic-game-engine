@@ -51,6 +51,8 @@ local RADIUS, TALL, EYE, CROUCHED = 0.3, 1.78, 1.68, 1.05
 local STEP, STEEP = 0.48, 0.62
 local WALK, RUN, CREEP, SWIM = 2.4, 5.6, 1.2, 1.5
 local GRAVITY, JUMP = 9.81, 3.6
+-- Seconds walked at once.
+local LONGEST = 1 / 30
 -- Water this deep lifts the feet off the ground.
 local FLOATS = 1.35
 
@@ -84,6 +86,10 @@ function WildWalk.Start(options: Options): Walk
 	local trails, trod = options.Trail ~= false, Vector3.zero
 	local connections: { RBXScriptConnection } = {}
 
+	local boxes = options.Boxes or function(): { BasePart }
+		return {}
+	end
+
 	-- How high the top of a box is over or under a place, or nil beside it. `wider` is metres it counts as wider.
 	local function top(box: BasePart, at: Vector3, wider: number): number?
 		local frame, half = box.CFrame, box.Size / 2
@@ -98,7 +104,7 @@ function WildWalk.Start(options: Options): Walk
 	end
 	-- Out of the boxes that reach higher than a foot steps, by the shortest way.
 	local function clear(at: Vector3, tall: number): Vector3
-		for _, box in if options.Boxes ~= nil then options.Boxes() else {} do
+		for _, box in boxes() do
 			local height = top(box, at, RADIUS)
 			if height == nil or height <= at.Y + STEP or height - box.Size.Y >= at.Y + tall then
 				continue
@@ -135,7 +141,7 @@ function WildWalk.Start(options: Options): Walk
 				normal = (s - ground):Cross(e - ground).Unit
 			end
 		end
-		for _, box in if options.Boxes ~= nil then options.Boxes() else {} do
+		for _, box in boxes() do
 			local lid = top(box, at, 0)
 			if lid ~= nil and lid <= at.Y + above and lid >= at.Y - below and (height == nil or lid > height) then
 				height, normal, part = lid, box.CFrame.UpVector, box
@@ -244,7 +250,6 @@ function WildWalk.Start(options: Options): Walk
 	end
 
 	table.insert(connections, RunService.RenderStepped:Connect(function(passed: number)
-		-- A long frame is walked in short steps, or it would go through a wall.
 		local seconds = math.min(passed, 0.1)
 		local push, speed, jump, crouch = asked()
 		if options.Drive ~= nil then
@@ -264,67 +269,75 @@ function WildWalk.Start(options: Options): Walk
 		speed *= 1 - 0.45 * math.clamp(deep / FLOATS, 0, 1)
 		local tall = if crouch then CROUCHED + 0.1 else TALL
 
-		-- Legs push hard on the ground and hardly in the air.
-		local grip = if onGround or swims then 11 else 1.6
-		carried = carried:Lerp(push * speed, 1 - math.exp(-grip * seconds))
-		if footing ~= nil and footing.Parent ~= nil and onGround then
-			local now = footing.CFrame
-			if now ~= stood then
-				feet = now * stood:PointToObjectSpace(feet)
+		-- A long frame is walked in short steps, or a runner would go into a slope deeper than a foot steps up, and fall
+		-- through it.
+		local from, was = feet, feet
+		local steps = math.max(math.ceil(seconds / LONGEST), 1)
+		local short = seconds / steps
+		for _ = 1, steps do
+			-- Legs push hard on the ground and hardly in the air.
+			local grip = if onGround or swims then 11 else 1.6
+			carried = carried:Lerp(push * speed, 1 - math.exp(-grip * short))
+			local carrier = footing
+			if carrier ~= nil and carrier.Parent ~= nil and onGround then
+				local now = carrier.CFrame
+				if now ~= stood then
+					feet = now:PointToWorldSpace(stood:PointToObjectSpace(feet))
+				end
 			end
-		end
-		footing = nil
-		local was = feet
-		feet = clear(slide(feet, carried * seconds, tall), tall)
+			footing = nil
+			was = feet
+			feet = clear(slide(feet, carried * short, tall), tall)
 
-		if swims and water ~= nil then
-			fall += (water.Height - FLOATS - feet.Y) * 14 * seconds
-			fall *= math.exp(-5 * seconds)
-			feet += Vector3.new(0, fall * seconds, 0)
-			onGround = false
-			local bed = under(feet, STEP, 0.02)
-			if bed ~= nil and bed > feet.Y then
-				feet = Vector3.new(feet.X, bed, feet.Z)
-			end
-		else
-			fall -= GRAVITY * seconds
-			if onGround and jump then
-				fall, onGround = JUMP, false
-			end
-			local drop = -fall * seconds
-			-- On the ground the feet follow it down a stair or a bank.
-			local reach = if onGround then STEP else math.max(drop, 0)
-			local height, normal, part = under(feet, STEP, reach + 0.02)
-			if height ~= nil and fall <= 0 and height >= feet.Y - reach - 0.02 then
-				if normal.Y < STEEP and height > was.Y + 0.004 then
-					-- Too steep to climb: back, and down along it.
-					feet = Vector3.new(was.X, feet.Y, was.Z)
-					local out = Vector3.new(normal.X, 0, normal.Z)
-					carried = if out.Magnitude > 0.01 then out.Unit * 1.2 else Vector3.zero
-				else
-					if not onGround then
-						dip = math.min(-fall * 0.045, 0.35)
-					end
-					feet = Vector3.new(feet.X, height, feet.Z)
-					if part ~= nil then
-						footing, stood = part, part.CFrame
-					end
-				end
-				fall, onGround = 0, true
-			else
+			if swims and water ~= nil then
+				fall += (water.Height - FLOATS - feet.Y) * 14 * short
+				fall *= math.exp(-5 * short)
+				feet += Vector3.new(0, fall * short, 0)
 				onGround = false
-				if fall > 0 then
-					local lid = workspace:Spherecast(feet + Vector3.new(0, tall - RADIUS, 0), RADIUS * 0.8, Vector3.new(0, fall * seconds + 0.05, 0), params)
-					if lid ~= nil then
-						fall = 0
-					end
+				local bed = under(feet, STEP, 0.02)
+				if bed ~= nil and bed > feet.Y then
+					feet = Vector3.new(feet.X, bed, feet.Z)
 				end
-				feet += Vector3.new(0, fall * seconds, 0)
+			else
+				fall -= GRAVITY * short
+				if onGround and jump then
+					fall, onGround = JUMP, false
+				end
+				local drop = -fall * short
+				-- On the ground the feet follow it down a stair or a bank.
+				local reach = if onGround then STEP else math.max(drop, 0)
+				local height, normal, part = under(feet, STEP, reach + 0.02)
+				if height ~= nil and fall <= 0 and height >= feet.Y - reach - 0.02 then
+					if normal.Y < STEEP and height > was.Y + 0.004 then
+						-- Too steep to climb: back, and down along it.
+						feet = Vector3.new(was.X, feet.Y, was.Z)
+						local out = Vector3.new(normal.X, 0, normal.Z)
+						carried = if out.Magnitude > 0.01 then out.Unit * 1.2 else Vector3.zero
+					else
+						if not onGround then
+							dip = math.min(-fall * 0.045, 0.35)
+						end
+						feet = Vector3.new(feet.X, height, feet.Z)
+						if part ~= nil then
+							footing, stood = part, part.CFrame
+						end
+					end
+					fall, onGround = 0, true
+				else
+					onGround = false
+					if fall > 0 then
+						local lid = workspace:Spherecast(feet + Vector3.new(0, tall - RADIUS, 0), RADIUS * 0.8, Vector3.new(0, fall * short + 0.05, 0), params)
+						if lid ~= nil then
+							fall = 0
+						end
+					end
+					feet += Vector3.new(0, fall * short, 0)
+				end
 			end
 		end
 
 		-- The eyes: steps rock them, a landing dips them, and a stair does not jolt them.
-		local went = Vector3.new(feet.X - was.X, 0, feet.Z - was.Z).Magnitude
+		local went = Vector3.new(feet.X - from.X, 0, feet.Z - from.Z).Magnitude
 		way += went
 		-- A camera has no body that plants would give way to, so its steps are pressed one by one.
 		if trails and onGround and (feet - trod).Magnitude > 0.4 then
@@ -334,7 +347,7 @@ function WildWalk.Start(options: Options): Walk
 		local pace = went / math.max(seconds, 1e-3)
 		bob += ((if onGround then math.min(pace / RUN, 1) else 0) - bob) * (1 - math.exp(-8 * seconds))
 		dip *= math.exp(-7 * seconds)
-		eyes += ((if crouch then CROUCHED else EYE) - (feet.Y - was.Y) * 0.85 - eyes) * (1 - math.exp(-12 * seconds))
+		eyes += ((if crouch then CROUCHED else EYE) - (feet.Y - from.Y) * 0.85 - eyes) * (1 - math.exp(-12 * seconds))
 		local stride = way * math.pi / (0.75 + 0.4 * math.min(pace / RUN, 1))
 		local up = eyes - dip + math.sin(stride * 2) * 0.028 * bob
 		local rock = CFrame.new(math.sin(stride) * 0.022 * bob, 0, 0) * CFrame.Angles(0, 0, math.sin(stride) * 0.0035 * bob)

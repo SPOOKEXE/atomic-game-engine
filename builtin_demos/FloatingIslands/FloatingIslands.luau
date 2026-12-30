@@ -47,8 +47,9 @@ Wildwood.Ground(ground, { LowestTree = 6 })
 -- A valley under mist and firs has no bright lawns.
 for _, cover in ground:GetChildren() do
 	if cover:IsA("TerrainLayer") then
-		local floor = cover.Name == "Wood floor"
-		cover.Color = Color3.new(cover.Color.R * (if floor then 0.6 else 0.66), cover.Color.G * (if floor then 0.75 else 0.62), cover.Color.B * 0.7)
+		local layer, floor = cover :: TerrainLayer, cover.Name == "Wood floor"
+		local is = layer.Color
+		layer.Color = Color3.new(is.R * (if floor then 0.6 else 0.66), is.G * (if floor then 0.75 else 0.62), is.B * 0.7)
 	end
 end
 ground.Enabled = true
@@ -119,30 +120,35 @@ local PLACES = {
 	at("clod", 84, 137, -73, 0, 1.3, -8),
 	at("shelf", 94, 129, -27, 60, 1),
 	at("great", 141, 182, -131, 200, 1, -5),
-	at("shelf", 75, 170, 20, 300, 1),
-	at("shelf", 178, 138, -30, 0, 1.1, 6),
+	at("shelf", 75, 150, 20, 300, 1),
+	at("shelf", 178, 138, -30, 70, 1.1, 6),
 	at("clod", -30, 108, 62, 80, 1),
 	-- The crags in the west.
 	at("crag", -452, 126, -134, 0, 1.18),
 	at("spire", -365, 98, -290, 40, 1.2),
 	at("crag", -464, 160, -42, 140, 1.3),
 	at("crag", -384, 122, -72, 250, 1.1),
-	at("spire", -520, 95, -330, 200, 1.4),
-	at("crag", -300, 100, -420, 90, 1.2),
+	at("spire", -520, 118, -330, 200, 1.4),
+	at("crag", -300, 116, -420, 90, 1.2),
 	-- What still stands on the ground.
 	at("stack", 185, 158, -214, 0, 1),
 	at("stack", -150, 112, -520, 120, 0.8),
 }
 local isles = IslandRock.Build(PLACES)
 
+local walked = {}
 local function rope(from: number, to: number, sag: number, thick: number, ivy: number, curtain: number?, walk: boolean?)
 	local a, aOut = isles.Rim(from, PLACES[to].At)
 	local b, bOut = isles.Rim(to, PLACES[from].At)
 	-- Its ends are in the rock.
-	return { From = a - aOut * 1.4, To = b - bOut * 1.4, Sag = sag, Thick = thick, Ivy = ivy, Curtain = curtain, Walk = walk }
+	local made = { From = a - aOut * 1.4, To = b - bOut * 1.4, Sag = sag, Thick = thick, Ivy = ivy, Curtain = curtain, Walk = walk }
+	if walk then
+		table.insert(walked, { Rope = made, From = from, To = to })
+	end
+	return made
 end
 isles.Dress(IslandVines.Hang(isles.Folder, {
-	rope(1, 10, 0.12, 0.8, 0.1, 1.5, true),
+	rope(1, 10, 0.07, 0.8, 0.1, 1.5, true),
 	rope(2, 3, 0.16, 0.4, 0.2),
 	rope(1, 5, 0.14, 0.6, 0.4, 3, true),
 	rope(8, 11, 0.12, 0.5, 0.2, 2, true),
@@ -154,6 +160,14 @@ isles.Dress(IslandVines.Hang(isles.Folder, {
 	rope(14, 16, 0.18, 0.3, 0.8, 11),
 	rope(13, 14, 0.18, 0.3, 0.8, 9),
 }))
+for _, way in walked do
+	for index, island in { way.From, way.To } do
+		local rock = isles.Parts[island]
+		IslandRock.WhenRead(rock, function()
+			IslandVines.Land(isles.Folder, way.Rope, index == 2, rock)
+		end)
+	end
+end
 IslandRock.Grow(isles)
 IslandFalls.Pour(isles.Folder, isles.Frames[1])
 for _, high in { 9, 4 } do
