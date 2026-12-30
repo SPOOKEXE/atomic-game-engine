@@ -53,6 +53,7 @@ namespace {
 		{"rga", ContentForm::RegionArtifact, AssetKind::Data, true},
 		{"aproc", ContentForm::AProcedural, AssetKind::Data, false},
 		{"acell", ContentForm::ACell, AssetKind::Data, false},
+		{"planet", ContentForm::Planet, AssetKind::Data, false},
 
 		{"atex", ContentForm::ATex, AssetKind::Texture, false},
 		{"aseq", ContentForm::ASeq, AssetKind::Animation, false},

@@ -1,9 +1,11 @@
+#include <engine/assets/ContentForm.hpp>
 #include <engine/assets/Resample.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/ImageLimits.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/scene/planets/PlanetMap.hpp>
 
 #include <algorithm>
 #include <client/ContentDecoding.hpp>
@@ -58,6 +60,13 @@ namespace client {
 			}
 			out.Samples = std::make_shared<const engine::audio::SampleBuffer>(samples->ConvertTo(format));
 		}
+
+		void DecodePlanet(std::span<const std::byte> bytes, DecodedContent &out) {
+			ENGINE_PROFILE_CAT("planet map decode", engine::core::ProfileCategory::Assets);
+			std::string why;
+			out.Planet = engine::scene::PlanetMap::Read(bytes, &why);
+			if (out.Planet == nullptr) out.Refusal = "is not a map this engine reads: " + why;
+		}
 	}
 
 	size_t DecodedContent::Bytes() const {
@@ -68,6 +77,7 @@ namespace client {
 			bytes += Mesh->Vertices.size() * sizeof(engine::assets::MeshVertex) +
 					 Mesh->Indices.size() * sizeof(uint32_t);
 		if (Samples != nullptr) bytes += Samples->Data().size_bytes();
+		if (Planet != nullptr) bytes += Planet->Cells().size_bytes();
 		return bytes;
 	}
 
@@ -76,8 +86,10 @@ namespace client {
 			  "content.decode", engine::parallel::TaskLane::Background, engine::core::ProfileCategory::Assets
 		  ) {}
 
-	bool ContentDecoder::Decodes(AssetKind kind) {
-		return kind == AssetKind::Mesh || kind == AssetKind::Texture || kind == AssetKind::Audio;
+	bool ContentDecoder::Decodes(AssetKind kind, std::string_view name) {
+		return kind == AssetKind::Mesh || kind == AssetKind::Texture || kind == AssetKind::Audio ||
+			   (kind == AssetKind::Data &&
+				engine::assets::FormOfName(name) == engine::assets::ContentForm::Planet);
 	}
 
 	void ContentDecoder::Start(engine::delivery::Asset asset, const Options &options) {
@@ -96,6 +108,8 @@ namespace client {
 				DecodeMesh(reader, out);
 			else if (kind == AssetKind::Texture)
 				DecodeTexture(reader, options.DropOversizedMips, out);
+			else if (kind == AssetKind::Data)
+				DecodePlanet(bytes, out);
 			else
 				DecodeSound(bytes, options.Format, out);
 			// The encoded bytes go with this task, and `Collect` takes the rest off.
@@ -140,8 +154,8 @@ namespace client {
 				Held.fetch_sub(content.Bytes(), std::memory_order_relaxed);
 			}
 			if (forgotten) continue;
-			// Samples are handed over by their pointer, which costs a frame nothing.
-			budget.Spend(content.Samples != nullptr ? 0 : content.Bytes());
+			// Samples and maps are handed over by their pointer, which costs a frame nothing.
+			budget.Spend(content.Samples != nullptr || content.Planet != nullptr ? 0 : content.Bytes());
 			give(content);
 			given++;
 		}

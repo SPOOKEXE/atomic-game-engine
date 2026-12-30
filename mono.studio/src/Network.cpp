@@ -62,6 +62,7 @@
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/planets/PlanetMap.hpp>
 #include <engine/ui/Theme.hpp>
 
 #include <algorithm>
@@ -576,7 +577,7 @@ namespace studio {
 			// no call - `AddTexture` clears it - but doing it here as well costs
 			// a hash and removes the question. What is still to be decoded stays
 			// expected, and `RegisterDecoded` unmarks it.
-			const bool decodes = asset && client::ContentDecoder::Decodes(asset->Kind);
+			const bool decodes = asset && client::ContentDecoder::Decodes(asset->Kind, asset->Name);
 			if (!decodes) Renderer.StopExpectingTexture(asked);
 
 			if (!asset) {
@@ -821,6 +822,15 @@ namespace studio {
 				ENGINE_WARN("content: {} is not kept - no room for its samples", name.Text());
 				return;
 			}
+			RecordContentAssetFootprint(name, held, held, 0);
+			ContentResident.Remember(name, asset.Kind, asset.Root);
+		} else if (asset.Planet != nullptr) {
+			// Kept for the worlds that open later, which share the one map.
+			engine::scene::SetPlanetMap(State->ContentPlanetMaps, name, asset.Planet);
+			EachOpenWorld([&](engine::ecs::Store &store) {
+				engine::scene::SetPlanetMap(store, name, asset.Planet);
+			});
+			const size_t held = asset.Planet->Cells().size_bytes();
 			RecordContentAssetFootprint(name, held, held, 0);
 			ContentResident.Remember(name, asset.Kind, asset.Root);
 		}

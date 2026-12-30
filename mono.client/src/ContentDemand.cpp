@@ -25,6 +25,7 @@
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/StyleFields.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 
 #include <algorithm>
@@ -228,6 +229,11 @@ namespace client {
 				return std::array{row.Image};
 			}
 		};
+		template <> struct Naming<engine::scene::TerrainPlanet> {
+			static auto Of(const engine::scene::TerrainPlanet &row) {
+				return std::array{row.Map};
+			}
+		};
 		template <> struct Naming<engine::scene::ImageGraph> {
 			// Where the outputs of other instances that its document reads begin. The asset
 			// and the key by which others name this one stand before them.
@@ -338,7 +344,8 @@ namespace client {
 			engine::effects::ProjectedDecal,
 			engine::effects::Texture,
 			engine::scene::WaterCaustics,
-			engine::scene::LightProbes>;
+			engine::scene::LightProbes,
+			engine::scene::TerrainPlanet>;
 
 		// The names of one world. A resource of it, and never saved: a loaded world
 		// reads back an empty one and is walked once.

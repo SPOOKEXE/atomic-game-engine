@@ -9,6 +9,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/game/CollisionContent.hpp>
 #include <engine/game/PackagedContent.hpp>
+#include <engine/game/PlanetContent.hpp>
 #include <engine/game/RootMotion.hpp>
 #include <engine/game/SoundLengths.hpp>
 #include <engine/scene/CollisionShapes.hpp>
@@ -16,6 +17,8 @@
 #include <engine/scene/Sounds.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/content/FittedShapes.hpp>
+#include <engine/scene/planets/PlanetMap.hpp>
+#include <engine/scene/planets/Planets.hpp>
 
 #include <memory>
 #include <optional>
@@ -62,6 +65,7 @@ namespace engine::game {
 		revision = RevisionOf<scene::Visual>(store, revision);
 		revision = RevisionOf<scene::AnimationClip>(store, revision);
 		revision = RevisionOf<scene::Sound>(store, revision);
+		revision = RevisionOf<scene::TerrainPlanet>(store, revision);
 		if (revision == Scanned) return 0;
 		Scanned = revision;
 
@@ -69,6 +73,7 @@ namespace engine::game {
 		Wanted meshes;
 		Wanted clips;
 		Wanted sounds;
+		Wanted planets;
 		store.Each<const scene::Collider>([&](ecs::Entity entity, const scene::Collider &collider) {
 			if (!scene::NamesBakedShape(collider.Shape)) return;
 			meshes.Add(collider.Geometry);
@@ -81,6 +86,9 @@ namespace engine::game {
 		});
 		store.Each<const scene::Sound>([&](ecs::Entity, const scene::Sound &sound) {
 			sounds.Add(sound.SoundId);
+		});
+		store.Each<const scene::TerrainPlanet>([&](ecs::Entity, const scene::TerrainPlanet &planet) {
+			planets.Add(planet.Map);
 		});
 
 		size_t read = 0;
@@ -136,6 +144,16 @@ namespace engine::game {
 			}
 		);
 		if (timed != 0) store.SetResource(std::move(heard));
+
+		scene::PlanetMaps mapped;
+		const size_t maps = gather(
+			planets,
+			[&](core::Name name) { return scene::PlanetMapOf(store, name) != nullptr; },
+			[&](core::Name name, std::span<const std::byte> bytes) {
+				return AddPlanetMap(mapped, name, bytes);
+			}
+		);
+		if (maps != 0) scene::MergePlanetMaps(store, mapped);
 
 		if (read != 0) core::Metrics::Count("content.packaged.files", static_cast<double>(read));
 		return read;

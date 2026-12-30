@@ -24,6 +24,8 @@
 #include <engine/scene/content/PublishedCatalogue.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/planets/PlanetMap.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/script/MeshSource.hpp>
 
 #include <algorithm>
@@ -441,7 +443,7 @@ namespace client {
 			// arrival would leave a misspelled sheet expected for ever, which is
 			// precisely the case the purple marker exists for. What is still to be
 			// decoded stays expected, and `RegisterDecoded` unmarks it.
-			const bool decodes = asset && ContentDecoder::Decodes(asset->Kind);
+			const bool decodes = asset && ContentDecoder::Decodes(asset->Kind, asset->Name);
 			if (!decodes)
 				for (const auto owner : content.Owners)
 					Renderer.StopExpectingTexture(asked, owner);
@@ -784,7 +786,40 @@ namespace client {
 				ready->Format().SampleRate,
 				ready->Format().Channels
 			);
+		} else if (asset.Planet != nullptr) {
+			KeepPlanetMap(content, worlds, name, asset.Planet);
 		}
+	}
+
+	void Client::KeepPlanetMap(
+		ContentSession &content,
+		std::span<const engine::world::WorldId> worlds,
+		engine::core::Name name,
+		const std::shared_ptr<const engine::scene::PlanetMap> &map
+	) {
+		std::unordered_set<uint32_t> named{name.Id()};
+		for (const engine::world::WorldId id : worlds)
+			Universe_->Enter(id, [&](engine::ecs::Store &store) {
+				store.Each<const engine::scene::TerrainPlanet>(
+					[&](engine::ecs::Entity, const engine::scene::TerrainPlanet &planet) {
+						named.insert(planet.Map.Id());
+					}
+				);
+			});
+		// A map is 200 MB, so one that no planet names any more goes, and is asked for again
+		// when one does.
+		std::vector<engine::core::Name> dropped;
+		for (const engine::world::WorldId id : worlds)
+			Universe_->Enter(id, [&](engine::ecs::Store &store) {
+				engine::scene::SetPlanetMap(store, name, map);
+				for (const auto &row : store.Resource<engine::scene::PlanetMaps>()->Rows)
+					if (!named.contains(row.Name.Id())) dropped.push_back(row.Name);
+				for (const engine::core::Name gone : dropped)
+					engine::scene::SetPlanetMap(store, gone, nullptr);
+			});
+		for (const engine::core::Name gone : dropped)
+			for (const auto owner : content.Owners)
+				content.Asked.erase(ContentRequestKey(owner, gone));
 	}
 
 	void

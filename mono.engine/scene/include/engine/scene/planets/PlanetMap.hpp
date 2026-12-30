@@ -203,6 +203,12 @@ namespace engine::scene {
 
 	// The map of that name, or null when the world has none.
 	std::shared_ptr<const PlanetMap> PlanetMapOf(ecs::Store &store, core::Name name);
-	// Puts a map into a world, or takes it out when `map` is null.
+	// Puts a map under a name, or takes it out when `map` is null. The same map read twice is
+	// held once: the first stays.
+	//@{
+	void SetPlanetMap(PlanetMaps &maps, core::Name name, std::shared_ptr<const PlanetMap> map);
 	void SetPlanetMap(ecs::Store &store, core::Name name, std::shared_ptr<const PlanetMap> map);
+	//@}
+	// Gives a world every map a host holds, beside those it has.
+	void MergePlanetMaps(ecs::Store &store, const PlanetMaps &from);
 }

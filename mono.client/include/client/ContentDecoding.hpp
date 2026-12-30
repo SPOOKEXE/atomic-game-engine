@@ -1,6 +1,6 @@
 #pragma once
 
-// Delivered meshes, textures and sounds, decoded away from the frame.
+// Delivered meshes, textures, sounds and maps of planets, decoded away from the frame.
 //
 // A file of a few megabytes takes many milliseconds to read, and a scene names
 // hundreds at once. The pool reads them, and the host registers what is ready, a
@@ -27,6 +27,11 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
+
+namespace engine::scene {
+	class PlanetMap;
+}
 
 namespace client {
 
@@ -46,6 +51,8 @@ namespace client {
 		engine::script::MeshFacts Facts;
 		engine::assets::TextureData Texture;
 		engine::audio::SoundRef Samples;
+		// Of the `Data` that is named as one.
+		std::shared_ptr<const engine::scene::PlanetMap> Planet;
 		//@}
 
 		// How many bytes the decoded content holds.
@@ -77,10 +84,12 @@ namespace client {
 
 		ContentDecoder();
 
-		// Whether a kind is decoded here. The rest is small, and read where it lands.
-		static bool Decodes(engine::assets::AssetKind kind);
+		// Whether an asset is decoded here. The rest is small, and read where it lands.
+		//
+		// @param name What it is called, which tells one sort of `Data` from another.
+		static bool Decodes(engine::assets::AssetKind kind, std::string_view name = {});
 
-		// Starts decoding an asset whose kind `Decodes`.
+		// Starts decoding an asset that `Decodes` names.
 		void Start(engine::delivery::Asset asset, const Options &options);
 
 		// Hands over what is ready until `budget` is spent, in the order the assets

@@ -117,6 +117,7 @@ namespace engine::assets {
 			{ContentForm::RegionArtifact, "rga", AssetKind::Data, true},
 			{ContentForm::AProcedural, "aproc", AssetKind::Data, false},
 			{ContentForm::ACell, "acell", AssetKind::Data, false},
+			{ContentForm::Planet, "planet", AssetKind::Data, false},
 		};
 
 		const Row *RowOf(ContentForm form) {

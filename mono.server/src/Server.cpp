@@ -33,6 +33,7 @@
 #include <engine/game/Content.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/LimbPose.hpp>
+#include <engine/game/PlanetContent.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
 #include <engine/game/Project.hpp>
@@ -73,6 +74,7 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
+#include <engine/scene/planets/PlanetMap.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/scene/streaming/ShardBirths.hpp>
 #include <engine/scene/streaming/ShardCrossing.hpp>
@@ -420,6 +422,7 @@ namespace server {
 		ContentShapes.reset();
 		ContentRootMotion.reset();
 		ContentSoundLengths.reset();
+		ContentPlanetMaps.reset();
 		ContentLink.reset();
 		ContentService.reset();
 		ContentOrigin.reset();
@@ -449,6 +452,9 @@ namespace server {
 		}
 		if (ContentRootMotion) {
 			engine::game::MergeRootMotionClips(store, *ContentRootMotion);
+		}
+		if (ContentPlanetMaps) {
+			engine::scene::MergePlanetMaps(store, *ContentPlanetMaps);
 		}
 		engine::scene::PublishSoundLengths(store, HeldSoundLengths());
 	}
@@ -577,6 +583,11 @@ namespace server {
 		if (sounds != 0) {
 			ENGINE_INFO("server: read the length of {} sound(s)", sounds);
 		}
+		ContentPlanetMaps = std::make_unique<engine::scene::PlanetMaps>();
+		const size_t planets = engine::game::AddPlanetMapsFrom(*ContentPlanetMaps, *store, *manifest);
+		if (planets != 0) {
+			ENGINE_INFO("server: read {} map(s) of planets", planets);
+		}
 		if (!ContentOrigin->Publish(
 				std::make_shared<const cdn::Publication>(*mounted, std::move(*manifest))
 			)) {
@@ -604,6 +615,7 @@ namespace server {
 			Worlds().Enter(id, [this](engine::ecs::Store &store) {
 				engine::game::MergeCollisionShapes(store, *ContentShapes);
 				engine::game::MergeRootMotionClips(store, *ContentRootMotion);
+				engine::scene::MergePlanetMaps(store, *ContentPlanetMaps);
 				engine::scene::PublishSoundLengths(store, *ContentSoundLengths);
 			});
 		}

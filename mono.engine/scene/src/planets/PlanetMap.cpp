@@ -332,11 +332,25 @@ namespace engine::scene {
 		return nullptr;
 	}
 
-	void SetPlanetMap(ecs::Store &store, core::Name name, std::shared_ptr<const PlanetMap> map) {
+	void SetPlanetMap(PlanetMaps &maps, core::Name name, std::shared_ptr<const PlanetMap> map) {
 		if (!name.IsValid()) return;
+		const auto held = std::ranges::find(maps.Rows, name, &PlanetMaps::Row::Name);
+		if (held == maps.Rows.end()) {
+			if (map != nullptr) maps.Rows.push_back({name, std::move(map)});
+		} else if (map == nullptr) {
+			maps.Rows.erase(held);
+		} else if (held->Map->Signature() != map->Signature()) {
+			held->Map = std::move(map);
+		}
+	}
+
+	void SetPlanetMap(ecs::Store &store, core::Name name, std::shared_ptr<const PlanetMap> map) {
 		if (!store.HasResource<PlanetMaps>()) store.SetResource(PlanetMaps{});
-		std::vector<PlanetMaps::Row> &rows = store.ResourceMutable<PlanetMaps>()->Rows;
-		std::erase_if(rows, [&](const PlanetMaps::Row &row) { return row.Name == name; });
-		if (map != nullptr) rows.push_back({name, std::move(map)});
+		SetPlanetMap(*store.ResourceMutable<PlanetMaps>(), name, std::move(map));
+	}
+
+	void MergePlanetMaps(ecs::Store &store, const PlanetMaps &from) {
+		for (const PlanetMaps::Row &row : from.Rows)
+			SetPlanetMap(store, row.Name, row.Map);
 	}
 }

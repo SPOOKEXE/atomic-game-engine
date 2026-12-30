@@ -40,6 +40,7 @@ Build `client`, `studio` or `server`. There is nothing to register.
 | `image`, sheets of frames | `flipbook` |
 | `audio` | `wav` `ogg` `flac` `mp3` |
 | `video` | `mpg` `mpeg` |
+| `planet`, maps of planets from `just planet-bake`, copied as they are | `planet` |
 
 Anything else in `assets/` is left out with a warning when CMake configures, except
 `.md` and names that start with a dot, which are left out in silence.
@@ -68,7 +69,7 @@ wind.SoundId = "demoassets/IceThrone/audio/wind.wav"
 | `IceThrone/assets/image/ice/tex-ice.png` | `demoassets/IceThrone/image/ice/tex-ice.atex` |
 | `IceThrone/assets/image/ice/tex-ice.mat` | `demoassets/IceThrone/image/ice/tex-ice.amat` |
 | `shared/assets/image/ground/stones.imagegraph` | `demoassets/shared/image/ground/stones.colour.atex` and one for each other output |
-| `IceThrone/assets/audio/wind.wav` | `demoassets/IceThrone/audio/wind.wav`, and so for a video |
+| `IceThrone/assets/audio/wind.wav` | `demoassets/IceThrone/audio/wind.wav`, and so for a video and a planet |
 
 Models keep the size they were made at. A model with pictures inside gives those
 and its materials too, as [ASSET_PIPELINE.md](ASSET_PIPELINE.md) lists.

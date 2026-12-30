@@ -72,6 +72,7 @@
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/planets/PlanetMap.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/script/BreakHistory.hpp>
 #include <engine/script/BreakpointHost.hpp>
@@ -271,6 +272,8 @@ namespace studio {
 		// arch-waiver ecs-copy: content belongs to the editor and every world gets its own
 		// copy.
 		engine::scene::CollisionShapes ContentShapes;
+		// The maps of planets that came, which every world shares.
+		engine::scene::PlanetMaps ContentPlanetMaps;
 		// Delivered content on its way there, and what one frame registers of it.
 		//@{
 		client::ContentDecoder ContentDecoding;

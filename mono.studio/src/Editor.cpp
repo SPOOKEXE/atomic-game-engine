@@ -4706,6 +4706,7 @@ namespace studio {
 		// restored, or created for a Play client afterwards. Keep the renderer's
 		// pixels and each world's runtime facts in the same session state.
 		engine::game::MergeCollisionShapes(store, ContentShapes);
+		engine::scene::MergePlanetMaps(store, State->ContentPlanetMaps);
 		for (const auto &[name, mesh] : ContentMeshFacts) {
 			engine::script::RecordMeshFacts(store, engine::core::Name::FromId(name), mesh);
 		}

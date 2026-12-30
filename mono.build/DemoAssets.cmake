@@ -18,7 +18,7 @@ set(MONO_DEMO_ASSET_EXTENSIONS
 	png jpg jpeg bmp gif svg psd atex
 	mat flipbook imagegraph glsl
 	wav ogg flac mp3
-	mpg mpeg)
+	mpg mpeg planet)
 
 # The assets of every demo, relative to `root`. What makes them lies outside of
 # the `assets/` folders.

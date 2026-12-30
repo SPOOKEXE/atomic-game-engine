@@ -435,6 +435,13 @@ namespace client {
 		void RegisterDecoded(
 			ContentSession &content, std::span<const engine::world::WorldId> worlds, DecodedContent &asset
 		);
+		// Gives a planet's map to a session's worlds, and drops those none of them names.
+		void KeepPlanetMap(
+			ContentSession &content,
+			std::span<const engine::world::WorldId> worlds,
+			engine::core::Name name,
+			const std::shared_ptr<const engine::scene::PlanetMap> &map
+		);
 		void RefreshImageGraphs(ContentSession &, std::span<const engine::world::WorldId>);
 
 		// Hands the session's worlds the mesh names its store published.

@@ -146,6 +146,9 @@ namespace engine::assets {
 
 		// One streaming cell of a world, cooked. See `CellBundle`.
 		ACell,
+
+		// The map of a baked planet. See `scene::PlanetMap`.
+		Planet,
 	};
 
 	// The lowercase name for a form, which is also its canonical extension.

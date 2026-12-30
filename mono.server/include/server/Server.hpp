@@ -70,6 +70,7 @@ namespace engine::assets {
 namespace engine::scene {
 	struct ClientVisibilitySurvey;
 	struct CollisionShapes;
+	struct PlanetMaps;
 	struct RootMotionClips;
 	struct SoundLengths;
 }
@@ -1476,6 +1477,12 @@ namespace server {
 		// arch-waiver ecs-copy: read once for the host like `ContentShapes` and
 		// published into each world's resource.
 		std::unique_ptr<engine::scene::SoundLengths> ContentSoundLengths;
+
+		// The maps of planets that the mounted content has, for each world to share.
+		// Null without a `--content-store`.
+		// arch-waiver ecs-copy: read once for the host like `ContentShapes`; the
+		// worlds hold pointers to the same maps.
+		std::unique_ptr<engine::scene::PlanetMaps> ContentPlanetMaps;
 
 		// One VM per world, while a game file is being hosted.
 		//
