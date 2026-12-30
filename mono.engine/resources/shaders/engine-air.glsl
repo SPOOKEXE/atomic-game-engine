@@ -195,10 +195,10 @@ AirBetween AirMarch(vec3 up, float altitude, vec3 way, float far, int steps) {
 		vec3 gas = dense.x * AIR_GAS.xyz, haze = dense.y * AIR_HAZE.xyz, takes = AirTakes(dense);
 		float sun = (out_ * sunLevel + at * along) / (radius + height);
 		float lit = 1.0 - clamp(min(next, shade.y) - max(last, shade.x), 0.0, wide) / wide;
-		vec3 light = (gas + haze) * AirEcho(high, sun + HorizonDip(radius, high));
-		if (lit > 0.0) light += lit * exp(-AirTakes(AirAlong(radius, high, sun))) * (gas * gasPhase + haze * hazePhase);
+		vec3 sent = (gas + haze) * AirEcho(high, sun + HorizonDip(radius, high));
+		if (lit > 0.0) sent += lit * exp(-AirTakes(AirAlong(radius, high, sun))) * (gas * gasPhase + haze * hazePhase);
 		vec3 leaves = exp(-takes * wide);
-		air.Light += air.Through * light * (1.0 - leaves) / max(takes, vec3(1e-12));
+		air.Light += air.Through * sent * (1.0 - leaves) / max(takes, vec3(1e-12));
 		air.Through *= leaves;
 		last = next;
 	}

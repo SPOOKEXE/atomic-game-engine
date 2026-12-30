@@ -65,6 +65,8 @@ float PackedPbrValue(vec2 uv, float channel) {
 	return texture(packedPbrMap, uv)[int(channel + 0.5)];
 }
 
+// The scene's lights, which come later. A gap in the numbers would move the block after it in Metal.
+layout(set = 3, binding = 1) uniform ReservedLights { vec4 Unread; } reservedLights;
 #include "engine-place-beams.glsl"
 #include "opaque-eligibility.glsl"
 #include "surface-effect.glsl"
@@ -114,6 +116,8 @@ void main() {
 		// handed to deferred lighting as final colour (normal alpha 1/3, the
 		// authored-lit convention), so the grade sees light rather than albedo.
 		float lambert = max(dot(normal, -normalize(lighting.Direction.xyz)), 0.0);
+		// Nothing is added, and the optimiser cannot take the block away.
+		lambert += min(abs(reservedLights.Unread.x), 0.0);
 		vec3 lit = albedo * (lighting.Ambient.rgb + lighting.Direct.rgb * SunThroughAir(inWorldPosition) * lambert) + emissive;
 		outNormal.a = 1.0 / 3.0;
 		outEmissive = vec4(ContentGrade(lit, CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), effect, lighting.Mirror.y), 0.0);
