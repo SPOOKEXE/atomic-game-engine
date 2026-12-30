@@ -99,12 +99,12 @@ grass, the floor of a wood, stones, sands and rock. They are image graphs, the b
 nothing has to be downloaded. Any world of a program that ships them can name one, such as
 `demoassets/shared/image/ground/meadow.amat`.
 
-`scripts/fetch-materials.py` downloads others that are free to use, such as those of Poly Haven, and
+`scripts/assets/fetch-materials.py` downloads others that are free to use, such as those of Poly Haven, and
 `contentimport` puts them into your content store:
 
 ```sh
 just build contentimport
-python3 scripts/fetch-materials.py --out ~/Documents/atomic-game-engine/cdn/raw \
+python3 scripts/assets/fetch-materials.py --out ~/Documents/atomic-game-engine/cdn/raw \
 	--sources polyhaven --names leafy_grass,aerial_rocks_02
 .cache/build/dev/tools/contentimport --publish
 ```

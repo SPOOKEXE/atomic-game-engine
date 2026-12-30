@@ -37,7 +37,7 @@ only place the number is written down. Everything else derives from it:
 | `engine::core::Version()` | `MONO_VERSION`, set from `PROJECT_VERSION` on `mono.engine/core/src/Version.cpp` alone |
 | `<program> --version` | `Arguments::VersionLine()`, so every program prints the same shape |
 | Artifact names | the `version` job in `.github/workflows/build.yml` reads `VERSION` |
-| The `VERSION` file inside each archive | `scripts/package-stage.sh` writes it |
+| The `VERSION` file inside each archive | `scripts/release/package-stage.sh` writes it |
 
 Editing `VERSION` re-runs the configure (`CMAKE_CONFIGURE_DEPENDS` names it) and
 rebuilds one translation unit, so there is no reason to put off bumping it.
@@ -90,7 +90,7 @@ To see what the workflow produces without publishing, run `build` from the
 Actions tab. A `workflow_dispatch` run builds and uploads artifacts, names them
 `<version>+<short sha>`, and never creates a release. Its `domain_benchmarks`
 input also builds the `bench` preset and runs
-`scripts/verify-domain-benchmarks.py`.
+`scripts/checks/verify-domain-benchmarks.py`.
 
 ---
 
@@ -104,9 +104,9 @@ input also builds the `bench` preset and runs
    `client studio server cdn launcher installer` (with `-k 0`, so one run reports every
    file that fails to compile), build `release-tests` and run
    `test_testrunner "[process]"` (shipped flavour only), then
-   `scripts/package-release.sh` and upload `dist-<platform>-<flavour>`. ccache
+   `scripts/release/package-release.sh` and upload `dist-<platform>-<flavour>`. ccache
    and the AccessKit Cargo build are cached between runs with
-   `actions/cache`; `scripts/build-profile.py` reports cache behaviour and the
+   `actions/cache`; `scripts/toolchain/build-profile.py` reports cache behaviour and the
    raw logs upload as `build-profile-*`.
 3. **`publish`**, tags only: downloads every `dist-*` artifact, adds
    `docs/schema.toml`, `docs/schema-data.toml`, `LICENSE` and
@@ -190,7 +190,7 @@ out the mode.
 
 ### What packaging does
 
-`scripts/package-stage.sh` stages one program for every script: it refuses a build
+`scripts/release/package-stage.sh` stages one program for every script: it refuses a build
 without `MONO_SINGLE_FILE` and a program that holds a test hook, and it strips the
 copy.
 
@@ -229,7 +229,7 @@ cmake --build --preset release --target glslc_exe
 
 cmake --preset windows-cross
 cmake --build --preset windows-cross
-scripts/package-release.sh .cache/build/windows-cross <version> windows-x86_64 dist
+scripts/release/package-release.sh .cache/build/windows-cross <version> windows-x86_64 dist
 ```
 
 Needs `mingw-w64` and `wine`. Wine runs the Windows builds of the build-time
@@ -242,8 +242,8 @@ folder. No cross-built program has run on Windows itself.
 
 `client`, `studio` and `launcher` get one, shipped flavour only (a second
 flavour would collide on the name). They add an icon and a menu entry to the bare
-file. `server` and `cdn` are flag-driven daemons and get none. `scripts/package-release.sh`
-calls `scripts/package-appimage.sh` on the stripped staged copy, downloading
+file. `server` and `cdn` are flag-driven daemons and get none. `scripts/release/package-release.sh`
+calls `scripts/release/package-appimage.sh` on the stripped staged copy, downloading
 `appimagetool` unless `APPIMAGETOOL` names one.
 
 No wrapper is needed: each program is one file, and `AppRun` forwards `"$@"`.

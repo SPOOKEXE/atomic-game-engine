@@ -7,7 +7,7 @@
 # and a hang in any of them has to fail the run rather than stop the build.
 # Everything here is bounded by a `timeout`.
 #
-#   scripts/stress-test.sh .cache/build/release baseline 200 45 45100
+#   scripts/load/stress-test.sh .cache/build/release baseline 200 45 45100
 #
 # What it leaves behind, in .cache/stress/:
 #
@@ -53,7 +53,7 @@ case "$forceSerialCompute" in
 	*) echo "FAIL: forceSerialCompute must be 0 or 1" >&2; exit 1 ;;
 esac
 
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 out="$root/.cache/stress"
 mkdir -p "$out"
 

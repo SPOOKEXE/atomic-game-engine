@@ -2,7 +2,7 @@
 # Fetches what a browser build needs besides `just setup`: the pinned Emscripten, the SDL commit
 # with a WebGPU backend, and Rust's WebAssembly target. With --chrome also a Chrome to test with.
 #
-#   scripts/browser-setup.sh [--chrome]
+#   scripts/toolchain/browser-setup.sh [--chrome]
 #
 # About 1.8 GB in .cache/vendor. Running it again fetches only what is missing.
 
@@ -11,7 +11,7 @@ set -euo pipefail
 emsdk_commit=8a318c8b9a41a21936328f0fdff3498d46b7b518
 emscripten=7.0.5
 chrome=159.0.8154.112
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 vendor="$root/.cache/vendor"
 
 emsdk="${EMSDK:-$vendor/emsdk}"

@@ -21,15 +21,15 @@
 # Headless passing is now evidence about the windowed path because they are one
 # path; this checks both anyway, since that is the property being relied on.
 #
-#   scripts/client-exit-test.sh                     the dev build
-#   scripts/client-exit-test.sh .cache/build/release/client/client
+#   scripts/checks/client-exit-test.sh                     the dev build
+#   scripts/checks/client-exit-test.sh .cache/build/release/client/client
 #
 # The windowed half is skipped without a DISPLAY rather than failed. Exit 0
 # means every mode that could run ended on its own.
 
 set -u
 
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 binary=${1:-$root/.cache/build/dev/client/client}
 
 if [ ! -x "$binary" ]; then

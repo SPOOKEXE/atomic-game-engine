@@ -129,4 +129,4 @@ if [ "$old_lsp $old_luau" = "$new_lsp $new_luau" ]; then
     exit 0
 fi
 echo "luau-bump: both pins are staged and $notices has the new versions."
-echo "To go back: scripts/luau-bump.sh $old_lsp"
+echo "To go back: scripts/toolchain/luau-bump.sh $old_lsp"

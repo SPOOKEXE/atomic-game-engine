@@ -74,7 +74,7 @@ cat > "$fake/head" <<'EOF'
 exit 0
 EOF
 
-chmod +x "$fake"/* "$root/scripts/integrated-stress-test.sh"
+chmod +x "$fake"/* "$root/scripts/load/integrated-stress-test.sh"
 ln -s "$fake/server" "$build/server/server"
 ln -s "$fake/loadtest" "$build/tools/loadtest"
 ln -s "$fake/cdn" "$build/cdn/cdn"
@@ -82,7 +82,7 @@ FAKE_CDN_ARGS_LOG="$tmp/cdn-args.log" \
 FAKE_SERVER_ARGS_LOG="$tmp/server-args.log" \
 FAKE_LOADTEST_ARGS_LOG="$tmp/loadtest-args.log" \
 INTEGRATED_STRESS_CONTENDED=yes \
-PATH="$fake:$PATH" "$root/scripts/integrated-stress-test.sh" "$build" 10 45200 > "$tmp/coordinator.log" 2>&1
+PATH="$fake:$PATH" "$root/scripts/load/integrated-stress-test.sh" "$build" 10 45200 > "$tmp/coordinator.log" 2>&1
 
 grep -q 'integrated stress ok:' "$tmp/coordinator.log"
 grep -q 'hosted endpoints: 8' "$tmp/coordinator.log"

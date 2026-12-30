@@ -1,6 +1,6 @@
 # What the packaging scripts share: one program, ready to ship. Sourced, not run.
 #
-#   . "$root/scripts/package-stage.sh"
+#   . "$root/scripts/release/package-stage.sh"
 #   stage_program <build> <program> <directory> <platform>
 #
 # Every program is one file with all it reads inside (MONO_SINGLE_FILE), so that file is all
@@ -54,7 +54,7 @@ stage_program() {
 		package_failed "$build is not a single file build." \
 			"  Configure with -DMONO_SINGLE_FILE=ON, which the release preset does."
 	# A test hook forces a fault or overrides an output, so no download may hold one.
-	"$(command -v python3 || command -v python)" "$root/scripts/hooks-doc.py" \
+	"$(command -v python3 || command -v python)" "$root/scripts/checks/hooks-doc.py" \
 		--absent-from "$build/$program/$file"
 	mkdir -p "$directory"
 	cp "$build/$program/$file" "$directory/$file"

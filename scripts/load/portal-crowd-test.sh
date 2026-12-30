@@ -4,7 +4,7 @@
 # to a world: first the four worlds of WormholeHub, then the two of
 # WormholeLoop, whose four doors lead round for ever.
 #
-#   scripts/portal-crowd-test.sh .cache/build/release 64 6 240
+#   scripts/load/portal-crowd-test.sh .cache/build/release 64 6 240
 #
 # Every client goes through at least CROSSINGS doors in the hub, and four times
 # round the loop, which is eight doors. A run passes when all of them did, no
@@ -29,7 +29,7 @@ seconds=${4:?}
 networks=()
 for network in ${5:-}; do networks+=(--net-profile "$network"); done
 
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 out="$root/.cache/portal-crowd"
 server="$build/server/server"
 harness="$build/tools/loadtest"

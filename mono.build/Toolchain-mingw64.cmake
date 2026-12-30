@@ -2,7 +2,7 @@
 #
 #   cmake --preset windows-cross -DMONO_GLSLC=<path to a native glslc>
 #   cmake --build --preset windows-cross
-#   scripts/package-release.sh .cache/build/windows-cross 0.18.0 windows-x86_64 dist
+#   scripts/release/package-release.sh .cache/build/windows-cross 0.18.0 windows-x86_64 dist
 #
 # This is not the supported way to build for Windows. `scripts/build-windows.bat`
 # on a Windows machine with MSVC is, and the release workflow's `windows-2022`

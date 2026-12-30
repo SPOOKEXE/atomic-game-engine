@@ -3,7 +3,7 @@
 #   just browser-setup     fetches the tools this file looks for
 #   just browser           builds the native tools and content, then the page
 #
-# The emsdk release is pinned in scripts/browser-setup.sh, and lives in .cache/vendor/emsdk
+# The emsdk release is pinned in scripts/toolchain/browser-setup.sh, and lives in .cache/vendor/emsdk
 # unless EMSDK names another.
 #
 # Flags that every object has to agree on are here, vendored code included: one object

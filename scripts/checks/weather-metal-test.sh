@@ -4,7 +4,7 @@
 # compiler, the weather suite (which takes the NEON branch on arm64), and the
 # GPU weather cases on the Metal device the renderer opens through MoltenVK.
 #
-#   scripts/weather-metal-test.sh                    builds and runs `release-tests`
+#   scripts/checks/weather-metal-test.sh                    builds and runs `release-tests`
 #
 # `just weather-metal` and .github/workflows/weather-metal.yml both run this, so
 # a failure on the runner reproduces on a desk. Logs, test reports and image
@@ -22,7 +22,7 @@ if [ "$(uname -s)" != Darwin ]; then
 	exit 2
 fi
 
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 preset=release-tests
 build=.cache/build/$preset
 output=$build/weather-metal
@@ -36,7 +36,7 @@ fail() {
   $1"
 }
 
-scripts/fetch-moltenvk.sh > /dev/null
+scripts/toolchain/fetch-moltenvk.sh > /dev/null
 cmake --preset "$preset"
 # Keep going past a failed file, so one run reports every compile error and
 # still runs whatever did link.

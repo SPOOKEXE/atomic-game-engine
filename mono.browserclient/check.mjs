@@ -11,7 +11,7 @@
 // Draws in software, which any machine can. --card draws on the graphics card, on Linux through Vulkan.
 //
 // Ends with 1 when the page threw, the client logged an error, WebGPU refused something or no
-// picture came. $CHROME names the browser; scripts/browser-setup.sh --chrome fetches one.
+// picture came. $CHROME names the browser; scripts/toolchain/browser-setup.sh --chrome fetches one.
 //
 // It speaks the DevTools protocol over a pipe, so it needs no package.
 

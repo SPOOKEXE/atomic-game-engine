@@ -6,7 +6,7 @@ engine offers: script classes, services, globals and value types, engine modules
 programs, guides and demos. With names it checks only those skills. `--run` also plays every
 example headlessly and fails on a script error.
 
-Usage: scripts/skills-check.py [--run] [SKILL ...]
+Usage: scripts/checks/skills-check.py [--run] [SKILL ...]
 """
 
 import argparse
@@ -18,7 +18,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 SKILLS = ROOT / "skills"
 BINDINGS = ROOT / "mono.engine/script/bindings/api-dump.json"
 

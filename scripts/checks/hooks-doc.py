@@ -24,7 +24,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 SOURCE = "docs/hooks.toml"
 PAGE = "docs/engine/HOOKS.md"
 FAMILIES_HPP = "mono.engine/core/include/engine/core/Hooks.hpp"
@@ -181,7 +181,7 @@ def check_programs(root, data, programs):
 def is_registration(root, data, path):
     """Whether a repository path is one that can change the registry."""
     sites = {site for family in data["family"] for site in family["sites"]}
-    if path in {SOURCE, PAGE, PRESETS, FAMILIES_HPP, CHANNELS_CPP, "scripts/hooks-doc.py"} | sites:
+    if path in {SOURCE, PAGE, PRESETS, FAMILIES_HPP, CHANNELS_CPP, "scripts/checks/hooks-doc.py"} | sites:
         return True
     file = root / path
     return path.endswith(("pp",)) and file.is_file() and bool(TEST_HOOK.search(file.read_text(errors="replace")))

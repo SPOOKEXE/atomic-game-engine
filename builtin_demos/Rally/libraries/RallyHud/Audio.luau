@@ -1,5 +1,5 @@
 --!strict
--- What the Rally demo sounds like, mixed from the car's state each frame. `scripts/make-rally-audio.py` makes the files
+-- What the Rally demo sounds like, mixed from the car's state each frame. `scripts/assets/make-rally-audio.py` makes the files
 -- and levels them: every loop is as loud as every other and every single sound as high, so the numbers here are the mix.
 --
 -- The mixer sets the tone of it in three ways. It has no filter, so the engine has a file for inside and one for

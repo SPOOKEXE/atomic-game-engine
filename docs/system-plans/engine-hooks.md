@@ -50,7 +50,7 @@ These hold for every family. `docs/hooks.toml` states them, and
 
 | Area | What exists | Where |
 |---|---|---|
-| Registry | Every hook of every family with its `family`, checked against each registration site in `check-pr`, the pre-commit hook and the release packaging | `docs/hooks.toml`, `scripts/hooks-doc.py`, `just hooks-check`, `just hooks-release-check` |
+| Registry | Every hook of every family with its `family`, checked against each registration site in `check-pr`, the pre-commit hook and the release packaging | `docs/hooks.toml`, `scripts/checks/hooks-doc.py`, `just hooks-check`, `just hooks-release-check` |
 | Family switch | One mask per world, the union of what the host, the control client and a panel asked for. A disconnected MCP client gives its families back | `core/Hooks.hpp`, `Store::AskHooks`, `control/HookClient.hpp` |
 | Record ring | Fixed capacity, storage on first append, overwrites counted | `core/HookRing.hpp` |
 | Data factory | 22 `data_capture.<channel>` hooks and `view.camera`, generation handles, budgets, teardown | `render/capture/DataFactoryHookBind.hpp` |

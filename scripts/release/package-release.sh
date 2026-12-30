@@ -2,8 +2,8 @@
 #
 # What a release offers for one platform, from a built `release` preset.
 #
-#   scripts/package-release.sh .cache/build/release 0.18.0 linux-x86_64 dist
-#   scripts/package-release.sh .cache/build/dist-dev 0.18.0 linux-x86_64 dist dev
+#   scripts/release/package-release.sh .cache/build/release 0.18.0 linux-x86_64 dist
+#   scripts/release/package-release.sh .cache/build/dist-dev 0.18.0 linux-x86_64 dist dev
 #
 # The fifth argument labels the flavour and is empty for the shipped one. `dev`
 # is the same tree built from the `dist-dev` preset - optimised at -O1 with the
@@ -30,8 +30,8 @@ platform=${3:?platform label, e.g. linux-x86_64}
 outdir=${4:?output directory}
 flavour=${5:-}
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-. "$root/scripts/package-stage.sh"
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+. "$root/scripts/release/package-stage.sh"
 
 # The six products. `unified_tests` is a diagnostic harness rather than
 # a product and is deliberately not here; RUNNING.md is where it is described.
@@ -89,7 +89,7 @@ case $platform in
 		image() {
 			local program=$1
 			shift
-			APPIMAGETOOL="$appimage_tool" "$root/scripts/package-appimage.sh" \
+			APPIMAGETOOL="$appimage_tool" "$root/scripts/release/package-appimage.sh" \
 				"$program" "$work/$name/$program" "$version" "$absolute" "$@"
 		}
 		image client
@@ -101,4 +101,4 @@ esac
 # Per-component archives and their manifest. The manifest the installer reads must name the
 # release the tag points at, and its download URLs name the repository, which the workflow
 # passes through ATOMIC_REPO.
-"$root/scripts/package-components.sh" "$build" "$version" "$platform" "$absolute"
+"$root/scripts/release/package-components.sh" "$build" "$version" "$platform" "$absolute"

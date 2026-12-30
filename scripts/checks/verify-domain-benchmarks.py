@@ -349,7 +349,7 @@ def main() -> int:
 			command = [str(executable), "--suite", suite, "--samples", "1", "--warmup-samples", "0"]
 			result = subprocess.run(
 				command,
-				cwd=Path(__file__).resolve().parents[1],
+				cwd=Path(__file__).resolve().parents[2],
 				env=environment,
 				capture_output=True,
 				encoding="utf-8",

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 preset=${1:-}
 apply=${2:-no}
 if [[ $# -gt 2 || ! $preset =~ ^[A-Za-z0-9_-]+$ || ( $apply != no && $apply != yes ) ]]; then

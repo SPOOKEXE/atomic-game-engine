@@ -2,7 +2,7 @@
 # generated MSL file through Apple's Metal compiler, and the GPU weather cases
 # on the runner's Metal device through MoltenVK.
 #
-# The checks are scripts/weather-metal-test.sh, which `just weather-metal` runs
+# The checks are scripts/checks/weather-metal-test.sh, which `just weather-metal` runs
 # on any Mac. This file only prepares the runner. The script fails when the
 # runner offers no Metal device rather than passing with nothing run.
 #
@@ -18,8 +18,8 @@ on:
     branches: ['**']
     paths: &weather
       - '.github/workflows/weather-metal.yml'
-      - 'scripts/weather-metal-test.sh'
-      - 'scripts/fetch-moltenvk.sh'
+      - 'scripts/checks/weather-metal-test.sh'
+      - 'scripts/toolchain/fetch-moltenvk.sh'
       - 'mono.engine/weather/**'
       - 'mono.engine/msl/**'
       - 'mono.engine/render/src/weather/**'
@@ -91,7 +91,7 @@ jobs:
           ccache --zero-stats
 
       - name: Run weather on Metal
-        run: scripts/weather-metal-test.sh
+        run: scripts/checks/weather-metal-test.sh
 
       - name: Save the compiler cache
         if: always()

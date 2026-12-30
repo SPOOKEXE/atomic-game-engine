@@ -9,7 +9,7 @@
 // every value the clients held on every tick, and `RunLab` runs each scenario
 // twice to check that it came out the same.
 //
-// What needs more than one process is not here. `scripts/network-lab.sh` drives
+// What needs more than one process is not here. `scripts/load/network-lab.sh` drives
 // the real server for a teleport and for a host that dies.
 //
 // @tier client · escapes to server

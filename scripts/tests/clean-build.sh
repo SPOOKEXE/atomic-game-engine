@@ -5,8 +5,8 @@ source_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 root="$tmp/checkout with spaces"
-mkdir -p "$root/scripts" "$root/.cache/build/dev" "$root/.cache/build/bench" "$root/.cache/build/foreign" "$tmp/outside"
-cp "$source_root/scripts/clean-build.sh" "$root/scripts/clean-build.sh"
+mkdir -p "$root/scripts/toolchain" "$root/.cache/build/dev" "$root/.cache/build/bench" "$root/.cache/build/foreign" "$tmp/outside"
+cp "$source_root/scripts/toolchain/clean-build.sh" "$root/scripts/toolchain/clean-build.sh"
 for preset in dev bench; do
     printf 'CMAKE_HOME_DIRECTORY:INTERNAL=%s\n' "$root" > "$root/.cache/build/$preset/CMakeCache.txt"
     printf 'data\n' > "$root/.cache/build/$preset/data"
@@ -16,7 +16,7 @@ printf 'keep\n' > "$tmp/outside/data"
 ln -s "$tmp/outside" "$root/.cache/build/link"
 mkdir -p "$root/.cache/build/cache-link"
 ln -s "$root/.cache/build/bench/CMakeCache.txt" "$root/.cache/build/cache-link/CMakeCache.txt"
-clean="$root/scripts/clean-build.sh"
+clean="$root/scripts/toolchain/clean-build.sh"
 
 bash "$clean" dev | grep -q reclaimable
 [[ -f "$root/.cache/build/dev/data" ]]

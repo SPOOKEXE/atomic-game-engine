@@ -8,13 +8,13 @@ It does not bake and does not publish, because each of those already has one
 implementation and a downloader that grew a second would be the format-dialect
 mistake `AGENTS.md` names. Two steps:
 
-    scripts/fetch-materials.py --out ~/Documents/atomic-game-engine/cdn/raw
+    scripts/assets/fetch-materials.py --out ~/Documents/atomic-game-engine/cdn/raw
     contentimport --publish
 
 `just materials` is both, with the paths filled in. A scene that wants certain
 materials names them:
 
-    scripts/fetch-materials.py --sources polyhaven --names leafy_grass,snow_02
+    scripts/assets/fetch-materials.py --sources polyhaven --names leafy_grass,snow_02
 
 ## The three sources
 

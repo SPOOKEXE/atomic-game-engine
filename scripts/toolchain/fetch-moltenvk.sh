@@ -5,7 +5,7 @@ set -euo pipefail
 
 version=1.4.2
 expected=f95765a6229cb7b915990a2890ce12ebe36a730b021545d3d52ae69ce4c4024e
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cache="$root/.cache/vendor/moltenvk/$version"
 archive="$cache/MoltenVK-macos.tar"
 library="$cache/MoltenVK/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib"

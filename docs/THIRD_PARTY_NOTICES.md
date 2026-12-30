@@ -67,11 +67,11 @@ Not in the repository; fetched from the network by a build step.
 | shaderc `DEPS`: abseil-cpp, effcee, googletest, re2 | Apache-2.0, Apache-2.0, BSD-3-Clause, BSD-3-Clause | same | no; shaderc tests are off (`SHADERC_SKIP_TESTS`) |
 | AccessKit's Rust crates (`mono.vendor/accesskit-c/Cargo.lock`) | mostly MIT or Apache-2.0; the crate licences are in Cargo's registry | `cargo` from `mono.build/MonoVendor.cmake` | statically linked into client and Studio |
 | [naga](https://github.com/gfx-rs/wgpu) `31.0.1` and its crates (`mono.browserclient/wgsl/Cargo.lock`) | MIT or Apache-2.0; its crates also Zlib, BSD-2-Clause and Unicode-3.0 | `cargo` from `mono.browserclient/CMakeLists.txt` | the browser client only, as `wgsl.wasm` |
-| [Emscripten](https://github.com/emscripten-core/emscripten) `7.0.5`, with the musl, libc++ and Dawn's `emdawnwebgpu` it brings | MIT or University of Illinois/NCSA; musl MIT, libc++ Apache-2.0 with LLVM exception, `emdawnwebgpu` BSD-3-Clause | `scripts/browser-setup.sh` | the browser client only: its C++ runtime and the JavaScript that loads it |
-| SDL at `280c04af1645`, for its WebGPU driver, built from a patched copy | Zlib | `scripts/browser-setup.sh` | the browser client only |
+| [Emscripten](https://github.com/emscripten-core/emscripten) `7.0.5`, with the musl, libc++ and Dawn's `emdawnwebgpu` it brings | MIT or University of Illinois/NCSA; musl MIT, libc++ Apache-2.0 with LLVM exception, `emdawnwebgpu` BSD-3-Clause | `scripts/toolchain/browser-setup.sh` | the browser client only: its C++ runtime and the JavaScript that loads it |
+| SDL at `280c04af1645`, for its WebGPU driver, built from a patched copy | Zlib | `scripts/toolchain/browser-setup.sh` | the browser client only |
 | [Corrosion](https://github.com/corrosion-rs/corrosion) `v0.6.1` | MIT | `FetchContent` in `mono.vendor/accesskit-c/CMakeLists.txt`, only if that file is used directly | no; the engine build drives Cargo itself |
 | [sentry-native](https://github.com/getsentry/sentry-native) `0.11.0` | MIT | `FetchContent` in luau-lsp when `LSP_BUILD_WITH_SENTRY=ON` | no; off by default and `just luau-lsp` does not enable it |
-| [appimagetool](https://github.com/AppImage/appimagetool) `continuous` | MIT | `scripts/package-release.sh` on Linux unless `APPIMAGETOOL` is set | the AppImage runtime it embeds is in each `.AppImage` |
+| [appimagetool](https://github.com/AppImage/appimagetool) `continuous` | MIT | `scripts/release/package-release.sh` on Linux unless `APPIMAGETOOL` is set | the AppImage runtime it embeds is in each `.AppImage` |
 | [TypeScript](https://github.com/microsoft/TypeScript) `7.0.2` | Apache-2.0 | `package.json` `devDependencies`, via `bun install` or `npm install` | no; it compiles the TypeScript example scenes and runs `just typecheck` |
 
 ---
@@ -191,7 +191,7 @@ and lifted so its brightest texel is white, as a C array. It is what every part
 with no material draws as. **CC0-1.0**; recorded because provenance of a shipped
 asset is recorded whether or not a licence requires it.
 
-`scripts/fetch-materials.py` downloads material sets into `.cache/`, never into
+`scripts/assets/fetch-materials.py` downloads material sets into `.cache/`, never into
 the repository:
 
 | Source | Licence | What comes from it |
@@ -224,7 +224,7 @@ release:
 Record the origin of `test-card.mpg` before the next release, or replace it.
 
 **`builtin_demos/Rally/assets/audio/*.wav`** (60 files) ship with the Rally demo's assets.
-`scripts/make-rally-audio.py` makes them out of numbers, with nothing recorded
+`scripts/assets/make-rally-audio.py` makes them out of numbers, with nothing recorded
 or downloaded, so they are the project's own work under the repository's
 licence.
 

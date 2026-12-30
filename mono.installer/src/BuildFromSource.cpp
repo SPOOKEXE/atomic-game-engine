@@ -157,7 +157,7 @@ namespace installer {
 			return false;
 		}
 		if (request.Platform.starts_with("macos") &&
-			!Run(run, "bash", {"scripts/fetch-moltenvk.sh"}, request.SourceDir, "fetch MoltenVK", error)) {
+			!Run(run, "bash", {"scripts/toolchain/fetch-moltenvk.sh"}, request.SourceDir, "fetch MoltenVK", error)) {
 			return false;
 		}
 
@@ -179,7 +179,7 @@ namespace installer {
 		const std::filesystem::path buildDir = request.SourceDir / ".cache" / "build" / "release";
 		// Through a git alias, because git is the one program here that always
 		// knows where a bash is: on Windows the one it ships is not on PATH.
-		std::vector<std::string> package = {"-c", "alias.atomic-package=!bash scripts/package-components.sh",
+		std::vector<std::string> package = {"-c", "alias.atomic-package=!bash scripts/release/package-components.sh",
 											"atomic-package", buildDir.generic_string(), version, request.Platform,
 											request.OutputDir.generic_string()};
 		package.insert(package.end(), request.Targets.begin(), request.Targets.end());

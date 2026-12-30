@@ -5,7 +5,7 @@
 // The window's other tab fetches published archives; this one clones the
 // repository at a chosen branch (and an optional commit, latest by default),
 // fetches its vendored sources, configures the `release` preset, builds the component targets, and runs
-// `scripts/package-components.sh` so the install root ends up with the same
+// `scripts/release/package-components.sh` so the install root ends up with the same
 // per-component archives a release would publish. From there it reuses the
 // ordinary install path: a manifest synthesised from the local archives and
 // a downloader that copies them, so the state file records a source build

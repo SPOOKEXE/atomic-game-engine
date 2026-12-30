@@ -10,14 +10,14 @@
 # viewport behavior diagnostic supplies the pass or fail signature because the
 # physical camera is still used for raster projection.
 #
-#   scripts/studio-virtual-camera-capture-test.sh
-#   scripts/studio-virtual-camera-capture-test.sh .cache/build/release/studio/studio game.agame "Scene"
+#   scripts/checks/studio-virtual-camera-capture-test.sh
+#   scripts/checks/studio-virtual-camera-capture-test.sh .cache/build/release/studio/studio game.agame "Scene"
 #
 # Output is retained below the selected build directory.
 
 set -euo pipefail
 
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 binary=${1:-"$root/.cache/build/dev/studio/studio"}
 requested_game=${2:-}
 requested_world=${3:-}

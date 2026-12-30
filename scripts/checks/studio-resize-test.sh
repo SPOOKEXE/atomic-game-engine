@@ -19,14 +19,14 @@
 # - the same reason `just studio-smoke` is a recipe and not part of `just
 # check`.
 #
-#   scripts/studio-resize-test.sh                    the dev build
-#   scripts/studio-resize-test.sh .cache/build/release/studio/studio
+#   scripts/checks/studio-resize-test.sh                    the dev build
+#   scripts/checks/studio-resize-test.sh .cache/build/release/studio/studio
 #
 # Exit 0 means it survived. Exit 1 means it died, and the signal is printed.
 
 set -u
 
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 binary=${1:-$root/.cache/build/dev/studio/studio}
 
 if [ ! -x "$binary" ]; then

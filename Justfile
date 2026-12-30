@@ -105,7 +105,7 @@ setup: install-hooks
     # third_party/ empty. Without this the client configure stops in
     # MonoVendor.cmake pointing back here.
     python3 mono.vendor/shaderc/utils/git-sync-deps
-    if [ "$(uname -s)" = Darwin ]; then scripts/fetch-moltenvk.sh; fi
+    if [ "$(uname -s)" = Darwin ]; then scripts/toolchain/fetch-moltenvk.sh; fi
     @echo "vendors ready"
 
 # Point git at the hooks this repository carries. Once per clone.
@@ -201,7 +201,7 @@ build-profile target="":
         cmake --preset {{preset}} > /dev/null
     fi
     export CCACHE_STATSLOG="$PWD/{{build}}/ccache-stats.log"
-    python3 scripts/build-profile.py --build-dir "{{build}}" --stats-log "$CCACHE_STATSLOG" --run cmake --build --preset {{preset}} {{ if target == "" { "" } else { "--target " + target } }}
+    python3 scripts/toolchain/build-profile.py --build-dir "{{build}}" --stats-log "$CCACHE_STATSLOG" --run cmake --build --preset {{preset}} {{ if target == "" { "" } else { "--target " + target } }}
 
 # One program and only its dependencies.
 [group('setup')]
@@ -264,7 +264,7 @@ build-prune apply="no":
 [group('setup')]
 [doc("Preview or remove one build belonging to this checkout.")]
 clean-build preset apply="no":
-    @bash scripts/clean-build.sh {{quote(preset)}} {{quote(apply)}}
+    @bash scripts/toolchain/clean-build.sh {{quote(preset)}} {{quote(apply)}}
 
 [group('setup')]
 [doc("Remove build directories.")]
@@ -465,7 +465,7 @@ weather-neon *args:
 [group('test')]
 [doc("Run weather on a Mac's Metal device and arm64 CPU.")]
 weather-metal:
-    scripts/weather-metal-test.sh
+    scripts/checks/weather-metal-test.sh
 
 # Static checks and gates.
 
@@ -1000,7 +1000,7 @@ scriptcheck +args: (build "scriptcheck")
 [group('check')]
 [doc("Check the agent skills against the engine they describe.")]
 skills-check *args: (build "scriptcheck")
-    python3 scripts/skills-check.py --build {{build}} {{args}}
+    python3 scripts/checks/skills-check.py --build {{build}} {{args}}
 
 # Configure and build with no client at all, which is how the tier split is
 # proved rather than asserted: the staged server/ gets no shaders/ directory.
@@ -1205,7 +1205,7 @@ demo: (build "client")
 [group('setup')]
 [doc("Fetch what the browser client is built with.")]
 browser-setup *args:
-    scripts/browser-setup.sh {{args}}
+    scripts/toolchain/browser-setup.sh {{args}}
 
 # The client as a web page. The native build makes what only this machine can: the shaders' words
 # and the demos' baked assets.
@@ -1275,7 +1275,7 @@ serve *args: (build "cdn")
 [group('run')]
 [doc("Fetch and publish PBR materials.")]
 materials count="100": (build "contentimport")
-    python3 scripts/fetch-materials.py \
+    python3 scripts/assets/fetch-materials.py \
         --out ~/Documents/atomic-game-engine/cdn/raw --count {{count}}
     ./{{build}}/tools/contentimport --publish
 
@@ -1406,7 +1406,7 @@ luau-lsp:
 [group('setup')]
 [doc("Compare the Luau pins with a luau-lsp release.")]
 luau-bump-status ref="latest":
-    @scripts/luau-bump.sh --check {{quote(ref)}}
+    @scripts/toolchain/luau-bump.sh --check {{quote(ref)}}
 
 # Move the engine's Luau and luau-lsp's to one revision, then validate it.
 #
@@ -1414,13 +1414,13 @@ luau-bump-status ref="latest":
 # because a patch that no longer applies or an API that moved fails there first.
 # The pins stay staged when a check fails, so fix the cause and run the same
 # command again: the bump is then a no-op and only the checks repeat. Nothing is
-# committed. `scripts/luau-bump.sh` has the rules for choosing a revision.
+# committed. `scripts/toolchain/luau-bump.sh` has the rules for choosing a revision.
 [group('setup')]
 [doc("Bump Luau and luau-lsp together, then run `check-pr`.")]
 luau-bump ref="latest": (_luau-pin ref) && typecheck-editor typecheck check-pr
 
 _luau-pin ref:
-    @scripts/luau-bump.sh {{quote(ref)}}
+    @scripts/toolchain/luau-bump.sh {{quote(ref)}}
 
 # The Python side of the device bridge against a small host, with no engine.
 [group('check')]
@@ -1567,7 +1567,7 @@ client-smoke: (build "client")
 [group('integration')]
 [doc("Check that the Tornado demo finds its shipped sounds without a content store.")]
 packaged-demo-audio: (build "client")
-    PRESET={{preset}} ./scripts/packaged-demo-audio-test.sh "./{{build}}/client/client"
+    PRESET={{preset}} ./scripts/checks/packaged-demo-audio-test.sh "./{{build}}/client/client"
 
 # Capture the shipped GUI compositor at two sizes and compare click-driven
 # status changes. The report keeps the BMPs beside the build for human review.
@@ -1616,7 +1616,7 @@ ui-live-check *args: (build "client")
 [group('integration')]
 [doc("Check headless and windowed client shutdown.")]
 client-exit: (build "client")
-    ./scripts/client-exit-test.sh ./{{build}}/client/client
+    ./scripts/checks/client-exit-test.sh ./{{build}}/client/client
 
 # Run several scenes for five minutes and fail if the heap keeps climbing.
 #
@@ -1715,7 +1715,7 @@ heap-soak seconds="60" limit="8192" warmup="15" scenes="Rings Particles MeshGrid
 [group('integration')]
 [doc("Check Studio window resizing.")]
 studio-resize: (build "studio")
-    ./scripts/studio-resize-test.sh ./{{build}}/studio/studio
+    ./scripts/checks/studio-resize-test.sh ./{{build}}/studio/studio
 
 # Captures the View-menu virtual-camera position lock, a translation-only free
 # inspection view, a recapture and an unlock. The script retains scene BMPs,
@@ -1725,7 +1725,7 @@ studio-resize: (build "studio")
 [group('integration')]
 [doc("Capture the View-menu virtual-camera lock, inspection view and unlock.")]
 studio-virtual-camera-capture: (build "studio")
-    ./scripts/studio-virtual-camera-capture-test.sh ./{{build}}/studio/studio
+    ./scripts/checks/studio-virtual-camera-capture-test.sh ./{{build}}/studio/studio
 
 # Every arrangement, soaked, with the heap profiler watching.
 #
@@ -1865,7 +1865,7 @@ replay-check entities="256" ticks="120": (build "server")
 [group('stress')]
 [doc("Run a server load test.")]
 stress label="baseline" clients="200" seconds="45" port="45100": (build "server") (build "loadtest")
-    ./scripts/stress-test.sh {{build}} {{label}} {{clients}} {{seconds}} {{port}}
+    ./scripts/load/stress-test.sh {{build}} {{label}} {{clients}} {{seconds}} {{port}}
 
 # Twenty thousand moving replicated parts and real encrypted clients. One client
 # is enough to exercise the full authority-to-replica path without multiplying
@@ -1875,14 +1875,14 @@ stress label="baseline" clients="200" seconds="45" port="45100": (build "server"
 [group('stress')]
 [doc("Run motion load testing.")]
 stress-motion label="motion-baseline" clients="1" seconds="20" port="45200" window="30": (build "server") (build "loadtest")
-    ./scripts/stress-test.sh {{build}} {{label}} {{clients}} {{seconds}} {{port}} ReplicationStress.luau {{window}}
+    ./scripts/load/stress-test.sh {{build}} {{label}} {{clients}} {{seconds}} {{port}} ReplicationStress.luau {{window}}
 
 # Two hundred moving clients with a fixed seed, ready to compare across server
 # changes. The script records both random-heading arguments beside the capture.
 [group('stress')]
 [doc("Run fixed-seed random-motion load testing.")]
 stress-random-motion label="random-motion" clients="200" seconds="45" port="45300" window="30" seed="1" every="30": (build "server") (build "loadtest")
-    ./scripts/stress-test.sh {{build}} {{label}} {{clients}} {{seconds}} {{port}} Stress.luau {{window}} {{seed}} {{every}}
+    ./scripts/load/stress-test.sh {{build}} {{label}} {{clients}} {{seconds}} {{port}} Stress.luau {{window}} {{seed}} {{every}}
 
 # One driver, eight hosted remote worlds, 200 moving clients and a signed CDN
 # fetch cohort. Run with `just preset=release integrated-stress`; output stays
@@ -1890,7 +1890,7 @@ stress-random-motion label="random-motion" clients="200" seconds="45" port="4530
 [group('stress')]
 [doc("Run eight remote worlds, 200 moving clients and a signed CDN cohort. Use the release preset.")]
 integrated-stress seconds="45" port="45100": (build "server") (build "cdn") (build "loadtest")
-    ./scripts/integrated-stress-test.sh ./{{build}} {{seconds}} {{port}}
+    ./scripts/load/integrated-stress-test.sh ./{{build}} {{seconds}} {{port}}
 
 # Clients walking through the doorways between worlds, each world a server
 # process of its own: the four of WormholeHub, then the endless loop of
@@ -1898,7 +1898,7 @@ integrated-stress seconds="45" port="45100": (build "server") (build "cdn") (bui
 [group('stress')]
 [doc("Walk clients through the doors between four worlds, then four times round a loop of two.")]
 portal-crowd clients="64" crossings="6" seconds="300" networks="": (build "server") (build "loadtest")
-    ./scripts/portal-crowd-test.sh {{build}} {{clients}} {{crossings}} {{seconds}} "{{networks}}"
+    ./scripts/load/portal-crowd-test.sh {{build}} {{clients}} {{crossings}} {{seconds}} "{{networks}}"
 
 # Whole games on simulated bad networks: prediction, congestion, streaming,
 # interruptions, a crowd of clients on every kind of link, teleports between
@@ -1911,7 +1911,7 @@ portal-crowd clients="64" crossings="6" seconds="300" networks="": (build "serve
 [group('stress')]
 [doc("Run the multiplayer scenarios on simulated bad networks and write a report.")]
 network-lab clients="200" seed="1": (build "server") (build "loadtest") (build "netlab") (build "test_unified_tests")
-    ./scripts/network-lab.sh {{build}} {{clients}} {{seed}}
+    ./scripts/load/network-lab.sh {{build}} {{clients}} {{seed}}
 
 # One scenario of the lab on any network, for finding out why.
 #
@@ -2315,7 +2315,7 @@ docs-pages-check: _docs-uv (build "scriptcheck")
 [group('docs')]
 [doc("Write `docs/engine/HOOKS.md` from `docs/hooks.toml`.")]
 hooks:
-    python3 scripts/hooks-doc.py
+    python3 scripts/checks/hooks-doc.py
 
 # The page against the toml, the toml against the hooks registered in code, and
 # the shipped presets against the test family.
@@ -2323,14 +2323,14 @@ hooks:
 [doc("Check the hook registry, its page and the presets that ship without test hooks.")]
 hooks-check:
     python3 scripts/tests/hooks_doc_test.py
-    python3 scripts/hooks-doc.py --check
+    python3 scripts/checks/hooks-doc.py --check
 
 # Reads built programs, so build `release` first. The release workflow runs the
 # same check on every program it packages.
 [group('docs')]
 [doc("Fail when a built `release` program contains a test hook name.")]
 hooks-release-check preset="release":
-    python3 scripts/hooks-doc.py --absent-from $(find .cache/build/{{preset}}/ -maxdepth 2 -type f -perm -u+x \( -name client -o -name server -o -name studio -o -name cdn -o -name launcher \))
+    python3 scripts/checks/hooks-doc.py --absent-from $(find .cache/build/{{preset}}/ -maxdepth 2 -type f -perm -u+x \( -name client -o -name server -o -name studio -o -name cdn -o -name launcher \))
 
 # Dump the ECS schema as TOML.
 #
@@ -2503,4 +2503,4 @@ domain-runtime-verify build_preset="bench":
     cmake --preset {{build_preset}} -DMONO_BUILD_BENCH=ON -DMONO_HEAP_PROFILE=ON > /dev/null
     cmake --build --preset {{build_preset}} --target bench_imagegraph bench_audio bench_unified_tests
     unset MONO_B0_LATENCY
-    python3 scripts/verify-domain-benchmarks.py --build-dir .cache/build/{{build_preset}}
+    python3 scripts/checks/verify-domain-benchmarks.py --build-dir .cache/build/{{build_preset}}

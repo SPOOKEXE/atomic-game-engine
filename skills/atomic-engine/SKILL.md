@@ -76,6 +76,6 @@ cover your task, before you write code. For one word, search them all: `grep -rn
 
 ## Keep it true
 
-`python3 scripts/skills-check.py --run` (`just skills-check`) fails when the engine offers a class, service,
+`python3 scripts/checks/skills-check.py --run` (`just skills-check`) fails when the engine offers a class, service,
 global, module, guide or demo that no skill names, when a link is dead, or when an example breaks. A change
 that adds a feature adds its row to the skill that owns the area.

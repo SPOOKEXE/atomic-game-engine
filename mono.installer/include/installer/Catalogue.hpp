@@ -56,7 +56,7 @@ namespace installer {
 	std::string DetectPlatform();
 
 	// The archive extension for a platform: `zip` on Windows, `tar.gz`
-	// elsewhere. This matches `scripts/package-components.sh`.
+	// elsewhere. This matches `scripts/release/package-components.sh`.
 	std::string ArchiveExtension(std::string_view platform);
 
 	// The archive file name for a component of a release version.

@@ -236,7 +236,7 @@ jobs:
           # The runner's own version must not become the oldest macOS a player needs.
           echo "MACOSX_DEPLOYMENT_TARGET=14.0" >> "$GITHUB_ENV"
           brew install ninja ccache
-          scripts/fetch-moltenvk.sh
+          scripts/toolchain/fetch-moltenvk.sh
 
       - name: Install Windows dependencies
         if: runner.os == 'Windows'
@@ -506,7 +506,7 @@ jobs:
         run: |
           python_command=python3
           if [ "$RUNNER_OS" = Windows ]; then python_command=python; fi
-          "$python_command" scripts/verify-domain-benchmarks.py --build-dir .cache/build/bench
+          "$python_command" scripts/checks/verify-domain-benchmarks.py --build-dir .cache/build/bench
 
       # **Always, including after a failed compile.** A cache that stopped being
       # used is indistinguishable from one that never was. Failure statistics
@@ -538,11 +538,11 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
-            python scripts/build-profile.py \
+            python scripts/toolchain/build-profile.py \
               --build-dir .cache/build/${{ matrix.preset }} \
               --stats-log "$CCACHE_STATSLOG"
           else
-            python3 scripts/build-profile.py \
+            python3 scripts/toolchain/build-profile.py \
               --build-dir .cache/build/${{ matrix.preset }} \
               --stats-log "$CCACHE_STATSLOG"
           fi
@@ -598,7 +598,7 @@ jobs:
         env:
           ATOMIC_REPO: ${{ github.repository }}
         run: |
-          scripts/package-release.sh \
+          scripts/release/package-release.sh \
             .cache/build/${{ matrix.preset }} \
             "${{ needs.version.outputs.version }}" \
             "${{ matrix.platform }}" \

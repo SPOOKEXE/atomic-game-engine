@@ -2,8 +2,8 @@
 #
 # One archive per component, from a built `release` preset.
 #
-#   scripts/package-components.sh .cache/build/release 0.29.0 linux-x86_64 dist
-#   scripts/package-components.sh .cache/build/release 0.29.0 linux-x86_64 dist cdn runtime
+#   scripts/release/package-components.sh .cache/build/release 0.29.0 linux-x86_64 dist
+#   scripts/release/package-components.sh .cache/build/release 0.29.0 linux-x86_64 dist cdn runtime
 #
 # With component names after the output directory, only those are packaged and
 # only those have to be built.
@@ -42,8 +42,8 @@ shift 4
 repo=${ATOMIC_REPO:-SPOOKEXE/atomic-game-engine}
 tag="v$version"
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-. "$root/scripts/package-stage.sh"
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+. "$root/scripts/release/package-stage.sh"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 

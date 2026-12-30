@@ -3,7 +3,7 @@
 # The network lab: whole games on simulated bad networks, and what must still
 # hold on each.
 #
-#   scripts/network-lab.sh .cache/build/release-tests 200 1
+#   scripts/load/network-lab.sh .cache/build/release-tests 200 1
 #
 # Three parts, one report directory beside the build:
 #
@@ -24,7 +24,7 @@ build=${1:?usage: network-lab.sh BUILD CLIENTS SEED}
 clients=${2:?}
 seed=${3:?}
 
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 out="$build/network-lab"
 mkdir -p "$out"
 failed=()
@@ -34,7 +34,7 @@ echo "== scenarios on a simulated clock"
 	| tee "$out/scenarios.txt" || failed+=(scenarios)
 
 echo "== teleports between server processes"
-"$root/scripts/portal-crowd-test.sh" "$build" 16 3 180 "wifi mobile poor satellite" \
+"$root/scripts/load/portal-crowd-test.sh" "$build" 16 3 180 "wifi mobile poor satellite" \
 	| tee "$out/teleport.txt" || failed+=(teleport)
 cp "$root"/.cache/portal-crowd/*_clients.txt "$out/" 2>/dev/null || true
 

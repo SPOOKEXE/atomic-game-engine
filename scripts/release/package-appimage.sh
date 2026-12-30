@@ -2,8 +2,8 @@
 #
 # One AppImage from one staged program directory, optionally carrying others.
 #
-#   scripts/package-appimage.sh client .cache/build/release/client 0.18.0 dist
-#   scripts/package-appimage.sh launcher <stage>/launcher 0.18.0 dist \
+#   scripts/release/package-appimage.sh client .cache/build/release/client 0.18.0 dist
+#   scripts/release/package-appimage.sh launcher <stage>/launcher 0.18.0 dist \
 #       <stage>/client <stage>/studio <stage>/server <stage>/cdn
 #
 # The staged directory holds the program and nothing it needs: a program that ships is one
@@ -58,8 +58,8 @@ if ! grep -aq 'libwayland-client\.so' "$stage/$program"; then
 	exit 1
 fi
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-. "$root/scripts/package-stage.sh"
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+. "$root/scripts/release/package-stage.sh"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 

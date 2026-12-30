@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "luau-bump.sh"
+SCRIPT = Path(__file__).resolve().parents[1] / "toolchain" / "luau-bump.sh"
 LSP = "mono.vendor/luau-lsp"
 LUAU = "mono.vendor/luau"
 NOTICES = "docs/THIRD_PARTY_NOTICES.md"

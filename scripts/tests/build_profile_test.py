@@ -14,9 +14,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = spec_from_file_location("build_profile", ROOT / "scripts" / "build-profile.py")
+SPEC = spec_from_file_location("build_profile", ROOT / "scripts" / "toolchain" / "build-profile.py")
 if SPEC is None or SPEC.loader is None:
-	raise RuntimeError("could not load scripts/build-profile.py")
+	raise RuntimeError("could not load scripts/toolchain/build-profile.py")
 MODULE = module_from_spec(SPEC)
 sys.modules[SPEC.name] = MODULE
 SPEC.loader.exec_module(MODULE)

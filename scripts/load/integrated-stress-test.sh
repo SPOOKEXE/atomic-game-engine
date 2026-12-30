@@ -4,8 +4,8 @@
 
 set -euo pipefail
 
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-source "$root/scripts/integrated-stress-common.sh"
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+source "$root/scripts/load/integrated-stress-common.sh"
 build_arg=${1:?usage: integrated-stress-test.sh RELEASE_BUILD [SECONDS] [PORT_BASE]}
 seconds=${2:-45}
 port_base=${3:-45100}

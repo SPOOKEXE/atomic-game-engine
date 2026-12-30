@@ -243,7 +243,7 @@ if(MONO_BUILD_CLIENT)
 			"${MONO_MOLTENVK_ROOT}/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib")
 		if(NOT EXISTS "${moltenvk_library}")
 			message(FATAL_ERROR
-				"MoltenVK 1.4.2 is missing. Run scripts/fetch-moltenvk.sh before configuring.")
+				"MoltenVK 1.4.2 is missing. Run scripts/toolchain/fetch-moltenvk.sh before configuring.")
 		endif()
 		# Never on a link line: a program that links the library has to find it beside
 		# itself before it starts, and one that ships as one file has it inside.

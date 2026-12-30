@@ -83,7 +83,7 @@ TEST_CASE("a source build clones, fetches vendors, builds and packages the selec
 	using Arguments = std::vector<std::string>;
 	const std::string build = (dir / "source" / ".cache" / "build" / "release").generic_string();
 	const auto package = [&](const std::string &platform) {
-		return Arguments{"-c", "alias.atomic-package=!bash scripts/package-components.sh", "atomic-package", build,
+		return Arguments{"-c", "alias.atomic-package=!bash scripts/release/package-components.sh", "atomic-package", build,
 						 "0.29.0", platform, (dir / "output").generic_string(), "runtime", "client", "server"};
 	};
 	std::string error;
