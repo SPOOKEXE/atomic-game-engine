@@ -1,11 +1,14 @@
 #pragma once
 
-// The seas and lakes of a world's round bodies at one moment.
+// The seas, lakes and rivers of a world's round bodies at one moment.
 //
 // A planet with `HasSea` has a sea, and every hollow of its map that holds a lake is full to
 // its rim, without anybody asking. An `Ocean` in the world says how the seas look and how
-// their waves run, and a `Terrain` says it of the lakes. One that is a child of a planet
-// speaks for that planet alone.
+// their waves run, and a `Terrain` says it of the lakes and rivers. One that is a child of a
+// planet speaks for that planet alone.
+//
+// The rivers are those of the land, `scene::PlanetRivers`: water runs in every bed the ground
+// has, with the current of its map. A river carries what floats on it and has no waves of the wind.
 //
 // Up differs from place to place, so the water at a place is given as flat water in a frame of
 // its own there (`LevelAt`), and whatever knows flat water works in that frame.
@@ -29,7 +32,7 @@
 #include <vector>
 
 namespace engine::water {
-	// How the seas or the lakes of some bodies look and move.
+	// How the seas, or the lakes and rivers, of some bodies look and move.
 	struct RoundDress {
 		// The `WaterBody` that says so, or the planet itself where none does.
 		ecs::Entity Body;

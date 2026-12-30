@@ -142,6 +142,8 @@ namespace engine::scene {
 			return Held;
 		}
 		// The points from a node to the next one, or to the river it runs into before that.
+		//
+		// @param node One that has a `Next`.
 		// @threadsafe
 		std::array<Point, POINTS + 1> PointsFrom(uint32_t node) const;
 

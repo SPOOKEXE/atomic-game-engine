@@ -3,6 +3,7 @@
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/planets/PlanetGround.hpp>
 #include <engine/scene/planets/PlanetMap.hpp>
+#include <engine/scene/planets/PlanetRivers.hpp>
 #include <engine/scene/terrain/RoundGround.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/water/RoundWater.hpp>
@@ -155,21 +156,42 @@ namespace engine::water {
 		const double bed = ball.Land != nullptr ? ball.Land->HeightAt(way.Up) : -double(ROUND_NO_BED);
 		const scene::PlanetLake lake = ball.LakeOver(way.Up, bed);
 		const bool inLake = lake.Share > 0.0;
-		if (!inLake && !(ball.HasSea && ball.Sea > bed)) return out;
+		const bool still = inLake || (ball.HasSea && ball.Sea > bed);
+		const double level = inLake ? lake.Level : ball.Sea;
+		scene::PlanetRiver river;
+		// Where a river ends in still water, the higher of the two is on top.
+		const bool inRiver =
+			ball.Land != nullptr && ball.Land->RiverAt(way.Up, 0.0, river) && river.Surface > bed;
+		const bool runs = inRiver && (!still || river.Surface > level);
+		if (!runs && !still) return out;
 
-		out.Dress = inLake ? ball.LakeDress : ball.SeaDress;
+		out.Dress = runs || inLake ? ball.LakeDress : ball.SeaDress;
 		const RoundDress &dress = Dresses[out.Dress];
 		CompiledWater water;
 		water.Body = dress.Body;
 		water.Settings = dress.Settings;
 		water.Settings.Shape = scene::WaterShape::Ocean;
 		water.Settings.Level = water.Settings.Displaced = 0.0f;
-		const double surface = inLake ? lake.Level : ball.Sea;
+		const double surface = runs ? river.Surface : level;
 		water.SurfaceY = float(surface - out.Altitude);
 		water.Position = {0.0f, water.SurfaceY, 0.0f};
 		water.Settings.Size.Y = float(surface - bed);
 		water.Waves = RoundWavesAt(dress.Waves, ball.Radius, way.Up, out.Frame);
-		if (inLake) {
+		if (inRiver) {
+			// Slower along the banks than in the middle, as in `CompiledWater` of a flat river, and
+			// slower the more still water it has run into.
+			const double side = std::clamp(1.0 + river.Away / std::max(river.Half, 0.01), 0.0, 1.0);
+			const double speed = river.Speed * (1.0 - 0.7 * side * side) *
+								 std::min(river.Depth / std::max(surface - bed, 0.01), 1.0);
+			const Vector3 along{float(river.Along[0]), float(river.Along[1]), float(river.Along[2])};
+			water.Settings.Flow = water.Settings.Flow + out.Frame.VectorToObjectSpace(along * float(speed));
+		}
+		if (runs) {
+			// Wind has no way to go on a river, so it has the ripples of its current and no waves.
+			for (int32_t index = 0; index < water.Waves.Count; index++)
+				water.Waves.Waves[size_t(index)].Amplitude = 0.0f;
+			water.Waves.Reach = 0.0f;
+		} else if (inLake) {
 			const float share =
 				RoundEased((float(lake.Share) - ROUND_LAKE_CALM) / (ROUND_LAKE_WHOLE - ROUND_LAKE_CALM));
 			for (int32_t index = 0; index < water.Waves.Count; index++)
@@ -204,6 +226,14 @@ namespace engine::water {
 		if (low > ball.Highest) return false;
 		if (ball.HasSea && low < ball.Sea + double(Dresses[ball.SeaDress].Waves.Reach)) return true;
 		if (ball.Land == nullptr) return false;
+		if (const scene::PlanetRivers *const rivers = ball.Land->AllRivers(); rivers != nullptr) {
+			// Further than they are looked for, one may be anywhere.
+			if (double(reach) > rivers->Reach()) return true;
+			scene::PlanetRiver river;
+			// No river rises by more than a metre in each.
+			if (ball.Land->RiverAt(way.Up, double(reach), river) && low < river.Surface + double(reach))
+				return true;
+		}
 		// A lake may begin beside the place, but its hollow does not reach further than its share.
 		const scene::PlanetLake lake = ball.Land->LakeAt(way.Up);
 		return lake.Share > 0.0 && low < lake.Level + double(Dresses[ball.LakeDress].Waves.Reach);

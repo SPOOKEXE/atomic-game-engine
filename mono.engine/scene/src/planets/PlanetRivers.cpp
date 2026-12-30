@@ -333,6 +333,12 @@ namespace engine::scene {
 			for (const auto &[cell, item] : rows)
 				made->Items[count[cell]++] = item;
 
+		// No faster than the waves on it: Grant 1997, "Critical flow constrains flow hydraulics in
+		// mobile-bed streams".
+		const auto speed = [&](const Node &here) {
+			const double steep = std::max(double(here.Level - nodes[here.Next].Level), 0.0) / made->Cell;
+			return float(std::min(0.4 + 5.0 * std::sqrt(steep), std::sqrt(9.81 * double(here.Depth))));
+		};
 		// From where they end upwards.
 		const auto fall = [&] {
 			std::vector<uint32_t> open;
@@ -361,6 +367,8 @@ namespace engine::scene {
 							cells[nodes[here.Next].Cell].IsLake() ? here.Level : nodes[here.Next].Floor;
 						here.Ends = std::min(nodes[here.Next].Level, here.Level);
 						if (cell.IsLake()) here.Source = here.Level;
+						// Still water has none, but what runs out of it has.
+						here.Speed = here.Ends < here.Level ? speed(here) : 0.0f;
 						continue;
 					}
 					const Node &next = nodes[here.Next];
@@ -378,11 +386,7 @@ namespace engine::scene {
 						here.Down[part - 1] = uint8_t(std::clamp(share, 0.0f, 1.0f) * 255.0f);
 					}
 					here.Floor = still(cells[next.Cell]) ? next.Level : next.Floor;
-					const double steep = double(here.Level - next.Level) / made->Cell;
-					// No faster than the waves on it: Grant 1997, "Critical flow constrains flow
-					// hydraulics in mobile-bed streams".
-					here.Speed =
-						float(std::min(0.4 + 5.0 * std::sqrt(steep), std::sqrt(9.81 * double(here.Depth))));
+					here.Speed = speed(here);
 				}
 			}
 		};
@@ -673,7 +677,8 @@ namespace engine::scene {
 				(bend(7, wave, std::min(0.24 * wave, 0.07 * Cell)) * double(one.Swing) +
 				 bend(8, 0.9 * Cell, 0.13 * Cell) * (0.4 + 0.6 * double(one.Swing)));
 			const PlanetPlace aside = Unit(Cross(here.Way, along));
-			return Plus(at, aside, swing * held);
+			// Back on the ball, for a cell of a small one is wide enough to cut metres off it.
+			return metres(Unit(Plus(Plus(at, aside, swing * held), here.Way, Radius)));
 		};
 		for (uint32_t point = 0; point <= POINTS; ++point) {
 			const double t = double(point) / POINTS;
@@ -683,12 +688,13 @@ namespace engine::scene {
 			out.Level[point] = LevelAt(from, t);
 			out.Width[point] = detail::Mix(double(here.Width), double(next.Width), t);
 			out.Depth[point] = detail::Mix(double(here.Depth), double(next.Depth), t);
-			out.Speed[point] = double(here.Speed);
+			out.Speed[point] = detail::Mix(double(here.Speed), double(next.Speed), t);
 		}
 		// One that ends in a larger one keeps its own width up to there.
 		if (next.Main != from)
 			for (uint32_t point = 0; point <= POINTS; ++point)
-				out.Width[point] = double(here.Width), out.Depth[point] = double(here.Depth);
+				out.Width[point] = double(here.Width), out.Depth[point] = double(here.Depth),
+				out.Speed[point] = double(here.Speed);
 		// A spring starts as a trickle.
 		if (here.Main == NOWHERE)
 			for (uint32_t point = 0; point < POINTS / 2; ++point) {
@@ -810,7 +816,7 @@ namespace engine::scene {
 				best.Narrow = narrow;
 				best.Surface = detail::Mix(course.Level[piece], course.Level[piece + 1], t);
 				best.Depth = detail::Mix(course.Depth[piece], course.Depth[piece + 1], t);
-				best.Speed = course.Speed[piece];
+				best.Speed = detail::Mix(course.Speed[piece], course.Speed[piece + 1], t);
 				nearReach = detail::Mix(course.Reaches[0], course.Reaches[1], (piece + t) / POINTS);
 				const double beyond = far / std::max(best.Half, 1.0e-3);
 				best.Bed = best.Surface - best.Depth * (1.0 - beyond * beyond);

@@ -1,12 +1,14 @@
-// The sea and the lakes of round bodies: waves without a seam round the ball, lakes that stand
-// at their rim, and boats that float level on every side.
+// The sea, the lakes and the rivers of round bodies: waves without a seam round the ball, lakes
+// that stand at their rim, boats that float level on every side, and boats that rivers carry down.
 
 #include "WaterWorld.hpp"
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/planets/PlanetBake.hpp>
 #include <engine/scene/planets/PlanetGround.hpp>
 #include <engine/scene/planets/PlanetMap.hpp>
+#include <engine/scene/planets/PlanetRivers.hpp>
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/testing/Suite.hpp>
@@ -92,7 +94,8 @@ namespace {
 			Row.Radius = RADIUS;
 			Row.Position = middle;
 			if (map != nullptr) {
-				Row.Map = core::Name("lake.planet");
+				Row.Radius = map->About().Radius;
+				Row.Map = core::Name("test.planet");
 				scene::SetPlanetMap(Store, Row.Map, std::move(map));
 				Store.GetMutable<scene::SmoothTerrain>(terrain)->Smooth = true;
 			}
@@ -373,4 +376,94 @@ TEST_CASE("Waves lift a boat the same at both poles", "[water][planets]") {
 		CHECK(highest - lowest > 0.2f);
 		CHECK(worst < 0.4f);
 	}
+}
+
+TEST_CASE("Rivers of a map run in their beds and carry a boat to the next one", "[water][planets][rivers]") {
+	scene::TerrainPlanet recipe;
+	recipe.Seed = 7, recipe.Radius = 400'000.0f, recipe.Age = 60.0f, recipe.Plates = 12;
+	scene::PlanetBakeOptions options;
+	options.Side = 128, options.Samples = 4'000;
+	const std::shared_ptr<const scene::PlanetMap> map = scene::BakePlanet(recipe, options);
+	const double radius = double(recipe.Radius);
+	SeaWorld world({0.0f, 0.0f, 0.0f}, map);
+	const WaterField field = CompileWater(world.Store, 0.0);
+	const RoundWater &round = *field.Round;
+	const RoundWater::Ball &ball = round.Balls.front();
+	REQUIRE(ball.Land != nullptr);
+	const scene::PlanetRivers *const rivers = ball.Land->AllRivers();
+	REQUIRE(rivers != nullptr);
+
+	// The middle of every seventh river, and from there out over the bank. Floats this far from the
+	// world's zero are 3 cm apart.
+	size_t wet = 0, wrong = 0, against = 0, floods = 0, dry = 0, unreached = 0;
+	uint32_t largest = 0;
+	for (uint32_t node = 0; node < rivers->Nodes().size(); ++node) {
+		if (rivers->Nodes()[node].Next == scene::PlanetRivers::NOWHERE) continue;
+		const auto course = rivers->PointsFrom(node);
+		if (rivers->Nodes()[node].Width > rivers->Nodes()[largest].Width &&
+			course.front().Level > course.back().Level + 1.0 &&
+			course.back().Level > double(recipe.SeaLevel) + 1.0)
+			largest = node;
+		if (node % 7 != 0) continue;
+		const scene::PlanetRivers::Point &here = course[8], &next = course[9];
+		const Vector3 place = At({}, here.Way, radius + here.Level - 0.1);
+		const auto sample = round.At(place);
+		scene::PlanetRiver river;
+		if (!ball.Land->RiverAt(here.Way, 0.0, river)) continue;
+		++wet;
+		unreached += round.Reaches(place, 0.5f) ? 0 : 1;
+		if (!sample || std::abs(double(sample->RestHeight) - here.Level) > 0.3 || sample->Depth <= 0.0f) {
+			// A lake or the sea may stand over it.
+			if (!sample || double(sample->RestHeight) < here.Level) ++wrong;
+			continue;
+		}
+		const Vector3 down = At({}, next.Way, radius) - At({}, here.Way, radius);
+		// Where it is as low as the sea or in a lake, the waves of that run over it.
+		const bool calm =
+			here.Level > double(recipe.SeaLevel) + 0.01 && ball.Land->LakeAt(here.Way).Share <= 0.0f;
+		if (calm && sample->Velocity.Dot(down) <= 0.0f) ++against;
+		// Past the bank there is ground, or other water that is no higher than its own rim.
+		const PlanetPlace &up = here.Way, along = river.Along;
+		const PlanetPlace aside{
+			up[1] * along[2] - up[2] * along[1],
+			up[2] * along[0] - up[0] * along[2],
+			up[0] * along[1] - up[1] * along[0]
+		};
+		const double out = (river.Half * 1.2 + 3.0) / radius;
+		const PlanetPlace bank =
+			Unit({up[0] + aside[0] * out, up[1] + aside[1] * out, up[2] + aside[2] * out});
+		scene::PlanetRiver other;
+		if (ball.Land->RiverAt(bank, 0.0, other) || ball.Land->LakeAt(bank).Share > 0.0f) continue;
+		++dry;
+		const double ground = ball.Land->HeightAt(bank);
+		if (ground < double(recipe.SeaLevel)) continue;
+		floods += round.At(At({}, bank, radius + ground + 1.0)).has_value() ? 1 : 0;
+	}
+	INFO(wet << " rivers, " << dry << " banks");
+	CHECK(wet > 300);
+	CHECK(dry > 100);
+	CHECK(wrong == 0);
+	CHECK(against == 0);
+	CHECK(floods == 0);
+	CHECK(unreached == 0);
+
+	// A boat on the widest one goes where it runs, and stays on its water, which falls on the way.
+	const scene::PlanetRivers::Point start = rivers->PointsFrom(largest)[8];
+	SeaWorld near(At({}, start.Way, -(radius + start.Level)), map);
+	const ecs::Entity hull = near.Box({}, {1.0f, 0.4f, 1.0f}, 350.0f);
+	near.Store.Set(hull, scene::Transform{LevelFrame({}, start.Way)});
+	near.Run(20.0f);
+	const auto under = CurrentWater(near.Store).At(near.At(hull));
+	scene::PlanetRiver river;
+	REQUIRE(ball.Land->RiverAt(start.Way, 0.0, river));
+	const Vector3 went = near.At(hull);
+	const double carried = went.X * river.Along[0] + went.Y * river.Along[1] + went.Z * river.Along[2];
+	INFO(
+		"carried " << carried << " m in water of " << river.Speed << " m/s, " << 2.0 * river.Half << " m wide"
+	);
+	CHECK(carried > 0.5 * river.Speed * 20.0);
+	CHECK(carried < 1.2 * river.Speed * 20.0);
+	REQUIRE(under);
+	const double high = scene::LocalPlanetsOf(near.Store).AltitudeAt({went.X, went.Y, went.Z});
+	CHECK(std::abs(high - double(under->Height)) < 0.4);
 }

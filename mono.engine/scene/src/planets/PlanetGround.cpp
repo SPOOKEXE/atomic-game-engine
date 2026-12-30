@@ -29,7 +29,7 @@ namespace engine::scene {
 		// The finest furrows, in metres.
 		constexpr double NARROWEST = 45.0;
 		// Counts up when the same numbers and map come to give other land.
-		constexpr uint64_t LAID = 1;
+		constexpr uint64_t LAID = 2;
 		// How far the ground may lie off the map, as a share of its cell.
 		constexpr double OFF = 0.55;
 
@@ -56,9 +56,6 @@ namespace engine::scene {
 		double Larger(double a, double b, double round) {
 			const double off = a - b;
 			return 0.5 * (a + b + std::sqrt(off * off + round * round));
-		}
-		PlanetPlace Unit(const PlanetPlace &a) {
-			return Times(a, 1.0 / std::sqrt(Dot(a, a)));
 		}
 		// A lattice of its own for each set of waves, or their lattices would show together.
 		PlanetPlace Turned(const PlanetPlace &at) {
