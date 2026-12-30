@@ -229,6 +229,29 @@ namespace engine::vegetation {
 			return r;
 		}
 
+		// Few broad blades that lie over: seen from above one hides as much earth as five of the fine
+		// grasses, for fewer triangles than one of them. It takes no more room than they do, or it would push
+		// them out.
+		SpeciesRecipe TussockGrass(SpeciesRecipe r) {
+			r.Name = "Tussock Grass";
+			r.Height = 0.48f;
+			r.SizeVariation = 0.4f;
+			r.Spread = 0.5f;
+			r.BladeCount = 46.0f;
+			r.BladeWidth = 0.028f;
+			r.BladeBend = 0.95f;
+			r.LeafColour = Color3::FromRGB(84, 98, 44);
+			r.LeafAccent = Color3::FromRGB(108, 114, 54);
+			r.Temperature = {-14.0f, -4.0f, 34.0f, 44.0f};
+			r.Moisture = {0.12f, 0.26f, 1.0f, 1.0f};
+			r.Light = {0.25f, 0.55f, 1.0f, 1.0f};
+			r.PatchSize = 7.0f;
+			r.PatchStrength = 0.35f;
+			r.GroundTint = 0.7f;
+			r.Abundance = 4.5f;
+			return r;
+		}
+
 		SpeciesRecipe Redwood(SpeciesRecipe r) {
 			r.Name = "Redwood";
 			r.Crown = CrownShape::Cone;
@@ -1185,6 +1208,7 @@ namespace engine::vegetation {
 			{"Acacia", SteppeElm},
 			{"Gorse", Sagebrush},
 			{"Meadow Grass", SteppeFescue},
+			{"Meadow Grass", TussockGrass},
 			{"Spruce", Redwood},
 			{"Spruce", Hemlock},
 			{"Oak", BigleafMaple},

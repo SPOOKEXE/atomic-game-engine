@@ -99,7 +99,7 @@ so that you can tell where you are by the outline of the trees alone:
 | Biome | What tells it apart |
 |---|---|
 | Boreal Forest | Spruce, Pine and Birch over heather |
-| Cold Steppe | a lone low Steppe Elm, Sagebrush, Steppe Fescue |
+| Cold Steppe | a lone low Steppe Elm, Sagebrush, Steppe Fescue, Tussock Grass |
 | Desert | Saguaro, Joshua Tree and Quiver Tree, tufts of leaves on bare arms |
 | Dry Scrub | Olive, Stone Pine, Dragon Tree and Juniper with Lavender and Rock Rose |
 | Dry Tropical Forest | Bottle Tree, Baobab and Flame Tree, wide stems and flat red crowns |

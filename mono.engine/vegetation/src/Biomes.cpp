@@ -55,10 +55,17 @@ namespace engine::vegetation {
 
 		// What stands in the biomes that came with planets, and in the older ones there. At most seven kinds
 		// with a stem each, since a view has room for the far pictures of ten.
-		constexpr std::array<std::string_view, 7> COLD_STEPPE{
-			"Steppe Elm", "Sagebrush", "Steppe Fescue", "Feather Grass", "Short Grass", "Sedge", "Cornflower"
+		constexpr std::array<std::string_view, 8> COLD_STEPPE{
+			"Steppe Elm",
+			"Sagebrush",
+			"Steppe Fescue",
+			"Feather Grass",
+			"Short Grass",
+			"Sedge",
+			"Cornflower",
+			"Tussock Grass"
 		};
-		constexpr std::array<std::string_view, 10> DRY_SCRUB{
+		constexpr std::array<std::string_view, 11> DRY_SCRUB{
 			"Olive",
 			"Juniper",
 			"Stone Pine",
@@ -68,16 +75,18 @@ namespace engine::vegetation {
 			"Lavender",
 			"Feather Grass",
 			"Meadow Grass",
-			"Poppy"
+			"Poppy",
+			"Tussock Grass"
 		};
-		constexpr std::array<std::string_view, 7> DRY_TROPICAL{
+		constexpr std::array<std::string_view, 8> DRY_TROPICAL{
 			"Bottle Tree",
 			"Baobab",
 			"Flame Tree",
 			"Thorn Bush",
 			"Red Oat Grass",
 			"Feather Grass",
-			"Meadow Grass"
+			"Meadow Grass",
+			"Tussock Grass"
 		};
 		constexpr std::array<std::string_view, 14> RAIN_FOREST{
 			"Kapok",
@@ -123,7 +132,7 @@ namespace engine::vegetation {
 		constexpr std::array<std::string_view, 6> DESERT_PLANET{
 			"Saguaro", "Joshua Tree", "Quiver Tree", "Barrel Cactus", "Agave", "Feather Grass"
 		};
-		constexpr std::array<std::string_view, 15> MEADOW_PLANET{
+		constexpr std::array<std::string_view, 16> MEADOW_PLANET{
 			"Oak",
 			"Birch",
 			"Hazel",
@@ -138,21 +147,31 @@ namespace engine::vegetation {
 			"Buttercup",
 			"Lupin",
 			"Heather",
-			"Moss"
+			"Moss",
+			"Tussock Grass"
 		};
-		constexpr std::array<std::string_view, 7> SAVANNA_PLANET{
+		constexpr std::array<std::string_view, 8> SAVANNA_PLANET{
 			"Umbrella Thorn",
 			"Acacia",
 			"Baobab",
 			"Thorn Bush",
 			"Red Oat Grass",
 			"Feather Grass",
-			"Meadow Grass"
+			"Meadow Grass",
+			"Tussock Grass"
 		};
-		constexpr std::array<std::string_view, 8> TROPICAL_PLANET{
-			"Palm", "Mangrove", "Screw Pine", "Elephant Ear", "Fern", "Meadow Grass", "Short Grass", "Bulrush"
+		constexpr std::array<std::string_view, 9> TROPICAL_PLANET{
+			"Palm",
+			"Mangrove",
+			"Screw Pine",
+			"Elephant Ear",
+			"Fern",
+			"Meadow Grass",
+			"Short Grass",
+			"Bulrush",
+			"Tussock Grass"
 		};
-		constexpr std::array<std::string_view, 10> WETLAND_PLANET{
+		constexpr std::array<std::string_view, 11> WETLAND_PLANET{
 			"Swamp Cypress",
 			"Willow",
 			"Birch",
@@ -162,7 +181,8 @@ namespace engine::vegetation {
 			"Meadow Grass",
 			"Buttercup",
 			"Fern",
-			"Moss"
+			"Moss",
+			"Tussock Grass"
 		};
 
 		constexpr std::array BIOMES{
