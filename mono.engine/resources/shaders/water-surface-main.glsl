@@ -262,12 +262,29 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade
 	return sky * (open + left * (1.0 - hidden));
 }
 
+#ifdef WATER_ROUND_RIVER
+// The share of the water's light that `Reflected` gives.
+float mirrorShare = 1.0;
+#endif
+
 // What the slopes inside one pixel mirror between them. `spread` is how far those
 // slopes stray, as a standard deviation: a pixel far off holds whole ripples, and
 // they draw a reflection out up and down.
 vec3 Reflected(vec3 from, vec3 mirror, float distance, float spread, vec3 toSun, float shade, out vec4 seen) {
 	vec3 total = vec3(0.0);
 	seen = vec4(0.0);
+#ifdef WATER_ROUND_RIVER
+	// Seen from above it mirrors little, and one ray does.
+	float second = 0.5 * smoothstep(0.05, 0.1, mirrorShare);
+	for (int index = 0; index < (second > 0.0 ? 2 : 1); index++) {
+		vec3 ray = normalize(mirror + mirrorsUp * ((index == 0 ? -1.6 : 1.6) * 2.0 * second * spread));
+		vec4 met = vec4(0.0);
+		float weight = index == 0 ? 1.0 - second : second;
+		total += ReflectedAlong(from, ray, distance, toSun, shade, met) * weight;
+		seen += met * weight;
+	}
+	return total;
+#else
 #ifdef WATER_ROUND
 	// A sea fills more of the picture than a pond, and its waves blur what it mirrors.
 	const int RAYS = 2;
@@ -286,6 +303,7 @@ vec3 Reflected(vec3 from, vec3 mirror, float distance, float spread, vec3 toSun,
 	}
 	seen *= 1.0 / float(RAYS);
 	return total * (1.0 / float(RAYS));
+#endif
 }
 
 // Metres of water straight up from a place on the bed that is seen through this pixel.
@@ -619,12 +637,21 @@ void main() {
 		thickness = mix(thickness, min(thickness, sheet.Thickness), sheet.Share);
 		below *= 1.0 - sheet.Share;
 		float scattered = 1.0 - exp(-body.Row.Colour.a * thickness);
+#ifdef WATER_ROUND_RIVER
+		// Sight does not get so far into brown water that the light there is another.
+		if (!hidden && body.Row.Colour.a < 1.5)
+#else
 		if (!hidden && !face)
+#endif
 			within = WaterWithin(WaterSunlightWithin(inWorld, eye, toSun, thickness, gl_FragCoord.xy), toSun);
 		vec3 sky = vec3(0.0);
 		float left = (1.0 - scattered) * (1.0 - fresnel);
 		if (open && past) sky = SkyBehind(seen, -eye) * changes * WaterPassed(thickness, below, toSun, vec3(0.0), vec3(1.0)) * left;
+#ifdef WATER_ROUND_RIVER
+		if (!open && left > 0.004) {
+#else
 		if (!open) {
+#endif
 			vec3 shown_ = QuietAt(seen) * changes;
 			vec3 sun = SunShareOf(seen, shown_, bed, facing, WaterSunlight(bed, toSun), toSun);
 			clear = WaterPassed(thickness, below, toSun, sun, vec3(1.0)) * left;
@@ -639,6 +666,9 @@ void main() {
 			mirrored = vec4(0.0);
 			sky += SkyMirrored(vec3(mirror.x, max(abs(mirror.y), 0.004), mirror.z), toSun, shade) * fresnel;
 		} else {
+#ifdef WATER_ROUND_RIVER
+			mirrorShare = fresnel;
+#endif
 			sky += Reflected(inWorld, mirror, WaterAway(distance_), spread, toSun, shade, mirrored) * fresnel;
 		}
 		colour = within * scattered * (1.0 - fresnel) + sky;
