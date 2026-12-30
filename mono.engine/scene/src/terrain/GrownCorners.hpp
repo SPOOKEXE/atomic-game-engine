@@ -10,6 +10,7 @@
 //
 // @tier L7 · shared
 
+#include <engine/scene/planets/PlanetGround.hpp>
 #include <engine/scene/terrain/TerrainSurface.hpp>
 #include <engine/scene/terrain/TerrainVolume.hpp>
 
@@ -20,6 +21,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
+#include <utility>
 
 namespace engine::scene::detail {
 	// The corners of one brick that somebody asked for. Any thread may read and write it: who
@@ -48,6 +51,44 @@ namespace engine::scene::detail {
 	// @threadsafe
 	std::shared_ptr<GrownBrick>
 	GrownBrickOf(uint64_t ground, float voxelSize, const TerrainBrickKey &key, bool make);
+
+	// The heights of one body at 8 by 8 points of a lattice, which is laid on a side of a cube
+	// round its middle and seen from there.
+	class GrownHeights {
+	  public:
+		static constexpr int32_t SIDE = 8;
+		struct Place {
+			std::shared_ptr<const PlanetGround> Land;
+			// The axis the side is across, and which way.
+			size_t Axis = 1;
+			double Sign = 1.0;
+			// Points in a length of one, where the side is one from the middle.
+			double Steps = 1.0;
+			// Counted in these from the middle of the side.
+			std::array<int32_t, 2> At{};
+		};
+		explicit GrownHeights(Place of) : Of(std::move(of)) {}
+
+		// Metres over the radius, row by row. Who asks first works them out and the others wait.
+		//
+		// @threadsafe
+		const std::array<double, size_t(SIDE) * SIDE> &All();
+		// Whether nobody has to.
+		bool Has() const {
+			return Filled.load(std::memory_order_acquire);
+		}
+
+	  private:
+		Place Of;
+		std::once_flag Once;
+		std::atomic<bool> Filled = false;
+		std::array<double, size_t(SIDE) * SIDE> Heights;
+	};
+
+	// @param body Which of the ground's.
+	// @threadsafe
+	std::shared_ptr<GrownHeights>
+	GrownHeightsOf(uint64_t ground, float voxelSize, const GrownHeights::Place &place, size_t body);
 
 	// On which side of the ground the corners of a chunk of the finest level are, both ends
 	// included.

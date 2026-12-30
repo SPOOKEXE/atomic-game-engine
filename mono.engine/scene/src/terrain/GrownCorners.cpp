@@ -80,6 +80,11 @@ namespace engine::scene::detail {
 			static GrownTable<GrownBrick> table(2048);
 			return table;
 		}
+		// 10 MiB: a square kilometre of a voxel to the metre.
+		GrownTable<GrownHeights> &Lattices() {
+			static GrownTable<GrownHeights> table(16'384);
+			return table;
+		}
 		// 5 MiB.
 		GrownTable<const GrownSides> &Sides() {
 			static GrownTable<const GrownSides> table(1024);
@@ -98,6 +103,35 @@ namespace engine::scene::detail {
 		auto held = Bricks().Get(place);
 		if (held != nullptr || !make) return held;
 		return Bricks().Put(place, std::make_shared<GrownBrick>());
+	}
+
+	const std::array<double, size_t(GrownHeights::SIDE) * GrownHeights::SIDE> &GrownHeights::All() {
+		std::call_once(Once, [this] {
+			const size_t across = (Of.Axis + 1) % 3, along = (Of.Axis + 2) % 3;
+			for (int32_t row = 0; row < SIDE; ++row)
+				for (int32_t column = 0; column < SIDE; ++column) {
+					PlanetPlace way{};
+					way[Of.Axis] = Of.Sign;
+					way[across] = (double(Of.At[0]) * SIDE + column) / Of.Steps;
+					way[along] = (double(Of.At[1]) * SIDE + row) / Of.Steps;
+					const double length = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+					Heights[size_t(row) * SIDE + size_t(column)] =
+						Of.Land->HeightAt({way[0] / length, way[1] / length, way[2] / length});
+				}
+			Filled.store(true, std::memory_order_release);
+		});
+		return Heights;
+	}
+
+	std::shared_ptr<GrownHeights>
+	GrownHeightsOf(uint64_t ground, float voxelSize, const GrownHeights::Place &place, size_t body) {
+		const GrownKey key{
+			ground,
+			{place.At[0], place.At[1], int32_t(body * 6 + place.Axis * 2 + (place.Sign < 0.0 ? 1 : 0))},
+			std::bit_cast<uint32_t>(voxelSize)
+		};
+		auto held = Lattices().Get(key);
+		return held != nullptr ? held : Lattices().Put(key, std::make_shared<GrownHeights>(place));
 	}
 
 	std::shared_ptr<const GrownSides>

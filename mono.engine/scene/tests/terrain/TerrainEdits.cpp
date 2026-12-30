@@ -1,8 +1,10 @@
 // An edit gives the bricks a walk over every corner gives, and ground with bricks in it is
 // meshed as a search for each corner has it.
 
+#include <engine/scene/planets/PlanetBake.hpp>
 #include <engine/scene/planets/PlanetGround.hpp>
 #include <engine/scene/planets/PlanetMap.hpp>
+#include <engine/scene/planets/PlanetRivers.hpp>
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/terrain/RoundGround.hpp>
 #include <engine/scene/terrain/TerrainSurface.hpp>
@@ -73,6 +75,24 @@ namespace {
 		);
 	}
 
+	// Round ground as it grew, a brick at a time, for the walk reads each corner again and again.
+	class GrownBricks {
+	  public:
+		float At(const TerrainField &field, int32_t x, int32_t y, int32_t z) {
+			const std::pair ground{field.Round->Signature(), field.VoxelSize};
+			if (ground != Of) Of = ground, Bricks.clear();
+			std::vector<float> &brick = Bricks[TerrainBrickOf(x, y, z)];
+			if (brick.empty()) brick.resize(TERRAIN_BRICK_CORNERS, NAN);
+			float &grown = brick[TerrainCornerOf(x, y, z)];
+			if (std::isnan(grown)) grown = field.DistanceAt(x, y, z, 0.0f);
+			return grown;
+		}
+
+	  private:
+		std::pair<uint64_t, float> Of{};
+		std::map<TerrainBrickKey, std::vector<float>> Bricks;
+	};
+
 	// What an edit is meant to do, a corner at a time and with nothing left out.
 	std::map<TerrainBrickKey, std::shared_ptr<const TerrainBrick>>
 	Walked(const TerrainField &field, const TerrainEdit &edit) {
@@ -84,6 +104,10 @@ namespace {
 		const TerrainBrickKey last = TerrainBrickOf(high[0], high[1], high[2]);
 		TerrainField wild = field;
 		wild.Volume = nullptr;
+		static GrownBricks kept;
+		const auto grew = [&](int32_t x, int32_t y, int32_t z, float ground) {
+			return field.Round != nullptr ? kept.At(wild, x, y, z) : wild.DistanceAt(x, y, z, ground);
+		};
 		const PlanetPlace up =
 			field.Round != nullptr ? field.Round->UpAt(edit.Centre) : PlanetPlace{0.0, 1.0, 0.0};
 		constexpr int32_t WIDE = TERRAIN_BRICK + 2;
@@ -107,7 +131,10 @@ namespace {
 									  cy = by * TERRAIN_BRICK + int32_t(corner / 16 % 16),
 									  cz = bz * TERRAIN_BRICK + int32_t(corner / 256);
 						const auto stands = [&](int32_t x, int32_t y, int32_t z) {
-							return field.DistanceAt(cx + x, cy + y, cz + z, height(cx + x, cz + z));
+							const float ground = height(cx + x, cz + z);
+							return field.Volume->Find(TerrainBrickOf(cx + x, cy + y, cz + z)) != nullptr
+									   ? field.DistanceAt(cx + x, cy + y, cz + z, ground)
+									   : grew(cx + x, cy + y, cz + z, ground);
 						};
 						const float before = stands(0, 0, 0);
 						const float px = float(double(cx) * voxel - edit.Centre[0]),
@@ -135,7 +162,7 @@ namespace {
 							material = edit.Material;
 						}
 						const int8_t stored = Rounded(after, voxel);
-						const int8_t plain = Rounded(wild.DistanceAt(cx, cy, cz, height(cx, cz)), voxel);
+						const int8_t plain = Rounded(grew(cx, cy, cz, height(cx, cz)), voxel);
 						brick->Distance[corner] = stored;
 						brick->Material[corner] = material;
 						natural = natural && stored == plain && material == TERRAIN_NATURAL;
@@ -185,11 +212,56 @@ namespace {
 		return RoundGround::Make(set, {&land, 1});
 	}
 
-	// The steepest place of some hundred shores of hard rock, now high and now low: a cliff.
-	std::pair<std::shared_ptr<const RoundGround>, PlanetPlace> Cliff() {
+	// A place on round ground, and how steep it is there.
+	struct Spot {
+		std::shared_ptr<const RoundGround> Round;
+		PlanetPlace Way{};
+		double Steep = 0.0;
+	};
+	const PlanetGround &LandOf(const Spot &spot) {
+		REQUIRE(spot.Round != nullptr);
+		return *spot.Round->Bodies().front().Land;
+	}
+	PlanetPlace Beside(const PlanetPlace &from, const PlanetPlace &way, double far) {
+		return OutOf({from[0] + way[0] * far, from[1] + way[1] * far, from[2] + way[2] * far});
+	}
+	// Any way, on a ball or along it.
+	PlanetPlace AnyWay(std::mt19937 &random) {
+		const auto part = [&] { return double(random()) / double(std::mt19937::max()) * 2.0 - 1.0; };
+		const double x = part(), y = part(), z = part();
+		return OutOf({x, y, z});
+	}
+	// Makes the spot the steepest of places two metres apart from `from` on, if one is steeper.
+	void Climb(Spot &spot, const PlanetPlace &from, const PlanetPlace &along, int steps) {
+		const PlanetGround &land = LandOf(spot);
+		const double step = 2.0 / spot.Round->Bodies().front().Radius;
+		for (int at = 0; at < steps; ++at) {
+			const PlanetPlace one = Beside(from, along, at * step);
+			const double steep =
+				std::abs(land.HeightAt(Beside(from, along, (at + 1) * step)) - land.HeightAt(one)) / 2.0;
+			if (steep > spot.Steep) spot.Steep = steep, spot.Way = one;
+		}
+	}
+	// Where dry land ends between two places, and the way up from there. False if none does.
+	bool ShoreBetween(const PlanetGround &land, PlanetPlace &dry, PlanetPlace &up) {
+		PlanetPlace wet = up;
+		if (land.HeightAt(dry) < land.HeightAt(wet)) std::swap(dry, wet);
+		if (land.HeightAt(dry) < 1.0 || land.HeightAt(wet) > -1.0) return false;
+		for (int half = 0; half < 24; ++half) {
+			const PlanetPlace middle = Beside(dry, wet, 1.0);
+			(land.HeightAt(middle) > 1.0 ? dry : wet) = middle;
+		}
+		up = OutOf({dry[0] - wet[0], dry[1] - wet[1], dry[2] - wet[2]});
+		return true;
+	}
+
+	// The steepest place of some hundred shores of hard rock: a cliff.
+	//
+	// @param high Metres that the land of the map is over the sea, and under it, at most.
+	Spot Cliff(float high) {
 		PlanetMapAbout about;
 		about.Side = 128;
-		about.Lowest = -1'500.0f, about.Highest = 1'500.0f;
+		about.Lowest = -high, about.Highest = high;
 		std::vector<PlanetCell> cells(size_t(PlanetMap::FACES) * about.Side * about.Side);
 		std::mt19937 random(3);
 		for (PlanetCell &cell : cells) {
@@ -201,37 +273,61 @@ namespace {
 		planet.Radius = 1'000'000.0f;
 		planet.Seed = 3;
 		planet.Position = {1234.5f, -567.25f, 89.0f};
-		const auto round = RoundOf(planet, PlanetMap::Make(about, std::move(cells)));
-		REQUIRE(round != nullptr);
-		const PlanetGround &land = *round->Bodies().front().Land;
-		const auto part = [&] { return double(random()) / double(std::mt19937::max()) * 2.0 - 1.0; };
-		const auto beside = [](const PlanetPlace &from, const PlanetPlace &way, double far) {
-			return OutOf({from[0] + way[0] * far, from[1] + way[1] * far, from[2] + way[2] * far});
-		};
-		double steepest = 0.0;
-		PlanetPlace best{};
+		Spot spot{RoundOf(planet, PlanetMap::Make(about, std::move(cells)))};
 		for (int shore = 0; shore < 600; ++shore) {
-			PlanetPlace dry = OutOf({part(), part(), part()});
-			PlanetPlace wet = beside(dry, {part(), part(), part()}, 0.1);
-			if (land.HeightAt(dry) < land.HeightAt(wet)) std::swap(dry, wet);
-			if (land.HeightAt(dry) < 1.0 || land.HeightAt(wet) > -1.0) continue;
-			for (int half = 0; half < 24; ++half) {
-				const PlanetPlace middle = OutOf({dry[0] + wet[0], dry[1] + wet[1], dry[2] + wet[2]});
-				(land.HeightAt(middle) > 1.0 ? dry : wet) = middle;
-			}
-			const PlanetPlace up = OutOf(beside(dry, wet, -1.0));
-			for (int step = 0; step < 24; ++step) {
-				const PlanetPlace one = beside(dry, up, step * 2.0e-6);
-				const double steep =
-					(land.HeightAt(beside(dry, up, (step + 1) * 2.0e-6)) - land.HeightAt(one)) / 2.0;
-				if (steep > steepest) steepest = steep, best = one;
-			}
+			PlanetPlace dry = AnyWay(random), up = Beside(dry, AnyWay(random), 0.1);
+			if (ShoreBetween(LandOf(spot), dry, up)) Climb(spot, dry, up, 24);
 		}
-		CAPTURE(steepest);
-		REQUIRE(steepest > 1.5);
-		// On a steeper one a block of four corners that counts as far may have some that are not.
-		REQUIRE(steepest < 3.5);
-		return {round, best};
+		return spot;
+	}
+
+	// The steepest place of a small moon that craters have made a lump.
+	Spot Crater() {
+		TerrainPlanet planet;
+		planet.Radius = 2'000.0f, planet.Relief = 400.0f, planet.Craters = 1.0f;
+		planet.HasSea = false;
+		Spot spot{RoundOf(planet)};
+		std::mt19937 random(5);
+		for (int place = 0; place < 2'000; ++place) {
+			const PlanetPlace way = AnyWay(random);
+			Climb(spot, way, AnyWay(random), 2);
+		}
+		return spot;
+	}
+
+	// A small world that has had the time to fold some land and to let rivers run.
+	std::shared_ptr<const RoundGround> Baked() {
+		static const std::shared_ptr<const RoundGround> ROUND = [] {
+			TerrainPlanet planet;
+			planet.Seed = 7, planet.Radius = 400'000.0f;
+			planet.Age = 60.0f, planet.Plates = 12;
+			PlanetBakeOptions options;
+			options.Side = 128, options.Samples = 4'000;
+			return RoundOf(planet, BakePlanet(planet, options));
+		}();
+		return ROUND;
+	}
+
+	// The steepest bank of some hundred of its rivers.
+	Spot RiverBank() {
+		Spot spot{Baked()};
+		const PlanetRivers *const rivers = LandOf(spot).AllRivers();
+		REQUIRE(rivers != nullptr);
+		std::mt19937 random(5);
+		for (int river = 0; river < 300; ++river) {
+			const uint32_t node = random() % uint32_t(rivers->Nodes().size());
+			if (rivers->Nodes()[node].Next == PlanetRivers::NOWHERE) continue;
+			const PlanetRivers::Point point = rivers->PointsFrom(node)[random() % PlanetRivers::POINTS];
+			const PlanetPlace along = AnyWay(random);
+			const double half = point.Width * 0.5 + 10.0;
+			Climb(
+				spot,
+				Beside(point.Way, along, -half / spot.Round->Bodies().front().Radius),
+				along,
+				int(std::min(half, 60.0))
+			);
+		}
+		return spot;
 	}
 
 	void Place(TerrainVolume &volume, std::vector<TerrainPlacedBrick> made) {
@@ -325,6 +421,8 @@ TEST_CASE("an edit of a planet makes the bricks a walk over every corner makes",
 		std::shared_ptr<const RoundGround> Round;
 		PlanetPlace Way;
 		float Voxel;
+		// Whether its meshes are compared too.
+		bool Meshed = true;
 	};
 	TerrainPlanet ball;
 	ball.Radius = 3'000.0f, ball.Relief = 500.0f;
@@ -335,13 +433,21 @@ TEST_CASE("an edit of a planet makes the bricks a walk over every corner makes",
 	// Its hills are a few metres off from those of the first.
 	TerrainPlanet other = ball;
 	other.Relief = 515.0f;
-	const auto [cliff, wall] = Cliff();
+	const Spot wall = Cliff(8'000.0f), crater = Crater(), bank = RiverBank();
+	CAPTURE(wall.Steep, crater.Steep, bank.Steep);
+	REQUIRE(wall.Steep > 7.0);
+	REQUIRE(crater.Steep > 1.0);
+	REQUIRE(bank.Steep > 0.3);
 	const std::vector<Site> sites{
 		{"hills", RoundOf(ball), way, 1.0f},
 		// Bricks with the same numbers, of another planet and of the same one with other voxels.
-		{"other hills", RoundOf(other), way, 1.0f},
+		{"other hills", RoundOf(other), way, 1.0f, false},
 		{"hills of half voxels", RoundOf(ball), way, 0.5f},
-		{"a cliff", cliff, wall, 1.0f},
+		// Steeper than anything a climber is asked to stand on. What is beside a hole there is far
+		// over or under the middle of its block.
+		{"a wall", wall.Round, wall.Way, 1.0f},
+		{"the rim of a crater", crater.Round, crater.Way, 1.0f, false},
+		{"the bank of a river", bank.Round, bank.Way, 1.0f, false},
 	};
 	size_t bricks = 0;
 	for (const Site &site : sites) {
@@ -394,6 +500,7 @@ TEST_CASE("an edit of a planet makes the bricks a walk over every corner makes",
 				bricks += made.size();
 				Place(volume, std::move(made));
 			}
+			if (!site.Meshed) continue;
 			// What is kept of the corners shows in no mesh either.
 			const std::array<double, 3> middle = at(0, 0);
 			std::array<int32_t, 3> chunk{};

@@ -320,9 +320,11 @@ The guide is [SMOOTH_TERRAIN.md](../../docs/engine/SMOOTH_TERRAIN.md).
   mountains. `GrownCorners.hpp` keeps those near the surface for the whole process, by
   `RoundGround::Signature`, so whatever a height hangs on belongs into that. It may change what an
   answer costs and never the answer.
-- An edit of round ground skips the blocks of corners whose stored bytes it cannot change. A new kind
-  of edit, or one that joins wider than its `Blend`, has to be ruled out in `AsksSides` first.
-  `tests/terrain/TerrainEdits.cpp` compares with a walk over every corner.
+- An edit of round ground reads a corner's height only where the stored byte or material hangs on it.
+  `GroundBounds` says between which heights the ground lies, and `EditCorner` is worked out at both
+  ends. So a new kind of edit must never give less where there was more before, and it adds up in
+  `summed` what its result was rounded from. `tests/terrain/TerrainEdits.cpp` compares with a walk
+  over every corner. Ground with features narrower than a metre needs a finer lattice than `Apart`.
 - `GroundSquares::PutOff` hangs on what the last call left over, never on whether a worker is done, or
   a hole opens in other ticks on a slower machine.
 - A changed shape changes the hashes in `tests/terrain/TerrainIsles.cpp`. Compare
