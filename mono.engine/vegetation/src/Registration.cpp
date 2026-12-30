@@ -57,6 +57,8 @@ namespace engine::vegetation {
 			{&VegetationLayer::CrownShade, 0.0f, 1.0f},
 			{&VegetationLayer::FarDistance, 0.0f, 4096.0f},
 			{&VegetationLayer::TrailSeconds, 0.0f, scene::MAXIMUM_TRAIL_SECONDS},
+			{&VegetationLayer::Invented, 0.0f, 1.0f},
+			{&VegetationLayer::Strangeness, 0.0f, 1.0f},
 		};
 		constexpr core::Color3 VegetationLayer::*LAYER_COLOURS[] = {
 			&VegetationLayer::LushColour,
@@ -279,6 +281,11 @@ namespace engine::vegetation {
 			{"Species",
 			 "Species names separated by commas, grown in place of the biome's. On a planet each "
 			 "biome may have a list: Savanna: Acacia, Sedge; Desert: Agave."},
+			{"Invented",
+			 "How much of a biome's wood is of species that are made up for this world, 0 to 1. They "
+			 "come from the planet's Seed, on flat ground from the layer's."},
+			{"Strangeness",
+			 "How far invented species may be from those of Earth, 0 to 1. At 1 leaves have any colour."},
 			{"Seed", "Picks where plants stand and which individuals grow."},
 			{"Density", "How densely it grows, 0 to 4; 1 is what the species were made for."},
 			{"ViewDistance", "How far from a viewer trees and shrubs are grown, in metres."},
@@ -339,6 +346,8 @@ namespace engine::vegetation {
 			Classes::Property<&VegetationLayer::Mask>(layer, "Mask");
 			Classes::Property<&VegetationLayer::Biome>(layer, "Biome");
 			Classes::Computed(layer, TextProperty<VegetationLayer, &VegetationLayer::Species>("Species"));
+			NumberProperty<&VegetationLayer::Invented>(layer, "Invented");
+			NumberProperty<&VegetationLayer::Strangeness>(layer, "Strangeness");
 			Classes::Property<&VegetationLayer::Seed>(layer, "Seed");
 			NumberProperty<&VegetationLayer::Density>(layer, "Density");
 			NumberProperty<&VegetationLayer::ViewDistance>(layer, "ViewDistance");
@@ -375,7 +384,8 @@ namespace engine::vegetation {
 				for (const std::string_view name : names)
 					(void)Classes::SetPropertiesTag(layer, name, core::Name(group));
 			};
-			tag("Vegetation", {"Mask", "Biome", "Species", "Seed", "Density", "Season"});
+			tag("Vegetation",
+				{"Mask", "Biome", "Species", "Invented", "Strangeness", "Seed", "Density", "Season"});
 			tag("Climate",
 				{"Temperature",
 				 "TemperatureVariation",

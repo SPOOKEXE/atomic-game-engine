@@ -335,6 +335,9 @@ namespace engine::vegetation {
 			static float SpacingFor(const SpeciesRecipe &recipe, float) {
 				return recipe.Spacing;
 			}
+			static uint8_t VariantOf(uint16_t, float drawn) {
+				return IndividualOf(PLANT_VARIANTS, drawn);
+			}
 			static float WeightOf(const Site &site) {
 				return site.Weight;
 			}
@@ -477,6 +480,7 @@ namespace engine::vegetation {
 					scene::PlanetFaceAxesOf(static_cast<uint32_t>(key.Face) % scene::PLANET_FACES);
 				Right = axes.Right;
 				Down = axes.Down;
+				Individuals = IndividualsOf(species, biomes);
 			}
 
 			std::span<const Site> Sites(size_t stratum, const StratumDemand &) const {
@@ -493,6 +497,9 @@ namespace engine::vegetation {
 			}
 			static float WeightOf(const Site &) {
 				return 1.0f;
+			}
+			uint8_t VariantOf(uint16_t index, float drawn) const {
+				return IndividualOf(Individuals[index], drawn);
 			}
 
 			Spot SpotOf(const Site &site) const {
@@ -618,7 +625,7 @@ namespace engine::vegetation {
 			// The share of a species' biomes in which trees stand thinly.
 			float ThinShare(uint16_t index) const {
 				float share = 0.0f;
-				for (uint32_t left = Biomes[index]; left != 0; left &= left - 1) {
+				for (uint32_t left = Biomes[index] & ~NO_BIOME; left != 0; left &= left - 1) {
 					const auto biome = static_cast<size_t>(std::countr_zero(left));
 					if (BiomeWoods()[biome].Stands == WoodStand::Thin) share += Shares[biome];
 				}
@@ -628,7 +635,7 @@ namespace engine::vegetation {
 				uint32_t left = Biomes[index];
 				if (left == 0) return 1.0f;
 				float share = 0.0f;
-				for (; left != 0; left &= left - 1)
+				for (left &= ~NO_BIOME; left != 0; left &= left - 1)
 					share += Shares[static_cast<size_t>(std::countr_zero(left))];
 				return share;
 			}
@@ -650,6 +657,7 @@ namespace engine::vegetation {
 			// One for each species that somebody asked for.
 			std::vector<std::optional<SolidMap>> Patches, Groves;
 			std::span<const SpeciesRecipe> Names;
+			std::vector<uint8_t> Individuals;
 		};
 
 		// The plants of either kind of ground.
@@ -739,7 +747,7 @@ namespace engine::vegetation {
 					if (draw >= OfferFor(paint * chance, rivals) / paint) continue;
 					plant.Species = chosen->first;
 					plant.Health = space.SuitabilityFor(chosen->first, recipe, plant.Climate, plant.Light);
-					plant.Variant = static_cast<uint8_t>(random.Unit() * static_cast<float>(PLANT_VARIANTS));
+					plant.Variant = space.VariantOf(chosen->first, random.Unit());
 					float size = random.Signed();
 					if (recipe.Layer == Stratum::Ground) {
 						plant.Clump = ClumpOf(space.ClumpHere());
@@ -814,6 +822,54 @@ namespace engine::vegetation {
 		PlaceOn(space, species, settings, out, ground, cancelled);
 	}
 
+	std::vector<uint8_t>
+	IndividualsOf(std::span<const SpeciesRecipe> species, std::span<const uint32_t> biomes) {
+		// What the trees of a biome come to together, and the fewest one of them has.
+		constexpr int TREES = 12, FEWEST = 3;
+		// Plants that one looks over have fewer still.
+		constexpr float LOW = 2.0f;
+		constexpr uint8_t SHRUBS = 3, LOW_SHRUBS = 2;
+		// The last is for those without a biome.
+		std::array<int, scene::PLANET_BIOMES + 1> trees{};
+		const auto each = [&](size_t index, auto visit) {
+			if (biomes[index] == 0) visit(trees[scene::PLANET_BIOMES]);
+			for (uint32_t left = biomes[index] & ~NO_BIOME; left != 0; left &= left - 1)
+				visit(trees[static_cast<size_t>(std::countr_zero(left))]);
+		};
+		for (size_t index = 0; index < species.size(); ++index)
+			if (species[index].Layer == Stratum::Canopy) each(index, [](int &count) { ++count; });
+		std::vector<uint8_t> individuals(species.size(), static_cast<uint8_t>(PLANT_VARIANTS));
+		for (size_t index = 0; index < species.size(); ++index) {
+			const SpeciesRecipe &recipe = species[index];
+			if (recipe.Layer == Stratum::Understory)
+				individuals[index] = recipe.Height < LOW ? LOW_SHRUBS : SHRUBS;
+			if (recipe.Layer != Stratum::Canopy) continue;
+			int most = 1;
+			each(index, [&](int count) { most = std::max(most, count); });
+			individuals[index] =
+				static_cast<uint8_t>(std::clamp(TREES / most, FEWEST, static_cast<int>(PLANT_VARIANTS)));
+		}
+		return individuals;
+	}
+
+	uint8_t IndividualOf(uint32_t individuals, float drawn) {
+		// From young to old, and on average as old as all six.
+		constexpr std::array<uint8_t, 2> TWO{1, 4};
+		constexpr std::array<uint8_t, 3> THREE{0, 3, 5};
+		constexpr std::array<uint8_t, 4> FOUR{0, 2, 3, 5};
+		const auto at = static_cast<size_t>(drawn * static_cast<float>(individuals));
+		switch (individuals) {
+		case 2:
+			return TWO[at];
+		case 3:
+			return THREE[at];
+		case 4:
+			return FOUR[at];
+		default:
+			return static_cast<uint8_t>(at);
+		}
+	}
+
 	void PlaceRoundPlants(
 		std::span<const SpeciesRecipe> species,
 		std::span<const uint32_t> biomes,
@@ -829,7 +885,12 @@ namespace engine::vegetation {
 	) {
 		ENGINE_PROFILE("vegetation.place-round");
 		RoundSpace space(
-			species, biomes, settings, soil, key, soil.Gather(key, shift, demands, settings.Seed, ground)
+			species,
+			BiomesOn(biomes, species.size(), static_cast<size_t>(key.Face) / scene::PLANET_FACES),
+			settings,
+			soil,
+			key,
+			soil.Gather(key, shift, demands, settings.Seed, ground)
 		);
 		PlaceOn(space, species, settings, out, ground, cancelled);
 		altitude = space.MeanAltitude();

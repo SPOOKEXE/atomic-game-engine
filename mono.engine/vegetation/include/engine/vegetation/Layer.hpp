@@ -17,6 +17,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -38,6 +39,13 @@ namespace engine::vegetation {
 		core::Name Biome;
 		// Species by name, separated by commas, in place of the biome's.
 		std::string Species;
+		// How much of the biome's wood gives its place to species of its own, 0 to 1, and how far those may
+		// be from what Earth has, 0 to 1. They come from the planet's `Seed`, on flat ground from the
+		// layer's: `InventSpecies`. Only these two numbers are saved and sent.
+		//@{
+		float Invented = 0.0f;
+		float Strangeness = 0.0f;
+		//@}
 		int32_t Seed = 1;
 		// 1 is the density the species were made for; more moves plants closer.
 		float Density = 1.0f;
@@ -147,8 +155,8 @@ namespace engine::vegetation {
 	PlacementSettings PlacementOf(const VegetationLayer &layer);
 
 	// The recipe a name means in this world: a `VegetationSpecies` instance of
-	// that name, over the built-in one. A held recipe that does not parse is
-	// reported once and the built-in one is used.
+	// that name, over the built-in one or one that a layer invents. A held recipe that does not parse is
+	// reported once and the one under it is used.
 	//
 	// @param out     Filled on success.
 	// @param problem Why a held recipe was refused, when not null.
@@ -161,7 +169,7 @@ namespace engine::vegetation {
 	// wins, so two of one name mean the same thing everywhere it is asked.
 	ecs::Entity SpeciesInstance(const ecs::Store &store, std::string_view name);
 
-	// Every species name the world knows: built in, and held by an instance.
+	// Every species name the world knows: built in, held by an instance, and invented by a layer.
 	std::vector<std::string> SpeciesNames(const ecs::Store &store);
 
 	// Stores a recipe in the world under its own name, under `ReplicatedStorage`.
@@ -172,18 +180,32 @@ namespace engine::vegetation {
 	ecs::Entity StoreSpecies(ecs::Store &store, const SpeciesRecipe &recipe, bool playersOwn = false);
 
 	// The recipes a layer grows, in a fixed order, at most
-	// `MAXIMUM_LAYER_SPECIES`. Names that mean nothing are skipped.
+	// `MAXIMUM_LAYER_SPECIES`. Names that mean nothing are skipped. An invented one stands where the one was
+	// whose place it has, so there are as many as the biome has.
 	std::vector<SpeciesRecipe> SpeciesOfLayer(const ecs::Store &store, const VegetationLayer &layer);
 
 	// What `VegetationLayer::Biome` says for every biome of a planet at once.
 	inline constexpr std::string_view EVERY_BIOME = "Planet";
 
+	// Stands in `PlanetSpecies::Biomes` for a species that is not on that planet.
+	inline constexpr uint32_t NO_BIOME = uint32_t{1} << 31;
+	// The row of a planet in `PlanetSpecies::Biomes`, of so many species.
+	inline std::span<const uint32_t> BiomesOn(std::span<const uint32_t> rows, size_t species, size_t planet) {
+		return rows.size() <= species ? rows : rows.subspan(planet * species, species);
+	}
+
 	// The recipes a layer grows on round ground.
 	struct PlanetSpecies {
 		std::vector<SpeciesRecipe> Recipes;
 		// For each, the biomes it belongs to, a bit for each `scene::PlanetBiome`. It grows by its
-		// share of them. One with none grows wherever its own climate is.
+		// share of them. One with none grows wherever its own climate is. With invented species there is
+		// one such row after another for each planet, and else one for them all.
 		std::vector<uint32_t> Biomes;
+
+		// The row of a planet.
+		std::span<const uint32_t> On(size_t planet) const {
+			return BiomesOn(Biomes, Recipes.size(), planet);
+		}
 	};
 	// A layer of one biome grows it only where the planet has it, and one of `EVERY_BIOME` grows all
 	// of them. Then `VegetationLayer::Species` may name the species of some:
@@ -191,7 +213,12 @@ namespace engine::vegetation {
 	//
 	// There is no limit to them, since a place has but a few biomes. `MAXIMUM_LAYER_SPECIES` holds
 	// for each biome.
-	PlanetSpecies PlanetSpeciesOf(const ecs::Store &store, const VegetationLayer &layer);
+	//
+	// @param seeds `TerrainPlanet::Seed` of each planet of the world, in the order of `scene::PlanetsOf`.
+	//              Without them nothing is invented.
+	PlanetSpecies PlanetSpeciesOf(
+		const ecs::Store &store, const VegetationLayer &layer, std::span<const uint32_t> seeds = {}
+	);
 
 	// Splits a layer's comma separated names, trimmed, without repeats: the first
 	// `MAXIMUM_LAYER_SPECIES` of them, which are all it grows.

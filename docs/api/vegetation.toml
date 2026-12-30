@@ -60,6 +60,8 @@ It needs a `Mask` painted on a part, or generated terrain. `Species` or `Biome` 
 
 On a planet, `Biome = "Planet"` grows every biome where the planet has it. The planet then gives the temperature, the moisture and the sea, so those properties of the layer do nothing there.
 
+`Invented` gives a share of each biome's species to new ones, and `Strangeness` says how far those are from Earth's. They come from the planet's `Seed`, on flat ground from the layer's, and are the same on every machine. Listed `Species` stay as they are.
+
 Trunks collide near a viewer. A felled tree vanishes, so use `VegetationService:CreatePlant` to animate a fall.
 """
 guides = ["docs/engine/VEGETATION.md"]

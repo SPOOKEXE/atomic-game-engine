@@ -69,7 +69,7 @@ namespace engine::vegetation {
 				}
 			};
 			if (const std::optional<RoundWorld> round = RoundWorldOf(store, &layer)) {
-				PlanetSpecies held = PlanetSpeciesOf(store, layer);
+				PlanetSpecies held = PlanetSpeciesOf(store, layer, round->Cells.Seeds());
 				species = std::move(held.Recipes);
 				if (species.empty()) return;
 				const auto demands = DemandOf(species, settings.Density, ground);

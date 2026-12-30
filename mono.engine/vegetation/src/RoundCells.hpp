@@ -48,6 +48,8 @@ namespace engine::vegetation {
 		const scene::RoundGround::Body &BodyOf(ChunkKey key) const {
 			return Round->Bodies()[static_cast<size_t>(key.Face) / scene::PLANET_FACES];
 		}
+		// `TerrainPlanet::Seed` of each body, for `PlanetSpeciesOf`.
+		std::vector<uint32_t> Seeds() const;
 		// Chunks on a side of a face.
 		int64_t Side(ChunkKey key) const {
 			return Sides[static_cast<size_t>(key.Face) / scene::PLANET_FACES];

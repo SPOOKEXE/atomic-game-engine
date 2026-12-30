@@ -30,6 +30,13 @@ namespace engine::vegetation {
 		}
 	}
 
+	std::vector<uint32_t> RoundCells::Seeds() const {
+		std::vector<uint32_t> seeds;
+		for (const scene::RoundGround::Body &body : Round->Bodies())
+			seeds.push_back(body.Land->Planet().Seed);
+		return seeds;
+	}
+
 	bool RoundCells::SameAs(const RoundCells &other) const {
 		return std::ranges::equal(
 			Round->Bodies(),

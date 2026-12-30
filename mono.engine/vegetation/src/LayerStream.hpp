@@ -73,8 +73,8 @@ namespace engine::vegetation {
 		std::array<StratumDemand, STRATUM_COUNT> CanopyDemands;
 		// The generated ground, when the layer names no mask.
 		std::optional<GeneratedGround> Ground;
-		// How round ground is cut into squares, or null on flat ground. Then `Biomes` has those of a
-		// planet for each species, as `PlanetSpecies` does.
+		// How round ground is cut into squares, or null on flat ground. Then `Biomes` has what
+		// `PlanetSpecies` does.
 		std::shared_ptr<const RoundCells> Cells;
 		std::vector<uint32_t> Biomes;
 		// Names each individual by what it is grown from, at

@@ -9,17 +9,20 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/vegetation/Biomes.hpp>
 #include <engine/vegetation/Layer.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <spdlog/logger.h>
 #include <spdlog/sinks/ringbuffer_sink.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 TEST_SUITE_ID("engine.vegetation.layer")
 TEST_DEPENDS("engine.vegetation.species")
@@ -65,6 +68,8 @@ TEST_CASE("a layer is saved whole and its settings are bounded", "[vegetation][l
 	layer.Mask = Name("vegetation_layer_test.Grass");
 	layer.Biome = Name("Meadow");
 	layer.Species = "Oak, Daisy";
+	layer.Invented = 0.5f;
+	layer.Strangeness = 0.25f;
 	layer.Seed = -7;
 	layer.Season = 0.5f;
 	layer.Wind = 2.0f;
@@ -134,25 +139,16 @@ TEST_CASE("a layer from elsewhere is held to what its properties take", "[vegeta
 	CHECK(held.Species.empty());
 	// The properties hold to the same numbers.
 	garden.World.Set(garden.Layer, VegetationLayer{});
-	for (const std::string_view name :
-		 {"Density",
-		  "ViewDistance",
-		  "GroundDistance",
-		  "DetailScale",
-		  "Temperature",
-		  "TemperatureVariation",
-		  "Moisture",
-		  "MoistureVariation",
-		  "Fertility",
-		  "FertilityVariation",
-		  "ClimateScale",
-		  "LapseRate",
-		  "WaterLevel",
-		  "Season",
-		  "Wind",
-		  "BendStrength",
-		  "TrailSeconds",
-		  "CrownShade"})
+	for (const std::string_view name : {"Density",		  "ViewDistance",
+										"GroundDistance", "DetailScale",
+										"Temperature",	  "TemperatureVariation",
+										"Moisture",		  "MoistureVariation",
+										"Fertility",	  "FertilityVariation",
+										"ClimateScale",	  "LapseRate",
+										"WaterLevel",	  "Season",
+										"Wind",			  "BendStrength",
+										"TrailSeconds",	  "CrownShade",
+										"Invented",		  "Strangeness"})
 		for (const float value : {-1e9f, 1e9f}) {
 			CAPTURE(name, value);
 			REQUIRE(garden.World.SetProperty(garden.Layer, Name(name), &value, sizeof(value)));
@@ -201,6 +197,60 @@ TEST_CASE("species are looked up over the built-in ones and stored by name", "[v
 	CHECK(FindSpecies(store, "Oak", found, &problem));
 	CHECK_FALSE(problem.empty());
 	CHECK(found == *FindBuiltInSpecies("Oak"));
+}
+
+TEST_CASE("a layer on flat ground gives a part of its biome to species of its seed", "[vegetation][layer]") {
+	Garden garden("vegetation_layer.invented");
+	Store &store = garden.World;
+	VegetationLayer layer;
+	layer.Biome = Name("Temperate Forest");
+	layer.Strangeness = 1.0f;
+	const std::vector<SpeciesRecipe> plain = SpeciesOfLayer(store, layer);
+	const Biome &biome = *FindBiome("Temperate Forest");
+	REQUIRE(plain.size() == biome.Species.size());
+	for (size_t index = 0; index < plain.size(); ++index)
+		CHECK(plain[index] == *FindBuiltInSpecies(biome.Species[index]));
+
+	// Who leaves for half of it has left for all of it as well, and grass and dead wood never leave.
+	std::vector<bool> left(plain.size());
+	for (const float share : {0.5f, 1.0f}) {
+		layer.Invented = share;
+		store.Set(garden.Layer, layer);
+		const std::vector<SpeciesRecipe> half = SpeciesOfLayer(store, layer);
+		REQUIRE(half.size() == plain.size());
+		size_t strangers = 0;
+		for (size_t index = 0; index < plain.size(); ++index) {
+			const SpeciesRecipe &recipe = half[index], &before = plain[index];
+			CHECK(recipe.Layer == before.Layer);
+			if (left[index]) CHECK_FALSE(recipe == before);
+			left[index] = !(recipe == before);
+			if (!left[index]) continue;
+			++strangers;
+			CHECK(recipe.Abundance == before.Abundance);
+			CHECK(before.Form != PlantForm::Grass);
+			CHECK(before.Name != "Dead Tree");
+			// Scripts and the editor find it by the name that `PlantsNear` gives.
+			SpeciesRecipe found;
+			REQUIRE(FindSpecies(store, recipe.Name, found));
+			CHECK(found == recipe);
+		}
+		CHECK(strangers >= (share < 1.0f ? 5 : 12));
+		CHECK(SpeciesNames(store).size() == BuiltInSpecies().size() + strangers);
+	}
+	const std::vector<SpeciesRecipe> own = SpeciesOfLayer(store, layer);
+	++layer.Seed;
+	CHECK_FALSE(SpeciesOfLayer(store, layer) == own);
+	--layer.Seed;
+
+	// One of them that is stored under its name is what grows from then on.
+	const size_t tree = static_cast<size_t>(std::ranges::find(left, true) - left.begin());
+	SpeciesRecipe taller = own[tree];
+	taller.Height *= 1.5f;
+	REQUIRE(StoreSpecies(store, taller) != engine::ecs::NULL_ENTITY);
+	CHECK(SpeciesOfLayer(store, layer)[tree] == taller);
+	// Named species are what was asked for.
+	layer.Species = "Oak, Daisy, No One";
+	CHECK(SpeciesOfLayer(store, layer)[0] == *FindBuiltInSpecies("Oak"));
 }
 
 TEST_CASE("clearings swallow each other and stop at their limit", "[vegetation][layer]") {

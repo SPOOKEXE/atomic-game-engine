@@ -1,4 +1,5 @@
 #include "OwnInstances.hpp"
+#include "Seeds.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/math/Noise.hpp>
@@ -6,19 +7,26 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/planets/PlanetBiomes.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/vegetation/Biomes.hpp>
+#include <engine/vegetation/Invented.hpp>
 #include <engine/vegetation/Layer.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <nlohmann/json.hpp>
+#include <numeric>
+#include <optional>
 
 namespace engine::vegetation {
 
 	namespace {
 		using core::Vector3;
+
+		constexpr uint64_t LEAVERS = 0x4c45415645;
 
 		template <class Visit> void EachSpecies(const ecs::Store &store, Visit visit) {
 			// The walk hands out const rows only.
@@ -31,6 +39,127 @@ namespace engine::vegetation {
 			while (!text.empty() && (text.back() == ' ' || text.back() == '\t'))
 				text.remove_suffix(1);
 			return text;
+		}
+
+		// A recipe with what an instance of its name says over it.
+		//
+		// @param problem Why that was refused, when not null.
+		SpeciesRecipe Held(const ecs::Store &store, SpeciesRecipe recipe, std::string *problem = nullptr) {
+			const ecs::Entity held = SpeciesInstance(store, recipe.Name);
+			if (held == ecs::NULL_ENTITY) return recipe;
+			SpeciesRecipe read = recipe;
+			const std::string wrong = ReadSpecies(store.Get<VegetationSpecies>(held)->Recipe, read);
+			if (!wrong.empty()) {
+				if (problem != nullptr) *problem = wrong;
+				return recipe;
+			}
+			// The instance's name is the species' name, whatever the text says.
+			read.Name = recipe.Name;
+			return read;
+		}
+
+		// `FindSpecies` for all but what a layer invents.
+		bool Known(
+			const ecs::Store &store, std::string_view name, SpeciesRecipe &out, std::string *problem = nullptr
+		) {
+			if (problem != nullptr) problem->clear();
+			const SpeciesRecipe *built = FindBuiltInSpecies(name);
+			if (built == nullptr && SpeciesInstance(store, name) == ecs::NULL_ENTITY) return false;
+			SpeciesRecipe recipe = built != nullptr ? *built : SpeciesRecipe{};
+			recipe.Name = std::string(name);
+			std::string wrong;
+			recipe = Held(store, std::move(recipe), &wrong);
+			if (problem != nullptr) *problem = wrong;
+			if (!wrong.empty() && built == nullptr) return false;
+			out = std::move(recipe);
+			return true;
+		}
+
+		// An invented species, and the place in a list of the one that leaves for it.
+		struct Newcomer {
+			size_t Place = 0;
+			SpeciesRecipe Recipe;
+		};
+		// Whom a biome loses to species of its own. Which ones is drawn by lot for each stratum, and one
+		// that has left stays away the more are invented. A newcomer is of the same stratum and as common.
+		// Grass and moss stay, being the colour of the ground, and so does dead wood.
+		//
+		// @param grown Which of `species` are the biome's.
+		std::vector<Newcomer> InventFor(
+			std::span<const SpeciesRecipe> species,
+			std::span<const size_t> grown,
+			std::string_view biome,
+			uint64_t seed,
+			const VegetationLayer &layer
+		) {
+			struct Lot {
+				uint64_t Drawn;
+				size_t Place;
+			};
+			std::array<std::vector<Lot>, STRATUM_COUNT> lots;
+			std::array<float, STRATUM_COUNT> closest;
+			closest.fill(std::numeric_limits<float>::max());
+			for (const SpeciesRecipe &recipe : species) {
+				float &spacing = closest[static_cast<size_t>(recipe.Layer)];
+				spacing = std::min(spacing, recipe.Spacing);
+			}
+			const uint64_t draw = Combine(Combine(seed, LEAVERS), HashText(biome));
+			for (const size_t place : grown) {
+				const SpeciesRecipe &recipe = species[place];
+				const PlantForm form = recipe.Form;
+				const bool stays = form == PlantForm::Grass || form == PlantForm::Moss ||
+								   form == PlantForm::Log || form == PlantForm::Litter ||
+								   (form == PlantForm::Tree && recipe.LeafCount <= 0.0f);
+				if (!stays)
+					lots[static_cast<size_t>(recipe.Layer)].push_back(
+						{Combine(draw, HashText(recipe.Name)), place}
+					);
+			}
+			size_t wanted = 0;
+			for (std::vector<Lot> &lot : lots) {
+				std::ranges::sort(lot, {}, &Lot::Drawn);
+				size_t leave = 0;
+				while (leave < lot.size() &&
+					   static_cast<float>(leave) + 0.5f < layer.Invented * static_cast<float>(lot.size()))
+					++leave;
+				lot.resize(leave);
+				wanted += leave;
+			}
+			std::vector<Newcomer> comers;
+			std::array<size_t, STRATUM_COUNT> taken{};
+			// A stand has all strata, so this ends long before.
+			constexpr uint32_t MOST = 256;
+			for (uint32_t number = 0; comers.size() < wanted && number < MOST; ++number) {
+				std::optional<SpeciesRecipe> made = InventSpecies(seed, biome, number, layer.Strangeness);
+				if (!made) break;
+				const auto stratum = static_cast<size_t>(made->Layer);
+				if (taken[stratum] == lots[stratum].size()) continue;
+				const size_t place = lots[stratum][taken[stratum]++].Place;
+				made->Abundance = species[place].Abundance;
+				// Sites are as far apart as the closest species of all planets asks. No newcomer may move
+				// those of a planet it is not on.
+				made->Spacing = std::max(made->Spacing, closest[stratum]);
+				comers.push_back({place, std::move(*made)});
+			}
+			return comers;
+		}
+
+		// Calls `visit` with the recipe of every species that a layer of the world invents.
+		template <class Visit> void EachInvented(const ecs::Store &store, Visit visit) {
+			std::vector<uint32_t> seeds;
+			const scene::PlanetSet planets = scene::PlanetsOf(store);
+			for (const scene::PlanetSet::Body &body : planets.All())
+				seeds.push_back(body.Planet.Seed);
+			// The walk hands out const rows only.
+			const_cast<ecs::Store &>(store).Each<const VegetationLayer>([&](ecs::Entity,
+																			const VegetationLayer &layer) {
+				if (!(layer.Invented > 0.0f)) return;
+				const bool round = !seeds.empty() && !layer.Mask.IsValid();
+				std::vector<SpeciesRecipe> species =
+					round ? PlanetSpeciesOf(store, layer, seeds).Recipes : SpeciesOfLayer(store, layer);
+				for (SpeciesRecipe &recipe : species)
+					if (FindBuiltInSpecies(recipe.Name) == nullptr) visit(recipe);
+			});
 		}
 
 		bool Usable(const VegetationClearing &clearing) {
@@ -74,25 +203,15 @@ namespace engine::vegetation {
 
 	bool
 	FindSpecies(const ecs::Store &store, std::string_view name, SpeciesRecipe &out, std::string *problem) {
-		if (problem != nullptr) problem->clear();
-		const SpeciesRecipe *built = FindBuiltInSpecies(name);
-		const ecs::Entity held = SpeciesInstance(store, name);
-		if (held == ecs::NULL_ENTITY) {
-			if (built == nullptr) return false;
-			out = *built;
-			return true;
-		}
-		SpeciesRecipe recipe = built != nullptr ? *built : SpeciesRecipe{};
-		const std::string wrong = ReadSpecies(store.Get<VegetationSpecies>(held)->Recipe, recipe);
-		if (!wrong.empty()) {
-			if (problem != nullptr) *problem = wrong;
-			if (built == nullptr) return false;
-			recipe = *built;
-		}
-		// The instance's name is the species' name, whatever the text says.
-		recipe.Name = std::string(name);
-		out = std::move(recipe);
-		return true;
+		if (Known(store, name, out, problem)) return true;
+		bool found = false;
+		EachInvented(store, [&](SpeciesRecipe &recipe) {
+			if (!found && recipe.Name == name) {
+				out = std::move(recipe);
+				found = true;
+			}
+		});
+		return found;
 	}
 
 	std::vector<std::string> SpeciesNames(const ecs::Store &store) {
@@ -103,6 +222,7 @@ namespace engine::vegetation {
 			const std::string_view name = store.InstanceNameOf(entity).Text();
 			if (IsSpeciesName(name)) names.emplace_back(name);
 		});
+		EachInvented(store, [&](SpeciesRecipe &recipe) { names.push_back(std::move(recipe.Name)); });
 		std::ranges::sort(names);
 		names.erase(std::unique(names.begin(), names.end()), names.end());
 		return names;
@@ -140,22 +260,31 @@ namespace engine::vegetation {
 
 	std::vector<SpeciesRecipe> SpeciesOfLayer(const ecs::Store &store, const VegetationLayer &layer) {
 		std::vector<std::string> names = SplitSpecies(layer.Species);
+		const Biome *biome = nullptr;
 		if (names.empty()) {
-			const Biome *biome = FindBiome(layer.Biome.IsValid() ? layer.Biome.Text() : "Temperate Forest");
+			biome = FindBiome(layer.Biome.IsValid() ? layer.Biome.Text() : "Temperate Forest");
 			if (biome != nullptr) names.assign(biome->Species.begin(), biome->Species.end());
 		}
 		std::vector<SpeciesRecipe> species;
 		species.reserve(names.size());
 		for (const std::string &name : names) {
 			SpeciesRecipe recipe;
-			if (FindSpecies(store, name, recipe)) species.push_back(std::move(recipe));
+			if (Known(store, name, recipe)) species.push_back(std::move(recipe));
 		}
+		if (biome == nullptr || !(layer.Invented > 0.0f)) return species;
+		std::vector<size_t> all(species.size());
+		std::iota(all.begin(), all.end(), size_t{0});
+		for (Newcomer &comer : InventFor(species, all, biome->Name, static_cast<uint32_t>(layer.Seed), layer))
+			species[comer.Place] = Held(store, std::move(comer.Recipe));
 		return species;
 	}
 
-	PlanetSpecies PlanetSpeciesOf(const ecs::Store &store, const VegetationLayer &layer) {
+	PlanetSpecies
+	PlanetSpeciesOf(const ecs::Store &store, const VegetationLayer &layer, std::span<const uint32_t> seeds) {
 		// By biome, and in the end those of a plain list, which belong to none.
 		std::array<std::vector<std::string>, scene::PLANET_BIOMES + 1> names;
+		// Biomes whose list is the built-in one. Whoever names species wants those.
+		uint32_t builtIn = 0;
 		const std::string_view called = layer.Biome.IsValid() ? layer.Biome.Text() : "Temperate Forest";
 		const bool every = called == EVERY_BIOME;
 		const std::string_view given = Trim(layer.Species);
@@ -163,7 +292,9 @@ namespace engine::vegetation {
 			for (size_t index = 0; index < scene::PLANET_BIOMES; ++index) {
 				const std::string_view name = scene::PlanetBiomeTable()[index].Name;
 				const Biome *biome = every || name == called ? FindBiome(name) : nullptr;
-				if (biome != nullptr) names[index].assign(biome->Planet.begin(), biome->Planet.end());
+				if (biome == nullptr) continue;
+				names[index].assign(biome->Planet.begin(), biome->Planet.end());
+				builtIn |= uint32_t{1} << index;
 			}
 		std::string_view text = given;
 		while (!text.empty()) {
@@ -175,23 +306,69 @@ namespace engine::vegetation {
 									 ? scene::PLANET_BIOMES
 									 : scene::FindPlanetBiome(Trim(part.substr(0, colon)));
 			names[biome] = SplitSpecies(biome == scene::PLANET_BIOMES ? part : part.substr(colon + 1));
+			builtIn &= ~(uint32_t{1} << biome);
 		}
 		PlanetSpecies species;
-		std::map<std::string, size_t> known;
+		std::map<std::string, size_t, std::less<>> known;
+		std::array<std::vector<size_t>, scene::PLANET_BIOMES> grown;
 		for (size_t index = 0; index < names.size(); ++index)
 			for (const std::string &name : names[index]) {
 				const auto [held, fresh] = known.try_emplace(name, species.Recipes.size());
 				if (fresh) {
 					SpeciesRecipe recipe;
-					if (!FindSpecies(store, name, recipe)) {
+					if (!Known(store, name, recipe)) {
 						known.erase(held);
 						continue;
 					}
 					species.Recipes.push_back(std::move(recipe));
 					species.Biomes.push_back(0);
 				}
-				if (index < scene::PLANET_BIOMES) species.Biomes[held->second] |= uint32_t{1} << index;
+				if (index >= scene::PLANET_BIOMES) continue;
+				species.Biomes[held->second] |= uint32_t{1} << index;
+				grown[index].push_back(held->second);
 			}
+		if (builtIn == 0 || seeds.empty() || !(layer.Invented > 0.0f)) return species;
+
+		// The built-in ones come first, on no planet or on all, so what is said of one planet never
+		// hangs on how many others there are.
+		const size_t natives = species.Recipes.size();
+		std::vector<std::vector<uint32_t>> rows(seeds.size(), species.Biomes);
+		for (size_t planet = 0; planet < seeds.size(); ++planet) {
+			const size_t twin = static_cast<size_t>(std::ranges::find(seeds, seeds[planet]) - seeds.begin());
+			if (twin != planet) {
+				rows[planet] = rows[twin];
+				continue;
+			}
+			for (size_t biome = 0; biome < scene::PLANET_BIOMES; ++biome) {
+				if ((builtIn >> biome & 1) == 0) continue;
+				for (Newcomer &comer : InventFor(
+						 species.Recipes,
+						 grown[biome],
+						 scene::PlanetBiomeTable()[biome].Name,
+						 seeds[planet],
+						 layer
+					 )) {
+					uint32_t &left = rows[planet][comer.Place];
+					left &= ~(uint32_t{1} << biome);
+					if (left == 0) left = NO_BIOME;
+					// Two planets may come upon one name.
+					const std::string name = comer.Recipe.Name;
+					for (const char *const further :
+						 {" II", " III", " IV", " V", " VI", " VII", " VIII", " IX"})
+						if (known.contains(comer.Recipe.Name)) comer.Recipe.Name = name + further;
+					known.try_emplace(comer.Recipe.Name, species.Recipes.size());
+					species.Recipes.push_back(Held(store, std::move(comer.Recipe)));
+					rows[planet].resize(species.Recipes.size(), NO_BIOME);
+					rows[planet].back() = uint32_t{1} << biome;
+				}
+			}
+		}
+		if (species.Recipes.size() == natives) return species;
+		species.Biomes.clear();
+		for (std::vector<uint32_t> &row : rows) {
+			row.resize(species.Recipes.size(), NO_BIOME);
+			species.Biomes.insert(species.Biomes.end(), row.begin(), row.end());
+		}
 		return species;
 	}
 

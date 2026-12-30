@@ -117,7 +117,25 @@ Meadow, Savanna, Tropical Shore and Wetland have fewer species on flat ground th
 
 ## Species of its own
 
-A world can have plants no other world has. `InventRecipe` makes one up for a biome:
+A world can have plants no other world has. Two numbers of a layer do it:
+
+```lua
+layer.Biome = "Planet"
+layer.Invented = 0.5 -- half of the species of every biome are the planet's own
+layer.Strangeness = 0.1 -- how far they are from what Earth has
+```
+
+- `Invented` goes from 0, the default, to 1. That share of a biome's trees, shrubs and flowers gives its
+  place to new species, each as common as the one before it, so no biome has more kinds than it had.
+  Grass, moss, dead wood and leaf litter stay.
+- Which ones go and what comes follows from the `Seed` of the `TerrainPlanet`, and on flat ground from the
+  layer's. Two planets of one world have woods of their own, and two of one seed the same.
+- Only the two numbers are saved and sent. Every machine works out the same species from them, trunks and
+  all. `GetPlantsNear` gives their names and `GetRecipe` their recipes.
+- What `Species` lists stays as you wrote it. A `VegetationSpecies` with the name of an invented one
+  changes that one.
+
+`InventRecipe` makes one up for a biome, to change it or to choose it yourself:
 
 ```lua
 local vegetation = game:GetService("VegetationService")
@@ -236,6 +254,9 @@ What differs from flat ground:
   `GetStats(layer).NearestMissing` tells how near the nearest are that came too late.
 - Density is by true area, so a wood is as dense at the corner of a cube face as in its
   middle.
+- A species has fewer individuals, because each has a [far picture](IMPOSTORS.md#what-it-costs) and a view
+  may take in three biomes. The trees of a biome have 12 between them, no species fewer than 3 or more
+  than 6. A shrub has 3, and 2 when it is lower than 2 metres.
 
 ## Walking through it
 
@@ -436,7 +457,7 @@ for a picture.
 - As a tree goes away, it mostly keeps the light of its finest mesh within 5 %. The
   furthest off are willows with the sun in front, whose middle level is 11 % too dark and
   whose impostor is 9 % too dark.
-- A plant is 32 bytes: every species has six individuals, and each plant is one of
+- A plant is 32 bytes: every species has six individuals, [fewer on a planet](#on-a-planet), and each plant is one of
   them, turned, scaled and tinted. The graphics device picks the plants in view and
   the level of each.
 - Trees and shrubs have a far picture for each of their six individuals, and one view has room for

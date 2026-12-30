@@ -448,7 +448,7 @@ namespace engine::vegetation {
 		std::vector<SpeciesRecipe> recipes;
 		if (ground && ground->Smooth && ground->Smooth->Round != nullptr) {
 			next->Cells = std::make_shared<const RoundCells>(ground->Smooth->Round);
-			PlanetSpecies species = PlanetSpeciesOf(store, wanted);
+			PlanetSpecies species = PlanetSpeciesOf(store, wanted, next->Cells->Seeds());
 			recipes = std::move(species.Recipes);
 			next->Biomes = std::move(species.Biomes);
 		} else {

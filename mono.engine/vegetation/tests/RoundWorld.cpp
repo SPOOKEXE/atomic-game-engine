@@ -806,3 +806,146 @@ TEST_CASE("plants of flat worlds stay where they stood before there were planets
 	CHECK(count > 5000);
 	CHECK(hash == 0x88077025d7773e2bull);
 }
+
+// Only two numbers cross the link, so each machine has to come to the same species, whatever other
+// planets there are.
+TEST_CASE("a planet grows trees of its own, the same ones on every machine and others for each seed") {
+	VegetationLayer layer = Ball::Near();
+	scene::TerrainPlanet planet = Ball::Bare();
+	planet.Seed = 4;
+	Ball client(layer, planet), server(layer, planet);
+	const PlanetSpecies plain = PlanetSpeciesOf(client.World, layer);
+	const std::array<uint32_t, 1> four{4};
+	const PlanetSpecies nobody = PlanetSpeciesOf(client.World, layer, four);
+	CHECK(nobody.Recipes == plain.Recipes);
+	CHECK(nobody.Biomes == plain.Biomes);
+
+	layer.Invented = 0.5f;
+	layer.Strangeness = 0.1f;
+	for (Ball *ball : {&client, &server})
+		ball->World.Set(ball->Layer, layer);
+	const PlanetSpecies alone = PlanetSpeciesOf(client.World, layer, four);
+	const std::array<uint32_t, 4> many{9, 4, 4, 11};
+	const PlanetSpecies among = PlanetSpeciesOf(client.World, layer, many);
+	REQUIRE(alone.Biomes.size() == alone.Recipes.size());
+	REQUIRE(among.Biomes.size() == among.Recipes.size() * many.size());
+	const auto grownOn = [](const PlanetSpecies &species, size_t at) {
+		std::vector<std::pair<SpeciesRecipe, uint32_t>> grown;
+		const std::span<const uint32_t> row = species.On(at);
+		for (size_t index = 0; index < row.size(); ++index)
+			if (row[index] != NO_BIOME) grown.emplace_back(species.Recipes[index], row[index]);
+		return grown;
+	};
+	const auto here = grownOn(alone, 0);
+	const auto twin = grownOn(among, 2), other = grownOn(among, 0);
+	// Another planet may have come upon a name first, and nothing else.
+	const auto sameBut = [](const auto &a, const auto &b) {
+		SpeciesRecipe named = b.first;
+		named.Name = a.first.Name;
+		return a.second == b.second && a.first == named && b.first.Name.starts_with(a.first.Name);
+	};
+	CHECK(std::ranges::equal(here, twin, sameBut));
+	CHECK(std::ranges::equal(twin, grownOn(among, 1)));
+	std::set<std::string> names;
+	for (const SpeciesRecipe &recipe : among.Recipes)
+		CHECK(names.insert(recipe.Name).second);
+
+	// As many kinds of each stratum in every biome as before, and half of its trees are new.
+	size_t strangers = 0, shared = 0;
+	for (size_t biome = 0; biome < scene::PLANET_BIOMES; ++biome) {
+		std::array<int, STRATUM_COUNT> before{}, now{};
+		for (size_t index = 0; index < plain.Recipes.size(); ++index)
+			before[size_t(plain.Recipes[index].Layer)] += int(plain.Biomes[index] >> biome & 1);
+		for (const auto &[recipe, biomes] : here)
+			now[size_t(recipe.Layer)] += int(biomes >> biome & 1);
+		CHECK(now == before);
+	}
+	for (const auto &[recipe, biomes] : here) {
+		if (FindBuiltInSpecies(recipe.Name) != nullptr) continue;
+		if (recipe.Layer == Stratum::Canopy) ++strangers;
+		for (const auto &[theirs, where] : other)
+			if (theirs == recipe) ++shared;
+	}
+	CHECK(strangers >= 13);
+	CHECK(shared == 0);
+	// The sites of a planet stay where they are when another comes.
+	for (const bool cover : {false, true}) {
+		const auto a = DemandOf(plain.Recipes, 1.0f, cover), b = DemandOf(among.Recipes, 1.0f, cover);
+		for (size_t stratum = 0; stratum < STRATUM_COUNT; ++stratum)
+			CHECK(a[stratum].Spacing == b[stratum].Spacing);
+	}
+
+	size_t met = 0, solid = 0;
+	for (const PlanetPlace &way :
+		 {PlanetPlace{1.0, 0.0, 0.0}, Unit({0.4, -0.7, 0.2}), Unit({1.0, 1.0, 1.0})}) {
+		INFO("at " << way[0] << ", " << way[1] << ", " << way[2]);
+		client.LookAt(way);
+		client.Settle();
+		server.LookAt(way);
+		server.Settle(VegetationRole::Colliders);
+		const std::map<uint64_t, Ball::Trunk> trunks = client.Trunks(), others = server.Trunks();
+		REQUIRE(trunks.size() > 10);
+		REQUIRE(trunks.size() == others.size());
+		for (const auto &[key, trunk] : trunks) {
+			REQUIRE(others.contains(key));
+			CHECK(trunk.At == others.at(key).At);
+		}
+		const Vector3 eye = client.World.Get<scene::Transform>(client.Eye)->Frame.Position;
+		for (const PlantNear &plant : PlantsNear(client.World, eye, 40.0f, client.Layer, false)) {
+			if (FindBuiltInSpecies(plant.Species) != nullptr) continue;
+			++met;
+			solid += trunks.contains(plant.Plant.Key) ? 1 : 0;
+			SpeciesRecipe found;
+			REQUIRE(FindSpecies(server.World, plant.Species, found));
+		}
+	}
+	CHECK(met > 20);
+	CHECK(solid > 5);
+}
+
+// The renderer has places for 80 far pictures (`MAXIMUM_IMPOSTORS`), one for each individual of a tree or
+// a shrub, and more than half of the land sees two biomes or three.
+TEST_CASE("the far pictures of a biome and its neighbours have room, invented or not") {
+	const Ball ball(Ball::Near());
+	VegetationLayer layer = Ball::Near();
+	layer.Strangeness = 0.1f;
+	const std::array<uint32_t, 2> seeds{4, 21};
+	for (const float invented : {0.0f, 0.5f, 1.0f}) {
+		layer.Invented = invented;
+		const PlanetSpecies all = PlanetSpeciesOf(ball.World, layer, seeds);
+		for (size_t planet = 0; planet < seeds.size(); ++planet) {
+			CAPTURE(invented, planet);
+			const std::span<const uint32_t> row = all.On(planet);
+			const std::vector<uint8_t> individuals = IndividualsOf(all.Recipes, row);
+			REQUIRE(individuals.size() == all.Recipes.size());
+			for (size_t biome = 0; biome < scene::PLANET_BIOMES; ++biome) {
+				int looks = 0;
+				for (size_t index = 0; index < row.size(); ++index)
+					if (row[index] != NO_BIOME && (row[index] >> biome & 1) != 0 &&
+						all.Recipes[index].Layer != Stratum::Ground)
+						looks += individuals[index];
+				CAPTURE(scene::PlanetBiomeTable()[biome].Name);
+				CHECK(looks <= 27);
+			}
+		}
+	}
+
+	// Whoever asks for fewer gets a wood as old, with a young tree and a grown one in it.
+	SpeciesRecipe tree;
+	const auto ages = [&](uint32_t individuals) {
+		std::set<uint8_t> met;
+		float sum = 0.0f;
+		constexpr int DRAWS = 1200;
+		for (int draw = 0; draw < DRAWS; ++draw) {
+			const uint8_t variant = IndividualOf(individuals, (float(draw) + 0.5f) / float(DRAWS));
+			CHECK(variant < PLANT_VARIANTS);
+			met.insert(variant);
+			sum += VariantAge(tree, variant);
+		}
+		CHECK(met.size() == individuals);
+		return sum / float(DRAWS);
+	};
+	const float all = ages(PLANT_VARIANTS);
+	for (const uint32_t fewer : {2u, 3u, 4u})
+		CHECK(std::abs(ages(fewer) - all) < 0.02f);
+}

@@ -14,10 +14,24 @@
 
 namespace engine::vegetation {
 
+	// How many of its `PLANT_VARIANTS` individuals each species of a body has. A far picture of one is a few
+	// megabytes, and where three biomes meet, thirty species stand in one view. The more trees a biome has,
+	// the fewer there are of each, for a wood of many kinds repeats itself less. It hangs on the species
+	// alone, so no plant changes when somebody walks about.
+	//
+	// @param biomes The row of the body in `PlanetSpecies::Biomes`.
+	std::vector<uint8_t>
+	IndividualsOf(std::span<const SpeciesRecipe> species, std::span<const uint32_t> biomes);
+	// Which of so many a plant is.
+	//
+	// @param individuals 2, 3, 4 or all.
+	// @param drawn From 0 up to 1, without it.
+	uint8_t IndividualOf(uint32_t individuals, float drawn);
+
 	// Appends the plants that stand in a square, in the order `PlacePlants` has.
 	//
-	// @param biomes   For each species, the biomes of a planet it belongs to, a bit for each
-	//                 `scene::PlanetBiome`. One with none stands wherever its own climate is.
+	// @param biomes   `PlanetSpecies::Biomes`, of which it takes the row of the square's body. A species with
+	//                 none stands wherever its own climate is.
 	// @param soil     Of the square's body.
 	// @param demands  The sites each stratum needs, as `DemandOf` has them. One without any grows nothing.
 	// @param altitude Gets the mean metres of their roots over the body's zero height.
