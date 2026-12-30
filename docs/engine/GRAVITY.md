@@ -65,7 +65,8 @@ square of the distance, and with nothing at the very middle. Several planets pul
 up is away from the nearest one. While a world has one, `workspace.Gravity` is not used.
 
 A planet is ground only with `workspace.Terrain.Smooth` on. To build a ball from parts, make a
-`Part` with the shape `Ball` and put a `TerrainPlanet` of the same radius in its middle.
+`Part` with the shape `Ball` and put a `TerrainPlanet` of the same radius in its middle. The
+least `Radius` is 250 m. Give the world a `SpawnLocation`, or characters start over its origin.
 
 ```luau
 local planet = Instance.new("TerrainPlanet")
