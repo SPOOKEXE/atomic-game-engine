@@ -106,7 +106,7 @@ a user may import their own. Open: a person should read it, and see in what file
 | join | HLOD ([page](../engine/HLOD.md)) | card baker | one function | `procedural` | cook | crossed cards of today |
 | join | v0.29, virtual geometry | levels 0 and 1 | clusters may draw the wood | that line | after P7 | parts stay |
 
-Not touched: which species stands where, dates of seasons, trample, wind field, bark.
+Not touched: seasons, trample, wind field, bark.
 
 ## Model
 
@@ -129,8 +129,8 @@ its own. "Oak" is the shipped Tree graph with Oak's numbers. Node versions migra
 | points | position, radius, length from root, sky light | 131,072 |
 | sites | limb, along, base, facing, size, shade, phase, rank, part or leaf | 65,536 |
 
-An oak is worked out at 361 limbs, 1,543 points, 6,600 sites and 0.3 MB, alive only while it grows. Past a limit the
-lowest ranks go first, counted, as they do in coarse levels.
+An oak is worked out at 361 limbs, 1,543 points, 6,600 sites and 0.3 MB, freed when grown. Past a limit the lowest
+ranks go first, counted.
 
 **Steps.** Each takes whole columns and gives whole columns. Names are `plant.` (new) and these:
 
@@ -158,10 +158,10 @@ that carries it. No bones.
 
 **Age.** Age is a function: `(now - born) / life`, never stored. Births follow from the layer's seed, the cell and the
 turn, so a dead plant's successor needs no row; the layer's start tick is saved and sent. A kind has 8 shapes of age;
-between them size covers at most a factor of 1.24 (from the smallest size, 0.18). 64 steps in a life, each about 3 % in size, rewrite a tile's rows;
-between two steps the shader grows each plant by its rate byte and
-the batch's clock, so size never jumps. A change of shape is drawn twice with a dither for 1 second. Colliders take
-the size at the tile's step, the same tick on server and client.
+between them size covers at most a factor of 1.24. 64 steps in a life, each about 3 % in size, rewrite a tile's rows;
+between two steps the shader grows each plant by its rate byte and the batch's clock, so size never jumps. A change of
+shape is drawn twice with a dither for 1 second. Colliders take the size at the tile's step, the same tick on server
+and client.
 
 Worked out: 1,000,000 trees at 10,000 a square kilometre are 6,104 tiles. An hour of life renews 1.8 tiles, 296 plants
 and 9.5 KB a tick; ten minutes, 11 tiles and 57 KB. Two individuals for each of 8 shapes are 16 kinds a species,
@@ -207,7 +207,7 @@ edit is one undo.
 | use | pays when | avoid | because |
 |---|---|---|---|
 | parts | a branch repeats 8 times | a part of 10 triangles | its index row costs more |
-| a custom step | a shape no step makes | one for each plant | it is refused: steps see kinds |
+| a custom step | no step makes the shape | one a plant | steps see kinds |
 
 ## Placement
 
@@ -275,7 +275,7 @@ What people see, in `demo.mixedforest`:
 
 ## Not doing
 
-- Where plants stand: placement graph. Shading, crown normals, fading, giving way to buildings: foliage look.
+- Where plants stand: placement graph. How they are shaded and hidden: foliage look.
 - Exporting trees, reading Unreal assets, cutting a plant at any place by a blade.
 - Competition for light between neighbours: a script can do it with `GetPlants` and `SetPlants` (new).
 
