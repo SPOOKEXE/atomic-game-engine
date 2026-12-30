@@ -390,11 +390,20 @@ namespace engine::scene::part_detail {
 	};
 
 	constexpr ecs::PropertyDoc ATMOSPHERE_PROCEDURAL_PROPERTY_DOCS[] = {
-		{"PlanetRadius", "Radius of the planet the atmosphere wraps, in metres."},
-		{"AtmosphereHeight", "Thickness of the atmosphere above the surface, in metres."},
-		{"Rayleigh", "Multiplier on scattered sky colour."},
-		{"Mie", "Multiplier on how much light the air removes through Decay."},
-		{"Samples", "Scattering samples per ray, 1 to 64."},
+		{"PlanetRadius",
+		 "Radius in metres of a planet whose air is as high as AtmosphereHeight says. Round a "
+		 "TerrainPlanet that is smaller the air is lower by the root of the two radii, and as much "
+		 "denser. A flat world does not read it."},
+		{"AtmosphereHeight",
+		 "How far up the air reaches, in metres: 80000 is the Earth's, and twice that thins out half as "
+		 "fast. Only for the air round a TerrainPlanet."},
+		{"Rayleigh", "Multiplier on scattered sky colour. Round a TerrainPlanet, how much gas there is."},
+		{"Mie",
+		 "Multiplier on how much light the air removes through Decay. Round a TerrainPlanet, how much "
+		 "haze there is."},
+		{"Samples",
+		 "Steps along each ray through the air round a TerrainPlanet, 1 to 64. More are smoother at the "
+		 "line between day and night, and cost more. A flat world does not read it."},
 		{"Shader", "Built-in scattering preset: Earth, Thin, Mars or Alien."},
 		{"ProceduralEnabled", "Whether procedural scattering replaces the plain atmosphere."},
 	};
