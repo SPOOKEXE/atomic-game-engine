@@ -97,10 +97,13 @@ namespace engine::scene {
 			std::vector<Hanging> Points;
 			// Which points read an entity: the point itself and its part. Sorted.
 			std::vector<std::pair<uint64_t, uint32_t>> Reads;
-			// Those that every pass looks at. A part of one moves without a report, as a limb is
-			// posed and a body steps by a write through a query, or it hangs from another
-			// attachment and reads more than two rows.
+			// Those that every pass looks at. A part of one is a limb, which is posed by a write
+			// through a query that nobody counts, or it hangs from another attachment and reads
+			// more than two rows.
 			std::vector<uint32_t> Loose;
+			// Those on bodies. A tick moves them by such a write and reports it only when the step
+			// is over, so they are looked at once a world has ticked. An edited one never does.
+			std::vector<uint32_t> Bodies;
 			uint64_t Identity = 0;
 			uint64_t Layout = 0;
 			// The writes that the last pass has seen, zero where nobody counts them.
@@ -114,6 +117,7 @@ namespace engine::scene {
 			kept.Points.clear();
 			kept.Reads.clear();
 			kept.Loose.clear();
+			kept.Bodies.clear();
 			kept.Transforms = kept.Attachments = 0;
 			// An attachment in storage (`Unpresented`) keeps its last world frame:
 			// nothing draws, emits or constrains from it there, and a script read of
@@ -125,10 +129,11 @@ namespace engine::scene {
 					const auto at = static_cast<uint32_t>(kept.Points.size());
 					const bool straight = store.ParentOf(entity) == part;
 					kept.Points.push_back({entity, part, straight});
-					if (!straight || store.Has<CharacterLimb>(part) || store.Has<Motion>(part)) {
+					if (!straight || store.Has<CharacterLimb>(part)) {
 						kept.Loose.push_back(at);
 						return;
 					}
+					if (store.Has<Motion>(part)) kept.Bodies.push_back(at);
 					kept.Reads.emplace_back(entity.Id, at);
 					if (part != ecs::NULL_ENTITY) kept.Reads.emplace_back(part.Id, at);
 				}
@@ -158,6 +163,7 @@ namespace engine::scene {
 		static thread_local std::vector<uint32_t> asked;
 		if (named) {
 			asked = kept.Loose;
+			if (store.Time().Tick != 0) asked.insert(asked.end(), kept.Bodies.begin(), kept.Bodies.end());
 			for (const auto list : written)
 				for (const ecs::Entity entity : list)
 					for (auto at = std::ranges::lower_bound(kept.Reads, std::pair{entity.Id, uint32_t{0}});

@@ -301,7 +301,8 @@ another world.
 - `ResolveAttachments` keeps which part an attachment hangs from while `LayoutRevision` stands.
   What moves an attachment under another part has to go through the store, which moves it. A pass
   looks only at points whose rows were written since the last one, so a new kind of part that moves
-  by a write through a query has to put its points in `Kept::Loose`.
+  by a write through a query has to put its points in `Kept::Loose`. Points on bodies are in
+  `Kept::Bodies` and are looked at once the world has ticked.
 
 ## Islands, roads and pads
 

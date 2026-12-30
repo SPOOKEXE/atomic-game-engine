@@ -263,6 +263,7 @@ TEST_CASE("a pass over a world at rest misses no kind of movement", "[scene][att
 	};
 	store.Set(part, engine::scene::Motion{});
 	check();
+	store.AdvanceTick(1.0f / 60.0f);
 	step(1.0f);
 	check();
 	store.Remove<engine::scene::Motion>(part);
