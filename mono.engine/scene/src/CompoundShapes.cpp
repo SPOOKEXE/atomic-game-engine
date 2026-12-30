@@ -1,4 +1,5 @@
 #include <engine/collision/CompoundHull.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -141,6 +142,7 @@ namespace engine::scene {
 		}
 
 		ENGINE_PROFILE_CAT("compound collision", core::ProfileCategory::Physics);
+		ENGINE_DELTA("scene.collision.compounds.make");
 
 		std::vector<CompoundBuild> builds;
 		for (const core::Name name : missing) {

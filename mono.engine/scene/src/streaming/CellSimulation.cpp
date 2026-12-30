@@ -3,6 +3,7 @@
 #include "ShardTables.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -163,6 +164,7 @@ namespace engine::scene {
 		// Everything that simulates, by the subtree it comes and goes with.
 		void CollectSubtrees(ecs::Store &store, SimulatedSubtrees &out) {
 			ENGINE_PROFILE_CAT("scene.CollectSubtrees", core::ProfileCategory::ECS);
+			ENGINE_DELTA("scene.cells.subtrees.collect");
 			out.Subtrees.clear();
 			out.Rows.clear();
 			out.Owners.clear();

@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -308,6 +309,7 @@ namespace engine::scene {
 
 		void FullWalk(Store &store, WorldMembershipMemo &memo, Entity workspace) {
 			ENGINE_PROFILE_CAT("world membership.walk", core::ProfileCategory::ECS);
+			ENGINE_DELTA("scene.membership.tree.walk");
 			memo.Parents.clear();
 			memo.NewParents.clear();
 			memo.Viewports.clear();
@@ -445,6 +447,7 @@ namespace engine::scene {
 			Store &store, WorldMembershipMemo &memo, Entity workspace, const std::vector<Entity> &changed
 		) {
 			ENGINE_PROFILE_CAT("world membership.local", core::ProfileCategory::ECS);
+			ENGINE_DELTA("scene.membership.moved.sync");
 			if (workspace.Id != memo.Workspace) return false;
 			const RootClasses classes = FindRootClasses();
 			const size_t limit = std::max(LOCAL_SYNC_LIMIT, memo.Parents.size() / 2);

@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -490,6 +491,7 @@ namespace engine::scene {
 
 	size_t ResolveMaterials(ecs::Store &store) {
 		ENGINE_PROFILE_CAT("resolve materials", engine::core::ProfileCategory::ECS);
+		ENGINE_DELTA("scene.materials.all.resolve");
 		const size_t resolved = ResolveBaseMaterials(store);
 		ResolveMaterialLayers(store);
 		return resolved;
@@ -526,6 +528,7 @@ namespace engine::scene {
 		bool resolved = false;
 		if (complete && index.Ready && index.Shared == shared) {
 			ENGINE_PROFILE_CAT("resolve moved materials", engine::core::ProfileCategory::ECS);
+			ENGINE_DELTA("scene.materials.moved.resolve");
 			resolved = ResolveMoved(store, held, moved);
 			if (resolved) held.Worn = index.Worn;
 		}

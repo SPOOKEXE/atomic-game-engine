@@ -3,6 +3,7 @@
 #include "EditedGround.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/MembershipJournal.hpp>
@@ -269,6 +270,7 @@ namespace engine::scene::detail {
 		Stamp(store);
 		if (before == Versions && Filled) return;
 		ENGINE_PROFILE_CAT("gather terrain", core::ProfileCategory::Terrain);
+		ENGINE_DELTA("scene.terrain.edits.gather");
 		const std::array subjects{ecs::Components::Of<TerrainRegion>(), ecs::Components::Of<TerrainPack>()};
 		std::vector<ecs::Entity> changed;
 		if (!ecs::TakeMembership(store, core::Name("scene.EditedGround"), subjects, changed, subjects)) {

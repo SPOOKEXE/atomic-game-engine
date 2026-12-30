@@ -3,6 +3,7 @@
 
 #include "cameras/SurfaceCamerasInternal.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/types/Color3.hpp>
@@ -788,6 +789,7 @@ namespace engine::scene {
 			}
 		);
 
+		if (!panes.empty()) ENGINE_DELTA("scene.surfaces.panes.gather");
 		return panes.size();
 	}
 
@@ -829,6 +831,7 @@ namespace engine::scene {
 		for (size_t index = 0; index < slots.size(); ++index) {
 			slots[index].Index = index < MAX_SURFACES ? static_cast<int16_t>(index) : int16_t{-1};
 		}
+		if (!slots.empty()) ENGINE_DELTA("scene.surfaces.slots.gather");
 		return slots.size();
 	}
 
@@ -1057,6 +1060,7 @@ namespace engine::scene {
 		// has been visited and told to stop sampling, which is work - but the
 		// caller asks this to find out whether there is a reflection in the
 		// scene, and counting a blank one would answer yes.
+		if (!pending.empty()) ENGINE_DELTA("scene.surfaces.cameras.aim");
 		const auto rendered = static_cast<size_t>(
 			std::count_if(pending.begin(), pending.end(), [](const Aim &aim) { return aim.Renders; })
 		);

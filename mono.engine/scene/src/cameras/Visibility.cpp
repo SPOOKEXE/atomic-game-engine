@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Name.hpp>
@@ -211,6 +212,9 @@ namespace engine::scene {
 				else if (UnderWorkspace(store, entity, workspace))
 					turned.Show.push_back(entity);
 			}
+			ENGINE_DELTA_ROWS(
+				"scene.rendered.flags.sync", listed.size(), turned.Show.size() + turned.Hide.size()
+			);
 			Apply(store, turned);
 		}
 
@@ -276,6 +280,9 @@ namespace engine::scene {
 					Settle(store, current, under, turned);
 				}
 			}
+			ENGINE_DELTA_ROWS(
+				"scene.rendered.moved.sync", listed.size(), turned.Show.size() + turned.Hide.size()
+			);
 			Apply(store, turned);
 			return true;
 		}
@@ -499,6 +506,10 @@ namespace engine::scene {
 				rendered++;
 			});
 		}
+		// Everything that is drawn, to find what came and what went.
+		ENGINE_DELTA_ROWS(
+			"scene.rendered.tree.walk", rendered + turned.Hide.size(), turned.Show.size() + turned.Hide.size()
+		);
 		Apply(store, turned);
 
 		// **A gauge and not a counter**: this is a level, and how many entities

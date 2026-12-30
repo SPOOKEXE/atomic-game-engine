@@ -6,6 +6,7 @@
 
 #include "RisingQueue.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/math/Noise.hpp>
 #include <engine/parallel/Tasks.hpp>
@@ -169,6 +170,7 @@ namespace engine::scene {
 		// Which way the water of every square runs, and the stretches it makes.
 		void Route() {
 			ENGINE_PROFILE_CAT("route rivers", core::ProfileCategory::Terrain);
+			ENGINE_DELTA("scene.terrain.rivers.route");
 			KeptIn.assign(Count, 0);
 			// A pond in one hollow turns the water of its neighbours, so look again.
 			for (int round = 0; round < 8; ++round) {

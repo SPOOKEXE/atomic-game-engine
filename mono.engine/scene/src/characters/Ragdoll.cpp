@@ -3,6 +3,7 @@
 #include "../deform/EnumField.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -403,6 +404,7 @@ namespace engine::scene {
 		});
 		if (rigs.empty()) return 0;
 		ENGINE_PROFILE_CAT("scene.ragdolls.pose", core::ProfileCategory::Bones);
+		ENGINE_DELTA("scene.ragdolls.rigs.pose");
 		const float step = std::max(store.Time().FrameDelta, 0.0f) / RAGDOLL_BLEND_SECONDS;
 		size_t posed = 0;
 		for (const Entity rig : rigs)

@@ -17,6 +17,7 @@
 #include "GroundNoise.hpp"
 #include "RisingQueue.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 
 #include <algorithm>
@@ -461,6 +462,7 @@ namespace engine::scene {
 	IsleMap::IsleMap(const TerrainIsland &island)
 		: Numbers(island), Seed(Mix(island.Seed + 0x6c1e5b9d3a7f2481ull)) {
 		ENGINE_PROFILE_CAT("grow island", core::ProfileCategory::Terrain);
+		ENGINE_DELTA("scene.terrain.island.grow");
 		Edge = ROOM * Numbers.Radius + MARGIN;
 		// One more than a multiple of four, so that a coarser map has the same corners.
 		Side = std::clamp(int32_t(std::floor(2.0 * Edge / FINEST / 4.0)) * 4 + 1, FEWEST, MOST);

@@ -5,6 +5,7 @@
 
 #include "GroundNoise.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/terrain/TerrainVolume.hpp>
 #include <engine/scene/terrain/TerrainWorks.hpp>
@@ -547,6 +548,7 @@ namespace engine::scene {
 		pads = pads.first(std::min(pads.size(), MAXIMUM_TERRAIN_PADS));
 		if (pads.empty() && ways.empty()) return nullptr;
 		ENGINE_PROFILE_CAT("make terrain works", core::ProfileCategory::Terrain);
+		ENGINE_DELTA("scene.terrain.works.make");
 		auto made = std::make_shared<TerrainWorks>();
 		made->Rivers = std::move(rivers);
 		for (const TerrainPad &given : pads) {

@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -190,6 +191,7 @@ namespace engine::scene {
 			} else
 				Release(store, entity, points);
 		}
+		if (!accessories.empty()) ENGINE_DELTA("scene.accessories.points.match");
 		return equipped;
 	}
 }

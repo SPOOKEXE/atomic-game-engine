@@ -3,6 +3,7 @@
 #include "ShardTables.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -475,6 +476,7 @@ namespace engine::scene {
 		const auto *open = store.Resource<WorldShard>();
 		if (open == nullptr) return;
 		ENGINE_PROFILE_CAT("scene.TrackCommons", core::ProfileCategory::ECS);
+		ENGINE_DELTA("scene.shards.commons.track");
 		if (!store.HasResource<ShardCommons>()) store.SetResource(ShardCommons{});
 		ShardCommons commons = std::move(*store.ResourceMutable<ShardCommons>());
 		if (!commons.Open) {
@@ -705,6 +707,7 @@ namespace engine::scene {
 		std::vector<uint64_t> &named
 	) {
 		ENGINE_PROFILE_CAT("scene.ApplyCommons", core::ProfileCategory::ECS);
+		ENGINE_DELTA("scene.shards.commons.apply");
 		for (const Entity row : answer.Removed) {
 			if (!HearsCommonFrom(store, shard, row, from)) continue;
 			ForgetPassing(store, row.Id);

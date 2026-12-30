@@ -7,6 +7,7 @@
 
 #include "EditedGround.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -646,6 +647,7 @@ namespace engine::scene {
 		++pages.Call;
 		if (edits.Packs.empty() && pages.Jobs.empty() && edits.Bricks() <= TERRAIN_BRICKS_KEPT) return;
 		ENGINE_PROFILE_CAT("page terrain edits", core::ProfileCategory::Terrain);
+		ENGINE_DELTA("scene.terrain.edits.page");
 		if (!detail::HasRoundGround(store)) {
 			// The work under way is for a planet that is gone.
 			pages.Jobs.clear();

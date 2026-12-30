@@ -2,6 +2,7 @@
 
 #include "../characters/BakedBytes.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -496,6 +497,7 @@ namespace engine::scene {
 		FindBodies(store, viewers, memory);
 		std::vector<TrampleTread> treads;
 		CollectTrampleTreads(store, treads);
+		ENGINE_DELTA("scene.foliage.treads.follow");
 		const world::WorldOrigin origin = world::WorldOriginOf(store);
 		for (TrampleMemory::Walker &walker : memory.Walkers)
 			walker.Here = false;

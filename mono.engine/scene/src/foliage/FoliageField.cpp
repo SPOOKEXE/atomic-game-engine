@@ -4,6 +4,7 @@
 #include "../editable/SavedBlob.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -659,6 +660,7 @@ namespace engine::scene {
 		});
 		if (stale.empty()) return 0;
 		ENGINE_PROFILE_CAT("build foliage", core::ProfileCategory::Terrain);
+		ENGINE_DELTA("scene.foliage.fields.build");
 		std::ranges::sort(stale, {}, [](const Stale &row) { return row.Field.Id; });
 		if (stale.size() > maximumFields) stale.resize(maximumFields);
 		for (const Stale &row : stale) {

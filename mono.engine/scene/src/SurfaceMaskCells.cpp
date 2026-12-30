@@ -3,6 +3,7 @@
 
 #include "SurfaceMaskGrid.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/math/Triangles.hpp>
 #include <engine/ecs/Store.hpp>
@@ -217,6 +218,7 @@ namespace engine::scene {
 
 	bool MaskCellCache::Refresh(const ecs::Store &store, std::span<const core::Name> masks) {
 		ENGINE_PROFILE("refresh mask cells");
+		ENGINE_DELTA("scene.masks.cells.refresh");
 		State &state = *Held;
 		const world::WorldPoint zero = world::WorldPointOf(store, core::Vector3{});
 		bool same = true;

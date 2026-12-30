@@ -1,5 +1,6 @@
 // See `PlanetWait.hpp`.
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -154,6 +155,7 @@ namespace engine::scene {
 		const PlanetSet awaited = HasSmoothTerrain(store) ? LocalAwaitedPlanetsOf(store) : PlanetSet{};
 		if (!holding && !awaited.Any()) return;
 		ENGINE_PROFILE_CAT("wait for planets", core::ProfileCategory::Terrain);
+		ENGINE_DELTA("scene.planets.ground.await");
 		std::vector<Entity> held;
 		if (awaited.Any()) held = NearThem(store, awaited);
 		core::Metrics::Count("terrain.planet-wait.held", double(held.size()));

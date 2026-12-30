@@ -1,4 +1,5 @@
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
@@ -353,6 +354,7 @@ namespace engine::scene {
 	void FittedShapes::Make(Pass &pass, uint64_t limit) {
 		if (pass.Wants.empty()) return;
 		ENGINE_PROFILE_CAT("fitted collision", core::ProfileCategory::Physics);
+		ENGINE_DELTA("scene.collision.fitted.make");
 		// By owner, starting past the last one served.
 		std::ranges::sort(pass.Wants, {}, [this](const Pass::Want &want) {
 			return Rows[want.Place].Owner.Id - Turn - 1;
@@ -415,6 +417,7 @@ namespace engine::scene {
 		shapes = CollisionShapesOf(store);
 		if (changed.empty()) return;
 
+		ENGINE_DELTA("scene.collision.fitted.look");
 		Pass pass;
 		pass.Shapes = shapes;
 		for (const ecs::Entity entity : changed)

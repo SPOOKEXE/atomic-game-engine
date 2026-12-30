@@ -3,6 +3,7 @@
 #include "ChainFrames.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/math/Kinematics.hpp>
@@ -325,6 +326,7 @@ namespace engine::scene {
 		size_t solved = 0;
 		for (const ecs::Entity controller : controllers)
 			if (SolveFootLock(store, controller)) solved++;
+		ENGINE_DELTA("scene.bones.feet.lock");
 		core::FrameGraph::Count("feet locked", core::ProfileCategory::Bones, static_cast<double>(solved));
 		return solved;
 	}

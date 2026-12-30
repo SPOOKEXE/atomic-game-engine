@@ -2,6 +2,7 @@
 
 #include "GroundPieces.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/terrain/TerrainSurface.hpp>
@@ -80,6 +81,7 @@ namespace engine::scene::detail {
 			const TerrainSnapshot &ground, const GroundPiece::Key &key, const TerrainEditedColumn *edited
 		) {
 			ENGINE_PROFILE_CAT("mesh ground square", core::ProfileCategory::Terrain);
+			ENGINE_DELTA("scene.terrain.squares.mesh");
 			static KeptColumns kept;
 			const GroundSquare &square = key.Square;
 			const TerrainField field = ground.Field();
@@ -361,6 +363,7 @@ namespace engine::scene::detail {
 
 	void GroundPiecesHeld::Look(Flight &flight, double extent, double reach, size_t most) {
 		ENGINE_PROFILE_CAT("look round a flight", core::ProfileCategory::Terrain);
+		ENGINE_DELTA("scene.terrain.flight.look");
 		// Cubes of places flown over are forgotten at so many.
 		constexpr size_t MOST_KNOWN = 1u << 17;
 		if (flight.Forget || flight.Known.size() > MOST_KNOWN) flight.Known.clear();

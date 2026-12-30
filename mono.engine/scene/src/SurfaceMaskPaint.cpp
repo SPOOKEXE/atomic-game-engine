@@ -5,6 +5,7 @@
 
 #include "SurfaceMaskGrid.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/math/Triangles.hpp>
@@ -529,6 +530,7 @@ namespace engine::scene {
 			!(brush.Strength > 0.0f) || !brush.Mask.IsValid())
 			return edit;
 
+		ENGINE_DELTA("scene.masks.surfaces.paint");
 		// Paint is kept by holder, and a terrain's chunks share one.
 		std::vector<std::pair<ecs::Entity, ecs::Entity>> parts;
 		std::vector<ecs::Entity> inReach;

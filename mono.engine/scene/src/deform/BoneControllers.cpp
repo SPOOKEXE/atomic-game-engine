@@ -10,6 +10,7 @@
 #include "EnumField.hpp"
 #include "SpringBones.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/math/Kinematics.hpp>
@@ -837,6 +838,7 @@ namespace engine::scene {
 			if (row.SkinMesh != ecs::NULL_ENTITY) SkinOnChain(store, preview, row.SkinMesh, chain, *state);
 			++stepped;
 		}
+		ENGINE_DELTA("scene.bones.springs.step");
 		return stepped;
 	}
 
@@ -872,6 +874,7 @@ namespace engine::scene {
 		core::FrameGraph::Count(
 			"IK chains solved", core::ProfileCategory::Bones, static_cast<double>(solved)
 		);
+		if (!controllers.empty()) ENGINE_DELTA("scene.bones.reach.solve");
 		return solved;
 	}
 

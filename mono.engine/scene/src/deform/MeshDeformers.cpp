@@ -4,6 +4,7 @@
 #include "EnumField.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -647,6 +648,7 @@ namespace engine::scene {
 		if (const MorphPoses *poses = store.Resource<MorphPoses>())
 			for (const auto &[part, weights] : poses->Parts)
 				morph(part);
+		if (!rows.empty()) ENGINE_DELTA("scene.meshes.deformers.collect");
 		for (auto &[id, row] : rows) {
 			std::sort(row.Steps.begin(), row.Steps.end(), [](const DeformStep &l, const DeformStep &r) {
 				return l.Order != r.Order ? l.Order < r.Order : l.Source < r.Source;

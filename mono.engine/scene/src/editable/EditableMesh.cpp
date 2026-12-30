@@ -5,6 +5,7 @@
 #include <engine/collision/ConvexHull.hpp>
 #include <engine/collision/TriangleMesh.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Name.hpp>
@@ -665,6 +666,7 @@ namespace engine::scene {
 		// The steady state: nothing was written since the last look.
 		if (lists.Unsettled().empty()) return 0;
 		ENGINE_PROFILE_CAT("editable collision", core::ProfileCategory::Physics);
+		ENGINE_DELTA("scene.collision.editable.look");
 
 		struct CollisionBuild {
 			uint64_t Instance = 0;
@@ -751,6 +753,7 @@ namespace engine::scene {
 		// scene; with one world, several changed meshes use the process pool.
 		if (!builds.empty()) {
 			ENGINE_PROFILE_CAT("editable collision build", core::ProfileCategory::Physics);
+			ENGINE_DELTA("scene.collision.editable.build");
 			parallel::Jobs::For(
 				builds.size(),
 				1,
@@ -1053,6 +1056,7 @@ namespace engine::scene {
 			uint64_t Signature = 0;
 			bool Changed = false;
 		};
+		if (!updates.empty()) ENGINE_DELTA("scene.meshes.edits.commit");
 		std::array<Destination, MAXIMUM_EDITABLE_MESH_BATCH> destinations{};
 		bool anyChanged = false;
 		for (size_t index = 0; index < updates.size(); ++index) {

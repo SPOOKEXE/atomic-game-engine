@@ -2,6 +2,7 @@
 
 #include "EditedGround.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -60,6 +61,7 @@ namespace engine::scene {
 			return;
 		}
 		ENGINE_PROFILE_CAT("prepare terrain edits", core::ProfileCategory::Network);
+		ENGINE_DELTA("scene.terrain.edits.prepare");
 		Rows = edits.Rows();
 		if (Flat) {
 			Standings.clear();

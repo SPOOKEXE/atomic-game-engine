@@ -3,6 +3,7 @@
 #include "GroundPieces.hpp"
 #include "TerrainStreaming.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -154,6 +155,7 @@ namespace engine::scene::detail {
 		// `GroundSquares::Loose` for cubes `extent` metres wide.
 		std::vector<GroundSquare> CubesOfBodies(ecs::Store &store, double extent, bool resting) {
 			ENGINE_PROFILE_CAT("find ground under bodies", core::ProfileCategory::Terrain);
+			ENGINE_DELTA("scene.terrain.bodies.find");
 			// Metres more than a body needs: it lies on ground beside its cube, and what hits it
 			// makes it faster than it was.
 			constexpr double ROOM = 4.0;
