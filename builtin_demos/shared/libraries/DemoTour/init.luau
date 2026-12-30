@@ -7,7 +7,8 @@
 -- Space stops the camera where it is and lets it go on.
 --
 -- Attributes of the camera script choose what a run without a keyboard shows: `View` is the
--- name of a shot, with `_` for a space, or `Walk` for your character, and `Labels` set to false hides the line of names.
+-- name of a shot, with `_` for a space, `Walk` for your character, or `Film` for all shots in turn
+-- also where a character has the camera at first. `Labels` set to false hides the line of names.
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -152,6 +153,9 @@ function DemoTour.Show(holder: Instance, shots: { Shot }, options: Options)
 		if type(wanted) == "string" and shot.Name == string.gsub(wanted, "_", " ") then
 			first, filming, chosen = index, false, true
 		end
+	end
+	if wanted == "Film" then
+		walks, chosen = false, true
 	end
 	if options.Waits and not chosen then
 		walking = true
