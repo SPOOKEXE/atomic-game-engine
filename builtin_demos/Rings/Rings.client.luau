@@ -10,14 +10,14 @@ if tour ~= nil then
 		{
 			Name = "Cyclone",
 			Seconds = 14,
-			Eye = { v(-5, -4, 17.4), v(7, -2, 17), v(16, 2, 9) },
-			Aim = { v(0, 0.5, 0) },
-			FieldOfView = 74,
+			Eye = { v(-5, -5, 17.4), v(7, -4, 17), v(16, -1, 9) },
+			Aim = { v(0, 2, 0) },
+			FieldOfView = 82,
 		},
 		{
 			Name = "Down the well",
 			Seconds = 9,
-			Eye = { v(5.5, 13, 5.5), v(1.5, 12.5, 1), v(0.7, 9, 0.5) },
+			Eye = { v(6, 13, 6), v(3.4, 12.5, 2.6), v(3, 9.5, 2.2) },
 			Aim = { v(0, -4, 0), v(0, -20, 0) },
 			FieldOfView = 74,
 		},
