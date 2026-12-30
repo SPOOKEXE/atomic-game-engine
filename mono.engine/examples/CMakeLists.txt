@@ -106,6 +106,10 @@ endforeach()
 set(shared_libraries
 	BlackHoleSimulator/DemoSet
 	BlackHoleSimulator/DemoTour
+	BlackHoleSimulator/HoleLight
+	BouncedLight/DemoPanel
+	BouncedLight/DemoViews
+	Orrery/HoleLight
 	Rings/DemoSet
 	Rings/DemoTour
 	WormholeLight/DemoSet
@@ -150,6 +154,7 @@ set(shared_libraries
 	SurvivalIsles/Wildwood
 	Tunnels/DemoSet
 	Tunnels/DemoTour
+	WaterShapes/DemoViews
 	WildForest/DemoViews
 	WildForest/WildScout
 	WildForest/WildSky
