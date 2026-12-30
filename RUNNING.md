@@ -353,7 +353,7 @@ just browser-check "Lighting" 8126 --card   # the same on the graphics card, on 
 | Address | What it does |
 |---|---|
 | `/` | Asks for a server or a demo |
-| `/?demo=Playground` | A demo the page was packed with (`MONO_BROWSER_DEMOS`) |
+| `/?demo=Playground` | A built-in demo. `MONO_BROWSER_DEMOS` packs only some |
 | `/?server=127.0.0.1:27015` | Joins that server. `&key=HEX` pins its identity |
 | `/?server=wss://play.example.com/` | Joins through a proxy that has TLS |
 | `&arg=--stats` | One more option of the client. Repeat it for more |

@@ -8,8 +8,8 @@
 # beside the page and the client fetches each as it is asked for. It is packed with their names.
 set(MONO_BROWSER_NATIVE "${CMAKE_SOURCE_DIR}/.cache/build/dev" CACHE PATH
 	"The native build whose shaders and demo assets the page is packed from")
-set(MONO_BROWSER_DEMOS "Playground;Empty;Particles;Slide;Lighting" CACHE STRING
-	"The folders of builtin_demos the page offers")
+set(MONO_BROWSER_DEMOS "" CACHE STRING
+	"The folders of builtin_demos the page offers. Empty stands for all of them")
 set(MONO_BROWSER_LINK_LEVEL "2" CACHE STRING
 	"How much Emscripten optimises the whole program after linking it. 1 links in seconds, for work on the page")
 
@@ -100,8 +100,18 @@ list(APPEND engine_files "${CMAKE_CURRENT_BINARY_DIR}/demoassets.txt@${stage}/de
 mono_browser_pack(engine FILES ${engine_files}
 	DEPENDS client "${wgsl}" "${CMAKE_CURRENT_BINARY_DIR}/demoassets.txt" ${words})
 
+set(demos ${MONO_BROWSER_DEMOS})
+if(NOT demos)
+	file(GLOB mains CONFIGURE_DEPENDS RELATIVE "${CMAKE_SOURCE_DIR}/builtin_demos" "${CMAKE_SOURCE_DIR}/builtin_demos/*/*.luau")
+	foreach(main IN LISTS mains)
+		get_filename_component(demo "${main}" DIRECTORY)
+		if(main STREQUAL "${demo}/${demo}.luau")
+			list(APPEND demos "${demo}")
+		endif()
+	endforeach()
+endif()
 set(entries "")
-foreach(demo IN LISTS MONO_BROWSER_DEMOS)
+foreach(demo IN LISTS demos)
 	set(scripts "${CMAKE_SOURCE_DIR}/builtin_demos/${demo}")
 	set(files "${CMAKE_BINARY_DIR}/assets/examples/${demo}@/atomic/assets/examples/${demo}")
 	file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${scripts}/*.luau")

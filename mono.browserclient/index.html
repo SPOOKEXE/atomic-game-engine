@@ -19,7 +19,8 @@
 	#join[hidden] { display: none; }
 	#join input, #join button { font: inherit; color: #fff; background: #0a0a0a; border: 1px solid #1f1f23; border-radius: 2px; padding: 8px; }
 	#join input:focus-visible, #join button:hover, #join button:focus-visible { border-color: #a1a1aa; outline: none; }
-	#choices { display: grid; }
+	#cover[data-state="choose"] { width: min(960px, 90vw); grid-template-columns: 1fr; }
+	#choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); column-gap: 12px; max-height: 70vh; overflow-y: auto; }
 	#choices a { color: #fff; padding: 8px; border-top: 1px solid #1f1f23; text-decoration: none; }
 	#choices a:hover, #choices a:focus-visible { background: #121212; outline: none; }
 </style>
