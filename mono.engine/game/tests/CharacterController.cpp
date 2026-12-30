@@ -33,6 +33,7 @@
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -289,6 +290,27 @@ TEST_CASE("an error in Step leaves the rows and is reported once", "[game][chara
 	// The failed step drives nothing; a millimetre covers solver residue.
 	CHECK(walker.Pose(world).Position.X == Approx(before.Position.X).margin(1e-3f));
 	CHECK(world.Binding().LastError().find("readonly") != std::string::npos);
+}
+
+TEST_CASE("a controller binds once its modules have all arrived", "[game][charactercontroller]") {
+	using namespace game_character_controller_test;
+	World world;
+	world.Tick();
+	REQUIRE(world.Binding().Refresh(world.Store));
+	const Entity motor = ControllerModule(world, "Motor");
+	const Entity controller = world.Store.ParentOf(motor);
+
+	// A client meets the module while its rows are on the way. `Animate` asks for
+	// `script.Parent.Parent` as it loads, which reads as nil until they are there.
+	for (const Entity late : {controller, motor}) {
+		world.Store.SetResource(world::Replica{});
+		world.Store.ResourceMutable<world::Replica>()->Arriving = {late.Id};
+		CHECK_FALSE(world.Binding().Refresh(world.Store));
+		CHECK(world.Binding().LastError().empty());
+		world.Store.ResourceMutable<world::Replica>()->Arriving.clear();
+		CHECK(world.Binding().Refresh(world.Store));
+		CHECK(world.Binding().LastError().empty());
+	}
 }
 
 TEST_CASE("editing the Motor module changes the next tick", "[game][charactercontroller]") {

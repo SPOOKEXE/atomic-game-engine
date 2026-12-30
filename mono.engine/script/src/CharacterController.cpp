@@ -30,6 +30,7 @@
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -352,9 +353,10 @@ namespace engine::script {
 		// Every module beside the controller under its parent (`PlayerModule`
 		// holds `AnimationGraph` and `Animations`, which `Animate` requires) and
 		// under it, by source key and whether its program is here: an edit to
-		// any of them, or a program arriving on a replica, rebinds.
+		// any of them, or one arriving on a replica, rebinds.
 		uint64_t fingerprint = module.Id * 0x9E3779B97F4A7C15ull;
 		std::vector<ecs::Entity> modules;
+		bool arriving = false;
 		if (module != ecs::NULL_ENTITY) {
 			const ecs::Entity scope =
 				store.ParentOf(module) != ecs::NULL_ENTITY ? store.ParentOf(module) : module;
@@ -372,7 +374,9 @@ namespace engine::script {
 					ActiveSourceOf(store, instance).Id() * 2 +
 					(programs.IsValid() && store.HasComponent(instance, programs) ? 1 : 0);
 				fingerprint = (fingerprint ^ (instance.Id + 0x9E37ull + (source << 20))) * 0x100000001B3ull;
+				arriving = arriving || world::IsArriving(store, instance);
 			});
+			if (arriving) fingerprint = ~fingerprint;
 		}
 		if (Checked && module == Module && fingerprint == Fingerprint) return Bound;
 
@@ -387,9 +391,14 @@ namespace engine::script {
 			runtime->UnbindCharacterController();
 			return false;
 		}
-		// A replica binds once every module's program can be read, as
-		// `RunNewScripts` waits for a script's row; its arrival changes the
-		// fingerprint and rebinds.
+		// A replica binds once every module is there and its program can be read,
+		// as `RunNewScripts` waits for a script; its arrival changes the
+		// fingerprint and rebinds. Until then `script.Parent` may read as nil, and
+		// a bind that raises is not tried again.
+		if (arriving) {
+			runtime->UnbindCharacterController();
+			return false;
+		}
 		if (store.AdoptOnly()) {
 			core::Name path;
 			std::string text, unread;

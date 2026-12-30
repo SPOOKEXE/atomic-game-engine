@@ -594,7 +594,7 @@ namespace engine::script {
 		}
 		LastDiscovery = key;
 
-		const std::vector<ecs::Entity> wanted = WantedScripts();
+		std::vector<ecs::Entity> wanted = WantedScripts();
 
 		// Both lists are sorted by id, so one merge finds every started script
 		// that is no longer wanted. A destroyed one is only forgotten: the VM
@@ -618,6 +618,10 @@ namespace engine::script {
 			StopScript(instance);
 		}
 
+		// One that is still arriving would read its own `script.Parent` as nil.
+		// Nothing the key compares moves when it is there, so look again.
+		if (std::erase_if(wanted, [this](ecs::Entity each) { return world::IsArriving(Store, each); }) > 0)
+			LastDiscovery.reset();
 		return RunNewScripts(wanted);
 	}
 
