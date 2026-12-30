@@ -2,7 +2,7 @@
 
 **Status: proposed.** Branch: new, and it hardens the jump and the camera. Checked against `3894cd540` on 2026-12-31.
 
-Tags: `[C]` read in our code, `[M]` measured, `[U]` asked for, `[W]` from the web, `[G]` a guess with a probe. Rules V1 to V10 are in [video-features.md](video-features.md).
+Tags: `[C]` read in our code, `[M]` measured, `[U]` asked for, `[W]` from the web. Rules V1 to V10 are in [video-features.md](video-features.md).
 
 ## Goal
 
@@ -13,159 +13,153 @@ Every limit is a **target**, not a measurement, on the machine and build of V2.
 
 | budget | limit | scene | today |
 |---|---|---|---|
-| nothing happens | under 0.02 ms, 0 bytes uploaded | 100,000 springs asleep, 10,000 fighters | no such system |
+| nothing happens | under 0.02 ms, 0 bytes uploaded | 100,000 springs asleep, the fight at rest | no such system |
 | 1,000 springs awake | 0.05 ms, under 1 MB | one hero and an interface | a tween each |
-| 100,000 awake | 1 ms on the workers, 4 MB, and 8 MB a frame to the card if all are drawn | a crowd hit at once | not possible by batch |
+| 100,000 awake | 1 ms on the workers, 4 MB, and 8 MB a frame to the card if all are drawn | a crowd hit at once | no batch |
 | 1,000,000 awake | 6 ms on the workers for values only; 1 ms on the card when drawn, 32 MB on each side | a field of parts | not possible |
-| the fight | 1.5 ms a frame added, 1 MB a frame uploaded | 10,000 fighters, 2,000 hits a second | not possible |
+| the fight | 1.5 ms and 1 MB of upload a frame added | 10,000 fighters, 2,000 hits a second | not possible |
 | jump forgiveness | under 0.05 us a character step | 300 characters | none |
 
-Past 1,000,000 springs a new batch is refused, and past 4,096 answers a tick the far ones are dropped first; both are
-counted and said once in the log. The fight's budget holds only what this plan adds: 300 full `Humanoid`s already cost 1.7
-to 1.8 ms a step ([runtime](characters/runtime.md)), so its 10,000 are batch characters.
+Past 1,000,000 springs a new batch is refused; past 4,096 answers a tick the far ones are dropped. Both are counted and
+logged once.
 
-Real uses: four demos wrote their own shake or springs (K14). Reference: "25 words to
-make your AI game look better", from 13:20: camera damping, squash, coyote time, hit stop, painted secondary motion.
-Grading, rim light and lenses belong to `docs/system-plans/look-and-light.md` (new).
+**The fight** is 300 `Humanoid`s near the viewer and 9,700 single-part skinned bodies without one, which the demo moves by
+`BulkMoveTo`. F7 makes them: no such crowd exists today. The budget holds only what this plan adds: the 300 already cost
+1.7 to 1.8 ms a step ([runtime](characters/runtime.md)).
+
+Real uses: four demos wrote their own shake or springs (K14). Reference: "25 words to make your AI game look better", from
+13:20. Grading, rim light and lenses belong to [look and light](look-and-light.md).
 
 ## Decisions for you
 
 | # | question | recommended | if not |
 |---|---|---|---|
 | D1 | does a hit stop hold only the picture, or the game too? | the picture. A game asks for the deciding kind by name | every hit changes where people stand, and costs a correction on slow lines |
-| D2 | late and early jump on for every game, also existing ones? | yes, 0.1 s each. Short jump and corner help stay off | only new places get them, and old games feel stiffer |
+| D2 | late and early jump on for every game, also existing ones? | yes, 0.1 s each. Short jump and corner help stay off | only new places get them |
 | D3 | camera follow with a delay on by default? | no: the default camera stays rigid. One number turns it on | every existing game's camera changes |
 | D4 | may a game turn off the limit of three large flashes a second? | no, a player can only make it stricter | games can harm people with photosensitive epilepsy |
 
-Assumed, say if wrong: a stop leaves sound at its pitch, and music never stops. A rigid body is never slowed.
+Assumed, say if wrong: a stop leaves sound and music as they are. A rigid body is never slowed.
 
 ## Known
 
 | # | part | where | gives | must change |
 |---|---|---|---|---|
 | K1 | clocks | `docs/engine/SCRIPT_TIME.md` | three clocks of the world | no thing has its own time `[C]` |
-| K2 | animation | `mono.engine/scene/src/characters/Animation.cpp:534` | one delta for all tracks; `AnimationTrack.Speed` | delta by thing |
+| K2 | animation | `mono.engine/scene/src/characters/Animation.cpp:534` | one delta for all tracks, which are store rows and drive markers and root motion (`mono.engine/game/src/RootMotion.cpp:366`) | delta by thing, for what decides only |
 | K3 | character step | `mono.engine/script/src/CharacterController.cpp:545`, `:787` | the two places that set `DeltaTime`: authority and prediction | both read local time |
 | K4 | jump rule | `Motor.luau:62` in `mono.engine/script/defaults/StarterPlayerScripts/PlayerModule/CharacterController/` | jumps only while `Grounded` | late jump |
 | K5 | jump wish | `mono.engine/script/src/CharacterController.cpp:590` | consumed every step, also in the air, so an early tap is lost | early jump |
 | K6 | jump on the wire | `mono.engine/game/include/engine/game/Play.hpp:237` | says "an edge and not a hold", but `mono.engine/scene/src/characters/LocalIntent.cpp:103` sends true while held | a held bit of its own, and the comment |
-| K7 | state row | `mono.engine/scene/include/engine/scene/characters/CharacterState.hpp:45` | `Previous`, `Elapsed`, 2 spare bytes; replicated | the spare bytes hold the early jump |
-| K8 | prediction | `mono.client/src/Replicated.cpp:419` | replays up to 32 inputs, numbered by `InputTick`; a correction blends at most 0.25 s, then snaps | nothing |
+| K7 | state row | `mono.engine/scene/include/engine/scene/characters/CharacterState.hpp:45` | `Previous`, `Elapsed`, and 2 spare bytes that are **not** written or read (`mono.engine/scene/src/Registration.cpp:1365`), nor compared by `Confirms` (`mono.client/src/Replicated.cpp:560`) | carry them, in F4 |
+| K8 | prediction | `mono.client/src/Replicated.cpp:425` | replays up to 32 inputs; sums corrections in `PredictionTotals`; blends up to 0.25 s, so only over 2 m snaps | nothing |
 | K9 | effects | `mono.engine/effects/include/engine/effects/VisualEffects.hpp:88`, `:179` | timed parts, `TimeScale` for each effect, 2,048 placed at once, 32 flashes | played by the answer |
 | K10 | particles | `mono.engine/resources/shaders/particle-step.comp:409` and its CPU twin | one delta for all blocks; an emitter's `TimeScale` changes only its rate | delta by block |
-| K11 | tweens | `mono.engine/script/src/Tweens.cpp:410` | one record each, by property name | nothing |
-| K12 | drawn-only state | `LocalTransparency` in `mono.engine/scene/include/engine/scene/Components.hpp:750`, read by `mono.engine/scene/include/engine/scene/MakeDrawInstance.hpp:65` | a local row, never saved or sent | the pattern to copy |
+| K12 | drawn-only state | `LocalTransparency` in `mono.engine/scene/include/engine/scene/Components.hpp:750` | a local row, never saved or sent | the pattern to copy |
 | K13 | bone springs | `StepSpringBones` in `mono.engine/scene/src/deform/BoneControllers.cpp:565` | chains with colliders; serial, a `std::map` of state, vectors made each frame | columns |
 | K14 | home-made feel | `builtin_demos/Orrery/libraries/OrreryShow/Stage.luau:52`, the same in Concert, IceThrone, Rally | shake and springs in scripts | use the engine's |
-| K15 | default camera | `mono.engine/script/defaults/StarterPlayerScripts/PlayerModule/CameraController.luau:516` | rigid follow; only the wall arm is smoothed; no shake | follow, dead zone, look ahead, shake |
+| K15 | default camera | `mono.engine/script/defaults/StarterPlayerScripts/PlayerModule/CameraController.luau:516` | a game script. Rigid follow, no shake; writes `CFrame`, which the client copies to draw (`mono.client/src/Client.cpp:4470`) | only sets `FollowTime` |
 | K16 | tiers | `mono.engine/scene/include/engine/scene/characters/Fidelity.hpp:98` | 25, 50, 100 m with 3 m of slack; damage holds Full for 2 s; authority only. `CharacterPoseCadence` answers on a client | read, not changed |
-| K17 | instance | `mono.engine/resources/shaders/instance.glsl:153` | 80 bytes; its scale is applied after the skin, and may be uneven | nothing |
-| K18 | player's comfort | `Accessibility` in `mono.engine/inputactions/include/engine/inputactions/Profile.hpp:52` | `RumbleStrength` only | shake, flashes, camera motion |
+| K18 | player's comfort | `Accessibility` in `mono.engine/inputactions/include/engine/inputactions/Profile.hpp:52` | toggles, sticks, sensitivity, hold scale, touch controls, `RumbleStrength`. No shake, camera motion or flashes | nothing: the three live in the escape menu |
 | K19 | paint to weights | `MaskService:SamplePoints` ([masks](../engine/SURFACE_MASKS.md)), `EditableMesh:SetVertexSkin` | a mask read at a list of points; 4 influences a vertex | weights in a batch |
+| K20 | what a client decides | `mono.engine/game/src/Play.cpp:288` | `PlatformStand` of its own hero, on and off at will, in the air too | nothing: the jump rule must allow for it |
+| K21 | states on a replica | `TakeCharacterStateEvents` in `mono.engine/scene/src/characters/CharacterState.cpp` | compares adopted rows only, and `Landed` lasts one step | `Land` is worked out |
 
 ## Unknown
 
 | # | question | matters because | probe | settles | answer |
 |---|---|---|---|---|---|
 | U1 | do culling and shadow boxes grow with a drawn scale? | a stretched body could vanish at the edge | one part drawn at 3 times its length, half outside the view, in F3 | if not, the box takes the largest scale of the kind | open |
-| U2 | what does one exact spring step cost in columns? | the size table | `just bench suite.engine.feel.springs` (new) at the three sizes | over 6 ms for 1,000,000: values are worked out only when read | rough: 3.6 ms on one thread for 1,000,000 of 3 axes in numpy, on a busy machine `[M]` |
-| U3 | how often do server and client disagree on a deciding stop? | each tick apart moves a runner 0.27 m | F2 at 0, 100 and 250 ms with 2 % loss | over 1 snap in 100 stops: the deciding kind stays marked experimental | open |
+| U2 | what does one exact spring step cost in columns? | the size table | `just bench suite.engine.feel.springs` (new) at the three sizes | over 6 ms for 1,000,000: values are worked out only when read | rough: 3.6 ms on one thread for 1,000,000, numpy, busy machine `[M]` |
+| U3 | how far does a deciding stop throw the hero back? | every tick apart is 0.27 m at a run | F2 at 0, 100 and 250 ms with 2 % loss | over the limits of P4: the deciding kind stays marked experimental | open |
 | U4 | do ray traced pictures use the drawn row? | reflections must squash too | one squashed part beside a mirror, F3 | if not, the pass reads the same row | open |
 
 ## Joins
 
 | kind | from | to | what crosses | owner | when | if missing or stale |
 |---|---|---|---|---|---|---|
-| map | `LocalTime` (new) | animation, effects, particles, springs | seconds since last step, by thing | `scene` | start of the pose stage | world time |
-| join | deciding stop | character step, prediction | one replicated row | the server | tick | the client keeps walking, and is corrected |
-| map | state changes, falls of `Health` | `Jump`, `Land`, `Hurt` | the same events on every machine | `scene` | after the character step | no answer |
-| join | server script | clients that hold the target | answers of 28 bytes, 256 a packet | [replication](replication.md) | tick, bounded | dropped past 0.25 s: an old hit is not shown |
+| map | `LocalTime` (new) | effects, particles, springs; animation only for what decides | seconds since last step, by thing | `scene` | start of the pose stage | world time |
+| join | deciding stop | character step, tracks, prediction | one replicated row with the seconds left | the server | tick | the client keeps walking, and is corrected |
+| map | state rows, falls of `Health` | `Jump`, `Land`, `Hurt` | worked out by each side from its own rows, not sent | `scene` | after the step or the adoption | no answer |
+| join | server script | clients that hold the target | answers of 40 bytes, 128 a packet, name in its head | [replication](replication.md) | tick, bounded | dropped past 0.25 s: an old hit is not shown |
 | map | answer | [VFX](vfx-system.md) | which `VisualEffect`, point, direction, strength | `effects` | frame | the rest still plays |
 | map | answer | `PlayRumble`, later `PlayHaptic` of [body haptics](body-haptics.md) | strength, seconds | `inputactions` | frame | nil, quiet |
-| map | answer | `CameraShake` of [cameras](camera-and-cinematics.md) | trauma to add, direction, seed | that plan owns rigs and the request; this plan gives the maths | frame | K15 holds it until that plan's phase 2 |
-| map | player's rows | shake, flash, camera motion | 3 numbers, applied last | `PlayerSettings` of the [escape menu](escape-menu.md), drawn beside K18 | on change | full shake, flash limit on |
+| map | answer | `CameraShake` of [cameras](camera-and-cinematics.md) | the request below | here until that plan's phase 2 has the request; this plan keeps the maths | frame | no shake |
+| map | Comfort rows of the [escape menu](escape-menu.md) | drawn camera, flashes | 3 values | `PlayerSettings` | on change | full shake and motion, flashes on, limit on |
 
-Not touched: the [rigid solver](physics-expansion.md), [rollback](network-sim-and-multiplayer.md), the sound graph, IK and
+Not touched: the [rigid solver](physics-expansion.md), [rollback](network-sim-and-multiplayer.md), sound, IK and
 [pose blending](characters/animation.md). Only profiles are saved.
 
 ## Model
 
-**Rule:** an event writes one record, and the picture is worked out from that record and the time since. Only a stop marked
+**Rule:** an event writes one record, and the picture is worked out from that record and the time since. Only a stop or scale marked
 as deciding and the jump numbers enter the tick.
 
-```text
-event (land, hit, fire)          FeelProfile: a table of answers
-        \________________________________/
-                        |  one batch for each name
-   stop    squash, flash, kick    effect, rumble    shake
-     |            |                    |              |
- LocalTime    springs (columns)   VisualEffect     camera
-     \____________|____________________/              |
-              drawn pose                 player's limits, last
-```
-
 **Local time.** A row on a character, projectile, effect or group; a thing uses the nearest row above it. It holds a scale of
-0 to 4 and at most one stop: start tick, hold, ease and scale. Local time is a closed form S(t), and a step's delta is
-S(t1) - S(t0), so a tier that steps every 8 ticks loses nothing. A stronger stop replaces a weaker one; they never add up,
-and last at most 0.25 s.
+0 to 4 and at most one stop: hold, ease and scale. Local time is a closed form S(t), and a step's delta is S(t1) - S(t0),
+so a tier that steps every 8 ticks loses nothing. A stronger stop replaces a weaker one; they never add up, and last at most
+0.25 s. On effects and springs a scale is shown; on a character it decides, so only the authority sets it.
 
 **Two kinds of stop.**
 
-- *Shown* (default): pose, effects and springs hold, and the root walks on. The drawn body stays where it was hit, at most 0.3 m behind (0.08 s at full walk speed would be 1.3 m), and catches up during the ease. No state changes.
-- *Deciding*: a server row. At scale 0 the character step is skipped and a jump is remembered. For a player's hero it counts `InputTick` (K8), so replay gives the same path. A client may predict a stop that it caused in the same input. The server never takes a stop from a client, so nobody can hang in the air.
+- *Shown* (default) holds the **drawn** pose, effects and springs, and changes nothing that a game reads. The pose stage keeps the last drawn joints and limb frames, and blends them into the live ones during the ease. Tracks, markers, root motion and the step run on beneath, also where one process is both sides. The body is drawn at most 0.3 m behind.
+- *Deciding* is a server row. The character step is skipped and tracks hold. **The server ends it by its own ticks**, whatever inputs come. The row says how many seconds are left after the last input applied, which only places the stop in a client's replay. A client may predict a stop that it caused in the same input. The server never takes one from a client.
 
-A rigid body keeps the world's time: touching bodies with two clocks have no common step. A stop on one is shown only, and
-says so once.
+A stop on a rigid body is shown only, and says so once: touching bodies with two clocks have no common step.
+
+**Land on a replica.** `Landed` may never be seen. So: the last row seen was `Freefall` or `Jumping`, and the new one is
+`Landed`, `Running` or `Idle`, or is in the air again with a `Revision` at least 2 higher. The strength is the fall speed of the
+row before. The player's own hero uses the predicted row, once for each `Revision`, so a replay does not land twice.
 
 **Answers.** `FeelProfile` (new) holds one `FeelResponse` (new) for each name: stop, squash (axis, strength), flash colour,
 trauma, rumble, and an `Effect` that names a `VisualEffect` for particles, light and sound. Squash scales by s along the axis
-and by 1/sqrt(s) across it, so volume is kept. It turns about the feet; each limb scales along its
-own axes, which is not exact for a bent limb. The shipped `Default` profile is an ordinary document (V7).
+and by 1/sqrt(s) across it, so volume is kept. It turns about the feet, and is not
+exact for a bent limb. The shipped `Default` profile is an ordinary document (V7).
 
 **Springs.** A row is value, speed, goal and a kind (frequency, damping). A step multiplies by the kind's exact 2 by 2 matrix
-for that delta, so 30 and 144 frames a second give one curve: 7 or 120 steps to the same moment agree to 1e-17 `[M]`. The
-closed form scrubs in Studio and runs on the card. A row sleeps when what is left is under 0.2 % of its kick: 0.47 s at 6 Hz
+for that delta, so 30 and 144 frames a second give one curve: 7 or 120 steps to the same moment agree to 1e-17 `[M]`.
+The closed form scrubs in Studio and runs on the card. A row sleeps when what is left is under 0.2 % of its kick: 0.47 s at 6 Hz
 and damping 0.35 `[M]`. Results go to `ShownPose` (new), a local row like K12: offset, scale, tint. `Transform` is never written.
 
-**Jump.** Each side works it out from its own rows; a client still sends only a direction and a jump, so a cheat gains no more than
-the numbers give everybody.
+**Jump.** Each side works it out from its own rows, and a client still sends only a direction and a jump. The late jump names
+the states it allows, not those it refuses: else a client that switches `PlatformStand` in the air (K20) enters `Freefall`
+from `PlatformStanding` with `Elapsed` 0 and jumps for ever.
 
 | `Humanoid` number | default | rule |
 |---|---|---|
-| `JumpGrace` (new) | 0.1 s, 0 to 0.5 | jump allowed in `Freefall` when `Previous` was neither a jump nor a climb and `Elapsed` is less. No new state |
-| `JumpMemory` (new) | 0.1 s, 0 to 0.5 | an early press waits in the 2 spare bytes of K7, cleared by the jump |
+| `JumpGrace` (new) | 0.1 s, 0 to 0.5 | jump allowed in `Freefall` only when `Previous` was `Running`, `Idle` or `Landed`, and `Elapsed` is less. No new state |
+| `JumpMemory` (new) | 0.1 s, 0 to 0.5 | an early press waits in the 2 bytes of K7, cleared by the jump. The top bit of the count of disabled states marks a row that carries them, so older saves still read |
 | `JumpReleaseGravity` (new) | 1, 1 to 5 | gravity times this while rising with the key up; needs the held bit of K6 |
 | `CornerHelp` (new) | 0 m, up to 0.3 | a head that clips a corner is moved aside by at most this |
 
 **Camera.** Follow is the exact answer to a goal that moves evenly within the frame: at 16 m/s and rate 8 it trails 2.0 m at any
-frame rate, where the common lerp trails 1.75 m at 30 and 1.95 m at 144 `[M]`. A dead zone and look ahead (seconds of the
-hero's speed) move the goal, not the camera. Shake is trauma squared `[W]` times smooth noise from a seed and the time,
-turning more than moving, with trauma falling evenly. Teleports and wormholes reset it.
+frame rate; the common lerp gives 1.75 m at 30 and 1.95 m at 144 `[M]`. A dead zone and look ahead (seconds of the
+hero's speed) move the goal, not the camera. Teleports and wormholes reset it.
 
-**Secondary motion by paint.** A painted region is a *follower bone*, its mask is the skin weight: blending by a mask is what skinning
-does. So any mesh gets it with no new shader, in every pass. Up to 4 regions a mesh; the
-weakest of a vertex's influences gives way. `SpringBoneController` stays for chains that must touch colliders.
+The **engine** adds follow and shake, after all scripts, to the copy of the camera that it draws (K15), times the player's two
+factors. The controller sets a rigid `CFrame` and a `FollowTime` (new), and cannot read the factors. One ball cast
+keeps the shift out of walls. Phase 1 of the camera plan moves follow into its rig, and the attribute is deleted there.
+
+Shake is trauma T, 0 to 1. A new one starts at the sum of what is left and what is added, and replaces the last. As a
+`CameraShake` it is: amplitude T squared `[W]` times 0.1 m and 3 degrees, duration T / 1.5 s, envelope (1 - t / duration)
+squared, 8 to 15 Hz, seed from the target and the answer's name.
+
+**Secondary motion by paint.** A painted region is a *follower bone* and its mask is the skin weight, so any mesh gets it with
+no new shader, in every pass. Up to 4 regions a mesh; the weakest of a vertex's influences gives way. `SpringBoneController` stays for chains that must touch colliders.
 
 **Near and far (V9).** The tier is read when an answer starts, and kept to its end. Strength fades over the last 5 m before a border.
+Reduced halves the particles and steps followers at the pose cadence, Coarse plays flash and stop only, Dormant nothing.
 
-| tier | plays |
-|---|---|
-| Full | all |
-| Reduced | all, effect at half the particles, followers at the pose cadence |
-| Coarse | flash and stop; followers rest |
-| Dormant | nothing |
-
-**Comfort.** The player's row is the last factor: camera shake 0 to 100 %, camera motion (follow, look ahead) 0 to 100 %, flashes on or
-off. The limiter counts flashes that cover over 2.8 % of the
-picture (a quarter of a 341 by 256 block at 1024 by 768 `[W]`) and lets three begin in any second. The fourth is drawn
-as a steady tint.
+**Comfort.** Shake and motion (follow, look ahead) at 0 % give the rigid camera of the script. Flashes off draws none. The
+limiter counts flashes that cover over 2.8 % of the picture (a quarter of a 341 by 256 block at 1024 by 768 `[W]`) and lets
+three begin in any second. The fourth is drawn as a steady tint.
 
 ### What a script writes
 
 ```lua
 local Feel = game:GetService("FeelService")
 Feel:Play(enemy, "Hit", { Point = p, Direction = d, Strength = 0.8, Except = attacker })
-Feel:PlayBatch("Hit", targets, records)        -- 28 bytes each
+Feel:PlayBatch("Hit", targets, records)        -- 28 bytes each: point, direction, strength
 Feel:Stop(hero, { Hold = 0.08, Ease = 0.05, Decides = true })
 Feel:SetTimeScale(projectiles, 0.25)           -- a group
 
@@ -174,20 +168,20 @@ springs:Kick(speeds, 0, #parts)                -- a buffer in
 springs:SetGoals(goals)
 springs:Read(values)                           -- a buffer out
 
-Feel:SetStep("Hit", function(records, count) end) -- once a batch, 0.5 ms, may change strength
+Feel:SetStep("Hit", function(records, count) end) -- once a batch, 0.5 ms, shown answers only
 
 humanoid.JumpGrace = 0.12
-workspace.CurrentCamera:SetAttribute("FollowTime", 0.12) -- until the camera plan's rigs exist
+workspace.CurrentCamera:SetAttribute("FollowTime", 0.12) -- until phase 1 of the camera plan
 ```
 
-`FeelService` (new) is the one door. A step that runs over its time is skipped for that frame, counted and named in the log.
+`FeelService` (new) is the one door. A step over its time is skipped for that frame, counted and named in the log; a deciding
+stop never passes through one.
 
 ### In Studio
 
-A Feel panel in the manner of `mono.studio/src/EffectTimeline.cpp`: a row for each name, each value with its slider, and the
-curves of stop, squash and shake above one time line. Dragging the line shows the model at that moment, forwards and
-backwards, without running the world. Painting a region
-uses the brush of `mono.studio/src/SurfaceMaskPanel.cpp`, and Bake writes the weights as one undo step.
+A Feel panel like `mono.studio/src/EffectTimeline.cpp`: a row for each name, a slider for each value, and the curves above one
+time line. Dragging it shows the model at that moment, both ways, without running the world. A region is painted with the
+brush of `mono.studio/src/SurfaceMaskPanel.cpp`, and Bake writes the weights as one undo step.
 
 ## Placement
 
@@ -195,20 +189,20 @@ New module `mono.engine/feel/` (new), above `scene` and `effects`: answers and s
 
 | data | lives | who marks change | crosses, bytes a frame | decides or only shown |
 |---|---|---|---|---|
-| shown stop, scale | CPU row | `Play`, `Stop` | none | shown |
+| shown stop, scale | CPU row, and the held joints | `Play`, `Stop` | none | shown |
 | deciding stop | replicated row | the server | about 16 B a stop, on the network | decides |
-| springs, 32 B | CPU columns; a copy on the card from F7 | kick, goal, wake | 600 fighters awake, 6 limbs, 80 B: 288 KB | shown |
-| followers | palette joints, 28 B | the pose stage | 4 for each of 10,000: 1.1 MB if all are awake, so tiers halve it | shown |
-| answers | bounded list of a tick | the caller | 2,000 a second at 28 B: 56 KB/s to a client | shown |
+| springs, 32 B | CPU columns; a copy on the card from F7 | kick, goal, wake | 2,000 hits x 0.47 s = 940 awake: 28 of 6 limbs and 912 of one part, 1,080 rows of 80 B, 86 KB | shown |
+| followers | palette joints, 28 B | the pose stage | 4 for each of 10,000 is 1.1 MB; tiers halve it to 560 KB | shown |
+| answers, 40 B: target 8, tick 4, point 12, direction 12, strength 4 | bounded list of a tick | the caller | 2,000 a second: 80 KB/s to a client that holds them all | shown |
 
 | stage | thread or queue | may wait for | grain |
 |---|---|---|---|
 | deciding stops, jump | character step, authority and prediction | nothing | a character |
-| springs, local time | workers, frame | pose stage | 4,096 rows |
+| springs, local time | workers, own rows only, frame | pose stage | 4,096 rows |
 | camera follow, shake | frame, before the view is built | drawn root | one |
 | 1,000,000 drawn springs (F7; 80 MB a frame if uploaded) | one dispatch | kicks uploaded | 64 rows |
 
-Workers write only their own rows.
+The fight uploads about 650 KB a frame. With 6 limbs for each body it would be 451 plus 560 KB, over the limit.
 
 ## Instruments
 
@@ -217,10 +211,11 @@ Workers write only their own rows.
 | `feel.answers`, `feel.dropped` (new) | after the batch | rows a tick | bounds |
 | `feel.springs.awake`, `feel.springs.step` (new) | spring stage | rows, ms | sleep, cost |
 | `feel.upload` (new) | instance upload | bytes a frame | V3 |
-| `feel.stops.corrected` (new) | position correction, K8 | count | U3 |
+| `feel.stops.corrected` (new) | position correction, K8 | metres a stop | U3 |
 | `feel.flashes.held` (new) | flash limiter | count | D4 |
 
-Off: one branch on an empty list. Records (target, name, tier, time) are a `feel` family of [engine hooks](engine-hooks.md) in `docs/hooks.toml`, off by default. Print with `just bench demo.feelfight` (new).
+Off: one branch on an empty list. Records (target, name, tier, time) are a `feel` family of
+[engine hooks](engine-hooks.md), off by default, under the mask rule of [video-features.md](video-features.md). Print with `just bench demo.feelfight` (new).
 
 ## Goes away
 
@@ -234,41 +229,36 @@ Off: one branch on an empty list. Records (target, name, tier, time) are a `feel
 | id | what | done when | command | cost limit | stop when |
 |---|---|---|---|---|---|
 | F1 | springs on parts and values, `ShownPose`, sleep | P1: values at 0.5 s are equal within 1e-5 at 30, 60, 144 steps a second. P2: 0 rows and 0 bytes 1 s after a kick at 6 Hz | `just bench suite.engine.feel.springs` | 1 ms at 100,000 | over 3 ms after two tries |
-| F2 | local time, both stops | P3: the state hash is equal at 1, 3 and all workers, and with shown stops on or off. P4: a stop of 0.1 s at 100 ms delay gives at most 1 snap in 100 stops | `just determinism`, `just test-pr` | 0.02 ms with no stop | U3 fails: ship the shown kind |
-| F3 | profiles, `FeelService`, replication, comfort rows, flash limit | P5: one `Hit` starts all 6 parts in the same frame. P6: of 10 large flashes in a second 3 are drawn. P7: shake at 0 % moves the camera 0 mm | `just test-pr`, `just client-smoke` | 0.2 ms for 100 answers | a second kind of timeline appears |
-| F4 | jump numbers | P8: a jump 5 ticks after an edge works and 7 ticks after fails, the same on server and client. P9: a client that sends jump each tick is never higher than one honest jump | `just sims-test`, `just test-pr` | 0.05 us a step | corrections rise by over 1 % |
-| F5 | camera follow, dead zone, look ahead, shake; Studio panel | P10: the trail at 16 m/s is 2.0 m within 1 cm at 30, 60 and 144. P11: scrubbing to a time twice gives equal pictures | `just ui-check`, `just test-pr` | 0.05 ms | the camera plan's phase 1 lands first: move into it |
-| F6 | painted followers, K13 in columns | P12: weights of each vertex sum to 1. P13: 10,000 hats under 1 ms, 0 when still | `just sims-test`, `just bench demo.feelfight` | 1.1 MB a frame | another influence is needed |
-| F7 | the fight, tiers, springs on the card | P14: 10,000 fighters and 2,000 hits a second add under 1.5 ms. P15: 1,000,000 kicked springs under 1 ms on the card | `just bench demo.feelfight` | 1 MB a frame | F1 already meets the fight: drop the card part |
-| F8 | three rounds of optimisation, demos moved over | P16: each round has a number before and after | `just bench @big` | no world slower by over 1 % | a round gains under 3 % |
+| F2 | local time, both stops | P3: the store hash is equal at 1, 3 and all workers, and with shown stops on or off, also with root motion and one process for both sides. P4: at 100 ms and 2 % loss the corrections of one stop add up to at most 0.27 m if the client predicted it, else to stop x speed: 1.6 m for 0.1 s, 4.0 m for 0.25 s. P5: a client that goes silent, and one that skips 100 input numbers, both stop for the same server ticks as an honest one | `just test-pr`: `mono.engine/game/tests/Feel.cpp` (new), `mono.client/tests/Replicated.cpp` | 0.02 ms with no stop | U3 fails: ship the shown kind |
+| F3 | profiles, `FeelService`, replication, comfort rows, flash limit | P6: one `Hit` starts all 6 parts in the same frame. P7: 100 landings at 2 % loss give 100 `Land` on a replica, none twice. P8: of 10 large flashes in a second 3 are drawn. | `just test-pr`, `just client-smoke` | 0.2 ms for 100 answers | a second kind of timeline appears |
+| F4 | jump numbers; the 2 bytes of K7 in writing, reading, `CommitPredicted` and `Confirms` | P10: a jump 5 ticks after an edge works and 7 ticks after fails, the same on server and client. P11: a client that sends jump each tick, and one that also switches `PlatformStand` each tick, is never higher than one honest jump. P12: an early press gives 0 corrections, and an old save reads | `just test-pr`: `mono.engine/game/tests/CharacterController.cpp`, `mono.engine/game/tests/Hostile.cpp`; `just sims-test physics` for corner help | 0.05 us a step | corrections rise by over 1 % |
+| F5 | camera follow, dead zone, look ahead, shake; Studio panel | P9: shake and motion at 0 % draw the script's `CFrame` itself. P13: the trail at 16 m/s is 2.0 m within 1 cm at 30, 60 and 144. P14: scrubbing to a time twice gives equal pictures | `just ui-check`, `just test-pr` | 0.05 ms | the camera plan's phase 1 lands first: build in its rig |
+| F6 | painted followers, K13 in columns | P15: weights of each vertex sum to 1. P16: 10,000 hats under 1 ms, 0 when still | `just sims-test deform`, `just bench demo.feelfight` | 1.1 MB a frame | another influence is needed |
+| F7 | the fight and its crowd, tiers, springs on the card | P17: the 10,000 fighters exist, and 2,000 hits a second add under 1.5 ms. P18: 1,000,000 kicked springs under 1 ms on the card | `just bench demo.feelfight` | 1 MB a frame | F1 already meets the fight: drop the card part |
+| F8 | three rounds of optimisation, demos moved over | P19: each round has a number before and after | `just bench @big` | no world slower by over 1 % | a round gains under 3 % |
 
-F1, F2, F3 follow each other; F4 and F5 stand alone; F6 needs F1; F7 needs F3.
+F1, F2, F3 follow each other; F4 stands alone; F5 needs F3 for the player's factors; F6 needs F1; F7 needs F3.
 
 The visible scene is a new demo, FeelFight. Actors: a hero with a hat and ears, a dummy, a ledge, a low corner, a crowd
-of 10 to 10,000. Settings: stop 0 to 0.25 s, squash 0.5 to 1.5, spring 1 to 12 Hz, damping 0.1 to 1, follow 0 to 0.5 s,
-trauma 0 to 1. Walk: run off the ledge and jump late; land; strike the dummy at three strengths; set shake to 0 and strike
+of 10 to 10,000. Settings: stop 0 to 0.25 s, squash 0.5 to 1.5, spring 1 to 12 Hz, follow 0 to 0.5 s.
+Walk: run off the ledge and jump late; land; strike the dummy at three strengths; set shake to 0 and strike
 again; raise the crowd to 10,000 and walk from 5 m to 120 m away.
 
 ## Not doing
 
 - Rollback of a whole match, time that runs backwards, a deciding stop for rigid bodies, water or cloth.
-- A node graph for answers: it is a table. Effects have their graph.
-- An unreliable script event. Answers use a bounded list of their own.
+- A node graph for answers: it is a table.
 
 ## Tried and rejected
 
 | idea | number | why | reopen when |
 |---|---|---|---|
-| spring step by speed then place | peak 0.016 at 30 frames a second, 0.044 at 60, 0.057 at 144, exact 0.067 `[M]` | a kick would look four times weaker on a slow machine | never |
-| a compute stage for each soft mesh | a dispatch a part | cost follows instances, against V1 | one large creature |
+| spring step by speed then place | peak 0.016 at 30 frames a second, 0.044 at 60, 0.057 at 144, exact 0.067 `[M]` | four times weaker on a slow machine | never |
 
 ## Sources
 
-Ideas only, no code taken.
-
-- Exact springs, and the lerp that depends on the frame rate: https://theorangeduck.com/page/spring-roll-call and https://gamedeveloper.com/programming/improved-lerp-smoothing-
-- Shake by noise: https://gamedeveloper.com/programming/video-sprucing-up-cameras-with-math. Trauma squared was read only second hand: https://community.gamedev.tv/t/enhanced-camera-shake-with-perlin-noise/204230
-- Both fighters stop, longer for a stronger blow: https://www.ssbwiki.com/Hitlag
+- Exact springs, and the lerp that depends on the frame rate: https://theorangeduck.com/page/spring-roll-call
+- Shake by noise: https://gamedeveloper.com/programming/video-sprucing-up-cameras-with-math. Trauma squared, only second hand: https://community.gamedev.tv/t/enhanced-camera-shake-with-perlin-noise/204230
 - Flashes: https://www.w3.org/WAI/WCAG22/Understanding/three-flashes-or-below-threshold.html
-- Consoles ask for a switch or slider for shake: https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/117
+- Shake sliders: https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/117
 - No source was found on hit stop under server authority: D1 is our own reasoning, which U3 tests.
