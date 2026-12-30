@@ -8,13 +8,20 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Broadphase.hpp>
+#include <engine/physics/Characters.hpp>
 #include <engine/physics/MoveCharacter.hpp>
+#include <engine/physics/OwnedStep.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Ownership.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/CharacterHold.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Ragdoll.hpp>
 #include <engine/scene/characters/Upright.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/environment/FallHeight.hpp>
@@ -22,6 +29,7 @@
 #include <engine/scene/environment/GravityController.hpp>
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/streaming/WorldOrigin.hpp>
+#include <engine/scene/vehicles/Seats.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -329,6 +337,110 @@ TEST_CASE("a GravityController wakes what sleeps under it, and only that", "[phy
 	CHECK(scene.Asleep(crate));
 	const CFrame still = scene.At(other);
 	CHECK(std::memcmp(&still, &rested, sizeof(CFrame)) == 0);
+}
+
+TEST_CASE(
+	"on the side of a ball a limp character gets up, and one in a seat gets out, on its own feet",
+	"[physics][ragdoll][seats][round]"
+) {
+	constexpr float BALL = 500.0f;
+	RoundScene scene;
+	Store &rows = scene.Rows;
+	scene.Ball({}, BALL);
+	engine::physics::RegisterCharacterSystems(scene.Systems);
+	const Vector3 out = Vector3::XAxis;
+	const float ground = BALL + 1.0f;
+	scene.Part(
+		engine::scene::UprightOf(out) * CFrame(Vector3{0.0f, BALL, 0.0f}), Vector3{40.0f, 2.0f, 40.0f}, false
+	);
+	engine::scene::CharacterDesc person;
+	person.Frame = CFrame(out * ground);
+	const Entity model = engine::scene::MakeCharacter(rows, person);
+	const Entity humanoid = rows.Get<engine::scene::Character>(model)->Humanoid;
+	const Entity root = engine::scene::RootOfHumanoid(rows, humanoid);
+	const Entity falls = scene.Create("RagdollController");
+	rows.SetParent(falls, model);
+
+	// Down on its back, and up again with its feet to the middle.
+	rows.Set(root, engine::scene::Motion{Vector3{1.0f, 4.0f, 0.0f}, {}});
+	const bool active = true;
+	REQUIRE(rows.SetProperty(falls, engine::core::Name("Active"), &active, sizeof(active)));
+	scene.Run(1);
+	REQUIRE(rows.Get<engine::scene::RagdollController>(falls)->Limp);
+	float lowest = ground;
+	int down = 0;
+	for (; down < 900 && rows.Get<engine::scene::RagdollController>(falls)->Limp; ++down) {
+		scene.Run(1);
+		lowest = std::min(lowest, scene.At(root).Position.X);
+	}
+	INFO("down for " << down << " ticks, lowest at " << lowest);
+	REQUIRE(down < 900);
+	CHECK(down >= 90);
+	CHECK(lowest > ground - 0.5f);
+	CHECK(scene.At(root).UpVector().Dot(out) > 0.999f);
+	CHECK(scene.At(root).Position.X == Catch::Approx(ground + FEET).margin(0.1f));
+
+	// In a seat it sits as the seat is turned, and gets out beside it.
+	const Entity bench = scene.Part(
+		CFrame(Vector3{ground + 0.5f, 0.0f, 10.0f}) * engine::scene::UprightOf(out),
+		Vector3{3.0f, 1.0f, 3.0f},
+		false
+	);
+	const Entity seat = scene.Create("Seat");
+	rows.SetParent(seat, bench);
+	REQUIRE(engine::scene::Sit(rows, seat, humanoid));
+	scene.Run(30);
+	CHECK(scene.At(root).UpVector().Dot(out) > 0.999f);
+	CHECK((scene.At(root).Position - scene.At(bench).Position).Magnitude() < 3.0f);
+	REQUIRE(engine::scene::LeaveSeat(rows, seat));
+	scene.Run(2);
+	REQUIRE(engine::scene::HoldOf(rows, humanoid) == nullptr);
+	const Vector3 beside = scene.At(root).Position - scene.At(bench).Position;
+	CHECK(scene.At(root).UpVector().Dot(out) > 0.999f);
+	CHECK((beside - out * beside.Dot(out)).Magnitude() > 1.5f);
+	CHECK(scene.At(root).Position.X > ground + FEET - 0.1f);
+	CHECK(scene.At(root).Position.X < ground + FEET + 0.2f);
+}
+
+TEST_CASE(
+	"a client that owns a body on a ball or under a controller moves it as the server does",
+	"[physics][owned-step][round]"
+) {
+	const auto thrown = [](bool owned) {
+		RoundScene scene;
+		scene.Ball({}, 500.0f);
+		const Entity stone =
+			scene.Part(CFrame(Vector3{0.0f, -520.0f, 0.0f}), Vector3{1.0f, 1.0f, 1.0f}, true);
+		const Entity kite = scene.Part(CFrame(Vector3{0.0f, 0.0f, 540.0f}), Vector3{1.0f, 1.0f, 1.0f}, true);
+		const Entity controller = scene.Create("GravityController");
+		engine::scene::GravityController row;
+		row.Direction = Vector3{0.0f, 1.0f, 0.0f};
+		row.Strength = 5.0f;
+		scene.Rows.Set(controller, row);
+		scene.Rows.SetParent(controller, kite);
+		const Entity ada = engine::scene::AddPlayer(scene.Rows, "Ada");
+		for (const Entity body : {stone, kite}) {
+			REQUIRE(engine::scene::SetNetworkOwner(scene.Rows, body, ada));
+			scene.Rows.Set(body, engine::scene::Motion{Vector3{3.0f, 0.0f, 0.0f}, {}});
+		}
+		engine::physics::OwnedStep state;
+		for (int tick = 0; tick < 60; ++tick) {
+			if (!owned) {
+				scene.Run(1);
+				continue;
+			}
+			scene.Rows.AdvanceTick(TICK);
+			(void)engine::physics::StepOwned(scene.Rows, state, ada, {});
+		}
+		return std::vector{scene.At(stone).Position, scene.At(kite).Position};
+	};
+	const std::vector<Vector3> server = thrown(false), client = thrown(true);
+	// A second of falling: to the middle by what is left of the pull 20 m up, and the other up its own way.
+	CHECK(server[0].Y == Catch::Approx(-515.39f).margin(0.05f));
+	CHECK(server[1].Y == Catch::Approx(2.54f).margin(0.05f));
+	CHECK(server[1].Z == Catch::Approx(540.0f).margin(0.01f));
+	CHECK((client[0] - server[0]).Magnitude() < 0.01f);
+	CHECK((client[1] - server[1]).Magnitude() < 0.01f);
 }
 
 // Not a gate: it prints what the pull costs, best of many ticks. `just bench` has no round world yet.
