@@ -346,6 +346,11 @@ TEST_CASE("flat ground settles once in the detail asked for, out to a far horizo
 	}
 	CHECK(unsettled == 0);
 	CHECK(sets == 2);
+	// What is on the device is not kept here as well.
+	size_t kept = 0;
+	for (const TerrainChunks::Chunk *const chunk : chunks.Shown())
+		kept += chunk->Surface.Vertices.capacity() + chunk->Surface.Indices.capacity();
+	CHECK(kept == 0);
 
 	std::vector<scene::TerrainChunkKey> selected;
 	const std::array<double, 2> heights = request.Ground.Heights();

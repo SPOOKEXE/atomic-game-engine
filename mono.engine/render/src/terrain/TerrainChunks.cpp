@@ -35,6 +35,11 @@ namespace engine::render {
 		// were started, so the first chunks of a view wait for no more than this of any other's.
 		constexpr size_t MOST_MESHING = 64;
 
+		// Empties a vector and gives its memory back, which `= {}` and `clear` keep.
+		template <class Item> void LetGoOf(std::vector<Item> &items) {
+			std::vector<Item>().swap(items);
+		}
+
 		double ChunkSide(const scene::TerrainChunkKey &key, float voxel) {
 			return double(scene::TERRAIN_CHUNK_CELLS) * scene::TerrainCellSize(voxel, key.Level);
 		}
@@ -598,8 +603,8 @@ namespace engine::render {
 		Front = std::move(Back);
 		Back.reset();
 		Front->Before.reset();
-		Front->Fresh = {};
-		Front->Gone = {};
+		LetGoOf(Front->Fresh);
+		LetGoOf(Front->Gone);
 		static std::atomic<uint64_t> sets = 0;
 		FrontSerial = ++sets;
 	}
@@ -833,8 +838,8 @@ namespace engine::render {
 		count = std::min(count, Ready.size());
 		for (size_t index = 0; index < count; ++index) {
 			Ready[index]->Placed = true;
-			Ready[index]->Surface.Vertices = {};
-			Ready[index]->Surface.Indices = {};
+			LetGoOf(Ready[index]->Surface.Vertices);
+			LetGoOf(Ready[index]->Surface.Indices);
 		}
 		Ready.erase(Ready.begin(), Ready.begin() + std::ptrdiff_t(count));
 	}
