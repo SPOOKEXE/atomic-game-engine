@@ -200,6 +200,8 @@ namespace engine::vegetation {
 		// Brings the layer one tick nearer to what it should be.
 		//
 		// @param bodies  Who is in the world and needs trunks.
+		// @param cameras How many of the bodies, from the first, are an eye with nothing that could
+		//                run into a trunk. Round ground alone looks at it.
 		// @param viewers Where anybody looks from. The same, but for a world watched
 		//                from outside.
 		// @param ahead   Where fast ones will soon be, for growing early what they come to.
@@ -213,6 +215,7 @@ namespace engine::vegetation {
 			VegetationRole role,
 			const VegetationBudget &budget,
 			std::span<const core::Vector3> bodies,
+			size_t cameras,
 			std::span<const core::Vector3> viewers,
 			std::span<const core::Vector3> ahead,
 			std::span<const core::Vector3> farAhead,
@@ -297,6 +300,8 @@ namespace engine::vegetation {
 			bool Recheck = false;
 			// The start of the work on it, or zero.
 			uint64_t Job = 0;
+			// Whether it is placed again although the same sites may lie there.
+			bool Afresh = false;
 			// Goes with the chunk. Work that starts after that has nobody left to do it for.
 			std::shared_ptr<const uint64_t> Wanted;
 			// Whether `Standing` is `Packed` less what was cleared.
@@ -319,6 +324,8 @@ namespace engine::vegetation {
 			// starts on the woody plants again before then.
 			std::optional<Stems> Coming;
 			uint64_t RootAt = 0;
+			// Whether `Roots` went along with the world's origin and is off by what that rounded.
+			bool Carried = false;
 			// Whether the trunks are those of `Roots` less what was cleared.
 			bool Rooted = true;
 			std::vector<ecs::Entity> Trunks;
@@ -333,8 +340,14 @@ namespace engine::vegetation {
 			// started first.
 			float Across = 0.0f;
 			float Distance = 0.0f;
-			// `Across` to the nearest body.
+			// `Across` to the nearest body, and to the nearest that can run into a trunk. No tick
+			// waits for trunks that only a camera is near.
+			//@{
 			float Body = 0.0f;
+			float Walker = 0.0f;
+			//@}
+			// `Across` to where a fast viewer will soon be, on round ground.
+			float Soon = 1e9f;
 		};
 		// A chunk in the order they are worked on.
 		struct ChunkPlace {
@@ -417,6 +430,7 @@ namespace engine::vegetation {
 			const float *height = nullptr
 		) const;
 		void RecheckIn(const core::AABB &box);
+		void CarryOver(const Generation &before);
 		void WatchPaint(ecs::Store &store);
 		void WatchDigging(ecs::Store &store);
 		void WatchClearings(ecs::Store &store);
@@ -453,6 +467,8 @@ namespace engine::vegetation {
 		bool CoverWanted(const Chunk &chunk, VegetationRole role) const;
 		bool SolidWanted(const Chunk &chunk) const;
 		uint64_t RootsDue(uint64_t tick, float body) const;
+		// Whether somebody may run into the trunks of a chunk, so that a tick waits for them.
+		static bool Walked(const Chunk &chunk);
 		// Whether a trunk is due that waits for some of the batch.
 		bool Overdue(const Batch &batch, uint64_t tick) const;
 
@@ -586,6 +602,17 @@ namespace engine::vegetation {
 		// The viewers and the bodies on round ground.
 		std::vector<RoundEye> Eyes;
 		std::vector<RoundEye> BodyEyes;
+		// Those of the bodies that can run into a trunk, and where the fast viewers will soon be.
+		//@{
+		std::vector<RoundEye> Walkers;
+		std::vector<RoundEye> AheadEyes;
+		//@}
+		// As the last step was told, for the surveys. How far `Ahead` is from who looks.
+		//@{
+		size_t Cameras = 0;
+		std::vector<core::Vector3> Ahead;
+		float Lead = 0.0f;
+		//@}
 		// Who and what the last whole survey was for.
 		std::vector<core::Vector3> Reached;
 		std::vector<core::Vector3> ReachedBodies;

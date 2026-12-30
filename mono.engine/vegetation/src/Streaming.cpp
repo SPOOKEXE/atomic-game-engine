@@ -9,6 +9,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/foliage/Trample.hpp>
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/streaming/Viewers.hpp>
@@ -116,6 +117,13 @@ namespace engine::vegetation {
 				moved ? Ahead(Motion, AHEAD_TICKS, MAXIMUM_AHEAD) : std::vector<Vector3>{};
 			const std::vector<Vector3> farAhead =
 				moved ? Ahead(Flight, FAR_AHEAD_TICKS, MAXIMUM_FAR_AHEAD) : std::vector<Vector3>{};
+			// `ViewerPositions` has the camera first.
+			const auto *const camera = store.Resource<scene::ActiveCamera>();
+			const size_t cameras = camera != nullptr && camera->Entity != ecs::NULL_ENTITY &&
+										   store.Alive(camera->Entity) &&
+										   store.Has<scene::Transform>(camera->Entity)
+									   ? 1
+									   : 0;
 			for (const ecs::Entity entity : layers) {
 				std::unique_ptr<LayerStream> &layer = Layers[entity];
 				const bool fresh = layer == nullptr;
@@ -131,6 +139,7 @@ namespace engine::vegetation {
 					role,
 					budget,
 					held,
+					cameras,
 					Watched ? all.subspan(Bodies) : held,
 					ahead,
 					farAhead,

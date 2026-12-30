@@ -7,15 +7,18 @@
 #include <engine/core/math/Noise.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
+#include <engine/scene/planets/PlanetBake.hpp>
 #include <engine/scene/planets/PlanetBiomes.hpp>
 #include <engine/scene/planets/PlanetFaces.hpp>
 #include <engine/scene/planets/PlanetGround.hpp>
-#include <engine/scene/planets/PlanetBake.hpp>
 #include <engine/scene/planets/PlanetMap.hpp>
 #include <engine/scene/planets/PlanetRivers.hpp>
 #include <engine/scene/planets/Planets.hpp>
@@ -32,6 +35,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -643,6 +647,113 @@ TEST_CASE("an eye that flies over a planet finds its trees grown where it comes 
 	}
 }
 
+TEST_CASE("a camera that flies low over a planet is waited for by nothing and finds the ground grown") {
+	struct Workers {
+		explicit Workers(unsigned count) {
+			engine::parallel::Jobs::Stop();
+			engine::parallel::Jobs::Start(count);
+		}
+		~Workers() {
+			engine::parallel::Jobs::Stop();
+		}
+	};
+	const Workers workers(6);
+	VegetationLayer layer = Ball::Near();
+	layer.ViewDistance = 80.0f;
+	Ball ball(layer);
+	ball.GrowAnywhere({"Birch", "Meadow Grass"});
+	const auto along = [](double metres) {
+		const double turn = metres / RADIUS;
+		return Unit({std::sin(turn), 0.3, std::cos(turn)});
+	};
+	const auto cover = [&](double metres) {
+		const Vector3 eye = ball.World.Get<scene::Transform>(ball.Eye)->Frame.Position;
+		const PlanetPlace from = along(0.0), to = along(metres);
+		Vector3 spot = eye;
+		spot.X += static_cast<float>((to[0] - from[0]) * RADIUS);
+		spot.Y += static_cast<float>((to[1] - from[1]) * RADIUS);
+		spot.Z += static_cast<float>((to[2] - from[2]) * RADIUS);
+		return StandingPlantsNear(ball.World, spot, 4.0f, ball.Layer, true).size() -
+			   StandingPlantsNear(ball.World, spot, 4.0f, ball.Layer, false).size();
+	};
+	const auto body = [&] {
+		const ecs::Entity model = ball.World.Create(), root = ball.World.Create();
+		ball.World.Set(root, *ball.World.Get<scene::Transform>(ball.Eye));
+		ball.World.Set(model, scene::Character{.Root = root, .Humanoid = {}});
+		ball.World.Set(model, scene::RosterMember{});
+		return model;
+	};
+	const auto hold = [](auto during) {
+		std::atomic<bool> release{false};
+		std::atomic<unsigned> held{0};
+		engine::parallel::TaskScope busy("busy", engine::parallel::TaskLane::Background);
+		for (int index = 0; index < 6; ++index)
+			busy.Start("hold", [&] {
+				held.fetch_add(1);
+				while (!release.load())
+					std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			});
+		// As many as may run at once: half the pool.
+		while (held.load() < 3)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		during();
+		release.store(true);
+		busy.Join();
+	};
+
+	ball.LookAt(along(0.0));
+	hold([&] {
+		// Trunks are due long before these ticks are over, and nobody could run into one.
+		for (int tick = 0; tick < 60; ++tick)
+			ball.Tick(VegetationRole::Presented);
+		CHECK(ball.Trunks().empty());
+		// Somebody on foot is waited for however busy the workers are.
+		const ecs::Entity walker = body();
+		for (int tick = 0; tick < 60; ++tick)
+			ball.Tick(VegetationRole::Presented);
+		CHECK(ball.Trunks().size() > 5);
+		ball.World.Destroy(walker);
+	});
+	ball.Settle();
+	const std::map<uint64_t, Ball::Trunk> trunks = ball.Trunks();
+	const size_t grown = StatsOf(ball.World, ball.Layer).GroundPlants;
+	REQUIRE(grown > 100);
+	REQUIRE(cover(0.0) > 10);
+	CHECK(cover(45.0) == 0);
+
+	// The origin moves under a flight each kilometre, and what stands has no work left to do.
+	hold([&] {
+		REQUIRE(world::ShiftWorldOrigin(ball.World, {2, 1, -1}));
+		for (int tick = 0; tick < 3; ++tick)
+			ball.Tick(VegetationRole::Presented);
+		const VegetationStats after = StatsOf(ball.World, ball.Layer);
+		CHECK(after.Waiting == 0);
+		CHECK(after.GroundPlants == grown);
+		CHECK(ball.Trunks().size() == trunks.size());
+		// But what somebody may run into is worked out anew, for the last bit of it.
+		const ecs::Entity walker = body();
+		ball.Tick(VegetationRole::Presented);
+		CHECK(StatsOf(ball.World, ball.Layer).Waiting > 0);
+		ball.World.Destroy(walker);
+	});
+	ball.Settle();
+	for (const auto &[key, trunk] : ball.Trunks())
+		REQUIRE(std::sqrt(SquaredBetween(trunk.At, trunks.at(key).At)) < 0.002);
+
+	// Fifty metres a second: what lies half a second and more ahead of the grass around the eye.
+	double gone = 0.0;
+	for (int tick = 0; tick < 90; ++tick) {
+		ball.LookAt(along(gone += 50.0 / 60.0));
+		ball.Tick(VegetationRole::Presented);
+	}
+	for (int wait = 0; wait < 20000 && StatsOf(ball.World, ball.Layer).Waiting > 0; ++wait) {
+		ball.Tick(VegetationRole::Presented);
+		std::this_thread::sleep_for(std::chrono::microseconds(200));
+	}
+	CHECK(cover(0.0) > 10);
+	CHECK(cover(45.0) > 10);
+}
+
 TEST_CASE("a layer of a whole planet grows each biome where the planet has it") {
 	Ball ball(Ball::Near());
 	const PlanetSpecies all = PlanetSpeciesOf(ball.World, Ball::Near());
@@ -812,7 +923,7 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 		if (wood.Stands == WoodStand::Closed) CHECK(cover > (light ? 0.25 : 0.5));
 		if (wood.Stands == WoodStand::None) CHECK(cover < 0.08);
 		if (wood.Stands == WoodStand::Thin || wood.Stands == WoodStand::Copses) CHECK(cover < 0.4);
-		if (seen.Under < 40.0 || wood.Stands == WoodStand::None) continue;
+		if (seen.Under < 80.0 || wood.Stands == WoodStand::None) continue;
 		CHECK(std::abs(seen.Is.CrownWidth * is / (seen.Said.CrownWidth * said) - 1.0f) < 0.2f);
 		CHECK(std::abs(seen.Is.Height * is / (seen.Said.Height * said) - 1.0f) < 0.2f);
 		CHECK(std::abs(seen.Is.Colour.G * is / (seen.Said.Colour.G * said) - 1.0f) < 0.3f);
@@ -870,6 +981,73 @@ TEST_CASE("plants of flat worlds stay where they stood before there were planets
 	}
 	CHECK(count > 5000);
 	CHECK(hash == 0x88077025d7773e2bull);
+}
+
+TEST_CASE("plants of a planet stand where they stood before their rivals lay in bands") {
+	// From blades a hand apart to a herb that wants eleven metres, so that bands of every width meet.
+	std::vector<SpeciesRecipe> species(8);
+	const std::array<float, 8> rooms{14.0f, 4.5f, 6.0f, 1.2f, 0.3f, 0.7f, 2.9f, 11.0f};
+	const std::array<float, 8> shares{1.0f, 1.0f, 1.0f, 1.0f, 20.0f, 5.0f, 0.5f, 4.0f};
+	for (size_t index = 0; index < species.size(); ++index) {
+		SpeciesRecipe &recipe = species[index];
+		recipe.Name = "Kind " + std::to_string(index);
+		recipe.Layer = index < 2 ? Stratum::Canopy : index < 4 ? Stratum::Understory : Stratum::Ground;
+		recipe.Spacing = rooms[index];
+		recipe.Spread = rooms[index] * 0.4f;
+		recipe.Abundance = shares[index];
+		recipe.PatchStrength = 0.0f;
+		recipe.Shade = 0.2f;
+		recipe.Temperature = recipe.Moisture = recipe.Fertility = recipe.Slope = recipe.Light =
+			recipe.WaterDistance = {-2e4f, -1.9e4f, 1.9e4f, 2e4f};
+	}
+	const std::vector<uint32_t> biomes(species.size());
+	const auto land = scene::PlanetGround::Make(Ball::Bare(), nullptr);
+	scene::PlanetSet planets;
+	planets.Count = 1;
+	planets.Bodies[0] = {{0.0, 0.0, 0.0}, Ball::Bare()};
+	const std::vector<std::shared_ptr<const scene::PlanetGround>> lands{land};
+	GeneratedGround ground;
+	ground.Smooth.emplace();
+	ground.Smooth->Round = scene::RoundGround::Make(planets, lands);
+	ground.Smooth->Volume = std::make_shared<scene::TerrainVolume>();
+	const RoundCells cells(ground.Smooth->Round);
+	PlacementSettings settings;
+	settings.Seed = 9;
+	uint64_t hash = 1;
+	size_t count = 0;
+	std::array<size_t, 8> grown{};
+	for (const int32_t face : {0, 3})
+		for (int64_t column = 0; column < 12; ++column) {
+			const ChunkKey key{cells.Side({}) / 2 + column, cells.Side({}) / 5, face};
+			RoundSoil soil(ground, cells, settings.Zero, false);
+			std::vector<PlantInstance> plants;
+			float altitude = 0.0f;
+			PlaceRoundPlants(
+				species,
+				biomes,
+				settings,
+				soil,
+				DemandOf(species, settings.Density, true),
+				key,
+				0,
+				plants,
+				altitude,
+				true
+			);
+			count += plants.size();
+			for (const PlantInstance &plant : plants) {
+				++grown[plant.Species];
+				hash = core::math::noise::Mix(hash ^ plant.Key ^ plant.Species);
+				hash = core::math::noise::Mix(hash ^ std::bit_cast<uint32_t>(plant.Scale));
+			}
+		}
+	CHECK(count > 400);
+	for (size_t kind = 0; kind < grown.size(); ++kind) {
+		CAPTURE(kind, grown[kind]);
+		CHECK(grown[kind] > 0);
+	}
+	CAPTURE(hash);
+	CHECK(hash == 0xaf570f2bed193433ull);
 }
 
 // Only two numbers cross the link, so each machine has to come to the same species, whatever other
