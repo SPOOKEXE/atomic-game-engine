@@ -415,6 +415,74 @@ TEST_CASE("ground is filled up to a list of heights", "[scene][terrain]") {
 	CHECK_FALSE(EditTerrain(store, edit));
 }
 
+TEST_CASE("a filled slope is as steep and as painted from far as from near", "[scene][terrain]") {
+	RegisterSceneClasses();
+	ecs::Store store("terrain-far-slope");
+	InstallServices(store);
+	store.GetMutable<SmoothTerrain>(TerrainInstanceOf(store))->Smooth = true;
+	// One metre up in eight along X, with another cover past the middle.
+	constexpr int32_t SIDE = 257;
+	constexpr double RISE = 1.0 / 8.0;
+	std::vector<float> heights, cover;
+	for (int32_t row = 0; row < SIDE; ++row)
+		for (int32_t column = 0; column < SIDE; ++column) {
+			heights.push_back(float(column * RISE) + 4.0f);
+			// Where it does not lie it is under its own floor.
+			cover.push_back(column > SIDE / 2 ? heights.back() : -6.0f);
+		}
+	TerrainEdit edit{
+		.Shape = TerrainBrushShape::Heights,
+		.Centre = {128, 32, 128},
+		.Extent = {128, 32, 128},
+		.Heights = heights,
+		.HeightColumns = SIDE,
+		.Material = 1,
+	};
+	REQUIRE(EditTerrain(store, edit));
+	edit.Material = 5;
+	edit.Heights = cover;
+	REQUIRE(EditTerrain(store, edit));
+	const TerrainSnapshot ground = TerrainSnapshotOf(store);
+
+	const float level = 1.0f / std::sqrt(1.0f + float(RISE * RISE));
+	const core::Vector3 up{-float(RISE) * level, level, 0.0f};
+	for (uint8_t coarse = 0; coarse <= 4; ++coarse) {
+		const float cell = ground.VoxelSize * float(1 << coarse), side = cell * TERRAIN_CHUNK_CELLS;
+		size_t judged = 0, steep = 0, painted = 0;
+		for (int32_t z = 0; float(z) * side < 256.0f; ++z)
+			for (int32_t y = 0; float(y) * side < 64.0f; ++y)
+				for (int32_t x = 0; float(x) * side < 256.0f; ++x) {
+					const TerrainChunkSurface mesh = MeshTerrainChunk(
+						ground.Field(), {x, y, z, coarse}, TerrainSurroundings::Uniform(coarse)
+					);
+					for (const TerrainVertex &vertex : mesh.Vertices) {
+						const float at =
+							float(x) * side + float(vertex.Position[0]) / TERRAIN_VERTEX_STEPS * cell;
+						const float deep =
+							float(z) * side + float(vertex.Position[2]) / TERRAIN_VERTEX_STEPS * cell;
+						const float high =
+							float(y) * side + float(vertex.Position[1]) / TERRAIN_VERTEX_STEPS * cell;
+						// The walls it ends in, and cells that reach down to its underside.
+						const float rim = 3.0f * cell;
+						if (at < rim || at > 256.0f - rim || deep < rim || deep > 256.0f - rim ||
+							high < cell + 2.0f)
+							continue;
+						++judged;
+						steep += UnpackTerrainNormal(vertex.Normal).Dot(up) < 0.9976f ? 1 : 0;
+						if (std::abs(at - 128.0f) > cell + 1.0f)
+							painted += vertex.Material == (at > 128.0f ? 5 : 1) ? 0 : 1;
+					}
+				}
+		INFO(
+			"level " << int(coarse) << ": " << judged << " vertices, " << steep << " over 4 degrees off, "
+					 << painted << " of the wrong cover"
+		);
+		CHECK(judged > 50);
+		CHECK(steep == 0);
+		CHECK(painted == 0);
+	}
+}
+
 TEST_CASE("edited ground survives a file and a message, and refuses broken bytes", "[scene][terrain]") {
 	RegisterSceneClasses();
 	ecs::Store store("smooth-terrain-file");

@@ -69,8 +69,11 @@ namespace engine::scene {
 			const std::array<float, 8> &corners,
 			bool edited
 		) {
-			// A brick forgets distances past a few voxels, which would pull a wide
-			// cell's crossing to its middle. There the crossing is halved out.
+			// A brick forgets distances past a few voxels, and a wide cell's corners lie further
+			// off than that. So where the surface crosses a side in a brick, the crossing is
+			// halved out, and the slope is taken there. From the corners a gentle slope would be
+			// flat, with a step of 45 degrees at each height of the lattice.
+			core::Vector3 crossed;
 			const auto crossing = [&](uint8_t from, uint8_t to, float a, float b) {
 				const float straight = a / (a - b);
 				if (!edited || step == 1) return straight;
@@ -81,12 +84,12 @@ namespace engine::scene {
 				}
 				const auto brick = [&](int32_t along) {
 					return find(
-							   start[0] + toward[0] * along,
-							   start[1] + toward[1] * along,
-							   start[2] + toward[2] * along
-						   ) != nullptr;
+						start[0] + toward[0] * along,
+						start[1] + toward[1] * along,
+						start[2] + toward[2] * along
+					);
 				};
-				if (!brick(0) && !brick(step)) return straight;
+				if (brick(0) == nullptr && brick(step) == nullptr) return straight;
 				int32_t near = 0, far = step;
 				while (far - near > 1) {
 					const int32_t middle = (near + far) / 2;
@@ -103,6 +106,21 @@ namespace engine::scene {
 						b = value;
 					}
 				}
+				// As far to both sides as a brick surely remembers.
+				constexpr int32_t ASIDE = 2;
+				const int32_t inside = a < 0.0f ? near : far;
+				std::array<int32_t, 3> place{};
+				for (size_t axis = 0; axis < 3; ++axis)
+					place[axis] = start[axis] + toward[axis] * inside;
+				std::array<float, 3> rise{};
+				for (size_t axis = 0; axis < 3; ++axis) {
+					std::array<int32_t, 3> before = place, after = place;
+					before[axis] -= ASIDE;
+					after[axis] += ASIDE;
+					rise[axis] =
+						distance(after[0], after[1], after[2]) - distance(before[0], before[1], before[2]);
+				}
+				crossed = crossed + core::Vector3{rise[0], rise[1], rise[2]}.Unit();
 				return (float(near) + a / (a - b)) / float(step);
 			};
 			std::array<float, 3> sum{};
@@ -151,9 +169,10 @@ namespace engine::scene {
 			// The field's slope at each corner, a step to both sides, blended to where the
 			// vertex is. One corner's alone would jump from cell to cell, and what grows
 			// by slope would have teeth. Along one side of the cell that is its two
-			// corners and one more beyond each.
-			std::array<float, 3> along{};
-			for (size_t axis = 0; axis < 3; ++axis) {
+			// corners and one more beyond each. Not where the crossings told it.
+			std::array<float, 3> along{crossed.X, crossed.Y, crossed.Z};
+			const bool told = crossed.Magnitude() > 1e-3f;
+			for (size_t axis = 0; axis < 3 && !told; ++axis) {
 				const size_t u = (axis + 1) % 3, v = (axis + 2) % 3;
 				for (size_t side = 0; side < 4; ++side) {
 					const bool right = (side & 1) != 0, up = (side & 2) != 0;
