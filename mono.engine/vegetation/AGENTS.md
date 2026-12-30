@@ -56,6 +56,11 @@ guide for someone using it.
 - They share the tiles of far trees too (`SharedTiles.cpp`), by `Generation::Rules` and the
   tile's place, and each world passes over what another is placing. Whatever a tile follows
   from must be in the rules. What is dug or painted is not, so such ground shares nothing.
+- `Trunks.cpp` raises stems, forks, roots and cactus arms for the picture and for `TrunksOf` both,
+  so a collider is where the wood is. Change a stem there and nowhere else. It takes the circle it
+  turns by: colliders have the even one of `+ - * / sqrt`, and pictures the one of the C library.
+- `IndividualOf` changes a recipe by the seed of one plant (`CrownVariation`). `GrowPlant` and
+  `TrunksOf` both go through it, or a crown stands on another tree's stem.
 - All values in a vertex are finite and its shares lie in 0 to 1. `PlantBuilder`
   bounds them in one place.
 
@@ -107,6 +112,11 @@ guide for someone using it.
 - A recipe is text somebody else may have written. `ReadSpecies` refuses it whole
   or returns numbers in range. A new number is one row in `SpeciesFields`, which
   the reader, the writer, the bounds and the Studio panel all follow.
+- `SpeciesLibrary.cpp` holds the older species and `PlanetSpecies.cpp` those that came with
+  planets. A flat biome that is older keeps its list, so no saved world grows anything else.
+- `Invented.cpp` makes species up out of a built-in one, a `Habit` and the biome's `Climate`. All of
+  it is integer hashes and `+ - * / sqrt`, and a test holds a hash of the bits. That hash changes
+  when a species it starts from does: set it anew, and look at a sheet of them.
 
 ## Checks
 

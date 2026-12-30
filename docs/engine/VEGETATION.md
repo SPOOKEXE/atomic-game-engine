@@ -29,8 +29,7 @@ layer.Moisture = 0.5
 layer.Parent = workspace
 ```
 
-`Biome` names a built-in set: Boreal Forest, Desert, Meadow, Savanna, Temperate
-Forest, Tropical Shore or Wetland. `Species` lists names separated by commas and
+`Biome` names a built-in set, see [Biomes](#biomes). `Species` lists names separated by commas and
 is used in place of the biome. A layer grows at most 48 species in one place. With `Mask`
 empty the layer grows on the generated terrain, see [On a planet](#on-a-planet) for a round one. On smooth terrain, digging
 or heaping up the ground grows only the plants there again.
@@ -91,6 +90,57 @@ stand in a wood and grass in its clearings.
 `VegetationService:SampleClimate(layer, position, normal)` tells what a place is
 like, and `GetGroundColor` gives the colour its ground cover has. Use the second
 to tint the ground, so the grass does not end at its roots.
+
+## Biomes
+
+Each has trees or bushes, smaller plants and ground cover of its own. Those of a planet are chosen
+so that you can tell where you are by the outline of the trees alone:
+
+| Biome | What tells it apart |
+|---|---|
+| Boreal Forest | Spruce, Pine and Birch over heather |
+| Cold Steppe | a lone low Steppe Elm, Sagebrush, Steppe Fescue |
+| Desert | Saguaro, Joshua Tree and Quiver Tree, tufts of leaves on bare arms |
+| Dry Scrub | Olive, Stone Pine, Dragon Tree and Juniper with Lavender and Rock Rose |
+| Dry Tropical Forest | Bottle Tree, Baobab and Flame Tree, wide stems and flat red crowns |
+| Meadow | grasses and flowers, copses of Oak and Birch on a planet |
+| Rain Forest | Kapok and Strangler Fig on roots like walls over Meranti, Mahogany and Tree Fern |
+| Savanna | Umbrella Thorn, a flat roof on a forked stem |
+| Temperate Forest | Oak, Beech, Birch and Pine |
+| Temperate Rain Forest | Redwood, Hemlock and a mossy Bigleaf Maple over Sword Fern |
+| Tropical Shore | Palm, Mangrove and Screw Pine on stilts |
+| Tundra | Wind Spruce bent over, Dwarf Willow, Dwarf Birch, Cotton Grass, Reindeer Lichen |
+| Wetland | Swamp Cypress with a flared foot, Willow, Bulrush |
+
+Nothing grows on Ice. `VegetationService:GetBiomes()` lists them all with their species. Desert,
+Meadow, Savanna, Tropical Shore and Wetland have fewer species on flat ground than on a planet.
+
+## Species of its own
+
+A world can have plants no other world has. `InventRecipe` makes one up for a biome:
+
+```lua
+local vegetation = game:GetService("VegetationService")
+local names = {}
+for number = 0, 5 do
+	local recipe = vegetation:InventRecipe("Rain Forest", { Seed = 42, Number = number, Strangeness = 0.4 })
+	vegetation:SetRecipe(recipe.Name, recipe)
+	table.insert(names, recipe.Name)
+end
+layer.Species = "Rain Forest: " .. table.concat(names, ", ")
+```
+
+- The same seed, biome and number give the same species on every machine, to the bit. A stand
+  of six takes some microseconds to make up, and nothing has to be sent.
+- Numbers 0 to 5 make one stand: trees first, then shrubs, then ground cover. Higher numbers go through
+  the three again.
+- The biome bounds the plant. Cold gives needles and narrow crowns, dry gives small leaves and stout
+  stems, wet and warm gives height and wide leaves. The size of the stem, the crown, the leaves and the
+  spacing follow from each other.
+- `Strangeness` goes from 0, the colours and outlines of Earth, to 1: leaves of any colour and crowns
+  that nothing here has. Height, spacing and niche stay as they are.
+- `InventRecipe` stores nothing. What it returns is a recipe like any other, so change what you like
+  before `SetRecipe`.
 
 ## Trees to the horizon
 
@@ -250,6 +300,19 @@ A tree draws each leaf of its recipe as a spray, a twig of small ones. With a `L
 more the spray is a fine one with about eighty leaves, so a wide crown closes with few triangles and
 still shows small leaves.
 
+What gives a tree its outline, beside `Crown`:
+
+| Field | What it does |
+|---|---|
+| `Forks`, `ForkWays` | the stem splits so often, into 2 to 4 arms each time |
+| `Swell`, `SwellHeight` | a belly in the stem, and how far up |
+| `WindLean` | bent over by the wind, all of a species the same way |
+| `Flatness` | branches and leaves lie level, so the crown falls into flat layers |
+| `Tufted` | leaves gather at the ends of bare branches. On a `Moss` it makes a frayed cushion |
+| `RootCount`, `RootHeight`, `RootReach`, `RootWeb` | roots above the ground: stilts at a `RootWeb` of 0, walls at 1 |
+| `Moss` | moss on the bark, most on its upper sides and low down |
+| `CrownVariation` | how much the crowns of one species differ in width, depth and green |
+
 `Litter` is dead leaves strewn over a disc `Spread` wide: `BladeCount` of them, about `BladeWidth`
 long, curled and folded up to `Height`. They are of three outlines, and go from `LeafColor` to
 `LeafAccent`. A third is near `AutumnColor`, and another third is last year's, dark as earth.
@@ -315,8 +378,9 @@ ground's colour around the camera.
 
 ## Servers and clients
 
-A server grows no leaves. It keeps an invisible cylinder for each trunk near a
-character, in the same place as the tree each client draws. `Collide = false` on a
+A server grows no leaves. It keeps invisible cylinders for each trunk near a
+character, in the same place as the tree each client draws. They follow a bent or forked stem, the
+arms of a cactus, and roots that stand above the ground, up to three metres over the foot. A plant has at most 24. `Collide = false` on a
 layer leaves trunks out. Every trunk a character can reach is there: trunks are
 kept to 56 metres from a viewer.
 
@@ -336,7 +400,7 @@ for a picture.
 - The two coarsest levels of a tree or shrub have a few large leaves, turned a little out
   of the crown to where a viewer on the ground stands. Turned further, they would hide the
   crown's far side: too bright with the sun behind the viewer and too dark against it.
-  Needles stay needles there: each spray is two long spikes, turned half way, and all the
+  Needles are spikes there: each spray is two long spikes, turned half way, and all the
   way on a crown with the shape `Cone`, where the ground would show between the branches.
   The fronds of palms and ferns keep a few pointed leaflets, as wide as all those that are
   gone.
@@ -345,8 +409,9 @@ for a picture.
   any way, or the few large ones would look like the fronds of a fern. The crown shades as a
   ball, so it has a light and a dark side. Each leaflet of a fern is a spray at the two finest
   levels. Bushes have sprays from the third level on, and before that
-  round leaves with a toothed rim, of four corners too. Needles, and
-  leaves narrower than 0.4 of their length, such as those of a willow, stay as they are.
+  round leaves with a toothed rim, of four corners too. Needles are sprays at the two finest
+  levels, a twig with smaller ones and needles on all of them. Further off the needles close to
+  pointed twigs. Leaves narrower than 0.4 of their length, such as those of a willow, stay as they are.
   See [Painting a plant by its vertices](FOLIAGE.md#painting-a-plant-by-its-vertices).
 - Branches grow unevenly, so a crown has clumps with gaps between them. Each leaf knows how
   much sky it sees through the others: leaves within a clump are darker and bluer, those at
@@ -374,6 +439,9 @@ for a picture.
 - A plant is 32 bytes: every species has six individuals, and each plant is one of
   them, turned, scaled and tinted. The graphics device picks the plants in view and
   the level of each.
+- Trees and shrubs have a far picture for each of their six individuals, and one view has room for
+  64 at a time. A biome of a planet needs 12 to 60, Temperate Forest the most, and a made up stand at most
+  30, see [Foliage](FOLIAGE.md). Plants that find no room, as where two rich biomes meet, keep their coarsest mesh.
 - `GroundDistance` sets how far grass and flowers reach. They thin on the way, and
   this is the number to lower first. Past it a terrain layer can stand on as slices with no
   plants: give it a `TurfHeight` and make `TurfFrom` the same distance, see
