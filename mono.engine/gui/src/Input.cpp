@@ -7,6 +7,7 @@
 #include "PointerSelectors.hpp"
 #include "TargetedSemantic.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -543,6 +544,7 @@ namespace engine::gui {
 
 	void ScreenElements(const Store &store, Entity root, std::vector<ScreenElement> &out) {
 		ENGINE_PROFILE_CAT("gui screen elements", engine::core::ProfileCategory::Interface);
+		ENGINE_DELTA("gui.elements.list");
 		out.clear();
 		std::vector<Entity> pending;
 		EachScreenCollector(store, [&](Entity collector, const CanvasTransform &transform) {

@@ -5,6 +5,7 @@
 #include "TextShapeCache.hpp"
 #include "Utf8.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -3813,6 +3814,7 @@ namespace engine::gui {
 		std::swap(LastMarks, Marks);
 		// The bar in the frame graph says what made the interface build again.
 		ENGINE_PROFILE_DYNAMIC_STABLE("gui rebuilt", Cause.Text(), engine::core::ProfileCategory::Interface);
+		ENGINE_DELTA("gui.interface.build");
 
 		// The camera flew on and nothing else happened, so only canvases are read again.
 		const bool onlyCanvases = Fresh && RestKnown && halves.Rest == Rest;
@@ -3842,6 +3844,7 @@ namespace engine::gui {
 			});
 			if (layers.size() > 1) {
 				ENGINE_PROFILE_CAT("gui collector signatures", engine::core::ProfileCategory::Interface);
+				ENGINE_DELTA("gui.collectors.sign");
 				CollectorStamps stamps(store, layers, true);
 				// A layout can move collectors about in their tables, so each looks for its own.
 				for (size_t index = 0; onlyCanvases && index < layers.size(); index++) {
@@ -4143,6 +4146,7 @@ namespace engine::gui {
 
 	bool Compiled::RebuildCollector(Store &store, Entity collector, const CompileRequest &request) {
 		ENGINE_PROFILE_CAT("gui collector compile", engine::core::ProfileCategory::Interface);
+		ENGINE_DELTA("gui.collectors.build");
 		// `List` is this collector's alone now, whatever `Rebuild` left in it.
 		Painted.clear();
 		RestKnown = false;

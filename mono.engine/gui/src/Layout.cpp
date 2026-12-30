@@ -4,6 +4,7 @@
 #include "TextShapeCache.hpp"
 #include "Utf8.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Log.hpp>
@@ -3115,6 +3116,7 @@ namespace engine::gui {
 			const std::span<const Entity> *changed
 		) {
 			ENGINE_PROFILE_CAT("gui layout", engine::core::ProfileCategory::Interface);
+			ENGINE_DELTA("gui.layout.place");
 
 			// Forces the class table up before the first `IsA` below, which is
 			// what makes a store that has never seen this module still lay out.
@@ -3287,6 +3289,7 @@ namespace engine::gui {
 			return 0;
 		}
 
+		ENGINE_DELTA("gui.collectors.place");
 		detail::ArrangeNodeCanvases(store);
 		ReconcileVirtualCollectionAnchors(store, collector);
 		AdvancePages(store, seconds, collector);

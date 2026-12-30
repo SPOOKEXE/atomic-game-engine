@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Adornments.hpp>
@@ -65,6 +66,7 @@ namespace engine::gui {
 			if (HighlightDrawn(store, entity)) drawn.push_back(entity);
 		});
 		if (drawn.empty()) return;
+		ENGINE_DELTA("gui.highlights.collect");
 		std::sort(drawn.begin(), drawn.end(), [](Entity left, Entity right) { return left.Id < right.Id; });
 		if (drawn.size() > MAX_HIGHLIGHTS) drawn.resize(MAX_HIGHLIGHTS);
 
