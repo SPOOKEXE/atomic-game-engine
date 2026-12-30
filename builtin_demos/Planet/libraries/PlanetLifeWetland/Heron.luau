@@ -12,7 +12,7 @@ local Heron: Kinds.Species = {
 	Name = "Wetland Heron",
 	Rig = "Bird",
 	Way = "Flock",
-	PerKm2 = 14,
+	PerKm2 = 18,
 	Count = { 2, 5 },
 	Spread = 14,
 	Roam = 110,
@@ -29,7 +29,7 @@ local Heron: Kinds.Species = {
 	Reach = 380,
 	Slope = 22,
 	Wade = 0.35,
-	Air = { Height = { 8, 16 }, Speed = 8.5, Beat = 1.6, Neck = 0.95 },
+	Air = { Height = { 16, 26 }, Speed = 8.5, Beat = 1.6, Neck = 0.95 },
 	Variants = { { Share = 0.5 }, { Share = 0.5, Size = 0.95 } },
 	Coat = {
 		Pattern = "Feathers",
