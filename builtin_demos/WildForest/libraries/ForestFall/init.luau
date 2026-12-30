@@ -940,9 +940,9 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 	-- --- soil and leaves -------------------------------------------------------
 	-- They lie over the seams of ground and rock, so that a stone stands in the earth and not on it.
 	local covers = GroundCover.Holder("Soil and leaves", home, folder)
-	-- `share` is of the leaves. `glade` is where the glade is by now, for the world's zero may have moved. It returns the
-	-- frame of the ground there, whose Y is how the ground lies, if there is any.
-	local function cover(glade: CFrame, x: number, z: number, from: number, size: number, share: number, depth: number): CFrame?
+	-- `share` is of the leaves, and the earth is `wide` times the size. `glade` is where the glade is by now, for the
+	-- world's zero may have moved. It returns the frame of the ground there, whose Y is how the ground lies, if there is any.
+	local function cover(glade: CFrame, x: number, z: number, from: number, size: number, share: number, depth: number, wide: number): CFrame?
 		local function under(east: number, south: number): Vector3?
 			local at = ground:FindGround(glade:PointToWorldSpace(Vector3.new(x + east, from, z + south)), Vector3.new(0, -14, 0))
 			return if at ~= nil then glade:PointToObjectSpace(at) else nil
@@ -954,14 +954,14 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 		end
 		local up = if east ~= nil and south ~= nil then (south - here):Cross(east - here).Unit else Vector3.yAxis
 		local turn = (x * 97 + z * 53) % 360
-		GroundCover.Lay("Soil", here, { Size = size, Depth = depth, Up = up, Turn = turn, Parent = covers })
+		GroundCover.Lay("Soil", here, { Size = size * wide, Depth = depth, Up = up, Turn = turn, Parent = covers })
 		GroundCover.Lay("Litter", here, { Size = size * 1.25, Depth = depth, Up = up, Turn = turn + 70, Share = share, Parent = covers })
 		local right = Vector3.zAxis:Cross(up)
 		return glade * CFrame.fromMatrix(here, if right.Magnitude > 0.1 then right.Unit else Vector3.xAxis, up)
 	end
 	for _, stone in STONES do
 		local size = pieces[stone[1]].Size * stone[6]
-		cover(home, stone[2], stone[4], stone[3] + 3, 1.1 * math.max(size.X, size.Z) + 0.7, 0.4, 0.3 + 0.18 * size.Y)
+		cover(home, stone[2], stone[4], stone[3] + 3, 1.1 * math.max(size.X, size.Z) + 0.7, 0.62, 0.3 + 0.18 * size.Y, 1)
 	end
 	-- Along the line where the wall goes into the turf behind it, which only its meshes know.
 	task.spawn(function()
@@ -996,7 +996,7 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 				end
 			end
 			if seam ~= nil then
-				local lies = cover(glade, seam.X, seam.Z, TOP + 3, 3.4, 0.75, 1)
+				local lies = cover(glade, seam.X, seam.Z, TOP + 3, 3.8, 0.85, 1.3, 1.9)
 				-- None on a steep place, where they would slide.
 				if lies ~= nil and lies.UpVector.Y > 0.72 then
 					bedAt(lies.Position, lies.UpVector, lies.RightVector, 1.1, SEAM, 0.6)
@@ -1006,7 +1006,7 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 	end)
 	-- And on the steep earth beside the upper rock.
 	for _, slope in SLOPES do
-		cover(home, slope[1], slope[2], 20, 3.6, 0.25, 1)
+		cover(home, slope[1], slope[2], 20, 3.6, 0.35, 1, 1.2)
 	end
 	grow("Fall flowers", BANK, "Fall Anemone, Fall Campion, Fall Spray", 1)
 	grow("Fall bushes", EDGE, "Fall Shrub", 1)

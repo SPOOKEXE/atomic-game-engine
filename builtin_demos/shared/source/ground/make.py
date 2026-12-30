@@ -618,7 +618,7 @@ def litter(g: Graph) -> None:
 
 
 def soil(g: Graph) -> None:
-    """Dark crumbling earth of a wood with small stones, roots and needles. The hollows between its crumbs go first."""
+    """Crumbling brown earth of a wood with small stones, roots and needles. The hollows between its crumbs go first."""
     metres, relief = 2.3, 0.05
     a, b = stone_stamp(g, 1, 6, 0.6, 0.35, 96, 0.12), stone_stamp(g, 2, 5, 0.3, 0.5, 96)
     thread = leaf_stamp(g, 3, ((0, 0.06), (0.5, 0.08), (1, 0.03)), 0.16, 0, 96)
@@ -638,11 +638,11 @@ def soil(g: Graph) -> None:
     is_stone = g.times(g.levels(one(grit), 0.05, 0.15), g.levels(g.minus(stone, earth), 0, 0.03), name="is_stone")
     is_root = g.levels(one(roots), 0.1, 0.4)
     height = g.plus(g.mix(earth, stone, is_stone), g.levels(is_root, 0, 1, 0, 0.09), name="height")
-    colour = g.ramp(g.noise(9, 6, 12, gain=0.65), (0.25, "#231a12"), (0.5, "#33271b"), (0.75, "#453626"))
+    colour = g.ramp(g.noise(9, 6, 12, gain=0.65), (0.25, "#362a1d"), (0.5, "#4f3d2c"), (0.75, "#6a553e"))
     colour = g.mix(colour, g.levels(fine, 0.2, 0.8, 0.3, 0.7), 0.5, "overlay")
-    colour = g.mix(colour, g.ramp(solid(g, crumbs), (0, "#2a2017"), (0.4, "#4a3a29"), (0.7, "#372a1d"), (1, "#5a4934"), factor="blue"), g.levels(one(crumbs), 0.1, 0.5, 0, 0.6))
+    colour = g.mix(colour, g.ramp(solid(g, crumbs), (0, "#413325"), (0.4, "#725c43"), (0.7, "#55422f"), (1, "#8a7355"), factor="blue"), g.levels(one(crumbs), 0.1, 0.5, 0, 0.6))
     colour = g.mix(colour, g.ramp(solid(g, grit), (0, "#5b564e"), (0.4, "#7d766a"), (0.7, "#66594a"), (1, "#8d877c"), factor="blue"), is_stone)
-    colour = g.mix(colour, g.ramp(solid(g, roots), (0, "#5a4630"), (0.5, "#786146"), (1, "#473523"), factor="blue"), is_root)
+    colour = g.mix(colour, g.ramp(solid(g, roots), (0, "#8a6e4e"), (0.5, "#b89872"), (1, "#6d543a"), factor="blue"), is_root)
     near = g.hollows(height, 5, 5)
     occlusion = g.levels(g.times(near, g.hollows(height, 20, 3)), 0, 1, 0.2, 1, name="occlusion")
     colour = g.mix(colour, g.levels(near, 0, 1, 0.45, 1), 0.7, "multiply")

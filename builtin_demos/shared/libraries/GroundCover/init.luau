@@ -31,7 +31,7 @@ export type Options = {
 -- to the side of a stone. Leaves slide off.
 type Look = { Tile: number, Color: Color3, Order: number, From: number, To: number, Depth: number }
 local KINDS: { [Kind]: Look } = {
-	Soil = { Tile = 2.3, Color = Color3.new(0.66, 0.68, 0.7), Order = 1, From = 78, To = 125, Depth = 1.2 },
+	Soil = { Tile = 2.3, Color = Color3.new(0.52, 0.54, 0.58), Order = 1, From = 78, To = 125, Depth = 1.2 },
 	Litter = { Tile = 1.5, Color = Color3.new(0.4, 0.37, 0.42), Order = 2, From = 48, To = 82, Depth = 0.9 },
 }
 local PATH = "demoassets/shared/image/ground/"
@@ -100,12 +100,13 @@ function GroundCover.Follow(layer: VegetationLayer, reach: number?, most: number
 			return one
 		end
 		local new = { Soil = made("Soil"), Litter = made("Litter") }
-		new.Litter.AngleFadeStart, new.Litter.AngleFadeEnd = 40, 72
+		new.Litter.AngleFadeStart, new.Litter.AngleFadeEnd = 62, 130
 		new.Soil.AngleFadeStart, new.Soil.AngleFadeEnd = 72, 135
 		-- Lighter than earth elsewhere, for a dark band round a pale trunk looks painted on.
-		new.Soil.Color = Color3.new(1, 0.94, 0.86)
+		new.Soil.Color = Color3.new(0.95, 0.92, 0.88)
 		-- Rain throws it up the bark as a stain, so it fades more than it breaks into clods.
 		new.Soil.HeightMix = 0.3
+		new.Soil.NormalWeight = 0.25
 		for _, cover in { new.Soil, new.Litter } do
 			cover.FadeDistance = far
 			cover.DepthFade = 1
@@ -155,7 +156,7 @@ function GroundCover.Follow(layer: VegetationLayer, reach: number?, most: number
 			-- No two alike, and the same whenever one comes back.
 			local turn = (tree.At.X * 73.1 + tree.At.Z * 41.7) % 360
 			local wide = 1 + 0.12 * tree.Height
-			-- Earth that fades up the bark, and leaves on the flat of the roots.
+			-- Earth that fades up the bark, and lower down some leaves that lean on it.
 			covers.Soil.Size = Vector3.new(wide * 1.5, wide * 1.5, 0.8 + 0.02 * tree.Height)
 			covers.Litter.Size = Vector3.new(wide * 2, wide * 2, 0.5)
 			covers.Soil.CFrame = frameOf(tree.At, Vector3.yAxis, turn)

@@ -329,7 +329,7 @@ local function Cover(kind: string, size: Vector3, tile: number, place: CFrame): 
 end
 local earth = Cover("soil", Vector3.new(11, 6, 3), 2.3, CFrame.new(-8, 0, -3.6) * UP)
 -- Earth sticks to the side of a thing. Leaves slide off it.
-earth.AngleFadeStart, earth.AngleFadeEnd = 80, 125
+earth.AngleFadeStart, earth.AngleFadeEnd = 95, 150
 earth.SortOrder = -3
 local leaves = Cover("litter", Vector3.new(10, 6, 2), 1.5, CFrame.new(-7, 0, -2.6) * UP)
 leaves.Color = Color3.fromRGB(190, 180, 185)
