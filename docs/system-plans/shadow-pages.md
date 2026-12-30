@@ -264,9 +264,9 @@ All D16. Today: each map of the sun 16, lamps 24. Bits: jobs of 256 rows. Areas 
 | SP9 | water, mirrors, particles, fog shafts, glass at level 4, far sides, second views, other worlds | P17: a tower's shade on water at 300 m, on ground in a mirror and as a shaft in fog, each within 0.05 of rays; two worlds in one window each have their own | as SP3 | fog 0.2 ms | over 0.4: half the steps |
 | SP10 | card scene's sights (its CS3) for scenes over 4,096 rows; flat copies; `Tuft` calls `SunSeen` | P18: 131,072 parts, eye and sun moving: under 0.3 ms of main thread, picture as listed by the processor. P19: a shader that samples `shadowMap` by hand shades within 0.02 of before to 96 m | `just render-check "[sunpages]"` (new), `just bench demo.tuft` | 36 sights | CS3 not there: SP11 waits |
 | SP11 | D1: on for all, old maps deleted, guides rewritten | P20: a search for the deleted names finds nothing; no world of `@big`, nor `demo.planet` or `demo.survivalisles`, slower by over 3 % | `just test-pr`, `just bench @big demo.planet demo.survivalisles` | - | one is slower: a choice until SP12 |
-| SP12 | three rounds of optimisation; ladder measured and its rows handed to frame budget | P21: the budgets met, or number and reason here | the same | - | a round gains under 3 % |
+| SP12 | three rounds of optimisation; ladder measured and its rows handed to frame budget | P21: budgets met, or number and reason | the same | - | a round gains under 3 % |
 
-Each picture test fails when `render.shadow.pages_drawn` (new) stayed 0. Walk (SP11): in Studio set softness 2, drag `ClockTime`, save, load, play, walk from a room through a doorway to a hill.
+Picture tests fail when `render.shadow.pages_drawn` (new) stayed 0. Walk (SP11): in Studio set softness 2, drag `ClockTime`, save, load, play, walk from a room through a doorway to a hill.
 
 ## Not doing
 
