@@ -129,6 +129,8 @@ set(shared_libraries
 	Mirrors-1-world/DemoSet
 	Mirrors-1-world/DemoTour
 	Mirrors-1-world/MirrorFacets
+	Particles/DemoSet
+	Particles/DemoTour
 	RecursionHall/DemoSet
 	RecursionHall/DemoTour
 	StressMirrors/MirrorFacets

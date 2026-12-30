@@ -386,6 +386,16 @@ demoCamera:SetAttribute("FieldOfView", 62)
 demoCamera:SetAttribute("FarPlaneZ", 1000)
 demoCamera:SetAttribute("CFrame", CFrame.lookAt(Vector3.new(0, 10, 36), Vector3.new(0, 4, -4)))
 
+-- --- the fair ----------------------------------------------------------------
+--
+-- What stands round the stage, and a camera film. The attribute `Stage` set to false leaves the
+-- effects alone.
+local fair = script:FindFirstChild("FairGrounds")
+if fair ~= nil and script:GetAttribute("Stage") ~= false then
+	local build: (LuaSourceContainer) -> () = require(fair) :: any
+	build(script)
+end
+
 -- --- motion and the flipbook check -------------------------------------------
 
 -- A sheet leaves this table once its facts have been checked.
