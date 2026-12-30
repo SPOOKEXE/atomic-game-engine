@@ -185,8 +185,8 @@ worker thread, and the next atlas is drawn meanwhile.
 
 ## What it costs
 
-One atlas is 4 MiB of video memory, and there are at most 64 of them, 256 MiB. On a device
-that does not read BC7 one is 16 MiB and there are at most 16. When all places are taken and
+One atlas is 4 MiB of video memory, and there are at most 80 of them, 320 MiB. On a device
+that does not read BC7 one is 16 MiB and there are at most 20. When all places are taken and
 another mesh wants one, the atlas longest unused goes, if nothing asked for it in the last 8
 frames. Every panel of Studio is a frame of its own, so what one panel leaves unused may be
 on the next. When all of them are in use, the one that saves the fewest triangles leaves its
@@ -198,6 +198,26 @@ that, which is about when a bake has paid for itself. If it was shown for less, 
 be in view for 240 frames. So nothing is baked by turns when a camera spins among more looks
 than there are places: some looks keep their atlas and the others stay meshes until the camera
 rests.
+
+What a view asks for and what it gets are gauges, which the MCP tool `metrics_read` reads:
+`render.impostors.shown`, `.waiting` and `.held`. While the camera rests, `waiting` goes to 0 when
+there is room for all of them. When it stays above 0, there is none, and that many looks stay meshes.
+
+A planet asks for most where biomes meet, so a species has
+[fewer individuals](VEGETATION.md#on-a-planet) there. With 64 places and six individuals of each, five
+borders in the demo `Planet` asked for 58 to 132 looks, seen from 70 metres up at 1920 by 1080. With
+80 places, fewer individuals and half of the species invented:
+
+| Biomes in view | Looks before | Without a picture before | Looks now | Without one now |
+|---|---|---|---|---|
+| Boreal, Temperate, Temperate Rain Forest | 72 | 8 | 48 | 0 |
+| Temperate, Temperate Rain, Dry Tropical, Rain Forest | 132 | 68 | 76 | 0 |
+| Boreal and Temperate Forest, Meadow | 58 | 0 | 51 | 0 |
+| Desert, Savanna, Dry Scrub | 77 | 13 | 41 | 0 |
+| Temperate, Dry Tropical, Rain Forest | 131 | 67 | 63 | 0 |
+
+Of 12,507 places on land drawn by lot from that planet's map, 4 have species within 1,600 metres that ask for more
+than 80, 95 at most. Five to seven biomes meet there, and the looks with the fewest trees stay meshes.
 
 While something is baked, 30 MiB more are held (21 MiB without blocks), and given back 240
 frames later.

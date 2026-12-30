@@ -415,6 +415,8 @@ TEST_CASE("a mixed wood is all impostors while one walks and turns in it", "[ren
 	}
 	CHECK(least == TREES);
 	CHECK(trial.Ledger.Held() == MAXIMUM_IMPOSTORS);
+	CHECK(trial.Ledger.Showing() == TREES);
+	CHECK(trial.Ledger.Without() == 0);
 	// Each look was only ever compared once.
 	CHECK(trial.Checks == LOOKS);
 
@@ -426,6 +428,8 @@ TEST_CASE("a mixed wood is all impostors while one walks and turns in it", "[ren
 	plain.Show(WishesOf(0, TREES), 3000);
 	CHECK(plain.Shown == MAXIMUM_IMPOSTORS / 4);
 	CHECK(plain.Bakes == int(MAXIMUM_IMPOSTORS / 4));
+	CHECK(plain.Ledger.Showing() == MAXIMUM_IMPOSTORS / 4);
+	CHECK(plain.Ledger.Without() == TREES - MAXIMUM_IMPOSTORS / 4);
 	CHECK(plain.Ledger.WorkSignature() == 0);
 	CHECK(ImpostorAtlasBytes(true) * MAXIMUM_IMPOSTORS <= IMPOSTOR_BUDGET);
 	CHECK(ImpostorAtlasBytes(true) * (MAXIMUM_IMPOSTORS + 1) > IMPOSTOR_BUDGET);

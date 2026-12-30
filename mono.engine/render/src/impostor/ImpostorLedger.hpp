@@ -27,8 +27,8 @@
 namespace engine::render {
 	// The most video memory all atlases take, and how many of them that is where the device
 	// reads blocks (`ImpostorLibrary::Packs`). Where it does not it is a quarter as many.
-	inline constexpr uint64_t IMPOSTOR_BUDGET = 256ull << 20;
-	inline constexpr size_t MAXIMUM_IMPOSTORS = 64;
+	inline constexpr uint64_t IMPOSTOR_BUDGET = 320ull << 20;
+	inline constexpr size_t MAXIMUM_IMPOSTORS = 80;
 	// Vertices a frame may read to know a mesh, a small share of a millisecond.
 	inline constexpr size_t IMPOSTOR_FRAME_VERTICES = 16'384;
 	// Frames nobody has to show an atlas for before another may have its place. Every panel
@@ -273,6 +273,12 @@ namespace engine::render {
 		size_t Ready() const;
 		size_t Refused() const;
 		size_t Held() const;
+		// Of the looks this view asked for, how many have an atlas that is shown, and how many wait
+		// for one, be it for their turn or for a place.
+		//@{
+		size_t Showing() const;
+		size_t Without() const;
+		//@}
 		// Of a key that has had a check, or null.
 		const ImpostorMatch *MatchOf(uint64_t key) const;
 
@@ -342,6 +348,8 @@ namespace engine::render {
 		// Whether something is wanted that only time is missing for, such as a mesh that changed a
 		// moment ago.
 		bool Resting = false;
+		// How many this view wants that may not ask for a place yet.
+		size_t Barred = 0;
 		// Whether an atlas that was there already was only found once it was wanted, so that
 		// what is drawn of this view does not show it yet.
 		bool Found = false;

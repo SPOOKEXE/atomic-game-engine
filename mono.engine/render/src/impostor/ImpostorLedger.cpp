@@ -60,6 +60,7 @@ namespace engine::render {
 		Wanted.clear();
 		Unread.clear();
 		Stuck = Resting = Found = false;
+		Barred = 0;
 		size_t held = 0;
 		for (auto &[place, entry] : Entries) {
 			if (entry.Shaded + IMPOSTOR_SHADE_FRAMES < Frame) entry.Shades = false;
@@ -174,6 +175,7 @@ namespace engine::render {
 			if (!MayReturn(entry)) {
 				// A still picture waits for this too.
 				Resting = true;
+				++Barred;
 				return;
 			}
 		}
@@ -225,6 +227,19 @@ namespace engine::render {
 		return size_t(std::ranges::count(Entries, Stage::Refused, [](const auto &entry) {
 			return entry.second.State;
 		}));
+	}
+
+	size_t ImpostorLedger::Showing() const {
+		return size_t(std::ranges::count_if(Entries, [&](const auto &entry) {
+			return entry.second.Shown && entry.second.Used == Frame;
+		}));
+	}
+
+	size_t ImpostorLedger::Without() const {
+		return Barred + Unread.size() + size_t(std::ranges::count_if(Wanted, [&](const Asked &asked) {
+				   const auto found = Entries.find(asked.Place);
+				   return !ForShade(asked) && (found == Entries.end() || !found->second.Shown);
+			   }));
 	}
 
 	const ImpostorMatch *ImpostorLedger::MatchOf(uint64_t key) const {

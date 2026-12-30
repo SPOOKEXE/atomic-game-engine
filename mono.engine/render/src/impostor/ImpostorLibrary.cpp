@@ -7,6 +7,7 @@
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Log.hpp>
+#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 
 #include <SDL3/SDL_timer.h>
@@ -870,6 +871,10 @@ namespace engine::render {
 	void ImpostorLibrary::Step(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command) {
 		if (Worked == Frame) return;
 		ENGINE_PROFILE_CAT("bake impostors", core::ProfileCategory::Render);
+		// One that waits while the camera rests found all places taken.
+		core::Metrics::SetGauge("render.impostors.shown", double(Ledger.Showing()));
+		core::Metrics::SetGauge("render.impostors.waiting", double(Ledger.Without()));
+		core::Metrics::SetGauge("render.impostors.held", double(Ledger.Held()));
 		Ledger.Read(state.Meshes);
 		if (Ledger.Judging() != nullptr) {
 			MadeAt = Frame;
