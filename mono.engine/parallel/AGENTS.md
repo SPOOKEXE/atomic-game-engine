@@ -31,6 +31,8 @@ threads that remain and why.
 - A frame scope is joined inside the tick that started it. A background scope is
   polled, and its results are published at one point, on the owner's thread, in
   the order they were asked for.
+- Background tasks take turns by the name of their scope, not by who came first. Name a
+  scope after its system with a fixed text, however many scopes that system starts.
 - Never `Join` inside a task, because that holds the worker. `co_await` the
   arrival.
 - Hold no lock, profile scope or thread-local reference across `co_await`. The task
