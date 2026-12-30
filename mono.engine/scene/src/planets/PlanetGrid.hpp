@@ -18,21 +18,21 @@
 #include <vector>
 
 namespace engine::scene::detail {
-	namespace {
-		// Each face's way out, the way its columns go and the way its rows go: those of the
-		// faces of a cube picture.
-		struct FaceAxes {
-			std::array<int32_t, 3> Out, Right, Down;
-		};
-		[[maybe_unused]] constexpr std::array<FaceAxes, PlanetMap::FACES> FACE_AXES{{
-			{{1, 0, 0}, {0, 0, -1}, {0, -1, 0}},
-			{{-1, 0, 0}, {0, 0, 1}, {0, -1, 0}},
-			{{0, 1, 0}, {1, 0, 0}, {0, 0, 1}},
-			{{0, -1, 0}, {1, 0, 0}, {0, 0, -1}},
-			{{0, 0, 1}, {1, 0, 0}, {0, -1, 0}},
-			{{0, 0, -1}, {-1, 0, 0}, {0, -1, 0}},
-		}};
+	// Each face's way out, the way its columns go and the way its rows go: those of the
+	// faces of a cube picture.
+	struct FaceAxes {
+		std::array<int32_t, 3> Out, Right, Down;
+	};
+	inline constexpr std::array<FaceAxes, PlanetMap::FACES> FACE_AXES{{
+		{{1, 0, 0}, {0, 0, -1}, {0, -1, 0}},
+		{{-1, 0, 0}, {0, 0, 1}, {0, -1, 0}},
+		{{0, 1, 0}, {1, 0, 0}, {0, 0, 1}},
+		{{0, -1, 0}, {1, 0, 0}, {0, 0, -1}},
+		{{0, 0, 1}, {1, 0, 0}, {0, -1, 0}},
+		{{0, 0, -1}, {-1, 0, 0}, {0, -1, 0}},
+	}};
 
+	namespace {
 		[[maybe_unused]] double Dot(const std::array<int32_t, 3> &axis, const PlanetPlace &way) {
 			return axis[0] * way[0] + axis[1] * way[1] + axis[2] * way[2];
 		}
