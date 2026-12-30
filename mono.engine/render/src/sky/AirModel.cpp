@@ -295,6 +295,8 @@ namespace engine::render {
 			rows.Table[index] = glm::vec4(tables.Echo[index], 0.0);
 		// `OutdoorAmbient` is what the sky of the Earth gives at noon, and other air gives its share.
 		static const glm::dvec3 USUAL = AirTablesOf(AirNumbersOf({}, {.Radius = 6'371'000.0f})).Sky.back();
+		for (int part = 0; part < 3; ++part)
+			rows.Table[size_t(part)].w = float(USUAL[part]);
 		for (size_t index = 0; index < tables.Sky.size(); ++index)
 			rows.Table[tables.Echo.size() + index] = glm::vec4(tables.Sky[index] / USUAL, 0.0);
 		const double row = AirRowOfSun(level + Dip(air.Radius, altitude));

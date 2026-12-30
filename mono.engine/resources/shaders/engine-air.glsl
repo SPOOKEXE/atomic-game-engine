@@ -42,6 +42,8 @@ const float AIR_PI = 3.14159265358979;
 // Rows of `AIR_TABLE`: later light for three heights, and then the light of the sky on level ground,
 // each for this many heights of the sun.
 const int AIR_SUNS = 12, AIR_FLOORS = 3, AIR_SKY = 36;
+// What `SkyOverPlace` is counted in, for one of sunlight.
+#define AIR_NOON vec3(AIR_TABLE(0).w, AIR_TABLE(1).w, AIR_TABLE(2).w)
 
 bool AirIsThere() {
 	return AIR_GAS.w > 0.0;

@@ -18,7 +18,7 @@ AirBetween AirBeforeEye(vec3 way, float far) {
 // Ground that is not drawn, as light toward the eye for one of sunlight.
 vec3 BareGround(vec3 way, float far) {
 	vec3 at = PLACE_EYE.xyz + way * far;
-	return AIR_GROUND.rgb * SunThroughAir(at) * max(dot(PlaceUp(at), AIR_SUN.xyz), 0.0);
+	return AIR_GROUND.rgb * (SunThroughAir(at) * max(dot(PlaceUp(at), AIR_SUN.xyz), 0.0) + SkyOverPlace(at) * AIR_NOON);
 }
 
 // The sun before the air, for one of sunlight. As bright as it is it would be a white hole in the
