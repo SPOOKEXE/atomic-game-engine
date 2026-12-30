@@ -25,6 +25,6 @@ vec3 PlanetSkyColour(sampler2D space, vec2 uv) {
 			uv * pass.Target.xy
 		);
 	// Day is as bright here as a wall in the sun, and an eye that sees that sees no star.
-	if (pass.StarMotion.w > 0.5) past += Stars(way, 8.0 * light + past, pixelAngle);
+	if (pass.StarMotion.w > 0.5) past += Stars(way, 30.0 * light + past, pixelAngle);
 	return light + past * air.Through + SunDisc(way, pixelAngle, air.Through) * AIR_LIGHT.rgb;
 }
