@@ -20,6 +20,14 @@ namespace engine::vegetation {
 
 		// `THICK` of `Placement.cpp`: what thickets and the land between have of a full stand, on average.
 		constexpr float LONE = 0.1f, THICK = LONE + (1.0f - LONE) * scene::THICKETS;
+		// The mean of the square of `scene::ThicketAt`, measured.
+		constexpr float SQUARES = 0.4615f;
+		// The share of the land that would have the same shrubs if they stood as close as this all over it:
+		// they thin out to the rim of a thicket and of a bush.
+		constexpr float IN_THICKETS = THICK * THICK /
+									  (LONE * LONE + 2.0f * LONE * (1.0f - LONE) * scene::THICKETS +
+									   (1.0f - LONE) * (1.0f - LONE) * SQUARES);
+		constexpr float IN_BUSHES = IN_THICKETS * scene::THICKETS * scene::THICKETS / SQUARES;
 
 		bool InBushes(const SpeciesRecipe &recipe) {
 			return recipe.Spacing >= 1.0f;
@@ -147,7 +155,7 @@ namespace engine::vegetation {
 			const float scale = 0.75f + 0.25f * plant.Health;
 			return plant.Of->Square * scale * scale * std::numbers::pi_v<float>;
 		};
-		float outlines = 0.0f, leaves = 0.0f;
+		float outlines = 0.0f, leaves = 0.0f, share = 0.0f;
 		std::vector<float> covers(grown.size());
 		for (size_t index = 0; index < grown.size(); ++index) {
 			const Grown &plant = grown[index];
@@ -160,6 +168,10 @@ namespace engine::vegetation {
 								 plant.Weight / whole;
 			covers[index] = number * area(plant);
 			outlines += covers[index];
+			share += (stratum == Stratum::Ground	? 1.0f
+					  : InBushes(*plant.Of->Recipe) ? IN_BUSHES
+													: IN_THICKETS) *
+					 covers[index];
 			if (InBushes(*plant.Of->Recipe)) stand.Bushes += covers[index];
 			stand.Number += number;
 			const float scale = 0.75f + 0.25f * plant.Health;
@@ -173,7 +185,9 @@ namespace engine::vegetation {
 		stand.Width *= by;
 		stand.Height *= by;
 		stand.Colour = stand.Colour * by;
-		stand.Cover = 1.0f - std::exp(-outlines);
+		// They stand on a share of the land alone and lie over each other there.
+		share *= by;
+		stand.Cover = share > 0.0f ? share * (1.0f - std::exp(-outlines / share)) : 0.0f;
 		// Shrubs seldom lie over each other, and their leaves do.
 		stand.Hides = stratum == Stratum::Ground ? 1.0f - std::exp(-leaves)
 												 : stand.Cover * (1.0f - std::exp(-leaves * by));

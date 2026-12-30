@@ -1544,10 +1544,7 @@ TEST_CASE("shrubs and ground cover of a planet stand as LowPlants tells it to wh
 				scene::PlanetBiomeTable()[biome].Name << (cover ? ", ground cover: " : ", shrubs: ") << stands
 													  << " of the ground, told " << told
 			);
-			// The glades of a rain forest are so small that ferns of the shade beside them take some of the
-			// room.
-			const bool glades = !cover && biome == size_t(scene::PlanetBiome::RainForest);
-			CHECK(std::abs(stands - told) < (glades ? 0.18 : 0.075));
+			CHECK(std::abs(stands - told) < 0.05);
 		}
 	}
 }
