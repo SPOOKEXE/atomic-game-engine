@@ -29,7 +29,8 @@ the probes there, or the flat `Ambient`. Corners therefore darken by themselves.
 It knows only the picture. A wall that leaves the view takes its light along, and a thing is taken to be 40 cm thick.
 Where that shows, put probes there.
 
-`Off` is the default, and a frame with it off is the frame of before.
+`Off` is the default, and a frame with it off is the frame of before. A client's script may set it for its own player, as
+a graphics menu does. That holds until the server changes its own.
 
 ## Baked into probes
 
@@ -59,7 +60,7 @@ probes.Parent = workspace
 | `Intensity` | multiplies the light, 0 to 16 |
 | `Fade` | metres inside the sides over which the light comes in, so that the edge of a box in the open does not show. 0 for a room |
 | `Baked` | the picture. A script may set another one of the same `Size` and `Spacing`: bake by day and by night and change over |
-| `Enabled` | off, the flat `Ambient` lights the box |
+| `Enabled` | off, the flat `Ambient` lights the box. The server's to set, like the rest of a volume it made |
 
 A bake sees what stands still: anchored parts, meshes, smooth ground, plants and water. Simulated bodies and characters are
 left out. It is lit by the sun, the lamps, everything with an `EmissiveStrength` and, as its sky, by `Ambient` and

@@ -14,6 +14,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/environment/BouncedLight.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -323,6 +324,27 @@ TEST_CASE("a client script lights the world for its own player", "[scripting][cl
 	say(1.0f, 18.0f);
 	CHECK(shown().ClockTime == 18.0f);
 	CHECK(shown().Brightness == 3.0f);
+
+	// The quality of bounced light goes the same way.
+	const auto bounce = [&](scene::BouncedLightQuality quality) {
+		authority.Set(scene::ServiceOf(authority, lighting), scene::BouncedLightSettings{quality});
+		say(1.0f, 18.0f);
+	};
+	bounce(scene::BouncedLightQuality::Full);
+	CHECK(scene::LightingOf(replica).BouncedLight == scene::BouncedLightQuality::Full);
+	const bool chosen = runtime->Run(
+		language == script::Language::Luau
+			? "local l = game:GetService('Lighting') l.BouncedLight = Enum.BouncedLightQuality.Half "
+			  "assert(l.BouncedLight == Enum.BouncedLightQuality.Half)"
+			: "const l = game.GetService('Lighting'); l.BouncedLight = Enum.BouncedLightQuality.Half; "
+			  "if (l.BouncedLight !== Enum.BouncedLightQuality.Half) throw new Error('kept');"
+	);
+	INFO(runtime->LastError());
+	REQUIRE(chosen);
+	CHECK(scene::LightingOf(replica).BouncedLight == scene::BouncedLightQuality::Half);
+	CHECK(replica.Get<scene::BouncedLightSettings>(service)->Quality == scene::BouncedLightQuality::Full);
+	bounce(scene::BouncedLightQuality::Off);
+	CHECK(scene::LightingOf(replica).BouncedLight == scene::BouncedLightQuality::Off);
 }
 
 TEST_CASE("script ownership survives callbacks sharing one VM and source path", "[scripting][client]") {

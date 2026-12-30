@@ -3773,6 +3773,10 @@ namespace engine::scene {
 		 "`Lighting.BouncedLight`: whether light off the surfaces in the picture is traced off, at half or "
 		 "at "
 		 "full resolution; a service without one traces none."},
+		{"scene.LocalBouncedLight",
+		 "Resource: the `Lighting.BouncedLight` the scripts of a joined machine set for that machine alone, "
+		 "kept until the server changes its own. Never saved or replicated.",
+		 true},
 		{"scene.LightProbes",
 		 "On a `LightProbeVolume`: the box its probes stand in, how far apart, and the picture their baked "
 		 "light is in."},
@@ -4840,6 +4844,8 @@ namespace engine::scene {
 		RegisterInstanceGroupComponents();
 		// Appended for the same reason: the pads and roads in the ground.
 		RegisterTerrainWorkComponents();
+		// Appended for the same reason: the bounced light a client's scripts set for its player.
+		RegisterUnsaved<LocalBouncedLight>("scene.LocalBouncedLight");
 	}
 
 	void RegisterSceneClasses() {

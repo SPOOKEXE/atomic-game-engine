@@ -21,8 +21,14 @@ namespace engine::scene {
 		constexpr std::array<std::string_view, 3> QUALITIES{"Off", "Half", "Full"};
 		constexpr float MOST_METRES = 10000.0f, MOST_LIGHT = 16.0f;
 
+		BouncedLightQuality AuthoredOn(const ecs::Store &store, ecs::Entity lighting) {
+			const auto *settings = store.Get<BouncedLightSettings>(lighting);
+			return settings == nullptr ? BouncedLightQuality::Off : settings->Quality;
+		}
+
 		// `Lighting.BouncedLight`, by member name. Reads `Off` for a service that has never been
-		// given a choice, and the first write adds the component.
+		// given a choice, and the first write adds the component. A joined machine's scripts set it
+		// for that machine alone.
 		ecs::PropertyDescriptor QualityProperty() {
 			ecs::PropertyDescriptor property;
 			property.Name = core::Name("BouncedLight");
@@ -32,9 +38,9 @@ namespace engine::scene {
 			property.Kind = ecs::PropertyKind::Computed;
 			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<BouncedLightSettings>()});
 			property.Writes = property.Reads;
+			property.ReplicaLocalWrite = true;
 			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
-				const auto *settings = store.Get<BouncedLightSettings>(instance);
-				const size_t index = settings == nullptr ? 0 : static_cast<size_t>(settings->Quality);
+				const size_t index = static_cast<size_t>(BouncedLightOn(store, instance));
 				if (index >= QUALITIES.size()) return false;
 				*static_cast<core::Name *>(out) = core::Name(QUALITIES[index]);
 				return true;
@@ -43,7 +49,11 @@ namespace engine::scene {
 				const core::Name named = *static_cast<const core::Name *>(value);
 				for (size_t index = 0; index < QUALITIES.size(); index++)
 					if (named == core::Name(QUALITIES[index])) {
-						store.Set(instance, BouncedLightSettings{static_cast<BouncedLightQuality>(index)});
+						const auto quality = static_cast<BouncedLightQuality>(index);
+						if (store.AdoptOnly())
+							store.SetResource(LocalBouncedLight{AuthoredOn(store, instance), quality});
+						else
+							store.Set(instance, BouncedLightSettings{quality});
 						return true;
 					}
 				return false;
@@ -164,6 +174,12 @@ namespace engine::scene {
 		static const ecs::ClassId klass =
 			(RegisterSceneClasses(), ecs::Classes::Find(core::Name("LightProbeVolume")));
 		return klass;
+	}
+
+	BouncedLightQuality BouncedLightOn(const ecs::Store &store, ecs::Entity lighting) {
+		const BouncedLightQuality authored = AuthoredOn(store, lighting);
+		const auto *local = store.Resource<LocalBouncedLight>();
+		return local != nullptr && local->Authored == authored ? local->Value : authored;
 	}
 
 	void RegisterBouncedLightComponents() {

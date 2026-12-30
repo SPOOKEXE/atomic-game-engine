@@ -37,6 +37,19 @@ namespace engine::scene {
 		BouncedLightQuality Quality = BouncedLightQuality::Off;
 	};
 
+	// Resource, on a client: the quality its own scripts set, as a graphics menu does. Kept until the
+	// server changes its row, which stays as it was sent. Never saved or sent.
+	//
+	// @since v0.28
+	struct LocalBouncedLight {
+		// The server's choice when this one was made, and what this player sees.
+		BouncedLightQuality Authored = BouncedLightQuality::Off;
+		BouncedLightQuality Value = BouncedLightQuality::Off;
+	};
+
+	// How bounced light is traced here: the player's own choice, or else the service's row.
+	BouncedLightQuality BouncedLightOn(const ecs::Store &store, ecs::Entity lighting);
+
 	// On a `LightProbeVolume`: a box of places, evenly apart, at which the light from all sides was
 	// baked. Everything in the box is lit by the nearest of them in the place of the flat
 	// `Ambient`, whether it stands still or moves.

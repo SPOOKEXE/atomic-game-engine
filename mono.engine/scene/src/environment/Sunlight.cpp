@@ -115,8 +115,7 @@ namespace engine::scene {
 		}
 		if (const auto *reflections = store.Get<ScreenSpaceReflectionSettings>(service))
 			lighting.ScreenSpaceReflections = reflections->Quality;
-		if (const auto *bounced = store.Get<BouncedLightSettings>(service))
-			lighting.BouncedLight = bounced->Quality;
+		if (service != ecs::NULL_ENTITY) lighting.BouncedLight = BouncedLightOn(store, service);
 		if (const auto *shadows = store.Get<SunShadowSettings>(service))
 			lighting.SunShadows = ClampedSunShadows(*shadows);
 
