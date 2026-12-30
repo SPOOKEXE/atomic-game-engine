@@ -17,6 +17,7 @@ repository's MIT licence.
 | `cliff` | pale limestone in beds, cracked and streaked by rain | 12 |
 | `ledge` | the same stone where the sea has pitted it. Also for boulders | 5 |
 | `track` | the packed earth of a cart road, with grit, gravel and straw in its dips | 3 |
+| `regolith` | grey dust of a moon: pits over older pits, crumbs and broken stones | 4.2 |
 
 Name one as `demoassets/shared/image/ground/meadow.amat`, in a `TerrainLayer` or a `Material`. The levels are those of
 real ground in daylight, so a white `Color` is right to begin with. `Color` multiplies, and a demo

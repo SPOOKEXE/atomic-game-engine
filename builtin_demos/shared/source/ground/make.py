@@ -521,9 +521,54 @@ def ledge(g: Graph) -> None:
     finish(g, colour, height, roughness, occlusion, relief, metres)
 
 
+def regolith(g: Graph) -> None:
+    """Dust of a body without air: beaten soft and full of small pits, one over the other, with crumbs and broken stones on it."""
+    metres, relief = 4.2, 0.2
+    side = 96
+    rim = g.add("gradient", [], width=side, height=side, type="radial", start_x=0.5, start_y=0.5, end_x=0.98, end_y=0.5)
+    worn = g.noise(4, 4, 300, width=side, height=side, gain=0.55)
+    # A pit is a bowl with a lip: 0.5 is the ground it was struck into.
+    bowl = g.curve(rim, (0, 0.06), (0.25, 0.12), (0.5, 0.42), (0.62, 0.66), (0.72, 0.62), (1, 0.5))
+    pit = g.pick("0.r 1.r zero 2.r", bowl, worn, g.levels(rim, 1.0, 0.72))
+
+    def pits(cells: int, copies: int, density: float, seed: int, name: str) -> str:
+        """Pits of one size as a height around 0.5, softer in some places than in others."""
+        laid = g.scatter(
+            pit, g.grey(density), cells=cells, copies=copies, size_x=0.95, size_y=0.95, size_random=0.6, depth=0.02, lean=0.0,
+            seed=seed, name=name,
+        )
+        old = g.levels(g.noise(cells + 2, 3, seed + 40), 0.3, 0.7, 0.35, 1)
+        return g.mix(g.grey(0.5), g.pick("0.r 0.r 0.r one", g.mix(g.grey(0.5), laid, 1)), old)
+
+    soft = g.levels(g.noise(3, 5, 1, gain=0.5), 0.25, 0.75, name="soft")
+    clods = g.levels(g.noise(56, 6, 9, gain=0.72), 0.28, 0.72, name="clods")
+    grains = g.noise(256, 2, 8, gain=0.8, name="grains")
+    base = g.levels(soft, 0, 1, 0.1, 0.3)
+    for laid, deep in ((pits(4, 1, 0.75, 31, "wide"), 0.34), (pits(9, 2, 0.6, 32, "middle"), 0.17), (pits(23, 2, 0.55, 33, "small"), 0.07)):
+        base = g.plus(base, g.levels(laid, 0, 1, 0, deep))
+    base = g.plus(base, g.plus(g.levels(clods, 0, 1, 0, 0.055), g.levels(grains, 0.2, 0.8, 0, 0.012)), name="base")
+    a, b = stone_stamp(g, 1, 5, 0.15, 0.55), stone_stamp(g, 2, 6, 0.25, 0.5, 64)
+    where = g.levels(g.noise(5, 4, 11), 0.42, 0.72, name="where")
+    crumbs = solid(g, g.scatter(b, g.levels(where, 0, 1, 0.08, 0.7), cells=90, copies=3, size_x=0.8, size_y=0.6, size_random=0.8, depth=0.4, lean=0.3, seed=61, name="crumbs"))
+    stones_ = solid(g, g.scatter(a, g.levels(where, 0, 1, 0.03, 0.4), cells=22, copies=2, size_x=0.75, size_y=0.55, size_random=0.8, depth=0.4, lean=0.25, seed=62, name="stones"))
+    loose = pile(g, lift(g, crumbs, 0, 0.3), stones_)
+    grey = g.pick("0.r 0.r 0.r one", loose)
+    is_stone = g.levels(grey, 0.03, 0.1)
+    height = g.plus(base, g.levels(grey, 0, 1, 0, 0.2), name="height")
+    colour = g.ramp(g.noise(5, 6, 12, gain=0.6), (0.25, "#77746f"), (0.5, "#83807a"), (0.75, "#8e8b85"))
+    colour = g.mix(colour, g.levels(clods, 0, 1, 0.4, 0.58), 0.6, "overlay")
+    colour = g.mix(colour, g.levels(grains, 0.2, 0.8, 0.36, 0.64), 0.5, "overlay")
+    own = g.ramp(loose, (0, "#6f6c68"), (0.3, "#98948d"), (0.55, "#7c7974"), (0.8, "#a5a19a"), (1, "#85827d"), factor="blue")
+    colour = g.mix(colour, g.mix(own, g.pick("0.g 0.g 0.g one", loose), 0.35, "overlay"), g.levels(is_stone, 0, 1, 0, 0.85))
+    occlusion = g.levels(g.times(g.hollows(height, 4, 6), g.hollows(height, 20, 3)), 0, 1, 0.4, 1, name="occlusion")
+    colour = g.mix(colour, g.levels(occlusion, 0.4, 1, 0.75, 1), 0.6, "multiply")
+    roughness = g.mix(g.grey(0.97), g.grey(0.9), is_stone)
+    finish(g, colour, height, roughness, occlusion, relief, metres)
+
+
 GRAPHS = {
     "meadow": meadow, "woodland": woodland, "stones": stones, "pebbles": pebbles, "sand": sand, "ripples": ripples,
-    "beach": beach, "crag": crag, "cliff": cliff, "ledge": ledge, "track": track,
+    "beach": beach, "crag": crag, "cliff": cliff, "ledge": ledge, "track": track, "regolith": regolith,
 }
 
 
