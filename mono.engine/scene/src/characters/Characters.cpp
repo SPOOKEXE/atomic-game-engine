@@ -20,6 +20,8 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/Tools.hpp>
+#include <engine/scene/characters/Upright.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
@@ -435,7 +437,11 @@ namespace engine::scene {
 		// happens here and nowhere else - `CharacterDesc::Frame` says why the
 		// argument is the feet, and a second place that added half a height is
 		// the place the two would disagree.
-		const CFrame centre = desc.Frame * CFrame(Vector3{0.0f, CHARACTER_HEIGHT * 0.5f, 0.0f});
+		CFrame feet = desc.Frame;
+		// On a round body it stands along the up of its place, however the pad lies.
+		if (const WorldGravity world = WorldGravityOf(store); world.Round())
+			feet = StoodUpright(feet, world.UpAt(feet.Position));
+		const CFrame centre = feet * CFrame(Vector3{0.0f, CHARACTER_HEIGHT * 0.5f, 0.0f});
 
 		const ecs::Entity model = store.CreateInstance(ModelClass(), desc.Name);
 		if (model == ecs::NULL_ENTITY) {
