@@ -40,6 +40,7 @@
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/planets/PlanetMap.hpp>
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/testing/Suite.hpp>
@@ -796,5 +797,30 @@ TEST_CASE("demand after random edits is what a first look finds", "[client][cont
 		REQUIRE(found == expected);
 		// Another list is always new demand.
 		if (found != before) CHECK(client::WantedContentRevision(store) != revision);
+	}
+}
+
+TEST_CASE("a planet stops waiting only for a map that cannot come", "[client][contentdemand][planet]") {
+	const Name late("planets/late.planet"), shipped("demoassets/moon.planet");
+	for (const bool replica : {false, true}) {
+		INFO("replica: " << replica);
+		Store store("content.planetmaps");
+		for (const Name map : {late, shipped})
+			store.Set(store.Create(), engine::scene::TerrainPlanet{.Map = map});
+		store.SetAdoptOnly(replica);
+		const auto waits = [&](Name map) {
+			return engine::scene::PlanetLandOf(store, engine::scene::TerrainPlanet{.Map = map}).State ==
+				   engine::scene::PlanetLandState::Awaited;
+		};
+		// A source may still have it.
+		client::RefusePlanetMaps(store, {}, true);
+		CHECK(waits(late));
+		CHECK(waits(shipped));
+		// With none left only what ships with the program can come. A server's word stands above that.
+		client::RefusePlanetMaps(store, {}, false);
+		CHECK(waits(late) == replica);
+		CHECK(waits(shipped));
+		client::RefusePlanetMaps(store, std::array{shipped}, true);
+		CHECK(waits(shipped) == replica);
 	}
 }
