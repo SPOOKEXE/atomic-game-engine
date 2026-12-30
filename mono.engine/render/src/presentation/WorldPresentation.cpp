@@ -9,6 +9,7 @@
 #include "weather/WeatherVortexGpu.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -145,6 +146,7 @@ namespace engine::render {
 			if (!drawList.ObjectLabels.empty() || !drawList.SemanticLabels.empty() ||
 				!drawList.PartLabels.empty()) {
 				ENGINE_PROFILE_CAT("clear absent capture labels", core::ProfileCategory::Simulation);
+				ENGINE_DELTA("render.draws.labels.clear");
 				for (scene::DrawInstance &instance : drawList.Instances) {
 					SetLabel(instance.ObjectLabel, 0, changed);
 					SetLabel(instance.SemanticLabel, 0, changed);
@@ -1609,6 +1611,8 @@ namespace engine::render {
 			written = loose + rigged;
 		}
 		drawList->HasInterpolation = hasInterpolation.load(std::memory_order_relaxed);
+		// Every row of the world is made anew here, the ones that stand with them.
+		ENGINE_DELTA_ROWS("render.draws.build", written, sourceChanges.Rows.size());
 		drawList->RowsMade += written;
 
 		{
@@ -1751,6 +1755,7 @@ namespace engine::render {
 
 		if (!rebuildLayout && refreshResident) {
 			ENGINE_PROFILE_CAT("collect effects.resident", core::ProfileCategory::Particles);
+			ENGINE_DELTA("render.particles.batches.refresh");
 			for (size_t at = 0; at < frame.Batches.size(); at++) {
 				ParticleBatch &batch = frame.Batches[at];
 				assert(batch.Index < system->Blocks.size());
@@ -1779,6 +1784,7 @@ namespace engine::render {
 		// fields copied below are the ones `BatchKeyOf` in `ParticleSystem.cpp` folds; keep the
 		// two lists the same.
 		ENGINE_PROFILE_CAT("collect effects.layout", core::ProfileCategory::Particles);
+		ENGINE_DELTA("render.particles.batches.build");
 		store.Each<const effects::ParticleEmitter, const effects::EmitterSlot>(
 			[&](ecs::Entity entity,
 				const effects::ParticleEmitter &emitter,

@@ -1,4 +1,5 @@
 #include <engine/core/Assert.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -153,6 +154,7 @@ namespace engine::render {
 		std::string &why
 	) {
 		ENGINE_PROFILE_CAT("upscaled frame", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.pipelines.upscale");
 		std::optional<graph::PipelineDocument> made =
 			UpscaledDocument(document, UpscaleHere(renderer, upscale).Options, why, &profiles);
 		if (!made) return document;
@@ -190,6 +192,7 @@ namespace engine::render {
 		};
 		if (frame.Raytrace) {
 			ENGINE_PROFILE_CAT("raytrace options", core::ProfileCategory::Render);
+			ENGINE_DELTA("render.pipelines.raytrace");
 			graph::PipelineSet with = profiles;
 			with.Set(OptionsFrame(), upscaled(OptionsFrame(), RaytraceDocument(*frame.Raytrace)));
 			const core::Name key = InstallWorldPipeline(with, renderer, world, OptionsFrame());

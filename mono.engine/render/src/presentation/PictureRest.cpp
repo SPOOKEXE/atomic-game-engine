@@ -6,6 +6,7 @@
 #include "portal/SurfaceCapturePlan.hpp"
 #include "upscale/TemporalViews.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Frustum.hpp>
 #include <engine/graph/Shadow.hpp>
@@ -181,6 +182,7 @@ namespace engine::render {
 			if (Bounds && std::ranges::all_of(changes.Gone, within) &&
 				std::ranges::all_of(changes.Came, fits))
 				return false;
+			ENGINE_DELTA("render.pictures.rows.bound");
 			const core::AABB now = graph::BoundsOfAll(rows);
 			const std::optional<core::AABB> before = std::exchange(Bounds, now);
 			return !before || before->Minimum != now.Minimum || before->Maximum != now.Maximum;
@@ -226,6 +228,7 @@ namespace engine::render {
 		// The programs come with the other resources.
 		const uint64_t resources = state.ResourceEpoch - state.CameraPictureEpoch;
 		if (!changes.Known || !changes.PlacedOnly || Held->MovingOf != resources) {
+			ENGINE_DELTA("render.pictures.moving.list");
 			Held->Moving.clear();
 			for (size_t index = 0; index < rows.size(); ++index)
 				if (RowMoves(state, view, rows[index])) Held->Moving.push_back(uint32_t(index));

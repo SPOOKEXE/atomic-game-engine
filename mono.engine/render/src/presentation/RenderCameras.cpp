@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -254,6 +255,7 @@ namespace engine::render {
 			{
 				// The first of a run also makes the pipeline that copies it.
 				ENGINE_PROFILE_CAT("render camera picture", core::ProfileCategory::Render);
+				ENGINE_DELTA("render.cameras.publish");
 				for (const core::Name owner : Owners)
 					published |= PublishSceneTexture(
 						renderer, entry.Slot, entry.Content, owner, !camera.TransparentBackground

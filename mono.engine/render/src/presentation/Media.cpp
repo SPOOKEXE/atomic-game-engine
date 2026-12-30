@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Frustum.hpp>
 #include <engine/render/presentation/Media.hpp>
@@ -236,6 +237,7 @@ namespace engine::render {
 			gone.clear();
 			came = wanted;
 		}
+		ENGINE_DELTA_ROWS("render.lights.glow.build", wanted.size(), came.size());
 		for (const Lamp &lamp : gone)
 			Add(lamp, -1);
 		for (const Lamp &lamp : came)

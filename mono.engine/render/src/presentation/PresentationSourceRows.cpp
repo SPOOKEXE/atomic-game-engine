@@ -43,6 +43,7 @@ namespace engine::render {
 		if (!moved && drawList.SourceMoves.size() == capacity &&
 			drawList.MovingSources * LOOKUP_SHARE < capacity) {
 			ENGINE_PROFILE_CAT("update draw frames.moving", core::ProfileCategory::Simulation);
+			size_t went = 0;
 			for (size_t place = 0; place < capacity; place++) {
 				if (drawList.SourceMoves[place] == 0) continue;
 				const ecs::Entity source(drawList.DrawableSourceOrder[place]);
@@ -51,11 +52,12 @@ namespace engine::render {
 				if (transform == nullptr || previous == nullptr) return false;
 				core::CFrame &frame = drawList.Instances[RowAt(drawList, place)].Frame;
 				const core::CFrame presented = PresentedFrame(previous->Frame, transform->Frame, alpha);
-				changed |= !SamePresentedFrame(frame, presented);
+				went += SamePresentedFrame(frame, presented) ? 0 : 1;
 				frame = presented;
 			}
+			changed |= went > 0;
 			drawList.RowsPlaced += drawList.MovingSources;
-			ENGINE_DELTA_ROWS("render.draws.place", drawList.MovingSources, drawList.MovingSources);
+			ENGINE_DELTA_ROWS("render.draws.place", drawList.MovingSources, went);
 			return true;
 		}
 

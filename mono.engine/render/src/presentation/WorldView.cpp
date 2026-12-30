@@ -1,6 +1,7 @@
 #include "EnvironmentModes.hpp"
 
 #include <engine/core/Clock.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -466,6 +467,7 @@ namespace engine::render {
 		// neither reallocates nor value-initialises rows about to be overwritten.
 		void
 		CopyDrawRows(std::span<const scene::DrawInstance> source, std::vector<scene::DrawInstance> &rows) {
+			ENGINE_DELTA("render.world.rows.copy");
 			rows.resize(source.size());
 			scene::DrawInstance *const out = rows.data();
 			parallel::Jobs::For(source.size(), DRAW_ROW_COPY_GRAIN, [&](size_t begin, size_t end) {
@@ -486,6 +488,7 @@ namespace engine::render {
 			core::Name world,
 			size_t joints
 		) {
+			ENGINE_DELTA("render.world.rows.stamp");
 			parallel::Jobs::For(source.size(), DRAW_ROW_COPY_GRAIN, [&](size_t begin, size_t end) {
 				for (size_t first = begin; first < end; first += STAMP_BATCH) {
 					const size_t count = std::min(STAMP_BATCH, end - first);

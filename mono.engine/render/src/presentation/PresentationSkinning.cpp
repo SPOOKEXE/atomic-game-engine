@@ -1,5 +1,6 @@
 #include "presentation/PresentationSourceRows.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
@@ -184,6 +185,7 @@ namespace engine::render {
 			std::erase_if(drawList.SkinPoses, [collection](const auto &entry) {
 				return entry.second.Collection != collection;
 			});
+		ENGINE_DELTA_ROWS("render.draws.skin", drawList.SkinnedRows.size(), worn);
 		core::FrameGraph::Count(
 			"skin joints", core::ProfileCategory::Bones, static_cast<double>(drawList.JointFrames.size())
 		);

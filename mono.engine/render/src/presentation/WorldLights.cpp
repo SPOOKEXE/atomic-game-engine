@@ -1,5 +1,6 @@
 #include "WorldLights.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/types/AABB.hpp>
@@ -196,6 +197,12 @@ namespace engine::render {
 				uint8_t all = 0;
 				for (const uint8_t result : results)
 					all |= result;
+				if (core::DeltaProfile::IsEnabled() && !Rows.empty())
+					ENGINE_DELTA_ROWS(
+						"render.lights.resolve",
+						Rows.size(),
+						Rows.size() - size_t(std::ranges::count(results, 0))
+					);
 				Restring = Restring || (all & RELIT) != 0;
 				if (Rehung || (all & REHUNG) != 0) ListReads();
 
@@ -406,6 +413,7 @@ namespace engine::render {
 			std::vector<uint32_t> &chosen
 		) {
 			ENGINE_PROFILE_CAT("lights.reach", core::ProfileCategory::Render);
+			ENGINE_DELTA("render.lights.choose");
 			const auto count = static_cast<uint32_t>(lights.size());
 			const auto fromEye = [&](size_t at) { return (lights[at].Position - eye).Magnitude(); };
 			FirstLights first;
@@ -640,6 +648,7 @@ namespace engine::render {
 		Stood = stands ? Stood + 1 : 0;
 		if (Stood == STANDS) {
 			ENGINE_PROFILE_CAT("light receivers.tree", core::ProfileCategory::Render);
+			ENGINE_DELTA("render.lights.receivers.tree");
 			Bounds.GatherSkinned(Skinned);
 			Tree.Build(kept, std::numeric_limits<size_t>::max(), Skinned);
 			NearLights.clear();
