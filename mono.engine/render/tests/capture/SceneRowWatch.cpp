@@ -6,9 +6,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <capture/SceneRowWatch.hpp>
 #include <cstdint>
+#include <cstring>
 #include <random>
+#include <set>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.scene-row-watch")
@@ -188,14 +191,16 @@ TEST_CASE("the changed rows are told as they were, if asked", "[render][row-watc
 	const SceneRowWatch::Changes &changes = watch.Observe(rows, 0, true);
 	CHECK(changes.Sequence == first + 1);
 	CHECK(RowsOf(changes) == std::vector<uint32_t>{4, 1500, 8999});
-	REQUIRE(changes.Before.size() == changes.Rows.size());
+	CHECK(changes.Told);
+	CHECK(std::ranges::equal(changes.Came, changes.Rows));
+	REQUIRE(changes.Gone.size() == changes.Rows.size());
 	for (size_t at = 0; at < changes.Rows.size(); at++) {
-		CHECK(changes.Before[at].Source == before[changes.Rows[at]].Source);
-		CHECK(changes.Before[at].Frame.Position.Y == before[changes.Rows[at]].Frame.Position.Y);
+		CHECK(changes.Gone[at].Source == before[changes.Rows[at]].Source);
+		CHECK(changes.Gone[at].Frame.Position.Y == before[changes.Rows[at]].Frame.Position.Y);
 	}
 
 	rows[4].Frame.Position.Y += 3.0f;
-	CHECK(watch.Observe(rows, 0).Before.empty());
+	CHECK_FALSE(watch.Observe(rows, 0).Told);
 	CHECK(watch.Observe(rows, 0).Sequence == first + 3);
 }
 
@@ -220,4 +225,90 @@ TEST_CASE("a promise is believed through a rest and right after it", "[render][r
 	CHECK(watch.Observe(rows, 4).Known);
 	CHECK_FALSE(watch.Observe(rows, 5).Known);
 	CHECK(watch.Observe(rows, 5).Known);
+}
+
+TEST_CASE("rows that came, went and moved are told, whatever their places", "[render][row-watch]") {
+	const RunningJobs jobs;
+	std::mt19937 random(3);
+	const auto below = [&](size_t end) { return std::uniform_int_distribution<size_t>(0, end - 1)(random); };
+	for (const size_t count : {size_t{0}, size_t{5}, size_t{300}, size_t{6000}}) {
+		SceneRowWatch watch;
+		std::vector<DrawInstance> rows = Scene(count);
+		uint64_t next = count + 1;
+		watch.Observe(rows, 0, true);
+		for (int frame = 0; frame < 150; frame++) {
+			const std::vector<DrawInstance> before = rows;
+			size_t touched = 0;
+			for (size_t edit = below(8); edit > 0; edit--) {
+				const size_t kind = below(5);
+				const auto place = [&] { return rows.begin() + ptrdiff_t(below(rows.size())); };
+				if (kind == 0 || rows.empty()) {
+					// Several at once, at the end of a table somewhere in the list.
+					const size_t many = 1 + below(40);
+					const size_t at = below(rows.size() + 1);
+					std::vector<DrawInstance> fresh(many);
+					for (DrawInstance &row : fresh)
+						row.Source = next++;
+					rows.insert(rows.begin() + ptrdiff_t(at), fresh.begin(), fresh.end());
+					touched += many;
+				} else if (kind == 1) {
+					// As the store removes one.
+					const auto gone = place();
+					*gone = rows.back();
+					rows.pop_back();
+					touched += 3;
+				} else if (kind == 2) {
+					rows.erase(place());
+					touched += 1;
+				} else {
+					place()->Frame.Position.Y += 1.0f;
+					touched += 2;
+				}
+			}
+			const SceneRowWatch::Changes &changes = watch.Observe(rows, 0, true);
+			REQUIRE(changes.Told);
+			INFO("rows " << count << ", frame " << frame << ", touched " << touched);
+			// No more than what was done, but for rows whose neighbours are gone as well.
+			CHECK(changes.Came.size() + changes.Gone.size() <= 4 * touched);
+			// Without what came and what is gone both lists are one and the same.
+			std::set<uint64_t> gone;
+			for (const DrawInstance &row : changes.Gone)
+				gone.insert(row.Source);
+			std::vector<DrawInstance> stayed, stays;
+			for (const DrawInstance &row : before)
+				if (!gone.contains(row.Source)) stayed.push_back(row);
+			for (uint32_t row = 0; row < rows.size(); row++)
+				if (!std::ranges::binary_search(changes.Came, row)) stays.push_back(rows[row]);
+			REQUIRE(stayed.size() == stays.size());
+			REQUIRE(
+				(stays.empty() ||
+				 std::memcmp(stayed.data(), stays.data(), stays.size() * sizeof(DrawInstance)) == 0)
+			);
+		}
+	}
+}
+
+TEST_CASE("a list that has little in common with the last one is a new one", "[render][row-watch]") {
+	SceneRowWatch watch;
+	std::vector<DrawInstance> rows = Scene(9000);
+	watch.Observe(rows, 0, true);
+	// One stretch, however long, is told.
+	rows.erase(rows.begin() + 100, rows.begin() + 4000);
+	CHECK(watch.Observe(rows, 0, true).Gone.size() == 3900);
+	CHECK(watch.Observe(rows, 0, true).Told);
+	std::ranges::reverse(rows);
+	rows.pop_back();
+	CHECK_FALSE(watch.Observe(rows, 0, true).Told);
+	CHECK(watch.Observe(rows, 0, true).Told);
+	// One goes at the front and one comes at the end: all are elsewhere, and two are told.
+	rows.erase(rows.begin());
+	rows.emplace_back().Source = 77'777;
+	const SceneRowWatch::Changes &shifted = watch.Observe(rows, 0, true);
+	CHECK(shifted.Known);
+	CHECK(shifted.Rows.size() == rows.size());
+	REQUIRE(shifted.Told);
+	CHECK(shifted.Came.size() == 1);
+	CHECK(shifted.Gone.size() == 1);
+	// And that is no reason to rest.
+	CHECK(watch.Observe(rows, 0, true).Known);
 }

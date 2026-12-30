@@ -163,24 +163,24 @@ namespace engine::render {
 
 		// Whether the box around all the rows is another one now.
 		bool BoundsMoved(std::span<const scene::DrawInstance> rows, const SceneRowWatch::Changes &changes) {
-			if (!changes.Known) {
+			if (!changes.Told) {
 				Bounds.reset();
 				return true;
 			}
-			const auto same = [&](size_t at) {
-				const core::AABB was = graph::BoundsOf(changes.Before[at]);
-				const core::AABB is = graph::BoundsOf(rows[changes.Rows[at]]);
-				if (was.Minimum == is.Minimum && was.Maximum == is.Maximum) return true;
+			// One that reached to the end of the box may be what made it as large.
+			const auto within = [&](const scene::DrawInstance &row) {
+				const core::AABB was = graph::BoundsOf(row);
 				const core::Vector3 &low = Bounds->Minimum, &high = Bounds->Maximum;
-				// One that reaches to the end of the box may be what makes it as large.
 				return was.Minimum.X > low.X && was.Minimum.Y > low.Y && was.Minimum.Z > low.Z &&
-					   was.Maximum.X < high.X && was.Maximum.Y < high.Y && was.Maximum.Z < high.Z &&
-					   Bounds->Contains(is.Minimum) && Bounds->Contains(is.Maximum);
+					   was.Maximum.X < high.X && was.Maximum.Y < high.Y && was.Maximum.Z < high.Z;
 			};
-			size_t at = 0;
-			while (Bounds && at < changes.Rows.size() && same(at))
-				++at;
-			if (Bounds && at == changes.Rows.size()) return false;
+			const auto fits = [&](uint32_t index) {
+				const core::AABB is = graph::BoundsOf(rows[index]);
+				return Bounds->Contains(is.Minimum) && Bounds->Contains(is.Maximum);
+			};
+			if (Bounds && std::ranges::all_of(changes.Gone, within) &&
+				std::ranges::all_of(changes.Came, fits))
+				return false;
 			const core::AABB now = graph::BoundsOfAll(rows);
 			const std::optional<core::AABB> before = std::exchange(Bounds, now);
 			return !before || before->Minimum != now.Minimum || before->Maximum != now.Maximum;

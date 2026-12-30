@@ -36,16 +36,19 @@ upscaler have settled, and rests again. `Render()` always draws.
 
 These wake it when they show in its picture, and leave it asleep when they do not:
 
-- a part that moves or changes, also a player who walks. It counts where it was, where it is, and
-  where its shadow falls, that of the sun and that of a lamp in the picture
+- a part that moves, changes, comes or goes, such as a player who walks or a shot that is fired.
+  It counts where it was, where it is, and where its shadow falls, that of the sun and that of a
+  lamp in the picture
 - a part whose shader reads `Time`, particles, trails and beams
 - a `SurfaceGui`, and a `BillboardGui` such as a name over somebody's head
 - a new picture on another camera's screen
 
 These wake it from anywhere:
 
-- a part that is added or removed, a part at the edge of the world that moves, and more than a
-  quarter of a world of many parts moving at once
+- a part at the edge of the world that moves, comes or goes, for the shadow maps are fitted to the
+  world's size
+- thousands of parts that change in one frame, or more than a quarter of a world of many parts
+- a mesh, a texture or a shader that is loaded
 - a change to the light, the sky, the ground or the plants, and to the camera or its passes
 - simulated bodies, ropes and cloth, moving water, rain, swaying plants, twinkling stars and a
   drifting aurora, all the time they are there
@@ -55,8 +58,7 @@ These wake it from anywhere:
 A camera that sees a mirror or a wormhole, or whose frame traces rays, wakes for a change
 anywhere, for those show what stands elsewhere.
 
-So leave `Time` out of the look of a camera that watches a quiet room, and reuse parts where you
-would add and remove some in every frame.
+So leave `Time` out of the look of a camera that watches a quiet room.
 
 A server script's call reaches every client. A client script can make its own
 cameras and call `Render()` on those; like any other instance, it cannot change

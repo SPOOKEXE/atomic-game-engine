@@ -156,11 +156,48 @@ TEST_CASE("a changed row shows where it was, where it is and where its shadow fa
 		CHECK(list.Shows());
 	}
 
-	SECTION("what nobody can tell") {
-		// One more row, and then none.
-		list.Rows.push_back(BoxAt({150, 0, 0}, {1, 1, 1}));
+	SECTION("rows that come and go") {
+		for (size_t row = 0; row < list.Rows.size(); ++row)
+			list.Rows[row].Source = row + 1;
+		(void)list.Shows();
+		const auto add = [&](size_t place, const Vector3 &at) {
+			const auto row = list.Rows.insert(list.Rows.begin() + ptrdiff_t(place), BoxAt(at, {1, 1, 1}));
+			row->Source = 77;
+		};
+		const auto drop = [&](size_t place) { list.Rows.erase(list.Rows.begin() + ptrdiff_t(place)); };
+		for (const size_t place : {size_t{0}, size_t{2}, size_t{3}}) {
+			add(place, {150, 0, 0});
+			CHECK_FALSE(list.Shows());
+			CHECK_FALSE(list.Changes.Empty());
+			drop(place);
+			CHECK_FALSE(list.Shows());
+			CHECK_FALSE(list.Changes.Empty());
+			add(place, {2, 0, -20});
+			CHECK(list.Shows());
+			CHECK_FALSE(list.Shows());
+			drop(place);
+			CHECK(list.Shows());
+			CHECK_FALSE(list.Shows());
+		}
+		// One goes and another one moves in the same frame.
+		add(1, {150, 0, 0});
+		(void)list.Shows();
+		drop(1);
+		list.Rows[2].Frame.Position.X += 1;
 		CHECK(list.Shows());
+
+		// Bones of one that stays, while one before it goes.
+		list.Joints.assign(2, {});
+		add(1, {150, 0, 0});
+		list.Rows[3].SkinCount = 2;
+		(void)list.Shows();
+		drop(1);
 		CHECK_FALSE(list.Shows());
+		list.Joints[1].Position.Y += 1;
+		CHECK(list.Shows());
+	}
+
+	SECTION("what nobody can tell") {
 		list.Everywhere = true;
 		CHECK_FALSE(list.Shows());
 		list.Rows[1].Frame.Position.X += 1;
@@ -392,6 +429,23 @@ TEST_CASE(
 		CHECK(to({90, 0, 10}) == 1);
 		room.Rows.push_back(BoxAt({40, 0, 14}, {1, 1, 1}));
 		room.Rows.back().Source = 9;
+		CHECK(room.Pictures() == 0);
+	}
+
+	SECTION("parts that come and go") {
+		const auto add = [&](const Vector3 &at) {
+			// Before the others, so that all of them are elsewhere in the list.
+			room.Rows.insert(room.Rows.begin() + 2, BoxAt(at, {1, 1, 1}));
+			room.Rows[2].Source = 9;
+		};
+		add({40, 0, 14});
+		CHECK(room.Pictures() == 0);
+		room.Rows.erase(room.Rows.begin() + 2);
+		CHECK(room.Pictures() == 0);
+		add({5, 0, 10});
+		CHECK(room.Pictures() == 1);
+		CHECK(room.Pictures() == 0);
+		room.Rows.erase(room.Rows.begin() + 2);
 		CHECK(room.Pictures() == 1);
 		CHECK(room.Pictures() == 0);
 	}

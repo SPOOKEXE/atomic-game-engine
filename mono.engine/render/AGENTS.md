@@ -297,6 +297,10 @@ find what breaks them. What is there to use:
   shadows fall). Do not let the mere presence of something redraw them all. What moves by itself
   goes in there with its bounds, and a `FrameOverlayHook` that draws in the world tells its
   `WorldContent`. A new way for a row out of sight to change a capture goes into `RowChangeSight`.
+- `SceneRowWatch` answers twice. `Known` with `Rows` goes by places in the list, for packing.
+  `Told` with `Came` and `Gone` goes by what a row draws (`Source`, `Variant`, `SourceWorld`), for
+  who asks what shows. A part that comes or goes ends the first and not the second, so do not ask
+  `Known` there. Give each row its own `Source`, or the second cannot match them.
 - **A `RenderCamera` keeps its picture while nothing it shows changes** (`PictureRest`, asked by
   `RenderCameras`). `PictureRows` compares the rows once a frame and tells every camera, also one
   that is not due; `PictureRest::Sight` holds what a row out of sight can reach a picture by: the

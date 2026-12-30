@@ -555,6 +555,54 @@ TEST_CASE(
 	}
 	CHECK(kept > 40);
 	CHECK(drawn > 40);
+
+	// Parts that come and go, as shots do: out of sight they wake nobody.
+	settle();
+	uint64_t next = 100;
+	const auto spawn = [&](size_t place, const core::Vector3 &at) {
+		scene::DrawInstance row = box(at, {0.7f, 0.7f, 0.7f});
+		row.Source = next++;
+		row.Tint = {between(0, 1), between(0, 1), between(0, 1)};
+		rows.insert(rows.begin() + ptrdiff_t(place), row);
+		view.Instances = rows;
+	};
+	// The store fills the hole with the last row.
+	const auto remove = [&](size_t place) {
+		rows[place] = rows.back();
+		rows.pop_back();
+		view.Instances = rows;
+	};
+	for (int frame = 0; frame < 20; ++frame) {
+		spawn(rows.size(), {40.0f + 0.3f * float(frame), 1.0f, 50.0f});
+		if (frame > 4) remove(FIRST + MOVERS);
+		CHECK_FALSE(step());
+	}
+	CHECK(same());
+	spawn(2, {0, 1, 0});
+	CHECK(step());
+	settle();
+	rows.erase(rows.begin() + 2);
+	view.Instances = rows;
+	CHECK(step());
+	settle();
+	kept = drawn = 0;
+	for (int frame = 0; frame < 200; ++frame) {
+		// Often enough apart for it to fall asleep in between.
+		if (frame % 12 == 0) {
+			if (rows.size() > FIRST + MOVERS + 6)
+				remove(FIRST + size_t(between(0, 0.999f) * float(rows.size() - FIRST)));
+			else
+				spawn(
+					FIRST + size_t(between(0, 0.999f) * float(rows.size() - FIRST)),
+					{between(-60, 60), between(0, 28), between(-60, 60)}
+				);
+		}
+		(step() ? drawn : kept)++;
+		INFO("frame " << frame);
+		CHECK(same());
+	}
+	CHECK(kept > 40);
+	CHECK(drawn > 15);
 }
 
 // A block that hides and a plant that ends, both at 18.5 metres, on a picture 24 metres

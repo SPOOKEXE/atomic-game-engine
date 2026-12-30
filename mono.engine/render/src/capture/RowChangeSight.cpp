@@ -114,9 +114,9 @@ namespace engine::render {
 		Way = scene.Sun ? scene.Sun->Way : core::Vector3{};
 		// A row that only moved has the bones it had.
 		SkinnedReady = SkinnedReady && changes.Known && changes.PlacedOnly;
-		if (changes.Known) {
+		if (changes.Told) {
 			Signature.reset();
-			Everything = changes.Rows.size() > MAXIMUM_ROWS || changes.Before.size() != changes.Rows.size();
+			Everything = changes.Came.size() > MAXIMUM_ROWS || changes.Gone.size() > MAXIMUM_ROWS;
 		} else if (scene.Revised) {
 			Signature.reset();
 			Everything = true;
@@ -134,10 +134,10 @@ namespace engine::render {
 					for (const uint32_t index : Skinned)
 						sun->Ground = sun->Ground->Union(ReachOf(scene.Rows[index]));
 			}
-			for (size_t at = 0; at < changes.Rows.size(); ++at) {
-				Add(changes.Before[at], sun);
-				Add(scene.Rows[changes.Rows[at]], sun);
-			}
+			for (const scene::DrawInstance &row : changes.Gone)
+				Add(row, sun);
+			for (const uint32_t index : changes.Came)
+				Add(scene.Rows[index], sun);
 			if (!scene.Joints.empty()) AddPosed(scene, sun);
 			Everything = Everything || scene.Moving.size() > MAXIMUM_ROWS;
 			if (!Everything)

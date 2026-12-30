@@ -7,6 +7,10 @@
 // the packing behind it follows the few rows that changed instead of asking after all of
 // them again. Comparing reads each row once, which is less than packing it does.
 //
+// It gives two answers. The packing goes by places in the list, so for it a list of another
+// length is a new one. Who asks what a picture shows does not care for places: for them the
+// rows are matched by what they draw, and a part that came or went is one row and not all.
+//
 // **It gives up rather than cost more than it saves.** A list too long to keep, or one
 // whose rows mostly changed, is answered with `Changes::Known` false, and after such a
 // frame it rests for a while without reading or keeping anything.
@@ -37,8 +41,13 @@ namespace engine::render {
 			bool PlacedOnly = true;
 			// The changed rows, ascending.
 			std::span<const uint32_t> Rows;
-			// What each of those was, if that was asked for.
-			std::span<const scene::DrawInstance> Before;
+			// Whether `Came` and `Gone` hold all that differs, wherever it stands in the list.
+			// Only when that was asked for or nothing differs. It may be so without `Known`.
+			bool Told = false;
+			// The rows that are new, or others than they were, ascending.
+			std::span<const uint32_t> Came;
+			// What those were, and the rows that are no longer there, in no order.
+			std::span<const scene::DrawInstance> Gone;
 			// One more with every list. Who knows of the last one knows of all changes.
 			uint64_t Sequence = 0;
 		};
@@ -48,10 +57,10 @@ namespace engine::render {
 		// @param rows     The list.
 		// @param revision A number that promises the same rows while it and the span stay
 		//                 the same, or zero for no promise. See `View::InstanceRevision`.
-		// @param before   Whether to tell what the changed rows were.
+		// @param tell     Whether to say what came and what is gone.
 		// @return What changed. The spans are good until the next call.
 		const Changes &
-		Observe(std::span<const scene::DrawInstance> rows, uint64_t revision, bool before = false);
+		Observe(std::span<const scene::DrawInstance> rows, uint64_t revision, bool tell = false);
 
 		// Forgets the last list, so that the next one counts as new.
 		void Forget();
@@ -62,12 +71,27 @@ namespace engine::render {
 			std::vector<uint32_t> Changed;
 			std::vector<scene::DrawInstance> Before;
 			bool PlacedOnly = true;
+			// Whether another thing stands in the place of one.
+			bool Swapped = false;
 		};
+
+		// Matches `rows` with `Last` by what they draw, and lists what came and what is gone.
+		// Returns false when that is too much to be worth it.
+		bool Match(std::span<const scene::DrawInstance> rows);
+		// Gives a new row the place in `Last` of the same thing, for those in both lists.
+		bool Pair(std::span<const scene::DrawInstance> rows);
+		// Keeps the changed rows for the next list, and first says what they were if `tell`.
+		void TakeUp(std::span<const scene::DrawInstance> rows, bool tell);
+		// Whether so many changes are followed by a rest.
+		static bool Busy(size_t changed, size_t rows);
 
 		std::vector<scene::DrawInstance> Last;
 		std::vector<Range> Ranges;
 		std::vector<uint32_t> ChangedRows;
-		std::vector<scene::DrawInstance> RowsBefore;
+		std::vector<uint32_t> RowsCame;
+		std::vector<scene::DrawInstance> RowsGone;
+		// For each new row its place in `Last`, or `NOWHERE`.
+		std::vector<uint32_t> Pairs;
 		Changes Result;
 		// The list a promise was given for.
 		const scene::DrawInstance *PromisedRows = nullptr;

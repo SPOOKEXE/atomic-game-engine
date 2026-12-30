@@ -45,7 +45,7 @@ namespace engine::render {
 		struct Scene {
 			std::span<const scene::DrawInstance> Rows;
 			std::span<const core::CFrame> Joints;
-			// With what the rows were before.
+			// With what came and what is gone.
 			SceneRowWatch::Changes Changes;
 			// Whether the rows came with a revision. Then there is no need to look whether those
 			// the watch does not know are others.

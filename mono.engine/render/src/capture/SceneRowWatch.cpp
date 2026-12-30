@@ -19,6 +19,108 @@ namespace engine::render {
 		static_assert(offsetof(scene::DrawInstance, Frame) == 0);
 		static_assert(offsetof(scene::DrawInstance, HalfExtent) == sizeof(core::CFrame));
 		static_assert(offsetof(scene::DrawInstance, Tint) == PLACE_BYTES);
+
+		constexpr uint32_t NOWHERE = UINT32_MAX;
+		// How many rows ahead the same thing is looked for, from the next one on.
+		constexpr size_t AHEAD = 512;
+		// How often it may not be found, and how many rows may come and go, until a list is
+		// called a new one.
+		constexpr size_t MOST_LOST = 32;
+		constexpr size_t MOST_TOLD = 4096;
+		// So few rows are told by their places, without matching the lists.
+		constexpr size_t FEW = 64;
+
+		// Whether two rows draw the same thing, whatever it looks like.
+		bool SameThing(const scene::DrawInstance &left, const scene::DrawInstance &right) {
+			return left.Source == right.Source && left.Variant == right.Variant &&
+				   left.SourceWorld == right.SourceWorld;
+		}
+	}
+
+	bool SceneRowWatch::Busy(size_t changed, size_t rows) {
+		return changed * BUSY_SHARE > rows && rows >= RANGE_ROWS;
+	}
+
+	bool SceneRowWatch::Pair(std::span<const scene::DrawInstance> rows) {
+		ENGINE_PROFILE_CAT("pair scene rows", core::ProfileCategory::Render);
+		const std::span<const scene::DrawInstance> last = Last;
+		Pairs.resize(rows.size());
+		RowsGone.clear();
+		size_t from = 0, to = 0, lastEnd = last.size(), end = rows.size();
+		// One stretch that came or went is found by this alone, however long it is.
+		while (lastEnd > 0 && end > 0 && SameThing(last[lastEnd - 1], rows[end - 1]))
+			Pairs[--end] = uint32_t(--lastEnd);
+		size_t told = 0, lost = 0;
+		const auto leave = [&](size_t gone, size_t came) {
+			told += gone + came;
+			if (told > MOST_TOLD) return false;
+			RowsGone.insert(RowsGone.end(), last.begin() + from, last.begin() + from + gone);
+			std::fill_n(Pairs.begin() + to, came, NOWHERE);
+			from += gone;
+			to += came;
+			return true;
+		};
+		while (from < lastEnd && to < end) {
+			if (SameThing(last[from], rows[to])) {
+				Pairs[to++] = uint32_t(from++);
+				continue;
+			}
+			// The store fills the place of a row that goes with its last one, so mostly one is
+			// another here and the next ones are the same.
+			size_t gone = 0, came = 0;
+			for (size_t step = 1; step <= AHEAD && gone + came == 0; ++step) {
+				const bool more = from + step < lastEnd, moreNew = to + step < end;
+				if (more && SameThing(last[from + step], rows[to]))
+					gone = step;
+				else if (moreNew && SameThing(last[from], rows[to + step]))
+					came = step;
+				else if (more && moreNew && SameThing(last[from + step], rows[to + step]))
+					gone = came = step;
+			}
+			if (gone + came == 0) {
+				if (++lost > MOST_LOST) return false;
+				gone = came = 1;
+			}
+			if (!leave(gone, came)) return false;
+		}
+		return leave(lastEnd - from, end - to);
+	}
+
+	bool SceneRowWatch::Match(std::span<const scene::DrawInstance> rows) {
+		if (!Pair(rows)) return false;
+		const size_t ranges = (rows.size() + RANGE_ROWS - 1) / RANGE_ROWS;
+		if (Ranges.size() < ranges) Ranges.resize(ranges);
+		parallel::Jobs::For(
+			ranges,
+			1,
+			[&](size_t firstRange, size_t endRange) {
+				for (size_t at = firstRange; at < endRange; at++) {
+					Range &range = Ranges[at];
+					range.Changed.clear();
+					range.Before.clear();
+					const size_t end = std::min(rows.size(), (at + 1) * RANGE_ROWS);
+					for (size_t index = at * RANGE_ROWS; index < end; index++) {
+						const uint32_t pair = Pairs[index];
+						if (pair != NOWHERE) {
+							if (std::memcmp(&Last[pair], &rows[index], sizeof(scene::DrawInstance)) == 0)
+								continue;
+							range.Before.push_back(Last[pair]);
+						}
+						range.Changed.push_back(static_cast<uint32_t>(index));
+					}
+				}
+			},
+			PARALLEL_RANGES
+		);
+		RowsCame.clear();
+		for (const Range &range : std::span(Ranges).first(ranges)) {
+			RowsCame.insert(RowsCame.end(), range.Changed.begin(), range.Changed.end());
+			RowsGone.insert(RowsGone.end(), range.Before.begin(), range.Before.end());
+		}
+		Result.Told = true;
+		Result.Came = RowsCame;
+		Result.Gone = RowsGone;
+		return true;
 	}
 
 	void SceneRowWatch::Forget() {
@@ -30,12 +132,10 @@ namespace engine::render {
 	}
 
 	const SceneRowWatch::Changes &
-	SceneRowWatch::Observe(std::span<const scene::DrawInstance> rows, uint64_t revision, bool keepBefore) {
+	SceneRowWatch::Observe(std::span<const scene::DrawInstance> rows, uint64_t revision, bool tell) {
 		ENGINE_PROFILE_CAT("watch scene rows", core::ProfileCategory::Render);
 		Result = {};
 		Result.Sequence = ++Sequence;
-		ChangedRows.clear();
-		RowsBefore.clear();
 		const bool samePromise = revision != 0 && revision == PromisedRevision &&
 								 rows.data() == PromisedRows && rows.size() == PromisedCount;
 		if (rows.size() > MAXIMUM_ROWS) {
@@ -44,14 +144,14 @@ namespace engine::render {
 			PromisedRows = rows.data();
 			PromisedCount = rows.size();
 			PromisedRevision = revision;
-			Result.Known = samePromise;
+			Result.Known = Result.Told = samePromise;
 			return Result;
 		}
 		PromisedRows = rows.data();
 		PromisedCount = rows.size();
 		PromisedRevision = revision;
 		// A promise holds whether or not there is anything to compare with.
-		Result.Known = samePromise;
+		Result.Known = Result.Told = samePromise;
 		if (Resting > 0) {
 			// Nothing is kept meanwhile, so the frame after the rest can only be a new start.
 			--Resting;
@@ -62,6 +162,8 @@ namespace engine::render {
 		const bool comparable = Ready && Last.size() == rows.size();
 		if (comparable && samePromise) return Result;
 
+		// What was is needed until all is told.
+		if (tell && Ready && !comparable) (void)Match(rows);
 		Last.resize(rows.size());
 		const size_t ranges = (rows.size() + RANGE_ROWS - 1) / RANGE_ROWS;
 		if (Ranges.size() < ranges) Ranges.resize(ranges);
@@ -74,8 +176,8 @@ namespace engine::render {
 				for (size_t at = firstRange; at < endRange; at++) {
 					Range &range = Ranges[at];
 					range.Changed.clear();
-					range.Before.clear();
 					range.PlacedOnly = true;
+					range.Swapped = false;
 					const size_t begin = at * RANGE_ROWS;
 					const size_t end = std::min(rows.size(), begin + RANGE_ROWS);
 					if (!comparable) {
@@ -91,8 +193,10 @@ namespace engine::render {
 																   fresh + PLACE_BYTES,
 																   sizeof(scene::DrawInstance) - PLACE_BYTES
 															   ) == 0;
-						if (keepBefore) range.Before.push_back(before[index]);
-						before[index] = now[index];
+						if (tell)
+							range.Swapped = range.Swapped || !SameThing(before[index], now[index]);
+						else
+							before[index] = now[index];
 						range.Changed.push_back(static_cast<uint32_t>(index));
 					}
 				}
@@ -100,21 +204,51 @@ namespace engine::render {
 			PARALLEL_RANGES
 		);
 		Ready = true;
-		if (!comparable) return Result;
+		if (!comparable) {
+			if (Result.Told && Busy(Result.Came.size(), rows.size())) {
+				Resting = REST_FRAMES;
+				Ready = false;
+			}
+			return Result;
+		}
 
-		for (size_t at = 0; at < ranges; at++) {
-			const Range &range = Ranges[at];
+		ChangedRows.clear();
+		bool swapped = false;
+		for (const Range &range : std::span(Ranges).first(ranges)) {
 			ChangedRows.insert(ChangedRows.end(), range.Changed.begin(), range.Changed.end());
-			RowsBefore.insert(RowsBefore.end(), range.Before.begin(), range.Before.end());
 			Result.PlacedOnly = Result.PlacedOnly && range.PlacedOnly;
+			swapped = swapped || range.Swapped;
 		}
 		Result.Known = true;
 		Result.Rows = ChangedRows;
-		Result.Before = RowsBefore;
-		if (ChangedRows.size() * BUSY_SHARE > rows.size() && rows.size() >= RANGE_ROWS) {
+		// As many came as went, and all between the two is in another place now.
+		const bool matched = swapped && ChangedRows.size() > FEW && Match(rows);
+		if (tell) TakeUp(rows, !matched);
+		if (Busy(matched ? RowsCame.size() : ChangedRows.size(), rows.size())) {
 			Resting = REST_FRAMES;
 			Ready = false;
 		}
 		return Result;
+	}
+
+	void SceneRowWatch::TakeUp(std::span<const scene::DrawInstance> rows, bool tell) {
+		if (tell) {
+			RowsGone.resize(ChangedRows.size());
+			Result.Told = true;
+			Result.Came = ChangedRows;
+			Result.Gone = RowsGone;
+		}
+		parallel::Jobs::For(
+			ChangedRows.size(),
+			RANGE_ROWS,
+			[&](size_t first, size_t end) {
+				for (size_t at = first; at < end; at++) {
+					const uint32_t index = ChangedRows[at];
+					if (tell) RowsGone[at] = Last[index];
+					Last[index] = rows[index];
+				}
+			},
+			PARALLEL_RANGES * RANGE_ROWS
+		);
 	}
 }
