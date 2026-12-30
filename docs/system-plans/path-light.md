@@ -124,7 +124,7 @@ One table a world, sized with its cubes: 262,144 are 17.8 + 17.0 = 34.9 MB, 524,
 | guides and work, for each size in use | - | - | - | 24 |
 
 `PathTraced` at 2560x1440: 148 bytes by 1,639,680 pixels are 242.7 MB; `Lamp` adds 72 by 921,600, 66.4 MB, only with many lights.
-**The raw way out:** `history` 1, `blur` 0 (new, 1 is the least today) and `brightest-ray` 0 (new: no cut) skip the filter and its speck rule. Neural picture learns from it.
+**Raw way out:** `history` 1, `blur` 0 (new, 1 is the least today) and `brightest-ray` 0 (new: no cut) skip the filter and its speck rule. Neural picture learns from it.
 To try: a short second history that bounds the long one, a radius by the length of the ray.
 
 **Arrivals.** All limits are counts, never time.
@@ -237,7 +237,7 @@ Zero cases run is a fail. R6 needs R5, H2 needs H1 and D3. Many lights M5 and ne
 
 ## Not doing
 
-Light inside wax and skin, displaced waves in rays, stills on a server without a card.
+Light inside wax and skin, displaced waves in rays, stills on a server.
 
 ## Tried and rejected
 
