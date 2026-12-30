@@ -1,5 +1,6 @@
 #include "StableFilter.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Cull.hpp>
@@ -280,6 +281,8 @@ namespace engine::graph {
 			count += Chunks[index].Visible.size();
 			MadeCount += Chunks[index].Made;
 		}
+		// Rows whose boxes were compared again, and those that are other boxes now.
+		if (!promised) ENGINE_DELTA_ROWS("graph.rows.bound", rows, MadeCount);
 		if (odd) {
 			// The order such boxes are joined in shows in the bound, so the plain walk does it.
 			HaveSeen = false;

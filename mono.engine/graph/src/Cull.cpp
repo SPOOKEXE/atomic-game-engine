@@ -1,5 +1,6 @@
 #include "StableFilter.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Cull.hpp>
@@ -56,6 +57,7 @@ namespace engine::graph {
 		std::span<const scene::DrawInstance> instances, const Frustum &frustum, std::vector<uint32_t> &visible
 	) {
 		ENGINE_PROFILE_CAT("graph.cull", core::ProfileCategory::Render);
+		ENGINE_DELTA("graph.cull");
 
 		// Sized to the worst case once rather than grown as it fills. The worst
 		// case is "everything is visible", which is also the common case for a

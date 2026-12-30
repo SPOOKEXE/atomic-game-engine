@@ -1,5 +1,6 @@
 #include "StableFilter.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Cull.hpp>
@@ -40,6 +41,7 @@ namespace engine::graph {
 		// stays the entry point for a caller that wants the bound alone, and it
 		// is what the tests pin.
 		ENGINE_PROFILE_CAT("graph.light-bounds", core::ProfileCategory::Render);
+		ENGINE_DELTA("graph.light.bounds");
 
 		if (instances.empty()) {
 			return BoundsOfNothing();
@@ -63,6 +65,7 @@ namespace engine::graph {
 		// over the whole draw list that does not get cheaper when the camera
 		// turns away: culling decides what is *drawn*, not what is *looked at*.
 		ENGINE_PROFILE_CAT("graph.cull-bound", core::ProfileCategory::Render);
+		ENGINE_DELTA("graph.cull.bound");
 
 		if (instances.empty()) {
 			ENGINE_PROFILE_CAT("cull-bound.empty", core::ProfileCategory::Render);
