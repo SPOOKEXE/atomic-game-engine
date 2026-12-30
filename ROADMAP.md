@@ -60,6 +60,8 @@ ENGINE:
 - [x] procedural vegetation: trees, shrubs, ferns, grass, flowers, moss, cacti and mushrooms from recipes, chosen by temperature, moisture and fertility, on painted masks or generated terrain ([guide](docs/engine/VEGETATION.md))
 - [x] Security audit of what scripts reach outside: the parsers that untrusted peers reach (RFC 6455 in `mono.engine/net/src/websocket`, HTTP answers in `net/src/fetch`), the TLS and certificate checks on Mbed TLS (`net/src/tls`, `net/src/Stream.cpp`), the check on resolved addresses (`net/src/Dial.cpp`), and the allow lists and limits that hold scripts to what the host named (`game/ScriptNetwork.hpp`). See the guides for [WebSockets](docs/engine/SCRIPT_WEBSOCKETS.md) and [requests](docs/engine/SCRIPT_HTTP.md).
 - [x] One benchmark tool behind `just bench`, in place of `version-impact`, `demo-bench`, `demo-profile`, `demo-frame-rates` and the separate bench recipes: runs of a minute, or 30 seconds for the big worlds, over demos, servers, links and functions, an id for each entry (a new demo has one by itself, a second implementation is one entry), and frame time, heap, GPU memory and CPU to GPU traffic read from the existing profilers into a kept history ([plan](docs/system-plans/benchmark-tooling.md)).
+- [_] procedural planets: baked plates, climate and rivers, seeded detail near the eye, gravity to the middle, sky, sea, clouds, blended biomes, only edits saved ([plan](docs/system-plans/PLAN-procedural-planets.md))
+- [_] ability to change the "worlds gravity" for an entity. i.e. roblox gravity controller module but native and rotates character and whatnot. 'gravity controller' of sorts.
 
 RENDERING:
 - [x] 2D Particle Emitters (no physics ones)
@@ -141,12 +143,12 @@ DEMO:
 - [x] Was thinking for the `Screen Space Shadows and Micro Shadows test in the forest demo` and level-of-detail shadow system and adding it to the forest demo and engine as a whole too.
 - [x] Also `Custom Engine Forest Showcase [uR5EvBWxN14].webm` is another great demo.
 - [x] Building upon every demo idea listed above, I want to make a demo that generates realistic survival configurable islands with 7 days to die modular generation but super high quality realism. Trees, plants, grass, bushes, water, etc. They will all be polished. GPU driven interactable and non-interactable vegetation, seed-based, full gpu resident, bush trails (when things move through bushes leave trail), wind shaking in bushes and trees and whatnot, sunlight casting shadows in trees, water and foam on water, sun reflection in water, different sounds around those, smoothly mixing terrain/ground (seed-based, gpu mixing), etc.
+- [_] procedural planet demo: a planet, a moon and asteroids in one world, flown from space to the ground and walked on ([scene](docs/system-plans/FULL-PLANET-DEMO.md))
 
 ### v0.29
 
 \[POLISH / REVISIT / PLAN\] THEN IMPLEMENT:
 - [_] docs/system-plans/terrain-system.md
-- [_] procedural planets: baked plates, climate and rivers, seeded detail near the eye, gravity to the middle, sky, sea, clouds, blended biomes, only edits saved ([plan](docs/system-plans/PLAN-procedural-planets.md), waits for the answers D1 to D6)
 - [_] terrain diffusion as a noise generation option
 - [_] U02 (Audio effects, spatial filtering, and acoustic zones, roll-off, echoing, raytraced-audio (ask user for references)).
 - [_] U03 (Streaming media, adaptive music, and voice transport)
@@ -177,7 +179,6 @@ ENGINE:
 - [_] docs/system-plans/prefab-package-system.md
 - [_] docs/system-plans/procedural-generation.md
 - [_] docs/system-plans/vfx-system.md
-- [_] ability to change the "worlds gravity" for an entity. i.e. roblox gravity controller module but native and rotates character and whatnot. 'gravity controller' of sorts.
 - [_] docs/system-plans/audio-system.md
 - [_] full audio DAW (digital audio workbench) system (nodes) - NEEDS A PLAN (if audio-system.md doesnt have it)
 - [_] prune docs/system-plans/*.md based on what is implemented.
@@ -201,7 +202,7 @@ AI/NAV:
 
 DEMOS:
 - [_] project demos:
-* space engineers asteroids + planets full demo (`docs/system-plans/FULL-PLANET-DEMO.md`)
+* space engineers asteroids + planets full demo, on top of the procedural planet demo of v0.28
 * huge medieval battle full ai war, ai magic battle with tons of particles and explosions and whatnot
 * ai village with daily tasks, occupations, relationships, and things like that (dwarf fortress style - personality, occupation, etc).
 * floating islands with village houses on them with bridges connecting them together, floating above clouds, minecraft-like
