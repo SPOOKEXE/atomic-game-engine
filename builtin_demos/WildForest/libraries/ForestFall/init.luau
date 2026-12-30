@@ -44,11 +44,11 @@ local DRIFTS = 3
 local FREE = { { 2.4, 0.1 }, { 6, 0.09 }, { 11, 0.085 }, { 16, 0.08 } }
 local THIN = { { 1.5, 0.1 }, { 4, 0.09 }, { 8, 0.085 }, { 11, 0.08 } }
 local FALLS: { Fall } = {
-	{ At = -61, Half = 0.8, Low = 1.5, Depth = 0.18, Speed = 1.2, Way = FREE },
-	{ At = -37, Half = 1.3, Low = 1.2, Depth = 0.2, Speed = 1.3, Way = FREE },
-	{ At = -21, Half = 0.4, Low = 0.1, Depth = 0.12, Speed = 0.7, Way = THIN },
-	{ At = 4, Half = 2.9, Low = 0, Depth = 0.26, Speed = 1.5, Way = FREE },
-	{ At = 27, Half = 0.45, Low = 0.8, Depth = 0.12, Speed = 0.7, Way = THIN },
+	{ At = -61, Half = 0.8, Low = 1.5, Depth = 0.1, Speed = 1.2, Way = FREE },
+	{ At = -37, Half = 1.3, Low = 1.2, Depth = 0.1, Speed = 1.4, Way = { { 1.2, 3.75 }, { 2.05, 3.6, 0.05 }, { 2.75, 0.9, 0.05 }, { 2.95, 0.1 }, { 6.5, 0.09 }, { 11, 0.085 }, { 16, 0.08 } } },
+	{ At = -21, Half = 0.4, Low = 0.1, Depth = 0.07, Speed = 0.8, Way = THIN },
+	{ At = 4, Half = 2.9, Low = 0, Depth = 0.12, Speed = 1.6, Way = FREE },
+	{ At = 27, Half = 0.45, Low = 0.8, Depth = 0.07, Speed = 0.8, Way = THIN },
 	{ At = 49, Half = 1.4, Low = 0.3, Depth = 0.09, Speed = 1.1, Way = { { 1.3, 5.2 }, { 2.4, 5.1, 0.05 }, { 3.3, 2.6, 0.05 }, { 4.5, 2.5, 0.05 }, { 5.2, 0.9, 0.05 }, { 5.4, 0.1 }, { 8, 0.09 }, { 12, 0.085 }, { 16, 0.08 } } },
 }
 -- The water on the shelf that feeds them.
@@ -66,6 +66,8 @@ local STONES: { { any } } = {
 	-- On the ledges of the stepped fall, so its water breaks and has no straight edge.
 	{ "block_4", 7.7, 5.1, -8.3, 30, 1.1, 0 }, { "block_1", 8.3, 4.95, -7.7, 120, 0.62, 0 }, { "block_4", 8.8, 5.05, -6.9, 200, 1, 0 }, { "block_1", 9.5, 5, -6.5, 75, 0.7, 0 },
 	{ "block_1", 6.1, 2.45, -7.1, 15, 0.8, 0 }, { "block_4", 6.5, 2.45, -6.3, 160, 1.2, 0 }, { "block_1", 7.2, 2.4, -5.7, 250, 0.66, 0 }, { "block_4", 7.7, 2.5, -5.1, 100, 1.35, 0 },
+	-- Those that stick out of the wall under the second fall and break it halfway.
+	{ "block_2", -6.5, 3.1, -7.5, 60, 1.25, 10 }, { "block_3", -5.0, 3.0, -8.5, 210, 1.15, -4 }, { "block_4", -5.5, 3.7, -7.4, 130, 1.3, 8 }, { "block_1", -6.3, 3.6, -7.0, 20, 0.7, 0 },
 	-- On the edge, between one lip and the next.
 	{ "block_3", -11.9, 6.9, -7.9, 20, 0.95, 6 }, { "block_2", -9.2, 7.9, -9.8, 75, 1.15, -8 }, { "block_3", -6, 8.2, -12.1, 150, 0.8, 5 },
 	{ "block_2", -3, 8.15, -14, 10, 1.1, 8 }, { "block_3", 4.7, 8.1, -13.3, 200, 0.85, -6 }, { "block_2", 8, 8.1, -11.1, 95, 1.05, 4 },
@@ -573,21 +575,21 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 		white.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35 * size, 0.15 * size), NumberSequenceKeypoint.new(1, 1.1 * size, 0.4 * size) })
 		white.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(0.5, 0.6), NumberSequenceKeypoint.new(1, 1) })
 		white.DepthFade = 0.25
-		local mist = throw(foot, wide, 2.5)
+		local mist = throw(foot, wide, 4)
 		mist.Lifetime = NumberRange.new(2.5, 5)
 		mist.Speed = NumberRange.new(0.3 * size, 0.9 * size)
 		mist.SpreadAngle = Vector2.new(50, 50)
 		mist.Drag = 0.4
 		mist.Acceleration = home:VectorToWorldSpace(Vector3.new(0.05, 0.02, 0.12))
 		mist.RotSpeed = NumberRange.new(-10, 10)
-		mist.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.9 * size, 0.3 * size), NumberSequenceKeypoint.new(1, 3.4 * size, 0.9 * size) })
-		mist.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.15, 0.8), NumberSequenceKeypoint.new(0.5, 0.9), NumberSequenceKeypoint.new(1, 1) })
+		mist.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.6 * size, 0.4 * size), NumberSequenceKeypoint.new(1, 4.6 * size, 1 * size) })
+		mist.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.25, 0.84), NumberSequenceKeypoint.new(0.5, 0.88), NumberSequenceKeypoint.new(1, 1) })
 		mist.DepthFade = 1
 	end
 	for number, fall in FALLS do
 		local foot = fall.Way[#fall.Way - DRIFTS]
 		-- Before the sheet, which would hide it.
-		splash(`Splash {number}`, out(fall.At, foot[1] + 0.45, 0.08), fall.At, fall.Half * 2, if fall.Half > 0.6 then 1 else 0.6)
+		splash(`Splash {number}`, out(fall.At, foot[1] + 0.45, 0.08), fall.At, fall.Half * 2, if fall.Half > 2 then 1.4 elseif fall.Half > 0.6 then 1 else 0.6)
 		-- And a small one on each ledge it strikes on its way down.
 		for index = 1, #fall.Way - DRIFTS - 1, 2 do
 			local ledge = fall.Way[index]
