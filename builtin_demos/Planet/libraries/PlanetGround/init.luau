@@ -29,7 +29,7 @@ local ROWS: { Row } = {
 	{ Name = "Wood floor", Material = "woodland", Tile = 3.2, Color = c(0.42, 0.47, 0.33),
 		Rules = { MinimumMoisture = 0.6, MoistureBlend = 0.28 } },
 	{ Name = "Red earth", Material = "track", Tile = 3, Color = c(0.95, 0.66, 0.48),
-		Rules = { MinimumMoisture = 0.5, MaximumMoisture = 0.68, MoistureBlend = 0.2, MinimumTemperature = 23, TemperatureBlend = 6 } },
+		Rules = { MinimumMoisture = 0.48, MaximumMoisture = 0.6, MoistureBlend = 0.14, MinimumTemperature = 23, TemperatureBlend = 6 } },
 	{ Name = "Tundra", Material = "meadow", Tile = 5, Color = c(1.25, 0.95, 0.62),
 		Rules = { MaximumTemperature = -4, TemperatureBlend = 8 } },
 	{ Name = "Beach", Material = "beach", Tile = 9, Color = c(1, 0.95, 0.88), Rules = { MaximumHeight = 2.5, HeightBlend = 3 } },
