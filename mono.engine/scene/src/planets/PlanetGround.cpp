@@ -86,8 +86,9 @@ namespace engine::scene {
 		if (map != nullptr) {
 			const PlanetMapAbout &about = map->About();
 			ground->Cell = double(ground->Of.Radius) * (0.5 * std::numbers::pi) / about.Side;
-			ground->Top = double(about.Highest) + OFF * ground->Cell;
-			ground->Bottom = double(about.Lowest) - OFF * ground->Cell;
+			const double most = double(ground->Of.Radius) * double(PLANET_RELIEF_SHARE);
+			ground->Top = std::min(double(about.Highest) + OFF * ground->Cell, most);
+			ground->Bottom = std::max(double(about.Lowest) - OFF * ground->Cell, -most);
 			ground->Key = std::max<uint64_t>(detail::Mix(ground->Key + map->Signature()), 1);
 			ground->Baked = std::move(map);
 		}

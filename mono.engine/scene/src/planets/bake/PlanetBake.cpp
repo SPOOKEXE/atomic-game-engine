@@ -18,7 +18,8 @@
 namespace engine::scene {
 	namespace bake {
 		namespace {
-			// Cells along a face that the climate is worked out on, and the coarsest that is rained on.
+			// Cells along a face that the climate is worked out on, and the coarsest that is rained
+			// on. A smaller map takes its own.
 			constexpr uint32_t CLIMATE_SIDE = 128, FIRST_SIDE = 256;
 			constexpr double SECONDS_A_YEAR = 31'557'600.0;
 			// Metres that land lies over the sea at least, and the sea's floor under it.
@@ -48,7 +49,8 @@ namespace engine::scene {
 					: Numbers(SanitizedPlanet(planet)), Options(options), Told{options},
 					  Seed(detail::Mix(uint64_t(Numbers.Seed) + 0xa54ff53a5f1d36f1ull)),
 					  // Mountains of a small ball are lower, or they would be needles.
-					  Tall(std::clamp(double(Numbers.Radius) / 600'000.0, 1.0e-3, 1.0)) {}
+					  Tall(std::clamp(double(Numbers.Radius) / 600'000.0, 1.0e-3, 1.0)),
+					  Sky(std::min(CLIMATE_SIDE, options.Side)) {}
 
 				std::shared_ptr<const PlanetMap> Make(PlanetBakeReport &report);
 
@@ -87,7 +89,7 @@ namespace engine::scene {
 				double RunsOff(double rain, double thirst) const {
 					// What is left of the rain when the air took what it could (Turc).
 					const double part = rain / std::max(thirst, 0.05);
-					return rain - rain / std::sqrt(0.9 + part * part);
+					return rain - rain / std::sqrt(std::max(0.9 + part * part, 1.0));
 				}
 
 				TerrainPlanet Numbers;
@@ -99,7 +101,7 @@ namespace engine::scene {
 				std::optional<Spread> Places;
 				std::vector<Crust> Held;
 				std::optional<Shape> Form;
-				const Grid Sky{CLIMATE_SIDE};
+				const Grid Sky;
 				std::vector<float> Rain;
 			};
 
@@ -152,7 +154,7 @@ namespace engine::scene {
 			bool Maker::MeetShare() {
 				if (!Told.Tell(PlanetBakeStep::Shape, 0.0)) return false;
 				Form.emplace(Numbers, *Places, Held);
-				const Grid grid(FIRST_SIDE);
+				const Grid grid(std::min(FIRST_SIDE, Options.Side));
 				std::vector<float> heights(grid.Count);
 				const double finest = 0.5 * std::numbers::pi * EARTH / grid.Side;
 				Each(grid.Count, 64, [&](size_t cell) {
@@ -347,30 +349,35 @@ namespace engine::scene {
 						const double spots = Hills(Seed + 2, way, finest * 9.0, 3);
 						bed -= cold * 60.0 * Tall * Step(0.3, 0.7, spots);
 					}
-					floor[cell] = float(std::max(bed, -400.0 * Tall));
+					// Nor is there a hollow beside the sea, or it would run in.
+					bool beach = false;
+					for (uint32_t to = 0; to < 8 && !beach; ++to)
+						if (const uint32_t beside = grid.Beside(uint32_t(cell), to);
+							beside != PlanetMap::NO_CELL)
+							beach = land.IsSea(beside);
+					floor[cell] = float(std::max(bed, beach ? 1.5 * SHORE * Tall : -400.0 * Tall));
+				});
+				// The sea is level, whatever its floor is.
+				std::vector<float> &surface = land.Height;
+				Each(count, 4'096, [&](size_t cell) {
+					surface[cell] = ends[cell] != 0 ? 0.0f : floor[cell];
 				});
 				Drainage drainage(grid);
 				std::vector<Lake> lakes;
 				if (Numbers.HasSea && Numbers.HasAir) {
-					drainage.Flood(floor, ends, 0.0, Seed);
+					drainage.Flood(surface, ends, 0.0, Seed);
 					drainage.Gather(land.Runs);
 					if (!Told.Tell(PlanetBakeStep::Water, 0.3)) return {};
 					lakes = FindLakes(grid, land, floor, drainage);
 				}
 
 				// Every other hollow is full of silt, and a salt lake is an end like the sea.
-				std::vector<float> &surface = land.Height;
-				surface = floor;
 				std::vector<uint8_t> isLake(count, 0);
 				for (const Lake &lake : lakes)
 					for (const uint32_t cell : lake.Cells) {
 						isLake[cell] = 1;
 						if (lake.Closed) ends[cell] = 1, surface[cell] = lake.Level;
 					}
-				// The first cells of the sea are as low as its shore, whatever its floor.
-				Each(count, 4'096, [&](size_t cell) {
-					if (land.IsSea(cell)) surface[cell] = 0.0f;
-				});
 				if (!Told.Tell(PlanetBakeStep::Water, 0.5)) return {};
 				drainage.Flood(surface, ends, 0.0, Seed);
 				drainage.Steepen(Seed + 3);
@@ -404,8 +411,7 @@ namespace engine::scene {
 						height = double(floor[at]);
 						cell.Height = std::min(code(height), uint16_t(std::max<int>(shore, 1) - 1));
 						if (Numbers.HasSea) cell.Water = PlanetCell::SEA;
-					} else if (isLake[at] != 0 && double(surface[at]) >= 0.0 &&
-							   double(drainage.Level[at]) - double(floor[at]) > 0.0) {
+					} else if (isLake[at] != 0 && double(drainage.Level[at]) > double(floor[at])) {
 						height = double(floor[at]), level = double(drainage.Level[at]);
 						cell.Water = std::max(code(level), uint16_t(PlanetCell::SEA + 1));
 						cell.Height = std::min(code(height), uint16_t(cell.Water - 1));
@@ -469,7 +475,9 @@ namespace engine::scene {
 
 				// Coarse to fine: large valleys are found where it costs little.
 				std::vector<uint32_t> sides;
-				for (uint32_t side = std::min(FIRST_SIDE, Options.Side); side <= Options.Side; side *= 2)
+				for (uint32_t side = std::clamp(Options.Side / 2, PLANET_MAP_SIDE[0], FIRST_SIDE);
+					 side <= Options.Side;
+					 side *= 2)
 					sides.push_back(side);
 				std::optional<Grid> grid;
 				Land land;

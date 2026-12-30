@@ -527,6 +527,8 @@ namespace engine::scene::bake {
 				const size_t over = Held[a].Pieces.size() >= Held[b].Pieces.size() ? a : b;
 				const size_t under = over == a ? b : a;
 				Plate &top = Held[over], &low = Held[under];
+				// What dived is gone since the plates were last looked up.
+				LookUp();
 				// The seam, and the land of the lower plate that hangs together with it.
 				std::vector<int32_t> seam, open;
 				std::vector<uint8_t> taken(Count, 0);

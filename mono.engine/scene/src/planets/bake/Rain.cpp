@@ -14,13 +14,15 @@
 #include "../../terrain/RisingQueue.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace engine::scene::bake {
 	namespace {
-		// Heights in a key: a 64th of a metre, from 32 km down.
+		// Rises as the level does, to the bit: a small body has hills of centimetres.
 		uint64_t KeyOf(float level, uint32_t cell) {
-			return uint64_t((double(level) + 32'768.0) * 64.0) << 32 | cell;
+			const auto bits = std::bit_cast<uint32_t>(level + 0.0f);
+			return uint64_t(bits ^ (bits >> 31 != 0 ? 0xffff'ffffu : 0x8000'0000u)) << 32 | cell;
 		}
 	}
 
