@@ -14,7 +14,6 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Body = require(script.Body)
-local Chance = require(script.Chance)
 local Cells = require(script.Cells)
 local Coat = require(script.Coat)
 local Herds = require(script.Herds)
@@ -137,9 +136,7 @@ type Stock = {
 	Built: number,
 }
 
-type Cell = {
-	-- Where water ends in it, each as a wet place and a dry one, in degrees. Nil until a kind of the shore asks.
-	Shores: { { number } }?, Homes: { Cells.Home }, Herds: { [number]: Herds.Herd | false }, Row: number, Column: number }
+type Cell = { Homes: { Cells.Home }, Herds: { [number]: Herds.Herd | false }, Row: number, Column: number }
 
 export type Life = {
 	Step: (self: Life, clock: number, delta: number, eye: Vector3) -> (),
@@ -426,7 +423,7 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 			if cells[key] ~= nil then
 				return
 			end
-			local atLat, atLon = Cells.Place(radius, row, column, 0.5, 0.5)
+			local atLat, atLon = Cells.Middle(radius, row, column)
 			local place = planet:PointAt(atLat, atLon, 0)
 			local shares = planet:GetBiomeAt(place)
 			if shares == nil then
@@ -454,8 +451,7 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 	end
 
 	-- Lays a group out: its plane at the ground of its home. False where nothing of the kind can live.
-	-- `level` is how high the water stands that a kind of the shore lives by.
-	local function settle(home: Cells.Home, level: number?): Herds.Herd | false
+	local function settle(home: Cells.Home): Herds.Herd | false
 		local species = home.Species
 		local x, y, z = wayOf(home.Latitude, home.Longitude)
 		local r, out, b = axes(x, y, z)
@@ -485,11 +481,6 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 		else
 			place = ground:FindGround(above, out * -3000)
 			Land.Probes += 12
-			if place ~= nil and (species.Way == "Circle" or species.Way == "Wing") then
-				-- Their heights are over the water, and the ground found is its bed.
-				water = workspace:GetWaterAt(above)
-				place += out * (if water ~= nil then water.Depth else 0)
-			end
 		end
 		if place == nil then
 			return false
@@ -499,9 +490,6 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 		if own > altitude + 1400 then
 			return false
 		end
-		if level ~= nil then
-			land.Shore, land.Level = species.Shore, level - own
-		end
 		local herd = Herds.New(home, land)
 		if herd == nil then
 			return false
@@ -509,65 +497,6 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 		(herd :: any).Altitude = own
 		hang(herd)
 		return herd
-	end
-
-	local function depthAt(lat: number, lon: number): number?
-		local water = workspace:GetWaterAt(planet:PointAt(lat, lon, altitude + 1500))
-		return if water ~= nil then water.Depth else nil
-	end
-
-	-- All places where a grid of 40 m over a cell goes from water to dry land.
-	local function shoresOf(cell: Cell): { { number } }
-		local STEPS = 8
-		local found: { { number } } = {}
-		local wet: { boolean } = {}
-		for north = 0, STEPS do
-			for east = 0, STEPS do
-				local lat, lon = Cells.Place(radius, cell.Row, cell.Column, north / STEPS, east / STEPS)
-				local at = north * (STEPS + 1) + east + 1
-				wet[at] = depthAt(lat, lon) ~= nil
-				for _, other in { if east > 0 then at - 1 else at, if north > 0 then at - STEPS - 1 else at } do
-					if wet[other] ~= wet[at] then
-						local otherLat, otherLon =
-							Cells.Place(radius, cell.Row, cell.Column, (other - 1) // (STEPS + 1) / STEPS, (other - 1) % (STEPS + 1) / STEPS)
-						table.insert(found, if wet[at] then { lat, lon, otherLat, otherLon } else { otherLat, otherLon, lat, lon })
-					end
-				end
-			end
-		end
-		Land.Probes += 20
-		return found
-	end
-
-	-- Moves the home of a kind of the shore to the water's edge in its cell, and lays it out there.
-	local function settleAshore(cell: Cell, home: Cells.Home): Herds.Herd | false
-		local shores = cell.Shores or shoresOf(cell)
-		cell.Shores = shores
-		for try = 0, math.min(#shores, 5) - 1 do
-			local shore = shores[(math.floor(Chance(home.Seed, 5, 15) * #shores) + try * 3) % #shores + 1]
-			local wetLat, wetLon, dryLat, dryLon = shore[1], shore[2], shore[3], shore[4]
-			local toLat, toLon = dryLat - wetLat, dryLon - wetLon
-			for _ = 1, 6 do
-				local lat, lon = (wetLat + dryLat) / 2, (wetLon + dryLon) / 2
-				if depthAt(lat, lon) ~= nil then
-					wetLat, wetLon = lat, lon
-				else
-					dryLat, dryLon = lat, lon
-				end
-			end
-			local above = planet:PointAt(wetLat, wetLon, altitude + 1500)
-			local bed = ground:FindGround(above, workspace:GetUpAt(above) * -3000)
-			local depth = depthAt(wetLat, wetLon)
-			if bed ~= nil and depth ~= nil then
-				-- A step up from the edge.
-				home.Latitude, home.Longitude = dryLat + toLat * 0.03, dryLon + toLon * 0.03
-				local herd = settle(home, planet:GetAltitudeAt(bed) + depth)
-				if herd then
-					return herd
-				end
-			end
-		end
-		return false
 	end
 
 	-- Lays out the groups that came into reach, until the frame has probed the ground enough.
@@ -589,10 +518,8 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 				local atX = dx * right.X + dy * right.Y + dz * right.Z - eyeX
 				local atZ = dx * back.X + dy * back.Y + dz * back.Z - eyeZ
 				local species = home.Species
-				-- A home that goes to the shore can lie anywhere in its cell.
-				local moves = if species.Shore ~= nil then Cells.Wide * 1.5 else 0
-				if atX * atX + atZ * atZ < (species.Reach + species.Roam + species.Spread + 30 + moves) ^ 2 then
-					local herd = if species.Shore ~= nil then settleAshore(cell, home) else settle(home)
+				if atX * atX + atZ * atZ < (species.Reach + species.Roam + species.Spread + 30) ^ 2 then
+					local herd = settle(home)
 					cell.Herds[index] = herd
 					if herd then
 						table.insert(herds, herd)

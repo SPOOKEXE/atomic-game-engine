@@ -9,22 +9,11 @@ local Land = {}
 export type Land = {
 	-- Of the ground at a place of the group's own plane, metres over that plane, and how it rises along x and z.
 	At: (self: Land, x: number, z: number) -> (number, number, number),
-	-- The same height, or that of the water's surface where there is water: what flies counts from it.
-	Top: (self: Land, x: number, z: number) -> number,
-	-- Whether a kind may stand there: not too steep, in no more water than it wades through, and with `Shore` no higher
-	-- over the water than that and with water within some 40 m.
+	-- Whether a kind may stand there: not too steep, and in no more water than it wades through.
 	Fit: (self: Land, x: number, z: number, steepest: number, wade: number) -> boolean,
 	-- How far along a line it can walk before that ends, in metres. Coarse, for it asks one place in six metres.
 	Along: (self: Land, x: number, z: number, toX: number, toZ: number, steepest: number, wade: number) -> number,
-	-- Whether there is water within some 40 m, and whether there is dry land.
-	Edge: (self: Land, x: number, z: number) -> (boolean, boolean),
-	-- For a kind of the shore: metres over the water it may live at, and how high that water stands on the plane.
-	Shore: number?,
-	Level: number,
 	Heights: { [number]: number },
-	Depths: { [number]: number },
-	Wet: { [number]: boolean },
-	Edges: { [number]: number },
 	Step: number,
 	-- Where the plane is now: its middle and its three axes.
 	Middle: Vector3,
@@ -86,65 +75,6 @@ local function At(self: any, x: number, z: number): (number, number, number)
 	return near + (far - near) * fz, ((b - a) * (1 - fz) + (d - c) * fz) / step, (far - near) / step
 end
 
--- The water over a node of the grid.
-local function depth(self: any, ix: number, iz: number): number
-	local key = (ix + 2048) * 4096 + iz + 2048
-	local known = self.Depths[key]
-	if known == nil then
-		local step = self.Step
-		local water = workspace:GetWaterAt(self.Middle + self.Right * (ix * step) + self.Back * (iz * step) + self.Up * (node(self, ix, iz) + 0.05))
-		known = if water ~= nil then water.Depth else 0
-		self.Depths[key] = known
-	end
-	return known
-end
-
-local function Top(self: any, x: number, z: number): number
-	local step = self.Step
-	local ix, iz = floor(x / step), floor(z / step)
-	local fx, fz = x / step - ix, z / step - iz
-	local near = depth(self, ix, iz) * (1 - fx) + depth(self, ix + 1, iz) * fx
-	local far = depth(self, ix, iz + 1) * (1 - fx) + depth(self, ix + 1, iz + 1) * fx
-	local y = At(self, x, z)
-	return y + near + (far - near) * fz
-end
-
--- Metres between two places that are asked for water, and how many of those lie within the 40 m of a shore.
-local ASKED, ASKS = 14, 3
-
-local function wet(self: any, ix: number, iz: number): boolean
-	local key = (ix + 2048) * 4096 + iz + 2048
-	local known = self.Wet[key]
-	if known == nil then
-		known = workspace:GetWaterAt(self.Middle + self.Right * (ix * ASKED) + self.Back * (iz * ASKED) + self.Up * 300) ~= nil
-		self.Wet[key] = known
-	end
-	return known
-end
-
-local function Edge(self: any, x: number, z: number): (boolean, boolean)
-	local ix, iz = floor(x / ASKED + 0.5), floor(z / ASKED + 0.5)
-	local key = (ix + 2048) * 4096 + iz + 2048
-	local known = self.Edges[key]
-	if known == nil then
-		local water, land = 0, 0
-		for i = -ASKS, ASKS do
-			for j = -ASKS, ASKS do
-				if i * i + j * j > ASKS * ASKS then
-					continue
-				elseif wet(self, ix + i, iz + j) then
-					water = 1
-				else
-					land = 2
-				end
-			end
-		end
-		known = water + land
-		self.Edges[key] = known
-	end
-	return known % 2 == 1, known >= 2
-end
-
 local function dry(self: any, x: number, y: number, z: number, wade: number): boolean
 	local water = workspace:GetWaterAt(self.Middle + self.Right * x + self.Back * z + self.Up * (y + 0.05))
 	return water == nil or water.Depth <= wade
@@ -152,14 +82,7 @@ end
 
 local function Fit(self: any, x: number, z: number, steepest: number, wade: number): boolean
 	local y, dx, dz = At(self, x, z)
-	if dx * dx + dz * dz > steepest * steepest then
-		return false
-	end
-	local water = workspace:GetWaterAt(self.Middle + self.Right * x + self.Back * z + self.Up * (y + 0.05))
-	if water ~= nil then
-		return water.Depth <= wade
-	end
-	return self.Shore == nil or y <= self.Level + self.Shore and (Edge(self, x, z))
+	return dx * dx + dz * dz <= steepest * steepest and dry(self, x, y, z, wade)
 end
 
 local function Along(self: any, x: number, z: number, toX: number, toZ: number, steepest: number, wade: number): number
@@ -182,8 +105,7 @@ end
 -- `step` is metres from one probe to the next: 1.5 for an antelope, less for what is small.
 function Land.New(ground: Terrain, middle: Vector3, right: Vector3, up: Vector3, back: Vector3, step: number): Land
 	return {
-		At = At, Top = Top, Fit = Fit, Along = Along, Edge = Edge, Level = 0,
-		Heights = {}, Depths = {}, Wet = {}, Edges = {}, Step = step, Ground = ground, Last = 0,
+		At = At, Fit = Fit, Along = Along, Heights = {}, Step = step, Ground = ground, Last = 0,
 		Middle = middle, Right = right, Up = up, Back = back,
 	} :: any
 end

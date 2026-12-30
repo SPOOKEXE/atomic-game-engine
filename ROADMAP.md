@@ -165,6 +165,8 @@ Add voxel mode (which separates cardinal facing direction Fnt/Bk/Lft/Rgt/Top/Bot
 
 ENGINE:
 - [_] replication needs to become a graph as well so we can do the more advanced logic mentioned in the "sword-art-online-inspired mmorpg game" with precision changing depending on bots and distance from player.
+- [_] go thorugh the engine and lets build a "delta change profiler" which tracks when we 'update' something due to a change. this way we can find spots that are always-updating when it should be delta-updating only. we keep finding lag issues where its always updating every frame, or its scanning over several worlds in sequential lists instead of a full batched call across each world for vectorised. basically its the same as frame graph but its a per-frame COUNTER instead, whenever its 'hit' we increment a string id for that location, then we can track it using the string dot hierarchy for the bar chart, showing what updated that frame.
+- [_] go through v0.28 additions and revisit and improve computations and code where you can. "delta change profiler" would be useful here.
 
 ESCAPE MENU ([plan](docs/system-plans/escape-menu.md)). One engine menu in the client and in Studio Play, written in scripts at a level that no game script or plugin can reach:
 - [_] The `Engine` script level: the menu's own universe, a capability that only the host grants, and a second interface pass on top of the game's.

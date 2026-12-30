@@ -19,9 +19,6 @@ local Herds = {}
 local sin, cos, sqrt, floor, abs, atan2 = math.sin, math.cos, math.sqrt, math.floor, math.abs, math.atan2
 local min, max, clamp = math.min, math.max, math.clamp
 local TAU = 2 * math.pi
--- An animal eases after its place, that many seconds behind it, so its feet do not slide where the way bends. So it is
--- told the place it should have by then. In the air there are no feet, and it is faster.
-local LAG, LAG_ALOFT = 1 / 6, 1 / 25
 
 export type Member = {
 	Index: number,
@@ -80,57 +77,23 @@ local function near(from: number, to: number): number
 	return if off > math.pi then off - TAU else off
 end
 
--- Whether a group may stay at a place. What only flies may anywhere, or anywhere along its shore.
-local function stays(herd: Herd, x: number, z: number): boolean
-	local land = herd.Land
-	if herd.Species.Way == "Circle" then
-		local water, ground = land:Edge(x, z)
-		return land.Shore == nil or water and ground
-	end
-	return land:Fit(x, z, herd.Steepest, herd.Wade)
-end
-
--- How far from home that way it can go and stay.
-local function reach(herd: Herd, x: number, z: number, far: number): number
-	local species, land = herd.Species, herd.Land
-	if species.Way ~= "Flock" and species.Way ~= "Circle" then
-		far = land:Along(0, 0, x * far, z * far, herd.Steepest, herd.Wade)
-		if land.Shore == nil then
-			return far
-		end
-	elseif species.Way == "Circle" and land.Shore == nil then
-		return far
-	end
-	-- What flies may cross water, only not land in it.
-	while far > 0.5 and not stays(herd, x * far, z * far) do
-		far = if far > species.Roam * 0.2 then far * 0.7 else 0
-	end
-	return far
-end
-
 -- Where the group goes next: from home that way until there is sea, a cliff or a lake.
 local function stop(herd: Herd, number: number): Vector3
 	local known = herd.Stops[number]
 	if known ~= nil then
 		return known
 	end
-	local species, seed = herd.Species, herd.Home.Seed
+	local species, seed, land = herd.Species, herd.Home.Seed, herd.Land
 	local turn = number * 2.39996 + Chance(seed, number, 31) * 1.4
-	local wanted = species.Roam * sqrt(0.12 + 0.88 * Chance(seed, number, 32))
+	local far = species.Roam * sqrt(0.12 + 0.88 * Chance(seed, number, 32))
 	local x, z = cos(turn), sin(turn)
-	local far = if wanted > 0.5 then reach(herd, x, z, wanted) else wanted
-	if herd.Land.Shore ~= nil then
-		-- Most ways lead off a shore, and one or two along it.
-		for try = 1, 7 do
-			if far >= wanted * 0.6 then
-				break
-			end
-			local cx, cz = cos(turn + try * 0.785), sin(turn + try * 0.785)
-			local there = reach(herd, cx, cz, wanted)
-			if there > far then
-				far, x, z = there, cx, cz
-			end
+	if species.Way == "Flock" then
+		-- What flies may cross water, only not land in it.
+		while far > 0.5 and not land:Fit(x * far, z * far, herd.Steepest, herd.Wade) do
+			far = if far > species.Roam * 0.2 then far * 0.7 else 0
 		end
+	elseif far > 0.5 and species.Way ~= "Circle" then
+		far = land:Along(0, 0, x * far, z * far, herd.Steepest, herd.Wade)
 	end
 	local place = Vector3.new(x * far, 0, z * far)
 	herd.Stops[number] = place
@@ -209,16 +172,6 @@ local function place(herd: Herd, index: number, leg: number): (number, number)
 	-- Where that is in the water it stays nearer to the middle, whose way is known to be good.
 	if not herd.Land:Fit(x, z, herd.Steepest * 1.4, herd.Wade) then
 		local cx, cz = middle(herd, (leg + Chance(seed, index, 52)) * beat(herd, index))
-		if herd.Land.Shore ~= nil then
-			-- A shore is narrow: elsewhere round the middle there is room before all crowd into it.
-			for try = 1, 5 do
-				local c, s = cos(try * TAU / 6), sin(try * TAU / 6)
-				local nx, nz = cx + (x - cx) * c - (z - cz) * s, cz + (x - cx) * s + (z - cz) * c
-				if herd.Land:Fit(nx, nz, herd.Steepest * 1.4, herd.Wade) then
-					return nx, nz
-				end
-			end
-		end
 		for part = 0.6, 0, -0.3 do
 			local nx, nz = cx + (x - cx) * part, cz + (z - cz) * part
 			if part < 0.1 or herd.Land:Fit(nx, nz, herd.Steepest * 1.4, herd.Wade) then
@@ -280,6 +233,7 @@ local function own(herd: Herd, one: Member, clock: number): (number, number, num
 	if length < 0.05 then
 		return bx, bz, atan2(-ux, -uz), 1
 	end
+	-- It starts and stops within a second.
 	local t, lasts = clock - one.Starts, one.Lasts
 	local soft = min(0.7, lasts * 0.3)
 	local s
@@ -398,7 +352,7 @@ function Herds.Move(herd: Herd, one: Member, clock: number, delta: number, ex: n
 	elseif way == "Hover" then
 		local air = species.Air :: any
 		local x, z = place(herd, one.Index, 0)
-		local y = herd.Land:Top(x, z)
+		local y = herd.Land:At(x, z)
 		one.PX, one.PZ = x + sin(clock * 0.11 + one.Index) * 1.2, z + cos(clock * 0.09 + one.Index * 2) * 1.2
 		one.PY = y + air.Height[1] + (air.Height[2] - air.Height[1]) * (0.5 + 0.5 * sin(clock * 0.23 + one.Index * 3))
 		return
@@ -434,8 +388,7 @@ function Herds.Move(herd: Herd, one: Member, clock: number, delta: number, ex: n
 		return
 	end
 
-	local lag = if one.Flies then LAG_ALOFT else LAG
-	local x, z, heading, part = own(herd, one, if one.Placed and delta > 0 then clock + lag else clock)
+	local x, z, heading, part = own(herd, one, clock)
 	local height, want = 0, Rig.Stands
 	local flying = false
 	if one.Flies and part < 1 then
@@ -521,7 +474,11 @@ function Herds.Move(herd: Herd, one: Member, clock: number, delta: number, ex: n
 			flying = one.High > 0.12
 		end
 	else
-		local ease = 1 - math.exp(-delta / lag)
+		-- It eases back on to its own way, so that nothing jumps.
+		local ease = 1 - math.exp(-6 * delta)
+		if abs(one.X - x) + abs(one.Z - z) < 0.004 or not one.Placed then
+			ease = 1
+		end
 		one.X += (x - one.X) * ease
 		one.Z += (z - one.Z) * ease
 		one.High = height
@@ -579,9 +536,6 @@ function Herds.Move(herd: Herd, one: Member, clock: number, delta: number, ex: n
 
 	local y, sx, sz = herd.Land:At(px, pz)
 	local above = min(one.High / 0.4, 1)
-	if above > 0 then
-		y += (herd.Land:Top(px, pz) - y) * above
-	end
 	y += one.High
 	if one.Placed and delta > 0 and above > 0 then
 		local climbs = clamp(atan2(y - one.PY, max(speed, 1) * delta), -0.5, 0.6) * above
@@ -594,7 +548,7 @@ function Herds.Move(herd: Herd, one: Member, clock: number, delta: number, ex: n
 	one.Placed = true
 end
 
--- The plane of a group is level, with its middle at the ground of its home or on the water there. False where the kind can not live there.
+-- The plane of a group is level, with its middle at the ground of its home. False where the kind can not live there.
 function Herds.New(home: Cells.Home, land: Land.Land): Herd?
 	local species = home.Species
 	local herd: Herd = {

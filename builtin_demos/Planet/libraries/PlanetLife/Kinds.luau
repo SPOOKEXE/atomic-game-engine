@@ -91,11 +91,7 @@ export type Species = {
 	Slope: number?,
 	-- Metres of water that it walks through: none without it. For a heron, a moose, a hippo.
 	Wade: number?,
-	-- For what lives by the water, whether sea, lake or river: metres over its surface. Groups have their homes at the
-	-- water's edge and stop only within some 40 m of it and no higher than this, with `Wade` in the shallows as well. Where
-	-- a cell of 320 m has no shore it has none of them, so `PerKm2` counts the ground of the cells that have one.
-	Shore: number?,
-	-- For what flies: metres over the ground or over the water on it, metres a second, beats of the wings a second. `Wedge` false flies in a cloud.
+	-- For what flies: metres over the ground, metres a second, beats of the wings a second. `Wedge` false flies in a cloud.
 	-- `Neck` is how many radians a neck that stands up is laid forward in the air: 1.3 for a stork or a goose.
 	Air: { Height: Range, Speed: number, Beat: number, Wedge: boolean?, Neck: number? }?,
 	-- For what swims: metres under the surface, and how much deeper than that the water has to be. `Breath` is
@@ -168,7 +164,6 @@ function Kinds.Faults(one: Species): { string }
 	want(one.Roam <= 400 and one.Spread <= 200, "Roam is at most 400 m and Spread 200 m")
 	want(one.Count[2] < 2 or one.Way == "Circle" or one.Way == "Wing" or one.Way == "Swim" or one.Way == "Hover"
 		or one.Spread * 1.77 / math.sqrt(one.Count[2]) > one.Length * 1.5, "Spread is too small for so many: they would stand in each other")
-	want(one.Shore == nil or one.Shore > 0 and one.Way ~= "Swim", "Shore is over 0, and not for what swims")
 	want(one.Shy < one.Reach, "Shy is less than Reach")
 	local flies = one.Way == "Flock" or one.Way == "Circle" or one.Way == "Wing"
 	want(not flies or one.Air ~= nil, `a {one.Way} needs Air`)
