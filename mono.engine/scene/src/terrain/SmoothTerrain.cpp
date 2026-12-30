@@ -311,21 +311,22 @@ namespace engine::scene {
 			TerrainLayer &savanna = add({0.44f, 0.33f, 0.11f});
 			savanna.MinimumTemperature = 20.0f, savanna.TemperatureBlend = 6.0f;
 			TerrainLayer &desert = add({0.60f, 0.45f, 0.27f});
-			desert.MaximumMoisture = 0.1f, desert.MoistureBlend = 0.16f;
+			desert.MaximumMoisture = 0.08f, desert.MoistureBlend = 0.24f;
+			desert.MinimumTemperature = 10.0f;
 			TerrainLayer &meadow = add({0.17f, 0.21f, 0.07f});
-			from(meadow, 0.42f, 0.18f);
+			from(meadow, 0.45f, 0.25f);
 			// The floors of a wood in the north, in the middle, and in the hot belt where it is dry for
 			// half of the year and where it never is.
 			TerrainLayer &needles = add({0.07f, 0.08f, 0.04f});
-			from(needles, 0.55f, 0.22f);
+			from(needles, 0.58f, 0.28f);
 			TerrainLayer &leaves = add({0.075f, 0.10f, 0.035f});
-			from(leaves, 0.6f, 0.22f);
+			from(leaves, 0.6f, 0.28f);
 			leaves.MinimumTemperature = 9.0f, leaves.TemperatureBlend = 8.0f;
-			TerrainLayer &red = add({0.27f, 0.12f, 0.055f});
-			from(red, 0.48f, 0.16f);
+			TerrainLayer &red = add({0.22f, 0.13f, 0.075f});
+			from(red, 0.5f, 0.22f);
 			red.MinimumTemperature = 23.0f, red.TemperatureBlend = 6.0f;
 			TerrainLayer &jungle = add({0.04f, 0.085f, 0.022f});
-			from(jungle, 0.72f, 0.16f);
+			from(jungle, 0.74f, 0.2f);
 			jungle.MinimumTemperature = 23.0f, jungle.TemperatureBlend = 6.0f;
 			TerrainLayer &tundra = add({0.20f, 0.19f, 0.10f});
 			tundra.MaximumTemperature = -4.0f, tundra.TemperatureBlend = 8.0f;

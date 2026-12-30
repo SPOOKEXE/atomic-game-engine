@@ -195,7 +195,12 @@ namespace engine::scene {
 					from[1] * by,
 					from[2] * by
 				);
-				height += rough * wave * Mix(noise, 0.7 - 2.0 * std::sqrt(noise * noise + 0.002), bare);
+				// Tussocks, hollows and knolls stand out more for their size than hills do, or level
+				// land would be a floor to somebody on foot.
+				const double close =
+					Mix(1.0, Mix(4.0, 1.3, Step(0.05, 0.4, steep)), Step(1.0 / 90.0, 1.0 / 30.0, by));
+				height +=
+					rough * close * wave * Mix(noise, 0.7 - 2.0 * std::sqrt(noise * noise + 0.002), bare);
 			}
 		}
 
