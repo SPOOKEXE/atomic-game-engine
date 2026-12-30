@@ -624,6 +624,7 @@ namespace engine::render {
 		);
 		MeshFonts = Kit->Fonts->Signature();
 		RunsKnown = false;
+		BatchContents.clear();
 		HeldPages.clear();
 		for (const InterfaceBatch &batch : Mesh.Batches()) {
 			if (batch.ShapedPage == UINT16_MAX ||
@@ -1606,6 +1607,98 @@ namespace engine::render {
 		return std::any_of(SpatialCollectors.begin(), SpatialCollectors.end(), [](const auto &placed) {
 			return placed.Canvas.Visible && placed.Canvas.AlwaysOnTop;
 		});
+	}
+
+	uint64_t InterfacePass::ContentOf(size_t batch) {
+		if (BatchContents.size() != Mesh.Batches().size()) BatchContents.assign(Mesh.Batches().size(), 0);
+		uint64_t &content = BatchContents[batch];
+		if (content != 0) return content;
+		const InterfaceBatch &drawn = Mesh.Batches()[batch];
+		const auto fold = [&](uint64_t word) { content = scene::MixSignature(content, word); };
+		const auto foldBytes = [&](std::span<const std::byte> bytes) {
+			for (size_t at = 0; at < bytes.size(); at += sizeof(uint64_t)) {
+				uint64_t word = 0;
+				std::memcpy(&word, bytes.data() + at, std::min(sizeof(word), bytes.size() - at));
+				fold(word);
+			}
+		};
+		fold(drawn.Image.Id());
+		fold(drawn.Shader.Id());
+		fold(static_cast<uint64_t>(drawn.Resample));
+		fold(drawn.ShapedPage);
+		// A page that was given to other glyphs has another tenancy.
+		if (const auto held = std::ranges::find(HeldPages, drawn.ShapedPage, &HeldPage::Page);
+			held != HeldPages.end())
+			fold(held->Tenancy);
+		const FragmentUniforms uniforms = FragmentUniformsFor(drawn);
+		foldBytes(std::as_bytes(std::span(&uniforms, 1)));
+		// By the vertices the indices name: where they are in the buffers is not seen.
+		const auto indices = std::span(Mesh.Indices()).subspan(drawn.FirstIndex, drawn.IndexCount);
+		fold(indices.size());
+		if (!indices.empty()) {
+			const auto [low, high] = std::ranges::minmax(indices);
+			for (const uint32_t index : indices)
+				fold(index - low);
+			foldBytes(std::as_bytes(std::span(Mesh.Vertices()).subspan(low, high - low + 1)));
+		}
+		return content = scene::NonzeroSignature(content);
+	}
+
+	std::optional<uint64_t> InterfacePass::WorldContent() {
+		if (SpatialCollectors.empty() || Mesh.Batches().empty()) return 0;
+		uint64_t content = 0;
+		const auto fold = [&](uint64_t word) { content = scene::MixSignature(content, word); };
+		const auto number = [&](float value) { fold(std::bit_cast<uint32_t>(value)); };
+		const auto pair = [&](const core::Vector2 &value) {
+			number(value.X);
+			number(value.Y);
+		};
+		for (const BatchRun &run : Runs()) {
+			if (run.Canvas == BatchRun::NONE) continue;
+			const gui::SpatialCanvas &canvas = SpatialCollectors[run.Canvas].Canvas;
+			if (!canvas.Visible) continue;
+			// Not how far the eye is, which each picture measures from its own.
+			for (const core::Vector2 &size : {canvas.Size, canvas.BillboardStuds, canvas.BillboardPixels})
+				pair(size);
+			for (const core::Vector3 &at : {canvas.Origin, canvas.AxisX, canvas.AxisY, canvas.Normal}) {
+				number(at.X);
+				number(at.Y);
+				number(at.Z);
+			}
+			for (const float value : {canvas.LightInfluence, canvas.Brightness, canvas.MaxDistance})
+				number(value);
+			fold(uint64_t(canvas.Kind) * 2 + uint64_t(canvas.AlwaysOnTop));
+			if (run.Transform != BatchRun::NONE) {
+				pair(Pending.Transforms[run.Transform].Origin);
+				pair(Pending.Transforms[run.Transform].Scale);
+			}
+			for (uint32_t batch = run.First; batch < run.End; ++batch) {
+				const InterfaceBatch &drawn = Mesh.Batches()[batch];
+				if (drawn.Viewport != ecs::NULL_ENTITY) return std::nullopt;
+				if (drawn.Particles != ecs::NULL_ENTITY) {
+					if (ParticlesOf(batch) != nullptr) return std::nullopt;
+					continue;
+				}
+				fold(ContentOf(batch));
+				if (drawn.Image.IsValid()) {
+					const auto image = std::ranges::find_if(ResolvedImages, [&](const ResolvedImage &entry) {
+						return entry.Viewport == ecs::NULL_ENTITY && entry.Name == drawn.Image;
+					});
+					fold(
+						image != ResolvedImages.end() ? reinterpret_cast<uintptr_t>(image->Value.Texture) : 0
+					);
+				}
+				if (drawn.Shader.IsValid()) {
+					const auto shader = ShaderVariants.find(ShaderKey(drawn.Shader, ContentOwner));
+					if (shader != ShaderVariants.end())
+						fold(reinterpret_cast<uintptr_t>(shader->second.Pipelines.get()));
+				}
+			}
+		}
+		if (content == 0) return 0;
+		// A billboard sized in pixels is a share of the canvas it was laid out for.
+		number(Canvas.Y);
+		return scene::NonzeroSignature(content);
 	}
 
 	size_t InterfacePass::RunOf(std::span<const BatchRun> runs, size_t batch) {

@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 
 namespace engine::render {
 	// The backend handles a hook needs to build its own pipelines.
@@ -235,6 +236,16 @@ namespace engine::render {
 		// UI returns false; SurfaceGui and BillboardGui implementations return true.
 		virtual bool AffectsScene() const {
 			return false;
+		}
+
+		// Tells what `RecordWorld` would draw now apart from what it drew before, so that a
+		// picture it is in can be kept. Asked after `Prepare`.
+		//
+		// @return The same number for the same pixels from the same eye, zero when nothing is
+		//         drawn, or none from a hook that cannot tell. A picture with such a hook is
+		//         drawn anew every time.
+		virtual std::optional<uint64_t> WorldContent() {
+			return std::nullopt;
 		}
 
 		// Records draw commands into the supplied image target.

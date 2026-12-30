@@ -74,6 +74,7 @@ namespace engine::render {
 			const WorldInterfaceCapture &capture, bool alwaysOnTop, WorldColourTarget target, uint32_t &draws
 		) override;
 		bool AffectsScene() const override;
+		std::optional<uint64_t> WorldContent() override;
 		void Record(void *commandBuffer, void *pass) override;
 		// Records screen-space GUI and reports its completion.
 		OverlayRecordStatus RecordChecked(void *commandBuffer, void *pass) override;

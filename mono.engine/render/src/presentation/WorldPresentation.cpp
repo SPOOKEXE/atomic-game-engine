@@ -833,6 +833,61 @@ namespace engine::render {
 			   std::ranges::any_of(view.RibbonRuns.subspan(first + count), graded);
 	}
 
+	std::optional<uint64_t> SeenRibbonsSignature(const View &view, std::span<const graph::Frustum> sights) {
+		const auto inSight = [&](const core::AABB &box) {
+			return std::ranges::any_of(sights, [&](const graph::Frustum &sight) {
+				return sight.Intersects(box);
+			});
+		};
+		uint64_t signature = 0;
+		bool moves = false;
+		const auto sign = [&](std::span<const effects::RibbonRun> runs) {
+			for (const effects::RibbonRun &run : runs) {
+				if (run.Count == 0 || !inSight(run.Box)) continue;
+				// A run past its vertices is refused later on, and has nothing to sign.
+				if (run.Effect != scene::SurfaceEffect::None || run.First > view.RibbonVertices.size() ||
+					run.Count > view.RibbonVertices.size() - run.First) {
+					moves = true;
+					return;
+				}
+				// Where in the stream it is changes with the runs before it, and is not seen.
+				signature = FoldPresentation(signature, run.Texture.Id());
+				signature = FoldPresentationObject(signature, run.ZOffset);
+				signature = FoldPresentationObject(signature, run.EyePull);
+				signature = FoldPresentation(
+					signature,
+					uint64_t(run.Additive) | uint64_t(run.RepeatV) << 1 | uint64_t(run.FaceCamera) << 2
+				);
+				signature =
+					FoldPresentationSpan(signature, view.RibbonVertices.subspan(run.First, run.Count));
+			}
+		};
+		if (const effects::FaceImageStretch *const faces = view.RibbonFaces; faces == nullptr) {
+			sign(view.RibbonRuns);
+		} else {
+			sign(view.RibbonRuns.first(faces->FirstRun));
+			// The images of a chunk of runs have the vertices of one or two chunks.
+			for (size_t chunk = 0; chunk < faces->RunChunks.size(); ++chunk) {
+				if (!inSight(faces->RunChunks[chunk].Box)) continue;
+				const auto runs = view.RibbonRuns.subspan(faces->FirstRun, faces->Runs)
+									  .subspan(chunk * effects::FACE_IMAGE_CHUNK);
+				signature = FoldPresentation(signature, faces->RunChunks[chunk].Revision);
+				uint32_t last = UINT32_MAX;
+				for (const effects::RibbonRun &run :
+					 runs.first(std::min(runs.size(), effects::FACE_IMAGE_CHUNK))) {
+					const uint32_t held = run.First / uint32_t(effects::FACE_IMAGE_CHUNK * 4);
+					if (std::exchange(last, held) == held) continue;
+					signature = FoldPresentation(
+						signature, held < faces->VertexRevisions.size() ? faces->VertexRevisions[held] : 0
+					);
+				}
+			}
+			sign(view.RibbonRuns.subspan(size_t{faces->FirstRun} + faces->Runs));
+		}
+		if (moves) return std::nullopt;
+		return signature == 0 ? 0 : scene::NonzeroSignature(signature);
+	}
+
 	uint64_t ParticleVisibilitySignature(const View &view) {
 		if (view.Particles.empty() && view.RibbonRuns.empty() && !view.GpuParticles &&
 			view.WeatherParticles.empty()) {

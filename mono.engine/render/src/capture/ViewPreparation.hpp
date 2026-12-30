@@ -111,8 +111,11 @@ namespace engine::render {
 		// Splits the camera's order into its plain, mirror and blended runs.
 		void PartitionCameraRows();
 
-		// Gives the accepted surfaces their textures and picks which redraw.
+		// Gives the accepted surfaces their textures and signs what they show.
 		void ScheduleSurfaces();
+		// Picks which of them redraw. After the particles, the ribbons and the interface are
+		// prepared, which are looked for only in a picture nothing else changed.
+		void ChooseSurfaces();
 
 		// Copies and orders the rows the shadow and capture passes draw.
 		void OrderWorldRows();

@@ -289,6 +289,11 @@ namespace engine::render {
 		return Spatial && Spatial->AffectsScene();
 	}
 
+	std::optional<uint64_t> WorldViewInterface::WorldContent() {
+		if (typeid(*this) != typeid(WorldViewInterface)) return std::nullopt;
+		return SpatialReady ? Spatial->WorldContent() : 0;
+	}
+
 	void WorldViewInterface::Record(void *commandBuffer, void *pass) {
 		if (ScreenReady) Screen->Record(commandBuffer, pass);
 	}

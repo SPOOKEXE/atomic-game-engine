@@ -42,6 +42,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 
 struct SDL_Window;
 union SDL_Event;
@@ -231,6 +232,7 @@ namespace engine::ui {
 		) override;
 
 		// Records the world interface and reports its completion.
+		std::optional<uint64_t> WorldContent() override;
 		render::OverlayRecordStatus RecordWorldChecked(
 			const render::WorldInterfaceCapture &capture,
 			bool alwaysOnTop,

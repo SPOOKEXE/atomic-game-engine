@@ -556,6 +556,10 @@ namespace engine::ui {
 		return State->Spatial.RecordWorld(capture, alwaysOnTop, target);
 	}
 
+	std::optional<uint64_t> Interface::WorldContent() {
+		return State->Spatial.WorldContent();
+	}
+
 	render::OverlayRecordStatus Interface::RecordWorldChecked(
 		const render::WorldInterfaceCapture &capture,
 		bool alwaysOnTop,

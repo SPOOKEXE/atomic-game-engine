@@ -3349,6 +3349,10 @@ namespace engine::render {
 			uint32_t pixelRows = 0
 		);
 
+		// Whether `DrawParticles` or `DrawMeshParticles` may draw one of the prepared particles
+		// in any of these pictures. Those of a field on the device have no bounds to ask.
+		bool ParticlesInSight(std::span<const graph::Frustum> sights) const;
+
 		// Whether the prepared particles hold any mesh, or any that casts a shadow.
 		bool HasMeshParticles(bool casting) const;
 
@@ -4165,6 +4169,10 @@ namespace engine::render {
 			// What the sky image held when the slot was drawn, as `EnvironmentSignature`
 			// tells it. Apart from the other, which is known before the sky is made.
 			uint64_t Sky = 0;
+
+			// What the particles, ribbons and world-space signs in the picture were, as
+			// `AcceptedView::Streams` tells it.
+			uint64_t Streams = 0;
 		};
 
 		// The images doorways show, written by the capture node of the view whose

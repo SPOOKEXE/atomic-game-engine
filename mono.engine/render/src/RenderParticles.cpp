@@ -2020,6 +2020,23 @@ namespace engine::render {
 		);
 	}
 
+	bool Renderer::Impl::ParticlesInSight(std::span<const graph::Frustum> sights) const {
+		if (ActiveParticleWorld == nullptr) return false;
+		const ParticleWorld &world = *ActiveParticleWorld;
+		const double seconds = world.Pool.SimulatedSeconds;
+		const auto seen = [&](const auto &particles) {
+			const bool cullable = particles.Cullable && seconds >= particles.CullableAfter;
+			return std::ranges::any_of(sights, [&](const graph::Frustum &sight) {
+				return ParticleDrawVisible(particles.Bounds, cullable, sight);
+			});
+		};
+		return std::ranges::any_of(world.PreparedGroups, [&](const ParticleGroup &group) {
+			if (group.HasBounds && !seen(group)) return false;
+			const auto spans = std::span(world.PreparedSpans).subspan(group.FirstSpan, group.SpanCount);
+			return spans.empty() || std::ranges::any_of(spans, seen);
+		});
+	}
+
 	uint32_t Renderer::Impl::DrawParticles(
 		SDL_GPUCommandBuffer *command,
 		SDL_GPURenderPass *pass,

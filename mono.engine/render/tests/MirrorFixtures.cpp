@@ -438,7 +438,14 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 		view.Surfaces = surfaces;
 		renderer.SetSurfaceBounces(1);
 		render::OverlayImage overlay;
+		// The indices of face images go up with the first ribbon of all, once.
+		view.RibbonVertices = ribbon;
+		view.RibbonRuns = runs;
 		(void)renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+		view.RibbonVertices = {};
+		view.RibbonRuns = {};
+		for (int settle = 0; settle < 3; ++settle)
+			(void)renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 		const auto withoutRibbon = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 		view.RibbonVertices = ribbon;
 		view.RibbonRuns = runs;
@@ -457,6 +464,11 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 				target.Height,
 				render::test::ImageFormat::Bgra8Unorm
 			);
+			// Another light, so that the retry has a picture to draw.
+			const auto ambient = view.Lighting.Ambient;
+			view.Lighting.Ambient = ambient * .5f;
+			CHECK(renderer.Render(std::span(&view, 1), overlay, nullptr, false).SurfacePasses == captures);
+			view.Lighting.Ambient = ambient;
 			// A refused capture must not leave a dirty ribbon restoration flag for the retry.
 			runs[0].Count = static_cast<uint32_t>(ribbon.size() + 2);
 			const auto refused = renderer.Render(std::span(&view, 1), overlay, nullptr, false);

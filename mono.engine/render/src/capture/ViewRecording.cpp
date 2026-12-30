@@ -30,6 +30,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Cull.hpp>
 #include <engine/graph/EntityFlow.hpp>
+#include <engine/graph/Frustum.hpp>
 #include <engine/graph/Shadow.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/render/presentation/Media.hpp>
@@ -46,6 +47,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <sstream>
 #include <utility>
@@ -279,6 +281,7 @@ namespace engine::render {
 		OpenTimings();
 		PrepareEffects();
 		PrepareShadowsAndInterface();
+		ChooseSurfaces();
 		if (!OpenPassTargets()) return ViewStart::Abandoned;
 		FillUniforms();
 		GroupLenses();
@@ -1468,7 +1471,6 @@ namespace engine::render {
 	}
 
 	void ViewPreparation::ScheduleSurfaces() {
-		const core::CFrame &behaviourFrame = Input.VisibilityCameraFrame;
 		const View &source = *Input.Source;
 		Impl::SurfaceBank &bank = *Prepared.Bank;
 
@@ -1556,6 +1558,13 @@ namespace engine::render {
 			surfaceSource.EyeRig = 0;
 			surfaceSource.EyePlayer.reset();
 			surfaceSource.EyeHiddenRows = {};
+			// `ChooseSurfaces` asks each mirror which of these it sees.
+			surfaceSource.Particles = {};
+			surfaceSource.RibbonVertices = {};
+			surfaceSource.RibbonRuns = {};
+			surfaceSource.RibbonFaces = nullptr;
+			surfaceSource.GpuParticles.reset();
+			surfaceSource.WeatherParticles = {};
 			Prepared.SurfaceSignature = ScenePresentationSignature(surfaceSource, mirrorInputs);
 			Prepared.SurfaceSignature =
 				scene::MixSignature(Prepared.SurfaceSignature, Prepared.ContentSignature);
@@ -1597,61 +1606,147 @@ namespace engine::render {
 				Prepared.SurfaceSignature =
 					MixFloat(Prepared.SurfaceSignature, Prepared.Accepted[index].ImageOpacity);
 			}
+		}
+	}
 
-			// The sky is made after this, so a changed one is seen a frame later.
-			const uint64_t sky = State->EnvironmentSignature(Live.Command, bank.Sky);
-			for (size_t index = 0; index < Prepared.AcceptedCount; index++) {
-				Impl::SurfaceSlotState &state = bank.Surfaces[Prepared.Accepted[index].Index];
-
-				// **Written whether or not the surface renders.** The opacity is
-				// what the *screen* pass composites the pane with and it changes
-				// no texel of the texture, so a mirror faded by a script fades
-				// this frame rather than on whichever later frame something else
-				// happens to move.
-				state.ImageOpacity = Prepared.Accepted[index].ImageOpacity;
-				state.Effect = Prepared.Accepted[index].Effect;
-
-				// **Independent reasons to skip, and they are not
-				// interchangeable.** The signature says the image has not
-				// changed; the rate says it drew recently enough; occlusion says
-				// nothing is looking at it. A surface has to clear all of them,
-				// and each alone leaves the slot holding the frame it has along
-				// with the matrix that drew it.
-				//
-				// **The rate never delays a first picture**: a surface must draw
-				// once as soon as something can see it, or a pane walked up to
-				// shows its own tint for up to an interval before the picture
-				// appears.
-				// These live draw streams have no complete retained-input epoch here.
-				// A present stream must refresh even while geometry and camera are still.
-				const bool liveStream = Input.GameInterfaceHook != nullptr || !Input.Particles.empty() ||
-										!Input.RibbonRuns.empty();
-				const bool changed = !state.Ready || state.Signature != Prepared.SurfaceSignature ||
-									 state.Sky != sky || liveStream;
-				const bool due =
-					DueToDraw(state.Drawn, Prepared.Accepted[index].View->FPS, Prepared.FrameSeconds);
-
-				// **And the pane covered no pixels when last measured.**
-				// A root capture is sampled by its own pane in this view and by
-				// nothing else, so a pane the GPU saw hidden behind other
-				// geometry may keep its old picture. `SkipOccludedCapture` holds
-				// the wake-up rules that keep a pane from appearing late.
-				const SurfaceView &shown = *Prepared.Accepted[index].View;
-				const SurfaceSighting *sighting = State->SurfaceVisibility.Sighting(
-					uint32_t(Input.TargetSlot), int16_t(Prepared.Accepted[index].Index)
-				);
-				const bool occluded = state.Ready && sighting != nullptr &&
-									  SkipOccludedCapture(
-										  *sighting,
-										  State->FrameCounter,
-										  Prepared.FrameSeconds - state.Drawn,
-										  behaviourFrame,
-										  shown.PaneCentre,
-										  shown.PaneNormal
-									  );
-
-				Prepared.Accepted[index].Refresh = changed && due && !occluded;
+	namespace {
+		// The particles, ribbons and world-space signs of a view, as its mirrors see them.
+		class SurfaceStreams {
+		  public:
+			SurfaceStreams(
+				const RendererAccess::Impl &state,
+				const PreparedView &prepared,
+				const ViewInput &input,
+				const SurfaceCapturePlan &plan
+			)
+				: State(state), Source(*input.Source), Plan(plan) {
+				// A field on the device has no bounds here, and what casts a shadow shows it in
+				// pictures that it is not in itself.
+				Everywhere =
+					prepared.ParticleCount > 0 &&
+					(Source.GpuParticles || !Source.WeatherParticles.empty() || state.HasMeshParticles(true));
+				Particles = prepared.ParticleCount > 0;
+				Ribbons = prepared.RibbonCount > 0;
+				if (prepared.DrawInterface && input.GameInterfaceHook != nullptr)
+					Interface = input.GameInterfaceHook;
 			}
+
+			// Whether there is anything that could be in a picture.
+			bool Any() const {
+				return Particles || Ribbons || Interface != nullptr;
+			}
+
+			// `AcceptedView::Streams` of the mirror in `slot`.
+			uint64_t In(int16_t slot) {
+				if (Everywhere) return AcceptedView::MOVING;
+				if (!Any()) return 0;
+				if (!Asked) Ask();
+				if (!Signs) return AcceptedView::MOVING;
+				if (!Particles && !Ribbons) return *Signs;
+				const auto roots = std::ranges::equal_range(ByRoot, slot, {}, [&](uint16_t entry) {
+					return Plan.Entries[entry].RootSlot;
+				});
+				Sights.clear();
+				for (const uint16_t entry : roots)
+					Sights.push_back(
+						graph::Frustum::FromViewProjection(Plan.Entries[entry].Matrices.ViewProjection)
+					);
+				if (Particles && State.ParticlesInSight(Sights)) return AcceptedView::MOVING;
+				if (!Ribbons) return *Signs;
+				const std::optional<uint64_t> ribbons = SeenRibbonsSignature(Source, Sights);
+				if (!ribbons) return AcceptedView::MOVING;
+				return *ribbons == 0 ? *Signs : scene::MixSignature(*Signs, *ribbons);
+			}
+
+		  private:
+			void Ask() {
+				Asked = true;
+				if (Interface != nullptr) Signs = Interface->WorldContent();
+				ByRoot.resize(Plan.Entries.size());
+				std::iota(ByRoot.begin(), ByRoot.end(), uint16_t{0});
+				std::ranges::stable_sort(ByRoot, {}, [&](uint16_t entry) {
+					return Plan.Entries[entry].RootSlot;
+				});
+			}
+
+			const RendererAccess::Impl &State;
+			const View &Source;
+			const SurfaceCapturePlan &Plan;
+			FrameOverlayHook *Interface = nullptr;
+			bool Everywhere = false;
+			bool Particles = false;
+			bool Ribbons = false;
+			bool Asked = false;
+			std::optional<uint64_t> Signs = 0;
+			// The captures of the plan, those of one mirror together.
+			std::vector<uint16_t> ByRoot;
+			std::vector<graph::Frustum> Sights;
+		};
+	}
+
+	void ViewPreparation::ChooseSurfaces() {
+		if (Prepared.AcceptedCount == 0) return;
+		ENGINE_PROFILE_CAT("choose surfaces", core::ProfileCategory::Portals);
+		auto &bank = *Prepared.Bank;
+		const core::CFrame &behaviourFrame = Input.VisibilityCameraFrame;
+		SurfaceStreams streams(*State, Prepared, Input, bank.CapturePlan);
+
+		// The sky is made after this, so a changed one is seen a frame later.
+		const uint64_t sky = State->EnvironmentSignature(Live.Command, bank.Sky);
+		for (size_t index = 0; index < Prepared.AcceptedCount; index++) {
+			Impl::SurfaceSlotState &state = bank.Surfaces[Prepared.Accepted[index].Index];
+
+			// **Written whether or not the surface renders.** The opacity is
+			// what the *screen* pass composites the pane with and it changes
+			// no texel of the texture, so a mirror faded by a script fades
+			// this frame rather than on whichever later frame something else
+			// happens to move.
+			state.ImageOpacity = Prepared.Accepted[index].ImageOpacity;
+			state.Effect = Prepared.Accepted[index].Effect;
+
+			// **Independent reasons to skip, and they are not
+			// interchangeable.** The signature says the image has not
+			// changed; the rate says it drew recently enough; occlusion says
+			// nothing is looking at it. A surface has to clear all of them,
+			// and each alone leaves the slot holding the frame it has along
+			// with the matrix that drew it.
+			//
+			// **The rate never delays a first picture**: a surface must draw
+			// once as soon as something can see it, or a pane walked up to
+			// shows its own tint for up to an interval before the picture
+			// appears.
+			bool changed = !state.Ready || state.Signature != Prepared.SurfaceSignature || state.Sky != sky;
+			const bool due =
+				DueToDraw(state.Drawn, Prepared.Accepted[index].View->FPS, Prepared.FrameSeconds);
+
+			// **And the pane covered no pixels when last measured.**
+			// A root capture is sampled by its own pane in this view and by
+			// nothing else, so a pane the GPU saw hidden behind other
+			// geometry may keep its old picture. `SkipOccludedCapture` holds
+			// the wake-up rules that keep a pane from appearing late.
+			const SurfaceView &shown = *Prepared.Accepted[index].View;
+			const SurfaceSighting *sighting = State->SurfaceVisibility.Sighting(
+				uint32_t(Input.TargetSlot), int16_t(Prepared.Accepted[index].Index)
+			);
+			const bool occluded = state.Ready && sighting != nullptr &&
+								  SkipOccludedCapture(
+									  *sighting,
+									  State->FrameCounter,
+									  Prepared.FrameSeconds - state.Drawn,
+									  behaviourFrame,
+									  shown.PaneCentre,
+									  shown.PaneNormal
+								  );
+
+			// What moves by itself is asked last: a picture that is drawn anyway need not know
+			// what is in it.
+			AcceptedView &accepted = Prepared.Accepted[index];
+			accepted.Streams = streams.Any() ? AcceptedView::MOVING : 0;
+			if (!changed && due && !occluded) {
+				accepted.Streams = streams.In(int16_t(accepted.Index));
+				changed = accepted.Streams == AcceptedView::MOVING || accepted.Streams != state.Streams;
+			}
+			accepted.Refresh = changed && due && !occluded;
 		}
 	}
 

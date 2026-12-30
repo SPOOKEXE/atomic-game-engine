@@ -322,6 +322,10 @@ namespace engine::render {
 			return !SpatialCollectors.empty();
 		}
 
+		// None while a world-space collector shows particles or a viewport, whose pixels
+		// change with nothing here changing.
+		std::optional<uint64_t> WorldContent() override;
+
 		// How to resolve a content name to a texture.
 		//
 		// **The hook `ui::ImageSource` is on this side of the seam**, and it is
@@ -574,6 +578,10 @@ namespace engine::render {
 		// Where each collector is in `SpatialCollectors`.
 		std::unordered_map<ecs::Entity, uint32_t> CanvasPlaces;
 		bool PlacesKnown = false;
+		// What each batch of the mesh looks like on its canvas, or zero until it is asked for.
+		// Emptied when the mesh is made again.
+		std::vector<uint64_t> BatchContents;
+		uint64_t ContentOf(size_t batch);
 		InterfaceTargetCache Targets;
 		std::vector<InterfaceTargetKey> PendingTargetWrites;
 		std::vector<InterfaceTargetKey> DirectTargetRanges;

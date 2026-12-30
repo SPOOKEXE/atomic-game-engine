@@ -12,6 +12,7 @@
 #include <engine/core/types/AABB.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/effects/ParticleSystem.hpp>
+#include <engine/graph/Frustum.hpp>
 #include <engine/graph/RowBounds.hpp>
 #include <engine/render/SceneLight.hpp>
 #include <engine/render/SurfaceView.hpp>
@@ -27,6 +28,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -282,6 +284,13 @@ namespace engine::render {
 	// a `ContentEffect`, whose grain moves on the renderer's clock. No signature holds that
 	// clock. A face image never has one.
 	bool RibbonsFollowClock(const View &view);
+
+	// Signs the ribbons that may show in a picture, or in any of several.
+	//
+	// @param sights What the pictures see.
+	// @return Zero when no ribbon is in sight, or none when one of those in sight looks
+	//         otherwise in every frame.
+	std::optional<uint64_t> SeenRibbonsSignature(const View &view, std::span<const graph::Frustum> sights);
 
 	// Whether the selected Lighting children produce an environment layer.
 	// Base lighting still affects objects, but an empty Lighting service has no

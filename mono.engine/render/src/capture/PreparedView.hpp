@@ -74,6 +74,12 @@ namespace engine::render {
 
 		// Whether this surface renders this frame.
 		bool Refresh = true;
+
+		// What its captures show of the particles, the ribbons and the world-space signs:
+		// zero for none of them, and `MOVING` where that is another picture every frame or
+		// nobody looked, which matches nothing.
+		static constexpr uint64_t MOVING = ~uint64_t{0};
+		uint64_t Streams = 0;
 	};
 
 	struct PreparedView {

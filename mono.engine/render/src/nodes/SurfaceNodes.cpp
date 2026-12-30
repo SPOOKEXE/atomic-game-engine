@@ -115,8 +115,10 @@ namespace engine::render {
 			}
 		}
 		std::array<bool, scene::MAX_SURFACES> refresh{};
+		std::array<uint64_t, scene::MAX_SURFACES> streams{};
 		for (size_t index = 0; index < Prepared.AcceptedCount; ++index) {
 			refresh[Prepared.Accepted[index].Index] = Prepared.Accepted[index].Refresh;
+			streams[Prepared.Accepted[index].Index] = Prepared.Accepted[index].Streams;
 		}
 		// Whether a nested capture's pane covers no pixel centre of its parent's
 		// image. Its picture would never be sampled, so it and its subtree are
@@ -737,6 +739,7 @@ namespace engine::render {
 				root->ViewProjection = entry.Matrices.ViewProjection;
 				root->Ready = true;
 				root->Signature = Prepared.SurfaceSignature;
+				root->Streams = streams[entry.Slot];
 				root->Sky = State->EnvironmentSignature(Live.Command, environment.Texture);
 				root->Drawn = Prepared.FrameSeconds;
 			}
