@@ -9,7 +9,7 @@ local IslandFalls = {}
 local POOL = { Middle = Vector3.new(-7, -0.72, 5), Radius = 5.2, Way = Vector3.new(-14, 0, 8).Unit }
 -- Metres along the way from the middle of the pool, height, width, depth and speed.
 local RUN: { { number } } = {
-	{ 3, -0.72, 3.4, 0.6, 0.4 }, { 8, -0.76, 2.8, 0.5, 0.8 }, { 13, -0.86, 2.4, 0.35, 1.2 }, { 16.4, -1.05, 2.2, 0.16, 1.8 }, { 17.6, -1.7, 2.1, 0.05, 2.6 }, { 18.1, -2.9, 1.7, 0.03, 2.8 },
+	{ 3, -0.72, 3.4, 0.6, 0.4 }, { 8, -0.76, 2.8, 0.5, 0.8 }, { 13, -0.86, 2.4, 0.35, 1.2 }, { 16, -1.0, 2.2, 0.2, 1.8 }, { 17, -1.25, 1.9, 0.08, 2.4 },
 }
 
 local function water(name: string, shape: Enum.WaterShape): WaterBody
@@ -67,12 +67,12 @@ function IslandFalls.Veil(parent: Instance, from: Vector3, out: Vector3, deep: n
 	local drops = source("Drops", frame, Vector3.new(1.7 * full + 0.3, 0.3, 0.4), parent)
 	drops.Rate = 150 * full
 	drops.Lifetime = NumberRange.new(lasts * 0.55, lasts)
-	drops.Speed = NumberRange.new(2, 6)
+	drops.Speed = NumberRange.new(0.5, 7)
 	drops.SpreadAngle = Vector2.new(5, 5)
 	drops.Acceleration = flat * 0.9 + Vector3.new(0, -9.8, 0)
 	drops.Drag = 0.9
 	drops.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.1, 0.4), NumberSequenceKeypoint.new(0.4, 2.1, 0.8), NumberSequenceKeypoint.new(1, 4.6, 1.6) })
-	drops.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.45), NumberSequenceKeypoint.new(0.25, 0.68), NumberSequenceKeypoint.new(0.6, 0.9), NumberSequenceKeypoint.new(1, 1) })
+	drops.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.3), NumberSequenceKeypoint.new(0.12, 0.62), NumberSequenceKeypoint.new(0.35, 0.82), NumberSequenceKeypoint.new(0.65, 0.93), NumberSequenceKeypoint.new(1, 1) })
 	local mist = source("Mist", frame - Vector3.new(0, deep * 0.35, 0) + flat * 2, Vector3.new(3, deep * 0.5, 3), parent)
 	mist.Rate = 9 * full
 	mist.Lifetime = NumberRange.new(4, 7)
@@ -100,7 +100,7 @@ function IslandFalls.Pour(parent: Instance, home: CFrame)
 		point.Parent = brook
 	end
 	brook.Parent = parent
-	local rim = RUN[4]
+	local rim = RUN[5]
 	IslandFalls.Veil(parent, home:PointToWorldSpace(POOL.Middle * Vector3.new(1, 0, 1) + POOL.Way * rim[1] + Vector3.new(0, rim[2], 0)), home:VectorToWorldSpace(POOL.Way), 78, 1)
 end
 

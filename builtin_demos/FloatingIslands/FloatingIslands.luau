@@ -44,6 +44,13 @@ isle.Lowland = 0.6
 isle.Terraces = 0.5
 isle.Parent = ground
 Wildwood.Ground(ground, { LowestTree = 6 })
+-- A valley under mist and firs has no bright lawns.
+for _, cover in ground:GetChildren() do
+	if cover:IsA("TerrainLayer") then
+		local floor = cover.Name == "Wood floor"
+		cover.Color = Color3.new(cover.Color.R * (if floor then 0.6 else 0.66), cover.Color.G * (if floor then 0.75 else 0.62), cover.Color.B * 0.7)
+	end
+end
 ground.Enabled = true
 -- The islands stand still while one looks at them, so their world keeps its zero.
 game:GetService("WorldStreamingService").OriginDistance = 6000
@@ -53,9 +60,9 @@ VegetationService:SetRecipe("Mist Fir", {
 	Size = { Height = 25, Spread = 5.6, SizeVariation = 0.45 },
 	Stem = { StemRadius = 0.36, RootFlare = 0.6, BareStem = 0.08, Lean = 3, Crook = 0.12, BarkColor = "#54483c", BarkAccent = "#332b24" },
 	Branches = { BranchCount = 74, BranchAngleLow = 104, BranchAngleHigh = 48, BranchDroop = 0.2, LightSeeking = 0.25, TwigCount = 10, TwigLength = 0.4, TwigDroop = 0.25 },
-	Leaves = { LeafCount = 8000, LeafLength = 0.55, LeafWidth = 0.3, LeafDroop = 0.2, LeafColor = "#1c3020", LeafAccent = "#35503a", Translucency = 0.3, Evergreen = 1 },
+	Leaves = { LeafCount = 9000, LeafLength = 0.62, LeafWidth = 0.34, LeafDroop = 0.2, LeafColor = "#1c3020", LeafAccent = "#35503a", Translucency = 0.3, Evergreen = 1 },
 	Niche = { Temperature = { -20, -10, 30, 40 }, Fertility = { 0.3, 0.52, 1, 1 }, Moisture = { 0, 0, 1, 1 }, Slope = { 0, 0, 40, 50 } },
-	Placement = { Spacing = 7.5, Abundance = 1.1, PatchSize = 42, PatchStrength = 1, Shade = 0.8, GroundTint = 0.08 },
+	Placement = { Spacing = 7, Abundance = 1.4, PatchSize = 42, PatchStrength = 1, Shade = 0.8, GroundTint = 0.08 },
 	Wind = { Flexibility = 0.22 },
 } :: any)
 local wood = Wildwood.Grow({ Seed = 5, Wooded = 0.8, PatchSize = 300, Species = { "Mist Fir", "Bracken", "Lush Grass", "Edge Grass", "Leaf Litter" }, Density = 1.4 })

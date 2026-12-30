@@ -55,7 +55,7 @@ local PLANTS: { [string]: { [string]: any } } = {
 		Size = { Height = 7.5, Spread = 3.6, SizeVariation = 0.2 },
 		Stem = { StemRadius = 0.2, RootFlare = 0.9, BareStem = 0.4, Lean = 16, Crook = 0.9, BarkColor = "#5e4a3c", BarkAccent = "#3a2d25" },
 		Branches = { BranchCount = 26, BranchAngleLow = 95, BranchAngleHigh = 62, BranchDroop = 0.1, LightSeeking = 0.35, TwigCount = 8, TwigLength = 0.42 },
-		Leaves = { LeafCount = 7000, LeafLength = 0.34, LeafWidth = 0.3, LeafColor = "#22381b", LeafAccent = "#48602c", Translucency = 0.35, Evergreen = 1 },
+		Leaves = { LeafCount = 13000, LeafLength = 0.2, LeafWidth = 0.14, LeafColor = "#1c2f18", LeafAccent = "#3a5026", Translucency = 0.35, Evergreen = 1 },
 		Placement = { Abundance = 0 },
 	},
 	-- Low and round, over the edge of the rock.
@@ -78,7 +78,7 @@ local PLANTS: { [string]: { [string]: any } } = {
 	["Isle Grass"] = {
 		Form = "Grass", Stratum = "Ground",
 		Size = { Height = 0.42, Spread = 0.44, SizeVariation = 0.5 },
-		Blades = { BladeCount = 44, BladeWidth = 0.0115, BladeBend = 0.9 },
+		Blades = { BladeCount = 56, BladeWidth = 0.0115, BladeBend = 0.9 },
 		Leaves = { LeafColor = "#33481f", LeafAccent = "#5f7434", Translucency = 0.5, Evergreen = 0.6 },
 		Niche = { Temperature = MILD, Moisture = ANY, Fertility = ANY, Light = ANY, Slope = { 0, 0, 42, 56 } },
 		Placement = { Abundance = 7, Spacing = 0.14, PatchSize = 3, PatchStrength = 0.3, SlopeAlign = 0.7, Collision = 0 },
@@ -377,7 +377,7 @@ function IslandRock.Grow(isles: Isles): VegetationLayer
 	layer.Name = "Island meadow"
 	layer.Mask = TOPS
 	layer.Species = "Isle Grass, Isle Fern, Isle Anemone, Isle Bell"
-	layer.Density = 1.5
+	layer.Density = 1
 	layer.Temperature, layer.TemperatureVariation, layer.LapseRate = 14, 0, 0
 	layer.Moisture, layer.MoistureVariation = 0.7, 0
 	layer.Fertility, layer.FertilityVariation = 0.6, 0
