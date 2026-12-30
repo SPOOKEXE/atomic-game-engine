@@ -3743,7 +3743,10 @@ namespace client {
 			UpdatesAsked
 		);
 		// Another reader may have collected since the start, and the report leaves that out.
-		if (begins) DeltaProfile::Reset();
+		if (begins) {
+			UpdatesFrom = Clock.Now();
+			DeltaProfile::Reset();
+		}
 	}
 
 	void Client::WriteProfilerReport() {
@@ -6263,8 +6266,14 @@ namespace client {
 				nextIntervalSnapshot += Settings.ProfileSnapshotInterval;
 			}
 
-			if (Settings.ProfileSeconds > 0.0 &&
-				(benchmarking ? schedule.Measured() : Clock.Now()) >= Settings.ProfileSeconds) {
+			// One frame of loading can outlast the start that a report leaves out, so its
+			// seconds count from where it began.
+			double profiled = Clock.Now();
+			if (benchmarking)
+				profiled = schedule.Measured();
+			else if (!Settings.UpdatesReport.empty())
+				profiled = UpdatesReporting ? profiled - UpdatesFrom : 0.0;
+			if (Settings.ProfileSeconds > 0.0 && profiled >= Settings.ProfileSeconds) {
 				// **The pass counts are here because nothing else can report
 				// them.** A shadow pass or a surface pass that silently did not
 				// run looks exactly like one that ran and changed nothing, and

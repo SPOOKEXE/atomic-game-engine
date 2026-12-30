@@ -316,6 +316,7 @@ namespace client {
 		std::filesystem::path UpdatesReport;
 
 		// Seconds of the run left out of it. What loading does happens once.
+		// `ProfileSeconds` count from there.
 		double UpdatesAfter = 5.0;
 
 		// Writes what the measured part of the run did, before teardown. It lasts

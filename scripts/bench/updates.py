@@ -39,7 +39,6 @@ def run(entry: Entry, build: Path, folder: Path, seconds: int) -> list[Path]:
 	for old in folder.iterdir():
 		old.unlink()
 	report = lambda name: ["--updates-report", str(folder / f"{name}.md"), "--updates-after", str(runs.WARMUP)]
-	total = str(runs.WARMUP + seconds)
 	limit = runs.WARMUP + seconds + runs.PATIENCE
 	with runs.Programs(folder, entry, Watch()) as programs:
 		if entry.kind != "demo":
@@ -47,10 +46,10 @@ def run(entry: Entry, build: Path, folder: Path, seconds: int) -> list[Path]:
 			if entry.kind == "link":
 				command += ["--listen", "0", "--transport", "datagram"]
 			else:
-				command += ["--seconds", total, *entry.args]
+				command += ["--seconds", str(runs.WARMUP + seconds), *entry.args]
 			programs.start("server", command, build)
 		if entry.kind != "server":
-			command = [*runs.staged_client(entry, build), "--profile-seconds", total, *report("client"), *entry.args]
+			command = [*runs.staged_client(entry, build), "--profile-seconds", str(seconds), *report("client"), *entry.args]
 			if entry.kind == "link":
 				command += ["--connect", f"127.0.0.1:{programs.port()}"]
 			programs.start("client", command, build)

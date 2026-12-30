@@ -426,7 +426,7 @@ just updates demo.oasis --preset dev --no-build --flag demo.attributes=View=NAME
 
 The client and the server do the same by themselves. `--updates-report PATH` writes the report as
 the program ends, as JSON when the path ends in `.json`, and `--updates-after SECONDS` leaves the
-start out of it (default 5):
+start out of it (default 5). The client's `--profile-seconds` count from there:
 
 ```sh
 .cache/build/dev/client/client --headless --frames 1000000 --script SCENE.luau --profile-seconds 20 --updates-report updates.md

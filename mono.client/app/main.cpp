@@ -226,7 +226,11 @@ int main(int argc, char **argv) {
 		"PATH",
 		"Write what each frame updated, and what of it for nothing, when the run ends; JSON for .json"
 	);
-	arguments.Value("updates-after", "SECONDS", "Leave this much of the start out of it (default 5)");
+	arguments.Value(
+		"updates-after",
+		"SECONDS",
+		"Leave this much of the start out of it, and count profile-seconds from there (default 5)"
+	);
 	arguments.Value(
 		"heap-report", "PATH", "Write a heap profile when the run ends, and sample while running"
 	);

@@ -1628,9 +1628,10 @@ namespace client {
 		// A one-second window over the rendered world's ticks, so the panel can
 		// show the rate the simulation achieved rather than the one it was asked for.
 		engine::core::RateMeter SimulationRate;
-		// Whether `update_counts` was called, and whether the updates report has begun.
+		// Whether `update_counts` was called, and whether and when the updates report began.
 		bool UpdatesAsked = false;
 		bool UpdatesReporting = false;
+		double UpdatesFrom = 0.0;
 		int ProfilerScroll = 0;
 		// How deep the flamegraph is drawn, on - and =. Starts at everything
 		// that was recorded; a deep tree is unreadable and a shallow one hides
