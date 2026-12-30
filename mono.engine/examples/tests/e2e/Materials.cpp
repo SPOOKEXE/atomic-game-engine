@@ -3,6 +3,7 @@
 // by the client's `MaterialsRender` case; this suite checks the inputs every
 // exhibit hands the renderer and that the scene keeps moving them.
 
+#include <engine/core/Flags.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -67,16 +68,26 @@ namespace {
 		return store.FindFirstChild(engine::scene::WorkspaceOf(store), name);
 	}
 
-	// Points the asset root at the staged examples rather than the test binary.
+	// Points the asset root at the staged examples rather than the test binary, and asks for the
+	// hall without the rooms behind its doorways, which have materials of their own.
 	struct StagedAssets {
 		std::filesystem::path Previous = engine::core::Paths::Assets();
 
 		StagedAssets() {
 			engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
+			Ask("Stage=false");
 		}
 
 		~StagedAssets() {
+			Ask("");
 			engine::core::Paths::SetAssetsOverride(Previous);
+		}
+
+		static void Ask(std::string_view attributes) {
+			engine::examples::DeclareFlags();
+			engine::core::Flags::Set(
+				"demo.attributes", attributes, engine::core::FlagSource::CommandLine
+			);
 		}
 	};
 

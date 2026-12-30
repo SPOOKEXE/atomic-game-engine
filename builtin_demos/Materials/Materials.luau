@@ -21,6 +21,8 @@
 --   EditableImage and the tablet's own EditableMesh. The server's two graphs stay
 --   in ServerStorage: each client gets their text once and moves graphs of its own.
 -- * Point and spot lights, a computed dusk sky with atmosphere, and fog.
+-- * Behind two doorways, a room of glass and metal in traced light, and a room that shows one ball
+--   at four levels of detail. See `MaterialsWing`.
 --
 -- In Studio, the graph button on the ColorMap of the triangle's or tablet's
 -- Material opens that graph in the Image Composer.
@@ -95,6 +97,12 @@ local camera = assert(starterPlayerScripts:FindFirstChild("DemoCamera"), "the de
 camera:SetAttribute("Name", "MaterialsCamera")
 camera:SetAttribute("FieldOfView", 55)
 camera:SetAttribute("CFrame", CFrame.lookAt(EYE, Vector3.new(0, 3.5, -2)))
+
+-- The film goes there now too, as the camera script does not wait for the exhibits.
+local STAGED = script:GetAttribute("Stage") ~= false and script:FindFirstChild("MaterialsWing") ~= nil
+if STAGED then
+	((require :: any)(script:FindFirstChild("DemoSet"))).HandTour(script, script:FindFirstChild("DemoTour"))
+end
 
 -- Runtime shaders --------------------------------------------------------
 
@@ -772,5 +780,12 @@ RunService.Heartbeat:Connect(function(deltaTime: number)
 	end
 	Motion.Pose(galaxyGraph, runeGraph, Motion.Now())
 end)
+
+-- Two rooms behind doorways, a polished floor and a camera film. The attribute `Stage` set to false
+-- leaves the hall alone.
+if STAGED then
+	local build: (LuaSourceContainer, Material, (number, number) -> number) -> () = require((script :: any).MaterialsWing) :: any
+	build(script, stoneMaterial, StoneHeight)
+end
 
 print("materials: stone orbs, runtime shaders, galaxy and rune graphs ready")

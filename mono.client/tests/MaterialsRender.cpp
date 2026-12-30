@@ -7,6 +7,7 @@
 // Each exhibit is found by name in the scene and projected through the demo
 // camera, so the checks follow the exhibit rather than a fixed screen region.
 
+#include <engine/core/Flags.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
@@ -148,6 +149,17 @@ TEST_CASE(
 	"the materials hall draws and moves its script graphs while the content source never answers",
 	"[client][gpu][imagegraph][materials][.]"
 ) {
+	// The hall alone: with the rooms behind its doorways a film moves the camera.
+	REQUIRE(examples::DeclareFlags());
+	REQUIRE(
+		core::Flags::Set("demo.attributes", "Stage=false", core::FlagSource::CommandLine) ==
+		core::FlagStatus::Applied
+	);
+	struct Undo {
+		~Undo() {
+			core::Flags::Set("demo.attributes", "", core::FlagSource::CommandLine);
+		}
+	} undo;
 	const Exhibits exhibits;
 	INFO(exhibits.Error);
 	REQUIRE(exhibits.Loaded);
