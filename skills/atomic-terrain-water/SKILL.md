@@ -20,7 +20,7 @@ parts float on. The server owns water levels, pushing and floods; clients draw t
 | Build | `FillBall`, `FillBlock`, `FillHeights(corner, spacing, columns, heights, layer?, blend?)` | `heights` is a float32 buffer in metres over `corner`, X first then Z rows. It only adds. |
 | Dig and shape | `DigBall`, `DigBlock`, `SmoothBall`, `FlattenBall`, `PaintBall`, `Clear` | `blend` is the metres of rounding. `Clear` returns to the recipe and drains painted water. |
 | Paint water | `FillWaterBall`, `FillWaterBlock`, `DrainBall`, `DrainBlock` | Stays where it is put, also in the air. Needs `Smooth`. The first brings a `WaterBody` of shape `Terrain` for its looks. |
-| Ask the ground | `GetDistance(p)` (negative inside), `FindGround(origin, direction)` | `FindGround` reads the field, so it works where no player is and a raycast finds nothing. |
+| Ask the ground | `GetDistance(p)` (negative inside), `FindGround(origin, direction)`, both nil beside a planet whose `Map` is not here yet | `FindGround` reads the field, so it works where no player is and a raycast finds nothing. |
 | Keep the edits yourself | `GetEditedRegions()`, `ReadRegion(key)`, `WriteRegion(key, buffer)`, `RegionChanged(key)` | Server only. Each region is a buffer for a data store. Damaged bytes raise and change nothing. An empty buffer clears. `ReadRegion` gives nil where nothing is edited. |
 | Cover by slope and height | `TerrainLayer` under the Terrain, `Index` 0 to 15, `MaterialId` or `Color` | `Minimum`/`MaximumSlope` (degrees), `Minimum`/`MaximumHeight` (m), `SlopeBlend`, `HeightBlend`, `TileSize`, `Grows`. |
 | Cover by climate, on a planet | layer `Minimum`/`MaximumTemperature` (degrees C), `Minimum`/`MaximumMoisture`, `Minimum`/`MaximumRock` (0 to 1), `TemperatureBlend`, `MoistureBlend` | Flat ground ignores them. A planet without layers is covered by its climate. `Color` is linear light: raise screen colours to the power 2.2. |
@@ -106,7 +106,8 @@ feet, solid round each viewer, and dug and built on with the same brushes on eve
   `Generator`, islands, roads, pads or rivers.
 - `Vector3.yAxis` is not up there. Ask `workspace:GetUpAt(p)`. `planet:PointAt(latitude,
   longitude, altitude)` gives a place, and `FindGround` from it down along the up finds the land.
-- `Map` names a baked map with plates, rivers, lakes and climate:
+- `Map` names a baked map with plates, rivers, lakes and climate. Bake it in Studio (Bake planet
+  on the selected planet), or with
   `just planet-bake --side 2048 --radius 1000000 --seed 7 --output x.planet`, then ship it in a
   demo's `assets/planet` or publish it. Give the planet the `Radius` it was baked
   with: the heights of a map are metres and do not grow with another radius.

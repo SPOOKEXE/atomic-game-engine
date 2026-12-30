@@ -145,6 +145,15 @@ call `Enter` from a tree node.
 - What a project's store delivers goes through the client's `ContentDecoder` the same way. An import makes it forget the
   names it brings, or an older decode would land on top.
 
+## Planet bakes
+
+- `PlanetWork` bakes on the background lane and knows no editor and no world. `Editor::LandPlanet` is the only place
+  where a bake reaches a planet. It waits for Stop and for an open recording, and a bake it does not use takes its file
+  with it.
+- The panel's numbers are its own until then. Do not write them to the planet as they move: each would make new ground.
+- `LocalPlanetMaps` reads maps from `baked/` that no origin delivers. The name comes from the world, so it goes through
+  `PathOf`, which refuses one that leads out of the folder.
+
 ## Content Processing
 
 - `WorkTimeline.hpp` holds the arithmetic of the graph, the moment and the pin, without ImGui or a clock. Its times are

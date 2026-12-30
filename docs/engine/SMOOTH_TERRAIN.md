@@ -320,7 +320,7 @@ end
 | `Radius` | 1000000 | Metres from its middle to its zero height, 250 to 10000000. |
 | `Relief` | 6000 | Metres the highest land without a map stands over the zero height. At most a fifth of `Radius`. |
 | `Seed` | 1 | Another seed, another ball. |
-| `Map` | empty | The baked map of its land. Empty is a ball of noise. |
+| `Map` | empty | The baked map of its land. Empty is a ball of noise. See [below](#a-planet-that-waits-for-its-map) for what it is until the map is there. |
 
 The rest of its properties are about its pull, sea, air and climate. See
 [GRAVITY.md](GRAVITY.md#on-a-round-world) for how things fall and walk there.
@@ -336,6 +336,69 @@ The rest of its properties are about its pull, sea, air and climate. See
   With several bodies each has its own.
 - A planet with a radius under an 8192nd of its distance is not drawn as ground.
 - No planet may reach further than 134217728 voxels from the world's zero along an axis.
+
+### A planet that waits for its map
+
+A map may take seconds to arrive. Until then the planet that names it has no ground at all, on
+any side, and nothing that depends on it is decided:
+
+- Bodies that move and characters are held within a fifth of the radius and 64 m over the
+  planet's zero height, and so is what a joint or a weld fixes to them. They keep their speed, and
+  in the tick that has the map they go on. They end where they would have ended with the map there
+  from the start, to the last bit.
+- `FindGround`, `GetDistance` and `planet:GetClimateAt` return nil, and so does a line that would pass
+  the planet on its way to other ground. A brush there changes nothing and returns false.
+- The planet has no sea, lakes or plants, and the view shows no ground. Its air and its pull are there.
+- What was built or poured on it is kept, and shows once it has ground.
+
+Other planets of the world go on as usual, and so do flat worlds and planets without a `Map`.
+
+A map that can never be read makes the planet a ball of noise, as if `Map` were empty, and
+everything held goes on there. The log says so once for each map. No clock decides that, only
+whoever runs the world:
+
+- A server has every map it will ever have before the tick that asks: those of its content store are
+  read as it starts, those that ship with it in the tick that names them. A name without a map is
+  lost at once, so on a server nothing waits.
+- A client that plays a world of its own, and Studio, know it when the source answers that it has no
+  such file, when the file cannot be read or its kind is turned off, or when there is no source left
+  to ask.
+- A client of a server never decides it. The server sends with the planet whether its map is lost.
+  If it is, the client has the ball of noise too, even with the map at hand. If it is not, the
+  client waits until it has the map: its own character and the parts it owns then follow the server,
+  and it shows no ground rather than other ground than the server's. If the client cannot read
+  that map it stays so, and the log says it.
+
+Cloth, soft bodies, strands and particles are not held. A map that is published later takes the
+place of the noise at once, as any new `Map` does.
+
+### Baking a map in Studio
+
+A baked map gives a planet plates, mountains where they met, a climate, rivers and lakes. In
+Studio select the planet and press Bake planet in Properties, or open Windows > Engine > Planet.
+
+1. Set Seed, Plates, Land and Age. The world stays as it is while you try numbers.
+2. Press Preview. It bakes 256 cells a face to look at and changes nothing.
+3. Drag the globe to turn it, and use the wheel to come nearer. The buttons over it show its
+   height, plates, climate, biomes or rivers, and under it stands what lies below the pointer.
+4. Choose the cells along a face and press Bake. The planet gets the map and the numbers as one
+   step of undo.
+
+| Number | Range | What it does |
+|---|---|---|
+| Seed | 0 to 4294967295 | Another seed, another planet. |
+| Plates | 2 to 64 | How many there are at first. Few give large continents. |
+| Land | 0 to 100 % | Of the surface. |
+| Age | 0 to 500 | For how many million years the plates move. |
+| Cells | 256 to 4096 | Along each of the six faces. The map holds 8 bytes a cell: 201 MB at 2048. |
+
+- `Radius`, `SeaLevel`, `HasSea`, `Temperature` and `HasAir` count in the bake as well. Set them
+  first: a map's heights are metres and do not grow with another radius.
+- The bake goes on while you work or close the panel. In a world that plays, the map goes on the
+  planet at Stop. A bake whose planet or project is gone is thrown away.
+- The file is `planets/<name>-<number>.planet` in `baked/` of the local store. Publish the content
+  to send it to players. Undo needs the older files, so Studio deletes none: delete them by hand.
+- `just planet-bake` makes the same file without Studio.
 
 ### Climate
 
@@ -440,7 +503,7 @@ local place = ground:FindGround(above, Vector3.new(0, -1000, 0))
 | `FillWaterBall(centre, radius, blend?)`, `FillWaterBlock(centre, size, blend?)` | Paint water, which stays where it is put. See [Painted water](WATER.md#painted-water). |
 | `DrainBall(centre, radius, blend?)`, `DrainBlock(centre, size, blend?)` | Take painted water away. They do not touch the ground, and digging does not touch the water. |
 | `Clear()` | Puts back the ground the recipe makes and takes all painted water away. True when there was an edit to take away. |
-| `GetDistance(position)` | Metres to the ground, negative inside it. |
+| `GetDistance(position)` | Metres to the ground, negative inside it. Nil where a planet that [waits for its map](#a-planet-that-waits-for-its-map) may be nearer. |
 | `FindGround(origin, direction)` | Where a line as long as `direction` meets the ground, or nil. |
 
 Reading many places in one call, on any machine:
@@ -600,8 +663,10 @@ Terrain's `ViewDistance`. They have the shape that is drawn near by.
 - On a planet the squares are cubes, and up is away from its middle. The limit is 512 cubes, the
   nearest first.
 - On a planet the ground round a camera without a character is made in the background, so a fast
-  flight does not hold up the ticks. A raycast there may find no ground yet. `FindGround` does. Under
-  a loose part or a character the ground is there before they can fall through.
+  flight does not hold up the ticks. A raycast there may find no ground yet, and that is meant: what
+  collides follows bodies and never a camera, or where somebody looks would decide what happens. Ask
+  `FindGround`, which reads the field and needs no collider. Under a loose part or a character the
+  ground is there before they can fall through.
 - A character that new ground closes over is put on top of it. A loose part is not.
 
 Measured 2026-12-23 on a 24-thread desktop that was busy with other work, engine
