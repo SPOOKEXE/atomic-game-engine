@@ -917,8 +917,8 @@ namespace engine::vegetation {
 
 	bool LayerStream::CoverWanted(const Chunk &chunk, VegetationRole role) const {
 		if (role == VegetationRole::Colliders || Settings.GroundDistance <= 0.0f) return false;
-		return std::min(chunk.Distance, chunk.Soon) <=
-			   Settings.GroundDistance + (chunk.Cover.From != nullptr ? KEEP : 0.0f);
+		const bool begun = chunk.Cover.From != nullptr || chunk.Cover.Job != 0;
+		return std::min(chunk.Distance, chunk.Soon) <= Settings.GroundDistance + (begun ? KEEP : 0.0f);
 	}
 
 	bool LayerStream::Walked(const Chunk &chunk) {
@@ -957,7 +957,8 @@ namespace engine::vegetation {
 				);
 			return batch.get();
 		};
-		auto loose = std::make_unique<Batch>();
+		// Apart from the woody plants, whose hundreds of chunks it would else come after.
+		auto loose = std::make_unique<Batch>(parallel::TaskLane::Background, "vegetation.cover");
 		// Woody plants are started whatever else is in flight, because how much is
 		// depends on the machine.
 		size_t chunks = budget.Chunks;
@@ -1009,8 +1010,8 @@ namespace engine::vegetation {
 				}
 			}
 			waits |= (woodyStale && !startWoody) || (coverStale && !startCover);
-			// Ground cover a viewer has left behind.
-			if (!covered && chunk.Cover.Job == 0 && chunk.Cover.From != nullptr) {
+			// Ground cover a viewer has left behind, and that nobody will see any more.
+			if (!covered && (chunk.Cover.Job != 0 || chunk.Cover.From != nullptr)) {
 				Fell(key, chunk.Cover);
 				chunk.Cover = {};
 			}
