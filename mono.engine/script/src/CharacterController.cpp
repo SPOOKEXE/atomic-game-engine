@@ -570,10 +570,11 @@ namespace engine::script {
 
 			// The commit: pose, velocity, ground facts, facing and state together.
 			const CFrame ended = EndPose(frame);
-			if (scene::Transform *placed = store.GetMutable<scene::Transform>(character.Root))
-				placed->Frame = ended;
-			const scene::Motion motion{frame.Velocity, SpinOf(frame, before, ended, delta)};
 			// One that stands is not written, or every reader of changes would hear of it.
+			if (const auto *placed = store.Get<scene::Transform>(character.Root);
+				placed != nullptr && std::memcmp(&placed->Frame, &ended, sizeof(ended)) != 0)
+				store.GetMutable<scene::Transform>(character.Root)->Frame = ended;
+			const scene::Motion motion{frame.Velocity, SpinOf(frame, before, ended, delta)};
 			if (const auto *current = store.Get<scene::Motion>(character.Root); current == nullptr)
 				store.Set(character.Root, motion);
 			else if (std::memcmp(current, &motion, sizeof(motion)) != 0)

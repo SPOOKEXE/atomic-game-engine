@@ -19,6 +19,7 @@
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -225,16 +226,21 @@ TEST_CASE("a dead character does not walk and Died fires once", "[game][characte
 }
 
 TEST_CASE(
-	"readers of changes may go on trusting what is written to a Humanoid", "[game][charactercontroller]"
+	"a standing character is not written, and readers of changes may trust what is written to a Humanoid",
+	"[game][charactercontroller]"
 ) {
 	using namespace game_character_controller_test;
 	World world;
+	world.Systems.Add("capture-previous", ecs::Phase::PreSimulation, scene::CapturePreviousTransforms);
 	const Walker walker(world, Vector3{0.0f, 0.0f, 0.0f});
 	world.Tick(90);
 	world.Store.Observe<scene::Motion>();
+	world.Store.Observe<scene::Transform>();
+	world.Tick();
 	world.Store.ClearChanges();
 	world.Tick();
 	CHECK_FALSE(world.Store.Changed<scene::Motion>(walker.Root));
+	CHECK_FALSE(world.Store.Changed<scene::Transform>(walker.Root));
 	// Whoever trusts the write counts of `Humanoid` may still do so.
 	CHECK_FALSE(world.Store.ComponentMutationEscaped(ecs::Components::Of<scene::Humanoid>()));
 
@@ -251,6 +257,7 @@ TEST_CASE(
 	world.Store.ClearChanges();
 	world.Tick();
 	CHECK(world.Store.Changed<scene::Motion>(walker.Root));
+	CHECK(world.Store.Changed<scene::Transform>(walker.Root));
 }
 
 TEST_CASE("requests and disabled states reach the policy", "[game][charactercontroller]") {

@@ -25,6 +25,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <cstddef>
+#include <cstring>
 #include <span>
 #include <utility>
 #include <vector>
@@ -208,7 +209,7 @@ namespace engine::physics {
 		// sailed it through a full arc. Falling scenery had the same bug and
 		// nothing was watching for it.
 		//
-		// The right set is the one `IntegrateMotion` moved, which is every row
+		// The right set is the one `IntegrateMotion` moved, which is among the rows
 		// carrying a `Motion` - awake, dynamic, and therefore integrated. A
 		// sleeping body has had its `Motion` taken away by the loop above, so it
 		// is excluded by construction rather than by a second test, and
@@ -216,18 +217,28 @@ namespace engine::physics {
 		// `Motion`" - still answers no for every row this touches.
 		{
 			ENGINE_PROFILE_CAT("physics.publish-structural", core::ProfileCategory::Physics);
+			// A body that stands where the tick found it did not move: a crowd that waits
+			// would else be news to every reader in each tick. The frame it is compared with
+			// is captured before anything moves, and who writes both claims the row itself.
+			const auto stood = [&store](ecs::Entity entity) {
+				const auto *previous = store.Get<scene::PreviousTransform>(entity);
+				const auto *transform = store.Get<scene::Transform>(entity);
+				return previous != nullptr && transform != nullptr &&
+					   std::memcmp(&previous->Frame, &transform->Frame, sizeof(transform->Frame)) == 0;
+			};
 			// A parked body was not integrated, so its transform did not move.
 			const PhysicsWorkBudget *window = scope.Budget;
 			if (scope.Primary) {
 				store.MarkChangedWhere<scene::Transform, scene::Motion, scene::OutsideWorld>(
-					[window](ecs::Entity entity) { return !PhysicsBodyParked(window, entity); }
+					[&](ecs::Entity entity) { return !PhysicsBodyParked(window, entity) && !stood(entity); }
 				);
 			} else {
 				// A ViewportFrame's contents are never `Unpresented`, so the
 				// exclusion drops nothing; the root is checked per row.
 				store.MarkChangedWhere<scene::Transform, scene::PhysicsRootMember, scene::Unpresented>(
-					[&store, &scope](ecs::Entity entity) {
-						return store.Has<scene::Motion>(entity) && InScopeRow(store, entity, scope);
+					[&](ecs::Entity entity) {
+						return store.Has<scene::Motion>(entity) && InScopeRow(store, entity, scope) &&
+							   !stood(entity);
 					}
 				);
 			}
