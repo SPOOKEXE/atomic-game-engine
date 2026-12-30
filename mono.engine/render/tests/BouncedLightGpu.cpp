@@ -8,6 +8,7 @@
 #include <engine/scene/environment/BouncedLight.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <catch2/generators/catch_generators.hpp>
 #include <glm/gtc/packing.hpp>
 #include <glm/gtc/quaternion.hpp>
 
