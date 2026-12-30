@@ -72,9 +72,12 @@ vec2 Shell(float height, float ahead, float aside) {
 void main() {
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy), size = ivec2(pass.Extents.zw);
 	if (any(greaterThanEqual(pixel, size))) return;
-	vec2 uv = (vec2(pixel) + 0.5) / vec2(size);
+	// The ray goes through the middle of the texel its depth is from. Half a pixel aside the land from space
+	// is a kilometre higher or lower. A pixel's middle is on the border of two, so it leans to one of them.
 	ivec2 full = ivec2(pass.Extents.xy);
-	float depth = texelFetch(depthImage, clamp(ivec2(uv * vec2(full)), ivec2(0), full - 1), 0).r;
+	ivec2 texel = clamp(ivec2((vec2(pixel) + 0.5) * vec2(full) / vec2(size) - 0.25), ivec2(0), full - 1);
+	vec2 uv = (vec2(texel) + 0.5) / vec2(full);
+	float depth = texelFetch(depthImage, texel, 0).r;
 	bool open = NothingDrawn(depth);
 	float drawn = length(FromEye(uv, depth));
 	vec3 ray = WayThrough(pass.ClipToEye, uv);
