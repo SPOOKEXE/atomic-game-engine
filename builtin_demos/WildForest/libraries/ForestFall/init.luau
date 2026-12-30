@@ -531,14 +531,14 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 
 	-- --- splash -------------------------------------------------------------
 	-- White water thrown up all along each foot, and mist that rises out of it and drifts off. Particles take the sun
-	-- whole, whatever stands before it, and would glow in the shade of the wood when the sun is low. So their own colour
-	-- goes down with it.
+	-- whole, whatever stands before it, and would glow red in the shade of the wood when the sun is low. So their own
+	-- colour goes down with it to the blue that is left of the sky.
 	local thrown = {} :: { ParticleEmitter }
 	local function lit()
 		local high = math.cos((Lighting.ClockTime - 12) / 12 * math.pi) * math.cos(math.rad(Lighting.GeographicLatitude))
-		local share = 0.12 + 0.88 * smooth(0.25, 0.62, high)
+		local share = smooth(0.25, 0.62, high)
 		for _, emitter in thrown do
-			emitter.Color = ColorSequence.new(Color3.new(0.8 * share, 0.86 * share, 0.9 * share))
+			emitter.Color = ColorSequence.new(Color3.new(0.056, 0.09, 0.127):Lerp(Color3.new(0.8, 0.86, 0.9), share))
 		end
 	end
 	local function throw(foot: BasePart, wide: number, metres: number): ParticleEmitter
