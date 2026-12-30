@@ -1,7 +1,7 @@
 # Procedural planets plan
 
-**Status: being built since 2026-12-30, in v0.28.** P2 and P4 are done, but for the Studio panel of P4. P1, P3, P5 to P8 and P11 are
-in part. P9 and most of P12 are not begun. The `Planet` demo flies from space to the ground on F, and every slice is looked at on that flight. Branch: new.
+**Status: being built since 2026-12-30, in v0.28.** P2, P3, P6 and P4 are done, but for the Studio panel of P4. P1, P5, P7 to P9 and P11
+are in part. Most of P12 is not begun. The `Planet` demo flies from space to the ground on F, and every slice is looked at on that flight. Branch: new.
 Checked against `7dfc03ad5` on 2026-12-30.
 
 [Terrain](terrain-system.md) owns flat ground and the node graph, and the [planet demo](FULL-PLANET-DEMO.md) owns
