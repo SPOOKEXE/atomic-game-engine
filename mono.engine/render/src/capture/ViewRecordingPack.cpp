@@ -510,7 +510,7 @@ namespace engine::render {
 				if (!metadataRetained) {
 					State->SlotJoins.assign(sceneCount, Impl::SlotJoin::Unknown);
 					State->SlotRunsKnown = 0;
-					State->SlotStamps.assign(sceneCount, ++State->LastSlotStamp);
+					State->StampSlots(sceneCount);
 				}
 				if (!sourceOrderRetained) {
 					ENGINE_PROFILE_CAT("resident.scene.order store", core::ProfileCategory::Render);

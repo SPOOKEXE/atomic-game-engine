@@ -2067,6 +2067,15 @@ namespace engine::render {
 		// who keeps something it made of the row. Never zero.
 		std::vector<uint32_t> SlotStamps;
 		uint32_t LastSlotStamp = 0;
+		// The newest of them in each stretch of this many slots, so that who keeps something of
+		// a stretch asks one number and not two thousand.
+		static constexpr size_t SLOT_STRETCH = 2048;
+		std::vector<uint32_t> StretchStamps;
+		// Gives every scene slot a new stamp.
+		void StampSlots(size_t sceneSlots) {
+			SlotStamps.assign(sceneSlots, ++LastSlotStamp);
+			StretchStamps.assign((sceneSlots + SLOT_STRETCH - 1) / SLOT_STRETCH, LastSlotStamp);
+		}
 		// The scene slots that hold another row than in this target's last view.
 		std::vector<uint32_t> MovedSlots;
 		std::vector<uint32_t> BlendedOrder;
@@ -2554,9 +2563,9 @@ namespace engine::render {
 		//
 		// The answer for neighbours of the scene order is kept while their rows stand, and
 		// camera slots ask it for the scene slots they came from. Culling takes rows out
-		// between them, so the kept answer is a run number and not one per pair. The mesh, the
-		// level of detail and the wetness are compared each time, since they are written to
-		// slots whose rows did not change.
+		// between them, so the kept answer is a run number and not one per pair. The level of
+		// detail and the wetness are compared each time, since they are written to slots whose
+		// rows did not change.
 		//
 		// Parts with levels of detail are drawn one by one. `finest` says that the pass has no levels to
 		// choose from, so that they are like all others.
@@ -2585,17 +2594,20 @@ namespace engine::render {
 			const size_t scene = SlotJoins.size();
 			if (!SlotWetness.empty() || !LodFrame.Draws.empty() || slot >= SlotMesh.size()) return 1;
 			count = std::min<uint32_t>(count, uint32_t(SlotMesh.size() - slot));
-			const auto sceneSlot = [&](uint32_t at) -> size_t {
-				return at < scene ? at : CameraSlots[at - scene];
-			};
-			const size_t lead = sceneSlot(slot);
+			// A run that starts among the scene's slots is counted to their end at most.
+			const uint32_t *const named = slot < scene ? nullptr : CameraSlots.data() + (slot - scene);
+			if (named == nullptr) count = std::min<uint32_t>(count, uint32_t(scene - slot));
+			const size_t lead = named != nullptr ? named[0] : slot;
 			if (lead >= scene) return 1;
+			// This runs for every row in sight of every pass. The numbers lie scattered for the
+			// camera, so it reads nothing else of a row that joins.
 			const uint32_t number = SlotRunOf(lead);
-			const MeshEntry *const *const meshes = SlotMesh.Kept().data();
+			const uint32_t *const numbers = SlotRuns.data();
+			const size_t known = SlotRunsKnown;
 			uint32_t run = 1;
 			for (; run < count; ++run) {
-				const size_t at = sceneSlot(slot + run);
-				if (at >= scene || SlotRunOf(at) != number || meshes[at] != meshes[lead]) break;
+				const size_t at = named != nullptr ? named[run] : slot + run;
+				if (at < known ? numbers[at] != number : at >= scene || SlotRunOf(at) != number) break;
 				if (shadow && simple) simple = SlotShadowDetail.Kept()[at] == 0;
 			}
 			return run;
@@ -2642,7 +2654,8 @@ namespace engine::render {
 			SlotJoins[sceneSlot] = SlotJoin::Unknown;
 			if (sceneSlot + 1 < SlotJoins.size()) SlotJoins[sceneSlot + 1] = SlotJoin::Unknown;
 			SlotRunsKnown = std::min(SlotRunsKnown, sceneSlot);
-			if (sceneSlot < SlotStamps.size()) SlotStamps[sceneSlot] = ++LastSlotStamp;
+			if (sceneSlot < SlotStamps.size())
+				StretchStamps[sceneSlot / SLOT_STRETCH] = SlotStamps[sceneSlot] = ++LastSlotStamp;
 		}
 
 		// Finds the scene slots of the things that may touch some place by the boxes the view
@@ -2675,7 +2688,7 @@ namespace engine::render {
 
 		// Whether everything a run binds that is written with a slot's row agrees.
 		bool SlotsLookAlike(uint32_t slot, uint32_t next) const {
-			return SlotTexture[next] == SlotTexture[slot] &&
+			return SlotMesh[next] == SlotMesh[slot] && SlotTexture[next] == SlotTexture[slot] &&
 				   SlotContentOwner[next] == SlotContentOwner[slot] &&
 				   SlotShaderOwner[next] == SlotShaderOwner[slot] &&
 				   SlotImageGraphWorld[next] == SlotImageGraphWorld[slot] &&
@@ -4867,6 +4880,7 @@ namespace engine::render {
 			core::Name weatherPipeline = {}
 		);
 
+		// Notes that slots of the main view are drawn. It walks them, so ask once for neighbours.
 		void RecordVisibilityDraw(uint32_t first, uint32_t count);
 		void RecordVisibilityCandidate(uint32_t first, uint32_t count);
 		void RecordVisibilityCandidates(std::span<const scene::DrawInstance> instances);

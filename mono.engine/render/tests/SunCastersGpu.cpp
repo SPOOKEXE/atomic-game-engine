@@ -7,6 +7,8 @@
 #include "foliage/FoliageShapes.hpp"
 #include "nodes/SunCasters.hpp"
 
+#include <engine/graph/Cull.hpp>
+#include <engine/graph/Shadow.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -145,6 +147,71 @@ TEST_CASE("the sun's far map keeps what is just over one of its texels", "[rende
 	INFO("one texel is " << half * 2.0f << " m of a cube");
 	CHECK(rowsWith(1.05f) == before + 1);
 	CHECK(rowsWith(0.95f) == before);
+}
+
+// The near map goes with the eye, and what may be in it is looked for only once in some way.
+TEST_CASE("the sun's near map holds what is round an eye that flies on", "[render][shadow][gpu]") {
+	test::Stage stage(160, 90);
+	stage.Use(test::Raster());
+	stage.View.CameraFrame = core::CFrame::LookAt({0.0f, 30.0f, 200.0f}, {0.0f, 0.0f, 60.0f});
+	stage.View.Lighting.Direct = {1.6f, 1.5f, 1.3f};
+	stage.View.Lighting.Direction = core::Vector3{0.62f, -0.55f, -0.35f}.Unit();
+	uint32_t houses = 0, posts = 0;
+	BuildField(stage, houses, posts);
+	stage.Draw();
+	const auto &state = RendererAccess::State(stage.Fixture.Render);
+	REQUIRE(state->SunPicks != nullptr);
+
+	// Asks every slot there is.
+	const auto check = [&] {
+		const SunCasters::Map &map = state->SunPicks->Of(SunMap::Near);
+		const SlotPicks &picks = state->SunPicks->Picks(SunMap::Near);
+		CHECK(RowsOf(picks) > 1);
+		const graph::ShadowCasterTest test(map.Light, map.Texels, map.Least);
+		size_t missing = 0, strangers = 0;
+		for (uint32_t slot = 0; slot < picks.End; ++slot) {
+			const auto &box = state->SlotBox[slot];
+			const bool picked = std::ranges::binary_search(picks.Slots, slot);
+			const bool casts = test.Casts(box.Frame, box.HalfExtent, box.Radius);
+			const bool reaches =
+				test.Reaches(graph::BoundsOf(state->SceneInstances[state->SceneOrder[slot]]));
+			missing += casts && reaches && !picked;
+			strangers += picked && !casts;
+		}
+		CHECK(missing == 0);
+		CHECK(strangers == 0);
+	};
+	for (int frame = 0; frame < 3; ++frame)
+		stage.Draw();
+	const uint32_t before = state->SunPicks->Searches();
+	constexpr uint32_t STEPS = 60;
+	for (uint32_t step = 0; step < STEPS; ++step) {
+		INFO("step " << step);
+		stage.View.CameraFrame.Position = stage.View.CameraFrame.Position + core::Vector3{1.9f, 0.1f, -1.4f};
+		stage.Draw();
+		check();
+	}
+	const uint32_t searches = state->SunPicks->Searches() - before;
+	CHECK(searches > 2);
+	CHECK(searches < STEPS / 3);
+
+	// One far off comes to the eye, which stands, and one that was there goes.
+	core::Vector3 here = stage.View.CameraFrame.Position;
+	here.Y = 1.0f;
+	const auto near = [&] { return RowsOf(state->SunPicks->Picks(SunMap::Near)); };
+	const uint32_t about = near();
+	const core::Vector3 home = std::exchange(stage.Rows.back().Frame.Position, here);
+	stage.Draw();
+	check();
+	CHECK(near() == about + 1);
+	stage.Rows.back().Frame.Position = home;
+	stage.Draw();
+	check();
+	CHECK(near() == about);
+	// The sun turns, and what casts to here is something else.
+	stage.View.Lighting.Direction = core::Vector3{-0.62f, -0.45f, 0.35f}.Unit();
+	stage.Draw();
+	check();
 }
 
 // Shapes a box or a ball would get wrong: a tree, a ring with a hole, a tower of bars.

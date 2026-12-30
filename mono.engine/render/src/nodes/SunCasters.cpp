@@ -210,6 +210,63 @@ namespace engine::render {
 		return content.Value();
 	}
 
+	bool SunCasters::FindNearby(RendererAccess::Impl &state, const Map &map) {
+		constexpr float WHOLE = 1.0f + Around::ROOM;
+		std::array<glm::vec4, 2> axes;
+		for (int axis = 0; axis < 2; ++axis)
+			axes[size_t(axis)] = {
+				map.Light[0][axis], map.Light[1][axis], map.Light[2][axis], map.Light[3][axis]
+			};
+		// The boxes of the view say who may be in it. Bodies on the device have none.
+		const bool bodies = state.Bodies != nullptr && !state.Bodies->SlotCarriers.empty();
+		if (state.RowsKept() == nullptr) {
+			Nearby.Farthest = 0.0f;
+			return false;
+		}
+		// A box that was left out was out by more than the room on one axis, and on that one it
+		// cannot have come nearer than this.
+		const auto within = [&] {
+			for (size_t axis = 0; axis < axes.size(); ++axis) {
+				const glm::vec4 apart = glm::abs(axes[axis] - Nearby.Axes[axis]);
+				const float moved = apart.w + std::max({apart.x, apart.y, apart.z}) * Nearby.Farthest;
+				if (!(moved < 0.99f * Around::ROOM)) return false;
+			}
+			return true;
+		};
+		if (!bodies && Nearby.Farthest > 0.0f && Nearby.Stamp == state.LastSlotStamp && within()) return true;
+
+		glm::mat4 roomy = map.Light;
+		for (int column = 0; column < 4; ++column)
+			for (int axis = 0; axis < 2; ++axis)
+				roomy[column][axis] /= WHOLE;
+		const graph::ShadowCasterTest test(roomy, map.Texels, 0.0f);
+		float farthest = 1.0f;
+		const auto touches = [&](const core::AABB &box) {
+			if (test.Reaches(box)) return true;
+			const auto reach = [](float low, float high) { return std::max(std::abs(low), std::abs(high)); };
+			// Twice, for the middle and the half of a box may add up to more than its corner.
+			farthest = std::max(
+				farthest,
+				2.0f * (reach(box.Minimum.X, box.Maximum.X) + reach(box.Minimum.Y, box.Maximum.Y) +
+						reach(box.Minimum.Z, box.Maximum.Z))
+			);
+			return false;
+		};
+		Nearby.Farthest = 0.0f;
+		++SearchCount;
+		if (!state.SlotsTouching(touches, Nearby.Slots)) return false;
+		// Slots that come after the boxes were made have none.
+		std::erase_if(Nearby.Slots, [&](uint32_t slot) { return slot >= state.SlotBox.size(); });
+		Nearby.Boxes.clear();
+		for (const uint32_t slot : Nearby.Slots)
+			Nearby.Boxes.push_back(state.SlotBox[slot]);
+		if (bodies || state.SlotStamps.size() < state.SceneOrder.size()) return true;
+		Nearby.Axes = axes;
+		Nearby.Farthest = farthest;
+		Nearby.Stamp = state.LastSlotStamp;
+		return true;
+	}
+
 	bool SunCasters::Record(
 		RendererAccess::Impl &state,
 		const View &view,
@@ -273,14 +330,10 @@ namespace engine::render {
 		for (size_t map = 0; map < MAPS; ++map)
 			if (maps[map].Texels != 0 && maps[map].Inside) inside[map].emplace(*maps[map].Inside);
 
-		// The near map moves with the eye and covers little, so the boxes of the view say who
-		// may be in it. The wide ones move in steps, and between two of them a slot is in what
-		// it was in while its row stands.
+		// The near map moves with the eye and covers little. The wide ones move in steps, and
+		// between two of them a slot is in what it was in while its row stands.
 		constexpr size_t NEAR = size_t(SunMap::Near);
-		const bool found =
-			maps[NEAR].Texels != 0 &&
-			state.SlotsTouching([&](const core::AABB &box) { return tests[NEAR].Reaches(box); }, NearSlots);
-		const bool few = found && wide == 0;
+		const bool nearest = maps[NEAR].Texels != 0;
 		constexpr uint32_t PLACES = 1u << (32 - MAPS);
 		if (!std::equal(maps.begin() + 1, maps.end(), WideTold.begin() + 1)) {
 			WideTold = maps;
@@ -288,21 +341,22 @@ namespace engine::render {
 			if (WidePlaces == 1) Remembered.clear();
 		}
 		const bool stamped = state.SlotStamps.size() >= end;
-		if (Remembered.size() < end) Remembered.resize(end);
 		const auto casts = [&](size_t map, const auto &box) {
 			return tests[map].Casts(box.Frame, box.HalfExtent, box.Radius) &&
 				   !(inside[map] && inside[map]->Holds(box.Frame.Position, box.Radius));
 		};
+		// A device body slot stands for bodies its row does not bound.
+		const auto anywhere = [&](uint32_t slot) {
+			return state.SceneOrder[slot] >= state.SceneInstances.size() ||
+				   (state.Bodies != nullptr && state.Bodies->CarrierAt(slot) != nullptr);
+		};
 
-		// `near` says whether it may be in the near map. Clears `plain` for one whose picks
-		// may be others though its row stands.
-		const auto pick = [&](Pick &picked, bool near, bool &plain) {
-			const uint32_t slot = picked.Slot, row = state.SceneOrder[slot];
-			// A device body slot stands for bodies its row does not bound.
-			if (row >= state.SceneInstances.size() ||
-				(state.Bodies != nullptr && state.Bodies->CarrierAt(slot) != nullptr)) {
-				picked.Mesh = every;
-				picked.Changing = wide;
+		// Finds what the wide maps draw of a slot. Clears `plain` for one whose picks may be
+		// others though its row stands.
+		const auto pick = [&](Pick &picked, bool &plain) {
+			const uint32_t slot = picked.Slot;
+			if (anywhere(slot)) {
+				picked.Mesh = picked.Changing = wide;
 				plain = false;
 				return;
 			}
@@ -312,32 +366,30 @@ namespace engine::render {
 			Known &known = Remembered[slot];
 			const uint32_t stamp = stamped ? state.SlotStamps[slot] : 0;
 			if (known.Stamp != stamp || stamp == 0) known = {0, stamp, 0};
-			if (wide != 0 && known.Wide >> MAPS != WidePlaces) {
+			if (known.Wide >> MAPS != WidePlaces) {
 				known.Wide = WidePlaces << MAPS;
 				for (size_t map = 1; map < MAPS; ++map)
 					if ((wide >> map & 1) != 0 && casts(map, box)) known.Wide |= 1u << map;
 			}
-			uint32_t in = known.Wide & wide;
-			if (near && casts(NEAR, box)) in |= 1u;
-			picked.Mesh = uint8_t(in);
-			if ((in & wide) != 0) {
-				picked.Content = ContentOf(state, slot, residents[slot], known);
-				plain = plain && picked.Content != 0 && group == nullptr &&
-						state.SlotShadowDetail[slot] == 0 && !state.SlotShader[slot].IsValid();
-				if (group != nullptr && picked.Content != 0)
-					picked.Content = ContentHash().Add(picked.Content).Add(group->Field->Content()).Value();
-				if (picked.Content == 0) {
-					// Somebody who walks beside the eye would else have the middle map drawn in
-					// every frame, for a shadow the near one has.
-					if ((in & 1u) != 0 && close.Holds(box.Frame.Position, box.Radius)) {
-						picked.Mesh = 1u;
-						return;
-					}
-					picked.Changing = uint8_t(in) & wide;
+			const auto in = uint8_t(known.Wide & wide);
+			if (in == 0) return;
+			picked.Mesh = in;
+			picked.Content = ContentOf(state, slot, residents[slot], known);
+			plain = plain && picked.Content != 0 && group == nullptr && state.SlotShadowDetail[slot] == 0 &&
+					!state.SlotShader[slot].IsValid();
+			if (group != nullptr && picked.Content != 0)
+				picked.Content = ContentHash().Add(picked.Content).Add(group->Field->Content()).Value();
+			if (picked.Content == 0) {
+				// Somebody who walks beside the eye would else have the middle map drawn in
+				// every frame, for a shadow the near one has.
+				if (nearest && close.Holds(box.Frame.Position, box.Radius) && casts(NEAR, box)) {
+					picked.Mesh = 0;
+					return;
 				}
+				picked.Changing = in;
 			}
 			// The box of a group says nothing of how small its things are.
-			if (!simple || in <= 1 || group != nullptr) return;
+			if (!simple || group != nullptr) return;
 			const MeshEntry *const mesh = state.SlotMesh[slot];
 			const bool heavy = copies && mesh != nullptr &&
 							   mesh->Whole.IndexCount >= CasterShapes::HEAVY * 3 && mesh->JointCount == 0 &&
@@ -348,7 +400,9 @@ namespace engine::render {
 				const uint8_t bit = uint8_t(1u << map);
 				if ((picked.Mesh & bit) == 0 || focal[map] <= 0.0f) continue;
 				if (looks && picked.Look == PartImpostors::NO_LOOK)
-					picked.Look = parts->ShadowLook(state, view, state.SceneInstances[row], focal[map]);
+					picked.Look = parts->ShadowLook(
+						state, view, state.SceneInstances[state.SceneOrder[slot]], focal[map]
+					);
 				if (picked.Look != PartImpostors::NO_LOOK) {
 					picked.Impostor |= bit;
 					continue;
@@ -360,93 +414,120 @@ namespace engine::render {
 				}
 			}
 		};
-		// Finding a look takes some ten times as long as the tests.
-		const uint32_t range = looks && simple ? 1024 : 2048;
-		const auto near = [&](uint32_t slot) { return (every & 1) != 0 && casts(NEAR, state.SlotBox[slot]); };
 		bool stands = false;
-		if (few) {
-			// Who may be in the near map is all there is to look at when no other is drawn.
-			ENGINE_PROFILE_CAT("sun casters.near", core::ProfileCategory::Render);
+		if (wide == 0) {
 			Kept.clear();
-			CloseSlots.resize(1);
-			CloseSlots[0].clear();
-			for (const uint32_t slot : NearSlots) {
-				if (slot >= end || (slot >= slots.Reflected && slot < slots.SurfaceFirst)) continue;
-				const bool bodies = state.SceneOrder[slot] >= state.SceneInstances.size() ||
-									(state.Bodies != nullptr && state.Bodies->CarrierAt(slot) != nullptr);
-				if (bodies || near(slot)) CloseSlots[0].push_back(slot);
-			}
 		} else {
 			ENGINE_PROFILE_CAT("sun casters.test", core::ProfileCategory::Render);
-			const size_t ranges = (size_t(end) + range - 1) / range;
-			Kept.resize(ranges);
-			CloseSlots.resize(ranges);
-			Ranges.resize(ranges);
 			// Nothing that is not in the rows may speak for a slot, or its picks are made anew.
 			const bool steady = stamped && !(looks && simple) &&
 								(state.Bodies == nullptr || state.Bodies->SlotCarriers.empty()) &&
 								(state.Groups == nullptr || state.Groups->SlotCarriers.empty()) &&
 								(state.MeshDeform == nullptr || !state.MeshDeform->HasDeformed());
+			// Finding a look takes some ten times as long as the tests.
+			const uint32_t range =
+				steady || !looks || !simple ? uint32_t(RendererAccess::Impl::SLOT_STRETCH) : 1024;
+			const size_t ranges = (size_t(end) + range - 1) / range;
+			if (Remembered.size() < end) Remembered.resize(end);
+			Kept.resize(ranges);
+			Ranges.resize(ranges);
 			const Question question{
 				slots.Reflected, slots.SurfaceFirst, slots.Surface, WidePlaces, every, copies
 			};
 			const bool same = steady && answered == question;
 			if (steady) Answered = question;
+			const auto untilOf = [&](size_t at) { return uint32_t(std::min<size_t>(end, (at + 1) * range)); };
+			// A part with levels of detail may be drawn by another of them in every frame.
+			const auto finest = [&](size_t at) {
+				return state.LodFrame.Draws.empty() || std::all_of(
+														   state.SlotLod.begin() + ptrdiff_t(at * range),
+														   state.SlotLod.begin() + untilOf(at),
+														   [](uint32_t draw) { return draw == NO_LOD_DRAW; }
+													   );
+			};
+			const auto standing = [&](size_t at) {
+				const Range &told = Ranges[at];
+				if (!same || told.Stamp == 0 || told.Stamp != state.StretchStamps[at] || !finest(at))
+					return false;
+				return std::ranges::all_of(told.Loose, [&](const Pick &before) {
+					Pick now;
+					now.Slot = before.Slot;
+					bool plain = true;
+					pick(now, plain);
+					return now == before;
+				});
+			};
+			size_t loose = 0;
+			for (const Range &told : Ranges)
+				loose += told.Loose.size();
+			// So few are asked again sooner than a job begins.
+			constexpr size_t LOOSE_ALONE = 256;
 			parallel::Jobs::For(
 				ranges,
+				4,
+				[&](size_t first, size_t last) {
+					for (size_t at = first; at < last; ++at)
+						Ranges[at].Stood = standing(at);
+				},
+				same && loose > LOOSE_ALONE ? 2 : ranges + 1
+			);
+			Due.clear();
+			for (size_t at = 0; at < ranges; ++at)
+				if (!Ranges[at].Stood) Due.push_back(uint32_t(at));
+			parallel::Jobs::For(
+				Due.size(),
 				1,
 				[&](size_t first, size_t last) {
-					for (size_t at = first; at < last; ++at) {
+					for (const uint32_t at : std::span(Due).subspan(first, last - first)) {
 						Range &told = Ranges[at];
-						std::vector<uint32_t> &nearest = CloseSlots[at];
-						nearest.clear();
-						const uint32_t from = uint32_t(at) * range, until = std::min(end, from + range);
-						const auto stamps = steady ? std::span(state.SlotStamps).subspan(from, until - from)
-												   : std::span<uint32_t>();
-						const bool finest = std::all_of(
-							state.SlotLod.begin() + from, state.SlotLod.begin() + until, [](uint32_t draw) {
-								return draw == NO_LOD_DRAW;
-							}
-						);
-						told.Stood = same && told.Plain && finest && std::ranges::equal(told.Stamps, stamps);
-						auto next = std::lower_bound(NearSlots.begin(), NearSlots.end(), from);
-						if (told.Stood && found) {
-							for (; next != NearSlots.end() && *next < until; ++next)
-								if ((*next < slots.Reflected || *next >= slots.SurfaceFirst) && near(*next))
-									nearest.push_back(*next);
-							continue;
-						}
 						std::vector<Pick> &kept = Kept[at];
-						if (!told.Stood) kept.clear();
-						bool plain = steady && finest;
-						for (uint32_t slot = from; slot < until; ++slot) {
-							bool maybe = (every & 1) != 0;
-							if (found) {
-								maybe = next != NearSlots.end() && *next == slot;
-								if (maybe) ++next;
-							}
+						kept.clear();
+						told.Loose.clear();
+						for (uint32_t slot = at * range; slot < untilOf(at); ++slot) {
 							if (slot >= slots.Reflected && slot < slots.SurfaceFirst) continue;
-							if (told.Stood) {
-								if (near(slot)) nearest.push_back(slot);
-								continue;
-							}
 							Pick picked;
 							picked.Slot = slot;
-							pick(picked, maybe, plain);
-							if ((picked.Mesh & 1) != 0) nearest.push_back(slot);
-							picked.Mesh &= wide;
+							bool plain = true;
+							pick(picked, plain);
+							if (!plain) told.Loose.push_back(picked);
 							if (picked.Mesh != 0) kept.push_back(picked);
 						}
-						if (told.Stood) continue;
-						told.Plain = plain;
-						told.Stamps.assign(stamps.begin(), stamps.end());
+						told.Stamp = steady && finest(at) ? state.StretchStamps[at] : 0;
 					}
 				},
 				3
 			);
 			// The rows of the wide maps stand as well then, and are on the device already.
-			stands = joined.has_value() && *joined == Copies.Edition() && Copies.Waiting() == 0 &&
-					 std::ranges::all_of(Ranges, &Range::Stood);
+			stands =
+				joined.has_value() && *joined == Copies.Edition() && Copies.Waiting() == 0 && Due.empty();
+		}
+		if (nearest) {
+			ENGINE_PROFILE_CAT("sun casters.near", core::ProfileCategory::Render);
+			const bool few = FindNearby(state, maps[NEAR]);
+			constexpr size_t SHARE = 2048;
+			const size_t count = few ? Nearby.Slots.size() : end;
+			CloseSlots.resize((count + SHARE - 1) / SHARE);
+			// Boxes that lie side by side take some nanoseconds each.
+			parallel::Jobs::For(
+				CloseSlots.size(),
+				1,
+				[&](size_t first, size_t last) {
+					for (size_t share = first; share < last; ++share) {
+						std::vector<uint32_t> &found = CloseSlots[share];
+						found.clear();
+						for (size_t at = share * SHARE; at < std::min(count, (share + 1) * SHARE); ++at) {
+							const uint32_t slot = few ? Nearby.Slots[at] : uint32_t(at);
+							if (slot >= end || (slot >= slots.Reflected && slot < slots.SurfaceFirst))
+								continue;
+							if (casts(NEAR, few ? Nearby.Boxes[at] : state.SlotBox[slot]) || anywhere(slot))
+								found.push_back(slot);
+						}
+					}
+				},
+				8
+			);
+		} else {
+			CloseSlots.clear();
 		}
 
 		Cast.clear();
@@ -551,7 +632,7 @@ namespace engine::render {
 		if (!Send(Wide, command)) return false;
 		for (size_t map = 1; map < MAPS; ++map)
 			Picked[map] = {Wide.Buffer, PickedSlots[map], firsts[map], end, uint8_t(SunGroups(SunMap(map)))};
-		if (!few) Joined = Copies.Edition();
+		if (wide != 0) Joined = Copies.Edition();
 		return true;
 	}
 

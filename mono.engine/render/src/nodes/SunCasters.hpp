@@ -140,6 +140,10 @@ namespace engine::render {
 		const Map &Of(SunMap map) const {
 			return Told[size_t(map)];
 		}
+		// How often the things near the eye were looked for among all there are.
+		uint32_t Searches() const {
+			return SearchCount;
+		}
 		// How many rows a map draws as a coarse copy.
 		uint32_t CoarseRows(SunMap map) const {
 			return Coarse[size_t(map)].Rows;
@@ -199,7 +203,7 @@ namespace engine::render {
 		// The near map's, which are others in every frame of an eye that moves, and those of
 		// the wide ones, one map after another.
 		Stream Close, Wide;
-		// What the maps draw for a slot, a bit for each map in each field.
+		// What the wide maps draw for a slot, a bit for each map in each field.
 		struct Pick {
 			uint32_t Slot = 0;
 			uint8_t Mesh = 0, Impostor = 0;
@@ -210,6 +214,7 @@ namespace engine::render {
 			uint8_t Changing = 0;
 			// Of its own mesh where it stands.
 			uint64_t Content = 0;
+			bool operator==(const Pick &) const = default;
 		};
 		// Rows of one map that lie together and cast the same copy.
 		struct Run {
@@ -242,16 +247,35 @@ namespace engine::render {
 		std::optional<Question> Answered;
 		// The coarse copies that `Wide` was joined with, when it can stand.
 		std::optional<uint64_t> Joined;
-		// A range of slots, whose picks stand while its rows do if all of them are plain:
-		// nothing but the row and the maps says what such a one casts.
+		// A range of slots, whose picks stand while its rows do and nothing changed of the few
+		// that are not plain: of a plain one the row and the maps say all that it casts.
 		struct Range {
-			std::vector<uint32_t> Stamps;
-			bool Plain = false, Stood = false;
+			// `StretchStamps` of it, or zero when there is nothing to keep.
+			uint32_t Stamp = 0;
+			bool Stood = false;
+			// What was picked for those that are not plain, also for one that no map draws.
+			std::vector<Pick> Loose;
 		};
 		std::vector<Range> Ranges;
-		// The slots the near map may draw, in their order, and those that it does draw, for
-		// each range.
-		std::vector<uint32_t> NearSlots;
+		// The ranges to pick anew.
+		std::vector<uint32_t> Due;
+		// The slots that may be in the near map wherever it lies within `ROOM` of where it was
+		// when they were looked for, in their order. The eye takes many frames to leave that.
+		struct Around {
+			// In half widths of the map.
+			static constexpr float ROOM = 0.125f;
+			// The map's two axes with their offsets.
+			std::array<glm::vec4, 2> Axes{};
+			// How far any box that was left out reaches from the middle of the world, all three
+			// axes added up. Zero while nothing is kept.
+			float Farthest = 0.0f;
+			uint32_t Stamp = 0;
+			std::vector<uint32_t> Slots;
+			// The box of each, side by side.
+			std::vector<RendererAccess::Impl::Box> Boxes;
+		} Nearby;
+		uint32_t SearchCount = 0;
+		// Those the near map does draw, for each share of a job.
 		std::vector<std::vector<uint32_t>> CloseSlots;
 		// The slots that any wide map draws, in their order, for each range.
 		std::vector<std::vector<Pick>> Kept;
@@ -267,6 +291,10 @@ namespace engine::render {
 		bool PipelineTried = false, EmptyTried = false;
 
 		bool LoadPipeline(RendererAccess::Impl &state);
+		// Brings `Nearby` up to date.
+		//
+		// @return `false` when any slot may be in the map.
+		bool FindNearby(RendererAccess::Impl &state, const Map &map);
 		bool Reserve(Stream &stream, uint32_t rows);
 		bool Send(Stream &stream, SDL_GPUCommandBuffer *command);
 		// `ContentHash` of the mesh a slot casts, or zero if it may change by itself.

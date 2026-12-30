@@ -47,10 +47,16 @@ namespace engine::render {
 		// Scene slots feed shadows, mirrors, portals, and surfaces. The camera
 		// rows start after them, so only they describe this view's main output.
 		if (first < sceneCount) return;
-		for (uint32_t slot = first; slot < first + count; slot++) {
-			const uint32_t source = slot - sceneCount;
-			const uint32_t index = source < DrawOrder.size() ? DrawOrder[source] : sceneCount;
-			if (index >= SceneInstances.size()) continue;
+		// Of a long list only the first few thousand things are observed, and they stand at its
+		// front. The places of the others lie scattered and are not worth a look.
+		const std::vector<uint32_t> &observed = ObservedRows.Observed;
+		const uint32_t end = !ObservedRows.Asked ? sceneCount
+							 : observed.empty()	 ? 0
+												 : std::min(observed.back() + 1, sceneCount);
+		const std::span<const uint32_t> order(DrawOrder);
+		const size_t from = std::min<size_t>(first - sceneCount, order.size());
+		for (const uint32_t index : order.subspan(from, std::min<size_t>(count, order.size() - from))) {
+			if (index >= end) continue;
 			const scene::DrawInstance &row = SceneInstances[index];
 			if (const int32_t place = ObservedRows.PlaceIn(VisibilityWorking, index, row); place >= 0)
 				VisibilityWorking.Submitted(place, scene::IsTransparent(row));
@@ -506,6 +512,18 @@ namespace engine::render {
 		};
 
 		uint32_t calls = 0;
+
+		// The neighbouring slots drawn last, which are noted together.
+		uint32_t shownFirst = first, shownEnd = first;
+		const auto noteShown = [&](uint32_t slot, uint32_t run) {
+			// A mesh of several materials draws the same slots again.
+			if (slot >= shownFirst && slot + run <= shownEnd) return;
+			if (slot != shownEnd) {
+				RecordVisibilityDraw(shownFirst, shownEnd - shownFirst);
+				shownFirst = slot;
+			}
+			shownEnd = slot + run;
+		};
 
 		// Which slot-run and which draw argument the walk is at, for the
 		// indirect phases. Argument order **is** walk order - the builder in
@@ -1231,10 +1249,13 @@ namespace engine::render {
 				if (forcedArguments != nullptr)
 					RecordVisibilityCandidate(slot, run);
 				else if (indirect == nullptr)
-					RecordVisibilityDraw(slot, run);
+					noteShown(slot, run);
 			}
 		};
 
+		// The names last found to hold no set of tiles. Neighbouring runs mostly share them, and
+		// asking reads the text of each.
+		SlotNames untiled;
 		// Expands UDIM sets into one emitOne per tile; a plain slot is one draw.
 		const auto emit = [&](const MeshRange &range,
 							  const core::Name &texture,
@@ -1262,6 +1283,24 @@ namespace engine::render {
 			const auto finish = [&] {
 				if (forcedArguments == nullptr && indirect != nullptr) argument++;
 			};
+			const auto emitPlain = [&] {
+				emitOne(
+					range,
+					plain,
+					0.0f,
+					true,
+					colour,
+					slot,
+					run,
+					simpleShadow,
+					materialSamplerCount,
+					forcedArguments,
+					forcedArgument,
+					tallyTriangles
+				);
+				finish();
+			};
+			if (plain == untiled) return emitPlain();
 			const std::array<const core::Name *, 11> fields{
 				&plain.Colour,
 				&plain.Normal,
@@ -1278,22 +1317,8 @@ namespace engine::render {
 			if (std::none_of(fields.begin(), fields.end(), [](const core::Name *name) {
 					return scene::IsTileSet(name->Text());
 				})) {
-				emitOne(
-					range,
-					plain,
-					0.0f,
-					true,
-					colour,
-					slot,
-					run,
-					simpleShadow,
-					materialSamplerCount,
-					forcedArguments,
-					forcedArgument,
-					tallyTriangles
-				);
-				finish();
-				return;
+				untiled = plain;
+				return emitPlain();
 			}
 			std::array<const std::vector<scene::UdimTile> *, 11> sets{};
 			for (size_t field = 0; field < fields.size(); ++field)
@@ -1792,7 +1817,7 @@ namespace engine::render {
 				const glm::vec3 eye(lighting->Eye);
 				for (uint32_t part = slot; part < slot + run; ++part)
 					Coats.Add(look, part, CoatSeenOf(coated.Coat, part, eye, coated.Pointed));
-				if (visibilityPass == VisibilityPass::MainCamera) RecordVisibilityDraw(slot, run);
+				if (visibilityPass == VisibilityPass::MainCamera) noteShown(slot, run);
 				slotRun++;
 				slot += run;
 				continue;
@@ -1930,6 +1955,8 @@ namespace engine::render {
 				BindInstanceBuffers(pass);
 			}
 		}
+
+		RecordVisibilityDraw(shownFirst, shownEnd - shownFirst);
 
 		// Put the pass's own pipeline back - see `base` above - unless the
 		// caller holds it for the next call.

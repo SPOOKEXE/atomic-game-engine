@@ -21,6 +21,7 @@
 #include <bit>
 #include <cmath>
 #include <string>
+#include <utility>
 
 namespace engine::render {
 	namespace {
@@ -392,7 +393,9 @@ namespace engine::render {
 			if (row < first) continue;
 			const BodyDevice::Carrier &carrier = device.Carriers[row - first];
 			device.SlotCarriers[slot] = uint8_t(row - first + 1);
-			state.SlotMesh[slot] = &carrier.Field->DrawMesh(state, carrier.Shape, 0);
+			const MeshEntry *const mesh = &carrier.Field->DrawMesh(state, carrier.Shape, 0);
+			if (std::exchange(state.SlotMesh[slot], mesh) != mesh && slot < state.SlotJoins.size())
+				state.ForgetSlotJoins(slot);
 		}
 	}
 

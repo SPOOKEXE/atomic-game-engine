@@ -258,6 +258,7 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("choose part impostors", core::ProfileCategory::Render);
 		const bool everywhere = state.ImpostorsEverywhere;
 		const bool known = !everywhere && facts != nullptr && facts->Count() == rows.size();
+		if (known && !facts->Any(scene::RowFacts::IMPOSTOR)) return;
 		size_t kept = 0;
 		const size_t head = std::min(opaque, order.size());
 		for (size_t at = 0; at < head; ++at) {
