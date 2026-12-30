@@ -77,7 +77,7 @@ local STONES: { { any } } = {
 	{ "block_3", 3.9, -0.1, -8.9, 200, 1.05, -6 }, { "block_3", -5.2, 0.05, -9.9, 75, 0.95, 0 },
 	{ "block_2", -3.3, -0.1, -9.2, 215, 0.95, 5 }, { "block_4", 3.3, 0, -8.7, 60, 1.5, 0 }, { "block_3", 10.2, -0.35, -3.4, 140, 1.15, -7 },
 	-- On the ledges, beside the water and never in its way: it has to be seen to go over the lip.
-	{ "block_3", 10.75, 5.05, -6.5, 30, 0.62, 4 }, { "block_4", 7.61, 5.15, -8.8, 120, 1.15, 0 }, { "block_1", 6.45, 2.35, -8.35, 15, 0.95, 5 }, { "block_4", 8.95, 2.35, -5.27, 200, 1.3, 0 }, { "block_1", 9.7, 2.4, -5.25, 250, 0.7, 0 },
+	{ "block_3", 10.75, 5.05, -6.5, 30, 0.62, 4 }, { "block_4", 7.61, 5.15, -8.8, 120, 1.15, 0 }, { "block_1", 6.45, 2.35, -8.35, 15, 0.95, 5 }, { "block_1", 10, 2.15, -5.45, 250, 0.8, -8 },
 	{ "block_1", -7.8, 3.4, -7.05, 60, 0.95, 6 }, { "block_4", -4.95, 3.35, -9.55, 210, 1.3, 0 },
 	-- On the edge, between one lip and the next, sunk in its ground.
 	{ "block_3", -12.3, 6.4, -8.2, 20, 0.95, 6 }, { "block_2", -9.6, 7.45, -10.3, 75, 1.15, -8 }, { "block_3", -5.6, 7.6, -12.8, 150, 0.9, 5 },
@@ -97,7 +97,7 @@ local STONES: { { any } } = {
 	{ "block_4", -6.35, 6.45, -9.1, 40, 0.8, 0 }, { "block_4", -7.35, 6.5, -8.45, 100, 0.65, 0 }, { "block_4", -0.5, 7.6, -14.75, 15, 1, 0 }, { "block_4", 2.1, 7.62, -14.6, 80, 0.7, 0 }, { "block_4", 3.2, 7.6, -14.3, 140, 0.9, 0 },
 	{ "block_4", -9.5, 15.4, -33, 30, 0.9, 0 },
 	-- They hold the water of the stepped fall in its bed.
-	{ "block_1", 9.15, 4.75, -6, 75, 0.75, 8 }, { "block_1", 7.2, 4.85, -8.3, 190, 0.7, -6 }, { "block_4", 7.75, 2.25, -5, 30, 1.2, 5 }, { "block_3", 6.3, -0.15, -3.6, 65, 0.6, 6 },
+	{ "block_1", 9.4, 4.6, -6.3, 75, 0.85, 8 }, { "block_1", 7.2, 4.85, -8.3, 190, 0.7, -6 }, { "block_2", 8.05, 1.95, -5.35, 30, 0.75, 9 }, { "block_3", 6.3, -0.15, -3.6, 65, 0.6, 6 },
 	-- Along the near bank, half sunk, so it has no straight edge.
 	{ "block_2", 1.2, -0.05, 11, 35, 0.95, 4 }, { "block_4", 2.6, -0.05, 10.5, 110, 1.3, 0 }, { "block_1", 4.3, 0, 10.3, 200, 0.9, 3 }, { "block_4", 5.6, 0, 9.5, 20, 1.1, 0 },
 	{ "block_1", -1.3, -0.05, 11.2, 80, 0.8, 0 }, { "block_3", 6.9, -0.1, 9, 300, 0.6, 0 },
@@ -596,8 +596,9 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 			local own = index - (#way - #fall.Way)
 			local lip = own > 1 and after < 0 and fall.Way[own][2] - fall.Way[own + 1][2] > 0.5
 			local wide = if index == 1 then 3 elseif after > 0 then 1.9 + 0.9 * after elseif lip then 1.45 elseif fall.Low > 1 and index > 2 and own < 2 then 1.6 else 1.9
-			-- Where it leaves the shelf down a chute it is as thin and white there as on a ledge.
-			local chute = fall.Low > 1 and index > 2 and own < 1
+			-- Where it leaves the shelf down a chute to ledges it is as thin and white there as on them. The others go clear
+			-- over the edge and whiten as they fall.
+			local chute = fall.At > 0 and fall.Low > 1 and index > 2 and own < 1
 			local thin: number = if own > 0 and fall.Way[own][3] ~= nil then fall.Way[own][3] elseif chute then 0.05 else fall.Depth
 			table.insert(points, {
 				At = frame:PointToWorldSpace(at),
