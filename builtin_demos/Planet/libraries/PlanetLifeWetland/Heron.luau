@@ -1,6 +1,7 @@
 --!strict
--- Herons that stand in the shallows and stalk, a few steps at a time. Two kinds keep company: the grey one with black
--- plumes behind the eye, and the slim white one with a yellow bill, which is seen from afar.
+-- Herons that stand and stalk, a few steps at a time, in the shallows and in the wet meadows behind. Two kinds keep
+-- company: the grey one with black plumes behind the eye, and the slim white one with a yellow bill, seen from afar.
+-- They have no `Shore`: the bulrushes at the water's edge are twice as high as a heron's back and would hide them all.
 
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
 local Tones = require(script.Parent.Tones)
@@ -27,7 +28,6 @@ local Heron: Kinds.Species = {
 	Shy = 20,
 	Reach = 380,
 	Slope = 22,
-	Shore = 1.5,
 	Wade = 0.35,
 	Air = { Height = { 8, 16 }, Speed = 8.5, Beat = 1.6, Neck = 0.95 },
 	Variants = { { Share = 0.5 }, { Share = 0.5, Size = 0.95 } },
