@@ -8,7 +8,8 @@
 --
 -- A crate drops on the block and into the pool every few seconds. The client script has the views.
 
-local VIEW = "All"
+-- The view it opens with, by its name in the client script.
+local VIEW: string = script:GetAttribute("View") or "All"
 
 local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
@@ -42,6 +43,8 @@ end
 local ground = workspace.Terrain
 ground.Generator = "Flat"
 ground.Smooth = true
+ground.Horizon = 1500
+ground.Enabled = true
 local function Layer(index: number, name: string, material: string, tile: number, color: Color3)
 	local layer = Instance.new("TerrainLayer")
 	layer.Name = name
@@ -70,7 +73,7 @@ local block = Instance.new("WaterVolume")
 block.Name = "Block"
 block.Position = BLOCK
 block.Size = BLOCK_SIZE
-block.Color = Color3.fromRGB(28, 104, 122)
+block.Turbidity = 0.04
 block.Parent = workspace
 
 -- Up to half a metre under the rim. The ground cuts the shore.
