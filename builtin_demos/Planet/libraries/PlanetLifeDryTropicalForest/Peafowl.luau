@@ -1,6 +1,7 @@
 --!strict
 -- Indian peafowl: cocks with a blue neck and a long green train, brown hens, and now and then a cock who has raised his
--- train to a fan of a hundred eyes. They walk and run, and leave the air to others.
+-- train to a fan of eyes. They walk and run, and leave the air to others. Half as large again as the real ones, or the
+-- grass would hide them.
 
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
 local Tones = require(script.Parent.Tones)
@@ -81,23 +82,23 @@ local Peafowl: Kinds.Species = {
 	Rig = "Bird",
 	Way = "Herd",
 	PerKm2 = 26,
-	Count = { 3, 7 },
+	Count = { 4, 8 },
 	Spread = 9,
 	Roam = 60,
 	Length = 0.65,
-	Size = { 1.2, 1.35 },
+	Size = { 1.42, 1.58 },
 	Speed = { 0.55, 1.6, 4.6 },
 	Stride = { 0.50, 0.90, 1.6 },
 	Lift = 0.07,
 	Feed = { 1.9, -0.35, 0.30 },
 	Lie = 0.24,
 	Stay = 60,
-	Feeding = 0.4,
-	Lying = 0.05,
+	Feeding = 0.25,
+	Lying = 0,
 	Shy = 8,
 	Reach = 190,
 	Slope = 26,
-	Variants = { { Share = 0.34 }, { Share = 0.48, Size = 0.86 }, { Share = 0.18 } },
+	Variants = { { Share = 0.34 }, { Share = 0.4, Size = 0.86 }, { Share = 0.26 } },
 	Coat = {
 		Roughness = 0.62,
 		Shag = 0.4,

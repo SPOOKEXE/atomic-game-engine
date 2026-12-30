@@ -1,6 +1,7 @@
 --!strict
 -- Chital, the spotted deer: rufous with rows of white spots all life long, a white bib, and on the bucks tall antlers
--- of three points like a lyre. Large herds, a little larger than the real ones, for the grass here is high.
+-- of three points like a lyre. Large herds. They are half as large again as the real ones, for the grass here stands
+-- 1.3 m high.
 
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
 local Tones = require(script.Parent.Tones)
@@ -11,20 +12,20 @@ local Chital: Kinds.Species = {
 	Name = "Dry Forest Chital",
 	Rig = "Legs",
 	Way = "Herd",
-	PerKm2 = 7,
-	Count = { 9, 20 },
+	PerKm2 = 6,
+	Count = { 11, 22 },
 	Spread = 22,
 	Roam = 85,
 	Length = 1.45,
-	Size = { 1.2, 1.35 },
+	Size = { 1.38, 1.52 },
 	Speed = { 1.1, 3.2, 13 },
 	Stride = { 1.0, 1.95, 4.0 },
 	Lift = 0.09,
 	Feed = { 1.44, -0.35, 0.12 },
 	Lie = 0.44,
 	Stay = 70,
-	Feeding = 0.45,
-	Lying = 0.15,
+	Feeding = 0.32,
+	Lying = 0.08,
 	Shy = 20,
 	Reach = 360,
 	Slope = 28,

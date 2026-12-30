@@ -1,6 +1,6 @@
 --!strict
 -- Grey langurs: long-limbed silver monkeys with black faces and hands, who walk on the ground with their tails arched
--- over their backs. A troop with one or two large males, mothers and young.
+-- over their backs. A troop with one or two large males, mothers and young, larger than the real ones for the high grass.
 
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
 local Fur = require(script.Parent.Parent.PlanetLife.Fur)
