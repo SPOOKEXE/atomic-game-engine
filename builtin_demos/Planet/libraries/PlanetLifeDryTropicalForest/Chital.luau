@@ -32,7 +32,7 @@ local Chital: Kinds.Species = {
 	Variants = { { Share = 0.24, Size = 1.06 }, { Share = 0.54, Size = 0.92 }, { Share = 0.22, Size = 0.6 } },
 	Coat = {
 		Roughness = 0.88,
-		Shag = 0.6,
+		Shag = 1.1,
 		Pattern = "Spots",
 		PatternSize = 0.066,
 		PatternColour = c(0.68, 0.60, 0.47),
@@ -52,7 +52,7 @@ local Chital: Kinds.Species = {
 			end
 			local red = if variant == 1 then c(0.205, 0.092, 0.040) elseif variant == 2 then c(0.265, 0.130, 0.060) else c(0.285, 0.145, 0.070)
 			local dull, white = c(0.120, 0.060, 0.030), c(0.62, 0.55, 0.45)
-			local colour = red:Lerp(dull, uneven(p, 0.17) * 0.42)
+			local colour = red:Lerp(dull, uneven(p, 0.14) * 0.6)
 			if part == "Leg" then
 				-- White within, and paler down to the hoof.
 				colour = colour:Lerp(white, soft(0.05, -0.65, out.X * math.sign(p.X)) * 0.85)
@@ -64,7 +64,7 @@ local Chital: Kinds.Species = {
 				return red:Lerp(white, soft(0.15, -0.35, out.Z))
 			end
 			-- A dark line down the whole back, a white belly with an uneven edge.
-			colour = colour:Lerp(c(0.055, 0.028, 0.016), soft(0.86, 0.97, out.Y) * soft(-0.52, -0.40, p.Z) * 0.85)
+			colour = colour:Lerp(c(0.055, 0.028, 0.016), soft(0.72, 0.95, out.Y) * soft(-0.52, -0.40, p.Z) * 0.85)
 			local ragged = math.noise(p.Z * 9, p.X * 6, 2.7) * 0.2
 			colour = colour:Lerp(white, soft(-0.55, -0.82, out.Y + ragged) * soft(-0.30, -0.12, p.Z))
 			colour = colour:Lerp(white, soft(0.30, 0.75, out.Z) * soft(0.52, 0.58, p.Z) * soft(0.86, 0.80, p.Y) * 0.8)
@@ -76,7 +76,7 @@ local Chital: Kinds.Species = {
 				colour = colour:Lerp(white, soft(0.050, 0.030, far(p, 0.046, 1.262, -0.672)) * 0.4)
 				colour = colour:Lerp(white, soft(-0.805, -0.825, p.Z) * soft(0.3, -0.2, out.Y) * 0.9)
 				colour = colour:Lerp(c(0.05, 0.026, 0.017), soft(-0.770, -0.795, p.Z) * soft(-0.828, -0.808, p.Z) * 0.75)
-				colour = colour:Lerp(black, soft(-0.848, -0.858, p.Z) * soft(-0.6, -0.1, out.Y))
+				colour = colour:Lerp(black, soft(-0.848, -0.858, p.Z) * soft(-0.95, -0.7, out.Y))
 			else
 				colour = colour:Lerp(white, soft(-0.25, -0.8, out.Z) * soft(0.92, 1.05, p.Y) * soft(-0.34, -0.42, p.Z) * 0.75)
 			end
@@ -92,9 +92,9 @@ local Chital: Kinds.Species = {
 		body.Spine({
 			Rows = {
 				{ -0.872 + short, 1.150, 0.012, 0.012, 0.012 },
-				{ -0.858 + short, 1.155, 0.031, 0.028, 0.032 },
-				{ -0.785 + short * 0.7, 1.190, 0.034, 0.035, 0.044 },
-				{ -0.700, 1.235, 0.044, 0.044, 0.058 },
+				{ -0.858 + short, 1.153, 0.034, 0.031, 0.037 },
+				{ -0.785 + short * 0.7, 1.190, 0.037, 0.036, 0.050 },
+				{ -0.700, 1.235, 0.046, 0.044, 0.066 },
 				{ -0.620, 1.262, 0.053, 0.048, 0.070 },
 				{ -0.555, 1.240, 0.048, 0.052, 0.070 },
 				{ -0.495, 1.155, 0.046 * neck, 0.057 * neck, 0.066 * neck },

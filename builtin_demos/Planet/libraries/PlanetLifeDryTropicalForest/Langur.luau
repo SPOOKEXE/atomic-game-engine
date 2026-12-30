@@ -34,14 +34,14 @@ local Langur: Kinds.Species = {
 		Roughness = 0.95,
 		Shag = 1.6,
 		Paint = function(p: Vector3, out: Vector3, part: string, variant: number): Color3
-			local black = c(0.017, 0.014, 0.014)
+			local black = c(0.026, 0.021, 0.021)
 			if part == "Eye" then
-				return c(0.085, 0.042, 0.012)
+				return c(0.150, 0.070, 0.018)
 			elseif part == "Ear" then
 				return black
 			end
-			local grey = if variant == 3 then c(0.30, 0.255, 0.20) else c(0.36, 0.325, 0.275)
-			local dull, pale = c(0.175, 0.150, 0.125), c(0.66, 0.61, 0.53)
+			local grey = if variant == 3 then c(0.200, 0.165, 0.125) else c(0.240, 0.208, 0.168)
+			local dull, pale = c(0.105, 0.088, 0.070), c(0.50, 0.45, 0.37)
 			local colour = grey:Lerp(dull, uneven(p, 0.12) * 0.5)
 			if part == "Lock" then
 				colour = times(colour, 0.80 + 0.55 * uneven(p * 7, 0.3))
@@ -59,7 +59,7 @@ local Langur: Kinds.Species = {
 				-- The crown, the cheeks and the beard are white round a black face.
 				colour = colour:Lerp(pale, soft(-0.18, -0.27, p.Z) * 0.85)
 				if part ~= "Lock" and part ~= "Root" then
-					local face = soft(0.062, 0.050, far(p, 0, 0.590, -0.372))
+					local face = soft(0.056, 0.046, far(p, 0, 0.586, -0.354))
 					colour = colour:Lerp(black, face)
 				end
 			end
@@ -71,10 +71,10 @@ local Langur: Kinds.Species = {
 		-- The young have large heads on thin bodies.
 		local head, slim = if young then 1.16 else 1, if young then 0.88 elseif variant == 1 then 1.08 else 1
 		local rows = {
-			{ -0.392, 0.556, 0.012 * head, 0.010 * head, 0.010 * head },
-			{ -0.385, 0.559, 0.027 * head, 0.022 * head, 0.023 * head },
-			{ -0.360, 0.575, 0.034 * head, 0.034 * head, 0.036 * head },
-			{ -0.322, 0.598, 0.050 * head, 0.050 * head, 0.055 * head },
+			{ -0.364, 0.560, 0.012 * head, 0.010 * head, 0.010 * head },
+			{ -0.358, 0.564, 0.029 * head, 0.026 * head, 0.025 * head },
+			{ -0.339, 0.582, 0.040 * head, 0.042 * head, 0.041 * head },
+			{ -0.310, 0.600, 0.053 * head, 0.052 * head, 0.057 * head },
 			{ -0.270, 0.608, 0.056 * head, 0.056 * head, 0.058 * head },
 			{ -0.222, 0.592, 0.045 * head, 0.047 * head, 0.053 * head },
 			{ -0.175, 0.550, 0.042 * slim, 0.047 * slim, 0.052 * slim },
@@ -118,10 +118,10 @@ local Langur: Kinds.Species = {
 			{ -0.045, 0.805, 0.004, 0.004, 0.004 },
 		} })
 		body.Ears({ Foot = Vector3.new(0.050 * head, 0.606, -0.285), Tip = Vector3.new(0.082 * head, 0.640, -0.275), Wide = 0.018 })
-		body.Eyes({ At = Vector3.new(0.0185 * head, 0.606 + 0.004 * (head - 1), -0.3555), Radius = 0.0068 })
+		body.Eyes({ At = Vector3.new(0.0200 * head, 0.605 + 0.030 * (head - 1), -0.3475), Radius = 0.0085 })
 		-- The ruff that stands off round the face, and long hair on shoulders and flanks.
-		Fur.Cover(body, rows, { Many = { 110, 40, 0 }, From = 3.9, To = 6.4, Low = -1, High = 1, Long = 0.050, Wide = 0.020, Lift = 0.020, Fall = 0.1, Seed = 11 })
-		Fur.Cover(body, rows, { Many = { 420, 60, 0 }, From = 6.4, To = 12.6, Low = -0.95, High = 1, Long = 0.072, Wide = 0.020, Lift = 0.006, Out = 0.003, Fall = 0.45, Seed = 23 })
+		Fur.Cover(body, rows, { Many = { 110, 40, 0 }, From = 3.9, To = 6.4, Low = -1, High = 1, Long = 0.036, Wide = 0.013, Lift = 0.015, Fall = 0.1, Seed = 11 })
+		Fur.Cover(body, rows, { Many = { 420, 60, 0 }, From = 6.4, To = 11.8, Low = -0.75, High = 1, Long = 0.055, Wide = 0.012, Lift = 0.003, Out = 0.002, Fall = 0.45, Seed = 23 })
 	end,
 }
 

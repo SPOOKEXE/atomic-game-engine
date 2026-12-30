@@ -32,7 +32,6 @@ local function raise(body: any, level: number)
 				local reach = if ring == #rings and ray % 2 == 1 then out * 0.93 else out
 				local at = fan(turn, reach)
 				local normal = (Vector3.new(-math.sin(turn) * 0.25, 0.10, -1)).Unit * (if front then 1 else -1)
-				-- The painter reads the ray from the sideways part of the way out.
 				line[ring] = body.Point(at, normal, name)
 			end
 			grid[ray] = line
@@ -41,11 +40,11 @@ local function raise(body: any, level: number)
 			for ring = 1, #rings - 1 do
 				local a, b, d, e = grid[ray][ring], grid[ray + 1][ring], grid[ray][ring + 1], grid[ray + 1][ring + 1]
 				if front then
-					body.Triangle(a, b, d)
-					body.Triangle(b, e, d)
-				else
 					body.Triangle(a, d, b)
 					body.Triangle(b, d, e)
+				else
+					body.Triangle(a, b, d)
+					body.Triangle(b, e, d)
 				end
 			end
 		end
@@ -70,7 +69,7 @@ local function raise(body: any, level: number)
 					corners[corner] = body.Point(at, -Vector3.zAxis, if size == 1 then "Ring" else "Heart")
 				end
 				for corner = 1, 4 do
-					body.Triangle(corners[0], corners[corner + 1], corners[corner])
+					body.Triangle(corners[0], corners[corner], corners[corner + 1])
 				end
 			end
 		end
@@ -131,7 +130,7 @@ local Peafowl: Kinds.Species = {
 				colour = colour:Lerp(c(0.070, 0.205, 0.055), soft(0.86, 1, r))
 				return times(colour, 1 + 0.6 * ray)
 			elseif part == "FanBack" then
-				return c(0.20, 0.155, 0.105):Lerp(c(0.075, 0.060, 0.042), soft(0.35, 0.9, (p - FAN).Magnitude / REACH))
+				return c(0.32, 0.25, 0.17):Lerp(c(0.150, 0.118, 0.082), soft(0.35, 0.9, (p - FAN).Magnitude / REACH))
 			elseif part == "Leg" then
 				return (if hen then c(0.24, 0.18, 0.12) else c(0.33, 0.235, 0.135)):Lerp(c(0.12, 0.10, 0.085), soft(0.30, 0.25, p.Y))
 			end
@@ -148,7 +147,7 @@ local Peafowl: Kinds.Species = {
 			elseif part == "Tail" then
 				return c(0.120, 0.086, 0.058):Lerp(c(0.055, 0.042, 0.032), mottled)
 			elseif part == "Train" then
-				local colour = c(0.040, 0.165, 0.050):Lerp(c(0.115, 0.120, 0.030), soft(0.45, 0.95, p.Z) * 0.8)
+				local colour = c(0.028, 0.105, 0.034):Lerp(c(0.095, 0.095, 0.026), soft(0.45, 0.95, p.Z) * 0.8)
 				colour = times(colour, 0.72 + 0.6 * uneven(Vector3.new(p.X * 6, p.Y, p.Z * 0.6), 0.12))
 				return colour:Lerp(c(0.10, 0.08, 0.05), soft(0, -0.6, out.Y) * 0.8)
 			end
@@ -162,10 +161,10 @@ local Peafowl: Kinds.Species = {
 				return colour:Lerp(white, math.max(face * soft(0.952, 0.940, p.Y) * 0.7, bars))
 			end
 			-- Blue down to the breast, green scales on the back, black below.
-			local blue = c(0.006, 0.050, 0.360):Lerp(c(0.006, 0.150, 0.330), uneven(p, 0.10) * 0.8)
-			local colour = blue:Lerp(c(0.018, 0.150, 0.090), soft(0.62, 0.52, p.Y) * soft(0.1, -0.3, out.Y) * 0.8)
-			colour = colour:Lerp(c(0.075, 0.200, 0.045), soft(-0.13, -0.05, p.Z) * soft(0, 0.5, out.Y))
-			colour = colour:Lerp(black, soft(0, 0.12, p.Z) * soft(0.1, -0.4, out.Y) * 0.85)
+			local blue = c(0.006, 0.028, 0.220):Lerp(c(0.005, 0.085, 0.210), uneven(p, 0.10) * 0.8)
+			local colour = blue:Lerp(c(0.012, 0.090, 0.060), soft(0.62, 0.52, p.Y) * soft(0.1, -0.3, out.Y) * 0.8)
+			colour = colour:Lerp(c(0.055, 0.130, 0.032), soft(-0.13, -0.05, p.Z) * soft(0, 0.5, out.Y))
+			colour = colour:Lerp(c(0.016, 0.030, 0.022), soft(-0.08, 0.06, p.Z) * soft(0.35, -0.05, out.Y) * 0.9)
 			return colour:Lerp(white, bars)
 		end,
 	},
@@ -205,14 +204,14 @@ local Peafowl: Kinds.Species = {
 			-- A crest of single shafts with a small vane at the end of each.
 			for index = -2, 2 do
 				local foot = Vector3.new(0, 0.966, -0.245)
-				local way = Vector3.new(0, math.cos(index * 0.30 + 0.25), math.sin(index * 0.30 + 0.25))
+				local way = Vector3.new(0, math.cos(index * 0.36 + 0.25), math.sin(index * 0.36 + 0.25))
 				local across = Vector3.new(0, -way.Z, way.Y)
-				local long = 0.085 - 0.004 * math.abs(index)
+				local long = 0.092 - 0.004 * math.abs(index)
 				for side = -1, 1, 2 do
 					local out = Vector3.xAxis * side
 					local a = body.Point(foot, out, "Crest")
-					local b = body.Point(foot + way * long * 0.80 + across * 0.013, out, "Crest")
-					local d = body.Point(foot + way * long * 0.80 - across * 0.013, out, "Crest")
+					local b = body.Point(foot + way * long * 0.80 + across * 0.0095, out, "Crest")
+					local d = body.Point(foot + way * long * 0.80 - across * 0.0095, out, "Crest")
 					local tip = body.Point(foot + way * long, out, "Crest")
 					if side > 0 then
 						body.Triangle(a, b, d)

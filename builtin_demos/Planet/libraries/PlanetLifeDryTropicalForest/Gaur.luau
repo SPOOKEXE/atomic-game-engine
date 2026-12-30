@@ -43,8 +43,8 @@ local Gaur: Kinds.Species = {
 				return pale:Lerp(c(0.02, 0.017, 0.014), soft(1.76, 1.83, p.Y))
 			end
 			local calf = variant == 3
-			local coat = if variant == 1 then c(0.015, 0.012, 0.010) elseif calf then c(0.225, 0.125, 0.062) else c(0.036, 0.022, 0.015)
-			local brown = if variant == 1 then c(0.042, 0.026, 0.017) elseif calf then c(0.29, 0.175, 0.095) else c(0.085, 0.048, 0.027)
+			local coat = if variant == 1 then c(0.023, 0.018, 0.015) elseif calf then c(0.225, 0.125, 0.062) else c(0.052, 0.031, 0.021)
+			local brown = if variant == 1 then c(0.062, 0.038, 0.024) elseif calf then c(0.29, 0.175, 0.095) else c(0.115, 0.066, 0.037)
 			local colour = coat:Lerp(brown, uneven(p, 0.34) * 0.55)
 			-- Lighter where the sun has bleached the ridge, dark along flank and shoulder.
 			colour = colour:Lerp(brown, soft(0.55, 0.95, out.Y) * soft(-0.8, -0.4, p.Z) * 0.6)
@@ -52,7 +52,7 @@ local Gaur: Kinds.Species = {
 				-- The stockings end above knee and hock with an uneven edge, buff at the top and white below.
 				local edge = p.Y + 0.05 * math.noise(p.X * 14, p.Y * 5, p.Z * 14)
 				local top = if p.Z < 0 then 0.60 else 0.68
-				local white = c(0.55, 0.47, 0.34):Lerp(c(0.40, 0.29, 0.17), soft(0.30, 0.62, p.Y))
+				local white = c(0.43, 0.36, 0.25):Lerp(c(0.33, 0.235, 0.135), soft(0.30, 0.62, p.Y))
 				colour = colour:Lerp(if calf then c(0.40, 0.29, 0.18) else white, soft(top, top - 0.07, edge) * (0.80 + 0.2 * uneven(p, 0.1)))
 				-- Buff runs up the inner side.
 				colour = colour:Lerp(c(0.22, 0.135, 0.072), soft(0, -0.7, out.X * math.sign(p.X)) * soft(1.1, 0.7, p.Y) * 0.6)
@@ -64,11 +64,11 @@ local Gaur: Kinds.Species = {
 			end
 			if p.Z < -1.12 and part ~= "Dewlap" then
 				-- An ash-grey brow and poll, a dark face, and a pale ring round the muzzle.
-				colour = colour:Lerp(if calf then brown else c(0.27, 0.235, 0.18), soft(0.15, 0.65, out.Y) * soft(1.34, 1.46, p.Y) * 0.85)
+				colour = colour:Lerp(if calf then brown else c(0.175, 0.145, 0.105), soft(0.15, 0.65, out.Y) * soft(1.34, 1.46, p.Y) * 0.85)
 				colour = colour:Lerp(coat, soft(0.09, 0.05, far(p, 0.130, 1.395, -1.435)) * 0.7)
 				local along = p.Z + 0.35 * (p.Y - 1.15)
 				colour = colour:Lerp(c(0.42, 0.35, 0.26), soft(-1.60, -1.66, along) * 0.85)
-				colour = colour:Lerp(c(0.030, 0.023, 0.021), soft(-1.705, -1.735, along) * soft(-0.75, -0.35, out.Y))
+				colour = colour:Lerp(c(0.030, 0.023, 0.021), soft(-1.705, -1.735, along) * soft(-0.98, -0.85, out.Y))
 			else
 				-- Buff between the hind legs and low on the belly.
 				colour = colour:Lerp(c(0.16, 0.095, 0.050), soft(-0.7, -0.95, out.Y) * soft(0.0, 0.5, p.Z) * 0.7)
@@ -108,9 +108,9 @@ local Gaur: Kinds.Species = {
 			Sides = ({ 12, 8, 5 })[level],
 		})
 		body.Legs({ Front = true, Knee = 5, Ankle = 7, Rows = {
-			{ 1.340, -0.500, 0.070, 0.180, 0.180, 0.150 },
-			{ 1.090, -0.545, 0.112, 0.235, 0.230, 0.198 },
-			{ 0.850, -0.605, 0.104, 0.165, 0.168, 0.208 },
+			{ 1.360, -0.490, 0.050, 0.120, 0.120, 0.150 },
+			{ 1.090, -0.545, 0.092, 0.240, 0.235, 0.184 },
+			{ 0.850, -0.605, 0.094, 0.168, 0.170, 0.196 },
 			{ 0.680, -0.645, 0.080, 0.095, 0.102, 0.218 },
 			{ 0.510, -0.675, 0.064, 0.072, 0.064, 0.210 },
 			{ 0.340, -0.655, 0.043, 0.045, 0.051, 0.204 },
@@ -119,9 +119,9 @@ local Gaur: Kinds.Species = {
 			{ 0.000, -0.702, 0.066, 0.094, 0.066, 0.200 },
 		} })
 		body.Legs({ Front = false, Knee = 5, Ankle = 7, Rows = {
-			{ 1.360, 0.680, 0.080, 0.220, 0.180, 0.140 },
-			{ 1.120, 0.640, 0.124, 0.295, 0.265, 0.182 },
-			{ 0.890, 0.600, 0.118, 0.228, 0.228, 0.206 },
+			{ 1.380, 0.690, 0.056, 0.140, 0.120, 0.140 },
+			{ 1.120, 0.640, 0.106, 0.300, 0.268, 0.172 },
+			{ 0.890, 0.600, 0.108, 0.230, 0.230, 0.196 },
 			{ 0.720, 0.640, 0.088, 0.130, 0.130, 0.214 },
 			{ 0.560, 0.745, 0.056, 0.070, 0.074, 0.206 },
 			{ 0.350, 0.728, 0.042, 0.045, 0.052, 0.200 },
@@ -141,8 +141,8 @@ local Gaur: Kinds.Species = {
 		if level < 3 and not calf then
 			-- A fold of skin that hangs from the chin to the chest.
 			body.Blade({ Part = "Dewlap", Thick = 0.030, Rows = {
-				{ -1.340, 1.255, 1.245, -1.330 },
-				{ -1.180, 1.260, 1.155, -1.170 },
+				{ -1.250, 1.310, 1.270, -1.250 },
+				{ -1.150, 1.270, 1.130, -1.140 },
 				{ -0.990, 1.130, 1.010, -0.985 },
 				{ -0.800, 0.980, 0.860, -0.800 },
 				{ -0.600, 0.850, 0.790, -0.610 },
