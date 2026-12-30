@@ -129,15 +129,16 @@ local RECIPES: { [string]: Recipe } = {
 		Placement = { Abundance = 1.7, Spacing = 0.7, PatchSize = 8, PatchStrength = 0.85, Shade = 0.3, SlopeAlign = 0.5, GroundTint = 0.1, Collision = 0 },
 		Wind = { Flexibility = 0.7 },
 	},
-	-- The grass of the open slopes, to the knee, in clumps that lie over.
+	-- The grass of the open slopes, to the knee, in clumps that lie over. They stand with the slope: upright ones
+	-- would sink into a steep hill on their upper side, and only the tips of their blades would look out.
 	["Lush Grass"] = {
 		Form = "Grass",
 		Stratum = "Ground",
 		Size = { Height = 0.5, Spread = 0.5, SizeVariation = 0.45 },
 		Blades = { BladeCount = 46, BladeWidth = 0.0125, BladeBend = 0.85 },
 		Leaves = { LeafColor = "#30421f", LeafAccent = "#4f5d2f", AutumnColor = "#8f8648", Translucency = 0.45, Evergreen = 0.6 },
-		Niche = { Temperature = WARMTH, Moisture = { 0.1, 0.25, 1, 1 }, Fertility = { 0, 0.1, 1, 1 }, Slope = { 0, 0, 42, 56 }, Light = { 0.25, 0.55, 1, 1 } },
-		Placement = { Abundance = 7, Spacing = 0.12, PatchSize = 3, PatchStrength = 0.22, Shade = 0, SlopeAlign = 0.35, GroundTint = 0.35, Collision = 0 },
+		Niche = { Temperature = WARMTH, Moisture = { 0.1, 0.25, 1, 1 }, Fertility = { 0, 0.1, 1, 1 }, Slope = { 0, 0, 34, 45 }, Light = { 0.25, 0.55, 1, 1 } },
+		Placement = { Abundance = 7, Spacing = 0.12, PatchSize = 3, PatchStrength = 0.22, Shade = 0, SlopeAlign = 0.8, GroundTint = 0.35, Collision = 0 },
 		Wind = { Flexibility = 1 },
 	},
 	-- Shorter and wider between it, and thin into the wood's edge.
@@ -147,8 +148,8 @@ local RECIPES: { [string]: Recipe } = {
 		Size = { Height = 0.26, Spread = 0.46, SizeVariation = 0.35 },
 		Blades = { BladeCount = 48, BladeWidth = 0.0135, BladeBend = 0.95 },
 		Leaves = { LeafColor = "#2b3c1f", LeafAccent = "#45542b", AutumnColor = "#847c44", Translucency = 0.45, Evergreen = 0.6 },
-		Niche = { Temperature = WARMTH, Moisture = { 0.1, 0.25, 1, 1 }, Fertility = { 0, 0, 1, 1 }, Slope = { 0, 0, 42, 56 }, Light = { 0.12, 0.34, 1, 1 } },
-		Placement = { Abundance = 5, Spacing = 0.12, PatchSize = 2, PatchStrength = 0.2, Shade = 0, SlopeAlign = 0.35, GroundTint = 0.35, Collision = 0 },
+		Niche = { Temperature = WARMTH, Moisture = { 0.1, 0.25, 1, 1 }, Fertility = { 0, 0, 1, 1 }, Slope = { 0, 0, 34, 45 }, Light = { 0.12, 0.34, 1, 1 } },
+		Placement = { Abundance = 5, Spacing = 0.12, PatchSize = 2, PatchStrength = 0.2, Shade = 0, SlopeAlign = 0.8, GroundTint = 0.35, Collision = 0 },
 		Wind = { Flexibility = 1 },
 	},
 	-- Broad leaves close to the ground: what a wood floor has where a little sun gets in.
@@ -168,7 +169,7 @@ local RECIPES: { [string]: Recipe } = {
 		Form = "Litter",
 		Stratum = "Ground",
 		Size = { Height = 0.045, Spread = 0.8, SizeVariation = 0.35 },
-		Blades = { BladeCount = 42, BladeWidth = 0.1 },
+		Blades = { BladeCount = 72, BladeWidth = 0.068 },
 		Leaves = { LeafColor = "#41352a", LeafAccent = "#73634b", AutumnColor = "#6a452c", Evergreen = 1, Translucency = 0.1 },
 		Niche = { Temperature = WARMTH, Moisture = { 0, 0, 1, 1 }, Fertility = { 0, 0, 1, 1 }, Slope = { 0, 0, 34, 44 }, Light = { 0, 0, 0.3, 0.6 } },
 		Placement = { Abundance = 7, Spacing = 0.16, PatchSize = 3, PatchStrength = 0.3, SlopeAlign = 1, Sink = 0, Collision = 0 },

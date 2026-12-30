@@ -166,7 +166,10 @@ void main() {
 	float foam = textureLod(before, from, 0.0).r;
 	float crest = onLand > 0.0 ? StandsOut(place, over.Ground) * onLand : 0.0;
 	foam *= exp(-seconds / (mix(FOAM_LASTS, WASH_LASTS, isWet ? onLand : 1.0) * mix(1.0, CREST_LASTS, crest)));
-	float fresh = isWet ? max(WaterBreakerFoam(over), beaten.z) * (1.0 - 0.7 * crest) : 0.0;
+	// A crest breaks at some places before others, so what it leaves has no straight ends.
+	float patchy = RippleNoise(place * vec2(0.13) + 7.0, 0x50415443u).x * 0.65 + RippleNoise(place * 0.41, 0x48455321u).x * 0.35;
+	float spills = WaterBreakerFoam(over) * mix(1.0, smoothstep(0.3, 0.62, patchy), smoothstep(0.5, 1.6, -over.Ground));
+	float fresh = isWet ? max(spills, beaten.z) * (1.0 - 0.7 * crest) : 0.0;
 	vec2 drifted = DriftAt(from, size, seconds) + drift * seconds;
 	// New foam starts a pattern of its own.
 	drifted *= exp(-seconds / DRIFT_LASTS) * (1.0 - clamp(fresh - foam, 0.0, 1.0));

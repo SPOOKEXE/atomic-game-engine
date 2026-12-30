@@ -61,6 +61,9 @@ TerrainWorkCover TerrainWorksAt(vec2 at, vec2 atX, vec2 atY, uint head, vec2 noi
 	float rough = TerrainNoise(noise, 1.0, wide) * 0.45 + TerrainNoise(noise, 4.0, wide) * 0.55 - 0.5;
 	// The road whose pieces are being gone through: the nearest of them so far.
 	uint kind = ~0u;
+	// Rain washes a dirt road out and grass or sand comes back over it, at some places more than at others.
+	float kept = TerrainNoise(noise, 16.0, wide) * 0.6 + TerrainNoise(noise, 4.0, wide) * 0.4;
+	kept = smoothstep(0.2, 0.62, kept);
 	float away = 1e9, half_ = 1.0;
 	vec2 out_ = vec2(1.0, 0.0);
 	for (; entry <= end; ++entry) {
@@ -74,9 +77,10 @@ TerrainWorkCover TerrainWorksAt(vec2 at, vec2 atX, vec2 atY, uint head, vec2 noi
 		if (now != kind) {
 			if (kind != ~0u) {
 				float width = max(abs(dot(out_, atX)) + abs(dot(out_, atY)), 1e-3);
+				float wear = float(kind >> 8 & 255u) / 255.0;
 				TerrainWorkPut(
 					cover, kind & 255u,
-					TerrainWorkShare(away, half_, float(kind >> 8 & 255u) / 255.0, rough, width, true)
+					TerrainWorkShare(away, half_, wear, rough, width, true) * mix(1.0, mix(0.35, 0.95, kept), min(1.4 * wear, 1.0))
 				);
 			}
 			kind = now;

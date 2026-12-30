@@ -173,6 +173,17 @@ FoliageLeaflet FoliageFineSprayAt(vec2 uv, float spray) {
 	return found;
 }
 
+// How thick the leaves of a bough stand at a place on it, 0 to 1: a few tufts with gaps between them,
+// two and a half across and four along. A bough of even leaves is a kite, and from over a wood each
+// of those looked like one leaf as long as a man.
+float FoliageTufts(vec2 uv, float spray) {
+	vec2 at = clamp(uv, 0.0, 1.0) * vec2(2.4, 4.0), cell = floor(at), part = at - cell;
+	part = part * part * (3.0 - 2.0 * part);
+	vec2 low = FoliageLeafDraws(cell.y, 5.0 + cell.x, spray), high = FoliageLeafDraws(cell.y + 1.0, 5.0 + cell.x, spray);
+	vec2 nextLow = FoliageLeafDraws(cell.y, 6.0 + cell.x, spray), nextHigh = FoliageLeafDraws(cell.y + 1.0, 6.0 + cell.x, spray);
+	return mix(mix(low.x, nextLow.x, part.x), mix(high.x, nextHigh.x, part.x), part.y);
+}
+
 // Four corners as wide as a man is tall: a whole bough of leaves, in no order. The leaves get larger with the
 // distance, by steps that go over into each other, so that each stays wide enough to be drawn and a crown keeps its
 // ragged outline. Where even the largest are too small for the pixels all of it is one round leaf.
@@ -185,9 +196,9 @@ FoliageLeaflet FoliageBoughAt(vec2 uv, float spray) {
 	float room = uv.y < FOLIAGE_SPRAY_WIDEST ? uv.y / FOLIAGE_SPRAY_WIDEST : (1.0 - uv.y) / (1.0 - FOLIAGE_SPRAY_WIDEST);
 	float edge = max(abs(uv.x - 0.5) * 2.0 / max(room, 1e-3), abs(uv.y - 0.47) * 1.55);
 	vec2 whose = FoliageLeafDraws(0.0, 0.0, spray);
-	// Leaves to a pixel, and how many halvings bring them back to nearly two pixels each.
+	// Leaves to a pixel, and how many halvings bring them back to a pixel and a half each.
 	float pixel = max(wide.x * 0.62, wide.y) * FOLIAGE_BOUGH_LEAVES;
-	float halved = clamp(log2(max(pixel * 1.7, 1e-3)), 0.0, 3.0), whole = floor(halved);
+	float halved = clamp(log2(max(pixel * 1.4, 1e-3)), 0.0, 3.0), whole = floor(halved);
 	float draw = fract(whose.x + dot(floor(gl_FragCoord.xy), vec2(0.7548777, 0.5698403)));
 	float count = FOLIAGE_BOUGH_LEAVES * exp2(-(whole + (draw < halved - whole ? 1.0 : 0.0)));
 	FoliageLeaflet found;
@@ -196,14 +207,15 @@ FoliageLeaflet FoliageBoughAt(vec2 uv, float spray) {
 	found.Uv = vec2(0.675, 0.55);
 	found.Own = whose;
 	found.Apart = 1.0 - smoothstep(0.3, 0.8, pixel / 8.0);
+	float bare = (1.0 - FoliageTufts(uv, spray)) * 1.1 + edge * edge * 0.25;
 	// Two sheets of leaves over each other, the upper one last.
 	for (int sheet = 0; sheet < 2; ++sheet) {
 		vec2 at = vec2(uv.x * 0.62, uv.y) * count + vec2(0.37, 0.61) * float(sheet);
 		vec2 cell = floor(at);
 		vec2 own = FoliageLeafDraws(cell.x + 40.0 * cell.y, float(sheet), spray);
 		vec2 turn = FoliageLeafDraws(cell.x + 40.0 * cell.y, float(sheet) + 2.0, spray);
-		// The outer leaves are fewer, and gaps go through the bough.
-		if (own.x + edge * edge * 0.7 > 0.82) continue;
+		// The outer leaves are fewer, and so are those between the tufts.
+		if (own.x * 0.5 + bare > 0.95) continue;
 		float angle = (turn.x - 0.5) * 2.6;
 		vec2 way = vec2(sin(angle), cos(angle)), off = at - cell - 0.5 - (turn.yx - 0.5) * 0.24;
 		vec2 leaf = vec2(dot(off, vec2(way.y, -way.x)), dot(off, way));
@@ -213,10 +225,11 @@ FoliageLeaflet FoliageBoughAt(vec2 uv, float spray) {
 		if (abs(leaf.x) >= half_) continue;
 		found.Covered = true;
 		found.Uv = vec2(0.5 + 0.5 * leaf.x / half_, 0.5 + 0.5 * along);
-		found.Own = own.yx;
+		// The upper sheet has the light, and the lower one lies in its shade.
+		found.Own = vec2(sheet == 0 ? 0.45 * own.y : 0.3 + 0.7 * own.y, turn.x);
 	}
 	// The mean of it, for pixels that see no leaf by itself.
-	found.Covered = found.Apart > 0.5 ? found.Covered : edge < 0.58;
+	found.Covered = found.Apart > 0.5 ? found.Covered : bare < 0.68;
 	return found;
 }
 
