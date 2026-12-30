@@ -545,6 +545,9 @@ RunService.Heartbeat:Connect(function(delta: number)
 	adapt(1 - math.exp(-delta * 1.5))
 end)
 
+-- Where the bird is that the eye flies along with.
+local aloftAt: Vector3? = nil
+
 -- Looks at the nearest animal of a kind, or of a biome, from so many metres off, where nothing stands between.
 local function showAnimal(name: string, metres: number): boolean
 	if life == nil then
@@ -593,6 +596,15 @@ local function showAnimal(name: string, metres: number): boolean
 		end
 		return false
 	end
+	-- A place over the ground and over the water.
+	local function clear(at: Vector3): Vector3
+		local foot = ground:FindGround(at + up * 200, up * -500)
+		if foot == nil then
+			return at
+		end
+		local water = workspace:GetWaterAt(foot + up * 0.05)
+		return at + up * math.max((foot - at):Dot(up) + (if water ~= nil then water.Depth else 0) + 1.6, 0)
+	end
 	local best, spot = -math.huge, eye
 	local side = ahead:Cross(up).Unit
 	for step = 0, 23 do
@@ -602,7 +614,7 @@ local function showAnimal(name: string, metres: number): boolean
 		local foot = ground:FindGround(from + up * 40, up * -140)
 		if wet or aloft or foot ~= nil and workspace:GetWaterAt(foot + up * 0.05) == nil then
 			-- Under water level with it, and never in the bed.
-			local at = if aloft then from - up * metres * 0.35 elseif not wet then (foot :: Vector3) + up * low elseif foot ~= nil then from + up * math.max((foot - from):Dot(up) + 0.5, 0.1) else from
+			local at = if aloft then clear(from - up * metres * 0.35) elseif not wet then (foot :: Vector3) + up * low elseif foot ~= nil then from + up * math.max((foot - from):Dot(up) + 0.5, 0.1) else from
 			-- Open ground between, the sun behind the eye, and a side view rather than a tail.
 			local worth = way:Dot(PlanetFlight.Sunward) * 1.2 + math.abs(math.cos(turn)) * 0.6 + math.sin(turn) * 0.3
 			local line = aim - at
@@ -624,10 +636,27 @@ local function showAnimal(name: string, metres: number): boolean
 			end
 		end
 	end
+	aloftAt = if aloft then place else nil
 	mode, speed = `{kind.Name} from {metres} m`, 0
 	camera.CFrame = CFrame.lookAt(spot, aim, up)
 	print(`Planet: {kind.Name}, {metres} m off, {life.Count} animals in {life.Groups} groups`)
 	return true
+end
+
+-- Waits, and flies along with a bird that is in the air meanwhile.
+local function stayWith(name: string, wait: number)
+	local waited = 0
+	while waited < wait do
+		waited += task.wait()
+		local before = aloftAt
+		if before ~= nil and life ~= nil then
+			local now = life:Nearest(before, name)
+			if now ~= nil then
+				camera.CFrame += now - before
+				aloftAt = now
+			end
+		end
+	end
 end
 
 -- What `Animal` and `From` ask for at the place that `View` names. The last line tells who takes the pictures in which
@@ -651,9 +680,9 @@ local function showAnimals(biome: string)
 		end
 		task.wait(1)
 		showAnimal(name, far)
-		task.wait(1)
+		stayWith(name, 1)
 		print(`Planet: still at {math.floor(lifeRuns * 60 + 0.5)}`)
-		task.wait(0.75)
+		stayWith(name, 0.75)
 	end
 	print("Planet: that was all")
 end
