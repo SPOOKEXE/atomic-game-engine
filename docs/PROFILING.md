@@ -360,6 +360,7 @@ ENGINE_DELTA_ROWS("render.terrain.chunks", chunks.size(), chunks.size());
 - The name is a literal in small letters, module first, with dots. It names a place in the code and never an instance.
 - Use `ENGINE_DELTA` where there are no rows. Never give one count twice to be rid of a verdict.
   `just source-check` refuses that, and a wrong name (`delta-name`).
+  Where the list holds only new rows to begin with, say so above the mark: `// arch-waiver delta-name: reason`.
 - Off, a mark costs one relaxed load and does not work out its arguments. Pass numbers the code has already. Where the
   count costs time, ask `DeltaProfile::IsEnabled` first.
 - The counts are for reports. Nothing in the engine may decide by them.
