@@ -1,8 +1,9 @@
 --!native
 --!strict
 --!optimize 2
--- Schools of small fish near the eye. A school is one part with all its fish in its mesh, and the shader swims them, so a
--- school costs a script no more than telling it where the eye is. Who swims in a cell follows from the water there.
+-- Schools of small fish near the eye. A school is one point of an `InstanceGroup` with all its fish in its mesh, and the
+-- shader swims them, so a school costs a script nothing once it is there. A part for each would be drawn cluster by cluster,
+-- in hundreds of draws. Who swims in a cell follows from the water there.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -11,6 +12,7 @@ local ReefForms = script.Parent.Parent.ReefForms
 local Mesh = require(Kit.Mesh)
 local Schools = require(ReefForms.Schools)
 local Swim = require(ReefForms.Swim)
+local Beds = require(script.Parent.Beds)
 local Fish = require(script.Parent.Fish)
 local Grid = require(script.Parent.Grid)
 local Where = require(script.Parent.Where)
@@ -98,8 +100,6 @@ local DARK: { Kind } = {
 
 -- --- one school ----------------------------------------------------------------
 
-type Made = { Part: MeshPart, Reach: number }
-
 -- Metres from the middle of a school to its side as it swims in a row, and to its highest and lowest fish.
 local function Room(kind: Kind): (number, number)
 	local slim = math.clamp(kind.Count ^ (1 / 3) * kind.Size[2] * 0.75, 0.25, kind.Wide * 0.6)
@@ -109,7 +109,7 @@ local function Room(kind: Kind): (number, number)
 end
 
 -- All schools of a kind are the same fish, at another second of their way.
-local function Make(kind: Kind, look: Material, rest: () -> ()): Made
+local function Make(kind: Kind, look: Material, rest: () -> ()): MeshPart
 	local list: { Schools.One } = {}
 	local seed = kind.Count * 7 + kind.Wide * 100 // 1 + #kind.Name
 	local mode = if kind.Way == "Hover" then Swim.Hover else Swim.Mill
@@ -156,12 +156,12 @@ local function Make(kind: Kind, look: Material, rest: () -> ()): Made
 		end
 		rest()
 	end
-	return { Part = part, Reach = reach }
+	return part
 end
 
 -- --- all of them -----------------------------------------------------------------
 
-type School = { Part: MeshPart, Kind: Kind }
+type School = { Bed: Beds.Bed, Slot: Beds.Slot, Kind: Kind }
 type Held = { Stamp: number, Schools: { School } }
 
 export type Shoals = {
@@ -176,7 +176,12 @@ function Shoals.new(ground: Terrain, planet: TerrainPlanet, parent: Instance, in
 	local asker = { Ground = ground, Planet = planet, Radius = planet.Radius }
 	local grid = Grid.new(planet.Radius, CELL)
 	local held: { [number]: Held } = {}
-	local made: { [string]: Made } = {}
+	-- One bed for each water. The number of a kind in its list is that of its mesh.
+	local beds: { [{ Kind }]: Beds.Bed } = {}
+	for _, list in { SALT, FRESH, DARK } do
+		beds[list] = Beds.new("Fish", {}, 1, REACH + 30, parent)
+	end
+	local points = buffer.create(Beds.Point)
 	local look: Material? = nil
 	local eye, latitude, longitude, wanted = Vector3.zero, 0, 0, false
 	local atLatitude, atLongitude, stamp, count, alive = 1e9, 1e9, 0, 0, true
@@ -191,13 +196,13 @@ function Shoals.new(ground: Terrain, planet: TerrainPlanet, parent: Instance, in
 				all[#all] = nil
 			end
 			count -= school.Kind.Count
-			school.Part:Destroy()
+			school.Bed:Take(school.Slot)
 		end
 		held[key] = nil
 	end
 
 	local worths: { number } = {}
-	local function choose(list: { Kind }, at: Place, luck: number): Kind?
+	local function choose(list: { Kind }, at: Place, luck: number): (Kind?, number)
 		local whole = 0
 		for index, kind in list do
 			local worth = kind.Worth(at)
@@ -211,10 +216,10 @@ function Shoals.new(ground: Terrain, planet: TerrainPlanet, parent: Instance, in
 		for index, kind in list do
 			pick -= worths[index]
 			if pick <= 0 then
-				return kind
+				return kind, index
 			end
 		end
-		return nil
+		return nil, 0
 	end
 
 	local function lay(row: number, column: number, key: number): boolean
@@ -240,7 +245,8 @@ function Shoals.new(ground: Terrain, planet: TerrainPlanet, parent: Instance, in
 				Floor = f, Depth = depth, Reef = Where.Reef(f, east, north, depth), Kelp = Where.Kelp(f, east, north, depth),
 				Grass = Where.Grass(f, east, north, depth, math.sqrt(dx * dx + dn * dn)), Warm = f.Warm, Slow = Smooth(0.9, 0.3, f.Flow),
 			}
-			local kind = choose(if not f.Salt then FRESH elseif depth > 180 then DARK else SALT, at, Hash(key, try, 3))
+			local list = if not f.Salt then FRESH elseif depth > 180 then DARK else SALT
+			local kind, number = choose(list, at, Hash(key, try, 3))
 			if kind == nil then
 				continue
 			end
@@ -260,25 +266,21 @@ function Shoals.new(ground: Terrain, planet: TerrainPlanet, parent: Instance, in
 			if look == nil then
 				look = Fish.Dress(strange)
 			end
-			local one = made[kind.Name]
-			if one == nil then
-				one = Make(kind, look :: Material, function()
+			local bed = beds[list]
+			if bed.Templates[number] == nil then
+				bed:Dress(number, Make(kind, look :: Material, function()
 					task.wait()
-				end)
-				made[kind.Name] = one
+				end))
 				-- That took some frames, in which the world's zero may have moved.
 				held[key] = nil
 				drop(key, cell)
 				return false
 			end
 			local place = f.Middle + f.East * east + f.North * north
-			local bed = (ground:GetDistance(place) or 0) - over
-			local part = one.Part:Clone() :: MeshPart
-			part.CFrame = CFrame.lookAlong(place - f.Up * bed, (f.North * math.cos(luck * TAU) + f.East * math.sin(luck * TAU)), f.Up)
-			part:SetMaterialParameter("finish", Rect.new(0, 0, 0, Hash(key, try, 5) * 900))
-			part:SetMaterialParameter("other", Rect.new(if f.Salt then REACH else FRESH_REACH, 0, 0, 0))
-			part.Parent = parent
-			local school: School = { Part = part, Kind = kind }
+			place -= f.Up * ((ground:GetDistance(place) or 0) - over)
+			local home, zero = bed:HomeAt(place)
+			Beds.Write(points, 0, place - zero, f.Up, luck * TAU, Vector3.one, Color3.new(1, 1, 1), number, Hash(key, try, 5))
+			local school: School = { Bed = bed, Slot = bed:Lay(home, points, 1), Kind = kind }
 			table.insert(cell.Schools, school)
 			table.insert(all, school)
 			count += kind.Count
@@ -336,20 +338,15 @@ function Shoals.new(ground: Terrain, planet: TerrainPlanet, parent: Instance, in
 		end
 	end)
 
-	local toldAt = Vector3.zero
+	local toldAt, toldReach = Vector3.zero, 0
 	return {
 		Step = function(at: Vector3, lat: number, lon: number, depth: number, low: number)
 			eye, latitude, longitude = at, lat, lon
 			-- From above, fish are seen in shallow water alone, and from near by.
 			wanted = depth > 0 or low < 25
-			if at == toldAt then
-				return
-			end
-			toldAt = at
-			for _, school in all do
-				local from = school.Part.CFrame:PointToObjectSpace(at)
-				-- They make room for whoever swims into them.
-				school.Part:SetMaterialParameter("fear", Rect.new(from.X, from.Y, from.Z, if from.Magnitude < 12 then 1.6 else 0))
+			if look ~= nil and (at ~= toldAt or reach ~= toldReach) then
+				toldAt, toldReach = at, reach
+				look:SetMaterialParameter("eye", Rect.new(at.X, at.Y, at.Z, reach))
 			end
 		end,
 		Count = function()

@@ -38,17 +38,29 @@ function Beds.new(name: string, templates: { [number]: BasePart }, room: number,
 	return setmetatable({ Name = name, Templates = templates, Room = room, Cull = cull, Parent = parent, Homes = {}, Empty = empty }, Beds)
 end
 
+local function Wear(group: InstanceGroup, index: number, part: BasePart)
+	local mesh = Instance.new("InstanceMesh")
+	mesh.Name = part.Name
+	mesh.Template = part
+	mesh.Index = index
+	mesh.Parent = group
+end
+
+-- Adds a template that was made later than the others.
+function Beds.Dress(self: Bed, index: number, part: BasePart)
+	self.Templates[index] = part
+	for _, home in self.Homes do
+		Wear(home.Group, index, part)
+	end
+end
+
 local function Add(self: Bed, at: Vector3): Home
 	local group = Instance.new("InstanceGroup")
 	group.Name = self.Name
 	group.CFrame = CFrame.new(at)
 	group.CullDistance = self.Cull
 	for index, part in self.Templates do
-		local mesh = Instance.new("InstanceMesh")
-		mesh.Name = part.Name
-		mesh.Template = part
-		mesh.Index = index
-		mesh.Parent = group
+		Wear(group, index, part)
 	end
 	group.Parent = self.Parent
 	local home: Home = { Group = group, Free = {}, Count = 0, Used = 0 }

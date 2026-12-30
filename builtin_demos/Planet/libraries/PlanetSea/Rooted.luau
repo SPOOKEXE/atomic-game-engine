@@ -185,7 +185,8 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 				end,
 				Look = corals[kind.Skin],
 				Smooth = kind.Smooth,
-				Shadow = kind.Wide >= 0.5,
+				-- Of the others nobody misses it, and each map of the sun would draw them again.
+				Shadow = kind.Wide >= 0.6,
 			})
 		end
 		for _, kind in list do

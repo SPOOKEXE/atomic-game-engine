@@ -5,7 +5,7 @@
 -- stops the flight where it is and lets it go on. 1 to 8 look at the ball from its eight sides, N to NW. 0 stands
 -- on the ground below the eye, on whatever body that is, and 0 again flies on from there. B goes from one biome to the
 -- next, a step over its ground. V goes under water: a reef, a kelp wood, a meadow of seagrass, whales, a lake, a river, the
--- deep, and rocks between the tides.
+-- deep, rocks between the tides, and crabs on a beach.
 -- W A S D E Q fly free from wherever the eye is, the right mouse button turns the look, and the wheel sets the speed. Tab
 -- opens the map of all bodies.
 --
@@ -239,7 +239,7 @@ local function showDive(index: number)
 	nextDive = index % #PlanetSea.Dives + 1
 	mode, speed, watched = dive.Name, 0, nil
 	sunOver(dive.Latitude, dive.Longitude, dive.Heading)
-	takeCamera(66)
+	takeCamera(dive.Field or 66)
 	local above = aurelia:PointAt(dive.Latitude, dive.Longitude, 9000)
 	local up = workspace:GetUpAt(above)
 	local bed = ground:FindGround(above, up * -20000)

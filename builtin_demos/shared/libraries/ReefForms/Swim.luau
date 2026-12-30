@@ -163,14 +163,26 @@ void Vertex(inout VertexInput v) {
 }
 ]]
 
--- The same for a school that is anywhere on a ball: up is the part's own +Y, and `finish`, `bend`, `fear` and `other`
--- are places from the part as the part is turned. It goes by the world's clock, with `finish.w` for seconds more. With no
--- fourth number in `other` the first says how many metres from `fear` a fish has shrunk to nothing.
+-- The same for a school that is anywhere on a ball, as a part or as a point of an `InstanceGroup`: up is its own +Y, and
+-- `finish`, `bend` and `other` are places from it as it is turned. It goes by the world's clock, with `finish.w` for seconds
+-- more, and a point's `Value` for up to 900. `eye` has the place of the eye in the world, to which the fish make room, and
+-- how many metres from it one has shrunk to nothing.
 Swim.Round = Look.Changed(Swim.Vertex, {
+	{ "#pragma parameter vec4 fear = 0, 0, 0, 0", "#pragma parameter vec4 eye = 0, 0, 0, 1000000" },
+	{
+		"	vec3 place = v.Attribute[0].xyz;",
+		[[
+	vec3 off_ = eye.xyz - v.Origin;
+	vec4 shy = vec4(dot(off_, TurnToWorld(v.Rotation, vec3(1.0, 0.0, 0.0))), dot(off_, TurnToWorld(v.Rotation, vec3(0.0, 1.0, 0.0))),
+		dot(off_, TurnToWorld(v.Rotation, vec3(0.0, 0.0, 1.0))), dot(off_, off_) < 400.0 ? 1.6 : 0.0);
+	float began = finish.w + v.Value * 900.0;
+	vec3 place = v.Attribute[0].xyz;]],
+	},
+	{ "which == 0 ? fear :", "which == 0 ? shy :" },
 	{ "TurnToWorld(v.Rotation, vec3(0.0, 0.0, -bend.w))", "vec3(0.0, 0.0, -bend.w)" },
 	{ "at += v.Origin;", "" },
-	{ "float t = finish.w + (float(moment)", "float t = v.Time + finish.w + (float(moment)" },
-	{ "float t = finish.w;", "float t = v.Time + finish.w;\n	float grown = other.w > 0.0 || other.x <= 0.0 ? 1.0 : 1.0 - smoothstep(0.7, 1.0, length(spots[1] - fear.xyz) / other.x);" },
+	{ "float t = finish.w + (float(moment)", "float t = v.Time + began + (float(moment)" },
+	{ "float t = finish.w;", "float t = v.Time + began;\n	float grown = 1.0 - smoothstep(0.7, 1.0, length(spots[1] - shy.xyz) / eye.w);" },
 	{
 		"v.Position = at + size * (right * local.x + up * local.y - ahead * local.z);",
 		"v.Position = v.Origin + TurnToWorld(v.Rotation, at + size * grown * (right * local.x + up * local.y - ahead * local.z));",
