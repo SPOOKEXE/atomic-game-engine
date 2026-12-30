@@ -288,6 +288,12 @@ TEST_CASE("The sea and the lakes of a map stand where it says, on every side", "
 	CHECK(risen->Body == own);
 	CHECK(std::abs(risen->RestHeight - 12.0f) < 0.02f);
 
+	// A sea that rises over a lake takes it in.
+	const Vector3 inLake = At(middle, LAKE, double(RADIUS) + 380.0);
+	CHECK(CompileWater(world.Store, 0.0).At(inLake)->RestHeight == Catch::Approx(LAKE_LEVEL).margin(0.05));
+	world.Store.GetMutable<scene::WaterBody>(own)->Level = 450.0f;
+	CHECK(CompileWater(world.Store, 0.0).At(inLake)->RestHeight == Catch::Approx(450.0).margin(0.05));
+
 	// Without a sea its bed is dry, and the lake stays.
 	world.Store.GetMutable<scene::TerrainPlanet>(world.Planet)->HasSea = false;
 	(void)scene::TerrainSnapshotOf(world.Store);

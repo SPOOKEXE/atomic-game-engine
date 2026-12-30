@@ -331,6 +331,9 @@ namespace engine::render {
 	std::optional<RoundSurface> RoundSeaOf(const RoundSeas &seas, const RoundSeaView &view) {
 		const water::RoundWater::Ball &ball = seas.Water->Balls[view.Ball];
 		if (!ball.HasSea) return std::nullopt;
+		// The bed of a lake may lie lower than the sea, and there is none of that in it.
+		const scene::PlanetLake lake = ball.LakeOver(SeaPlaceOf(view.Up), view.Altitude);
+		if (lake.Share > 0.0) return std::nullopt;
 		const double over = view.Altitude - ball.Sea;
 		const double horizon = SeaHorizonOf(
 			ball.Radius + ball.Sea, over, double(seas.Water->Dresses[ball.SeaDress].Waves.Reach)
@@ -367,6 +370,7 @@ namespace engine::render {
 		for (uint32_t index = 0; index < lakes.size(); ++index) {
 			const water::RoundLake &lake = lakes[index];
 			const double wide = lake.Reach * ball.Radius;
+			if (ball.HasSea && lake.Level <= ball.Sea) continue;
 			// The largest come first, and none of the rest is wide enough from this high.
 			if (2.0 * wide < LEAST_PIXELS * pixel * std::max(view.Altitude - ball.Highest, 0.0)) break;
 			const double cosine = std::clamp(glm::dot(SeaPlaceOf(lake.Middle), view.Up), -1.0, 1.0);

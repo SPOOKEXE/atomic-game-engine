@@ -69,6 +69,7 @@ layout(set = 3, binding = 3) uniform Wakes {
 #define CROWN_ROWS_BINDING 16
 #endif
 #include "water-lighting.glsl"
+#include "water-solids.glsl"
 #include "water-level.glsl"
 #include "water-shore-memory.glsl"
 #include "water-caustics.glsl"
@@ -87,12 +88,34 @@ const float DEEPEST = 400.0;
 const float FILM = 0.04, FLOOD_FILM = 0.01;
 // Steps a mirrored ray takes over the picture, each 1.4 times the last.
 const int REFLECTED_STEPS = 20;
+// How far all of them go, in lengths of the first.
+const float REFLECTED_REACH = 2089.2;
 // How steeply a mirrored ray climbs at least over the picture. One that hardly climbs would meet
 // the next wave, and that one mirrors what stands over it.
 const float REFLECTED_RISE = 0.06;
 
 // The way out of the water that mirrors: up, but for the faces of a box and painted water.
 vec3 mirrorsUp = vec3(0.0, 1.0, 0.0);
+
+#ifdef WATER_ROUND
+layout(std430, set = 2, binding = 16) readonly buffer Solids {
+#else
+layout(std430, set = 2, binding = 17) readonly buffer Solids {
+#endif
+	// Zero while nobody knows.
+	uint Ready;
+	uint Counts[];
+} solids;
+
+// Whether the picture shows nothing but sky between two places.
+bool OpenBetween(vec2 one, vec2 other) {
+	if (solids.Ready == 0u) return false;
+	vec2 tiles = vec2(SOLID_TILES);
+	uvec2 low = uvec2(min(min(one, other) * tiles, tiles - 1.0));
+	uvec2 high = uvec2(min(max(one, other) * tiles, tiles - 1.0)) + 1u;
+	return solids.Counts[high.y * SOLID_ROW + high.x] + solids.Counts[low.y * SOLID_ROW + low.x] ==
+		solids.Counts[low.y * SOLID_ROW + high.x] + solids.Counts[high.y * SOLID_ROW + low.x];
+}
 
 float AxialDepth(vec3 world) {
 	return dot(view.Row.CameraDepth, vec4(world, 1.0));
@@ -131,6 +154,11 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade
 	// What the picture does not hold of a river's banks is trees as well as sky.
 	if (int(body.Row.Extent.w) == WATER_RIVER) sky *= waterSky;
 	if (view.Row.Wind.x > 0.0) return sky;
+#ifdef WATER_ROUND
+	// Far round a ball what stands behind the water has sunk under its level, and is not in it.
+	float held = 1.0 - waterBall;
+	if (held <= 0.0) return sky;
+#endif
 	lifted = normalize(ray + mirrorsUp * (max(abs(climbs), REFLECTED_RISE) - climbs));
 	float reach = 0.15 + distance * 0.01;
 	vec4 start = vec4((view.Row.ViewProjection * vec4(from, 1.0)).xyw, AxialDepth(from));
@@ -139,11 +167,21 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade
 	float left = 1.0, open = 0.0;
 	// The end of the last step, and how far behind a solid it was, at most 0 where it was not.
 	float before = 0.0, behind = 0.0;
-	vec2 last = vec2(0.0);
+	vec2 last = OverPicture(start, along, 0.0).xy;
+	// Where it leaves off: its last step, or where it comes to the eye.
+	float whole = reach * REFLECTED_REACH;
+	if (along.w < 0.0) whole = min(whole, max(start.w - view.Row.Screen.w, 0.0) / -along.w);
+	if (along.z < 0.0) whole = min(whole, max(start.z - 1e-4, 0.0) / -along.z);
+	vec2 end = clamp(OverPicture(start, along, whole).xy, 0.0, 1.0);
 	// Where it last went behind something, and whether that may stand for what is there.
 	vec2 into = vec2(0.0);
 	float hidden = 0.0;
 	for (int index = 0; index < REFLECTED_STEPS; index++) {
+		// In the open with nothing ahead, it meets the sky.
+		if (behind <= 0.0 && OpenBetween(clamp(last, 0.0, 1.0), end)) {
+			hidden = 0.0;
+			break;
+		}
 		float travelled = before + reach;
 		vec3 at = OverPicture(start, along, travelled);
 		if (at.z <= view.Row.Screen.w || abs(at.x - 0.5) > 1.0 || at.y > 1.0) break;
@@ -174,6 +212,9 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade
 			if (gap < 1.0) {
 				float aside = smoothstep(0.0, 0.5, abs(uv.x - 0.5) - 0.5), over = smoothstep(0.0, 1.0, -uv.y);
 				float sure = smoothstep(0.0, 0.12, 1.0 - uv.y) * (1.0 - 0.7 * over) * (1.0 - aside);
+#ifdef WATER_ROUND
+				sure *= held;
+#endif
 				// A solid under the surface is seen through it, not in it.
 				float met = left * (1.0 - smoothstep(0.5, 1.0, gap)) * smoothstep(-0.05, 0.05, dot(lifted, mirrorsUp) * far);
 				seen += vec4(textureLod(sceneImage, clamp(uv, 0.0, 1.0), 0.0).rgb, 1.0) * met * sure;
@@ -189,6 +230,9 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade
 		last = at.xy;
 		reach *= 1.4;
 	}
+#ifdef WATER_ROUND
+	hidden *= held;
+#endif
 	seen += vec4(textureLod(sceneImage, into, 0.0).rgb, 1.0) * left * hidden;
 	return sky * (open + left * (1.0 - hidden));
 }

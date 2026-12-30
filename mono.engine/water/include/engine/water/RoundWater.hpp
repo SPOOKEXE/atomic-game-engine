@@ -19,6 +19,7 @@
 
 #include <engine/core/types/CFrame.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/scene/planets/PlanetGround.hpp>
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/water/WaterField.hpp>
 
@@ -26,10 +27,6 @@
 #include <memory>
 #include <optional>
 #include <vector>
-
-namespace engine::scene {
-	class PlanetGround;
-}
 
 namespace engine::water {
 	// How the seas or the lakes of some bodies look and move.
@@ -82,6 +79,10 @@ namespace engine::water {
 			size_t SeaDress = 0, LakeDress = 0;
 			// No water of it is over this many metres, waves included.
 			double Highest = 0.0;
+
+			// The lake over a place whose ground is at `bed`, or one with a share of zero. One that
+			// is lower than the sea is a bay of it.
+			[[nodiscard]] scene::PlanetLake LakeOver(const scene::PlanetPlace &up, double bed) const;
 		};
 		// In the order of `scene::PlanetsOf`.
 		std::vector<Ball> Balls;

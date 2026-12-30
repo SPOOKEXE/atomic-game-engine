@@ -138,6 +138,14 @@ namespace engine::water {
 		return *best;
 	}
 
+	scene::PlanetLake RoundWater::Ball::LakeOver(const PlanetPlace &up, double bed) const {
+		if (Land == nullptr) return {};
+		const scene::PlanetLake lake = Land->LakeAt(up);
+		const bool stands =
+			lake.Share > ROUND_LEAST_LAKE && lake.Level > bed && !(HasSea && lake.Level <= Sea);
+		return stands ? lake : scene::PlanetLake{};
+	}
+
 	LevelWater RoundWater::LevelAt(const Vector3 &place) const {
 		LevelWater out;
 		const Ball &ball = Nearest(place);
@@ -145,8 +153,8 @@ namespace engine::water {
 		out.Altitude = way.Out - ball.Radius;
 		out.Frame = LevelFrame(place, way.Up);
 		const double bed = ball.Land != nullptr ? ball.Land->HeightAt(way.Up) : -double(ROUND_NO_BED);
-		const scene::PlanetLake lake = ball.Land != nullptr ? ball.Land->LakeAt(way.Up) : scene::PlanetLake{};
-		const bool inLake = lake.Share > ROUND_LEAST_LAKE && lake.Level > bed;
+		const scene::PlanetLake lake = ball.LakeOver(way.Up, bed);
+		const bool inLake = lake.Share > 0.0;
 		if (!inLake && !(ball.HasSea && ball.Sea > bed)) return out;
 
 		out.Dress = inLake ? ball.LakeDress : ball.SeaDress;
