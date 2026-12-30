@@ -190,6 +190,9 @@ constant `surfacePoint` is true, and `Surface` asks `ReadScatterPoint` in place 
 of the Material are the sheets the engine baked of the pieces, whatever the Material has in them. It also gives back
 in `surfaceFarther` how far behind its quad the piece is, a share of the distance to the eye, which goes into the depth.
 
+`builtin_demos/WildForest/libraries/ForestFall/Face.luau` does all of this in one shader: rock, moss of fur where the rock
+looks up, and clover and flowers from a stack in the moss. A piece knows its place and its slope but not the UVs under it.
+
 ## Far grass on terrain
 
 Smooth terrain draws its far grass the same way: slices of the ground with only the tufts that reach there. See
