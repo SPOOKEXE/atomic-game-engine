@@ -220,3 +220,39 @@ TEST_CASE("layers of round ground go by the up and the height of their own place
 		CHECK(Count(above, green) == 0);
 	}
 }
+
+TEST_CASE("hills of a planet do not shade themselves, seen from far up", "[render][gpu][planet]") {
+	GroundWorld world(320, 200);
+	const ecs::Entity ball =
+		world.Store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")), "Ball");
+	const scene::TerrainPlanet planet{
+		.Position = {0.0f, -40'000.0f, 0.0f}, .Radius = 40'000.0f, .Relief = 9'000.0f, .HasAir = false
+	};
+	world.Store.Set(ball, planet);
+	REQUIRE(world.Store.SetParent(ball, scene::TerrainInstanceOf(world.Store)));
+	world.Seen.Lighting.EnvironmentState.Planets = scene::LocalPlanetsOf(world.Store);
+	// The sun is straight overhead, where no hill has a shade, and nothing else gives light.
+	world.Seen.Lighting.Direction = {0.0f, -1.0f, 0.0f};
+	world.Seen.Lighting.Ambient = world.Seen.Lighting.OutdoorAmbient = {0.0f, 0.0f, 0.0f};
+	world.Seen.Camera.FarPlane = 400'000.0f;
+
+	// It does not widen the texels of a map round the eye.
+	scene::DrawInstance far;
+	far.Source = 1;
+	far.Frame.Position = {0.0f, -90'000.0f, 0.0f};
+	far.HalfExtent = {2.0f, 2.0f, 2.0f};
+	world.Seen.Instances = {&far, 1};
+
+	const std::shared_ptr<const scene::RoundGround> round = scene::TerrainSnapshotOf(world.Store).Round;
+	REQUIRE(round != nullptr);
+	const double land = round->Bodies()[0].Land->HeightAt({0.0, 1.0, 0.0});
+	for (const float metres : {800.0f, 2'600.0f}) {
+		const core::Vector3 eye{0.0f, float(planet.Position.Y + planet.Radius + land) + metres, 0.0f};
+		world.Seen.CameraFrame = core::CFrame::LookAt(eye, eye + core::Vector3{0.3f, -2.0f, -1.0f});
+		world.Settle();
+		const auto seen = world.Take(("round-shade-" + std::to_string(int(metres)) + ".bmp").c_str());
+		const size_t dark = Count(seen, [](int r, int g, int b) { return std::max({r, g, b}) < 40; });
+		INFO(metres << " m over the ground, " << dark << " pixels in the shade");
+		CHECK(dark < 10);
+	}
+}
