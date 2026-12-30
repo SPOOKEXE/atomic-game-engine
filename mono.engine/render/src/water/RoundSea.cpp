@@ -296,6 +296,36 @@ namespace engine::render {
 		return lens;
 	}
 
+	void AddSilt(WaterBodyRow &row, float silt) {
+		// Those of `river-silt.glsl`.
+		constexpr glm::vec3 SOME{0.055f, 0.072f, 0.034f}, MUCH{0.115f, 0.095f, 0.052f},
+			TAKES{0.25f, 0.45f, 1.1f};
+		const glm::vec3 clear = glm::mix(glm::vec3(row.Colour), SOME, glm::smoothstep(0.0f, 0.4f, silt));
+		row.Colour = {
+			glm::mix(clear, MUCH, glm::smoothstep(0.4f, 1.0f, silt)),
+			row.Colour.a * glm::mix(0.4f, 1.0f, glm::smoothstep(0.0f, 0.3f, silt)) +
+				silt * (0.35f + 2.4f * silt)
+		};
+		row.Absorption += glm::vec4(TAKES * silt, 0.0f);
+		row.Drying.w *= 1.0f - glm::smoothstep(0.08f, 0.35f, silt);
+	}
+
+	void AddSiltWithin(WaterBodyRow &row, float silt, float shown, float down) {
+		if (!(shown > 0.0f)) return;
+		const WaterBodyRow clear = row;
+		AddSilt(row, silt);
+		const float more = std::max(row.Colour.a - clear.Colour.a, 0.0f);
+		// `water-underwater.frag` lifts what clear water sends back by three, which would make mud glow.
+		row.Colour *= glm::vec4(
+			glm::vec3(glm::mix(1.0f, 1.0f / 3.0f, silt) * std::exp(-0.12f * more * std::max(down, 0.0f))),
+			1.0f
+		);
+		row.Colour.a -= 0.8f * more;
+		row.Colour = glm::mix(clear.Colour, row.Colour, shown);
+		row.Absorption = glm::mix(clear.Absorption, row.Absorption, 0.5f * shown);
+		row.Drying.w = glm::mix(clear.Drying.w, row.Drying.w, shown);
+	}
+
 	WaterWakes
 	RoundWakesOf(const RoundSeas &seas, const RoundSeaView &view, const WaterWakes &wakes, uint32_t count) {
 		return WakesFrom(seas.Water->Balls[view.Ball], seas.Anchors[view.Ball], wakes, count);

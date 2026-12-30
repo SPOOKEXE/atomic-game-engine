@@ -131,6 +131,11 @@ namespace engine::water {
 		core::Vector3 Along;
 		// Metres from the middle toward the right bank.
 		float Side = 0.0f;
+		// Of `ChannelPoint`.
+		//@{
+		float Silt = 0.0f;
+		float Shown = 1.0f;
+		//@}
 	};
 
 	// White water, 0 calm to 1 a waterfall, where a channel falls `slope` metres a metre.

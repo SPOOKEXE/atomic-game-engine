@@ -52,6 +52,9 @@ namespace engine::render {
 			uint32_t count,
 			uint64_t frame
 		);
+		// The river that an eye is in or over. Nothing outside one, or while its window is on its way.
+		[[nodiscard]] std::optional<water::RiverSpot>
+		SpotAt(const RoundSeas &seas, const core::Vector3 &eye) const;
 		// Whether a window is on its way.
 		[[nodiscard]] bool Arriving() const;
 		// Lets go of what no view asked for in a while.

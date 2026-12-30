@@ -42,7 +42,7 @@ TEST_CASE("The rivers near a place of a planet are laid out over their beds", "[
 	size_t sections = 0, beside = 0, high = 0, wrong = 0, meetings = 0, seen = 0, lost = 0, unpainted = 0;
 	size_t same = 0;
 	double off = 0.0, pattern = 0.0;
-	float apart = 0.0f;
+	float apart = 0.0f, brownest = 0.0f, clearest = 1.0f;
 	for (uint32_t from = 100; from < rivers.Nodes().size(); from += rivers.Nodes().size() / 9) {
 		const PlanetPlace up = rivers.Nodes()[from].Way;
 		const RiverWindow window = LayRivers(ball, up, 12'000.0);
@@ -148,6 +148,8 @@ TEST_CASE("The rivers near a place of a planet are laid out over their beds", "[
 				++seen;
 				const auto spot = channels.At(float(at[0]), float(at[1]));
 				lost += !spot || std::abs(double(spot->SurfaceY) - point.Level) > 0.1 ? 1 : 0;
+				if (spot)
+					brownest = std::max(brownest, spot->Silt), clearest = std::min(clearest, spot->Silt);
 			}
 		}
 	}
@@ -169,6 +171,9 @@ TEST_CASE("The rivers near a place of a planet are laid out over their beds", "[
 	CHECK(high * 10'000 < sections);
 	CHECK(wrong == 0);
 	CHECK(lost == 0);
+	// Who is in the water is told how brown it is.
+	CHECK(brownest > clearest + 0.3f);
+	CHECK(brownest <= 1.0f);
 	CHECK(unpainted == 0);
 }
 

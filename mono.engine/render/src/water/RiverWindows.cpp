@@ -163,6 +163,20 @@ namespace engine::render {
 		return out;
 	}
 
+	std::optional<water::RiverSpot>
+	RiverWindows::SpotAt(const RoundSeas &seas, const core::Vector3 &eye) const {
+		const water::RoundWater::Ball &ball = seas.Water->Nearest(eye);
+		const auto held =
+			std::ranges::find_if(Grounds, [&](const auto &ground) { return SameRivers(ground->Ball, ball); });
+		if (held == Grounds.end() || (*held)->Shown == nullptr) return std::nullopt;
+		const water::RiverWindow &window = (*held)->Shown->Window;
+		if (window.Channels == nullptr) return std::nullopt;
+		const glm::dvec3 up = glm::normalize(glm::dvec3(eye.X, eye.Y, eye.Z) - RiverPlaceOf(ball.Middle));
+		const std::array<double, 2> at = window.To({up.x, up.y, up.z});
+		if (std::hypot(at[0], at[1]) > window.Reach) return std::nullopt;
+		return window.Channels->At(float(at[0]), float(at[1]));
+	}
+
 	bool RiverWindows::Arriving() const {
 		return std::ranges::any_of(Grounds, [](const auto &ground) { return ground->Next != nullptr; });
 	}

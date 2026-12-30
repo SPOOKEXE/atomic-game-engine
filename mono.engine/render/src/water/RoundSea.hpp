@@ -184,6 +184,13 @@ namespace engine::render {
 		float reach
 	);
 
+	// Gives a look the colour of a river that carries so much earth, `water::RiverSiltOf`, as
+	// `water-round.glsl` does for what is seen through its surface.
+	void AddSilt(WaterBodyRow &row, float silt);
+	// The same for an eye `down` metres under that surface: it gets darker on the way, and some of what is
+	// near can still be seen. `shown` is 1 in a river and 0 where it has gone over into a lake or a sea.
+	void AddSiltWithin(WaterBodyRow &row, float silt, float shown, float down);
+
 	// `wakes` in the frame of a view, whose places are of the world.
 	WaterWakes
 	RoundWakesOf(const RoundSeas &seas, const RoundSeaView &view, const WaterWakes &wakes, uint32_t count);

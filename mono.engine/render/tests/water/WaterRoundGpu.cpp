@@ -85,12 +85,29 @@ void main() {
 )";
 	}
 
-	SDL_GPUComputePipeline *ProbePipeline(SDL_GPUDevice *device) {
+	// How `river-silt.glsl` colours water that is clear, from none to all it can carry.
+	std::string SiltSource() {
+		return "#version 450\nlayout(local_size_x = 64) in;\n" + PartOf("river-silt.glsl") + R"(
+struct Probe { vec4 Offset; vec4 Normal; vec4 Ground; };
+layout(std430, set = 1, binding = 0) writeonly buffer Results { Probe Values[]; } results;
+layout(set = 2, binding = 0) uniform Inputs { vec4 Colour; } inputs;
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	float silt = float(index) / 255.0;
+	results.Values[index].Offset =
+		vec4(SiltColour(inputs.Colour.rgb, silt), SiltDensity(inputs.Colour.a, silt));
+	results.Values[index].Normal = vec4(SILT_TAKES * silt, 0.0);
+	results.Values[index].Ground = vec4(0.0);
+}
+)";
+	}
+
+	SDL_GPUComputePipeline *ProbePipeline(SDL_GPUDevice *device, const std::string &text) {
 		const auto formats = SDL_GetGPUShaderFormats(device);
 		if (!(formats & (SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL)))
 			SKIP("the wave probe needs SPIR-V or translated MSL");
 		ShaderCompiler compiler;
-		const auto compiled = compiler.Compile(ProbeSource(), ShaderStage::Compute, "water-round-probe.comp");
+		const auto compiled = compiler.Compile(text, ShaderStage::Compute, "water-round-probe.comp");
 		INFO(compiled.Error);
 		REQUIRE_FALSE(compiled.Failed);
 		SDL_GPUComputePipelineCreateInfo info{};
@@ -216,7 +233,9 @@ TEST_CASE(
 	const auto release = [device](SDL_GPUComputePipeline *made) {
 		SDL_ReleaseGPUComputePipeline(device, made);
 	};
-	const std::unique_ptr<SDL_GPUComputePipeline, decltype(release)> pipeline(ProbePipeline(device), release);
+	const std::unique_ptr<SDL_GPUComputePipeline, decltype(release)> pipeline(
+		ProbePipeline(device, ProbeSource()), release
+	);
 	INFO(SDL_GetError());
 	REQUIRE(pipeline);
 
@@ -305,6 +324,49 @@ TEST_CASE(
 			CHECK(ground < 0.002);
 			CHECK(back < 0.002);
 		}
+}
+
+TEST_CASE("river water has one colour from above and from within", "[render][gpu][water][planets][.]") {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
+	const auto release = [device](SDL_GPUComputePipeline *made) {
+		SDL_ReleaseGPUComputePipeline(device, made);
+	};
+	const std::unique_ptr<SDL_GPUComputePipeline, decltype(release)> pipeline(
+		ProbePipeline(device, SiltSource()), release
+	);
+	REQUIRE(pipeline);
+
+	ProbeUniforms uniforms;
+	WaterBodyRow clear;
+	clear.Colour = uniforms.Rows.Waves[0].Shape = {0.02f, 0.11f, 0.13f, 0.21f};
+	clear.Absorption = {0.35f, 0.07f, 0.04f, 0.6f};
+	clear.Drying.w = 0.8f;
+	const std::vector<ProbeRow> drawn = Probe(device, pipeline.get(), uniforms);
+	float apart = 0.0f, net = clear.Drying.w;
+	for (uint32_t index = 0; index < PLACES; ++index) {
+		WaterBodyRow row = clear;
+		AddSilt(row, float(index) / 255.0f);
+		const glm::vec4 colour = glm::abs(row.Colour - drawn[index].Offset),
+						takes = glm::abs(row.Absorption - clear.Absorption - drawn[index].Normal);
+		apart = std::max({apart, colour.r, colour.g, colour.b, colour.a, takes.r, takes.g, takes.b, takes.a});
+		CHECK(row.Drying.w <= net);
+		net = row.Drying.w;
+	}
+	CHECK(apart < 1.0e-5f);
+	// No light dances on a bed that nobody sees.
+	CHECK(net == 0.0f);
+	WaterBodyRow shallow = clear, deep = clear;
+	AddSiltWithin(shallow, 0.8f, 1.0f, 0.5f);
+	AddSiltWithin(deep, 0.8f, 1.0f, 6.0f);
+	CHECK(deep.Colour.r < 0.5f * shallow.Colour.r);
+	CHECK(deep.Colour.a > 2.0f * clear.Colour.a);
+	// Where a river has gone over into the sea, the sea keeps its own colour.
+	WaterBodyRow sea = clear;
+	AddSiltWithin(sea, 0.8f, 0.0f, 3.0f);
+	CHECK(std::memcmp(&sea, &clear, sizeof(sea)) == 0);
 }
 
 TEST_CASE(

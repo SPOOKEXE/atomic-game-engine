@@ -950,12 +950,22 @@ namespace engine::render {
 	}
 
 	namespace {
-		// `LensWater` of the seas and lakes of round bodies.
+		// `LensWater` of the seas, lakes and rivers of round bodies.
+		//
+		// @param rivers Gives the water of a river its colour, or null.
 		std::optional<RoundLens> RoundLensAt(
-			const WaterSet &set, const WaterViewRow &view, const glm::mat4 &viewProjection, const Vector3 &eye
+			const WaterSet &set,
+			const WaterViewRow &view,
+			const glm::mat4 &viewProjection,
+			const Vector3 &eye,
+			const RiverWindows *rivers
 		) {
 			if (set.Round == nullptr || !HasEye(viewProjection)) return std::nullopt;
-			return RoundLensOf(*set.Round, view, viewProjection, eye, LENS_REACH);
+			std::optional<RoundLens> lens = RoundLensOf(*set.Round, view, viewProjection, eye, LENS_REACH);
+			if (lens && rivers != nullptr)
+				if (const auto river = rivers->SpotAt(*set.Round, eye))
+					AddSiltWithin(lens->Row, river->Silt, river->Shown, lens->RestHeight);
+			return lens;
 		}
 	}
 
@@ -964,7 +974,7 @@ namespace engine::render {
 		if (set == nullptr) return false;
 		const glm::mat4 &viewProjection = Prepared.Matrices.ViewProjection;
 		return LensWater(*set, Prepared.Uniforms.Eye, viewProjection) ||
-			   RoundLensAt(*set, {}, viewProjection, LensOf(Prepared.Uniforms));
+			   RoundLensAt(*set, {}, viewProjection, LensOf(Prepared.Uniforms), nullptr);
 	}
 
 	bool ViewRecording::RecordNodeWaterSimulate(const graph::RunContext &context) {
@@ -1373,7 +1383,9 @@ namespace engine::render {
 				))
 				return false;
 		}
-		if (const auto lens = RoundLensAt(set, view, viewProjection, LensOf(Prepared.Uniforms));
+		if (const auto lens = RoundLensAt(
+				set, view, viewProjection, LensOf(Prepared.Uniforms), State->Water->RoundRivers.get()
+			);
 			lens && lens->View.Sun.y < 0.0f && glm::vec3(view.SunColour) != glm::vec3(0.0f) &&
 			lens->Row.Drying.w > 0.0f &&
 			!causticsUnder(lens->View, lens->Row, lens->Waves, roundNet, ecs::NULL_ENTITY, lens->RestHeight))
@@ -2115,7 +2127,10 @@ namespace engine::render {
 		view.Images.w = HasEye(viewProjection) ? 0.0f : 1.0f;
 		const auto found = LensWater(set, Prepared.Uniforms.Eye, viewProjection);
 		std::optional<RoundLens> round;
-		if (!found) round = RoundLensAt(set, view, viewProjection, LensOf(Prepared.Uniforms));
+		if (!found)
+			round = RoundLensAt(
+				set, view, viewProjection, LensOf(Prepared.Uniforms), State->Water->RoundRivers.get()
+			);
 		if (!found && !round) return true;
 		if (round) view = round->View;
 		WaterBodyRow row = round ? round->Row : set.Bodies[found->Index].Row;

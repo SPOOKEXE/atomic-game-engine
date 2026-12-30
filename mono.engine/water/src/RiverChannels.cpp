@@ -555,7 +555,9 @@ namespace engine::water {
 					.Speed = mix(a.Speed, b.Speed),
 					.Rapids = mix(a.Rapids, b.Rapids),
 					.Along = (a.Along + (b.Along - a.Along) * share).Unit(),
-					.Side = side
+					.Side = side,
+					.Silt = mix(a.Silt, b.Silt),
+					.Shown = mix(a.Shown, b.Shown)
 				};
 			}
 			return true;
