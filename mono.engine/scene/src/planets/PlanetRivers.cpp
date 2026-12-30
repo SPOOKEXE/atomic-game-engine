@@ -881,7 +881,13 @@ namespace engine::scene {
 		const double about = Step(0.0, 0.08, lake.Share);
 		const double rimmed = lake.Share > 0.0 ? lake.Level + 0.4 - 200.0 * (1.0 - about) : -1.0e300;
 		bool wet = false;
-		double bed = 1.0e300, cut = land, over = 1.0e300;
+		double bed = 1.0e300, over = 1.0e300;
+		// The valley each river makes, and how far that is over the lowest it may be there.
+		struct Valley {
+			double Ground, Room;
+		};
+		std::array<Valley, 16> valleys;
+		size_t cuts = 0;
 		double wander = 0.0;
 		bool asked = false;
 		// The least the ground is beside a river, so that no lower place near by lets its water out.
@@ -927,13 +933,34 @@ namespace engine::scene {
 				double out = std::clamp((near.Away - plain) / (wide - plain), 0.0, 1.0);
 				out += wander * out * (1.0 - out);
 				const double shown = Step(0.0, 1.0, out) * (1.0 - 0.35 * hard) + 0.35 * hard * out;
-				cut = std::min(cut, std::max(bank + (land - bank) * shown, least));
+				const double foot = std::max(bank, least);
+				const double ground = std::max(bank + (land - bank) * shown, least);
+				if (ground < land && cuts < valleys.size()) valleys[cuts++] = {ground, ground - foot};
 			}
 			const double rise = near.Surface + 0.1 * std::min(near.Away * 2.0, 1.0) -
 								0.5 * std::max(near.Away - near.Spare - 1.5, 0.0);
 			if (held < lips.size()) lips[held++] = {rise, stands};
 		});
 		if (wet) return std::min(bed, over);
+		double cut = land;
+		for (size_t at = 0; at < cuts; ++at)
+			cut = std::min(cut, valleys[at].Ground);
+		// The land between two valleys is rounded off, or it would be a crest as sharp as a knife. The sum
+		// is over all of them alike, so that nothing jumps where another becomes the lowest.
+		if (cuts > 1) {
+			double round = (land - cut) / 0.6;
+			for (size_t at = 0; at < cuts; ++at)
+				round = std::min(round, valleys[at].Room + 4.0 * (valleys[at].Ground - cut));
+			round *= 0.6;
+			if (round > 1.0e-3) {
+				double less = -0.25 * round;
+				for (size_t at = 0; at < cuts; ++at) {
+					const double much = std::max(round - (valleys[at].Ground - cut), 0.0);
+					less += 0.25 * much * much / round;
+				}
+				cut -= std::min(less, round);
+			}
+		}
 		double height = cut;
 		for (size_t at = 0; at < held; ++at)
 			if (lips[at].Rise > cut) height = std::max(height, Mix(cut, lips[at].Rise, lips[at].Stands));
