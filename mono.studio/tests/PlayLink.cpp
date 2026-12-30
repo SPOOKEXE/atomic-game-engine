@@ -3119,6 +3119,8 @@ WalkTunnelsPortal(bool gpu, bool authorityVisual = false, bool diagonal = true, 
 	std::unique_ptr<PortalWalkImages> images;
 	if (gpu) images = std::make_unique<PortalWalkImages>(fixture.Worlds, false, authorityVisual);
 	engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
+	// As the editor does before its first world: the demo makes images by class name.
+	engine::scene::RegisterSceneClasses();
 	fixture.Worlds.Enter(fixture.Authority, [](Store &store, engine::ecs::Scheduler &systems) {
 		// This is Editor::PrepareWorld's order. `LoadScene` is deliberately not
 		// used here because it installs the standalone loader's own schedule;
