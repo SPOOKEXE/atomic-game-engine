@@ -71,17 +71,17 @@ local Fox: Kinds.Species = {
 				-- A black nose, dark lids and the line of the mouth.
 				local eye = (Vector3.new(math.abs(p.X), p.Y, p.Z) - Vector3.new(0.0355, 0.300, -0.2565)).Magnitude
 				colour = colour:Lerp(black, soft(0.0135, 0.0080, eye) * 0.9)
-				colour = colour:Lerp(black, soft(-0.303, -0.312, p.Z))
+				colour = colour:Lerp(black, soft(-0.313, -0.320, p.Z))
 			end
 			return colour
 		end,
 	},
 	Build = function(body: any, level: number)
 		local rows = {
-			{ -0.322, 0.264, 0.010, 0.010, 0.010 },
-			{ -0.310, 0.266, 0.017, 0.015, 0.017 },
-			{ -0.284, 0.272, 0.024, 0.022, 0.025 },
-			{ -0.256, 0.284, 0.042, 0.035, 0.038 },
+			{ -0.328, 0.258, 0.008, 0.008, 0.008 },
+			{ -0.318, 0.260, 0.014, 0.012, 0.014 },
+			{ -0.284, 0.268, 0.020, 0.017, 0.021 },
+			{ -0.254, 0.282, 0.042, 0.039, 0.037 },
 			{ -0.218, 0.290, 0.057, 0.047, 0.054 },
 			{ -0.180, 0.282, 0.060, 0.050, 0.064 },
 			{ -0.128, 0.260, 0.066, 0.064, 0.080 },
@@ -134,7 +134,7 @@ local Fox: Kinds.Species = {
 			-- The ruff behind the cheek.
 			Fur.Cover(body, rows, { Many = { 70, 0, 0 }, From = -0.212, To = -0.150, Low = -0.85, High = 0.45, Long = 0.050, Wide = 0.016, Lift = 0.012, Back = 1.1 })
 		end
-		body.Ears({ Foot = Vector3.new(0.034, 0.318, -0.202), Tip = Vector3.new(0.052, 0.371, -0.194), Wide = 0.025, Thick = 0.009 })
+		body.Ears({ Foot = Vector3.new(0.034, 0.318, -0.202), Tip = Vector3.new(0.051, 0.380, -0.194), Wide = 0.024, Thick = 0.009 })
 		body.Eyes({ At = Vector3.new(0.0345, 0.299, -0.2565), Radius = 0.0068 })
 	end,
 }
