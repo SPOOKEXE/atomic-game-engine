@@ -37,6 +37,8 @@ local TOP = 8
 -- the edge with, its depth. A step ends thin just over the pool, or it would take on the depth of its landing on the
 -- way down and fall as one clear pane.
 type Fall = { At: number, Half: number, Low: number, Depth: number, Speed: number, Way: { { number } } }
+-- One point of the middle line of a river.
+type Bend = { At: Vector3, Width: number, Depth: number, Speed: number }
 local LEVEL = TOP - 0.3
 -- Where a fall has landed its water lies a hand over the pool, or the pool would hide its foam.
 -- From its foot on a fall has `DRIFTS` more points, along which its foam floats off.
@@ -375,7 +377,7 @@ local function water(name: string, shape: Enum.WaterShape): WaterBody
 	return body
 end
 
-local function river(name: string, points: { { At: Vector3, Width: number, Depth: number, Speed: number } }, parent: Instance): WaterBody
+local function river(name: string, points: { Bend }, parent: Instance): WaterBody
 	local body = water(name, Enum.WaterShape.River)
 	body.WaveHeight = 0.02
 	body.WaveLength = 1.5
@@ -450,17 +452,19 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 	spring.WaveHeight = 0.02
 	spring.Parent = folder
 	for number, fall in FALLS do
-		local points = {}
+		local points: { Bend } = {}
 		local way = wayOf(fall)
 		for index, at in way do
 			-- What has landed opens like a fan and carries its foam a few metres.
 			local after = index - (#way - DRIFTS)
 			local wide = if index == 1 then 3 elseif after > 0 then 2 + 0.8 * after else 1.9
+			local own = index - (#way - #fall.Way)
+			local thin: number = if own > 0 and fall.Way[own][3] ~= nil then fall.Way[own][3] else fall.Depth
 			table.insert(points, {
 				At = frame:PointToWorldSpace(at),
 				Width = fall.Half * wide,
 				-- In deep water, for a thin and fast sheet would shoot on as clear as glass and foam only where it stops.
-				Depth = if index == 1 then 0.6 elseif after >= 0 then 1.8 else (fall.Way[index - (#way - #fall.Way)] or {})[3] or fall.Depth,
+				Depth = if index == 1 then 0.6 elseif after >= 0 then 1.8 else thin,
 				Speed = if index < 3 then 0.6 elseif after == 0 then 2.6 elseif after == 1 then 2 elseif after == 2 then 1.5 elseif after == 3 then 1.1 else fall.Speed,
 			})
 		end
