@@ -82,7 +82,8 @@ const float DEEPEST = 400.0;
 const float FILM = 0.04, FLOOD_FILM = 0.01;
 // Steps a mirrored ray takes over the picture, each 1.4 times the last.
 const int REFLECTED_STEPS = 20;
-// How steeply a mirrored ray climbs before what it meets is taken at its word.
+// How steeply a mirrored ray climbs at least over the picture. One that hardly climbs would meet
+// the next wave, and that one mirrors what stands over it.
 const float REFLECTED_RISE = 0.06;
 
 // The way out of the water that mirrors: up, but for the faces of a box and painted water.
@@ -112,16 +113,19 @@ float SceneDepthAt(vec2 uv) {
 // ray goes on: behind a thin stem stands the bank, and the sky in its place would show
 // as bright grain. Returns the sky's share of the light and adds the picture's to
 // `seen`, with how much of it there is. `shade` is how much of the sun is hidden there.
+//
+// Over its upper edge the picture is taken to go on as it ends there, for a pond in a wood mirrors
+// crowns that the eye does not see, and no open sky. The surer the lower the ray leaves it.
 vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade, inout vec4 seen) {
 	// A wave's back turns the ray down into the next wave, which mirrors much the
-	// same sky. Nothing on the shore is down there.
+	// same sky, and the same bank before it.
 	float climbs = dot(ray, mirrorsUp);
 	vec3 lifted = normalize(ray + mirrorsUp * (max(abs(climbs), 0.004) - climbs));
 	vec3 sky = mirrorsUp.y > 0.5 ? SkyMirrored(lifted, toSun, shade) : SkyAlong(lifted);
 	// What the picture does not hold of a river's banks is trees as well as sky.
 	if (int(body.Row.Extent.w) == WATER_RIVER) sky *= waterSky;
-	float up = smoothstep(0.0, REFLECTED_RISE, climbs);
-	if (up <= 0.0 || view.Row.Wind.x > 0.0) return sky;
+	if (view.Row.Wind.x > 0.0) return sky;
+	lifted = normalize(ray + mirrorsUp * (max(abs(climbs), REFLECTED_RISE) - climbs));
 	float reach = 0.15 + distance * 0.01;
 	vec4 start = vec4((view.Row.ViewProjection * vec4(from, 1.0)).xyw, AxialDepth(from));
 	vec4 along = vec4((view.Row.ViewProjection * vec4(lifted, 0.0)).xyw, dot(view.Row.CameraDepth.xyz, lifted));
@@ -133,8 +137,8 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade
 	for (int index = 0; index < REFLECTED_STEPS; index++) {
 		float travelled = before + reach;
 		vec3 at = OverPicture(start, along, travelled);
-		if (at.z <= view.Row.Screen.w || any(lessThan(at.xy, vec2(0.0))) || any(greaterThan(at.xy, vec2(1.0)))) break;
-		float solid = SceneDepthAt(at.xy);
+		if (at.z <= view.Row.Screen.w || at.x < 0.0 || any(greaterThan(at.xy, vec2(1.0)))) break;
+		float solid = SceneDepthAt(max(at.xy, vec2(0.0)));
 		// A long last step can pass the far plane, which is still open sky.
 		float beyond = solid < view.Row.Screen.z * 0.99 ? at.z - solid : 0.0;
 		if (beyond > 0.0) {
@@ -147,21 +151,21 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade
 				for (int turn = 0; turn < 5; turn++) {
 					float middle = (near + far) * 0.5;
 					vec3 place = OverPicture(start, along, middle);
-					if (SceneDepthAt(place.xy) < place.z) far = middle;
+					if (SceneDepthAt(max(place.xy, vec2(0.0))) < place.z) far = middle;
 					else near = middle;
 				}
 				vec3 place = OverPicture(start, along, far);
 				uv = place.xy;
-				deep = place.z - SceneDepthAt(uv);
+				deep = place.z - SceneDepthAt(max(uv, vec2(0.0)));
 			}
 			// Further behind than a step is the gap under something, not a face.
 			float gap = deep / (reach * 0.5 + 0.3);
 			if (gap < 1.0) {
-				vec2 edge = min(uv, 1.0 - uv);
-				float sure = up * smoothstep(0.0, 0.12, min(edge.x, edge.y));
+				float edge = min(min(uv.x, 1.0 - uv.x), 1.0 - uv.y);
+				float sure = smoothstep(0.0, 0.12, edge) * (1.0 - 0.7 * smoothstep(0.0, 1.0, -uv.y));
 				// A solid under the surface is seen through it, not in it.
 				float met = left * (1.0 - smoothstep(0.5, 1.0, gap)) * smoothstep(-0.05, 0.05, dot(lifted, mirrorsUp) * far);
-				seen += vec4(textureLod(sceneImage, uv, 0.0).rgb, 1.0) * met * sure;
+				seen += vec4(textureLod(sceneImage, max(uv, vec2(0.0)), 0.0).rgb, 1.0) * met * sure;
 				open += met * (1.0 - sure);
 				left -= met;
 				if (left < 0.02) break;
