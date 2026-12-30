@@ -62,6 +62,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/characters/ToolActivation.hpp>
+#include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/script/ComputeBridgeFwd.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/script/TextChatService.hpp>
@@ -545,6 +546,8 @@ namespace studio {
 		// interest selector runs on a worker and cannot walk a column.
 		std::vector<engine::ecs::Entity> Transient_;
 		void GatherTransient(engine::ecs::Store &store);
+		// What of a planet's dug ground its player is near, settled beside it.
+		engine::scene::TerrainInterest TerrainEdits_;
 
 		// Display label used by legacy teleport following.
 		std::string PlayerName_;

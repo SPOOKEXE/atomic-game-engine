@@ -80,6 +80,7 @@
 #include <engine/scene/streaming/ShardCrossing.hpp>
 #include <engine/scene/streaming/ShardPassenger.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
+#include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/Codec.hpp>
 #include <engine/script/DataScriptPackageTransaction.hpp>
@@ -126,6 +127,15 @@
 namespace server {
 
 	namespace {
+		// A client by the number `TerrainInterest` knows it by, and one that stands for all who
+		// have no player.
+		//@{
+		uint64_t TerrainViewerOf(engine::replication::ClientId client) {
+			return uint64_t(client.Generation) << 32 | client.Index;
+		}
+		constexpr uint64_t TERRAIN_VISITOR = 0xFFFF'FFFF'FFFF'FFFFull;
+		//@}
+
 		std::filesystem::path PortalJournalPath(const Options &settings, engine::core::Name world) {
 			const std::string_view name = world.Text();
 			const auto digest =
@@ -2822,6 +2832,10 @@ namespace server {
 				accepted[index] = visible;
 			}
 			if (Cells) Cells->Narrow(client, candidates, accepted);
+			if (TerrainEdits) {
+				const bool plays = player != engine::ecs::NULL_ENTITY;
+				TerrainEdits->Narrow(plays ? TerrainViewerOf(client) : TERRAIN_VISITOR, candidates, accepted);
+			}
 			if (Region && player == engine::ecs::NULL_ENTITY) {
 				const auto viewer = Viewers.find(client.Index);
 				if (viewer != Viewers.end() && viewer->second.Generation == client.Generation)
@@ -2945,6 +2959,14 @@ namespace server {
 		}
 		Cells->Prepare(store, viewers, store.Time().Tick);
 		Cells->WritePasses(store, viewers, Replication->Authority());
+	}
+
+	void Server::SurveyTerrainEdits(engine::ecs::Store &store) {
+		if (!TerrainEdits) TerrainEdits = std::make_unique<engine::scene::TerrainInterest>();
+		std::vector<engine::scene::TerrainInterest::Viewer> viewers{{TERRAIN_VISITOR, {}}};
+		for (const auto &[slot, occupant] : Players)
+			viewers.push_back({TerrainViewerOf({slot, occupant.Generation}), occupant.Instance});
+		TerrainEdits->Prepare(store, viewers);
 	}
 
 	void Server::SurveyViewers(engine::ecs::Store &store, double nowSeconds) {
@@ -4324,6 +4346,7 @@ namespace server {
 				PublishFirst.Holds = PublishFirst.Service != engine::ecs::NULL_ENTITY &&
 									 store.HasChildren(PublishFirst.Service);
 				SurveyCells(store);
+				SurveyTerrainEdits(store);
 				SurveyViewers(store, nowSeconds);
 				Publishing = &store;
 				Replication->Publish(store, store.Time().Tick, nowSeconds);

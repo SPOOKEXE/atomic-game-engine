@@ -439,10 +439,9 @@ namespace engine::scene {
 
 	double TerrainEditSeenFrom(double size, double detail) {
 		// Cells are so many times smaller than their distance: a chunk is drawn finer from
-		// nearer than `detail` times its side.
-		const double cells = detail * TERRAIN_CHUNK_CELLS;
-		// Two cells across it is a dent, and one is nothing.
-		return size * cells / 2.0;
+		// nearer than `detail` times its side. A thing as wide as one cell is a dent of about eight
+		// pixels in a picture 1080 high, and one half as wide is mostly not in the mesh at all.
+		return size * detail * TERRAIN_CHUNK_CELLS;
 	}
 
 	std::string TerrainRegionName(const TerrainRegionKey &key) {

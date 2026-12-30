@@ -34,6 +34,7 @@
 #include <engine/world/Universe.hpp>
 
 #include <algorithm>
+#include <array>
 #include <client/Replicated.hpp>
 #include <cmath>
 #include <optional>
@@ -302,6 +303,7 @@ namespace studio {
 				if (found != entities.end() && found->Id == entity.Id)
 					accepted[static_cast<size_t>(found - entities.begin())] = 0;
 			}
+			TerrainEdits_.Narrow(Handle.Index, entities, accepted);
 		});
 
 		Handle = Server.Admit();
@@ -440,6 +442,9 @@ namespace studio {
 			Transient_.begin(), Transient_.end(), [](engine::ecs::Entity left, engine::ecs::Entity right) {
 				return left.Id < right.Id;
 			}
+		);
+		TerrainEdits_.Prepare(
+			store, std::array{engine::scene::TerrainInterest::Viewer{Handle.Index, Player_}}
 		);
 	}
 

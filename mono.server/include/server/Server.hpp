@@ -68,6 +68,7 @@ namespace engine::assets {
 }
 
 namespace engine::scene {
+	class TerrainInterest;
 	struct ClientVisibilitySurvey;
 	struct CollisionShapes;
 	struct PlanetMaps;
@@ -815,6 +816,9 @@ namespace server {
 		// Settles which streaming cells each player is near. Only the publish
 		// path may call it, as for `SurveyVisibility`.
 		void SurveyCells(engine::ecs::Store &store);
+
+		// The same for what was dug and built on a planet.
+		void SurveyTerrainEdits(engine::ecs::Store &store);
 
 		// Puts one project world's streaming cells in place, before its physics
 		// and scripts see it.
@@ -1818,6 +1822,8 @@ namespace server {
 		// Which streaming cells each player is near, as `SurveyCells` last left
 		// it. Read by the publishing lanes beside `Visibility`.
 		std::unique_ptr<CellInterest> Cells;
+		// Which edits of a planet's ground each player is near, read beside it.
+		std::unique_ptr<engine::scene::TerrainInterest> TerrainEdits;
 
 		// What the clients that only look in are sent of a world that does not
 		// stream, looked at again a few times a second while there are any.

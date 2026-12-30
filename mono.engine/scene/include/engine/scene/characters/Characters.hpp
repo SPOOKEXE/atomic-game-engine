@@ -607,7 +607,8 @@ namespace engine::scene {
 
 	// How far `entity` is from `player`'s character root, for ordering what a
 	// joining client receives first. Measured from the origin while the player
-	// has no character. Infinity for an entity with no `Transform`.
+	// has no character. Infinity for an entity with no `Transform`, but for the edited
+	// ground of a planet, which has a place of its own.
 	float DistanceFromPlayer(const ecs::Store &store, ecs::Entity player, ecs::Entity entity);
 
 	// How many of the nearest entities a host puts in front of a joining

@@ -23,13 +23,16 @@
 #include <engine/scene/characters/Upright.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/ShardBirths.hpp>
 #include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/world/Postbox.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1046,12 +1049,29 @@ namespace engine::scene {
 		return held->Active;
 	}
 
+	namespace {
+		// Metres to the middle of an edited region of round ground. Flat ground is sent as it
+		// comes, all of it.
+		float
+		DistanceToRegion(const ecs::Store &store, const TerrainRegion &region, const core::Vector3 &from) {
+			if (!PlanetsOf(store).Any()) return std::numeric_limits<float>::infinity();
+			const double side =
+				double(TERRAIN_REGION) * TERRAIN_BRICK * SmoothTerrainSettings(store).VoxelSize;
+			const world::WorldPoint at = world::WorldPointOf(store, from);
+			return float(std::hypot(
+				(region.X + 0.5) * side - at.X, (region.Y + 0.5) * side - at.Y, (region.Z + 0.5) * side - at.Z
+			));
+		}
+	}
+
 	float DistanceFromPlayer(const ecs::Store &store, ecs::Entity player, ecs::Entity entity) {
 		const auto *transform = store.Get<Transform>(entity);
-		if (transform == nullptr) return std::numeric_limits<float>::infinity();
+		const auto *ground = transform == nullptr ? store.Get<TerrainRegion>(entity) : nullptr;
+		if (transform == nullptr && ground == nullptr) return std::numeric_limits<float>::infinity();
 		core::Vector3 focus = core::Vector3::Zero;
 		if (const auto *rig = store.Get<Character>(CharacterOf(store, player)))
 			if (const auto *root = store.Get<Transform>(rig->Root)) focus = root->Frame.Position;
+		if (ground != nullptr) return DistanceToRegion(store, *ground, focus);
 		return (transform->Frame.Position - focus).Magnitude();
 	}
 

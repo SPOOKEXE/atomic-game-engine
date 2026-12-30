@@ -120,8 +120,9 @@ namespace engine::scene::detail {
 		const uint64_t along = uint64_t(TERRAIN_PATCH) << level, floor = along * along;
 		if (regions >= floor) return uint32_t(along * REGION);
 		if (regions * uint64_t(4) >= floor) return uint32_t(along * REGION / 2);
-		// A patch is seen by itself however little of it was edited.
-		return level == 0 && regions != 0 ? uint32_t(REGION) : 0;
+		// A patch is seen by itself however little of it was edited, and a dig by hand is about
+		// half as wide as the region it is in.
+		return level == 0 && regions != 0 ? uint32_t(REGION / 2) : 0;
 	}
 
 	double PatchTree::Distance(const Node &node, const std::array<double, 3> &place) {
