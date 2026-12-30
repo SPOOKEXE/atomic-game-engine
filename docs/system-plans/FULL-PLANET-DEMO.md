@@ -3,7 +3,7 @@
 **Status: a scene, planned for after the [planets plan](PLAN-procedural-planets.md).** Revised 2026-12-30.
 
 The engine makes the ground, the sky, the sea and the pull of a planet. This page holds only the scene that shows them, and
-what a player does in it. Slice P12 of that plan builds the first part of it, and v0.32 the rest.
+what a player does in it. Slice P12 of that plan builds it.
 
 ## Goal
 

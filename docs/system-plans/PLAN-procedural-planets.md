@@ -1,6 +1,6 @@
 # Procedural planets plan
 
-**Status: proposed for v0.29.** Branch: new. Checked against `7dfc03ad5` on 2026-12-30.
+**Status: being built since 2026-12-30, in v0.28.** Branch: new. Checked against `7dfc03ad5` on 2026-12-30.
 
 [Terrain](terrain-system.md) owns flat ground and the node graph, and the [planet demo](FULL-PLANET-DEMO.md) owns
 the scene that shows this plan. Marks: `[M]` measured here, `[C]` read in the code, `[U]` said by the user, `[W]` from a
@@ -53,15 +53,17 @@ gives:
 | 1,300 km | 1,000 |
 | 6,371 km (Earth) | 4,900. A face of 8192 brings 1,220, and is an offline job |
 
-## Decisions for you
+## Decisions
+
+`[U]` All six were answered on 2026-12-30 with the recommended option.
 
 | # | question | recommended | if not |
 |---|---|---|---|
 | D1 | How large is the planet we judge by? | 1,000 km. Mapped every 767 m, and the horizon is 1.9 km off at eye height. Earth's size is a second test that must also pass | Earth first: rivers and valleys under 5 km come from the fine step alone, so it looks rougher until P8 |
 | D2 | Is the baked map a file, or does each machine bake it? | A file, sent once like any asset. The simulation may then use any maths and later the GPU or a neural model | Each machine waits up to 3 minutes, and all of the bake must give equal bits everywhere |
 | D3 | Does the planet turn? | No. It stands still, and the sun and stars turn round it. A moon to land on stands still as well; one only to look at may move | A turning planet carries every part, body and player with it. That is a plan of its own |
-| D4 | Players far apart in one server? | v0.29: all within 8 km of each other, or coarse. v0.30: a world for each group (P13) | P13 comes into v0.29 and moves the demo back |
-| D5 | Own gravity for each thing (a v0.30 line of the roadmap)? | Comes forward: P2 builds it for all, planets are its first user | P2 waits for v0.30, and so do P3 and all that follows it |
+| D4 | Players far apart in one server? | First: all within 8 km of each other, or coarse. Later: a world for each group (P13) | P13 comes first and moves the demo back |
+| D5 | Own gravity for each thing (the gravity controller of the roadmap)? | Comes forward: P2 builds it for all, planets are its first user | P2 waits, and so do P3 and all that follows it |
 | D6 | The node graph and terrain diffusion, both v0.29 lines? | After P8. The graph then wraps bake steps that work, and diffusion is one more way to fill the map | The graph first: nothing round is seen for longer |
 
 Assumed, say if wrong:
@@ -331,7 +333,7 @@ Each picture gets pass or fail for each line, with what was seen. A fail is mend
 | P10 | Plants, stones and far forest on the ball | density by true area within 3 % at a face's middle and corner; trunk within 1 degree of up; no jump in colour over 10 of 255 where trees end; the eight pictures pass from 73 m at a forest's edge | `just test`, suite `engine.vegetation.roundworld` (new) | 16.7 ms a frame at 2 m | 6 chunks of plants a tick cannot keep up at 50 m a second |
 | P11 | Edits: sent only to who is near, read and written by scripts, saved in a file, a data store or a place | 200,000 edited bricks on disk with 65,536 in memory; a player who joins gets only those within reach; written, wiped, read back equal; hostile bytes refused | `just test`, suite `engine.scene.planetedits` (new) | 1 ms a tick | joining takes over 10 s |
 | P12 | Demo, docs, skills, three rounds of optimisation against the budgets, this page cut down | `just check-pr` passes, and all budgets of the first table are met in `release` | `just check-pr`; numbers from `just bench demo.planet` | the first table | three rounds gain under 5 % each |
-| P13 | v0.30: a world for each group of players far apart, with one store of edits | two players on two sides, each exact to 1 mm; they meet and see each other | `just test`, suite `engine.game.planetgroups` (new) | 10 ms a tick for 4 groups | the worlds disagree about an edit |
+| P13 | Later: a world for each group of players far apart, with one store of edits | two players on two sides, each exact to 1 mm; they meet and see each other | `just test`, suite `engine.game.planetgroups` (new) | 10 ms a tick for 4 groups | the worlds disagree about an edit |
 
 P1 and P4 do not wait for each other. P2 needs P1, P3 needs P2, P5 needs P1, P3 and P4. P6 needs P3. P7, P10 and P11 need P5. P8
 needs P7. P9 needs P5 and P6. P12 comes last.
