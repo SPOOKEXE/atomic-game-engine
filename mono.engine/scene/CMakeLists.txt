@@ -108,6 +108,11 @@ if(MONO_FUZZ_SCENE)
 		INSTRUMENT engine_core engine_scene
 	)
 	target_include_directories(fuzz_planet_map PRIVATE src)
+	mono_add_fuzzer(fuzz_terrain_edits
+		SOURCES fuzz/TerrainEdits.cpp
+		INSTRUMENT engine_core engine_scene
+	)
+	target_include_directories(fuzz_terrain_edits PRIVATE src)
 endif()
 
 option(MONO_FUZZ_SURFACE_MASKS "Build the painted mask reader with libFuzzer and sanitizers" OFF)
