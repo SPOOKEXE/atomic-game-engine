@@ -68,11 +68,25 @@ planet's own radius for air of full height.
 
 Moonlight and starlight do not exist. Light the night yourself.
 
+**Stars** are out where the sky is dark. By day the air hides them, and high over a sunlit land they stay faint,
+until the planet is small enough to leave the eye in the dark. `StarsEffect.Size` is a radius in pixels of
+the screen: 0.7 is a point, and the usual 1.5 a small disc.
+
+**Colours** of ground are linear light. `Color3.fromRGB(92, 86, 80)` as a `TerrainLayer.Color` looks nearly white,
+from space most of all. Raise each part to the power 2.2 first.
+
+## What it costs
+
+At 2560x1440 on an RTX 4090 the sky and the air before all that is drawn take 0.55 ms at the most with
+12 `Samples`, near the ground, and 0.23 ms from 2,316 km. With 24 it is 1.05 ms. The sky of a flat world takes
+0.06 ms, and that of a moon 0.1 ms.
+
 ## What it does not do yet
 
 - One planet has its air at a time, the nearest. Another in the same sky is a ball without.
 - A `CloudCompute` and `WeatherCompute` clouds are for flat worlds. The cloud dome is not drawn round a planet.
-- A `WaterBody` lies level along +Y and takes its light so. In a mirror it has no air before it.
+- A `WaterBody` that you place lies level along +Y. The sea and the lakes of a planet are round. Water in a
+  mirror has no air before it.
 - The exposure does not change by itself. Space at noon is as bright as the ground.
 - A world without a `TerrainPlanet` has the sky it always had, and does not read `PlanetRadius`,
   `AtmosphereHeight` and `Samples`.
@@ -90,7 +104,9 @@ height or sunlight asks these, and all of them give the flat answer in a flat wo
 | How much a surface faces up | `FacesUp(normal, world)` | `engine-place.glsl` |
 | What is left of the sun | `SunThroughAir(world)` | `engine-air.glsl` |
 | The share of the sky's light | `SkyOverPlace(world)` | `engine-air.glsl` |
-| The air on a way | `AirMarch(up, altitude, way, far, steps)` | `engine-air.glsl` |
+| The air from one place to another | `AirTo(up, altitude, along, altitudeThere, upThere, steps)` | `engine-air.glsl` |
+| The air on an endless way | `AirMarch(up, altitude, way, AIR_ENDLESS, steps)` | `engine-air.glsl` |
+| Light through the air to the eye | `ThroughAir(lit, world)` | `engine-air.glsl` |
 | The same without the pass's data | `UpBeside`, `AltitudeBeside`, `BallAlong` | `engine-round.glsl` |
 
 Never take `world.y` for a height or `normal.y` for a slope. Never write
