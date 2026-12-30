@@ -45,7 +45,7 @@ local RunService = game:GetService("RunService")
 local humanoid = assert(character:WaitForChild("Humanoid", 10)) :: Humanoid
 
 RunService.Heartbeat:Connect(function()
-	local root = humanoid.RootPart
+	local root = humanoid.RootPart :: BasePart?
 	if not root then
 		return
 	end
