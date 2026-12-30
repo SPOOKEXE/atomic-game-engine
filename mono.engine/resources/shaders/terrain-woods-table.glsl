@@ -15,15 +15,18 @@ layout(set = TERRAIN_UNIFORM_SET, binding = TERRAIN_WOODS) uniform TerrainWoods 
 	vec4 Table;
 	// xyz: towards the sun.
 	vec4 Sun;
+	// Metres from the eye at which the last ground cover and the last shrub stand.
+	vec4 Low;
 } terrainWoods;
 
 const float WOOD_TALLEST = 80.0, WOOD_WIDEST = 32.0; // `scene::FarWoods`
+const float SHRUB_TALLEST = 5.0, SHRUB_WIDEST = 8.0, GRASS_TALLEST = 2.0;
 const vec3 WOOD_TEXELS = vec3(64.0, 32.0, 8.0);
 // The top of a giant, by the height of its wood.
 const float WOOD_GIANT = 1.25;
 
 vec4 WoodPage(vec3 at, float page) {
-	return textureLod(terrainWoodPages, vec3(at.xy, (at.z + page) / 4.0), 0.0);
+	return textureLod(terrainWoodPages, vec3(at.xy, (at.z + page) / 8.0), 0.0);
 }
 
 // What nearly every tree wants of slope: 1 on land up to 25 degrees steep, 0 from 40 on.

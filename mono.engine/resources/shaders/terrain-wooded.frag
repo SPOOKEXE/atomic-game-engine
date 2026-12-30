@@ -49,6 +49,13 @@ void main() {
 			grain = mix(grain, TurfGrain(stand, CoverMetres(inPlace), width), tiles.Share);
 		}
 		surface.Colour *= TurfFloor(stand) * grain;
+		CoverOn(tiles.First, inPlace);
+		float free = (1.0 - min(sum.x + sum.y + sum.z + sum.w, 1.0)) * smoothstep(-0.5, 1.0, inShore);
+		LowSeen low = LowSeenOn(
+			inPlace, metres, CoverTo(normalize(inPlace)), CoverTo(normal), CoverTo(terrainWoods.Sun.xyz), wood.Hides, free, width
+		);
+		surface = LowOver(low, surface);
+		surface.Normal = normalize(mix(surface.Normal, CoverBack(low.Normal), low.Hides));
 	} else
 		wood.Hides = 1.0;
 	surface = TerrainRivered(

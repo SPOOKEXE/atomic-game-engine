@@ -15,6 +15,7 @@
 // The canopy trees of a layer that reaches far come in tiles instead, which
 // `FarTrees.cpp` keeps.
 
+#include "FarWoodsTable.hpp"
 #include "PaintWatch.hpp"
 #include "PlantGeometry.hpp"
 #include "Publisher.hpp"
@@ -634,7 +635,7 @@ namespace engine::vegetation {
 		//@{
 		std::shared_ptr<const scene::FarWoods> FarOff;
 		uint64_t FarOffRules = 0;
-		float FarOffFrom = 0.0f;
+		PlantReach FarOffReach;
 		//@}
 		// Whether regions far away wait whose chunks came or went, and until which tick.
 		bool RegionsHeld = false;

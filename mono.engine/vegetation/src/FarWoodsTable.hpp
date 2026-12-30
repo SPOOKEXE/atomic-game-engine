@@ -4,6 +4,7 @@
 // `PlanetWoods` and the species of the layer.
 
 #include <engine/scene/planets/FarWoods.hpp>
+#include <engine/vegetation/Placement.hpp>
 #include <engine/vegetation/Species.hpp>
 
 #include <cstdint>
@@ -11,18 +12,21 @@
 #include <span>
 
 namespace engine::vegetation {
+	// Metres from the eye at which the last ground cover, shrub and tree of a layer stand.
+	struct PlantReach {
+		float Grass = 0.0f, Shrubs = 0.0f, Trees = 0.0f;
+
+		bool operator==(const PlantReach &) const = default;
+	};
+
 	// The table for a layer on round ground.
 	//
 	// @param species Of the layer, with the biomes of a planet each belongs to, as `Generation` has
 	//                them.
-	// @param seed    Of its placement.
-	// @param density Of its placement.
-	// @param from    Metres from the eye at which its last tree stands.
 	std::shared_ptr<const scene::FarWoods> MakeFarWoods(
 		std::span<const SpeciesRecipe> species,
 		std::span<const uint32_t> biomes,
-		uint64_t seed,
-		float density,
-		float from
+		const PlacementSettings &settings,
+		const PlantReach &reach
 	);
 }

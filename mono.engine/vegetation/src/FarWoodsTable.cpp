@@ -1,5 +1,6 @@
 #include "FarWoodsTable.hpp"
 
+#include "LowPlants.hpp"
 #include "Seeds.hpp"
 
 #include <engine/scene/planets/PlanetBiomes.hpp>
@@ -115,16 +116,24 @@ namespace engine::vegetation {
 		}
 	}
 
+	namespace {
+		std::array<uint8_t, 4> Texel(const Color3 &colour, float share) {
+			return {
+				Part(std::sqrt(colour.R)), Part(std::sqrt(colour.G)), Part(std::sqrt(colour.B)), Part(share)
+			};
+		}
+	}
+
 	std::shared_ptr<const FarWoods> MakeFarWoods(
 		std::span<const SpeciesRecipe> species,
 		std::span<const uint32_t> biomes,
-		uint64_t seed,
-		float density,
-		float from
+		const PlacementSettings &settings,
+		const PlantReach &reach
 	) {
 		const std::array<Grown, scene::PLANET_BIOMES> grown = GrownBy(species, biomes);
-		const float stands = std::clamp(density, 0.0f, 1.0f);
+		const float stands = std::clamp(settings.Density, 0.0f, 1.0f);
 		auto pages = std::make_shared<std::vector<std::array<uint8_t, 4>>>(FarWoods::PAGE * FarWoods::PAGES);
+		const LowPlants low(species, biomes, settings);
 		size_t at = 0;
 		for (uint32_t water = 0; water < FarWoods::WATERS; ++water)
 			for (uint32_t damp = 0; damp < FarWoods::DAMPS; ++damp)
@@ -138,6 +147,18 @@ namespace engine::vegetation {
 					const scene::PlanetBiomeShares shares = scene::PlanetBiomesOf(
 						climate, FarWoods::HIGHEST * float(water) / float(FarWoods::WATERS - 1)
 					);
+					const LowStand shrubs = low.At(Stratum::Understory, shares, climate),
+								   grass = low.At(Stratum::Ground, shares, climate);
+					(*pages)[at + FarWoods::PAGE * 4] = {
+						Part(shrubs.Cover),
+						Part(shrubs.Height / FarWoods::SHRUB_TALLEST),
+						Part(shrubs.Width / FarWoods::SHRUB_WIDEST),
+						Part(shrubs.Hides / std::max(shrubs.Cover, 1e-4f))
+					};
+					(*pages)[at + FarWoods::PAGE * 5] = Texel(shrubs.Colour, grass.Hides);
+					(*pages)[at + FarWoods::PAGE * 6] = Texel(shrubs.Darker, shrubs.Dark);
+					(*pages)[at + FarWoods::PAGE * 7] =
+						Texel(grass.Colour, grass.Height / FarWoods::GRASS_TALLEST);
 					float whole = 0.0f, open = 0.0f;
 					WoodSample wood;
 					// Of the darker and of the lighter trees.
@@ -192,11 +213,14 @@ namespace engine::vegetation {
 					};
 				}
 		auto woods = std::make_shared<FarWoods>();
-		woods->From = from;
+		woods->From = reach.Trees;
+		woods->GrassTo = reach.Grass;
+		woods->ShrubsTo = reach.Shrubs;
 		woods->Stands = stands;
-		woods->Shift = scene::WoodShiftOf(seed);
-		uint64_t signature =
-			Combine(Combine(seed, std::bit_cast<uint32_t>(from)), std::bit_cast<uint32_t>(stands));
+		woods->Shift = scene::WoodShiftOf(settings.Seed);
+		uint64_t signature = settings.Seed;
+		for (const float number : {reach.Trees, reach.Grass, reach.Shrubs, stands})
+			signature = Combine(signature, std::bit_cast<uint32_t>(number));
 		for (const std::array<uint8_t, 4> &texel : *pages)
 			signature = Combine(signature, std::bit_cast<uint32_t>(texel));
 		woods->Signature = signature == 0 ? 1 : signature;

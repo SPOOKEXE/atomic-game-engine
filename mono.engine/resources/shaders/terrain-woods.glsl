@@ -110,6 +110,19 @@ float WoodGrouped(float cover, vec3 foot, float width) {
 	return 1.0 + (1.8 * smoothstep(0.36, 0.64, noise) - 0.9) * room;
 }
 
+// What `WoodAt` found out on its way, for the low plants of the same place: where in the table it is, and how
+// well plants root there.
+vec3 woodSought = vec3(0.0), woodFoot = vec3(0.0);
+float woodRooted = 0.0;
+
+// `scene::ThicketAt`, and the mean of it.
+const float WOOD_THICKETS = 0.5;
+float WoodThicket(vec3 foot, float width) {
+	foot += terrainWoods.Shift.xyz + 9216.0;
+	float noise = TerrainNoise(foot, 64.0, width) * 0.6 + TerrainNoise(foot, 16.0, width) * 0.4;
+	return mix(smoothstep(0.44, 0.56, noise), WOOD_THICKETS, smoothstep(4.0, 24.0, width));
+}
+
 // @param level As `TerrainLevel` gives it.
 // @param way   From the eye, for who asks from `shell` metres over the ground: then it is the place where the way comes
 //              down to the crowns.
@@ -118,12 +131,15 @@ WoodStand WoodAt(vec3 at, float level, float width, vec3 way, float shell) {
 	float height = TerrainHeight(at), over = height - TERRAIN_AIR(TerrainBodyAt(at)).y;
 	bool sea = terrainWoods.Shift.w > 0.5;
 	float roots = WoodRoots(level) * (sea ? smoothstep(0.2, 1.0, over) : 1.0);
+	woodRooted = roots;
 	if (roots <= 0.0) return WOOD_NONE;
 	vec3 seek = WoodSeek(TerrainClimateAt(at, height, width), over);
+	woodSought = seek;
+	woodFoot = TerrainPlaceOf(at) - TerrainUp(at) * height;
 	vec4 stands = WoodPage(seek, 0.0);
 	if (stands.x < 0.004) return WOOD_NONE;
 	vec4 looks = WoodPage(seek, 1.0);
-	vec3 up = TerrainUp(at), foot = TerrainPlaceOf(at) - up * height;
+	vec3 up = TerrainUp(at), foot = woodFoot;
 	float falls = max(-dot(way, up), 0.04);
 	vec3 on = (way + up * falls) / falls, wide = WoodWide(at);
 	float tall = shell > 0.0 ? WOOD_TALLEST * stands.w : 0.0;
@@ -409,5 +425,157 @@ TerrainSurface WoodOver(WoodSeen seen, TerrainSurface surface) {
 	surface.Dullness *= 1.0 - seen.Hides;
 	surface.Scatter.Bleed *= 1.0 - seen.Hides;
 	surface.Scatter.Spark *= 1.0 - seen.Hides;
+	return surface;
+}
+
+// Shrubs and ground cover past the last real ones: what the leaves of a place hide of the ground, painted on
+// it. Near by each shrub is a blob where the way to the ground runs through it. From further off, where a
+// blob is no wider than a pixel, all that is left is how much of the ground they hide.
+struct LowSeen {
+	float Hides;
+	// What the ground between is multiplied by.
+	float Floor;
+	vec3 Colour;
+	vec3 Normal;
+};
+
+// The shares of its distance at which the first plants of a kind end, for they end by their size.
+const float GRASS_ENDS = 0.28, SHRUBS_END = 0.6;
+// The darkest shade under a shrub, and that between blades of grass.
+const float SHRUB_SHADE = 0.5, GRASS_SHADE = 0.1;
+// How bright blades are beside an even cover of their colour: they stand in each other's shade.
+const vec3 GRASS_LIT = vec3(0.4, 0.45, 0.45);
+
+// How many of the plants of a kind are drawn as such.
+float LowStands(float away, float to, float ends) {
+	return clamp((1.0 - away / max(to, 1e-3)) / (1.0 - ends), 0.0, 1.0);
+}
+
+struct Shrub {
+	// Metres back from the ground to where the way meets it, or below zero for none.
+	float Back;
+	vec3 Normal;
+	float Luck;
+};
+
+// The shrub that is met first on a straight way down to the ground.
+//
+// One stands in a square of a lattice, somewhere in it, or none.
+//
+// @param on   Metres on the tile's plane where the way ends.
+// @param way  Down to there, in the axes of the tile.
+// @param lean How the ground rises along those axes.
+// @param size The metres of a shrub across and up.
+Shrub ShrubOn(vec2 on, vec3 way, vec2 lean, vec2 size, float cell, float taken) {
+	Shrub found = Shrub(-1.0, vec3(0.0, 1.0, 0.0), 0.5);
+	float falls = max(dot(lean, way.xz) - way.y, 0.08);
+	vec2 back = -way.xz / falls * size.y;
+	int around = int(65536.0 / cell + 0.5), blocks = 1 + int(min(length(back) / cell * 1.4, 2.0));
+	for (int block = 0; block < blocks; ++block) {
+		ivec2 low = ivec2(floor((on + back * (float(block) + 0.5) / float(blocks)) / cell - 0.5));
+		for (int index = 0; index < 4; ++index) {
+			ivec2 at = low + ivec2(index & 1, index >> 1), tile = (at + around) % around;
+			uint n = uint(tile.x) * 2654435769u ^ uint(tile.y) * 1597334677u;
+			n = (n ^ (n >> 15)) * 2246822519u;
+			n ^= n >> 13;
+			if (float(n >> 22) / 1023.0 >= taken) continue;
+			vec3 luck = vec3(uvec3(n, n >> 7, n >> 14) & 127u) / 127.0;
+			float scale = 0.5 + 0.8 * luck.z;
+			vec2 radius = vec2(size.x, size.y) * 0.5 * scale;
+			vec2 stem = (vec2(at) + 0.5 + (luck.xy - 0.5) * max(1.0 - 2.0 * radius.x / cell, 0.0)) * cell - on;
+			// From the ground up along the way, in a space where the shrub is a ball that sits on the ground.
+			vec3 start = vec3(-stem.x, 0.0, -stem.y) / radius.x, go = vec3(-way.x, 0.0, -way.z) / radius.x;
+			start.y = -0.8;
+			go.y = falls / radius.y;
+			float a = dot(go, go), b = dot(start, go), root = b * b - a * (dot(start, start) - 1.0);
+			if (root <= 0.0) continue;
+			float far = (sqrt(root) - b) / a;
+			if (far <= 0.0 || far <= found.Back) continue;
+			vec3 met = start + go * far;
+			found = Shrub(far, normalize(vec3(met.x / radius.x, met.y / radius.y, met.z / radius.x)), float(n >> 24) / 255.0);
+		}
+	}
+	return found;
+}
+
+// @param place  From the eye, where `WoodAt` was asked before.
+// @param on     Metres on the tile's plane.
+// @param way    From the eye, and the normal of the ground and the sun, in the axes of the tile.
+// @param facing How far the ground faces the eye.
+// @param shade  How much of the place lies under trees.
+LowSeen LowSeenOn(vec3 place, vec2 on, vec3 way, vec3 normal, vec3 sun, float shade, float free, float width) {
+	LowSeen seen = LowSeen(0.0, 1.0, vec3(0.0), normal);
+	free *= woodRooted * (1.0 - 0.6 * shade);
+	if (free <= 0.0 || terrainWoods.Low.x <= 0.0) return seen;
+	float away = length(place), facing = max(-dot(way, normal), 0.05);
+	float slant = min(sqrt(max(1.0 - facing * facing, 0.0)) / facing, 12.0);
+	float grasses = free * (1.0 - LowStands(away, terrainWoods.Low.x, GRASS_ENDS));
+	float shrubs = free * (1.0 - LowStands(away, terrainWoods.Low.y, SHRUBS_END));
+	vec4 mean = WoodPage(woodSought, 5.0);
+	if (grasses > 0.0) {
+		vec4 grass = WoodPage(woodSought, 7.0);
+		// Blades some pixels wide, and the clumps and patches they stand in. From further off a grain is many
+		// blades, and one is more like the next.
+		float octave = max(log2(width * 2.0 / 0.25), 0.0), whole = floor(octave), grain = 0.25 * exp2(whole);
+		float blades = mix(TerrainNoise(on, grain, 0.0), TerrainNoise(on, 2.0 * grain, 0.0), octave - whole);
+		float lights = mix(TerrainNoise(on + 151.0, grain, 0.0), TerrainNoise(on + 151.0, 2.0 * grain, 0.0), octave - whole) - 0.5;
+		float clear = 1.0 / (1.0 + 0.5 * octave);
+		float patches = 0.7 * TerrainNoise(on + 71.0, 8.0, width) + 0.5 * TerrainNoise(on + 33.0, 2.0, width) - 0.6;
+		float hides = clamp((1.0 - pow(1.0 - mean.a, 1.0 + 0.8 * min(slant, 3.0))) * (1.0 + 0.8 * patches), 0.0, 0.95);
+		// Of a noise like this so much lies over that.
+		float over = 0.5 + 0.55 * (0.5 - hides);
+		seen.Hides = mix(hides, smoothstep(over - 0.07, over + 0.07, blades), clear) * grasses;
+		float light = exp2(5.2 * clear * lights) / (1.0 + 0.2 * clear * clear);
+		seen.Colour = grass.rgb * grass.rgb * GRASS_LIT * (0.6 + 0.28 * min(slant, 4.0)) * light * mix(vec3(0.95, 1.0, 1.05), vec3(1.15, 1.0, 0.9), clamp(light - 0.5, 0.0, 1.0));
+		seen.Floor = 1.0 - GRASS_SHADE * grasses;
+	}
+	vec4 stand = WoodPage(woodSought, 4.0);
+	float cover = stand.x * shrubs;
+	if (cover > 0.002) {
+		vec2 size = max(vec2(stand.z * SHRUB_WIDEST, stand.y * SHRUB_TALLEST), vec2(0.3));
+		vec4 darker = WoodPage(woodSought, 6.0);
+		vec3 all = mean.rgb * mean.rgb, dark = darker.rgb * darker.rgb;
+		vec3 lighter = darker.w < 0.95 ? max(all - dark * darker.w, 0.0) / (1.0 - darker.w) : all;
+		cover = min(cover * WoodThicket(woodFoot, width) / WOOD_THICKETS, 0.9);
+		float alone = smoothstep(1.0, 2.6, min(size.x, size.y) / width);
+		float sides = 1.0 - pow(1.0 - cover * stand.w, 1.0 + 0.8 * slant * size.y / size.x);
+		float hides = sides * (1.0 - alone), under = 1.0 - SHRUB_SHADE * cover * (1.0 - alone);
+		vec3 colour = all, facingSun = normalize(normal + vec3(0.0, 0.4, 0.0));
+		if (alone > 0.0) {
+			// So wide a square that most of them hold a shrub, in steps, or the lattice would tear.
+			float cell = exp2(ceil(2.0 * log2(size.x * 1.25)) * 0.5), room = 0.785 * size.x * size.x * 0.83 / (cell * cell);
+			for (int step = 0; step < 6 && cover / room < 0.45; ++step) {
+				cell *= 1.41421356;
+				room *= 0.5;
+			}
+			vec2 lean = -normal.xz / max(normal.y, 0.2);
+			float taken = min(cover / room, 1.0);
+			Shrub shrub = ShrubOn(on, way, lean, size, cell, taken);
+			if (shrub.Back >= 0.0) {
+				float leaves = TerrainNoise(on - way.xz * shrub.Back + vec2(0.7, 0.4) * shrub.Back * way.y, 0.5, width);
+				// Its leaves are thin at the rim, and dark below.
+				float rim = clamp(1.6 * abs(dot(shrub.Normal, way)), 0.0, 1.0);
+				hides += alone * smoothstep(-0.1, 0.1, rim * (0.5 + 0.5 * stand.w) - leaves);
+				float kind = step(fract(shrub.Luck * 5.7), darker.w);
+				colour = mix(all, mix(lighter, dark, kind) * (0.7 + 0.6 * shrub.Luck) * (0.6 + 0.8 * leaves) * (0.75 + 0.35 * shrub.Normal.y), alone);
+				facingSun = mix(facingSun, normalize(shrub.Normal + normal * 0.6), alone);
+			} else if (sun.y > 0.1) {
+				if (ShrubOn(on, -sun, lean, size, cell, taken).Back >= 0.0) under *= 1.0 - SHRUB_SHADE * alone;
+			}
+		}
+		hides = min(hides, 1.0);
+		// Shrubs stand over the grass.
+		seen.Floor *= under;
+		seen.Colour = mix(seen.Colour * under * seen.Hides, colour, hides) / max(mix(seen.Hides, 1.0, hides), 1e-3);
+		seen.Normal = normalize(mix(normal, facingSun, hides));
+		seen.Hides = mix(seen.Hides, 1.0, hides);
+	}
+	return seen;
+}
+
+TerrainSurface LowOver(LowSeen seen, TerrainSurface surface) {
+	surface.Colour = mix(surface.Colour * seen.Floor, seen.Colour, seen.Hides);
+	surface.Roughness = mix(surface.Roughness, 0.9, seen.Hides);
+	surface.Dullness *= 1.0 - seen.Hides;
 	return surface;
 }

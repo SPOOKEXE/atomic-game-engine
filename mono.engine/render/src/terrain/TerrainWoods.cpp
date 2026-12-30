@@ -88,6 +88,7 @@ namespace engine::render {
 			1.0f / std::max(woods->Stands, 0.01f)
 		};
 		out.Sun = glm::vec4(sun, 0.0f);
+		out.Low = {woods->GrassTo, woods->ShrubsTo, 0.0f, 0.0f};
 		return out;
 	}
 

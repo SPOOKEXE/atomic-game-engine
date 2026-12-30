@@ -1,6 +1,7 @@
 #pragma once
 
-// The woods of a round body as one mass, for whoever draws them from too far away for trees.
+// The woods and the low plants of a round body as one mass, for whoever draws them from too far away for
+// plants.
 //
 // How much of a place lies under crowns follows from its climate, by the biomes that plants are
 // placed by, so a small table over the climate says it. Whether a very place is in a wood or in
@@ -54,7 +55,7 @@ namespace engine::scene {
 		// Texels along the degrees, the moisture and the metres over the sea.
 		static constexpr uint32_t WARMTHS = 64, DAMPS = 32, WATERS = 8;
 		static constexpr size_t PAGE = size_t{WARMTHS} * DAMPS * WATERS;
-		static constexpr uint32_t PAGES = 4;
+		static constexpr uint32_t PAGES = 8;
 		// What the ends of the table stand for. Moisture goes from 0 to 1.
 		//@{
 		static constexpr float COLDEST = -20.0f, WARMEST = 44.0f;
@@ -63,10 +64,13 @@ namespace engine::scene {
 		// Metres that 255 stands for.
 		//@{
 		static constexpr float TALLEST = 80.0f, WIDEST = 32.0f;
+		static constexpr float SHRUB_TALLEST = 5.0f, SHRUB_WIDEST = 8.0f, GRASS_TALLEST = 2.0f;
 		//@}
 
 		// Metres from the eye at which the last tree stands.
 		float From = 0.0f;
+		// The same for ground cover and for shrubs, of which the smallest end sooner.
+		float GrassTo = 0.0f, ShrubsTo = 0.0f;
 		// How much of the woods the layer grows: its `Density`, up to all of them.
 		float Stands = 1.0f;
 		WoodShift Shift{};
@@ -76,7 +80,13 @@ namespace engine::scene {
 		// 2. the square root of the crowns' linear colour, the metres of a crown by `WIDEST`;
 		// 3. how much of the crowns of its darker trees are cones and how much of its lighter ones', and how
 		//    far the red and the green of trees are from the colour of those they are among, as a share;
-		// 4. the square root of the linear colour of the darker ones, and how much of the crowns are theirs.
+		// 4. the square root of the linear colour of the darker ones, and how much of the crowns are theirs;
+		// 5. of shrubs in the open the share of the ground inside their outlines, the metres of one by
+		//    `SHRUB_TALLEST` and across by `SHRUB_WIDEST`, and how much of an outline leaves fill;
+		// 6. the square root of their linear colour, and the share of the ground that the leaves of
+		//    ground cover hide;
+		// 7. the square root of that of the darker shrubs, and how much of the outlines are theirs;
+		// 8. the square root of that of ground cover, and its metres by `GRASS_TALLEST`.
 		std::shared_ptr<const std::vector<std::array<uint8_t, 4>>> Pages;
 		// Of all of that. Never zero.
 		uint64_t Signature = 0;

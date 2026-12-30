@@ -23,7 +23,7 @@ namespace engine::render {
 	inline constexpr float WOODS_SHELL = 64.0f;
 
 	struct TerrainWoodsUniforms {
-		glm::vec4 Eye{0.0f}, Shift{0.0f}, Table{0.0f}, Sun{0.0f};
+		glm::vec4 Eye{0.0f}, Shift{0.0f}, Table{0.0f}, Sun{0.0f}, Low{0.0f};
 
 		bool operator==(const TerrainWoodsUniforms &) const = default;
 	};

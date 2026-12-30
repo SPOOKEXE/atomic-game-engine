@@ -531,14 +531,15 @@ namespace engine::vegetation {
 			FarOff.reset();
 			return;
 		}
-		if (FarOff != nullptr && FarOffRules == Now->Rules && FarOffFrom == from) return;
+		const PlantReach reach{Settings.GroundDistance, Settings.ViewDistance, from};
+		if (FarOff != nullptr && FarOffRules == Now->Rules && FarOffReach == reach) return;
 		FarOffRules = Now->Rules;
-		FarOffFrom = from;
+		FarOffReach = reach;
 		// One table serves all planets.
 		std::vector<uint32_t> biomes(Now->Species.size());
 		for (size_t row = 0; row < Now->Biomes.size(); ++row)
 			biomes[row % biomes.size()] |= Now->Biomes[row] & ((1u << scene::PLANET_BIOMES) - 1);
-		FarOff = MakeFarWoods(Now->Species, biomes, Now->Settings.Seed, Now->Settings.Density, from);
+		FarOff = MakeFarWoods(Now->Species, biomes, Now->Settings, reach);
 	}
 
 	// Keeps what stands on round ground when only the world's origin moved: plants there are told
