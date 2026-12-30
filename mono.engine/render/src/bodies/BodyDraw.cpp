@@ -11,6 +11,7 @@
 #include "presentation/InstancePacking.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/View.hpp>
@@ -379,6 +380,7 @@ namespace engine::render {
 		if (device.TargetCarriers.size() <= targetSlot) device.TargetCarriers.resize(targetSlot + 1, 0);
 		changed = std::exchange(device.TargetCarriers[targetSlot], signature) != signature;
 		if (device.Rows.empty()) return rows;
+		ENGINE_DELTA("render.bodies.rows.join");
 		device.Rows.insert(device.Rows.begin(), rows.begin(), rows.end());
 		return device.Rows;
 	}
@@ -390,16 +392,24 @@ namespace engine::render {
 		if (device.Carriers.empty() || device.Carriers.size() > sceneCount) return;
 		device.SlotCarriers.resize(slotCount, 0);
 		const uint32_t first = sceneCount - uint32_t(device.Carriers.size());
-		for (uint32_t slot = 0; slot < slotCount; ++slot) {
-			const uint32_t row =
-				slot < sceneCount ? state.SceneOrder[slot] : state.DrawOrder[slot - sceneCount];
-			if (row < first) continue;
+		ENGINE_DELTA_ROWS(
+			"render.bodies.slots.place",
+			device.Carriers.size() + slotCount - sceneCount,
+			device.Carriers.size()
+		);
+		const auto place = [&](uint32_t slot, uint32_t row) {
 			const BodyDevice::Carrier &carrier = device.Carriers[row - first];
 			device.SlotCarriers[slot] = uint8_t(row - first + 1);
 			const MeshEntry *const mesh = &carrier.Field->DrawMesh(state, carrier.Shape, 0);
 			if (std::exchange(state.SlotMesh[slot], mesh) != mesh && slot < state.SlotJoins.size())
 				state.ForgetSlotJoins(slot);
-		}
+		};
+		for (uint32_t row = first; row < sceneCount; ++row)
+			if (const uint32_t slot = state.SceneSlotOfSource[row];
+				slot < sceneCount && state.SceneOrder[slot] == row)
+				place(slot, row);
+		for (uint32_t slot = sceneCount; slot < slotCount; ++slot)
+			if (const uint32_t row = state.DrawOrder[slot - sceneCount]; row >= first) place(slot, row);
 	}
 
 	void CullBodies(
