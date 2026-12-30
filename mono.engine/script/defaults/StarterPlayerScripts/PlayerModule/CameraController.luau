@@ -22,13 +22,15 @@
 -- true the module keeps it on the local player's active character. Its root is
 -- read where it is drawn (`GetRenderCFrame`), which on a predicting client is the
 -- prediction. A portal crossing (`GetPortalTransit`) turns the orbit with the
--- body. Walls between the head and the eye pull the eye in and fade the first
--- one; the pull eases back out when they clear. An eye pulled in against the
--- subject's character fades its body, held tools apart. An arm that enters a wormhole
--- mouth is cast in two pieces (`workspace:GetWormholeArm`): up to the mouth,
--- then on from the far mouth, which is where the engine carries the eye. A
--- wall behind the near mouth is not in the way and one past the far mouth is,
--- also in another world, where the engine casts that piece (`FarDistance`).
+-- body. On a planet and under a `GravityController` the orbit turns with the way up
+-- (`BasePart:GetGravityUp`), by the shortest way, so it knows no poles. Walls
+-- between the head and the eye pull the eye in and fade the first one; the pull
+-- eases back out when they clear. An eye pulled in against the subject's character
+-- fades its body, held tools apart. An arm that enters a wormhole mouth is cast in
+-- two pieces (`workspace:GetWormholeArm`): up to the mouth, then on from the far
+-- mouth, which is where the engine carries the eye. A wall behind the near mouth is
+-- not in the way and one past the far mouth is, also in another world, where the
+-- engine casts that piece (`FarDistance`).
 --
 --   local cameras = require(Players.LocalPlayer.PlayerScripts.PlayerModule):GetCameras()
 --   cameras:SetMode("ShiftLock")
@@ -82,6 +84,14 @@ local SEE_THROUGH = 0.25
 -- Radians per pixel of a one-finger touch drag.
 local TOUCH_RADIANS_PER_PIXEL = 0.006
 
+-- How fast the orbit follows the way up, in radians per second: a share of what is
+-- left each second, between a slowest and a fastest. As fast as the body turns.
+local RIGHTING_SHARE = 8
+local LEAST_RIGHTING = 0.5
+local MOST_RIGHTING = 7
+-- A tilt smaller than this, in radians, is none.
+local LEAST_TILT = 1e-4
+
 type Mode = "Classic" | "FirstPerson" | "ShiftLock"
 
 local enabled = false
@@ -93,8 +103,11 @@ local pitch = -0.3
 local distance = DEFAULT_DISTANCE
 -- The arm actually used, after occlusion, before portal scale.
 local arm = DEFAULT_DISTANCE
--- Portal-carried reference axes; rotation only.
+-- The axes the orbit turns about, carried by portals and by the way up; rotation only.
 local basis = CFrame.identity
+-- Whether `basis` stands along the subject's way up. In a level world it keeps what the
+-- last portal gave it.
+local followsUp = false
 local subjectRoot: BasePart? = nil
 -- The humanoid `followLocalCharacter` last made the subject, and whether any
 -- subject has been followed yet. The first character this module picks itself
@@ -237,6 +250,33 @@ local function setFacing(direction: Vector3)
 	end
 end
 
+-- Turns the orbit on towards the way up of `root`, all of it when `delta` is nil.
+local function followUp(root: BasePart, delta: number?)
+	local up = root:GetGravityUp()
+	if not followsUp and up == Vector3.yAxis then
+		return
+	end
+	followsUp = true
+	local own = basis.UpVector
+	local across = own:Cross(up)
+	local side = across.Magnitude
+	local angle = math.atan2(side, own:Dot(up))
+	if angle > LEAST_TILT then
+		-- Upside down there is no shortest way: the picture rolls and looks on.
+		local axis = if side > 1e-3 then across.Unit else (basis * CFrame.Angles(0, yaw, 0)).LookVector
+		local most = if delta == nil
+			then angle
+			else math.clamp(RIGHTING_SHARE * angle, LEAST_RIGHTING, MOST_RIGHTING) * delta
+		basis = (CFrame.fromAxisAngle(axis, math.min(angle, most)) * basis).Rotation
+	elseif up == Vector3.yAxis then
+		-- Level again: what is left of `basis` is a heading.
+		local ahead = basis.LookVector
+		yaw += math.atan2(-ahead.X, -ahead.Z)
+		basis = CFrame.identity
+		followsUp = false
+	end
+end
+
 -- Starts following a new root, looking the way the camera looks now. A camera
 -- carried in from another world takes its zoom from its pose; after the first
 -- subject the zoom is the player's own, since a respawn can be any distance
@@ -249,16 +289,18 @@ local function adopt(camera: Camera, root: BasePart, focus: Vector3, fresh: bool
 	seenFrame = frame.Rotation
 	scale = crossed
 	basis = CFrame.identity
+	followsUp = false
+	followUp(root, nil)
 	clearFade()
 	local low, high = settings()
 	local offset = camera.CFrame.Position - focus
 	if followedBefore or (not fresh and offset.Magnitude <= ADOPT_DISTANCE * scale) then
-		local look = camera.CFrame.LookVector
+		local look = basis:VectorToObjectSpace(camera.CFrame.LookVector)
 		yaw = math.atan2(-look.X, -look.Z)
 		pitch = math.clamp(math.asin(math.clamp(look.Y, -1, 1)), -PITCH_LIMIT, PITCH_LIMIT)
 		distance = math.clamp(if followedBefore then distance else offset.Magnitude / scale, low, high)
 	else
-		local look = root.CFrame.LookVector
+		local look = basis:VectorToObjectSpace(root.CFrame.LookVector)
 		yaw = math.atan2(-look.X, -look.Z)
 		pitch = -0.3
 		distance = math.clamp(DEFAULT_DISTANCE, low, high)
@@ -425,6 +467,7 @@ local function step(delta: number)
 		followedBefore = true
 	else
 		followTransit(root)
+		followUp(root, delta)
 	end
 
 	local low, high, lockFirstPerson, mouseLockAllowed = settings()
