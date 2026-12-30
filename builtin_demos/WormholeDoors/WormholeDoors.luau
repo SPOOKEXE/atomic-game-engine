@@ -260,6 +260,9 @@ local HALLWAY_WIDTH = 3
 local HALLWAY_HEIGHT = 4
 local hallway = folder("Hallway")
 local hallwayColour = Color3.fromRGB(180, 200, 220)
+-- The hallway lies on the floor of the hub, so its own floor stands a hair higher: two floors at one
+-- height would both claim the same pixels.
+local HALLWAY_FLOOR = -0.49
 local function leg(parent: Instance, from: Vector3, to: Vector3, colour: Color3)
 	local middle = (from + to) / 2
 	local along = to - from
@@ -267,7 +270,7 @@ local function leg(parent: Instance, from: Vector3, to: Vector3, colour: Color3)
 	local across = Vector3.new(-along.Unit.Z, 0, along.Unit.X)
 	local size = if math.abs(along.X) > 0 then Vector3.new(length, 1, HALLWAY_WIDTH) else Vector3.new(HALLWAY_WIDTH, 1, length)
 	local wallSize = if math.abs(along.X) > 0 then Vector3.new(length, HALLWAY_HEIGHT, 0.4) else Vector3.new(0.4, HALLWAY_HEIGHT, length)
-	box(parent, "Floor", CFrame.new(middle + Vector3.new(0, -0.5, 0)), size, Color3.fromRGB(70, 70, 80))
+	box(parent, "Floor", CFrame.new(middle + Vector3.new(0, HALLWAY_FLOOR, 0)), size, Color3.fromRGB(70, 70, 80))
 	box(parent, "Ceiling", CFrame.new(middle + Vector3.new(0, HALLWAY_HEIGHT + 0.5, 0)), size, colour)
 	for _, sign in {-1, 1} do
 		box(parent, "Wall", CFrame.new(middle + across * sign * (HALLWAY_WIDTH / 2 + 0.2) + Vector3.new(0, HALLWAY_HEIGHT / 2, 0)), wallSize, colour)
@@ -277,7 +280,7 @@ end
 -- `outward`: a floor and ceiling square and the two walls on its outside.
 local function corner(parent: Instance, at: Vector3, inward: Vector3, outward: Vector3, colour: Color3)
 	local square = Vector3.new(HALLWAY_WIDTH + 0.8, 1, HALLWAY_WIDTH + 0.8)
-	box(parent, "Floor", CFrame.new(at + Vector3.new(0, -0.5, 0)), square, Color3.fromRGB(70, 70, 80))
+	box(parent, "Floor", CFrame.new(at + Vector3.new(0, HALLWAY_FLOOR, 0)), square, Color3.fromRGB(70, 70, 80))
 	box(parent, "Ceiling", CFrame.new(at + Vector3.new(0, HALLWAY_HEIGHT + 0.5, 0)), square, colour)
 	for _, facing in {inward, -outward} do
 		local size = if math.abs(facing.X) > 0 then Vector3.new(0.4, HALLWAY_HEIGHT, HALLWAY_WIDTH + 0.8) else Vector3.new(HALLWAY_WIDTH + 0.8, HALLWAY_HEIGHT, 0.4)
