@@ -405,9 +405,9 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank
 		froth = landed * whole * ends;
 		dense += 5.0 * froth;
 	}
-	// What one fall has beaten to foam goes over the lip of the next as white as it came there.
-	float brought = smoothstep(0.1, 0.6, channel.w) * (1.0 - smoothstep(1.5, 4.0, fallen));
-	sheet.White = max(sheet.White, max(froth, brought * smoothstep(0.1, 0.5, strands)));
+	// A thin sheet is white from the edge on, for the rock of the lip stirs all of it. Much water bends over it clear.
+	float stirred = smoothstep(0.1, 0.6, channel.w) * (1.0 - smoothstep(0.25, 0.6, speed * depth)) * (1.0 - smoothstep(1.5, 4.0, fallen));
+	sheet.White = max(sheet.White, max(froth, stirred * smoothstep(0.1, 0.5, strands)));
 	sheet.Strands = mix(sheet.Strands, 0.62 + 0.38 * sheet.Strands, froth);
 	// Over the lip it is still whole water, and at its foot there is nothing but froth.
 	sheet.Cover = mix(1.0, 1.0 - exp(-dense), max(sheet.Share, sheet.Bent * landed));
