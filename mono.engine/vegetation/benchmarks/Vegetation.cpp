@@ -15,6 +15,7 @@
 #include <engine/testing/Bench.hpp>
 #include <engine/vegetation/Biomes.hpp>
 #include <engine/vegetation/Growth.hpp>
+#include <engine/vegetation/Invented.hpp>
 #include <engine/vegetation/Layer.hpp>
 #include <engine/vegetation/Placement.hpp>
 #include <engine/vegetation/Species.hpp>
@@ -120,6 +121,34 @@ BENCH("grow an oak at every level", 8) {
 
 BENCH("grow a pine at every level", 8) {
 	Grow("Pine", 8);
+}
+
+// Roots like walls under a forked crown: the most wood any built-in tree has.
+BENCH("grow a kapok at every level", 8) {
+	Grow("Kapok", 8);
+}
+
+// Ribs and spines.
+BENCH("grow a saguaro at every level", 16) {
+	Grow("Saguaro", 16);
+}
+
+BENCH("make up a stand of species for a rain forest", 64) {
+	for (uint64_t seed = 1; seed <= 64; ++seed)
+		for (uint32_t number = 0; number < InventedSpeciesCount("Rain Forest"); ++number)
+			engine::testing::Consume(InventSpecies(seed, "Rain Forest", number, 0.5f));
+}
+
+// The largest trees seeds make up are the slowest of all to grow.
+BENCH("grow the trees of a made up rain forest at every level", 8) {
+	static const std::vector<SpeciesRecipe> trees = [] {
+		std::vector<SpeciesRecipe> made;
+		for (uint64_t seed = 1; seed <= 8; ++seed)
+			made.push_back(*InventSpecies(seed, "Rain Forest", 0));
+		return made;
+	}();
+	for (const SpeciesRecipe &tree : trees)
+		engine::testing::Consume(GrowPlant(tree, {.Seed = 1}));
 }
 
 BENCH("grow a tuft of meadow grass at every level", 256) {
