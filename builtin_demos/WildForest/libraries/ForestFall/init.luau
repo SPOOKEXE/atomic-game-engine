@@ -417,7 +417,7 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 				Width = fall.Half * wide,
 				-- In deep water, for a thin and fast sheet would shoot on as clear as glass and foam only where it stops.
 				Depth = if index == 1 then 0.6 elseif after >= 0 then 1.8 else fall.Depth,
-				Speed = if index < 3 then 0.6 elseif after == 0 then 3 elseif after == 1 then 2.1 elseif after == 2 then 1.4 else fall.Speed,
+				Speed = if index < 3 then 0.6 elseif after == 0 then 2.6 elseif after == 1 then 1.6 elseif after == 2 then 1.1 else fall.Speed,
 			})
 		end
 		local body = river(`Fall {number}`, points, folder)
