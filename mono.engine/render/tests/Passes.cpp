@@ -900,9 +900,9 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"serial:delta-upload@graphics",
 		"concurrent:select-lod@compute:local-shadows@graphics",
 		"serial:surface-capture@graphics:gbuffer@graphics",
-		"serial:terrain@graphics",
 		"serial:foliage@graphics",
 		"serial:impostors@graphics",
+		"serial:terrain@graphics",
 		"serial:particle-meshes@graphics",
 		"serial:depth-linearise@graphics",
 		"serial:decals@graphics",
@@ -942,7 +942,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"compute:2-2:weather-summary:weather-shadow-map",
 		"graphics:2-6:surface-wetness:last-frame:water-simulate:weather-history:delta-upload",
 		"compute:7-7:select-lod",
-		"graphics:7-22:local-shadows:surface-capture:gbuffer:terrain:foliage:impostors:particle-meshes:depth-"
+		"graphics:7-22:local-shadows:surface-capture:gbuffer:foliage:impostors:terrain:particle-meshes:depth-"
 		"linearise:decals:"
 		"ssao:ssao-upsample:deferred-lighting:bounced-light:screen-space-reflections:lighting-passes:"
 		"water-surface:sky",
