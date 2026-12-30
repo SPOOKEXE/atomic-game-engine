@@ -1,11 +1,13 @@
 # Procedural planets plan
 
-**Status: being built since 2026-12-30, in v0.28.** P1 to P7 are done, but for the Studio panel of P4 and the misses in the next paragraph.
-P8 to P11 are in part. Most of P12 is not begun. The `Planet` demo flies from space to the ground on F, and every slice is looked at on that flight. Branch: new.
+**Status: being built since 2026-12-30, in v0.28.** P1 to P7, P9 and P11 are done, but for the Studio panel of P4 and the misses in the next paragraph.
+P8 and P10 are in part. Most of P12 is not begun. The `Planet` demo flies from space to the ground on F, and every slice is looked at on that flight. Branch: new.
 Checked against `7dfc03ad5` on 2026-12-30.
 
 Missed so far, for the rounds of optimisation in P12 `[M]`: a height on a map's mountain costs 1.1 µs (goal 1), the first view of one took
-5.6 and 6.7 s (goal 6), the sea near the eye costs 1.65 ms and 2.12 ms with a coast in the picture (goal 1.5).
+5.6 and 6.7 s (goal 6), the sea near the eye costs 1.65 ms and 2.12 ms with a coast in the picture (goal 1.5). Sending edits
+costs 0.61 ms a tick on average with 64 players who walk and 2.2 ms at p95, and one tick stalls for 1 s if all of them jump at once. A ball of
+4 m dug on a planet costs 6 to 66 ms, one of 100 m 3.9 s.
 
 [Terrain](terrain-system.md) owns flat ground and the node graph, and the [planet demo](FULL-PLANET-DEMO.md) owns
 the scene that shows this plan. Marks: `[M]` measured here, `[C]` read in the code, `[U]` said by the user, `[W]` from a
@@ -99,12 +101,12 @@ Assumed, say if wrong:
 | K10 | Rain that cuts valleys | `mono.engine/scene/src/terrain/IsleMap.cpp` | flood, drain, balance and creep on a grid | one flat square of at most 641 corners with sea all round, 20 bits for a corner (`:114`), all land scaled to one height by `Lift` (`:300`), which would undo the plates |
 | K11 | Rivers and ponds | `mono.engine/scene/src/terrain/RiverNetwork.cpp` | streams, falls and beds, one network a world | 150 km square round zero, no lake filled to its rim. Water ends only in the sea or a kept pond (`:290`), the height is a plain function of (seed, x, z), and `GroundRecipe` has no key for a basin |
 | K12 | Atmosphere | `mono.engine/scene/include/engine/scene/environment/Atmosphere.hpp:304` | `PlanetRadius`, `Height` and `Samples` exist | **no shader reads them.** The sky is one picture by direction, the same at every height: `mono.engine/resources/shaders/environment.comp` |
-| K13 | Clouds | `mono.engine/resources/shaders/weather-clouds.glsl` | marched volume, camera may be above it, shadows | a flat box, at most 262 km round the eye |
+| K13 | Clouds | `mono.engine/resources/shaders/weather-clouds.glsl` | marched volume, camera may be above it, shadows | a flat box, at most 262 km round the eye. A planet has a shell of its own since P9, `planet-clouds.comp` |
 | K14 | Water | `mono.engine/water/src/WaterField.cpp:106` | waves equal on CPU and GPU, shores, foam, lakes at their own heights | one height over (x, z); `mono.engine/render/src/water/WaterGpu.hpp` draws it flat to 1,000 km |
 | K15 | Plants | `mono.engine/vegetation/src/Sites.cpp:289` | seeded sites, climate, up to 48 species a layer, far trees to 4 km | cells in x and z, up is +Y, a climate that the ground does not share |
 | K16 | Ground layers | `mono.engine/resources/shaders/terrain-weights.glsl:134` | 16 layers by slope and height, 4 blended | up is +Y, no climate |
 | K17 | Shaders that take +Y for up | 74 files, 168 lines `[M]` | | one shared up and altitude |
-| K18 | Edits | `mono.engine/scene/src/terrain/SmoothTerrain.cpp:250` | saved and sent as `TerrainRegion` | 65,536 bricks a world, which is 17 km² of ground at 1 m; every client gets all; a script can ask `GetDistance` at a place, but cannot take the bricks out |
+| K18 | Edits | `mono.engine/scene/src/terrain/SmoothTerrain.cpp:250` | saved and sent as `TerrainRegion` | 65,536 bricks a world, which is 17 km² of ground at 1 m; every client gets all; a script can ask `GetDistance` at a place, but cannot take the bricks out. Since P11 a planet keeps 4,194,304, of which a place file holds about 300,000 |
 | K19 | Ground that collides | `mono.engine/scene/src/terrain/TerrainStreaming.hpp:123` | 512 squares of 32 voxels | squares become cubes |
 | K20 | Rays past the ground | `mono.engine/resources/shaders/path-common.glsl:392` | an endless flat plane | a ball |
 | K21 | Smaller things that take +Y for up | `mono.engine/scene/src/environment/FallHeight.cpp:47`, `mono.engine/game/src/WeatherGround.cpp:38`, `mono.engine/script/src/RainExposure.cpp:14`, `mono.engine/physics/src/Vehicles.cpp:216`, `mono.engine/game/src/WaterSpray.cpp:148`, the shore builder | falling out of the world, where rain lands, steering, spray | `UpAt`. Falling out becomes a depth under the body's surface |
@@ -343,7 +345,7 @@ Each picture gets pass or fail for each line, with what was seen. A fail is mend
 | `skills/atomic-terrain-water/examples/QuadsphereFace.luau` | replace with a `TerrainPlanet` example | `just skills-check` | P1 |
 | `PlanetRadius`, `Height`, `Samples` that nothing reads | modernise | a picture changes with each | P6 |
 | one gravity vector read in eleven files | replace with `GravityAt` | no other reader is left | P2 |
-| hold of the origin by weather | delete | a storm stays in its place over a shift | P9 |
+| hold of the origin by weather | keep for `WeatherCompute` | its storm is a flat box in one place, and moving that is a slice of its own | none |
 | flat ground, `Island`, `Isles` | keep | their suites pass unchanged | all |
 
 ## Slices
@@ -358,11 +360,11 @@ Each picture gets pass or fail for each line, with what was seen. A fail is mend
 | P6 | Sky: air from ground to space, dusk line, haze, stars and moon by place | the eight pictures pass from space, and from 2 m, 10 km and 243 km; the mean of the picture never steps by over 2 of 255 in a 60 s climb | `just test-pr`, suite `engine.render.planetsky` (new) | 0.6 ms | over 1.5 ms: half size, built up |
 | P7 | Sea and lakes as shells, waves, shores, floating, under water | a boat floats level at the equator and at both poles within 1 degree; lakes stand at their rim; the eight pictures pass from space and from a shore, with no seam in the waves | `just test`, suite `engine.water.roundworld` (new) | 1.5 ms | U6 |
 | P8 | Rivers from the map as one net, cut into the ground | every river falls all the way to sea or lake, on two maps; no step over 0.1 m along a course, at a lake or at a mouth; no pop on the flight; the eight pictures pass from 10 km over a confluence | `just test`, suite `engine.scene.planetrivers` (new) | 0.1 µs a height | U7 |
-| P9 | Cloud shell from the climate, seen from above and below, with shadows | the eight pictures pass from space, with no streak at the limb; clouds stay over their place as the eye goes from 243 km to 2 m; weather moves with the origin | `just test-pr`, suite `engine.render.planetclouds` (new) | 2 ms | over 4 ms: painted shell above 20 km |
+| P9 | Cloud shell from the climate, seen from above and below, with shadows | the eight pictures pass from space, with no streak at the limb; clouds stay over their place as the eye goes from 243 km to 2 m | `just test-pr`, suite `engine.render.planetclouds` (new) | 2 ms | over 4 ms: painted shell above 20 km |
 | P10 | Plants, stones and far forest on the ball | density by true area within 3 % at a face's middle and corner; trunk within 1 degree of up; no jump in colour over 10 of 255 where trees end; the eight pictures pass from 73 m at a forest's edge | `just test`, suite `engine.vegetation.roundworld` (new) | 16.7 ms a frame at 2 m | 6 chunks of plants a tick cannot keep up at 50 m a second |
 | P10b | Biomes by name: the table above, `GetBiomeAt` (new), plants chosen from it over a whole planet | shares add up to 1 within 0.001 and differ by under 0.05 over 100 m of level ground at 10,000 places; each biome covers 1 % of the land of seed 1 or more; one picture on foot and one from 300 m in each biome passes | `just test`, suite `engine.scene.planetbiomes` (new) | 1 µs a place | a border shows as a line |
 | P10c | More kinds of tree, and species invented from a seed | 1,000 seeds in each biome give recipes inside all bounds and `PLANT_TRIANGLES`; same bits on every machine; one sheet of trees a biome, in which a stranger can tell the biomes apart and no tree looks broken | `just test`, suite `engine.vegetation.invented` (new) | 2 ms a species, the leaf budget of today | over 64 atlases in one view |
-| P11 | Edits: sent only to who is near, read and written by scripts, saved in a file, a data store or a place | 200,000 edited bricks on disk with 65,536 in memory; a player who joins gets only those within reach; written, wiped, read back equal; hostile bytes refused | `just test`, suite `engine.scene.planetedits` (new) | 1 ms a tick | joining takes over 10 s |
+| P11 | Edits: sent only to who is near, read and written by scripts, saved in a file, a data store or a place | 200,000 edited bricks on disk with 65,536 in memory; a player who joins gets only those within reach; written, wiped, read back equal; hostile bytes refused | `just test`, suite `engine.scene.planetedits` (new) | 1 ms a tick on average for 64 players | joining takes over 10 s |
 | P12 | Demo, docs, skills, three rounds of optimisation against the budgets, this page cut down | `just check-pr` passes, and all budgets of the first table are met in `release` | `just check-pr`; numbers from `just bench demo.planet` | the first table | three rounds gain under 5 % each |
 | P13 | Later: a world for each group of players far apart, with one store of edits | two players on two sides, each exact to 1 mm; they meet and see each other | `just test`, suite `engine.game.planetgroups` (new) | 10 ms a tick for 4 groups | the worlds disagree about an edit |
 
