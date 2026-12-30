@@ -15,17 +15,22 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/vegetation/Layer.hpp>
+#include <engine/vegetation/Streaming.hpp>
 #include <engine/water/WaterStep.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <initializer_list>
 #include <string>
+#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("engine.game.water-spray")
@@ -208,6 +213,66 @@ TEST_CASE("a fall in sight throws drops and mist, and only where they are drawn"
 	CHECK(server.Store.EntityCount() == entities);
 	CHECK(server.Store.Resource<effects::ParticleSystem>() == nullptr);
 	CHECK(game::WaterSpraySources(server.Store) == 0);
+}
+
+TEST_CASE("a fall under trees has darker spray than one in the open", "[game][water][spray]") {
+	Falls world(true);
+	const ecs::Entity river = world.Fall();
+	world.Store.GetMutable<scene::WaterAppearance>(river)->FoamColour = {0.8f, 0.8f, 0.8f};
+	const auto brightest = [&] {
+		float light = 0.0f;
+		for (const effects::ParticleBirths &burst : world.Store.Resource<effects::ParticleSystem>()->Births)
+			light = std::max(
+				light, world.Store.Get<effects::ParticleEmitter>(burst.Emitter)->Colour.Keypoints[0].Value.G
+			);
+		return light;
+	};
+	// The brightest of what is thrown over some bursts.
+	const auto thrown = [&] {
+		float light = 0.0f;
+		for (int tick = 0; tick < 30; tick++) {
+			world.Run(1);
+			light = std::max(light, brightest());
+		}
+		return light;
+	};
+	world.Run(60);
+	CHECK(thrown() == 0.8f);
+
+	// A birch wood on flat ground.
+	scene::Terrain &ground = scene::TerrainOf(world.Store);
+	ground.Generator = core::Name("Flat");
+	ground.ViewDistance = 100.0f;
+	ground.Enabled = true;
+	vegetation::VegetationLayer wood;
+	wood.Species = "Birch";
+	wood.Density = 4.0f;
+	wood.ViewDistance = 64.0f;
+	wood.FarDistance = 0.0f;
+	wood.TemperatureVariation = wood.MoistureVariation = 0.0f;
+	const ecs::Entity layer = world.Store.CreateInstance(vegetation::VegetationLayerClass(), "Wood");
+	world.Store.Set(layer, wood);
+	world.Store.SetParent(layer, world.Workspace);
+	const auto trees = [&] {
+		return vegetation::StandingPlantsNear(world.Store, {1.0f, 0.0f, 0.0f}, 12.0f, ecs::NULL_ENTITY, false)
+			.size();
+	};
+	for (int tick = 0; tick < 4000 && trees() < 6; tick++) {
+		world.Run(1);
+		vegetation::StreamVegetation(
+			world.Store,
+			vegetation::VegetationRole::Presented,
+			{.Chunks = 400, .Individuals = 64, .Plants = 1u << 24}
+		);
+		std::this_thread::sleep_for(std::chrono::microseconds(200));
+	}
+	REQUIRE(trees() >= 6);
+	// It is looked at again after some seconds.
+	world.Run(150);
+	const float shaded = thrown();
+	CHECK(shaded > 0.0f);
+	CHECK(shaded < 0.4f);
+	CHECK(world.Emitters().size() == 6);
 }
 
 TEST_CASE("each wave that runs into a rock throws spray up its face", "[game][water][spray]") {

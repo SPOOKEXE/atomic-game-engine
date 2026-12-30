@@ -432,8 +432,7 @@ function Wildwood.Sea(wind: number?): (WaterBody, WaterBody)
 	-- Creeks are a hand or two deep: with the usual third of a metre they would be all foam.
 	fresh.ShoreFoamDepth = 0.04
 	fresh.FoamColor = sea.FoamColor
-	-- Drops are lit as if they stood in the open, and most falls here are in the shade of a wood, where they would glow.
-	fresh.Spray = 0
+	fresh.Spray = 1.4
 	fresh.Parent = workspace
 	return sea, fresh
 end

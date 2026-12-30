@@ -149,7 +149,7 @@ FoliageClose FoliageDetail(vec3 albedo, vec3 normal, float roughness, float open
 				float bands = smoothstep(0.6, 0.72, LookNoise(place * vec3(5.0, 26.0, 5.0) + 7.0));
 				tone = mix(tone, mix(1.1, 0.16, bands) / 0.9, shows * tissue / 0.9);
 			}
-			height = shows * (0.012 * deep * plate + 0.003 * fine * fineShows);
+			height = shows * (0.012 * deep * plate + 0.003 * (0.3 + 0.7 * deep) * fine * fineShows);
 			close.Roughness = mix(roughness, 0.92, shows);
 		}
 		close.Albedo *= tone;

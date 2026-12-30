@@ -61,7 +61,7 @@ float WaterBreakerFoam(WaterShoreSurface over) {
 	float left = over.Phase.y > 0.0 ? 0.0 : exp(-9.0 * since);
 	float cover = over.Broken * max(tumbling * step(0.0, over.Phase.y), left);
 	// Over a bar out in the bay a wave only spills a little from its crest, and goes on.
-	cover *= mix(1.0, 0.38, smoothstep(0.9, 2.2, -over.Ground));
+	cover *= mix(1.0, 0.34, smoothstep(0.55, 1.5, -over.Ground));
 	float onLand = smoothstep(-0.35, 0.05, over.Ground);
 	if (onLand <= 0.0) return cover;
 	float climbs = dot(over.Wave.Velocity.xz, over.Slope) / max(length(over.Slope), 1e-4);

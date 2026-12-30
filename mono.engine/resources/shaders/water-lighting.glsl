@@ -28,9 +28,10 @@ float waterSky = 1.0;
 #ifdef CROWN_ROWS_BINDING
 #include "crown-sky.glsl"
 
-// Trees keep it off, and water that falls has rock behind it for half of its sky, which sends some back.
+// Trees keep it off, and water that falls has rock behind it for half of its sky. That sends some back, and light
+// that got between the drops goes round among them until it comes out at the front.
 float WaterSkyOver(vec3 world, vec3 normal) {
-	float rock = int(body.Row.Extent.w) == WATER_RIVER ? 0.7 + 0.3 * clamp(normal.y, 0.0, 1.0) : 1.0;
+	float rock = int(body.Row.Extent.w) == WATER_RIVER ? 1.25 - 0.25 * clamp(normal.y, 0.0, 1.0) : 1.0;
 	return CrownSky(world) * rock;
 }
 #endif
@@ -361,10 +362,10 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float pixe
 	if (drops > 0.0)
 		strands += (StrandNoise(vec2(channel.y * 33.0, left * 28.0), 28672.0, 203u).w - 0.5) * 0.4 * drops;
 	sheet.Strands = clamp(0.5 + (strands - 0.5) * 1.8, 0.0, 1.0);
-	sheet.White = smoothstep(0.08, 0.6, torn + (strands - 0.5) * 0.5);
+	sheet.White = smoothstep(0.04, 0.4, torn + (strands - 0.5) * 0.5);
 	// The water draws together into strands and is thin between them, but nowhere quite gone,
 	// so no strand ends in the air. The thinner it is, the more shows through.
-	float dense = mix(6.0, 0.7, broken) * exp((strands - 0.5) * 16.0 * broken);
+	float dense = mix(6.0, 2.6, broken) * exp((strands - 0.5) * 11.0 * broken);
 	// Its sides have the least water and fray first.
 	dense *= sheet.Thickness / (sheet.Thickness + mix(0.002, 0.02, broken));
 	sheet.Cover = mix(1.0, 1.0 - exp(-dense), sheet.Share);
@@ -496,7 +497,7 @@ vec4 WaterFoam(
 		foam = mix(foam, sheet.White * min(body.Row.Absorption.a, 1.0) * mix(riffle, 1.0, sheet.Share), max(sheet.Share, sheet.Bent));
 		grain = mix(grain, sheet.Strands, sheet.Share);
 		// The strands of a sheet stand out by their shade once all of it is white.
-		float lit = mix(smoothstep(0.15, 0.7, grain) * 0.45 + 0.55, smoothstep(0.2, 0.9, grain) * 0.65 + 0.35, sheet.Share);
+		float lit = mix(smoothstep(0.15, 0.7, grain) * 0.45 + 0.55, smoothstep(0.2, 0.9, grain) * 0.45 + 0.55, sheet.Share);
 		white *= mix(1.0, lit, flow.w);
 	}
 	return vec4(white, clamp(foam, 0.0, 1.0) * 0.92);

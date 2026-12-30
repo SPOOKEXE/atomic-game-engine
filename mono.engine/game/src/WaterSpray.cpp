@@ -8,6 +8,7 @@
 #include <engine/game/WaterSpray.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
+#include <engine/vegetation/Streaming.hpp>
 #include <engine/water/Spray.hpp>
 #include <engine/water/WaterField.hpp>
 #include <engine/water/WaterStep.hpp>
@@ -47,6 +48,19 @@ namespace engine::game {
 		// millisecond at 1920x1080, and a single strike a tenth of that.
 		constexpr uint32_t MOST_PARTICLES = 4096;
 
+		// Particles are lit as if they stood in the open, and white drops under a wood would glow. A
+		// fall that crowns stand over gets emitters as much darker as its water is there.
+		//@{
+		constexpr float SHADED_LIGHT = 0.13f;
+		// Metres round a fall where trees are looked for, how high one is at least, and the reach of
+		// its crown for each metre of that.
+		constexpr float SHADE_REACH = 12.0f, SHADE_TREE = 4.0f, SHADE_CROWN = 0.4f;
+		// The share of the ground there that crowns cover from which on a fall is shaded.
+		constexpr float SHADE_COVER = 0.2f;
+		// Seconds until a fall is looked at again, for trees that came, grew or were felled.
+		constexpr float SHADE_HOLDS = 2.0f;
+		//@}
+
 		// The emitters of one body, all in the colour of its foam.
 		struct SprayCloud {
 			Entity Body;
@@ -54,6 +68,14 @@ namespace engine::game {
 			Entity Drops;
 			Entity Mist;
 			core::Color3 Colour;
+			bool Shaded = false;
+		};
+
+		// Whether trees keep the light off a fall.
+		struct FallShade {
+			uint64_t Id = 0;
+			float Left = 0.0f;
+			bool Shaded = false;
 		};
 
 		// Particles that are all gone after so many seconds.
@@ -65,6 +87,7 @@ namespace engine::game {
 		struct WaterSpray {
 			std::shared_ptr<water::SprayCollector> Collector;
 			std::vector<SprayCloud> Clouds;
+			std::vector<FallShade> Shades;
 			// Seconds since the last bursts of the falls.
 			float Since = 0.0f;
 			// Told on for each burst, so that no two are alike.
@@ -197,12 +220,32 @@ namespace engine::game {
 			if (store.Alive(emitter)) store.Destroy(emitter);
 		}
 
-		// The emitters of a body, made when it first sprays.
-		SprayCloud *CloudOf(ecs::Store &store, WaterSpray &spray, Entity body) {
+		bool ShadedAt(const ecs::Store &store, const Vector3 &place) {
+			float covered = 0.0f;
+			for (const vegetation::PlantNear &plant :
+				 vegetation::StandingPlantsNear(store, place, SHADE_REACH, ecs::NULL_ENTITY, false))
+				if (plant.Height > SHADE_TREE) covered += plant.Height * plant.Height;
+			return covered * SHADE_CROWN * SHADE_CROWN > SHADE_COVER * SHADE_REACH * SHADE_REACH;
+		}
+
+		// `ShadedAt` for a fall, kept for `SHADE_HOLDS`.
+		bool IsShaded(const ecs::Store &store, WaterSpray &spray, const water::SpraySource &source) {
+			if (source.Kind != water::SprayKind::Fall) return false;
+			const auto held = std::ranges::find(spray.Shades, source.Id, &FallShade::Id);
+			if (held != spray.Shades.end()) return held->Shaded;
+			spray.Shades.push_back({source.Id, SHADE_HOLDS, ShadedAt(store, source.Place)});
+			return spray.Shades.back().Shaded;
+		}
+
+		// The emitters of a body in the light or in the shade, made when it first sprays there.
+		SprayCloud *CloudOf(ecs::Store &store, WaterSpray &spray, Entity body, bool shaded) {
 			const auto *look = store.Get<scene::WaterAppearance>(body);
 			const core::Color3 colour =
-				look != nullptr ? look->FoamColour : scene::WaterAppearance{}.FoamColour;
-			auto held = std::ranges::find(spray.Clouds, body, &SprayCloud::Body);
+				(look != nullptr ? look->FoamColour : scene::WaterAppearance{}.FoamColour) *
+				(shaded ? SHADED_LIGHT : 1.0f);
+			auto held = std::ranges::find_if(spray.Clouds, [&](const SprayCloud &cloud) {
+				return cloud.Body == body && cloud.Shaded == shaded;
+			});
 			if (held == spray.Clouds.end()) {
 				// Of a strike the drops are five in eight and the white less than a third. The rows
 				// are drawn full or not, so none has more than it can fill.
@@ -211,7 +254,8 @@ namespace engine::game {
 					MakeEmitter(store, WhiteOf(colour), MOST_PARTICLES / 2),
 					MakeEmitter(store, DropsOf(colour), MOST_PARTICLES * 3 / 4),
 					MakeEmitter(store, MistOf(colour), MOST_PARTICLES / 4),
-					colour
+					colour,
+					shaded
 				};
 				if (cloud.White == ecs::NULL_ENTITY || cloud.Drops == ecs::NULL_ENTITY ||
 					cloud.Mist == ecs::NULL_ENTITY) {
@@ -372,6 +416,10 @@ namespace engine::game {
 			spray.Count -= thrown.Count;
 			return true;
 		});
+		std::erase_if(spray.Shades, [&](FallShade &shade) {
+			shade.Left -= std::max(seconds, 0.0f);
+			return shade.Left <= 0.0f;
+		});
 		spray.Since = std::min(spray.Since + std::max(seconds, 0.0f), 2.0f / FALL_BURSTS);
 		const std::span<const water::SpraySource> shown = spray.Collector->Sources();
 		// The turn of the falls stays until a view has one in sight, so that of two views no
@@ -391,7 +439,7 @@ namespace engine::game {
 				return (source.Place - eye.Place).MagnitudeSquared();
 			});
 			for (const water::SpraySource &source : throwing) {
-				const SprayCloud *cloud = CloudOf(store, spray, source.Body);
+				const SprayCloud *cloud = CloudOf(store, spray, source.Body, IsShaded(store, spray, source));
 				if (cloud == nullptr) continue;
 				if (source.Kind == water::SprayKind::Fall)
 					ThrowFall(store, spray, *cloud, source);

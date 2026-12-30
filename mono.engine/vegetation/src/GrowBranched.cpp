@@ -574,9 +574,10 @@ namespace engine::vegetation {
 				ring.Centre = centre;
 				ring.Radius = radius;
 				const float height = std::clamp(centre.Y / skeleton.Height, 0.0f, 1.2f);
-				// Below the crown the light comes in from the sides.
+				// Below the crown the light comes in from the sides, and less of it the nearer a place is to
+				// the leaves over it. A trunk that stayed light up to them would end there like a sawn post.
 				const float within = std::clamp(
-					(centre.Y - skeleton.CrownCentre.Y) / skeleton.CrownHalf.Y * 2.0f + 2.5f, 0.0f, 1.0f
+					(centre.Y - skeleton.CrownCentre.Y) / skeleton.CrownHalf.Y * 1.1f + 1.95f, 0.0f, 1.0f
 				);
 				ring.Occlusion = 1.0f + (OpenOf(light.At(centre)) - 1.0f) * within;
 				// Young wood is lighter than the old bark of the stem.
