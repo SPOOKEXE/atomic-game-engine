@@ -136,11 +136,20 @@ namespace {
 			FAIL("the layer never finished growing");
 		}
 
+		// One row a plant: of a trunk in several pieces the lowest.
 		std::map<uint64_t, Entity> Rows(std::string_view klass) {
 			std::map<uint64_t, Entity> rows;
 			const engine::ecs::ClassId id = engine::ecs::Classes::Find(Name(klass));
+			const auto foot = [&](Entity entity) {
+				const auto *solid = World.Get<Collider>(entity);
+				const auto *place = World.Get<Transform>(entity);
+				return solid && place ? place->Frame.PointToWorldSpace({0.0f, -solid->Extent.Y, 0.0f}).Y
+									  : 0.0f;
+			};
 			World.Each<const VegetationRow>([&](Entity entity, const VegetationRow &row) {
-				if (World.IsA(entity, id) && row.Key != 0) rows.emplace(row.Key, entity);
+				if (!World.IsA(entity, id) || row.Key == 0) return;
+				const auto [held, first] = rows.emplace(row.Key, entity);
+				if (!first && foot(entity) < foot(held->second)) held->second = entity;
 			});
 			return rows;
 		}
@@ -212,7 +221,9 @@ TEST_CASE("a layer grows trees, trunks and ground cover around the viewer", "[ve
 	const VegetationStats stats = StatsOf(store, garden.Layer);
 	CHECK(stats.Chunks >= 9);
 	CHECK(stats.Trees > 5);
-	CHECK(stats.Trunks == stats.Trees);
+	// A bent stem is solid in a few pieces.
+	CHECK(stats.Trunks >= stats.Trees);
+	CHECK(stats.Trunks <= stats.Trees * 5);
 	CHECK(stats.GroundPlants > 500);
 	CHECK(stats.Fields > 1);
 	CHECK(stats.Batches > stats.Fields);
@@ -231,8 +242,9 @@ TEST_CASE("a layer grows trees, trunks and ground cover around the viewer", "[ve
 	for (const auto &[key, trunk] : trunks) {
 		// Its trunk stands in it, with its foot at the ground.
 		CHECK(store.Get<Collider>(trunk)->Shape == ShapeKind::Cylinder);
-		Vector3 at = store.Get<Transform>(trunk)->Frame.Position;
-		at.Y -= store.Get<Collider>(trunk)->Extent.Y;
+		const Vector3 at = store.Get<Transform>(trunk)->Frame.PointToWorldSpace(
+			{0.0f, -store.Get<Collider>(trunk)->Extent.Y, 0.0f}
+		);
 		const float ground =
 			FindTerrainGenerator(recipe.Generator)(recipe.Seed, at.X, at.Z) * recipe.VerticalExtent;
 		CHECK(std::abs(at.Y - ground) < 0.6f);
@@ -821,7 +833,7 @@ TEST_CASE("plants follow painted ground that a script moves", "[vegetation][stre
 			for (const auto &[key, trunk] : garden.Rows("VegetationTrunk")) {
 				const float height = store.Get<Collider>(trunk)->Extent.Y;
 				const Vector3 foot =
-					store.Get<Transform>(trunk)->Frame.Position - Vector3{0.0f, height, 0.0f};
+					store.Get<Transform>(trunk)->Frame.PointToWorldSpace({0.0f, -height, 0.0f});
 				const Vector3 at = frame.PointToObjectSpace(foot);
 				count += std::abs(at.X) <= half.X + 0.5f && std::abs(at.Z) <= half.Z + 0.5f &&
 								 std::abs(at.Y - half.Y) < 0.8f
@@ -1197,8 +1209,11 @@ TEST_CASE("plants keep off roads and pads and some grass grows on a worn track",
 			found.Pad += std::abs(plant.At.X) < 3.0 && std::abs(plant.At.Z - 8.0) < 2.0 ? 1 : 0;
 		}
 		for (const auto &[key, trunk] : garden.Rows("VegetationTrunk"))
-			if (const Transform *place = store.Get<Transform>(trunk))
-				found.Trees += std::abs(place->Frame.Position.Z) < 2.0f ? 1 : 0;
+			if (const Transform *place = store.Get<Transform>(trunk)) {
+				const float half = store.Get<Collider>(trunk)->Extent.Y;
+				const Vector3 foot = place->Frame.PointToWorldSpace({0.0f, -half, 0.0f});
+				found.Trees += std::abs(foot.Z) < 2.0f ? 1 : 0;
+			}
 		return found;
 	};
 	const Count wild = count();

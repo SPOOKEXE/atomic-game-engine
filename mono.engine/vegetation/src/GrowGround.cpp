@@ -1,6 +1,7 @@
 // Low plants and palms: fronds, blades, flower heads and cushions.
 
 #include "PlantBuilder.hpp"
+#include "Trunks.hpp"
 
 #include <algorithm>
 #include <array>
@@ -311,7 +312,8 @@ namespace engine::vegetation {
 				stalk.Phase = vertex.Phase;
 				stalk.Outward = UP;
 				const std::array<Vector3, 2> path{out * (recipe.Spread * 0.05f), at};
-				builder.Blade(path, side, 0.005f, stalk);
+				// A leaf as wide as an arm is long hangs on more than a thread.
+				builder.Blade(path, side, std::max(0.005f, recipe.BladeWidth * 0.04f), stalk);
 			}
 		}
 
@@ -405,7 +407,6 @@ namespace engine::vegetation {
 		const Stream seeds(request.Seed);
 		const float ageScale = AgeScale(request.Age);
 		const bool palm = recipe.Form == PlantForm::Palm;
-		Stream stemRandom = seeds.Fork(1);
 
 		// A palm's stem curves out from its foot and rises to its crown.
 		std::vector<Ring> stem;
@@ -413,17 +414,12 @@ namespace engine::vegetation {
 		if (palm) {
 			const float height = recipe.Height * ageScale;
 			const float radius = recipe.StemRadius * AgeRadiusScale(request.Age);
-			const float turn = stemRandom.Unit() * 2.0f * PI;
-			const Vector3 lean = Vector3{std::cos(turn), 0.0f, std::sin(turn)} *
-									 (std::sin(Radians(recipe.Lean)) * stemRandom.Range(0.4f, 1.0f)) +
-								 Leaned(request, 0.35f);
+			const Vector3 lean = PalmLean(recipe, request, LOOKS_CIRCLE);
 			constexpr size_t STEPS = 14;
 			for (size_t index = 0; index <= STEPS; ++index) {
 				const float t = static_cast<float>(index) / static_cast<float>(STEPS);
 				Ring ring;
-				// Leans most low down and straightens as it seeks the light.
-				ring.Centre = UP * (height * t) + lean * (height * (1.6f * t - 0.6f * t * t)) -
-							  UP * (index == 0 ? radius : 0.0f);
+				ring.Centre = PalmStemAt(lean, height, t) - UP * (index == 0 ? radius : 0.0f);
 				ring.Radius = radius * (1.0f - 0.35f * t) * (1.0f + recipe.RootFlare * std::exp(-14.0f * t));
 				// Old leaf scars ring the stem.
 				ring.Colour =

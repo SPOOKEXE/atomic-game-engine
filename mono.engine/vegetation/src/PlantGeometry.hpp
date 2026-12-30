@@ -76,4 +76,7 @@ namespace engine::vegetation {
 
 	// The turn that stands a plant on its ground.
 	core::CFrame FrameOf(const PlantInstance &plant);
+
+	// Where the cylinder of `trunk` lies, for a plant that stands at `plant`.
+	core::CFrame TrunkFrame(const core::CFrame &plant, const Trunk &trunk);
 }

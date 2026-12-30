@@ -126,14 +126,14 @@ namespace engine::vegetation {
 			collider->CanQuery = false;
 		}
 
-		const Trunk trunk = options.Collide ? TrunkOf(recipe, options.Age, 1.0f) : Trunk{};
-		if (trunk.Radius > 0.0f) {
+		const std::vector<Trunk> trunks =
+			options.Collide ? TrunksOf(recipe, RequestOf(coloured, options), 1.0f) : std::vector<Trunk>{};
+		for (const Trunk &trunk : trunks) {
 			scene::PartDesc stem;
 			stem.PlayersOwn = desc.PlayersOwn;
 			stem.Shape = scene::ShapeKind::Cylinder;
 			stem.Size = {trunk.Radius * 2.0f, trunk.Height, trunk.Radius * 2.0f};
-			stem.Frame = options.Frame;
-			stem.Frame.Position = options.Frame.PointToWorldSpace({0.0f, trunk.Height * 0.5f, 0.0f});
+			stem.Frame = TrunkFrame(options.Frame, trunk);
 			if (const ecs::Entity made = scene::MakePart(store, stem); made != ecs::NULL_ENTITY) {
 				if (scene::Visual *visual = store.GetMutable<scene::Visual>(made)) {
 					visual->Transparency = 1.0f;

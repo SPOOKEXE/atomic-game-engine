@@ -126,6 +126,18 @@ namespace engine::vegetation {
 		core::Color3 BarkColour = core::Color3::FromRGB(96, 78, 62);
 		core::Color3 BarkAccent = core::Color3::FromRGB(66, 54, 44);
 		float BarkBanding = 0.0f;
+		float Moss = 0.0f;
+		float Swell = 0.0f;
+		float SwellHeight = 0.35f;
+		float Forks = 0.0f;
+		float ForkWays = 2.0f;
+		float WindLean = 0.0f;
+
+		// Roots
+		float RootCount = 0.0f;
+		float RootHeight = 0.12f;
+		float RootReach = 1.5f;
+		float RootWeb = 1.0f;
 
 		// Branches
 		float BranchCount = 28.0f;
@@ -137,12 +149,14 @@ namespace engine::vegetation {
 		float TwigCount = 7.0f;
 		float TwigLength = 0.45f;
 		float TwigDroop = 0.1f;
+		float Flatness = 0.0f;
 
 		// Leaves
 		float LeafCount = 2200.0f;
 		float LeafLength = 0.24f;
 		float LeafWidth = 0.55f;
 		float LeafDroop = 0.25f;
+		float Tufted = 0.0f;
 		core::Color3 LeafColour = core::Color3::FromRGB(84, 122, 44);
 		core::Color3 LeafAccent = core::Color3::FromRGB(122, 150, 62);
 		core::Color3 AutumnColour = core::Color3::FromRGB(186, 112, 38);

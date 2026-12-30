@@ -26,32 +26,6 @@ namespace engine::vegetation {
 		return 0.12f + 0.88f * age * age;
 	}
 
-	Trunk TrunkOf(const SpeciesRecipe &recipe, float age, float scale) {
-		if (recipe.Collision <= 0.0f) return {};
-		Trunk trunk;
-		trunk.Radius = recipe.StemRadius * AgeRadiusScale(age) * scale * recipe.Collision;
-		switch (recipe.Form) {
-		case PlantForm::Tree:
-		case PlantForm::Palm:
-		case PlantForm::Cactus:
-			// Above the first branches nothing walks into the stem.
-			trunk.Height = recipe.Height * AgeScale(age) * scale * std::max(recipe.BareStem, 0.6f);
-			break;
-		case PlantForm::Log:
-			trunk.Height = recipe.Height * AgeScale(age) * scale;
-			break;
-		case PlantForm::Shrub:
-		case PlantForm::Fern:
-		case PlantForm::Grass:
-		case PlantForm::Flower:
-		case PlantForm::Moss:
-		case PlantForm::Mushroom:
-		case PlantForm::Litter:
-			return {};
-		}
-		return trunk;
-	}
-
 	Plant GrowPlant(const SpeciesRecipe &recipe, const GrowthRequest &requested) {
 		ENGINE_PROFILE("Vegetation::GrowPlant");
 		GrowthRequest request = requested;

@@ -172,6 +172,15 @@ namespace engine::vegetation {
 		return core::CFrame::FromMatrix(plant.Position, right, up);
 	}
 
+	core::CFrame TrunkFrame(const core::CFrame &plant, const Trunk &trunk) {
+		// One that lies along X stands on its Z, whatever way that is.
+		const Vector3 seed =
+			std::abs(trunk.Along.X) < 0.9f ? Vector3{1.0f, 0.0f, 0.0f} : Vector3{0.0f, 0.0f, 1.0f};
+		const Vector3 right = (seed - trunk.Along * trunk.Along.Dot(seed)).Unit();
+		return plant *
+			   core::CFrame::FromMatrix(trunk.Foot + trunk.Along * (trunk.Height * 0.5f), right, trunk.Along);
+	}
+
 	std::array<FittedMesh, PLANT_LEVELS> MeshesOfPlant(const SpeciesRecipe &recipe, const Plant &plant) {
 		ENGINE_PROFILE("vegetation.mesh-plant");
 		const Styling style = StyleOf(recipe);

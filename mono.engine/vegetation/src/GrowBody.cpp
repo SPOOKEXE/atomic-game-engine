@@ -1,6 +1,7 @@
 // Plants that are mostly body: cacti, mushrooms and fallen logs.
 
 #include "PlantBuilder.hpp"
+#include "Trunks.hpp"
 
 #include <algorithm>
 #include <array>
@@ -20,46 +21,7 @@ namespace engine::vegetation {
 		const Stream seeds(request.Seed);
 		const float scale = AgeScale(request.Age);
 		const float height = recipe.Height * scale;
-		const float radius = recipe.StemRadius * AgeRadiusScale(request.Age);
-		const auto arms = static_cast<size_t>(std::round(recipe.BranchCount * request.Age));
-
-		struct Column {
-			std::vector<Vector3> Path;
-			float Radius;
-		};
-		std::vector<Column> columns;
-		Stream random = seeds.Fork(1);
-		const Vector3 lean = Vector3{random.Signed(), 0.0f, random.Signed()} * std::sin(Radians(recipe.Lean));
-		Column body{{}, radius};
-		for (int index = 0; index <= 8; ++index) {
-			const float t = static_cast<float>(index) / 8.0f;
-			body.Path.push_back(
-				UP * (height * t - (index == 0 ? radius * 0.5f : 0.0f)) + lean * (height * t * t)
-			);
-		}
-		columns.push_back(std::move(body));
-		for (size_t index = 0; index < arms; ++index) {
-			Stream arm = seeds.Fork(index + 20);
-			const float turn = static_cast<float>(index) * GOLDEN_ANGLE + arm.Signed() * 0.5f;
-			const Vector3 across{std::cos(turn), 0.0f, std::sin(turn)};
-			const float at = arm.Range(0.32f, 0.62f);
-			const Vector3 start = UP * (height * at) + lean * (height * at * at);
-			const float thick = radius * arm.Range(0.5f, 0.7f);
-			const float reach =
-				std::max(recipe.Spread * scale * arm.Range(0.6f, 1.0f), radius + thick * 1.6f);
-			const float rise = height * arm.Range(0.22f, 0.45f);
-			// Out, round a bend, and up.
-			Column column{{}, thick};
-			column.Path = {
-				start,
-				start + across * (reach * 0.6f) + UP * (thick * 0.2f),
-				start + across * (reach * 0.92f) + UP * (thick * 0.9f),
-				start + across * reach + UP * (thick * 2.0f),
-				start + across * reach + UP * (thick * 2.0f + rise * 0.5f),
-				start + across * reach + UP * (thick * 2.0f + rise),
-			};
-			columns.push_back(std::move(column));
-		}
+		const std::vector<CactusColumn> columns = CactusColumns(recipe, request, LOOKS_CIRCLE);
 
 		const auto ribs = static_cast<uint32_t>(recipe.Ribs);
 		for (size_t level = 0; level < PLANT_LEVELS; ++level) {
@@ -71,7 +33,7 @@ namespace engine::vegetation {
 			const std::array<float, 1> depth{level == 0 ? 0.11f : 0.0f};
 			for (size_t index = 0; index < columns.size(); ++index) {
 				const PlantBuilder::Mark before = builder.Here();
-				const Column &column = columns[index];
+				const CactusColumn &column = columns[index];
 				std::vector<Ring> rings;
 				const size_t last = column.Path.size() - 1;
 				const auto add = [&](const Vector3 &centre, float share, float t) {
@@ -103,7 +65,7 @@ namespace engine::vegetation {
 			for (size_t index = 0; index < static_cast<size_t>(recipe.FlowerCount); ++index) {
 				const PlantBuilder::Mark before = builder.Here();
 				Stream bloom = seeds.Fork(index + 60);
-				const Column &column = columns[index % columns.size()];
+				const CactusColumn &column = columns[index % columns.size()];
 				const float turn = static_cast<float>(index) * GOLDEN_ANGLE;
 				const Vector3 across{std::cos(turn), 0.0f, std::sin(turn)};
 				const Vector3 at =

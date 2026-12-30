@@ -1,6 +1,7 @@
-// Trees, shrubs and dead trees: stems, branches, twigs and leaves.
+// Trees, shrubs and dead trees: branches, twigs, leaves and the skin of what `RaiseStems` stands.
 
 #include "PlantBuilder.hpp"
+#include "Trunks.hpp"
 
 #include <engine/scene/foliage/FoliageSpray.hpp>
 
@@ -16,7 +17,6 @@ namespace engine::vegetation {
 		using core::Color3;
 		using core::Vector3;
 
-		constexpr size_t STEM_STEPS = 12;
 		constexpr size_t BRANCH_STEPS = 6;
 		constexpr size_t TWIG_STEPS = 3;
 		// da Vinci's rule says 2; measured trees fall between 2 and 2.5, and the
@@ -63,7 +63,14 @@ namespace engine::vegetation {
 		struct Limb {
 			std::vector<Vector3> Points;
 			std::vector<float> Radii;
+			// Of a stem: what swells it at each point, and for the arm of a fork its own radii, which
+			// no branch changes.
+			std::vector<float> Girth;
+			std::vector<float> Fixed;
 			int Order = 0;
+			// Of an arm: how many forks are below it, and whether leaves grow at its end.
+			uint32_t Forks = 0;
+			bool Leafy = false;
 			// Index of the parent limb and where on it this one starts, 0 to 1.
 			int Parent = -1;
 			float At = 0.0f;
@@ -110,6 +117,7 @@ namespace engine::vegetation {
 		struct Skeleton {
 			std::vector<Limb> Limbs;
 			std::vector<LeafSite> Leaves;
+			std::vector<SurfaceRoot> Roots;
 			Vector3 CrownCentre;
 			Vector3 CrownHalf{1.0f, 1.0f, 1.0f};
 			float Height = 1.0f;
@@ -133,7 +141,12 @@ namespace engine::vegetation {
 			return 1.0f;
 		}
 
-		// Walks a limb out from `start`, bending as it goes.
+		// A direction with a share of its climb taken off. One that is upright keeps enough to have a way.
+		Vector3 Levelled(const Vector3 &direction, float share) {
+			return Vector3{direction.X, direction.Y * (1.0f - 0.98f * share), direction.Z}.Unit();
+		}
+
+		// Walks a limb out from `start`, bending as it goes. `level` is how far it lies down.
 		void Extend(
 			Limb &limb,
 			const Vector3 &start,
@@ -143,6 +156,7 @@ namespace engine::vegetation {
 			float rise,
 			float droop,
 			float crook,
+			float level,
 			Stream &random
 		) {
 			limb.Points.reserve(steps + 1);
@@ -156,6 +170,7 @@ namespace engine::vegetation {
 				direction =
 					(direction + wander * (crook * 0.42f) + UP * (rise * 0.5f * t) - UP * (droop * 0.75f * t))
 						.Unit();
+				if (level > 0.0f) direction = Levelled(direction, level * 0.5f);
 				at = at + direction * step;
 				limb.Points.push_back(at);
 			}
@@ -187,6 +202,10 @@ namespace engine::vegetation {
 			}
 			for (size_t index = 0; index < limbs.size(); ++index) {
 				Limb &limb = limbs[index];
+				if (!limb.Fixed.empty()) {
+					limb.Radii = limb.Fixed;
+					continue;
+				}
 				limb.Radii.resize(limb.Points.size());
 				// Never thicker than where it leaves its parent.
 				float limit = limb.Parent < 0
@@ -198,6 +217,10 @@ namespace engine::vegetation {
 					limb.Radii[point] = limit;
 				}
 			}
+			// Last, so that no branch is thicker for leaving a stem where it swells.
+			for (Limb &limb : limbs)
+				for (size_t point = 0; point < limb.Girth.size(); ++point)
+					limb.Radii[point] *= limb.Girth[point];
 		}
 
 		void AddTwigs(
@@ -227,7 +250,8 @@ namespace engine::vegetation {
 				const Vector3 side = Turn(
 					index % 2 == 0 ? flat : -flat,
 					along,
-					random.Signed() * (recipe.Crown == CrownShape::Cone ? 0.35f : 1.0f)
+					random.Signed() * (recipe.Crown == CrownShape::Cone ? 0.35f : 1.0f) *
+						(1.0f - recipe.Flatness)
 				);
 				const float angle = Radians(random.Range(38.0f, 62.0f));
 				const Vector3 direction = (along * std::cos(angle) + side * std::sin(angle)).Unit();
@@ -242,22 +266,30 @@ namespace engine::vegetation {
 					recipe.LightSeeking * 0.5f,
 					recipe.TwigDroop * 2.2f,
 					recipe.Crook,
+					recipe.Flatness,
 					random
 				);
 				skeleton.Limbs.push_back(std::move(twig));
 			}
 		}
 
+		// The branches one stem or one arm carries.
+		//
+		// @param count  How many.
+		// @param bare   The share of it below the first.
+		// @param spread How far the longest reach.
 		void AddBranches(
-			const SpeciesRecipe &recipe, float age, Skeleton &skeleton, size_t stemIndex, const Stream &seeds
+			const SpeciesRecipe &recipe,
+			float age,
+			Skeleton &skeleton,
+			size_t stemIndex,
+			size_t count,
+			float bare,
+			float spread,
+			const Stream &seeds
 		) {
 			const float height = skeleton.Limbs[stemIndex].Length();
-			const float spread = recipe.Spread * AgeScale(age);
-			const auto count = static_cast<size_t>(
-				std::round(recipe.BranchCount * (0.35f + 0.65f * age) / std::max(recipe.Stems, 1.0f))
-			);
 			const auto whorl = static_cast<size_t>(recipe.Whorl);
-			const float bare = recipe.BareStem;
 			for (size_t index = 0; index < count; ++index) {
 				Stream random = seeds.Fork(index + 1);
 				const size_t level = whorl > 0 ? index / whorl : index;
@@ -288,10 +320,15 @@ namespace engine::vegetation {
 					recipe.BranchAngleLow + (recipe.BranchAngleHigh - recipe.BranchAngleLow) * u +
 					random.Signed() * 9.0f
 				);
-				const Vector3 direction = (axis * std::cos(angle) + out * std::sin(angle)).Unit();
+				Vector3 direction = (axis * std::cos(angle) + out * std::sin(angle)).Unit();
 				// The outline is a horizontal reach, so a steep branch is longer. One
 				// near the top may not outgrow the stem it stands on.
-				const float reach = spread * CrownReach(recipe.Crown, u) * random.Range(0.8f, 1.12f);
+				float reach = spread * CrownReach(recipe.Crown, u) * random.Range(0.8f, 1.12f);
+				if (recipe.WindLean > 0.0f) {
+					// Buds on the side the wind comes from die, and the others grow away from it.
+					reach *= 1.0f - 0.8f * recipe.WindLean * std::max(-direction.X, 0.0f);
+					direction = (direction + Vector3{0.8f * recipe.WindLean, 0.0f, 0.0f}).Unit();
+				}
 				const float limit = std::max(height * (1.12f - branch.At) * 1.1f, height * 0.12f);
 				const float length =
 					std::min(reach / std::max(std::sin(angle), 0.45f), std::max(limit, reach * 0.6f));
@@ -304,6 +341,7 @@ namespace engine::vegetation {
 					recipe.LightSeeking * 0.8f,
 					recipe.BranchDroop,
 					recipe.Crook,
+					recipe.Flatness,
 					random
 				);
 				skeleton.Limbs.push_back(std::move(branch));
@@ -313,10 +351,17 @@ namespace engine::vegetation {
 			}
 		}
 
-		void MeasureCrown(Skeleton &skeleton) {
+		// @param leaf How long a leaf is.
+		void MeasureCrown(Skeleton &skeleton, float leaf) {
 			Vector3 low{1e9f, 1e9f, 1e9f};
 			Vector3 high{-1e9f, -1e9f, -1e9f};
 			for (const Limb &limb : skeleton.Limbs) {
+				if (limb.Leafy) {
+					// Its tuft stands round its end.
+					low = low.Min(limb.Points.back() - Vector3{leaf, leaf * 0.3f, leaf});
+					high = high.Max(limb.Points.back() + Vector3{leaf, leaf, leaf});
+					continue;
+				}
 				if (limb.Order == 0 && skeleton.Limbs.size() > 1) continue;
 				for (const Vector3 &point : limb.Points) {
 					low = low.Min(point);
@@ -346,8 +391,11 @@ namespace engine::vegetation {
 			float total = 0.0f;
 			for (size_t index = 0; index < skeleton.Limbs.size(); ++index) {
 				const Limb &limb = skeleton.Limbs[index];
-				if (limb.Order == 0 && skeleton.Limbs.size() > static_cast<size_t>(recipe.Stems)) continue;
-				const float from = limb.Order == 2 ? 0.1f : limb.Order == 1 ? 0.45f : 0.3f;
+				if (!limb.Leafy && limb.Order == 0 &&
+					skeleton.Limbs.size() > static_cast<size_t>(recipe.Stems))
+					continue;
+				float from = limb.Order == 2 ? 0.1f : limb.Order == 1 ? 0.45f : 0.3f;
+				if (recipe.Tufted > 0.0f) from += (0.9f - from) * recipe.Tufted;
 				const float length = limb.Length() * (1.0f - from);
 				// Its share of the leaves, for its length and how well it does.
 				carriers.push_back({index, from, length * limb.Vigour});
@@ -379,6 +427,13 @@ namespace engine::vegetation {
 					if (conifer) {
 						leaf.Along = (along * 0.75f + out * 0.75f - UP * (recipe.LeafDroop * 0.6f)).Unit();
 						leaf.Facing = (UP + out * 0.3f).Unit();
+					} else if (recipe.Tufted > 0.0f) {
+						// A rosette: the youngest stand up along the twig and the oldest lie back over it.
+						const float rise = 0.45f + (random.Range(-0.35f, 1.5f) - 0.45f) * recipe.Tufted;
+						leaf.Along = (along * rise + out * 0.8f + outward * (0.35f * (1.0f - recipe.Tufted)) -
+									  UP * (recipe.LeafDroop * 0.9f))
+										 .Unit();
+						leaf.Facing = (along * 0.9f + UP * 0.4f - out * 0.3f).Unit();
 					} else {
 						leaf.Along =
 							(along * 0.45f + out * 0.8f + outward * 0.35f - UP * (recipe.LeafDroop * 0.9f))
@@ -386,6 +441,10 @@ namespace engine::vegetation {
 						leaf.Facing = (UP * 0.7f + outward * 0.8f +
 									   Vector3{random.Signed(), random.Signed(), random.Signed()} * 0.55f)
 										  .Unit();
+					}
+					if (recipe.Flatness > 0.0f) {
+						leaf.Along = Levelled(leaf.Along, recipe.Flatness * 0.9f);
+						leaf.Facing = leaf.Facing.Lerp(UP, recipe.Flatness * 0.8f).Unit();
 					}
 					if (std::abs(leaf.Facing.Dot(leaf.Along)) > 0.96f)
 						leaf.Facing = BasisAbout(leaf.Along).Side;
@@ -431,7 +490,8 @@ namespace engine::vegetation {
 				Cross(thick, depth, 1, -1, 0.0f, 0.12f, cell.Y);
 				for (const int axis : {0, 2}) {
 					const float width = axis == 0 ? cell.X : cell.Z;
-					const float climb = 0.34f / 0.94f * width;
+					// A flat crown has lower cells than the light climbs in one.
+					const float climb = std::min(0.34f / 0.94f * width, cell.Y);
 					for (const int side : {1, -1})
 						Cross(thick, depth, axis, side, climb / cell.Y, 0.17f, std::hypot(width, climb));
 				}
@@ -562,13 +622,20 @@ namespace engine::vegetation {
 			const LevelPlan &plan,
 			PlantBuilder &builder
 		) {
-			const uint32_t sides = limb.Order == 0	 ? plan.StemSides
-								   : limb.Order == 1 ? plan.BranchSides
-													 : plan.TwigSides;
+			// Each fork halves what a stem is seen by.
+			const uint32_t sides =
+				limb.Order == 0 ? std::max(plan.StemSides - std::min(limb.Forks * 2, plan.StemSides - 3), 3u)
+				: limb.Order == 1 ? plan.BranchSides
+								  : plan.TwigSides;
 			if (sides < 3) return;
+			const PlantBuilder::Mark before = builder.Here();
 			std::vector<Ring> rings;
 			std::vector<float> flares;
 			const size_t last = limb.Points.size() - 1;
+			// A belly needs its rings, and an arm has fewer points than a stem.
+			const size_t stride = std::min(
+				recipe.Swell > 0.0f && limb.Order == 0 ? std::min<size_t>(plan.Stride, 3) : plan.Stride, last
+			);
 			const auto add = [&](const Vector3 &centre, float radius, float t, float flare) {
 				Ring ring;
 				ring.Centre = centre;
@@ -583,14 +650,16 @@ namespace engine::vegetation {
 				// Young wood is lighter than the old bark of the stem.
 				ring.Colour =
 					limb.Order == 0
-						? recipe.BarkAccent.Lerp(recipe.BarkColour, std::min(0.35f + t * 1.6f, 1.0f))
+						? recipe.BarkAccent.Lerp(
+							  recipe.BarkColour, limb.Forks > 0 ? 1.0f : std::min(0.35f + t * 1.6f, 1.0f)
+						  )
 						: recipe.BarkColour.Lerp(recipe.BarkAccent, limb.Order == 1 ? 0.25f : 0.4f);
 				ring.Sway = height * height + (limb.Order > 0 ? 0.12f * t * t : 0.0f);
 				ring.Phase = limb.Phase;
 				rings.push_back(ring);
 				flares.push_back(flare);
 			};
-			if (limb.Order == 0 && recipe.RootFlare > 0.0f) {
+			if (limb.Order == 0 && limb.Parent < 0 && recipe.RootFlare > 0.0f) {
 				// Three rings of buttress below the first step of the stem, the lowest
 				// under the ground so a slope shows no gap.
 				const float radius = limb.Radii[0];
@@ -605,8 +674,8 @@ namespace engine::vegetation {
 			} else {
 				add(limb.Points[0], limb.Radii[0], 0.0f, 0.0f);
 			}
-			for (size_t index = plan.Stride; index <= last; index += plan.Stride) {
-				if (index + plan.Stride > last) index = last;
+			for (size_t index = stride; index <= last; index += stride) {
+				if (index + stride > last) index = last;
 				add(limb.Points[index],
 					std::max(limb.Radii[index], 0.002f),
 					static_cast<float>(index) / static_cast<float>(last),
@@ -617,6 +686,83 @@ namespace engine::vegetation {
 			// Few-sided stems cannot show buttresses.
 			if (limb.Order == 0 && sides >= 8) shape.Depths = flares;
 			builder.Tube(rings, sides, true, shape);
+			if (recipe.Moss > 0.0f && limb.Order < 2) builder.Moss(before, recipe.Moss, skeleton.Height);
+		}
+
+		// A root above the ground: a round edge, and below it the wall of a buttress.
+		void MeshRoot(
+			const SpeciesRecipe &recipe,
+			const Skeleton &skeleton,
+			const SurfaceRoot &root,
+			size_t level,
+			PlantBuilder &builder
+		) {
+			constexpr std::array<size_t, PLANT_LEVELS> STEPS{7, 5, 3, 2};
+			constexpr std::array<uint32_t, PLANT_LEVELS> SIDES{7, 5, 4, 3};
+			// How deep a root goes under the ground, so that a slope shows no gap.
+			const float deep = 0.25f + root.Reach * 0.12f;
+			const PlantBuilder::Mark before = builder.Here();
+			const float web = recipe.RootWeb;
+			const size_t steps = STEPS[level];
+			std::vector<Ring> rings;
+			const auto ringAt = [&](const Vector3 &centre, float t) {
+				Ring ring;
+				ring.Centre = centre;
+				ring.Radius = root.Radius * (1.0f - (0.35f + 0.25f * web) * t);
+				ring.Occlusion = 0.75f - 0.2f * t;
+				ring.Colour = recipe.BarkColour.Lerp(recipe.BarkAccent, 0.25f + 0.45f * t);
+				ring.Phase = root.Phase;
+				const float height = std::clamp(centre.Y / skeleton.Height, 0.0f, 1.0f);
+				ring.Sway = height * height;
+				return ring;
+			};
+			for (size_t index = 0; index <= steps; ++index) {
+				const float t = static_cast<float>(index) / static_cast<float>(steps);
+				rings.push_back(ringAt(root.At(t, web), t));
+			}
+			// A stilt goes on down, and the ridge of a buttress runs out along the ground.
+			rings.push_back(ringAt(rings.back().Centre + root.Out * (deep * web * 1.5f) - UP * deep, 1.0f));
+			builder.Tube(rings, SIDES[level], false);
+			if (web > 0.02f) {
+				const Vector3 side{-root.Out.Z, 0.0f, root.Out.X};
+				for (const float hand : {1.0f, -1.0f}) {
+					uint32_t last = 0;
+					for (size_t index = 0; index <= steps; ++index) {
+						const Ring &ring = rings[index];
+						const float fall = (ring.Centre.Y + deep) * web;
+						for (const float down : {0.0f, 1.0f}) {
+							PlantVertex vertex;
+							// Thicker at the ground than under its edge.
+							vertex.Position = ring.Centre +
+											  side * (hand * ring.Radius * (0.85f + 0.9f * down)) -
+											  UP * (fall * down);
+							vertex.Normal = (side * hand + root.Out * 0.25f + UP * 0.2f).Unit();
+							const float out =
+								root.Reach * static_cast<float>(index) / static_cast<float>(steps);
+							vertex.UV = {
+								out / (2.0f * PI * std::max(recipe.StemRadius, 0.05f)), vertex.Position.Y
+							};
+							vertex.Colour = ring.Colour;
+							vertex.Occlusion = ring.Occlusion * (0.9f - 0.25f * down);
+							vertex.Sway = down > 0.0f ? 0.0f : ring.Sway;
+							vertex.Phase = ring.Phase;
+							const uint32_t made = builder.Vertex(vertex);
+							if (down > 0.0f && index > 0) {
+								if (hand > 0.0f) {
+									builder.Triangle(last, made, last + 1);
+									builder.Triangle(last, made - 1, made);
+								} else {
+									builder.Triangle(last, last + 1, made);
+									builder.Triangle(last, made, made - 1);
+								}
+							}
+							if (down > 0.0f) last = made - 1;
+						}
+					}
+				}
+			}
+			if (recipe.Moss > 0.0f) builder.Moss(before, recipe.Moss, skeleton.Height);
+			(void)builder.KeepWithin(before, PLANT_TRIANGLES[level]);
 		}
 
 		void MeshLeaves(
@@ -639,7 +785,9 @@ namespace engine::vegetation {
 			// begin. Nothing else has the use of so many triangles there.
 			const bool boughs = sprays && SprayCut(recipe, level) == LeafCut::Bough;
 			constexpr uint32_t FAR_TRIANGLES = 640;
-			if (level + 1 == PLANT_LEVELS && !boughs) budget = std::min(budget, FAR_TRIANGLES);
+			const bool forked = recipe.Forks >= 1.0f && recipe.Form == PlantForm::Tree;
+			if (level + 1 == PLANT_LEVELS && !boughs)
+				budget = std::min(budget, forked ? 2 * FAR_TRIANGLES : FAR_TRIANGLES);
 			const auto left = budget > builder.Triangles() ? budget - builder.Triangles() : size_t{0};
 			// A leaf close by has more corners where all of them fit: the finest level of any
 			// plant, and the next of a bush, which one walks past.
@@ -662,11 +810,17 @@ namespace engine::vegetation {
 			const float before = SpraysAt(recipe, 0) ? FillOf(SprayCut(recipe, 0)) : 1.0f;
 			const float holes = sprays ? before / FillOf(SprayCut(recipe, level)) : 1.0f;
 			const float whole = full * std::sqrt(holes / kept);
-			const float length = std::min(whole, std::max(half * 0.75f, full));
+			// The leaves of a tuft are its outline: they get wider and not longer.
+			const bool swords = recipe.Tufted > 0.0f && recipe.LeafWidth < 0.4f;
+			const float length = swords ? full * 1.1f : std::min(whole, std::max(half * 0.75f, full));
 			// Needles have the room to get back in width what that limit takes off their
 			// length. A young gorse covered a quarter less at the last level without it.
 			const bool needles = plan.Outer && shape == LeafShape::Needle;
-			const float widen = needles ? (whole * whole) / (length * length) : broad ? BROAD_WIDEN : 1.0f;
+			// Four corners fill less of the box round a sword than eight.
+			const float slim = swords && !round ? 1.35f : 1.0f;
+			const float widen = needles || swords ? slim * (whole * whole) / (length * length)
+								: broad			  ? BROAD_WIDEN
+												  : 1.0f;
 			size_t drawn = 0;
 			for (const LeafSite &leaf : skeleton.Leaves) {
 				if (leaf.Rank >= kept || drawn >= room) continue;
@@ -738,7 +892,8 @@ namespace engine::vegetation {
 					along,
 					facing,
 					size,
-					size * widen * std::max(recipe.LeafWidth, plan.Outer ? OUTER_LEAF_WIDTH : 0.0f),
+					size * widen *
+						std::max(recipe.LeafWidth, plan.Outer && !swords ? OUTER_LEAF_WIDTH : 0.0f),
 					traits
 				);
 			}
@@ -861,44 +1016,61 @@ namespace engine::vegetation {
 		const float ageScale = AgeScale(request.Age);
 		Skeleton skeleton;
 		skeleton.Height = recipe.Height * ageScale;
+		Framework frame = RaiseStems(recipe, request, LOOKS_CIRCLE);
+		skeleton.Roots = std::move(frame.Roots);
+		const float spread = recipe.Spread * ageScale;
+		const float branches = recipe.BranchCount * (0.35f + 0.65f * request.Age);
 		const auto stems = static_cast<size_t>(recipe.Stems);
-		for (size_t index = 0; index < stems; ++index) {
-			Stream random = seeds.Fork(index + 1);
-			Limb stem;
-			stem.Rank = static_cast<float>(index) / static_cast<float>(stems);
-			stem.Phase = random.Unit();
-			const float turn = static_cast<float>(index) * GOLDEN_ANGLE + random.Unit();
-			const Vector3 out{std::cos(turn), 0.0f, std::sin(turn)};
-			// Several stems share the ground, so each leans away from the middle.
-			const float lean = Radians(recipe.Lean) * (stems > 1 ? random.Range(0.45f, 1.0f) : random.Unit());
-			const Vector3 direction = (UP * std::cos(lean) + out * std::sin(lean) +
-									   Vector3{request.Wind.X, 0.0f, request.Wind.Y} * 0.12f)
-										  .Unit();
-			const Vector3 start =
-				stems > 1 ? out * (recipe.StemRadius * random.Range(0.5f, 2.5f)) : Vector3{};
-			const float length = skeleton.Height * (stems > 1 ? random.Range(0.7f, 1.0f) : 1.0f);
-			stem.Points.push_back(start);
-			Vector3 heading = direction;
-			Vector3 at = start;
-			const float step = length / static_cast<float>(STEM_STEPS);
-			for (size_t point = 0; point < STEM_STEPS; ++point) {
-				// Wanders, then corrects toward the light, so a crooked stem still
-				// stands over its root.
-				const Vector3 wander{random.Signed(), 0.0f, random.Signed()};
-				const float higher = static_cast<float>(point) / static_cast<float>(STEM_STEPS);
-				heading =
-					(heading + wander * (recipe.Crook * 0.34f) + UP * (0.12f + recipe.LightSeeking * 0.15f) +
-					 Vector3{request.Wind.X, 0.0f, request.Wind.Y} * (0.13f * higher))
-						.Unit();
-				at = at + heading * step;
-				stem.Points.push_back(at);
+		const auto ends = static_cast<float>(std::ranges::count(frame.Boles, true, &Bole::Last));
+		const bool forked = frame.Boles.size() > stems;
+		// Which limb each bole became.
+		std::vector<int> limbs;
+		float owed = 0.0f;
+		for (size_t index = 0; index < frame.Boles.size(); ++index) {
+			Bole &bole = frame.Boles[index];
+			Limb limb;
+			limb.Points = std::move(bole.Points);
+			limb.Phase = bole.Phase;
+			limb.Forks = bole.Forks;
+			limb.Rank = static_cast<float>(bole.Stem) / static_cast<float>(stems);
+			if (forked)
+				limb.Fixed = std::move(bole.Radii);
+			else if (recipe.Swell > 0.0f || !skeleton.Roots.empty())
+				limb.Girth = std::move(bole.Girth);
+			if (bole.Parent >= 0) {
+				limb.Parent = limbs[static_cast<size_t>(bole.Parent)];
+				limb.At = 1.0f;
 			}
-			skeleton.Limbs.push_back(std::move(stem));
-			AddBranches(recipe, request.Age, skeleton, skeleton.Limbs.size() - 1, random.Fork(77));
+			limbs.push_back(static_cast<int>(skeleton.Limbs.size()));
+			skeleton.Limbs.push_back(std::move(limb));
+			const size_t own = skeleton.Limbs.size() - 1;
+			if (!forked) {
+				AddBranches(
+					recipe,
+					request.Age,
+					skeleton,
+					own,
+					static_cast<size_t>(std::round(branches / std::max(recipe.Stems, 1.0f))),
+					recipe.BareStem,
+					spread,
+					seeds.Fork(bole.Stem + 1).Fork(77)
+				);
+				continue;
+			}
+			if (!bole.Last) continue;
+			owed += branches / ends;
+			const auto count = static_cast<size_t>(owed);
+			owed -= static_cast<float>(count);
+			skeleton.Limbs[own].Leafy = count == 0;
+			// The arms stand apart already, so what each carries is a small crown.
+			if (count > 0)
+				AddBranches(
+					recipe, request.Age, skeleton, own, count, 0.3f, spread * 0.5f, seeds.Fork(index + 200)
+				);
 		}
 		// Children must follow parents for `Thicken`, which pushing in depth order gives.
 		Thicken(skeleton.Limbs, recipe.StemRadius * AgeRadiusScale(request.Age));
-		MeasureCrown(skeleton);
+		MeasureCrown(skeleton, recipe.LeafLength * ageScale);
 		AddLeaves(recipe, request, skeleton, seeds.Fork(1000));
 		const CrownLight light(recipe, skeleton, ageScale);
 
@@ -919,6 +1091,8 @@ namespace engine::vegetation {
 					MeshLimb(recipe, skeleton, limb, light, plan, builder);
 				}
 			}
+			for (const SurfaceRoot &root : skeleton.Roots)
+				if (builder.Triangles() < wood) MeshRoot(recipe, skeleton, root, level, builder);
 			MeshLeaves(recipe, skeleton, light, ageScale, level, PLANT_TRIANGLES[level], builder);
 		}
 		DimForLostTwigs(skeleton, plant);

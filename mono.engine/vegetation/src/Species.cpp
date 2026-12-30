@@ -151,6 +151,96 @@ namespace engine::vegetation {
 				[](SpeciesRecipe &r) { return &r.BarkBanding; }
 			),
 			Field(
+				"Stem",
+				"Moss",
+				SpeciesFieldKind::Number,
+				0.0f,
+				1.0f,
+				"How much moss covers the bark, most on its upper sides and low down.",
+				[](SpeciesRecipe &r) { return &r.Moss; }
+			),
+			Field(
+				"Stem",
+				"Swell",
+				SpeciesFieldKind::Number,
+				0.0f,
+				4.0f,
+				"How much wider the stem is at its belly, as on a tree that stores water.",
+				[](SpeciesRecipe &r) { return &r.Swell; }
+			),
+			Field(
+				"Stem",
+				"SwellHeight",
+				SpeciesFieldKind::Number,
+				0.0f,
+				1.0f,
+				"Where the belly is, as a share of the stem below the first branch.",
+				[](SpeciesRecipe &r) { return &r.SwellHeight; }
+			),
+			Field(
+				"Stem",
+				"Forks",
+				SpeciesFieldKind::Count,
+				0.0f,
+				6.0f,
+				"How often the stem parts and its arms part again, above `BareStem`.",
+				[](SpeciesRecipe &r) { return &r.Forks; }
+			),
+			Field(
+				"Stem",
+				"ForkWays",
+				SpeciesFieldKind::Count,
+				2.0f,
+				4.0f,
+				"Arms at each fork.",
+				[](SpeciesRecipe &r) { return &r.ForkWays; }
+			),
+			Field(
+				"Stem",
+				"WindLean",
+				SpeciesFieldKind::Number,
+				0.0f,
+				1.0f,
+				"How far the wind bent it over. All of a species lean the same way.",
+				[](SpeciesRecipe &r) { return &r.WindLean; }
+			),
+			Field(
+				"Roots",
+				"RootCount",
+				SpeciesFieldKind::Count,
+				0.0f,
+				16.0f,
+				"Roots that stand above the ground around the stem.",
+				[](SpeciesRecipe &r) { return &r.RootCount; }
+			),
+			Field(
+				"Roots",
+				"RootHeight",
+				SpeciesFieldKind::Number,
+				0.0f,
+				0.9f,
+				"Where the highest roots leave the stem, as a share of the height.",
+				[](SpeciesRecipe &r) { return &r.RootHeight; }
+			),
+			Field(
+				"Roots",
+				"RootReach",
+				SpeciesFieldKind::Number,
+				0.0f,
+				12.0f,
+				"How far roots reach from the stem, in metres.",
+				[](SpeciesRecipe &r) { return &r.RootReach; }
+			),
+			Field(
+				"Roots",
+				"RootWeb",
+				SpeciesFieldKind::Number,
+				0.0f,
+				1.0f,
+				"How far wood fills the space under a root: 0 is a stilt and 1 a buttress.",
+				[](SpeciesRecipe &r) { return &r.RootWeb; }
+			),
+			Field(
 				"Branches",
 				"BranchCount",
 				SpeciesFieldKind::Count,
@@ -232,6 +322,15 @@ namespace engine::vegetation {
 				[](SpeciesRecipe &r) { return &r.TwigDroop; }
 			),
 			Field(
+				"Branches",
+				"Flatness",
+				SpeciesFieldKind::Number,
+				0.0f,
+				1.0f,
+				"How level branches, twigs and leaves lie, so that a crown falls into flat layers.",
+				[](SpeciesRecipe &r) { return &r.Flatness; }
+			),
+			Field(
 				"Leaves",
 				"LeafCount",
 				SpeciesFieldKind::Count,
@@ -266,6 +365,15 @@ namespace engine::vegetation {
 				1.0f,
 				"How much leaves and fronds hang.",
 				[](SpeciesRecipe &r) { return &r.LeafDroop; }
+			),
+			Field(
+				"Leaves",
+				"Tufted",
+				SpeciesFieldKind::Number,
+				0.0f,
+				1.0f,
+				"How far leaves gather in tufts at the ends of branches.",
+				[](SpeciesRecipe &r) { return &r.Tufted; }
 			),
 			Field(
 				"Leaves",

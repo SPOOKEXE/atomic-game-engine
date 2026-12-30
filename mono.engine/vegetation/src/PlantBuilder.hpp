@@ -164,6 +164,13 @@ namespace engine::vegetation {
 			return {Mesh.Vertices.size(), Mesh.Indices.size()};
 		}
 
+		// Lets moss grow over the wood written since `mark`, in patches: most on what faces the sky
+		// and near the ground.
+		//
+		// @param amount 0 to 1.
+		// @param height How high the plant is.
+		void Moss(const Mark &mark, float amount, float height);
+
 		// Takes back everything written since `mark` when the level has grown past
 		// `triangles`, and says whether it was kept.
 		bool KeepWithin(const Mark &mark, size_t triangles) {

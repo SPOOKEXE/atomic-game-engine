@@ -14,7 +14,7 @@
 //
 // Pure: the same request gives the same bytes on any thread. Sines make the
 // last bits differ between C libraries, so nothing a simulation reads comes from
-// here; `TrunkOf` uses plain arithmetic for that.
+// here; `TrunksOf` uses plain arithmetic for that.
 //
 // @tier L8 · shared
 
@@ -127,16 +127,22 @@ namespace engine::vegetation {
 	// @threadsafe
 	Plant GrowPlant(const SpeciesRecipe &recipe, const GrowthRequest &request);
 
-	// The upright cylinder that stands for a plant's stem in physics.
+	// One cylinder of what is solid of a plant, in the plant's own space.
 	struct Trunk {
-		// Zero when the species is not solid.
 		float Radius = 0.0f;
 		float Height = 0.0f;
+		// The middle of its lower end, and the way it goes from there, one long.
+		core::Vector3 Foot;
+		core::Vector3 Along{0.0f, 1.0f, 0.0f};
 	};
 
-	// The solid stem of a plant of `age` at `scale`. Plain arithmetic, so a
-	// server and its clients agree on it.
-	Trunk TrunkOf(const SpeciesRecipe &recipe, float age, float scale);
+	// What is solid of the individual `request` grows, at `scale`: its stems as they lean and
+	// swell, and the arms and roots a body can reach. At most 16, and none for a species with
+	// no `Collision` and for what one walks through. Plain arithmetic, so a server and its
+	// clients agree on it.
+	//
+	// @threadsafe
+	std::vector<Trunk> TrunksOf(const SpeciesRecipe &recipe, const GrowthRequest &request, float scale);
 
 	// How much smaller than full grown a plant of `age` is, for lengths and for
 	// the stem's radius.

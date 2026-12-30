@@ -275,8 +275,7 @@ namespace engine::vegetation {
 		desc.Class = ClassOf("VegetationTrunk");
 		desc.Shape = scene::ShapeKind::Cylinder;
 		desc.Size = {trunk.Radius * 2.0f, trunk.Height, trunk.Radius * 2.0f};
-		desc.Frame = FrameOf(plant);
-		desc.Frame.Position = plant.Position + plant.Up * (trunk.Height * 0.5f);
+		desc.Frame = TrunkFrame(FrameOf(plant), trunk);
 		const ecs::Entity part = scene::MakePart(store, desc);
 		if (part == ecs::NULL_ENTITY) return part;
 		if (scene::Visual *visual = store.GetMutable<scene::Visual>(part)) {

@@ -987,10 +987,13 @@ namespace engine::vegetation {
 		for (const PlantInstance &plant : chunk.Roots.Plants) {
 			if (IsCleared(Clearings, plant.Position)) continue;
 			const SpeciesRecipe &recipe = chunk.Roots.From->Species[plant.Species];
-			const Trunk trunk = TrunkOf(recipe, VariantAge(recipe, plant.Variant), plant.Scale);
-			if (trunk.Radius <= 0.0f) continue;
-			const ecs::Entity part = PublishTrunk(store, Layer, plant, trunk);
-			if (part != ecs::NULL_ENTITY) chunk.Trunks.push_back(part);
+			const PlacementSettings &settings = chunk.Roots.From->Settings;
+			const GrowthRequest request =
+				VariantRequest(recipe, settings.Seed, plant.Variant, settings.Season);
+			for (const Trunk &trunk : TrunksOf(recipe, request, plant.Scale))
+				if (const ecs::Entity part = PublishTrunk(store, Layer, plant, trunk);
+					part != ecs::NULL_ENTITY)
+					chunk.Trunks.push_back(part);
 		}
 	}
 

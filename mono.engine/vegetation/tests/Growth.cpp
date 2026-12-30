@@ -501,14 +501,14 @@ TEST_CASE("a recipe at any corner of its ranges stays inside its budgets", "[veg
 
 TEST_CASE("only woody plants have a trunk, and it grows with them", "[vegetation][growth]") {
 	const SpeciesRecipe &oak = *FindBuiltInSpecies("Oak");
-	const Trunk young = TrunkOf(oak, 0.3f, 1.0f);
-	const Trunk old = TrunkOf(oak, 1.0f, 1.0f);
+	const Trunk young = TrunksOf(oak, {.Seed = 3, .Age = 0.3f}, 1.0f).front();
+	const Trunk old = TrunksOf(oak, {.Seed = 3}, 1.0f).front();
 	CHECK(young.Radius > 0.0f);
 	CHECK(old.Radius > young.Radius);
 	CHECK(old.Height > young.Height);
 	CHECK(old.Height < oak.Height);
 	for (const SpeciesRecipe &recipe : BuiltInSpecies())
-		if (recipe.Layer == Stratum::Ground) CHECK(TrunkOf(recipe, 1.0f, 1.0f).Radius == 0.0f);
+		if (recipe.Layer == Stratum::Ground) CHECK(TrunksOf(recipe, {.Seed = 3}, 1.0f).empty());
 }
 
 TEST_CASE("a foliage field draws a leaf once, and a sward is dark at its foot", "[vegetation][growth]") {

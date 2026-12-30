@@ -219,6 +219,20 @@ namespace engine::vegetation {
 		}
 	}
 
+	void PlantBuilder::Moss(const Mark &mark, float amount, float height) {
+		const Color3 deep = Color3::FromRGB(74, 98, 32), pale = Color3::FromRGB(126, 140, 58);
+		for (size_t index = mark.Vertices; index < Mesh.Vertices.size(); ++index) {
+			PlantVertex &vertex = Mesh.Vertices[index];
+			const Vector3 &at = vertex.Position;
+			const float patch = std::sin(at.X * 2.3f + at.Y * 1.1f) * std::cos(at.Z * 2.9f - at.Y * 1.7f);
+			const float low = 1.0f - std::clamp(at.Y / std::max(height * 0.75f, 0.1f), 0.0f, 1.0f);
+			const float share = std::clamp(
+				amount * (0.75f + 0.55f * vertex.Normal.Y + 0.55f * patch + 0.35f * low), 0.0f, 0.92f
+			);
+			vertex.Colour = vertex.Colour.Lerp(deep.Lerp(pale, 0.5f + 0.5f * patch), share);
+		}
+	}
+
 	void PlantBuilder::Spindle(
 		const Vector3 &base,
 		const Vector3 &along,
