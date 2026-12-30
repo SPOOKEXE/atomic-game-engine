@@ -217,6 +217,8 @@ namespace engine::gui {
 			// whose commands it kept because nothing they read had changed.
 			size_t CollectorsWalked = 0;
 			size_t CollectorsKept = 0;
+			// Rebuilds that read no row but the canvases, since only those had changed.
+			size_t CanvasRebuilds = 0;
 		};
 
 		// One conservative changed rectangle for a collector. It contains both
@@ -323,6 +325,7 @@ namespace engine::gui {
 			DamageRegions.clear();
 			DamagePrevious.clear();
 			Painted.clear();
+			RestKnown = false;
 			DamageReady = true;
 		}
 
@@ -338,6 +341,8 @@ namespace engine::gui {
 		struct PaintedCollector {
 			ecs::Entity Collector;
 			uint64_t Signature = 0;
+			// The part of `Signature` that is not of the canvases.
+			uint64_t Rest = 0;
 			// Whether the collector was walked at all. One that is hidden keeps
 			// its signature and has no commands.
 			bool Painted = false;
@@ -369,6 +374,11 @@ namespace engine::gui {
 		bool DamageReady = true;
 		uint64_t Stamp = 0;
 		uint64_t LayoutStamp = 0;
+		// What the last scan of the world and of its layout read besides the canvases, and
+		// whether `Rebuild` made them for the list that is held.
+		uint64_t Rest = 0;
+		uint64_t LayoutRest = 0;
+		bool RestKnown = false;
 		size_t Built = 0;
 		size_t Asked = 0;
 		WorkCounters WorkDone;

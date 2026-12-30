@@ -151,14 +151,22 @@ namespace engine::gui {
 
 		// Folds one term in, order included.
 		//
-		// **Order-dependent deliberately.** Two archetypes that swap their rows
-		// hold the same elements and would compile identically, so an
-		// order-independent fold would be the more accurate answer - and would
-		// also collide far more readily, because commutative folds do. A
-		// reshuffle costs one rebuild nobody sees; a collision is a UI showing
-		// what is no longer there.
+		// **Order-dependent deliberately**, since one row's fields trade places
+		// with each other all the time. Whole rows are put together by `RowTerm`,
+		// which has no order.
 		constexpr uint64_t Fold(uint64_t running, uint64_t term) {
 			return (running ^ Scramble(term)) * GOLDEN;
+		}
+
+		// What one finished row adds to a stamp of many.
+		//
+		// **A sum, so the order rows stand in is nobody's change.** A row moves
+		// within its table whenever any component joins or leaves it, and a camera
+		// flying past name tags had every one of them signed as new. The row's own
+		// fold holds its entity and every field, and it is scrambled whole before it
+		// is added, so two sums meet by chance as rarely as two folds do.
+		constexpr uint64_t RowTerm(uint64_t row) {
+			return Scramble(row ^ GOLDEN);
 		}
 
 		// **Floats fold by their bits, not by their value.** `std::bit_cast`
@@ -1019,18 +1027,23 @@ namespace engine::gui {
 			return Fold(running, value.Rich);
 		}
 
+		// A row's identity and its place in the tree.
+		uint64_t FoldPlace(Entity entity, const Hierarchy &node) {
+			uint64_t row = Fold(uint64_t{0}, entity);
+			row = Fold(row, node.Parent);
+			row = Fold(row, node.FirstChild);
+			return Fold(row, node.NextSibling);
+		}
+
 		uint64_t FoldLayoutRows(Store &store, uint64_t running) {
+			uint64_t rows = 0;
 			store.Each<const Label, const Hierarchy>(
 				[&](Entity entity, const Label &label, const Hierarchy &node) {
 					if (SourceRow(store, entity)) return;
-					running = Fold(running, entity);
-					running = Fold(running, node.Parent);
-					running = Fold(running, node.FirstChild);
-					running = Fold(running, node.NextSibling);
-					running = FoldLayout(running, label);
+					rows += RowTerm(FoldLayout(FoldPlace(entity, node), label));
 				}
 			);
-			return running;
+			return Fold(running, rows);
 		}
 
 		uint64_t FoldLayout(uint64_t running, const PresentationState &value) {
@@ -1046,17 +1059,14 @@ namespace engine::gui {
 		}
 
 		uint64_t FoldLayoutPresentationRows(Store &store, uint64_t running) {
+			uint64_t rows = 0;
 			store.Each<const PresentationState, const Hierarchy>(
 				[&](Entity entity, const PresentationState &state, const Hierarchy &node) {
 					if (SourceRow(store, entity)) return;
-					running = Fold(running, entity);
-					running = Fold(running, node.Parent);
-					running = Fold(running, node.FirstChild);
-					running = Fold(running, node.NextSibling);
-					running = FoldLayout(running, state);
+					rows += RowTerm(FoldLayout(FoldPlace(entity, node), state));
 				}
 			);
-			return running;
+			return Fold(running, rows);
 		}
 
 		bool LayoutMoving(Store &store) {
@@ -1082,19 +1092,17 @@ namespace engine::gui {
 		}
 
 		uint64_t FoldLayoutVirtualAnchorRows(Store &store, uint64_t running) {
+			uint64_t rows = 0;
 			store.Each<const VirtualAnchorState, const Hierarchy>(
 				[&](Entity entity, const VirtualAnchorState &anchor, const Hierarchy &node) {
 					if (SourceRow(store, entity)) return;
-					running = Fold(running, entity);
-					running = Fold(running, node.Parent);
-					running = Fold(running, node.FirstChild);
-					running = Fold(running, node.NextSibling);
-					running = Fold(running, anchor.Revision);
-					running = Fold(running, anchor.Key);
-					running = Fold(running, anchor.OffsetY);
+					uint64_t row = FoldPlace(entity, node);
+					row = Fold(row, anchor.Revision);
+					row = Fold(row, anchor.Key);
+					rows += RowTerm(Fold(row, anchor.OffsetY));
 				}
 			);
-			return running;
+			return Fold(running, rows);
 		}
 
 		// Whether `T` is a component collectors carry.
@@ -1125,13 +1133,14 @@ namespace engine::gui {
 		}
 
 		template <class T> uint64_t FoldRows(Store &store, uint64_t running) {
+			uint64_t rows = 0;
 			store.Each<const T, const Hierarchy>(
 				[&](Entity entity, const T &component, const Hierarchy &node) {
 					if (SourceRow(store, entity)) return;
-					running = FoldRow(running, entity, component, node);
+					rows += RowTerm(FoldRow(0, entity, component, node));
 				}
 			);
-			return running;
+			return Fold(running, rows);
 		}
 
 		// Which collector each instance was found under. Open addressing in one
@@ -1233,15 +1242,26 @@ namespace engine::gui {
 				return Outer[index];
 			}
 
+			// Names the component a pass reads, which every row of it starts from:
+			// two components of one shape are not each other's.
+			void Read(ecs::ComponentId component) {
+				Reading = component;
+				Start = Fold(uint64_t{0}, static_cast<uint64_t>(component.Index));
+			}
+
+			// Adds one row of the current pass, folded on from `Start`.
+			void Add(Entity entity, uint64_t row) {
+				const uint64_t term = RowTerm(row);
+				Owners(entity, [&](size_t index) { Values[index] += term; });
+			}
+
 			template <class T> void Rows() {
-				Reading = ecs::Components::Of<T>();
+				Read(ecs::Components::Of<T>());
 				Source.Each<const T, const Hierarchy>(
 					[&](Entity entity, const T &component, const Hierarchy &node) {
 						Met = true;
 						if (SourceRow(Source, entity)) return;
-						Owners(entity, [&](size_t index) {
-							Values[index] = FoldRow(Values[index], entity, component, node);
-						});
+						Add(entity, FoldRow(Start, entity, component, node));
 					}
 				);
 			}
@@ -1249,11 +1269,16 @@ namespace engine::gui {
 			Store &Source;
 			std::span<const Entity> Collectors;
 			std::vector<uint64_t> Values;
+			// Each collector's stamp of everything but the canvases, and the first one's of
+			// the canvases alone.
+			std::vector<uint64_t> Rest;
+			uint64_t FirstCanvases = 0;
 			std::vector<uint8_t> Moving;
 			// Set by a pass that met any row, a hidden source row included.
 			bool Met = false;
-			// The component the last pass read.
+			// The component the last pass read, and what its rows start from.
 			ecs::ComponentId Reading;
+			uint64_t Start = 0;
 			// Where the first stamp stood after each pass, when somebody asks.
 			std::vector<detail::SignatureMark> *Marks = nullptr;
 
@@ -3228,30 +3253,25 @@ namespace engine::gui {
 
 		void ScanThemes(CollectorStamps &stamps) {
 			Store &store = stamps.Source;
-			stamps.Reading = ecs::Components::Of<UITheme>();
+			stamps.Read(ecs::Components::Of<UITheme>());
 			store.Each<const ThemeBinding>([&](Entity entity, const ThemeBinding &binding) {
 				stamps.Met = true;
 				if (SourceRow(store, entity)) return;
 				const UITheme *theme =
 					store.Alive(binding.Theme) ? store.Get<UITheme>(binding.Theme) : nullptr;
-				stamps.Owners(entity, [&](size_t index) {
-					uint64_t &stamp = stamps.Values[index];
-					stamp = Fold(stamp, binding.Theme);
-					if (theme != nullptr) stamp = FoldStyleSet(stamp, theme->Tokens);
-				});
+				const uint64_t row = Fold(Fold(stamps.Start, entity), binding.Theme);
+				stamps.Add(entity, theme != nullptr ? FoldStyleSet(row, theme->Tokens) : row);
 			});
 		}
 
 		void ScanNames(CollectorStamps &stamps) {
 			Store &store = stamps.Source;
-			stamps.Reading = ecs::Components::Of<InstanceName>();
+			stamps.Read(ecs::Components::Of<InstanceName>());
 			store.Each<const Element, const InstanceName>(
 				[&](Entity entity, const Element &, const InstanceName &label) {
 					stamps.Met = true;
 					if (SourceRow(store, entity)) return;
-					stamps.Owners(entity, [&](size_t index) {
-						stamps.Values[index] = Fold(Fold(stamps.Values[index], entity), label.Value);
-					});
+					stamps.Add(entity, Fold(Fold(stamps.Start, entity), label.Value));
 				}
 			);
 		}
@@ -3270,13 +3290,11 @@ namespace engine::gui {
 
 		void ScanCanvases(CollectorStamps &stamps) {
 			Store &store = stamps.Source;
-			stamps.Reading = ecs::Components::Of<SpatialCanvas>();
+			stamps.Read(ecs::Components::Of<SpatialCanvas>());
 			store.Each<const SpatialCanvas>([&](Entity entity, const SpatialCanvas &canvas) {
 				stamps.Met = true;
 				if (SourceRow(store, entity)) return;
-				stamps.Owners(entity, [&](size_t index) {
-					stamps.Values[index] = FoldCanvas(stamps.Values[index], entity, canvas);
-				});
+				stamps.Add(entity, FoldCanvas(stamps.Start, entity, canvas));
 			});
 		}
 
@@ -3293,7 +3311,7 @@ namespace engine::gui {
 		// Marks the collectors over a row that is still moving.
 		template <class T> void ScanMotion(CollectorStamps &stamps) {
 			Store &store = stamps.Source;
-			stamps.Reading = ecs::Components::Of<T>();
+			stamps.Read(ecs::Components::Of<T>());
 			store.Each<const T>([&](Entity entity, const T &motion) {
 				stamps.Met = true;
 				if (!InFlight(motion) || SourceRow(store, entity)) return;
@@ -3305,7 +3323,7 @@ namespace engine::gui {
 			stamps.Rows<T>();
 		}
 
-		// Every pass, in fold order.
+		// Every pass, in fold order. `ScanCanvases` comes after them, see `ScanSignatures`.
 		constexpr ScanPass SCAN_PASSES[] = {
 			ScanThemes,
 			ScanNames,
@@ -3341,7 +3359,6 @@ namespace engine::gui {
 			ScanRows<Layer>,
 			ScanRows<Surface>,
 			ScanRows<Billboard>,
-			ScanCanvases,
 			ScanRows<Group>,
 			ScanRows<Mask>,
 			ScanRows<Viewport>,
@@ -3373,6 +3390,20 @@ namespace engine::gui {
 			ScanMotion<PresentationState>,
 		};
 		static_assert(std::size(SCAN_PASSES) <= UINT8_MAX);
+
+		// Finishes stamps whose `Rest` is known with the canvases of the world.
+		//
+		// **Apart from the other passes, because a camera that flies changes only
+		// these**: every sign it nears is a few pixels larger. Then the rest need not
+		// be read again.
+		void AddCanvases(CollectorStamps &stamps) {
+			std::ranges::fill(stamps.Values, uint64_t{0});
+			ScanCanvases(stamps);
+			stamps.Share();
+			stamps.FirstCanvases = stamps.Values[0];
+			for (size_t index = 0; index < stamps.Collectors.size(); index++)
+				stamps.Values[index] = Fold(stamps.Rest[index], stamps.Values[index]);
+		}
 
 		// What each collector would paint, folded to one number apiece. `moving`
 		// says whether anything under the collector is mid-animation, in which
@@ -3426,7 +3457,19 @@ namespace engine::gui {
 					stamps.Values[index] = Fold(stamps.Values[index], static_cast<float>(request.Seconds));
 				}
 			}
+			stamps.Rest.assign(
+				stamps.Values.begin(),
+				stamps.Values.begin() + static_cast<std::ptrdiff_t>(stamps.Collectors.size())
+			);
+			AddCanvases(stamps);
+			mark(stamps.Reading);
 		}
+
+		// The two halves of one signature.
+		struct SignatureHalves {
+			uint64_t Rest = 0;
+			uint64_t Canvases = 0;
+		};
 
 		// One collector, or the whole world for a null one.
 		uint64_t ScanSignature(
@@ -3436,13 +3479,15 @@ namespace engine::gui {
 			bool &moving,
 			detail::SignaturePlan &plan,
 			Compiled::WorkCounters &work,
-			std::vector<detail::SignatureMark> *marks = nullptr
+			std::vector<detail::SignatureMark> *marks = nullptr,
+			SignatureHalves *halves = nullptr
 		) {
 			ENGINE_PROFILE_CAT("gui signature", engine::core::ProfileCategory::Interface);
 			CollectorStamps stamps(store, std::span<const Entity>(&collector, 1));
 			stamps.Marks = marks;
 			ScanSignatures(stamps, request, plan, work);
 			moving = stamps.Moving[0] != 0;
+			if (halves != nullptr) *halves = {stamps.Rest[0], stamps.FirstCanvases};
 			return stamps.Values[0];
 		}
 
@@ -3467,6 +3512,7 @@ namespace engine::gui {
 			return core::Name(now.size() < last.size() ? "gui rebuilt by removal" : "gui rebuilt by motion");
 		}
 
+		// What layout reads of everything but the canvases.
 		uint64_t ScanLayoutSignature(Store &store, const CompileRequest &request) {
 			ENGINE_PROFILE_CAT("gui layout signature", engine::core::ProfileCategory::Interface);
 			uint64_t stamp = Fold(0, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&store)));
@@ -3491,13 +3537,14 @@ namespace engine::gui {
 			stamp = Fold(stamp, request.PluginOverlays);
 			stamp = Fold(stamp, request.Catalogue != nullptr ? request.Catalogue->Revision() : uint64_t{0});
 			stamp = Fold(stamp, request.Fonts != nullptr ? request.Fonts->Signature() : uint64_t{0});
+			uint64_t names = 0;
 			store.Each<const Element, const InstanceName>(
 				[&](Entity entity, const Element &, const InstanceName &label) {
 					if (SourceRow(store, entity)) return;
-					stamp = Fold(stamp, entity);
-					stamp = Fold(stamp, label.Value);
+					names += RowTerm(Fold(Fold(uint64_t{0}, entity), label.Value));
 				}
 			);
+			stamp = Fold(stamp, names);
 			stamp = FoldRows<Element>(store, stamp);
 			stamp = FoldLayoutRows(store, stamp);
 			stamp = FoldRows<LabelPresentation>(store, stamp);
@@ -3512,9 +3559,6 @@ namespace engine::gui {
 			stamp = FoldRows<Layer>(store, stamp);
 			stamp = FoldRows<Surface>(store, stamp);
 			stamp = FoldRows<Billboard>(store, stamp);
-			store.Each<const SpatialCanvas>([&](Entity entity, const SpatialCanvas &canvas) {
-				if (!SourceRow(store, entity)) stamp = FoldCanvas(stamp, entity, canvas);
-			});
 			stamp = FoldRows<Padding>(store, stamp);
 			stamp = FoldRows<ListLayout>(store, stamp);
 			stamp = FoldRows<GridLayout>(store, stamp);
@@ -3689,9 +3733,10 @@ namespace engine::gui {
 		// the last one.
 
 		bool moving = false;
+		SignatureHalves halves;
 		Marks.clear();
 		const uint64_t stamp =
-			ScanSignature(store, request, ecs::NULL_ENTITY, moving, Plan, WorkDone, &Marks);
+			ScanSignature(store, request, ecs::NULL_ENTITY, moving, Plan, WorkDone, &Marks, &halves);
 
 		core::Metrics::Count("gui.compile.asked", 1.0);
 
@@ -3712,7 +3757,12 @@ namespace engine::gui {
 		// The bar in the frame graph says what made the interface build again.
 		ENGINE_PROFILE_DYNAMIC_STABLE("gui rebuilt", Cause.Text(), engine::core::ProfileCategory::Interface);
 
-		const uint64_t layoutStamp = ScanLayoutSignature(store, request);
+		// The camera flew on and nothing else happened, so only canvases are read again.
+		const bool onlyCanvases = Fresh && RestKnown && halves.Rest == Rest;
+		Rest = halves.Rest;
+		RestKnown = true;
+		if (!onlyCanvases) LayoutRest = ScanLayoutSignature(store, request);
+		const uint64_t layoutStamp = Fold(LayoutRest, halves.Canvases);
 
 		// --- the compile, which is what the scan exists to skip ---------------
 
@@ -3736,11 +3786,21 @@ namespace engine::gui {
 			if (layers.size() > 1) {
 				ENGINE_PROFILE_CAT("gui collector signatures", engine::core::ProfileCategory::Interface);
 				CollectorStamps stamps(store, layers, true);
-				ScanSignatures(stamps, request, Plan, WorkDone);
+				if (onlyCanvases &&
+					std::ranges::equal(layers, Painted, {}, {}, &PaintedCollector::Collector)) {
+					for (const PaintedCollector &record : Painted)
+						stamps.Rest.push_back(record.Rest);
+					AddCanvases(stamps);
+					WorkDone.CanvasRebuilds++;
+				} else {
+					ScanSignatures(stamps, request, Plan, WorkDone);
+				}
 				std::vector<uint8_t> changed(layers.size());
 				for (size_t index = 0; index < layers.size(); index++) {
 					const uint64_t signature = stamps.Values[index];
-					painted.push_back({.Collector = layers[index], .Signature = signature});
+					painted.push_back(
+						{.Collector = layers[index], .Signature = signature, .Rest = stamps.Rest[index]}
+					);
 					const auto before = FindNear(Painted, index, [&](const PaintedCollector &record) {
 						return record.Collector == layers[index];
 					});
@@ -4023,6 +4083,7 @@ namespace engine::gui {
 		ENGINE_PROFILE_CAT("gui collector compile", engine::core::ProfileCategory::Interface);
 		// `List` is this collector's alone now, whatever `Rebuild` left in it.
 		Painted.clear();
+		RestKnown = false;
 		detail::ArrangeNodeCanvases(store);
 		const auto commitDamage = [&] {
 			std::vector<DamageBaseline> next;

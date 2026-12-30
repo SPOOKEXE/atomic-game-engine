@@ -43,6 +43,10 @@ replicates it.
   fold that row into the stamp of the reader. Rows that are in no collector go
   into every stamp. `tests/CompileCollectors.cpp` compares the kept list with a
   full compile.
+- The stamp of `SpatialCanvas` is apart from the rest, since a camera that moves
+  changes it on each frame. Add a pass that reads something else to `SCAN_PASSES`,
+  not to `AddCanvases`. Rows are added to a stamp as a sum, so that their order in a
+  table does not count.
 - A production caller sets `CompileRequest::ScreenGuis`. The default admits
   templates and live copies together. `PlayerGui` also needs `Viewer`, and a null
   viewer admits nothing.
