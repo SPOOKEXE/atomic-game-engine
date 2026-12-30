@@ -67,8 +67,8 @@ namespace engine::graph {
 	// The sizes a map of a whole world has. Another size is another raster, and with it the
 	// edge of every shadow lies elsewhere. One thing that walks along the edge of a world, or
 	// falls off it, would change a map with a size for each texel in every frame. With these
-	// the texels are 9 % wider at most, and the map changes a few times in such a fall.
-	constexpr uint32_t DIRECTIONAL_SHADOW_SIZES = 8;
+	// the texels are 4.5 % wider at most, and the map changes a few times in such a fall.
+	constexpr uint32_t DIRECTIONAL_SHADOW_SIZES = 16;
 
 	// How far from the eye a focused directional shadow map reaches, in studs.
 	// `FitDirectionalLight` over the matching domain is a map `2 * reach` wide,

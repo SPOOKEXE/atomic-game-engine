@@ -388,14 +388,14 @@ TEST_CASE("a thing that falls off a world leaves the raster of the sun's map alo
 		return count;
 	};
 	CHECK(rasters(0) > 40);
-	CHECK(rasters(engine::graph::DIRECTIONAL_SHADOW_SIZES) <= 5);
+	CHECK(rasters(engine::graph::DIRECTIONAL_SHADOW_SIZES) <= 8);
 
 	// What that costs a map: the texels of the size above it at worst.
 	const float exact = TexelWidth(FitDirectionalLight(field, direction, 2048));
 	const float stepped =
 		TexelWidth(FitDirectionalLight(field, direction, 2048, engine::graph::DIRECTIONAL_SHADOW_SIZES));
 	CHECK(stepped >= exact * 0.999f);
-	CHECK(stepped < exact * 1.1f);
+	CHECK(stepped < exact * 1.05f);
 }
 
 TEST_CASE("a small world keeps its whole-world shadow fit", "[graph][shadow]") {
