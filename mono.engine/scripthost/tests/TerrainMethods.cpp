@@ -5,6 +5,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/planets/PlanetMap.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
@@ -452,5 +453,56 @@ game.GetService('RunService').Heartbeat.Connect(() => {
 				std::string("workspace.Terrain") + (language == Language::Luau ? ":" : ".") + call,
 				"regions-replica"
 			));
+	}
+}
+
+TEST_CASE("a script learns nothing of ground whose map is not there yet", "[script][terrain]") {
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		scene::RegisterSceneClasses();
+		ecs::Store store("terrain-planet-waits");
+		scene::InstallServices(store);
+		const auto runtime = script::MakeRuntime(store, language);
+		const bool luau = language == Language::Luau;
+		const auto run = [&](const char *source) {
+			const bool ran = runtime->Run(source, "waits");
+			INFO(runtime->LastError());
+			REQUIRE(ran);
+		};
+		run(luau ? R"(
+local ground = workspace.Terrain
+ground.Smooth = true
+local planet = Instance.new('TerrainPlanet')
+planet.Position = Vector3.new(0, -2000, 0)
+planet.Radius = 2000
+planet.Map = 'planets/late.planet'
+planet.Parent = ground
+assert(ground:FindGround(Vector3.new(0, 90, 0), Vector3.new(0, -300, 0)) == nil)
+assert(ground:GetDistance(Vector3.new(0, 90, 0)) == nil)
+assert(not ground:DigBall(Vector3.zero, 6))
+)"
+				 : R"(
+const ground = workspace.Terrain;
+ground.Smooth = true;
+const planet = Instance.new('TerrainPlanet');
+planet.Position = Vector3.new(0, -2000, 0);
+planet.Radius = 2000;
+planet.Map = 'planets/late.planet';
+planet.Parent = ground;
+if (ground.FindGround(Vector3.new(0, 90, 0), Vector3.new(0, -300, 0)) != null) throw new Error('found');
+if (ground.GetDistance(Vector3.new(0, 90, 0)) != null) throw new Error('measured');
+if (ground.DigBall(Vector3.zero, 6)) throw new Error('dug');
+)");
+		scene::RefusePlanetMap(store, core::Name("planets/late.planet"));
+		run(luau ? R"(
+local ground = workspace.Terrain
+local place = ground:FindGround(Vector3.new(0, 900, 0), Vector3.new(0, -2000, 0))
+assert(ground:GetDistance(Vector3.new(0, 900, 0)) > 0)
+assert(ground:DigBall(place, 6))
+)"
+				 : R"(
+const place = ground.FindGround(Vector3.new(0, 900, 0), Vector3.new(0, -2000, 0));
+if (!(ground.GetDistance(Vector3.new(0, 900, 0)) > 0)) throw new Error('no distance');
+if (!ground.DigBall(place, 6)) throw new Error('not dug');
+)");
 	}
 }
