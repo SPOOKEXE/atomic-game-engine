@@ -333,7 +333,7 @@ function Film.Run(scene: Instance, libraries: Instance)
 	local picture = Picture.new(shape, scene)
 	local traced = scene:GetAttribute("Traced")
 	if type(traced) == "string" then
-		Looks.Traced = traced
+		Looks.Traced = (Enum.RenderingProfile :: any)[traced]
 	end
 	-- From the start, as the images of a profile are made on first use and what rays meet only
 	-- while a traced one is on.

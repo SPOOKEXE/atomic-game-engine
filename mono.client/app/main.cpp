@@ -198,7 +198,7 @@ int main(int argc, char **argv) {
 	arguments.Value(
 		"rendering-profile",
 		"NAME",
-		"Draw every world with this profile: one of the game's or a built-in, such as \"Raster Upscaled\""
+		"Draw every world with this profile: one of the game's or a built-in, such as \"RasterUpscaled\""
 	);
 	arguments.Value("enable-profiler", "SECONDS", "Wait for a Tracy profiler before starting");
 	arguments.Value("profile-seconds", "SECONDS", "Run for this long, then exit");

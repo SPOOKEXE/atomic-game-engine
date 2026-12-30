@@ -20,9 +20,9 @@
 -- A name from `VIEWS` puts a camera there and leaves the visitor out: for pictures.
 local VIEW = ""
 -- How the frame is made. The plain profile smooths no edges, and thin trims far off break into dots. This one draws
--- smaller and builds the picture up over frames, which closes them. "Ray Traced Quality" adds light from what glows
+-- smaller and builds the picture up over frames, which closes them. `RayTracedQuality` adds light from what glows
 -- and mirrors what is off the screen.
-local PROFILE = "Raster Upscaled"
+local PROFILE = Enum.RenderingProfile.RasterUpscaled
 
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")

@@ -24,6 +24,7 @@
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/Theme.hpp>
 #include <engine/world/Enums.hpp>
+#include <engine/world/RenderingProfile.hpp>
 
 #include <algorithm>
 #include <array>
@@ -200,11 +201,13 @@ namespace studio {
 			return property.Name == RENDERING_PROFILE;
 		}
 
-		// `Lighting.RenderingProfile`: the frames this universe can draw, or none of them. A name
-		// from elsewhere stays shown, for it is what the world will look for.
+		// `Lighting.RenderingProfile`: the frames this universe can draw, or the world's own setting.
+		// The enum also holds the frames of other games opened in this session, which are left out.
+		// A name from elsewhere stays shown, for it is what the world will look for.
 		bool DrawRenderingProfile(Name &value, const engine::graph::PipelineSet &profiles) {
 			constexpr const char *UNSET = "(world's setting)";
-			const std::string preview = value.IsValid() ? std::string(value.Text()) : UNSET;
+			const Name unset = engine::world::MemberOfFrame({});
+			const std::string preview = value == unset ? UNSET : std::string(value.Text());
 			if (!ImGui::BeginCombo("##v", preview.c_str())) return false;
 			bool changed = false;
 			const auto offer = [&](const char *label, Name choice) {
@@ -212,7 +215,7 @@ namespace studio {
 				value = choice;
 				changed = true;
 			};
-			offer(UNSET, {});
+			offer(UNSET, unset);
 			for (const Name name : render_pipeline::FrameChoices(profiles))
 				offer(std::string(name.Text()).c_str(), name);
 			ImGui::EndCombo();
@@ -1722,6 +1725,10 @@ namespace studio {
 						// every combo on almost every frame, paid a lock and
 						// a heap allocation per enum row for a vector it
 						// threw away.
+						if (NamesFrame(*descriptor)) {
+							wrote = DrawRenderingProfile(changed.Name, RenderingProfiles);
+							break;
+						}
 						const char *current = changed.Name.IsValid() ? Label(changed.Name) : "";
 						if (ImGui::BeginCombo("##v", current)) {
 							const std::vector<Name> members =
@@ -1743,10 +1750,6 @@ namespace studio {
 																   ? effectChoices.Compute
 																   : effectChoices.PostProcess;
 							wrote = DrawRenderEffectNode(changed.Name, choices);
-							break;
-						}
-						if (NamesFrame(*descriptor)) {
-							wrote = DrawRenderingProfile(changed.Name, RenderingProfiles);
 							break;
 						}
 						std::string text =

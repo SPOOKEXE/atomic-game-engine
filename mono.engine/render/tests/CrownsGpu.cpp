@@ -561,7 +561,7 @@ TEST_CASE("a crown that shades itself beside its rays in traced frames", "[.][re
 			// What a plant's own shade leaves of its light in the raster frame.
 			float rasterLeft = 0.0f;
 			// Quality lights a crown as Performance does, to the second digit.
-			for (const char *const frame : {"Raster", "Ray Traced Performance", "Path Traced"}) {
+			for (const char *const frame : {"Raster", "RayTracedPerformance", "PathTraced"}) {
 				const bool raster = frame == std::string_view("Raster");
 				const std::string document =
 					raster ? Raster() : Preset(frame, "set \"scale\" \"1\" \"upscale\"\n");

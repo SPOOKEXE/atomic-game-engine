@@ -48,6 +48,7 @@
 #include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/vegetation/Layer.hpp>
+#include <engine/world/RenderingProfile.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
@@ -156,9 +157,11 @@ namespace engine::game {
 		) {
 			if (element.HasAttribute("type")) {
 				PropertyType declared = PropertyType::Opaque;
-				// Name and String share the document tag, regardless of storage.
-				if (TypeFromTag(element.Attribute("type"), declared) &&
-					TypeTag(declared) != TypeTag(descriptor.Type)) {
+				const bool known = TypeFromTag(element.Attribute("type"), declared);
+				// Name and String share the document tag, regardless of storage. An enum was a
+				// string in the files from before its set had a name.
+				const bool nowEnum = declared == PropertyType::Name && descriptor.Type == PropertyType::Enum;
+				if (known && !nowEnum && TypeTag(declared) != TypeTag(descriptor.Type)) {
 					error = "'" + std::string(info.Name.Text()) + "." + std::string(descriptor.Name.Text()) +
 							"' is a " + std::string(TypeTag(descriptor.Type)) + " and the file has a " +
 							std::string(TypeTag(declared));
@@ -167,7 +170,12 @@ namespace engine::game {
 			}
 			if (descriptor.Type == PropertyType::Reference) return true;
 			std::string reason;
-			if (ParseValue(descriptor.Type, element.Text, value, reason)) return true;
+			if (ParseValue(descriptor.Type, element.Text, value, reason)) {
+				if (descriptor.Type == PropertyType::Enum &&
+					descriptor.EnumName == world::RenderingProfileEnum())
+					value.Name = world::MemberOfFrame(world::FrameNameInFile(element.Text));
+				return true;
+			}
 			error = "'" + std::string(info.Name.Text()) + "." + std::string(descriptor.Name.Text()) +
 					"': " + reason;
 			return false;
@@ -1261,6 +1269,7 @@ namespace engine::game {
 		void ReadRenderingProfiles(const XmlElement &element, graph::PipelineSet &profiles) {
 			graph::PipelineDocumentError error;
 			if (graph::Read(element.Text, profiles, error) == graph::PipelineDocumentStatus::Ok) {
+				graph::OfferFrames(profiles);
 				return;
 			}
 
@@ -1299,6 +1308,7 @@ namespace engine::game {
 				}
 			}
 
+			graph::OfferFrames(renderingProfiles);
 			store.RemoveResource<graph::PipelineSet>();
 			return selected;
 		}
@@ -1801,7 +1811,8 @@ namespace engine::game {
 			settings.IsolationLevel = TextOf(source, "isolation", "Shared") == "Dedicated"
 										  ? world::Isolation::Dedicated
 										  : world::Isolation::Shared;
-			settings.RenderingProfile = core::Name(TextOf(source, "renderingProfile", "Default PBR"));
+			settings.RenderingProfile =
+				world::FrameNameInFile(TextOf(source, "renderingProfile", "DefaultPBR"));
 			return settings;
 		}
 

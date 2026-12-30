@@ -154,7 +154,7 @@ TEST_CASE("the reference shows a grove as its plants stand", "[render][gpu][rayt
 
 	// The frames that light a game by rays keep their haze, and nothing keeps a plant once
 	// no reference is drawn.
-	stage.Use(Preset("Ray Traced Performance"));
+	stage.Use(Preset("RayTracedPerformance"));
 	stage.Draw();
 	const RayScene *light = SceneFor(stage, RayUse::Light);
 	REQUIRE(light != nullptr);
@@ -359,7 +359,7 @@ TEST_CASE(
 		HdrImage Truth;
 		std::vector<HdrImage> Traced;
 	};
-	const std::array presets{"Ray Traced Performance", "Ray Traced Quality", "Path Traced"};
+	const std::array presets{"RayTracedPerformance", "RayTracedQuality", "PathTraced"};
 	const auto look = [&](const core::Vector3 &origin, const std::string &name) {
 		for (size_t row = 0; row < rows.size(); ++row)
 			stage.Rows[row].Frame.Position = rows[row].Frame.Position + origin;
@@ -443,7 +443,7 @@ TEST_CASE("a wood is as light to rays as it stands", "[render][gpu][raytrace][fo
 		const HdrImage truth = TracedTruth(stage, name == "mirror" ? 16 : 8, 5);
 		truth.Save("plants-" + name + "-reference");
 		stage.View.Slot = stage.View.Slot + (name == "mirror" ? 1 : 2);
-		stage.Use(Preset("Ray Traced Quality"));
+		stage.Use(Preset("RayTracedQuality"));
 		for (int frame = 0; frame < 32; ++frame)
 			stage.Draw();
 		const HdrImage image = stage.Capture("image-export");
@@ -461,13 +461,13 @@ TEST_CASE("a wood is as light to rays as it stands", "[render][gpu][raytrace][fo
 		INFO("under the trees " << real << ", by haze " << hazed);
 		CHECK(hazed < 5.3f * real);
 	}
-	// A path in there reads the most nodes, and `Ray Traced Performance` ends it early. The
+	// A path in there reads the most nodes, and `RayTracedPerformance` ends it early. The
 	// wood stays as light as with whole paths.
 	{
 		const auto lit = [&](const std::string &steps) {
 			++stage.View.Slot;
 			stage.Use(
-				Preset("Ray Traced Performance", "set \"bounce-steps\" \"" + steps + "\" \"ray-trace\"\n")
+				Preset("RayTracedPerformance", "set \"bounce-steps\" \"" + steps + "\" \"ray-trace\"\n")
 			);
 			for (int frame = 0; frame < 48; ++frame)
 				stage.Draw();
@@ -548,7 +548,7 @@ TEST_CASE("twenty kinds of weed are one haze to rays", "[render][gpu][raytrace][
 		}
 		wood.Show(stage);
 		stage.View.Slot = slot;
-		stage.Use(Preset("Ray Traced Performance"));
+		stage.Use(Preset("RayTracedPerformance"));
 		for (int frame = 0; frame < 60; ++frame)
 			stage.Draw();
 		const HdrImage image = stage.Capture("image-export");

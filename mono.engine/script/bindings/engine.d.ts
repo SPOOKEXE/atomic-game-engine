@@ -1072,6 +1072,7 @@ declare namespace Enum {
 	interface RaytraceResolution extends EnumItem { readonly __enum: "RaytraceResolution"; }
 	interface RaytraceUpscaler extends EnumItem { readonly __enum: "RaytraceUpscaler"; }
 	interface RenderPriority extends EnumItem { readonly __enum: "RenderPriority"; }
+	interface RenderingProfile extends EnumItem { readonly __enum: "RenderingProfile"; }
 	interface ResamplerMode extends EnumItem { readonly __enum: "ResamplerMode"; }
 	interface RibbonTool extends EnumItem { readonly __enum: "RibbonTool"; }
 	interface SafeAreaCompatibility extends EnumItem { readonly __enum: "SafeAreaCompatibility"; }
@@ -1810,6 +1811,17 @@ declare namespace Enum {
 		readonly Camera: RenderPriority;
 		readonly Character: RenderPriority;
 		readonly Last: RenderPriority;
+	};
+	const RenderingProfile: {
+		readonly WorldSetting: RenderingProfile;
+		readonly Default2D: RenderingProfile;
+		readonly DefaultOrthographic: RenderingProfile;
+		readonly DefaultPBR: RenderingProfile;
+		readonly DefaultPseudo3D: RenderingProfile;
+		readonly PathTraced: RenderingProfile;
+		readonly RasterUpscaled: RenderingProfile;
+		readonly RayTracedPerformance: RenderingProfile;
+		readonly RayTracedQuality: RenderingProfile;
 	};
 	const ResamplerMode: {
 		readonly Default: ResamplerMode;
@@ -5883,7 +5895,7 @@ declare interface Lighting extends Service {
 	RaytraceUpscaler: Enum.RaytraceUpscaler;
 	RenderFeatureDisableMask: number;
 	RenderFeatureEnableMask: number;
-	RenderingProfile: string;
+	RenderingProfile: Enum.RenderingProfile;
 	ScreenSpaceReflections: Enum.ScreenSpaceReflectionsQuality;
 	ShadowDistance: number;
 	SunColor: Color3;

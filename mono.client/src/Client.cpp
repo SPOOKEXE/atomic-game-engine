@@ -97,6 +97,7 @@
 #include <engine/weather/Clock.hpp>
 #include <engine/world/HostLink.hpp>
 #include <engine/world/Postbox.hpp>
+#include <engine/world/RenderingProfile.hpp>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
@@ -1032,7 +1033,8 @@ namespace client {
 				}
 			);
 			RenderingProfiles.Set(
-				engine::core::Name("Default PBR"), engine::graph::DefaultPbrDataCaptureDocument()
+				engine::world::FrameName(engine::world::RenderingProfile::DefaultPBR),
+				engine::graph::DefaultPbrDataCaptureDocument()
 			);
 		}
 		if (!Universe_->ConfigurePresentation(
@@ -1172,7 +1174,8 @@ namespace client {
 		RenderingProfiles = std::move(info.RenderingProfiles);
 		if (Settings.DataFactory) {
 			RenderingProfiles.Set(
-				engine::core::Name("Default PBR"), engine::graph::DefaultPbrDataCaptureDocument()
+				engine::world::FrameName(engine::world::RenderingProfile::DefaultPBR),
+				engine::graph::DefaultPbrDataCaptureDocument()
 			);
 		}
 
@@ -1274,7 +1277,8 @@ namespace client {
 		ENGINE_PROFILE("client.demo worlds");
 		if (Settings.DataFactory) {
 			RenderingProfiles.Set(
-				engine::core::Name("Default PBR"), engine::graph::DefaultPbrDataCaptureDocument()
+				engine::world::FrameName(engine::world::RenderingProfile::DefaultPBR),
+				engine::graph::DefaultPbrDataCaptureDocument()
 			);
 		}
 		const uint32_t worlds = std::max(1u, Settings.Worlds);

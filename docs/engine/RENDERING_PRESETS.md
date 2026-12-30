@@ -5,33 +5,34 @@
 Four of the frames the engine ships draw their world small and build it back up, three
 of them with traced light. A world names the one it is drawn with, and a universe's own
 document of the same name takes its place. The frames for flat and orthographic games are
-in [View modes](VIEW_MODES.md). `Lighting.BouncedLight` and boxes of baked probes give `Default PBR` and `Raster Upscaled`
+in [View modes](VIEW_MODES.md). `Lighting.BouncedLight` and boxes of baked probes give `DefaultPBR` and `RasterUpscaled`
 light off the surroundings with no rays: see [Bounced light](BOUNCED_LIGHT.md).
 
 | Profile | Drawn part of each side | Sun shadows | Light off the surroundings | Reflections | Bounces |
 |---|---|---|---|---|---|
-| `Default PBR` | 1 | maps | even ambient | screen space, if asked | |
-| `Raster Upscaled` | 0.667 | maps | even ambient | screen space, if asked | |
-| `Ray Traced Performance` | 0.5 | rays, every pixel | rays, one in sixteen | rays, one in four | 2 |
-| `Ray Traced Quality` | 0.75 | rays, every pixel | rays, one in four | rays, every pixel | 4 |
-| `Path Traced` | 0.667 | rays, every pixel | one path a pixel | the same paths | 5 |
+| `DefaultPBR` | 1 | maps | even ambient | screen space, if asked | |
+| `RasterUpscaled` | 0.667 | maps | even ambient | screen space, if asked | |
+| `RayTracedPerformance` | 0.5 | rays, every pixel | rays, one in sixteen | rays, one in four | 2 |
+| `RayTracedQuality` | 0.75 | rays, every pixel | rays, one in four | rays, every pixel | 4 |
+| `PathTraced` | 0.667 | rays, every pixel | one path a pixel | the same paths | 5 |
 
 All four build the picture back up with `fsr2`. Ways to choose:
 
 ```lua
-game:GetService("Lighting").RenderingProfile = "Ray Traced Quality"
+game:GetService("Lighting").RenderingProfile = Enum.RenderingProfile.RayTracedQuality
 ```
 
-- `Lighting.RenderingProfile` is saved with the world and replicated. An empty name
-  leaves the world its own setting. A name nothing answers to is warned about in the log.
-  The world is then drawn with the game's own `Default PBR`, or without one the first of
-  the game's frames by name, or without any the engine's `Default PBR`.
+- `Lighting.RenderingProfile` is saved with the world and replicated. `WorldSetting` leaves the
+  world its own setting. A frame of the game's own is a member of the enum too, from when the
+  game loads: `(Enum.RenderingProfile :: any).MyFrame`. A script cannot set a frame that nobody
+  has. One that a file names is warned about in the log, and the world is drawn with the game's own `DefaultPBR`, or without one the first of
+  the game's frames by name, or without any the engine's `DefaultPBR`.
 - A `LocalScript` sets it for its own player alone, as a graphics menu does. The choice
-  stands whatever the server says later, until the script sets an empty name.
+  stands whatever the server says later, until the script sets `WorldSetting`.
 - The light is a player's own in the same way: a `LocalScript` that sets `Brightness`,
   `ClockTime`, `GeographicLatitude`, `Ambient` or `OutdoorAmbient` of `Lighting` changes it
   for its own player, until the server changes the same property.
-- `client --rendering-profile "Path Traced"` draws every world that way on one machine.
+- `client --rendering-profile PathTraced` draws every world that way on one machine.
 - Studio lists the shipped frames beside the universe's own in the viewport's pipeline
   picker and in the render pipeline panel, where one can be opened and copied.
 
@@ -44,8 +45,8 @@ hold either. A setting for a node inside a subgraph names the node last:
 set "indirect" "off" "ray-trace"
 ```
 
-A part that shows a camera's picture is a view of its own, so in `Ray Traced Quality`
-and `Path Traced` those are drawn with `Ray Traced Performance`. `camera-graph` on the
+A part that shows a camera's picture is a view of its own, so in `RayTracedQuality`
+and `PathTraced` those are drawn with `RayTracedPerformance`. `camera-graph` on the
 `geometry` node names another frame for them. Portals, doorways and mirrors that are
 drawn as views of their own use the raster frame.
 
@@ -56,10 +57,10 @@ What they cost on an RTX 4090, all passes at 1280 by 720, measured on the device
 
 | Profile | 4,001 parts, a quarter moving: median, 95th percentile | 131,072 things: fastest frame, medians |
 |---|---|---|
-| `Raster Upscaled` | 0.26 ms, 0.27 ms | 13.8 ms, 14.4 to 14.5 ms |
-| `Ray Traced Performance` | 0.55 ms, 0.57 ms | 13.9 ms, 14.5 ms |
-| `Ray Traced Quality` | 0.89 ms, 0.92 ms | 14.9 ms, 15.4 to 15.5 ms |
-| `Path Traced` | 1.17 ms, 1.20 ms | 16.9 ms, 17.6 to 17.8 ms |
+| `RasterUpscaled` | 0.26 ms, 0.27 ms | 13.8 ms, 14.4 to 14.5 ms |
+| `RayTracedPerformance` | 0.55 ms, 0.57 ms | 13.9 ms, 14.5 ms |
+| `RayTracedQuality` | 0.89 ms, 0.92 ms | 14.9 ms, 15.4 to 15.5 ms |
+| `PathTraced` | 1.17 ms, 1.20 ms | 16.9 ms, 17.6 to 17.8 ms |
 
 These are from a machine that was also building for other programs, so a range is what
 several runs gave, and the fastest frame is the better guide to what the card needs. `just bench suite.engine.render.bench.raylighting` has every pass.
@@ -69,13 +70,13 @@ and sliding (root mean square of the displayed value, one is white):
 
 | Profile | `MirrorRoom` of `Lighting` | `Courtyard` of `Lighting` |
 |---|---|---|
-| `Raster Upscaled` | 0.427, 0.428 | 0.075, 0.077 |
-| `Ray Traced Performance` | 0.042, 0.041 | 0.019, 0.020 |
-| `Ray Traced Quality` | 0.039, 0.037 | 0.016, 0.017 |
-| `Path Traced` | 0.044, 0.041 | 0.018, 0.017 |
+| `RasterUpscaled` | 0.427, 0.428 | 0.075, 0.077 |
+| `RayTracedPerformance` | 0.042, 0.041 | 0.019, 0.020 |
+| `RayTracedQuality` | 0.039, 0.037 | 0.016, 0.017 |
+| `PathTraced` | 0.044, 0.041 | 0.018, 0.017 |
 
 Light off the surroundings is all that lights most of the room, so raster leaves it
-nearly black. These pictures had four bounces in `Ray Traced Performance` too, and were 2 to
+nearly black. These pictures had four bounces in `RayTracedPerformance` too, and were 2 to
 4 percent darker in the room than the reference, which follows light over more. A path now
 takes the surface it ends at to be lit as the one before it was. In a model of a half open
 white room two bounces with that find 0.89 of the whole light, four without it 0.87. The
@@ -107,9 +108,9 @@ The images kept for traced light, for each view that uses it:
 
 | Profile | A pixel of the scene | Shown at 1920 by 1080 | Shown at 3840 by 2160 |
 |---|---|---|---|
-| `Ray Traced Performance` | 66.5 bytes | 34 MB | 138 MB |
-| `Ray Traced Quality` | 118 bytes | 138 MB | 551 MB |
-| `Path Traced` | 148 bytes | 136 MB | 546 MB |
+| `RayTracedPerformance` | 66.5 bytes | 34 MB | 138 MB |
+| `RayTracedQuality` | 118 bytes | 138 MB | 551 MB |
+| `PathTraced` | 148 bytes | 136 MB | 546 MB |
 
 Glass in view adds 64 bytes for each pixel of the size it is traced at.
 A view that changes to another profile gives them back.
@@ -138,8 +139,8 @@ of the view, with no upscaler:
 | `PathTraced` | rays, every pixel | paths, `Full` | the same paths | `Full` | 4 | |
 | `Custom` | whatever the settings say | | | | | |
 
-`Performance`, `Quality` and `PathTraced` have the light of the frames `Ray Traced Performance`,
-`Ray Traced Quality` and `Path Traced`. Those draw fewer pixels and build the picture back up,
+`Performance`, `Quality` and `PathTraced` have the light of the frames `RayTracedPerformance`,
+`RayTracedQuality` and `PathTraced`. Those draw fewer pixels and build the picture back up,
 so they are faster and softer.
 
 The profile is worked out from the settings and not stored. One setting that differs makes it
@@ -193,7 +194,7 @@ What a world is drawn with, the first that applies:
 
 They are saved and replicated, and the server's word holds: a joined player's script cannot
 change them, so a graphics menu sets `RenderingProfile`. The pictures of cameras in the world
-stay on `Ray Traced Performance`.
+stay on `RayTracedPerformance`.
 
 The settings were a `RaytraceOptions` instance under `Lighting` before. Saved worlds and scripts
 that have one work as they did. The first one under `Lighting` goes before the settings
@@ -214,7 +215,7 @@ camera sees; bounced light counts them all.
 | `indirect-kind` | `bounce` finds the light, `occlusion` only what blocks the ambient | `bounce` |
 | `occlusion-distance` | how far away something still occludes, in metres | 3 |
 | `bounces` | surfaces after the one seen that light may come off | 1 |
-| `bounce-steps` | tree nodes one path of bounced light may read, 0 for all; `Ray Traced Performance` has 384 | 0 |
+| `bounce-steps` | tree nodes one path of bounced light may read, 0 for all; `RayTracedPerformance` has 384 | 0 |
 | `reflection-roughness` | rougher surfaces reflect their bounced light and send no ray | 0.6 |
 
 ## The `path-trace` node
@@ -304,11 +305,11 @@ every 32 frames:
 
 | Demo | Frame | `off` | `on` |
 |---|---|---|---|
-| `PathTracedRoom` | `Ray Traced Quality` | 1.5 ms | 0.7 ms |
-| `RayTracedCourtyard` | `Ray Traced Quality` | 1.7 ms | 1.0 ms |
-| `RayTracedCourtyard` | `Path Traced` | 5.9 ms | 2.4 ms |
-| `NeonMirrorHall` | `Ray Traced Quality` | 9.8 ms | 9.6 ms |
-| `MixedForest` | `Ray Traced Quality` | 2.4 ms | 2.7 ms |
+| `PathTracedRoom` | `RayTracedQuality` | 1.5 ms | 0.7 ms |
+| `RayTracedCourtyard` | `RayTracedQuality` | 1.7 ms | 1.0 ms |
+| `RayTracedCourtyard` | `PathTraced` | 5.9 ms | 2.4 ms |
+| `NeonMirrorHall` | `RayTracedQuality` | 9.8 ms | 9.6 ms |
+| `MixedForest` | `RayTracedQuality` | 2.4 ms | 2.7 ms |
 
 A hall of mirrors spends its time on the way to the first surface that is no mirror, so it wins
 little. Foliage keeps no light of its own, as it has more cubes than there are paths for, and a
@@ -352,8 +353,8 @@ with rays, so its copy is finer and holds up to 2,097,152 triangles.
 On an island 120 kilometres across, seen from eye height and from 1,500 metres up, rays
 hold 436,356 and 260,152 triangles of ground in 48 megabytes, and up to 100 while it is
 dug. The tracing pass takes 1.2, 2.3 and 6.6 ms there, on the card and at the size
-of the table above, from `Ray Traced Performance` to
-`Path Traced`, and 0.7, 0.9 and 1.7 ms from above. While the eye moves or somebody digs,
+of the table above, from `RayTracedPerformance` to
+`PathTraced`, and 0.7, 0.9 and 1.7 ms from above. While the eye moves or somebody digs,
 workers make the pieces of the copy, and the drawing thread only takes in a few finished
 ones a frame: 0.1 ms in the middle frame and half a millisecond at worst, on a Ryzen 9
 9900X. The
@@ -362,10 +363,9 @@ What only the traced presets hold is let go 240 frames after the last of them wa
 From then on they cost nothing.
 
 The wide scene above is 131,072 things on sixteen kilometres of ground. About a third of
-them are left out, and rays meet 715,559 triangles for the rest. From `Ray Traced
-Performance` to `Path Traced` the tracing pass takes 1.0, 1.7 and 3.8 ms in its fastest
+them are left out, and rays meet 715,559 triangles for the rest. From `RayTracedPerformance` to `PathTraced` the tracing pass takes 1.0, 1.7 and 3.8 ms in its fastest
 frame, and its blur 0.15 to 0.4 ms. Drawing the things takes 10 ms or more in every
-profile, and `Raster Upscaled` also draws them into the three shadow maps of the sun. At 640 by 360 the picture of `Ray Traced Quality` is about 0.08 from
+profile, and `RasterUpscaled` also draws them into the three shadow maps of the sun. At 640 by 360 the picture of `RayTracedQuality` is about 0.08 from
 the reference, still or moving: more than in the yard, as most things are a few pixels.
 
 `just bench suite.engine.render.bench.rayarrival` measures a world that streams in, 1,024 things a frame. Bringing
@@ -420,7 +420,7 @@ not used. Saved worlds hold them, so the bits stay.
   looks and of the world it shows. The masks of a `SurfaceCamera` are not used.
 - `CrownShade`, which darkens the inside of a tree's crown, is part of how a crown is
   shaded and stays without `Shadows`, as ambient occlusion does.
-- `Path Traced` carries reflections and glass in its paths, so `Reflections` does not
+- `PathTraced` carries reflections and glass in its paths, so `Reflections` does not
   apply to its surfaces, nor `Refraction` to what its paths go through. `Shadows` does.
 
 ## Known limits
@@ -523,7 +523,7 @@ not used. Saved worlds hold them, so the bits stay.
   there: they reach the other side after a bounce alone, and a doorway throws no patch of sun.
 - A pane before a mouth stays before it where rays answer for the glass. The raster frame draws the
   mouth over it.
-- Clouds shadow the ground in the `ray-trace` frames, not in `Path Traced`.
+- Clouds shadow the ground in the `ray-trace` frames, not in `PathTraced`.
 - The camera sees every plant as the raster frame draws it. A traced mirror shows a wood
   as the boxes of haze rays meet: a band the colour of its leaves over one the colour of
   its trunks, about as light as the wood is, with no tree in it to be seen. All plants up to
@@ -531,11 +531,11 @@ not used. Saved worlds hold them, so the bits stay.
   whatever their kinds, so a ray pays once for a verge of twenty species. Plants leaf by
   leaf cost too much there. In a mirror that fills a 2560x1440 view, five metres before a
   wood of 7,200 trees over 40,000 tufts of grass, haze takes the rays of
-  `Ray Traced Quality` from 0.7 to 5.1 ms and those of `Ray Traced Performance` from 0.2 to
+  `RayTracedQuality` from 0.7 to 5.1 ms and those of `RayTracedPerformance` from 0.2 to
   0.8 ms, on an RTX 4090 with no game running. Its clock was not read, so a card at
-  full clock may be faster. Real trunks alone took `Ray Traced Quality` 32 ms, and real
+  full clock may be faster. Real trunks alone took `RayTracedQuality` 32 ms, and real
   plants over 50 ms.
-- Under a closed wood haze lets in too much light: `Ray Traced Quality` has the leaves there
+- Under a closed wood haze lets in too much light: `RayTracedQuality` has the leaves there
   about four times as light as `reference-trace`, which is dark green for almost black.
 - `reference-trace` has every plant itself, in the finest mesh of its species, as it stands
   without wind. Compare a profile with it in still air. It has no distance past which a
@@ -553,7 +553,7 @@ not used. Saved worlds hold them, so the bits stay.
 - `reference-trace` shows that copy itself, so far slopes that the sun only grazes have
   single dark triangles in it. The other profiles do not show them.
 - Fast camera motion leaves mirrors a little grainy: they keep eight frames then. In
-  `Ray Traced Performance` the edges in a curved mirror are also jagged, as reflections
+  `RayTracedPerformance` the edges in a curved mirror are also jagged, as reflections
   are traced at half size.
 - An orthographic or oblique camera works in every profile. Its mirrors show one direction,
   as a real one seen from very far away would.

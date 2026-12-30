@@ -310,7 +310,7 @@ off.
 Every frame the engine ships draws it, but for the one-pass `forward` frame of a device without the deferred targets. Three
 nodes do. `water-simulate` and `water-surface` are the `engine.water` composite, which draws over the lit scene before
 volumes of fog and particles. The lit scene has its `FogEffect` already, and the surface adds none to what shows through it
-or in it. `water-underwater` runs with the see-through things, for a camera below the surface; `Default 2D` leaves that one
+or in it. `water-underwater` runs with the see-through things, for a camera below the surface; `Default2D` leaves that one
 out. A pipeline file saved before v0.28 has none of them and draws no water until you add them. The `lit`,
 `depth` and `linear-depth` pictures the composite is given must be the same size. In a frame of your own, wire the
 `normal` picture to the composite as well: wet sand shines along the ripples in it, and evenly without it.

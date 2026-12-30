@@ -348,9 +348,7 @@ function Astronaut.Pose(self: Astronaut, clip: string, seconds: number, frame: C
 	end
 
 	-- Traced mirrors show the real room; a trace of the painted one covers their first moments.
-	-- The profile is nil until a script sets one.
-	local profile = Lighting.RenderingProfile :: string?
-	local painted = if profile and profile:find("Traced", 1, true) then 0.3 else 1
+	local painted = if string.find(Lighting.RenderingProfile.Name, "Traced", 1, true) then 0.3 else 1
 	if painted ~= self._painted then
 		self._painted = painted
 		self:_Tell("painted", painted)

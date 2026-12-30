@@ -113,7 +113,7 @@ TEST_CASE("clear things over a pool colour the sun on its bed", "[render][gpu][w
 	Pool pool;
 	const Patch middle{{200, 115}, {280, 155}};
 	std::optional<glm::vec3> drawn;
-	for (const std::string kind : {"Drawn", "Ray Traced Quality", "Path Traced", "Reference"}) {
+	for (const std::string kind : {"Drawn", "RayTracedQuality", "PathTraced", "Reference"}) {
 		const bool traced = kind != "Drawn", truth = kind == "Reference";
 		if (!truth) pool.Use(traced ? FullSize(kind.c_str()) : Raster());
 		const auto look = [&](const std::string &name) {
@@ -267,7 +267,7 @@ TEST_CASE("the net of light on a bed is the sun's alone", "[render][gpu][water][
 		look->Caustics = 1.0f;
 		return std::pair(without, pool.Settled("net-" + name, 40));
 	};
-	for (const std::string kind : {"Drawn", "Ray Traced Quality", "Path Traced"}) {
+	for (const std::string kind : {"Drawn", "RayTracedQuality", "PathTraced"}) {
 		pool.Use(kind == "Drawn" ? Raster() : FullSize(kind.c_str()));
 		// Above the water and in it.
 		for (const bool under : {false, true}) {

@@ -45,15 +45,15 @@ World passes run once for all views of a world. View passes run for each view.
 
 ## Presets
 
-A world names its frame. `Lighting.RenderingProfile` changes it.
+A world names its frame. `Lighting.RenderingProfile` changes it, with a member of `Enum.RenderingProfile`.
 
 | Profile | Drawn part of each side | Light |
 |---|---|---|
-| `Default PBR` | 1 | Shadow maps, even ambient |
-| `Raster Upscaled` | 0.667 | Shadow maps, even ambient |
-| `Ray Traced Performance` | 0.5 | Traced shadows, bounce and reflections |
-| `Ray Traced Quality` | 0.75 | Traced, with more rays and bounces |
-| `Path Traced` | 0.667 | Paths for all the light |
+| `DefaultPBR` | 1 | Shadow maps, even ambient |
+| `RasterUpscaled` | 0.667 | Shadow maps, even ambient |
+| `RayTracedPerformance` | 0.5 | Traced shadows, bounce and reflections |
+| `RayTracedQuality` | 0.75 | Traced, with more rays and bounces |
+| `PathTraced` | 0.667 | Paths for all the light |
 
 Traced presets put `ray-trace` or `path-trace` lighting in place of the raster lighting.
 See [RENDERING_PRESETS.md](../engine/RENDERING_PRESETS.md), which also has costs.

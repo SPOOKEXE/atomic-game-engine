@@ -891,7 +891,7 @@ TEST_CASE("DataSceneService copies typed capture bundle options in both VMs", "[
 				local service = game:GetService("DataSceneService")
 				local options = service:CreateOptions()
 				assert(options.SchemaVersion == "data-scene-options/v1")
-				assert(options.Pipeline == "Default PBR")
+				assert(options.Pipeline == "DefaultPBR")
 				options.Pipeline = "main"
 				options.CaptureNode = "lit"
 				options.Channels = {"rgb_linear_hdr", "object_ids"}
@@ -943,7 +943,7 @@ TEST_CASE("DataSceneService copies typed capture bundle options in both VMs", "[
 				const service = game.GetService("DataSceneService");
 				const options = service.CreateOptions();
 				if (options.SchemaVersion !== "data-scene-options/v1") throw new Error("schema");
-				if (options.Pipeline !== "Default PBR") throw new Error("pipeline");
+				if (options.Pipeline !== "DefaultPBR") throw new Error("pipeline");
 				options.Pipeline = "main";
 				options.CaptureNode = "lit";
 				options.Channels = ["rgb_linear_hdr", "object_ids"];

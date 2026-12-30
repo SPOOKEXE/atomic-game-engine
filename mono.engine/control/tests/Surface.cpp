@@ -148,7 +148,7 @@ namespace {
 			{"schema_version", "data-scene-options/v1"},
 			{"channels", std::move(channels)},
 			{"camera_id", "current_view"},
-			{"pipeline", "Default PBR"},
+			{"pipeline", "DefaultPBR"},
 			{"capture_node", "data-capture"},
 			{"view_slot", 3u},
 			{"temporal_history", "preserve"},
@@ -928,7 +928,7 @@ TEST_CASE(
 	);
 	const json queued = Called(surface, "capture_bundle", valid);
 	CHECK(queued["status"] == "queued");
-	CHECK(bridge->RequestedPipeline() == "Default PBR");
+	CHECK(bridge->RequestedPipeline() == "DefaultPBR");
 	CHECK(bridge->RequestedCaptureNode() == "data-capture");
 	CHECK(bridge->RequestedViewSlot() == 3);
 	CHECK(bridge->RequestedCameraId() == "current_view");
@@ -1006,7 +1006,7 @@ TEST_CASE(
 	malformed["options"]["unknown"] = true;
 	Called(surface, "capture_bundle", malformed, failed);
 	CHECK(failed);
-	CHECK(malformed["options"]["pipeline"] == "Default PBR");
+	CHECK(malformed["options"]["pipeline"] == "DefaultPBR");
 	json oversized = request("bundle-oversized");
 	oversized["options"]["pipeline"] = std::string(257, 'p');
 	Called(surface, "capture_bundle", oversized, failed);

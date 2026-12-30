@@ -223,7 +223,7 @@ TEST_CASE("pipeline panels show what each depth of captures costs", "[studio][ho
 
 TEST_CASE("a world may pick the project's frames and the engine's", "[studio][pipeline]") {
 	engine::graph::PipelineSet profiles;
-	const engine::core::Name own("A Frame Of My Own"), replaced("Path Traced");
+	const engine::core::Name own("A Frame Of My Own"), replaced("PathTraced");
 	REQUIRE(profiles.Set(own, engine::graph::DefaultPbrDocument()));
 	REQUIRE(profiles.Set(replaced, engine::graph::DefaultPbrDocument()));
 	const std::vector<engine::core::Name> names = studio::render_pipeline::FrameChoices(profiles);

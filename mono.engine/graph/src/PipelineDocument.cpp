@@ -4,6 +4,7 @@
 #include <engine/graph/FrameLayers.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/graph/Schedule.hpp>
+#include <engine/world/RenderingProfile.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -1186,6 +1187,9 @@ namespace engine::graph {
 					const bool first = ReadCount++ == 0;
 					if (edit.Key == core::Name("last-frame") || (first && !edit.Key.IsValid())) return;
 				}
+				// It names a frame, and may do so as files before v0.28 did.
+				if (edit.Kind == EditKind::Set && edit.Key.Text() == "camera-graph")
+					edit.Value = world::FrameNameInFile(edit.Value).Text();
 				document.Record(std::move(edit));
 			}
 
@@ -1261,7 +1265,7 @@ namespace engine::graph {
 			text,
 			[&](std::string_view name) {
 				flush();
-				open = core::Name(name);
+				open = world::FrameNameInFile(name);
 			},
 			[&](std::string_view line) {
 				Edit edit;

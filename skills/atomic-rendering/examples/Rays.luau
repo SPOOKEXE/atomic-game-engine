@@ -13,7 +13,7 @@ end
 
 
 if RunService:IsClient() then
-	-- A player's own graphics menu names a frame. It reads "" while the world's setting stands.
-	Lighting.RenderingProfile = "Ray Traced Quality"
-	print(`this player draws {Lighting.RenderingProfile}`)
+	-- A player's own graphics menu names a frame. It is `WorldSetting` while the world's own stands.
+	Lighting.RenderingProfile = Enum.RenderingProfile.RayTracedQuality
+	print(`this player draws {Lighting.RenderingProfile.Name}`)
 end

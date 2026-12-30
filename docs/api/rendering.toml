@@ -245,6 +245,19 @@ summary = "A preset that fills every ray tracing setting of `Lighting`."
 Off = "No ray tracing."
 Custom = "The settings match no preset."
 
+[enums.RenderingProfile]
+summary = "The frame a world is drawn with. A game's own frames join the set when the game loads."
+[enums.RenderingProfile.items]
+WorldSetting = "No choice: the world's own setting draws it."
+Default2D = "Lit surfaces, a sky, blended surfaces and bloom, for a flat game."
+DefaultOrthographic = "`DefaultPBR` without cloud volumes, depth of field and god rays."
+DefaultPBR = "A world in 3D at full size, with shadow maps."
+DefaultPseudo3D = "`DefaultOrthographic` with the camera held on whole pixels."
+PathTraced = "Paths for all of the light, drawn small and built back up."
+RasterUpscaled = "`DefaultPBR` drawn small and built back up."
+RayTracedPerformance = "Traced shadows, bounced light and reflections at the lowest cost."
+RayTracedQuality = "Traced light with more rays and bounces."
+
 [enums.RaytraceResolution]
 summary = "The size at which one ray traced effect is computed."
 [enums.RaytraceResolution.items]

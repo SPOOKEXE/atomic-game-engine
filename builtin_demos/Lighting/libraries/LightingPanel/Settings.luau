@@ -42,18 +42,18 @@ end
 
 -- The ways to light a picture. `Frame` is one of the engine's render frames and `Rays` a ready
 -- set of ray settings, so a mode is one or the other.
-export type Mode = { Key: string, Label: string, Frame: string?, Rays: string? }
+export type Mode = { Key: string, Label: string, Frame: Enum.RenderingProfile?, Rays: string? }
 Settings.Modes = {
-	{ Key = "Raster", Label = "Rasterised", Frame = "Default PBR" },
+	{ Key = "Raster", Label = "Rasterised", Frame = Enum.RenderingProfile.DefaultPBR },
 	{ Key = "Performance", Label = "Hybrid, performance", Rays = "Performance" },
 	{ Key = "Balanced", Label = "Hybrid, balanced", Rays = "Balanced" },
 	{ Key = "Quality", Label = "Hybrid, quality", Rays = "Quality" },
 	{ Key = "PathTraced", Label = "Path traced", Rays = "PathTraced" },
 	{ Key = "Custom", Label = "Rays, own settings", Rays = "Custom" },
-	{ Key = "RasterUpscaled", Label = "Profile: Raster Upscaled", Frame = "Raster Upscaled" },
-	{ Key = "FramePerformance", Label = "Profile: Ray Traced Performance", Frame = "Ray Traced Performance" },
-	{ Key = "FrameQuality", Label = "Profile: Ray Traced Quality", Frame = "Ray Traced Quality" },
-	{ Key = "FramePaths", Label = "Profile: Path Traced", Frame = "Path Traced" },
+	{ Key = "RasterUpscaled", Label = "Profile: Raster Upscaled", Frame = Enum.RenderingProfile.RasterUpscaled },
+	{ Key = "FramePerformance", Label = "Profile: Ray Traced Performance", Frame = Enum.RenderingProfile.RayTracedPerformance },
+	{ Key = "FrameQuality", Label = "Profile: Ray Traced Quality", Frame = Enum.RenderingProfile.RayTracedQuality },
+	{ Key = "FramePaths", Label = "Profile: Path Traced", Frame = Enum.RenderingProfile.PathTraced },
 } :: { Mode }
 
 function Settings.ModeOf(key: string): Mode?
@@ -65,15 +65,17 @@ function Settings.ModeOf(key: string): Mode?
 	return nil
 end
 
--- The frame the world asks for by name. The engine gives nil for none.
-local function frameOf(): string
-	return (Lighting.RenderingProfile :: string?) or ""
+-- What a mode without a frame of its own leaves the world with.
+Settings.NO_FRAME = Enum.RenderingProfile.WorldSetting
+
+local function framed(): boolean
+	return Lighting.RenderingProfile ~= Settings.NO_FRAME
 end
 
 local function readMode(): string
-	local frame, rays = frameOf(), Lighting.RaytraceProfile.Name
+	local frame, rays = Lighting.RenderingProfile, Lighting.RaytraceProfile.Name
 	for _, mode in Settings.Modes do
-		if frame ~= "" and mode.Frame == frame or frame == "" and mode.Rays == rays then
+		if framed() and mode.Frame == frame or not framed() and mode.Rays == rays then
 			return mode.Key
 		end
 	end
@@ -81,7 +83,7 @@ local function readMode(): string
 end
 
 local function rays(): boolean
-	return frameOf() == "" and Lighting.RaytraceEnabled
+	return not framed() and Lighting.RaytraceEnabled
 end
 
 local function hybrid(): boolean
@@ -231,7 +233,7 @@ add({
 	Write = function(value: Value)
 		local mode = Settings.ModeOf(value :: string)
 		if mode then
-			Lighting.RenderingProfile = mode.Frame or ""
+			Lighting.RenderingProfile = mode.Frame or Settings.NO_FRAME
 			Lighting.RaytraceProfile = (Enum.RaytraceProfile :: any)[mode.Rays or "Off"]
 		end
 	end,
@@ -240,7 +242,7 @@ add({
 		if mode == nil then
 			return nil
 		end
-		return `Lighting.RenderingProfile = "{mode.Frame or ""}"\nLighting.RaytraceProfile = Enum.RaytraceProfile.{mode.Rays or "Off"}`
+		return `Lighting.RenderingProfile = Enum.RenderingProfile.{(mode.Frame or Settings.NO_FRAME).Name}\nLighting.RaytraceProfile = Enum.RaytraceProfile.{mode.Rays or "Off"}`
 	end,
 })
 

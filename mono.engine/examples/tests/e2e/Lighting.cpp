@@ -335,7 +335,7 @@ TEST_CASE("every row of the lighting panel changes what it says", "[examples][sc
 	panel.Click(panel.Find("Open", panel.Find("Mode")));
 	for (const Name frame : engine::graph::BuiltinFrames()) {
 		INFO(frame.Text());
-		if (frame.Text().starts_with("Default") && frame != Name("Default PBR")) continue;
+		if (frame.Text().starts_with("Default") && frame != Name("DefaultPBR")) continue;
 		bool found = false;
 		for (const char *key :
 			 {"Raster", "RasterUpscaled", "FramePerformance", "FrameQuality", "FramePaths"}) {
@@ -402,7 +402,7 @@ TEST_CASE("the lighting suite's server takes only what the panel can send", "[ex
 		  "\"Set\", \"Source\", \"x\"",
 		  "\"Destroy\", \"World\""})
 		send(bad);
-	CHECK(engine::scene::RenderingProfileOf(suite.World) == Name("Ray Traced Quality"));
+	CHECK(engine::scene::RenderingProfileOf(suite.World) == Name("RayTracedQuality"));
 	CHECK(before == Census(suite.World));
 
 	// Too far is held to the end of the range, and a flood of scenes is work for a few only.

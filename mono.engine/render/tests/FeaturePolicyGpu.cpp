@@ -437,7 +437,7 @@ TEST_CASE("a view that refuses shadows does not take them from the next one", "[
 
 // Rays answer with noise, so this looks at squares of the picture that a shadow darkens.
 TEST_CASE("a refused shadow is not traced either", "[render][gpu][raytrace][features]") {
-	const char *const preset = GENERATE("Ray Traced Quality", "Path Traced");
+	const char *const preset = GENERATE("RayTracedQuality", "PathTraced");
 	INFO(preset);
 	Everything scene(test::Preset(preset));
 	scene.ShowBounces();

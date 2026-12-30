@@ -273,11 +273,11 @@ TEST_CASE("the pipeline profile measures the client's viewport of a play", "[stu
 	CHECK(source.Pipelines.Trace() == nullptr);
 
 	// The world behind the client's says what it is drawn with.
-	const Name key("Default PBR#" + std::to_string(played.Scene.Index));
+	const Name key("DefaultPBR#" + std::to_string(played.Scene.Index));
 	Probe::ProfilerInstalled(editor, played.Scene, key);
 	REQUIRE(Probe::ProfilerAim(editor));
 	CHECK(source.Target().Installed == key);
-	CHECK(source.Document() == Name("Default PBR"));
+	CHECK(source.Document() == Name("DefaultPBR"));
 	CHECK(source.Target().Width == 1280);
 	REQUIRE(source.Pipelines.Trace() != nullptr);
 	const engine::graph::PipelineProfile untimed = source.Profile();

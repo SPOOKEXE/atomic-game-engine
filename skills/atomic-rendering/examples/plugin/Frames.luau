@@ -6,7 +6,7 @@ local Pipelines = game:GetService("RenderPipelineService")
 for _, name in Pipelines:GetProfiles() do
 	print(`frame {name}`)
 end
-local layers = Pipelines:GetLayers("Default PBR")
+local layers = Pipelines:GetLayers("DefaultPBR")
 if layers then
-	print(`Default PBR has {#layers} layers`)
+	print(`DefaultPBR has {#layers} layers`)
 end

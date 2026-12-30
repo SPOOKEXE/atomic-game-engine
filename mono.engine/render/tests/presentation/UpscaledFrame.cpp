@@ -145,10 +145,9 @@ TEST_CASE("every frame of the engine takes every upscaler", "[render][pipeline][
 	// The default frame becomes the one that is wired by hand.
 	std::string why;
 	const auto made =
-		UpscaledDocument(*graph::BuiltinFrame(Name("Default PBR")), Asked(scene::Upscaler::FSR2), why);
+		UpscaledDocument(*graph::BuiltinFrame(Name("DefaultPBR")), Asked(scene::Upscaler::FSR2), why);
 	REQUIRE(made);
-	const graph::RenderGraph laid = Built(*made),
-							 wired = Built(*graph::BuiltinFrame(Name("Raster Upscaled")));
+	const graph::RenderGraph laid = Built(*made), wired = Built(*graph::BuiltinFrame(Name("RasterUpscaled")));
 	CHECK(laid.Count() == wired.Count());
 	const graph::Node &one = *Kinds(laid, "upscale").front(), &other = *Kinds(wired, "upscale").front();
 	for (const char *port : {"source", "depth", "velocity", "opaque", "mark"}) {
@@ -158,9 +157,9 @@ TEST_CASE("every frame of the engine takes every upscaler", "[render][pipeline][
 	}
 	// Nothing to do is nothing done.
 	const auto same =
-		UpscaledDocument(*graph::BuiltinFrame(Name("Default PBR")), Asked(scene::Upscaler::None), why);
+		UpscaledDocument(*graph::BuiltinFrame(Name("DefaultPBR")), Asked(scene::Upscaler::None), why);
 	REQUIRE(same);
-	CHECK(graph::Write(*same) == graph::Write(*graph::BuiltinFrame(Name("Default PBR"))));
+	CHECK(graph::Write(*same) == graph::Write(*graph::BuiltinFrame(Name("DefaultPBR"))));
 }
 
 TEST_CASE("a game's own frame is upscaled where its light is finished", "[render][pipeline][upscale]") {
@@ -205,7 +204,7 @@ TEST_CASE("a game's own frame is upscaled where its light is finished", "[render
 
 	// One that has the node switched off gets it back, and keeps its wiring.
 	built = check(
-		Read(graph::Write(*graph::BuiltinFrame(Name("Raster Upscaled"))) + "enable \"upscale\" no\n"), nullptr
+		Read(graph::Write(*graph::BuiltinFrame(Name("RasterUpscaled"))) + "enable \"upscale\" no\n"), nullptr
 	);
 	CHECK(Kinds(built, "upscale").size() == 1);
 
@@ -245,7 +244,7 @@ TEST_CASE("a game's own frame is upscaled where its light is finished", "[render
 TEST_CASE("an upscaled world keeps the key of its frame", "[render][pipeline][upscale]") {
 	Renderer renderer;
 	const graph::PipelineSet none;
-	const Name profile("Default PBR"), key("Default PBR#5");
+	const Name profile("DefaultPBR"), key("DefaultPBR#5");
 	const auto upscales = [&] {
 		const auto graph = renderer.DescribePipeline(key, 640, 360);
 		REQUIRE(graph);
@@ -279,7 +278,7 @@ TEST_CASE("a device draws the frame with the upscaler it was asked for", "[rende
 	test::FixtureDevice fixture;
 	fixture.Initialise();
 	const graph::PipelineSet none;
-	const Name profile("Default PBR"), key("Default PBR#5");
+	const Name profile("DefaultPBR"), key("DefaultPBR#5");
 	for (const scene::Upscaler upscaler :
 		 {scene::Upscaler::Temporal, scene::Upscaler::FSR1, scene::Upscaler::FSR2}) {
 		INFO(scene::NameOf(upscaler));

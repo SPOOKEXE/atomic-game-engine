@@ -1460,7 +1460,7 @@ TEST_CASE("a world's settings are an element and survive the trip", "[game][roun
 	CHECK(properties->Attribute("replicationTickRate") == "10");
 	CHECK(properties->Attribute("globalSimulatedNetworkLatency") == "42.5");
 	CHECK(properties->Attribute("faultLimit") == "3");
-	CHECK(properties->Attribute("renderingProfile") == "Default PBR");
+	CHECK(properties->Attribute("renderingProfile") == "DefaultPBR");
 
 	// **The exported world document has the same section**, spelled out as
 	// text rather than re-parsed. `scripts/Lobby.aworld` is checked in as the
@@ -1491,7 +1491,7 @@ TEST_CASE("a world's settings are an element and survive the trip", "[game][roun
 			"physicsTickRate=\"0\" scriptTickRate=\"0\" replicationTickRate=\"0\" "
 			"globalSimulatedNetworkLatency=\"0\" faultLimit=\"3\" "
 			"isolation=\"Shared\" "
-			"renderingProfile=\"Default PBR\" />"
+			"renderingProfile=\"DefaultPBR\" />"
 		) != std::string::npos
 	);
 

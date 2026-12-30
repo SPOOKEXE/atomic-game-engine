@@ -61,7 +61,7 @@ controls and interface `[U]`.
 |---|---|---|---|
 | first download, compressed | 25 MB | page, program, fonts, built-in shaders | the native release client has 64 MB of code `[M]` |
 | start on a second visit | 5 s to the first picture | a small world, desktop Chrome | none |
-| GPU time of a frame | 1.5 times the same frame on Vulkan | Island demo, `Default PBR`, 1920 by 1080, RTX 4090 | not measured |
+| GPU time of a frame | 1.5 times the same frame on Vulkan | Island demo, `DefaultPBR`, 1920 by 1080, RTX 4090 | not measured |
 | CPU time of a frame | 3 times the release client | the same | not measured |
 | memory of the program | 2 GB | the same | not measured |
 
@@ -204,7 +204,7 @@ The page's report goes to the browser console, and the smoke test reads it there
 
 | id | what | done when | command | cost limit | stop when |
 |---|---|---|---|---|---|
-| S1 | the **desktop** client draws through SDL's WebGPU driver. Build makes WGSL, SDL asks for the device's limits | P1: 281 of 281 shaders translate. P2: `Default PBR` differs from Vulkan by under 1 of 255 on average in 5 demos. P3: 0 GPU waits in a steady frame | `just webgpu-picture` (new) | GPU 1.5 times Vulkan | P2 fails for a reason inside SDL that a patch of 500 lines does not fix |
+| S1 | the **desktop** client draws through SDL's WebGPU driver. Build makes WGSL, SDL asks for the device's limits | P1: 281 of 281 shaders translate. P2: `DefaultPBR` differs from Vulkan by under 1 of 255 on average in 5 demos. P3: 0 GPU waits in a steady frame | `just webgpu-picture` (new) | GPU 1.5 times Vulkan | P2 fails for a reason inside SDL that a patch of 500 lines does not fix |
 | S2 | the same frame in a page, one local world, mouse and keys | P4: Island plays in Chrome for 10 minutes with 0 errors in the console. P5: U2 and U3 have numbers | `just browser` (new) | 40 MB compressed, before trimming | CPU time over 5 times the desktop after threads |
 | S3 | the server takes WebTransport on its one port, a page joins | P6: 2 desktop and 2 page players see each other move for 10 minutes. P7: no worse than desktop QUIC at 2 % loss, by snapshot age. P8: 1 hour of fuzzing with 0 crashes | `just webtransport-check` (new) | server tick 5 % more for the same players | a browser refuses the certificate and no setting fixes it |
 | S4 | joining: links, public list over HTTPS, one build for each release, clear refusals | P9: a link opens the right build on 2 server versions. P10: every refusal has its own sentence. P11: U6 has a table | `just browser-join` (new) | 0 new ports on a server | none |

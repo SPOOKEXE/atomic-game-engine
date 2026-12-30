@@ -56,7 +56,7 @@ export type Look = {
 
 -- One of the engine's frames, `docs/engine/RENDERING_PRESETS.md`. The cheaper traced one costs
 -- more than ten times as much in the cockpit and looks no better there.
-local RASTER = "Raster Upscaled"
+local RASTER = Enum.RenderingProfile.RasterUpscaled
 
 -- Over the camera's shoulder in the shots of the whole station.
 local STATION_SUN = Vector3.new(-0.42, 0.62, 0.66)
@@ -192,7 +192,7 @@ vec4 Pass(PassInput i) {
 ]]
 
 -- `Traced` is the profile that near shots are drawn with in a run that compares, or nil.
-local Looks = { All = LOOKS, Traced = nil :: string? }
+local Looks = { All = LOOKS, Traced = nil :: Enum.RenderingProfile? }
 
 local bloom: BloomEffect? = nil
 local lens: DepthOfFieldEffect? = nil
@@ -293,7 +293,7 @@ function Looks.Set(name: string, space: Types.SpaceModule): Look
 end
 
 -- The profile a look is drawn with.
-function Looks.ProfileOf(look: Look): string
+function Looks.ProfileOf(look: Look): Enum.RenderingProfile
 	return if look.Inside == true then Looks.Traced or RASTER else RASTER
 end
 

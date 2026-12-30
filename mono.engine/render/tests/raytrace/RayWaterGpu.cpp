@@ -50,7 +50,7 @@ namespace {
 		// is seen from `low` to `high` is what `reference-trace` finds there, but for `spared`.
 		void Shoot(const std::string &scene, glm::vec2 low, glm::vec2 high, float spared = 0.15f) {
 			const glm::vec3 truth = Mean(Truth(scene), low, high);
-			for (const char *name : {"Ray Traced Quality", "Path Traced"}) {
+			for (const char *name : {"RayTracedQuality", "PathTraced"}) {
 				Use(FullSize(name));
 				const glm::vec3 seen = Mean(Settled(scene + "-" + name), low, high);
 				test_support::RayWaterOff.Arm();
@@ -110,12 +110,12 @@ TEST_CASE("rays meet water as the rasteriser draws it", "[render][gpu][raytrace]
 	};
 	const auto compare = [&](const std::string &scene, float down) {
 		look(down, {0.0f, 2.2f, 0.0f});
-		stage.Use(FullSize("Ray Traced Quality"));
+		stage.Use(FullSize("RayTracedQuality"));
 		const HdrImage drawn = stage.Settled(scene + "-drawn");
 		const HdrImage truth = stage.Truth(scene);
 		const size_t rows = stage.Rows.size();
 		AddClearPane(stage, stage.View.CameraFrame.Position, stage.View.CameraFrame.Rotation(), {8, 6});
-		for (const char *name : {"Ray Traced Quality", "Path Traced"}) {
+		for (const char *name : {"RayTracedQuality", "PathTraced"}) {
 			stage.Use(FullSize(name));
 			const HdrImage seen = stage.Settled(scene + "-pane-" + name);
 			const glm::vec3 one = Mean(drawn, {0.2f, 0.4f}, {0.8f, 0.95f});
@@ -194,7 +194,7 @@ TEST_CASE("rays meet water in a tank and the sea to its horizon", "[render][gpu]
 	};
 	stage.View.CameraFrame = core::CFrame::Angles(-0.28f, -0.35f, 0.0f);
 	stage.View.CameraFrame.Position = {-1.2f, 1.1f, 0.0f};
-	stage.Use(FullSize("Ray Traced Quality"));
+	stage.Use(FullSize("RayTracedQuality"));
 	const auto differ = [](const HdrImage &one, const HdrImage &other) {
 		int count = 0;
 		for (uint32_t y = 0; y < HEIGHT; ++y)
@@ -214,7 +214,7 @@ TEST_CASE("rays meet water in a tank and the sea to its horizon", "[render][gpu]
 	const ecs::Entity tank = stage.Fill(scene::WaterShape::Rectangle, {0, 0.5f, -4}, {2.98f, 1.48f, 1.98f});
 	stage.Shoot("tank", {0.32f, 0.5f}, {0.65f, 0.72f});
 	// Water that ends right at the panes is the same water.
-	stage.Use(FullSize("Ray Traced Quality"));
+	stage.Use(FullSize("RayTracedQuality"));
 	const HdrImage reaches = stage.Settled("tank-reaches");
 	stage.Store.GetMutable<scene::WaterBody>(tank)->Size = {2.94f, 1.48f, 1.94f};
 	const float apart = DisplayError(stage.Settled("tank-flush"), reaches);
@@ -259,7 +259,7 @@ TEST_CASE(
 	const ecs::Entity lake = stage.Fill(scene::WaterShape::Rectangle, {0, 0, -5}, {14, 1.6f, 20});
 	for (const float high : {2.2f, -0.7f}) {
 		stage.View.CameraFrame.Position.Y = high;
-		for (const char *name : {"Ray Traced Quality", "Path Traced"}) {
+		for (const char *name : {"RayTracedQuality", "PathTraced"}) {
 			stage.Use(FullSize(name));
 			const HdrImage wet = stage.Settled("seen", 12);
 			CHECK(stage.Rays().WaterBodies == 1);

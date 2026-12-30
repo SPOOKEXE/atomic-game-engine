@@ -6,6 +6,7 @@
 #include <engine/core/Assert.hpp>
 #include <engine/graph/FrameLayers.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/world/RenderingProfile.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1451,7 +1452,7 @@ writes "composed-image"
 			std::string parts = GEOMETRY_PARTS;
 			constexpr std::string_view GEOMETRY = "set \"graph\" \"engine.geometry\"\n";
 			parts.insert(
-				parts.find(GEOMETRY) + GEOMETRY.size(), "set \"camera-graph\" \"Ray Traced Performance\"\n"
+				parts.find(GEOMETRY) + GEOMETRY.size(), "set \"camera-graph\" \"RayTracedPerformance\"\n"
 			);
 			return parts;
 		}
@@ -1484,14 +1485,14 @@ writes "composed-image"
 		// Sorted by name, which is the order `BuiltinFrames` promises.
 		const BuiltinLibrary &Frames() {
 			static const BuiltinLibrary library{
-				{core::Name("Default 2D"),
-				 core::Name("Default Orthographic"),
-				 core::Name("Default PBR"),
-				 core::Name("Default Pseudo 3D"),
-				 core::Name("Path Traced"),
-				 core::Name("Raster Upscaled"),
-				 core::Name("Ray Traced Performance"),
-				 core::Name("Ray Traced Quality")},
+				{world::FrameName(world::RenderingProfile::Default2D),
+				 world::FrameName(world::RenderingProfile::DefaultOrthographic),
+				 world::FrameName(world::RenderingProfile::DefaultPBR),
+				 world::FrameName(world::RenderingProfile::DefaultPseudo3D),
+				 world::FrameName(world::RenderingProfile::PathTraced),
+				 world::FrameName(world::RenderingProfile::RasterUpscaled),
+				 world::FrameName(world::RenderingProfile::RayTracedPerformance),
+				 world::FrameName(world::RenderingProfile::RayTracedQuality)},
 				{Parsed(FLAT_FRAME),
 				 ParallelFrame(false),
 				 DefaultPbrDocument(),
@@ -1539,6 +1540,11 @@ writes "composed-image"
 		const PipelineDocument *held = name.IsValid() ? set.Find(name) : nullptr;
 		if (held == nullptr) held = BuiltinFrame(name);
 		return held == nullptr || IsSubgraph(*held) ? nullptr : held;
+	}
+
+	void OfferFrames(const PipelineSet &set) {
+		for (const core::Name name : FrameNames(set))
+			world::OfferFrame(name);
 	}
 
 	PipelineDocument DefaultWorldHdrDocument() {

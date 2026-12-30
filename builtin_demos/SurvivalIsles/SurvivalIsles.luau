@@ -236,7 +236,7 @@ Lighting.ContactShadowLength = 0.6
 Lighting.MicroShadows = 1
 Lighting.ShadowDistance = 1200
 -- Leaves are finer than pixels, so the picture is built up over some frames.
-Lighting.RenderingProfile = "Raster Upscaled"
+Lighting.RenderingProfile = Enum.RenderingProfile.RasterUpscaled
 blow()
 air()
 

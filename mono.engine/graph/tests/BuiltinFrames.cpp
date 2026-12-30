@@ -7,6 +7,7 @@
 #include <engine/graph/RenderGraph.hpp>
 #include <engine/graph/SubgraphAssets.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/RenderingProfile.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -51,6 +52,10 @@ TEST_CASE("every way of looking at a world has a frame that runs", "[graph][pipe
 	const std::span<const Name> names = BuiltinFrames();
 	CHECK(std::ranges::is_sorted(names, {}, &Name::Text));
 	REQUIRE(names.size() == 8);
+	// Every member of `RenderingProfile` but `WorldSetting` is a frame, and no frame is without one.
+	REQUIRE(names.size() == static_cast<size_t>(world::RenderingProfile::Count) - 1);
+	for (size_t index = 0; index < names.size(); index++)
+		CHECK(names[index] == world::FrameName(static_cast<world::RenderingProfile>(index + 1)));
 
 	PipelineSet effects;
 	PipelineDocument grey;
@@ -153,10 +158,10 @@ TEST_CASE("every frame draws water once the solid world is lit and before the sk
 }
 
 TEST_CASE("a flat frame pays only for a flat world, and says how it snaps and sorts", "[graph][pipeline]") {
-	const RenderGraph solid = Built(*BuiltinFrame(Name("Default PBR")));
-	const RenderGraph flat = Built(*BuiltinFrame(Name("Default 2D")));
-	const RenderGraph parallel = Built(*BuiltinFrame(Name("Default Orthographic")));
-	const RenderGraph pseudo = Built(*BuiltinFrame(Name("Default Pseudo 3D")));
+	const RenderGraph solid = Built(*BuiltinFrame(Name("DefaultPBR")));
+	const RenderGraph flat = Built(*BuiltinFrame(Name("Default2D")));
+	const RenderGraph parallel = Built(*BuiltinFrame(Name("DefaultOrthographic")));
+	const RenderGraph pseudo = Built(*BuiltinFrame(Name("DefaultPseudo3D")));
 	CHECK(flat.Count() * 5 < solid.Count() * 3);
 	for (const char *kind :
 		 {"shadow",
@@ -193,7 +198,7 @@ TEST_CASE("a flat frame pays only for a flat world, and says how it snaps and so
 	CHECK(Setting(flat, "order-draw", "sort") != "y");
 
 	// Seen from above, one line turns the order.
-	std::string text = Write(*BuiltinFrame(Name("Default 2D")));
+	std::string text = Write(*BuiltinFrame(Name("Default2D")));
 	const std::string snap = "set \"snap\" \"yes\"\n";
 	const size_t at = text.find(snap);
 	REQUIRE(at != std::string::npos);
@@ -209,22 +214,22 @@ TEST_CASE("a flat frame pays only for a flat world, and says how it snaps and so
 }
 
 TEST_CASE("the costly traced frames give render cameras the light one", "[graph][pipeline][recursion]") {
-	const Name light("Ray Traced Performance");
+	const Name light("RayTracedPerformance");
 	const auto cameras = [](const PipelineDocument &document) {
 		const RenderGraph graph = Built(document);
 		const Node *node = OfKind(graph, "gbuffer");
 		REQUIRE(node != nullptr);
 		return RecursionOf(*node, RecursionSource::Camera).Graph;
 	};
-	CHECK(cameras(*BuiltinFrame(Name("Path Traced"))) == light);
-	CHECK(cameras(*BuiltinFrame(Name("Ray Traced Quality"))) == light);
+	CHECK(cameras(*BuiltinFrame(Name("PathTraced"))) == light);
+	CHECK(cameras(*BuiltinFrame(Name("RayTracedQuality"))) == light);
 	CHECK(cameras(*BuiltinFrame(light)) == Name());
-	CHECK(cameras(*BuiltinFrame(Name("Default PBR"))) == Name());
+	CHECK(cameras(*BuiltinFrame(Name("DefaultPBR"))) == Name());
 
 	// A game that saves such a frame need not save the light one beside it.
 	PipelineSet before;
 	PipelineSet after;
-	REQUIRE(after.Set(Name("Main"), *BuiltinFrame(Name("Path Traced"))));
+	REQUIRE(after.Set(Name("Main"), *BuiltinFrame(Name("PathTraced"))));
 	const auto runs = [](const PipelineDocument &document, const PipelineSet &within, std::string &reason) {
 		RenderGraph graph;
 		PipelineDocumentError refused;
@@ -239,7 +244,7 @@ TEST_CASE("the costly traced frames give render cameras the light one", "[graph]
 
 TEST_CASE("a name means the set's frame before the engine's", "[graph][pipeline]") {
 	PipelineSet set;
-	const Name flat("Default 2D");
+	const Name flat("Default2D");
 	CHECK(FindFrame(set, flat) == BuiltinFrame(flat));
 	CHECK(FindFrame(set, Name("nowhere")) == nullptr);
 	CHECK(FindFrame(set, Name()) == nullptr);

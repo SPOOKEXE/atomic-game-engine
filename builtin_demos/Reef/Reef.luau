@@ -31,7 +31,7 @@ local StarterPlayer = game:GetService("StarterPlayer")
 game:GetService("Players").CharacterAutoLoads = false
 StarterPlayer.LoadDefaultPlayerScripts = false
 -- Fans, polyps and small fish are finer than a pixel. This profile makes each picture from the last ones too.
-game:GetService("Lighting").RenderingProfile = "Raster Upscaled"
+game:GetService("Lighting").RenderingProfile = Enum.RenderingProfile.RasterUpscaled
 
 local libraries = Instance.new("Folder")
 libraries.Name = "ReefLibraries"

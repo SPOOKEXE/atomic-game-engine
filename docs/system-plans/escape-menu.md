@@ -122,15 +122,15 @@ the game does with its focus. While it is open the pointer is free, and no key, 
 
 1. The game's own frame, if it traces no rays. Off then changes nothing.
 2. The frame the game names in `Lighting.RenderingFallback` (new), saved and replicated like `RenderingProfile`.
-3. `Raster Upscaled`, or `Default PBR` where that cannot run.
+3. `RasterUpscaled`, or `DefaultPBR` where that cannot run.
 
 A fallback that traces rays itself is passed over, with one warning for the author, so a game can shape the
 alternative and never undo the choice. In Studio the setting is a dropdown in both
 panels, drawn by the one that `RenderingProfile` has, and it lists only frames without rays: the engine's and the
-game's own. A script writes the frame's name, since a fixed enum could not hold a game's own frames. The same rule
-serves a device that cannot trace. With the fallback an author
-can light a hall that would be nearly black without rays. Upscaler and quality need no fallback: off is the full size,
-and a level only scales what the game asked for.
+game's own. A script writes a member of `Enum.RenderingProfile`, the enum of `RenderingProfile` itself, which a game's
+own frames join when its set loads. The same rule serves a device that cannot trace. With the fallback an author can
+light a hall that would be nearly black without rays. Upscaler and quality need no fallback: off is the full size, and
+a level only scales what the game asked for.
 
 Rivals:
 

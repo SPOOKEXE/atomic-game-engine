@@ -28,7 +28,7 @@ passes draw it. Units are metres. A headless client draws too:
 |---|---|---|
 | Sun and ambient | `Lighting.ClockTime`, `GeographicLatitude`, `Brightness`, `Ambient`, `OutdoorAmbient` | A client may change these for its own player. |
 | Colour of the sun | `Lighting.SunColor` | Multiplies `Brightness`. Gold for morning and evening. |
-| Shade of grass, leaves and cobbles; far woods that shade themselves | `Lighting.ContactShadowLength` (0.3 to 0.6 m), `MicroShadows` (0 to 1), `ShadowDistance` (up to 4096 m) | Off, off and 512 by default. [SUN_SHADOWS.md](../../docs/engine/SUN_SHADOWS.md). |
+| Shade of grass, leaves and cobbles; far woods that shade themselves | `Lighting.ContactShadowLength` (0.3 to 0.6 m), `MicroShadows` (0 to 1), `ShadowDistance` (up to 4096 m) | Off, off and 512 by default. Plants seem to cast nothing where the sky is as bright as the sun: keep the sun 2.5 times `OutdoorAmbient` and `Ambient` in linear light. [SUN_SHADOWS.md](../../docs/engine/SUN_SHADOWS.md). |
 | Fine edges of the sun's shade close by | `Lighting.FineShadowDistance` (10 to 20 m) | Off by default. For rooms, streets and people. Half the distance is half the texel. |
 | Lamps | `PointLight`, `SpotLight`, `SurfaceLight` (all `Light`) | `Brightness` 1, `Range` 8 m by default. `Range` is a hard cutoff. `Angle` and `Face` on spot and surface. `Shadows`. One view carries 16 local lights. |
 | A glow round a point, drawn after lenses | `LightEmitter` under a part or attachment | `Range` 16 m. It lights nothing around it: add a `Light`. |
@@ -77,7 +77,8 @@ passes draw it. Units are metres. A headless client draws too:
 - Fog does not colour the sky. Give `FogEffect.Color` the horizon colour.
 - `RenderPipelineService` exists only for Studio plugins. A game script cannot get it.
 - `ScreenGui`, highlights and adornments are not in a `RenderCamera` picture.
-- A `RenderingProfile` name that does not exist only logs a warning.
+- `Lighting.RenderingProfile` takes `Enum.RenderingProfile` and refuses a frame nobody has. A game's
+  own frame joins the enum when the game loads: `(Enum.RenderingProfile :: any).MyFrame`.
 - A server compiles no shaders. Read `ShaderScript.CompileError` on a client.
 
 ## Code layout

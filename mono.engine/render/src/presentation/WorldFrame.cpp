@@ -7,6 +7,7 @@
 #include <engine/render/presentation/WorldFrame.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/world/RenderingProfile.hpp>
 
 #include <algorithm>
 #include <format>
@@ -121,8 +122,11 @@ namespace engine::render {
 		upscale.Set("scale", options.ResolutionScale);
 		upscale.Set("sharpness", options.Sharpness);
 
-		const graph::PipelineDocument *base =
-			graph::BuiltinFrame(core::Name(paths ? "Path Traced" : "Ray Traced Quality"));
+		const graph::PipelineDocument *base = graph::BuiltinFrame(
+			world::FrameName(
+				paths ? world::RenderingProfile::PathTraced : world::RenderingProfile::RayTracedQuality
+			)
+		);
 		ENGINE_ASSERT(base != nullptr);
 		graph::PipelineDocument document;
 		// The node whose lines go by. Its settings go right behind the line that adds it.
@@ -196,7 +200,7 @@ namespace engine::render {
 			// The name `InstallWorldPipeline` would settle on, whose key the frame keeps.
 			const core::Name name = graph::FindFrame(profiles, frame.Profile) != nullptr
 										? frame.Profile
-										: core::Name("Default PBR");
+										: world::FrameName(world::RenderingProfile::DefaultPBR);
 			if (const graph::PipelineDocument *document = graph::FindFrame(profiles, name)) {
 				graph::PipelineSet with = profiles;
 				with.Set(name, upscaled(name, *document));

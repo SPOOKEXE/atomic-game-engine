@@ -162,7 +162,7 @@ TEST_CASE("a frozen collect draws the tick a paused world was stepped to", "[cli
 
 	client::ActiveSceneCollector collector;
 	const std::array demands{
-		client::ActiveSceneDemand{world::Presentation{world, 0.0f, 0.25f}, core::Name("Default PBR")}
+		client::ActiveSceneDemand{world::Presentation{world, 0.0f, 0.25f}, core::Name("DefaultPBR")}
 	};
 	REQUIRE(collector.Collect(worlds, demands, {64.0f, 64.0f}, true) == 1);
 	const auto &instances = collector.Scenes()[0].Frame->Instances;

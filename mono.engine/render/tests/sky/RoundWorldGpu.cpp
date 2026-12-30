@@ -145,7 +145,7 @@ TEST_CASE(
 	for (const Way &way : {
 			 Way{"raster by day", Raster(), 6, day},
 			 {"raster at dusk", Raster(), 6, dusk},
-			 {"rays", Preset("Path Traced", "set \"scale\" \"1\" \"upscale\"\n"), 90, day},
+			 {"rays", Preset("PathTraced", "set \"scale\" \"1\" \"upscale\"\n"), 90, day},
 		 }) {
 		stage.Use(way.Frame);
 		stage.ToSun = way.ToSun;

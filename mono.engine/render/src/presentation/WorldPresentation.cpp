@@ -43,6 +43,7 @@
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/weather/Clock.hpp>
+#include <engine/world/RenderingProfile.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1934,34 +1935,35 @@ namespace engine::render {
 		graph::PipelineSet defaults;
 		const graph::PipelineSet *available = &profiles;
 		if (profiles.Count() == 0) {
-			defaults.Set(core::Name("Default PBR"), defaultDocument());
+			defaults.Set(world::FrameName(world::RenderingProfile::DefaultPBR), defaultDocument());
 			available = &defaults;
 		}
 
 		std::vector<core::Name> candidates;
 		const auto addCandidate = [&](core::Name name) {
-			// `Default PBR` is what this device can draw, chosen last, unless the set has
+			// `DefaultPBR` is what this device can draw, chosen last, unless the set has
 			// its own.
-			const bool known = name != core::Name("Default PBR") || available->Find(name) != nullptr;
+			const bool known = name != world::FrameName(world::RenderingProfile::DefaultPBR) ||
+							   available->Find(name) != nullptr;
 			if (known && graph::FindFrame(*available, name) != nullptr &&
 				std::find(candidates.begin(), candidates.end(), name) == candidates.end()) {
 				candidates.push_back(name);
 			}
 		};
 		addCandidate(selected);
-		addCandidate(core::Name("Default PBR"));
+		addCandidate(world::FrameName(world::RenderingProfile::DefaultPBR));
 		for (const core::Name name : available->Names()) {
 			addCandidate(name);
 		}
-		// `Default PBR` is every world's setting until somebody picks another.
-		if (selected.IsValid() && selected != core::Name("Default PBR") &&
+		// `DefaultPBR` is every world's setting until somebody picks another.
+		if (selected.IsValid() && selected != world::FrameName(world::RenderingProfile::DefaultPBR) &&
 			graph::FindFrame(*available, selected) == nullptr)
 			ENGINE_WARN(
 				"no rendering profile is called '{}', in the game or in the engine; world {} is drawn with "
 				"'{}'",
 				selected.Text(),
 				world,
-				candidates.empty() ? "Default PBR" : candidates.front().Text()
+				candidates.empty() ? "DefaultPBR" : candidates.front().Text()
 			);
 
 		for (const core::Name name : candidates) {
@@ -1981,7 +1983,8 @@ namespace engine::render {
 
 		if (profiles.Count() > 0 && tier != DefaultPipelineTier::Unavailable) {
 			const graph::PipelineDocument fallback = defaultDocument();
-			const core::Name key = WorldPipelineKey(core::Name("Default PBR"), world);
+			const core::Name key =
+				WorldPipelineKey(world::FrameName(world::RenderingProfile::DefaultPBR), world);
 			if (renderer.SetPipelineDocument(key, fallback)) return replaceWith(key);
 		}
 		return replaceWith({});

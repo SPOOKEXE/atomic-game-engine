@@ -326,7 +326,7 @@ TEST_CASE("rays meet the points of a group where parts would stand", "[render][g
 	stage.Scatter(90);
 	// With the frame that is read, as many as the places within a pixel go round in.
 	stage.Settle = 47;
-	const char *const name = GENERATE("Ray Traced Quality", "Path Traced");
+	const char *const name = GENERATE("RayTracedQuality", "PathTraced");
 	stage.Use(Preset(name, "set \"scale\" \"1\" \"upscale\"\n"));
 	// The same parts drawn twice are as far apart: light gathered over time has its grain.
 	constexpr float GRAIN = 0.018f;

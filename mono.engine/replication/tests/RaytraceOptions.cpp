@@ -62,9 +62,9 @@ TEST_CASE("a client draws with the server's ray tracing settings", "[replication
 
 	// The settings are the server's alone. What a player may choose is the frame, which goes first.
 	CHECK_FALSE(write(client, lighting, "RaytraceProfile", Name("Off")));
-	REQUIRE(write(client, lighting, "RenderingProfile", Name("Raster Upscaled")));
+	REQUIRE(write(client, lighting, "RenderingProfile", Name("RasterUpscaled")));
 	CHECK_FALSE(RaytraceOptionsOf(client));
-	REQUIRE(write(client, lighting, "RenderingProfile", Name{}));
+	REQUIRE(write(client, lighting, "RenderingProfile", Name("WorldSetting")));
 	CHECK(RaytraceOptionsOf(client) == RaytraceOptionsOf(server));
 
 	REQUIRE(write(server, lighting, "RaytraceEnabled", false));

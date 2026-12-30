@@ -31,7 +31,7 @@ game:GetService("Players").CharacterAutoLoads = false
 StarterPlayer.LoadDefaultPlayerScripts = false
 
 -- Fur is finer than a pixel. This profile makes each picture from the last ones too, and its outline stays calm.
-game:GetService("Lighting").RenderingProfile = "Raster Upscaled"
+game:GetService("Lighting").RenderingProfile = Enum.RenderingProfile.RasterUpscaled
 
 local libraries = Instance.new("Folder")
 libraries.Name = "TuftLibraries"

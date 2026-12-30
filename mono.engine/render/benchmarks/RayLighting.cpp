@@ -352,77 +352,77 @@ namespace {
 	}
 }
 
-BENCH("Frame · Raster Upscaled at 1280x720", 1) {
-	Frame("Raster Upscaled");
+BENCH("Frame · RasterUpscaled at 1280x720", 1) {
+	Frame("RasterUpscaled");
 }
 
-BENCH("Frame · Ray Traced Performance at 1280x720", 1) {
-	Frame("Ray Traced Performance");
+BENCH("Frame · RayTracedPerformance at 1280x720", 1) {
+	Frame("RayTracedPerformance");
 }
 
-BENCH("Frame · Ray Traced Quality at 1280x720", 1) {
-	Frame("Ray Traced Quality");
+BENCH("Frame · RayTracedQuality at 1280x720", 1) {
+	Frame("RayTracedQuality");
 }
 
-BENCH("Frame · Path Traced at 1280x720", 1) {
-	Frame("Path Traced");
+BENCH("Frame · PathTraced at 1280x720", 1) {
+	Frame("PathTraced");
 }
 
 // Small, where the slowest rays decide, and large, where all of them together do.
-BENCH("Car · Ray Traced Performance at 640x360", 1) {
-	Frame("Ray Traced Performance", Place::Car, 640, 360);
+BENCH("Car · RayTracedPerformance at 640x360", 1) {
+	Frame("RayTracedPerformance", Place::Car, 640, 360);
 }
 
-BENCH("Car · Ray Traced Performance at 2560x1440", 1) {
-	Frame("Ray Traced Performance", Place::Car, 2560, 1440);
+BENCH("Car · RayTracedPerformance at 2560x1440", 1) {
+	Frame("RayTracedPerformance", Place::Car, 2560, 1440);
 }
 
-BENCH("Car · Ray Traced Quality at 2560x1440", 1) {
-	Frame("Ray Traced Quality", Place::Car, 2560, 1440);
+BENCH("Car · RayTracedQuality at 2560x1440", 1) {
+	Frame("RayTracedQuality", Place::Car, 2560, 1440);
 }
 
 // After the small scenes, whose rows the land takes the place of.
-BENCH("Wide · Raster Upscaled over 131,072 things", 1) {
-	Frame("Raster Upscaled", Place::Land);
+BENCH("Wide · RasterUpscaled over 131,072 things", 1) {
+	Frame("RasterUpscaled", Place::Land);
 }
 
-BENCH("Wide · Ray Traced Performance over 131,072 things", 1) {
-	Frame("Ray Traced Performance", Place::Land);
+BENCH("Wide · RayTracedPerformance over 131,072 things", 1) {
+	Frame("RayTracedPerformance", Place::Land);
 }
 
-BENCH("Wide · Ray Traced Quality over 131,072 things", 1) {
-	Frame("Ray Traced Quality", Place::Land);
+BENCH("Wide · RayTracedQuality over 131,072 things", 1) {
+	Frame("RayTracedQuality", Place::Land);
 }
 
-BENCH("Wide · Path Traced over 131,072 things", 1) {
-	Frame("Path Traced", Place::Land);
+BENCH("Wide · PathTraced over 131,072 things", 1) {
+	Frame("PathTraced", Place::Land);
 }
 
 // After both, for the same reason.
-BENCH("Wood · Default PBR among 61,500 plants", 1) {
-	Frame("Default PBR", Place::Wood);
+BENCH("Wood · DefaultPBR among 61,500 plants", 1) {
+	Frame("DefaultPBR", Place::Wood);
 }
 
-BENCH("Wood · Ray Traced Performance among 61,500 plants", 1) {
-	Frame("Ray Traced Performance", Place::Wood);
+BENCH("Wood · RayTracedPerformance among 61,500 plants", 1) {
+	Frame("RayTracedPerformance", Place::Wood);
 }
 
-BENCH("Wood · Ray Traced Quality among 61,500 plants", 1) {
-	Frame("Ray Traced Quality", Place::Wood);
+BENCH("Wood · RayTracedQuality among 61,500 plants", 1) {
+	Frame("RayTracedQuality", Place::Wood);
 }
 
-BENCH("Wood · Path Traced among 61,500 plants", 1) {
-	Frame("Path Traced", Place::Wood);
+BENCH("Wood · PathTraced among 61,500 plants", 1) {
+	Frame("PathTraced", Place::Wood);
 }
 
-BENCH("Island · Raster Upscaled over smooth ground", 1) {
-	Frame("Raster Upscaled", Place::Island);
+BENCH("Island · RasterUpscaled over smooth ground", 1) {
+	Frame("RasterUpscaled", Place::Island);
 }
 
-BENCH("Island · Ray Traced Performance over smooth ground", 1) {
-	Frame("Ray Traced Performance", Place::Island);
+BENCH("Island · RayTracedPerformance over smooth ground", 1) {
+	Frame("RayTracedPerformance", Place::Island);
 }
 
-BENCH("Island · Ray Traced Quality over smooth ground", 1) {
-	Frame("Ray Traced Quality", Place::Island);
+BENCH("Island · RayTracedQuality over smooth ground", 1) {
+	Frame("RayTracedQuality", Place::Island);
 }

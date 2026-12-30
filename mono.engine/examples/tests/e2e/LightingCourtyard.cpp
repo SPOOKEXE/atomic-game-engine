@@ -25,7 +25,7 @@ TEST_CASE(
 	REQUIRE(loaded);
 
 	const Name chosen = engine::scene::RenderingProfileOf(suite.World);
-	CHECK(chosen == Name("Ray Traced Quality"));
+	CHECK(chosen == Name("RayTracedQuality"));
 	CHECK(engine::graph::BuiltinFrame(chosen) != nullptr);
 
 	const engine::ecs::Entity arm = suite.World.FindFirstChild(suite.Scene("Courtyard"), "ArmLong");

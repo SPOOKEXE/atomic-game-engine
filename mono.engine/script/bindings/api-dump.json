@@ -3960,7 +3960,7 @@
 				{"kind":"property","name":"RaytraceUpscaler","type":"Enum.RaytraceUpscaler","writable":true,"valueType":"Enum.RaytraceUpscaler","storage":"structural"},
 				{"kind":"property","name":"RenderFeatureDisableMask","type":"number","writable":true,"valueType":"int32","storage":"computed"},
 				{"kind":"property","name":"RenderFeatureEnableMask","type":"number","writable":true,"valueType":"int32","storage":"computed"},
-				{"kind":"property","name":"RenderingProfile","type":"string","writable":true,"valueType":"Name","storage":"computed"},
+				{"kind":"property","name":"RenderingProfile","type":"Enum.RenderingProfile","writable":true,"valueType":"Enum.RenderingProfile","storage":"computed"},
 				{"kind":"property","name":"ScreenSpaceReflections","type":"Enum.ScreenSpaceReflectionsQuality","writable":true,"valueType":"Enum.ScreenSpaceReflectionsQuality","storage":"computed"},
 				{"kind":"property","name":"ShadowDistance","type":"number","writable":true,"valueType":"float","storage":"computed"},
 				{"kind":"property","name":"SunColor","type":"Color3","writable":true,"valueType":"Color3","storage":"computed"},
@@ -7313,6 +7313,20 @@
 				{"name":"Camera","value":2},
 				{"name":"Character","value":3},
 				{"name":"Last","value":4}
+			]
+		},
+		{
+			"name": "RenderingProfile",
+			"items": [
+				{"name":"WorldSetting","value":0},
+				{"name":"Default2D","value":1},
+				{"name":"DefaultOrthographic","value":2},
+				{"name":"DefaultPBR","value":3},
+				{"name":"DefaultPseudo3D","value":4},
+				{"name":"PathTraced","value":5},
+				{"name":"RasterUpscaled","value":6},
+				{"name":"RayTracedPerformance","value":7},
+				{"name":"RayTracedQuality","value":8}
 			]
 		},
 		{

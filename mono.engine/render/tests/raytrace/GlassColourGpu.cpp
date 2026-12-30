@@ -166,7 +166,7 @@ namespace {
 TEST_CASE("drawn glass has the colour rays give it", "[render][gpu][raytrace][.]") {
 	Room room;
 	std::vector<glm::vec3> drawn;
-	for (const std::string kind : {"Drawn", "Ray Traced Quality", "Reference"}) {
+	for (const std::string kind : {"Drawn", "RayTracedQuality", "Reference"}) {
 		const bool truth = kind == "Reference";
 		if (!truth) room.Use(kind == "Drawn" ? Raster() : FullSize(kind.c_str()));
 		size_t at = 0;

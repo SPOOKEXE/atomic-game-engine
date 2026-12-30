@@ -233,7 +233,7 @@ namespace {
 		return slip;
 	}
 
-	constexpr std::array PRESETS{"Ray Traced Quality", "Path Traced"};
+	constexpr std::array PRESETS{"RayTracedQuality", "PathTraced"};
 }
 
 TEST_CASE(
@@ -452,7 +452,7 @@ TEST_CASE(
 		stage.Rows.pop_back();
 
 		AddGlass(stage, {0, 1.2f, -1}, AHEAD, {2, 1.6f, 0.02f}, {1, 1, 1}, 1.0f).IndexOfRefraction = 1.0f;
-		stage.Use(FullSize("Path Traced"));
+		stage.Use(FullSize("PathTraced"));
 		const auto follows = [&](const std::string &name) {
 			// The same slot, so that what it had gathered before the change has to go.
 			for (int frame = 0; frame < 30; ++frame)

@@ -478,18 +478,18 @@ namespace engine::graph {
 	// The frames the engine ships for a world to select by name, sorted by text. Each
 	// belongs to a way of looking at a world, which the camera's `Projection` decides:
 	//
-	// - `Default PBR`, a world in 3D. The whole frame.
-	// - `Default Orthographic`, the same without cloud volumes, depth of field and shafts
+	// - `DefaultPBR`, a world in 3D. The whole frame.
+	// - `DefaultOrthographic`, the same without cloud volumes, depth of field and shafts
 	//   of light, which follow rays out from one eye.
-	// - `Default Pseudo 3D`, that with the camera on whole pixels, for isometric and
+	// - `DefaultPseudo3D`, that with the camera on whole pixels, for isometric and
 	//   oblique worlds.
-	// - `Default 2D`, lit surfaces, a sky, blended surfaces, bloom and nothing else, with
+	// - `Default2D`, lit surfaces, a sky, blended surfaces, bloom and nothing else, with
 	//   the camera on whole pixels. `sort` on its `visibility` node set to `y` puts what
 	//   stands lower on the screen in front.
-	// - `Raster Upscaled`, a world in 3D drawn small and brought up to size.
-	// - `Ray Traced Performance` and `Ray Traced Quality`, that with rays for its shadows,
+	// - `RasterUpscaled`, a world in 3D drawn small and brought up to size.
+	// - `RayTracedPerformance` and `RayTracedQuality`, that with rays for its shadows,
 	//   bounced light and reflections.
-	// - `Path Traced`, that with paths for all of its light.
+	// - `PathTraced`, that with paths for all of its light.
 	//
 	// Any of them draws any camera.
 	//
@@ -506,6 +506,10 @@ namespace engine::graph {
 	// The frame a name means: the set's own, or the built-in one the set does not
 	// replace. Null for neither, and for a subgraph.
 	const PipelineDocument *FindFrame(const PipelineSet &set, core::Name name);
+
+	// Adds the frames of a game's set to `Enum.RenderingProfile`, so that a script can name
+	// them. Whoever loads a set or adds a frame to one calls it.
+	void OfferFrames(const PipelineSet &set);
 
 	// A document with every composite replaced by the nodes it stands for.
 	//

@@ -129,7 +129,7 @@ TEST_CASE("particles beyond a doorway or a mouth show through it", "[render][wor
 
 	// Rays go by particles, so over what they see through a doorway these are drawn.
 	const size_t drawn = green(scene::WormholeShape::Box, 4.0f, false, "doorway open");
-	for (const char *frame : {"Ray Traced Quality", "Path Traced"}) {
+	for (const char *frame : {"RayTracedQuality", "PathTraced"}) {
 		INFO(frame);
 		stage.Use(test::Preset(frame, "set \"scale\" \"1\" \"upscale\"\n"));
 		const size_t traced = green(scene::WormholeShape::Box, 4.0f, false, std::string("open ") + frame);

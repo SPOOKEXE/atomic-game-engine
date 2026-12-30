@@ -456,8 +456,8 @@ TEST_CASE("document admission schedules after restoring builtin metadata", "[ren
 
 TEST_CASE("the default PBR graph compiles into the graph backend", "[render][graph]") {
 	Renderer renderer;
-	CHECK(renderer.SetPipeline(Name("Default PBR#1"), DefaultGraph()));
-	CHECK(renderer.Pipelines() == std::vector<Name>{Name("Default PBR#1")});
+	CHECK(renderer.SetPipeline(Name("DefaultPBR#1"), DefaultGraph()));
+	CHECK(renderer.Pipelines() == std::vector<Name>{Name("DefaultPBR#1")});
 }
 
 TEST_CASE("default and named PBR installs have the same execution plan", "[render][graph]") {
@@ -1145,9 +1145,9 @@ TEST_CASE("built-in capability fallbacks compile into the graph backend", "[rend
 			 std::pair{Name("Eye#1"), engine::graph::DefaultEyeDocument()},
 			 std::pair{Name("Tier B#1"), engine::graph::DefaultPbrTierBDocument()},
 			 std::pair{Name("Tier C#1"), engine::graph::DefaultForwardTierCDocument()},
-			 std::pair{Name("2D#1"), *engine::graph::BuiltinFrame(Name("Default 2D"))},
-			 std::pair{Name("Orthographic#1"), *engine::graph::BuiltinFrame(Name("Default Orthographic"))},
-			 std::pair{Name("Pseudo 3D#1"), *engine::graph::BuiltinFrame(Name("Default Pseudo 3D"))},
+			 std::pair{Name("2D#1"), *engine::graph::BuiltinFrame(Name("Default2D"))},
+			 std::pair{Name("Orthographic#1"), *engine::graph::BuiltinFrame(Name("DefaultOrthographic"))},
+			 std::pair{Name("Pseudo 3D#1"), *engine::graph::BuiltinFrame(Name("DefaultPseudo3D"))},
 		 }) {
 		RenderGraph graph;
 		Name offender;

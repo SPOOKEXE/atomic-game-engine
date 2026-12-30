@@ -7,10 +7,10 @@ Guides: [VIEW_MODES.md](../../../docs/engine/VIEW_MODES.md),
 
 | Mode | `Camera.Projection` | Built-in frame |
 |---|---|---|
-| 3D | `Perspective` (`FieldOfView`, vertical degrees) | `Default PBR` |
-| Orthographic, isometric | `Orthographic` (`OrthographicSize`, metres of picture height) | `Default Orthographic` |
-| Pseudo 3D | `Oblique` (`ObliqueAngle`, `ObliqueDepth`, `ObliqueDistance`) | `Default Pseudo 3D` |
-| 2D | `Orthographic` | `Default 2D` (no shadows, AO, reflections, portals, weather) |
+| 3D | `Perspective` (`FieldOfView`, vertical degrees) | `DefaultPBR` |
+| Orthographic, isometric | `Orthographic` (`OrthographicSize`, metres of picture height) | `DefaultOrthographic` |
+| Pseudo 3D | `Oblique` (`ObliqueAngle`, `ObliqueDepth`, `ObliqueDistance`) | `DefaultPseudo3D` |
+| 2D | `Orthographic` | `Default2D` (no shadows, AO, reflections, portals, weather) |
 
 - Any projection draws in any frame. The frame belongs to the world, the lens to the camera.
 - Zoom a parallel camera with `OrthographicSize`, not by moving it. Keep it far enough back:
@@ -27,7 +27,7 @@ A `RenderCamera` draws the world into a texture. `camera.ContentId` goes on
 
 | Property | Meaning |
 |---|---|
-| `AutoRender`, `FPS` | Default on at 30. `FPS = 0` draws each frame. Skipped while nothing in the world changes; a pass or surface that reads `Time`, particles or a walking player keep it drawing. |
+| `AutoRender`, `FPS` | Default on at 30. `FPS = 0` draws each frame. Skipped while nothing it shows changes: a player who walks out of its sight, shadow included, does not wake it. A pass that reads `Time`, or adding and removing parts anywhere, does. |
 | `Render()` | One picture, when `AutoRender` is off. A server call reaches every client. |
 | `ImageWidth`, `ImageHeight` | 0 means window size, inside `MaxImageWidth`, `MaxImageHeight`. |
 | `TransparentBackground` | No sky behind. |

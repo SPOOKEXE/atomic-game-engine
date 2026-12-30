@@ -82,7 +82,7 @@ Lighting.MicroShadows = SHADE.Micro
 Lighting.ShadowDistance = SHADE.Reach
 -- Leaves are finer than pixels and one level of a tree gives way to the next pixel by pixel: a picture that is built up
 -- over some frames shows neither.
-local SMOOTH, PLAIN = "Raster Upscaled", "Default PBR"
+local SMOOTH, PLAIN = Enum.RenderingProfile.RasterUpscaled, Enum.RenderingProfile.DefaultPBR
 Lighting.RenderingProfile = SMOOTH
 
 -- Only the world's own script may change its light, so the keys of a player come here.

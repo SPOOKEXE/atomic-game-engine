@@ -1263,6 +1263,9 @@ end
 declare extern type Enum_RenderPriority extends EnumItem with
 end
 
+declare extern type Enum_RenderingProfile extends EnumItem with
+end
+
 declare extern type Enum_ResamplerMode extends EnumItem with
 end
 
@@ -2129,6 +2132,17 @@ declare Enum: {
 		Camera: Enum_RenderPriority,
 		Character: Enum_RenderPriority,
 		Last: Enum_RenderPriority,
+	},
+	RenderingProfile: {
+		WorldSetting: Enum_RenderingProfile,
+		Default2D: Enum_RenderingProfile,
+		DefaultOrthographic: Enum_RenderingProfile,
+		DefaultPBR: Enum_RenderingProfile,
+		DefaultPseudo3D: Enum_RenderingProfile,
+		PathTraced: Enum_RenderingProfile,
+		RasterUpscaled: Enum_RenderingProfile,
+		RayTracedPerformance: Enum_RenderingProfile,
+		RayTracedQuality: Enum_RenderingProfile,
 	},
 	ResamplerMode: {
 		Default: Enum_ResamplerMode,
@@ -6334,8 +6348,7 @@ declare extern type Lighting extends Service with
 	RaytraceUpscaler: Enum_RaytraceUpscaler
 	RenderFeatureDisableMask: number
 	RenderFeatureEnableMask: number
-	read RenderingProfile: string
-	write RenderingProfile: string?
+	RenderingProfile: Enum_RenderingProfile
 	ScreenSpaceReflections: Enum_ScreenSpaceReflectionsQuality
 	ShadowDistance: number
 	SunColor: Color3

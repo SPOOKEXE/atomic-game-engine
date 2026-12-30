@@ -126,7 +126,7 @@ TEST_CASE("the haze over a post is one line, however the post is drawn", "[rende
 		}
 	}
 	SECTION("traced light") {
-		stage.Use(Preset("Path Traced", "set \"scale\" \"1\" \"upscale\"\n"));
+		stage.Use(Preset("PathTraced", "set \"scale\" \"1\" \"upscale\"\n"));
 		for (const float metres : DISTANCES) {
 			stage.Rows.clear();
 			stage.Post(0, -metres, metres);

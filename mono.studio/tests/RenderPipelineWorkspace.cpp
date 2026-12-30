@@ -23,7 +23,7 @@ using studio::RenderPipelineBoundaryPort;
 using studio::RenderPipelineWorkspace;
 
 namespace {
-	const Name FRAME("Default PBR");
+	const Name FRAME("DefaultPBR");
 	const Name POST("engine.image");
 
 	// Stands in for the renderer: a frame has to build, a subgraph to expand.
@@ -157,7 +157,7 @@ TEST_CASE("a refused edit stays on the canvas and out of the set", "[studio][pip
 	REQUIRE(panel.Work.Enter("post"));
 	panel.Set("god-rays", "precision", ang::Value("float16"));
 	CHECK(panel.Work.Save(panel.Profiles, renderer) == RenderPipelineWorkspace::SaveResult::Refused);
-	CHECK(panel.Work.Status == "\"Default PBR\": this device cannot draw that");
+	CHECK(panel.Work.Status == "\"DefaultPBR\": this device cannot draw that");
 	CHECK(panel.Work.Refused());
 	CHECK(panel.Profiles.Revision() == before);
 

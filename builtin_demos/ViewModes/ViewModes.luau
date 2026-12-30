@@ -14,7 +14,7 @@
 -- on whole pixels and sorts what is see-through, name it:
 --
 --     client --script ViewModes.luau
---     client --script ViewModes.luau --render-pipeline "Default 2D"
+--     client --script ViewModes.luau --render-pipeline Default2D
 
 local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")

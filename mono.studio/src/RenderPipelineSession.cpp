@@ -3,6 +3,7 @@
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/graph/SubgraphAssets.hpp>
 #include <engine/render/pipeline/PipelineAdmission.hpp>
+#include <engine/world/RenderingProfile.hpp>
 
 #include <studio/Editor.hpp>
 #include <studio/RenderPipelineGraph.hpp>
@@ -62,7 +63,10 @@ namespace studio {
 		}
 
 		if (RenderingProfiles.Count() == 0) {
-			RenderingProfiles.Set(engine::core::Name("Default PBR"), engine::graph::DefaultPbrDocument());
+			RenderingProfiles.Set(
+				engine::world::FrameName(engine::world::RenderingProfile::DefaultPBR),
+				engine::graph::DefaultPbrDocument()
+			);
 		}
 		engine::core::Name selected = wanted;
 		if (!selected.IsValid()) {
@@ -71,8 +75,11 @@ namespace studio {
 		if (RenderingProfiles.Find(selected) == nullptr &&
 			engine::graph::BuiltinDocument(selected) == nullptr) {
 			const std::vector<engine::core::Name> frames = engine::graph::FrameNames(RenderingProfiles);
-			selected = RenderingProfiles.Find(engine::core::Name("Default PBR")) != nullptr || frames.empty()
-						   ? engine::core::Name("Default PBR")
+			selected = RenderingProfiles.Find(
+						   engine::world::FrameName(engine::world::RenderingProfile::DefaultPBR)
+					   ) != nullptr ||
+							   frames.empty()
+						   ? engine::world::FrameName(engine::world::RenderingProfile::DefaultPBR)
 						   : frames.front();
 		}
 		RenderPipelineWorld = world;
@@ -167,6 +174,7 @@ namespace studio {
 				return false;
 			}
 			RenderingProfiles.Set(profile, std::move(document));
+			engine::graph::OfferFrames(RenderingProfiles);
 		}
 		PipelineSelected.clear();
 		MarkModified();

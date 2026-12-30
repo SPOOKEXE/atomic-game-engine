@@ -372,7 +372,7 @@ TEST_CASE("a world selects a rendering profile by stable name", "[world]") {
 	Universe universe;
 	const WorldId id = universe.Create(Named("world.lit"));
 
-	CHECK(universe.SettingsOf(id).RenderingProfile == Name("Default PBR"));
+	CHECK(universe.SettingsOf(id).RenderingProfile == Name("DefaultPBR"));
 	CHECK(universe.SetRenderingProfile(id, Name("Cinematic")) == WorldStatus::Ok);
 	CHECK(universe.SettingsOf(id).RenderingProfile == Name("Cinematic"));
 	CHECK(universe.SetRenderingProfile(WorldId{999}, Name("Missing")) == WorldStatus::NoSuchWorld);

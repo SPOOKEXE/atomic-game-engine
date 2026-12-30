@@ -3247,7 +3247,7 @@
 					"default": "0"
 				},
 				"RenderingProfile": {
-					"description": "Frame this world is drawn with, such as Ray Traced Quality; empty uses the world's setting. The ray tracing settings go before it. A LocalScript sets it for its own player, and that goes first."
+					"description": "Frame this world is drawn with, such as RayTracedQuality; WorldSetting uses the world's own. The ray tracing settings go before it. A LocalScript sets it for its own player, and that goes first."
 				},
 				"ScreenSpaceReflections": {
 					"description": "Screen-space reflection quality: Off, Half or Full.",

@@ -39,7 +39,7 @@ namespace {
 	const core::Color3 WHITE{0.8f, 0.8f, 0.8f};
 
 	std::string Traced(const char *name, bool caches) {
-		const std::string node = std::string_view(name) == "Path Traced" ? "path-trace" : "ray-trace";
+		const std::string node = std::string_view(name) == "PathTraced" ? "path-trace" : "ray-trace";
 		return Preset(
 			name, "set \"light-cache\" \"" + std::string(caches ? "on" : "off") + "\" \"" + node + "\"\n"
 		);
@@ -130,7 +130,7 @@ TEST_CASE("light kept by place does not get through a thin wall", "[render][gpu]
 	stage.View.CameraFrame.Position = {-2.5f, 0, 2};
 	const HdrImage dark = TracedTruth(stage, 256, 6);
 	REQUIRE(MeanLight(dark) < 1e-6f);
-	for (const char *name : {"Ray Traced Performance", "Ray Traced Quality", "Path Traced"}) {
+	for (const char *name : {"RayTracedPerformance", "RayTracedQuality", "PathTraced"}) {
 		// Without the cache and with it.
 		float yard[2]{}, most[2]{}, last[2]{};
 		for (const bool caches : {false, true}) {
@@ -169,7 +169,7 @@ TEST_CASE("a camera that turns round finds the light there", "[render][gpu][rayt
 	stage.View.CameraFrame.Position = {0, 0, -0.5f};
 	const HdrImage truth = TracedTruth(stage, 2048, 16);
 	truth.Save("turned-reference");
-	for (const char *name : {"Ray Traced Quality", "Path Traced"}) {
+	for (const char *name : {"RayTracedQuality", "PathTraced"}) {
 		float errors[2]{};
 		for (const bool caches : {false, true}) {
 			stage.Use(Traced(name, caches));
@@ -201,7 +201,7 @@ TEST_CASE("light kept by place follows a lamp that moves", "[render][gpu][raytra
 	lampAt(TO);
 	const HdrImage truth = TracedTruth(stage, 2048, 16);
 	truth.Save("lamp-moved-reference");
-	for (const char *name : {"Ray Traced Quality", "Path Traced"}) {
+	for (const char *name : {"RayTracedQuality", "PathTraced"}) {
 		// As it arrives, and half a second later.
 		float moving[2]{}, later[2]{};
 		for (const bool caches : {false, true}) {
@@ -243,7 +243,7 @@ TEST_CASE("light kept by place stays known while a lamp moves", "[render][gpu][r
 	lamp.EmissiveTint = {1.0f, 0.9f, 0.7f};
 	lamp.EmissiveStrength = 20.0f;
 	stage.View.CameraFrame.Position = {0, 0, -1};
-	stage.Use(Traced("Path Traced", true));
+	stage.Use(Traced("PathTraced", true));
 	const auto known = [&](bool moves) {
 		for (int frame = 0; frame < 96; ++frame) {
 			if (moves) stage.Rows.back().Frame.Position.X = frame % 2 == 0 ? 0.002f : 0.0f;
@@ -273,7 +273,7 @@ TEST_CASE("light kept by place stays within its table", "[render][gpu][raytrace]
 			{12, 16},
 			WHITE
 		);
-	stage.Use(Traced("Ray Traced Quality", true));
+	stage.Use(Traced("RayTracedQuality", true));
 	uint32_t most = 0;
 	for (int frame = 0; frame < 600; ++frame) {
 		stage.View.CameraFrame.Position.Z -= 1.0f;
@@ -290,7 +290,7 @@ TEST_CASE("light kept by place stays within its table", "[render][gpu][raytrace]
 	CHECK(most < RAY_CACHE_CELLS * 3 / 4);
 	CHECK(rested < most);
 
-	stage.Use(Traced("Ray Traced Quality", false));
+	stage.Use(Traced("RayTracedQuality", false));
 	stage.Draw();
 	CHECK(CacheOf(stage).Bytes < 1024);
 }

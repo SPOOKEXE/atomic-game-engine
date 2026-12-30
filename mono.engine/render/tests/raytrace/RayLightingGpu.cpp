@@ -213,7 +213,7 @@ TEST_CASE("the traced frames come close to the reference and stay still", "[rend
 	const HdrImage plain = stage.Capture("image-export");
 	plain.Save("room-raster");
 	const float raster = DisplayError(plain, truth);
-	const std::array names{"Ray Traced Performance", "Ray Traced Quality", "Path Traced"};
+	const std::array names{"RayTracedPerformance", "RayTracedQuality", "PathTraced"};
 	std::array<float, 3> errors{};
 	for (size_t index = 0; index < names.size(); ++index) {
 		stage.Use(Preset(names[index]));
@@ -255,7 +255,7 @@ TEST_CASE("the traced frames come close to the reference and stay still", "[rend
 TEST_CASE("the traced light follows a moving camera and a moving block", "[render][gpu][raytrace][.]") {
 	Stage stage(WIDTH, HEIGHT);
 	Furnish(stage);
-	for (const char *name : {"Ray Traced Quality", "Path Traced"}) {
+	for (const char *name : {"RayTracedQuality", "PathTraced"}) {
 		stage.View.CameraFrame.Position.X = -0.8f;
 		stage.Use(Preset(name));
 		for (int frame = 0; frame < 40; ++frame)
@@ -310,10 +310,10 @@ TEST_CASE("the traced frames are right for a camera with parallel rays", "[rende
 		Shot{
 			scene::CameraProjection::Orthographic,
 			9.0f,
-			{"Ray Traced Performance", "Ray Traced Quality", "Path Traced"}
+			{"RayTracedPerformance", "RayTracedQuality", "PathTraced"}
 		},
-		Shot{scene::CameraProjection::Oblique, 9.0f, {"Ray Traced Quality", "Path Traced"}},
-		Shot{scene::CameraProjection::Orthographic, 160.0f, {"Ray Traced Performance"}},
+		Shot{scene::CameraProjection::Oblique, 9.0f, {"RayTracedQuality", "PathTraced"}},
+		Shot{scene::CameraProjection::Orthographic, 160.0f, {"RayTracedPerformance"}},
 	};
 	const std::vector<scene::DrawInstance> rows = stage.Rows;
 	const core::Vector3 middle{0.0f, -0.1f, -6.0f};
@@ -400,7 +400,7 @@ TEST_CASE("the traced frames are right for a camera with parallel rays", "[rende
 TEST_CASE("glass coming into view leaves the light around it settled", "[render][gpu][raytrace][.]") {
 	Stage stage(WIDTH, HEIGHT);
 	Furnish(stage);
-	stage.Use(FullSize("Ray Traced Quality"));
+	stage.Use(FullSize("RayTracedQuality"));
 	++stage.View.Slot;
 	for (int frame = 0; frame < 64; ++frame)
 		stage.Draw();
@@ -454,7 +454,7 @@ TEST_CASE("light bends through a pane as far as glass bends it", "[render][gpu][
 			}
 		return 1e3f;
 	};
-	for (const char *name : {"Ray Traced Quality", "Path Traced"}) {
+	for (const char *name : {"RayTracedQuality", "PathTraced"}) {
 		stage.Use(FullSize(name));
 		++stage.View.Slot;
 		for (int frame = 0; frame < 48; ++frame)
@@ -540,7 +540,7 @@ TEST_CASE(
 			CHECK(std::abs(light[channel] - left[channel]) < 0.12f * left[channel]);
 	};
 	check(TracedTruth(stage, 256, 6), "reference");
-	for (const char *name : {"Ray Traced Quality", "Path Traced"}) {
+	for (const char *name : {"RayTracedQuality", "PathTraced"}) {
 		stage.Use(FullSize(name));
 		++stage.View.Slot;
 		for (int frame = 0; frame < 48; ++frame)
@@ -576,16 +576,16 @@ TEST_CASE("traced glass comes close to the reference", "[render][gpu][raytrace][
 		return image;
 	};
 	const float raster = DisplayError(
-		settled(FullSize("Ray Traced Quality", "set \"refraction\" \"off\" \"ray-trace\"\n"), "glass-off"),
+		settled(FullSize("RayTracedQuality", "set \"refraction\" \"off\" \"ray-trace\"\n"), "glass-off"),
 		truth,
 		within
 	);
 	// How far one frame may be from the next. What is left are the edges seen in the block, a
 	// pixel wide, as the upscaler moves the camera within a pixel.
 	for (const auto &[name, node, size, boils] :
-		 {std::tuple{"Ray Traced Quality", "ray-trace", "full", 0.03f},
-		  {"Ray Traced Quality", "ray-trace", "half", 0.05f},
-		  {"Path Traced", "path-trace", "full", 0.03f}}) {
+		 {std::tuple{"RayTracedQuality", "ray-trace", "full", 0.03f},
+		  {"RayTracedQuality", "ray-trace", "half", 0.05f},
+		  {"PathTraced", "path-trace", "full", 0.03f}}) {
 		const std::string document =
 			FullSize(name, "set \"refraction\" \"" + std::string(size) + "\" \"" + node + "\"\n");
 		const HdrImage image = settled(document, (std::string("glass-") + name + "-" + size).c_str());
@@ -621,7 +621,7 @@ TEST_CASE(
 	const auto within = [](uint32_t x, uint32_t y) {
 		return std::abs(int(x) - int(WIDTH / 2)) < 24 && std::abs(int(y) - int(HEIGHT / 2)) < 24;
 	};
-	for (const auto &[name, most] : {std::pair{"Ray Traced Quality", 0.05f}, {"Path Traced", 0.05f}}) {
+	for (const auto &[name, most] : {std::pair{"RayTracedQuality", 0.05f}, {"PathTraced", 0.05f}}) {
 		stage.Use(FullSize(name));
 		++stage.View.Slot;
 		for (int frame = 0; frame < 40; ++frame) {
@@ -672,9 +672,9 @@ TEST_CASE("a mirror shows neon and a turning glass without flicker", "[render][g
 	};
 	const auto mirrored = [](uint32_t, uint32_t y) { return y > 110; };
 	for (const auto &[name, node, size] :
-		 {std::tuple{"Ray Traced Quality", "ray-trace", "full"},
-		  {"Ray Traced Quality", "ray-trace", "half"},
-		  {"Path Traced", "path-trace", "full"}}) {
+		 {std::tuple{"RayTracedQuality", "ray-trace", "full"},
+		  {"RayTracedQuality", "ray-trace", "half"},
+		  {"PathTraced", "path-trace", "full"}}) {
 		const char *const effect = std::string_view(node) == "path-trace" ? "indirect" : "reflections";
 		// With no upscaler each frame has the same edges, and what differs is noise or a trail.
 		stage.Use(Preset(
@@ -789,7 +789,7 @@ TEST_CASE("a mirror ball keeps the shadows it shows as the camera moves", "[rend
 	truth.Save("ball-reference");
 	const float truly = shade(truth, shows);
 	REQUIRE(truly < 0.5f);
-	for (const char *name : {"Ray Traced Quality", "Path Traced"}) {
+	for (const char *name : {"RayTracedQuality", "PathTraced"}) {
 		// Without an upscaler, whose own history would hide what this one does.
 		stage.Use(FullSize(name, "set \"method\" \"none\" \"upscale\"\n"));
 		stage.View.CameraFrame.Position.X = ends;
@@ -838,7 +838,7 @@ TEST_CASE("each traced effect can be switched off by itself", "[render][gpu][ray
 		return stage.Capture("image-export");
 	};
 	const HdrImage raster = settled(FullSize(
-		"Ray Traced Quality",
+		"RayTracedQuality",
 		"set \"shadows\" \"off\" \"ray-trace\"\nset \"indirect\" \"off\" \"ray-trace\"\n"
 		"set \"reflections\" \"off\" \"ray-trace\"\n"
 	));
@@ -846,8 +846,7 @@ TEST_CASE("each traced effect can be switched off by itself", "[render][gpu][ray
 	const uint32_t x = uint32_t((0.5f - 1.6f / 8.95f / (2 * 1.5f)) * WIDTH), y = HEIGHT / 2;
 	CHECK(raster.At(x, y).b < 0.3f);
 	const HdrImage reflected = settled(FullSize(
-		"Ray Traced Quality",
-		"set \"shadows\" \"off\" \"ray-trace\"\nset \"indirect\" \"off\" \"ray-trace\"\n"
+		"RayTracedQuality", "set \"shadows\" \"off\" \"ray-trace\"\nset \"indirect\" \"off\" \"ray-trace\"\n"
 	));
 	reflected.Save("reflections-only");
 	CHECK(reflected.At(x, y).b > 0.7f);
@@ -855,12 +854,12 @@ TEST_CASE("each traced effect can be switched off by itself", "[render][gpu][ray
 
 	// The ceiling panel lights the room only through a bounce.
 	const HdrImage bounced = settled(FullSize(
-		"Ray Traced Quality",
+		"RayTracedQuality",
 		"set \"shadows\" \"off\" \"ray-trace\"\nset \"reflections\" \"off\" \"ray-trace\"\n"
 	));
 	bounced.Save("bounce-only");
 	const HdrImage shut = settled(FullSize(
-		"Ray Traced Quality",
+		"RayTracedQuality",
 		"set \"shadows\" \"off\" \"ray-trace\"\nset \"reflections\" \"off\" \"ray-trace\"\n"
 		"set \"indirect-kind\" \"occlusion\" \"ray-trace\"\n"
 	));
@@ -898,7 +897,7 @@ TEST_CASE("a shader value that never rests is not averaged for every frame", "[r
 	stage.Rows[wall].Shader = AddLevelShader(stage);
 	stage.Rows[wall].MaterialParameters[0] = 0.1f;
 	stage.Rows[wall].MaterialParameterMask = 1;
-	stage.Use(FullSize("Ray Traced Performance"));
+	stage.Use(FullSize("RayTracedPerformance"));
 	const RayScene &scene = Arrived(stage);
 	REQUIRE(scene.Complete());
 	CHECK(scene.Done.Asked >= 1);
@@ -940,7 +939,7 @@ TEST_CASE("a world's own effect draws over traced light", "[render][gpu][raytrac
 	INFO(compiled.Error);
 	REQUIRE_FALSE(compiled.Failed);
 	REQUIRE(stage.Fixture.Render.AddPassShader(core::Name("traced.stripe"), compiled.SpirV, {}, {}));
-	for (const char *name : {"Ray Traced Quality", "Path Traced"}) {
+	for (const char *name : {"RayTracedQuality", "PathTraced"}) {
 		INFO(name);
 		stage.Use(FullSize(name));
 		++stage.View.Slot;
@@ -975,7 +974,7 @@ TEST_CASE("a world's own effect draws over traced light", "[render][gpu][raytrac
 TEST_CASE("traced histories belong to one view each and do not outlive a cut", "[render][gpu][raytrace][.]") {
 	Stage stage(WIDTH, HEIGHT);
 	Furnish(stage);
-	stage.Use(Preset("Path Traced"));
+	stage.Use(Preset("PathTraced"));
 	const auto look = [&](size_t slot, float x) {
 		stage.View.Slot = slot;
 		stage.View.CameraFrame.Position.X = x;
@@ -1069,7 +1068,7 @@ TEST_CASE("a grove shades the ground as its plants do", "[render][gpu][raytrace]
 	CollectFoliage(store, fields);
 	stage.View.Foliage = fields;
 	stage.View.Slot = 3;
-	stage.Use(FullSize("Path Traced"));
+	stage.Use(FullSize("PathTraced"));
 	for (int frame = 0; frame < 60; ++frame)
 		stage.Draw();
 	const HdrImage image = stage.Capture("image-export");
@@ -1103,7 +1102,7 @@ TEST_CASE("a grove shades the ground as its plants do", "[render][gpu][raytrace]
 TEST_CASE(
 	"a grove past the sun's maps keeps its shade at the side of a wide picture", "[render][gpu][raytrace][.]"
 ) {
-	const std::string preset = GENERATE(std::string("Ray Traced Quality"), std::string("Path Traced"));
+	const std::string preset = GENERATE(std::string("RayTracedQuality"), std::string("PathTraced"));
 	// A strip, as wide as a real picture and only as high as the grove.
 	constexpr uint32_t WIDE = 960, LOW = 72;
 	constexpr float AWAY = FOLIAGE_SHADOW_REACH + 40.0f, HEIGHT_OF_EYE = 200.0f;
@@ -1211,7 +1210,7 @@ TEST_CASE(
 	truth.Save("wide-reference");
 
 	stage.View.Slot = 3;
-	stage.Use(FullSize("Ray Traced Quality"));
+	stage.Use(FullSize("RayTracedQuality"));
 	const RayScene &scene = Arrived(stage);
 	const size_t whole = scene.Geometry.TriangleCount();
 	{
@@ -1245,7 +1244,7 @@ TEST_CASE(
 
 	const size_t most = whole / 2;
 	stage.Use(FullSize(
-		"Ray Traced Quality", "set \"most-triangles\" \"" + std::to_string(most) + "\" \"ray-trace\"\n"
+		"RayTracedQuality", "set \"most-triangles\" \"" + std::to_string(most) + "\" \"ray-trace\"\n"
 	));
 	for (int frame = 0; frame < 400 && scene.Geometry.TriangleCount() > most; ++frame)
 		stage.Draw();
@@ -1289,7 +1288,7 @@ TEST_CASE("a change to a traced scene costs what it touched", "[render][gpu][ray
 		stage.Add({float(far) * 50.0f - 175.0f, 0, -400}, AHEAD, {40, 40}, {1, 1, 1}).Texture = coat;
 	const size_t panel = 5, block = 6;
 	REQUIRE(stage.Rows[panel].EmissiveStrength > 0.0f);
-	stage.Use(FullSize("Ray Traced Performance"));
+	stage.Use(FullSize("RayTracedPerformance"));
 	const RayScene &scene = Arrived(stage);
 	REQUIRE(scene.Complete());
 	for (int frame = 0; frame < 8; ++frame)
@@ -1426,7 +1425,7 @@ TEST_CASE("a crowd leaves the still part of a traced world its triangles", "[ren
 	stage.View.JointFrames = joints;
 	const size_t budget = 60'000;
 	stage.Use(FullSize(
-		"Ray Traced Performance", "set \"most-triangles\" \"" + std::to_string(budget) + "\" \"ray-trace\"\n"
+		"RayTracedPerformance", "set \"most-triangles\" \"" + std::to_string(budget) + "\" \"ray-trace\"\n"
 	));
 	const RayScene &scene = Arrived(stage);
 	const size_t still = scene.Geometry.TriangleCount();
@@ -1470,23 +1469,23 @@ TEST_CASE("a traced view keeps no more images than its frame needs", "[render][g
 	};
 	// Bytes a pixel of the scene, as RENDERING_PRESETS.md has them.
 	const auto each = [&](const char *name) { return double(kept(name)) / (256.0 * 256.0); };
-	const double quality = each("Ray Traced Quality"), performance = each("Ray Traced Performance"),
-				 paths = each("Path Traced");
+	const double quality = each("RayTracedQuality"), performance = each("RayTracedPerformance"),
+				 paths = each("PathTraced");
 	INFO("bytes a pixel: quality " << quality << ", performance " << performance << ", paths " << paths);
 	CHECK(std::abs(quality - 118.0) < 0.5);
 	CHECK(std::abs(performance - 66.5) < 0.5);
 	CHECK(std::abs(paths - 148.0) < 0.5);
-	CHECK(kept("Raster Upscaled") == 0);
-	CHECK(kept("Default PBR") == 0);
+	CHECK(kept("RasterUpscaled") == 0);
+	CHECK(kept("DefaultPBR") == 0);
 	// A sun that gives no light sends no rays, and nothing is kept of its shadow.
 	const core::Color3 sun = stage.View.Lighting.Direct;
 	stage.View.Lighting.Direct = {0, 0, 0};
-	const double night = each("Ray Traced Quality");
+	const double night = each("RayTracedQuality");
 	stage.View.Lighting.Direct = sun;
 	INFO("at night " << night);
 	CHECK(std::abs(quality - night - 28.0) < 0.5);
 	AddGlass(stage, {0, 0, -3}, AHEAD, {1, 1, 1}, {1, 1, 1}, 1);
-	const double glass = each("Ray Traced Quality") - quality;
+	const double glass = each("RayTracedQuality") - quality;
 	INFO("glass adds " << glass);
 	CHECK(std::abs(glass - 64.0) < 0.5);
 }
@@ -1511,10 +1510,10 @@ TEST_CASE("a still view follows light that changes", "[render][gpu][raytrace][.]
 		};
 		change(true);
 		const HdrImage truth = Settled(stage);
-		// Path Traced has the longest history, so it alone follows both.
+		// PathTraced has the longest history, so it alone follows both.
 		const std::vector<const char *> presets =
-			lamp ? std::vector{"Ray Traced Performance", "Ray Traced Quality", "Path Traced"}
-				 : std::vector{"Path Traced"};
+			lamp ? std::vector{"RayTracedPerformance", "RayTracedQuality", "PathTraced"}
+				 : std::vector{"PathTraced"};
 		for (const char *name : presets) {
 			stage.Use(Preset(name));
 			change(false);

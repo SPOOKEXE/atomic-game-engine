@@ -91,6 +91,7 @@
 #include <engine/vegetation/Streaming.hpp>
 #include <engine/water/WaterStep.hpp>
 #include <engine/weather/Clock.hpp>
+#include <engine/world/RenderingProfile.hpp>
 
 #include <SDL3/SDL.h>
 
@@ -5395,7 +5396,10 @@ namespace studio {
 		SavedChangesFor.clear();
 		Modified = false;
 		RenderingProfiles.Clear();
-		RenderingProfiles.Set(Name("Default PBR"), engine::graph::DefaultPbrDocument());
+		RenderingProfiles.Set(
+			engine::world::FrameName(engine::world::RenderingProfile::DefaultPBR),
+			engine::graph::DefaultPbrDocument()
+		);
 		PipelineSelected.clear();
 
 		const engine::world::UniverseSettings defaults;
@@ -5722,7 +5726,10 @@ namespace studio {
 		Content.SetUniverseAssets(info.Assets);
 		RebuildContentClients();
 		if (RenderingProfiles.Count() == 0) {
-			RenderingProfiles.Set(Name("Default PBR"), engine::graph::DefaultPbrDocument());
+			RenderingProfiles.Set(
+				engine::world::FrameName(engine::world::RenderingProfile::DefaultPBR),
+				engine::graph::DefaultPbrDocument()
+			);
 		}
 		PipelineSelected.clear();
 		UniverseNameDraft = std::string(GameName.Text());

@@ -61,7 +61,7 @@ function LightingPanel.Start(
 		end
 		if key == "Mode" and joined then
 			local mode = Settings.ModeOf(checked :: string)
-			Lighting.RenderingProfile = if mode and mode.Frame then mode.Frame else ""
+			Lighting.RenderingProfile = if mode and mode.Frame then mode.Frame else Settings.NO_FRAME
 			if mode and mode.Frame then
 				return
 			end
@@ -88,7 +88,7 @@ function LightingPanel.Start(
 		end
 		camera.RenderFeatureDisableMask = 0
 		if joined then
-			Lighting.RenderingProfile = ""
+			Lighting.RenderingProfile = Settings.NO_FRAME
 		end
 		for _, key in { "Brightness", "ClockTime" } do
 			local value = suite:GetAttribute(key)

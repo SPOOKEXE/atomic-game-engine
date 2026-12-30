@@ -216,7 +216,7 @@ TEST_CASE("rays meet the smooth ground", "[render][gpu][raytrace][rayground][.]"
 	stage.Follow();
 	const HdrImage truth = Settled(stage);
 	truth.Save("ground-reference");
-	for (const char *name : {"Ray Traced Performance", "Ray Traced Quality", "Path Traced"}) {
+	for (const char *name : {"RayTracedPerformance", "RayTracedQuality", "PathTraced"}) {
 		INFO(name);
 		stage.Use(Preset(name));
 		stage.Settle(60);
@@ -314,7 +314,7 @@ TEST_CASE("ground in a mirror shines as strongly as drawn ground", "[render][gpu
 	mirror.RoughnessMap = core::Name("stage.black");
 	mirror.MetalnessMap = core::Name("stage.white");
 	mirror.SpecularFactor = 1.0f;
-	stage.Use(Preset("Ray Traced Performance"));
+	stage.Use(Preset("RayTracedPerformance"));
 	stage.Look({0.0f, 12.0f, 8.0f}, {0.0f, 0.0f, -4.0f}, 0.7f);
 	// Only the factors change from one round to the next, which has to reach the rays too.
 	for (size_t index = 0; index < rounds.size(); ++index) {
@@ -388,7 +388,7 @@ TEST_CASE("no light gets through the smooth ground", "[render][gpu][raytrace][ra
 			const HdrImage truth = Settled(stage);
 			truth.Save(std::string("closed-") + what + "-reference");
 			const float bright = stage.Near(truth, lit).r;
-			for (const char *name : {"Ray Traced Performance", "Ray Traced Quality", "Path Traced"}) {
+			for (const char *name : {"RayTracedPerformance", "RayTracedQuality", "PathTraced"}) {
 				INFO(name);
 				stage.Use(Preset(name));
 				stage.Settle(90);
@@ -409,7 +409,7 @@ TEST_CASE("no light gets through the smooth ground", "[render][gpu][raytrace][ra
 		stage.View.Lighting.Direct = {0, 0, 0};
 		stage.Add({0.0f, 2.0f, -14.0f}, glm::quat(1, 0, 0, 0), {6.0f, 4.0f}, {0.8f, 0.8f, 0.8f});
 		stage.Look({0.0f, 3.0f, 0.0f}, {0.0f, 1.0f, -14.0f}, 0.8f);
-		stage.Use(Preset("Path Traced"));
+		stage.Use(Preset("PathTraced"));
 		const auto wall = [&](std::optional<float> height) {
 			stage.Lights.clear();
 			if (height) {
@@ -447,7 +447,7 @@ TEST_CASE("far hills do not shade themselves", "[render][gpu][raytrace][raygroun
 	stage.Follow();
 	const HdrImage truth = Settled(stage);
 	truth.Save("hills-reference");
-	for (const char *name : {"Ray Traced Performance", "Ray Traced Quality", "Path Traced"}) {
+	for (const char *name : {"RayTracedPerformance", "RayTracedQuality", "PathTraced"}) {
 		INFO(name);
 		stage.Use(Preset(name));
 		stage.Settle(90);
@@ -485,7 +485,7 @@ TEST_CASE(
 	stage.View.Lighting.Direct = {2.4f, 2.2f, 2.0f};
 	stage.View.Lighting.Direction = core::Vector3{-0.3f, -0.9f, 0.1f}.Unit();
 	stage.View.Lighting.OutdoorAmbient = {0.2f, 0.3f, 0.6f};
-	const std::array presets{"Ray Traced Performance", "Path Traced"};
+	const std::array presets{"RayTracedPerformance", "PathTraced"};
 	std::array<std::vector<glm::vec3>, 2> seen;
 	for (const float horizon : {2000.0f, 512.0f, 256.0f}) {
 		stage.Store.GetMutable<scene::SmoothTerrain>(scene::TerrainInstanceOf(stage.Store))->Horizon =
@@ -515,7 +515,7 @@ TEST_CASE(
 	stage.View.CameraFrame.Position = {0.0f, 3.0f, 0.0f};
 	stage.View.Lighting.Direct = {2.4f, 2.2f, 2.0f};
 	stage.View.Lighting.Direction = core::Vector3{-0.85f, -0.5f, 0.0f}.Unit();
-	stage.Use(Preset("Ray Traced Performance"));
+	stage.Use(Preset("RayTracedPerformance"));
 	stage.Settle(90);
 	// The first sets of the rays' ground go from coarse to fine, and an edit waits for the
 	// one being made. This is about ground that is all there: no set follows for longer
@@ -560,7 +560,7 @@ TEST_CASE("rays let go of a world without a wait", "[render][gpu][raytrace][rayg
 	Workers workers;
 	GroundStage stage(320, 200, StoppedHills);
 	RendererAccess::Impl &state = *RendererAccess::State(stage.Fixture.Render);
-	stage.Use(Preset("Ray Traced Performance"));
+	stage.Use(Preset("RayTracedPerformance"));
 	stage.Look({0.0f, 30.0f, 0.0f}, {40.0f, 10.0f, 60.0f}, 1.1f);
 	stage.Settle(5);
 	const auto sceneOf = [&] { return LightScene(state); };
@@ -589,7 +589,7 @@ TEST_CASE("rays let go of a world without a wait", "[render][gpu][raytrace][rayg
 		// The drawn ground is `ForgetTerrain`'s, and would wait here.
 		ForgetRays(state, stage.View.World, stage.View.WorldName);
 	} else {
-		stage.Use(Preset("Raster Upscaled"));
+		stage.Use(Preset("RasterUpscaled"));
 		for (int frame = 0; frame < 200; ++frame)
 			stage.Draw();
 		// Somebody may only be trying another preset.
@@ -614,7 +614,7 @@ TEST_CASE("rays let go of a world without a wait", "[render][gpu][raytrace][rayg
 	}
 	CHECK(state.Rays->Ends.Outstanding() == 0);
 	// And back.
-	stage.Use(Preset("Ray Traced Performance"));
+	stage.Use(Preset("RayTracedPerformance"));
 	stage.Settle(5);
 	REQUIRE(sceneOf() != nullptr);
 	for (frames = 0; sceneOf()->Working() && frames < 4000; ++frames) {

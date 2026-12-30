@@ -43,6 +43,7 @@
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 #include <engine/scene/vehicles/Vehicles.hpp>
+#include <engine/world/RenderingProfile.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1134,24 +1135,27 @@ namespace engine::scene {
 			return property;
 		}
 
-		// `Lighting.RenderingProfile`. Any name is kept: which frames exist is the
-		// drawing host's to know, and a server has none of them. A joined machine may pick
+		// `Lighting.RenderingProfile`, a member of a set that a game's own frames join when
+		// it loads. A joined machine may pick
 		// its own, as a graphics menu does, which leaves the server's row alone.
 		PropertyDescriptor RenderingProfileProperty() {
 			PropertyDescriptor property;
 			property.Name = core::Name("RenderingProfile");
-			property.Type = PropertyType::Name;
+			property.Type = PropertyType::Enum;
+			property.EnumName = world::RenderingProfileEnum();
 			property.Size = sizeof(core::Name);
 			property.Kind = PropertyKind::Computed;
 			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<RenderingProfileSettings>()});
 			property.Writes = property.Reads;
 			property.ReplicaLocalWrite = true;
 			property.Get = [](const Store &store, Entity instance, void *out) -> bool {
-				*static_cast<core::Name *>(out) = ProfileOn(store, instance);
+				*static_cast<core::Name *>(out) = world::MemberOfFrame(ProfileOn(store, instance));
 				return true;
 			};
 			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
-				const RenderingProfileSettings chosen{*static_cast<const core::Name *>(value)};
+				const RenderingProfileSettings chosen{
+					world::FrameOfMember(*static_cast<const core::Name *>(value))
+				};
 				if (store.AdoptOnly()) {
 					store.SetResource(LocalRenderingProfile{chosen.Profile});
 					return true;
@@ -1303,7 +1307,7 @@ namespace engine::scene {
 			 "Full traces every pixel; Half traces a quarter and upsamples by depth."},
 			{"ScreenSpaceReflections", "Screen-space reflection quality: Off, Half or Full."},
 			{"RenderingProfile",
-			 "Frame this world is drawn with, such as Ray Traced Quality; empty uses the world's setting. "
+			 "Frame this world is drawn with, such as RayTracedQuality; WorldSetting uses the world's own. "
 			 "The ray tracing settings go before it. A LocalScript sets it for its own player, and that goes "
 			 "first."},
 		};
@@ -1574,6 +1578,7 @@ namespace engine::scene {
 				LightingRenderFeatureMaskProperty<&RenderFeaturePolicy::Disable>("RenderFeatureDisableMask")
 			);
 			Classes::Computed(lighting, PostProcessShaderProperty());
+			world::RegisterRenderingProfiles();
 			Classes::Computed(lighting, RenderingProfileProperty());
 			ecs::EnumTable::Register("AmbientOcclusionQuality", AMBIENT_OCCLUSION_QUALITIES);
 			Classes::Computed(lighting, AmbientOcclusionQualityProperty());

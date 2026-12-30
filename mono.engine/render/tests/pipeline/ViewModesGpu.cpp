@@ -282,7 +282,7 @@ TEST_CASE("every projection draws what its rays meet, in every frame", "[render]
 		for (const auto projection :
 			 {CameraProjection::Perspective, CameraProjection::Orthographic, CameraProjection::Oblique})
 			for (const Name frame : graph::BuiltinFrames()) {
-				const bool flat = frame == Name("Default 2D");
+				const bool flat = frame == Name("Default2D");
 				INFO(
 					scene::Describe(projection) << " in " << frame.Text() << (mirror ? " with a mirror" : "")
 				);
@@ -400,7 +400,7 @@ TEST_CASE(
 	fixture.Initialise();
 	render::Renderer &renderer = fixture.Render;
 	graph::RegisterRenderNodeKinds();
-	const Name flat("Default 2D"), smooth("Default Orthographic"), above("above");
+	const Name flat("Default2D"), smooth("DefaultOrthographic"), above("above");
 	REQUIRE(renderer.SetPipelineDocument(flat, *graph::BuiltinFrame(flat)));
 	REQUIRE(renderer.SetPipelineDocument(smooth, *graph::BuiltinFrame(smooth)));
 	{
@@ -460,7 +460,7 @@ TEST_CASE("a polished floor reflects the screen through every projection", "[ren
 	fixture.Initialise();
 	render::Renderer &renderer = fixture.Render;
 	graph::RegisterRenderNodeKinds();
-	const Name frame("Default Orthographic");
+	const Name frame("DefaultOrthographic");
 	REQUIRE(renderer.SetPipelineDocument(frame, *graph::BuiltinFrame(frame)));
 	const Name polished = AddPolished(renderer);
 
@@ -526,7 +526,7 @@ TEST_CASE("a polished floor reflects what stands far behind it", "[render][gpu][
 	fixture.Initialise();
 	render::Renderer &renderer = fixture.Render;
 	graph::RegisterRenderNodeKinds();
-	const Name frame("Default Orthographic");
+	const Name frame("DefaultOrthographic");
 	REQUIRE(renderer.SetPipelineDocument(frame, *graph::BuiltinFrame(frame)));
 	const Name polished = AddPolished(renderer);
 	// A wall ten times as far as the floor before the eye, a lower one far behind it, and a block
@@ -611,7 +611,7 @@ TEST_CASE("fog and lines stand where every projection puts them", "[render][gpu]
 	fixture.Initialise();
 	render::Renderer &renderer = fixture.Render;
 	graph::RegisterRenderNodeKinds();
-	const Name frame("Default Orthographic");
+	const Name frame("DefaultOrthographic");
 	REQUIRE(renderer.SetPipelineDocument(frame, *graph::BuiltinFrame(frame)));
 	const Box cloud{{-1, 2.5f, 1}, {2.5f, 1.2f, 1.5f}, {}};
 	const Vector3 from{-5, 0.5f, 5}, to{5, 5, -6};

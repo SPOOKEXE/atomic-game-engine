@@ -21,6 +21,7 @@
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Postbox.hpp>
+#include <engine/world/RenderingProfile.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -236,7 +237,7 @@ TEST_CASE("a client script picks its own rendering profile", "[scripting][client
 	using namespace engine;
 	const auto language = GENERATE(script::Language::Luau, script::Language::JavaScript);
 	scene::RegisterSceneClasses();
-	const core::Name lit("Default PBR"), traced("Path Traced");
+	const core::Name lit("DefaultPBR"), traced("PathTraced");
 	ecs::Store authority("profile.authority"), replica("profile.replica");
 	scene::InstallServices(authority);
 	const ecs::ClassId lighting = ecs::Classes::Find(core::Name("Lighting"));
@@ -250,7 +251,7 @@ TEST_CASE("a client script picks its own rendering profile", "[scripting][client
 		REQUIRE(replica.Apply(reader, ecs::ApplyMode::Authoritative, ecs::ApplyClock::PreserveLocal));
 	};
 	replica.SetAdoptOnly(true);
-	say("Default PBR");
+	say("DefaultPBR");
 	CHECK(scene::RenderingProfileOf(replica) == lit);
 	const auto runtime = script::MakeRuntime(replica, language, {.Role = script::HostRole::OfClient()});
 	const auto run = [&](const char *luau, const char *js) {
@@ -258,21 +259,41 @@ TEST_CASE("a client script picks its own rendering profile", "[scripting][client
 		INFO(runtime->LastError());
 		CHECK(ran);
 	};
-	run("local l = game:GetService('Lighting') l.RenderingProfile = 'Path Traced' "
-		"assert(l.RenderingProfile == 'Path Traced')",
-		"const l = game.GetService('Lighting'); l.RenderingProfile = 'Path Traced'; "
-		"if (l.RenderingProfile !== 'Path Traced') throw new Error('kept');");
+	run("local l = game:GetService('Lighting') l.RenderingProfile = Enum.RenderingProfile.PathTraced "
+		"assert(l.RenderingProfile == Enum.RenderingProfile.PathTraced)",
+		"const l = game.GetService('Lighting'); l.RenderingProfile = Enum.RenderingProfile.PathTraced; "
+		"if (l.RenderingProfile.Name !== 'PathTraced') throw new Error('kept');");
+	CHECK(scene::RenderingProfileOf(replica) == traced);
+	// A frame nobody has is refused where it is written, and the choice stays.
+	(void)runtime->Run(
+		language == script::Language::Luau
+			? "pcall(function() game:GetService('Lighting').RenderingProfile = 'PathTracd' end)"
+			: "try { game.GetService('Lighting').RenderingProfile = 'PathTracd'; } catch (error) {}"
+	);
 	CHECK(scene::RenderingProfileOf(replica) == traced);
 	// The server's row is as it was, and what it says next does not take the choice away.
 	const auto *sent = replica.Get<scene::RenderingProfileSettings>(scene::ServiceOf(replica, lighting));
 	REQUIRE(sent != nullptr);
 	CHECK(sent->Profile == lit);
-	say("Raster Upscaled");
+	say("RasterUpscaled");
 	CHECK(scene::RenderingProfileOf(replica) == traced);
 	// Until it is given back.
-	run("game:GetService('Lighting').RenderingProfile = ''",
-		"game.GetService('Lighting').RenderingProfile = '';");
-	CHECK(scene::RenderingProfileOf(replica) == core::Name("Raster Upscaled"));
+	run("game:GetService('Lighting').RenderingProfile = Enum.RenderingProfile.WorldSetting",
+		"game.GetService('Lighting').RenderingProfile = Enum.RenderingProfile.WorldSetting;");
+	CHECK(scene::RenderingProfileOf(replica) == core::Name("RasterUpscaled"));
+
+	// With nothing chosen anywhere the property still has a value to compare.
+	say("");
+	run(
+		"assert(game:GetService('Lighting').RenderingProfile == Enum.RenderingProfile.WorldSetting)",
+		"if (game.GetService('Lighting').RenderingProfile.Name !== 'WorldSetting') throw new Error('unset');"
+	);
+
+	// A game's own frame is a member once its set is loaded.
+	world::OfferFrame(core::Name("Cinematic"));
+	run("game:GetService('Lighting').RenderingProfile = (Enum.RenderingProfile :: any).Cinematic",
+		"game.GetService('Lighting').RenderingProfile = Enum.RenderingProfile.Cinematic;");
+	CHECK(scene::RenderingProfileOf(replica) == core::Name("Cinematic"));
 }
 
 // What a cutscene does on one player's screen, the server's light left as it is.

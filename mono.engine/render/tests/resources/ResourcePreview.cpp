@@ -12,21 +12,21 @@ using engine::render::ResourcePreviewSlots;
 
 TEST_CASE("a preview route includes its pipeline resource and viewport", "[render][preview]") {
 	const ResourcePreviewRoute wanted{
-		engine::core::Name("Default PBR#7"), engine::core::Name("tonemapped"), 2
+		engine::core::Name("DefaultPBR#7"), engine::core::Name("tonemapped"), 2
 	};
 	CHECK(
 		wanted ==
-		ResourcePreviewRoute{engine::core::Name("Default PBR#7"), engine::core::Name("tonemapped"), 2}
+		ResourcePreviewRoute{engine::core::Name("DefaultPBR#7"), engine::core::Name("tonemapped"), 2}
 	);
 	CHECK_FALSE(
 		wanted == ResourcePreviewRoute{engine::core::Name("Thermal#7"), engine::core::Name("tonemapped"), 2}
 	);
 	CHECK_FALSE(
-		wanted == ResourcePreviewRoute{engine::core::Name("Default PBR#7"), engine::core::Name("depth"), 2}
+		wanted == ResourcePreviewRoute{engine::core::Name("DefaultPBR#7"), engine::core::Name("depth"), 2}
 	);
 	CHECK_FALSE(
 		wanted ==
-		ResourcePreviewRoute{engine::core::Name("Default PBR#7"), engine::core::Name("tonemapped"), 1}
+		ResourcePreviewRoute{engine::core::Name("DefaultPBR#7"), engine::core::Name("tonemapped"), 1}
 	);
 }
 

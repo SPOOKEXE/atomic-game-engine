@@ -59,7 +59,7 @@ namespace {
 TEST_CASE(
 	"raytrace options left alone are the engine's quality frame at full size", "[render][pipeline][raytrace]"
 ) {
-	const graph::RenderGraph own = Built(*graph::BuiltinFrame(Name("Ray Traced Quality")));
+	const graph::RenderGraph own = Built(*graph::BuiltinFrame(Name("RayTracedQuality")));
 	const graph::RenderGraph asked = Built(RaytraceDocument({}));
 	const graph::Node &rays = NodeOf(own, "ray-trace"), &wanted = NodeOf(asked, "ray-trace");
 	CheckSettings(
@@ -158,7 +158,7 @@ TEST_CASE(
 	ecs::Store store("worldframe.order");
 	scene::InstallServices(store);
 	const ecs::Entity lighting = store.FindFirstRoot("Lighting");
-	const Name setting("Default PBR"), authored("Raster Upscaled");
+	const Name setting("DefaultPBR"), authored("RasterUpscaled");
 	CHECK(WorldFrameOf(store, setting) == WorldFrame{setting, {}, {}});
 	store.Set(lighting, scene::RenderingProfileSettings{authored});
 	CHECK(WorldFrameOf(store, setting) == WorldFrame{authored, {}, {}});
@@ -186,8 +186,8 @@ TEST_CASE(
 	store.GetMutable<scene::RaytraceOptions>(rays)->Enabled = false;
 	const WorldFrame plain = WorldFrameOf(store, setting);
 	CHECK(plain != traced);
-	CHECK(InstallWorldFrame(none, renderer, 5, plain) == Name("Raster Upscaled#5"));
-	CHECK(renderer.Pipelines() == std::vector<Name>{Name("Raster Upscaled#5")});
+	CHECK(InstallWorldFrame(none, renderer, 5, plain) == Name("RasterUpscaled#5"));
+	CHECK(renderer.Pipelines() == std::vector<Name>{Name("RasterUpscaled#5")});
 }
 
 TEST_CASE(
@@ -206,7 +206,7 @@ TEST_CASE(
 	const auto frame = [](const char *name) { return *graph::BuiltinFrame(Name(name)); };
 	CHECK(
 		light(asked(scene::RaytraceProfile::Performance), "ray-trace") ==
-		light(frame("Ray Traced Performance"), "ray-trace")
+		light(frame("RayTracedPerformance"), "ray-trace")
 	);
 	CheckSettings(
 		NodeOf(Built(asked(scene::RaytraceProfile::Quality)), "ray-trace"),

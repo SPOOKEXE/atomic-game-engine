@@ -24,6 +24,7 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/world/Enums.hpp>
+#include <engine/world/RenderingProfile.hpp>
 
 #include <cstdint>
 #include <memory>
@@ -153,10 +154,10 @@ namespace engine::world {
 
 		// The universe rendering profile this world presents through.
 		//
-		// A name rather than a graph because `world` sits below `graph`, and
-		// because the selection crosses game files and host boundaries. The
-		// client resolves it against the universe's authored profile library.
-		core::Name RenderingProfile{"Default PBR"};
+		// A member of `Enum.RenderingProfile` by name, and not the C++ enum, because a
+		// game brings frames of its own. The client resolves it against the universe's
+		// authored profile library.
+		core::Name RenderingProfile = world::FrameName(world::RenderingProfile::DefaultPBR);
 	};
 
 	// One world's diagnostics, as the driver and the overlay read them.

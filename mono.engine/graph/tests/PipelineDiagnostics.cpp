@@ -133,7 +133,7 @@ TEST_CASE("every built-in frame compiles, survives text and reports no warnings"
 					  return graph.Find(id)->Kind == Name(kind);
 				  }) == (small ? 1 : 0));
 		// The flat frame has no pass that reads the whole world.
-		if (name != Name("Default 2D"))
+		if (name != Name("Default2D"))
 			for (const Diagnostic &one : Diagnose(graph)) {
 				INFO(engine::graph::Describe(one.Kind) << " on '" << one.Node.Text() << "': " << one.Message);
 				CHECK(one.Severity != DiagnosticSeverity::Warning);

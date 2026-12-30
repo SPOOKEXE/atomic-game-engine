@@ -9696,8 +9696,8 @@ TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio
 			for (const auto &item : result.Items) {
 				const engine::core::Name name(item.AsText());
 				INFO(name.Text());
-				// `Default PBR` is what nobody picked: the game's first frame, if it has any.
-				const bool unpicked = name == engine::core::Name("Default PBR");
+				// `DefaultPBR` is what nobody picked: the game's first frame, if it has any.
+				const bool unpicked = name == engine::core::Name("DefaultPBR");
 				CHECK(
 					engine::render::InstallWorldPipeline(
 						editor.RenderingProfiles, editor.Renderer, 41, name
@@ -9716,7 +9716,7 @@ TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio
 						});
 					});
 				};
-				CHECK(has("path-trace") == (item.AsText() == "Path Traced"));
+				CHECK(has("path-trace") == (item.AsText() == "PathTraced"));
 				CHECK(has("ray-trace") == item.AsText().starts_with("Ray Traced"));
 				traced += has("path-trace") || has("ray-trace") ? 1 : 0;
 			}
@@ -9923,7 +9923,7 @@ TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio
 		studio::Editor editor;
 		studio::ToolsProbe::PrepareUnsavedGame(editor);
 		studio::ToolsProbe::PrepareCommands(editor);
-		const engine::core::Name frame("Default PBR");
+		const engine::core::Name frame("DefaultPBR");
 		editor.RenderingProfiles.Set(frame, engine::graph::DefaultPbrDocument());
 		const auto world = editor.Universe->Worlds().front();
 		studio::LoadedPlugin plugin;

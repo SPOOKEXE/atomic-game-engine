@@ -136,10 +136,10 @@ namespace {
 		}
 	};
 
-	// `Raster Upscaled` at half size, or the same without its water mark.
+	// `RasterUpscaled` at half size, or the same without its water mark.
 	std::string Small(const char *method, bool mark) {
 		std::string text = Preset(
-			"Raster Upscaled",
+			"RasterUpscaled",
 			std::string("set \"method\" \"") + method +
 				"\" \"upscale\"\nset \"scale\" \"0.5\" \"upscale\"\nset \"sharpness\" \"0\" \"upscale\"\n"
 		);
@@ -222,7 +222,7 @@ TEST_CASE("an upscaler hears of foam that floats on over a lake", "[render][gpu]
 	Lake lake(0.0f, 0.0f);
 	Stage &stage = lake.Shown;
 	stage.View.CameraFrame = core::CFrame::LookAt({0, 5, 0}, {0, 0, -10});
-	stage.Use(Preset("Raster Upscaled", "") + ExportNode("mark-export", "water-mark"));
+	stage.Use(Preset("RasterUpscaled", "") + ExportNode("mark-export", "water-mark"));
 	// The mean mark of the water about ten metres off.
 	const auto marked = [&](const char *name) {
 		for (int frame = 0; frame < 4; ++frame) {
@@ -264,7 +264,7 @@ TEST_CASE("an upscaler hears of foam that floats on over a lake", "[render][gpu]
 }
 
 TEST_CASE("an upscaler hears how water moves", "[render][gpu][water][upscale][.]") {
-	const char *const name = GENERATE("Raster Upscaled", "Ray Traced Performance", "Path Traced");
+	const char *const name = GENERATE("RasterUpscaled", "RayTracedPerformance", "PathTraced");
 	INFO(name);
 	Lake lake(8.0f, 5.0f);
 	Stage &stage = lake.Shown;

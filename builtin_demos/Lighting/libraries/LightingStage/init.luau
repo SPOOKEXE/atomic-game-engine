@@ -52,7 +52,7 @@ local function resetLight()
 	Lighting.Brightness = USUAL.Brightness
 	Lighting.ClockTime = USUAL.ClockTime
 	Lighting.GeographicLatitude = USUAL.GeographicLatitude
-	Lighting.RenderingProfile = ""
+	Lighting.RenderingProfile = Enum.RenderingProfile.WorldSetting
 	-- A ready profile sets every ray setting there is, and off then only switches them.
 	Lighting.RaytraceProfile = Enum.RaytraceProfile.Quality
 	Lighting.RaytraceProfile = Enum.RaytraceProfile.Off

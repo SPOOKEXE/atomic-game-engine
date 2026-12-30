@@ -10,7 +10,7 @@
 -- external sequence is lifecycle_inspect -> pause -> snapshot -> capture ->
 -- poll_capture -> get_resource(id, {instance_id, ticket, offset, max_bytes})
 -- -> release_capture.
--- The factory profile is `Default PBR#1` and its capture node is `data-capture`.
+-- The factory profile is `DefaultPBR#1` and its capture node is `data-capture`.
 -- Poll metadata carries calibrated world_from_camera and only declares a
 -- projection when the renderer captured the exact resolved matrix.
 
@@ -283,7 +283,7 @@ DataSceneService:SetCaptureDriver(function(snapshotId, ticket)
 	end
 	return DataSceneService:Capture({
 		snapshot_id = snapshotId,
-		pipeline = "Default PBR#1",
+		pipeline = "DefaultPBR#1",
 		capture_node = "data-capture",
 		view_slot = 0,
 		channels = {"rgb_linear_hdr"},

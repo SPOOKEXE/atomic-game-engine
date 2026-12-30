@@ -1688,13 +1688,13 @@ TEST_CASE("a world that asks for an unknown rendering profile is told so", "[ren
 	// One of the game's, one of the engine's, and the setting a world starts with.
 	CHECK(engine::render::InstallWorldPipeline(own, renderer, 21, Name("main")) == Name("main#21"));
 	CHECK(
-		engine::render::InstallWorldPipeline(own, renderer, 21, Name("Ray Traced Quality")) ==
-		Name("Ray Traced Quality#21")
+		engine::render::InstallWorldPipeline(own, renderer, 21, Name("RayTracedQuality")) ==
+		Name("RayTracedQuality#21")
 	);
-	CHECK(engine::render::InstallWorldPipeline(own, renderer, 21, Name("Default PBR")) == Name("main#21"));
+	CHECK(engine::render::InstallWorldPipeline(own, renderer, 21, Name("DefaultPBR")) == Name("main#21"));
 	CHECK_FALSE(told("no rendering profile"));
 
-	// The game's first frame stands in, and Default PBR where the game has none.
+	// The game's first frame stands in, and DefaultPBR where the game has none.
 	CHECK(
 		engine::render::InstallWorldPipeline(own, renderer, 21, Name("Ray Traced Fast")) == Name("main#21")
 	);
@@ -1702,9 +1702,9 @@ TEST_CASE("a world that asks for an unknown rendering profile is told so", "[ren
 	CHECK(told("world 21 is drawn with 'main'"));
 	CHECK(
 		engine::render::InstallWorldPipeline({}, renderer, 22, Name("Ray Traced Fast")) ==
-		Name("Default PBR#22")
+		Name("DefaultPBR#22")
 	);
-	CHECK(told("world 22 is drawn with 'Default PBR'"));
+	CHECK(told("world 22 is drawn with 'DefaultPBR'"));
 	std::erase(engine::core::Log::Logger().sinks(), sink);
 }
 

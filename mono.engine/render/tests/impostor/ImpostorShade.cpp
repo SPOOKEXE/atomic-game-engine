@@ -305,7 +305,7 @@ TEST_CASE("rays never meet the impostor that shades for a plant", "[render][impo
 	ShadeStage stage;
 	stage.Look().ImpostorDistance = -1.0f;
 	stage.Show();
-	stage.Use(Preset("Ray Traced Performance", "set \"scale\" \"1\" \"upscale\"\n"));
+	stage.Use(Preset("RayTracedPerformance", "set \"scale\" \"1\" \"upscale\"\n"));
 	const auto settled = [&](const char *name) {
 		stage.Draws(80);
 		const HdrImage image = stage.Capture("image-export");

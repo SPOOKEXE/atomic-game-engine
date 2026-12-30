@@ -271,7 +271,7 @@ namespace client {
 	// select the same profile without colliding because the installed key
 	// includes `world`.
 	//
-	// The world's selected profile is tried first. Otherwise `Default PBR` and
+	// The world's selected profile is tried first. Otherwise `DefaultPBR` and
 	// then each remaining profile are tried, which also recovers from an invalid
 	// authored graph. Profiles that this world does not select stay as documents
 	// and consume no runtime renderer resources.

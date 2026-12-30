@@ -211,7 +211,7 @@ TEST_CASE("traced light takes on the colour of the ground", "[render][gpu][raytr
 	plain.Shader = {};
 	plain.Texture = core::Name("ground.blue");
 	plain.MaterialTexture0 = plain.MaterialTexture1 = {};
-	for (const char *name : {"Ray Traced Quality", "Path Traced"}) {
+	for (const char *name : {"RayTracedQuality", "PathTraced"}) {
 		stage.Use(Preset(name));
 		stage.Rows[0] = plain;
 		const HdrImage truth = stage.Picture(80);

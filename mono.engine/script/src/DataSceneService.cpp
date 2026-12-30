@@ -1208,7 +1208,7 @@ namespace engine::script {
 				{"SchemaVersion", String("data-scene-options/v1")},
 				{"Channels", Array({String("rgb_linear_hdr")})},
 				{"CameraId", String("current_view")},
-				{"Pipeline", String("Default PBR")},
+				{"Pipeline", String("DefaultPBR")},
 				{"CaptureNode", String("data-capture")},
 				{"ViewSlot", Number(0)},
 				{"TemporalHistory", String("preserve")},

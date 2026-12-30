@@ -19,7 +19,7 @@ local function build(stage: LightingStage.Stage)
 	Lighting.OutdoorAmbient = Color3.fromRGB(70, 76, 90)
 	Lighting.Brightness = 1.9
 	Lighting.ClockTime = 14.6
-	Lighting.RenderingProfile = "Ray Traced Quality"
+	Lighting.RenderingProfile = Enum.RenderingProfile.RayTracedQuality
 
 	local sky = Instance.new("SkyboxCompute")
 	sky.Name = "YardSky"

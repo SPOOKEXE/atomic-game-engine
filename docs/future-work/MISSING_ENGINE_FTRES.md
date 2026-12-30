@@ -498,8 +498,7 @@ Translucent effects count as reactive, and the interface stays at display size.
 [RENDERING_PRESETS.md](../engine/RENDERING_PRESETS.md) has the settings, costs and
 errors, and why Intel XeSS cannot run here. Players, servers and games choose the
 upscaler, the drawn size and the target. The shipped
-frames `Raster Upscaled`, `Ray Traced Performance`, `Ray Traced Quality` and `Path
-Traced` all use it.
+frames `RasterUpscaled`, `RayTracedPerformance`, `RayTracedQuality` and `PathTraced` all use it.
 
 Still missing: a controller that picks the scale from measured device time, with a
 smallest allowed quality. It needs a time that does not follow the card's power

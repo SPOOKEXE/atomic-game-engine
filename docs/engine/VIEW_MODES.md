@@ -10,10 +10,10 @@ work that mode does not need.
 
 | Mode | What we take it to mean | `Projection` | Built-in frame |
 |---|---|---|---|
-| 3D | Far things are smaller. | `Perspective` | `Default PBR` |
-| Orthographic | Everything keeps its size. Isometric and top-down views are this, seen from the matching angle. | `Orthographic` | `Default Orthographic` |
-| Pseudo 3D | Fronts keep their true shape and depth is drawn as a slant, as in a cabinet drawing. | `Oblique` | `Default Pseudo 3D` |
-| 2D | A flat world seen straight on. | `Orthographic` | `Default 2D` |
+| 3D | Far things are smaller. | `Perspective` | `DefaultPBR` |
+| Orthographic | Everything keeps its size. Isometric and top-down views are this, seen from the matching angle. | `Orthographic` | `DefaultOrthographic` |
+| Pseudo 3D | Fronts keep their true shape and depth is drawn as a slant, as in a cabinet drawing. | `Oblique` | `DefaultPseudo3D` |
+| 2D | A flat world seen straight on. | `Orthographic` | `Default2D` |
 
 ```luau
 local camera = workspace.CurrentCamera
@@ -60,15 +60,15 @@ What hides what, fog and the near and far planes use the place of the camera.
 
 A world names its frame in its `RenderingProfile` setting (in Studio, the **Rendering
 Profile** list or the **Profile** menu of the render pipeline panel). The client takes
-one for demo worlds with `--render-pipeline "Default 2D"`. Opening a built-in frame in
+one for demo worlds with `--render-pipeline Default2D`. Opening a built-in frame in
 Studio and saving it makes a copy in the project, which then replaces the built-in one
 of that name.
 
-| Frame | Compared with `Default PBR` |
+| Frame | Compared with `DefaultPBR` |
 |---|---|
-| `Default Orthographic` | No cloud volumes, depth of field or god rays. |
-| `Default Pseudo 3D` | The same, and holds still on whole pixels. |
-| `Default 2D` | Also no shadows, ambient occlusion, reflections, portals or weather. A mirror is a plain pane. |
+| `DefaultOrthographic` | No cloud volumes, depth of field or god rays. |
+| `DefaultPseudo3D` | The same, and holds still on whole pixels. |
+| `Default2D` | Also no shadows, ambient occlusion, reflections, portals or weather. A mirror is a plain pane. |
 
 The frame belongs to the world and the lens to the camera. A script that switches the
 projection keeps the frame, and no frame gets a projection wrong.

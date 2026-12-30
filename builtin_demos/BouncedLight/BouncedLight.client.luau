@@ -63,23 +63,25 @@ RunService.RenderStepped:Connect(function(step: number)
 	ball.Position = PlaceAt(if gone > length then length * 2 - gone else gone)
 end)
 
-type Way = { Name: string, Hint: string, Profile: string, Picture: Enum.BouncedLightQuality, Probes: boolean }
+local WORLD = Enum.RenderingProfile.WorldSetting
+
+type Way = { Name: string, Hint: string, Profile: Enum.RenderingProfile, Picture: Enum.BouncedLightQuality, Probes: boolean }
 local OFF, HALF = Enum.BouncedLightQuality.Off, Enum.BouncedLightQuality.Half
 local WAYS: { Way } = {
-	{ Name = "Flat", Hint = "One even light, indoors and out.", Profile = "", Picture = OFF, Probes = false },
-	{ Name = "Picture only", Hint = "Light off what is in view.", Profile = "", Picture = HALF, Probes = false },
-	{ Name = "Baked", Hint = "Probes and light off the picture.", Profile = "", Picture = HALF, Probes = true },
+	{ Name = "Flat", Hint = "One even light, indoors and out.", Profile = WORLD, Picture = OFF, Probes = false },
+	{ Name = "Picture only", Hint = "Light off what is in view.", Profile = WORLD, Picture = HALF, Probes = false },
+	{ Name = "Baked", Hint = "Probes and light off the picture.", Profile = WORLD, Picture = HALF, Probes = true },
 	{
 		Name = "Ray traced",
 		Hint = "Flat at first, until its shaders are built.",
-		Profile = "Ray Traced Quality",
+		Profile = Enum.RenderingProfile.RayTracedQuality,
 		Picture = OFF,
 		Probes = false,
 	},
 	{
 		Name = "Path traced",
 		Hint = "Flat at first too. The one to match.",
-		Profile = "Path Traced",
+		Profile = Enum.RenderingProfile.PathTraced,
 		Picture = OFF,
 		Probes = false,
 	},

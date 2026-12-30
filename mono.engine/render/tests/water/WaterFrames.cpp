@@ -82,8 +82,8 @@ TEST_CASE("every frame the engine ships shows the sea", "[render][gpu][water][.]
 			view.Camera.FarPlane = 3000;
 			view.Camera.OrthographicSize = 24;
 			view.Camera.ObliqueDistance = 28;
-			view.Camera.Projection = frame.Name == "Default Pseudo 3D" ? scene::CameraProjection::Oblique
-									 : frame.Name == "Default Orthographic" || frame.Name == "Default 2D"
+			view.Camera.Projection = frame.Name == "DefaultPseudo3D" ? scene::CameraProjection::Oblique
+									 : frame.Name == "DefaultOrthographic" || frame.Name == "Default2D"
 										 ? scene::CameraProjection::Orthographic
 										 : scene::CameraProjection::Perspective;
 			view.OverrideLighting = true;

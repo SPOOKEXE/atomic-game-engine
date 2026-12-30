@@ -68,7 +68,7 @@ TEST_CASE("rays are off until somebody asks, and the first options win", "[scene
 	CHECK(RaytraceOptionsOf(store)->Bounces == 7);
 
 	// A player's own frame goes first, and no choice gives the rays back.
-	store.SetResource(LocalRenderingProfile{Name("Raster Upscaled")});
+	store.SetResource(LocalRenderingProfile{Name("RasterUpscaled")});
 	CHECK_FALSE(RaytraceOptionsOf(store));
 	store.SetResource(LocalRenderingProfile{});
 	CHECK(RaytraceOptionsOf(store));
@@ -219,7 +219,7 @@ TEST_CASE("Lighting has the ray tracing settings as properties", "[scene][raytra
 	CHECK(RaytraceOptionsOf(store)->Bounces == 2);
 
 	// A player's own frame goes before them.
-	store.SetResource(LocalRenderingProfile{Name("Raster Upscaled")});
+	store.SetResource(LocalRenderingProfile{Name("RasterUpscaled")});
 	CHECK_FALSE(RaytraceOptionsOf(store));
 }
 

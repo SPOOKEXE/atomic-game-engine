@@ -187,7 +187,7 @@ four rings of that map. A leaf takes the darker of this and its own crown's shad
 both.
 
 - It counts in every raster frame, and in its mirrors, doorways and glass. It is off in
-  `Ray Traced Performance`, `Ray Traced Quality` and `Path Traced`, where rays find the
+  `RayTracedPerformance`, `RayTracedQuality` and `PathTraced`, where rays find the
   light of the sky themselves. A frame of your own has it unless it holds the `ray-trace`
   or the `path-trace` node.
 - Only `OutdoorAmbient` is taken. `Ambient`, the sun and lamps are not.

@@ -121,7 +121,7 @@ TEST_CASE("glass in water and behind it has its colour", "[render][gpu][water][r
 		one.Set(tank);
 		glm::vec3 left[2];
 		for (const bool traced : {true, false}) {
-			tank.Use(traced ? FullSize("Ray Traced Quality") : Raster());
+			tank.Use(traced ? FullSize("RayTracedQuality") : Raster());
 			const auto look = [&](bool white) {
 				tank.Rows.resize(tank.Solid);
 				one.Glaze(tank, white);
@@ -185,7 +185,7 @@ TEST_CASE("grains under water do not flash", "[render][gpu][water][raytrace][.]"
 		stage.View.CameraFrame = core::CFrame::Angles(-0.7f, 0.0f, 0.0f);
 		stage.View.CameraFrame.Position = {0.0f, 2.0f, 0.0f};
 		// Wider than the picture in both directions.
-		for (const std::string kind : {"Drawn", "Ray Traced Quality"}) {
+		for (const std::string kind : {"Drawn", "RayTracedQuality"}) {
 			const bool traced = kind != "Drawn";
 			stage.Use(traced ? FullSize(kind.c_str()) : Raster());
 			const auto look = [&](const std::string &what, float sparkle) {

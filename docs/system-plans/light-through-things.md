@@ -9,8 +9,8 @@ the mix of all of it: air, glass, water, fog, a doorway, a wormhole.
 
 | budget | limit | scene, size, machine, build | today |
 |---|---|---|---|
-| traced frame, nothing clear in it | no more than the noise, 5 % | `Furnish`, 1280 by 720, dev build, shared card | 1.55 ms `Ray Traced Quality` [M] |
-| traced frame, a tank over the whole picture | 9 ms | the same with two panes and water | 6.7 to 6.9 ms `Ray Traced Quality` and 9.8 to 9.9 ms `Path Traced` with slice 1, before it 6.4 to 6.5 and 9.1 to 9.3. Slice 2 adds 7 to 10 % where glass covers the picture [M] |
+| traced frame, nothing clear in it | no more than the noise, 5 % | `Furnish`, 1280 by 720, dev build, shared card | 1.55 ms `RayTracedQuality` [M] |
+| traced frame, a tank over the whole picture | 9 ms | the same with two panes and water | 6.7 to 6.9 ms `RayTracedQuality` and 9.8 to 9.9 ms `PathTraced` with slice 1, before it 6.4 to 6.5 and 9.1 to 9.3. Slice 2 adds 7 to 10 % where glass covers the picture [M] |
 | traced frame, no door in view | 0.3 ms more | two rooms and a pane | 0.03 to 0.05 ms with none in the world, 0.10 to 0.13 with eight mouths out of sight [M] |
 | raster frame, sun through glass and water | 0.5 ms more | a pool over the whole picture | 0.02 ms with nothing clear, 0.08 with a pane, 0.25 with forty large ones [M] |
 
@@ -147,7 +147,7 @@ shown, so server and clients need not agree.
 | F11 | glass with a colour is drawn without it: what is behind it is mixed in untinted. Its shadow and all traced frames have the colour | `surface-shading.glsl`, `transmitted` | S5, done |
 | F12 | haze in front of coloured drawn glass takes the glass's colour too. White glass, and haze behind any glass, are right. Fixed with a second march that ends at the nearest coloured glass, for fog and weather, at half the size and with steps twice as long as the first one's. It runs only where such glass is. The reference has no haze, so only paper can judge it | `RecordHazeBefore`, `glass-near.frag`, `volume.frag` | S5, done |
 | F13 | glass under water was not drawn for an eye above it: the water's surface is in the depth image first. Such glass is drawn into the picture the water bends, before the water | `GeometryNodes.cpp`, `WaterNodes.cpp` | S5, done |
-| F14 | an eye within a solid of clear glass: the reference showed no colour at all and `Ray Traced Quality` the colour once. A path that leaves a solid it never came into now began in there, if the solid's box holds its start, and pays for the metres. Drawn, real time and reference agree within 2 % | `Follow` in `path-common.glsl`, `Glass` in `ray-lighting.glsl` | after S6, done |
+| F14 | an eye within a solid of clear glass: the reference showed no colour at all and `RayTracedQuality` the colour once. A path that leaves a solid it never came into now began in there, if the solid's box holds its start, and pays for the metres. Drawn, real time and reference agree within 2 % | `Follow` in `path-common.glsl`, `Glass` in `ray-lighting.glsl` | after S6, done |
 | F15 | a thin pane moved the picture behind it by up to 130 pixels when it was turned: its normal in the world was taken for a way on the screen | `surface-shading.glsl` | S6, done |
 | F16 | the side of a box of water mirrored the pane next to it in place of the one across | `water-surface.frag` | S6, done |
 | F17 | haze behind water is not drawn: the march of the frame ends at the depth of the water. Haze between two coloured panes takes the colour of both. The first needs the depth of the water before the water is drawn, so a pass of its own and a second march, for a view in which haze stands behind water one looks through | `volume.frag` | none, costs more than it shows |
@@ -160,7 +160,7 @@ shown, so server and clients need not agree.
 1280 by 720, dev build, a card another program kept busy. Each pass at its fastest in three or four runs in turn, then the
 sum. Against the same program with the doors left out of its shaders.
 
-| scene | `Ray Traced Quality` | `Path Traced` |
+| scene | `RayTracedQuality` | `PathTraced` |
 |---|---|---|
 | no mouth in the world, a pane | 2.46 against 2.43 ms | 3.02 against 2.98 ms |
 | eight mouths in the world, none in sight | 2.53 against 2.43 ms | 3.10 against 2.98 ms |
@@ -189,7 +189,7 @@ of 0.0671 0.0414 0.0234, 4.6 % under, and the wall at a ball is 3.8 % under. The
 ### What slice 5 measured
 
 What is left of the light of a wall behind coloured glass, against white glass of the same form, red, green and blue, 480
-by 270. `Ray Traced Quality` lies within 0.001 of the reference in every row.
+by 270. `RayTracedQuality` lies within 0.001 of the reference in every row.
 
 | before the wall | drawn | reference |
 |---|---|---|
@@ -228,7 +228,7 @@ For haze in front paper has 0.389 0.514 0.414. A view without the case is the sa
 
 All stay under the limit of 0.3 ms, so nothing is off in the fast preset.
 
-Sand under a lake, a pond and in a tank, drawn and in `Ray Traced Quality`: not one pixel differs with grains and without. Dry, over a thousand do.
+Sand under a lake, a pond and in a tank, drawn and in `RayTracedQuality`: not one pixel differs with grains and without. Dry, over a thousand do.
 
 The demo in the dev client, 1920 by 1080, drawn: 75 to 86 frames a second in the `Tank` view, 86 in `Mouth` and 54 to 84 in
 the older `Samples`, beside other builds.
@@ -238,7 +238,7 @@ the older `Samples`, beside other builds.
 How much of the sun is left on the bed of a pool a metre deep under panes, red, green and blue, 480 by 270. On paper it
 is the colour to the power of the metres the light goes in the pane.
 
-| over the pool | on paper | drawn | `Ray Traced Quality` | reference |
+| over the pool | on paper | drawn | `RayTracedQuality` | reference |
 |---|---|---|---|---|
 | a red pane | 0.879 0.139 0.074 | 0.879 0.139 0.074 | 0.875 0.117 0.048 | 0.878 0.125 0.056 |
 | that and a blue one | 0.375 0.122 0.065 | 0.375 0.122 0.065 | 0.353 0.099 0.037 | 0.368 0.107 0.045 |
@@ -256,7 +256,7 @@ Before it was 0.195 0.503 0.428, so a sunlit bed has a third less red at that de
 1280 by 720, dev build, milliseconds, fastest tenth, best of six runs in turn. A pool with its net fills the picture.
 Before is the same program with the shaders of slice 3 for the rays and without the reads of slice 4 for the water.
 
-| over the pool | raster | `Ray Traced Quality` | `Path Traced` |
+| over the pool | raster | `RayTracedQuality` | `PathTraced` |
 |---|---|---|---|
 | nothing | 0.42 against 0.40 | 1.47 against 1.45 | 2.17 against 2.11 |
 | a pane | 0.48 against 0.40 | 1.78 against 1.70 | 2.65 against 2.51 |
@@ -268,7 +268,7 @@ The raster figures before are without the pass.
 
 1280 by 720, dev build, fastest tenth, six runs in turn.
 
-| scene | `Ray Traced Quality` | `Path Traced` |
+| scene | `RayTracedQuality` | `PathTraced` |
 |---|---|---|
 | a lake in view, no glass: rays that meet it against rays that go by | 1.28 against 1.27 ms | 1.68 against 1.68 ms |
 | a lake behind a pane over the whole picture, still | 4.57 against 3.40 ms | 5.14 against 3.93 ms |

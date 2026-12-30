@@ -42,7 +42,7 @@ so server, client and shader read the same values. Units are metres and m/s.
 - `Sample` is for `WeatherCompute` and `SampleVortex` for `WeatherVortex`. Both give nil when
   disabled; a vortex also outside a `WeatherCompute`.
 - `CloudShadows` as an instance is retired. Use the `Shadow*` properties on the cloud.
-- A `Path Traced` frame draws no cloud shadows.
+- A `PathTraced` frame draws no cloud shadows.
 - In a world with a `TerrainPlanet` the planet's air is the sky: `SkyboxCompute` counts only as
   `Nebula`, behind the air. A `CloudCompute` without `Source` is weather round the whole planet; a
   `WeatherCompute` stays one flat box and keeps the world's origin still. Keep `Lighting.Ambient` near

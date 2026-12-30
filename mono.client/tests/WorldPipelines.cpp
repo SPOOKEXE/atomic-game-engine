@@ -249,9 +249,9 @@ TEST_CASE("an empty profile library installs the engine default graph", "[client
 	Renderer renderer;
 
 	CHECK(
-		client::InstallRenderingProfiles(profiles, renderer, 3, Name("Default PBR")) == Name("Default PBR#3")
+		client::InstallRenderingProfiles(profiles, renderer, 3, Name("DefaultPBR")) == Name("DefaultPBR#3")
 	);
-	CHECK(renderer.Pipelines() == std::vector<Name>{Name("Default PBR#3")});
+	CHECK(renderer.Pipelines() == std::vector<Name>{Name("DefaultPBR#3")});
 }
 
 TEST_CASE("a built-in frame is picked by name unless the game has its own", "[client][pipeline]") {
@@ -262,17 +262,17 @@ TEST_CASE("a built-in frame is picked by name unless the game has its own", "[cl
 		CHECK(client::InstallRenderingProfiles({}, renderer, 5, name) == key);
 		// The two heaviest bring the frame their render cameras draw with.
 		std::set<Name> expected{key};
-		if (name == Name("Path Traced") || name == Name("Ray Traced Quality"))
+		if (name == Name("PathTraced") || name == Name("RayTracedQuality"))
 			expected.insert(
 				engine::render::InnerPipelineKey(
-					key, engine::graph::RecursionSource::Camera, Name("Ray Traced Performance")
+					key, engine::graph::RecursionSource::Camera, Name("RayTracedPerformance")
 				)
 			);
 		const std::vector<Name> installed = renderer.Pipelines();
 		CHECK(std::set<Name>(installed.begin(), installed.end()) == expected);
 	}
 
-	const Name preset("Ray Traced Quality");
+	const Name preset("RayTracedQuality");
 	PipelineSet own;
 	REQUIRE(own.Set(preset, engine::graph::DefaultPbrDocument()));
 	Renderer renderer;
@@ -327,25 +327,23 @@ TEST_CASE("capability tiers fall through with reasons and runnable documents", "
 	}
 }
 
-TEST_CASE("a missing selection falls back to Default PBR", "[client][pipeline]") {
+TEST_CASE("a missing selection falls back to DefaultPBR", "[client][pipeline]") {
 	PipelineSet profiles;
 	REQUIRE(profiles.Set(Name("Cinematic"), engine::graph::DefaultPbrDocument()));
-	REQUIRE(profiles.Set(Name("Default PBR"), engine::graph::DefaultPbrDocument()));
+	REQUIRE(profiles.Set(Name("DefaultPBR"), engine::graph::DefaultPbrDocument()));
 	Renderer renderer;
 
-	CHECK(
-		client::InstallRenderingProfiles(profiles, renderer, 12, Name("Missing")) == Name("Default PBR#12")
-	);
+	CHECK(client::InstallRenderingProfiles(profiles, renderer, 12, Name("Missing")) == Name("DefaultPBR#12"));
 	// The engine's own frames need no place in the set, and a set may replace one.
 	CHECK(
-		client::InstallRenderingProfiles(profiles, renderer, 12, Name("Default 2D")) == Name("Default 2D#12")
+		client::InstallRenderingProfiles(profiles, renderer, 12, Name("Default2D")) == Name("Default2D#12")
 	);
-	REQUIRE(profiles.Set(Name("Default 2D"), engine::graph::DefaultForwardTierCDocument()));
+	REQUIRE(profiles.Set(Name("Default2D"), engine::graph::DefaultForwardTierCDocument()));
 	CHECK(
-		client::InstallRenderingProfiles(profiles, renderer, 12, Name("Default 2D")) == Name("Default 2D#12")
+		client::InstallRenderingProfiles(profiles, renderer, 12, Name("Default2D")) == Name("Default2D#12")
 	);
-	CHECK(renderer.Pipelines() == std::vector<Name>{Name("Default 2D#12")});
-	const auto described = renderer.DescribePipeline(Name("Default 2D#12"), 64, 64);
+	CHECK(renderer.Pipelines() == std::vector<Name>{Name("Default2D#12")});
+	const auto described = renderer.DescribePipeline(Name("Default2D#12"), 64, 64);
 	REQUIRE(described);
 	bool forward = false;
 	for (uint32_t value = 1; value <= described->Graph.Count(); ++value)
@@ -354,7 +352,7 @@ TEST_CASE("a missing selection falls back to Default PBR", "[client][pipeline]")
 	// A set without the usual name draws its own frame before the engine's.
 	PipelineSet own;
 	REQUIRE(own.Set(Name("Cinematic"), engine::graph::DefaultPbrDocument()));
-	CHECK(client::InstallRenderingProfiles(own, renderer, 13, Name("Default PBR")) == Name("Cinematic#13"));
+	CHECK(client::InstallRenderingProfiles(own, renderer, 13, Name("DefaultPBR")) == Name("Cinematic#13"));
 }
 
 TEST_CASE("a subgraph in the set is a part of its frames and never one itself", "[client][pipeline]") {
@@ -459,7 +457,7 @@ TEST_CASE("a raytrace node installs through the screen-space compute backend", "
 	// A selected saved profile keeps its authored screen-space tracing pass.
 	PipelineSet profiles;
 	REQUIRE(profiles.Set(Name("Raytraced"), document));
-	REQUIRE(profiles.Set(Name("Default PBR"), engine::graph::DefaultPbrDocument()));
+	REQUIRE(profiles.Set(Name("DefaultPBR"), engine::graph::DefaultPbrDocument()));
 
 	CHECK(client::InstallRenderingProfiles(profiles, renderer, 7, Name("Raytraced")) == Name("Raytraced#7"));
 	CHECK(renderer.Pipelines() == std::vector<Name>{Name("Raytraced#7"), Name("raytraced")});

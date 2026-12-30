@@ -290,13 +290,13 @@ TEST_CASE("the map of crowns is drawn when something in it changed", "[render][f
 	CHECK(RendererAccess::State(wood.Fixture.Render)->ActiveCrowns != nullptr);
 
 	// Rays find the light of the sky themselves.
-	for (const char *const frame : {"Ray Traced Performance", "Ray Traced Quality", "Path Traced"}) {
+	for (const char *const frame : {"RayTracedPerformance", "RayTracedQuality", "PathTraced"}) {
 		INFO(frame);
 		wood.Use(Preset(frame));
 		wood.Settle(1.0f);
 		CHECK(wood.Plants().Crowned().Window.z == 0.0f);
 	}
-	for (const char *const frame : {"Raster Upscaled"}) {
+	for (const char *const frame : {"RasterUpscaled"}) {
 		wood.Use(Preset(frame));
 		wood.Settle(1.0f);
 		CHECK(wood.Plants().Crowned().Window.z > 0.0f);
