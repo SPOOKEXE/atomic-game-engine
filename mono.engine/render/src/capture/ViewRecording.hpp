@@ -931,9 +931,8 @@ namespace engine::render {
 		);
 		// What moved, and what came into sight since the last frame: `TemporalView::Hints`, and its
 		// `Surface` of this frame. Both of the engine's own upscalers with a history go by them.
-		bool RecordUpscaleHints(
-			const graph::RunContext &context, const Impl::NamedTexture &source, bool history
-		);
+		bool
+		RecordUpscaleHints(const graph::RunContext &context, const Impl::NamedTexture &source, bool history);
 		// The engine's own network, in `upscale/Neural.cpp`. False when it cannot draw this view.
 		bool RecordNeural(
 			const graph::RunContext &context, const Impl::NamedTexture &source, SDL_GPUTexture *&result
