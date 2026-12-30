@@ -675,6 +675,8 @@ namespace engine::render {
 			State->PackedCameraOrder,
 			State->CameraSlots,
 			State->SlotJoins,
+			State->SlotRuns,
+			State->MovedSlots,
 			State->SourceRowChanged,
 			State->ChangedCameraRows
 		);

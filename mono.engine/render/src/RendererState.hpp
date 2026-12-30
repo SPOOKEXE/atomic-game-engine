@@ -2003,6 +2003,12 @@ namespace engine::render {
 		// Per scene slot, whether it looks like the slot before it. See `SlotsShareRun`.
 		enum class SlotJoin : uint8_t { Unknown, Joins, Breaks };
 		std::vector<SlotJoin> SlotJoins;
+		// Per scene slot, the number of joins that break before it, for the first
+		// `SlotRunsKnown` slots. Two slots with one number and all between them look alike.
+		std::vector<uint32_t> SlotRuns;
+		size_t SlotRunsKnown = 0;
+		// The scene slots that hold another row than in this target's last view.
+		std::vector<uint32_t> MovedSlots;
 		// Per source row, whether it changed in the view being packed.
 		std::vector<uint8_t> SourceRowChanged;
 		std::vector<uint32_t> ChangedCameraRows;
@@ -2483,10 +2489,11 @@ namespace engine::render {
 		// `DrawSlots` walks with and the occlusion plan must walk with, or the
 		// plan's argument order names the wrong runs.
 		//
-		// The answer for two neighbours of the scene order is kept while their rows stand,
-		// and camera slots ask it for the scene slots they came from. The mesh, the level of
-		// detail and the wetness are compared each time, since they are written to slots
-		// whose rows did not change.
+		// The answer for neighbours of the scene order is kept while their rows stand, and
+		// camera slots ask it for the scene slots they came from. Culling takes rows out
+		// between them, so the kept answer is a run number and not one per pair. The mesh, the
+		// level of detail and the wetness are compared each time, since they are written to
+		// slots whose rows did not change.
 		//
 		// Parts with levels of detail are drawn one by one. `finest` says that the pass has no levels to
 		// choose from, so that they are like all others.
@@ -2500,11 +2507,37 @@ namespace engine::render {
 				return at - scene < CameraSlots.size() ? CameraSlots[at - scene] : scene;
 			};
 			const size_t from = sceneSlot(slot), to = sceneSlot(next);
-			if (to >= scene || from + 1 != to) return SlotsLookAlike(slot, next);
-			SlotJoin &join = SlotJoins[to];
-			if (join == SlotJoin::Unknown)
-				join = SlotsLookAlike(slot, next) ? SlotJoin::Joins : SlotJoin::Breaks;
-			return join == SlotJoin::Joins;
+			if (from >= scene || to >= scene) return SlotsLookAlike(slot, next);
+			if (SlotRunOf(from) == SlotRunOf(to)) return true;
+			// Two runs that are not neighbours may still look alike.
+			return from + 1 != to && SlotsLookAlike(slot, next);
+		}
+
+		// The run number of a scene slot, counted on from the last one known.
+		uint32_t SlotRunOf(size_t sceneSlot) {
+			if (sceneSlot < SlotRunsKnown) return SlotRuns[sceneSlot];
+			SlotRuns.resize(SlotJoins.size());
+			for (size_t at = SlotRunsKnown; at <= sceneSlot; at++) {
+				if (at == 0) {
+					SlotRuns[0] = 0;
+					continue;
+				}
+				SlotJoin &join = SlotJoins[at];
+				if (join == SlotJoin::Unknown)
+					join = SlotsLookAlike(static_cast<uint32_t>(at - 1), static_cast<uint32_t>(at))
+							   ? SlotJoin::Joins
+							   : SlotJoin::Breaks;
+				SlotRuns[at] = SlotRuns[at - 1] + (join == SlotJoin::Breaks ? 1 : 0);
+			}
+			SlotRunsKnown = sceneSlot + 1;
+			return SlotRuns[sceneSlot];
+		}
+
+		// Drops what is kept of a scene slot whose row is written again.
+		void ForgetSlotJoins(size_t sceneSlot) {
+			SlotJoins[sceneSlot] = SlotJoin::Unknown;
+			if (sceneSlot + 1 < SlotJoins.size()) SlotJoins[sceneSlot + 1] = SlotJoin::Unknown;
+			SlotRunsKnown = std::min(SlotRunsKnown, sceneSlot);
 		}
 
 		// Whether everything a run binds that is written with a slot's row agrees.

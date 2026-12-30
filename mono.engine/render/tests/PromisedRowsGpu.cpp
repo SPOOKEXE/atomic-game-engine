@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.promisedrowsgpu")
@@ -186,4 +187,72 @@ TEST_CASE("a promised draw list gives the same pictures through every change", "
 		// Pictures that never change would agree about nothing.
 		CHECK(different >= 14);
 	}
+}
+
+TEST_CASE("an eye that flies on sees what one that starts there sees", "[render][gpu][promised][flight][.]") {
+	const render::SceneTarget target{192, 192};
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	// See-through boxes among solid ones of several looks, so that the eye changes both the
+	// order of the blended rows and which neighbours of the solid ones are culled.
+	std::vector<scene::DrawInstance> wall = Boxes(12'000, -30.0f);
+	for (size_t at = 0; at < wall.size(); at++) {
+		wall[at].Mesh = {};
+		wall[at].SpecularFactor = 0.25f * static_cast<float>(at / 5 % 4);
+	}
+	const std::vector<scene::DrawInstance> other = Boxes(9'000, -45.0f);
+
+	const auto shoot = [&](const std::vector<scene::DrawInstance> &rows,
+						   uint64_t revision,
+						   core::Vector3 eye) {
+		render::View view;
+		view.Target = &target;
+		view.World = 983;
+		view.WorldName = core::Name("flown-rows");
+		view.Instances = rows;
+		view.InstanceRevision = revision;
+		view.Camera.FarPlane = 500;
+		view.CameraFrame.Position = eye;
+		view.OverrideLighting = true;
+		view.Lighting.Ambient = {1, 1, 1};
+		render::OverlayImage overlay;
+		const render::FrameResult drawn = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		REQUIRE(drawn.Submitted);
+		auto shot = render::test::CaptureResource(
+			fixture.Render,
+			core::Name("composed-image"),
+			view.Slot,
+			target.Width,
+			target.Height,
+			render::test::ImageFormat::Bgra8Unorm
+		);
+		return std::pair{std::move(shot.Bytes), drawn.DrawCalls};
+	};
+
+	uint64_t revision = 1;
+	const auto course = [&](bool afresh) {
+		std::vector<std::pair<std::vector<std::byte>, uint32_t>> shots;
+		for (int step = 0; step < 8; step++) {
+			const float way = static_cast<float>(step);
+			// Another list in the same picture has every row of the wall packed anew.
+			if (afresh) shoot(other, 1'000'000 + ++revision, {});
+			// Two rows change on the way, one solid and one see-through.
+			const bool changed = step >= 4;
+			wall[6'002].SpecularFactor = changed ? 0.9f : 0.5f;
+			wall[6'006].Transparency = changed ? 0.3f : 0.0f;
+			if (step == 0 || step == 4) ++revision;
+			shots.push_back(shoot(wall, revision, {14.0f * way - 50.0f, 3.0f * way - 9.0f, -4.0f - way}));
+		}
+		return shots;
+	};
+	const auto flown = course(false);
+	const auto fresh = course(true);
+	size_t different = 0;
+	for (size_t at = 0; at < flown.size(); at++) {
+		INFO("step " << at);
+		CHECK(flown[at].first == fresh[at].first);
+		CHECK(flown[at].second == fresh[at].second);
+		if (at > 0) different += flown[at].first != flown[at - 1].first ? 1 : 0;
+	}
+	CHECK(different == flown.size() - 1);
 }

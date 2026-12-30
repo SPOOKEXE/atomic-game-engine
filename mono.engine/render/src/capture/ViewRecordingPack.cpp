@@ -300,16 +300,45 @@ namespace engine::render {
 					sourceOrderRetained = target.InstanceSourceOrder == State->SceneOrder;
 				}
 				if (!rebuildOwnSources) {
-					metadataRetained = State->PackedMetadataTarget == Input.TargetSlot && sourceOrderRetained;
-					if (!metadataRetained) {
+					const size_t rows = State->SceneOrder.size();
+					metadataRetained = State->PackedMetadataTarget == Input.TargetSlot &&
+									   target.InstanceSourceOrder.size() == rows &&
+									   State->SlotJoins.size() == rows;
+					if (!metadataRetained || !sourceOrderRetained) {
 						ENGINE_PROFILE_CAT("resident.scene.reuse copy", core::ProfileCategory::Render);
-						for (uint32_t index = 0; index < State->SceneOrder.size(); index++) {
-							const uint32_t source = State->SceneOrder[index];
-							const Impl::SceneSlot::InstanceSourceRow &cached = target.InstanceSources[source];
-							writeMetadata(index, State->SceneInstances[source], cached.Mesh);
-							target.InstanceIndices[index] = cached.ResidentSlot;
-							State->SceneSlotOfSource[source] = index;
+						const uint32_t *const order = State->SceneOrder.data();
+						// Blended rows change places as the eye moves, and the rest of the scene
+						// keeps its slots.
+						std::vector<uint32_t> &moved = State->MovedSlots;
+						moved.clear();
+						if (metadataRetained) {
+							const uint32_t *const before = target.InstanceSourceOrder.data();
+							for (size_t index = 0; index < rows; index++)
+								if (order[index] != before[index])
+									moved.push_back(static_cast<uint32_t>(index));
+							for (const uint32_t index : moved)
+								State->ForgetSlotJoins(index);
 						}
+						const uint32_t *const only = metadataRetained ? moved.data() : nullptr;
+						constexpr size_t COPY_GRAIN = 1024;
+						constexpr size_t COPY_PARALLEL_MINIMUM = 4096;
+						parallel::Jobs::For(
+							metadataRetained ? moved.size() : rows,
+							COPY_GRAIN,
+							[&](size_t begin, size_t end) {
+								for (size_t at = begin; at < end; at++) {
+									const uint32_t index =
+										only != nullptr ? only[at] : static_cast<uint32_t>(at);
+									const uint32_t source = order[index];
+									const Impl::SceneSlot::InstanceSourceRow &cached =
+										target.InstanceSources[source];
+									writeMetadata(index, State->SceneInstances[source], cached.Mesh);
+									target.InstanceIndices[index] = cached.ResidentSlot;
+									State->SceneSlotOfSource[source] = index;
+								}
+							},
+							COPY_PARALLEL_MINIMUM
+						);
 					} else {
 						// Slot metadata, resident indices and the inverse order are all still
 						// the exact prefix this target packed on its previous view.
@@ -324,11 +353,7 @@ namespace engine::render {
 							probe(index, instance, source, &target.InstanceSources[source]);
 							finishResident(index, instance, *State->SlotMesh[index]);
 							rememberSource(source, index);
-							if (metadataRetained) {
-								State->SlotJoins[index] = Impl::SlotJoin::Unknown;
-								if (index + 1 < sceneCount)
-									State->SlotJoins[index + 1] = Impl::SlotJoin::Unknown;
-							}
+							if (metadataRetained) State->ForgetSlotJoins(index);
 							if (target.InstanceIndices[index] == before) continue;
 							target.InstanceCoverage = 0;
 							// It may be the slot of another row now, which the next rebuild finds out.
@@ -473,7 +498,10 @@ namespace engine::render {
 					target.InstanceSourcesReady = true;
 				}
 				target.InstanceSourcesGeneration = residency.Generation();
-				if (!metadataRetained) State->SlotJoins.assign(sceneCount, Impl::SlotJoin::Unknown);
+				if (!metadataRetained) {
+					State->SlotJoins.assign(sceneCount, Impl::SlotJoin::Unknown);
+					State->SlotRunsKnown = 0;
+				}
 				if (!sourceOrderRetained) {
 					ENGINE_PROFILE_CAT("resident.scene.order store", core::ProfileCategory::Render);
 					target.InstanceSourceOrder.assign(State->SceneOrder.begin(), State->SceneOrder.end());
@@ -492,7 +520,8 @@ namespace engine::render {
 				// The tail of the last view still stands when it was gathered in this order
 				// from these scene slots, and then only the changed rows are gathered again.
 				// An occlusion plan moves the tail's indices about, so it never does.
-				const bool tailRetained = metadataRetained && State->PackedCameraReady && !occlusionCulling &&
+				const bool tailRetained = metadataRetained && sourceOrderRetained &&
+										  State->PackedCameraReady && !occlusionCulling &&
 										  State->PackedCameraOrder == State->DrawOrder;
 				State->ChangedCameraRows.clear();
 				if (tailRetained && followChanges && !changes.Rows.empty()) {
