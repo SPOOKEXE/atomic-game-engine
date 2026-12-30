@@ -92,6 +92,9 @@ local bubble = shape('Bubble', Color3.new(1, 1, 1), 8, 9, 20, 14, 4, toggle)
 for index = 0, 2 do
 	shape('Dot' .. index + 1, Color3.new(0, 0, 0), 4 + index * 5, 6, 2, 2, 0, bubble)
 end
+-- Shown while the window is hidden and holds a message that came since.
+local unread = shape('Unread', Color3.new(1, 0.25, 0.25), 24, 5, 8, 8, 4, toggle)
+unread.Visible = false
 
 local tabs = Instance.new('Frame')
 tabs.Name = 'Channels'
@@ -280,6 +283,7 @@ toggle.Activated:Connect(function() window.Visible = not window.Visible end)
 -- Tab and "/" show and hide the window too, so the button follows the window.
 local function followWindow()
 	toggle.BackgroundTransparency = if window.Visible then 0.3 else 0.7
+	if window.Visible then unread.Visible = false end
 	-- A hidden entry must not keep the keyboard.
 	if typing and not window.Visible then entry:ReleaseFocus() end
 end
@@ -334,6 +338,7 @@ if GuiService then
 end
 
 ChatService.MessageReceived:Connect(function(message)
+	if not window.Visible then unread.Visible = true end
 	if message.Status == 'Success' then
 		push(message.Channel, message.SenderName .. ': ' .. message.Text, false)
 	else
@@ -425,6 +430,9 @@ const bubble = shape('Bubble', Color3.new(1, 1, 1), 8, 9, 20, 14, 4, toggle);
 for (let index = 0; index < 3; index++) {
 	shape('Dot' + (index + 1), Color3.new(0, 0, 0), 4 + index * 5, 6, 2, 2, 0, bubble);
 }
+// Shown while the window is hidden and holds a message that came since.
+const unread = shape('Unread', Color3.new(1, 0.25, 0.25), 24, 5, 8, 8, 4, toggle);
+unread.Visible = false;
 
 const tabs = Instance.new('Frame');
 tabs.Name = 'Channels';
@@ -599,6 +607,7 @@ toggle.Activated.Connect(() => { window.Visible = !window.Visible; });
 // Tab and "/" show and hide the window too, so the button follows the window.
 function followWindow() {
 	toggle.BackgroundTransparency = window.Visible ? 0.3 : 0.7;
+	if (window.Visible) unread.Visible = false;
 	// A hidden entry must not keep the keyboard.
 	if (typing && !window.Visible) entry.ReleaseFocus();
 }
@@ -656,7 +665,10 @@ function lineOf(message) {
 		: 'Not sent (' + message.Status + '): ' + message.Text;
 }
 
-ChatService.MessageReceived.Connect((message) => push(message.Channel, lineOf(message), message.Status !== 'Success'));
+ChatService.MessageReceived.Connect((message) => {
+	if (!window.Visible) unread.Visible = true;
+	push(message.Channel, lineOf(message), message.Status !== 'Success');
+});
 ChatService.DescendantAdded.Connect(rebuildTabs);
 ChatService.DescendantRemoving.Connect(() => task.defer(rebuildTabs));
 

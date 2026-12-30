@@ -72,7 +72,8 @@ a player says otherwise) calls `ToggleChat()`. It flips `PlayerGui.Chat.Window.V
 and leaves `PlayerGui.Chat.Enabled` to the game, so a chat the game turned off stays
 off. The window starts hidden. The button in the top left corner of the screen flips the
 same property. Tab does nothing while a text box has the keyboard. "/" shows a hidden
-window and focuses its entry.
+window and focuses its entry. A red dot on the button marks a message that came while
+the window was hidden.
 
 `GetCameras():SetEnabled(false)` unbinds the camera step;
 `GetControls():Disable()` stops writing intent (the character reads neutral).

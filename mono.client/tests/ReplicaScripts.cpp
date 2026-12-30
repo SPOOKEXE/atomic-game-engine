@@ -676,6 +676,11 @@ TEST_CASE(
 		message.Text = "Aa caf\xC3\xA9";
 		engine::script::AcceptTextChatMessage(replica.World, message);
 		replica.Tick();
+		// The button's dot is for a message the player has not seen.
+		const Entity unread = replica.World.FindFirstChild(toggle, "Unread");
+		REQUIRE(unread != NULL_ENTITY);
+		const auto dotted = [&] { return replica.World.Get<engine::gui::Element>(unread)->Visible; };
+		CHECK_FALSE(dotted());
 
 		// The line reaches the compiled list as text shaped with the interface
 		// fonts, where "A" and "a" are two glyphs.
@@ -771,8 +776,16 @@ TEST_CASE(
 		press();
 		CHECK_FALSE(shown());
 		CHECK(engine::gui::FocusedTextBox(replica.World) == NULL_ENTITY);
+
+		// A message that comes meanwhile puts the dot on the button until the window
+		// is open again.
+		CHECK_FALSE(dotted());
+		engine::script::AcceptTextChatMessage(replica.World, message);
+		replica.Tick();
+		CHECK(dotted());
 		press();
 		REQUIRE(shown());
+		CHECK_FALSE(dotted());
 
 		// Markup is shown as it was typed, a long line takes the room it needs,
 		// and the log scrolls to the newest line while keeping the older ones.
@@ -795,12 +808,12 @@ TEST_CASE(
 		const auto *scrolling = replica.World.Get<engine::gui::Scrolling>(log);
 		REQUIRE(scrolling != nullptr);
 		CHECK(scrolling->CanvasPosition.Y > 0.0f);
-		const Entity marked = replica.World.FindFirstChild(log, "Line2");
+		const Entity marked = replica.World.FindFirstChild(log, "Line3");
 		CHECK(replica.World.Get<engine::gui::Label>(marked)->Text == "Alice: <b>x</b>");
 		CHECK_FALSE(replica.World.Get<engine::gui::Label>(marked)->Rich);
 		const auto *plainBox = replica.World.Get<engine::gui::Resolved>(marked);
 		const auto *wideBox =
-			replica.World.Get<engine::gui::Resolved>(replica.World.FindFirstChild(log, "Line3"));
+			replica.World.Get<engine::gui::Resolved>(replica.World.FindFirstChild(log, "Line4"));
 		REQUIRE(plainBox != nullptr);
 		REQUIRE(wideBox != nullptr);
 		CHECK(wideBox->AbsoluteSize.Y > plainBox->AbsoluteSize.Y * 1.5f);

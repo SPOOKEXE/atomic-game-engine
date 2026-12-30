@@ -10,7 +10,8 @@
 // screens, so a full-screen menu covers it. The window starts hidden. A player
 // shows and hides it with the `Toggle` button in the top left corner or the default
 // `PlayerModule`'s `ToggleChat` action, Tab, which both flip `Window.Visible`; "/"
-// shows it too. A game takes the window and its button away with
+// shows it too. A red dot on the button says that a message came while the window was
+// hidden. A game takes the window and its button away with
 // `PlayerGui.Chat.Enabled`.
 // Channel tabs come from the replicated `ChatService` tree. The client and
 // Studio Play install the same script, in Luau or in JavaScript to match the
