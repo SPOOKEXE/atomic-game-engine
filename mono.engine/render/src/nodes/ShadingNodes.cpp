@@ -1579,10 +1579,9 @@ namespace engine::render {
 		if (context.Writes.size() != 1 || context.Reads.size() != 1) return false;
 		auto inputs = WeatherInputs();
 		if (!State->Caps.HasCompute || !State->WeatherFieldCompute || !inputs) {
-			// A painted cloud keeps the generation that holds its shadow map, and so does a planet.
+			// A painted cloud keeps the generation that holds its shadow map.
 			const auto *held = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
-			const auto &clouded = Prepared.CurrentLighting.EnvironmentState;
-			if ((!DomeCloudCastsShadow(clouded) && !EnvironmentModesOf(clouded).PlanetClouds) ||
+			if (!DomeCloudCastsShadow(Prepared.CurrentLighting.EnvironmentState) ||
 				(held != nullptr && held->Pages != nullptr))
 				State->ForgetWeatherWorld(Input.World);
 			return true;
@@ -1863,7 +1862,6 @@ namespace engine::render {
 	bool ViewRecording::RecordNodeWeatherIntegrate(const graph::RunContext &context) {
 		// The atlas of local light shadows is an optional seventh read.
 		if (context.Reads.size() < 6 || context.Reads.size() > 7 || context.Writes.size() != 2) return false;
-		if (PlanetCloudsHere()) return RecordPlanetClouds(context);
 		const auto inputs = WeatherInputs();
 		if (Live.WeatherFallbackApplied || !State->Caps.HasCompute || !State->WeatherRaysCompute || !inputs ||
 			!VisibleWeatherMedium(Prepared.CurrentLighting.EnvironmentState))
@@ -2031,7 +2029,6 @@ namespace engine::render {
 
 	bool ViewRecording::RecordNodeWeatherHistory(const graph::RunContext &context) {
 		if (!context.Reads.empty() || context.Writes.size() != 2) return false;
-		if (PlanetCloudsHere()) return true;
 		const auto inputs = WeatherInputs();
 		const auto generation = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
 		const bool empty =
@@ -2046,7 +2043,6 @@ namespace engine::render {
 
 	bool ViewRecording::RecordNodeWeatherReconstruct(const graph::RunContext &context) {
 		if (context.Reads.size() != 6 || context.Writes.size() != 2) return false;
-		if (PlanetCloudsHere()) return RecordPlanetCloudReconstruct(context);
 		const auto inputs = WeatherInputs();
 		const auto generation = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
 		const bool empty =
