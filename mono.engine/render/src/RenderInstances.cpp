@@ -2014,8 +2014,8 @@ namespace engine::render {
 			}
 		}
 
-		// A window of no size and no texels.
-		constexpr uint32_t NO_CROWNS_BYTES = sizeof(glm::vec4) * 3;
+		// A window of no size, the shape and one texel.
+		constexpr uint32_t NO_CROWNS_BYTES = sizeof(CrownFrame) + sizeof(glm::vec4) * 2;
 		{
 			SDL_GPUBufferCreateInfo info{};
 			info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;

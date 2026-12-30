@@ -2476,7 +2476,7 @@ namespace engine::render {
 		Prepared.Uniforms.Ambient = State->Ambient;
 		Prepared.Uniforms.OutdoorAmbient =
 			glm::vec4(glm::vec3(State->OutdoorAmbient), SeaHeight(Recording.WaterOf()));
-		if (State->Foliage != nullptr) Prepared.Uniforms.Crowns = State->Foliage->Crowned().Window;
+		if (State->Foliage != nullptr) Prepared.Uniforms.Crowns = State->Foliage->Crowned().Frame;
 		Prepared.Uniforms.Direct = State->Direct;
 		const bool shades = !Prepared.Refuses(scene::RenderFeature::Shadows);
 		Prepared.Uniforms.Ambient.w = shades ? State->SunShade.MicroShadows : 0.0f;
