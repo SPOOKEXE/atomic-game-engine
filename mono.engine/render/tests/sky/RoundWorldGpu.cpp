@@ -2,8 +2,10 @@
 // along: whatever takes a way for up gives the same picture everywhere, however light is worked out.
 
 #include "../StageFixture.hpp"
+#include "../terrain/GroundWorld.hpp"
 #include "sky/AirModel.hpp"
 
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <array>
@@ -166,5 +168,55 @@ TEST_CASE(
 						 << ", over two " << found.Share * 100.0f << " %"
 			);
 		}
+	}
+}
+
+TEST_CASE("layers of round ground go by the up and the height of their own place", "[render][gpu][planet]") {
+	GroundWorld world(160, 100);
+	world.AddLayer("Low", {.Colour = {0.05f, 0.6f, 0.05f}, .Index = 0});
+	const ecs::Entity high = world.AddLayer(
+		"High", {.Colour = {0.7f, 0.02f, 0.02f}, .MinimumHeight = 60.0f, .HeightBlend = 2.0f, .Index = 1}
+	);
+	world.AddLayer("Wall", {.Colour = {0.02f, 0.02f, 0.8f}, .MinimumSlope = 20.0f, .Index = 2});
+	const ecs::Entity ball =
+		world.Store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")), "Ball");
+	scene::TerrainPlanet planet{.Radius = 20'000.0f, .Relief = 4.0f, .HasAir = false};
+	world.Store.Set(ball, planet);
+	REQUIRE(world.Store.SetParent(ball, scene::TerrainInstanceOf(world.Store)));
+	world.Seen.Lighting.OutdoorAmbient = {0.0f, 0.0f, 0.0f};
+	world.Seen.Lighting.Ambient = {0.6f, 0.6f, 0.6f};
+	world.Seen.Camera.FarPlane = 50'000.0f;
+
+	const size_t all = 160 * 100;
+	const auto red = [](int r, int g, int b) { return r > g + 80 && r > b + 80; };
+	const auto green = [](int r, int g, int b) { return g > r + 80 && g > b + 80; };
+	const auto blue = [](int r, int g, int b) { return b > r + 80 && b > g + 80; };
+	for (const auto &[name, up] :
+		 {std::pair{"top", glm::vec3(0, 1, 0)},
+		  {"far side", glm::vec3(0, -1, 0)},
+		  {"flank", glm::vec3(1, 0, 0)},
+		  {"between", glm::normalize(glm::vec3(-0.6f, -0.5f, 0.62f))}}) {
+		INFO(name);
+		// The eye is at the world's zero, wherever on the ball that is.
+		const glm::vec3 middle = up * -(planet.Radius + 40.0f);
+		planet.Position = {middle.x, middle.y, middle.z};
+		world.Store.Set(ball, planet);
+		world.Seen.Lighting.EnvironmentState.Planets = scene::LocalPlanetsOf(world.Store);
+		const glm::vec3 side = std::abs(up.y) > 0.9f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0);
+		const glm::vec3 look = glm::normalize(glm::cross(side, up)) - 0.6f * up;
+		world.Seen.CameraFrame = core::CFrame::LookAt({}, {look.x, look.y, look.z}, {up.x, up.y, up.z});
+		world.Seen.Lighting.Direction = core::Vector3{-up.x, -up.y, -up.z};
+		world.Store.GetMutable<scene::TerrainLayer>(high)->MinimumHeight = 60.0f;
+		world.Settle();
+		const auto low = world.Take((std::string("round-ground-low-") + name + ".bmp").c_str());
+		CHECK(Count(low, green) > all * 7 / 10);
+		CHECK(Count(low, red) == 0);
+		CHECK(Count(low, blue) == 0);
+		// The same ground once the layer begins below it.
+		world.Store.GetMutable<scene::TerrainLayer>(high)->MinimumHeight = -60.0f;
+		world.Settle();
+		const auto above = world.Take((std::string("round-ground-high-") + name + ".bmp").c_str());
+		CHECK(Count(above, red) > all * 7 / 10);
+		CHECK(Count(above, green) == 0);
 	}
 }

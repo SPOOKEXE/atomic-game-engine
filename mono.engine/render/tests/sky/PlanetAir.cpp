@@ -172,6 +172,11 @@ TEST_CASE("layers of round ground are told how high and how level it lies anywhe
 	planets.Bodies[0].Planet = {.Radius = 1'000'000.0f};
 	const auto land = scene::PlanetGround::Make(planets.Bodies[0].Planet, nullptr);
 	const auto round = scene::RoundGround::Make(planets, {&land, 1});
+	// A way past the horizon meets no ground before the lowest that is drawn.
+	const PlaceRows drawn = PlaceRowsOf(Lit(1'000'000.0f), {0, 2, 0}, round.get());
+	CHECK(drawn.Head[7].w == float(round->Bodies()[0].Radius - round->Bodies()[0].Inner));
+	CHECK(drawn.Head[7].w > 0.0f);
+	CHECK(PlaceRowsOf(Lit(1'000'000.0f), {0, 2, 0}).Head[7].w == 0.0f);
 	const scene::TerrainLayer layer{.Index = 0};
 	const std::array<double, 3> far{0.0, -2'000'750.0, 0.0}, flank{1'000'040.0, -1'000'000.0, 0.0};
 	const TerrainRulesUniforms under = TerrainRulesFor({&layer, 1}, far, round.get());

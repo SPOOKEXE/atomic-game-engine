@@ -221,6 +221,21 @@ TEST_CASE("a body without air has black sky, sharp stars and a white sun by day"
 		for (uint32_t x = 1; x < 320; ++x)
 			sharp += Apart(earth.At(x, y), earth.At(x - 1, y)) > 4.0f;
 	CHECK(sharp == 0);
+	// Nor high over a sunlit land, where the sky is black, and far off they are back.
+	const auto brightest = [&](float metres) {
+		stage.Eye(metres, 1.2f);
+		const HdrImage seen = stage.Capture("image-export");
+		seen.Save("planetsky stars from " + std::to_string(int(metres)));
+		float most = 0.0f;
+		for (const glm::vec4 &pixel : seen.Pixels)
+			most = std::max(most, pixel.g);
+		return most;
+	};
+	const float over = brightest(60'000.0f), space = brightest(2'316'000.0f);
+	INFO("over the land " << over << ", in space " << space);
+	CHECK(over < 0.2f * space);
+	CHECK(space > 0.5f);
+	stage.Eye(2.0f, 0.4f);
 	// By night the stars come through the air.
 	stage.Sun(-0.5, 0.0);
 	const HdrImage night = stage.Capture("image-export");
@@ -288,6 +303,30 @@ TEST_CASE("the air lies before whatever is drawn, however it is drawn", "[render
 			stage.Rows[0].Transparency = 0.002f;
 			check("a clear surface", {0, 2, 0}, {0, 0, -1}, metres);
 		}
+	}
+	SECTION("a bed far under the zero height") {
+		// From space a deep bed has the air over it that a shore has.
+		stage.Eye(243'000.0f, -1.5f);
+		const float down = stage.Way(120, 80).y;
+		const auto bed = [&](float height) -> glm::vec3 {
+			stage.Rows.clear();
+			stage
+				.Add(
+					{0, height, 0},
+					glm::angleAxis(-float(PI) / 2, glm::vec3(1, 0, 0)),
+					{9e5f, 9e5f},
+					{0, 0, 0}
+				)
+				.CastShadow = false;
+			for (int frame = 0; frame < 4; ++frame)
+				stage.Draw();
+			return stage.Capture("image-export").At(120, 80);
+		};
+		REQUIRE(down < -0.9f);
+		const glm::vec3 shore = bed(0.0f), deep = bed(-6'000.0f);
+		INFO("shore " << shore.r << ", " << shore.b << ", deep " << deep.r << ", " << deep.b);
+		CHECK(Apart(shore, deep) <= 1.0f);
+		CHECK(Shown(shore.b) < 130.0f);
 	}
 	SECTION("behind a mirror") {
 		scene::SurfacePane pane;
