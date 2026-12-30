@@ -91,8 +91,25 @@ namespace engine::scene {
 		// Of all of that. Never zero.
 		uint64_t Signature = 0;
 	};
+	// Ground so near that plants of the layer belong there, and they have not come yet.
+	struct BareSquare {
+		// Metres from the world's zero.
+		PlanetPlace Middle{};
+		// Metres from there to a side.
+		float Half = 0.0f;
+		// How much of the ground cover and of the shrubs is missing. It falls to zero over the ticks after
+		// they came.
+		//@{
+		float Grass = 0.0f, Shrubs = 0.0f;
+		//@}
+
+		bool operator==(const BareSquare &) const = default;
+	};
+
 	// The resource. Empty where no plants reach far, or the ground is flat.
 	struct FarWoodsShown {
 		std::shared_ptr<const FarWoods> Woods;
+		// Null while nothing is missing.
+		std::shared_ptr<const std::vector<BareSquare>> Bare;
 	};
 }

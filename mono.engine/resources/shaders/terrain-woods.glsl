@@ -441,6 +441,10 @@ struct LowSeen {
 
 // The shares of its distance at which the first plants of a kind end, for they end by their size.
 const float GRASS_ENDS = 0.28, SHRUBS_END = 0.6;
+// Metres of the smallest tuft. `TerrainNoise` takes powers of two.
+const float GRASS_GRAIN = 0.0625;
+// The share of a full stand of shrubs that stands between two thickets, one here and there.
+const float SHRUBS_ALONE = 0.1;
 // The darkest shade under a shrub, and that between blades of grass.
 const float SHRUB_SHADE = 0.5, GRASS_SHADE = 0.1;
 // How bright blades are beside an even cover of their colour: they stand in each other's shade.
@@ -449,6 +453,25 @@ const vec3 GRASS_LIT = vec3(0.4, 0.45, 0.45);
 // How many of the plants of a kind are drawn as such.
 float LowStands(float away, float to, float ends) {
 	return clamp((1.0 - away / max(to, 1e-3)) / (1.0 - ends), 0.0, 1.0);
+}
+
+vec2 LowBareAt(ivec2 cell) {
+	uint at = uint(cell.y * 32 + cell.x);
+	uint kept = terrainWoods.Bare[at >> 4][(at >> 2) & 3u] >> ((at & 3u) * 8u);
+	return vec2(kept & 15u, (kept >> 4) & 15u) / 15.0;
+}
+
+// How much of the ground cover and of the shrubs that belong to a place near the eye has not come yet.
+vec2 LowBare(vec3 place) {
+	if (terrainWoods.Low.z <= 0.0) return vec2(0.0);
+	vec2 on = vec2(dot(place, terrainWoods.Across.xyz), dot(place, terrainWoods.Down.xyz)) * terrainWoods.Across.w;
+	on = clamp(on + 15.5, 0.0, 30.999);
+	ivec2 low = ivec2(on);
+	on -= vec2(low);
+	return mix(
+		mix(LowBareAt(low), LowBareAt(low + ivec2(1, 0)), on.x),
+		mix(LowBareAt(low + ivec2(0, 1)), LowBareAt(low + ivec2(1, 1)), on.x), on.y
+	);
 }
 
 struct Shrub {
@@ -509,23 +532,36 @@ LowSeen LowSeenOn(vec3 place, vec2 on, vec3 way, vec3 normal, vec3 sun, float sh
 	if (free <= 0.0 || terrainWoods.Low.x <= 0.0) return seen;
 	float away = length(place), facing = max(-dot(way, normal), 0.05);
 	float slant = min(sqrt(max(1.0 - facing * facing, 0.0)) / facing, 12.0);
-	float grasses = free * (1.0 - LowStands(away, terrainWoods.Low.x, GRASS_ENDS));
-	float shrubs = free * (1.0 - LowStands(away, terrainWoods.Low.y, SHRUBS_END));
+	vec2 stands = vec2(LowStands(away, terrainWoods.Low.x, GRASS_ENDS), LowStands(away, terrainWoods.Low.y, SHRUBS_END));
+	if (away < max(terrainWoods.Low.x, terrainWoods.Low.y)) stands *= 1.0 - LowBare(place);
+	float grasses = free * (1.0 - stands.x), shrubs = free * (1.0 - stands.y);
 	vec4 mean = WoodPage(woodSought, 5.0);
 	if (grasses > 0.0) {
 		vec4 grass = WoodPage(woodSought, 7.0);
-		// Blades some pixels wide, and the clumps and patches they stand in. From further off a grain is many
-		// blades, and one is more like the next.
-		float octave = max(log2(width * 2.0 / 0.25), 0.0), whole = floor(octave), grain = 0.25 * exp2(whole);
-		float blades = mix(TerrainNoise(on, grain, 0.0), TerrainNoise(on, 2.0 * grain, 0.0), octave - whole);
-		float lights = mix(TerrainNoise(on + 151.0, grain, 0.0), TerrainNoise(on + 151.0, 2.0 * grain, 0.0), octave - whole) - 0.5;
-		float clear = 1.0 / (1.0 + 0.5 * octave);
-		float patches = 0.7 * TerrainNoise(on + 71.0, 8.0, width) + 0.5 * TerrainNoise(on + 33.0, 2.0, width) - 0.6;
-		float hides = clamp((1.0 - pow(1.0 - mean.a, 1.0 + 0.8 * min(slant, 3.0))) * (1.0 + 0.8 * patches), 0.0, 0.95);
-		// Of a noise like this so much lies over that.
-		float over = 0.5 + 0.55 * (0.5 - hides);
-		seen.Hides = mix(hides, smoothstep(over - 0.07, over + 0.07, blades), clear) * grasses;
-		float light = exp2(5.2 * clear * lights) / (1.0 + 0.2 * clear * clear);
+		// Tufts of a pixel or two, and from further off each is many: then one is more like the next.
+		float octave = max(log2(width * sqrt(facing) * 1.1 / GRASS_GRAIN), 0.0), whole = floor(octave), part = octave - whole;
+		float grain = GRASS_GRAIN * exp2(whole);
+		float clear = 1.0 / (1.0 + 0.3 * max(octave - 1.0, 0.0) + 0.1 * slant);
+		// Sparse and dense patches, and slow ones of lighter and of darker grass.
+		float sparse = TerrainNoise(on + 33.0, 2.0, width) + 0.6 * TerrainNoise(on + 71.0, 8.0, width) - 0.8;
+		float slow = 0.5 * TerrainNoise(on + 93.0, 16.0, width) + 0.5 * TerrainNoise(on + 17.0, 32.0, width) - 0.5;
+		float above = clamp(mean.a * (1.0 + 1.1 * sparse), 0.0, 0.95);
+		float hides = 1.0 - pow(1.0 - above, 1.0 + 0.8 * min(slant, 3.0));
+		// Slices through the tufts from the top down, each further back on the way: so a tuft stands up.
+		vec2 back = -way.xz / max(-way.y, 0.2) * grain * (1.0 + part) * 1.2;
+		float over = 0.5 + 0.43 * (0.5 - above) - 0.026 * min(slant, 3.0), open = 1.0, lit = 0.0;
+		for (int slice = 2; slice >= 0; --slice) {
+			float up = 0.5 * float(slice);
+			vec2 at = on + back * up, turned = mat2(0.6, -0.45, 0.45, 0.6) * at + 311.0;
+			float tufts = 0.62 * mix(TerrainNoise(at, grain, 0.0), TerrainNoise(at, 2.0 * grain, 0.0), part) + 0.38 * TerrainNoise(turned, 2.0 * grain, 0.0);
+			float met = open * smoothstep(-0.05, 0.05, tufts - over - 0.1 * up);
+			if (met <= 0.0) continue;
+			float luck = 0.6 * TerrainNoise(turned + 151.0, grain, 0.0) + 0.4 * TerrainNoise(at + 57.0, 4.0 * grain, 0.0) - 0.5;
+			lit += met * exp2(6.5 * clear * luck) * mix(1.0, 0.45 + 0.9 * up, clear);
+			open -= met;
+		}
+		float light = mix(1.0, lit / max(1.0 - open, 1e-3), step(open, 0.999)) * (1.0 + 0.7 * slow);
+		seen.Hides = mix(hides, 1.0 - open, clear) * grasses;
 		seen.Colour = grass.rgb * grass.rgb * GRASS_LIT * (0.6 + 0.28 * min(slant, 4.0)) * light * mix(vec3(0.95, 1.0, 1.05), vec3(1.15, 1.0, 0.9), clamp(light - 0.5, 0.0, 1.0));
 		seen.Floor = 1.0 - GRASS_SHADE * grasses;
 	}
@@ -536,7 +572,8 @@ LowSeen LowSeenOn(vec3 place, vec2 on, vec3 way, vec3 normal, vec3 sun, float sh
 		vec4 darker = WoodPage(woodSought, 6.0);
 		vec3 all = mean.rgb * mean.rgb, dark = darker.rgb * darker.rgb;
 		vec3 lighter = darker.w < 0.95 ? max(all - dark * darker.w, 0.0) / (1.0 - darker.w) : all;
-		cover = min(cover * WoodThicket(woodFoot, width) / WOOD_THICKETS, 0.9);
+		float full = min(cover / mix(WOOD_THICKETS, 1.0, SHRUBS_ALONE), 0.9);
+		cover = full * mix(WoodThicket(woodFoot, width), 1.0, SHRUBS_ALONE);
 		float alone = smoothstep(1.0, 2.6, min(size.x, size.y) / width);
 		float sides = 1.0 - pow(1.0 - cover * stand.w, 1.0 + 0.8 * slant * size.y / size.x);
 		float hides = sides * (1.0 - alone), under = 1.0 - SHRUB_SHADE * cover * (1.0 - alone);
@@ -544,7 +581,7 @@ LowSeen LowSeenOn(vec3 place, vec2 on, vec3 way, vec3 normal, vec3 sun, float sh
 		if (alone > 0.0) {
 			// So wide a square that most of them hold a shrub, in steps, or the lattice would tear.
 			float cell = exp2(ceil(2.0 * log2(size.x * 1.25)) * 0.5), room = 0.785 * size.x * size.x * 0.83 / (cell * cell);
-			for (int step = 0; step < 6 && cover / room < 0.45; ++step) {
+			for (int step = 0; step < 6 && full / room < 0.45; ++step) {
 				cell *= 1.41421356;
 				room *= 0.5;
 			}
@@ -552,13 +589,14 @@ LowSeen LowSeenOn(vec3 place, vec2 on, vec3 way, vec3 normal, vec3 sun, float sh
 			float taken = min(cover / room, 1.0);
 			Shrub shrub = ShrubOn(on, way, lean, size, cell, taken);
 			if (shrub.Back >= 0.0) {
-				float leaves = TerrainNoise(on - way.xz * shrub.Back + vec2(0.7, 0.4) * shrub.Back * way.y, 0.5, width);
+				vec2 leaf = on - way.xz * shrub.Back + vec2(0.7, 0.4) * shrub.Back * way.y;
+				float leaves = TerrainNoise(leaf, exp2(ceil(log2(max(0.2 * size.x, width)))), 0.0);
 				// Its leaves are thin at the rim, and dark below.
-				float rim = clamp(1.6 * abs(dot(shrub.Normal, way)), 0.0, 1.0);
-				hides += alone * smoothstep(-0.1, 0.1, rim * (0.5 + 0.5 * stand.w) - leaves);
+				float rim = clamp(1.2 * abs(dot(shrub.Normal, way)), 0.0, 1.0);
+				hides += alone * smoothstep(-0.05, 0.05, rim * (0.5 + 0.45 * stand.w) - leaves * 0.85);
 				float kind = step(fract(shrub.Luck * 5.7), darker.w);
-				colour = mix(all, mix(lighter, dark, kind) * (0.7 + 0.6 * shrub.Luck) * (0.6 + 0.8 * leaves) * (0.75 + 0.35 * shrub.Normal.y), alone);
-				facingSun = mix(facingSun, normalize(shrub.Normal + normal * 0.6), alone);
+				colour = mix(all, mix(lighter, dark, kind) * (0.7 + 0.6 * shrub.Luck) * (0.6 + 0.8 * leaves), alone);
+				facingSun = mix(facingSun, normalize(shrub.Normal + normal * 2.5), alone);
 			} else if (sun.y > 0.1) {
 				if (ShrubOn(on, -sun, lean, size, cell, taken).Back >= 0.0) under *= 1.0 - SHRUB_SHADE * alone;
 			}

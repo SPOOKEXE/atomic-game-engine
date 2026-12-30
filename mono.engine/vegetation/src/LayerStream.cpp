@@ -59,6 +59,8 @@ namespace engine::vegetation {
 		// changes together: each change makes the renderer draw its wide shadow maps again.
 		constexpr float HOLD_BEYOND = 96.0f;
 		constexpr uint64_t HOLD_TICKS = 120;
+		// In so many the painted ground gives way to low plants that have come.
+		constexpr uint64_t TAKE_OVER_TICKS = 20;
 
 		constexpr int REGION_SHIFT = 1;
 		static_assert(REGION_CHUNKS == int64_t{1} << REGION_SHIFT);
@@ -361,6 +363,27 @@ namespace engine::vegetation {
 		Adrift = true;
 		Growing.clear();
 		Dirty = Unsurveyed = true;
+	}
+
+	void LayerStream::AppendBare(uint64_t tick, std::vector<scene::BareSquare> &out) const {
+		if (FarOff == nullptr || Now->Cells == nullptr) return;
+		const auto missing = [tick](const Planting &planting) {
+			// Nothing grows there, or all of it was cleared.
+			if (planting.Placed && planting.Dressed && planting.Standing.empty()) return 0.0f;
+			if (planting.DrawnAt == 0) return 1.0f;
+			return std::max(1.0f - float(tick - planting.DrawnAt) / float(TAKE_OVER_TICKS), 0.0f);
+		};
+		for (const ChunkPlace &place : Order) {
+			const Chunk &chunk = *place.Held;
+			const float grass = chunk.Distance <= Settings.GroundDistance ? missing(chunk.Cover) : 0.0f;
+			const float shrubs = chunk.Distance <= Settings.ViewDistance ? missing(chunk.Woody) : 0.0f;
+			if ((grass <= 0.0f && shrubs <= 0.0f) || !chunk.Foot) continue;
+			scene::BareSquare square{Now->Cells->BodyOf(place.Key).Middle, 0.0f, grass, shrubs};
+			for (size_t axis = 0; axis < 3; ++axis)
+				square.Middle[axis] += (*chunk.Foot)[axis];
+			square.Half = float(Now->Cells->Extent(place.Key, 0) * 0.5);
+			out.push_back(square);
+		}
 	}
 
 	VegetationStats LayerStream::Stats() const {
@@ -1335,6 +1358,7 @@ namespace engine::vegetation {
 		// batches. Ground cover fills them alone and stays apart, so a chunk that
 		// changes sends only its own again.
 		std::map<uint64_t, std::vector<scene::FoliageInstance>> woody;
+		std::vector<Planting *> held;
 		std::vector<const Planting *> covers;
 		for (int64_t z = 0; z < REGION_CHUNKS; ++z)
 			for (int64_t x = 0; x < REGION_CHUNKS; ++x) {
@@ -1342,6 +1366,7 @@ namespace engine::vegetation {
 					Chunks.find({key.X * REGION_CHUNKS + x, key.Z * REGION_CHUNKS + z, key.Face});
 				if (chunk == Chunks.end()) continue;
 				covers.push_back(&chunk->second.Cover);
+				held.insert(held.end(), {&chunk->second.Woody, &chunk->second.Cover});
 				for (const StandingBatch &standing : chunk->second.Woody.Standing) {
 					std::vector<scene::FoliageInstance> &plants = woody[standing.Individual];
 					plants.insert(
@@ -1355,6 +1380,12 @@ namespace engine::vegetation {
 			for (const StandingBatch &standing : cover->Standing)
 				batches.push_back(standing.Plants);
 		PublishRegion(store, pool, room, FrameOf(key, REGION_SHIFT), std::move(batches), region);
+		for (Planting *planting : held) {
+			if (region.Refused || planting->Standing.empty())
+				planting->DrawnAt = 0;
+			else if (planting->DrawnAt == 0)
+				planting->DrawnAt = std::max<uint64_t>(store.Time().Tick, 1);
+		}
 	}
 
 	// Stands what a region holds as one field, and counts it.

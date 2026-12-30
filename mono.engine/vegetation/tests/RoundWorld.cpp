@@ -15,6 +15,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
+#include <engine/scene/planets/FarWoods.hpp>
 #include <engine/scene/planets/PlanetBake.hpp>
 #include <engine/scene/planets/PlanetBiomes.hpp>
 #include <engine/scene/planets/PlanetFaces.hpp>
@@ -1275,4 +1276,59 @@ TEST_CASE("the far pictures of a biome and its neighbours have room, invented or
 	const float all = ages(PLANT_VARIANTS);
 	for (const uint32_t fewer : {2u, 3u, 4u})
 		CHECK(std::abs(ages(fewer) - all) < 0.02f);
+}
+
+TEST_CASE("ground of a planet says where its low plants have not come yet, also to an eye that comes back") {
+	VegetationLayer layer = Ball::Near();
+	layer.FarDistance = 200.0f;
+	Ball ball(layer);
+	const PlanetPlace home = Unit({0.2, 0.3, 1.0}), away = Unit({0.5, 0.3, 1.0});
+	// The square under the eye, or null for one that has all its plants.
+	const auto under = [&]() -> const scene::BareSquare * {
+		const auto *const shown = ball.World.Resource<scene::FarWoodsShown>();
+		REQUIRE(shown != nullptr);
+		REQUIRE(shown->Woods != nullptr);
+		if (shown->Bare == nullptr) return nullptr;
+		const Vector3 eye = ball.World.Get<scene::Transform>(ball.Eye)->Frame.Position;
+		const world::WorldPoint at = world::WorldPointOf(ball.World, eye);
+		PlanetPlace foot = Unit({at.X, at.Y, at.Z});
+		for (double &axis : foot)
+			axis *= RADIUS;
+		for (const scene::BareSquare &square : *shown->Bare)
+			if (SquaredBetween(square.Middle, foot) < 2.0 * square.Half * square.Half) return &square;
+		return nullptr;
+	};
+	for (const PlanetPlace &way : {home, away, home}) {
+		ball.LookAt(way);
+		ball.Tick(VegetationRole::Presented);
+		const scene::BareSquare *square = under();
+		REQUIRE(square != nullptr);
+		CHECK(square->Grass == 1.0f);
+		CHECK(square->Shrubs == 1.0f);
+		// Its paint goes step by step once the plants are drawn, and none is left at the end.
+		float last = 1.0f;
+		int steps = 0;
+		for (int tick = 0; tick < 20'000 && last > 0.0f; ++tick) {
+			ball.Tick(VegetationRole::Presented);
+			square = under();
+			const float now = square != nullptr ? square->Grass : 0.0f;
+			REQUIRE(now <= last);
+			REQUIRE(last - now < 0.11f);
+			steps += now < last ? 1 : 0;
+			last = now;
+			std::this_thread::sleep_for(std::chrono::microseconds(200));
+		}
+		CHECK(last == 0.0f);
+		CHECK(steps > 5);
+		ball.Settle();
+		for (int tick = 0; tick < 200; ++tick)
+			ball.Tick(VegetationRole::Presented);
+		CHECK(ball.World.Resource<scene::FarWoodsShown>()->Bare == nullptr);
+	}
+	// A server draws nothing, so nothing is missing there.
+	Ball server(layer);
+	server.LookAt(home);
+	server.Tick(VegetationRole::Colliders);
+	const auto *const shown = server.World.Resource<scene::FarWoodsShown>();
+	CHECK((shown == nullptr || (shown->Woods == nullptr && shown->Bare == nullptr)));
 }

@@ -1224,7 +1224,15 @@ namespace engine::render {
 			Colours = TerrainColoursFor(ground.Layers, ground.Maps, eye, round);
 			Turf = Turfs ? TerrainTurfFor(ground.Layers, frame.FocalPixels) : TerrainTurfUniforms{};
 			Woods = WoodedSurface != nullptr && WoodedSeen != nullptr && WoodsSurface != nullptr
-						? TerrainWoodsFor(ground.Woods.get(), round, eye, frame.FocalPixels, state.Sun)
+						? TerrainWoodsFor(
+							  ground.Woods.get(),
+							  ground.Bare != nullptr ? std::span(*ground.Bare)
+													 : std::span<const scene::BareSquare>{},
+							  round,
+							  eye,
+							  frame.FocalPixels,
+							  state.Sun
+						  )
 						: TerrainWoodsUniforms{};
 			WoodTable =
 				Woods.Eye.y > 0.0f ? WoodPages.Get(state.Device, command, *ground.Woods, Serial) : nullptr;

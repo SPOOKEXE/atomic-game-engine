@@ -6,7 +6,12 @@
 #include <engine/core/Log.hpp>
 #include <engine/scene/planets/PlanetGround.hpp>
 
+#include <glm/common.hpp>
+#include <glm/geometric.hpp>
+#include <glm/vec2.hpp>
+
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <utility>
 
@@ -16,6 +21,49 @@ namespace engine::render {
 
 		// `WOOD_GROWS` of `terrain-woods.glsl`.
 		constexpr float GROWS = 0.55f;
+
+		// Writes which cells around the eye wait for plants. A square counts for as much of a cell as it
+		// covers, turned to lie along it, which is off by less than a cell.
+		void LayBare(
+			TerrainWoodsUniforms &out,
+			std::span<const scene::BareSquare> bare,
+			const scene::PlanetPlace &above,
+			const scene::PlanetPlace &eye
+		) {
+			static constexpr int SIDE = TerrainWoodsUniforms::BARE_SIDE;
+			const glm::vec3 up(above[0], above[1], above[2]);
+			const glm::vec3 beside =
+				std::abs(up.x) < 0.6f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 0.0f, 1.0f);
+			const glm::vec3 across = glm::normalize(glm::cross(up, beside)), down = glm::cross(up, across);
+			// The outermost cells lie past the last plant.
+			const float cell = std::max(out.Low.x, out.Low.y) / (float(SIDE) * 0.5f - 1.0f);
+			if (cell <= 0.0f) return;
+			std::array<glm::vec2, size_t(SIDE) * SIDE> cells{};
+			for (const scene::BareSquare &square : bare) {
+				const glm::vec3 from(
+					square.Middle[0] - eye[0], square.Middle[1] - eye[1], square.Middle[2] - eye[2]
+				);
+				const glm::vec2 middle =
+					glm::vec2(glm::dot(from, across), glm::dot(from, down)) / cell + float(SIDE) * 0.5f;
+				const glm::vec2 low = middle - square.Half / cell, high = middle + square.Half / cell;
+				const auto first = [](float at) { return std::clamp(int(std::floor(at)), 0, SIDE); };
+				const auto last = [](float at) { return std::clamp(int(std::ceil(at)), 0, SIDE); };
+				const auto part = [](int at, float from, float to) {
+					return std::min(float(at) + 1.0f, to) - std::max(float(at), from);
+				};
+				for (int y = first(low.y); y < last(high.y); ++y)
+					for (int x = first(low.x); x < last(high.x); ++x)
+						cells[size_t(y) * SIDE + x] += glm::vec2(square.Grass, square.Shrubs) *
+													   part(x, low.x, high.x) * part(y, low.y, high.y);
+			}
+			for (size_t at = 0; at < cells.size(); ++at) {
+				const glm::uvec2 kept(glm::clamp(cells[at], 0.0f, 1.0f) * 15.0f + 0.5f);
+				out.Bare[at / 16][glm::length_t(at / 4 % 4)] |= (kept.x | kept.y << 4) << (at % 4 * 8);
+			}
+			out.Low.z = 1.0f;
+			out.Across = glm::vec4(across, 1.0f / cell);
+			out.Down = glm::vec4(down, 0.0f);
+		}
 
 		SDL_GPUTexture *
 		MakePages(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command, const FarWoods &woods) {
@@ -65,6 +113,7 @@ namespace engine::render {
 
 	TerrainWoodsUniforms TerrainWoodsFor(
 		const FarWoods *woods,
+		std::span<const scene::BareSquare> bare,
 		const scene::RoundGround *round,
 		const scene::PlanetPlace &eye,
 		float focalPixels,
@@ -89,6 +138,7 @@ namespace engine::render {
 		};
 		out.Sun = glm::vec4(sun, 0.0f);
 		out.Low = {woods->GrassTo, woods->ShrubsTo, 0.0f, 0.0f};
+		if (!bare.empty()) LayBare(out, bare, round->UpAt(eye), eye);
 		return out;
 	}
 

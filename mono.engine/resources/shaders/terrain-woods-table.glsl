@@ -15,8 +15,15 @@ layout(set = TERRAIN_UNIFORM_SET, binding = TERRAIN_WOODS) uniform TerrainWoods 
 	vec4 Table;
 	// xyz: towards the sun.
 	vec4 Sun;
-	// Metres from the eye at which the last ground cover and the last shrub stand.
+	// xy: metres from the eye at which the last ground cover and the last shrub stand. z: 1 where some of
+	// them have not come yet.
 	vec4 Low;
+	// The axes of the cells around the eye that say where, and in w one over the metres of one.
+	vec4 Across;
+	vec4 Down;
+	// 32 rows of 32 cells, a byte each: how much of the ground cover is missing in the low half of it, and
+	// of the shrubs in the high.
+	uvec4 Bare[64];
 } terrainWoods;
 
 const float WOOD_TALLEST = 80.0, WOOD_WIDEST = 32.0; // `scene::FarWoods`

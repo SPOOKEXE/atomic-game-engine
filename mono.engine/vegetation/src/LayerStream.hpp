@@ -249,6 +249,9 @@ namespace engine::vegetation {
 			return FarOff;
 		}
 
+		// Adds the squares of round ground that wait for plants which `Woods` leaves to this layer.
+		void AppendBare(uint64_t tick, std::vector<scene::BareSquare> &out) const;
+
 		// Painted surfaces whose plants are down because they move.
 		std::span<const ecs::Entity> Moving() const {
 			return Paint.Moving();
@@ -311,6 +314,8 @@ namespace engine::vegetation {
 			bool Dressed = true;
 			// Whether it was dressed before, so that doing it again is an edit.
 			bool Stood = false;
+			// The first tick its region's field held it, or zero.
+			uint64_t DrawnAt = 0;
 			// What its region's field holds of it.
 			std::vector<StandingBatch> Standing;
 		};

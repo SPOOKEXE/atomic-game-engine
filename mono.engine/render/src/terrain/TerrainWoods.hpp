@@ -12,8 +12,10 @@
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
+#include <array>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace engine::render {
@@ -23,7 +25,10 @@ namespace engine::render {
 	inline constexpr float WOODS_SHELL = 64.0f;
 
 	struct TerrainWoodsUniforms {
-		glm::vec4 Eye{0.0f}, Shift{0.0f}, Table{0.0f}, Sun{0.0f}, Low{0.0f};
+		static constexpr int BARE_SIDE = 32;
+
+		glm::vec4 Eye{0.0f}, Shift{0.0f}, Table{0.0f}, Sun{0.0f}, Low{0.0f}, Across{0.0f}, Down{0.0f};
+		std::array<glm::uvec4, size_t(BARE_SIDE) * BARE_SIDE / 16> Bare{};
 
 		bool operator==(const TerrainWoodsUniforms &) const = default;
 	};
@@ -36,6 +41,7 @@ namespace engine::render {
 	// @param sun         Towards it.
 	TerrainWoodsUniforms TerrainWoodsFor(
 		const scene::FarWoods *woods,
+		std::span<const scene::BareSquare> bare,
 		const scene::RoundGround *round,
 		const scene::PlanetPlace &eye,
 		float focalPixels,

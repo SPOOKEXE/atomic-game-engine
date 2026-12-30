@@ -201,13 +201,22 @@ namespace engine::vegetation {
 		// Says how the woods of the layer that reaches furthest go on past its last tree.
 		void TellWoods(ecs::Store &store) const {
 			std::shared_ptr<const scene::FarWoods> woods;
+			const LayerStream *from = nullptr;
 			for (const auto &[entity, layer] : Layers)
 				if (const auto &own = layer->Woods();
-					own != nullptr && (woods == nullptr || own->From > woods->From))
+					own != nullptr && (woods == nullptr || own->From > woods->From)) {
 					woods = own;
+					from = layer.get();
+				}
+			std::vector<scene::BareSquare> bare;
+			if (from != nullptr) from->AppendBare(store.Time().Tick, bare);
 			const auto *const told = store.Resource<scene::FarWoodsShown>();
-			if ((told != nullptr ? told->Woods : nullptr) != woods)
-				store.SetResource(scene::FarWoodsShown{std::move(woods)});
+			const bool same = told != nullptr && told->Bare != nullptr ? *told->Bare == bare : bare.empty();
+			if ((told != nullptr ? told->Woods : nullptr) == woods && same) return;
+			scene::FarWoodsShown shown{std::move(woods), nullptr};
+			if (!bare.empty())
+				shown.Bare = std::make_shared<const std::vector<scene::BareSquare>>(std::move(bare));
+			store.SetResource(std::move(shown));
 		}
 
 		// Keeps how each viewer moves, in metres a tick over the ground.

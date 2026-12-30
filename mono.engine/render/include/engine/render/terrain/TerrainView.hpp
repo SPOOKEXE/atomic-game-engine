@@ -46,6 +46,8 @@ namespace engine::render {
 		std::optional<scene::WaterAppearance> Rivers;
 		// How the woods of round ground go on past the last tree, or null.
 		std::shared_ptr<const scene::FarWoods> Woods;
+		// Where its low plants have not come yet, or null.
+		std::shared_ptr<const std::vector<scene::BareSquare>> Bare;
 		// Signatures of the layers and of the edits. Never zero.
 		//@{
 		uint64_t LayersKey = 0;
