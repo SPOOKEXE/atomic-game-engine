@@ -164,7 +164,7 @@ local Stork: Kinds.Species = {
 	Shy = 26,
 	Reach = 380,
 	Slope = 22,
-	Air = { Height = { 14, 26 }, Speed = 9, Beat = 1.9 },
+	Air = { Height = { 14, 26 }, Speed = 9, Beat = 1.9, Neck = 1.25 },
 	Coat = {
 		Pattern = "Feathers",
 		PatternSize = 0.045,

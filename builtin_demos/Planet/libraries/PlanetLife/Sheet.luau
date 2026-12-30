@@ -2,7 +2,7 @@
 -- One kind of animal on flat light, for whoever makes it: no planet, a grey room, and every pose side by side.
 --
 -- From the top: the side, three quarters, the front, the back and each other look; then feeding, lying and looking up,
--- the meshes for further off at the same size, and a wing beat for birds; then six steps of a walk; six of a trot; six of
+-- the meshes for further off at the same size, and a bird from above; then six steps of a walk; six of a trot; six of
 -- a gallop. Lines on the floor are 0.5 m apart, thick ones 1 m.
 
 local Lighting = game:GetService("Lighting")
@@ -16,7 +16,7 @@ local Rig = require(script.Parent.Rig)
 
 local Sheet = {}
 
-type One = { X: number, Row: number, Yaw: number, Gait: number, Turn: number, Level: number, Look: number }
+type One = { X: number, Row: number, Yaw: number, Gait: number, Turn: number, Level: number, Look: number, Above: boolean? }
 
 -- Shows a kind and fits the camera round it. `wide` is the picture's width over its height.
 function Sheet.Show(species: Kinds.Species, wide: number)
@@ -54,6 +54,10 @@ function Sheet.Show(species: Kinds.Species, wide: number)
 	local function add(row: number, x: number, yaw: number, gait: number, turn: number, level: number?, look: number?)
 		table.insert(all, { X = x, Row = row, Yaw = yaw, Gait = gait, Turn = turn, Level = level or 1, Look = look or 1 })
 	end
+	-- A bird on its wings from above, and in its own place among those that stand.
+	local function above(row: number, x: number)
+		table.insert(all, { X = x, Row = row, Yaw = 180, Gait = Rig.Glides, Turn = 0, Level = 1, Look = 1, Above = true })
+	end
 	local stands = if species.Rig == "Legs" or species.Rig == "Bird" then Rig.Stands else Rig.Walks
 	add(1, 1, 90, stands, 0)
 	add(1, 2, 135, stands, 0)
@@ -72,7 +76,11 @@ function Sheet.Show(species: Kinds.Species, wide: number)
 	end
 	add(2, 4, 90, stands, 0, 2)
 	add(2, 5, 90, stands, 0, 3)
-	add(2, 6, 135, stands, 0, 3)
+	if flies then
+		above(2, 6)
+	else
+		add(2, 6, 135, stands, 0, 3)
+	end
 	for step = 0, 5 do
 		add(3, step + 1, 90, Rig.Walks, step / 6)
 		add(4, step + 1, if flies then 150 else 90, Rig.Trots, step / 6)
@@ -86,7 +94,17 @@ function Sheet.Show(species: Kinds.Species, wide: number)
 		local offset = (index - 1) * 48
 		buffer.writef32(points, offset, (one.X - 3.5) * cellX)
 		buffer.writef32(points, offset + 4, -(one.Row - 1) * cellY)
-		buffer.writef32(points, offset + 16, math.sin(math.rad(-one.Yaw) / 2))
+		local size = if species.Variants ~= nil then species.Variants[one.Look].Size or 1 else 1
+		for axis = 24, 32, 4 do
+			buffer.writef32(points, offset + axis, size)
+		end
+		if one.Above then
+			-- Tipped up to show its back.
+			buffer.writef32(points, offset + 4, (0.42 - (one.Row - 1)) * cellY)
+			buffer.writef32(points, offset + 12, math.sin(math.rad(90) / 2))
+		else
+			buffer.writef32(points, offset + 16, math.sin(math.rad(-one.Yaw) / 2))
+		end
 		buffer.writeu32(points, offset + 40, (one.Look - 1) * 3 + one.Level)
 		buffer.writef32(points, offset + 44, Rig.Pack(one.Gait, one.Turn))
 	end
@@ -99,6 +117,7 @@ function Sheet.Show(species: Kinds.Species, wide: number)
 		part.Anchored = true
 		part.Size, part.Position = size, place
 		part.Color = Color3.new(colour, colour, colour)
+		part.CastShadow = false
 		part.Parent = workspace
 	end
 	local mark = if species.Length > 0.45 then 0.5 else 0.1

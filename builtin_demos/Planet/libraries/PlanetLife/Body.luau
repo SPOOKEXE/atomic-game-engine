@@ -27,7 +27,8 @@ Body.Skin = { Coat = 0, Horn = 1, Eye = 2, Bare = 3 }
 -- Flesh 0: share of the neck's turn, share of the head's; neck y z, head y z; an ear's own pivot and how far it flicks.
 -- Leg 1: place along it (1 knee, 2 ankle, 3 toe), which leg; hip y z, knee y z; ankle y z, toe z, how far it sprawls.
 -- Tail 2: place along it, 0; root y z, metres to the tip, how far it sways; 0.
--- Wing 3: place along it (1 elbow, 2 wrist, 3 tip), 0; shoulder x y z, 0; elbow x z, wrist x z.
+-- Wing 3: place along it (1 elbow, 2 wrist, 3 tip), folded y; shoulder x y z, folded x; elbow x, wrist x, folded z, and how
+-- far the folded skin there looks up, as an angle.
 -- Mote 4: its own number, another; home x y z, how far it flies; 0.
 local PART = { Flesh = 0, Leg = 1, Tail = 2, Wing = 3, Mote = 4 }
 
@@ -85,6 +86,8 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 	-- The line from muzzle to rump, for what is fixed to it: place, share of the neck's turn and of the head's.
 	local spine: { { Place: Vector3, Neck: number, Head: number } } = {}
 	local neckPivot, headPivot = Vector3.zero, Vector3.zero
+	-- The rows of the back, from the withers on, on which a wing lies when it is folded.
+	local back: { Row } = {}
 
 	local self = {}
 	self.Level = level
@@ -276,6 +279,7 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 		for index, row in of.Rows do
 			rows[index] = { 0, row[2], row[1], row[3], row[4], row[5] }
 		end
+		back = table.move(of.Rows, of.Neck, #of.Rows, 1, {} :: { Row })
 		headPivot = Vector3.new(0, of.Rows[of.Head][2], of.Rows[of.Head][1])
 		neckPivot = if of.Pivot ~= nil then Vector3.new(0, of.Pivot[1], of.Pivot[2]) else Vector3.new(0, of.Rows[of.Neck][2], of.Rows[of.Neck][1])
 		local function share(t: number): (number, number)
@@ -440,33 +444,71 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 		end)
 	end
 
-	-- A pair of wings, laid out spread and level: the shader folds them on the ground. The joints are {x, z} at the
-	-- height of the shoulder. Each row is {place, z of the front edge, z of the back edge, half the thickness}, where the
-	-- place is 0 at the shoulder, 1 at the elbow, 2 at the wrist and 3 at the tip.
-	function self.Wings(of: { Shoulder: Vector3, Elbow: { number }, Wrist: { number }, Tip: number, Rows: { Row }, Part: string? })
+	-- A pair of wings, laid out spread and level. The joints are {x, z} at the height of the shoulder. Each row is
+	-- {place, z of the front edge, z of the back edge, half the thickness}, where the place is 0 at the shoulder, 1 at the
+	-- elbow, 2 at the wrist and 3 at the tip. On the ground they lie folded on the back of the `Spine`, from the
+	-- shoulder to z `Folded`, by itself as far as a hand is long.
+	function self.Wings(of: { Shoulder: Vector3, Elbow: { number }, Wrist: { number }, Tip: number, Rows: { Row }, Folded: number?, Part: string? })
 		local rows = of.Rows
 		local joints: { Row } = { { of.Shoulder.X }, { of.Elbow[1] }, { of.Wrist[1] }, { of.Tip } }
 		local chord = ({ 6, 4, 2 })[level]
+		local sides = chord * 2
 		local steps = math.max(math.floor((#rows - 1) * RINGS[level] * 0.9 + 0.5), 3)
+		local from = of.Shoulder.Z + (rows[1][2] - of.Shoulder.Z) * 0.35
+		local to = of.Folded or of.Shoulder.Z + (of.Tip - of.Wrist[1]) * 1.05
+		local widest = 0
+		for _, row in back do
+			widest = math.max(widest, row[3])
+		end
+		-- The back at a place: its height, and half its width and its height up from there.
+		local function section(z: number): (number, number, number)
+			local t = 1
+			while t < #back and back[t + 1][1] < z do
+				t += 1
+			end
+			if t < #back then
+				t += math.clamp((z - back[t][1]) / (back[t + 1][1] - back[t][1]), 0, 1)
+			end
+			return read(back, t, 2), read(back, t, 3), read(back, t, 4)
+		end
+		-- Where a point lies when the wing is folded, on the right side, and how far it looks up there.
+		local function folded(place: number, deep: number, over: number): (Vector3, number)
+			-- The arm takes the front, and the long feathers of the hand the rest.
+			local along = if place < 2 then 0.42 * place / 2 else 0.42 + 0.58 * (place - 2)
+			-- Both edges run together to a tip.
+			local open = math.sin(math.clamp(0.2 + along * 0.55, 0, 1) * math.pi) ^ 0.7 * (1 - along ^ 3) + 0.04
+			local z = from + (to - from) * (along + 0.05 * math.sin(deep * math.pi) * (1 - along))
+			local y, wide, up = section(z)
+			local angle = 0.62 + (deep - 0.5) * 1.9 * open - 0.25 * along
+			local gap = widest * (0.07 + 0.05 * over)
+			local least = widest * 0.32
+			return Vector3.new(math.cos(angle) * (math.max(wide, least) + gap), y + math.sin(angle) * (math.max(up, least * 0.6) + gap), z), angle
+		end
 		for side = -1, 1, 2 do
-			lay(steps + 1, chord * 2, true, Body.Skin.Coat, of.Part or "Wing", function(ring: number, s: number): Vector3
+			-- Of each point, in the order in which `lay` asks for them.
+			local asked = 0
+			local function round(s: number): (number, number)
+				local angle = s % sides / sides * 2 * math.pi
+				return 0.5 - 0.5 * math.cos(angle), math.sin(angle)
+			end
+			lay(steps + 1, sides, true, Body.Skin.Coat, of.Part or "Wing", function(ring: number, s: number): Vector3
 				local t = 1 + (#rows - 1) * ring / steps
 				local place = read(rows, t, 1)
 				local cell = math.clamp(math.floor(place), 0, 2)
 				local x = joints[cell + 1][1] + (joints[cell + 2][1] - joints[cell + 1][1]) * (place - cell)
-				local front, back, thick = read(rows, t, 2), read(rows, t, 3), read(rows, t, 4)
+				local front, behind, thick = read(rows, t, 2), read(rows, t, 3), read(rows, t, 4)
 				-- Round the front, thin and a little drawn down at the back.
-				local angle = s / (chord * 2) * 2 * math.pi
-				local deep = 0.5 - 0.5 * math.cos(angle)
-				local over = math.sin(angle)
-				local arch = math.sin(math.min(deep * 1.6, 1) * math.pi) * 0.06 * (back - front)
-				return Vector3.new(side * x, of.Shoulder.Y + over * thick * (1 - deep * 0.8) + arch, front + (back - front) * deep)
+				local deep, over = round(s)
+				local arch = math.sin(math.min(deep * 1.6, 1) * math.pi) * 0.06 * (behind - front)
+				return Vector3.new(side * x, of.Shoulder.Y + over * thick * (1 - deep * 0.8) + arch, front + (behind - front) * deep)
 			end, function(ring: number): { number }
-				local t = 1 + (#rows - 1) * ring / steps
+				local place = read(rows, 1 + (#rows - 1) * ring / steps, 1)
+				local at, angle = folded(place, round(asked % (sides + 1)))
+				asked += 1
 				return {
-					PART.Wing, read(rows, t, 1), 0,
-					of.Shoulder.X * side, of.Shoulder.Y, of.Shoulder.Z, 0,
-					of.Elbow[1] * side, of.Elbow[2], of.Wrist[1] * side, of.Wrist[2],
+					PART.Wing, place, at.Y,
+					of.Shoulder.X * side, of.Shoulder.Y, of.Shoulder.Z, at.X * side,
+					of.Elbow[1] * side, of.Wrist[1] * side, at.Z, angle,
 				}
 			end)
 		end

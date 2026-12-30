@@ -31,7 +31,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		return;
 	}
 	float every = max(look.y, 1e-3), clear = clamp(1.5 - pixel / every * 3.0, 0.0, 1.0), rough = floor(look.z) * 0.01, shag = fract(look.z) * 10.0;
-	float seen = 0.0, kind = look.x;
+	float seen = 0.0, kind = floor(look.x);
 	vec3 other = vec3(mod(look.w, 256.0), mod(floor(look.w / 256.0), 256.0), floor(look.w / 65536.0)) / 255.0;
 	vec3 toward;
 	if (kind > 0.5 && paint.a > 0.004) {
@@ -107,7 +107,7 @@ function Coat.Values(species: Kinds.Species): (Rect, Rect, Rect)
 	return Rect.new(species.Stride[1], species.Stride[2], species.Stride[3], species.Lift or species.Stride[1] * 0.07),
 		Rect.new(feed[1], feed[2], species.Lie or 0, (Rig.Kinds :: { [string]: number })[species.Rig] + math.clamp(feed[3] or 0, 0, 0.99)),
 		Rect.new(
-			PATTERNS[coat.Pattern or "None"],
+			PATTERNS[coat.Pattern or "None"] + math.clamp(if species.Air ~= nil then species.Air.Neck or 0 else 0, 0, 1.9) / 2,
 			coat.PatternSize or 0.1,
 			math.floor((coat.Roughness or 0.85) * 100 + 0.5) + math.clamp(coat.Shag or 1, 0, 9) * 0.1,
 			packed

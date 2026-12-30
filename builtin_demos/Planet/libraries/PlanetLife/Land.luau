@@ -9,8 +9,10 @@ local Land = {}
 export type Land = {
 	-- Of the ground at a place of the group's own plane, metres over that plane, and how it rises along x and z.
 	At: (self: Land, x: number, z: number) -> (number, number, number),
-	-- Whether a kind may stand there: not too steep, and dry.
-	Fit: (self: Land, x: number, z: number, steepest: number) -> boolean,
+	-- Whether a kind may stand there: not too steep, and in no more water than it wades through.
+	Fit: (self: Land, x: number, z: number, steepest: number, wade: number) -> boolean,
+	-- How far along a line it can walk before that ends, in metres. Coarse, for it asks one place in six metres.
+	Along: (self: Land, x: number, z: number, toX: number, toZ: number, steepest: number, wade: number) -> number,
 	Heights: { [number]: number },
 	Step: number,
 	-- Where the plane is now: its middle and its three axes.
@@ -73,18 +75,37 @@ local function At(self: any, x: number, z: number): (number, number, number)
 	return near + (far - near) * fz, ((b - a) * (1 - fz) + (d - c) * fz) / step, (far - near) / step
 end
 
-local function Fit(self: any, x: number, z: number, steepest: number): boolean
+local function dry(self: any, x: number, y: number, z: number, wade: number): boolean
+	local water = workspace:GetWaterAt(self.Middle + self.Right * x + self.Back * z + self.Up * (y + 0.05))
+	return water == nil or water.Depth <= wade
+end
+
+local function Fit(self: any, x: number, z: number, steepest: number, wade: number): boolean
 	local y, dx, dz = At(self, x, z)
-	if dx * dx + dz * dz > steepest * steepest then
-		return false
+	return dx * dx + dz * dz <= steepest * steepest and dry(self, x, y, z, wade)
+end
+
+local function Along(self: any, x: number, z: number, toX: number, toZ: number, steepest: number, wade: number): number
+	local dx, dz = toX - x, toZ - z
+	local far = math.sqrt(dx * dx + dz * dz)
+	local parts = math.ceil(far / 6)
+	local step = self.Step
+	local before = node(self, floor(x / step + 0.5), floor(z / step + 0.5))
+	for part = 1, parts do
+		local ix, iz = floor((x + dx * part / parts) / step + 0.5), floor((z + dz * part / parts) / step + 0.5)
+		local y = node(self, ix, iz)
+		if math.abs(y - before) > steepest * far / parts or not dry(self, ix * step, y, iz * step, wade) then
+			return far * (part - 1) / parts
+		end
+		before = y
 	end
-	return workspace:GetWaterAt(self.Middle + self.Right * x + self.Back * z + self.Up * (y + 0.05)) == nil
+	return far
 end
 
 -- `step` is metres from one probe to the next: 1.5 for an antelope, less for what is small.
 function Land.New(ground: Terrain, middle: Vector3, right: Vector3, up: Vector3, back: Vector3, step: number): Land
 	return {
-		At = At, Fit = Fit, Heights = {}, Step = step, Ground = ground, Last = 0,
+		At = At, Fit = Fit, Along = Along, Heights = {}, Step = step, Ground = ground, Last = 0,
 		Middle = middle, Right = right, Up = up, Back = back,
 	} :: any
 end

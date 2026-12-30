@@ -48,12 +48,16 @@ export type Herd = {
 	Members: { Member },
 	-- The places it goes to, by their number.
 	Stops: { [number]: Vector3 },
+	-- Whether it can go straight to that stop from the one before. Else it goes over its home.
+	Straight: { [number]: boolean },
+	-- The steepest rise and the deepest water it walks through.
+	Steepest: number,
+	Wade: number,
 	-- Seconds from one stop to the next.
 	Every: number,
 	-- What the animals keep round: trunks near by, as x, z and radius.
 	Trunks: { number },
-	-- Metres over the plane of the water's surface, for what swims, and the ring it swims on.
-	Level: number,
+	-- The ring that a group swims on. Its plane is the water's surface.
 	Ring: number,
 	-- Until when all of it is on its guard, metres to the eye, and when its trunks were last asked for.
 	Wake: number,
@@ -68,47 +72,67 @@ local function near(from: number, to: number): number
 	return if off > math.pi then off - TAU else off
 end
 
--- Where the group goes next. A stop in the sea, on a cliff or in a lake is drawn in towards home until it is on good land.
+-- Where the group goes next: from home that way until there is sea, a cliff or a lake.
 local function stop(herd: Herd, number: number): Vector3
 	local known = herd.Stops[number]
 	if known ~= nil then
 		return known
 	end
-	local species, seed = herd.Species, herd.Home.Seed
+	local species, seed, land = herd.Species, herd.Home.Seed, herd.Land
 	local turn = number * 2.39996 + Chance(seed, number, 31) * 1.4
 	local far = species.Roam * sqrt(0.12 + 0.88 * Chance(seed, number, 32))
-	local place = Vector3.zero
-	if far > 0.5 then
-		local steepest = math.tan(math.rad(species.Slope or 22))
-		for part = 1, 0.25, -0.25 do
-			local x, z = cos(turn) * far * part, sin(turn) * far * part
-			if herd.Land:Fit(x, z, steepest) then
-				place = Vector3.new(x, 0, z)
-				break
-			end
+	local x, z = cos(turn), sin(turn)
+	if species.Way == "Flock" then
+		-- What flies may cross water, only not land in it.
+		while far > 0.5 and not land:Fit(x * far, z * far, herd.Steepest, herd.Wade) do
+			far = if far > species.Roam * 0.2 then far * 0.7 else 0
 		end
+	elseif far > 0.5 and species.Way ~= "Circle" then
+		far = land:Along(0, 0, x * far, z * far, herd.Steepest, herd.Wade)
 	end
+	local place = Vector3.new(x * far, 0, z * far)
 	herd.Stops[number] = place
 	-- Only the last ones are asked for again.
-	herd.Stops[number - 6] = nil
+	herd.Stops[number - 6], herd.Straight[number - 6] = nil, nil
 	return place
+end
+
+local function straight(herd: Herd, number: number, from: Vector3, to: Vector3): boolean
+	local known = herd.Straight[number]
+	if known == nil then
+		local far = (to - from).Magnitude
+		known = herd.Land:Along(from.X, from.Z, to.X, to.Z, herd.Steepest, herd.Wade) >= far - 0.01
+		herd.Straight[number] = known
+	end
+	return known
 end
 
 -- The middle of the group at a second: it waits at one stop and then walks to the next.
 local function middle(herd: Herd, clock: number): (number, number, number)
 	local cycle = clock / herd.Every
 	local number = floor(cycle)
-	local from, to = stop(herd, number), stop(herd, number + 1)
-	local far = (to - from).Magnitude
-	local waits = herd.Species.Stay or 70
-	local past = (cycle - number) * herd.Every - waits
-	local part
-	if herd.Species.Way == "Flock" then
-		-- What flies is at the one stop or at the other.
-		part = if past > 0 then 1 else 0
-	else
-		part = if far > 0.1 then clamp(past * herd.Species.Speed[1] * 0.8 / far, 0, 1) else 0
+	local from = stop(herd, number)
+	local way = herd.Species.Way
+	local past = (cycle - number) * herd.Every - (herd.Species.Stay or 70)
+	if past <= 0 then
+		return from.X, from.Z, number
 	end
+	local to = stop(herd, number + 1)
+	if way == "Flock" then
+		-- What flies is at the one stop or at the other.
+		return to.X, to.Z, number
+	end
+	local gone = past * herd.Species.Speed[1] * 0.8
+	if way ~= "Circle" and not straight(herd, number + 1, from, to) then
+		local home = from.Magnitude
+		if gone < home then
+			local left = 1 - gone / home
+			return from.X * left, from.Z * left, number
+		end
+		local part = min((gone - home) / max(to.Magnitude, 0.01), 1)
+		return to.X * part, to.Z * part, number
+	end
+	local part = min(gone / max((to - from).Magnitude, 0.01), 1)
 	return from.X + (to.X - from.X) * part, from.Z + (to.Z - from.Z) * part, number
 end
 
@@ -134,15 +158,21 @@ local function place(herd: Herd, index: number, leg: number): (number, number)
 		z += sin(turn) * out
 	end
 	if not lying(herd, number) and species.Way ~= "Burrow" then
-		-- It feeds on in a loop round its place.
-		local loop = min(species.Length * 1.5 + species.Spread * 0.12, species.Length * 6)
-		local turn = leg * 1.15 + index * 1.7
+		-- It feeds on in a loop round its place, and leaves its neighbours theirs.
+		local loop = min(species.Length * 3, if count > 1 then species.Spread * 0.5 / sqrt(count) else species.Length * 3)
+		local turn = leg * 1.15 + seed % 6
 		x += cos(turn) * loop
 		z += sin(turn) * loop
 	end
-	if not herd.Land:Fit(x, z, math.tan(math.rad((species.Slope or 22) + 8))) then
-		local cx, cz = middle(herd, (leg + 0.5) * beat(herd, index))
-		x, z = cx + (x - cx) * 0.2, cz + (z - cz) * 0.2
+	-- Where that is in the water it stays nearer to the middle, whose way is known to be good.
+	if not herd.Land:Fit(x, z, herd.Steepest * 1.4, herd.Wade) then
+		local cx, cz = middle(herd, (leg + Chance(seed, index, 52)) * beat(herd, index))
+		for part = 0.6, 0, -0.3 do
+			local nx, nz = cx + (x - cx) * part, cz + (z - cz) * part
+			if part < 0.1 or herd.Land:Fit(nx, nz, herd.Steepest * 1.4, herd.Wade) then
+				return nx, nz
+			end
+		end
 	end
 	return x, z
 end
@@ -279,7 +309,7 @@ local function afloat(herd: Herd, one: Member, clock: number): (number, number, 
 		local up = clamp(part * water.Breath / 7, 0, 1) * clamp((24 - part * water.Breath) / 7, 0, 1)
 		deep *= 1 - up * up * (3 - 2 * up)
 	end
-	return cos(turn) * out, herd.Level - deep, sin(turn) * out, atan2(sin(turn), -cos(turn)), speed
+	return cos(turn) * out, -deep, sin(turn) * out, atan2(sin(turn), -cos(turn)), speed
 end
 
 -- Runs or walks an animal towards a place, always the way it looks. Returns how far it still has to go.
@@ -407,9 +437,8 @@ function Herds.Move(herd: Herd, one: Member, clock: number, delta: number, ex: n
 			-- Away from the eye, each on a line a little of its own, and round what it can not climb.
 			local turn = atan2(dz, dx) + (Chance(herd.Home.Seed, one.Index, 85) - 0.5) * 0.9
 			local tx, tz = one.X + cos(turn) * 9, one.Z + sin(turn) * 9
-			local steepest = math.tan(math.rad((species.Slope or 22) + 10))
 			for try = 1, 4 do
-				if flying or species.Air ~= nil or herd.Land:Fit(tx, tz, steepest) then
+				if flying or species.Air ~= nil or herd.Land:Fit(tx, tz, herd.Steepest * 1.5, herd.Wade) then
 					break
 				end
 				local aside = turn + (if try % 2 == 0 then 0.9 else -0.9) * math.ceil(try / 2)
@@ -518,9 +547,10 @@ end
 function Herds.New(home: Cells.Home, land: Land.Land): Herd?
 	local species = home.Species
 	local herd: Herd = {
-		Home = home, Species = species, Land = land, Members = {}, Stops = {}, Trunks = {},
+		Home = home, Species = species, Land = land, Members = {}, Stops = {}, Straight = {}, Trunks = {},
+		Steepest = math.tan(math.rad(species.Slope or 22)), Wade = species.Wade or 0,
 		Every = (species.Stay or 70) + (if species.Way == "Flock" then 25 else species.Roam * 2 / (species.Speed[1] * 0.8)),
-		Level = 0, Ring = species.Roam, Wake = 0, Far = 0, Checked = 0,
+		Ring = species.Roam, Wake = 0, Far = 0, Checked = 0,
 		OX = 0, OY = 0, OZ = 0, Cos = 1, Sin = 0,
 	}
 	if species.Way == "Swim" then
@@ -530,7 +560,6 @@ function Herds.New(home: Cells.Home, land: Land.Land): Herd?
 		if here == nil or here.Depth < least then
 			return nil
 		end
-		herd.Level = ((here.RestHeight or here.Height) :: number)
 		-- The widest ring on which it is deep enough everywhere.
 		while herd.Ring > 1 do
 			local deep = true
@@ -548,7 +577,7 @@ function Herds.New(home: Cells.Home, land: Land.Land): Herd?
 			end
 			herd.Ring *= 0.6
 		end
-	elseif species.Way ~= "Circle" and species.Way ~= "Wing" and not land:Fit(0, 0, math.tan(math.rad(species.Slope or 22))) then
+	elseif species.Way ~= "Circle" and species.Way ~= "Wing" and not land:Fit(0, 0, herd.Steepest, herd.Wade) then
 		return nil
 	end
 	local variants = species.Variants

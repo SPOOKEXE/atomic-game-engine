@@ -100,8 +100,9 @@ void Vertex(inout VertexInput v) {
 			float glance = (mix(last, next, smoothstep(0.0, 0.16, fract(beat))) * 2.0 - 1.0) * (0.75 * stands * (1.0 - feeds) + 0.35 * lies);
 			glance += feeds * 0.22 * sin(t * 0.37 + own * 30.0);
 			float down = pose.x * dips - 0.10 * last * stands + nod;
-			if (bird) down = mix(down, 0.0, flies);
-			float back = pose.y * dips + feeds * 0.03 * sin(t * 5.0 + own * 60.0);
+			float forward = 2.0 * fract(look.x) * flies;
+			if (bird) down = mix(down, 0.0, flies) + forward;
+			float back = pose.y * dips + feeds * 0.03 * sin(t * 5.0 + own * 60.0) - forward;
 			// An ear flicks about its own foot first.
 			if (three.w > 0.0) {
 				float flick = sin(t * 0.9 + own * 90.0 + sign(three.x) * 2.0);
@@ -148,35 +149,32 @@ void Vertex(inout VertexInput v) {
 			n.xz = TURN(n.xz, cos(k), sin(k));
 			q = vec3(0.0, two.xy) + d;
 		} else if (part > 2.5 && part < 3.5) {
-			// A wing: about the shoulder, the elbow and the wrist. On the ground it is folded to the side.
-			float s = one.y, side = two.x < 0.0 ? -1.0 : 1.0, fold = 1.0 - flies;
+			// A wing: about the shoulder, the elbow and the wrist. On the ground it lies on the flank, where `Body` put it.
+			float s = one.y, side = two.x < 0.0 ? -1.0 : 1.0;
 			vec3 root = two.xyz, d = vec3(q.x * side, q.yz);
-			vec2 shoulder = vec2(root.x * side, root.z), elbow = vec2(three.x * side, three.y), wrist = vec2(three.z * side, three.w);
-			float up = sin(round_), late = sin(round_ - 0.9), strong = 1.0 - glides;
+			vec2 shoulder = vec2(root.x * side, root.z);
+			float elbow = three.x * side, wrist = three.y * side, up = sin(round_), late = sin(round_ - 0.9), strong = 1.0 - glides;
 			// The outer joints first. A wing that goes up is drawn in a little.
-			float draw_ = strong * flies * max(cos(round_), 0.0);
-			float hand = fold * 2.55 + 0.45 * draw_ + 0.18 * glides, fore = -fold * 2.5 - 0.35 * draw_ - 0.12 * glides, upper = fold * 1.35 + 0.1 * draw_;
-			float w = smoothstep(1.75, 2.25, s) * hand;
-			vec2 e = TURN(d.xz - wrist, cos(w), sin(w)) + wrist;
-			w = smoothstep(0.75, 1.25, s) * fore;
-			e = TURN(e - elbow, cos(w), sin(w)) + elbow;
-			w = smoothstep(-0.2, 0.3, s) * upper;
-			e = TURN(e - shoulder, cos(w), sin(w)) + shoulder;
-			d.xz = e;
-			// Folded it lies in layers on the flank and hangs down along it.
-			d.y += fold * 0.012 * s;
-			float lie = -fold * 1.25;
-			float beat = flies * (strong * (0.62 * up + 0.12) + glides * 0.12), tip = flies * strong * 0.42 * late * smoothstep(0.8, 2.4, s);
-			w = lie + beat;
+			float draw_ = strong * max(cos(round_), 0.0);
+			float w = smoothstep(1.75, 2.25, s) * (0.45 * draw_ + 0.18 * glides);
+			vec2 joint = vec2(wrist, root.z), e = TURN(d.xz - joint, cos(w), sin(w)) + joint;
+			w = smoothstep(0.75, 1.25, s) * (-0.35 * draw_ - 0.12 * glides);
+			joint.x = elbow;
+			e = TURN(e - joint, cos(w), sin(w)) + joint;
+			w = smoothstep(-0.2, 0.3, s) * 0.1 * draw_;
+			d.xz = TURN(e - shoulder, cos(w), sin(w)) + shoulder;
+			float tip = strong * 0.42 * late * smoothstep(0.8, 2.4, s);
+			w = strong * (0.62 * up + 0.12) + glides * 0.12;
 			vec2 f = vec2(d.x - shoulder.x, d.y - root.y);
 			f = TURN(f, cos(w), sin(w));
 			vec3 m = vec3(n.x * side, n.yz);
 			m.xy = TURN(m.xy, cos(w), sin(w));
 			// The outer half lags behind the inner.
-			f = f + vec2(0.0, 1.0) * tip * max(length(f) - length(elbow - shoulder), 0.0);
+			f.y += tip * max(length(f) - (elbow - shoulder.x), 0.0);
 			d.xy = f + vec2(shoulder.x, root.y);
-			q = vec3(d.x * side, d.yz);
-			n = vec3(m.x * side, m.yz);
+			vec3 shut = vec3(cos(three.w), sin(three.w), 0.0) * (n.y < 0.0 ? -1.0 : 1.0);
+			q = mix(vec3(two.w, one.z, three.z), vec3(d.x * side, d.yz), flies);
+			n = normalize(mix(vec3(shut.x * side, shut.yz), vec3(m.x * side, m.yz), flies) + 1e-4);
 		} else if (part > 0.5 && part < 1.5) {
 			// A leg. Where the foot is comes first.
 			float s = one.y, k = one.z;
@@ -204,10 +202,9 @@ void Vertex(inout VertexInput v) {
 			lower = TURN(lower, cos(-heel), sin(-heel));
 			vec2 to = foot + lower;
 			if (flies > 0.0) {
-				// In the air the legs are drawn up and back.
-				vec2 tucked = hip + vec2(-0.25, 0.75) * hip.x;
-				to = mix(to, tucked, flies);
-				heel = mix(heel, 1.2, flies);
+				// In the air the legs trail behind.
+				to = mix(to, hip + vec2(-0.12, 0.93) * hip.x, flies);
+				heel = mix(heel, 2.7, flies);
 			}
 			// Two bones that reach there, with the joint on the side where it is at rest.
 			float upper0 = length(knee - hip), lower0 = length(ankle - knee);
