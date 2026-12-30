@@ -145,7 +145,7 @@ FoliageClose FoliageDetail(vec3 albedo, vec3 normal, float roughness, float open
 				float crack = smoothstep(0.0, 0.16 + 0.3 * wander, large.x), split = smoothstep(0.0, 0.3, small.x);
 				plate = crack * (0.72 + 0.28 * split) * (0.86 + 0.28 * large.y);
 				// Pale bark is smooth, as on a beech, and dark bark is deep.
-				deep = 1.0 - 0.93 * smoothstep(0.06, 0.13, dot(albedo, vec3(0.2126, 0.7152, 0.0722)));
+				deep = 1.0 - 0.93 * smoothstep(0.105, 0.145, dot(albedo, vec3(0.2126, 0.7152, 0.0722)));
 				mean = 0.771;
 			}
 			if (fineShows > 0.0) fine = LookNoise(place * vec3(75.0, 18.0, 75.0));
