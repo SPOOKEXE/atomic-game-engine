@@ -189,15 +189,16 @@ VR AND BODY DEVICES ([named devices](docs/system-plans/vr-system.md#named-device
 LOOK, SOUND AND FEEL ([what the reference videos show, and the rules these plans share](docs/system-plans/video-features.md)). For one hero or a million rows, in batches, with hooks and steps an author can replace:
 - [_] The first new hook family widens the hook mask from 8 to 32 bits. The five families these plans add do not fit.
 - [_] Foliage styles: soft crowns, painted colours and faded edges, the same near, far, on the ground and in traced frames ([plan](docs/system-plans/foliage-look.md)).
-- [_] Plants give way to what is built and come back, wind keeps their lengths, blasts and bodies push them and leave contact records. A triangle budget for each view.
+- [_] Plants leave and return one way, for buildings, placement, water and growth. Wind keeps their lengths, blasts and bodies push them and leave contact records. A triangle budget for each view.
 - [_] Water: light nets folded by the real surface, waves stirred by bodies and scripts, named waters with physical colour, author's own water looks ([plan](docs/system-plans/water-look.md)).
 - [_] Named looks: colour grade, automatic exposure, zones, cameras and hours ([plan](docs/system-plans/look-and-light.md)).
 - [_] Panorama photos as sky, fill light and sun. Lamps in kelvin and lumens, two-colour haze, rim light.
 - [_] Lenses in millimetres with upright walls, picture layers for an editor, and a check of scale and light in Studio.
+- [_] One width of the sun for sky, shadow, glow and water.
 - [_] Sound fields: forests, rivers, shores and rain sound from their places through one bounded mixer node ([plan](docs/system-plans/sound-fields.md)).
 - [_] Sound fields: strikes in batches, script steps, a Studio panel, and `WildSound` moved over.
 - [_] Game feel: springs in batches, a time for each thing, hit stop, feel profiles, comfort settings and a flash limit ([plan](docs/system-plans/game-feel.md)).
-- [_] Game feel: late and early jumps, soft camera follow and shake, painted followers, 10,000 fighters.
+- [_] Game feel: late and early jumps, soft camera follow and shake, painted followers, and a crowd of 10,000 fighters built to measure it.
 
 PHYSICS:
 - [_] improved custom version of lumen based on what it does? (real-time global illumination)
@@ -223,12 +224,12 @@ ENGINE:
 
 PROCEDURAL WORLDS ([shared rules](docs/system-plans/video-features.md)):
 - [_] Placement graph: rules on paint, meshes and ground that put up to a million things, and run again only where something they read has changed ([plan](docs/system-plans/placement-graph.md)).
-- [_] Placement graph: rocks that keep their dress when moved, tiles round viewers, script and GPU steps, hand edits that last, bake.
+- [_] Placement graph: rocks that keep their dress when moved, tiles round viewers, models and sounds, script steps, a GPU step games can write, hand edits that last, bake.
 - [_] Layered generation: a kernel for layers that depend on each other, with a map of its running steps in Studio ([plan](docs/system-plans/layered-generation.md)).
 - [_] Layered generation: endless land with wear, rivers and deposit, places and paths over chunk edges, script layers, flight at 300 km/h, live sliders.
 - [_] Plant graph: today's species as graphs with equal plants, steps for shape and dress, a Studio canvas, script steps ([plan](docs/system-plans/plant-graph.md)).
-- [_] Plant graph: branches grown once and drawn many times, cards baked in the engine, forests that age, trees that fall.
-- [_] Shallow braided water over gravel, from the flow of layered generation ([water plan](docs/system-plans/water-look.md), W7).
+- [_] Plant graph: branches grown once and drawn many times, cards baked in the engine, forests that age with 527,000 trees round a viewer, trees that fall.
+- [_] Shallow braided water over gravel with wet ground, first from scripts, then from the flow of layered generation ([water plan](docs/system-plans/water-look.md), W7).
 
 CHARACTER:
 - [_] gtlf default character (unreal style)
