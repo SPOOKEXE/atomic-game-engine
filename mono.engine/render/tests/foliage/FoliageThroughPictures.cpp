@@ -34,6 +34,10 @@ namespace {
 	// so where the doorway in front does not.
 	enum class Impostors : uint8_t { None, Some, Any };
 
+	// How far a channel is from the empty scene where a thing is seen. A doorway also sheds the light
+	// of what stands behind it on the ground before it, which is some 14 of 255 over thousands of pixels.
+	constexpr int SEEN = 20;
+
 	// How two pictures of one thing agree, by what each changed in an empty scene.
 	struct Agreement {
 		size_t First = 0, Second = 0, Both = 0;
@@ -60,7 +64,7 @@ namespace {
 			return most;
 		};
 		for (size_t at = 0; at < empty.size(); at += 4) {
-			const bool a = apart(empty, first, at) > 12, b = apart(empty, second, at) > 12;
+			const bool a = apart(empty, first, at) > SEEN, b = apart(empty, second, at) > SEEN;
 			result.First += a, result.Second += b, result.Both += a && b;
 			result.Apart += apart(first, second, at) > 40;
 			if (!a || !b) continue;
