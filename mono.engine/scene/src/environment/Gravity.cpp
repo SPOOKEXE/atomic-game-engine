@@ -4,15 +4,80 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/GravityController.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 
 namespace engine::scene {
+	namespace {
+		// Rows a worker takes at a time on a round body. A row costs about 15 ns there, and
+		// waking a worker some microseconds.
+		constexpr size_t ROUND_GRAIN = 1024;
+
+		const ParkedMotion *ParkedOf(const ecs::Store &store) {
+			const ParkedMotion *parked = store.Resource<ParkedMotion>();
+			return parked != nullptr && parked->Any ? parked : nullptr;
+		}
+
+		// The weight of a tick where the pull depends on the place.
+		void WeighRound(ecs::Store &store, const WorldGravity &world) {
+			const float delta = store.Time().Delta;
+			const ParkedMotion *parked = ParkedOf(store);
+			const auto weigh =
+				[&world,
+				 parked,
+				 delta](ecs::Entity entity, Motion &motion, const RigidBody &body, const Transform &placed) {
+					if (body.Kind != BodyKind::Dynamic || (parked != nullptr && parked->Parks(entity)))
+						return;
+					motion.Linear = motion.Linear + world.At(placed.Frame.Position) * delta;
+				};
+			store.Query<Motion, const RigidBody, const Transform>()
+				.With<Simulated>()
+				.Without<OutsideWorld, Suspended, OwnGravity>()
+				.EachParallel(weigh, ROUND_GRAIN);
+		}
+
+		// The weight of what a `GravityController` reaches. Few rows, in any world.
+		void WeighOwn(ecs::Store &store, const WorldGravity &world) {
+			const float delta = store.Time().Delta;
+			const ParkedMotion *parked = ParkedOf(store);
+			store.Query<Motion, OwnGravity, const RigidBody, const Transform>()
+				.With<Simulated>()
+				.Without<OutsideWorld, Suspended>()
+				.Each([&](ecs::Entity entity,
+						  Motion &motion,
+						  OwnGravity &own,
+						  const RigidBody &body,
+						  const Transform &placed) {
+					if (body.Kind != BodyKind::Dynamic || (parked != nullptr && parked->Parks(entity)))
+						return;
+					own.Pull = WeightOf(store, world, entity, placed.Frame.Position).Pull;
+					motion.Linear = motion.Linear + own.Pull * delta;
+				});
+		}
+	}
+
+	WorldGravity WorldGravityOf(ecs::Store &store) {
+		const Gravity *gravity = store.Resource<Gravity>();
+		return {gravity == nullptr ? core::Vector3{} : gravity->Acceleration, LocalPlanetsOf(store)};
+	}
 
 	void RegisterGravitySystem(ecs::Scheduler &scheduler) {
+		// Before anybody asks what pulls a character.
+		scheduler.Add(
+			"scene.gravity-controllers",
+			ecs::Phase::PreSimulation,
+			SyncGravityControllers,
+			ecs::SystemOrder{{"scene.gravity"}, {}, {"character.tier", "character.step"}, {}}
+		);
+		scheduler.SetCategory("scene.gravity-controllers", core::ProfileCategory::Physics);
 		scheduler.Add(
 			"scene.gravity",
 			ecs::Phase::PreSimulation,
 			[](ecs::Store &store) {
+				const WorldGravity pulls = WorldGravityOf(store);
+				const bool own = store.Query<const OwnGravity>().Count() != 0;
+				if (own) WeighOwn(store, pulls);
+				if (pulls.Round()) WeighRound(store, pulls);
 				const Gravity *gravity = store.Resource<Gravity>();
 				if (gravity == nullptr) {
 					return;
@@ -23,8 +88,7 @@ namespace engine::scene {
 				// while the walk runs.
 				const core::Vector3 acceleration = gravity->Acceleration;
 				const float delta = store.Time().Delta;
-				const ParkedMotion *parked = store.Resource<ParkedMotion>();
-				if (parked != nullptr && !parked->Any) parked = nullptr;
+				const ParkedMotion *parked = ParkedOf(store);
 
 				// **`Simulated` is named even though `Motion` already implies it**,
 				// because it no longer follows from `RigidBody`: every part carries
@@ -53,16 +117,19 @@ namespace engine::scene {
 					}
 					motion.Linear = motion.Linear + acceleration * delta;
 				};
-				auto world = store.Query<Motion, const RigidBody>()
-								 .With<Simulated>()
-								 .Without<OutsideWorld, Suspended>();
-				if (parked == nullptr) {
-					world.Each(weigh);
-				} else {
-					// A parked body takes its weight on the tick it is simulated.
-					world.Each([&](ecs::Entity entity, Motion &motion, const RigidBody &body) {
-						if (!parked->Parks(entity)) weigh(entity, motion, body);
-					});
+				if (!pulls.Round()) {
+					auto world = store.Query<Motion, const RigidBody>()
+									 .With<Simulated>()
+									 .Without<OutsideWorld, Suspended>();
+					if (own) (void)world.Without<OwnGravity>();
+					if (parked == nullptr) {
+						world.Each(weigh);
+					} else {
+						// A parked body takes its weight on the tick it is simulated.
+						world.Each([&](ecs::Entity entity, Motion &motion, const RigidBody &body) {
+							if (!parked->Parks(entity)) weigh(entity, motion, body);
+						});
+					}
 				}
 				// Bodies in a physics-enabled ViewportFrame fall under the same
 				// gravity in their own physics world. The world's gravity is

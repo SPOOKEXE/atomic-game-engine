@@ -158,6 +158,8 @@ namespace engine::scene {
 
 	PlanetSet PlanetsOf(ecs::Store &store) {
 		PlanetSet set;
+		// Asked every tick, and most worlds have none.
+		if (store.Query<const TerrainPlanet>().Count() == 0) return set;
 		const ecs::Entity terrain = TerrainInstanceOf(store);
 		if (terrain == ecs::NULL_ENTITY) return set;
 		const auto before = [](const TerrainPlanet &a, const TerrainPlanet &b) {

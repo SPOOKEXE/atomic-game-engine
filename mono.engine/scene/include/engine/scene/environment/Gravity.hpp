@@ -22,6 +22,7 @@
 
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/scene/planets/Planets.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -46,6 +47,51 @@ namespace engine::scene {
 		// too fast.
 		core::Vector3 Acceleration{0.0f, -9.81f, 0.0f};
 	};
+
+	// How a thing is pulled where it is.
+	struct Weight {
+		// Metres per second squared. Zero where nothing pulls.
+		core::Vector3 Pull;
+		// Of length one: the way its feet point away from, also where nothing pulls.
+		core::Vector3 Up = core::Vector3::YAxis;
+	};
+
+	// All that pulls in one world: its `Gravity`, or its round bodies.
+	//
+	// **The one place that says what falls which way.** Read it once a system and ask it for
+	// each row. What a `GravityController` changes for a single thing is `WeightOf`.
+	struct WorldGravity {
+		// What everything feels in a flat world. With a round body it is not used.
+		core::Vector3 Flat;
+		// With their middles relative to the world's origin, as a `Transform` is.
+		PlanetSet Bodies;
+
+		// Whether the pull depends on the place.
+		bool Round() const {
+			return Bodies.Any();
+		}
+		// @param local Relative to the world's origin.
+		//@{
+		core::Vector3 At(const core::Vector3 &local) const {
+			return Round() ? Bodies.GravityAt({local.X, local.Y, local.Z}, Flat) : Flat;
+		}
+		core::Vector3 UpAt(const core::Vector3 &local) const {
+			return Round() ? Bodies.UpAt({local.X, local.Y, local.Z}) : core::Vector3::YAxis;
+		}
+		//@}
+	};
+
+	// Nothing pulls in a world with neither a `Gravity` nor a round body.
+	WorldGravity WorldGravityOf(ecs::Store &store);
+
+	// What pulls `body` at `local`: its `GravityController`, or the world.
+	//
+	// @param world Of this tick.
+	// @param body  A part, or a character's root.
+	// @param local Relative to the world's origin. A prediction asks for where it is going.
+	Weight WeightOf(
+		const ecs::Store &store, const WorldGravity &world, ecs::Entity body, const core::Vector3 &local
+	);
 
 	// The moving bodies physics leaves out of the tick under way.
 	//
@@ -85,9 +131,12 @@ namespace engine::scene {
 	// whatever owns it, and accelerating it here would fight that owner. A body
 	// `ParkedMotion` holds back is passed over too.
 	//
-	// **Does nothing in a world with no `Gravity` resource**, so installing the
+	// **Does nothing in a flat world with no `Gravity` resource**, so installing the
 	// system and authoring the weight are two decisions. `PrepareGravity` sets
 	// the default.
+	//
+	// Round bodies pull each row to their middle, and a `GravityController` pulls what it
+	// is under its own way (`GravityController.hpp`).
 	//
 	// @param scheduler The scheduler to add to.
 	// @since v0.13

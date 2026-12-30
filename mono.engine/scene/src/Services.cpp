@@ -32,6 +32,7 @@
 #include <engine/scene/environment/FallHeight.hpp>
 #include <engine/scene/environment/GpuBodyField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/GravityController.hpp>
 #include <engine/scene/environment/RaytraceOptions.hpp>
 #include <engine/scene/environment/SunShadows.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
@@ -1631,6 +1632,7 @@ namespace engine::scene {
 			RegisterVehicleClasses();
 			RegisterSeatClass();
 			RegisterRagdollClasses();
+			RegisterGravityControllerClass();
 			RegisterGpuBodyFieldClass();
 
 			Classes::Document(service, SERVICE_PROPERTY_DOCS);

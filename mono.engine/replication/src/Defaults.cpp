@@ -569,6 +569,12 @@ namespace engine::replication {
 			return true;
 		}
 
+		// Which `GravityController` reaches a body is worked out on each machine from the tree,
+		// which crosses.
+		if (component == "scene.OwnGravity") {
+			return true;
+		}
+
 		// **The rule the interface set turns on: what the authority decided
 		// crosses, what this machine's display, pointer or keyboard decided does
 		// not.**

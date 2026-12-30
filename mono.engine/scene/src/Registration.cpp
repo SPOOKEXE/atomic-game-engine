@@ -83,6 +83,7 @@
 #include <engine/scene/environment/GpuBodyField.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/GravityController.hpp>
 #include <engine/scene/environment/LightEmitter.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
@@ -108,6 +109,7 @@
 #include <engine/scene/meshes/InstanceGroup.hpp>
 #include <engine/scene/meshes/MorphTargets.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
+#include <engine/scene/planets/PlanetMap.hpp>
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
@@ -3030,6 +3032,10 @@ namespace engine::scene {
 		{"scene.TerrainPlanet",
 		 "On a `TerrainPlanet`: where a round body lies, how large it is, how hard it pulls and what its map "
 		 "is made from."},
+		{"scene.PlanetMaps",
+		 "Resource: the baked maps this machine holds, by the name a `TerrainPlanet` asks for. Filled by its "
+		 "host, never saved or sent.",
+		 true},
 		{"scene.TerrainPad",
 		 "On a `TerrainPad`: a level place worked into smooth ground, how large it is and which layer covers "
 		 "it."},
@@ -4852,6 +4858,10 @@ namespace engine::scene {
 		RegisterUnsaved<LocalBouncedLight>("scene.LocalBouncedLight");
 		// Appended for the same reason: the round bodies of the ground.
 		RegisterTerrainPlanetComponent();
+		// Appended for the same reason: a way down of its own for one thing.
+		RegisterGravityControllerComponents();
+		// Appended for the same reason: the maps those bodies name.
+		RegisterUnsaved<PlanetMaps>("scene.PlanetMaps");
 	}
 
 	void RegisterSceneClasses() {
