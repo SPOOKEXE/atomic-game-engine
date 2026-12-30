@@ -260,7 +260,7 @@ TEST_CASE("round ground closes on every side of a ball, over levels and cliffs",
 			INFO(kind.Name << " at " << way[0] << ", " << way[1] << ", " << way[2]);
 			const PlanetPlace eye = Along(body.Middle, way, body.Radius + body.Land->HeightAt(way) + 2.0);
 			std::vector<TerrainChunkKey> chunks, near;
-			const TerrainReach reach{.Detail = 1.0f, .Round = round.get()};
+			const TerrainReach reach{.Distance = 1.0e9, .Detail = 1.0f, .Round = round.get()};
 			SelectTerrainChunks(eye, reach, chunks);
 			REQUIRE(!chunks.empty());
 			// The nearest levels: their chunks hold all within this of the eye.
@@ -314,7 +314,9 @@ TEST_CASE("a ball is one closed skin, and one with a tunnel through it a ring", 
 				{(key.X + 1) * side + round, (key.Y + 1) * side + round, (key.Z + 1) * side + round}
 			);
 		};
-		SelectTerrainChunks(eye, {.Detail = 1.0f, .Round = ground.Round.get(), .Edited = edited}, chunks);
+		SelectTerrainChunks(
+			eye, {.Distance = 1.0e9, .Detail = 1.0f, .Round = ground.Round.get(), .Edited = edited}, chunks
+		);
 		const Mended made = Close(field, chunks, chunks, middle, 1.0e9);
 		CHECK(made.Open == 0);
 		CHECK(made.Triangles > 5000);
@@ -438,7 +440,7 @@ TEST_CASE("on the way down from space the chosen chunks hold all that is seen", 
 			 over = over > 2.0 && over * 0.8 < 2.0 ? 2.0 : over * 0.8) {
 			INFO(over << " m over the ground");
 			const PlanetPlace eye = Along(body.Middle, way, land + over);
-			const TerrainReach reach{.Round = round.get()};
+			const TerrainReach reach{.Distance = 1.0e9, .Round = round.get()};
 			SelectTerrainChunks(eye, reach, chunks);
 			largest = std::max(largest, chunks.size());
 			REQUIRE(!chunks.empty());

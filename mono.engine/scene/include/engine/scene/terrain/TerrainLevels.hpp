@@ -29,8 +29,8 @@ namespace engine::scene {
 		double Lowest = -512.0;
 		double Highest = 512.0;
 		// Round ground in place of what lies between those heights, or null. All of it that
-		// can be seen from the eye is chosen: `Distance` has no say, since the ground itself
-		// ends at its horizon.
+		// can be seen from the eye and lies within `Distance` is chosen, and that ends at its
+		// horizon by itself. A little beyond, so that an eye that rises finds ground there.
 		const RoundGround *Round = nullptr;
 		// Whether somebody edited round ground in or near a chunk. Finds towers over the highest
 		// land and shafts under the deepest. May be empty.

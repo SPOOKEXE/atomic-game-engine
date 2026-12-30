@@ -3,12 +3,15 @@
 
 #include "terrain/TerrainChunks.hpp"
 
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/planets/Planets.hpp>
+#include <engine/scene/terrain/RoundGround.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -343,6 +346,123 @@ TEST_CASE("no chunk is taken for another, out to a far horizon", "[render][terra
 	CHECK(missing == 0);
 }
 
+// Down from space onto a planet: what is shown lies under the eye at every frame of the way,
+// and ends as the ground a fresh start has, with what was dug on the way.
+TEST_CASE("coming down on a planet shows ground at every frame", "[render][terrain]") {
+	Workers workers;
+	scene::RegisterSceneClasses();
+	ecs::Store store{"terrain-chunks-planet"};
+	scene::InstallServices(store);
+	const ecs::Entity terrain = scene::TerrainInstanceOf(store);
+	scene::SmoothTerrain &ground = *store.GetMutable<scene::SmoothTerrain>(terrain);
+	ground.Smooth = true;
+	ground.VoxelSize = 4.0f;
+	const ecs::Entity body = store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")), "Ball");
+	scene::TerrainPlanet planet;
+	planet.Radius = 40'000.0f;
+	planet.Relief = 400.0f;
+	planet.Position = {-9'000.0f, 5'000.0f, 70'000.0f};
+	store.Set(body, planet);
+	REQUIRE(store.SetParent(body, terrain));
+
+	const scene::TerrainSnapshot grown = scene::TerrainSnapshotOf(store);
+	REQUIRE(grown.Round != nullptr);
+	const scene::RoundGround::Body &ball = grown.Round->Bodies().front();
+	const double part = 1.0 / std::sqrt(3.0);
+	const scene::PlanetPlace way{-part, part, -part},
+		beside{part * std::sqrt(1.5), part * std::sqrt(1.5), 0.0};
+	const double land = ball.Radius + ball.Land->HeightAt(way);
+	const auto over = [&](double height, double aside) {
+		scene::PlanetPlace at{};
+		for (size_t axis = 0; axis < 3; ++axis)
+			at[axis] = ball.Middle[axis] + way[axis] * (land + height) + beside[axis] * aside;
+		return at;
+	};
+	std::array<double, 3> eye{};
+	const auto request = [&] {
+		return TerrainChunks::Request{scene::TerrainSnapshotOf(store), eye, 1.0e9, 1.5f};
+	};
+	TerrainChunks chunks;
+	Places places;
+	// Whether a place on the ground is in a chunk that is shown, or a cell beside it.
+	const auto covered = [&](const scene::PlanetPlace &place) {
+		return std::ranges::any_of(chunks.Shown(), [&](const TerrainChunks::Chunk *chunk) {
+			const double cell = 4.0 * double(1u << chunk->Key.Level), side = 32.0 * cell;
+			const std::array<double, 3> low{chunk->Key.X * side, chunk->Key.Y * side, chunk->Key.Z * side};
+			for (size_t axis = 0; axis < 3; ++axis)
+				if (place[axis] < low[axis] - cell || place[axis] > low[axis] + side + cell) return false;
+			return true;
+		});
+	};
+	size_t holes = 0, frames = 0, sets = 0, most = 0;
+	uint32_t behind = 0;
+	uint64_t serial = 0;
+	for (double height = 100'000.0; height > 8.0; height *= 0.93, ++frames) {
+		eye = over(height, 0.0);
+		// Now and then it waits for the next set, and else it goes on down over the last.
+		const uint64_t last = frames % 12 == 0 ? serial : 0;
+		do
+			places.Frame(chunks, request(), 60);
+		while (chunks.Shown().empty() || chunks.ShownSerial() == last);
+		sets += chunks.ShownSerial() != serial ? 1 : 0;
+		serial = chunks.ShownSerial();
+		most = std::max(most, chunks.Shown().size());
+		behind = std::max(behind, chunks.Behind().Levels);
+		holes += covered(over(0.0, 0.0)) ? 0 : 1;
+		if (frames == 100)
+			REQUIRE(
+				scene::EditTerrain(
+					store,
+					{.Kind = scene::TerrainEditKind::Subtract,
+					 .Centre = over(0.0, 15.0),
+					 .Extent = {30, 30, 30}}
+				)
+			);
+	}
+	INFO(frames << " frames, " << sets << " sets, " << most << " chunks at most, " << behind << " behind");
+	CHECK(holes == 0);
+	CHECK(sets > 5);
+	CHECK(most < 3000);
+	// Then it stands, and nothing is left to catch up with.
+	eye = over(8.0, 0.0);
+	places.Settle(chunks, request());
+	CHECK(chunks.Behind().Levels == 0);
+	CHECK(std::ranges::min(chunks.Shown(), {}, [](const auto *chunk) {
+			  return chunk->Key.Level;
+		  })->Key.Level == 0);
+	{
+		TerrainChunks fresh;
+		Places ofFresh;
+		ofFresh.Settle(fresh, request());
+		CHECK(SameShown(chunks, places, fresh, ofFresh));
+	}
+	// A tower over the highest land and a shaft under the deepest are shown as well, and go.
+	const size_t plain = chunks.Shown().size();
+	const double sky = ball.Outer - land + 300.0, deep = ball.Inner - land - 300.0;
+	REQUIRE(scene::EditTerrain(store, {.Centre = over(sky, 0.0), .Extent = {60, 60, 60}}));
+	REQUIRE(
+		scene::EditTerrain(
+			store,
+			{.Kind = scene::TerrainEditKind::Subtract, .Centre = over(deep, 0.0), .Extent = {60, 60, 60}}
+		)
+	);
+	places.Settle(chunks, request());
+	CHECK(covered(over(sky + 60.0, 0.0)));
+	CHECK(covered(over(deep + 60.0, 0.0)));
+	CHECK(chunks.Shown().size() > plain);
+	std::vector<scene::TerrainPlacedBrick> undone;
+	for (const scene::TerrainPlacedBrick &brick : scene::TerrainSnapshotOf(store).Volume->Bricks())
+		undone.push_back({brick.Key, nullptr, 0});
+	REQUIRE(scene::SetTerrainBricks(store, undone));
+	places.Settle(chunks, request());
+	{
+		TerrainChunks fresh;
+		Places ofFresh;
+		ofFresh.Settle(fresh, request());
+		CHECK(SameShown(chunks, places, fresh, ofFresh));
+	}
+}
+
 // A chunk that has slid all the way is the shape its parents make, whichever of its two
 // lists of triangles draws it.
 TEST_CASE("a chunk drawn as the level above has that level's triangles", "[render][terrain]") {
@@ -438,4 +558,43 @@ TEST_CASE("chunks that share a vertex draw it in one place", "[render][terrain]"
 	CHECK(apart == 0);
 	CHECK(moved == 0);
 	CHECK(strayed == 0);
+}
+
+// The same from an eye thousands of kilometres off, whose anchor lies on a coarser grid.
+TEST_CASE("a planet seen from far away has each vertex in one place", "[render][terrain]") {
+	size_t apart = 0, moved = 0;
+	for (const double clearance : {0.0, 3.0e4, 5.0e5, 2.3e6, 9.0e6}) {
+		const double step = TerrainAnchorStep(clearance, 1.0f);
+		for (int spot = 0; spot < 300; ++spot) {
+			const auto part = [&](int at) { return std::fmod((spot * 5 + at) * 0.61803398875, 1.0) - 0.5; };
+			const std::array<double, 3> eye{part(0) * 2.0e7, part(1) * 2.0e7, part(2) * 2.0e7};
+			const std::array<double, 3> anchor = TerrainAnchorOf(eye, 1.0f, step);
+			const std::array<double, 3> base = TerrainBaseOf(anchor, step);
+			const std::array<float, 3> shift = TerrainShiftOf(base, anchor);
+			// As far as the ground goes on that is seen from there.
+			const double far = clearance == 0.0 ? 2.5e5 : clearance * 3.0;
+			scene::TerrainChunkKey key;
+			while (32.0 * 6.0 * double(1u << key.Level) < far)
+				++key.Level;
+			const double side = 32.0 * double(1u << key.Level);
+			key.X = int32_t(std::floor((anchor[0] + part(3) * far) / side));
+			key.Y = int32_t(std::floor((anchor[1] + part(4) * far) / side));
+			key.Z = int32_t(std::floor((anchor[2] + part(5) * far) / side));
+			for (size_t axis = 0; axis < 3; ++axis) {
+				moved += std::abs(anchor[axis] - eye[axis]) > std::max(clearance * 1.0e-5, 0.01) ? 1 : 0;
+				scene::TerrainChunkKey next = key;
+				(axis == 0 ? next.X : axis == 1 ? next.Y : next.Z) += 1;
+				const std::array<float, 4> here = TerrainChunkRow(key, base),
+										   there = TerrainChunkRow(next, base);
+				for (int32_t steps = -256; steps <= 256; steps += 7) {
+					const float one = here[axis] + shift[axis] + float(32 * 256 + steps) * (here[3] / 256.0f);
+					const float two = there[axis] + shift[axis] + float(steps) * (there[3] / 256.0f);
+					apart += one != two ? 1 : 0;
+				}
+			}
+		}
+	}
+	INFO(apart << " vertices are in two places, " << moved << " anchors are too far from the eye");
+	CHECK(apart == 0);
+	CHECK(moved == 0);
 }

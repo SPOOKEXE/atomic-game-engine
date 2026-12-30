@@ -46,11 +46,22 @@ namespace engine::render {
 	// less than a hundredth of one onto a grid. A vertex on the border of two chunks is
 	// added up from the corner of each. From here both sums are exact in 32 bits as far as
 	// ground is drawn, so they are one place, and no pixel falls between the two.
-	std::array<double, 3> TerrainAnchorOf(const std::array<double, 3> &eye, float voxelSize);
+	//
+	// @param step From `TerrainAnchorStep`.
+	std::array<double, 3>
+	TerrainAnchorOf(const std::array<double, 3> &eye, float voxelSize, double step = 1.0 / 64.0);
 
-	// What the rows of a set are counted from: the whole voxel below its anchor. An eye that
-	// moves on leaves the rows as they are and only changes `TerrainShiftOf`.
-	std::array<double, 3> TerrainBaseOf(const std::array<double, 3> &anchor);
+	// Voxels between the places an anchor may have. An eye high over a planet sees ground some
+	// thousands of kilometres away, and the grid is as much coarser as no ground is near it: a
+	// 65,000th of that way, far under a pixel.
+	//
+	// @param clearance Metres round the eye without ground. Zero on flat ground.
+	double TerrainAnchorStep(double clearance, float voxelSize);
+
+	// What the rows of a set are counted from: the whole voxel below its anchor, or 64 steps of
+	// a coarser one. An eye that moves on leaves the rows as they are and only changes
+	// `TerrainShiftOf`.
+	std::array<double, 3> TerrainBaseOf(const std::array<double, 3> &anchor, double step = 1.0 / 64.0);
 
 	// A chunk's row for `terrain-chunk.glsl`: its low corner from `base` and the width of its
 	// cells, in voxels. Whole numbers, which 32 bits hold as far as ground is drawn.
@@ -129,8 +140,9 @@ namespace engine::render {
 	  private:
 		friend class TerrainChunks;
 
-		// Level, X and Z.
-		using Column = std::tuple<uint8_t, int32_t, int32_t>;
+		// Level, X and Z, and zero. Of round ground, which has no columns, the chunk that
+		// eight lie in, with its Y.
+		using Column = std::tuple<uint8_t, int32_t, int32_t, int32_t>;
 		struct Made {
 			struct Mesh {
 				uint64_t Signature = 0;
@@ -144,8 +156,9 @@ namespace engine::render {
 			std::shared_ptr<const scene::TerrainColumn> Heights;
 		};
 
-		static Column ColumnOf(const scene::TerrainChunkKey &key) {
-			return {key.Level, key.X, key.Z};
+		static Column ColumnOf(const scene::TerrainChunkKey &key, bool round) {
+			return round ? Column{key.Level, key.X >> 1, key.Z >> 1, key.Y >> 1}
+						 : Column{key.Level, key.X, key.Z, 0};
 		}
 		// Holds a chunk for one more set.
 		//
@@ -181,6 +194,7 @@ namespace engine::render {
 			scene::TerrainSnapshot Ground;
 			// Metres from the world's zero.
 			std::array<double, 3> Eye{};
+			// Metres. Round ground ends at its own, so one who wants all of it says so.
 			double Horizon = 4096.0;
 			float Detail = 3.0f;
 			// Nanoseconds of a frame that go to starting tasks, each of which may wake a
@@ -226,6 +240,16 @@ namespace engine::render {
 			return Pool->TakeDropped();
 		}
 
+		// Where round ground is shown coarser than the eye asks for: by how many levels at
+		// worst, and for how many milliseconds it has been.
+		struct Lag {
+			uint32_t Levels = 0;
+			double Milliseconds = 0.0;
+		};
+		Lag Behind() const {
+			return Late;
+		}
+
 		// Whether the set shown is the one last asked for.
 		bool Settled() const {
 			return Current;
@@ -245,6 +269,8 @@ namespace engine::render {
 			double Horizon = 0.0;
 			float Detail = 1.0f;
 			std::array<double, 2> Heights{};
+			// `TerrainEditSums::Places` of round ground, where edits say which chunks there are.
+			uint64_t Edits = 0;
 			std::vector<Wish> Wishes;
 		};
 		// The chunks round one eye. A far horizon has thousands of places and a step of the eye
@@ -267,8 +293,12 @@ namespace engine::render {
 			// How many of `Fresh` are held, and how many of those are there to be drawn.
 			size_t Started = 0, Checked = 0;
 			std::vector<const Chunk *> Drawn;
+			// Of round ground, where those are.
+			std::vector<scene::TerrainChunkKey> Keys;
 		};
-		static std::shared_ptr<const Layout> LayOut(const Set &set, const std::array<double, 2> &heights);
+		// @param edits Up to date and locked.
+		static std::shared_ptr<const Layout>
+		LayOut(const Set &set, const std::array<double, 2> &heights, const TerrainEditSums &edits);
 		static void PickChunks(Set &set, TerrainEditSums &edits);
 		// Fills `Fresh` and `Gone`, and hands on what the other wishes are held as.
 		//
@@ -280,6 +310,7 @@ namespace engine::render {
 		void Plan(const Request &request, const std::array<double, 3> &eye);
 		void MeshMissing(Set &set, uint64_t starting);
 		void ShowIfWhole();
+		void Measure(const Request &request);
 		void Leave(std::optional<Set> &set);
 		void LetGo();
 
@@ -295,6 +326,9 @@ namespace engine::render {
 		// Shared with the picking tasks, of which one that was given up may still run.
 		std::shared_ptr<TerrainEditSums> Edits;
 		bool Current = false;
+		Lag Late;
+		// When the set shown began to be too coarse, or zero.
+		uint64_t LateSince = 0;
 		// Last, so it ends its tasks before anything above goes.
 		parallel::TaskScope Scope;
 	};

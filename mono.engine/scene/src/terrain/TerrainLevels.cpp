@@ -51,6 +51,8 @@ namespace engine::scene {
 		// out. Its corner is 0.87 of one away, so that is no chunk but one beside a wall that
 		// stands higher than two of them.
 		constexpr double CLEAR = 2.5;
+		// Metres an eye may at least rise before it sees past what was chosen for it.
+		constexpr double RISE = 500.0;
 		// Smaller ones are kept whole, as somebody may dig a tunnel through and see the far side.
 		constexpr double TUNNELLED = 4096.0;
 
@@ -80,7 +82,7 @@ namespace engine::scene {
 				double Widest = std::numbers::pi;
 			};
 			std::array<double, 3> Eye;
-			double VoxelSize, Detail;
+			double VoxelSize, Detail, Furthest;
 			const RoundGround &Ground;
 			// Metres between the lowest and the highest ground of any body.
 			double Thickest = 0.0;
@@ -89,7 +91,7 @@ namespace engine::scene {
 
 			RoundWalk(const std::array<double, 3> &eye, const TerrainReach &reach)
 				: Eye(eye), VoxelSize(reach.VoxelSize), Detail(std::max(reach.Detail, 1.0f)),
-				  Ground(*reach.Round), Edited(&reach.Edited) {
+				  Furthest(reach.Distance), Ground(*reach.Round), Edited(&reach.Edited) {
 				for (const RoundGround::Body &from : reach.Round->Bodies()) {
 					Body body{from.Middle, from.Inner, from.Outer};
 					Thickest = std::max(Thickest, from.Outer - from.Inner);
@@ -109,7 +111,10 @@ namespace engine::scene {
 						// What is solid for certain stands in the way. In a shaft that is what is
 						// under the eye.
 						const double solid = std::max(std::min(from.Inner, away), 0.0);
-						body.Widest = std::acos(std::min(solid / away, 1.0)) + std::acos(solid / from.Outer);
+						// As if it stood twice as high over that, for it may rise before the next
+						// set is there.
+						const double raised = away + std::max(away - solid, RISE);
+						body.Widest = std::acos(solid / raised) + std::acos(solid / from.Outer);
 					}
 					Bodies.push_back(body);
 				}
@@ -169,6 +174,7 @@ namespace engine::scene {
 			void Visit(const TerrainChunkKey &key, std::vector<TerrainChunkKey> &out) const {
 				const double side = SideOf(key.Level);
 				const std::array<double, 3> low{key.X * side, key.Y * side, key.Z * side};
+				if (Apart(low, side, Eye, 0.0) > Furthest) return;
 				if ((!Stands(low, side) || Clear(low, side)) && (!*Edited || !(*Edited)(key))) return;
 				if (key.Level == 0 || AwayOf(low, side) >= Detail * side) {
 					out.push_back(key);

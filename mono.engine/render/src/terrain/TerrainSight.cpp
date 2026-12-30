@@ -44,7 +44,7 @@ namespace engine::render {
 		return planes;
 	}
 
-	void TerrainSight::Hold(std::span<const Place> places, float voxelSize) {
+	void TerrainSight::Hold(std::span<const Place> places, float voxelSize, bool round) {
 		ENGINE_PROFILE_CAT("block terrain chunks", core::ProfileCategory::Render);
 		Places.assign(places.begin(), places.end());
 		Corners.clear();
@@ -53,18 +53,29 @@ namespace engine::render {
 		std::unordered_map<uint64_t, uint32_t> found;
 		std::vector<uint32_t> blockOf;
 		for (const Place &place : Places) {
-			const uint64_t key = uint64_t(uint32_t(place.Key.X >> 2)) << 32 ^
-								 uint64_t(uint32_t(place.Key.Z >> 2)) << 4 ^ place.Key.Level;
+			// Of round ground four chunks up as well, and every number whole: its places are far
+			// from the zero and its levels many. Two blocks under one key would only be a wide one.
+			const auto across = [](int32_t low, int32_t high) {
+				return uint64_t(uint32_t(low >> 2)) << 32 | uint32_t(high >> 2);
+			};
+			const uint64_t key =
+				round ? scene::TerrainMix(
+							across(place.Key.X, place.Key.Z), across(place.Key.Y, place.Key.Level * 4)
+						)
+					  : uint64_t(uint32_t(place.Key.X >> 2)) << 32 ^
+							uint64_t(uint32_t(place.Key.Z >> 2)) << 4 ^ place.Key.Level;
 			const auto [at, fresh] = found.emplace(key, uint32_t(Blocks.size()));
 			const std::array<double, 3> corner = scene::TerrainChunkCorner(place.Key, voxelSize);
-			// More than single precision rounds a corner by, as far as ground is drawn.
-			constexpr double ROUNDING = 0.05;
+			// More than single precision rounds a corner by, as far as ground is drawn. A wide
+			// chunk of a planet is no nearer than its own width, and may be a thousand times that.
+			const double rounding =
+				round ? std::max(0.05, scene::TerrainCellSize(voxelSize, place.Key.Level) * 1.0e-3) : 0.05;
 			const core::Vector3 &low = place.Bounds.Minimum, &high = place.Bounds.Maximum;
 			const std::array<double, 3> least{
-				corner[0] + low.X - ROUNDING, corner[1] + low.Y - ROUNDING, corner[2] + low.Z - ROUNDING
+				corner[0] + low.X - rounding, corner[1] + low.Y - rounding, corner[2] + low.Z - rounding
 			};
 			const std::array<double, 3> most{
-				corner[0] + high.X + ROUNDING, corner[1] + high.Y + ROUNDING, corner[2] + high.Z + ROUNDING
+				corner[0] + high.X + rounding, corner[1] + high.Y + rounding, corner[2] + high.Z + rounding
 			};
 			if (fresh) Blocks.push_back({least, most});
 			Block &block = Blocks[at->second];

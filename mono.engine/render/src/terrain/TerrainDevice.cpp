@@ -993,9 +993,14 @@ namespace engine::render {
 		Held &held = HoldOf(view, frame.Slot);
 		const world::WorldPoint at = world::WorldPointOf(ground.Origin, frame.Eye);
 		const float voxel = ground.Ground.VoxelSize;
-		const std::array<double, 3> anchor = TerrainAnchorOf({at.X, at.Y, at.Z}, voxel);
+		const scene::RoundGround *const round = ground.Ground.Round.get();
+		const double step =
+			TerrainAnchorStep(round != nullptr ? round->ClearanceAt({at.X, at.Y, at.Z}) : 0.0, voxel);
+		const std::array<double, 3> anchor = TerrainAnchorOf({at.X, at.Y, at.Z}, voxel, step);
 		const std::array<double, 3> eye{anchor[0] * voxel, anchor[1] * voxel, anchor[2] * voxel};
-		held.Chunks.Update({ground.Ground, eye, ground.Horizon, ground.Detail});
+		// A planet is seen as far as it goes.
+		constexpr double ALL = 1.0e9;
+		held.Chunks.Update({ground.Ground, eye, round != nullptr ? ALL : ground.Horizon, ground.Detail});
 		SendChunks(state, command, held);
 		const float detail = held.Chunks.ShownDetail();
 		if (!water) {
@@ -1030,7 +1035,7 @@ namespace engine::render {
 						   .AddRow(ground.Origin.Steps)
 						   .AddRow(ground.Origin.Step)
 						   .Value();
-		if (!SendList(state, command, ground, held, frame, anchor, voxel)) {
+		if (!SendList(state, command, ground, held, frame, anchor, step, voxel)) {
 			held.List.Set = 0;
 			Shown = nullptr;
 			return;
@@ -1049,6 +1054,7 @@ namespace engine::render {
 		Held &held,
 		const TerrainFrame &frame,
 		const std::array<double, 3> &anchor,
+		double step,
 		float voxel
 	) {
 		Listed &list = held.List;
@@ -1056,15 +1062,15 @@ namespace engine::render {
 		const std::span<const TerrainChunks::Chunk *const> chunks = held.Chunks.Shown();
 		const world::WorldOrigin &origin = ground.Origin;
 		// So far from the base of the rows the sums would no longer be exact.
-		constexpr double FURTHEST_BASE = 65536.0;
+		const double furthest = 65536.0 * std::max(step * 64.0, 1.0);
 		bool placed = list.Set == set;
 		for (size_t axis = 0; axis < 3; ++axis)
-			placed = placed && std::abs(anchor[axis] - list.Base[axis]) < FURTHEST_BASE;
+			placed = placed && std::abs(anchor[axis] - list.Base[axis]) < furthest;
 		const bool stood =
 			list.Set == set && list.OriginSteps == origin.Steps && list.OriginStep == origin.Step;
 		ChunkRows.clear();
 		if (!placed) {
-			list.Base = TerrainBaseOf(anchor);
+			list.Base = TerrainBaseOf(anchor, step);
 			for (const TerrainChunks::Chunk *const chunk : chunks) {
 				const std::array<float, 4> row = TerrainChunkRow(chunk->Key, list.Base);
 				ChunkRows.emplace_back(row[0], row[1], row[2], row[3]);
@@ -1082,7 +1088,7 @@ namespace engine::render {
 				places.push_back({chunk->Key, chunk->Surface.Bounds});
 				list.AllTriangles += chunk->Indices / 3;
 			}
-			list.Sight.Hold(places, voxel);
+			list.Sight.Hold(places, voxel, ground.Ground.Round != nullptr);
 		}
 		std::vector<std::pair<Buffer *, std::span<const std::byte>>> uploads;
 		uploads.emplace_back(&list.Table, std::as_bytes(std::span<const glm::vec4>(ChunkRows)));

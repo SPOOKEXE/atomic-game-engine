@@ -1,7 +1,9 @@
 #include "TerrainChunks.hpp"
 
 #include <engine/core/Clock.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/scene/terrain/RoundGround.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -55,9 +57,20 @@ namespace engine::render {
 		std::shared_ptr<const scene::TerrainVolume> Volume;
 		// A sum, so one brick can be taken out again. A chunk no brick is near has none.
 		std::unordered_map<scene::TerrainChunkKey, uint64_t, ChunkKeyHash> Sums;
+		// Another number whenever a chunk gets its first edit or loses its last.
+		uint64_t Places = 0;
+		uint8_t Levels = scene::TERRAIN_FLAT_LEVELS;
 
 		// Takes in what differs between the volume it knows and this one.
-		void Follow(const std::shared_ptr<const scene::TerrainVolume> &volume) {
+		//
+		// @param levels Coarser chunks have none.
+		void Follow(const std::shared_ptr<const scene::TerrainVolume> &volume, uint8_t levels) {
+			if (levels != Levels) {
+				Levels = levels;
+				Sums.clear();
+				Volume.reset();
+				++Places;
+			}
 			if (volume == Volume) return;
 			static const std::vector<scene::TerrainPlacedBrick> NONE;
 			const auto &before = Volume != nullptr ? Volume->Bricks() : NONE;
@@ -85,7 +98,7 @@ namespace engine::render {
 				scene::TerrainMix(uint32_t(brick.Key.X), uint32_t(brick.Key.Y)), uint32_t(brick.Key.Z)
 			);
 			const uint64_t part = scene::TerrainMix(place, brick.Signature);
-			for (uint8_t level = 0; level < scene::TERRAIN_LEVELS; ++level) {
+			for (uint8_t level = 0; level < Levels; ++level) {
 				const int64_t side = int64_t(scene::TERRAIN_CHUNK_CELLS) << level;
 				const int64_t margin = int64_t(EDIT_REACH) << level;
 				const auto range = [&](int32_t key) {
@@ -101,9 +114,10 @@ namespace engine::render {
 				for (int32_t z = z0; z <= z1; ++z)
 					for (int32_t y = y0; y <= y1; ++y)
 						for (int32_t x = x0; x <= x1; ++x) {
-							const auto at = Sums.try_emplace({x, y, z, level}, 0).first;
+							const auto [at, first] = Sums.try_emplace({x, y, z, level}, 0);
 							at->second += in ? part : uint64_t(0) - part;
-							if (at->second == 0) Sums.erase(at);
+							Places += first ? 1 : 0;
+							if (at->second == 0) Sums.erase(at), ++Places;
 						}
 			}
 		}
@@ -114,18 +128,27 @@ namespace engine::render {
 		return std::min(std::max(0.7f, (width + 1.0f) / (2.0f * width) + 0.03f), 0.97f);
 	}
 
-	std::array<double, 3> TerrainAnchorOf(const std::array<double, 3> &eye, float voxelSize) {
+	double TerrainAnchorStep(double clearance, float voxelSize) {
 		// Fine enough that nobody sees it move, and coarse enough for 32 bits: 24 of them
 		// count its steps out to 262,144 voxels.
-		constexpr double STEPS = 64.0;
+		constexpr double LEAST = 1.0 / 64.0, SHARE = 1.0 / 65536.0;
+		const double voxels = clearance / voxelSize * SHARE;
+		return voxels > LEAST ? std::exp2(std::floor(std::log2(voxels))) : LEAST;
+	}
+
+	std::array<double, 3> TerrainAnchorOf(const std::array<double, 3> &eye, float voxelSize, double step) {
 		std::array<double, 3> anchor{};
 		for (size_t axis = 0; axis < 3; ++axis)
-			anchor[axis] = std::round(eye[axis] / voxelSize * STEPS) / STEPS;
+			anchor[axis] = std::round(eye[axis] / voxelSize / step) * step;
 		return anchor;
 	}
 
-	std::array<double, 3> TerrainBaseOf(const std::array<double, 3> &anchor) {
-		return {std::floor(anchor[0]), std::floor(anchor[1]), std::floor(anchor[2])};
+	std::array<double, 3> TerrainBaseOf(const std::array<double, 3> &anchor, double step) {
+		const double whole = std::max(step * 64.0, 1.0);
+		std::array<double, 3> base{};
+		for (size_t axis = 0; axis < 3; ++axis)
+			base[axis] = std::floor(anchor[axis] / whole) * whole;
+		return base;
 	}
 
 	std::array<float, 4>
@@ -161,6 +184,8 @@ namespace engine::render {
 		// chunks along it again and no others.
 		uint64_t
 		RecipeOverColumn(const scene::TerrainSnapshot &ground, const scene::TerrainChunkKey &column) {
+			// Nothing changes a part of a planet.
+			if (ground.Round != nullptr) return ground.Recipe;
 			// A border cell of a coarser neighbour, and the slope there, lie this far outside.
 			constexpr double MORE = 6.0;
 			const double cell = scene::TerrainCellSize(ground.VoxelSize, column.Level);
@@ -173,15 +198,36 @@ namespace engine::render {
 		}
 	}
 
-	std::shared_ptr<const TerrainChunks::Layout>
-	TerrainChunks::LayOut(const Set &set, const std::array<double, 2> &heights) {
+	namespace {
+		// What a set of round ground is picked by.
+		scene::TerrainReach RoundReach(const scene::TerrainSnapshot &ground, double horizon, float detail) {
+			scene::TerrainReach reach;
+			reach.VoxelSize = ground.VoxelSize;
+			reach.Distance = horizon;
+			reach.Detail = detail;
+			reach.Round = ground.Round.get();
+			return reach;
+		}
+	}
+
+	std::shared_ptr<const TerrainChunks::Layout> TerrainChunks::LayOut(
+		const Set &set, const std::array<double, 2> &heights, const TerrainEditSums &edits
+	) {
 		const scene::TerrainSnapshot &ground = *set.Ground;
+		const bool round = ground.Round != nullptr;
 		auto out =
-			std::make_shared<Layout>(Layout{ground.Recipe, set.Eye, set.Horizon, set.Detail, heights, {}});
+			std::make_shared<Layout>(Layout{ground.Recipe, set.Eye, set.Horizon, set.Detail, heights, 0, {}});
 		std::vector<scene::TerrainChunkKey> keys;
-		scene::SelectTerrainChunks(
-			set.Eye, {ground.VoxelSize, set.Horizon, set.Detail, heights[0], heights[1]}, keys
-		);
+		if (round) {
+			out->Edits = edits.Places;
+			scene::TerrainReach reach = RoundReach(ground, set.Horizon, set.Detail);
+			if (!edits.Sums.empty())
+				reach.Edited = [&](const scene::TerrainChunkKey &key) { return edits.Sums.contains(key); };
+			scene::SelectTerrainChunks(set.Eye, reach, keys);
+		} else
+			scene::SelectTerrainChunks(
+				set.Eye, {ground.VoxelSize, set.Horizon, set.Detail, heights[0], heights[1]}, keys
+			);
 		std::vector<Wish> wishes;
 		wishes.reserve(keys.size());
 		for (const scene::TerrainChunkKey &key : keys) {
@@ -200,12 +246,12 @@ namespace engine::render {
 		std::map<TerrainChunkPool::Column, double> nearest;
 		for (const Wish &wish : wishes) {
 			const double away = ChunkAway(wish.Key, ground.VoxelSize, set.Eye);
-			const auto [at, first] = nearest.try_emplace(TerrainChunkPool::ColumnOf(wish.Key), away);
+			const auto [at, first] = nearest.try_emplace(TerrainChunkPool::ColumnOf(wish.Key, round), away);
 			if (!first) at->second = std::min(at->second, away);
 		}
 		std::vector<std::tuple<double, TerrainChunkPool::Column, size_t>> order(wishes.size());
 		for (size_t index = 0; index < order.size(); ++index) {
-			const TerrainChunkPool::Column column = TerrainChunkPool::ColumnOf(wishes[index].Key);
+			const TerrainChunkPool::Column column = TerrainChunkPool::ColumnOf(wishes[index].Key, round);
 			order[index] = {nearest.at(column), column, index};
 		}
 		std::ranges::sort(order);
@@ -223,23 +269,24 @@ namespace engine::render {
 		const double extent = set.Ground->VerticalExtent;
 		heights[0] = std::max(heights[0], std::min(-extent, set.Eye[1] - set.Horizon));
 		heights[1] = std::min(heights[1], std::max(extent, set.Eye[1] + set.Horizon));
+		const bool round = set.Ground->Round != nullptr;
+		std::unique_lock lock(edits.Guard);
+		edits.Follow(set.Ground->Volume, round ? scene::TERRAIN_LEVELS : scene::TERRAIN_FLAT_LEVELS);
 		const Layout *const last = set.Places.get();
 		const bool samePlaces = last != nullptr && last->Recipe == set.Ground->Recipe &&
 								last->Eye == set.Eye && last->Horizon == set.Horizon &&
-								last->Detail == set.Detail && last->Heights == heights;
-		if (!samePlaces) set.Places = LayOut(set, heights);
+								last->Detail == set.Detail && last->Heights == heights &&
+								(!round || last->Edits == edits.Places);
+		if (!samePlaces) set.Places = LayOut(set, heights, edits);
 		set.Wishes = std::make_shared<std::vector<Wish>>(set.Places->Wishes);
-		{
-			std::lock_guard lock(edits.Guard);
-			edits.Follow(set.Ground->Volume);
-			if (!edits.Sums.empty())
-				for (Wish &wish : *set.Wishes) {
-					const auto edited = edits.Sums.find(wish.Key);
-					if (edited == edits.Sums.end()) continue;
-					wish.Edited = true;
-					wish.Signature = scene::TerrainMix(wish.Signature, edited->second);
-				}
-		}
+		if (!edits.Sums.empty())
+			for (Wish &wish : *set.Wishes) {
+				const auto edited = edits.Sums.find(wish.Key);
+				if (edited == edits.Sums.end()) continue;
+				wish.Edited = true;
+				wish.Signature = scene::TerrainMix(wish.Signature, edited->second);
+			}
+		lock.unlock();
 		Compare(set, samePlaces);
 	}
 
@@ -296,7 +343,8 @@ namespace engine::render {
 
 	bool TerrainChunks::Moved(const Set &set, const Request &request) {
 		// A quarter of the finest chunk, which moves no border by more.
-		const double step = double(request.Ground.VoxelSize) * scene::TERRAIN_CHUNK_CELLS * 0.25;
+		const double step =
+			scene::TerrainStep(set.Eye, RoundReach(request.Ground, request.Horizon, request.Detail));
 		for (size_t axis = 0; axis < 3; ++axis)
 			if (std::abs(set.Eye[axis] - request.Eye[axis]) > step) return true;
 		return false;
@@ -309,7 +357,12 @@ namespace engine::render {
 		set.Ground = std::make_shared<const scene::TerrainSnapshot>(request.Ground);
 		set.Eye = eye;
 		set.Horizon = request.Horizon;
-		set.Detail = Front ? request.Detail : std::min(FIRST_DETAIL, request.Detail);
+		set.Detail = request.Detail;
+		// Also for an eye that comes down so fast that what is shown is too coarse even for that.
+		if (!Front || scene::TerrainLevelsBehind(
+						  Front->Keys, eye, RoundReach(request.Ground, request.Horizon, FIRST_DETAIL)
+					  ) != 0)
+			set.Detail = std::min(FIRST_DETAIL, request.Detail);
 		if (Front) {
 			set.Places = Front->Places;
 			set.Before = Front->Wishes;
@@ -326,16 +379,17 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("start terrain meshes", core::ProfileCategory::Terrain);
 		const uint64_t until = core::Clock::Nanoseconds() + starting;
 		std::vector<Wish> &all = *set.Wishes;
+		const bool round = set.Ground->Round != nullptr;
 		// A task a column, so the height function is read once for the chunks that
 		// lie above each other.
 		for (size_t columns = 1; set.Started < set.Fresh.size(); ++columns) {
 			if (columns % 4 == 0 && core::Clock::Nanoseconds() > until) break;
 			std::vector<Wish> wishes;
 			const TerrainChunkPool::Column column =
-				TerrainChunkPool::ColumnOf(all[set.Fresh[set.Started]].Key);
+				TerrainChunkPool::ColumnOf(all[set.Fresh[set.Started]].Key, round);
 			for (; set.Started < set.Fresh.size(); ++set.Started) {
 				Wish &wish = all[set.Fresh[set.Started]];
-				if (TerrainChunkPool::ColumnOf(wish.Key) != column) break;
+				if (TerrainChunkPool::ColumnOf(wish.Key, round) != column) break;
 				if (Pool->Hold(wish)) wishes.push_back(wish);
 			}
 			if (!wishes.empty()) Pool->Mesh(set.Ground, std::move(wishes));
@@ -354,11 +408,12 @@ namespace engine::render {
 
 	void
 	TerrainChunkPool::Mesh(std::shared_ptr<const scene::TerrainSnapshot> ground, std::vector<Wish> wishes) {
-		const bool edited = std::ranges::any_of(wishes, &Wish::Edited);
+		const bool round = ground->Round != nullptr;
+		const bool edited = !round && std::ranges::any_of(wishes, &Wish::Edited);
 		std::shared_ptr<const scene::TerrainColumn> heights;
 		if (edited) {
 			const scene::TerrainChunkKey &first = wishes.front().Key;
-			const auto kept = Heights.find({RecipeOverColumn(*ground, first), ColumnOf(first)});
+			const auto kept = Heights.find({RecipeOverColumn(*ground, first), ColumnOf(first, false)});
 			if (kept != Heights.end()) heights = kept->second;
 		}
 		// The chunks may be gone when a worker comes to it, so what it asks them is a copy.
@@ -372,7 +427,8 @@ namespace engine::render {
 			 wishes = std::move(wishes),
 			 unwanted = std::move(unwanted),
 			 heights = std::move(heights),
-			 edited]() mutable {
+			 edited,
+			 round]() mutable {
 				ENGINE_PROFILE_CAT("mesh terrain column", core::ProfileCategory::Terrain);
 				const scene::TerrainField field = ground->Field();
 				const scene::TerrainChunkKey &first = wishes.front().Key;
@@ -381,7 +437,7 @@ namespace engine::render {
 				made.Surfaces.reserve(wishes.size());
 				for (size_t index = 0; index < wishes.size(); ++index) {
 					if (unwanted[index]->load(std::memory_order_relaxed)) continue;
-					if (heights == nullptr)
+					if (heights == nullptr && !round)
 						heights = std::make_shared<const scene::TerrainColumn>(
 							scene::SampleTerrainColumn(field, first.X, first.Z, first.Level)
 						);
@@ -389,7 +445,8 @@ namespace engine::render {
 					Made::Mesh &mesh = made.Surfaces.emplace_back(
 						wish.Signature,
 						std::move(unwanted[index]),
-						scene::MeshTerrainChunk(field, *heights, wish.Key, wish.Around)
+						round ? scene::MeshTerrainChunk(field, wish.Key, wish.Around)
+							  : scene::MeshTerrainChunk(field, *heights, wish.Key, wish.Around)
 					);
 					mesh.Indices = uint32_t(mesh.Surface.Indices.size());
 					const std::vector<uint16_t> parents = TerrainParentIndices(mesh.Surface);
@@ -429,7 +486,7 @@ namespace engine::render {
 			Made made = arrival.Take();
 			if (made.Heights != nullptr) {
 				if (Heights.size() >= KEPT_HEIGHTS) Heights.clear();
-				const Column column{made.Heights->Level, made.Heights->X, made.Heights->Z};
+				const Column column{made.Heights->Level, made.Heights->X, made.Heights->Z, 0};
 				Heights.insert_or_assign({made.Recipe, column}, std::move(made.Heights));
 			}
 			for (Made::Mesh &mesh : made.Surfaces) {
@@ -492,6 +549,9 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("show terrain chunks", core::ProfileCategory::Terrain);
 		for (const Wish &wish : wishes)
 			if (!wish.Empty) Back->Drawn.push_back(wish.Held);
+		if (Back->Ground->Round != nullptr)
+			for (const Chunk *const chunk : Back->Drawn)
+				Back->Keys.push_back(chunk->Key);
 		// Whatever both want changes hands, and only the rest is given up.
 		if (Front)
 			for (const uint32_t index : Back->Gone)
@@ -536,6 +596,37 @@ namespace engine::render {
 		Current = false;
 	}
 
+	void TerrainChunks::Measure(const Request &request) {
+		if (request.Ground.Round == nullptr) return;
+		// What the ground of the whole process has cost since any view last told.
+		static std::atomic<uint64_t> toldHeights = 0, toldTime = 0;
+		const scene::RoundGroundCost spent = scene::RoundGroundSpent();
+		const uint64_t heights = spent.Heights - std::min(toldHeights.exchange(spent.Heights), spent.Heights);
+		const uint64_t time =
+			spent.Nanoseconds - std::min(toldTime.exchange(spent.Nanoseconds), spent.Nanoseconds);
+		core::FrameGraph::Count("planet.heights", core::ProfileCategory::Terrain, double(heights));
+		if (heights != 0)
+			core::FrameGraph::Count(
+				"planet.height-time", core::ProfileCategory::Terrain, double(time) / double(heights)
+			);
+
+		// An eye that has not moved lacks nothing, but for the first set, which is coarse.
+		Late.Levels =
+			Front && (Front->Detail != request.Detail || Moved(*Front, request))
+				? scene::TerrainLevelsBehind(
+					  Front->Keys, request.Eye, RoundReach(request.Ground, request.Horizon, request.Detail)
+				  )
+				: 0;
+		const uint64_t now = core::Clock::Nanoseconds();
+		if (Late.Levels == 0)
+			LateSince = 0;
+		else if (LateSince == 0)
+			LateSince = now;
+		Late.Milliseconds = LateSince == 0 ? 0.0 : double(now - LateSince) * 1.0e-6;
+		core::FrameGraph::Count("planet.levels-behind", core::ProfileCategory::Terrain, double(Late.Levels));
+		core::FrameGraph::Count("planet.behind-time", core::ProfileCategory::Terrain, Late.Milliseconds);
+	}
+
 	void TerrainChunks::Update(const Request &request) {
 		Scope.Poll();
 		Pool->Tend();
@@ -546,6 +637,7 @@ namespace engine::render {
 		}
 		if (Back) MeshMissing(*Back, request.Starting);
 		ShowIfWhole();
+		Measure(request);
 		LetGo();
 		if (!Picking && !Back) {
 			Current = Front && !Wants(*Front, request);

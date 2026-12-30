@@ -36,7 +36,9 @@ namespace engine::render {
 		static Planes PlanesOf(const glm::mat4 &view, bool ends);
 
 		// Takes the chunks of a set, nearest first.
-		void Hold(std::span<const Place> places, float voxelSize);
+		//
+		// @param round Whether they lie round a ball, and not over a plane.
+		void Hold(std::span<const Place> places, float voxelSize, bool round = false);
 
 		// The box of a chunk from `eye`, which is metres from the world's zero.
 		Box BoxOf(uint32_t index, const std::array<double, 3> &eye) const;

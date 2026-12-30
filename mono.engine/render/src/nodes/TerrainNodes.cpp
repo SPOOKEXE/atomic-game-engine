@@ -104,6 +104,19 @@ namespace engine::render {
 			return core::Vector3{float(at.x), float(at.y), float(at.z)};
 		};
 
+		if (land->Ground.Round != nullptr) {
+			std::array<double, 3> hit{};
+			const std::array<double, 3> start{near.x + zero.X, near.y + zero.Y, near.z + zero.Z};
+			const core::Vector3 way{float(along.x), float(along.y), float(along.z)};
+			if (!scene::TerrainHit(land->Ground, start, way, span, hit)) {
+				standsBefore(span * 0.5);
+				return std::nullopt;
+			}
+			return standsBefore(
+				glm::length(glm::dvec3(hit[0] - start[0], hit[1] - start[1], hit[2] - start[2]))
+			);
+		}
+
 		// The part of the ray that is as high as any ground.
 		double from = 0.0, to = span;
 		const std::array<double, 2> heights = land->Ground.Heights();

@@ -498,6 +498,7 @@ namespace engine::render {
 			Held &held,
 			const TerrainFrame &frame,
 			const std::array<double, 3> &anchor,
+			double step,
 			float voxel
 		);
 		bool Send(
