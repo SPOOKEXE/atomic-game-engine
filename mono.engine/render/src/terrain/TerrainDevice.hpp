@@ -24,6 +24,7 @@
 #include "TerrainSight.hpp"
 #include "TerrainTiles.hpp"
 #include "nodes/DecalPack.hpp"
+#include "pipeline/ShaderBuild.hpp"
 
 #include <engine/render/terrain/TerrainView.hpp>
 
@@ -272,7 +273,26 @@ namespace engine::render {
 	// is a field like the ground's, has no layers and is drawn by pipelines of the water's own.
 	enum class TerrainUse : uint8_t { Ground, Water };
 
-	class TerrainDevice {
+	// What ground is drawn with, once for every world.
+	struct TerrainPipelines {
+		TargetPipeline Surface, Shadow, Picture, Mask;
+		// For ground under far grass: the depth of both first, then the colours of what of them is seen.
+		TargetPipeline SurfaceDepth, SurfaceSeen, TurfDepth, TurfSeen;
+		// Those that write the maps of the layers.
+		TargetPipeline Layer, Relief, Scatter;
+	};
+
+	// The making of them. It stays where it is until they are taken.
+	struct TerrainBuild {
+		explicit TerrainBuild(const RendererAccess::Impl &state);
+		TerrainBuild(const TerrainBuild &) = delete;
+		TerrainBuild &operator=(const TerrainBuild &) = delete;
+
+		TerrainPipelines Made;
+		ShaderBuild Build;
+	};
+
+	class TerrainDevice : TerrainPipelines {
 	  public:
 		// The uniform block of `terrain-chunk.glsl` in the vertex stages of water, behind the
 		// three every surface of water has.
@@ -393,6 +413,11 @@ namespace engine::render {
 		}
 		const TerrainCounts &Counts() const {
 			return Last;
+		}
+
+		// Whether the pipelines are on their way behind the frames.
+		bool Awaited() const {
+			return Making != nullptr;
 		}
 
 		// Tasks that have not ended, for grounds that are seen and for those that no longer are.
@@ -604,16 +629,9 @@ namespace engine::render {
 		);
 		const TerrainUse Use;
 		bool Tried = false, Ready = false;
-		SDL_GPUShader *Vertex = nullptr, *Fragment = nullptr, *ShadowVertex = nullptr,
-					  *ShadowFragment = nullptr, *PictureFragment = nullptr, *Whole = nullptr,
-					  *LayerFragment = nullptr, *ReliefFragment = nullptr, *MaskFragment = nullptr,
-					  *TurfVertex = nullptr, *TurfFragment = nullptr, *TurfDepthFragment = nullptr;
-		TargetPipeline Surface, Shadow, Picture, Mask;
-		// For ground under far grass: the depth of both first, then the colours of what of them is seen.
-		TargetPipeline SurfaceDepth, SurfaceSeen, TurfDepth, TurfSeen;
+		// What is being made behind the frames, which have no ground until then.
+		std::shared_ptr<TerrainBuild> Making;
 		bool Turfs = false;
-		SDL_GPUGraphicsPipeline *LayerPipeline = nullptr, *ReliefPipeline = nullptr,
-								*ScatterPipeline = nullptr;
 		SDL_GPUSampler *Tiled = nullptr, *Smooth = nullptr;
 		// For ground without maps, which reads none.
 		SDL_GPUTexture *Blank = nullptr;

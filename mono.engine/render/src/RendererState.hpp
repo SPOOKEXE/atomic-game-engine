@@ -4691,10 +4691,13 @@ namespace engine::render {
 		) const;
 		// As above, without a look at what was made ahead.
 		SDL_GPUComputePipeline *MakeComputePipeline(const ComputeShape &shape) const;
-		// Whether `LoadComputePipeline` answers a frame without a long wait. Before a window it does
-		// not for a slow one that is on its way; without one nobody sees the wait, and every frame is whole.
+		// Whether slow pipelines are made behind the frames that ask for them, on the tasks of `Ahead`.
+		// Before a window they are; without one nobody sees the wait, and every frame is whole.
+		bool MakesBehind() const;
+		// Whether `LoadComputePipeline` answers a frame without a long wait. It does not for a slow
+		// one that is on its way behind the frames.
 		bool ComputeReady(const ComputeShape &shape) const {
-			return Window == nullptr || Ahead == nullptr || Ahead->Ready(shape);
+			return !MakesBehind() || Ahead->Ready(shape);
 		}
 
 		// The slow pipelines that no start needs. For programs whose picture goes on, as an

@@ -65,8 +65,11 @@ The renderer runs a world's compiled pipeline document through
   that waits for new shaders calls `HoldAhead`. The warning "made ahead for other bindings" means the row is out of date.
 - A frame that has something to show without a slow pipeline asks `ComputeReady` first, as
   `RecordRayLighting` does. Before a window the pipeline is then made behind it. A windowless program waits,
-  so that its first frame is whole. A test without a window never sees the difference.
+  so that its first frame is whole.
 - Water draws with seven pipelines that are one `WaterBuild`, made ahead the same way.
+- Smooth ground draws with those of one `TerrainBuild`, made behind the frame that first has ground
+  (`MakesBehind`) while its meshes come. A world that is smooth and has no ground makes none of it. The hook
+  `test.pipelines-behind` lets a test without a window see the difference.
 - A node that paints over an image another node finished asks `OverpaintIdle`.
   An idle one records nothing and does not count as drawing.
 

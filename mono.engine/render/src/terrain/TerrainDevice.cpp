@@ -102,6 +102,13 @@ namespace engine::render {
 			return {chunk.Vertices, (chunk.Indices + chunk.ParentIndices + 1) & ~1u};
 		}
 
+		// Whether there is ground anywhere, or some on its way. Where there is none, such as in a
+		// world whose terrain only was made smooth, nothing is made to draw it with.
+		bool HasAny(const scene::TerrainSnapshot &ground) {
+			return ground.Height != nullptr || ground.Isles != nullptr || ground.Round != nullptr ||
+				   ground.Awaited != nullptr || ground.Growing || !ground.Volume->Empty();
+		}
+
 		// The world whose ground a view shows.
 		std::pair<uint64_t, core::Name> TerrainWorldOf(const View &view) {
 			if (view.ParticleWorldName.IsValid()) return {view.ParticleWorld, view.ParticleWorldName};
@@ -205,32 +212,46 @@ namespace engine::render {
 
 	// --- Pipelines ------------------------------------------------------------
 
-	bool TerrainDevice::Load(RendererAccess::Impl &state) {
-		if (Tried) return Ready;
-		Tried = true;
-		Vertex = state.LoadShader("terrain.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-		Fragment = state.LoadShader("terrain.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 3, 2);
-		TurfVertex = state.LoadShader("terrain-turf.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-		TurfFragment = state.LoadShader("terrain-turf.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 3, 2);
-		TurfDepthFragment =
-			state.LoadShader("terrain-turf-depth.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 3, 2);
-		ShadowVertex = state.LoadShader("terrain-shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-		ShadowFragment = state.LoadShader("terrain-shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
-		PictureFragment = state.LoadShader("terrain-forward.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 3, 2);
-		MaskFragment = state.LoadShader("terrain-mask.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
-		Whole = state.LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-		LayerFragment =
-			state.LoadShader("terrain-layer.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, TERRAIN_LAYER_MAPS, 1);
-		ReliefFragment = state.LoadShader("terrain-relief.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
-		if (!Vertex || !Fragment || !ShadowVertex || !ShadowFragment) {
-			ENGINE_WARN("terrain: its shaders did not load, so no smooth ground is drawn");
-			return false;
-		}
+	TerrainBuild::TerrainBuild(const RendererAccess::Impl &state)
+		: Build(state.Device, state.Binary, "the ground's ") {
+		// Ground is drawn without what only an optional one is for.
+		const auto shader = [&](const char *name,
+								ShaderStage stage,
+								uint32_t samplers,
+								uint32_t blocks,
+								uint32_t buffers = 0,
+								bool optional = true) {
+			ShaderBuild::Program program;
+			program.Stage = stage;
+			program.Suffix = name;
+			program.Optional = optional;
+			program.Shader = state.LoadShader(
+				name,
+				stage == ShaderStage::Vertex ? SDL_GPU_SHADERSTAGE_VERTEX : SDL_GPU_SHADERSTAGE_FRAGMENT,
+				samplers,
+				blocks,
+				buffers
+			);
+			if (program.Shader == nullptr) program.Error = SDL_GetError();
+			return Build.AddProgram(std::move(program));
+		};
+		const size_t vertex = shader("terrain.vert", ShaderStage::Vertex, 0, 1, 0, false);
+		const size_t fragment = shader("terrain.frag", ShaderStage::Fragment, 4, 3, 2, false);
+		const size_t turfVertex = shader("terrain-turf.vert", ShaderStage::Vertex, 0, 1);
+		const size_t turfFragment = shader("terrain-turf.frag", ShaderStage::Fragment, 4, 3, 2);
+		const size_t turfDepthFragment = shader("terrain-turf-depth.frag", ShaderStage::Fragment, 4, 3, 2);
+		const size_t shadowVertex = shader("terrain-shadow.vert", ShaderStage::Vertex, 0, 1, 0, false);
+		const size_t shadowFragment = shader("terrain-shadow.frag", ShaderStage::Fragment, 0, 0, 0, false);
+		const size_t pictureFragment = shader("terrain-forward.frag", ShaderStage::Fragment, 5, 3, 2);
+		const size_t maskFragment = shader("terrain-mask.frag", ShaderStage::Fragment, 0, 1);
+		const size_t whole = shader("overlay.vert", ShaderStage::Vertex, 0, 0);
+		const size_t layerFragment =
+			shader("terrain-layer.frag", ShaderStage::Fragment, TERRAIN_LAYER_MAPS, 1);
+		const size_t reliefFragment = shader("terrain-relief.frag", ShaderStage::Fragment, 1, 1);
+
 		SDL_GPUGraphicsPipelineCreateInfo info{};
-		info.vertex_shader = Vertex;
-		info.fragment_shader = Fragment;
 		info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-		DescribeVertices(info);
+		TerrainDevice::DescribeVertices(info);
 		info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
 		info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
 		info.rasterizer_state.enable_depth_clip = true;
@@ -241,107 +262,115 @@ namespace engine::render {
 		info.target_info.color_target_descriptions = state.VariantGBufferTargets.data();
 		info.target_info.num_color_targets = Uint32(state.VariantGBufferTargets.size());
 		info.target_info.depth_stencil_format = state.DepthFormat;
-		Surface = state.Graphics.Create(info);
+		Build.AddPipeline(Made.Surface, info, vertex, fragment);
 
 		// A recipe's depth without its colours, and its colours where that depth is still the nearest.
-		const auto depthOf = [&](SDL_GPUGraphicsPipelineCreateInfo recipe, SDL_GPUShader *fragment) {
-			auto unwritten = state.VariantGBufferTargets;
-			for (SDL_GPUColorTargetDescription &target : unwritten) {
-				target.blend_state = {};
-				target.blend_state.enable_color_write_mask = true;
-			}
-			recipe.fragment_shader = fragment;
-			recipe.target_info.color_target_descriptions = unwritten.data();
-			return state.Graphics.Create(recipe);
-		};
-		const auto seenOf = [&](SDL_GPUGraphicsPipelineCreateInfo recipe) {
-			recipe.depth_stencil_state.enable_depth_write = false;
-			recipe.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_EQUAL;
-			return state.Graphics.Create(recipe);
-		};
-		SurfaceDepth = depthOf(info, ShadowFragment);
-		SurfaceSeen = seenOf(info);
-		if (TurfVertex != nullptr && TurfFragment != nullptr && TurfDepthFragment != nullptr) {
-			SDL_GPUGraphicsPipelineCreateInfo turf = info;
-			turf.vertex_shader = TurfVertex;
-			turf.fragment_shader = TurfFragment;
-			turf.vertex_input_state.vertex_buffer_descriptions = TURF_BUFFERS;
-			turf.vertex_input_state.num_vertex_attributes = uint32_t(std::size(TERRAIN_ATTRIBUTES));
-			TurfDepth = depthOf(turf, TurfDepthFragment);
-			TurfSeen = seenOf(turf);
-		}
-		// Grass needs all of them, or its slices would leave holes.
-		Turfs =
-			SurfaceDepth != nullptr && SurfaceSeen != nullptr && TurfDepth != nullptr && TurfSeen != nullptr;
-		if (!Turfs) ENGINE_WARN("terrain: far grass is only the colour of its layer: {}", SDL_GetError());
+		const auto depthOf =
+			[&](TargetPipeline &slot, SDL_GPUGraphicsPipelineCreateInfo recipe, size_t before, size_t after) {
+				auto unwritten = state.VariantGBufferTargets;
+				for (SDL_GPUColorTargetDescription &target : unwritten) {
+					target.blend_state = {};
+					target.blend_state.enable_color_write_mask = true;
+				}
+				recipe.target_info.color_target_descriptions = unwritten.data();
+				Build.AddPipeline(slot, recipe, before, after);
+			};
+		const auto seenOf =
+			[&](TargetPipeline &slot, SDL_GPUGraphicsPipelineCreateInfo recipe, size_t before, size_t after) {
+				recipe.depth_stencil_state.enable_depth_write = false;
+				recipe.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_EQUAL;
+				Build.AddPipeline(slot, recipe, before, after);
+			};
+		depthOf(Made.SurfaceDepth, info, vertex, shadowFragment);
+		seenOf(Made.SurfaceSeen, info, vertex, fragment);
+		// Chunks with a slice of far grass each.
+		SDL_GPUGraphicsPipelineCreateInfo sliced = info;
+		sliced.vertex_input_state.vertex_buffer_descriptions = TURF_BUFFERS;
+		sliced.vertex_input_state.num_vertex_attributes = uint32_t(std::size(TERRAIN_ATTRIBUTES));
+		depthOf(Made.TurfDepth, sliced, turfVertex, turfDepthFragment);
+		seenOf(Made.TurfSeen, sliced, turfVertex, turfFragment);
 
 		SDL_GPUGraphicsPipelineCreateInfo shadow = info;
-		shadow.vertex_shader = ShadowVertex;
-		shadow.fragment_shader = ShadowFragment;
 		// A caster nearer the sun than the map still lands in it, as a part does.
 		shadow.rasterizer_state.enable_depth_clip = false;
 		shadow.depth_stencil_state.compare_op = OwnDepth::NEARER;
 		shadow.target_info.color_target_descriptions = nullptr;
 		shadow.target_info.num_color_targets = 0;
 		shadow.target_info.depth_stencil_format = state.ShadowFormat;
-		Shadow = state.Graphics.Create(shadow, PackDepthFormat(state.ShadowFormat));
+		Build.AddPipeline(Made.Shadow, shadow, shadowVertex, shadowFragment);
 
-		if (PictureFragment != nullptr) {
-			SDL_GPUColorTargetDescription light{};
-			light.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-			SDL_GPUGraphicsPipelineCreateInfo picture = info;
-			picture.fragment_shader = PictureFragment;
-			// A mirror turns the winding round.
-			picture.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-			picture.target_info.color_target_descriptions = &light;
-			picture.target_info.num_color_targets = 1;
-			Picture = state.Graphics.Create(picture);
-		}
-		if (Picture == nullptr)
-			ENGINE_WARN("terrain: mirrors and doorways show no ground: {}", SDL_GetError());
+		SDL_GPUColorTargetDescription light{};
+		light.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		SDL_GPUGraphicsPipelineCreateInfo picture = info;
+		// A mirror turns the winding round.
+		picture.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+		picture.target_info.color_target_descriptions = &light;
+		picture.target_info.num_color_targets = 1;
+		Build.AddPipeline(Made.Picture, picture, vertex, pictureFragment);
 
-		if (MaskFragment != nullptr) {
-			// As `InstanceMask` draws rows: over the depth the ground itself wrote.
-			SDL_GPUColorTargetDescription target{};
-			target.format = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
-			SDL_GPUGraphicsPipelineCreateInfo mask = info;
-			mask.vertex_shader = ShadowVertex;
-			mask.fragment_shader = MaskFragment;
-			mask.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-			SceneDepth::PullNearer(mask.rasterizer_state);
-			mask.depth_stencil_state.enable_depth_write = false;
-			mask.depth_stencil_state.compare_op = SceneDepth::NEARER_OR_SAME;
-			mask.target_info.color_target_descriptions = &target;
-			mask.target_info.num_color_targets = 1;
-			Mask = state.Graphics.Create(mask);
-		}
-		if (Mask == nullptr)
-			ENGINE_WARN("terrain: what asks for the ground by tag or name misses it: {}", SDL_GetError());
+		// As `InstanceMask` draws rows: over the depth the ground itself wrote.
+		SDL_GPUColorTargetDescription marked{};
+		marked.format = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
+		SDL_GPUGraphicsPipelineCreateInfo mask = info;
+		mask.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+		SceneDepth::PullNearer(mask.rasterizer_state);
+		mask.depth_stencil_state.enable_depth_write = false;
+		mask.depth_stencil_state.compare_op = SceneDepth::NEARER_OR_SAME;
+		mask.target_info.color_target_descriptions = &marked;
+		mask.target_info.num_color_targets = 1;
+		Build.AddPipeline(Made.Mask, mask, shadowVertex, maskFragment);
+		// An installed document's own precisions, as its first frame would ask for them.
+		state.AddTwins(Build);
 
+		// These draw into the ground's own arrays, whatever a document says.
 		std::array<SDL_GPUColorTargetDescription, 2> baked{};
 		baked[0].format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
 		baked[1].format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 		SDL_GPUGraphicsPipelineCreateInfo layer{};
-		layer.vertex_shader = Whole;
-		layer.fragment_shader = LayerFragment;
 		layer.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
 		layer.target_info.color_target_descriptions = baked.data();
 		layer.target_info.num_color_targets = uint32_t(baked.size());
-		if (Whole != nullptr && LayerFragment != nullptr)
-			LayerPipeline = SDL_CreateGPUGraphicsPipeline(state.Device, &layer);
+		Build.AddPipeline(Made.Layer, layer, whole, layerFragment);
 		// The same shader puts a numeric picture into an array of two channels.
 		SDL_GPUColorTargetDescription scattered{};
 		scattered.format = SDL_GPU_TEXTUREFORMAT_R8G8_UNORM;
 		layer.target_info.color_target_descriptions = &scattered;
 		layer.target_info.num_color_targets = 1;
-		if (LayerPipeline != nullptr) ScatterPipeline = SDL_CreateGPUGraphicsPipeline(state.Device, &layer);
-		layer.fragment_shader = ReliefFragment;
+		Build.AddPipeline(Made.Scatter, layer, whole, layerFragment);
 		layer.target_info.color_target_descriptions = &baked[1];
-		layer.target_info.num_color_targets = 1;
-		if (LayerPipeline != nullptr && ReliefFragment != nullptr)
-			ReliefPipeline = SDL_CreateGPUGraphicsPipeline(state.Device, &layer);
-		if (ReliefPipeline == nullptr)
-			ENGINE_WARN("terrain: layers show their colour and no maps: {}", SDL_GetError());
+		Build.AddPipeline(Made.Relief, layer, whole, reliefFragment);
+	}
+
+	bool TerrainDevice::Load(RendererAccess::Impl &state) {
+		if (Tried) return Ready;
+		if (Making == nullptr) {
+			Making = std::make_shared<TerrainBuild>(state);
+			const std::shared_ptr<ShaderBuild> build(Making, &Making->Build);
+			if (state.MakesBehind())
+				ShaderBuild::RunBehind(state.Ahead->Tasks(), build);
+			else
+				ShaderBuild::RunAll(std::array{build.get()});
+		}
+		if (!Making->Build.Tried()) {
+			// What nobody asked for yet makes room for it.
+			state.HoldAhead();
+			return false;
+		}
+		Tried = true;
+		const std::shared_ptr<TerrainBuild> made = std::exchange(Making, nullptr);
+		if (!made->Build.Take(state.Graphics)) {
+			ENGINE_WARN("terrain: its shaders were refused, so no smooth ground is drawn");
+			return false;
+		}
+		static_cast<TerrainPipelines &>(*this) = made->Made;
+		// Grass needs all of them, or its slices would leave holes.
+		Turfs =
+			SurfaceDepth != nullptr && SurfaceSeen != nullptr && TurfDepth != nullptr && TurfSeen != nullptr;
+		if (!Turfs) ENGINE_WARN("terrain: far grass is only the colour of its layer");
+		if (Picture == nullptr) ENGINE_WARN("terrain: mirrors and doorways show no ground");
+		if (Mask == nullptr) ENGINE_WARN("terrain: what asks for the ground by tag or name misses it");
+		if (Layer == nullptr || Relief == nullptr)
+			ENGINE_WARN("terrain: layers show their colour and no maps");
 
 		SDL_GPUSamplerCreateInfo tiled{};
 		tiled.min_filter = tiled.mag_filter = SDL_GPU_FILTER_LINEAR;
@@ -759,7 +788,7 @@ namespace engine::render {
 				target.store_op = SDL_GPU_STOREOP_STORE;
 				SDL_GPURenderPass *const pass = SDL_BeginGPURenderPass(command, &target, 1, nullptr);
 				if (pass == nullptr) break;
-				SDL_BindGPUGraphicsPipeline(pass, ReliefPipeline);
+				SDL_BindGPUGraphicsPipeline(pass, Relief);
 				const SDL_GPUViewport part{0.0f, 0.0f, float(side), float(side), 0.0f, 1.0f};
 				SDL_SetGPUViewport(pass, &part);
 				const SDL_GPUTextureSamplerBinding from{cover.Reliefs, Tiled};
@@ -791,7 +820,7 @@ namespace engine::render {
 		const bool any = std::ranges::any_of(ground.Maps, [](const scene::MaterialMaps &maps) {
 			return maps.Scatter.IsValid() && (maps.Scattering > 0.0f || maps.Sparkle > 0.0f);
 		});
-		if (!any || ScatterPipeline == nullptr) {
+		if (!any || Scatter == nullptr) {
 			if (cover.Scatters != nullptr)
 				gpu::ReleaseTexture(state.Device, std::exchange(cover.Scatters, nullptr));
 			cover.ScatterSlices.clear();
@@ -831,7 +860,7 @@ namespace engine::render {
 				target.store_op = SDL_GPU_STOREOP_STORE;
 				SDL_GPURenderPass *const pass = SDL_BeginGPURenderPass(command, &target, 1, nullptr);
 				if (pass == nullptr) return;
-				SDL_BindGPUGraphicsPipeline(pass, ScatterPipeline);
+				SDL_BindGPUGraphicsPipeline(pass, Scatter);
 				std::array<SDL_GPUTextureSamplerBinding, TERRAIN_LAYER_MAPS> samplers{};
 				samplers.fill({state.FallbackTexture, Tiled});
 				samplers[0].texture = found;
@@ -866,7 +895,7 @@ namespace engine::render {
 			if (LacksGroundColour(ground.Layers[held], ground.Maps[held], here))
 				Colours.Rows[index] *= glm::vec4(UNMAPPED_GROUND, 1.0f);
 		};
-		if (ReliefPipeline == nullptr || std::ranges::none_of(ground.Maps, HasGroundMaps)) {
+		if (Layer == nullptr || Relief == nullptr || std::ranges::none_of(ground.Maps, HasGroundMaps)) {
 			for (uint32_t index = 0, held = 0; !ground.Layers.empty() && index < Colours.Rows.size();
 				 ++index) {
 				while (held + 1 < ground.Layers.size() && ground.Layers[held + 1].Index <= index)
@@ -970,7 +999,7 @@ namespace engine::render {
 			SDL_GPURenderPass *const pass =
 				SDL_BeginGPURenderPass(command, targets.data(), uint32_t(targets.size()), nullptr);
 			if (pass == nullptr) return;
-			SDL_BindGPUGraphicsPipeline(pass, LayerPipeline);
+			SDL_BindGPUGraphicsPipeline(pass, Layer);
 			std::array<SDL_GPUTextureSamplerBinding, TERRAIN_LAYER_MAPS> samplers{};
 			for (size_t map = 0; map < samplers.size(); ++map)
 				samplers[map] = {found[map] != nullptr ? found[map] : state.FallbackTexture, Tiled};
@@ -1137,8 +1166,14 @@ namespace engine::render {
 			Climates.Sweep(state.Device, Serial, TERRAIN_KEPT_FRAMES);
 		}
 		const bool water = Use == TerrainUse::Water;
-		if (shown == nullptr || (!water && !Load(state))) return;
+		if (shown == nullptr) return;
 		const TerrainView &ground = *shown;
+		if (!water && !HasAny(ground.Ground)) {
+			Last.Settled = true;
+			return;
+		}
+		const bool ready = water || Load(state);
+		if (!ready && !Awaited()) return;
 		Held &held = HoldOf(view, frame.Slot);
 		const world::WorldPoint at = world::WorldPointOf(ground.Origin, frame.Eye);
 		const float voxel = ground.Ground.VoxelSize;
@@ -1151,6 +1186,12 @@ namespace engine::render {
 		constexpr double ALL = 1.0e9;
 		held.Chunks.Update({ground.Ground, eye, round != nullptr ? ALL : ground.Horizon, ground.Detail});
 		SendChunks(state, command, held);
+		if (!ready) {
+			// Its meshes come meanwhile.
+			Last.ChunksWaiting = uint32_t(held.Chunks.Coming());
+			ArrivedFrame = state.FrameCounter;
+			return;
+		}
 		const float detail = held.Chunks.ShownDetail();
 		bool climates = true;
 		if (!water) {
@@ -1698,12 +1739,8 @@ namespace engine::render {
 		Rivers.Release(state.Device);
 		RoundRivers.Release(state.Device);
 		Climates.Release(state.Device);
-		for (SDL_GPUGraphicsPipeline **const pipeline : {&LayerPipeline, &ReliefPipeline, &ScatterPipeline})
-			if (*pipeline != nullptr)
-				SDL_ReleaseGPUGraphicsPipeline(state.Device, std::exchange(*pipeline, nullptr));
-		// The other shaders go with the pipelines' recipes.
-		for (SDL_GPUShader **const shader : {&Whole, &LayerFragment, &ReliefFragment})
-			if (*shader != nullptr) SDL_ReleaseGPUShader(state.Device, std::exchange(*shader, nullptr));
+		// The pipelines go with their recipes.
+		Making.reset();
 		for (SDL_GPUSampler **const sampler : {&Tiled, &Smooth})
 			if (*sampler != nullptr) SDL_ReleaseGPUSampler(state.Device, std::exchange(*sampler, nullptr));
 		for (SDL_GPUTransferBuffer **const buffer : {&Staging, &Burst})

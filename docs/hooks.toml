@@ -467,6 +467,11 @@ boundary = "The lens pass samples its cubes without parallax correction"
 
 [[hook]]
 family = "test"
+name = "test.pipelines-behind"
+boundary = "A renderer without a window makes slow pipelines behind its frames, as one before a window does"
+
+[[hook]]
+family = "test"
 name = "test.scatter-points-off"
 boundary = "The pieces of scattered parts stay with the slices and get no points"
 

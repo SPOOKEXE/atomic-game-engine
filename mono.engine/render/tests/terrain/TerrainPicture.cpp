@@ -12,6 +12,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ProjectedDecals.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/foliage/FoliageView.hpp>
 #include <engine/render/terrain/TerrainView.hpp>
@@ -1328,6 +1329,91 @@ TEST_CASE("no frame waits for a mesh that is being made when its world is left",
 	}
 	CHECK(world.Drawn().Working() == 0);
 	CHECK(world.Drawn().Counts().Chunks > 20);
+}
+
+TEST_CASE("no frame waits for what ground is drawn with", "[render][terrain][shader][gpu]") {
+	const auto hills = [](GroundWorld &world) {
+		world.Recipe().Generator = core::Name("terrain_picture.Rough");
+		world.Recipe().VerticalExtent = 600.0f;
+		world.Recipe().Enabled = true;
+	};
+	const auto place = [](GroundWorld &world) {
+		world.Settings().Horizon = 2000.0f;
+		world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 700.0f, 0.0f}, {1.0f, 699.5f, 0.0f});
+	};
+	std::vector<uint8_t> waited;
+	{
+		// Without a window a frame waits, so that it is whole.
+		GroundWorld world(320, 180);
+		place(world);
+		hills(world);
+		world.Frame();
+		CHECK_FALSE(world.Drawn().Awaited());
+		world.Settle();
+		waited = world.Take("terrain-waited.bmp");
+	}
+	struct Behind {
+		Behind() {
+			test_support::PipelinesBehind.Arm();
+		}
+		~Behind() {
+			test_support::PipelinesBehind.Disarm();
+		}
+	} behind;
+	{
+		GroundWorld world(320, 180);
+		place(world);
+		auto &state = *RendererAccess::State(world.Device.Render);
+		state.ReadyAhead();
+		REQUIRE(state.MakesBehind());
+		// Holds every thread that does background work, so what is made now is made by a frame.
+		std::atomic<bool> open{false};
+		struct Opened {
+			std::atomic<bool> &Gate;
+			~Opened() {
+				Gate = true;
+				Gate.notify_all();
+			}
+		};
+		parallel::TaskScope held("terrain picture", parallel::TaskLane::Background);
+		const Opened last{open};
+		for (int task = 0; task < 8; ++task)
+			(void)held.Start("held", [&open] { open.wait(false); });
+
+		// Smooth and without any ground, it asks for nothing.
+		for (int frame = 0; frame < 3; ++frame)
+			world.Frame();
+		CHECK_FALSE(world.Drawn().Awaited());
+		CHECK(world.Drawn().Counts().Settled);
+		// Somebody builds a hill. The frames go on without it.
+		hills(world);
+		for (int frame = 0; frame < 5; ++frame) {
+			world.Frame();
+			CHECK(world.Drawn().Awaited());
+			CHECK_FALSE(world.Drawn().Counts().Settled);
+			CHECK_FALSE(world.Drawn().Draws(TerrainEye::Camera));
+			CHECK(world.Drawn().Arriving(state.FrameCounter));
+		}
+		open = true;
+		open.notify_all();
+		world.Settle();
+		CHECK_FALSE(world.Drawn().Awaited());
+		CHECK(world.Take("terrain-behind.bmp") == waited);
+		// They are there for good.
+		world.Settings().Smooth = false;
+		world.Frame();
+		CHECK_FALSE(world.Drawn().Draws(TerrainEye::Camera));
+		world.Settings().Smooth = true;
+		world.Frame();
+		CHECK_FALSE(world.Drawn().Awaited());
+		world.Settle();
+		CHECK(world.Take("terrain-again.bmp") == waited);
+	}
+	// A renderer that goes while they are made leaves nothing behind.
+	GroundWorld brief(320, 180);
+	hills(brief);
+	RendererAccess::State(brief.Device.Render)->ReadyAhead();
+	brief.Frame();
 }
 
 TEST_CASE("no sea lies over land that is still on its way", "[render][terrain][water][gpu]") {

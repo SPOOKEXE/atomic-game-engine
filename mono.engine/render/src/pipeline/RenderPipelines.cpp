@@ -132,6 +132,10 @@ namespace engine::render {
 		AheadHeldAt = core::Clock::Seconds();
 	}
 
+	bool Renderer::Impl::MakesBehind() const {
+		return Ahead != nullptr && (Window != nullptr || test_support::PipelinesBehind.Armed());
+	}
+
 	void Renderer::Impl::HoldAhead() {
 		AheadGoes = false;
 		AheadHeldAt = core::Clock::Seconds();

@@ -25,6 +25,9 @@ namespace engine::render::test_support {
 	// Leaves each clear thing of a drawn frame to colour what is behind it alone, likewise.
 	ENGINE_TEST_HOOK(EyeTintOff, "test.eye-tint-off");
 
+	// Makes slow pipelines behind the frames of a renderer without a window, as before one.
+	ENGINE_TEST_HOOK(PipelinesBehind, "test.pipelines-behind");
+
 	// Fails the next batch's swapchain acquisition before the backend is called.
 	ENGINE_TEST_HOOK(FrameBatchAcquisitionFailure, "test.frame-batch-acquisition-failure");
 
