@@ -1,5 +1,5 @@
 --!strict
--- What a person sees and hears of WildForest.luau: nine views and a flight that are found on the land, whatever its
+-- What a person sees and hears of WildForest.luau: ten views and a flight that are found on the land, whatever its
 -- seed, a walk on foot, and the keys that change the light.
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -33,7 +33,7 @@ local VIEWS = {
 	nature.Hills, nature["Over the wood"], nature.Meadow, nature["Beech hall"], nature["Forest floor"], nature["Wooded slope"],
 	nature.Creek, nature.Shore,
 	falls or nature.Creek,
-	{ Name = "From above", Eye = Vector3.new(0, 900, radius * 1.12), Aim = Vector3.new(0, -100, radius * 0.1) },
+	{ Name = "From above", Key = Enum.KeyCode.Zero, Eye = Vector3.new(0, 900, radius * 1.12), Aim = Vector3.new(0, -100, radius * 0.1) },
 }
 
 -- In from the sea, up the wooded slope, low over the meadow and out over the hills.

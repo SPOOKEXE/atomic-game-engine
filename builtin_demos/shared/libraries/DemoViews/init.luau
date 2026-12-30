@@ -93,7 +93,7 @@ function DemoViews.Show(holder: Instance, views: { View }, flight: { Vector3 }, 
 	local function say(what: string)
 		local names = {}
 		for index, view in views do
-			local key = if view.Key ~= nil then view.Key.Name else tostring(index)
+			local key = if view.Key == Enum.KeyCode.Zero then "0" elseif view.Key ~= nil then view.Key.Name else tostring(index)
 			table.insert(names, if view.Name == what then `[{key} {view.Name}]` else `{key} {view.Name}`)
 		end
 		table.insert(names, if what == "Flight" then "[F Flight]" else "F Flight")

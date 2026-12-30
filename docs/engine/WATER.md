@@ -163,8 +163,10 @@ smooth line through them. Water turns white where it is steep and fast, so a wat
 a drop between them. The water leaves the first of them level and falls in an arc to the second, however far the points
 before and after them are. Toward the lip it runs faster and sinks, by half its depth in the middle and not at the
 banks, so the edge follows the bed. It is clear at the lip, whitens as it falls and tears into strands: early where little
-water comes down, late where much does. The water is white all over where it lands, for two to three metres, and the foam
-floats on from there in strings that grow thin with the way. A long slide with points on its way down is bent only over
+water comes down, late where much does. The rock of a lip is uneven, so more water comes over it in some places than in
+others: thick strands hang under the low places, and rock shows through the spray between them. The water is white all
+over where it lands, for two to three metres, and the foam floats on from there as a net that tears and grows thin with
+the way. Where a river ends in a lake, its foam floats on over the lake. A long slide with points on its way down is bent only over
 its lip and follows its points below that. A rapid is not white all over: riffles break on it with darker pools between.
 
 Drops and mist stand at the foot of a fall. How much depends on the power the water brings down for each metre of width: how

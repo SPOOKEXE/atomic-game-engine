@@ -1,12 +1,13 @@
 --!strict
 -- Nineteen square kilometres of wooded hills that end in the sea: beech halls behind an oak edge, open meadows, creeks
--- in the valley floors, fair clouds, and a forest floor of litter, ferns and sorrel to walk on.
+-- in the valley floors, fair clouds, and a forest floor of litter, ferns and sorrel to walk on. In one valley a brook
+-- comes over a curved wall of mossy rock in six falls, into a deep pool among flowers, and runs on down to other water.
 --
--- Nothing of it is stored. The land grows from one seed, the wood from another, and both are placed and drawn on the
+-- No tree and no hill of it is stored. The land grows from one seed, the wood from another, and both are placed and drawn on the
 -- graphics card: every tree on every hill is there, near ones to the last leaf and far ones as a picture of themselves
 -- lit by the same sun.
 --
--- Keys 1 to 9 go to a view, F flies over the land and X puts you on foot (W A S D, Shift to run). T turns the hour,
+-- Keys 1 to 9 and 0 go to a view, F flies over the land and X puts you on foot (W A S D, Shift to run). T turns the hour,
 -- G brings fog, H takes the shade of small things away and back (`ContactShadowLength` and `MicroShadows`), and
 -- J shortens how far trees cast shade (`ShadowDistance`), and K draws every pixel anew instead of building the picture
 -- up over frames. The line at the top says what is on.
