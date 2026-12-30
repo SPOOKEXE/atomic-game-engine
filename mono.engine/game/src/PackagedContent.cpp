@@ -1,5 +1,6 @@
 #include <engine/assets/ContentForm.hpp>
 #include <engine/assets/Packaged.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -70,6 +71,7 @@ namespace engine::game {
 		Scanned = revision;
 
 		ENGINE_PROFILE_CAT("packaged content", core::ProfileCategory::Assets);
+		ENGINE_DELTA("game.content.names.scan");
 		Wanted meshes;
 		Wanted clips;
 		Wanted sounds;

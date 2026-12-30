@@ -1,6 +1,7 @@
 #include "ShardPiles.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
@@ -213,6 +214,7 @@ namespace engine::game {
 			const auto *shard = store.Resource<scene::WorldShard>();
 			if (shard == nullptr) return;
 			ENGINE_PROFILE_CAT("game.ShardPiles", core::ProfileCategory::Physics);
+			ENGINE_DELTA("game.shards.piles.exchange");
 			ShardPiles piles = PilesOf(store);
 			ReleaseGuests(store, piles);
 			for (const auto &[other, touches] : piles.Touches) {

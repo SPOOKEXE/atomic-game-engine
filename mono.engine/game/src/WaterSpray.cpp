@@ -1,4 +1,5 @@
 #include <engine/assets/Builtin.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/math/Noise.hpp>
 #include <engine/ecs/Components.hpp>
@@ -496,6 +497,7 @@ namespace engine::game {
 			Drop(store, cloud.Mist);
 			return true;
 		});
+		ENGINE_DELTA("game.water.spray.step");
 		const water::SprayEye eye = EyeOf(view);
 		if (view.Edited) {
 			// The water of a tick would never see an edit. No fading, because the next view in

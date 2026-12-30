@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/types/Ray.hpp>
@@ -635,6 +636,7 @@ namespace engine::game {
 			std::move(store.ResourceMutable<scene::PhysicalParticleWorld>()->Records);
 		for (PhysicalParticleRecord &record : records)
 			record.Dying = true;
+		if (!fields.empty()) ENGINE_DELTA("game.particles.physical.step");
 		for (const Live &field : fields) {
 			auto found = std::find_if(records.begin(), records.end(), [&](const auto &record) {
 				return record.Field == field.Field;

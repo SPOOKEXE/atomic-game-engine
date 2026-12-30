@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -86,6 +87,7 @@ namespace engine::game {
 				});
 			if (!queryNeeded) return;
 			ENGINE_PROFILE_CAT("weather ground index preparation", core::ProfileCategory::Weather);
+			ENGINE_DELTA("game.weather.ground.index");
 			InstallWeatherGround(store);
 			if (!store.HasResource<physics::PhysicsWorld>()) return;
 			// Contacts publish after the solver's earlier index build. Refresh once before const event
@@ -136,6 +138,7 @@ namespace engine::game {
 			});
 			if (needed) {
 				ENGINE_PROFILE_CAT("weather terrain snapshot preparation", core::ProfileCategory::Weather);
+				ENGINE_DELTA("game.weather.terrain.snapshot");
 				InstallWeatherGround(store);
 				if (store.HasResource<physics::PhysicsWorld>()) {
 					core::Metrics::Count("weather.terrain.broadphase_syncs", 1);

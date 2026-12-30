@@ -2,6 +2,7 @@
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Clock.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -500,6 +501,7 @@ namespace engine::game {
 				arrivals.push_back({index, std::make_unique<PreparedCell>(), CellFailure::None, {}});
 		if (arrivals.empty()) return;
 		ENGINE_PROFILE_CAT("game.PrepareCells", core::ProfileCategory::ECS);
+		if (!arrivals.empty()) ENGINE_DELTA("game.cells.arrivals.prepare");
 		const auto prepare = [&](size_t begin, size_t end) {
 			for (size_t at = begin; at < end; at++) {
 				Arrival &arrival = arrivals[at];
@@ -748,6 +750,7 @@ namespace engine::game {
 		}
 		if (batch.empty()) return;
 		ENGINE_PROFILE_CAT("game.PublishCells", core::ProfileCategory::ECS);
+		if (!batch.empty()) ENGINE_DELTA("game.cells.arrivals.publish");
 		std::sort(batch.begin(), batch.end());
 
 		// A cell waits for the cells it requires, unless they go in beside it.
@@ -945,6 +948,7 @@ namespace engine::game {
 		}
 
 		const uint64_t tick = store.Time().Tick;
+		ENGINE_DELTA("game.cells.demand.resolve");
 		std::vector<world::DirectDemand> direct;
 		for (size_t at = 0; at < Cells.size(); at++) {
 			const auto cell = static_cast<uint32_t>(at);
