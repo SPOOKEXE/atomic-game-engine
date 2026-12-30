@@ -168,12 +168,14 @@ def wetness(x, y, z, upper=False):
 
 def wall(b, low, high, upper=False):
     """The part of the wall between two angles, as a net over the rock that goes on over the edge and back into the ground."""
-    count = max(2, round(math.radians(high - low) * (radius(0, True) if upper else 13.5) / NET))
+    # Nobody stands as near to the upper rock.
+    net = 1.5 * NET if upper else NET
+    count = max(2, round(math.radians(high - low) * (radius(0, True) if upper else 13.5) / net))
     # Some columns more on each side, so that a corner at a joint is worn by the same neighbours in both pieces.
     pad = 4
     angles = low + (high - low) / count * np.arange(-pad, count + pad + 1)
     shift = UPPER["shift"] if upper else 0.0
-    rows, back = round((TOP + 1.5) / NET), 14
+    rows, back = round((TOP + 1.5) / net), 14
     edge = crown(angles, upper)
     points = []
     for k in range(rows + back + 1):
