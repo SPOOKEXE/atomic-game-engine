@@ -365,7 +365,7 @@ namespace engine::scene {
 				Drainage drainage(grid);
 				std::vector<Lake> lakes;
 				if (Numbers.HasSea && Numbers.HasAir) {
-					drainage.Flood(surface, ends, 0.0, Seed);
+					if (!drainage.Flood(surface, ends, 0.0, Seed, Told)) return {};
 					drainage.Gather(land.Runs);
 					if (!Told.Tell(PlanetBakeStep::Water, 0.3)) return {};
 					lakes = FindLakes(grid, land, floor, drainage);
@@ -379,7 +379,7 @@ namespace engine::scene {
 						if (lake.Closed) ends[cell] = 1, surface[cell] = lake.Level;
 					}
 				if (!Told.Tell(PlanetBakeStep::Water, 0.5)) return {};
-				drainage.Flood(surface, ends, 0.0, Seed);
+				if (!drainage.Flood(surface, ends, 0.0, Seed, Told)) return {};
 				drainage.Steepen(Seed + 3);
 				drainage.Uncross();
 				drainage.Gather(land.Runs);

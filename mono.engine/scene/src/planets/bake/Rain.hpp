@@ -45,8 +45,14 @@ namespace engine::scene::bake {
 		// @param ends  Whether water that comes to a cell is gone, as in the sea.
 		// @param rise  Metres that the water stands higher from cell to cell over a hollow. Zero
 		//              makes it level.
-		void
-		Flood(const std::vector<float> &height, const std::vector<uint8_t> &ends, double rise, uint64_t seed);
+		// @return False when it was stopped, and then nothing here is whole.
+		bool Flood(
+			const std::vector<float> &height,
+			const std::vector<uint8_t> &ends,
+			double rise,
+			uint64_t seed,
+			const Watch &watch
+		);
 		// Sends each cell's water the steepest way in place of the way the flood came.
 		void Steepen(uint64_t seed);
 		// Leaves no two ways that cross over a corner: both go to the lower of their two ends.

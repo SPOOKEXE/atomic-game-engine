@@ -26,8 +26,12 @@ namespace engine::scene::bake {
 		}
 	}
 
-	void Drainage::Flood(
-		const std::vector<float> &height, const std::vector<uint8_t> &ends, double rise, uint64_t seed
+	bool Drainage::Flood(
+		const std::vector<float> &height,
+		const std::vector<uint8_t> &ends,
+		double rise,
+		uint64_t seed,
+		const Watch &watch
 	) {
 		const auto count = uint32_t(Cells.Count);
 		Order.clear();
@@ -68,12 +72,15 @@ namespace engine::scene::bake {
 				}
 				if (shore) open.Push(KeyOf(Level[cell], cell));
 			}
-		if (!any) return;
-		while (!open.Empty()) {
+		if (!any) return !watch.Stopped();
+		// A large map takes seconds here, so it looks at the stop now and then.
+		for (uint32_t taken = 0; !open.Empty(); ++taken) {
+			if (taken % 65'536 == 0 && watch.Stopped()) return false;
 			const auto cell = uint32_t(open.Pop());
 			if (ends[cell] == 0) Order.push_back(cell);
 			spread(cell);
 		}
+		return !watch.Stopped();
 	}
 
 	void Drainage::Steepen(uint64_t seed) {
@@ -159,9 +166,11 @@ namespace engine::scene::bake {
 		Drainage drainage(grid);
 		for (int round = 0; round < rounds; ++round) {
 			if (!watch.Tell(PlanetBakeStep::Rain, from + (to - from) * round / rounds)) return;
-			drainage.Flood(land.Height, ends, 0.02, seed + uint64_t(round));
+			if (!drainage.Flood(land.Height, ends, 0.02, seed + uint64_t(round), watch)) return;
 			drainage.Steepen(seed + 77);
+			if (watch.Stopped()) return;
 			drainage.Gather(wear);
+			if (watch.Stopped()) return;
 			for (const uint32_t at : drainage.Order) {
 				const uint32_t down = grid.Beside(at, drainage.Down[at]);
 				const double way = grid.Far(at, drainage.Down[at]);
@@ -179,6 +188,7 @@ namespace engine::scene::bake {
 										(0.6 + 0.8 * double(land.Rock[at])) * way * kilometres * 1'000.0;
 				land.Height[at] = float(below + std::clamp(rest - below, 0.02, steepest));
 			}
+			if (watch.Stopped()) return;
 			// Soil creeps down and rounds what is sharp.
 			Each(count, 4'096, [&](size_t at) {
 				if (ends[at] != 0) {
