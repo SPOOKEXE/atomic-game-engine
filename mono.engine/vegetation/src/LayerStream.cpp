@@ -553,17 +553,25 @@ namespace engine::vegetation {
 		const float from = far ? FarReachOf(Settings) : 0.0f;
 		if (from <= 0.0f) {
 			FarOff.reset();
+			FarOffs.clear();
 			return;
 		}
 		const PlantReach reach{Settings.GroundDistance, Settings.ViewDistance, from};
-		if (FarOff != nullptr && FarOffRules == Now->Rules && FarOffReach == reach) return;
+		if (FarOffRules != Now->Rules || FarOffReach != reach) FarOffs.clear();
 		FarOffRules = Now->Rules;
 		FarOffReach = reach;
-		// One table serves all planets.
-		std::vector<uint32_t> biomes(Now->Species.size());
-		for (size_t row = 0; row < Now->Biomes.size(); ++row)
-			biomes[row % biomes.size()] |= Now->Biomes[row] & ((1u << scene::PLANET_BIOMES) - 1);
-		FarOff = MakeFarWoods(Now->Species, biomes, Now->Settings, reach);
+		const bool alike = Now->Biomes.size() <= Now->Species.size();
+		if (!alike && Eyes.empty()) return;
+		const size_t planet = alike ? 0 : size_t(Eyes.front().Body);
+		if (planet >= FarOffs.size()) FarOffs.resize(planet + 1);
+		if (FarOffs[planet] == nullptr) {
+			const std::span<const uint32_t> rows = BiomesOn(Now->Biomes, Now->Species.size(), planet);
+			std::vector<uint32_t> biomes(rows.begin(), rows.end());
+			for (uint32_t &one : biomes)
+				one &= (1u << scene::PLANET_BIOMES) - 1;
+			FarOffs[planet] = MakeFarWoods(Now->Species, biomes, Now->Settings, reach);
+		}
+		FarOff = FarOffs[planet];
 	}
 
 	// Keeps what stands on round ground when only the world's origin moved: plants there are told

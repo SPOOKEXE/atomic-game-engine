@@ -1451,6 +1451,40 @@ TEST_CASE("ground of a planet says where its low plants have not come yet, also 
 	CHECK((shown == nullptr || (shown->Woods == nullptr && shown->Bare == nullptr)));
 }
 
+TEST_CASE("woods and shrubs from afar are those of the planet below, whatever grows on others") {
+	VegetationLayer layer = Ball::Near();
+	layer.FarDistance = 200.0f;
+	layer.Invented = 0.5f;
+	layer.Strangeness = 0.1f;
+	scene::TerrainPlanet planet = Ball::Bare();
+	planet.Seed = 4;
+	const auto pagesOf = [&](std::initializer_list<uint32_t> others) {
+		Ball ball(layer, planet);
+		double off = 0.0;
+		for (const uint32_t seed : others) {
+			scene::TerrainPlanet other = planet;
+			other.Seed = seed;
+			off += 20.0 * RADIUS;
+			other.Position = Vector3(float(off), 0.0f, 0.0f);
+			const ecs::Entity body =
+				ball.World.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")), "Other");
+			*ball.World.GetMutable<scene::TerrainPlanet>(body) = other;
+			ball.World.SetParent(body, scene::TerrainInstanceOf(ball.World));
+		}
+		REQUIRE(ball.Ground().Round->Bodies().size() == others.size() + 1);
+		ball.LookAt(Unit({0.2, 0.3, 1.0}));
+		for (int tick = 0; tick < 3; ++tick)
+			ball.Tick(VegetationRole::Presented);
+		const auto *const shown = ball.World.Resource<scene::FarWoodsShown>();
+		REQUIRE(shown != nullptr);
+		REQUIRE(shown->Woods != nullptr);
+		return shown->Woods->Pages;
+	};
+	const auto alone = pagesOf({}), among = pagesOf({9, 11, 12});
+	REQUIRE(alone->size() == among->size());
+	CHECK(std::memcmp(alone->data(), among->data(), alone->size() * sizeof((*alone)[0])) == 0);
+}
+
 TEST_CASE("shrubs and ground cover of a planet stand as LowPlants tells it to whoever draws them from afar") {
 	scene::TerrainPlanet planet = Ball::Bare();
 	planet.Seed = 4;
