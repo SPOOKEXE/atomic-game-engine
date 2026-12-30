@@ -6,6 +6,7 @@
 #include "foliage/FoliageDevice.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/View.hpp>
@@ -1023,6 +1024,22 @@ namespace engine::render {
 			return block.Vertices != nullptr;
 		}));
 		if (!Last.Settled) ArrivedFrame = state.FrameCounter;
+		if (round != nullptr && !held.Told) {
+			// A planet takes the longest of any ground to be there, so the log says how long.
+			const uint64_t now = core::Clock::Nanoseconds();
+			if (held.AskedAt == 0) held.AskedAt = now;
+			if (held.ShownAt == 0 && !chunks.empty()) held.ShownAt = now;
+			held.Told = Last.Settled && held.ShownAt != 0;
+			if (held.Told)
+				ENGINE_INFO(
+					"terrain: a planet shown after {:.0f} ms and whole after {:.0f} ms, {} chunks, {:.0f} "
+					"MiB",
+					double(held.ShownAt - held.AskedAt) * 1.0e-6,
+					double(now - held.AskedAt) * 1.0e-6,
+					Last.Chunks,
+					double(Last.Bytes) / 1048576.0
+				);
+		}
 		if (chunks.empty()) return;
 
 		Eye = TerrainVector(frame.Eye) + glm::vec3(eye[0] - at.X, eye[1] - at.Y, eye[2] - at.Z);

@@ -440,6 +440,9 @@ namespace engine::render {
 			uint64_t Seen = 0;
 			TerrainChunks Chunks;
 			Listed List;
+			// When a planet was first asked for and first shown, for one line of the log.
+			uint64_t AskedAt = 0, ShownAt = 0;
+			bool Told = false;
 		};
 
 		// The maps of one world's layers, shared by every view of it.
