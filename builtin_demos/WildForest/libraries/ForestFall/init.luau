@@ -81,7 +81,7 @@ local STONES: { { any } } = {
 	{ "block_1", -7.8, 3.4, -7.05, 60, 0.95, 6 }, { "block_4", -4.65, 3.4, -9, 210, 1.3, 0 },
 	-- On the edge, between one lip and the next, sunk in its ground.
 	{ "block_3", -12.3, 6.4, -8.2, 20, 0.95, 6 }, { "block_2", -9.6, 7.45, -10.3, 75, 1.15, -8 }, { "block_3", -5.6, 7.6, -12.8, 150, 0.9, 5 },
-	{ "block_1", -7, 7.7, -13.6, 60, 1.2, 0 }, { "block_3", 7.1, 7.55, -12.6, 200, 0.85, -6 }, { "block_2", 9, 7.6, -11.5, 95, 1.05, 4 },
+	{ "block_1", -7, 7.7, -13.6, 60, 1.2, 0 }, { "block_3", 7.1, 7.55, -12.6, 200, 0.85, -6 }, { "block_3", 9.2, 7.4, -11.7, 150, 0.8, 7 },
 	{ "block_1", 7.9, 7.9, -13.6, 130, 1.3, 0 },
 	-- Broken off the wall and lying where it fell.
 	{ "block_3", -4.7, -0.2, -10.7, 260, 1.45, 9 }, { "block_3", 6.1, 0.1, -10.2, 130, 1.35, -12 }, { "block_2", 5.2, 0, -8.9, 300, 0.9, 6 },
@@ -90,6 +90,11 @@ local STONES: { { any } } = {
 	{ "block_2", -5.6, 15.7, -39.5, 310, 1.1, 5 }, { "block_3", -12, 15.8, -43.5, 160, 0.9, 0 }, { "block_3", -6.8, 16.3, -53, 70, 1.3, 8 }, { "block_2", -4.3, 16.1, -50.4, 20, 1.2, 0 },
 	{ "block_2", -12.2, 7.7, -29, 50, 1.3, 6 }, { "block_3", -5.4, 7.6, -29.4, 240, 0.9, 0 },
 	{ "block_3", -0.9, 8.7, -28.9, 200, 1.9, 14 }, { "block_3", 3.4, 7.9, -29.6, 80, 1.5, -8 },
+	-- Broken off the hill beside the upper rock, one on the other, where the slope is too steep for earth.
+	{ "block_3", 1.3, 11.1, -31.9, 35, 1.7, 10 }, { "block_3", 3.9, 10.6, -31.8, 125, 1.6, -8 }, { "block_2", -0.7, 12.4, -32.7, 70, 1.6, 6 }, { "block_2", 2.6, 13.2, -33.8, 200, 1.7, 5 },
+	{ "block_3", -0.6, 14.3, -33.8, 160, 1.1, -6 }, { "block_1", 4.7, 12.9, -34, 20, 1.7, 0 }, { "block_4", 0.7, 14.5, -34.2, 80, 1.8, 0 }, { "block_1", 0.2, 9.6, -30.3, 110, 1.5, 4 },
+	-- They hold the water of the stepped fall in its bed.
+	{ "block_1", 9.15, 4.75, -6, 75, 0.75, 8 }, { "block_1", 7.2, 4.85, -8.3, 190, 0.7, -6 }, { "block_4", 7.75, 2.25, -5, 30, 1.2, 5 }, { "block_3", 6.3, -0.15, -3.6, 65, 0.6, 6 },
 	-- Along the near bank, half sunk, so it has no straight edge.
 	{ "block_2", 1.2, -0.05, 11, 35, 0.95, 4 }, { "block_4", 2.6, -0.05, 10.5, 110, 1.3, 0 }, { "block_1", 4.3, 0, 10.3, 200, 0.9, 3 }, { "block_4", 5.6, 0, 9.5, 20, 1.1, 0 },
 	{ "block_1", -1.3, -0.05, 11.2, 80, 0.8, 0 }, { "block_3", 6.9, -0.1, 9, 300, 0.6, 0 },
@@ -106,6 +111,11 @@ local STONES: { { any } } = {
 local BUSHES: { { number } } = {
 	{ -80, -1 }, { -72, -1.4 }, { -67, -0.5 }, { -52, -1.6 }, { -48, -0.4 }, { -45, -1.7 }, { -29, -1.2 }, { -22, -1.3 }, { -19.5, -0.4 },
 	{ 27, -1.3 }, { 34, -1.4 }, { 38, -0.4 }, { 62, -1 }, { 67, -0.2 }, { 73, -1 }, { 80, -0.8 },
+}
+-- And where they stand on the slopes beside the upper rock, from the middle of the glade, so that no bare earth shows.
+local SLOPES: { { number } } = {
+	{ -0.6, -30.6 }, { 0.9, -29.4 }, { 1.2, -31.6 }, { 2.4, -30.4 }, { 3.2, -28.6 }, { 3.6, -32 }, { 4.6, -30.2 }, { 5.6, -28.4 }, { 6.2, -31.4 }, { 7.4, -29.6 },
+	{ -16.4, -30.2 }, { -17.6, -28.6 }, { -18.2, -31 }, { -19.4, -29.4 }, { -16.8, -32.4 }, { -20.6, -31.2 },
 }
 
 -- The engine's own sixteen pictures of thrown water, which comes apart as it ages.
@@ -568,7 +578,7 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 			-- Over the lip of a ledge it draws together, and spreads again as it falls.
 			local own = index - (#way - #fall.Way)
 			local lip = own > 1 and after < 0 and fall.Way[own][2] - fall.Way[own + 1][2] > 0.5
-			local wide = if index == 1 then 3 elseif after > 0 then 1.9 + 0.9 * after elseif lip then 1.45 else 1.9
+			local wide = if index == 1 then 3 elseif after > 0 then 1.9 + 0.9 * after elseif lip then 1.45 elseif fall.Low > 1 and index > 2 and own < 2 then 1.6 else 1.9
 			-- Where it leaves the shelf down a chute it is as thin and white there as on a ledge.
 			local chute = fall.Low > 1 and index > 2 and own < 1
 			local thin: number = if own > 0 and fall.Way[own][3] ~= nil then fall.Way[own][3] elseif chute then 0.05 else fall.Depth
@@ -667,13 +677,14 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 	-- --- splash -------------------------------------------------------------
 	-- White water thrown up all along each foot, and mist that rises out of it and drifts off. Particles take the sun
 	-- whole, whatever stands before it, and would glow red in the shade of the wood when the sun is low. So their own
-	-- colour goes down with it to the blue that is left of the sky.
+	-- colour goes down with it to the blue that is left of the sky. The morning sun does reach the feet of the falls.
 	local thrown = {} :: { ParticleEmitter }
 	local function lit()
 		local high = math.cos((Lighting.ClockTime - 12) / 12 * math.pi) * math.cos(math.rad(Lighting.GeographicLatitude))
 		local share = smooth(0.25, 0.62, high)
+		local low = if Lighting.ClockTime < 12 then Color3.new(0.2, 0.25, 0.31) else Color3.new(0.05, 0.095, 0.17)
 		for _, emitter in thrown do
-			emitter.Color = ColorSequence.new(Color3.new(0.04, 0.06, 0.082):Lerp(Color3.new(0.8, 0.86, 0.9), share))
+			emitter.Color = ColorSequence.new(low:Lerp(Color3.new(0.8, 0.86, 0.9), share))
 		end
 	end
 	local function throw(foot: BasePart, wide: number, metres: number, nearer: number): ParticleEmitter
@@ -844,8 +855,8 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 	local beds = Instance.new("Folder")
 	beds.Name = "Flower beds"
 	beds.Parent = folder
-	local function floorAt(x: number, z: number): Vector3?
-		return ground:FindGround(home:PointToWorldSpace(Vector3.new(x, 6, z)), Vector3.new(0, -14, 0))
+	local function floorAt(x: number, z: number, from: number?): Vector3?
+		return ground:FindGround(home:PointToWorldSpace(Vector3.new(x, from or 6, z)), Vector3.new(0, -14, 0))
 	end
 	-- `up` is how the ground lies there.
 	local function bedAt(at: Vector3, up: Vector3, east: Vector3, size: number, mask: string, share: number)
@@ -871,6 +882,12 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 	end
 	for _, bush in BUSHES do
 		bedAt(home:PointToWorldSpace(out(bush[1], bush[2], TOP + 0.1)), Vector3.yAxis, home.RightVector, 1.2, EDGE, 1)
+	end
+	for _, slope in SLOPES do
+		local here = floorAt(slope[1], slope[2], 20)
+		if here ~= nil then
+			bedAt(here + Vector3.new(0, 0.1, 0), Vector3.yAxis, home.RightVector, 1.2, EDGE, 1)
+		end
 	end
 	grow("Fall flowers", BANK, "Fall Anemone, Fall Campion, Fall Spray", 1)
 	grow("Fall bushes", EDGE, "Fall Shrub", 1)

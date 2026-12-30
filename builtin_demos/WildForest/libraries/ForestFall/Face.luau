@@ -8,10 +8,10 @@ return [==[
 #include "engine/scatter"
 #pragma shells 28 coat
 #pragma points metre world // the engine finds the plants ahead
-#pragma parameter float coat = 0.13   // metres from the rock to the highest flower
+#pragma parameter float coat = 0.095  // metres from the rock to the highest flower
 #pragma parameter float metre = 1
 #pragma parameter float world = 1      // the plants lie over the world, so the parts of the wall join
-#pragma parameter float cushion = 0.3 // the share of that which is moss
+#pragma parameter float cushion = 0.4 // the share of that which is moss
 #pragma parameter float moss = 0.5
 #pragma parameter float soak = 0      // how wet it is all over, besides what the mesh says
 #pragma texture scatter
@@ -126,6 +126,12 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec3 stone = picture * mix(vec3(0.20, 0.205, 0.215), vec3(0.40, 0.33, 0.265), smoothstep(0.5, 0.9, bed)) * (0.6 + 0.8 * broad);
 	float grey = dot(stone, vec3(0.3, 0.5, 0.2));
 	stone = mix(vec3(grey), stone, 0.85);
+	// What looks up is bleached by rain and sun, what hangs over stays dark: so each block shows its faces.
+	stone *= mix(0.62, 1.75, smoothstep(-0.25, 0.75, i.Normal.y));
+	// Lichen in pale rounds with broken rims, where it is dry.
+	float crust = LookNoise(at * 5.5 + 70.0) * 0.46 + LookNoise(at * 17.0 + 20.0) * 0.32 + LookNoise(at * 61.0) * 0.22;
+	float lichen = smoothstep(0.57, 0.63, crust + 0.30 * (broad - 0.55) + 0.10 * (height - 0.5) + 0.05 * min(i.Normal.y, 0.0));
+	stone = mix(stone, mix(vec3(0.20, 0.215, 0.18), vec3(0.25, 0.225, 0.14), smoothstep(0.6, 0.8, LookNoise(at * 1.3 + 90.0))) * (0.7 + 0.5 * height), 0.5 * lichen);
 
 	// Water fills the pores of rock: it goes dark and its colour deepens, and a film over it shines.
 	float wet = smoothstep(0.05, 0.5, damp + (mid - 0.5) * 0.5 + (0.5 - height) * 0.25);
