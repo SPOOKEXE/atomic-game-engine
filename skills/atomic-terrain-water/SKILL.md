@@ -109,8 +109,8 @@ feet, solid round each viewer, and dug and built on with the same brushes on eve
   add the shift of `OriginMoved`.
 - A camera in space needs a `FarPlaneZ` past the planet.
 
-[GRAVITY.md](../../docs/engine/GRAVITY.md) tells how things fall and walk there. The `Planet` demo is
-older and builds its own balls from `EditableMesh` chunks.
+[GRAVITY.md](../../docs/engine/GRAVITY.md) tells how things fall and walk there. The `Planet` demo
+flies from space to the ground on F: take its `PlanetFlight` for a camera over a ball.
 
 ## Rules that catch mistakes
 

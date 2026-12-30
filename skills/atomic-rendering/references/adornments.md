@@ -28,4 +28,4 @@ All descend from `PVAdornment` (of `GuiBase3d`): `Adornee`, `Color3`, `Transpare
 
 - The `HandleAdornment` base gives `CFrame` and `SizeRelativeOffset`. It is not creatable.
 - Pointer events only reach the player's client: connect them in a client script.
-- Demo `Slide` uses every kind. `Planet` draws one `SelectionBox` per chunk.
+- Demo `Slide` uses every kind.
