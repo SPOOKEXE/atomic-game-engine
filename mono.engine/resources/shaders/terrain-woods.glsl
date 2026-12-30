@@ -19,7 +19,7 @@ const float CROWN_STEM = 0.3;
 // How deep the crown of a tree on open land is, by that of one in a wood.
 const float CROWN_FLAT = 0.5;
 // Pixels of height at which the last crown has melted into the paint.
-const float CROWN_MELTS = 1.8;
+const float CROWN_MELTS = 1.2;
 // How wide a crown looks: its boughs reach further than its leaves close.
 const float CROWN_SHOWS = 0.62, CROWN_SHOWS_ALONE = 0.44;
 // How much of the ground whole crowns hide where boughs lie over all of it.
