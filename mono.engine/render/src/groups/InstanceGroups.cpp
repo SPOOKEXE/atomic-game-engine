@@ -8,6 +8,7 @@
 #include "presentation/InstancePacking.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Cull.hpp>
@@ -597,6 +598,7 @@ namespace engine::render {
 			const GroupChanges &next = device.Next;
 			if (next.Pieces.empty() && next.Runs.empty()) return true;
 			ENGINE_PROFILE_CAT("instance group rows", core::ProfileCategory::Render);
+			ENGINE_DELTA("render.groups.rows.send");
 			SDL_GPUTransferBuffer *staging = nullptr;
 			if (!next.Pieces.empty()) {
 				staging = Stage(state, device, next.Pieces);
@@ -648,10 +650,14 @@ namespace engine::render {
 		const auto [world, name] = GroupWorldOf(view);
 		std::vector<std::pair<InstanceGroupField *, const InstanceGroupView *>> ready;
 		if (!view.Groups.empty() && LoadGroupKernels(state, device))
-			for (const InstanceGroupView &group : view.Groups) {
-				auto held = std::ranges::find_if(device.Fields, [&](const auto &field) {
+			for (size_t next = 0; const InstanceGroupView &group : view.Groups) {
+				const auto of = [&](const auto &field) {
 					return field->Source == group.Source && field->World == world && field->WorldName == name;
-				});
+				};
+				// A world names its groups in one order, so the next one is mostly right there.
+				auto held = next < device.Fields.size() && of(device.Fields[next])
+								? device.Fields.begin() + ptrdiff_t(next)
+								: std::ranges::find_if(device.Fields, of);
 				if (held == device.Fields.end()) {
 					device.Fields.push_back(std::make_unique<InstanceGroupField>());
 					held = std::prev(device.Fields.end());
@@ -659,10 +665,12 @@ namespace engine::render {
 					(*held)->WorldName = name;
 					(*held)->Source = group.Source;
 				}
+				next = size_t(held - device.Fields.begin()) + 1;
 				InstanceGroupField &field = **held;
 				field.Shown = state.FrameCounter;
 				if (field.Sync(state, view, group)) ready.push_back({&field, &group});
 			}
+		ENGINE_DELTA_ROWS("render.groups.fields.sync", view.Groups.size(), device.Next.Runs.size());
 		if (!SendChanges(state, device)) {
 			for (const auto &[field, group] : ready)
 				field->Forget();
@@ -700,6 +708,7 @@ namespace engine::render {
 						  joined.From == rows.data() && joined.Count == rows.size() &&
 						  joined.Revision == view.InstanceRevision;
 		if (!same) {
+			ENGINE_DELTA("render.groups.rows.join");
 			joined.Rows.assign(rows.begin(), rows.end());
 			joined.From = rows.data();
 			joined.Count = rows.size();
@@ -715,12 +724,18 @@ namespace engine::render {
 		GroupDevice &device = *state.Groups;
 		device.SlotCarriers.clear();
 		if (device.Carriers.empty() || device.FirstRow + device.Carriers.size() > sceneCount) return;
+		const auto count = uint32_t(device.Carriers.size());
+		ENGINE_DELTA_ROWS("render.groups.slots.place", count + slotCount - sceneCount, count);
 		device.SlotCarriers.resize(slotCount, 0);
-		for (uint32_t slot = 0; slot < slotCount; ++slot) {
-			const uint32_t row =
-				slot < sceneCount ? state.SceneOrder[slot] : state.DrawOrder[slot - sceneCount];
-			if (row < device.FirstRow || row - device.FirstRow >= device.Carriers.size()) continue;
-			device.SlotCarriers[slot] = row - device.FirstRow + 1;
+		for (uint32_t carrier = 0; carrier < count; ++carrier) {
+			const uint32_t slot = state.SceneSlotOfSource[device.FirstRow + carrier];
+			if (slot < sceneCount && state.SceneOrder[slot] == device.FirstRow + carrier)
+				device.SlotCarriers[slot] = carrier + 1;
+		}
+		for (uint32_t slot = sceneCount; slot < slotCount; ++slot) {
+			const uint32_t row = state.DrawOrder[slot - sceneCount];
+			if (row >= device.FirstRow && row - device.FirstRow < count)
+				device.SlotCarriers[slot] = row - device.FirstRow + 1;
 		}
 	}
 

@@ -19,6 +19,7 @@
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/testing/CountedWork.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/generators/catch_generators.hpp>
@@ -487,8 +488,11 @@ TEST_CASE("groups that change are sent as one, each to its own place", "[render]
 		for (size_t which = 0; which < groups.size(); ++which)
 			if (which != gone) views.push_back(groups[which].View);
 		stage.View.Groups = views;
-		REQUIRE(stage.Draw().Submitted);
+		const auto work =
+			engine::testing::CountWork([&] { REQUIRE(stage.Draw().Submitted); })["render.groups.fields.sync"];
 		INFO(what);
+		CHECK(work.Visited == views.size());
+		CHECK((work.Changed == 0) == (sent == 0));
 		CHECK(state->Groups->Sends - sends == sent);
 		sends = state->Groups->Sends;
 		size_t wrong = 0;

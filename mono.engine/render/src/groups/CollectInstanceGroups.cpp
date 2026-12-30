@@ -2,6 +2,7 @@
 
 #include "presentation/PresentationSource.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -71,7 +72,7 @@ namespace engine::render {
 		const uint64_t copied = scene::NonzeroSignature(
 			scene::MixSignature(store.Identity(), store.ComponentChangeVersion<scene::InstanceGroup>())
 		);
-		size_t count = 0;
+		size_t count = 0, changed = 0;
 		std::vector<float> weights;
 		store.Query<const scene::InstanceGroup, const scene::Transform>().Without<scene::OutsideWorld>().Each(
 			[&](ecs::Entity instance, const scene::InstanceGroup &group, const scene::Transform &transform) {
@@ -108,10 +109,13 @@ namespace engine::render {
 					weights.push_back(mesh.Weight);
 				}
 				if (view.Meshes.empty()) return;
+				const uint64_t before = view.Revision;
 				view.Finish(weights);
+				changed += view.Revision != before ? 1 : 0;
 				++count;
 			}
 		);
+		ENGINE_DELTA_ROWS("render.groups.looks.collect", count, changed);
 		groups.resize(count);
 	}
 
