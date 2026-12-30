@@ -21,6 +21,7 @@ parts float on. The server owns water levels, pushing and floods; clients draw t
 | Dig and shape | `DigBall`, `DigBlock`, `SmoothBall`, `FlattenBall`, `PaintBall`, `Clear` | `blend` is the metres of rounding. `Clear` returns to the recipe and drains painted water. |
 | Paint water | `FillWaterBall`, `FillWaterBlock`, `DrainBall`, `DrainBlock` | Stays where it is put, also in the air. Needs `Smooth`. The first brings a `WaterBody` of shape `Terrain` for its looks. |
 | Ask the ground | `GetDistance(p)` (negative inside), `FindGround(origin, direction)` | `FindGround` reads the field, so it works where no player is and a raycast finds nothing. |
+| Keep the edits yourself | `GetEditedRegions()`, `ReadRegion(key)`, `WriteRegion(key, buffer)`, `RegionChanged(key)` | Server only. Each region is a buffer for a data store. Damaged bytes raise and change nothing. An empty buffer clears. `ReadRegion` gives nil where nothing is edited. |
 | Cover by slope and height | `TerrainLayer` under the Terrain, `Index` 0 to 15, `MaterialId` or `Color` | `Minimum`/`MaximumSlope` (degrees), `Minimum`/`MaximumHeight` (m), `SlopeBlend`, `HeightBlend`, `TileSize`, `Grows`. |
 | Cover by climate, on a planet | layer `Minimum`/`MaximumTemperature` (degrees C), `Minimum`/`MaximumMoisture`, `Minimum`/`MaximumRock` (0 to 1), `TemperatureBlend`, `MoistureBlend` | Flat ground ignores them. A planet without layers is covered by its climate. `Color` is linear light: raise screen colours to the power 2.2. |
 | Patches, ground under trees | layer `Cover` (share, 0 to 1), `PatchSize` (m), `UnderTrees` (0 to 1) | Several turfs, scree on slopes and leaf mould in a wood make a hill that is no lawn. `UnderTrees` wants plants with a `CrownShade`. |
@@ -116,6 +117,8 @@ feet, solid round each viewer, and dug and built on with the same brushes on eve
 - The origin follows the players. Keep places as `WorldStreamingService:ToAbsolute` tables, or
   add the shift of `OriginMoved`.
 - A camera in space needs a `FarPlaneZ` past the planet.
+- Only edits are saved. A client is sent those near it: a hole from 1.5 km, a crater of 1 km from 50 km or
+  more. A server keeps 49152 bricks near players in memory and packs the rest, up to 4194304.
 
 [GRAVITY.md](../../docs/engine/GRAVITY.md) tells how things fall and walk there. The `Planet` demo
 flies from space to the ground on F: take its `PlanetFlight` for a camera over a ball.
@@ -137,6 +140,7 @@ flies from space to the ground on F: take its `PlanetFlight` for a camera over a
 - [TerrainDig.luau](examples/TerrainDig.luau): fill, layer, dig, heightfield, `FindGround`.
 - [WaterProbe.luau](examples/WaterProbe.luau): swell sea and river, read their heights.
 - [Flotation.server.luau](examples/Flotation.server.luau): buoyancy, sinking, a flood and a spring.
+- [KeepEdits.server.luau](examples/KeepEdits.server.luau): edits saved to and loaded from a data store.
 - [RoundWorld.luau](examples/RoundWorld.luau): a planet of 3 km, a layer by height, dug on three sides.
 
 ## Read next

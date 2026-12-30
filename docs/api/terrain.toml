@@ -38,11 +38,15 @@ FillBlock = "Adds ground inside a box of the given full size. Returns `false` wh
 FillHeights = "Adds ground under a grid of heights. `heights` holds float32 metres over `corner`, `columns` along X, then rows along Z. It takes 2 to 4096 columns and at least two whole rows, and only adds. Raises for bad data. Server only."
 FindGround = "Returns where a line of the length of `direction` first meets the ground, or nil. It works where no chunk exists, so no viewer is needed."
 FlattenBall = "Levels the ground inside a ball. `strength` is 0 to 1, default 1. Returns `false` when refused. Server only."
+GetEditedRegions = "Returns the keys of every region somebody edited, in order of place: `x,y,z` for the ground and `x,y,z,water` for painted water, counted in regions of 32 voxels a side. Server only."
 GetDistance = "Returns the distance in metres from a position to the ground. The value is negative inside the ground."
 PaintBall = "Sets the layer of the ground inside a ball. Returns `false` when refused. Server only."
 ReadHeights = "Returns a buffer of float32: the heights of the recipe's ground with its rivers, roads and pads over a grid, a row along X after the other along Z. `corner` is its first place and `spacing` the metres between two. It does not see what brushes changed; `FindGround` does. It works anywhere, with no viewer near. Takes 1 to 4096 columns and rows, and 2,097,152 places at the most. On a `TerrainPlanet` it gives zeros."
+ReadRegion = "Returns the edits of one region as a buffer, to keep in a data store or a file, or nil where nothing is edited. It takes a key of `GetEditedRegions` or `RegionChanged`. Some 700 to 1300 bytes for each brick of 16 voxels that was dug. Server only."
+RegionChanged = "Fires with the key of a region after a brush or `Clear` changed it, once a beat however often it changed. What `WriteRegion` puts in is not told of. At most 65,536 regions a beat. Server only."
 ReadWater = "Returns the same grid as `ReadHeights` with the metres from each place to the edge of the nearest river or pond, below zero in one. 6 stands for 6 or more, and for everywhere on a `TerrainPlanet`."
 SmoothBall = "Smooths the ground inside a ball. `strength` is 0 to 1, default 1. Returns `false` when refused. Server only."
+WriteRegion = "Puts the edits of one region back, over what is there. An empty buffer takes them away. The buffer is checked first: one that is damaged, cut short or of another region raises with the reason, and nothing changes. Server only."
 
 [classes.TerrainIsland]
 summary = "One island of the generator `Isles`: where it lies, how large it is and what kind of land it has."
@@ -140,6 +144,10 @@ GetBridges = "Returns where the road stops for water and goes on behind it: `Fro
 GetPath = "Returns the middle of the finished road, a point each 4 m or less, at its height. Empty for a road that is not under the `Terrain`."
 GetPoints = "Returns the points the road runs through, with a Y of zero."
 SetPoints = "Sets the points the road runs through, in order. Their Y is not read: the road finds its own height. At least two make a road."
+
+[classes.TerrainPack]
+summary = "Edits of a planet that nobody is near, packed small."
+details = "The engine makes it, and Studio does not list it. It is saved with the place and never sent to a client. Its ground comes back before a player gets there."
 
 [classes.TerrainChunk]
 summary = "A generated mesh of one piece of ground, local to one machine."

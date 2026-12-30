@@ -474,9 +474,77 @@ The recipe with its islands, roads and pads, the layers, and the places somebody
 stroke sends the regions it touched. Everything drawn or collided with is made from
 those on each machine. Painted water has regions of its own beside those of the ground.
 
-A world holds 65536 edited bricks of 16 voxels a side. What a file or the wire holds
+A world holds 65536 edited bricks of 16 voxels a side. On flat ground that is all there is, and every
+client is sent all of it. A planet has more, see below. What a file or the wire holds
 keeps to the limits a script has: a layer's numbers are brought into their range, and
 a region that is broken, too far out or painted with a layer above 15 is refused.
+
+### The edits of a planet
+
+Only what was changed is ever kept: the rest of a planet comes from its seed or its map.
+
+- **In memory.** A server keeps the 49152 edited bricks nearest to its players as `TerrainRegion`s, and at most
+  65536. The others lie in `TerrainPack`s, one for each 128 voxels, on the disk where the host has a
+  folder for its streaming cells. They come back before a player gets there. What is within 64 m of
+  somebody is always there. A planet holds up to 4194304 edited bricks this way.
+- **On the wire.** A client is sent the edits near its player and no others: more as it goes, and what it
+  leaves is taken away again. How near is said by the rule that chooses how finely ground is drawn. With
+  a `Detail` of 3 a hole somebody dug is sent from about 1.5 km, a site of 128 m from 12 km, and a crater
+  of 1 km from 50 to 100 km.
+- **In the place.** Packs are saved in the place file as they are, beside the regions. The file has to stay
+  under 512 MiB to load again, which is some 300000 dug bricks.
+
+`GetDistance` and `FindGround` see packed ground on the server. On a client they see what it was sent.
+
+### Keep the edits yourself
+
+A game that saves in a data store reads and writes regions, each a buffer under a key of its own.
+This runs on the server:
+
+```lua
+--!strict
+local DataStoreService = game:GetService("DataStoreService")
+local ground = workspace.Terrain
+
+local changed: { [string]: boolean } = {}
+ground.RegionChanged:Connect(function(key)
+	changed[key] = true
+end)
+
+-- Call it now and then, and when the last player leaves.
+local function save()
+	local batch = changed
+	changed = {}
+	for key in batch do
+		local bytes = ground:ReadRegion(key)
+		if bytes then
+			DataStoreService:SetAsync("ground:" .. key, bytes)
+		else
+			DataStoreService:RemoveAsync("ground:" .. key)
+		end
+	end
+	DataStoreService:SetAsync("ground:keys", ground:GetEditedRegions())
+end
+
+-- Call it once, before players come.
+local function load()
+	for _, key in DataStoreService:GetAsync("ground:keys") or {} do
+		local bytes = DataStoreService:GetAsync("ground:" .. key)
+		local good, reason = pcall(function()
+			ground:WriteRegion(key, bytes)
+		end)
+		if not good then
+			warn(`region {key} is lost: {reason}`)
+		end
+	end
+end
+```
+
+A value of a data store holds 64 KiB. That is some 3000 keys, so a game with more of them keeps the list in
+parts. `skills/atomic-terrain-water/examples/KeepEdits.server.luau` does that.
+
+`WriteRegion` looks through every byte before it changes anything, so a buffer may come from anywhere. After a
+`Clear`, throw the whole save away: `RegionChanged` tells of at most 65536 regions a beat.
 
 ## How it is drawn
 
