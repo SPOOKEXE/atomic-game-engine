@@ -24,9 +24,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float scuff = LookFbm(vec3(p.x * 1.3, p.y, p.z * 4.0));
 	vec2 sheet = abs(fract(vec2(p.x / 2.44, p.z / 1.22)) - 0.5);
 	float seam = smoothstep(0.494, 0.4985, max(sheet.x, sheet.y * 0.99));
-	o.Albedo = Camo(p * 0.8) * (0.55 + 0.75 * scuff) * (1.0 - 0.75 * seam);
+	o.Albedo = Camo(p * 1.7) * (0.12 + 0.62 * scuff * scuff + 0.25 * LookFbm(p * 7.0)) * (1.0 - 0.75 * seam);
 	float wet = smoothstep(0.42, 0.62, LookFbm(p * 0.55 + 3.0));
-	o.Roughness = mix(0.52, 0.16, wet) + 0.12 * scuff + seam * 0.3;
+	o.Roughness = mix(0.46, 0.13, wet) + 0.12 * scuff + seam * 0.3;
 }
 ]]
 
@@ -150,8 +150,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	} else if (s < 2.5) {     // the verse: rain over a black ridge with one lantern
 		float ridge = 0.20 + 0.10 * LookNoise(vec3(p.x * 1.1, 3.0, 0.0)) + 0.03 * LookNoise(vec3(p.x * 6.0, 1.0, 0.0));
 		c = mix(vec3(0.02, 0.05, 0.12), vec3(0.20, 0.10, 0.05), exp(-uv.y * 3.0)) * (0.5 + warp);
-		float drop = fract(uv.y * 3.0 + i.Time * 2.6 + LookNoise(vec3(floor(p.x * 60.0), 0.0, 0.0)) * 9.0);
-		c += vec3(0.25, 0.32, 0.42) * smoothstep(0.93, 1.0, drop) * step(0.55, fract(sin(floor(p.x * 60.0) * 91.7) * 4375.5));
+		float lane = floor((p.x + uv.y * 0.12) * 90.0), chance = fract(sin(lane * 91.7) * 4375.5);
+		float drop = fract(uv.y * 1.6 + i.Time * (1.6 + chance) + chance * 9.0);
+		c += vec3(0.16, 0.21, 0.30) * smoothstep(0.80, 1.0, drop) * step(0.5, chance) * smoothstep(0.5, 0.1, abs(fract((p.x + uv.y * 0.12) * 90.0) - 0.5));
 		c *= step(ridge, uv.y);
 		c += vec3(1.0, 0.5, 0.14) * exp(-length((p - vec2(0.9, ridge * 2.0 - 0.96)) * vec2(1.0, 1.0)) * 9.0) * (1.4 + 0.5 * sin(i.Time * 7.0) * warp);
 	} else if (s < 3.5) {     // the fires are lit: bars that climb with the drums

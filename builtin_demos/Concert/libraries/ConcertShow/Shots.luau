@@ -7,18 +7,19 @@
 local Cues = require(script.Parent.Cues)
 local Places = require(script.Parent.Places)
 local Sheet = require(script.Parent.Sheet)
+local Walk = require(script.Parent.Walk)
 
 local Shots = {}
 
 export type View = { Frame: CFrame, Fov: number, Shake: number }
--- `Eye` and `Aim` are where it goes from and to while the shot lasts, and `Fov` likewise.
-export type Camera = { Eye: { Vector3 }, Aim: { Vector3 }, Fov: { number }, Shake: number }
+-- `Eye` and `Aim` are where it goes from and to while the shot lasts, and `Fov` likewise. `Who` is the one it follows.
+export type Camera = { Eye: { Vector3 }, Aim: { Vector3 }, Fov: { number }, Shake: number, Who: string? }
 type Cut = { At: number, To: number, Camera: Camera, Name: string }
 
 local D = Places.Deck
 local V = Vector3.new
-local function camera(eyeA: Vector3, eyeB: Vector3, aimA: Vector3, aimB: Vector3, fovA: number, fovB: number, shake: number?): Camera
-	return { Eye = { eyeA, eyeB }, Aim = { aimA, aimB }, Fov = { fovA, fovB }, Shake = shake or 0 }
+local function camera(eyeA: Vector3, eyeB: Vector3, aimA: Vector3, aimB: Vector3, fovA: number, fovB: number, shake: number?, who: string?): Camera
+	return { Eye = { eyeA, eyeB }, Aim = { aimA, aimB }, Fov = { fovA, fovB }, Shake = shake or 0, Who = who }
 end
 
 local CAMERAS: { [string]: Camera } = {
@@ -30,15 +31,15 @@ local CAMERAS: { [string]: Camera } = {
 	CraneDown = camera(V(18, 16, 30), V(8, 4, 16), V(0, 6, -4), V(0, 5, -4), 54, 58),
 	High = camera(V(30, 26, 62), V(18, 24, 66), V(0, 5, 10), V(0, 5, 10), 46, 46),
 	-- From the pit.
-	Pit = camera(V(-3.4, 2.1, 2.9), V(-1.2, 2.2, 3.1), V(0.2, 3.35, -2.1), V(0, 3.4, -2.1), 52, 48, 0.4),
-	PitLeft = camera(V(-8.6, 2.2, 1.6), V(-7.2, 2.3, 1.9), V(-6.3, 3.2, -2.9), V(-6.3, 3.3, -2.9), 52, 46, 0.4),
-	PitRight = camera(V(8.8, 2.2, 1.5), V(7.4, 2.3, 1.8), V(6.3, 3.05, -2.9), V(6.3, 3.1, -2.9), 52, 46, 0.4),
-	Bass = camera(V(-9.6, 2.3, 0.6), V(-10.6, 2.5, 0.4), V(-11.5, 3.2, -4.4), V(-11.5, 3.3, -4.4), 50, 46, 0.4),
-	Face = camera(V(1.5, 3.3, 1.0), V(1.1, 3.4, 0.7), V(0, 3.45, -2.1), V(0, 3.48, -2.1), 32, 28, 0.35),
+	Pit = camera(V(-3.4, 2.1, 2.9), V(-1.2, 2.2, 3.1), V(0.2, 3.35, -2.1), V(0, 3.4, -2.1), 52, 48, 0.4, "singer"),
+	PitLeft = camera(V(-8.6, 2.2, 1.6), V(-7.2, 2.3, 1.9), V(-6.3, 3.2, -2.9), V(-6.3, 3.3, -2.9), 52, 46, 0.4, "axel"),
+	PitRight = camera(V(8.8, 2.2, 1.5), V(7.4, 2.3, 1.8), V(6.3, 3.05, -2.9), V(6.3, 3.1, -2.9), 52, 46, 0.4, "vera"),
+	Bass = camera(V(-9.6, 2.3, 0.6), V(-10.6, 2.5, 0.4), V(-11.5, 3.2, -4.4), V(-11.5, 3.3, -4.4), 50, 46, 0.4, "tor"),
+	Face = camera(V(1.5, 3.3, 1.0), V(1.1, 3.4, 0.7), V(0, 3.45, -2.1), V(0, 3.48, -2.1), 32, 28, 0.35, "singer"),
 	-- On the stage, behind the band with the crowd beyond.
-	Behind = camera(V(2.2, 3.7, -5.6), V(1.0, 3.6, -5.2), V(-0.6, 3.2, 6), V(-0.3, 3.2, 6), 62, 62, 0.3),
-	BehindLeft = camera(V(-8.2, 3.5, -5.6), V(-7.6, 3.4, -5.0), V(-4.4, 2.9, 6), V(-4.6, 2.9, 6), 60, 60, 0.3),
-	BehindRight = camera(V(8.4, 3.4, -5.4), V(7.6, 3.4, -4.9), V(4.2, 2.9, 6), V(4.6, 2.9, 6), 60, 60, 0.3),
+	Behind = camera(V(2.2, 3.7, -5.6), V(1.0, 3.6, -5.2), V(-0.6, 3.2, 6), V(-0.3, 3.2, 6), 62, 62, 0.3, "singer"),
+	BehindLeft = camera(V(-8.2, 3.5, -5.6), V(-7.6, 3.4, -5.0), V(-4.4, 2.9, 6), V(-4.6, 2.9, 6), 60, 60, 0.3, "axel"),
+	BehindRight = camera(V(8.4, 3.4, -5.4), V(7.6, 3.4, -4.9), V(4.2, 2.9, 6), V(4.6, 2.9, 6), 60, 60, 0.3, "vera"),
 	Drums = camera(V(-3.0, 5.6, -6.7), V(-2.3, 5.5, -6.5), V(0, 5.2, -9.0), V(0, 5.2, -9.0), 50, 46, 0.4),
 	DrumsBack = camera(V(1.7, 6.3, -11.6), V(1.1, 6.2, -11.4), V(-0.3, 4.4, 0), V(-0.2, 4.4, 0), 66, 66, 0.3),
 	Tank = camera(V(-2.6, 2.6, -1.6), V(-1.0, 2.5, -1.2), V(0, 4.0, -8.6), V(0, 4.2, -8.6), 58, 58, 0.2),
@@ -115,8 +116,16 @@ function Shots.View(clock: number): View
 	-- Slow at both ends, but never standing still.
 	local t = part * 0.6 + part * part * (3 - 2 * part) * 0.4
 	local c = cut.Camera
+	-- Those that watch one of the band stand where they do for that one's place, moved as far as they have gone. The way is
+	-- taken over a second, so a camera is calmer than who it follows.
+	local moved = Vector3.zero
+	if c.Who then
+		for step = -2, 2 do
+			moved += (Walk.Where(c.Who, song, clock + step * 0.25) - Places.Band[c.Who].At) / 5
+		end
+	end
 	return {
-		Frame = CFrame.lookAt(c.Eye[1]:Lerp(c.Eye[2], t), c.Aim[1]:Lerp(c.Aim[2], t)),
+		Frame = CFrame.lookAt(c.Eye[1]:Lerp(c.Eye[2], t) + moved, c.Aim[1]:Lerp(c.Aim[2], t) + moved),
 		Fov = c.Fov[1] + (c.Fov[2] - c.Fov[1]) * t,
 		Shake = c.Shake,
 	}

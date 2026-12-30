@@ -191,7 +191,7 @@ function Lights.Build(stage: Types.Stage)
 	wash("KeyRight", Vector3.new(13, roof, 7), Vector3.new(5, deck, -4), 62, 34, 210, true, root)
 	wash("BackLeft", Vector3.new(-9, roof - 1, -12.5), Vector3.new(-5, deck, -2), 74, 30, 190, false, root)
 	wash("BackRight", Vector3.new(9, roof - 1, -12.5), Vector3.new(5, deck, -2), 74, 30, 190, false, root)
-	wash("Drums", Vector3.new(0, roof - 1, -4.6), Vector3.new(0, deck + 2.4, -9), 48, 20, 70, false, root)
+	wash("Drums", Vector3.new(0, roof - 1, -4.6), Vector3.new(0, deck + 2.4, -9), 48, 20, 170, false, root)
 end
 
 -- One look: the way a head points, its colour and how bright it is.

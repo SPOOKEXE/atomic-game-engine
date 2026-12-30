@@ -9,6 +9,7 @@ local Kit = require(script.Parent.Kit)
 local Dress = require(script.Parent.Dress)
 local Places = require(script.Parent.Parent.ConcertShow.Places)
 local Sheet = require(script.Parent.Parent.ConcertShow.Sheet)
+local Walk = require(script.Parent.Parent.ConcertShow.Walk)
 
 local Moves = {}
 
@@ -38,23 +39,10 @@ end
 -- How wild each kind of section is: heads, and how much they walk.
 local WILD: { [string]: number } = { Intro = 0, Riff = 1, Verse = 0.35, Build = 0.3, Chorus = 0.55, Solo = 0.5, Break = 0.05, Finale = 0.75, Outro = 0.4 }
 
--- Where one stands at a second: a place of their own for every four bars, and the way there in the first bar.
-local function spot(who: number, home: Vector3, wander: number, song: Song, clock: number): Vector3
-	local block = (clock - song.First) / (song.Bar * 4)
-	local index = math.floor(block)
-	local function place(k: number): Vector3
-		if k <= 0 then
-			return home
-		end
-		return home + V((chance(who, k, 1) - 0.5) * 2 * wander, 0, (chance(who, k, 2) - 0.6) * wander * 0.35)
-	end
-	return place(index - 1):Lerp(place(index), ease((block - index) * 3.2))
-end
-
 -- The feet stand on the deck and step on beats, each on every other, to where the body goes.
 type Stance = { Root: CFrame, FeetL: Vector3, FeetR: Vector3, HeelL: number, HeelR: number }
-local function stand(who: number, home: Vector3, turn: number, wander: number, wide: number, song: Song, clock: number): Stance
-	local at = spot(who, home, wander, song, clock)
+local function stand(who: string, turn: number, wide: number, song: Song, clock: number): Stance
+	local at = Walk.Where(who, song, clock)
 	local facing = CFrame.Angles(0, math.rad(turn), 0)
 	local beat = (clock - song.First) / song.Beat
 	local function foot(side: number, first: number): (Vector3, number)
@@ -63,7 +51,7 @@ local function stand(who: number, home: Vector3, turn: number, wander: number, w
 		local part = math.clamp((step - index) * 2, 0, 1)
 		local function planted(k: number): Vector3
 			local when = song.First + (k * 2 + first + 1) * song.Beat
-			return spot(who, home, wander, song, when) + facing:VectorToWorldSpace(V(side * wide, 0, if side > 0 then 0.10 else -0.06))
+			return Walk.Where(who, song, when) + facing:VectorToWorldSpace(V(side * wide, 0, if side > 0 then 0.10 else -0.06))
 		end
 		local from, to = planted(index - 1), planted(index)
 		local far = (to - from).Magnitude
@@ -111,16 +99,11 @@ function Moves.Guitarist(player: Player, song: Song, now: Now)
 	local clock, beat = now.Clock, now.Beat
 	local place = Places.Band[who]
 	local kind = now.Section.Kind
-	local mine = kind == "Solo" and ((who == "axel" and now.In < now.Section.Bars / 2) or (who == "vera" and now.In >= now.Section.Bars / 2))
+	local mine = Walk.Soloist(now) == who
 	local amount = if mine then 0.10 else WILD[kind]
 	-- Heads go with the half beat time in the parts that stamp.
 	local count = if kind == "Riff" or kind == "Finale" then beat else beat / 2
-	local home = place.At
-	if mine then
-		-- The one who plays the solo comes to the edge.
-		home += V(if who == "axel" then 1.6 else -1.6, 0, 1.0) * ease(math.min(now.In % (now.Section.Bars / 2), now.Section.Bars / 2 - now.In % (now.Section.Bars / 2)) * 1.4)
-	end
-	local stance = stand(seed, home, place.Turn, if kind == "Break" then 0.2 else 0.9, 0.27, song, clock)
+	local stance = stand(who, place.Turn, 0.27, song, clock)
 	body.Place = stance.Root
 	local dip = nod(count) * amount
 	local lean = if mine then -0.18 else 0
@@ -145,7 +128,7 @@ function Moves.Guitarist(player: Player, song: Song, now: Now)
 		local step = math.floor(beat * 2)
 		fret = mix(0.42, 0.72, chance(seed, step // 4, 4)) + 0.05 * (chance(seed, step, 5) - 0.5)
 	else
-		fret = mix(0.55, 0.88, chance(seed, math.floor(now.Bar / 1), 6))
+		fret = mix(0.50, 0.80, chance(seed, now.Bar, 6))
 	end
 	body:Curl("l", 0.62 + 0.22 * math.sin(beat * math.pi * 2 + seed) * (if mine then 1 else 0.3))
 	body:Curl("r", 1.05, 0.95)
@@ -208,12 +191,11 @@ local LEAD = { Lead = true, All = true }
 
 function Moves.Singer(body: Body, microphone: Kit.Thing, song: Song, now: Now)
 	local clock, beat, kind = now.Clock, now.Beat, now.Section.Kind
-	local place = Places.Band.singer
 	local line, sound = Sheet.Sings(song, clock, LEAD)
 	-- Without a sheet of words the loudness of the voice moves the mouth.
 	local voiced = #song.Lines == 0 and now.Voice > 0.35 and (kind == "Verse" or kind == "Chorus" or kind == "Finale" or kind == "Build")
 	local sings = line ~= nil or voiced
-	local stance = stand(1, place.At, 0, if kind == "Verse" or kind == "Break" then 1.6 elseif kind == "Intro" then 0 else 3.0, 0.24, song, clock)
+	local stance = stand("singer", 0, 0.24, song, clock)
 	body.Place = stance.Root
 	local amount = if sings then 0.10 else WILD[kind] * 0.55
 	local count = if kind == "Riff" or kind == "Finale" then beat else beat / 2
@@ -435,8 +417,8 @@ function Moves.Monk(body: Body, index: number, home: CFrame, song: Song, now: No
 	body:Turn("spine_01", CFrame.Angles(0, 0, sway))
 	body:Turn("spine_03", CFrame.Angles(if sings then -0.05 else 0.05, 0, sway * 0.5))
 	body:Turn("head", CFrame.Angles(if sings then -0.10 else 0.26, 0.04 * drift(clock, 0.4, index), 0))
-	body:Curl("l", 0.25)
-	body:Curl("r", 0.25)
+	body:Curl("l", mix(0.65, 0.2, lifted))
+	body:Curl("r", mix(0.65, 0.2, lifted))
 	body:Solve()
 	for _, side in { "l", "r" } do
 		local sign = if side == "l" then 1 else -1
