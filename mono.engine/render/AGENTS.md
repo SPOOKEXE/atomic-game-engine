@@ -407,6 +407,9 @@ find what breaks them. What is there to use:
   changes a picture in them has to change that number: `SunCasters::Content` for parts,
   `FoliageDevice::Content` for plants, `TerrainDevice::Content` for the ground. A new kind of
   caster adds its own, or answers zero, which draws the map every time.
+- Points of an `InstanceGroup` that moves (`InstanceGroupField::Moves`) are not in a wide map where
+  they are under `SunCasters::MOVER_TEXELS`. `SunCasters` then owes the view a frame, so that they
+  come in when they rest though nothing else in the scene changes.
 - The outer map is there only for woods that cast past the middle one in a land whose far map
   has no texel for a tree (`SUN_OUTER_GAIN`). Then the far map holds no plants. Its eye is
   `SunPlantStand`, and whatever follows the eye in it has to step by that.
