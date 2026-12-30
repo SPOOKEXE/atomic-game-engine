@@ -59,7 +59,7 @@ local Longhorn: Kinds.Species = {
 				return c(0.46, 0.38, 0.25):Lerp(c(0.05, 0.04, 0.032), soft(0.40, 0.56, math.abs(p.X)))
 			end
 			local base = if variant == 1 then c(0.042, 0.028, 0.02) elseif variant == 2 then c(0.27, 0.098, 0.028) else c(0.36, 0.19, 0.075)
-			local light = if variant == 1 then c(0.12, 0.066, 0.036) elseif variant == 2 then c(0.45, 0.21, 0.07) else c(0.55, 0.36, 0.18)
+			local light = if variant == 1 then c(0.12, 0.066, 0.036) elseif variant == 2 then c(0.41, 0.165, 0.052) else c(0.55, 0.36, 0.18)
 			-- Bleached on the back by the sun, and in streaks.
 			local colour = base:Lerp(light, uneven(p, 0.24) * 0.5 + soft(0.2, 1, out.Y) * 0.3)
 			if part == "Root" then
@@ -77,8 +77,8 @@ local Longhorn: Kinds.Species = {
 			-- The skin shows between the locks as shadow. Bare nose with a pale ring behind it.
 			colour = times(colour, 0.78 + 0.22 * soft(-0.9, 0.2, out.Y))
 			if p.Z < -1.2 then
-				colour = colour:Lerp(light, soft(-1.30, -1.38, p.Z) * 0.6)
-				colour = colour:Lerp(if variant == 1 then c(0.02, 0.018, 0.018) else c(0.17, 0.095, 0.08), soft(-1.405, -1.435, p.Z))
+				colour = colour:Lerp(light, soft(-1.27, -1.35, p.Z) * 0.6)
+				colour = colour:Lerp(if variant == 1 then c(0.02, 0.018, 0.018) else c(0.17, 0.095, 0.08), soft(-1.375, -1.405, p.Z))
 			end
 			return colour
 		end,
@@ -88,10 +88,10 @@ local Longhorn: Kinds.Species = {
 		local crest = if variant == 1 then 0.06 else 0
 		local belly = if variant == 3 then 0.84 elseif variant == 1 then 1.03 else 1
 		local rows = {
-			{ -1.455, 0.895, 0.060, 0.045, 0.045 },
-			{ -1.415, 0.905, 0.098, 0.078, 0.080 },
-			{ -1.270, 0.985, 0.090, 0.090, 0.100 },
-			{ -1.100, 1.090, 0.122, 0.112, 0.150 },
+			{ -1.425, 0.895, 0.080, 0.068, 0.062 },
+			{ -1.390, 0.910, 0.106, 0.096, 0.094 },
+			{ -1.270, 0.980, 0.094, 0.104, 0.118 },
+			{ -1.100, 1.085, 0.124, 0.120, 0.165 },
 			{ -0.985, 1.140, 0.125, 0.115, 0.190 },
 			{ -0.840, 1.115, 0.148, 0.155 + crest * 0.7, 0.270 },
 			{ -0.680, 1.065, 0.200, 0.235 + crest, 0.365 },
@@ -109,7 +109,7 @@ local Longhorn: Kinds.Species = {
 			Knee = 3,
 			Ankle = 5,
 			Rows = {
-				{ 0.880, -0.540, 0.110, 0.190, 0.170, 0.180 },
+				{ 0.880, -0.540, 0.080, 0.160, 0.150, 0.165 },
 				{ 0.640, -0.580, 0.080, 0.098, 0.105, 0.180 },
 				{ 0.430, -0.620, 0.058, 0.062, 0.058, 0.168 },
 				{ 0.280, -0.610, 0.042, 0.043, 0.046, 0.162 },
@@ -123,7 +123,7 @@ local Longhorn: Kinds.Species = {
 			Knee = 4,
 			Ankle = 6,
 			Rows = {
-				{ 0.980, 0.590, 0.135, 0.260, 0.230, 0.160 },
+				{ 0.980, 0.590, 0.115, 0.240, 0.210, 0.150 },
 				{ 0.760, 0.570, 0.125, 0.185, 0.205, 0.185 },
 				{ 0.610, 0.640, 0.082, 0.105, 0.108, 0.185 },
 				{ 0.490, 0.725, 0.054, 0.062, 0.058, 0.176 },
@@ -156,16 +156,25 @@ local Longhorn: Kinds.Species = {
 			} })
 		end
 
-		-- The coat: flanks, the curtain under belly and throat, and the fringe over the face.
-		Fur.Cover(body, rows, { Many = { 330, 130, 26 }, From = -0.86, To = 0.88, Low = -0.55, High = 0.97, Long = 0.20, Wide = 0.085, Lift = 0.022, Back = 0.45, Seed = 5 })
-		Fur.Cover(body, rows, { Many = { 64, 32, 10 }, From = -0.82, To = 0.60, Low = -0.93, High = -0.55, Long = 0.15, Wide = 0.10, Lift = 0, Back = 0.12, Seed = 8, Both = true })
+		-- The coat: neck, flanks and the tops of the legs, which stand out of the trunk, the curtain under belly and throat,
+		-- and the fringe over the face.
+		local coat = table.clone(rows)
+		coat[7] = { -0.680, 1.065, 0.285, 0.250 + crest, 0.365 }
+		coat[8] = { -0.500, 1.015, 0.320, 0.330 + crest * 0.5, 0.415 * belly }
+		coat[11] = { 0.480, 0.990, 0.335, 0.330, 0.360 * belly }
+		coat[12] = { 0.730, 1.010, 0.305, 0.300, 0.290 }
+		Fur.Cover(body, coat, { Many = { 345, 130, 34 }, From = -0.98, To = 0.89, Low = -0.6, High = 0.97, Long = 0.20, Wide = 0.09, Lift = 0.022, Back = 0.45, Seed = 5 })
+		Fur.Cover(body, rows, { Many = { 60, 32, 10 }, From = -0.95, To = 0.60, Low = -0.93, High = -0.55, Long = 0.15, Wide = 0.10, Lift = 0, Back = 0.12, Seed = 8, Both = true })
 		if level < 3 then
 			local random = Random.new(3)
-			for index = 1, if level == 1 then 26 else 10 do
-				local x = random:NextNumber(-0.095, 0.095)
-				local root = Vector3.new(x, 1.262 - math.abs(x) * 0.4, -1.0 - random:NextNumber(0, 0.05))
-				local tip = Vector3.new(x * 1.45, random:NextNumber(1.085, 1.16), random:NextNumber(-1.26, -1.17))
-				Fur.Lock(body, root, tip, Vector3.new(x * 4, 0.75, -0.6).Unit, 0.05, false)
+			for index = 1, if level == 1 then 30 else 12 do
+				-- Combed forwards and to both sides, a finger over the brow.
+				local x = random:NextNumber(-0.1, 0.1)
+				local z = random:NextNumber(-1.30, -1.17)
+				local face = 1.205 - (-1.10 - z) * 0.72
+				local root = Vector3.new(x, 1.285 - math.abs(x) * 0.35, -1.0 - random:NextNumber(0, 0.07))
+				local tip = Vector3.new(x * 1.35, face + 0.085 - math.abs(x) * 0.5, z)
+				Fur.Lock(body, root, tip, Vector3.new(x * 4, 0.75, -0.6).Unit, 0.055, false)
 			end
 		end
 	end,
@@ -205,7 +214,7 @@ local Roe: Kinds.Species = {
 		PatternColour = c(0.62, 0.54, 0.42),
 		Marks = function(p: Vector3, out: Vector3, part: string, variant: number): number
 			-- Only a fawn has spots, on back and flanks.
-			return if variant == 3 and part == "Body" then soft(-0.30, -0.16, p.Z) * soft(-0.25, 0.1, out.Y) * 0.85 else 0
+			return if variant == 3 and (part == "Body" or part == "Root" or part == "Lock") then soft(-0.30, -0.16, p.Z) * soft(-0.25, 0.1, out.Y) * 0.85 else 0
 		end,
 		Paint = function(p: Vector3, out: Vector3, part: string, variant: number): Color3
 			if part == "Eye" then
@@ -216,6 +225,9 @@ local Roe: Kinds.Species = {
 			local red = if variant == 3 then c(0.23, 0.105, 0.042) else c(0.31, 0.128, 0.042)
 			local dull, pale = c(0.15, 0.085, 0.045), c(0.56, 0.47, 0.35)
 			local colour = red:Lerp(dull, uneven(p, 0.11) * 0.45)
+			if part == "Root" or part == "Lock" then
+				colour = times(colour, if part == "Root" then 0.8 else 0.92 + 0.3 * uneven(p * 7, 0.2))
+			end
 			if part == "Leg" then
 				colour = colour:Lerp(pale, soft(0, -0.8, out.X * math.sign(p.X)) * 0.5)
 				colour = colour:Lerp(dull, soft(0.4, 0.15, p.Y) * soft(0.3, -0.7, out.Z) * 0.7)
@@ -239,24 +251,25 @@ local Roe: Kinds.Species = {
 			return colour
 		end,
 	},
-	Build = function(body: any, _level: number, variant: number)
+	Build = function(body: any, level: number, variant: number)
+		local rows = {
+			{ -0.712, 0.884, 0.013, 0.013, 0.013 },
+			{ -0.690, 0.892, 0.024, 0.022, 0.024 },
+			{ -0.625, 0.922, 0.029, 0.030, 0.036 },
+			{ -0.550, 0.955, 0.043, 0.040, 0.054 },
+			{ -0.490, 0.962, 0.041, 0.042, 0.058 },
+			{ -0.440, 0.890, 0.038, 0.046, 0.054 },
+			{ -0.390, 0.790, 0.044, 0.056, 0.064 },
+			{ -0.310, 0.680, 0.064, 0.078, 0.108 },
+			{ -0.190, 0.590, 0.092, 0.106, 0.138 },
+			{ 0.000, 0.580, 0.104, 0.106, 0.130 },
+			{ 0.170, 0.602, 0.097, 0.110, 0.108 },
+			{ 0.300, 0.615, 0.086, 0.107, 0.105 },
+			{ 0.390, 0.600, 0.056, 0.080, 0.085 },
+			{ 0.424, 0.590, 0.018, 0.034, 0.040 },
+		}
 		body.Spine({
-			Rows = {
-				{ -0.712, 0.884, 0.013, 0.013, 0.013 },
-				{ -0.690, 0.892, 0.024, 0.022, 0.024 },
-				{ -0.625, 0.922, 0.029, 0.030, 0.036 },
-				{ -0.550, 0.955, 0.043, 0.040, 0.054 },
-				{ -0.490, 0.962, 0.041, 0.042, 0.058 },
-				{ -0.440, 0.890, 0.038, 0.046, 0.054 },
-				{ -0.390, 0.790, 0.044, 0.056, 0.064 },
-				{ -0.310, 0.680, 0.064, 0.078, 0.108 },
-				{ -0.190, 0.590, 0.088, 0.106, 0.138 },
-				{ 0.000, 0.580, 0.104, 0.106, 0.130 },
-				{ 0.170, 0.602, 0.097, 0.110, 0.108 },
-				{ 0.300, 0.615, 0.086, 0.107, 0.105 },
-				{ 0.390, 0.600, 0.056, 0.080, 0.085 },
-				{ 0.424, 0.590, 0.018, 0.034, 0.040 },
-			},
+			Rows = rows,
 			Head = 5,
 			Neck = 9,
 			Pivot = { 0.565, -0.205 },
@@ -266,7 +279,7 @@ local Roe: Kinds.Species = {
 			Knee = 4,
 			Ankle = 6,
 			Rows = {
-				{ 0.560, -0.205, 0.036, 0.064, 0.064, 0.056 },
+				{ 0.560, -0.205, 0.024, 0.056, 0.056, 0.050 },
 				{ 0.440, -0.222, 0.026, 0.036, 0.038, 0.055 },
 				{ 0.340, -0.240, 0.0165, 0.020, 0.021, 0.052 },
 				{ 0.265, -0.248, 0.0150, 0.018, 0.016, 0.050 },
@@ -281,7 +294,7 @@ local Roe: Kinds.Species = {
 			Knee = 5,
 			Ankle = 7,
 			Rows = {
-				{ 0.605, 0.270, 0.046, 0.098, 0.088, 0.048 },
+				{ 0.605, 0.270, 0.034, 0.088, 0.080, 0.046 },
 				{ 0.490, 0.255, 0.042, 0.072, 0.075, 0.057 },
 				{ 0.395, 0.282, 0.028, 0.040, 0.040, 0.057 },
 				{ 0.330, 0.326, 0.0185, 0.024, 0.022, 0.055 },
@@ -294,6 +307,11 @@ local Roe: Kinds.Species = {
 		})
 		body.Ears({ Foot = Vector3.new(0.034, 0.985, -0.485), Tip = Vector3.new(0.118, 1.110, -0.460), Wide = 0.034 })
 		body.Eyes({ At = Vector3.new(0.037, 0.966, -0.568), Radius = 0.0125 })
+		if level == 3 then
+			body.Horn({ Pair = true, Sides = 3, Skin = 0, Part = "Ear", Rows = { { 0.034, 0.985, -0.485, 0.026 }, { 0.118, 1.110, -0.460, 0.006 } } })
+		end
+		-- Short hair, laid back over the places where the legs come out of the trunk.
+		Fur.Cover(body, rows, { Many = { 400, 0, 0 }, From = -0.23, To = 0.38, Low = -0.62, High = 0.9, Long = 0.065, Wide = 0.030, Lift = 0.001, Back = 1.1, Seed = 21 })
 		if variant == 1 then
 			body.Horn({ Pair = true, Sides = 6, Rows = {
 				{ 0.022, 0.990, -0.510, 0.0135 },
@@ -301,8 +319,10 @@ local Roe: Kinds.Species = {
 				{ 0.052, 1.140, -0.500, 0.0085 },
 				{ 0.046, 1.215, -0.475, 0.0025 },
 			} })
-			body.Horn({ Pair = true, Sides = 4, Rows = { { 0.044, 1.100, -0.504, 0.008 }, { 0.050, 1.155, -0.560, 0.002 } } })
-			body.Horn({ Pair = true, Sides = 4, Rows = { { 0.051, 1.140, -0.498, 0.007 }, { 0.060, 1.190, -0.440, 0.002 } } })
+			if level < 3 then
+				body.Horn({ Pair = true, Sides = 4, Rows = { { 0.044, 1.100, -0.504, 0.008 }, { 0.050, 1.155, -0.560, 0.002 } } })
+				body.Horn({ Pair = true, Sides = 4, Rows = { { 0.051, 1.140, -0.498, 0.007 }, { 0.060, 1.190, -0.440, 0.002 } } })
+			end
 		end
 	end,
 }
@@ -348,6 +368,10 @@ local Hare: Kinds.Species = {
 			end
 			-- Salt and pepper on the back, rusty on neck and legs, white below.
 			local colour = warm:Lerp(grey, uneven(p, 0.035) * 0.75 * soft(-0.2, 0.7, out.Y))
+			if part == "Root" or part == "Lock" then
+				-- Black at the foot of the hair, and pale at some of the tips.
+				colour = if part == "Root" then times(colour, 0.7) else colour:Lerp(pale, soft(0.45, 0.9, uneven(p * 9, 0.2)) * 0.35)
+			end
 			if part == "Leg" then
 				return warm:Lerp(grey, uneven(p, 0.04) * 0.4):Lerp(pale, soft(0, -0.8, out.X * math.sign(p.X)) * 0.6)
 			end
@@ -355,16 +379,16 @@ local Hare: Kinds.Species = {
 			if p.Z < -0.2 then
 				-- A pale ring round the eye, and the cheek.
 				local eye = (Vector3.new(math.abs(p.X), p.Y, p.Z) - Vector3.new(0.035, 0.343, -0.262)).Magnitude
-				colour = colour:Lerp(pale, soft(0.026, 0.015, eye) * 0.6)
-				colour = colour:Lerp(c(0.10, 0.06, 0.045), soft(-0.326, -0.333, p.Z))
+				colour = colour:Lerp(pale, soft(0.024, 0.014, eye) * 0.3)
+				colour = colour:Lerp(c(0.10, 0.06, 0.045), soft(-0.319, -0.325, p.Z))
 			end
 			return colour
 		end,
 	},
-	Build = function(body: any)
-		body.Spine({ Head = 5, Neck = 7, Pivot = { 0.235, -0.085 }, Rows = {
-			{ -0.336, 0.302, 0.010, 0.012, 0.012 },
-			{ -0.322, 0.306, 0.023, 0.022, 0.024 },
+	Build = function(body: any, level: number)
+		local rows = {
+			{ -0.327, 0.304, 0.012, 0.014, 0.014 },
+			{ -0.315, 0.308, 0.025, 0.025, 0.028 },
 			{ -0.282, 0.324, 0.033, 0.034, 0.036 },
 			{ -0.235, 0.334, 0.037, 0.038, 0.042 },
 			{ -0.192, 0.320, 0.034, 0.036, 0.044 },
@@ -375,16 +399,17 @@ local Hare: Kinds.Species = {
 			{ 0.200, 0.212, 0.070, 0.084, 0.084 },
 			{ 0.250, 0.178, 0.044, 0.052, 0.050 },
 			{ 0.272, 0.165, 0.012, 0.016, 0.016 },
-		} })
+		}
+		body.Spine({ Head = 5, Neck = 7, Pivot = { 0.235, -0.085 }, Rows = rows })
 		body.Legs({ Front = true, Knee = 3, Ankle = 4, Rows = {
-			{ 0.225, -0.095, 0.026, 0.040, 0.040, 0.038 },
+			{ 0.225, -0.095, 0.017, 0.034, 0.034, 0.034 },
 			{ 0.160, -0.090, 0.018, 0.023, 0.023, 0.042 },
 			{ 0.105, -0.080, 0.0135, 0.015, 0.015, 0.041 },
 			{ 0.025, -0.100, 0.0115, 0.012, 0.012, 0.038 },
 			{ 0.000, -0.135, 0.0145, 0.013, 0.007, 0.038 },
 		} })
 		body.Legs({ Front = false, Knee = 3, Ankle = 5, Rows = {
-			{ 0.215, 0.140, 0.040, 0.086, 0.080, 0.048 },
+			{ 0.215, 0.140, 0.031, 0.076, 0.070, 0.046 },
 			{ 0.160, 0.100, 0.036, 0.062, 0.064, 0.060 },
 			{ 0.110, 0.080, 0.023, 0.032, 0.034, 0.064 },
 			{ 0.068, 0.140, 0.0155, 0.019, 0.019, 0.062 },
@@ -399,6 +424,14 @@ local Hare: Kinds.Species = {
 		} })
 		body.Ears({ Foot = Vector3.new(0.017, 0.355, -0.212), Tip = Vector3.new(0.042, 0.508, -0.170), Wide = 0.023 })
 		body.Eyes({ At = Vector3.new(0.032, 0.342, -0.262), Radius = 0.0095 })
+		if level == 3 then
+			body.Horn({ Pair = true, Sides = 3, Skin = 0, Part = "Ear", Rows = { { 0.017, 0.350, -0.212, 0.018 }, { 0.036, 0.450, -0.186, 0.016 }, { 0.042, 0.508, -0.170, 0.004 } } })
+		end
+		local coat = table.clone(rows)
+		coat[7] = { -0.085, 0.250, 0.064, 0.060, 0.070 }
+		coat[9] = { 0.120, 0.242, 0.090, 0.095, 0.090 }
+		coat[10] = { 0.200, 0.212, 0.080, 0.085, 0.084 }
+		Fur.Cover(body, coat, { Many = { 520, 90, 0 }, From = -0.20, To = 0.26, Low = -0.8, High = 0.98, Long = 0.042, Wide = 0.017, Lift = 0.005, Back = 1.0, Seed = 34 })
 	end,
 }
 
@@ -425,7 +458,7 @@ local Swallow: Kinds.Species = {
 		Roughness = 0.45,
 		Shag = 0,
 		Paint = function(p: Vector3, out: Vector3, part: string): Color3
-			local blue, cream = c(0.014, 0.022, 0.060), c(0.60, 0.50, 0.38)
+			local blue, cream = c(0.013, 0.018, 0.042), c(0.60, 0.50, 0.38)
 			if part == "Eye" or part == "Horn" or part == "Leg" then
 				return c(0.012, 0.011, 0.012)
 			elseif part == "Wing" then
@@ -438,13 +471,15 @@ local Swallow: Kinds.Species = {
 			-- Throat and brow are red, with a dark band under them.
 			local throat = soft(0.2, -0.2, out.Y) * soft(-0.036, -0.044, p.Z)
 			colour = colour:Lerp(blue, soft(-0.024, -0.030, p.Z) * soft(-0.046, -0.038, p.Z))
-			return colour:Lerp(c(0.24, 0.045, 0.018), math.max(throat, soft(-0.062, -0.068, p.Z)))
+			colour = colour:Lerp(c(0.20, 0.042, 0.018), math.max(throat, soft(-0.058, -0.063, p.Z)))
+			return colour:Lerp(c(0.012, 0.011, 0.012), soft(-0.0675, -0.0695, p.Z))
 		end,
 	},
 	Build = function(body: any)
-		body.Spine({ Head = 4, Neck = 5, Rows = {
+		body.Spine({ Head = 5, Neck = 6, Rows = {
 			{ -0.078, 0.0600, 0.0020, 0.0020, 0.0020 },
-			{ -0.070, 0.0610, 0.0070, 0.0060, 0.0060 },
+			{ -0.070, 0.0610, 0.0055, 0.0040, 0.0045 },
+			{ -0.065, 0.0620, 0.0100, 0.0090, 0.0085 },
 			{ -0.056, 0.0630, 0.0135, 0.0130, 0.0125 },
 			{ -0.038, 0.0615, 0.0140, 0.0140, 0.0145 },
 			{ -0.014, 0.0570, 0.0175, 0.0150, 0.0175 },
@@ -536,7 +571,7 @@ local Butterflies: Kinds.Species = {
 	},
 	Build = function(body: any)
 		asked = 0
-		body.Motes({ Count = 14, Size = 0.036, Room = Vector3.new(1.7, 0.3, 1.7), Fly = 0.35 })
+		body.Motes({ Count = 14, Size = 0.045, Room = Vector3.new(1.7, 0.3, 1.7), Fly = 0.35 })
 	end,
 }
 
