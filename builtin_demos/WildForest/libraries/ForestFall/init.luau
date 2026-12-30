@@ -78,7 +78,7 @@ local STONES: { { any } } = {
 	{ "block_2", -3.3, -0.1, -9.2, 215, 0.95, 5 }, { "block_4", 3.3, 0, -8.7, 60, 1.5, 0 }, { "block_3", 10.2, -0.35, -3.4, 140, 1.15, -7 },
 	-- On the ledges, beside the water and never in its way: it has to be seen to go over the lip.
 	{ "block_3", 10.75, 5.05, -6.5, 30, 0.62, 4 }, { "block_4", 7.61, 5.15, -8.8, 120, 1.15, 0 }, { "block_1", 6.45, 2.35, -8.35, 15, 0.95, 5 }, { "block_4", 8.95, 2.35, -5.27, 200, 1.3, 0 }, { "block_1", 9.7, 2.4, -5.25, 250, 0.7, 0 },
-	{ "block_1", -7.8, 3.4, -7.05, 60, 0.95, 6 }, { "block_4", -4.65, 3.4, -9, 210, 1.3, 0 },
+	{ "block_1", -7.8, 3.4, -7.05, 60, 0.95, 6 }, { "block_4", -4.95, 3.35, -9.55, 210, 1.3, 0 },
 	-- On the edge, between one lip and the next, sunk in its ground.
 	{ "block_3", -12.3, 6.4, -8.2, 20, 0.95, 6 }, { "block_2", -9.6, 7.45, -10.3, 75, 1.15, -8 }, { "block_3", -5.6, 7.6, -12.8, 150, 0.9, 5 },
 	{ "block_1", -7, 7.7, -13.6, 60, 1.2, 0 }, { "block_3", 7.1, 7.55, -12.6, 200, 0.85, -6 }, { "block_3", 9.2, 7.4, -11.7, 150, 0.8, 7 },
@@ -128,12 +128,15 @@ local GREEN = table.concat({
 	"biome=Moss;noise=Everywhere",
 	"biome=Clover;in=Moss;size=1.3;detail=3;cover=0.55;edge=0.4",
 	"biome=Stars;in=Moss;size=0.8;detail=3;cover=0.4;edge=0.5;seed=7",
-	"piece=Clover;in=Clover;shape=Ring;spacing=0.085;width=1;height=0.62;count=3;rows=1;leaf=1.05;point=0;cup=0.15;spots=0.7;uneven=0.45;root=0.02,0.045,0.014;tip=0.058,0.115,0.032",
-	"piece=Low clover;in=Clover;shape=Ring;spacing=0.055;width=1;height=0.42;count=3;rows=1;leaf=1.05;point=0;cup=0.1;spots=0.6;root=0.015,0.035,0.011;tip=0.043,0.09,0.026",
+	"piece=Clover;in=Clover;shape=Ring;spacing=0.085;width=1;height=0.62;count=3;rows=1;leaf=1.05;point=0;cup=0.03;spots=0.7;uneven=0.45;root=0.02,0.045,0.014;tip=0.058,0.115,0.032",
+	"piece=Low clover;in=Clover;shape=Ring;spacing=0.055;width=1;height=0.42;count=3;rows=1;leaf=1.05;point=0;cup=0.02;spots=0.6;root=0.015,0.035,0.011;tip=0.043,0.09,0.026",
 	"piece=Clover heads;in=Clover;shape=Bloom;spacing=0.2;density=0.28;width=0.38;height=1;count=14;rows=4;leaf=0.4;point=0.6;cup=0.6;stem=0.12;head=0.3;root=0.4,0.26,0.28;tip=0.78,0.74,0.7",
 	"piece=Rosette;in=Stars;shape=Ring;spacing=0.12;density=0.7;width=1;height=0.45;count=8;rows=2;leaf=0.42;point=0.5;cup=0.2;root=0.028,0.055,0.02;tip=0.08,0.14,0.045",
 	"piece=Starflower;in=Stars;shape=Bloom;spacing=0.13;density=0.35;width=0.42;height=0.72;count=5;rows=1;leaf=0.62;point=0.3;cup=0.2;stem=0.1;head=0.3;root=0.8,0.78,0.6;tip=0.85,0.85,0.8;heart=0.75,0.5,0.05",
-	"piece=Grass;in=Moss;shape=Tuft;spacing=0.12;density=0.3;height=0.55;count=6;leaf=0.5;lean=0.25;root=0.03,0.06,0.015;tip=0.12,0.17,0.045",
+	-- The moss itself: once the engine has found the plants of a coat it draws no fur between them.
+	"piece=Cushion;in=Moss;shape=Tuft;spacing=0.05;density=1;width=1;height=0.4;count=9;leaf=0.5;lean=0.5;uneven=0.6;vary=0.5;root=0.008,0.016,0.003;tip=0.09,0.15,0.026",
+	"piece=Long moss;in=Moss;shape=Tuft;spacing=0.085;density=0.6;width=1;height=0.55;count=10;leaf=0.4;lean=0.7;uneven=0.6;vary=0.6;root=0.010,0.018,0.004;tip=0.135,0.19,0.037",
+	"piece=Grass;in=Moss;shape=Tuft;spacing=0.12;density=0.14;height=0.5;count=5;leaf=0.35;lean=0.12;root=0.03,0.06,0.015;tip=0.12,0.17,0.045",
 }, "|")
 
 -- What is painted for the plants of the banks and for those of the rock.

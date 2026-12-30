@@ -1,8 +1,8 @@
 --!strict
 -- What the rock of the waterfall wears: a picture of broken ledges, dark and shining where water runs or splashes, with
--- moss on what looks up. The moss is fur, in thin layers with fins at its outline, and the stack in `scatter` stands in
--- it: clover, rosettes, small blossoms, grass. The meshes carry how wet a place is in their UVs, as U + 16 * 0 to 15
--- (`source/fall/make.py`).
+-- moss on what looks up. Its tufts, clover, rosettes, small blossoms and grass are the stack in `scatter`. Until the
+-- engine has found where they stand the moss is fur in thin layers. The meshes carry how wet a place is in their UVs, as
+-- U + 16 * 0 to 15 (`source/fall/make.py`).
 return [==[
 #include "engine/shell"
 #include "engine/scatter"
@@ -34,7 +34,7 @@ float Mossed(float damp, float broad, float mid, float height, float up) {
 }
 
 vec3 MossColour(vec3 at, float height) {
-	float tuft = LookNoise(at * 46.0) * 0.6 + LookNoise(at * 17.0) * 0.4;
+	float tuft = LookNoise(at * 46.0) * 0.4 + LookNoise(at * 17.0) * 0.3 + LookNoise(at * 170.0) * 0.3;
 	vec3 leaf = mix(vec3(0.014, 0.025, 0.006), vec3(0.052, 0.088, 0.018), smoothstep(0.2, 0.8, tuft) * (0.5 + 0.5 * height));
 	return mix(leaf, leaf * vec3(1.35, 1.12, 0.8), smoothstep(0.55, 0.85, LookNoise(at * 1.7 + 3.0)));
 }
@@ -146,7 +146,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 
 	float green = Mossed(damp, broad, mid, height, i.Normal.y * 0.7 + normal.y * 0.3);
 	if (green > 0.0) {
-		albedo = mix(albedo, MossColour(at, height), green * 0.95);
+		// Near by it is the dark ground between the tufts, which stand as plants of their own. Further off, where they are
+		// too small to be drawn, it is their colour.
+		float tufts = 1.0 - smoothstep(0.003, 0.009, k.Pixel);
+		albedo = mix(albedo, MossColour(at, height) * mix(1.0, 0.5, tufts * smoothstep(0.45, 0.8, green)), green * 0.95);
 		normal = normalize(mix(normal, normalize(i.Normal + (LookHash3(floor(at * 90.0)) - 0.5) * 0.6), green * 0.6));
 		rough = mix(rough, 0.92, green);
 	}
