@@ -20,6 +20,7 @@ local Players = game:GetService("Players")
 
 local NEAREST, FARTHEST = 7, 16 -- metres from her to a target
 local DIP = 0.35 -- seconds of black round a film
+local WARM = 1.3 -- seconds that the looks are shown behind the black
 local WHITE = Color3.new(1, 1, 1)
 local NAMES = { "CometLance", "Tidecall", "EmberKiln", "Glasswood", "StormLoom", "Lodestone", "HollowStar", "AuroraVeil", "MothChoir", "Daybreak" }
 
@@ -40,6 +41,7 @@ export type Show = typeof(setmetatable(
 		_options: Options,
 		_playing: Playing?,
 		_idle: number,
+		_held: number, -- seconds that the picture stays black before the wait begins
 		_clock: number,
 		_aim: Vector3,
 		_ring: BasePart,
@@ -129,6 +131,7 @@ function Show.new(options: Options): Show
 		_options = options,
 		_playing = nil :: Playing?,
 		_idle = 0,
+		_held = WARM,
 		_clock = 0,
 		_aim = Vector3.new(0, 0, 11),
 		_ring = ring,
@@ -161,7 +164,7 @@ function Show._Warm(self: Show)
 			Shapes.Part("Ball", Vector3.one * 0.3, CFrame.new(-3 + index * 0.22, 3.2, 3), name, folder, true)
 		end
 	end
-	task.delay(1.2, function()
+	task.delay(WARM, function()
 		folder:Destroy()
 	end)
 end
@@ -260,7 +263,7 @@ function Show._Clear(self: Show)
 		self._playing = nil
 	end
 	self.Mage.Pose = Pose.Rest
-	self.Mage.Glow = 1
+	self.Mage.Glow, self.Mage.Warmth = 1, 0
 	self.Mage.StaffFrame = nil
 	self.Mage.Gaze = nil
 	self.Mage:Settle()
@@ -274,7 +277,7 @@ function Show._Clear(self: Show)
 	self.Set.Dial:SetMaterialParameter("heart", Vector3.zero)
 	self._focus.Enabled = false
 	self._flashing = 0
-	self._idle = 0
+	self._idle, self._held = 0, 0
 end
 
 function Show.Stop(self: Show)
@@ -388,11 +391,11 @@ function Show._Wait(self: Show, seconds: number)
 		local eye = Vector3.new(math.sin(math.pi + turn) * 6.4, 2.35 + 0.25 * math.sin(now * 0.17), math.cos(math.pi + turn) * 6.4)
 		self:_See(CFrame.lookAt(eye, Vector3.new(0, 1.75, 4.5)), 50, now == seconds)
 	end
-	self:_Lamp(LIGHT[1] :: Vector3, LIGHT[2] :: Color3, 2.6, 5)
+	self:_Lamp(LIGHT[1] :: Vector3, LIGHT[2] :: Color3, 1.6, 1.8)
 	self._ring.CFrame = CFrame.new(aim + Vector3.new(0, 0.02, 0))
 	self._ring.Transparency = 0.02
 	self._ringLook:SetMaterialParameter("draw", math.min(now * 1.4, 1))
-	self._black = math.max(1 - now / DIP, 0)
+	self._black = math.clamp(1 - (now - self._held) / DIP, 0, 1)
 end
 
 function Show.Step(self: Show, seconds: number)

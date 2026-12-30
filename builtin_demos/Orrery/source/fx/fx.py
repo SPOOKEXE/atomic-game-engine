@@ -78,18 +78,25 @@ def flame(k, n):
 def moth(k, n):
     """Four beats of a moth's wings, seen from above, its head up."""
     x, y = grid(n)
-    fold = (1.0, 0.72, 0.34, 0.68)[k]
-    u = np.abs(x) / fold
-    fore = np.hypot((u - 0.42) * 1.0 + (y - 0.25) * -0.45, (y - 0.25) * 1.5 + (u - 0.42) * 0.55)
-    hind = np.hypot((u - 0.30) * 1.25, (y + 0.32) * 1.25)
-    a = np.maximum(step(0.46, 0.40, fore), step(0.34, 0.29, hind))
-    veins = 0.5 + 0.5 * np.cos(np.arctan2(y - 0.05, u + 0.02) * 26)
-    spot = step(0.10, 0.06, np.hypot(u - 0.48, y - 0.30)) + step(0.08, 0.05, np.hypot(u - 0.32, y + 0.36))
-    edge = np.minimum(step(0.33, 0.44, fore) + step(0.22, 0.31, hind), 1)
-    body = step(0.055, 0.035, np.hypot(x, np.maximum(np.abs(y - 0.02) - 0.30, 0)))
-    feelers = step(0.016, 0.006, np.abs(np.abs(x) - 0.05 - (y - 0.32) * 0.35 - (y - 0.32) ** 2)) * (y > 0.32) * (y < 0.66)
-    light = 0.50 + 0.18 * veins + 0.35 * edge + 0.5 * spot
-    return np.maximum(np.maximum(a * (0.75 + 0.25 * edge), body), feelers), np.maximum(light, body)
+    u = np.abs(x) / (1.0, 0.74, 0.40, 0.70)[k]
+
+    def petal(turn, tall, wide):
+        a, b = u * np.cos(turn) + y * np.sin(turn), -u * np.sin(turn) + y * np.cos(turn)
+        along = np.clip(a / tall, 0, 1)
+        broad = wide * along**0.6 * np.sqrt(np.clip(1 - along**6, 0, 1))
+        return np.minimum(broad - np.abs(b), a)
+
+    fore, hind = petal(0.62, 0.96, 0.27), petal(-0.70, 0.74, 0.25)
+    inside = np.maximum(fore, hind)
+    a = step(-0.012, 0.012, inside)
+    turn, r = np.arctan2(y, u + 1e-3), np.hypot(u, y)
+    veins = step(0.80, 1.0, np.cos(turn * 26)) * step(0.12, 0.35, r)
+    hem = step(0.085, 0.01, inside)
+    spot = step(0.10, 0.06, np.hypot(u - 0.52, y - 0.36)) + step(0.08, 0.05, np.hypot(u - 0.38, y + 0.34))
+    body = step(0.050, 0.030, np.hypot(x, np.maximum(np.abs(y + 0.02) - 0.26, 0)))
+    feelers = step(0.018, 0.006, np.abs(np.abs(x) - 0.03 - (y - 0.24) * 0.45)) * (y > 0.24) * (y < 0.60)
+    light = 0.26 + 0.30 * veins + 0.60 * hem + 0.6 * spot + 0.5 * step(0.30, 0.05, r)
+    return np.maximum(np.maximum(a * (0.55 + 0.45 * hem), body), feelers * 0.8), np.clip(np.maximum(light, body), 0, 1)
 
 
 IMAGES.mkdir(parents=True, exist_ok=True)

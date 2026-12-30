@@ -40,8 +40,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 vec3 Light(SurfaceOutput s, LightSample l) {
 	vec3 view = normalize(lighting.Eye.xyz - inWorldPosition);
 	float bare = dot(s.Normal, l.Direction);
-	vec3 soft = clamp((bare + vec3(0.42, 0.16, 0.10)) / (1.0 + vec3(0.42, 0.16, 0.10)), 0.0, 1.0);
-	vec3 shadow = mix(vec3(l.Shadow), sqrt(vec3(l.Shadow)), vec3(1.0, 0.25, 0.1));
+	vec3 soft = clamp((bare + vec3(0.34, 0.20, 0.16)) / (1.0 + vec3(0.34, 0.20, 0.16)), 0.0, 1.0);
+	vec3 shadow = mix(vec3(l.Shadow), sqrt(vec3(l.Shadow)), vec3(0.65, 0.35, 0.25));
 	float shine = BrdfGgx(s.Normal, view, l.Direction, s.Roughness) * 0.035 + BrdfGgx(s.Normal, view, l.Direction, 0.3) * 0.012;
 	return (s.Albedo * soft * shadow + vec3(min(shine, 2.0)) * l.Shadow * step(0.0, bare)) * l.Colour;
 }
@@ -867,14 +867,31 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float cross_ = Stroke(abs(fract(r * 5.0 / tall + 0.18 * cos(a * 6.0)) - 0.5) - 0.02, 0.03, pixel * 5.0) * 0.35;
 	vec2 eyeAt = front ? vec2(0.60, 0.34) : vec2(0.43, -0.29);
 	float d = length(p - eyeAt);
-	float eye = Stroke(d - 0.070, 0.009, pixel) + Stroke(d - 0.045, 0.006, pixel) + smoothstep(0.026 + pixel, 0.020, d);
+	float eye = Stroke(d - 0.066, 0.006, pixel) + 0.6 * Stroke(d - 0.046, 0.004, pixel) + smoothstep(0.024 + pixel, 0.004, d);
 	float dust = smoothstep(0.55, 0.95, LookNoise(vec3(p * 46.0, i.Time * 0.6))) * (0.4 + hem);
 	float sheen = LookFbm(vec3(p * 5.0, i.Time * 0.25));
 	vec3 body = mix(vec3(0.16, 0.46, 1.0), vec3(0.95, 0.36, 0.78), smoothstep(0.25, 0.95, r + (sheen - 0.5) * 0.7));
 	body = mix(body, vec3(1.0, 0.80, 0.42), eye * 0.7 + 0.35 * hem * sheen);
-	float light = 0.16 + 0.30 * sheen + vein * 0.75 + cross_ + hem * 0.9 + eye * 1.5 + dust * 1.3 + 0.8 * exp(-r * 7.0);
+	float light = 0.16 + 0.30 * sheen + vein * 0.75 + cross_ + hem * 0.9 + eye * 1.1 + dust * 1.3 + 0.8 * exp(-r * 7.0);
 	float cover = clamp(0.16 + 0.22 * sheen + vein * 0.5 + hem * 0.6 + eye + dust * 0.6, 0.0, 1.0) * smoothstep(-pixel, pixel, in_);
 	Shine(o, body * light * power * 1.4, cover * fade, i.Tint.a);
+}
+]]
+
+-- The air that shines round a sun: a ball `wide` times as wide as the sun in its middle.
+Shaders.Halo = MAGIC .. [[
+#pragma parameter vec3 colour = 1.0, 0.62, 0.26
+#pragma parameter float power = 1
+#pragma parameter float wide = 4
+
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	Look k = ReadLook(i, 1.0);
+	float facing = dot(normalize(k.N), k.V);
+	if (facing <= 0.0) discard;
+	float off = sqrt(max(1.0 - facing * facing, 0.0));
+	float past = max(off - 0.9 / wide, 0.0) / (1.0 - 0.9 / wide);
+	float air = (0.75 * exp(-past * 9.0) + 0.25 * exp(-past * 3.0)) * (1.0 - past) * (1.0 - past);
+	Shine(o, mix(colour, vec3(1.0, 0.92, 0.75), exp(-past * 12.0)) * power * (0.35 + air), air * mix(0.12, 1.0, smoothstep(0.78 / wide, 1.02 / wide, off)), i.Tint.a);
 }
 ]]
 

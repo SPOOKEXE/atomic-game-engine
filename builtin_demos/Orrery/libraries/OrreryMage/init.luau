@@ -39,6 +39,8 @@ local UNTWISTED = {
 	Right = Limbs.Twist(rests[slotOf.RightLowerArm], rests[slotOf.RightHand]),
 }
 
+local BLUE, GOLD = Color3.new(0.12, 0.42, 1), Color3.new(1, 0.55, 0.16) -- the light of the stone
+
 local Mage = {}
 Mage.__index = Mage
 
@@ -50,6 +52,7 @@ export type Mage = typeof(setmetatable(
 		Gaze: Vector3?, -- a place in the world she looks at
 		StaffFrame: CFrame?, -- where the staff is in the world while no hand holds it
 		Staff: CFrame, -- where it is, in the world
+		Warmth: number, -- the colour of that light: blue at 0, gold at 1
 		Glow: number, -- how strongly the stone and the silver thread shine; 1 at ease
 		_parts: { BasePart },
 		_worn: { { Slot: number, Bone: Bone } },
@@ -61,6 +64,7 @@ export type Mage = typeof(setmetatable(
 		_chains: Swing.Chains?,
 		_from: Vector3,
 		_clock: number,
+		_warm: number,
 		_look: Vector2,
 		_eyes: Vector2,
 		_nextBlink: number,
@@ -146,6 +150,7 @@ function Mage.new(parent: Instance): Mage
 		StaffFrame = nil :: CFrame?,
 		Staff = CFrame.identity,
 		Glow = 1,
+		Warmth = 0,
 		_parts = parts,
 		_worn = worn,
 		_staff = staff,
@@ -156,6 +161,7 @@ function Mage.new(parent: Instance): Mage
 		_chains = nil :: Swing.Chains?,
 		_from = Vector3.zero,
 		_clock = 0,
+		_warm = 0,
 		_look = Vector2.zero,
 		_eyes = Vector2.zero,
 		_nextBlink = 2.2,
@@ -347,6 +353,14 @@ function Mage.Step(self: Mage, seconds: number, wind: Vector3?)
 	end
 	local glow = self.Glow * (1 + 0.06 * Drift(clock, 2.3, 1))
 	self._stone.EmissiveStrength = 1.6 * glow
+	if self.Warmth ~= self._warm then
+		self._warm = self.Warmth
+		local colour = BLUE:Lerp(GOLD, self.Warmth)
+		self._stone.EmissiveTint = colour
+		self._stone.Color = colour
+		self._light.Color = Color3.new(0.30, 0.55, 1):Lerp(Color3.new(1, 0.72, 0.38), self.Warmth)
+		self._skirt:SetMaterialParameter("light", Vector3.new(0.35, 0.62, 1):Lerp(Vector3.new(1, 0.62, 0.26), self.Warmth))
+	end
 	self._light.Brightness = 1.1 * glow
 	self._skirt:SetMaterialParameter("power", 0.10 + 0.5 * math.max(glow - 1, 0))
 end

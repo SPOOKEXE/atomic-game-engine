@@ -12,7 +12,7 @@ local PEARL, SKY, ROSE, GOLD = Color3.new(0.92, 0.97, 1), Color3.new(0.40, 0.78,
 local WAKE, CALL, COLUMN, ONE, PASS = 0.9, 2.9, 4.8, 7.0, 10.2
 local LONG = 13.0
 
-type Moth = { Wings: { BasePart }, Size: number, Seed: number }
+type Moth = { Wings: { BasePart }, Body: BasePart, Feelers: { BasePart }, Size: number, Seed: number, Clear: number }
 
 local function Make(stage: Stage.Stage)
 	local folder, mage = stage.Folder, stage.Mage
@@ -20,30 +20,38 @@ local function Make(stage: Stage.Stage)
 	dial:SetMaterialParameter("light", v(0.45, 0.72, 1))
 
 	-- A moth is two wings that beat about its body. `Size` is one wing's length.
-	local function Hatch(size: number, seed: number): Moth
-		local wings: { BasePart } = {}
+	local function Hatch(size: number, seed: number, look: string): Moth
+		local wings: { BasePart }, feelers: { BasePart } = {}, {}
 		for index = 1, 2 do
-			local wing = Shapes.Part("Block", v(size, 0.002 * math.max(size, 1), size * 1.25), CFrame.new(0, -60, 0), "Wing", folder, true)
+			local wing = Shapes.Part("Block", v(size, 0.002 * math.max(size, 1), size * 1.25), CFrame.new(0, -60, 0), look, folder, true)
 			Stage.Tune(wing, { side = if index == 1 then 1 else -1, size = size, fade = 0 })
 			wings[index] = wing
+			feelers[index] = Shapes.Part("Cylinder", v(size * 0.30, size * 0.010, size * 0.010), CFrame.new(0, -60, 0), "Fur", folder)
 		end
-		return { Wings = wings, Size = size, Seed = seed }
+		local body = Shapes.Part("Ball", v(size * 0.065, size * 0.075, size * 0.50), CFrame.new(0, -60, 0), "Fur", folder)
+		return { Wings = wings, Body = body, Feelers = feelers, Size = size, Seed = seed, Clear = if look == "Wing" then 0.02 else 0 }
 	end
 	-- Lays it at `frame`, whose +Z is where it flies and +Y its back. `beat` is the wings' angle over level, in degrees.
 	local function Lay(moth: Moth, frame: CFrame, beat: number, shown: number, power: number)
+		local size, there = moth.Size, shown > 0.001
 		for index, wing in moth.Wings do
 			local side = if index == 1 then 1 else -1
-			wing.CFrame = frame * CFrame.Angles(0, 0, math.rad(beat) * side) * CFrame.new(side * moth.Size * 0.5, 0, 0)
-			wing.Transparency = if shown > 0.001 then 0.02 else 1
+			wing.CFrame = frame * CFrame.Angles(0, 0, math.rad(beat) * side) * CFrame.new(side * size * 0.5, 0, 0)
+			wing.Transparency = if there then moth.Clear else 1
 			Stage.Tune(wing, { fade = shown, power = power })
+			local feeler = moth.Feelers[index]
+			feeler.CFrame = frame * CFrame.new(side * size * 0.03, size * 0.02, size * 0.22) * CFrame.Angles(0, -math.rad(90 - 28 * side), 0) * CFrame.Angles(0, 0, 0.35) * CFrame.new(size * 0.15, 0, 0)
+			feeler.Transparency = if shown > 0.5 then 0 else 1
 		end
+		moth.Body.CFrame = frame * CFrame.new(0, 0, size * 0.02)
+		moth.Body.Transparency = if shown > 0.5 then 0 else 1
 	end
-	local first = Hatch(0.075, 1)
+	local first = Hatch(0.075, 1, "DarkWing")
 	local few: { Moth } = {}
 	for index = 1, 9 do
-		few[index] = Hatch(0.06 + 0.012 * (index % 4), index * 3.1)
+		few[index] = Hatch(0.06 + 0.012 * (index % 4), index * 3.1, "DarkWing")
 	end
-	local great = Hatch(7.5, 2)
+	local great = Hatch(7.5, 2, "Wing")
 
 	local perch = Shapes.Mount(CFrame.identity, folder)
 	local gleam = Fx.Light(perch, SKY, 0, 4)
@@ -52,13 +60,13 @@ local function Make(stage: Stage.Stage)
 	-- The many. They come out of the floor and her hair, then go round and up.
 	local floor = Shapes.Mount(stage.Frame * CFrame.new(0, 0.1, 0), folder)
 	floor.Size = v(11, 0.1, 11)
-	local rise = Fx.Emit(floor, "Moth", { Rate = 0, Color = Fx.Hues(PEARL, SKY, ROSE), Scale = 0.15, Speed = NumberRange.new(0.5, 1.5), SpreadAngle = Vector2.new(35, 35), Acceleration = v(0, 1.0, 0), TangentialAcceleration = 2.6, RadialAcceleration = -0.9, Lifetime = NumberRange.new(3, 5), Brightness = 1.5 })
+	local rise = Fx.Emit(floor, "Moth", { Rate = 0, Color = Fx.Hues(SKY, PEARL, ROSE), Scale = 0.20, Speed = NumberRange.new(0.5, 1.5), SpreadAngle = Vector2.new(35, 35), Acceleration = v(0, 1.0, 0), TangentialAcceleration = 2.6, RadialAcceleration = -0.9, Lifetime = NumberRange.new(3, 5), Brightness = 1.0 })
 	local hair = Shapes.Mount(CFrame.identity, folder)
 	hair.Size = v(0.3, 0.7, 0.2)
-	local loose = Fx.Emit(hair, "Moth", { Rate = 0, Color = Fx.Hues(PEARL, SKY), Scale = 0.085, Speed = NumberRange.new(0.3, 0.9), SpreadAngle = Vector2.new(70, 70), Acceleration = v(0, 0.5, 0), Lifetime = NumberRange.new(2, 3.6), Brightness = 1.5 })
+	local loose = Fx.Emit(hair, "Moth", { Rate = 0, Color = Fx.Hues(SKY, PEARL), Scale = 0.12, Speed = NumberRange.new(0.3, 0.9), SpreadAngle = Vector2.new(70, 70), Acceleration = v(0, 0.5, 0), Lifetime = NumberRange.new(2, 3.6), Brightness = 1.0 })
 	local pillar = Shapes.Mount(stage.Frame * CFrame.new(0, 2.6, 0), folder)
 	pillar.Size = v(6.5, 3, 6.5)
-	local column = Fx.Emit(pillar, "Moth", { Rate = 0, Shape = Enum.ParticleEmitterShape.Cylinder, ShapeStyle = Enum.ParticleEmitterShapeStyle.Surface, ShapeInOut = Enum.ParticleEmitterShapeInOut.Outward, Color = Fx.Hues(PEARL, SKY, ROSE, GOLD), Scale = 0.17, Speed = NumberRange.new(0.1, 0.6), Acceleration = v(0, 2.2, 0), TangentialAcceleration = 6.5, RadialAcceleration = -3.6, NoiseStrength = 1.4, Drag = 0.6, Lifetime = NumberRange.new(3.4, 5.4), Brightness = 1.4 })
+	local column = Fx.Emit(pillar, "Moth", { Rate = 0, Shape = Enum.ParticleEmitterShape.Cylinder, ShapeStyle = Enum.ParticleEmitterShapeStyle.Surface, ShapeInOut = Enum.ParticleEmitterShapeInOut.Outward, Color = Fx.Hues(PEARL, SKY, ROSE, GOLD), Scale = 0.23, Speed = NumberRange.new(0.1, 0.6), Acceleration = v(0, 2.2, 0), TangentialAcceleration = 6.5, RadialAcceleration = -3.6, NoiseStrength = 1.4, Drag = 0.6, Lifetime = NumberRange.new(3.4, 5.4), Brightness = 1.0 })
 	local dust = Fx.Emit(pillar, "Mote", { Rate = 0, Color = Fx.Hues(PEARL, SKY, ROSE), Scale = 0.035, Speed = NumberRange.new(0.1, 0.6), Acceleration = v(0, 0.7, 0), TangentialAcceleration = 3, RadialAcceleration = -1.6, Lifetime = NumberRange.new(2, 4), Brightness = 2, Flicker = 0.5 })
 	local lamps: { PointLight } = {}
 	for index = 1, 3 do
@@ -70,7 +78,7 @@ local function Make(stage: Stage.Stage)
 	local body = Shapes.Mount(CFrame.identity, folder)
 	body.Size = v(11, 0.4, 7)
 	local shed = Fx.Emit(body, "Mote", { Rate = 0, Color = Fx.Hues(PEARL, SKY, ROSE), Scale = 0.075, Speed = NumberRange.new(0.1, 0.8), SpreadAngle = Vector2.new(180, 180), Acceleration = v(0, -0.55, 0), Lifetime = NumberRange.new(2.4, 4.6), Brightness = 2.4, Flicker = 0.5 })
-	local escort = Fx.Emit(body, "Moth", { Rate = 0, Color = Fx.Hues(PEARL, SKY, GOLD), Scale = 0.2, Speed = NumberRange.new(0.5, 2), SpreadAngle = Vector2.new(180, 180), Lifetime = NumberRange.new(2, 4), Brightness = 1.4 })
+	local escort = Fx.Emit(body, "Moth", { Rate = 0, Color = Fx.Hues(PEARL, SKY, GOLD), Scale = 0.2, Speed = NumberRange.new(0.5, 2), SpreadAngle = Vector2.new(180, 180), Lifetime = NumberRange.new(2, 4), Brightness = 1.0 })
 	local glow = Fx.Light(body, SKY, 0, 26, true)
 
 	local events = {
@@ -87,7 +95,7 @@ local function Make(stage: Stage.Stage)
 			stage.Sound("wings", 0.7)
 		end },
 		{ COLUMN, function()
-			column.Rate, dust.Rate = 420, 160
+			column.Rate, dust.Rate = 620, 200
 			pollen.Rate = 0
 			loose.Rate = 20
 			stage.Sound("wings")
@@ -109,7 +117,7 @@ local function Make(stage: Stage.Stage)
 	local function Step(now: number, _: number)
 		-- The first sits, opens and shuts its wings, and leaves when the others are called.
 		local finger = mage:Joint("LeftIndex3") :: CFrame
-		local tip = finger:PointToWorldSpace(v(0, -0.020, 0)) + v(0, 0.016, 0)
+		local tip = finger:PointToWorldSpace(v(0, -0.020, 0)) + v(0, 0.012, 0)
 		local here = Stage.Step(WAKE - 0.2, WAKE + 0.8, now)
 		local away = Stage.Step(COLUMN - 0.9, COLUMN + 1.2, now)
 		local off = stage.Frame:VectorToWorldSpace(v(math.sin(now * 3) * 0.5 * away, 2.6 * away, 0.6 * away + math.cos(now * 2.3) * 0.4 * away))

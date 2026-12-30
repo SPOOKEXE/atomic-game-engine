@@ -54,7 +54,11 @@ Looks.List = {
 	Scorch = { Shader = "Scorch", Clear = 0.02, Shadow = false },
 	Shock = { Shader = "Shock", Clear = 0.02, Shadow = false },
 	Sun = { Shader = "Sun", Shadow = false },
+	Halo = { Shader = "Halo", Clear = 0.02, Shadow = false },
 	Wing = { Shader = "Wing", Clear = 0.02, Shadow = false },
+	-- The same wing with nothing seen through it, for one so near that the lens must find it sharp.
+	DarkWing = { Shader = "Wing", Shadow = false },
+	Fur = { Color = Color3.new(0.20, 0.32, 0.55), Shader = "Plain", Values = { rough = 0.9 }, Glow = 0.22, Tint = Color3.new(0.55, 0.80, 1), Shadow = false },
 	Void = { Shader = "Void", Shadow = false },
 	World = { Shader = "World" },
 	Rings = { Shader = "Rings", Clear = 0.02, Shadow = false },

@@ -26,6 +26,7 @@ export type Set = typeof(setmetatable(
 		Sky: SkyboxCompute,
 		Haze: FogEffect,
 		Bloom: BloomEffect,
+		Rays: GodRaysEffect,
 		Moon: BasePart,
 		MoonLook: Material,
 		_hoops: { { Placed: Placed, Axis: Vector3, Pace: number, Lean: CFrame } },
@@ -73,6 +74,11 @@ function Set.new(parent: Instance): Set
 	local folder = Instance.new("Folder")
 	folder.Name = "Observatory"
 	local sky, stars, aurora, haze, bloom = Night()
+
+	local rays = Instance.new("GodRaysEffect")
+	rays.Threshold = 1.1
+	rays.Radius = 260
+	rays.Parent = Lighting
 
 	local floor = Shapes.Mesh("floor", CFrame.identity, folder, 1, nil, true)[1].Part
 	Shapes.Mesh("steps", CFrame.identity, folder)
@@ -172,6 +178,7 @@ function Set.new(parent: Instance): Set
 		Sky = sky,
 		Haze = haze,
 		Bloom = bloom,
+		Rays = rays,
 		Moon = moon,
 		MoonLook = moonLook,
 		_hoops = hoops,
@@ -207,14 +214,18 @@ function Set.Light(self: Set, share: number, tint: Color3, dawn: number)
 	self.Sky.ZenithColor = Mix(Color3.new(0.0022, 0.0038, 0.013), Color3.new(0.07, 0.15, 0.36))
 	self.Sky.HorizonColor = Mix(Color3.new(0.016, 0.034, 0.070), Color3.new(0.95, 0.46, 0.24))
 	self.Sky.GroundColor = Mix(Color3.new(0.008, 0.014, 0.030), Color3.new(0.40, 0.24, 0.20))
-	self.Haze.Color = Mix(Color3.new(0.016, 0.034, 0.070), Color3.new(0.80, 0.42, 0.26))
+	self.Haze.Color = Mix(Color3.new(0.016, 0.034, 0.070), Color3.new(0.36, 0.25, 0.32))
 	self.Stars.Brightness = 1.6 * (1 - dawn) * math.min(share * 1.2, 1)
 	self.Aurora.Brightness = 1.5 * math.max(1 - 2 * dawn, 0) * math.min(share, 1)
+	for _, cloud in self.Clouds do
+		cloud.Material:SetMaterialParameter("glow", Vector3.new(0.26, 0.11, 0.06) * dawn)
+	end
+	self.Rays.Intensity = 0.7 * math.max(2 * dawn - 1, 0)
 	self.Bloom.Intensity = 0.42
 	self.MoonLook:SetMaterialParameter("bright", 0.72 * share * (1 - dawn * 0.8))
 end
 
-Set.DAWN = Vector3.new(0, 0.10, 1).Unit
+Set.DAWN = Vector3.new(0, 0.275, 1).Unit
 Set.MOON = MOON
 
 -- Puts the engine's sun where `way` points, as bright as asked for. The engine takes light from a low sun; this gives it back.
