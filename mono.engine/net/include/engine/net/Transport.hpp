@@ -110,6 +110,16 @@ namespace engine::net {
 		// the framing it carries.
 		static constexpr size_t MAXIMUM_DATAGRAM_BYTES = Packet::HEADER_BYTES + Packet::MAXIMUM_PAYLOAD_BYTES;
 
+		// The largest datagram that carries another one inside.
+		//
+		// A web page's WebTransport session wraps each datagram in a packet of its
+		// own, about thirty bytes more. This is what leaves IPv6's smallest path,
+		// 1280 bytes, whole over IPv4, and it is what browsers open with. Only a
+		// socket that serves pages is given it.
+		//
+		// @since v0.30
+		static constexpr size_t MAXIMUM_WRAPPED_BYTES = 1252;
+
 		// How many datagrams one poll takes off a socket before the tick goes on.
 		//
 		// **A drain that runs until the socket is empty is ended by whoever is
@@ -214,11 +224,12 @@ namespace engine::net {
 	//
 	// @since v0.3
 	struct TransportSettings {
-		// The largest datagram, clamped to `Transport::MAXIMUM_DATAGRAM_BYTES`.
+		// The largest datagram, clamped to `Transport::MAXIMUM_WRAPPED_BYTES`.
 		//
-		// Lower it to test a small MTU. It cannot be raised: past that figure a
-		// datagram fragments, and the loss rate stops being the one every budget
-		// here was chosen against.
+		// Lower it to test a small MTU. Raise it to that bound only below a page
+		// transport that answers WebTransport. Nothing goes past it: a datagram
+		// there fragments, and the loss rate stops being the one every budget here
+		// was chosen against.
 		size_t MaximumDatagram = Transport::MAXIMUM_DATAGRAM_BYTES;
 
 		// Bytes that may wait to be received before a send is refused.

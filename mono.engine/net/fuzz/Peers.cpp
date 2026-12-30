@@ -1,5 +1,6 @@
 // What a stranger's server or client may send to a script's connection: WebSocket
-// frames, both halves of the upgrade, and HTTP answers. Whatever arrives, it reads
+// frames, both halves of the upgrade, and HTTP answers. Also the request a page opens
+// a WebTransport session with. Whatever arrives, it reads
 // the same however the network cut it, stays inside its limits, and gives a script
 // no byte that a line of the protocol cannot hold.
 
@@ -7,6 +8,7 @@
 #include "../src/fetch/Answer.hpp"
 #include "../src/websocket/Frame.hpp"
 #include "../src/websocket/Handshake.hpp"
+#include "../src/webtransport/Http3.hpp"
 
 #include <algorithm>
 #include <array>
@@ -31,7 +33,16 @@ namespace {
 
 	// The first byte of an input says who reads the rest, and the second how it is
 	// cut.
-	enum class Reader : uint8_t { ServerFrames, ClientFrames, Request, Response, Answer, HeadAnswer, Count };
+	enum class Reader : uint8_t {
+		ServerFrames,
+		ClientFrames,
+		Request,
+		Response,
+		Answer,
+		HeadAnswer,
+		PageRequest,
+		Count
+	};
 
 	void Require(bool condition, const char *what) {
 		if (condition) {
@@ -122,6 +133,35 @@ namespace {
 		return heard;
 	}
 
+	std::string ReadPageRequest(Bytes input, uint8_t cut) {
+		using State = webtransport::RequestReader::State;
+		webtransport::RequestReader reader;
+		auto state = State::NeedMore;
+		Feed(input, cut, [&](Bytes piece) {
+			state = reader.Read(piece);
+			return state == State::NeedMore;
+		});
+		if (state != State::Ready) {
+			return state == State::Broken ? "broken" : "more";
+		}
+		const webtransport::Request &request = reader.Taken();
+		std::string heard;
+		for (const std::string *const field :
+			 {&request.Method,
+			  &request.Protocol,
+			  &request.Scheme,
+			  &request.Authority,
+			  &request.Path,
+			  &request.Origin}) {
+			// The shortest Huffman code has five bits.
+			Require(
+				field->size() <= webtransport::MAXIMUM_REQUEST_BYTES * 8 / 5, "a field fits in its request"
+			);
+			Say(heard, *field);
+		}
+		return heard;
+	}
+
 	void CheckUpgrade(bool isRequest, Bytes input) {
 		using Kind = websocket::HandshakeResult::Kind;
 		const std::array<std::string, 1> origins{"https://game.example"};
@@ -184,6 +224,19 @@ namespace {
 			"Sec-WebSocket-Accept: " +
 				websocket::AcceptKey(KEY) + "\r\n\r\n"
 		);
+		const std::vector<std::byte> page = webtransport::WriteRequest(
+			{"CONNECT", "webtransport", "https", "server.example", "/", "https://game.example"}
+		);
+		write(Reader::PageRequest, {reinterpret_cast<const char *>(page.data()), page.size()});
+		// Rows of the static table and a Huffman coded origin, as a browser writes them.
+		write(
+			Reader::PageRequest,
+			std::string_view(
+				"\x01\x23\0\0\xCF\xD7\xC1\x5F\x4B\x9B\x9D\x29\xAD\x17\x18\x62\xBA\x07\xE9\x72"
+				"\xF9\x1D\x35\xD0\x55\xC8\x7A\x6E\x3C\xD3\x4C\xB1\x08\xFF\xFB\xFF\x3F",
+				37
+			)
+		);
 		for (const Reader reader : {Reader::Answer, Reader::HeadAnswer}) {
 			write(reader, "HTTP/1.1 200 OK\r\nSet-Cookie: a=b\r\nContent-Length: 5\r\n\r\nhello");
 			write(
@@ -229,6 +282,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 		);
 		break;
 	}
+	case Reader::PageRequest:
+		Require(
+			ReadPageRequest(input, cut) == ReadPageRequest(input, 0), "a request reads the same when cut"
+		);
+		break;
 	case Reader::Count:
 		break;
 	}

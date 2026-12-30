@@ -154,6 +154,26 @@ RFC 6455, both ends. `Frame` and `Handshake` are private and parse spans; `Hub` 
 - No extensions and no subprotocols are offered or accepted.
 - Destroying a `Client` waits for a name lookup in progress. The operating system cannot abandon one.
 
+## webtransport/
+
+How a web page's datagrams reach the UDP port. `PageTransport` puts `Gate` around the socket when
+`PageSettings::Datagrams` is set, and everything above a `Transport` stays the same.
+
+- A session is a tunnel: one datagram of this engine's own connection in one datagram of the page's. The inner handshake
+  carries all trust, so nothing may ever be decided by the outer one except whether to forward bytes. Do not map channels
+  to WebTransport streams: a page has no TLS exporter, which client identity needs.
+- `quic::ConnectionSettings::RawStreams` is the QUIC a browser speaks, and `TlsSettings::Certificate` its certificate.
+  Nothing else may set either.
+- `PageCertificate` follows from the identity seed and the week, so a server that restarts keeps the hash in its join
+  link. Change one byte of what it encodes and every link in use stops working. Chrome is stricter than the standard:
+  lengths in the fewest bytes, extensions present, at most 14 days.
+- A client of this engine opens with an 8 byte connection id and a browser with another length. That is the only way the
+  two are told apart, so `CONNECTION_ID_BYTES` cannot change alone. A browser that used 8 would be refused by the listener
+  and falls back to a WebSocket.
+- `Http3` reads one request and allows no dynamic table. Bytes on a page's one-way streams are thrown away. Widening it is
+  a security change.
+- Datagrams on the wire grow to `Transport::MAXIMUM_WRAPPED_BYTES`. What goes up stays at `MAXIMUM_DATAGRAM_BYTES`.
+
 ## fetch/, tls/ and Dial
 
 What a script's request to somebody else's server runs on. `fetch::Client` is the requests, `tls::Trust` the certificate
@@ -177,4 +197,5 @@ authorities, and `src/Dial` and `src/Stream` the connection under them and under
 ## Checking a change
 
 Suites are `engine.net.*`. `just peer-fuzz` covers what a script's peer sends: WebSocket frames, both halves of the
-upgrade, and HTTP answers. There is no NAT traversal here (see `mono.network`) and no HTTP/3.
+upgrade, and HTTP answers. It also covers the request a page opens a WebTransport session with. There is no NAT traversal
+here (see `mono.network`), and no HTTP/3 beyond that one request.

@@ -97,7 +97,7 @@ namespace engine::net {
 		class UdpTransport final : public Transport {
 		  public:
 			explicit UdpTransport(const TransportSettings &settings) : Limits(settings), Socket(Context) {
-				Limits.MaximumDatagram = std::min(Limits.MaximumDatagram, MAXIMUM_DATAGRAM_BYTES);
+				Limits.MaximumDatagram = std::min(Limits.MaximumDatagram, MAXIMUM_WRAPPED_BYTES);
 
 				// One byte past the maximum, so a datagram over it comes back
 				// full rather than exactly at the limit and is therefore

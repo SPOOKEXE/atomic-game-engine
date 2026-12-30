@@ -118,6 +118,11 @@ namespace engine::net::quic {
 			return suite == Aead::ChaCha20Poly1305 ? (1ULL << 36) : (1ULL << 52);
 		}
 
+		// The largest packet of a connection, sent or taken.
+		size_t LargestPacket(const ConnectionSettings &settings) {
+			return settings.RawStreams ? Transport::MAXIMUM_WRAPPED_BYTES : Transport::MAXIMUM_DATAGRAM_BYTES;
+		}
+
 		bool RandomBytes(std::span<std::byte> out) {
 			try {
 				CryptoPP::OS_GenerateRandomBlock(
@@ -363,7 +368,7 @@ namespace engine::net::quic {
 		// politely indistinguishable from one that crashed, and costs the other end
 		// a full idle timeout.
 		void SendClose(const ngtcp2_ccerr &error, Transport &wire, const Endpoint &to) {
-			std::vector<std::byte> packet(Transport::MAXIMUM_DATAGRAM_BYTES);
+			std::vector<std::byte> packet(LargestPacket(Config));
 			ngtcp2_pkt_info info{};
 			const ngtcp2_ssize written = ngtcp2_conn_write_connection_close(
 				Conn, nullptr, &info, reinterpret_cast<uint8_t *>(packet.data()), packet.size(), &error, Last
@@ -700,10 +705,18 @@ namespace engine::net::quic {
 			void *user,
 			void *streamUser
 		) {
-			(void)flags;
 			(void)offset;
 			(void)streamUser;
 			auto *inside = Of(user);
+			if (inside->Config.RawStreams) {
+				const auto *first = reinterpret_cast<const std::byte *>(data);
+				inside->Arrived.push_back(
+					{0, true, {first, first + length}, stream, (flags & NGTCP2_STREAM_DATA_FLAG_FIN) != 0}
+				);
+				ngtcp2_conn_extend_max_stream_offset(conn, stream, length);
+				ngtcp2_conn_extend_max_offset(conn, length);
+				return 0;
+			}
 			auto &reading = inside->Reading[stream];
 
 			// Read where it lies unless the front of a message already waits.
@@ -838,6 +851,11 @@ namespace engine::net::quic {
 			(void)flags;
 			auto *inside = Of(user);
 			if (length < 1) {
+				return 0;
+			}
+			if (inside->Config.RawStreams) {
+				const auto *first = reinterpret_cast<const std::byte *>(data);
+				inside->Arrived.push_back({0, false, {first, first + length}});
 				return 0;
 			}
 			const auto channel = static_cast<uint8_t>(data[0]);
@@ -1060,23 +1078,26 @@ namespace engine::net::quic {
 			params.initial_max_stream_data_bidi_remote = settings.MaximumStreamData;
 			params.initial_max_data = settings.MaximumConnectionData;
 			params.initial_max_streams_uni = MAXIMUM_CHANNELS;
-			params.initial_max_streams_bidi = 0;
+			params.initial_max_streams_bidi = settings.RawStreams ? 1 : 0;
 			params.max_idle_timeout = settings.IdleTimeoutMilliseconds * NGTCP2_MILLISECONDS;
-			params.max_udp_payload_size = Transport::MAXIMUM_DATAGRAM_BYTES;
+			params.max_udp_payload_size = LargestPacket(settings);
 			// Nothing here migrates: one `Connection` is one peer at one
 			// address, and a session that moved would be a new one.
 			params.disable_active_migration = 1;
-			params.max_datagram_frame_size = settings.AllowUnreliable ? Transport::MAXIMUM_DATAGRAM_BYTES : 0;
+			params.max_datagram_frame_size = settings.AllowUnreliable ? LargestPacket(settings) : 0;
 		}
 
-		void FillOptions(ngtcp2_settings &options, double nowSeconds) {
+		void FillOptions(ngtcp2_settings &options, const ConnectionSettings &settings, double nowSeconds) {
 			ngtcp2_settings_default(&options);
 			options.initial_ts = Stamp(nowSeconds);
-			options.max_tx_udp_payload_size = Transport::MAXIMUM_DATAGRAM_BYTES;
+			options.max_tx_udp_payload_size = LargestPacket(settings);
 			// No probing beyond what the transport will carry. `Transport`
 			// refuses an oversized datagram outright rather than fragmenting, so
 			// a probe above its maximum would measure the wrong thing.
 			options.no_pmtud = 1;
+			// The library otherwise stays at 1200 bytes until it has probed for more, and a wrapped
+			// datagram is larger. Browsers open at this size too.
+			options.no_tx_udp_payload_size_shaping = settings.RawStreams ? 1 : 0;
 			options.handshake_timeout = 10 * NGTCP2_SECONDS;
 			// BBR rather than the default Cubic: a loss-based window reads random
 			// loss as congestion and collapses on a lossy player link. See AGENTS.md.
@@ -1114,10 +1135,16 @@ namespace engine::net::quic {
 		if (!RandomConnectionId(local) || !RandomConnectionId(remote)) {
 			return nullptr;
 		}
+		if (inside.Config.RawStreams) {
+			// As a browser has them: no id of its own, and a longer first one for the server.
+			local.datalen = 0;
+			remote.datalen = 16;
+			if (!RandomBytes({reinterpret_cast<std::byte *>(remote.data), remote.datalen})) return nullptr;
+		}
 
 		FillCallbacks(inside.Callbacks, false);
 		FillParameters(inside.Params, inside.Config);
-		FillOptions(inside.Options, nowSeconds);
+		FillOptions(inside.Options, inside.Config, nowSeconds);
 		if (inside.Config.ScheduleSeed != 0) {
 			inside.Schedule.Seed = inside.Config.ScheduleSeed;
 			inside.Options.rand_ctx.native_handle = &inside.Schedule;
@@ -1160,9 +1187,11 @@ namespace engine::net::quic {
 		};
 		ngtcp2_conn_set_retry_aead(inside.Conn, &retryAead, &retryContext);
 
-		std::array<std::byte, CONNECTION_ID_BYTES> id{};
-		std::memcpy(id.data(), local.data, CONNECTION_ID_BYTES);
-		inside.Ids.push_back(id);
+		if (local.datalen == CONNECTION_ID_BYTES) {
+			std::array<std::byte, CONNECTION_ID_BYTES> id{};
+			std::memcpy(id.data(), local.data, CONNECTION_ID_BYTES);
+			inside.Ids.push_back(id);
+		}
 		inside.Last = Stamp(nowSeconds);
 		return connection;
 	}
@@ -1175,7 +1204,7 @@ namespace engine::net::quic {
 		ConnectionSettings settings,
 		const std::optional<RetryAnswer> &retried
 	) {
-		if (!peer.IsValid() || !settings.Tls.HasSeed) {
+		if (!peer.IsValid() || (!settings.Tls.HasSeed && settings.Tls.Certificate == nullptr)) {
 			return nullptr;
 		}
 
@@ -1200,7 +1229,7 @@ namespace engine::net::quic {
 
 		FillCallbacks(inside.Callbacks, true);
 		FillParameters(inside.Params, inside.Config);
-		FillOptions(inside.Options, nowSeconds);
+		FillOptions(inside.Options, inside.Config, nowSeconds);
 		if (inside.Config.ScheduleSeed != 0) {
 			inside.Schedule.Seed = inside.Config.ScheduleSeed;
 			inside.Options.rand_ctx.native_handle = &inside.Schedule;
@@ -1366,6 +1395,22 @@ namespace engine::net::quic {
 		return false;
 	}
 
+	int64_t Connection::UseTwoWayStream(uint8_t channel, int64_t stream) {
+		Internals &inside = *Inside;
+		if (!inside.Config.RawStreams || channel >= MAXIMUM_CHANNELS || inside.Conn == nullptr ||
+			inside.Channels[channel].Stream >= 0)
+			return -1;
+		if (stream < 0) {
+			if (ngtcp2_conn_open_bidi_stream(inside.Conn, &stream, nullptr) != 0) return -1;
+		} else if (ngtcp2_is_bidi_stream(stream) == 0 ||
+				   ngtcp2_conn_is_local_stream2(inside.Conn, stream) != 0) {
+			return -1;
+		}
+		inside.Channels[channel].Stream = stream;
+		inside.StreamChannel[stream] = channel;
+		return stream;
+	}
+
 	bool Connection::Send(uint8_t channel, std::span<const std::byte> message, double nowSeconds) {
 		(void)nowSeconds;
 		Internals &inside = *Inside;
@@ -1387,6 +1432,14 @@ namespace engine::net::quic {
 		}
 
 		auto &outbound = inside.Channels[channel];
+		if (inside.Config.RawStreams) {
+			if (message.empty()) return true;
+			inside.Backlog += message.size();
+			outbound.Push({message.begin(), message.end()});
+			inside.Quiet = false;
+			inside.Counters.Messages++;
+			return true;
+		}
 		if (!outbound.Opened) {
 			// The channel byte, once, before anything else on this stream.
 			outbound.Push({static_cast<std::byte>(channel)});
@@ -1439,7 +1492,7 @@ namespace engine::net::quic {
 
 		std::vector<std::byte> framed;
 		framed.reserve(1 + message.size());
-		framed.push_back(static_cast<std::byte>(channel));
+		if (!inside.Config.RawStreams) framed.push_back(static_cast<std::byte>(channel));
 		framed.insert(framed.end(), message.begin(), message.end());
 		inside.PendingDatagrams.push_back(std::move(framed));
 		inside.Quiet = false;
@@ -1536,6 +1589,7 @@ namespace engine::net::quic {
 		// else fits or nothing else waits. Not during the handshake, whose
 		// packets are padded and joined by rules of their own.
 		const bool filling = Phase == ConnectionState::Established;
+		const size_t room = LargestPacket(Config);
 
 		// Whether ngtcp2 holds an unfinished packet at the end of `Written`. It
 		// then takes no other call and no other buffer until that one is closed.
@@ -1546,11 +1600,10 @@ namespace engine::net::quic {
 		while (unfinished || PacketSizes.size() < MAXIMUM_PACKETS_PER_FLUSH) {
 			if (!unfinished) {
 				info = {};
-				const size_t needed = WrittenBytes + Transport::MAXIMUM_DATAGRAM_BYTES;
+				const size_t needed = WrittenBytes + room;
 				if (Written.size() < needed) Written.resize(needed);
 			}
 			auto *const packet = reinterpret_cast<uint8_t *>(Written.data() + WrittenBytes);
-			constexpr size_t ROOM = Transport::MAXIMUM_DATAGRAM_BYTES;
 
 			// One stream per call, round-robined by taking the first with
 			// unsubmitted bytes among the channels of one priority. ngtcp2 packs
@@ -1588,7 +1641,7 @@ namespace engine::net::quic {
 					nullptr,
 					&info,
 					packet,
-					ROOM,
+					room,
 					&accepted,
 					filling ? NGTCP2_WRITE_DATAGRAM_FLAG_MORE : NGTCP2_WRITE_DATAGRAM_FLAG_NONE,
 					NextDatagramId,
@@ -1621,7 +1674,7 @@ namespace engine::net::quic {
 					nullptr,
 					&info,
 					packet,
-					ROOM,
+					room,
 					&taken,
 					filling && count > 0 ? NGTCP2_WRITE_STREAM_FLAG_MORE : NGTCP2_WRITE_STREAM_FLAG_NONE,
 					count > 0 ? Channels[chosen].Stream : -1,

@@ -214,7 +214,7 @@ namespace engine::net {
 		auto network = std::make_shared<Network>();
 		network->Settings = settings;
 		network->Settings.MaximumDatagram =
-			std::min(network->Settings.MaximumDatagram, Transport::MAXIMUM_DATAGRAM_BYTES);
+			std::min(network->Settings.MaximumDatagram, Transport::MAXIMUM_WRAPPED_BYTES);
 		network->Mailboxes.reserve(peers);
 
 		for (size_t index = 0; index < peers; ++index) {

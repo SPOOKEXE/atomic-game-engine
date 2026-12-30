@@ -175,6 +175,19 @@ namespace engine::net::quic {
 		//
 		// @since v0.28
 		uint32_t ScheduleSeed = 0;
+
+		// Whether streams and unreliable messages carry bytes as they are, for a
+		// peer that speaks HTTP/3 rather than this engine's channels.
+		//
+		// What arrives on a stream is an `Arrival` with its `Stream`, cut wherever
+		// the packets were. A `Send` adds no channel and no length, and a datagram
+		// has no channel byte. Packets may be as large as
+		// `Transport::MAXIMUM_WRAPPED_BYTES`, and the peer may open one two-way
+		// stream. A client that connects so names itself with an empty connection
+		// id, as browsers do.
+		//
+		// @since v0.30
+		bool RawStreams = false;
 	};
 
 	// What arrived from the peer.
@@ -190,6 +203,13 @@ namespace engine::net::quic {
 
 		// The message.
 		std::vector<std::byte> Bytes;
+
+		// The stream it came on, and whether the peer said its last word there.
+		// Only with `ConnectionSettings::RawStreams`, where `Channel` is 0.
+		//@{
+		int64_t Stream = -1;
+		bool Ended = false;
+		//@}
 	};
 
 	// What a client's second Initial proved about its first.
@@ -275,6 +295,18 @@ namespace engine::net::quic {
 		//         failed. A refusal is counted, never partly applied.
 		// @since v0.19
 		bool Receive(std::span<const std::byte> datagram, double nowSeconds);
+
+		// Makes a channel speak on a two-way stream, before anything is sent on it.
+		//
+		// A channel otherwise opens a one-way stream of its own. Only with
+		// `ConnectionSettings::RawStreams`.
+		//
+		// @param channel Which channel, below `MAXIMUM_CHANNELS`.
+		// @param stream  The peer's stream to answer on, or -1 to open one.
+		// @return The stream, or -1 when the channel has one already, `stream` is
+		//         not a two-way stream of the peer's, or none may be opened yet.
+		// @since v0.30
+		int64_t UseTwoWayStream(uint8_t channel, int64_t stream = -1);
 
 		// Queues a message on a reliable channel.
 		//

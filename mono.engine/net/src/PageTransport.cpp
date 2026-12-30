@@ -1,3 +1,5 @@
+#include "webtransport/Gate.hpp"
+
 #include <engine/net/PageTransport.hpp>
 #include <engine/net/websocket/Server.hpp>
 
@@ -18,6 +20,10 @@ namespace engine::net {
 			address[11] = 0xFF;
 			std::memcpy(address.data() + 12, remote.Address.data(), 4);
 			return Endpoint::FromIPv6(address, remote.Port);
+		}
+
+		bool OnWebSocket(const Endpoint &to) {
+			return to.Family == AddressFamily::IPv6 && !webtransport::IsBehindGate(to);
 		}
 
 		class PageTransport final : public Transport {
@@ -76,7 +82,7 @@ namespace engine::net {
 			}
 
 			TransportStatus Send(const Endpoint &to, std::span<const std::byte> datagram) override {
-				if (to.Family != AddressFamily::IPv6) return Datagrams->Send(to, datagram);
+				if (!OnWebSocket(to)) return Datagrams->Send(to, datagram);
 				if (!Open()) return TransportStatus::Closed;
 				if (datagram.size() > MAXIMUM_DATAGRAM_BYTES) return TransportStatus::TooLarge;
 				websocket::ConnectionId id = 0;
@@ -94,8 +100,8 @@ namespace engine::net {
 
 			Handed
 			SendAll(const Endpoint &to, std::span<const std::span<const std::byte>> datagrams) override {
-				return to.Family != AddressFamily::IPv6 ? Datagrams->SendAll(to, datagrams)
-														: Transport::SendAll(to, datagrams);
+				return OnWebSocket(to) ? Transport::SendAll(to, datagrams)
+									   : Datagrams->SendAll(to, datagrams);
 			}
 
 			// Takes from the two in turn, so neither can hold up the other.
@@ -159,6 +165,13 @@ namespace engine::net {
 		std::unique_ptr<Transport> datagrams, const PageSettings &settings, std::string *error
 	) {
 		if (datagrams == nullptr) return nullptr;
+		if (settings.Datagrams.has_value()) {
+			datagrams = webtransport::MakeGate(std::move(datagrams), settings);
+			if (datagrams == nullptr) {
+				if (error != nullptr) *error = "WebTransport has no certificate, no clock or no entropy";
+				return nullptr;
+			}
+		}
 		auto both = std::make_unique<PageTransport>(std::move(datagrams), settings);
 		return both->Listen(error) ? std::move(both) : nullptr;
 	}
