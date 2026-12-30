@@ -391,6 +391,10 @@ end
 function Desk.Fire(place: number, work: string, lean: number, near: number)
 	remote:FireServer({ Op = "Fire", Place = place, Work = work, Lean = lean, Near = near })
 end
+-- Has the server take a rack out of sight while this client carries it, or none any more.
+function Desk.Lift(place: number?)
+	remote:FireServer({ Op = "Lift", Place = place })
+end
 function Desk.Lamps()
 	remote:FireServer({ Op = "Lights" })
 end

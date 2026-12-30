@@ -139,6 +139,22 @@ local function Stand(places: { any })
 	end
 end
 
+-- The rack each player carries. They see one of their own, and nobody the one on the grass.
+local lifted: { [Player]: number } = {}
+local function Lift(player: Player, id: number?)
+	for number, up in { [lifted[player] or 0] = false, [id or 0] = true } do
+		local rack = standing[number]
+		if rack ~= nil then
+			local size = rack.Part.Size.Y
+			rack.Part.CFrame = Document.Foot(rack.Place) * CFrame.new(0, if up then -size - 20 else size / 2, 0)
+		end
+	end
+	lifted[player] = id
+end
+Players.PlayerRemoving:Connect(function(player)
+	Lift(player :: Player, nil)
+end)
+
 local remote = Instance.new("RemoteEvent")
 remote.Name = "FireworksShow"
 remote.Parent = ReplicatedStorage
@@ -202,6 +218,10 @@ remote.OnServerEvent:Connect(function(sender: Player?, op: any)
 		playback.Clear()
 	elseif kind == "Lights" then
 		playback.Lights(workspace:GetAttribute("FireworksLights") ~= true)
+	elseif kind == "Lift" then
+		if sender ~= nil then
+			Lift(sender, if type(op.Place) == "number" then op.Place else nil)
+		end
 	elseif kind == "Fire" then
 		-- One shot by hand, out of a rack of the show.
 		local place = if type(op.Place) == "number" then Document.Place(session.Show, op.Place) else nil

@@ -222,15 +222,36 @@ function Stage.Named(on: boolean)
 	end
 end
 
--- The part the server put there. While it is dragged it goes ahead of the server.
-local function PartOf(id: number): BasePart?
-	local line = workspace:FindFirstChild("FiringLine")
-	for _, part in if line ~= nil then line:GetChildren() else {} do
-		if part:GetAttribute("Place") == id then
-			return part :: BasePart
+-- A rack that is carried is a part of this client's own, as a client may not move the server's.
+-- That one is out of sight meanwhile.
+local carried: { Id: number, Part: BasePart, Down: boolean }? = nil
+function Stage.Carry(place: Place, foot: CFrame)
+	local now = carried
+	if now == nil or now.Id ~= place.Id or now.Down then
+		if now ~= nil then
+			now.Part:Destroy()
 		end
+		local part = Desk.Racks.Part(Desk.Racks.Get(place.Rack) :: any, foot) :: BasePart
+		part.Parent = workspace
+		carried = { Id = place.Id, Part = part, Down = false }
+		Desk.Lift(place.Id)
+	else
+		now.Part.CFrame = foot * CFrame.new(0, now.Part.Size.Y / 2, 0)
 	end
-	return nil
+end
+-- Ends it. The copy stays for a moment, until the server's own part is surely back on the grass.
+function Stage.PutDown()
+	local now = carried
+	if now ~= nil and not now.Down then
+		now.Down = true
+		Desk.Lift(nil)
+		task.delay(0.5, function()
+			if carried == now then
+				carried = nil
+				now.Part:Destroy()
+			end
+		end)
+	end
 end
 
 local planned = true
@@ -292,16 +313,14 @@ local function DragRack(place: Place, start: Vector2)
 			target = Vector3.new(math.round(target.X * 2) / 2, 0, math.round(target.Z * 2) / 2)
 		end
 		moved = { Id = place.Id, At = target }
-		local part = PartOf(place.Id)
-		if part ~= nil then
-			part.CFrame = Foot(place) * CFrame.new(0, part.Size.Y / 2, 0)
-		end
+		Stage.Carry(place, Foot(place))
 		Signs()
 		planned = true
 	end, function(_, kept)
 		local held = moved
 		if begun and held ~= nil and kept then
 			Desk.Ask({ Op = "SetPlace", Id = place.Id, X = held.At.X, Z = held.At.Z })
+			Stage.PutDown()
 			task.delay(0.5, function()
 				if moved == held then
 					moved = nil
@@ -310,10 +329,8 @@ local function DragRack(place: Place, start: Vector2)
 			end)
 		elseif held ~= nil then
 			moved = nil
-			local part = PartOf(place.Id)
-			if part ~= nil then
-				part.CFrame = Foot(place) * CFrame.new(0, part.Size.Y / 2, 0)
-			end
+			Stage.Carry(place, Foot(place))
+			Stage.PutDown()
 			Desk.Tell("Mode")
 		end
 	end)

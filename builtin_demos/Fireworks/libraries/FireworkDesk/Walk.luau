@@ -21,7 +21,7 @@ local slot = 1
 
 type Walker = { Camera: Camera, Feet: () -> (Vector3, boolean), Speed: () -> number, Looking: () -> boolean, Put: (at: Vector3, facing: number?) -> (), Look: (turn: number, tilt: number) -> (), Release: () -> (), Stop: () -> () }
 local walker: Walker? = nil
-local carried: { Id: number, Kind: string, Part: BasePart }? = nil
+local carried: Place? = nil
 local screen: ScreenGui
 local prompt: TextLabel
 local name: TextLabel
@@ -37,15 +37,6 @@ function Walk.Looking(): boolean
 	return walker ~= nil and (walker :: Walker).Looking()
 end
 
-local function PartOf(id: number): BasePart?
-	local line = workspace:FindFirstChild("FiringLine")
-	for _, part in if line ~= nil then line:GetChildren() else {} do
-		if part:GetAttribute("Place") == id then
-			return part :: BasePart
-		end
-	end
-	return nil
-end
 -- The rack that is looked at and near enough.
 local function Aimed(from: CFrame): Place?
 	local best: Place?, most = nil, 0
@@ -130,14 +121,12 @@ local function Carry(from: CFrame)
 	if now ~= nil then
 		local at, turn = Before(from)
 		carried = nil
+		Stage.Carry(now, CFrame.new(at) * CFrame.Angles(0, -math.rad(turn), 0))
 		Desk.Ask({ Op = "SetPlace", Id = now.Id, X = at.X, Z = at.Z, Turn = turn })
+		Stage.PutDown()
 		return
 	end
-	local place = if Desk.Aimed ~= nil then Desk.Document.Place(Desk.Show, Desk.Aimed) else nil
-	local part = if place ~= nil then PartOf(place.Id) else nil
-	if place ~= nil and part ~= nil then
-		carried = { Id = place.Id, Kind = place.Rack, Part = part }
-	end
+	carried = if Desk.Aimed ~= nil then Desk.Document.Place(Desk.Show, Desk.Aimed) else nil
 end
 local function NextKind()
 	local place = if Desk.Aimed ~= nil then Desk.Document.Place(Desk.Show, Desk.Aimed) else nil
@@ -173,12 +162,15 @@ local function Key(input: InputObject, processed: boolean)
 		Hold(DIGITS[key])
 	elseif not on.Looking() then
 		return
-	elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
-		if carried ~= nil then
+	elseif key == Enum.KeyCode.Q then
+		on.Release()
+	elseif carried ~= nil then
+		-- Both hands are full.
+		if key == Enum.KeyCode.E or input.UserInputType == Enum.UserInputType.MouseButton1 then
 			Carry(from)
-		else
-			Load()
 		end
+	elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
+		Load()
 	elseif key == Enum.KeyCode.F then
 		if Desk.Aimed ~= nil then
 			Desk.Fire(Desk.Aimed :: number, held[slot], Desk.Lean, Desk.Near)
@@ -197,8 +189,6 @@ local function Key(input: InputObject, processed: boolean)
 		Desk.Lean = math.clamp(Desk.Lean + (if key == Enum.KeyCode.LeftBracket then -5 else 5), -steep, steep)
 		Desk.Tell("Point")
 		Paint()
-	elseif key == Enum.KeyCode.Q then
-		on.Release()
 	end
 end
 
@@ -232,7 +222,13 @@ function Walk.Stop()
 	if on == nil then
 		return
 	end
-	walker, carried = nil, nil
+	walker = nil
+	if carried ~= nil then
+		-- It goes back to where it was.
+		Stage.Carry(carried, Desk.Document.Foot(carried))
+		Stage.PutDown()
+		carried = nil
+	end
 	local feet = on.Feet()
 	local look = on.Camera.CFrame.LookVector
 	on.Stop()
@@ -252,7 +248,7 @@ function Walk.Step(delta: number)
 	local from = on.Camera.CFrame
 	if carried ~= nil then
 		local at, turn = Before(from)
-		carried.Part.CFrame = CFrame.new(at + Vector3.new(0, carried.Part.Size.Y / 2 + 0.25, 0)) * CFrame.Angles(0, -math.rad(turn), 0)
+		Stage.Carry(carried, CFrame.new(at + Vector3.new(0, 0.25, 0)) * CFrame.Angles(0, -math.rad(turn), 0))
 		prompt.Text = "Click or E puts it down"
 	else
 		local place = Aimed(from)
