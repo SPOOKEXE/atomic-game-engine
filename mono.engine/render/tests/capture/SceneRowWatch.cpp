@@ -2,6 +2,7 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/testing/CountedWork.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -18,6 +19,7 @@ TEST_SUITE_ID("engine.render.scene-row-watch")
 
 using engine::core::Name;
 using engine::render::SceneRowWatch;
+using engine::render::WrittenRows;
 using engine::scene::DrawInstance;
 
 namespace {
@@ -131,6 +133,74 @@ TEST_CASE("a kept promise is believed and a new revision is compared", "[render]
 	std::vector<DrawInstance> other = rows;
 	other[7].Frame.Position.Y = 2.0f;
 	CHECK(RowsOf(watch.Observe(other, 6)) == std::vector<uint32_t>{7});
+}
+
+TEST_CASE("only the rows that were written are compared, if somebody lists them", "[render][row-watch]") {
+	const RunningJobs jobs;
+	constexpr size_t COUNT = 5000;
+	std::mt19937 random(11);
+	for (const bool tell : {false, true}) {
+		SceneRowWatch told, plain;
+		std::vector<DrawInstance> rows = Scene(COUNT);
+		uint64_t revision = 1;
+		told.Observe(rows, revision, tell);
+		plain.Observe(rows, revision, tell);
+		const SceneRowWatch::Changes *seen = nullptr;
+		const auto observe = [&](const WrittenRows &written) {
+			auto work =
+				engine::testing::CountWork([&] { seen = &told.Observe(rows, revision, tell, &written); });
+			return work["render.rows.watch"].Visited;
+		};
+		for (int frame = 0; frame < 60; frame++) {
+			WrittenRows written;
+			written.From = revision;
+			const size_t edits = random() % 40;
+			for (size_t edit = 0; edit < edits; edit++) {
+				const uint32_t row = random() % COUNT;
+				// Some are written with what they have, and some twice.
+				if (random() % 4 != 0) rows[row].Frame.Position.Y += 1.0f;
+				if (random() % 4 == 0) rows[row].Tint.G += 0.125f;
+				if (random() % 16 == 0) rows[row].Source = 100000 + random() % 100000;
+				written.Add(row);
+			}
+			written.To = ++revision;
+			CHECK(observe(written) <= edits);
+			// The other one is told nothing, and compares them all.
+			const SceneRowWatch::Changes &all = plain.Observe(rows, revision, tell);
+			const SceneRowWatch::Changes &few = *seen;
+			REQUIRE(few.Known);
+			CHECK(RowsOf(few) == RowsOf(all));
+			CHECK(few.PlacedOnly == all.PlacedOnly);
+			CHECK(few.OrderStands == all.OrderStands);
+			CHECK(few.Told == all.Told);
+			CHECK(std::ranges::equal(few.Came, all.Came));
+			CHECK(few.Gone.size() == all.Gone.size());
+		}
+
+		// A list since a revision this one never saw, one of another revision, and one that
+		// is full say nothing.
+		WrittenRows missed;
+		missed.From = revision + 1;
+		missed.To = revision += 2;
+		rows[3].Frame.Position.Y += 1.0f;
+		CHECK(observe(missed) == COUNT);
+		CHECK(RowsOf(*seen) == std::vector<uint32_t>{3});
+		WrittenRows other;
+		other.From = revision;
+		other.To = revision + 7;
+		revision++;
+		rows[4].Frame.Position.Y += 1.0f;
+		CHECK(observe(other) == COUNT);
+		CHECK(RowsOf(*seen) == std::vector<uint32_t>{4});
+		WrittenRows full;
+		full.From = revision;
+		for (uint32_t row = 0; row <= WrittenRows::MOST; row++)
+			full.Add(row);
+		full.To = ++revision;
+		rows[4000].Frame.Position.Y += 1.0f;
+		CHECK(observe(full) == COUNT);
+		CHECK(RowsOf(*seen) == std::vector<uint32_t>{4000});
+	}
 }
 
 TEST_CASE("a list too long to keep is known for as long as it is promised", "[render][row-watch]") {

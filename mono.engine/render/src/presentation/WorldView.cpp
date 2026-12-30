@@ -369,6 +369,7 @@ namespace engine::render {
 		view.Pipeline = binding.Pipeline;
 		view.Instances = frame.Rows.data() != nullptr ? frame.Rows : std::span(frame.Instances);
 		view.InstanceRevision = frame.InstanceRevision;
+		view.Written = &frame.Written;
 		view.ObjectLabels = frame.ObjectLabels;
 		view.SemanticLabels = frame.SemanticLabels;
 		view.PartLabels = frame.PartLabels;
@@ -678,6 +679,12 @@ namespace engine::render {
 			ApplySurfaceSlots(frame.Rows, frame.Slots, owner);
 			const uint64_t deformed = ApplyMeshDeformers(frame.Rows, frame.MeshDeformers);
 			frame.InstanceRevision = draw != nullptr ? revisionOf(draw->RowsRevision, deformed) : 0;
+			frame.Written = {};
+			if (draw != nullptr && draw->Written.Tells(draw->RowsRevision)) {
+				frame.Written = draw->Written;
+				frame.Written.From = revisionOf(draw->Written.From, deformed);
+				frame.Written.To = frame.InstanceRevision;
+			}
 		}
 		{
 			std::vector<scene::WormholeRoute> routes;

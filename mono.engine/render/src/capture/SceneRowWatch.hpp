@@ -15,6 +15,7 @@
 // whose rows mostly changed, is answered with `Changes::Known` false, and after such a
 // frame it rests for a while without reading or keeping anything.
 
+#include <engine/render/presentation/WrittenRows.hpp>
 #include <engine/scene/DrawInstance.hpp>
 
 #include <cstddef>
@@ -65,9 +66,15 @@ namespace engine::render {
 		// @param revision A number that promises the same rows while it and the span stay
 		//                 the same, or zero for no promise. See `View::InstanceRevision`.
 		// @param tell     Whether to say what came and what is gone.
+		// @param written  The rows written since an earlier revision, or null. When the last
+		//                 list had that one, only these are compared.
 		// @return What changed. The spans are good until the next call.
-		const Changes &
-		Observe(std::span<const scene::DrawInstance> rows, uint64_t revision, bool tell = false);
+		const Changes &Observe(
+			std::span<const scene::DrawInstance> rows,
+			uint64_t revision,
+			bool tell = false,
+			const WrittenRows *written = nullptr
+		);
 
 		// Forgets the last list, so that the next one counts as new.
 		void Forget();
@@ -83,6 +90,10 @@ namespace engine::render {
 			bool Swapped = false;
 		};
 
+		// Compares one row with the kept one, and notes what is another about it.
+		void CompareRow(const scene::DrawInstance &now, size_t index, bool tell, Range &range);
+		// Whether `Last` is `rows` but for the changed ones. For checks of who writes rows.
+		bool OnlyThese(std::span<const scene::DrawInstance> rows) const;
 		// Matches `rows` with `Last` by what they draw, and lists what came and what is gone.
 		// Returns false when that is too much to be worth it.
 		bool Match(std::span<const scene::DrawInstance> rows);
@@ -98,6 +109,8 @@ namespace engine::render {
 		std::vector<scene::DrawInstance> Last;
 		std::vector<Range> Ranges;
 		std::vector<uint32_t> ChangedRows;
+		// The rows of a `WrittenRows`, ascending.
+		std::vector<uint32_t> Listed;
 		std::vector<uint32_t> RowsCame;
 		std::vector<scene::DrawInstance> RowsGone;
 		// For each new row its place in `Last`, or `NOWHERE`.

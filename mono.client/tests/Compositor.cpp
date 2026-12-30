@@ -261,6 +261,45 @@ TEST_CASE("rows at rest stay where they are while the camera moves", "[client][c
 	CHECK_FALSE(views.RepeatRows(WorldId{7}, At(0.0f), LENS, 1, 0.0f));
 }
 
+TEST_CASE("what was written of a world is known of the list it is drawn from", "[client][compositor]") {
+	using engine::render::WrittenRows;
+	Compositor views;
+	const WorldId world{1}, second{2};
+	views.Track(world, Name("written"), 16);
+	std::vector<DrawInstance> list = ListOf(8, 0.0f);
+	REQUIRE(views.Publish(world, At(0.0f), LENS, list, 1, 0.0f, {}, 41));
+	views.Compose(0);
+	const uint64_t first = views.InstanceRevision();
+	CHECK_FALSE(views.Written().Tells(first));
+
+	WrittenRows written;
+	written.From = 41;
+	written.To = 42;
+	written.Add(5);
+	list[5].Frame.Position.X = 50.0f;
+	REQUIRE(views.Publish(world, At(0.0f), LENS, list, 2, 0.0f, {}, 42, &written));
+	views.Compose(0);
+	REQUIRE(views.Written().Tells(views.InstanceRevision()));
+	CHECK(views.Written().From == first);
+	REQUIRE(views.Written().Listed().size() == 1);
+	CHECK(views.Written().Listed()[0] == 5);
+
+	// One that is of another revision is not passed on.
+	REQUIRE(views.Publish(world, At(0.0f), LENS, list, 3, 0.0f, {}, 44, &written));
+	views.Compose(0);
+	CHECK_FALSE(views.Written().Tells(views.InstanceRevision()));
+
+	// Nor is one of a list that is joined with another.
+	views.Track(second, Name("written-too"), 16);
+	written.From = 44;
+	written.To = 45;
+	REQUIRE(views.Publish(world, At(0.0f), LENS, list, 4, 0.0f, {}, 45, &written));
+	REQUIRE(views.Publish(second, At(0.0f), LENS, list, 4, 0.0f, {}, 45, &written));
+	views.Compose(0);
+	CHECK(views.InstanceRevision() != 0);
+	CHECK_FALSE(views.Written().Tells(views.InstanceRevision()));
+}
+
 TEST_CASE("an empty draw list is a legal frame", "[client]") {
 	// A world with nothing visible in it is not a world that failed to publish,
 	// and the difference matters: one is a black screen, the other is a

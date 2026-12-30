@@ -30,6 +30,7 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
+#include <engine/render/presentation/WrittenRows.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/world/ViewChannel.hpp>
@@ -107,6 +108,7 @@ namespace client {
 		// @param joints  Joint transforms referenced by skinned rows.
 		// @param rows    The list's `DrawList::RowsRevision`, or zero when the
 		//                publisher cannot vouch for unchanged rows.
+		// @param written What was written since an earlier `rows`, or null.
 		// @return `false` only for an untracked world. A list larger than the
 		//         channel grows it rather than being refused.
 		bool Publish(
@@ -117,7 +119,8 @@ namespace client {
 			uint64_t tick,
 			float alpha,
 			std::span<const engine::core::CFrame> joints = {},
-			uint64_t rows = 0
+			uint64_t rows = 0,
+			const engine::render::WrittenRows *written = nullptr
 		);
 
 		// Opens a world's free channel slot so a collector copies its rows
@@ -147,7 +150,8 @@ namespace client {
 			uint64_t tick,
 			float alpha,
 			std::span<const engine::core::CFrame> joints,
-			uint64_t rows
+			uint64_t rows,
+			const engine::render::WrittenRows *written = nullptr
 		);
 
 		// The rows published last for a world, when they are these: a nonzero `rows`
@@ -194,6 +198,13 @@ namespace client {
 		// channel published without a revision.
 		uint64_t InstanceRevision() const {
 			return CombinedRevision;
+		}
+
+		// What was written since an earlier `InstanceRevision`, for `View::Written`.
+		//
+		// @return It, good until the next `Compose`.
+		const engine::render::WrittenRows &Written() const {
+			return DrawnWritten;
 		}
 
 		// The flat skinning palette referenced by the combined instances.
@@ -322,6 +333,7 @@ namespace client {
 		std::span<const engine::core::CFrame> DrawnJoints;
 		std::vector<engine::scene::DrawInstance> Combined;
 		uint64_t CombinedRevision = 0;
+		engine::render::WrittenRows DrawnWritten;
 		std::vector<engine::core::CFrame> CombinedJoints;
 		engine::core::CFrame ViewFrame;
 		// arch-waiver ecs-copy: the camera one publish is being built with, beside

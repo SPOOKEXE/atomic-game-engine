@@ -32,15 +32,23 @@ namespace engine::render {
 	// @param moved   Whether a pose was written since the last call. Without that
 	//                only the rows drawn between two ticks are looked at.
 	// @param changed Set when a row stands somewhere else than before.
+	// @param written Takes the rows that do.
 	// @return False when the rows are not the ones the list was built from.
 	bool RefreshPresentationSourceRows(
-		ecs::Store &store, DrawList &drawList, float alpha, size_t grain, bool moved, bool &changed
+		ecs::Store &store,
+		DrawList &drawList,
+		float alpha,
+		size_t grain,
+		bool moved,
+		bool &changed,
+		WrittenRows &written
 	);
 
 	// Builds the rows of `sources` again and leaves every other one.
 	//
 	// @param sources Drawables whose look was written, in any order.
 	// @param changed Set when a row was built again.
+	// @param written Takes the rows that were.
 	// @return False when the whole list has to be built: a row appeared or went,
 	//         or there are so many that it is cheaper.
 	bool PatchPresentationSourceRows(
@@ -48,6 +56,7 @@ namespace engine::render {
 		DrawList &drawList,
 		std::span<const ecs::Entity> sources,
 		float alpha,
-		bool &changed
+		bool &changed,
+		WrittenRows &written
 	);
 }

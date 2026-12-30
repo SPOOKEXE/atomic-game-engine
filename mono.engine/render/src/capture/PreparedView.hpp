@@ -16,6 +16,7 @@
 #include <engine/core/types/AABB.hpp>
 #include <engine/graph/Frustum.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/presentation/WrittenRows.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/content/RenderFeatures.hpp>
@@ -196,6 +197,8 @@ namespace engine::render {
 		// as before, as `View::InstanceRevision` does. Zero promises nothing.
 		std::span<const scene::DrawInstance> Instances;
 		uint64_t InstanceRevision = 0;
+		// `View::Written` of the view's own list, for this revision.
+		WrittenRows Written;
 
 		// Every range the three scene passes submit. See `scene::ScenePlan`.
 		scene::ScenePlan Plan;

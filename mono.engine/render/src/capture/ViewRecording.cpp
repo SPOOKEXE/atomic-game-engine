@@ -131,9 +131,9 @@ namespace engine::render {
 
 		// What decides which rows of a promised list are drawn, besides the rows: the meshes
 		// held and whose they are. Zero without a promise.
-		uint64_t RowFilterKey(const View &source, uint64_t meshes) {
-			if (source.InstanceRevision == 0) return 0;
-			uint64_t key = scene::MixSignature(source.InstanceRevision, meshes);
+		uint64_t RowFilterKey(const View &source, uint64_t revision, uint64_t meshes) {
+			if (revision == 0) return 0;
+			uint64_t key = scene::MixSignature(revision, meshes);
 			key = scene::MixSignature(key, source.ContentOwner.Id());
 			key = scene::MixSignature(key, source.WorldName.Id());
 			for (const WorldContentOwner &binding : source.ForeignContentOwners) {
@@ -757,7 +757,7 @@ namespace engine::render {
 					)
 				);
 			};
-			const uint64_t key = RowFilterKey(source, State->Meshes.Edition());
+			const uint64_t key = RowFilterKey(source, source.InstanceRevision, State->Meshes.Edition());
 			const bool kept = key != 0 && key == filter.Key && filter.Rows == all.data() &&
 							  filter.Count == all.size() &&
 							  (filter.Complete || std::ranges::equal(filter.HiddenOf, source.EyeHiddenRows));
@@ -784,6 +784,12 @@ namespace engine::render {
 				}
 			}
 			Prepared.InstanceRevision = key;
+			Prepared.Written = {};
+			if (source.Written != nullptr && source.Written->Tells(source.InstanceRevision)) {
+				Prepared.Written = *source.Written;
+				Prepared.Written.From = RowFilterKey(source, source.Written->From, State->Meshes.Edition());
+				Prepared.Written.To = key;
+			}
 			if (filter.Complete) {
 				// No row was removed, so source indices remain the drawable indices.
 				State->DrawableHidden.assign(source.EyeHiddenRows.begin(), source.EyeHiddenRows.end());
@@ -1990,9 +1996,13 @@ namespace engine::render {
 			// A copy with rows changed for this view carries no promise.
 			const std::span<const scene::DrawInstance> rows = State->SceneInstances;
 			const bool own = rows.data() == Prepared.Instances.data();
-			Prepared.SceneRowChanges =
-				State->SlotAt(Input.TargetSlot)
-					.Rows.Observe(rows, own ? Prepared.InstanceRevision : 0, Prepared.AcceptedCount > 0);
+			Prepared.SceneRowChanges = State->SlotAt(Input.TargetSlot)
+										   .Rows.Observe(
+											   rows,
+											   own ? Prepared.InstanceRevision : 0,
+											   Prepared.AcceptedCount > 0,
+											   &Prepared.Written
+										   );
 			State->SceneLooks = own ? Facts : nullptr;
 			if (!KeepWorldOrder()) {
 				ENGINE_DELTA_ROWS("render.scene.order", rows.size(), Prepared.SceneRowChanges.Rows.size());

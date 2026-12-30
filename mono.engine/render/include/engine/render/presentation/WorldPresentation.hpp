@@ -19,6 +19,7 @@
 #include <engine/render/View.hpp>
 #include <engine/render/capture/DataCapture.hpp>
 #include <engine/render/presentation/PresentationDamage.hpp>
+#include <engine/render/presentation/WrittenRows.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/environment/ReceiverIndex.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
@@ -171,6 +172,8 @@ namespace engine::render {
 		// replaced world never repeats an earlier list's revision. Zero means
 		// never collected.
 		uint64_t RowsRevision = 0;
+		// The rows the last collection wrote that moved `RowsRevision`, when it knew them.
+		WrittenRows Written;
 		// Sorted entity IDs for the world-drawable rows, before transparent rows are filtered.
 		std::vector<uint64_t> DrawableSourceIds;
 		// Entity IDs in row order from the build that sorted DrawableSourceIds.

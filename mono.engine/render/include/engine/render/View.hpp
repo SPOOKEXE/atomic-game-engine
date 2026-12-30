@@ -52,6 +52,7 @@ namespace engine::scene {
 namespace engine::render {
 	class AdornmentGeometry;
 	struct LampGlow;
+	struct WrittenRows;
 
 	// One emitter's worth of particles, and the state they share.
 	//
@@ -428,6 +429,8 @@ namespace engine::render {
 		// presentation signing hashes a list once and every camera sharing it
 		// reuses that value until the revision moves. Zero hashes every call.
 		uint64_t InstanceRevision = 0;
+		// What was written since an earlier `InstanceRevision`, or null. Borrowed as the rows are.
+		const WrittenRows *Written = nullptr;
 		std::span<const DataCaptureObjectLabel> ObjectLabels;
 		std::span<const DataCaptureSemanticLabel> SemanticLabels;
 		std::span<const DataCapturePartLabel> PartLabels;

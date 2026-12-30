@@ -223,7 +223,8 @@ namespace engine::render {
 			return;
 		}
 		const std::span<const scene::DrawInstance> rows = view.Instances;
-		const SceneRowWatch::Changes &changes = Held->Watch.Observe(rows, view.InstanceRevision, true);
+		const SceneRowWatch::Changes &changes =
+			Held->Watch.Observe(rows, view.InstanceRevision, true, view.Written);
 		const bool refitted = Held->BoundsMoved(rows, changes);
 		// The programs come with the other resources.
 		const uint64_t resources = state.ResourceEpoch - state.CameraPictureEpoch;

@@ -29,6 +29,7 @@ namespace client {
 			uint32_t Instances = 0;
 			uint32_t Joints = 0;
 			uint64_t Rows = 0;
+			engine::render::WrittenRows Written{};
 		};
 
 		// The rows and joints sit right after the prefix, aligned, so a
@@ -145,7 +146,8 @@ namespace client {
 		uint64_t tick,
 		float alpha,
 		std::span<const engine::core::CFrame> joints,
-		uint64_t rows
+		uint64_t rows,
+		const engine::render::WrittenRows *written
 	) {
 		ENGINE_PROFILE_CAT("Compositor::Publish", engine::core::ProfileCategory::Render);
 		Slot *slot = Find(id);
@@ -163,6 +165,7 @@ namespace client {
 		prefix.Instances = static_cast<uint32_t>(list.size());
 		prefix.Joints = static_cast<uint32_t>(joints.size());
 		prefix.Rows = rows;
+		if (written != nullptr) prefix.Written = *written;
 
 		engine::world::ViewHeader header;
 		header.World = slot->State.World;
@@ -224,7 +227,8 @@ namespace client {
 		uint64_t tick,
 		float alpha,
 		std::span<const engine::core::CFrame> joints,
-		uint64_t rows
+		uint64_t rows,
+		const engine::render::WrittenRows *written
 	) {
 		ENGINE_PROFILE_CAT("Compositor::CloseRows", engine::core::ProfileCategory::Render);
 		Slot *slot = Find(id);
@@ -239,6 +243,7 @@ namespace client {
 		prefix.Instances = static_cast<uint32_t>(slot->OpenedRows);
 		prefix.Joints = static_cast<uint32_t>(joints.size());
 		prefix.Rows = rows;
+		if (written != nullptr) prefix.Written = *written;
 		std::memcpy(out.data(), &prefix, sizeof(Prefix));
 		Keep(*slot, out, rows, slot->OpenedRows, joints.size());
 		if (!joints.empty()) {
@@ -302,6 +307,9 @@ namespace client {
 		uint64_t revision = engine::scene::MixSignature(1, selected.Index);
 		revision = engine::scene::MixSignature(revision, std::bit_cast<uint32_t>(spacing));
 		bool revised = true;
+		// The same number for the list as it was before the last view's rows were written.
+		uint64_t earlier = revision;
+		DrawnWritten = {};
 		if (selected.IsValid()) {
 			spacing = 0;
 			ViewFrame = {};
@@ -369,11 +377,20 @@ namespace client {
 			}
 
 			revised = revised && prefix.Rows != 0;
-			revision = engine::scene::MixSignature(revision, prefix.Rows);
-			revision = engine::scene::MixSignature(revision, index);
-			revision = engine::scene::MixSignature(revision, slot.State.World.Id());
-			revision = engine::scene::MixSignature(revision, count);
-			revision = engine::scene::MixSignature(revision, jointCount);
+			const auto folded = [&](uint64_t before, uint64_t published) {
+				for (const uint64_t part :
+					 {published,
+					  uint64_t(index),
+					  uint64_t(slot.State.World.Id()),
+					  uint64_t(count),
+					  uint64_t(jointCount)})
+					before = engine::scene::MixSignature(before, part);
+				return before;
+			};
+			// Only a view that is drawn alone keeps its rows' places.
+			if (Parts.empty() && prefix.Written.Tells(prefix.Rows)) DrawnWritten = prefix.Written;
+			earlier = folded(revision, prefix.Written.From);
+			revision = folded(revision, prefix.Rows);
 
 			// `Publish` already stamped each row's source world and dropped
 			// skin ranges past its joints, so the slot's rows are drawable as
@@ -444,6 +461,11 @@ namespace client {
 			States[index] = Slots[index].State;
 		}
 		CombinedRevision = revised ? (revision | 1) : 0;
+		if (DrawnWritten.From != 0 && Parts.size() == 1 && CombinedRevision != 0) {
+			DrawnWritten.From = earlier | 1;
+			DrawnWritten.To = CombinedRevision;
+		} else
+			DrawnWritten = {};
 	}
 
 	uint64_t Compositor::Dropped() const {

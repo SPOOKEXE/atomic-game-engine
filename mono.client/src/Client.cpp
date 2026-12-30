@@ -4458,7 +4458,8 @@ namespace client {
 					scene.Frame->Tick,
 					PresentationAlpha(scene.World),
 					scene.Frame->Joints,
-					scene.Frame->InstanceRevision
+					scene.Frame->InstanceRevision,
+					&scene.Frame->Written
 				);
 			}
 			// A paused data-factory world deliberately skips PreRender. Keep its
@@ -4596,7 +4597,8 @@ namespace client {
 							scene->Frame->Tick,
 							store.Time().Alpha,
 							scene->Frame->Joints,
-							scene->Frame->InstanceRevision
+							scene->Frame->InstanceRevision,
+							&scene->Frame->Written
 						);
 						return;
 					}
@@ -4616,7 +4618,8 @@ namespace client {
 						store.Time().Tick,
 						store.Time().Alpha,
 						list->JointFrames,
-						list->RowsRevision
+						list->RowsRevision,
+						&list->Written
 					);
 				});
 			}
@@ -5594,6 +5597,7 @@ namespace client {
 		view.CameraTemporalId = displayedCameraTemporalId;
 		view.Instances = drawn;
 		view.InstanceRevision = drawnRevision;
+		view.Written = &Views.Written();
 		view.ObjectLabels = drawnObjectLabels;
 		view.SemanticLabels = drawnSemanticLabels;
 		view.PartLabels = drawnPartLabels;

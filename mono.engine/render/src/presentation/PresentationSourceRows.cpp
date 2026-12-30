@@ -90,7 +90,13 @@ namespace engine::render {
 	}
 
 	bool RefreshPresentationSourceRows(
-		ecs::Store &store, DrawList &drawList, float alpha, size_t grain, bool moved, bool &changed
+		ecs::Store &store,
+		DrawList &drawList,
+		float alpha,
+		size_t grain,
+		bool moved,
+		bool &changed,
+		WrittenRows &written
 	) {
 		using scene::Bounds;
 		using scene::CharacterLimb;
@@ -120,11 +126,15 @@ namespace engine::render {
 				const auto *transform = store.Get<Transform>(source);
 				const auto *previous = store.Get<PreviousTransform>(source);
 				if (transform == nullptr || previous == nullptr) return false;
-				scene::DrawInstance &row = drawList.Instances[RowAt(drawList, place)];
+				const uint32_t slot = RowAt(drawList, place);
+				scene::DrawInstance &row = drawList.Instances[slot];
 				if (row.Source != source.Id) return false;
 				const core::CFrame presented = PresentedFrame(previous->Frame, transform->Frame, alpha);
-				went += SamePresentedFrame(row.Frame, presented) ? 0 : 1;
-				row.Frame = presented;
+				if (!SamePresentedFrame(row.Frame, presented)) {
+					row.Frame = presented;
+					written.Add(slot);
+					went++;
+				}
 				// Only a call that knows what was written may let go of a row: a limb that
 				// stands for a tick is moved on without a mark.
 				if (moved && SamePresentedFrame(previous->Frame, transform->Frame)) {
@@ -139,6 +149,7 @@ namespace engine::render {
 			return true;
 		}
 
+		written.Lose();
 		drawList.SourceMoves.assign(capacity, 0);
 		std::atomic_size_t movingSources = 0;
 		std::atomic_bool sourceOrderChanged = false;
@@ -243,7 +254,8 @@ namespace engine::render {
 		DrawList &drawList,
 		std::span<const ecs::Entity> sources,
 		float alpha,
-		bool &changed
+		bool &changed,
+		WrittenRows &written
 	) {
 		const std::vector<uint64_t> &ids = drawList.DrawableSourceIds;
 		constexpr size_t FEW = 64;
@@ -278,6 +290,7 @@ namespace engine::render {
 			// A write of what was there is no new list, or all that follows would look at it again.
 			if (std::memcmp(&row, &made, sizeof(row)) == 0) continue;
 			row = made;
+			written.Add(slot);
 			changed = true;
 			renewed++;
 		}

@@ -215,7 +215,8 @@ namespace client {
 				scene.Frame->Tick,
 				drawnAt,
 				scene.Frame->Joints,
-				scene.Frame->InstanceRevision
+				scene.Frame->InstanceRevision,
+				&scene.Frame->Written
 			);
 		};
 		if (frozen) {

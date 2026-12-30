@@ -150,6 +150,8 @@ namespace engine::render {
 		// The source list's `DrawList::RowsRevision` folded with the surface
 		// slot assignment applied to this copy, for `View::InstanceRevision`.
 		uint64_t InstanceRevision = 0;
+		// `DrawList::Written` for this copy.
+		WrittenRows Written;
 		// Object labels for capture output.
 		std::vector<DataCaptureObjectLabel> ObjectLabels;
 		// Semantic labels for capture output.

@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <random>
 #include <vector>
 
@@ -239,6 +240,9 @@ TEST_CASE("a list kept row by row is the one built from nothing", "[render][pres
 	World kept("draw-list-kept", 300, limbEach);
 	World built("draw-list-built", 300, limbEach);
 	std::mt19937 random(20261227);
+	std::vector<scene::DrawInstance> before;
+	uint64_t beforeRevision = 0;
+	size_t listed = 0;
 	const auto pick = [&random](size_t below) { return static_cast<size_t>(random() % below); };
 
 	for (int step = 0; step < 2000; step++) {
@@ -318,8 +322,26 @@ TEST_CASE("a list kept row by row is the one built from nothing", "[render][pres
 		built.Store.ResourceMutable<render::DrawList>()->SourcesReady = false;
 		const render::DrawList &full = built.Collect(alpha);
 		INFO("step " << step);
-		CheckSame(kept.Collect(alpha), full);
+		const render::DrawList &list = kept.Collect(alpha);
+		CheckSame(list, full);
+
+		// What says which rows were written has left none out.
+		if (list.RowsRevision != beforeRevision && list.Written.Tells(list.RowsRevision)) {
+			REQUIRE(list.Written.From == beforeRevision);
+			REQUIRE(before.size() == list.Instances.size());
+			for (const uint32_t row : list.Written.Listed())
+				before[row] = list.Instances[row];
+			REQUIRE(
+				std::memcmp(
+					before.data(), list.Instances.data(), before.size() * sizeof(scene::DrawInstance)
+				) == 0
+			);
+			listed++;
+		}
+		before = list.Instances;
+		beforeRevision = list.RowsRevision;
 	}
+	if (limbEach != 4) CHECK(listed > 400);
 	const auto &work = *kept.Store.Resource<render::DrawList>();
 	CHECK(work.RowsMade < built.Store.Resource<render::DrawList>()->RowsMade / 2);
 }

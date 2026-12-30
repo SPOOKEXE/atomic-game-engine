@@ -1363,6 +1363,9 @@ namespace engine::render {
 		const size_t skeletons = store.CountMatching<Skeleton>();
 		const size_t bones = skeletons == 0 ? 0 : store.CountMatching<Bone>();
 		PresentationSourceDamage sourceChanges;
+		// Kept at hand, since the list may be made another way after all.
+		WrittenRows wrote;
+		wrote.From = drawList->RowsRevision;
 		{
 			ENGINE_PROFILE_CAT("source changes", engine::core::ProfileCategory::Simulation);
 			sourceChanges = CollectPresentationSourceDamage(store, *drawList, matching, skeletons, bones);
@@ -1371,16 +1374,18 @@ namespace engine::render {
 			// Rows past the source prefix are last collection's derived rows.
 			bool changed = drawList->Instances.size() != drawList->BaseInstanceCount;
 			drawList->Instances.resize(drawList->BaseInstanceCount);
+			if (changed || drawList->RowsRevision != wrote.From) wrote.Lose();
 			bool whole = true;
 			const bool placed = drawList->HasInterpolation || sourceChanges.Pose;
 			if (placed) {
 				ENGINE_PROFILE_CAT("update draw frames", engine::core::ProfileCategory::Simulation);
 				whole = RefreshPresentationSourceRows(
-					store, *drawList, alpha, DRAW_LIST_GRAIN, sourceChanges.Pose, changed
+					store, *drawList, alpha, DRAW_LIST_GRAIN, sourceChanges.Pose, changed, wrote
 				);
 			}
 			if (whole && !sourceChanges.Rows.empty())
-				whole = PatchPresentationSourceRows(store, *drawList, sourceChanges.Rows, alpha, changed);
+				whole =
+					PatchPresentationSourceRows(store, *drawList, sourceChanges.Rows, alpha, changed, wrote);
 			if (whole) {
 				if (skeletons == 0) {
 					drawList->JointFrames.clear();
@@ -1389,19 +1394,33 @@ namespace engine::render {
 				} else if (placed || drawList->PosesMove || !sourceChanges.Rows.empty()) {
 					CollectSkinPalettes(store, *drawList, alpha, true);
 					changed = true;
+					for (const uint32_t row : drawList->SkinnedRows)
+						wrote.Add(row);
 				}
 				engine::core::Metrics::Count(
 					"render.instances", static_cast<double>(drawList->Instances.size())
 				);
 				{
 					ENGINE_PROFILE_CAT("reuse draw list.derived", engine::core::ProfileCategory::Simulation);
-					changed = AppendPresentationDerivedRows(store, *drawList) || changed;
+					if (AppendPresentationDerivedRows(store, *drawList)) {
+						changed = true;
+						wrote.Lose();
+					}
 				}
-				if (!ClearAbsentCaptureLabels(store, *drawList, changed)) {
+				bool labelled = false;
+				if (!ClearAbsentCaptureLabels(store, *drawList, labelled)) {
 					ENGINE_PROFILE_CAT("reuse draw list.labels", engine::core::ProfileCategory::Simulation);
-					changed = AssignCaptureLabels(store, *drawList) || changed;
+					labelled = AssignCaptureLabels(store, *drawList) || labelled;
 				}
-				if (changed) drawList->RowsRevision = NextDrawRowsRevision();
+				if (labelled) {
+					changed = true;
+					wrote.Lose();
+				}
+				if (changed) {
+					drawList->RowsRevision = NextDrawRowsRevision();
+					wrote.To = drawList->RowsRevision;
+					drawList->Written = wrote;
+				}
 				return;
 			}
 			// A row appeared or went, many were written, or a source query changed

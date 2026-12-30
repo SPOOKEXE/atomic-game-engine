@@ -1,6 +1,7 @@
 #include "capture/SceneRowWatch.hpp"
 
 #include <engine/core/DeltaProfile.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/parallel/Jobs.hpp>
 
@@ -152,8 +153,37 @@ namespace engine::render {
 		Resting = 0;
 	}
 
-	const SceneRowWatch::Changes &
-	SceneRowWatch::Observe(std::span<const scene::DrawInstance> rows, uint64_t revision, bool tell) {
+	void SceneRowWatch::CompareRow(const scene::DrawInstance &now, size_t index, bool tell, Range &range) {
+		scene::DrawInstance &before = Last.data()[index];
+		const auto *const old = reinterpret_cast<const std::byte *>(&before);
+		const auto *const fresh = reinterpret_cast<const std::byte *>(&now);
+		if (std::memcmp(old, fresh, sizeof(scene::DrawInstance)) == 0) return;
+		if (std::memcmp(old + PLACE_BYTES, fresh + PLACE_BYTES, sizeof(scene::DrawInstance) - PLACE_BYTES) !=
+			0) {
+			range.PlacedOnly = false;
+			range.OrderStands = range.OrderStands && SameButValues(old, fresh);
+		}
+		if (tell)
+			range.Swapped = range.Swapped || !SameThing(before, now);
+		else
+			before = now;
+		range.Changed.push_back(static_cast<uint32_t>(index));
+	}
+
+	bool SceneRowWatch::OnlyThese(std::span<const scene::DrawInstance> rows) const {
+		size_t next = 0;
+		for (size_t index = 0; index < rows.size(); index++) {
+			if (next < ChangedRows.size() && ChangedRows[next] == index)
+				next++;
+			else if (std::memcmp(&Last[index], &rows[index], sizeof(scene::DrawInstance)) != 0)
+				return false;
+		}
+		return true;
+	}
+
+	const SceneRowWatch::Changes &SceneRowWatch::Observe(
+		std::span<const scene::DrawInstance> rows, uint64_t revision, bool tell, const WrittenRows *written
+	) {
 		ENGINE_PROFILE_CAT("watch scene rows", core::ProfileCategory::Render);
 		Result = {};
 		Result.Sequence = ++Sequence;
@@ -168,6 +198,8 @@ namespace engine::render {
 			Result.Known = Result.Told = samePromise;
 			return Result;
 		}
+		const bool listed =
+			written != nullptr && written->Tells(revision) && written->From == PromisedRevision;
 		PromisedRows = rows.data();
 		PromisedCount = rows.size();
 		PromisedRevision = revision;
@@ -189,48 +221,51 @@ namespace engine::render {
 		// What was is needed until all is told.
 		if (tell && Ready && !comparable) (void)Match(rows);
 		Last.resize(rows.size());
-		const size_t ranges = (rows.size() + RANGE_ROWS - 1) / RANGE_ROWS;
+		const auto begins = [](Range &range) {
+			range.Changed.clear();
+			range.PlacedOnly = true;
+			range.OrderStands = true;
+			range.Swapped = false;
+		};
+		size_t ranges = (rows.size() + RANGE_ROWS - 1) / RANGE_ROWS;
 		if (Ranges.size() < ranges) Ranges.resize(ranges);
 		const scene::DrawInstance *const now = rows.data();
 		scene::DrawInstance *const before = Last.data();
-		parallel::Jobs::For(
-			ranges,
-			1,
-			[&](size_t firstRange, size_t endRange) {
-				for (size_t at = firstRange; at < endRange; at++) {
-					Range &range = Ranges[at];
-					range.Changed.clear();
-					range.PlacedOnly = true;
-					range.OrderStands = true;
-					range.Swapped = false;
-					const size_t begin = at * RANGE_ROWS;
-					const size_t end = std::min(rows.size(), begin + RANGE_ROWS);
-					if (!comparable) {
-						std::memcpy(before + begin, now + begin, (end - begin) * sizeof(scene::DrawInstance));
-						continue;
-					}
-					for (size_t index = begin; index < end; index++) {
-						const auto *const old = reinterpret_cast<const std::byte *>(before + index);
-						const auto *const fresh = reinterpret_cast<const std::byte *>(now + index);
-						if (std::memcmp(old, fresh, sizeof(scene::DrawInstance)) == 0) continue;
-						if (std::memcmp(
-								old + PLACE_BYTES,
-								fresh + PLACE_BYTES,
-								sizeof(scene::DrawInstance) - PLACE_BYTES
-							) != 0) {
-							range.PlacedOnly = false;
-							range.OrderStands = range.OrderStands && SameButValues(old, fresh);
+		size_t looked = rows.size();
+		if (comparable && listed) {
+			Listed.assign(written->Listed().begin(), written->Listed().end());
+			std::sort(Listed.begin(), Listed.end());
+			Listed.erase(std::unique(Listed.begin(), Listed.end()), Listed.end());
+			looked = Listed.size();
+			ranges = std::min<size_t>(ranges, 1);
+			for (Range &range : std::span(Ranges).first(ranges)) {
+				begins(range);
+				for (const uint32_t index : Listed)
+					if (index < rows.size()) CompareRow(now[index], index, tell, range);
+			}
+		} else {
+			parallel::Jobs::For(
+				ranges,
+				1,
+				[&](size_t firstRange, size_t endRange) {
+					for (size_t at = firstRange; at < endRange; at++) {
+						Range &range = Ranges[at];
+						begins(range);
+						const size_t begin = at * RANGE_ROWS;
+						const size_t end = std::min(rows.size(), begin + RANGE_ROWS);
+						if (!comparable) {
+							std::memcpy(
+								before + begin, now + begin, (end - begin) * sizeof(scene::DrawInstance)
+							);
+							continue;
 						}
-						if (tell)
-							range.Swapped = range.Swapped || !SameThing(before[index], now[index]);
-						else
-							before[index] = now[index];
-						range.Changed.push_back(static_cast<uint32_t>(index));
+						for (size_t index = begin; index < end; index++)
+							CompareRow(now[index], index, tell, range);
 					}
-				}
-			},
-			PARALLEL_RANGES
-		);
+				},
+				PARALLEL_RANGES
+			);
+		}
 		Ready = true;
 		if (!comparable) {
 			if (Result.Told && Busy(Result.Came.size(), rows.size())) {
@@ -248,7 +283,14 @@ namespace engine::render {
 			Result.OrderStands = Result.OrderStands && range.OrderStands;
 			swapped = swapped || range.Swapped;
 		}
-		ENGINE_DELTA_ROWS("render.rows.watch", rows.size(), ChangedRows.size());
+		ENGINE_DELTA_ROWS("render.rows.watch", looked, ChangedRows.size());
+#ifndef NDEBUG
+		if (looked != rows.size() && !OnlyThese(rows)) {
+			ENGINE_ERROR("render: a draw list was written where its `WrittenRows` do not say so");
+			Forget();
+			return Observe(rows, revision, tell);
+		}
+#endif
 		// An order made anew for another reason knows of all values.
 		if (!Result.OrderStands)
 			OrderAge = 0;
