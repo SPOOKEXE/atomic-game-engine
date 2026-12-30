@@ -29,10 +29,10 @@ MANIFEST = DEMO / "libraries/ForestFall/Rocks.luau"
 # each ledge on which it breaks, with the metres that ledge stands out.
 FALLS = [
     {"at": -61, "half": 0.8, "low": 1.5, "ledges": []},
-    {"at": -37, "half": 1.3, "low": 0.55, "ledges": []},
+    {"at": -37, "half": 1.3, "low": 1.2, "ledges": []},
     {"at": -21, "half": 0.4, "low": 0.1, "ledges": []},
     {"at": 4, "half": 2.9, "low": 0.0, "ledges": []},
-    {"at": 27, "half": 0.45, "low": 0.35, "ledges": []},
+    {"at": 27, "half": 0.45, "low": 0.8, "ledges": []},
     {"at": 49, "half": 1.4, "low": 0.3, "ledges": [(5.0, 2.5), (2.4, 4.7)]},
 ]
 TOP = 8.0
@@ -44,7 +44,8 @@ NET = 0.115
 def radius(angle):
     """Metres from the middle of the pool to the wall: no circle, but bays between ribs."""
     a = np.radians(angle)
-    return 13.0 + 0.9 * np.sin(2.3 * a + 0.8) + 0.6 * np.sin(5.1 * a + 2.0)
+    bays = 1 - smooth(60, 90, np.abs(angle))
+    return 13.0 + (0.9 + 0.6 * bays) * np.sin(2.3 * a + 0.8) + (0.6 + 0.3 * bays) * np.sin(5.1 * a + 2.0)
 
 
 def top(angle):

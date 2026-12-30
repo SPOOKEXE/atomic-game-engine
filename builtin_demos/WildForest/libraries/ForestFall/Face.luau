@@ -20,12 +20,12 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 
 	// Grey-brown stone with paler, rustier beds.
 	float bed = LookNoise(vec3(at.x * 0.12, at.y * 1.9 + broad * 1.3, at.z * 0.12) + 3.0);
-	vec3 stone = picture * mix(vec3(0.34, 0.345, 0.35), vec3(0.60, 0.50, 0.41), smoothstep(0.45, 0.85, bed)) * (0.6 + 0.8 * broad);
+	vec3 stone = picture * mix(vec3(0.20, 0.205, 0.215), vec3(0.40, 0.33, 0.265), smoothstep(0.5, 0.9, bed)) * (0.6 + 0.8 * broad);
 	float grey = dot(stone, vec3(0.3, 0.5, 0.2));
 	stone = mix(vec3(grey), stone, 0.85);
 
 	// Water fills the pores of rock: it goes dark and its colour deepens, and a film over it shines.
-	float wet = smoothstep(0.12, 0.62, damp + (mid - 0.5) * 0.5 + (0.5 - height) * 0.25);
+	float wet = smoothstep(0.05, 0.5, damp + (mid - 0.5) * 0.5 + (0.5 - height) * 0.25);
 	vec3 soaked = stone * mix(vec3(0.36), vec3(0.30, 0.33, 0.28), broad);
 	// Slime where it never dries.
 	float slime = wet * smoothstep(0.45, 0.8, LookNoise(at * vec3(1.6, 0.5, 1.6) + 50.0));
@@ -42,7 +42,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float green = smoothstep(0.0, 0.2, grown);
 	if (green > 0.0) {
 		float tuft = LookNoise(at * 46.0) * 0.6 + LookNoise(at * 17.0) * 0.4;
-		vec3 leaf = mix(vec3(0.014, 0.025, 0.006), vec3(0.052, 0.088, 0.018), tuft * (0.5 + 0.5 * height));
+		vec3 leaf = mix(vec3(0.014, 0.025, 0.006), vec3(0.052, 0.088, 0.018), smoothstep(0.2, 0.8, tuft) * (0.5 + 0.5 * height));
 		leaf = mix(leaf, leaf * vec3(1.35, 1.12, 0.8), smoothstep(0.55, 0.85, LookNoise(at * 1.7 + 3.0)));
 		albedo = mix(albedo, leaf, green * 0.95);
 		normal = normalize(mix(normal, normalize(i.Normal + (LookHash3(floor(at * 90.0)) - 0.5) * 0.6), green * 0.6));

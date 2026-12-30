@@ -40,10 +40,10 @@ local LEVEL = TOP - 0.3
 local FREE = { { 2.4, 0.1 }, { 6, 0.09 }, { 11, 0.08 } }
 local FALLS: { Fall } = {
 	{ At = -61, Half = 0.8, Low = 1.5, Depth = 0.18, Speed = 1.2, Way = FREE },
-	{ At = -37, Half = 1.3, Low = 0.55, Depth = 0.2, Speed = 1.3, Way = FREE },
+	{ At = -37, Half = 1.3, Low = 1.2, Depth = 0.2, Speed = 1.3, Way = FREE },
 	{ At = -21, Half = 0.4, Low = 0.1, Depth = 0.12, Speed = 0.7, Way = { { 1.5, 0.1 }, { 4, 0.09 }, { 8, 0.08 } } },
 	{ At = 4, Half = 2.9, Low = 0, Depth = 0.26, Speed = 1.5, Way = FREE },
-	{ At = 27, Half = 0.45, Low = 0.35, Depth = 0.12, Speed = 0.7, Way = { { 1.5, 0.1 }, { 4, 0.09 }, { 8, 0.08 } } },
+	{ At = 27, Half = 0.45, Low = 0.8, Depth = 0.12, Speed = 0.7, Way = { { 1.5, 0.1 }, { 4, 0.09 }, { 8, 0.08 } } },
 	{ At = 49, Half = 1.4, Low = 0.3, Depth = 0.2, Speed = 1.2, Way = { { 1.3, 5.2 }, { 2.4, 5.1 }, { 3.3, 2.6 }, { 4.5, 2.5 }, { 5.4, 0.1 }, { 8, 0.09 }, { 12, 0.08 } } },
 }
 -- The water on the shelf that feeds them.
@@ -55,20 +55,23 @@ local REACH = 44
 -- Stones that fell from the wall: the piece, where it lies, how it is turned, its size and its lean.
 local STONES: { { any } } = {
 	-- At the foot of the falls, where the water breaks on them.
-	{ "block_3", -9.6, 0.1, -3.4, 40, 1.1, 8 }, { "block_2", -7.1, 0.1, -6.6, 110, 1.2, -10 }, { "block_2", 4.6, 0.1, -9.6, 20, 1.5, 6 },
-	{ "block_3", 6.0, -0.1, -7.9, 200, 1.15, -6 }, { "block_3", -3.3, 0.05, -9.7, 75, 1.05, 0 }, { "block_2", 1.0, 0.1, -9.5, 300, 1.05, 12 },
-	{ "block_1", -1.6, 0, -8.6, 10, 1.2, 0 }, { "block_4", 3.2, 0, -8.3, 60, 1.5, 0 }, { "block_1", 9.6, 0.1, -3.2, 140, 1.4, 0 },
+	{ "block_3", -9.4, 0.1, -3.3, 40, 1.1, 8 }, { "block_2", -6.5, 0.1, -6.1, 110, 1.2, -10 }, { "block_2", 4.7, 0.1, -9.9, 20, 1.5, 6 },
+	{ "block_3", 6.1, -0.1, -8.1, 200, 1.15, -6 }, { "block_3", -3.3, 0.05, -9.8, 75, 1.05, 0 }, { "block_2", 1.1, 0.1, -10.2, 300, 1.05, 12 },
+	{ "block_1", -1.7, 0, -9.1, 10, 1.2, 0 }, { "block_4", 3.3, 0, -8.7, 60, 1.5, 0 }, { "block_1", 9.6, 0.1, -3.2, 140, 1.4, 0 },
+	-- On the ledges of the stepped fall, so its water breaks and has no straight edge.
+	{ "block_4", 7.7, 5.1, -8.3, 30, 1.1, 0 }, { "block_1", 8.3, 4.95, -7.7, 120, 0.62, 0 }, { "block_4", 8.8, 5.05, -6.9, 200, 1, 0 }, { "block_1", 9.5, 5, -6.5, 75, 0.7, 0 },
+	{ "block_1", 6.1, 2.45, -7.1, 15, 0.8, 0 }, { "block_4", 6.5, 2.45, -6.3, 160, 1.2, 0 }, { "block_1", 7.2, 2.4, -5.7, 250, 0.66, 0 }, { "block_4", 7.7, 2.5, -5.1, 100, 1.35, 0 },
 	-- On the edge, between one lip and the next.
-	{ "block_3", -12.4, 6.9, -8.2, 20, 0.95, 6 }, { "block_2", -9.7, 7.9, -10.4, 75, 1.15, -8 }, { "block_3", -6.1, 8.2, -12.3, 150, 0.8, 5 },
-	{ "block_2", -2.9, 8.15, -13.6, 10, 1.1, 8 }, { "block_3", 4.6, 8.1, -12.9, 200, 0.85, -6 }, { "block_2", 7.9, 8.1, -10.9, 95, 1.05, 4 },
-	{ "block_1", -4.0, 8.3, -13.4, 60, 1.2, 0 }, { "block_1", 5.9, 8.3, -13.2, 130, 1.3, 0 },
+	{ "block_3", -11.9, 6.9, -7.9, 20, 0.95, 6 }, { "block_2", -9.2, 7.9, -9.8, 75, 1.15, -8 }, { "block_3", -6, 8.2, -12.1, 150, 0.8, 5 },
+	{ "block_2", -3, 8.15, -14, 10, 1.1, 8 }, { "block_3", 4.7, 8.1, -13.3, 200, 0.85, -6 }, { "block_2", 8, 8.1, -11.1, 95, 1.05, 4 },
+	{ "block_1", -4.1, 8.3, -13.6, 60, 1.2, 0 }, { "block_1", 6, 8.3, -13.5, 130, 1.3, 0 },
 	-- In the pool and on its banks, as the last flood left them.
 	{ "block_3", -11.2, 0.25, 5.2, 15, 1.4, 5 }, { "block_2", -9.2, 0.1, 7.6, 160, 1.2, 0 }, { "block_4", -7.6, 0, 6.3, 70, 1.6, 0 },
-	{ "slab_1", 12.0, 0.2, 5.2, 25, 1.2, 4 }, { "block_3", 10.3, 0.25, 7.6, 230, 1.0, -5 }, { "block_4", 8.6, 0.05, 7.7, 130, 1.7, 0 },
-	{ "block_2", 3.4, 0.35, 11.9, 45, 1.15, 0 }, { "block_4", 5.2, 0.2, 11.2, 10, 1.5, 0 }, { "slab_2", 0.2, 0.2, 12.0, 80, 1.1, 3 },
+	{ "block_2", 11.2, 0.1, 2.4, 25, 1.9, 4 }, { "block_3", 12.6, 0.3, 4.6, 80, 1.25, 4 }, { "block_3", 10.3, 0.25, 7.6, 230, 1.0, -5 }, { "block_4", 8.6, 0.05, 7.7, 130, 1.7, 0 },
+	{ "block_2", 3.4, 0.35, 11.9, 45, 1.15, 0 }, { "block_4", 5.2, 0.2, 11.2, 10, 1.5, 0 }, { "slab_2", 0.2, 0.2, 12, 80, 1.1, 3 },
 	{ "block_1", -1.9, 0.3, 12.2, 200, 1.3, 0 }, { "block_3", 13.6, 0.9, 9.4, 300, 0.9, 6 },
 	-- Steps in the mouth of the creek.
-	{ "slab_3", -7.4, -0.35, 13.4, 28, 1, 0 }, { "block_1", -10.1, 0.1, 13.0, 100, 1.2, 0 }, { "block_2", -4.9, 0.15, 13.6, 250, 0.9, 0 },
+	{ "slab_3", -7.4, -0.35, 13.4, 28, 1, 0 }, { "block_1", -10.1, 0.1, 13, 100, 1.2, 0 }, { "block_2", -4.9, 0.15, 13.6, 250, 0.9, 0 },
 }
 
 -- What is painted for the plants of the banks and for those of the rock.
@@ -82,10 +85,10 @@ local PLANTS: { [string]: { [string]: any } } = {
 		Stratum = "Canopy",
 		Crown = "Round",
 		Leaf = "Lobed",
-		Size = { Height = 11, Spread = 4.6, SizeVariation = 0 },
-		Stem = { StemRadius = 0.3, RootFlare = 0.8, BareStem = 0.42, Lean = 0, Crook = 0.6, BarkColor = "#4e463b", BarkAccent = "#2f2a24" },
+		Size = { Height = 12, Spread = 4.6, SizeVariation = 0 },
+		Stem = { StemRadius = 0.3, RootFlare = 0.8, BareStem = 0.5, Lean = 0, Crook = 0.6, BarkColor = "#4e463b", BarkAccent = "#2f2a24" },
 		Branches = { BranchCount = 34, BranchAngleLow = 100, BranchAngleHigh = 40, BranchDroop = 0.3, LightSeeking = 0.3, TwigCount = 9, TwigLength = 0.4, TwigDroop = 0.3 },
-		Leaves = { LeafCount = 7500, LeafLength = 0.21, LeafWidth = 0.6, LeafDroop = 0.4, LeafColor = "#2a401a", LeafAccent = "#4a6428", Translucency = 0.9 },
+		Leaves = { LeafCount = 12000, LeafLength = 0.15, LeafWidth = 0.6, LeafDroop = 0.4, LeafColor = "#2a401a", LeafAccent = "#4a6428", Translucency = 0.9 },
 		Placement = { Abundance = 0 },
 	},
 	-- White stars over dark leaves, in drifts.
@@ -153,13 +156,14 @@ local function now(): Vector3
 	return WildScout.Zero()
 end
 
-local function radius(angle: number): number
-	local a = math.rad(angle)
-	return 13 + 0.9 * math.sin(2.3 * a + 0.8) + 0.6 * math.sin(5.1 * a + 2)
-end
 local function smooth(low: number, high: number, x: number): number
 	local t = math.clamp((x - low) / (high - low), 0, 1)
 	return t * t * (3 - 2 * t)
+end
+local function radius(angle: number): number
+	local a = math.rad(angle)
+	local bays = 1 - smooth(60, 90, math.abs(angle))
+	return 13 + (0.9 + 0.6 * bays) * math.sin(2.3 * a + 0.8) + (0.6 + 0.3 * bays) * math.sin(5.1 * a + 2)
 end
 local function out(angle: number, metres: number, height: number): Vector3
 	local a, r = math.rad(angle), radius(angle) - metres
@@ -413,7 +417,7 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 				Width = fall.Half * wide,
 				-- In deep water, for a thin and fast sheet would shoot on as clear as glass and foam only where it stops.
 				Depth = if index == 1 then 0.6 elseif after >= 0 then 1.8 else fall.Depth,
-				Speed = if index < 3 then 0.6 elseif after == 0 then 2.2 elseif after == 1 then 1.2 elseif after == 2 then 0.8 else fall.Speed,
+				Speed = if index < 3 then 0.6 elseif after == 0 then 3 elseif after == 1 then 2.1 elseif after == 2 then 1.4 else fall.Speed,
 			})
 		end
 		local body = river(`Fall {number}`, points, folder)
@@ -479,7 +483,7 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 		local high = math.cos((Lighting.ClockTime - 12) / 12 * math.pi) * math.cos(math.rad(Lighting.GeographicLatitude))
 		local share = 0.1 + 0.9 * smooth(0.25, 0.62, high)
 		for _, mist in mists do
-			mist.Color = Color3.new(0.80 * share, 0.88 * share, 0.95 * share)
+			mist.Color = Color3.new(0.6 * share, 0.8 * share, share)
 		end
 	end
 	for _, fall in FALLS do
@@ -488,9 +492,9 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 			local mist = Instance.new("FogVolume")
 			mist.Name = "Mist"
 			mist.Shape = Enum.VolumeShape.Ellipsoid
-			mist.Bounds = Vector3.new(fall.Half * 2 + 4.5, 5.5, 5.5)
-			mist.CFrame = home * CFrame.new(out(fall.At, foot[1] + 0.9, 1)) * CFrame.Angles(0, -math.rad(fall.At), 0)
-			mist.Density = 0.026
+			mist.Bounds = Vector3.new(fall.Half * 2 + 3.6, 3.6, 4.6)
+			mist.CFrame = home * CFrame.new(out(fall.At, foot[1] + 0.7, 0.5)) * CFrame.Angles(0, -math.rad(fall.At), 0)
+			mist.Density = 0.05
 			mist.Extinction = 0.5
 			mist.Falloff = 1
 			mist.NoiseScale = 0.45
