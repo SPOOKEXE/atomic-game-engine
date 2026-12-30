@@ -11,6 +11,7 @@ namespace engine::render {
 			settings::DEPTH_FORMAT,
 			settings::GPU_QUEUES,
 			settings::TRACED_LIGHT,
+			settings::IMAGEGRAPH_FUSION,
 			settings::DEFORM_TIMING,
 			settings::PROBE_DIRECTORY,
 			settings::PROBE_FIRST,

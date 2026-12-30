@@ -5,15 +5,22 @@
 
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "resources/ChannelStorage.hpp"
+#include "resources/ShaderBinary.hpp"
 
+#include <engine/assets/ContentHash.hpp>
 #include <engine/imagegraph/Document.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/resources/TextureTable.hpp>
 
 #include <SDL3/SDL_gpu.h>
 
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <map>
+#include <memory>
+#include <optional>
 #include <unordered_map>
 
 namespace engine::render {
@@ -43,7 +50,47 @@ namespace engine::render {
 		SDL_GPUTexture *Texture = nullptr;
 		ImageGraphGpuImage Image;
 		uint64_t AuthoredSignature = 0;
+		// What the texture holds. The image stays as it was when the texture is given up, so that
+		// the next one is stored alike.
 		uint64_t AcceptedSignature = 0;
+		// What was last worked out, whether or not an image kept it.
+		uint64_t ComputedSignature = 0;
+		// A node that changed read this one while it stood still, so its image is worth keeping.
+		bool Kept = false;
+	};
+	struct ImageGraphFusionInput;
+	// Nodes that one dispatch draws. See ImageGraphFusion.hpp.
+	struct ImageGraphFusedPass {
+		// In drawing order.
+		std::vector<uint32_t> Nodes;
+		// Whose images it samples and writes, in binding order.
+		std::vector<uint32_t> Reads;
+		std::vector<uint32_t> Writes;
+		// Its shader. Empty for one node, which the one-node shader draws, and once it is compiled.
+		std::string Source;
+	};
+	// The shader of one fused pass, shared by every graph that has the same one.
+	struct ImageGraphProgram {
+		explicit ImageGraphProgram(SDL_GPUDevice *device) : Device(device) {}
+		~ImageGraphProgram();
+		ImageGraphProgram(const ImageGraphProgram &) = delete;
+		ImageGraphProgram &operator=(const ImageGraphProgram &) = delete;
+
+		SDL_GPUDevice *Device;
+		// Set by the task that makes it.
+		std::atomic<SDL_GPUComputePipeline *> Pipeline{nullptr};
+		std::atomic<bool> Refused{false};
+	};
+	// One set of nodes that was drawn together, and once it has come back often enough, the passes
+	// that draw it. See ImageGraphFusion.hpp.
+	struct ImageGraphFusedPlan {
+		uint64_t Key = 0;
+		uint32_t Seen = 0;
+		uint64_t Used = 0;
+		bool Refused = false;
+		std::vector<ImageGraphFusedPass> Passes;
+		// One for each pass, null where the one-node shader draws it.
+		std::vector<std::shared_ptr<ImageGraphProgram>> Programs;
 	};
 	struct ImageGraphGpuPublication {
 		core::Name Name;
@@ -63,6 +110,9 @@ namespace engine::render {
 		uint64_t GeometrySignature = 0;
 		std::vector<imagegraph::ExecutionPlan> Executions;
 		std::vector<uint64_t> ExecutionSignatures;
+		std::vector<ImageGraphFusedPlan> Fused;
+		// Evaluations in a row that ran fused.
+		uint32_t FusedRun = 0;
 		// Content-addressed source texture the last Pending evaluation waits for.
 		core::Name NeededSource;
 		core::Name MissingSource;
@@ -146,11 +196,18 @@ namespace engine::render {
 			// How often evaluations ask the device what it has finished. Every graph of a frame
 			// asks, and the answers of one frame are the same.
 			std::chrono::microseconds Poll{1000};
+			// Times the same nodes are drawn together before they get shaders of their own. A graph
+			// that is drawn once never pays for a compile.
+			uint32_t FuseAfter = 3;
+			// Fused evaluations in a row after which images that only the one-node shader needs go.
+			uint32_t ReleaseAfter = 60;
 		};
 		// Each node may retire its texture, plus one publication.
 		static constexpr size_t MAXIMUM_RETIRED = imagegraph::Limits::MaximumNodes + 1;
 		// Blur scratch shapes kept for the next blur.
 		static constexpr size_t MAXIMUM_SCRATCHES = 4;
+		// Sets of nodes one graph remembers. Inputs that move apart from each other make several.
+		static constexpr size_t MAXIMUM_FUSED = 8;
 		// Intermediate and publication formats; see INTERMEDIATES and PUBLICATIONS.
 		static constexpr size_t INTERMEDIATE_FORMATS = 6;
 		static constexpr size_t PUBLICATION_FORMATS = 8;
@@ -201,6 +258,12 @@ namespace engine::render {
 		ImageGraphStatistics Profile;
 		uint64_t Sequence = 0;
 		bool Instrumented = false;
+		std::map<assets::ContentHash, std::weak_ptr<ImageGraphProgram>> Programs;
+		uint64_t FusedClock = 0;
+		// The numbers of the pass being recorded.
+		std::vector<std::array<uint32_t, 4>> Numbers;
+		// Makes the programs. It ends before what its tasks use does.
+		std::optional<parallel::TaskScope> Making;
 
 		// A table slot is reserved before recording. Commit cannot allocate and happens
 		// only after submit succeeds; cancel removes only an empty newly reserved slot.
@@ -226,6 +289,10 @@ namespace engine::render {
 		// Their publications stay, so they keep answering Reused until their next edit.
 		void EvictResting(SDL_GPUDevice *, const ImageGraphGpuDocument &keep, size_t wanted);
 		void ReleaseDocument(SDL_GPUDevice *, TextureTable &, ImageGraphGpuDocument &);
+		// The passes for these nodes, or null while the one-node shader has to draw them: they have
+		// not come back often enough, their shaders are being made, or they cannot be fused.
+		const ImageGraphFusedPlan *
+		Fuse(SDL_GPUDevice *, const ShaderBinary &, ImageGraphGpuDocument &, const ImageGraphFusionInput &);
 		void Shutdown(SDL_GPUDevice *, TextureTable &);
 	};
 
@@ -242,6 +309,16 @@ namespace engine::render {
 		uint32_t stored,
 		uint32_t firstRow = 0,
 		uint32_t rows = 0
+	);
+	// Draws one fused pass over an image of `extent`.
+	bool RecordFusedImageGraphPass(
+		SDL_GPUCommandBuffer *,
+		SDL_GPUComputePipeline *,
+		SDL_GPUSampler *,
+		std::span<SDL_GPUTexture *const> reads,
+		std::span<SDL_GPUTexture *const> writes,
+		std::span<const std::array<uint32_t, 4>> numbers,
+		const imagegraph::ImageExtent &extent
 	);
 	// The part of a source a publication copies and how. A zero extent copies
 	// the whole source. Stored is `ChannelStorage::Selection` of the target.

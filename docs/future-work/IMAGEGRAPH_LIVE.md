@@ -206,6 +206,16 @@ The renderer runs every kind except `image.mesh_attribute`, `image.mesh_capsules
 
 `just bench suite.engine.render.bench.imagegraph-gpu` cooks a 2048 by 2048, 20-node skin detail graph (region UV, voronoi, ramp, noise, rings, levels, maths, masked blend modes, blur, normal, warp, channels and gradient) and prints completed GPU timestamps. On 2026-11-22 with the `bench` preset on Vulkan, paced at `MONO_GPU_BUDGET_PERCENT=25` with other desktop work active, 11 samples took 13.3 to 33.1 ms of GPU time, median 17.7 ms, with 0.2 to 0.4 ms of CPU recording. Each sample re-seeds every generator; 18 dispatches ran, since the source and the unseeded solid stay resident. This is under the 50 ms target, measured on one machine.
 
+### A moving graph gets shaders of its own
+
+One dispatch a node is how a graph starts, and how a graph that is drawn once stays. When the same nodes have been drawn together three times, the renderer writes shaders that each draw many of them, compiles those in the background, and changes over when all are ready. The compiled words are kept on disk with the other shaders.
+
+- A run of nodes that look at their own pixel alone shares one shader. `resize`, `crop`, `transform`, `flip`, `normal`, `warp`, `lookup`, `project`, `scatter` and a generator with a Vector of another size need a finished image, so what they read ends a pass. `source`, `blur` and `reduce` keep the one-node shader.
+- Numbers, seeds, colours and ramp stops never compile anything, so animate those. An option (a `mode`, `type`, `channels`, a flag), a size or a number of stops is part of the shader: each new choice draws the old way until its shaders are there.
+- A node that stands still beside a moving one keeps its image and is not drawn.
+- Results are not the same to the bit. A value at a hard edge may fall on its other side.
+- `render.imagegraph-fusion` set to `false` turns it off. The metric `render.imagegraph.fused_dispatches` counts the shared ones, beside `render.imagegraph.dispatches`.
+
 ## Studio status
 
 Studio provides parameter and binding controls, GPU preview, `PublishLive` and `Apply` into ordinary image slots. Real-editor checks passed graph sizing, v2 save/open, diagnostics, last-good behavior, missing-key refusal, two undock/resnap cycles, three consecutive Play/Stop cycles and the final native viewport drag/resnap. The restored orange output appeared in both ImageLabel and ParticleEmitter. An isolated task store allowed successful signed publish/apply checks without changing the default user store. A mismatched signing key was refused without writes. The historical 661-suite result remains on `7d6c3c0e`; current strict CI passed 664 suites. Full dev and server CTest passed on the earlier implementation snapshot. See the live plan for measured results and verification limits.

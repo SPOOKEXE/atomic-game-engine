@@ -27,6 +27,12 @@ namespace engine::render::settings {
 		"off",
 		"Use the private GPU queue backend: off, serial or parallel"
 	};
+	inline constexpr core::FlagDescription IMAGEGRAPH_FUSION{
+		"render.imagegraph-fusion",
+		core::FlagKind::Boolean,
+		"true",
+		"Whether a moving image graph gets shaders of its own that draw many nodes at once"
+	};
 	inline constexpr core::FlagDescription TRACED_LIGHT{
 		"render.traced-light",
 		core::FlagKind::Boolean,

@@ -195,6 +195,17 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   before SDL sees it: `AdmitShaderModule` for words this process did not compile, and
   `ReachesOnlyItsSlots` with the counts the pipeline declares. A driver checks neither.
 
+## Image graph shaders
+
+- What a node kind does to a pixel is in `imagegraph-kinds.glsl` and nowhere else. Two hosts call it:
+  `imagegraph-nodes.glsl`, one node a dispatch, and the shaders that `ImageGraphFusion.cpp` writes for a
+  graph that keeps moving. A new kind needs its function there, a branch in the first, and in the second
+  its call (`Call`), the numbers it reads (`MovingOf`) and whether it reads away from its pixel (`Samples`).
+  `tests/compute/ImageGraphFusion.cpp` draws random graphs both ways: add the kind to them.
+- What moves goes in the uniform block and what shapes the shader goes in its text. A number written into
+  the text compiles a shader for every value.
+- A fused node may have no image. Ask what the output lacks, never whether every node is resident.
+
 ## Mirrors and surfaces
 
 - `PlanSurfaceCaptures` decides every mirror capture inside its budgets, children

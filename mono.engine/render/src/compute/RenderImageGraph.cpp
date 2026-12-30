@@ -1,15 +1,22 @@
+#include "RenderSettings.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "compute/ImageGraphFusion.hpp"
 #include "compute/ImageGraphGpu.hpp"
+#include "resources/DeviceShaders.hpp"
+#include "resources/ShaderPrograms.hpp"
 
 #include <engine/assets/WorkLog.hpp>
 #include <engine/core/Clock.hpp>
+#include <engine/core/Config.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/imagegraph/Channels.hpp>
 #include <engine/imagegraph/Kernels.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/compute/ImageGraph.hpp>
 
 #include <algorithm>
@@ -78,7 +85,7 @@ namespace engine::render {
 			return signature;
 		}
 		// Beside a kind's options in Control[3] (noise, voronoi, normal map,
-		// warp): the node is seamless. Mirrors SEAMLESS in imagegraph-nodes.glsl.
+		// warp): the node is seamless. Mirrors SEAMLESS in imagegraph-kinds.glsl.
 		constexpr uint32_t SEAMLESS_BIT = 256;
 
 		bool OneChannel(assets::TextureFormat format) {
@@ -820,7 +827,111 @@ namespace engine::render {
 		}
 		graph = {};
 	}
+	ImageGraphProgram::~ImageGraphProgram() {
+		if (SDL_GPUComputePipeline *made = Pipeline.exchange(nullptr))
+			SDL_ReleaseGPUComputePipeline(Device, made);
+	}
+	const ImageGraphFusedPlan *ImageGraphGpuState::Fuse(
+		SDL_GPUDevice *device,
+		const ShaderBinary &binary,
+		ImageGraphGpuDocument &graph,
+		const ImageGraphFusionInput &input
+	) {
+		// Without a worker the frame itself would have to wait for the compiler.
+		if (input.Order.size() < 2 || parallel::Jobs::WorkerCount() == 0 ||
+			!core::Config::Read(settings::IMAGEGRAPH_FUSION).Boolean)
+			return nullptr;
+		const uint64_t key = ImageGraphFusionKey(input);
+		auto plan = std::ranges::find(graph.Fused, key, &ImageGraphFusedPlan::Key);
+		if (plan == graph.Fused.end()) {
+			if (graph.Fused.size() < MAXIMUM_FUSED)
+				plan = graph.Fused.emplace(graph.Fused.end());
+			else
+				plan = std::ranges::min_element(graph.Fused, {}, &ImageGraphFusedPlan::Used);
+			*plan = {.Key = key};
+		}
+		plan->Used = ++FusedClock;
+		if (plan->Refused) return nullptr;
+		if (plan->Seen < Bound.FuseAfter) {
+			if (++plan->Seen < Bound.FuseAfter) return nullptr;
+			plan->Passes = FuseImageGraph(input);
+			plan->Refused = std::ranges::all_of(plan->Passes, [](const ImageGraphFusedPass &pass) {
+				return pass.Source.empty();
+			});
+			if (plan->Refused) return nullptr;
+			std::erase_if(Programs, [](const auto &entry) { return entry.second.expired(); });
+			struct Order {
+				std::shared_ptr<ImageGraphProgram> Program;
+				std::string Source;
+				uint32_t Reads = 0, Writes = 0;
+			};
+			std::vector<Order> orders;
+			for (ImageGraphFusedPass &pass : plan->Passes) {
+				auto &program = plan->Programs.emplace_back();
+				if (pass.Source.empty()) continue;
+				auto &known =
+					Programs[ShaderPrograms::KeyOf(ShaderStage::Compute, pass.Source, ShaderEffort::Full)];
+				const std::string source = std::exchange(pass.Source, {});
+				program = known.lock();
+				if (program != nullptr) continue;
+				known = program = std::make_shared<ImageGraphProgram>(device);
+				orders.push_back(
+					{program,
+					 source,
+					 static_cast<uint32_t>(pass.Reads.size()),
+					 static_cast<uint32_t>(pass.Writes.size())}
+				);
+			}
+			if (!Making) Making.emplace("render.imagegraph", parallel::TaskLane::Background);
+			// One after another: nothing waits for them, and the frame needs the cores.
+			if (!orders.empty())
+				(void)Making->Start(
+					"render.imagegraph-fuse",
+					[device, binary, orders = std::move(orders), &cancelled = Making->CancelFlag()] {
+						for (const Order &order : orders) {
+							if (cancelled.load()) return;
+							const auto words = ShaderPrograms::Shared()->Make(
+								ShaderStage::Compute,
+								order.Source,
+								"imagegraph-fused.comp",
+								ShaderEffort::Full
+							);
+							SDL_GPUComputePipeline *made = nullptr;
+							if (!words->Failed) {
+								SDL_GPUComputePipelineCreateInfo info{};
+								info.code = reinterpret_cast<const uint8_t *>(words->SpirV.data());
+								info.code_size = words->SpirV.size() * sizeof(uint32_t);
+								info.entrypoint = binary.EntryPoint;
+								info.format = binary.Format;
+								info.num_samplers = order.Reads;
+								info.num_readwrite_storage_textures = order.Writes;
+								info.num_uniform_buffers = 1;
+								info.threadcount_x = info.threadcount_y = 8;
+								info.threadcount_z = 1;
+								made = CreateDeviceCompute(device, info);
+							}
+							// The one-node shader goes on drawing such a graph, so this is no error.
+							if (made == nullptr)
+								ENGINE_WARN(
+									"an image graph keeps one dispatch a node: {}",
+									words->Failed ? words->Error : std::string(SDL_GetError())
+								);
+							order.Program->Refused.store(made == nullptr);
+							order.Program->Pipeline.store(made);
+						}
+					}
+				);
+		}
+		for (const auto &program : plan->Programs) {
+			if (program == nullptr || program->Pipeline.load() != nullptr) continue;
+			plan->Refused = program->Refused.load();
+			return nullptr;
+		}
+		return &*plan;
+	}
+
 	void ImageGraphGpuState::Shutdown(SDL_GPUDevice *device, TextureTable &table) {
+		Making.reset();
 		AbandonJob(device);
 		if (JobFence) SDL_ReleaseGPUFence(device, JobFence);
 		JobFence = nullptr;
@@ -830,6 +941,7 @@ namespace engine::render {
 			ReleaseDocument(device, table, graph);
 		}
 		Documents.clear();
+		Programs.clear();
 		for (Pending &pending : PendingSubmissions) {
 			if (pending.Fence) SDL_ReleaseGPUFence(device, pending.Fence);
 			for (size_t index = 0; index < pending.Count; ++index)
@@ -887,6 +999,7 @@ namespace engine::render {
 			for (std::string_view metric :
 				 {"render.imagegraph.cache_hits",
 				  "render.imagegraph.dispatches",
+				  "render.imagegraph.fused_dispatches",
 				  "render.imagegraph.command_buffers",
 				  "render.imagegraph.published_bytes",
 				  "render.imagegraph.allocated_bytes",
@@ -1460,6 +1573,8 @@ namespace engine::render {
 		const auto started = std::chrono::steady_clock::now();
 		std::array<SDL_GPUTexture *, imagegraph::Limits::MaximumNodes> textures{};
 		std::array<ImageGraphGpuUniforms, imagegraph::Limits::MaximumNodes> uniforms{};
+		// Which nodes this evaluation works out, and which of them it needs a new texture for.
+		std::array<uint8_t, imagegraph::Limits::MaximumNodes> drawn{};
 		std::array<uint8_t, imagegraph::Limits::MaximumNodes> allocated{};
 		// What each node writes: its resident image where that fits, a new one otherwise.
 		std::array<ImageGraphGpuImage, imagegraph::Limits::MaximumNodes> images{};
@@ -1540,41 +1655,45 @@ namespace engine::render {
 				);
 			}
 			imagegraph::ChannelLayouts(graph.Document, graph.Plan, sourceLayouts, state.Layouts);
-			size_t newBytes = 0;
-			std::array<ImageGraphGpuImage, ImageGraphGpuState::MAXIMUM_SCRATCHES> newScratches{};
-			size_t newScratchCount = 0;
+			std::array<uint8_t, imagegraph::Limits::MaximumNodes> fits{};
 			for (size_t index : execution.Order) {
-				const auto &extent = execution.Extents[index];
 				const auto &resident = graph.Nodes[index];
 				const auto &layout = state.Layouts[index];
-				images[index] = IntermediateImage(state, extent, intermediateFormat, layout);
-				allocated[index] =
-					!resident.Texture || !Fits(resident.Image, images[index], intermediateFormat, layout);
-				if (allocated[index])
-					newBytes += images[index].Extent.Bytes;
-				else
-					images[index] = resident.Image;
-				if (std::holds_alternative<imagegraph::Blur>(graph.Document.Nodes[index].Value)) {
-					const auto scratch = ScratchImage(state, images[index]);
-					const bool held =
-						std::any_of(state.Scratches.begin(), state.Scratches.end(), [&](const auto &kept) {
-							return kept.Image == scratch;
-						});
-					const auto counted = newScratches.begin() + static_cast<ptrdiff_t>(newScratchCount);
-					if (!held && newScratchCount < newScratches.size() &&
-						std::find(newScratches.begin(), counted, scratch) == counted) {
-						newScratches[newScratchCount++] = scratch;
-						newBytes += scratch.Extent.Bytes;
-					}
+				images[index] =
+					IntermediateImage(state, execution.Extents[index], intermediateFormat, layout);
+				if (!Fits(resident.Image, images[index], intermediateFormat, layout)) continue;
+				images[index] = resident.Image;
+				fits[index] = resident.Texture != nullptr;
+			}
+			// Only what the output still lacks is drawn. A fused shader leaves nodes without an image,
+			// and one of those counts for nothing until a node that is drawn reads it.
+			const auto stale = [&](size_t index) {
+				return !fits[index] || graph.Nodes[index].AcceptedSignature != signatures[index];
+			};
+			drawn[targetIndex] = stale(targetIndex);
+			for (auto node = execution.Order.rbegin(); node != execution.Order.rend(); ++node) {
+				if (!drawn[*node]) continue;
+				const bool moved = graph.Nodes[*node].ComputedSignature != signatures[*node];
+				for (const size_t input : graph.Plan.Inputs[*node]) {
+					drawn[input] |= uint8_t(stale(input));
+					auto &read = graph.Nodes[input];
+					if (moved && (!drawn[input] || read.ComputedSignature == signatures[input]))
+						read.Kept = true;
 				}
-				// A resident image that still holds this result is not drawn, so it needs no controls.
-				if (!allocated[index] && resident.AcceptedSignature == signatures[index]) continue;
+			}
+			std::vector<size_t> drawing;
+			drawing.reserve(execution.Order.size());
+			std::array<uint8_t, imagegraph::Limits::MaximumNodes> kept{};
+			for (size_t index : execution.Order) {
+				if (!drawn[index]) continue;
+				drawing.push_back(index);
+				kept[index] = index == targetIndex || graph.Nodes[index].Kept;
 				const auto input = graph.Plan.Inputs[index].empty()
-									   ? extent
+									   ? execution.Extents[index]
 									   : execution.Extents[graph.Plan.Inputs[index][0]];
 				if (!Uniforms(
 						graph.Document.Nodes[index],
-						extent,
+						execution.Extents[index],
 						input,
 						sourceFormats[index],
 						uniforms[index],
@@ -1582,6 +1701,42 @@ namespace engine::render {
 					)) {
 					cleanup();
 					return ImageGraphEvaluation::Refused;
+				}
+			}
+			const ImageGraphFusedPlan *fused = nullptr;
+			if (execution.PixelWork <= state.Bound.ResidentWork)
+				fused = state.Fuse(
+					State->Device,
+					State->Binary,
+					graph,
+					{drawing, graph.Plan.Inputs, uniforms, images, kept, intermediateFormat == WIDE_FORMAT}
+				);
+			// The nodes whose image this evaluation writes.
+			std::array<uint8_t, imagegraph::Limits::MaximumNodes> written{};
+			if (fused != nullptr) {
+				for (const ImageGraphFusedPass &pass : fused->Passes)
+					for (const uint32_t index : pass.Writes)
+						written[index] = 1;
+			} else
+				written = drawn;
+			size_t newBytes = 0;
+			std::array<ImageGraphGpuImage, ImageGraphGpuState::MAXIMUM_SCRATCHES> newScratches{};
+			size_t newScratchCount = 0;
+			for (size_t index : drawing) {
+				allocated[index] = written[index] && !fits[index];
+				if (allocated[index]) newBytes += images[index].Extent.Bytes;
+				if (std::holds_alternative<imagegraph::Blur>(graph.Document.Nodes[index].Value)) {
+					const auto scratch = ScratchImage(state, images[index]);
+					const bool held =
+						std::any_of(state.Scratches.begin(), state.Scratches.end(), [&](const auto &spare) {
+							return spare.Image == scratch;
+						});
+					const auto counted = newScratches.begin() + static_cast<ptrdiff_t>(newScratchCount);
+					if (!held && newScratchCount < newScratches.size() &&
+						std::find(newScratches.begin(), counted, scratch) == counted) {
+						newScratches[newScratchCount++] = scratch;
+						newBytes += scratch.Extent.Bytes;
+					}
 				}
 			}
 			const auto &outputLayout = state.Layouts[targetIndex];
@@ -1621,9 +1776,7 @@ namespace engine::render {
 			}
 			for (size_t index : execution.Order) {
 				const auto *source = std::get_if<imagegraph::Source>(&graph.Document.Nodes[index].Value);
-				if (!source || sourceTextures[index] ||
-					(!allocated[index] && graph.Nodes[index].AcceptedSignature == signatures[index]))
-					continue;
+				if (!source || sourceTextures[index] || !drawn[index]) continue;
 				cleanup();
 				graph.NeededSource = SourceBinding(graph, *source)->Texture;
 				return ImageGraphEvaluation::Pending;
@@ -1663,9 +1816,8 @@ namespace engine::render {
 				return refuse({}, "GPU command acquisition failed");
 			}
 			timingSlot = state.Timestamps.Begin(command);
-			uint64_t dispatches = 0;
-			for (size_t index : execution.Order) {
-				if (!allocated[index] && graph.Nodes[index].AcceptedSignature == signatures[index]) continue;
+			uint64_t dispatches = 0, fusedDispatches = 0;
+			const auto draw = [&](size_t index) {
 				std::array<SDL_GPUTexture *, imagegraph::Limits::MaximumInputs> inputs{};
 				inputs.fill(State->FallbackTexture);
 				if (sourceTextures[index]) inputs[0] = sourceTextures[index];
@@ -1700,11 +1852,42 @@ namespace engine::render {
 					recorded = recorded && record(textures[index], images[index], pass);
 				} else
 					recorded = record(textures[index], images[index], uniforms[index]);
-				if (!recorded) {
-					cleanup();
-					return refuse(graph.Document.Nodes[index].Id, "GPU compute recording failed");
+				return recorded;
+			};
+			const auto drawFused = [&](const ImageGraphFusedPass &pass, const ImageGraphProgram &program) {
+				std::array<SDL_GPUTexture *, ImageGraphFusionLimits::READS> reads{};
+				std::array<SDL_GPUTexture *, ImageGraphFusionLimits::WRITES> writes{};
+				for (size_t binding = 0; binding < pass.Reads.size(); ++binding)
+					reads[binding] = textures[pass.Reads[binding]];
+				for (size_t binding = 0; binding < pass.Writes.size(); ++binding)
+					writes[binding] = textures[pass.Writes[binding]];
+				PackImageGraphNumbers(pass, uniforms, state.Numbers);
+				++dispatches;
+				++fusedDispatches;
+				return RecordFusedImageGraphPass(
+					command,
+					program.Pipeline.load(),
+					State->Textures.PixelSampler(),
+					std::span(reads).first(pass.Reads.size()),
+					std::span(writes).first(pass.Writes.size()),
+					state.Numbers,
+					execution.Extents[pass.Nodes.front()]
+				);
+			};
+			const auto refuseDraw = [&](size_t index) {
+				cleanup();
+				return refuse(graph.Document.Nodes[index].Id, "GPU compute recording failed");
+			};
+			if (fused != nullptr) {
+				for (size_t at = 0; at < fused->Passes.size(); ++at) {
+					const ImageGraphFusedPass &pass = fused->Passes[at];
+					const auto &program = fused->Programs[at];
+					if (program != nullptr ? !drawFused(pass, *program) : !draw(pass.Nodes.front()))
+						return refuseDraw(pass.Nodes.front());
 				}
-			}
+			} else
+				for (const size_t index : drawing)
+					if (!draw(index)) return refuseDraw(index);
 			state.Timestamps.Mark(timingSlot, command);
 			if (!Publish(
 					command,
@@ -1737,8 +1920,19 @@ namespace engine::render {
 				pending->Retired[pending->Count] = texture;
 				pending->Bytes[pending->Count++] = bytes;
 			};
-			for (size_t index : execution.Order) {
+			graph.FusedRun = fused != nullptr ? graph.FusedRun + 1 : 0;
+			for (size_t index : drawing) {
 				auto &resident = graph.Nodes[index];
+				resident.ComputedSignature = signatures[index];
+				if (!written[index]) {
+					// Kept for a while, as a change of what moves brings the one-node shader back.
+					if (graph.FusedRun < state.Bound.ReleaseAfter) continue;
+					retire(resident.Texture, resident.Image.Extent.Bytes);
+					resident.Texture = nullptr;
+					resident.AcceptedSignature = 0;
+					resident.Image = images[index];
+					continue;
+				}
 				if (allocated[index]) retire(resident.Texture, resident.Image.Extent.Bytes);
 				resident.Texture = textures[index];
 				resident.Image = images[index];
@@ -1765,6 +1959,7 @@ namespace engine::render {
 			++state.Profile.Evaluations;
 			++state.Profile.CommandBuffers;
 			state.Profile.ComputeDispatches += dispatches;
+			state.Profile.FusedDispatches += fusedDispatches;
 			state.Profile.CopiedBytes += published.Extent.Bytes;
 			state.Profile.CpuRecordingMicroseconds =
 				std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count();
@@ -1773,6 +1968,7 @@ namespace engine::render {
 			graph.Changed = std::chrono::steady_clock::now();
 			committed = true;
 			core::Metrics::Count("render.imagegraph.dispatches", dispatches);
+			core::Metrics::Count("render.imagegraph.fused_dispatches", fusedDispatches);
 			core::Metrics::Count("render.imagegraph.command_buffers", 1);
 			core::Metrics::Count("render.imagegraph.published_bytes", published.Extent.Bytes);
 			diagnostic = {};

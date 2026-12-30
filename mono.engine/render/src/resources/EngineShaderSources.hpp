@@ -20,6 +20,8 @@ namespace engine::render {
 	extern const std::string_view ENGINE_GROUND_GLSL;
 	extern const std::string_view ENGINE_SCATTER_GLSL;
 	extern const std::string_view ENGINE_SHELL_GLSL;
+	// What each image graph node kind does, for the shaders that draw several nodes.
+	extern const std::string_view IMAGEGRAPH_KINDS_GLSL;
 	// The engine's vertex stages, for a surface's `Vertex` hook.
 	extern const std::string_view OPAQUE_VERTEX_GLSL;
 	extern const std::string_view PACKED_OPAQUE_VERTEX_GLSL;

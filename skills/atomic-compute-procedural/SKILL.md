@@ -68,6 +68,7 @@ the 30 kinds with ports, properties and choices.
 
 | You want | Use | Facts |
 |---|---|---|
+| A graph that moves | `ImageGraph:SetInput` on numbers and colours | After three frames its nodes share a few shaders. A changed option, size or number of stops needs new ones, so do not animate those. |
 | Build | `Graph.newImage`, `Graph.fromImageGraph`, `Graph.fromImageDocument` | Input and output ports are capitalised: `Image`, `A`, `Background`. |
 | Rays, rings, fans, petals | `polar` into the Vector input of a generator with `seamless` on | The pattern runs along the turn (red) and the distance (green), and closes where the turn ends. Warp the `polar` image to bend the rays. |
 | Name a result | `SetOutput(name, node, {Space, Format})` | `srgb` or `linear`; `rgba8`, `r16f`, `rgba16f`. |

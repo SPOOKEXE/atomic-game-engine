@@ -50,6 +50,7 @@ of the site. The build makes that page from the release tags.
 | Effects made of parts, mesh particles | `VisualEffect`, `EffectEvent`, `ParticleEmitter.Mesh`, `ParticleEmitter.TrailOf` | [EFFECTS.md](../engine/EFFECTS.md) |
 | Interface particles | `ParticleEmitter2D` | [INTERFACE_PARTICLES.md](../engine/INTERFACE_PARTICLES.md) |
 | Particle field collisions | `PhysicalParticleField.OnParticleCollision` | [EFFECTS.md](../engine/EFFECTS.md) |
+| Moving image graphs draw many nodes in one shader | (no new names) | [compute skill](../../skills/atomic-compute-procedural/SKILL.md) |
 | Image Composer work, mesh projection, texture LOD | (no new class) | [MESH_PROJECTION.md](../engine/MESH_PROJECTION.md), [TEXTURE_LOD.md](../engine/TEXTURE_LOD.md) |
 
 ## Rendering and large worlds
