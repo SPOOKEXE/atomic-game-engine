@@ -12,6 +12,7 @@ There is nothing to switch on: the planet's `Position`, `Radius` and `HasAir` sa
 | Haze that glows round a low sun | `Atmosphere.Haze`, `Atmosphere.Glare` |
 | Another planet's air | `AtmosphereProcedural.Shader`: `Thin`, `Mars`, `Alien` |
 | Stars | A `StarsEffect` under `Lighting` |
+| Clouds, fronts and storms all round it | A `CloudCompute` under `Lighting` |
 | A picture of space behind it all | A `SkyboxTextures`, or a `SkyboxCompute` with `Shader = Nebula` |
 
 ```luau
@@ -54,6 +55,43 @@ planet's own radius for air of full height.
 
 `AtmosphereProcedural.ProceduralEnabled = false` takes the air away as `HasAir = false` does.
 
+## Clouds round the planet
+
+A `CloudCompute` under `Lighting` gives a planet with air its weather, all round it and at once:
+
+```luau
+local clouds = Instance.new("CloudCompute")
+clouds.Cover = 0.36
+clouds.WindSpeed = 12
+clouds.ShadowStrength = 0.8
+clouds.Parent = game:GetService("Lighting")
+```
+
+It follows the climate. Wet belts are clouded, deserts mostly clear, and clouds gather before mountains.
+Storms turn along the middle latitudes, one way in the north and the other in the south, and tropical ones have
+an eye. Each lives for some hours. All of it comes from the planet's `Seed`, the cloud's `Seed` and the server's
+clock, so every player sees the same clouds at the same time.
+
+It is one weather for every distance: what is a white speck from space is the cloud one flies through and that
+darkens the ground below.
+
+| Property | Round a planet |
+|---|---|
+| `Cover` | How much of the sky is clouded. Deserts get less, wet belts more. 0.36 leaves most land in view. |
+| `Density` | How little light comes through. |
+| `Color`, `Scattering`, `Detail` | As over flat land. |
+| `Height`, `Thickness` | Base and depth of fair weather clouds, each times 5 km. Storms tower to 12 km. |
+| `CellSize` | Width of a single cloud, times 12 km. |
+| `Shader` | `Storm` stands taller, `Stratus` lower. `Voxel` is made of blocks, which show from near. |
+| `WindDirection`, `WindSpeed` | The wind turns the whole weather round the planet: X is east, Y is south, at longitude zero. |
+| `Seed` | Another weather on the same planet. |
+| `Steps` | Four to each: more are smoother inside thick clouds, and dearer. |
+| `ShadowStrength`, `ShadowsEnabled` | Shadows on land, sea, lakes and all that stands there. |
+| `ShadowDistanceMetres` | How far the sharpest shadows reach. Coarser ones go round the whole planet. |
+
+On a small planet, where the air is lower, all heights and widths above shrink with it: over one of 300 km radius
+the highest tops are at 7.6 km and not at 12.
+
 ## What the sky lights
 
 - **The sun** on any surface, plant, particle and ray is reddened by the air it came through, and
@@ -81,10 +119,17 @@ At 2560x1440 on an RTX 4090 the sky and the air before all that is drawn take 0.
 12 `Samples`, near the ground, and 0.23 ms from 2,316 km. With 24 it is 1.05 ms. The sky of a flat world takes
 0.06 ms, and that of a moon 0.1 ms.
 
+Clouds round the planet add 0.25 to 0.55 ms there, from space down to the ground, and 0.23 ms in a frame that
+works out their shadows anew. The dearest place is in the middle of them. `Steps` and `Density` change that most.
+
 ## What it does not do yet
 
 - One planet has its air at a time, the nearest. Another in the same sky is a ball without.
-- A `CloudCompute` and `WeatherCompute` clouds are for flat worlds. The cloud dome is not drawn round a planet.
+- A `WeatherCompute` stays a flat box of weather in one place, and while there is one the world's origin does not
+  follow the eye. A `CloudCompute` with it as its `Source` draws that box and no weather round the planet.
+- Clouds round a planet drop no rain. They are not in a view with parallel rays, nor in the light that comes from all
+  round, nor in traced light, and water in a mirror or a doorway gets no shadow from them.
+- Glass over a planet's sea tints the light on the water only while no clouds shade it.
 - A `WaterBody` that you place lies level along +Y. The sea and the lakes of a planet are round. Water in a
   mirror has no air before it.
 - The exposure does not change by itself. Space at noon is as bright as the ground.

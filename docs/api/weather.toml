@@ -20,6 +20,8 @@ details = """
 Put it under `Lighting`. The first cloud in tree order wins. `Height`, `Thickness` and `CellSize` are shape values, not metres.
 
 Set `Source` to a `WeatherCompute` to draw that weather. The weather then stops drawing itself.
+
+In a world with a `TerrainPlanet` that has air, a cloud without `Source` is weather round the whole planet. It follows the planet's climate and is the same for every player.
 """
 example = '''
 --!strict

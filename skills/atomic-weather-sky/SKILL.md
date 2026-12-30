@@ -20,6 +20,7 @@ so server, client and shader read the same values. Units are metres and m/s.
 | The sky of a planet, its dusk and its look from space | A `TerrainPlanet` with `HasAir`; without it a black sky by day | [SKY_FROM_SPACE.md](../../docs/engine/SKY_FROM_SPACE.md) |
 | Plain fog | `FogEffect` | See `atomic-rendering`. |
 | A cloud layer | `CloudCompute` | [clouds](references/clouds.md). |
+| Weather all round a planet: belts, fronts, storms | The same `CloudCompute`, in a world with a `TerrainPlanet` with `HasAir` | [clouds](references/clouds.md#round-a-planet). |
 | Cloud shadows on the ground | `CloudCompute.Shadow*` | [clouds](references/clouds.md). |
 | Real weather: rain, storms, fronts | `WeatherCompute` | [weather](references/weather.md). |
 | A tornado | `WeatherVortex` under a `WeatherCompute` | [tornado](references/tornado.md). |
@@ -43,8 +44,9 @@ so server, client and shader read the same values. Units are metres and m/s.
 - `CloudShadows` as an instance is retired. Use the `Shadow*` properties on the cloud.
 - A `Path Traced` frame draws no cloud shadows.
 - In a world with a `TerrainPlanet` the planet's air is the sky: `SkyboxCompute` counts only as
-  `Nebula`, behind the air, and no `CloudCompute` is drawn. Keep `Lighting.Ambient` near black, or the
-  night side glows.
+  `Nebula`, behind the air. A `CloudCompute` without `Source` is weather round the whole planet; a
+  `WeatherCompute` stays one flat box and keeps the world's origin still. Keep `Lighting.Ambient` near
+  black, or the night side glows.
 
 ## Demo code, not engine API
 

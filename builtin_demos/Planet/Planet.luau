@@ -62,6 +62,12 @@ local stars = Instance.new("StarsEffect")
 stars.Density = 0.09
 stars.Size = 0.75
 stars.Parent = Lighting
+-- Fair weather between fronts and storms. Whoever flies sees more sky through it than one who stands below.
+local clouds = Instance.new("CloudCompute")
+clouds.Cover = 0.36
+clouds.WindSpeed = 12
+clouds.ShadowStrength = 0.8
+clouds.Parent = Lighting
 
 -- --- on foot -----------------------------------------------------------------
 

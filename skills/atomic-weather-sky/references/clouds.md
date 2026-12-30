@@ -21,3 +21,23 @@ On the cloud: `ShadowsEnabled`, `ShadowStrength` (0.7), `ShadowDistanceMetres` (
 replaces the drawn weather's shadow settings. Unwritten, the weather's apply.
 
 With no `WeatherCompute`, ground wind for plants and water ripples is half of the cloud wind.
+
+## Round a planet
+
+In a world with a `TerrainPlanet` that has air, a `CloudCompute` without `Source` is the weather of the
+whole planet: seen from space, flown through, and over the ground, always the same clouds in the same
+places. It follows the planet's climate, and server time and the two seeds decide it, so all players
+see one weather. It drops no rain.
+
+| Property | What differs |
+|---|---|
+| `Cover` | Wet belts get more, deserts less. Start at 0.36: more hides the land from space. |
+| `Height`, `Thickness` | Times 5 km. Storms go to 12 km. |
+| `CellSize` | Times 12 km. |
+| `Shader` | `Storm` taller, `Stratus` lower, `Voxel` blocks that show from near. |
+| `WindDirection`, `WindSpeed` | Turns the whole weather round the planet: X east, Y south, at longitude zero. |
+| `Steps` | Four march steps for each. |
+| `ShadowDistanceMetres` | Reach of the sharpest shadows. Coarser ones cover the planet. |
+
+Heights and widths shrink with the air of a small planet. More in
+[SKY_FROM_SPACE.md](../../../docs/engine/SKY_FROM_SPACE.md#clouds-round-the-planet).
