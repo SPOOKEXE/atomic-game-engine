@@ -242,6 +242,15 @@ seed 1 or more.
 | Rain Forest | over 20 | over 0.7 | dark earth, fern | tall trunks with buttress roots, closed roof |
 | Wetland, Tropical Shore | by water | wet | mud, sand | reeds and stilt roots, palms |
 
+**Forest from afar** `[U]`. One wood is drawn three ways, and all three ask one function how thick it stands at a place, so nothing moves
+or changes colour where one takes over. How far each reaches is a matter of pixels `[calc]`, for trees of 20 m at 1080 lines:
+
+| from the eye | what is drawn | why there |
+|---|---|---|
+| to `FarDistance`, 1.6 km in the demo | the trees, far ones as pictures | as today |
+| on to about 20 km | fur: the ground again in a few slices, each with only the crowns that reach there, as far grass is (`terrain-turf`) | past it 20 m is under a pixel, and slices would cost and show nothing |
+| on to space | dark woods on the ground itself: edges, clearings, stands of different green, rough light | at 141 km a pixel is 150 m wide |
+
 **Trees of its own.** A planet's seed also makes tree species that no other planet has. An invented species is a `SpeciesRecipe` like
 any other, a pure function of the seed, the biome and its number in that biome, and the biome bounds it: cold gives needles and
 narrow cones that shed snow, dry gives small leaves and thick stems, wet and warm gives height and wide leaves. Height, trunk, crown
@@ -364,6 +373,7 @@ Each picture gets pass or fail for each line, with what was seen. A fail is mend
 | P10 | Plants, stones and far forest on the ball | density by true area within 3 % at a face's middle and corner; trunk within 1 degree of up; no jump in colour over 10 of 255 where trees end; the eight pictures pass from 73 m at a forest's edge | `just test`, suite `engine.vegetation.roundworld` (new) | 16.7 ms a frame at 2 m | 6 chunks of plants a tick cannot keep up at 50 m a second |
 | P10b | Biomes by name: the table above, `GetBiomeAt` (new), plants chosen from it over a whole planet | shares add up to 1 within 0.001 and differ by under 0.05 over 100 m of level ground at 10,000 places; each biome covers 1 % of the land of seed 1 or more; one picture on foot and one from 300 m in each biome passes | `just test`, suite `engine.scene.planetbiomes` (new) | 1 µs a place | a border shows as a line |
 | P10c | More kinds of tree, and species invented from a seed | 1,000 seeds in each biome give recipes inside all bounds and `PLANT_TRIANGLES`; same bits on every machine; one sheet of trees a biome, in which a stranger can tell the biomes apart and no tree looks broken | `just test`, suite `engine.vegetation.invented` (new) | 2 ms a species, the leaf budget of today | over 64 atlases in one view |
+| P10d | Forest from afar: fur past the last tree, woods as patches from space, one density for all three | no frame over twice its neighbours on the flight, and the mean of the picture never steps by over 2 of 255 where one takes over; the share of ground under crowns in pictures of the three is within 5 % at the same place; the eight pictures show woods | `just test-pr`, suite `engine.render.farforest` (new) | 1 ms at 2560x1440 for fur, 0.1 ms for patches, no wood code in ray programs | fur over 2 ms with 6 slices: patches with height from the light alone |
 | P11 | Edits: sent only to who is near, read and written by scripts, saved in a file, a data store or a place | 200,000 edited bricks on disk with 65,536 in memory; a player who joins gets only those within reach; written, wiped, read back equal; hostile bytes refused | `just test`, suite `engine.scene.planetedits` (new) | 1 ms a tick on average for 64 players | joining takes over 10 s |
 | P12 | Demo, docs, skills, three rounds of optimisation against the budgets, this page cut down | `just check-pr` passes, and all budgets of the first table are met in `release` | `just check-pr`; numbers from `just bench demo.planet` | the first table | three rounds gain under 5 % each |
 | P13 | Later: a world for each group of players far apart, with one store of edits | two players on two sides, each exact to 1 mm; they meet and see each other | `just test`, suite `engine.game.planetgroups` (new) | 10 ms a tick for 4 groups | the worlds disagree about an edit |
