@@ -1,7 +1,7 @@
 # Procedural planets plan
 
-**Status: being built since 2026-12-30, in v0.28.** P2 is done. P1 and P3 to P8 are in part. P9, P11 and most of P12 are
-not begun. The `Planet` demo flies from space to the ground on F, and every slice is looked at on that flight. Branch: new.
+**Status: being built since 2026-12-30, in v0.28.** P2 and P4 are done, but for the Studio panel of P4. P1, P3, P5 to P8 and P11 are
+in part. P9 and most of P12 are not begun. The `Planet` demo flies from space to the ground on F, and every slice is looked at on that flight. Branch: new.
 Checked against `7dfc03ad5` on 2026-12-30.
 
 [Terrain](terrain-system.md) owns flat ground and the node graph, and the [planet demo](FULL-PLANET-DEMO.md) owns
@@ -142,10 +142,10 @@ With the 64 rounds of K10, coarse to fine, that is about 20 s for faces of 2048 
 | # | question | matters because | probe | settles | answer |
 |---|---|---|---|---|---|
 | U1 | Does the lattice of K1 to K3 cover a ball at a fair price? | it decides between one field and six bent faces | the program above | over 20 s of all workers to fill the first view: use faces | **Yes.** 3,874 chunks. First view 18 s of one thread, 64 s if a height costs 1 µs. Background work gets half the pool (`mono.engine/parallel/src/Jobs.cpp:839`), 11 workers here: 1.7 to 5.8 s `[calc]` |
-| U2 | Do plates give land that looks right at 100,000 samples? | it is the point of the bake | P4 with the numbers of the paper, the eight pictures below | the pictures still fail after two rounds of new numbers: draw the uplift by hand rules on fixed plates | open |
+| U2 | Do plates give land that looks right at 100,000 samples? | it is the point of the bake | P4 with the numbers of the paper, the eight pictures below | the pictures still fail after two rounds of new numbers: draw the uplift by hand rules on fixed plates | settled: the eight pictures pass on seeds 1, 2, 3 and 7, with no hand rules |
 | U3 | What does the finished height cost? | it multiplies U1 | time 1 million places in P5 | over 1 µs: heights go into tiles that chunks share, see Tried | open. Tight: `Isles` costs 0.96 µs today and `Island` 1.3 µs ([terrain](../engine/SMOOTH_TERRAIN.md#islands)) |
 | U4 | Do 3,874 chunks fit? | device memory | count vertices in P1 | over 320 MB: `Detail` falls with the height of the eye | open, 215 MB `[calc]` |
-| U5 | How small does the map pack? | what a joining player downloads | pack the P4 map | over 60 MB: send faces of 512 first and finer squares as one comes near | open |
+| U5 | How small does the map pack? | what a joining player downloads | pack the P4 map | over 60 MB: send faces of 512 first and finer squares as one comes near | settled: 45 MB at 2048, 13 MB at 1024 |
 | U6 | Do waves run over a ball without a seam? | K14 takes the phase from x and z | P7: two frames that fade into each other, wave height along the join | a dent of over 5 % of the wave: waves fade out at a join | open |
 | U7 | Can a river basin be worked out alone and meet its neighbours? | K11 solves one square at a time | P8: height on both sides of 1,000 places on divides, and at every place where a large river crosses | any step over 0.1 m: hold the divide at the height it had | open |
 
@@ -233,7 +233,7 @@ local planet = Instance.new("TerrainPlanet")   -- a class of its own, beside Ter
 planet.Radius = 1_000_000                      -- metres
 planet.Position = Vector3.new(0, -1_000_000, 0) -- its middle; this is the default
 planet.Seed = 7
-planet.Map = "worlds/aurelia.planet"           -- empty: a ball of noise
+planet.Map = "demoassets/Planet/planet/aurelia.planet" -- or published content; empty: a ball of noise
 planet.SeaLevel = 0
 planet.Gravity = 9.81
 planet.Parent = workspace.Terrain
