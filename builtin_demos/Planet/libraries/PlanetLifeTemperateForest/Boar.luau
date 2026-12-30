@@ -41,10 +41,11 @@ local Boar: Kinds.Species = {
 			elseif part == "Horn" then
 				return c(0.56, 0.50, 0.38)
 			end
+			-- Lighter than a real one: under the trees a true coat is a black shape.
 			local young = variant == 3
-			local dark = if young then c(0.115, 0.058, 0.028) elseif variant == 1 then c(0.042, 0.033, 0.026) else c(0.066, 0.046, 0.032)
-			local warm = if young then c(0.205, 0.108, 0.048) elseif variant == 1 then c(0.105, 0.078, 0.055) else c(0.150, 0.102, 0.064)
-			local grizzled = if young then c(0.27, 0.16, 0.08) else c(0.31, 0.245, 0.165)
+			local dark = if young then c(0.115, 0.058, 0.028) elseif variant == 1 then c(0.070, 0.054, 0.042) else c(0.105, 0.073, 0.050)
+			local warm = if young then c(0.205, 0.108, 0.048) elseif variant == 1 then c(0.165, 0.122, 0.085) else c(0.235, 0.160, 0.100)
+			local grizzled = if young then c(0.27, 0.16, 0.08) else c(0.43, 0.345, 0.235)
 			local colour = dark:Lerp(warm, uneven(p, 0.13) * 0.65 + 0.35 * soft(-0.3, 0.6, out.Y))
 			if part == "Lock" then
 				-- Bristles split at their ends, and the split ends are pale.

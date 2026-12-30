@@ -33,7 +33,7 @@ local Squirrel: Kinds.Species = {
 	Variants = { { Share = 0.65 }, { Share = 0.35, Size = 0.95 } },
 	Coat = {
 		Roughness = 0.9,
-		Shag = 1.2,
+		Shag = 0.6,
 		Paint = function(p: Vector3, out: Vector3, part: string, variant: number): Color3
 			if part == "Eye" then
 				return c(0.010, 0.007, 0.006)
@@ -47,13 +47,13 @@ local Squirrel: Kinds.Species = {
 				-- Darker along the stem, light at the edges where the sun comes through.
 				return colour:Lerp(c(0.46, 0.18, 0.05), soft(0.2, 0.9, math.abs(out.X)) * 0.6)
 			elseif part == "Ear" then
-				return red:Lerp(deep, 0.35 + 0.65 * soft(0.118, 0.130, p.Y))
+				return red:Lerp(deep, 0.35 + 0.65 * soft(0.114, 0.124, p.Y))
 			elseif part == "Leg" then
 				return colour:Lerp(c(0.40, 0.155, 0.045), soft(0.04, 0.015, p.Y) * 0.6)
 			end
 			colour = colour:Lerp(white, soft(-0.25, -0.65, out.Y) * soft(-0.118, -0.104, p.Z))
 			if p.Z < -0.07 then
-				colour = colour:Lerp(white, soft(0.0098, 0.0070, Tones.Far(p, 0.0168, 0.0935, -0.0990)) * 0.5)
+				colour = colour:Lerp(white, soft(0.0098, 0.0070, Tones.Far(p, 0.0168, 0.0935, -0.0990)) * 0.22)
 				colour = colour:Lerp(white, soft(-0.35, -0.7, out.Y) * 0.7)
 				colour = colour:Lerp(c(0.03, 0.018, 0.015), soft(-0.1168, -0.1185, p.Z))
 			end
@@ -102,7 +102,7 @@ local Squirrel: Kinds.Species = {
 			{ 0.1160, 0.2060, 0.0240, 0.0190, 0.0190 },
 			{ 0.1480, 0.2080, 0.0040, 0.0040, 0.0040 },
 		} })
-		body.Ears({ Foot = Vector3.new(0.0110, 0.1045, -0.0850), Tip = Vector3.new(0.0190, 0.1440, -0.0800), Wide = 0.0085 })
+		body.Ears({ Foot = Vector3.new(0.0110, 0.1045, -0.0850), Tip = Vector3.new(0.0170, 0.1350, -0.0800), Wide = 0.0068 })
 		body.Eyes({ At = Vector3.new(0.0168, 0.0935, -0.0990), Radius = 0.0046 })
 		Fur.Cover(body, rows, { Many = { 420, 0, 0 }, From = 5.4, To = 10.4, Low = -0.45, High = 1, Long = 0.017, Wide = 0.0055, Lift = 0.0018, Fall = 0.2, Seed = 3 })
 	end,
