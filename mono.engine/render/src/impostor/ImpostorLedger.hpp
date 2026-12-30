@@ -233,12 +233,22 @@ namespace engine::render {
 
 		// The one being made, or null.
 		Entry *Making();
-		// Ends the bake in hand with what its check found, of the impostor and of the coarser
-		// mesh. Without an argument it is what was found the last time.
+		// Ends the bake in hand with what was found of it the last time, or with nothing
+		// where it could not be made.
 		//@{
-		void Answer(const ImpostorMatch &match, const ImpostorMatch &coarse);
 		void Answer();
+		void Fail();
 		//@}
+
+		// Its check is drawn and only has to be compared, which takes some frames. The next can
+		// be made meanwhile. Only one is compared at a time.
+		void Judge();
+		// The one being compared, or null.
+		Entry *Judging();
+		// Ends that with what was found, of the impostor and of the coarser mesh.
+		void Answer(const ImpostorMatch &match, const ImpostorMatch &coarse);
+		// What was drawn of it is lost, so it is made again whenever something wants it.
+		void Forget();
 		// To the start of the bake in hand, whenever something wants it again.
 		void Abandon();
 		// Says that this device cannot bake at all.
@@ -253,7 +263,7 @@ namespace engine::render {
 		void Clear();
 
 		bool Pending() const {
-			return !Wanted.empty() || !Unread.empty() || MakingPlace != 0 || Resting;
+			return !Wanted.empty() || !Unread.empty() || MakingPlace != 0 || JudgedPlace != 0 || Resting;
 		}
 		// Changes every frame while something is to be made that can be, or was in the view
 		// before, and zero otherwise. A still picture is only drawn again when this is another,
@@ -315,7 +325,10 @@ namespace engine::render {
 		bool Room();
 		// Waits for a place, or has one that is worth far less left from the next view on.
 		void WaitFor(const Asked &asked);
-		void End();
+		void End(Entry &entry);
+		// Lets go of the bake in hand. This view asked for it before it was done, and that is no
+		// longer wanted.
+		uint64_t Release();
 
 		size_t Places = MAXIMUM_IMPOSTORS;
 		std::unordered_map<uint64_t, Source> Sources;
@@ -337,7 +350,7 @@ namespace engine::render {
 		uint64_t Frame = 0, ReadAt = 0, MadeAt = 0;
 		// The frame of the last view that left something to do.
 		uint64_t WorkedAt = 0;
-		// The one being made, or zero.
-		uint64_t MakingPlace = 0;
+		// The one being made and the one being compared, or zero.
+		uint64_t MakingPlace = 0, JudgedPlace = 0;
 	};
 }

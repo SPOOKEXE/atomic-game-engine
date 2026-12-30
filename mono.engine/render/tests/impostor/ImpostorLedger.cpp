@@ -47,7 +47,8 @@ namespace {
 		bool Blurred = false;
 	};
 
-	// The library without its device: a bake is three frames, and what it finds is made up.
+	// The library without its device: a bake is three frames, its check is compared for five
+	// more while the next is baked, and what it finds is made up.
 	struct Trial {
 		// Few, so that not many meshes fill them.
 		static constexpr size_t PLACES = 16;
@@ -59,7 +60,7 @@ namespace {
 		MeshTable Meshes;
 		ImpostorLedger Ledger;
 		uint64_t Frame = 0;
-		int Bakes = 0, Checks = 0, Row = 0;
+		int Bakes = 0, Checks = 0, Row = 0, Compared = 0;
 		// How many of the last frame's wishes were shown as an impostor.
 		size_t Shown = 0;
 		ImpostorMatch Finds{.Outline = 0.9f, .Worst = 0.85f, .Colour = 0.01f, .Shade = 0.05f, .Cover = 1.0f};
@@ -117,13 +118,15 @@ namespace {
 
 		void Work() {
 			Ledger.Read(Meshes);
+			if (Ledger.Judging() != nullptr && ++Compared == 5) ++Checks, Ledger.Answer(Finds, {});
 			if (const auto *const making = Ledger.Making();
 				making != nullptr && making->State == ImpostorLedger::Stage::Checking) {
 				if (making->Judged)
 					Ledger.Answer();
+				else if (Ledger.Judging() == nullptr)
+					Compared = 0, Ledger.Judge();
 				else
-					++Checks, Ledger.Answer(Finds, {});
-				return;
+					return;
 			}
 			if (!Ledger.Sift()) return;
 			const ImpostorLedger::Turn turn = Ledger.Next();
@@ -141,6 +144,41 @@ namespace {
 			wishes.push_back({.Mesh = CrateName(number), .Owner = owner, .Worth = worth});
 		return wishes;
 	}
+}
+
+TEST_CASE("baking takes what a frame has to spare", "[render][impostor]") {
+	// Frames of so long by themselves and so much longer for each row, and never shorter than
+	// the screen's. Every ninth is held up by something else.
+	struct Machine {
+		double Frame, Row, Screen;
+	};
+	const auto run = [](ImpostorPace &pace, const Machine &machine, int frames) {
+		double rows = 0.0;
+		for (int frame = 0; frame < frames; ++frame) {
+			rows += pace.Rows();
+			const double lasts = std::max(machine.Frame + machine.Row * pace.Rows(), machine.Screen);
+			pace.Note(frame % 9 == 0 ? lasts * 2.0 : lasts);
+		}
+		return rows / frames;
+	};
+	ImpostorPace waits, slow, quick;
+	CHECK(waits.Rows() == 1);
+	// One that waits for its screen soon bakes as much as it may.
+	CHECK(run(waits, {8.0, 0.4, 16.7}, 40) > 2.0);
+	CHECK(run(waits, {8.0, 0.4, 16.7}, 400) == double(IMPOSTOR_FRAME_ROWS));
+	// One that each row holds up draws one, but for a try now and then.
+	CHECK(run(slow, {16.0, 6.0, 0.0}, 2000) < 1.2);
+	// One in between stays under a fifth.
+	(void)run(quick, {3.0, 0.4, 0.0}, 400);
+	const double rows = run(quick, {3.0, 0.4, 0.0}, 2000);
+	CHECK(rows > 1.0);
+	CHECK(rows < 2.7);
+	// A scene that takes longer for good is not taken for the baking.
+	(void)run(waits, {24.0, 0.4, 16.7}, 400);
+	CHECK(run(waits, {24.0, 0.4, 16.7}, 400) > 3.5);
+	// And a slower machine ends the haste within a few frames.
+	(void)run(waits, {24.0, 9.0, 16.7}, 40);
+	CHECK(waits.Rows() == 1);
 }
 
 TEST_CASE("equal meshes have one number whatever they are called", "[render][impostor]") {

@@ -76,7 +76,7 @@ namespace engine::render {
 			});
 		if (Entries.size() > IMPOSTOR_MOST_ENTRIES)
 			std::erase_if(Entries, [&](const auto &held) {
-				return !held.second.Held && held.first != MakingPlace &&
+				return !held.second.Held && held.first != MakingPlace && held.first != JudgedPlace &&
 					   held.second.Used + IMPOSTOR_FORGET_FRAMES < Frame;
 			});
 	}
@@ -156,6 +156,7 @@ namespace engine::render {
 				entry.Worth = subject.Worth;
 				entry.WorthAt = Frame;
 			}
+			if (source.Place == JudgedPlace) return;
 			if (entry.State == Stage::Accepted || entry.State == Stage::Refused) {
 				const bool same = entry.Recipe == subject.Recipe && (subject.Blurred || !entry.Blurred);
 				// One that gave its place away is baked again, and so is shade that was not
@@ -199,7 +200,8 @@ namespace engine::render {
 	}
 
 	bool ImpostorLedger::Working() const {
-		return MakingPlace != 0 || Resting || Found || !Unread.empty() || (!Wanted.empty() && !Stuck);
+		return MakingPlace != 0 || JudgedPlace != 0 || Resting || Found || !Unread.empty() ||
+			   (!Wanted.empty() && !Stuck);
 	}
 
 	uint64_t ImpostorLedger::WorkSignature() const {
@@ -265,15 +267,16 @@ namespace engine::render {
 		Wanted.clear();
 		Unread.clear();
 		Resting = Found = false;
-		MakingPlace = WorkedAt = 0;
+		MakingPlace = JudgedPlace = WorkedAt = 0;
 	}
 
 	bool ImpostorLedger::Room() {
 		if (Held() < Places) return true;
 		Entry *oldest = nullptr;
 		for (auto &[place, entry] : Entries)
-			if (entry.Held && (oldest == nullptr || entry.Used < oldest->Used)) oldest = &entry;
-		if (oldest->Used + IMPOSTOR_IDLE_FRAMES >= Frame) return false;
+			if (entry.Held && place != JudgedPlace && (oldest == nullptr || entry.Used < oldest->Used))
+				oldest = &entry;
+		if (oldest == nullptr || oldest->Used + IMPOSTOR_IDLE_FRAMES >= Frame) return false;
 		Drop(*oldest);
 		return true;
 	}
@@ -367,21 +370,50 @@ namespace engine::render {
 		return MakingPlace == 0 || found == Entries.end() ? nullptr : &found->second;
 	}
 
+	void ImpostorLedger::Answer() {
+		if (Entry *const entry = Making(); entry != nullptr) End(*entry);
+		(void)Release();
+	}
+
+	void ImpostorLedger::Fail() {
+		if (Entry *const entry = Making(); entry != nullptr) {
+			entry->Match = {};
+			entry->Passed = false;
+			entry->Judged = true;
+		}
+		Answer();
+	}
+
+	uint64_t ImpostorLedger::Release() {
+		std::erase_if(Wanted, [&](const Asked &asked) { return asked.Place == MakingPlace; });
+		return std::exchange(MakingPlace, 0);
+	}
+
+	void ImpostorLedger::Judge() {
+		JudgedPlace = Release();
+	}
+
+	ImpostorLedger::Entry *ImpostorLedger::Judging() {
+		const auto found = Entries.find(JudgedPlace);
+		return JudgedPlace == 0 || found == Entries.end() ? nullptr : &found->second;
+	}
+
 	void ImpostorLedger::Answer(const ImpostorMatch &match, const ImpostorMatch &coarse) {
-		Entry *const entry = Making();
+		Entry *const entry = Judging();
+		JudgedPlace = 0;
 		if (entry == nullptr) return;
 		entry->Match = match;
 		entry->Passed = AcceptsImpostor(match) || ReplacesMesh(match, coarse);
 		entry->Judged = true;
-		End();
+		End(*entry);
 	}
 
-	void ImpostorLedger::Answer() {
-		if (Making() != nullptr) End();
+	void ImpostorLedger::Forget() {
+		if (Entry *const entry = Judging(); entry != nullptr) entry->State = Stage::Baking;
+		JudgedPlace = 0;
 	}
 
-	void ImpostorLedger::End() {
-		Entry &entry = *Making();
+	void ImpostorLedger::End(Entry &entry) {
 		entry.Settled = Frame;
 		entry.Shown = entry.Passed;
 		entry.Atlas.Thin = entry.Match.Thin;
@@ -390,7 +422,6 @@ namespace engine::render {
 		// still draw them.
 		entry.Shades = !entry.Passed && AcceptsImpostorShade(entry.Match) && entry.Shaded != 0 &&
 					   entry.Shaded + IMPOSTOR_SHADE_FRAMES >= Frame;
-		MakingPlace = 0;
 	}
 
 	void ImpostorLedger::Abandon() {

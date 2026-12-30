@@ -341,6 +341,10 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   change to either is tested in `ImpostorLedger.cpp`. A key only names who asks. The atlas
   belongs to the mesh's content and `ImpostorSubject::Look`, so all that is baked in and is
   not in the mesh has to be in `Look`, or two things that differ share a picture.
+- Two atlases are in hand at once: `Making` is drawn, and `Judging` is compared on a worker.
+  What ends either takes it off the view's wishes, or the same `Step` would start it anew.
+- `ImpostorPace` says how many rows a frame draws, from how long frames last. A test that
+  counts frames of a bake has to hold for one row a frame and for four.
 - `ImpostorSubject::Recipe` takes `TextureTable::ContentRevisionOf`. `RevisionOf` changes
   with every level that streams, and each change was a bake.
 - What cannot be in a picture taken once keeps its mesh. A new way for a part to

@@ -684,7 +684,7 @@ BENCH("what baking an impostor costs the frames it runs in", 1) {
 		const size_t had = into.Whole.size();
 		const auto start = std::chrono::steady_clock::now();
 		int count = 0;
-		while (stage.Library().Ready() == before && count < 400) {
+		while (stage.Library().Ready() == before && count < 4000) {
 			stage.Frame(&into);
 			++count;
 		}

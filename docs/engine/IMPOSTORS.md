@@ -101,13 +101,19 @@ Parts do not do this: a refused part casts its mesh or a coarse copy.
 ## How it is made
 
 The first time something far wants one, the device draws the mesh from 256
-directions into one set of three images, one row of 16 views a frame. A mesh of more
+directions into one set of three images, one to four rows of 16 views a frame. A mesh of more
 than 62,500 triangles gets fewer views a frame, so that no frame draws over a million
 triangles for it; one over a million draws one view a frame. No frame records more than 64
-draws for it either, unless one view alone takes more. A view is 64 pixels wide. The directions are the points of a square folded into an octahedron,
+draws for a row either, unless one view alone takes more, or 256 for all of them. A view is 64
+pixels wide. The directions are the points of a square folded into an octahedron,
 so neighbours in the image are neighbours in angle and the whole sphere is covered.
 The images hold colour, normal and depth, and roughness, metalness and how open a
 place is to the sky.
+
+How many rows a frame draws goes by how long frames last (`ImpostorPace`). It starts with one
+and tries one more after every eight frames, as long as the middle one of the eight is no more
+than a fifth longer than frames were with one row. A game that waits for its screen has time to
+spare and soon draws four. Where the device is busy it stays at one.
 
 The mesh is squeezed into a cube first and the square is looked into in the same
 space, so one atlas serves every size and stretch. A tint is applied when it is
@@ -175,7 +181,7 @@ was made while a texture had less detail than 256 pixels is made once more when 
 
 What the check found is remembered for as long as the look is. An atlas that lost its place
 and gets one again is drawn again, but not checked again. The comparison itself runs on a
-worker thread.
+worker thread, and the next atlas is drawn meanwhile.
 
 ## What it costs
 
@@ -272,6 +278,18 @@ draws the same meshes in both columns, and the atlas is 15 MiB:
 | Inside the wood: far map, GPU | 4.62 ms (4.65) | 0.12 ms (0.12) |
 | Inside the wood: all passes, GPU | 12.7 ms (14.9) | 3.4 ms (5.8) |
 
+**Until every plant has its impostor**, in two demos held at 60 frames a second, from the first
+verdict to the last, on a machine busy with builds:
+
+| | One row a frame, one after the other | Now |
+|---|---|---|
+| `VegetationClimates`, 71 looks | 30.1 s | 11.4 s |
+| `MixedForest`, 44 looks | 19.1 s | 8.5 s |
+
+An atlas takes about 8 frames there. A frame that draws four rows costs 1.3 ms on the GPU (3.6 at
+worst) and 0.75 ms on the CPU. The numbers of the next two paragraphs and their table are from
+before, when each frame drew one row and each bake waited for the last.
+
 **One bake** of a tree with 8,986 triangles takes 25 frames, 109 ms when nothing waits
 between them. A frame that bakes costs 0.35 ms more on the GPU (1.58 at worst) and 0.09 ms on
 the CPU. The first bake after a start takes 31 to 35 frames, because the pipelines are made
@@ -288,8 +306,8 @@ that bakes takes 0.40 ms on the GPU where it took 0.20 ms.
 | Impostors, CPU | 0.11 to 0.16 ms | 0.26 ms (0.8) |
 | Held in memory, at most | 256 MiB | 285 MiB |
 
-The 0.8 ms is one frame in 23, in which the finished blocks are copied to their texture. At 60
-frames a second the same 64 take about 25 s, in which the others are drawn as their simplest mesh.
+The 0.8 ms is one frame in 23, in which the finished blocks are copied to their texture. The
+others are drawn as their simplest mesh until their turn comes.
 
 A mesh of a million triangles takes 293 frames of 0.25 ms on the GPU (0.32). When a frame
 drew 16 views of any mesh it was 19 frames of 3.97 ms. Its two million vertices were read

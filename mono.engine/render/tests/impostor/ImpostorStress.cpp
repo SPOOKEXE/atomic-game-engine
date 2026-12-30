@@ -274,8 +274,9 @@ TEST_CASE("what an atlas shows changes, leaves or closes while it is baked", "[r
 	bool green = false;
 	size_t number = 0;
 	DrawnRows all;
-	// Into its rows of views, its end, its check, what is read back, and just after.
-	constexpr std::array MOMENTS{2, 15, 20, 27};
+	// Into its rows of views, its end, its check, what is read back, and just after, with a row
+	// in each frame and with four.
+	constexpr std::array MOMENTS{2, 5, 7, 8, 10, 12, 15, 20, 27};
 	for (const int moment : MOMENTS)
 		for (const Change change :
 			 {Change::Mesh, Change::Texture, Change::Tint, Change::Gone, Change::World, Change::Library}) {
@@ -351,7 +352,7 @@ TEST_CASE("what an atlas shows changes, leaves or closes while it is baked", "[r
 	// The device closes in the middle of the next.
 	stage.Know("stress.last", cross(0));
 	stage.Rows.back().Mesh = core::Name("stress.last");
-	for (int frame = 0; frame < 16; ++frame)
+	for (int frame = 0; frame < 5; ++frame)
 		stage.Draw();
 	CHECK(stage.Library().WorkBytes() != 0);
 }

@@ -19,6 +19,7 @@
 
 #include "RendererAccess.hpp"
 #include "impostor/ImpostorLedger.hpp"
+#include "impostor/ImpostorPace.hpp"
 
 #include <engine/core/Name.hpp>
 #include <engine/parallel/Tasks.hpp>
@@ -53,6 +54,8 @@ namespace engine::render {
 	// Draw calls a frame may record to make one, so a mesh of many materials does not hold
 	// the frame up either.
 	inline constexpr uint64_t IMPOSTOR_FRAME_DRAWS = 64;
+	// The same where `ImpostorPace` lets a frame draw more than one row.
+	inline constexpr uint64_t IMPOSTOR_PACED_DRAWS = 256;
 
 	// Views of a mesh a frame draws, of the `left` that are still wanted.
 	//
@@ -147,8 +150,8 @@ namespace engine::render {
 			return Ledger.Pending() || RowDepth != nullptr;
 		}
 
-		// Does the frame's share of the work: some views of a row, or of the check of
-		// a whole atlas. Outside any pass.
+		// Does the frame's share of the work: some views of a row, or some rows, or the check
+		// of a whole atlas. Outside any pass.
 		void Step(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command);
 
 		// Says whether a command buffer `Step` recorded into reached the device.
@@ -210,6 +213,10 @@ namespace engine::render {
 		bool PipelinesThere();
 		// Tells the ledger how many atlases the budget holds.
 		void Offer();
+		// Notes how long the last frame lasted, for `Pace`.
+		void Time();
+		// Whether the frame may draw another row for this mesh after what it drew.
+		bool MayGoOn(const ImpostorSubject &subject, uint32_t rows) const;
 		bool LoadWork(RendererAccess::Impl &state);
 		void ReleaseWork(SDL_GPUDevice *device);
 		// Takes the images of the places that were given up, and keeps one set for the next
@@ -239,8 +246,12 @@ namespace engine::render {
 		// All views are in the atlas.
 		void Finish(ImpostorLedger::Entry &entry);
 		bool Check(SDL_GPUCommandBuffer *command, const ImpostorSubject &subject, const ImpostorAtlas &atlas);
-		// Reads a drawn check back and has it compared, without waiting for the device or for
-		// the comparison.
+		// Has a drawn check read back.
+		//
+		// @return Whether that is on its way.
+		bool Recall(RendererAccess::Impl &state);
+		// Has what was read back compared, and takes the answer. Neither waits for the device nor
+		// for the comparison.
 		void Settle(RendererAccess::Impl &state);
 		void Abandon();
 		// To the start of a bake.
@@ -261,8 +272,15 @@ namespace engine::render {
 		// Whether the check in hand has the picture of a coarser mesh too, and whether all of
 		// it is drawn.
 		bool Beside = false, Checked = false;
-		uint64_t Drawn = 0, Baked = 0;
+		// `Beside` of the check that is read back.
+		bool ReadBeside = false;
+		// What this frame drew.
+		uint64_t Drawn = 0;
+		uint64_t Baked = 0;
 		uint64_t MadeAt = 0;
+		ImpostorPace Pace;
+		// When the last frame that baked was, and which.
+		uint64_t TimedAt = 0, TimedFrame = 0;
 		// The command buffer the last step was recorded into, until it is known to
 		// have been submitted.
 		const void *Recorded = nullptr;
@@ -296,7 +314,8 @@ namespace engine::render {
 		// The blocks of one row, and those of a whole atlas on their way into its images.
 		SDL_GPUBuffer *Blocks = nullptr;
 		SDL_GPUTransferBuffer *BlocksDown = nullptr, *BlocksUp = nullptr;
-		SDL_GPUFence *Fence = nullptr;
+		// Of the blocks, and of the check's pictures.
+		SDL_GPUFence *Fence = nullptr, *CheckFence = nullptr;
 	};
 
 	void ReleaseImpostors(RendererAccess::Impl &state);

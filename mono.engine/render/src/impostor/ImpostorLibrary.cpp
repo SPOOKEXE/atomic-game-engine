@@ -9,6 +9,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 
+#include <SDL3/SDL_timer.h>
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -487,7 +488,8 @@ namespace engine::render {
 		DropImage(device, MeshPicture);
 		DropImage(device, ImpostorPicture);
 		DropImage(device, CoarsePicture);
-		if (Fence != nullptr) SDL_ReleaseGPUFence(device, std::exchange(Fence, nullptr));
+		for (SDL_GPUFence **const fence : {&Fence, &CheckFence})
+			if (*fence != nullptr) SDL_ReleaseGPUFence(device, std::exchange(*fence, nullptr));
 		for (SDL_GPUTransferBuffer **const buffer : {&Readback, &BlocksDown, &BlocksUp})
 			if (*buffer != nullptr) gpu::ReleaseTransferBuffer(device, std::exchange(*buffer, nullptr));
 		if (Blocks != nullptr) gpu::ReleaseBuffer(device, std::exchange(Blocks, nullptr));
@@ -523,7 +525,6 @@ namespace engine::render {
 			targets[image].texture = RowImages[image];
 			targets[image].load_op = Column == 0 ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
 			targets[image].store_op = SDL_GPU_STOREOP_STORE;
-			targets[image].cycle = Column == 0;
 		}
 		SDL_GPUDepthStencilTargetInfo depth{};
 		depth.texture = RowDepth;
@@ -532,14 +533,13 @@ namespace engine::render {
 		depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
 		depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
 		depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-		depth.cycle = true;
 		SDL_GPURenderPass *const pass =
 			SDL_BeginGPURenderPass(command, targets.data(), Uint32(targets.size()), &depth);
 		if (pass == nullptr) return false;
 		const bool drawn = draw(command, pass, box, axes.subspan(Column, views), Column);
 		SDL_EndGPURenderPass(pass);
 		if (!drawn) return false;
-		Drawn = triangles * views;
+		Drawn += triangles * views;
 		Column += views;
 		if (Column < axes.size()) return true;
 		for (SDL_GPUTexture *const image : RowImages)
@@ -576,10 +576,7 @@ namespace engine::render {
 			atlas.Surface = images.Surface;
 			atlas.Traits = images.Traits;
 			// A frame that asks the device for memory draws nothing yet.
-			if (!given) {
-				Drawn = 0;
-				return true;
-			}
+			if (!given) return true;
 		}
 		std::array<ImpostorAxes, IMPOSTOR_VIEWS> axes;
 		for (uint32_t column = 0; column < IMPOSTOR_VIEWS; ++column)
@@ -747,6 +744,35 @@ namespace engine::render {
 		return true;
 	}
 
+	bool ImpostorLibrary::Recall(RendererAccess::Impl &state) {
+		constexpr uint32_t PICTURE = IMPOSTOR_SIDE * IMPOSTOR_TILE * 4;
+		// The check was submitted with an earlier frame, so a command of its own reads what
+		// that one drew.
+		SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(state.Device);
+		if (command == nullptr) return false;
+		SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
+		if (copy == nullptr) {
+			SDL_CancelGPUCommandBuffer(command);
+			return false;
+		}
+		const std::array pictures{MeshPicture, ImpostorPicture, CoarsePicture};
+		for (uint32_t at = 0; at < (Beside ? 3u : 2u); ++at) {
+			SDL_GPUTextureRegion region{};
+			region.texture = pictures[at];
+			region.w = IMPOSTOR_SIDE;
+			region.h = IMPOSTOR_TILE;
+			region.d = 1;
+			SDL_GPUTextureTransferInfo into{};
+			into.transfer_buffer = Readback;
+			into.offset = at * PICTURE;
+			gpu::DownloadTexture(copy, &region, &into, PICTURE, "impostor check");
+		}
+		SDL_EndGPUCopyPass(copy);
+		CheckFence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
+		ReadBeside = Beside;
+		return CheckFence != nullptr;
+	}
+
 	void ImpostorLibrary::Settle(RendererAccess::Impl &state) {
 		constexpr uint32_t PICTURE = IMPOSTOR_SIDE * IMPOSTOR_TILE * 4;
 		if (Comparing) {
@@ -754,13 +780,13 @@ namespace engine::render {
 			if (!Comparing->Ready()) return;
 			const parallel::Arrival<Verdict> compared = *std::exchange(Comparing, std::nullopt);
 			if (compared.Failed()) {
-				Abandon();
+				Ledger.Forget();
 				return;
 			}
 			const auto [match, coarse] = compared.Take();
-			const ImpostorLedger::Entry *const entry = Ledger.Making();
+			const ImpostorLedger::Entry *const entry = Ledger.Judging();
 			Ledger.Answer(match, coarse);
-			Rewind();
+			if (entry == nullptr) return;
 			ENGINE_DEBUG(
 				"impostors: {} a mesh: outline {:.3f}, worst {:.3f}, colour {:.4f}, shade {:.3f}, worst "
 				"{:.3f}, "
@@ -781,42 +807,15 @@ namespace engine::render {
 			);
 			return;
 		}
-		if (Fence == nullptr) {
-			// The check was submitted with an earlier frame, so a command of its own
-			// reads what that one drew.
-			SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(state.Device);
-			if (command == nullptr) return;
-			SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
-			if (copy == nullptr) {
-				SDL_CancelGPUCommandBuffer(command);
-				return;
-			}
-			const std::array pictures{MeshPicture, ImpostorPicture, CoarsePicture};
-			for (uint32_t at = 0; at < (Beside ? 3u : 2u); ++at) {
-				SDL_GPUTextureRegion region{};
-				region.texture = pictures[at];
-				region.w = IMPOSTOR_SIDE;
-				region.h = IMPOSTOR_TILE;
-				region.d = 1;
-				SDL_GPUTextureTransferInfo into{};
-				into.transfer_buffer = Readback;
-				into.offset = at * PICTURE;
-				gpu::DownloadTexture(copy, &region, &into, PICTURE, "impostor check");
-			}
-			SDL_EndGPUCopyPass(copy);
-			Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
-			if (Fence == nullptr) Abandon();
-			return;
-		}
-		if (!SDL_QueryGPUFence(state.Device, Fence)) return;
-		SDL_ReleaseGPUFence(state.Device, std::exchange(Fence, nullptr));
+		if (CheckFence == nullptr || !SDL_QueryGPUFence(state.Device, CheckFence)) return;
+		SDL_ReleaseGPUFence(state.Device, std::exchange(CheckFence, nullptr));
 		const auto *const bytes =
 			static_cast<const uint8_t *>(SDL_MapGPUTransferBuffer(state.Device, Readback, false));
 		if (bytes == nullptr) {
-			Abandon();
+			Ledger.Forget();
 			return;
 		}
-		std::vector<uint8_t> pictures(bytes, bytes + (Beside ? 3 : 2) * size_t(PICTURE));
+		std::vector<uint8_t> pictures(bytes, bytes + (ReadBeside ? 3 : 2) * size_t(PICTURE));
 		SDL_UnmapGPUTransferBuffer(state.Device, Readback);
 		Comparing =
 			Comparisons.Start("compare impostor", [pictures = std::move(pictures)]() mutable -> Verdict {
@@ -839,7 +838,6 @@ namespace engine::render {
 	void ImpostorLibrary::Rewind() {
 		Row = Column = 0;
 		Beside = Checked = false;
-		Comparing.reset();
 	}
 
 	void ImpostorLibrary::Abandon() {
@@ -854,27 +852,55 @@ namespace engine::render {
 		if (!reached) Abandon();
 	}
 
+	void ImpostorLibrary::Time() {
+		const uint64_t now = SDL_GetTicksNS();
+		// Only frames in a row say how long one lasts.
+		if (TimedFrame + 1 == Frame) Pace.Note(double(now - TimedAt));
+		TimedAt = now;
+		TimedFrame = Frame;
+	}
+
+	bool ImpostorLibrary::MayGoOn(const ImpostorSubject &subject, uint32_t rows) const {
+		const uint64_t triangles = subject.Mesh->Whole.IndexCount / 3, draws = subject.Mesh->Runs.size();
+		return Column == 0 && rows < Pace.Rows() &&
+			   Drawn + triangles * IMPOSTOR_VIEWS <= IMPOSTOR_FRAME_TRIANGLES &&
+			   (rows + 1) * IMPOSTOR_VIEWS * std::max<uint64_t>(draws, 1) <= IMPOSTOR_PACED_DRAWS;
+	}
+
 	void ImpostorLibrary::Step(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command) {
 		if (Worked == Frame) return;
 		ENGINE_PROFILE_CAT("bake impostors", core::ProfileCategory::Render);
 		Ledger.Read(state.Meshes);
+		if (Ledger.Judging() != nullptr) {
+			MadeAt = Frame;
+			Settle(state);
+		}
 		// A drawn atlas and a drawn check are finished whether their mesh is still in view or
 		// not.
-		ImpostorLedger::Entry *const making = Ledger.Making();
-		const bool checking = making != nullptr && making->State == ImpostorLedger::Stage::Checking;
-		const bool packed = making != nullptr && !checking && Packs() && Row == IMPOSTOR_VIEWS;
-		if (packed || (checking && Checked)) {
-			Worked = MadeAt = Frame;
-			if (Recorded != nullptr) return;
-			if (packed) {
-				Carry(state, command, *making);
-			} else if (making->Judged) {
-				Ledger.Answer();
+		if (ImpostorLedger::Entry *const making = Ledger.Making(); making != nullptr) {
+			const bool checking = making->State == ImpostorLedger::Stage::Checking;
+			if (checking && Checked) {
+				MadeAt = Frame;
+				if (Recorded != nullptr) return;
+				if (making->Judged) {
+					Ledger.Answer();
+				} else {
+					// The one before it has the pictures until it is compared.
+					if (Ledger.Judging() != nullptr) return;
+					if (Recall(state))
+						Ledger.Judge();
+					else
+						Ledger.Abandon();
+				}
 				Rewind();
-			} else {
-				Settle(state);
+			} else if (!checking && Packs() && Row == IMPOSTOR_VIEWS) {
+				Worked = MadeAt = Frame;
+				Time();
+				if (Recorded == nullptr) Carry(state, command, *making);
+				// The atlas is there for whatever comes after it in the command, so its check
+				// is drawn in the same frame.
+				if (making->State != ImpostorLedger::Stage::Checking || Checked) return;
 			}
-			return;
 		}
 		if (Ledger.Sift() && !Load(state)) {
 			Ledger.Stick();
@@ -892,6 +918,9 @@ namespace engine::render {
 			return;
 		}
 		if (turn.Fresh) Rewind();
+		const bool whole = turn.Of->State == ImpostorLedger::Stage::Checking;
+		if (whole && Ledger.Judging() != nullptr) return;
+		if (Worked != Frame) Time();
 		Worked = MadeAt = Frame;
 		if (RowDepth == nullptr) {
 			// A frame that asks the device for this much memory draws nothing yet.
@@ -901,11 +930,19 @@ namespace engine::render {
 			return;
 		}
 		Recorded = GpuCommandIdentity(command);
-		const bool whole = turn.Of->State == ImpostorLedger::Stage::Checking;
-		const bool done = whole ? Check(command, *turn.Subject, turn.Of->Atlas)
-								: Bake(state, command, *turn.Subject, *turn.Of);
+		Drawn = 0;
+		bool done = true;
+		uint32_t rows = 0;
+		do {
+			const uint32_t row = Row;
+			done = whole ? Check(command, *turn.Subject, turn.Of->Atlas)
+						 : Bake(state, command, *turn.Subject, *turn.Of);
+			// Memory was asked for, or a row is not done.
+			if (!done || Row == row) break;
+			++rows;
+		} while ((whole ? !Checked : Row < IMPOSTOR_VIEWS) && MayGoOn(*turn.Subject, rows));
 		if (done) return;
-		Ledger.Answer({}, {});
+		Ledger.Fail();
 		Rewind();
 	}
 
@@ -914,6 +951,7 @@ namespace engine::render {
 		Collect(device);
 		DropAtlas(device, Spare);
 		Rewind();
+		Comparing.reset();
 		Recorded = nullptr;
 		ReleaseWork(device);
 		if (Arriving) {
