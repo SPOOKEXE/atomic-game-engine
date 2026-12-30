@@ -448,10 +448,6 @@ void shadeSurface() {
 		lambert = max(dot(normal, toLight), 0.0);
 	}
 
-	// The outdoor term follows the final material normal. Computing it before
-	// the normal map made raised detail receive the sky light of the flat mesh.
-	float sky = FacesUp(normal, inWorldPosition);
-
 	vec4 sampled = lighting.Surface.x > 0.5 ? texture(colourMap, cellUv) : vec4(1.0);
 	float roughness = lighting.Material.y > 0.5 ? texture(roughnessMap, cellUv).r : 0.65;
 	roughness = clamp(roughness, 0.045, 1.0);
@@ -504,8 +500,12 @@ void shadeSurface() {
 	vec3 specular = fresnel * SunHighlight(normal, viewDirection, toLight, roughness, lighting.Direct.rgb);
 	vec3 diffuse = albedo * (1.0 - fresnel) * (1.0 - metalness);
 	vec3 ambientAlbedo = mix(albedo, baseReflectance, metalness);
-	vec3 ambient = ambientAlbedo * (lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * SkyOverPlace(inWorldPosition) * (sky * CrownSky(inWorldPosition))) * occlusion;
-	vec3 arriving = WeatherShadowFactor(inWorldPosition) * SunThroughAir(inWorldPosition);
+	// The outdoor term follows the final material normal. Computing it before
+	// the normal map made raised detail receive the sky light of the flat mesh.
+	vec3 throughAir = SunThroughAir(inWorldPosition);
+	vec3 around = LightAround(normal, inWorldPosition, lighting.OutdoorAmbient.rgb, lighting.Direct.rgb * throughAir);
+	vec3 ambient = ambientAlbedo * (lighting.Ambient.rgb + around * CrownSky(inWorldPosition)) * occlusion;
+	vec3 arriving = WeatherShadowFactor(inWorldPosition) * throughAir;
 	vec3 direct = (diffuse * lambert * lighting.Direct.rgb + specular) * shadow * arriving;
 	SurfaceScatter scatter = MaterialScatter(cellUv);
 	vec3 lit = ambient + direct +

@@ -49,7 +49,7 @@ namespace engine::render {
 			glm::vec4 Target{0.0f};
 			glm::vec4 Geometry{0.0f};
 			glm::vec4 Trace{0.0f};
-			glm::vec4 Ambient{0.0f}, OutdoorAmbient{0.0f};
+			glm::vec4 Ambient{0.0f}, OutdoorAmbient{0.0f}, Direct{0.0f};
 			glm::vec4 Fog{0.0f};
 			glm::vec4 Crowns{0.0f};
 			std::array<ProbeVolumeRow, MOST_VOLUMES> Volumes{};
@@ -318,6 +318,7 @@ namespace engine::render {
 		uniforms.Trace = {TRACE_REACH, TRACE_THICKNESS, float(bounces.LitHeight), float(bounces.LitLevels)};
 		uniforms.Ambient = Prepared.Uniforms.Ambient;
 		uniforms.OutdoorAmbient = glm::vec4(glm::vec3(Prepared.Uniforms.OutdoorAmbient), float(probes.Count));
+		uniforms.Direct = Prepared.Uniforms.Direct;
 		uniforms.Fog = Prepared.Uniforms.Fog;
 		uniforms.Crowns = Prepared.Uniforms.Crowns;
 		uniforms.Volumes = probes.Rows;

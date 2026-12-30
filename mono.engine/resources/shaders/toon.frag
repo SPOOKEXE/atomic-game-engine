@@ -147,10 +147,10 @@ void main() {
 	float rim = 1.0 - abs(dot(normal, facing));
 	float edge = smoothstep(0.62, 0.92, rim);
 
-	float sky = FacesUp(normal, inWorldPosition) * CrownSky(inWorldPosition);
+	vec3 sun = lighting.Direct.rgb * SunThroughAir(inWorldPosition);
+	vec3 around = LightAround(normal, inWorldPosition, lighting.OutdoorAmbient.rgb, sun) * CrownSky(inWorldPosition);
 	vec3 lit = albedo *
-		(lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * SkyOverPlace(inWorldPosition) * sky +
-		 lighting.Direct.rgb * SunThroughAir(inWorldPosition) * banded);
+		(lighting.Ambient.rgb + around + sun * banded);
 	vec3 colour = mix(lit, albedo, edge);
 	vec3 fogged = ThroughAir(mix(colour, lighting.FogColour.rgb, FogFactor()), inWorldPosition);
 	outColour = vec4(ContentGrade(fogged, CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), ContentEffectOf(inAppearance), lighting.Mirror.y), alpha);

@@ -70,8 +70,9 @@ void main() {
 	float normalAlpha = textureLod(normalImage, geometry, 0.0).a;
 	float occluded = textureLod(occlusionImage, inUv, 0.0).r;
 	float crowns = SurfaceLetsThrough(normalAlpha) ? CrownSkyOnLeaf(surface.Place, material.b) : CrownSky(surface.Place);
+	vec3 sun = bounce.Direct.rgb * SunThroughAir(surface.Place);
 	vec3 even = bounce.Ambient.rgb +
-		bounce.OutdoorAmbient.rgb * SkyOverPlace(surface.Place) * (FacesUp(surface.Normal, surface.Place) * crowns);
+		LightAround(surface.Normal, surface.Place, bounce.OutdoorAmbient.rgb, sun) * crowns;
 	vec4 probes = ProbeLight(surface.Place, surface.Normal, BounceToEye(surface.Place));
 	vec3 known = mix(even, probes.rgb, probes.a);
 	vec3 more;

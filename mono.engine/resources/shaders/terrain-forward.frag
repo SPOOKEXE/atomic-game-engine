@@ -64,9 +64,10 @@ void main() {
 	vec3 toLight = -normalize(groundLight.Direction.xyz);
 	float lambert = max(dot(normal, toLight), 0.0);
 	vec3 world = inPlace + groundLight.Origin.xyz, sun = groundLight.Direct.rgb * SunThroughAir(world);
-	float sky = FacesUp(normal, world) * (groundLight.Origin.w > 0.5 ? CrownSky(world) : 1.0);
+	vec3 around = LightAround(normal, world, groundLight.OutdoorAmbient.rgb, sun) *
+		(groundLight.Origin.w > 0.5 ? CrownSky(world) : 1.0);
 	vec3 lit = surface.Colour *
-		((groundLight.Ambient.rgb + groundLight.OutdoorAmbient.rgb * SkyOverPlace(world) * sky) * surface.Openness +
+		((groundLight.Ambient.rgb + around) * surface.Openness +
 		 sun * lambert * SunShare(normal));
 	if (Scatters(surface.Scatter)) {
 		vec3 depthRow = vec3(groundLight.Sun[0].z, groundLight.Sun[1].z, groundLight.Sun[2].z);

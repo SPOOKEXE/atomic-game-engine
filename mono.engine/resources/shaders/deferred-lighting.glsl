@@ -245,13 +245,12 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 		? LeavesMirror(dot(normal, viewDirection), dot(normal, toLight)) * pass.Direct.rgb
 		: SunHighlight(normal, viewDirection, toLight, roughness, pass.Direct.rgb));
 	vec3 diffuse = albedo.rgb * (1.0 - fresnel) * (1.0 - metalness);
-	float up = FacesUp(normal, world);
-	vec3 outdoor = pass.OutdoorAmbient.rgb * SkyOverPlace(world);
+	vec3 throughAir = SunThroughAir(world);
+	vec3 around = LightAround(normal, world, pass.OutdoorAmbient.rgb, pass.Direct.rgb * throughAir);
 #ifndef RAY_LIGHTING
-	outdoor *= SurfaceLetsThrough(packed.a) ? CrownSkyOnLeaf(world, material.b) : CrownSky(world);
+	around *= SurfaceLetsThrough(packed.a) ? CrownSkyOnLeaf(world, material.b) : CrownSky(world);
 #endif
-	vec3 ambient = AmbientRadiance(albedo.rgb, metalness, up, pass.Ambient.rgb,
-		outdoor, occlusion);
+	vec3 ambient = AmbientRadiance(albedo.rgb, metalness, pass.Ambient.rgb, around, occlusion);
 	vec3 unshadowedDirect = diffuse * lambert * pass.Direct.rgb + specular;
 	// Light through a leaf comes from its far side.
 	float through = SurfaceTransmission(packed.a, material.g, normal, viewDirection, toLight);
@@ -281,7 +280,7 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	float open_ = bounced.g;
 	if (occludes) bounced = vec4(0.0);
 	// Traced occlusion takes the place of the screen's; baked occlusion stays.
-	vec3 open = (pass.Ambient.rgb + outdoor * up) *
+	vec3 open = (pass.Ambient.rgb + around) *
 		mix(occlusion, open_ * material.b, occluded);
 	vec3 response = LayerReflectance(baseReflectance, roughness, max(dot(normal, viewDirection), 0.0));
 	// Bounced light stands for the ambient of both layers, and a reflection then
@@ -297,7 +296,7 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 		float facing = dot(normal, toLight);
 		shadowVisibility *= MicroLit(material.b, leaf ? abs(facing) : facing, pass.Ambient.w);
 	}
-	vec3 arriving = tint * WeatherShadowFactor(world) * SunThroughAir(world);
+	vec3 arriving = tint * WeatherShadowFactor(world) * throughAir;
 	vec3 transmittedDirect = unshadowedDirect * arriving;
 	vec3 direct = transmittedDirect * shadowVisibility;
 	SurfaceScatter scatter = ScatterAt(geometryUv, packed, world);

@@ -37,7 +37,7 @@ layout(BOUNCE_VALUES, std140) uniform BounceValues {
 	// in metres, z the size of the lit picture's first level in texels down, w the levels it has.
 	vec4 Trace;
 	// The flat light. Of the outdoor one, w is how many volumes there are.
-	vec4 Ambient, OutdoorAmbient;
+	vec4 Ambient, OutdoorAmbient, Direct;
 	// x where a plain fog starts, y where it ends.
 	vec4 Fog;
 	// The window of `CrownSky`.

@@ -103,10 +103,11 @@ vec3 PictureLight(
 	vec3 fresnel = FresnelSchlick(max(dot(halfway, view), 0.0), base);
 	vec3 diffuse = colour * (1.0 - fresnel) * (1.0 - metalness);
 	float cosine = max(dot(normal, toSun), 0.0);
+	vec3 throughAir = SunThroughAir(world);
 	vec3 lit = mix(colour, base, metalness) * open *
-		(pass.Ambient.rgb + pass.OutdoorAmbient.rgb * SkyOverPlace(world) * (FacesUp(normal, world) * CrownSky(world)));
+		(pass.Ambient.rgb + LightAround(normal, world, pass.OutdoorAmbient.rgb, pass.Direct.rgb * throughAir) * CrownSky(world));
 	lit += (diffuse * cosine * pass.Direct.rgb + fresnel * SunHighlight(normal, view, toSun, roughness, pass.Direct.rgb)) *
-		PictureSun(world, ground) * WeatherShadowFactor(world) * SunThroughAir(world);
+		PictureSun(world, ground) * WeatherShadowFactor(world) * throughAir;
 	return lit + PictureLamps(world, normal, view, colour, base, roughness, metalness, 0.0);
 }
 

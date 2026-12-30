@@ -382,6 +382,9 @@ find what breaks them. What is there to use:
 - `WorldLighting::Direct` and `OutdoorAmbient` are the light above the air. Multiply by
   `SunThroughAir` and `SkyOverPlace` at the surface, or once by `LightingHere` where a whole
   picture has one place. Doing both darkens it twice.
+- What a surface gets of the sky and of the ground about it is `LightAround` in `engine-air.glsl`, for every pass
+  that lights something with a normal, far crowns and ground included. Round a body a wall sees half the sky and half
+  the lit ground; in a flat world only what looks up gets `OutdoorAmbient`.
 - The sky pass lays the air over all that has a depth. What is drawn after it, or into a picture that has
   no such pass, does so itself: `ThroughAir`, with rows from `PlaceRows::WithAirBefore`.
 - The formulas are written twice, in `engine-air.glsl` and `AirModel.cpp`, and

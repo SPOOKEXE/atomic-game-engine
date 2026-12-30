@@ -41,9 +41,4 @@ float PlaceFacing(vec3 way, vec3 world) {
 	return PLACE_BODY.w <= 0.0 ? way.y : dot(way, PlaceUp(world));
 }
 
-// How much of the light from straight above falls on a surface.
-float FacesUp(vec3 normal, vec3 world) {
-	return max(PlaceFacing(normal, world), 0.0);
-}
-
 #endif

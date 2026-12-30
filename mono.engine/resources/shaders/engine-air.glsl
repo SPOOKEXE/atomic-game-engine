@@ -10,7 +10,7 @@
 // formulas here against plain sums.
 //
 // Include after `engine-place.glsl`. A pass that keeps the rows elsewhere defines AIR_TABLE(row) too.
-// Ask `SunThroughAir` and `SkyOverPlace` from any lit surface. Both are one in a flat world.
+// Ask `SunThroughAir`, `SkyOverPlace` and `LightAround` from any lit surface. The first two are one in a flat world.
 #ifndef ENGINE_AIR_GLSL
 #define ENGINE_AIR_GLSL
 
@@ -108,6 +108,24 @@ vec3 SkyOverPlace(vec3 world) {
 	float altitude = max(PlaceAltitude(world), 0.0);
 	float over = dot(PlaceUp(world), AIR_SUN.xyz) + HorizonDip(PLACE_BODY.w, altitude);
 	return AirTableAt(AIR_SKY, AirSunRow(over)) * exp(-altitude * AIR_THIN.x);
+}
+
+// What ground with plants on it gives back of the light that falls there.
+const float GROUND_GIVES = 0.15;
+
+// The light on a surface that comes from no lamp and not straight from the sun: every lit thing that has a normal
+// takes it from here.
+//
+// Round a body a wall sees half the sky and half the ground, and what looks down sees the ground alone. In a flat
+// world only what looks up gets any, and `Lighting.Ambient` stands for the rest.
+//
+// @param outdoor What level ground gets from the whole sky, `Lighting.OutdoorAmbient`.
+// @param sun     The light of the sun there, through the air: `Direct * SunThroughAir(world)`.
+vec3 LightAround(vec3 normal, vec3 world, vec3 outdoor, vec3 sun) {
+	if (!PlaceIsRound()) return outdoor * max(normal.y, 0.0);
+	vec3 up = PlaceUp(world), sky = outdoor * SkyOverPlace(world);
+	vec3 ground = GROUND_GIVES * (sky + sun * max(dot(up, AIR_SUN.xyz), 0.0));
+	return mix(ground, sky, 0.5 + 0.5 * dot(normal, up));
 }
 
 // Light that was scattered more than once, for one of sunlight.

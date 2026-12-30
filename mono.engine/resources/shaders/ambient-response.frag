@@ -50,8 +50,8 @@ void main() {
     vec3 material = texture(materialImage, geometryUv).rgb;
     vec3 world = WorldAtLinearDepth(pass.InverseViewProjection, pass.CameraDepth, pass.Fog.zw, inUv, depth);
     float fog = FogShare(pass.Fog.xy, distance(world, pass.Eye.xyz));
-    vec3 outdoor = pass.OutdoorAmbient.rgb * SkyOverPlace(world);
-    outdoor *= SurfaceLetsThrough(packed.a) ? CrownSkyOnLeaf(world, material.b) : CrownSky(world);
-    outResponse.rgb = AmbientRadiance(albedo, SurfaceMetalness(packed.a, material.g), FacesUp(normal, world),
-                                     pass.Ambient.rgb, outdoor, material.b) * (1.0 - fog);
+    vec3 around = LightAround(normal, world, pass.OutdoorAmbient.rgb, pass.Direct.rgb * SunThroughAir(world));
+    around *= SurfaceLetsThrough(packed.a) ? CrownSkyOnLeaf(world, material.b) : CrownSky(world);
+    outResponse.rgb = AmbientRadiance(albedo, SurfaceMetalness(packed.a, material.g),
+                                     pass.Ambient.rgb, around, material.b) * (1.0 - fog);
 }

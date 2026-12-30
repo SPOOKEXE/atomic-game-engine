@@ -171,6 +171,52 @@ TEST_CASE(
 	}
 }
 
+TEST_CASE("a wall in the shade sees half the sky and half the lit ground of its planet", "[render][gpu][planet]") {
+	RoundStage stage;
+	stage.Eye = {0, 1.5f, 6}, stage.Look = glm::quat(1, 0, 0, 0);
+	// Behind the wall and high, so the wall and the ground before it lie in its shade.
+	stage.ToSun = glm::normalize(glm::vec3(0.0f, 0.8f, -0.6f));
+	stage.View.Lighting.Ambient = {0.0f, 0.0f, 0.0f};
+	const core::Color3 grey{0.5f, 0.5f, 0.5f};
+	const auto lay = [&](const glm::quat &turn, float round) {
+		stage.Place(turn);
+		stage.Rows.clear();
+		stage.Put({0, 0, 0}, UPWARDS, {4'000, 4'000}, grey);
+		stage.Put({0, 10, 0}, RoundStage::FACE, {30, 20}, grey);
+		stage.Put({0, 10, -0.02f}, glm::angleAxis(HALF_TURN, glm::vec3(0, 1, 0)), {30, 20}, grey);
+		// What looks down: the lower side of a roof.
+		stage.Put({0, 2.4f, 2}, glm::angleAxis(HALF_TURN / 2, glm::vec3(1, 0, 0)), {3, 1}, grey);
+		stage.View.Lighting.EnvironmentState.Planets.Count = round > 0.0f ? 1 : 0;
+		return stage.Seen(4);
+	};
+	// The mean light of 8 by 8 pixels, for a place of the picture from 0 to 1.
+	const auto light = [](const HdrImage &image, float x, float y) {
+		float sum = 0.0f;
+		for (int at = 0; at < 64; ++at)
+			sum += image.At(uint32_t(x * float(image.Width)) + at % 8, uint32_t(y * float(image.Height)) + at / 8)[1];
+		return sum / 64.0f;
+	};
+	for (const auto &[name, turn] :
+		 {std::pair{"top", glm::quat(1, 0, 0, 0)}, {"flank", glm::angleAxis(-HALF_TURN / 2, glm::vec3(0, 0, 1))}}) {
+		const HdrImage seen = lay(turn, 1.0f);
+		seen.Save(std::string("roundworld wall ") + name);
+		const float wall = light(seen, 0.2f, 0.5f), floor = light(seen, 0.2f, 0.85f), roof = light(seen, 0.48f, 0.28f);
+		INFO(name << ": wall " << wall << ", floor " << floor << ", roof " << roof);
+		CHECK(floor > 0.0f);
+		// Half of what the floor gets, and as much again from the ground in the sun.
+		CHECK(wall > 0.5f * floor);
+		CHECK(wall < 1.1f * floor);
+		// What looks down has the ground alone.
+		CHECK(roof > 0.1f * floor);
+		CHECK(roof < wall);
+	}
+	// A flat world has `Ambient` for that, and here there is none.
+	const HdrImage flat = lay({1, 0, 0, 0}, 0.0f);
+	flat.Save("roundworld wall flat");
+	CHECK(light(flat, 0.2f, 0.85f) > 0.01f);
+	CHECK(light(flat, 0.2f, 0.5f) < 0.002f);
+}
+
 TEST_CASE("layers of round ground go by the up and the height of their own place", "[render][gpu][planet]") {
 	GroundWorld world(160, 100);
 	world.AddLayer("Low", {.Colour = {0.05f, 0.6f, 0.05f}, .Index = 0});

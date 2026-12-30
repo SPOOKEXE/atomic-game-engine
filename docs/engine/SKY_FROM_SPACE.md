@@ -98,6 +98,8 @@ the highest tops are at 7.6 km and not at 12.
   goes out where the planet stands before it. That makes the line of dusk on the ground.
 - **`OutdoorAmbient`** is what the sky gives at noon on the Earth. Elsewhere surfaces get their
   share of it: less and bluer at dusk, none by night, none without air.
+  A wall gets half of it, and half of the light that the lit ground about it gives back; what looks down gets the
+  ground's alone. A flat world has no such ground: there only what faces up gets any.
 - **`Ambient`** is the same everywhere, by night and in space as well. Keep it near black on a planet, or the
   night side glows.
 - **Reflections** without a mirror follow the eye: its height, and the sun over its own horizon.
@@ -146,9 +148,9 @@ height or sunlight asks these, and all of them give the flat answer in a flat wo
 | Up at a place | `PlaceUp(world)` | `engine-place.glsl` |
 | Metres over the planet's zero | `PlaceAltitude(world)` | `engine-place.glsl` |
 | A direction as if up were +Y | `PlaceFacing(way, world)` | `engine-place.glsl` |
-| How much a surface faces up | `FacesUp(normal, world)` | `engine-place.glsl` |
 | What is left of the sun | `SunThroughAir(world)` | `engine-air.glsl` |
 | The share of the sky's light | `SkyOverPlace(world)` | `engine-air.glsl` |
+| What a surface gets of the sky and the ground about it | `LightAround(normal, world, outdoor, sun)` | `engine-air.glsl` |
 | The air from one place to another | `AirTo(up, altitude, along, altitudeThere, upThere, steps)` | `engine-air.glsl` |
 | The air on an endless way | `AirMarch(up, altitude, way, AIR_ENDLESS, steps)` | `engine-air.glsl` |
 | Light through the air to the eye | `ThroughAir(lit, world)` | `engine-air.glsl` |
