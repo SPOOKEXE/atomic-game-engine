@@ -71,6 +71,44 @@ function PlanetBiomes.Plant(ground: Terrain, invented: number, strangeness: numb
 	return plants
 end
 
+-- Where to stand within 30 m of `eye` so that no branch is in the face of somebody who looks along `ahead`. Which trees
+-- there are is up to `Seed` and `Invented`, so no table can know it. `eye` itself where that is free.
+function PlanetBiomes.OpenSpot(ground: Terrain, eye: Vector3, ahead: Vector3): Vector3
+	local up = workspace:GetUpAt(eye)
+	local plants = game:GetService("VegetationService")
+		:GetPlantsNear(eye, 45, ground:FindFirstChild("Plants of Aurelia"), { Ground = false, MaxPlants = 600 })
+	-- Metres from the nearest twigs, those ahead counted from 5 m further off.
+	local function free(spot: Vector3): number
+		local least = 4
+		for _, plant in plants do
+			if plant.Height > 1.4 then
+				local crown = math.min(plant.Height * 0.3, 4)
+				local way = plant.Position - spot
+				way -= up * way:Dot(up)
+				local along = math.clamp(way:Dot(ahead), 0, 5)
+				least = math.min(least, way.Magnitude - crown, (way - ahead * along).Magnitude - crown * 0.6)
+			end
+		end
+		return least
+	end
+	local best, most = eye, free(eye)
+	local side = ahead:Cross(up)
+	for ring = 1, 6 do
+		if most > 1 then
+			break
+		end
+		for step = 0, 11 do
+			local turn = math.rad(step * 30)
+			local spot = eye + (ahead * math.cos(turn) + side * math.sin(turn)) * ring * 5
+			local found = free(spot)
+			if found > most then
+				best, most = spot, found
+			end
+		end
+	end
+	return best
+end
+
 -- How much of the light the roof of each wood keeps out.
 local ROOFS: { [string]: number } = {
 	["Boreal Forest"] = 0.4,

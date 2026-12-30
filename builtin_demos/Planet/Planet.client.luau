@@ -143,8 +143,14 @@ local function showBiome(index: number)
 	local up = workspace:GetUpAt(eye)
 	local north = (Vector3.yAxis - up * up.Y).Unit
 	local heading = math.rad(place.Heading)
+	local ahead = north * math.cos(heading) + north:Cross(up) * math.sin(heading)
+	if over < 10 then
+		local spot = PlanetBiomes.OpenSpot(ground, eye, ahead)
+		local foot = ground:FindGround(spot + up * 50, up * -100)
+		eye = if foot then foot + up * over else eye
+	end
 	-- The higher the eye, the more it looks down, or a hill's height shows nothing but the horizon.
-	look(eye, north * math.cos(heading) + north:Cross(up) * math.sin(heading), up, -math.rad(math.min(over / 20, 14)))
+	look(eye, ahead, up, -math.rad(math.min(over / 20, 14)))
 	used = PlanetBiomes.ShadeAt(aurelia, eye, over)
 	adapt(1)
 	print(`Planet: {place.Name}`)
