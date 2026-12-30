@@ -129,11 +129,11 @@ local Elephant: Kinds.Species = {
 		} })
 		-- Sections of the ear from its root at the cheek back to the edge: the middle of each, half its thickness, half its height.
 		body.Horn({ Pair = true, Part = "Ear", Skin = 0, Sides = if level == 3 then 4 else 8, Rows = {
-			{ 0.330, 2.640, -1.740, 0.030, 0.260 },
-			{ 0.450, 2.610, -1.560, 0.034, 0.500 },
-			{ 0.600, 2.570, -1.310, 0.030, 0.640 },
-			{ 0.730, 2.530, -1.030, 0.024, 0.600 },
-			{ 0.810, 2.500, -0.800, 0.010, 0.340 },
+			{ 0.330, 2.560, -1.740, 0.030, 0.260 },
+			{ 0.450, 2.480, -1.580, 0.034, 0.560 },
+			{ 0.600, 2.480, -1.330, 0.028, 0.680 },
+			{ 0.740, 2.560, -1.020, 0.020, 0.560 },
+			{ 0.830, 2.660, -0.760, 0.008, 0.300 },
 		} })
 		if level < 3 then
 			-- The jaw, and the lower lip that hangs behind the trunk.
