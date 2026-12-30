@@ -7,7 +7,7 @@ SDL, "the server does not link SDL" is a fact about the binary.
 
 No first-party code and no copied source. A copy drifts from upstream unseen. The fonts under `fonts/` and the patches
 under `patches/` are the only files that are not submodules. A fix goes upstream, into a fork whose remote is in
-`.gitmodules`, or into a patch.
+`.gitmodules`, or into a patch. A fix to SDL is always a patch here.
 
 ## Patches
 
@@ -19,6 +19,9 @@ under `patches/` are the only files that are not submodules. A fix goes upstream
 - SDL and ImGui have their own steps: `mono.build/MonoSdlQueues.cmake` and `mono.build/PreparePatchedImgui.cmake`. Both
   name their patches one by one, and `MonoVendor.cmake` lists them again as configure inputs. A new file in those
   folders does nothing until you add it there. For SDL the configure stops and says so.
+- **SDL's patches stay ours. Never open a pull request, an issue or a comment at `libsdl-org/SDL`.** The project takes no
+  AI-written code or reports (`mono.vendor/sdl/AGENTS.md`), and closed the three pull requests we sent. When the pin
+  moves, re-point each patch, and drop it only if SDL has fixed the fault itself.
 - QuickJS and Luau patch only a few files, into the build tree through `mono.build/PreparePatchedSources.cmake`, which
   applies every patch in the folder. `MonoVendor.cmake` lists the files: a patch to another one has to be added there. A
   script's step budget depends on the QuickJS patch. The speed of the value types' methods and the sameness of native
