@@ -7,6 +7,7 @@
 #include "ParticleView.hpp"
 #include "WorldLease.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/deform/Lattice.hpp>
@@ -568,6 +569,7 @@ namespace engine::deform {
 
 	size_t StepStrands(ecs::Store &store, float dt, bool present) {
 		StrandWorld &world = *StrandWorldOf(store, true);
+		if (world.Sets.empty() && store.CountMatching<scene::ClothStrand>() == 0) return 0;
 		std::map<uint64_t, std::pair<ecs::Entity, std::vector<ecs::Entity>>> byParent;
 		store.Query<const scene::ClothStrand>().Each([&](ecs::Entity e, const scene::ClothStrand &row) {
 			const ecs::Entity parent = store.ParentOf(e);
@@ -593,6 +595,7 @@ namespace engine::deform {
 			const uint64_t signature = StrandSignature(store, parent, strands);
 			if (signature != set.Signature) {
 				ENGINE_PROFILE_CAT("strand build", core::ProfileCategory::Cloth);
+				ENGINE_DELTA("deform.strands.build");
 				BuildStrands(store, set, strands, *parentFrame);
 				set.Signature = signature;
 			}
@@ -608,6 +611,7 @@ namespace engine::deform {
 				PublishStrands(store, set, eye);
 			}
 		}
+		ENGINE_DELTA_ROWS("deform.strands.step", byParent.size(), stepped);
 		core::FrameGraph::Count("strands", core::ProfileCategory::Cloth, static_cast<double>(strandCount));
 		core::FrameGraph::Count(
 			"strand particles", core::ProfileCategory::Cloth, static_cast<double>(particles)

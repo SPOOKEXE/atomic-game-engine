@@ -31,6 +31,7 @@
 #include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/testing/CountedWork.hpp>
 #include <engine/testing/JoiningThread.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -6096,3 +6097,15 @@ TEST_CASE(
 	CheckSleepWake(scene::ClothSolver::VBD, GENERATE(60, 30), GENERATE(true, false));
 }
 #endif
+
+TEST_CASE("a world with no cloth in it costs the cloth step nothing", "[deform][idle]") {
+	Scene scene;
+	const auto step = [&] { scene.Run(1, true); };
+	const auto first = testing::CountWork(step);
+	CHECK(first["deform.cloth.groups.step"].Changed == 1);
+	CHECK(first["deform.cloth.groups.build"].Hits == 1);
+	CHECK(testing::CountWork(step)["deform.cloth.groups.build"].Hits == 0);
+	scene.Store.DestroyInstance(scene.Group);
+	CHECK(testing::CountWork(step)["deform.cloth.groups.step"].Hits == 1);
+	CHECK(testing::CountWork(step)["deform.cloth.groups.step"].Hits == 0);
+}

@@ -16,6 +16,7 @@
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/testing/CountedWork.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -256,4 +257,18 @@ TEST_CASE("strands under one part are one solve and reset together", "[deform]")
 	CHECK(Distance(fringe.Particles(a)[0], Vector3(-0.5f, 10, 0)) < 1e-5f);
 	deform::ForgetStrands(fringe.Store);
 	CHECK_FALSE(deform::StrandParticlesOf(fringe.Store, b));
+}
+
+TEST_CASE("a world with no strand in it costs the strand step nothing", "[deform][idle]") {
+	Fringe fringe;
+	const auto step = [&] { fringe.Run(1); };
+	CHECK(testing::CountWork(step)["deform.strands.step"].Hits == 0);
+	const ecs::Entity strand = fringe.Strand(6, 0.2f);
+	const auto first = testing::CountWork(step);
+	CHECK(first["deform.strands.step"].Changed == 1);
+	CHECK(first["deform.strands.build"].Hits == 1);
+	CHECK(testing::CountWork(step)["deform.strands.build"].Hits == 0);
+	fringe.Store.DestroyInstance(strand);
+	CHECK(testing::CountWork(step)["deform.strands.step"].Hits == 1);
+	CHECK(testing::CountWork(step)["deform.strands.step"].Hits == 0);
 }

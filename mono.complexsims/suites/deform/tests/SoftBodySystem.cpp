@@ -20,6 +20,7 @@
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/meshes/PosedMesh.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
+#include <engine/testing/CountedWork.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -1259,4 +1260,16 @@ TEST_CASE("a lattice region's rest offset for straight-down gravity is where it 
 	const auto drawn = deform::DeformedVertices(tissue.Store, tissue.Body);
 	REQUIRE(drawn);
 	CHECK((*drawn)[0].Y == Approx(7.0f - 0.2f * (1.0f - 1.0f / 1.3f) * 3.0f).margin(1e-3));
+}
+
+TEST_CASE("a world with no soft body in it costs the soft body step nothing", "[deform][idle]") {
+	World world;
+	const auto step = [&] { world.Run(1); };
+	CHECK(testing::CountWork(step)["deform.softbodies.step"].Changed == 1);
+	world.Store.Destroy(world.Body);
+	// The step after the last body forgets it, those after that have nothing to do.
+	CHECK(testing::CountWork(step)["deform.softbodies.step"].Hits == 1);
+	CHECK(testing::CountWork(step)["deform.softbodies.step"].Hits == 0);
+	World again;
+	CHECK(testing::CountWork([&] { again.Run(1); })["deform.softbodies.step"].Changed == 1);
 }

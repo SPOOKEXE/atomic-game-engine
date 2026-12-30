@@ -14,6 +14,7 @@
 #include "WorldLease.hpp"
 
 #include <engine/assets/Builtin.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/deform/Lattice.hpp>
@@ -1554,10 +1555,21 @@ namespace engine::deform {
 		return jobs;
 	}
 
+	// Whether there is any row that `ListJobs` makes a body of.
+	static bool HasSoftBodies(ecs::Store &store) {
+		return store.CountMatching<scene::SoftBody>() != 0 ||
+			   store.CountMatching<scene::MeshSoftBody>() != 0 ||
+			   store.CountMatching<scene::MeshCloth>() != 0 || store.CountMatching<scene::SoftTissue>() != 0;
+	}
+
 	size_t StepSoftBodies(ecs::Store &store, float dt, bool present) {
 		WorldState &world = *WorldOf(store, true);
-		std::vector<Job> jobs = ListJobs(store);
 		world.Finished.clear();
+		if (world.Bodies.empty() && world.Surfaces.empty() && !HasSoftBodies(store)) {
+			detail::FinishLeftCloth(store.Identity());
+			return 0;
+		}
+		std::vector<Job> jobs = ListJobs(store);
 		const scene::WorldGravity pulls = scene::WorldGravityOf(store);
 		for (Job &job : jobs)
 			if (const auto *placed = store.Get<scene::Transform>(job.Row.Mesh))
@@ -2158,6 +2170,7 @@ namespace engine::deform {
 		size_t particles = 0;
 		for (const auto &[id, state] : world.Bodies)
 			particles += state.System.Count();
+		ENGINE_DELTA_ROWS("deform.softbodies.step", jobs.size(), stepped);
 		core::FrameGraph::Count("soft bodies", core::ProfileCategory::Cloth, static_cast<double>(stepped));
 		core::FrameGraph::Count(
 			"soft body particles", core::ProfileCategory::Cloth, static_cast<double>(particles)

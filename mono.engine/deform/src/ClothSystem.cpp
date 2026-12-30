@@ -14,6 +14,7 @@
 #include "StepEnergy.hpp"
 #include "WorldLease.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -1456,6 +1457,8 @@ namespace engine::deform {
 				run.PieceFinds += step.State->System.PieceFinds;
 				step.State->System.PieceFinds = 0;
 			}
+			if (particles != 0)
+				ENGINE_DELTA_ROWS("deform.cloth.particles.solve", particles, particles - sleeping);
 			core::FrameGraph::Count(
 				"cloth groups", core::ProfileCategory::Cloth, static_cast<double>(run.Pending.size())
 			);
@@ -1631,6 +1634,13 @@ namespace engine::deform {
 		// A cloth step left last tick, with no soft body step to take it.
 		detail::FinishLeftCloth(store.Identity());
 		WorldState &world = *WorldOf(store, true);
+		// No cloth, and none at the last step, whose leavings that step cleared. An offer
+		// still counts down, or an old one would meet the first cloth to come.
+		if (store.CountMatching<scene::ClothGroup>() == 0 && world.Groups.empty() && world.Solvable == 0 &&
+			world.LeftSpeeds.empty() && world.Islands.Count() == 0) {
+			(void)scene::TakeDeviceClothOffer(store);
+			return 0;
+		}
 		std::vector<ecs::Entity> groups;
 		store.Query<const scene::ClothGroup>().Each([&](ecs::Entity e, const scene::ClothGroup &) {
 			groups.push_back(e);
@@ -1694,6 +1704,7 @@ namespace engine::deform {
 			bool built = false;
 			if (signature != state.Signature) {
 				ENGINE_PROFILE_CAT("cloth build", core::ProfileCategory::Cloth);
+				ENGINE_DELTA("deform.cloth.groups.build");
 				Build(store, state, rows.Lattices, rows.Seams, rows.Anchors);
 				state.Signature = signature;
 				built = true;
@@ -1720,6 +1731,7 @@ namespace engine::deform {
 			entry.Built = built;
 		}
 
+		ENGINE_DELTA_ROWS("deform.cloth.groups.step", groups.size(), active.size());
 		// Each group's parts, before any group moves them, and the moving
 		// ones that tie it to others.
 		std::vector<detail::IslandTies> ties(active.size());
