@@ -361,7 +361,7 @@ TEST_CASE(
 	const ecs::Entity camera = active->Entity;
 	std::unique_ptr<TerrainChunks> scouted;
 	ecs::Entity scout;
-	size_t trips = 0, ticks = 0, shifts = 0;
+	size_t trips = 0, ticks = 0, shifts = 0, blank = 0;
 	for (; trips < 20 && ticks < 60'000; ++ticks) {
 		systems.Tick(store, 1.0f / 60.0f);
 		// The origin comes after the eye, as the client's does.
@@ -394,6 +394,7 @@ TEST_CASE(
 		// So a frame has more of them here, or a scout would run out of patience for want of turns.
 		if (makes)
 			frame(SHARE * 4, [&] {
+				if (scouted != nullptr) shown.TakeOver(*scouted, request(eye));
 				shown.Update(request(eye));
 				place(shown);
 				if (scouted == nullptr) return true;
@@ -407,8 +408,13 @@ TEST_CASE(
 				scout,
 				{.Chunks = int32_t(scouted->Shown().size()),
 				 .Waiting = int32_t(scouted->Coming()),
-				 .Whole = (scouted->Settled() || !makes) && !dumb}
+				 .Whole = (scouted->Settled() || !makes) && !dumb,
+				 .FineWithin = dumb	   ? 0.0f
+							   : makes ? float(scouted->FineWithin())
+									   : 1.0e9f}
 			);
+		// The eye that comes sees what the scout saw, in its first frame there.
+		if (makes && !dumb) blank += covered(shown, eye) ? 0 : 1;
 		ecs::AttributeValue value;
 		if (ecs::GetAttribute(store, scene::WorkspaceOf(store), core::Name("Trips"), value))
 			trips = size_t(Number(store, "Trips"));
@@ -416,6 +422,7 @@ TEST_CASE(
 	INFO(runtime->LastError());
 	REQUIRE(trips == 20);
 	CHECK(shifts >= 20);
+	CHECK(blank == 0);
 	for (size_t trip = 1; trip <= 20; ++trip) {
 		const std::string number = std::to_string(trip);
 		INFO("trip " << number);

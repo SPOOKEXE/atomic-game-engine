@@ -3,8 +3,9 @@
 --
 -- A place is a body with a latitude, a longitude, metres over the ground and a way to look. The ground there is asked
 -- for before anybody moves: a small camera, the scout, is put where the eye will stand, and what the engine makes for its
--- picture is there for the eye as well. The eye goes once the scout's picture is whole. After `Patience` seconds it goes
--- anyway and stands `Higher` metres higher, where coarse ground will do.
+-- picture is there for the eye as well. The eye goes once the ground round the place is as fine as it gets; what is far
+-- off gets finer later. After `Patience` seconds it goes `Higher` metres higher, where coarse ground will do, and comes
+-- down as soon as the ground is there.
 local PlanetTravel = {}
 
 export type Place = {
@@ -20,6 +21,8 @@ export type Place = {
 
 PlanetTravel.Patience = 5
 PlanetTravel.Higher = 2000
+-- Metres round the place that have to be there, and seconds after which the eye stays where it is.
+local NEAR, LONGEST = 200, 30
 -- The land of a planet comes from its map, and nobody can stand on a body before that is there.
 local LAND = 30
 
@@ -46,46 +49,11 @@ function PlanetTravel.Pose(ground: Terrain, body: TerrainPlanet, place: Place, l
 	return CFrame.lookAlong(eye, ahead * math.cos(pitch) + up * math.sin(pitch), up)
 end
 
--- Takes the camera to a place. Waits until it stands there.
---
--- `told` hears of the scout and the seconds in every frame, and answers false to call the journey off.
--- Returns how many metres higher than asked for it stands, or nil when it went nowhere.
-function PlanetTravel.Go(camera: Camera, ground: Terrain, body: TerrainPlanet, place: Place, told: ((RenderCamera, number) -> boolean)?): number?
-	local scout = Instance.new("RenderCamera")
-	scout.Name = "Planet scout"
-	scout.CameraType = Enum.CameraType.Scriptable
-	scout.FieldOfView = camera.FieldOfView
-	scout.FarPlaneZ = camera.FarPlaneZ
-	scout.ImageWidth, scout.ImageHeight = 480, 270
-	scout.FPS = 12
-	-- Shadows alone, whose maps are too coarse for an eye this far from the world's zero.
-	scout.RenderFeatureDisableMask = 1
-
-	local waited, ready = 0, false
-	while not ready do
-		local pose = PlanetTravel.Pose(ground, body, place, 0)
-		if pose ~= nil then
-			scout.CFrame = pose
-			-- Numbers that far from the origin are too coarse for a nearer one: the ground would be cut away.
-			scout.NearPlaneZ = math.max(camera.NearPlaneZ, pose.Position.Magnitude / 2e6)
-			scout.Parent = workspace
-		end
-		if waited >= (if pose ~= nil then PlanetTravel.Patience else LAND) then
-			break
-		end
-		waited += task.wait()
-		ready = scout.GroundReady
-		if told ~= nil and not told(scout, waited) then
-			scout:Destroy()
-			return nil
-		end
-	end
-
-	local lift = if ready then 0 else PlanetTravel.Higher
+-- Puts the camera to a place, `lift` metres higher than that says. Nothing happens while its land is not known.
+local function stand(camera: Camera, ground: Terrain, body: TerrainPlanet, place: Place, lift: number): boolean
 	local pose = PlanetTravel.Pose(ground, body, place, lift)
 	if pose == nil then
-		scout:Destroy()
-		return nil
+		return false
 	end
 	camera.CFrame = pose
 	camera:CutTo(pose)
@@ -99,6 +67,46 @@ function PlanetTravel.Go(camera: Camera, ground: Terrain, body: TerrainPlanet, p
 				camera:CutTo(exact)
 				break
 			end
+		end
+	end
+	return true
+end
+
+-- Takes the camera to a place. Waits until it stands there.
+--
+-- `told` hears of the scout and the seconds in every frame, and answers false to call the journey off.
+-- Returns how many metres higher than asked for it stands, or nil when it went nowhere.
+function PlanetTravel.Go(camera: Camera, ground: Terrain, body: TerrainPlanet, place: Place, told: ((RenderCamera, number) -> boolean)?): number?
+	local scout = Instance.new("RenderCamera")
+	scout.Name = "Planet scout"
+	scout.CameraType = Enum.CameraType.Scriptable
+	scout.FieldOfView = camera.FieldOfView
+	scout.FarPlaneZ = camera.FarPlaneZ
+	-- Its ground is made a step further with each picture, so it has as many as the screen.
+	scout.ImageWidth, scout.ImageHeight = 480, 270
+	-- Shadows alone, whose maps are too coarse for an eye this far from the world's zero.
+	scout.RenderFeatureDisableMask = 1
+
+	local near = math.max(NEAR, place.Over)
+	local waited, lift, placed = 0, nil :: number?, false
+	while true do
+		local pose = PlanetTravel.Pose(ground, body, place, 0)
+		if pose ~= nil then
+			scout.CFrame = pose
+			scout.NearPlaneZ = camera.NearPlaneZ
+			scout.Parent = workspace
+			placed = true
+		end
+		waited += task.wait()
+		if placed and (scout.GroundReady or scout.GroundFineWithin >= near) and stand(camera, ground, body, place, 0) then
+			lift = 0
+			break
+		end
+		if waited >= LONGEST or (told ~= nil and not told(scout, waited)) then
+			break
+		end
+		if lift == nil and waited >= PlanetTravel.Patience and stand(camera, ground, body, place, PlanetTravel.Higher) then
+			lift = PlanetTravel.Higher
 		end
 	end
 	-- What it holds is let go only when the eye holds it.
