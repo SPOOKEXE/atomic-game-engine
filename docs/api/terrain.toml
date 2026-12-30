@@ -175,7 +175,7 @@ details = """
 
 Water moves only in a running world. A river takes its course from `WaterPoint` children in order.
 
-A `TerrainPlanet` has its sea and lakes without one. A body of shape `Ocean` or `Terrain` under the planet says how they look and what waves they have.
+A `TerrainPlanet` has its sea, lakes and rivers without one. A body of shape `Ocean` or `Terrain` under the planet says how they look and what waves they have.
 """
 example = '''
 --!strict
@@ -228,7 +228,7 @@ Rectangle = "A lake or pool with a rectangle outline."
 Ellipse = "A lake or pool with an elliptic outline."
 River = "A channel along `WaterPoint` children."
 Simulated = "A flood that runs over the ground."
-Terrain = "Fills the river beds and ponds of the terrain, and painted water. With a `TerrainPlanet` in the world, also how the lakes of planets look and move."
+Terrain = "Fills the river beds and ponds of the terrain, and painted water. With a `TerrainPlanet` in the world, also how the lakes and rivers of planets look."
 Box = "A box of water with visible sides and bottom."
 
 [enums.WaterWaveModel]

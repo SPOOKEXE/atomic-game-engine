@@ -259,7 +259,7 @@ namespace engine::scene {
 			{"LandShare", "The share of its surface that a bake makes land, 0 to 1."},
 			{"Age", "For how many million years a bake moves its plates."},
 			{"Plates", "How many plates a bake begins with, 2 to 64."},
-			{"HasSea", "Whether it has a sea and lakes."},
+			{"HasSea", "Whether it has a sea at `SeaLevel`. Lakes and rivers come with the `Map`."},
 			{"HasAir", "Whether it has a sky and clouds."},
 		};
 		Classes::Document(planet, DOCS);
