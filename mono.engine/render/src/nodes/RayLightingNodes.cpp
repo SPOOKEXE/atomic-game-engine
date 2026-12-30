@@ -188,6 +188,8 @@ namespace engine::render {
 			core::Name(own + ".light-cache")
 		};
 		frame.Enter = [&](RayPart part) { EnterNamedPass(parts[size_t(part)]); };
+		// The copies that bring the scene of the rays up to date come before the first part.
+		EnterNamedPass(core::Name(own + ".scene"));
 		if (!RecordRayLighting(*State, view, *Prepared.Temporal, settings, frame, Result.ComputeDispatches))
 			return false;
 		Live.LightTraced = true;

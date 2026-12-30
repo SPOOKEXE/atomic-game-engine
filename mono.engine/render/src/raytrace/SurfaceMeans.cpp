@@ -3,6 +3,7 @@
 #include "RendererState.hpp"
 #include "SceneDepth.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "impostor/ImpostorLibrary.hpp"
 #include "pipeline/ImageFormats.hpp"
 #include "resources/GpuHeap.hpp"
@@ -173,6 +174,7 @@ namespace engine::render {
 			// own reads what that one drew.
 			SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(state.Device);
 			if (command == nullptr) return;
+			SubmissionRange timing(state.Device, command, "gpu surface average readback");
 			SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
 			SDL_GPUTextureRegion region{};
 			region.texture = Images[0];
@@ -183,6 +185,7 @@ namespace engine::render {
 			into.transfer_buffer = Readback;
 			gpu::DownloadTexture(copy, &region, &into, MEANS_BYTES, "surface shader average");
 			SDL_EndGPUCopyPass(copy);
+			timing.End();
 			Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 			Stage = Fence != nullptr ? Phase::Copying : Phase::Free;
 			return;

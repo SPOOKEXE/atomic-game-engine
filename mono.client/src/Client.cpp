@@ -2524,6 +2524,7 @@ namespace client {
 	}
 
 	void Client::WriteInput(engine::ecs::Store &store) {
+		ENGINE_PROFILE_CAT("write input", engine::core::ProfileCategory::Engine);
 		// Before the input, so a script that asks on its first frame reads the
 		// emulated device.
 		if (Device.Active()) {
@@ -5385,6 +5386,7 @@ namespace client {
 			// replaces its event buffer.
 			if (!typedEvents.empty() || !semanticEvents.empty() || !interfaceEvents.empty() ||
 				!adornmentEvents.empty()) {
+				ENGINE_PROFILE_CAT("deliver gui events", engine::core::ProfileCategory::Script);
 				if (engine::script::Runtime *runtime = RuntimeOf(interfaceWorld); runtime != nullptr) {
 					// Typing first, because it happened first - the keystroke is
 					// applied above the routing for the reason stated there.

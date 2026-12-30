@@ -4,6 +4,7 @@
 #include "RendererAccess.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "nodes/LampCasters.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/GpuHeap.hpp"
@@ -243,6 +244,7 @@ namespace engine::render {
 			}
 			SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(rain.Device);
 			if (command == nullptr) return;
+			SubmissionRange timing(rain.Device, command, "gpu wetness readback");
 			// Cycled, as an earlier readback may still copy out of it.
 			const SDL_GPUStorageBufferReadWriteBinding cells{rain.Cells, true, 0, 0, 0};
 			if (SDL_GPUComputePass *compute = SDL_BeginGPUComputePass(command, nullptr, 0, &cells, 1)) {
@@ -259,6 +261,7 @@ namespace engine::render {
 			const SDL_GPUTransferBufferLocation destination{entry.Download, 0};
 			gpu::DownloadBuffer(copy, &source, &destination, "rain wetness readback");
 			SDL_EndGPUCopyPass(copy);
+			timing.End();
 			entry.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 			entry.DownloadWidth = entry.Width;
 			entry.DownloadHeight = entry.Height;

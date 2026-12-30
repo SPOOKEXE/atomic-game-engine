@@ -52,6 +52,7 @@ namespace engine::render {
 		SDL_GPURenderPass *pass, size_t picture, const LightingUniforms &lighting, const FrameUniforms &frame
 	) {
 		if (State->Terrain == nullptr || !State->Terrain->DrawsPicture(picture)) return;
+		ENGINE_PROFILE_CAT("picture.terrain", core::ProfileCategory::Portals);
 		const TargetFormats formats = State->ActiveFormats;
 		const ShadowBinding shadow = ShadowBindings();
 		Result.DrawCalls += State->Terrain->DrawPicture(

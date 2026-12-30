@@ -4,6 +4,7 @@
 #include "EnumField.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/EnumTable.hpp>
@@ -576,6 +577,7 @@ namespace engine::scene {
 	}
 
 	void CollectMeshDeformers(ecs::Store &store, MeshDeformRows &out) {
+		ENGINE_PROFILE_CAT("collect mesh deformers", core::ProfileCategory::Render);
 		out.Rows.clear();
 		out.Bricks.clear();
 		const double now = store.Time().Elapsed;

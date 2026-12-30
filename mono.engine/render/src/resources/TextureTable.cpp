@@ -1,4 +1,5 @@
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/TextureFormatSupport.hpp"
 
@@ -331,6 +332,7 @@ namespace engine::render {
 		}
 
 		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(Device);
+		SubmissionRange timing(Device, command, "gpu texture upload");
 		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 
 		size_t offset = 0;
@@ -361,6 +363,7 @@ namespace engine::render {
 
 		SDL_EndGPUCopyPass(copy);
 		if (filledLevels > 1) SDL_GenerateMipmapsForGPUTexture(command, texture);
+		timing.End();
 		SDL_SubmitGPUCommandBuffer(command);
 		gpu::ReleaseTransferBuffer(Device, transfer);
 
@@ -537,6 +540,7 @@ namespace engine::render {
 		}
 
 		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(Device);
+		SubmissionRange timing(Device, command, "gpu texture refill");
 		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 		SDL_GPUTextureTransferInfo source{};
 		source.transfer_buffer = transfer;
@@ -552,6 +556,7 @@ namespace engine::render {
 		gpu::UploadTexture(copy, &source, &region, true, bytes, "texture refill");
 		SDL_EndGPUCopyPass(copy);
 		if (levels > 1) SDL_GenerateMipmapsForGPUTexture(command, found->second.Texture);
+		timing.End();
 		SDL_SubmitGPUCommandBuffer(command);
 		gpu::ReleaseTransferBuffer(Device, transfer);
 		found->second.Mean = Average(shape.Format, shape.Width, shape.Height, pixels);
@@ -735,6 +740,7 @@ namespace engine::render {
 		if (mapped != nullptr) SDL_UnmapGPUTransferBuffer(Device, transfer);
 		SDL_GPUCommandBuffer *command = copied ? SDL_AcquireGPUCommandBuffer(Device) : nullptr;
 		if (command != nullptr) {
+			SubmissionRange timing(Device, command, "gpu texture upload");
 			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 			SDL_GPUTextureTransferInfo source{};
 			source.transfer_buffer = transfer;
@@ -750,6 +756,7 @@ namespace engine::render {
 				copy, &source, &region, false, static_cast<uint64_t>(rowBytes) * rows, "texture bands"
 			);
 			SDL_EndGPUCopyPass(copy);
+			timing.End();
 			copied = SDL_SubmitGPUCommandBuffer(command);
 		}
 		if (transfer != nullptr) gpu::ReleaseTransferBuffer(Device, transfer);

@@ -1,3 +1,4 @@
+#include <engine/core/Profiling.hpp>
 #include <engine/core/math/Segments.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Adornments.hpp>
@@ -340,6 +341,7 @@ namespace engine::render {
 		std::span<const AdornmentLine> extra,
 		std::shared_ptr<const std::vector<AdornmentFace>> faces
 	) {
+		ENGINE_PROFILE_CAT("adornment geometry", core::ProfileCategory::Interface);
 		// Last Build's output becomes the reuse source; the new one fills the old buffers.
 		std::swap(Segments, PreviousSegments);
 		std::swap(Fills, PreviousFills);

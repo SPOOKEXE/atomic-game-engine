@@ -1,5 +1,6 @@
 #include "RendererTestHooks.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/MeshDerived.hpp"
@@ -994,6 +995,8 @@ namespace engine::render {
 			if (!Stage(piece, bytes)) return failed("transfer buffer");
 			SDL_GPUCommandBuffer *const command = ahead ? SDL_AcquireGPUCommandBuffer(Device) : frame;
 			if (command == nullptr) return failed("command buffer");
+			// Recorded into the frame it is part of what the frame times.
+			SubmissionRange timing(Device, ahead ? command : nullptr, "gpu mesh upload");
 			SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
 			if (copy == nullptr) {
 				if (ahead) SDL_CancelGPUCommandBuffer(command);
@@ -1031,6 +1034,7 @@ namespace engine::render {
 					SDL_CancelGPUCommandBuffer(command);
 					return failed("submission");
 				}
+				timing.End();
 				if (!SDL_SubmitGPUCommandBuffer(command)) return failed("submission");
 				piecesSent++;
 				Submissions++;

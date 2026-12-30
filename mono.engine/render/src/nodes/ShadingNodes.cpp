@@ -3119,6 +3119,7 @@ namespace engine::render {
 		bool havePrevious = false;
 		for (const RecordingState::AuthoredPass &run : passes) {
 			if (!colourCurrent) {
+				EnterNamedPass(context.Name);
 				SDL_GPUBlitInfo copy{};
 				copy.source.texture = image.Texture;
 				copy.source.w = width;

@@ -22,6 +22,7 @@
 #include "FrameGraphTable.hpp"
 #include "ProfilerFlame.hpp"
 #include "SimulationInspection.hpp"
+#include "SpanDescriptions.hpp"
 
 #include <engine/assets/LocalStore.hpp>
 #include <engine/core/Clock.hpp>
@@ -179,11 +180,8 @@ namespace studio {
 			return "Image graphs, from their own command buffers. Their place in the frame is not known, "
 				   "so they are drawn after its last pass.";
 		}
-		if (name == "gpu foliage-prepare" || name == "gpu terrain-prepare" || name == "gpu body-cull") {
-			return "Uploads and culling recorded before the first pass that draws them.";
-		}
-		if (name == "gpu interface-upload" || name == "gpu host-overlay-upload") {
-			return "Copies of interface geometry and textures, before the pass that draws them.";
+		if (name.starts_with("gpu ")) {
+			if (const std::string_view pass = DescribePass(name.substr(4)); !pass.empty()) return pass;
 		}
 		return "Time the GPU spent in this pass, from its own timestamps. Recording it is CPU work, in "
 			   "the frame graph.";
@@ -265,6 +263,10 @@ namespace studio {
 		}
 		if (name == "submit.scene publish state") {
 			return "Publishes submitted image/import state and retains completion fences.";
+		}
+		if (const std::string_view known = DescribeKnownSpan(name); !known.empty()) return known;
+		if (category == engine::core::ProfileCategory::Render) {
+			if (const std::string_view pass = DescribePass(name); !pass.empty()) return pass;
 		}
 		if (category == engine::core::ProfileCategory::Gpu) {
 			return "Completed GPU query duration; samples can arrive late and have no correlated CPU "
@@ -2812,6 +2814,14 @@ namespace studio {
 					gpu ? DescribeDeviceSpan(span.Name)
 						: DescribeDiagnosticSpan(span.Name, span.Category, span.Reported);
 				ImGui::TextWrapped("%.*s", static_cast<int>(description.size()), description.data());
+				if (gpu)
+					ImGui::TextWrapped(
+						"This is the time on the GPU. The CPU's graph has what recording took."
+					);
+				else if (span.Category == ProfileCategory::Render && !DescribePass(span.Name).empty())
+					ImGui::TextWrapped(
+						"This is the time to record it on the CPU. The GPU's graph has what it costs there."
+					);
 				ImGui::Text(
 					"%s owner   %s%s",
 					GetProfileOwnerName(span.Owner).data(),

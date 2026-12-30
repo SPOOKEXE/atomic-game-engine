@@ -2,6 +2,7 @@
 
 #include "RendererState.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/PackedMeshDescriptor.hpp"
 
@@ -215,6 +216,7 @@ namespace engine::render {
 		bool sent = false;
 		if (command != nullptr) {
 			++Passes;
+			SubmissionRange timing(state.Device, command, "gpu scattered pieces");
 			SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
 			const SDL_GPUTransferBufferLocation from{starts, 0};
 			const SDL_GPUBufferRegion to{entry.Counts, 0, COUNT_BYTES};
@@ -255,9 +257,11 @@ namespace engine::render {
 				const SDL_GPUTransferBufferLocation held{entry.Readback, 0};
 				gpu::DownloadBuffer(back, &to, &held, "scattered pieces");
 				SDL_EndGPUCopyPass(back);
+				timing.End();
 				entry.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 				sent = entry.Fence != nullptr;
 			} else {
+				timing.End();
 				sent = SDL_SubmitGPUCommandBuffer(command);
 			}
 		}

@@ -1,6 +1,7 @@
 // The streaming half of `TextureTable`: requests in, device copies out.
 
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/TextureFormatSupport.hpp"
 #include "resources/TextureResidencyPlan.hpp"
@@ -203,6 +204,7 @@ namespace engine::render {
 				}
 			return;
 		}
+		SubmissionRange timing(Device, command, "gpu texture streaming");
 		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 		for (const StreamBand &band : bands) {
 			const auto &stream = *band.Held->Stream;
@@ -259,6 +261,7 @@ namespace engine::render {
 			stream.IncomingBytes = 0;
 		}
 		SDL_EndGPUCopyPass(copy);
+		timing.End();
 		SDL_SubmitGPUCommandBuffer(command);
 		if (transfer != nullptr) gpu::ReleaseTransferBuffer(Device, transfer);
 	}

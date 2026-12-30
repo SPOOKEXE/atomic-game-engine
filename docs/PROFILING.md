@@ -69,6 +69,13 @@ and the server all keep the last ten frames and read them four ways:
 - The GPU frame graph holds frames that drew a world. Repaints of Studio's own panels
   are not timed. A still world is drawn for a moment when the graph opens, and then its
   last reading stays.
+- Time all work on the GPU, or it shows as `unaccounted`. In a render node call
+  `EnterNamedPass` before the first copy, dispatch or blit. Outside a node use
+  `TimeDeviceWork`. For a command buffer of its own put a `SubmissionRange`
+  (`render/src/diagnostics/SubmissionTimings.hpp`) around the work, which shows as
+  `gpu <name>`.
+- Say what a new scope or pass does in `mono.studio/src/SpanDescriptions.cpp`, which
+  the tooltips of both graphs read. A render node gives its text by its `Summary`.
 - Read a flame graph as a time-ordered hierarchy, not as a ranked bar chart.
   Use the retained history, an event-scheduler rule or a written snapshot for
   intermittent spikes. An interval average is useful for steady cost and can

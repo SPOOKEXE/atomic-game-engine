@@ -83,6 +83,7 @@ namespace engine::render {
 	) {
 		PartImpostors *const parts = State->PartImpostorDraws.get();
 		if (parts == nullptr || !parts->DrawsPicture(picture)) return;
+		ENGINE_PROFILE_CAT("picture.impostors", core::ProfileCategory::Portals);
 		const TargetFormats formats = State->ActiveFormats;
 		Result.DrawCalls += parts->DrawPicture(
 			*State,

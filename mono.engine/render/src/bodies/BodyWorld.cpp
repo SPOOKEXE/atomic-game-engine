@@ -2,6 +2,7 @@
 
 #include "RendererState.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "raytrace/RayScene.hpp"
 #include "resources/GpuHeap.hpp"
 
@@ -441,7 +442,9 @@ namespace engine::render {
 
 		SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(state.Device);
 		if (command == nullptr) return false;
+		SubmissionRange timing(state.Device, command, "gpu body colliders");
 		const bool lent = Lend(state, command);
+		timing.End();
 		return SDL_SubmitGPUCommandBuffer(command) && lent;
 	}
 

@@ -2,6 +2,7 @@
 
 #include "SceneDepth.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <algorithm>
@@ -67,6 +68,7 @@ namespace engine::render {
 		}
 		auto *command = SDL_AcquireGPUCommandBuffer(device);
 		if (!command) return 0;
+		SubmissionRange timing(device, command, "gpu spatial depth readback");
 		auto *pass = SDL_BeginGPUCopyPass(command);
 		if (!pass) {
 			SDL_CancelGPUCommandBuffer(command);
@@ -85,6 +87,7 @@ namespace engine::render {
 		target.rows_per_layer = 1;
 		gpu::DownloadTexture(pass, &region, &target, pixel, "spatial depth readback");
 		SDL_EndGPUCopyPass(pass);
+		timing.End();
 		slot.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 		if (!slot.Fence) return 0;
 		slot.Frame = frame;

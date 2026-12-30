@@ -1,5 +1,6 @@
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
 #include "resources/ShaderAdmission.hpp"
@@ -128,6 +129,7 @@ namespace engine::render {
 					if (command != nullptr) SDL_CancelGPUCommandBuffer(command);
 					continue;
 				}
+				SubmissionRange timing(Device, command, "gpu surface bake");
 				std::array<SDL_GPUColorTargetInfo, BAKE_TARGETS> colour{};
 				for (size_t index = 0; index < colour.size(); ++index) {
 					colour[index].texture = outputs[index];
@@ -182,6 +184,7 @@ namespace engine::render {
 					for (const MeshRange &range : mesh.Runs)
 						draw(range);
 				SDL_EndGPURenderPass(pass);
+				timing.End();
 				SDL_SubmitGPUCommandBuffer(command);
 
 				// Published under the output's names, replacing an earlier bake.

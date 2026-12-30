@@ -1,6 +1,7 @@
 #include "scatter/ScatterShapes.hpp"
 
 #include "RendererState.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Log.hpp>
@@ -112,6 +113,7 @@ namespace engine::render {
 		SDL_GPUCommandBuffer *const command =
 			Pipeline != nullptr ? SDL_AcquireGPUCommandBuffer(state.Device) : nullptr;
 		if (command == nullptr) return false;
+		SubmissionRange timing(state.Device, command, "gpu scattered piece pictures");
 		for (uint32_t index = 0; index < 2 * LEVELS; ++index) {
 			const uint32_t look = index / LEVELS, level = index % LEVELS;
 			SDL_GPUStorageTextureReadWriteBinding write{};
@@ -137,6 +139,7 @@ namespace engine::render {
 			SDL_DispatchGPUCompute(pass, (LayersOf(ask) * tile + 7) / 8, (VARIANTS * tile + 7) / 8, 1);
 			SDL_EndGPUComputePass(pass);
 		}
+		timing.End();
 		return SDL_SubmitGPUCommandBuffer(command);
 	}
 

@@ -474,6 +474,7 @@ namespace engine::render {
 			Due.clear();
 			for (size_t at = 0; at < ranges; ++at)
 				if (!Ranges[at].Stood) Due.push_back(uint32_t(at));
+			ENGINE_PROFILE_CAT("sun casters.pick", core::ProfileCategory::Render);
 			parallel::Jobs::For(
 				Due.size(),
 				1,

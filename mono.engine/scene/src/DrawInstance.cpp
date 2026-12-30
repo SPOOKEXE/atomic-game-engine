@@ -773,6 +773,7 @@ namespace engine::scene {
 		// The looks are counted and moved by runs: a count for each entry waits for the one before
 		// it wherever neighbours look alike, as they do where somebody built a wall of one thing.
 		bool GroupKnown(std::span<uint32_t> order, LookGrouping &storage, const RowFacts &facts) {
+			ENGINE_PROFILE_CAT("group looks.known", core::ProfileCategory::Render);
 			static thread_local std::vector<LookRun> runs;
 			// How many entries each look has here, and then where its next one goes. All zero
 			// between calls, as only the looks that were met are put back: a place has more
@@ -890,6 +891,7 @@ namespace engine::scene {
 		for (size_t at = 1; at < order.size(); at++)
 			if (storage.Groups[at] != 0) storage.Looks[at] = storage.Looks[at - 1];
 
+		ENGINE_PROFILE_CAT("group looks.number", core::ProfileCategory::Render);
 		// Number the looks as they first appear, stopping once there are too many
 		// for grouping to halve the draws.
 		storage.Known.clear();

@@ -1,4 +1,5 @@
 #include <engine/core/Log.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Shapes.hpp>
 #include <engine/render/bodies/GpuBodies.hpp>
@@ -21,6 +22,7 @@
 
 namespace engine::render {
 	void CollectGpuBodyFields(ecs::Store &store, std::vector<GpuBodyFieldView> &fields) {
+		ENGINE_PROFILE_CAT("collect device bodies", core::ProfileCategory::Render);
 		store.Observe<scene::GpuBodyField>();
 		// Two stores count their writes alike, and a world can be made again under
 		// its old name.
@@ -127,6 +129,7 @@ namespace engine::render {
 	void CollectGpuBodyObstacles(
 		ecs::Store &store, std::span<const GpuBodyFieldView> fields, GpuBodyObstacles &obstacles
 	) {
+		ENGINE_PROFILE_CAT("collect body obstacles", core::ProfileCategory::Render);
 		// Each field's box, a metre wider, in the world.
 		std::vector<core::AABB> regions;
 		uint64_t signature = 0;

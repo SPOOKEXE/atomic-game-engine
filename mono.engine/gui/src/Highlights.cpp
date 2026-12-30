@@ -1,3 +1,4 @@
+#include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Adornments.hpp>
 #include <engine/gui/Components.hpp>
@@ -54,6 +55,7 @@ namespace engine::gui {
 	}
 
 	void CollectHighlights(Store &store, core::Name world, HighlightFrame &frame) {
+		ENGINE_PROFILE_CAT("collect highlights", core::ProfileCategory::Interface);
 		frame.Clear();
 
 		// Collected and sorted before the tree is walked, so the order does

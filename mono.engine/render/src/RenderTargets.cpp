@@ -182,7 +182,9 @@ namespace engine::render {
 	}
 
 	bool
-	Renderer::Impl::RetainSceneFrame(SDL_GPUCommandBuffer *command, size_t slot, const FrameResult &result) {
+	Renderer::Impl::RetainSceneFrame(
+		SDL_GPUCommandBuffer *command, size_t slot, const FrameResult &result, uint32_t timingSlot
+	) {
 		if (command == nullptr || slot >= SceneSlots.size()) {
 			return false;
 		}
@@ -246,7 +248,7 @@ namespace engine::render {
 		blit.destination.h = scene.DrawnHeight;
 		blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
 		blit.filter = SDL_GPU_FILTER_NEAREST;
-		SDL_BlitGPUTexture(command, &blit);
+		TimeDeviceWork("scene-copy", command, timingSlot, [&] { SDL_BlitGPUTexture(command, &blit); });
 
 		frame.DrawnWidth = scene.DrawnWidth;
 		frame.DrawnHeight = scene.DrawnHeight;

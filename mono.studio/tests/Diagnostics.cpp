@@ -12,6 +12,7 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/examples/Scene.hpp>
+#include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/testing/Suite.hpp>
@@ -26,6 +27,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <optional>
+#include <set>
 #include <string>
 #include <studio/Diagnostics.hpp>
 #include <vector>
@@ -485,10 +487,53 @@ TEST_CASE("the profilers keep reported work and its ancestors", "[studio][diagno
 				.find("every core was busy") != std::string_view::npos
 		);
 		// A pass on the GPU is no CPU work.
-		for (const std::string_view pass : {"gpu foliage", "gpu frame", "unaccounted"}) {
+		for (const std::string_view pass : {"gpu some-authored-node", "gpu frame", "unaccounted"}) {
 			CHECK(DescribeDeviceSpan(pass).find("GPU") != std::string_view::npos);
 			CHECK_FALSE(DescribeDeviceSpan(pass).starts_with("CPU"));
 		}
+	}
+
+	SECTION("a pass and a known scope are told apart by what they do") {
+		using engine::core::ProfileCategory;
+		const std::string_view generic = DescribeDeviceSpan("gpu some-authored-node");
+		std::set<std::string_view> told;
+		// Nodes, parts of nodes, and device work beside the graph.
+		for (const std::string_view pass :
+			 {"gpu gbuffer",
+			  "gpu shadow",
+			  "gpu shadow.far",
+			  "gpu ray-trace.denoise",
+			  "gpu transparent-passes",
+			  "gpu terrain-prepare",
+			  "gpu group-cull",
+			  "gpu mesh deform",
+			  "gpu device bodies",
+			  "gpu texture upload",
+			  "gpu imagegraph Clock"}) {
+			INFO(pass);
+			CHECK(DescribeDeviceSpan(pass) != generic);
+			CHECK(told.insert(DescribeDeviceSpan(pass)).second);
+			CHECK(DescribeDeviceSpan(pass).find("**") == std::string_view::npos);
+		}
+		// Every kind of node that an author can place.
+		engine::graph::RegisterRenderNodeKinds();
+		for (const engine::graph::NodeKindSpec &kind : engine::graph::NodeCatalogue::All()) {
+			INFO(kind.Kind.Text());
+			const std::string_view text = DescribeDeviceSpan("gpu " + std::string(kind.Kind.Text()));
+			CHECK(text != generic);
+			CHECK(text.size() <= 400);
+			CHECK(text.find("**") == std::string_view::npos);
+			CHECK_FALSE(DescribeDiagnosticSpan(kind.Kind.Text(), ProfileCategory::Render, false).empty());
+		}
+		CHECK(
+			DescribeDiagnosticSpan("physics.solve", ProfileCategory::Physics, false) !=
+			DescribeDiagnosticSpan("physics.rope", ProfileCategory::Physics, false)
+		);
+		// A name that means a pass to the renderer means nothing of the kind elsewhere.
+		CHECK(
+			DescribeDiagnosticSpan("camera", ProfileCategory::Engine, false) ==
+			DescribeDiagnosticSpan("some scope", ProfileCategory::Engine, false)
+		);
 	}
 
 	SECTION("a paused graph says whose frames it holds and how old they are") {

@@ -127,6 +127,7 @@ namespace engine::render {
 	}
 
 	void CollectFoliageBenders(ecs::Store &store, std::vector<FoliageBender> &benders) {
+		ENGINE_PROFILE_CAT("collect plant benders", core::ProfileCategory::Render);
 		benders.clear();
 		std::vector<scene::TrampleTread> treads;
 		scene::CollectTrampleTreads(store, treads);

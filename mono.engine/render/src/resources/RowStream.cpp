@@ -1,6 +1,7 @@
 #include "resources/RowStream.hpp"
 
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Log.hpp>
@@ -44,6 +45,7 @@ namespace engine::render {
 		SDL_UnmapGPUTransferBuffer(Device, Transfer);
 		SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(Device);
 		if (command == nullptr) return nullptr;
+		SubmissionRange timing(Device, command, "gpu row upload");
 		SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
 		if (copy != nullptr) {
 			const SDL_GPUTransferBufferLocation from{Transfer, 0};
@@ -51,6 +53,7 @@ namespace engine::render {
 			gpu::UploadBuffer(copy, &from, &to, true, "row stream");
 			SDL_EndGPUCopyPass(copy);
 		}
+		timing.End();
 		return SDL_SubmitGPUCommandBuffer(command) && copy != nullptr ? Buffer : nullptr;
 	}
 }

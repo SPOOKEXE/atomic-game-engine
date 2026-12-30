@@ -39,6 +39,7 @@ namespace engine::physics {
 		using LocalColliderCounts = PipelineInternals::LocalColliderCounts;
 
 		LocalColliderCounts WalkLocalColliders(ecs::Store &store, const PhysicsScope &scope) {
+			ENGINE_PROFILE_CAT("physics.count-local", core::ProfileCategory::Physics);
 			LocalColliderCounts counts;
 			size_t walked = 0;
 			const auto count = [&](ecs::Entity entity) {

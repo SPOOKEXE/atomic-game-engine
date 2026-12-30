@@ -3,6 +3,7 @@
 #include "RendererState.hpp"
 #include "SceneDepth.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "resources/GpuHeap.hpp"
 
@@ -646,10 +647,12 @@ namespace engine::render {
 			// All rows were submitted with earlier frames, and only the last is still to fetch.
 			SDL_GPUCommandBuffer *const own = SDL_AcquireGPUCommandBuffer(state.Device);
 			if (own == nullptr) return;
+			SubmissionRange timing(state.Device, own, "gpu impostor readback");
 			if (!Fetch(own, IMPOSTOR_VIEWS - 1)) {
 				SDL_CancelGPUCommandBuffer(own);
 				return;
 			}
+			timing.End();
 			Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(own);
 			if (Fence == nullptr) Abandon();
 			return;
@@ -751,6 +754,7 @@ namespace engine::render {
 		// that one drew.
 		SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(state.Device);
 		if (command == nullptr) return false;
+		SubmissionRange timing(state.Device, command, "gpu impostor check readback");
 		SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
 		if (copy == nullptr) {
 			SDL_CancelGPUCommandBuffer(command);
@@ -769,6 +773,7 @@ namespace engine::render {
 			gpu::DownloadTexture(copy, &region, &into, PICTURE, "impostor check");
 		}
 		SDL_EndGPUCopyPass(copy);
+		timing.End();
 		CheckFence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 		ReadBeside = Beside;
 		return CheckFence != nullptr;

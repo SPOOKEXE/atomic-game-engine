@@ -7,6 +7,7 @@
 
 #include "BodyField.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "presentation/InstancePacking.hpp"
 #include "resources/GpuHeap.hpp"
 
@@ -245,6 +246,7 @@ namespace engine::render {
 			return false;
 		SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(state.Device);
 		if (command == nullptr) return false;
+		SubmissionRange timing(state.Device, command, "gpu body poses");
 		if (KeepsBefore) std::swap(Buffers[InstanceRows], Buffers[InstanceRowsBefore]);
 		Recording recording{command, kernels, {}};
 		BodyUniforms &uniforms = recording.Uniforms;
@@ -267,6 +269,7 @@ namespace engine::render {
 			{Shapes, States, Now(ActiveOf), Bodies},
 			{InstanceRows},
 			(Capacity + 63) / 64);
+		timing.End();
 		if (!SDL_SubmitGPUCommandBuffer(command)) {
 			PosedAt = PosedBefore = 0;
 			return false;

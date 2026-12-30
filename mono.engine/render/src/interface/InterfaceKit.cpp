@@ -2,6 +2,7 @@
 
 #include "SceneDepth.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/BuiltInShaders.hpp"
 #include "resources/DeviceShaders.hpp"
@@ -176,6 +177,7 @@ namespace engine::render {
 			}
 			SDL_UnmapGPUTransferBuffer(Device, staging);
 			if (SDL_GPUCommandBuffer *commands = SDL_AcquireGPUCommandBuffer(Device)) {
+				SubmissionRange timing(Device, commands, "gpu glyph upload");
 				SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(commands);
 				SDL_GPUTextureTransferInfo source{};
 				source.transfer_buffer = staging;
@@ -188,6 +190,7 @@ namespace engine::render {
 				region.d = 1;
 				gpu::UploadTexture(copy, &source, &region, false, info.size, "glyph atlas");
 				SDL_EndGPUCopyPass(copy);
+				timing.End();
 				uploaded = SDL_SubmitGPUCommandBuffer(commands);
 			}
 		}
@@ -215,11 +218,13 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("interface shaped glyph upload", core::ProfileCategory::Interface);
 		SDL_GPUCommandBuffer *const commands = SDL_AcquireGPUCommandBuffer(Device);
 		if (commands == nullptr) return false;
+		SubmissionRange timing(Device, commands, "gpu glyph upload");
 		SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(commands);
 		bool sent = copy != nullptr;
 		for (const uint16_t page : pages)
 			sent = sent && SendShapedPage(copy, page);
 		if (copy != nullptr) SDL_EndGPUCopyPass(copy);
+		timing.End();
 		if (!SDL_SubmitGPUCommandBuffer(commands) || !sent) {
 			ENGINE_ERROR("interface pass: shaped glyphs: {}", SDL_GetError());
 			// Sent again with the next mesh.

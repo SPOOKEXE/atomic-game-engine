@@ -19,6 +19,8 @@ namespace engine::render {
 		constexpr double PLANET_CLOUD_RAYS = 1280.0 * 720.0;
 		// Metres in what the distances of the cloud depth are counted in, less one.
 		constexpr float PLANET_CLOUD_UNIT = 999.0f;
+		// What painting the weather of a planet is timed as, before a node of its own begins.
+		const core::Name PLANET_WEATHER_PASS("planet-weather");
 
 		glm::uvec2 PlanetCloudExtent(uint32_t width, uint32_t height) {
 			const double share = std::min(std::sqrt(PLANET_CLOUD_RAYS / (double(width) * height)), 1.0);
@@ -73,6 +75,8 @@ namespace engine::render {
 		const scene::Environment &environment = Prepared.CurrentLighting.EnvironmentState;
 		const core::Vector3 eye{Prepared.CameraEye.x, Prepared.CameraEye.y, Prepared.CameraEye.z};
 		auto *found = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
+		// The weather itself may be painted here, also in a frame that keeps its shadows.
+		EnterNamedPass(PLANET_WEATHER_PASS);
 		const auto bound =
 			PlanetClouds::Bound(State->PlanetWeatherAt(Live.Command, environment, eye, RoundGroundDrawn()));
 		if (!bound.IsValid()) {

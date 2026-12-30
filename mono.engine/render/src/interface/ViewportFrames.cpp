@@ -1,6 +1,7 @@
 #include "interface/ViewportFrameScene.hpp"
 #include "presentation/PresentationSource.hpp"
 
+#include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/DrawList.hpp>
@@ -96,6 +97,7 @@ namespace engine::render {
 		core::Name owner,
 		core::Name worldOwner
 	) {
+		ENGINE_PROFILE_CAT("viewport frames", core::ProfileCategory::Interface);
 		Entries.clear();
 		std::vector<std::vector<scene::DrawInstance>> instances;
 		std::vector<SceneTarget> targets;

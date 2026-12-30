@@ -8,6 +8,7 @@
 #include "capture/SpatialDepth.hpp"
 #include "capture/ViewPreparation.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "interface/InterfaceKit.hpp"
 #include "presentation/FrameBatch.hpp"
@@ -496,6 +497,7 @@ namespace engine::render {
 			return false;
 		}
 
+		SubmissionRange timing(State->Device, command, "gpu scene snapshot");
 		// **A blit rather than a copy pass, because the source region is a
 		// sub-rectangle.** `SDL_CopyGPUTextureToTexture` would work only if the
 		// two agreed on size, which they deliberately do not.
@@ -513,6 +515,7 @@ namespace engine::render {
 		blit.filter = SDL_GPU_FILTER_NEAREST;
 
 		SDL_BlitGPUTexture(command, &blit);
+		timing.End();
 		SDL_SubmitGPUCommandBuffer(command);
 
 		// **Four bytes a texel, which is the honest figure for every format this
@@ -578,6 +581,7 @@ namespace engine::render {
 		const bool sampledSRGB = format == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB ||
 								 format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
 		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(State->Device);
+		SubmissionRange timing(State->Device, command, "gpu scene publication");
 		const bool recorded = command != nullptr && RecordImageGraphPublication(
 														command,
 														State->ImageGraphs.Publish[0],
@@ -610,6 +614,7 @@ namespace engine::render {
 			++State->CameraPictureEpoch;
 			++State->CameraPictureEpochs[std::countr_zero(CameraPictureMark(name))];
 		}
+		timing.End();
 		SDL_SubmitGPUCommandBuffer(command);
 		++State->ResourceEpoch;
 		return true;
@@ -817,7 +822,7 @@ namespace engine::render {
 	}
 
 	void Renderer::Impl::ThrottleHeadlessFrames() {
-		ENGINE_PROFILE_CAT("wait for the device", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("wait for the device", core::ProfileCategory::Idle);
 		SDL_GPUCommandBuffer *marker = SDL_AcquireGPUCommandBuffer(Device);
 		if (marker == nullptr) return;
 		SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(marker);

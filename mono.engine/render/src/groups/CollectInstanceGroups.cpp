@@ -3,6 +3,7 @@
 #include "presentation/PresentationSource.hpp"
 
 #include <engine/core/Log.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/groups/InstanceGroupView.hpp>
 #include <engine/scene/Components.hpp>
@@ -64,6 +65,7 @@ namespace engine::render {
 	}
 
 	void CollectInstanceGroups(ecs::Store &store, std::vector<InstanceGroupView> &groups) {
+		ENGINE_PROFILE_CAT("collect instance groups", core::ProfileCategory::Render);
 		store.Observe<scene::InstanceGroup>();
 		// Two stores count their writes alike.
 		const uint64_t copied = scene::NonzeroSignature(

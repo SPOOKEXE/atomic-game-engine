@@ -559,6 +559,7 @@ namespace engine::effects {
 		double seconds,
 		InterfaceParticleFrame &frame
 	) {
+		ENGINE_PROFILE_CAT("interface particles", core::ProfileCategory::Particles);
 		const bool had = !frame.Runs.empty();
 		StepInterfaceParticles(store, list, signature, seconds);
 		CollectInterfaceParticles(store, list, signature, frame);

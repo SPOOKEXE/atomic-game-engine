@@ -1,6 +1,7 @@
 #include "compute/ComputeGraph.hpp"
 
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "presentation/GpuDrawPackets.hpp"
 #include "presentation/GpuQueueBatch.hpp"
@@ -617,6 +618,7 @@ namespace engine::render {
 			SDL_AcquireGPUCommandBuffer(Device), cancel
 		);
 		if (!command) return Backend(diagnostic);
+		SubmissionRange range(Device, command.get(), "gpu compute graph");
 		struct TimingRecording {
 			computegraph_detail::Profiling *Profile;
 			computegraph_detail::Job &Work;
@@ -719,6 +721,7 @@ namespace engine::render {
 			Profiling->Queries.Submitted(job.TimingSlot);
 		}
 		timing.HandedOff = true;
+		range.End();
 		job.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command.release());
 		if (!job.Fence) {
 			if (Profiling && job.TimingSlot != VulkanTimestamps::NO_SLOT)

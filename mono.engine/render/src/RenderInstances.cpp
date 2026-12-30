@@ -16,6 +16,7 @@
 #include "bodies/BodyField.hpp"
 #include "compute/MeshDeformStage.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "groups/InstanceGroups.hpp"
 #include "impostor/PartImpostors.hpp"
@@ -432,6 +433,7 @@ namespace engine::render {
 			SDL_UnmapGPUTransferBuffer(Device, transfer);
 		}
 		if (command != nullptr) {
+			SubmissionRange timing(Device, command, "gpu style upload");
 			SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
 			const SDL_GPUTextureTransferInfo from{transfer, 0, width, height};
 			SDL_GPUTextureRegion to{};
@@ -441,6 +443,7 @@ namespace engine::render {
 			to.d = 1;
 			gpu::UploadTexture(copy, &from, &to, false, bytes, "styles");
 			SDL_EndGPUCopyPass(copy);
+			timing.End();
 			SDL_SubmitGPUCommandBuffer(command);
 			entry.Texture = texture;
 		} else if (texture != nullptr) {
@@ -2236,6 +2239,7 @@ namespace engine::render {
 			gpu::ReleaseTexture(Device, texture);
 			return nullptr;
 		}
+		SubmissionRange timing(Device, command, "gpu layered texture");
 		for (size_t index = 0; index < sources.size(); ++index)
 			if (!DrawTexture(
 					command,
@@ -2247,6 +2251,7 @@ namespace engine::render {
 				return nullptr;
 			}
 		if (info.num_levels > 1) SDL_GenerateMipmapsForGPUTexture(command, texture);
+		timing.End();
 		SDL_SubmitGPUCommandBuffer(command);
 		if (entry.Texture != nullptr) gpu::ReleaseTexture(Device, entry.Texture);
 		entry.Texture = texture;

@@ -1419,8 +1419,9 @@ namespace engine::deform {
 		}
 	}
 
-	size_t StepSoftBodies(ecs::Store &store, float dt, bool present) {
-		WorldState &world = *WorldOf(store, true);
+	// Every body, cloth and tissue of the world as one kind of job, inner cloth layers first.
+	static std::vector<Job> ListJobs(ecs::Store &store) {
+		ENGINE_PROFILE_CAT("soft body list", core::ProfileCategory::Cloth);
 		std::vector<Job> jobs;
 		store.Query<const scene::SoftBody>().Each([&](ecs::Entity e, const scene::SoftBody &row) {
 			Job job;
@@ -1550,6 +1551,12 @@ namespace engine::deform {
 		std::sort(jobs.begin(), jobs.end(), [](const Job &a, const Job &b) {
 			return a.Limits.Layer != b.Limits.Layer ? a.Limits.Layer < b.Limits.Layer : a.Body.Id < b.Body.Id;
 		});
+		return jobs;
+	}
+
+	size_t StepSoftBodies(ecs::Store &store, float dt, bool present) {
+		WorldState &world = *WorldOf(store, true);
+		std::vector<Job> jobs = ListJobs(store);
 		world.Finished.clear();
 		const scene::WorldGravity pulls = scene::WorldGravityOf(store);
 		for (Job &job : jobs)
@@ -1570,6 +1577,7 @@ namespace engine::deform {
 		// Every Body some cloth presses on, posed once for all of them, and
 		// what a body that is gone or a copied look needs, before any is readied.
 		auto prepare = [&] {
+			ENGINE_PROFILE_CAT("soft body prepare", core::ProfileCategory::Cloth);
 			// One no cloth names any more is forgotten.
 			std::map<uint64_t, std::pair<ecs::Entity, int32_t>> named;
 			for (const Job &job : jobs)
@@ -1671,6 +1679,7 @@ namespace engine::deform {
 		};
 		size_t stepped = 0;
 		auto ready = [&](const Job &job) -> bool {
+			ENGINE_PROFILE_CAT("soft body ready", core::ProfileCategory::Cloth);
 			const ecs::Entity body = job.Body;
 			const scene::SoftBody &row = job.Row;
 			BodyState &state = world.Bodies[body.Id];

@@ -28,6 +28,7 @@
 #include "compute/ImageGraphGpu.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/RenderStageProbe.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "pipeline/PipelineCompiler.hpp"
 #include "pipeline/PipelineRecorder.hpp"
@@ -593,6 +594,7 @@ namespace engine::render {
 		// structural boundary `graph::PlanCommandBuffers` plans, in place for a
 		// backend with an independent transfer queue.
 		SDL_GPUCommandBuffer *DownloadCommand = nullptr;
+		std::optional<SubmissionRange> DownloadTiming;
 
 		SDL_GPUCommandBuffer *DownloadBuffer() {
 			if (DownloadCommand == nullptr) {
@@ -600,6 +602,7 @@ namespace engine::render {
 				if (DownloadCommand == nullptr) {
 					ENGINE_ERROR("SDL_AcquireGPUCommandBuffer (downloads): {}", SDL_GetError());
 				}
+				DownloadTiming.emplace(Device, DownloadCommand, "gpu downloads");
 			}
 			return DownloadCommand;
 		}
@@ -609,6 +612,7 @@ namespace engine::render {
 		// for pixels that will never arrive.
 		void DropDownloads() {
 			if (DownloadCommand != nullptr) {
+				DownloadTiming.reset();
 				SDL_CancelGPUCommandBuffer(DownloadCommand);
 				DownloadCommand = nullptr;
 			}
@@ -4936,7 +4940,10 @@ namespace engine::render {
 		bool EnsureDepth(NamedTexture &image, uint32_t width, uint32_t height, SDL_GPUTextureFormat format);
 		bool EnsureScene(uint32_t width, uint32_t height);
 		bool EnsureWindowCapture(uint32_t width, uint32_t height);
-		bool RetainSceneFrame(SDL_GPUCommandBuffer *command, size_t slot, const FrameResult &result);
+		// @param timingSlot The timestamps of `command`, for the copy it records.
+		bool RetainSceneFrame(
+			SDL_GPUCommandBuffer *command, size_t slot, const FrameResult &result, uint32_t timingSlot
+		);
 		bool SubmitSceneCommand(SDL_GPUCommandBuffer *command);
 		bool SubmitFrameBatchCommand(SDL_GPUCommandBuffer *command);
 		void DropStagedSceneFrames();

@@ -991,10 +991,10 @@ namespace engine::render {
 				if (water.Remember == nullptr) ENGINE_ERROR("water shore memory: {}", SDL_GetError());
 			}
 			WaterSet &shores = WorldOf(water, source);
+			EnterNamedPass(context.Name);
 			if (water.Remember != nullptr && State->EnsureSurfaceSampler() &&
 				water.UploadShores(Live.Command, shores, State->FrameCounter)) {
 				ENGINE_PROFILE_CAT("water shore memory", core::ProfileCategory::Render);
-				EnterNamedPass(context.Name);
 				Result.ComputeDispatches += water.StepShoreMemory(
 					Live.Command,
 					shores,

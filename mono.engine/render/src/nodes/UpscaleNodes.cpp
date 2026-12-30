@@ -81,6 +81,7 @@ namespace engine::render {
 		view.Motion.Begin(view.Ready);
 		bool movedImpostors = false;
 		if (Prepared.HaveInstances && State->ActiveInstanceWorld != nullptr) {
+			ENGINE_PROFILE_CAT("velocity.find-moved", core::ProfileCategory::Render);
 			const InstanceResidency &instances = State->ActiveInstanceWorld->Instances;
 			// Whether the surface of the last row looked at puts vertices elsewhere.
 			core::Name shader, shaderOwner;
@@ -144,6 +145,8 @@ namespace engine::render {
 			view.DeformedReady ? view.DeformedVertices : State->EnsureEmptyStorage();
 		const bool drawable =
 			deformed != nullptr && temporal.Rows != nullptr && temporal.PackedRows != nullptr;
+		// Open before the rows go up, so that their copy counts to this pass.
+		EnterNamedPass(context.Name);
 		const bool rows = drawable && view.Motion.Moved() > 0 && temporal.UploadMotion(Live.Command, view);
 		// The fields whose bodies moved since the picture the view keeps, and their
 		// rows of then.
@@ -184,7 +187,6 @@ namespace engine::render {
 			}
 		}
 
-		EnterNamedPass(context.Name);
 		SDL_GPUColorTargetInfo colour{};
 		colour.texture = target.Texture;
 		colour.load_op = SDL_GPU_LOADOP_CLEAR;

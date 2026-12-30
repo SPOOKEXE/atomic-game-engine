@@ -1201,6 +1201,7 @@ namespace engine::render {
 			// A picture over another has these from the one below it.
 			const bool floating = size.x > 0 && (Prepared.ParticleCount > 0 || Prepared.RibbonCount > 0);
 			if (blendOrder.empty() && !floating) return;
+			ENGINE_PROFILE_CAT("picture.blended", core::ProfileCategory::Portals);
 			// The lens puts the sky where a picture has nothing, and would know nothing of the
 			// glass, or of the particles, before it.
 			if (floating || (size.x > 0 && std::ranges::any_of(blendOrder, colours))) {
@@ -1371,6 +1372,8 @@ namespace engine::render {
 					return (slot.Slot < cubeFree.size() && cubeFree[slot.Slot] == 0) ||
 						   (doorwayRows && doorway[index][mouth][slot.Slot] != 0);
 				});
+				// What the pictures cull and send belongs to them.
+				EnterNamedPass(CUBE_PASS);
 				{
 					std::array<PartPictureLook, CUBE_FACES> looks;
 					for (size_t place = 0; place < faceCount; ++place)
@@ -1392,7 +1395,6 @@ namespace engine::render {
 						looks[place] = {true, cameras[place]};
 					PrepareTerrainPictures(whose, std::span(looks).first(faceCount));
 				}
-				EnterNamedPass(CUBE_PASS);
 				const SDL_GPUViewport all{0, 0, float(width), float(cube->Face), 0, 1};
 				// Alpha 0 where nothing was drawn: the lens shows the sky there.
 				const SDL_FColor clear{State->FogColour.r, State->FogColour.g, State->FogColour.b, 0.0f};

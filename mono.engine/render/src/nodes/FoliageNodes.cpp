@@ -129,6 +129,7 @@ namespace engine::render {
 		const glm::mat4 &viewProjection
 	) {
 		if (State->Foliage == nullptr || !State->Foliage->DrawsPicture(picture)) return;
+		ENGINE_PROFILE_CAT("picture.foliage", core::ProfileCategory::Portals);
 		const TargetFormats formats = State->ActiveFormats;
 		const PictureLighting light = LightForwardPicture(viewProjection, lighting);
 		Result.DrawCalls += State->Foliage->DrawPicture(*State, Live.Command, pass, picture, light, formats);

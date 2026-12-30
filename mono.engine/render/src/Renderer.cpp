@@ -6,6 +6,7 @@
 #include "bodies/BodyField.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "foliage/FoliageDevice.hpp"
 #include "groups/InstanceGroups.hpp"
@@ -149,7 +150,7 @@ namespace engine::render {
 	}
 
 	void Renderer::Impl::CollectTimings() {
-		bool closed = false;
+		bool closed = false, waiting = false;
 		for (uint32_t slot = 0; slot < VulkanTimestamps::SLOTS; slot++) {
 			if (!Timestamps.Pending(slot)) {
 				continue;
@@ -157,6 +158,7 @@ namespace engine::render {
 			double times[VulkanTimestamps::MARKS]{};
 			uint32_t count = 0;
 			if (!Timestamps.Collect(slot, times, count)) {
+				waiting = true;
 				continue;
 			}
 			if (count > 1) Pace.Took(VulkanTimestamps::Between(times, 0, count - 1) / 1.0e6);
@@ -184,6 +186,7 @@ namespace engine::render {
 				);
 			}
 			if (!PendingMarks[slot].empty()) {
+				CollectSubmissionRanges(Device);
 				core::GpuFrameGraph::EndDeviceFrame();
 				closed = true;
 			}
@@ -212,6 +215,9 @@ namespace engine::render {
 			PendingMarks[slot].clear();
 			PendingCaptureTimings[slot].clear();
 		}
+		// What was submitted beside a frame waits for that frame, or the graph would drop it
+		// here. With no frame under way it would wait for nothing.
+		if (!closed && (GpuQueues.Active() || !waiting)) CollectSubmissionRanges(Device);
 		// This runs once a frame. Split queues close every frame they submit themselves.
 		if (!closed && !GpuQueues.Active()) core::GpuFrameGraph::SkipDeviceFrame();
 	}
@@ -1019,6 +1025,7 @@ namespace engine::render {
 		State->ReportPortalImportUsage();
 		State->SurfaceVisibility.Shutdown();
 		State->Timestamps.Shutdown();
+		ReleaseSubmissionRanges(device);
 		if (State->Preview.Fence != nullptr) {
 			SDL_ReleaseGPUFence(device, State->Preview.Fence);
 			State->Preview.Fence = nullptr;

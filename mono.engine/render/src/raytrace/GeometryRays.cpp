@@ -3,6 +3,7 @@
 #include "RayScene.hpp"
 #include "RendererState.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Log.hpp>
@@ -139,6 +140,7 @@ namespace engine::render {
 		}
 		// What the scene sends is recorded before it can refuse, so this command
 		// buffer is submitted either way.
+		SubmissionRange timing(state.Device, command, "gpu geometry rays");
 		const bool ready = command != nullptr && scene.Upload(state, command);
 		if (ready) {
 			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
@@ -166,6 +168,7 @@ namespace engine::render {
 			gpu::DownloadBuffer(copy, &source, &into, "geometry rays");
 			SDL_EndGPUCopyPass(copy);
 		}
+		timing.End();
 		if (command != nullptr) batch.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 		if (sent != nullptr) gpu::ReleaseTransferBuffer(state.Device, sent);
 		if (!ready || batch.Fence == nullptr) {

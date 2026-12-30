@@ -7,6 +7,7 @@
 #include "RendererState.hpp"
 #include "TraceInputs.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Log.hpp>
@@ -384,11 +385,13 @@ namespace engine::render {
 			if (picture.Fence == nullptr) {
 				SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(device);
 				if (command == nullptr) return;
+				SubmissionRange timing(device, command, "gpu reference noise readback");
 				SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 				const SDL_GPUBufferRegion source{picture.Noise, 0, 8};
 				const SDL_GPUTransferBufferLocation into{picture.Readback, 0};
 				gpu::DownloadBuffer(copy, &source, &into, "reference picture noise");
 				SDL_EndGPUCopyPass(copy);
+				timing.End();
 				picture.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 				return;
 			}
@@ -650,6 +653,7 @@ namespace engine::render {
 				sound = false;
 				break;
 			}
+			SubmissionRange timing(device, command, "gpu reference picture");
 			if (first) {
 				// Textures are scaled into the scene here, which may start it again.
 				sound = scene.Upload(*State, command);
@@ -689,6 +693,7 @@ namespace engine::render {
 				gpu::DownloadBuffer(copy, &source, &into, "path tracer readback");
 				SDL_EndGPUCopyPass(copy);
 			}
+			timing.End();
 			fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 			if (fence == nullptr) {
 				sound = false;

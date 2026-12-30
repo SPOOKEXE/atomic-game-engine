@@ -245,6 +245,7 @@ namespace engine::effects {
 	}
 
 	void CollectDecals(ecs::Store &store, DecalFrame &frame) {
+		ENGINE_PROFILE_CAT("collect decals", core::ProfileCategory::Render);
 		std::vector<DecalInstance> &output = frame.Instances;
 		output.clear();
 		frame.Revision = 0;

@@ -1,6 +1,7 @@
 #include "BodyField.hpp"
 
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "presentation/InstancePacking.hpp"
 #include "resources/GpuHeap.hpp"
 
@@ -810,6 +811,7 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("device bodies", core::ProfileCategory::Render);
 		SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(state.Device);
 		if (command == nullptr) return false;
+		SubmissionRange timing(state.Device, command, "gpu device bodies");
 		if (ShapesDirty) UploadShapes(state, command);
 		if (!Waking.empty()) UploadWakes(state, command);
 		Recording recording{command, kernels, {}};
@@ -827,7 +829,10 @@ namespace engine::render {
 			report.Frame = Frame;
 			report.Sources = Sources;
 		}
-		if (report.Readback == nullptr) return SDL_SubmitGPUCommandBuffer(command);
+		if (report.Readback == nullptr) {
+			timing.End();
+			return SDL_SubmitGPUCommandBuffer(command);
+		}
 		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 		const SDL_GPUBufferRegion from{Buffers[Counters], 0, BODY_COUNTERS * 4};
 		const SDL_GPUTransferBufferLocation into{report.Readback, 0};
@@ -838,6 +843,7 @@ namespace engine::render {
 			gpu::DownloadBuffer(copy, &list, &after, "device bodies");
 		}
 		SDL_EndGPUCopyPass(copy);
+		timing.End();
 		report.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 		if (report.Fence == nullptr) {
 			gpu::ReleaseTransferBuffer(state.Device, report.Readback);
@@ -957,11 +963,13 @@ namespace engine::render {
 		SDL_GPUCommandBuffer *const command =
 			readback != nullptr ? SDL_AcquireGPUCommandBuffer(device) : nullptr;
 		if (command != nullptr) {
+			SubmissionRange timing(device, command, "gpu body readback");
 			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 			const SDL_GPUBufferRegion from{Buffers[States], 0, bytes};
 			const SDL_GPUTransferBufferLocation into{readback, 0};
 			gpu::DownloadBuffer(copy, &from, &into, "device bodies");
 			SDL_EndGPUCopyPass(copy);
+			timing.End();
 			SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 			const bool waited = fence != nullptr && SDL_WaitForGPUFences(device, true, &fence, 1);
 			const auto *words =

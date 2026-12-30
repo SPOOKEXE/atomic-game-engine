@@ -1574,6 +1574,9 @@ namespace studio {
 			}
 
 			beaten++;
+			ENGINE_PROFILE_DYNAMIC(
+				"plugin beat", std::string_view(plugin.Manifest.Name), engine::core::ProfileCategory::Script
+			);
 			if (plugin.Vm->Heartbeat(delta)) {
 				continue;
 			}
@@ -1678,6 +1681,9 @@ namespace studio {
 				continue;
 			}
 			beaten++;
+			ENGINE_PROFILE_DYNAMIC(
+				"plugin beat", std::string_view(plugin.Manifest.Name), engine::core::ProfileCategory::Script
+			);
 			bool ok = false;
 			try {
 				ok = plugin.Definition.Heartbeat(plugin.Context, delta, plugin.Error);

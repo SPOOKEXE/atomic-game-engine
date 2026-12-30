@@ -289,7 +289,10 @@ namespace engine::render {
 				}
 			}
 			nearest.clear();
-			NearestPoints(view, eyes, nearest);
+			{
+				ENGINE_PROFILE_CAT("texture demand.points", core::ProfileCategory::Assets);
+				NearestPoints(view, eyes, nearest);
+			}
 			rowsRead += view.Instances.size() + nearest.size();
 
 			struct Worn {
@@ -390,6 +393,7 @@ namespace engine::render {
 				},
 				2 * READ_GRAIN
 			);
+			ENGINE_PROFILE_CAT("texture demand.ask", core::ProfileCategory::Assets);
 			std::vector<Worn> worn;
 			for (const scene::DrawInstance &row : nearest)
 				read(row, worn, asks.back());

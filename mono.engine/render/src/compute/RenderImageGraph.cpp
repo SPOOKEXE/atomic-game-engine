@@ -608,41 +608,6 @@ namespace engine::render {
 		}
 	}
 
-	bool ImageGraphGpuTimings::Probe(SDL_GPUDevice *device) {
-		return std::all_of(Banks.begin(), Banks.end(), [&](VulkanTimestamps &bank) {
-			return bank.Probe(device);
-		});
-	}
-	uint32_t ImageGraphGpuTimings::Begin(SDL_GPUCommandBuffer *command) {
-		for (uint32_t bank = 0; bank < BANKS; ++bank) {
-			const uint32_t slot = Banks[bank].Begin(command);
-			if (slot == VulkanTimestamps::NO_SLOT) continue;
-			Banks[bank].Mark(command);
-			return bank * VulkanTimestamps::SLOTS + slot;
-		}
-		return NO_SLOT;
-	}
-	void ImageGraphGpuTimings::Mark(uint32_t slot, SDL_GPUCommandBuffer *command) {
-		if (slot < SLOTS) Banks[slot / VulkanTimestamps::SLOTS].Mark(command);
-	}
-	void ImageGraphGpuTimings::Submitted(uint32_t slot) {
-		if (slot < SLOTS) Banks[slot / VulkanTimestamps::SLOTS].Submitted(slot % VulkanTimestamps::SLOTS);
-	}
-	void ImageGraphGpuTimings::Abandon(uint32_t slot) {
-		if (slot < SLOTS) Banks[slot / VulkanTimestamps::SLOTS].Abandon(slot % VulkanTimestamps::SLOTS);
-	}
-	bool ImageGraphGpuTimings::Pending(uint32_t slot) const {
-		return slot < SLOTS && Banks[slot / VulkanTimestamps::SLOTS].Pending(slot % VulkanTimestamps::SLOTS);
-	}
-	bool ImageGraphGpuTimings::Collect(uint32_t slot, double *times, uint32_t &count) {
-		return slot < SLOTS &&
-			   Banks[slot / VulkanTimestamps::SLOTS].Collect(slot % VulkanTimestamps::SLOTS, times, count);
-	}
-	void ImageGraphGpuTimings::Shutdown() {
-		for (VulkanTimestamps &bank : Banks)
-			bank.Shutdown();
-	}
-
 	bool ImageGraphGpuState::Reserve(
 		TextureTable &table, core::Name owner, core::Name name, size_t bytes, Reservation &reservation
 	) {
@@ -704,7 +669,7 @@ namespace engine::render {
 			imagegraph_gpu_detail::Release(device, scratch.Texture, scratch.Image.Extent.Bytes, *this);
 			return true;
 		});
-		for (uint32_t slot = 0; slot < ImageGraphGpuTimings::SLOTS; ++slot) {
+		for (uint32_t slot = 0; slot < SubmissionTimestamps::SLOTS; ++slot) {
 			if (!Timestamps.Pending(slot)) continue;
 			std::array<double, VulkanTimestamps::MARKS> times{};
 			uint32_t count = 0;
@@ -1374,7 +1339,7 @@ namespace engine::render {
 			return fail({}, "GPU submission failed");
 		}
 		state.Timestamps.Submitted(timingSlot);
-		if (timingSlot < ImageGraphGpuTimings::SLOTS)
+		if (timingSlot < SubmissionTimestamps::SLOTS)
 			state.TimedWorks[timingSlot] = {
 				request.Published, core::Clock::Nanoseconds(), finished ? published.Extent.Bytes : 0
 			};
@@ -1588,7 +1553,7 @@ namespace engine::render {
 		uint64_t executionSignature = Fold(graph.GeometrySignature, targetIndex);
 		ImageGraphGpuImage published;
 		SDL_GPUCommandBuffer *command = nullptr;
-		uint32_t timingSlot = ImageGraphGpuTimings::NO_SLOT;
+		uint32_t timingSlot = SubmissionTimestamps::NO_SLOT;
 		const auto cleanup = [&] {
 			if (committed) return;
 			if (command) {
@@ -1911,7 +1876,7 @@ namespace engine::render {
 			}
 			pending->Fence = fence;
 			state.Timestamps.Submitted(timingSlot);
-			if (timingSlot < ImageGraphGpuTimings::SLOTS)
+			if (timingSlot < SubmissionTimestamps::SLOTS)
 				state.TimedWorks[timingSlot] = {
 					publishedTexture, core::Clock::Nanoseconds(), published.Extent.Bytes, ++state.Sequence
 				};

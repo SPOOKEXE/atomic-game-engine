@@ -3,6 +3,7 @@
 
 #include "BodyField.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Log.hpp>
@@ -173,6 +174,7 @@ namespace engine::render {
 		}
 		bool recorded = false;
 		if (command != nullptr) {
+			SubmissionRange timing(state.Device, command, "gpu body casts");
 			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 			const SDL_GPUTransferBufferLocation from{sent, 0};
 			const SDL_GPUBufferRegion to{batch.Requests, 0, asked};
@@ -201,6 +203,7 @@ namespace engine::render {
 			const SDL_GPUTransferBufferLocation into{batch.Readback, 0};
 			gpu::DownloadBuffer(copy, &source, &into, "device body casts");
 			SDL_EndGPUCopyPass(copy);
+			timing.End();
 			batch.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 		}
 		if (sent != nullptr) gpu::ReleaseTransferBuffer(state.Device, sent);

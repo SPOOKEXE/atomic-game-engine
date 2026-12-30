@@ -844,7 +844,7 @@ namespace engine::render {
 		if (Prepared.Damage.SceneImage() || Prepared.UploadOverlay) target.RetainedTargetSequence = 0;
 		if (Prepared.Offscreen) {
 			if (target.RetainedTargetSequence == 0 &&
-				!State->RetainSceneFrame(Live.Command, Input.TargetSlot, Result)) {
+				!State->RetainSceneFrame(Live.Command, Input.TargetSlot, Result, Live.TimingSlot)) {
 				Result.SpatialDepth = {};
 				Result.SpatialDepthProjection.reset();
 				Result.SpatialSnapshotSequence = 0;
@@ -885,7 +885,9 @@ namespace engine::render {
 			blit.destination.h = Prepared.Height;
 			blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
 			blit.filter = SDL_GPU_FILTER_NEAREST;
-			SDL_BlitGPUTexture(Live.Command, &blit);
+			State->TimeDeviceWork("window-copy", Live.Command, Live.TimingSlot, [&] {
+				SDL_BlitGPUTexture(Live.Command, &blit);
+			});
 		}
 
 		// **The window, when nothing else touched it.** With the world drawn
@@ -894,8 +896,11 @@ namespace engine::render {
 		// back without writing to it shows last frame's image or uninitialised
 		// memory. One clear costs nothing and removes the whole case.
 		if (swapchain != nullptr && Live.WindowTarget.load_op == SDL_GPU_LOADOP_CLEAR) {
-			SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &Live.WindowTarget, 1, nullptr);
-			SDL_EndGPURenderPass(pass);
+			State->TimeDeviceWork("final-clear", Live.Command, Live.TimingSlot, [&] {
+				SDL_GPURenderPass *pass =
+					SDL_BeginGPURenderPass(Live.Command, &Live.WindowTarget, 1, nullptr);
+				SDL_EndGPURenderPass(pass);
+			});
 		}
 
 		// Every earlier view leaves command ownership with FrameBatch. The last
@@ -975,6 +980,8 @@ namespace engine::render {
 			if (SDL_GPUCommandBuffer *downloads = State->DownloadCommand; downloads != nullptr) {
 				ENGINE_PROFILE_CAT("submit.downloads", core::ProfileCategory::Render);
 				State->DownloadCommand = nullptr;
+				State->DownloadTiming->End();
+				State->DownloadTiming.reset();
 				Result.DownloadCommandBuffers++;
 				if (capture != nullptr || State->HasSceneCaptureTransfers()) {
 					// **A fence, and the stall is the point.** The pixels are

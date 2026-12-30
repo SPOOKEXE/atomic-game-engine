@@ -664,6 +664,7 @@ namespace engine::scene {
 		ShapedColliders &lists = ShapedCollidersMet(store);
 		// The steady state: nothing was written since the last look.
 		if (lists.Unsettled().empty()) return 0;
+		ENGINE_PROFILE_CAT("editable collision", core::ProfileCategory::Physics);
 
 		struct CollisionBuild {
 			uint64_t Instance = 0;
