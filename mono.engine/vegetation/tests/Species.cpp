@@ -34,15 +34,18 @@ TEST_CASE("every shipped species is in range, named once and used by a biome", "
 	for (const Biome &biome : BuiltInBiomes()) {
 		INFO(biome.Name);
 		CHECK(FindBiome(biome.Name) == &biome);
-		std::set<Stratum> strata;
-		for (const std::string_view name : biome.Species) {
-			INFO(name);
-			const SpeciesRecipe *recipe = FindBuiltInSpecies(name);
-			REQUIRE(recipe != nullptr);
-			strata.insert(recipe->Layer);
-			grown.emplace(name);
+		for (const auto &list : {biome.Species, biome.Planet}) {
+			std::set<Stratum> strata;
+			for (const std::string_view name : list) {
+				INFO(name);
+				const SpeciesRecipe *recipe = FindBuiltInSpecies(name);
+				REQUIRE(recipe != nullptr);
+				strata.insert(recipe->Layer);
+				grown.emplace(name);
+			}
+			// Nothing at all grows on ice.
+			CHECK(strata.contains(Stratum::Ground) == (biome.Name != "Ice"));
 		}
-		CHECK(strata.contains(Stratum::Ground));
 	}
 	CHECK(grown == names);
 	CHECK(FindBiome("Moon") == nullptr);

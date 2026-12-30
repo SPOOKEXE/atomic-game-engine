@@ -16,8 +16,11 @@ namespace engine::vegetation {
 	struct Biome {
 		std::string_view Name;
 		std::string_view Description;
-		// Names of built-in species.
+		// Names of the built-in species that a layer named after the biome grows. The seven oldest
+		// biomes keep the lists they had, so no world that is saved grows anything else.
 		std::span<const std::string_view> Species;
+		// The same for the biome of a planet: all that belong there. Nothing grows on ice.
+		std::span<const std::string_view> Planet;
 	};
 
 	// Every built-in biome, sorted by name.

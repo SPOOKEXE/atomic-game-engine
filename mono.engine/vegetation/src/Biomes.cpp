@@ -53,14 +53,27 @@ namespace engine::vegetation {
 			"Willow", "Birch", "Bulrush", "Sedge", "Meadow Grass", "Buttercup", "Fern", "Moss"
 		};
 
+		// Stand-ins of the climate next to theirs, until their own species are drawn.
 		constexpr std::array BIOMES{
-			Biome{"Boreal Forest", "Spruce, pine and birch over heather, fern and moss.", BOREAL},
-			Biome{"Desert", "Cactus and agave with sparse dry grass.", DESERT},
-			Biome{"Meadow", "Grasses, flowers and moss with no trees.", MEADOW},
-			Biome{"Savanna", "Scattered acacia over tall dry grass.", SAVANNA},
-			Biome{"Temperate Forest", "Broadleaf wood that opens into meadow where it is dry.", TEMPERATE},
-			Biome{"Tropical Shore", "Palms, ferns and lush grass.", TROPICAL},
-			Biome{"Wetland", "Willow and birch among reeds and sedge.", WETLAND},
+			Biome{"Boreal Forest", "Spruce, pine and birch over heather, fern and moss.", BOREAL, BOREAL},
+			Biome{"Cold Steppe", "Short pale grass with a lone low tree.", MEADOW, MEADOW},
+			Biome{"Desert", "Cactus and agave with sparse dry grass.", DESERT, DESERT},
+			Biome{"Dry Scrub", "Low crooked trees and bushes on pale earth.", SAVANNA, SAVANNA},
+			Biome{"Dry Tropical Forest", "Light crowns and swollen trunks over red earth.", SAVANNA, SAVANNA},
+			Biome{"Ice", "Bare ice, where nothing grows.", {}, {}},
+			Biome{"Meadow", "Grasses, flowers and moss with no trees.", MEADOW, MEADOW},
+			Biome{"Rain Forest", "Tall trunks on buttress roots under a closed roof.", TROPICAL, TROPICAL},
+			Biome{"Savanna", "Scattered acacia over tall dry grass.", SAVANNA, SAVANNA},
+			Biome{
+				"Temperate Forest",
+				"Broadleaf wood that opens into meadow where it is dry.",
+				TEMPERATE,
+				TEMPERATE
+			},
+			Biome{"Temperate Rain Forest", "Very tall trees with moss on them over fern.", BOREAL, BOREAL},
+			Biome{"Tropical Shore", "Palms, ferns and lush grass.", TROPICAL, TROPICAL},
+			Biome{"Tundra", "Heather and moss with trees no higher than a knee.", WETLAND, WETLAND},
+			Biome{"Wetland", "Willow and birch among reeds and sedge.", WETLAND, WETLAND},
 		};
 	}
 
