@@ -172,6 +172,18 @@ namespace engine::gui {
 			uint64_t Value = 0;
 		};
 
+		// What one step of the signature scan added up over the whole world.
+		struct SignatureSum {
+			// The step's own word for what it had read. The sum is good while it repeats.
+			uint64_t Written = 0;
+			uint64_t Sum = 0;
+			ecs::ComponentId Component;
+			// Whether the step met a row, and whether one was in flight.
+			bool Met = false;
+			bool Moving = false;
+			bool Known = false;
+		};
+
 		// Which steps of the signature scan can meet a row in one store. Good
 		// while `Store::Identity` and `Store::LayoutRevision` both repeat.
 		struct SignaturePlan {
@@ -184,6 +196,8 @@ namespace engine::gui {
 
 			// Indices into the scan's pass table, in fold order.
 			std::vector<uint8_t> Passes;
+			// One for every step of the table. They outlive a new plan, but not the store.
+			std::vector<SignatureSum> Sums;
 		};
 	}
 
@@ -213,6 +227,9 @@ namespace engine::gui {
 			// Signature scans that asked about every component family, because
 			// rows had moved since the last one.
 			size_t SignaturePlans = 0;
+			// Steps of a signature scan that walked rows, where the others took the
+			// sum they had.
+			size_t SignaturePasses = 0;
 			// Collectors walked into draw commands by `Rebuild`, and collectors
 			// whose commands it kept because nothing they read had changed.
 			size_t CollectorsWalked = 0;

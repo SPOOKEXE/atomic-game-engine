@@ -1242,6 +1242,11 @@ namespace engine::gui {
 				return Outer[index];
 			}
 
+			// Whether the one stamp is the whole world's.
+			bool OfTheWorld() const {
+				return Whole;
+			}
+
 			// Names the component a pass reads, which every row of it starts from:
 			// two components of one shape are not each other's.
 			void Read(ecs::ComponentId component) {
@@ -3249,7 +3254,19 @@ namespace engine::gui {
 
 		// One step of `ScanSignatures`: a query and what it folds. A step sets
 		// `CollectorStamps::Met` for every row it is handed.
-		using ScanPass = void (*)(CollectorStamps &);
+		struct ScanPass {
+			void (*Scan)(CollectorStamps &);
+			// A number that repeats only while no row the step reads was written, or
+			// nothing when a row can be written without a trace.
+			std::optional<uint64_t> (*Written)(const Store &);
+		};
+
+		// `ScanPass::Written` for a step that reads these components.
+		template <class... T> std::optional<uint64_t> WrittenOf(const Store &store) {
+			if ((store.ComponentMutationEscaped(ecs::Components::Of<T>()) || ...)) return std::nullopt;
+			// Every term only grows, so the sum repeats only while each does.
+			return (store.ComponentMutationVersion(ecs::Components::Of<T>()) + ...);
+		}
 
 		void ScanThemes(CollectorStamps &stamps) {
 			Store &store = stamps.Source;
@@ -3323,71 +3340,78 @@ namespace engine::gui {
 			stamps.Rows<T>();
 		}
 
+		// The steps with what they read. `Hierarchy` and `PlayerGuiSource` are in each,
+		// since `SourceRow` asks both which rows are hidden.
+		template <class T>
+		constexpr ScanPass ROWS{ScanRows<T>, WrittenOf<T, Hierarchy, PlayerGuiSource>};
+		template <class T>
+		constexpr ScanPass MOTION{ScanMotion<T>, WrittenOf<T, Hierarchy, PlayerGuiSource>};
+
 		// Every pass, in fold order. `ScanCanvases` comes after them, see `ScanSignatures`.
 		constexpr ScanPass SCAN_PASSES[] = {
-			ScanThemes,
-			ScanNames,
-			ScanRows<Element>,
-			ScanRows<Background>,
-			ScanRows<Label>,
-			ScanRows<LabelPresentation>,
-			ScanRows<LabelShaping>,
-			ScanRows<LabelLocalizationArguments>,
-			ScanRows<LocalizationScope>,
-			ScanRows<StyleClass>,
-			ScanRows<UIStyle>,
-			ScanRows<ThemeBinding>,
-			ScanRows<Picture>,
-			ScanRows<VideoSource>,
-			ScanRows<Button>,
-			ScanRows<Scrolling>,
-			ScanRows<NodeCanvas>,
-			ScanRows<NodeCanvasNode>,
-			ScanRows<NodeCanvasNodeStatus>,
-			ScanRows<NodeCanvasGroup>,
-			ScanRows<NodeCanvasPort>,
-			ScanRows<NodeCanvasLink>,
-			ScanRows<NodeCanvasStyle>,
-			ScanRows<NodeCanvasNodeStyle>,
-			ScanRows<NodeCanvasPortStyle>,
-			ScanRows<NodeCanvasLinkStyle>,
-			ScanRows<NodeCanvasWaypoint>,
-			ScanRows<NodeCanvasWidget>,
-			ScanRows<Entry>,
-			ScanRows<BindingOutput>,
-			ScanRows<VirtualCollection>,
-			ScanRows<Layer>,
-			ScanRows<Surface>,
-			ScanRows<Billboard>,
-			ScanRows<Group>,
-			ScanRows<Mask>,
-			ScanRows<Viewport>,
-			ScanRows<Padding>,
-			ScanRows<ListLayout>,
-			ScanRows<GridLayout>,
-			ScanRows<TableLayout>,
-			ScanRows<PageLayout>,
-			ScanRows<PageMotion>,
-			ScanRows<ScrollMotion>,
-			ScanRows<AnimationPlayback>,
-			ScanRows<PresentationState>,
-			ScanRows<DragDetector>,
-			ScanRows<AspectRatio>,
-			ScanRows<SizeLimits>,
-			ScanRows<TextSizeLimits>,
-			ScanRows<Corner>,
-			ScanRows<Stroke>,
-			ScanRows<ParticleLayer>,
-			ScanRows<Scale>,
-			ScanRows<ElementModifiers>,
-			ScanRows<FlexItem>,
-			ScanRows<Gradient>,
-			ScanRows<Selection>,
-			ScanRows<GuiServiceState>,
-			ScanRows<TextCompositionState>,
-			ScanMotion<PageMotion>,
-			ScanMotion<ScrollMotion>,
-			ScanMotion<PresentationState>,
+			{ScanThemes, WrittenOf<ThemeBinding, UITheme, Hierarchy, PlayerGuiSource>},
+			{ScanNames, WrittenOf<Element, InstanceName, Hierarchy, PlayerGuiSource>},
+			ROWS<Element>,
+			ROWS<Background>,
+			ROWS<Label>,
+			ROWS<LabelPresentation>,
+			ROWS<LabelShaping>,
+			ROWS<LabelLocalizationArguments>,
+			ROWS<LocalizationScope>,
+			ROWS<StyleClass>,
+			ROWS<UIStyle>,
+			ROWS<ThemeBinding>,
+			ROWS<Picture>,
+			ROWS<VideoSource>,
+			ROWS<Button>,
+			ROWS<Scrolling>,
+			ROWS<NodeCanvas>,
+			ROWS<NodeCanvasNode>,
+			ROWS<NodeCanvasNodeStatus>,
+			ROWS<NodeCanvasGroup>,
+			ROWS<NodeCanvasPort>,
+			ROWS<NodeCanvasLink>,
+			ROWS<NodeCanvasStyle>,
+			ROWS<NodeCanvasNodeStyle>,
+			ROWS<NodeCanvasPortStyle>,
+			ROWS<NodeCanvasLinkStyle>,
+			ROWS<NodeCanvasWaypoint>,
+			ROWS<NodeCanvasWidget>,
+			ROWS<Entry>,
+			ROWS<BindingOutput>,
+			ROWS<VirtualCollection>,
+			ROWS<Layer>,
+			ROWS<Surface>,
+			ROWS<Billboard>,
+			ROWS<Group>,
+			ROWS<Mask>,
+			ROWS<Viewport>,
+			ROWS<Padding>,
+			ROWS<ListLayout>,
+			ROWS<GridLayout>,
+			ROWS<TableLayout>,
+			ROWS<PageLayout>,
+			ROWS<PageMotion>,
+			ROWS<ScrollMotion>,
+			ROWS<AnimationPlayback>,
+			ROWS<PresentationState>,
+			ROWS<DragDetector>,
+			ROWS<AspectRatio>,
+			ROWS<SizeLimits>,
+			ROWS<TextSizeLimits>,
+			ROWS<Corner>,
+			ROWS<Stroke>,
+			ROWS<ParticleLayer>,
+			ROWS<Scale>,
+			ROWS<ElementModifiers>,
+			ROWS<FlexItem>,
+			ROWS<Gradient>,
+			ROWS<Selection>,
+			ROWS<GuiServiceState>,
+			ROWS<TextCompositionState>,
+			MOTION<PageMotion>,
+			MOTION<ScrollMotion>,
+			MOTION<PresentationState>,
 		};
 		static_assert(std::size(SCAN_PASSES) <= UINT8_MAX);
 
@@ -3409,6 +3433,10 @@ namespace engine::gui {
 		// says whether anything under the collector is mid-animation, in which
 		// case the clock is part of the number.
 		//
+		// The whole world's stamp takes the sum of a pass as it was when nothing the
+		// pass reads was written since. A place with thousands of labels read each of
+		// them every frame to learn that none had changed.
+		//
 		// @param plan Which passes can meet a row, kept by the caller between
 		//             scans and refreshed here when the store's rows moved.
 		void ScanSignatures(
@@ -3427,20 +3455,49 @@ namespace engine::gui {
 			};
 			mark({});
 
+			if (plan.Store != store.Identity()) plan.Sums.clear();
+			plan.Sums.resize(std::size(SCAN_PASSES));
+			const auto scan = [&](size_t pass) {
+				const ScanPass &step = SCAN_PASSES[pass];
+				const std::optional<uint64_t> written =
+					stamps.OfTheWorld() ? step.Written(store) : std::nullopt;
+				if (!written) {
+					step.Scan(stamps);
+					work.SignaturePasses++;
+					return;
+				}
+				detail::SignatureSum &kept = plan.Sums[pass];
+				if (!kept.Known || kept.Written != *written) {
+					const uint64_t value = std::exchange(stamps.Values[0], 0);
+					const uint8_t moving = std::exchange(stamps.Moving[0], 0);
+					const bool met = std::exchange(stamps.Met, false);
+					step.Scan(stamps);
+					work.SignaturePasses++;
+					kept = {*written, stamps.Values[0], stamps.Reading, stamps.Met, stamps.Moving[0] != 0, true};
+					stamps.Values[0] = value;
+					stamps.Moving[0] = moving;
+					stamps.Met = met;
+				}
+				stamps.Values[0] += kept.Sum;
+				stamps.Moving[0] |= static_cast<uint8_t>(kept.Moving);
+				stamps.Met |= kept.Met;
+				stamps.Reading = kept.Component;
+			};
+
 			// Most families have no row in most worlds, and asking the store about
 			// each is most of what an unchanged frame would spend here. A family
 			// gains its first row only by a row moving, which `LayoutRevision`
 			// counts.
 			if (plan.Known && plan.Store == store.Identity() && plan.Layout == store.LayoutRevision()) {
 				for (const uint8_t pass : plan.Passes) {
-					SCAN_PASSES[pass](stamps);
+					scan(pass);
 					mark(stamps.Reading);
 				}
 			} else {
 				plan.Passes.clear();
 				for (size_t pass = 0; pass < std::size(SCAN_PASSES); pass++) {
 					stamps.Met = false;
-					SCAN_PASSES[pass](stamps);
+					scan(pass);
 					if (!stamps.Met) continue;
 					plan.Passes.push_back(static_cast<uint8_t>(pass));
 					mark(stamps.Reading);

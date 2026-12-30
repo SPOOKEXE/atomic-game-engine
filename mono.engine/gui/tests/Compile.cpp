@@ -1061,6 +1061,58 @@ TEST_CASE("every input that changes the picture moves the signature", "[gui][com
 		CHECK_FALSE(world.List.Rebuild(other.Data, other.Request));
 	}
 
+	SECTION("a frame in which no row was written walks only what can be written unseen") {
+		World world("gui_compile.sums");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity frame = world.Make("Frame", screen);
+		const Entity label = world.Make("TextLabel", frame);
+		REQUIRE(world.Rebuild());
+		world.Rebuild();
+		const auto passes = [&] {
+			return world.List.Work().SignaturePasses;
+		};
+		const auto write = [&](const engine::gui::Label &value) {
+			world.Data.Set(label, value);
+		};
+
+		size_t before = passes();
+		CHECK_FALSE(world.Rebuild());
+		const size_t still = passes() - before;
+
+		// A write is seen, and the list it gives is the one a fresh compile gives.
+		engine::gui::Label text = *world.Data.Get<engine::gui::Label>(label);
+		text.Text = "other";
+		before = passes();
+		write(text);
+		CHECK(world.Rebuild());
+		CHECK(passes() > before + still);
+		const auto fresh = [&] {
+			engine::gui::Compiled other;
+			other.Rebuild(world.Data, world.Request);
+			return other.Signature();
+		};
+		CHECK(world.List.Signature() == fresh());
+		CHECK_FALSE(world.Rebuild());
+
+		// A row that moves is seen, and one that leaves takes what it added with it.
+		world.Data.SetParent(label, screen);
+		CHECK(world.Rebuild());
+		CHECK(world.List.Signature() == fresh());
+		world.Data.DestroyInstance(label);
+		CHECK(world.Rebuild());
+		CHECK(world.List.Signature() == fresh());
+		CHECK_FALSE(world.Rebuild());
+
+		// A pointer somebody kept can write at any time, so its rows are read each frame.
+		engine::gui::Background *kept = world.Data.GetMutable<engine::gui::Background>(frame);
+		CHECK_FALSE(world.Rebuild());
+		kept->Transparency = 0.5f;
+		CHECK(world.Rebuild());
+		kept->Transparency = 0.75f;
+		CHECK(world.Rebuild());
+		CHECK(world.List.Signature() == fresh());
+	}
+
 	SECTION("the hovered element is an input to the compile") {
 		World world("gui_compile.hover");
 		const Entity screen = world.Make("ScreenGui");
