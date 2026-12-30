@@ -125,13 +125,13 @@ local Bear: Kinds.Species = {
 	Variants = { { Share = 0.51 }, { Share = 0.49, Size = 0.48 } },
 	Coat = {
 		Roughness = 0.92,
-		Shag = 2.4,
+		Shag = 0.7,
 		Paint = function(p: Vector3, out: Vector3, part: string): Color3
 			local dark = c(0.012, 0.011, 0.012)
 			if part == "Eye" or part == "Nose" then
 				return dark
 			end
-			local cream, shade = c(0.57, 0.465, 0.3), c(0.27, 0.195, 0.105)
+			local cream, shade = c(0.63, 0.55, 0.41), c(0.33, 0.255, 0.155)
 			if part == "Ear" then
 				return cream:Lerp(c(0.16, 0.12, 0.08), soft(0, -0.7, out.Z) * 0.6)
 			elseif part == "Leg" then
@@ -141,7 +141,7 @@ local Bear: Kinds.Species = {
 				return colour:Lerp(c(0.03, 0.026, 0.024), toes * soft(0.05, 0.03, p.Y) * soft(0.4, -0.2, out.Y))
 			end
 			local colour = cream:Lerp(shade, soft(0.05, -0.85, out.Y) * 0.6)
-			colour = colour:Lerp(c(0.64, 0.56, 0.41), soft(0.6, 1, out.Y) * 0.6)
+			colour = colour:Lerp(c(0.67, 0.61, 0.49), soft(0.6, 1, out.Y) * 0.6)
 			-- Thin hair on the muzzle lets the dark skin through, and round the eye.
 			colour = colour:Lerp(shade, soft(-1.22, -1.4, p.Z) * 0.55)
 			local eye = (Vector3.new(math.abs(p.X), p.Y, p.Z) - Vector3.new(0.090, 1.090, -1.225)).Magnitude
