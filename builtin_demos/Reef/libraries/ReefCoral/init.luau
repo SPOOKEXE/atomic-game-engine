@@ -13,7 +13,9 @@ local Kinds = require(script.Kinds)
 local Looks = require(script.Looks)
 local Tender = require(script.Tender)
 local Ground = require(script.Parent.ReefBed.Ground)
+local Grown = require(script.Parent.ReefBed.Grown)
 local Mesh = require(script.Parent.ReefKit.Mesh)
+local Paths = require(script.Parent.ReefBeasts.Paths)
 local Shots = require(script.Parent.ReefShow.Shots)
 
 local Coral = {
@@ -37,7 +39,28 @@ local glances: { Eye } = {}
 local WATCHED = 3
 local passing: { [Vector3]: { Eye } } = {}
 type Free = { From: Vector3, To: Vector3, Reach: number }
-local lanes: { Free } = {}
+-- By the cells that a lane comes near to.
+local lanes: { [Vector3]: { Free } } = {}
+
+local function Clear(from: Vector3, to: Vector3, reach: number)
+	-- The widest coral reaches this much further.
+	local most = v3(1, 1, 1) * (reach + 1.1)
+	local low, high = ((from:Min(to) - most) / WATCHED):Floor(), ((from:Max(to) + most) / WATCHED):Floor()
+	local free: Free = { From = from, To = to, Reach = reach }
+	for x = low.X, high.X do
+		for y = low.Y, high.Y do
+			for z = low.Z, high.Z do
+				local cell = v3(x, y, z)
+				local list = lanes[cell] or {}
+				table.insert(list, free)
+				lanes[cell] = list
+			end
+		end
+	end
+end
+
+-- What swims near corals, and the metres it needs to each side.
+local SWIMMERS = { Turtle = 1.05, Ray = 0.75, Shark1 = 0.6 }
 
 local function Watch()
 	table.clear(eyes)
@@ -62,17 +85,26 @@ local function Watch()
 			end
 		end
 	end
-	local start, seconds = Shots.Named("Turtle")
-	-- The turtle swims where that shot looks.
-	lanes = {}
-	for step = 0, 5 do
-		local from, to = Shots.View(start + seconds * step / 6).Frame, Shots.View(start + seconds * (step + 1) / 6 - 0.01).Frame
-		table.insert(lanes, { From = from.Position + from.LookVector * 5, To = to.Position + to.LookVector * 5, Reach = 0.8 })
+	table.clear(lanes)
+	for _, way in Paths.Ways do
+		local reach = SWIMMERS[way.Name]
+		if reach then
+			local start, seconds = Shots.Named(way.Shot)
+			local last: Vector3? = nil
+			for second = 0, seconds do
+				local frame = Paths.Place(way.Name, start + math.min(second, seconds - 0.01))
+				local here = if frame then frame.Position else last
+				if last and here then
+					Clear(last, here, reach)
+				end
+				last = here
+			end
+		end
 	end
-	start, seconds = Shots.Named("Anemone")
+	local start, seconds = Shots.Named("Anemone")
 	for step = 0, 4 do
 		local frame = Shots.View(start + seconds * step / 4.01).Frame
-		table.insert(lanes, { From = frame.Position, To = frame.Position + frame.LookVector * 1.05, Reach = 0.12 })
+		Clear(frame.Position, frame.Position + frame.LookVector * 1.05, 0.12)
 	end
 end
 
@@ -85,15 +117,17 @@ end
 -- Whether something this wide and tall stands in the way of a camera.
 local function Bars(at: Vector3, up: Vector3, wide: number, tall: number): boolean
 	local low, high = at + up * math.min(wide, tall * 0.5), at + up * math.max(tall - wide * 0.5, tall * 0.5)
-	for _, eye in passing[v3(math.floor(at.X / WATCHED), math.floor(at.Y / WATCHED), math.floor(at.Z / WATCHED))] or {} :: { Eye } do
+	local cell = (at / WATCHED):Floor()
+	for _, eye in passing[cell] or {} :: { Eye } do
 		-- The rock itself comes this near in places, and a crust on it may too.
-		local reach = if tall < 0.13 then 0.78 + wide * 0.4 else 0.92 + wide
+		local reach = if tall < 0.13 then 0.5 + wide * 0.4 else 0.92 + wide
 		if (eye.At - low).Magnitude < reach or (eye.At - high).Magnitude < reach then
 			return true
 		end
 	end
-	for _, free in lanes do
-		local reach = free.Reach + wide
+	for _, free in lanes[cell] or {} :: { Free } do
+		-- Low crusts are no more in the way than the rock that they lie on.
+		local reach = if tall < 0.13 then free.Reach * 0.5 else free.Reach + wide
 		if Along(free, low) < reach or Along(free, high) < reach then
 			return true
 		end
@@ -250,14 +284,20 @@ local function Plant(kind: Kind, frame: CFrame, normal: Vector3, size: number, i
 	-- The dark between small ones is in their points already.
 	local finest = LevelAt(nearest, large, fine)
 	local shade = if finest == 0 then size * kind.Tall > 0.1 elseif finest == 1 then size * kind.Tall > 0.24 else size * kind.Wide > 0.55 and size * kind.Tall > 0.12
+	local ladder = LadderOf(kind, seed)
+	local scale = v3(size, size * (kind.Squash or 1), size)
+	-- What is lower than this lies within the room that fish leave to the rock.
+	if scale.Y * kind.Tall > 0.14 then
+		Grown.Add(frame, ladder[1].Low * scale, ladder[1].High * scale)
+	end
 	Beds.Add(
 		Family(kind),
 		seed,
-		LadderOf(kind, seed),
+		ladder,
 		looks[kind.Skin],
 		{
 			Frame = frame,
-			Scale = v3(size, size * (kind.Squash or 1), size),
+			Scale = scale,
 			Colour = Tint(kind, at, index, colour),
 			Shade = shade,
 			Levels = levels,
@@ -371,6 +411,21 @@ local function Hero()
 	Plant(Kinds.Anemone, frame, up, size, 1, Color3.fromRGB(150, 158, 84))
 end
 
+-- Places close together round the anemone, whose shot is so near that every gap shows.
+local function Beside(): { Place }
+	local places: { Place } = {}
+	local middle = Coral.Anemone.Position
+	for index = 1, 700 do
+		local x, z = middle.X + 2.6 * (Chance(index, 1, 91) - 0.5), middle.Z + 2.6 * (Chance(index, 2, 91) - 0.5)
+		local at = v3(x, Ground.Top(x, z), z)
+		if at.Y > Ground.Sand(x, z) + 0.1 then
+			local normal = Ground.Normal(at)
+			table.insert(places, { At = at, Normal = normal, Open = 1, Up = normal.Y, High = 0 })
+		end
+	end
+	return places
+end
+
 -- Grass and broken coral on the sand, thick at the foot of the rock and none in the lane.
 local function Strew(stage: Stage)
 	for index = 1, 2600 do
@@ -416,6 +471,7 @@ function Coral.Build(stage: Stage)
 	table.clear(ladders)
 	table.clear(cells)
 	Beds.Clear()
+	Grown.Clear()
 	Watch()
 	Hero()
 	stage.Root:SetAttribute("Anemone", Coral.Anemone)
@@ -460,6 +516,7 @@ function Coral.Build(stage: Stage)
 	Settle(between, Kinds.Small, 4, 1, 0.42, 9)
 	Settle(places, Kinds.Small, 5, 1, 0.4, 14)
 	Settle(between, Kinds.Crust, 6, 1, 0.55, 5)
+	Settle(Beside(), Kinds.Crust, 7, 1, 0.5, 5)
 	Strew(stage)
 	local plants, beds = Beds.Show(stage.Root, Shots.Count)
 	print(`Reef: {plants} plants of {beds} kinds on {#places} places`)

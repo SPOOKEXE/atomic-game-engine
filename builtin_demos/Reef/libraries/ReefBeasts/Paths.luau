@@ -29,7 +29,7 @@ Paths.Ways = {
 	-- Down the lane from the arch and past the eye.
 	{
 		Name = "Shark1", Kind = "Reef", Shot = "Shark", Size = 2.1, Speed = 1.7, From = -0.4, Lean = 1.2,
-		Points = { v(-3.2, -9.9, -21.5), v(-3.7, -10.5, -16.5), v(-2.2, -10.9, -11.5), v(-0.5, -11, -7.5), v(-0.2, -10.9, -4), v(1.4, -10.2, 2), v(3, -9, 10) },
+		Points = { v(-3.2, -9.9, -21.5), v(-3.7, -10.5, -16.5), v(-2.2, -10.9, -11.5), v(-0.1, -11, -7.8), v(0.4, -10.9, -4), v(1.9, -10.2, 2), v(3.3, -9, 10) },
 	},
 	-- Behind it, and away again over the sand.
 	{

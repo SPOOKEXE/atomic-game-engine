@@ -1,11 +1,12 @@
 --!native
 --!strict
 --!optimize 2
--- Lays out schools: which fish of it is where, clear of rock and sand. All of it is worked out while the reef is
+-- Lays out schools: which fish of it is where, clear of rock, sand and corals. All of it is worked out while the reef is
 -- made, so nothing is asked of the sea floor later.
 
 local Library = script.Parent.Parent
 local Ground = require(Library.ReefBed.Ground)
+local Grown = require(Library.ReefBed.Grown)
 local Mesh = require(Library.ReefKit.Mesh)
 local Schools = require(script.Parent.Schools)
 local Swim = require(script.Parent.Swim)
@@ -58,26 +59,31 @@ function Lay.Cloud(cloud: Cloud, seed: number, parent: Instance): (Schools.Schoo
 		end
 		place *= half
 		local at = cloud.At + place
-		local clear = Ground.Distance(at)
-		-- Fewer the further they are from cover.
-		local most = cloud.Near[1] + (cloud.Near[2] - cloud.Near[1]) * (0.25 + 0.75 * chance(seed, try, 1))
-		if clear < cloud.Near[1] or clear > most then
-			continue
-		end
 		-- In bunches, with thin water between them.
 		local bunch = math.noise(at.X * 0.55 + seed, at.Y * 0.7, at.Z * 0.55) * 1.6 + 0.55
 		if chance(seed, try, 4) > bunch then
 			continue
 		end
+		local clear = Ground.Distance(at)
+		if clear >= cloud.Near[1] then
+			clear = math.min(clear, Grown.Distance(at))
+		end
+		-- Fewer the further they are from cover.
+		local most = cloud.Near[1] + (cloud.Near[2] - cloud.Near[1]) * (0.25 + 0.75 * chance(seed, try, 1))
+		if clear < cloud.Near[1] or clear > most then
+			continue
+		end
 		reach = math.max(reach, place.Magnitude)
 		local small = chance(seed, try, 2)
+		local size = Between(cloud.Size, small * small)
 		table.insert(fish, {
 			Place = place,
 			Seed = chance(seed, try, 3),
-			Size = Between(cloud.Size, small * small),
+			Size = size,
 			Pace = cloud.Loose or 1,
 			Mode = Swim.Hover,
-			Set = { math.min(cloud.Dart, math.max(clear - 0.1, 0.05)), cloud.Every, cloud.Facing, cloud.Wriggle or 0 },
+			-- A dart to a corner of its room is 1.6 times as long as one along a side.
+			Set = { math.min(cloud.Dart, math.max((clear - size * 0.4) / 1.6, 0.03)), cloud.Every, cloud.Facing, cloud.Wriggle or 0 },
 		})
 	end
 	assert(#fish > 0, `{cloud.Name}: no room for fish`)
@@ -139,11 +145,44 @@ function Lay.On(line: Line, along: number, x: number, y: number): Vector3
 	return line.At.Position + at + right * x + right:Cross(go).Unit * y
 end
 
+-- Metres between two places on a way that are asked for corals.
+local STEP = 0.25
+
 -- Fish that go along a way through a shot of `seconds`. Those that would meet rock on it swim nearer its middle, or
 -- are left out.
 function Lay.Stream(stream: Stream, seconds: number, seed: number, parent: Instance): (Schools.School, Line)
-	local line = Lay.Line(stream.Way)
 	local weave = stream.Weave or 0.15
+	local apart = weave * 1.4 + stream.Size[2] * 0.3
+	-- The line as it lies between the corals, every quarter of a metre: middle, right and up.
+	local from, whole = stream.Begin - stream.Long, stream.Pace * seconds
+	local way = table.clone(stream.Way)
+	local line: Line
+	local middles: { Vector3 }, rights: { Vector3 }, ups: { Vector3 } = {}, {}, {}
+	for try = 1, 30 do
+		line = Lay.Line(way)
+		local push = table.create(4, Vector3.zero)
+		local met = false
+		for step = 0, math.ceil((whole + stream.Long) / STEP) do
+			local along = from + step * STEP
+			local middle = Lay.On(line, along, 0, 0)
+			middles[step + 1] = middle
+			rights[step + 1] = Lay.On(line, along, 1, 0) - middle
+			ups[step + 1] = Lay.On(line, along, 0, 1) - middle
+			if Grown.Distance(middle) < apart + stream.High * 0.5 then
+				push[math.clamp(math.round(along / line.Long * 3) + 1, 1, 4)] += Grown.Away(middle) + Vector3.yAxis * 0.3
+				met = true
+			end
+		end
+		if not met or try == 30 then
+			break
+		end
+		-- The way bends round the corals that it meets, and rather over them.
+		for index, by in push do
+			if by.Magnitude > 0.1 then
+				way[index] += by.Unit * 0.08
+			end
+		end
+	end
 	local clear = (stream.Clear or 0.3) + weave
 	local fish: { Schools.One } = {}
 	local reach = 0
@@ -162,6 +201,15 @@ function Lay.Stream(stream: Stream, seconds: number, seed: number, parent: Insta
 				if at.Y > -0.5 or Ground.Distance(at) < clear then
 					fits = false
 					break
+				end
+			end
+			if fits then
+				local first = (stream.Long - back) // STEP + 1
+				for step = first, first + math.ceil(whole / STEP) do
+					if Grown.Distance(middles[step] + rights[step] * x + ups[step] * y) < apart then
+						fits = false
+						break
+					end
 				end
 			end
 			if fits then
@@ -231,12 +279,15 @@ function Lay.Mill(mill: Mill, seed: number, parent: Instance): Schools.School
 	return Schools.New(mill.Name, mill.Kind, mill.Detail, fish, CFrame.new(mill.At), reach, parent)
 end
 
--- The nearest place to `at`, or nearly, that is `clear` metres from the ground.
+-- The nearest place to `at`, or nearly, that is `clear` metres from the ground and from corals.
 function Lay.Free(at: Vector3, clear: number): Vector3
 	for _ = 1, 40 do
 		local far = Ground.Distance(at)
 		if far >= clear then
-			break
+			if Grown.Distance(at) >= clear then
+				break
+			end
+			far = clear - 0.05
 		end
 		at += (Ground.Normal(at) + Vector3.yAxis * 0.4) * (clear - far)
 	end
