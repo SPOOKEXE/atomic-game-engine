@@ -308,7 +308,8 @@ namespace engine::scene::detail {
 		const auto twice = std::ranges::unique(known);
 		known.erase(twice.begin(), twice.end());
 		for (const ecs::Entity entity : known)
-			Look(store, entity, true);
+			Look(store, entity, Filled);
+		Filled = true;
 	}
 
 	void EditedGround::Look(ecs::Store &store, ecs::Entity entity, bool tells) {
@@ -329,6 +330,23 @@ namespace engine::scene::detail {
 		return patch;
 	}
 
+	// Puts a patch into the list of those that stand, or takes it out, as it is now.
+	void EditedGround::ListStanding(uint32_t patch) {
+		if (StandsAt.size() < Patches.size()) StandsAt.resize(Patches.size(), NONE);
+		const bool stands = !Patches[patch].Standing.empty();
+		uint32_t &at = StandsAt[patch];
+		if (stands == (at != NONE)) return;
+		if (stands) {
+			at = uint32_t(Stands.size());
+			Stands.push_back(patch);
+			return;
+		}
+		StandsAt[Stands.back()] = at;
+		Stands[at] = Stands.back();
+		Stands.pop_back();
+		at = NONE;
+	}
+
 	void EditedGround::Changed(uint32_t patch) {
 		Changes.push_back(patch);
 		if (Changes.size() > MAXIMUM_CHANGES) {
@@ -339,7 +357,6 @@ namespace engine::scene::detail {
 	}
 
 	void EditedGround::Tell(const TerrainRegionKey &place) {
-		if (!Listened) return;
 		Told.push_back(place);
 		if (Told.size() > MAXIMUM_TERRAIN_REGION_CHANGES) {
 			Told.pop_front();
@@ -379,6 +396,7 @@ namespace engine::scene::detail {
 			StandingBricks -= old.Bricks;
 			--StandingRegions;
 			if (Tree.Count(old.Patch, -1)) ++Grades;
+			ListStanding(old.Patch);
 			Regions.erase(held);
 		}
 		uint32_t now = NONE;
@@ -395,6 +413,7 @@ namespace engine::scene::detail {
 			StandingBricks += bricks;
 			++StandingRegions;
 			if (Tree.Count(now, 1)) ++Grades;
+			ListStanding(now);
 			Regions[entity.Id] = {place, region->Key, now, bricks};
 		}
 		if (before != now) Unlisted.push_back(entity.Id);
@@ -527,27 +546,35 @@ namespace engine::scene::detail {
 		using Row = TerrainInterest::Row;
 		if (Listed != nullptr && Unlisted.empty()) return Listed;
 		SortOnce(Unlisted);
-		auto made = std::make_shared<std::vector<Row>>();
-		made->reserve(Regions.size() + Packs.size());
+		std::vector<Row> rows;
+		rows.reserve(Regions.size() + Packs.size());
 		auto next = Unlisted.begin();
 		const auto add = [&](uint64_t entity) {
 			if (const auto region = Regions.find(entity); region != Regions.end())
-				made->push_back({entity, region->second.Patch});
+				rows.push_back({entity, 1, region->second.Patch});
 			else if (Packs.contains(entity))
-				made->push_back({entity, Row::PACKED});
+				rows.push_back({entity, 1, Row::PACKED});
 		};
-		if (Listed != nullptr)
-			for (const Row &row : *Listed) {
-				for (; next != Unlisted.end() && *next < row.Entity; ++next)
-					add(*next);
-				if (next != Unlisted.end() && *next == row.Entity)
-					add(*next++);
-				else
-					made->push_back(row);
-			}
+		for (const Row &row : Singly) {
+			for (; next != Unlisted.end() && *next < row.Entity; ++next)
+				add(*next);
+			if (next != Unlisted.end() && *next == row.Entity)
+				add(*next++);
+			else
+				rows.push_back(row);
+		}
 		for (; next != Unlisted.end(); ++next)
 			add(*next);
 		Unlisted.clear();
+		Singly = std::move(rows);
+		// What was brought together has numbers in a row, which makes one row of a patch.
+		auto made = std::make_shared<std::vector<Row>>();
+		for (const Row &row : Singly)
+			if (!made->empty() && made->back().Patch == row.Patch &&
+				made->back().Entity + made->back().Count == row.Entity)
+				++made->back().Count;
+			else
+				made->push_back(row);
 		Listed = std::move(made);
 		return Listed;
 	}

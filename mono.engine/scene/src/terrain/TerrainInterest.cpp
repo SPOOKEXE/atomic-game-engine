@@ -98,12 +98,13 @@ namespace engine::scene {
 			std::vector<uint8_t> near(numbers, 0);
 			size_t cubes = 0;
 			for (const auto &place : standing.Places)
-				cubes +=
-					edits.Tree.EachNear(place, seen, INTEREST_LETS_GO, [&](uint32_t patch, double nearness) {
+				cubes += edits.Tree.EachNear(
+					place, seen, INTEREST_LETS_GO, [&](uint32_t patch, double nearness, double) {
 						near[patch] |= uint8_t(
 							nearness < 1.0 || (patch < standing.Near.size() && standing.Near[patch] != 0)
 						);
-					});
+					}
+				);
 			standing.Near = std::move(near);
 			standing.Looked = standing.Places;
 			standing.Patches = edits.NextChange();
@@ -162,7 +163,8 @@ namespace engine::scene {
 		};
 		size_t at = 0;
 		for (const Row &row : *Rows) {
-			// The list has all there is in it, so what is looked for is mostly the next one.
+			if (sent(row.Patch)) continue;
+			// The list has all there is in it, so what is looked for is mostly close by.
 			if (at < candidates.size() && candidates[at].Id < row.Entity) {
 				size_t step = 1;
 				while (at + step < candidates.size() && candidates[at + step].Id < row.Entity)
@@ -177,8 +179,9 @@ namespace engine::scene {
 					candidates.begin()
 				);
 			}
+			for (; at < candidates.size() && candidates[at].Id < row.Entity + row.Count; ++at)
+				accepted[at] = 0;
 			if (at == candidates.size()) return;
-			if (candidates[at].Id == row.Entity && !sent(row.Patch)) accepted[at] = 0;
 		}
 	}
 }

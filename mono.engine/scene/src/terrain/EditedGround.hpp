@@ -79,8 +79,13 @@ namespace engine::scene::detail {
 		// @param place Voxels from the world's zero.
 		// @param seen  Voxels from which one voxel is seen: `TerrainEditSeenFrom` of one.
 		double Nearness(uint32_t patch, const std::array<double, 3> &place, double seen) const;
+		// Voxels from a place to a patch, whatever its size.
+		double Away(uint32_t patch, const std::array<double, 3> &place) const {
+			return Distance(Nodes[size_t(Leaves[patch])], place);
+		}
 
-		// Calls `visit(patch, nearness)` for every patch of less than `most`.
+		// Calls `visit(patch, nearness, away)` for every patch of less than `most`, with the
+		// voxels to it.
 		//
 		// @return How many cubes it looked at.
 		template <class Visit>
@@ -100,7 +105,7 @@ namespace engine::scene::detail {
 					if (node.Size != 0) best = std::min(best, away / (seen * node.Size));
 					if (best >= most && away >= most * seen * node.Highest) continue;
 					if (node.Level == 0) {
-						if (best < most) visit(node.Patch, best);
+						if (best < most) visit(node.Patch, best, away);
 						continue;
 					}
 					for (const int32_t child : node.Child)
@@ -238,6 +243,10 @@ namespace engine::scene::detail {
 
 		// Every region and pack for `TerrainInterest`.
 		std::shared_ptr<const std::vector<TerrainInterest::Row>> Rows();
+		// The patches with regions that stand.
+		std::span<const uint32_t> StandingPatches() const {
+			return Stands;
+		}
 
 		// One pack's bytes, kept for the next one who asks for the same.
 		const std::vector<std::byte> *BytesOf(const TerrainPack &pack);
@@ -284,8 +293,14 @@ namespace engine::scene::detail {
 			//@{
 			std::vector<std::array<double, 3>> Viewers;
 			size_t Looked = 0;
-			std::unordered_map<uint32_t, double> Near;
+			// The patches in reach of somebody, and by number the voxels to the nearest of them.
+			std::vector<uint32_t> Near;
+			std::vector<float> Away;
 			uint64_t NextLook = 0;
+			// Where everybody was in the look before, and the next change then: a crowd that
+			// stands is not looked at again.
+			std::vector<std::array<double, 3>> Settled;
+			uint64_t SettledChange = 0;
 			//@}
 			// Packs that may be worth a place on the disk.
 			std::deque<ecs::Entity> Unlaid;
@@ -297,7 +312,6 @@ namespace engine::scene::detail {
 		// Changed regions for scripts: see `TakeTerrainRegionChanges`.
 		std::deque<TerrainRegionKey> Told;
 		uint64_t FirstTold = 1;
-		bool Listened = false;
 
 	  private:
 		struct Matter {
@@ -315,6 +329,7 @@ namespace engine::scene::detail {
 		void LookAtRegion(ecs::Entity entity, const TerrainRegion *region, bool tells);
 		void LookAtPack(ecs::Entity entity, const TerrainPack *pack, bool tells);
 		uint32_t JoinPatch(const TerrainRegionKey &place);
+		void ListStanding(uint32_t patch);
 		// Tells of a patch whose regions changed, and lets it go when it has none.
 		void Changed(uint32_t patch);
 		void Tell(const TerrainRegionKey &place);
@@ -325,11 +340,18 @@ namespace engine::scene::detail {
 		uint64_t World = 0;
 		std::array<uint64_t, 4> Versions{};
 		//@}
+		// Whether it has been through all of its world once.
+		bool Filled = false;
 		std::unordered_map<uint64_t, Region> Regions;
 		// The entities at a place, lowest first. Two at one place are a fault of a file, and the
 		// first counts.
 		std::unordered_map<TerrainRegionKey, std::vector<uint64_t>, RegionKeyHash> Places;
 		std::vector<Patch> Patches;
+		// See `StandingPatches`, and where each is in it, in no order.
+		//@{
+		std::vector<uint32_t> Stands;
+		std::vector<uint32_t> StandsAt;
+		//@}
 		// The regions of each pack.
 		std::unordered_map<uint64_t, std::vector<TerrainPack::Region>> PackRows;
 		std::unordered_map<uint64_t, uint64_t> PackKeys;
@@ -340,7 +362,9 @@ namespace engine::scene::detail {
 		std::vector<TerrainRegionKey> PendingColumns;
 		bool AllColumns = true;
 
+		// What `Rows` gave, and the same with a row for each entity.
 		std::shared_ptr<const std::vector<TerrainInterest::Row>> Listed;
+		std::vector<TerrainInterest::Row> Singly;
 		// Entities that came, went or changed their patch since `Listed` was made.
 		std::vector<uint64_t> Unlisted;
 

@@ -95,7 +95,7 @@ namespace engine::scene {
 	//
 	// @param spill Where packs are laid down, or null to keep them in memory.
 	void PageTerrainEdits(ecs::Store &store, world::CellSpill *spill = nullptr);
-	inline constexpr double TERRAIN_EDITS_NEAR = 96.0;
+	inline constexpr double TERRAIN_EDITS_NEAR = 64.0;
 
 	// Takes every pack that reaches into a box out at once, for whoever reads or changes the
 	// ground where nobody may be. Nearly nothing in a world without packs.
@@ -138,10 +138,12 @@ namespace engine::scene {
 	// Regions changed by brushes and scripts, for the event that tells of them. What
 	// `WriteTerrainRegion` puts in is not among them, nor what only goes in or out of a pack.
 	//
-	// @param next Zero the first time, which gives nothing and has them kept from then on.
-	//             After that as the last call left it.
+	// @param next As `NextTerrainRegionChange` gave it, and after that as the last call left it.
 	// @param out  Each region once, in order of place.
-	void TakeTerrainRegionChanges(ecs::Store &store, uint64_t &next, std::vector<TerrainRegionKey> &out);
+	void
+	TakeTerrainRegionChanges(const ecs::Store &store, uint64_t &next, std::vector<TerrainRegionKey> &out);
+	// The number of the next change, for whoever wants to hear only of those to come.
+	uint64_t NextTerrainRegionChange(const ecs::Store &store);
 	// How many are kept for a reader that does not come.
 	inline constexpr size_t MAXIMUM_TERRAIN_REGION_CHANGES = size_t(1) << 16;
 
@@ -167,9 +169,10 @@ namespace engine::scene {
 			// Its `Player`, or null for one that only looks in through a wormhole.
 			ecs::Entity Player;
 		};
-		// A region or a pack, and the number of its patch.
+		// Regions or packs whose entities follow each other, and the number of their patch.
 		struct Row {
 			uint64_t Entity = 0;
+			uint32_t Count = 0;
 			uint32_t Patch = 0;
 			// Of a pack: sent to nobody.
 			static constexpr uint32_t PACKED = 0xFFFFFFFFu;
