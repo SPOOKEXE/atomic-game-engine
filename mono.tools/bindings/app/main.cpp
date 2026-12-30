@@ -4795,6 +4795,9 @@ declare task: {
 				out << "\tfunction GetNetworkOwner(self): Instance?\n";
 				out << "\tfunction GetLinearVelocity(self): Vector3\n";
 				out << "\tfunction GetAngularVelocity(self): Vector3\n";
+				out << "\t-- What pulls this part, a `GravityController` over it included, and its way up.\n";
+				out << "\tfunction GetGravity(self): Vector3\n";
+				out << "\tfunction GetGravityUp(self): Vector3\n";
 				out << "\tfunction GetAppliedForce(self): Vector3\n";
 				out << "\tfunction GetAppliedTorque(self): Vector3\n";
 				out << "\tfunction SetLinearVelocity(self, velocity: Vector3): ()\n";
@@ -5460,6 +5463,16 @@ declare task: {
 				out << "\tfunction ReadWater(self, corner: Vector3, spacing: number, columns: number, rows: "
 					   "number): buffer\n";
 			}
+			if (name == "TerrainPlanet") {
+				out << "\t-- Metres over its zero height.\n";
+				out << "\tfunction GetAltitudeAt(self, position: Vector3): number\n";
+				out << "\t-- Degrees, and metres over its zero height, or none for on it.\n";
+				out << "\tfunction PointAt(self, latitude: number, longitude: number, altitude: number?): "
+					   "Vector3\n";
+				out << "\t-- Nil while its `Map` is not loaded.\n";
+				out << "\tfunction GetClimateAt(self, position: Vector3): { Temperature: number, Moisture: "
+					   "number, Rock: number }?\n";
+			}
 			if (name == "TerrainRoad") {
 				out << "\t-- The points it runs through. Y is not read.\n";
 				out << "\tfunction SetPoints(self, points: { Vector3 }): ()\n";
@@ -5717,6 +5730,10 @@ declare task: {
 					   "string?\n";
 				out << "\t-- The water over or under a point, waves included, or nil on dry land.\n";
 				out << "\tfunction GetWaterAt(self, position: Vector3): WaterSample?\n";
+				out << "\t-- Away from the nearest `TerrainPlanet`, or +Y in a flat world.\n";
+				out << "\tfunction GetUpAt(self, position: Vector3): Vector3\n";
+				out << "\t-- The world's or the planets' pull. A `GravityController` does not count.\n";
+				out << "\tfunction GetGravityAt(self, position: Vector3): Vector3\n";
 				// The authority's Unix seconds, which a client reads from replication.
 				out << "\tfunction GetServerTimeNow(self): number\n";
 
@@ -9328,6 +9345,9 @@ declare const task: {
 				out << "\tGetNetworkOwner(): Instance | null;\n";
 				out << "\tGetLinearVelocity(): Vector3;\n";
 				out << "\tGetAngularVelocity(): Vector3;\n";
+				out << "\t// What pulls this part, a `GravityController` over it included, and its way up.\n";
+				out << "\tGetGravity(): Vector3;\n";
+				out << "\tGetGravityUp(): Vector3;\n";
 				out << "\tGetAppliedForce(): Vector3;\n";
 				out << "\tGetAppliedTorque(): Vector3;\n";
 				out << "\tSetLinearVelocity(velocity: Vector3): void;\n";
@@ -9865,6 +9885,15 @@ declare const task: {
 				out << "\tReadWater(corner: Vector3, spacing: number, columns: number, rows: number): "
 					   "ArrayBuffer;\n";
 			}
+			if (name == "TerrainPlanet") {
+				out << "\t// Metres over its zero height.\n";
+				out << "\tGetAltitudeAt(position: Vector3): number;\n";
+				out << "\t// Degrees, and metres over its zero height, or none for on it.\n";
+				out << "\tPointAt(latitude: number, longitude: number, altitude?: number): Vector3;\n";
+				out << "\t// Null while its `Map` is not loaded.\n";
+				out << "\tGetClimateAt(position: Vector3): { Temperature: number; Moisture: number; Rock: "
+					   "number } | null;\n";
+			}
 			if (name == "TerrainRoad") {
 				out << "\t// The points it runs through. Y is not read.\n";
 				out << "\tSetPoints(points: Vector3[]): void;\n";
@@ -10170,6 +10199,10 @@ declare const task: {
 					   "RaycastParams): Instance[];\n";
 				out << "\t// Every part a volume touches. `GetPartBoundsInBox` takes a turned box.\n";
 				out << "\tGetWaterAt(position: Vector3): WaterSample | null;\n";
+				out << "\t// Away from the nearest `TerrainPlanet`, or +Y in a flat world.\n";
+				out << "\tGetUpAt(position: Vector3): Vector3;\n";
+				out << "\t// The world's or the planets' pull. A `GravityController` does not count.\n";
+				out << "\tGetGravityAt(position: Vector3): Vector3;\n";
 				out << "\tGetServerTimeNow(): number;\n";
 			}
 

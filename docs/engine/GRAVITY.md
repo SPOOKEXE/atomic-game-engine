@@ -42,7 +42,7 @@ A walk up any wall the character meets:
 
 ```luau
 local RunService = game:GetService("RunService")
-local humanoid = character:WaitForChild("Humanoid")
+local humanoid = assert(character:WaitForChild("Humanoid", 10)) :: Humanoid
 
 RunService.Heartbeat:Connect(function()
 	local root = humanoid.RootPart
