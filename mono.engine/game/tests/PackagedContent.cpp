@@ -12,6 +12,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/game/CollisionContent.hpp>
 #include <engine/game/PackagedContent.hpp>
+#include <engine/game/PlanetContent.hpp>
 #include <engine/game/RootMotion.hpp>
 #include <engine/game/SoundLengths.hpp>
 #include <engine/scene/CollisionShapes.hpp>
@@ -20,12 +21,15 @@
 #include <engine/scene/Sounds.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/RootMotion.hpp>
+#include <engine/scene/planets/PlanetMap.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -87,6 +91,13 @@ namespace {
 		std::vector<std::byte> bytes = Taken(writer);
 		bytes.resize(bytes.size() + frames * 2);
 		return bytes;
+	}
+
+	std::shared_ptr<const scene::PlanetMap> Ball(uint32_t seed) {
+		const scene::PlanetMapAbout about{.Side = scene::PLANET_MAP_SIDE[0], .Seed = seed};
+		return scene::PlanetMap::Make(
+			about, std::vector<scene::PlanetCell>(size_t(6) * about.Side * about.Side)
+		);
 	}
 
 	struct Program {
@@ -231,4 +242,52 @@ TEST_CASE("a published store cannot give a server a shipped name", "[game][packa
 	CHECK(shapes.HullCount() == 0);
 	CHECK(motion.Timelines.empty());
 	CHECK(lengths.Seconds.empty());
+}
+
+TEST_CASE("a planet finds the map it names among shipped and published files", "[game][packaged][planet]") {
+	const Program program;
+	const Name moon("demoassets/orbit/planet/moon.planet");
+	const Name rust("planets/rust.planet");
+	program.Write(moon.Text(), Ball(3)->Write());
+	program.Write("demoassets/orbit/planet/broken.planet", std::vector<std::byte>(64));
+
+	scene::RegisterSceneClasses();
+	ecs::Store world("game.packaged.planets");
+	game::PackagedContentReader reader(program.Root);
+	const ecs::Entity planet = world.Create();
+	world.Set(planet, scene::TerrainPlanet{});
+	CHECK(reader.Update(world) == 0);
+	world.Set(planet, scene::TerrainPlanet{.Map = moon});
+	CHECK(reader.Update(world) == 1);
+	const auto held = scene::PlanetMapOf(world, moon);
+	REQUIRE(held != nullptr);
+	CHECK(held->Signature() == Ball(3)->Signature());
+	world.Set(planet, scene::TerrainPlanet{.Map = Name("demoassets/orbit/planet/broken.planet")});
+	CHECK(reader.Update(world) == 1);
+	CHECK(scene::PlanetMapOf(world, Name("demoassets/orbit/planet/broken.planet")) == nullptr);
+	CHECK(scene::PlanetMapOf(world, moon) == held);
+
+	auto store = assets::ChunkStore::Open(program.Root / "store", true);
+	REQUIRE(store);
+	assets::Manifest manifest;
+	const auto publish = [&](std::string name, const std::vector<std::byte> &bytes) {
+		const assets::ContentHash hash = assets::Hasher::Of(bytes);
+		REQUIRE(store->Write(hash, bytes));
+		manifest.AddAsset(
+			std::move(name),
+			assets::KindOfName(name),
+			{assets::ChunkEntry{.Hash = hash, .Bytes = static_cast<uint32_t>(bytes.size())}}
+		);
+	};
+	publish(std::string(rust.Text()), Ball(5)->Write());
+	publish("planets/broken.planet", std::vector<std::byte>(64));
+	publish("planets/rust.amesh", Tetrahedron());
+	// A shipped name is never the publisher's to fill.
+	publish(std::string(moon.Text()), Ball(7)->Write());
+	scene::PlanetMaps host;
+	CHECK(game::AddPlanetMapsFrom(host, *store, manifest) == 1);
+	scene::MergePlanetMaps(world, host);
+	REQUIRE(scene::PlanetMapOf(world, rust) != nullptr);
+	CHECK(scene::PlanetMapOf(world, rust)->Signature() == Ball(5)->Signature());
+	CHECK(scene::PlanetMapOf(world, moon) == held);
 }

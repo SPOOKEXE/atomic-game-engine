@@ -40,6 +40,7 @@
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -170,6 +171,9 @@ TEST_CASE("every place content can be named is collected", "[client][contentdema
 	baked.Baked = Name("light/hall.atex");
 	store.Set(probes, baked);
 
+	const Entity planet = store.Create();
+	store.Set(planet, engine::scene::TerrainPlanet{.Map = Name("planets/rust.planet")});
+
 	std::vector<Name> wanted;
 	client::CollectWantedContent(store, wanted);
 
@@ -202,6 +206,7 @@ TEST_CASE("every place content can be named is collected", "[client][contentdema
 	CHECK(Holds(wanted, "walk.aanim"));
 	CHECK(Holds(wanted, "lines.atex"));
 	CHECK(Holds(wanted, "light/hall.atex"));
+	CHECK(Holds(wanted, "planets/rust.planet"));
 }
 
 TEST_CASE(

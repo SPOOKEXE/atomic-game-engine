@@ -227,6 +227,17 @@ TEST_CASE("a lake's level is known round its shore, and the maps of a world go b
 	SetPlanetMap(store, core::Name("a.planet"), map);
 	CHECK(PlanetMapOf(store, core::Name("a.planet")) == map);
 	CHECK(PlanetMapOf(store, core::Name("b.planet")) == nullptr);
+	// The same land read again is not held twice, and a host's maps go beside those there are.
+	PlanetMaps host;
+	SetPlanetMap(host, core::Name("a.planet"), PlanetMap::Make(About(), cells));
+	SetPlanetMap(host, core::Name("b.planet"), Smooth());
+	SetPlanetMap(store, core::Name("c.planet"), map);
+	MergePlanetMaps(store, host);
+	CHECK(PlanetMapOf(store, core::Name("a.planet")) == map);
+	CHECK(PlanetMapOf(store, core::Name("b.planet")) == host.Rows.back().Map);
+	CHECK(PlanetMapOf(store, core::Name("c.planet")) == map);
+	SetPlanetMap(store, core::Name("a.planet"), Smooth());
+	CHECK(PlanetMapOf(store, core::Name("a.planet"))->Signature() != map->Signature());
 	SetPlanetMap(store, core::Name("a.planet"), nullptr);
 	CHECK(PlanetMapOf(store, core::Name("a.planet")) == nullptr);
 
