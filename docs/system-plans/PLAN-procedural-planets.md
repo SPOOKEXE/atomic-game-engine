@@ -1,8 +1,11 @@
 # Procedural planets plan
 
-**Status: being built since 2026-12-30, in v0.28.** P2, P3, P6 and P4 are done, but for the Studio panel of P4. P1, P5, P7 to P9 and P11
-are in part. Most of P12 is not begun. The `Planet` demo flies from space to the ground on F, and every slice is looked at on that flight. Branch: new.
+**Status: being built since 2026-12-30, in v0.28.** P1 to P7 are done, but for the Studio panel of P4 and the misses in the next paragraph.
+P8 to P11 are in part. Most of P12 is not begun. The `Planet` demo flies from space to the ground on F, and every slice is looked at on that flight. Branch: new.
 Checked against `7dfc03ad5` on 2026-12-30.
+
+Missed so far, for the rounds of optimisation in P12 `[M]`: a height on a map's mountain costs 1.1 µs (goal 1), the first view of one took
+5.6 and 6.7 s (goal 6), the sea near the eye costs 1.65 ms and 2.12 ms with a coast in the picture (goal 1.5).
 
 [Terrain](terrain-system.md) owns flat ground and the node graph, and the [planet demo](FULL-PLANET-DEMO.md) owns
 the scene that shows this plan. Marks: `[M]` measured here, `[C]` read in the code, `[U]` said by the user, `[W]` from a
@@ -144,10 +147,10 @@ With the 64 rounds of K10, coarse to fine, that is about 20 s for faces of 2048 
 | U1 | Does the lattice of K1 to K3 cover a ball at a fair price? | it decides between one field and six bent faces | the program above | over 20 s of all workers to fill the first view: use faces | **Yes.** 3,874 chunks. First view 18 s of one thread, 64 s if a height costs 1 µs. Background work gets half the pool (`mono.engine/parallel/src/Jobs.cpp:839`), 11 workers here: 1.7 to 5.8 s `[calc]` |
 | U2 | Do plates give land that looks right at 100,000 samples? | it is the point of the bake | P4 with the numbers of the paper, the eight pictures below | the pictures still fail after two rounds of new numbers: draw the uplift by hand rules on fixed plates | settled: the eight pictures pass on seeds 1, 2, 3 and 7, with no hand rules |
 | U3 | What does the finished height cost? | it multiplies U1 | time 1 million places in P5 | over 1 µs: heights go into tiles that chunks share, see Tried | open. Tight: `Isles` costs 0.96 µs today and `Island` 1.3 µs ([terrain](../engine/SMOOTH_TERRAIN.md#islands)) |
-| U4 | Do 3,874 chunks fit? | device memory | count vertices in P1 | over 320 MB: `Detail` falls with the height of the eye | open, 215 MB `[calc]` |
+| U4 | Do 3,874 chunks fit? | device memory | count vertices in P1 | over 320 MB: `Detail` falls with the height of the eye | yes: at most 3,510 chunks and 200 MiB seen `[M]` |
 | U5 | How small does the map pack? | what a joining player downloads | pack the P4 map | over 60 MB: send faces of 512 first and finer squares as one comes near | settled: 45 MB at 2048, 13 MB at 1024 |
 | U6 | Do waves run over a ball without a seam? | K14 takes the phase from x and z | P7: two frames that fade into each other, wave height along the join | a dent of over 5 % of the wave: waves fade out at a join | open |
-| U7 | Can a river basin be worked out alone and meet its neighbours? | K11 solves one square at a time | P8: height on both sides of 1,000 places on divides, and at every place where a large river crosses | any step over 0.1 m: hold the divide at the height it had | open |
+| U7 | Do the baked courses do for rivers, or must basins be worked out finer near the eye? | basins meet at divides and crossings | count cells and levels on the map | too coarse: basins | they do: 112,063 cells of seed 1 carry 1 m³/s or more, and among the 49,605 with 5 or more no water rises and none ends in nowhere `[M]` |
 
 ## Joins
 
@@ -155,8 +158,8 @@ With the 64 rounds of K10, coarse to fine, that is about 20 s for faces of 2048 
 |---|---|---|---|---|---|---|
 | join | bake | ground, plants, sky, water | `PlanetMap` (new), read only | an asset named by its content | at load | no map: a plain ball of noise, and a warning |
 | join | map, seed | fine ground | `GroundAt` (new), a pure function | `scene/terrain` | when a chunk is made | none, it has no state |
-| join | map | river basin | for each large river: place, bed, width and flow where it crosses the basin's edge | the map | when the basin is made | none, both basins read the same map |
-| join | river basin | ground and water | one bed and one surface, as in K11 | the basin | before a chunk in it is shown | the coarser ground stays |
+| join | map | river net | the course, level, width and bed of each river | the map | when the ground is made | no map: no rivers |
+| join | river net | ground and water | one bed and one surface | `PlanetGround` | always, it is a pure function | cannot be late |
 | join | climate | layers, plants, clouds, snow | `ClimateAt` (new) on the CPU, the same map as a cube picture on the GPU | the map | always | temperate |
 | join | gravity | bodies, characters, water, cloth, particles, prediction | `GravityAt` (new) and `UpAt` (new) | `scene` | at the start of a tick, once a body | the world's vector |
 | join | up | K21, shores, plants | `UpAt` | `scene` | as each runs today | +Y |
@@ -242,10 +245,10 @@ any other, a pure function of the seed, the biome and its number in that biome, 
 narrow cones that shed snow, dry gives small leaves and thick stems, wet and warm gives height and wide leaves. Height, trunk, crown
 and spacing go together as they do in real trees, so none is a stick or a lollipop. The built-in species stay the default.
 
-**Rivers.** The map's flow gives the large rivers. The land they drain is cut along divides into basins of up to 100 km across, and
-a large river passes from one basin to the next at a place the map fixes. When one comes within 20 km of the ground, K11 works a
-basin out alone in a flat frame of its own. For that it learns three things: water may come in and go out at given places, the
-height is a function with the basin's data in it, and `GroundRecipe` has a key for the basin. Small water crosses no divide.
+**Rivers.** One net for the whole planet, made from the map's flow when the ground is made. Course, level, width and bed are pure
+functions of the map and the place, and the height of the ground has the valley cut into it. So there are no divides, no crossings and
+nothing to wait for, and server and client cannot differ. Courses wind by slope and flow, valleys widen with flow and soft rock. Near
+the eye K11's ribbons are laid along the same points. The finest brook is as wide apart as the map's cells, 1.5 km at 1,000 km.
 
 Rivals: six bent faces of height tiles are cheaper by the 3 to 10 times above, but bring twelve edges and eight corners into
 the mesher, brushes, colliders and rivers, and a second kind of ground for caves. Turning the world so that up is always +Y near the
@@ -284,18 +287,17 @@ the others work as they do. `ReadHeights` and `ReadWater` go by x and z, so a pl
 | data | lives | who marks change | crosses, bytes a frame | decides or only shown |
 |---|---|---|---|---|
 | map | file, memory (201 MB raw at 2048) | never changes | 0 | decides |
-| moisture, rock and fold for shaders | device, cube picture with half the map's cells along a face, 34 MB with its smaller sizes | load | 0 | shown |
+| temperature, moisture and rock for shaders | device, cube picture with half the map's cells along a face, 34 MB with its smaller sizes | load | 0 | shown |
 | chunks | device | recipe over their area, bricks | at most 4 MiB, as now | shown |
 | colliders | server, and clients near by | same | 0 | decides |
-| basins | memory, at most 16, oldest dropped | never changes | 0 | decides |
+| river net | memory | never changes | 0 | decides |
 | sky tables, cloud steps | device | sun, eye | 0 | shown |
 | bricks | world | brush | what changed | decides |
 
 | stage | thread or queue | may wait for | grain |
 |---|---|---|---|
 | bake | Studio, server or tool, all workers | nothing in play | one step, can be stopped |
-| basin | background workers, `GroundGrowth` | nothing | one basin |
-| chunk | background workers | its basin | one chunk, about 5 ms |
+| chunk | background workers | nothing | one chunk, about 5 ms |
 | up and gravity | the tick | nothing | with the walk over bodies |
 
 A server without a GPU does all that decides.
@@ -306,7 +308,6 @@ A server without a GPU does all that decides.
 |---|---|---|---|
 | `planet.heights` (new), `planet.height-time` (new) | chunk mesher | count, ns a sample | U3, and the blocks rule |
 | `planet.levels-behind` (new) | where a chunk set is shown | levels, ms | descent |
-| `planet.basins` (new) | `GroundGrowth` | made, waited for, ms | rivers never late |
 | time of each bake step | bake | s, MB | bake budget |
 | device passes for sky, clouds, sea | the render graph's own timers | ms | frame |
 
@@ -323,7 +324,7 @@ user. They come from the hidden client at 2560x1440 and are kept with the notes 
 
 | look for | fails when |
 |---|---|
-| seams | a line on an edge or a corner of the baked faces, or where chunks, waves or basins meet |
+| seams | a line on an edge or a corner of the baked faces, or where chunks or waves meet |
 | holes | any sky or black seen through ground or sea |
 | plates | land is round blobs, mountains have no direction, or no chain follows a coast or a join of continents |
 | climate | no ice at a pole that is cold, no dry belt, or a biome that ends in a hard line |
@@ -356,7 +357,7 @@ Each picture gets pass or fail for each line, with what was seen. A fail is mend
 | P5 | Fine ground and blended layers from the map and climate | no two neighbour metres differ in a layer's weight by over 0.05 where slope is level; 10,000 heights equal to the bit to a table kept in the suite, on each platform CI builds; 1 million heights timed | `just test`, suite `engine.scene.planetground` (new) | 1 µs a height | U3 |
 | P6 | Sky: air from ground to space, dusk line, haze, stars and moon by place | the eight pictures pass from space, and from 2 m, 10 km and 243 km; the mean of the picture never steps by over 2 of 255 in a 60 s climb | `just test-pr`, suite `engine.render.planetsky` (new) | 0.6 ms | over 1.5 ms: half size, built up |
 | P7 | Sea and lakes as shells, waves, shores, floating, under water | a boat floats level at the equator and at both poles within 1 degree; lakes stand at their rim; the eight pictures pass from space and from a shore, with no seam in the waves | `just test`, suite `engine.water.roundworld` (new) | 1.5 ms | U6 |
-| P8 | Rivers by basin, large ones handed from basin to basin | every river falls all the way to sea or lake; no step over 0.1 m at a divide or a crossing; a basin is ready before its ground is shown; the eight pictures pass from 10 km over a crossing | `just test`, suite `engine.scene.planetrivers` (new) | 1 s a basin on 6 workers | U7 |
+| P8 | Rivers from the map as one net, cut into the ground | every river falls all the way to sea or lake, on two maps; no step over 0.1 m along a course, at a lake or at a mouth; no pop on the flight; the eight pictures pass from 10 km over a confluence | `just test`, suite `engine.scene.planetrivers` (new) | 0.1 µs a height | U7 |
 | P9 | Cloud shell from the climate, seen from above and below, with shadows | the eight pictures pass from space, with no streak at the limb; clouds stay over their place as the eye goes from 243 km to 2 m; weather moves with the origin | `just test-pr`, suite `engine.render.planetclouds` (new) | 2 ms | over 4 ms: painted shell above 20 km |
 | P10 | Plants, stones and far forest on the ball | density by true area within 3 % at a face's middle and corner; trunk within 1 degree of up; no jump in colour over 10 of 255 where trees end; the eight pictures pass from 73 m at a forest's edge | `just test`, suite `engine.vegetation.roundworld` (new) | 16.7 ms a frame at 2 m | 6 chunks of plants a tick cannot keep up at 50 m a second |
 | P10b | Biomes by name: the table above, `GetBiomeAt` (new), plants chosen from it over a whole planet | shares add up to 1 within 0.001 and differ by under 0.05 over 100 m of level ground at 10,000 places; each biome covers 1 % of the land of seed 1 or more; one picture on foot and one from 300 m in each biome passes | `just test`, suite `engine.scene.planetbiomes` (new) | 1 µs a place | a border shows as a line |
