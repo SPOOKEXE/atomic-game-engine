@@ -16,6 +16,8 @@ namespace engine::scene {
 		};
 		constexpr double RIM = 0.03;
 		constexpr double REPEAT = 65'536.0;
+		// What is read this much smaller repeats as much later.
+		constexpr double WIDER = 8.0;
 
 		// `TerrainHash` and `TerrainNoise` of `terrain-weights.glsl`, in doubles.
 		//@{
@@ -79,12 +81,19 @@ namespace engine::scene {
 	float WoodedAt(float part, const PlanetPlace &foot, const WoodShift &shift) {
 		if (part >= 0.999f) return 1.0f;
 		if (part <= 0.001f) return 0.0f;
-		PlanetPlace place{};
-		for (size_t axis = 0; axis < 3; ++axis)
+		PlanetPlace place{}, wide{};
+		for (size_t axis = 0; axis < 3; ++axis) {
 			place[axis] = foot[axis] + double(shift[axis]);
-		const double tract = ShareUnder(NoiseAt(place, 8192.0) * 0.6 + NoiseAt(place, 2048.0) * 0.4);
-		// More here and less there, and on average what was asked for.
-		const double own = double(part), here = own + (2.0 * tract - 1.0) * std::min(own, 1.0 - own);
+			wide[axis] = place[axis] / WIDER;
+		}
+		const double tract =
+			ShareUnder(NoiseAt(wide, 16384.0 / WIDER) * 0.65 + NoiseAt(place, 2048.0) * 0.35);
+		// Where copses are few there are more here and less there. A land of forests has its open places
+		// together, with a rim of copses. Either is on average what was asked for.
+		const double own = double(part), open = 1.0 - own;
+		const double few = own + (2.0 * tract - 1.0) * std::min(own, open);
+		const double glades = std::clamp(tract / open - 0.5, 0.0, 1.0);
+		const double here = Between(few, glades, std::clamp(own * 2.5 - 0.75, 0.0, 1.0));
 		const double edge = NoiseOver(1.0 - here);
 		const double noise = NoiseAt(place, 64.0) * 0.65 + NoiseAt(place, 32.0) * 0.35;
 		const double in = std::clamp((noise - edge + RIM) / (2.0 * RIM), 0.0, 1.0);

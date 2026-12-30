@@ -9,6 +9,8 @@ namespace engine::vegetation {
 
 		// The part of a biome of copses that lies under them.
 		constexpr float UNDER_COPSES = 0.14f;
+		// And of one of forests. The rest are glades, some kilometres wide.
+		constexpr float UNDER_FORESTS = 0.9f;
 
 		constexpr std::array<BiomeWood, scene::PLANET_BIOMES> WOODS{{
 			{WoodStand::None},
@@ -38,7 +40,7 @@ namespace engine::vegetation {
 			if (WOODS[biome].Stands == WoodStand::Closed) closed += shares[biome];
 			if (WOODS[biome].Stands == WoodStand::Copses) copses += shares[biome];
 		}
-		return std::min(Ramp(0.0f, 0.95f, closed) + UNDER_COPSES * copses, 1.0f);
+		return std::min(UNDER_FORESTS * Ramp(0.0f, 0.95f, closed) + UNDER_COPSES * copses, 1.0f);
 	}
 
 	float PlanetWoods::ClosedIn(const scene::PlanetBiomeShares &shares) {

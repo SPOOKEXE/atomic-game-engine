@@ -809,7 +809,7 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 		// The woods of the dry tropics have light crowns, and what is a tree in tundra stands where
 		// the next wood begins.
 		const bool light = biome == size_t(scene::PlanetBiome::DryTropicalForest);
-		if (wood.Stands == WoodStand::Closed) CHECK(cover > (light ? 0.25 : 0.55));
+		if (wood.Stands == WoodStand::Closed) CHECK(cover > (light ? 0.25 : 0.5));
 		if (wood.Stands == WoodStand::None) CHECK(cover < 0.08);
 		if (wood.Stands == WoodStand::Thin || wood.Stands == WoodStand::Copses) CHECK(cover < 0.4);
 		if (seen.Under < 40.0 || wood.Stands == WoodStand::None) continue;

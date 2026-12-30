@@ -295,7 +295,7 @@ const TerrainWorkCover TERRAIN_NO_WORKS = TerrainWorkCover(uvec2(0u), vec2(0.0))
 #ifdef TERRAIN_WOODS
 // How far a place is a glade in a forest, which has the ground of the grassland beside it.
 float terrainGlade = 0.0;
-const float TERRAIN_GLADE_DAMP = 0.42; // the moisture of such land
+const float TERRAIN_GLADE_DAMP = 0.34; // the moisture of such land
 #endif
 
 // The four layers that cover a place most.

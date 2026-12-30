@@ -25,8 +25,8 @@ namespace engine::scene {
 	// How much of the whole wood stands at a very place: 1 inside, 0 in the open, and less than one
 	// only on some metres of rim. The same bits on every machine.
 	//
-	// Copses are some 60 to 100 m apart. Whole tracts of 2 to 8 km have more or fewer of them, so
-	// that a forest does not end in the same speckle everywhere.
+	// Copses are some 60 to 100 m apart. Whole tracts of 2 to 16 km have more or fewer of them, and
+	// what is mostly wood has its glades in some of those, so that a forest has a shape from space.
 	//
 	// @param part What share of the land there lies under forests and copses, on average.
 	// @param foot Metres from the middle of the body, at its zero height.

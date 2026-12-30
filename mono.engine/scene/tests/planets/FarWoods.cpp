@@ -97,5 +97,5 @@ TEST_CASE("woods stand at the same places on every machine") {
 			hash ^ std::bit_cast<uint32_t>(WoodedAt(float(Part(draw)), foot, shift))
 		);
 	}
-	CHECK(hash == 0x1342ac2176688d9aull);
+	CHECK(hash == 0x23a645fba7a5c72bull);
 }
