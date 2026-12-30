@@ -618,6 +618,18 @@ demoCamera:SetAttribute("OrbitRadius", ORBIT_RADIUS)
 demoCamera:SetAttribute("OrbitPeriod", ORBIT_PERIOD)
 demoCamera:SetAttribute("EyeHeight", EYE_HEIGHT)
 
+-- The night, the stones, the gate and the camera film. The attribute `Stage` set to false leaves the
+-- arena in the afternoon, under the one orbiting camera.
+local stage = script:FindFirstChild("MagicStage")
+if stage ~= nil and script:GetAttribute("Stage") ~= false then
+	local posts = {}
+	for _, lane in lanes do
+		table.insert(posts, lane.muzzleAnchor.Parent)
+	end
+	local dress: (LuaSourceContainer, Vector3, (number, number) -> number, { any }) -> () = require(stage) :: any
+	dress(script, Vector3.new(originX, groundAt(originX, originZ), originZ), groundAt, posts)
+end
+
 local stats = builder:stats()
 print(
 	`magic: {#lanes} lane(s) over a {ARENA_CHUNKS * CHUNK * 2}-stud arena at {originX}, {originZ}; `

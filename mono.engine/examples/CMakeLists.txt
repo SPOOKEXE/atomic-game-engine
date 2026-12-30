@@ -120,12 +120,16 @@ set(shared_libraries
 	Weather/DemoPanel
 	Tornado/StormKit
 	Weather/StormKit
+	Magic/DemoSet
+	Magic/DemoTour
 	Magic/MagicCore
 	Magic/TerrainCore
 	Magic/TerrainRuntime
 	MagicTests/MagicCore
 	MagicTests/TerrainCore
 	MagicTests/TerrainRuntime
+	Materials/DemoSet
+	Materials/DemoTour
 	Mirrors-1-world/DemoSet
 	Mirrors-1-world/DemoTour
 	Mirrors-1-world/MirrorFacets

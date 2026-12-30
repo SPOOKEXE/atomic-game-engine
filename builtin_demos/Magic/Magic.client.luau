@@ -9,6 +9,46 @@ if typeof(orbitCentre) ~= "Vector3" or type(orbitRadius) ~= "number" or
 	return
 end
 
+local tour = script:FindFirstChild("DemoTour")
+if tour ~= nil then
+	-- Every place is told from the middle of the arena.
+	local function near(x: number, y: number, z: number): Vector3
+		return orbitCentre + Vector3.new(x, y, z)
+	end
+	local DemoTour = require(tour) :: any
+	DemoTour.Show(script, {
+		{
+			Name = "Round the arena",
+			Seconds = 18,
+			Eye = { near(88, 40, 20), near(62, 36, 74), near(-8, 40, 92), near(-74, 44, 56) },
+			Aim = { near(0, 4, 0) },
+			FieldOfView = 66,
+		},
+		{
+			Name = "In the line of fire",
+			Seconds = 12,
+			Eye = { near(34, 17, -46), near(50, 20, -30) },
+			Aim = { near(0, 8, 0) },
+			FieldOfView = 72,
+		},
+		{
+			Name = "The overlook gate",
+			Seconds = 12,
+			Eye = { near(96, 13, 84), near(82, 10, 82) },
+			Aim = { near(66, 7, 66) },
+			FieldOfView = 62,
+		},
+		{
+			Name = "From the air",
+			Seconds = 12,
+			Eye = { near(-52, 68, -52), near(-20, 74, -60) },
+			Aim = { near(4, 0, 4) },
+			FieldOfView = 66,
+		},
+	}, { Name = if type(script:GetAttribute("Name")) == "string" then script:GetAttribute("Name") else "Camera", FarPlaneZ = script:GetAttribute("FarPlaneZ") })
+	return
+end
+
 local camera = Instance.new("Camera")
 local name = script:GetAttribute("Name")
 camera.Name = if type(name) == "string" then name else "Camera"

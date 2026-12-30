@@ -171,7 +171,7 @@ namespace {
 					) == engine::core::FlagStatus::Applied
 				);
 			};
-			ask(scene == "Rings.luau" ? "Stage=false" : "");
+			ask(scene == "Rings.luau" || scene == "Magic.luau" ? "Stage=false" : "");
 			const bool built = client::BuildScriptedWorld(
 				World,
 				Systems,

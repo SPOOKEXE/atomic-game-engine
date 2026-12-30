@@ -1850,6 +1850,20 @@ TEST_CASE("the isle houses keep to their seed, their lot and their scale", "[exa
 TEST_CASE("the magic scene draws its authored effects and craters the terrain", "[examples][scene]") {
 	const StagedAssets assets;
 
+	// The bare arena: the stage round it has a sky, stones and emitters of its own.
+	using engine::core::Flags;
+	struct Clean {
+		~Clean() {
+			Flags::Reset();
+		}
+	} clean;
+	Flags::Reset();
+	REQUIRE(engine::examples::DeclareFlags());
+	REQUIRE(
+		Flags::Set("demo.attributes", "Stage=false", engine::core::FlagSource::CommandLine) ==
+		engine::core::FlagStatus::Applied
+	);
+
 	Store store("magic");
 	Scheduler systems;
 
