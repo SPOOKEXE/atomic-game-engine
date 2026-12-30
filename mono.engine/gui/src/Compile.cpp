@@ -3786,10 +3786,15 @@ namespace engine::gui {
 			if (layers.size() > 1) {
 				ENGINE_PROFILE_CAT("gui collector signatures", engine::core::ProfileCategory::Interface);
 				CollectorStamps stamps(store, layers, true);
-				if (onlyCanvases &&
-					std::ranges::equal(layers, Painted, {}, {}, &PaintedCollector::Collector)) {
-					for (const PaintedCollector &record : Painted)
-						stamps.Rest.push_back(record.Rest);
+				// A layout can move collectors about in their tables, so each looks for its own.
+				for (size_t index = 0; onlyCanvases && index < layers.size(); index++) {
+					const auto held = FindNear(Painted, index, [&](const PaintedCollector &record) {
+						return record.Collector == layers[index];
+					});
+					if (held == Painted.end()) break;
+					stamps.Rest.push_back(held->Rest);
+				}
+				if (stamps.Rest.size() == layers.size()) {
 					AddCanvases(stamps);
 					WorkDone.CanvasRebuilds++;
 				} else {
