@@ -194,12 +194,14 @@ function Theme.Number(parent: Instance, name: string, digits: number, step: numb
 	local before: number? = nil
 	local grip = Theme.Grip()
 	local box: TextBox
+	local asked = ""
 	local function Show(text: number?)
-		box.Text = if text == nil then "" else string.format(`%.{digits}f`, text)
+		-- Whole numbers are shown as such, and what is between them is not hidden.
+		box.Text = if text == nil then "" elseif digits == 0 then string.format("%g", math.round(text * 10) / 10) else string.format(`%.{digits}f`, text)
 	end
 	box = Theme.TextBox(gui, { Position = UDim2.fromScale(0.42, 0), Size = UDim2.new(0.58, 0, 1, -2), Font = Theme.MONO, PlaceholderText = "mixed" }, function(text)
 		local typed = tonumber((string.gsub(text, "[^%d%.%-]", "")))
-		if typed ~= nil and typed ~= before and text ~= "" then
+		if typed ~= nil and text ~= asked then
 			local held = math.clamp(typed, least, most)
 			if value == before then
 				value = held
@@ -211,7 +213,7 @@ function Theme.Number(parent: Instance, name: string, digits: number, step: numb
 		Show(value)
 	end)
 	box.Focused:Connect(function()
-		before, grip = value, Theme.Grip()
+		before, grip, asked = value, Theme.Grip(), box.Text
 	end)
 	label.InputBegan:Connect(function(input: InputObject)
 		local from = value
@@ -223,8 +225,10 @@ function Theme.Number(parent: Instance, name: string, digits: number, step: numb
 		Theme.Drag(function(at)
 			now = math.clamp(from + (at.X - start) * step, least, most)
 			Show(now)
-		end, function()
-			if now ~= from then
+		end, function(_, kept)
+			if not kept then
+				Show(value)
+			elseif now ~= from then
 				value = now
 				commit(now)
 			end

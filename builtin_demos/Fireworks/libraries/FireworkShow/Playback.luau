@@ -114,8 +114,23 @@ function Playback.New(kit: Kit): Playback
 		Music()
 		Tell()
 	end
+	-- Fires what is due.
+	local function Due(clock: number)
+		while due <= #line and line[due].Time <= clock do
+			local cue = line[due]
+			due += 1
+			local place = Document.Place(show, cue.Place)
+			if place ~= nil then
+				self.Fire(cue, Document.Foot(place), place.Rack)
+			end
+		end
+	end
 	function self.Load(new: Show)
 		local old = show
+		if self.Playing then
+			-- What the last step has not come to yet is not lost to the edit.
+			Due(self.Clock())
+		end
 		show = new
 		if old.Cues ~= new.Cues then
 			-- Nothing is fired twice, nor late, by an edit while it plays.
@@ -184,14 +199,7 @@ function Playback.New(kit: Kit): Playback
 		local now = workspace:GetServerTimeNow()
 		if self.Playing then
 			local clock = self.Clock()
-			while due <= #line and line[due].Time <= clock do
-				local cue = line[due]
-				due += 1
-				local place = Document.Place(show, cue.Place)
-				if place ~= nil then
-					self.Fire(cue, Document.Foot(place), place.Rack)
-				end
-			end
+			Due(clock)
 			if clock >= show.Seconds then
 				-- What still burns goes on burning over the start of the next round.
 				at, since = 0, now

@@ -134,11 +134,11 @@ local function List(value: any): { any }
 	return if type(value) == "table" then value else {}
 end
 
--- Does what an editor asks. Returns the new show, or nil and why not, and the numbers of what it
--- made. An edit is done whole or not at all.
+-- Does what an editor asks. Returns the new show, or nil, then why not or what else there is to say,
+-- and the numbers of what it made. An edit is done whole or not at all.
 --
 --   Add     Cues = { { Time, Work, Place, Lean?, Near? } }
---   Set     Ids, and any of Time, Work, Place, Lean, Near for all of them
+--   Set     Ids, and any of Time, Work, Place, Lean, Near for all of them, By seconds later
 --   Move    Ids, By seconds, Up places further down the list
 --   Remove  Ids
 --   AddPlace / SetPlace / RemovePlace   Id, Name, X, Z, Turn, Rack
@@ -148,6 +148,8 @@ function Document.Apply(show: Show, stock: Stock, op: Op): (Show?, string?, { nu
 	local made: { number } = {}
 	local kind = op.Op
 	local next = table.clone(show)
+	-- What there is to say though it was done.
+	local note: string? = nil
 	if kind == "Add" then
 		next.Cues = table.clone(show.Cues)
 		local asked = List(op.Cues)
@@ -198,6 +200,11 @@ function Document.Apply(show: Show, stock: Stock, op: Op): (Show?, string?, { nu
 				next.Cues[id] = nil
 			else
 				local wish: Op = op
+				local later = Finite(op.By)
+				if kind == "Set" and later ~= nil then
+					wish = table.clone(op)
+					wish.Time = cue.Time + later
+				end
 				if kind == "Move" then
 					wish = { Time = cue.Time + by, Place = show.Places[(order[cue.Place] :: number) + up].Id }
 				end
@@ -269,15 +276,19 @@ function Document.Apply(show: Show, stock: Stock, op: Op): (Show?, string?, { nu
 		local seconds = Within(op.Seconds, 5, Document.LONGEST, 0.1)
 		if seconds ~= nil then
 			-- No shorter than its last cue, or that would never be fired.
+			local last = 0
 			for _, cue in show.Cues do
-				seconds = math.max(seconds :: number, math.ceil(cue.Time))
+				last = math.max(last, math.ceil(cue.Time))
+			end
+			if last > seconds then
+				note, seconds = `its last cue is fired after {last - 1} seconds`, last
 			end
 			next.Seconds = seconds
 		end
 	else
 		return nil, "no such edit", made
 	end
-	return next, nil, made
+	return next, note, made
 end
 
 -- --- what differs --------------------------------------------------------------

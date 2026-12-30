@@ -33,7 +33,7 @@ Everything goes through the server, so several people can work on one show. Undo
 | Ctrl Z, Ctrl Y | undo, redo |
 | Ctrl S | save |
 | Tab | fly or walk |
-| H | hide the editor and watch |
+| H | hide the editor and watch, H or Escape brings it back |
 | L | lamps of the shells |
 | K | this list |
 
@@ -68,7 +68,7 @@ Everything goes through the server, so several people can work on one show. Undo
 
 ## The shows
 
-`Midnight Parade` is three minutes in seven acts, about 980 shots with every firework of the
+`Midnight Parade` is three minutes in seven acts, about 1,000 shots with every firework of the
 datasheet in it. `Night Field` is half as long and shows one kind after another before its finale.
 `libraries/FireworkShow/Parade.luau` and `Starter.luau` write them down in beats of the music.
 

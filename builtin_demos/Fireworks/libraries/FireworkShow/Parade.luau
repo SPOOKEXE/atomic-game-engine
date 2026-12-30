@@ -72,6 +72,7 @@ end
 -- What runs along the ground keeps step with the plucked notes, and small things crackle above.
 local function Dance(score: Score.Score, from: number)
 	local above = { "FW-215", "FW-212", "FW-108", "FW-213", "FW-215", "FW-218", "FW-108", "FW-212" }
+	local middle = { "FW-207", "FW-110", "FW-206", "FW-103", "FW-210", "FW-211", "FW-110", "FW-113" }
 	score.Pair(from, "FW-602", 5, -6)
 	for bar, work in above do
 		local beat, way = from + (bar - 1) * 4, if bar % 2 == 1 then 1 else -1
@@ -80,8 +81,9 @@ local function Dance(score: Score.Score, from: number)
 			local rack = if place > 0 then math.ceil(place) else math.floor(place)
 			score.Put(beat + step / 2, BRIGHT[(step + bar) % 4 + 1], rack, place * 5)
 		end
-		score.Put(beat + 1, work, -way * 2, -way * 9)
-		score.Put(beat + 3, work, way * 2, way * 9)
+		score.Put(beat + 1, work, -way * 4, -way * 11)
+		score.Put(beat + 2, middle[bar], 0, way * 3)
+		score.Put(beat + 3, work, way * 4, way * 11)
 	end
 	score.Pair(from + 20, "FW-602", 5, -6)
 	local steps = { "FW-401", "FW-403", "FW-402", "FW-404" }
@@ -90,6 +92,7 @@ local function Dance(score: Score.Score, from: number)
 			score.Pair(from + 32 + bar * 4 + step, steps[step + 1], if bar % 2 == 0 then step + 1 else 4 - step, 5)
 		end
 		score.Put(from + 34 + bar * 4, "FW-215", 0)
+		score.Pair(from + 33 + bar * 4, ({ "FW-209", "FW-208", "FW-103" })[bar + 1], 4, 10)
 	end
 	score.Wall(from + 44, "FW-114", 4, 2, 3)
 	score.Run(from + 45, GILT, 1, 0.25, 5, 3)
@@ -174,6 +177,7 @@ local function Finale(score: Score.Score, from: number)
 		score.Wall(beat, if bar % 2 == 0 then "FW-404" else "FW-114", 4, 2, 3)
 		score.Pair(beat, if bar % 2 == 0 then "FW-101" else "FW-209", 4, 11)
 		score.Put(beat + 1, more[bar], 0)
+		score.Pair(beat + 1, ({ "FW-201", "FW-202", "FW-204", "FW-205" })[bar % 4 + 1], 3, 6)
 		score.Pair(beat + 1.5, "FW-215", 2, 11)
 		-- The other half of the bar is held by the far ends of the line.
 		score.Pair(beat + 2, broad[bar % 4 + 1], 5, 12)

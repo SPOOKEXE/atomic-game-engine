@@ -15,6 +15,8 @@ local STEPS = 200
 local SHELF, LISTED = "fireworks/show/", "fireworks/shows"
 -- A store takes values of 64 KiB.
 local LARGEST = 60000
+-- The group of a step that puts another show in the place of this one.
+local OTHER = "another show"
 
 export type Session = {
 	Show: Show,
@@ -27,38 +29,50 @@ export type Session = {
 
 local Session = {}
 
-function Session.New(stock: Document.Stock, look: (id: string) -> any, first: Show, changed: (old: Show, new: Show) -> ()): Session
-	local undo: { Show }, redo: { Show } = {}, {}
+function Session.New(stock: Document.Stock, look: (id: string) -> any, first: Show, changed: (old: Show, new: Show, other: boolean) -> ()): Session
+	-- A step knows which show it is one of, as opening another one can be taken back too.
+	type Step = { Show: Show, Line: number }
+	local undo: { Step }, redo: { Step } = {}, {}
+	local line, lines = 1, 1
+	-- Under which name each of these was saved or opened. Another show of that name is not written over.
+	local kept: { [number]: string } = {}
 	local names: { string } = {}
 	-- Text that arrives in pieces.
 	local pieces: { string } = {}
 	local self = {} :: Session
 	self.Show = first
 
-	local function Become(show: Show)
-		local old = self.Show
-		self.Show = show
-		changed(old, show)
+	local function Become(show: Show, where: number)
+		local old, other = self.Show, line ~= where
+		self.Show, line = show, where
+		changed(old, show, other)
 	end
 	-- A large edit comes in several messages with one name for all of them, and is one step.
 	local grouped: any = nil
 	local function Step(show: Show, group: any)
 		if group == nil or group ~= grouped then
-			table.insert(undo, self.Show)
+			table.insert(undo, { Show = self.Show, Line = line })
 			if #undo > STEPS then
 				table.remove(undo, 1)
 			end
 		end
 		grouped = group
 		table.clear(redo)
-		Become(show)
+		Become(show, if group == OTHER then lines else line)
+	end
+	-- Puts another show in the place of this one. `name` is what it is saved as, if it is.
+	local function Open(show: Show, name: string?)
+		lines += 1
+		if name ~= nil then
+			kept[lines] = name
+		end
+		Step(show, OTHER)
+		grouped = nil
 	end
 
-	-- Under which name the show was saved or opened last. Another one of that name is not written over.
-	local kept: string? = nil
 	local function Save(): (boolean, string?)
 		local show = self.Show
-		if show.Name ~= kept and table.find(names, show.Name) ~= nil then
+		if show.Name ~= kept[line] and table.find(names, show.Name) ~= nil then
 			local count = 2
 			while table.find(names, `{string.sub(show.Name, 1, 36)} {count}`) ~= nil do
 				count += 1
@@ -78,37 +92,35 @@ function Session.New(stock: Document.Stock, look: (id: string) -> any, first: Sh
 			table.sort(names)
 			DataStoreService:SetAsync(LISTED, table.concat(names, "\n"))
 		end
-		kept = show.Name
+		kept[line] = show.Name
 		if show ~= self.Show then
 			Step(show, nil)
 			return true, `that name was taken: saved as {show.Name}`
 		end
-		return true, `saved {show.Name}`
+		return true, `saved {show.Name} on this server`
 	end
 
 	function self.Do(op: Op): (boolean, string?, { number })
 		local kind = op.Op
 		if kind == "Undo" or kind == "Redo" then
 			local from, to = if kind == "Undo" then undo else redo, if kind == "Undo" then redo else undo
-			local show = table.remove(from)
-			if show == nil then
+			local step = table.remove(from)
+			if step == nil then
 				return false, if kind == "Undo" then "nothing to undo" else "nothing to redo", {}
 			end
-			table.insert(to, self.Show)
+			table.insert(to, { Show = self.Show, Line = line })
 			grouped = nil
-			Become(show)
+			Become(step.Show, step.Line)
 			return true, nil, {}
 		elseif kind == "New" then
-			kept = nil
-			Step(Starter.Empty(stock), nil)
+			Open(Starter.Empty(stock))
 			return true, "a new show", {}
 		elseif kind == "Demo" then
 			local entry = Shows.Get(op.Name)
 			if entry == nil then
 				return false, `there is no show {op.Name}`, {}
 			end
-			kept = nil
-			Step(entry.Make(stock, look), nil)
+			Open(entry.Make(stock, look))
 			return true, `opened {entry.Name}`, {}
 		elseif kind == "Save" then
 			local ok, why = Save()
@@ -122,8 +134,7 @@ function Session.New(stock: Document.Stock, look: (id: string) -> any, first: Sh
 			if show == nil then
 				return false, why, {}
 			end
-			kept = show.Name
-			Step(show, nil)
+			Open(show, show.Name)
 			return true, `opened {show.Name}`, {}
 		elseif kind == "Text" then
 			-- The text of a whole show, `Part` of `Of`.
@@ -146,8 +157,7 @@ function Session.New(stock: Document.Stock, look: (id: string) -> any, first: Sh
 			if show == nil then
 				return false, why, {}
 			end
-			kept = nil
-			Step(show, nil)
+			Open(show)
 			return true, `read {show.Name}`, {}
 		end
 		local show, why, made = Document.Apply(self.Show, stock, op)
@@ -155,7 +165,7 @@ function Session.New(stock: Document.Stock, look: (id: string) -> any, first: Sh
 			return false, why, made
 		end
 		Step(show, op.Group)
-		return true, nil, made
+		return true, why, made
 	end
 
 	function self.Names()
@@ -177,7 +187,7 @@ function Session.New(stock: Document.Stock, look: (id: string) -> any, first: Sh
 					table.insert(names, name)
 				end
 			end
-			changed(self.Show, self.Show)
+			changed(self.Show, self.Show, false)
 		end
 	end)
 	return self

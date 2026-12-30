@@ -81,7 +81,7 @@ end
 
 -- How many radians a pixel of the canvas is, near the middle.
 local function Pixel(): number
-	return 2 * math.tan(math.rad(camera.FieldOfView / 2)) / math.max(Theme.Over().AbsoluteSize.Y, 1)
+	return 2 * math.tan(math.rad((workspace.CurrentCamera :: Camera).FieldOfView / 2)) / math.max(Theme.Over().AbsoluteSize.Y, 1)
 end
 Stage.Pixel = Pixel
 local function OnScreen(at: Vector3): Vector2?
@@ -98,7 +98,8 @@ end
 local function Way(at: Vector2): Vector3
 	local size = Theme.Over().AbsoluteSize
 	local pixel = Pixel()
-	return camera.CFrame:VectorToWorldSpace(Vector3.new((at.X - size.X / 2) * pixel, (size.Y / 2 - at.Y) * pixel, -1).Unit)
+	-- On foot the walker's, here as well.
+	return (workspace.CurrentCamera :: Camera).CFrame:VectorToWorldSpace(Vector3.new((at.X - size.X / 2) * pixel, (size.Y / 2 - at.Y) * pixel, -1).Unit)
 end
 -- Where the pointer meets the grass.
 local function Ground(at: Vector2): Vector3?
@@ -106,8 +107,9 @@ local function Ground(at: Vector2): Vector3?
 	if way.Y > -0.004 then
 		return nil
 	end
-	local far = -camera.CFrame.Position.Y / way.Y
-	local place = camera.CFrame.Position + way * far
+	local from = (workspace.CurrentCamera :: Camera).CFrame.Position
+	local far = -from.Y / way.Y
+	local place = from + way * far
 	local most = Desk.Document.WIDEST
 	return if math.abs(place.X) <= most and math.abs(place.Z) <= most then Vector3.new(place.X, 0, place.Z) else nil
 end
@@ -124,7 +126,7 @@ local function RackAt(at: Vector2, reach: number): Place?
 		local foot = Foot(place)
 		local low, high = OnScreen(foot.Position), OnScreen(foot.Position + Vector3.new(0, kind.Size.Y, 0))
 		if low ~= nil and high ~= nil then
-			local wide = math.max(kind.Size.X / 2 / ((foot.Position - camera.CFrame.Position).Magnitude * Pixel()), 4)
+			local wide = math.max(kind.Size.X / 2 / ((foot.Position - (workspace.CurrentCamera :: Camera).CFrame.Position).Magnitude * Pixel()), 4)
 			local x = math.max(math.abs(at.X - low.X) - wide, 0)
 			local y = math.max(high.Y - 24 - at.Y, at.Y - low.Y, 0)
 			local away = math.sqrt(x * x + y * y)
@@ -213,6 +215,10 @@ local function Signs()
 	PlaceSigns()
 end
 
+local planned = true
+local function replan()
+	planned = true
+end
 -- Whether the names are shown, which are in the way of who only watches.
 function Stage.Named(on: boolean)
 	if named ~= on then
@@ -220,6 +226,7 @@ function Stage.Named(on: boolean)
 		if layer ~= nil then
 			(layer :: ScreenGui).Enabled = on
 		end
+		replan()
 		Signs()
 	end
 end
@@ -256,7 +263,6 @@ function Stage.PutDown()
 	end
 end
 
-local planned = true
 Desk.On({ "Show", "Select", "Point", "Pick", "Mode" }, function()
 	Signs()
 	planned = true
@@ -275,8 +281,8 @@ local function Plan(from: CFrame, pixel: number)
 	planned, lookedFrom = false, from
 	local shots: { Ghosts.Planned } = table.clone(extra)
 	local cues = Desk.Cues()
-	-- A crowd of them would hide the sky.
-	for index = 1, math.min(#cues, 24) do
+	-- A crowd of them would hide the sky, and who only watches wants none.
+	for index = 1, if named then math.min(#cues, 24) else 0 do
 		local cue = cues[index]
 		local mouth = Ghosts.Mouth(cue)
 		if mouth ~= nil then
@@ -285,7 +291,7 @@ local function Plan(from: CFrame, pixel: number)
 	end
 	local feet: { { At: CFrame, Size: Vector3, Tint: Color3 } } = {}
 	for _, place in Desk.Show.Places do
-		if place.Id == Desk.Rack or place.Id == Desk.Aimed then
+		if named and (place.Id == Desk.Rack or place.Id == Desk.Aimed) then
 			table.insert(feet, {
 				At = Foot(place),
 				Size = (Desk.Racks.Get(place.Rack) :: any).Size,

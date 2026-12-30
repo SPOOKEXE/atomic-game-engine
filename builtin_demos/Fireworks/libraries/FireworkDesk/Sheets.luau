@@ -129,6 +129,9 @@ function Sheets.Cues(parent: Instance): Frame
 			-- All from the one pressed before to this one, as they are sorted now.
 			local ids: { number } = {}
 			local inside = false
+			if Desk.Show.Cues[from.Cue.Id] == nil then
+				from = row
+			end
 			for _, other: Listed in list.All() do
 				local ends = other.Cue.Id == row.Cue.Id or other.Cue.Id == from.Cue.Id
 				if ends or inside then
@@ -244,6 +247,9 @@ function Sheets.Datasheet(parent: Instance): Frame
 	end, function(piece: Piece, twice)
 		if piece.Entry ~= nil then
 			Desk.Pick(piece.Id)
+			if not twice and next(Desk.Selected) ~= nil then
+				Desk.Select({})
+			end
 			if twice then
 				local ids: { number } = {}
 				for id, cue in Desk.Show.Cues do

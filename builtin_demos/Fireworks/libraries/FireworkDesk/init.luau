@@ -88,6 +88,7 @@ local dock: Frame
 local left: Frame
 local right: Frame
 local help: Frame
+local said: TextLabel
 local lay: () -> ()
 
 local function Tab(name: string)
@@ -114,19 +115,32 @@ local function SetMode(mode: "Fly" | "Walk")
 	Desk.Tell("Mode")
 	Desk.Tell("Lay")
 end
+local hint: TextLabel? = nil
 local function Hide(on: boolean)
 	hidden = on
 	Desk.Tell("Lay")
+	if hint ~= nil then
+		(hint :: TextLabel):Destroy()
+		hint = nil
+	end
 	if on then
 		help.Visible = false
+		local label = Theme.Label(Theme.Over(), "H or Escape brings the editor back", { Position = UDim2.fromOffset(12, 8), Size = UDim2.fromOffset(320, 18), TextStrokeTransparency = 0.3, TextStrokeColor3 = Theme.BLACK })
+		hint = label
+		task.delay(3, function()
+			if hint == label then
+				hint = nil
+				label:Destroy()
+			end
+		end)
 	end
 end
 
 local function Files(button: Theme.Button)
 	local items: { Theme.Item } = {
 		Theme.Item("New show", nil, function() Desk.Ask({ Op = "New" }) end),
-		Theme.Item("Save", "Ctrl S", function() Desk.Ask({ Op = "Save" }) end),
-		Theme.Item("As text, copy or paste", nil, Sheets.ShowText),
+		Theme.Item("Save on this server", "Ctrl S", function() Desk.Ask({ Op = "Save" }) end),
+		Theme.Item("As text, to keep in a file", nil, Sheets.ShowText),
 	}
 	for _, entry in Desk.Shows.List do
 		table.insert(items, Theme.Item(`Open {entry.Name}`, "demo", function() Desk.Ask({ Op = "Demo", Name = entry.Id }) end))
@@ -171,7 +185,8 @@ local function BuildTop()
 			Desk.Ask({ Op = "Head", Name = text })
 		end
 	end)
-	local said = Theme.Label(top, "", { Name = "Said", Position = UDim2.fromOffset(x + 162, 0), Size = UDim2.new(0.5, -(x + 162) - 130, 1, 0), TextColor3 = Theme.MUTED })
+	-- What was done or why not, over the picture, where there is room for a sentence.
+	said = Theme.Label(main, "", { Name = "Said", Size = UDim2.new(1, -Library.WIDE - Inspector.WIDE - 24, 0, 18), TextStrokeTransparency = 0.3, TextStrokeColor3 = Theme.BLACK })
 
 	local transport = Theme.Make("Frame", top, { Name = "Transport", BackgroundTransparency = 1, Position = UDim2.new(0.5, -120, 0, 0), Size = UDim2.new(0, 300, 1, 0) })
 	x = 0
@@ -205,7 +220,7 @@ local function BuildTop()
 			name.Text = Desk.Show.Name
 		end
 		said.Text = Desk.Said
-		said.TextColor3 = if Desk.SaidWell then Theme.MUTED else Theme.ACCENT
+		said.TextColor3 = if Desk.SaidWell then Theme.MUTED else Theme.TEXT
 	end
 	Desk.On({ "Show", "Said" }, Fill)
 	local function Modes()
@@ -339,6 +354,7 @@ function lay()
 	left.Visible, right.Visible = not foot, not foot
 	left.Position, left.Size = UDim2.fromOffset(0, TOP), UDim2.fromOffset(Library.WIDE, side)
 	right.Position, right.Size = UDim2.new(1, -Inspector.WIDE, 0, TOP), UDim2.fromOffset(Inspector.WIDE, side)
+	said.Position = UDim2.fromOffset(if foot then 12 else Library.WIDE + 12, TOP + 6)
 	dock.Position, dock.Size = UDim2.fromOffset(0, size.Y - tall), UDim2.new(1, 0, 0, tall)
 	if hidden then
 		Stage.Free(0, 0, size.X, size.Y)
@@ -392,16 +408,32 @@ local WITH: { [Enum_KeyCode]: () -> () } = {
 }
 
 local function Keyboard()
+	-- While a field is typed in no key counts as held, so this one is followed here.
+	local held = false
+	UserInputService.InputEnded:Connect(function(input: InputObject)
+		held = held and input.KeyCode ~= Enum.KeyCode.LeftControl and input.KeyCode ~= Enum.KeyCode.RightControl
+	end)
 	UserInputService.InputBegan:Connect(function(input: InputObject)
+		held = held or input.KeyCode == Enum.KeyCode.LeftControl or input.KeyCode == Enum.KeyCode.RightControl
 		if input.KeyCode == Enum.KeyCode.Escape then
 			Sheets.Close()
 			help.Visible = false
-			return
-		end
-		if input.UserInputType ~= Enum.UserInputType.Keyboard or UserInputService:GetFocusedTextBox() ~= nil or Sheets.IsOpen() then
+			if hidden then
+				Hide(false)
+			end
 			return
 		end
 		local control = UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl)
+		local typing = UserInputService:GetFocusedTextBox()
+		if held and typing ~= nil and input.KeyCode == Enum.KeyCode.S and not Sheets.IsOpen() then
+			-- What is being typed, such as the name of the show, is part of what is saved.
+			(typing :: TextBox):ReleaseFocus()
+			task.delay(0.05, WITH[Enum.KeyCode.S])
+			return
+		end
+		if input.UserInputType ~= Enum.UserInputType.Keyboard or typing ~= nil or Sheets.IsOpen() then
+			return
+		end
 		local act = if control then WITH[input.KeyCode] else ASKS[input.KeyCode] or (if Desk.Mode == "Fly" then FLYING[input.KeyCode] else nil)
 		if act ~= nil then
 			act()
@@ -424,6 +456,10 @@ local function BuildClock(): () -> ()
 	end)
 	return function()
 		layer.Enabled = main.Enabled
+		if Desk.Said ~= "" and os.clock() - Desk.SaidAt > 6 then
+			Desk.Said = ""
+			Desk.Tell("Said")
+		end
 		local now, playing = Desk.Time(), Desk.Playing()
 		-- Every change has the engine lay the editor out again, so a running clock shows tenths.
 		local text = if playing then Theme.Tenths(now) else Theme.Clock(now)

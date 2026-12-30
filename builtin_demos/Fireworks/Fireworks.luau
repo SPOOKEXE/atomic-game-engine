@@ -165,12 +165,13 @@ local function Around(): { [string]: any }
 	return { CanUndo = session.CanUndo(), CanRedo = session.CanRedo(), Names = session.Names() }
 end
 local first = First()
-session = Session.New(stock, Catalogue.Get, first, function(old, new)
+session = Session.New(stock, Catalogue.Get, first, function(old, new, other)
 	playback.Load(new)
 	if old.Places ~= new.Places then
 		Stand(new.Places)
 	end
-	for _, change in Document.Changes(old, new) do
+	-- Another show is sent whole, so that nobody keeps a cue of the last one selected.
+	for _, change in Document.Changes(if other then nil else old, new) do
 		remote:FireAllClients("Change", change)
 	end
 	remote:FireAllClients("Around", Around())

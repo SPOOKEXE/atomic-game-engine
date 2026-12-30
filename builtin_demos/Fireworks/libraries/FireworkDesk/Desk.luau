@@ -100,6 +100,11 @@ remote.OnClientEvent:Connect(function(kind: any, what: any)
 	if kind == "Change" then
 		local old = Desk.Show
 		Desk.Show = Document.Merge(old, what)
+		if what.Fresh then
+			-- The numbers of its cues mean others than those of the last show.
+			Desk.Selected, Desk.Rack = {}, nil
+			Desk.Tell("Select")
+		end
 		Desk.Ready = true
 		-- What is gone is not selected any more.
 		for id in Desk.Selected do
@@ -273,6 +278,27 @@ function Desk.Current(): string
 	return if #cues > 0 then cues[1].Work else Desk.Work
 end
 
+-- Makes another firework of what is selected, which bursts when the one before it did.
+function Desk.Swap(work: string)
+	local group = `Swap {os.clock()}`
+	local lift = (Catalogue.Get(work) :: Entry).Lift
+	local PIECE = 200
+	local byWork: { [string]: { number } } = {}
+	for id in Desk.Selected do
+		local cue = Desk.Show.Cues[id]
+		if cue ~= nil then
+			local ids = byWork[cue.Work] or {}
+			byWork[cue.Work] = ids
+			table.insert(ids, id)
+		end
+	end
+	for old, ids in byWork do
+		for from = 1, #ids, PIECE do
+			Desk.Ask({ Op = "Set", Group = group, Work = work, By = (Catalogue.Get(old) :: Entry).Lift - lift, Ids = table.move(ids, from, math.min(from + PIECE - 1, #ids), 1, {}) })
+		end
+	end
+end
+
 -- Selects these cues and nothing else, or on top of what is.
 function Desk.Select(ids: { number }, more: boolean?)
 	local selected = if more then table.clone(Desk.Selected) else {}
@@ -394,6 +420,10 @@ end
 -- As many cues as one likes, in pieces that fit into a message.
 function Desk.AddAll(rows: { any })
 	local PIECE = 40
+	if Document.Count(Desk.Show) + #rows > Document.MOST_CUES then
+		Desk.Say(`a show holds {Document.MOST_CUES} cues, and {#rows} more are too many`, false)
+		return
+	end
 	local made: { number } = {}
 	local group = `{#rows} {os.clock()}`
 	for from = 1, #rows, PIECE do
@@ -435,7 +465,10 @@ function Desk.Nudge(by: number, up: number)
 	local cues = Desk.Cues()
 	if #cues > 0 then
 		local held = math.clamp(by, -cues[1].Time, math.max(Desk.Show.Seconds - cues[#cues].Time, 0))
-		Desk.Change({ Op = "Move", By = held, Up = Desk.Reach(up) })
+		local along = Desk.Reach(up)
+		if held ~= 0 or along ~= 0 then
+			Desk.Change({ Op = "Move", By = held, Up = along })
+		end
 	end
 end
 function Desk.Fire(place: number, work: string, lean: number, near: number)

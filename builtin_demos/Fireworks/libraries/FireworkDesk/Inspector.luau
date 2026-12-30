@@ -131,7 +131,7 @@ function Inspector.Build(parent: Frame)
 		local items: { Theme.Item } = {}
 		for _, entry in Desk.Catalogue.Entries do
 			table.insert(items, Theme.Item(entry.Name, entry.Id, function()
-				Desk.Change({ Op = "Set", Work = entry.Id })
+				Desk.Swap(entry.Id)
 			end))
 		end
 		return items

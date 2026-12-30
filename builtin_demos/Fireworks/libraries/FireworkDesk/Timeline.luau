@@ -45,6 +45,8 @@ local reaching = false
 local seek = false
 -- What a marquee selects is where the pointer is, so nothing moves for it.
 local mine = false
+-- Whether the playhead was put somewhere and is to be brought into view, and where it was drawn.
+local jumped, headAt = true, 0
 local drawn = false
 
 local function X(time: number): number
@@ -407,15 +409,19 @@ function Timeline.Step()
 end
 
 -- Where the playhead stands on the canvas, and whether it can be seen. It turns the page when the
--- show plays past the right end.
+-- show plays past the right end, but not when somebody has scrolled away from it.
 function Timeline.Head(time: number, follow: boolean): (number, number, number, boolean)
 	local x = X(time)
-	if follow and not Theme.IsDragging() and (x > Wide() - 8 or x < 0) then
-		left = math.max(time - 0.5, 0)
+	local out = x > Wide() - 8 or x < 0
+	local passed = follow and x > Wide() - 8 and headAt <= Wide() - 8 and headAt >= 0
+	if Wide() >= 20 and out and not Theme.IsDragging() and (passed or jumped) then
+		left = math.max(if follow then time - 0.5 else time - Wide() / scale * 0.3, 0)
 		Hold()
 		Timeline.Again()
 		x = X(time)
 	end
+	headAt = x
+	jumped = jumped and (Wide() < 20 or Theme.IsDragging())
 	local at = ruler.AbsolutePosition
 	return at.X + x, at.Y, RULER + WAVE + area.AbsoluteSize.Y, root.Visible and x >= 0 and x <= Wide()
 end
@@ -536,6 +542,11 @@ local function DragCue(cue: Cue, start: Vector2)
 		else
 			ghosted, shift, lift = false, 0, 0
 			Timeline.Again()
+			if not begun and kept then
+				-- Only pressed, and not dragged with all the others.
+				mine = true
+				Desk.Select({ cue.Id })
+			end
 		end
 	end)
 end
@@ -760,6 +771,9 @@ function Timeline.Build(parent: Instance): Frame
 		seek = seek or not mine
 		mine = false
 		Timeline.Again()
+	end)
+	Desk.On({ "Clock" }, function()
+		jumped = true
 	end)
 	local aimed: number? = nil
 	Desk.On({ "Point" }, function()
