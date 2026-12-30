@@ -201,6 +201,66 @@ TEST_CASE("a stalled producer keeps its last frame and a silent one adds nothing
 	CHECK(views.Views()[2].Instances == 0);
 }
 
+TEST_CASE("rows at rest stay where they are while the camera moves", "[client][compositor]") {
+	// What the renderer keeps of a list is kept by where the list is. A world that stood still
+	// was copied into another slot for every frame, so all of it was read again whenever the
+	// camera moved.
+	constexpr uint64_t RESTING = 41, MOVED = 42;
+	Compositor views;
+	const WorldId world{1};
+	views.Track(world, Name("resting"), 16);
+	const std::vector<DrawInstance> list = ListOf(8, 0.0f);
+	const std::vector<CFrame> joints{At(3.0f)};
+	REQUIRE(views.Publish(world, At(0.0f), LENS, list, 1, 0.0f, joints, RESTING));
+	views.Compose(0);
+	const DrawInstance *const rows = views.Instances().data();
+	const uint64_t revision = views.InstanceRevision();
+	REQUIRE(revision != 0);
+
+	for (int step = 1; step < 5; ++step) {
+		Camera lens = LENS;
+		lens.FieldOfViewRadians = 1.0f + 0.1f * float(step);
+		if (step % 2 == 0) {
+			REQUIRE(views.Publish(world, At(float(step)), lens, list, 1 + step, 0.5f, joints, RESTING));
+		} else {
+			REQUIRE(views.HeldRows(world, RESTING, 8, 1).data() == rows);
+			REQUIRE(views.RepeatRows(world, At(float(step)), lens, 1 + step, 0.5f));
+		}
+		views.Compose(0);
+		CHECK(views.Instances().data() == rows);
+		CHECK(views.Instances().size() == 8);
+		CHECK(views.JointFrames().size() == 1);
+		CHECK(views.InstanceRevision() == revision);
+		CHECK(views.CameraFrame().Position.X == float(step));
+		CHECK(views.Camera().FieldOfViewRadians == lens.FieldOfViewRadians);
+		CHECK(views.Views()[0].Fresh);
+		CHECK(views.Views()[0].Header.SourceTick == uint64_t(1 + step));
+		// Nothing came since: the last eye is kept, and the producer counts as late.
+		views.Compose(0);
+		CHECK(views.CameraFrame().Position.X == float(step));
+		CHECK(views.Views()[0].Stale == 1);
+	}
+
+	// Others are never taken for them.
+	CHECK(views.HeldRows(world, MOVED, 8, 1).empty());
+	CHECK(views.HeldRows(world, RESTING, 7, 1).empty());
+	CHECK(views.HeldRows(world, RESTING, 8, 0).empty());
+	const std::vector<DrawInstance> moved = ListOf(8, 100.0f);
+	REQUIRE(views.Publish(world, At(9.0f), LENS, moved, 9, 0.0f, joints, MOVED));
+	views.Compose(0);
+	CHECK(views.Instances()[0].Frame.Position.X == 100.0f);
+	CHECK(views.InstanceRevision() != revision);
+	CHECK(views.CameraFrame().Position.X == 9.0f);
+
+	// A list without a revision promises nothing, so it is copied even if it is the same.
+	REQUIRE(views.Publish(world, At(0.0f), LENS, list, 10, 0.0f, joints, 0));
+	CHECK(views.HeldRows(world, 0, 8, 1).empty());
+	views.Compose(0);
+	CHECK(views.Instances()[0].Frame.Position.X == 0.0f);
+	CHECK(views.InstanceRevision() == 0);
+	CHECK_FALSE(views.RepeatRows(WorldId{7}, At(0.0f), LENS, 1, 0.0f));
+}
+
 TEST_CASE("an empty draw list is a legal frame", "[client]") {
 	// A world with nothing visible in it is not a world that failed to publish,
 	// and the difference matters: one is a black screen, the other is a

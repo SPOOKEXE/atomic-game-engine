@@ -152,6 +152,8 @@ namespace client {
 		if (slot == nullptr) {
 			return false;
 		}
+		if (!HeldRows(id, rows, list.size(), joints.size()).empty())
+			return RepeatRows(id, frame, camera, tick, alpha);
 
 		const size_t bytes = Fit(*slot, list.size(), joints.size());
 		ENGINE_DELTA("client.worlds.rows.publish");
@@ -176,6 +178,7 @@ namespace client {
 		// slot without copying it again.
 		const engine::core::Name world = slot->State.World;
 		return slot->Channel->PublishInPlace(header, bytes, [&](std::span<std::byte> out) {
+			Keep(*slot, out, rows, list.size(), joints.size());
 			std::memcpy(out.data(), &prefix, sizeof(Prefix));
 			auto *rowsOut = reinterpret_cast<engine::scene::DrawInstance *>(out.data() + sizeof(Prefix));
 			engine::parallel::Jobs::For(list.size(), PUBLISH_GRAIN, [&](size_t begin, size_t end) {
@@ -237,6 +240,7 @@ namespace client {
 		prefix.Joints = static_cast<uint32_t>(joints.size());
 		prefix.Rows = rows;
 		std::memcpy(out.data(), &prefix, sizeof(Prefix));
+		Keep(*slot, out, rows, slot->OpenedRows, joints.size());
 		if (!joints.empty()) {
 			std::memcpy(
 				out.data() + sizeof(Prefix) + slot->OpenedRows * sizeof(engine::scene::DrawInstance),
@@ -251,6 +255,36 @@ namespace client {
 		header.Alpha = alpha;
 		header.Camera = frame;
 		return slot->Channel->Close(header);
+	}
+
+	void
+	Compositor::Keep(Slot &slot, std::span<std::byte> payload, uint64_t rows, size_t count, size_t joints) {
+		slot.Last = {reinterpret_cast<engine::scene::DrawInstance *>(payload.data() + sizeof(Prefix)), count};
+		slot.LastRevision = rows;
+		slot.LastJoints = joints;
+		slot.Again.reset();
+	}
+
+	std::span<engine::scene::DrawInstance>
+	Compositor::HeldRows(engine::world::WorldId id, uint64_t rows, size_t count, size_t joints) {
+		const Slot *slot = Find(id);
+		if (slot == nullptr || rows == 0 || slot->LastRevision != rows || slot->Last.size() != count ||
+			slot->LastJoints != joints)
+			return {};
+		return slot->Last;
+	}
+
+	bool Compositor::RepeatRows(
+		engine::world::WorldId id,
+		const engine::core::CFrame &frame,
+		const engine::scene::Camera &camera,
+		uint64_t tick,
+		float alpha
+	) {
+		Slot *slot = Find(id);
+		if (slot == nullptr || slot->Last.data() == nullptr) return false;
+		slot->Again = Slot::Repeat{.Frame = frame, .Camera = camera, .Tick = tick, .Alpha = alpha};
+		return true;
 	}
 
 	engine::core::Name Compositor::WorldOf(engine::world::WorldId id) const {
@@ -286,6 +320,9 @@ namespace client {
 				slot.State.Header = header;
 				slot.State.Fresh = true;
 				slot.State.Stale = 0;
+			} else if (slot.Again && !slot.Again->Told) {
+				slot.State.Fresh = true;
+				slot.State.Stale = 0;
 			} else {
 				// The last frame is kept and redrawn. A world flickering out of
 				// existence for one frame is worse than a world one frame
@@ -293,6 +330,12 @@ namespace client {
 				// the normal case rather than a fault.
 				slot.State.Fresh = false;
 				slot.State.Stale++;
+			}
+			if (slot.Again) {
+				slot.Again->Told = true;
+				slot.State.Header.SourceTick = slot.Again->Tick;
+				slot.State.Header.Alpha = slot.Again->Alpha;
+				slot.State.Header.Camera = slot.Again->Frame;
 			}
 
 			if (slot.Payload.size() < sizeof(Prefix)) {
@@ -302,6 +345,10 @@ namespace client {
 
 			Prefix prefix;
 			std::memcpy(&prefix, slot.Payload.data(), sizeof(Prefix));
+			if (slot.Again) {
+				prefix.Frame = slot.Again->Frame;
+				prefix.Camera = slot.Again->Camera;
+			}
 
 			// Trusted only as far as the buffer goes. The producer is this
 			// process, but a count read back out of a buffer is still a count

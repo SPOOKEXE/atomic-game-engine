@@ -1152,6 +1152,96 @@ TEST_CASE("the lights of a crowded course are the ones a plain walk picks", "[re
 	CHECK_FALSE(kept.Collect(store, rows, seen()).empty());
 }
 
+TEST_CASE("rows at rest are collected without a copy", "[render][world-view]") {
+	RegisterViewClasses();
+	ecs::Store store("resting-rows");
+	const core::Name owner("resting-rows");
+	render::DrawList list;
+	list.Instances.resize(3);
+	for (size_t index = 0; index < 3; ++index)
+		list.Instances[index].Source = index + 1;
+	list.RowsRevision = render::NextDrawRowsRevision();
+	store.SetResource(list);
+	// Marks a collected row, which only a copy takes away again.
+	constexpr float MARK = 77.0f;
+
+	SECTION("in the packet") {
+		render::WorldViewFrame frame;
+		render::CollectWorldView(store, owner, frame);
+		const uint64_t revision = frame.InstanceRevision;
+		REQUIRE(revision != 0);
+		REQUIRE(frame.Rows.size() == 3);
+		frame.Rows[0].Frame.Position.X = MARK;
+		render::CollectWorldView(store, owner, frame);
+		CHECK(frame.InstanceRevision == revision);
+		CHECK(frame.Rows[0].Frame.Position.X == MARK);
+
+		store.ResourceMutable<render::DrawList>()->RowsRevision = render::NextDrawRowsRevision();
+		render::CollectWorldView(store, owner, frame);
+		CHECK(frame.InstanceRevision != revision);
+		CHECK(frame.Rows[0].Frame.Position.X == 0.0f);
+
+		// Nobody vouches for a list without a revision.
+		store.ResourceMutable<render::DrawList>()->RowsRevision = 0;
+		render::CollectWorldView(store, owner, frame);
+		frame.Rows[0].Frame.Position.X = MARK;
+		render::CollectWorldView(store, owner, frame);
+		CHECK(frame.InstanceRevision == 0);
+		CHECK(frame.Rows[0].Frame.Position.X == 0.0f);
+	}
+	SECTION("in the storage of a sink") {
+		std::vector<scene::DrawInstance> storage(3);
+		uint64_t kept = 0;
+		int opened = 0;
+		const render::DrawRowSink sink{
+			.Open =
+				[&](size_t rows, size_t) {
+					++opened;
+					return std::span(storage).first(rows);
+				},
+			.SourceWorld = owner,
+			.Held =
+				[&](uint64_t revision, size_t rows, size_t) {
+					return kept == revision ? std::span(storage).first(rows)
+											: std::span<scene::DrawInstance>{};
+				},
+		};
+		render::WorldViewFrame frame;
+		const auto collect = [&] {
+			render::CollectWorldView(store, owner, frame, sink);
+			kept = frame.InstanceRevision;
+		};
+		collect();
+		CHECK(opened == 1);
+		CHECK(storage[0].SourceWorld == owner);
+		storage[0].Frame.Position.X = MARK;
+		collect();
+		CHECK(opened == 1);
+		CHECK(frame.Rows.data() == storage.data());
+		CHECK(storage[0].Frame.Position.X == MARK);
+
+		store.ResourceMutable<render::DrawList>()->RowsRevision = render::NextDrawRowsRevision();
+		collect();
+		CHECK(opened == 2);
+		CHECK(storage[0].Frame.Position.X == 0.0f);
+
+		// What a deformer does to the rows is only known once it has met them.
+		const uint64_t plain = frame.InstanceRevision;
+		const auto part = store.CreateInstance(scene::PartClass(), "Skin");
+		const auto tension = store.CreateInstance(ecs::Classes::Find(core::Name("Tension")), "Tension");
+		REQUIRE(store.SetParent(tension, part));
+		store.ResourceMutable<render::DrawList>()->Instances[1].Source = part.Id;
+		store.ResourceMutable<render::DrawList>()->RowsRevision = render::NextDrawRowsRevision();
+		for (int again = 1; again <= 2; ++again) {
+			collect();
+			REQUIRE(frame.MeshDeformers.Rows.size() == 1);
+			CHECK(opened == 2 + again);
+			CHECK(frame.InstanceRevision != plain);
+			CHECK(storage[1].LodLevels == 1);
+		}
+	}
+}
+
 TEST_CASE(
 	"stateful weather packets retain owned checkpoints until their publication changes",
 	"[render][world-view][weather]"

@@ -278,6 +278,10 @@ namespace engine::render {
 		// past the joints is dropped, as `client::Compositor::Publish` does. Must
 		// be the collect's `owner`, or the sink is not used.
 		core::Name SourceWorld;
+		// The rows the sink took last, when those are `rows` rows beside `joints` joint
+		// frames of this nonzero `WorldViewFrame::InstanceRevision`. Nothing is copied then.
+		// Empty when it has others. Unset for a sink that keeps none.
+		std::function<std::span<scene::DrawInstance>(uint64_t revision, size_t rows, size_t joints)> Held;
 	};
 
 	// `CollectWorldView` copying the rows into `sink` when it has room.

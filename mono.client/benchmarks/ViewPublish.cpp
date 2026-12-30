@@ -25,6 +25,8 @@ namespace view_publish_bench {
 		std::unique_ptr<engine::ecs::Store> World;
 		client::Compositor Views;
 		engine::render::WorldViewFrame Frame;
+		// Another for every publish, so that none is taken for the one before.
+		uint64_t Revision = 0;
 
 		Fixture() {
 			engine::scene::RegisterSceneComponents();
@@ -52,7 +54,7 @@ BENCH("Collect into a packet, then publish · 100,000 rows", 1) {
 	Fixture &fixture = Shared();
 	engine::render::CollectWorldView(*fixture.World, fixture.Name, fixture.Frame);
 	engine::testing::Consume(fixture.Views.Publish(
-		WORLD, {}, {}, fixture.Frame.Rows, fixture.Frame.Tick, 0.0f, fixture.Frame.Joints, 1
+		WORLD, {}, {}, fixture.Frame.Rows, fixture.Frame.Tick, 0.0f, fixture.Frame.Joints, ++fixture.Revision
 	));
 	fixture.Views.Compose(0);
 	engine::testing::Consume(fixture.Views.Instances().data());
@@ -66,9 +68,9 @@ BENCH("Collect straight into the channel · 100,000 rows", 1) {
 		.SourceWorld = fixture.Name,
 	};
 	engine::render::CollectWorldView(*fixture.World, fixture.Name, fixture.Frame, sink);
-	engine::testing::Consume(
-		fixture.Views.CloseRows(WORLD, {}, {}, fixture.Frame.Tick, 0.0f, fixture.Frame.Joints, 1)
-	);
+	engine::testing::Consume(fixture.Views.CloseRows(
+		WORLD, {}, {}, fixture.Frame.Tick, 0.0f, fixture.Frame.Joints, ++fixture.Revision
+	));
 	fixture.Views.Compose(0);
 	engine::testing::Consume(fixture.Views.Instances().data());
 }

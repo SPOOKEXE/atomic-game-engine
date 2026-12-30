@@ -427,8 +427,11 @@ namespace engine::render {
 		return true;
 	}
 
+	// What `ApplyMeshDeformers` answers when nothing deforms.
+	static constexpr uint64_t UNDEFORMED = 1;
+
 	uint64_t ApplyMeshDeformers(std::span<scene::DrawInstance> instances, const scene::MeshDeformRows &rows) {
-		uint64_t revision = 1;
+		uint64_t revision = UNDEFORMED;
 		if (rows.Rows.empty()) return revision;
 		for (scene::DrawInstance &instance : instances) {
 			const auto row = std::lower_bound(
@@ -609,27 +612,57 @@ namespace engine::render {
 			(modes.Clouds == 0 || frame.Lighting.EnvironmentState.CloudLayer.WindSpeed <= 0))
 			frame.Lighting.EnvironmentState.CloudTime = 0;
 		frame.Joints.clear();
-		frame.InstanceRevision = 0;
+		const uint64_t collected = std::exchange(frame.InstanceRevision, 0);
+		scene::GatherSurfaceSlots(store, frame.Slots);
+		scene::CollectMeshDeformers(store, frame.MeshDeformers);
+		// The copy's rows are the source rows plus the slots assigned to them and what deforms
+		// them, so all of that joins the revision.
+		const auto revisionOf = [&](uint64_t rows, uint64_t deformed) -> uint64_t {
+			if (rows == 0) return 0;
+			uint64_t revision = scene::MixSignature(rows, owner.Id());
+			for (const auto &slot : frame.Slots) {
+				revision = scene::MixSignature(revision, slot.Part.Id);
+				revision = scene::MixSignature(revision, slot.Camera.Id);
+				revision = scene::MixSignature(revision, static_cast<uint16_t>(slot.Index));
+			}
+			return scene::NonzeroSignature(scene::MixSignature(revision, deformed));
+		};
 		const auto *draw = store.Resource<DrawList>();
-		if (draw == nullptr) frame.Instances.clear();
-		frame.Rows = frame.Instances;
-		if (draw != nullptr) {
+		// Whether `Rows` are what this would copy and assign, from the collect before.
+		bool held = false;
+		if (draw == nullptr) {
+			frame.Instances.clear();
+			frame.Rows = frame.Instances;
+		} else {
+			const size_t count = draw->Instances.size(), joints = draw->JointFrames.size();
 			// A sink takes the rows in the one copy they need. The packet keeps
 			// its own copy only without one, or when the sink has no room.
-			const std::span<scene::DrawInstance> sunk =
-				sink != nullptr && sink->Open && sink->SourceWorld == owner
-					? sink->Open(draw->Instances.size(), draw->JointFrames.size())
-					: std::span<scene::DrawInstance>{};
-			if (!sunk.empty() && sunk.size() == draw->Instances.size()) {
-				StampDrawRows(draw->Instances, sunk, sink->SourceWorld, draw->JointFrames.size());
-				// Emptied but not freed: a later collect without room refills it.
-				frame.Instances.clear();
-				frame.Rows = sunk;
-			} else {
-				CopyDrawRows(draw->Instances, frame.Instances);
-				frame.Rows = frame.Instances;
+			const bool sinks = sink != nullptr && sink->Open && sink->SourceWorld == owner;
+			// What deforms rows is known once it has met them. Without such parts the
+			// revision is known before, and rows at rest are not copied again.
+			if (count != 0 && frame.MeshDeformers.Rows.empty())
+				frame.InstanceRevision = revisionOf(draw->RowsRevision, UNDEFORMED);
+			if (frame.InstanceRevision != 0 && sinks && sink->Held) {
+				const std::span<scene::DrawInstance> last = sink->Held(frame.InstanceRevision, count, joints);
+				held = last.size() == count;
+				if (held) frame.Rows = last;
+			} else if (frame.InstanceRevision != 0 && !sinks) {
+				held = frame.InstanceRevision == collected && frame.Instances.size() == count &&
+					   frame.Rows.data() == frame.Instances.data();
 			}
-			frame.InstanceRevision = draw->RowsRevision;
+			if (!held) {
+				const std::span<scene::DrawInstance> sunk =
+					sinks ? sink->Open(count, joints) : std::span<scene::DrawInstance>{};
+				if (!sunk.empty() && sunk.size() == count) {
+					StampDrawRows(draw->Instances, sunk, sink->SourceWorld, joints);
+					// Emptied but not freed: a later collect without room refills it.
+					frame.Instances.clear();
+					frame.Rows = sunk;
+				} else {
+					CopyDrawRows(draw->Instances, frame.Instances);
+					frame.Rows = frame.Instances;
+				}
+			}
 			frame.ObjectLabels = draw->ObjectLabels;
 			frame.SemanticLabels = draw->SemanticLabels;
 			frame.PartLabels = draw->PartLabels;
@@ -638,21 +671,13 @@ namespace engine::render {
 			frame.PartLabelsValid = draw->PartLabelsValid;
 			frame.Joints = draw->JointFrames;
 		}
-		scene::GatherSurfaceSlots(store, frame.Slots);
-		ApplySurfaceSlots(frame.Rows, frame.Slots, owner);
-		scene::CollectMeshDeformers(store, frame.MeshDeformers);
-		const uint64_t deformRevision = ApplyMeshDeformers(frame.Rows, frame.MeshDeformers);
-		// The copy's rows are the source rows plus this slot assignment, so the
-		// inputs it read join the revision.
-		if (frame.InstanceRevision != 0) {
-			uint64_t revision = scene::MixSignature(frame.InstanceRevision, owner.Id());
-			for (const auto &slot : frame.Slots) {
-				revision = scene::MixSignature(revision, slot.Part.Id);
-				revision = scene::MixSignature(revision, slot.Camera.Id);
-				revision = scene::MixSignature(revision, static_cast<uint16_t>(slot.Index));
-			}
-			revision = scene::MixSignature(revision, deformRevision);
-			frame.InstanceRevision = scene::NonzeroSignature(revision);
+		core::Metrics::Count(
+			"render.world_view.rows_held", held ? static_cast<double>(frame.Rows.size()) : 0
+		);
+		if (!held) {
+			ApplySurfaceSlots(frame.Rows, frame.Slots, owner);
+			const uint64_t deformed = ApplyMeshDeformers(frame.Rows, frame.MeshDeformers);
+			frame.InstanceRevision = draw != nullptr ? revisionOf(draw->RowsRevision, deformed) : 0;
 		}
 		{
 			std::vector<scene::WormholeRoute> routes;

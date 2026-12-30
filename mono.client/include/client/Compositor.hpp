@@ -38,6 +38,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -149,6 +150,25 @@ namespace client {
 			uint64_t rows
 		);
 
+		// The rows published last for a world, when they are these: a nonzero `rows`
+		// revision, as many rows and as many joints. They stay where they are, so what the
+		// renderer made of them holds. `RepeatRows` publishes them again.
+		//
+		// @return The rows, or empty when the last ones are others or carried no revision.
+		std::span<engine::scene::DrawInstance>
+		HeldRows(engine::world::WorldId id, uint64_t rows, size_t count, size_t joints);
+
+		// Publishes the rows `HeldRows` returned, seen from another place or at another tick.
+		//
+		// @return `false` for an untracked world, or one with nothing published.
+		bool RepeatRows(
+			engine::world::WorldId id,
+			const engine::core::CFrame &frame,
+			const engine::scene::Camera &camera,
+			uint64_t tick,
+			float alpha
+		);
+
 		// The name a tracked world's rows are stamped with, or invalid.
 		engine::core::Name WorldOf(engine::world::WorldId id) const;
 
@@ -256,7 +276,29 @@ namespace client {
 			std::span<std::byte> Opened;
 			size_t OpenedRows = 0;
 			size_t OpenedJoints = 0;
+
+			// The rows of the last publish, with their revision and how many joints follow.
+			// They stay readable until the publish after the next.
+			std::span<engine::scene::DrawInstance> Last;
+			uint64_t LastRevision = 0;
+			size_t LastJoints = 0;
+
+			// Where the last rows were seen from since, if they were published again. `Told`
+			// once a `Compose` has taken it.
+			struct Repeat {
+				engine::core::CFrame Frame;
+				// arch-waiver ecs-copy: the camera of one publish, as in the slot's prefix.
+				engine::scene::Camera Camera;
+				uint64_t Tick = 0;
+				float Alpha = 0.0f;
+				bool Told = false;
+			};
+			std::optional<Repeat> Again;
 		};
+
+		// Notes what a slot was just filled with.
+		static void
+		Keep(Slot &slot, std::span<std::byte> payload, uint64_t rows, size_t count, size_t joints);
 
 		// One composed view's rows and joints, borrowed from its slot.
 		struct Part {
