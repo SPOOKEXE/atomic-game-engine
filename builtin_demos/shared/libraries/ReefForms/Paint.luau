@@ -282,12 +282,88 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 }
 ]]
 
--- The same on a ball, where up is that of the fish itself, which never leans far.
+local ADDED = [[
+vec3 glows = vec3(0.0);
+void Added(inout Coat c, int row, float t, float y, float h, float up, int part, float out_, float seed) {
+	vec4 pattern = PATTERNS[row];
+	bool fin = part != 0;
+	vec3 stroke = STROKES[row];
+	c.Colour = mix(mix(BELLIES[row], SIDES[row], smoothstep(-0.75, -0.2, up)), BACKS[row], smoothstep(0.25, 0.8, up));
+	c.Colour *= 0.85 + 0.3 * seed;
+	c.Metal = fin ? 0.0 : pattern.w * smoothstep(0.75, 0.2, up);
+	c.Rough = mix(0.42, 0.22, pattern.w);
+	float mark = 0.0, wobble = LookNoise(vec3(t * 9.0, y * 14.0, seed * 30.0));
+	if (pattern.x < 0.5) mark = 0.0;
+	else if (pattern.x < 1.5) mark = smoothstep(0.35, 0.6, abs(fract(t * pattern.y + 0.12 * wobble) - 0.5) * 2.0) * smoothstep(-0.9, -0.2, up) * step(0.2, t);
+	else if (pattern.x < 2.5) {
+		vec2 at = vec2(t, y * 1.1) * pattern.y;
+		at.x += 0.5 * mod(floor(at.y), 2.0);
+		vec2 off = vec2(LookNoise(vec3(floor(at), seed * 9.0)), LookNoise(vec3(floor(at.yx), seed * 9.0 + 4.0))) - 0.5;
+		mark = smoothstep(0.36, 0.2, length(fract(at) - 0.5 + off * 0.5)) * smoothstep(-0.55, 0.1, up);
+	} else if (pattern.x < 3.5) mark = fin ? 0.0 : smoothstep(0.03, 0.014, abs(y - 0.02 + 0.03 * t)) * smoothstep(0.08, 0.2, t);
+	else if (pattern.x < 4.5) mark = smoothstep(0.1, 0.5, sin((t + 0.05 * sin(y * 60.0)) * pattern.y * 6.2831853)) * smoothstep(0.2, 0.5, up);
+	else {
+		vec2 at = vec2(t * pattern.y, (y + 0.045) * 16.0);
+		mark = fin ? 0.0 : smoothstep(0.28, 0.1, length(vec2(fract(at.x) - 0.5, at.y))) + smoothstep(0.03, 0.01, length(vec2(t - 0.09, y + 0.02)));
+		glows = stroke * mark * 1.6 * pattern.z;
+	}
+	c.Colour = mix(c.Colour, stroke, clamp(mark, 0.0, 1.0) * pattern.z);
+	if (fin) c.Colour = mix(c.Colour, FINS[row], 0.35 + 0.6 * out_);
+}
+
+]]
+
+-- The same on a ball, where up is that of the fish itself, which never leans far. Kinds that somebody added have no words of
+-- their own in `Painted`: `Coats` has them as rows.
 Paint.Round = Look.Changed(Paint.Surface, {
 	{ "smoothstep(-0.15, 0.75, -i.View.y)", "smoothstep(-0.15, 0.75, -dot(i.View, i.Attributes[3].xyz))" },
 	{ "clamp(0.6 - n.y, 0.0, 1.0)", "clamp(0.6 - dot(n, i.Attributes[3].xyz), 0.0, 1.0)" },
 	{ "reflect(-i.View, o.Normal).y", "dot(reflect(-i.View, o.Normal), i.Attributes[3].xyz)" },
 	{ "smoothstep(0.32, 0.62, -i.View.y)", "smoothstep(0.32, 0.62, -dot(i.View, i.Attributes[3].xyz))" },
+	{ "	return c;", "	if (kind >= COATED) Added(c, kind - COATED, t, y, h, up, part, out_, seed);\n	return c;" },
+	{ "Coat Painted(", ADDED .. "Coat Painted(" },
+	{ "	o.Metalness = 0.0;", "	o.Metalness = 0.0;\n	o.Emissive += glows * (1.0 - ball);" },
+	{ "vec3 behind = mix(vec3(0.012, 0.16, 0.40), vec3(0.12, 0.58, 0.78)", "vec3 behind = lighting.OutdoorAmbient.rgb * 4.0 * mix(vec3(0.012, 0.16, 0.40), vec3(0.12, 0.58, 0.78)" },
 })
+
+-- One row of `Paint.Coats`, by the number that `Species.Add` gave.
+export type Coat = {
+	Back: Color3,
+	Side: Color3,
+	Belly: Color3,
+	Fin: Color3,
+	Mark: Color3,
+	-- "None", "Bars", "Spots", "Line" from head to tail, "Waves" on the back, or "Lights" that shine.
+	Pattern: string,
+	-- How many of them there are along the fish, how strong they are, and how much of a mirror its side is.
+	Many: number,
+	Strong: number,
+	Metal: number,
+}
+local PATTERNS = { None = 0, Bars = 1, Spots = 2, Line = 3, Waves = 4, Lights = 5 }
+
+-- The shader's words for the kinds that were added, of which `first` has the lowest number.
+function Paint.Coats(first: number, coats: { Coat }): string
+	local lists: { { string } } = { {}, {}, {}, {}, {}, {} }
+	local function colour(c: Color3): string
+		return string.format("vec3(%.4f, %.4f, %.4f)", c.R, c.G, c.B)
+	end
+	for _, coat in coats do
+		for index, one in { coat.Back, coat.Side, coat.Belly, coat.Fin, coat.Mark } do
+			table.insert(lists[index], colour(one))
+		end
+		table.insert(lists[6], string.format("vec4(%.1f, %.2f, %.2f, %.2f)", PATTERNS[coat.Pattern], coat.Many, coat.Strong, coat.Metal))
+	end
+	local text = `#define COATED {first}\n`
+	for index, name in { "BACKS", "SIDES", "BELLIES", "FINS", "STROKES", "PATTERNS" } do
+		local kind = if index == 6 then "vec4" else "vec3"
+		text ..= `const {kind} {name}[{#coats}] = {kind}[{#coats}]({table.concat(lists[index], ", ")});\n`
+	end
+	return text
+end
+-- For a sea to which nobody added anything.
+Paint.Plain = "#define COATED 1000\n"
+	.. "const vec3 BACKS[1] = vec3[1](vec3(0.5)), SIDES[1] = vec3[1](vec3(0.5)), BELLIES[1] = vec3[1](vec3(0.5)), FINS[1] = vec3[1](vec3(0.5)), STROKES[1] = vec3[1](vec3(0.5));\n"
+	.. "const vec4 PATTERNS[1] = vec4[1](vec4(0.0));\n"
 
 return Paint

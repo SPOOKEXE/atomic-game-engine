@@ -16,7 +16,7 @@ local PLAIN: Look = { Color = v3(0.02, 0.11, 0.13), Absorption = v3(0.45, 0.09, 
 local WARM: Look = { Color = v3(0.030, 0.270, 0.430), Absorption = v3(0.075, 0.017, 0.010), Turbidity = 0.022 }
 local COOL: Look = { Color = v3(0.050, 0.240, 0.205), Absorption = v3(0.120, 0.028, 0.040), Turbidity = 0.045 }
 local COLD: Look = { Color = v3(0.035, 0.225, 0.320), Absorption = v3(0.110, 0.024, 0.018), Turbidity = 0.030 }
-local FRESH: Look = { Color = v3(0.100, 0.200, 0.090), Absorption = v3(0.150, 0.060, 0.120), Turbidity = 0.075 }
+local FRESH: Look = { Color = v3(0.150, 0.200, 0.115), Absorption = v3(0.105, 0.058, 0.115), Turbidity = 0.070 }
 -- Metres over the water up to which the look of the place counts, and from which on it does not.
 local LOW, HIGH = 350, 1400
 -- How far a value may be from what the water was last given. A new one makes the engine work its water out again.
@@ -60,7 +60,7 @@ function Water.new(planet: TerrainPlanet, camera: Camera): Water
 	holder.Anchored, holder.CanCollide, holder.CanQuery, holder.CanTouch = true, false, false, false
 	holder.Transparency, holder.Size = 1, Vector3.one * 0.05
 	local lamp = Instance.new("SpotLight")
-	lamp.Angle, lamp.Range, lamp.Brightness, lamp.Color = 75, 26, 0, Color3.new(1, 0.96, 0.86)
+	lamp.Angle, lamp.Range, lamp.Brightness, lamp.Color = 100, 48, 0, Color3.new(1, 0.96, 0.86)
 	lamp.Face = Enum.NormalId.Front
 	lamp.Shadows = false
 	lamp.Parent = holder
@@ -84,7 +84,7 @@ function Water.new(planet: TerrainPlanet, camera: Camera): Water
 			local shine = Smooth(0.2, 0.06, self.Light)
 			if shine > 0 then
 				holder.CFrame = camera.CFrame * CFrame.new(0.35, 0.25, 0)
-				lamp.Brightness = 5 * shine
+				lamp.Brightness = 110 * shine
 			end
 			if (shine > 0) ~= shown then
 				shown = shine > 0;

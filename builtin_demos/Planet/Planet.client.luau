@@ -4,12 +4,14 @@
 -- Keys: F flies from space down to the ground, along it and out again, always the same way in the same time. Space
 -- stops the flight where it is and lets it go on. 1 to 8 look at the ball from its eight sides, N to NW. 0 stands
 -- on the ground below the eye, on whatever body that is, and 0 again flies on from there. B goes from one biome to the
--- next, a step over its ground.
+-- next, a step over its ground. V goes under water: a reef, a kelp wood, a meadow of seagrass, whales, a lake, a river, the
+-- deep, and rocks between the tides.
 -- W A S D E Q fly free from wherever the eye is, the right mouse button turns the look, and the wheel sets the speed. Tab
 -- opens the map of all bodies.
 --
 -- Attributes: `View` is "Flight", a side such as "NE", or a biome such as "Rain Forest". `Second` is where the flight
--- begins, and `Held` true stops it there. "Map" is the map, and "Khepri Terraces" a body with one of its places. `Eye`
+-- begins, and `Held` true stops it there. A name of `PlanetSea.Dives` is a place under water. `Sea` set to false leaves
+-- the waters empty. "Map" is the map, and "Khepri Terraces" a body with one of its places. `Eye`
 -- is how many metres over the ground a biome is seen from. `Labels` set to false hides the lines of text.
 -- `Animals` set to false leaves the planet without them. `Animal` true, or the name of a kind, looks at the nearest ones of the
 -- biome that `View` names, from as many metres off as `From` says; "6 25 80" goes from one to the next. `LifeSecond`
@@ -64,7 +66,7 @@ local lifeRuns = 0
 local function lifeClock(): number
 	return if type(lifeBegins) == "number" then lifeBegins + lifeRuns else workspace:GetServerTimeNow()
 end
-local sea = if script:GetAttribute("Sea") ~= false then PlanetSea.new(ground, aurelia, camera) else nil
+local sea = if script:GetAttribute("Sea") ~= false then PlanetSea.new(ground, aurelia, camera, { Invented = script:GetAttribute("Invented") :: any, Strangeness = script:GetAttribute("Strangeness") :: any }) else nil
 
 -- --- places ------------------------------------------------------------------
 
@@ -178,10 +180,64 @@ end
 
 local nextDive = 1
 
+-- The animal a dive is there for. `Place`, where it was in the last frame, and `Aim`, where the eye looks, are offsets from
+-- the eye: the world's origin moves.
+type Watched = { Kind: string, Off: number, Under: number, Place: Vector3, Aim: Vector3, Way: Vector3 }
+local watched: Watched? = nil
+
+-- The nearest animal of a kind, or of a biome. Rare ones may be some way off: it looks further and further round the eye.
+local function findAnimal(name: string): (Vector3?, Vector3, Vector3, any)
+	if life == nil then
+		return nil, Vector3.zero, Vector3.zero, nil
+	end
+	local eye = camera.CFrame.Position
+	local altitude, up = aurelia:GetAltitudeAt(eye), workspace:GetUpAt(eye)
+	local latitude, longitude = math.deg(math.asin(math.clamp(up.Y, -1, 1))), math.deg(math.atan2(up.X, up.Z))
+	for try = 0, 40 do
+		local out, turn = 0.45 * math.sqrt(try), try * 2.39996
+		local north, east = out * math.cos(turn) / 111, out * math.sin(turn) / 111 / math.cos(math.rad(latitude))
+		local from = if try == 0 then eye else aurelia:PointAt(latitude + north, longitude + east, altitude)
+		life:Settle(lifeClock(), from)
+		local place, ahead, middle, kind = life:Nearest(from, name)
+		if place ~= nil then
+			return place, ahead, middle, kind
+		end
+	end
+	return nil, Vector3.zero, Vector3.zero, nil
+end
+
+-- Keeps the eye beside the animal that is watched, a little ahead of it and as deep as the dive says.
+local function follow(delta: number)
+	local one = watched
+	if one == nil or life == nil then
+		return
+	end
+	local before = camera.CFrame.Position
+	local place, ahead = life:Nearest(before + one.Place, one.Kind)
+	if place == nil or (place - before - one.Place).Magnitude > 60 then
+		-- It has gone where nobody draws it, and the eye stays.
+		watched = nil
+		return
+	end
+	local up = workspace:GetUpAt(place)
+	one.Way = one.Way:Lerp(ahead, 1 - math.exp(-delta * 0.4)).Unit
+	local aim = (before + one.Aim):Lerp(place, 1 - math.exp(-delta * 3))
+	local side = one.Way:Cross(up).Unit
+	-- Not against the light.
+	side *= if side:Dot(PlanetFlight.Sunward) < 0 then -1 else 1
+	local eye = place + side * one.Off + one.Way * one.Off * 0.35
+	eye += up * (aurelia.SeaLevel - one.Under - aurelia:GetAltitudeAt(eye))
+	local bed = ground:GetDistance(eye)
+	eye += up * (if bed ~= nil then math.max(2 - bed, 0) else 0)
+	eye = before:Lerp(eye, 1 - math.exp(-delta * 1.2))
+	one.Place, one.Aim = place - eye, aim - eye
+	camera.CFrame = CFrame.lookAt(eye, aim, up)
+end
+
 local function showDive(index: number)
 	local dive = PlanetSea.Dives[index]
 	nextDive = index % #PlanetSea.Dives + 1
-	mode, speed = dive.Name, 0
+	mode, speed, watched = dive.Name, 0, nil
 	sunOver(dive.Latitude, dive.Longitude, dive.Heading)
 	takeCamera(66)
 	local above = aurelia:PointAt(dive.Latitude, dive.Longitude, 9000)
@@ -194,6 +250,7 @@ local function showDive(index: number)
 		local water = workspace:GetWaterAt(if bed ~= nil then bed + up * 0.5 else above)
 		local level = if water ~= nil then water.RestHeight else aurelia.SeaLevel
 		eye = aurelia:PointAt(dive.Latitude, dive.Longitude, level - (dive.Under or 3))
+		eye += up * (if bed ~= nil then math.max(1.5 - (eye - bed):Dot(up), 0) else 0)
 	end
 	local north = (Vector3.yAxis - up * up.Y).Unit
 	local heading = math.rad(dive.Heading)
@@ -201,6 +258,13 @@ local function showDive(index: number)
 	used = 0
 	adapt(1)
 	print(`Planet: dive, {dive.Name}`)
+	if dive.Watch ~= nil and script:GetAttribute("Animal") == nil then
+		local place, ahead = findAnimal(dive.Watch)
+		if place ~= nil then
+			watched = { Kind = dive.Watch, Off = dive.Off or 12, Under = dive.Under or 6, Place = place - camera.CFrame.Position, Aim = place - camera.CFrame.Position, Way = ahead }
+			follow(1000)
+		end
+	end
 end
 
 local function showFlight()
@@ -425,7 +489,7 @@ local function tell(delta: number)
 	end
 	local eye = camera.CFrame.Position
 	local body, altitude = free:Nearest(eye)
-	local over = free:Clearance(eye)
+	local _, over = free:Clearance(eye)
 	local latitude, longitude = degreesOn(body, eye)
 	local where = string.format("%.2f %s  %.2f %s", math.abs(latitude), if latitude < 0 then "S" else "N", math.abs(longitude), if longitude < 0 then "W" else "E")
 	local biome = if body == aurelia and altitude < 100000 then PlanetBiomes.NameAt(aurelia, eye) else ""
@@ -472,6 +536,10 @@ RunService.Heartbeat:Connect(function(delta: number)
 	lifeRuns += delta
 	if life ~= nil then
 		life:Step(lifeClock(), delta, camera.CFrame.Position)
+		-- After it, so that both have the same zero of the world.
+		if watched ~= nil and mode == PlanetSea.Dives[(nextDive - 2) % #PlanetSea.Dives + 1].Name then
+			follow(delta)
+		end
 	end
 	tell(delta)
 	adapt(1 - math.exp(-delta * 1.5))
@@ -484,19 +552,7 @@ local function showAnimal(name: string, metres: number): boolean
 	end
 	life.Calm = true
 	local eye = camera.CFrame.Position
-	local latitude, longitude = degreesOn(aurelia, eye)
-	local place, ahead, middle, kind
-	for try = 0, 40 do
-		-- Rare ones may be some way off: further and further round the first place.
-		local out, turn = 0.45 * math.sqrt(try), try * 2.39996
-		local north, east = out * math.cos(turn) / 111, out * math.sin(turn) / 111 / math.cos(math.rad(latitude))
-		local from = if try == 0 then eye else aurelia:PointAt(latitude + north, longitude + east, aurelia:GetAltitudeAt(eye))
-		life:Settle(lifeClock(), from)
-		place, ahead, middle, kind = life:Nearest(from, name)
-		if place ~= nil then
-			break
-		end
-	end
+	local place, ahead, middle, kind = findAnimal(name)
 	if place == nil or kind == nil then
 		print(`Planet: no animal of {name} near here`)
 		return false

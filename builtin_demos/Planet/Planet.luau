@@ -90,7 +90,7 @@ if shot ~= nil then
 	shot:SetAttribute("Latitude", course.Latitude)
 	shot:SetAttribute("Longitude", course.Longitude)
 	shot:SetAttribute("Heading", course.Heading)
-	for _, name in { "View", "Second", "Held", "Eye", "Labels", "Sea", "Animals", "Animal", "From", "LifeSecond" } do
+	for _, name in { "View", "Second", "Held", "Eye", "Labels", "Sea", "Invented", "Strangeness", "Animals", "Animal", "From", "LifeSecond" } do
 		shot:SetAttribute(name, script:GetAttribute(name))
 	end
 end

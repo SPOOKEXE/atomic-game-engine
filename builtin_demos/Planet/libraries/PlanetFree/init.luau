@@ -4,7 +4,7 @@
 -- W A S D go along the look and across it, E and Q up and down. The right mouse button held turns the look. The wheel
 -- sets the speed, from a walk to 1,000 km a second. Whatever it is set to, the eye goes no faster than the nearest
 -- ground allows: four fifths of the way to it in a second, in which workers can make finer ground. So it slows down on
--- its way in, by itself, and nobody dives through.
+-- its way in, by itself, and nobody dives through. The surface of a sea is as slow, but lets the eye through.
 --
 -- The engine moves the camera when it moves the world's origin, so each step begins at `camera.CFrame` and nothing
 -- here remembers a place.
@@ -28,7 +28,7 @@ export type Free = typeof(setmetatable({} :: Fields, PlanetFree))
 
 PlanetFree.Slowest = 1.5
 PlanetFree.Fastest = 1e6
--- The eye stays this many metres over the ground and the sea.
+-- The eye stays this many metres over the ground.
 PlanetFree.Eye = 1.7
 local STEP = 1.45 -- times as fast for a notch of the wheel
 local NEARING = 0.8 -- of the way to the ground in a second
@@ -60,11 +60,12 @@ function PlanetFree.Nearest(self: Free, eye: Vector3): (TerrainPlanet, number)
 	return nearest, least
 end
 
--- Metres from a place to the ground or the sea below, whichever is nearer. Below zero inside.
-function PlanetFree.Clearance(self: Free, eye: Vector3): number
+-- Metres from a place to the ground, below zero inside, and to the ground or the sea's surface below it.
+function PlanetFree.Clearance(self: Free, eye: Vector3): (number, number)
 	local body, altitude = self:Nearest(eye)
 	local clear = self.Ground:GetDistance(eye) or altitude - body.Relief
-	return if body.HasSea then math.min(clear, altitude - body.SeaLevel) else clear
+	local over = altitude - body.SeaLevel
+	return clear, if body.HasSea and over > 0 then math.min(clear, over) else clear
 end
 
 -- One notch of the wheel up or down.
@@ -119,7 +120,8 @@ function PlanetFree.Step(self: Free, delta: number, wanted: Vector3, turned: Vec
 	if way.Magnitude > 0 then
 		way = way.Unit
 	end
-	local clear = self:Clearance(eye)
+	-- The nearer to the sea the slower, so that nobody falls into it, and slowly through it.
+	local _, clear = self:Clearance(eye)
 	-- Faster on the way out than on the way in: what is ahead is empty.
 	local most = 3 + NEARING * math.max(clear, 0) * (1 + 9 * math.max(way:Dot(up), 0))
 	self.Velocity = self.Velocity:Lerp(way * math.min(self.Wish, most), 1 - math.exp(-delta * 7))
@@ -136,7 +138,7 @@ function PlanetFree.Step(self: Free, delta: number, wanted: Vector3, turned: Vec
 	end
 	eye += go
 	for _ = 1, 3 do
-		local lacks = PlanetFree.Eye - self:Clearance(eye)
+		local lacks = PlanetFree.Eye - (self:Clearance(eye))
 		if lacks <= 0 then
 			break
 		end

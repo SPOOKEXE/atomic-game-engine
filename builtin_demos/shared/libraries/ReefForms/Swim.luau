@@ -164,13 +164,16 @@ void Vertex(inout VertexInput v) {
 ]]
 
 -- The same for a school that is anywhere on a ball: up is the part's own +Y, and `finish`, `bend`, `fear` and `other`
--- are places from the part as the part is turned.
+-- are places from the part as the part is turned. It goes by the world's clock, with `finish.w` for seconds more. With no
+-- fourth number in `other` the first says how many metres from `fear` a fish has shrunk to nothing.
 Swim.Round = Look.Changed(Swim.Vertex, {
 	{ "TurnToWorld(v.Rotation, vec3(0.0, 0.0, -bend.w))", "vec3(0.0, 0.0, -bend.w)" },
 	{ "at += v.Origin;", "" },
+	{ "float t = finish.w + (float(moment)", "float t = v.Time + finish.w + (float(moment)" },
+	{ "float t = finish.w;", "float t = v.Time + finish.w;\n	float grown = other.w > 0.0 || other.x <= 0.0 ? 1.0 : 1.0 - smoothstep(0.7, 1.0, length(spots[1] - fear.xyz) / other.x);" },
 	{
 		"v.Position = at + size * (right * local.x + up * local.y - ahead * local.z);",
-		"v.Position = v.Origin + TurnToWorld(v.Rotation, at + size * (right * local.x + up * local.y - ahead * local.z));",
+		"v.Position = v.Origin + TurnToWorld(v.Rotation, at + size * grown * (right * local.x + up * local.y - ahead * local.z));",
 	},
 	{
 		"v.Normal = normalize(right * facing.x + up * facing.y - ahead * facing.z);",

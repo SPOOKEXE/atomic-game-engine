@@ -90,7 +90,6 @@ export type Asker = { Ground: Terrain, Planet: TerrainPlanet, Radius: number }
 function Where.At(asker: Asker, cell: Grid.Cell, side: number): (Floor?, boolean)
 	local ground, planet = asker.Ground, asker.Planet
 	local latitude, longitude = math.rad(cell.Latitude), math.rad(cell.Longitude)
-	-- `PointAt` of the zero height is not far from any water but a mountain lake's, so that one is asked for first.
 	local sea = (planet.SeaLevel or 0) :: number
 	local middle = planet:PointAt(cell.Latitude, cell.Longitude, sea)
 	local up = workspace:GetUpAt(middle)
@@ -101,14 +100,16 @@ function Where.At(asker: Asker, cell: Grid.Cell, side: number): (Floor?, boolean
 	if climate == nil then
 		return nil, true
 	end
-	local found = workspace:GetWaterAt(middle)
+	-- Asked from high up, for under its bed a mountain lake is no water.
+	local above = middle + up * 9000
+	local found = workspace:GetWaterAt(above)
 	-- A shore's cell may have water at its side alone.
 	for index = 0, 7 do
 		if found ~= nil then
 			break
 		end
 		local x, z = Look8[index * 2 + 1], Look8[index * 2 + 2]
-		found = workspace:GetWaterAt(middle + east * (cell.East * x) + north * (cell.North * z))
+		found = workspace:GetWaterAt(above + east * (cell.East * x) + north * (cell.North * z))
 	end
 	if found == nil then
 		return nil, false
@@ -219,8 +220,8 @@ function Where.Pond(f: Floor, east: number, north: number, depth: number): (numb
 	end
 	local calm = Smooth(0.9, 0.35, f.Flow)
 	local patch = Where.Patch(f, east, north, 46, 7)
-	return Smooth(2, 8, f.Warm) * calm * Smooth(0.3, 0.9, depth) * Smooth(7, 3.5, depth) * Smooth(0.36, 0.55, patch),
-		Smooth(6, 12, f.Warm) * Smooth(0.35, 0.12, f.Flow) * Smooth(0.25, 0.6, depth) * Smooth(3.4, 2, depth) * Smooth(0.52, 0.64, Where.Patch(f, east, north, 30, 8))
+	return Smooth(2, 8, f.Warm) * calm * Smooth(0.3, 0.9, depth) * Smooth(7, 3.5, depth) * Smooth(0.28, 0.46, patch),
+		Smooth(6, 12, f.Warm) * Smooth(0.35, 0.12, f.Flow) * Smooth(0.25, 0.6, depth) * Smooth(3.4, 2, depth) * Smooth(0.46, 0.6, Where.Patch(f, east, north, 30, 8))
 end
 
 -- Sponges and worms where no light comes.

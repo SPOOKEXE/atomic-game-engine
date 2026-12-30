@@ -1,7 +1,7 @@
 --!native
 --!strict
 --!optimize 2
--- All that is rooted under water, cell by cell round the eye. One thread builds the meshes and lays the cells, a little of
+-- All that is rooted under water, and what drifts there, cell by cell round the eye. One thread builds the meshes and lays the cells, a little of
 -- it each frame. What stands where follows from the planet's `Seed` and the place alone.
 --
 -- Three things reach far, to be seen from above: the heads of a reef, the mats of a meadow, and kelp that lies on the
@@ -13,6 +13,8 @@ local Mesh = require(script.Parent.Parent.ReefKit.Mesh)
 local Kinds = require(script.Parent.Parent.ReefForms.Kinds)
 local Looks = require(script.Parent.Parent.ReefForms.Looks)
 local Beds = require(script.Parent.Beds)
+local Crabs = require(script.Parent.Crabs)
+local Drift = require(script.Parent.Drift)
 local Dress = require(script.Parent.Dress)
 local Grid = require(script.Parent.Grid)
 local Rocks = require(script.Parent.Rocks)
@@ -31,7 +33,7 @@ local CALM, HASTY = 90, 900
 -- Points of a mesh that take as long as one such question.
 local POINTS = 24
 -- Metres round the eye that far things, corals, kelp, grass and weeds are laid in.
-local FAR, REEF, KELP, GRASS, WEED = 1400, 84, 108, 36, 60
+local FAR, REEF, KELP, GRASS, WEED, DRIFT = 1400, 84, 108, 36, 60, 64
 
 -- --- meshes --------------------------------------------------------------------
 
@@ -444,8 +446,9 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 	end)
 
 	-- Everything else: what clings to rocks, stands in ponds and lives where it is dark.
-	local WRACK, LETTUCE, SHELLS, PONDWEED, LILY, BLOSSOM, WORMS, GLASS, URCHIN, STAR = 1, 3, 4, 5, 7, 9, 10, 12, 14, 15
-	layer("Weeds", 24, WEED, 4, 110, nil, { dress.Weed, dress.Shell, dress.Pond, dress.Petal, dress.Worm, dress.Glass, corals.Star }, function()
+	local WRACK, LETTUCE, SHELLS, PONDWEED, LILY, BLOSSOM, WORMS, GLASS, URCHIN, STAR, CRAB = 1, 3, 4, 5, 7, 9, 10, 12, 14, 15, 16
+	local crab = Crabs.Look()
+	local weeds = layer("Weeds", 24, WEED, 4, 110, nil, { dress.Weed, dress.Shell, dress.Pond, dress.Petal, dress.Worm, dress.Glass, corals.Star, crab }, function()
 		local list: { Ladder } = {}
 		local function add(name: string, forms: number, make: (seed: number, level: number) -> Mesh.Builder, look: Material, smooth: boolean?)
 			for form = 1, forms do
@@ -462,6 +465,7 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 		add("Glass", 2, Weeds.Glass, dress.Glass)
 		add("Urchin", 1, Kinds.Urchin.Make, corals.Star)
 		add("Star", 1, Kinds.Star.Make, corals.Star)
+		add("Crab", 2, Crabs.Make, crab)
 		return list
 	end, function(f: Where.Floor, points: buffer, zero: Vector3): number
 		local index, key = 0, f.Key
@@ -476,6 +480,12 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 			if f.Salt then
 				local normal = slope(f, dx, dn)
 				local tide = Where.Tide(f, depth)
+				if luck > 0.84 and f.Warm > 12 and depth > -1.4 and depth < 0.1 then
+					-- Red ones on rocks, and on sand the colour of sand.
+					local foot = footing(f, east, north, depth)
+					put(foot, normal, Vector3.one * (0.7 + 0.9 * own * own), if f.Rock > 0.6 then rgb(188, 62, 36) elseif own < 0.5 then rgb(206, 178, 138) else rgb(178, 112, 70), CRAB + (if f.Rock < 0.6 and own > 0.5 then 1 else 0), try)
+					continue
+				end
 				if luck < tide then
 					local foot, deep = footing(f, east, north, depth)
 					local size = Vector3.one * (0.6 + 0.8 * own)
@@ -517,7 +527,7 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 				if flat and luck < lilies or not flat and luck < weeds * 0.8 then
 					local foot, deep = footing(f, east, north, depth)
 					-- A river falls on its way through the cell, so its surface is asked for again.
-					local water = workspace:GetWaterAt(foot)
+					local water = workspace:GetWaterAt(foot + f.Up * 0.3)
 					spent += 1
 					if water == nil then
 						continue
@@ -543,10 +553,42 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 		return index
 	end)
 
+	-- Jellyfish come in swarms, and where it is dark there are others, that shine.
+	local drifts = Drift.Make()
+	layer("Drift", 32, DRIFT, 3, 24, nil, { drifts.Look }, function()
+		return drifts.Ladders
+	end, function(f: Where.Floor, points: buffer, zero: Vector3): number
+		local index, key = 0, f.Key
+		if not f.Salt or f.Deepest < 4 then
+			return 0
+		end
+		for try = 1, 24 do
+			local east, north = (Hash(key, try, 1) * 2 - 1) * f.HalfEast, (Hash(key, try, 2) * 2 - 1) * f.HalfNorth
+			local depth = Where.Depth(f, east, north)
+			local dark = Smooth(120, 220, depth)
+			local swarm = Smooth(0.62, 0.74, Where.Patch(f, east, north, 90, 11))
+			if depth < 4 or Hash(key, try, 3) > math.max(swarm, dark) then
+				continue
+			end
+			local own = Hash(key, try, 4)
+			-- In the sunlit sea some metres under the surface, in the deep some metres over the bed: that is where eyes are.
+			local sunk = if dark > 0.5 then depth - 1.5 - 14 * own * own else math.min(1.5 + 9 * own, depth - 1.8)
+			local which = if dark > 0.5 then 3 + math.floor(Hash(key, try, 5) * 3) elseif f.Warm > 16 then 1 else 2
+			local lean = (f.Up + (f.East * (Hash(key, try, 6) - 0.5) + f.North * (Hash(key, try, 7) - 0.5)) * 0.7).Unit
+			local place = f.Middle + f.East * east + f.North * north - f.Up * sunk
+			local size = 0.55 + 0.8 * Hash(key, try, 8) ^ 2
+			Beds.Write(points, index, place - zero, lean, Hash(key, try, 9) * TAU, Vector3.one * size, shade(drifts.Colours[which], Hash(key, try, 10), 0.3), which, Hash(key, try, 11))
+			index += 1
+		end
+		return index
+	end)
+
 	-- --- coming and going ----------------------------------------------------------------
 
 	local stamp = 0
-	local eye, eyeLatitude, eyeLongitude, over = camera.CFrame.Position, 0, 0, math.huge
+	local eye, eyeLatitude, eyeLongitude = camera.CFrame.Position, 0, 0
+	-- Metres of the eye over the sea, and over whatever is below it: lakes and rivers lie high.
+	local over, low = math.huge, math.huge
 
 	local function drop(one: Layer, key: number, held: Held)
 		if held.Slot ~= nil then
@@ -561,9 +603,9 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 		one.Held[key] = nil
 	end
 
-	-- How far a layer reaches on the ground from an eye so high over the sea.
+	-- How far a layer reaches on the ground from an eye so high over its water.
 	local function reachOf(one: Layer): number
-		local high = math.max(over, 0)
+		local high = math.max(if one == weeds then low else over, 0)
 		if high >= one.Reach or one.Wants ~= nil and near[one.Wants] > one.Reach then
 			return 0
 		end
@@ -610,6 +652,18 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 			return
 		end
 		spent += one.Side * one.Side * 2
+		-- No mesh is built before there is water for it.
+		if one.Bed == nil then
+			local parts = {}
+			for index, ladder in one.Ladders() do
+				parts[index] = Template(ladder)
+			end
+			one.Bed = Beds.new(one.Name, parts :: any, one.Room, one.Reach + 30, parent)
+			-- That took some frames, in which the world's zero may have moved.
+			one.Held[want.Key] = nil
+			one.Again = true
+			return
+		end
 		local bed = one.Bed :: Beds.Bed
 		local home, zero = bed:HomeAt(floor.Middle)
 		local points = buffer.create(one.Room * Beds.Point)
@@ -687,21 +741,11 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 	local function work()
 		while alive do
 			local busy = false
-			local calm = over < FAR and planet:GetClimateAt(eye) ~= nil
+			local calm = math.min(over, low) < FAR and planet:GetClimateAt(eye) ~= nil
 			for _, one in layers do
 				local reach = if calm then reachOf(one) else 0
 				if reach <= 0 and next(one.Held) == nil then
 					continue
-				end
-				if one.Bed == nil then
-					if one.Wants == nil and one ~= far and next(far.Held) == nil then
-						continue
-					end
-					local parts = {}
-					for index, ladder in one.Ladders() do
-						parts[index] = Template(ladder)
-					end
-					one.Bed = Beds.new(one.Name, parts :: any, one.Room, one.Reach + 30, parent)
 				end
 				local moved = math.max(math.abs(eyeLatitude - one.Latitude), math.abs(eyeLongitude - one.Longitude) * math.cos(math.rad(eyeLatitude))) * metres
 				if one.Again or moved > one.Grid.Metres * 0.25 or reach <= 0 then
@@ -720,7 +764,7 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 				end
 			end
 			local moved = math.max(math.abs(eyeLatitude - crownedLatitude), math.abs(eyeLongitude - crownedLongitude) * math.cos(math.rad(eyeLatitude))) * metres
-			if busy or moved > 2 or garden.Bed == nil then
+			if busy or moved > 2 then
 				survey()
 				crownedLatitude, crownedLongitude = eyeLatitude, eyeLongitude
 				busy = crowns() or busy
@@ -741,7 +785,8 @@ function Rooted.new(ground: Terrain, planet: TerrainPlanet, camera: Camera, pare
 			local way = workspace:GetUpAt(now)
 			local latitude, longitude = math.deg(math.asin(math.clamp(way.Y, -1, 1))), math.deg(math.atan2(way.X, way.Z))
 			over = planet:GetAltitudeAt(now)
-			if over > FAR and next(far.Held) == nil then
+			low = math.min(over, ground:GetDistance(now) or math.huge)
+			if over > FAR and low > WEED and next(far.Held) == nil and next(weeds.Held) == nil then
 				return
 			end
 			if math.abs(latitude - eyeLatitude) * metres > 200 or math.abs(longitude - eyeLongitude) * math.cos(math.rad(latitude)) * metres > 200 then

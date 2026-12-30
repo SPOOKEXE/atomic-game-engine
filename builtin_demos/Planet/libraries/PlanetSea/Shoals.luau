@@ -1,0 +1,364 @@
+--!native
+--!strict
+--!optimize 2
+-- Schools of small fish near the eye. A school is one part with all its fish in its mesh, and the shader swims them, so a
+-- school costs a script no more than telling it where the eye is. Who swims in a cell follows from the water there.
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Kit = script.Parent.Parent.ReefKit
+local ReefForms = script.Parent.Parent.ReefForms
+local Mesh = require(Kit.Mesh)
+local Schools = require(ReefForms.Schools)
+local Swim = require(ReefForms.Swim)
+local Fish = require(script.Parent.Fish)
+local Grid = require(script.Parent.Grid)
+local Where = require(script.Parent.Where)
+
+local Shoals = {}
+
+local Hash, Smooth = Grid.Hash, Where.Smooth
+local TAU = math.pi * 2
+-- Metres of a cell, how far from the eye a fish is still there, and how many schools there are at most.
+local CELL, REACH, MOST = 28, 50, 44
+-- Nobody sees that far in a lake or a river, so there are more of them near by.
+local FRESH_REACH = 34
+
+-- What a place offers.
+type Place = { Floor: Where.Floor, Depth: number, Reef: number, Kelp: number, Grass: number, Warm: number, Slow: number }
+
+type Kind = {
+	Name: string,
+	Count: number,
+	-- Metres from mouth to tail, the least and the most.
+	Size: { number },
+	-- "Ball" goes round a ring, "Cruise" too but in a short train round a wide one, and "Hover" stays at a place.
+	Way: string,
+	-- Metres from the middle to the side: the radius of the ring, or half the room that it hovers in.
+	Wide: number,
+	Pace: number,
+	-- Metres over the bed, or else under the surface.
+	Over: { number }?,
+	Under: { number }?,
+	Worth: (at: Place) -> number,
+}
+
+local function warm(at: Place): number
+	return Smooth(16, 20, at.Warm)
+end
+local function cool(at: Place): number
+	return Smooth(19, 15, at.Warm)
+end
+
+-- What lives in the sea.
+local SALT: { Kind } = {
+	{ Name = "Anthias", Count = 70, Size = { 0.07, 0.12 }, Way = "Hover", Wide = 2.4, Pace = 0.4, Over = { 2.2, 3.6 }, Worth = function(at) return 1.6 * at.Reef end },
+	{ Name = "Chromis", Count = 60, Size = { 0.06, 0.09 }, Way = "Hover", Wide = 2, Pace = 0.4, Over = { 1.6, 3 }, Worth = function(at) return 1.3 * at.Reef end },
+	{ Name = "Sergeant", Count = 26, Size = { 0.12, 0.17 }, Way = "Hover", Wide = 2.2, Pace = 0.5, Over = { 1.5, 4 }, Worth = function(at) return 0.8 * at.Reef * Smooth(16, 6, at.Depth) end },
+	{ Name = "Butterfly", Count = 4, Size = { 0.16, 0.2 }, Way = "Hover", Wide = 1.5, Pace = 0.6, Over = { 0.9, 1.8 }, Worth = function(at) return 0.7 * at.Reef end },
+	{ Name = "Banner", Count = 9, Size = { 0.16, 0.22 }, Way = "Hover", Wide = 1.4, Pace = 0.4, Over = { 1.8, 3.5 }, Worth = function(at) return 0.5 * at.Reef end },
+	{ Name = "Tang", Count = 18, Size = { 0.2, 0.28 }, Way = "Cruise", Wide = 8, Pace = 0.8, Over = { 1.6, 2.6 }, Worth = function(at) return 0.7 * at.Reef end },
+	{ Name = "Powder", Count = 22, Size = { 0.18, 0.24 }, Way = "Cruise", Wide = 7, Pace = 0.8, Over = { 1.4, 2.4 }, Worth = function(at) return 0.6 * at.Reef * Smooth(18, 8, at.Depth) end },
+	{ Name = "Parrot", Count = 6, Size = { 0.35, 0.5 }, Way = "Cruise", Wide = 9, Pace = 0.7, Over = { 1.6, 2.6 }, Worth = function(at) return 0.6 * at.Reef + 0.2 * at.Grass * warm(at) end },
+	{ Name = "Napoleon", Count = 1, Size = { 1.1, 1.5 }, Way = "Cruise", Wide = 10, Pace = 0.6, Over = { 2.5, 4 }, Worth = function(at) return 0.16 * at.Reef * Smooth(6, 12, at.Depth) end },
+	{ Name = "Snapper", Count = 60, Size = { 0.22, 0.3 }, Way = "Ball", Wide = 2.6, Pace = 0.45, Over = { 1.8, 2.6 }, Worth = function(at) return 0.6 * at.Reef end },
+	{ Name = "Fusilier", Count = 90, Size = { 0.2, 0.27 }, Way = "Cruise", Wide = 13, Pace = 1.5, Over = { 3, 6 }, Worth = function(at) return 0.8 * at.Reef + 0.25 * warm(at) end },
+	{ Name = "Jack", Count = 150, Size = { 0.45, 0.6 }, Way = "Ball", Wide = 4.5, Pace = 1.1, Over = { 4, 7 }, Worth = function(at) return 0.35 * warm(at) * Smooth(12, 18, at.Depth) end },
+	{ Name = "Silverside", Count = 180, Size = { 0.07, 0.1 }, Way = "Ball", Wide = 2.2, Pace = 0.5, Under = { 1, 2.5 }, Worth = function(at) return (0.5 * at.Grass + 0.3) * warm(at) * Smooth(14, 5, at.Depth) end },
+	{ Name = "Herring", Count = 220, Size = { 0.2, 0.27 }, Way = "Ball", Wide = 3.4, Pace = 1, Under = { 2.5, 6 }, Worth = function(at) return 0.7 * cool(at) end },
+	{ Name = "Mackerel", Count = 90, Size = { 0.3, 0.4 }, Way = "Cruise", Wide = 13, Pace = 1.8, Under = { 2.5, 7 }, Worth = function(at) return 0.6 * cool(at) end },
+	{ Name = "Cod", Count = 5, Size = { 0.6, 0.95 }, Way = "Cruise", Wide = 7, Pace = 0.4, Over = { 0.8, 1.6 }, Worth = function(at) return 0.5 * cool(at) end },
+	{ Name = "Rockfish", Count = 7, Size = { 0.28, 0.4 }, Way = "Hover", Wide = 2.2, Pace = 0.8, Over = { 0.8, 2 }, Worth = function(at) return 1.3 * at.Kelp + 0.15 * cool(at) * at.Floor.Rock end },
+	{ Name = "Damsel", Count = 5, Size = { 0.2, 0.28 }, Way = "Hover", Wide = 2.5, Pace = 0.9, Over = { 1, 3 }, Worth = function(at) return 1.2 * at.Kelp end },
+	{ Name = "Invented1", Count = 40, Size = { 0.1, 0.18 }, Way = "Hover", Wide = 2.2, Pace = 0.5, Over = { 1.5, 3 }, Worth = function(at) return 1.1 * at.Reef end },
+	{ Name = "Invented2", Count = 40, Size = { 0.18, 0.3 }, Way = "Cruise", Wide = 9, Pace = 0.9, Over = { 1.8, 3 }, Worth = function(at) return 0.8 * at.Reef + 0.2 * warm(at) end },
+	{ Name = "Invented3", Count = 12, Size = { 0.25, 0.4 }, Way = "Cruise", Wide = 8, Pace = 0.6, Over = { 1.2, 2.2 }, Worth = function(at) return 0.4 * at.Reef + 0.5 * at.Grass * warm(at) end },
+	{ Name = "Invented4", Count = 30, Size = { 0.15, 0.25 }, Way = "Hover", Wide = 2.6, Pace = 0.6, Over = { 1.5, 4 }, Worth = function(at) return 0.8 * at.Kelp end },
+	{ Name = "Invented5", Count = 40, Size = { 0.2, 0.32 }, Way = "Cruise", Wide = 10, Pace = 1, Over = { 1.5, 4 }, Worth = function(at) return 0.4 * cool(at) + 0.4 * at.Kelp end },
+	{ Name = "Invented6", Count = 14, Size = { 0.2, 0.3 }, Way = "Cruise", Wide = 6, Pace = 0.5, Over = { 0.7, 1.3 }, Worth = function(at) return 0.5 * at.Grass * cool(at) + 0.2 * cool(at) end },
+}
+
+local FRESH: { Kind } = {
+	{ Name = "Trout", Count = 4, Size = { 0.3, 0.5 }, Way = "Hover", Wide = 1.6, Pace = 0.2, Over = { 0.35, 0.7 }, Worth = function(at) return Smooth(17, 11, at.Warm) end },
+	{ Name = "Perch", Count = 14, Size = { 0.18, 0.28 }, Way = "Cruise", Wide = 4, Pace = 0.45, Over = { 0.5, 0.9 }, Worth = function(at) return Smooth(24, 17, at.Warm) * at.Slow end },
+	{ Name = "Minnow", Count = 70, Size = { 0.05, 0.08 }, Way = "Ball", Wide = 1.3, Pace = 0.3, Under = { 0.3, 0.6 }, Worth = function(at) return 0.9 * Smooth(3, 8, at.Warm) end },
+	{ Name = "Carp", Count = 5, Size = { 0.45, 0.7 }, Way = "Cruise", Wide = 4, Pace = 0.35, Over = { 0.45, 0.7 }, Worth = function(at) return 0.8 * Smooth(9, 14, at.Warm) * at.Slow end },
+	{ Name = "Cichlid", Count = 16, Size = { 0.12, 0.18 }, Way = "Hover", Wide = 1.6, Pace = 0.6, Over = { 0.6, 1.2 }, Worth = function(at) return 1.2 * Smooth(19, 23, at.Warm) * at.Slow end },
+	{ Name = "Tetra", Count = 90, Size = { 0.04, 0.06 }, Way = "Cruise", Wide = 2.4, Pace = 0.35, Over = { 0.5, 1 }, Worth = function(at) return 1.2 * Smooth(20, 24, at.Warm) end },
+	{ Name = "Invented7", Count = 22, Size = { 0.1, 0.18 }, Way = "Cruise", Wide = 3, Pace = 0.4, Over = { 0.5, 0.9 }, Worth = function(at) return 0.7 * at.Slow end },
+	{ Name = "Invented8", Count = 8, Size = { 0.2, 0.32 }, Way = "Hover", Wide = 1.8, Pace = 0.5, Over = { 0.6, 1 }, Worth = function() return 0.5 end },
+	{ Name = "Invented9", Count = 40, Size = { 0.06, 0.1 }, Way = "Hover", Wide = 1.4, Pace = 0.5, Over = { 0.6, 1.2 }, Worth = function(at) return 0.6 * at.Slow end },
+}
+
+-- Where no light comes.
+local DARK: { Kind } = {
+	{ Name = "Lanternfish", Count = 46, Size = { 0.09, 0.15 }, Way = "Hover", Wide = 4, Pace = 0.8, Over = { 2, 7 }, Worth = function() return 1 end },
+	{ Name = "Viperfish", Count = 3, Size = { 0.25, 0.4 }, Way = "Hover", Wide = 3, Pace = 0.9, Over = { 1.5, 3 }, Worth = function() return 0.5 end },
+}
+
+-- --- one school ----------------------------------------------------------------
+
+type Made = { Part: MeshPart, Reach: number }
+
+-- Metres from the middle of a school to its side as it swims in a row, and to its highest and lowest fish.
+local function Room(kind: Kind): (number, number)
+	local slim = math.clamp(kind.Count ^ (1 / 3) * kind.Size[2] * 0.75, 0.25, kind.Wide * 0.6)
+	local tall = if kind.Way == "Cruise" then slim * 0.6 elseif kind.Way == "Ball" then kind.Wide * 0.4 else kind.Wide * 0.6
+	-- Flat enough for the least room that it has.
+	return slim, math.min(tall, (kind.Over or kind.Under or { 1 })[1] * 0.9)
+end
+
+-- All schools of a kind are the same fish, at another second of their way.
+local function Make(kind: Kind, look: Material, rest: () -> ()): Made
+	local list: { Schools.One } = {}
+	local seed = kind.Count * 7 + kind.Wide * 100 // 1 + #kind.Name
+	local mode = if kind.Way == "Hover" then Swim.Hover else Swim.Mill
+	local slim, tall = Room(kind)
+	local long = math.min(kind.Count * kind.Size[2] * 0.9 / kind.Wide, 1.3)
+	for index = 1, kind.Count do
+		local function luck(salt: number): number
+			return Mesh.Chance(seed, index, salt)
+		end
+		local place: Vector3
+		local set: { number }
+		if mode == Swim.Hover then
+			local way = Vector3.new(luck(1) - 0.5, luck(2) - 0.5, luck(3) - 0.5)
+			way = way.Unit * luck(4) ^ 0.45
+			place = Vector3.new(way.X * kind.Wide, way.Y * tall, way.Z * kind.Wide)
+			set = { kind.Wide * 0.22, 1.8 + 2 * luck(5), 0, 0.25 }
+		elseif kind.Way == "Ball" then
+			place = Vector3.new(TAU * luck(1), TAU * luck(2), math.sqrt(luck(3)))
+			set = { kind.Wide, kind.Wide * 0.42, tall, 0.1 }
+		else
+			place = Vector3.new(long * (luck(1) + luck(4) - 1), TAU * luck(2), math.sqrt(luck(3)))
+			set = { kind.Wide, slim, tall, 0 }
+		end
+		list[index] = {
+			Place = place, Seed = luck(6), Size = kind.Size[1] + (kind.Size[2] - kind.Size[1]) * luck(7), Pace = kind.Pace, Mode = mode, Set = set,
+		}
+	end
+	local reach = kind.Wide * 1.35 + 1
+	local part: MeshPart
+	local corners = 0
+	for level, detail in { "Near", "Far", "Speck" } do
+		local shape = Schools.Shape(`{kind.Name} {level}`, kind.Name, detail, list, reach)
+		if level == 1 then
+			corners = shape.Triangles
+			part = Mesh.Part(kind.Name, shape, look, CFrame.identity, ReplicatedStorage)
+			part.CastShadow = false
+			part.CustomLodLevels = 3
+		elseif level == 2 then
+			part.CustomLod1MeshId = shape.Id
+			part.CustomLod1Ratio = shape.Triangles / corners
+		else
+			part.CustomLod2MeshId = shape.Id
+			part.CustomLod2Ratio = shape.Triangles / corners
+		end
+		rest()
+	end
+	return { Part = part, Reach = reach }
+end
+
+-- --- all of them -----------------------------------------------------------------
+
+type School = { Part: MeshPart, Kind: Kind }
+type Held = { Stamp: number, Schools: { School } }
+
+export type Shoals = {
+	-- `eye` and where that is on the ball in degrees, metres of water over it, and metres to what is below.
+	Step: (eye: Vector3, latitude: number, longitude: number, depth: number, low: number) -> (),
+	Count: () -> (number, number),
+	Destroy: () -> (),
+}
+
+-- `strange` is how far the kinds that the planet makes up are from Earth's, and `invented` how many of the schools are of them.
+function Shoals.new(ground: Terrain, planet: TerrainPlanet, parent: Instance, invented: number, strange: number): Shoals
+	local asker = { Ground = ground, Planet = planet, Radius = planet.Radius }
+	local grid = Grid.new(planet.Radius, CELL)
+	local held: { [number]: Held } = {}
+	local made: { [string]: Made } = {}
+	local look: Material? = nil
+	local eye, latitude, longitude, wanted = Vector3.zero, 0, 0, false
+	local atLatitude, atLongitude, stamp, count, alive = 1e9, 1e9, 0, 0, true
+	local all: { School } = {}
+	local reach = REACH
+
+	local function drop(key: number, cell: Held)
+		for _, school in cell.Schools do
+			local index = table.find(all, school)
+			if index ~= nil then
+				all[index] = all[#all]
+				all[#all] = nil
+			end
+			count -= school.Kind.Count
+			school.Part:Destroy()
+		end
+		held[key] = nil
+	end
+
+	local worths: { number } = {}
+	local function choose(list: { Kind }, at: Place, luck: number): Kind?
+		local whole = 0
+		for index, kind in list do
+			local worth = kind.Worth(at)
+			if string.sub(kind.Name, 1, 8) == "Invented" then
+				worth *= invented * 2
+			end
+			worths[index] = worth
+			whole += worth
+		end
+		local pick = luck * math.max(whole, 1)
+		for index, kind in list do
+			pick -= worths[index]
+			if pick <= 0 then
+				return kind
+			end
+		end
+		return nil
+	end
+
+	local function lay(row: number, column: number, key: number): boolean
+		local f, later = Where.At(asker, grid:At(row, column), 3)
+		if later then
+			return false
+		end
+		local cell: Held = { Stamp = stamp, Schools = {} }
+		held[key] = cell
+		if f == nil then
+			return true
+		end
+		if math.max(math.abs(f.Middle.X - eye.X), math.abs(f.Middle.Y - eye.Y), math.abs(f.Middle.Z - eye.Z)) < CELL then
+			reach = if f.Salt then REACH else FRESH_REACH
+		end
+		for try = 1, if f.Salt then 5 else 7 do
+			local east, north = (Hash(key, try, 1) * 2 - 1) * f.HalfEast, (Hash(key, try, 2) * 2 - 1) * f.HalfNorth
+			local depth, dx, dn = Where.Depth(f, east, north)
+			if depth < 0.7 then
+				continue
+			end
+			local at: Place = {
+				Floor = f, Depth = depth, Reef = Where.Reef(f, east, north, depth), Kelp = Where.Kelp(f, east, north, depth),
+				Grass = Where.Grass(f, east, north, depth, math.sqrt(dx * dx + dn * dn)), Warm = f.Warm, Slow = Smooth(0.9, 0.3, f.Flow),
+			}
+			local kind = choose(if not f.Salt then FRESH elseif depth > 180 then DARK else SALT, at, Hash(key, try, 3))
+			if kind == nil then
+				continue
+			end
+			local over = 0
+			local _, tall = Room(kind)
+			local luck = Hash(key, try, 4)
+			if kind.Over ~= nil then
+				over = kind.Over[1] + (kind.Over[2] - kind.Over[1]) * luck
+			elseif kind.Under ~= nil then
+				over = depth - (kind.Under[1] + (kind.Under[2] - kind.Under[1]) * luck)
+			end
+			-- Room below and above, and beds that rise within its ring.
+			local steep = math.sqrt(dx * dx + dn * dn) * kind.Wide
+			if over < math.max(tall, steep) or depth - over < 0.15 + tall then
+				continue
+			end
+			if look == nil then
+				look = Fish.Dress(strange)
+			end
+			local one = made[kind.Name]
+			if one == nil then
+				one = Make(kind, look :: Material, function()
+					task.wait()
+				end)
+				made[kind.Name] = one
+				-- That took some frames, in which the world's zero may have moved.
+				held[key] = nil
+				drop(key, cell)
+				return false
+			end
+			local place = f.Middle + f.East * east + f.North * north
+			local bed = (ground:GetDistance(place) or 0) - over
+			local part = one.Part:Clone() :: MeshPart
+			part.CFrame = CFrame.lookAlong(place - f.Up * bed, (f.North * math.cos(luck * TAU) + f.East * math.sin(luck * TAU)), f.Up)
+			part:SetMaterialParameter("finish", Rect.new(0, 0, 0, Hash(key, try, 5) * 900))
+			part:SetMaterialParameter("other", Rect.new(if f.Salt then REACH else FRESH_REACH, 0, 0, 0))
+			part.Parent = parent
+			local school: School = { Part = part, Kind = kind }
+			table.insert(cell.Schools, school)
+			table.insert(all, school)
+			count += kind.Count
+		end
+		return true
+	end
+
+	type Want = { Row: number, Column: number, Key: number, Far: number }
+	local missing: { Want } = {}
+	local metres = math.rad(1) * planet.Radius
+	local function look_(): ()
+		stamp += 1
+		table.clear(missing)
+		if wanted then
+			grid:Near(latitude, longitude, reach + CELL, function(key, row, column, far)
+				local cell = held[key]
+				if cell ~= nil then
+					cell.Stamp = stamp
+				elseif far < reach + CELL * 0.5 then
+					table.insert(missing, { Row = row, Column = column, Key = key, Far = far })
+				end
+			end)
+			table.sort(missing, function(a: Want, b: Want)
+				return a.Far > b.Far
+			end)
+		end
+		for key, cell in held do
+			if cell.Stamp ~= stamp then
+				drop(key, cell)
+			end
+		end
+		atLatitude, atLongitude = latitude, longitude
+	end
+	task.spawn(function()
+		while alive do
+			local moved = math.max(math.abs(latitude - atLatitude), math.abs(longitude - atLongitude) * math.cos(math.rad(latitude))) * metres
+			if wanted and (moved > 8 or #missing > 0) or not wanted and next(held) ~= nil then
+				look_()
+				for _ = 1, 3 do
+					local want = missing[#missing]
+					if want == nil or #all >= MOST then
+						break
+					end
+					if lay(want.Row, want.Column, want.Key) then
+						missing[#missing] = nil
+					else
+						break
+					end
+				end
+				if #all >= MOST then
+					table.clear(missing)
+				end
+			end
+			task.wait()
+		end
+	end)
+
+	local toldAt = Vector3.zero
+	return {
+		Step = function(at: Vector3, lat: number, lon: number, depth: number, low: number)
+			eye, latitude, longitude = at, lat, lon
+			-- From above, fish are seen in shallow water alone, and from near by.
+			wanted = depth > 0 or low < 25
+			if at == toldAt then
+				return
+			end
+			toldAt = at
+			for _, school in all do
+				local from = school.Part.CFrame:PointToObjectSpace(at)
+				-- They make room for whoever swims into them.
+				school.Part:SetMaterialParameter("fear", Rect.new(from.X, from.Y, from.Z, if from.Magnitude < 12 then 1.6 else 0))
+			end
+		end,
+		Count = function()
+			return #all, count
+		end,
+		Destroy = function()
+			alive = false
+		end,
+	}
+end
+
+return Shoals

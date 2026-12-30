@@ -34,13 +34,14 @@ export type School = {
 
 local materials: { [boolean]: Material } = {}
 
--- What all fish wear. `round` is for schools on a ball, as `Swim.Round` has them.
-function Schools.Dress(round: boolean): Material
+-- What all fish wear. `round` is for schools on a ball, as `Swim.Round` has them, and `coats` is what `Paint.Coats` gives
+-- for kinds that were added. The first call says it for all.
+function Schools.Dress(round: boolean, coats: string?): Material
 	local material = materials[round]
 	if material == nil then
 		local swim, paint = if round then Swim.Round else Swim.Vertex, if round then Paint.Round else Paint.Surface
 		local name = if round then "ReefFishRound" else "ReefFish"
-		material = Look.Material(name, Look.Shader(`{name}Look`, swim .. "\n" .. Species.Constants() .. paint), { Pictures = { lines = "stripes" } })
+		material = Look.Material(name, Look.Shader(`{name}Look`, swim .. "\n" .. Species.Constants() .. (if round then coats or Paint.Plain else "") .. paint), { Pictures = { lines = "stripes" } })
 		materials[round] = material
 	end
 	return material

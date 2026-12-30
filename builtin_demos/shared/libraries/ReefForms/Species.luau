@@ -36,7 +36,9 @@ export type Kind = {
 
 local kinds: { [string]: Kind } = {}
 local count = 0
-local function Add(kind: any, from: string?)
+-- Adds a kind that has everything it does not name from another one. Gives its number in the shader. Whoever adds kinds of
+-- their own does it before the first school is dressed.
+local function Add(kind: any, from: string?): number
 	local whole: any = if from then table.clone(kinds[from]) else {}
 	for key, value in kind do
 		whole[key] = value
@@ -44,7 +46,9 @@ local function Add(kind: any, from: string?)
 	whole.Index = count
 	count += 1
 	kinds[whole.Name] = whole
+	return whole.Index
 end
+Species.Add = Add
 
 Add({
 	Name = "Anthias",
