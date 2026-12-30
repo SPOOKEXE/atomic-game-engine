@@ -34,6 +34,9 @@ namespace engine::render {
 	// Frames nobody has to show an atlas for before another may have its place. Every panel
 	// of Studio is a frame of its own, so one frame says nothing about the panel beside it.
 	inline constexpr uint64_t IMPOSTOR_IDLE_FRAMES = 8;
+	// Frames an atlas has to be shown for to be worth its bake. In a wood one saves about as
+	// much in 70 frames as its bake costs, and in smaller scenes less in each.
+	inline constexpr uint64_t IMPOSTOR_PAYS_FRAMES = 240;
 	// Frames after a bake before other textures may start one.
 	inline constexpr uint64_t IMPOSTOR_REST_FRAMES = 120;
 	// Frames a mesh that changed has to stand still before it is read again, twice as many
@@ -159,6 +162,12 @@ namespace engine::render {
 			// and comes back.
 			bool Sharpened = false;
 			uint64_t Used = 0;
+			// Since when it has been asked for without a pause.
+			uint64_t Since = 0;
+			// Frames it was shown or cast shade in since it got its place.
+			uint64_t Served = 0;
+			// Whether its place was taken from it.
+			bool Lost = false;
 			// The last frame a coarse sun map drew it, or zero.
 			uint64_t Shaded = 0;
 			// The most triangles it saved of late, and the frame it did.
@@ -286,6 +295,13 @@ namespace engine::render {
 		};
 
 		Entry *EntryOf(uint64_t key, uint64_t mesh);
+		// Notes that this frame asks for an entry.
+		void Touch(Entry &entry);
+		// Whether one that lost its place may ask for another already. If it was hardly shown
+		// before it did, the next bake would be as much in vain: when one turns among more
+		// looks than there are places, each would take the place of the one that comes into
+		// view next, for ever. It waits in view for as long as a bake takes to pay.
+		bool MayReturn(const Entry &entry) const;
 		// Whether something this view asked for needs another frame.
 		bool Working() const;
 		// Whether it is only wanted for its shade, which it is known to be good for.
@@ -316,6 +332,8 @@ namespace engine::render {
 		// Whether an atlas that was there already was only found once it was wanted, so that
 		// what is drawn of this view does not show it yet.
 		bool Found = false;
+		// Whether all places were taken when this view began.
+		bool Full = false;
 		uint64_t Frame = 0, ReadAt = 0, MadeAt = 0;
 		// The frame of the last view that left something to do.
 		uint64_t WorkedAt = 0;

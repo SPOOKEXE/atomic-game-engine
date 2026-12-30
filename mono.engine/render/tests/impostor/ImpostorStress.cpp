@@ -139,7 +139,7 @@ namespace {
 TEST_CASE("more looks than atlases while the camera turns and jumps", "[render][impostor][gpu]") {
 	StressStage stage(320, 180);
 	constexpr size_t PLACES = 10, LOOKS = 32;
-	constexpr int TURNS = 2, FRAMES = 120;
+	constexpr int TURNS = 8, FRAMES = 120;
 	for (size_t at = 0; at < LOOKS; ++at) {
 		const float turn = float(at) * 2.0f * std::numbers::pi_v<float> / float(LOOKS);
 		stage
@@ -170,11 +170,19 @@ TEST_CASE("more looks than atlases while the camera turns and jumps", "[render][
 		all += stage.Look();
 		held = std::max(held, library.Held());
 	};
-	for (int frame = 0; frame < TURNS * FRAMES; ++frame)
-		look(float(frame) * 2.0f * std::numbers::pi_v<float> / float(FRAMES));
-	// What comes into view may take the place of what left, once a turn at the most.
-	INFO(library.Bakes() << " atlases after " << TURNS << " turns");
-	CHECK(library.Bakes() <= PLACES + TURNS * LOOKS);
+	const auto spin = [&](int turns) {
+		for (int frame = 0; frame < turns * FRAMES; ++frame)
+			look(float(frame) * 2.0f * std::numbers::pi_v<float> / float(FRAMES));
+	};
+	spin(TURNS);
+	// What comes into view for the first time may take the place of what left. Then every look
+	// had one, none was in view for long enough to pay for it, and nothing is baked any more.
+	const uint64_t settled = library.Bakes();
+	INFO(settled << " atlases after " << TURNS << " turns");
+	CHECK(settled > PLACES);
+	CHECK(settled <= 2 * LOOKS);
+	spin(3);
+	CHECK(library.Bakes() == settled);
 	// Two sides that take turns share the places, and neither takes them from the other.
 	look(0.0f);
 	stage.Rest();

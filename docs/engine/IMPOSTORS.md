@@ -185,8 +185,16 @@ another mesh wants one, the atlas longest unused goes, if nothing asked for it i
 frames. Every panel of Studio is a frame of its own, so what one panel leaves unused may be
 on the next. When all of them are in use, the one that saves the fewest triangles leaves its
 place to a mesh that would save more than four times as many, and otherwise the mesh without
-a place keeps its simplest level. While something is baked, 30 MiB more are held (21 MiB without
-blocks), and given back 240 frames later.
+a place keeps its simplest level.
+
+A mesh that lost its place gets another in the same way if it was shown for 240 frames before
+that, which is about when a bake has paid for itself. If it was shown for less, it first has to
+be in view for 240 frames. So nothing is baked by turns when a camera spins among more looks
+than there are places: some looks keep their atlas and the others stay meshes until the camera
+rests.
+
+While something is baked, 30 MiB more are held (21 MiB without blocks), and given back 240
+frames later.
 
 Measured by `mono.engine/render/benchmarks/ImpostorCost.cpp`: `dev` preset with
 the renderer optimised (`-O2`), RTX 4090, 1920 by 1080, on a machine busy with other

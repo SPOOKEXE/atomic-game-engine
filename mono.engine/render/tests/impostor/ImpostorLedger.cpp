@@ -392,3 +392,48 @@ TEST_CASE("a mixed wood is all impostors while one walks and turns in it", "[ren
 	CHECK(ImpostorAtlasBytes(true) * MAXIMUM_IMPOSTORS <= IMPOSTOR_BUDGET);
 	CHECK(ImpostorAtlasBytes(true) * (MAXIMUM_IMPOSTORS + 1) > IMPOSTOR_BUDGET);
 }
+
+TEST_CASE("turning among more looks than places comes to rest", "[render][impostor]") {
+	// Places for a half, a look less than all of them, and a wide view.
+	struct Ring {
+		int Looks, Seen, Step;
+	};
+	for (const Ring &ring : {Ring{32, 6, 5}, Ring{Trial::PLACES + 1, 5, 9}, Ring{40, 14, 3}}) {
+		INFO(ring.Looks << " looks, " << ring.Seen << " in view, " << ring.Step << " frames for each");
+		Trial trial;
+		for (int number = 0; number < ring.Looks; ++number)
+			trial.Know(number);
+		const auto view = [&](int first) {
+			std::vector<Wish> wishes;
+			for (int seen = 0; seen < ring.Seen; ++seen)
+				wishes.push_back({.Mesh = CrateName((first + seen) % ring.Looks)});
+			return wishes;
+		};
+		// The impostors shown over one turn.
+		const auto turn = [&] {
+			size_t shown = 0;
+			for (int first = 0; first < ring.Looks; ++first)
+				trial.Show(view(first), ring.Step), shown += trial.Shown;
+			return shown;
+		};
+		for (int turns = 0; turns < 40; ++turns)
+			turn();
+		const int settled = trial.Bakes;
+		// Each was made once and few of them twice.
+		CHECK(settled <= 2 * ring.Looks);
+		size_t least = size_t(ring.Looks * ring.Seen);
+		for (int turns = 0; turns < 40; ++turns)
+			least = std::min(least, turn());
+		CHECK(trial.Bakes == settled);
+		// Every place is of use all the while.
+		CHECK(least == Trial::PLACES * size_t(ring.Seen));
+
+		// Who stops gets all that is in view, though the places are taken.
+		const std::vector<Wish> still = view(ring.Looks / 3);
+		trial.Show(still, int(IMPOSTOR_PAYS_FRAMES) + 10 * ring.Seen);
+		CHECK(trial.Shown == size_t(ring.Seen));
+		trial.Show(still);
+		CHECK(trial.Ledger.WorkSignature() == 0);
+		CHECK(trial.Checks <= ring.Looks);
+	}
+}

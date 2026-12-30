@@ -60,10 +60,13 @@ namespace engine::render {
 		Wanted.clear();
 		Unread.clear();
 		Stuck = Resting = Found = false;
+		size_t held = 0;
 		for (auto &[place, entry] : Entries) {
 			if (entry.Shaded + IMPOSTOR_SHADE_FRAMES < Frame) entry.Shades = false;
 			if ((entry.State == Stage::Refused && !entry.Shades) || entry.Yields) Drop(entry);
+			held += entry.Held ? 1 : 0;
 		}
+		Full = held >= Places;
 		std::erase_if(Waits, [&](const auto &wait) {
 			return wait.second.Last + IMPOSTOR_IDLE_FRAMES < Frame;
 		});
@@ -86,10 +89,22 @@ namespace engine::render {
 		return found == Entries.end() ? nullptr : &found->second;
 	}
 
+	void ImpostorLedger::Touch(Entry &entry) {
+		if (entry.Used == Frame) return;
+		if (entry.Used + IMPOSTOR_IDLE_FRAMES < Frame) entry.Since = Frame;
+		if (entry.Shown || entry.Shades) ++entry.Served;
+		entry.Used = Frame;
+	}
+
+	bool ImpostorLedger::MayReturn(const Entry &entry) const {
+		return !Full || !entry.Lost || entry.Served >= IMPOSTOR_PAYS_FRAMES ||
+			   entry.Since + IMPOSTOR_PAYS_FRAMES <= Frame;
+	}
+
 	const ImpostorAtlas *ImpostorLedger::Find(uint64_t key, uint64_t mesh) {
 		Entry *const entry = EntryOf(key, mesh);
 		if (entry == nullptr) return nullptr;
-		entry->Used = Frame;
+		Touch(*entry);
 		return entry->Shown ? &entry->Atlas : nullptr;
 	}
 
@@ -136,7 +151,7 @@ namespace engine::render {
 		if (const auto found = Entries.find(source.Place); found != Entries.end()) {
 			Entry &entry = found->second;
 			Found = Found || (moved && entry.Shown);
-			entry.Used = Frame;
+			Touch(entry);
 			if (subject.Worth >= Saves(entry)) {
 				entry.Worth = subject.Worth;
 				entry.WorthAt = Frame;
@@ -154,6 +169,11 @@ namespace engine::render {
 					Resting = true;
 					return;
 				}
+			}
+			if (!MayReturn(entry)) {
+				// A still picture waits for this too.
+				Resting = true;
+				return;
 			}
 		}
 		// Two worlds that show one tree ask for one atlas.
@@ -226,6 +246,8 @@ namespace engine::render {
 	void ImpostorLedger::Drop(Entry &entry) {
 		if (entry.Atlas.Colour != nullptr || entry.Atlas.Surface != nullptr || entry.Atlas.Traits != nullptr)
 			Dropped.push_back(entry.Atlas);
+		// One that was refused or no longer needed for its shade gave its place away itself.
+		if (entry.Held) entry.Lost = entry.Shown || entry.Shades || entry.State == Stage::Baking;
 		entry.Atlas = {};
 		entry.Held = entry.Shown = entry.Shades = entry.Yields = false;
 	}
@@ -313,7 +335,7 @@ namespace engine::render {
 		}
 		const ImpostorSubject &subject = asked->Subject;
 		Entry &entry = Entries[asked->Place];
-		entry.Used = Frame;
+		Touch(entry);
 		const bool fresh = MakingPlace == 0 || entry.Recipe != subject.Recipe;
 		if (fresh) {
 			if (!entry.Held && !Room()) {
@@ -324,7 +346,9 @@ namespace engine::render {
 			entry.Judged = entry.Judged && same && !sharper;
 			entry.Sharpened = same && (entry.Sharpened || sharper);
 			entry.State = Stage::Baking;
+			if (!entry.Held) entry.Served = 0;
 			entry.Held = true;
+			entry.Lost = false;
 			entry.Recipe = subject.Recipe;
 			entry.Blurred = false;
 			entry.Atlas.Box = asked->Box;
