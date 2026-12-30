@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/weather/WeatherEffects.hpp>
@@ -11,6 +12,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.weather-effects")
 TEST_DEPENDS("engine.weather.consumers")
@@ -99,6 +103,47 @@ TEST_CASE("weather emits generic particles and preserves them across quiet maint
 	render::CollectWeatherEffects(store, view, frame, ribbons, lights);
 	CHECK_FALSE(frame.Precipitation);
 	CHECK_FALSE(frame.HasLighting);
+}
+
+TEST_CASE("weather reads the rows of a world again only when they moved", "[weather]") {
+	ecs::Store store("weather.effects.rows");
+	auto view = ViewOf(store, Provider(store));
+	std::vector<scene::DrawInstance> rows(64);
+	for (size_t row = 0; row < rows.size(); ++row)
+		rows[row].Frame.Position = {float(row) * 4, 40, 0};
+	view.Instances = rows;
+	view.InstanceRevision = 7;
+	render::WeatherEffectsFrame frame;
+	effects::RibbonBuffer ribbons;
+	std::vector<render::SceneLight> lights;
+	const auto counts = [&] {
+		core::DeltaProfile::SetEnabled(true);
+		render::CollectWeatherEffects(store, view, frame, ribbons, lights);
+		core::DeltaProfile::EndFrame();
+		core::DeltaSample sample;
+		core::DeltaProfile::Read(sample);
+		core::DeltaProfile::SetEnabled(false);
+		const auto hits = [&](std::string_view name) {
+			uint64_t found = 0;
+			for (const core::DeltaSource &source : sample.Sources)
+				if (source.Name == name) found += source.Total.Hits;
+			return found;
+		};
+		return std::pair{hits("render.weather.geometry.read"), hits("render.weather.effects.rebuild")};
+	};
+	CHECK(counts() == std::pair<uint64_t, uint64_t>{1, 1});
+	CHECK(counts() == std::pair<uint64_t, uint64_t>{0, 0});
+	// Rows written again as they were are read, and change nothing.
+	view.InstanceRevision = 8;
+	CHECK(counts() == std::pair<uint64_t, uint64_t>{1, 0});
+	rows[3].Frame.Position.Y = 30;
+	view.InstanceRevision = 9;
+	CHECK(counts() == std::pair<uint64_t, uint64_t>{1, 1});
+	// Without a promise every call reads them.
+	view.InstanceRevision = 0;
+	CHECK(counts() == std::pair<uint64_t, uint64_t>{1, 0});
+	rows[3].Frame.Position.Y = 31;
+	CHECK(counts() == std::pair<uint64_t, uint64_t>{1, 1});
 }
 
 TEST_CASE("an authored particle field gives a weather's precipitation its look", "[weather]") {

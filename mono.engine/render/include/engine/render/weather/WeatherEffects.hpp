@@ -60,6 +60,9 @@ namespace engine::render {
 		uint64_t Tick = 0;
 		uint64_t Epoch = 0;
 		uint64_t Geometry = 0;
+		// The rows `Geometry` was read from, and their `View::InstanceRevision`.
+		std::span<const scene::DrawInstance> GeometryRows;
+		uint64_t GeometryRevision = 0;
 		uint32_t Definition = 0;
 		core::Vector3 CentreMetres;
 		//@}

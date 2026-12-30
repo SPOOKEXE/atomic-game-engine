@@ -1,6 +1,7 @@
 #include "weather/WeatherFallback.hpp"
 #include "weather/WeatherLook.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -348,7 +349,16 @@ namespace engine::render {
 			std::floor(eye.Y / CAMERA_TILE_METRES) * CAMERA_TILE_METRES + PRECIPITATION_HEIGHT_METRES * 0.5f,
 			std::floor(eye.Z / CAMERA_TILE_METRES) * CAMERA_TILE_METRES
 		};
-		const uint64_t geometry = GeometrySignature(view.Instances);
+		// Rows that promise to be as they were are not read again to find that out.
+		uint64_t geometry = frame.Geometry;
+		if (view.InstanceRevision == 0 || view.InstanceRevision != frame.GeometryRevision ||
+			view.Instances.data() != frame.GeometryRows.data() ||
+			view.Instances.size() != frame.GeometryRows.size()) {
+			ENGINE_DELTA("render.weather.geometry.read");
+			geometry = GeometrySignature(view.Instances);
+			frame.GeometryRows = view.Instances;
+			frame.GeometryRevision = view.InstanceRevision;
+		}
 		// Half-second emission maintenance stays responsive to geometry, teleports
 		// and definition changes; particle motion itself remains a device step.
 		const uint64_t maintenanceTicks = std::max(1u, clock.TickRate / 2u);
@@ -396,6 +406,7 @@ namespace engine::render {
 			}
 		}
 		if (rebuild) {
+			ENGINE_DELTA("render.weather.effects.rebuild");
 			frame.Precipitation = CollectPrecipitation(store, view, centre, frame.Signature);
 			frame.World = store.Identity();
 			frame.Epoch = clock.Epoch;
