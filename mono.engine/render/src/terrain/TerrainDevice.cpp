@@ -212,6 +212,8 @@ namespace engine::render {
 		Fragment = state.LoadShader("terrain.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 3, 2);
 		TurfVertex = state.LoadShader("terrain-turf.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
 		TurfFragment = state.LoadShader("terrain-turf.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 3, 2);
+		TurfDepthFragment =
+			state.LoadShader("terrain-turf-depth.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 3, 2);
 		ShadowVertex = state.LoadShader("terrain-shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
 		ShadowFragment = state.LoadShader("terrain-shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
 		PictureFragment = state.LoadShader("terrain-forward.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 3, 2);
@@ -241,16 +243,37 @@ namespace engine::render {
 		info.target_info.depth_stencil_format = state.DepthFormat;
 		Surface = state.Graphics.Create(info);
 
-		if (TurfVertex != nullptr && TurfFragment != nullptr) {
+		// A recipe's depth without its colours, and its colours where that depth is still the nearest.
+		const auto depthOf = [&](SDL_GPUGraphicsPipelineCreateInfo recipe, SDL_GPUShader *fragment) {
+			auto unwritten = state.VariantGBufferTargets;
+			for (SDL_GPUColorTargetDescription &target : unwritten) {
+				target.blend_state = {};
+				target.blend_state.enable_color_write_mask = true;
+			}
+			recipe.fragment_shader = fragment;
+			recipe.target_info.color_target_descriptions = unwritten.data();
+			return state.Graphics.Create(recipe);
+		};
+		const auto seenOf = [&](SDL_GPUGraphicsPipelineCreateInfo recipe) {
+			recipe.depth_stencil_state.enable_depth_write = false;
+			recipe.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_EQUAL;
+			return state.Graphics.Create(recipe);
+		};
+		SurfaceDepth = depthOf(info, ShadowFragment);
+		SurfaceSeen = seenOf(info);
+		if (TurfVertex != nullptr && TurfFragment != nullptr && TurfDepthFragment != nullptr) {
 			SDL_GPUGraphicsPipelineCreateInfo turf = info;
 			turf.vertex_shader = TurfVertex;
 			turf.fragment_shader = TurfFragment;
 			turf.vertex_input_state.vertex_buffer_descriptions = TURF_BUFFERS;
 			turf.vertex_input_state.num_vertex_attributes = uint32_t(std::size(TERRAIN_ATTRIBUTES));
-			TurfSurface = state.Graphics.Create(turf);
+			TurfDepth = depthOf(turf, TurfDepthFragment);
+			TurfSeen = seenOf(turf);
 		}
-		if (TurfSurface == nullptr)
-			ENGINE_WARN("terrain: far grass is only the colour of its layer: {}", SDL_GetError());
+		// Grass needs all of them, or its slices would leave holes.
+		Turfs =
+			SurfaceDepth != nullptr && SurfaceSeen != nullptr && TurfDepth != nullptr && TurfSeen != nullptr;
+		if (!Turfs) ENGINE_WARN("terrain: far grass is only the colour of its layer: {}", SDL_GetError());
 
 		SDL_GPUGraphicsPipelineCreateInfo shadow = info;
 		shadow.vertex_shader = ShadowVertex;
@@ -1139,8 +1162,7 @@ namespace engine::render {
 			climates = !bound.Arriving;
 			Rules = TerrainRulesFor(ground.Layers, eye, round, bound.Side);
 			Colours = TerrainColoursFor(ground.Layers, ground.Maps, eye, round);
-			Turf = TurfSurface != nullptr ? TerrainTurfFor(ground.Layers, frame.FocalPixels)
-										  : TerrainTurfUniforms{};
+			Turf = Turfs ? TerrainTurfFor(ground.Layers, frame.FocalPixels) : TerrainTurfUniforms{};
 			CoverGround(state, command, view);
 			CoverRivers(state, command, ground, eye, detail);
 			if (RiverRows == nullptr) return;
@@ -1459,20 +1481,6 @@ namespace engine::render {
 		return calls.Looks[look].Runs;
 	}
 
-	void TerrainDevice::DrawTurf(
-		RendererAccess::Impl &state,
-		SDL_GPUCommandBuffer *command,
-		SDL_GPURenderPass *pass,
-		const PassClip &fromEye,
-		TargetFormats formats
-	) {
-		state.Graphics.Bind(
-			pass, state.WireframeMode ? state.Graphics.Lines(TurfSurface) : TurfSurface, formats
-		);
-		BindCover(state, command, pass);
-		DrawCalls(command, pass, Shown->List.Turf, 0, fromEye);
-	}
-
 	std::array<SDL_GPUBuffer *, 2> TerrainDevice::CoverRows(const RendererAccess::Impl &state) const {
 		SDL_GPUBuffer *const crowns = state.Foliage != nullptr ? state.Foliage->CrownRows() : nullptr;
 		return {crowns != nullptr ? crowns : state.NoCrowns, RiverRows};
@@ -1504,20 +1512,34 @@ namespace engine::render {
 		TargetFormats formats
 	) {
 		if (!Draws(eye)) return 0;
-		if (eye == TerrainEye::Camera) {
-			state.Graphics.Bind(pass, state.WireframeMode ? state.Graphics.Lines(Surface) : Surface, formats);
-			BindCover(state, command, pass);
-		} else
-			state.Graphics.Bind(pass, Shadow, formats);
 		const glm::mat4 fromEye = FromEye(viewProjection);
 		const PassClip clip =
 			eye == TerrainEye::Camera ? PassClip::OfScene(fromEye) : PassClip::OfOwnDepth(fromEye);
-		uint32_t calls = DrawCalls(command, pass, Shown->List.Own[size_t(eye)], 0, clip);
-		// After the ground, so that a hill in front hides the grass behind it.
-		if (eye == TerrainEye::Camera && Shown->List.Turf.Draws(0)) {
-			DrawTurf(state, command, pass, clip, formats);
-			calls += Shown->List.Turf.Looks.front().Runs;
+		if (eye != TerrainEye::Camera) {
+			state.Graphics.Bind(pass, Shadow, formats);
+			return DrawCalls(command, pass, Shown->List.Own[size_t(eye)], 0, clip);
 		}
+		const Calls &ground = Shown->List.Own[size_t(eye)], &turf = Shown->List.Turf;
+		const bool turfed = turf.Draws(0);
+		uint32_t calls = 0;
+		const auto draw = [&](const TargetPipeline &pipeline, const Calls &what, bool covered = true) {
+			state.Graphics.Bind(
+				pass, state.WireframeMode ? state.Graphics.Lines(pipeline) : pipeline, formats
+			);
+			if (covered) BindCover(state, command, pass);
+			calls += DrawCalls(command, pass, what, 0, clip);
+		};
+		if (!turfed) {
+			draw(Surface, ground);
+			return calls;
+		}
+		// Far grass is many slices of tufts a few pixels wide, and to find the layers of a pixel is
+		// dear. So what is nearest is found first, by the cheapest tests, and each pixel is coloured
+		// once. The ground's depth comes first, so that a hill in front hides the grass behind it.
+		draw(SurfaceDepth, ground, false);
+		draw(TurfDepth, turf);
+		draw(SurfaceSeen, ground);
+		draw(TurfSeen, turf);
 		return calls;
 	}
 

@@ -576,13 +576,6 @@ namespace engine::render {
 		BindCover(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass) const;
 		// The rows the ground's shaders read: the view's crowns, then the rivers.
 		std::array<SDL_GPUBuffer *, 2> CoverRows(const RendererAccess::Impl &state) const;
-		void DrawTurf(
-			RendererAccess::Impl &state,
-			SDL_GPUCommandBuffer *command,
-			SDL_GPURenderPass *pass,
-			const PassClip &fromEye,
-			TargetFormats formats
-		);
 		// Draws what a look sees.
 		//
 		// @return How many draw calls that took.
@@ -614,8 +607,11 @@ namespace engine::render {
 		SDL_GPUShader *Vertex = nullptr, *Fragment = nullptr, *ShadowVertex = nullptr,
 					  *ShadowFragment = nullptr, *PictureFragment = nullptr, *Whole = nullptr,
 					  *LayerFragment = nullptr, *ReliefFragment = nullptr, *MaskFragment = nullptr,
-					  *TurfVertex = nullptr, *TurfFragment = nullptr;
-		TargetPipeline Surface, Shadow, Picture, Mask, TurfSurface;
+					  *TurfVertex = nullptr, *TurfFragment = nullptr, *TurfDepthFragment = nullptr;
+		TargetPipeline Surface, Shadow, Picture, Mask;
+		// For ground under far grass: the depth of both first, then the colours of what of them is seen.
+		TargetPipeline SurfaceDepth, SurfaceSeen, TurfDepth, TurfSeen;
+		bool Turfs = false;
 		SDL_GPUGraphicsPipeline *LayerPipeline = nullptr, *ReliefPipeline = nullptr,
 								*ScatterPipeline = nullptr;
 		SDL_GPUSampler *Tiled = nullptr, *Smooth = nullptr;
