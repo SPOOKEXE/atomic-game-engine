@@ -412,6 +412,7 @@ namespace engine::script {
 			count("Chunks", stats.Chunks);
 			count("Tiles", stats.Tiles);
 			count("Waiting", stats.Waiting);
+			out.Entries.emplace_back("NearestMissing", PlainNumber(stats.NearestMissing));
 			count("Trees", stats.Trees);
 			count("GroundPlants", stats.GroundPlants);
 			count("Trunks", stats.Trunks);

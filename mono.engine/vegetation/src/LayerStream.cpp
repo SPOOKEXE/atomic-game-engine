@@ -191,6 +191,7 @@ namespace engine::vegetation {
 		std::span<const Vector3> bodies,
 		std::span<const Vector3> viewers,
 		std::span<const Vector3> ahead,
+		std::span<const Vector3> farAhead,
 		bool moved,
 		uint64_t species
 	) {
@@ -204,7 +205,7 @@ namespace engine::vegetation {
 		// Before publishing, which waits for the chunks this finds solid.
 		if (Chunks.empty()) Opens = store.Time().Tick + FIRST_TICKS;
 		if (Unsurveyed || (moved && Outgrown(role, bodies, viewers)))
-			Survey(store, role, bodies, viewers, ahead);
+			Survey(store, role, bodies, viewers, ahead, farAhead);
 		else if (moved)
 			SurveyNear(store.Time().Tick, role, bodies, viewers);
 		Publish(store, pool);
@@ -747,7 +748,8 @@ namespace engine::vegetation {
 		VegetationRole role,
 		std::span<const Vector3> bodies,
 		std::span<const Vector3> viewers,
-		std::span<const Vector3> ahead
+		std::span<const Vector3> ahead,
+		std::span<const Vector3> farAhead
 	) {
 		ENGINE_PROFILE("vegetation.survey");
 		Unsurveyed = false;
@@ -833,7 +835,7 @@ namespace engine::vegetation {
 		Reached = Seen;
 		ReachedBodies.assign(bodies.begin(), bodies.end());
 		ReachedAs = role;
-		SurveyRing(role, viewers);
+		SurveyRing(role, viewers, farAhead);
 	}
 
 	// Measures the chunks near the viewers again, where a step decides about trunks and ground

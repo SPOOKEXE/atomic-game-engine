@@ -537,6 +537,44 @@ TEST_CASE("far trees of a planet are the ones whose trunks stand near by") {
 	CHECK(ball.Trunks().empty());
 }
 
+TEST_CASE("an eye that flies over a planet finds its trees grown where it comes to") {
+	VegetationLayer layer = Ball::Near();
+	layer.FarDistance = 420.0f;
+	Ball ball(layer);
+	ball.GrowAnywhere({"Birch"});
+	const auto along = [](double metres) {
+		const double turn = metres / RADIUS;
+		return Unit({std::sin(turn), 0.3, std::cos(turn)});
+	};
+	const auto missing = [&] { return StatsOf(ball.World, ball.Layer).NearestMissing; };
+	ball.LookAt(along(0.0), 60.0);
+	ball.Tick(VegetationRole::Presented);
+	CHECK(missing() > 0.0f);
+	ball.Settle();
+	CHECK(missing() == 0.0f);
+	// Four metres a tick, for long enough to be known as its speed.
+	constexpr double SPEED = 4.0;
+	double gone = 0.0;
+	for (int tick = 0; tick < 60; ++tick) {
+		ball.LookAt(along(gone += SPEED), 60.0);
+		ball.Tick(VegetationRole::Presented);
+		for (int wait = 0; wait < 5000 && missing() > 0.0f; ++wait) {
+			// Another tick at the same place would be an eye that slows down.
+			ball.LookAt(along(gone += SPEED), 60.0);
+			ball.Tick(VegetationRole::Presented);
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		}
+	}
+	// So the next seventy ticks need no worker to be done with anything.
+	for (int step = 0; step < 4; ++step) {
+		ball.LookAt(along(gone += SPEED * 17.5), 60.0);
+		ball.Tick(VegetationRole::Presented);
+		const float nearest = missing();
+		CAPTURE(step, nearest);
+		CHECK((nearest == 0.0f || nearest > layer.FarDistance));
+	}
+}
+
 TEST_CASE("a layer of a whole planet grows each biome where the planet has it") {
 	Ball ball(Ball::Near());
 	const PlanetSpecies all = PlanetSpeciesOf(ball.World, Ball::Near());

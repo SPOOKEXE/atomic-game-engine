@@ -30,6 +30,7 @@ namespace engine::vegetation {
 		// The same of one clump in it.
 		constexpr double CLUMP_WIDTH = 1.7;
 		constexpr uint64_t HEIGHTS = 0x5357415244;
+		constexpr uint64_t GROVES = 0x47524f564553;
 		constexpr uint64_t CLUMPS = 0x434c554d50;
 
 		// One site with a species chosen, before spacing thins them.
@@ -357,6 +358,8 @@ namespace engine::vegetation {
 			SuitabilityFor(uint16_t, const SpeciesRecipe &recipe, const ClimateSample &climate, float light) {
 				return SuitabilityOf(recipe, climate, light);
 			}
+			// Woods of flat ground stay as saved worlds have them.
+			static void Gather(std::span<std::pair<uint16_t, float>>) {}
 			float ClumpHere() {
 				return Clumps.At(Place.X / CLUMP_WIDTH, Place.Z / CLUMP_WIDTH);
 			}
@@ -448,7 +451,8 @@ namespace engine::vegetation {
 				: Settings(settings), Biomes(biomes), Soil(soil), Gathered(std::move(sites)),
 				  Fertile(Combine(settings.Seed, SOILS), 3), Heights(Combine(settings.Seed, HEIGHTS), 3),
 				  Clumps(Combine(settings.Seed, CLUMPS), 2), Drifts(Combine(settings.Seed, DRIFTS), 3),
-				  Mottles(Combine(settings.Seed, MOTTLES), 2), Patches(species.size()) {
+				  Mottles(Combine(settings.Seed, MOTTLES), 2), Patches(species.size()),
+				  Groves(species.size()), Names(species) {
 				// Whoever asks for a chunk of a face looks at its plants along the same two axes.
 				const scene::PlanetFaceAxes axes =
 					scene::PlanetFaceAxesOf(static_cast<uint32_t>(key.Face) % scene::PLANET_FACES);
@@ -517,6 +521,30 @@ namespace engine::vegetation {
 										 Suitability(recipe.Moisture, climate.Moisture);
 				return suits;
 			}
+			// Trees of one kind stand together in groves some hundred metres wide. Mixed tree by tree, a wood
+			// seen from above is speckle. How many trees there are in all stays as it was.
+			//
+			// @param weights Each species with the sum of the weights up to and with its own.
+			void Gather(std::span<std::pair<uint16_t, float>> weights) {
+				constexpr double GROVE = 190.0;
+				constexpr float FEWEST = 0.05f;
+				if (weights.size() < 2) return;
+				float before = 0.0f, sum = 0.0f;
+				for (auto &[index, upTo] : weights) {
+					const float own = upTo - before;
+					before = upTo;
+					std::optional<SolidMap> &groves = Groves[index];
+					if (!groves)
+						groves.emplace(
+							Combine(Combine(Settings.Seed, GROVES), HashText(Names[index].Name)), 2
+						);
+					const float here = Ramp(-0.1f, 0.35f, NoiseAt(*groves, *Here, GROVE));
+					sum += own * (FEWEST + (1.0f - FEWEST) * here);
+					upTo = sum;
+				}
+				for (auto &[index, upTo] : weights)
+					upTo *= before / sum;
+			}
 			float ClumpHere() {
 				return NoiseAt(Clumps, *Here, CLUMP_WIDTH);
 			}
@@ -562,7 +590,8 @@ namespace engine::vegetation {
 			scene::PlanetBiomeShares Shares{};
 			SolidMap Fertile, Heights, Clumps, Drifts, Mottles;
 			// One for each species that somebody asked for.
-			std::vector<std::optional<SolidMap>> Patches;
+			std::vector<std::optional<SolidMap>> Patches, Groves;
+			std::span<const SpeciesRecipe> Names;
 		};
 
 		// The plants of either kind of ground.
@@ -636,6 +665,7 @@ namespace engine::vegetation {
 						total += suits * recipe.Abundance * space.ShareOf(index, recipe);
 						weights.emplace_back(index, total);
 					}
+					if (stratum == static_cast<size_t>(Stratum::Canopy)) space.Gather(weights);
 					// Below one, part of the ground stays bare; above, species share it.
 					const float pick = random.Unit() * std::max(total, 1.0f);
 					const auto chosen =

@@ -96,6 +96,9 @@ namespace engine::vegetation {
 		// How many of them were placed here since the layer came. Worlds of one process that
 		// stand the same wood share the rest.
 		size_t TilesPlaced = 0;
+		// Metres over the ground from a viewer to the nearest of those squares whose trees are not
+		// drawn yet. Zero when all are.
+		float NearestMissing = 0.0f;
 		// Trees, shrubs and logs standing, and ground cover.
 		size_t Trees = 0;
 		size_t GroundPlants = 0;

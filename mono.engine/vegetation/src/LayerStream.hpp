@@ -198,6 +198,8 @@ namespace engine::vegetation {
 		// @param viewers Where anybody looks from. The same, but for a world watched
 		//                from outside.
 		// @param ahead   Where fast ones will soon be, for growing early what they come to.
+		// @param farAhead The same for far trees, some seconds off and up or down as well. Round ground
+		//                 alone looks at it.
 		// @param moved   Whether a viewer moved since the last call.
 		// @param species Counts edits of any species in the world.
 		void Step(
@@ -208,6 +210,7 @@ namespace engine::vegetation {
 			std::span<const core::Vector3> bodies,
 			std::span<const core::Vector3> viewers,
 			std::span<const core::Vector3> ahead,
+			std::span<const core::Vector3> farAhead,
 			bool moved,
 			uint64_t species
 		);
@@ -414,7 +417,8 @@ namespace engine::vegetation {
 			VegetationRole role,
 			std::span<const core::Vector3> bodies,
 			std::span<const core::Vector3> viewers,
-			std::span<const core::Vector3> ahead
+			std::span<const core::Vector3> ahead,
+			std::span<const core::Vector3> farAhead
 		);
 		void SurveyNear(
 			uint64_t tick,
@@ -511,7 +515,9 @@ namespace engine::vegetation {
 		bool FineWanted(const Tile &tile) const;
 		// Whether the canopy trees of a chunk are drawn by its tile.
 		bool Shown(ChunkKey chunk) const;
-		void SurveyRing(VegetationRole role, std::span<const core::Vector3> viewers);
+		void SurveyRing(
+			VegetationRole role, std::span<const core::Vector3> viewers, std::span<const core::Vector3> ahead
+		);
 		void WorkRing(
 			ecs::Store &store,
 			std::shared_ptr<const PaintHeld> &paint,

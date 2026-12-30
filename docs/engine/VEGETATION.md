@@ -168,6 +168,10 @@ What differs from flat ground:
 - Nothing grows in the sea, in a lake, where somebody dug or heaped up the ground, or
   where it is painted. An edit takes the plants on it and moves no other.
 - The slope towards the equator is the warm one.
+- Trees of one kind stand together in groves some 200 metres wide, so a wood seen from
+  above has patches and no speckle.
+- Far trees are worked out ahead of an eye that flies, up to 1200 metres along its way.
+  `GetStats(layer).NearestMissing` tells how near the nearest are that came too late.
 - Density is by true area, so a wood is as dense at the corner of a cube face as in its
   middle.
 

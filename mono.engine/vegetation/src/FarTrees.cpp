@@ -33,6 +33,9 @@ namespace engine::vegetation {
 		constexpr float FINE_REACH_ROUND = 384.0f;
 		// Tiles placed at once.
 		constexpr size_t MAXIMUM_RING = 16;
+		// On round ground an eye comes down from space at kilometres a second. Its ground is worked out
+		// by the same workers, and with a few tiles in their queue the trees come last.
+		constexpr size_t MAXIMUM_RING_ROUND = 96;
 		// Groves filled in one tick. Each copies a few thousand trees.
 		constexpr size_t GROVES_A_TICK = 4;
 	}
@@ -55,7 +58,11 @@ namespace engine::vegetation {
 	}
 
 	// Works out which tiles there should be, and how far each is.
-	void LayerStream::SurveyRing(VegetationRole role, std::span<const Vector3> viewers) {
+	//
+	// @param ahead Where the fast viewers will soon be, on round ground alone.
+	void LayerStream::SurveyRing(
+		VegetationRole role, std::span<const Vector3> viewers, std::span<const Vector3> ahead
+	) {
 		const bool grows = role == VegetationRole::Presented && Settings.Density > 0.0f &&
 						   std::ranges::any_of(Now->Species, [](const SpeciesRecipe &recipe) {
 							   return recipe.Layer == Stratum::Canopy;
@@ -72,8 +79,7 @@ namespace engine::vegetation {
 		RingDue = true;
 		const world::WorldPoint &zero = Now->Settings.Zero;
 		const auto across = [&](ChunkKey key, int shift) {
-			if (Now->Cells != nullptr)
-				return AwayFrom(Eyes, key, shift, Now->Cells->MiddleOf(key, shift));
+			if (Now->Cells != nullptr) return AwayFrom(Eyes, key, shift, Now->Cells->MiddleOf(key, shift));
 			const float extent = CHUNK_EXTENT * static_cast<float>(int64_t{1} << shift);
 			float nearest = 1e9f;
 			for (const Vector3 &viewer : viewers)
@@ -82,11 +88,32 @@ namespace engine::vegetation {
 			return nearest;
 		};
 		TileOrder.clear();
+		std::vector<ChunkKey> wanted;
+		if (reach > 0.0f && Now->Cells != nullptr) {
+			// Whole groves. One that waits for a corner still out of reach shows none of its trees.
+			std::vector<ChunkKey> groves;
+			for (const std::span<const Vector3> places : {viewers, ahead})
+				for (const Vector3 &place : places)
+					AppendNear(place, reach, TILE_SHIFT + GROVE_SHIFT, groves);
+			std::ranges::sort(groves);
+			groves.erase(std::unique(groves.begin(), groves.end()), groves.end());
+			for (const ChunkKey &grove : groves)
+				for (int64_t z = 0; z < GROVE_TILES; ++z)
+					for (int64_t x = 0; x < GROVE_TILES; ++x)
+						wanted.push_back({grove.X * GROVE_TILES + x, grove.Z * GROVE_TILES + z, grove.Face});
+			std::ranges::sort(wanted);
+		} else if (reach > 0.0f) {
+			for (const Vector3 &viewer : viewers)
+				AppendNear(viewer, reach, TILE_SHIFT, wanted);
+		}
+		const auto asked = [&](ChunkKey key) {
+			return Now->Cells != nullptr && std::ranges::binary_search(wanted, key);
+		};
 		for (auto tile = Tiles.begin(); tile != Tiles.end();) {
 			tile->second.Across = across(tile->first, TILE_SHIFT);
 			// The tiles of a grove go together, or its field is filled for each of them.
 			if (reach <= 0.0f ||
-				(tile->second.Across > reach + KEEP_TILE &&
+				(tile->second.Across > reach + KEEP_TILE && !asked(tile->first) &&
 				 across(Within(tile->first, GROVE_SHIFT), TILE_SHIFT + GROVE_SHIFT) > reach + KEEP_TILE)) {
 				FellTile(tile->first, tile->second);
 				tile = Tiles.erase(tile);
@@ -95,16 +122,11 @@ namespace engine::vegetation {
 			TileOrder.push_back({tile->second.Across, tile->first, &tile->second});
 			++tile;
 		}
-		if (reach > 0.0f) {
-			std::vector<ChunkKey> wanted;
-			for (const Vector3 &viewer : viewers)
-				AppendNear(viewer, reach, TILE_SHIFT, wanted);
-			for (const ChunkKey &key : wanted) {
-				const auto [tile, fresh] = Tiles.try_emplace(key);
-				if (!fresh) continue;
-				tile->second.Across = across(key, TILE_SHIFT);
-				TileOrder.push_back({tile->second.Across, key, &tile->second});
-			}
+		for (const ChunkKey &key : wanted) {
+			const auto [tile, fresh] = Tiles.try_emplace(key);
+			if (!fresh) continue;
+			tile->second.Across = across(key, TILE_SHIFT);
+			TileOrder.push_back({tile->second.Across, key, &tile->second});
 		}
 		std::ranges::sort(TileOrder, [](const TilePlace &a, const TilePlace &b) {
 			return a.Across != b.Across ? a.Across < b.Across : a.Key < b.Key;
@@ -132,9 +154,10 @@ namespace engine::vegetation {
 		if (!RingDue) return;
 		ENGINE_PROFILE("vegetation.work-far");
 		RingWaiting = 0;
+		const size_t atOnce = Now->Cells != nullptr ? MAXIMUM_RING_ROUND : MAXIMUM_RING;
 		for (const auto &[across, key, held] : TileOrder) {
 			Tile &tile = *held;
-			if (!tile.Working && !Current(tile) && Ring.size() < MAXIMUM_RING) {
+			if (!tile.Working && !Current(tile) && Ring.size() < atOnce) {
 				HoldPaint(store, paint);
 				if (OnPaint(*paint, AreaOf(key, TILE_EXTENT, Now->Settings.Zero))) {
 					StartTile(key, tile, paint);
@@ -383,6 +406,10 @@ namespace engine::vegetation {
 		stats.Tiles = Tiles.size();
 		stats.TilesPlaced = PlacingFar.Count;
 		stats.MeanTileMilliseconds = PlacingFar.Mean();
+		const auto missing =
+			std::ranges::find_if(TileOrder, [](const TilePlace &place) { return !place.Tile->Shown; });
+		// Under a metre is still a gap.
+		if (missing != TileOrder.end()) stats.NearestMissing = std::max(missing->Across, 1.0f);
 		for (const auto &[key, tile] : Tiles) {
 			if (!tile.Standing || !tile.Shown) continue;
 			for (const PackedPlants &packed : tile.Standing->Plants->Packed) {

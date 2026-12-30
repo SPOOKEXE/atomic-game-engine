@@ -29,8 +29,13 @@ namespace engine::vegetation {
 		// one who would not leave a chunk in that time.
 		constexpr float AHEAD_TICKS = 45.0f;
 		constexpr float MAXIMUM_AHEAD = 96.0f;
-		// Metres in one tick past which a viewer was put somewhere and did not go there.
+		// The same for far trees on round ground, where a flight comes down at hundreds of metres a second.
+		constexpr float FAR_AHEAD_TICKS = 150.0f;
+		constexpr float MAXIMUM_FAR_AHEAD = 1200.0f;
+		// Metres in one tick past which a viewer was put somewhere and did not go there. On round ground
+		// one may fly in from space.
 		constexpr float LEAP = 8.0f;
+		constexpr float LEAP_ROUND = 128.0f;
 		// How much of a viewer's motion each tick replaces. A camera that is set once a frame
 		// stands still in some ticks and goes twice as far in others.
 		constexpr float FOLLOW = 0.125f;
@@ -107,7 +112,10 @@ namespace engine::vegetation {
 			store.Each<const VegetationSpecies>([&](ecs::Entity entity, const VegetationSpecies &) {
 				species = Combine(species, store.InstanceNameOf(entity).Id());
 			});
-			const std::vector<Vector3> ahead = moved ? Ahead() : std::vector<Vector3>{};
+			const std::vector<Vector3> ahead =
+				moved ? Ahead(Motion, AHEAD_TICKS, MAXIMUM_AHEAD) : std::vector<Vector3>{};
+			const std::vector<Vector3> farAhead =
+				moved ? Ahead(Flight, FAR_AHEAD_TICKS, MAXIMUM_FAR_AHEAD) : std::vector<Vector3>{};
 			for (const ecs::Entity entity : layers) {
 				std::unique_ptr<LayerStream> &layer = Layers[entity];
 				const bool fresh = layer == nullptr;
@@ -125,6 +133,7 @@ namespace engine::vegetation {
 					held,
 					Watched ? all.subspan(Bodies) : held,
 					ahead,
+					farAhead,
 					moved || fresh,
 					species
 				);
@@ -183,10 +192,13 @@ namespace engine::vegetation {
 		void FollowMotion(const std::vector<Vector3> &viewers, const scene::PlanetSet &planets) {
 			if (Before.size() != viewers.size()) {
 				Motion.assign(viewers.size(), {});
+				Flight.assign(viewers.size(), {});
 			} else {
 				for (size_t index = 0; index < viewers.size(); ++index) {
 					Vector3 step = viewers[index] - Before[index];
 					if (planets.Any()) {
+						const bool goes = step.MagnitudeSquared() < LEAP_ROUND * LEAP_ROUND;
+						Flight[index] = goes ? Flight[index] + (step - Flight[index]) * FOLLOW : Vector3{};
 						const Vector3 &at = viewers[index];
 						const Vector3 up = planets.UpAt({double(at.X), double(at.Y), double(at.Z)});
 						step = step - up * step.Dot(up);
@@ -203,13 +215,13 @@ namespace engine::vegetation {
 		}
 
 		// Where the fast ones among those plants are drawn for will soon be.
-		std::vector<Vector3> Ahead() const {
+		std::vector<Vector3> Ahead(const std::vector<Vector3> &motion, float ticks, float furthest) const {
 			std::vector<Vector3> out;
 			for (size_t index = Watched ? Bodies : 0; index < Viewers.size(); ++index) {
-				Vector3 way = Motion[index] * AHEAD_TICKS;
+				Vector3 way = motion[index] * ticks;
 				const float far = way.Magnitude();
 				if (!(far >= CHUNK_EXTENT)) continue;
-				if (far > MAXIMUM_AHEAD) way = way * (MAXIMUM_AHEAD / far);
+				if (far > furthest) way = way * (furthest / far);
 				out.push_back(Viewers[index] + way);
 			}
 			return out;
@@ -245,6 +257,8 @@ namespace engine::vegetation {
 		// Where each was a tick ago, and how it moves.
 		std::vector<Vector3> Before;
 		std::vector<Vector3> Motion;
+		// The same with up and down, in a world of round ground.
+		std::vector<Vector3> Flight;
 		// Whether the rest are eyes that draw in place of those in the world.
 		bool Watched = false;
 		// What is painted with each mask some layer names.
