@@ -445,7 +445,7 @@ local Swallow: Kinds.Species = {
 	Rig = "Bird",
 	Way = "Circle",
 	PerKm2 = 55,
-	Count = { 4, 8 },
+	Count = { 5, 11 },
 	-- Their rings are level, so a wide one would cut into a slope.
 	Spread = 15,
 	Roam = 8,
@@ -539,7 +539,7 @@ local Swallow: Kinds.Species = {
 -- What `Motes` asks `Paint` for comes in order: eight points for each butterfly, the first two of each four on its body.
 local asked = 0
 local WINGS = {
-	{ c(0.10, 0.20, 0.62), c(0.50, 0.55, 0.70) },
+	{ c(0.05, 0.16, 0.66), c(0.30, 0.40, 0.70) },
 	{ c(0.70, 0.68, 0.58), c(0.12, 0.11, 0.10) },
 	{ c(0.62, 0.17, 0.02), c(0.05, 0.025, 0.015) },
 	{ c(0.72, 0.56, 0.06), c(0.70, 0.60, 0.15) },
@@ -560,7 +560,7 @@ local Butterflies: Kinds.Species = {
 	Stride = { 1, 1, 1 },
 	Shy = 0,
 	Reach = 60,
-	Air = { Height = { 0.75, 1.15 }, Speed = 1, Beat = 1 },
+	Air = { Height = { 0.95, 1.5 }, Speed = 1, Beat = 1 },
 	Coat = {
 		Roughness = 0.8,
 		Shag = 0,
@@ -573,7 +573,7 @@ local Butterflies: Kinds.Species = {
 	},
 	Build = function(body: any)
 		asked = 0
-		body.Motes({ Count = 14, Size = 0.045, Room = Vector3.new(1.7, 0.3, 1.7), Fly = 0.35 })
+		body.Motes({ Count = 18, Size = 0.052, Room = Vector3.new(1.9, 0.35, 1.9), Fly = 0.35 })
 	end,
 }
 
