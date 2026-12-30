@@ -13,6 +13,7 @@
 // Everything is placed from the eye, in double until the last step, so ground
 // hundreds of kilometres off lies still.
 
+#include "PlanetClimates.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "SceneDepth.hpp"
@@ -20,6 +21,7 @@
 #include "TerrainChunks.hpp"
 #include "TerrainRivers.hpp"
 #include "TerrainSight.hpp"
+#include "TerrainTiles.hpp"
 #include "nodes/DecalPack.hpp"
 
 #include <engine/render/terrain/TerrainView.hpp>
@@ -61,6 +63,8 @@ namespace engine::render {
 		glm::vec4 Slope{0.0f};
 		glm::vec4 Height{0.0f};
 		glm::vec4 Patch{1.0f, 0.0f, 1.0f, 0.0f};
+		glm::vec4 Warmth{0.0f};
+		glm::vec4 Damp{0.0f};
 	};
 	struct TerrainRulesUniforms {
 		glm::vec4 Anchor{0.0f};
@@ -69,6 +73,13 @@ namespace engine::render {
 		glm::vec4 Eye{0.0f};
 		// xyz the way up at the anchor, w metres from it to the middle of the body, zero on flat ground.
 		glm::vec4 Round{0.0f};
+		// xyz the anchor from that middle in the noise's repeat, w how many bodies there are.
+		glm::vec4 Place{0.0f};
+		// The middles from the anchor and the radii, that of `Round` first.
+		std::array<glm::vec4, scene::MAXIMUM_PLANETS> Bodies{};
+		// Of each its temperature, the height of its sea, which cube of `PlanetClimates` is its,
+		// below zero for none yet, and half the texels of a face.
+		std::array<glm::vec4, scene::MAXIMUM_PLANETS> Airs{};
 	};
 	struct TerrainColoursUniforms {
 		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Rows{};
@@ -83,6 +94,12 @@ namespace engine::render {
 		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Scatter{};
 		// Where in the arrays each layer's maps lie, four to a row.
 		std::array<glm::uvec4, scene::MAXIMUM_TERRAIN_LAYERS / 4> Slices{};
+		// The tiles of `TerrainTilesRound` the eye, where it is on the plane of each in the
+		// noise's repeat, and `Places` and `Wraps` there, layer after layer.
+		glm::ivec4 Tiles{-1};
+		std::array<glm::vec4, TERRAIN_NEAR_TILES> TileMetres{};
+		std::array<glm::vec4, TERRAIN_NEAR_TILES * scene::MAXIMUM_TERRAIN_LAYERS> TilePlaces{};
+		std::array<glm::vec4, TERRAIN_NEAR_TILES * scene::MAXIMUM_TERRAIN_LAYERS> TileWraps{};
 	};
 	struct TerrainTurfUniforms {
 		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Rows{};
@@ -98,6 +115,8 @@ namespace engine::render {
 		glm::vec4 Shift{0.0f};
 		// xyz where places are measured from, in the view's own metres.
 		glm::vec4 At{0.0f};
+		// `TerrainRulesUniforms::Round`.
+		glm::vec4 Round{0.0f};
 	};
 	//@}
 
@@ -106,10 +125,12 @@ namespace engine::render {
 	// @param anchor Metres from the world's zero.
 	// @param round The bodies of the ground, or null for flat ground. Heights are over the one
 	//        nearest to the anchor.
+	// @param climates Texels a face of the pictures of their climates is long, zero for none.
 	TerrainRulesUniforms TerrainRulesFor(
 		std::span<const scene::TerrainLayer> layers,
 		const std::array<double, 3> &anchor,
-		const scene::RoundGround *round = nullptr
+		const scene::RoundGround *round = nullptr,
+		uint32_t climates = 0
 	);
 
 	// The colours and the maps' places from the same anchor. An index without a layer
@@ -119,7 +140,8 @@ namespace engine::render {
 	TerrainColoursUniforms TerrainColoursFor(
 		std::span<const scene::TerrainLayer> layers,
 		std::span<const scene::MaterialMaps> maps,
-		const std::array<double, 3> &anchor
+		const std::array<double, 3> &anchor,
+		const scene::RoundGround *round = nullptr
 	);
 
 	// The far grass of the layers, for `terrain-turf.glsl`. An index without a layer has none,
@@ -592,7 +614,7 @@ namespace engine::render {
 		TargetPipeline Surface, Shadow, Picture, Mask, TurfSurface;
 		SDL_GPUGraphicsPipeline *LayerPipeline = nullptr, *ReliefPipeline = nullptr,
 								*ScatterPipeline = nullptr;
-		SDL_GPUSampler *Tiled = nullptr;
+		SDL_GPUSampler *Tiled = nullptr, *Smooth = nullptr;
 		// For ground without maps, which reads none.
 		SDL_GPUTexture *Blank = nullptr;
 		// What the passes of the view prepared last read.
@@ -601,6 +623,10 @@ namespace engine::render {
 		// `scene::RiverSwitchMetres` of the ground prepared last, or zero without rivers.
 		float RiverMetres = 0.0f;
 		TerrainRivers Rivers;
+		PlanetClimates Climates;
+		SDL_GPUTexture *ClimateCubes = nullptr;
+		// Whether pictures of a climate were on a frame that was not submitted.
+		bool ClimatesLost = false;
 
 		// The chunks of every ground, and where they are on the device. Before the grounds,
 		// which hold some.

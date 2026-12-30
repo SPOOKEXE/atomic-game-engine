@@ -31,10 +31,12 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
 namespace engine::render {
+	struct TerrainRuleRow;
 	struct TerrainView;
 
 	// How much ground a scene holds.
@@ -202,6 +204,10 @@ namespace engine::render {
 		uint32_t Step = 0;
 		// The detail `Next` was picked with.
 		float NextDetail = 1.0f;
+		std::shared_ptr<const scene::RoundGround> Round;
+		// What the corners of round ground were covered by, and `TerrainView::LayersKey` then.
+		std::shared_ptr<const std::vector<TerrainRuleRow>> Covers;
+		uint64_t CoversKey = 0;
 		float Voxel = 1.0f, Fine = 0.0f, Slope = 0.0f;
 		uint32_t Held = 0, Visible = 0;
 		float Height = 0.0f;
@@ -217,8 +223,19 @@ namespace engine::render {
 	};
 
 	// The chunk's mesh in metres from its low corner, without the triangles that fold
-	// away. A corner's `TexCoord.x` is the layer it is painted with.
+	// away. A corner's `TexCoord.x` is the layer it is painted with. On round ground the
+	// corner's coordinate is `PackRoundCover` of what covers it.
+	//
+	// @param round  The bodies of the ground, or null for flat ground.
+	// @param covers The rules of its layers, as `TerrainRulesFor` has them.
+	// @param corner The chunk's low corner from the world's zero, in metres.
 	GeometryMesh RayGroundMesh(
-		const scene::TerrainChunkSurface &surface, uint8_t level, float voxelSize, uint8_t foldFrom
+		const scene::TerrainChunkSurface &surface,
+		uint8_t level,
+		float voxelSize,
+		uint8_t foldFrom,
+		const scene::RoundGround *round = nullptr,
+		std::span<const TerrainRuleRow> covers = {},
+		const std::array<double, 3> &corner = {}
 	);
 }

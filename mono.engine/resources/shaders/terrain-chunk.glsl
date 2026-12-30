@@ -26,6 +26,8 @@ layout(set = 1, binding = TERRAIN_BLOCK) uniform Terrain {
 	vec4 Shift;
 	// xyz where places are measured from, in the view's own metres.
 	vec4 At;
+	// `Round` of `terrain-weights.glsl`.
+	vec4 Round;
 } terrain;
 
 vec3 TerrainNormal(vec2 packed) {

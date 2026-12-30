@@ -209,12 +209,12 @@ namespace engine::render {
 		if (Tried) return Ready;
 		Tried = true;
 		Vertex = state.LoadShader("terrain.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-		Fragment = state.LoadShader("terrain.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3, 2);
+		Fragment = state.LoadShader("terrain.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 3, 2);
 		TurfVertex = state.LoadShader("terrain-turf.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-		TurfFragment = state.LoadShader("terrain-turf.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3, 2);
+		TurfFragment = state.LoadShader("terrain-turf.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 3, 2);
 		ShadowVertex = state.LoadShader("terrain-shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
 		ShadowFragment = state.LoadShader("terrain-shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
-		PictureFragment = state.LoadShader("terrain-forward.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 3, 2);
+		PictureFragment = state.LoadShader("terrain-forward.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 3, 2);
 		MaskFragment = state.LoadShader("terrain-mask.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
 		Whole = state.LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
 		LayerFragment =
@@ -329,9 +329,17 @@ namespace engine::render {
 		tiled.enable_anisotropy = true;
 		tiled.max_anisotropy = 8.0f;
 		Tiled = SDL_CreateGPUSampler(state.Device, &tiled);
+		SDL_GPUSamplerCreateInfo smooth{};
+		smooth.min_filter = smooth.mag_filter = SDL_GPU_FILTER_LINEAR;
+		smooth.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+		smooth.address_mode_u = smooth.address_mode_v = smooth.address_mode_w =
+			SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+		smooth.max_lod = 1000.0f;
+		Smooth = SDL_CreateGPUSampler(state.Device, &smooth);
 		Blank = MakeTerrainArray(state.Device, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, 1, 1);
 
-		Ready = Surface != nullptr && Shadow != nullptr && Tiled != nullptr && Blank != nullptr;
+		Ready = Surface != nullptr && Shadow != nullptr && Tiled != nullptr && Smooth != nullptr &&
+				Blank != nullptr;
 		if (!Ready) ENGINE_WARN("terrain: a pipeline was refused: {}", SDL_GetError());
 		return Ready;
 	}
@@ -481,7 +489,8 @@ namespace engine::render {
 	TerrainRulesUniforms TerrainRulesFor(
 		std::span<const scene::TerrainLayer> layers,
 		const std::array<double, 3> &anchor,
-		const scene::RoundGround *round
+		const scene::RoundGround *round,
+		uint32_t climates
 	) {
 		TerrainRulesUniforms rules;
 		uint32_t count = 0;
@@ -495,7 +504,12 @@ namespace engine::render {
 				{layer.Cover,
 				 PatchesOver(layer.Cover),
 				 std::exp2(std::round(std::log2(std::max(layer.PatchSize, 1.0f)))),
-				 layer.UnderTrees}
+				 layer.UnderTrees},
+				{layer.MinimumTemperature,
+				 layer.MaximumTemperature,
+				 layer.TemperatureBlend,
+				 layer.MinimumRock},
+				{layer.MinimumMoisture, layer.MaximumMoisture, layer.MoistureBlend, layer.MaximumRock}
 			};
 			count = std::max(count, uint32_t(layer.Index) + 1);
 		}
@@ -510,6 +524,27 @@ namespace engine::render {
 			);
 			rules.Anchor.y = float(away - body.Radius);
 			rules.Round = {float(up[0]), float(up[1]), float(up[2]), float(std::max(away, 1.0))};
+			const std::span<const scene::RoundGround::Body> bodies = round->Bodies();
+			for (int axis = 0; axis < 3; ++axis)
+				rules.Place[axis] = Wrapped(anchor[size_t(axis)] - body.Middle[size_t(axis)], TERRAIN_WRAP);
+			rules.Place.w = float(bodies.size());
+			for (size_t index = 0, next = 1; index < bodies.size(); ++index) {
+				const scene::RoundGround::Body &of = bodies[index];
+				const size_t row = &of == &body ? 0 : next++;
+				rules.Bodies[row] = {
+					float(of.Middle[0] - anchor[0]),
+					float(of.Middle[1] - anchor[1]),
+					float(of.Middle[2] - anchor[2]),
+					float(of.Radius)
+				};
+				const scene::TerrainPlanet &planet = of.Land->Planet();
+				rules.Airs[row] = {
+					planet.Temperature,
+					planet.SeaLevel,
+					climates != 0 ? float(index) : -1.0f,
+					float(climates) * 0.5f
+				};
+			}
 		}
 		return rules;
 	}
@@ -517,10 +552,25 @@ namespace engine::render {
 	TerrainColoursUniforms TerrainColoursFor(
 		std::span<const scene::TerrainLayer> layers,
 		std::span<const scene::MaterialMaps> maps,
-		const std::array<double, 3> &anchor
+		const std::array<double, 3> &anchor,
+		const scene::RoundGround *round
 	) {
 		TerrainColoursUniforms colours;
 		if (layers.empty()) return colours;
+		std::array<std::array<double, 3>, TERRAIN_NEAR_TILES> planes{};
+		const bool tiled = round != nullptr && !round->Bodies().empty();
+		if (tiled) {
+			const std::array tiles = TerrainTilesRound(round->UpAt(anchor));
+			const scene::PlanetPlace &middle = round->Nearest(anchor).Middle;
+			for (size_t tile = 0; tile < tiles.size(); ++tile) {
+				colours.Tiles[int(tile)] = tiles[tile].Index;
+				for (size_t axis = 0; axis < 3; ++axis) {
+					for (size_t of = 0; of < 3; ++of)
+						planes[tile][axis] += (anchor[of] - middle[of]) * tiles[tile].Axes[axis][of];
+					colours.TileMetres[tile][int(axis)] = Wrapped(planes[tile][axis], TERRAIN_WRAP);
+				}
+			}
+		}
 		for (size_t index = 0, held = 0; index < colours.Rows.size(); ++index) {
 			while (held + 1 < layers.size() && layers[held + 1].Index <= index)
 				++held;
@@ -537,6 +587,14 @@ namespace engine::render {
 				colours.Wraps[index][axis] =
 					Wrapped(std::floor(anchor[size_t(axis)] / tile / TERRAIN_MAP_WRAP), TERRAIN_MAP_WRAPS);
 			colours.Wraps[index][3] = layer.CrownSize;
+			for (size_t plane = 0; tiled && plane < planes.size(); ++plane)
+				for (int axis = 0; axis < 3; ++axis) {
+					const size_t row = plane * scene::MAXIMUM_TERRAIN_LAYERS + index;
+					const double at = planes[plane][size_t(axis)] / tile;
+					colours.TilePlaces[row][axis] = Wrapped(at, TERRAIN_MAP_WRAP);
+					colours.TileWraps[row][axis] =
+						Wrapped(std::floor(at / TERRAIN_MAP_WRAP), TERRAIN_MAP_WRAPS);
+				}
 			if (held >= maps.size()) continue;
 			const scene::MaterialMaps &material = maps[held];
 			colours.Dullness[index / 4][int(index % 4)] =
@@ -1019,6 +1077,7 @@ namespace engine::render {
 				return true;
 			});
 			Rivers.Sweep(state.Device, Serial, TERRAIN_KEPT_FRAMES);
+			Climates.Sweep(state.Device, Serial, TERRAIN_KEPT_FRAMES);
 		}
 		const bool water = Use == TerrainUse::Water;
 		if (shown == nullptr || (!water && !Load(state))) return;
@@ -1036,9 +1095,16 @@ namespace engine::render {
 		held.Chunks.Update({ground.Ground, eye, round != nullptr ? ALL : ground.Horizon, ground.Detail});
 		SendChunks(state, command, held);
 		const float detail = held.Chunks.ShownDetail();
+		bool climates = true;
 		if (!water) {
-			Rules = TerrainRulesFor(ground.Layers, eye, ground.Ground.Round.get());
-			Colours = TerrainColoursFor(ground.Layers, ground.Maps, eye);
+			if (std::exchange(ClimatesLost, false)) Climates.Release(state.Device);
+			const PlanetClimates::Bound bound =
+				Climates.Get(state.Device, command, ground.Ground.Round, Serial);
+			if (bound.Cubes == nullptr) return;
+			ClimateCubes = bound.Cubes;
+			climates = !bound.Arriving;
+			Rules = TerrainRulesFor(ground.Layers, eye, round, bound.Side);
+			Colours = TerrainColoursFor(ground.Layers, ground.Maps, eye, round);
 			Turf = TurfSurface != nullptr ? TerrainTurfFor(ground.Layers, frame.FocalPixels)
 										  : TerrainTurfUniforms{};
 			CoverGround(state, command, view);
@@ -1047,7 +1113,7 @@ namespace engine::render {
 		}
 		const std::span<const TerrainChunks::Chunk *const> chunks = held.Chunks.Shown();
 		Last.ChunksWaiting = uint32_t(held.Chunks.Waiting().size());
-		Last.Settled = held.Chunks.Settled();
+		Last.Settled = held.Chunks.Settled() && climates;
 		Last.Chunks = uint32_t(chunks.size());
 		const TerrainBlocks::Room open = Rooms.Size();
 		Last.Bytes = uint64_t(open.Vertices) * sizeof(scene::TerrainVertex) +
@@ -1061,7 +1127,7 @@ namespace engine::render {
 			const uint64_t now = core::Clock::Nanoseconds();
 			if (held.AskedAt == 0) held.AskedAt = now;
 			if (held.ShownAt == 0 && !chunks.empty()) held.ShownAt = now;
-			held.Told = Last.Settled && held.ShownAt != 0;
+			held.Told = held.Chunks.Settled() && held.ShownAt != 0;
 			if (held.Told)
 				ENGINE_INFO(
 					"terrain: a planet shown after {:.0f} ms and whole after {:.0f} ms, {} chunks, {:.0f} "
@@ -1246,6 +1312,7 @@ namespace engine::render {
 	}
 
 	void TerrainDevice::Settle(bool submitted) {
+		ClimatesLost = ClimatesLost || !submitted;
 		for (auto &[key, held] : Grounds) {
 			if (std::exchange(held->List.Carried, false) && !submitted) held->List.Set = 0;
 			if (submitted) continue;
@@ -1308,7 +1375,11 @@ namespace engine::render {
 
 	void TerrainDevice::PushDraw(SDL_GPUCommandBuffer *command, const PassClip &fromEye, bool above) {
 		const TerrainDrawUniforms uniforms{
-			fromEye, glm::vec4(glm::vec3(Morph), above ? 1.0f : 0.0f), Shift, glm::vec4(Eye, 0.0f)
+			fromEye,
+			glm::vec4(glm::vec3(Morph), above ? 1.0f : 0.0f),
+			Shift,
+			glm::vec4(Eye, 0.0f),
+			Rules.Round
 		};
 		SDL_PushGPUVertexUniformData(
 			command, Use == TerrainUse::Water ? WATER_BLOCK : 0, &uniforms, sizeof(uniforms)
@@ -1366,7 +1437,9 @@ namespace engine::render {
 	void TerrainDevice::BindCover(
 		RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass
 	) const {
-		const SDL_GPUTextureSamplerBinding maps[]{{Maps[0], Tiled}, {Maps[1], Tiled}, {Maps[2], Tiled}};
+		const SDL_GPUTextureSamplerBinding maps[]{
+			{Maps[0], Tiled}, {Maps[1], Tiled}, {Maps[2], Tiled}, {ClimateCubes, Smooth}
+		};
 		SDL_BindGPUFragmentSamplers(pass, 0, maps, uint32_t(std::size(maps)));
 		const std::array rows = CoverRows(state);
 		SDL_BindGPUFragmentStorageBuffers(pass, 0, rows.data(), uint32_t(rows.size()));
@@ -1441,7 +1514,9 @@ namespace engine::render {
 	) {
 		if (!DrawsPicture(picture)) return 0;
 		state.Graphics.Bind(pass, Picture, formats);
-		const SDL_GPUTextureSamplerBinding maps[]{sun, {Maps[0], Tiled}, {Maps[1], Tiled}, {Maps[2], Tiled}};
+		const SDL_GPUTextureSamplerBinding maps[]{
+			sun, {Maps[0], Tiled}, {Maps[1], Tiled}, {Maps[2], Tiled}, {ClimateCubes, Smooth}
+		};
 		SDL_BindGPUFragmentSamplers(pass, 0, maps, uint32_t(std::size(maps)));
 		SDL_PushGPUFragmentUniformData(command, 0, &Rules, sizeof(Rules));
 		SDL_PushGPUFragmentUniformData(command, 1, &Colours, sizeof(Colours));
@@ -1555,13 +1630,15 @@ namespace engine::render {
 		Covers.clear();
 		if (Blank != nullptr) gpu::ReleaseTexture(state.Device, std::exchange(Blank, nullptr));
 		Rivers.Release(state.Device);
+		Climates.Release(state.Device);
 		for (SDL_GPUGraphicsPipeline **const pipeline : {&LayerPipeline, &ReliefPipeline, &ScatterPipeline})
 			if (*pipeline != nullptr)
 				SDL_ReleaseGPUGraphicsPipeline(state.Device, std::exchange(*pipeline, nullptr));
 		// The other shaders go with the pipelines' recipes.
 		for (SDL_GPUShader **const shader : {&Whole, &LayerFragment, &ReliefFragment})
 			if (*shader != nullptr) SDL_ReleaseGPUShader(state.Device, std::exchange(*shader, nullptr));
-		if (Tiled != nullptr) SDL_ReleaseGPUSampler(state.Device, std::exchange(Tiled, nullptr));
+		for (SDL_GPUSampler **const sampler : {&Tiled, &Smooth})
+			if (*sampler != nullptr) SDL_ReleaseGPUSampler(state.Device, std::exchange(*sampler, nullptr));
 		for (SDL_GPUTransferBuffer **const buffer : {&Staging, &Burst})
 			if (*buffer != nullptr) gpu::ReleaseTransferBuffer(state.Device, std::exchange(*buffer, nullptr));
 	}

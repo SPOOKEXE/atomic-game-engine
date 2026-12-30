@@ -13,13 +13,14 @@ layout(location = 6) in float inShore;
 
 layout(location = 0) out vec4 outColour;
 
-#define CROWN_ROWS_BINDING 4
+#define CROWN_ROWS_BINDING 5
 #include "crown-sky.glsl"
 #define TERRAIN_RULES 0
+#define TERRAIN_CLIMATES 4
 #include "terrain-weights.glsl"
 #define TERRAIN_COLOURS 1
 #define TERRAIN_MAPS 1
-#define TERRAIN_RIVERS 5
+#define TERRAIN_RIVERS 6
 #include "terrain-cover.glsl"
 #include "fog.glsl"
 layout(set = 2, binding = 0) uniform sampler2D sunMap;

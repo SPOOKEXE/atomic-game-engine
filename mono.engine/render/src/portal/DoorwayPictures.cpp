@@ -27,7 +27,7 @@ namespace engine::render {
 		// A doorway showing fewer pixels than this keeps the picture it has.
 		constexpr uint64_t LEAST_PIXELS = 16;
 		// Pictures nobody looked for in this many frames are dropped.
-		constexpr uint64_t KEPT_FRAMES = 120;
+		constexpr uint64_t DOORWAY_KEPT_FRAMES = 120;
 		// Pixels drawn for pictures a door deep, two deep, and so on. The last one
 		// also counts what lies deeper.
 		constexpr std::array<std::string_view, 4> DOORWAY_DEPTH_COUNTERS{
@@ -208,7 +208,7 @@ namespace engine::render {
 		std::array<Entry *, MAX_DOORWAY_PICTURES> wanted{};
 		const auto drop = [&](const Entry &entry) { DropDoorwayImage(renderer, entry.Image); };
 		std::erase_if(Entries, [&](const Entry &entry) {
-			if (entry.WantedFrame + KEPT_FRAMES >= Frame) return false;
+			if (entry.WantedFrame + DOORWAY_KEPT_FRAMES >= Frame) return false;
 			drop(entry);
 			return true;
 		});

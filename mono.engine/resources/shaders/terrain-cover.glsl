@@ -7,6 +7,7 @@
 #include "terrain-rivers.glsl"
 #include "terrain-works.glsl"
 #include "light-scatter.glsl"
+#include "terrain-tiles.glsl"
 
 layout(set = 2, binding = TERRAIN_MAPS) uniform sampler2DArray terrainColourMaps;
 layout(set = 2, binding = TERRAIN_MAPS + 1) uniform sampler2DArray terrainReliefMaps;
@@ -41,15 +42,36 @@ layout(set = 3, binding = TERRAIN_COLOURS) uniform TerrainColours {
 	vec4 Scatter[16];
 	// Where in the arrays each layer's maps lie, four to a row.
 	uvec4 Slices[4];
+	// Round a body, the tiles round the eye (`terrain-tiles.glsl`), the eye on the plane of each in
+	// the noise's repeat, and `Places` and `Wraps` there.
+	ivec4 Tiles;
+	vec4 TileMetres[4];
+	vec4 TilePlaces[64];
+	vec4 TileWraps[64];
 } terrainColours;
+
+// The tile that is being read, and the eye from the middle of the body in its axes. Without a body
+// its index is below zero.
+TerrainTile coverTile = TerrainTile(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0), -1);
+vec3 coverFrom = vec3(0.0);
+// Which of `Tiles` it is, or below zero.
+int coverHeld = -1;
 
 #define GROUND_COLOURS terrainColourMaps
 #define GROUND_RELIEFS terrainReliefMaps
 #define GROUND_WIDE
 #include "engine-ground.glsl"
 
+// Where the eye is in repeats of a layer's maps, on the plane that is being read.
+vec3 CoverPlace(uint id) {
+	if (coverTile.Index < 0) return terrainColours.Places[id].xyz;
+	if (coverHeld >= 0) return terrainColours.TilePlaces[coverHeld * 16 + int(id)].xyz;
+	vec3 at = coverFrom / terrainColours.Places[id].w;
+	return at - float(GROUND_WRAP) * floor(at / float(GROUND_WRAP));
+}
+
 GroundRow GroundRowOf(uint id) {
-	return GroundRow(terrainColours.Rows[id].rgb, terrainColours.Places[id].w, terrainColours.Places[id].xyz);
+	return GroundRow(terrainColours.Rows[id].rgb, terrainColours.Places[id].w, CoverPlace(id));
 }
 
 uint GroundSliceOf(uint id) {
@@ -57,7 +79,39 @@ uint GroundSliceOf(uint id) {
 }
 
 vec3 GroundWrapsOf(uint id) {
-	return terrainColours.Wraps[id].xyz;
+	if (coverTile.Index < 0) return terrainColours.Wraps[id].xyz;
+	if (coverHeld >= 0) return terrainColours.TileWraps[coverHeld * 16 + int(id)].xyz;
+	return mod(floor(coverFrom / (terrainColours.Places[id].w * float(GROUND_WRAP))), 32768.0);
+}
+
+// The tiles a place shows. On flat ground there is one, and its axes are the world's.
+TerrainTiles CoverTiles(vec3 place) {
+	if (TERRAIN_ROUND.w <= 0.0) return TerrainTiles(coverTile, coverTile, 0.0);
+	return TilesAt(TerrainUp(place));
+}
+
+// From here on the maps and the patterns are read on the plane of a tile.
+void CoverOn(TerrainTile tile, vec3 place) {
+	coverTile = tile;
+	if (tile.Index < 0) return;
+	int body = TerrainBodyAt(place);
+	coverFrom = TileTo(tile, body == 0 ? TERRAIN_ROUND.xyz * TERRAIN_ROUND.w : -TERRAIN_BODY(body).xyz);
+	coverHeld = -1;
+	for (int near = 0; near < 4 && body == 0; ++near)
+		if (terrainColours.Tiles[near] == tile.Index) coverHeld = near;
+}
+vec3 CoverTo(vec3 way) {
+	return coverTile.Index < 0 ? way : TileTo(coverTile, way);
+}
+vec3 CoverBack(vec3 way) {
+	return coverTile.Index < 0 ? way : TileFrom(coverTile, way);
+}
+// Metres on that plane, which repeat as the noise does.
+vec2 CoverMetres(vec3 place) {
+	if (coverTile.Index < 0) return place.xz + TERRAIN_ANCHOR.xz;
+	if (coverHeld >= 0) return CoverTo(place).xz + terrainColours.TileMetres[coverHeld].xz;
+	vec2 at = coverFrom.xz + CoverTo(place).xz;
+	return at - 65536.0 * floor(at / 65536.0);
 }
 
 // What starts on slopes this steep is rock and rubble.
@@ -99,6 +153,10 @@ vec2 TerrainScatterShare(uint id, bool turns, vec2 place, vec2 wraps, vec2 place
 // What the ground scatters: the layers' amounts by their shares, and the grains of the one that
 // covers most. They lie on the plane the ground faces most, in repeats of that layer's maps.
 SurfaceScatter TerrainScatter(vec3 place, vec3 placeX, vec3 placeY, vec3 normal, uvec4 ids, vec4 weights) {
+	place = CoverTo(place);
+	placeX = CoverTo(placeX);
+	placeY = CoverTo(placeY);
+	normal = CoverTo(normal);
 	vec2 amount = vec2(0.0);
 	int most = 0;
 	vec3 facing = abs(normal);
@@ -107,7 +165,7 @@ SurfaceScatter TerrainScatter(vec3 place, vec3 placeX, vec3 placeY, vec3 normal,
 		vec4 scatter = terrainColours.Scatter[ids[rank]];
 		if (scatter.w > 0.5 && weights[rank] > 0.02) {
 			vec4 row = terrainColours.Places[ids[rank]];
-			vec3 at = row.xyz + place / row.w, wraps = GroundWrapsOf(ids[rank]);
+			vec3 at = CoverPlace(ids[rank]) + place / row.w, wraps = GroundWrapsOf(ids[rank]);
 			vec3 atX = placeX / row.w, atY = placeY / row.w;
 			scatter.xy *= top ? TerrainScatterShare(ids[rank], true, at.xz, wraps.xz, atX.xz, atY.xz)
 				: side ? TerrainScatterShare(ids[rank], false, at.zy, wraps.zy, atX.zy, atY.zy)
@@ -119,7 +177,7 @@ SurfaceScatter TerrainScatter(vec3 place, vec3 placeX, vec3 placeY, vec3 normal,
 	if (amount.x <= 0.0 && amount.y <= 0.0) return SCATTER_NONE;
 	vec4 row = terrainColours.Places[ids[most]];
 	float grains = terrainColours.Scatter[ids[most]].z;
-	vec3 at = (row.xyz + place / row.w) * grains;
+	vec3 at = (CoverPlace(ids[most]) + place / row.w) * grains;
 	placeX *= grains / row.w;
 	placeY *= grains / row.w;
 	if (top) return ScatterGrain(at.xz, placeX.xz, placeY.xz, amount.y, amount.x);
@@ -180,6 +238,20 @@ vec4 TerrainCrowns(vec2 place, vec3 way, vec3 normal, float facing, float size, 
 	return crown;
 }
 
+// The same on the plane that is being read, for a place, a way and a normal of the world.
+vec4 CoverCrowns(vec3 place, vec3 way, vec3 normal, float facing, float size, float rough) {
+	vec4 crown = TerrainCrowns(CoverMetres(place), CoverTo(way), CoverTo(normal), facing, size, rough);
+	return vec4(CoverBack(crown.xyz), crown.w);
+}
+
+// `GroundMaterial` on that plane.
+GroundSample CoverMaterial(vec3 place, vec3 placeX, vec3 placeY, vec3 normal, uvec4 ids, vec4 weights) {
+	GroundSample ground =
+		GroundMaterial(CoverTo(place), CoverTo(placeX), CoverTo(placeY), CoverTo(normal), ids, weights);
+	ground.Normal = CoverBack(ground.Normal);
+	return ground;
+}
+
 // What `TerrainWeightsWide` says of a pixel, and how far the ground goes to the next ones.
 struct TerrainCovers {
 	uvec4 Ids;
@@ -226,9 +298,21 @@ TerrainSurface TerrainCovered(vec3 place, vec3 normal, TerrainCovers covers) {
 	uint farId = covers.FarId;
 	float farShare = covers.FarShare;
 	bool mapped = terrainColours.Kind.x > 0.5;
+	TerrainTiles tiles = CoverTiles(place);
+	CoverOn(tiles.First, place);
 	TerrainSurface surface = TerrainSurface(vec3(0.0), 0.0, normal, 1.0, 0.0, SCATTER_NONE);
 	if (mapped) {
-		GroundSample ground = GroundMaterial(place, placeX, placeY, normal, ids, weights);
+		GroundSample ground = CoverMaterial(place, placeX, placeY, normal, ids, weights);
+		if (tiles.Share > 0.0) {
+			CoverOn(tiles.Second, place);
+			GroundSample other = CoverMaterial(place, placeX, placeY, normal, ids, weights);
+			ground.Albedo = mix(ground.Albedo, other.Albedo, tiles.Share);
+			ground.Normal = normalize(mix(ground.Normal, other.Normal, tiles.Share));
+			ground.Roughness = mix(ground.Roughness, other.Roughness, tiles.Share);
+			ground.Occlusion = mix(ground.Occlusion, other.Occlusion, tiles.Share);
+			ground.Shares = mix(ground.Shares, other.Shares, tiles.Share);
+			CoverOn(tiles.First, place);
+		}
 		surface = TerrainSurface(ground.Albedo, ground.Roughness, ground.Normal, ground.Occlusion, 0.0, SCATTER_NONE);
 		weights = ground.Shares;
 	} else {
@@ -243,7 +327,7 @@ TerrainSurface TerrainCovered(vec3 place, vec3 normal, TerrainCovers covers) {
 	surface.Scatter = TerrainScatter(place, placeX, placeY, normal, ids, weights);
 	// Patches some metres, some tens and some hundreds of metres wide, so a slope of
 	// one layer is not one flat sheet.
-	vec2 wrapped = place.xz + terrainRules.Anchor.xz;
+	vec3 wrapped = TerrainPlaceOf(place);
 	float patches = TerrainNoise(wrapped, 8.0, width) * 0.35 + TerrainNoise(wrapped, 64.0, width) * 0.65;
 	float wide = TerrainNoise(wrapped, 512.0, width);
 	surface.Colour *= mix(0.78, 1.2, patches) * mix(vec3(1.08, 1.0, 0.86), vec3(0.92, 1.0, 1.02), wide);
@@ -275,13 +359,15 @@ TerrainSurface TerrainCovered(vec3 place, vec3 normal, TerrainCovers covers) {
 			float squarely = facing / mix(2.5, 1.0, smoothstep(0.04, 0.2, covers / size));
 			float crowned = (1.0 - smoothstep(0.2, 0.5, covers / size)) * smoothstep(0.05, 0.12, squarely) *
 				smoothstep(0.2, 0.4, TerrainLevel(normal, place));
-			// Crowns stand in the plane of x and z, so round the side of a body there are none.
-			if (TERRAIN_ROUND.w > 0.0) crowned *= smoothstep(0.7, 0.9, TerrainUp(place).y);
 			float shade = TERRAIN_WOOD;
 			if (crowned * share > 0.0) {
-				vec4 crown = TerrainCrowns(
-					wrapped, way, normal, facing, size, 1.0 - smoothstep(0.06, 0.2, covers / size)
-				);
+				float rough = 1.0 - smoothstep(0.06, 0.2, covers / size);
+				vec4 crown = CoverCrowns(place, way, normal, facing, size, rough);
+				if (tiles.Share > 0.0) {
+					CoverOn(tiles.Second, place);
+					crown = mix(crown, CoverCrowns(place, way, normal, facing, size, rough), tiles.Share);
+					CoverOn(tiles.First, place);
+				}
 				shade = mix(shade, crown.w, crowned);
 				bent = normalize(mix(normal, crown.xyz, crowned));
 			}

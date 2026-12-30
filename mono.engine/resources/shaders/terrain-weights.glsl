@@ -1,10 +1,14 @@
-// Which layers cover smooth ground at a place: by slope, height and paint, with
+// Which layers cover smooth ground at a place: by slope, height, climate and paint, with
 // edges that wander.
 //
 // Include after defining TERRAIN_RULES, a uniform binding of the fragment stage. A
-// stage that keeps the rules elsewhere defines TERRAIN_ANCHOR, TERRAIN_ROUND and
-// TERRAIN_RULE(index) instead, which give what the uniform below has. One that
+// stage that keeps the rules elsewhere defines TERRAIN_ANCHOR, TERRAIN_ROUND, TERRAIN_PLACE,
+// TERRAIN_BODY(index), TERRAIN_AIR(index) and TERRAIN_RULE(index) instead, which give what the
+// uniform below has, and `TerrainClimateFound`. One with a sampler for it defines TERRAIN_CLIMATES,
+// its binding, and finds the climate in the pictures of `PlanetPicture.hpp`. One that
 // includes `crown-sky.glsl` before with CROWN_ROWS_BINDING knows what lies under trees.
+// One that defines TERRAIN_FLAT knows no round bodies, and needs only TERRAIN_ANCHOR and
+// TERRAIN_RULE(index).
 // `at` is metres from a point the caller picks, its anchor. Whoever fills the
 // uniform works out in doubles where the anchor is, so nothing here sees a large
 // number or a moved origin.
@@ -22,6 +26,13 @@ struct TerrainRule {
 	// on so much of it, and metres across a patch. w: how much of the light from above
 	// the crowns over a place stop where it lies, zero for a layer that asks for no trees.
 	vec4 Patch;
+#ifndef TERRAIN_FLAT
+	// On a round body, the coldest and the warmest it likes, how wide the ends are, and the
+	// softest rock.
+	vec4 Warmth;
+	// The driest and the wettest, how wide the ends are, and the hardest rock.
+	vec4 Damp;
+#endif
 };
 
 // How strongly ground reflects whose material leaves nothing out: half as strongly as a part.
@@ -38,24 +49,67 @@ layout(set = 3, binding = TERRAIN_RULES) uniform TerrainRules {
 	// On a round body the way up at the anchor, and metres from it to the middle. w is zero on
 	// flat ground.
 	vec4 Round;
+	// xyz: the anchor from that middle, in the noise's repeat. w: how many bodies there are.
+	vec4 Place;
+	// Their middles from the anchor and their radii, the one of `Round` first.
+	vec4 Bodies[8];
+	// Of each: the mean temperature of its sea and how high that lies, then which of the pictures
+	// has its climate, or below zero for none yet, and how many texels of it a radius is long.
+	vec4 Airs[8];
 } terrainRules;
 #define TERRAIN_ROUND terrainRules.Round
+#define TERRAIN_PLACE terrainRules.Place
+#define TERRAIN_BODY(index) terrainRules.Bodies[index]
+#define TERRAIN_AIR(index) terrainRules.Airs[index]
 #define TERRAIN_ANCHOR terrainRules.Anchor
 #define TERRAIN_RULE(index) terrainRules.Rows[index]
 #endif
 
-// The way up at a place, and how high it lies.
+#ifdef TERRAIN_FLAT
 vec3 TerrainUp(vec3 at) {
-	return TERRAIN_ROUND.w <= 0.0 ? vec3(0.0, 1.0, 0.0) : UpBeside(TERRAIN_ROUND.xyz, TERRAIN_ROUND.w, at);
+	return vec3(0.0, 1.0, 0.0);
+}
+float TerrainHeight(vec3 at) {
+	return at.y + TERRAIN_ANCHOR.y;
+}
+float TerrainLevel(vec3 normal, vec3 at) {
+	return normal.y;
+}
+#else
+// Which body a place belongs to: the one whose zero height is nearest.
+int TerrainBodyAt(vec3 at) {
+	int nearest = 0, count = int(TERRAIN_PLACE.w);
+	if (TERRAIN_ROUND.w <= 0.0 || count < 2) return 0;
+	float least = 1e30;
+	for (int index = 0; index < count; ++index) {
+		vec4 body = TERRAIN_BODY(index);
+		float over = abs(distance(at, body.xyz) - body.w);
+		if (over < least) {
+			least = over;
+			nearest = index;
+		}
+	}
+	return nearest;
+}
+
+// The way up at a place, and how high it lies. Only by the first body is the eye near enough
+// for metres to count.
+vec3 TerrainUp(vec3 at) {
+	if (TERRAIN_ROUND.w <= 0.0) return vec3(0.0, 1.0, 0.0);
+	int body = TerrainBodyAt(at);
+	return body == 0 ? UpBeside(TERRAIN_ROUND.xyz, TERRAIN_ROUND.w, at) : normalize(at - TERRAIN_BODY(body).xyz);
 }
 float TerrainHeight(vec3 at) {
 	if (TERRAIN_ROUND.w <= 0.0) return at.y + TERRAIN_ANCHOR.y;
-	return TERRAIN_ANCHOR.y + AltitudeBeside(TERRAIN_ROUND.xyz, TERRAIN_ROUND.w, 0.0, at);
+	int body = TerrainBodyAt(at);
+	return body == 0 ? TERRAIN_ANCHOR.y + AltitudeBeside(TERRAIN_ROUND.xyz, TERRAIN_ROUND.w, 0.0, at)
+		: distance(at, TERRAIN_BODY(body).xyz) - TERRAIN_BODY(body).w;
 }
 // The sine of how level ground lies.
 float TerrainLevel(vec3 normal, vec3 at) {
 	return TERRAIN_ROUND.w <= 0.0 ? normal.y : dot(normal, TerrainUp(at));
 }
+#endif
 
 float TerrainHash(ivec2 at) {
 	uint n = uint(at.x) * 1597334677u ^ uint(at.y) * 3812015801u;
@@ -79,6 +133,46 @@ float TerrainNoise(vec2 place, float metres, float width) {
 	return mix(0.5, bumps, shown);
 }
 
+// The same round a body. No plane lies along all of its ground, so there it is noise in space,
+// which has no stretched and no joined places. `place` is what `TerrainPlaceOf` gives.
+#ifdef TERRAIN_FLAT
+float TerrainNoise(vec3 place, float metres, float width) {
+	return TerrainNoise(place.xz, metres, width);
+}
+vec3 TerrainPlaceOf(vec3 at) {
+	return vec3(at.x + TERRAIN_ANCHOR.x, at.y, at.z + TERRAIN_ANCHOR.z);
+}
+#else
+float TerrainNoise(vec3 place, float metres, float width) {
+	if (TERRAIN_ROUND.w <= 0.0) return TerrainNoise(place.xz, metres, width);
+	float shown = 1.0 - smoothstep(0.25, 0.75, width / metres);
+	if (shown <= 0.0) return 0.5;
+	vec3 at = place / metres, whole = floor(at), part = at - whole;
+	part = part * part * (3.0 - 2.0 * part);
+	int mask = int(65536.0 / metres) - 1;
+	ivec3 low = ivec3(whole);
+	float levels[2];
+	for (int over = 0; over < 2; ++over) {
+		// A plane of the noise that is moved by its height, by odd numbers without a pattern.
+		int level = (low.z + over) & mask;
+		ivec2 off = ivec2(level * 7919, level * 104729);
+		ivec2 square = (low.xy & mask) + off, next = ((low.xy + 1) & mask) + off;
+		levels[over] = mix(
+			mix(TerrainHash(square), TerrainHash(ivec2(next.x, square.y)), part.x),
+			mix(TerrainHash(ivec2(square.x, next.y)), TerrainHash(next), part.x), part.y
+		);
+	}
+	// The mean of eight corners is nearer to the middle than that of four.
+	float bumps = clamp(0.5 + 1.15 * (mix(levels[0], levels[1], part.z) - 0.5), 0.0, 1.0);
+	return mix(0.5, bumps, shown);
+}
+
+// Where a place lies in the noise.
+vec3 TerrainPlaceOf(vec3 at) {
+	return at + (TERRAIN_ROUND.w <= 0.0 ? vec3(TERRAIN_ANCHOR.x, 0.0, TERRAIN_ANCHOR.z) : TERRAIN_PLACE.xyz);
+}
+#endif
+
 // One end of a range: nothing at zero, all at one. It wanders between the two and
 // not past them, so ground inside a range is wholly covered.
 float TerrainEnd(float along, float wander) {
@@ -95,9 +189,9 @@ float TerrainRange(float value, float least, float most, float blend, float wand
 
 // Whether one of a layer's patches lies here. Each layer has its own, so two of them do not
 // keep to the same places. Where a pixel is too wide to show one, its share of the ground.
-float TerrainPatches(vec2 place, vec4 rule, int index, float width) {
+float TerrainPatches(vec3 place, vec4 rule, int index, float width) {
 	if (rule.x >= 1.0) return 1.0;
-	place += vec2(617.0, 1129.0) * float(index);
+	place += vec3(617.0, 389.0, 1129.0) * float(index);
 	float shown = 1.0 - smoothstep(0.25, 0.75, width / rule.z);
 	if (shown <= 0.0 || rule.x <= 0.0) return rule.x;
 	float bumps = TerrainNoise(place, rule.z, 0.0) * 0.6 + TerrainNoise(place, rule.z * 0.25, width) * 0.28 +
@@ -111,7 +205,7 @@ float TerrainPatches(vec2 place, vec4 rule, int index, float width) {
 // Whether the crowns over a place are as thick as a layer wants them. None is known of outside
 // their map, and by whoever has none.
 const float UNDER_WOOD = 24.0; // metres over which crowns are counted
-float TerrainUnderTrees(vec3 at, vec2 place, float least, float width) {
+float TerrainUnderTrees(vec3 at, vec3 place, float least, float width) {
 	if (least <= 0.0) return 1.0;
 #ifdef CROWN_ROWS_BINDING
 	if (CROWN_WINDOW.z <= 0.0) return 0.0;
@@ -129,6 +223,31 @@ float TerrainUnderTrees(vec3 at, vec2 place, float least, float width) {
 	return 0.0;
 #endif
 }
+
+#ifndef TERRAIN_FLAT
+// The degrees, the moisture and the rock of a place on a round body, as `PlanetGround::ClimateAt`
+// has them. What the borders waver by, the moisture and the rock are found by the caller's means;
+// the rest is latitude and height.
+const float TERRAIN_WAVER = 8.0; // `PLANET_PICTURE_WAVER`
+#ifdef TERRAIN_CLIMATES
+layout(set = 2, binding = TERRAIN_CLIMATES) uniform samplerCubeArray terrainClimates;
+// Moisture, rock and the waver from 0 to 1.
+vec3 TerrainClimateFound(vec3 way, vec4 air, float radius, float width) {
+	if (air.z < 0.0) return vec3(0.5);
+	return textureLod(terrainClimates, vec4(way, air.z), log2(max(width * air.w / radius, 1.0))).rgb;
+}
+#else
+vec3 TerrainClimateFound(vec3 way, vec4 air, float radius, float width);
+#endif
+vec3 TerrainClimateAt(vec3 at, float height, float width) {
+	int body = TerrainBodyAt(at);
+	vec3 way = TerrainUp(at);
+	vec4 air = TERRAIN_AIR(body);
+	vec3 found = TerrainClimateFound(way, air, TERRAIN_BODY(body).w, width);
+	float even = air.x - (way.y * way.y - 1.0 / 3.0) * 45.0 - max(height - air.y, 0.0) * 0.0065;
+	return vec3(even + (found.z * 255.0 - 128.0) / 127.0 * TERRAIN_WAVER, found.xy);
+}
+#endif
 
 // Of the roads and pads of a place, the two that cover most of it: their layers and how much
 // of the ground each hides, the larger first. `terrain-works.glsl` finds them.
@@ -150,10 +269,28 @@ const TerrainWorkCover TERRAIN_NO_WORKS = TerrainWorkCover(uvec2(0u), vec2(0.0))
 void TerrainWeightsWide(
 	vec3 at, vec3 normal, vec4 painted[4], TerrainWorkCover works, float shore, float width, out uvec4 ids, out vec4 weights, out uint farId, out float farShare
 ) {
-	vec2 place = at.xz + TERRAIN_ANCHOR.xz;
+	vec3 place = TerrainPlaceOf(at);
+#ifdef TERRAIN_FLAT
+	const bool onBody = false;
+#else
+	bool onBody = TERRAIN_ROUND.w > 0.0;
+#endif
 	float height = TerrainHeight(at), slope = degrees(acos(clamp(TerrainLevel(normal, at), -1.0, 1.0)));
 	// Edges wander, so no contour line shows.
-	float wander = TerrainNoise(place, 16.0, width) + TerrainNoise(place, 64.0, width) * 1.5 - 1.25;
+	// Round a body the ground may be level for kilometres and all of it at the end of a range, so
+	// there it takes them longer to.
+	float shortest = onBody ? 64.0 : 16.0;
+	float wander = TerrainNoise(place, shortest, width) + TerrainNoise(place, shortest * 4.0, width) * 1.5 - 1.25;
+	// Climates go over into each other in kilometres, and there short waves would be a pattern of
+	// spots all the way.
+	vec3 climate = vec3(0.0);
+	float drift = 0.0;
+#ifndef TERRAIN_FLAT
+	if (onBody) {
+		climate = TerrainClimateAt(at, height, width);
+		drift = TerrainNoise(place, 128.0, width) + TerrainNoise(place, 512.0, width) * 1.5 - 1.25;
+	}
+#endif
 	int count = int(TERRAIN_ANCHOR.w);
 	float shares[16];
 	float grown = 1.0;
@@ -165,6 +302,12 @@ void TerrainWeightsWide(
 		float cover = min(rule.Slope.w, 1.0) *
 			TerrainRange(slope, rule.Slope.x, rule.Slope.y, rule.Slope.z, wander) *
 			TerrainRange(height, rule.Height.x, rule.Height.y, rule.Height.z, wander);
+#ifndef TERRAIN_FLAT
+		if (onBody)
+			cover *= TerrainRange(climate.x, rule.Warmth.x, rule.Warmth.y, rule.Warmth.z, drift) *
+				TerrainRange(climate.y, rule.Damp.x, rule.Damp.y, rule.Damp.z, drift) *
+				TerrainRange(climate.z, rule.Warmth.w, rule.Damp.w, 0.2, drift);
+#endif
 		if (rule.Height.w < 0.0) {
 			// Less than half as wide in one place and twice in another, as gravel lies. No
 			// wider than the 6 metres from a river for which `shore` is known.

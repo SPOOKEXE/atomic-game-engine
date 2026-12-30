@@ -12,13 +12,14 @@ layout(location = 5) in vec4 inPainted3;
 layout(location = 6) in float inShore;
 layout(location = 7) flat in float inAbove;
 
-#define CROWN_ROWS_BINDING 3
+#define CROWN_ROWS_BINDING 4
 #include "crown-sky.glsl"
 #define TERRAIN_RULES 0
+#define TERRAIN_CLIMATES 3
 #include "terrain-weights.glsl"
 #define TERRAIN_COLOURS 1
 #define TERRAIN_MAPS 0
-#define TERRAIN_RIVERS 4
+#define TERRAIN_RIVERS 5
 #include "terrain-cover.glsl"
 #define TERRAIN_TURF 2
 #include "terrain-turf.glsl"
@@ -29,7 +30,8 @@ void main() {
 	// what that makes, so the mean of the two will do.
 	vec3 placeX = dFdx(inPlace), placeY = dFdy(inPlace);
 	float width = sqrt(length(placeX) * length(placeY)) * terrainColours.Kind.y;
-	vec2 metres = inPlace.xz + terrainRules.Anchor.xz;
+	CoverOn(CoverTiles(inPlace).First, inPlace);
+	vec2 metres = CoverMetres(inPlace);
 	if (TurfUnder(inAbove, inPlace, metres, width)) discard;
 	vec3 normal = normalize(inNormal);
 	vec4 painted[4] = vec4[4](inPainted0, inPainted1, inPainted2, inPainted3);

@@ -10,13 +10,14 @@ layout(location = 4) in vec4 inPainted2;
 layout(location = 5) in vec4 inPainted3;
 layout(location = 6) in float inShore;
 
-#define CROWN_ROWS_BINDING 3
+#define CROWN_ROWS_BINDING 4
 #include "crown-sky.glsl"
 #define TERRAIN_RULES 0
+#define TERRAIN_CLIMATES 3
 #include "terrain-weights.glsl"
 #define TERRAIN_COLOURS 1
 #define TERRAIN_MAPS 0
-#define TERRAIN_RIVERS 4
+#define TERRAIN_RIVERS 5
 #include "terrain-cover.glsl"
 #define TERRAIN_TURF 2
 #include "terrain-turf.glsl"
@@ -29,10 +30,17 @@ void main() {
 	TerrainSurface surface = TerrainCovered(inPlace, normal, covers);
 	TurfStand stand = TurfStandAt(inPlace, covers.Ids, covers.Weights, TerrainFarShown(inPlace, covers), inShore);
 	float width = sqrt(length(covers.PlaceX) * length(covers.PlaceY));
-	surface.Colour *= TurfFloor(stand) * TurfGrain(stand, inPlace.xz + terrainRules.Anchor.xz, width);
+	TerrainTiles tiles = CoverTiles(inPlace);
+	vec2 metres = CoverMetres(inPlace);
+	float grain = TurfGrain(stand, metres, width);
+	if (tiles.Share > 0.0) {
+		CoverOn(tiles.Second, inPlace);
+		grain = mix(grain, TurfGrain(stand, CoverMetres(inPlace), width), tiles.Share);
+	}
+	surface.Colour *= TurfFloor(stand) * grain;
 	WriteFoliage(
 		surface.Colour, surface.Normal, surface.Roughness, surface.Openness, 0.0, 0.0,
-		fract(inPlace.xz + terrainRules.Anchor.xz)
+		fract(metres)
 	);
 	outEmissive.a = PackScatter(surface.Scatter, ScatterNoise(gl_FragCoord.xy));
 	outMaterial.a = TERRAIN_SPECULAR - TERRAIN_SPECULAR * surface.Dullness;

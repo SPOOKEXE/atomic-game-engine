@@ -2,6 +2,7 @@
 
 #include "RayScene.hpp"
 #include "RendererState.hpp"
+#include "terrain/RoundCover.hpp"
 #include "terrain/TerrainDevice.hpp"
 
 #include <engine/core/Profiling.hpp>
@@ -42,7 +43,13 @@ namespace engine::render {
 	}
 
 	GeometryMesh RayGroundMesh(
-		const scene::TerrainChunkSurface &surface, uint8_t level, float voxelSize, uint8_t foldFrom
+		const scene::TerrainChunkSurface &surface,
+		uint8_t level,
+		float voxelSize,
+		uint8_t foldFrom,
+		const scene::RoundGround *round,
+		std::span<const TerrainRuleRow> covers,
+		const std::array<double, 3> &corner
 	) {
 		GeometryMesh mesh;
 		const float step = scene::TerrainCellSize(voxelSize, level) / scene::TERRAIN_VERTEX_STEPS;
@@ -58,7 +65,20 @@ namespace engine::render {
 				scene::UnpackTerrainNormal(folds ? vertex.ParentNormal : vertex.Normal);
 			mesh.Positions.push_back(glm::vec3(at[0], at[1], at[2]) * step);
 			mesh.Normals.emplace_back(normal.X, normal.Y, normal.Z);
-			mesh.TexCoords.emplace_back(float(vertex.Material), 0.0f);
+			if (round == nullptr || covers.empty()) {
+				mesh.TexCoords.emplace_back(float(vertex.Material), 0.0f);
+				continue;
+			}
+			const glm::vec3 &off = mesh.Positions.back();
+			mesh.TexCoords.push_back(PackRoundCover(RoundCoverAt(
+				covers,
+				*round,
+				{corner[0] + off.x, corner[1] + off.y, corner[2] + off.z},
+				normal,
+				// As the place: the same from a neighbour of another level.
+				scene::TerrainCellSize(voxelSize, uint8_t(level + vertex.Above)),
+				vertex.Material
+			)));
 		}
 		mesh.Indices.reserve(surface.Indices.size());
 		for (size_t at = 0; at + 2 < surface.Indices.size(); at += 3) {
@@ -154,6 +174,7 @@ namespace engine::render {
 			struct Source {
 				scene::TerrainChunkSurface Surface;
 				uint8_t Level;
+				std::array<double, 3> Corner;
 			};
 			std::vector<Source> sources;
 			const size_t first = index;
@@ -162,16 +183,31 @@ namespace engine::render {
 				chunk.FirstVertex = ++LastId;
 				// Without the triangles of the level above, which only the sun maps draw.
 				chunk.Surface.Indices.resize(chunk.Indices);
-				sources.push_back({std::exchange(chunk.Surface, {}), chunk.Key.Level});
+				sources.push_back(
+					{std::exchange(chunk.Surface, {}),
+					 chunk.Key.Level,
+					 scene::TerrainChunkCorner(chunk.Key, Voxel)}
+				);
 			}
 			const auto batch = Work->Scope.Start(
 				"ray scene ground pieces",
-				[sources = std::move(sources), voxel = Voxel, fold = Rules.FoldFrom] {
+				[sources = std::move(sources),
+				 voxel = Voxel,
+				 fold = Rules.FoldFrom,
+				 round = Round,
+				 covers = Covers] {
 					auto built = std::make_shared<std::vector<BuiltGeometry>>();
 					for (const Source &source : sources)
-						built->push_back(
-							BuildGeometry(RayGroundMesh(source.Surface, source.Level, voxel, fold))
-						);
+						built->push_back(BuildGeometry(RayGroundMesh(
+							source.Surface,
+							source.Level,
+							voxel,
+							fold,
+							round.get(),
+							covers != nullptr ? std::span<const TerrainRuleRow>(*covers)
+											  : std::span<const TerrainRuleRow>(),
+							source.Corner
+						)));
 					return built;
 				}
 			);
@@ -312,6 +348,20 @@ namespace engine::render {
 		}
 		Horizon = double(ground->Horizon);
 		Voxel = ground->Ground.VoxelSize;
+		Round = ground->Ground.Round;
+		if (Round == nullptr)
+			Covers.reset(), CoversKey = 0;
+		else if (Covers == nullptr || CoversKey != ground->LayersKey) {
+			CoversKey = ground->LayersKey;
+			const TerrainRulesUniforms made = TerrainRulesFor(ground->Layers, {});
+			const std::span rows(made.Rows.data(), size_t(made.Anchor.w));
+			// Another colour alone is a matter of the material rows.
+			if (Covers == nullptr || Covers->size() != rows.size() ||
+				std::memcmp(Covers->data(), rows.data(), rows.size_bytes()) != 0) {
+				if (Covers != nullptr) Restart(scene);
+				Covers = std::make_shared<const std::vector<TerrainRuleRow>>(rows.begin(), rows.end());
+			}
+		}
 		if (Origin.Steps != ground->Origin.Steps || Origin.Step != ground->Origin.Step ||
 			Material != material) {
 			Origin = ground->Origin;
@@ -462,6 +512,23 @@ namespace engine::render {
 			if (own || (maps.RoughnessChannel < 4 && maps.PackedPbr.IsValid()))
 				if (const std::optional<glm::vec4> rough = meanOf(own ? maps.Roughness : maps.PackedPbr))
 					row.Opacity = (*rough)[own ? 0 : int(maps.RoughnessChannel)];
+		}
+		if (const scene::RoundGround *const round = ground.Ground.Round.get(); round != nullptr) {
+			// Ground no triangle is there for looks like that below the world's origin.
+			const scene::RoundGround::Body &body = round->Nearest(anchor);
+			const scene::PlanetPlace up = round->UpAt(anchor);
+			const double out = body.Radius + body.Land->HeightAt(up);
+			const RoundCover cover = RoundCoverAt(
+				std::span(rules.Rows).first(size_t(rules.Anchor.w)),
+				*round,
+				{body.Middle[0] + up[0] * out, body.Middle[1] + up[1] * out, body.Middle[2] + up[2] * out},
+				{float(up[0]), float(up[1]), float(up[2])},
+				1000.0f,
+				UINT32_MAX
+			);
+			rows[0].Surface = glm::vec3(0.0f);
+			for (size_t rank = 0; rank < cover.Ids.size(); ++rank)
+				rows[0].Surface += rows[size_t(cover.Ids[rank]) + 1].Surface * cover.Shares[rank];
 		}
 		for (size_t index = 0; index < rows.size(); ++index) {
 			RayMaterial &row = Materials[head + index];

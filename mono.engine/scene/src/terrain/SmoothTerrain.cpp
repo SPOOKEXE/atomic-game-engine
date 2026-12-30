@@ -306,22 +306,29 @@ namespace engine::scene {
 			const auto from = [](TerrainLayer &layer, float moisture, float blend) {
 				layer.MinimumMoisture = moisture, layer.MoistureBlend = blend;
 			};
-			// Dry grass.
-			add({0.36f, 0.31f, 0.15f});
+			// Short pale grass, which is under all the others.
+			add({0.36f, 0.32f, 0.17f});
+			TerrainLayer &savanna = add({0.44f, 0.33f, 0.11f});
+			savanna.MinimumTemperature = 20.0f, savanna.TemperatureBlend = 6.0f;
 			TerrainLayer &desert = add({0.60f, 0.45f, 0.27f});
 			desert.MaximumMoisture = 0.1f, desert.MoistureBlend = 0.16f;
-			from(add({0.17f, 0.21f, 0.07f}), 0.42f, 0.18f);
-			// The floors of a wood in the north, in the middle and in the hot belt.
-			TerrainLayer &needles = add({0.06f, 0.075f, 0.04f});
-			from(needles, 0.62f, 0.22f);
-			TerrainLayer &leaves = add({0.06f, 0.10f, 0.035f});
-			from(leaves, 0.62f, 0.22f);
+			TerrainLayer &meadow = add({0.17f, 0.21f, 0.07f});
+			from(meadow, 0.42f, 0.18f);
+			// The floors of a wood in the north, in the middle, and in the hot belt where it is dry for
+			// half of the year and where it never is.
+			TerrainLayer &needles = add({0.07f, 0.08f, 0.04f});
+			from(needles, 0.55f, 0.22f);
+			TerrainLayer &leaves = add({0.075f, 0.10f, 0.035f});
+			from(leaves, 0.6f, 0.22f);
 			leaves.MinimumTemperature = 9.0f, leaves.TemperatureBlend = 8.0f;
-			TerrainLayer &jungle = add({0.035f, 0.085f, 0.022f});
-			from(jungle, 0.62f, 0.22f);
-			jungle.MinimumTemperature = 24.0f, jungle.TemperatureBlend = 7.0f;
-			TerrainLayer &tundra = add({0.23f, 0.21f, 0.14f});
-			tundra.MaximumTemperature = -6.0f, tundra.TemperatureBlend = 8.0f;
+			TerrainLayer &red = add({0.27f, 0.12f, 0.055f});
+			from(red, 0.48f, 0.16f);
+			red.MinimumTemperature = 23.0f, red.TemperatureBlend = 6.0f;
+			TerrainLayer &jungle = add({0.04f, 0.085f, 0.022f});
+			from(jungle, 0.72f, 0.16f);
+			jungle.MinimumTemperature = 23.0f, jungle.TemperatureBlend = 6.0f;
+			TerrainLayer &tundra = add({0.20f, 0.19f, 0.10f});
+			tundra.MaximumTemperature = -4.0f, tundra.TemperatureBlend = 8.0f;
 			if (planet.HasSea) {
 				TerrainLayer &beach = add({0.55f, 0.46f, 0.31f});
 				beach.MaximumHeight = planet.SeaLevel + 2.5f, beach.HeightBlend = 3.0f;
@@ -578,8 +585,9 @@ namespace engine::scene {
 	TerrainSnapshot PaintedWaterOf(ecs::Store &store) {
 		TerrainSnapshot snapshot;
 		const SmoothTerrain settings = SmoothTerrainSettings(store);
-		snapshot.Volume = settings.Smooth ? detail::EditedGround::Of(store).Volume(store, TerrainMatter::Water)
-										  : std::make_shared<const TerrainVolume>();
+		snapshot.Volume = settings.Smooth
+							  ? detail::EditedGround::Of(store).Volume(store, TerrainMatter::Water)
+							  : std::make_shared<const TerrainVolume>();
 		snapshot.VoxelSize = settings.VoxelSize;
 		const uint64_t key =
 			TerrainMix(uint64_t(TerrainMatter::Water), std::bit_cast<uint32_t>(snapshot.VoxelSize));

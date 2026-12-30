@@ -3,6 +3,7 @@
 
 // One slice of far grass, for `terrain-turf.frag`: the ground's own triangles, lifted.
 #include "terrain-chunk.glsl"
+#include "engine-round.glsl"
 
 // x: metres over the ground.
 layout(location = 4) in vec4 inSlice;
@@ -28,5 +29,6 @@ void main() {
 	outPainted3 = vec4(equal(layer, ivec4(12, 13, 14, 15)));
 	outShore = vertex.Shore;
 	outAbove = inSlice.x;
-	gl_Position = terrain.ViewProjection * vec4(vertex.Place + vec3(0.0, inSlice.x, 0.0), 1.0);
+	vec3 up = terrain.Round.w <= 0.0 ? vec3(0.0, 1.0, 0.0) : UpBeside(terrain.Round.xyz, terrain.Round.w, vertex.Place);
+	gl_Position = terrain.ViewProjection * vec4(vertex.Place + up * inSlice.x, 1.0);
 }
