@@ -226,6 +226,18 @@ namespace engine::render {
 		uint32_t PreviousDepthCapacity = 0;
 	};
 
+	// What the passes of `upscale/Neural.cpp` hand each other. No frame needs the last one's.
+	struct NeuralImages {
+		// A pass writes one image for each four channels of a layer. As many as the shaders
+		// of the network have, which `scripts/neural-upscaler` writes.
+		static constexpr uint32_t LAYERS = 6;
+
+		TemporalImage History;
+		std::array<TemporalImage, 4> Features;
+		std::array<TemporalImage, 2> Box;
+		std::array<std::array<TemporalImage, LAYERS>, 2> Layers;
+	};
+
 	// What passes drawn over the upscaled picture read: a copy of that picture, and the
 	// small one's surfaces. Made only while a pass asks for it; see `scene::RenderPass`.
 	struct LatePassImages {
@@ -299,6 +311,8 @@ namespace engine::render {
 		// The pairs whose light rays have brought to what the eye sees, a bit each in the order of
 		// `WorldLighting::Wormholes`.
 		uint32_t DoorsLit = 0;
+		// What the engine's own network leaves itself for the next frame, as `Colour` is paired.
+		std::array<std::array<TemporalImage, 3>, 2> NeuralState;
 		// NVIDIA's network for this view, once a frame asked for it.
 		std::shared_ptr<DlssView> Dlss;
 
@@ -364,6 +378,7 @@ namespace engine::render {
 		const SDL_GPUGraphicsPipelineCreateInfo *RowsInfo();
 		bool EnsureUpscale();
 		bool EnsureFsr2();
+		bool EnsureNeural();
 
 		// The one-frame upscaler's image before it is sharpened. Every view draws
 		// it afresh, so they share one as big as the biggest.
@@ -372,13 +387,18 @@ namespace engine::render {
 		// `Renderer::Impl::FrameCounter` when a view last needed it.
 		TemporalImage Built;
 		uint64_t BuiltFrame = 0;
+		// Shared too, and when a view last needed them.
+		NeuralImages Network;
+		uint64_t NetworkFrame = 0;
 
 		TargetPipeline Rows, PackedRows, CameraVelocity, Sharpen, Enlarge, Fit;
 		SDL_GPUComputePipeline *Hints = nullptr;
 		SDL_GPUComputePipeline *Accumulate = nullptr;
 		// The passes of FSR 2, in the order they run.
 		std::array<SDL_GPUComputePipeline *, 6> Fsr2{};
-		bool RowsTried = false, UpscaleTried = false, Fsr2Tried = false;
+		// The passes of the engine's own network, in the order they run.
+		std::array<SDL_GPUComputePipeline *, 4> Neural{};
+		bool RowsTried = false, UpscaleTried = false, Fsr2Tried = false, NeuralTried = false;
 
 	  private:
 		RendererAccess::Impl &State;

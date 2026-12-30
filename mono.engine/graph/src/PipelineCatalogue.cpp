@@ -457,7 +457,7 @@ namespace engine::graph {
 			}
 			if (spec.Kind == core::Name("upscale")) {
 				spec.Params.push_back(
-					SelectParam("method", "Method", "temporal", {"none", "temporal", "fsr1", "fsr2"})
+					SelectParam("method", "Method", "temporal", {"none", "temporal", "fsr1", "fsr2", "neural"})
 				);
 				spec.Params.push_back(
 					NumberParam("scale", "Drawn part of each side", "0.667", MINIMUM_VIEW_SCALE, 1.0)

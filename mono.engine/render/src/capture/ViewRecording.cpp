@@ -531,11 +531,16 @@ namespace engine::render {
 		Prepared.OutputWidth = Prepared.Offscreen ? Input.Target->Width : Prepared.Width;
 		Prepared.OutputHeight = Prepared.Offscreen ? Input.Target->Height : Prepared.Height;
 		const UpscalePlan &upscale = Prepared.Pipeline->Upscale;
-		const UpscaledSize upscaled = UpscaledSizeOf(
+		UpscaledSize upscaled = UpscaledSizeOf(
 			Prepared.OutputWidth,
 			Prepared.OutputHeight,
 			upscale.Node.IsValid() ? Input.Source->UpscaledLines : 0
 		);
+		if (upscale.Method == UpscaleMethod::Neural) {
+			// Its picture is twice the drawn one, to the pixel. One of odd sides is fitted.
+			upscaled.Width += upscaled.Width % 2;
+			upscaled.Height += upscaled.Height % 2;
+		}
 		Prepared.UpscaledWidth = upscaled.Width;
 		Prepared.UpscaledHeight = upscaled.Height;
 		const float viewScale = upscale.Scale;

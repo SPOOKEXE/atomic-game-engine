@@ -295,8 +295,22 @@ namespace engine::render {
 				ReleaseImage(device, *image);
 		}
 
+		void ReleaseImages(SDL_GPUDevice *device, NeuralImages &network) {
+			ReleaseImage(device, network.History);
+			for (TemporalImage &image : network.Features)
+				ReleaseImage(device, image);
+			for (TemporalImage &image : network.Box)
+				ReleaseImage(device, image);
+			for (auto &layer : network.Layers)
+				for (TemporalImage &image : layer)
+					ReleaseImage(device, image);
+		}
+
 		void ReleaseView(SDL_GPUDevice *device, TemporalView &view) {
 			ReleaseImages(device, view.Late);
+			for (auto &state : view.NeuralState)
+				for (TemporalImage &image : state)
+					ReleaseImage(device, image);
 			for (TemporalImage *image :
 				 {&view.Colour[0],
 				  &view.Colour[1],
@@ -327,10 +341,13 @@ namespace engine::render {
 		State.Graphics.ReleaseShader(RowsFragment);
 		ReleaseImage(State.Device, Enlarged);
 		ReleaseImage(State.Device, Built);
+		ReleaseImages(State.Device, Network);
 		if (Transfer != nullptr) gpu::ReleaseTransferBuffer(State.Device, Transfer);
 		for (SDL_GPUComputePipeline *pipeline : {Hints, Accumulate})
 			if (pipeline != nullptr) SDL_ReleaseGPUComputePipeline(State.Device, pipeline);
 		for (SDL_GPUComputePipeline *pipeline : Fsr2)
+			if (pipeline != nullptr) SDL_ReleaseGPUComputePipeline(State.Device, pipeline);
+		for (SDL_GPUComputePipeline *pipeline : Neural)
 			if (pipeline != nullptr) SDL_ReleaseGPUComputePipeline(State.Device, pipeline);
 	}
 
@@ -351,6 +368,8 @@ namespace engine::render {
 			if (Views[slot] && Views[slot]->LastFrame + IDLE_FRAMES < State.FrameCounter) Release(slot);
 		if (Built.Texture != nullptr && BuiltFrame + IDLE_FRAMES < State.FrameCounter)
 			ReleaseImage(State.Device, Built);
+		if (Network.History.Texture != nullptr && NetworkFrame + IDLE_FRAMES < State.FrameCounter)
+			ReleaseImages(State.Device, Network);
 	}
 
 	void TemporalResources::Submitted(SDL_GPUCommandBuffer *command, bool completed) {

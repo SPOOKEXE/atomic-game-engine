@@ -88,6 +88,10 @@ BENCH("Frame · 1280x720 from half, fsr2", 1) {
 	Gpu().Frames({"velocity", "upscale"}, "fsr2", Upscaled("fsr2", "0.5"), 1);
 }
 
+BENCH("Frame · 1280x720 from half, neural", 1) {
+	Gpu().Frames({"velocity", "upscale"}, "neural", Upscaled("neural", "0.5"), 1);
+}
+
 // The bodies drift on their own. Standing still they have no motion to draw, so the
 // difference is what their motion costs.
 BENCH("Frame · 1280x720 temporal, 20,000 device bodies", 1) {

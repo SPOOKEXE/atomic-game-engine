@@ -154,8 +154,8 @@ TEST_CASE("a still scene drawn small settles on the large picture", "[render][gp
 		// No upscaler hands the picture on as it was drawn, whatever scale the node names.
 		stage.Use(Frame("none", 0.5f));
 		CHECK(DisplayError(stage.Capture("image-export"), plain) < 0.001f);
-		std::array<float, 3> errors{};
-		const std::array methods{"fsr1", "temporal", "fsr2"};
+		std::array<float, 4> errors{};
+		const std::array methods{"fsr1", "temporal", "fsr2", "neural"};
 		for (size_t index = 0; index < methods.size(); ++index) {
 			stage.Use(Frame(methods[index], 0.5f));
 			stage.View.Slot = 10 + index + (parallel ? 20 : 0);
@@ -178,6 +178,7 @@ TEST_CASE("a still scene drawn small settles on the large picture", "[render][gp
 		CHECK(errors[1] < 0.5f * errors[0]);
 		CHECK(errors[2] < SETTLED_OF_FSR1 * errors[0]);
 		CHECK(errors[1] < native);
+		CHECK(errors[3] < errors[1]);
 	}
 }
 
@@ -198,7 +199,7 @@ TEST_CASE("a picture built up past its view and fitted is nearer the truth", "[r
 	};
 	// A half of twice the view is as many pixels as the view has.
 	for (const auto &[method, scale] :
-		 {std::pair("none", 1.0f), {"fsr1", 0.5f}, {"temporal", 0.5f}, {"fsr2", 0.5f}}) {
+		 {std::pair("none", 1.0f), {"fsr1", 0.5f}, {"temporal", 0.5f}, {"fsr2", 0.5f}, {"neural", 0.5f}}) {
 		stage.Use(Frame(method, scale));
 		++stage.View.Slot;
 		const float window = DisplayError(settled(0), truth);
@@ -245,7 +246,7 @@ TEST_CASE("a picture built up past its view and fitted is nearer the truth", "[r
 // The clock stands still here, so what FSR 2 eases by time stays as it began.
 TEST_CASE("a view that began in the dark settles as it does in the light", "[render][gpu][upscale][.]") {
 	const auto [method, limit] =
-		GENERATE(table<const char *, float>({{"temporal", 0.004f}, {"fsr2", 0.015f}}));
+		GENERATE(table<const char *, float>({{"temporal", 0.004f}, {"fsr2", 0.015f}, {"neural", 0.015f}}));
 	INFO(method);
 	Stage stage(WIDTH, HEIGHT);
 	Dress(stage);
@@ -279,7 +280,7 @@ TEST_CASE("a view that began in the dark settles as it does in the light", "[ren
 }
 
 TEST_CASE("what a moving thing uncovers is not smeared", "[render][gpu][upscale][.]") {
-	for (const char *method : {"temporal", "fsr2"}) {
+	for (const char *method : {"temporal", "fsr2", "neural"}) {
 		Stage stage(WIDTH, HEIGHT);
 		const Smear left = SmearOfMover(stage, method);
 		INFO(method << ": trail " << left.Trail << ", rest " << left.Rest);
@@ -289,7 +290,7 @@ TEST_CASE("what a moving thing uncovers is not smeared", "[render][gpu][upscale]
 }
 
 TEST_CASE("a wire the camera passes leaves no trail behind it", "[render][gpu][upscale][.]") {
-	for (const char *method : {"temporal", "fsr2"}) {
+	for (const char *method : {"temporal", "fsr2", "neural"}) {
 		Stage stage(WIDTH, HEIGHT);
 		const float trail = SmearOfWires(stage, method);
 		INFO(method << ": trail " << trail);
@@ -359,7 +360,7 @@ TEST_CASE("plants the wind bends carry their motion and do not smear", "[render]
 			stage.Draw();
 		}
 	};
-	for (const char *method : {"temporal", "fsr2"}) {
+	for (const char *method : {"temporal", "fsr2", "neural"}) {
 		stage.View.Slot += 1;
 		stage.Use(Frame(method, 0.5f));
 		draw(48);
@@ -517,7 +518,7 @@ TEST_CASE("what is marked follows its picture and nothing else changes", "[rende
 		const size_t reads = text.find("reads \"depth\"\n", text.find("node \"temporal\""));
 		return text.insert(reads, "reads \"marked\" \"mark\"\n");
 	};
-	for (const char *method : {"temporal", "fsr2"}) {
+	for (const char *method : {"temporal", "fsr2", "neural"}) {
 		INFO(method);
 		const auto draw = [&](const std::string &document, HdrImage &truth) {
 			Stage stage(WIDTH, HEIGHT);
@@ -608,7 +609,7 @@ TEST_CASE("a creeping lens keeps the detail and a scope starts over", "[render][
 		};
 		open(1.0f);
 		const HdrImage truth = Truth(stage);
-		for (const char *method : {"temporal", "fsr2"}) {
+		for (const char *method : {"temporal", "fsr2", "neural"}) {
 			INFO(method << (parallel ? " with parallel rays" : ""));
 			const std::string name = std::string(method) + (parallel ? "-parallel" : "");
 			stage.Use(Frame(method, 0.5f));

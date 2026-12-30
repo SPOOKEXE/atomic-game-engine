@@ -322,8 +322,8 @@ namespace engine::render {
 		return true;
 	}
 
-	bool ViewRecording::RecordTemporalUpscale(
-		const graph::RunContext &context, const Impl::NamedTexture &source, SDL_GPUTexture *&result
+	bool ViewRecording::RecordUpscaleHints(
+		const graph::RunContext &context, const Impl::NamedTexture &source, bool history
 	) {
 		const auto depth = ReadPort(context, core::Name("depth"));
 		const auto velocity = ReadPort(context, core::Name("velocity"));
@@ -334,23 +334,11 @@ namespace engine::render {
 		TemporalView &view = *Prepared.Temporal;
 		TemporalResources &temporal = *State->Temporal;
 		const uint32_t width = Prepared.SceneWidth, height = Prepared.SceneHeight;
-		const bool history = view.Ready && view.KeptPhase + 1 == view.Phase;
 		const size_t now = view.Phase & 1, before = 1 - now;
 		if (!temporal.EnsureUpscale()) return false;
-		for (size_t index = 0; index < 2; ++index) {
-			for (TemporalImage *const image : {&view.Colour[index], &view.Range[index]})
-				if (!temporal.Ensure(
-						*image,
-						Prepared.UpscaledWidth,
-						Prepared.UpscaledHeight,
-						SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
-					))
-					return false;
-			if (!temporal.Ensure(
-					view.Surface[index], width, height, SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT
-				))
+		for (TemporalImage &surface : view.Surface)
+			if (!temporal.Ensure(surface, width, height, SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT))
 				return false;
-		}
 		if (!temporal.Ensure(view.Hints, width, height, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT))
 			return false;
 
@@ -395,6 +383,30 @@ namespace engine::render {
 			SDL_DispatchGPUCompute(pass, (width + 7) / 8, (height + 7) / 8, 1);
 			SDL_EndGPUComputePass(pass);
 		}
+		Result.ComputeDispatches++;
+		return true;
+	}
+
+	bool ViewRecording::RecordTemporalUpscale(
+		const graph::RunContext &context, const Impl::NamedTexture &source, SDL_GPUTexture *&result
+	) {
+		if (Prepared.Temporal == nullptr) return false;
+		TemporalView &view = *Prepared.Temporal;
+		TemporalResources &temporal = *State->Temporal;
+		const uint32_t width = Prepared.SceneWidth, height = Prepared.SceneHeight;
+		const bool history = view.Ready && view.KeptPhase + 1 == view.Phase;
+		const size_t now = view.Phase & 1, before = 1 - now;
+		for (size_t index = 0; index < 2; ++index)
+			for (TemporalImage *const image : {&view.Colour[index], &view.Range[index]})
+				if (!temporal.Ensure(
+						*image,
+						Prepared.UpscaledWidth,
+						Prepared.UpscaledHeight,
+						SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+					))
+					return false;
+		if (!RecordUpscaleHints(context, source, history)) return false;
+		SDL_GPUSampler *const nearest = State->Textures.PixelSampler();
 		{
 			const std::array<SDL_GPUStorageTextureReadWriteBinding, 2> writes{
 				SDL_GPUStorageTextureReadWriteBinding{view.Colour[now].Texture, 0, 0, true, 0, 0, 0},
@@ -425,7 +437,7 @@ namespace engine::render {
 			);
 			SDL_EndGPUComputePass(pass);
 		}
-		Result.ComputeDispatches += 2;
+		Result.ComputeDispatches++;
 		view.KeptPhase = view.Phase;
 		result = view.Colour[now].Texture;
 		return true;
@@ -455,7 +467,9 @@ namespace engine::render {
 			if (!RecordFsr2(context, source, result)) return false;
 		} else if (method == UpscaleMethod::Dlss && RecordDlss(context, source, result)) {
 			// Drawn. A view it cannot draw takes the engine's own, which reads the same images.
-		} else if (method == UpscaleMethod::Temporal || method == UpscaleMethod::Dlss) {
+		} else if (method == UpscaleMethod::Neural && RecordNeural(context, source, result)) {
+			// Drawn, or as with DLSS.
+		} else if (IsTemporal(method)) {
 			if (!RecordTemporalUpscale(context, source, result)) return false;
 		} else {
 			constexpr SDL_GPUTextureFormat FORMAT = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;

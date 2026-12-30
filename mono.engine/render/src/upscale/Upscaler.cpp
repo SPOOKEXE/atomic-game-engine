@@ -63,6 +63,7 @@ namespace engine::render {
 		case UpscaleMethod::Temporal:
 		case UpscaleMethod::Fsr1:
 		case UpscaleMethod::Fsr2:
+		case UpscaleMethod::Neural:
 			return {};
 		case UpscaleMethod::Dlss:
 			// `WhyNoDlss` says the same with no device.
@@ -70,8 +71,6 @@ namespace engine::render {
 		case UpscaleMethod::Xess:
 			// intel/xess 3, read in December 2026.
 			return "XeSS ships as closed Intel libraries for Windows, which this engine does not load";
-		case UpscaleMethod::Neural:
-			return "this build has no trained network";
 		}
 		return "unknown upscaling method";
 	}
@@ -82,6 +81,9 @@ namespace engine::render {
 		const auto &State = RendererAccess::State(renderer);
 		if (State == nullptr || State->Device == nullptr) return {false, "the renderer has no device"};
 		if (!State->Caps.HasCompute) return {false, "the device has no compute"};
+		// WebGPU promises four images written by a pass, and the network writes more.
+		if (method == UpscaleMethod::Neural && State->Backend == "webgpu")
+			return {false, "a pass of the network writes more images than a browser allows"};
 		if (method == UpscaleMethod::Dlss)
 			if (std::string reason = WhyNoDlss(State->Device); !reason.empty())
 				return {false, std::move(reason)};

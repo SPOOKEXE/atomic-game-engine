@@ -437,6 +437,18 @@ TEST_CASE("a document with an upscale draws its scene small and the rest whole",
 	CHECK(ScaleOf(plain.Package->Graph, "depth") == 1.0f);
 }
 
+TEST_CASE("the network draws half of each side whatever its node says", "[render][upscale]") {
+	graph::RegisterRenderNodeKinds();
+	for (const float said : {0.33f, 0.5f, 0.667f, 1.0f}) {
+		const PipelineCompilation compiled =
+			CompilePipeline(core::Name("m"), Built(test::UpscaledFrame("neural", said)), nullptr, {});
+		REQUIRE(compiled.Package);
+		CHECK(compiled.Package->Upscale.Scale == 0.5f);
+		CHECK(compiled.Package->Upscale.Temporal);
+		CHECK(ScaleOf(compiled.Package->Graph, "depth") == 0.5f);
+	}
+}
+
 TEST_CASE("without an upscaler a view is drawn at its own size", "[render][upscale]") {
 	graph::RegisterRenderNodeKinds();
 	const PipelineCompilation compiled =
@@ -466,7 +478,6 @@ TEST_CASE("an upscaler the engine cannot host is refused with the reason", "[ren
 		CHECK(why.empty() == bool(compiled.Package));
 		if (!why.empty()) CHECK(compiled.Failure.Reason.find(why) != std::string::npos);
 	}
-	CHECK_FALSE(WhyUpscalerUnavailable(UpscaleMethod::Neural).empty());
 	CHECK_FALSE(WhyUpscalerUnavailable(UpscaleMethod::Xess).empty());
 	UpscaleMethod parsed{};
 	CHECK_FALSE(ParseUpscaleMethod("fsr9", parsed));

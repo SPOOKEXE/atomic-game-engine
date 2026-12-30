@@ -265,6 +265,8 @@ namespace engine::render {
 			const float scale = upscale.Number(core::Name("scale"), 0.667f);
 			if (plan.Method != UpscaleMethod::None && std::isfinite(scale))
 				plan.Scale = std::clamp(scale, static_cast<float>(graph::MINIMUM_VIEW_SCALE), 1.0f);
+			// The network doubles each side and does nothing else.
+			if (plan.Method == UpscaleMethod::Neural) plan.Scale = 0.5f;
 			// A scene drawn whole is still apart from what follows the node, which may show it at
 			// another size. The largest number under one says so and shortens no side.
 			const float held = std::min(plan.Scale, std::nextafter(1.0f, 0.0f));
