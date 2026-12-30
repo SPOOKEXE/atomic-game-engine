@@ -26,6 +26,10 @@ export type Sky = {
 	Seed: number?,
 	-- How much of the light is the sun's, 1 as on a clear day.
 	Sun: number?,
+	-- Stops the eye is opened for the whole picture, 0 as by day.
+	Open: number?,
+	-- How golden the sun and the haze are beyond what the height of the sun gives, 0 to 1.
+	Warm: number?,
 }
 
 -- Shared by both programs: noise from whole numbers, so that every device draws the same clouds.
@@ -176,7 +180,7 @@ local FILM = [[
 #pragma parameter vec4 sun = 0, 1, 0, 1
 #pragma parameter vec4 light = 1, 1, 1, 0.4
 #pragma parameter vec4 haze = 0.6, 0.7, 0.8, 9000
-#pragma parameter vec4 look = 1, 1, 1, 0
+#pragma parameter vec4 look = 1, 1, 0, 0
 
 vec4 Pass(PassInput i) {
 	vec3 seen = Colour(i.UV).rgb;
@@ -197,6 +201,7 @@ vec4 Pass(PassInput i) {
 	float way = sky ? 40000.0 * (1.0 - 0.8 * smoothstep(0.0, 0.5, ray.y)) : i.Depth;
 	float glow = (0.10 * along * along + 0.30 * pow(along, 8.0)) * (1.0 - exp(-way / haze.w));
 	seen += light.rgb * glow * look.y;
+	seen *= exp2(look.z);
 	float grey = dot(seen, vec3(0.2126, 0.7152, 0.0722));
 	// Lamp light is bright enough for eyes that see no colour by the moon.
 	float warm = smoothstep(0.02, 0.16, seen.r - seen.b) * smoothstep(1.15, 1.5, seen.r / max(seen.g, 0.001));
@@ -295,7 +300,7 @@ local function pass(name: string, source: string, order: number): any
 	return drawn
 end
 
-local now = { Hour = 10, Cover = 0.4, Sight = 12000, Latitude = 40, Seed = 1, Sun = 1 }
+local now = { Hour = 10, Cover = 0.4, Sight = 12000, Latitude = 40, Seed = 1, Sun = 1, Open = 0, Warm = 0 }
 
 -- What was last set.
 function WildSky.Now(): typeof(now)
@@ -310,6 +315,8 @@ function WildSky.Set(sky: Sky)
 	-- As the engine places its sun, so clouds and haze are lit from where the shadows say.
 	local toSun = sunOf(now.Hour, now.Latitude)
 	local key = keyAt(toSun.Y)
+	key.Sun = key.Sun:Lerp(Color3.fromRGB(255, 184, 112), now.Warm)
+	key.Horizon = key.Horizon:Lerp(Color3.fromRGB(222, 202, 176), now.Warm)
 	local closed = smooth(0.6, 0.95, now.Cover)
 	-- The engine has one light in its sky. By night it is the moon, and it changes over while neither shines.
 	local night = toSun.Y < -0.06
@@ -387,7 +394,7 @@ function WildSky.Set(sky: Sky)
 	local film = pass("WildFilm", FILM, 2)
 	film:SetMaterialParameter("light", Rect.new(sunlight.R * strength, sunlight.G * strength, sunlight.B * strength, now.Cover))
 	film:SetMaterialParameter("haze", Rect.new(mist.R, mist.G, mist.B, now.Sight))
-	film:SetMaterialParameter("look", Rect.new(if night then 1.02 - 0.45 * smooth(0.06, 0.3, toSun.Y) else 1.02, 1 - closed, 0, 0))
+	film:SetMaterialParameter("look", Rect.new(if night then 1.02 - 0.45 * smooth(0.06, 0.3, toSun.Y) else 1.02, 1 - closed, now.Open, 0))
 	film:SetMaterialParameter("sun", Rect.new(toSun.X, toSun.Y, toSun.Z, 0))
 end
 
@@ -402,7 +409,12 @@ local AIRS: { [string]: Sky } = {
 function WildSky.Air(name: string)
 	local air = AIRS[name]
 	assert(air, `there is no air "{name}"`)
-	WildSky.Set(air)
+	-- What an air does not say is as on a clear day, whatever the last one was.
+	local whole = { Sun = 1, Open = 0, Warm = 0 } :: any
+	for key, value in air :: any do
+		whole[key] = value
+	end
+	WildSky.Set(whole)
 end
 
 -- How much of the sun reaches a place past the crowns that stand between, 0 to 1. A high sun counts as whole, for the
@@ -426,6 +438,15 @@ local function sunAt(eye: Vector3, toSun: Vector3, layer: VegetationLayer): numb
 		end
 	end
 	return 1 - low * (1 - open)
+end
+
+-- Changes one of the airs for this land, where hills or trees want the sun elsewhere at that time of the day.
+function WildSky.Change(name: string, sky: Sky)
+	local air = AIRS[name]
+	assert(air, `there is no air "{name}"`)
+	for key, value in sky :: any do
+		(air :: any)[key] = value
+	end
 end
 
 -- The way to the sun in the air of that name, for whoever builds with its light in mind.

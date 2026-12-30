@@ -13,8 +13,8 @@ return {
 	wall_2 = { Mesh = "wall_2__Rock", Middle = Vector3.new(-10.634, 3.4619, -7.2752), Size = Vector3.new(9.5118, 9.9239, 6.5601) },
 	wall_3 = { Mesh = "wall_3__Rock", Middle = Vector3.new(-6.3163, 3.3813, -11.556), Size = Vector3.new(6.2365, 9.7627, 10.055) },
 	wall_4 = { Mesh = "wall_4__Rock", Middle = Vector3.new(0.07074, 3.0961, -15.438), Size = Vector3.new(8.4109, 9.1921, 5.2221) },
-	wall_5 = { Mesh = "wall_5__Rock", Middle = Vector3.new(7.3322, 3.4362, -11.95), Size = Vector3.new(8.0052, 9.8724, 10.489) },
-	wall_6 = { Mesh = "wall_6__Rock", Middle = Vector3.new(11.072, 3.2695, -8.3001), Size = Vector3.new(10.639, 9.539, 8.5472) },
+	wall_5 = { Mesh = "wall_5__Rock", Middle = Vector3.new(7.347, 3.4362, -11.949), Size = Vector3.new(8.0348, 9.8724, 10.49) },
+	wall_6 = { Mesh = "wall_6__Rock", Middle = Vector3.new(11.072, 3.2091, -8.3239), Size = Vector3.new(10.639, 9.4182, 8.5949) },
 	wall_7 = { Mesh = "wall_7__Rock", Middle = Vector3.new(13.802, 2.4849, -1.7171), Size = Vector3.new(6.6281, 7.9697, 8.2382) },
 	wall_upper = { Mesh = "wall_upper__Rock", Middle = Vector3.new(-0.084503, 3.5891, -8.6508), Size = Vector3.new(21.866, 10.178, 7.596) },
 }

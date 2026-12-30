@@ -58,6 +58,8 @@ game:GetService("WorldStreamingService").OriginDistance = 1024
 local wood = Wildwood.Grow({ Seed = number("Seed", 7) + 3, Wooded = number("Wooded", 0.7), PatchSize = number("PatchSize", 420), Beach = 5 })
 Wildwood.Sea()
 
+-- Under trees the evening is over before the sun is down: here it is the hour when it comes in between the trunks.
+WildSky.Change("Evening", { Hour = 16.88, Sight = 4200, Sun = 2.4, Open = 0.6, Warm = 0.65 })
 local air = script:GetAttribute("Air")
 WildSky.Air(if type(air) == "string" then air else "Noon")
 
@@ -66,7 +68,7 @@ WildSky.Air(if type(air) == "string" then air else "Noon")
 local land = WildScout.Survey({ Radius = RADIUS, Step = 45, Layer = wood })
 local site = ForestFall.Find(land, Vector3.new(-0.36, 0.71, 0.6))
 if site ~= nil then
-	ForestFall.Build(site, land, { wood }, WildSky.SunIn("Morning"))
+	ForestFall.Build(site, land, { wood }, { WildSky.SunIn("Morning"), WildSky.SunIn("Evening") })
 else
 	warn("wild forest: this land has no place for the falls")
 end
