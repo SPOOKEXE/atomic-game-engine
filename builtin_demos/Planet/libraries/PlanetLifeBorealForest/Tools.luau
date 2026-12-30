@@ -43,4 +43,40 @@ function Tools.Plate(body: any, middle: Vector3, rim: { Vector3 }, thick: number
 	end
 end
 
+-- Locks of hair that stand off the trunk and break its smooth outline, one triangle each. `rows` are those of the
+-- `Spine`, and the locks lie between `from` and `to` along Z, `long` metres each, back and down as hair does.
+-- They are painted as the part "Lock". Only near by: call it for level 1.
+function Tools.Fur(body: any, rows: { { number } }, from: number, to: number, count: number, long: number)
+	-- The skin at a place along the trunk and an angle round it, and the way out of it there.
+	local function skin(z: number, angle: number): (Vector3, Vector3)
+		local row = 1
+		while row < #rows - 1 and rows[row + 1][1] < z do
+			row += 1
+		end
+		local a, b = rows[row], rows[row + 1]
+		local t = math.clamp((z - a[1]) / (b[1] - a[1]), 0, 1)
+		local x, y = math.cos(angle), math.sin(angle)
+		local column = if y > 0 then 4 else 5
+		local wide, tall = a[3] + (b[3] - a[3]) * t, a[column] + (b[column] - a[column]) * t
+		return Vector3.new(x * wide, a[2] + (b[2] - a[2]) * t + y * tall, z), Vector3.new(x / wide, y / tall, 0).Unit
+	end
+	for index = 1, count do
+		-- Round the trunk by the golden angle, so that no two rows of locks line up.
+		local angle = index * 2.39996
+		local size = long * (0.7 + 0.6 * (index * 0.61803 % 1))
+		local place, out = skin(from + (to - from) * (index - 0.5) / count, angle)
+		-- Hair lies along the skin to the back, falls to the ground on the flanks, and its end stands off a little.
+		local fall = math.cos(angle) * (if math.cos(angle) > 0 then -0.4 else 0.4) * size
+		local over, off = skin(place.Z + size, angle + fall / math.max(math.abs(place.X), 0.05) * math.sign(math.cos(angle)))
+		local tip = over + off * size * 0.14
+		local way = (tip - place).Unit
+		out = (out - way * out:Dot(way)).Unit
+		local across = way:Cross(out) * size * 0.15
+		local root = place - out * long * 0.04
+		local one = body.Point(root + across, (out + across.Unit * 0.35).Unit, "Lock")
+		local two = body.Point(root - across, (out - across.Unit * 0.35).Unit, "Lock")
+		body.Triangle(two, one, body.Point(tip, (out + way * 0.3).Unit, "Lock"))
+	end
+end
+
 return Tools

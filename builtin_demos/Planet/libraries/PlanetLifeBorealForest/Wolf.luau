@@ -38,7 +38,7 @@ local Wolf: Kinds.Species = {
 	Variants = { { Share = 0.62 }, { Share = 0.2 }, { Share = 0.18, Size = 0.94 } },
 	Coat = {
 		Roughness = 0.9,
-		Shag = 3,
+		Shag = 1.7,
 		Paint = function(p: Vector3, out: Vector3, part: string, variant: number): Color3
 			local back, flank, legs, pale = BACK[variant], FLANK[variant], LEGS[variant], PALE[variant]
 			local black = c(0.012, 0.010, 0.010)
@@ -54,7 +54,7 @@ local Wolf: Kinds.Species = {
 			-- A dark saddle that ends in a ragged edge, buff flanks, a pale belly.
 			local ragged = 0.25 * math.noise(p.Z * 7, p.Y * 9, p.X * 5)
 			local function trunk(): Color3
-				local colour = flank:Lerp(back, soft(0.05, 0.62, out.Y + ragged) * 0.9)
+				local colour = flank:Lerp(back, soft(-0.05, 0.5, out.Y + ragged) * 0.92)
 				colour = colour:Lerp(pale, soft(-0.35, -0.85, out.Y + ragged) * 0.8)
 				return Tools.Locks(colour, p, 0.10, 0.5)
 			end
@@ -66,8 +66,9 @@ local Wolf: Kinds.Species = {
 				return colour:Lerp(black, soft(0.012, 0.004, p.Y) * 0.8)
 			end
 			local colour = trunk()
-			-- A lighter bar behind the shoulder.
-			colour = colour:Lerp(pale, soft(-0.06, 0.0, p.Z) * soft(0.10, 0.03, p.Z) * soft(0.8, 0.3, math.abs(out.Y - 0.2)) * 0.35)
+			if part == "Lock" then
+				return colour:Lerp(if math.noise(p.X * 47, p.Y * 47, p.Z * 47) > 0 then pale else back, 0.22)
+			end
 			if p.Z < -0.38 then
 				local x = math.abs(p.X)
 				-- White cheeks, lips and throat; a grey crown and bridge of the nose; a black nose.
@@ -75,30 +76,31 @@ local Wolf: Kinds.Species = {
 				colour = colour:Lerp(pale, soft(0.25, -0.25, out.Y) * 0.9)
 				colour = colour:Lerp(back, soft(0.055, 0.025, (Vector3.new(x, p.Y, p.Z) - Vector3.new(0.056, 0.826, -0.540)).Magnitude) * 0.8)
 				colour = colour:Lerp(pale, soft(0.026, 0.012, (Vector3.new(x, p.Y, p.Z) - Vector3.new(0.036, 0.866, -0.530)).Magnitude) * 0.7)
-				colour = colour:Lerp(black, soft(-0.690, -0.702, p.Z))
+				colour = colour:Lerp(black, soft(-0.698, -0.708, p.Z) * soft(-0.75, -0.3, out.Y))
 			end
 			return colour
 		end,
 	},
-	Build = function(body: any)
+	Build = function(body: any, level: number)
+		local rows = {
+			{ -0.722, 0.744, 0.013, 0.012, 0.012 },
+			{ -0.704, 0.744, 0.028, 0.026, 0.030 },
+			{ -0.640, 0.756, 0.035, 0.032, 0.043 },
+			{ -0.572, 0.776, 0.045, 0.043, 0.056 },
+			{ -0.525, 0.802, 0.076, 0.064, 0.074 },
+			{ -0.455, 0.808, 0.108, 0.074, 0.104 },
+			{ -0.385, 0.780, 0.120, 0.098, 0.140 },
+			{ -0.300, 0.725, 0.126, 0.132, 0.180 },
+			{ -0.180, 0.665, 0.126, 0.170, 0.215 },
+			{ -0.030, 0.640, 0.126, 0.172, 0.210 },
+			{ 0.140, 0.640, 0.120, 0.158, 0.172 },
+			{ 0.300, 0.655, 0.106, 0.140, 0.125 },
+			{ 0.430, 0.650, 0.100, 0.130, 0.122 },
+			{ 0.530, 0.620, 0.068, 0.095, 0.100 },
+			{ 0.575, 0.600, 0.018, 0.030, 0.035 },
+		}
 		body.Spine({
-			Rows = {
-				{ -0.722, 0.742, 0.012, 0.014, 0.016 },
-				{ -0.704, 0.744, 0.028, 0.026, 0.030 },
-				{ -0.640, 0.756, 0.035, 0.032, 0.043 },
-				{ -0.572, 0.776, 0.045, 0.043, 0.056 },
-				{ -0.525, 0.802, 0.076, 0.064, 0.074 },
-				{ -0.455, 0.808, 0.108, 0.074, 0.104 },
-				{ -0.385, 0.780, 0.120, 0.098, 0.140 },
-				{ -0.300, 0.725, 0.126, 0.132, 0.180 },
-				{ -0.180, 0.665, 0.126, 0.170, 0.215 },
-				{ -0.030, 0.640, 0.126, 0.172, 0.210 },
-				{ 0.140, 0.640, 0.120, 0.158, 0.172 },
-				{ 0.300, 0.655, 0.106, 0.140, 0.125 },
-				{ 0.430, 0.650, 0.100, 0.130, 0.122 },
-				{ 0.530, 0.620, 0.068, 0.095, 0.100 },
-				{ 0.575, 0.600, 0.018, 0.030, 0.035 },
-			},
+			Rows = rows,
 			Head = 6,
 			Neck = 9,
 			Pivot = { 0.62, -0.20 },
@@ -114,8 +116,8 @@ local Wolf: Kinds.Species = {
 				{ 0.210, -0.222, 0.021, 0.024, 0.023, 0.072 },
 				{ 0.130, -0.218, 0.020, 0.022, 0.024, 0.071 },
 				{ 0.055, -0.222, 0.021, 0.022, 0.025, 0.071 },
-				{ 0.024, -0.245, 0.032, 0.030, 0.036, 0.072 },
-				{ 0.000, -0.255, 0.034, 0.048, 0.042, 0.072 },
+				{ 0.030, -0.236, 0.034, 0.046, 0.032, 0.072 },
+				{ 0.000, -0.238, 0.034, 0.056, 0.026, 0.072 },
 			},
 		})
 		body.Legs({
@@ -130,8 +132,8 @@ local Wolf: Kinds.Species = {
 				{ 0.240, 0.470, 0.020, 0.023, 0.025, 0.074 },
 				{ 0.150, 0.462, 0.020, 0.023, 0.025, 0.073 },
 				{ 0.055, 0.448, 0.020, 0.022, 0.026, 0.073 },
-				{ 0.024, 0.425, 0.030, 0.030, 0.036, 0.073 },
-				{ 0.000, 0.412, 0.032, 0.046, 0.040, 0.073 },
+				{ 0.030, 0.434, 0.032, 0.044, 0.032, 0.073 },
+				{ 0.000, 0.432, 0.032, 0.054, 0.026, 0.073 },
 			},
 		})
 		body.Tail({ Sway = 0.5, Lift = 1.3, Rows = {
@@ -141,6 +143,9 @@ local Wolf: Kinds.Species = {
 			{ 0.665, 0.350, 0.048, 0.050, 0.050 },
 			{ 0.670, 0.255, 0.006, 0.006, 0.006 },
 		} })
+		if level == 1 then
+			Tools.Fur(body, rows, -0.44, 0.46, 260, 0.10)
+		end
 		body.Ears({ Foot = Vector3.new(0.060, 0.858, -0.462), Tip = Vector3.new(0.084, 0.965, -0.472), Wide = 0.042 })
 		body.Eyes({ At = Vector3.new(0.050, 0.822, -0.548), Radius = 0.0115 })
 	end,

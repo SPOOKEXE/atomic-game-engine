@@ -32,7 +32,7 @@ local Bear: Kinds.Species = {
 	Variants = { { Share = 0.4, Size = 1.12 }, { Share = 0.3 }, { Share = 0.3, Size = 0.5 } },
 	Coat = {
 		Roughness = 0.92,
-		Shag = 3,
+		Shag = 2.6,
 		Paint = function(p: Vector3, out: Vector3, part: string, variant: number): Color3
 			if part == "Eye" then
 				return c(0.014, 0.008, 0.005)
@@ -41,7 +41,7 @@ local Bear: Kinds.Species = {
 			local coat = if variant == 2 then c(0.205, 0.115, 0.056) elseif variant == 1 then c(0.105, 0.055, 0.028) else c(0.090, 0.048, 0.026)
 			local tips = if variant == 2 then c(0.36, 0.245, 0.135) else c(0.235, 0.150, 0.082)
 			if part == "Ear" then
-				return dark:Lerp(coat, soft(0.2, -0.5, out.Z) * 0.8)
+				return coat:Lerp(dark, soft(0.2, -0.5, out.Z) * 0.8)
 			elseif part == "Tail" then
 				return coat
 			end
@@ -49,6 +49,10 @@ local Bear: Kinds.Species = {
 			local colour = coat:Lerp(tips, soft(0.05, 0.85, out.Y + 0.3 * math.noise(p.Z * 5, p.X * 5, 2.2)) * (0.3 + 0.35 * soft(0.25, -0.2, p.Z)))
 			colour = colour:Lerp(dark, soft(-0.15, -0.8, out.Y) * 0.7)
 			colour = Tools.Locks(colour, p, 0.17, 0.6)
+			if part == "Lock" then
+				-- Single locks are lighter or darker than the coat they lie on.
+				return colour:Lerp(if math.noise(p.X * 31, p.Y * 31, p.Z * 31) > 0 then tips else dark, 0.28)
+			end
 			if part == "Leg" then
 				colour = colour:Lerp(Tools.Locks(dark, p, 0.10, 0.4), soft(0.62, 0.36, p.Y))
 				-- Long pale claws before the toes.
@@ -59,33 +63,34 @@ local Bear: Kinds.Species = {
 				colour = colour:Lerp(tips:Lerp(coat, 0.35), soft(-0.86, -1.0, p.Z) * 0.75)
 				local eye = (Vector3.new(math.abs(p.X), p.Y, p.Z) - Vector3.new(0.086, 0.850, -0.925)).Magnitude
 				colour = colour:Lerp(dark, soft(0.075, 0.03, eye) * 0.75)
-				colour = colour:Lerp(c(0.012, 0.010, 0.010), soft(-1.070, -1.088, p.Z))
+				colour = colour:Lerp(c(0.012, 0.010, 0.010), soft(-1.082, -1.096, p.Z) * soft(-0.8, -0.35, out.Y))
 			end
 			return colour
 		end,
 	},
-	Build = function(body: any, _level: number, variant: number)
+	Build = function(body: any, level: number, variant: number)
 		-- A cub has a shorter face on a larger head, and no hump to speak of.
 		local cub = variant == 3
 		local short, big, hump = if cub then 0.06 else 0, if cub then 1.18 else 1, if cub then 0.82 else 1
+		local rows = {
+			{ -1.112 + short, 0.738, 0.026 * big, 0.020 * big, 0.022 * big },
+			{ -1.090 + short, 0.734, 0.052 * big, 0.042 * big, 0.052 * big },
+			{ -1.020 + short, 0.742, 0.072 * big, 0.058 * big, 0.088 * big },
+			{ -0.955 + short * 0.6, 0.766, 0.092 * big, 0.076 * big, 0.110 * big },
+			{ -0.890, 0.812, 0.148 * big, 0.118 * big, 0.142 * big },
+			{ -0.790, 0.830, 0.190 * big, 0.136 * big, 0.172 * big },
+			{ -0.670, 0.805, 0.196, 0.172, 0.210 },
+			{ -0.530, 0.780, 0.212, 0.250, 0.255 },
+			{ -0.370, 0.780, 0.242, 0.350 * hump, 0.305 },
+			{ -0.200, 0.780, 0.268, 0.385 * hump, 0.325 },
+			{ 0.040, 0.755, 0.285, 0.325, 0.325 },
+			{ 0.320, 0.750, 0.302, 0.295, 0.325 },
+			{ 0.590, 0.750, 0.282, 0.290, 0.290 },
+			{ 0.770, 0.715, 0.195, 0.235, 0.230 },
+			{ 0.865, 0.660, 0.050, 0.080, 0.090 },
+		}
 		body.Spine({
-			Rows = {
-				{ -1.110 + short, 0.728, 0.030 * big, 0.026 * big, 0.034 * big },
-				{ -1.085 + short, 0.730, 0.062 * big, 0.050 * big, 0.062 * big },
-				{ -1.020 + short, 0.742, 0.072 * big, 0.058 * big, 0.088 * big },
-				{ -0.955 + short * 0.6, 0.766, 0.092 * big, 0.076 * big, 0.110 * big },
-				{ -0.890, 0.812, 0.148 * big, 0.118 * big, 0.142 * big },
-				{ -0.790, 0.830, 0.190 * big, 0.136 * big, 0.172 * big },
-				{ -0.670, 0.805, 0.196, 0.172, 0.210 },
-				{ -0.530, 0.780, 0.212, 0.250, 0.255 },
-				{ -0.370, 0.780, 0.242, 0.350 * hump, 0.305 },
-				{ -0.200, 0.780, 0.268, 0.385 * hump, 0.325 },
-				{ 0.040, 0.755, 0.285, 0.325, 0.325 },
-				{ 0.320, 0.750, 0.302, 0.295, 0.325 },
-				{ 0.590, 0.750, 0.282, 0.290, 0.290 },
-				{ 0.770, 0.715, 0.195, 0.235, 0.230 },
-				{ 0.865, 0.660, 0.050, 0.080, 0.090 },
-			},
+			Rows = rows,
 			Head = 6,
 			Neck = 9,
 			Pivot = { 0.72, -0.40 },
@@ -100,8 +105,8 @@ local Bear: Kinds.Species = {
 				{ 0.440, -0.365, 0.096, 0.122, 0.126, 0.180 },
 				{ 0.210, -0.390, 0.076, 0.086, 0.088, 0.174 },
 				{ 0.090, -0.385, 0.076, 0.082, 0.088, 0.172 },
-				{ 0.035, -0.425, 0.086, 0.095, 0.095, 0.170 },
-				{ 0.000, -0.440, 0.088, 0.125, 0.105, 0.170 },
+				{ 0.045, -0.410, 0.090, 0.125, 0.090, 0.172 },
+				{ 0.000, -0.412, 0.086, 0.145, 0.080, 0.172 },
 			},
 		})
 		body.Legs({
@@ -114,8 +119,8 @@ local Bear: Kinds.Species = {
 				{ 0.410, 0.500, 0.100, 0.135, 0.140, 0.172 },
 				{ 0.190, 0.590, 0.074, 0.088, 0.086, 0.170 },
 				{ 0.085, 0.575, 0.066, 0.076, 0.080, 0.168 },
-				{ 0.035, 0.520, 0.082, 0.120, 0.120, 0.168 },
-				{ 0.000, 0.490, 0.084, 0.165, 0.150, 0.168 },
+				{ 0.045, 0.540, 0.084, 0.160, 0.105, 0.168 },
+				{ 0.000, 0.538, 0.080, 0.190, 0.090, 0.168 },
 			},
 		})
 		body.Tail({ Sway = 0.2, Lift = 0.2, Rows = {
@@ -123,8 +128,11 @@ local Bear: Kinds.Species = {
 			{ 0.890, 0.690, 0.044, 0.036, 0.036 },
 			{ 0.905, 0.620, 0.008, 0.008, 0.008 },
 		} })
+		if level == 1 then
+			Tools.Fur(body, rows, -0.74, 0.70, 300, 0.17)
+		end
 		local lift = Vector3.new(big, if cub then 1.02 else 1, 1)
-		body.Ears({ Foot = Vector3.new(0.122, 0.915, -0.765) * lift, Tip = Vector3.new(0.176, 1.015, -0.755) * lift, Wide = 0.066, Thick = 0.028, Flick = 0.4 })
+		body.Ears({ Foot = Vector3.new(0.112, 0.880, -0.765) * lift, Tip = Vector3.new(0.168, 1.000, -0.760) * lift, Wide = 0.072, Thick = 0.028, Flick = 0.4 })
 		body.Eyes({ At = Vector3.new(0.082, 0.846, -0.932) * Vector3.new(big, 1, 1), Radius = 0.0145 })
 	end,
 }
