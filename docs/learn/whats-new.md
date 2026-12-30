@@ -33,6 +33,7 @@ of the site. The build makes that page from the release tags.
 |---|---|---|
 | Smooth terrain | `TerrainLayer`, `Terrain.Smooth`, `Terrain:FillBall`, `Terrain:DigBall`, `Terrain:FlattenBall` | [SMOOTH_TERRAIN.md](../engine/SMOOTH_TERRAIN.md) |
 | Water and fluid | `WaterBody`, `WaterSource`, `WaterPoint`, `Buoyancy`, `Workspace:GetWaterAt`, `AddWater` | [WATER.md](../engine/WATER.md) |
+| A box of water, and water painted into the ground | `WaterVolume`, `Terrain:FillWaterBall`, `Terrain:FillWaterBlock` | [WATER.md](../engine/WATER.md) |
 | Waves throw light on the bed | `WaterBody.Caustics` | [WATER.md](../engine/WATER.md) |
 | Cloud light and shadows | `CloudCompute.Scattering`, `CloudCompute.ShadowsEnabled` | [LIGHT_SCATTERING.md](../engine/LIGHT_SCATTERING.md) |
 | Aurora | `AuroraEffect` | [LIGHT_SCATTERING.md](../engine/LIGHT_SCATTERING.md) |
@@ -57,6 +58,7 @@ of the site. The build makes that page from the release tags.
 
 | Feature | New names | Guide |
 |---|---|---|
+| Light off other surfaces, traced in the picture or baked in Studio | `Lighting.BouncedLight`, `LightProbeVolume` | [BOUNCED_LIGHT.md](../engine/BOUNCED_LIGHT.md) |
 | Hybrid and path traced light | `Lighting.RaytraceEnabled`, `RaytraceMode`, `RaytraceProfile` | [rendering skill](../../skills/atomic-rendering/SKILL.md), [BOUNCED_LIGHT.md](../engine/BOUNCED_LIGHT.md) |
 | Render graph layers and view modes | `RenderPass.ScreenFixed`, `Camera.Projection`, `Camera.OrthographicSize` | [VIEW_MODES.md](../engine/VIEW_MODES.md) |
 | Camera views that hide or show tags | `Camera.HideTags`, `Camera.ShowTags` | [RENDER_CAMERAS.md](../engine/RENDER_CAMERAS.md) |
