@@ -14,6 +14,7 @@
 #include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/environment/FallHeight.hpp>
+#include <engine/scene/environment/GlobalWind.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/materials/SurfaceTable.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
@@ -101,6 +102,9 @@ namespace engine::scene {
 		bool IsSoundTable(const FallHeight &height) {
 			return !std::isnan(height.Lowest);
 		}
+		bool IsSoundTable(const GlobalWind &wind) {
+			return IsSoundWind(wind);
+		}
 		bool IsSoundTable(const CharacterFidelitySettings &settings) {
 			std::byte enabled{};
 			std::memcpy(&enabled, &settings.Enabled, 1);
@@ -133,7 +137,8 @@ namespace engine::scene {
 			std::optional<SurfaceTable>,
 			std::optional<CharacterFidelitySettings>,
 			std::optional<DestructionLimits>,
-			std::optional<CollisionGroups>>;
+			std::optional<CollisionGroups>,
+			std::optional<GlobalWind>>;
 
 		template <class T> void WriteTable(const ecs::Store &store, core::ByteWriter &writer) {
 			const T *held = store.Resource<T>();

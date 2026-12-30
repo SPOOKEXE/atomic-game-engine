@@ -413,6 +413,37 @@ TEST_CASE("the crests of a sea in a strong wind are white", "[render][gpu][water
 	CHECK(strong > 0.5);
 }
 
+TEST_CASE("the wind of the world's settings ripples water and raises none", "[render][gpu][water][.]") {
+	Scene scene;
+	const ecs::Entity lake = scene.Add(scene::WaterShape::Rectangle, {60, 4, 60});
+	scene.Store.GetMutable<scene::WaterWaves>(lake)->Model = scene::WaterWaveModel::Swell;
+	const auto rowOf = [&] {
+		SyncWater(scene.Fixture.Render, scene.Store, WORLD);
+		const auto &bodies = RendererAccess::State(scene.Fixture.Render)->Water->Find(WORLD)->Bodies;
+		REQUIRE(bodies.size() == 1);
+		return bodies.front().Row;
+	};
+	const auto set = [&](const Vector3 &wind, float scale) {
+		REQUIRE(scene.Store.SetProperty(scene.Workspace, core::Name("GlobalWind"), &wind, sizeof(wind)));
+		REQUIRE(scene.Store.SetProperty(scene.Workspace, core::Name("WindScale"), &scale, sizeof(scale)));
+	};
+	const WaterBodyRow plain = rowOf();
+	CHECK(glm::vec2(plain.Wind) == glm::vec2(0.0f));
+	set({6.0f, 0.0f, -2.0f}, 0.5f);
+	const WaterBodyRow blown = rowOf();
+	CHECK(glm::vec2(blown.Wind) == glm::vec2(3.0f, -1.0f));
+	CHECK(blown.Grid == plain.Grid);
+	set({6.0f, 0.0f, -2.0f}, 0.0f);
+	CHECK(glm::vec2(rowOf().Wind) == glm::vec2(0.0f));
+
+	// A sea that a wind of its own raises keeps that one.
+	auto *waves = scene.Store.GetMutable<scene::WaterWaves>(lake);
+	waves->Model = scene::WaterWaveModel::WindSea;
+	waves->WindSpeed = 8.0f;
+	waves->Direction = 0.0f;
+	CHECK(rowOf().Wind.x == 8.0f);
+}
+
 TEST_CASE("waves leave no pools on a beach and bare no sand under the sea", "[render][gpu][water][.]") {
 	Scene scene;
 	// Sand that climbs a metre in 25 toward -Z and leaves the still water at Z -10, from above.

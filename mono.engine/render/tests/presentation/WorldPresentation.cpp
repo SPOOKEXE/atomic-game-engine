@@ -219,6 +219,14 @@ TEST_CASE(
 	CHECK(render::ScenePresentationSignature(first, state) != original);
 	state.Wireframe = false;
 	CHECK(render::ScenePresentationSignature(first, state) == original);
+	// A picture at rest is drawn again when the world's wind is set.
+	for (const scene::GlobalWind &wind :
+		 {scene::GlobalWind{{0.0f, 0.0f, 6.0f}, 1.0f}, scene::GlobalWind{{}, 0.0f}}) {
+		state.Lighting.EnvironmentState.Wind = wind;
+		CHECK(render::ScenePresentationSignature(first, state) != original);
+	}
+	state.Lighting.EnvironmentState.Wind = {};
+	CHECK(render::ScenePresentationSignature(first, state) == original);
 
 	// Hiding the eye's own body changes the objects and leaves the environment.
 	state.Lighting.EnvironmentState.Skybox = scene::SkyboxSource::Textures;

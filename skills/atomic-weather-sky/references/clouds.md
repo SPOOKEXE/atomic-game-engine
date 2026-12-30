@@ -21,6 +21,7 @@ On the cloud: `ShadowsEnabled`, `ShadowStrength` (0.7), `ShadowDistanceMetres` (
 replaces the drawn weather's shadow settings. Unwritten, the weather's apply.
 
 With no `WeatherCompute`, ground wind for plants and water ripples is half of the cloud wind.
+`Workspace.WindScale` and `Workspace.GlobalWind` change it: see [wind](weather.md#wind).
 
 ## Round a planet
 

@@ -389,6 +389,8 @@ drawn and never felt: nothing floats higher for them.
 - The wind is the `WeatherCompute`'s where the body is. Without weather, a `WindSea` has its own: its `WindSpeed`
   along its `WaveDirection`. A `Calm` or a `Swell` then feels half of what drives the `Clouds`, as plants do. With no
   `Clouds` either, it is smooth unless it has a current.
+- `Workspace.GlobalWind` takes the place of the weather's or the clouds' wind here, and `Workspace.WindScale` says how
+  much of it is felt. They raise no waves and turn no crests white, and a `WindSea` without weather keeps its own.
 - With no wind the water is a mirror. The first ripples show at 1 to 2 m/s, and they grow with the wind.
 - Gusts run over the water with the wind, as patches tens of metres wide that are darker and rougher.
 - In a `River` that is fast for its depth, ripples stand against the current and stay where they are, in threads along

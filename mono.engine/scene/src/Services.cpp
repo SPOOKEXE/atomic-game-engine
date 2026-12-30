@@ -30,6 +30,7 @@
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/environment/BouncedLight.hpp>
 #include <engine/scene/environment/FallHeight.hpp>
+#include <engine/scene/environment/GlobalWind.hpp>
 #include <engine/scene/environment/GpuBodyField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/GravityController.hpp>
@@ -1466,6 +1467,7 @@ namespace engine::scene {
 			Classes::Computed(workspace, GravityProperty());
 			Classes::Computed(workspace, FallHeightProperty());
 			RegisterRainWorkspaceProperties(workspace);
+			RegisterWindWorkspaceProperties(workspace);
 
 			Classes::Computed(workspace, WorkspaceTerrainProperty());
 

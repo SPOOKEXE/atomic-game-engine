@@ -55,6 +55,8 @@ with `SourceChannel` (`Enum.ParticleChannel`), `WindResponse` (hail that bounces
 | Thing | How |
 |---|---|
 | Plants (`FoliageSpecies.WindStrength`, `WindFlutter`; `VegetationLayer.Wind`) | Automatic: the weather's wind at the camera. A shader reads `v.Wind`. |
+| Calmer or harder for plants and water ripples | `Workspace.WindScale`, 0 to 10, default 1; 0 is still. |
+| A wind of your own for plants and water ripples | `Workspace.GlobalWind`, Vector3 in m/s; zero leaves the weather's. Not for waves, cloth, particles or clouds. |
 | `WaterBody` waves | The weather's wind times `WindInfluence`, else its own `WindSpeed`. |
 | `ClothGroup`, `MeshCloth`, `ClothStrand` | Set their `Wind` (and `WindDrag`) from a script. |
 | Parts and characters | A script samples the wind and pushes. |

@@ -47,6 +47,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <span>
 #include <string_view>
 #include <unordered_map>
@@ -218,6 +219,19 @@ namespace engine::render {
 		return std::clamp(lines / MEANT_FOR, LEAST, 1.0f);
 	}
 
+	// `WindGust` of `wind-sway.glsl` has a gust travel by `0.5 + 0.9 * speed` radians a second since
+	// the clock's zero, so a new speed would put every gust elsewhere at once. This is what keeps
+	// them where they are.
+	//
+	// @param gone What this gave for the frame before, in radians.
+	// @param before The speed of that frame's wind over 10 m/s, and `now` this one's.
+	inline double CarryGusts(double gone, double seconds, float before, float now) {
+		constexpr double FASTER_BY_SPEED = 0.9;
+		return std::fmod(
+			gone + seconds * FASTER_BY_SPEED * (double(before) - double(now)), 2.0 * std::numbers::pi
+		);
+	}
+
 	// Everything a frame's foliage is prepared from.
 	struct FoliageFrame {
 		std::array<FoliageLook, size_t(FoliageEye::Count)> Looks;
@@ -262,6 +276,7 @@ namespace engine::render {
 
 	// What bends the plants in one frame, as `foliage-plant.glsl` has it.
 	struct FoliageBreeze {
+		// As `WindSway` of `wind-sway.glsl` takes it.
 		glm::vec4 Wind{0.0f};
 		glm::vec4 Clock{0.0f};
 		// `Eye` of `foliage-cull.comp`, which the camera and the sun maps share.
@@ -781,6 +796,10 @@ namespace engine::render {
 			bool CrownOwed = false;
 			// Whether the light of the view goes by it.
 			bool CrownShades = false;
+			// The speed of the last frame's wind over 10 m/s, and by how many radians its gusts are
+			// further on than that speed has them. See `CarryGusts`.
+			float Blew = 0.0f;
+			double GustsGone = 0.0;
 			// The ways trodden round its eye.
 			TrampleWindow Trampled;
 			Buffer Ways;

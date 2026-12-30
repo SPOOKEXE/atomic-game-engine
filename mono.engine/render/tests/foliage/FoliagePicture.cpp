@@ -182,6 +182,30 @@ TEST_CASE("fewer lines bring plant levels nearer but never past half", "[render]
 	}
 }
 
+TEST_CASE("a gust stays where it is while the wind changes its speed", "[render][foliage]") {
+	// As `WindGust` has it, at one place.
+	const auto phaseOf = [](double seconds, float speed, double gone) {
+		return seconds * (0.5 + 0.9 * double(speed)) + gone;
+	};
+	// Half an hour in, someone drags a wind of 3 m/s up to 60 and down to 1 within two seconds.
+	double seconds = 1800.0, gone = 0.0, phase = phaseOf(seconds, 0.3f, gone);
+	float speed = 0.3f;
+	for (int frame = 0; frame < 120; ++frame) {
+		seconds += 1.0 / 60.0;
+		const float now = frame < 60 ? 0.3f + 0.095f * float(frame + 1) : 6.0f - 0.0983f * float(frame - 59);
+		gone = CarryGusts(gone, seconds, speed, now);
+		speed = now;
+		const double next = phaseOf(seconds, speed, gone);
+		// The gusts go on by what this frame's wind carries them and no more, whole turns aside.
+		CHECK(
+			std::abs(std::remainder(next - phase, 2.0 * std::numbers::pi)) <= (0.5 + 0.9 * 6.0) / 60.0 + 1e-6
+		);
+		CHECK(std::abs(gone) < 2.0 * std::numbers::pi);
+		phase = next;
+	}
+	CHECK(CarryGusts(0.0, 1800.0, 0.3f, 0.3f) == 0.0);
+}
+
 TEST_CASE("plants are drawn, shaded and shadowed as parts are", "[render][foliage][gpu]") {
 	FoliagePictures pictures;
 	const core::Name cube(assets::BuiltinName(assets::BuiltinMesh::Cube));
@@ -276,6 +300,30 @@ TEST_CASE("plants are drawn, shaded and shadowed as parts are", "[render][foliag
 		CHECK(renderer.TextureAnimationSignature(1.0) != renderer.TextureAnimationSignature(2.0));
 		view.Wind = core::Vector3{};
 		CHECK(FoliageDiffering(asPlants, pictures.Take(view, 2, "calm.bmp"), 2) == 0);
+		CHECK(renderer.TextureAnimationSignature(1.0) == renderer.TextureAnimationSignature(2.0));
+
+		// The wind of the world's settings, which reaches a view with its environment. A calm
+		// goes before each, after which gusts begin anew.
+		view.OverrideLighting = true;
+		scene::GlobalWind &authored = view.Lighting.EnvironmentState.Wind;
+		const auto under = [&](const core::Vector3 &weather, const scene::GlobalWind &setting) {
+			view.Wind = core::Vector3{};
+			authored = {};
+			(void)pictures.Take(view, 1, "between.bmp");
+			view.Wind = weather;
+			authored = setting;
+			return pictures.Take(view, 2, "authored-wind.bmp");
+		};
+		const core::Vector3 weather{12.0f, 0.0f, 0.0f}, half{6.0f, 0.0f, 0.0f};
+		const auto still = under({}, {}), windy = under(weather, {}), light = under(half, {});
+		CHECK(FoliageDiffering(still, windy, 12) > 100);
+		CHECK(FoliageDiffering(light, windy, 12) > 50);
+		CHECK(FoliageDiffering(light, under(weather, {{}, 0.5f}), 2) == 0);
+		CHECK(FoliageDiffering(windy, under({}, {weather, 1.0f}), 2) == 0);
+		CHECK(FoliageDiffering(windy, under({0.0f, 0.0f, -5.0f}, {half, 2.0f}), 2) == 0);
+		CHECK(renderer.TextureAnimationSignature(1.0) != renderer.TextureAnimationSignature(2.0));
+		// At none of it plants stand as in a calm, and the picture rests.
+		CHECK(FoliageDiffering(still, under(weather, {weather, 0.0f}), 2) == 0);
 		CHECK(renderer.TextureAnimationSignature(1.0) == renderer.TextureAnimationSignature(2.0));
 	}
 

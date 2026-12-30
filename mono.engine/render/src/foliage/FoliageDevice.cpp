@@ -2333,6 +2333,12 @@ namespace engine::render {
 		Trodden = FollowCharacters(view, eye, frame.Seconds);
 		Now = &SceneOf(view, world, name);
 		Now->Seen = Serial;
+		// A wind after a calm begins where its speed has the gusts.
+		Now->GustsGone = Now->Blew > 0.0f && Bent.Wind.w > 0.0f
+							 ? CarryGusts(Now->GustsGone, Bent.Clock.x, Now->Blew, Bent.Wind.w)
+							 : 0.0;
+		Now->Blew = Bent.Wind.w;
+		Bent.Wind.y = float(Now->GustsGone);
 		for (Tables *tables : {&Now->Own, &Now->Inner})
 			for (Eye &eye : tables->Eyes) {
 				eye.Draws.clear();

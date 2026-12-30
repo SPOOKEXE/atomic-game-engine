@@ -9092,6 +9092,10 @@
 					"description": "Height below which moving bodies are removed and characters die; negative infinity is off.",
 					"default": "-inf"
 				},
+				"GlobalWind": {
+					"description": "The wind plants and water ripples feel, in metres per second, at most 100; zero leaves it to the weather or the clouds.",
+					"default": "0, 0, 0"
+				},
 				"Gravity": {
 					"description": "Downward acceleration of every dynamic body, in metres per second squared.",
 					"default": "9.81"
@@ -9110,6 +9114,10 @@
 				},
 				"Terrain": {
 					"description": "Read-only: the world's Terrain instance."
+				},
+				"WindScale": {
+					"description": "How much of the wind plants and water ripples feel, 0 to 10; 0 is calm.",
+					"default": "1"
 				}
 			}
 		},

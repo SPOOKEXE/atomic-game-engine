@@ -683,14 +683,14 @@ namespace engine::replication {
 				// `Transform` is relative to. `scene.FallHeight` is where a client
 				// removes the bodies it made itself. `scene.SurfaceMaskTable` is the
 				// colour each painted mask is shown in. `scene.TrampleCalls` is where scripts pressed
-				// plants down.
+				// plants down, and `scene.GlobalWind` the wind that bends them.
 				const bool resource = name == "ecs.AttributeTable" || name == "scene.SurfaceBounces" ||
 									  name == "scene.SurfaceLimit" || name == "world.ServerClock" ||
 									  name == "scene.Gravity" || name == "scene.CharacterFidelitySettings" ||
 									  name == "scene.CollisionGroups" || name == "scene.SurfaceTable" ||
 									  name == "scene.TagTable" || name == "world.WorldOrigin" ||
 									  name == "scene.FallHeight" || name == "scene.SurfaceMaskTable" ||
-									  name == "scene.TrampleCalls";
+									  name == "scene.TrampleCalls" || name == "scene.GlobalWind";
 				const bool shared = resource || UnderASharedPrefix(name) || PartOfAnInstance(name) ||
 									PartOfAScript(name) || PartOfWeather(name) || PartOfAnEffect(name) ||
 									PartOfVegetation(name);

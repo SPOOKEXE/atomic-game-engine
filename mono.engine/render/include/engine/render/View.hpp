@@ -594,8 +594,9 @@ namespace engine::render {
 		const scene::TrampleTrail *Trampled = nullptr;
 		// Borrowed: the world's smooth ground, from `CollectTerrain`, or none.
 		const TerrainView *Terrain = nullptr;
-		// The wind at the eye in metres a second, which bends plants and what an authored
-		// `Vertex` lets it. Without one it is `scene::BreezeOf` the lighting's clouds.
+		// The weather's wind at the eye in metres a second, which bends plants and what an authored
+		// `Vertex` lets it. Without one it is `scene::BreezeOf` the lighting's clouds. Of either
+		// they feel what `scene::FeltWind` leaves.
 		std::optional<core::Vector3> Wind;
 		std::span<const SceneLight> Lights;
 		//@}

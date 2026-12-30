@@ -183,12 +183,20 @@ namespace engine::render {
 			return 1.5f * 4.0f * std::sqrt(energy);
 		}
 
-		// The wind that ripples `body`: that of `weather` over it. In a world without any it is
-		// the one its own sea is sized by, and for other water `breeze`.
-		glm::vec2 WindOn(
+		struct WaterWind {
+			// What raises its waves and turns their crests white.
+			glm::vec2 Raising{0.0f};
+			// What ripples it, after the author's wind for the whole world.
+			glm::vec2 Rippling{0.0f};
+		};
+
+		// The wind over `body`: that of `weather`. In a world without any it is the one its own
+		// sea is sized by, which the world's setting leaves alone, and for other water `breeze`.
+		WaterWind WindOn(
 			ecs::Store &store,
 			ecs::Entity weather,
-			const glm::vec2 &breeze,
+			const Vector3 &breeze,
+			const scene::GlobalWind &authored,
 			const water::CompiledWater &body,
 			const scene::WaterWaves *waves
 		) {
@@ -199,10 +207,16 @@ namespace engine::render {
 				place = body.RiversZero + points[points.size() / 2].Position;
 			}
 			if (body.Painted != nullptr) place = body.Bounds.Centre();
-			if (const auto wind = water::WindOver(store, weather, place)) return {wind->X, wind->Z};
-			if (waves == nullptr || waves->Model != scene::WaterWaveModel::WindSea) return breeze;
-			const float heading = waves->Direction * std::numbers::pi_v<float> / 180.0f;
-			return glm::vec2{std::cos(heading), std::sin(heading)} * Within(waves->WindSpeed, 0.0f, 100.0f);
+			const auto wind = water::WindOver(store, weather, place);
+			if (!wind && waves != nullptr && waves->Model == scene::WaterWaveModel::WindSea) {
+				const float heading = waves->Direction * std::numbers::pi_v<float> / 180.0f;
+				const glm::vec2 own =
+					glm::vec2{std::cos(heading), std::sin(heading)} * Within(waves->WindSpeed, 0.0f, 100.0f);
+				return {own, own};
+			}
+			const Vector3 blowing = wind.value_or(breeze);
+			const Vector3 felt = scene::FeltWind(authored, blowing);
+			return {{blowing.X, blowing.Z}, {felt.X, felt.Z}};
 		}
 
 		double AltitudeOf(const water::RoundWater &round, const Vector3 &place) {
@@ -1090,12 +1104,11 @@ namespace engine::render {
 		// Found once: ground with rivers has a pond in each of its hollows, hundreds in a wide
 		// country, and all of them lie under one weather and look alike.
 		const ecs::Entity weather = water::WeatherProviderOf(store);
-		glm::vec2 breeze{0.0f};
+		Vector3 breeze;
 		if (weather == ecs::NULL_ENTITY && !next.Field.Bodies.empty())
-			if (const scene::Environment sky = scene::EnvironmentOf(store); sky.HasClouds) {
-				const Vector3 wind = scene::BreezeOf(sky.CloudLayer);
-				breeze = {wind.X, wind.Z};
-			}
+			if (const scene::Environment sky = scene::EnvironmentOf(store); sky.HasClouds)
+				breeze = scene::BreezeOf(sky.CloudLayer);
+		const scene::GlobalWind authored = scene::GlobalWindOf(store);
 		WaterSet &held = resources.Worlds[owner.Id()];
 		// The ponds of a ground come one after another and just before its rivers, and all have
 		// the look and the waves of the one authored body.
@@ -1103,7 +1116,7 @@ namespace engine::render {
 		WaterBodyRow shared;
 		core::Name net;
 		const scene::WaterWaves *raising = nullptr;
-		glm::vec2 wind{0.0f};
+		WaterWind wind;
 		float wash = 0.0f, whiteIn = 0.0f, whiteFrom = 0.0f;
 		next.Bodies.reserve(next.Field.Bodies.size());
 		for (const water::CompiledWater &body : next.Field.Bodies) {
@@ -1120,10 +1133,13 @@ namespace engine::render {
 			draw.Waves = static_cast<uint32_t>(next.Waves.size() - 1);
 			draw.Net = net;
 			// Without weather it blows alike over all of them.
-			if (first || weather != ecs::NULL_ENTITY) wind = WindOn(store, weather, breeze, body, raising);
-			draw.Row.Wind = {wind.x, wind.y, wash, body.OfGround && body.Painted == nullptr ? 1.0f : 0.0f};
+			if (first || weather != ecs::NULL_ENTITY)
+				wind = WindOn(store, weather, breeze, authored, body, raising);
+			draw.Row.Wind = {
+				wind.Rippling.x, wind.Rippling.y, wash, body.OfGround && body.Painted == nullptr ? 1.0f : 0.0f
+			};
 			const bool raised = raising != nullptr && raising->Model == scene::WaterWaveModel::WindSea;
-			const float blows = raised ? glm::length(wind) : 0.0f;
+			const float blows = raised ? glm::length(wind.Raising) : 0.0f;
 			if (first || blows != whiteIn) whiteFrom = WhiteCrestsFrom(body.Waves, blows);
 			whiteIn = blows;
 			draw.Row.Grid.w = whiteFrom;

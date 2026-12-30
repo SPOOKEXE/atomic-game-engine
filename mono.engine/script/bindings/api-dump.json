@@ -3893,6 +3893,7 @@
 				{"kind":"method","name":"GetUpAt","parameters":[{"name":"position","type":"Vector3"}],"returns":"Vector3"},
 				{"kind":"method","name":"GetWaterAt","parameters":[{"name":"position","type":"Vector3"}],"returns":"WaterSample?"},
 				{"kind":"method","name":"GetWormholeArm","parameters":[{"name":"origin","type":"Vector3"},{"name":"direction","type":"Vector3"}],"returns":"{ EntryDistance: number, ExitDirection: Vector3?, ExitLength: number?, ExitPosition: Vector3?, ExitWorld: string?, Exits: boolean, FarDistance: number? }?"},
+				{"kind":"property","name":"GlobalWind","type":"Vector3","writable":true,"valueType":"Vector3","storage":"resource"},
 				{"kind":"property","name":"Gravity","type":"number","writable":true,"valueType":"float","storage":"resource"},
 				{"kind":"property","name":"MaxSurfaces","type":"number","writable":true,"valueType":"int32","storage":"resource"},
 				{"kind":"method","name":"OverlapBox","parameters":[{"name":"centre","type":"Vector3"},{"name":"size","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"{Instance}"},
@@ -3909,7 +3910,8 @@
 				{"kind":"method","name":"Spherecast","parameters":[{"name":"from","type":"Vector3"},{"name":"radius","type":"number"},{"name":"direction","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"RaycastResult?"},
 				{"kind":"method","name":"SpherecastBatch","parameters":[{"name":"from","type":"{Vector3}"},{"name":"radius","type":"number"},{"name":"directions","type":"{Vector3}"},{"name":"params","type":"RaycastParams?"}],"returns":"{RaycastResult | false}"},
 				{"kind":"property","name":"SurfaceBounces","type":"number","writable":true,"valueType":"int32","storage":"resource"},
-				{"kind":"property","name":"Terrain","type":"Terrain","writable":false,"valueType":"Terrain","storage":"computed"}
+				{"kind":"property","name":"Terrain","type":"Terrain","writable":false,"valueType":"Terrain","storage":"computed"},
+				{"kind":"property","name":"WindScale","type":"number","writable":true,"valueType":"float","storage":"resource"}
 			]
 		},
 		{

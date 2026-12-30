@@ -102,6 +102,7 @@ namespace registration_test {
 		"scene.AtmosphereProcedural",
 		"scene.Gravity",
 		"scene.FallHeight",
+		"scene.GlobalWind",
 		"scene.LODSettings",
 		"scene.SmoothTerrain",
 		"scene.TerrainGathered",

@@ -5805,11 +5805,13 @@ declare interface Service extends Instance {
 declare interface Workspace extends WorldRoot {
 	CurrentCamera: Instance;
 	FallenPartsDestroyHeight: number;
+	GlobalWind: Vector3;
 	Gravity: number;
 	MaxSurfaces: number;
 	RainExposureExtent: number;
 	SurfaceBounces: number;
 	readonly Terrain: Terrain;
+	WindScale: number;
 	// The first part on the way, or null. The direction's length is how far to
 	// look.
 	Raycast(origin: Vector3, direction: Vector3, params?: RaycastParams): RaycastResult | null;

@@ -9,9 +9,9 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 566
+components = 567
 classes = 274
-properties = 5847
+properties = 5849
 enums = 156
 functions = 356
 
@@ -2992,6 +2992,18 @@ alignment = 8
 trivial = false
 serialisable = true
 raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.GlobalWind"]
+name = "scene.GlobalWind"
+kind = "Data"
+size = 16
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = true
 padded = false
 wire_size = 0
 described = false
@@ -77919,6 +77931,30 @@ scriptable = true
 nullable = false
 reads = ["scene.RainSettings"]
 writes = ["scene.RainSettings"]
+
+["classes"."Workspace"."properties"."GlobalWind"]
+name = "GlobalWind"
+type = "Vector3"
+value_size = 12
+kind = "Resource"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.GlobalWind"]
+writes = ["scene.GlobalWind"]
+
+["classes"."Workspace"."properties"."WindScale"]
+name = "WindScale"
+type = "Float"
+value_size = 4
+kind = "Resource"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.GlobalWind"]
+writes = ["scene.GlobalWind"]
 
 ["classes"."Workspace"."properties"."Terrain"]
 name = "Terrain"

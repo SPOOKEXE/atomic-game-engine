@@ -81,6 +81,7 @@
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/BouncedLight.hpp>
 #include <engine/scene/environment/FallHeight.hpp>
+#include <engine/scene/environment/GlobalWind.hpp>
 #include <engine/scene/environment/GpuBodyField.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
@@ -3750,6 +3751,10 @@ namespace engine::scene {
 		 "Resource: the side of the camera-centred box the renderer's rain exposure map covers "
 		 "(Workspace.RainExposureExtent).",
 		 true},
+		{"scene.GlobalWind",
+		 "Resource: the wind an author sets for the whole world and how much of any wind plants and water "
+		 "ripples feel (Workspace.GlobalWind and Workspace.WindScale).",
+		 true},
 		{"scene.SurfaceWetnessStrokes",
 		 "This machine's ring of recent Splash and Wipe calls on a SurfaceWetness, applied once each by "
 		 "serial; never saved or sent.",
@@ -4886,6 +4891,8 @@ namespace engine::scene {
 		RegisterUnsaved<FarWoodsShown>("scene.FarWoodsShown");
 		// Appended for the same reason: how much of the ground a camera's picture shows.
 		RegisterUnsaved<CameraGround>("scene.CameraGround");
+		// Appended for the same reason: the wind an author sets for the world.
+		RegisterGlobalWindComponent();
 	}
 
 	void RegisterSceneClasses() {

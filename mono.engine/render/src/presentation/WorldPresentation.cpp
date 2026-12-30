@@ -983,6 +983,8 @@ namespace engine::render {
 			objects = FoldPresentationObject(objects, view.RainSeconds);
 			objects = FoldPresentationObject(objects, view.RainMillimetresPerHour);
 			objects = FoldPresentationObject(objects, view.RainExposureExtentMetres);
+			// A calm picture rests, and has to be drawn again when its plants begin to lean.
+			objects = FoldPresentationObject(objects, lighting.EnvironmentState.Wind);
 			// Deformer springs and filters move on the world clock alone.
 			if (!view.MeshDeformers.empty()) objects = FoldPresentationObject(objects, view.DeformSeconds);
 			// What was asked of them. `Renderer::TextureAnimationSignature` says

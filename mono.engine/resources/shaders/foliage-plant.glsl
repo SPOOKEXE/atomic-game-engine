@@ -22,7 +22,7 @@ layout(set = 1, binding = 0) uniform Frame {
 	mat4 ViewProjection;
 	// A unit vector to the sun.
 	vec4 Sun;
-	// Unit direction, and the speed over 10 m/s.
+	// As `WindSway` takes it.
 	vec4 Wind;
 	// Seconds, then where the field of gusts starts: the world's own origin, so
 	// it stays put when the renderer's moves. Last, how many `Treads` there are.

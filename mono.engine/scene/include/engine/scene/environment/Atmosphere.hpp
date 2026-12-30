@@ -28,6 +28,7 @@
 #include <engine/ecs/ClassId.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/Enums.hpp>
+#include <engine/scene/environment/GlobalWind.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
 #include <engine/scene/planets/Planets.hpp>
@@ -353,6 +354,8 @@ namespace engine::scene {
 		WeatherClock Clock;
 		// Local timeline corrections invalidate retained weather histories.
 		uint64_t WeatherHistoryRevision = 0;
+		// What the author made of the wind. `FeltWind` applies it.
+		GlobalWind Wind;
 		//@}
 
 		// Deterministic animation time supplied by the world's simulation clock.
@@ -404,6 +407,7 @@ namespace engine::scene {
 	Environment EnvironmentOf(const ecs::Store &store);
 
 	// The wind near the ground under `clouds`, in metres a second: half of what drives them.
+	// `FeltWind` makes of it what plants and water take.
 	[[nodiscard]] core::Vector3 BreezeOf(const Clouds &clouds);
 
 	// The nearest settings that mean something: what a file, a peer or a script gave may

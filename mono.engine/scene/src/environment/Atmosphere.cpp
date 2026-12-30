@@ -182,6 +182,7 @@ namespace engine::scene {
 		environment.AirCompute.Enabled = false;
 		environment.Weather.Enabled = false;
 		environment.Planets = LocalPlanetsOf(store);
+		environment.Wind = GlobalWindOf(store);
 		if (environment.Planets.Any()) environment.CloudTime = AuthoritySeconds(store);
 
 		const ecs::Entity lighting = LightingService(store);

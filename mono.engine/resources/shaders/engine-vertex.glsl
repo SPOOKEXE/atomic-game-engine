@@ -106,7 +106,7 @@ void Blow(inout VertexInput v, vec3 root, float height, float lean, float shake)
 	float speed = length(v.Wind);
 	if (speed < 0.01) return;
 	float phase = fract(sin(dot(root.xz, vec2(12.9898, 78.233))) * 43758.5453);
-	v.Position += WindSway(vec4(v.Wind / speed, speed * 0.1), root.xz, v.Position, max(height, 0.01), lean, shake, phase, 0.0, v.Time);
+	v.Position += WindSway(vec4(v.Wind.x / speed, 0.0, v.Wind.z / speed, speed * 0.1), root.xz, v.Position, max(height, 0.01), lean, shake, phase, 0.0, v.Time);
 }
 
 // Hands `engine/look` the part's space. Call it after the last move.

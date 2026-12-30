@@ -264,6 +264,23 @@ with its plant up to about 90 metres from the eye. Past that it stands still, so
 sun's wide maps can be kept from frame to frame. [Shadows of the sun](SUN_SHADOWS.md) says
 which there are and in what steps they follow the camera.
 
+`Workspace.WindScale` says how much of that wind is felt, 0 to 10, 1 as it comes. At 0 every
+plant stands still. Use it when plants shake too much: leaves shake about once a second in
+any wind, and the wind only says how far. `Workspace.GlobalWind` is a wind of your own in
+metres a second, in place of the weather's, and zero leaves that one in. Only its X and Z count.
+Both are for the whole world and are saved. The server sets them for every player.
+
+```luau
+workspace.WindScale = 0.4 -- calmer plants, whatever blows
+workspace.GlobalWind = Vector3.new(0, 0, 5) -- a steady wind along z
+```
+
+They act on plants, on `v.Wind` in a surface shader and on the ripples of water. A sea that
+raises its own waves by a `WindSpeed` keeps its wind, and so do the height of simulated waves,
+cloth, particles and the drift of clouds: each has a setting of its own. Gusts go on from where
+they are when a script or the Studio changes the wind little by little. Those of `Blow` start
+elsewhere at once.
+
 A species with a `BendStrength` above zero gives way to characters: a plant near
 the feet turns about its root, away from them, and one right under them is pressed
 down. A plant that stands up more than two metres is not laid over but parts: twigs near the
