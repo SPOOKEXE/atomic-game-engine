@@ -126,7 +126,11 @@ set(shared_libraries
 	MagicTests/MagicCore
 	MagicTests/TerrainCore
 	MagicTests/TerrainRuntime
+	Mirrors-1-world/DemoSet
+	Mirrors-1-world/DemoTour
 	Mirrors-1-world/MirrorFacets
+	RecursionHall/DemoSet
+	RecursionHall/DemoTour
 	StressMirrors/MirrorFacets
 	SurvivalIsles/DemoBoard
 	SurvivalIsles/DemoPanel
@@ -135,6 +139,8 @@ set(shared_libraries
 	SurvivalIsles/WildSound
 	SurvivalIsles/WildWalk
 	SurvivalIsles/Wildwood
+	Tunnels/DemoSet
+	Tunnels/DemoTour
 	WildForest/DemoViews
 	WildForest/WildScout
 	WildForest/WildSky

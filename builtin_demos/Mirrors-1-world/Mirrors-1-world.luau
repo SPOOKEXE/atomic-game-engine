@@ -15,7 +15,11 @@
 --   - a flat mirror made of triangle facet cells from the `MirrorFacets` module
 --     that `StressMirrors.luau` builds its ball from, laid on one plane so it
 --     must reflect like one large pane;
---   - a ring of emissive hue lamps that gives every reflection colour to read.
+--   - a ring of emissive hue lamps that gives every reflection colour to read, and the only
+--     light there is at night, traced onto a polished floor;
+--   - two free gates of one wormhole, one at each side of the hall. What goes in at one comes out
+--     at the other, so a train of lit blocks goes through the hall in the mirrors and in the gates;
+--   - a glass prism and a glass ball, which the mirrors show as well.
 --
 -- Run with `client --script Mirrors-1-world.luau`.
 --
@@ -30,6 +34,7 @@ local RunService = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local MirrorFacets = require((script :: any).MirrorFacets)
+local DemoSet = require((script :: any).DemoSet)
 
 -- The room. Everything is placed off these numbers so the walls cannot drift
 -- out of agreement with the floor they stand on.
@@ -51,12 +56,6 @@ local GROUND_LIFT = 0.01
 -- a caster clipping through a mirror reads as a broken reflection.
 local CASTER_SPREAD = 12
 
--- The viewer stands inside the corridor (between its panes and within their
--- width, so each pane's fitted frustum covers the other) and looks north.
-local EYE = Vector3.new(5, 9, 27)
-local LOOK_AT = Vector3.new(-1, 5.5, -30)
-local EYE_FOV = 62
-
 -- Three levels: the length of the chain below, and the depth the automatic
 -- rule settles on in a corridor, stated so every frame from the first is drawn
 -- at it. `--surface-bounces N` overrides it from outside.
@@ -64,23 +63,33 @@ workspace.SurfaceBounces = 3
 
 -- --- sky and light ------------------------------------------------------------
 
-Lighting.ClockTime = 15.5
+Lighting.ClockTime = 19.4
 Lighting.GeographicLatitude = 30
-Lighting.Brightness = 2.2
-Lighting.Ambient = Color3.fromRGB(40, 42, 50)
-Lighting.OutdoorAmbient = Color3.fromRGB(80, 90, 110)
+Lighting.Brightness = 1.2
+Lighting.Ambient = Color3.fromRGB(10, 11, 18)
+Lighting.OutdoorAmbient = Color3.fromRGB(14, 16, 28)
+Lighting.RaytraceProfile = Enum.RaytraceProfile.Quality
+local bloom = Instance.new("BloomEffect")
+bloom.Intensity = 0.12
+bloom.Threshold = 1
+bloom.Radius = 12
+bloom.Parent = Lighting
 
 local sky = Instance.new("SkyboxCompute")
 sky.Name = "Mirror Sky"
-sky.SunSize = 0.06
+sky.Shader = Enum.SkyboxComputeShader.Gradient
+sky.ZenithColor = Color3.fromRGB(7, 9, 24)
+sky.HorizonColor = Color3.fromRGB(70, 48, 86)
+sky.GroundColor = Color3.fromRGB(12, 12, 22)
+sky.SunSize = 0
 sky.Seed = 17
 sky.Parent = Lighting
 
 local atmosphere = Instance.new("AtmosphereProcedural")
 atmosphere.Name = "Mirror Atmosphere"
-atmosphere.Density = 0.2
-atmosphere.Haze = 0.8
-atmosphere.Glare = 0.4
+atmosphere.Density = 0.06
+atmosphere.Haze = 0.2
+atmosphere.Glare = 0
 atmosphere.Samples = 12
 atmosphere.Parent = Lighting
 
@@ -91,6 +100,12 @@ floor.Size = Vector3.new(PLATE, 0.5, PLATE)
 floor.Position = Vector3.new(0, -0.25 + GROUND_LIFT, 0)
 floor.Color = Color3.fromRGB(58, 60, 68)
 floor.Parent = workspace
+
+local set = DemoSet.New(workspace)
+local POLISHED = set:Finish("Polished", 44, 0)
+local BRASS = set:Finish("Brass", 70, 255)
+local SATIN = set:Finish("Satin", 140, 0)
+floor.MaterialInstance = POLISHED
 
 -- A plain pane made into a mirror by the `SurfaceCamera` parented to it.
 -- `Front` is the part's -Z, so `frame` decides which way the pane reflects.
@@ -302,7 +317,7 @@ for index = 0, 23 do
 
 	local edge = range(index, 31, 0.8, 2.0)
 	part.Size = Vector3.new(edge, edge, edge)
-	part.Color = Color3.fromRGB(range(index, 19, 60, 240), range(index, 23, 70, 210), range(index, 29, 90, 250))
+	part.Color = Color3.fromHSV(range(index, 19, 0, 1), range(index, 23, 0.55, 0.9), range(index, 29, 0.7, 1))
 
 	local base = Vector3.new(
 		range(index, 3, -CASTER_SPREAD, CASTER_SPREAD),
@@ -349,19 +364,60 @@ for index = 1, LAMPS do
 	local colour = hueColour((index - 0.5) / LAMPS)
 	lamp.Color = colour
 	lamp.EmissiveTint = colour
-	lamp.EmissiveStrength = 0.8
+	lamp.EmissiveStrength = 4
 	lamp.Parent = workspace
 end
 
+-- --- the gates ----------------------------------------------------------------
+--
+-- Two mouths of one wormhole that stand free, clear of the corridor and of what the chain needs.
+-- Each frame is at the foot of its gate and looks the way you come out.
+local GATE, GATE_HEIGHT = 7, 7
+local GATE_WEST = CFrame.new(-27, 0, 6) * CFrame.Angles(0, math.rad(-90), 0)
+local GATE_EAST = CFrame.new(17, 0, -14) * CFrame.Angles(0, math.rad(110), 0)
+for index, gate in { GATE_WEST, GATE_EAST } do
+	local glow = if index == 1 then Color3.fromRGB(80, 200, 255) else Color3.fromRGB(255, 130, 60)
+	for _, side in { -1, 1 } do
+		set:Block("GatePost", Vector3.new(0.8, GATE_HEIGHT + 0.8, 0.8), gate * CFrame.new(side * (GATE / 2 + 0.4), GATE_HEIGHT / 2 + 0.4, 0), Color3.fromRGB(214, 150, 78), BRASS)
+		set:Neon("GateLight", Vector3.new(0.14, GATE_HEIGHT, 0.14), gate * CFrame.new(side * (GATE / 2 + 0.07), GATE_HEIGHT / 2, 0.48), glow, 2.5)
+		set:Neon("GateLight", Vector3.new(0.14, GATE_HEIGHT, 0.14), gate * CFrame.new(side * (GATE / 2 + 0.07), GATE_HEIGHT / 2, -0.48), glow, 2.5)
+	end
+	set:Block("GateTop", Vector3.new(GATE, 0.8, 0.8), gate * CFrame.new(0, GATE_HEIGHT + 0.4, 0), Color3.fromRGB(214, 150, 78), BRASS)
+end
+set:Doorway("Gate", GATE_WEST, GATE_EAST, GATE, GATE_HEIGHT)
+
+-- The train goes from the east gate's way in to where the west gate lets it out, round and round.
+-- `GATE_WEST` lets out to its -Z, which is to the middle of the hall.
+local TRAIN = 9
+local train: { Part } = {}
+for index = 1, TRAIN do
+	local colour = Color3.fromHSV(index / TRAIN, 0.95, 1)
+	local block: Part = set:Neon("TrainBlock", Vector3.new(1.3, 1.3, 1.3), CFrame.new(0, 3, 0), colour, 1.4)
+	block.CanCollide = false
+	table.insert(train, block)
+end
+local OUT = GATE_WEST:PointToWorldSpace(Vector3.new(0, 3.4, 0.9))
+local OUT_ON = GATE_WEST:PointToWorldSpace(Vector3.new(0, 3.4, -14))
+local IN = GATE_EAST:PointToWorldSpace(Vector3.new(0, 3.4, 0.9))
+local IN_ON = GATE_EAST:PointToWorldSpace(Vector3.new(0, 3.4, -14))
+-- A smooth way from one gate into the other.
+local function way(share: number): Vector3
+	local left = 1 - share
+	return OUT * left ^ 3 + OUT_ON * (3 * left ^ 2 * share) + IN_ON * (3 * left * share ^ 2) + IN * share ^ 3
+end
+
+-- --- glass --------------------------------------------------------------------
+
+local clear = set:Glass("Clear", 2)
+local ball: Part = set:Ball("GlassBall", 5, Vector3.new(-8.5, 2.6, 17), Color3.fromRGB(226, 246, 255), clear)
+ball.CastShadow = false
+local prism: Part = set:Block("GlassPrism", Vector3.new(2.2, 6, 2.2), CFrame.new(13.5, 3.4, 12), Color3.fromRGB(255, 214, 226), clear)
+prism.CastShadow = false
+set:Block("Foot", Vector3.new(3, 0.4, 3), CFrame.new(13.5, 0.2, 12), Color3.fromRGB(40, 42, 50), SATIN)
+
 -- --- the viewer ---------------------------------------------------------------
 
-local starterPlayerScripts = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
-assert(starterPlayerScripts ~= nil, "StarterPlayerScripts is missing")
-local demoCamera = starterPlayerScripts:FindFirstChild("DemoCamera")
-assert(demoCamera ~= nil, "DemoCamera is missing")
-demoCamera:SetAttribute("Name", "Viewer")
-demoCamera:SetAttribute("CFrame", CFrame.lookAt(EYE, LOOK_AT))
-demoCamera:SetAttribute("FieldOfView", EYE_FOV)
+DemoSet.HandTour(script, (script :: any).DemoTour)
 
 -- The casters bob and turn so the shadows and their reflections move, and the
 -- cube crosses the corridor between the casters and the far pane.
@@ -377,6 +433,12 @@ RunService.Heartbeat:Connect(function(deltaTime: number)
 	local x = math.sin(phase * 1.4) * 6
 	local z = -17 + math.cos(phase * 0.9) * 4
 	cube.CFrame = CFrame.new(x, 2.5, z) * CFrame.Angles(phase * 0.3, phase, 0)
+
+	for index, block in train do
+		local at = way((phase / 9 + index / TRAIN) % 1)
+		block.CFrame = CFrame.new(at) * CFrame.Angles(0, phase + index, 0)
+	end
+	prism.CFrame = CFrame.new(13.5, 3.4, 12) * CFrame.Angles(0, phase * 0.5, 0)
 end)
 
 print(`mirrors: {mirrorCount} mirrors ({#WALLS} graded walls, a corridor, a chain of {#CHAIN}, {#facets} facets), {#casters} casters`)

@@ -263,38 +263,39 @@ block("ShortPost", Vector3.new(1, 6, 1), Vector3.new(SHORT_X - 6, 3, SHORT / 2 +
 -- --- light ----------------------------------------------------------------
 --
 -- Local lamps keep the tunnel comparison readable under any world's ambient
--- settings. `opaque.frag` uses windowed inverse-square falloff, so a brightness
--- two orders above one is what reads as a lamp across a room of this length.
-local function lamp(name: string, at: Vector3, range: number)
-	local fitting = block(name, Vector3.new(1, 0.4, 1), at, Color3.new(1, 0.98, 0.92))
+-- settings. The light falls off with the square of the way, so a brightness well
+-- above one is what reads as a lamp across a room of this length.
+local WARM, COLD, WHITE = Color3.fromRGB(255, 158, 84), Color3.fromRGB(104, 196, 255), Color3.fromRGB(214, 220, 255)
+local function lamp(name: string, at: Vector3, range: number, colour: Color3)
+	local fitting = block(name, Vector3.new(1, 0.4, 1), at, colour)
 	fitting.CanCollide = false
 
 	local bulb = Instance.new("PointLight")
 	bulb.Name = "Bulb"
-	bulb.Color = Color3.fromRGB(255, 248, 232)
-	bulb.Brightness = 160
+	bulb.Color = colour
+	bulb.Brightness = 24
 	bulb.Range = range
 	bulb.Parent = fitting
 end
 
 -- One over each of the west tunnel's one-stud stubs, and three down the
 -- isolated interior. Keep the west lamps local so they cannot light the skip.
-lamp("LongNorthLamp", Vector3.new(LONG_X, HEIGHT - 0.5, SKIP + 1), 14)
-lamp("LongSouthLamp", Vector3.new(LONG_X, HEIGHT - 0.5, -SKIP - 1), 14)
+lamp("LongNorthLamp", Vector3.new(LONG_X, HEIGHT - 0.5, SKIP + 1), 14, WARM)
+lamp("LongSouthLamp", Vector3.new(LONG_X, HEIGHT - 0.5, -SKIP - 1), 14, WARM)
 
 for index = 0, 2 do
 	local z = -SPLICE + 3 + index * ((SPLICE - 3) * 2 / 2)
 	-- Three overlapping pools cover the interior without reaching the east
 	-- tunnel on the plain.
-	lamp("ShortInteriorLamp" .. index, Vector3.new(SUBSPACE_X, SUBSPACE_Y + HEIGHT - 0.5, z), 24)
+	lamp("ShortInteriorLamp" .. index, Vector3.new(SUBSPACE_X, SUBSPACE_Y + HEIGHT - 0.5, z), 24, COLD)
 end
 
-lamp("ShortLamp", Vector3.new(SHORT_X, HEIGHT - 0.5, 0), 40)
+lamp("ShortLamp", Vector3.new(SHORT_X, HEIGHT - 0.5, 0), 40, COLD)
 
 -- And two on the plain, so the outsides of the two buildings can be compared
 -- before either is walked into.
-lamp("PlainLampNorth", Vector3.new(0, 14, 22), 90)
-lamp("PlainLampSouth", Vector3.new(0, 14, -22), 90)
+lamp("PlainLampNorth", Vector3.new(0, 14, 22), 90, WHITE)
+lamp("PlainLampSouth", Vector3.new(0, 14, -22), 90, WHITE)
 
 -- --- the drifting blocks --------------------------------------------------
 --
@@ -375,14 +376,14 @@ local DRIFT_SIZE = Vector3.new(1.6, 1.6, 1.6)
 -- offset across the tunnel comes out the far side where it went in.
 local DRIFT_SIDE = 2
 
--- **The lit pair runs the west side, at a third of the fixed lamps' output.**
+-- **The lit pair runs the west side, dimmer than the fixed lamps.**
 -- `lamp()` sits seven studs up in a shell that swallows most of its throw; a
 -- lantern at eye height on the open plain does not, so the same brightness
--- floods the whole ground and the stripes stop reading. Forty-five over a
+-- floods the whole ground and the stripes stop reading. This one over a
 -- sixteen-stud range is a pool the block carries with it and nothing more.
 local LANTERN_SIDE = -DRIFT_SIDE
 local LANTERN_RANGE = 16
-local LANTERN_BRIGHTNESS = 45
+local LANTERN_BRIGHTNESS = 16
 
 -- **Ping-pong rather than a loop.** A block that restarted at the north end
 -- would only ever show the southbound crossing, and half the point of a pair of
@@ -612,12 +613,12 @@ end
 cameraScript:SetAttribute("View", WHICH)
 cameraScript:SetAttribute("InitialFrame", viewpoint)
 
+-- What makes it a place: night, lit ribs inside, a garden of blocks outside, and a camera film. It
+-- touches nothing of the two tunnels but their finish.
+local dress: (Instance) -> () = require((script :: any).TunnelGrounds) :: any
+dress(script)
+
 print(
 	"tunnels: west is " .. LONG .. " studs of building and " .. (LONG - SKIP * 2) .. " of walk; "
 		.. "east is " .. SHORT .. " studs of building and " .. (SPLICE * 2 + (ENTRY * 2)) .. " of walk"
 )
-
--- A sky, so open ground meets something instead of black, and each mouth's
--- cube shows it where it saw no geometry.
-local sky = Instance.new("SkyboxCompute")
-sky.Parent = game:GetService("Lighting")

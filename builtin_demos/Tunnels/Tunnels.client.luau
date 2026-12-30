@@ -37,3 +37,27 @@ if frame ~= nil then
 	workspace.CurrentCamera = view
 	view.CameraType = Enum.CameraType.Scriptable
 end
+
+-- The film, for whoever asks for it. Shots that end at a doorway are followed by one that begins
+-- behind it, so the camera walks through each tunnel as somebody on foot would.
+local tour = script:FindFirstChild("DemoTour")
+if frame == nil and tour ~= nil then
+	local v = Vector3.new
+	local function walk(name: string, x: number, y: number, from: number, to: number)
+		return { Name = name, Seconds = math.abs(to - from) / 5, Eye = { v(x, y, from), v(x, y, to) }, Aim = { v(x, y - 1.2, -90) }, FieldOfView = 74 }
+	end
+	(require(tour) :: any).Show(script, {
+		{
+			Name = "Two tunnels",
+			Seconds = 12,
+			Eye = { v(-14, 13, 40), v(8, 10, 36), v(24, 8, 25) },
+			Aim = { v(-14, 3, 0), v(4, 3, 0), v(14, 3, 0) },
+			FieldOfView = 66,
+		},
+		walk("Into the long one", -20, 5.6, 29, 14.06),
+		walk("Out of it", -20, 5.6, -14.06, -25),
+		walk("Into the short one", 20, 5.6, 16, 1.06),
+		walk("Inside it", 0, -34.4, 12.94, -12.94),
+		walk("Out again", 20, 5.6, -1.06, -13),
+	}, { Name = "TunnelsFilm", FarPlaneZ = 1000, Waits = true })
+end

@@ -28,8 +28,9 @@ export type Shot = {
 	Begin: (() -> ())?,
 }
 
--- `Name` is the camera's. With `Walks` a character takes the camera until somebody chooses.
-export type Options = { Name: string, FarPlaneZ: number?, NearPlaneZ: number?, Walks: boolean? }
+-- `Name` is the camera's. With `Walks` a character takes the camera until somebody chooses. With
+-- `Waits` the film leaves the camera alone until a key or the attribute `View` asks for it.
+export type Options = { Name: string, FarPlaneZ: number?, NearPlaneZ: number?, Walks: boolean?, Waits: boolean? }
 
 local KEYS = {
 	Enum.KeyCode.One,
@@ -150,7 +151,12 @@ function DemoTour.Show(holder: Instance, shots: { Shot }, options: Options)
 			first, filming, chosen = index, false, true
 		end
 	end
-	show(first)
+	if options.Waits and not chosen then
+		walking = true
+		say()
+	else
+		show(first)
+	end
 
 	if holder:GetAttribute("Labels") ~= false then
 		task.spawn(function()
