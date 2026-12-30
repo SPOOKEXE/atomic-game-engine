@@ -128,8 +128,66 @@ workspace:SetAttribute("High", high)
 workspace:SetAttribute("Sun", math.deg(math.asin(PlanetFlight.Sun(course, 34, 118):Dot(up))))
 )";
 
+// What `PlanetSea` says of places in all seas and lakes, and the bodies of the large animals there.
+constexpr const char *WATERS = R"(
+local script = game:GetService("ServerScriptService"):FindFirstChild("PlanetSea", true).Parent
+local Grid, Where = require(script.PlanetSea.Grid), require(script.PlanetSea.Where)
+local Animals, Body = require(script.PlanetSea.Animals), require(script.PlanetLife.Body)
+local ground = workspace.Terrain
+local planet = ground.Aurelia
+Grid.Sow(planet.Seed)
+local asker = { Ground = ground, Planet = planet, Radius = planet.Radius }
+local cells = Grid.new(planet.Radius, 192)
+local wrong, again, wet, shallow, reefs, kelps, meadows = 0, 0, 0, 0, 0, 0, 0
+local least, most = 1, 0
+for index = 1, 6000 do
+	local chance = Grid.Hash(index, 1, 1)
+	least, most = math.min(least, chance), math.max(most, chance)
+	local row = math.floor(cells.Rows * (0.05 + 0.9 * chance))
+	local cell = cells:At(row, math.floor(Grid.Hash(index, 1, 2) * 1000))
+	local floor = Where.At(asker, cell, 3)
+	if floor then
+		wet += 1
+		if floor.Shallowest < 30 and floor.Deepest > 1 then
+			shallow += 1
+			local same = Where.At(asker, cell, 3)
+			for try = 1, 40 do
+				local east, north = (Grid.Hash(cell.Key, try, 1) * 2 - 1) * floor.HalfEast, (Grid.Hash(cell.Key, try, 2) * 2 - 1) * floor.HalfNorth
+				local depth, dx, dn = Where.Depth(floor, east, north)
+				local reef, kelp = Where.Reef(floor, east, north, depth), Where.Kelp(floor, east, north, depth)
+				local grass, pond = Where.Grass(floor, east, north, depth, math.sqrt(dx * dx + dn * dn)), Where.Pond(floor, east, north, depth)
+				reefs += if reef > 0.3 then 1 else 0
+				kelps += if kelp > 0.3 then 1 else 0
+				meadows += if grass > 0.3 then 1 else 0
+				-- Corals in the cold, kelp in the tropics, sea plants in a lake, or anything on dry land.
+				wrong += if reef > 0 and (floor.Warm < 17 or depth > 42) or kelp > 0 and floor.Warm > 18 or not floor.Salt and reef + kelp + grass > 0 or floor.Salt and pond > 0 or depth < 0 and reef + kelp + grass + pond > 0 then 1 else 0
+				again += if Where.Depth(same, east, north) ~= depth or Where.Reef(same, east, north, depth) ~= reef then 1 else 0
+			end
+		end
+	end
+end
+local heavy, far, kinds = 0, 0, 0
+for _, species in Animals do
+	kinds += 1
+	heavy = math.max(heavy, Body.Make(species, 1, 1).Corners / 3)
+	far = math.max(far, Body.Make(species, 3, 1).Corners / 3)
+end
+workspace:SetAttribute("Wet", wet)
+workspace:SetAttribute("Shallow", shallow)
+workspace:SetAttribute("Reefs", reefs)
+workspace:SetAttribute("Kelps", kelps)
+workspace:SetAttribute("Meadows", meadows)
+workspace:SetAttribute("Wrong", wrong)
+workspace:SetAttribute("Again", again)
+workspace:SetAttribute("Chances", most - least)
+workspace:SetAttribute("Swimmers", kinds)
+workspace:SetAttribute("Heavy", heavy)
+workspace:SetAttribute("Far", far)
+)";
+
 TEST_CASE(
-	"the flight of the planet demo keeps over the land from space and back, and plants stand along its up",
+	"the flight of the planet demo keeps over the land from space and back, plants stand along its up, and "
+	"each water holds what lives in such water",
 	"[examples][scene][planet]"
 ) {
 	const StagedAssets assets;
@@ -180,4 +238,21 @@ TEST_CASE(
 	CHECK(NumberAttribute(store, "Upright") > 80.0);
 	CHECK(NumberAttribute(store, "Tilt") < 1.0);
 	CHECK(NumberAttribute(store, "High") < 0.1);
+
+	const bool dived = runtime->Run(WATERS, "waters");
+	INFO(runtime->LastError());
+	REQUIRE(dived);
+	REQUIRE(runtime->LastError().empty());
+	CHECK(NumberAttribute(store, "Wet") > 500.0);
+	CHECK(NumberAttribute(store, "Shallow") > 20.0);
+	CHECK(NumberAttribute(store, "Reefs") > 10.0);
+	CHECK(NumberAttribute(store, "Kelps") > 10.0);
+	CHECK(NumberAttribute(store, "Meadows") > 10.0);
+	CHECK(NumberAttribute(store, "Wrong") == 0.0);
+	CHECK(NumberAttribute(store, "Again") == 0.0);
+	CHECK(NumberAttribute(store, "Chances") > 0.99);
+	// The budget of one large animal near by and far off.
+	CHECK(NumberAttribute(store, "Swimmers") == 10.0);
+	CHECK(NumberAttribute(store, "Heavy") <= 3000.0);
+	CHECK(NumberAttribute(store, "Far") <= 400.0);
 }
