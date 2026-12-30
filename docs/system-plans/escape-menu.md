@@ -158,6 +158,7 @@ file, the command line and Studio all read it. "As today" and the profile change
 | Display | Language | as today | now |
 | Sound | Master volume | 0 to 100 %, on top of the game's `MasterVolume` | now |
 | Controls | the page of K3 | as today | now |
+| Comfort | camera shake, camera motion, flashes | 0 to 100 %, 0 to 100 %, on or off. The engine applies them after the game's script, which cannot read them | with slice F3 of [game feel](game-feel.md) |
 | Devices | suits, trackers, hands, eyes | [device permissions](device-permissions.md) | that plan |
 | Game | the game's rows, resume, quit (Studio: stop) | | now |
 
