@@ -136,11 +136,13 @@ namespace engine::scene {
 				return double(TERRAIN_CHUNK_CELLS) * CellOf(level);
 			}
 
-			// How far off a chunk counts as. Grows by no more than a metre for each metre one goes,
+			// How far off a chunk counts as: no nearer than what the finest level is for, and no further
+			// than what a body's coarsest is for, or a fast eye would see a far moon as a few flat faces.
+			// Grows by no more than a metre for each metre one goes,
 			// which is what keeps neighbours within a level of each other.
 			double AwayOf(const std::array<double, 3> &low, double side) const {
 				const double off = Apart(low, side, Eye, 0.0);
-				double away = off;
+				double away = std::max(off, Detail * SideOf(Finest));
 				for (const Body &body : Bodies) {
 					const double beside = Apart(low, side, body.Middle, body.Outer);
 					away = std::min(away, body.Coarsest + beside);
@@ -190,7 +192,7 @@ namespace engine::scene {
 				const std::array<double, 3> low{key.X * side, key.Y * side, key.Z * side};
 				if (Apart(low, side, Eye, 0.0) > Furthest) return;
 				if ((!Stands(low, side) || Clear(low, side)) && (!*Edited || !(*Edited)(key))) return;
-				if (key.Level <= Finest || AwayOf(low, side) >= Detail * side) {
+				if (key.Level == 0 || AwayOf(low, side) >= Detail * side) {
 					out.push_back(key);
 					return;
 				}
