@@ -130,7 +130,8 @@ with the desktop client compiled to WebAssembly and drawn with WebGPU.
 - [_] S1: the desktop client draws through SDL's WebGPU driver, with every built-in shader made into WGSL by the build, and its pictures match Vulkan's. Needs SDL 3.6.
 - [x] S2: the same client in a page with one local world, mouse and keyboard, in desktop Chrome.
 - [x] S3, first step: a server takes pages of the origins it names (`--page-origin`), over a WebSocket on the TCP port of the same number.
-- [_] S3: servers take browser players over WebTransport on the port they already have, as an option that is off by default.
+- [x] S3: servers take browser players over WebTransport on the port they already have, as an option that is off by default (`--page-webtransport`).
+- [_] S3, rest: 2 desktop and 2 page players for 10 minutes, and the age of what a page shows under loss against a desktop client's.
 - [_] S4: joining: links, the public server list over HTTPS, one page build for each release, and a clear reason for each refusal.
 - [_] S5: the rest of the desktop client: game shaders, sound, gamepad, text input, clipboard, saved settings and a content cache.
 - [_] S6: Safari and Firefox, three rounds of optimisation against the plan's budgets, and traced light where the device allows it.

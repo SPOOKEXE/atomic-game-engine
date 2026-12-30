@@ -95,9 +95,10 @@ To test a bad link, use `--net-profile` on one end. See
 | QUIC | The default. One UDP port. |
 | Datagram | The engine's own UDP protocol. The client falls back to it. `server --transport quic`, `datagram` or `both`. |
 | WebSocket | For browser clients. `server --page-origin ORIGIN` also listens on TCP at the game port. |
+| WebTransport | For browser clients, on the UDP port. Add `--page-webtransport`. The server logs what the page's address needs. |
 
-The browser client is early. See [RUNNING.md](../../RUNNING.md#the-browser-client). A browser on
-another machine needs HTTPS and a TLS proxy.
+The browser client is early. See [RUNNING.md](../../RUNNING.md#the-browser-client). A page from
+another machine needs HTTPS, and a TLS proxy at the server if it uses the WebSocket.
 
 To pin a server, set `server --identity-key` and `client --server-key`. Without this, a relay in
 the path can read the traffic. `server --advertise` and `client --browse` find servers on a LAN.

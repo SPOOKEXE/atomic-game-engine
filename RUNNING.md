@@ -355,17 +355,24 @@ just browser-check "Lighting" 8126 --card   # the same on the graphics card, on 
 | `/` | Asks for a server or a demo |
 | `/?demo=Playground` | A built-in demo. `MONO_BROWSER_DEMOS` packs only some |
 | `/?server=127.0.0.1:27015` | Joins that server. `&key=HEX` pins its identity |
+| `&cert=HEX` | Joins over WebTransport. Repeat it for the certificate that follows |
 | `/?server=wss://play.example.com/` | Joins through a proxy that has TLS |
 | `&arg=--stats` | One more option of the client. Repeat it for more |
 
 A server takes pages only when it is told whose, and then also listens on TCP at its game port:
 
 ```sh
-just host --listen 27015 --page-origin http://localhost:8080
+just host --listen 27015 --page-origin http://localhost:8080 --page-webtransport
 ```
 
-A page on another machine needs HTTPS, the two headers in `mono.browserclient/serve.py`, and a proxy with TLS in front of
-the server's TCP port: a browser refuses `ws://` from an `https://` page.
+`--page-webtransport` lets them use WebTransport on the UDP port too, where a lost packet holds up nothing. It is off by
+default. The server logs the rest of the page's address, `?server=ADDRESS:PORT&key=HEX&cert=HEX&cert=HEX`. The two
+certificates last for at least a week, and a server with an `--identity-key` shows the same ones after a restart. A page
+that cannot use WebTransport takes the WebSocket.
+
+A page on another machine needs HTTPS and the two headers in `mono.browserclient/serve.py`. With `&cert=` it then joins any
+server directly. Without, the server's TCP port needs a proxy with TLS in front of it: a browser refuses `ws://` from an
+`https://` page.
 
 ## Documentation and schemas
 

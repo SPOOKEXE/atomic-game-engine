@@ -5,6 +5,9 @@
 //   ?server=1.2.3.4:27015    a server that takes this page's origin (its --page-origin). A name, or a
 //                            whole wss:// address of a proxy, is as good
 //   &key=HEX                 the identity that server has to prove
+//   &cert=HEX                a certificate that server may show, as its SHA-256. With one, the game goes
+//                            over WebTransport, which a server's log gives the words for, and over a
+//                            WebSocket when that cannot open. Repeat it for the certificate that follows
 //   &arg=--stats&arg=...     any other command line option of the client, one part each
 //
 // A client that joins builds a scene of its own first, for which the empty one is packed.
@@ -92,7 +95,7 @@ function load(source) {
 	});
 }
 
-async function start({ demo, server, key, extra }) {
+async function start({ demo, server, key, certificates, extra }) {
 	say("Loading");
 	const why = await missing();
 	if (why) return fail("This browser cannot run the client", why);
@@ -108,7 +111,13 @@ async function start({ demo, server, key, extra }) {
 		canvas: page.canvas,
 		arguments: options,
 		thisProgram: "/atomic/client/client",
-		preRun: [(module) => way?.address && (module.ENV.ATOMIC_SERVER_URL = way.address)],
+		preRun: [
+			(module) => {
+				if (way?.address) module.ENV.ATOMIC_SERVER_URL = way.address;
+				if (way && certificates.length !== 0)
+					module.ENV.ATOMIC_SERVER_CERTIFICATES = `${way.endpoint}=${certificates.join(",")}`;
+			},
+		],
 		setStatus: progress,
 		print: (line) => console.log(line),
 		printErr: (line) => {
@@ -151,5 +160,5 @@ if (wanted !== null && !demos.includes(wanted)) {
 	}
 } else {
 	const scene = wanted ?? (demos.includes("Empty") ? "Empty" : null);
-	await start({ demo: scene, server, key: address.get("key"), extra: address.getAll("arg") });
+	await start({ demo: scene, server, key: address.get("key"), certificates: address.getAll("cert"), extra: address.getAll("arg") });
 }

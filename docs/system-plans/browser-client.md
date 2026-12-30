@@ -13,12 +13,24 @@ under Unknown.
 |---|---|---|
 | S1 | not started on the desktop | the page came first and answered the same questions. All 292 built-in shaders become WGSL that Chrome accepts `[M]`. No picture was compared with Vulkan's by number |
 | S2 | the built-in demos, keys, mouse and typed chat, headless Chrome, 0 faults on an RTX 4090 in all but the few named below | SDL is pinned to a commit of `main` for the page only, with a patch to its WebGPU driver. The desktop keeps 3.4.22 |
-| S3 | a page joins a server, walks there, turns its camera and sees a desktop player | over a WebSocket on the TCP port of the same number, opened by `--page-origin`, instead of WebTransport |
+| S3 | a page joins a server, walks there, turns its camera and sees a desktop player, over WebTransport or a WebSocket | WebTransport is a tunnel for the session we already have, not a second `SessionPort`. P7 was measured against the WebSocket, not against desktop QUIC. P6 was not run |
 
-**Why a WebSocket first.** It carries each datagram of the session we already have as one message, so nothing about keys,
-channels or admission is new, and the server gains one small listener instead of HTTP/3 and certificates. The price is the
-one named under Rivals: a lost packet holds up everything behind it. An HTTPS page also needs a proxy with a certificate in
-front of the server. WebTransport stays the plan for S3.
+**Two ways in.** `--page-origin` opens a WebSocket on the TCP port of the same number. It carries each datagram of the session
+we already have as one message. A lost packet holds up everything behind it, and an HTTPS page needs a proxy with a
+certificate in front of the server. `--page-webtransport` adds WebTransport on the UDP port, off by default, which has
+neither fault. A page uses it when its address has the hash of the server's certificate, and else the WebSocket.
+
+**WebTransport is a tunnel.** One datagram of our own QUIC session travels as one datagram of the page's session, so keys,
+channels, admission and client identity are those of the desktop, and `net/src/webtransport/` is the only new code on the
+server. Mapping channels to WebTransport streams was rejected: a page has no TLS exporter, which client identity needs. The
+price is a second encryption and 50 bytes or so a packet. The certificate follows from the server's identity and the week,
+so the hash in a link outlives a restart.
+
+What was measured of it `[M]`, headless Chrome 159 on the same machine, 2026-12-30: a session opens in 43 ms and takes 1,211
+bytes a datagram, over the engine's 1,200. With 2 % loss and 50 ms each way, 60 datagrams a second of 1,100 bytes came
+back after 106, 109 and 111 ms in the middle over WebTransport, and after 134, 159 and 151 ms over the WebSocket beside it.
+The slowest hundredth was alike, 435 to 535 ms against 566 to 587, while other work kept the machine busy. The game's own
+numbers under loss are open, as the page drew 6 frames a second then.
 
 First numbers `[M]`, at 1280 by 657 on an RTX 4090, served from the same machine: Playground, Slide, Particles and Lighting
 hold the 60 frames a second the browser allows, and show their first picture after 2.1 to 3.5 s. The film of Tuft shows after
@@ -36,7 +48,8 @@ Missing in the page:
 - Compiled shaders of a game are made again on every visit.
 - A 16 bit image without a sign is never filtered between its pixels, which WebGPU does not allow.
 - A page has 4 GB for everything: PbrTextureUniqueStress runs out of it.
-- Firefox, Safari and a phone were never tried. A page over HTTPS joined a server through a proxy with TLS on the same machine
+- Firefox, Safari and a phone were never tried. A browser whose connection ids have 8 bytes is taken for a desktop client and
+  falls back to the WebSocket, and Chrome's have none. A page over HTTPS joined a server through a proxy with TLS on the same machine
   `[M]`, and none on another.
 
 ## Goal
@@ -79,8 +92,8 @@ Metal. Studio, server and CDN get no browser version. No accounts are added.
 | K3 | GPU limits | SDL's backend asks for no limits, so it gets WebGPU's defaults: 8 storage buffers, 4 storage textures and 16 sampled textures a stage `[W]` | 260 of 281 shaders fit the defaults, `opaque` among them (6 buffers, 16 textures) `[M]` | 19 use 9 to 13 buffers. SDL has to ask for 10, which 99.6 % of surveyed devices offer `[W]`. 7 need more than 10: six for bodies on the GPU, and `weather-evolve.comp` `[M]` |
 | K4 | traced light | compute shaders, no hardware rays `[C]` | could run in a browser | six `ray-lighting` shaders use 8 storage textures `[M]`. 90 % of devices offer that `[W]` |
 | K5 | the session seam | `SessionPort` in `mono.engine/replication/include/engine/replication/SessionPort.hpp` | send, flush, receive, with no word about keys or sockets | a third implementation at each end |
-| K6 | QUIC on the server | `mono.engine/net/include/engine/net/quic/Connection.hpp` | one-way streams for channels and datagrams for state. WebTransport has the same two | HTTP/3 and the WebTransport handshake are missing |
-| K7 | our TLS | `mono.engine/net/include/engine/net/quic/Tls.hpp` | X25519, Ed25519, raw public keys. It says itself that no browser can talk to it | an X.509 certificate with P-256 and at most 14 days of life, or an operator's own certificate `[W]` |
+| K6 | QUIC on the server | `mono.engine/net/include/engine/net/quic/Connection.hpp` | one-way streams for channels and datagrams for state. `ConnectionSettings::RawStreams` is the QUIC a browser speaks | HTTP/3 and the WebTransport handshake are in `net/src/webtransport/` |
+| K7 | our TLS | `mono.engine/net/include/engine/net/quic/Tls.hpp` | X25519, Ed25519, raw public keys. `quic::PageCertificate` is the X.509 one with P-256 and 13 days of life that browsers take by its hash | an operator's own certificate cannot be used yet |
 | K8 | content | `server.content-mode` is `relay` by default `[C]`, `ContentLink` in the client | all game content comes over the game connection, so no CDN needs HTTPS | `redirect` servers name plain HTTP origins, which an HTTPS page may not fetch |
 | K9 | the frame loop | `Client::Step` in `mono.client/include/client/Client.hpp` | one frame a call, which is what a browser wants | `Run` loops, and startup lives in `mono.client/app/main.cpp` |
 | K10 | platform code | `mono.build/MonoLibrary.cmake` picks `src/platform/` folders | the place for browser code in each module | no browser platform. `parallel`, `net` and `core` need one |
@@ -101,9 +114,9 @@ The resource counts are read from the same `.spv` files with `spirv-dis`.
 | U2 | what do Asyncify or JSPI cost? | Asyncify grows all code. Chrome has JSPI since 137, Firefox planned it for 153, Safari's release is not confirmed `[W]` | S2, build both, compare size and frame time | over 30 % slower without JSPI: support JSPI browsers only | JSPI only. The page says so in a browser without it. Asyncify was not measured |
 | U3 | can the client run in a worker? | the page's own thread may not block, and `Jobs::For` blocks | S2, count the time the main thread spins in 1,000 frames | over 2 ms a frame: move the client to a worker | it runs in a worker and owns the canvas there, so the page never waits |
 | U4 | how many frames wait for GPU readbacks? | mapping is slow on this backend by its own header `[W]` | S1, count waits in 300 frames | any wait in a steady frame has to become a late read | open |
-| U5 | does pinning a certificate by its hash work in Safari? | servers without a domain need it. WebKit marks it fixed, the release is not known `[W]` | S3, one connection from each browser | no: Safari joins only servers with a domain | open |
+| U5 | does pinning a certificate by its hash work in Safari? | servers without a domain need it. WebKit marks it fixed, the release is not known `[W]` | S3, one connection from each browser | no: Safari joins only servers with a domain | Chrome 159 yes `[M]`. Safari and Firefox open |
 | U6 | can a page get through a home router? | D4 | S4, 3 router types, host pokes the address the page is seen at `[G]` | some do: use it. None: a relay is the only way | open |
-| U7 | which HTTP/3 code? | nghttp3 1.20 has HTTP/3 datagrams, and its header names no WebTransport `[W]` | S3, count the lines a session needs with it and without it | under 1,500 lines without: write it, as the vendor rules allow | open |
+| U7 | which HTTP/3 code? | nghttp3 1.20 has HTTP/3 datagrams, and its header names no WebTransport `[W]` | S3, count the lines a session needs with it and without it | under 1,500 lines without: write it, as the vendor rules allow | written, 866 lines with the gate `[M]` |
 
 ## Joins
 
@@ -111,7 +124,7 @@ The resource counts are read from the same `.spv` files with `spirv-dis`.
 |---|---|---|---|---|---|---|
 | map | built-in GLSL | WGSL | shader words, made in the build beside SPIR-V and MSL | `shadercross` | build | the build fails |
 | map | game GLSL | WGSL | shader words, made by a second module loaded on demand | `ShaderCompiler` | late | the stand-in of today |
-| join | page | server | messages of `SessionPort`: streams for reliable, datagrams for state | `replication` | tick | the page says why: full, version, unreachable |
+| join | page | server | datagrams of the engine's own QUIC session, each as one of WebTransport's or one WebSocket message | `net` | tick | the page says why: full, version, unreachable |
 | link | join link | server | address, build and certificate hashes | the server prints it | until the last hash runs out | the page asks for a new link |
 | map | server advert | HTTPS listing | the public adverts of a rendezvous point | `mono.network` | on refresh | typing an address with a domain still works |
 | join | JavaScript | client | pointer lock, focus, clipboard, full screen, storage | `mono.browserclient` | event | SDL's own handling |
@@ -127,7 +140,7 @@ Not touched: `ecs`, `physics`, `graph`, `scene`, the wire messages, the world fo
 page (JavaScript, thin)      mono.browserclient
   Mono::client (WebAssembly)   same C++ as the desktop
     SDL GPU -> WebGPU            same render graph, WGSL words
-    SessionPort -> WebTransport  same messages, browser does the QUIC
+    QUIC -> WebTransport         same session, each datagram inside one of the browser's
 server
   Listener, same UDP port      QUIC, datagram stack, and now WebTransport
 ```

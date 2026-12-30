@@ -33,8 +33,9 @@ the small amount of JavaScript around it, the shader translator, and what packs 
 - A loop that draws nothing still has to give the browser a turn: `Renderer::EndTurn`. Without it no socket is heard.
 - Chrome needs half a minute to build each program of `ray-lighting.glsl`, so the page starts the client with
   `render.traced-light=false`. `&arg=--flag&arg=render.traced-light=true` turns it on again.
-- A page has no UDP. `net/src/platform/web/UdpTransport.cpp` sends each datagram as a WebSocket message to the TCP port
-  with the same number, which a server opens with `--page-origin`.
+- A page has no UDP. `net/src/platform/web/UdpTransport.cpp` sends each datagram as one of a WebTransport session when the
+  address has `&cert=`, and as a WebSocket message to the TCP port with the same number when it has not or that session
+  does not open. A server opens both with `--page-origin` and `--page-webtransport`.
 
 - The demos' baked assets are a link in the page to the native build's, listed in `demoassets.txt`. Publish the page with
   links followed. `assets/src/platform/web/LinkedBundle.cpp` fetches each one the client asks for.

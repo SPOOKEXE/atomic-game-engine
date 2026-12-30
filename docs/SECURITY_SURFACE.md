@@ -170,7 +170,7 @@ escapes a world's tick stops that world and leaves the others running.
 
 | Port | Opened by | Takes |
 |---|---|---|
-| Game port (UDP) | A server, or a client that hosts | QUIC and the older sealed datagram protocol |
+| Game port (UDP) | A server, or a client that hosts | QUIC and the older sealed datagram protocol. With `--page-webtransport` also HTTP/3 with WebTransport |
 | Game port (TCP) | A server started with `--page-origin` | WebSocket, no TLS. Each message is one datagram of the row above |
 | Discovery, 47600 (UDP) | A client that looks for local games | Adverts from the local subnet |
 | Rendezvous, 47601 (UDP) | `cdn --rendezvous-listen` | Session listings and introductions |
@@ -191,10 +191,23 @@ WebSocket handshake and framing. A page has its own form of address, and cannot
 take the place of a UDP player behind the same router. `net::PageSettings` bounds
 the pages, the bytes that wait to be read and the bytes that wait for one page.
 
+`--page-webtransport` is off by default and does nothing without an origin. It
+makes the UDP port answer a browser's QUIC as well. What a stranger then reaches
+before anything is checked is a second TLS 1.3 handshake with a P-256
+certificate, and a small HTTP/3 reader with the static table of QPACK
+(`mono.engine/net/src/webtransport/`). One request is taken, and it has to name
+an allowed origin. Each datagram of the session is then one datagram of the
+game's own encrypted session, which alone decides who the player is. The outer
+certificate proves nothing to the game: it follows from the identity seed and
+the week, and a page accepts it by the hash in its address. `peer-fuzz` feeds
+the reader. Nobody outside has audited it, and ROADMAP.md lists that audit.
+
 ### 3.2 Identity and secrecy
 
 - Game traffic is encrypted. QUIC uses TLS 1.3 with one cipher suite.
 - A server is one raw Ed25519 key. There are no certificates and no authorities.
+  The one that `--page-webtransport` shows to browsers is for the outer connection
+  only.
 - `--server-key` pins that key. Without it, the client accepts any key and logs
   a warning. Somebody on the path can then read and change the session.
 - `--session-key` makes a host sign its advert, and makes a client skip adverts
