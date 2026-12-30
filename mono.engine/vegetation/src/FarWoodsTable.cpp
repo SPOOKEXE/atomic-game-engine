@@ -16,84 +16,96 @@ namespace engine::vegetation {
 		using core::Color3;
 		using scene::FarWoods;
 
-		// The trees of a biome, by how common each is and by the ground its crown covers.
+		// Trees of some kinds, by how common each is and by the ground its crown covers.
 		struct Kinds {
-			// Of all sums below.
 			float Crowns = 0.0f;
 			// The share of the crowns that are cones.
 			float Pointed = 0.0f;
 			float Spread = 0.0f, Height = 0.0f;
-			Color3 Leaves{0.0f, 0.0f, 0.0f};
-			// How far the leaves of its trees are from their mean colour, as a share of it.
-			Color3 Differ{0.0f, 0.0f, 0.0f};
-		};
-		class Counted {
-		  public:
+			Color3 Leaves{0.0f, 0.0f, 0.0f}, Squares{0.0f, 0.0f, 0.0f};
+
 			void Add(const SpeciesRecipe &recipe) {
-				if (recipe.Layer != Stratum::Canopy) return;
 				const float by = recipe.Abundance * recipe.Spread * recipe.Spread;
-				Sum.Crowns += by;
-				if (recipe.Crown == CrownShape::Cone) Sum.Pointed += by;
-				Sum.Spread += recipe.Spread * by;
-				Sum.Height += recipe.Height * by;
-				Sum.Leaves = Sum.Leaves + recipe.LeafColour * by;
+				Crowns += by;
+				if (recipe.Crown == CrownShape::Cone) Pointed += by;
+				Spread += recipe.Spread * by;
+				Height += recipe.Height * by;
+				Leaves = Leaves + recipe.LeafColour * by;
 				Squares = Squares + recipe.LeafColour * recipe.LeafColour * by;
 			}
+			// The same for one crown.
 			Kinds Mean() const {
-				if (Sum.Crowns <= 0.0f) return {};
-				const float by = 1.0f / Sum.Crowns;
-				const auto differ = [&](float sum, float squared) {
-					const float middle = sum * by;
-					return std::sqrt(std::max(squared * by - middle * middle, 0.0f)) /
-						   std::max(middle, 1e-4f);
-				};
-				return {
-					Sum.Crowns,
-					Sum.Pointed * by,
-					Sum.Spread * by,
-					Sum.Height * by,
-					Sum.Leaves * by,
-					{differ(Sum.Leaves.R, Squares.R),
-					 differ(Sum.Leaves.G, Squares.G),
-					 differ(Sum.Leaves.B, Squares.B)}
-				};
+				const float by = Crowns > 0.0f ? 1.0f / Crowns : 0.0f;
+				return {Crowns, Pointed * by, Spread * by, Height * by, Leaves * by, Squares * by};
 			}
-
-		  private:
-			Kinds Sum;
-			Color3 Squares{0.0f, 0.0f, 0.0f};
 		};
+		// How far a colour differs from tree to tree, as a share of it.
+		float Differs(float mean, float square) {
+			return std::sqrt(std::max(square - mean * mean, 0.0f)) / std::max(mean, 1e-4f);
+		}
+		float Luminance(const Color3 &colour) {
+			return colour.R * 0.2126f + colour.G * 0.7152f + colour.B * 0.0722f;
+		}
 
 		// The wood of each biome as this layer grows it. `BiomeWoods` was measured on the built-in species,
 		// so what a layer's own or invented ones are beside those is what its wood is beside that.
 		struct Grown {
 			BiomeWood Wood;
-			Kinds Of;
+			// The share of the crowns whose trees are darker than the mean, and their linear colour.
+			float Dark = 0.0f;
+			Color3 Darker{0.0f, 0.0f, 0.0f};
+			// How much of the darker and of the lighter crowns are cones.
+			std::array<float, 2> Pointed{};
+			// Of red and green, among trees as dark as each other.
+			std::array<float, 2> Differ{};
 		};
 		std::array<Grown, scene::PLANET_BIOMES>
 		GrownBy(std::span<const SpeciesRecipe> species, std::span<const uint32_t> biomes) {
 			std::array<Grown, scene::PLANET_BIOMES> all{};
 			for (size_t biome = 0; biome < all.size(); ++biome) {
-				Counted own, usual;
-				for (size_t index = 0; index < std::min(species.size(), biomes.size()); ++index)
-					if ((biomes[index] >> biome & 1) != 0) own.Add(species[index]);
+				Grown &grown = all[biome];
+				grown.Wood = BiomeWoods()[biome];
+				Kinds usual, own;
 				if (const Biome *const known = FindBiome(scene::PlanetBiomeTable()[biome].Name))
 					for (const std::string_view name : known->Planet)
-						if (const SpeciesRecipe *const recipe = FindBuiltInSpecies(name)) usual.Add(*recipe);
-				Grown &grown = all[biome];
-				grown = {BiomeWoods()[biome], own.Mean()};
-				const Kinds from = usual.Mean();
-				if (from.Crowns <= 0.0f || grown.Of.Crowns <= 0.0f) continue;
-				const auto beside = [](float is, float was) {
-					return std::clamp(is / std::max(was, 1e-4f), 0.25f, 4.0f);
+						if (const SpeciesRecipe *const recipe = FindBuiltInSpecies(name);
+							recipe != nullptr && recipe->Layer == Stratum::Canopy)
+							usual.Add(*recipe);
+				const auto each = [&](const auto &visit) {
+					for (size_t index = 0; index < std::min(species.size(), biomes.size()); ++index)
+						if (species[index].Layer == Stratum::Canopy && (biomes[index] >> biome & 1) != 0)
+							visit(species[index]);
 				};
-				grown.Wood.CrownWidth *= beside(grown.Of.Spread, from.Spread);
-				grown.Wood.Height *= beside(grown.Of.Height, from.Height);
-				grown.Wood.Colour = grown.Wood.Colour * Color3{
-															beside(grown.Of.Leaves.R, from.Leaves.R),
-															beside(grown.Of.Leaves.G, from.Leaves.G),
-															beside(grown.Of.Leaves.B, from.Leaves.B)
-														};
+				each([&](const SpeciesRecipe &recipe) { own.Add(recipe); });
+				if (usual.Crowns <= 0.0f || own.Crowns <= 0.0f) continue;
+				const Kinds was = usual.Mean(), is = own.Mean();
+				std::array<Kinds, 2> halves;
+				each([&](const SpeciesRecipe &recipe) {
+					halves[Luminance(recipe.LeafColour) < Luminance(is.Leaves) ? 0 : 1].Add(recipe);
+				});
+				const auto beside = [](float now, float then) {
+					return std::clamp(now / std::max(then, 1e-4f), 0.25f, 4.0f);
+				};
+				const auto lit = [&](const Color3 &leaves) {
+					const Color3 &told = BiomeWoods()[biome].Colour;
+					return Color3{
+						told.R * beside(leaves.R, was.Leaves.R),
+						told.G * beside(leaves.G, was.Leaves.G),
+						told.B * beside(leaves.B, was.Leaves.B)
+					};
+				};
+				grown.Wood.CrownWidth *= beside(is.Spread, was.Spread);
+				grown.Wood.Height *= beside(is.Height, was.Height);
+				grown.Wood.Colour = lit(is.Leaves);
+				grown.Dark = halves[0].Crowns / own.Crowns;
+				for (size_t half = 0; half < halves.size(); ++half) {
+					const Kinds mean = halves[half].Mean();
+					const float share = mean.Crowns / own.Crowns;
+					grown.Pointed[half] = mean.Pointed;
+					grown.Differ[0] += Differs(mean.Leaves.R, mean.Squares.R) * share;
+					grown.Differ[1] += Differs(mean.Leaves.G, mean.Squares.G) * share;
+					if (half == 0) grown.Darker = lit(mean.Leaves);
+				}
 			}
 			return all;
 		}
@@ -112,7 +124,7 @@ namespace engine::vegetation {
 	) {
 		const std::array<Grown, scene::PLANET_BIOMES> grown = GrownBy(species, biomes);
 		const float stands = std::clamp(density, 0.0f, 1.0f);
-		auto pages = std::make_shared<std::vector<std::array<uint8_t, 4>>>(FarWoods::PAGE * 3);
+		auto pages = std::make_shared<std::vector<std::array<uint8_t, 4>>>(FarWoods::PAGE * FarWoods::PAGES);
 		size_t at = 0;
 		for (uint32_t water = 0; water < FarWoods::WATERS; ++water)
 			for (uint32_t damp = 0; damp < FarWoods::DAMPS; ++damp)
@@ -126,11 +138,14 @@ namespace engine::vegetation {
 					const scene::PlanetBiomeShares shares = scene::PlanetBiomesOf(
 						climate, FarWoods::HIGHEST * float(water) / float(FarWoods::WATERS - 1)
 					);
-					float whole = 0.0f, open = 0.0f, cones = 0.0f;
-					Color3 spread{0.0f, 0.0f, 0.0f};
+					float whole = 0.0f, open = 0.0f;
 					WoodSample wood;
+					// Of the darker and of the lighter trees.
+					std::array<float, 2> halves{}, cones{}, differ{};
+					Color3 darker{0.0f, 0.0f, 0.0f};
 					for (size_t biome = 0; biome < shares.size(); ++biome) {
-						const BiomeWood &own = grown[biome].Wood;
+						const Grown &of = grown[biome];
+						const BiomeWood &own = of.Wood;
 						const float cover = shares[biome] * own.Cover * stands;
 						if (own.Stands == WoodStand::None || cover <= 0.0f) continue;
 						whole += cover;
@@ -138,11 +153,19 @@ namespace engine::vegetation {
 						wood.CrownWidth += own.CrownWidth * cover;
 						wood.Height += own.Height * cover;
 						wood.Colour = wood.Colour + own.Colour * cover;
-						cones += grown[biome].Of.Pointed * cover;
-						spread = spread + grown[biome].Of.Differ * cover;
+						const std::array<float, 2> parts{cover * of.Dark, cover * (1.0f - of.Dark)};
+						darker = darker + of.Darker * parts[0];
+						for (size_t half = 0; half < halves.size(); ++half) {
+							halves[half] += parts[half];
+							cones[half] += of.Pointed[half] * parts[half];
+							differ[half] += of.Differ[half] * cover;
+						}
 					}
 					if (whole <= 0.0f) continue;
 					const float by = 1.0f / whole;
+					const std::array<float, 2> each{
+						1.0f / std::max(halves[0], 1e-6f), 1.0f / std::max(halves[1], 1e-6f)
+					};
 					(*pages)[at] = {
 						Part(whole),
 						Part(open),
@@ -156,7 +179,16 @@ namespace engine::vegetation {
 						Part(wood.CrownWidth * by / FarWoods::WIDEST)
 					};
 					(*pages)[at + FarWoods::PAGE * 2] = {
-						Part(cones * by), Part(spread.R * by), Part(spread.G * by), Part(spread.B * by)
+						Part(cones[0] * each[0]),
+						Part(cones[1] * each[1]),
+						Part(differ[0] * by),
+						Part(differ[1] * by)
+					};
+					(*pages)[at + FarWoods::PAGE * 3] = {
+						Part(std::sqrt(darker.R * each[0])),
+						Part(std::sqrt(darker.G * each[0])),
+						Part(std::sqrt(darker.B * each[0])),
+						Part(halves[0] * by)
 					};
 				}
 		auto woods = std::make_shared<FarWoods>();

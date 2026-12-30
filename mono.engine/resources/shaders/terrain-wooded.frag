@@ -32,11 +32,11 @@ void main() {
 	vec3 placeX = dFdx(inPlace), placeY = dFdy(inPlace);
 	float width = sqrt(length(placeX) * length(placeY)) * terrainColours.Kind.y;
 	vec4 sum = painted[0] + painted[1] + painted[2] + painted[3];
-	WoodSeen wood = WoodSeenOn(inPlace, normal, min(sum.x + sum.y + sum.z + sum.w, 1.0), inShore, width);
-	TerrainSurface surface = TerrainSurface(vec3(0.0), 0.9, normal, 1.0, 0.0, SCATTER_NONE);
 	TerrainTiles tiles = CoverTiles(inPlace);
 	CoverOn(tiles.First, inPlace);
 	vec2 metres = CoverMetres(inPlace);
+	WoodSeen wood = WoodSeenOn(inPlace, metres, normal, min(sum.x + sum.y + sum.z + sum.w, 1.0), inShore, width);
+	TerrainSurface surface = TerrainSurface(vec3(0.0), 0.9, normal, 1.0, 0.0, SCATTER_NONE);
 	// The layers are the dear part, and nothing shows of them under a closed wood.
 	if (wood.Hides < 0.97) {
 		terrainGlade = wood.Glade;

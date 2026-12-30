@@ -49,9 +49,7 @@ void main() {
 	if (wood.Cover * crowned < 0.01 || wood.Height < 1.0) discard;
 	CoverOn(CoverTiles(inPlace).First, inPlace);
 	float pixel = away / terrainWoods.Eye.x * terrainColours.Kind.y;
-	// Needle trees are the dark ones of a mixed wood, and stand in groves of their own.
-	float dark = 0.5 - 0.5 * WoodGrove(CoverMetres(inPlace), pixel);
-	wood.Pointed = smoothstep(-0.15, 0.15, wood.Pointed - 1.0 + dark) * step(0.02, wood.Pointed);
+	WoodKind(wood, CoverMetres(inPlace), pixel);
 	WoodCrown crown = WoodCrownAlong(CoverMetres(inPlace), CoverTo(way), CoverTo(normal), GroundBend(way, normal), inAbove, wood, crowned, pixel);
 	if (crown.Along < 0.0) discard;
 	// Among the last trees where it is. Past them nearer, or the swells of the ground would come before it,

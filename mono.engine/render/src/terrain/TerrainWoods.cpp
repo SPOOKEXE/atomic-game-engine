@@ -25,13 +25,13 @@ namespace engine::render {
 			info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
 			info.width = FarWoods::WARMTHS;
 			info.height = FarWoods::DAMPS;
-			info.layer_count_or_depth = FarWoods::WATERS * 3;
+			info.layer_count_or_depth = FarWoods::WATERS * FarWoods::PAGES;
 			info.num_levels = 1;
 			info.sample_count = SDL_GPU_SAMPLECOUNT_1;
 			SDL_GPUTexture *const made = gpu::CreateTexture(device, &info);
 			SDL_GPUTransferBufferCreateInfo room{};
 			room.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-			room.size = uint32_t(FarWoods::PAGE * 3 * 4);
+			room.size = uint32_t(FarWoods::PAGE * FarWoods::PAGES * 4);
 			SDL_GPUTransferBuffer *const staging = gpu::CreateTransferBuffer(device, &room);
 			void *const mapped = made != nullptr && staging != nullptr
 									 ? SDL_MapGPUTransferBuffer(device, staging, false)

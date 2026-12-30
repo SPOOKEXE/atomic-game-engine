@@ -46,6 +46,7 @@ namespace engine::scene {
 		// Texels along the degrees, the moisture and the metres over the sea.
 		static constexpr uint32_t WARMTHS = 64, DAMPS = 32, WATERS = 8;
 		static constexpr size_t PAGE = size_t{WARMTHS} * DAMPS * WATERS;
+		static constexpr uint32_t PAGES = 4;
 		// What the ends of the table stand for. Moisture goes from 0 to 1.
 		//@{
 		static constexpr float COLDEST = -20.0f, WARMEST = 44.0f;
@@ -61,12 +62,13 @@ namespace engine::scene {
 		// How much of the woods the layer grows: its `Density`, up to all of them.
 		float Stands = 1.0f;
 		WoodShift Shift{};
-		// Three pages, warmth after warmth:
+		// `PAGES`, warmth after warmth:
 		// 1. the shares under crowns in a wood and in the open, the part that is wood, the metres
 		//    of a tree by `TALLEST`;
 		// 2. the square root of the crowns' linear colour, the metres of a crown by `WIDEST`;
-		// 3. how much of the crowns are cones, and how far the trees of a place are from that colour, as
-		//    a share of it.
+		// 3. how much of the crowns of its darker trees are cones and how much of its lighter ones', and how
+		//    far the red and the green of trees are from the colour of those they are among, as a share;
+		// 4. the square root of the linear colour of the darker ones, and how much of the crowns are theirs.
 		std::shared_ptr<const std::vector<std::array<uint8_t, 4>>> Pages;
 		// Of all of that. Never zero.
 		uint64_t Signature = 0;

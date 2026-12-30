@@ -553,7 +553,10 @@ TEST_CASE("no tree of a planet stands in a river, and the woods go on to its ban
 			(wet ? wrong : beside) += 1;
 		}
 	}
-	INFO(places << " places, " << deep << " points in water, " << wrong << " trees there, " << beside << " beside");
+	INFO(
+		places << " places, " << deep << " points in water, " << wrong << " trees there, " << beside
+			   << " beside"
+	);
 	CHECK(places > 8);
 	CHECK(deep > 500);
 	CHECK(wrong == 0);
@@ -823,6 +826,8 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 		sum.Colour = sum.Colour + one.Colour * weight;
 	};
 	constexpr int SHIFT = 3, POINTS = 14, PLACES = 14;
+	// Where trees stand in groups with much room between, those places have a group or two.
+	constexpr double CROWNS = 200.0;
 	for (uint64_t draw = 0; draw < 40000; ++draw) {
 		const auto axis = [&](uint64_t which) {
 			return double(core::math::noise::Mix(draw * 3 + which) >> 11) / 4503599627370496.0 - 1.0;
@@ -833,7 +838,8 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 		const scene::PlanetBiomeShares shares = scene::PlanetBiomesAt(land, way, high);
 		const size_t biome = size_t(std::ranges::max_element(shares) - shares.begin());
 		Seen &seen = biomes[biome];
-		if (shares[biome] < 0.5f || seen.Places >= PLACES) continue;
+		const bool enough = seen.Under >= CROWNS || BiomeWoods()[biome].Stands == WoodStand::None;
+		if (shares[biome] < 0.5f || (seen.Places >= PLACES && enough)) continue;
 		++seen.Places;
 		const scene::PlanetFacePlace place = scene::PlanetFaceAt(way);
 		const double side = double(cells.Side({}) >> SHIFT);
@@ -924,8 +930,8 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 		if (wood.Stands == WoodStand::Closed) CHECK(cover > (light ? 0.25 : 0.5));
 		if (wood.Stands == WoodStand::None) CHECK(cover < 0.08);
 		if (wood.Stands == WoodStand::Thin || wood.Stands == WoodStand::Copses) CHECK(cover < 0.4);
-		// Where trees stand in groups with much room between, that few crowns are those of a group or two.
-		if (seen.Under < 150.0 || wood.Stands == WoodStand::None) continue;
+		if (wood.Stands == WoodStand::None) continue;
+		CHECK(seen.Under >= CROWNS);
 		CHECK(std::abs(seen.Is.CrownWidth * is / (seen.Said.CrownWidth * said) - 1.0f) < 0.2f);
 		CHECK(std::abs(seen.Is.Height * is / (seen.Said.Height * said) - 1.0f) < 0.2f);
 		CHECK(std::abs(seen.Is.Colour.G * is / (seen.Said.Colour.G * said) - 1.0f) < 0.3f);
@@ -1148,8 +1154,9 @@ TEST_CASE("a planet grows trees of its own, the same ones on every machine and o
 
 // The renderer has places for 80 far pictures (`MAXIMUM_IMPOSTORS`), one for each individual of a tree or
 // a shrub, and more than half of the land sees two biomes or three.
-// Who travels leaves one biome's plants behind for the next. They stay a while for the way back,
-// but no longer than half a minute and only so many bytes of them, and a biome that needs more than that still gets all of its own.
+// Who travels leaves one biome's plants behind for the next. They stay for the way back, but no
+// longer than half a minute and only so many bytes of them. A biome that needs more than that
+// still gets all of its own.
 TEST_CASE("plants left behind on a planet are kept up to a number of bytes") {
 	const PlanetPlace way = Unit({0.3, 0.8, 0.5});
 	Ball ball(Ball::Near());

@@ -21,7 +21,7 @@ namespace engine::vegetation {
 			{WoodStand::Closed, 0.726f, 11.8f, 28.5f, {0.074f, 0.141f, 0.027f}},
 			{WoodStand::Copses, 0.799f, 9.1f, 12.5f, {0.072f, 0.145f, 0.024f}},
 			{WoodStand::Thin, 0.296f, 6.1f, 7.2f, {0.095f, 0.139f, 0.063f}},
-			{WoodStand::Thin, 0.072f, 5.4f, 6.3f, {0.139f, 0.186f, 0.072f}},
+			{WoodStand::Thin, 0.049f, 4.0f, 5.8f, {0.144f, 0.207f, 0.080f}},
 			{WoodStand::Thin, 0.191f, 10.9f, 8.4f, {0.130f, 0.176f, 0.037f}},
 			{WoodStand::Closed, 0.287f, 9.7f, 10.7f, {0.127f, 0.198f, 0.031f}},
 			{WoodStand::Closed, 0.980f, 18.7f, 31.7f, {0.057f, 0.112f, 0.016f}},
