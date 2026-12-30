@@ -135,6 +135,19 @@ TEST_CASE("demo assets are read out of the program", "[assets][bundle]") {
 	CHECK_FALSE(fs::exists(folder / "demoassets"));
 	CHECK_FALSE(assets::ReadPackaged(place.Root, "demoassets/ice/pillar.amesh"));
 
+	// One the program does not hold may lie somewhere else, as beside a page.
+	const assets::RemoteDemos remote{
+		.Has = [](std::string_view name) { return name.starts_with("demoassets/far/"); },
+		.Read = [](std::string_view name) -> std::optional<std::vector<std::byte>> {
+			if (name == "demoassets/far/lost.amesh") return std::nullopt;
+			return std::vector<std::byte>(5, std::byte{'r'});
+		}
+	};
+	CHECK(assets::OpenBundle({.Files = files, .Remote = remote}, place.Root) == folder);
+	CHECK(read("demoassets/far/hill.amesh") == "rrrrr");
+	CHECK_FALSE(assets::ReadPackaged(folder, "demoassets/far/lost.amesh"));
+	CHECK(read("demoassets/ice/pillar.amesh") == mesh);
+
 	// A file somebody put there wins, as it does over a staged one.
 	fs::create_directories(folder / "demoassets/ice");
 	std::ofstream(folder / "demoassets/ice/pillar.amesh", std::ios::binary) << "mine";

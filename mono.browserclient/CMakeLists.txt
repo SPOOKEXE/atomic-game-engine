@@ -4,7 +4,8 @@
 # its link options, the files it opens, packed for the page to fetch, and the page.
 #
 # What only a program of this machine can make comes out of a native build: the SPIR-V of the
-# engine's shaders and the baked assets of the demos.
+# engine's shaders and the baked assets of the demos. Those are hundreds of megabytes, so they lie
+# beside the page and the client fetches each as it is asked for. It is packed with their names.
 set(MONO_BROWSER_NATIVE "${CMAKE_SOURCE_DIR}/.cache/build/dev" CACHE PATH
 	"The native build whose shaders and demo assets the page is packed from")
 set(MONO_BROWSER_DEMOS "Playground;Empty;Particles;Slide;Lighting" CACHE STRING
@@ -90,19 +91,20 @@ foreach(word IN LISTS words)
 	get_filename_component(file "${word}" NAME)
 	list(APPEND engine_files "${word}@${stage}/shaders/resources/${file}")
 endforeach()
-mono_browser_pack(engine FILES ${engine_files} DEPENDS client "${wgsl}" ${words})
+set(demo_assets "${MONO_BROWSER_NATIVE}/assets")
+file(GLOB_RECURSE baked CONFIGURE_DEPENDS FOLLOW_SYMLINKS RELATIVE "${demo_assets}" "${demo_assets}/demoassets/*")
+list(JOIN baked "\n" baked)
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/demoassets.txt" CONTENT "${baked}\n" @ONLY)
+file(CREATE_LINK "${demo_assets}/demoassets" "${page}/demoassets" SYMBOLIC)
+list(APPEND engine_files "${CMAKE_CURRENT_BINARY_DIR}/demoassets.txt@${stage}/demoassets.txt")
+mono_browser_pack(engine FILES ${engine_files}
+	DEPENDS client "${wgsl}" "${CMAKE_CURRENT_BINARY_DIR}/demoassets.txt" ${words})
 
 set(entries "")
 foreach(demo IN LISTS MONO_BROWSER_DEMOS)
 	set(scripts "${CMAKE_SOURCE_DIR}/builtin_demos/${demo}")
 	set(files "${CMAKE_BINARY_DIR}/assets/examples/${demo}@/atomic/assets/examples/${demo}")
 	file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${scripts}/*.luau")
-	set(assets "${MONO_BROWSER_NATIVE}/assets/demoassets/${demo}")
-	if(EXISTS "${assets}")
-		list(APPEND files "${assets}@/atomic/assets/demoassets/${demo}")
-		file(GLOB_RECURSE baked CONFIGURE_DEPENDS "${assets}/*")
-		list(APPEND sources ${baked})
-	endif()
 	mono_browser_pack("demo-${demo}" FILES ${files} DEPENDS client ${sources})
 	list(APPEND entries "\"${demo}\"")
 endforeach()

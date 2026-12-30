@@ -109,6 +109,12 @@ namespace engine::assets {
 			return demos;
 		}
 
+		// Set and kept like the archive.
+		RemoteDemos &OpenRemote() {
+			static RemoteDemos remote;
+			return remote;
+		}
+
 		// Beside the file and moved into place, so that another program that starts at the
 		// same moment never reads half of one.
 		bool WriteWhole(const std::filesystem::path &path, const std::vector<std::byte> &bytes) {
@@ -180,6 +186,7 @@ namespace engine::assets {
 			else
 				ENGINE_ERROR("the demo assets inside this program cannot be read");
 		}
+		if (bundle.Remote.Has != nullptr) OpenRemote() = bundle.Remote;
 		if (bundle.Files.empty()) return {};
 		const auto files = Archive::Open(bundle.Files);
 		if (!files) {
@@ -207,13 +214,15 @@ namespace engine::assets {
 
 	bool HasBundledDemo(std::string_view name) {
 		const std::shared_ptr<const Archive> &demos = OpenDemos();
-		return demos != nullptr && demos->All().contains(name);
+		if (demos != nullptr && demos->All().contains(name)) return true;
+		return OpenRemote().Has != nullptr && OpenRemote().Has(name);
 	}
 
 	std::optional<std::vector<std::byte>> ReadBundledDemo(std::string_view name) {
 		const std::shared_ptr<const Archive> &demos = OpenDemos();
-		if (demos == nullptr) return std::nullopt;
-		const auto found = demos->All().find(name);
-		return found == demos->All().end() ? std::nullopt : demos->Read(found->second);
+		if (demos != nullptr)
+			if (const auto found = demos->All().find(name); found != demos->All().end())
+				return demos->Read(found->second);
+		return HasBundledDemo(name) ? OpenRemote().Read(name) : std::nullopt;
 	}
 }

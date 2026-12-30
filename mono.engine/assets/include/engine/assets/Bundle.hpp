@@ -11,7 +11,8 @@
 // are hundreds of megabytes, so `ReadPackaged` takes each one out of the program as it is
 // asked for and no copy is written.
 //
-// A development build links neither and reads what is staged beside it.
+// A development build links neither and reads what is staged beside it. A page links neither
+// and fetches each demo asset from beside itself.
 //
 // @tier L8 · shared
 // @since v0.29
@@ -25,10 +26,19 @@
 
 namespace engine::assets {
 
+	// Where the demo assets come from in a program that cannot hold them. Any thread may call
+	// either, and `Read` returns once the bytes are here.
+	struct RemoteDemos {
+		bool (*Has)(std::string_view name) = nullptr;
+		std::optional<std::vector<std::byte>> (*Read)(std::string_view name) = nullptr;
+	};
+
 	// The archives linked into a program. Both empty in one that was staged as a folder.
 	struct BundleArchives {
 		std::span<const std::byte> Files = {};
 		std::span<const std::byte> Demos = {};
+		// Asked for what `Demos` lacks. Both members or neither.
+		RemoteDemos Remote = {};
 	};
 
 	// What was linked into the running program.
@@ -47,12 +57,12 @@ namespace engine::assets {
 	// `~/Documents/atomic-game-engine/program-files`.
 	std::filesystem::path BundleFolder();
 
-	// Whether the open bundle's `Demos` has a file of this name.
+	// Whether the open bundle's `Demos` or `Remote` has a file of this name.
 	//
 	// @threadsafe
 	bool HasBundledDemo(std::string_view name);
 
-	// Reads one file of the open bundle's `Demos`.
+	// Reads one file of the open bundle's `Demos`, or else of its `Remote`.
 	//
 	// @param name The name in the archive, such as `demoassets/IceThrone/pillar.amesh`.
 	// @return Its bytes, or nothing when no bundle is open or it has no such file.
