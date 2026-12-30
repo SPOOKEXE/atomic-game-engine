@@ -319,7 +319,7 @@ clears the position-tracked flag: use that for effects and never for aiming.
   on the client, is not recorded or sent, and a game asks for it by name.
 - Two uses: choosing what one looks at, and sharp drawing only where one looks. OpenXR 1.1 has a view
   configuration with four views for the second, `PRIMARY_STEREO_WITH_FOVEATED_INSET`. Its example draws 75 %
-  fewer pixels. It joins the frame-budget work of v0.29 and comes after plain stereo.
+  fewer pixels. It joins the [frame budget](frame-budget.md) of v0.30 and comes after plain stereo.
 - Valve names this extension for the Steam Frame
   ([page](https://partner.steamgames.com/doc/steamhardware/steamframe/input)). Which runtimes give gaze for the
   Vive Pro Eye, the 2e and the Quest Pro is unknown. A
