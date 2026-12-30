@@ -47,7 +47,7 @@ local FREE = { { 2.4, 0.1 }, { 6, 0.09 }, { 11, 0.085 }, { 16, 0.08 } }
 local THIN = { { 1.5, 0.1 }, { 4, 0.09 }, { 8, 0.085 }, { 11, 0.08 } }
 local FALLS: { Fall } = {
 	{ At = -61, Half = 0.8, Low = 1.5, Depth = 0.1, Speed = 1.2, Way = FREE },
-	{ At = -37, Half = 1.3, Low = 1.2, Depth = 0.1, Speed = 1.4, Way = { { 1.2, 3.75 }, { 2.05, 3.6, 0.05 }, { 2.75, 0.9, 0.05 }, { 2.95, 0.1 }, { 6.5, 0.09 }, { 11, 0.085 }, { 16, 0.08 } } },
+	{ At = -37, Half = 1.3, Low = 1.2, Depth = 0.1, Speed = 1.4, Way = { { 1.2, 3.65 }, { 2.05, 3.55, 0.05 }, { 2.75, 0.9, 0.05 }, { 2.95, 0.1 }, { 6.5, 0.09 }, { 11, 0.085 }, { 16, 0.08 } } },
 	{ At = -21, Half = 0.4, Low = 0.1, Depth = 0.07, Speed = 0.8, Way = THIN },
 	{ At = 4, Half = 2.9, Low = 0, Depth = 0.12, Speed = 1.6, Way = FREE },
 	{ At = 27, Half = 0.45, Low = 0.8, Depth = 0.07, Speed = 0.8, Way = THIN },
@@ -65,11 +65,9 @@ local STONES: { { any } } = {
 	{ "block_3", -10.4, 0.1, -2.6, 40, 1.1, 8 }, { "block_2", -6.5, 0.1, -6.1, 110, 1.2, -10 }, { "block_2", 6.9, 0.1, -9, 20, 1.4, 6 },
 	{ "block_3", 3.9, -0.1, -8.9, 200, 1.05, -6 }, { "block_3", -5.2, 0.05, -9.9, 75, 0.95, 0 }, { "block_2", 1.1, 0.1, -10.2, 300, 1.05, 12 },
 	{ "block_1", -1.7, 0, -9.1, 10, 1.2, 0 }, { "block_4", 3.3, 0, -8.7, 60, 1.5, 0 }, { "block_1", 9.6, 0.1, -3.2, 140, 1.4, 0 },
-	-- On the ledges of the stepped fall, so its water breaks and has no straight edge.
-	{ "block_4", 7.7, 5.1, -8.3, 30, 1.1, 0 }, { "block_1", 8.3, 4.95, -7.7, 120, 0.62, 0 }, { "block_4", 8.8, 5.05, -6.9, 200, 1, 0 }, { "block_1", 9.5, 5, -6.5, 75, 0.7, 0 },
-	{ "block_1", 6.1, 2.45, -7.1, 15, 0.8, 0 }, { "block_4", 6.5, 2.45, -6.3, 160, 1.2, 0 }, { "block_1", 7.2, 2.4, -5.7, 250, 0.66, 0 }, { "block_4", 7.7, 2.5, -5.1, 100, 1.35, 0 },
-	-- Those that stick out of the wall under the second fall and break it halfway.
-	{ "block_2", -6.5, 3.1, -7.5, 60, 1.25, 10 }, { "block_3", -5.0, 3.0, -8.5, 210, 1.15, -4 }, { "block_4", -5.5, 3.7, -7.4, 130, 1.3, 8 }, { "block_1", -6.3, 3.6, -7.0, 20, 0.7, 0 },
+	-- On the ledges, beside the water and never in its way: it has to be seen to go over the lip.
+	{ "block_3", 10.12, 5.2, -6.15, 30, 0.62, 4 }, { "block_4", 7.61, 5.15, -8.8, 120, 1.15, 0 }, { "block_1", 6.02, 2.6, -7.82, 15, 0.95, 5 }, { "block_4", 8.26, 2.55, -4.86, 200, 1.3, 0 }, { "block_1", 8.93, 2.6, -4.85, 250, 0.7, 0 },
+	{ "block_1", -7.25, 3.65, -6.54, 60, 0.95, 6 }, { "block_4", -4.4, 3.6, -8.5, 210, 1.3, 0 },
 	-- On the edge, between one lip and the next.
 	{ "block_3", -11.9, 6.9, -7.9, 20, 0.95, 6 }, { "block_2", -9.2, 7.9, -9.8, 75, 1.15, -8 }, { "block_3", -6, 8.2, -12.1, 150, 0.8, 5 },
 	{ "block_2", -3, 8.15, -14, 10, 1.1, 8 }, { "block_3", 4.7, 8.1, -13.3, 200, 0.85, -6 }, { "block_2", 8, 8.1, -11.1, 95, 1.05, 4 },
@@ -457,8 +455,10 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 		for index, at in way do
 			-- What has landed opens like a fan and carries its foam a few metres.
 			local after = index - (#way - DRIFTS)
-			local wide = if index == 1 then 3 elseif after > 0 then 2 + 0.8 * after else 1.9
+			-- Over the lip of a ledge it draws together, and spreads again as it falls.
 			local own = index - (#way - #fall.Way)
+			local lip = own > 1 and after < 0 and fall.Way[own][2] - fall.Way[own + 1][2] > 0.5
+			local wide = if index == 1 then 3 elseif after > 0 then 2 + 0.8 * after elseif lip then 1.45 else 1.9
 			local thin: number = if own > 0 and fall.Way[own][3] ~= nil then fall.Way[own][3] else fall.Depth
 			table.insert(points, {
 				At = frame:PointToWorldSpace(at),
@@ -547,7 +547,7 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 			emitter.Color = ColorSequence.new(Color3.new(0.056, 0.09, 0.127):Lerp(Color3.new(0.8, 0.86, 0.9), share))
 		end
 	end
-	local function throw(foot: BasePart, wide: number, metres: number): ParticleEmitter
+	local function throw(foot: BasePart, wide: number, metres: number, nearer: number): ParticleEmitter
 		local emitter = Instance.new("ParticleEmitter")
 		emitter.Texture = SPRAY
 		emitter.FlipbookLayout = Enum.ParticleFlipbookLayout.Grid4x4
@@ -558,11 +558,14 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 		emitter.LightInfluence = 1
 		-- As many for each metre, and as large as the fall is high.
 		emitter.Rate = wide * metres
+		-- A sheet is drawn a metre before its rock and its foot nearer still, and both would cut out what hangs before
+		-- them even where they are clear.
+		emitter.ZOffset = nearer
 		emitter.Parent = foot
 		table.insert(thrown, emitter)
 		return emitter
 	end
-	local function splash(name: string, at: Vector3, angle: number, wide: number, size: number)
+	local function splash(name: string, at: Vector3, angle: number, wide: number, size: number, nearer: number)
 		local foot = Instance.new("Part")
 		foot.Name = name
 		foot.Size = Vector3.new(wide, 0.1, 0.5)
@@ -571,7 +574,7 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 		foot.Transparency = 1
 		foot.CanCollide, foot.CanTouch, foot.CanQuery, foot.CastShadow = false, false, false, false
 		foot.Parent = folder
-		local white = throw(foot, wide, 26)
+		local white = throw(foot, wide, 26, nearer)
 		white.Lifetime = NumberRange.new(0.45, 0.9)
 		white.Speed = NumberRange.new(0.6 * size, 2.6 * size)
 		white.SpreadAngle = Vector2.new(35, 35)
@@ -579,7 +582,7 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 		white.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35 * size, 0.15 * size), NumberSequenceKeypoint.new(1, 1.1 * size, 0.4 * size) })
 		white.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(0.5, 0.6), NumberSequenceKeypoint.new(1, 1) })
 		white.DepthFade = 0.25
-		local mist = throw(foot, wide, 4)
+		local mist = throw(foot, wide, 4, nearer)
 		mist.Lifetime = NumberRange.new(2.5, 5)
 		mist.Speed = NumberRange.new(0.3 * size, 0.9 * size)
 		mist.SpreadAngle = Vector2.new(50, 50)
@@ -593,14 +596,14 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 	for number, fall in FALLS do
 		local foot = fall.Way[#fall.Way - DRIFTS]
 		-- Before the sheet, which would hide it.
-		splash(`Splash {number}`, out(fall.At, foot[1] + 0.45, 0.08), fall.At, fall.Half * 2, if fall.Half > 2 then 1.4 elseif fall.Half > 0.6 then 1 else 0.6)
+		splash(`Splash {number}`, out(fall.At, foot[1] + 0.45, 0.08), fall.At, fall.Half * 2, if fall.Half > 2 then 1.4 elseif fall.Half > 0.6 then 1 else 0.6, 2.2)
 		-- And a small one on each ledge it strikes on its way down.
 		for index = 1, #fall.Way - DRIFTS - 1, 2 do
 			local ledge = fall.Way[index]
 			if ledge[2] - fall.Way[index + 1][2] > 0.5 then
 				continue
 			end
-			splash(`Splash {number} on ledge {index}`, out(fall.At, ledge[1] + 0.2, ledge[2] + 0.05), fall.At, fall.Half * 1.8, 0.5)
+			splash(`Splash {number} on ledge {index}`, out(fall.At, ledge[1] + 0.2, ledge[2] + 0.05), fall.At, fall.Half * 1.3, 0.5, 1)
 		end
 	end
 	Lighting:GetPropertyChangedSignal("ClockTime"):Connect(lit)

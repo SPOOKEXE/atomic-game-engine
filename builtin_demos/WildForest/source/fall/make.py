@@ -29,7 +29,7 @@ MANIFEST = DEMO / "libraries/ForestFall/Rocks.luau"
 # each ledge on which it breaks, with the metres that ledge stands out.
 FALLS = [
     {"at": -61, "half": 0.8, "low": 1.5, "ledges": []},
-    {"at": -37, "half": 1.3, "low": 1.2, "ledges": []},
+    {"at": -37, "half": 1.3, "low": 1.2, "ledges": [(3.45, 2.2)]},
     {"at": -21, "half": 0.4, "low": 0.1, "ledges": []},
     {"at": 4, "half": 2.9, "low": 0.0, "ledges": []},
     {"at": 27, "half": 0.45, "low": 0.8, "ledges": []},
