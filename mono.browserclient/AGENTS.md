@@ -23,6 +23,11 @@ the small amount of JavaScript around it, the shader translator, and what packs 
 - Pointers are 32 bits. A key that packs an entity or an enum into a pointer loses its upper half: use
   `GetWideKey`/`SetWideKey` in `scriptluau`.
 - WebGPU drops a whole frame for one refused call. A new shader is proven by the page drawing with 0 faults.
+- What the queue writes comes before all that a command buffer has recorded. The patched driver records an upload to a buffer
+  or texture the command buffer already has. A render target is not among what it looks for: do not upload to one after
+  drawing on it in the same command buffer.
+- Writes to a buffer start and end on 4 bytes. A shader that writes depth needs a depth target.
+- `size_t` has 32 bits: a limit of 4 GB or more is 0 or wrong in it. Use `uint64_t`.
 - `barrier()` in a compute shader needs control flow that WebGPU can see is the same in every lane: no early `return`
   that depends on a buffer before it.
 - A loop that draws nothing still has to give the browser a turn: `Renderer::EndTurn`. Without it no socket is heard.
@@ -30,6 +35,9 @@ the small amount of JavaScript around it, the shader translator, and what packs 
   `render.traced-light=false`. `&arg=--flag&arg=render.traced-light=true` turns it on again.
 - A page has no UDP. `net/src/platform/web/UdpTransport.cpp` sends each datagram as a WebSocket message to the TCP port
   with the same number, which a server opens with `--page-origin`.
+
+- The demos' baked assets are a link in the page to the native build's, listed in `demoassets.txt`. Publish the page with
+  links followed. `assets/src/platform/web/LinkedBundle.cpp` fetches each one the client asks for.
 
 ## Build and check
 

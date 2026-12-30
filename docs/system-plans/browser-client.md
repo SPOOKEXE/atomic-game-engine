@@ -12,7 +12,7 @@ under Unknown.
 | slice | state | differs from the plan |
 |---|---|---|
 | S1 | not started on the desktop | the page came first and answered the same questions. All 292 built-in shaders become WGSL that Chrome accepts `[M]`. No picture was compared with Vulkan's by number |
-| S2 | five demos, keys, mouse and typed chat, headless Chrome, 0 faults on an RTX 4090 and in software | SDL is pinned to a commit of `main` for the page only, with a patch to its WebGPU driver. The desktop keeps 3.4.22 |
+| S2 | the built-in demos, keys, mouse and typed chat, headless Chrome, 0 faults on an RTX 4090 in all but the few named below | SDL is pinned to a commit of `main` for the page only, with a patch to its WebGPU driver. The desktop keeps 3.4.22 |
 | S3 | a page joins a server, walks there, turns its camera and sees a desktop player | over a WebSocket on the TCP port of the same number, opened by `--page-origin`, instead of WebTransport |
 
 **Why a WebSocket first.** It carries each datagram of the session we already have as one message, so nothing about keys,
@@ -20,19 +20,24 @@ channels or admission is new, and the server gains one small listener instead of
 one named under Rivals: a lost packet holds up everything behind it. An HTTPS page also needs a proxy with a certificate in
 front of the server. WebTransport stays the plan for S3.
 
-First numbers `[M]`, on a machine that was busy with other work, so they are no verdict on a budget: Lighting 61 frames a
-second and Playground 44 to 56 at 1280 by 657, held at 60 by the browser. A page is up and settled within 9 s from the
-same machine. The program is 44 MB and its packed files 20 MB, which gzip makes 14.3 and 7.3 MB; `serve.py` sends them
-uncompressed.
+First numbers `[M]`, at 1280 by 657 on an RTX 4090, served from the same machine: Playground, Slide, Particles and Lighting
+hold the 60 frames a second the browser allows, and show their first picture after 2.1 to 3.5 s. The film of Tuft shows after
+about 8 s and ran at 35 while other work used the card. The program is 44 MB and its packed files 20 MB, which gzip makes 14.3
+and 7.3 MB; `serve.py` sends them uncompressed. A demo's baked assets lie beside the page as single files and are fetched as
+the client asks for them. The largest folder of one demo, IceThrone's, holds 193 MB `[M]`.
 
 Missing in the page:
 
 - Traced light. Chrome's driver path needs 32 s to build each of the bounce and reflect programs and 5 s for the shadow one
   `[M]`, and holds up the page while it does, so `render.traced-light` is off there. Reopen in S6.
 - Weather and bodies on the GPU, where a device allows a stage under 13 storage buffers. An RTX 4090 allows 16 `[M]`.
-- Sound opens on the old audio node, which Chrome warns about, and nobody has listened to it.
-- Settings and compiled shaders are forgotten after every visit.
-- Firefox, Safari and a phone were never tried, nor was a page served over HTTPS.
+- Sound opens on the old audio node, which Chrome warns about. The Assets demo's reaches the speakers' node, also when the page
+  had to wait for a click first `[M]`. Nobody has listened to it.
+- Compiled shaders of a game are made again on every visit.
+- A 16 bit image without a sign is never filtered between its pixels, which WebGPU does not allow.
+- A page has 4 GB for everything: PbrTextureUniqueStress runs out of it.
+- Firefox, Safari and a phone were never tried. A page over HTTPS joined a server through a proxy with TLS on the same machine
+  `[M]`, and none on another.
 
 ## Goal
 
