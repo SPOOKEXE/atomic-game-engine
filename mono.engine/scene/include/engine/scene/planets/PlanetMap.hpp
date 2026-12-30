@@ -239,6 +239,7 @@ namespace engine::scene {
 	// Whoever makes ground, or says anything of it, asks this and not `PlanetMapOf`.
 	//
 	// In an authority the state follows from the maps it has. A replica takes what its server
-	// says, and waits for as long as it has not got a map the server does have.
+	// says, and waits for as long as it has not got a map the server does have. In both the ground
+	// of a map waits until workers have laid its rivers, `PlanetGround::Ready`.
 	PlanetLand PlanetLandOf(ecs::Store &store, const TerrainPlanet &planet);
 }

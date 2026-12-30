@@ -6,6 +6,7 @@
 #include "PlanetGrid.hpp"
 
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/planets/PlanetGround.hpp>
 #include <engine/scene/planets/PlanetMap.hpp>
 
 #include <algorithm>
@@ -387,8 +388,11 @@ namespace engine::scene {
 		if (!planet.Map.IsValid()) return {};
 		const bool follows = store.AdoptOnly();
 		if (follows && planet.LandState != PlanetLandState::Known) return {planet.LandState, nullptr};
-		if (auto map = PlanetMapOf(store, planet.Map); map != nullptr)
+		if (auto map = PlanetMapOf(store, planet.Map); map != nullptr) {
+			// Its rivers take a moment to lay, and no tick waits for that.
+			if (!PlanetGround::Ready(planet, map)) return {PlanetLandState::Awaited, nullptr};
 			return {PlanetLandState::Known, std::move(map)};
+		}
 		const auto *maps = store.Resource<PlanetMaps>();
 		const bool never =
 			!follows && maps != nullptr &&

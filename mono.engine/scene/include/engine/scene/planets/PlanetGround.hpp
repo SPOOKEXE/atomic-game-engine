@@ -42,11 +42,20 @@ namespace engine::scene {
 
 	class PlanetGround {
 	  public:
+		// Lays the rivers of a map on the calling thread, a second or more for a large one, unless
+		// `Ready` had them laid before.
+		//
 		// @param planet Sanitized by this call.
 		// @param map    Of the land, or null for a ball of noise.
 		// @threadsafe
 		static std::shared_ptr<const PlanetGround>
 		Make(const TerrainPlanet &planet, std::shared_ptr<const PlanetMap> map);
+
+		// Whether `Make` has what it needs and takes no time. When it does not, this sets workers to
+		// lay the rivers and says no until they are done. Without workers it lays them here.
+		//
+		// @threadsafe
+		static bool Ready(const TerrainPlanet &planet, const std::shared_ptr<const PlanetMap> &map);
 
 		// Metres over the planet's `Radius`, below zero under it.
 		//
@@ -102,7 +111,10 @@ namespace engine::scene {
 
 	  private:
 		double BakedHeightAt(const PlanetPlace &way, double cell) const;
-		static std::shared_ptr<const PlanetRivers> RiversOf(const PlanetGround &ground);
+		// All of `Make` but the rivers.
+		static std::shared_ptr<PlanetGround>
+		WithoutRivers(const TerrainPlanet &planet, std::shared_ptr<const PlanetMap> map);
+		static std::shared_ptr<const PlanetRivers> LayRivers(const PlanetGround &ground);
 
 		// arch-waiver ecs-copy: the numbers this land was made from. It never changes once made, and
 		// jobs read it while the store moves on.

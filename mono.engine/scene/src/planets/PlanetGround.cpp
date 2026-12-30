@@ -10,13 +10,17 @@
 #include "PlanetCraters.hpp"
 #include "PlanetNoise.hpp"
 
+#include <engine/core/Profiling.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/scene/planets/PlanetGround.hpp>
 #include <engine/scene/planets/PlanetMap.hpp>
 #include <engine/scene/planets/PlanetRivers.hpp>
 #include <engine/scene/terrain/TerrainVolume.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -77,44 +81,89 @@ namespace engine::scene {
 		}
 	}
 
-	// Everybody in a process that makes the same land shares its rivers, for they take a moment to lay.
-	std::shared_ptr<const PlanetRivers> PlanetGround::RiversOf(const PlanetGround &ground) {
-		struct Kept {
+	namespace {
+		// The rivers of one map on a ball of one size.
+		struct KeptRivers {
 			uint64_t Map = 0;
 			float Radius = 0.0f;
 			uint32_t Seed = 0;
-			std::weak_ptr<const PlanetRivers> Rivers;
+			// Whose they are. They are kept for as long as somebody has it.
+			std::weak_ptr<const PlanetMap> Of;
+			// Null for a map that has none, once `Laid`.
+			std::shared_ptr<const PlanetRivers> Rivers;
+			std::atomic<bool> Laid{false};
+			// Last, so that its task ends before what it writes to.
+			parallel::TaskScope Laying{
+				"planet rivers", parallel::TaskLane::Background, core::ProfileCategory::Terrain
+			};
 		};
-		static std::mutex guard;
-		static std::vector<Kept> kept;
-		const uint64_t map = ground.Baked->Signature();
-		const auto find = [&]() -> std::shared_ptr<const PlanetRivers> {
-			for (const Kept &row : kept)
-				if (row.Map == map && row.Radius == ground.Of.Radius && row.Seed == ground.Of.Seed)
-					if (auto rivers = row.Rivers.lock(); rivers != nullptr) return rivers;
-			return nullptr;
+
+		// Everybody in a process that makes the same land shares its rivers.
+		struct RiverShelf {
+			std::mutex Guard;
+			std::vector<std::unique_ptr<KeptRivers>> Rows;
+
+			// Of a planet, or null. Call it and use the row under `Guard`.
+			KeptRivers *Find(const TerrainPlanet &planet, const std::shared_ptr<const PlanetMap> &map) {
+				for (const std::unique_ptr<KeptRivers> &row : Rows)
+					if (row->Map == map->Signature() && row->Radius == planet.Radius &&
+						row->Seed == planet.Seed) {
+						if (row->Of.expired()) row->Of = map;
+						return row.get();
+					}
+				return nullptr;
+			}
+			KeptRivers &Add(const TerrainPlanet &planet, const std::shared_ptr<const PlanetMap> &map) {
+				// Somebody who drags the radius of a planet leaves a net behind at every step.
+				constexpr size_t UNUSED = 2;
+				size_t unused = 0;
+				for (size_t at = Rows.size(); at-- > 0;) {
+					const KeptRivers &row = *Rows[at];
+					if (!row.Laid.load(std::memory_order_acquire) || row.Laying.Outstanding() > 0) continue;
+					if (row.Of.expired() || (row.Rivers.use_count() <= 1 && ++unused > UNUSED))
+						Rows.erase(Rows.begin() + ptrdiff_t(at));
+				}
+				KeptRivers &row = *Rows.emplace_back(std::make_unique<KeptRivers>());
+				row.Map = map->Signature(), row.Radius = planet.Radius, row.Seed = planet.Seed;
+				row.Of = map;
+				return row;
+			}
 		};
-		{
-			const std::scoped_lock lock(guard);
-			if (auto rivers = find(); rivers != nullptr) return rivers;
+		RiverShelf &Shelf() {
+			// Never taken down, for a worker may still be at it when the process ends.
+			static RiverShelf *const SHELF = new RiverShelf;
+			return *SHELF;
 		}
-		// Not under the lock, for this waits for workers, and one of those may want ground as well.
-		auto rivers = PlanetRivers::Make(
+	}
+
+	std::shared_ptr<const PlanetRivers> PlanetGround::LayRivers(const PlanetGround &ground) {
+		return PlanetRivers::Make(
 			*ground.Baked,
 			double(ground.Of.Radius),
 			detail::PlacesSeed(ground.Of.Seed),
 			[&](const PlanetPlace &way) { return ground.BakedHeightAt(way, 60.0); }
 		);
-		if (rivers == nullptr) return nullptr;
-		const std::scoped_lock lock(guard);
-		if (auto other = find(); other != nullptr) return other;
-		std::erase_if(kept, [](const Kept &row) { return row.Rivers.expired(); });
-		kept.push_back({map, ground.Of.Radius, ground.Of.Seed, rivers});
-		return rivers;
 	}
 
-	std::shared_ptr<const PlanetGround>
-	PlanetGround::Make(const TerrainPlanet &planet, std::shared_ptr<const PlanetMap> map) {
+	bool PlanetGround::Ready(const TerrainPlanet &planet, const std::shared_ptr<const PlanetMap> &map) {
+		if (map == nullptr) return true;
+		const TerrainPlanet of = SanitizedPlanet(planet);
+		RiverShelf &shelf = Shelf();
+		const std::scoped_lock lock(shelf.Guard);
+		KeptRivers *row = shelf.Find(of, map);
+		if (row == nullptr) {
+			row = &shelf.Add(of, map);
+			row->Laying.Start("lay rivers", [row, ground = WithoutRivers(of, map)] {
+				row->Rivers = LayRivers(*ground);
+				row->Laid.store(true, std::memory_order_release);
+			});
+		}
+		if (row->Laying.Outstanding() > 0) row->Laying.Poll();
+		return row->Laid.load(std::memory_order_acquire);
+	}
+
+	std::shared_ptr<PlanetGround>
+	PlanetGround::WithoutRivers(const TerrainPlanet &planet, std::shared_ptr<const PlanetMap> map) {
 		auto ground = std::make_shared<PlanetGround>();
 		ground->Of = SanitizedPlanet(planet);
 		ground->Key = PlanetSignature(ground->Of);
@@ -128,7 +177,32 @@ namespace engine::scene {
 			ground->Bottom = std::max(double(about.Lowest) - OFF * ground->Cell, -most);
 			ground->Key = std::max<uint64_t>(detail::Mix(ground->Key + map->Signature() + LAID), 1);
 			ground->Baked = std::move(map);
-			ground->Rivers = RiversOf(*ground);
+		}
+		return ground;
+	}
+
+	std::shared_ptr<const PlanetGround>
+	PlanetGround::Make(const TerrainPlanet &planet, std::shared_ptr<const PlanetMap> map) {
+		auto ground = WithoutRivers(planet, std::move(map));
+		if (ground->Baked == nullptr) return ground;
+		RiverShelf &shelf = Shelf();
+		{
+			const std::scoped_lock lock(shelf.Guard);
+			if (const KeptRivers *row = shelf.Find(ground->Of, ground->Baked);
+				row != nullptr && row->Laid.load(std::memory_order_acquire)) {
+				ground->Rivers = row->Rivers;
+				return ground;
+			}
+		}
+		// Not under the lock, for this waits for workers, and one of those may want ground as well.
+		ground->Rivers = LayRivers(*ground);
+		const std::scoped_lock lock(shelf.Guard);
+		if (const KeptRivers *row = shelf.Find(ground->Of, ground->Baked); row == nullptr) {
+			KeptRivers &kept = shelf.Add(ground->Of, ground->Baked);
+			kept.Rivers = ground->Rivers;
+			kept.Laid.store(true, std::memory_order_release);
+		} else if (row->Laid.load(std::memory_order_acquire)) {
+			ground->Rivers = row->Rivers;
 		}
 		return ground;
 	}

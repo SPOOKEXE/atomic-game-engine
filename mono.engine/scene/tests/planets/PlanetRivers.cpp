@@ -1,6 +1,9 @@
 // The rivers of a round body: every one runs down to a sea or a lake, none crosses another, the
 // ground has their beds, and neither it nor their water has a step anywhere.
 
+#include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/scene/planets/PlanetBake.hpp>
 #include <engine/scene/planets/PlanetGround.hpp>
 #include <engine/scene/planets/PlanetMap.hpp>
@@ -12,6 +15,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <iterator>
@@ -292,6 +297,41 @@ TEST_CASE(
 	std::thread([&] { there = levels(); }).join();
 	CHECK(here.size() > 1'000);
 	CHECK(std::ranges::equal(here, there));
+}
+
+TEST_CASE("a planet waits for its rivers while workers lay them, and nobody else does", "[planetrivers]") {
+	// Of a size nobody has asked for yet.
+	TerrainPlanet planet;
+	planet.Seed = 7, planet.Radius = 401'000.0f, planet.Map = core::Name("planets/rivers.planet");
+	ecs::Store store{"planet-rivers"};
+	SetPlanetMap(store, planet.Map, Small().Map);
+	parallel::Jobs::Start(2);
+	{
+		// Both workers have something else to do till then.
+		std::atomic<bool> go{false};
+		parallel::TaskScope busy{"busy"};
+		for (int task = 0; task < 2; ++task)
+			busy.Start("busy", [&go] { go.wait(false); });
+		for (int tick = 0; tick < 3; ++tick) {
+			const PlanetLand land = PlanetLandOf(store, planet);
+			CHECK(land.State == PlanetLandState::Awaited);
+			CHECK(land.Map == nullptr);
+		}
+		go = true;
+		go.notify_all();
+	}
+	for (int wait = 0; wait < 6'000 && PlanetLandOf(store, planet).State != PlanetLandState::Known; ++wait)
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	const PlanetLand land = PlanetLandOf(store, planet);
+	parallel::Jobs::Stop();
+	REQUIRE(land.State == PlanetLandState::Known);
+	const auto ground = PlanetGround::Make(planet, land.Map), again = PlanetGround::Make(planet, land.Map);
+	REQUIRE(ground->AllRivers() != nullptr);
+	CHECK(ground->AllRivers() == again->AllRivers());
+
+	// Without workers there is nobody to wait for.
+	planet.Radius = 402'000.0f;
+	CHECK(PlanetLandOf(store, planet).State == PlanetLandState::Known);
 }
 
 TEST_CASE("the rivers of the planet that comes with the engine are sound", "[planetrivers]") {
