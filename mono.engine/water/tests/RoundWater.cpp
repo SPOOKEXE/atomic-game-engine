@@ -4,6 +4,7 @@
 #include "WaterWorld.hpp"
 
 #include <engine/ecs/Classes.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/planets/PlanetBake.hpp>
 #include <engine/scene/planets/PlanetGround.hpp>
@@ -468,4 +469,46 @@ TEST_CASE("Rivers of a map run in their beds and carry a boat to the next one", 
 	REQUIRE(under);
 	const double high = scene::LocalPlanetsOf(near.Store).AltitudeAt({went.X, went.Y, went.Z});
 	CHECK(std::abs(high - double(under->Height)) < 0.4);
+}
+
+TEST_CASE("A planet whose rivers are laid at any moment never costs another its land", "[water][planets]") {
+	scene::TerrainPlanet recipe;
+	recipe.Seed = 7, recipe.Radius = 300'000.0f, recipe.Age = 60.0f, recipe.Plates = 12;
+	scene::PlanetBakeOptions options;
+	options.Side = 64, options.Samples = 2'000;
+	const std::shared_ptr<const scene::PlanetMap> map = scene::BakePlanet(recipe, options);
+	parallel::Jobs::Start(2);
+	size_t landless = 0, waited = 0, whole = 0;
+	for (int round = 0; round < 40; ++round) {
+		SeaWorld world({0.0f, 0.0f, 0.0f}, LakeMap());
+		// Beside it others of sizes nobody has asked for yet, so workers lay their rivers meanwhile.
+		constexpr size_t OTHERS = 3;
+		for (size_t other = 0; other < OTHERS; ++other) {
+			scene::TerrainPlanet row = recipe;
+			row.Radius = 300'000.0f + float(round * 10 + int(other));
+			row.Position = {2'000'000.0f * float(other + 1), 0.0f, 0.0f};
+			row.Map = core::Name("test.other.planet");
+			const ecs::Entity planet =
+				world.Store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")));
+			world.Store.Set(planet, row);
+			world.Store.SetParent(planet, scene::TerrainInstanceOf(world.Store));
+		}
+		scene::SetPlanetMap(world.Store, core::Name("test.other.planet"), map);
+		for (int tick = 0; tick < 200'000; ++tick) {
+			const std::shared_ptr<const RoundWater> water = CompileRoundWater(world.Store, 0.0);
+			REQUIRE(water != nullptr);
+			for (const RoundWater::Ball &ball : water->Balls)
+				landless += ball.Land == nullptr || ball.Land->Map() == nullptr ? 1 : 0;
+			if (water->Balls.size() == OTHERS + 1) {
+				++whole;
+				break;
+			}
+			++waited;
+		}
+	}
+	parallel::Jobs::Stop();
+	INFO(waited << " looks while rivers were on their way");
+	CHECK(waited > 40);
+	CHECK(whole == 40);
+	CHECK(landless == 0);
 }

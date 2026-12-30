@@ -4,7 +4,7 @@
 #include <engine/scene/planets/PlanetGround.hpp>
 #include <engine/scene/planets/PlanetMap.hpp>
 #include <engine/scene/planets/PlanetRivers.hpp>
-#include <engine/scene/planets/PlanetWait.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/terrain/RoundGround.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/water/RoundWater.hpp>
@@ -14,6 +14,7 @@
 #include <limits>
 #include <numbers>
 #include <span>
+#include <vector>
 
 namespace engine::water {
 	namespace {
@@ -255,10 +256,23 @@ namespace engine::water {
 		const scene::PlanetSet planets = scene::LocalPlanetsOf(store);
 		if (!planets.Any()) return nullptr;
 		auto made = std::make_shared<RoundWater>();
+		// The ground and who it still waits for are taken together: a worker may lay the last river of a
+		// planet at any moment, so a second look could find another number of them.
 		std::shared_ptr<const scene::RoundGround> ground;
-		if (scene::HasSmoothTerrain(store))
-			ground = scene::TerrainSnapshotOf(store, scene::TerrainWait::Never).Round;
-		const size_t awaited = scene::AwaitedPlanetsOf(store).Count;
+		std::vector<uint64_t> awaited;
+		if (scene::HasSmoothTerrain(store)) {
+			const scene::TerrainSnapshot snapshot =
+				scene::TerrainSnapshotOf(store, scene::TerrainWait::Never);
+			ground = snapshot.Round;
+			if (snapshot.Awaited != nullptr)
+				for (const scene::PlanetSet::Body &body : snapshot.Awaited->All())
+					awaited.push_back(scene::PlanetSignature(body.Planet));
+		}
+		// No ground that could tell.
+		if (ground == nullptr && awaited.empty())
+			for (const scene::PlanetSet::Body &body : planets.All())
+				if (scene::PlanetLandOf(store, body.Planet).State == scene::PlanetLandState::Awaited)
+					awaited.push_back(scene::PlanetSignature(body.Planet));
 
 		// Who speaks for which planet: the first of each shape, by its number.
 		struct Speaker {
@@ -326,7 +340,7 @@ namespace engine::water {
 		for (size_t index = 0, waiting = 0; index < planets.Count; ++index) {
 			const scene::PlanetSet::Body &body = planets.Bodies[index];
 			// Nobody knows its shores yet, so it has no water either.
-			if (scene::PlanetLandOf(store, body.Planet).State == scene::PlanetLandState::Awaited) {
+			if (std::ranges::find(awaited, scene::PlanetSignature(body.Planet)) != awaited.end()) {
 				waiting++;
 				continue;
 			}
@@ -335,7 +349,7 @@ namespace engine::water {
 			ball.Radius = double(body.Planet.Radius);
 			ball.HasSea = body.Planet.HasSea;
 			// While other numbers are on their way to the ground, its bodies may be fewer.
-			if (ground != nullptr && ground->Bodies().size() + awaited == planets.Count)
+			if (ground != nullptr && ground->Bodies().size() + awaited.size() == planets.Count)
 				ball.Land = ground->Bodies()[index - waiting].Land;
 			const auto row =
 				std::ranges::find(rows, body.Planet, [](const auto &each) { return each.second; });
