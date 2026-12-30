@@ -23,6 +23,8 @@ namespace engine::scene {
 		constexpr double GROUPS = 0.14;
 		// Metres that the pattern of groups is moved by, or they would follow the copses.
 		constexpr double ASIDE = 4096.0;
+		// The same of thickets, and how far theirs go.
+		constexpr double THICKET_ASIDE = 9216.0, THICKET = 0.06;
 		constexpr double REPEAT = 65'536.0;
 		// What is read this much smaller repeats as much later.
 		constexpr double WIDER = 8.0;
@@ -120,5 +122,13 @@ namespace engine::scene {
 		const double noise = NoiseAt(place, 128.0) * 0.65 + NoiseAt(place, 64.0) * 0.35;
 		const double thick = 0.1 + 1.8 * Smooth(0.5 - GROUPS, 0.5 + GROUPS, noise);
 		return float(1.0 + (thick - 1.0) * room);
+	}
+
+	float ThicketAt(const PlanetPlace &foot, const WoodShift &shift) {
+		PlanetPlace place{};
+		for (size_t axis = 0; axis < 3; ++axis)
+			place[axis] = foot[axis] + double(shift[axis]) + THICKET_ASIDE;
+		const double noise = NoiseAt(place, 64.0) * 0.6 + NoiseAt(place, 16.0) * 0.4;
+		return float(Smooth(0.5 - THICKET, 0.5 + THICKET, noise));
 	}
 }

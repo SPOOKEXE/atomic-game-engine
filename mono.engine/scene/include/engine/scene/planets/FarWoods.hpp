@@ -41,6 +41,14 @@ namespace engine::scene {
 	// @threadsafe
 	float GroupedAt(float cover, const PlanetPlace &foot, const WoodShift &shift);
 
+	// The share of a full stand that shrubs of open land come to at a very place: all of them in a thicket
+	// some 50 m wide and none between two. Over a wide land it is `THICKETS`.
+	//
+	// @param foot As `WoodedAt` has it.
+	// @threadsafe
+	float ThicketAt(const PlanetPlace &foot, const WoodShift &shift);
+	inline constexpr float THICKETS = 0.5f;
+
 	// The wood of each climate.
 	struct FarWoods {
 		// Texels along the degrees, the moisture and the metres over the sea.

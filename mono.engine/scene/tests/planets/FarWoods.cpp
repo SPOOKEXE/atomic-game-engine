@@ -11,6 +11,7 @@
 
 using engine::scene::GroupedAt;
 using engine::scene::PlanetPlace;
+using engine::scene::ThicketAt;
 using engine::scene::WoodedAt;
 using engine::scene::WoodShift;
 
@@ -108,6 +109,31 @@ TEST_CASE("trees with room around them stand in groups, as many in all as were a
 	CHECK(thick / PLACES > 0.15);
 }
 
+TEST_CASE("shrubs stand in thickets with bare land between them") {
+	const WoodShift shift = engine::scene::WoodShiftOf(9);
+	uint64_t draw = 77;
+	double sum = 0.0, bare = 0.0, full = 0.0, changes = 0.0;
+	constexpr int PLACES = 200'000;
+	for (int place = 0; place < PLACES; ++place) {
+		PlanetPlace foot = Foot(draw);
+		const double here = ThicketAt(foot, shift);
+		foot[0] += 1.0;
+		sum += here;
+		bare += here < 0.05 ? 1.0 : 0.0;
+		full += here > 0.95 ? 1.0 : 0.0;
+		changes += (here < 0.5) != (ThicketAt(foot, shift) < 0.5) ? 1.0 : 0.0;
+	}
+	INFO(
+		"on average " << sum / PLACES << ", bare " << bare / PLACES << ", full " << full / PLACES
+					  << ", a rim each " << PLACES / changes << " m"
+	);
+	CHECK(std::abs(sum / PLACES - double(engine::scene::THICKETS)) < 0.02);
+	CHECK(bare / PLACES > 0.2);
+	CHECK(full / PLACES > 0.2);
+	CHECK(PLACES / changes > 10.0);
+	CHECK(PLACES / changes < 60.0);
+}
+
 // Trees are planted by it on every machine, so its bits are kept.
 TEST_CASE("woods stand at the same places on every machine") {
 	uint64_t draw = 1, hash = 1;
@@ -118,6 +144,7 @@ TEST_CASE("woods stand at the same places on every machine") {
 			hash ^ std::bit_cast<uint32_t>(WoodedAt(float(Part(draw)), foot, shift))
 		);
 		hash = engine::core::math::noise::Mix(hash ^ std::bit_cast<uint32_t>(GroupedAt(0.2f, foot, shift)));
+		hash = engine::core::math::noise::Mix(hash ^ std::bit_cast<uint32_t>(ThicketAt(foot, shift)));
 	}
-	CHECK(hash == 0x72318d5f4b30e68eull);
+	CHECK(hash == 0xcaa671c0c10ec85dull);
 }
