@@ -45,9 +45,9 @@ function Cells.Key(row: number, column: number): number
 	return row * 16777216 + column
 end
 
--- The middle of a cell, in degrees.
-function Cells.Middle(radius: number, row: number, column: number): (number, number)
-	return math.deg((row + 0.5) * band(radius) - math.pi / 2), (column + 0.5) / round(radius, row) * 360 - 180
+-- A place in a cell, in degrees: `north` and `east` go from 0 to 1 across it.
+function Cells.Place(radius: number, row: number, column: number, north: number, east: number): (number, number)
+	return math.deg((row + north) * band(radius) - math.pi / 2), (column + east) / round(radius, row) * 360 - 180
 end
 
 -- The groups of a cell. `shares` is how much of each biome is there, and of `Kinds.Water` 1 where there is water. At
@@ -57,7 +57,6 @@ function Cells.Homes(
 	shares: { [string]: number }, species: { [string]: { Kinds.Species } }, hashes: { [Kinds.Species]: number }
 ): { Home }
 	local homes: { Home } = {}
-	local many = round(radius, row)
 	local cell = bit32.bxor(row * 40503 % 4294967296, column * 65537 % 4294967296, seed * 2654435 % 4294967296)
 	local area = (Cells.Wide / 1000) ^ 2
 	for biome, share in shares do
@@ -67,11 +66,12 @@ function Cells.Homes(
 			local groups = math.min(math.floor(one.PerKm2 * area * share + Chance(cell, own, 1)), 40)
 			for index = 1, groups do
 				local mine = bit32.bxor(math.floor(Chance(cell, own, index * 7 + 2) * 4294967296), own)
+				local latitude, longitude = Cells.Place(radius, row, column, Chance(mine, 1, 11), Chance(mine, 2, 12))
 				table.insert(homes, {
 					Species = one,
 					Seed = mine,
-					Latitude = math.deg((row + Chance(mine, 1, 11)) * band(radius) - math.pi / 2),
-					Longitude = (column + Chance(mine, 2, 12)) / many * 360 - 180,
+					Latitude = latitude,
+					Longitude = longitude,
 					Count = math.floor(one.Count[1] + Chance(mine, 3, 13) * (one.Count[2] - one.Count[1] + 1)),
 				})
 			end
