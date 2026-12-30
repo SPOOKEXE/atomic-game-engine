@@ -42,6 +42,10 @@
 #include <span>
 #include <vector>
 
+namespace engine::scene {
+	class RowFacts;
+}
+
 namespace engine::graph {
 	class RowBounds;
 
@@ -339,6 +343,7 @@ namespace engine::graph {
 	// @param kept        The view's boxes of its last frame, for a cull of the whole
 	//                    draw list. Null works every box out again, to the same answer.
 	// @param revision    What promises `kept` the same rows. See `RowBounds::CullAndBound`.
+	// @param facts       What is known of the rows, or null to ask each of them.
 	// @return What was handled and produced.
 	EntityNodeRun RunEntityNode(
 		const RenderGraph &graph,
@@ -349,6 +354,7 @@ namespace engine::graph {
 		EntityFlow &entities,
 		Viewpoints &viewpoints,
 		RowBounds *kept = nullptr,
-		uint64_t revision = 0
+		uint64_t revision = 0,
+		const scene::RowFacts *facts = nullptr
 	);
 }

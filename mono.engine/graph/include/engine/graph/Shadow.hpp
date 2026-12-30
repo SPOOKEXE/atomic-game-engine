@@ -110,6 +110,21 @@ namespace engine::graph {
 			return std::min({half.X, half.Y, half.Z}) * Shortest >= Least || Spans(frame, half);
 		}
 
+		// Whether anything inside a box may cast into the map, of whatever size it is. A box
+		// that holds one this is true of has it true as well.
+		bool Reaches(const core::AABB &box) const {
+			const core::Vector3 middle = (box.Minimum + box.Maximum) * 0.5f;
+			const core::Vector3 half = (box.Maximum - box.Minimum) * 0.5f;
+			const auto in = [&](const Axis &axis) {
+				const float at = axis.Way.Dot(middle) + axis.Offset;
+				const float wide = std::abs(axis.Way.X) * half.X + std::abs(axis.Way.Y) * half.Y +
+								   std::abs(axis.Way.Z) * half.Z;
+				// A little more, for the rounding of what is far from the middle of the world.
+				return !(std::abs(at) > 1.001f + wide);
+			};
+			return in(Across) && in(Up);
+		}
+
 	  private:
 		struct Axis {
 			core::Vector3 Way;

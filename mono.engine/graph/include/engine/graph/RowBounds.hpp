@@ -19,6 +19,7 @@
 #include <engine/graph/Frustum.hpp>
 #include <engine/scene/DrawInstance.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -52,6 +53,30 @@ namespace engine::graph {
 			const SmallestSeen &smallest = {}
 		);
 
+		// The rows of the last call that may touch some place, in their order. A row whose
+		// bones or whose own shader may draw it outside its box is always one of them.
+		//
+		// @param touches `bool(const core::AABB &)`, asked for a box around many rows and
+		//                then for each of theirs. It must say yes to a box that holds one it
+		//                says yes to.
+		// @param rows    Filled in with indices into the list of that call. Cleared first.
+		template <class Touches> void Gather(Touches touches, std::vector<uint32_t> &rows) const {
+			rows.clear();
+			for (size_t block = 0; block < Blocks.size() && !Boxed.empty(); block++) {
+				const Block &shared = Blocks[block];
+				if (!shared.Strays && !shared.Odd && !touches(shared.Bounds)) continue;
+				const size_t end = std::min((block + 1) * BLOCK_ROWS, Boxed.size());
+				for (size_t index = block * BLOCK_ROWS; index < end; index++)
+					if ((Traits[index] & STRAYS) != 0 || shared.Odd || touches(Boxed[index]))
+						rows.push_back(static_cast<uint32_t>(index));
+			}
+		}
+
+		// How often `CullAndBound` was called, so that a caller can tell whose rows these are.
+		uint64_t Calls() const {
+			return CallCount;
+		}
+
 		// The box of each row of the last call, or nothing when they were not kept.
 		std::span<const core::AABB> Boxes() const {
 			return Boxed;
@@ -63,6 +88,11 @@ namespace engine::graph {
 		}
 
 	  private:
+		static constexpr size_t BLOCK_ROWS = 64;
+		// What is kept of a row beside its box.
+		static constexpr uint8_t SKINNED = 1, SHOWS_SMALL = 2, STRAYS = 4;
+		static uint8_t TraitsOf(const scene::DrawInstance &row);
+
 		// What a box is made from, laid out as the head of `DrawInstance`.
 		struct Placement {
 			core::CFrame Frame;
@@ -75,6 +105,8 @@ namespace engine::graph {
 			float Widest = 0.0f;
 			// Bones may take a row out of its box, so each row is asked.
 			bool Skinned = false;
+			// Bones or a shader may take one out of it.
+			bool Strays = false;
 			// Holds a box that is not finite, or has its corners crossed. The tests over a
 			// whole block say nothing about such a row.
 			bool Odd = false;
@@ -101,7 +133,7 @@ namespace engine::graph {
 
 		std::vector<Placement> Placements;
 		std::vector<core::AABB> Boxed;
-		// `SKINNED` and `SHOWS_SMALL` of each row.
+		// `SKINNED`, `SHOWS_SMALL` and `STRAYS` of each row.
 		std::vector<uint8_t> Traits;
 		std::vector<Block> Blocks;
 		std::vector<Chunk> Chunks;
@@ -112,6 +144,7 @@ namespace engine::graph {
 		Frustum Seen;
 		SmallestSeen SeenSmallest;
 		size_t MadeCount = 0;
+		uint64_t CallCount = 0;
 		bool HaveSeen = false;
 	};
 }

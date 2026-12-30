@@ -9,6 +9,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -311,4 +312,77 @@ TEST_CASE("what looks smaller than asked is left out, and nothing that is larger
 	CHECK_FALSE(engine::graph::SmallestSeen::Of(plain, HEIGHT, 0.0f).LeavesOut(crumb));
 	CHECK_FALSE(engine::graph::SmallestSeen::Of(plain, 0.0f, PIXELS).LeavesOut(crumb));
 	CHECK_FALSE(engine::graph::SmallestSeen::Of(glm::mat4(0.0f), HEIGHT, PIXELS).LeavesOut(crumb));
+}
+
+TEST_CASE("kept boxes find the rows about a lamp and in a map of the sun", "[graph][row-bounds]") {
+	const RunningJobs jobs;
+	World world(33);
+	std::vector<DrawInstance> rows = world.Rows(9'000);
+	rows[4'321].Shader = engine::core::Name("shaders/stray.agraph");
+	RowBounds kept;
+	const uint64_t none = kept.Calls();
+	std::vector<uint32_t> found{7};
+	kept.Gather([](const AABB &) { return true; }, found);
+	CHECK(found.empty());
+	size_t nearLamps = 0;
+	for (int step = 0; step < 30; ++step) {
+		for (int moved = 0; moved < 5; ++moved)
+			rows[world.Below(rows.size())].Frame = world.Place(200.0f);
+		std::vector<uint32_t> visible;
+		AABB bounds;
+		kept.CullAndBound(rows, world.View(), visible, bounds);
+		const auto strays = [&](uint32_t row) {
+			return rows[row].SkinCount != 0 || rows[row].Shader.IsValid();
+		};
+
+		const Vector3 lamp = world.Place(200.0f).Position;
+		const float reach = world.Between(5.0f, 60.0f);
+		const auto touches = [&](const AABB &box) {
+			const Vector3 nearest{
+				std::clamp(lamp.X, box.Minimum.X, box.Maximum.X),
+				std::clamp(lamp.Y, box.Minimum.Y, box.Maximum.Y),
+				std::clamp(lamp.Z, box.Minimum.Z, box.Maximum.Z),
+			};
+			return (nearest - lamp).MagnitudeSquared() <= reach * reach;
+		};
+		std::vector<uint32_t> expected;
+		for (uint32_t row = 0; row < rows.size(); ++row)
+			if (strays(row) || touches(engine::graph::BoundsOf(rows[row]))) expected.push_back(row);
+		kept.Gather(touches, found);
+		REQUIRE(found == expected);
+		nearLamps += found.size();
+
+		// Whatever casts into the map is among what its boxes reach.
+		engine::scene::Camera sun;
+		sun.Projection = engine::scene::CameraProjection::Orthographic;
+		sun.OrthographicSize = world.Between(20.0f, 150.0f);
+		const auto light = engine::scene::ResolveCamera(world.Place(100.0f), sun, 1.0f).ViewProjection;
+		const engine::graph::ShadowCasterTest map(light, 2'048, 0.0f);
+		kept.Gather([&](const AABB &box) { return map.Reaches(box); }, found);
+		size_t casting = 0;
+		for (uint32_t row = 0; row < rows.size(); ++row) {
+			// By the corners themselves, so that the box around them is not asked twice.
+			bool inside = false;
+			const Vector3 half = rows[row].HalfExtent;
+			for (int corner = 0; corner < 9; ++corner) {
+				const Vector3 at = rows[row].Frame.PointToWorldSpace(
+					corner == 8 ? Vector3{}
+								: Vector3{
+									  (corner & 1) != 0 ? half.X : -half.X,
+									  (corner & 2) != 0 ? half.Y : -half.Y,
+									  (corner & 4) != 0 ? half.Z : -half.Z,
+								  }
+				);
+				const glm::vec4 clip = light * glm::vec4(at.X, at.Y, at.Z, 1.0f);
+				inside = inside || (std::abs(clip.x) <= clip.w && std::abs(clip.y) <= clip.w);
+			}
+			if (!inside) continue;
+			casting++;
+			REQUIRE(std::ranges::binary_search(found, row));
+		}
+		CHECK(casting <= found.size());
+		CHECK(found.size() < rows.size());
+	}
+	CHECK(nearLamps > 30);
+	CHECK(kept.Calls() == none + 30);
 }

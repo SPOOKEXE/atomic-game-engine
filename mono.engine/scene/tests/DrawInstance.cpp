@@ -4,6 +4,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/MakeDrawInstance.hpp>
+#include <engine/scene/RowFacts.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -366,6 +367,86 @@ TEST_CASE("GroupByLook gathers each look and keeps its own order", "[scene][draw
 	REQUIRE(engine::scene::GroupByLook(instances, order, storage));
 	for (uint32_t at = 0; at < COUNT; at++)
 		REQUIRE(order[at] == (at % (COUNT / 2)) * 2 + at / (COUNT / 2));
+}
+
+TEST_CASE("kept row facts answer as the rows do", "[scene][drawinstance]") {
+	using engine::scene::RowFacts;
+	constexpr uint32_t COUNT = 5000;
+	std::vector<DrawInstance> instances(COUNT);
+	const engine::core::Name meshes[] = {
+		engine::core::Name("a"), engine::core::Name("b"), engine::core::Name("c")
+	};
+	for (uint32_t index = 0; index < COUNT; index++) {
+		DrawInstance &row = instances[index];
+		row.Frame.Position =
+			engine::core::Vector3{float(index * 7919 % 1000), 0.0f, float(index * 104729 % 1000)};
+		row.Mesh = meshes[index % 3];
+		row.SpecularFactor = index % 5 == 0 ? 0.5f : 1.0f;
+		row.Transparency = index % 11 == 0 ? 0.5f : 0.0f;
+		row.TransmissionFactor = index % 97 == 0 ? 0.5f : 0.0f;
+		row.Surface = index % 401 == 0 ? int16_t(index % 3) : int16_t{-1};
+		row.LodImpostorDistance = index % 13 == 0 ? 50.0f : 0.0f;
+	}
+	RowFacts kept;
+	// Not before a promise is given twice, and never without one.
+	CHECK(kept.Read(instances, 0) == nullptr);
+	CHECK(kept.Read(instances, 0) == nullptr);
+	CHECK(kept.Read(instances, 7) == nullptr);
+	const RowFacts *facts = kept.Read(instances, 7);
+	REQUIRE(facts != nullptr);
+	REQUIRE(kept.Read(instances, 7) == facts);
+	for (uint32_t index = 0; index < COUNT; index++) {
+		REQUIRE(facts->Has(index, RowFacts::TRANSPARENT) == engine::scene::IsTransparent(instances[index]));
+		REQUIRE(facts->Has(index, RowFacts::SURFACE) == (instances[index].Surface >= 0));
+		REQUIRE(facts->Has(index, RowFacts::IMPOSTOR) == engine::scene::MayEndInImpostor(instances[index]));
+	}
+	CHECK_FALSE(facts->Has(COUNT, RowFacts::SURFACE));
+
+	std::vector<uint32_t> from;
+	for (uint32_t index = 0; index < COUNT; index += 1 + index % 2 * 2)
+		from.push_back(index);
+	const engine::core::Vector3 eye{500.0f, 3.0f, 500.0f};
+	std::vector<uint32_t> asked, known;
+	const size_t opaque = engine::scene::OrderSubset(instances, from, eye, asked);
+	REQUIRE(engine::scene::OrderSubset(instances, from, eye, known, facts) == opaque);
+	REQUIRE(known == asked);
+	REQUIRE(
+		engine::scene::OrderAlong(instances, from, eye, known, facts) ==
+		engine::scene::OrderAlong(instances, from, eye, asked)
+	);
+	REQUIRE(known == asked);
+
+	const std::span<uint32_t> askedHead(asked.data(), opaque), knownHead(known.data(), opaque);
+	const size_t surfaces = engine::scene::PartitionSurfaces(instances, askedHead);
+	CHECK(surfaces > 0);
+	REQUIRE(engine::scene::PartitionSurfaces(instances, knownHead, facts) == surfaces);
+	REQUIRE(known == asked);
+	engine::scene::LookGrouping storage;
+	for (const size_t count : {opaque, asked.size(), size_t{100}, size_t{400}}) {
+		std::vector<uint32_t> left(asked.begin(), asked.begin() + std::ptrdiff_t(count)), right = left;
+		const bool grouped = engine::scene::GroupByLook(instances, left, storage);
+		CHECK(grouped == (count >= 400));
+		REQUIRE(engine::scene::GroupByLook(instances, right, storage, facts) == grouped);
+		REQUIRE(left == right);
+		REQUIRE(
+			engine::scene::GroupByLook(instances, right, storage, facts) ==
+			engine::scene::GroupByLook(instances, left, storage)
+		);
+		REQUIRE(left == right);
+	}
+
+	// Another list, a shorter one, or another promise is read anew.
+	std::vector<DrawInstance> other = instances;
+	other[1].Transparency = 0.9f;
+	CHECK(kept.Read(other, 7) == nullptr);
+	facts = kept.Read(other, 7);
+	REQUIRE(facts != nullptr);
+	CHECK(facts->Has(1, RowFacts::TRANSPARENT));
+	CHECK(kept.Read(std::span(other).first(10), 7) == nullptr);
+	REQUIRE(kept.Read(std::span(other).first(10), 7) != nullptr);
+	// Facts of another list are not asked.
+	REQUIRE(engine::scene::OrderSubset(instances, from, eye, known, &kept) == opaque);
+	CHECK(kept.Read(other, 8) == nullptr);
 }
 
 // The arithmetic the shadow pass performs, exercised through the function the

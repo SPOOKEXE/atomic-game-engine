@@ -6,6 +6,7 @@
 #include <engine/graph/EntityFlow.hpp>
 #include <engine/graph/RowBounds.hpp>
 #include <engine/graph/Shadow.hpp>
+#include <engine/scene/RowFacts.hpp>
 #include <engine/scene/Tagging.hpp>
 
 #include <algorithm>
@@ -243,7 +244,8 @@ namespace engine::graph {
 		EntityFlow &entities,
 		Viewpoints &viewpoints,
 		RowBounds *kept,
-		uint64_t revision
+		uint64_t revision,
+		const scene::RowFacts *facts
 	) {
 		const auto firstResource = [&](std::span<const ResourceId> ids, ResourceKind kind) {
 			for (const ResourceId id : ids) {
@@ -318,7 +320,8 @@ namespace engine::graph {
 			const auto leaveOut = [&](const SmallestSeen &smallest) {
 				if (smallest.Width <= 0.0f) return;
 				std::erase_if(into, [&](uint32_t index) {
-					return !ShowsWhenSmall(instances[index]) && smallest.LeavesOut(BoundsOf(instances[index]));
+					return !ShowsWhenSmall(instances[index]) &&
+						   smallest.LeavesOut(BoundsOf(instances[index]));
 				});
 			};
 			if (mode != nullptr && *mode == "none") {
@@ -363,11 +366,12 @@ namespace engine::graph {
 			const scene::Viewer viewer = ViewerAt(viewpoint);
 			const std::string *sort = node.Parameter(core::Name("sort"));
 			if (sort != nullptr && *sort == "y") {
-				result.Opaque = scene::OrderAlong(instances, source, viewpoint.Frame.UpVector(), into);
+				result.Opaque = scene::OrderAlong(instances, source, viewpoint.Frame.UpVector(), into, facts);
 			} else if (viewer.Back > 0.0f) {
-				result.Opaque = scene::OrderAlong(instances, source, viewpoint.Frame.LookVector(), into);
+				result.Opaque =
+					scene::OrderAlong(instances, source, viewpoint.Frame.LookVector(), into, facts);
 			} else {
-				result.Opaque = OrderEntities(instances, source, viewer.Position, into);
+				result.Opaque = scene::OrderSubset(instances, source, viewer.Position, into, facts);
 			}
 		}
 		entities.MarkWholeDrawList(output, wholeOutput);

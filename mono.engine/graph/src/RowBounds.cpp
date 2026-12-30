@@ -17,17 +17,6 @@
 
 namespace engine::graph {
 	namespace {
-		constexpr size_t BLOCK_ROWS = 64;
-		constexpr size_t CHUNK_BLOCKS = detail::FILTER_GRAIN / BLOCK_ROWS;
-		static_assert(detail::FILTER_GRAIN % BLOCK_ROWS == 0);
-
-		// What is kept of a row beside its box.
-		constexpr uint8_t SKINNED = 1, SHOWS_SMALL = 2;
-
-		uint8_t TraitsOf(const scene::DrawInstance &row) {
-			return uint8_t((row.SkinCount != 0 ? SKINNED : 0) | (ShowsWhenSmall(row) ? SHOWS_SMALL : 0));
-		}
-
 		// Whether the tests over a block of boxes hold for this one too. The limit keeps
 		// every distance far from overflow, and a value that is no number fails it.
 		bool IsPlain(const core::AABB &box) {
@@ -41,6 +30,13 @@ namespace engine::graph {
 			static_assert(sizeof(Frustum) == Frustum::COUNT * 4 * sizeof(float));
 			return std::memcmp(&left, &right, sizeof(Frustum)) == 0;
 		}
+	}
+
+	uint8_t RowBounds::TraitsOf(const scene::DrawInstance &row) {
+		return uint8_t(
+			(row.SkinCount != 0 ? SKINNED : 0) | (ShowsWhenSmall(row) ? SHOWS_SMALL : 0) |
+			(row.SkinCount != 0 || row.Shader.IsValid() ? STRAYS : 0)
+		);
 	}
 
 	// Makes the boxes of a block's rows that are new or moved. `known` rows were kept.
@@ -85,6 +81,7 @@ namespace engine::graph {
 		for (size_t index = begin; index < end; index++) {
 			shared.Bounds = shared.Bounds.Union(boxes[index]);
 			shared.Skinned = shared.Skinned || (traits[index] & SKINNED) != 0;
+			shared.Strays = shared.Strays || (traits[index] & STRAYS) != 0;
 			widest = (traits[index] & SHOWS_SMALL) != 0
 						 ? std::numeric_limits<float>::infinity()
 						 : std::max(widest, (boxes[index].Maximum - boxes[index].Minimum).MagnitudeSquared());
@@ -137,6 +134,7 @@ namespace engine::graph {
 	) {
 		ENGINE_PROFILE_CAT("graph.cull-bound", core::ProfileCategory::Render);
 		MadeCount = 0;
+		CallCount++;
 		const bool promised = revision != 0 && revision == PromisedRevision &&
 							  instances.data() == PromisedRows && instances.size() == Placements.size();
 		PromisedRows = instances.data();
@@ -148,6 +146,8 @@ namespace engine::graph {
 		}
 
 		const size_t rows = instances.size();
+		constexpr size_t CHUNK_BLOCKS = detail::FILTER_GRAIN / BLOCK_ROWS;
+		static_assert(detail::FILTER_GRAIN % BLOCK_ROWS == 0);
 		const size_t blocks = (rows + BLOCK_ROWS - 1) / BLOCK_ROWS;
 		// The last block of either list may be a part one, so it is made again when the
 		// lists end in different places.

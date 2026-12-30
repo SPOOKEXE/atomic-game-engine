@@ -101,6 +101,22 @@ TEST_CASE("the nearest receivers of many places are those of a plain walk", "[sc
 				wrong += SameBits(answers[at], walked) && SameBits(index.Nearest(places[at]), walked) ? 0 : 1;
 			}
 			CHECK(wrong == 0);
+
+			// Of a few boxes, of none, and of a tree's one leaf.
+			for (const size_t share : {size_t{2}, size_t{50}, size_t{1000}, size_t{100'000}}) {
+				std::vector<uint32_t> shown;
+				std::vector<AABB> left;
+				for (size_t at = 0; at < count; at++)
+					if (random() % share == 0) {
+						shown.push_back(uint32_t(at));
+						left.push_back(boxes[at]);
+					}
+				index.Show(shown);
+				index.Nearest(places, answers);
+				for (size_t at = 0; at < places.size(); at++)
+					wrong += SameBits(answers[at], WalkedDistance(left, places[at])) ? 0 : 1;
+			}
+			CHECK(wrong == 0);
 		}
 	}
 }

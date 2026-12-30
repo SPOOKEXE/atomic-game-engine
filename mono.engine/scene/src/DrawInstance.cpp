@@ -1,11 +1,15 @@
 #include <engine/core/Log.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/DrawInstance.hpp>
+#include <engine/scene/RowFacts.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace engine::scene {
@@ -328,6 +332,7 @@ namespace engine::scene {
 		std::span<const DrawInstance> instances,
 		std::span<const uint32_t> from,
 		std::vector<uint32_t> &order,
+		const RowFacts *facts,
 		const Farness &farness
 	) {
 		// **Resized rather than cleared and filled.** A steady scene calls this
@@ -342,6 +347,7 @@ namespace engine::scene {
 		size_t opaque = 0;
 		size_t transparent = from.size();
 
+		const bool known = facts != nullptr && facts->Count() == instances.size();
 		for (const uint32_t index : from) {
 			// **A bad index is dropped rather than dereferenced.** A list is
 			// whatever a chain of filter nodes produced, and one of them naming
@@ -359,7 +365,7 @@ namespace engine::scene {
 				continue;
 			}
 
-			if (IsTransparent(instances[index])) {
+			if (known ? facts->Has(index, RowFacts::TRANSPARENT) : IsTransparent(instances[index])) {
 				// Filled from the back, so both halves are written in one pass
 				// without knowing either count in advance.
 				order[--transparent] = index;
@@ -383,9 +389,31 @@ namespace engine::scene {
 		std::span<const DrawInstance> instances,
 		std::span<const uint32_t> from,
 		const core::Vector3 &eye,
+		std::vector<uint32_t> &order,
+		const RowFacts *facts
+	) {
+		return OrderBy(instances, from, order, facts, DistanceFrom(eye));
+	}
+
+	size_t OrderSubset(
+		std::span<const DrawInstance> instances,
+		std::span<const uint32_t> from,
+		const core::Vector3 &eye,
 		std::vector<uint32_t> &order
 	) {
-		return OrderBy(instances, from, order, DistanceFrom(eye));
+		return OrderSubset(instances, from, eye, order, nullptr);
+	}
+
+	size_t OrderAlong(
+		std::span<const DrawInstance> instances,
+		std::span<const uint32_t> from,
+		const core::Vector3 &along,
+		std::vector<uint32_t> &order,
+		const RowFacts *facts
+	) {
+		return OrderBy(instances, from, order, facts, [along](const core::Vector3 &position) {
+			return position.Dot(along);
+		});
 	}
 
 	size_t OrderAlong(
@@ -394,9 +422,7 @@ namespace engine::scene {
 		const core::Vector3 &along,
 		std::vector<uint32_t> &order
 	) {
-		return OrderBy(instances, from, order, [along](const core::Vector3 &position) {
-			return position.Dot(along);
-		});
+		return OrderAlong(instances, from, along, order, nullptr);
 	}
 
 	size_t PartitionCasters(std::span<const DrawInstance> instances, std::span<uint32_t> order) {
@@ -421,9 +447,13 @@ namespace engine::scene {
 		);
 	}
 
-	size_t PartitionSurfaces(std::span<const DrawInstance> instances, std::span<uint32_t> order) {
-		const auto shows = [instances](uint32_t index) {
-			return index < instances.size() && instances[index].Surface >= 0;
+	size_t PartitionSurfaces(
+		std::span<const DrawInstance> instances, std::span<uint32_t> order, const RowFacts *facts
+	) {
+		const bool known = facts != nullptr && facts->Count() == instances.size();
+		const auto shows = [instances, known, facts](uint32_t index) {
+			return known ? facts->Has(index, RowFacts::SURFACE)
+						 : index < instances.size() && instances[index].Surface >= 0;
 		};
 
 		// **The scan first, because the common scene has no mirror in it.**
@@ -439,6 +469,10 @@ namespace engine::scene {
 			return !shows(index);
 		});
 		return static_cast<size_t>(std::distance(boundary, order.end()));
+	}
+
+	size_t PartitionSurfaces(std::span<const DrawInstance> instances, std::span<uint32_t> order) {
+		return PartitionSurfaces(instances, order, nullptr);
 	}
 
 	namespace {
@@ -621,12 +655,101 @@ namespace engine::scene {
 		}
 	}
 
-	bool
-	GroupByLook(std::span<const DrawInstance> instances, std::span<uint32_t> order, LookGrouping &storage) {
+	const RowFacts *RowFacts::Read(std::span<const DrawInstance> rows, uint64_t promise) {
+		if (promise == 0 || promise != Promise || rows.data() != Of || rows.size() != Rows) {
+			Of = rows.data();
+			Rows = rows.size();
+			Promise = promise;
+			Ready = false;
+			return nullptr;
+		}
+		if (std::exchange(Ready, true)) return this;
+		ENGINE_PROFILE_CAT("scene.row-facts", core::ProfileCategory::Render);
+		constexpr size_t GRAIN = 2048;
+		Facts.resize(rows.size());
+		RowLooks.resize(rows.size());
+		Hashes.resize(rows.size());
+		parallel::Jobs::For(
+			rows.size(),
+			GRAIN,
+			[&](size_t begin, size_t end) {
+				for (size_t at = begin; at < end; at++) {
+					const DrawInstance &row = rows[at];
+					Facts[at] = uint8_t(
+						(IsTransparent(row) ? TRANSPARENT : 0) | (row.Surface >= 0 ? SURFACE : 0) |
+						(MayEndInImpostor(row) ? IMPOSTOR : 0)
+					);
+					Hashes[at] = scene::LookOf(row);
+				}
+			},
+			2
+		);
+		std::unordered_map<uint64_t, uint32_t> numbers;
+		for (size_t at = 0; at < rows.size(); at++)
+			RowLooks[at] = at > 0 && Hashes[at] == Hashes[at - 1]
+							   ? RowLooks[at - 1]
+							   : numbers.try_emplace(Hashes[at], uint32_t(numbers.size())).first->second;
+		LookCount = uint32_t(numbers.size());
+		return this;
+	}
+
+	namespace {
 		// Fewer draws than this cost a frame next to nothing.
 		constexpr size_t MINIMUM_RUNS = 256;
+
+		// Puts the entries of each group together, keeping their order in it. `Groups` has the
+		// number of each entry's group, and `Starts` how many entries each group has.
+		void GatherGroups(std::span<uint32_t> order, LookGrouping &storage) {
+			uint32_t start = 0;
+			for (uint32_t &group : storage.Starts) {
+				const uint32_t size = group;
+				group = start;
+				start += size;
+			}
+			storage.Grouped.resize(order.size());
+			for (size_t at = 0; at < order.size(); at++)
+				storage.Grouped[storage.Starts[storage.Groups[at]]++] = order[at];
+			std::copy(storage.Grouped.begin(), storage.Grouped.end(), order.begin());
+		}
+
+		// `GroupByLook` over known looks. Every entry of the order has to be a known row.
+		bool GroupKnown(std::span<uint32_t> order, LookGrouping &storage, const RowFacts &facts) {
+			constexpr uint32_t NONE = std::numeric_limits<uint32_t>::max();
+			size_t runs = 1;
+			for (size_t at = 1; at < order.size(); at++)
+				runs += facts.LookOf(order[at]) != facts.LookOf(order[at - 1]) ? 1 : 0;
+			if (runs < MINIMUM_RUNS) return false;
+			// The number each look got in this order.
+			static thread_local std::vector<uint32_t> numbers;
+			numbers.assign(facts.Looks(), NONE);
+			storage.Starts.clear();
+			storage.Groups.resize(order.size());
+			for (size_t at = 0; at < order.size(); at++) {
+				uint32_t &number = numbers[facts.LookOf(order[at])];
+				if (number == NONE) {
+					if (storage.Starts.size() >= runs / 2) return false;
+					number = static_cast<uint32_t>(storage.Starts.size());
+					storage.Starts.push_back(0);
+				}
+				storage.Groups[at] = number;
+				storage.Starts[number]++;
+			}
+			GatherGroups(order, storage);
+			return true;
+		}
+	}
+
+	bool GroupByLook(
+		std::span<const DrawInstance> instances,
+		std::span<uint32_t> order,
+		LookGrouping &storage,
+		const RowFacts *facts
+	) {
 		constexpr size_t GRAIN = 2048;
 		if (order.size() < MINIMUM_RUNS) return false;
+		if (facts != nullptr && facts->Count() == instances.size() &&
+			std::ranges::all_of(order, [&](uint32_t row) { return row < facts->Count(); }))
+			return GroupKnown(order, storage, *facts);
 
 		// Each entry first asks whether it continues the previous entry's look,
 		// marked in `Groups` before that holds group numbers. Only an entry that
@@ -691,18 +814,13 @@ namespace engine::scene {
 			storage.Starts[storage.Groups[at]]++;
 		}
 
-		// A counting sort, which keeps each group's own order.
-		uint32_t start = 0;
-		for (uint32_t &group : storage.Starts) {
-			const uint32_t size = group;
-			group = start;
-			start += size;
-		}
-		storage.Grouped.resize(order.size());
-		for (size_t at = 0; at < order.size(); at++)
-			storage.Grouped[storage.Starts[storage.Groups[at]]++] = order[at];
-		std::copy(storage.Grouped.begin(), storage.Grouped.end(), order.begin());
+		GatherGroups(order, storage);
 		return true;
+	}
+
+	bool
+	GroupByLook(std::span<const DrawInstance> instances, std::span<uint32_t> order, LookGrouping &storage) {
+		return GroupByLook(instances, order, storage, nullptr);
 	}
 
 	ScenePlan OrderScene(

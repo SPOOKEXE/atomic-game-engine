@@ -40,6 +40,12 @@ namespace engine::scene {
 		//                  walked one by one, which costs less than a tree.
 		void Build(std::span<const core::AABB> receivers, size_t questions);
 
+		// Leaves out all boxes but these, until the next `Show` or `Build`. A tree over a
+		// whole world serves every camera in it this way, for much less than a new tree.
+		//
+		// @param receivers Which boxes count, by their places in the list `Build` was given.
+		void Show(std::span<const uint32_t> receivers);
+
 		// @threadsafe
 		ReceiverDistance Nearest(const core::Vector3 &place) const;
 
@@ -54,6 +60,8 @@ namespace engine::scene {
 			float High[3];
 			float MiddleLow[3];
 			float MiddleHigh[3];
+			// Of a receiver, its place in the list it came in.
+			uint32_t Row = 0;
 		};
 		struct Node {
 			Extent Box;
@@ -81,5 +89,12 @@ namespace engine::scene {
 		std::vector<Extent> Receivers;
 		uint32_t Loose = 0;
 		std::vector<Node> Nodes;
+
+		// What `Show` left, for each of `Receivers` and of `Nodes`. A node counts while any
+		// receiver under it does. Empty while all of them do.
+		std::vector<uint8_t> Shown, NodeShown;
+		// Where the receiver of each row of the list went, the leaf that holds each receiver,
+		// and what is over each node. Made for the first `Show` of a tree.
+		std::vector<uint32_t> PlaceOf, LeafOf, Over;
 	};
 }
