@@ -307,6 +307,16 @@ The guide is [SMOOTH_TERRAIN.md](../../docs/engine/SMOOTH_TERRAIN.md).
 - `TerrainField.Ground` is land, then rivers, then works. A road reads the river
   under it, so nothing may be carved after `TerrainWorks::Shape`.
 
+## Planets
+
+- `PlanetGround` decides what players stand on, so it and `PlanetMap` use only
+  `+ - * / floor sqrt` (`same_bits` in `CMakeLists.txt`). `PlanetBake` may call `sin`
+  and `pow`: a map is made once and shipped, never baked on each machine.
+- A changed ground changes the hashes in `tests/planets/PlanetGround.cpp`. Write new
+  ones only when the change of shape is meant.
+- `PlanetMap::Read` takes bytes from strangers. After a change to it run
+  `just scene-fuzz`.
+
 ## Check a change
 
 `just test` runs the affected `engine.scene.*` suites. After a change to

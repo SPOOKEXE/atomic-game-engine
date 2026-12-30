@@ -22,6 +22,7 @@ parts float on. The server owns water levels, pushing and floods; clients draw t
 | Paint water | `FillWaterBall`, `FillWaterBlock`, `DrainBall`, `DrainBlock` | Stays where it is put, also in the air. Needs `Smooth`. The first brings a `WaterBody` of shape `Terrain` for its looks. |
 | Ask the ground | `GetDistance(p)` (negative inside), `FindGround(origin, direction)` | `FindGround` reads the field, so it works where no player is and a raycast finds nothing. |
 | Cover by slope and height | `TerrainLayer` under the Terrain, `Index` 0 to 15, `MaterialId` or `Color` | `Minimum`/`MaximumSlope` (degrees), `Minimum`/`MaximumHeight` (m), `SlopeBlend`, `HeightBlend`, `TileSize`, `Grows`. |
+| Cover by climate, on a planet | layer `Minimum`/`MaximumTemperature` (degrees C), `Minimum`/`MaximumMoisture`, `Minimum`/`MaximumRock` (0 to 1), `TemperatureBlend`, `MoistureBlend` | Flat ground ignores them. A planet without layers is covered by its climate. `Color` is linear light: raise screen colours to the power 2.2. |
 | Patches, ground under trees | layer `Cover` (share, 0 to 1), `PatchSize` (m), `UnderTrees` (0 to 1) | Several turfs, scree on slopes and leaf mould in a wood make a hill that is no lawn. `UnderTrees` wants plants with a `CrownShade`. |
 | Far looks | layer `From`, `CrownSize`, `TurfHeight`, `TurfFrom`, `TurfSize`, `TurfColor` | A distant forest canopy, and grass past the last real plant. |
 | Islands of 0.3 to 12 km | `Generator = "Isles"`, a `TerrainIsland` under the Terrain for each | `Position`, `Seed`, `Radius` (1200), `Height` (260), and `Mountains`, `Ruggedness`, `Coast`, `Cliffs`, `Lowland`, `Terraces` from 0 to 1, `Beach` (m). Needs `Smooth`. Changed ones regrow while the old ground stays. |
@@ -104,6 +105,10 @@ feet, solid round each viewer, and dug and built on with the same brushes on eve
   `Generator`, islands, roads, pads or rivers.
 - `Vector3.yAxis` is not up there. Ask `workspace:GetUpAt(p)`. `planet:PointAt(latitude,
   longitude, altitude)` gives a place, and `FindGround` from it down along the up finds the land.
+- `Map` names a baked map with plates, rivers, lakes and climate:
+  `just planet-bake --side 2048 --radius 1000000 --seed 7 --output x.planet`, then ship it in a
+  demo's `assets/planet` or publish it. Give the planet the `Radius` it was baked
+  with: the heights of a map are metres and do not grow with another radius.
 - `ReadHeights` gives zeros on a planet. A layer's heights and slopes count from the planet.
 - The origin follows the players. Keep places as `WorldStreamingService:ToAbsolute` tables, or
   add the shift of `OriginMoved`.

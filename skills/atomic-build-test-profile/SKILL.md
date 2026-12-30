@@ -117,6 +117,7 @@ Fuzz recipes need `clang++-21` and take `[runs]`: `content-fuzz`, `scene-fuzz`, 
 | `shadercross` | Translates SPIR-V to Metal at build time. |
 | `assetc` | Bakes source art into a content store (`just cook`). |
 | `contentimport` | Imports named files into the local content store. |
+| `planetbake` | Makes the map of a `TerrainPlanet` and pictures of it (`just planet-bake`). |
 | `loadtest` | Many real replication clients in one process (`just stress`). |
 | `mcpbridge` | Pipes stdio MCP to a running program's `--mcp-port`. |
 | `docgen` | Comment filter for the C++ pages of `just docs`. |
