@@ -72,12 +72,14 @@ local KINDS: { [string]: Settings } = {
 
 local state = Instance.new("Folder")
 state.Name = "Isle"
+local asked = script:GetAttribute("Kind")
+local kind: string = if KINDS[asked] ~= nil then asked else "Green isle"
 for _, group in { LAND, AIR } do
 	for name, value in group do
-		state:SetAttribute(name, script:GetAttribute(name) or value)
+		state:SetAttribute(name, script:GetAttribute(name) or KINDS[kind][name] or value)
 	end
 end
-state:SetAttribute("Kind", "Green isle")
+state:SetAttribute("Kind", kind)
 state:SetAttribute("Built", 0)
 state.Parent = ReplicatedStorage
 local control = Instance.new("RemoteEvent")

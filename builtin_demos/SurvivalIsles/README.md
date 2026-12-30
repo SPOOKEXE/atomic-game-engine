@@ -17,6 +17,7 @@ Attributes of the script start it as you like, such as `--flag demo.attributes=S
 
 | | |
 |---|---|
+| `Kind` | `Green isle`, `High isle`, `Skerries`, `Sheep moor`, `Deep wood` or `Fishing towns`: sets the land and the people below, unless they are given too |
 | Land | `Seed`, `Radius` (400 to 2500 m), `Height`, `Mountains`, `Ruggedness`, `Lowland`, `Coast`, `Cliffs`, `Woods` |
 | People | `Towns` (0 to 8), `TownSize` |
 | Air | `Hour`, `Pace` (hours in a minute), `Clouds`, `Mist`, `Wind`, `Season` (0 spring, 0.25 summer, 0.5 autumn) |
