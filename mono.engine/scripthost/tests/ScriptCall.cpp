@@ -58,6 +58,7 @@
 #include <cmath>
 #include <functional>
 #include <initializer_list>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -748,17 +749,19 @@ TEST_CASE("every shared Instance method is a member in both languages", "[script
 	// is how nine methods stayed absent from one VM across two versions with the
 	// type declarations claiming all nine.
 	//
-	// **Two rows for one name is one row nothing installs**, so the table is
-	// checked for duplicates first: the second would overwrite the first and the
-	// table would read as offering both.
-	for (const InstanceMethod &left : NeutralInstanceMethods()) {
-		size_t seen = 0;
-		for (const InstanceMethod &right : NeutralInstanceMethods()) {
-			seen += std::string(left.Name) == right.Name ? 1u : 0u;
+	// Several classes may each have a method of one name, and `InstanceMethodFor`
+	// takes the one of the instance's class. So of two rows with one name each
+	// names a class, and not the same one: any other pair has a row that nothing
+	// reaches while the table reads as offering both.
+	const std::span<const InstanceMethod> rows = NeutralInstanceMethods();
+	for (size_t left = 0; left < rows.size(); ++left)
+		for (size_t right = left + 1; right < rows.size(); ++right) {
+			if (std::string_view(rows[left].Name) != rows[right].Name) continue;
+			INFO(rows[left].Name);
+			REQUIRE(rows[left].Class != nullptr);
+			REQUIRE(rows[right].Class != nullptr);
+			CHECK(std::string_view(rows[left].Class) != rows[right].Class);
 		}
-		INFO(left.Name);
-		CHECK(seen == 1);
-	}
 
 	for (const Language language : LANGUAGES) {
 		Store store = Fresh("scriptcall_members");
