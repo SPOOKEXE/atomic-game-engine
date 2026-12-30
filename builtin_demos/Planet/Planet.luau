@@ -12,6 +12,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local WorldStreamingService = game:GetService("WorldStreamingService")
 
 local PlanetFlight = require((script :: any).PlanetFlight)
+local PlanetGround = require((script :: any).PlanetGround)
 
 local function number(name: string, default: number): number
 	local value = script:GetAttribute(name)
@@ -41,7 +42,8 @@ aurelia.Relief = number("Relief", 6000)
 aurelia.Position = Vector3.new(0, -radius, 0)
 aurelia.Parent = ground
 
--- It has no layers, so its climate covers it: ice, forest, meadow, desert and rock.
+-- Ice, moss, needles, leaves, grass, red earth and sand, each where the climate has it.
+PlanetGround.Cover(ground)
 
 -- --- light -------------------------------------------------------------------
 

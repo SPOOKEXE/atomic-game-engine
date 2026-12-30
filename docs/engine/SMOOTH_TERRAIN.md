@@ -48,11 +48,15 @@ most 16. They lie over each other in the order of `Index`.
 | `Index` | Which layer it is, 0 to 15. A painted place stores this number. |
 | `MaterialId` | A published material whose maps cover it. Empty is a plain colour. |
 | `TileSize` | Metres that one copy of those maps covers. 4 to begin with. |
-| `Color` | Its colour, times the material's colour map. |
+| `Color` | Its colour, times the material's colour map. The numbers are amounts of light. A colour picked on a screen comes out too pale unless each channel is raised to the power 2.2 first. |
 | `Roughness` | Used where the material has no map of it. |
 | `MinimumSlope`, `MaximumSlope` | Degrees from level it grows on. Past 90 is an overhang. |
 | `MinimumHeight`, `MaximumHeight` | Metres above the world's zero it grows on. |
 | `SlopeBlend`, `HeightBlend` | How wide the ends of those ranges are. |
+| `MinimumTemperature`, `MaximumTemperature` | Degrees Celsius it grows in, on a planet. See Climate. |
+| `MinimumMoisture`, `MaximumMoisture` | How wet it likes a planet's land, 0 to 1. |
+| `TemperatureBlend`, `MoistureBlend` | How wide the ends of those two ranges are. 6 degrees and 0.15 to begin with. |
+| `MinimumRock`, `MaximumRock` | How hard the rock under it is on a planet, 0 to 1. The ends are 0.2 wide. |
 | `From` | Metres from the camera at which it starts to show. |
 | `CrownSize` | Metres between the tree tops drawn on a layer with a `From`. 0 is an even cover. |
 | `NearWater` | Metres from the edge of a river or pond that it covers, with the bed. The strip is narrower in some places and wider in others. At most 5. 0 is everywhere. |
@@ -329,8 +333,56 @@ The rest of its properties are about its pull, sea, air and climate. See
 - `ReadHeights` gives zeros and `ReadWater` sixes, since a grid of columns has no place on a ball.
   Use `FindGround`.
 - The heights and slopes of a layer count from the planet's zero height and from the up of the place.
+  With several bodies each has its own.
 - A planet with a radius under an 8192nd of its distance is not drawn as ground.
 - No planet may reach further than 134217728 voxels from the world's zero along an axis.
+
+### Climate
+
+Every place of a planet has a temperature, a moisture and a hardness of rock. A baked map brings
+the moisture and the rock with it, and a ball without a map has them from noise. The temperature
+comes from the latitude and falls by 6.5 degrees for each 1000 m over the sea. `planet:GetClimateAt`
+reads the same three numbers in a script.
+
+```lua
+--!strict
+local ground = workspace.Terrain
+
+-- A colour as it is seen on a screen, as the amounts of light a layer wants.
+local function light(red: number, green: number, blue: number): Color3
+	return Color3.new((red / 255) ^ 2.2, (green / 255) ^ 2.2, (blue / 255) ^ 2.2)
+end
+
+local desert = Instance.new("TerrainLayer")
+desert.Index = 0
+desert.Color = light(203, 178, 139)
+desert.Parent = ground
+
+local meadow = Instance.new("TerrainLayer")
+meadow.Index = 1
+meadow.Color = light(114, 126, 76)
+meadow.MinimumMoisture = 0.35
+meadow.MoistureBlend = 0.2
+meadow.Parent = ground
+
+local snow = Instance.new("TerrainLayer")
+snow.Index = 2
+snow.Color = light(238, 243, 249)
+snow.MaximumTemperature = -8
+snow.MaximumSlope = 48
+snow.Parent = ground
+```
+
+- A layer with a `Minimum` and a `Maximum` left alone grows in every climate.
+- Flat ground has no climate. These properties do nothing there.
+- A planet whose Terrain has no layers is covered by its climate: pale steppe, yellow savanna, sand,
+  meadow, needles, leaves, red earth, dark jungle floor, tundra, beach, sea bed, rubble, rock, snow
+  and ice. They are plain colours. `PlanetGround` of the `Planet` demo gives the same climates
+  materials with stones, blades and leaves, so copy that for a planet somebody walks on.
+- A border between two climates is at least some tens of metres wide, and ragged. Give it a wide
+  blend, or a border of colour can be seen from space.
+- Rays see the climate of the corners of the ground they meet, so a border in a mirror is a little
+  smoother.
 
 Measured 2026-12-30 with the engine at `-O2` and 1280x720 on a 24-thread desktop that was busy
 with other work, on a ball of noise with a radius of 1000 km. The time is until the whole
