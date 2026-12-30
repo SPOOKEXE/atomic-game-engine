@@ -23,7 +23,10 @@ namespace engine::vegetation {
 	// The widest square a face is cut into whole, `1 << 5` chunks a side: a grove of far trees.
 	inline constexpr int ROUND_WIDEST_SHIFT = 5;
 
-	double SquaredBetween(const PlanetPlace &a, const PlanetPlace &b);
+	inline double SquaredBetween(const PlanetPlace &a, const PlanetPlace &b) {
+		const double x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
+		return x * x + y * y + z * z;
+	}
 
 	// Who looks or walks, as the squares near them are found.
 	struct RoundEye {

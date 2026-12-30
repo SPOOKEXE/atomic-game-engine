@@ -16,11 +16,6 @@ namespace engine::vegetation {
 		constexpr double HALF_DIAGONAL = 0.8166;
 	}
 
-	double SquaredBetween(const PlanetPlace &a, const PlanetPlace &b) {
-		const double x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
-		return x * x + y * y + z * z;
-	}
-
 	RoundCells::RoundCells(std::shared_ptr<const scene::RoundGround> ground) : Round(std::move(ground)) {
 		for (const scene::RoundGround::Body &body : Round->Bodies()) {
 			const double widest =

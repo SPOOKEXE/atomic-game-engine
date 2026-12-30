@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <tuple>
@@ -62,13 +63,23 @@ namespace engine::vegetation {
 			using Spot = typename Space::Spot;
 
 			Grid(const Space &space, std::span<const Plant> candidates, float reach)
+				: Grid(space, candidates, reach, 0.0f, std::numeric_limits<float>::infinity()) {}
+
+			// Of the candidates alone whose spacing is at least `closest` and under `widest`.
+			Grid(
+				const Space &space,
+				std::span<const Plant> candidates,
+				float reach,
+				float closest,
+				float widest
+			)
 				: Ground(&space), Cell(std::max(reach, 0.05f)) {
-				if (candidates.empty()) return;
-				Entries.reserve(candidates.size());
 				for (const Plant &candidate : candidates) {
+					if (candidate.Spacing < closest || candidate.Spacing >= widest) continue;
 					const Spot at = space.SpotOf(*candidate.Site);
 					Entries.push_back({Of(at.Down), Of(at.Across), at, &candidate});
 				}
+				if (Entries.empty()) return;
 				// `candidates` come sorted by key and lie in one array, whose order is kept.
 				std::sort(Entries.begin(), Entries.end(), [](const Entry &a, const Entry &b) {
 					if (a.Row != b.Row) return a.Row < b.Row;
@@ -84,30 +95,24 @@ namespace engine::vegetation {
 					Rows[row] = std::min(Rows[row], Rows[row + 1]);
 			}
 
-			// Calls `visit` with every candidate within a cell of `at`, and the square of how
+			// Calls `visit` with every candidate within a cell of `site`, and the square of how
 			// far it is, until it returns false.
 			template <class Visit> void Near(const typename Space::Site &site, Visit visit) const {
 				const Spot at = Ground->SpotOf(site);
-				const int64_t column = Of(at.Across);
-				const int64_t middle = Of(at.Down) - FirstRow;
-				const auto rows = static_cast<int64_t>(Rows.size()) - 1;
-				const Entry *entries = Entries.data();
-				for (int64_t row = std::max<int64_t>(middle - 1, 0); row <= middle + 1 && row < rows; ++row) {
-					// The first of the row that is not left of the cells looked at.
-					size_t from = Rows[static_cast<size_t>(row)];
-					const size_t end = Rows[static_cast<size_t>(row) + 1];
-					for (size_t to = end; from < to;) {
-						const size_t half = from + (to - from) / 2;
-						if (entries[half].Column < column - 1)
-							from = half + 1;
-						else
-							to = half;
-					}
-					for (const Entry *entry = entries + from; entry != entries + end; ++entry) {
-						if (entry->Column > column + 1) break;
-						if (!visit(*entry->Of, Space::Squared(entry->At, at))) return;
-					}
-				}
+				const int64_t row = Of(at.Down), column = Of(at.Across);
+				Look(at, row - 1, row + 1, column - 1, column + 1, visit);
+			}
+
+			// The same with every candidate within `reach` metres, and some past it.
+			template <class Visit> void Near(const Spot &at, float reach, Visit visit) const {
+				Look(
+					at,
+					Of(at.Down - reach),
+					Of(at.Down + reach),
+					Of(at.Across - reach),
+					Of(at.Across + reach),
+					visit
+				);
 			}
 
 		  private:
@@ -121,12 +126,90 @@ namespace engine::vegetation {
 				return static_cast<int64_t>(std::floor(value / Cell));
 			}
 
+			template <class Visit>
+			void Look(
+				const Spot &at, int64_t firstRow, int64_t lastRow, int64_t left, int64_t right, Visit &visit
+			) const {
+				const auto rows = static_cast<int64_t>(Rows.size()) - 1;
+				const Entry *entries = Entries.data();
+				lastRow = std::min(lastRow - FirstRow, rows - 1);
+				for (int64_t row = std::max<int64_t>(firstRow - FirstRow, 0); row <= lastRow; ++row) {
+					// The first of the row that is not left of the cells looked at.
+					size_t from = Rows[static_cast<size_t>(row)];
+					const size_t end = Rows[static_cast<size_t>(row) + 1];
+					for (size_t to = end; from < to;) {
+						const size_t half = from + (to - from) / 2;
+						if (entries[half].Column < left)
+							from = half + 1;
+						else
+							to = half;
+					}
+					for (const Entry *entry = entries + from; entry != entries + end; ++entry) {
+						if (entry->Column > right) break;
+						if (!visit(*entry->Of, Space::Squared(entry->At, at))) return;
+					}
+				}
+			}
+
 			const Space *Ground;
 			float Cell;
 			int64_t FirstRow = 0;
 			std::vector<Entry> Entries;
 			// Where each row starts among the entries, and the end of the last one.
 			std::vector<size_t> Rows;
+		};
+
+		// Who among the candidates of one stratum outranks another. They lie in bands by the room
+		// they ask for, each twice the last, so that one broad herb does not have every blade of
+		// grass look as far around itself as that herb does.
+		template <class Space> class Rivals {
+		  public:
+			using Plant = Candidate<Space>;
+
+			Rivals(const Space &space, std::span<const Plant> candidates) : Ground(&space) {
+				float closest = std::numeric_limits<float>::infinity(), widest = 0.0f;
+				for (const Plant &plant : candidates) {
+					closest = std::min(closest, plant.Spacing);
+					widest = std::max(widest, plant.Spacing);
+				}
+				if (candidates.empty()) return;
+				for (float from = std::max(closest, 0.05f), least = 0.0f; least <= widest; from *= 2.0f) {
+					const float to = from * 2.0f;
+					Bands.push_back({std::min(to, widest), Grid<Space>(space, candidates, to, least, to)});
+					least = to;
+				}
+			}
+
+			// Whether no plant that comes first is closer than half the room of both.
+			bool Stands(const Plant &plant) const {
+				const auto at = Ground->SpotOf(*plant.Site);
+				bool stands = true;
+				for (const Band &band : Bands) {
+					// A little more, for what the distance and the cells round off, far from zero above all.
+					const float far = static_cast<float>(std::abs(at.Across) + std::abs(at.Down));
+					const float reach = (plant.Spacing + band.Widest) * 0.5005f + 0.01f + far * 1e-6f;
+					const float reach2 = reach * reach;
+					band.Plants.Near(at, reach, [&](const Plant &other, float distance2) {
+						// Most are told off by this alone, without a look at the plant itself.
+						if (distance2 >= reach2) return true;
+						const float apart = (plant.Spacing + other.Spacing) * 0.5f;
+						if (distance2 >= apart * apart) return true;
+						if (other.Priority < plant.Priority || &other == &plant) return true;
+						stands = other.Priority == plant.Priority && other.Site->Key < plant.Site->Key;
+						return stands;
+					});
+					if (!stands) break;
+				}
+				return stands;
+			}
+
+		  private:
+			struct Band {
+				float Widest;
+				Grid<Space> Plants;
+			};
+			const Space *Ground;
+			std::vector<Band> Bands;
 		};
 
 		// The numbers of one stratum that bound how far its plants reach.
@@ -776,21 +859,13 @@ namespace engine::vegetation {
 				});
 				// One pass: a plant falls to any candidate that outranks it, standing or
 				// not. A second pass would let the edge of the region decide.
-				const Grid<Space> neighbours(space, candidates, reaches[stratum].Spacing);
+				const Rivals<Space> neighbours(space, candidates);
 				std::vector<Plant> &stand = standing[stratum];
 				for (const Plant &plant : candidates) {
 					if (++polled % POLL_EVERY == 0 && cancelled != nullptr &&
 						cancelled->load(std::memory_order_relaxed))
 						return;
-					bool stands = true;
-					neighbours.Near(*plant.Site, [&](const Plant &other, float distance2) {
-						if (other.Priority < plant.Priority || &other == &plant) return true;
-						const float apart = (plant.Spacing + other.Spacing) * 0.5f;
-						if (distance2 >= apart * apart) return true;
-						stands = other.Priority == plant.Priority && other.Site->Key < plant.Site->Key;
-						return stands;
-					});
-					if (stands) stand.push_back(plant);
+					if (neighbours.Stands(plant)) stand.push_back(plant);
 				}
 				if (stratum + 1 < STRATUM_COUNT) shades.emplace_back(space, stand, reaches[stratum].Crown);
 
