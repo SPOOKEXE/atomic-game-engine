@@ -87,6 +87,6 @@ moves on the authority's fixed tick. Poses are drawn on the client only.
 - [Animation design](../../docs/system-plans/characters/animation.md): tracks, `AnimationGraph` and
   `Animate`. It is a plan page: check the script source before relying on a later item.
 - Demos: `MotionMatching` (matcher, feet, ponytail, face), `CrowdStress` (many bots and fidelity),
-  `SkinBench` (skin deformation), `Tuft` (a film of a creature made in scripts), `TownCadence`,
+  `SkinBench` (skin deformation), `Tuft` (a film of a creature made in scripts), `Concert` (a band that plays, a crowd moved by its shader), `TownCadence`,
   `SoftBodies` (IK and spring bones), `DrivingRange` (ragdolls).
 - `atomic-input-devices` for player controls, `atomic-physics` for bodies and soft bodies.

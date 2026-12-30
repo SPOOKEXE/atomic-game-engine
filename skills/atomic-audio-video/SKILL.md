@@ -48,7 +48,7 @@ Reverb, filters, occlusion, ducking, surround, streamed music and voice chat.
 
 ## Read next
 
-- Demos: `Assets` (sound and video bays), `Fireworks` (positional one-shots), `WildSoundTests` (which sounds of the shared library `WildSound` a place gets).
+- Demos: `Assets` (sound and video bays), `Fireworks` (positional one-shots), `Concert` (a show that follows the clock of a song), `WildSoundTests` (which sounds of the shared library `WildSound` a place gets).
 - `WildSound` in `builtin_demos/shared/libraries` sounds a landscape by itself: wind, surf, creeks, birds, steps. `Start({ Camera = camera })`.
 - Source: `mono.engine/scene/include/engine/scene/Sounds.hpp` (playback model),
   `mono.engine/audio` (mixer), `mono.engine/audiocodec`, `mono.engine/videocodec`.
