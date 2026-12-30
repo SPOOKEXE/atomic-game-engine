@@ -7,6 +7,7 @@
 #include <engine/vegetation/Placement.hpp>
 #include <engine/vegetation/Species.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -19,14 +20,20 @@ namespace engine::vegetation {
 		bool operator==(const PlantReach &) const = default;
 	};
 
-	// The table for a layer on round ground.
+	// The tables for a layer on round ground, some 50 ms of work for each planet that has species of its own.
 	//
-	// @param species Of the layer, with the biomes of a planet each belongs to, as `Generation` has
-	//                them.
+	// @param species   Of the layer, with the biomes each belongs to on every planet, as `Generation` has
+	// them.
+	// @param cancelled Looked at between two tables.
+	// @return Null if it was cancelled.
+	// @threadsafe
 	std::shared_ptr<const scene::FarWoods> MakeFarWoods(
 		std::span<const SpeciesRecipe> species,
 		std::span<const uint32_t> biomes,
 		const PlacementSettings &settings,
-		const PlantReach &reach
+		const PlantReach &reach,
+		const std::atomic<bool> &cancelled
 	);
+	// How many tables the calling thread has made. A tick makes none.
+	uint64_t FarWoodsMadeHere();
 }

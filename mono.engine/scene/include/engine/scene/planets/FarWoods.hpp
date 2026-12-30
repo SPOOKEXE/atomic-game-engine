@@ -50,7 +50,7 @@ namespace engine::scene {
 	float ThicketAt(const PlanetPlace &foot, const WoodShift &shift);
 	inline constexpr float THICKETS = 0.5f;
 
-	// The wood of each climate.
+	// The wood of each climate, on each planet.
 	struct FarWoods {
 		// Texels along the degrees, the moisture and the metres over the sea.
 		static constexpr uint32_t WARMTHS = 64, DAMPS = 32, WATERS = 8;
@@ -74,7 +74,10 @@ namespace engine::scene {
 		// How much of the woods the layer grows: its `Density`, up to all of them.
 		float Stands = 1.0f;
 		WoodShift Shift{};
-		// `PAGES`, warmth after warmth:
+		// How many tables stand one after the other in `Pages`: one for each body of the ground in its order,
+		// or a single one where all of them grow the same.
+		uint32_t Planets = 1;
+		// `PAGES` for each table, warmth after warmth:
 		// 1. the shares under crowns in a wood and in the open, the part that is wood, the metres
 		//    of a tree by `TALLEST`;
 		// 2. the square root of the crowns' linear colour, the metres of a crown by `WIDEST`;

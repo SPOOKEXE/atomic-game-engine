@@ -1,6 +1,7 @@
 // Plants on round bodies: as many on each square metre everywhere, along the up of their place,
 // the same on a server and its clients, and none in water or where somebody dug.
 
+#include "../src/FarWoodsTable.hpp"
 #include "../src/LowPlants.hpp"
 #include "../src/PlantGeometry.hpp"
 #include "../src/RoundPlacement.hpp"
@@ -77,6 +78,17 @@ namespace {
 	double Dot(const PlanetPlace &a, const PlanetPlace &b) {
 		return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 	}
+
+	// Without any, whoever waits for a task does it.
+	struct Workers {
+		explicit Workers(unsigned count) {
+			engine::parallel::Jobs::Stop();
+			engine::parallel::Jobs::Start(count);
+		}
+		~Workers() {
+			engine::parallel::Jobs::Stop();
+		}
+	};
 
 	// A ball in empty space with one layer on it, and somebody who looks at it.
 	struct Ball {
@@ -163,6 +175,18 @@ namespace {
 		void Tick(VegetationRole role) {
 			World.AdvanceTick(1.0f / 60.0f);
 			StreamVegetation(World, role, Budget);
+		}
+		// Ticks until a worker has told how the woods go on past the last tree.
+		std::shared_ptr<const scene::FarWoods> AwaitWoods() {
+			for (int tick = 0; tick < 20'000; ++tick) {
+				Tick(VegetationRole::Presented);
+				if (const auto *const shown = World.Resource<scene::FarWoodsShown>();
+					shown != nullptr && shown->Woods != nullptr)
+					return shown->Woods;
+				std::this_thread::sleep_for(std::chrono::microseconds(500));
+			}
+			FAIL("no worker told the woods far off");
+			return nullptr;
 		}
 		void Settle(VegetationRole role = VegetationRole::Presented) {
 			for (int tick = 0; tick < 20000; ++tick) {
@@ -655,15 +679,6 @@ TEST_CASE("an eye that flies over a planet finds its trees grown where it comes 
 }
 
 TEST_CASE("a camera that flies low over a planet is waited for by nothing and finds the ground grown") {
-	struct Workers {
-		explicit Workers(unsigned count) {
-			engine::parallel::Jobs::Stop();
-			engine::parallel::Jobs::Start(count);
-		}
-		~Workers() {
-			engine::parallel::Jobs::Stop();
-		}
-	};
 	const Workers workers(6);
 	VegetationLayer layer = Ball::Near();
 	layer.ViewDistance = 80.0f;
@@ -1416,6 +1431,8 @@ TEST_CASE("ground of a planet says where its low plants have not come yet, also 
 			if (SquaredBetween(square.Middle, foot) < 2.0 * square.Half * square.Half) return &square;
 		return nullptr;
 	};
+	ball.LookAt(Unit({-1.0, 0.3, 0.0}));
+	ball.AwaitWoods();
 	for (const PlanetPlace &way : {home, away, home}) {
 		ball.LookAt(way);
 		ball.Tick(VegetationRole::Presented);
@@ -1451,38 +1468,59 @@ TEST_CASE("ground of a planet says where its low plants have not come yet, also 
 	CHECK((shown == nullptr || (shown->Woods == nullptr && shown->Bare == nullptr)));
 }
 
-TEST_CASE("woods and shrubs from afar are those of the planet below, whatever grows on others") {
+TEST_CASE("each planet has its own woods and shrubs from afar, and no tick has to make them") {
 	VegetationLayer layer = Ball::Near();
 	layer.FarDistance = 200.0f;
 	layer.Invented = 0.5f;
 	layer.Strangeness = 0.1f;
 	scene::TerrainPlanet planet = Ball::Bare();
 	planet.Seed = 4;
-	const auto pagesOf = [&](std::initializer_list<uint32_t> others) {
+	const Workers workers(2);
+	using Texel = std::array<uint8_t, 4>;
+	constexpr size_t TABLE = scene::FarWoods::PAGE * scene::FarWoods::PAGES;
+	const PlanetPlace way = Unit({0.2, 0.3, 1.0});
+	// The table of each planet, by its seed.
+	const auto tablesOf = [&](std::vector<uint32_t> seeds) {
+		planet.Seed = seeds[0];
 		Ball ball(layer, planet);
-		double off = 0.0;
-		for (const uint32_t seed : others) {
+		for (size_t index = 1; index < seeds.size(); ++index) {
 			scene::TerrainPlanet other = planet;
-			other.Seed = seed;
-			off += 20.0 * RADIUS;
-			other.Position = Vector3(float(off), 0.0f, 0.0f);
+			other.Seed = seeds[index];
+			other.Position = Vector3(float(index) * 20.0f * float(RADIUS), 0.0f, 0.0f);
 			const ecs::Entity body =
 				ball.World.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")), "Other");
 			*ball.World.GetMutable<scene::TerrainPlanet>(body) = other;
 			ball.World.SetParent(body, scene::TerrainInstanceOf(ball.World));
 		}
-		REQUIRE(ball.Ground().Round->Bodies().size() == others.size() + 1);
-		ball.LookAt(Unit({0.2, 0.3, 1.0}));
-		for (int tick = 0; tick < 3; ++tick)
-			ball.Tick(VegetationRole::Presented);
-		const auto *const shown = ball.World.Resource<scene::FarWoodsShown>();
-		REQUIRE(shown != nullptr);
-		REQUIRE(shown->Woods != nullptr);
-		return shown->Woods->Pages;
+		const std::span<const scene::RoundGround::Body> bodies = ball.Ground().Round->Bodies();
+		REQUIRE(bodies.size() == seeds.size());
+		const uint64_t made = FarWoodsMadeHere();
+		ball.LookAt(way);
+		const std::shared_ptr<const scene::FarWoods> woods = ball.AwaitWoods();
+		REQUIRE(woods->Planets == bodies.size());
+		REQUIRE(woods->Pages->size() == TABLE * bodies.size());
+		// Who flies to another planet finds the same ones there.
+		if (seeds.size() > 1) {
+			scene::Transform *const eye = ball.World.GetMutable<scene::Transform>(ball.Eye);
+			eye->Frame.Position = eye->Frame.Position + Vector3(20.0f * float(RADIUS), 0.0f, 0.0f);
+			for (int tick = 0; tick < 5; ++tick)
+				ball.Tick(VegetationRole::Presented);
+			CHECK(ball.World.Resource<scene::FarWoodsShown>()->Woods == woods);
+		}
+		CHECK(FarWoodsMadeHere() == made);
+		std::map<uint32_t, std::vector<Texel>> tables;
+		for (size_t index = 0; index < bodies.size(); ++index) {
+			const auto first = woods->Pages->begin() + ptrdiff_t(TABLE * index);
+			tables[uint32_t(bodies[index].Land->Planet().Seed)] = {first, first + ptrdiff_t(TABLE)};
+		}
+		return tables;
 	};
-	const auto alone = pagesOf({}), among = pagesOf({9, 11, 12});
-	REQUIRE(alone->size() == among->size());
-	CHECK(std::memcmp(alone->data(), among->data(), alone->size() * sizeof((*alone)[0])) == 0);
+	const auto among = tablesOf({4, 9, 11});
+	REQUIRE(among.size() == 3);
+	CHECK(among.at(4) != among.at(9));
+	CHECK(among.at(9) != among.at(11));
+	for (const uint32_t seed : {4u, 9u})
+		CHECK(tablesOf({seed}).at(seed) == among.at(seed));
 }
 
 TEST_CASE("shrubs and ground cover of a planet stand as LowPlants tells it to whoever draws them from afar") {

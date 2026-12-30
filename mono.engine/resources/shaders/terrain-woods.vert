@@ -31,11 +31,12 @@ void main() {
 	outPainted = vertex.Material < 16 ? 1.0 : 0.0;
 	outShore = vertex.Shore;
 	// Told by the place alone, so that chunks meet.
-	float height = TerrainHeight(vertex.Place), over = height - TERRAIN_AIR(TerrainBodyAt(vertex.Place)).y;
-	vec3 seek = WoodSeek(TerrainClimateAt(vertex.Place, height, length(vertex.Place) * 0.001), over);
+	int body = TerrainBodyAt(vertex.Place);
+	float height = TerrainHeight(vertex.Place), over = height - TERRAIN_AIR(body).y, of = WoodsOf(body);
+	vec3 seek = WoodSeek(max(of, 0.0), TerrainClimateAt(vertex.Place, height, length(vertex.Place) * 0.001), over);
 	// Lower to where it is too steep, or the woods behind a bare ridge would hang over it: a tree far off has
 	// no stem.
 	outAbove = min(WoodPage(seek, 0.0).w * WOOD_TALLEST * WOOD_GIANT, inSlice.x) *
-		WoodRoots(TerrainLevel(vertex.Normal, vertex.Place));
+		WoodRoots(TerrainLevel(vertex.Normal, vertex.Place)) * step(0.0, of);
 	gl_Position = terrain.ViewProjection * vec4(vertex.Place + TerrainUp(vertex.Place) * outAbove, 1.0);
 }

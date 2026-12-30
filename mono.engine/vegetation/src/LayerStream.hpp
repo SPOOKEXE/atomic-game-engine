@@ -152,6 +152,11 @@ namespace engine::vegetation {
 		bool Fine = true;
 		parallel::Arrival<void> Result;
 	};
+	struct WoodsJob {
+		uint64_t Rules = 0;
+		PlantReach Reach;
+		parallel::Arrival<std::shared_ptr<const scene::FarWoods>> Result;
+	};
 	struct GrownIndividual {
 		std::shared_ptr<const FoliageMeshes> Meshes;
 		double Milliseconds = 0.0;
@@ -171,6 +176,7 @@ namespace engine::vegetation {
 		std::vector<PlaceJob> Places;
 		std::vector<IndividualJob> Individuals;
 		std::optional<TileJob> Tile;
+		std::optional<WoodsJob> Woods;
 		parallel::TaskScope Scope;
 
 		// @param lane `Frame` for the trunks a body may soon touch. The tick may have to wait
@@ -244,8 +250,8 @@ namespace engine::vegetation {
 			const core::Vector3 &centre, float radius, bool ground, std::vector<PlantNear> &out
 		) const;
 
-		// How its woods go on past the last tree on the body below the first viewer, or null on flat ground and
-		// for a layer that ends near by.
+		// How its woods go on past the last tree. Null on flat ground, for a layer that ends near by, and
+		// until a worker has told it for all planets.
 		const std::shared_ptr<const scene::FarWoods> &Woods() const {
 			return FarOff;
 		}
@@ -640,11 +646,11 @@ namespace engine::vegetation {
 		// As `Woods` gives it, and the rules and the distance it was made for.
 		//@{
 		std::shared_ptr<const scene::FarWoods> FarOff;
-		// For each planet that has species of its own, once a viewer was there.
-		std::vector<std::shared_ptr<const scene::FarWoods>> FarOffs;
 		uint64_t FarOffRules = 0;
 		PlantReach FarOffReach;
 		//@}
+		// Makes the next of them.
+		std::unique_ptr<Batch> FarOffComing;
 		// Whether regions far away wait whose chunks came or went, and until which tick.
 		bool RegionsHeld = false;
 		uint64_t HeldUntil = 0;

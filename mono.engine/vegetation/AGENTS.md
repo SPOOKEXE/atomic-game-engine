@@ -45,6 +45,8 @@ guide for someone using it.
   sites, and with half of them gone the ground fills up as before. What gaps take, `SpacingFor`
   gives back inside a group. The thickets are `scene::ThicketAt`, which a shader repeats.
 - The colour of leaves is `LeavesOnGround`, for plants and for whoever draws them from afar.
+- `MakeFarWoods` takes some 50 ms for each planet. A worker makes the tables of all of them at once and no
+  tick may make one. Each body is drawn by its own table, or without woods until that is there.
 - A tree that falls to a neighbour still pushes out others, so a wide `Spacing` with much
   `Abundance` thins the whole wood: giants get a small `Abundance`.
 - Invented species follow from the planet's seed, the biome and two numbers of the layer, never from which

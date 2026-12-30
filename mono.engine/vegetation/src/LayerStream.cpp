@@ -256,6 +256,8 @@ namespace engine::vegetation {
 		for (const Batches *batches : {&Timed, &Loose})
 			for (const std::unique_ptr<Batch> &batch : *batches)
 				batch->Scope.Cancel();
+		FarOff.reset();
+		if (FarOffComing != nullptr) FarOffComing->Scope.Cancel();
 	}
 
 	void LayerStream::TakeBatches(Batches &out) {
@@ -269,6 +271,8 @@ namespace engine::vegetation {
 			out.push_back(std::move(batch));
 			return true;
 		});
+		if (FarOffComing != nullptr && FarOffComing->Scope.CancelFlag().load(std::memory_order_relaxed))
+			out.push_back(std::move(FarOffComing));
 	}
 
 	bool LayerStream::TakeAdrift() {
@@ -551,27 +555,35 @@ namespace engine::vegetation {
 		const bool far =
 			Now->Cells != nullptr && role == VegetationRole::Presented && Settings.Density > 0.0f;
 		const float from = far ? FarReachOf(Settings) : 0.0f;
-		if (from <= 0.0f) {
-			FarOff.reset();
-			FarOffs.clear();
-			return;
-		}
 		const PlantReach reach{Settings.GroundDistance, Settings.ViewDistance, from};
-		if (FarOffRules != Now->Rules || FarOffReach != reach) FarOffs.clear();
-		FarOffRules = Now->Rules;
-		FarOffReach = reach;
-		const bool alike = Now->Biomes.size() <= Now->Species.size();
-		if (!alike && Eyes.empty()) return;
-		const size_t planet = alike ? 0 : size_t(Eyes.front().Body);
-		if (planet >= FarOffs.size()) FarOffs.resize(planet + 1);
-		if (FarOffs[planet] == nullptr) {
-			const std::span<const uint32_t> rows = BiomesOn(Now->Biomes, Now->Species.size(), planet);
-			std::vector<uint32_t> biomes(rows.begin(), rows.end());
-			for (uint32_t &one : biomes)
-				one &= (1u << scene::PLANET_BIOMES) - 1;
-			FarOffs[planet] = MakeFarWoods(Now->Species, biomes, Now->Settings, reach);
+		const bool wanted = from > 0.0f;
+		if (FarOffComing != nullptr) {
+			const WoodsJob &job = *FarOffComing->Woods;
+			const bool right = wanted && job.Rules == Now->Rules && job.Reach == reach;
+			if (!right) FarOffComing->Scope.Cancel();
+			FarOffComing->Scope.Poll();
+			if (FarOffComing->Scope.Outstanding() == 0) {
+				if (right && !job.Result.Failed()) {
+					FarOff = job.Result.Take();
+					FarOffRules = job.Rules;
+					FarOffReach = job.Reach;
+				}
+				FarOffComing.reset();
+			}
 		}
-		FarOff = FarOffs[planet];
+		if (!wanted) FarOff.reset();
+		if (!wanted || FarOffComing != nullptr ||
+			(FarOff != nullptr && FarOffRules == Now->Rules && FarOffReach == reach))
+			return;
+		// For all planets at once, long before anybody comes to the next one.
+		auto batch = std::make_unique<Batch>(parallel::TaskLane::Background, "vegetation.far");
+		const std::atomic<bool> &cancelled = batch->Scope.CancelFlag();
+		batch->Woods = {
+			Now->Rules, reach, batch->Scope.Start("vegetation.far-woods", [now = Now, reach, &cancelled] {
+				return MakeFarWoods(now->Species, now->Biomes, now->Settings, reach, cancelled);
+			})
+		};
+		FarOffComing = std::move(batch);
 	}
 
 	// Keeps what stands on round ground when only the world's origin moved: plants there are told

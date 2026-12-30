@@ -73,13 +73,13 @@ namespace engine::render {
 			info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
 			info.width = FarWoods::WARMTHS;
 			info.height = FarWoods::DAMPS;
-			info.layer_count_or_depth = FarWoods::WATERS * FarWoods::PAGES;
+			info.layer_count_or_depth = FarWoods::WATERS * FarWoods::PAGES * woods.Planets;
 			info.num_levels = 1;
 			info.sample_count = SDL_GPU_SAMPLECOUNT_1;
 			SDL_GPUTexture *const made = gpu::CreateTexture(device, &info);
 			SDL_GPUTransferBufferCreateInfo room{};
 			room.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-			room.size = uint32_t(FarWoods::PAGE * FarWoods::PAGES * 4);
+			room.size = uint32_t(woods.Pages->size() * sizeof((*woods.Pages)[0]));
 			SDL_GPUTransferBuffer *const staging = gpu::CreateTransferBuffer(device, &room);
 			void *const mapped = made != nullptr && staging != nullptr
 									 ? SDL_MapGPUTransferBuffer(device, staging, false)
@@ -128,8 +128,18 @@ namespace engine::render {
 			float(woods->Shift[0]),
 			float(woods->Shift[1]),
 			float(woods->Shift[2]),
-			round->Nearest(eye).Land->Planet().HasSea ? 1.0f : 0.0f
+			1.0f / float(FarWoods::PAGES * woods->Planets)
 		};
+		const std::span<const scene::RoundGround::Body> bodies = round->Bodies();
+		const scene::RoundGround::Body *const nearest = &round->Nearest(eye);
+		for (size_t index = 0, next = 1; index < bodies.size(); ++index) {
+			const size_t row = &bodies[index] == nearest ? 0 : next++;
+			// A table of other bodies than these is nobody's.
+			const bool own = woods->Planets == bodies.size();
+			const float table = own ? float(index) : woods->Planets == 1 ? 0.0f : -1.0f;
+			out.Of[row / 4][glm::length_t(row % 4)] =
+				table < 0.0f ? -1.0f : 2.0f * table + (bodies[index].Land->Planet().HasSea ? 1.0f : 0.0f);
+		}
 		out.Table = {
 			FarWoods::COLDEST,
 			1.0f / (FarWoods::WARMEST - FarWoods::COLDEST),

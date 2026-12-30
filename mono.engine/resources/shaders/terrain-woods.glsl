@@ -137,12 +137,12 @@ const vec2 WOOD_REEDS = vec2(-0.3, 0.1);
 //              down to the crowns.
 WoodStand WoodAt(vec3 at, float level, float width, vec3 way, float shell) {
 	if (terrainWoods.Eye.y <= 0.0) return WOOD_NONE;
-	float height = TerrainHeight(at), over = height - TERRAIN_AIR(TerrainBodyAt(at)).y;
-	bool sea = terrainWoods.Shift.w > 0.5;
-	float roots = WoodRoots(level);
+	int body = TerrainBodyAt(at);
+	float height = TerrainHeight(at), over = height - TERRAIN_AIR(body).y, of = WoodsOf(body), roots = WoodRoots(level);
+	bool sea = WoodSea(of);
 	woodRooted = 0.0;
-	if (roots <= 0.0 || (sea && over < WOOD_REEDS.x)) return WOOD_NONE;
-	vec3 seek = WoodSeek(TerrainClimateAt(at, height, width), over);
+	if (of < 0.0 || roots <= 0.0 || (sea && over < WOOD_REEDS.x)) return WOOD_NONE;
+	vec3 seek = WoodSeek(of, TerrainClimateAt(at, height, width), over);
 	woodSought = seek;
 	woodFoot = TerrainPlaceOf(at) - TerrainUp(at) * height;
 	vec4 stands = WoodPage(seek, 0.0), bare = WoodPage(seek, 8.0);
@@ -151,7 +151,7 @@ WoodStand WoodAt(vec3 at, float level, float width, vec3 way, float shell) {
 	woodBushes = bare.z;
 	if (bare.x + bare.y > 0.004) {
 		// Told from the whole body, since these maps are drawn larger.
-		vec3 whole = TerrainUp(at) * TERRAIN_BODY(TerrainBodyAt(at)).w;
+		vec3 whole = TerrainUp(at) * TERRAIN_BODY(body).w;
 		float beach = bare.y * (1.0 - smoothstep(1.5, 3.5, over));
 		if (beach > 0.0) woodStrand = 1.0 - beach * (1.0 - WoodThicket(whole * 0.25, width * 0.25));
 		if (bare.x > 0.0) woodSand = bare.x * (1.0 - WoodThicket(whole * 0.125, width * 0.125));

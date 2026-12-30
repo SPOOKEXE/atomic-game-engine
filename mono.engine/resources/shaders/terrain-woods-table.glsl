@@ -8,7 +8,7 @@ layout(set = TERRAIN_UNIFORM_SET, binding = TERRAIN_WOODS) uniform TerrainWoods 
 	// tree stands, zero for no woods. z: metres at which the crowns end. w: metres the shell lies
 	// over the ground.
 	vec4 Eye;
-	// Where the pattern of the copses begins, and in w whether there is a sea.
+	// Where the pattern of the copses begins, and in w one over how many pages the table has.
 	vec4 Shift;
 	// The coldest of the table and one over how many degrees it has, one over its metres over the sea,
 	// and one over how much of the woods is grown.
@@ -21,6 +21,9 @@ layout(set = TERRAIN_UNIFORM_SET, binding = TERRAIN_WOODS) uniform TerrainWoods 
 	// The axes of the cells around the eye that say where, and in w one over the metres of one.
 	vec4 Across;
 	vec4 Down;
+	// Of each body: which of the tables is its own, times two, and one more where it has a sea. Below zero
+	// for a body without any.
+	vec4 Of[2];
 	// 32 rows of 32 cells, a byte each: how much of the ground cover is missing in the low half of it, and
 	// of the shrubs in the high.
 	uvec4 Bare[64];
@@ -32,8 +35,17 @@ const vec3 WOOD_TEXELS = vec3(64.0, 32.0, 8.0);
 // The top of a giant, by the height of its wood.
 const float WOOD_GIANT = 1.25;
 
+// @param at What `WoodSeek` gives.
 vec4 WoodPage(vec3 at, float page) {
-	return textureLod(terrainWoodPages, vec3(at.xy, (at.z + page) / 9.0), 0.0);
+	return textureLod(terrainWoodPages, vec3(at.xy, (at.z + page) * terrainWoods.Shift.w), 0.0);
+}
+
+// What `Of` says of a body, and whether it has a sea.
+float WoodsOf(int body) {
+	return terrainWoods.Of[body >> 2][body & 3];
+}
+bool WoodSea(float of) {
+	return fract(of * 0.5) > 0.25;
 }
 
 // What nearly every tree wants of slope: 1 on land up to 25 degrees steep, 0 from 40 on.
@@ -45,11 +57,14 @@ float WoodRoots(float level) {
 
 // Where in the table a place is.
 //
+// @param of   As `WoodsOf` gives it, zero or more.
 // @param over Metres over the sea.
-vec3 WoodSeek(vec3 climate, float over) {
+vec3 WoodSeek(float of, vec3 climate, float over) {
 	vec3 seek = vec3(
 		(climate.x - terrainWoods.Table.x) * terrainWoods.Table.y, climate.y,
-		terrainWoods.Shift.w > 0.5 ? over * terrainWoods.Table.z : 1.0
+		WoodSea(of) ? over * terrainWoods.Table.z : 1.0
 	);
-	return (clamp(seek, 0.0, 1.0) * (WOOD_TEXELS - 1.0) + 0.5) / WOOD_TEXELS;
+	seek = (clamp(seek, 0.0, 1.0) * (WOOD_TEXELS - 1.0) + 0.5) / WOOD_TEXELS;
+	seek.z += floor(of * 0.5) * 9.0;
+	return seek;
 }

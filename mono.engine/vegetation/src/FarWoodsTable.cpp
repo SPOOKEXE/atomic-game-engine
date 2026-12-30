@@ -5,6 +5,7 @@
 
 #include <engine/scene/planets/PlanetBiomes.hpp>
 #include <engine/vegetation/Biomes.hpp>
+#include <engine/vegetation/Layer.hpp>
 #include <engine/vegetation/PlanetWoods.hpp>
 
 #include <algorithm>
@@ -124,107 +125,138 @@ namespace engine::vegetation {
 		}
 	}
 
+	namespace {
+		// @param pages Room for `FarWoods::PAGES`.
+		void WriteTable(
+			std::span<const SpeciesRecipe> species,
+			std::span<const uint32_t> biomes,
+			const PlacementSettings &settings,
+			float stands,
+			std::array<uint8_t, 4> *pages
+		) {
+			const std::array<Grown, scene::PLANET_BIOMES> grown = GrownBy(species, biomes);
+			const LowPlants low(species, biomes, settings);
+			size_t at = 0;
+			for (uint32_t water = 0; water < FarWoods::WATERS; ++water)
+				for (uint32_t damp = 0; damp < FarWoods::DAMPS; ++damp)
+					for (uint32_t warmth = 0; warmth < FarWoods::WARMTHS; ++warmth, ++at) {
+						const scene::PlanetClimate climate{
+							FarWoods::COLDEST + (FarWoods::WARMEST - FarWoods::COLDEST) * float(warmth) /
+													float(FarWoods::WARMTHS - 1),
+							float(damp) / float(FarWoods::DAMPS - 1),
+							0.5f
+						};
+						const scene::PlanetBiomeShares shares = scene::PlanetBiomesOf(
+							climate, FarWoods::HIGHEST * float(water) / float(FarWoods::WATERS - 1)
+						);
+						const LowStand shrubs = low.At(Stratum::Understory, shares, climate),
+									   grass = low.At(Stratum::Ground, shares, climate);
+						pages[at + FarWoods::PAGE * 4] = {
+							Part(shrubs.Cover),
+							Part(shrubs.Height / FarWoods::SHRUB_TALLEST),
+							Part(shrubs.Width / FarWoods::SHRUB_WIDEST),
+							Part(shrubs.Hides / std::max(shrubs.Cover, 1e-4f))
+						};
+						pages[at + FarWoods::PAGE * 5] = Texel(shrubs.Colour, grass.Hides);
+						pages[at + FarWoods::PAGE * 6] = Texel(shrubs.Darker, shrubs.Dark);
+						pages[at + FarWoods::PAGE * 7] =
+							Texel(grass.Colour, grass.Height / FarWoods::GRASS_TALLEST);
+						pages[at + FarWoods::PAGE * 8] = {
+							Part(shares[size_t(scene::PlanetBiome::Desert)]),
+							Part(2.0f * shares[size_t(scene::PlanetBiome::TropicalShore)]),
+							Part(shrubs.Bushes),
+							0
+						};
+						const scene::PlanetBiomeShares woody = PlanetWoods::WoodySharesOf(shares);
+						float whole = 0.0f, open = 0.0f;
+						WoodSample wood;
+						// Of the darker and of the lighter trees.
+						std::array<float, 2> halves{}, cones{}, differ{};
+						Color3 darker{0.0f, 0.0f, 0.0f};
+						for (size_t biome = 0; biome < shares.size(); ++biome) {
+							const Grown &of = grown[biome];
+							const BiomeWood &own = of.Wood;
+							const float cover = woody[biome] * own.Cover * stands;
+							if (own.Stands == WoodStand::None || cover <= 0.0f) continue;
+							whole += cover;
+							if (own.Stands == WoodStand::Thin) open += cover;
+							wood.CrownWidth += own.CrownWidth * cover;
+							wood.Height += own.Height * cover;
+							wood.Colour = wood.Colour + own.Colour * cover;
+							const std::array<float, 2> parts{cover * of.Dark, cover * (1.0f - of.Dark)};
+							darker = darker + of.Darker * parts[0];
+							for (size_t half = 0; half < halves.size(); ++half) {
+								halves[half] += parts[half];
+								cones[half] += of.Pointed[half] * parts[half];
+								differ[half] += of.Differ[half] * cover;
+							}
+						}
+						if (whole <= 0.0f) continue;
+						const float by = 1.0f / whole;
+						const std::array<float, 2> each{
+							1.0f / std::max(halves[0], 1e-6f), 1.0f / std::max(halves[1], 1e-6f)
+						};
+						pages[at] = {
+							Part(whole),
+							Part(open),
+							Part(PlanetWoods::PartOf(shares)),
+							Part(wood.Height * by / FarWoods::TALLEST)
+						};
+						pages[at + FarWoods::PAGE] = {
+							Part(std::sqrt(wood.Colour.R * by)),
+							Part(std::sqrt(wood.Colour.G * by)),
+							Part(std::sqrt(wood.Colour.B * by)),
+							Part(wood.CrownWidth * by / FarWoods::WIDEST)
+						};
+						pages[at + FarWoods::PAGE * 2] = {
+							Part(cones[0] * each[0]),
+							Part(cones[1] * each[1]),
+							Part(differ[0] * by),
+							Part(differ[1] * by)
+						};
+						pages[at + FarWoods::PAGE * 3] = {
+							Part(std::sqrt(darker.R * each[0])),
+							Part(std::sqrt(darker.G * each[0])),
+							Part(std::sqrt(darker.B * each[0])),
+							Part(halves[0] * by)
+						};
+					}
+		}
+
+		thread_local uint64_t MADE = 0;
+	}
+
+	uint64_t FarWoodsMadeHere() {
+		return MADE;
+	}
+
 	std::shared_ptr<const FarWoods> MakeFarWoods(
 		std::span<const SpeciesRecipe> species,
 		std::span<const uint32_t> biomes,
 		const PlacementSettings &settings,
-		const PlantReach &reach
+		const PlantReach &reach,
+		const std::atomic<bool> &cancelled
 	) {
-		const std::array<Grown, scene::PLANET_BIOMES> grown = GrownBy(species, biomes);
 		const float stands = std::clamp(settings.Density, 0.0f, 1.0f);
-		auto pages = std::make_shared<std::vector<std::array<uint8_t, 4>>>(FarWoods::PAGE * FarWoods::PAGES);
-		const LowPlants low(species, biomes, settings);
-		size_t at = 0;
-		for (uint32_t water = 0; water < FarWoods::WATERS; ++water)
-			for (uint32_t damp = 0; damp < FarWoods::DAMPS; ++damp)
-				for (uint32_t warmth = 0; warmth < FarWoods::WARMTHS; ++warmth, ++at) {
-					const scene::PlanetClimate climate{
-						FarWoods::COLDEST + (FarWoods::WARMEST - FarWoods::COLDEST) * float(warmth) /
-												float(FarWoods::WARMTHS - 1),
-						float(damp) / float(FarWoods::DAMPS - 1),
-						0.5f
-					};
-					const scene::PlanetBiomeShares shares = scene::PlanetBiomesOf(
-						climate, FarWoods::HIGHEST * float(water) / float(FarWoods::WATERS - 1)
-					);
-					const LowStand shrubs = low.At(Stratum::Understory, shares, climate),
-								   grass = low.At(Stratum::Ground, shares, climate);
-					(*pages)[at + FarWoods::PAGE * 4] = {
-						Part(shrubs.Cover),
-						Part(shrubs.Height / FarWoods::SHRUB_TALLEST),
-						Part(shrubs.Width / FarWoods::SHRUB_WIDEST),
-						Part(shrubs.Hides / std::max(shrubs.Cover, 1e-4f))
-					};
-					(*pages)[at + FarWoods::PAGE * 5] = Texel(shrubs.Colour, grass.Hides);
-					(*pages)[at + FarWoods::PAGE * 6] = Texel(shrubs.Darker, shrubs.Dark);
-					(*pages)[at + FarWoods::PAGE * 7] =
-						Texel(grass.Colour, grass.Height / FarWoods::GRASS_TALLEST);
-					(*pages)[at + FarWoods::PAGE * 8] = {
-						Part(shares[size_t(scene::PlanetBiome::Desert)]),
-						Part(2.0f * shares[size_t(scene::PlanetBiome::TropicalShore)]),
-						Part(shrubs.Bushes),
-						0
-					};
-					const scene::PlanetBiomeShares woody = PlanetWoods::WoodySharesOf(shares);
-					float whole = 0.0f, open = 0.0f;
-					WoodSample wood;
-					// Of the darker and of the lighter trees.
-					std::array<float, 2> halves{}, cones{}, differ{};
-					Color3 darker{0.0f, 0.0f, 0.0f};
-					for (size_t biome = 0; biome < shares.size(); ++biome) {
-						const Grown &of = grown[biome];
-						const BiomeWood &own = of.Wood;
-						const float cover = woody[biome] * own.Cover * stands;
-						if (own.Stands == WoodStand::None || cover <= 0.0f) continue;
-						whole += cover;
-						if (own.Stands == WoodStand::Thin) open += cover;
-						wood.CrownWidth += own.CrownWidth * cover;
-						wood.Height += own.Height * cover;
-						wood.Colour = wood.Colour + own.Colour * cover;
-						const std::array<float, 2> parts{cover * of.Dark, cover * (1.0f - of.Dark)};
-						darker = darker + of.Darker * parts[0];
-						for (size_t half = 0; half < halves.size(); ++half) {
-							halves[half] += parts[half];
-							cones[half] += of.Pointed[half] * parts[half];
-							differ[half] += of.Differ[half] * cover;
-						}
-					}
-					if (whole <= 0.0f) continue;
-					const float by = 1.0f / whole;
-					const std::array<float, 2> each{
-						1.0f / std::max(halves[0], 1e-6f), 1.0f / std::max(halves[1], 1e-6f)
-					};
-					(*pages)[at] = {
-						Part(whole),
-						Part(open),
-						Part(PlanetWoods::PartOf(shares)),
-						Part(wood.Height * by / FarWoods::TALLEST)
-					};
-					(*pages)[at + FarWoods::PAGE] = {
-						Part(std::sqrt(wood.Colour.R * by)),
-						Part(std::sqrt(wood.Colour.G * by)),
-						Part(std::sqrt(wood.Colour.B * by)),
-						Part(wood.CrownWidth * by / FarWoods::WIDEST)
-					};
-					(*pages)[at + FarWoods::PAGE * 2] = {
-						Part(cones[0] * each[0]),
-						Part(cones[1] * each[1]),
-						Part(differ[0] * by),
-						Part(differ[1] * by)
-					};
-					(*pages)[at + FarWoods::PAGE * 3] = {
-						Part(std::sqrt(darker.R * each[0])),
-						Part(std::sqrt(darker.G * each[0])),
-						Part(std::sqrt(darker.B * each[0])),
-						Part(halves[0] * by)
-					};
-				}
+		const size_t planets = species.empty() ? 1 : std::max(biomes.size() / species.size(), size_t{1});
+		constexpr size_t TABLE = FarWoods::PAGE * FarWoods::PAGES;
+		auto pages = std::make_shared<std::vector<std::array<uint8_t, 4>>>(TABLE * planets);
+		for (size_t planet = 0; planet < planets; ++planet) {
+			if (cancelled.load(std::memory_order_relaxed)) return nullptr;
+			const std::span<const uint32_t> rows = BiomesOn(biomes, species.size(), planet);
+			std::vector<uint32_t> known(rows.begin(), rows.end());
+			for (uint32_t &one : known)
+				one &= (1u << scene::PLANET_BIOMES) - 1;
+			WriteTable(species, known, settings, stands, pages->data() + TABLE * planet);
+			++MADE;
+		}
 		auto woods = std::make_shared<FarWoods>();
 		woods->From = reach.Trees;
 		woods->GrassTo = reach.Grass;
 		woods->ShrubsTo = reach.Shrubs;
 		woods->Stands = stands;
 		woods->Shift = scene::WoodShiftOf(settings.Seed);
+		woods->Planets = uint32_t(planets);
 		uint64_t signature = settings.Seed;
 		for (const float number : {reach.Trees, reach.Grass, reach.Shrubs, stands})
 			signature = Combine(signature, std::bit_cast<uint32_t>(number));

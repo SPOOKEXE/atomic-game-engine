@@ -28,6 +28,8 @@ namespace engine::render {
 		static constexpr int BARE_SIDE = 32;
 
 		glm::vec4 Eye{0.0f}, Shift{0.0f}, Table{0.0f}, Sun{0.0f}, Low{0.0f}, Across{0.0f}, Down{0.0f};
+		// In the order of `TerrainRulesUniforms::Bodies`.
+		std::array<glm::vec4, scene::MAXIMUM_PLANETS / 4> Of{};
 		std::array<glm::uvec4, size_t(BARE_SIDE) * BARE_SIDE / 16> Bare{};
 
 		bool operator==(const TerrainWoodsUniforms &) const = default;
