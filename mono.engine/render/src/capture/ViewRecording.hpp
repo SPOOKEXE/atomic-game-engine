@@ -360,6 +360,9 @@ namespace engine::render {
 			std::span<const uint8_t> drawn = {}
 		) const;
 
+		// A number for what draws pictures inside this view, by its kind and which of them it is.
+		uint64_t PictureOwner(core::Name kind, uint64_t which = 0) const;
+
 		// Finds the parts that some pictures show as impostors, before the first of their
 		// passes opens. `HidePartPicture` takes them out of the mask `DrawWorldInto` draws
 		// a picture's meshes with, and `DrawPartPicture` draws them after the plants.
@@ -378,8 +381,9 @@ namespace engine::render {
 		//@}
 
 		// Finds the plants of some pictures, before the first of their passes opens.
-		// They replace the ones asked for before.
-		void PrepareFoliagePictures(std::span<const FoliageLook> looks);
+		// They replace the ones asked for before. Pictures of the same `PictureOwner` keep
+		// their lists on the device between frames.
+		void PrepareFoliagePictures(uint64_t whose, std::span<const FoliageLook> looks);
 
 		// Draws one of those pictures' plants into its open pass, after
 		// `DrawWorldInto`, and leaves the pass as `PrimeScenePass` does with `frame`
@@ -396,7 +400,7 @@ namespace engine::render {
 
 		// The same two steps for the smooth ground. See `nodes/TerrainNodes.cpp`.
 		//@{
-		void PrepareTerrainPictures(std::span<const TerrainLook> looks);
+		void PrepareTerrainPictures(uint64_t whose, std::span<const TerrainLook> looks);
 		void DrawTerrainPicture(
 			SDL_GPURenderPass *pass,
 			size_t picture,

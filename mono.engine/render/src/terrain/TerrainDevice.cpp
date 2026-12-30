@@ -351,7 +351,10 @@ namespace engine::render {
 	}
 
 	void TerrainDevice::DropHeld(RendererAccess::Impl &state, Held &held) {
-		if (Shown == &held) Shown = nullptr;
+		if (Shown == &held) {
+			Shown = nullptr;
+			Inner = nullptr;
+		}
 		held.Chunks.Retire();
 		const auto release = [&](Buffer &buffer) {
 			if (buffer.Handle != nullptr)
@@ -362,6 +365,9 @@ namespace engine::render {
 		release(held.List.Turf.Arguments);
 		for (Calls &calls : held.List.Own)
 			release(calls.Arguments);
+		for (const std::unique_ptr<Pictured> &pictures : held.Pictures)
+			release(pictures->Drawn.Arguments);
+		held.Pictures.clear();
 	}
 
 	void TerrainDevice::LetGo(RendererAccess::Impl &state, std::unique_ptr<Held> held) {
@@ -967,7 +973,7 @@ namespace engine::render {
 		Last = {};
 		Shown = nullptr;
 		// Nobody asks for pictures of the ground where the graph draws none.
-		Inner.Looks.clear();
+		Inner = nullptr;
 		if (Ends.Outstanding() != 0) Ends.Poll();
 		TendChunks(state);
 		// Quiet frames keep no staging of the last burst.
@@ -1190,24 +1196,62 @@ namespace engine::render {
 	}
 
 	void TerrainDevice::Settle(bool submitted) {
-		for (auto &[key, held] : Grounds)
+		for (auto &[key, held] : Grounds) {
 			if (std::exchange(held->List.Carried, false) && !submitted) held->List.Set = 0;
+			if (submitted) continue;
+			for (const std::unique_ptr<Pictured> &pictures : held->Pictures)
+				pictures->Set = 0;
+		}
 	}
 
 	void TerrainDevice::PreparePictures(
-		RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, std::span<const TerrainLook> looks
+		RendererAccess::Impl &state,
+		SDL_GPUCommandBuffer *command,
+		uint64_t whose,
+		std::span<const TerrainLook> looks
 	) {
-		Inner.Looks.clear();
+		Inner = nullptr;
 		if (Shown == nullptr || looks.empty() || (Use == TerrainUse::Ground && Picture == nullptr)) return;
 		ENGINE_PROFILE_CAT("prepare terrain pictures", core::ProfileCategory::Render);
-		ListChunks(looks, Inner);
-		const std::pair<Buffer *, std::span<const std::byte>> upload{
-			&Inner.Arguments, std::as_bytes(std::span<const SDL_GPUIndexedIndirectDrawCommand>(Inner.Rows))
-		};
-		if (Inner.Rows.empty()) return;
-		if (!Reserve(state.Device, Inner.Arguments, upload.second.size(), SDL_GPU_BUFFERUSAGE_INDIRECT) ||
-			!Send(state.Device, command, {&upload, 1}))
-			Inner.Looks.clear();
+		auto &all = Shown->Pictures;
+		auto found = std::ranges::find(all, whose, &Pictured::Whose);
+		if (found == all.end()) {
+			// Those nobody asked for in a while go when others come.
+			std::erase_if(all, [&](const std::unique_ptr<Pictured> &old) {
+				if (old->Seen + TERRAIN_KEPT_FRAMES >= Serial) return false;
+				if (old->Drawn.Arguments.Handle != nullptr)
+					gpu::ReleaseBuffer(state.Device, old->Drawn.Arguments.Handle);
+				return true;
+			});
+			all.push_back(std::make_unique<Pictured>());
+			all.back()->Whose = whose;
+			found = std::prev(all.end());
+		}
+		Pictured &own = **found;
+		own.Seen = Serial;
+		const Listed &list = Shown->List;
+		if (own.Set == list.Set && own.OriginSteps == list.OriginSteps && own.OriginStep == list.OriginStep &&
+			std::ranges::equal(own.Looks, looks)) {
+			// The eye they are drawn from may have moved.
+			for (size_t look = 0; look < looks.size(); ++look)
+				own.Drawn.Looks[look].View = FromEye(looks[look].ViewProjection);
+			Inner = &own.Drawn;
+			return;
+		}
+		own.Set = 0;
+		ListChunks(looks, own.Drawn);
+		const auto bytes = std::as_bytes(std::span<const SDL_GPUIndexedIndirectDrawCommand>(own.Drawn.Rows));
+		if (!bytes.empty()) {
+			const std::pair<Buffer *, std::span<const std::byte>> upload{&own.Drawn.Arguments, bytes};
+			if (!Reserve(state.Device, own.Drawn.Arguments, bytes.size(), SDL_GPU_BUFFERUSAGE_INDIRECT) ||
+				!Send(state.Device, command, {&upload, 1}))
+				return;
+		}
+		own.Set = list.Set;
+		own.OriginSteps = list.OriginSteps;
+		own.OriginStep = list.OriginStep;
+		own.Looks.assign(looks.begin(), looks.end());
+		Inner = &own.Drawn;
 	}
 
 	// --- Drawing --------------------------------------------------------------
@@ -1325,7 +1369,7 @@ namespace engine::render {
 	) {
 		if (!(picture ? DrawsPicture(*picture) : Draws(TerrainEye::Camera))) return 0;
 		if (picture)
-			return DrawCalls(command, pass, Inner, *picture, PassClip::OfScene(Inner.Looks[*picture].View));
+			return DrawCalls(command, pass, *Inner, *picture, PassClip::OfScene(Inner->Looks[*picture].View));
 		return DrawCalls(
 			command,
 			pass,
@@ -1365,7 +1409,7 @@ namespace engine::render {
 		const std::array rows = CoverRows(state);
 		SDL_BindGPUFragmentStorageBuffers(pass, 0, rows.data(), uint32_t(rows.size()));
 		SDL_PushGPUFragmentUniformData(command, 2, &light, sizeof(light));
-		return DrawCalls(command, pass, Inner, picture, PassClip::OfScene(Inner.Looks[picture].View));
+		return DrawCalls(command, pass, *Inner, picture, PassClip::OfScene(Inner->Looks[picture].View));
 	}
 
 	uint32_t TerrainDevice::DrawPictureDepth(
@@ -1377,7 +1421,7 @@ namespace engine::render {
 	) {
 		if (!DrawsPicture(picture)) return 0;
 		state.Graphics.Bind(pass, Shadow, formats);
-		return DrawCalls(command, pass, Inner, picture, PassClip::OfOwnDepth(Inner.Looks[picture].View));
+		return DrawCalls(command, pass, *Inner, picture, PassClip::OfOwnDepth(Inner->Looks[picture].View));
 	}
 
 	DecalGround TerrainDevice::DetailOf(const TerrainView &ground) const {
@@ -1405,10 +1449,10 @@ namespace engine::render {
 		state.Graphics.Bind(pass, Mask, formats);
 		const glm::vec4 value{float(mark) / 255.0f, 0.0f, 0.0f, 0.0f};
 		SDL_PushGPUFragmentUniformData(command, 0, &value, sizeof(value));
-		const Calls &calls = picture ? Inner : Shown->List.Own[size_t(TerrainEye::Camera)];
+		const Calls &calls = picture ? *Inner : Shown->List.Own[size_t(TerrainEye::Camera)];
 		const size_t look = picture.value_or(0);
 		const PassClip fromEye =
-			PassClip::OfScene(picture ? Inner.Looks[look].View : FromEye(viewProjection));
+			PassClip::OfScene(picture ? Inner->Looks[look].View : FromEye(viewProjection));
 		// Marks lie on a few chunks out of thousands. Those are drawn one by one, or all
 		// at once when they are many.
 		constexpr size_t MOST_ALONE = 64;
@@ -1468,8 +1512,6 @@ namespace engine::render {
 		for (SDL_GPUShader **const shader : {&Whole, &LayerFragment, &ReliefFragment})
 			if (*shader != nullptr) SDL_ReleaseGPUShader(state.Device, std::exchange(*shader, nullptr));
 		if (Tiled != nullptr) SDL_ReleaseGPUSampler(state.Device, std::exchange(Tiled, nullptr));
-		if (Inner.Arguments.Handle != nullptr)
-			gpu::ReleaseBuffer(state.Device, std::exchange(Inner.Arguments.Handle, nullptr));
 		for (SDL_GPUTransferBuffer **const buffer : {&Staging, &Burst})
 			if (*buffer != nullptr) gpu::ReleaseTransferBuffer(state.Device, std::exchange(*buffer, nullptr));
 	}

@@ -254,9 +254,15 @@ namespace engine::render {
 		);
 
 		// The same for the pictures inside the view prepared last, such as mirrors.
-		// Between passes, before their pass opens.
+		// Between passes, before their pass opens. Pictures that see what they saw the last
+		// time send nothing.
+		//
+		// @param whose Tells these pictures from others of the frame, see `PictureOwner`.
 		void PreparePictures(
-			RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, std::span<const TerrainLook> looks
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			uint64_t whose,
+			std::span<const TerrainLook> looks
 		);
 
 		bool Draws(TerrainEye eye) const {
@@ -269,7 +275,7 @@ namespace engine::render {
 			return Draws(eye) ? ShownContent : 0;
 		}
 		bool DrawsPicture(size_t picture) const {
-			return Shown != nullptr && Inner.Draws(picture);
+			return Shown != nullptr && Inner != nullptr && Inner->Draws(picture);
 		}
 
 		// Draws the chunks one eye sees in the open pass.
@@ -432,6 +438,15 @@ namespace engine::render {
 			// Whether the frame that carried it has not been submitted yet.
 			bool Carried = false;
 		};
+		// The same for some pictures inside a view, which are prepared together.
+		struct Pictured {
+			uint64_t Whose = 0, Seen = 0;
+			uint64_t Set = 0;
+			std::array<int64_t, 3> OriginSteps{};
+			float OriginStep = 0.0f;
+			std::vector<TerrainLook> Looks;
+			Calls Drawn;
+		};
 		struct Held {
 			explicit Held(TerrainChunkPool &pool) : Chunks(pool) {}
 
@@ -440,6 +455,7 @@ namespace engine::render {
 			uint64_t Seen = 0;
 			TerrainChunks Chunks;
 			Listed List;
+			std::vector<std::unique_ptr<Pictured>> Pictures;
 			// When a planet was first asked for and first shown, for one line of the log.
 			uint64_t AskedAt = 0, ShownAt = 0;
 			bool Told = false;
@@ -596,7 +612,8 @@ namespace engine::render {
 		TerrainRulesUniforms Rules;
 		TerrainColoursUniforms Colours;
 		TerrainTurfUniforms Turf;
-		Calls Inner;
+		// Of the pictures prepared last, or null without any.
+		const Calls *Inner = nullptr;
 		SDL_GPUTransferBuffer *Staging = nullptr;
 		uint32_t StagingBytes = 0;
 		// What chunks go up through, while they arrive.

@@ -2,6 +2,7 @@
 // each patch ends where it belongs, also when it takes the place of one that left. What stays
 // is not sent again, and a field that changes sends and has looked through itself alone.
 
+#include "../PictureScenes.hpp"
 #include "../StageFixture.hpp"
 #include "FoliageShapes.hpp"
 #include "RendererAccess.hpp"
@@ -197,6 +198,45 @@ TEST_CASE("plants that stay send nothing, wherever the camera looks", "[render][
 	CHECK(walked.Show(patches) > 0);
 	walked.Scene.Draw();
 	quiet("after a change");
+}
+
+TEST_CASE(
+	"the pictures of mouths and doorways send nothing while all stands still", "[render][foliage][gpu]"
+) {
+	std::vector<scene::FoliageBatch> patches;
+	for (int place = 0; place < SIDE * SIDE; ++place)
+		patches.push_back(Patch(place, 1 + place % 3, 0.1f * float(place)));
+	Planted walked;
+	walked.Scene.View.CameraFrame = core::CFrame::LookAt({0.0f, 4.0f, 12.0f}, {0.0f, 2.0f, 0.0f});
+	// One is drawn as a cube of six faces each time, the other a face at a time and from the eye.
+	auto &light = walked.Scene.View.Lighting;
+	light.WormholeCount = 2;
+	light.Wormholes[0] =
+		PassageScene(scene::WormholeShape::Sphere, {-3.0f, 2.0f, 0.0f}, {-20.0f, 2.0f, -9.0f}, {1.7f, 1.7f});
+	light.Wormholes[1] =
+		PassageScene(scene::WormholeShape::Box, {3.0f, 2.0f, 0.0f}, {20.0f, 2.0f, -9.0f}, {1.5f, 1.9f});
+	light.Wormholes[1].EntityA = light.Wormholes[0].EntityA + 10;
+	light.Wormholes[1].EntityB = light.Wormholes[0].EntityB + 10;
+	(void)walked.Show(patches);
+	const FoliageCounts &counts = walked.Counts();
+	// Every face of a cube has had its turn twice.
+	for (int frame = 0; frame < 26; ++frame)
+		walked.Scene.Draw();
+	CHECK(walked.Counts().PictureCandidates > 0);
+	for (int frame = 0; frame < 14; ++frame) {
+		const core::GpuTrafficFrame sent = walked.Sent();
+		INFO("frame " << frame << ": " << sent.UploadBytes << " bytes in " << sent.Uploads << " copies");
+		CHECK(sent.Uploads == 0);
+	}
+	const HdrImage kept = walked.Scene.Capture("image-export");
+	// What is kept for each is what a frame of its own makes.
+	patches[0] = Patch(0, 2, 1.0f);
+	CHECK(walked.Show(patches) > 0);
+	patches[0] = Patch(0, 1, 0.0f);
+	CHECK(walked.Show(patches) > 0);
+	for (int frame = 0; frame < 26; ++frame)
+		walked.Scene.Draw();
+	CHECK(DisplayError(kept, walked.Scene.Capture("image-export")) < 0.002f);
 }
 
 TEST_CASE("a table of runs keeps them in place and fills its gaps", "[render][foliage]") {

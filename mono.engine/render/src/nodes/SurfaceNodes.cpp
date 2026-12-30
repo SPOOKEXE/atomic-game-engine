@@ -201,7 +201,7 @@ namespace engine::render {
 					entry.Height
 				);
 			}
-			PrepareFoliagePictures(looks);
+			PrepareFoliagePictures(PictureOwner(core::Name("surfaces")), looks);
 		}
 		// Nor has the ground.
 		if (Input.Source->Terrain != nullptr) {
@@ -210,7 +210,7 @@ namespace engine::render {
 			for (size_t index = 0; index < looks.size(); ++index) {
 				looks[index] = {showsAll(index), captures.Entries[index].Matrices.ViewProjection};
 			}
-			PrepareTerrainPictures(looks);
+			PrepareTerrainPictures(PictureOwner(core::Name("surfaces")), looks);
 		}
 		bool captureUploadedRibbons = false;
 		const auto uploadRibbons = [&](std::span<const effects::RibbonVertex> vertices,

@@ -40,10 +40,11 @@ namespace engine::render {
 		return true;
 	}
 
-	void ViewRecording::PrepareTerrainPictures(std::span<const TerrainLook> looks) {
-		if (State->PaintedWater != nullptr) State->PaintedWater->PreparePictures(*State, Live.Command, looks);
+	void ViewRecording::PrepareTerrainPictures(uint64_t whose, std::span<const TerrainLook> looks) {
+		if (State->PaintedWater != nullptr)
+			State->PaintedWater->PreparePictures(*State, Live.Command, whose, looks);
 		if (State->Terrain == nullptr || !GraphEnabled(core::Name("terrain"))) return;
-		State->Terrain->PreparePictures(*State, Live.Command, looks);
+		State->Terrain->PreparePictures(*State, Live.Command, whose, looks);
 	}
 
 	void ViewRecording::DrawTerrainPicture(

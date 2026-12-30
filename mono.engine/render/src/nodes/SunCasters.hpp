@@ -193,6 +193,8 @@ namespace engine::render {
 			SDL_GPUTransferBuffer *Transfer = nullptr;
 			uint32_t Capacity = 0;
 			std::vector<uint32_t> Rows;
+			// What the device has of them.
+			std::vector<uint32_t> Sent;
 		};
 		// The near map's, which are others in every frame of an eye that moves, and those of
 		// the wide ones, one map after another.

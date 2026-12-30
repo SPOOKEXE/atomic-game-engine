@@ -2,6 +2,7 @@
 // parts. `FoliageDevice` prepared their draws before the first pass opened; the
 // sun's maps take the same plants in `ShadowNodes.cpp`.
 
+#include "ContentHash.hpp"
 #include "capture/ViewPreparation.hpp"
 #include "capture/ViewRecording.hpp"
 #include "foliage/FoliageDevice.hpp"
@@ -111,9 +112,13 @@ namespace engine::render {
 		return look;
 	}
 
-	void ViewRecording::PrepareFoliagePictures(std::span<const FoliageLook> looks) {
+	uint64_t ViewRecording::PictureOwner(core::Name kind, uint64_t which) const {
+		return ContentHash().Add(kind.Id()).Add(Input.TargetSlot).Add(which).Value();
+	}
+
+	void ViewRecording::PrepareFoliagePictures(uint64_t whose, std::span<const FoliageLook> looks) {
 		if (State->Foliage == nullptr || !GraphEnabled(core::Name("foliage"))) return;
-		State->Foliage->PreparePictures(*State, Live.Command, *Input.Source, looks);
+		State->Foliage->PreparePictures(*State, Live.Command, *Input.Source, whose, looks);
 	}
 
 	void ViewRecording::DrawFoliagePicture(

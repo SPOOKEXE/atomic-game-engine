@@ -472,9 +472,11 @@ namespace engine::render {
 		plants.Ends = false;
 		plants.Skip = 1;
 		plants.Fades = false;
-		PrepareFoliagePictures(std::span(&plants, 1));
+		const uint64_t whose =
+			PictureOwner(core::Name("sun map of a place"), reinterpret_cast<uintptr_t>(&casters));
+		PrepareFoliagePictures(whose, std::span(&plants, 1));
 		const TerrainLook ground{true, light, false};
-		PrepareTerrainPictures(std::span(&ground, 1));
+		PrepareTerrainPictures(whose, std::span(&ground, 1));
 
 		// Only what falls in it, like the near map's own, or everything if it cannot be picked.
 		SunCasters::Maps maps{};

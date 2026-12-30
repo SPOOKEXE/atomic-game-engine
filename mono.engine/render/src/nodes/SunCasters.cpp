@@ -40,6 +40,7 @@ namespace engine::render {
 
 	bool SunCasters::Reserve(Stream &stream, uint32_t rows) {
 		if (rows <= stream.Capacity) return true;
+		stream.Sent.clear();
 		if (stream.Buffer != nullptr) gpu::ReleaseBuffer(Device, stream.Buffer);
 		if (stream.Transfer != nullptr) gpu::ReleaseTransferBuffer(Device, stream.Transfer);
 		stream.Capacity = std::max(rows, stream.Capacity * 2);
@@ -60,7 +61,7 @@ namespace engine::render {
 	bool SunCasters::Send(Stream &stream, SDL_GPUCommandBuffer *command) {
 		// An empty stream still has to be bound.
 		if (!Reserve(stream, std::max(uint32_t(stream.Rows.size()), 1u))) return false;
-		if (stream.Rows.empty()) return true;
+		if (stream.Rows.empty() || stream.Rows == stream.Sent) return true;
 		ENGINE_PROFILE_CAT("sun casters.upload", core::ProfileCategory::Render);
 		const auto bytes = uint32_t(stream.Rows.size() * sizeof(uint32_t));
 		void *const mapped = SDL_MapGPUTransferBuffer(Device, stream.Transfer, true);
@@ -76,6 +77,7 @@ namespace engine::render {
 		const SDL_GPUBufferRegion to{stream.Buffer, 0, bytes};
 		gpu::UploadBuffer(copy, &from, &to, true, "sun-casters");
 		SDL_EndGPUCopyPass(copy);
+		stream.Sent = stream.Rows;
 		return true;
 	}
 

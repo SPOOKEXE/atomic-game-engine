@@ -329,10 +329,14 @@ namespace engine::render {
 		// Culls the plants `Prepare` brought for some pictures inside the view,
 		// outside any pass. Replaces the pictures asked for before, whose draws must
 		// be recorded by then.
+		//
+		// @param whose Tells these pictures from others of the frame, see `PictureOwner`. Each
+		//              keeps its tables on the device, so one that sees the same sends nothing.
 		void PreparePictures(
 			RendererAccess::Impl &state,
 			SDL_GPUCommandBuffer *command,
 			const View &view,
+			uint64_t whose,
 			std::span<const FoliageLook> looks
 		);
 
@@ -732,6 +736,12 @@ namespace engine::render {
 			uint32_t Impostors = 0, Shades = 0;
 		};
 
+		// The eyes of pictures that are not being drawn now, with their tables.
+		struct Parked {
+			uint64_t Whose = 0, Seen = 0;
+			std::vector<Eye> Eyes;
+		};
+
 		// One batch in the map of crowns.
 		struct CrownCall {
 			glm::vec4 Position{0.0f}, Rotation{0.0f}, Crown{0.0f}, Discs{0.0f};
@@ -753,6 +763,11 @@ namespace engine::render {
 			Stock Plants;
 			// Those of the view itself, and of the pictures inside it.
 			Tables Own, Inner;
+			// Whose eyes `Inner` has, the eyes of the others, and the buffers the device fills
+			// again for every picture. Those go round by the place of an eye.
+			uint64_t InnerOf = 0;
+			std::vector<Parked> Others;
+			std::vector<std::array<Buffer, 3>> Files;
 			// The map of crowns, where it lies and what it was made from.
 			CrownMap Shade;
 			glm::vec4 CrownWindow{0.0f};
@@ -855,6 +870,11 @@ namespace engine::render {
 		Run *Take(const scene::FoliageBatch &batch);
 		void Drop(uint64_t key);
 		void DropRuns(std::span<Run *const> runs, std::span<const uint64_t> keys);
+		// Hands `Inner`, with `count` eyes or more, to the pictures of `whose` and parks the eyes
+		// it had.
+		void TurnTo(SDL_GPUDevice *device, uint64_t whose, size_t count);
+		// Calls `each` with every eye of a scene.
+		static void EachEye(Scene &scene, const std::function<void(Eye &)> &each);
 		// Lets go what a field held before.
 		void DropOld(Held &held);
 		void DropField(const Held &held);

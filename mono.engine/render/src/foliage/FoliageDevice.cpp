@@ -943,6 +943,13 @@ namespace engine::render {
 		return made;
 	}
 
+	void FoliageDevice::EachEye(Scene &scene, const std::function<void(Eye &)> &each) {
+		std::ranges::for_each(scene.Own.Eyes, each);
+		std::ranges::for_each(scene.Inner.Eyes, each);
+		for (Parked &parked : scene.Others)
+			std::ranges::for_each(parked.Eyes, each);
+	}
+
 	void FoliageDevice::Drop(SDL_GPUDevice *device, Scene &scene) {
 		const auto release = [&](Buffer &buffer) {
 			if (buffer.Handle != nullptr) gpu::ReleaseBuffer(device, buffer.Handle);
@@ -950,18 +957,20 @@ namespace engine::render {
 		};
 		release(scene.Plants.Batches.Held);
 		release(scene.Ways);
-		for (Tables *tables : {&scene.Own, &scene.Inner}) {
-			release(tables->Species.Held);
-			for (Eye &eye : tables->Eyes)
-				for (Buffer *buffer :
-					 {&eye.Chunks.Held,
-					  &eye.Rooms.Held,
-					  &eye.Calls.Held,
-					  &eye.Buckets,
-					  &eye.Visible,
-					  &eye.Arguments})
-					release(*buffer);
-		}
+		release(scene.Own.Species.Held);
+		release(scene.Inner.Species.Held);
+		EachEye(scene, [&](Eye &eye) {
+			for (Buffer *buffer :
+				 {&eye.Chunks.Held,
+				  &eye.Rooms.Held,
+				  &eye.Calls.Held,
+				  &eye.Buckets,
+				  &eye.Visible,
+				  &eye.Arguments})
+				release(*buffer);
+		});
+		for (std::array<Buffer, 3> &file : scene.Files)
+			std::ranges::for_each(file, release);
 		ReleaseCrownMap(device, scene.Shade);
 		if (Now == &scene) Now = nullptr;
 	}
@@ -2091,14 +2100,13 @@ namespace engine::render {
 			scene->Trampled.Forget();
 			scene->CrownKey = scene->CrownFrom = 0;
 			scene->CrownTurns = std::max(scene->CrownTurns, 1u);
-			for (Tables *tables : {&scene->Own, &scene->Inner}) {
-				forget(tables->Species);
-				for (Eye &eye : tables->Eyes) {
-					for (Table *const table : {&eye.Chunks, &eye.Rooms, &eye.Calls})
-						forget(*table);
-					eye.Filed = 0;
-				}
-			}
+			forget(scene->Own.Species);
+			forget(scene->Inner.Species);
+			EachEye(*scene, [&](Eye &eye) {
+				for (Table *const table : {&eye.Chunks, &eye.Rooms, &eye.Calls})
+					forget(*table);
+				eye.Filed = 0;
+			});
 		}
 	}
 
@@ -2408,21 +2416,55 @@ namespace engine::render {
 		return true;
 	}
 
+	void FoliageDevice::TurnTo(SDL_GPUDevice *device, uint64_t whose, size_t count) {
+		Scene &scene = *Now;
+		std::vector<Eye> &eyes = scene.Inner.Eyes;
+		const auto files = [](Eye &eye) { return std::array{&eye.Buckets, &eye.Visible, &eye.Arguments}; };
+		if (scene.InnerOf != whose) {
+			if (scene.Files.size() < eyes.size()) scene.Files.resize(eyes.size());
+			for (size_t index = 0; index < eyes.size(); ++index)
+				for (size_t which = 0; which < 3; ++which) {
+					Buffer &file = scene.Files[index][which];
+					if (file.Handle != nullptr) gpu::ReleaseBuffer(device, file.Handle);
+					file = std::exchange(*files(eyes[index])[which], {});
+				}
+			// The place `whose` had goes to those that leave.
+			auto place = std::ranges::find(scene.Others, whose, &Parked::Whose);
+			if (place == scene.Others.end()) place = scene.Others.emplace(place);
+			std::swap(place->Eyes, eyes);
+			place->Whose = std::exchange(scene.InnerOf, whose);
+			place->Seen = Serial;
+			std::erase_if(scene.Others, [&](Parked &parked) {
+				if (parked.Seen + FOLIAGE_KEPT_FRAMES >= Serial) return false;
+				for (Eye &eye : parked.Eyes)
+					for (const Table *const table : {&eye.Chunks, &eye.Rooms, &eye.Calls})
+						if (table->Held.Handle != nullptr) gpu::ReleaseBuffer(device, table->Held.Handle);
+				return true;
+			});
+		}
+		if (eyes.size() < count) eyes.resize(count);
+		for (size_t index = 0; index < std::min(eyes.size(), scene.Files.size()); ++index)
+			for (size_t which = 0; which < 3; ++which)
+				if (Buffer &held = *files(eyes[index])[which]; held.Handle == nullptr)
+					held = std::exchange(scene.Files[index][which], {});
+	}
+
 	void FoliageDevice::PreparePictures(
 		RendererAccess::Impl &state,
 		SDL_GPUCommandBuffer *command,
 		const View &view,
+		uint64_t whose,
 		std::span<const FoliageLook> looks
 	) {
 		ENGINE_PROFILE_CAT("prepare foliage pictures", core::ProfileCategory::Render);
 		if (Now == nullptr) return;
+		TurnTo(state.Device, whose, looks.size());
 		Tables &tables = Now->Inner;
 		for (Eye &eye : tables.Eyes) {
 			eye.Draws.clear();
 			eye.Candidates = 0;
 		}
 		if (looks.empty() || !Ready || Picture == nullptr || Now->Listed != Serial) return;
-		if (tables.Eyes.size() < looks.size()) tables.Eyes.resize(looks.size());
 		ReadLadders(state, view, tables);
 		(void)Finish(state, command, view, looks, tables, true);
 		for (size_t index = 0; index < looks.size(); ++index) {
