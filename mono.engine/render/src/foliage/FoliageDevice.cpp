@@ -2227,7 +2227,8 @@ namespace engine::render {
 	bool FoliageDevice::SendTrampled(
 		RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, const View &view, const core::Vector3 &eye
 	) {
-		Bent.Trail = Bent.TrailFrom = glm::vec4(0.0f);
+		Bent.Trail = glm::vec4(0.0f);
+		Bent.TrailFrom = {0.0f, 0.0f, 0.0f, Now->Shaken};
 		Moves.clear();
 		static const scene::TrampleTrail NONE;
 		const scene::TrampleTrail &trail = view.Trampled != nullptr ? *view.Trampled : NONE;
@@ -2264,7 +2265,7 @@ namespace engine::render {
 		};
 		constexpr double AROUND = TRAMPLE_CELL * double(TRAMPLE_TILE * TRAMPLE_TILES);
 		Bent.Trail = {float(TrampleWindow::ClockOf(trail.Seconds)), eye.X, eye.Z, 1.0f};
-		Bent.TrailFrom = {wrapped(0, AROUND), wrapped(1, TRAMPLE_HEIGHTS), wrapped(2, AROUND), 0.0f};
+		Bent.TrailFrom = {wrapped(0, AROUND), wrapped(1, TRAMPLE_HEIGHTS), wrapped(2, AROUND), Now->Shaken};
 		return true;
 	}
 
@@ -2334,9 +2335,10 @@ namespace engine::render {
 		Now = &SceneOf(view, world, name);
 		Now->Seen = Serial;
 		// A wind after a calm begins where its speed has the gusts.
-		Now->GustsGone = Now->Blew > 0.0f && Bent.Wind.w > 0.0f
-							 ? CarryGusts(Now->GustsGone, Bent.Clock.x, Now->Blew, Bent.Wind.w)
-							 : 0.0;
+		const bool blows = Now->Blew > 0.0f && Bent.Wind.w > 0.0f;
+		Now->GustsGone = blows ? CarryGusts(Now->GustsGone, Bent.Clock.x, Now->Blew, Bent.Wind.w) : 0.0;
+		Now->ShakeGone = blows ? CarryShake(Now->ShakeGone, Bent.Clock.x, Now->Blew, Bent.Wind.w) : 0.0;
+		Now->Shaken = float(double(Bent.Clock.x) * ShakePace(Bent.Wind.w) + Now->ShakeGone);
 		Now->Blew = Bent.Wind.w;
 		Bent.Wind.y = float(Now->GustsGone);
 		for (Tables *tables : {&Now->Own, &Now->Inner})

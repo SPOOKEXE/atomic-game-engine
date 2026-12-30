@@ -36,7 +36,7 @@ layout(set = 1, binding = 0) uniform Frame {
 	// How much each shakes what it goes through, 0 to 1.
 	vec4 Shakes[FOLIAGE_TREADS / 4u];
 	// For `foliage-trample.glsl`: its clock, where the eye is over the ground, and whether any
-	// way was trodden. Then the world's origin, wrapped as the window is.
+	// way was trodden. Then the world's origin, wrapped as the window is, and `WindSway`'s `shaken`.
 	vec4 Trail;
 	vec4 TrailFrom;
 	// Of `ViewProjection`.
@@ -86,12 +86,12 @@ vec3 FoliageOwnSway(FoliageSpecies kind, vec3 root, vec3 still, float scale, flo
 //
 // @return How far the wind moves it from there.
 //
-// `wind` and `clock` are laid out as in `Frame`.
-vec3 FoliageLean(FoliageSpecies kind, vec3 sway, vec3 root, vec3 still, float scale, float weight, float phase, vec4 wind, vec4 clock) {
+// `wind` and `clock` are laid out as in `Frame`, and `shaken` is as `WindSway` has it.
+vec3 FoliageLean(FoliageSpecies kind, vec3 sway, vec3 root, vec3 still, float scale, float weight, float phase, vec4 wind, vec4 clock, float shaken) {
 	if (wind.w <= 0.0 || weight <= 0.0) return vec3(0.0);
 	return WindSway(
 		wind, root.xz + clock.yz, still, max(kind.Shape.x * scale, 0.01), sway.x * scale * weight,
-		sway.y * scale * weight, phase, sway.z, clock.x
+		sway.y * scale * weight, phase, sway.z, clock.x, shaken
 	);
 }
 
@@ -295,7 +295,7 @@ FoliageVertex LoadFoliageVertex(vec3 position, vec3 normal) {
 	vec3 sway = paint.Swayed ? paint.Sway : FoliageOwnSway(kind, root, still, scale, length(position.xz));
 	vec3 middle = root + FoliageTurn(batch.Rotation, FoliageTurn(turn, kind.Centre.xyz * scale));
 	FoliageVertex vertex;
-	vec3 blown = upright + FoliageLean(kind, sway, root, still, scale, wind.x, wind.y, frame.Wind, frame.Clock);
+	vec3 blown = upright + FoliageLean(kind, sway, root, still, scale, wind.x, wind.y, frame.Wind, frame.Clock, frame.TrailFrom.w);
 	vertex.Root = root;
 	vertex.Arm = blown;
 #ifndef FOLIAGE_UPRIGHT
@@ -304,7 +304,7 @@ FoliageVertex LoadFoliageVertex(vec3 position, vec3 normal) {
 #endif
 	vertex.World = root + vertex.Arm;
 #ifdef FOLIAGE_MOTION
-	vec3 before = upright + FoliageLean(kind, sway, root, still, scale, wind.x, wind.y, motion.Wind, motion.Clock);
+	vec3 before = upright + FoliageLean(kind, sway, root, still, scale, wind.x, wind.y, motion.Wind, motion.Clock, motion.TrailFrom.w);
 	vertex.Before = FoliageTrodden(kind, root, before, middle, scale, differ, true);
 #endif
 	vertex.Normal = FoliageTurn(batch.Rotation, FoliageTurn(turn, normal));

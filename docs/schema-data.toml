@@ -77944,10 +77944,10 @@ nullable = false
 reads = ["scene.GlobalWind"]
 writes = ["scene.GlobalWind"]
 
-["classes"."Workspace"."properties"."WindScale"]
-name = "WindScale"
-type = "Float"
-value_size = 4
+["classes"."Workspace"."properties"."WindFromWeather"]
+name = "WindFromWeather"
+type = "Bool"
+value_size = 1
 kind = "Resource"
 writable = true
 predicted_writable = false

@@ -232,6 +232,17 @@ namespace engine::render {
 		);
 	}
 
+	// Seconds of shaking in a second of a wind of `speed` over 10 m/s, as `WindShakePace` of
+	// `wind-sway.glsl` has it.
+	inline double ShakePace(float speed) {
+		return 0.35 + 0.65 * std::min(double(speed), 1.0);
+	}
+
+	// As `CarryGusts` for the leaves' own shake, in seconds of it.
+	inline double CarryShake(double gone, double seconds, float before, float now) {
+		return gone + seconds * (ShakePace(before) - ShakePace(now));
+	}
+
 	// Everything a frame's foliage is prepared from.
 	struct FoliageFrame {
 		std::array<FoliageLook, size_t(FoliageEye::Count)> Looks;
@@ -284,6 +295,7 @@ namespace engine::render {
 		std::array<glm::vec4, 3 * MAXIMUM_FOLIAGE_TREADS> Treads{};
 		std::array<glm::vec4, MAXIMUM_FOLIAGE_TREADS / 4> Shakes{};
 		glm::vec4 Trail{0.0f};
+		// Its last is the shake's own clock.
 		glm::vec4 TrailFrom{0.0f};
 	};
 
@@ -800,6 +812,9 @@ namespace engine::render {
 			// further on than that speed has them. See `CarryGusts`.
 			float Blew = 0.0f;
 			double GustsGone = 0.0;
+			// The same for the shake, in seconds of it, and what its clock says. See `CarryShake`.
+			double ShakeGone = 0.0;
+			float Shaken = 0.0f;
 			// The ways trodden round its eye.
 			TrampleWindow Trampled;
 			Buffer Ways;

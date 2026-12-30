@@ -1,7 +1,7 @@
 #pragma once
 
 // The wind an author sets for a whole world, through `Workspace.GlobalWind` and
-// `Workspace.WindScale`.
+// `Workspace.WindFromWeather`.
 //
 // Presentation state, as all of `Atmosphere.hpp` is: plants, an authored `Vertex` and the
 // ripples on water take it. The height of simulated waves, cloth, particles and the drift of
@@ -12,6 +12,7 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/ClassId.hpp>
 
+#include <cstdint>
 #include <type_traits>
 
 namespace engine::ecs {
@@ -25,17 +26,17 @@ namespace engine::scene {
 	// @since v0.28
 	struct GlobalWind {
 		static constexpr float MAXIMUM_SPEED = 100.0f;
-		static constexpr float MAXIMUM_SCALE = 10.0f;
 
-		// Metres a second. Zero leaves the wind to the weather or the clouds.
+		// Metres a second.
 		core::Vector3 Velocity;
-		// How much of the wind is felt: 0 is calm.
-		float Scale = 1.0f;
+		// What a `Velocity` of zero means: 1 leaves the wind to the weather or the clouds, 0 is a
+		// calm. A whole word, so that the row has no padding and any bytes of a peer can be read.
+		uint32_t FromWeather = 1;
 
 		bool operator==(const GlobalWind &) const = default;
 	};
 
-	// One file and one wire format: four floats without padding.
+	// One file and one wire format: three floats and a word without padding.
 	static_assert(sizeof(GlobalWind) == 16 && std::is_trivially_copyable_v<GlobalWind>);
 
 	// The world's own, or the defaults. A value no property would take, from a file or a peer,
@@ -51,6 +52,6 @@ namespace engine::scene {
 	// Append-only, with the other scene components.
 	void RegisterGlobalWindComponent();
 
-	// Declares `GlobalWind` and `WindScale` on `workspace`.
+	// Declares `GlobalWind` and `WindFromWeather` on `workspace`.
 	void RegisterWindWorkspaceProperties(ecs::ClassId workspace);
 }

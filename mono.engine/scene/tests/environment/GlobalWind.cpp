@@ -29,72 +29,67 @@ TEST_CASE("Workspace sets the wind that plants and water feel", "[scene][wind]")
 	Store store("global-wind");
 	InstallServices(store);
 	const Entity workspace = WorkspaceOf(store);
-	const Name wind("GlobalWind"), scale("WindScale");
+	const Name wind("GlobalWind"), weathered("WindFromWeather");
 	const auto windIs = [&] {
 		Vector3 held{7.0f, 7.0f, 7.0f};
 		REQUIRE(store.GetProperty(workspace, wind, &held, sizeof(held)));
 		return held;
 	};
-	const auto scaleIs = [&] {
-		float held = -1.0f;
-		REQUIRE(store.GetProperty(workspace, scale, &held, sizeof(held)));
+	const auto follows = [&] {
+		bool held = false;
+		REQUIRE(store.GetProperty(workspace, weathered, &held, sizeof(held)));
 		return held;
 	};
 	const auto blow = [&](Vector3 value) {
 		return store.SetProperty(workspace, wind, &value, sizeof(value));
 	};
-	const auto turn = [&](float value) { return store.SetProperty(workspace, scale, &value, sizeof(value)); };
+	const auto follow = [&](bool value) {
+		return store.SetProperty(workspace, weathered, &value, sizeof(value));
+	};
 	const Vector3 weather{3.0f, 0.0f, -4.0f};
 
 	// A world that says nothing has the wind of its weather, and holds nothing for it.
 	CHECK(windIs() == Vector3{});
-	CHECK(scaleIs() == 1.0f);
+	CHECK(follows());
 	CHECK(FeltWind(GlobalWindOf(store), weather) == weather);
 	REQUIRE(blow({}));
-	REQUIRE(turn(1.0f));
+	REQUIRE(follow(true));
 	CHECK(store.Resource<GlobalWind>() == nullptr);
 
-	// The scale takes the weather's wind down, to a calm.
-	REQUIRE(turn(0.5f));
-	CHECK(FeltWind(GlobalWindOf(store), weather) == Vector3{1.5f, 0.0f, -2.0f});
-	REQUIRE(turn(0.0f));
+	// Away from the weather zero is a calm.
+	REQUIRE(follow(false));
+	CHECK_FALSE(follows());
 	CHECK(FeltWind(GlobalWindOf(store), weather) == Vector3{});
 
-	// An authored wind blows in place of the weather's, and is scaled as well.
+	// An authored wind blows as it is written, whatever the weather does.
 	REQUIRE(blow({0.0f, 0.0f, 8.0f}));
-	CHECK(FeltWind(GlobalWindOf(store), weather) == Vector3{});
-	REQUIRE(turn(2.0f));
-	CHECK(FeltWind(GlobalWindOf(store), weather) == Vector3{0.0f, 0.0f, 16.0f});
+	CHECK(FeltWind(GlobalWindOf(store), weather) == Vector3{0.0f, 0.0f, 8.0f});
+	REQUIRE(follow(true));
+	CHECK(FeltWind(GlobalWindOf(store), weather) == Vector3{0.0f, 0.0f, 8.0f});
+	REQUIRE(follow(false));
 
 	// A view's environment has it, with no `Lighting` in the world too.
-	CHECK(EnvironmentOf(store).Wind == GlobalWind{{0.0f, 0.0f, 8.0f}, 2.0f});
+	CHECK(EnvironmentOf(store).Wind == GlobalWind{{0.0f, 0.0f, 8.0f}, 0});
 	Store bare("global-wind-bare");
-	bare.SetResource(GlobalWind{{1.0f, 0.0f, 0.0f}, 0.25f});
-	CHECK(EnvironmentOf(bare).Wind == GlobalWind{{1.0f, 0.0f, 0.0f}, 0.25f});
+	bare.SetResource(GlobalWind{{1.0f, 0.0f, 0.0f}, 0});
+	CHECK(EnvironmentOf(bare).Wind == GlobalWind{{1.0f, 0.0f, 0.0f}, 0});
 
 	// What is no number is refused and changes nothing. What is too much is cut.
 	constexpr float NOTHING = std::numeric_limits<float>::quiet_NaN();
 	constexpr float ENDLESS = std::numeric_limits<float>::infinity();
 	CHECK_FALSE(blow({NOTHING, 0.0f, 0.0f}));
 	CHECK_FALSE(blow({0.0f, ENDLESS, 0.0f}));
-	CHECK_FALSE(turn(NOTHING));
-	CHECK_FALSE(turn(ENDLESS));
 	CHECK(windIs() == Vector3{0.0f, 0.0f, 8.0f});
-	CHECK(scaleIs() == 2.0f);
+	CHECK_FALSE(follows());
 	for (const float huge : {300.0f, std::numeric_limits<float>::max()}) {
 		REQUIRE(blow({huge, 0.0f, -huge}));
 		CHECK(windIs().Magnitude() == Approx(GlobalWind::MAXIMUM_SPEED));
 		CHECK(windIs().X == Approx(-windIs().Z));
 	}
-	REQUIRE(turn(-3.0f));
-	CHECK(scaleIs() == 0.0f);
-	REQUIRE(turn(1e6f));
-	CHECK(scaleIs() == GlobalWind::MAXIMUM_SCALE);
 
 	// A saved world has the wind again, and so has a server that takes over some of its cells.
 	REQUIRE(blow({-6.0f, 0.0f, 2.5f}));
-	REQUIRE(turn(0.4f));
-	const GlobalWind authored{{-6.0f, 0.0f, 2.5f}, 0.4f};
+	const GlobalWind authored{{-6.0f, 0.0f, 2.5f}, 0};
 	Store loaded("global-wind-loaded"), shard("global-wind-shard");
 	engine::core::ByteWriter writer;
 	REQUIRE(store.Save(writer));
@@ -105,11 +100,11 @@ TEST_CASE("Workspace sets the wind that plants and water feel", "[scene][wind]")
 	CHECK(GlobalWindOf(shard) == authored);
 
 	// A file or a peer may hold what no property takes.
-	store.SetResource(GlobalWind{{NOTHING, 0.0f, 0.0f}, 1.0f});
+	store.SetResource(GlobalWind{{NOTHING, 0.0f, 0.0f}, 1});
 	CHECK(GlobalWindOf(store) == GlobalWind{});
 	CHECK_FALSE(TakeHomeTables(shard, WriteHomeTables(store)));
 	CHECK(GlobalWindOf(shard) == authored);
-	store.SetResource(GlobalWind{{5.0f, 0.0f, 0.0f}, -1.0f});
+	store.SetResource(GlobalWind{{5.0f, 0.0f, 0.0f}, 2});
 	CHECK(GlobalWindOf(store) == GlobalWind{});
-	CHECK(scaleIs() == 1.0f);
+	CHECK(follows());
 }

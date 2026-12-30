@@ -423,17 +423,19 @@ TEST_CASE("the wind of the world's settings ripples water and raises none", "[re
 		REQUIRE(bodies.size() == 1);
 		return bodies.front().Row;
 	};
-	const auto set = [&](const Vector3 &wind, float scale) {
+	const auto set = [&](const Vector3 &wind, bool follows) {
 		REQUIRE(scene.Store.SetProperty(scene.Workspace, core::Name("GlobalWind"), &wind, sizeof(wind)));
-		REQUIRE(scene.Store.SetProperty(scene.Workspace, core::Name("WindScale"), &scale, sizeof(scale)));
+		REQUIRE(
+			scene.Store.SetProperty(scene.Workspace, core::Name("WindFromWeather"), &follows, sizeof(follows))
+		);
 	};
 	const WaterBodyRow plain = rowOf();
 	CHECK(glm::vec2(plain.Wind) == glm::vec2(0.0f));
-	set({6.0f, 0.0f, -2.0f}, 0.5f);
+	set({3.0f, 0.0f, -1.0f}, true);
 	const WaterBodyRow blown = rowOf();
 	CHECK(glm::vec2(blown.Wind) == glm::vec2(3.0f, -1.0f));
 	CHECK(blown.Grid == plain.Grid);
-	set({6.0f, 0.0f, -2.0f}, 0.0f);
+	set({}, false);
 	CHECK(glm::vec2(rowOf().Wind) == glm::vec2(0.0f));
 
 	// A sea that a wind of its own raises keeps that one.

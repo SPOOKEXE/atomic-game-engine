@@ -10,13 +10,20 @@ float WindGust(vec2 at, vec2 along, float speed, float seconds, float gone) {
 		   0.15 * sin(ahead * 0.21 - seconds * 2.3 + across * 0.13);
 }
 
+// Seconds of shaking in a second of a wind of `speed` over 10 m/s: leaves flutter slowly in a
+// light wind and no faster than this past 10 m/s. `ShakePace` in `FoliageDevice.hpp` is the same.
+float WindShakePace(float speed) {
+	return 0.35 + 0.65 * min(speed, 1.0);
+}
+
 // How far the wind moves the point `still` of a thing `height` metres tall.
 //
 // `wind` is its unit direction along the ground in x and z, `WindGust`'s `gone` in y, and its
 // speed over 10 m/s. `lean` and `shake` are how far
 // the point goes in a wind of 10 m/s, in metres. `phase` tells one thing from the next, in
-// turns, and `start` is where the point is in its shake.
-vec3 WindSway(vec4 wind, vec2 at, vec3 still, float height, float lean, float shake, float phase, float start, float seconds) {
+// turns, `start` is where the point is in its shake, and `shaken` is `seconds` as `WindShakePace`
+// has them go by.
+vec3 WindSway(vec4 wind, vec2 at, vec3 still, float height, float lean, float shake, float phase, float start, float seconds, float shaken) {
 	float speed = wind.w;
 	vec2 along = wind.xz;
 	float gust = WindGust(at, along, speed, seconds, wind.y);
@@ -29,6 +36,6 @@ vec3 WindSway(vec4 wind, vec2 at, vec3 still, float height, float lean, float sh
 	float side = length(moved.xz) * lean;
 	bent.y -= side * side / (2.0 * height);
 	shake *= min(speed, 2.0);
-	vec3 rate = seconds * vec3(7.1, 9.3, 8.2) + dot(still, vec3(2.7, 3.1, 2.3)) + phase * 40.0 + start * 6.2831853;
+	vec3 rate = shaken * vec3(7.1, 9.3, 8.2) + dot(still, vec3(2.7, 3.1, 2.3)) + phase * 40.0 + start * 6.2831853;
 	return bent + sin(rate) * shake * (0.4 + 0.6 * gust);
 }

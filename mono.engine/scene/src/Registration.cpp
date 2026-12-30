@@ -3752,8 +3752,8 @@ namespace engine::scene {
 		 "(Workspace.RainExposureExtent).",
 		 true},
 		{"scene.GlobalWind",
-		 "Resource: the wind an author sets for the whole world and how much of any wind plants and water "
-		 "ripples feel (Workspace.GlobalWind and Workspace.WindScale).",
+		 "Resource: the wind an author sets for the plants and water ripples of the whole world, and whether "
+		 "the weather blows without one (Workspace.GlobalWind and Workspace.WindFromWeather).",
 		 true},
 		{"scene.SurfaceWetnessStrokes",
 		 "This machine's ring of recent Splash and Wipe calls on a SurfaceWetness, applied once each by "

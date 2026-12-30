@@ -264,15 +264,18 @@ with its plant up to about 90 metres from the eye. Past that it stands still, so
 sun's wide maps can be kept from frame to frame. [Shadows of the sun](SUN_SHADOWS.md) says
 which there are and in what steps they follow the camera.
 
-`Workspace.WindScale` says how much of that wind is felt, 0 to 10, 1 as it comes. At 0 every
-plant stands still. Use it when plants shake too much: leaves shake about once a second in
-any wind, and the wind only says how far. `Workspace.GlobalWind` is a wind of your own in
-metres a second, in place of the weather's, and zero leaves that one in. Only its X and Z count.
+A light wind moves leaves less far and also more slowly: at 3 m/s they shake about half as fast
+as from 10 m/s on.
+
+`Workspace.GlobalWind` is a wind of your own in metres a second, up to 100, in place of the
+weather's. Only its X and Z count here. Use it when plants shake too much: at 1 m/s leaves hardly
+move, 3 is a light wind, 10 a fresh one and 20 a gale. While it is zero the weather or the clouds
+blow. Turn `Workspace.WindFromWeather` off and zero is a calm, in which every plant stands still.
 Both are for the whole world and are saved. The server sets them for every player.
 
 ```luau
-workspace.WindScale = 0.4 -- calmer plants, whatever blows
-workspace.GlobalWind = Vector3.new(0, 0, 5) -- a steady wind along z
+workspace.GlobalWind = Vector3.new(0, 0, 1) -- 1 m/s along z: calm plants, whatever the weather
+workspace.WindFromWeather = false -- and none at all once GlobalWind is zero
 ```
 
 They act on plants, on `v.Wind` in a surface shader and on the ripples of water. A sea that

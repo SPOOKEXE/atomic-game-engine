@@ -11,18 +11,14 @@ namespace engine::scene {
 			return std::isfinite(velocity.X) && std::isfinite(velocity.Y) && std::isfinite(velocity.Z);
 		}
 
-		bool IsSoundScale(float scale) {
-			return scale >= 0.0f && scale <= GlobalWind::MAXIMUM_SCALE;
-		}
-
 		GlobalWind Held(const ecs::Store &store) {
 			const GlobalWind *held = store.Resource<GlobalWind>();
 			return held != nullptr ? *held : GlobalWind{};
 		}
 
-		// One member of the resource as a property. `Accept` turns what a script gave into what
-		// is kept, and refuses with false.
-		template <class Value, Value GlobalWind::*Member, bool (*Accept)(Value &)>
+		// One property over the resource. `Read` gives its value, and `Write` keeps what a script
+		// gave, or refuses it with false.
+		template <class Value, Value (*Read)(const GlobalWind &), bool (*Write)(GlobalWind &, Value)>
 		ecs::PropertyDescriptor WindProperty(const char *name, ecs::PropertyType type) {
 			ecs::PropertyDescriptor property;
 			property.Name = core::Name(name);
@@ -32,23 +28,25 @@ namespace engine::scene {
 			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<GlobalWind>()});
 			property.Writes = property.Reads;
 			property.Get = [](const ecs::Store &store, ecs::Entity, void *out) -> bool {
-				*static_cast<Value *>(out) = GlobalWindOf(store).*Member;
+				*static_cast<Value *>(out) = Read(GlobalWindOf(store));
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity, const void *value) -> bool {
-				Value wanted = *static_cast<const Value *>(value);
-				if (!Accept(wanted)) return false;
-				GlobalWind wind = Held(store);
-				if (wind.*Member == wanted) return true;
-				wind.*Member = wanted;
-				store.SetResource(wind);
+				const GlobalWind held = Held(store);
+				GlobalWind wind = held;
+				if (!Write(wind, *static_cast<const Value *>(value))) return false;
+				if (wind != held) store.SetResource(wind);
 				return true;
 			};
 			return property;
 		}
 
+		core::Vector3 VelocityOf(const GlobalWind &wind) {
+			return wind.Velocity;
+		}
+
 		// A wind past any hurricane keeps its direction.
-		bool AcceptVelocity(core::Vector3 &velocity) {
+		bool PutVelocity(GlobalWind &wind, core::Vector3 velocity) {
 			if (!IsSoundVelocity(velocity)) return false;
 			// In doubles, or the square of a huge float is infinite.
 			const double speed = std::hypot(double(velocity.X), double(velocity.Y), double(velocity.Z));
@@ -60,19 +58,23 @@ namespace engine::scene {
 					float(double(velocity.Z) * share)
 				};
 			}
+			wind.Velocity = velocity;
 			return true;
 		}
 
-		bool AcceptScale(float &scale) {
-			if (!std::isfinite(scale)) return false;
-			scale = std::fmin(std::fmax(scale, 0.0f), GlobalWind::MAXIMUM_SCALE);
+		bool FromWeatherOf(const GlobalWind &wind) {
+			return wind.FromWeather != 0;
+		}
+
+		bool PutFromWeather(GlobalWind &wind, bool follows) {
+			wind.FromWeather = follows ? 1 : 0;
 			return true;
 		}
 	}
 
 	bool IsSoundWind(const GlobalWind &wind) {
 		// A little over, for the rounding of a wind that was cut to the most.
-		return IsSoundVelocity(wind.Velocity) && IsSoundScale(wind.Scale) &&
+		return IsSoundVelocity(wind.Velocity) && wind.FromWeather <= 1 &&
 			   wind.Velocity.Magnitude() <= GlobalWind::MAXIMUM_SPEED * 1.001f;
 	}
 
@@ -82,7 +84,7 @@ namespace engine::scene {
 	}
 
 	core::Vector3 FeltWind(const GlobalWind &wind, const core::Vector3 &blowing) {
-		return (wind.Velocity == core::Vector3{} ? blowing : wind.Velocity) * wind.Scale;
+		return wind.Velocity == core::Vector3{} && wind.FromWeather != 0 ? blowing : wind.Velocity;
 	}
 
 	void RegisterGlobalWindComponent() {
@@ -92,19 +94,18 @@ namespace engine::scene {
 	void RegisterWindWorkspaceProperties(ecs::ClassId workspace) {
 		ecs::Classes::Computed(
 			workspace,
-			WindProperty<core::Vector3, &GlobalWind::Velocity, AcceptVelocity>(
-				"GlobalWind", ecs::PropertyType::Vector3
-			)
+			WindProperty<core::Vector3, VelocityOf, PutVelocity>("GlobalWind", ecs::PropertyType::Vector3)
 		);
 		ecs::Classes::Computed(
 			workspace,
-			WindProperty<float, &GlobalWind::Scale, AcceptScale>("WindScale", ecs::PropertyType::Float)
+			WindProperty<bool, FromWeatherOf, PutFromWeather>("WindFromWeather", ecs::PropertyType::Bool)
 		);
 		constexpr ecs::PropertyDoc WORKSPACE_WIND_PROPERTY_DOCS[] = {
 			{"GlobalWind",
-			 "The wind plants and water ripples feel, in metres per second, at most 100; zero leaves it to "
-			 "the weather or the clouds."},
-			{"WindScale", "How much of the wind plants and water ripples feel, 0 to 10; 0 is calm."},
+			 "Speed and direction of the wind plants and water ripples feel, in metres per second, at most "
+			 "100; zero is what WindFromWeather says."},
+			{"WindFromWeather",
+			 "Whether the weather or the clouds blow while GlobalWind is zero; off, zero is a calm."},
 		};
 		ecs::Classes::Document(workspace, WORKSPACE_WIND_PROPERTY_DOCS);
 	}

@@ -6252,7 +6252,7 @@ declare extern type Workspace extends WorldRoot with
 	RainExposureExtent: number
 	SurfaceBounces: number
 	read Terrain: Terrain
-	WindScale: number
+	WindFromWeather: boolean
 	-- The first part on the way, or nil. The direction's length is how far to
 	-- look.
 	function Raycast(self, origin: Vector3, direction: Vector3, params: RaycastParams?): RaycastResult?

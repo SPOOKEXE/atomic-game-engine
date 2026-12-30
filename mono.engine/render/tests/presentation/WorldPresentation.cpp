@@ -221,7 +221,7 @@ TEST_CASE(
 	CHECK(render::ScenePresentationSignature(first, state) == original);
 	// A picture at rest is drawn again when the world's wind is set.
 	for (const scene::GlobalWind &wind :
-		 {scene::GlobalWind{{0.0f, 0.0f, 6.0f}, 1.0f}, scene::GlobalWind{{}, 0.0f}}) {
+		 {scene::GlobalWind{{0.0f, 0.0f, 6.0f}, 1}, scene::GlobalWind{{}, 0}}) {
 		state.Lighting.EnvironmentState.Wind = wind;
 		CHECK(render::ScenePresentationSignature(first, state) != original);
 	}

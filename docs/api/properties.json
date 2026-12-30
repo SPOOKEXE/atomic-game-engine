@@ -9093,7 +9093,7 @@
 					"default": "-inf"
 				},
 				"GlobalWind": {
-					"description": "The wind plants and water ripples feel, in metres per second, at most 100; zero leaves it to the weather or the clouds.",
+					"description": "Speed and direction of the wind plants and water ripples feel, in metres per second, at most 100; zero is what WindFromWeather says.",
 					"default": "0, 0, 0"
 				},
 				"Gravity": {
@@ -9115,9 +9115,9 @@
 				"Terrain": {
 					"description": "Read-only: the world's Terrain instance."
 				},
-				"WindScale": {
-					"description": "How much of the wind plants and water ripples feel, 0 to 10; 0 is calm.",
-					"default": "1"
+				"WindFromWeather": {
+					"description": "Whether the weather or the clouds blow while GlobalWind is zero; off, zero is a calm.",
+					"default": "true"
 				}
 			}
 		},

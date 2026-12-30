@@ -5823,7 +5823,7 @@ declare interface Workspace extends WorldRoot {
 	RainExposureExtent: number;
 	SurfaceBounces: number;
 	readonly Terrain: Terrain;
-	WindScale: number;
+	WindFromWeather: boolean;
 	// The first part on the way, or null. The direction's length is how far to
 	// look.
 	Raycast(origin: Vector3, direction: Vector3, params?: RaycastParams): RaycastResult | null;

@@ -20,6 +20,8 @@
 #include <engine/scene/foliage/FoliageSpray.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <catch2/catch_approx.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -27,6 +29,7 @@
 #include <numbers>
 #include <numeric>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace engine;
@@ -182,7 +185,7 @@ TEST_CASE("fewer lines bring plant levels nearer but never past half", "[render]
 	}
 }
 
-TEST_CASE("a gust stays where it is while the wind changes its speed", "[render][foliage]") {
+TEST_CASE("gusts and shaking leaves go on from where they are while the wind changes", "[render][foliage]") {
 	// As `WindGust` has it, at one place.
 	const auto phaseOf = [](double seconds, float speed, double gone) {
 		return seconds * (0.5 + 0.9 * double(speed)) + gone;
@@ -190,11 +193,14 @@ TEST_CASE("a gust stays where it is while the wind changes its speed", "[render]
 	// Half an hour in, someone drags a wind of 3 m/s up to 60 and down to 1 within two seconds.
 	double seconds = 1800.0, gone = 0.0, phase = phaseOf(seconds, 0.3f, gone);
 	float speed = 0.3f;
+	double shakeGone = 0.0, before = seconds * ShakePace(speed);
 	for (int frame = 0; frame < 120; ++frame) {
 		seconds += 1.0 / 60.0;
 		const float now = frame < 60 ? 0.3f + 0.095f * float(frame + 1) : 6.0f - 0.0983f * float(frame - 59);
 		gone = CarryGusts(gone, seconds, speed, now);
-		speed = now;
+		// The new wind's pace holds from this frame on, and the one before had the time up to it.
+		shakeGone = CarryShake(shakeGone, seconds, speed, now);
+		const float was = std::exchange(speed, now);
 		const double next = phaseOf(seconds, speed, gone);
 		// The gusts go on by what this frame's wind carries them and no more, whole turns aside.
 		CHECK(
@@ -202,8 +208,16 @@ TEST_CASE("a gust stays where it is while the wind changes its speed", "[render]
 		);
 		CHECK(std::abs(gone) < 2.0 * std::numbers::pi);
 		phase = next;
+		const double shaken = seconds * ShakePace(speed) + shakeGone;
+		CHECK(shaken - before == Catch::Approx(ShakePace(was) / 60.0).margin(1e-6));
+		before = shaken;
 	}
 	CHECK(CarryGusts(0.0, 1800.0, 0.3f, 0.3f) == 0.0);
+	CHECK(CarryShake(0.0, 1800.0, 0.3f, 0.3f) == 0.0);
+	// About half as fast in a light wind as from 10 m/s on, and no faster past that.
+	CHECK(ShakePace(0.3f) == Catch::Approx(0.545));
+	CHECK(ShakePace(1.0f) == 1.0);
+	CHECK(ShakePace(6.0f) == 1.0);
 }
 
 TEST_CASE("plants are drawn, shaded and shadowed as parts are", "[render][foliage][gpu]") {
@@ -318,13 +332,31 @@ TEST_CASE("plants are drawn, shaded and shadowed as parts are", "[render][foliag
 		const auto still = under({}, {}), windy = under(weather, {}), light = under(half, {});
 		CHECK(FoliageDiffering(still, windy, 12) > 100);
 		CHECK(FoliageDiffering(light, windy, 12) > 50);
-		CHECK(FoliageDiffering(light, under(weather, {{}, 0.5f}), 2) == 0);
-		CHECK(FoliageDiffering(windy, under({}, {weather, 1.0f}), 2) == 0);
-		CHECK(FoliageDiffering(windy, under({0.0f, 0.0f, -5.0f}, {half, 2.0f}), 2) == 0);
+		CHECK(FoliageDiffering(windy, under({}, {weather, 1}), 2) == 0);
+		CHECK(FoliageDiffering(windy, under({0.0f, 0.0f, -5.0f}, {weather, 0}), 2) == 0);
 		CHECK(renderer.TextureAnimationSignature(1.0) != renderer.TextureAnimationSignature(2.0));
-		// At none of it plants stand as in a calm, and the picture rests.
-		CHECK(FoliageDiffering(still, under(weather, {weather, 0.0f}), 2) == 0);
+		// Where zero is a calm plants stand as in a calm, and the picture rests.
+		CHECK(FoliageDiffering(still, under(weather, {{}, 0}), 2) == 0);
 		CHECK(renderer.TextureAnimationSignature(1.0) == renderer.TextureAnimationSignature(2.0));
+	}
+
+	SECTION("leaves shake on from where they are when the wind changes late in the day") {
+		world.Look().WindStrength = 0.0f;
+		world.Look().WindFlutter = 1.0f;
+		view.Foliage = world.Collect();
+		pictures.Device.Render.SetAnimationTime(1800.0);
+		const auto under = [&](float speed, const char *name) {
+			view.Wind = core::Vector3{speed, 0.0f, 0.0f};
+			return pictures.Take(view, 2, name);
+		};
+		const auto before = under(3.0f, "shake-before.bmp");
+		const auto after = under(3.05f, "shake-after.bmp");
+		(void)under(0.0f, "shake-calm.bmp");
+		// After a calm the same wind has shaken them for its own time, which is seconds less or more.
+		const auto anew = under(3.05f, "shake-anew.bmp");
+		const size_t jumped = FoliageDiffering(before, anew, 12);
+		CHECK(jumped > 100);
+		CHECK(FoliageDiffering(before, after, 12) < jumped / 10);
 	}
 
 	SECTION("a level takes over at its distance and a plant ends at its own") {

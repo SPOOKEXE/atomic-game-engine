@@ -324,7 +324,7 @@ state until v0.19.
 | `scene.FoliageSpecies` | 100 | 4 | yes | . | yes | . | . | On a `FoliageSpecies`: the meshes of one kind of plant with their distances, wind and leaf surface, and how the scatter brush places it. A batch finds it by the instance's name. |
 | `scene.FootLockController` | 56 | 8 | yes | . | yes | . | . | On a `FootLockController`: keeps planted feet where they landed and fits the stride to the body's speed. |
 | `scene.FootLocks` | 56 | 8 | yes | . | . | . | yes | Where each `FootLockController` is holding each foot; never saved or sent. |
-| `scene.GlobalWind` | 16 | 4 | yes | yes | . | . | yes | Resource: the wind an author sets for the whole world and how much of any wind plants and water ripples feel (Workspace.GlobalWind and Workspace.WindScale). |
+| `scene.GlobalWind` | 16 | 4 | yes | yes | . | . | yes | Resource: the wind an author sets for the plants and water ripples of the whole world, and whether the weather blows without one (Workspace.GlobalWind and Workspace.WindFromWeather). |
 | `scene.GodRaysEffect` | 16 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether sun shafts contribute and their intensity, brightness threshold and spread radius. |
 | `scene.GpuBodyField` | 664 | 8 | yes | . | . | . | . | On a `GpuBodyField`: the shapes its debris is made of, how that debris collides, and the recent bursts and pushes asked of it. The bodies exist only on the device that draws them. |
 | `scene.GpuParticleField` | 152 | 8 | yes | . | . | . | . | Authored configuration for a generic device-local particle field, including spawn samples, bounds, velocity response, visual layers and styles; live particle positions stay on the GPU. |

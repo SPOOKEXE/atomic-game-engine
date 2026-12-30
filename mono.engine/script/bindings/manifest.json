@@ -7118,7 +7118,7 @@
 				{"name": "SurfaceBounces", "type": "int32", "kind": "resource", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SurfaceBounces"], "writes": ["scene.SurfaceBounces"]},
 				{"name": "SurfaceMaskColors", "type": "String", "kind": "resource", "bytes": 32, "writable": true, "nullable": false, "reads": ["scene.SurfaceMasks"], "writes": ["scene.SurfaceMasks"]},
 				{"name": "Terrain", "type": "Terrain", "kind": "computed", "bytes": 8, "writable": false, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": []},
-				{"name": "WindScale", "type": "float", "kind": "resource", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.GlobalWind"], "writes": ["scene.GlobalWind"]}
+				{"name": "WindFromWeather", "type": "bool", "kind": "resource", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.GlobalWind"], "writes": ["scene.GlobalWind"]}
 			]
 		},
 		{

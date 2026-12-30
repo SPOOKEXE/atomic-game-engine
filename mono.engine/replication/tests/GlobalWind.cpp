@@ -50,17 +50,17 @@ TEST_CASE("every client feels the wind the server sets", "[replication][wind]") 
 	CHECK(GlobalWindOf(early) == GlobalWind{});
 
 	// Set while somebody plays, and changed after.
-	REQUIRE(write(server, "WindScale", 0.25f));
+	REQUIRE(write(server, "WindFromWeather", false));
 	run(early, first, firstHandle);
-	CHECK(GlobalWindOf(early) == GlobalWind{{}, 0.25f});
+	CHECK(GlobalWindOf(early) == GlobalWind{{}, 0});
 	REQUIRE(write(server, "GlobalWind", Vector3{0.0f, 0.0f, 7.0f}));
 	run(early, first, firstHandle);
-	const GlobalWind set{{0.0f, 0.0f, 7.0f}, 0.25f};
+	const GlobalWind set{{0.0f, 0.0f, 7.0f}, 0};
 	CHECK(GlobalWindOf(early) == set);
 	run(late, second, authority.Admit());
 	CHECK(GlobalWindOf(late) == set);
 
 	// The world's wind is the server's to set.
-	CHECK_FALSE(write(early, "WindScale", 0.0f));
+	CHECK_FALSE(write(early, "WindFromWeather", true));
 	CHECK(GlobalWindOf(early) == set);
 }
