@@ -97,9 +97,9 @@ namespace {
 		return -1.0f;
 	}
 
-	assets::MeshData BallMesh() {
+	assets::MeshData BallMesh(const int ROUND = 96) {
 		assets::MeshData mesh;
-		constexpr int ROUND = 96, DOWN = 48;
+		const int DOWN = ROUND / 2;
 		for (int down = 0; down <= DOWN; ++down)
 			for (int round = 0; round <= ROUND; ++round) {
 				const float a = float(round) / ROUND * 2.0f * std::numbers::pi_v<float>,
@@ -107,8 +107,8 @@ namespace {
 				const core::Vector3 way{std::sin(b) * std::cos(a), std::cos(b), std::sin(b) * std::sin(a)};
 				mesh.Vertices.push_back({{way.X, way.Y, way.Z}, {way.X, way.Y, way.Z}, {0, 0}});
 			}
-		for (uint32_t down = 0; down < DOWN; ++down)
-			for (uint32_t round = 0; round < ROUND; ++round) {
+		for (uint32_t down = 0; down < uint32_t(DOWN); ++down)
+			for (uint32_t round = 0; round < uint32_t(ROUND); ++round) {
 				const uint32_t at = down * (ROUND + 1) + round, below = at + ROUND + 1;
 				for (const uint32_t index : {at, at + 1, below, at + 1, below + 1, below})
 					mesh.Indices.push_back(index);
@@ -316,6 +316,44 @@ TEST_CASE("the shade of a ball under a low sun begins at its foot", "[render][sh
 	CHECK(found.Shadow > 5'000);
 	CHECK(found.Strip < 4.0f * found.Texel);
 	CHECK(found.Specks < found.Lit / 1'000);
+}
+
+// A ball of few faces is shaded by smooth normals. Close to where its day ends a face may look away from
+// the sun while its normals do not yet, and lies in its own shade. That may cost no light worth seeing.
+TEST_CASE("a large ball of few faces does not shade its own day", "[render][shadow][gpu]") {
+	MarginStage stage;
+	REQUIRE(stage.Fixture.Render.AddMesh(core::Name("margin.coarse"), BallMesh(24)));
+	const float half = GENERATE(1.0f, 4.0f);
+	stage.Put("margin.coarse", {0, 0, 0}, {half, half, half});
+	const core::Vector3 toSun = core::Vector3{0.8f, 0.5f, 0.33f}.Unit();
+	stage.View.Lighting.Direction = toSun * -1.0f;
+	stage.View.Lighting.Direct = {1.5f, 1.5f, 1.5f};
+	stage.View.CameraFrame = core::CFrame::LookAt({0, 0, half * 6}, {0, 0, 0});
+	stage.View.Camera.FieldOfViewRadians = 0.4f;
+	const auto picture = [&](bool casts) {
+		stage.Rows.back().CastShadow = casts;
+		for (int frame = 0; frame < 3; ++frame)
+			stage.Draw();
+		return stage.Capture("image-export");
+	};
+	const HdrImage plain = picture(false), lit = picture(true);
+	lit.Save("margin-coarse-" + std::to_string(int(half)));
+	float brightest = 0.0f, most = 0.0f;
+	size_t seen = 0, lost = 0;
+	for (size_t index = 0; index < plain.Pixels.size(); ++index) {
+		const float before = plain.Pixels[index].x, gone = before - lit.Pixels[index].x;
+		brightest = std::max(brightest, before);
+		most = std::max(most, gone);
+		seen += before > 0.0f;
+		lost += gone > 0.02f;
+	}
+	INFO(
+		"a ball of " << half * 2 << " m, brightest " << brightest << ", most lost " << most << ", " << lost
+					 << " of " << seen << " pixels"
+	);
+	CHECK(seen > 10'000);
+	CHECK(most < brightest * 0.15f);
+	CHECK(lost < seen / 50);
 }
 
 // The sun stands over a shut room with walls and a roof of one slab each. The near map's texel is about
