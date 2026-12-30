@@ -5,7 +5,8 @@
 --
 -- Attributes: `Map` (another baked map, or "noise" for a ball without one), `Seed`, `Radius` and `Relief` (metres), `Latitude`,
 -- `Longitude` and `Heading` (degrees, where the low part of the flight begins and which way it goes), `Plants` set to
--- false for bare ground, and `View`, `Second`, `Held`, `Eye` and `Labels`, which the client reads.
+-- false for bare ground, `Invented` (how much of the plants the `Seed` makes up, 0 to 1) and `Strangeness` (how far those are
+-- from Earth's, 0 to 1), and `View`, `Second`, `Held`, `Eye` and `Labels`, which the client reads.
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -46,7 +47,7 @@ aurelia.Parent = ground
 -- Ice, moss, needles, leaves, grass, red earth and sand, each where the climate has it.
 PlanetGround.Cover(ground)
 if script:GetAttribute("Plants") ~= false then
-	PlanetBiomes.Plant(ground)
+	PlanetBiomes.Plant(ground, number("Invented", 0.5), number("Strangeness", 0.1))
 end
 
 -- --- light -------------------------------------------------------------------

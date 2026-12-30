@@ -5,6 +5,7 @@ local PlanetBiomes = {}
 export type Place = { Name: string, Latitude: number, Longitude: number, Heading: number }
 
 -- Found once on the map: gentle land that is all of one biome for a kilometre around, and those of water at a shore.
+-- After those a wide slow river and one that falls down a gorge.
 -- `Heading` is where to look, in degrees from north: down a slope or over the water.
 PlanetBiomes.Places = {
 	{ Name = "Ice", Latitude = -62.2379, Longitude = 135.5715, Heading = 338 },
@@ -21,6 +22,8 @@ PlanetBiomes.Places = {
 	{ Name = "Rain Forest", Latitude = -9.6536, Longitude = -172.5337, Heading = 135 },
 	{ Name = "Wetland", Latitude = 51.5806, Longitude = -71.7206, Heading = 225 },
 	{ Name = "Tropical Shore", Latitude = -5.7607, Longitude = -105.0744, Heading = 185 },
+	{ Name = "River", Latitude = -6.9889, Longitude = -63.5977, Heading = 155 },
+	{ Name = "Waterfall", Latitude = 5.9458, Longitude = -11.7749, Heading = 144 },
 } :: { Place }
 
 -- Behind the last trees the ground carries their tops: shading in the colour of the wood, out to the horizon and seen
@@ -35,7 +38,9 @@ local FAR_WOODS = {
 }
 
 -- Plants the whole planet: one layer that grows every biome where the climate has it, and the woods past its last tree.
-function PlanetBiomes.Plant(ground: Terrain): VegetationLayer
+-- `invented` is how much of each biome are species that this planet's `Seed` made up, and `strangeness` how far those are
+-- from what grows on Earth, both from 0 to 1.
+function PlanetBiomes.Plant(ground: Terrain, invented: number, strangeness: number): VegetationLayer
 	local plants = Instance.new("VegetationLayer")
 	plants.Name = "Plants of Aurelia"
 	plants.Biome = "Planet"
@@ -43,6 +48,8 @@ function PlanetBiomes.Plant(ground: Terrain): VegetationLayer
 	plants.ViewDistance = 160
 	plants.GroundDistance = 56
 	plants.FarDistance = 1600
+	plants.Invented = invented
+	plants.Strangeness = strangeness
 	plants.Parent = ground
 	for _, wood in FAR_WOODS do
 		local layer = Instance.new("TerrainLayer")
