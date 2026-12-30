@@ -77,9 +77,7 @@ void main() {
 	float depth = texelFetch(depthImage, clamp(ivec2(uv * vec2(full)), ivec2(0), full - 1), 0).r;
 	bool open = NothingDrawn(depth);
 	float drawn = length(FromEye(uv, depth));
-	// Not from the depth of the sky: with a far plane that is thousands of kilometres out, that place may
-	// come out behind the eye.
-	vec3 ray = normalize(FromEye(uv, 0.5));
+	vec3 ray = WayThrough(pass.ClipToEye, uv);
 	vec4 about = vec4(open ? 1.0 : 0.0, 0.0, open ? 0.0 : drawn * 1e-3, 0.0);
 	imageStore(outputImage, pixel, vec4(0.0, 0.0, 0.0, 1.0));
 	imageStore(cloudDepthImage, pixel, about);

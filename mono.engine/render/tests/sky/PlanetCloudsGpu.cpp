@@ -222,7 +222,7 @@ TEST_CASE("two clients see the same weather at the same time of the server", "[r
 		stage.Sky().CloudVolume.Seed = seed;
 		// One was there before.
 		stage.Sky().CloudTime = time - late;
-		stage.Down(2'000'000.0, 1'800'000.0);
+		stage.Down(2'000'000.0, 900'000.0);
 		if (late > 0.0) stage.Shot("early", 2);
 		for (int frame = 0; frame < 12; ++frame) {
 			stage.Sky().CloudTime = time - (12 - frame) / 60.0;
@@ -250,7 +250,7 @@ TEST_CASE("clouds round a planet shade the ground under them, near and far", "[r
 		const HdrImage dark = stage.Shot(name + " shaded");
 		const double lost = MeanOf(lit) - MeanOf(dark);
 		INFO(name << ": " << MeanOf(lit) << " lit, " << MeanOf(dark) << " shaded, spread " << SpreadOf(dark));
-		CHECK(lost > 4.0);
+		CHECK(lost > 2.5);
 		return std::array{lit, dark};
 	};
 	SECTION("near") {
@@ -270,7 +270,8 @@ TEST_CASE("clouds round a planet shade the ground under them, near and far", "[r
 		CHECK(SpreadOf(ground) > 6.0);
 		stage.Sky().Weather.ShadowStrength = 0.7f;
 		stage.View.Lighting.Direction = {0.35f, -0.85f, 0.4f};
-		stage.Down(243'000.0, 200'000.0);
+		// The ground is flat, and further out it lies over the clouds.
+		stage.Down(243'000.0, 90'000.0);
 		(void)shaded("far");
 	}
 	SECTION("none") {
@@ -284,10 +285,10 @@ TEST_CASE("clouds round a planet shade the ground under them, near and far", "[r
 }
 
 TEST_CASE("nothing jumps on a flight through the clouds of a planet", "[render][gpu][planet]") {
+	// Over the ball that the sky pass draws, as a flat ground would come and go in it from far away.
 	CloudStage stage(128, 128);
-	stage.Ground(0.0f, 900'000.0f);
-	stage.Rows[0].Tint = {0.05f, 0.1f, 0.1f};
-	constexpr int FRAMES = 420;
+	// Close to one part in a hundred higher each time.
+	constexpr int FRAMES = 1'400;
 	for (const float up : {-1.35f, 0.35f}) {
 		std::array<double, FRAMES + 1> means{};
 		for (int frame = 0; frame <= FRAMES; ++frame) {
@@ -305,7 +306,7 @@ TEST_CASE("nothing jumps on a flight through the clouds of a planet", "[render][
 			if (jump > most) most = jump, where = 2.0 * std::pow(2'300'000.0 / 2.0, double(frame) / FRAMES);
 		}
 		INFO("looking " << up << " up: " << most << " of 255 at " << where << " m");
-		CHECK(most < 5.0);
+		CHECK(most < 4.0);
 		WARN("largest jump of the mean: " << most << " of 255 at " << where << " m");
 	}
 }

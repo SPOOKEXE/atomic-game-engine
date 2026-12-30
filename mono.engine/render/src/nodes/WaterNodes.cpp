@@ -22,6 +22,7 @@
 #include "capture/ViewRecording.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/GpuHeap.hpp"
+#include "sky/PlanetClouds.hpp"
 #include "terrain/TerrainDevice.hpp"
 #include "upscale/TemporalViews.hpp"
 #include "water/LakeMasks.hpp"
@@ -614,11 +615,14 @@ namespace engine::render {
 			std::optional<RoundSeaView> View;
 			std::vector<RoundSurface> Surfaces;
 			WaterWakes Wakes{};
+			// Whether it is drawn with the map of what clouds shade, see `ShadeRoundSea`.
+			bool Clouded = false;
 		};
 
 		// What `view` sees of the seas and lakes of `set`. No picture with parallel rays has any.
 		//
 		// @param command Null inside a pass. Lakes whose mask is not on the device then stay out.
+		// @param clouds  What the sun has to come through, for a pass that binds the map.
 		RoundPass RoundPassOf(
 			SDL_GPUCommandBuffer *command,
 			WaterResources &water,
@@ -628,7 +632,8 @@ namespace engine::render {
 			const glm::mat4 &viewProjection,
 			const Vector3 &eye,
 			const PlaceRows &place,
-			const auto &light
+			const auto &light,
+			const WeatherShadowLightingUniforms *clouds = nullptr
 		) {
 			RoundPass pass;
 			if (set.Round == nullptr || !HasEye(viewProjection)) return pass;
@@ -637,6 +642,7 @@ namespace engine::render {
 			pass.View->Rows.Direct = light.Direct;
 			pass.View->Rows.Ambient = light.Ambient;
 			pass.View->Rows.Outdoor = light.OutdoorAmbient;
+			pass.Clouded = clouds != nullptr && ShadeRoundSea(*pass.View, *clouds);
 			pass.Wakes = RoundWakesOf(*set.Round, *pass.View, set.Wakes, set.WakeCount);
 			if (auto sea = RoundSeaOf(*set.Round, *pass.View)) pass.Surfaces.push_back(std::move(*sea));
 			const std::shared_ptr<const scene::PlanetGround> &land =
@@ -1135,6 +1141,9 @@ namespace engine::render {
 				if (tile != nullptr) nets[index].Texture = tile;
 			}
 		}
+		const auto weather = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
+		const bool shades = weather != nullptr && weather->Shadows.Texture != nullptr &&
+							PlanetCloudCastsShadow(Prepared.CurrentLighting.EnvironmentState);
 		RoundPass round = RoundPassOf(
 			Live.Command,
 			water,
@@ -1144,8 +1153,12 @@ namespace engine::render {
 			viewProjection,
 			LensOf(Prepared.Uniforms),
 			State->Place,
-			Prepared.Uniforms
+			Prepared.Uniforms,
+			shades ? weather->Shadows.LightingFor(Live.Command) : nullptr
 		);
+		const SDL_GPUTextureSamplerBinding clouds{
+			round.Clouded ? weather->Shadows.Texture : tint.texture, State->WeatherSampler
+		};
 		// The net on the ground under round water, whose sun stands over the way up at the eye.
 		NetImage roundNet{State->FallbackTexture, 0.0f};
 		if (!round.Surfaces.empty() && glm::vec3(view.SunColour) != glm::vec3(0.0f) &&
@@ -1470,6 +1483,7 @@ namespace engine::render {
 				SDL_BindGPUFragmentSamplers(
 					pass, uint32_t(samplers.size()) + SHORE_IMAGES + MEMORY_IMAGES, &net, 1
 				);
+				if (round.Clouded) SDL_BindGPUFragmentSamplers(pass, LATER, &clouds, 1);
 				DrawRoundSurfaces(
 					Live.Command,
 					pass,
@@ -1481,6 +1495,7 @@ namespace engine::render {
 					uint32_t(samplers.size()),
 					Result
 				);
+				if (round.Clouded) SDL_BindGPUFragmentSamplers(pass, LATER, &tint, 1);
 				SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
 				bind(water.Surface);
 			}

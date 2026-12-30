@@ -36,6 +36,15 @@ struct WaterRoundRows {
 	// `PlaceRows`, turned into the frame of the anchor.
 	vec4 PlaceHead[12];
 	vec4 PlaceTable[48];
+	// The map of what clouds take of the sun, as `PlanetCloudShade` wants it, its two axes, and the
+	// middle of the ball, all in the frame of the anchor. No clouds without a w of the controls.
+	//@{
+	vec4 CloudRegions[4];
+	vec4 CloudControls;
+	vec4 CloudRight;
+	vec4 CloudOver;
+	vec4 CloudMiddle;
+	//@}
 };
 
 // Where water at rest lies, in the frame of the anchor.

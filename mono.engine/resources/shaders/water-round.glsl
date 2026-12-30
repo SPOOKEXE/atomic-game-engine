@@ -5,12 +5,16 @@
 // flat water has. So `view` and `body` are plain variables here and not blocks, and `WATER_ROW` says a
 // wave.
 //
-// Before this, include water-common.glsl and declare the image `shoreNow`. After it, call
+// Before this, include water-common.glsl and declare the image `shoreNow`, and define WATER_CLOUD_MAP as
+// the image with the shadows of clouds where there is one. After it, call
 // `WaterGoRound` first of all.
 #ifndef WATER_ROUND_GLSL
 #define WATER_ROUND_GLSL
 
 #include "water-round-rows.glsl"
+#ifdef WATER_CLOUD_MAP
+#include "planet-cloud-shade.glsl"
+#endif
 
 layout(set = 3, binding = 0) uniform View {
 	WaterView Row;
@@ -70,7 +74,15 @@ void WaterFrameAt(vec2 rest, RoundPlace place) {
 	view.Row.CameraDepth =
 		vec4(back * viewThere.Row.CameraDepth.xyz, viewThere.Row.CameraDepth.w + dot(viewThere.Row.CameraDepth.xyz, moved));
 	view.Row.Sun.xyz = back * viewThere.Row.Sun.xyz;
-	view.Row.SunColour = vec4(rows.Rows.Direct.rgb * SunThroughAir(there), viewThere.Row.SunColour.a);
+	vec3 sunlight = rows.Rows.Direct.rgb * SunThroughAir(there);
+#ifdef WATER_CLOUD_MAP
+	if (rows.Rows.CloudControls.w < 0.0) {
+		vec3 from = there - rows.Rows.CloudMiddle.xyz;
+		sunlight *= PlanetCloudShade(WATER_CLOUD_MAP, rows.Rows.CloudRegions, rows.Rows.CloudControls,
+			vec2(dot(from, rows.Rows.CloudRight.xyz), dot(from, rows.Rows.CloudOver.xyz)), level);
+	}
+#endif
+	view.Row.SunColour = vec4(sunlight, viewThere.Row.SunColour.a);
 	view.Row.Ambient =
 		vec4(rows.Rows.Ambient.rgb + rows.Rows.Outdoor.rgb * SkyOverPlace(there), viewThere.Row.Ambient.a);
 	for (int lamp = 0; lamp < WATER_MAXIMUM_LAMPS; lamp++)

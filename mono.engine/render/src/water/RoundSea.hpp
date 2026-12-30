@@ -10,6 +10,7 @@
 // @tier L12 · client
 
 #include "../sky/AirModel.hpp"
+#include "../weather/WeatherShadows.hpp"
 #include "WaterGpu.hpp"
 
 #include <engine/core/Name.hpp>
@@ -42,6 +43,14 @@ namespace engine::render {
 		glm::vec4 Outdoor{};
 		//@}
 		PlaceRows Place;
+		// Of `WeatherShadowLightingUniforms`, turned.
+		//@{
+		std::array<glm::vec4, 4> CloudRegions{};
+		glm::vec4 CloudControls{};
+		glm::vec4 CloudRight{};
+		glm::vec4 CloudOver{};
+		glm::vec4 CloudMiddle{};
+		//@}
 	};
 
 	// A frame on the zero height of a ball, straight up along its Y, and where it lies in the
@@ -128,6 +137,12 @@ namespace engine::render {
 		const core::Vector3 &eye,
 		const PlaceRows &place
 	);
+
+	// Lets the clouds of a planet shade the water of `view`, whose map takes the place of the one that
+	// clear things tint the sun with. Others than a planet's change nothing.
+	//
+	// @return Whether it did.
+	bool ShadeRoundSea(RoundSeaView &view, const WeatherShadowLightingUniforms &clouds);
 
 	// The water that a lens is in or just over, as flat water in a frame that is level there. What
 	// lies between the eye and what it sees under water is that near.

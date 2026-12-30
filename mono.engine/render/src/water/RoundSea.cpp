@@ -2,6 +2,8 @@
 
 #include "RoundSea.hpp"
 
+#include "../sky/PlanetClouds.hpp"
+
 #include <engine/ecs/Store.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -192,6 +194,22 @@ namespace engine::render {
 		out.Rows.Place.Head[1] = placed(place.Head[1]);
 		out.Rows.Place.Head[7] = turned(place.Head[7]);
 		return out;
+	}
+
+	bool ShadeRoundSea(RoundSeaView &view, const WeatherShadowLightingUniforms &clouds) {
+		if (!(clouds.Controls.w < 0.0f)) return false;
+		glm::dvec3 right, over;
+		PlanetSunAxes(glm::vec3(clouds.ToSun), right, over);
+		const glm::dmat3 back = glm::transpose(glm::dmat3(view.ToWorld));
+		view.Rows.CloudRegions = clouds.Regions;
+		view.Rows.CloudControls = clouds.Controls;
+		view.Rows.CloudRight = glm::vec4(glm::vec3(back * right), 0.0f);
+		view.Rows.CloudOver = glm::vec4(glm::vec3(back * over), 0.0f);
+		view.Rows.CloudMiddle = glm::vec4(
+			glm::vec3(back * (glm::dvec3(clouds.Receiver) - glm::dvec3(view.ToWorld[3]))), clouds.Receiver.w
+		);
+		view.View.Sun.w = 0.0f;
+		return true;
 	}
 
 	std::optional<RoundLens> RoundLensOf(

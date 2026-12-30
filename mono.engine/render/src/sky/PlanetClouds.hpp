@@ -87,6 +87,9 @@ namespace engine::render {
 		const scene::Environment &environment, const scene::PlanetSet::Body &body, double time
 	);
 
+	// The two axes of that map across the sunlight, as in `planet-cloud-sun.glsl`.
+	void PlanetSunAxes(const glm::vec3 &toSun, glm::dvec3 &right, glm::dvec3 &over);
+
 	struct PlanetCloudShadowPlan {
 		WeatherShadowPlan Map;
 		PlanetCloudShadowRows Rows;

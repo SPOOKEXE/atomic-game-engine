@@ -115,13 +115,6 @@ namespace engine::render {
 																  : 0.0f;
 		}
 
-		// As `PlanetSunAxes` in `planet-cloud-sun.glsl`.
-		void CloudSunAxes(const glm::vec3 &toSun, glm::dvec3 &right, glm::dvec3 &over) {
-			const glm::vec3 beside = std::abs(toSun.y) < 0.9f ? glm::vec3{0, 1, 0} : glm::vec3{1, 0, 0};
-			right = glm::normalize(glm::cross(glm::dvec3(beside), glm::dvec3(toSun)));
-			over = glm::cross(glm::dvec3(toSun), right);
-		}
-
 		uint64_t CloudMix(uint64_t signature, double value) {
 			return scene::MixSignature(signature, std::bit_cast<uint64_t>(value));
 		}
@@ -153,6 +146,12 @@ namespace engine::render {
 		if (!EnvironmentModesOf(environment).PlanetClouds) return nullptr;
 		const scene::PlanetSet::Body *const body = environment.Planets.Nearest({eye.X, eye.Y, eye.Z});
 		return body != nullptr && AirNumbersOf(environment, body->Planet).Top > 0.0 ? body : nullptr;
+	}
+
+	void PlanetSunAxes(const glm::vec3 &toSun, glm::dvec3 &right, glm::dvec3 &over) {
+		const glm::vec3 beside = std::abs(toSun.y) < 0.9f ? glm::vec3{0, 1, 0} : glm::vec3{1, 0, 0};
+		right = glm::normalize(glm::cross(glm::dvec3(beside), glm::dvec3(toSun)));
+		over = glm::cross(glm::dvec3(toSun), right);
 	}
 
 	bool PlanetCloudCastsShadow(const scene::Environment &environment) {
@@ -277,7 +276,7 @@ namespace engine::render {
 		const uint32_t side = std::max(std::min(settings.ShadowResolution, 1024u), CLOUD_SHADOW_SIDE);
 		const glm::vec3 sun{toSun.X, toSun.Y, toSun.Z};
 		glm::dvec3 right, over;
-		CloudSunAxes(sun, right, over);
+		PlanetSunAxes(sun, right, over);
 		const glm::dvec3 from = CloudEye(body, focus), watch = CloudEye(body, eye);
 		const glm::dvec3 under = from / std::max(glm::length(from), 1.0) * radius;
 

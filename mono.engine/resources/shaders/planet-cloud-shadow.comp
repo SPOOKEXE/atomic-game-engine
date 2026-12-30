@@ -63,7 +63,7 @@ void main() {
 		// Low sunlight goes a long way in a step, and must not take one place for all of it.
 		float middle = 0.5 * (along[level + 1] + along[level]);
 		float climbs = clamp(abs(ahead + middle) / (PLACE_BODY.w + heights[level]), 0.0, 1.0);
-		float shows = max(wide, 0.25 * length_ * (1.0 - climbs));
+		float shows = max(wide, 0.7 * length_ * (1.0 - climbs));
 		if (length_ > 0.0)
 			for (int step_ = 0; step_ < steps; ++step_) {
 				vec3 at = from + pass.ToSun.xyz * (along[level] + (float(step_) + 0.5) * length_);

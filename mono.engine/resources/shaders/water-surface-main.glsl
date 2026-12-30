@@ -46,6 +46,8 @@ layout(set = 2, binding = 14) uniform sampler2D takesImage;
 layout(set = 2, binding = 15) uniform sampler2D groundDepth;
 
 #ifdef WATER_ROUND
+// Where clouds shade the water their map is bound here, and what clear things tint is left out.
+#define WATER_CLOUD_MAP sunTintImage
 #include "water-round.glsl"
 #else
 layout(set = 3, binding = 0) uniform View {
