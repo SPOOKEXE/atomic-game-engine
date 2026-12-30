@@ -690,6 +690,7 @@ namespace engine::render {
 			State->SlotShadowDetail.Kept(),
 			State->SlotBox,
 			State->SlotTwoSided.Kept(),
+			State->SlotCarries.Kept(),
 			State->SlotShader.Kept(),
 			State->SlotWetness,
 			State->SlotTags.Kept(),

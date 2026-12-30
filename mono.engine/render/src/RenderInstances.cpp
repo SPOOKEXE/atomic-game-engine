@@ -1791,8 +1791,9 @@ namespace engine::render {
 				}
 				if (!scene::MatchesTags(SlotTags[next], tagFilter) || !selected(next)) break;
 				const bool samePlainShadow =
-					plainShadow && SlotShadowDetail[next] == 0 && !SlotShader[next].IsValid() &&
-					(finest || SlotLod[next] == NO_LOD_DRAW) && SlotMesh[next] == mesh &&
+					plainShadow && SlotShadowDetail[next] == 0 && SlotCarries[next] == 0 &&
+					!SlotShader[next].IsValid() && (finest || SlotLod[next] == NO_LOD_DRAW) &&
+					SlotMesh[next] == mesh &&
 					SlotContentOwner[next] == SlotContentOwner[slot];
 				// Plain shadows run on over slots that look different, so only the first of
 				// them says what the run binds.

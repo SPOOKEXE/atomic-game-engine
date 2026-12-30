@@ -299,6 +299,9 @@ namespace engine::render {
 
 	// Every group a renderer holds, and the view being prepared.
 	struct GroupDevice {
+		// The upper half of a carrier's `Variant`.
+		static constexpr uint64_t CARRIER = 0x6120;
+
 		std::array<SDL_GPUComputePipeline *, size_t(GroupKernel::Count)> Kernels{};
 		bool Tried = false;
 		bool Ready = false;

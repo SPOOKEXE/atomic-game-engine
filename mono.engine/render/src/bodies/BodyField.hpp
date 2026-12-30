@@ -453,6 +453,9 @@ namespace engine::render {
 
 	// Every field the renderer simulates, made on first use.
 	struct BodyDevice {
+		// A carrier's `Variant` without its last byte, which names the shape.
+		static constexpr uint64_t CARRIER = 0xB0D1E5;
+
 		struct Held {
 			GpuBodyWorld World;
 			ecs::Entity Source = ecs::NULL_ENTITY;

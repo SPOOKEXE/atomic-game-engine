@@ -2342,6 +2342,9 @@ namespace engine::render {
 		std::vector<Box> SlotBox;
 		// Whether the slot is a surface's part and draws both faces.
 		SlotTable<uint8_t> SlotTwoSided{CameraSlots};
+		// Whether the slot stands for a group's points or a field's bodies. Its row is a box
+		// around them all, so it never joins a run, not even with a part of the same look.
+		SlotTable<uint8_t> SlotCarries{CameraSlots};
 
 		// Which shader each slot asks for, or an invalid name for the engine's.
 		//
@@ -2708,7 +2711,8 @@ namespace engine::render {
 
 		// Whether everything a run binds that is written with a slot's row agrees.
 		bool SlotsLookAlike(uint32_t slot, uint32_t next) const {
-			return SlotMesh[next] == SlotMesh[slot] && SlotTexture[next] == SlotTexture[slot] &&
+			return SlotCarries[next] == 0 && SlotCarries[slot] == 0 && SlotMesh[next] == SlotMesh[slot] &&
+				   SlotTexture[next] == SlotTexture[slot] &&
 				   SlotContentOwner[next] == SlotContentOwner[slot] &&
 				   SlotShaderOwner[next] == SlotShaderOwner[slot] &&
 				   SlotImageGraphWorld[next] == SlotImageGraphWorld[slot] &&

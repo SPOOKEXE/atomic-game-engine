@@ -332,7 +332,7 @@ namespace engine::render {
 			carrier.LodImpostorDistance = -1.0f;
 			if (world != view.WorldName) carrier.SourceWorld = world;
 			// Keeps the rows apart from each other and from the group's own.
-			carrier.Variant = 0x6120ull << 32 | (index + 1);
+			carrier.Variant = GroupDevice::CARRIER << 32 | (index + 1);
 			Carriers.push_back(carrier);
 			CarrierKinds.push_back(index);
 		}

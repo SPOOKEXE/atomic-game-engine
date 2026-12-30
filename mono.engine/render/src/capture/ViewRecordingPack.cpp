@@ -131,6 +131,7 @@ namespace engine::render {
 			State->SlotShadowDetail.Kept().resize(sceneCount);
 			State->SlotBox.resize(sceneCount);
 			State->SlotTwoSided.Kept().resize(sceneCount);
+			State->SlotCarries.Kept().resize(sceneCount);
 			State->SlotShader.Kept().resize(sceneCount);
 			State->SlotTags.Kept().resize(sceneCount);
 			State->SlotInstanceKey.resize(sceneCount);
@@ -237,6 +238,8 @@ namespace engine::render {
 			State->SlotShadowDetail[drawSlot] = instance.Alpha == scene::AlphaMode::Transparency;
 			State->SlotBox[drawSlot] = {instance.Frame, instance.HalfExtent, instance.HalfExtent.Magnitude()};
 			State->SlotTwoSided[drawSlot] = instance.Surface >= 0;
+			State->SlotCarries[drawSlot] = instance.Variant >> 32 == GroupDevice::CARRIER ||
+										   instance.Variant >> 8 == BodyDevice::CARRIER;
 			State->SlotShader[drawSlot] = instance.Shader;
 			State->SlotTags[drawSlot] = instance.TagMask;
 		};

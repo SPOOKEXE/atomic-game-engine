@@ -230,7 +230,7 @@ namespace engine::render {
 			carrier.CastShadow = Definition.CastShadow;
 			carrier.Source = source.Id;
 			// Keeps the rows apart from each other and from the field's own.
-			carrier.Variant = 0xB0D1E5ull << 8 | (shape + 1);
+			carrier.Variant = BodyDevice::CARRIER << 8 | (shape + 1);
 			rows.push_back(carrier);
 		}
 	}
