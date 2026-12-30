@@ -677,6 +677,7 @@ namespace engine::render {
 			scene.InstanceIndices = {};
 			scene.InstanceSources = {};
 			scene.InstanceSourceOrder = {};
+			State->SceneOrderTarget = std::numeric_limits<size_t>::max();
 			scene.InstanceSourcesReady = false;
 			scene.InstanceCoverage = 0;
 			scene.Rows = {};

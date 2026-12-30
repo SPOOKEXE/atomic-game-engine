@@ -3096,13 +3096,14 @@ namespace engine::render {
 		// images, so those are looked through on every core, and left out are the ones out of
 		// sight, the ones too small to see and the ones whose picture is not there.
 		//
-		// @param pictured Whether there is a picture for a run. Asked on any thread, and once
-		//        for neighbours that name the same one.
+		// @param pictures What is kept of the pictures the face images name.
+		// @param pictured Whether there is a picture of a name. Asked on any thread.
 		void SeenRuns(
 			std::span<const effects::RibbonRun> runs,
 			const effects::FaceImageStretch *faces,
 			const graph::Frustum &frustum,
 			const graph::SmallestSeen &smallest,
+			FacePictures &pictures,
 			const auto &pictured,
 			std::vector<uint32_t> &out
 		) {
@@ -3115,6 +3116,7 @@ namespace engine::render {
 			if (faces == nullptr || faces->Runs == 0) return rest(0, runs.size());
 			const size_t begin = faces->FirstRun, end = begin + faces->Runs, chunks = faces->RunChunks.size();
 			rest(0, begin);
+			pictures.Keep(runs.subspan(begin, end - begin), *faces);
 			// Room for all of a chunk, and how many of it are seen.
 			static thread_local std::vector<uint32_t> found, counts;
 			found.resize(chunks * CHUNK);
@@ -3124,18 +3126,15 @@ namespace engine::render {
 				16,
 				[&, seen = found.data(), count = counts.data()](size_t first, size_t last) {
 					for (size_t chunk = first; chunk < last; ++chunk) {
-						if (!frustum.Intersects(faces->RunChunks[chunk].Box)) continue;
+						if (!frustum.Intersects(faces->RunChunks[chunk].Box) ||
+							!pictures.AnyOf(chunk, pictured))
+							continue;
 						const size_t from = begin + chunk * CHUNK, until = std::min(from + CHUNK, end);
-						const effects::RibbonRun *asked = nullptr;
-						bool there = false;
 						for (size_t run = from; run < until; ++run) {
+							if (!pictures.Of(run - begin, pictured)) continue;
 							const effects::RibbonRun &image = runs[run];
 							if (smallest.LeavesOut(image.Box) || !frustum.Intersects(image.Box)) continue;
-							if (asked == nullptr || asked->Texture != image.Texture) {
-								asked = &image;
-								there = pictured(image);
-							}
-							if (there) seen[chunk * CHUNK + count[chunk]++] = uint32_t(run);
+							seen[chunk * CHUNK + count[chunk]++] = uint32_t(run);
 						}
 					}
 				},
@@ -3197,13 +3196,13 @@ namespace engine::render {
 		// `cull-frustum` keeps is left out as its part is.
 		const graph::SmallestSeen smallest =
 			graph::SmallestSeen::Of(viewProjection, static_cast<float>(shownHeight), graph::SMALLEST_PIXELS);
-		const auto pictureOf = [&](const effects::RibbonRun &run) {
-			return Textures.Find(
-				run.Texture,
-				TextureContentOwnerWithFallback(
-					run.Texture, ActiveContentOwner, ActiveLocalImageGraphWorld, ActiveImageGraphWorld
-				)
+		const auto ownerOf = [&](core::Name texture) {
+			return TextureContentOwnerWithFallback(
+				texture, ActiveContentOwner, ActiveLocalImageGraphWorld, ActiveImageGraphWorld
 			);
+		};
+		const auto pictureOf = [&](const effects::RibbonRun &run) {
+			return Textures.Find(run.Texture, ownerOf(run.Texture));
 		};
 		// An image on a face whose picture has not arrived would lie there as a flat board of
 		// its tint, so there is nothing until there is a picture.
@@ -3211,7 +3210,11 @@ namespace engine::render {
 			return !run.Texture.IsValid() || run.EyePull <= 0.0f || pictureOf(run) != nullptr;
 		};
 		static thread_local std::vector<uint32_t> seen;
-		SeenRuns(runs, faces, frustum, smallest, pictured, seen);
+		// Only a look: `pictureOf` marks a picture as used when a run that shows it is drawn.
+		const auto known = [&](core::Name texture) {
+			return Textures.Peek(texture, ownerOf(texture)) != nullptr;
+		};
+		SeenRuns(runs, faces, frustum, smallest, PicturedFaces[ActiveLocalImageGraphWorld.Id()], known, seen);
 		if (RibbonIndices != nullptr) {
 			const SDL_GPUBufferBinding indices{RibbonIndices, 0};
 			SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_16BIT);

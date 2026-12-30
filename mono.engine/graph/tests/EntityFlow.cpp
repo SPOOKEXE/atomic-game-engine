@@ -123,6 +123,27 @@ TEST_CASE("a flow carries named lists, tells absent from empty and clears betwee
 	}
 }
 
+TEST_CASE("a whole draw list is every row in order, whatever stood under its name", "[graph]") {
+	EntityFlow flow;
+	flow.Open(Name("all")) = {7, 3};
+	flow.OpenWhole(Name("all"), 4);
+	CHECK(Vec(flow.Get(Name("all"))) == std::vector<uint32_t>{0, 1, 2, 3});
+	CHECK(flow.Count() == 1);
+	// Two lengths at once, and a list opened again is a plain one.
+	flow.OpenWhole(Name("more"), 6);
+	CHECK(flow.Get(Name("all")).size() == 4);
+	CHECK(Vec(flow.Get(Name("more"))) == std::vector<uint32_t>{0, 1, 2, 3, 4, 5});
+	flow.OpenWhole(Name("none"), 0);
+	CHECK(flow.Has(Name("none")));
+	CHECK(flow.Get(Name("none")).empty());
+	flow.Open(Name("all")).push_back(2);
+	CHECK(Vec(flow.Get(Name("all"))) == std::vector<uint32_t>{2});
+	flow.Clear();
+	CHECK_FALSE(flow.Has(Name("more")));
+	flow.Open(Name("more"));
+	CHECK(flow.Get(Name("more")).empty());
+}
+
 TEST_CASE("a tag filter keeps what matches and everything when unset", "[graph]") {
 	const std::vector<DrawInstance> instances{At(0.0f, 0b001), At(1.0f, 0b010), At(2.0f, 0b011)};
 	std::vector<uint32_t> all;
@@ -387,7 +408,9 @@ TEST_CASE("authored entity nodes execute as one composable flow", "[graph][entit
 			const std::vector<uint32_t> plain = left(0.0f, nullptr);
 			CHECK(plain.size() >= 3);
 			CHECK(left(720.0f, "0") == plain);
-			CHECK(left(720.0f, nullptr) == (input == all ? std::vector<uint32_t>{2} : std::vector<uint32_t>{}));
+			CHECK(
+				left(720.0f, nullptr) == (input == all ? std::vector<uint32_t>{2} : std::vector<uint32_t>{})
+			);
 		}
 		viewpoints.Set(Name("camera"), fallback);
 		frustum.Parameters.clear();

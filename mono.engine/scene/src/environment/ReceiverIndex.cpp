@@ -57,11 +57,10 @@ namespace engine::scene {
 		}
 	}
 
-	void ReceiverIndex::Build(std::span<const core::AABB> receivers, size_t questions) {
+	void ReceiverIndex::Build(
+		std::span<const core::AABB> receivers, size_t questions, std::span<const uint32_t> apart
+	) {
 		Nodes.clear();
-		Shown.clear();
-		NodeShown.clear();
-		PlaceOf.clear();
 		Loose = 0;
 		Receivers.resize(receivers.size());
 		parallel::Jobs::For(receivers.size(), RECEIVER_JOB_BOXES, [&](size_t begin, size_t end) {
@@ -86,7 +85,8 @@ namespace engine::scene {
 			return;
 		}
 		// A box inside out or without a number has no place in a tree.
-		const auto proper = std::partition(Receivers.begin(), Receivers.end(), [](const Extent &box) {
+		const auto proper = std::partition(Receivers.begin(), Receivers.end(), [&](const Extent &box) {
+			if (!apart.empty() && std::ranges::binary_search(apart, box.Row)) return true;
 			for (size_t axis = 0; axis < 3; axis++)
 				if (!(box.Low[axis] <= box.High[axis]) || !std::isfinite(box.High[axis] - box.Low[axis]) ||
 					!std::isfinite(box.MiddleLow[axis]))
@@ -128,33 +128,6 @@ namespace engine::scene {
 		);
 	}
 
-	void ReceiverIndex::Show(std::span<const uint32_t> receivers) {
-		if (PlaceOf.size() != Receivers.size()) {
-			PlaceOf.resize(Receivers.size());
-			for (uint32_t at = 0; at < Receivers.size(); at++)
-				PlaceOf[Receivers[at].Row] = at;
-			LeafOf.assign(Receivers.size(), 0);
-			Over.assign(Nodes.size(), 0);
-			for (uint32_t at = 0; at < Nodes.size(); at++) {
-				const Node &node = Nodes[at];
-				if (node.Count > 0)
-					std::fill_n(LeafOf.begin() + node.First, node.Count, at);
-				else
-					Over[at + 1] = Over[node.Second] = at;
-			}
-		}
-		Shown.assign(Receivers.size(), 0);
-		NodeShown.assign(Nodes.size(), 0);
-		for (const uint32_t row : receivers) {
-			const uint32_t at = PlaceOf[row];
-			Shown[at] = 1;
-			if (at >= Loose) NodeShown[LeafOf[at]] = 1;
-		}
-		// What is over a node comes before it.
-		for (size_t at = NodeShown.size(); at-- > 1;)
-			NodeShown[Over[at]] |= NodeShown[at];
-	}
-
 	bool ReceiverIndex::Split(const Stretch &stretch, Stretch &near, Stretch &far) {
 		Extent *const begin = Receivers.data() + stretch.First;
 		Extent *const end = begin + stretch.Count;
@@ -194,20 +167,23 @@ namespace engine::scene {
 		SplitAll(far);
 	}
 
-	ReceiverDistance ReceiverIndex::Nearest(const core::Vector3 &where) const {
+	ReceiverDistance ReceiverIndex::Nearest(
+		const core::Vector3 &where, const ReceiverFilter *filter, const ReceiverDistance &limit
+	) const {
 		const float place[3]{where.X, where.Y, where.Z};
 		ReceiverDistance found;
-		const bool some = !Shown.empty();
 		const auto look = [&](uint32_t first, uint32_t count) {
 			for (uint32_t at = first; at < first + count; at++) {
-				if (some && Shown[at] == 0) continue;
 				const Extent &box = Receivers[at];
 				const float nearest = SquaredTo(box.Low, box.High, place);
-				if (nearest < found.NearestSquared) found.NearestSquared = nearest;
 				const float x = place[0] - box.MiddleLow[0], y = place[1] - box.MiddleLow[1],
 							z = place[2] - box.MiddleLow[2];
 				const float centre = x * x + y * y + z * z;
-				if (centre < found.CentreSquared) found.CentreSquared = centre;
+				const bool nearer = nearest < found.NearestSquared, closer = centre < found.CentreSquared;
+				// The filter costs more than the distances, so it is asked last.
+				if ((!nearer && !closer) || (filter != nullptr && !filter->Counts(box.Row))) continue;
+				if (nearer) found.NearestSquared = nearest;
+				if (closer) found.CentreSquared = centre;
 			}
 		};
 		look(0, Loose);
@@ -221,7 +197,6 @@ namespace engine::scene {
 		std::array<Waiting, 33> waiting;
 		size_t held = 0;
 		const auto push = [&](uint32_t node) {
-			if (some && NodeShown[node] == 0) return;
 			const Extent &box = Nodes[node].Box;
 			waiting[held++] = {
 				node, SquaredTo(box.Low, box.High, place), SquaredTo(box.MiddleLow, box.MiddleHigh, place)
@@ -230,34 +205,46 @@ namespace engine::scene {
 		push(0);
 		while (held > 0) {
 			const Waiting next = waiting[--held];
-			if (next.Nearest >= found.NearestSquared && next.Centre >= found.CentreSquared) continue;
+			if ((next.Nearest >= found.NearestSquared || next.Nearest > limit.NearestSquared) &&
+				(next.Centre >= found.CentreSquared || next.Centre > limit.CentreSquared))
+				continue;
 			const Node &node = Nodes[next.Node];
+			const Extent &box = node.Box;
+			if (filter != nullptr &&
+				!filter->MayCount(
+					{{box.Low[0], box.Low[1], box.Low[2]}, {box.High[0], box.High[1], box.High[2]}}
+				))
+				continue;
 			if (node.Count > 0) {
 				look(node.First, node.Count);
 				continue;
 			}
 			// The nearer child goes last and so is walked first.
-			const size_t before = held;
 			push(next.Node + 1);
 			push(node.Second);
-			if (held == before + 2 && waiting[held - 2].Centre < waiting[held - 1].Centre)
+			if (waiting[held - 2].Centre < waiting[held - 1].Centre)
 				std::swap(waiting[held - 2], waiting[held - 1]);
 		}
 		return found;
 	}
 
-	void
-	ReceiverIndex::Nearest(std::span<const core::Vector3> places, std::vector<ReceiverDistance> &out) const {
+	size_t ReceiverIndex::Effort() const {
+		return Nodes.empty() ? Receivers.size() : std::min(Receivers.size(), TREE_QUESTION_BOXES);
+	}
+
+	void ReceiverIndex::Nearest(
+		std::span<const core::Vector3> places,
+		std::vector<ReceiverDistance> &out,
+		const ReceiverFilter *filter
+	) const {
 		out.resize(places.size());
-		const size_t boxes =
-			Nodes.empty() ? Receivers.size() : std::min(Receivers.size(), TREE_QUESTION_BOXES);
-		const size_t grain = std::max<size_t>(1, RECEIVER_JOB_BOXES / std::max<size_t>(boxes, 1));
+		const size_t grain = std::max<size_t>(1, RECEIVER_JOB_BOXES / std::max<size_t>(Effort(), 1));
 		parallel::Jobs::For(
 			places.size(),
 			grain,
 			[&](size_t first, size_t last) {
 				for (size_t at = first; at < last; at++)
-					out[at] = Nearest(places[at]);
+					out[at] = Nearest(places[at], filter);
 			},
 			grain * 2
 		);

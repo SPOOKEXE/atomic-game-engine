@@ -130,12 +130,23 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 - `SunCasters` keeps the picks of the wide maps for each range of slots while the slots'
   `SlotStamps` repeat. Something that changes what a part casts, but not its row, has to
   clear `plain` in the pick, or its shadow stays as it was.
+- `SlotPicks` lists the slots that were picked, in order, and `DrawSlots` jumps from one to the
+  next. Do not give it a value for each slot of the scene: a hundred thousand of them were
+  written and walked for four sun maps of a few hundred things.
+- `SlotRunOf` gives runs of slots that look alike one number, however far apart they are, so
+  `SlotsAlikeFrom` joins a draw without reading rows. What splits a draw goes into the look.
+- The blended rows of the scene range are sorted only when a capture or a doorway draws them.
+  A new pass that draws them has to be counted in `ViewRecording::KeepWorldOrder`.
 - Code that writes a scene slot again calls `ForgetSlotJoins`, which also moves its stamp.
 - What is in a slot is a `SlotTable`: kept once for the scene slot, and a camera slot finds it
   there. Do not copy such facts for the camera's slots. Thirty of them were a third of all
   processor time of a flight over 150,000 parts.
 - Images on faces come by the hundred thousand. `DrawRibbons` leaves out the ones whose picture
-  is not there before its loop, and draws neighbours that look alike in one call.
+  is not there before its loop, and draws neighbours that look alike in one call. `FacePictures`
+  asks for each picture once in a view, not once for each image.
+- Whoever calls `CollectLights` hands it the `LightReceivers` it collected with. Rows that stand
+  give an empty list of boxes and answer from a tree, and without that answer the lamps are
+  ordered by the eye alone.
 - Screen passes hand `DrawSlots` a zero tag filter: `Camera.ShowTags` and `HideTags`
   already left their list in `cull-frustum`. Only a surface camera filters as it draws.
 

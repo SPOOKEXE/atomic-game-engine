@@ -3,6 +3,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <vector>
+
 TEST_SUITE_ID("engine.render.visibilityobservation")
 
 namespace {
@@ -175,4 +177,53 @@ TEST_CASE(
 	const auto invalid = observations.Snapshot();
 	CHECK_FALSE(invalid.Valid);
 	CHECK(invalid.Observations.empty());
+}
+
+TEST_CASE("visibility rows are kept while a draw list is promised to stand", "[render][visibility]") {
+	using engine::render::VisibilityState;
+	const engine::core::Name world("promised.world");
+	std::vector<engine::scene::DrawInstance> list{Instance(3), Instance(5, 0.5f), Instance(9)};
+	engine::render::VisibilityObservations observations;
+	const auto begin = [&](uint64_t frame, uint64_t revision) {
+		const bool stands = observations.Begin(frame, 0, world, list, revision);
+		if (!stands)
+			for (const auto &row : list)
+				observations.Observe(row);
+		return stands;
+	};
+	CHECK_FALSE(begin(1, 40));
+	CHECK(observations.PlaceOf(list[2]) == 2);
+	CHECK(observations.PlaceOf(Instance(77)) == -1);
+	observations.Submitted(observations.PlaceOf(list[1]), true);
+	observations.FrustumCulled(observations.PlaceOf(list[2]));
+	observations.Submitted(-1, false);
+	auto snapshot = observations.Snapshot();
+	REQUIRE(snapshot.Observations.size() == 3);
+	CHECK(snapshot.Observations[1].State == VisibilityState::SubmittedBlended);
+	CHECK(snapshot.Observations[2].State == VisibilityState::FrustumCulled);
+
+	// The next frame has the rows and places of the last one, and nothing of what became of them,
+	// also after a frame was given up.
+	observations.Invalidate();
+	CHECK_FALSE(observations.Snapshot().Valid);
+	CHECK(begin(2, 40));
+	snapshot = observations.Snapshot();
+	CHECK(snapshot.Valid);
+	CHECK(snapshot.Frame == 2);
+	REQUIRE(snapshot.Observations.size() == 3);
+	for (const auto &row : snapshot.Observations)
+		CHECK(row.State == VisibilityState::Unavailable);
+	CHECK(observations.PlaceOf(list[2]) == 2);
+
+	// No promise, another one, or another length, and they are looked at again.
+	CHECK_FALSE(begin(3, 41));
+	CHECK_FALSE(begin(4, 0));
+	CHECK_FALSE(begin(5, 0));
+	CHECK_FALSE(begin(6, 41));
+	list.pop_back();
+	CHECK_FALSE(begin(7, 41));
+	CHECK(observations.Snapshot().Observations.size() == 2);
+	// A plain start in between keeps nothing for a promise.
+	observations.Begin(8, 0, world);
+	CHECK_FALSE(begin(9, 41));
 }

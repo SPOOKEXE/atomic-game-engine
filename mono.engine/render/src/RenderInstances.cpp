@@ -50,8 +50,10 @@ namespace engine::render {
 		for (uint32_t slot = first; slot < first + count; slot++) {
 			const uint32_t source = slot - sceneCount;
 			const uint32_t index = source < DrawOrder.size() ? DrawOrder[source] : sceneCount;
-			if (index < SceneInstances.size() && ObservedRows.MayHold(index))
-				VisibilityWorking.Submitted(SceneInstances[index]);
+			if (index >= SceneInstances.size()) continue;
+			const scene::DrawInstance &row = SceneInstances[index];
+			if (const int32_t place = ObservedRows.PlaceIn(VisibilityWorking, index, row); place >= 0)
+				VisibilityWorking.Submitted(place, scene::IsTransparent(row));
 		}
 	}
 	void Renderer::Impl::RecordVisibilityCandidate(uint32_t first, uint32_t count) {
@@ -60,8 +62,10 @@ namespace engine::render {
 		for (uint32_t slot = first; slot < first + count; slot++) {
 			const uint32_t source = slot - sceneCount;
 			const uint32_t index = source < DrawOrder.size() ? DrawOrder[source] : sceneCount;
-			if (index < SceneInstances.size() && ObservedRows.MayHold(index))
-				VisibilityWorking.GpuIndirectCandidate(SceneInstances[index]);
+			if (index < SceneInstances.size())
+				VisibilityWorking.GpuIndirectCandidate(
+					ObservedRows.PlaceIn(VisibilityWorking, index, SceneInstances[index])
+				);
 		}
 	}
 
@@ -470,10 +474,35 @@ namespace engine::render {
 		DrawEncoder encoder(command, pass, DrawPacketCapture);
 
 		const SlotPicks *const picks = indirect == nullptr ? SecondarySlotPicks : nullptr;
-		if (picks != nullptr && first + count >= picks->Before.size()) return 0;
-		// How many rows of the bound index stream some slots draw.
+		if (picks != nullptr && first + count > picks->End) return 0;
+		// How many picked slots lie before one. The walk goes forward, so the last answer is a
+		// few steps from the next, and a hundred thousand slots that were not picked are none.
+		size_t pickedBefore = 0;
+		const auto picksBefore = [&](uint32_t slot) {
+			const std::span<const uint32_t> slots = picks->Slots;
+			if (pickedBefore == 0)
+				pickedBefore = size_t(std::ranges::lower_bound(slots, slot) - slots.begin());
+			while (pickedBefore < slots.size() && slots[pickedBefore] < slot)
+				++pickedBefore;
+			while (pickedBefore > 0 && slots[pickedBefore - 1] >= slot)
+				--pickedBefore;
+			return uint32_t(pickedBefore);
+		};
+		// How many rows of the bound index stream some slots draw, and where the first one is.
 		const auto rowsOf = [&](uint32_t slot, uint32_t run) {
-			return picks == nullptr ? run : picks->Before[slot + run] - picks->Before[slot];
+			if (picks == nullptr) return run;
+			const uint32_t before = picksBefore(slot);
+			return picksBefore(slot + run) - before;
+		};
+		const auto rowAt = [&](uint32_t slot) {
+			return picks == nullptr ? slot : picks->First + picksBefore(slot);
+		};
+		// The next slot from one on that draws anything, or the end.
+		const auto nextDrawn = [&](uint32_t slot) {
+			if (picks == nullptr) return slot;
+			const uint32_t before = picksBefore(slot);
+			return before < picks->Slots.size() ? std::min(picks->Slots[before], first + count)
+												: first + count;
 		};
 
 		uint32_t calls = 0;
@@ -1102,9 +1131,7 @@ namespace engine::render {
 						run,
 						range.FirstIndex,
 						range.VertexOffset,
-						gathered		   ? finInstance
-						: picks == nullptr ? slot
-										   : picks->Before[slot]
+						gathered ? finInstance : rowAt(slot)
 					);
 				}
 				calls++;
@@ -1464,6 +1491,10 @@ namespace engine::render {
 			// instead of the world. The cost is a run break wherever an excluded
 			// instance sits between two included ones, which is a draw call and
 			// not a wrong picture.
+			if (const uint32_t drawn = nextDrawn(slot); drawn != slot) {
+				slot = drawn;
+				continue;
+			}
 			if (!scene::MatchesTags(SlotTags[slot], tagFilter) || !selected(slot)) {
 				slot++;
 				continue;
@@ -1706,11 +1737,15 @@ namespace engine::render {
 			bool simpleShadow = lighting == nullptr && SlotShadowDetail[slot] == 0;
 			const bool plainShadow = simpleShadow && base == ShadowPipeline && indirect == nullptr &&
 									 !shader.IsValid() && (finest || SlotLod[slot] == NO_LOD_DRAW);
+			if (picks == nullptr && mask.empty() && tagFilter == 0 && !plainShadow) {
+				run = SlotsAlikeFrom(slot, count - (slot - first), lighting == nullptr, simpleShadow);
+				previous = slot + run - 1;
+			}
 			while (slot + run < first + count) {
 				const uint32_t next = slot + run;
 				// A slot with no row in the stream draws nothing, so it ends no run.
-				if (rowsOf(next, 1) == 0) {
-					run++;
+				if (const uint32_t drawn = nextDrawn(next); drawn != next) {
+					run = drawn - slot;
 					continue;
 				}
 				if (!scene::MatchesTags(SlotTags[next], tagFilter) || !selected(next)) break;
@@ -1806,7 +1841,7 @@ namespace engine::render {
 					part += members;
 					continue;
 				}
-				finInstance = picks == nullptr ? part : picks->Before[part];
+				finInstance = rowAt(part);
 				emitMesh(*mesh, SlotTexture[part], part, instances, simpleShadow, materialSamplerCount);
 				dress({}, part, {});
 				part += members;

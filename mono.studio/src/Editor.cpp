@@ -3984,12 +3984,14 @@ namespace studio {
 					view.Terrain = ground ? &*ground : nullptr;
 					ENGINE_PROFILE_CAT("effect lights and volumes", engine::core::ProfileCategory::Render);
 					std::span<const engine::core::AABB> receivers;
+					engine::render::LightReceivers *seen = nullptr;
 					static thread_local std::vector<engine::render::SceneLight> restOfLights;
 					if (target.IsValid() && target.Width > 0 && target.Height > 0) {
 						ENGINE_PROFILE_CAT(
 							"effect lights and volumes.receivers", engine::core::ProfileCategory::Render
 						);
-						receivers = State->LightReceivers[viewport].Collect(
+						seen = &State->LightReceivers[viewport];
+						receivers = seen->Collect(
 							store,
 							DrawnInstances,
 							engine::graph::Frustum::FromViewProjection(
@@ -4008,7 +4010,7 @@ namespace studio {
 							"effect lights and volumes.lights", engine::core::ProfileCategory::Render
 						);
 						(void)engine::render::CollectLights(
-							store, cullingEye.Position, receivers, Lights, &restOfLights
+							store, cullingEye.Position, receivers, Lights, &restOfLights, seen
 						);
 					}
 					ENGINE_PROFILE_CAT(

@@ -28,6 +28,22 @@ namespace engine::scene {
 		float CentreSquared = std::numeric_limits<float>::infinity();
 	};
 
+	// Which boxes count for a question. A tree over a whole world serves every camera in it
+	// this way, and only what a search comes near is ever asked about.
+	class ReceiverFilter {
+	  public:
+		virtual ~ReceiverFilter() = default;
+
+		// Whether any receiver inside a box may count. It must say yes to a box that holds
+		// one `Counts` says yes to, but for the receivers `Build` was told to keep apart.
+		virtual bool MayCount(const core::AABB &box) const = 0;
+
+		// Whether a receiver counts.
+		//
+		// @param row Its place in the list `Build` was given.
+		virtual bool Counts(uint32_t row) const = 0;
+	};
+
 	// Boxes in the order a search walks them.
 	//
 	// The answers are the numbers a plain walk over every box gives, to the bit, so
@@ -38,19 +54,32 @@ namespace engine::scene {
 		//
 		// @param questions How many places will be asked about. For a few the boxes are
 		//                  walked one by one, which costs less than a tree.
-		void Build(std::span<const core::AABB> receivers, size_t questions);
+		// @param apart     Rows of receivers that each search looks at one by one, for a
+		//                  filter that lets them count wherever their box is. In order.
+		void
+		Build(std::span<const core::AABB> receivers, size_t questions, std::span<const uint32_t> apart = {});
 
-		// Leaves out all boxes but these, until the next `Show` or `Build`. A tree over a
-		// whole world serves every camera in it this way, for much less than a new tree.
-		//
-		// @param receivers Which boxes count, by their places in the list `Build` was given.
-		void Show(std::span<const uint32_t> receivers);
-
+		// @param filter Which receivers count, or null for all of them.
+		// @param limit  What is farther than this is of no interest, and a distance over it may
+		//               come back as any other that is over it too. A search ends far sooner.
 		// @threadsafe
-		ReceiverDistance Nearest(const core::Vector3 &place) const;
+		ReceiverDistance Nearest(
+			const core::Vector3 &place,
+			const ReceiverFilter *filter = nullptr,
+			const ReceiverDistance &limit = {}
+		) const;
 
 		// The same for many places, over the workers when there are enough.
-		void Nearest(std::span<const core::Vector3> places, std::vector<ReceiverDistance> &out) const;
+		//
+		// @param filter Asked from many threads at once.
+		void Nearest(
+			std::span<const core::Vector3> places,
+			std::vector<ReceiverDistance> &out,
+			const ReceiverFilter *filter = nullptr
+		) const;
+
+		// About how many receivers a question looks at.
+		size_t Effort() const;
 
 	  private:
 		// A box and what lies in it: a box of a receiver with its middle, or a stretch of
@@ -85,16 +114,10 @@ namespace engine::scene {
 		// The same for all that is under it.
 		void SplitAll(const Stretch &stretch);
 
-		// The receivers that are no proper box come first and are always looked at.
+		// The receivers that are no proper box or were to be kept apart come first and are
+		// always looked at.
 		std::vector<Extent> Receivers;
 		uint32_t Loose = 0;
 		std::vector<Node> Nodes;
-
-		// What `Show` left, for each of `Receivers` and of `Nodes`. A node counts while any
-		// receiver under it does. Empty while all of them do.
-		std::vector<uint8_t> Shown, NodeShown;
-		// Where the receiver of each row of the list went, the leaf that holds each receiver,
-		// and what is over each node. Made for the first `Show` of a tree.
-		std::vector<uint32_t> PlaceOf, LeafOf, Over;
 	};
 }

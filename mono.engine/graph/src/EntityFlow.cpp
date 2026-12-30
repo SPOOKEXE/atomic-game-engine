@@ -20,6 +20,7 @@ namespace engine::graph {
 		for (EntityList &list : Lists) {
 			list.Indices.clear();
 			list.WholeDrawList = false;
+			list.WholeCount = 0;
 		}
 		Live = 0;
 	}
@@ -34,6 +35,7 @@ namespace engine::graph {
 			if (Lists[index].Name == name) {
 				Lists[index].Indices.clear();
 				Lists[index].WholeDrawList = wholeDrawList;
+				Lists[index].WholeCount = 0;
 				return Lists[index].Indices;
 			}
 		}
@@ -44,6 +46,7 @@ namespace engine::graph {
 			list.Name = name;
 			list.Indices.clear();
 			list.WholeDrawList = wholeDrawList;
+			list.WholeCount = 0;
 			return list.Indices;
 		}
 
@@ -52,9 +55,18 @@ namespace engine::graph {
 		return Lists.back().Indices;
 	}
 
+	void EntityFlow::OpenWhole(core::Name name, size_t count) {
+		(void)Open(name, true);
+		for (size_t index = 0; index < Live; index++)
+			if (Lists[index].Name == name) Lists[index].WholeCount = count;
+		if (Rows.size() < count) AllEntities(count, Rows);
+	}
+
 	std::span<const uint32_t> EntityFlow::Get(core::Name name) const {
 		for (size_t index = 0; index < Live; index++) {
 			if (Lists[index].Name == name) {
+				if (Lists[index].WholeCount > 0)
+					return std::span<const uint32_t>(Rows).first(Lists[index].WholeCount);
 				return Lists[index].Indices;
 			}
 		}
@@ -307,7 +319,7 @@ namespace engine::graph {
 		result.Output = output;
 		bool wholeOutput = false;
 		if (kind == "entities") {
-			AllEntities(instances.size(), into);
+			entities.OpenWhole(output, instances.size());
 			wholeOutput = true;
 		} else if (kind == "cull-frustum") {
 			const std::string *mode = node.Parameter(core::Name("culling"));
@@ -376,13 +388,15 @@ namespace engine::graph {
 		}
 		entities.MarkWholeDrawList(output, wholeOutput);
 
-		result.Count = into.size();
+		result.Count = entities.Get(output).size();
 
 		// **Entities in against entities out, per pass.** "Why did half the
 		// world stop drawing" is answered by which pass dropped them, and the
 		// two counts are already here.
-		core::Metrics::Count("graph.entities.out", static_cast<double>(into.size()));
-		ENGINE_TRACE("'{}' ({}): {} entities in, {} out", node.Name.Text(), kind, source.size(), into.size());
+		core::Metrics::Count("graph.entities.out", static_cast<double>(result.Count));
+		ENGINE_TRACE(
+			"'{}' ({}): {} entities in, {} out", node.Name.Text(), kind, source.size(), result.Count
+		);
 		return result;
 	}
 }

@@ -293,6 +293,13 @@ another world.
   `input::AutomationDriver` into its one input path. Nothing else may press for a
   script.
 
+## Lookups that a frame repeats
+
+- `ReceiverIndex` takes a limit with a question. Give it one where only the nearest few of
+  thousands are wanted: a lamp's range is a whole house of boxes, its middle is one step away.
+- `ResolveAttachments` keeps which part an attachment hangs from while `LayoutRevision` stands.
+  What moves an attachment under another part has to go through the store, which moves it.
+
 ## Islands, roads and pads
 
 The guide is [SMOOTH_TERRAIN.md](../../docs/engine/SMOOTH_TERRAIN.md).

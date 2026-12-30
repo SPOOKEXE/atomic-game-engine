@@ -52,5 +52,18 @@ namespace engine::render {
 		ClearLook Look;
 		bool Tried = false;
 		std::vector<ClearLook::Thing> Casters;
+
+		// The clear casters of a stretch of scene slots and how far each reaches. An imported
+		// place has thousands of clear things, of which a map holds a few, so they are read
+		// again only when some slot was written since. See `SlotStamps`.
+		struct Clear {
+			glm::vec3 Place;
+			float Reach = 0.0f;
+			uint32_t Slot = 0;
+		};
+		std::vector<Clear> Known;
+		uint32_t KnownStamp = 0;
+		uint32_t KnownFirst = 0;
+		uint32_t KnownCount = 0;
 	};
 }

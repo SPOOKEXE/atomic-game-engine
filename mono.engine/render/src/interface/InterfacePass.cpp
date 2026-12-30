@@ -220,6 +220,7 @@ namespace engine::render {
 		ecs::Store &store
 	) {
 		Pending = list;
+		BatchSigns.clear();
 		SignatureValid = false;
 		MeshDirty = true;
 		PendingDamage.clear();
@@ -272,6 +273,7 @@ namespace engine::render {
 	) {
 		if (!SignatureValid || PendingSignature != signature) {
 			Pending = list;
+			BatchSigns.clear();
 			PendingSignature = signature;
 			SignatureValid = true;
 			MeshDirty = true;
@@ -1584,28 +1586,31 @@ namespace engine::render {
 		const auto &batches = Mesh.Batches();
 		if (firstBatch >= batches.size()) return 0;
 		const auto endBatch = firstBatch + std::min(batchCount, batches.size() - firstBatch);
-		// Where a sign and its transform are in their lists, for a pass with many signs.
-		std::unordered_map<ecs::Entity, std::pair<const SpatialCollector *, const gui::CollectorTransform *>>
-			signs;
-		if (endBatch - firstBatch > 1) {
-			signs.reserve(SpatialCollectors.size());
-			for (const SpatialCollector &entry : SpatialCollectors)
-				signs.try_emplace(entry.Collector, &entry, nullptr);
-			for (const gui::CollectorTransform &entry : Pending.Transforms)
-				if (const auto sign = signs.find(entry.Collector);
-					sign != signs.end() && sign->second.second == nullptr)
-					sign->second.second = &entry;
-		}
-		const auto signOf = [&](ecs::Entity collector) {
-			if (const auto sign = signs.find(collector); sign != signs.end()) return sign->second;
-			std::pair<const SpatialCollector *, const gui::CollectorTransform *> sign{};
-			if (!signs.empty()) return sign;
-			const auto placed = std::ranges::find(SpatialCollectors, collector, &SpatialCollector::Collector);
-			if (placed != SpatialCollectors.end()) sign.first = &*placed;
-			const auto moved =
-				std::ranges::find(Pending.Transforms, collector, &gui::CollectorTransform::Collector);
-			if (moved != Pending.Transforms.end()) sign.second = &*moved;
-			return sign;
+		// Where a sign and its transform are in their lists. That is looked up once and kept, as
+		// a town has thousands of signs and this runs twice for each picture of it.
+		if (BatchSigns.size() != batches.size()) BatchSigns.assign(batches.size(), {});
+		std::unordered_map<ecs::Entity, BatchSign> places;
+		const auto signOf = [&](size_t batch) {
+			const ecs::Entity collector = batches[batch].Collector;
+			BatchSign &sign = BatchSigns[batch];
+			if (sign.Canvas >= SpatialCollectors.size() ||
+				SpatialCollectors[sign.Canvas].Collector != collector) {
+				if (places.empty()) {
+					places.reserve(SpatialCollectors.size());
+					for (size_t at = 0; at < SpatialCollectors.size(); ++at)
+						places.try_emplace(SpatialCollectors[at].Collector, BatchSign{uint32_t(at)});
+					for (size_t at = 0; at < Pending.Transforms.size(); ++at)
+						if (const auto place = places.find(Pending.Transforms[at].Collector);
+							place != places.end() && place->second.Transform == BatchSign::NONE)
+							place->second.Transform = uint32_t(at);
+				}
+				const auto place = places.find(collector);
+				sign = place != places.end() ? place->second : BatchSign{};
+			}
+			return std::pair{
+				sign.Canvas != BatchSign::NONE ? &SpatialCollectors[sign.Canvas] : nullptr,
+				sign.Transform != BatchSign::NONE ? &Pending.Transforms[sign.Transform] : nullptr
+			};
 		};
 		for (size_t batchIndex = firstBatch; batchIndex < endBatch; ++batchIndex) {
 			const auto &batch = batches[batchIndex];
@@ -1614,7 +1619,7 @@ namespace engine::render {
 				particles = ParticlesOf(batchIndex);
 				if (particles == nullptr) continue;
 			}
-			const auto [placed, transform] = signOf(batch.Collector);
+			const auto [placed, transform] = signOf(batchIndex);
 			if (placed == nullptr || !placed->Canvas.Visible || placed->Canvas.AlwaysOnTop != alwaysOnTop ||
 				placed->Canvas.Size.X <= 0.0f || placed->Canvas.Size.Y <= 0.0f) {
 				continue;

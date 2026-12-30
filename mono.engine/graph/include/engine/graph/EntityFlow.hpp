@@ -71,6 +71,9 @@ namespace engine::graph {
 		// pretending that a filtered or reordered subset still describes the
 		// whole world needed by the shadow fit.
 		bool WholeDrawList = false;
+
+		// How long a list `EntityFlow::OpenWhole` made is, whose `Indices` stay empty.
+		size_t WholeCount = 0;
 	};
 
 	// Where the lists live while a view's nodes run.
@@ -98,6 +101,13 @@ namespace engine::graph {
 		// @return The list's storage, cleared. Valid until the next `Set` or
 		//         `Clear`.
 		std::vector<uint32_t> &Open(core::Name name, bool wholeDrawList = false);
+
+		// Makes a list the whole draw list in source order. Nothing is written for it: all such
+		// lists are the head of one that is kept.
+		//
+		// @param name  Which resource.
+		// @param count How many rows the draw list has.
+		void OpenWhole(core::Name name, size_t count);
 
 		// What is in a named list.
 		//
@@ -137,6 +147,9 @@ namespace engine::graph {
 		// per view per frame and the vectors are the only allocation in the
 		// whole file; a steady scene settles to zero of them.
 		std::vector<EntityList> Lists;
+
+		// `0..n`, as long as the longest draw list so far.
+		std::vector<uint32_t> Rows;
 
 		// How many of `Lists` this view has written. The rest are last view's
 		// storage, waiting to be reused.

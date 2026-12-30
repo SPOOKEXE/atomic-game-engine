@@ -462,19 +462,15 @@ namespace engine::render {
 		{
 			ENGINE_PROFILE_CAT("sun casters.join near", core::ProfileCategory::Render);
 			Close.Rows.clear();
-			std::vector<uint32_t> &before = Before[NEAR];
-			before.resize(size_t(end) + 1);
-			// Every slot up to here knows how many rows lie before it.
-			uint32_t told = 0;
+			std::vector<uint32_t> &picked = PickedSlots[NEAR];
+			picked.clear();
 			for (const std::vector<uint32_t> &nearest : CloseSlots)
 				for (const uint32_t slot : nearest) {
-					std::fill(before.begin() + told, before.begin() + slot + 1, uint32_t(Close.Rows.size()));
-					told = slot + 1;
+					picked.push_back(slot);
 					Close.Rows.push_back(residents[slot]);
 				}
-			std::fill(before.begin() + told, before.end(), uint32_t(Close.Rows.size()));
 			if (!Send(Close, command)) return false;
-			Picked[NEAR] = {Close.Buffer, before, uint8_t(SunGroups(SunMap::Near))};
+			Picked[NEAR] = {Close.Buffer, picked, 0, end, uint8_t(SunGroups(SunMap::Near))};
 		}
 		if (stands) {
 			Contents = contents;
@@ -485,9 +481,11 @@ namespace engine::render {
 
 		std::vector<uint32_t> &rows = Wide.Rows;
 		rows.clear();
+		std::array<uint32_t, MAPS> firsts{};
 		for (size_t map = 1; map < MAPS; ++map) {
 			ENGINE_PROFILE_CAT("sun casters.join map", core::ProfileCategory::Render);
-			Before[map].assign(size_t(end) + 1, uint32_t(rows.size()));
+			PickedSlots[map].clear();
+			firsts[map] = uint32_t(rows.size());
 			for (std::vector<uint32_t> &level : CoarseSlots)
 				level.clear();
 			// A sum, since the order the rows are drawn in does not show.
@@ -501,12 +499,6 @@ namespace engine::render {
 			const MeshEntry *last = nullptr;
 			std::array<const CasterShapes::Shape *, LEVELS> shapes{};
 			std::array<bool, LEVELS> looked{};
-			// Every slot up to here knows how many rows lie before it.
-			uint32_t told = 0;
-			const auto tell = [&](uint32_t until) {
-				std::fill(Before[map].begin() + told, Before[map].begin() + until, uint32_t(rows.size()));
-				told = until;
-			};
 			for (const std::vector<Pick> &kept : Kept)
 				for (const Pick &picked : kept) {
 					const uint32_t slot = picked.Slot;
@@ -536,7 +528,7 @@ namespace engine::render {
 							? picked.Content
 							: ContentHash().Add(picked.Content).Add(shape->First).Add(shape->Count).Value();
 					if (shape == nullptr) {
-						tell(slot + 1);
+						PickedSlots[map].push_back(slot);
 						rows.push_back(residents[slot]);
 						continue;
 					}
@@ -546,7 +538,6 @@ namespace engine::render {
 					++runs[level].back().Count;
 					CoarseSlots[level].push_back(residents[slot]);
 				}
-			tell(end + 1);
 			if (!changing) Contents[map] = ContentHash().Add(content).Value();
 			for (size_t level = 0; level < LEVELS; ++level) {
 				for (Run run : runs[level]) {
@@ -559,7 +550,7 @@ namespace engine::render {
 		}
 		if (!Send(Wide, command)) return false;
 		for (size_t map = 1; map < MAPS; ++map)
-			Picked[map] = {Wide.Buffer, Before[map], uint8_t(SunGroups(SunMap(map)))};
+			Picked[map] = {Wide.Buffer, PickedSlots[map], firsts[map], end, uint8_t(SunGroups(SunMap(map)))};
 		if (!few) Joined = Copies.Edition();
 		return true;
 	}

@@ -994,23 +994,25 @@ namespace engine::render {
 		constexpr size_t GRAIN = 4096;
 		const size_t ranges = (rows.size() + GRAIN - 1) / GRAIN;
 		if (kept.Ranges.size() < ranges) kept.Ranges.resize(ranges);
+		static_assert(MAX_VISIBILITY_OBSERVATIONS <= std::numeric_limits<int16_t>::max());
+		kept.Places.resize(rows.size());
 		parallel::Jobs::For(
 			ranges, 1, [&, &seen = std::as_const(State->VisibilityWorking)](size_t first, size_t last) {
 				for (size_t range = first; range < last; range++) {
 					std::vector<uint32_t> &found = kept.Ranges[range];
 					found.clear();
 					const size_t end = std::min(rows.size(), (range + 1) * GRAIN);
-					for (size_t row = range * GRAIN; row < end; row++)
-						if (seen.Holds(rows[row])) found.push_back(static_cast<uint32_t>(row));
+					for (size_t row = range * GRAIN; row < end; row++) {
+						const int32_t place = seen.PlaceOf(rows[row]);
+						kept.Places[row] = static_cast<int16_t>(place);
+						if (place >= 0) found.push_back(static_cast<uint32_t>(row));
+					}
 				}
 			}
 		);
 		kept.Observed.clear();
 		for (const std::vector<uint32_t> &found : std::span(kept.Ranges).first(ranges))
 			kept.Observed.insert(kept.Observed.end(), found.begin(), found.end());
-		kept.Holds.assign(rows.size(), 0);
-		for (const uint32_t row : kept.Observed)
-			kept.Holds[row] = 1;
 		return kept.Observed;
 	}
 
@@ -1038,13 +1040,19 @@ namespace engine::render {
 		const bool profileCpuNodes = State->Recorder.Recording();
 		{
 			ENGINE_PROFILE_CAT("observe scene visibility", core::ProfileCategory::Render);
-			State->VisibilityWorking.Begin(State->FrameCounter, Input.TargetSlot, Input.Source->WorldName);
 			// The tables hold a few thousand entities; past that an observation
 			// finds or drops a row without changing the record.
-			for (const scene::DrawInstance &instance : Prepared.Instances) {
-				if (State->VisibilityWorking.Saturated()) break;
-				State->VisibilityWorking.Observe(instance);
-			}
+			if (!State->VisibilityWorking.Begin(
+					State->FrameCounter,
+					Input.TargetSlot,
+					Input.Source->WorldName,
+					Prepared.Instances,
+					Prepared.InstanceRevision
+				))
+				for (const scene::DrawInstance &instance : Prepared.Instances) {
+					if (State->VisibilityWorking.Saturated()) break;
+					State->VisibilityWorking.Observe(instance);
+				}
 		}
 		// With all tables full most rows have no entry, and only those that have one are asked
 		// after below. A shorter list is looked through as a whole.
@@ -1100,7 +1108,7 @@ namespace engine::render {
 					for (const uint32_t row : RowsObserved()) {
 						survivor = std::lower_bound(survivor, survivors.end(), row);
 						if (survivor == survivors.end() || *survivor != row)
-							State->VisibilityWorking.FrustumCulled(Prepared.Instances[row]);
+							State->VisibilityWorking.FrustumCulled(State->ObservedRows.Places[row]);
 					}
 				} else if (!frustumInput.empty() && run.Output.IsValid()) {
 					const std::span<const uint32_t> survivors = entityFlow.Get(run.Output);
@@ -1639,14 +1647,21 @@ namespace engine::render {
 			slot.InstanceSourceOrder.size() != State->SceneInstances.size())
 			return false;
 		ENGINE_PROFILE_CAT("keep scene order", core::ProfileCategory::Render);
-		State->SceneOrder.assign(slot.InstanceSourceOrder.begin(), slot.InstanceSourceOrder.end());
-		if (kept.Transparent > 0 && (kept.Eye != Prepared.SceneEye || !changes.Rows.empty())) {
+		if (State->SceneOrderTarget != Input.TargetSlot)
+			State->SceneOrder.assign(slot.InstanceSourceOrder.begin(), slot.InstanceSourceOrder.end());
+		State->SceneOrderTarget = Input.TargetSlot;
+		// Only a capture and a doorway draw these blended rows, and the camera has a range of its
+		// own. While there is neither they stay where they are, and with them all that is kept
+		// for each slot: a flight sorts and writes thousands of them again otherwise.
+		const bool drawn = Prepared.AcceptedCount > 0 || Prepared.CurrentLighting.WormholeCount > 0;
+		if (drawn && kept.Transparent > 0 && (kept.Eye != Prepared.SceneEye || !changes.Rows.empty())) {
 			scene::OrderSubset(State->SceneInstances, kept.Blended, Prepared.SceneEye, State->BlendedOrder);
 			std::copy(
 				State->BlendedOrder.begin(),
 				State->BlendedOrder.end(),
 				State->SceneOrder.begin() + static_cast<ptrdiff_t>(kept.Opaque)
 			);
+			State->SceneOrderTarget = std::numeric_limits<size_t>::max();
 			kept.Eye = Prepared.SceneEye;
 		}
 		Prepared.Plan.Opaque = Prepared.Plan.Reflected = kept.Opaque;
@@ -1761,7 +1776,9 @@ namespace engine::render {
 			const bool own = rows.data() == Prepared.Instances.data();
 			Prepared.SceneRowChanges =
 				State->SlotAt(Input.TargetSlot).Rows.Observe(rows, own ? Prepared.InstanceRevision : 0);
+			State->SceneLooks = own ? Facts : nullptr;
 			if (!KeepWorldOrder()) {
+				State->SceneOrderTarget = std::numeric_limits<size_t>::max();
 				Prepared.Plan = scene::OrderScene(rows, Prepared.SceneEye, State->SceneOrder, &State->Looks);
 				Impl::SceneSlot::SourcePlan &kept = State->SlotAt(Input.TargetSlot).SourceOrdering;
 				kept.Ready = Prepared.Plan.Surfaces == 0 && Prepared.Plan.TransparentSurfaces == 0;

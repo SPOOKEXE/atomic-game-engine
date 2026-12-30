@@ -459,13 +459,26 @@ namespace engine::render {
 
 	// The visible receivers `CollectLights` orders one camera's lights by.
 	//
-	// Keep one for each camera. It holds the boxes of that camera's rows, so a frame makes
-	// them again only for the rows that moved. Of rows that stand still it also keeps a tree,
-	// which a camera that moves only marks its visible rows in.
+	// Keep one for each camera, and hand it to `CollectLights` with what `Collect` gave. It holds
+	// the boxes of that camera's rows, so a frame makes them again only for the rows that moved.
+	// Of rows that stand still it also keeps a tree, and then no frame looks at all of them:
+	// each light's search asks only of the rows near it whether the camera sees them.
 	//
 	// @since v0.28
 	class LightReceivers {
 	  public:
+		// Which receivers of `Index` the camera of the last `Collect` sees.
+		struct SeenFilter final : scene::ReceiverFilter {
+			const LightReceivers &Of;
+			explicit SeenFilter(const LightReceivers &of) : Of(of) {}
+			bool MayCount(const core::AABB &box) const override {
+				return Of.Seen.Intersects(box);
+			}
+			bool Counts(uint32_t row) const override {
+				return Of.Bounds.Sees(Of.Rows, row, Of.Seen, Of.Smallest);
+			}
+		};
+
 		// @param store The world the lights are in.
 		// @param instances The camera's draw rows.
 		// @param frustum What it sees.
@@ -482,11 +495,11 @@ namespace engine::render {
 			const graph::SmallestSeen &smallest = {}
 		);
 
-		// How near each place is to the visible rows, from the tree.
-		//
-		// @return Whether there was one, and anything visible in it.
-		bool
-		Nearest(std::span<const core::Vector3> places, std::vector<scene::ReceiverDistance> &distances) const;
+		// The tree, when it is what answers for the last `Collect`, or null. The rows have to be
+		// those of that call still.
+		const scene::ReceiverIndex *Index() const {
+			return Answers ? &Tree : nullptr;
+		}
 
 	  private:
 		// Frames that rows have to stand still for a tree over them to be worth making.
@@ -495,9 +508,11 @@ namespace engine::render {
 		graph::RowBounds Bounds;
 		std::vector<uint32_t> Visible;
 		std::vector<core::AABB> Boxes;
+		std::vector<uint32_t> Skinned;
 		scene::ReceiverIndex Tree;
-		const scene::DrawInstance *Rows = nullptr;
-		size_t Count = 0;
+		graph::Frustum Seen;
+		graph::SmallestSeen Smallest;
+		std::span<const scene::DrawInstance> Rows;
 		uint64_t Promise = 0;
 		uint32_t Stood = 0;
 		bool Answers = false;

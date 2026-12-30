@@ -47,8 +47,10 @@ namespace {
 	}
 
 	uint32_t RowsOf(const SlotPicks &picks) {
-		REQUIRE(!picks.Before.empty());
-		return picks.Before.back() - picks.Before.front();
+		REQUIRE(picks.End > 0);
+		// The draws walk them forward.
+		CHECK(std::ranges::is_sorted(picks.Slots));
+		return uint32_t(picks.Slots.size());
 	}
 }
 

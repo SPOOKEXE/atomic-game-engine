@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <limits>
 #include <random>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.scene.receiver-index")
@@ -20,6 +21,7 @@ TEST_TIER("fast")
 using engine::core::AABB;
 using engine::core::Vector3;
 using engine::scene::ReceiverDistance;
+using engine::scene::ReceiverFilter;
 using engine::scene::ReceiverIndex;
 
 namespace {
@@ -42,6 +44,23 @@ namespace {
 		}
 		return found;
 	}
+
+	// Counts what touches a slab of the world, and some rows wherever they are.
+	struct SlabFilter final : ReceiverFilter {
+		const std::vector<AABB> &Boxes;
+		const std::vector<uint32_t> &Always;
+		float Low, High;
+
+		SlabFilter(const std::vector<AABB> &boxes, const std::vector<uint32_t> &always, float low, float high)
+			: Boxes(boxes), Always(always), Low(low), High(high) {}
+
+		bool MayCount(const AABB &box) const override {
+			return box.Maximum.X >= Low && box.Minimum.X <= High;
+		}
+		bool Counts(uint32_t row) const override {
+			return MayCount(Boxes[row]) || std::ranges::binary_search(Always, row);
+		}
+	};
 
 	bool SameBits(const ReceiverDistance &one, const ReceiverDistance &other) {
 		return std::bit_cast<uint32_t>(one.NearestSquared) == std::bit_cast<uint32_t>(other.NearestSquared) &&
@@ -102,19 +121,39 @@ TEST_CASE("the nearest receivers of many places are those of a plain walk", "[sc
 			}
 			CHECK(wrong == 0);
 
-			// Of a few boxes, of none, and of a tree's one leaf.
-			for (const size_t share : {size_t{2}, size_t{50}, size_t{1000}, size_t{100'000}}) {
-				std::vector<uint32_t> shown;
-				std::vector<AABB> left;
-				for (size_t at = 0; at < count; at++)
-					if (random() % share == 0) {
-						shown.push_back(uint32_t(at));
-						left.push_back(boxes[at]);
+			// With a limit, what is within it is the same, and what is not is said to be over it.
+			for (const float nearest : {-1.0f, 0.0f, 4.0f, 900.0f})
+				for (const float centre : {-1.0f, 0.0f, 25.0f, std::numeric_limits<float>::infinity()})
+					for (size_t at = 0; at < places.size(); at += 3) {
+						const ReceiverDistance limit{nearest, centre};
+						const ReceiverDistance walked = WalkedDistance(boxes, places[at]);
+						const ReceiverDistance found = index.Nearest(places[at], nullptr, limit);
+						const auto held = [](float one, float truth, float most) {
+							return truth <= most ? one == truth : one > most;
+						};
+						wrong += held(found.NearestSquared, walked.NearestSquared, nearest) &&
+										 held(found.CentreSquared, walked.CentreSquared, centre)
+									 ? 0
+									 : 1;
 					}
-				index.Show(shown);
-				index.Nearest(places, answers);
-				for (size_t at = 0; at < places.size(); at++)
-					wrong += SameBits(answers[at], WalkedDistance(left, places[at])) ? 0 : 1;
+			CHECK(wrong == 0);
+
+			// Of the boxes in a wide, a narrow and an empty slab, with a few that always count.
+			std::vector<uint32_t> always;
+			for (size_t at = 5; at < count; at += 97)
+				always.push_back(uint32_t(at));
+			for (const std::vector<uint32_t> &apart : {always, std::vector<uint32_t>{}}) {
+				index.Build(boxes, questions, apart);
+				for (const auto &[low, high] :
+					 {std::pair{-150.0f, 60.0f}, std::pair{10.0f, 11.0f}, std::pair{900.0f, 901.0f}}) {
+					const SlabFilter filter(boxes, apart, low, high);
+					std::vector<AABB> left;
+					for (size_t at = 0; at < count; at++)
+						if (filter.Counts(uint32_t(at))) left.push_back(boxes[at]);
+					index.Nearest(places, answers, &filter);
+					for (size_t at = 0; at < places.size(); at++)
+						wrong += SameBits(answers[at], WalkedDistance(left, places[at])) ? 0 : 1;
+				}
 			}
 			CHECK(wrong == 0);
 		}

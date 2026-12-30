@@ -82,6 +82,31 @@ namespace engine::graph {
 			return Boxed;
 		}
 
+		// The rows of the last call that a view may see away from their box, for their bones.
+		void GatherSkinned(std::vector<uint32_t> &rows) const {
+			rows.clear();
+			for (size_t block = 0; block < Blocks.size() && !Boxed.empty(); block++) {
+				if (!Blocks[block].Skinned) continue;
+				const size_t end = std::min((block + 1) * BLOCK_ROWS, Boxed.size());
+				for (size_t index = block * BLOCK_ROWS; index < end; index++)
+					if ((Traits[index] & SKINNED) != 0) rows.push_back(static_cast<uint32_t>(index));
+			}
+		}
+
+		// Whether `CullAndBound` would call a row of the last call visible.
+		//
+		// @param instances The list of that call, unchanged.
+		// @threadsafe
+		bool Sees(
+			std::span<const scene::DrawInstance> instances,
+			size_t row,
+			const Frustum &frustum,
+			const SmallestSeen &smallest = {}
+		) const {
+			const bool small = smallest.Width > 0.0f && (Traits[row] & SHOWS_SMALL) == 0;
+			return !(small && smallest.LeavesOut(Boxed[row])) && MaySee(frustum, instances[row], Boxed[row]);
+		}
+
 		// How many boxes the last call had to make.
 		size_t Made() const {
 			return MadeCount;

@@ -50,6 +50,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
@@ -58,6 +59,7 @@
 #include <limits>
 #include <numbers>
 #include <numeric>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <unordered_map>
@@ -129,13 +131,18 @@ namespace engine::render {
 		// The GPU only sees a light where its range reaches a receiver. Ordering by its centre
 		// drops a far light even when its sphere reaches visible geometry, so this measures
 		// from the sphere's nearest receiver point. The eye is the receiver when there is none.
+		//
+		// @param likely The places of lights that are likely among the nearest. Any answer the
+		//     same, and good ones make it a short search. Sorted here.
 		void MeasureInfluences(
 			std::span<const SceneLight> lights,
 			const core::Vector3 &eye,
 			std::span<const core::AABB> receivers,
 			const LightReceivers *kept,
+			std::vector<size_t> &likely,
 			std::vector<LightInfluence> &influences
 		) {
+			ENGINE_PROFILE_CAT("lights.reach", core::ProfileCategory::Render);
 			influences.resize(lights.size());
 			for (size_t index = 0; index < lights.size(); index++) {
 				const float distance = (lights[index].Position - eye).Magnitude();
@@ -145,35 +152,161 @@ namespace engine::render {
 					.EyeDistance = distance,
 				};
 			}
-			if (receivers.empty() && kept == nullptr) return;
-			static thread_local scene::ReceiverIndex index;
+			static thread_local scene::ReceiverIndex own;
 			static thread_local std::vector<core::AABB> boxed;
 			static thread_local size_t asked = 0;
-			static thread_local std::vector<core::Vector3> places;
-			static thread_local std::vector<scene::ReceiverDistance> distances;
-			places.clear();
-			for (const SceneLight &light : lights)
-				places.push_back(light.Position);
-			const auto measure = [&] {
-				for (size_t at = 0; at < lights.size(); at++) {
-					influences[at].ReceiverDistance =
-						std::max(std::sqrt(distances[at].NearestSquared) - lights[at].Range, 0.0f);
-					influences[at].ReceiverCentreDistance = std::sqrt(distances[at].CentreSquared);
+			const scene::ReceiverIndex *index = kept != nullptr ? kept->Index() : nullptr;
+			std::optional<LightReceivers::SeenFilter> sees;
+			if (index != nullptr) sees.emplace(*kept);
+			const scene::ReceiverFilter *const filter = sees ? &*sees : nullptr;
+			if (index == nullptr) {
+				if (receivers.empty()) return;
+				// An eye that stands still sees the same boxes, and the tree over them is most of
+				// the work. Compared by their bytes, so the answers are those of a fresh tree.
+				const bool standing =
+					boxed.size() == receivers.size() && asked == lights.size() &&
+					std::memcmp(boxed.data(), receivers.data(), receivers.size_bytes()) == 0;
+				if (!standing) {
+					own.Build(receivers, lights.size());
+					boxed.assign(receivers.begin(), receivers.end());
+					asked = lights.size();
 				}
-			};
-			if (kept != nullptr && kept->Nearest(places, distances)) return measure();
-			if (receivers.empty()) return;
-			// An eye that stands still sees the same boxes, and the tree over them is most of
-			// the work. Compared by their bytes, so the answers are those of a fresh tree.
-			const bool standing = boxed.size() == receivers.size() && asked == places.size() &&
-								  std::memcmp(boxed.data(), receivers.data(), receivers.size_bytes()) == 0;
-			if (!standing) {
-				index.Build(receivers, places.size());
-				boxed.assign(receivers.begin(), receivers.end());
-				asked = places.size();
+				index = &own;
 			}
-			index.Nearest(places, distances);
-			measure();
+
+			// Only the first few of thousands are wanted, so a light is searched for no farther
+			// than it takes to say that it is none of them. How far that is, is the two distances
+			// of the last one known to be in: they are never less than zero, so their bits in one
+			// number are in the order `LightInfluenceBefore` puts them.
+			const auto keyOf = [](const LightInfluence &influence) {
+				return uint64_t(std::bit_cast<uint32_t>(influence.ReceiverDistance + 0.0f)) << 32 |
+					   std::bit_cast<uint32_t>(influence.ReceiverCentreDistance + 0.0f);
+			};
+			std::atomic<uint64_t> last{std::numeric_limits<uint64_t>::max()};
+			const auto measure = [&, index, filter](size_t at) {
+				// A little farther than it has to be, for the rounding of a square and its root.
+				constexpr float ROOM = 1.001f;
+				const uint64_t key = last.load(std::memory_order_relaxed);
+				const float range = lights[at].Range;
+				// Less than any distance, so nothing is searched for it.
+				constexpr float NOTHING = -1.0f;
+				scene::ReceiverDistance limit, found;
+				bool settled = false;
+				if (key != std::numeric_limits<uint64_t>::max()) {
+					const float reach = (std::bit_cast<float>(uint32_t(key >> 32)) + range) * ROOM;
+					limit.NearestSquared = reach * reach;
+					if ((key >> 32) == 0) {
+						// The last one reaches what is seen. So one before it has a middle nearer
+						// than that one's, which is mostly a step away, where its range is a house.
+						const float centre = std::bit_cast<float>(uint32_t(key)) * ROOM;
+						limit.CentreSquared = centre * centre;
+						found = index->Nearest(lights[at].Position, filter, {NOTHING, limit.CentreSquared});
+						settled = found.CentreSquared > limit.CentreSquared ||
+								  found.NearestSquared <= range * range;
+					} else {
+						// Out of reach of all that is seen, so one that comes nearer is before it
+						// wherever the middles are.
+						found = index->Nearest(lights[at].Position, filter, {limit.NearestSquared, NOTHING});
+						settled = found.NearestSquared > limit.NearestSquared;
+					}
+				}
+				if (!settled) found = index->Nearest(lights[at].Position, filter, limit);
+				influences[at].ReceiverDistance = std::max(std::sqrt(found.NearestSquared) - range, 0.0f);
+				influences[at].ReceiverCentreDistance = std::sqrt(found.CentreSquared);
+			};
+
+			// A few that are likely among the ones wanted first: those of the picture before, or
+			// the ones nearest to the eye. Others would do too, and take longer.
+			static thread_local std::vector<uint32_t> order;
+			order.resize(lights.size());
+			std::iota(order.begin(), order.end(), 0u);
+			const size_t first = std::min(MAX_SCENE_LIGHTS, lights.size());
+			if (likely.size() == first && std::ranges::max(likely) < lights.size()) {
+				// Ascending, so each finds its number still at its own place.
+				std::ranges::sort(likely);
+				for (size_t at = 0; at < first; at++)
+					std::swap(order[at], order[likely[at]]);
+			} else
+				std::nth_element(
+					order.begin(),
+					order.begin() + ptrdiff_t(first - 1),
+					order.end(),
+					[&](uint32_t a, uint32_t b) {
+						return influences[a].EyeDistance < influences[b].EyeDistance;
+					}
+				);
+			// The first few so far, the last of them in front.
+			using Placed = std::pair<uint64_t, float>;
+			std::array<Placed, MAX_SCENE_LIGHTS> nearest;
+			nearest.fill({std::numeric_limits<uint64_t>::max(), 0.0f});
+			const auto enter = [&](std::array<Placed, MAX_SCENE_LIGHTS> &into, uint32_t at) {
+				const Placed placed{keyOf(influences[at]), influences[at].EyeDistance};
+				if (!(placed < into.front())) return false;
+				std::ranges::pop_heap(into);
+				into.back() = placed;
+				std::ranges::push_heap(into);
+				return true;
+			};
+			for (const uint32_t at : std::span(order).first(first)) {
+				const LightInfluence before = influences[at];
+				measure(at);
+				if (influences[at].ReceiverCentreDistance == std::numeric_limits<float>::infinity()) {
+					// Nothing at all is seen, so the eye stays what the lights are ordered by.
+					influences[at] = before;
+					return;
+				}
+				enter(nearest, at);
+			}
+			if (first < MAX_SCENE_LIGHTS) return;
+			std::span<uint32_t> others = std::span(order).subspan(first);
+			if (nearest.front().first != 0) {
+				// The eye has turned away from some of them. What takes their place is near it.
+				constexpr size_t NEXT = 64;
+				const size_t next = std::min(NEXT, others.size());
+				if (next < others.size())
+					std::ranges::nth_element(others, others.begin() + ptrdiff_t(next), {}, [&](uint32_t at) {
+						return influences[at].EyeDistance;
+					});
+				for (const uint32_t at : others.first(next)) {
+					last.store(nearest.front().first, std::memory_order_relaxed);
+					measure(at);
+					enter(nearest, at);
+				}
+				others = others.subspan(next);
+			}
+			last.store(nearest.front().first, std::memory_order_relaxed);
+			if (nearest.front().first == 0) {
+				// Lamps mostly stand in the middle of their part, so as many as are wanted are at no
+				// distance from what is seen. The eye is all that orders those, and one farther from
+				// it than the last of them is not wanted, wherever it is.
+				const float farthest = nearest.front().second;
+				const auto out = std::ranges::partition(others, [&](uint32_t at) {
+					return influences[at].EyeDistance <= farthest;
+				});
+				for (const uint32_t at : out)
+					influences[at].ReceiverDistance = std::numeric_limits<float>::infinity();
+				others = {others.begin(), out.begin()};
+			}
+			const size_t grain = std::max<size_t>(32, 4096 / std::max<size_t>(index->Effort(), 1));
+			parallel::Jobs::For(
+				others.size(),
+				grain,
+				[&, others](size_t begin, size_t end) {
+					// Those of this share, whose last one is no nearer than that of all.
+					std::array<Placed, MAX_SCENE_LIGHTS> own = nearest;
+					for (size_t at = begin; at < end; at++) {
+						measure(others[at]);
+						if (!enter(own, others[at])) continue;
+						uint64_t known = last.load(std::memory_order_relaxed);
+						while (
+							own.front().first < known &&
+							!last.compare_exchange_weak(known, own.front().first, std::memory_order_relaxed)
+						)
+							;
+					}
+				},
+				grain * 4
+			);
 		}
 
 		bool LightInfluenceBefore(const LightInfluence &left, const LightInfluence &right) {
@@ -1881,34 +2014,29 @@ namespace engine::render {
 		Boxes.clear();
 		Answers = false;
 		if (instances.empty() || !WantsLightReceivers(store)) return {};
+		Seen = frustum;
+		Smallest = smallest;
+		const bool stands = revision != 0 && revision == Promise && instances.data() == Rows.data() &&
+							instances.size() == Rows.size();
+		if (stands && Stood == STANDS) {
+			Answers = true;
+			return {};
+		}
 		core::AABB all;
 		Bounds.CullAndBound(instances, frustum, Visible, all, revision, smallest);
 		const std::span<const core::AABB> kept = Bounds.Boxes();
-		if (revision == 0 || revision != Promise || instances.data() != Rows || instances.size() != Count) {
-			Rows = instances.data();
-			Count = instances.size();
-			Promise = revision;
-			Stood = 0;
-		} else if (Stood < STANDS && ++Stood == STANDS) {
+		Rows = instances;
+		Promise = revision;
+		Stood = stands ? Stood + 1 : 0;
+		if (Stood == STANDS) {
 			ENGINE_PROFILE_CAT("light receivers.tree", core::ProfileCategory::Render);
-			Tree.Build(kept, std::numeric_limits<size_t>::max());
-		}
-		if (Stood == STANDS && !Visible.empty()) {
-			Tree.Show(Visible);
-			Answers = true;
-			return {};
+			Bounds.GatherSkinned(Skinned);
+			Tree.Build(kept, std::numeric_limits<size_t>::max(), Skinned);
 		}
 		Boxes.reserve(Visible.size());
 		for (const uint32_t index : Visible)
 			Boxes.push_back(kept[index]);
 		return Boxes;
-	}
-
-	bool LightReceivers::Nearest(
-		std::span<const core::Vector3> places, std::vector<scene::ReceiverDistance> &distances
-	) const {
-		if (Answers) Tree.Nearest(places, distances);
-		return Answers;
 	}
 
 	size_t CollectLights(
@@ -1985,17 +2113,20 @@ namespace engine::render {
 		found.resize(bulbs.size());
 		// A few lookups each, and an imported place has thousands.
 		constexpr size_t LIGHT_GRAIN = 128, LIGHT_FLOOR = 512;
-		parallel::Jobs::For(
-			bulbs.size(),
-			LIGHT_GRAIN,
-			[&find, effects, asked = bulbs.data(), out = found.data()](size_t begin, size_t end) {
-				for (size_t at = begin; at < end; at++) {
-					const auto &[entity, bulb] = asked[at];
-					out[at] = find(entity, *bulb, effects::EffectLevel(effects, entity), nullptr, 1.0f);
-				}
-			},
-			LIGHT_FLOOR
-		);
+		{
+			ENGINE_PROFILE_CAT("lights.find", core::ProfileCategory::Render);
+			parallel::Jobs::For(
+				bulbs.size(),
+				LIGHT_GRAIN,
+				[&find, effects, asked = bulbs.data(), out = found.data()](size_t begin, size_t end) {
+					for (size_t at = begin; at < end; at++) {
+						const auto &[entity, bulb] = asked[at];
+						out[at] = find(entity, *bulb, effects::EffectLevel(effects, entity), nullptr, 1.0f);
+					}
+				},
+				LIGHT_FLOOR
+			);
+		}
 		std::ranges::for_each(found, add);
 		if (effects != nullptr)
 			for (const effects::EffectRuns::Flash &flash : effects->Flashes)
@@ -2025,7 +2156,9 @@ namespace engine::render {
 			static thread_local std::vector<size_t> order;
 			static thread_local std::vector<SceneLight> selected;
 			static thread_local std::vector<Origin> selectedOrigins;
-			MeasureInfluences(lights, eye, receivers, kept, influences);
+			// The ones chosen last, of whichever picture that was.
+			static thread_local std::vector<size_t> chosen;
+			MeasureInfluences(lights, eye, receivers, kept, chosen, influences);
 			order.resize(lights.size());
 			std::iota(order.begin(), order.end(), size_t{0});
 			// Equal ones keep the order they were found in.
@@ -2036,6 +2169,7 @@ namespace engine::render {
 					return left < right;
 				}
 			);
+			chosen.assign(order.begin(), order.begin() + MAX_SCENE_LIGHTS);
 			selected.clear();
 			selectedOrigins.clear();
 			for (const size_t index : std::span(order).first(MAX_SCENE_LIGHTS)) {

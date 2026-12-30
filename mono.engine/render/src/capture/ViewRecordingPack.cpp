@@ -298,7 +298,8 @@ namespace engine::render {
 				ENGINE_PROFILE_CAT("resident.scene", core::ProfileCategory::Render);
 				{
 					ENGINE_PROFILE_CAT("resident.scene.order check", core::ProfileCategory::Render);
-					sourceOrderRetained = target.InstanceSourceOrder == State->SceneOrder;
+					sourceOrderRetained = State->SceneOrderTarget == Input.TargetSlot ||
+										  target.InstanceSourceOrder == State->SceneOrder;
 				}
 				if (!rebuildOwnSources) {
 					const size_t rows = State->SceneOrder.size();
@@ -508,6 +509,7 @@ namespace engine::render {
 					ENGINE_PROFILE_CAT("resident.scene.order store", core::ProfileCategory::Render);
 					target.InstanceSourceOrder.assign(State->SceneOrder.begin(), State->SceneOrder.end());
 				}
+				State->SceneOrderTarget = Input.TargetSlot;
 				State->PackedMetadataTarget = Input.TargetSlot;
 			}
 			{

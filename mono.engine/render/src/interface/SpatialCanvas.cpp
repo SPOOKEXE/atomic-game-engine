@@ -6,6 +6,7 @@
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Input.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
@@ -22,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <new>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -462,6 +464,8 @@ namespace engine::render {
 			// left to the authored-size fallback, which would draw it as screen
 			// space. See the loop below.
 			bool Hide = false;
+			// The canvas it has is this one to the bit.
+			bool Held = false;
 		};
 
 		std::vector<Pending> pending;
@@ -489,23 +493,47 @@ namespace engine::render {
 
 		store.Each<const gui::Surface>([&](Entity collector, const gui::Surface &surface) {
 			const auto canvas = ResolveSurfaceCanvas(store, collector, surface, seen);
+			const auto *held = store.Get<gui::SpatialCanvas>(collector);
 			// A surface needs no camera and a part-less one stands at the origin,
 			// so one that still does not resolve is never drawable.
-			pending.push_back(
-				{collector, canvas.value_or(gui::SpatialCanvas{}), canvas.has_value(), !canvas.has_value()}
-			);
-		});
-		store.Each<const gui::Billboard>([&](Entity collector, const gui::Billboard &billboard) {
-			const auto canvas = ResolveBillboardCanvas(store, collector, billboard, screen, seen, eyeFrame);
-			// With no camera a billboard is only unmeasured, and keeps its offset.
-			// With a camera that still could not size it, it is never drawable.
 			pending.push_back(
 				{collector,
 				 canvas.value_or(gui::SpatialCanvas{}),
 				 canvas.has_value(),
-				 !canvas.has_value() && seen != nullptr}
+				 !canvas.has_value(),
+				 canvas && held != nullptr && SameCanvas(*held, *canvas)}
 			);
 		});
+		const size_t surfaces = pending.size();
+		std::vector<const gui::Billboard *> billboards;
+		store.Each<const gui::Billboard>([&](Entity collector, const gui::Billboard &billboard) {
+			pending.push_back({.Collector = collector, .Canvas = {}});
+			billboards.push_back(&billboard);
+		});
+		// Every one of them is another size from another place, and an imported town has
+		// thousands, so a camera that moves has them worked out on every core.
+		constexpr size_t BILLBOARD_GRAIN = 128, BILLBOARD_FLOOR = 512;
+		parallel::Jobs::For(
+			billboards.size(),
+			BILLBOARD_GRAIN,
+			[&, &reader = std::as_const(store)](size_t begin, size_t end) {
+				for (size_t at = begin; at < end; ++at) {
+					Pending &entry = pending[surfaces + at];
+					const auto canvas = ResolveBillboardCanvas(
+						reader, entry.Collector, *billboards[at], screen, seen, eyeFrame
+					);
+					entry.Resolved = canvas.has_value();
+					// With no camera a billboard is only unmeasured, and keeps its offset.
+					// With a camera that still could not size it, it is never drawable.
+					entry.Hide = !canvas.has_value() && seen != nullptr;
+					if (!canvas) continue;
+					entry.Canvas = *canvas;
+					const auto *held = reader.Get<gui::SpatialCanvas>(entry.Collector);
+					entry.Held = held != nullptr && SameCanvas(*held, entry.Canvas);
+				}
+			},
+			BILLBOARD_FLOOR
+		);
 
 		size_t resolved = 0;
 
@@ -513,9 +541,7 @@ namespace engine::render {
 			if (entry.Resolved) {
 				// A write tells everything that watches the interface to look again,
 				// so a still sign seen by a still camera makes none.
-				const auto *held = store.Get<gui::SpatialCanvas>(entry.Collector);
-				if (held == nullptr || !SameCanvas(*held, entry.Canvas))
-					store.Set(entry.Collector, entry.Canvas);
+				if (!entry.Held) store.Set(entry.Collector, entry.Canvas);
 				resolved++;
 				continue;
 			}

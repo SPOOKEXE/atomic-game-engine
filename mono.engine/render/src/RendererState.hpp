@@ -40,6 +40,7 @@
 #include "presentation/GpuQueueBatch.hpp"
 #include "presentation/LampGlowGpu.hpp"
 #include "presentation/ParticleWork.hpp"
+#include "resources/FacePictures.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/IndexResidency.hpp"
 #include "resources/InstanceResidency.hpp"
@@ -134,11 +135,14 @@ namespace engine::render {
 	class SunCasters;
 	class SunTint;
 	class EyeTint;
-	// Some of the draw slots, as a closed-up stream of their resident rows. `Before`
-	// holds where the rows of each slot start in it, and one more entry at the end.
+	// Some of the draw slots, as a closed-up stream of their resident rows.
 	struct SlotPicks {
 		SDL_GPUBuffer *Indices = nullptr;
-		std::span<const uint32_t> Before;
+		// The slots in their order, each with one row, and where the row of the first is.
+		std::span<const uint32_t> Slots;
+		uint32_t First = 0;
+		// How many slots they were picked from. Of those behind them nothing is known.
+		uint32_t End = 0;
 		// The `GroupEye` whose lists the points of instance groups are drawn by.
 		uint8_t Eye = 0;
 	};
@@ -1998,18 +2002,26 @@ namespace engine::render {
 			core::Name World;
 			std::vector<uint32_t> Observed;
 			std::vector<std::vector<uint32_t>> Ranges;
-			// One for each of `Observed`, for every row.
-			std::vector<uint8_t> Holds;
+			// `VisibilityObservations::PlaceOf` of every row.
+			std::vector<int16_t> Places;
 			// Whether this view's list is so long that most rows have no visibility row.
 			bool Asked = false;
 
-			// Whether an outcome of this row can be written down at all.
-			bool MayHold(uint32_t row) const {
-				return !Asked || row >= Holds.size() || Holds[row] != 0;
+			// Where an outcome of this row is written down, or -1.
+			int32_t PlaceIn(
+				const VisibilityObservations &working, uint32_t row, const scene::DrawInstance &instance
+			) const {
+				return Asked && row < Places.size() ? Places[row] : working.PlaceOf(instance);
 			}
 		} ObservedRows;
 
 		std::vector<uint32_t> SceneOrder;
+		// The target whose `SceneSlot::InstanceSourceOrder` it is the same as, when that is known.
+		size_t SceneOrderTarget = std::numeric_limits<size_t>::max();
+		// What is known of the rows of `SceneInstances`, or null.
+		const scene::RowFacts *SceneLooks = nullptr;
+		// The scene slot that first had each look, for `SlotRunOf`.
+		std::unordered_map<uint32_t, uint32_t> FirstOfLook;
 
 		// Inverse of `SceneOrder`, from an own-world source row to its packed
 		// scene slot. The camera range contains a subset of those exact rows, so
@@ -2039,7 +2051,7 @@ namespace engine::render {
 		enum class SlotJoin : uint8_t { Unknown, Joins, Breaks };
 		std::vector<SlotJoin> SlotJoins;
 		// Per scene slot, the number of joins that break before it, for the first
-		// `SlotRunsKnown` slots. Two slots with one number and all between them look alike.
+		// `SlotRunsKnown` slots. Two slots with one number look alike.
 		std::vector<uint32_t> SlotRuns;
 		size_t SlotRunsKnown = 0;
 		// Per scene slot, a number that is another one whenever its row is written again, for
@@ -2549,11 +2561,37 @@ namespace engine::render {
 			const size_t from = sceneSlot(slot), to = sceneSlot(next);
 			if (from >= scene || to >= scene) return SlotsLookAlike(slot, next);
 			if (SlotRunOf(from) == SlotRunOf(to)) return true;
-			// Two runs that are not neighbours may still look alike.
+			// Two runs that are not neighbours may still look alike under two numbers.
 			return from + 1 != to && SlotsLookAlike(slot, next);
 		}
 
-		// The run number of a scene slot, counted on from the last one known.
+		// How many slots from one on share its run by their run numbers alone, at the most
+		// `count`. The one behind them may share it too, which `SlotsShareRun` says.
+		//
+		// @param shadow Whether to look at `SlotShadowDetail` too.
+		// @param simple Set to false when one of them has any.
+		uint32_t SlotsAlikeFrom(uint32_t slot, uint32_t count, bool shadow, bool &simple) {
+			const size_t scene = SlotJoins.size();
+			if (!SlotWetness.empty() || !LodFrame.Draws.empty() || slot >= SlotMesh.size()) return 1;
+			count = std::min<uint32_t>(count, uint32_t(SlotMesh.size() - slot));
+			const auto sceneSlot = [&](uint32_t at) -> size_t {
+				return at < scene ? at : CameraSlots[at - scene];
+			};
+			const size_t lead = sceneSlot(slot);
+			if (lead >= scene) return 1;
+			const uint32_t number = SlotRunOf(lead);
+			const MeshEntry *const *const meshes = SlotMesh.Kept().data();
+			uint32_t run = 1;
+			for (; run < count; ++run) {
+				const size_t at = sceneSlot(slot + run);
+				if (at >= scene || SlotRunOf(at) != number || meshes[at] != meshes[lead]) break;
+				if (shadow && simple) simple = SlotShadowDetail.Kept()[at] == 0;
+			}
+			return run;
+		}
+
+		// The run number of a scene slot, which is the first slot of its run, or that of an
+		// earlier run found to look the same. Counted on from the last one known.
 		uint32_t SlotRunOf(size_t sceneSlot) {
 			if (sceneSlot < SlotRunsKnown) return SlotRuns[sceneSlot];
 			SlotRuns.resize(SlotJoins.size());
@@ -2567,7 +2605,22 @@ namespace engine::render {
 					join = SlotsLookAlike(static_cast<uint32_t>(at - 1), static_cast<uint32_t>(at))
 							   ? SlotJoin::Joins
 							   : SlotJoin::Breaks;
-				SlotRuns[at] = SlotRuns[at - 1] + (join == SlotJoin::Breaks ? 1 : 0);
+				if (join == SlotJoin::Joins) {
+					SlotRuns[at] = SlotRuns[at - 1];
+					continue;
+				}
+				SlotRuns[at] = static_cast<uint32_t>(at);
+				const uint32_t row = at < SceneOrder.size() ? SceneOrder[at] : 0;
+				if (SceneLooks == nullptr || row >= SceneLooks->Count()) continue;
+				// Rows of one look are a hint and no proof, and what was found under other rows
+				// or for a slot that is numbered again is not even that.
+				const auto [first, added] =
+					FirstOfLook.try_emplace(SceneLooks->LookOf(row), static_cast<uint32_t>(at));
+				if (added) continue;
+				if (first->second < at && SlotsLookAlike(first->second, static_cast<uint32_t>(at)))
+					SlotRuns[at] = SlotRuns[first->second];
+				else
+					first->second = static_cast<uint32_t>(at);
 			}
 			SlotRunsKnown = sceneSlot + 1;
 			return SlotRuns[sceneSlot];
@@ -2893,6 +2946,8 @@ namespace engine::render {
 		SDL_GPUBuffer *RibbonIndices = nullptr;
 		bool RibbonIndicesSent = false;
 		RibbonUploads RibbonsHeld;
+		// By the world whose streams they are of.
+		std::unordered_map<uint32_t, FacePictures> PicturedFaces;
 
 		// Grows the ribbon buffer, on `ReserveParticles`'s terms.
 		bool ReserveRibbons(uint32_t count);

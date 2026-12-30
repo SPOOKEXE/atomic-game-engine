@@ -1,5 +1,6 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
@@ -7,6 +8,10 @@
 #include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -75,22 +80,41 @@ namespace engine::scene {
 	}
 
 	size_t ResolveAttachments(ecs::Store &store) {
-		size_t resolved = 0;
+		// Which part each attachment hangs from is a walk up the tree, and an imported place has
+		// thousands of attachments that never change parents. So that is kept while the store's
+		// layout stands, and a frame only reads the two frames, on every core when there are many.
+		struct Hanging {
+			ecs::Entity Point;
+			// Null for one on nothing.
+			ecs::Entity Part;
+			// Whether it hangs from the part itself, and not from another attachment.
+			bool Straight = false;
+		};
+		struct Kept {
+			std::vector<Hanging> Points;
+			uint64_t Identity = 0;
+			uint64_t Layout = 0;
+			bool Valid = false;
+		};
+		// One per thread, as `ResolveBones` has it.
+		thread_local Kept kept;
+		if (!kept.Valid || kept.Identity != store.Identity() || kept.Layout != store.LayoutRevision()) {
+			kept.Points.clear();
+			// An attachment in storage (`Unpresented`) keeps its last world frame:
+			// nothing draws, emits or constrains from it there, and a script read of
+			// `WorldCFrame` computes on demand. A ViewportFrame's contents resolve.
+			store.Query<const Attachment>().Without<Unpresented>().Each(
+				[&store](ecs::Entity entity, const Attachment &) {
+					core::CFrame local;
+					const ecs::Entity part = AttachmentPart(store, entity, local);
+					kept.Points.push_back({entity, part, store.ParentOf(entity) == part});
+				}
+			);
+			kept.Identity = store.Identity();
+			kept.Layout = store.LayoutRevision();
+			kept.Valid = true;
+		}
 
-		// **`Each` and not `EachBatchParallel`, and the difference is the parent
-		// lookup.** A batched walk is handed columns and no entity, so there is
-		// no handle to ask `ParentOf` about - and the parent's `Transform` lives
-		// in a different archetype from the attachment's row, so the load is a
-		// random access whichever way this is written. A world with tens of
-		// thousands of attachments would want the parent's frame denormalised
-		// onto the row by whatever writes the parent; a world with hundreds,
-		// which is what a beam-and-emitter scene has, does not.
-		//
-		// **Stated rather than measured**, which is the honest label: the
-		// crossover has not been read and the loop is not on the frame's critical
-		// path today. `engine.effects.bench.particles` is where it would show up
-		// if it were.
-		//
 		// **What moved, gathered before anything is written.**
 		//
 		// This used to write straight through the reference `Each` hands out,
@@ -107,34 +131,44 @@ namespace engine::scene {
 		// built on an unchanged counter meaning nothing authored has happened -
 		// `physics`'s static broadphase and `gui`'s compile. `Store::GetUnobserved`
 		// carries that argument at length; this is the other side of it.
-		std::vector<std::pair<ecs::Entity, core::CFrame>> moved;
-
-		// An attachment in storage (`Unpresented`) keeps its last world frame:
-		// nothing draws, emits or constrains from it there, and a script read of
-		// `WorldCFrame` computes on demand. A ViewportFrame's contents resolve.
-		store.Query<const Attachment>().Without<Unpresented>().Each(
-			[&store, &resolved, &moved](ecs::Entity entity, const Attachment &point) {
-				const core::CFrame world = ResolveAttachment(store, entity);
-				resolved++;
-
-				// Exact rather than tolerant. This is a cache of a product the same
-				// two inputs produce bit for bit, so anything but equality would be
-				// a threshold below which a signal is silently dropped.
-				if (!Same(world, point.WorldFrame)) {
-					moved.emplace_back(entity, world);
+		//
+		// Exact rather than tolerant. This is a cache of a product the same two
+		// inputs produce bit for bit, so anything but equality would be a
+		// threshold below which a signal is silently dropped.
+		constexpr size_t GRAIN = 512, PARALLEL_MINIMUM = 2048;
+		const std::span<const Hanging> points = kept.Points;
+		const size_t ranges = (points.size() + GRAIN - 1) / GRAIN;
+		static thread_local std::vector<std::vector<std::pair<ecs::Entity, core::CFrame>>> found;
+		if (found.size() < ranges) found.resize(ranges);
+		parallel::Jobs::For(
+			ranges,
+			1,
+			[&reader = std::as_const(store), points, out = found.data()](size_t first, size_t last) {
+				for (size_t range = first; range < last; range++) {
+					out[range].clear();
+					const size_t end = std::min(points.size(), (range + 1) * GRAIN);
+					for (size_t at = range * GRAIN; at < end; at++) {
+						const Hanging &point = points[at];
+						const Attachment *const row = reader.Get<Attachment>(point.Point);
+						if (row == nullptr) continue;
+						const Transform *const part =
+							point.Straight ? reader.Get<Transform>(point.Part) : nullptr;
+						const core::CFrame world = part != nullptr ? part->Frame * row->Frame
+																   : ResolveAttachment(reader, point.Point);
+						if (!Same(world, row->WorldFrame)) out[range].emplace_back(point.Point, world);
+					}
 				}
-			}
+			},
+			PARALLEL_MINIMUM / GRAIN
 		);
 
 		// **Through `GetMutable`, deliberately.** It is the call that reports a
 		// write, which is the whole point of this shape - see above.
-		for (const auto &[entity, world] : moved) {
-			if (Attachment *point = store.GetMutable<Attachment>(entity)) {
-				point->WorldFrame = world;
-			}
-		}
+		for (const auto &moved : std::span(found).first(ranges))
+			for (const auto &[entity, world] : moved)
+				if (Attachment *point = store.GetMutable<Attachment>(entity)) point->WorldFrame = world;
 
-		return resolved;
+		return points.size();
 	}
 
 	ecs::ClassId AttachmentClass() {

@@ -257,7 +257,8 @@ namespace engine::render {
 		std::vector<std::vector<Pick>> Kept;
 		std::vector<PartImpostors::ShadowRow> Cast;
 		std::array<std::vector<uint32_t>, CasterShapes::CELLS.size()> CoarseSlots;
-		std::array<std::vector<uint32_t>, size_t(SunMap::Count)> Before;
+		// The slots with a mesh in each map's stream.
+		std::array<std::vector<uint32_t>, size_t(SunMap::Count)> PickedSlots;
 		std::array<SlotPicks, size_t(SunMap::Count)> Picked;
 		std::array<CoarseMap, size_t(SunMap::Count)> Coarse;
 		std::array<uint64_t, size_t(SunMap::Count)> Contents{};

@@ -549,6 +549,15 @@ namespace engine::render {
 		// The attachment's real size in device pixels. See `Submit`.
 		core::Vector2 TargetPixels;
 		std::vector<SpatialCollector> SpatialCollectors;
+		// Where the canvas and the transform of a batch's collector were in `SpatialCollectors`
+		// and `Pending.Transforms`, one for each batch. Emptied when `Pending` is another list.
+		// A place in the first may be out of date, and is true when it holds that collector.
+		struct BatchSign {
+			static constexpr uint32_t NONE = UINT32_MAX;
+			uint32_t Canvas = NONE;
+			uint32_t Transform = NONE;
+		};
+		std::vector<BatchSign> BatchSigns;
 		InterfaceTargetCache Targets;
 		std::vector<InterfaceTargetKey> PendingTargetWrites;
 		std::vector<InterfaceTargetKey> DirectTargetRanges;

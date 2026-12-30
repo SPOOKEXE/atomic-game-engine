@@ -1107,6 +1107,41 @@ TEST_CASE("the lights of a crowded course are the ones a plain walk picks", "[re
 	store.GetMutable<scene::Transform>(store.ParentOf(lamps[1]))->Frame.Position = {1.0f, 2.0f, 50.0f};
 	check();
 
+	// Rows that stand still are searched in a tree instead, for the same lights: with bones that
+	// may take a row out of its box, looking all about, and looking where there is nothing.
+	rows[7].SkinCount = 4;
+	render::LightReceivers standing;
+	for (size_t frame = 0; frame < 24; frame++) {
+		CAPTURE(frame);
+		eye = frame == 23
+				  ? core::CFrame(core::Vector3{0.0f, 5000.0f, 0.0f}) * core::CFrame::Angles(1.5f, 0.0f, 0.0f)
+				  : eye * core::CFrame::Angles(0.0f, 0.4f, 0.0f);
+		std::vector<core::AABB> receivers;
+		for (const scene::DrawInstance &row : rows)
+			if (const core::AABB box = graph::BoundsOf(row); graph::MaySee(seen(), row, box))
+				receivers.push_back(box);
+		const std::span<const core::AABB> collected = standing.Collect(store, rows, seen(), 77);
+		CHECK(collected.size() == (frame > 8 ? 0 : receivers.size()));
+		std::vector<render::SceneLight> plain, found;
+		(void)render::CollectLights(store, eye.Position, receivers, plain);
+		(void)render::CollectLights(store, eye.Position, collected, found, nullptr, &standing);
+		CHECK(std::ranges::equal(plain, found, [](const auto &one, const auto &other) {
+			return one.Colour.R == other.Colour.R && one.Position == other.Position;
+		}));
+	}
+
+	// Lamps mostly stand in the very middle of their part. Then only the eye tells them apart,
+	// also when it turns away from all of those it had before.
+	for (size_t index = 0; index < lamps.size(); index++)
+		store.GetMutable<scene::Transform>(store.ParentOf(lamps[index]))->Frame.Position =
+			graph::BoundsOf(rows[index % rows.size()]).Centre();
+	eye = core::CFrame(core::Vector3{0.0f, 5.0f, 60.0f});
+	for (size_t frame = 0; frame < 6; frame++) {
+		CAPTURE(frame);
+		check();
+		eye = eye * core::CFrame::Angles(0.0f, frame == 3 ? 3.0f : 0.3f, 0.0f);
+	}
+
 	// Sixteen lit lamps all fit, however many are dark, so nothing has to be put in order.
 	for (size_t index = 0; index < lamps.size(); index++)
 		store.GetMutable<scene::Light>(lamps[index])->Enabled = index < render::MAX_SCENE_LIGHTS;

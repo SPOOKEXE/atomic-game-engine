@@ -100,16 +100,26 @@ namespace engine::render {
 		const float perMetre = glm::length(row);
 		const float across = glm::length(glm::vec3{light[0][0], light[1][0], light[2][0]});
 		if (shadow == nullptr || !(perMetre > 0.0f) || !(across > 0.0f)) return false;
-		for (uint32_t slot = first; slot < first + count && slot < state.SceneOrder.size(); ++slot) {
-			const scene::DrawInstance &caster = state.SceneInstances[state.SceneOrder[slot]];
-			if (!Casts(caster) || state.SlotMesh[slot] == nullptr) continue;
-			// The device alone knows where these are.
-			if (StandsForMany(state, slot)) continue;
-			const core::Vector3 &place = caster.Frame.Position;
-			const glm::vec4 at = light * glm::vec4{place.X, place.Y, place.Z, 1.0f};
-			const float reach = 1.0f + caster.HalfExtent.Magnitude() * across;
+		if (KnownStamp != state.LastSlotStamp || KnownFirst != first || KnownCount != count ||
+			KnownStamp == 0) {
+			Known.clear();
+			for (uint32_t slot = first; slot < first + count && slot < state.SceneOrder.size(); ++slot) {
+				const scene::DrawInstance &caster = state.SceneInstances[state.SceneOrder[slot]];
+				if (!Casts(caster)) continue;
+				const core::Vector3 &place = caster.Frame.Position;
+				Known.push_back({{place.X, place.Y, place.Z}, caster.HalfExtent.Magnitude(), slot});
+			}
+			KnownStamp = state.LastSlotStamp;
+			KnownFirst = first;
+			KnownCount = count;
+		}
+		for (const Clear &clear : Known) {
+			const glm::vec4 at = light * glm::vec4{clear.Place, 1.0f};
+			const float reach = 1.0f + clear.Reach * across;
 			if (!(std::abs(at.x) <= reach && std::abs(at.y) <= reach)) continue;
-			Casters.push_back({slot, &caster});
+			// The device alone knows where the things of some slots are.
+			if (state.SlotMesh[clear.Slot] == nullptr || StandsForMany(state, clear.Slot)) continue;
+			Casters.push_back({clear.Slot, &state.SceneInstances[state.SceneOrder[clear.Slot]]});
 		}
 		if (Casters.empty() || !Ensure(state)) return false;
 
