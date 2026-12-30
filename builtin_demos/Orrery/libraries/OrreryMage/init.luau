@@ -194,7 +194,7 @@ function Mage._Fingers(self: Mage, side: string, curl: number, spread: number, p
 			frames[slot] = above * Skeleton.Joints[slot].Rest * CFrame.Angles(math.rad(own * CURL[joint]), 0, math.rad(aside))
 		end
 	end
-	for joint = 1, 2 do
+	for joint = 1, 3 do
 		local slot = slotOf[`{side}Thumb{joint}`]
 		local bend = math.max(curl, point * 0.8) * (if joint == 1 then 22 else 34) - spread * 6
 		frames[slot] = frames[Skeleton.Joints[slot].Parent] * Skeleton.Joints[slot].Rest * CFrame.Angles(math.rad(bend), 0, 0)

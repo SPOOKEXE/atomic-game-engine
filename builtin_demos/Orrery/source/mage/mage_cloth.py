@@ -55,6 +55,7 @@ def lie(turn, z):
 
 
 def weigh_body(p):
+    # The side under the armpit stays with the body when an arm goes up.
     table = bind.spine(p[:, 2])
     x = np.abs(p[:, 0])
     for side, sign in (("Left", 1), ("Right", -1)):
@@ -62,7 +63,7 @@ def weigh_body(p):
         pull = step(0.045, 0.125, x) * step(1.33, 1.42, p[:, 2]) * mine
         table = bind.mix(table, bind.one(len(p), side + "Shoulder"), 0.85 * pull)
         way = (p * [sign, 1, 1] - rig.SHOULDER) @ rig.ARM_WAY
-        table = bind.mix(table, bind.one(len(p), side + "UpperArm"), step(-0.030, 0.045, way) * step(0.105, 0.150, x) * mine)
+        table = bind.mix(table, bind.one(len(p), side + "UpperArm"), step(-0.030, 0.045, way) * step(0.105, 0.150, x) * step(1.300, 1.375, p[:, 2]) * mine)
     return table
 
 
@@ -113,6 +114,8 @@ def coat():
     for g, look in ((rise, out[None]), (rise - out[None] * 0.005, -out[None])):
         parts.append(part(g, outer, lambda p: bind.mix(bind.one(len(p), "Chest"), bind.one(len(p), "Neck"), step(1.490, 1.55, p[:, 2]) * 0.7), keep=np.broadcast_to(look, g.shape)))
     parts += [sleeve(1), sleeve(-1)]
+    # A yoke over the shoulders, where the rows above lie too level to follow her.
+    parts.append(clay(lambda p: form(p) - 0.0165, (-0.215, -0.135, 1.385), (0.215, 0.150, 1.527), 0.0055, 7000, weigh_body))
     return glb.Mesh.join(parts)
 
 
@@ -347,8 +350,9 @@ HIP, KNEE, ANKLE = (rig.AT[rig.SLOT[n]].astype(F32) for n in ("LeftUpperLeg", "L
 
 
 def trousers_field(p):
+    # They end inside the boots.
     q = mirrored(p)
-    d = smin(cone(q, HIP + [0.004, 0.008, 0.02], KNEE, 0.094, 0.062), cone(q, KNEE, ANKLE + [0, 0, 0.12], 0.062, 0.060), 0.05)
+    d = smin(cone(q, HIP + [0.004, 0.008, 0.02], KNEE, 0.094, 0.062), cone(q, KNEE, ANKLE + [0.004, 0.006, 0.215], 0.062, 0.047), 0.05)
     d = smin(d, ellipsoid(q, (0.0, 0.014, 0.935), (0.150, 0.110, 0.110)), 0.05)
     z, a = q[:, 2], np.arctan2(q[:, 0] - KNEE[0], -(q[:, 1]))
     crease = np.exp(-(((z - 0.50) / 0.075) ** 2)) * np.sin(z * 150 + 2.4 * np.sin(a)) + 0.8 * np.exp(-(((z - 0.345) / 0.045) ** 2)) * np.sin(z * 190 + 2 * np.cos(a))

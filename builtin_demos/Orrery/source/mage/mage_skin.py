@@ -12,10 +12,12 @@ from queen_sculpt import bump, chunked, ellipsoid, flat_cone, smax, smin
 F32 = np.float32
 SIZE = 2048
 _plain = clay.body
+# A small nose: how far it stands off her face, and how broad it is.
+clay.NOSE.y, clay.NOSE.m = clay.NOSE.y * [0.80, 0.86], clay.NOSE.m * [0.80, 0.86]
 
 
 def body(p):
-    """The clay with rounder cheeks, a broader nose, fuller lips, a softer jaw and a firmer brow."""
+    """The clay with rounder cheeks, a small nose, fuller lips, a softer jaw and a firmer brow."""
     d = _plain(p)
     near = (p[:, 2] > 1.53) & (p[:, 2] < 1.74) & (p[:, 1] < 0.02) & (np.abs(p[:, 0]) < 0.09)
     if near.any():
@@ -23,8 +25,6 @@ def body(p):
         q[:, 0] = np.abs(q[:, 0])
         q = clay.shorten(q)
         e = d[near]
-        e = smin(e, ellipsoid(q, (0.0098, -0.0838, 1.6136), (0.0058, 0.0092, 0.0056)), 0.0060)
-        e = smin(e, ellipsoid(q, (0.0, -0.0905, 1.6160), (0.0082, 0.0074, 0.0066)), 0.0070)
         e -= 0.0016 * bump(q, (0.0, -0.0850, 1.5965), (0.0165, 0.016, 0.0042))
         e -= 0.0019 * bump(q, (0.0, -0.0850, 1.5868), (0.0150, 0.016, 0.0046))
         e -= 0.0034 * bump(q, (0.0420, -0.0640, 1.6260), (0.0170, 0.026, 0.0150))
@@ -74,7 +74,7 @@ def paint(p, n):
     # Light catches the brow, the bridge and the cheekbones, warmth lies in the cheeks and the ears.
     colour = over(colour, rgb(250, 226, 210), 0.45 * spot((0, -0.085, 1.700), (0.034, 0.05, 0.020)) + 0.42 * spot((0.046, -0.064, 1.640), (0.017, 0.04, 0.010))
                   + 0.40 * spot((0, -0.095, 1.632), (0.006, 0.03, 0.022)) + 0.25 * spot((0, -0.083, 1.566), (0.014, 0.02, 0.009)))
-    warm = 0.50 * spot((0.040, -0.066, 1.622), (0.021, 0.05, 0.015)) + 0.34 * spot((0, -0.100, 1.6150), (0.012, 0.02, 0.008)) + 0.45 * spot((0.074, 0.022, 1.645), (0.014, 0.024, 0.034))
+    warm = 0.17 * spot((0.040, -0.066, 1.624), (0.023, 0.05, 0.016)) + 0.07 * spot((0, -0.097, 1.6150), (0.012, 0.02, 0.008)) + 0.45 * spot((0.074, 0.022, 1.645), (0.014, 0.024, 0.034))
     along, thumb, back = rig.hand_axes()
     for finger in rig.FINGERS:
         for k, amount in ((1, 0.30), (2, 0.24)):

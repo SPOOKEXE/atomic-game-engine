@@ -30,6 +30,18 @@ local StarterPlayer = game:GetService("StarterPlayer")
 game:GetService("Players").CharacterAutoLoads = false
 StarterPlayer.LoadDefaultPlayerScripts = false
 
+-- The moon's light is blue and the sun's of the last spell is not, and a player's side may not say so itself.
+local MOONLIGHT, SUNLIGHT = Color3.new(0.56, 0.70, 1), Color3.new(1, 0.62, 0.34)
+local lighting = game:GetService("Lighting")
+lighting.SunColor = MOONLIGHT
+lighting.ShadowDistance = 140
+local sun = Instance.new("RemoteEvent")
+sun.Name = "OrrerySun"
+sun.Parent = ReplicatedStorage
+sun.OnServerEvent:Connect(function(_, warm: unknown)
+	lighting.SunColor = if warm == true then SUNLIGHT else MOONLIGHT
+end)
+
 local libraries = Instance.new("Folder")
 libraries.Name = "OrreryLibraries"
 for _, library in script:GetChildren() do
