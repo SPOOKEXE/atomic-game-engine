@@ -97,8 +97,14 @@ namespace engine::render {
 				ground.Next = std::make_unique<Laid>();
 				ground.Scope.Start("lay out rivers", [&ground, up] {
 					Laid &laid = *ground.Next;
-					laid.Window =
-						water::LayRivers(ground.Ball, up, double(OCEAN_REACH_METRES) + RIVER_WINDOW_MORE);
+					// The one shown stays until this one is done.
+					laid.Window = water::LayRivers(
+						ground.Ball,
+						up,
+						double(OCEAN_REACH_METRES) + RIVER_WINDOW_MORE,
+						water::RiverDetail::Channels,
+						ground.Shown != nullptr ? &ground.Shown->Window : nullptr
+					);
 					if (laid.Window.Channels != nullptr) RiverSetOf(laid.Window, laid.Set);
 					ground.Done.store(true, std::memory_order_release);
 				});
@@ -148,8 +154,8 @@ namespace engine::render {
 
 		const RoundAnchor &anchor = seas.Anchors[view.Ball];
 		const glm::dmat3 back = glm::transpose(glm::dmat3(anchor.AxisX, anchor.Up, anchor.AxisZ));
-		out.Rows.LakeX = glm::vec4(glm::vec3(back * middle.AxisX), 0.0f);
-		out.Rows.LakeZ = glm::vec4(glm::vec3(back * middle.AxisZ), 0.0f);
+		out.Rows.LakeX = glm::vec4(glm::vec3(back * middle.AxisX), float(window.Pattern[0]));
+		out.Rows.LakeZ = glm::vec4(glm::vec3(back * middle.AxisZ), float(window.Pattern[1]));
 		out.Rows.Window = glm::vec4(glm::vec3(back * ((middle.Up - anchor.Up) * ball.Radius)), 0.0f);
 		out.Rows.Reach = {1.0e9f, 0.0f, 0.0f, seas.GroundCell};
 		out.Rows.Wind = RoundWindOf(seas, view, ball.LakeDress);

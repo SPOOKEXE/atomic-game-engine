@@ -40,6 +40,7 @@ layout(location = 3) out vec3 outWater;
 layout(location = 4) out vec3 outNormal;
 layout(location = 5) out vec4 outChannel;
 layout(location = 6) out float outWidth;
+layout(location = 7) out vec3 outCarries;
 
 void main() {
 	WaterRibbon ribbon = WaterRibbonAt(gl_VertexIndex);
@@ -50,6 +51,7 @@ void main() {
 	outNormal = ribbon.Normal;
 	outChannel = ribbon.Channel;
 	outWidth = ribbon.Width;
+	outCarries = ribbon.Carries;
 
 	mat3 turn;
 	RoundPlace place = WaterWindowAt(
@@ -58,7 +60,9 @@ void main() {
 	gl_Position = view.Row.ViewProjection * vec4(there, 1.0);
 	vec3 toEye = view.Row.Eye.xyz - there;
 	float away = max(length(toEye), 1e-3);
-	float nearer = WaterRibbonNearer(outWorld, outNormal, abs(dot(toEye, place.Up)) / away);
+	float climbs = abs(dot(toEye, place.Up)) / away;
+	float nearer = max(WaterRibbonNearer(outWorld, outNormal, climbs),
+		WaterBankStands(away * rows.Rows.Reach.w) / max(climbs, 0.03));
 	if (nearer > 0.0) {
 		vec4 moved = view.Row.ViewProjection * vec4(there + toEye * min(nearer / away, 0.5), 1.0);
 		gl_Position.z = moved.z / moved.w * gl_Position.w;

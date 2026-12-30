@@ -48,6 +48,9 @@ WaterWaveRow WaterRowHere(int index) {
 #include "engine-place.glsl"
 #include "engine-air.glsl"
 #include "water-lake-mask.glsl"
+#ifdef WATER_ROUND_RIVER
+#include "river-silt.glsl"
+#endif
 
 // From the frame of the pixel to that of the anchor.
 mat4 waterThere;
@@ -131,6 +134,7 @@ layout(location = 3) in vec3 inWater;
 layout(location = 4) in vec3 inNormal;
 layout(location = 5) in vec4 inChannel;
 layout(location = 6) in float inWidth;
+layout(location = 7) in vec3 inCarries;
 #else
 layout(location = 0) in vec3 meshWorld;
 layout(location = 1) in vec2 meshRest;
@@ -156,8 +160,25 @@ float WaterClearsGround(float ground, float axial) {
 	float cell = length(ray) * rows.Rows.Reach.w;
 	float hangs = cell * cell / (2.0 * rows.Rows.Ball.x);
 	float over = (ground - axial) / max(axial, 1e-3) * abs(ray.y);
+#ifdef WATER_ROUND_RIVER
+	// Over what stands out a little it thins out, as `WaterRiverShown` says.
+	return over > -WaterBankStands(cell) ? 1.0 : 0.0;
+#endif
 	return ground < axial ? 0.0 : hangs < 1e-3 ? 1.0 : smoothstep(hangs, 1.5 * hangs, over);
 }
+
+#ifdef WATER_ROUND_RIVER
+// How much of a river there is by its banks and over other water, 0 to 1.
+//
+// @param depth Metres of it over the ground, below zero where that stands out.
+// @param film  Metres that show in full.
+float WaterRiverShown(float depth, float film) {
+	float stands = WaterBankStands(distance(inWorld, view.Row.Eye.xyz) * rows.Rows.Reach.w);
+	float half_ = 0.5 * abs(inWidth), inside = half_ - abs(inChannel.y);
+	return smoothstep(-stands, max(film, stands), depth) * smoothstep(0.0, clamp(0.12 * half_, 0.1, 3.0), inside) *
+		inCarries.y;
+}
+#endif
 
 // @return The depth to write.
 #ifdef WATER_ROUND_RIVER
@@ -166,6 +187,12 @@ float WaterGoRound() {
 	RoundPlace place = WaterWindowAt(
 		inRest, rows.Rows.Ball.x, rows.Rows.LakeX.xyz, rows.Rows.LakeZ.xyz, rows.Rows.Window.xyz, turn);
 	WaterFrameAt(inRest, inWorld.y, place, turn);
+	float silt = inCarries.x;
+	body.Row.Colour = vec4(SiltColour(body.Row.Colour.rgb, silt), SiltDensity(body.Row.Colour.a, silt));
+	body.Row.Absorption.rgb += SILT_TAKES * silt;
+	// The net of light on the bed is for clear water near by. Further off it is a texture.
+	body.Row.Drying.w *= (1.0 - smoothstep(0.08, 0.35, silt)) *
+		(1.0 - smoothstep(12.0, 35.0, distance(view.Row.Eye.xyz, inWorld)));
 	return gl_FragCoord.z;
 }
 #else

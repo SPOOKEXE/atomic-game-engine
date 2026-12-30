@@ -73,6 +73,9 @@ void main() {
 	gl_FragDepth = WaterGoRound();
 #endif
 	float shown = WaterShown(inRest, inWater, inNormal.y, inWidth);
+#ifdef WATER_ROUND_RIVER
+	shown *= WaterRiverShown(inWater.y, 0.0);
+#endif
 	if (shown < 0.004) discard;
 
 	vec3 toEye = view.Row.Eye.xyz - inWorld;
@@ -102,7 +105,7 @@ void main() {
 	float ripples;
 	vec3 normal = face
 					  ? WaterFaceNormal(inWorld, inNormal, footprint, ripples)
-					  : WaterMicroNormal(inWorld, waveNormal, inFlow.xz, channel, body.Row.Wind.xy, view.Row.Images.y,
+					  : WaterMicroNormal(WATER_PATTERN(inWorld), waveNormal, inFlow.xz, channel, body.Row.Wind.xy, view.Row.Images.y,
 							view.Row.Eye.w, rippled, body.Row.Look.z * (1.0 + inFlow.w * 2.0), ripples);
 	float lost = under ? 0.0 : WaterLostSlope(over, int(body.Row.Flow.w), inWater.x, grain);
 	WaterFarSea farSea = WaterFarOver(inWorld, inWater.x, lost);

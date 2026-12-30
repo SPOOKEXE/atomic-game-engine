@@ -40,7 +40,9 @@ TEST_CASE("The rivers near a place of a planet are laid out over their beds", "[
 	const PlanetRivers &rivers = *ball.Land->AllRivers();
 
 	size_t sections = 0, beside = 0, high = 0, wrong = 0, meetings = 0, seen = 0, lost = 0, unpainted = 0;
-	double off = 0.0;
+	size_t same = 0;
+	double off = 0.0, pattern = 0.0;
+	float apart = 0.0f;
 	for (uint32_t from = 100; from < rivers.Nodes().size(); from += rivers.Nodes().size() / 9) {
 		const PlanetPlace up = rivers.Nodes()[from].Way;
 		const RiverWindow window = LayRivers(ball, up, 12'000.0);
@@ -76,6 +78,46 @@ TEST_CASE("The rivers near a place of a planet are laid out over their beds", "[
 			}
 		for (const RiverStretch &stretch : channels.Stretches())
 			meetings += stretch.Into != RiverStretch::NOWHERE ? 1 : 0;
+
+		// The next window has the same water at the same place, with all that lies on it.
+		const PlanetPlace ahead = window.WayAt(3'000.0, 1'500.0);
+		const RiverWindow after = LayRivers(ball, ahead, 12'000.0, RiverDetail::Channels, &window);
+		if (after.Channels != nullptr) {
+			for (const auto &[x, z] : {std::array{0.0, 0.0}, {300.0, 0.0}, {-200.0, 500.0}}) {
+				const PlanetPlace way = after.WayAt(x, z);
+				const std::array<double, 2> old = window.To(way);
+				for (size_t side = 0; side < 2; ++side) {
+					const double moved =
+						(side == 0 ? x : z) + after.Pattern[side] - old[side] - window.Pattern[side];
+					pattern = std::max(pattern, std::abs(std::remainder(moved, 16'384.0)));
+				}
+			}
+			const auto sections = [&](const RiverWindow &of, const auto &with) {
+				for (size_t piece = 0; piece < of.Channels->Pieces().size(); ++piece)
+					for (const ChannelSection &section : of.Channels->SectionsOf(piece)) {
+						const core::Vector3 at = of.Channels->Pieces()[piece].Place + section.Centre;
+						const std::array<double, 2> place = after.To(of.WayAt(at.X, at.Z));
+						if (std::hypot(place[0], place[1]) < 2'000.0) with(place, at.Y, section);
+					}
+			};
+			struct Laid {
+				std::array<double, 2> Place;
+				float Height, Way, Silt;
+			};
+			std::vector<Laid> first;
+			sections(window, [&](const auto &place, float height, const ChannelSection &section) {
+				first.push_back({place, height, section.Way, section.Silt});
+			});
+			sections(after, [&](const auto &place, float height, const ChannelSection &section) {
+				for (const Laid &other : first) {
+					if (std::hypot(other.Place[0] - place[0], other.Place[1] - place[1]) > 0.1) continue;
+					if (std::abs(other.Height - height) > 0.01f) continue;
+					++same;
+					const float way = std::abs(std::remainder(other.Way - section.Way, 1'024.0f));
+					apart = std::max({apart, way, 10.0f * std::abs(other.Silt - section.Silt)});
+				}
+			});
+		}
 
 		// For a picture of a wide piece of the ground there are the same ones, without sections.
 		const RiverWindow wide = LayRivers(ball, up, 60'000.0, RiverDetail::Lines);
@@ -113,7 +155,13 @@ TEST_CASE("The rivers near a place of a planet are laid out over their beds", "[
 		sections << " sections, " << meetings << " meetings, " << seen << " points, " << off
 				 << " m off the middle at most"
 	);
+	INFO(
+		same << " sections in two windows, " << apart << " m apart along the river, the pattern " << pattern
+	);
 	CHECK(sections > 10'000);
+	CHECK(same > 300);
+	CHECK(apart < 0.3f);
+	CHECK(pattern < 0.02);
 	CHECK(meetings > 5);
 	CHECK(seen > 500);
 	CHECK(beside == 0);
@@ -122,4 +170,18 @@ TEST_CASE("The rivers near a place of a planet are laid out over their beds", "[
 	CHECK(wrong == 0);
 	CHECK(lost == 0);
 	CHECK(unpainted == 0);
+}
+
+TEST_CASE(
+	"A river is brown where it is wide, slow and warm, and clear in the mountains", "[water][planets][rivers]"
+) {
+	const float brook = RiverSiltOf(3.0f, 0.08f, 2.0f, 0.5f), torrent = RiverSiltOf(30.0f, 0.03f, 6.0f, 0.6f);
+	const float lowland = RiverSiltOf(40.0f, 0.002f, 14.0f, 0.5f),
+				forest = RiverSiltOf(80.0f, 0.0005f, 25.0f, 0.95f);
+	CHECK(brook < 0.05f);
+	CHECK(torrent > brook);
+	CHECK(lowland > torrent + 0.2f);
+	CHECK(forest > 0.95f);
+	// A small slow river of the rain forest has more in it than one of the steppe.
+	CHECK(RiverSiltOf(8.0f, 0.001f, 25.0f, 0.95f) > RiverSiltOf(8.0f, 0.001f, 25.0f, 0.2f) + 0.1f);
 }

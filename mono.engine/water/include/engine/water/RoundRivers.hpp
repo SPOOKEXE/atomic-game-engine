@@ -23,7 +23,8 @@ namespace engine::water {
 	enum class RiverDetail : uint8_t {
 		// Cross-sections of all of them, for water to be drawn by.
 		Channels,
-		// Where they run and no more, through the narrow arms of lakes too, for a picture of a wide piece of the ground.
+		// Where they run and no more, through the narrow arms of lakes too, for a picture of a wide piece of
+		// the ground.
 		Lines,
 	};
 
@@ -34,6 +35,8 @@ namespace engine::water {
 		scene::PlanetPlace AxisX{1.0, 0.0, 0.0}, AxisZ{0.0, 0.0, 1.0};
 		//@}
 		double Radius = 1.0;
+		// Where its middle lies in the pattern of ripples and foam, in metres over X and Z.
+		std::array<double, 2> Pattern{};
 		// Metres from the middle that every river is known to.
 		double Reach = 0.0;
 		// Null where none runs, and for `RiverDetail::Lines`.
@@ -51,17 +54,28 @@ namespace engine::water {
 		//@}
 	};
 
+	// How much earth a river carries, as `ChannelPoint::Silt`: a cold steep brook next to none, and a wide
+	// slow river in warm wet land all it can.
+	//
+	// @param width       Metres across it.
+	// @param slope       Metres it falls for each metre along it.
+	// @param temperature Mean degrees Celsius there.
+	// @param moisture    0 a desert to 1 a rain forest.
+	[[nodiscard]] float RiverSiltOf(float width, float slope, float temperature, float moisture);
+
 	// Lays out the rivers within `reach` metres of a place. Where one runs through still water it is
 	// left out, and it goes under that a little way in.
 	//
 	// It asks every river of the ball and takes some milliseconds: a task for a worker.
 	//
-	// @param reach At most a tenth of the radius counts, and a quarter for `RiverDetail::Lines`.
+	// @param reach  At most a tenth of the radius counts, and a quarter for `RiverDetail::Lines`.
+	// @param before The window the eye leaves for this one. The pattern on the water goes on from there.
 	// @threadsafe
 	[[nodiscard]] RiverWindow LayRivers(
 		const RoundWater::Ball &ball,
 		const scene::PlanetPlace &up,
 		double reach,
-		RiverDetail detail = RiverDetail::Channels
+		RiverDetail detail = RiverDetail::Channels,
+		const RiverWindow *before = nullptr
 	);
 }

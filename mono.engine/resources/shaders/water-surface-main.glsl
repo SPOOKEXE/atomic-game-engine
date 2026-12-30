@@ -425,7 +425,7 @@ void main() {
 	float ripples;
 	vec3 normal = face
 					  ? WaterFaceNormal(inWorld, inNormal, footprint, ripples)
-					  : WaterMicroNormal(inWorld, waveNormal, flow, channel, body.Row.Wind.xy, view.Row.Images.y,
+					  : WaterMicroNormal(WATER_PATTERN(inWorld), waveNormal, flow, channel, body.Row.Wind.xy, view.Row.Images.y,
 							view.Row.Eye.w, rippled, body.Row.Look.z * (1.0 + inFlow.w * 2.0), ripples);
 	float choppy = face ? 0.0 : WaterChopShare(over) * body.Row.Look.z;
 	if (choppy > 0.0) {
@@ -541,8 +541,12 @@ void main() {
 		// A film of water ends in no line. Far off the bed is not known that well, and the
 		// film is under a pixel wide.
 		float film = int(body.Row.Extent.w) == WATER_CELLS ? FLOOD_FILM : FILM;
+#ifdef WATER_ROUND_RIVER
+		shown *= mix(WaterRiverShown(shoreDepth, film), inCarries.y, max(sheet.Share, sheet.Bent));
+#else
 		shown *= risen * mix(smoothstep(0.0, film, shoreDepth), 1.0,
 			max(smoothstep(20.0, 60.0, WaterAway(distance_)) * (1.0 - levels), max(sheet.Share, sheet.Bent)));
+#endif
 		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, inChannel, sheet, waveNormal, over,
 			WaterLeft(over, inRest), footprint, shoreDepth, inWidth, sunlight, toSun);
 		foam.a = max(foam.a * foamy * (1.0 - sideways), farSea.White);
@@ -624,7 +628,7 @@ void main() {
 			vec3 shown_ = QuietAt(seen) * changes;
 			vec3 sun = SunShareOf(seen, shown_, bed, facing, WaterSunlight(bed, toSun), toSun);
 			clear = WaterPassed(thickness, below, toSun, sun, vec3(1.0)) * left;
-			vec3 net = body.Row.Drying.w > 0.0 && !hidden && below > 0.0 ? WaterCaustics(bed, below, toSun) : vec3(1.0);
+			vec3 net = body.Row.Drying.w > 0.0 && !hidden && below > 0.0 ? WaterCaustics(WATER_PATTERN(bed), below, toSun) : vec3(1.0);
 			pictured = shown_ * WaterPassed(thickness, below, toSun, sun, net) * left;
 		}
 

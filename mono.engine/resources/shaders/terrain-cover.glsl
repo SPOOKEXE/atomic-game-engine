@@ -410,15 +410,21 @@ TerrainSurface TerrainCovered(vec3 place, vec3 normal, TerrainCovers covers) {
 			// Gone before the window ends, however far from its middle the eye is.
 			there = from.y > 0.0 ? 1.0 - smoothstep(0.75, 1.0, off / float(terrainColours.RiverRows.w)) : 0.0;
 		}
-		vec3 river = TerrainRiverAt(
+		vec4 river = TerrainRiverAt(
 			riverAt, riverX, riverY, terrainColours.RiverRows.xy, riverOff, terrainColours.Rivers.w,
 			ball > 0.0 ? 2.0 * RIVER_BESIDE : RIVER_SQUARE
 		);
 		float share = river.x * there;
 		if (share > 0.0) {
 			// Light goes down to the bed and up again.
-			vec3 water = surface.Colour * pow(terrainColours.RiverClear.rgb, vec3(river.y * 2.0)) +
-				terrainColours.RiverColour.rgb * (1.0 - pow(1.0 - terrainColours.RiverColour.w, river.y * 2.0));
+			vec3 clear = terrainColours.RiverClear.rgb, sent = terrainColours.RiverColour.rgb;
+			float left = 1.0 - terrainColours.RiverColour.w;
+			if (river.w > 0.0) {
+				clear *= exp(-SILT_TAKES * river.w);
+				sent = SiltColour(sent, river.w);
+				left = exp(-SiltDensity(-log(max(left, 1e-4)), river.w));
+			}
+			vec3 water = surface.Colour * pow(clear, vec3(river.y * 2.0)) + sent * (1.0 - pow(left, river.y * 2.0));
 			surface.Colour = mix(surface.Colour, mix(water, vec3(0.8), river.z * 0.4), share);
 			// Ripples too small to see spread what the sky throws back.
 			surface.Roughness = mix(surface.Roughness, mix(0.16, 0.7, river.z), share);

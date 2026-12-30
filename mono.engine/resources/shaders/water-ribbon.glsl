@@ -28,6 +28,8 @@ struct WaterRibbon {
 	vec3 Flow;
 	vec3 Normal;
 	vec4 Channel;
+	// xy of `WaterSection::Carries`, z metres a second in the middle of the stream.
+	vec3 Carries;
 };
 
 // Quads along the river between two cross-sections, and across it.
@@ -58,6 +60,7 @@ WaterRibbon WaterRibbonAt(int vertex) {
 	b.Way.x -= turned;
 	vec4 way = mix(a.Way, b.Way, share);
 	ribbon.Channel = vec4(way.x, side * centre.w, way.yz);
+	ribbon.Carries = vec3(mix(a.Carries.xy, b.Carries.xy, share), mix(a.Right.w, b.Right.w, share));
 	// `ChannelSection::DipAt`. `Depth` stays what came to the lip: the water is thinner
 	// there because it runs faster, and as much of it goes over.
 	ribbon.Surface = centre.y - way.w * (1.0 - side * side);

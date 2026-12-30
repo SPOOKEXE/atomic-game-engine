@@ -24,19 +24,22 @@ namespace engine::render {
 	namespace {
 		constexpr uint32_t POND = 1u << 31, WORK_PAD = 1u << 31;
 
-		// The row of a piece of a river that runs to `next`. Its shape is that of the start.
+		// The row of a piece of a river that runs to `next`. Its shape and its `silt` are those of the start.
 		void AddRiverRow(
 			std::vector<uint32_t> &words,
 			const core::Vector3 &at,
 			const scene::WaterPoint &shape,
-			const core::Vector3 &next
+			const core::Vector3 &next,
+			float silt
 		) {
 			const float way = std::hypot(next.X - at.X, next.Z - at.Z);
 			const float slope = std::max(at.Y - next.Y, 0.0f) / std::max(way, 0.1f);
 			for (const float value : {at.X, at.Z, shape.Width * 0.5f})
 				words.push_back(std::bit_cast<uint32_t>(value));
+			// The silt in 15 steps of two over the white, which is at most one.
+			const float carries = 2.0f * std::round(std::clamp(silt, 0.0f, 1.0f) * 15.0f);
 			words.push_back(
-				glm::packHalf2x16({shape.Depth, water::RapidsOf(slope, shape.Speed, shape.Depth)})
+				glm::packHalf2x16({shape.Depth, carries + water::RapidsOf(slope, shape.Speed, shape.Depth)})
 			);
 		}
 	}
@@ -99,7 +102,8 @@ namespace engine::render {
 				table.Words,
 				{point.X, point.Y, point.Z},
 				{point.Width, point.Depth, point.Speed},
-				{next.X, next.Y, next.Z}
+				{next.X, next.Y, next.Z},
+				0.0f
 			);
 		}
 		for (const scene::RiverPond &pond : ponds) {
@@ -166,7 +170,8 @@ namespace engine::render {
 				table.Words,
 				points[at].Position,
 				points[at].Shape,
-				points[std::min(at + 1, points.size() - 1)].Position
+				points[std::min(at + 1, points.size() - 1)].Position,
+				points[at].Silt
 			);
 		return table;
 	}

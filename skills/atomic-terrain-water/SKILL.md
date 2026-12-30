@@ -116,7 +116,8 @@ feet, solid round each viewer, and dug and built on with the same brushes on eve
 - `HasSea` gives a sea at `SeaLevel`, and a `Map` its lakes and rivers, with no `WaterBody`. A
   `WaterBody` of shape `Ocean` (sea) or `Terrain` (lakes and rivers) under the planet sets look and
   waves; `Position` and `Size` do nothing. Rivers run down to a lake or the sea, carry what floats
-  and cannot be moved: only a new `Map` changes them. No breakers, no swimming.
+  and cannot be moved: only a new `Map` changes them. Their water gets browner than the look you set the wider,
+  slower and warmer they are. No breakers, no swimming.
 - `ReadHeights` gives zeros on a planet. A layer's heights and slopes count from the planet.
 - The origin follows the players. Keep places as `WorldStreamingService:ToAbsolute` tables, or
   add the shift of `OriginMoved`.

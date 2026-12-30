@@ -27,7 +27,8 @@ struct WaterRoundRows {
 	vec4 LakeZ;
 	//@}
 	// Of rivers, which are told by metres from the middle of a window of their own: xyz where that is, in
-	// the frame of the anchor. `LakeX` and `LakeZ` are the ways its X and Z go along.
+	// the frame of the anchor. `LakeX` and `LakeZ` are the ways its X and Z go along, and their w where
+	// that middle lies in the pattern of ripples and foam.
 	vec4 Window;
 	// The wind over the sea: its axis like that of a wave, w metres a second.
 	vec4 Wind;
@@ -66,6 +67,12 @@ RoundPlace WaterWindowAt(vec2 from, float radius, vec3 axisX, vec3 axisZ, vec3 m
 	place.Up = turn[1];
 	place.Sinks = place.Up.y - 1.0;
 	return place;
+}
+
+// Metres of ground that a river still lies over at its banks, with cells so wide. The line where flat
+// triangles come out of the water has their corners, and the water ends softly there.
+float WaterBankStands(float cell) {
+	return clamp(0.07 * cell, 0.02, 0.5);
 }
 
 // The wave of flat water that goes as one of the ball does round a place.

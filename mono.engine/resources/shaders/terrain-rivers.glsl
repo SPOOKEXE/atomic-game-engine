@@ -7,6 +7,7 @@ layout(set = 2, binding = TERRAIN_RIVERS, std430) readonly buffer TerrainRiverTa
 } terrainRivers;
 
 #include "river-switch.glsl"
+#include "river-silt.glsl"
 
 // `RIVER_LAND`, `SQUARE_METRES` and `SQUARES_ACROSS` of `RiverNetwork`.
 const float RIVER_LAND = 75008.0;
@@ -25,15 +26,15 @@ vec4 RiverRow(uint first, uint row) {
 	);
 }
 
-// What the water takes of a pixel: x its share, y how deep it is, z how white.
+// What the water takes of a pixel: x its share, y how deep it is, z how white, w its silt.
 //
 // @param at     Metres from the world's zero.
 // @param atX    What that changes by to the next pixel along each side of the picture.
 // @param firsts The first entry and the first row of the table.
 // @param place  The same place from the eye, and `perMetre` as `RiverSwitch` takes them.
 // @param widest Metres across a pixel from which on it holds more water than its one square knows of.
-vec3 TerrainRiverAt(vec2 at, vec2 atX, vec2 atY, uvec2 firsts, vec3 place, float perMetre, float widest) {
-	vec3 found = vec3(0.0);
+vec4 TerrainRiverAt(vec2 at, vec2 atX, vec2 atY, uvec2 firsts, vec3 place, float perMetre, float widest) {
+	vec4 found = vec4(0.0);
 	// The square under its middle. That one lists the water near it with all of its banks, so
 	// a pixel that reaches into the next misses slivers at the most.
 	ivec2 square = ivec2(floor((at + RIVER_LAND) / RIVER_SQUARE));
@@ -43,7 +44,7 @@ vec3 TerrainRiverAt(vec2 at, vec2 atX, vec2 atY, uvec2 firsts, vec3 place, float
 		uint row = terrainRivers.Words[firsts.x + entry];
 		// The way out of the water, how far along it the pixel is, and half the width there.
 		vec2 out_;
-		float away, half_, width_, depth, white = 0.0;
+		float away, half_, width_, depth, white = 0.0, silt = 0.0;
 		if ((row & RIVER_POND) != 0u) {
 			row &= ~RIVER_POND;
 			vec4 pond = RiverRow(firsts.y, row), more = RiverRow(firsts.y, row + 1u);
@@ -68,14 +69,16 @@ vec3 TerrainRiverAt(vec2 at, vec2 atX, vec2 atY, uvec2 firsts, vec3 place, float
 			out_ = away > 1e-2 ? off / away : normalize(vec2(-way.y, way.x));
 			vec2 packed_ = unpackHalf2x16(floatBitsToUint(from.w));
 			depth = packed_.x;
-			white = packed_.y;
+			float steps = floor(packed_.y * 0.5);
+			white = packed_.y - 2.0 * steps;
+			silt = steps / 15.0;
 		}
 		// How far the pixel reaches that way, and what of it lies between the banks.
 		float width = max(abs(dot(out_, atX)) + abs(dot(out_, atY)), 0.05);
 		float share = max(min(away + width * 0.5, half_) - max(away - width * 0.5, -half_), 0.0) / width;
 		share *= RiverSwitch(width_, place, perMetre).x;
 		share *= 1.0 - smoothstep(widest * 0.5, widest, width);
-		if (share > found.x) found = vec3(share, depth, white);
+		if (share > found.x) found = vec4(share, depth, white, silt);
 	}
 	return found;
 }

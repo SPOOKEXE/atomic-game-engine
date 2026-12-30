@@ -20,11 +20,19 @@ namespace engine::water {
 		constexpr double LAID_UNDER = 0.4;
 		// So close to the level of still water it is a part of that.
 		constexpr double LAID_LEVEL = 0.02;
+		// So far over it a river hides it, and gives way to it from there down.
+		constexpr double LAID_OVER = 0.35;
 		// How much of what is round a place has to be a lake for its water to cover the middle of a river.
 		constexpr float LAID_IN_LAKE = 0.3f;
 		// The same for a picture from afar. Ground drawn coarse covers the narrow arms of a lake, and a line
 		// goes on through those, but it would be seen on the bed of a wide one.
 		constexpr float LAID_IN_WIDE_LAKE = 0.9f;
+
+		// The pattern of ripples starts over after so many metres. A float cannot tell them apart further
+		// off.
+		constexpr double LAID_PATTERN = 16'384.0;
+		// `CHANNEL_TURN` of water-micro-normal.glsl: what lies along a river starts over after so many.
+		constexpr double LAID_TURN = 1024.0;
 
 		double LaidDot(const PlanetPlace &a, const PlanetPlace &b) {
 			return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -33,11 +41,18 @@ namespace engine::water {
 		// A point of a river in the window.
 		struct LaidPoint {
 			double X = 0.0, Z = 0.0, Level = 0.0, Width = 0.0, Depth = 0.0, Speed = 0.0;
+			// `ChannelPoint::Silt`, and metres down the river from its spring.
+			double Silt = 0.0, Way = 0.0;
+			// Metres over the other water there, below zero under it.
+			double Over = 0.0;
 			// Whose it is, and how many of the points of that one come before it.
 			uint32_t Node = 0;
 			double At = 0.0;
+
 			// Whether other water covers it.
-			bool Still = false;
+			bool Still() const {
+				return Over <= LAID_LEVEL;
+			}
 		};
 
 		// Between the second and the third of four points, by the curve that the bed goes by.
@@ -54,9 +69,31 @@ namespace engine::water {
 			out.X = curve(&LaidPoint::X), out.Z = curve(&LaidPoint::Z);
 			out.Level = line(&LaidPoint::Level), out.Width = line(&LaidPoint::Width);
 			out.Depth = line(&LaidPoint::Depth), out.Speed = line(&LaidPoint::Speed);
+			out.Silt = line(&LaidPoint::Silt), out.Way = line(&LaidPoint::Way);
 			out.Node = by[1]->Node, out.At = by[1]->At + t;
-			out.Still = by[1]->Still && by[2]->Still;
+			out.Over = line(&LaidPoint::Over);
 			return out;
+		}
+
+		// Metres along the course of a river, for each of its points.
+		std::array<double, PlanetRivers::POINTS + 1>
+		LaidWays(const std::array<PlanetRivers::Point, PlanetRivers::POINTS + 1> &course, double radius) {
+			std::array<double, PlanetRivers::POINTS + 1> out{};
+			for (size_t at = 1; at < out.size(); ++at) {
+				double flat = 0.0;
+				for (size_t axis = 0; axis < 3; ++axis) {
+					const double step = (course[at].Way[axis] - course[at - 1].Way[axis]) * radius;
+					flat += step * step;
+				}
+				const double down = course[at].Level - course[at - 1].Level;
+				out[at] = out[at - 1] + std::sqrt(flat + down * down);
+			}
+			return out;
+		}
+
+		double LaidEase(double low, double high, double value) {
+			const double share = std::clamp((value - low) / (high - low), 0.0, 1.0);
+			return share * share * (3.0 - 2.0 * share);
 		}
 
 		// The rivers of a chain, each the main one that comes to the next.
@@ -89,8 +126,22 @@ namespace engine::water {
 		return out;
 	}
 
-	RiverWindow
-	LayRivers(const RoundWater::Ball &ball, const PlanetPlace &up, double reach, RiverDetail detail) {
+	float RiverSiltOf(float width, float slope, float temperature, float moisture) {
+		const double wide = LaidEase(4.0, 45.0, width), flat = 1.0 - LaidEase(0.002, 0.02, slope);
+		const double warm = LaidEase(2.0, 20.0, temperature);
+		const double carries = (0.15 + 0.85 * wide) * (0.25 + 0.75 * flat) * (0.35 + 0.65 * warm);
+		// What a wet warm soil washes into every brook.
+		const double soil = 0.25 * warm * flat * LaidEase(0.45, 0.8, moisture);
+		return float(std::clamp(carries + soil, 0.0, 1.0));
+	}
+
+	RiverWindow LayRivers(
+		const RoundWater::Ball &ball,
+		const PlanetPlace &up,
+		double reach,
+		RiverDetail detail,
+		const RiverWindow *before
+	) {
 		const bool lines = detail == RiverDetail::Lines;
 		RiverWindow window;
 		window.Radius = ball.Radius;
@@ -101,6 +152,17 @@ namespace engine::water {
 		PlanetPlace x{};
 		for (size_t axis = 0; axis < 3; ++axis)
 			x[axis] = (axis == least ? 1.0 : 0.0) - up[least] * up[axis];
+		if (before != nullptr) {
+			// Carried along the ground from there, the axes lie as they did for whoever comes with them.
+			const double off = LaidDot(before->AxisX, up) / (1.0 + LaidDot(before->Up, up));
+			for (size_t axis = 0; axis < 3; ++axis)
+				x[axis] = before->AxisX[axis] - (before->Up[axis] + up[axis]) * off;
+			const std::array<double, 2> far = before->To(up);
+			for (size_t side = 0; side < 2; ++side) {
+				const double at = before->Pattern[side] + far[side];
+				window.Pattern[side] = at - LAID_PATTERN * std::round(at / LAID_PATTERN);
+			}
+		}
 		const double length = std::sqrt(LaidDot(x, x));
 		for (double &part : x)
 			part /= length;
@@ -155,16 +217,53 @@ namespace engine::water {
 			for (uint32_t at = chain.Into; at != NOWHERE && chain.Ends <= chains.size(); at = chains[at].Into)
 				++chain.Ends;
 
-		const auto still = [&](const PlanetRivers::Point &point) {
-			if (ball.HasSea && point.Level <= ball.Sea + LAID_LEVEL) return true;
+		const auto over = [&](const PlanetRivers::Point &point) {
+			double least = ball.HasSea ? point.Level - ball.Sea : 1.0;
 			const scene::PlanetLake lake = ball.Land->LakeAt(point.Way);
-			return lake.Share > (lines ? LAID_IN_WIDE_LAKE : LAID_IN_LAKE) &&
-				   point.Level <= double(lake.Level) + LAID_LEVEL;
+			if (lake.Share > (lines ? LAID_IN_WIDE_LAKE : LAID_IN_LAKE))
+				least = std::min(least, point.Level - double(lake.Level));
+			return std::clamp(least, -1.0, 1.0);
 		};
+		// By the rivers above and below a node, so that every window says the same of it.
+		const auto siltAt = [&](uint32_t at) {
+			const PlanetRivers::Node &node = nodes[at];
+			double fall = 0.0, way = 1.0;
+			const auto over = [&](const PlanetRivers::Node &from, const PlanetRivers::Node &to) {
+				fall += double(from.Level) - double(to.Level);
+				way += ball.Radius * std::sqrt(std::max(2.0 - 2.0 * LaidDot(from.Way, to.Way), 0.0));
+			};
+			if (node.Main != NOWHERE) over(nodes[node.Main], node);
+			if (node.Next != NOWHERE) over(node, nodes[node.Next]);
+			const scene::PlanetClimate climate = ball.Land->ClimateAt(node.Way, node.Level);
+			return double(RiverSiltOf(
+				node.Width, float(std::max(fall, 0.0) / way), climate.Temperature, climate.Moisture
+			));
+		};
+		std::vector<uint32_t> above;
 		for (LaidChain &chain : chains) {
 			std::vector<LaidPoint> &points = chain.Points;
+			// The ripples of a river lie by the way from its spring, which no window moves.
+			double run = 0.0;
+			above.clear();
+			if (!lines)
+				for (uint32_t at = nodes[chain.Nodes.front()].Main; at != NOWHERE; at = nodes[at].Main) {
+					if (nodes[at].Into != NOWHERE) break;
+					above.push_back(at);
+				}
+			for (size_t at = above.size(); at-- > 0;)
+				run += LaidWays(rivers->PointsFrom(above[at]), ball.Radius).back();
+			run -= LAID_TURN * std::floor(run / LAID_TURN);
+			double silt = siltAt(chain.Nodes.front());
 			for (const uint32_t at : chain.Nodes) {
 				const auto course = rivers->PointsFrom(at);
+				const auto ways = LaidWays(course, ball.Radius);
+				const PlanetRivers::Node &node = nodes[at];
+				// One that runs into another has the colour of that by then.
+				const double next =
+					node.Into == NOWHERE
+						? siltAt(node.Next)
+						: siltAt(node.Into) +
+							  (siltAt(nodes[node.Into].Next) - siltAt(node.Into)) * node.There;
 				const bool ends = at == chain.Nodes.back();
 				for (uint32_t point = 0; point < POINTS + (ends ? 1 : 0); ++point) {
 					const PlanetRivers::Point &from = course[point];
@@ -176,17 +275,22 @@ namespace engine::water {
 						 from.Width,
 						 from.Depth,
 						 from.Speed,
+						 silt + (next - silt) * ways[point] / std::max(ways.back(), 1.0),
+						 run + ways[point],
+						 over(from),
 						 at,
-						 double(point),
-						 still(from)}
+						 double(point)}
 					);
 				}
+				run += ways.back();
+				silt = next;
 			}
 		}
 
 		// Between those points the curve of `RiverChannels` is another one than that of the bed, so it
 		// gets three more between each two, and the places where others come in.
 		std::vector<ChannelPoint> all;
+		std::vector<float> ways;
 		std::vector<RiverStretch> stretches;
 		struct Meeting {
 			uint32_t Node;
@@ -237,8 +341,8 @@ namespace engine::water {
 			// Runs of what other water does not cover, each with a point in that at both ends and one
 			// under it past those.
 			const auto shown = [&](size_t at) {
-				return !finer[at].Still || (at > 0 && !finer[at - 1].Still) ||
-					   (at + 1 < finer.size() && !finer[at + 1].Still);
+				return !finer[at].Still() || (at > 0 && !finer[at - 1].Still()) ||
+					   (at + 1 < finer.size() && !finer[at + 1].Still());
 			};
 			const auto kept = [&](size_t at) {
 				return shown(at) || (at > 0 && shown(at - 1)) || (at + 1 < finer.size() && shown(at + 1));
@@ -258,14 +362,18 @@ namespace engine::water {
 					laid.Shape.Width = float(point.Width);
 					laid.Shape.Depth = float(point.Depth);
 					laid.Shape.Speed = float(point.Speed);
+					laid.Silt = float(point.Silt);
+					laid.Shown = float(LaidEase(LAID_LEVEL, LAID_OVER, point.Over));
 					all.push_back(laid);
+					ways.push_back(float(point.Way));
 				}
 				stretch.Count = uint32_t(all.size()) - stretch.First;
 				if (stretch.Count < 2) {
 					all.resize(stretch.First);
+					ways.resize(stretch.First);
 					meetings.resize(stretch.First);
 				} else {
-					if (to == finer.size() && chain.Into != NOWHERE && !finer.back().Still)
+					if (to == finer.size() && chain.Into != NOWHERE && !finer.back().Still())
 						waits.emplace_back(stretches.size(), which);
 					stretches.push_back(stretch);
 				}
@@ -288,7 +396,8 @@ namespace engine::water {
 					best = &meeting;
 			if (best != nullptr && std::abs(best->At - meets) < 0.03) stretches[stretch].Into = best->Point;
 		}
-		if (!stretches.empty()) window.Channels = std::make_shared<const RiverChannels>(all, stretches, 0.0f);
+		if (!stretches.empty())
+			window.Channels = std::make_shared<const RiverChannels>(all, stretches, 0.0f, ways);
 		return window;
 	}
 }

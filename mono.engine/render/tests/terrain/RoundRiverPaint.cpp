@@ -9,6 +9,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <glm/geometric.hpp>
+#include <glm/packing.hpp>
 #include <glm/vec2.hpp>
 
 #include <algorithm>
@@ -90,6 +91,25 @@ TEST_CASE("Every pixel in a river of round ground finds it by its square", "[ren
 	CHECK(dry == 0);
 	// A pixel that is wider than the river knows of it from beside.
 	CHECK(blind == 0);
+	// One number holds its white and its silt, and a clear river has the same as on flat ground.
+	const auto packed = [&](float silt, float speed) {
+		std::vector<water::ChannelPoint> two(2);
+		two[0].Shape = two[1].Shape = {20.0f, 0.5f, speed};
+		two[1].Position = {60.0f, 0.0f, 0.0f};
+		two[0].Silt = two[1].Silt = silt;
+		const scene::RiverStretch whole{0, 2};
+		const TerrainRiverTable one = PackTerrainRivers(two, {&whole, 1});
+		return glm::unpackHalf2x16(one.Words[one.FirstRow + 3]).y;
+	};
+	for (const float speed : {0.5f, 2.6f, 9.0f}) {
+		const float white = water::RapidsOf(0.0f, speed, 0.5f);
+		CHECK(std::abs(packed(0.0f, speed) - white) < 1.0e-3f);
+		for (const float silt : {0.0f, 0.34f, 0.7f, 1.0f}) {
+			const float value = packed(silt, speed), steps = std::floor(value * 0.5f);
+			CHECK(std::abs(steps / 15.0f - silt) < 0.034f);
+			CHECK(std::abs(value - 2.0f * steps - white) < 0.02f);
+		}
+	}
 	// The way between the two is one piece of neither.
 	CHECK(AwayIn(table, {0.0f, 0.0f}) > 1.0e6f);
 	CHECK(PackTerrainRivers(std::span<const water::ChannelPoint>{}, {}).Words.empty());

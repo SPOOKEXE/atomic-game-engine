@@ -377,7 +377,8 @@ and small ones are bowls. Old ones are worn, and young ones break them. 1 is as 
 ### A planet that waits for its map
 
 A map may take seconds to arrive. Until then the planet that names it has no ground at all, on
-any side, and nothing that depends on it is decided:
+any side, and nothing that depends on it is decided. When the map is there workers lay its rivers, a second
+or a few once for each map, and the planet waits for those in the same way:
 
 - Bodies that move and characters are held within a fifth of the radius and 64 m over the
   planet's zero height, and so is what a joint or a weld fixes to them. They keep their speed, and

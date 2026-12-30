@@ -150,6 +150,7 @@ namespace engine::render {
 		glm::vec4 Right{};
 		glm::vec4 Along{};
 		glm::vec4 Way{};
+		glm::vec4 Carries{};
 	};
 
 	// One body, packed.

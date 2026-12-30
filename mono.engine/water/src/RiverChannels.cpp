@@ -59,12 +59,15 @@ namespace engine::water {
 			point.Shape.Width = within(point.Shape.Width, 0.1f, WIDEST_CHANNEL);
 			point.Shape.Depth = within(point.Shape.Depth, 0.0f, WIDEST_CHANNEL);
 			point.Shape.Speed = std::isfinite(point.Shape.Speed) ? point.Shape.Speed : 0.0f;
+			point.Silt = within(point.Silt, 0.0f, 1.0f);
+			point.Shown = within(point.Shown, 0.0f, 1.0f);
 			return point;
 		}
 
 		bool SamePoint(const ChannelPoint &a, const ChannelPoint &b) {
 			return a.Position == b.Position && a.Shape.Width == b.Shape.Width &&
-				   a.Shape.Depth == b.Shape.Depth && a.Shape.Speed == b.Shape.Speed;
+				   a.Shape.Depth == b.Shape.Depth && a.Shape.Speed == b.Shape.Speed && a.Silt == b.Silt &&
+				   a.Shown == b.Shown;
 		}
 
 		// How much the water between two points falls, 0 where it runs to 1 where it drops.
@@ -197,7 +200,10 @@ namespace engine::water {
 	}
 
 	RiverChannels::RiverChannels(
-		std::span<const ChannelPoint> points, std::span<const RiverStretch> stretches, float level
+		std::span<const ChannelPoint> points,
+		std::span<const RiverStretch> stretches,
+		float level,
+		std::span<const float> ways
 	)
 		: Near(PIECE_CELL_METRES), Whole(Nowhere()), Rise(level) {
 		ENGINE_PROFILE_CAT("water.rivers", core::ProfileCategory::Physics);
@@ -209,10 +215,12 @@ namespace engine::water {
 				if (!Usable(points[at].Position)) continue;
 				places[at] = static_cast<uint32_t>(Kept.size());
 				Kept.push_back(Sane(points[at]));
+				if (!ways.empty()) Ways.push_back(ways[at]);
 			}
 			const auto count = static_cast<uint32_t>(Kept.size()) - first;
 			if (count < 2) {
 				Kept.resize(first);
+				if (!ways.empty()) Ways.resize(first);
 				std::fill_n(places.begin() + stretch.First, stretch.Count, RiverStretch::NOWHERE);
 				continue;
 			}
@@ -226,7 +234,7 @@ namespace engine::water {
 		Ways.resize(Kept.size());
 		for (uint32_t stretch = 0; stretch < Runs.size(); stretch++) {
 			const auto first = static_cast<uint32_t>(Cut.size());
-			CutStretch(stretch);
+			CutStretch(stretch, !ways.empty());
 			FindFalls(stretch, first);
 		}
 		for (const ChannelPoint &point : Kept)
@@ -247,7 +255,9 @@ namespace engine::water {
 	}
 
 	// Cuts one stretch into pieces, and finds the bounds of each from its points.
-	void RiverChannels::CutStretch(uint32_t stretch) {
+	//
+	// @param told Whether `Ways` are known.
+	void RiverChannels::CutStretch(uint32_t stretch, bool told) {
 		const RiverStretch run = Runs[stretch];
 		const std::span<const ChannelPoint> points = std::span(Kept).subspan(run.First, run.Count);
 		uint32_t sections = 0;
@@ -274,7 +284,7 @@ namespace engine::water {
 				std::clamp(std::ceil(length / metres), 1.0f, static_cast<float>(MAX_SEGMENT_STEPS))
 			);
 			Before[run.First + segment] = sections;
-			Ways[run.First + segment] = static_cast<float>(way);
+			if (!told) Ways[run.First + segment] = static_cast<float>(way);
 			way += length;
 			for (uint32_t step = 0; step < steps;) {
 				if (piece.Steps == PIECE_STEPS) {
@@ -314,7 +324,7 @@ namespace engine::water {
 		}
 		close();
 		Before[run.First + run.Count - 1] = sections;
-		Ways[run.First + run.Count - 1] = static_cast<float>(way);
+		if (!told) Ways[run.First + run.Count - 1] = static_cast<float>(way);
 	}
 
 	void RiverChannels::FindFalls(uint32_t stretch, uint32_t firstPiece) {
@@ -407,7 +417,7 @@ namespace engine::water {
 		Sections made;
 		std::vector<uint32_t> segmentOf;
 		// The last fall come past, where it ended and how high it was.
-		float foot = 0.0f, height = 0.0f;
+		float foot = ways.front(), height = 0.0f;
 		for (uint32_t index = from; index <= to; index++) {
 			while (segment + 1 < segments && index >= before[segment + 1])
 				segment++;
@@ -423,6 +433,8 @@ namespace engine::water {
 			section.HalfWidth = (a.Shape.Width + (b.Shape.Width - a.Shape.Width) * share) * 0.5f;
 			section.Depth = std::max(a.Shape.Depth + (b.Shape.Depth - a.Shape.Depth) * share + Rise, 0.0f);
 			section.Speed = a.Shape.Speed + (b.Shape.Speed - a.Shape.Speed) * share;
+			section.Silt = a.Silt + (b.Silt - a.Silt) * share;
+			section.Shown = a.Shown + (b.Shown - a.Shown) * share;
 			if (Falls(points, segment)) {
 				// A fall may have points on its way down.
 				uint32_t lip = segment;

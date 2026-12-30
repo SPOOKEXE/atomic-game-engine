@@ -10,6 +10,21 @@
 #ifndef WATER_LIGHTING_GLSL
 #define WATER_LIGHTING_GLSL
 
+// How fast the middle of a river runs. Worked out again from the speed at a side, which is straight from
+// one vertex to the next, it has a bend at each column of them, and foam would be drawn into wings.
+#ifdef WATER_ROUND_RIVER
+#define WATER_MIDDLE_SPEED(speed, side) inCarries.z
+#else
+#define WATER_MIDDLE_SPEED(speed, side) (speed / (1.0 - 0.7 * side * side))
+#endif
+
+// Where a place lies in the pattern of ripples and foam.
+#ifdef WATER_ROUND_RIVER
+#define WATER_PATTERN(place) ((place) + vec3(rows.Rows.LakeX.w, 0.0, rows.Rows.LakeZ.w))
+#else
+#define WATER_PATTERN(place) (place)
+#endif
+
 #include "engine-noise.glsl"
 #include "fog.glsl"
 #include "rain-common.glsl"
@@ -265,7 +280,11 @@ float CarriedDown(vec3 channel, float speed) {
 // @param footprint Metres of the surface under one pixel.
 vec2 BeatenFoam(vec3 channel, float speed, float left, float landing, float footprint) {
 	// Slow water carries the skin as it is, and fast water pulls it long.
+#ifdef WATER_ROUND_RIVER
+	float pulled = mix(0.9, 0.2, smoothstep(0.6, 2.5, speed));
+#else
 	float pulled = mix(0.9, 0.6, smoothstep(0.6, 3.0, speed));
+#endif
 	float white = 0.0, light = 0.0, boils = 0.0, share = clamp(0.2 + 0.9 * left, 0.0, 1.0);
 	for (int layer = 0; layer < 2; layer++) {
 		float age = fract(view.Row.Eye.w * 0.375 + 0.5 * float(layer)), counts = 1.0 - abs(2.0 * age - 1.0);
@@ -289,6 +308,23 @@ vec2 BeatenFoam(vec3 channel, float speed, float left, float landing, float foot
 	return vec2(mix(white, smoothstep(0.05, 0.4, boils + 0.2), landing),
 		mix(light, 0.55 + 0.45 * smoothstep(0.3, 0.68, boils), landing));
 }
+
+// The white of rapids: streaks along the channel. All of it goes as fast as the middle of the stream,
+// or the slow water at the banks would comb the streaks into wedges.
+#ifdef WATER_ROUND_RIVER
+float StreaksDown(vec3 channel, float speed) {
+	float total = 0.0;
+	for (int layer = 0; layer < 2; layer++) {
+		float age = fract(view.Row.Eye.w * 0.375 + 0.5 * float(layer));
+		vec2 at = vec2(channel.y * 3.4, (channel.x - speed * (age - 0.5) * 2.6666667) * 0.1875);
+		uint salt = 270u + uint(layer) * 2u;
+		float grain = StrandNoise(at, CHANNEL_TURN * 0.1875, salt).x * 0.55 +
+					  StrandNoise(at * vec2(2.7, 4.0), CHANNEL_TURN * 0.75, salt + 1u).y * 0.45;
+		total += grain * (1.0 - abs(2.0 * age - 1.0));
+	}
+	return total;
+}
+#endif
 
 // White where `cover`, 0 to 1, says foam should be, broken up by `grain`.
 float FoamOver(float cover, float grain) {
@@ -519,7 +555,7 @@ vec4 WaterFoam(
 	float crowded = body.Row.Grid.w * (over.IsShore ? 1.0 + smoothstep(-SHORE_FELT_DEPTH, -SHORE_FELT_DEPTH * 0.5, over.Ground) : 1.0);
 	float crest = smoothstep(0.9 * crowded, 1.15 * crowded, over.Wave.Crowding) * share;
 	float cover = max(max(shore * (1.0 - sheet.Share), crest), WakeCover(world.xz)) * body.Row.Absorption.a;
-	float foam = cover > 0.0 ? FoamOver(min(cover, 1.0), Carried(world.xz, flow.xz, 2.2)) : 0.0;
+	float foam = cover > 0.0 ? FoamOver(min(cover, 1.0), Carried(WATER_PATTERN(world).xz, flow.xz, 2.2)) : 0.0;
 	vec3 facing = waveNormal;
 	float open = 1.0, heaped = 1.0;
 	float riffle = int(body.Row.Extent.w) == WATER_RIVER && max(flow.w, channel.w) > 0.0 ? RiffleShare(channel.xy) : 1.0;
@@ -542,7 +578,12 @@ vec4 WaterFoam(
 		// The skin holds together and goes as the middle of the stream does, or the slow water at the
 		// sides would comb it into lines.
 		float side = width != 0.0 ? min(abs(channel.y * 2.0 / width), 1.0) : 0.0;
-		vec2 beaten = BeatenFoam(vec3(channel.xy, 0.0), length(flow.xyz) / (1.0 - 0.7 * side * side), channel.w * mix(riffle, 1.0, whole) * sides, landing, seen);
+		vec2 beaten = BeatenFoam(vec3(channel.xy, 0.0), WATER_MIDDLE_SPEED(length(flow.xyz), side), channel.w * mix(riffle, 1.0, whole) * sides, landing, seen);
+#ifdef WATER_ROUND_RIVER
+		// A swift stream tears the net of bubbles into threads.
+		beaten.x *= mix(1.0, smoothstep(0.25, 0.55, StreaksDown(vec3(channel.xy, 0.0), inCarries.z)),
+			smoothstep(0.8, 2.0, inCarries.z) * (1.0 - landing));
+#endif
 		beaten.x *= min(body.Row.Absorption.a, 1.0);
 		if (beaten.x > foam) {
 			foam = beaten.x;
@@ -576,9 +617,13 @@ vec4 WaterFoam(
 		vec3 along = normalize(flow.xyz + vec3(1e-5, 0.0, 0.0));
 		vec2 level = normalize(vec2(-along.z, along.x) + vec2(1e-6, 0.0));
 		vec2 streak = vec2(dot(world, along) * 0.35, dot(world.xz, level) * 3.0);
+#ifdef WATER_ROUND_RIVER
+		float grain = StreaksDown(vec3(channel.xy, 0.0), inCarries.z);
+#else
 		float grain = int(body.Row.Extent.w) == WATER_RIVER
 						  ? CarriedDown(vec3(channel.xy, 0.0), length(flow.xyz))
 						  : Carried(streak, vec2(length(flow.xyz) * 0.35, 0.0), 1.5);
+#endif
 		foam = max(foam, FoamOver(clamp(breaks, 0.0, 1.0), grain));
 		// Nor is it clear on a ledge between two falls, which would cut them apart. It boils there.
 		if (sheet.Stirred > 0.0) {

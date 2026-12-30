@@ -40,6 +40,10 @@ namespace engine::water {
 	struct ChannelPoint {
 		core::Vector3 Position;
 		scene::WaterPoint Shape;
+		// How much earth the water carries, 0 as clear as its `WaterAppearance` to 1 brown and opaque.
+		float Silt = 0.0f;
+		// How much of it is seen, 0 to 1. Less where it runs out over other water.
+		float Shown = 1.0f;
 	};
 
 	// The points of one channel, from its spring to its mouth, as a run of an array. A
@@ -60,7 +64,8 @@ namespace engine::water {
 		float Speed = 0.0f;
 		// White water, 0 calm to 1 a waterfall, from how steep and fast it is.
 		float Rapids = 0.0f;
-		// Metres along the stretch from its first point, down its falls too.
+		// Metres along the stretch from its first point, down its falls too, or by the `ways` of the
+		// channels.
 		float Way = 0.0f;
 		// Metres below the lip of the fall it is part of. The height of that fall a little
 		// way below it, then 0 again.
@@ -71,6 +76,11 @@ namespace engine::water {
 		// Metres the middle of the surface stands below `Centre`, where water speeds up
 		// toward an edge and thins. Less toward the banks, as the depth is.
 		float Dip = 0.0f;
+		// Of `ChannelPoint`.
+		//@{
+		float Silt = 0.0f;
+		float Shown = 1.0f;
+		//@}
 
 		// The same `side` metres from the middle, at most `HalfWidth`.
 		[[nodiscard]] static float DipAt(float dip, float side, float halfWidth) {
@@ -137,8 +147,13 @@ namespace engine::water {
 		// stretch before it, runs into nothing.
 		//
 		// @param level Metres every surface stands above its points.
+		// @param ways  `ChannelSection::Way` at each point, growing down each stretch, for a river of
+		//              which only a part is here. Empty counts from the first point of each.
 		RiverChannels(
-			std::span<const ChannelPoint> points, std::span<const RiverStretch> stretches, float level
+			std::span<const ChannelPoint> points,
+			std::span<const RiverStretch> stretches,
+			float level,
+			std::span<const float> ways = {}
 		);
 		~RiverChannels();
 		RiverChannels(const RiverChannels &) = delete;
@@ -203,7 +218,7 @@ namespace engine::water {
 	  private:
 		using Sections = std::vector<ChannelSection>;
 
-		void CutStretch(uint32_t stretch);
+		void CutStretch(uint32_t stretch, bool told);
 		void FindFalls(uint32_t stretch, uint32_t firstPiece);
 		core::Vector3 Heading(const RiverStretch &run, uint32_t segment) const;
 		std::unique_ptr<const Sections> Make(const RiverPiece &piece) const;
