@@ -459,7 +459,7 @@ namespace engine::render {
 	GroundResidency Renderer::DrawnGround() const {
 		if (State == nullptr || State->Terrain == nullptr) return {};
 		const TerrainCounts &counts = State->Terrain->Counts();
-		return {counts.Chunks, counts.ChunksWaiting, counts.Bytes, counts.Settled};
+		return {counts.Chunks, counts.ChunksWaiting, counts.Bytes, counts.Settled, counts.FineWithin};
 	}
 
 	std::vector<AssetResidencyStatistics> Renderer::AssetResidencies() const {

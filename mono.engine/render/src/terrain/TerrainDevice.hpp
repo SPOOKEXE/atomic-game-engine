@@ -261,6 +261,8 @@ namespace engine::render {
 		uint32_t Looked = 0;
 		uint64_t ListBytes = 0;
 		uint32_t ChunksWaiting = 0;
+		// `TerrainChunks::FineWithin`, and zero until its colours are there as well.
+		float FineWithin = 0.0f;
 		// Of the blocks that hold the meshes of every ground, and how many those are.
 		uint64_t Bytes = 0;
 		uint32_t Blocks = 0;

@@ -3049,7 +3049,8 @@ namespace engine::scene {
 		 true},
 		{"scene.CameraGround",
 		 "On a camera a host has drawn: how much of the smooth ground its last picture shows, and whether "
-		 "that is all of it. Answers `Camera.GroundReady`. Never saved or sent.",
+		 "that is all of it. Answers `Camera.GroundReady` and `Camera.GroundFineWithin`. Never saved or "
+		 "sent.",
 		 true},
 		{"scene.TerrainPad",
 		 "On a `TerrainPad`: a level place worked into smooth ground, how large it is and which layer covers "

@@ -854,7 +854,11 @@ namespace engine::scene::part_detail {
 		{"GroundReady",
 		 "Whether all smooth ground in the last picture was there, as fine as the camera asks for."},
 		{"GroundChunks", "Chunks of smooth ground in the last picture."},
-		{"GroundChunksWaiting", "Chunks of smooth ground still on their way when the last picture was drawn."},
+		{"GroundFineWithin",
+		 "Metres round the camera within which the smooth ground in its last picture is as fine as it gets. "
+		 "Reaches 200 on a planet well before `GroundReady`."},
+		{"GroundChunksWaiting",
+		 "Chunks of smooth ground still on their way when the last picture was drawn."},
 		{"CameraSubject", "The humanoid or instance the camera follows."},
 		{"CameraType", "How the pose is driven; Scriptable leaves it entirely to scripts."},
 		{"CameraSubjectAutomatic", "Whether the local player's character supplies CameraSubject."},
@@ -1422,6 +1426,7 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Computed(cameraClass, CameraSubjectAutomaticProperty());
 		ecs::Classes::Computed(cameraClass, ViewportSizeProperty());
 		ecs::Classes::Computed(cameraClass, GroundReadyProperty());
+		ecs::Classes::Computed(cameraClass, GroundFineWithinProperty());
 		ecs::Classes::Computed(cameraClass, GroundChunksProperty());
 		ecs::Classes::Computed(cameraClass, GroundChunksWaitingProperty());
 		ecs::Classes::Property<&Camera::NearPlane>(cameraClass, "NearPlaneZ");

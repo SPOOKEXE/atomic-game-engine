@@ -38,6 +38,9 @@ namespace engine::scene {
 		// The level no node is split below, for an eye that passes finer chunks faster than they
 		// are made.
 		uint8_t Finest = 0;
+		// When over zero, `Detail` holds for so many metres round the eye, and from there on it sinks
+		// towards one width. For round ground that has to be there soon, with all of it later.
+		double Near = 0.0;
 	};
 
 	// The chunks, in key order.

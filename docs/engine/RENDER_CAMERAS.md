@@ -160,11 +160,13 @@ on a planet. Every camera says how its last picture stands, the one of the scree
 | Property | What it says |
 |---|---|
 | `GroundReady` | Whether all of the ground was there, as fine as the camera asks for. False before the first picture. |
+| `GroundFineWithin` | Metres round the camera within which the ground was as fine as it gets. Zero while it is coarse, 200 or more on a planet before the rest is ready, and a very large number with all of it. |
 | `GroundChunks` | How many chunks the picture showed. |
 | `GroundChunksWaiting` | How many were still on their way. |
 
 What one camera brings is there for all cameras of the world. So put a small one where a player will
-stand, and move the player when its ground is ready:
+stand, and move the player when the ground near by is ready. The eye that comes shows what the small camera
+showed from its first frame on, and what is far off gets finer after that:
 
 ```lua
 --!strict
@@ -179,7 +181,7 @@ scout.ImageWidth, scout.ImageHeight = 320, 180
 scout.CFrame = frame
 scout.Parent = workspace
 local waited = 0
-while not scout.GroundReady and waited < 5 do
+while scout.GroundFineWithin < 200 and waited < 5 do
 	waited += task.wait()
 end
 camera:CutTo(frame)

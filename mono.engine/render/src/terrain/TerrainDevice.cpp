@@ -1194,7 +1194,12 @@ namespace engine::render {
 		const std::array<double, 3> eye{anchor[0] * voxel, anchor[1] * voxel, anchor[2] * voxel};
 		// A planet is seen as far as it goes.
 		constexpr double ALL = 1.0e9;
-		held.Chunks.Update({ground.Ground, eye, round != nullptr ? ALL : ground.Horizon, ground.Detail});
+		const TerrainChunks::Request request{
+			ground.Ground, eye, round != nullptr ? ALL : ground.Horizon, ground.Detail
+		};
+		for (const auto &[key, other] : Grounds)
+			if (held.Chunks.TakeOver(other->Chunks, request)) break;
+		held.Chunks.Update(request);
 		SendChunks(state, command, held);
 		if (!ready) {
 			// Its meshes come meanwhile.
@@ -1230,6 +1235,7 @@ namespace engine::render {
 		const std::span<const TerrainChunks::Chunk *const> chunks = held.Chunks.Shown();
 		Last.ChunksWaiting = uint32_t(held.Chunks.Coming());
 		Last.Settled = held.Chunks.Settled() && climates && !RiversArriving;
+		Last.FineWithin = climates && !RiversArriving ? float(held.Chunks.FineWithin()) : 0.0f;
 		Last.Chunks = uint32_t(chunks.size());
 		const TerrainBlocks::Room open = Rooms.Size();
 		Last.Bytes = uint64_t(open.Vertices) * sizeof(scene::TerrainVertex) +

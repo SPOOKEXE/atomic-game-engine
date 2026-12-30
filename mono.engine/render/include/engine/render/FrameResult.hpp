@@ -318,6 +318,8 @@ namespace engine::render {
 		uint64_t Bytes = 0;
 		// Whether what is shown is what was asked for last.
 		bool Settled = false;
+		// Metres round the eye within which it is as fine as it gets, though not all may be there yet.
+		float FineWithin = 0.0f;
 	};
 
 	// What one mesh or texture holds on the device, over every world that has it,

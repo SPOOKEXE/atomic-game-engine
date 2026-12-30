@@ -392,6 +392,51 @@ namespace {
 	}
 }
 
+// What somebody who comes to a place is shown first of all: the ground there as fine as it will ever be, and
+// the rest as coarse as one can bear, without a step of two levels anywhere.
+TEST_CASE("round ground can be as fine near by as it gets while all else is coarse", "[scene][terrain]") {
+	for (const Kind &kind :
+		 {Kind{"a planet", 1'000'000.0f, 6'000.0f, 0, 5}, Kind{"a wild moon", 60'000.0f, 12'000.0f, 0, 7}}) {
+		TerrainPlanet planet;
+		planet.Radius = kind.Radius;
+		planet.Relief = kind.Relief;
+		const std::shared_ptr<const RoundGround> round = BodyOf(planet);
+		REQUIRE(round != nullptr);
+		const RoundGround::Body &body = round->Bodies().front();
+		for (const double over : {2.0, 120.0}) {
+			const PlanetPlace way = WaysOut(0)[kind.Every];
+			const PlanetPlace eye = Along(body.Middle, way, body.Radius + body.Land->HeightAt(way) + over);
+			INFO(over << " m over " << kind.Name);
+			TerrainReach reach{.Distance = 1.0e9, .Round = round.get()};
+			std::vector<TerrainChunkKey> all, soon, coarse;
+			SelectTerrainChunks(eye, reach, all);
+			reach.Near = 200.0;
+			SelectTerrainChunks(eye, reach, soon);
+			reach.Near = 0.0, reach.Detail = 1.0f;
+			SelectTerrainChunks(eye, reach, coarse);
+			INFO(all.size() << " chunks, " << soon.size() << " soon, " << coarse.size() << " coarse");
+			CHECK(soon.size() * 2 < all.size());
+			CHECK(coarse.size() < soon.size());
+			for (const TerrainChunkKey &key : all)
+				if (AwayFrom(key, eye) <= 200.0) CHECK(std::ranges::binary_search(soon, key));
+			// Every chunk beside one is as wide, twice as wide or half as wide.
+			size_t steps = 0;
+			for (const TerrainChunkKey &one : soon)
+				for (const TerrainChunkKey &two : soon) {
+					if (two.Level < one.Level + 2) continue;
+					bool touch = true;
+					const int shift = two.Level - one.Level;
+					for (const auto &[small, large] :
+						 {std::pair{one.X, two.X}, std::pair{one.Y, two.Y}, std::pair{one.Z, two.Z}})
+						touch = touch && small + 1 >= int64_t(large) << shift &&
+								small <= int64_t(large + 1) << shift;
+					steps += touch ? 1 : 0;
+				}
+			CHECK(steps == 0);
+		}
+	}
+}
+
 TEST_CASE("round ground closes on a few sides of a ball, over levels and cliffs", "[scene][terrain]") {
 	const Hands hands;
 	HoldClosed({"a planet", 1'000'000.0f, 6'000.0f, 0, 5});

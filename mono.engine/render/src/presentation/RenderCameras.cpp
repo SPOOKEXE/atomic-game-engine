@@ -69,6 +69,7 @@ namespace engine::render {
 			shown.Chunks = int32_t(drawn.Chunks);
 			shown.Waiting = int32_t(drawn.ChunksWaiting);
 			shown.Whole = drawn.Settled;
+			shown.FineWithin = drawn.FineWithin;
 			return shown;
 		}
 	}

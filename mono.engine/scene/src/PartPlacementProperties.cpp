@@ -786,7 +786,9 @@ namespace engine::scene::part_detail {
 			PropertyDescriptor property;
 			property.Name = core::Name(name);
 			property.Writable = false;
-			property.Type = std::is_same_v<Value, bool> ? PropertyType::Bool : PropertyType::Int32;
+			property.Type = std::is_same_v<Value, bool>	   ? PropertyType::Bool
+							: std::is_same_v<Value, float> ? PropertyType::Float
+														   : PropertyType::Int32;
 			property.Size = sizeof(Value);
 			property.Kind = PropertyKind::Computed;
 			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<CameraGround>()});
@@ -802,6 +804,10 @@ namespace engine::scene::part_detail {
 
 	PropertyDescriptor GroundReadyProperty() {
 		return CameraGroundProperty<&CameraGround::Whole>("GroundReady");
+	}
+
+	PropertyDescriptor GroundFineWithinProperty() {
+		return CameraGroundProperty<&CameraGround::FineWithin>("GroundFineWithin");
 	}
 
 	PropertyDescriptor GroundChunksProperty() {

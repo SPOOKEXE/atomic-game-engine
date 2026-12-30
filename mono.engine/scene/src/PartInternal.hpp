@@ -267,6 +267,7 @@ namespace engine::scene::part_detail {
 	PropertyDescriptor FieldOfViewProperty();
 	PropertyDescriptor ViewportSizeProperty();
 	PropertyDescriptor GroundReadyProperty();
+	PropertyDescriptor GroundFineWithinProperty();
 	PropertyDescriptor GroundChunksProperty();
 	PropertyDescriptor GroundChunksWaitingProperty();
 	PropertyDescriptor GpuParticleLayersProperty();

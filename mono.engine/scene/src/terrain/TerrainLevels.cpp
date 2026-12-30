@@ -87,7 +87,7 @@ namespace engine::scene {
 				double Widest = std::numbers::pi;
 			};
 			std::array<double, 3> Eye;
-			double VoxelSize, Detail, Furthest;
+			double VoxelSize, Detail, Furthest, Near;
 			uint8_t Finest;
 			const RoundGround &Ground;
 			// Metres between the lowest and the highest ground of any body.
@@ -97,7 +97,7 @@ namespace engine::scene {
 
 			RoundWalk(const std::array<double, 3> &eye, const TerrainReach &reach)
 				: Eye(eye), VoxelSize(reach.VoxelSize), Detail(std::max(reach.Detail, 1.0f)),
-				  Furthest(reach.Distance), Finest(reach.Finest), Ground(*reach.Round),
+				  Furthest(reach.Distance), Near(reach.Near), Finest(reach.Finest), Ground(*reach.Round),
 				  Edited(&reach.Edited) {
 				for (const RoundGround::Body &from : reach.Round->Bodies()) {
 					Body body{from.Middle, from.Inner, from.Outer};
@@ -141,7 +141,10 @@ namespace engine::scene {
 			// Grows by no more than a metre for each metre one goes,
 			// which is what keeps neighbours within a level of each other.
 			double AwayOf(const std::array<double, 3> &low, double side) const {
-				const double off = Apart(low, side, Eye, 0.0);
+				double off = Apart(low, side, Eye, 0.0);
+				// In widths of a chunk that is no more than one for each a place is off, as for a detail
+				// of one, so neighbours stay within a level of each other here as well.
+				if (Near > 0.0 && off > Near) off = Detail * off - (Detail - 1.0) * Near;
 				double away = std::max(off, Detail * SideOf(Finest));
 				for (const Body &body : Bodies) {
 					const double beside = Apart(low, side, body.Middle, body.Outer);

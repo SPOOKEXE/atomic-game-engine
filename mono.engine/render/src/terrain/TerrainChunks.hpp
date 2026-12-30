@@ -219,6 +219,13 @@ namespace engine::render {
 		// Moves the work along. Call once a frame.
 		void Update(const Request &request);
 
+		// Shows what another view of the same pool shows, when that is made for this place and what is
+		// shown here is not: an eye that is put where a small camera looked before sees ground at once.
+		// Costs little when there is no need. Call before `Update` of the same frame.
+		//
+		// @return Whether it did.
+		bool TakeOver(const TerrainChunks &other, const Request &request);
+
 		// Gives up every hold on the pool, and shows nothing from then on. What is left has to
 		// wait for a task and may be destroyed on any thread.
 		void Retire();
@@ -274,6 +281,12 @@ namespace engine::render {
 		size_t Coming() const {
 			return Back ? Back->Fresh.size() - Back->Checked : Front ? 0 : 1;
 		}
+		// Metres round the eye within which the set shown is as fine as it was asked for: zero for a
+		// coarse one, and `ALL_FINE` for one that is fine all over.
+		static constexpr double ALL_FINE = 1.0e9;
+		double FineWithin() const {
+			return Fine;
+		}
 		// Whether the set shown is the one last asked for.
 		bool Settled() const {
 			return Current;
@@ -293,6 +306,7 @@ namespace engine::render {
 			double Horizon = 0.0;
 			float Detail = 1.0f;
 			uint8_t Finest = 0;
+			double Near = 0.0;
 			std::array<double, 2> Heights{};
 			// `TerrainEditSums::Places` of round ground, where edits say which chunks there are.
 			uint64_t Edits = 0;
@@ -307,8 +321,9 @@ namespace engine::render {
 			std::array<double, 3> Eye{};
 			double Horizon = 0.0;
 			float Detail = 1.0f;
-			// `TerrainReach::Finest`.
+			// `TerrainReach::Finest` and `Near`.
 			uint8_t Finest = 0;
+			double Near = 0.0;
 			std::shared_ptr<const Layout> Places;
 			// In the order of the layout. No longer written to once the set is shown, as the task
 			// that picks the next one reads it.
@@ -335,6 +350,10 @@ namespace engine::render {
 		static void Compare(Set &set, bool samePlaces);
 		static bool SameGround(const Set &set, const Request &request);
 		static bool Moved(const Set &set, const Request &request);
+		// Whether a set lacks some of the detail that is asked for, near by or far off.
+		static bool Rough(const Set &set, const Request &request) {
+			return set.Detail != request.Detail || set.Near > 0.0;
+		}
 		bool Wants(const Set &set, const Request &request) const;
 		void Plan(const Request &request, const std::array<double, 3> &eye);
 		void MeshMissing(Set &set, uint64_t starting);
@@ -378,6 +397,7 @@ namespace engine::render {
 		// `Shares` are 1.
 		bool Sliding = false;
 		float Asks = 1.0f;
+		double Fine = 0.0;
 		std::array<float, scene::TERRAIN_LEVELS> Shares = [] {
 			std::array<float, scene::TERRAIN_LEVELS> all;
 			all.fill(1.0f);

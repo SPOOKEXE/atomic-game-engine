@@ -577,22 +577,64 @@ TEST_CASE("coming down on a planet shows ground at every frame", "[render][terra
 			places.Frame(chunks, fine(), 0);
 		if (waits) REQUIRE(store.SetParent(body, terrain));
 		eye = over(20.0, 0.0);
-		std::vector<float> shown;
+		std::vector<std::pair<float, double>> shown;
 		uint64_t last = chunks.ShownSerial();
 		const auto late = std::chrono::steady_clock::now() + std::chrono::minutes(5);
-		while (chunks.ShownDetail() != 3.0f || shown.empty()) {
+		while (chunks.FineWithin() != TerrainChunks::ALL_FINE || shown.empty()) {
 			places.Frame(chunks, fine(), 1000);
 			REQUIRE(std::chrono::steady_clock::now() < late);
 			if (chunks.ShownSerial() != last) {
-				shown.push_back(chunks.ShownDetail());
+				// How far it is fine is told from the next frame on.
+				places.Frame(chunks, fine(), 0);
+				shown.push_back({chunks.ShownDetail(), chunks.FineWithin()});
 				CHECK(covered(over(0.0, 0.0)));
 				CHECK(chunks.Coming() == 0);
 			} else if (shown.empty() && chunks.Coming() > 0)
 				CHECK(chunks.Coming() < 1000);
 			last = chunks.ShownSerial();
 		}
-		CHECK(shown == std::vector<float>{1.0f, 1.5f, 3.0f});
+		// Coarse, then all that is near, then all.
+		const std::vector<std::pair<float, double>> wanted{
+			{1.0f, 0.0}, {3.0f, 200.0}, {3.0f, TerrainChunks::ALL_FINE}
+		};
+		CHECK((shown == wanted));
 	}
+
+	// An eye that is put where a small camera has looked for a while shows what that one shows, in the
+	// very frame it comes, and goes on from there by itself.
+	TerrainChunkPool pool;
+	{
+		TerrainChunks seen(pool), scout(pool), fresh;
+		Places both, own;
+		eye = over(60'000.0, 0.0);
+		both.Settle(seen, fine());
+		eye = over(20.0, 0.0);
+		const auto late = std::chrono::steady_clock::now() + std::chrono::minutes(5);
+		while (scout.FineWithin() < 200.0) {
+			both.Frame(scout, fine(), 1000);
+			REQUIRE(std::chrono::steady_clock::now() < late);
+		}
+		eye = over(60'000.0, 0.0);
+		CHECK_FALSE(seen.TakeOver(scout, fine()));
+		eye = over(20.0, 0.0);
+		CHECK(seen.TakeOver(scout, fine()));
+		seen.Update(fine());
+		CHECK(std::ranges::equal(seen.Shown(), scout.Shown()));
+		CHECK(seen.FineWithin() == scout.FineWithin());
+		CHECK_FALSE(seen.TakeOver(scout, fine()));
+		scout.Retire();
+		both.Settle(seen, fine());
+		CHECK(seen.FineWithin() == TerrainChunks::ALL_FINE);
+		own.Settle(fresh, fine());
+		CHECK(SameShown(seen, both, fresh, own));
+		seen.Retire();
+		while (!pool.Empty() && std::chrono::steady_clock::now() < late) {
+			pool.Tend();
+			pool.Place(pool.Waiting().size());
+			(void)pool.TakeDropped();
+		}
+	}
+	CHECK(pool.Empty());
 }
 
 // A chunk that has slid all the way is the shape its parents make, whichever of its two

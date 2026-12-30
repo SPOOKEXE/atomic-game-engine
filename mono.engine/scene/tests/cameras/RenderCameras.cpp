@@ -131,6 +131,7 @@ TEST_CASE("a camera tells how much smooth ground its last picture has", "[scene]
 	const auto read = [&] {
 		engine::scene::CameraGround ground;
 		REQUIRE(store.GetProperty(camera, Name("GroundReady"), &ground.Whole, sizeof(bool)));
+		REQUIRE(store.GetProperty(camera, Name("GroundFineWithin"), &ground.FineWithin, sizeof(float)));
 		REQUIRE(store.GetProperty(camera, Name("GroundChunks"), &ground.Chunks, sizeof(int32_t)));
 		REQUIRE(store.GetProperty(camera, Name("GroundChunksWaiting"), &ground.Waiting, sizeof(int32_t)));
 		return ground;
@@ -139,7 +140,7 @@ TEST_CASE("a camera tells how much smooth ground its last picture has", "[scene]
 	CHECK(read() == engine::scene::CameraGround{});
 
 	engine::scene::CameraGround shown;
-	shown.Chunks = 312, shown.Waiting = 40;
+	shown.Chunks = 312, shown.Waiting = 40, shown.FineWithin = 200.0f;
 	engine::scene::NoteCameraGround(store, camera, shown);
 	CHECK(read() == shown);
 	shown.Waiting = 0, shown.Whole = true;

@@ -19,6 +19,16 @@ namespace engine::render {
 		// The first set of a world is coarse, so there is ground to stand on while
 		// the fine one is made.
 		constexpr float FIRST_DETAIL = 1.0f;
+		// Metres round an eye that has just come to a planet that are as fine as they ever get in the
+		// second set, whose rest is as coarse as the first. Over 160 m up it is five quarters of the way
+		// down, and nothing is near an eye that is kilometres up.
+		constexpr double FIRST_NEAR = 200.0, NOTHING_NEAR = 4096.0;
+
+		// Metres of one frame from which on an eye was put somewhere and has not flown there.
+		constexpr double LEAP = 256.0;
+		double Between(const std::array<double, 3> &one, const std::array<double, 3> &two) {
+			return std::hypot(one[0] - two[0], one[1] - two[1], one[2] - two[2]);
+		}
 		// Cells past a chunk that its vertices read, and so where a brick counts.
 		constexpr int32_t EDIT_REACH = 2 * scene::TerrainColumn::MARGIN;
 
@@ -236,13 +246,14 @@ namespace engine::render {
 		const scene::TerrainSnapshot &ground = *set.Ground;
 		const bool round = ground.Round != nullptr;
 		auto out = std::make_shared<Layout>(
-			Layout{ground.Recipe, set.Eye, set.Horizon, set.Detail, set.Finest, heights, 0, {}}
+			Layout{ground.Recipe, set.Eye, set.Horizon, set.Detail, set.Finest, set.Near, heights, 0, {}}
 		);
 		std::vector<scene::TerrainChunkKey> keys;
 		if (round) {
 			out->Edits = edits.Places;
 			scene::TerrainReach reach = RoundReach(ground, set.Horizon, set.Detail);
 			reach.Finest = set.Finest;
+			reach.Near = set.Near;
 			if (!edits.Sums.empty())
 				reach.Edited = [&](const scene::TerrainChunkKey &key) { return edits.Sums.contains(key); };
 			scene::SelectTerrainChunks(set.Eye, reach, keys);
@@ -295,10 +306,10 @@ namespace engine::render {
 		std::unique_lock lock(edits.Guard);
 		edits.Follow(set.Ground->Volume, round ? scene::TERRAIN_LEVELS : scene::TERRAIN_FLAT_LEVELS);
 		const Layout *const last = set.Places.get();
-		const bool samePlaces = last != nullptr && last->Recipe == set.Ground->Recipe &&
-								last->Eye == set.Eye && last->Horizon == set.Horizon &&
-								last->Detail == set.Detail && last->Finest == set.Finest &&
-								last->Heights == heights && (!round || last->Edits == edits.Places);
+		const bool samePlaces =
+			last != nullptr && last->Recipe == set.Ground->Recipe && last->Eye == set.Eye &&
+			last->Horizon == set.Horizon && last->Detail == set.Detail && last->Finest == set.Finest &&
+			last->Near == set.Near && last->Heights == heights && (!round || last->Edits == edits.Places);
 		if (!samePlaces) set.Places = LayOut(set, heights, edits);
 		set.Wishes = std::make_shared<std::vector<Wish>>(set.Places->Wishes);
 		if (!edits.Sums.empty())
@@ -359,7 +370,7 @@ namespace engine::render {
 	}
 
 	bool TerrainChunks::Wants(const Set &set, const Request &request) const {
-		return !SameGround(set, request) || set.Horizon != request.Horizon || set.Detail != request.Detail ||
+		return !SameGround(set, request) || set.Horizon != request.Horizon || Rough(set, request) ||
 			   Moved(set, request) || (Stands && set.Eye != request.Eye) || set.Finest > FinestFor(request);
 	}
 
@@ -384,10 +395,14 @@ namespace engine::render {
 		if (!Front || (request.Ground.Round != nullptr && !Arrived && Elsewhere(request, eye)))
 			set.Detail = std::min(FIRST_DETAIL, request.Detail);
 		else {
-			// All of it can take a busy machine ten seconds, so an eye that has just come sees a
-			// quarter of that first.
-			if (request.Ground.Round != nullptr && !Arrived && Front->Detail < request.Detail * 0.5f)
-				set.Detail = request.Detail * 0.5f;
+			// All of it can take a busy machine ten seconds, so an eye that has just come sees under
+			// half of that first: what is near it, or a quarter of the detail when nothing is.
+			if (request.Ground.Round != nullptr && !Arrived && Front->Detail < request.Detail * 0.5f) {
+				if (const double down = request.Ground.Round->DistanceAt(eye); down < NOTHING_NEAR)
+					set.Near = std::max(FIRST_NEAR, down * 1.25);
+				else
+					set.Detail = request.Detail * 0.5f;
+			}
 			set.Finest = FinestFor(request);
 			// A vertex slides over one level, so only one more or less can take over unseen.
 			if (Arrived)
@@ -579,6 +594,14 @@ namespace engine::render {
 		DropSome(Orphans);
 	}
 
+	namespace {
+		// Of every set of any view.
+		uint64_t NextSerial() {
+			static std::atomic<uint64_t> sets = 0;
+			return ++sets;
+		}
+	}
+
 	void TerrainChunks::ShowIfWhole() {
 		if (!Back) return;
 		std::vector<Wish> &wishes = *Back->Wishes;
@@ -605,8 +628,7 @@ namespace engine::render {
 		Front->Before.reset();
 		LetGoOf(Front->Fresh);
 		LetGoOf(Front->Gone);
-		static std::atomic<uint64_t> sets = 0;
-		FrontSerial = ++sets;
+		FrontSerial = NextSerial();
 	}
 
 	// Gives up a set that is not to be shown any more. Its chunks go over the next frames, but
@@ -627,6 +649,28 @@ namespace engine::render {
 		const bool asking = Picking || (Back && Back->Started < Back->Fresh.size());
 		if (asking && Leaving.size() < MOST_LEAVING) return;
 		Pool->DropSome(Leaving);
+	}
+
+	bool TerrainChunks::TakeOver(const TerrainChunks &other, const Request &request) {
+		if (&other == this || other.Pool != Pool || !other.Front || request.Ground.Round == nullptr)
+			return false;
+		if (Front && Between(LastEye, request.Eye) < LEAP) return false;
+		const Set &theirs = *other.Front;
+		if (!SameGround(theirs, request) || theirs.Horizon != request.Horizon || theirs.Finest != 0 ||
+			Moved(theirs, request) || (Front && !Elsewhere(request, request.Eye)))
+			return false;
+		// A chunk is held by each set that wants it, shown or not.
+		for (const Wish &wish : *theirs.Wishes)
+			++wish.Held->Sets;
+		Set taken = theirs;
+		Leave(Front);
+		Leave(Back);
+		Picking.reset();
+		Asked.reset();
+		Front = std::move(taken);
+		FrontSerial = NextSerial();
+		Current = Arrived = false;
+		return true;
 	}
 
 	void TerrainChunks::Retire() {
@@ -656,7 +700,7 @@ namespace engine::render {
 
 		// An eye that has not moved lacks nothing, but for the first set, which is coarse.
 		Late.Levels =
-			Front && (Front->Detail != request.Detail || Front->Finest != 0 || Moved(*Front, request))
+			Front && (Rough(*Front, request) || Front->Finest != 0 || Moved(*Front, request))
 				? scene::TerrainLevelsBehind(
 					  Front->Keys, request.Eye, RoundReach(request.Ground, request.Horizon, request.Detail)
 				  )
@@ -754,6 +798,8 @@ namespace engine::render {
 		const double passed = std::min(since, 0.1);
 		const std::array<double, 3> before = std::exchange(LastEye, request.Eye);
 		Asks = request.Detail;
+		const bool fine = Front && Front->Detail == Asks && Front->Finest == 0 && !Moved(*Front, request);
+		Fine = !fine ? 0.0 : Front->Near > 0.0 ? Front->Near : ALL_FINE;
 		if (before != request.Eye) MovedAt = now;
 		constexpr uint64_t STILL = 300'000'000;
 		Stands = request.Ground.Round != nullptr && now - MovedAt > STILL;
@@ -765,17 +811,17 @@ namespace engine::render {
 		}
 		// An eye that went further in one frame than the ground is away has not flown there. Nobody
 		// sees one picture turn into the other.
-		constexpr double LEAP = 256.0;
 		const bool leapt =
-			std::hypot(request.Eye[0] - before[0], request.Eye[1] - before[1], request.Eye[2] - before[2]) >
-			std::max(LEAP, request.Ground.Round->ClearanceAt(request.Eye));
+			Between(request.Eye, before) > std::max(LEAP, request.Ground.Round->ClearanceAt(request.Eye));
 		const bool elsewhere = leapt || !Arrived ? Elsewhere(request, request.Eye) : Strange(request);
-		if (elsewhere) Arrived = false;
+		if (elsewhere) Arrived = false, Fine = 0.0;
+		// How far it was put says nothing of where it goes from here.
+		if (leapt) Going = {};
 		// Seconds in which the detail shown doubles, in which it goes from none to all if that is
 		// sooner, in which it halves, and over which the way of the eye is evened out.
 		constexpr double UP = 0.5, LINE = 2.0, DOWN = 0.2, EVEN = 0.15;
 		const double share = 1.0 - std::exp(-passed / EVEN);
-		for (size_t axis = 0; axis < 3 && since > 0.0; ++axis)
+		for (size_t axis = 0; axis < 3 && since > 0.0 && !leapt; ++axis)
 			Going[axis] += ((request.Eye[axis] - before[axis]) / since - Going[axis]) * share;
 
 		std::array<float, scene::TERRAIN_LEVELS> shown =
@@ -793,7 +839,7 @@ namespace engine::render {
 							 )
 						   : wanted;
 		}
-		Arrived = Arrived || (!elsewhere && Front->Detail == request.Detail);
+		Arrived = Arrived || (!elsewhere && !Rough(*Front, request));
 		return leapt && elsewhere;
 	}
 
