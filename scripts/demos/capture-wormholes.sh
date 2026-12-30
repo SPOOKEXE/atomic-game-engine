@@ -10,7 +10,7 @@
 #   SEED=1 scripts/demos/capture-wormholes.sh             # write the captures as the goldens
 #
 # Each shot stages a copy of its scene beside a camera script that holds one
-# view (`<scene>.client.luau`, which the client mounts
+# view and hides the chat bar (`<scene>.client.luau`, which the client mounts
 # instead of the demo's own), runs the client headless at a capped frame rate
 # and writes `<shot>.bmp` near the end of the run. Each capture is compared
 # with the golden PNG of the same name in GOLDENS (default
@@ -203,6 +203,20 @@ LUAU
 	else
 		cp "$demos/$scene/$scene.client.luau" "$stage/"
 	fi
+	# The chat bar and a player's body are no part of a view.
+	echo 'game:GetService("Players").CharacterAutoLoads = false' >> "$stage/$scene.luau"
+	cat >> "$stage/$scene.client.luau" <<'LUAU'
+
+local player = game:GetService("Players").LocalPlayer
+while player do
+	local gui = player:FindFirstChild("PlayerGui")
+	local chat = gui and gui:FindFirstChild("Chat")
+	if chat then
+		(chat :: any).Enabled = false
+	end
+	task.wait()
+end
+LUAU
 	echo "capturing $name"
 	if ! timeout "$capture_timeout" nice -n 19 "$build/client/client" \
 		--headless --max-fps "$fps" --width "$width" --height "$height" \
