@@ -95,7 +95,7 @@ RENDERING:
 - [x] docs/system-plans/fireworks-particle-upgrade.md
 - [_] screenspace scattering and baking static scenes
 - [_] WaterVolume which is a cube of water, also terrain can paint same water
-- [_] upscaling a player can choose: FSR 1, FSR 2, DLSS and an AI upscaler of our own, with the size drawn and the size built up to, in the client's, the server's and Studio's settings ([plan](docs/system-plans/upscaling.md))
+- [x] upscaling a player can choose: FSR 1, FSR 2, DLSS and an AI upscaler of our own, with the size drawn and the size built up to, in the client's, the server's and Studio's settings ([plan](docs/system-plans/upscaling.md))
 - [x] Imposter Syndrome - more realistic 2-face LODs with realistic simplified rendering using pre-baked atlases (interpolate betwee bakes at approximations) (https://www.youtube.com/watch?v=qBPuZ-1StZc, also in game engine folder on drive). Built as octahedral impostors ([guide](docs/engine/IMPOSTORS.md)).
 - [x] More than 16 impostor atlases in the same memory: a mixed forest wants up to 42, and the trees without one stay coarse meshes. Packed into BC7, 64 fit ([guide](docs/engine/IMPOSTORS.md)).
 - [x] Impostors of thin trees keep their cover: some lost half of it.
