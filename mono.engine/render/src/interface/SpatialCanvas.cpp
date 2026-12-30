@@ -698,26 +698,28 @@ namespace engine::render {
 		SpatialPickRay &ray
 	) {
 		if (!pointer.Inside || !(screen.Width > 0.0f) || !(screen.Height > 0.0f)) return false;
-		const glm::mat4 inverse = glm::inverse(frame.ViewProjection);
-		const auto derive = [&](double logicalX,
-								double logicalY,
-								Vector3 &origin,
-								Vector3 &direction,
-								float &length) {
-			const float x = static_cast<float>(logicalX / screen.Width * 2.0 - 1.0);
-			const float y = static_cast<float>(1.0 - logicalY / screen.Height * 2.0);
-			const glm::vec4 nearWorld = inverse * glm::vec4{x, y, 0.0f, 1.0f};
-			const glm::vec4 farWorld = inverse * glm::vec4{x, y, 1.0f, 1.0f};
-			if (!std::isfinite(nearWorld.w) || !std::isfinite(farWorld.w) ||
-				std::abs(nearWorld.w) <= 1.0e-6f || std::abs(farWorld.w) <= 1.0e-6f)
-				return false;
-			origin = {nearWorld.x / nearWorld.w, nearWorld.y / nearWorld.w, nearWorld.z / nearWorld.w};
-			const Vector3 farPoint{farWorld.x / farWorld.w, farWorld.y / farWorld.w, farWorld.z / farWorld.w};
-			length = (farPoint - origin).Magnitude();
-			if (!std::isfinite(length) || !(length > 0.0f)) return false;
-			direction = (farPoint - origin).Unit();
-			return true;
-		};
+		// In doubles: a lens far from the origin has its way ahead in the last digits.
+		const glm::dmat4 inverse = glm::inverse(glm::dmat4(frame.ViewProjection));
+		const auto derive =
+			[&](double logicalX, double logicalY, Vector3 &origin, Vector3 &direction, float &length) {
+				const double x = logicalX / screen.Width * 2.0 - 1.0;
+				const double y = 1.0 - logicalY / screen.Height * 2.0;
+				const glm::dvec4 near = inverse * glm::dvec4{x, y, 0.0, 1.0};
+				const glm::dvec4 far = inverse * glm::dvec4{x, y, 1.0, 1.0};
+				if (!std::isfinite(near.w) || !std::isfinite(far.w) || std::abs(near.w) <= 1.0e-6)
+					return false;
+				const glm::dvec3 from = glm::dvec3(near) / near.w;
+				// A lens far from the origin has no far plane, and one may be too far off to divide by.
+				const bool ends = std::abs(far.w) > 1.0e-6;
+				const glm::dvec3 along =
+					ends ? glm::dvec3(far) / far.w - from : glm::dvec3(far) - from * far.w;
+				const double reach = glm::length(along);
+				if (!std::isfinite(reach) || !(reach > 0.0)) return false;
+				origin = {float(from.x), float(from.y), float(from.z)};
+				direction = {float(along.x / reach), float(along.y / reach), float(along.z / reach)};
+				length = ends ? float(reach) : 1.0e9f;
+				return true;
+			};
 		SpatialPickRay candidate;
 		if (!derive(
 				pointer.Position.X,

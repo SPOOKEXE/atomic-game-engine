@@ -58,7 +58,10 @@ namespace engine::graph {
 		// former with `GLM_FORCE_DEPTH_ZERO_TO_ONE`. The OpenGL form here would
 		// put the near plane behind the camera and clip the whole scene.
 		frustum.Planes[Near] = Normalised(z.x, z.y, z.z, z.w);
-		frustum.Planes[Far] = Normalised(w.x - z.x, w.y - z.y, w.z - z.z, w.w - z.w);
+		// A camera far from the origin has no far plane: the two rows are alike there.
+		frustum.Planes[Far] = z.x == w.x && z.y == w.y && z.z == w.z && w.w > z.w
+								  ? Plane{core::Vector3{0.0f, 0.0f, 0.0f}, 1.0f}
+								  : Normalised(w.x - z.x, w.y - z.y, w.z - z.z, w.w - z.w);
 
 		frustum.Planes[Left] = Normalised(w.x + x.x, w.y + x.y, w.z + x.z, w.w + x.w);
 		frustum.Planes[Right] = Normalised(w.x - x.x, w.y - x.y, w.z - x.z, w.w - x.w);

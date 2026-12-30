@@ -853,6 +853,34 @@ TEST_CASE("a window pointer projects onto an interactive surface canvas", "[rend
 	);
 }
 
+// A lens far from the origin has no far plane, so a ray cannot end on one.
+TEST_CASE("a pointer has a ray at any distance from the origin", "[render][canvas][input]") {
+	World world("canvas-far-ray");
+	engine::scene::Camera lens;
+	engine::gui::Pointer pointer;
+	pointer.Inside = true;
+	const float width = world.Display.Width, height = world.Display.Height;
+	for (const float away : {0.0f, 1.0e4f, 1.0e5f, 2.0e6f}) {
+		CAPTURE(away);
+		const CFrame eye(Vector3{away * 0.6f, away * -0.5f, away * 0.4f});
+		engine::render::SpatialDepthFrameInfo frame;
+		frame.ViewProjection = engine::scene::ResolveCamera(eye, lens, width / height).ViewProjection;
+		frame.CameraFrame = frame.GeometryFrame = eye;
+		frame.Width = uint32_t(width);
+		frame.Height = uint32_t(height);
+		engine::render::SpatialPickRay middle, aside;
+		pointer.Position = {width * 0.5f, height * 0.5f};
+		REQUIRE(engine::render::MakeSpatialPickRay(world.Display, pointer, frame, middle));
+		pointer.Position = {width * 0.75f, height * 0.5f};
+		REQUIRE(engine::render::MakeSpatialPickRay(world.Display, pointer, frame, aside));
+		CHECK(middle.Direction.Dot(Vector3{0.0f, 0.0f, -1.0f}) > 0.99999f);
+		const float slope = std::tan(lens.FieldOfViewRadians * 0.5f) * width / height * 0.5f;
+		CHECK(aside.Direction.X / -aside.Direction.Z == Approx(slope).epsilon(0.001));
+		CHECK((middle.Origin - eye.Position).Magnitude() < 1.0f + away * 1.0e-6f);
+		CHECK(middle.Length > 100.0f);
+	}
+}
+
 TEST_CASE("a spatial scrolling frame accepts its background drag and wheel", "[render][canvas][input]") {
 	World world("render_canvas.scrolling");
 	world.Camera(Vector3::Zero, 1.57079632679f);

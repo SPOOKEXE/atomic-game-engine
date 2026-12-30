@@ -9,10 +9,13 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/vec4.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
+#include <random>
 
 TEST_SUITE_ID("engine.scene.activecamera")
 
@@ -56,6 +59,46 @@ TEST_CASE("the product is projection times view, in that order", "[scene][active
 		for (int row = 0; row < 4; row++) {
 			CHECK(matrices.ViewProjection[column][row] == Approx(expected[column][row]));
 		}
+	}
+}
+
+TEST_CASE(
+	"a camera far from the origin keeps its near plane whichever way it looks", "[scene][activecamera]"
+) {
+	std::mt19937 random(5);
+	const auto part = [&] { return float(double(random()) / double(std::mt19937::max()) * 2.0 - 1.0); };
+	Camera lens;
+	lens.NearPlane = 0.1f, lens.FarPlane = 20'000'000.0f;
+	for (const float away : {0.0f, 1'000.0f, 90'000.0f, 700'000.0f, 3'000'000.0f, 12'000'000.0f}) {
+		INFO("an eye " << away << " m out");
+		double worst = 0.0;
+		float nearest = 1.0e30f, furthest = 0.0f;
+		for (int look = 0; look < 2'000; ++look) {
+			const Vector3 eye = Vector3{part(), part(), part() + 1.5f}.Unit() * away;
+			const CFrame frame = CFrame::LookAt(eye, eye + Vector3{part(), part(), part()}.Unit());
+			const CameraMatrices matrices = ResolveCamera(frame, lens, 16.0f / 9.0f);
+			// Depth as the renderer stores it, and back by the same matrix, in doubles.
+			glm::dmat4 turned(matrices.ViewProjection);
+			for (int column = 0; column < 4; ++column)
+				turned[column][2] = turned[column][3] - turned[column][2];
+			const glm::dmat4 round = glm::translate(turned, glm::dvec3(eye.X, eye.Y, eye.Z));
+			const float plane = -matrices.Projection[3][2];
+			nearest = std::min(nearest, plane), furthest = std::max(furthest, plane);
+			const Vector3 ahead = frame.LookVector();
+			for (const double metres : {5.0, 40'000.0, 6'000'000.0}) {
+				const glm::dvec4 clip =
+					round * glm::dvec4(glm::dvec3(ahead.X, ahead.Y, ahead.Z) * metres, 1.0);
+				// What only the lens's own near plane says of the distance.
+				const double depth = clip.z / clip.w;
+				const double far = 1.0 + double(matrices.Projection[2][2]);
+				worst = std::max(worst, std::abs(double(plane) / (depth - far) / metres - 1.0));
+			}
+		}
+		CHECK(nearest == furthest);
+		CHECK(nearest >= lens.NearPlane);
+		CHECK(furthest <= std::max(0.11f, away * 0x1p-22f));
+		// Near the origin a far plane costs what is far off some of this, as it did before.
+		if (away >= 90'000.0f) CHECK(worst < 0.51);
 	}
 }
 

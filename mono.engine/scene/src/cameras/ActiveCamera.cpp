@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 
 namespace engine::scene {
@@ -66,6 +67,26 @@ namespace engine::scene {
 		// may be farther, or not there at all.
 		glm::mat4 WithFarPlaneKept(glm::mat4 projection) {
 			projection[2][2] *= 1.0f - 0x1p-22f;
+			return projection;
+		}
+
+		// Has a lens that is far from the origin keep its near plane once its matrix is turned and moved
+		// there, by a near plane as far on as whole steps of a float at the eye's place.
+		//
+		// A matrix holds the near plane only as the difference of two of its numbers, and each is as
+		// large as the eye is far out. Three thousand kilometres out they are rounded to a quarter of a
+		// metre, so a plane 0.1 m ahead landed anywhere, by which way the eye looked. All depths of the
+		// picture hang on it: the ground of a planet was taken to be so near or so far that the air
+		// before it came and went as the camera turned. The two rows are alike but for that plane here,
+		// so nothing else is rounded into it, and there is no far plane.
+		//
+		// Within some 65 km of the origin, for the usual near plane, the matrix is left as it is.
+		glm::mat4 WithNearPlaneKept(glm::mat4 projection, const core::Vector3 &eye) {
+			const float away = eye.Magnitude(), near = -projection[3][2];
+			const float step = std::nextafter(away, std::numeric_limits<float>::infinity()) - away;
+			if (!(step > near / 16.0f) || !std::isfinite(step)) return projection;
+			projection[2][2] = -1.0f;
+			projection[3][2] = -std::ceil(near / step) * step;
 			return projection;
 		}
 
@@ -232,6 +253,8 @@ namespace engine::scene {
 		if (!HasVanishingPoint(camera) && !(camera.OrthographicSize > 0.0f)) return matrices;
 		matrices.View = glm::inverse(frame.ToMatrix());
 		matrices.Projection = ProjectionOf(camera, aspectRatio);
+		if (HasVanishingPoint(camera))
+			matrices.Projection = WithNearPlaneKept(matrices.Projection, frame.Position);
 		matrices.ViewProjection = matrices.Projection * matrices.View;
 		// A script or a server may give a lens no image can be made with. Every bound
 		// culled by it would turn out not to be a number.
