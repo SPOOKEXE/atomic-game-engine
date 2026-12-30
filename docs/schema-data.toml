@@ -359,7 +359,7 @@ described = false
 ["components"."effects.ProjectedDecal"]
 name = "effects.ProjectedDecal"
 kind = "Data"
-size = 144
+size = 152
 alignment = 4
 trivial = true
 serialisable = true
@@ -44562,7 +44562,7 @@ name = "ProjectedDecal"
 creatable = true
 inherits = "Attachment"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Attachment", "effects.ProjectedDecal", "effects.DecalFade"]
-property_count = 42
+property_count = 44
 
 ["classes"."ProjectedDecal"."properties"."Parent"]
 name = "Parent"
@@ -44878,6 +44878,30 @@ writes = ["effects.ProjectedDecal"]
 
 ["classes"."ProjectedDecal"."properties"."EdgeFade"]
 name = "EdgeFade"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."TileSize"]
+name = "TileSize"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["effects.ProjectedDecal"]
+writes = ["effects.ProjectedDecal"]
+
+["classes"."ProjectedDecal"."properties"."HeightMix"]
+name = "HeightMix"
 type = "Float"
 value_size = 4
 kind = "Field"
