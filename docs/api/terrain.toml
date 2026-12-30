@@ -40,8 +40,8 @@ FindGround = "Returns where a line of the length of `direction` first meets the 
 FlattenBall = "Levels the ground inside a ball. `strength` is 0 to 1, default 1. Returns `false` when refused. Server only."
 GetDistance = "Returns the distance in metres from a position to the ground. The value is negative inside the ground."
 PaintBall = "Sets the layer of the ground inside a ball. Returns `false` when refused. Server only."
-ReadHeights = "Returns a buffer of float32: the heights of the recipe's ground with its rivers, roads and pads over a grid, a row along X after the other along Z. `corner` is its first place and `spacing` the metres between two. It does not see what brushes changed; `FindGround` does. It works anywhere, with no viewer near. Takes 1 to 4096 columns and rows, and 2,097,152 places at the most."
-ReadWater = "Returns the same grid as `ReadHeights` with the metres from each place to the edge of the nearest river or pond, below zero in one. 6 stands for 6 or more."
+ReadHeights = "Returns a buffer of float32: the heights of the recipe's ground with its rivers, roads and pads over a grid, a row along X after the other along Z. `corner` is its first place and `spacing` the metres between two. It does not see what brushes changed; `FindGround` does. It works anywhere, with no viewer near. Takes 1 to 4096 columns and rows, and 2,097,152 places at the most. On a `TerrainPlanet` it gives zeros."
+ReadWater = "Returns the same grid as `ReadHeights` with the metres from each place to the edge of the nearest river or pond, below zero in one. 6 stands for 6 or more, and for everywhere on a `TerrainPlanet`."
 SmoothBall = "Smooths the ground inside a ball. `strength` is 0 to 1, default 1. Returns `false` when refused. Server only."
 
 [classes.TerrainIsland]

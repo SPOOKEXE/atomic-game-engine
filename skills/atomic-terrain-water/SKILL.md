@@ -27,6 +27,7 @@ parts float on. The server owns water levels, pushing and floods; clients draw t
 | Islands of 0.3 to 12 km | `Generator = "Isles"`, a `TerrainIsland` under the Terrain for each | `Position`, `Seed`, `Radius` (1200), `Height` (260), and `Mountains`, `Ruggedness`, `Coast`, `Cliffs`, `Lowland`, `Terraces` from 0 to 1, `Beach` (m). Needs `Smooth`. Changed ones regrow while the old ground stays. |
 | Roads and paths | `TerrainRoad` under the Terrain, `SetPoints({Vector3})` | `Width`, `Blend`, `Grade` (most it climbs), `Wear` (0 paved, 1 wheel tracks), `Layer`. `GetPath()` gives its middle with heights, `GetBridges()` where it stops for water. Costs no edited bricks. |
 | Ground for a building | `TerrainPad` under the Terrain | `Position`, `FollowsGround`, `Size`, `Turn`, `Rounding`, `Blend`, `Wear`, `Layer`. Plants keep off pads and roads. |
+| A round world | `TerrainPlanet` under the Terrain, with `Smooth` | `Position`, `Radius`, `Relief`, `Seed`, `Map`. See Planets. |
 | Many heights at once | `ReadHeights(corner, spacing, columns, rows)`, `ReadWater(same)` | A float32 buffer, X first then Z rows, at most 2097152 places. The recipe's ground without edits; metres from the nearest river or pond, at most 6. |
 | Rivers and ponds | `RiverCatchment` (km² per stream, 0 off), layer `NearWater` (m, up to 5) | `Island` and `Isles` only; 0.08 suits an island of 2 km. Beds are dry until a `Terrain` water body fills them. |
 
@@ -95,10 +96,21 @@ clients. Scripts cannot create them.
 
 ## Planets
 
-There is no planet class. The `Planet` demo builds quadsphere chunks as `EditableMesh`
-in Luau: six cube faces pushed onto a sphere, one quadtree per body, noise layers, edge
-stitching, a painted material per body and a visual-only ocean shell. Its chunks have
-`CanCollide = false`. See `atomic-parts-meshes-materials` for meshes.
+A `TerrainPlanet` under a `Smooth` Terrain is round ground: drawn from space down to one's
+feet, solid round each viewer, and dug and built on with the same brushes on every side.
+
+- `Position` is its middle, `Radius` its zero height (250 m to 10,000 km), `Relief` the highest
+  land without a `Map`. At most 8 of them count, and a world with one has no flat ground: no
+  `Generator`, islands, roads, pads or rivers.
+- `Vector3.yAxis` is not up there. Ask `workspace:GetUpAt(p)`. `planet:PointAt(latitude,
+  longitude, altitude)` gives a place, and `FindGround` from it down along the up finds the land.
+- `ReadHeights` gives zeros on a planet. A layer's heights and slopes count from the planet.
+- The origin follows the players. Keep places as `WorldStreamingService:ToAbsolute` tables, or
+  add the shift of `OriginMoved`.
+- A camera in space needs a `FarPlaneZ` past the planet.
+
+[GRAVITY.md](../../docs/engine/GRAVITY.md) tells how things fall and walk there. The `Planet` demo is
+older and builds its own balls from `EditableMesh` chunks.
 
 ## Rules that catch mistakes
 
@@ -117,7 +129,7 @@ stitching, a painted material per body and a visual-only ocean shell. Its chunks
 - [TerrainDig.luau](examples/TerrainDig.luau): fill, layer, dig, heightfield, `FindGround`.
 - [WaterProbe.luau](examples/WaterProbe.luau): swell sea and river, read their heights.
 - [Flotation.server.luau](examples/Flotation.server.luau): buoyancy, sinking, a flood and a spring.
-- [QuadsphereFace.luau](examples/QuadsphereFace.luau): one face of a planet as an `EditableMesh`.
+- [RoundWorld.luau](examples/RoundWorld.luau): a planet of 3 km, a layer by height, dug on three sides.
 
 ## Read next
 

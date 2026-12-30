@@ -287,6 +287,67 @@ pad.Parent = workspace.Terrain
 - Points and places are metres from the world's zero, also after the world's origin moved.
   `SetPoints` and `GetPoints` take and give world points as other methods do.
 
+## Planets
+
+A `TerrainPlanet` under a smooth Terrain is round ground: a ball that can be walked on, dug and
+built on, on every side, and seen from space.
+
+```lua
+local ground = workspace.Terrain
+ground.Smooth = true
+
+local planet = Instance.new("TerrainPlanet")
+planet.Position = Vector3.new(0, -60000, 0)
+planet.Radius = 60000
+planet.Relief = 900
+planet.Seed = 7
+planet.Parent = ground
+
+local above = planet:PointAt(35, 120, 2000) -- latitude, longitude, metres up
+local place = ground:FindGround(above, workspace:GetUpAt(above) * -4000)
+if place then
+	ground:DigBall(place, 12, 2)
+end
+```
+
+| Property | Default | What it does |
+|---|---|---|
+| `Position` | 0, -1000000, 0 | Its middle, in metres from the world's zero. |
+| `Radius` | 1000000 | Metres from its middle to its zero height, 250 to 10000000. |
+| `Relief` | 6000 | Metres the highest land without a map stands over the zero height. At most a fifth of `Radius`. |
+| `Seed` | 1 | Another seed, another ball. |
+| `Map` | empty | The baked map of its land. Empty is a ball of noise. |
+
+The rest of its properties are about its pull, sea, air and climate. See
+[GRAVITY.md](GRAVITY.md#on-a-round-world) for how things fall and walk there.
+
+- A Terrain with a planet under it has no flat ground. `Generator`, roads, pads and islands then
+  do nothing, which the log says once. At most 8 planets count, and two that touch grow together.
+- `Horizon` is not read. A planet is drawn as far as it can be seen, and `Detail` works as before.
+- All brushes, `GetDistance` and `FindGround` work on every side. `FlattenBall` pulls the ground to
+  the centre's height over the planet's middle.
+- `ReadHeights` gives zeros and `ReadWater` sixes, since a grid of columns has no place on a ball.
+  Use `FindGround`.
+- The heights and slopes of a layer count from the planet's zero height and from the up of the place.
+- A planet with a radius under an 8192nd of its distance is not drawn as ground.
+- No planet may reach further than 134217728 voxels from the world's zero along an axis.
+
+Measured 2026-12-30 with the engine at `-O2` and 1280x720 on a 24-thread desktop that was busy
+with other work, on a ball of noise with a radius of 1000 km. The time is until the whole
+picture is there. Coarser ground shows before that:
+
+| Eye above the ground | Ground shows | At full detail | Chunks | Memory for ground |
+|---|---|---|---|---|
+| 1500 km | 0.3 s | 0.3 to 0.5 s | 50 to 75 | 5 MiB |
+| 243 km | 0.2 s | 1.0 s | 351 | 20 MiB |
+| 10 km | 0.4 s | 2.0 s | 1122 | 80 MiB |
+| 2 m | 0.8 s | 3.8 s | 2446 | 120 MiB |
+
+Four counts tell what a planet costs, in the group Terrain: `planet.heights`, how many heights of
+the land were worked out in a frame, `planet.height-time`, the nanoseconds for each with its share
+of the mesh, `planet.levels-behind`, how many sizes coarser than it should be the ground under the eye
+is, and `planet.behind-time`, for how many milliseconds that has been so.
+
 ## From a script
 
 The methods are on the Terrain instance. Places are world points. They work on the
@@ -327,7 +388,7 @@ Reading many places in one call, on any machine:
 | `TerrainRoad:GetPath()` | The middle of the finished road as a list of `Vector3`, one each 4 m or less, at its height. Empty for a road that is not under the Terrain. |
 | `TerrainRoad:GetBridges()` | A list of `{From, To, Width, Water}`: where the road stops for water and goes on behind it, and the height of the water. |
 
-A read takes at most 4096 columns or rows and 2097152 places. These wait for islands and rivers that are
+On a planet both reads find nothing, see Planets. A read takes at most 4096 columns or rows and 2097152 places. These wait for islands and rivers that are
 still being worked out.
 
 A change answers false when the ground did not take it: `Smooth` is off, or the shape
@@ -402,6 +463,8 @@ Terrain's `ViewDistance`. They have the shape that is drawn near by.
 - A large brush reaches many squares. They are made over several ticks, the nearest
   first, and the old ground stays solid until the new ground is.
 - Where somebody appears with no ground made yet, that square is made in the same tick.
+- On a planet the squares are cubes, and up is away from its middle. The limit is 512 cubes, the
+  nearest first.
 - A character that new ground closes over is put on top of it. A loose part is not.
 
 Measured 2026-12-23 on a 24-thread desktop that was busy with other work, engine
@@ -432,6 +495,7 @@ to 70 ms for one tick in twenty. Use a smaller brush while others play.
 - Roads and pads in rays. A mirror or a traced look shows the layers that would be there without
   them, on ground that has their shape.
 - Bridges and tunnels. A road only says where a bridge belongs.
+- Rivers, roads, pads and plants on a planet.
 - Colliders for ground no viewer is near. Use `FindGround`.
 - The shader or graph of a layer's material. Only its maps are read.
 - The `Hills` and `Ridges` recipes are made on a square grid, and from high up `Ridges`
