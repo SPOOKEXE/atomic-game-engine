@@ -340,8 +340,10 @@ namespace engine::physics {
 		// `SyncBroadphase` would decide the static geometry never moved - an
 		// index describing where the world used to be, and no diagnostic.
 		// `ApplyPersistentLoads` reads the third, for a force put on a sleeper, and
-		// `LiveWelds` the last two.
+		// `LiveWelds` the last two. `scene::CapturePreviousTransforms` lists what moved
+		// from the first and `PreviousTransform`.
 		store.Observe<scene::Transform>();
+		store.Observe<scene::PreviousTransform>();
 		store.Observe<scene::Collider>();
 		store.Observe<scene::RigidBody>();
 		store.Observe<scene::JointInstance>();

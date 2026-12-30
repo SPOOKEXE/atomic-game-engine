@@ -1,12 +1,52 @@
+#include <engine/core/DeltaProfile.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Interpolation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 
+#include <algorithm>
+#include <array>
+#include <cstring>
+#include <span>
 #include <utility>
 #include <vector>
 
 namespace engine::scene {
+
+	namespace {
+		bool SameFrame(const core::CFrame &one, const core::CFrame &other) {
+			return std::memcmp(&one, &other, sizeof(core::CFrame)) == 0;
+		}
+
+		// Lists the rows whose placement, or the copy of it, was written since the last
+		// capture, or that joined or left the bodies and limbs.
+		//
+		// @return `false` where nobody kept that, or where so many moved that looking at
+		//         every row is cheaper. `written` is then empty.
+		bool ListWrittenPlacements(ecs::Store &store, std::vector<ecs::Entity> &written) {
+			static const core::Name READER("scene.previous");
+			const std::array subjects{
+				ecs::Components::Of<Transform>(),
+				ecs::Components::Of<PreviousTransform>(),
+				ecs::Components::Of<Motion>(),
+				ecs::Components::Of<CharacterLimb>(),
+			};
+			const std::span values = std::span(subjects).first(2);
+			written.clear();
+			if (!std::ranges::all_of(values, [&](ecs::ComponentId id) {
+					return store.ComponentChangeVersion(id) != 0;
+				}))
+				return false;
+			if (!ecs::TakeMembership(store, READER, subjects, written, values, subjects[2])) return false;
+			for (const std::span<const ecs::Entity> rows :
+				 {store.ChangedEntitiesOf<Transform>(), store.ChangedEntitiesOf<PreviousTransform>()})
+				written.insert(written.end(), rows.begin(), rows.end());
+			if (written.size() * 8 <= store.CountMatching<PreviousTransform>() + 64) return true;
+			written.clear();
+			return false;
+		}
+	}
 
 	void CapturePreviousTransforms(ecs::Store &store) {
 		// **Takes `parallel::Jobs::DEFAULT_GRAIN`, and nobody has checked whether
@@ -35,11 +75,34 @@ namespace engine::scene {
 		// from: this body, laddered either side of 8192 and again either side of
 		// 262,144, with a grain small enough to force the handover at both.
 		CapturePreviousLimbs(store);
-		store.Query<PreviousTransform, const Transform>().Without<CharacterLimb>().EachParallel(
+		static thread_local std::vector<ecs::Entity> written;
+		const bool known = ListWrittenPlacements(store, written);
+		// Bodies are moved by the solver through walks that nobody counts, so they are
+		// copied in every tick. What else stands has been copied after its last move.
+		auto bodies = store.Query<PreviousTransform, const Transform>().Without<CharacterLimb>();
+		if (known) bodies = std::move(bodies).With<Motion>();
+		size_t looked = 0, moved = 0;
+		if (core::DeltaProfile::IsEnabled())
+			bodies.Each([&](ecs::Entity, const PreviousTransform &previous, const Transform &transform) {
+				++looked;
+				moved += SameFrame(previous.Frame, transform.Frame) ? 0 : 1;
+			});
+		bodies.EachParallel(
 			[](ecs::Entity, PreviousTransform &previous, const Transform &transform) {
 				previous.Frame = transform.Frame;
 			}
 		);
+		for (const ecs::Entity entity : written) {
+			if (!store.Alive(entity) || store.Has<CharacterLimb>(entity)) continue;
+			const Transform *transform = store.Get<Transform>(entity);
+			const PreviousTransform *previous = store.Get<PreviousTransform>(entity);
+			if (transform == nullptr || previous == nullptr) continue;
+			++looked;
+			if (SameFrame(previous->Frame, transform->Frame)) continue;
+			++moved;
+			store.GetUnobserved<PreviousTransform>(entity)->Frame = transform->Frame;
+		}
+		if (looked != 0) ENGINE_DELTA_ROWS("scene.previous.capture", looked, moved);
 	}
 
 	size_t SnapPortalTransit(ecs::Store &store) {
@@ -51,18 +114,15 @@ namespace engine::scene {
 		static thread_local std::vector<std::pair<ecs::Entity, uint32_t>> snapped;
 		snapped.clear();
 
-		store.Each<PreviousTransform, const Transform, const PortalTransit>([&](ecs::Entity entity,
-																				PreviousTransform &previous,
-																				const Transform &placement,
-																				const PortalTransit &went) {
-			const PortalTransitSeen *seen = store.Get<PortalTransitSeen>(entity);
-			if (seen != nullptr && seen->Serial == went.Serial) {
-				return;
+		store.Each<const PreviousTransform, const PortalTransit>(
+			[&](ecs::Entity entity, const PreviousTransform &, const PortalTransit &went) {
+				const PortalTransitSeen *seen = store.Get<PortalTransitSeen>(entity);
+				if (seen != nullptr && seen->Serial == went.Serial) return;
+				if (store.Has<Transform>(entity)) snapped.emplace_back(entity, went.Serial);
 			}
-
-			previous.Frame = placement.Frame;
-			snapped.emplace_back(entity, went.Serial);
-		});
+		);
+		for (const auto &[entity, serial] : snapped)
+			store.GetUnobserved<PreviousTransform>(entity)->Frame = store.Get<Transform>(entity)->Frame;
 
 		// **And every limb hanging off a snapped root.** A limb keeps its own
 		// previous frame from the room the root left, and `PoseCharacters` puts
