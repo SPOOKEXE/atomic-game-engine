@@ -358,7 +358,7 @@ namespace engine::vegetation {
 				return SuitabilityOf(recipe, climate, light);
 			}
 			float ClumpHere() {
-				return Clumps.At(Place.X / CLUMP_WIDTH, Place.Z / CLUMP);
+				return Clumps.At(Place.X / CLUMP_WIDTH, Place.Z / CLUMP_WIDTH);
 			}
 			float SwardHere() {
 				return Heights.At(Place.X / SWARD, Place.Z / SWARD);
