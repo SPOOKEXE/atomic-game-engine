@@ -24,7 +24,7 @@ local nature = WildScout.Nature(land)
 local VIEWS = {
 	nature.Hills, nature["Over the wood"], nature.Meadow, nature["Beech hall"], nature["Forest floor"], nature["Wooded slope"],
 	nature.Creek, nature.Shore,
-	{ Name = "From above", Eye = Vector3.new(0, 1500, radius * 1.75), Aim = Vector3.new(0, -300, 0) },
+	{ Name = "From above", Eye = Vector3.new(0, 900, radius * 1.12), Aim = Vector3.new(0, -100, radius * 0.1) },
 }
 
 -- In from the sea, up the wooded slope, low over the meadow and out over the hills.

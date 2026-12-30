@@ -754,8 +754,8 @@ local Manifest: { [string]: { Piece } } = {
 		{ Mesh = "shore/smack__Cloth", Material = "Cloth", Middle = Vector3.new(0.05603, 2.6426, 0.069244), Size = Vector3.new(0.255, 0.26648, 2.4077), Triangles = 60 },
 		{ Mesh = "shore/smack__Glass", Material = "Glass", Middle = Vector3.new(0, 2.1871, 1.705), Size = Vector3.new(1.34, 0.59998, 1.29), Triangles = 6 },
 		{ Mesh = "shore/smack__Paint", Material = "Paint", Middle = Vector3.new(0.0012207, 1.2986, -0.47867), Size = Vector3.new(2.6576, 2.7171, 8.7626), Triangles = 1336 },
-		{ Mesh = "shore/smack__Rope", Material = "Rope", Middle = Vector3.new(0.00076294, 1.8195, 0.02652), Size = Vector3.new(2.7919, 2.0309, 3.1865), Triangles = 960 },
-		{ Mesh = "shore/smack__Rust", Material = "Rust", Middle = Vector3.new(0.00079346, 3.3594, -1.2941), Size = Vector3.new(2.4373, 3.9912, 6.6821), Triangles = 100 },
+		{ Mesh = "shore/smack__Rope", Material = "Rope", Middle = Vector3.new(0.00085449, 1.8195, 0.026459), Size = Vector3.new(2.7893, 2.0309, 3.1863), Triangles = 960 },
+		{ Mesh = "shore/smack__Rust", Material = "Rust", Middle = Vector3.new(0, 3.3611, -1.2968), Size = Vector3.new(2.4524, 3.9984, 6.6875), Triangles = 124 },
 		{ Mesh = "shore/smack__Wood", Material = "Wood", Middle = Vector3.new(0, 2.7987, -0.3978), Size = Vector3.new(2.6022, 5.6066, 8.5956), Triangles = 2210 },
 	},
 	["shore/wreck"] = {

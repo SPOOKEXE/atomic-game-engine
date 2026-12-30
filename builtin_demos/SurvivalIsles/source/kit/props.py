@@ -504,12 +504,13 @@ def smack(b):
         p = boom[0] + (boom[-1] - boom[0]) * (n + 0.5) / 7
         b.tube("Rope", [p + vec(0.13 * math.cos(a / 8 * TAU), 0.06 + 0.15 * math.sin(a / 8 * TAU), 0) for a in range(9)], 0.007, 4, closed=True)
     top = vec(0, head - 0.25, mast + 0.13)
+    # Tarred rope, and thick: a wire is thinner than a pixel from the next pier, and shows as a row of dots.
     for side in (-1, 1):
         for t in (0.60, 0.72):
             x, y, z = section(t, 1)
-            b.tube("Rust", [(side * x, y, z), top], 0.008, 4)
-    b.tube("Rust", [(0, section(1, 1)[1], section(1, 1)[2] + 0.05), top], 0.008, 4)
-    b.tube("Rust", [boom[-1], top], 0.006, 4)
+            b.tube("Rust", [(side * x, y, z), top], 0.015, 5)
+    b.tube("Rust", [(0, section(1, 1)[1], section(1, 1)[2] + 0.05), top], 0.015, 5)
+    b.tube("Rust", [boom[-1], top], 0.013, 5)
     # Old tyres would be too young for her: rope fenders.
     for side in (-1, 1):
         for t in (0.3, 0.55):
