@@ -746,7 +746,10 @@ namespace engine::render {
 		)
 									  .Enabled;
 		if ((resolved & scene::FeatureBit(scene::RenderFeature::AmbientOcclusion)) == 0u) {
-			ClearOcclusion(AmbientOcclusionSourceState::ClearedDisabled, false);
+			// Not entered as a pass: a view without occlusion does not say it ran.
+			State->TimeDeviceWork("occlusion-clear", Live.Command, Live.TimingSlot, [&] {
+				ClearOcclusion(AmbientOcclusionSourceState::ClearedDisabled, false);
+			});
 			return true;
 		}
 		Impl::PbrSlot &pbr = *Prepared.Pbr;
