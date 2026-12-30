@@ -30,6 +30,7 @@
 #include <engine/scene/deform/InertiaShaping.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/streaming/WorldOrigin.hpp>
 
@@ -692,6 +693,8 @@ namespace engine::scene {
 
 				const float keep = 1.0f - ShareOver(row.Damping, h);
 				const float pull = ShareOver(row.Stiffness, h);
+				const Vector3 falling =
+					TurnedGravity(store, WorldGravityOf(store), controller, p[0], row.Gravity);
 				const float limit = row.AngleLimit > 0.0f ? row.AngleLimit * 3.14159265f / 180.0f : 0.0f;
 				const float radius = std::max(0.0f, row.Radius);
 				const float local = 1.0f - std::clamp(inertia.LocalInertia, 0.0f, 1.0f);
@@ -746,7 +749,7 @@ namespace engine::scene {
 						const Vector3 velocity = (p[i] - prev[i]) * keep;
 						prev[i] = p[i];
 						Vector3 next =
-							p[i] + velocity + (row.Gravity + CentrifugalAt(motion, p[i], to)) * (h * h);
+							p[i] + velocity + (falling + CentrifugalAt(motion, p[i], to)) * (h * h);
 						next = next + (target[i] - next) * pull;
 						// Its bone's length from the joint before it, and its turn
 						// from the animated direction limited.
@@ -1022,7 +1025,9 @@ namespace engine::scene {
 		TagDeclaredProperties(spring, core::Name("Animation"));
 
 		constexpr ecs::PropertyDoc SPRING_PROPERTY_DOCS[] = {
-			{"Gravity", "Acceleration the joints sag under, in metres per second squared, in world space."},
+			{"Gravity",
+			 "Acceleration the joints sag under, in metres per second squared, in world space. Where up is "
+			 "not +Y, on a planet or under a GravityController, it is turned with it."},
 			{"Stiffness", "How hard each joint is pulled to its animated place, 0 to 1."},
 			{"Damping", "Share of a joint's velocity lost each tick, 0 to 1."},
 			{"AngleLimit", "Degrees a bone may turn from its animated direction; 0 is no limit."},

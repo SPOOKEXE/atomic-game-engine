@@ -16,6 +16,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/content/FittedShapes.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/GravityController.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/water/Buoyancy.hpp>
@@ -175,7 +176,8 @@ namespace engine::water {
 					const double x = at.X + origin.X, z = at.Z + origin.Z;
 					// A wide part may reach in from outside.
 					constexpr double REACH = 8.0;
-					if (x > low[0] - REACH && x < high[0] + REACH && z > low[1] - REACH && z < high[1] + REACH)
+					if (x > low[0] - REACH && x < high[0] + REACH && z > low[1] - REACH &&
+						z < high[1] + REACH)
 						asleep.push_back(part);
 				}
 			);
@@ -491,8 +493,9 @@ namespace engine::water {
 			ENGINE_PROFILE_CAT("water.gather", core::ProfileCategory::Physics);
 			Gather(store, field, candidates);
 		}
-		const auto *weight = store.Resource<scene::Gravity>();
-		const float gravity = weight == nullptr ? 0.0f : std::max(-weight->Acceleration.Y, 0.0f);
+		// Water lies level along +Y, so what weighs a body there is the pull down it.
+		const scene::WorldGravity pulls = scene::WorldGravityOf(store);
+		const auto weightAt = [&pulls](const core::Vector3 &at) { return std::max(-pulls.At(at).Y, 0.0f); };
 		const scene::ColliderShapes shapes(store);
 
 		std::vector<float> volumes(field.Bodies.size(), 0.0f);
@@ -529,7 +532,13 @@ namespace engine::water {
 			Candidate &candidate = candidates[index];
 			const WetPart &part = parts[index];
 			// Gravity has already pulled this tick, which is not motion yet.
-			if (authority && candidate.Moving) candidate.Velocity.Y += gravity * seconds;
+			const float gravity = weightAt(candidate.Frame.Position);
+			if (authority && candidate.Moving) {
+				if (const auto *own = store.Get<scene::OwnGravity>(candidate.Part))
+					candidate.Velocity = candidate.Velocity - own->Pull * seconds;
+				else
+					candidate.Velocity.Y += gravity * seconds;
+			}
 			if (!(part.Submerged > 0.0f)) continue;
 			const float height = std::max(part.SurfaceY - part.Centre.Y, 0.0f) * 2.0f;
 			WetBody row{

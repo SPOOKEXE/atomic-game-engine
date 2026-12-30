@@ -805,14 +805,15 @@ namespace engine::water {
 		const uint64_t key = regions.empty() ? 0 : GroundKeyOf(store, field);
 		size_t rays = GROUND_RAYS_PER_TICK, tiles = WATER_TILES_PER_TICK;
 		double volume = 0.0;
+		const scene::WorldGravity pulls = scene::WorldGravityOf(store);
 		for (const std::shared_ptr<WaterRegion> &shared : regions) {
 			WaterRegion &region = *shared;
-			const auto *weight = store.Resource<scene::Gravity>();
 			const scene::WaterBody body = *store.Get<scene::WaterBody>(region.Body);
 			const scene::WaterCells cells = *store.Get<scene::WaterCells>(region.Body);
 			Fit(region, body, cells, store.Get<scene::Transform>(region.Body)->Frame.Position);
 			if (region.Tiles.empty()) ReadTiles(store, region, !authority);
-			region.Gravity = weight == nullptr ? 0.0f : std::max(-weight->Acceleration.Y, 0.0f);
+			region.Gravity =
+				std::max(-pulls.At(store.Get<scene::Transform>(region.Body)->Frame.Position).Y, 0.0f);
 			region.Roughness =
 				std::isfinite(cells.Roughness) ? std::clamp(cells.Roughness, 0.0f, 1.0f) : 0.03f;
 			region.Calming = std::isfinite(cells.Calming) ? std::clamp(cells.Calming, 0.0f, 10.0f) : 0.1f;

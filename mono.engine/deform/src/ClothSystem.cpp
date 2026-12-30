@@ -1417,7 +1417,9 @@ namespace engine::deform {
 				energy->Nanoseconds = 0;
 				placed[step.Island] = placed[step.Island] + step.Placed;
 			}
-			const scene::Gravity *gravity = store.Resource<scene::Gravity>();
+			// Round a planet no one vector gives a height, so none is claimed.
+			const scene::Gravity *gravity =
+				scene::WorldGravityOf(store).Round() ? nullptr : store.Resource<scene::Gravity>();
 			ClothEnergyRecord record;
 			record.Tick = store.Time().Tick;
 			for (size_t i = 0; i < run.Meters.size(); ++i) {
@@ -1827,7 +1829,14 @@ namespace engine::deform {
 			const float bounciness = BouncinessOf(store, state, settingsRow);
 			const bool bouncy = bounciness >= 0.0f;
 			Settings settings;
-			settings.Gravity = settingsRow.Gravity;
+			settings.Gravity = state.System.Positions.empty() ? settingsRow.Gravity
+															  : scene::TurnedGravity(
+																	store,
+																	scene::WorldGravityOf(store),
+																	group,
+																	state.System.Positions.front(),
+																	settingsRow.Gravity
+																);
 			settings.Wind = settingsRow.Wind;
 			settings.WindDrag = settingsRow.WindDrag;
 			settings.Damping = bouncy && fixedLattice

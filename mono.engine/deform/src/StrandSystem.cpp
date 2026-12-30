@@ -21,6 +21,7 @@
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/streaming/WorldOrigin.hpp>
 
@@ -468,7 +469,9 @@ namespace engine::deform {
 				}
 
 			Settings settings;
-			settings.Gravity = row.Gravity;
+			settings.Gravity = scene::TurnedGravity(
+				store, scene::WorldGravityOf(store), parent, parentFrame.Position, row.Gravity
+			);
 			settings.Wind = row.Wind;
 			settings.WindDrag = row.WindDrag;
 			settings.Damping = row.Damping;

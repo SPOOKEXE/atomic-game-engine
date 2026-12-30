@@ -34,6 +34,7 @@
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/streaming/WorldOrigin.hpp>
@@ -1550,6 +1551,11 @@ namespace engine::deform {
 			return a.Limits.Layer != b.Limits.Layer ? a.Limits.Layer < b.Limits.Layer : a.Body.Id < b.Body.Id;
 		});
 		world.Finished.clear();
+		const scene::WorldGravity pulls = scene::WorldGravityOf(store);
+		for (Job &job : jobs)
+			if (const auto *placed = store.Get<scene::Transform>(job.Row.Mesh))
+				job.Row.Gravity =
+					scene::TurnedGravity(store, pulls, job.Row.Mesh, placed->Frame.Position, job.Row.Gravity);
 
 		// What the cloth step left is solved beside these bodies when nothing
 		// they read before it finishes could differ; else it is finished now,

@@ -9,6 +9,7 @@
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
 #include <engine/vegetation/Streaming.hpp>
@@ -87,6 +88,8 @@ namespace engine::game {
 			Entity Mist;
 			core::Color3 Colour;
 			FallLight Light = FallLight::Open;
+			// Away from where its particles fall.
+			Vector3 Up = Vector3::YAxis;
 		};
 
 		// What `LightOn` said of a fall.
@@ -250,9 +253,8 @@ namespace engine::game {
 		//
 		// @param up    Unit, away from the ground.
 		// @param toSun Unit.
-		bool SunHidden(
-			const ecs::Store &store, const Vector3 &place, const Vector3 &up, const Vector3 &toSun
-		) {
+		bool
+		SunHidden(const ecs::Store &store, const Vector3 &place, const Vector3 &up, const Vector3 &toSun) {
 			const float rise = toSun.Dot(up);
 			if (rise < 0.02f) return true;
 			if (physics::HasPhysicsWorld(store) && physics::Raycast(store, {place, toSun}, SUN_REACH))
@@ -316,6 +318,17 @@ namespace engine::game {
 			};
 		}
 
+		// Has the particles of `cloud` fall away from `up`. Emitters fall one way for all of
+		// theirs, and round a planet what is near an eye has nearly one up.
+		void Stand(ecs::Store &store, SprayCloud &cloud, const Vector3 &up) {
+			constexpr float SAME_WAY = 0.9998f;
+			if (up == cloud.Up || cloud.Up.Dot(up) > SAME_WAY) return;
+			cloud.Up = up;
+			for (const Entity emitter : {cloud.White, cloud.Drops, cloud.Mist})
+				if (auto *settings = store.GetMutable<effects::ParticleEmitter>(emitter))
+					settings->Acceleration = up * -settings->Acceleration.Magnitude();
+		}
+
 		// The emitters of a body for falls in one light, made when it first sprays there.
 		//
 		// @param sunless What `SunlessShare` says now.
@@ -354,6 +367,7 @@ namespace engine::game {
 				store.Set(held->White, WhiteOf(colour));
 				store.Set(held->Drops, DropsOf(colour));
 				store.Set(held->Mist, MistOf(colour));
+				held->Up = Vector3::YAxis;
 			}
 			return &*held;
 		}
@@ -380,7 +394,7 @@ namespace engine::game {
 			ecs::Store &store, WaterSpray &spray, const SprayCloud &cloud, const water::SpraySource &source
 		) {
 			const float force = source.Strength * source.Shown;
-			const Vector3 side{-source.Out.Z, 0.0f, source.Out.X};
+			const Vector3 side = source.Out.Cross(cloud.Up);
 			// What falls further comes down faster and is thrown higher, up to a fifth of its fall.
 			const float thrown = std::sqrt(2.0f * 9.81f * std::min(source.Height, 20.0f) * 0.2f);
 			for (int place = 0; place < FALL_PLACES; place++) {
@@ -392,7 +406,7 @@ namespace engine::game {
 					// behind it.
 					const Vector3 at = source.Place + side * (across * 0.7f * source.HalfWidth) +
 									   source.Out * (0.4f + 0.6f * Roll(spray));
-					const Vector3 up{0.0f, thrown * lift * (0.4f + 0.6f * Roll(spray)), 0.0f};
+					const Vector3 up = cloud.Up * (thrown * lift * (0.4f + 0.6f * Roll(spray)));
 					Burst(
 						store,
 						spray,
@@ -412,7 +426,7 @@ namespace engine::game {
 			ecs::Store &store, WaterSpray &spray, const SprayCloud &cloud, const water::SpraySource &source
 		) {
 			const float force = source.Struck * source.Shown;
-			const Vector3 side{-source.Out.Z, 0.0f, source.Out.X};
+			const Vector3 side = source.Out.Cross(cloud.Up);
 			// The sheet stands highest at one place and falls off to both sides.
 			const float peak = Roll(spray) * 1.2f - 0.6f;
 			for (int place = 0; place < STRIKE_PLACES; place++) {
@@ -424,7 +438,7 @@ namespace engine::game {
 				// that there is water all the way from the foot to the tip.
 				const float rise =
 					(2.0f + 5.5f * std::min(force, 1.0f)) * share * (0.75f + 0.25f * Roll(spray));
-				const Vector3 velocity = Vector3{0.0f, rise, 0.0f} + source.Out * (rise * 0.2f);
+				const Vector3 velocity = cloud.Up * rise + source.Out * (rise * 0.2f);
 				Burst(store, spray, cloud.White, Whole(spray, STRIKE_WHITE * force), at, velocity * 0.8f);
 				// The finest are thrown furthest.
 				Burst(store, spray, cloud.Drops, Whole(spray, STRIKE_DROPS * force), at, velocity);
@@ -521,17 +535,19 @@ namespace engine::game {
 			std::ranges::sort(throwing, {}, [&](const water::SpraySource &source) {
 				return (source.Place - eye.Place).MagnitudeSquared();
 			});
+			const scene::WorldGravity world = scene::WorldGravityOf(store);
 			const scene::WorldLighting lighting = scene::LightingOf(store);
 			const core::Color3 sunless = SunlessShare(lighting);
 			for (const water::SpraySource &source : throwing) {
-				const SprayCloud *cloud = CloudOf(
+				SprayCloud *cloud = CloudOf(
 					store,
 					spray,
 					source.Body,
-					LightOn(store, spray, source, Vector3::YAxis, lighting.Direction * -1.0f),
+					LightOn(store, spray, source, world.UpAt(source.Place), lighting.Direction * -1.0f),
 					sunless
 				);
 				if (cloud == nullptr) continue;
+				Stand(store, *cloud, world.UpAt(source.Place));
 				if (source.Kind == water::SprayKind::Fall)
 					ThrowFall(store, spray, *cloud, source);
 				else

@@ -44,7 +44,9 @@ namespace engine::deform::detail {
 		ClothEnergyIsland &island,
 		ClothEnergySums &sums
 	) {
-		const scene::Gravity *gravity = store.Resource<scene::Gravity>();
+		// Round a planet no one vector gives a height, so none is claimed.
+		const scene::Gravity *gravity =
+			scene::WorldGravityOf(store).Round() ? nullptr : store.Resource<scene::Gravity>();
 		bool weighed = true;
 		for (const MeteredBody &body : bodies) {
 			if (body.Welded) Mark(island, ClothEnergyInput::Welded);

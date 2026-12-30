@@ -29,7 +29,8 @@ namespace engine::render {
 			scene::MixSignature(store.Identity(), store.ComponentChangeVersion<scene::GpuBodyField>());
 		const uint64_t revision = mixed != 0 ? mixed : 1;
 		const scene::Gravity *const held = store.Resource<scene::Gravity>();
-		const core::Vector3 gravity = (held != nullptr ? *held : scene::Gravity{}).Acceleration;
+		scene::WorldGravity pulls = scene::WorldGravityOf(store);
+		if (held == nullptr) pulls.Flat = scene::Gravity{}.Acceleration;
 		size_t count = 0;
 		store.Query<const scene::GpuBodyField, const scene::Transform>().Without<scene::OutsideWorld>().Each(
 			[&](ecs::Entity instance, const scene::GpuBodyField &field, const scene::Transform &transform) {
@@ -49,7 +50,7 @@ namespace engine::render {
 				view.Source = instance;
 				view.DefinitionRevision = revision;
 				view.Frame = transform.Frame;
-				view.Gravity = gravity;
+				view.Gravity = pulls.At(transform.Frame.Position);
 			}
 		);
 		fields.resize(count);

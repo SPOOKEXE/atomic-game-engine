@@ -8,6 +8,7 @@
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Query.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
 #include <engine/weather/Runtime.hpp>
@@ -24,7 +25,8 @@ namespace engine::game {
 		constexpr uint32_t Q16_ONE = 65536;
 		constexpr uint64_t MAX_WEATHER_CATCH_UP_TICKS = 32;
 
-		// Every probe straight down as one physics ray batch; triggers are not ground.
+		// Every probe straight down as one physics ray batch; triggers are not ground. On a
+		// round body down is to its middle, and a height is what is left of the probe's own.
 		void GroundHeights(
 			const ecs::Store &store,
 			std::span<const weather::WeatherGroundProbe> probes,
@@ -35,14 +37,19 @@ namespace engine::game {
 			static thread_local std::vector<physics::RaycastRequest> rays;
 			static thread_local std::vector<std::optional<physics::ColliderHit>> hits;
 			rays.clear();
+			const scene::WorldGravity world = scene::WorldGravityOf(store);
 			for (size_t at = 0; at < count; ++at)
-				rays.push_back({core::Ray{probes[at].Origin, {0, -1, 0}}, probes[at].MaximumDistance});
+				rays.push_back(
+					{core::Ray{probes[at].Origin, -world.UpAt(probes[at].Origin)}, probes[at].MaximumDistance}
+				);
 			hits.assign(count, std::nullopt);
 			physics::PhysicsQueryParams filter;
 			filter.Triggers = physics::QueryTriggers::Exclude;
 			physics::RaycastBatch(store, rays, filter, hits);
 			for (size_t at = 0; at < count; ++at)
-				heights[at] = hits[at] ? std::optional(hits[at]->Position.Y) : std::nullopt;
+				heights[at] = !hits[at]		  ? std::nullopt
+							  : world.Round() ? std::optional(probes[at].Origin.Y - hits[at]->Distance)
+											  : std::optional(hits[at]->Position.Y);
 		}
 
 		bool MayImpact(const ecs::Store &store, ecs::Entity provider) {
