@@ -216,6 +216,15 @@ One dispatch a node is how a graph starts, and how a graph that is drawn once st
 - Results are not the same to the bit. A value at a hard edge may fall on its other side.
 - `render.imagegraph-fusion` set to `false` turns it off. The metric `render.imagegraph.fused_dispatches` counts the shared ones, beside `render.imagegraph.dispatches`.
 
+Measured on 2026-12-30 on an RTX 4090 with the dev client on Vulkan, `builtin_demos/ImageComposer` at 1280 by 720, two runs each way with other work on the card. The figures are medians of the GPU timestamps of the five graphs that move with every pose:
+
+| | One node a dispatch | Shared shaders |
+|---|---|---|
+| GPU time a pose | 1.53 and 1.57 ms | 0.61 and 0.62 ms |
+| Dispatches a pose | 298 | 61 |
+
+With the demo's clock stopped at one moment, the two 1280 by 720 pictures differ by at most 3 of 255 in a channel. Of the 61, 23 are shared ones; the rest are `blur`, `source` and `reduce`. No other card, no release build and no browser was measured.
+
 ## Studio status
 
 Studio provides parameter and binding controls, GPU preview, `PublishLive` and `Apply` into ordinary image slots. Real-editor checks passed graph sizing, v2 save/open, diagnostics, last-good behavior, missing-key refusal, two undock/resnap cycles, three consecutive Play/Stop cycles and the final native viewport drag/resnap. The restored orange output appeared in both ImageLabel and ParticleEmitter. An isolated task store allowed successful signed publish/apply checks without changing the default user store. A mismatched signing key was refused without writes. The historical 661-suite result remains on `7d6c3c0e`; current strict CI passed 664 suites. Full dev and server CTest passed on the earlier implementation snapshot. See the live plan for measured results and verification limits.
