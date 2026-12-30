@@ -34,6 +34,11 @@ float WaterSkyOver(vec3 world, vec3 normal) {
 	float rock = int(body.Row.Extent.w) == WATER_RIVER ? 1.25 - 0.25 * clamp(normal.y, 0.0, 1.0) : 1.0;
 	return CrownSky(world) * rock;
 }
+#elif defined(WATER_ROUND)
+// The rows of the trees are of a flat world.
+float WaterSkyOver(vec3 world, vec3 normal) {
+	return 1.0;
+}
 #endif
 
 // Light bends by this much between air and water.

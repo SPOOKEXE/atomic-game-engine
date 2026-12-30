@@ -1,0 +1,131 @@
+// Water round a ball for the shaders of flat water.
+//
+// Every pixel has a frame of its own in which the water at it is level and +Y is up. `WaterGoRound`
+// puts the view, the light and the waves into that frame, and from there on the shader is the one
+// flat water has. So `view`, `body` and `waves` are plain variables here, and not blocks.
+//
+// Before this, include water-common.glsl and declare the image `shoreNow`. After it, call
+// `WaterGoRound` first of all.
+#ifndef WATER_ROUND_GLSL
+#define WATER_ROUND_GLSL
+
+#include "water-round-rows.glsl"
+
+layout(set = 3, binding = 0) uniform View {
+	WaterView Row;
+} viewThere;
+layout(set = 3, binding = 1) uniform Body {
+	WaterBodyRow Row;
+} bodyThere;
+layout(set = 3, binding = 2) uniform Waves {
+	WaterRoundRows Rows;
+} rows;
+
+struct WaterViewHere {
+	WaterView Row;
+} view;
+struct WaterBodyHere {
+	WaterBodyRow Row;
+} body;
+struct WaterWavesHere {
+	WaterWaveRow Row[WATER_MAXIMUM_WAVES];
+} waves;
+
+#define AIR_HEAD(row) rows.Rows.PlaceHead[row]
+#define AIR_TABLE(row) rows.Rows.PlaceTable[row]
+#include "engine-place.glsl"
+#include "engine-air.glsl"
+#include "water-lake-mask.glsl"
+
+// From the frame of the pixel to that of the anchor.
+mat4 waterThere;
+// How far the pixel shows the ball itself and not the mesh, 0 to 1.
+float waterBall = 0.0;
+
+// Lays the frame round the water that rests at `rest`, a place in the pattern.
+void WaterFrameAt(vec2 rest) {
+	float level = rows.Rows.Ball.y;
+	RoundPlace place = RoundPlaceAt(rest - rows.Rows.Ball.zw, rows.Rows.Ball.x);
+	vec3 there = WaterRoundAt(place, level), here = vec3(rest.x, level, rest.y);
+	mat3 turn = mat3(FromLevel(vec3(1.0, 0.0, 0.0), place.Up), place.Up, FromLevel(vec3(0.0, 0.0, 1.0), place.Up));
+	mat3 back = transpose(turn);
+	vec3 moved = there - turn * here;
+	waterThere = mat4(vec4(turn[0], 0.0), vec4(turn[1], 0.0), vec4(turn[2], 0.0), vec4(moved, 1.0));
+	mat4 onward = mat4(vec4(back[0], 0.0), vec4(back[1], 0.0), vec4(back[2], 0.0), vec4(here - back * there, 1.0));
+
+	view.Row = viewThere.Row;
+	view.Row.ViewProjection = viewThere.Row.ViewProjection * waterThere;
+	view.Row.InverseViewProjection = onward * viewThere.Row.InverseViewProjection;
+	view.Row.LightViewProjection = viewThere.Row.LightViewProjection * waterThere;
+	view.Row.Eye.xyz = back * (viewThere.Row.Eye.xyz - there) + here;
+	view.Row.CameraDepth =
+		vec4(back * viewThere.Row.CameraDepth.xyz, viewThere.Row.CameraDepth.w + dot(viewThere.Row.CameraDepth.xyz, moved));
+	view.Row.Sun.xyz = back * viewThere.Row.Sun.xyz;
+	view.Row.SunColour = vec4(rows.Rows.Direct.rgb * SunThroughAir(there), viewThere.Row.SunColour.a);
+	view.Row.Ambient =
+		vec4(rows.Rows.Ambient.rgb + rows.Rows.Outdoor.rgb * SkyOverPlace(there), viewThere.Row.Ambient.a);
+	for (int lamp = 0; lamp < WATER_MAXIMUM_LAMPS; lamp++)
+		view.Row.LampPlace[lamp].xyz = back * (viewThere.Row.LampPlace[lamp].xyz - there) + here;
+
+	body.Row = bodyThere.Row;
+	WATER_ROUND_WAVES(rows.Rows, waves, place, rest, int(body.Row.Flow.w))
+	RoundWave wind = RoundWaveAtPlace(rows.Rows.Wind.xyz, 1.0, rows.Rows.Ball.x, place);
+	body.Row.Wind.xy = wind.Way * rows.Rows.Wind.w;
+}
+
+// Where the pixel's ray meets the ball the water is, seen from outside, or false where it goes by.
+//
+// @param way Of length one, from the eye.
+bool WaterOnBall(vec3 way, out vec3 at) {
+	at = vec3(0.0);
+	float far = BallAlong(rows.Rows.Eye.xyz, rows.Rows.Ball.x + rows.Rows.Ball.y, rows.Rows.Eye.w, way);
+	if (far < 0.0) return false;
+	at = viewThere.Row.Eye.xyz + way * far;
+	return true;
+}
+
+#ifndef WATER_ROUND_NO_SURFACE
+layout(location = 0) in vec3 meshWorld;
+layout(location = 1) in vec2 meshRest;
+
+// What the vertices of flat water hand over.
+//@{
+vec3 inWorld;
+vec2 inRest;
+vec4 inFlow = vec4(0.0);
+vec3 inWater;
+vec3 inNormal = vec3(0.0, 1.0, 0.0);
+vec4 inChannel = vec4(0.0);
+float inWidth = 0.0;
+//@}
+
+// @return The depth to write.
+float WaterGoRound() {
+	vec3 at = meshWorld;
+	vec2 rest = meshRest;
+	vec3 from = meshWorld - viewThere.Row.Eye.xyz;
+	float far = length(from), near = rows.Rows.Reach.x;
+	waterBall = smoothstep(near, 2.0 * near, far);
+	if (waterBall > 0.0) {
+		vec3 met;
+		if (WaterOnBall(from / far, met)) {
+			at = mix(at, met, waterBall);
+			rest = mix(rest, RoundFrom(met, rows.Rows.Ball.x) + rows.Rows.Ball.zw, waterBall);
+		} else if (waterBall > 0.5) {
+			discard;
+		}
+	}
+	float share = WaterLakeShare(rest);
+	if (share < LAKE_LEAST) discard;
+	WaterFrameAt(rest);
+	inWorld = transpose(mat3(waterThere)) * (at - waterThere[3].xyz);
+	inRest = rest;
+	inFlow.xyz = body.Row.Flow.xyz;
+	inWater = vec3(WaterLakeCalm(share), body.Row.Place.w, rows.Rows.Ball.y);
+	if (waterBall <= 0.0) return gl_FragCoord.z;
+	vec4 clip = viewThere.Row.ViewProjection * vec4(at, 1.0);
+	return clamp(clip.z / clip.w, 0.0, 1.0);
+}
+#endif
+
+#endif
