@@ -305,7 +305,7 @@ TEST_CASE(
 	expect("and is one again, behind the other in the store", 2, GREEN);
 	stand(green, 1.4f);
 	expect("its plate is past the edge and its board is not", 1, NOTHING);
-	stand(green, 0, .1f);
+	stand(green, 0, .3f);
 	expect("its board is seen and its plate is under a pixel", 1, RED);
 	stand(green, 0, .02f);
 	expect("all of it is under a pixel", 0, NOTHING);

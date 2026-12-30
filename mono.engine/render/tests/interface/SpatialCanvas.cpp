@@ -509,7 +509,7 @@ TEST_CASE("a moving camera compiles no interface whose canvases keep their size"
 	(void)frame();
 	const auto heard = [&] {
 		std::vector<Entity> rows;
-		world.Data.EachChanged<engine::gui::SpatialCanvas>([&](Entity row, const auto &) {
+		world.Data.EachChanged<const engine::gui::SpatialCanvas>([&](Entity row, const auto &) {
 			rows.push_back(row);
 		});
 		world.Data.ClearChanges();
@@ -526,6 +526,7 @@ TEST_CASE("a moving camera compiles no interface whose canvases keep their size"
 	CHECK(world.Resolved(late)->Origin.Y == Approx(3.0f));
 	CHECK_FALSE(world.Data.ComponentMutationEscaped(canvases));
 	world.Data.Destroy(late);
+	(void)frame();
 
 	// Out of range and back again are both changes of what is drawn.
 	world.Data.Set(eye, engine::scene::Transform{CFrame(Vector3{0.0f, 2.0f, 200.0f})});

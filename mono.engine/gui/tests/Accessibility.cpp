@@ -99,6 +99,7 @@ TEST_CASE("semantic snapshot follows the visible compiled tree", "[gui][accessib
 	const auto sign = store.CreateInstance(GuiClass("BillboardGui"), "Sign");
 	engine::gui::SpatialCanvas canvas;
 	canvas.Size = {200.0f, 50.0f};
+	store.Set(sign, Layer{});
 	store.Set(sign, canvas);
 	const auto words = store.CreateInstance(GuiClass("TextLabel"), "Words");
 	REQUIRE(store.SetParent(words, sign));
