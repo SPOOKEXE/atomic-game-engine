@@ -395,13 +395,16 @@ namespace engine::render {
 			seen.Position = entry.Frame.Position;
 			auto lighting = LightingAt(seen, 0, 1);
 			lighting.Mirror.w = float(cornerX + cornerY * 4096);
-			const graph::Frustum frustum = graph::Frustum::FromViewProjection(entry.Matrices.ViewProjection);
+			const CaptureSight sight =
+				CaptureSight::Of(entry.Matrices.ViewProjection, entry.Width, entry.Height);
+			const graph::Frustum &frustum = sight.Frustum;
+			KeepSeen(State->SceneInstances, sight, bank.CaptureBlendOrder);
 			const size_t place = size_t(&entry - captures.Entries.data());
 			if (!cullWorld)
 				cullWorld =
 					worldBounds.Build(State->SceneInstances, State->SceneOrder, Prepared.SceneReflected);
 			if (*cullWorld)
-				CullCaptureSlots(worldBounds, frustum, worldMask);
+				CullCaptureSlots(worldBounds, sight, worldMask);
 			else
 				worldMask.clear();
 			HidePartPicture(place, worldMask);

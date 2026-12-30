@@ -1148,7 +1148,8 @@ namespace engine::render {
 			return hasDoorway[index][mouth];
 		};
 		static thread_local std::vector<uint8_t> cubeFree;
-		static thread_local std::vector<CaptureBlendSlot> blendOrder;
+		// What `drawBlended` draws, and what all faces of a cube choose from.
+		static thread_local std::vector<CaptureBlendSlot> blendOrder, blends;
 		const auto colours = [&](const CaptureBlendSlot &slot) {
 			return EyeTint::Colours(*State, slot.Slot, slot.Source);
 		};
@@ -1363,10 +1364,10 @@ namespace engine::render {
 						uint32_t(Prepared.SceneOpaque),
 						Prepared.SceneTransparent,
 						mouthFrame.Position,
-						blendOrder
+						blends
 					))
 					return false;
-				std::erase_if(blendOrder, [&](const CaptureBlendSlot &slot) {
+				std::erase_if(blends, [&](const CaptureBlendSlot &slot) {
 					return (slot.Slot < cubeFree.size() && cubeFree[slot.Slot] == 0) ||
 						   (doorwayRows && doorway[index][mouth][slot.Slot] != 0);
 				});
@@ -1416,12 +1417,11 @@ namespace engine::render {
 					const SDL_Rect scissor{int(place * cube->Face), 0, int(cube->Face), int(cube->Face)};
 					SDL_SetGPUViewport(pass, &viewportRect);
 					SDL_SetGPUScissor(pass, &scissor);
+					const CaptureSight sight = CaptureSight::Of(viewProjection, cube->Face, cube->Face);
 					const auto faceFrame = FrameUniforms::OfScene(viewProjection, PictureSun());
 					SDL_PushGPUVertexUniformData(Live.Command, 0, &faceFrame, sizeof(faceFrame));
 					if (cullWorld()) {
-						CullCaptureSlots(
-							worldBounds, graph::Frustum::FromViewProjection(viewProjection), worldMask
-						);
+						CullCaptureSlots(worldBounds, sight, worldMask);
 						for (size_t slot = 0; slot < cubeFree.size() && slot < worldMask.size(); ++slot)
 							worldMask[slot] &= cubeFree[slot];
 					} else {
@@ -1450,6 +1450,8 @@ namespace engine::render {
 					DrawWaterPicture(
 						pass, faceFrame, viewProjection, lighting, environment, cube->Face, place
 					);
+					blendOrder = blends;
+					KeepSeen(State->SceneInstances, sight, blendOrder);
 					drawBlended(
 						pass, faceFrame, lighting, viewProjection, mouthFrame.Position, glm::uvec2(cube->Face)
 					);
@@ -1617,6 +1619,7 @@ namespace engine::render {
 					glm::length(glm::vec3(row.HalfExtent.X, row.HalfExtent.Y, row.HalfExtent.Z));
 				return eyeSide * glm::dot(centre - partnerCentre, partnerAxis) > radius;
 			});
+			KeepSeen(State->SceneInstances, CaptureSight::Of(view, output.Width, output.Height), blendOrder);
 			drawBlended(pass, through, lighting, view, {beyond.x, beyond.y, beyond.z}, glm::uvec2(0));
 			SDL_EndGPURenderPass(pass);
 			State->ActivePipeline = {};
@@ -1679,12 +1682,14 @@ namespace engine::render {
 			drawn = !rays || trails || floating;
 			if (!drawn) return true;
 
-			graph::Frustum frustum = graph::Frustum::FromViewProjection(view.Opening);
-			frustum.Planes[graph::Frustum::Near] = {
+			// What is small is so in the whole picture, of which the opening is a part.
+			CaptureSight sight = CaptureSight::Of(view.ViewProjection, output.Width, output.Height);
+			sight.Frustum = graph::Frustum::FromViewProjection(view.Opening);
+			sight.Frustum.Planes[graph::Frustum::Near] = {
 				.Normal = {view.Plane.x, view.Plane.y, view.Plane.z}, .Distance = view.Plane.w
 			};
 			if (cullWorld())
-				CullCaptureSlots(worldBounds, frustum, worldMask);
+				CullCaptureSlots(worldBounds, sight, worldMask);
 			else
 				worldMask.assign(Prepared.SceneReflected, 1);
 			if (trails)
@@ -1767,9 +1772,7 @@ namespace engine::render {
 			// What floats there needs the depth of what stands there.
 			if ((!rays || floating) &&
 				!draw(view.Clipped, worldMask, false, [&](const CaptureBlendSlot &slot) {
-					const scene::DrawInstance &row = State->SceneInstances[slot.Source];
-					return !trailsIn(slot) &&
-						   frustum.Intersects(row.Frame.Position, row.HalfExtent.Magnitude());
+					return !trailsIn(slot) && sight.Sees(State->SceneInstances[slot.Source]);
 				}))
 				return false;
 			if (rays) {

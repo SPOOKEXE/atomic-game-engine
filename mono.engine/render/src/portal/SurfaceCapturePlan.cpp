@@ -342,7 +342,15 @@ namespace engine::render {
 				Clear();
 				return false;
 			}
-			Add(graph::BoundsOf(instances[packed[slot]]));
+			const scene::DrawInstance &row = instances[packed[slot]];
+			core::AABB box = graph::BoundsOf(row);
+			if (row.SkinCount != 0) {
+				// As `graph::MaySee` has it.
+				const float reach = 2.0f * row.HalfExtent.Magnitude();
+				const core::Vector3 room{reach, reach, reach};
+				box = box.Union({row.Frame.Position - room, row.Frame.Position + room});
+			}
+			Add(box, graph::ShowsWhenSmall(row));
 		}
 		return true;
 	}
@@ -350,31 +358,71 @@ namespace engine::render {
 	void CaptureSlotBounds::Clear() {
 		Slots.clear();
 		Blocks.clear();
+		ShowsSmall.clear();
+		Widest.clear();
 	}
 
-	void CaptureSlotBounds::Add(const core::AABB &box) {
+	void CaptureSlotBounds::Add(const core::AABB &box, bool showsSmall) {
+		const float wide =
+			showsSmall ? std::numeric_limits<float>::infinity() : (box.Maximum - box.Minimum).Magnitude();
+		ShowsSmall.push_back(showsSmall);
 		if (Slots.size() % BLOCK == 0) {
 			Blocks.push_back(box);
+			Widest.push_back(wide);
 		} else {
 			Blocks.back() = Blocks.back().Union(box);
+			Widest.back() = std::max(Widest.back(), wide);
 		}
 		Slots.push_back(box);
 	}
 
-	uint32_t CullCaptureSlots(
-		const CaptureSlotBounds &bounds, const graph::Frustum &frustum, std::vector<uint8_t> &mask
+	CaptureSight CaptureSight::Of(const glm::mat4 &viewProjection, uint32_t width, uint32_t height) {
+		// The height at which a unit up covers as many pixels as the longer of a unit across and
+		// a unit up do here.
+		const glm::mat4 rows = glm::transpose(viewProjection);
+		const float across = glm::length(glm::vec3(rows[0])), up = glm::length(glm::vec3(rows[1]));
+		const float pixels = up > 0.0f ? std::max(float(height), float(width) * across / up) : 0.0f;
+		return {
+			graph::Frustum::FromViewProjection(viewProjection),
+			graph::SmallestSeen::Of(viewProjection, pixels, graph::SMALLEST_PIXELS)
+		};
+	}
+
+	bool CaptureSight::Sees(const scene::DrawInstance &row) const {
+		const core::AABB box = graph::BoundsOf(row);
+		if (!graph::MaySee(Frustum, row, box)) return false;
+		return Smallest.Width <= 0.0f || !Smallest.LeavesOut(box) || graph::ShowsWhenSmall(row);
+	}
+
+	void KeepSeen(
+		std::span<const scene::DrawInstance> instances,
+		const CaptureSight &sight,
+		std::vector<CaptureBlendSlot> &order
 	) {
+		std::erase_if(order, [&](const CaptureBlendSlot &slot) {
+			return !sight.Sees(instances[slot.Source]);
+		});
+	}
+
+	uint32_t
+	CullCaptureSlots(const CaptureSlotBounds &bounds, const CaptureSight &sight, std::vector<uint8_t> &mask) {
+		const graph::Frustum &frustum = sight.Frustum;
+		const graph::SmallestSeen &smallest = sight.Smallest;
+		const bool sized = smallest.Width > 0.0f;
 		const size_t count = bounds.Slots.size();
 		mask.assign(count, 0u);
 		uint32_t seen = 0;
 		for (size_t block = 0; block < bounds.Blocks.size(); ++block) {
-			if (!frustum.Intersects(bounds.Blocks[block])) {
+			if (!frustum.Intersects(bounds.Blocks[block]) ||
+				(sized && smallest.LeavesOutAll(bounds.Blocks[block], bounds.Widest[block]))) {
 				continue;
 			}
 			const size_t first = block * CaptureSlotBounds::BLOCK;
 			const size_t last = std::min(first + CaptureSlotBounds::BLOCK, count);
 			for (size_t slot = first; slot < last; ++slot) {
-				if (frustum.Intersects(bounds.Slots[slot])) {
+				const core::AABB &box = bounds.Slots[slot];
+				const bool small = sized && bounds.ShowsSmall[slot] == 0 && smallest.LeavesOut(box);
+				if (!small && frustum.Intersects(box)) {
 					mask[slot] = 1u;
 					++seen;
 				}

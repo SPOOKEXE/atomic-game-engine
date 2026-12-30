@@ -485,14 +485,14 @@ TEST_CASE("a capture keeps only the world slots its frustum can see", "[render][
 	scene::Camera camera;
 	camera.FieldOfViewRadians = 1.57079632679489661923f;
 	const auto matrices = scene::ResolveCamera({}, camera, 1);
-	const auto frustum = graph::Frustum::FromViewProjection(matrices.ViewProjection);
+	CaptureSight sight = CaptureSight::Of(matrices.ViewProjection, 0, 0);
 
 	CaptureSlotBounds bounds;
 	REQUIRE(bounds.Build(instances, packed, COUNT));
 	CHECK(bounds.Slots.size() == COUNT);
 	CHECK(bounds.Blocks.size() == (COUNT + CaptureSlotBounds::BLOCK - 1) / CaptureSlotBounds::BLOCK);
 	std::vector<uint8_t> mask;
-	const uint32_t seen = CullCaptureSlots(bounds, frustum, mask);
+	const uint32_t seen = CullCaptureSlots(bounds, sight, mask);
 	REQUIRE(mask.size() == COUNT);
 	uint32_t marked = 0;
 	for (uint32_t slot = 0; slot < COUNT; ++slot) {
@@ -509,6 +509,40 @@ TEST_CASE("a capture keeps only the world slots its frustum can see", "[render][
 	}
 	CHECK(seen == marked);
 	CHECK(seen < COUNT / 2);
+
+	// The lens has cubes of 0.1 at a distance of 10 cover half a pixel of a picture 100 high, and a
+	// whole one of a picture 200 wide. What glows shows at any size.
+	for (scene::DrawInstance &row : instances)
+		row.HalfExtent = core::Vector3{0.0289f, 0.0289f, 0.0289f};
+	instances[20].EmissiveStrength = 1.0f;
+	REQUIRE(bounds.Build(instances, packed, COUNT));
+	std::vector<CaptureBlendSlot> order;
+	const auto kept = [&](uint32_t width, uint32_t height) {
+		sight = CaptureSight::Of(matrices.ViewProjection, width, height);
+		REQUIRE(OrderCaptureTransparency(instances, packed, 0, COUNT, {}, order));
+		KeepSeen(instances, sight, order);
+		const uint32_t count = CullCaptureSlots(bounds, sight, mask);
+		CHECK(order.size() == count);
+		for (const CaptureBlendSlot &slot : order)
+			CHECK(mask[slot.Slot] == 1);
+		return count;
+	};
+	const uint32_t all = kept(0, 0);
+	CHECK(all >= 4);
+	CHECK(kept(100, 100) == 1);
+	CHECK(mask[COUNT - 1 - 20] == 1);
+	CHECK(kept(200, 100) == all);
+	CHECK(kept(200, 200) == all);
+
+	// Bones may raise an arm out of the box, so a skinned row beside the frustum stays.
+	instances[0].Frame.Position = {10.9f, 0.0f, -10.0f};
+	instances[0].HalfExtent = {0.4f, 0.4f, 0.4f};
+	packed[0] = 0;
+	REQUIRE(bounds.Build(instances, packed, 1));
+	CHECK(CullCaptureSlots(bounds, sight, mask) == 0);
+	instances[0].SkinCount = 1;
+	REQUIRE(bounds.Build(instances, packed, 1));
+	CHECK(CullCaptureSlots(bounds, sight, mask) == 1);
 
 	// A packed slot naming no instance builds nothing.
 	packed[3] = COUNT;
