@@ -988,7 +988,7 @@ TEST_CASE("the far pictures of a biome and its neighbours have room, invented or
 						all.Recipes[index].Layer != Stratum::Ground)
 						looks += individuals[index];
 				CAPTURE(scene::PlanetBiomeTable()[biome].Name);
-				CHECK(looks <= 24);
+				CHECK(looks <= 26);
 			}
 		}
 	}

@@ -45,7 +45,7 @@ guide for someone using it.
   other planets there are. A newcomer takes the `Abundance` of the one it replaces and stands as
   close, crown to crown, or a closed roof opens. It keeps the least `Spacing` of its stratum, so no
   site moves. Each planet has its row of masks in `PlanetSpecies::Biomes`: read it with `BiomesOn`.
-- `IndividualsOf` keeps every biome to 24 far pictures or fewer, for the renderer has places for 80. A
+- `IndividualsOf` keeps every biome to 26 far pictures or fewer, for the renderer has places for 80. A
   biome with more trees or shrubs needs a look at that number first.
 - Thinning by `PlanetAreaAt` keeps density true to area. Never place by u and v without it.
 
