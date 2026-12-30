@@ -261,9 +261,11 @@ Trees keep the light of the sky from foam and from falls, as they do from the gr
 `CrownShade`. A river then mirrors less of the sky where the picture does not show what stands over it.
 
 A mirrored ray looks for the shore and the boats in the picture already drawn, and for the sky where that has no answer.
+A ray that ends behind something no nearer than the water takes the colour of that and not the sky.
 Past the top and the sides of the picture it is taken to go on as it ends there, so a pond in a wood mirrors dark crowns and
-no pale sky, and what is off screen has no true image. Falls and other water are not in that picture either, so a pool does
-not mirror the falls over it. The sun goes by its shadow: water in the shade does not mirror it. Put the ends of a river inside the lake or sea it runs into, at the same height: its
+no pale sky, and what is off screen has no true image. A pool, a lake and a sea also mirror the falls of rivers. No other
+water is mirrored, and a river mirrors no falls. For that the falls in sight are drawn once more, plainer, into a copy of the
+picture. A view without a fall, or without other water, does not pay for it. The sun goes by its shadow: water in the shade does not mirror it. Put the ends of a river inside the lake or sea it runs into, at the same height: its
 surface fades into the other's over the first four metres. Rain draws rings close to the eye and dulls the mirror further
 off.
 

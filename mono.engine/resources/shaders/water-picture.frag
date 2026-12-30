@@ -5,6 +5,9 @@
 // a face of a wormhole's cube. `water-surface.vert` places it, on the same waves as the
 // view's own surface.
 //
+// It also draws the falls of rivers into the copy of the picture that `water-surface.frag`
+// mirrors in all other water.
+//
 // There is no copy of the picture to read, so nothing is bent and only the sky is
 // mirrored. What the water lets through is worked out from its depth at rest, and the
 // blend unit takes that share of what the picture holds behind it.
@@ -81,6 +84,8 @@ void main() {
 	vec3 waveNormal = face ? inNormal : WaterWaveNormal(inNormal, over.Wave.Normal);
 	WaterSheet sheet = SheetAt(inNormal, inFlow, inChannel, inWater.y, inWater.x, inWater.z, WaterAway(distance_) * view.Row.Images.z);
 	shown *= sheet.Cover;
+	// For the mirror of other water in the same view only what falls is wanted.
+	if (view.Row.Wind.y > 0.0) shown *= smoothstep(0.2, 0.6, sheet.Share);
 	if (shown < 0.004) discard;
 	bool under = face || painted ? !fromAir : WaterFromInside(waveNormal, eye, inWorld, inWater.y, sheet, below);
 	if (enclosed && under && !eyeIn) discard;

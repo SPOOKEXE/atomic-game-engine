@@ -361,6 +361,8 @@ namespace engine::render {
 		// Metres along the view to where sight leaves painted water, and far past all else
 		// without any.
 		SDL_GPUTexture *PaintedBack = nullptr;
+		// `Lit` with the falls of rivers in it, for other water to mirror them.
+		SDL_GPUTexture *Falls = nullptr;
 		uint64_t UsedFrame = 0;
 	};
 
@@ -377,6 +379,8 @@ namespace engine::render {
 		TargetPipeline PaintedPicture;
 		TargetPipeline PaintedBack;
 		//@}
+		// `Picture` for `WaterScratch::Falls`, over the depth of the scene and leaving it as it is.
+		TargetPipeline Falls;
 		TargetPipeline Shore;
 		// The ground waves run up, wet or under a thin sheet.
 		TargetPipeline ShoreGround;
@@ -458,6 +462,8 @@ namespace engine::render {
 		SDL_GPUTexture *EnsureGround(WaterScratch &scratch) const;
 		// The same for its `PaintedBack`.
 		SDL_GPUTexture *EnsurePaintedBack(WaterScratch &scratch) const;
+		// The same for its `Falls`.
+		SDL_GPUTexture *EnsureFalls(WaterScratch &scratch) const;
 		// Copies for a view of this size, or null when the device refuses.
 		WaterScratch *
 		EnsureScratch(uint32_t width, uint32_t height, SDL_GPUTextureFormat format, uint64_t frame);

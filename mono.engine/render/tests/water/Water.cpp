@@ -1173,6 +1173,61 @@ TEST_CASE("a river clouds evenly from the feet to a flat glance", "[render][gpu]
 	CHECK(deep < shallow * 0.6);
 }
 
+TEST_CASE("a lake mirrors the fall behind it, and what a stone hides is no sky", "[render][gpu][water][.]") {
+	Scene scene;
+	scene.Add(scene::WaterShape::Rectangle, {60, 3, 60});
+	const ecs::Entity river = scene.Add(scene::WaterShape::River, {1, 1, 1});
+	for (const Vector3 &place :
+		 {Vector3{0, 8.01f, -30}, Vector3{0, 8, -14}, Vector3{0, 0.1f, -13}, Vector3{0, 0.09f, -11}}) {
+		const ecs::Entity point = scene.Store.CreateInstance(scene::WaterPointClass(), "Point");
+		scene.Store.GetMutable<scene::Transform>(point)->Frame.Position = place;
+		auto *shape = scene.Store.GetMutable<scene::WaterPoint>(point);
+		shape->Width = 6;
+		shape->Depth = 0.3f;
+		REQUIRE(scene.Store.SetParent(point, river));
+	}
+	// Dark rock two metres behind it.
+	scene.Rows[1].Frame.Position = {0, 4, -17};
+	scene.Rows[1].HalfExtent = {40, 8, 1};
+	scene.Rows[1].Tint = {.05f, .05f, .05f};
+	scene.Seen.CameraFrame = core::CFrame::LookAt({0, 2, 6}, {0, 2, -13});
+	const auto draw = [&](const char *name, float foam) {
+		scene.Store.GetMutable<scene::WaterAppearance>(river)->Foam = foam;
+		scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+		return scene.Draw(name);
+	};
+	// The water 7 m before the eye mirrors the fall 3.4 m over its foot.
+	const auto below = [](const test::CapturedImage &image) { return MeanOf(image, .46, .7, .54, .8).Sum(); };
+	const auto off = [](const test::CapturedImage &image) { return MeanOf(image, .1, .7, .18, .8).Sum(); };
+	const test::CapturedImage white = draw("white fall", 1.0f), clear = draw("clear fall", 0.0f);
+	const double streak = below(white) - below(clear), aside = off(white) - off(clear);
+	scene.Seen.Camera.RenderFeatures.Disable = scene::FeatureBit(scene::RenderFeature::Reflections);
+	const double refused = below(draw("white, unmirrored", 1.0f)) - below(draw("clear, unmirrored", 0.0f));
+	CAPTURE(streak, aside, refused);
+	CHECK(streak > 40.0);
+	CHECK(std::fabs(aside) < 3.0);
+	CHECK(std::fabs(refused) < 3.0);
+
+	// A stone hangs over the water before a wall of its colour. What the water under it mirrors passes
+	// the wall where the stone hides that, 11 m on and between two steps of the ray. It mirrors what
+	// the water beside it does, and not the sky.
+	scene.Seen.Camera.RenderFeatures = {};
+	scene.Store.DestroyInstance(river);
+	scene.Rows[0].Frame.Position = {0, 4, -28};
+	scene.Rows[0].HalfExtent = {90, 40, 1};
+	scene.Rows[0].Tint = {.05f, .05f, .05f};
+	scene.Rows[1].Frame.Position = {0, 1.2f, -14.2f};
+	scene.Rows[1].HalfExtent = {2, 0.8f, 0.5f};
+	scene.Seen.CameraFrame = core::CFrame::LookAt({0, 1.7f, 2}, {0, 0.2f, -14.2f});
+	scene.Seen.Camera.FieldOfViewRadians = 0.25f;
+	scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+	const test::CapturedImage stone = scene.Draw("stone");
+	const double beside = MeanOf(stone, .05, .47, .15, .53).Sum(),
+				 under = MeanOf(stone, .3, .47, .7, .53).Sum();
+	CAPTURE(beside, under);
+	CHECK(std::fabs(under - beside) < 25.0);
+}
+
 TEST_CASE(
 	"a fall leaves its lip clear, whitens as it tears and foams at the foot", "[render][gpu][water][.]"
 ) {

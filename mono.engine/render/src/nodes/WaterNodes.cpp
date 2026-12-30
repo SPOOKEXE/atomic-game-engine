@@ -454,6 +454,8 @@ namespace engine::render {
 		// @param smooth For what waves left on a shore, or null for a shader without foam.
 		// @param nets   The light on the bed of each body, which goes behind the images of the
 		//               shore, or none for a shader without it.
+		// @param scenes What the first sampler is for a river, and with the falls in it for all
+		//               other water, or none to leave it. A river would see itself fall through itself.
 		void DrawSurfaces(
 			SDL_GPUCommandBuffer *command,
 			SDL_GPURenderPass *pass,
@@ -467,6 +469,7 @@ namespace engine::render {
 			uint32_t ownImages,
 			std::span<const NetImage> nets,
 			SDL_GPUSampler *netSampler,
+			std::span<const SDL_GPUTextureSamplerBinding> scenes,
 			RendererAccess::Impl &state,
 			const PaintedPass &painted,
 			FrameResult &result
@@ -495,6 +498,7 @@ namespace engine::render {
 										? 0
 										: PlaceWaterGrid(row, draw.Kind, sight.EyeOver(row.Place.y));
 				BindShore(pass, water, set, set.Field.Bodies[index].Body, nearest, ownImages, true, row);
+				if (!scenes.empty()) SDL_BindGPUFragmentSamplers(pass, 0, &scenes[river ? 0 : 1], 1);
 				const bool enclosed = set.Field.Bodies[index].Enclosed;
 				if (enclosed)
 					row.Rows.z =
@@ -676,6 +680,9 @@ namespace engine::render {
 		Build.AddPipeline(Made.Picture, info, surface, pictured);
 		chunks.target_info.num_color_targets = 1;
 		Build.AddPipeline(Made.PaintedPicture, chunks, brushed, pictured);
+		SDL_GPUGraphicsPipelineCreateInfo falls = info;
+		falls.depth_stencil_state.enable_depth_write = false;
+		Build.AddPipeline(Made.Falls, falls, surface, pictured);
 
 		// Where sight leaves such water, whatever else is in the way.
 		const SDL_GPUColorTargetDescription back{
@@ -1153,6 +1160,11 @@ namespace engine::render {
 		hidden.store_op = SDL_GPU_STOREOP_STORE;
 		hidden.cycle = false;
 		const std::vector<WaterSeen> turns = InTurns(set, seen, viewProjection);
+		WaterSeen falling = seen;
+		std::erase_if(falling.Bodies, [&](uint32_t index) {
+			const auto river = std::ranges::find(set.Rivers, index, &WaterRiver::Body);
+			return river == set.Rivers.end() || river->Channels->RiverFalls().empty();
+		});
 		FindUnderWater(set, turns);
 		SDL_GPUTexture *const ground = turns.size() > 1 ? water.EnsureGround(*scratch) : scratch->Depth;
 		if (ground == nullptr) {
@@ -1161,6 +1173,16 @@ namespace engine::render {
 		}
 		for (size_t index = 0; index < turns.size(); ++index) {
 			const WaterSeen &turn = turns[index];
+			// Falls are water themselves, so no copy of the picture has them. Still water before
+			// them mirrors them all the same.
+			SDL_GPUTexture *const falls =
+				view.Wind.x == 0.0f && !falling.Bodies.empty() && water.Falls != nullptr &&
+						std::ranges::any_of(
+							turn.Bodies,
+							[&](uint32_t body) { return set.Bodies[body].Kind != WaterKind::River; }
+						)
+					? water.EnsureFalls(*scratch)
+					: nullptr;
 			// What glass behind this water takes of the sky, which is not in the picture yet.
 			SDL_GPUTextureSamplerBinding takes{State->FallbackTexture, nearest};
 			if (std::ranges::find(Live.UnderWater, index) != Live.UnderWater.end())
@@ -1174,9 +1196,45 @@ namespace engine::render {
 				SDL_CopyGPUTextureToTexture(copy, &source, &destination, lit.Width, lit.Height, 1, true);
 			};
 			keep(lit.Texture, scratch->Lit);
+			if (falls != nullptr) keep(lit.Texture, falls);
 			keep(linear.Texture, scratch->Depth);
 			if (index == 0 && ground != scratch->Depth) keep(linear.Texture, ground);
 			SDL_EndGPUCopyPass(copy);
+			if (falls != nullptr) {
+				SDL_GPUColorTargetInfo mirrored = colour;
+				mirrored.texture = falls;
+				SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &mirrored, 1, &hidden);
+				if (pass == nullptr) return false;
+				const TargetFormats formats = PackTargetFormats(lit.Format, depth.Format);
+				State->Graphics.Bind(pass, water.Falls, formats);
+				SDL_SetGPUViewport(pass, &viewport);
+				SDL_BindGPUFragmentSamplers(pass, 0, &samplers[2], 2);
+				SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
+				WaterViewRow only = view;
+				only.Wind.y = 1.0f;
+				DrawSurfaces(
+					Live.Command,
+					pass,
+					water,
+					set,
+					only,
+					sight,
+					falling,
+					nearest,
+					State->SurfaceSampler,
+					2,
+					{},
+					nullptr,
+					{},
+					*State,
+					{},
+					Result
+				);
+				SDL_EndGPURenderPass(pass);
+			}
+			const std::array scenes{
+				samplers[0], SDL_GPUTextureSamplerBinding{falls != nullptr ? falls : scratch->Lit, smooth}
+			};
 
 			SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, targets.data(), 2, &hidden);
 			if (pass == nullptr) return false;
@@ -1220,6 +1278,7 @@ namespace engine::render {
 				static_cast<uint32_t>(samplers.size()),
 				nets,
 				smooth,
+				scenes,
 				*State,
 				painted,
 				Result
@@ -1409,6 +1468,7 @@ namespace engine::render {
 				1,
 				{},
 				nullptr,
+				{},
 				*State,
 				PaintedPass{
 					.Device = State->PaintedWater.get(),
@@ -1516,6 +1576,7 @@ namespace engine::render {
 			static_cast<uint32_t>(samplers.size()),
 			{},
 			nullptr,
+			{},
 			*State,
 			PaintedPass{
 				.Device = State->PaintedWater.get(),

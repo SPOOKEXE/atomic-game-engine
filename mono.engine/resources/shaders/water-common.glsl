@@ -45,7 +45,8 @@ struct WaterView {
 	vec4 Shadow;
 	vec4 FogColour;
 	vec4 Fog;
-	// x 1 where the view refuses reflections and y 1 where it refuses refraction, z wakes,
+	// x 1 where the view refuses reflections and y 1 where it refuses refraction, or, for
+	// `water-picture.frag`, 1 where only what falls is drawn, z wakes,
 	// w texels of the images of what the scene is made of for each pixel, or 0 without them. A
 	// body has the wind over it.
 	vec4 Wind;

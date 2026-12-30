@@ -111,7 +111,8 @@ float SceneDepthAt(vec2 uv) {
 // How sure it is runs smoothly to nothing wherever the picture has no answer, so
 // two pixels side by side never switch between the two. Past what it may have missed the
 // ray goes on: behind a thin stem stands the bank, and the sky in its place would show
-// as bright grain. Returns the sky's share of the light and adds the picture's to
+// as bright grain. One that never comes out again meets no sky, and shows what it went behind,
+// if that is no nearer than the water. Returns the sky's share of the light and adds the picture's to
 // `seen`, with how much of it there is. `shade` is how much of the sun is hidden there.
 //
 // Over its upper edge and its sides the picture is taken to go on as it ends there, for a pond in a
@@ -134,6 +135,9 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade
 	// The end of the last step, and how far behind a solid it was, at most 0 where it was not.
 	float before = 0.0, behind = 0.0;
 	vec2 last = vec2(0.0);
+	// Where it last went behind something, and whether that may stand for what is there.
+	vec2 into = vec2(0.0);
+	float hidden = 0.0;
 	for (int index = 0; index < REFLECTED_STEPS; index++) {
 		float travelled = before + reach;
 		vec3 at = OverPicture(start, along, travelled);
@@ -157,6 +161,8 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade
 				vec3 place = OverPicture(start, along, far);
 				uv = place.xy;
 				deep = place.z - SceneDepthAt(clamp(uv, 0.0, 1.0));
+				into = clamp(uv, 0.0, 1.0);
+				hidden = smoothstep(0.7, 0.9, (place.z - deep) / start.w);
 			}
 			// Further behind than a step is the gap under something, not a face.
 			float gap = deep / (reach * 0.5 + 0.3);
@@ -170,13 +176,16 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade
 				left -= met;
 				if (left < 0.02) break;
 			}
+		} else {
+			hidden = 0.0;
 		}
 		before = travelled;
 		behind = beyond;
 		last = at.xy;
 		reach *= 1.4;
 	}
-	return sky * (open + left);
+	seen += vec4(textureLod(sceneImage, into, 0.0).rgb, 1.0) * left * hidden;
+	return sky * (open + left * (1.0 - hidden));
 }
 
 // What the slopes inside one pixel mirror between them. `spread` is how far those
