@@ -52,9 +52,10 @@ namespace planetbake {
 
 	// The ball from 2.5 radii up, the sun a little beside the eye.
 	//
+	// @param ground With a map, whose cells are what is drawn: nothing finer would show.
 	// @param layers What the bake was made with, for the layers that are not of the map.
 	Picture DrawGlobe(
-		const engine::scene::PlanetMap &map,
+		const engine::scene::PlanetGround &ground,
 		const engine::scene::PlanetBakeLayers &layers,
 		const View &view,
 		Layer layer,

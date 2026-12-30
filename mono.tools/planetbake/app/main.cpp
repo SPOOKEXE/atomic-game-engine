@@ -167,12 +167,13 @@ int main(int argc, char **argv) {
 
 	const fs::path folder(text("pictures"));
 	const auto side = uint32_t(number("picture-side", 900.0));
+	const auto ground = scene::PlanetGround::Make(planet, map);
 	const auto draw = [&](planetbake::Layer layer) {
 		bool all = true;
 		for (const planetbake::View &view : planetbake::VIEWS)
 			all &= WritePicture(
 				folder / (std::string(planetbake::Describe(layer)) + "-" + std::string(view.Name) + ".png"),
-				planetbake::DrawGlobe(*map, report.Layers, view, layer, side)
+				planetbake::DrawGlobe(*ground, report.Layers, view, layer, side)
 			);
 		return all;
 	};
@@ -181,7 +182,6 @@ int main(int argc, char **argv) {
 			(layer == planetbake::Layer::Land || arguments.Has("layers")) && !draw(layer))
 			return 1;
 	if (!arguments.Has("flight") && !arguments.Has("tour")) return 0;
-	const auto ground = scene::PlanetGround::Make(planet, map);
 	const auto fly = [&](const std::string &name, const planetbake::Flight &flight) {
 		return WritePicture(
 			folder / (name + ".png"), planetbake::DrawFlight(*ground, flight, side * 16 / 9, side)

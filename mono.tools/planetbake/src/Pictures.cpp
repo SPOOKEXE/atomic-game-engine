@@ -133,8 +133,13 @@ namespace planetbake {
 	}
 
 	Picture DrawGlobe(
-		const PlanetMap &map, const PlanetBakeLayers &layers, const View &view, Layer layer, uint32_t side
+		const PlanetGround &ground,
+		const PlanetBakeLayers &layers,
+		const View &view,
+		Layer layer,
+		uint32_t side
 	) {
+		const PlanetMap &map = *ground.Map();
 		Picture picture{side, side, std::vector<std::byte>(size_t(side) * side * 4)};
 		const PlanetPlace out = WayAt(view.Latitude, view.Longitude);
 		const PlanetPlace right = Unit(Cross(
@@ -185,11 +190,12 @@ namespace planetbake {
 								colour = LayerColour(map, layers, at, layer, sea);
 								light = 0.6 + 0.4 * light;
 							} else {
-								const double warm = Warm(map, way, place.Height);
+								const auto climate = ground.ClimateAt(way, place.Height);
+								const double warm = double(climate.Temperature);
 								if (sea || lake)
 									colour = Sea(sea ? double(about.SeaLevel) - place.Height : 20.0, warm);
 								else {
-									colour = Cover(warm, place.Moisture, steep * 2.0);
+									colour = Cover(warm, double(climate.Moisture), steep * 2.0);
 									const double flow = PlanetMap::FlowOf(cell.Flow);
 									if (warm > -8.0)
 										colour =
