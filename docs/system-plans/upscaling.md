@@ -1,6 +1,7 @@
 # Upscaling for players: a choice of upscaler, drawn size and target size
 
-Status: in work for v0.28, started 2026-12-30.
+Status: built on 2026-12-30, S1 to S7. `neural` passed its gate and ships. How to use it all is in
+[RENDERING_PRESETS.md](../engine/RENDERING_PRESETS.md#choosing-an-upscaler).
 
 ## What there is and what is missing
 
@@ -70,9 +71,17 @@ instead of having to guess:
 |---|---|
 | this frame's colour, and where in the pixel it was sampled | the scene and the camera's jitter |
 | the history's colour at this place, and how many frames are in it | the last output, moved by the exact velocity |
-| whether this place was hidden before | the last depth against this one, and whether it was another object |
+| whether this place was hidden before | the last depth against this one, moved by the velocity |
+| the darkest and the lightest it was around here lately | a box of colours that closes bit by bit |
 | how the thing moves by itself, and how that changed since the last frame | the velocity less the camera's part: rigid bodies, bones and cloth are in it |
 | the network's own state | its last output, moved the same way |
+
+Entity ids were left out: the depth already told where one thing had covered another. In training, the two
+inputs of a thing's own motion brought no gain that could be measured. They stay, as they cost next to nothing.
+
+It has two layers of 24 channels at the drawn size and one more that answers, 13,752 multiply-adds a drawn pixel. The box
+of colours is there for things thinner than a drawn pixel: most frames miss them, and the colours of one frame alone
+would trim them away. For the same reason it was also trained on drawn fences, bars and discs.
 
 What no velocity describes (particles, water, moving shadows, reflections) is what it has to learn from the colours.
 
@@ -81,8 +90,19 @@ with whole demos kept back to judge it. The weights are in the shader. Nothing i
 no licence but ours: the code and weights of CoWTracker2 and
 [ActionMeshV2](https://actionmeshv2.rsabathier.com/) are for noncommercial research only, and both run on finished video.
 
+Judged once on eight demos that neither trained nor chose it, mean change of the error:
+
+| | against `temporal` | against `fsr2` |
+|---|---|---|
+| Settled | -27 % | -14 % |
+| Moving | -26 % | -13 % |
+| Flicker | -20 % | -10 % |
+
+`fsr2` is still better on two of the eight when settled, RainYard and Workshop. Fast small parts leave short faint trails,
+weaker than those of `temporal`; `fsr2` leaves none.
+
 A frame at 125 a second has 8 ms for everything. The upscaler gets 2 of them at 1440 lines on the RTX 4090, and at most 4 at
-2160.
+2160. It takes 0.73 and 1.6.
 
 ## Not built
 

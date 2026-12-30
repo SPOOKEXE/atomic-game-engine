@@ -68,7 +68,7 @@ change one setting and it reads `Custom`.
 
 A player's own choice goes first (`client --upscaler FSR2 --render-scale 50% --upscale-target 1440p`, the ESC menu,
 Studio's Client Settings), then `Lighting` (`server --upscaler` writes it), then the frame. It also goes before
-`RaytraceUpscaler`. One that cannot run gives way to the next best, with the reason in the log.
+`RaytraceUpscaler`. `Neural` has the least error on any card and draws half. One that cannot run gives way to the next best, with the reason in the log.
 
 ## What goes wrong
 

@@ -491,7 +491,7 @@ and Unreal's [virtual texturing](https://dev.epicgames.com/documentation/en-us/u
 P2. Upscaling is done; the frame-budget control is not.
 
 The `upscale` node splits a view into a drawn size and a shown size, with the
-engine's own temporal upscaler, FSR 1, FSR 2.2.1 or, in a build with NVIDIA's SDK, DLSS. The `velocity` node gives it
+engine's own temporal upscaler, its own network, FSR 1, FSR 2.2.1 or, in a build with NVIDIA's SDK, DLSS. The `velocity` node gives it
 the motion of the camera and of parts that moved, posed or deformed. Each view
 keeps its own history, which starts over after a cut, a teleport or a resize.
 Translucent effects count as reactive, and the interface stays at display size.

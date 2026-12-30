@@ -601,6 +601,7 @@ antialiasing.
 | `temporal` | The engine's own. It moves the camera inside a pixel each frame and adds the frames up. | Most games. It is the default. |
 | `fsr2` | AMD FidelityFX Super Resolution 2.2.1. It works the same way with more passes. | Fine wires and patterns that hardly move. |
 | `fsr1` | AMD FidelityFX Super Resolution 1. It enlarges one frame by its edges. | Where the picture may not lag at all. Thin things flicker. |
+| `neural` | The engine's own network. It decides for each pixel how much of the history to keep and which new samples to take. It draws half of each side, whatever `scale` says. | The nearest picture of those that run on any card, moving or still. Fast small things leave faint trails. |
 | `dlss` | NVIDIA Deep Learning Super Sampling, a network of theirs. | NVIDIA cards, in a build that has it. |
 | `none` | Nothing. The scene is drawn at the view's size, whatever `scale` says. | Seeing and measuring a frame as it is. |
 
@@ -690,7 +691,14 @@ row with another machine's.
 | `temporal` | 0.19 ms | 0.015 ms | 0.042 ms |
 | `fsr2` | 0.22 ms | 0.015 ms | 0.075 ms |
 
-The scene in that table is so cheap that drawing it small saves nothing. Upscaling
+The `upscale` pass alone in the Workshop demo, from half of each side, median of 163 frames at 2550 to 2640 MHz:
+
+| Target | `temporal` | `fsr2` | `neural` |
+|---|---|---|---|
+| 2560 by 1440 | 0.18 ms | 0.30 ms | 0.73 ms |
+| 3840 by 2160 | | | 1.64 ms |
+
+The scene in the first table is so cheap that drawing it small saves nothing. Upscaling
 pays when a pixel costs more, as it does with traced light.
 
 Finding the rows that moved takes the processor 0.5 ms for 100,000 rows that
@@ -712,6 +720,15 @@ Built up to twice the view's size and fitted to it, the still picture is nearer:
 DLSS takes no picture that small. At 640 by 400 it has 0.008 where `temporal` has 0.012.
 
 `UpscaleGpu.cpp` and `DlssGpu.cpp` hold these and the histories to limits.
+
+## The network of `neural`
+
+It was trained on the built-in demos against the same frames drawn at 16 samples a pixel. On eight demos it never saw, its
+error is 27 % less than that of `temporal` settled and 26 % less moving, and 14 % and 13 % less than that of `fsr2`. The
+weights are in the shaders and are ours. [The plan](../system-plans/upscaling.md#the-network) says how it works, and
+[scripts/neural-upscaler](../../scripts/neural-upscaler/README.md) trains it again. A browser gets `temporal`, because a
+pass of the network writes seven images and [WebGPU](https://developer.mozilla.org/en-US/docs/Web/API/GPUSupportedLimits)
+promises four.
 
 ## DLSS
 
