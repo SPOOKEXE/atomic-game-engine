@@ -11,6 +11,9 @@
 -- Attributes: `View` is "Flight", a side such as "NE", or a biome such as "Rain Forest". `Second` is where the flight
 -- begins, and `Held` true stops it there. "Map" is the map, and "Khepri Terraces" a body with one of its places. `Eye`
 -- is how many metres over the ground a biome is seen from. `Labels` set to false hides the lines of text.
+-- `Animals` set to false leaves the planet without them. `Animal` true, or the name of a kind, looks at the nearest ones of the
+-- biome that `View` names, from as many metres off as `From` says; "6 25 80" goes from one to the next. `LifeSecond`
+-- is the second of the shared clock at which the animals begin, for a picture that can be taken twice.
 local InputActionService = game:GetService("InputActionService")
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
@@ -21,6 +24,7 @@ local UserInputService = game:GetService("UserInputService")
 local PlanetBiomes = require((script :: any).PlanetBiomes)
 local PlanetFlight = require((script :: any).PlanetFlight)
 local PlanetFree = require((script :: any).PlanetFree)
+local PlanetLife = require((script :: any).PlanetLife)
 local PlanetMap = require((script :: any).PlanetMap)
 local PlanetSea = require((script :: any).PlanetSea)
 local PlanetSystem = require((script :: any).PlanetSystem)
@@ -53,6 +57,13 @@ for _, row in PlanetSystem.Bodies do
 	table.insert(bodies, ground:WaitForChild(row.Name, 30) :: TerrainPlanet)
 end
 local free = PlanetFree.new(camera, ground, bodies)
+
+local life = if script:GetAttribute("Animals") ~= false then PlanetLife.new(aurelia, ground) else nil
+local lifeBegins = script:GetAttribute("LifeSecond")
+local lifeRuns = 0
+local function lifeClock(): number
+	return if type(lifeBegins) == "number" then lifeBegins + lifeRuns else workspace:GetServerTimeNow()
+end
 local sea = if script:GetAttribute("Sea") ~= false then PlanetSea.new(ground, aurelia, camera) else nil
 
 -- --- places ------------------------------------------------------------------
@@ -451,9 +462,70 @@ RunService.Heartbeat:Connect(function(delta: number)
 	if sea ~= nil then
 		sea.Step(delta)
 	end
+	lifeRuns += delta
+	if life ~= nil then
+		life:Step(lifeClock(), delta, camera.CFrame.Position)
+	end
 	tell(delta)
 	adapt(1 - math.exp(-delta * 1.5))
 end)
+
+-- Looks at the nearest animal of a kind, or of a biome, from so many metres off, where nothing stands between.
+local function showAnimal(name: string, metres: number)
+	if life == nil then
+		return
+	end
+	local eye = camera.CFrame.Position
+	life.Calm = true
+	life:Settle(lifeClock(), eye)
+	local place, ahead, middle, kind = life:Nearest(eye, name)
+	if place == nil or kind == nil then
+		print(`Planet: no animal of {name} near here`)
+		return
+	end
+	local up = workspace:GetUpAt(place)
+	-- From near by one animal fills the picture, from afar the group.
+	local aim = if metres > 15 then middle:Lerp(place, 0.5) else place
+	aim += up * kind.Length * 0.55
+	local low = 1.7
+	local best, spot = -math.huge, eye
+	local side = ahead:Cross(up).Unit
+	for step = 0, 23 do
+		local turn = math.rad(step * 15 + 7)
+		local way = side * math.cos(turn) + ahead * math.sin(turn)
+		local from = place + way * metres
+		local foot = ground:FindGround(from + up * 40, up * -90)
+		if foot ~= nil and workspace:GetWaterAt(foot + up * 0.05) == nil or foot ~= nil and kind.Way == "Swim" then
+			local at = (foot :: Vector3) + up * low
+			-- Open ground between, the sun behind the eye, and a side view rather than a tail.
+			local worth = way:Dot(PlanetFlight.Sunward) * 1.2 + math.abs(math.cos(turn)) * 0.6 + math.sin(turn) * 0.3
+			local line = aim - at
+			for part = 0.1, 0.9, 0.1 do
+				local on = at + line * part
+				local floor = ground:FindGround(on + up * 30, up * -60)
+				if floor ~= nil and (on - floor):Dot(up) < 0.4 then
+					worth -= 1
+				end
+			end
+			local plants = game:GetService("VegetationService"):GetPlantsNear(at, math.min(metres, 40), nil, { Ground = false, MaxPlants = 300 })
+			for _, plant in plants do
+				if plant.Height > 1 then
+					local to = plant.Position - at
+					local along = to:Dot(line.Unit)
+					if along > -1 and along < line.Magnitude and (to - line.Unit * along - up * (to - line.Unit * along):Dot(up)).Magnitude < 0.6 + plant.Height * 0.16 then
+						worth -= 1.5
+					end
+				end
+			end
+			if worth > best then
+				best, spot = worth, at
+			end
+		end
+	end
+	mode, speed = `{kind.Name} from {metres} m`, 0
+	camera.CFrame = CFrame.lookAt(spot, aim, up)
+	print(`Planet: {kind.Name}, {metres} m off, {life.Count} animals in {life.Groups} groups`)
+end
 
 local view = script:GetAttribute("View")
 local first = SIDES[2]
@@ -486,6 +558,18 @@ for index, place in PlanetBiomes.Places do
 			waited += task.wait()
 		end
 		showBiome(index)
+		local wanted = script:GetAttribute("Animal")
+		if wanted ~= nil and wanted ~= false then
+			local from = script:GetAttribute("From")
+			local name = if type(wanted) == "string" and wanted ~= "true" then wanted else place.Name
+			for metres in string.gmatch(tostring(if from ~= nil then from else 25), "[%d%.]+") do
+				-- The woods have to stand before anybody can look past them.
+				task.wait(3)
+				showBiome(index)
+				task.wait(0.5)
+				showAnimal(name, tonumber(metres) or 25)
+			end
+		end
 	end
 end
 for index, dive in PlanetSea.Dives do

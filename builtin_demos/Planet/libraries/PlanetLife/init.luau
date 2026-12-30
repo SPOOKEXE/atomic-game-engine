@@ -1,0 +1,674 @@
+--!native
+--!strict
+--!optimize 2
+-- The animals of a planet. Each piece of its ground has its groups of them, the same for everybody: they come from the
+-- planet's `Seed`, the biomes of the place and the shared clock. Nothing of it is sent or saved, no animal is a part, and
+-- there is none far from the eye.
+--
+--     local life = PlanetLife.new(planet, workspace.Terrain)
+--     RunService.Heartbeat:Connect(function(delta) life:Step(workspace:GetServerTimeNow(), delta, camera.CFrame.Position) end)
+--
+-- The kinds are in the libraries beside this one, one for each biome: `Kinds.Biomes` lists them. `Kinds` says what a kind
+-- is, `Body` builds one, `Coat` and `Rig` are its look and how it moves on the graphics card, `Herds` where each is.
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Body = require(script.Body)
+local Cells = require(script.Cells)
+local Coat = require(script.Coat)
+local Herds = require(script.Herds)
+local Kinds = require(script.Kinds)
+local Land = require(script.Land)
+local Rig = require(script.Rig)
+
+local PlanetLife = {}
+PlanetLife.Body, PlanetLife.Coat, PlanetLife.Kinds, PlanetLife.Rig = Body, Coat, Kinds, Rig
+
+export type Species = Kinds.Species
+
+local POINT = 48
+local HIDDEN = 0xFFFFFFFF
+-- Meshes that one `InstanceGroup` holds, and animals that are drawn at most.
+local MESHES, MOST = 32, 200
+-- Over this many metres above the ground nothing lives.
+local CEILING = 3000
+-- Probes of the ground in one frame before no more groups are laid out.
+local PROBES = 40
+
+-- The kinds of a library beside this one, or none where it is missing or broken.
+local function kindsOf(library: string): { Species }
+	-- "PlanetSea.Animals" is the module Animals in the library PlanetSea.
+	local module: Instance? = script.Parent
+	for _, name in string.split(library, ".") do
+		module = if module ~= nil then module:FindFirstChild(name) else nil
+	end
+	if module == nil then
+		return {}
+	end
+	local good, found = pcall(require :: any, module)
+	if not good or type(found) ~= "table" then
+		warn(`PlanetLife: {library}: {found}`)
+		return {}
+	end
+	local kinds: { Species } = {}
+	for _, one in found :: { Species } do
+		local faults = Kinds.Faults(one)
+		if #faults == 0 then
+			table.insert(kinds, one)
+		else
+			warn(`PlanetLife: {library}: {one.Name}: {table.concat(faults, "; ")}`)
+		end
+	end
+	return kinds
+end
+
+-- All kinds by biome, those of the water under `Kinds.Water`.
+function PlanetLife.All(): { [string]: { Species } }
+	local all: { [string]: { Species } } = {}
+	for _, biome in Kinds.Biomes do
+		all[biome.Name] = kindsOf(biome.Library)
+	end
+	all[Kinds.Water] = kindsOf(Kinds.WaterLibrary)
+	return all
+end
+
+-- --- meshes -------------------------------------------------------------------
+
+local LAYOUT = {
+	IndexFormat = "u32", Stride = Body.Stride, Position = 0, Normal = 12, UV = 24,
+	Attribute0 = 32, Attribute1 = 48, Attribute2 = 64, Attribute3 = 80,
+}
+
+-- What `Body` built as a part that a group draws. It waits in storage.
+function PlanetLife.Part(name: string, built: Body.Built, material: Material): MeshPart
+	local mesh = Instance.new("EditableMesh")
+	mesh.Name = name
+	mesh.Parent = ReplicatedStorage
+	local points, order = buffer.create(built.Count * Body.Stride), buffer.create(built.Corners * 4)
+	buffer.copy(points, 0, built.Points, 0, buffer.len(points))
+	buffer.copy(order, 0, built.Order, 0, buffer.len(order))
+	local layout = table.clone(LAYOUT) :: any
+	layout.VertexCount = built.Count
+	-- Whoever hands the engine a mesh waits for the end of the frame.
+	task.spawn(function()
+		if not mesh:SetGeometryFromBuffer(layout, points, order) then
+			warn(`PlanetLife: the mesh of {name} was refused`)
+		end
+	end)
+	local part = Instance.new("MeshPart")
+	part.Name = name
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.Size = built.High - built.Low
+	part.MeshId = mesh.ContentId
+	part.Color = Color3.new(1, 1, 1)
+	part.MaterialInstance = material
+	part.Parent = ReplicatedStorage
+	return part
+end
+
+type Drawn = {
+	Group: InstanceGroup,
+	-- How many of its meshes are given away, and the points: 48 bytes a slot.
+	Meshes: number,
+	Points: buffer,
+	Free: { number },
+	Used: number,
+	Shown: boolean,
+}
+
+type Stock = {
+	Species: Species,
+	Material: Material,
+	Drawn: Drawn,
+	-- The number of the first of its meshes in the group. One look has three, near to far.
+	First: number,
+	Looks: number,
+	-- How many are built so far, the far ones first.
+	Built: number,
+}
+
+type Cell = { Homes: { Cells.Home }, Herds: { [number]: Herds.Herd | false }, Row: number, Column: number }
+
+export type Life = {
+	Step: (self: Life, clock: number, delta: number, eye: Vector3) -> (),
+	-- Lays out all that is in reach of a place at once, for a picture right after a jump.
+	Settle: (self: Life, clock: number, eye: Vector3) -> (),
+	-- The nearest animal of a biome or of one kind: its place, its way ahead, its group's middle, and its kind.
+	Nearest: (self: Life, eye: Vector3, wanted: string?) -> (Vector3?, Vector3, Vector3, Species?),
+	-- True: nothing shies from the eye, for a picture from near by.
+	Calm: boolean,
+	-- Animals and groups drawn in the last frame.
+	Count: number,
+	Groups: number,
+	Destroy: (self: Life) -> (),
+}
+
+-- `only` keeps one biome or one kind.
+function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): Life
+	local radius, seed = planet.Radius, planet.Seed
+	local all = PlanetLife.All()
+	local hashes: { [Species]: number } = {}
+	local biomeOf: { [Species]: string } = {}
+	local reach = 0
+	for biome, list in all do
+		for index = #list, 1, -1 do
+			local one = list[index]
+			if only ~= nil and only ~= biome and only ~= one.Name then
+				table.remove(list, index)
+			else
+				hashes[one] = Kinds.Hash(one.Name)
+				biomeOf[one] = biome
+				reach = math.max(reach, one.Reach + one.Roam + one.Spread)
+			end
+		end
+	end
+
+	local life = { Count = 0, Groups = 0, Calm = false }
+	local cells: { [number]: Cell } = {}
+	local herds: { Herds.Herd } = {}
+	local stocks: { [Species]: Stock } = {}
+	local drawns: { Drawn } = {}
+	local waiting: { Stock } = {}
+	local plants: Instance? = nil
+
+	-- The frame of all points: a level plane at a place near the eye, that stands still on the planet.
+	local anchored = false
+	local latitude, longitude, altitude = 0, 0, 0
+	local middle, right, up, back = Vector3.zero, Vector3.xAxis, Vector3.yAxis, Vector3.zAxis
+	-- The way from the planet's middle to it, in full numbers.
+	local ax, ay, az = 0, 1, 0
+	local scannedX, scannedZ = math.huge, math.huge
+
+	local function wayOf(lat: number, lon: number): (number, number, number)
+		local a, b = math.rad(lat), math.rad(lon)
+		return math.cos(a) * math.sin(b), math.sin(a), math.cos(a) * math.cos(b)
+	end
+
+	local function degreesAt(place: Vector3): (number, number)
+		local to = place - middle
+		-- From the anchor and not from the planet's middle, which is too far off for a Vector3.
+		local x = ax * (radius + altitude) + to.X
+		local y = ay * (radius + altitude) + to.Y
+		local z = az * (radius + altitude) + to.Z
+		return math.deg(math.asin(math.clamp(y / math.sqrt(x * x + y * y + z * z), -1, 1))), math.deg(math.atan2(x, z))
+	end
+
+	-- A level pair of axes at a place, the same for everybody who asks.
+	local function axes(x: number, y: number, z: number): (Vector3, Vector3, Vector3)
+		local out = Vector3.new(x, y, z)
+		local other = if math.abs(y) < 0.9 then Vector3.yAxis else Vector3.xAxis
+		local r = other:Cross(out).Unit
+		return r, out, r:Cross(out)
+	end
+
+	-- Where a group's plane is against the points' frame.
+	local function hang(herd: Herds.Herd)
+		local home, land = herd.Home, herd.Land
+		local x, y, z = wayOf(home.Latitude, home.Longitude)
+		local high = (herd :: any).Altitude :: number
+		local far, own = radius + high, radius + altitude
+		-- What is subtracted here is a million metres long, so not in Vector3s.
+		local dx, dy, dz = x * far - ax * own, y * far - ay * own, z * far - az * own
+		herd.OX = dx * right.X + dy * right.Y + dz * right.Z
+		herd.OY = dx * up.X + dy * up.Y + dz * up.Z
+		herd.OZ = dx * back.X + dy * back.Y + dz * back.Z
+		herd.Cos, herd.Sin = land.Right:Dot(right), land.Right:Dot(back)
+	end
+
+	local function anchor(eye: Vector3)
+		if not anchored then
+			-- The eye itself is the first anchor, straight over the place that is wanted.
+			ax, ay, az = workspace:GetUpAt(eye).X, workspace:GetUpAt(eye).Y, workspace:GetUpAt(eye).Z
+			altitude = planet:GetAltitudeAt(eye)
+			middle = eye
+		end
+		local lat, lon = degreesAt(eye)
+		latitude, longitude, altitude = lat, lon, planet:GetAltitudeAt(eye) // 1
+		ax, ay, az = wayOf(lat, lon)
+		right, up, back = axes(ax, ay, az)
+		middle = planet:PointAt(lat, lon, altitude)
+		anchored = true
+		scannedX = math.huge
+		for _, herd in herds do
+			hang(herd)
+		end
+		for _, stock in stocks do
+			stock.Material:SetMaterialParameter("sky", Rect.new(up.X, up.Y, up.Z, stock.Species.Reach))
+		end
+	end
+
+	-- --- what is drawn --------------------------------------------------------
+
+	local function drawnFor(meshes: number): Drawn
+		local last = drawns[#drawns]
+		if last ~= nil and last.Meshes + meshes <= MESHES then
+			return last
+		end
+		local group = Instance.new("InstanceGroup")
+		group.Name = `Animals {#drawns + 1}`
+		group.Enabled = false
+		group.Parent = workspace
+		local points = buffer.create(MOST * POINT)
+		local free = {}
+		for slot = MOST - 1, 0, -1 do
+			buffer.writeu32(points, slot * POINT + 40, HIDDEN)
+			table.insert(free, slot)
+		end
+		local made: Drawn = { Group = group, Meshes = 0, Points = points, Free = free, Used = 0, Shown = false }
+		table.insert(drawns, made)
+		return made
+	end
+
+	local function stockOf(species: Species): Stock
+		local known = stocks[species]
+		if known ~= nil then
+			return known
+		end
+		local looks = if species.Variants ~= nil then #species.Variants else 1
+		local material = Coat.Material(species)
+		material:SetMaterialParameter("sky", Rect.new(up.X, up.Y, up.Z, species.Reach))
+		local drawn = drawnFor(looks * 3)
+		local made: Stock = { Species = species, Material = material, Drawn = drawn, First = drawn.Meshes + 1, Looks = looks, Built = 0 }
+		drawn.Meshes += looks * 3
+		stocks[species] = made
+		table.insert(waiting, made)
+		return made
+	end
+
+	-- Builds one mesh that is still wanted: a few milliseconds, so one a frame.
+	local function buildOne()
+		local stock = waiting[1]
+		if stock == nil then
+			return
+		end
+		local level = 3 - stock.Built // stock.Looks
+		local look = stock.Built % stock.Looks + 1
+		local species = stock.Species
+		local good, built = pcall(Body.Make, species, level, look)
+		if good then
+			local made = built :: Body.Built
+			local part = PlanetLife.Part(`{species.Name} {look}.{level}`, made, stock.Material)
+			-- Shadows of what is far off cost more than they show.
+			part.CastShadow = level < 3
+			local mesh = Instance.new("InstanceMesh")
+			mesh.Template = part
+			mesh.Index = stock.First + (look - 1) * 3 + level - 1
+			mesh.Parent = stock.Drawn.Group
+		else
+			warn(`PlanetLife: {species.Name}: {built}`)
+		end
+		stock.Built += 1
+		if stock.Built == stock.Looks * 3 then
+			table.remove(waiting, 1)
+		end
+	end
+
+	local function hide(stock: Stock, one: Herds.Member)
+		if one.Slot >= 0 then
+			local drawn = stock.Drawn
+			buffer.writeu32(drawn.Points, one.Slot * POINT + 40, HIDDEN)
+			table.insert(drawn.Free, one.Slot)
+			drawn.Used -= 1
+			one.Slot = -1
+		end
+	end
+
+	local write = buffer.writef32
+	-- The point of an animal: its place and turn in the points' frame, and what its body does.
+	local function show(herd: Herds.Herd, stock: Stock, one: Herds.Member, level: number)
+		local drawn = stock.Drawn
+		if one.Slot < 0 then
+			if #drawn.Free == 0 then
+				return
+			end
+			local free = table.remove(drawn.Free) :: number
+			one.Slot = free
+			drawn.Used += 1
+		end
+		local c, s = herd.Cos, herd.Sin
+		local x, z = one.PX, one.PZ
+		local offset = one.Slot * POINT
+		local points = drawn.Points
+		-- The way ahead, and up: the ground's own for what walks, leant over for what flies.
+		local hx, hz = -math.sin(one.Heading), -math.cos(one.Heading)
+		local fx, fz = hx * c - hz * s, hx * s + hz * c
+		local ux, uy, uz = -(one.SX * c - one.SZ * s), 1, -(one.SX * s + one.SZ * c)
+		local fy = -(ux * fx + uz * fz)
+		if one.Pitch ~= 0 or one.Bank ~= 0 then
+			fy += math.tan(one.Pitch)
+			local lean = math.tan(math.clamp(one.Bank, -1, 1))
+			-- Positive leans to the right, which is ahead crossed with up.
+			ux += -fz * lean
+			uz += fx * lean
+		end
+		local fl = 1 / math.sqrt(fx * fx + fy * fy + fz * fz)
+		fx, fy, fz = fx * fl, fy * fl, fz * fl
+		-- Right, then up again, so that the three stand square.
+		local rx, ry, rz = fy * uz - fz * uy, fz * ux - fx * uz, fx * uy - fy * ux
+		local rl = 1 / math.sqrt(rx * rx + ry * ry + rz * rz)
+		rx, ry, rz = rx * rl, ry * rl, rz * rl
+		ux, uy, uz = ry * fz - rz * fy, rz * fx - rx * fz, rx * fy - ry * fx
+		-- The turn whose columns are right, up and back, as a quaternion with w not negative.
+		local bx, by, bz = -fx, -fy, -fz
+		local qx, qy, qz, qw
+		local trace = rx + uy + bz
+		if trace > 0 then
+			local k = 0.5 / math.sqrt(trace + 1)
+			qw, qx, qy, qz = 0.25 / k, (uz - by) * k, (bx - rz) * k, (ry - ux) * k
+		elseif rx > uy and rx > bz then
+			local k = 0.5 / math.sqrt(1 + rx - uy - bz)
+			qw, qx, qy, qz = (uz - by) * k, 0.25 / k, (ux + ry) * k, (bx + rz) * k
+		elseif uy > bz then
+			local k = 0.5 / math.sqrt(1 + uy - rx - bz)
+			qw, qx, qy, qz = (bx - rz) * k, (ux + ry) * k, 0.25 / k, (by + uz) * k
+		else
+			local k = 0.5 / math.sqrt(1 + bz - rx - uy)
+			qw, qx, qy, qz = (ry - ux) * k, (bx + rz) * k, (by + uz) * k, 0.25 / k
+		end
+		if qw < 0 then
+			qx, qy, qz = -qx, -qy, -qz
+		end
+		write(points, offset, herd.OX + x * c - z * s)
+		write(points, offset + 4, herd.OY + one.PY)
+		write(points, offset + 8, herd.OZ + x * s + z * c)
+		write(points, offset + 12, qx)
+		write(points, offset + 16, qy)
+		write(points, offset + 20, qz)
+		write(points, offset + 24, one.Size)
+		write(points, offset + 28, one.Size)
+		write(points, offset + 32, one.Size)
+		local tint = math.floor(one.Tint * 255)
+		buffer.writeu32(points, offset + 36, tint * 65793 + 4278190080)
+		buffer.writeu32(points, offset + 40, stock.First + (one.Variant - 1) * 3 + level - 1)
+		write(points, offset + 44, Rig.Pack(one.Gait, one.Turn))
+	end
+
+	-- --- which groups there are -----------------------------------------------
+
+	local function drop(herd: Herds.Herd)
+		local stock = stocks[herd.Species]
+		if stock ~= nil then
+			for _, one in herd.Members do
+				hide(stock, one)
+			end
+		end
+	end
+
+	-- The cells in reach of a place, those that are new filled with their groups' homes.
+	local function scan(eyeX: number, eyeZ: number, eye: Vector3)
+		scannedX, scannedZ = eyeX, eyeZ
+		local lat, lon = degreesAt(eye)
+		local seen: { [number]: boolean } = {}
+		Cells.Around(radius, lat, lon, reach, function(row: number, column: number)
+			local key = Cells.Key(row, column)
+			seen[key] = true
+			if cells[key] ~= nil then
+				return
+			end
+			local atLat, atLon = Cells.Middle(radius, row, column)
+			local place = planet:PointAt(atLat, atLon, 0)
+			local shares = planet:GetBiomeAt(place)
+			if shares == nil then
+				return
+			end
+			if #all[Kinds.Water] > 0 then
+				shares[Kinds.Water] = 1
+			end
+			cells[key] = { Homes = Cells.Homes(seed, radius, row, column, shares, all, hashes), Herds = {}, Row = row, Column = column }
+		end)
+		for key, cell in cells do
+			if not seen[key] then
+				for _, herd in cell.Herds do
+					if herd then
+						drop(herd)
+						local at = table.find(herds, herd)
+						if at ~= nil then
+							table.remove(herds, at)
+						end
+					end
+				end
+				cells[key] = nil
+			end
+		end
+	end
+
+	-- Lays a group out: its plane at the ground of its home. False where nothing of the kind can live.
+	local function settle(home: Cells.Home): Herds.Herd | false
+		local species = home.Species
+		local x, y, z = wayOf(home.Latitude, home.Longitude)
+		local r, out, b = axes(x, y, z)
+		local high = altitude + 1500
+		local above = planet:PointAt(home.Latitude, home.Longitude, high)
+		local water: WaterSample? = nil
+		local place: Vector3?
+		if species.Way == "Swim" then
+			water = workspace:GetWaterAt(above)
+			place = if water ~= nil then planet:PointAt(home.Latitude, home.Longitude, planet.SeaLevel) else nil
+			local need = species.Water :: any
+			local sea = water ~= nil and (water :: WaterSample).Body.ClassName == "WaterBody" and ((water :: WaterSample).Body :: WaterBody).Shape == Enum.WaterShape.Ocean
+			if water == nil or need.Salt and not sea or need.Fresh and sea then
+				return false
+			end
+			if not sea then
+				-- A lake stands higher than the sea: its bed is the ground, and its surface that far over it.
+				local bed = ground:FindGround(above, out * -3000)
+				place = if bed ~= nil then bed + out * (water :: WaterSample).Depth else nil
+			end
+		else
+			place = ground:FindGround(above, out * -3000)
+			Land.Probes += 12
+		end
+		if place == nil then
+			return false
+		end
+		local own = planet:GetAltitudeAt(place)
+		local land = Land.New(ground, place, r, out, b, if species.Length > 1.1 then 1.5 else 0.8)
+		if own > altitude + 1400 then
+			return false
+		end
+		local herd = Herds.New(home, land)
+		if herd == nil then
+			return false
+		end
+		(herd :: any).Altitude = own
+		hang(herd)
+		return herd
+	end
+
+	-- Lays out the groups that came into reach, until the frame has probed the ground enough.
+	local function layOut(eyeX: number, eyeZ: number, limit: number)
+		for _, cell in cells do
+			for index, home in cell.Homes do
+				if cell.Herds[index] ~= nil then
+					continue
+				end
+				if Land.Probes > limit then
+					return
+				end
+				local x, y, z = wayOf(home.Latitude, home.Longitude)
+				local far = radius + altitude
+				local dx, dy, dz = (x - ax) * far, (y - ay) * far, (z - az) * far
+				local atX = dx * right.X + dy * right.Y + dz * right.Z - eyeX
+				local atZ = dx * back.X + dy * back.Y + dz * back.Z - eyeZ
+				local species = home.Species
+				if atX * atX + atZ * atZ < (species.Reach + species.Roam + species.Spread + 30) ^ 2 then
+					local herd = settle(home)
+					cell.Herds[index] = herd
+					if herd then
+						table.insert(herds, herd)
+						stockOf(species)
+					end
+				end
+			end
+		end
+	end
+
+	local function hideAll()
+		for _, herd in herds do
+			drop(herd)
+		end
+		table.clear(herds)
+		table.clear(cells)
+		scannedX = math.huge
+	end
+
+	local function step(clock: number, delta: number, eye: Vector3, limit: number)
+		Land.Probes = 0
+		if planet:GetClimateAt(eye) == nil then
+			return
+		end
+		if anchored then
+			middle = planet:PointAt(latitude, longitude, altitude)
+		end
+		local to = eye - middle
+		local eyeX, eyeY, eyeZ = to:Dot(right), to:Dot(up), to:Dot(back)
+		if not anchored or eyeX * eyeX + eyeZ * eyeZ > 2500 * 2500 then
+			anchor(eye)
+			to = eye - middle
+			eyeX, eyeY, eyeZ = to:Dot(right), to:Dot(up), to:Dot(back)
+		end
+		if (eyeX - scannedX) ^ 2 + (eyeZ - scannedZ) ^ 2 > 45 * 45 then
+			scan(eyeX, eyeZ, eye)
+		end
+		layOut(eyeX, eyeZ, limit)
+		buildOne()
+
+		-- Nearest groups first, so that those past the most there may be are the furthest.
+		for _, herd in herds do
+			local dx, dy, dz = eyeX - herd.OX, eyeY - herd.OY, eyeZ - herd.OZ
+			herd.Far = math.sqrt(dx * dx + dy * dy + dz * dz)
+		end
+		table.sort(herds, function(a: Herds.Herd, b: Herds.Herd): boolean
+			return a.Far < b.Far
+		end)
+		local count, groups = 0, 0
+		for _, herd in herds do
+			local species = herd.Species
+			local stock = stocks[species]
+			local land = herd.Land
+			land.Middle = middle + right * herd.OX + up * herd.OY + back * herd.OZ
+			if herd.Far > species.Reach + species.Roam + species.Spread + 40 or stock.Built < stock.Looks or count + #herd.Members > MOST or Land.Probes > limit * 4 then
+				drop(herd)
+				continue
+			end
+			if herd.Far < 160 and clock > herd.Checked + 4 and Land.Probes < limit and species.Way ~= "Wing" and species.Way ~= "Circle" then
+				herd.Checked = clock
+				plants = plants or ground:FindFirstChildWhichIsA("VegetationLayer")
+				Herds.Shun(herd, plants, clock)
+				Land.Probes += 10
+			end
+			groups += 1
+			local dx, dz = eyeX - herd.OX, eyeZ - herd.OZ
+			local ex, ey, ez = dx * herd.Cos + dz * herd.Sin, eyeY - herd.OY, dz * herd.Cos - dx * herd.Sin
+			local long = species.Length
+			-- Steps down in detail by how large it looks. Those that are there keep theirs a little longer.
+			local nearBy, farOff = math.clamp(long * 14, 6, 45), math.clamp(long * 32, 14, 70)
+			for _, one in herd.Members do
+				Herds.Move(herd, one, clock, delta, if life.Calm then 1e6 else ex, ey, ez)
+				local ox, oy, oz = one.PX - ex, one.PY - ey, one.PZ - ez
+				local far = math.sqrt(ox * ox + oy * oy + oz * oz)
+				if far > species.Reach then
+					hide(stock, one)
+					continue
+				end
+				local level = one.Level
+				if level == 0 then
+					level = if far < nearBy then 1 elseif far < farOff then 2 else 3
+				elseif level == 1 and far > nearBy * 1.1 or level == 2 and far > farOff * 1.1 then
+					level += 1
+				elseif level == 2 and far < nearBy or level == 3 and far < farOff then
+					level -= 1
+				end
+				one.Level = level
+				-- A nearer mesh may still be on its way.
+				if stock.Built < stock.Looks * (4 - level) then
+					level = 4 - stock.Built // stock.Looks
+				end
+				show(herd, stock, one, level)
+				count += 1
+			end
+		end
+		life.Count, life.Groups = count, groups
+
+		local frame = CFrame.fromMatrix(middle, right, up, back)
+		for _, drawn in drawns do
+			if drawn.Used > 0 then
+				drawn.Group.CFrame = frame
+				drawn.Group:SetPoints(drawn.Points)
+				if not drawn.Shown then
+					drawn.Group.Enabled, drawn.Shown = true, true
+				end
+			elseif drawn.Shown then
+				drawn.Group.Enabled, drawn.Shown = false, false
+			end
+		end
+	end
+
+	local high = false
+	function life.Step(_: Life, clock: number, delta: number, eye: Vector3)
+		-- Above the ceiling, and far out in space, there is nothing to do at all.
+		local altitudeNow = planet:GetAltitudeAt(eye)
+		if altitudeNow > CEILING + planet.Relief then
+			if not high then
+				high = true
+				hideAll()
+				for _, drawn in drawns do
+					drawn.Group.Enabled, drawn.Shown = false, false
+				end
+			end
+			return
+		end
+		high = false
+		step(clock, math.min(delta, 0.25), eye, PROBES)
+	end
+
+	function life.Settle(_: Life, clock: number, eye: Vector3)
+		high = false
+		for _ = 1, 3 do
+			step(clock, 0, eye, 100000)
+		end
+		while #waiting > 0 do
+			buildOne()
+		end
+		step(clock, 0, eye, 100000)
+	end
+
+	function life.Nearest(_: Life, eye: Vector3, wanted: string?): (Vector3?, Vector3, Vector3, Species?)
+		local best, found, ahead, centre, kind = math.huge, nil :: Vector3?, Vector3.zero, Vector3.zero, nil :: Species?
+		for _, herd in herds do
+			if wanted ~= nil and wanted ~= biomeOf[herd.Species] and wanted ~= herd.Species.Name then
+				continue
+			end
+			local land = herd.Land
+			local sum = Vector3.zero
+			local hit = false
+			for _, one in herd.Members do
+				local place = land.Middle + land.Right * one.PX + land.Up * one.PY + land.Back * one.PZ
+				sum += place
+				if one.Slot >= 0 and (place - eye).Magnitude < best then
+					best, found, hit, kind = (place - eye).Magnitude, place, true, herd.Species
+					ahead = land.Right * -math.sin(one.Heading) - land.Back * math.cos(one.Heading)
+				end
+			end
+			if hit then
+				centre = sum / #herd.Members
+			end
+		end
+		return found, ahead, centre, kind
+	end
+
+	function life.Destroy(_: Life)
+		hideAll()
+		for _, drawn in drawns do
+			drawn.Group:Destroy()
+		end
+	end
+
+	(life :: any).Herds = herds
+	return life :: any
+end
+
+return PlanetLife

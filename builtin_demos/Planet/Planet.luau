@@ -6,7 +6,8 @@
 -- Attributes: `Map` (another baked map, or "noise" for a ball without one), `Seed`, `Radius` and `Relief` (metres), `Latitude`,
 -- `Longitude` and `Heading` (degrees, where the low part of the flight begins and which way it goes), `Plants` set to
 -- false for bare ground, `Invented` (how much of the plants the `Seed` makes up, 0 to 1) and `Strangeness` (how far those are
--- from Earth's, 0 to 1), and `View`, `Second`, `Held`, `Eye` and `Labels`, which the client reads.
+-- from Earth's, 0 to 1), and `View`, `Second`, `Held`, `Eye`, `Labels`, `Sea`, `Animals`, `Animal`, `From` and `LifeSecond`, which
+-- the client reads.
 local Lighting = game:GetService("Lighting")
 
 local PlanetBiomes = require((script :: any).PlanetBiomes)
@@ -81,10 +82,15 @@ if shot ~= nil then
 	for _, name in { "PlanetSystem", "PlanetTravel", "PlanetFree", "PlanetMap", "PlanetSea", "ReefForms", "ReefKit" } do
 		(script :: any)[name]:Clone().Parent = shot
 	end
+	for _, library in script:GetChildren() do
+		if string.sub(library.Name, 1, 10) == "PlanetLife" then
+			library:Clone().Parent = shot
+		end
+	end
 	shot:SetAttribute("Latitude", course.Latitude)
 	shot:SetAttribute("Longitude", course.Longitude)
 	shot:SetAttribute("Heading", course.Heading)
-	for _, name in { "View", "Second", "Held", "Eye", "Labels" } do
+	for _, name in { "View", "Second", "Held", "Eye", "Labels", "Sea", "Animals", "Animal", "From", "LifeSecond" } do
 		shot:SetAttribute(name, script:GetAttribute(name))
 	end
 end
