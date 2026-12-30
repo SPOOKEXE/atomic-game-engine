@@ -8,6 +8,7 @@ local UserInputService = game:GetService("UserInputService")
 local VegetationService = game:GetService("VegetationService")
 
 local DemoBoard = require((script :: any).DemoBoard)
+local GroundCover = require((script :: any).GroundCover)
 local IsleBoats = require((script :: any).IsleBoats)
 local IsleHands = require((script :: any).IsleHands)
 local IsleHud = require((script :: any).IsleHud)
@@ -384,6 +385,7 @@ end)
 -- --- each frame --------------------------------------------------------------
 
 WildSky.Adapt(wood, 1.7)
+GroundCover.Follow(wood)
 IsleLamps.Start(houses)
 IsleBoats.Start(houses)
 WildSound.Start({

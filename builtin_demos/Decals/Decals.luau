@@ -13,6 +13,8 @@
 --   * `Flatness`: a puddle that is level over uneven paving
 --   * an area marker that travels over steps and does not paint the person
 --     standing in it, because `Receivers` is `Scenery`
+--   * `TileSize` and `HeightMix`: earth and fallen leaves heaped over the floor and
+--     the feet of what stands on it, which thin out clod by clod and leaf by leaf
 --   * a mirror behind the targets that shows the same marks from the other side
 --
 -- The stamps are made in `Decals.client.luau`. A stamp belongs
@@ -312,6 +314,27 @@ target.EmissiveMap = marker
 target.EmissiveTint = Color3.fromRGB(40, 190, 255)
 target.EmissiveStrength = 1.6
 target.DepthFade = 0
+
+-- Two pictures that repeat at their true size on every side of what they lie on.
+local function Cover(kind: string, size: Vector3, tile: number, place: CFrame): ProjectedDecal
+	local path = "demoassets/shared/image/ground/" .. kind
+	local cover = Decal(kind, size, path .. ".colour.atex", place, anchor)
+	cover.NormalMap = path .. ".normal.atex"
+	cover.RoughnessMap = path .. ".surface.atex"
+	cover.SurfaceWeight, cover.Roughness = 1, 1
+	cover.TileSize, cover.HeightMix = tile, 1
+	cover.EdgeFade, cover.DepthFade = 0.6, 0.6
+	cover.Shape = Enum.DecalShape.Ellipse
+	return cover
+end
+local earth = Cover("soil", Vector3.new(11, 6, 3), 2.3, CFrame.new(-8, 0, -3.6) * UP)
+-- Earth sticks to the side of a thing. Leaves slide off it.
+earth.AngleFadeStart, earth.AngleFadeEnd = 80, 125
+earth.SortOrder = -3
+local leaves = Cover("litter", Vector3.new(10, 6, 2), 1.9, CFrame.new(-7, 0, -2.6) * UP)
+leaves.Color = Color3.fromRGB(190, 180, 185)
+leaves.Transparency = 0.15
+leaves.SortOrder = -2
 
 -- --- motion ------------------------------------------------------------------
 

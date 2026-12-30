@@ -148,6 +148,7 @@ set(shared_libraries
 	StressParticles/DemoTour
 	SurvivalIsles/DemoBoard
 	SurvivalIsles/DemoPanel
+	SurvivalIsles/GroundCover
 	SurvivalIsles/WildScout
 	SurvivalIsles/WildSky
 	SurvivalIsles/WildSound
@@ -157,6 +158,7 @@ set(shared_libraries
 	Tunnels/DemoTour
 	WaterShapes/DemoViews
 	WildForest/DemoViews
+	WildForest/GroundCover
 	WildForest/WildScout
 	WildForest/WildSky
 	WildForest/WildSound

@@ -313,7 +313,7 @@ end)
 
 local shot = ((game:GetService("StarterPlayer") :: any).StarterPlayerScripts :: Instance):FindFirstChild("DemoCamera")
 if shot ~= nil then
-	for _, name in { "DemoBoard", "DemoPanel", "IsleBoats", "IsleHands", "IsleHud", "IsleKit", "IsleLamps", "WildScout", "WildSky", "WildSound", "WildWalk" } do
+	for _, name in { "DemoBoard", "DemoPanel", "GroundCover", "IsleBoats", "IsleHands", "IsleHud", "IsleKit", "IsleLamps", "WildScout", "WildSky", "WildSound", "WildWalk" } do
 		(script :: any)[name]:Clone().Parent = shot
 	end
 	for _, name in { "Place", "Panel" } do

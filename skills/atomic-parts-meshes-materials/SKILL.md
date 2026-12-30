@@ -54,6 +54,7 @@ Components and the class tree are in `mono.engine/scene`, the renderer's shaders
 | Grime, wetness, stripes over a material | `MaterialLayer` inside the part, naming a `ShaderModule` | `Order`, `Opacity`, `Blend` (`Over`, `Multiply`, `Add`, `Screen`, `Height`), `Mask`, `Channels`. 8 live, lower ones are baked. |
 | A picture on one face | `Decal`; `Texture` tiles it (`StudsPerTileU`, `OffsetStudsU`) | Both are a `FaceInstance` with `Face`, `Color3`, `Transparency`, `ZIndex`. |
 | Marks that wrap any shape | `ProjectedDecal` | `Size` box, `Stamp`, `Clear`, `MaxStamps` 64, 1024 a world. |
+| Soil, snow or leaves over ground and rock together | `ProjectedDecal` with `TileSize` (m) and `HeightMix` 1 | Repeats unstretched on every side and thins out clod by clod, by the alpha of `ColorMap`. Spares plant leaves. Demo library `GroundCover`. |
 | Paint an area of a surface | `MaskService`: `Paint`, `PaintStroke`, `Fill`, `Erase`, `Sample`, `GetArea` | Server paints. 0.5 m cells (`MaskCellSize`). |
 | Points over painted areas | `MaskService:Scatter`, `ScatterBuffer` | Same seed, same points on every machine. |
 | A picture laid over a mesh's UVs | Image graph nodes `image.mesh_map`, `image.project` | `planar`, `box`, `cylinder`, `sphere`, `camera`. |

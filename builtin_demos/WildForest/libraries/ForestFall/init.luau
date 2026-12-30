@@ -16,6 +16,7 @@ local Lighting = game:GetService("Lighting")
 local MaskService = game:GetService("MaskService")
 local VegetationService = game:GetService("VegetationService")
 
+local GroundCover = require((script :: any).Parent.GroundCover)
 local WildScout = require((script :: any).Parent.WildScout)
 
 local ForestFall = {}
@@ -251,16 +252,29 @@ local function out(angle: number, metres: number, height: number): Vector3
 	return Vector3.new(math.sin(a) * r, height, -math.cos(a) * r)
 end
 
--- Whether a piece of the wall has its own shape already: no corner of its box is rock all the way up.
+-- Whether a piece of the wall has its own shape already: there is rock, but not up to all four corners of its box.
 local function isRead(wall: BasePart): boolean
 	local only = RaycastParams.new()
 	only.FilterType = "Include"
 	only.FilterDescendantsInstances = { wall }
 	local half = wall.Size / 2
-	for _, corner in { Vector3.new(1, 0, 1), Vector3.new(-1, 0, 1), Vector3.new(1, 0, -1), Vector3.new(-1, 0, -1) } do
-		local over = wall.CFrame:PointToWorldSpace(corner * half * 0.98 + Vector3.new(0, half.Y + 1, 0))
-		if workspace:Raycast(over, Vector3.new(0, -1.2, 0), only) == nil then
-			return true
+	local function hit(x: number, z: number, down: number): boolean
+		local over = wall.CFrame:PointToWorldSpace(Vector3.new(x * half.X * 0.98, half.Y + 1, z * half.Z * 0.98))
+		return workspace:Raycast(over, Vector3.new(0, -down, 0), only) ~= nil
+	end
+	local corners = 0
+	for _, corner in { Vector2.new(1, 1), Vector2.new(-1, 1), Vector2.new(1, -1), Vector2.new(-1, -1) } do
+		corners += if hit(corner.X, corner.Y, 1.2) then 1 else 0
+	end
+	if corners == 4 then
+		return false
+	end
+	-- In its first frame a part has no body at all.
+	for x = -0.8, 0.8, 0.4 do
+		for z = -0.8, 0.8, 0.4 do
+			if hit(x, z, 2 * half.Y + 1) then
+				return true
+			end
 		end
 	end
 	return false
@@ -669,11 +683,13 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 		part.Parent = folder
 		return part
 	end
+	local walls = {} :: { BasePart }
 	for name in pieces do
 		if string.sub(name, 1, 4) == "wall" then
 			-- Ferns and small green on its ledges, where the water leaves them alone. Until its mesh has been read a part
 			-- is a box, and paint would lie on that.
 			local wall = lay(name, if name == "wall_upper" then CFrame.new(UPPER.Middle) else CFrame.identity, 1)
+			table.insert(walls, wall)
 			task.spawn(function()
 				for _ = 1, 200 do
 					if isRead(wall) then
@@ -907,6 +923,70 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }, li
 		if here ~= nil then
 			bedAt(here + Vector3.new(0, 0.1, 0), Vector3.yAxis, home.RightVector, 1.2, EDGE, 1)
 		end
+	end
+	-- --- soil and leaves -------------------------------------------------------
+	-- They lie over the seams of ground and rock, so that a stone stands in the earth and not on it.
+	local covers = GroundCover.Holder("Soil and leaves", home, folder)
+	-- `share` is of the leaves. `glade` is where the glade is by now, for the world's zero may have moved.
+	local function cover(glade: CFrame, x: number, z: number, from: number, size: number, share: number, depth: number)
+		local function under(east: number, south: number): Vector3?
+			local at = ground:FindGround(glade:PointToWorldSpace(Vector3.new(x + east, from, z + south)), Vector3.new(0, -14, 0))
+			return if at ~= nil then glade:PointToObjectSpace(at) else nil
+		end
+		local here, east, south = under(0, 0), under(0.7, 0), under(0, 0.7)
+		-- None where water stands.
+		if here == nil or here.Y < 0.12 or (here.Y > TOP - 2.5 and here.Y < LEVEL + 0.05 and here.Z < -10) then
+			return
+		end
+		local up = if east ~= nil and south ~= nil then (south - here):Cross(east - here).Unit else Vector3.yAxis
+		local turn = (x * 97 + z * 53) % 360
+		GroundCover.Lay("Soil", here, { Size = size, Depth = depth, Up = up, Turn = turn, Parent = covers })
+		GroundCover.Lay("Litter", here, { Size = size * 1.25, Depth = depth, Up = up, Turn = turn + 70, Share = share, Parent = covers })
+	end
+	for _, stone in STONES do
+		local size = pieces[stone[1]].Size * stone[6]
+		cover(home, stone[2], stone[4], stone[3] + 3, 1.1 * math.max(size.X, size.Z) + 0.7, 0.4, 0.3 + 0.18 * size.Y)
+	end
+	-- Along the line where the wall goes into the turf behind it, which only its meshes know.
+	task.spawn(function()
+		for _, wall in walls do
+			for _ = 1, 200 do
+				if isRead(wall) then
+					break
+				end
+				task.wait(0.1)
+			end
+		end
+		local only = RaycastParams.new()
+		only.FilterType = "Include"
+		only.FilterDescendantsInstances = walls :: any
+		local here = now()
+		local glade = CFrame.new(here) * frame
+		for angle = -128, 128, 5 do
+			local open = math.huge
+			for _, fall in FALLS do
+				open = math.min(open, math.abs(angle - fall.At) - math.deg((fall.Half + 1.6) / 13))
+			end
+			if open <= 0 then
+				continue
+			end
+			local seam = nil :: Vector3?
+			for metres = 0, -6, -0.3 do
+				local at = out(angle, metres, TOP + 3)
+				local over, down = glade:PointToWorldSpace(at), Vector3.new(0, -14, 0)
+				local rock, turf = workspace:Raycast(over, down, only), ground:FindGround(over, down)
+				if rock ~= nil and turf ~= nil and rock.Position.Y > turf.Y then
+					seam = out(angle, metres - 0.3, 0)
+				end
+			end
+			if seam ~= nil then
+				cover(glade, seam.X, seam.Z, TOP + 3, 3.4, 0.75, 1)
+			end
+		end
+	end)
+	-- And on the steep earth beside the upper rock.
+	for _, slope in SLOPES do
+		cover(home, slope[1], slope[2], 20, 3.6, 0.25, 1)
 	end
 	grow("Fall flowers", BANK, "Fall Anemone, Fall Campion, Fall Spray", 1)
 	grow("Fall bushes", EDGE, "Fall Shrub", 1)

@@ -60,6 +60,46 @@ Stamps belong to the machine that made them. They are not saved and not sent. In
 game with a server, send the hit through a `RemoteEvent` and stamp on each client.
 The `ProjectedDecal` itself saves and replicates.
 
+## Covers of soil and leaves
+
+Two properties turn a decal from a mark into a layer that lies over whatever is in its box, ground
+and rock alike. With them earth hides the line where a stone meets the turf, and leaves lie against
+the foot of a tree.
+
+| Property | What it does |
+|---|---|
+| `TileSize` | Metres one copy of the maps covers. They repeat, and each surface takes them from the side of the box it faces. So nothing is stretched on a slope or a wall, and the box can have any size. 0, the default, lays one copy over the box. |
+| `HeightMix` | How the decal thins out. 0, the default, fades all of it alike. 1 takes the alpha of `ColorMap` for a height and leaves out the lowest first. |
+
+`HeightMix` works on all that takes from a decal: `EdgeFade`, `DepthFade`, the angle fades,
+`Transparency`, `FadeDistance` and the fades in time. With `Transparency = 0.5` half of the leaves
+lie, and each of them is whole. The alpha says in which order things go:
+
+- For soil, gravel or snow it is the height. Clods and stones stay longest.
+- For leaves it is one random number for each leaf, with zero between them. Leaves then go one by one.
+- Use all of the range from 0.05 to 1 evenly, or the cover comes and goes at once.
+
+Above zero the decal does not paint the leaves of plants, so grass stands in the soil and is not
+coloured by it. Trunks and moss are painted. Far off, where many clods share a pixel, it fades.
+
+```luau
+local soil = Instance.new("ProjectedDecal")
+soil.Size = Vector3.new(4, 4, 2)                 -- it climbs a metre up the stone
+soil.ColorMap = "demoassets/shared/image/ground/soil.colour.atex"
+soil.NormalMap = "demoassets/shared/image/ground/soil.normal.atex"
+soil.RoughnessMap = "demoassets/shared/image/ground/soil.surface.atex"
+soil.Roughness, soil.SurfaceWeight = 1, 1
+soil.TileSize, soil.HeightMix = 2.3, 1
+soil.EdgeFade, soil.DepthFade = 1, 1
+soil.AngleFadeStart, soil.AngleFadeEnd = 80, 125 -- and holds on its side
+soil.CFrame = CFrame.lookAlong(footOfStone, Vector3.yAxis, Vector3.xAxis)
+soil.Parent = workspace
+```
+
+The library `GroundCover` of the demos has this ready, for `Soil` and `Litter`, and lays both at the
+foot of every tree near the camera. The layers of smooth ground mix by height with each other by
+themselves; see `TerrainLayer`.
+
 ## Properties
 
 | Group | Properties |
@@ -68,6 +108,7 @@ The `ProjectedDecal` itself saves and replicates.
 | Pictures | `ColorMap`, `NormalMap`, `RoughnessMap`, `MetalnessMap`, `EmissiveMap`. The alpha of `ColorMap` masks all of them. |
 | Look | `Color`, `Transparency`, `Roughness`, `Metalness`, `EmissiveTint`, `EmissiveStrength`, `Flatness` |
 | How much it replaces | `ColorWeight`, `NormalWeight`, `SurfaceWeight` (roughness and metalness, 0 unless set) |
+| Covers | `TileSize`, `HeightMix` |
 | Fades in space | `DepthFade`, `EdgeFade`, `AngleFadeStart`, `AngleFadeEnd`, `FadeDistance` |
 | Fades in time | `Lifetime`, `FadeInTime`, `FadeOutTime` |
 | What it paints | `Receivers` (`Scenery`, `Everything`, `Characters`, `ParentOnly`), `ReceiverTag`, `IgnoreTag` |

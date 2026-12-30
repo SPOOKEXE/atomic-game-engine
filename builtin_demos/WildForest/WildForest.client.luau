@@ -8,6 +8,7 @@ local UserInputService = game:GetService("UserInputService")
 local VegetationService = game:GetService("VegetationService")
 
 local DemoViews = require((script :: any).DemoViews)
+local GroundCover = require((script :: any).GroundCover)
 local WildScout = require((script :: any).WildScout)
 local WildSky = require((script :: any).WildSky)
 local WildSound = require((script :: any).WildSound)
@@ -56,6 +57,7 @@ local FLIGHT = {
 
 DemoViews.Show(script, VIEWS, FLIGHT, 7)
 WildSky.Adapt(wood, 1.7)
+GroundCover.Follow(wood)
 
 -- --- on foot -----------------------------------------------------------------
 
