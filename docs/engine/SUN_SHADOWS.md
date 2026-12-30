@@ -12,9 +12,9 @@ levels, each for things of one size, and each pixel takes the finest level that 
 | Outer map | everything that stands past the middle map, for far woods | `ShadowDistance`, in a world much wider than that | 2 m at 2000 m |
 | Far map | parts and ground, and the plants if there is no outer map | the whole world, smooth ground up to 8 km | the world's width by 2048 |
 
-The maps hold the far side of each part. A place within a texel or two of that side is lit, so a room whose walls and
-roof are single slabs lets a line of sun in along its joints. Build them of two slabs, one behind the other, as the
-`BouncedLight` demo does.
+The maps hold the side of each part that looks at the sun, so a wall and the roof on it shade the room up to their
+joint. A wall or a roof of one slab is enough, down to about 20 cm thick for the near map. A lit surface is kept out of
+its own shade by a margin of about two texels, which is as far as a thinner part may let light in behind it.
 
 Properties of `Lighting`:
 

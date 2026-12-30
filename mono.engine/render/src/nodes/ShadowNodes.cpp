@@ -42,15 +42,7 @@ namespace engine::render {
 	) {
 		if (!State->EnsureShadow(Prepared.Pipeline->Formats.Shadow)) return false;
 		return RecordCasterDepth(
-			State->ShadowTexture,
-			State->ShadowFormat,
-			viewProjection,
-			nullptr,
-			true,
-			{},
-			housing,
-			true,
-			&casters
+			State->ShadowTexture, State->ShadowFormat, viewProjection, nullptr, true, housing, true, &casters
 		);
 	}
 
@@ -99,7 +91,6 @@ namespace engine::render {
 						LocalShadowFace(Prepared.SceneLights, row, face, Prepared.SceneLightShadowNear[row]),
 						&region,
 						first,
-						{},
 						Prepared.SceneLightHousing[row],
 						true,
 						&casters
@@ -124,7 +115,6 @@ namespace engine::render {
 		const glm::mat4 &viewProjection,
 		const AtlasQuadrant *region,
 		bool clear,
-		const TargetPipeline &pipeline,
 		const glm::vec4 &housing,
 		bool casters,
 		LampCasters *lamp
@@ -166,8 +156,12 @@ namespace engine::render {
 			SDL_SetGPUScissor(pass, &scissor);
 		}
 		if (casters) {
-			const TargetPipeline &caster = pipeline != nullptr ? pipeline : State->ShadowPipeline;
-			State->BindPipeline(pass, caster, Impl::PipelineFamily::Shadow, PackDepthFormat(format));
+			State->BindPipeline(
+				pass,
+				lamp != nullptr ? State->LampCasterPipeline : State->ShadowPipeline,
+				lamp != nullptr ? Impl::PipelineFamily::LampShadow : Impl::PipelineFamily::Shadow,
+				PackDepthFormat(format)
+			);
 			State->BindInstanceBuffers(pass);
 			const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
 			SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
@@ -563,14 +557,7 @@ namespace engine::render {
 			State->SecondarySlotPicks = &casters->Picks(map);
 		}
 		const bool recorded = RecordCasterDepth(
-			State->BeamTexture,
-			State->DepthFormat,
-			WideSunLight(map),
-			&region,
-			clear,
-			{},
-			{},
-			!Prepared.SunTraced
+			State->BeamTexture, State->DepthFormat, WideSunLight(map), &region, clear, {}, !Prepared.SunTraced
 		);
 		State->SecondarySlotPicks = nullptr;
 		return recorded && RecordSimpleCasters(map, region, Prepared.SunTraced ? nullptr : casters);

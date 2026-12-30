@@ -1706,6 +1706,8 @@ namespace engine::render {
 			bool Outlines = false;
 			TargetPipeline Shadow;
 			TargetPipeline PackedShadow;
+			TargetPipeline LampShadow;
+			TargetPipeline PackedLampShadow;
 			// The motion image's, of a hook that puts vertices elsewhere; see
 			// `VertexStage`.
 			TargetPipeline Velocity;
@@ -1728,27 +1730,12 @@ namespace engine::render {
 				return HdrOpaque != nullptr && GBuffer == nullptr;
 			}
 			// Every pipeline the variant may hold, some of them null.
-			std::array<TargetPipeline *, 18> Pipelines() {
-				return {
-					&Opaque,
-					&Transparent,
-					&HdrOpaque,
-					&HdrTransparent,
-					&PackedOpaque,
-					&PackedTransparent,
-					&PackedHdrOpaque,
-					&PackedHdrTransparent,
-					&GBuffer,
-					&PackedGBuffer,
-					&Shadow,
-					&PackedShadow,
-					&Velocity,
-					&PackedVelocity,
-					&Fin,
-					&PackedFin,
-					&FinGBuffer,
-					&PackedFinGBuffer
-				};
+			std::array<TargetPipeline *, 20> Pipelines() {
+				return {&Opaque,	   &Transparent,	   &HdrOpaque,		 &HdrTransparent,
+						&PackedOpaque, &PackedTransparent, &PackedHdrOpaque, &PackedHdrTransparent,
+						&GBuffer,	   &PackedGBuffer,	   &Shadow,			 &PackedShadow,
+						&LampShadow,   &PackedLampShadow,  &Velocity,		 &PackedVelocity,
+						&Fin,		   &PackedFin,		   &FinGBuffer,		 &PackedFinGBuffer};
 			}
 		};
 
@@ -1889,8 +1876,11 @@ namespace engine::render {
 			// Anything with no variants: the shadow, overlay, particle and
 			// ribbon passes. A slot's shader is ignored while one is bound.
 			Other,
-			// The shadow map: the engine's pipeline, or a deforming surface's own.
+			// The maps of the sun and of the rain: the engine's pipeline, or a deforming
+			// surface's own.
 			Shadow,
+			// The same for the map of a lamp.
+			LampShadow,
 			GBuffer,
 			DepthPeel,
 			Opaque,
@@ -3901,9 +3891,10 @@ namespace engine::render {
 		// buffer** the colour pass binds, which is what makes a shadow map one
 		// more draw over data that is already on the device.
 		TargetPipeline ShadowPipeline;
-		// The shadow pipeline with neither face culled, for the rain map.
-		TargetPipeline RainCasterPipeline;
 		TargetPipeline PackedMeshShadowPipeline;
+		// The same for the maps of lamps, which hold the far sides of things alone.
+		TargetPipeline LampCasterPipeline;
+		TargetPipeline PackedLampCasterPipeline;
 		// One shadow map in each depth format the installed documents ask for, so two
 		// views of different documents do not make it again every frame.
 		struct ShadowMaps {

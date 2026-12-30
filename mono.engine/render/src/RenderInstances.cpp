@@ -531,8 +531,10 @@ namespace engine::render {
 				return EnsureDeferredPipeline(PackedWireframeGBufferPipeline, ActiveFormats);
 			if (native == DepthPeelPipeline)
 				return EnsureDeferredPipeline(PackedDepthPeelPipeline, ActiveFormats);
-			if (native == ShadowPipeline || native == RainCasterPipeline)
+			if (native == ShadowPipeline)
 				return EnsureDeferredPipeline(PackedMeshShadowPipeline, ActiveFormats);
+			if (native == LampCasterPipeline)
+				return EnsureDeferredPipeline(PackedLampCasterPipeline, ActiveFormats);
 			if (native == TransparentLayerPipeline) return PackedTransparentLayerPipeline;
 			if (native == TransparentLayerColourPipeline) return PackedTransparentLayerColourPipeline;
 			for (size_t mode = 0; mode < InstanceMaskPipelines.size(); ++mode)
@@ -1683,7 +1685,7 @@ namespace engine::render {
 			// The last slot of the run that draws something.
 			uint32_t previous = slot;
 			bool simpleShadow = lighting == nullptr && SlotShadowDetail[slot] == 0;
-			const bool plainShadow = simpleShadow && (base == ShadowPipeline || base == RainCasterPipeline) &&
+			const bool plainShadow = simpleShadow && (base == ShadowPipeline || base == LampCasterPipeline) &&
 									 indirect == nullptr && !shader.IsValid() &&
 									 (finest || SlotLod[slot] == NO_LOD_DRAW);
 			while (slot + run < first + count) {

@@ -11,6 +11,7 @@
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -315,6 +316,49 @@ TEST_CASE("the shade of a ball under a low sun begins at its foot", "[render][sh
 	CHECK(found.Shadow > 5'000);
 	CHECK(found.Strip < 4.0f * found.Texel);
 	CHECK(found.Specks < found.Lit / 1'000);
+}
+
+// The sun stands over a shut room with walls and a roof of one slab each. The near map's texel is about
+// 9 cm, so a slab of 20 cm is as thin as they come. Nothing in it is lit.
+TEST_CASE("a shut room of single slabs lets no sun in at its joints", "[render][shadow][gpu]") {
+	const float thick = GENERATE(0.2f, 0.4f);
+	const float degrees = GENERATE(20.0f, 45.0f, 70.0f);
+	Stage stage(WIDTH, HEIGHT);
+	stage.Use(Raster());
+	const auto slab = [&](core::Vector3 low, core::Vector3 high) {
+		scene::DrawInstance row;
+		row.Source = stage.Rows.size() + 1;
+		row.Texture = core::Name("stage.white");
+		row.Frame.Position = (low + high) * 0.5f;
+		row.HalfExtent = (high - low) * 0.5f;
+		row.Tint = {0.6f, 0.6f, 0.6f};
+		row.SpecularFactor = 0.0f;
+		stage.Rows.push_back(row);
+	};
+	constexpr float X = 4, Y = 3, Z = 3;
+	slab({-40, -1, -40}, {40, 0, 40});
+	slab({-X - thick, Y, -Z - thick}, {X + thick, Y + thick, Z + thick});
+	slab({-X - thick, 0, -Z - thick}, {-X, Y, Z + thick});
+	slab({X, 0, -Z - thick}, {X + thick, Y, Z + thick});
+	slab({-X, 0, -Z - thick}, {X, Y, -Z});
+	slab({-X, 0, Z}, {X, Y, Z + thick});
+	const float high = degrees * std::numbers::pi_v<float> / 180.0f;
+	const core::Vector3 flat = core::Vector3{0.35f, 0.0f, 0.94f}.Unit();
+	stage.View.Lighting.Direction = flat * -std::cos(high) + core::Vector3{0, -std::sin(high), 0};
+	stage.View.Lighting.Direct = {4, 4, 4};
+	stage.View.Camera.FieldOfViewRadians = 1.4f;
+	size_t lit = 0;
+	for (const core::Vector3 aim : {core::Vector3{-3, 1.5f, -3}, core::Vector3{3, 1.5f, 3}}) {
+		stage.View.CameraFrame = core::CFrame::LookAt(aim * -0.8f + core::Vector3{0, 2.7f, 0}, aim);
+		for (int frame = 0; frame < 3; ++frame)
+			stage.Draw();
+		const HdrImage picture = stage.Capture("image-export");
+		picture.Save("margin-room-" + std::to_string(int(degrees)) + (aim.X < 0 ? "-far" : "-near"));
+		for (const glm::vec4 &pixel : picture.Pixels)
+			lit += pixel.g > 0.02f;
+	}
+	INFO("slabs of " << thick << " m under a sun at " << degrees << " degrees, " << lit << " pixels lit");
+	CHECK(lit == 0);
 }
 
 TEST_CASE("the margin of the sun's maps, in every one of them", "[.][margin-table]") {

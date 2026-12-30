@@ -792,7 +792,6 @@ namespace engine::render {
 			const glm::mat4 &viewProjection,
 			const AtlasQuadrant *region = nullptr,
 			bool clear = true,
-			const TargetPipeline &pipeline = {},
 			const glm::vec4 &housing = {},
 			bool casters = true,
 			LampCasters *lamp = nullptr

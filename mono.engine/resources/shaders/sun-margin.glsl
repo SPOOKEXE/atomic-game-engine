@@ -82,11 +82,14 @@ float SunTexelsLit(sampler2D map, vec4 region, vec3 at, vec3 facing, float texel
 	vec2 corner = clamp(floor(own) + 1.0, vec2(1.0), vec2(1.0 / texel - 1.0));
 	// Where the receiver's own plane lies nearer to the sun at one of them than here, it
 	// is compared there, so that a slope does not shade itself. Where it lies deeper it is
-	// not: below the foot of a wall there is the floor, and no wall.
+	// not: below the foot of a wall there is the floor, and no wall. What the way off the
+	// surface has cleared already is not cleared twice, or the plane of a wall would reach
+	// through the roof it carries.
 	vec2 slope = vec2(-facing.x, facing.y) / (abs(facing.z) < 0.01 ? 0.01 : facing.z) * texel;
 	vec2 back = aside - share;
+	float cleared = (SUN_MARGIN_ALONG * length(facing.xy) / max(abs(facing.z), 0.01) + 0.5 * SUN_MARGIN_TOWARDS) * texel;
 	vec4 receiver = at.z + min(slope.x * (vec4(0.0, 1.0, 1.0, 0.0) + back.x) +
-		slope.y * (vec4(1.0, 1.0, 0.0, 0.0) + back.y), 0.0);
+		slope.y * (vec4(1.0, 1.0, 0.0, 0.0) + back.y) + cleared, 0.0);
 	vec4 lit = step(receiver, textureGather(map, corner * texel * region.xy + region.zw));
 	vec2 across = mix(lit.wx, lit.zy, share.x);
 	return mix(across.x, across.y, share.y);
