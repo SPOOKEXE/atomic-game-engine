@@ -27,6 +27,7 @@
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/vegetation/Biomes.hpp>
+#include <engine/vegetation/Colour.hpp>
 #include <engine/vegetation/Layer.hpp>
 #include <engine/vegetation/PlanetWoods.hpp>
 #include <engine/vegetation/Streaming.hpp>
@@ -919,7 +920,7 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 					{1.0f,
 					 2.0f * CrownRadius(recipe, top->Variant, top->Scale),
 					 topmost,
-					 recipe.LeafColour * top->Tint},
+					 SeenLeaves(recipe) * top->Tint},
 					1.0);
 			}
 	}
@@ -956,7 +957,9 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 	}
 }
 
-TEST_CASE("low woody plants of a planet stand in groups with gaps between them") {
+TEST_CASE(
+	"low woody plants of a planet have the colour of their ground and stand in groups with gaps between"
+) {
 	scene::TerrainPlanet planet = Ball::Bare();
 	planet.Seed = 4;
 	planet.Temperature = 14.0f;
@@ -972,9 +975,14 @@ TEST_CASE("low woody plants of a planet stand in groups with gaps between them")
 	settings.Density = 1.5f;
 	const auto demands = DemandOf(species.Recipes, settings.Density, false);
 
+	// In sRGB, the channel that differs most.
+	const auto apart = [](const core::Color3 &one, const core::Color3 &other) {
+		const core::Color3 a = EncodedColour(one), b = EncodedColour(other);
+		return std::max({std::abs(a.R - b.R), std::abs(a.G - b.G), std::abs(a.B - b.B)});
+	};
 	struct Seen {
 		int Places = 0;
-		size_t Plants = 0;
+		size_t Plants = 0, Odd = 0;
 		// Square metres inside the outlines of the plants.
 		double Outlines = 0.0;
 		// Of plants in cells of 16 m, and of the squares of those numbers about the mean of their place.
@@ -1004,11 +1012,18 @@ TEST_CASE("low woody plants of a planet stand in groups with gaps between them")
 			species.Recipes, species.Biomes, settings, soil, demands, key, SHIFT, plants, altitude, false
 		);
 		std::erase_if(plants, [](const PlantInstance &plant) { return plant.Layer != Stratum::Understory; });
+		const scene::PlanetClimate climate = land.ClimateAt(way, high);
+		ClimateSample sample;
+		sample.Temperature = climate.Temperature;
+		sample.Moisture = climate.Moisture;
+		sample.Fertility = settings.Climate.Fertility;
+		const core::Color3 soils = GroundColour(settings.Palette, sample, 1.0f, 0.0f);
 		std::array<double, ACROSS * ACROSS> stood{};
 		for (const PlantInstance &plant : plants) {
 			++seen.Plants;
 			const double radius = CrownRadius(species.Recipes[plant.Species], plant.Variant, plant.Scale);
 			seen.Outlines += radius * radius * std::numbers::pi;
+			if (apart(SeenLeaves(species.Recipes[plant.Species]) * plant.Tint, soils) > 0.2f) ++seen.Odd;
 			const scene::PlanetFacePlace foot =
 				scene::PlanetFaceAt(Unit({plant.Position.X, plant.Position.Y, plant.Position.Z}));
 			const auto cell = [&](double at, int64_t first) {
@@ -1027,12 +1042,15 @@ TEST_CASE("low woody plants of a planet stand in groups with gaps between them")
 		// Placed without a thought for each other the squares would come to as much as the plants, and
 		// set out evenly to less.
 		const double grouped = seen.Spread / std::max(seen.Cells, 1.0);
+		const double odd = double(seen.Odd) / double(std::max(seen.Plants, size_t(1)));
 		INFO(
 			scene::PlanetBiomeTable()[biome].Name
 			<< ": " << seen.Plants << " low woody plants at " << seen.Places << " places, cover "
-			<< seen.Outlines / (seen.Places * 128.0 * 128.0) << ", grouped " << grouped
+			<< seen.Outlines / (seen.Places * 128.0 * 128.0) << ", of another colour " << odd << ", grouped "
+			<< grouped
 		);
 		CHECK(seen.Places > 3);
+		if (seen.Plants >= 300) CHECK(odd < 0.2);
 		// Under a roof they stand where light falls in.
 		if (seen.Plants < 300 || BiomeWoods()[biome].Stands == WoodStand::Closed) continue;
 		CHECK(grouped > 1.5);

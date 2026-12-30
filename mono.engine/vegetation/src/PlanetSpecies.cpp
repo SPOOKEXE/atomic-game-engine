@@ -204,9 +204,9 @@ namespace engine::vegetation {
 			r.LeafCount = 1500.0f;
 			r.LeafLength = 0.08f;
 			r.LeafWidth = 0.34f;
-			r.LeafColour = Color3::FromRGB(128, 138, 112);
-			r.LeafAccent = Color3::FromRGB(168, 174, 146);
-			r.AutumnColour = Color3::FromRGB(150, 146, 112);
+			r.LeafColour = Color3::FromRGB(96, 106, 80);
+			r.LeafAccent = Color3::FromRGB(118, 128, 96);
+			r.AutumnColour = Color3::FromRGB(124, 120, 86);
 			r.Temperature = {-10.0f, -4.0f, 14.0f, 22.0f};
 			r.Moisture = {0.06f, 0.12f, 0.32f, 0.42f};
 			r.Fertility = {0.0f, 0.0f, 0.8f, 1.0f};

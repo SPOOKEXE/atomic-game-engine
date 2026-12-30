@@ -44,6 +44,7 @@ guide for someone using it.
 - `StandOf` thins what stands in groups, never the weights of the species: a place has a score of
   sites, and with half of them gone the ground fills up as before. What gaps take, `SpacingFor`
   gives back inside a group. The thickets are `scene::ThicketAt`, which a shader repeats.
+- The colour of leaves is `LeavesOnGround`, for plants and for whoever draws them from afar.
 - A tree that falls to a neighbour still pushes out others, so a wide `Spacing` with much
   `Abundance` thins the whole wood: giants get a small `Abundance`.
 - Invented species follow from the planet's seed, the biome and two numbers of the layer, never from which

@@ -42,6 +42,12 @@ function PlanetBiomes.Plant(ground: Terrain, invented: number, strangeness: numb
 	plants.Strangeness = strangeness
 	-- Trunks and ground under a roof of leaves get less of the light of the sky.
 	plants.CrownShade = 0.45
+	-- The greens and yellows of `PlanetGround`, a third lighter: blades shade each other, and a picture of grass has that
+	-- in it already.
+	plants.LushColor = Color3.fromRGB(83, 105, 35)
+	plants.DryColor = Color3.fromRGB(119, 108, 43)
+	plants.MossColor = Color3.fromRGB(72, 84, 32)
+	plants.ColdColor = Color3.fromRGB(96, 104, 42)
 	plants.Parent = ground
 	return plants
 end

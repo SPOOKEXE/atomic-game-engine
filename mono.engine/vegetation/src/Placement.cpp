@@ -34,6 +34,7 @@ namespace engine::vegetation {
 		constexpr double CLUMP_WIDTH = 1.7;
 		constexpr uint64_t HEIGHTS = 0x5357415244;
 		constexpr uint64_t GROVES = 0x47524f564553;
+		constexpr uint64_t LEAVES = 0x4c4541564553;
 		constexpr uint64_t CLUMPS = 0x434c554d50;
 
 		// One site with a species chosen, before spacing thins them.
@@ -285,10 +286,10 @@ namespace engine::vegetation {
 			Stream &random
 		) {
 			const Color3 ground = space.GroundAt(plant.Climate, plant.Light, *plant.Site);
-			Color3 target = MixPerceptual(recipe.LeafColour, ground, recipe.GroundTint);
+			Color3 target = Space::LeavesOn(recipe, ground, plant.Hash);
 			// A plant at the edge of what it bears looks it, and no two trees turn on
 			// the same day.
-			const float failing = (1.0f - plant.Health) * 0.35f;
+			const float failing = (1.0f - plant.Health) * Space::FAILING;
 			const float autumn = AutumnInSeason(recipe, settings.Season) * random.Range(0.6f, 1.0f);
 			target = MixPerceptual(target, recipe.AutumnColour, std::max(failing, autumn));
 			// Low clumps are the darker ones, as what stands about them shades them.
@@ -301,22 +302,32 @@ namespace engine::vegetation {
 			const auto ratio = [&](float wanted, float own) {
 				return std::clamp(wanted * bright / std::max(own, 0.004f), 0.0f, 8.0f);
 			};
+			const Color3 mesh = Space::MeshOf(recipe);
 			return {
-				ratio(target.R * (1.0f + warm), recipe.LeafColour.R),
-				ratio(target.G, recipe.LeafColour.G),
-				ratio(target.B * (1.0f - warm), recipe.LeafColour.B)
+				ratio(target.R * (1.0f + warm), mesh.R),
+				ratio(target.G, mesh.G),
+				ratio(target.B * (1.0f - warm), mesh.B)
 			};
 		}
 	}
 
 	Color3 SeenLeaves(const SpeciesRecipe &recipe) {
-		return recipe.LeafColour.Lerp(recipe.LeafAccent, 0.5f);
+		const Color3 mixed = recipe.LeafColour.Lerp(recipe.LeafAccent, 0.5f);
+		if (recipe.Layer != Stratum::Canopy) return mixed;
+		const auto light = [](const Color3 &of) { return 0.21f * of.R + 0.72f * of.G + 0.07f * of.B; };
+		return mixed * (light(recipe.LeafColour) / std::max(light(mixed), 0.004f));
 	}
 
 	Color3 LeavesOnGround(const SpeciesRecipe &recipe, const Color3 &ground, float own) {
-		constexpr std::array<float, STRATUM_COUNT> LEAST{0.25f, 0.6f, 0.5f};
+		constexpr std::array<float, STRATUM_COUNT> LEAST{0.0f, 0.6f, 0.5f};
 		const float soil = std::max(recipe.GroundTint, LEAST[static_cast<size_t>(recipe.Layer)]);
-		return MixPerceptual(recipe.LeafColour, ground, soil * (1.0f - own));
+		Color3 leaves = MixPerceptual(recipe.LeafColour, ground, soil * (1.0f - own));
+		if (recipe.Layer != Stratum::Canopy) return leaves;
+		// A yellow crown over green grass looks sick, so it gives up half of what it is yellower.
+		const float yellow = leaves.R / std::max(leaves.G, 0.004f),
+					here = ground.R / std::max(ground.G, 0.004f);
+		if (yellow > here) leaves.R = leaves.G * std::sqrt(yellow * here);
+		return leaves;
 	}
 
 	float LeavesInSeason(const SpeciesRecipe &recipe, float season) {
@@ -396,6 +407,17 @@ namespace engine::vegetation {
 			// How far the leaves of two trees or shrubs may differ in light and from yellow to blue.
 			//@{
 			static constexpr float DARKEST = 0.88f, LIGHTEST = 1.12f, WARMEST = 0.13f;
+			//@}
+			// How far the leaves of a plant turn that hardly bears its climate.
+			static constexpr float FAILING = 0.35f;
+			// What a plant's leaves are to look like, and what they are in its mesh.
+			//@{
+			static Color3 LeavesOn(const SpeciesRecipe &recipe, const Color3 &ground, uint64_t) {
+				return MixPerceptual(recipe.LeafColour, ground, recipe.GroundTint);
+			}
+			static Color3 MeshOf(const SpeciesRecipe &recipe) {
+				return recipe.LeafColour;
+			}
 			//@}
 
 			FlatSpace(
@@ -559,7 +581,21 @@ namespace engine::vegetation {
 			// More than on flat ground: whole forests are seen from the air, where a roof of one green is
 			// a carpet.
 			//@{
-			static constexpr float DARKEST = 0.74f, LIGHTEST = 1.2f, WARMEST = 0.2f;
+			static constexpr float DARKEST = 0.74f, LIGHTEST = 1.2f, WARMEST = 0.12f;
+			//@}
+			// A plant is at home in all of its biome, however far that goes past its own niche.
+			static constexpr float FAILING = 0.1f;
+			// Few plants keep the green, the grey or the yellow they have by themselves.
+			//@{
+			static Color3 LeavesOn(const SpeciesRecipe &recipe, const Color3 &ground, uint64_t hash) {
+				constexpr float RARE = 0.93f;
+				return LeavesOnGround(
+					recipe, ground, 0.8f * Ramp(RARE, 1.0f, Stream(hash).Fork(LEAVES).Unit())
+				);
+			}
+			static Color3 MeshOf(const SpeciesRecipe &recipe) {
+				return SeenLeaves(recipe);
+			}
 			//@}
 			// The part of their shrubs that stands between the thickets, and what thickets and gaps have on
 			// average. The ground draws the shrubs far off by the same numbers.

@@ -255,6 +255,11 @@ What differs from flat ground:
 - Nothing grows in the sea, in a lake, in the bed of a river, where somebody dug or heaped up the ground, or
   where it is painted. An edit takes the plants on it and moves no other.
 - The slope towards the equator is the warm one.
+- Leaves take on some of the colour that `LushColor`, `DryColor`, `MossColor` and `ColdColor` give the ground of a
+  place: 0.6 in a shrub, half in ground cover, or a species' `GroundTint` where that is more. Otherwise low plants of
+  another green look like stones from the air. One shrub in some twenty keeps more of its own colour. Trees keep
+  theirs, but one that is yellower than its ground gives up half of that. Set the four colours to those of your
+  ground, a little lighter.
 - Trees of one kind stand together in groves some 200 metres wide, so a wood seen from
   above has patches and no speckle.
 - Far trees are worked out ahead of an eye that flies, up to 1200 metres along its way.
