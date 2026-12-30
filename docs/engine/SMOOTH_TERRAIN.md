@@ -382,7 +382,8 @@ A baked map gives a planet plates, mountains where they met, a climate, rivers a
 Studio select the planet and press Bake planet in Properties, or open Windows > Engine > Planet.
 
 1. Set Seed, Plates, Land and Age. The world stays as it is while you try numbers.
-2. Press Preview. It bakes 256 cells a face to look at and changes nothing.
+2. Press Preview. It bakes 256 cells a face to look at and changes nothing. A seed is the same
+   planet at every size, so the full bake has the coasts that you see.
 3. Drag the globe to turn it, and use the wheel to come nearer. The buttons over it show its
    height, plates, climate, biomes or rivers, and under it stands what lies below the pointer.
 4. Choose the cells along a face and press Bake. The planet gets the map and the numbers as one
@@ -394,7 +395,7 @@ Studio select the planet and press Bake planet in Properties, or open Windows > 
 | Plates | 2 to 64 | How many there are at first. Few give large continents. |
 | Land | 0 to 100 % | Of the surface. |
 | Age | 0 to 500 | For how many million years the plates move. |
-| Cells | 256 to 4096 | Along each of the six faces. The map holds 8 bytes a cell: 201 MB at 2048. |
+| Cells | 256 to 4096 | Along each of the six faces. The map holds 8 bytes a cell: 201 MB at 2048. A bake of 4096 takes some minutes and 6 GB. |
 
 - `Radius`, `SeaLevel`, `HasSea`, `Temperature` and `HasAir` count in the bake as well. Set them
   first: a map's heights are metres and do not grow with another radius.
