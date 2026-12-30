@@ -214,6 +214,16 @@ LOOK, SOUND AND FEEL ([what the reference videos show, and the rules these plans
 PHYSICS:
 - [_] improve physics to real-time (look at arxiv papers?)
 - [_] Split one large cloth sheet with colliders over workers: the ClothBench trampoline takes about 7 ms on one thread (docs/system-plans/cloth-performance.md).
+- [_] yeah we need to redo the physics pipeline
+* make a super dense plan, construct what we need to consider in it, compile a modular system for computation, consider whether gpu can be used for parallel computes,
+* create cpu vectorisations, consider cache hits, spatial query optimisations, static vs dynamic objects and auto tagging in the backend when they don't move for a while,
+* multi-threading/processing computation then combine back, profilers and hooks, batched calls where possible, etc.
+* lets remove StressPhysics and replace it with Physics50k, Physics100k, Physics250k, Physics500k and Physics1M.
+* high speed collisions too (8 different part shooters shooting towards a center point with high speed parts)
+* research on internet, design custom implementations, etc.
+* we have both standard meshes and custom meshes
+* spherical spatial querying around objects for nearby ones (i.e. octree/quadtree?), how do we extend further
+* also consider what we currently have and whether we want to keep that, refine it further and/or copy the code
 
 STUDIO:
 - [_] Make actual dock widget tooling to help with managing different mesh systems like LOD / Imposters / etc
