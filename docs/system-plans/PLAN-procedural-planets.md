@@ -1,12 +1,16 @@
 # Procedural planets plan
 
-**Status: being built since 2026-12-30, in v0.28.** P1 to P9 and P11 are done, but for the look of rivers near by and the misses in the next paragraph. P10 is in part. Most of P12 is not begun. The `Planet` demo flies from space to the ground on F, and every slice is looked at on that flight. Branch: new.
+**Status: being built since 2026-12-30, in v0.28.** P1 to P9, P10, P10b, P10c and P11 are done, but for the look of rivers near by and the misses in the next paragraph. Of P10d and P10f the cost and the last fit of colours are open, of P10e the cost. Most of P12 is not begun. The `Planet` demo flies from space to the ground on F, and every slice is looked at on that flight. Branch: new.
 Checked against `7dfc03ad5` on 2026-12-30.
 
 Missed so far, for the rounds of optimisation in P12 `[M]`: a height on a map's mountain costs 1.1 µs (goal 1), the first view of one took
 5.6 and 6.7 s (goal 6), the sea near the eye costs 1.65 ms and 2.12 ms with a coast in the picture (goal 1.5). Sending edits
 costs 0.61 ms a tick on average with 64 players who walk and 2.2 ms at p95, and one tick stalls for 1 s if all of them jump at once. A ball of
 4 m dug on a mountain costs 1.6 to 2.5 ms at p95 (goal 2; not yet measured on a quiet machine), one of 100 m at most 73 ms. Rivers cost a height 0.09 µs on average and 0.18 on a mountain (goal 0.1), and their water takes 1.9 to 2.9 ms.
+Biomes differ by up to 0.24 over 100 m beside lakes (goal 0.05, which 99.9 % of 10,000 places hold), and a look up of biomes with height and
+climate takes 3.3 to 3.8 µs, of which the table of biomes takes 0.05 (goal 1 for all). Plants keep up with an eye at 50 m/s on the whole
+machine and not on six threads, which keep up at 15. A frame at 2 m took 3.1 to 7.9 ms at 1600x900 in eight biomes on a shared card, and
+2560x1440 is not proven under 16.7.
 
 [Terrain](terrain-system.md) owns flat ground and the node graph, and the [planet demo](FULL-PLANET-DEMO.md) owns
 the scene that shows this plan. Marks: `[M]` measured here, `[C]` read in the code, `[U]` said by the user, `[W]` from a
