@@ -380,6 +380,7 @@ namespace engine::scene {
 		uint32_t *const placed = order.data();
 
 		const bool known = facts != nullptr && facts->Count() == instances.size();
+		const uint8_t *const kept = known ? facts->AllFacts().data() : nullptr;
 		for (const uint32_t index : from) {
 			// **A bad index is dropped rather than dereferenced.** A list is
 			// whatever a chain of filter nodes produced, and one of them naming
@@ -401,7 +402,7 @@ namespace engine::scene {
 			// knowing either count in advance. Written to both places, of which one is
 			// written again: glass among walls is no pattern a branch could be guessed by.
 			const bool through =
-				known ? facts->Has(index, RowFacts::TRANSPARENT) : IsTransparent(instances[index]);
+				known ? (kept[index] & RowFacts::TRANSPARENT) != 0 : IsTransparent(instances[index]);
 			placed[opaque] = index;
 			placed[transparent - 1] = index;
 			opaque += through ? 0 : 1;
@@ -761,40 +762,69 @@ namespace engine::scene {
 			std::copy(storage.Grouped.begin(), storage.Grouped.end(), order.begin());
 		}
 
+		// Neighbours in an order that look alike: which look, and the first of them.
+		struct LookRun {
+			uint32_t Look;
+			uint32_t First;
+		};
+
 		// `GroupByLook` over known looks. Every entry of the order has to be a known row.
+		//
+		// The looks are counted and moved by runs: a count for each entry waits for the one before
+		// it wherever neighbours look alike, as they do where somebody built a wall of one thing.
 		bool GroupKnown(std::span<uint32_t> order, LookGrouping &storage, const RowFacts &facts) {
+			static thread_local std::vector<LookRun> runs;
 			// How many entries each look has here, and then where its next one goes. All zero
 			// between calls, as only the looks that were met are put back: a place has more
 			// looks than a view shows.
 			static thread_local std::vector<uint32_t> places;
-			if (places.size() < facts.Looks()) places.resize(facts.Looks(), 0);
-			// The looks as they first appear. With its room made, nothing below can fail and
+			// The looks as they first appear. With all room made, nothing below can fail and
 			// leave counts behind.
 			std::vector<uint32_t> &met = storage.Starts;
+			if (places.size() < facts.Looks()) places.resize(facts.Looks(), 0);
 			met.clear();
 			met.reserve(facts.Looks());
-			storage.Groups.resize(order.size());
 			storage.Grouped.resize(order.size());
-			size_t runs = 0;
+			runs.resize(order.size() + 1);
+
+			const uint32_t *const looks = facts.AllLooks().data();
+			const uint32_t *const rows = order.data();
+			LookRun *const run = runs.data();
+			size_t count = 0;
 			uint32_t previous = std::numeric_limits<uint32_t>::max();
 			for (size_t at = 0; at < order.size(); at++) {
-				const uint32_t look = facts.LookOf(order[at]);
-				storage.Groups[at] = look;
-				runs += look != previous ? 1 : 0;
+				const uint32_t look = looks[rows[at]];
+				// Written for every entry and gone on from only where a run starts, as no
+				// branch could be guessed.
+				run[count] = {look, static_cast<uint32_t>(at)};
+				count += look != previous ? 1 : 0;
 				previous = look;
-				if (places[look]++ == 0) met.push_back(look);
 			}
-			const bool worth = runs >= MINIMUM_RUNS && met.size() <= runs / 2;
+			run[count].First = static_cast<uint32_t>(order.size());
+			if (count < MINIMUM_RUNS) return false;
+
+			uint32_t *const place = places.data();
+			for (size_t at = 0; at < count; at++) {
+				uint32_t &entries = place[run[at].Look];
+				if (entries == 0) met.push_back(run[at].Look);
+				entries += run[at + 1].First - run[at].First;
+			}
+			const bool worth = met.size() <= count / 2;
 			if (worth) {
 				uint32_t start = 0;
 				for (const uint32_t look : met)
-					start += std::exchange(places[look], start);
-				for (size_t at = 0; at < order.size(); at++)
-					storage.Grouped[places[storage.Groups[at]]++] = order[at];
+					start += std::exchange(place[look], start);
+				uint32_t *const grouped = storage.Grouped.data();
+				for (size_t at = 0; at < count; at++) {
+					uint32_t to = place[run[at].Look];
+					for (uint32_t from = run[at].First; from < run[at + 1].First; from++)
+						grouped[to++] = rows[from];
+					place[run[at].Look] = to;
+				}
 				std::copy(storage.Grouped.begin(), storage.Grouped.end(), order.begin());
 			}
 			for (const uint32_t look : met)
-				places[look] = 0;
+				place[look] = 0;
 			return worth;
 		}
 	}
@@ -808,10 +838,13 @@ namespace engine::scene {
 		constexpr size_t GRAIN = 2048;
 		if (order.size() < MINIMUM_RUNS) return false;
 		if (facts != nullptr && facts->Count() == instances.size()) {
-			uint32_t last = 0;
+			// The highest bit of these is set for a row past the last one, which takes no
+			// comparison and so goes many at a time.
+			const auto last = static_cast<uint32_t>(facts->Count() - 1);
+			uint32_t past = 0;
 			for (const uint32_t row : order)
-				last = std::max(last, row);
-			if (last < facts->Count()) return GroupKnown(order, storage, *facts);
+				past |= (last - row) | row;
+			if ((past >> 31) == 0) return GroupKnown(order, storage, *facts);
 		}
 
 		// Each entry first asks whether it continues the previous entry's look,

@@ -54,6 +54,13 @@ namespace engine::scene {
 		bool Any(Fact fact) const {
 			return (AnyFact & fact) != 0;
 		}
+		// The facts and the looks of all rows, for a walk that asks for thousands of them.
+		std::span<const uint8_t> AllFacts() const {
+			return Facts;
+		}
+		std::span<const uint32_t> AllLooks() const {
+			return RowLooks;
+		}
 		// Where the row is.
 		const core::Vector3 &PlaceOf(uint32_t row) const {
 			return Places[row];

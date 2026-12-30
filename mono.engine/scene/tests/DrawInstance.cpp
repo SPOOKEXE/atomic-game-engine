@@ -468,6 +468,52 @@ TEST_CASE("kept row facts answer as the rows do", "[scene][drawinstance]") {
 	REQUIRE(known == from);
 }
 
+TEST_CASE("known looks group in long runs and short ones as the rows do", "[scene][drawinstance]") {
+	engine::scene::LookGrouping storage;
+	uint32_t state = 7;
+	const auto below = [&state](uint32_t count) {
+		state = state * 1664525u + 1013904223u;
+		return (state >> 8) % count;
+	};
+	size_t grouped = 0, left = 0;
+	for (uint32_t round = 0; round < 30; round++) {
+		// From runs of one entry to runs of forty, and from few looks to more than can be shared.
+		const uint32_t longest = 1 + round % 5 * 10, looks = round % 3 == 0 ? 4000 : 5 + round * 7;
+		std::vector<DrawInstance> instances(6000);
+		for (uint32_t index = 0; index < instances.size();) {
+			const float look = float(below(looks));
+			for (uint32_t run = 1 + below(longest); run > 0 && index < instances.size(); run--)
+				instances[index++].SpecularFactor = look;
+		}
+		engine::scene::RowFacts kept;
+		kept.Read(instances, 1);
+		const engine::scene::RowFacts *facts = kept.Read(instances, 1);
+		REQUIRE(facts != nullptr);
+		std::vector<uint32_t> asked;
+		for (uint32_t index = 0; index < instances.size(); index += 1 + below(2))
+			asked.push_back(index);
+		std::vector<uint32_t> known = asked;
+		const bool shared = engine::scene::GroupByLook(instances, asked, storage);
+		INFO("round " << round);
+		REQUIRE(engine::scene::GroupByLook(instances, known, storage, facts) == shared);
+		REQUIRE(known == asked);
+		(shared ? grouped : left)++;
+		// A row that is not there has the rows asked instead, wherever its number lies.
+		for (const uint32_t row : {uint32_t(instances.size()), 0x8000'0000u, 0xffff'ffffu}) {
+			asked[3] = known[3] = row;
+			REQUIRE(
+				engine::scene::GroupByLook(instances, known, storage, facts) ==
+				engine::scene::GroupByLook(instances, asked, storage)
+			);
+			REQUIRE(known == asked);
+			asked.erase(std::ranges::find(asked, row));
+			known = asked;
+		}
+	}
+	CHECK(grouped > 5);
+	CHECK(left > 5);
+}
+
 TEST_CASE("blended rows sort by distance alone, and equal ones stay as they came", "[scene][drawinstance]") {
 	constexpr uint32_t COUNT = 3000;
 	std::vector<DrawInstance> instances(COUNT);

@@ -57,6 +57,21 @@ namespace engine::graph {
 		};
 	}
 
+	namespace {
+		// Whether no box inside `bounds` whose diagonal is `narrowest` or more is left out.
+		// The other end of `SmallestSeen::LeavesOutAll`.
+		bool KeepsAll(const SmallestSeen &smallest, const core::AABB &bounds, float narrowest) {
+			const auto deepest = [](float axis, float low, float high) {
+				return axis * (axis > 0.0f ? high : low);
+			};
+			const float depth = deepest(smallest.Depth.x, bounds.Minimum.X, bounds.Maximum.X) +
+								deepest(smallest.Depth.y, bounds.Minimum.Y, bounds.Maximum.Y) +
+								deepest(smallest.Depth.z, bounds.Minimum.Z, bounds.Maximum.Z) +
+								smallest.Depth.w;
+			return smallest.Width * depth * 1.001f <= narrowest;
+		}
+	}
+
 	uint8_t RowBounds::TraitsOf(const scene::DrawInstance &row) {
 		return uint8_t(
 			(row.SkinCount != 0 ? SKINNED : 0) | (ShowsWhenSmall(row) ? SHOWS_SMALL : 0) |
@@ -102,17 +117,19 @@ namespace engine::graph {
 
 		Block &shared = Blocks[block];
 		shared = {boxes[begin]};
-		float widest = 0.0f;
+		float widest = 0.0f, narrowest = std::numeric_limits<float>::infinity();
 		for (size_t index = begin; index < end; index++) {
 			shared.Bounds = shared.Bounds.Union(boxes[index]);
 			shared.Skinned = shared.Skinned || (traits[index] & SKINNED) != 0;
 			shared.Strays = shared.Strays || (traits[index] & STRAYS) != 0;
-			widest = (traits[index] & SHOWS_SMALL) != 0
-						 ? std::numeric_limits<float>::infinity()
-						 : std::max(widest, (boxes[index].Maximum - boxes[index].Minimum).MagnitudeSquared());
+			const float diagonal = (boxes[index].Maximum - boxes[index].Minimum).MagnitudeSquared();
+			const bool always = (traits[index] & SHOWS_SMALL) != 0;
+			widest = always ? std::numeric_limits<float>::infinity() : std::max(widest, diagonal);
+			narrowest = always ? narrowest : std::min(narrowest, diagonal);
 			shared.Odd = shared.Odd || !IsPlain(boxes[index]);
 		}
 		shared.Widest = std::sqrt(widest);
+		shared.Narrowest = std::sqrt(narrowest);
 		chunk.Made += made;
 		return true;
 	}
@@ -125,8 +142,10 @@ namespace engine::graph {
 		size_t endBlock,
 		std::vector<uint32_t> &visible
 	) const {
-		visible.clear();
-		visible.reserve(std::min(endBlock * BLOCK_ROWS, instances.size()) - firstBlock * BLOCK_ROWS);
+		// Room for all of them, and in the end as many as were seen.
+		visible.resize(std::min(endBlock * BLOCK_ROWS, instances.size()) - firstBlock * BLOCK_ROWS);
+		uint32_t *const seen = visible.data();
+		size_t count = 0;
 		const scene::DrawInstance *const rows = instances.data();
 		const core::AABB *const boxes = Boxed.data();
 		const uint8_t *const traits = Traits.data();
@@ -159,17 +178,28 @@ namespace engine::graph {
 			if (sizes && smallest.LeavesOutAll(shared.Bounds, shared.Widest)) continue;
 			const size_t begin = block * BLOCK_ROWS;
 			const size_t end = std::min(begin + BLOCK_ROWS, instances.size());
+			const bool asksSize = sizes && !KeepsAll(smallest, shared.Bounds, shared.Narrowest);
+			if (!asksSize && !outside && cuts == 0) {
+				for (size_t index = begin; index < end; index++)
+					seen[count++] = static_cast<uint32_t>(index);
+				continue;
+			}
+			// Each row is written and gone on from only when it is seen: at the edge of a view
+			// no branch could be guessed.
 			for (size_t index = begin; index < end; index++) {
 				const core::AABB &box = boxes[index];
-				if (sizes && (traits[index] & SHOWS_SMALL) == 0 && smallest.LeavesOut(box)) continue;
 				bool sees = !outside;
-				for (size_t cut = 0; cut < cuts && sees; cut++)
-					sees = !(cutting[cut]->Furthest(box) < 0.0f);
+				for (size_t cut = 0; cut < cuts; cut++)
+					sees = sees & !(cutting[cut]->Furthest(box) < 0.0f);
 				// The rows are large and lie scattered, so only one with bones is read.
-				if (sees || ((traits[index] & SKINNED) != 0 && MaySee(frustum, rows[index], box)))
-					visible.push_back(static_cast<uint32_t>(index));
+				if (shared.Skinned && !sees && (traits[index] & SKINNED) != 0)
+					sees = MaySee(frustum, rows[index], box);
+				if (asksSize) sees = sees & ((traits[index] & SHOWS_SMALL) != 0 || !smallest.LeavesOut(box));
+				seen[count] = static_cast<uint32_t>(index);
+				count += sees ? 1 : 0;
 			}
 		}
+		visible.resize(count);
 	}
 
 	size_t RowBounds::CullAndBound(
@@ -227,6 +257,11 @@ namespace engine::graph {
 							if (!promised) changed = Refresh(instances, block, known, chunk) || changed;
 							chunk.Odd = chunk.Odd || Blocks[block].Odd;
 						}
+						if (changed) {
+							chunk.Bounds = Blocks[first].Bounds;
+							for (size_t block = first + 1; block < last; block++)
+								chunk.Bounds = chunk.Bounds.Union(Blocks[block].Bounds);
+						}
 						if (sameView && !changed) continue;
 						if (!chunk.Odd) Look(instances, frustum, smallest, first, last, chunk.Visible);
 					}
@@ -266,10 +301,9 @@ namespace engine::graph {
 					std::memcpy(visible.data() + at, seen.data(), seen.size() * sizeof(uint32_t));
 				at += seen.size();
 			}
-			core::AABB total = Blocks[0].Bounds;
-			for (size_t block = 1; block < blocks; block++)
-				total = total.Union(Blocks[block].Bounds);
-			bounds = total;
+			bounds = Chunks[0].Bounds;
+			for (size_t index = 1; index < chunkCount; index++)
+				bounds = bounds.Union(Chunks[index].Bounds);
 		}
 		core::Metrics::Count("graph.cull.boxes-made", static_cast<double>(MadeCount));
 		return count;

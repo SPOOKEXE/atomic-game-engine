@@ -128,6 +128,8 @@ namespace engine::graph {
 			core::AABB Bounds;
 			// The widest diagonal of a row's box, or endless when a row shows when small.
 			float Widest = 0.0f;
+			// The least diagonal of a row that does not show when small, or endless.
+			float Narrowest = 0.0f;
 			// Bones may take a row out of its box, so each row is asked.
 			bool Skinned = false;
 			// Bones or a shader may take one out of it.
@@ -142,6 +144,8 @@ namespace engine::graph {
 			std::vector<uint32_t> Visible;
 			size_t End = 0;
 			size_t Made = 0;
+			// Around every row of the share, seen or not.
+			core::AABB Bounds;
 			bool Odd = false;
 		};
 
