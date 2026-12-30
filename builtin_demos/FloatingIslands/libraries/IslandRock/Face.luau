@@ -14,7 +14,7 @@ vec3 Lie(vec3 mapped) {
 
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec3 at = i.WorldPosition, out_ = normalize(i.Normal);
-	float open = clamp(i.UV.x, 0.0, 1.0);
+	float open = clamp((i.UV.x - 0.02) / 0.96, 0.0, 1.0);
 	float far = distance(at, lighting.Eye.xyz);
 
 	vec3 share = pow(abs(out_), vec3(5.0));

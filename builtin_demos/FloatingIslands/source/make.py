@@ -1,13 +1,13 @@
 """Makes the rock of FloatingIslands: islands that hang in the air on nothing, with spikes of stone under them.
 
-    uv run --with numpy --with numba --with scikit-image --with fast-simplification builtin_demos/FloatingIslands/source/make.py [name...]
+    uv run --with numpy --with numba --with scikit-image --with meshoptimizer builtin_demos/FloatingIslands/source/make.py [name...]
 
 Each rock is a field of distances: a few leaning cones make the body, spikes hang from its underside, and blocks, beds
 and cracks break its face. The field is cut into triangles, thinned out, and the normals are taken from the fine field
 again, so few triangles show many edges. Y is up, zero is the top, one unit is a metre.
 
 UVs are no places on a picture, for the shader lays its pictures from three sides. U is how open a point is to the
-sky, 0 to 1, and V how wet it is.
+sky, 0.02 to 0.98: at 1 it would start again at 0 in every other pixel. V is not used.
 
 `libraries/IslandRock/Rocks.luau` gets the box of every mesh and where ivy holds on to it.
 """
@@ -18,7 +18,7 @@ import struct
 import sys
 from pathlib import Path
 
-import fast_simplification
+import meshoptimizer
 import numba as nb
 import numpy as np
 from skimage import measure
@@ -299,7 +299,7 @@ ROCKS = {
                  spikes=dict(count=80, rim=0.55, length=9, radius=0.55), top=0.8, kind=0, seed=33, ivy=6, trees=6, bushes=2.2, budget=30000),
     # Pillars of limestone, higher than wide.
     "crag": dict(lobes=[(0, 0, 15, 58, 3, 2, 0.32, 0), (-7, 3, 11, 50, 6, -1, 0.34, 6), (8, -4, 10.5, 45, -3, 3, 0.36, -4), (4, 9, 8, 30, -3, -5, 0.6, -11), (-12, -2, 6, 24, 4, 1, 0.6, -14)],
-                 spikes=dict(count=40, rim=0.3, length=10, radius=1.2), top=3.5, kind=1, seed=45, ivy=22, trees=4.2, bushes=1.9, budget=110000),
+                 spikes=dict(count=40, rim=0.3, length=10, radius=1.2), top=3.5, kind=1, seed=45, ivy=22, trees=3.6, bushes=1.25, budget=110000),
     "spire": dict(lobes=[(0, 0, 9, 50, -2, 1, 0.4, 0), (4, 2, 6, 34, -3, -1, 0.45, -5), (-4, -3, 5.5, 30, 2, 2, 0.45, -8)],
                   spikes=dict(count=14, rim=0.3, length=7, radius=0.8), top=3.0, kind=1, seed=58, ivy=18, trees=4, bushes=1.9, budget=55000),
     # A stack that stands in the valley.
@@ -362,21 +362,30 @@ def carve(name, step):
     known, faces = np.unique(faces, return_inverse=True)
     points, faces = points[known].astype(np.float32), faces.reshape(-1, 3)
     print(f"{name}: {shape} cells, {len(faces)} triangles, {len(spikes)} spikes", flush=True)
-    # One go stops where the cheap edges end, so it takes some.
-    for hard in (3, 5, 7, 7, 8, 8, 9, 9):
-        if len(faces) > rock["budget"] * 1.05:
-            points, faces = fast_simplification.simplify(points.astype(np.float32), faces.astype(np.int32), target_count=rock["budget"], agg=hard)
+    # This one never folds a triangle over its neighbours, where the two would flicker through each other.
+    if len(faces) > rock["budget"]:
+        order, less = faces.astype(np.uint32).ravel(), np.zeros(faces.size, np.uint32)
+        held = meshoptimizer.simplify(less, order, np.ascontiguousarray(points, np.float32), target_index_count=rock["budget"] * 3, target_error=0.05)
+        known, faces = np.unique(less[:held], return_inverse=True)
+        points, faces = points[known], faces.reshape(-1, 3)
     points = points.astype(np.float64)
     a, b, c = (points[faces[:, k]] for k in range(3))
     faces = faces[np.linalg.norm(np.cross(b - a, c - a), axis=1) > 1e-5]
     normals = slopes(points, 0.14, *args)
     # Outside is where the field grows.
-    a, b, c = (points[faces[:, k]] for k in range(3))
-    outward = np.einsum("ij,ij->i", np.cross(b - a, c - a), normals[faces[:, 0]])
-    if np.median(outward) < 0:
+    if np.median(outward(points, faces, normals)) < 0:
         faces = faces[:, ::-1]
+    print(f"  {int((outward(points, faces, normals) < 0).sum())} triangles look the wrong way", flush=True)
     open_ = shaded(points, normals, *args)
     return points, normals, open_, faces, args
+
+
+def outward(points, faces, normals):
+    """How far each triangle looks the way its corners do: -1 to 1."""
+    a, b, c = (points[faces[:, k]] for k in range(3))
+    across = np.cross(b - a, c - a)
+    way = normals[faces].sum(1)
+    return np.einsum("ij,ij->i", across, way) / np.maximum(np.linalg.norm(across, axis=1) * np.linalg.norm(way, axis=1), 1e-12)
 
 
 # What a hold is for.
@@ -471,7 +480,7 @@ def main(names):
         ranked, faces = order(faces, len(points))
         points, normals, open_ = points[ranked], normals[ranked], open_[ranked]
         path = MESHES / f"{name}.glb"
-        write(path, points, normals, np.stack([open_, np.zeros(len(points))], -1), faces)
+        write(path, points, normals, np.stack([0.02 + 0.96 * open_, np.zeros(len(points))], -1), faces)
         rows = holds(name, points, normals, open_, faces, args)
         low, high = points.min(0), points.max(0)
         vector = lambda v: "Vector3.new(" + ", ".join(f"{q:.5g}" for q in v) + ")"

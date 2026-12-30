@@ -155,10 +155,10 @@ isles.Dress(IslandVines.Hang(isles.Folder, {
 	rope(7, 8, 0.14, 0.45, 0.4, 2, true),
 	rope(6, 9, 0.12, 0.6, 0.3),
 	rope(1, 12, 0.1, 0.45, 0.5, 3, true),
-	rope(13, 15, 0.16, 0.35, 0.9, 9),
-	rope(13, 16, 0.22, 0.35, 0.9, 11),
-	rope(14, 16, 0.18, 0.3, 0.8, 11),
-	rope(13, 14, 0.18, 0.3, 0.8, 9),
+	rope(13, 15, 0.12, 0.35, 0.9, 9),
+	rope(13, 16, 0.1, 0.35, 0.9, 11),
+	rope(14, 16, 0.1, 0.3, 0.8, 11),
+	rope(13, 14, 0.1, 0.3, 0.8, 9),
 }))
 for _, way in walked do
 	for index, island in { way.From, way.To } do
@@ -193,7 +193,7 @@ local function breathe()
 	local air = AIRS[current]
 	WildSky.Set({ Sun = 1, Open = 0, Warm = 0 })
 	WildSky.Set(air.Sky)
-	IslandMist.Set({ Top = LEVEL + (if risen then 104 else 72) })
+	IslandMist.Set({ Top = LEVEL + (if risen then 100 else 64) })
 	IslandMist.Set(air.Mist)
 	-- Mist all round sends light to the shaded side of a rock too.
 	local out, under = Lighting.OutdoorAmbient, Lighting.Ambient

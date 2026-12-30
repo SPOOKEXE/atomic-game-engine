@@ -23,7 +23,7 @@ local function view(name: string, eye: Vector3, aim: Vector3, field: number?)
 end
 local VIEWS = {
 	view("Islands", Vector3.new(28, 83, 88), Vector3.new(28, 105.8, -14), 58.7),
-	view("Crags", Vector3.new(-430, 99, 0), Vector3.new(-430, 91, -100), 47),
+	view("Crags", Vector3.new(-430, 110, 4), Vector3.new(-430, 95, -100), 47),
 	view("On the island", Vector3.new(9, 118, 12), Vector3.new(-12, 115, -8), 62),
 	view("Along the rim", Vector3.new(30, 122, 22), Vector3.new(0, 112, -2), 55),
 	view("Under the spikes", Vector3.new(6, 74, 34), Vector3.new(-4, 100, 0), 66),

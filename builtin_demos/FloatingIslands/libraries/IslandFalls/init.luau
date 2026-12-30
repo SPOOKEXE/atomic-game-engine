@@ -70,18 +70,19 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float strand = LookNoise(vec3(across * 9.0, run * 2.2, sheet)) * 0.5 + LookNoise(vec3(across * 24.0, run * 4.6, sheet + 5.0)) * 0.32 + LookNoise(vec3(across * 60.0, run * 9.0, sheet + 9.0)) * 0.18;
 	// Bursts that went over the rim together.
 	float burst = LookNoise(vec3(across * 3.0, run * 2.6, sheet + 20.0));
-	float body = smoothstep(mix(0.26, 0.50, sqrt(gone)), mix(0.62, 0.78, gone), strand * 0.68 + burst * 0.32);
+	float body = smoothstep(mix(0.38, 0.50, sqrt(gone)), mix(0.62, 0.74, gone), strand * 0.68 + burst * 0.32);
 	float side = 1.0 - pow(abs(across * 2.0 - 1.0), 2.2);
-	float ragged = smoothstep(0.0, 0.5, side + (strand - 0.5) * 1.8);
+	float ragged = smoothstep(0.1, 0.9, side + (strand - 0.5) * 2.4) * smoothstep(0.02, 0.3, side);
 	o.Albedo = mix(vec3(0.42, 0.50, 0.56), vec3(0.95), smoothstep(0.3, 0.62, strand));
 	// Drops send light on in every direction, so it is as bright from each side.
 	o.Normal = normalize(vec3(0.0, 1.0, 0.0) + i.View * 0.7);
 	o.Roughness = 0.9;
 	o.Specular = 0.1;
-	float there = clamp(body * ragged * full * (1.0 - smoothstep(0.45, 1.0, gone)) * mix(0.85, 0.5, gone), 0.0, 1.0);
+	float there = clamp(body * ragged * full * (1.0 - smoothstep(0.15, 0.95, gone)) * mix(0.52, 0.4, gone), 0.0, 1.0);
 	// Solid with holes, other ones in every frame, which the smoothing of the picture makes one veil of. So it has a
 	// depth, and the sky and the mist know that it hangs before them.
-	float lot = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * mod(floor(i.Time * 60.0), 64.0) + sheet, vec2(0.06711056, 0.00583715))));
+	// Each pixel goes through all shares evenly from frame to frame, which leaves the least to smooth.
+	float lot = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + 0.61803399 * mod(floor(i.Time * 60.0), 512.0) + sheet);
 	if (there <= lot) discard;
 	o.Alpha = 1.0;
 }
@@ -114,7 +115,7 @@ local function sheet(parent: Instance, from: Vector3, flat: Vector3, deep: numbe
 		for row = 0, ROWS do
 			local since = lasts * row / ROWS
 			local down, out = fallen(since)
-			local width = (1.7 * full + 0.2) * (1 + 2 * (row / ROWS)) * (if layer == 3 then math.min(0.35 + row / 20, 1) else 1)
+			local width = (1.25 * full + 0.2) * (1 + 3.4 * (row / ROWS)) * (if layer == 3 then math.min(0.35 + row / 20, 1) else 1)
 			for column = 0, ACROSS do
 				local at = flat * (out + (layer - 2) * 0.16) - Vector3.yAxis * down + wide * width * (column / ACROSS - 0.5)
 				low, high = low:Min(at) :: any, high:Max(at) :: any
@@ -179,7 +180,7 @@ end
 
 function IslandFalls.Pour(parent: Instance, home: CFrame)
 	local pool = water("Pool", Enum.WaterShape.Ellipse)
-	pool.Size = Vector3.new(POOL.Radius * 2.5, 2, POOL.Radius * 2.5)
+	pool.Size = Vector3.new(POOL.Radius * 2.16, 2, POOL.Radius * 2.16)
 	pool.CFrame = home * CFrame.new(POOL.Middle)
 	pool.Ripples = 1.2
 	pool.Parent = parent

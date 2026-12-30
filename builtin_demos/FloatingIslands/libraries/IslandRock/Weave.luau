@@ -55,7 +55,7 @@ local function finish(b: Cloth, name: string): string
 end
 
 -- Dark old leaves and light young ones, linear light.
-local OLD, YOUNG = Vector3.new(0.034, 0.072, 0.018), Vector3.new(0.095, 0.165, 0.034)
+local OLD, YOUNG = Vector3.new(0.05, 0.098, 0.025), Vector3.new(0.095, 0.165, 0.034)
 
 -- A mat a metre across that lies on the plane of X and Z and runs down along +Z. Leaves lie over each other as shingles.
 function Weave.Mat(seed: number, leaves: number, long: number, tissue: number?): string
@@ -65,7 +65,7 @@ function Weave.Mat(seed: number, leaves: number, long: number, tissue: number?):
 		local angle, out = random:NextNumber(0, 2 * math.pi), math.sqrt(random:NextNumber()) * 0.62
 		local foot = Vector3.new(math.cos(angle) * out, 0, math.sin(angle) * out * 1.25)
 		-- Thickest in its middle.
-		foot += Vector3.yAxis * (0.03 + random:NextNumber(0, 0.2) * (1 - out))
+		foot += Vector3.yAxis * (0.02 + random:NextNumber(0, 0.15) * (1 - out))
 		local turn = random:NextNumber(-1, 1)
 		local lift = random:NextNumber(0.1, 0.75)
 		local way = Vector3.new(math.sin(turn), lift * 0.35, math.cos(turn)).Unit
