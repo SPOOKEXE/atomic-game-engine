@@ -47,6 +47,8 @@ namespace engine::vegetation {
 		float Lobes = 0.0f;
 		// Depth of the lobes as a share of the radius, for each ring or for all.
 		std::span<const float> Depths;
+		// How much darker the grooves are than the lobes, beyond the light they lose.
+		float Groove = 0.0f;
 		// What it is made of: a green stalk is a leaf.
 		PlantTissue Tissue = PlantTissue::Wood;
 	};

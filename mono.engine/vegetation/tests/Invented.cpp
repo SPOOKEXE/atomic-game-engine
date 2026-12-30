@@ -180,7 +180,7 @@ TEST_CASE("a seed gives the same species to the bit on every machine", "[vegetat
 					hash = hash * 0x100000001b3ull ^
 						   BitsOf(*InventSpecies(seed * 1234567891011ull, biome.Name, number, strangeness));
 	// A change of a table changes the woods of every world that is saved as a seed alone.
-	CHECK(hash == 0xc4d25f46c5efbf90ull);
+	CHECK(hash == 0x5b0beebdb17ed904ull);
 }
 
 TEST_CASE("another seed has another wood", "[vegetation][invented]") {
@@ -206,6 +206,7 @@ TEST_CASE("another seed has another wood", "[vegetation][invented]") {
 			greens.push_back(tree.LeafColour);
 		}
 		// Of all pairs of worlds, how many have the same outline and the same green, whatever their size.
+		constexpr float SAME = 0.05f;
 		size_t pairs = 0, alike = 0, faded = 0;
 		float all = 0.0f;
 		for (size_t a = 0; a < WORLDS; ++a)
@@ -213,7 +214,7 @@ TEST_CASE("another seed has another wood", "[vegetation][invented]") {
 				++pairs;
 				const float apart = Apart(outlines[a], outlines[b]);
 				all += apart;
-				alike += apart < own * 1.5f ? 1 : 0;
+				alike += apart < SAME ? 1 : 0;
 				const engine::core::Color3 one = greens[a], other = greens[b];
 				faded +=
 					std::abs(one.R - other.R) + std::abs(one.G - other.G) + std::abs(one.B - other.B) < 0.01f

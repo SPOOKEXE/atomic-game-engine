@@ -637,7 +637,7 @@ TEST_CASE("a leaf close by is rounder than four corners, and wood tells its bark
 	};
 	constexpr float LEAF = 1.0f, BROAD = engine::scene::FOLIAGE_BROAD_LEAF,
 					SPRAY = engine::scene::FOLIAGE_SPRAY, LOBED = engine::scene::FOLIAGE_LOBED_SPRAY,
-					BOUGH = engine::scene::FOLIAGE_BOUGH;
+					BOUGH = engine::scene::FOLIAGE_BOUGH, NEEDLES = engine::scene::FOLIAGE_NEEDLES;
 	const auto grown = [](const char *name) { return GrowPlant(*FindBuiltInSpecies(name), {.Seed = 3}); };
 	CHECK(spraysOf("Beech", beech) == std::array{SPRAY, BOUGH, BOUGH, BOUGH});
 	CHECK(spraysOf("Oak", grown("Oak")) == std::array{LOBED, BOUGH, BOUGH, BOUGH});
@@ -650,7 +650,7 @@ TEST_CASE("a leaf close by is rounder than four corners, and wood tells its bark
 		tissue = std::max(tissue, skin[3]);
 	CHECK(tissue == engine::scene::FOLIAGE_FINE_SPRAY);
 	CHECK(spraysOf("Hazel", hazel) == std::array{BROAD, BROAD, SPRAY, SPRAY});
-	CHECK(spraysOf("Spruce", grown("Spruce")) == std::array{LEAF, LEAF, LEAF, LEAF});
+	CHECK(spraysOf("Spruce", grown("Spruce")) == std::array{NEEDLES, NEEDLES, LEAF, LEAF});
 
 	CHECK(barkOf("Oak") == 0.0f);
 	CHECK(barkOf("Birch") > 0.7f);

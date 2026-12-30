@@ -1,4 +1,5 @@
 #include "PlantBuilder.hpp"
+#include "Trunks.hpp"
 
 #include <engine/core/Profiling.hpp>
 
@@ -26,8 +27,10 @@ namespace engine::vegetation {
 		return 0.12f + 0.88f * age * age;
 	}
 
-	Plant GrowPlant(const SpeciesRecipe &recipe, const GrowthRequest &requested) {
+	Plant GrowPlant(const SpeciesRecipe &species, const GrowthRequest &requested) {
 		ENGINE_PROFILE("Vegetation::GrowPlant");
+		const SpeciesRecipe recipe =
+			species.CrownVariation > 0.0f ? IndividualOf(species, requested.Seed) : species;
 		GrowthRequest request = requested;
 		request.Age = std::clamp(request.Age, 0.0f, 1.0f);
 		request.Leaves = std::clamp(request.Leaves, 0.0f, 1.0f);

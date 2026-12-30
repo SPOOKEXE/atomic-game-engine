@@ -79,9 +79,10 @@ namespace engine::vegetation {
 			"Feather Grass",
 			"Meadow Grass"
 		};
-		constexpr std::array<std::string_view, 8> RAIN_FOREST{
+		constexpr std::array<std::string_view, 9> RAIN_FOREST{
 			"Kapok",
 			"Meranti",
+			"Mahogany",
 			"Strangler Fig",
 			"Tree Fern",
 			"Elephant Ear",

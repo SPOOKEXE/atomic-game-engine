@@ -4,8 +4,8 @@
 //
 //   0  linear colour, which may pass one, and how open the vertex is to the sky
 //   1  metres of sway and of flutter at scale one in a wind of 10 m/s, where its
-//      flutter starts in turns, and its tissue: 1 leaf, 1.06 one with a toothed rim, 1.2
-//      a leaf that is drawn as a spray, 1.35 a spray of lobed leaves, 1.45 a spray of small
+//      flutter starts in turns, and its tissue: 1 leaf, 1.06 one with a toothed rim, 1.13
+//      the needles of a twig, 1.2 a leaf that is drawn as a spray, 1.35 a spray of lobed leaves, 1.45 a spray of small
 //      sprays, 1.49 a bough of leaves that lie any way, 2 petal, and bark by how banded it is, 0 to 0.9, with -0.5 for the ringed stem of a palm and -1 for a skin
 //      that is no bark
 //   4  what an editable mesh is painted with, over the first

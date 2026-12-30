@@ -59,6 +59,8 @@ namespace engine::vegetation {
 		FineSpray,
 		// Many small leaves in no order, for four corners as large as a bough.
 		Bough,
+		// A twig of a fir with smaller ones at its sides, and needles on all of them.
+		Needles,
 	};
 
 	// The share of its triangles that a leaf covers once it is cut.

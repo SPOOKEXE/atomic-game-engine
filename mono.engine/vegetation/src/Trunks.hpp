@@ -24,6 +24,9 @@ namespace engine::vegetation {
 	// The same bits on every machine.
 	extern const Circle EVEN_CIRCLE;
 
+	// The recipe of one individual, whose crown differs from the species' as `CrownVariation` says.
+	SpeciesRecipe IndividualOf(const SpeciesRecipe &recipe, uint64_t seed);
+
 	// One stem, or one of the arms it forks into.
 	struct Bole {
 		std::vector<core::Vector3> Points;

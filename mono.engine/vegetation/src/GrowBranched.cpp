@@ -820,6 +820,8 @@ namespace engine::vegetation {
 			// Needles have the room to get back in width what that limit takes off their
 			// length. A young gorse covered a quarter less at the last level without it.
 			const bool needles = plan.Outer && shape == LeafShape::Needle;
+			// Up to where a needle is wider than a pixel its spray is cut out like those of leaves.
+			const bool twigs = shape == LeafShape::Needle && !plan.Outer;
 			// Four corners fill less of the box round a sword than eight.
 			const float slim = !swords || round ? 1.0f : plan.Outer ? 1.55f : 1.2f;
 			const float widen = needles || swords ? slim * (whole * whole) / (length * length)
@@ -894,14 +896,28 @@ namespace engine::vegetation {
 								 .Unit();
 					along = (along - facing * (along.Dot(facing) * 0.8f)).Unit();
 				}
-				builder.Leaf(
-					shape,
-					leaf.Base,
-					along,
-					facing,
-					size,
+				const float width =
 					size * widen *
-						std::max(recipe.LeafWidth, plan.Outer && !swords ? OUTER_LEAF_WIDTH : 0.0f),
+					std::max(recipe.LeafWidth, plan.Outer && !swords ? OUTER_LEAF_WIDTH : 0.0f);
+				if (!twigs) {
+					builder.Leaf(shape, leaf.Base, along, facing, size, width, traits);
+					continue;
+				}
+				// The end of a branch and one beside it, by turns on either hand. Both together cover what
+				// the spikes of a coarser level do.
+				// The needles of a bush lie closer over each other, so there they are smaller.
+				const float first = recipe.Form == PlantForm::Shrub ? 0.86f : 0.92f;
+				const float second = first - 0.08f;
+				traits.Cut = LeafCut::Needles;
+				builder.Leaf(LeafShape::Ovate, leaf.Base, along, facing, size * first, width * first, traits);
+				const Vector3 aside = along.Cross(facing).Unit() * (leaf.Shade < 0.5f ? 1.0f : -1.0f);
+				builder.Leaf(
+					LeafShape::Ovate,
+					leaf.Base + along * (size * 0.12f),
+					(along * 0.62f + aside * 0.75f + facing * 0.16f).Unit(),
+					facing,
+					size * second,
+					width * second,
 					traits
 				);
 			}

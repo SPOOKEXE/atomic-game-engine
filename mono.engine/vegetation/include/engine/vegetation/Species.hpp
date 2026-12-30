@@ -115,6 +115,7 @@ namespace engine::vegetation {
 		float Height = 8.0f;
 		float Spread = 3.0f;
 		float SizeVariation = 0.25f;
+		float CrownVariation = 0.0f;
 		float Stems = 1.0f;
 
 		// Stem

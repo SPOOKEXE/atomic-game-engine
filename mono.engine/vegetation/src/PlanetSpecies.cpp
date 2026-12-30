@@ -122,8 +122,9 @@ namespace engine::vegetation {
 
 		SpeciesRecipe ReindeerLichen(SpeciesRecipe r) {
 			r.Name = "Reindeer Lichen";
-			r.Height = 0.07f;
-			r.Spread = 0.26f;
+			r.Height = 0.09f;
+			r.Spread = 0.15f;
+			r.Tufted = 1.0f;
 			r.LeafColour = Color3::FromRGB(168, 174, 142);
 			r.LeafAccent = Color3::FromRGB(204, 206, 178);
 			r.AutumnColour = Color3::FromRGB(170, 172, 146);
@@ -299,6 +300,7 @@ namespace engine::vegetation {
 			r.AutumnColour = Color3::FromRGB(214, 160, 44);
 			r.Temperature = {2.0f, 6.0f, 17.0f, 22.0f};
 			r.Moisture = {0.6f, 0.74f, 1.0f, 1.0f};
+			r.CrownVariation = 0.6f;
 			r.Spacing = 9.0f;
 			r.Abundance = 0.45f;
 			r.Shade = 0.75f;
@@ -773,6 +775,7 @@ namespace engine::vegetation {
 			r.Evergreen = 0.9f;
 			r.Temperature = {18.0f, 22.0f, 34.0f, 40.0f};
 			r.Moisture = {0.6f, 0.72f, 1.0f, 1.0f};
+			r.CrownVariation = 0.6f;
 			r.Spacing = 19.0f;
 			r.Abundance = 0.5f;
 			r.Shade = 0.8f;
@@ -812,6 +815,7 @@ namespace engine::vegetation {
 			r.Temperature = {18.0f, 21.0f, 34.0f, 40.0f};
 			r.Moisture = {0.58f, 0.7f, 1.0f, 1.0f};
 			r.Fertility = {0.0f, 0.2f, 1.0f, 1.0f};
+			r.CrownVariation = 1.0f;
 			r.Spacing = 6.6f;
 			r.Abundance = 1.6f;
 			r.Shade = 0.9f;
@@ -820,6 +824,37 @@ namespace engine::vegetation {
 			r.Crown = CrownShape::Round;
 			r.Forks = 1.0f;
 			r.ForkWays = 3.0f;
+			return r;
+		}
+
+		// The lower roof between the tall trunks: a wide crown of another green.
+		SpeciesRecipe Mahogany(SpeciesRecipe r) {
+			r.Name = "Mahogany";
+			r.Height = 22.0f;
+			r.Spread = 8.6f;
+			r.SizeVariation = 0.35f;
+			r.CrownVariation = 0.8f;
+			r.StemRadius = 0.36f;
+			r.BareStem = 0.42f;
+			r.Lean = 4.0f;
+			r.Crook = 0.3f;
+			r.BarkColour = Color3::FromRGB(112, 86, 70);
+			r.BarkAccent = Color3::FromRGB(72, 54, 46);
+			r.RootCount = 4.0f;
+			r.RootReach = 1.8f;
+			r.Forks = 2.0f;
+			r.ForkWays = 3.0f;
+			r.Flatness = 0.45f;
+			r.BranchCount = 54.0f;
+			r.BranchAngleLow = 84.0f;
+			r.BranchAngleHigh = 40.0f;
+			r.LeafLength = 0.78f;
+			r.LeafColour = Color3::FromRGB(92, 112, 34);
+			r.LeafAccent = Color3::FromRGB(150, 160, 58);
+			r.AutumnColour = Color3::FromRGB(158, 104, 48);
+			r.Evergreen = 0.9f;
+			r.Spacing = 5.4f;
+			r.Abundance = 1.0f;
 			return r;
 		}
 
@@ -846,6 +881,7 @@ namespace engine::vegetation {
 			r.LeafCount = 6400.0f;
 			r.LeafColour = Color3::FromRGB(48, 84, 40);
 			r.LeafAccent = Color3::FromRGB(92, 124, 54);
+			r.CrownVariation = 0.7f;
 			r.Spacing = 14.0f;
 			r.Abundance = 0.35f;
 			return r;
@@ -1078,6 +1114,7 @@ namespace engine::vegetation {
 			{"Oak", Kapok},
 			{"Beech", Meranti},
 			{"Meranti", StranglerFig},
+			{"Meranti", Mahogany},
 			{"Palm", TreeFern},
 			{"Coltsfoot", ElephantEar},
 			{"Lupin", RedGinger},

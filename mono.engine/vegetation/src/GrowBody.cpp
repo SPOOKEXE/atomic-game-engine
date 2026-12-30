@@ -15,6 +15,65 @@ namespace engine::vegetation {
 		using core::Vector2;
 		using core::Vector3;
 
+		// Clusters of pale spines along the ribs of one column.
+		//
+		// @param thick How wide the column is at a share of its length, over its radius.
+		void Spines(
+			const SpeciesRecipe &recipe,
+			const CactusColumn &column,
+			const auto &thick,
+			uint32_t ribs,
+			Stream random,
+			PlantBuilder &builder
+		) {
+			constexpr float APART = 0.09f;
+			constexpr size_t MOST = 40;
+			LeafTraits traits;
+			traits.Tissue = PlantTissue::Wood;
+			traits.Colour = Color3{0.42f, 0.36f, 0.24f};
+			traits.TipColour = Color3{0.62f, 0.56f, 0.42f};
+			traits.Flutter = 0.0f;
+			// As `Tube` carries its section along, so that the clusters stay on their ribs.
+			Vector3 axis = (column.Path[1] - column.Path[0]).Unit();
+			Vector3 side = BasisAbout(axis).Side;
+			const auto last = static_cast<float>(column.Path.size() - 1);
+			for (size_t index = 0; index + 1 < column.Path.size(); ++index) {
+				const Vector3 way = column.Path[index + 1] - column.Path[index];
+				const float length = way.Magnitude();
+				axis = way.Unit();
+				side = (side - axis * side.Dot(axis)).Unit();
+				const Vector3 over = axis.Cross(side);
+				const size_t rows = std::min(static_cast<size_t>(length / APART) + 1, MOST);
+				for (size_t row = 0; row < rows; ++row) {
+					const float share = (static_cast<float>(row) + 0.5f) / static_cast<float>(rows);
+					const float radius =
+						column.Radius * thick((static_cast<float>(index) + share) / last) * 1.1f;
+					for (uint32_t rib = 0; rib < ribs; ++rib) {
+						const float angle = 2.0f * PI * static_cast<float>(rib) / static_cast<float>(ribs);
+						const Vector3 out = side * std::cos(angle) + over * std::sin(angle);
+						const float up = share + (random.Unit() - 0.5f) * 0.3f / static_cast<float>(rows);
+						const Vector3 at = column.Path[index] + way * up + out * radius;
+						if (at.Y < 0.0f) continue;
+						const float reach = std::min(0.05f, recipe.StemRadius * 0.22f);
+						for (int spine = 0; spine < 3; ++spine) {
+							const Vector3 along =
+								(out * 0.7f + axis * random.Signed() + axis.Cross(out) * random.Signed())
+									.Unit();
+							traits.Outward = out;
+							builder.Leaf(
+								LeafShape::Ovate,
+								at,
+								along,
+								axis.Cross(along).Unit(),
+								reach * random.Range(0.6f, 1.1f),
+								reach * 0.12f,
+								traits
+							);
+						}
+					}
+				}
+			}
+		}
 	}
 
 	void GrowCactus(const SpeciesRecipe &recipe, const GrowthRequest &request, Plant &plant) {
@@ -26,18 +85,22 @@ namespace engine::vegetation {
 		const auto ribs = static_cast<uint32_t>(recipe.Ribs);
 		for (size_t level = 0; level < PLANT_LEVELS; ++level) {
 			PlantBuilder builder(plant.Levels[level]);
-			// Two sides to a rib show the grooves; further off the body is round.
-			const std::array<uint32_t, PLANT_LEVELS> sides{
-				std::min(ribs * 2, 40u), std::min(ribs, 12u), 6, 4
-			};
-			const std::array<float, 1> depth{level == 0 ? 0.11f : 0.0f};
+			// Two sides to a rib show the grooves; where those are too fine to see the body is round.
+			const uint32_t ribbed = ribs * 2;
+			const std::array<uint32_t, PLANT_LEVELS> sides{ribbed, ribbed, ribbed, 6};
+			const std::array<float, 1> depth{level < 3 ? 0.11f : 0.0f};
 			for (size_t index = 0; index < columns.size(); ++index) {
 				const PlantBuilder::Mark before = builder.Here();
 				const CactusColumn &column = columns[index];
 				std::vector<Ring> rings;
 				const size_t last = column.Path.size() - 1;
+				// An arm is thinnest where it leaves the stem, and dark in the corner between them.
+				const auto thick = [&](float t) {
+					return index == 0 ? 1.0f - 0.08f * t : t < 0.3f ? 0.74f + 0.9f * t : 1.05f - 0.13f * t;
+				};
 				const auto add = [&](const Vector3 &centre, float share, float t) {
 					Ring ring;
+					if (index > 0) ring.Occlusion = std::min(0.4f + 2.2f * t, 1.0f);
 					ring.Centre = centre;
 					ring.Radius = column.Radius * share;
 					ring.Colour = recipe.BarkColour.Lerp(recipe.BarkAccent, 0.15f + 0.35f * (1.0f - t));
@@ -47,7 +110,7 @@ namespace engine::vegetation {
 				const size_t stride = level >= 2 && index == 0 ? 4 : 1;
 				for (size_t point = 0; point <= last; point += stride) {
 					const float t = static_cast<float>(point) / static_cast<float>(last);
-					add(column.Path[point], point == 0 && index == 0 ? 0.86f : 1.0f - 0.08f * t, t);
+					add(column.Path[point], point == 0 && index == 0 ? 0.86f : thick(t), t);
 				}
 				// A rounded top.
 				const Vector3 up = (column.Path[last] - column.Path[last - 1]).Unit();
@@ -56,8 +119,10 @@ namespace engine::vegetation {
 				if (level < 2) add(top + up * (column.Radius * 0.85f), 0.4f, 1.0f);
 				RingShape shape;
 				shape.Lobes = static_cast<float>(ribs);
-				if (level == 0) shape.Depths = depth;
+				shape.Depths = depth;
+				shape.Groove = level < 3 ? 0.24f : 0.0f;
 				builder.Tube(rings, sides[level], true, shape);
+				if (level == 0) Spines(recipe, column, thick, ribs, seeds.Fork(index + 90), builder);
 				if (!builder.KeepWithin(before, PLANT_TRIANGLES[level])) break;
 			}
 			if (recipe.FlowerCount <= 0.0f || !request.Blooming || level > 1) continue;

@@ -317,16 +317,15 @@ namespace engine::vegetation {
 			const float reach =
 				std::max(recipe.Spread * scale * arm.Range(0.6f, 1.0f), radius + thick * 1.6f);
 			const float rise = height * arm.Range(0.22f, 0.45f);
-			// Out, round a bend, and up.
+			// Out, round an even bend, and up. In turns of a sixteenth: how far out, and how far up.
 			CactusColumn column{{}, thick};
-			column.Path = {
-				start,
-				start + across * (reach * 0.6f) + UP * (thick * 0.2f),
-				start + across * (reach * 0.92f) + UP * (thick * 0.9f),
-				start + across * reach + UP * (thick * 2.0f),
-				start + across * reach + UP * (thick * 2.0f + rise * 0.5f),
-				start + across * reach + UP * (thick * 2.0f + rise),
-			};
+			const float bend = std::max(thick * 2.0f, reach * 0.7f);
+			for (const auto &[out, up] : std::initializer_list<std::pair<float, float>>{
+					 {0.0f, 0.0f}, {0.3827f, 0.0761f}, {0.7071f, 0.2929f}, {0.9239f, 0.6173f}, {1.0f, 1.0f}
+				 })
+				column.Path.push_back(start + across * (reach * out) + UP * (bend * up));
+			for (const float share : {0.5f, 1.0f})
+				column.Path.push_back(start + across * reach + UP * (bend + rise * share));
 			columns.push_back(std::move(column));
 		}
 		return columns;
@@ -395,7 +394,26 @@ namespace engine::vegetation {
 		};
 	}
 
-	std::vector<Trunk> TrunksOf(const SpeciesRecipe &recipe, const GrowthRequest &request, float scale) {
+	SpeciesRecipe IndividualOf(const SpeciesRecipe &recipe, uint64_t seed) {
+		SpeciesRecipe own = recipe;
+		if (recipe.Form != PlantForm::Tree && recipe.Form != PlantForm::Shrub) return own;
+		Stream random = Stream(seed).Fork(0x63726f776eull);
+		const float much = recipe.CrownVariation;
+		const float wide = 1.0f + 0.4f * much * random.Signed();
+		own.Spread *= wide;
+		// As much leaf for the crown's outline.
+		own.LeafLength *= 1.0f + 0.5f * (wide - 1.0f);
+		own.BareStem = std::clamp(own.BareStem + 0.14f * much * random.Signed(), 0.0f, 0.95f);
+		const float bright = 1.0f + 0.22f * much * random.Signed();
+		const float yellow = 0.45f * much * random.Unit();
+		own.LeafColour = own.LeafColour.Lerp(own.LeafAccent, yellow) * bright;
+		own.LeafAccent = own.LeafAccent * bright;
+		return own;
+	}
+
+	std::vector<Trunk> TrunksOf(const SpeciesRecipe &species, const GrowthRequest &request, float scale) {
+		const SpeciesRecipe recipe =
+			species.CrownVariation > 0.0f ? IndividualOf(species, request.Seed) : species;
 		std::vector<Trunk> trunks;
 		if (recipe.Collision <= 0.0f || !(scale > 0.0f)) return trunks;
 		Sawmill mill(scale, recipe.Collision, trunks);

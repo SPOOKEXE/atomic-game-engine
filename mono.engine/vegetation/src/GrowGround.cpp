@@ -315,7 +315,12 @@ namespace engine::vegetation {
 						ring.Sway = end == 0 ? 0.0f : std::clamp(at.Y / height, 0.0f, 1.0f);
 						ring.Phase = vertex.Phase;
 					}
-					builder.Tube(rings, 3, false, {.Lobes = 0.0f, .Depths = {}, .Tissue = PlantTissue::Leaf});
+					builder.Tube(
+						rings,
+						3,
+						false,
+						{.Lobes = 0.0f, .Depths = {}, .Groove = 0.0f, .Tissue = PlantTissue::Leaf}
+					);
 					continue;
 				}
 				if (level > 0) continue;
@@ -733,15 +738,17 @@ namespace engine::vegetation {
 			const float cone = rings == 1 ? 1.35f : 1.0f;
 			// An uneven outline and small lumps, so neighbouring cushions join
 			// into one carpet instead of a row of buttons.
+			// What is tufted stands by itself, as a heap of small branches over a dark foot.
+			const float tufted = recipe.Tufted;
 			const auto place = [&](float share, float angle) {
 				const float edge = 1.0f + 0.22f * std::sin(angle * 2.0f + waves[0]) +
 								   0.13f * std::sin(angle * 5.0f + waves[1]);
-				const float reach = radius * edge * share;
+				const float reach = radius * edge * share * (1.0f - 0.3f * tufted);
 				const float lump = 0.8f + 0.2f * std::sin(angle * 3.0f + share * 7.0f + waves[2]);
 				const float dome = std::sqrt(std::max(1.0f - share * share, 0.0f));
 				return Vector3{
 					std::cos(angle) * reach,
-					height * (dome * lump * 1.15f * cone - 0.15f),
+					height * ((dome * lump * 1.15f * cone) * (1.0f - 0.35f * tufted) - 0.15f),
 					std::sin(angle) * reach
 				};
 			};
@@ -761,10 +768,45 @@ namespace engine::vegetation {
 				point.Colour =
 					recipe.LeafColour.Lerp(recipe.LeafAccent, (1.0f - share) * 0.6f + shade * 0.3f);
 				// Nothing stands over a rim this low, and a dark one would draw a line round it.
-				point.Occlusion = 1.0f;
+				point.Occlusion = 1.0f - tufted * (0.45f + 0.3f * share * share);
 				point.Tissue = PlantTissue::Leaf;
 				return builder.Vertex(point);
 			};
+			constexpr std::array<uint32_t, PLANT_LEVELS> TUFTS{64, 24, 9, 4};
+			// Fewer lie less over each other, so each needs less than its share.
+			constexpr std::array<float, PLANT_LEVELS> LARGER{1.0f, 0.84f, 0.6f, 0.52f};
+			const auto tufts = static_cast<uint32_t>(std::round(static_cast<float>(TUFTS[level]) * tufted));
+			Stream sown = Stream(request.Seed).Fork(2);
+			for (uint32_t index = 0; index < tufts; ++index) {
+				const float share =
+					std::sqrt((static_cast<float>(index) + 0.5f) / static_cast<float>(tufts)) * 0.94f;
+				const float angle = static_cast<float>(index) * GOLDEN_ANGLE + waves[0];
+				const Vector3 out{std::cos(angle), 0.0f, std::sin(angle)};
+				const float own = sown.Unit();
+				LeafTraits tuft;
+				tuft.Colour = recipe.LeafColour.Lerp(recipe.LeafAccent, own * 0.6f) * 0.8f;
+				tuft.TipColour = recipe.LeafColour.Lerp(recipe.LeafAccent, 0.5f + own * 0.5f);
+				tuft.Occlusion = 1.0f - 0.35f * share * share;
+				tuft.Cut = LeafCut::Needles;
+				tuft.Outward = (UP * 1.3f + out * (share * 0.5f)).Unit();
+				const float size =
+					height * sown.Range(0.75f, 1.15f) *
+					std::sqrt(static_cast<float>(TUFTS[0]) / static_cast<float>(TUFTS[level])) *
+					LARGER[level];
+				const Vector3 along = (UP * (1.15f - share * 0.75f) + out * share +
+									   Vector3{sown.Signed(), 0.0f, sown.Signed()} * 0.35f)
+										  .Unit();
+				const Vector3 at = place(share, angle);
+				builder.Leaf(
+					LeafShape::Ovate,
+					{at.X, at.Y * 0.55f, at.Z},
+					along,
+					(out.Cross(UP) * sown.Signed() + out * 0.6f + UP * 0.5f).Unit(),
+					std::min(size, height * 2.2f),
+					size * 0.85f,
+					tuft
+				);
+			}
 			const uint32_t middle = vertex(0.0f, 0.0f);
 			for (uint32_t ring = 1; ring <= rings; ++ring)
 				for (uint32_t column = 0; column < sides; ++column)

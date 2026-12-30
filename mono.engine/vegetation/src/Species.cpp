@@ -71,6 +71,16 @@ namespace engine::vegetation {
 			),
 			Field(
 				"Size",
+				"CrownVariation",
+				SpeciesFieldKind::Number,
+				0.0f,
+				1.0f,
+				"How much the crowns of one tree or shrub differ from plant to plant: how wide, how deep and "
+				"which green.",
+				[](SpeciesRecipe &r) { return &r.CrownVariation; }
+			),
+			Field(
+				"Size",
 				"Stems",
 				SpeciesFieldKind::Count,
 				1.0f,

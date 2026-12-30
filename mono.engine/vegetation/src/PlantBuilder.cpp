@@ -57,7 +57,7 @@ namespace engine::vegetation {
 				const Vector3 around = axis.Cross(out);
 				vertex.Normal = (out + around * lean + axis * slope).Unit();
 				vertex.UV = {static_cast<float>(column) / static_cast<float>(sides), along};
-				vertex.Colour = ring.Colour;
+				vertex.Colour = ring.Colour * (1.0f + shape.Groove * wave);
 				vertex.Occlusion =
 					ring.Occlusion * (1.0f - 0.45f * std::min(lobes * 2.0f, 1.0f) * (0.5f - 0.5f * wave));
 				vertex.Sway = ring.Sway;
