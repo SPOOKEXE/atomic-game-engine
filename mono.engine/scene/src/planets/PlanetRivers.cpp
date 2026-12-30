@@ -433,6 +433,8 @@ namespace engine::scene {
 				nodes[next].Source = nodes[at].Source;
 		}
 
+		// What threads kept of it so far is from before its levels were settled.
+		made->Name = names.fetch_add(1, std::memory_order_relaxed);
 		nodes.shrink_to_fit();
 		return made;
 	}

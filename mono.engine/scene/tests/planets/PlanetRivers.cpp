@@ -17,6 +17,7 @@
 #include <iterator>
 #include <random>
 #include <set>
+#include <thread>
 #include <vector>
 
 using namespace engine;
@@ -264,6 +265,33 @@ TEST_CASE("every river of a planet falls to a sea or a lake, and none crosses an
 TEST_CASE("a river lies in its bed, and neither it nor the ground has a step", "[planetrivers]") {
 	CheckWalked(Walk(Small(), 1'000, 3, false));
 	CheckWalked(Walk(Small(), 1'000, 4, true));
+}
+
+TEST_CASE(
+	"the thread that makes the rivers of a planet has them where every other one does", "[planetrivers]"
+) {
+	const std::shared_ptr<const PlanetMap> map = Small().Map;
+	const PlanetRivers &kept = *Small().Ground->AllRivers();
+	const auto rivers = PlanetRivers::Make(*map, Small().Radius, 11, [&](const PlanetPlace &way) {
+		return map->HeightAt(way);
+	});
+	REQUIRE(rivers != nullptr);
+	REQUIRE(rivers->Nodes().size() == kept.Nodes().size());
+	// The last ones it has looked at first, for those are what it may have kept.
+	const auto levels = [&] {
+		std::vector<double> out;
+		for (uint32_t node = uint32_t(rivers->Nodes().size()); node-- > 0;) {
+			if (rivers->Nodes()[node].Next == NOWHERE) continue;
+			for (const PlanetRivers::Point &point : rivers->PointsFrom(node))
+				out.push_back(point.Level);
+		}
+		return out;
+	};
+	const std::vector<double> here = levels();
+	std::vector<double> there;
+	std::thread([&] { there = levels(); }).join();
+	CHECK(here.size() > 1'000);
+	CHECK(std::ranges::equal(here, there));
 }
 
 TEST_CASE("the rivers of the planet that comes with the engine are sound", "[planetrivers]") {
