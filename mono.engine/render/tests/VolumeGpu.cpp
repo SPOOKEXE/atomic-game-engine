@@ -436,6 +436,21 @@ TEST_CASE("a camera inside a local fog volume still sees it", "[render][gpu][vol
 		const ImageComparison effect = CompareImages(withoutVolume.View(), inside.View());
 		INFO("shape=" << int(shape) << " changed pixels=" << effect.MismatchedPixels);
 		CHECK(effect.MismatchedPixels > size_t(EXTENT) * EXTENT / 2);
+
+		// Behind the eye or past the picture's edge it is not marched, and nothing changes.
+		// One whose corner only comes in from the side is.
+		for (const core::Vector3 &away : {core::Vector3{0, 0, 12}, core::Vector3{30, 0, -4}}) {
+			view.Lighting.Volumes[0].Frame.Position = away;
+			const auto drawn = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+			REQUIRE(drawn.Submitted);
+			CHECK_FALSE(drawn.Ran(core::Name("fog")));
+			const CapturedImage without = CaptureResource(
+				fixture.Render, core::Name("tonemapped"), view.Slot, EXTENT, EXTENT, ImageFormat::Rgba8Unorm
+			);
+			CHECK(CompareImages(withoutVolume.View(), without.View()).MismatchedPixels == 0);
+		}
+		view.Lighting.Volumes[0].Frame.Position = {8.0f, 0.0f, -4.0f};
+		CHECK(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("fog")));
 	}
 }
 
@@ -569,11 +584,12 @@ TEST_CASE("a shadow-casting local light is blocked by walls inside fog", "[rende
 	const core::Name pipeline("volume.gpu.local-shadow");
 	InstallCapturePipeline(fixture.Render, pipeline, core::Name("volume-local-shadow-test-boundary"));
 
-	// A box wall at x = 1.5 between the lamp on the right and the fog on the left.
+	// A box wall at x = 1.5 between the lamp on the right and the fog on the left. It ends
+	// before the eye, which looks past it into the lamp's own side.
 	scene::DrawInstance wall;
 	wall.Source = 1;
-	wall.Frame.Position = {1.5f, 0.0f, -3.0f};
-	wall.HalfExtent = {0.2f, 6.0f, 6.0f};
+	wall.Frame.Position = {1.5f, 0.0f, -3.2f};
+	wall.HalfExtent = {0.2f, 6.0f, 1.2f};
 	wall.Tint = {0.2f, 0.2f, 0.2f};
 	wall.CastShadow = true;
 

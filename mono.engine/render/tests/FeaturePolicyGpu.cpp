@@ -391,6 +391,16 @@ TEST_CASE("a refused feature is not drawn, for a world and for a camera", "[rend
 	}
 	CHECK(all.Frame.SurfaceInstances != 0);
 	CHECK(all.Guard != 0);
+
+	// A lens too small to bend a pixel makes no pass of its own.
+	auto &lighting = scene.Stage.View.Lighting;
+	lighting.RenderFeatures = scene.Stage.View.Camera.RenderFeatures = {};
+	lighting.ShaderLensCount = 1;
+	for (const float radius : {1.0f, 0.0005f}) {
+		INFO("lens of " << radius);
+		lighting.ShaderLenses[0].Radius = radius;
+		CHECK(scene.Stage.Draw().Ran(core::Name("shader-lenses")) == (radius == 1.0f));
+	}
 }
 
 TEST_CASE("a view that refuses shadows does not take them from the next one", "[render][gpu][features]") {

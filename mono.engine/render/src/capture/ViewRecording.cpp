@@ -2358,9 +2358,16 @@ namespace engine::render {
 			Input.Source->LensTimeSeconds.value_or(static_cast<float>(Prepared.FrameSeconds));
 		const graph::Frustum lensFrustum =
 			graph::Frustum::FromViewProjection(Prepared.Matrices.ViewProjection);
+		// Each run of lenses is a pass over the whole picture, so none is made for one that
+		// bends less than a pixel of it.
+		const auto tiny = graph::SmallestSeen::Of(
+			Prepared.Matrices.ViewProjection, static_cast<float>(Prepared.SceneHeight), graph::SMALLEST_PIXELS
+		);
 		for (size_t index = 0; index < Prepared.CurrentLighting.ShaderLensCount; index++) {
 			const scene::ShaderLensState &lens = Prepared.CurrentLighting.ShaderLenses[index];
-			if (!lensFrustum.Intersects(lens.Frame.Position, lens.Radius)) {
+			const core::Vector3 reach{lens.Radius, lens.Radius, lens.Radius};
+			if (!lensFrustum.Intersects(lens.Frame.Position, lens.Radius) ||
+				tiny.LeavesOut({lens.Frame.Position - reach, lens.Frame.Position + reach})) {
 				continue;
 			}
 

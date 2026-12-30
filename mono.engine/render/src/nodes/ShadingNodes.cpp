@@ -2492,7 +2492,16 @@ namespace engine::render {
 	}
 
 	bool ViewRecording::FogDraws() const {
-		return Prepared.Uniforms.VolumeCount.x >= 0.5f || Prepared.Uniforms.CloudCentreEnabled.w >= 0.5f;
+		if (Prepared.Uniforms.CloudCentreEnabled.w >= 0.5f) return true;
+		const scene::WorldLighting &lighting = Prepared.CurrentLighting;
+		const auto volumes =
+			std::span(lighting.Volumes).first(std::min(lighting.VolumeCount, lighting.Volumes.size()));
+		if (volumes.empty()) return false;
+		// Those out of view still shade the ones in it, so either all are marched or none.
+		const graph::Frustum frustum = graph::Frustum::FromViewProjection(Prepared.Matrices.ViewProjection);
+		return std::ranges::any_of(volumes, [&](const scene::VolumeState &volume) {
+			return frustum.Intersects(volume.Frame.Position, volume.HalfExtent.Magnitude());
+		});
 	}
 
 	bool ViewRecording::MarchFog(
