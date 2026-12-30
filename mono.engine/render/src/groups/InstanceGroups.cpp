@@ -42,6 +42,10 @@ namespace engine::render {
 		constexpr uint32_t GROUP_LISTS = uint32_t(scene::MAX_INSTANCE_MESHES) * scene::LOD_LEVELS;
 		// Frames a group nobody shows is kept.
 		constexpr uint64_t GROUP_IDLE_FRAMES = 240;
+		// Changes no further apart than the first are those of something that moves, and it has
+		// come to rest after the second without one. That is long, as a kept map of the sun is
+		// drawn again each time a group begins or ends to move.
+		constexpr uint64_t MOVES_APART = 4, MOVES_FRAMES = 30;
 		// How much further than its box a mesh reaches whose shader moves it.
 		constexpr float GROUP_SHADER_REACH = 1.5f;
 		// How far the box of a coarser level may differ from the finest one's.
@@ -310,9 +314,10 @@ namespace engine::render {
 			}
 
 			// How far a point's mesh reaches from it, whichever way it is turned.
-			const float reach = look.HalfExtent.Magnitude() * group.LargestScale *
-								std::max(std::abs(mesh.MinimumScale), std::abs(mesh.MaximumScale)) *
-								cull.CentreReach.w;
+			const float scale =
+				group.LargestScale * std::max(std::abs(mesh.MinimumScale), std::abs(mesh.MaximumScale));
+			const float reach = look.HalfExtent.Magnitude() * scale * cull.CentreReach.w;
+			drawn.Across = 2.0f * std::max({look.HalfExtent.X, look.HalfExtent.Y, look.HalfExtent.Z}) * scale;
 			scene::DrawInstance carrier = look;
 			const scene::RenderEffects effects = look.Effects;
 			scene::ResetDrawRenderState(carrier);
@@ -443,6 +448,9 @@ namespace engine::render {
 			Sent[block] = group.Blocks[block].Key;
 		if (WrittenAt != state.FrameCounter) WrittenBefore = keep ? WrittenAt : 0;
 		WrittenAt = state.FrameCounter;
+		if (ChangedAt != 0 && ChangedAt != WrittenAt && WrittenAt - ChangedAt <= MOVES_APART)
+			MovesUntil = WrittenAt + MOVES_FRAMES;
+		ChangedAt = WrittenAt;
 		Stale = false;
 		++Edition;
 		return true;

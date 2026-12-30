@@ -173,6 +173,8 @@ namespace engine::render {
 		struct Kind {
 			std::array<Level, scene::LOD_LEVELS> Levels{};
 			uint32_t LevelCount = 0;
+			// The longest side of the largest point, as its mesh stands without a shader.
+			float Across = 0.0f;
 		};
 
 		// Appends a row for each mesh that is here, standing for all its points: its box
@@ -224,6 +226,11 @@ namespace engine::render {
 		uint64_t Content() const {
 			return Edition;
 		}
+		// Whether the points change again and again, as those of a herd do. One change does not
+		// count, and nor does what happened longer ago than `MOVES_FRAMES`.
+		bool Moves(uint64_t frame) const {
+			return frame < MovesUntil;
+		}
 		// The world and the frame the group was last shown in.
 		uint64_t World = 0;
 		core::Name WorldName;
@@ -259,6 +266,8 @@ namespace engine::render {
 		uint64_t Edition = 0;
 		// The renderer's frames the rows and those before them were written in, or zero.
 		uint64_t WrittenAt = 0, WrittenBefore = 0;
+		// The frame of the last change, and until when it counts as moving. See `Moves`.
+		uint64_t ChangedAt = 0, MovesUntil = 0;
 		// Whether somebody asks where the points were.
 		bool Asked = false;
 		// The same of the values of each mesh, the later ones first.

@@ -381,6 +381,14 @@ namespace engine::render {
 					!state.SlotShader[slot].IsValid();
 			if (group != nullptr && picked.Content != 0)
 				picked.Content = ContentHash().Add(picked.Content).Add(group->Field->Content()).Value();
+			uint8_t small = 0;
+			if (group != nullptr && (picked.Content == 0 || group->Field->Moves(state.FrameCounter))) {
+				const float across = group->Field->KindAt(group->Kind).Across;
+				for (size_t map = 1; map < MAPS; ++map)
+					if (focal[map] > 0.0f && across * focal[map] < MOVER_TEXELS) small |= uint8_t(1u << map);
+				if (group->Field->Moves(state.FrameCounter)) picked.Mesh &= uint8_t(~small);
+				if (picked.Mesh == 0) return;
+			}
 			if (picked.Content == 0) {
 				// Somebody who walks beside the eye would else have the middle map drawn in
 				// every frame, for a shadow the near one has.
@@ -388,7 +396,15 @@ namespace engine::render {
 					picked.Mesh = 0;
 					return;
 				}
-				picked.Changing = in;
+				picked.Changing = picked.Mesh & uint8_t(~small);
+				if (group != nullptr)
+					picked.Content =
+						ContentHash()
+							.Add(group->Field->Source.Id)
+							.Add(group->Kind)
+							.Add(group->Field->Content())
+							.Add(state.SlotMesh[slot] != nullptr ? state.SlotMesh[slot]->Revision : 0)
+							.Value();
 			}
 			// The box of a group says nothing of how small its things are.
 			if (!simple || group != nullptr) return;
@@ -502,6 +518,13 @@ namespace engine::render {
 				},
 				3
 			);
+			// What was left out for moving comes in when it rests, though nothing else tells so then.
+			if (state.Groups != nullptr && state.ActiveSlot < Places.size() &&
+				std::ranges::any_of(
+					state.Groups->Shown,
+					[&](const InstanceGroupField *field) { return field->Moves(state.FrameCounter); }
+				))
+				Places[state.ActiveSlot].Owed = true;
 			// The rows of the wide maps stand as well then, and are on the device already.
 			stands =
 				joined.has_value() && *joined == Copies.Edition() && Copies.Waiting() == 0 && Due.empty();

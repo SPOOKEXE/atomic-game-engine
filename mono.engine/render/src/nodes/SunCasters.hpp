@@ -13,7 +13,9 @@
 // The wide maps are kept from frame to frame while what they draw stays the same. What
 // that is, `Content` says as one number. What bends by itself and stands well inside the
 // near map is left to that one, so somebody who walks beside the eye does not end it.
-// The outer map leaves all that stands well inside the middle one to that.
+// The outer map leaves all that stands well inside the middle one to that. The small points of
+// an `InstanceGroup` that moves are left out of the wide maps altogether, and of one that only
+// a shader bends they keep the shade of when the map was drawn.
 //
 // They follow the eye in steps, and both would be drawn again in the same frame. So the far
 // one goes a frame later (`PlaceFar`). Until then all of it is that of the earlier place:
@@ -93,6 +95,11 @@ namespace engine::render {
 		// one flickers with every change of the map. Zero draws every mesh as it is.
 		float FarTexels = 1.0f;
 
+		// Points of a group that are shorter than this in a wide map do not end it by moving: the
+		// shade of a herd past the near map is a few grey texels, and all the woods and the
+		// ground about it would be drawn again in every frame for them.
+		static constexpr float MOVER_TEXELS = 8.0f;
+
 		// What else than the eye fits a view's maps.
 		struct Scene {
 			uint64_t World = 0;
@@ -110,8 +117,9 @@ namespace engine::render {
 		// @param whole Whether the far map must have it as well.
 		// @return The last place of the far map while the middle one takes a step, else `here`.
 		SunPlace PlaceFar(size_t slot, const Scene &scene, const SunPlace &here, bool whole);
-		// Whether the far map of a view has yet to follow, so that the scene has to be drawn
-		// though nothing in it changes. `TakeOwed` tells it once.
+		// Whether the far map of a view has yet to follow, or a group that moved may have come to
+		// rest, so that the scene has to be drawn though nothing in it changes. `TakeOwed` tells
+		// it once.
 		bool Owes(size_t slot) const {
 			return slot < Places.size() && Places[slot].Owed;
 		}

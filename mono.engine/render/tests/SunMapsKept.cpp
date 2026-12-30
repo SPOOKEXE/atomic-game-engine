@@ -12,6 +12,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/foliage/FoliageView.hpp>
+#include <engine/render/groups/InstanceGroupView.hpp>
 #include <engine/render/pipeline/PipelineRecords.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
@@ -21,8 +22,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <functional>
+#include <memory>
 #include <ostream>
 #include <string>
 #include <utility>
@@ -300,6 +303,81 @@ TEST_CASE("somebody who walks beside the eye leaves the sun's wide maps alone", 
 	CHECK(walk() == Drawn{0, 1});
 	CHECK(walk() == Drawn{0, 0});
 	CHECK(stage.Stale() < 0.001f);
+}
+
+// A herd past the near map has shade of a few texels in the middle one. It is not worth drawing all
+// that stands about it again in every frame, so it has none until it rests.
+TEST_CASE(
+	"a group whose small points move leaves the sun's wide maps alone", "[render][shadow][groups][gpu]"
+) {
+	WideStage stage;
+	if (!stage.Fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	stage.View.CameraFrame = core::CFrame::LookAt({0.0f, 40.0f, 504.0f}, {0.0f, 0.0f, 400.0f});
+	const auto points = [](std::vector<scene::InstancePoint> all) {
+		scene::InstanceBlock block;
+		static uint64_t key = 0;
+		block.Key = ++key;
+		block.Minimum = block.Maximum = all[0].Position;
+		for (const scene::InstancePoint &point : all) {
+			const core::Vector3 &to = point.Position;
+			core::Vector3 &low = block.Minimum, &high = block.Maximum;
+			low = {std::min(low.X, to.X), std::min(low.Y, to.Y), std::min(low.Z, to.Z)};
+			high = {std::max(high.X, to.X), std::max(high.Y, to.Y), std::max(high.Z, to.Z)};
+		}
+		block.LargestScale = 1.0f;
+		block.Points = std::make_shared<const std::vector<scene::InstancePoint>>(std::move(all));
+		return block;
+	};
+	// One beside the eye and one far past the near map.
+	InstanceGroupView group;
+	group.Source = ecs::Entity{900};
+	InstanceMeshView &mesh = group.Meshes.emplace_back();
+	mesh.Look = stage.Rows[WideStage::HOUSE];
+	mesh.Look.Frame = {};
+	mesh.Choice.Index = 1;
+	float at = 0.0f;
+	const std::array<float, 1> weights{1.0f};
+	const auto place = [&](core::Vector3 half) {
+		group.Meshes[0].Look.HalfExtent = half;
+		group.Blocks = {points(
+			{scene::MakeInstancePoint(core::CFrame({at, half.Y, 455.0f})),
+			 scene::MakeInstancePoint(core::CFrame({at - 40.0f, half.Y, 100.0f}))}
+		)};
+		group.Finish(weights);
+		stage.View.Groups = {&group, 1};
+	};
+	const auto walk = [&](core::Vector3 half, int frames) {
+		Drawn drawn;
+		for (int frame = 0; frame < frames; ++frame) {
+			at += 0.05f;
+			place(half);
+			const Drawn one = stage.Frames(1);
+			drawn.Far += one.Far;
+			drawn.Middle += one.Middle;
+		}
+		return drawn;
+	};
+	constexpr core::Vector3 DEER{0.4f, 1.0f, 1.2f}, SHIP{4.0f, 5.0f, 12.0f};
+	const auto shade = [&] { return stage.Capture("image-export"); };
+	const test::HdrImage empty = shade();
+	stage.Frames(4);
+	REQUIRE(RendererAccess::State(stage.Fixture.Render)->Beams.SunCascade.z == 1.0f);
+	walk(DEER, 4);
+	CHECK(walk(DEER, 8) == Drawn{0, 0});
+	// The one beside the eye keeps its shade, which the near map has.
+	const test::HdrImage walking = shade();
+	group.Meshes[0].Look.CastShadow = false;
+	place(DEER);
+	CHECK(test::DisplayError(shade(), walking) > 0.0005f);
+	group.Meshes[0].Look.CastShadow = true;
+	// At rest it comes into the middle map, once.
+	walk(DEER, 4);
+	CHECK(stage.Frames(40).Middle == 1);
+	CHECK(stage.Frames(8) == Drawn{0, 0});
+	CHECK(stage.Stale() < 0.001f);
+	// What is long enough to be seen from there has its shade all the time.
+	walk(SHIP, 4);
+	CHECK(walk(SHIP, 8).Middle == 8);
 }
 
 // A script with a `Vertex` is told by what that does: one that only hands the place on is as
