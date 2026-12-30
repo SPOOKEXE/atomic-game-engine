@@ -187,6 +187,9 @@ find what breaks them. What is there to use:
   chunks takes its uniforms from `TerrainDevice::PushDraw`.
 - Far grass has a draw only for chunks where `TerrainMayHaveTurf` holds. A new thing that grows it, a layer
   or a painted stroke, has to be known there.
+- Where it grows, `TerrainDevice::Draw` finds the depth of ground and grass first and colours each pixel once,
+  with depth `EQUAL`. So `terrain-turf-depth.frag` drops all that is dropped, and the shaders of the second
+  turn must not discard, or a hole stays.
 - The mirror rays of water end at once where `water-solids.comp` found only sky ahead. It counts tiles of the
   depth the rays read: give the rays another depth and it has to count that one.
 - The parameter `culling = "occlusion"` of `cull-frustum` is off in our pipelines. In Oasis and StreamedTown it

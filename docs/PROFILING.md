@@ -242,6 +242,20 @@ Ask of every pass, for each kind of thing in it:
 - Measure even what must be faster. Leaving out what lies behind walls through a depth pyramid made
   both demos it was tried in slower: the early depth test already did it for less.
 
+### Shaded for nothing
+
+The card shades pixels in groups that finish together, so what one pixel of a group does, all of them pay for.
+
+- **A cut-out with a dear shader** pays for every layer it was cut from, and small cut-outs leave most of each
+  group empty. Draw its depth first, by the tests alone. Then draw the colours where the depth is `EQUAL`,
+  without a `discard`. Far grass and the ground under it went from 1.48 to 0.75 ms that way, and drawing the
+  ground after the plants instead of before them had taken 1.78 to 1.48.
+- **A dear step inside a march** is met by each pixel at another turn of the loop, and the rest wait. Let the
+  march only note where, and do the dear step after it, as often for every pixel. The clouds of the wild
+  demos went from 0.91 to 0.39 ms, where doing the step half as often inside the march gave 0.85.
+- A pass whose time stays when its fragments and its vertex shader do nothing costs triangles. Only fewer of
+  them make it faster.
+
 ### Measuring a small gain
 
 - A card with little to do lowers its clock, and other programs share it. Run the two builds in turns,
