@@ -19,7 +19,7 @@ void Vertex(inout VertexInput v) {
 	float side = v.Random > 0.5 ? 1.0 : -1.0;
 	v.Position = v.Origin + across * v.Local.x * side + up * v.Local.y;
 	v.Normal = sight;
-	v.Attribute[0] = vec4(v.Value * 63.0, v.Random, 0.0, 0.0);
+	v.Attribute[0] = vec4(v.Value * 63.0, v.Random, distance(v.Origin, Eye.xyz), 0.0);
 }
 vec2 Frame(vec2 at, float frame) {
 	frame = clamp(floor(frame), 0.0, 63.0);
@@ -53,7 +53,9 @@ Shaders.Smoke = SHEET
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec2 gas = Gas(i);
 	o.Albedo = vec3(0.6); o.Roughness = 1.0; o.Specular = 0.0;
-	o.Alpha = clamp(gas.g * 0.55 * smoothstep(63.0, 40.0, i.Attributes[0].x), 0.0, 1.0);
+	// Thin where a camera all but stands in it.
+	float near = smoothstep(2.0, 9.0, i.Attributes[0].z);
+	o.Alpha = clamp(gas.g * (0.08 + 0.34 * near) * smoothstep(63.0, 40.0, i.Attributes[0].x), 0.0, 1.0);
 	o.Emissive = Lit.rgb * (0.35 + 0.65 * gas.r) * Lit.w;
 }
 ]]
@@ -114,7 +116,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 -- A rocket from the roof: it climbs for the first part of its life and bursts into a round of stars.
 Shaders.Rocket = MOTES
 	.. [[
-#pragma parameter float Shine = 26.0
+#pragma parameter float Shine = 8.0
 void Vertex(inout VertexInput v) {
 ]]
 	.. HELPERS

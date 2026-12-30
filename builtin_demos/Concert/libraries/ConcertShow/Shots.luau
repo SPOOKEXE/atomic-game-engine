@@ -29,6 +29,8 @@ local CAMERAS: { [string]: Camera } = {
 	HandsRight = camera(V(8, 2.4, 20), V(6.5, 2.7, 18), V(-1, 5.5, 0), V(-1, 5, 0), 60, 60, 0.6),
 	Crane = camera(V(-22, 4, 24), V(-10, 13, 30), V(0, 5, 0), V(0, 5, 0), 56, 56),
 	CraneDown = camera(V(18, 16, 30), V(8, 4, 16), V(0, 6, -4), V(0, 5, -4), 54, 58),
+	-- Low among the people, wide enough for what bursts over the roof.
+	Sky = camera(V(-3, 3.4, 40), V(1, 3.0, 31), V(0, 17, -10), V(0, 12, -10), 74, 74),
 	High = camera(V(30, 26, 62), V(18, 24, 66), V(0, 5, 10), V(0, 5, 10), 46, 46),
 	-- From the pit.
 	Pit = camera(V(-3.4, 2.1, 2.9), V(-1.2, 2.2, 3.1), V(0.2, 3.35, -2.1), V(0, 3.4, -2.1), 52, 48, 0.4, "singer"),
@@ -59,8 +61,8 @@ local PLANS: { [string]: { Bars: number, Cameras: { string } } } = {
 	Chorus = { Bars = 1, Cameras = { "Wide", "Behind", "Pit", "PeopleHigh", "Hands", "PitRight", "DrumsBack", "Along", "Crane", "Face", "BehindLeft", "HandsRight" } },
 	Solo = { Bars = 1, Cameras = { "PitLeft", "BehindLeft", "PitLeft", "Crane", "PitRight", "BehindRight", "PitRight", "Wide" } },
 	Break = { Bars = 2, Cameras = { "PeopleHigh", "Face", "People", "HandsRight" } },
-	Finale = { Bars = 1, Cameras = { "High", "Pit", "Behind", "CraneDown", "Drums", "Wide", "PeopleHigh", "PitLeft", "Hands", "Along", "Face", "DrumsBack" } },
-	Outro = { Bars = 1, Cameras = { "CraneDown", "Behind", "Wide", "High" } },
+	Finale = { Bars = 1, Cameras = { "High", "Sky", "Behind", "CraneDown", "Drums", "Wide", "PeopleHigh", "PitLeft", "Hands", "Along", "Face", "DrumsBack" } },
+	Outro = { Bars = 1, Cameras = { "Sky", "Behind", "Wide", "Sky" } },
 }
 
 local cuts: { Cut } = {}

@@ -222,7 +222,13 @@ function Crowd.Step(clock: number, eye: CFrame, now: Sheet.Now)
 	local colour = Lights.Colour
 	material:SetMaterialParameter("Stage", Rect.new(colour.R, colour.G, colour.B, Lights.Strength * 0.4))
 	material:SetMaterialParameter("Fire", math.min(Pyro.Glow * 0.08, 1.4) + Pyro.Flash)
-	material:SetMaterialParameter("Arms", Rect.new(mood.Arm, mood.Both, mood.Lights, mood.Sway))
+	local lights, sway = mood.Lights, mood.Sway
+	if now.Section.Kind == "Outro" then
+		-- As the stage goes dark the field lights up.
+		local dark = math.clamp((5 - now.Left) / 3, 0, 1)
+		lights, sway = lights + 0.55 * dark, dark
+	end
+	material:SetMaterialParameter("Arms", Rect.new(mood.Arm, mood.Both, lights, sway))
 end
 
 return Crowd
