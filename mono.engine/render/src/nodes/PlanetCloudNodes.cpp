@@ -95,7 +95,8 @@ namespace engine::render {
 			*CloudedPlanet(environment, eye),
 			focus,
 			eye,
-			{State->Sun.x, State->Sun.y, State->Sun.z},
+			// `Sun` is the way its light goes.
+			{-State->Sun.x, -State->Sun.y, -State->Sun.z},
 			found->Shadows.Held ? found->Shadows.HeldSun : core::Vector3{},
 			bound.Signature
 		);

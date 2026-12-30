@@ -184,7 +184,7 @@ TEST_CASE("clouds stay over their place from space to the ground", "[render][gpu
 		// The same 60 km of ground from four heights.
 		std::array<HdrImage, 4> from;
 		size_t index = 0;
-		for (const double metres : {1'500'000.0, 243'000.0, 90'000.0, 45'000.0}) {
+		for (const double metres : {1'500'000.0, 243'000.0, 120'000.0, 60'000.0}) {
 			stage.Down(metres, 60'000.0);
 			from[index++] = stage.Shot("down from " + std::to_string(int(metres)));
 		}
@@ -260,19 +260,24 @@ TEST_CASE("clouds round a planet shade the ground under them, near and far", "[r
 		// Patches, and not all alike.
 		CHECK(SpreadOf(dark) > SpreadOf(lit) + 3.0);
 	}
-	SECTION("far, and under the cloud that casts it") {
-		// With the sun overhead a shadow lies under its cloud: where the ground is dark the sky is not clear.
-		stage.View.Lighting.Direction = {0, -1, 0};
-		stage.Down(1'000.0, 1'000.0);
-		stage.View.Camera.FieldOfViewRadians = 2.6f;
-		stage.Sky().Weather.ShadowStrength = 1.0f;
-		const HdrImage ground = stage.Shot("under the clouds");
-		CHECK(SpreadOf(ground) > 6.0);
-		stage.Sky().Weather.ShadowStrength = 0.7f;
-		stage.View.Lighting.Direction = {0.35f, -0.85f, 0.4f};
+	SECTION("far") {
 		// The ground is flat, and further out it lies over the clouds.
 		stage.Down(243'000.0, 90'000.0);
 		(void)shaded("far");
+	}
+	SECTION("under the cloud that casts it") {
+		// With the sun overhead, what is dark from below the clouds is what they hide from above.
+		stage.View.Lighting.Direction = {0, -1, 0};
+		stage.Sky().Weather.ShadowStrength = 1.0f;
+		stage.Down(1'000.0, 8'000.0);
+		const HdrImage ground = stage.Shot("under the clouds");
+		stage.Sky().Weather.ShadowsEnabled = false;
+		stage.Rows[0].Tint = {0.0f, 0.0f, 0.0f};
+		stage.Down(200'000.0, 8'000.0);
+		const double alike = Alike(ground, stage.Shot("the same clouds from above"));
+		INFO("alike by " << alike);
+		CHECK(SpreadOf(ground) > 6.0);
+		CHECK(alike < -0.8);
 	}
 	SECTION("none") {
 		stage.Down(900.0, 1'500.0);
