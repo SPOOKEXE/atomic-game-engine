@@ -97,9 +97,9 @@ TEST_CASE("semantic snapshot follows the visible compiled tree", "[gui][accessib
 	// A sign in the world is read with the others, and left out for a reader of the screen
 	// alone, whose tree is then the one there was without it.
 	const auto sign = store.CreateInstance(GuiClass("BillboardGui"), "Sign");
+	REQUIRE(store.SetParent(sign, store.CreateInstance(Classes::Find(Name("Instance")), "Workspace")));
 	engine::gui::SpatialCanvas canvas;
 	canvas.Size = {200.0f, 50.0f};
-	store.Set(sign, Layer{});
 	store.Set(sign, canvas);
 	const auto words = store.CreateInstance(GuiClass("TextLabel"), "Words");
 	REQUIRE(store.SetParent(words, sign));
