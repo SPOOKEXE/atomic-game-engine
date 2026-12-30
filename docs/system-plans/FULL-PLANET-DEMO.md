@@ -66,7 +66,7 @@ and one map file for Aurelia. Khepri and the asteroids need no map: they are a b
 | F3 | a player walks right round an asteroid and falls through a tunnel dug through its middle | the same suite |
 | F4 | a hole dug on Aurelia is there after travel, after a save and for a player who joins later | the same suite with a second client |
 | F5 | the budgets of the planets plan | `just bench demo.planet` in `release`, reported and not a gate |
-| F6 | the three views | pictures the user accepts |
+| F6 | the three views, and Aurelia and Khepri from eight sides | the [eight pictures](PLAN-procedural-planets.md#instruments) and their list, checked by the builder |
 
 ## Not in it
 

@@ -138,7 +138,7 @@ With the 64 rounds of K10, coarse to fine, that is about 20 s for faces of 2048 
 | # | question | matters because | probe | settles | answer |
 |---|---|---|---|---|---|
 | U1 | Does the lattice of K1 to K3 cover a ball at a fair price? | it decides between one field and six bent faces | the program above | over 20 s of all workers to fill the first view: use faces | **Yes.** 3,874 chunks. First view 18 s of one thread, 64 s if a height costs 1 µs. Background work gets half the pool (`mono.engine/parallel/src/Jobs.cpp:839`), 11 workers here: 1.7 to 5.8 s `[calc]` |
-| U2 | Do plates give land that looks right at 100,000 samples? | it is the point of the bake | P4 with the numbers of the paper, 10 seeds side by side | under 7 of 10 seeds pass a look by the user: draw the uplift by hand rules on fixed plates | open |
+| U2 | Do plates give land that looks right at 100,000 samples? | it is the point of the bake | P4 with the numbers of the paper, the eight pictures below | the pictures still fail after two rounds of new numbers: draw the uplift by hand rules on fixed plates | open |
 | U3 | What does the finished height cost? | it multiplies U1 | time 1 million places in P5 | over 1 µs: heights go into tiles that chunks share, see Tried | open. Tight: `Isles` costs 0.96 µs today and `Island` 1.3 µs ([terrain](../engine/SMOOTH_TERRAIN.md#islands)) |
 | U4 | Do 3,874 chunks fit? | device memory | count vertices in P1 | over 320 MB: `Detail` falls with the height of the eye | open, 215 MB `[calc]` |
 | U5 | How small does the map pack? | what a joining player downloads | pack the P4 map | over 60 MB: send faces of 512 first and finer squares as one comes near | open |
@@ -283,6 +283,26 @@ A server without a GPU does all that decides.
 Counters are always on; `just bench demo.planet` prints them once P12 has replaced that demo. It runs at 2560x1440 and reports on one
 machine, so it gives the numbers and is never a gate (`docs/PROFILING.md`). Suites decide pass or fail.
 
+**The eight pictures.** `[U]` Looks are judged by whoever builds the slice, from eight pictures of one planet, and nobody waits for the
+user. They come from the hidden client at 2560x1440 and are kept with the notes of the slice.
+
+- From space: the eye 2.5 radii up and looking at the middle, over N and S (the poles), E and W (the equator at 90 degrees each way),
+  NE and SE (45 degrees north and south at longitude 0), NW and SW (the same at longitude 180). Every place on the globe is then
+  within 55 degrees of the point under some eye `[calc]`. The sun stands behind the eye. P6 and P9 take a second set with it at the side.
+- From the ground or the air: the eye in one place, looking the eight ways of the compass.
+
+| look for | fails when |
+|---|---|
+| seams | a line on an edge or a corner of the baked faces, or where chunks, waves or basins meet |
+| holes | any sky or black seen through ground or sea |
+| plates | land is round blobs, mountains have no direction, or no chain follows a coast or a join of continents |
+| climate | no ice at a pole that is cold, no dry belt, or a biome that ends in a hard line |
+| water | a river that stops, climbs or crosses another; a lake that is not level |
+| repeats | the same shape seen twice |
+| one side | any of the eight looks clearly worse than the others |
+
+Each picture gets pass or fail for each line, with what was seen. A fail is mended and all eight are taken again.
+
 ## Goes away
 
 | old part | keep, modernise, replace, delete | proof | in slice |
@@ -302,13 +322,13 @@ machine, so it gives the numbers and is never a gate (`docs/PROFILING.md`). Suit
 | P1 | Round ground: `TerrainPlanet` with noise, blocks of corners, shell and horizon in the octree, colliding cubes, `FindGround`, digging | closed mesh at 6 axes, 8 diagonals and 20 random places over 3 levels; a tunnel through a 500 m ball; flat suites unchanged; flight from 2,316 km to 2 m has no hole | `just test`, suite `engine.scene.terrainplanet` (new) | first view 6 s, 320 MB | first view over 20 s: height tiles |
 | P2 | Up and gravity: `GravityAt`, `UpAt`, characters, seats, vehicles, camera, prediction, falling out of the world; origin on for planets, and it follows a free camera | a walk once round a 500 m ball ends within 0.5 m of where it began; 100 boxes come to rest on all sides; a replay of a flat world is equal to the bit | `just test`, suite `engine.physics.roundworld` (new), `just determinism` | 0.1 ms a tick at 10,000 bodies | flat replays differ |
 | P3 | `engine-place.glsl` in the shaders of K17, light by local up | the same scene at zero and on the far side of the planet gives pictures equal within 2 of 255; flat pictures unchanged | `just test-pr`, suite `engine.render.roundworld` (new) | 0.1 ms a frame | a flat picture changes |
-| P4 | Bake and map file, tool and Studio panel with a globe preview | same input gives the same file with 1 and with 24 workers; every land cell drains to sea or a lake; land share within 2 % of `LandShare` (new); user picks from 10 seeds | `just planet-bake` (new) | 180 s, 4 GB, 60 MB file | U2 |
+| P4 | Bake and map file, tool and Studio panel with a globe preview | same input gives the same file with 1 and with 24 workers; every land cell drains to sea or a lake; land share within 2 % of `LandShare` (new); the eight pictures of the bare globe pass | `just planet-bake` (new) | 180 s, 4 GB, 60 MB file | U2 |
 | P5 | Fine ground and blended layers from the map and climate | no two neighbour metres differ in a layer's weight by over 0.05 where slope is level; 10,000 heights equal to the bit to a table kept in the suite, on each platform CI builds; 1 million heights timed | `just test`, suite `engine.scene.planetground` (new) | 1 µs a height | U3 |
-| P6 | Sky: air from ground to space, dusk line, haze, stars and moon by place | horizon, 10 km, 243 km and 2,316 km pictures accepted by the user; the mean of the picture never steps by over 2 of 255 in a 60 s climb | `just test-pr`, suite `engine.render.planetsky` (new) | 0.6 ms | over 1.5 ms: half size, built up |
-| P7 | Sea and lakes as shells, waves, shores, floating, under water | a boat floats level at the equator and at both poles within 1 degree; lakes stand at their rim; coast seen from 243 km | `just test`, suite `engine.water.roundworld` (new) | 1.5 ms | U6 |
-| P8 | Rivers by basin, large ones handed from basin to basin | every river falls all the way to sea or lake; no step over 0.1 m at a divide or a crossing; a basin is ready before its ground is shown | `just test`, suite `engine.scene.planetrivers` (new) | 1 s a basin on 6 workers | U7 |
-| P9 | Cloud shell from the climate, seen from above and below, with shadows | no streak at the limb; clouds stay over their place as the eye goes from 243 km to 2 m; weather moves with the origin | `just test-pr`, suite `engine.render.planetclouds` (new) | 2 ms | over 4 ms: painted shell above 20 km |
-| P10 | Plants, stones and far forest on the ball | density by true area within 3 % at a face's middle and corner; trunk within 1 degree of up; no jump in colour over 10 of 255 where trees end | `just test`, suite `engine.vegetation.roundworld` (new) | 16.7 ms a frame at 2 m | 6 chunks of plants a tick cannot keep up at 50 m a second |
+| P6 | Sky: air from ground to space, dusk line, haze, stars and moon by place | the eight pictures pass from space, and from 2 m, 10 km and 243 km; the mean of the picture never steps by over 2 of 255 in a 60 s climb | `just test-pr`, suite `engine.render.planetsky` (new) | 0.6 ms | over 1.5 ms: half size, built up |
+| P7 | Sea and lakes as shells, waves, shores, floating, under water | a boat floats level at the equator and at both poles within 1 degree; lakes stand at their rim; the eight pictures pass from space and from a shore, with no seam in the waves | `just test`, suite `engine.water.roundworld` (new) | 1.5 ms | U6 |
+| P8 | Rivers by basin, large ones handed from basin to basin | every river falls all the way to sea or lake; no step over 0.1 m at a divide or a crossing; a basin is ready before its ground is shown; the eight pictures pass from 10 km over a crossing | `just test`, suite `engine.scene.planetrivers` (new) | 1 s a basin on 6 workers | U7 |
+| P9 | Cloud shell from the climate, seen from above and below, with shadows | the eight pictures pass from space, with no streak at the limb; clouds stay over their place as the eye goes from 243 km to 2 m; weather moves with the origin | `just test-pr`, suite `engine.render.planetclouds` (new) | 2 ms | over 4 ms: painted shell above 20 km |
+| P10 | Plants, stones and far forest on the ball | density by true area within 3 % at a face's middle and corner; trunk within 1 degree of up; no jump in colour over 10 of 255 where trees end; the eight pictures pass from 73 m at a forest's edge | `just test`, suite `engine.vegetation.roundworld` (new) | 16.7 ms a frame at 2 m | 6 chunks of plants a tick cannot keep up at 50 m a second |
 | P11 | Edits: sent only to who is near, read and written by scripts, saved in a file, a data store or a place | 200,000 edited bricks on disk with 65,536 in memory; a player who joins gets only those within reach; written, wiped, read back equal; hostile bytes refused | `just test`, suite `engine.scene.planetedits` (new) | 1 ms a tick | joining takes over 10 s |
 | P12 | Demo, docs, skills, three rounds of optimisation against the budgets, this page cut down | `just check-pr` passes, and all budgets of the first table are met in `release` | `just check-pr`; numbers from `just bench demo.planet` | the first table | three rounds gain under 5 % each |
 | P13 | v0.30: a world for each group of players far apart, with one store of edits | two players on two sides, each exact to 1 mm; they meet and see each other | `just test`, suite `engine.game.planetgroups` (new) | 10 ms a tick for 4 groups | the worlds disagree about an edit |
