@@ -79,6 +79,7 @@ namespace {
 	struct Ball {
 		ecs::Store World;
 		ecs::Entity Eye, Layer;
+		VegetationBudget Budget = AMPLE;
 
 		explicit Ball(const VegetationLayer &layer, const scene::TerrainPlanet &planet = Bare())
 			: World("ball") {
@@ -158,7 +159,7 @@ namespace {
 		}
 		void Tick(VegetationRole role) {
 			World.AdvanceTick(1.0f / 60.0f);
-			StreamVegetation(World, role, AMPLE);
+			StreamVegetation(World, role, Budget);
 		}
 		void Settle(VegetationRole role = VegetationRole::Presented) {
 			for (int tick = 0; tick < 20000; ++tick) {
@@ -1147,6 +1148,50 @@ TEST_CASE("a planet grows trees of its own, the same ones on every machine and o
 
 // The renderer has places for 80 far pictures (`MAXIMUM_IMPOSTORS`), one for each individual of a tree or
 // a shrub, and more than half of the land sees two biomes or three.
+// Who travels leaves one biome's plants behind for the next. They stay a while for the way back,
+// but no longer than half a minute and only so many bytes of them, and a biome that needs more than that still gets all of its own.
+TEST_CASE("plants left behind on a planet are kept up to a number of bytes") {
+	const PlanetPlace way = Unit({0.3, 0.8, 0.5});
+	Ball ball(Ball::Near());
+	ball.LookAt(way);
+	ball.Settle();
+	const VegetationStats stood = StatsOf(ball.World, ball.Layer);
+	REQUIRE(stood.Individuals > 4);
+	REQUIRE(stood.MeshBytes > 0);
+	const auto leave = [&] {
+		ball.LookAt(way, 50'000.0);
+		for (int tick = 0; tick < 4; ++tick)
+			ball.Tick(VegetationRole::Presented);
+		return StatsOf(ball.World, ball.Layer);
+	};
+
+	// All of them fit.
+	ball.Budget.IdleBytes = stood.MeshBytes;
+	const VegetationStats all = leave();
+	CHECK(all.Trees + all.GroundPlants == 0);
+	CHECK(all.Individuals == stood.Individuals);
+	// For half a minute, also while nothing else happens.
+	for (int tick = 0; tick < 1900; ++tick)
+		ball.Tick(VegetationRole::Presented);
+	CHECK(StatsOf(ball.World, ball.Layer).Individuals == 0);
+
+	ball.Budget.IdleBytes = stood.MeshBytes / 2;
+	ball.LookAt(way);
+	ball.Settle();
+	const VegetationStats half = leave();
+	CHECK(half.MeshBytes <= stood.MeshBytes / 2);
+	CHECK(half.MeshBytes > 0);
+
+	// None may stay, and yet all it takes to stand a chunk come together.
+	ball.Budget.IdleBytes = 0;
+	ball.LookAt(way);
+	ball.Settle();
+	const VegetationStats again = StatsOf(ball.World, ball.Layer);
+	CHECK(again.Trees == stood.Trees);
+	CHECK(again.GroundPlants == stood.GroundPlants);
+	CHECK(leave().MeshBytes == 0);
+}
+
 TEST_CASE("the far pictures of a biome and its neighbours have room, invented or not") {
 	const Ball ball(Ball::Near());
 	VegetationLayer layer = Ball::Near();

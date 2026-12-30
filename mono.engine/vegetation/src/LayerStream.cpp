@@ -226,6 +226,8 @@ namespace engine::vegetation {
 		if (Dirty || Pending) {
 			Dirty = false;
 			Work(store, pool, role, budget);
+		} else if (store.Time().Tick >= IdleUntil) {
+			DropUnused(store, pool, budget.IdleBytes);
 		}
 		// Another layer may have given a field back.
 		if (RegionsStale || (RegionsHeld && (store.Time().Tick >= HeldUntil || Pruned != Now)) ||
@@ -1051,7 +1053,7 @@ namespace engine::vegetation {
 			NoteEvent(store, {0, VegetationEvent::Kind::Grown, Layer, {}, 0.0f});
 		Settled = Waiting == 0;
 		if (Settled) Shared = {};
-		DropUnused(store, pool);
+		DropUnused(store, pool, budget.IdleBytes);
 		Pending = Waiting > 0 || rootsComing || !Timed.empty() || !Loose.empty() || !Ring.empty();
 	}
 
@@ -1493,20 +1495,41 @@ namespace engine::vegetation {
 		chunk.Trunks.clear();
 	}
 
-	// Lets go of individuals an edit left without a plant.
-	void LayerStream::DropUnused(ecs::Store &store, FieldPool &pool) {
+	// Lets go of individuals an edit left without a plant, and on a planet of those left behind.
+	//
+	// @param idleBytes `VegetationBudget::IdleBytes`.
+	void LayerStream::DropUnused(ecs::Store &store, FieldPool &pool, size_t idleBytes) {
 		if (Now->Cells != nullptr) {
 			const uint64_t tick = store.Time().Tick;
+			size_t idle = 0;
+			IdleUntil = NEVER;
 			std::erase_if(Individuals, [&](auto &entry) {
 				Individual &individual = entry.second;
-				if (individual.Uses > 0)
+				if (individual.Uses > 0) {
 					individual.Idle = 0;
-				else if (individual.Idle == 0)
+					individual.Stood = true;
+				} else if (individual.Idle == 0)
 					individual.Idle = tick;
-				if (individual.Idle == 0 || tick < individual.Idle + IDLE_TICKS) return false;
+				if (individual.Idle == 0) return false;
+				if (tick < individual.Idle + IDLE_TICKS) {
+					IdleUntil = std::min(IdleUntil, individual.Idle + IDLE_TICKS);
+					if (individual.Stood) idle += individual.Mesh.Bytes;
+					return false;
+				}
 				ReleaseIndividual(store, pool, individual.Mesh);
 				return true;
 			});
+			while (idle > idleBytes) {
+				auto oldest = Individuals.end();
+				for (auto at = Individuals.begin(); at != Individuals.end(); ++at)
+					if (at->second.Idle != 0 && at->second.Stood &&
+						(oldest == Individuals.end() || at->second.Idle < oldest->second.Idle))
+						oldest = at;
+				if (oldest == Individuals.end()) break;
+				idle -= oldest->second.Mesh.Bytes;
+				ReleaseIndividual(store, pool, oldest->second.Mesh);
+				Individuals.erase(oldest);
+			}
 		}
 		// Not before the last chunk has moved over.
 		if (Pruned == Now || Waiting > 0) return;

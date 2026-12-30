@@ -77,6 +77,9 @@ namespace engine::vegetation {
 		// The most foliage fields all layers of the world stand. Under what the
 		// renderer draws, which leaves room for authored ones.
 		size_t Fields = 3072;
+		// On a planet, host bytes of the individuals kept for a while after their last plant went.
+		// Over it those longest without one go at once.
+		size_t IdleBytes = size_t{64} << 20;
 	};
 
 	// Which plant a runtime part stands for. On every instance streaming makes.

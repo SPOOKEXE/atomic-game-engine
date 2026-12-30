@@ -282,6 +282,8 @@ namespace engine::vegetation {
 			size_t Uses = 0;
 			// The tick it was found without any, or zero.
 			uint64_t Idle = 0;
+			// Whether a batch ever did. One that is grown but not yet stood is what a chunk waits for.
+			bool Stood = false;
 		};
 		struct StandingBatch {
 			uint64_t Individual = 0;
@@ -535,7 +537,7 @@ namespace engine::vegetation {
 
 		void Fell(ChunkKey key, Planting &planting);
 		void Uproot(ecs::Store &store, Chunk &chunk);
-		void DropUnused(ecs::Store &store, FieldPool &pool);
+		void DropUnused(ecs::Store &store, FieldPool &pool, size_t idleBytes);
 		static size_t LevelAt(const Individual &individual, float distance);
 
 		// The far trees, in `FarTrees.cpp`.
@@ -621,6 +623,9 @@ namespace engine::vegetation {
 		// No first trunks stand before this tick.
 		uint64_t Opens = 0;
 		std::map<uint64_t, Individual> Individuals;
+		// The tick the next of them has been without a plant for long enough.
+		static constexpr uint64_t NEVER = ~uint64_t{0};
+		uint64_t IdleUntil = NEVER;
 		std::set<uint64_t> Growing;
 		// By the region of a chunk.
 		std::map<ChunkKey, Region> Regions;
