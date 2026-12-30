@@ -158,6 +158,16 @@ namespace engine::vegetation {
 	// a little, so dark summer leaves turn to autumn in the mesh, in eight steps, and by tint the rest of the
 	// way.
 	SpeciesRecipe InSeason(SpeciesRecipe recipe, float season);
+	// The linear colour of a full grown plant's leaves from some metres off. A mesh goes from the colour of
+	// its leaves to their accent, and what the sun reaches has more of the second.
+	core::Color3 SeenLeaves(const SpeciesRecipe &recipe);
+	// What that is to be on a round body, where whole countries are seen at once and a plant of another green
+	// than its ground is a dot: some of the ground's colour is in all leaves, and most in those of low
+	// plants.
+	//
+	// @param ground As `GroundColour` has it.
+	// @param own    How much of its own colour a plant keeps on top, up to 1 for all of it.
+	core::Color3 LeavesOnGround(const SpeciesRecipe &recipe, const core::Color3 &ground, float own = 0.0f);
 	// Whether its flowers are open.
 	bool BloomsInSeason(const SpeciesRecipe &recipe, float season);
 }

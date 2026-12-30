@@ -309,6 +309,16 @@ namespace engine::vegetation {
 		}
 	}
 
+	Color3 SeenLeaves(const SpeciesRecipe &recipe) {
+		return recipe.LeafColour.Lerp(recipe.LeafAccent, 0.5f);
+	}
+
+	Color3 LeavesOnGround(const SpeciesRecipe &recipe, const Color3 &ground, float own) {
+		constexpr std::array<float, STRATUM_COUNT> LEAST{0.25f, 0.6f, 0.5f};
+		const float soil = std::max(recipe.GroundTint, LEAST[static_cast<size_t>(recipe.Layer)]);
+		return MixPerceptual(recipe.LeafColour, ground, soil * (1.0f - own));
+	}
+
 	float LeavesInSeason(const SpeciesRecipe &recipe, float season) {
 		const float bare = Ramp(0.6f, 0.74f, season) * (1.0f - Ramp(0.9f, 1.0f, season));
 		return 1.0f - bare * (1.0f - recipe.Evergreen);
