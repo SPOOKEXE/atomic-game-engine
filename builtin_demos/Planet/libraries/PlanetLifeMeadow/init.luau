@@ -455,7 +455,7 @@ local Swallow: Kinds.Species = {
 	Stride = { 0.05, 0.08, 0.12 },
 	Shy = 0,
 	Reach = 130,
-	Air = { Height = { 4.5, 10 }, Speed = 7.8, Beat = 4.5 },
+	Air = { Height = { 4.5, 10 }, Speed = 10, Beat = 4.5 },
 	Coat = {
 		Roughness = 0.45,
 		Shag = 0,

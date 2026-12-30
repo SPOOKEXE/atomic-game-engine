@@ -28,6 +28,9 @@ PlanetLife.Body, PlanetLife.Coat, PlanetLife.Kinds, PlanetLife.Rig = Body, Coat,
 export type Species = Kinds.Species
 
 local POINT = 48
+-- The widest view, in degrees from top to bottom, whose corners lie within a cone of so many to each side.
+local WIDEST, OUTSIDE = 75, math.rad(63)
+local OUTSIDE_SIN, OUTSIDE_COS = math.sin(OUTSIDE), math.cos(OUTSIDE)
 local HIDDEN = 0xFFFFFFFF
 -- Meshes that one `InstanceGroup` holds, and animals that are drawn at most.
 local MESHES, MOST = 32, 200
@@ -627,16 +630,23 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 		scannedX = math.huge
 	end
 
-	-- The shared grid is too coarse for a bump under the feet. An animal near the eye asks for its own place now and then.
+	-- The shared grid is too coarse for a bump under the feet. An animal near the eye asks for its own place now and then,
+	-- a few of them in one frame.
 	local function feel(land: Land.Land, one: Herds.Member, clock: number, delta: number, square: number)
 		if one.High > 0 then
 			one.Off, one.Wants = 0, 0
 			return
 		end
 		one.PY += one.Off
-		if delta == 0 or square < NEAR * NEAR and clock > one.Asked then
+		if delta == 0 or square < NEAR * NEAR and clock > one.Asked and Land.Probes < 8 then
 			one.Asked = clock + 0.2
 			Land.Probes += 1
+			-- Under one that stands there is nothing new, but for ground that got finer as the eye came nearer.
+			local walked = (one.PX - one.AskedX) ^ 2 + (one.PZ - one.AskedZ) ^ 2
+			if delta > 0 and walked < 0.002 then
+				one.Asked = clock + 1.5
+			end
+			one.AskedX, one.AskedZ = one.PX, one.PZ
 			local far = ground:GetDistance(land.Middle + land.Right * one.PX + land.Up * one.PY + land.Back * one.PZ) :: number?
 			one.Wants = one.Off - math.clamp(far or 0, -0.4, 0.4)
 		end
@@ -646,6 +656,8 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 	end
 
 	local ticks, sorted = 0, 0
+	-- Whether the planet's map is there.
+	local ready = false
 	local lastFrame = CFrame.identity
 	local function nearer(a: Herds.Herd, b: Herds.Herd): boolean
 		return a.Far < b.Far
@@ -653,8 +665,11 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 
 	local function step(clock: number, delta: number, eye: Vector3, limit: number)
 		Land.Probes = 0
-		if planet:GetClimateAt(eye) == nil then
-			return
+		if not ready then
+			ready = planet:GetClimateAt(eye) ~= nil
+			if not ready then
+				return
+			end
 		end
 		if anchored then
 			middle = planet:PointAt(latitude, longitude, altitude)
@@ -683,6 +698,14 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 			sorted = #herds
 		end
 		local count, groups = 0, 0
+		-- The way the picture looks, on a machine that has one.
+		local camera = workspace.CurrentCamera :: Camera?
+		local lookX, lookY, lookZ = 0, 0, 0
+		local looks = false
+		if camera ~= nil and camera.FieldOfView <= WIDEST and (camera.CFrame.Position - eye).Magnitude < 1 then
+			local look = camera.CFrame.LookVector
+			looks, lookX, lookY, lookZ = true, look:Dot(right), look:Dot(up), look:Dot(back)
+		end
 		for _, herd in herds do
 			local species = herd.Species
 			local stock = stocks[species]
@@ -690,25 +713,46 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 			land.Middle = middle + right * herd.OX + up * herd.OY + back * herd.OZ
 			if herd.Far > species.Reach + species.Roam + species.Spread + 40 or stock.Built < stock.Looks or count + #herd.Members > MOST or Land.Probes > limit * 4 then
 				drop(herd)
-				herd.Shown = 0
+				herd.Shown, herd.Near = 0, 0
 				continue
 			end
-			-- What is far off moves every second or fourth frame: a step of a pixel or less.
+			-- What looks smaller than some 20 pixels of a picture 720 high moves every second frame, and later every fourth.
 			herd.Owed += delta
-			local out = herd.Far - species.Spread - species.Roam * 0.5
-			local every = if out < 45 then 1 elseif out < 110 then 2 else 4
+			local long = math.max(species.Length, stock.Tall) * species.Size[2]
+			local out = herd.Near
+			-- But none goes by more than about a pixel at once: a goose moves in every frame up to 200 metres off.
+			local slow = out * 0.12 / math.max(herd.Quick, 0.1)
+			local every = if out < math.min(long * 26, 45) or slow < 2 then 1 elseif out < math.min(long * 60, 110) or slow < 4 then 2 else 4
+			if looks and every < 4 then
+				-- A group wholly beside the picture can wait: the ball about it is outside a cone round the view. The ball is
+				-- wider than the group, for its shadows.
+				local ball = herd.Wide + 12 + long * 2
+				local shift = ball / OUTSIDE_SIN
+				local x = herd.OX + herd.MX * herd.Cos - herd.MZ * herd.Sin - eyeX + lookX * shift
+				local y = herd.OY + herd.MY - eyeY + lookY * shift
+				local z = herd.OZ + herd.MX * herd.Sin + herd.MZ * herd.Cos - eyeZ + lookZ * shift
+				if x * lookX + y * lookY + z * lookZ < math.sqrt(x * x + y * y + z * z) * OUTSIDE_COS then
+					every = 4
+				end
+			end
 			local drawn = stock.Drawn
-			if every == 1 then
+			if herd.Shown == 0 then
+				-- Laid out, and none of it in reach yet.
+				every = 12
+			elseif every == 1 then
 				drawn.Near = ticks
 			end
 			-- To send a group costs more than to move a herd: with nothing near in it, all its herds move in the same frame.
-			local turn = if drawn.Near >= ticks - 1 then herd.Home.Seed else drawn.Order
-			if every > 1 and delta > 0 and herd.Shown > 0 and (ticks + turn) % every ~= 0 then
+			local turn = if drawn.Near >= ticks - 1 or every == 12 then herd.Home.Seed else drawn.Order
+			if every > 1 and delta > 0 and herd.Near > 0 and (ticks + turn) % every ~= 0 then
 				count += herd.Shown
 				groups += 1
 				continue
 			end
-			local passed, before = herd.Owed, count
+			local passed, before, quick = herd.Owed, count, 0
+			local nearest = math.huge
+			local x0: number, x1: number, y0: number = math.huge, -math.huge, math.huge
+			local y1: number, z0: number, z1: number = -math.huge, math.huge, -math.huge
 			herd.Owed = 0
 			if herd.Far < 160 and clock > herd.Checked + 4 and Land.Probes < limit and species.Way ~= "Wing" and species.Way ~= "Circle" then
 				herd.Checked = clock
@@ -719,17 +763,24 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 			groups += 1
 			local dx, dz = eyeX - herd.OX, eyeZ - herd.OZ
 			local ex, ey, ez = dx * herd.Cos + dz * herd.Sin, eyeY - herd.OY, dz * herd.Cos - dx * herd.Sin
-			local long = math.max(species.Length, stock.Tall) * species.Size[2]
 			local walks = species.Way == "Herd" or species.Way == "Flock"
 			-- Steps down in detail by how large it looks. Those that are there keep theirs a little longer.
 			local nearBy, farOff = math.clamp(long * 14, 6, 45), math.clamp(long * 32, 14, 70)
 			for _, one in herd.Members do
 				Herds.Move(herd, one, clock, passed, if life.Calm then 1e6 else ex, ey, ez)
+				quick = math.max(quick, one.Speed)
 				if walks then
 					feel(land, one, clock, passed, (one.PX - ex) ^ 2 + (one.PZ - ez) ^ 2)
 				end
 				local ox, oy, oz = one.PX - ex, one.PY - ey, one.PZ - ez
 				local far = math.sqrt(ox * ox + oy * oy + oz * oz)
+				nearest = math.min(nearest, far)
+				x0 = math.min(x0, one.PX)
+				x1 = math.max(x1, one.PX)
+				y0 = math.min(y0, one.PY)
+				y1 = math.max(y1, one.PY)
+				z0 = math.min(z0, one.PZ)
+				z1 = math.max(z1, one.PZ)
 				if far > species.Reach then
 					hide(stock, one)
 					continue
@@ -750,7 +801,10 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 				show(herd, stock, one, level)
 				count += 1
 			end
-			herd.Shown = count - before
+			herd.Shown, herd.Quick, herd.Near = count - before, quick, nearest
+			herd.MX, herd.MY, herd.MZ = (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2
+			local wideX, wideY, wideZ = x1 - x0, y1 - y0, z1 - z0
+			herd.Wide = math.sqrt(wideX * wideX + wideY * wideY + wideZ * wideZ) / 2
 		end
 		life.Count, life.Groups = count, groups
 

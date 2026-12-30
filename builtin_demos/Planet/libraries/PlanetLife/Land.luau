@@ -6,9 +6,13 @@
 
 local Land = {}
 
+export type Square = { KX: number, KZ: number, KA: number, KB: number, KC: number, KD: number }
+
 export type Land = {
 	-- Of the ground at a place of the group's own plane, metres over that plane, and how it rises along x and z.
 	At: (self: Land, x: number, z: number) -> (number, number, number),
+	-- The same for an animal, which keeps the square of the grid it stands on.
+	Under: (self: Land, one: Square, x: number, z: number) -> (number, number, number),
 	-- The same height, or that of the water's surface where there is water: what flies counts from it.
 	Top: (self: Land, x: number, z: number) -> number,
 	-- The highest ground or water about a place, `wide` metres to each side at least, without a step from one place to
@@ -89,6 +93,20 @@ local function At(self: any, x: number, z: number): (number, number, number)
 	local fx, fz = x / step - ix, z / step - iz
 	local a, b = node(self, ix, iz), node(self, ix + 1, iz)
 	local c, d = node(self, ix, iz + 1), node(self, ix + 1, iz + 1)
+	local near, far = a + (b - a) * fx, c + (d - c) * fx
+	return near + (far - near) * fz, ((b - a) * (1 - fz) + (d - c) * fz) / step, (far - near) / step
+end
+
+local function Under(self: any, one: Square, x: number, z: number): (number, number, number)
+	local step = self.Step
+	local ix, iz = floor(x / step), floor(z / step)
+	if ix ~= one.KX or iz ~= one.KZ then
+		one.KX, one.KZ = ix, iz
+		one.KA, one.KB = node(self, ix, iz), node(self, ix + 1, iz)
+		one.KC, one.KD = node(self, ix, iz + 1), node(self, ix + 1, iz + 1)
+	end
+	local a, b, c, d = one.KA, one.KB, one.KC, one.KD
+	local fx, fz = x / step - ix, z / step - iz
 	local near, far = a + (b - a) * fx, c + (d - c) * fx
 	return near + (far - near) * fz, ((b - a) * (1 - fz) + (d - c) * fz) / step, (far - near) / step
 end
@@ -230,7 +248,7 @@ end
 -- `step` is metres from one probe to the next: 1.5 for an antelope, less for what is small.
 function Land.New(ground: Terrain, middle: Vector3, right: Vector3, up: Vector3, back: Vector3, step: number): Land
 	return {
-		At = At, Top = Top, Over = Over, Fit = Fit, Along = Along, Edge = Edge, Level = 0,
+		At = At, Under = Under, Top = Top, Over = Over, Fit = Fit, Along = Along, Edge = Edge, Level = 0,
 		Heights = {}, Depths = {}, Wet = {}, Edges = {}, Crests = {}, Highest = {}, Step = step, Ground = ground, Last = 0,
 		Middle = middle, Right = right, Up = up, Back = back,
 	} :: any

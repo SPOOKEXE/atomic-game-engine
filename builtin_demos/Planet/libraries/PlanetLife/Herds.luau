@@ -36,6 +36,13 @@ export type Member = {
 	Leg: number,
 	AX: number, AZ: number, BX: number, BZ: number, CX: number, CZ: number, DX: number, DZ: number,
 	Length: number, Starts: number, Lasts: number, Flies: boolean,
+	-- The ways it looks at both ends as lines, and at the far one as an angle.
+	UX: number, UZ: number, WX: number, WZ: number, Ends: number,
+	-- What chance gave it for good: seconds between two moves, the part of them it is late by, how near it lets the eye
+	-- come, and by how much it changes its mind later than the others. Then what it does since when it stands.
+	Beat: number, Late: number, Shy: number, Rests: number, Mood: number, MoodAt: number,
+	-- The square of the shared grid it was on last, and the heights at its corners.
+	KX: number, KZ: number, KA: number, KB: number, KC: number, KD: number,
 	-- Its own way, after it was frightened: until when it runs and until when it stays away.
 	Free: boolean, Runs: number, Away: number, High: number,
 	Placed: boolean,
@@ -43,7 +50,7 @@ export type Member = {
 	PX: number, PY: number, PZ: number, SX: number, SZ: number,
 	Level: number,
 	-- How much its own place is higher than the shared grid says, how much that should be, and when it was last asked for.
-	Off: number, Wants: number, Asked: number,
+	Off: number, Wants: number, Asked: number, AskedX: number, AskedZ: number,
 }
 
 export type Herd = {
@@ -71,6 +78,12 @@ export type Herd = {
 	-- How many of it are drawn, and the seconds since it last moved.
 	Shown: number,
 	Owed: number,
+	-- How fast the fastest of it went when it was moved last.
+	Quick: number,
+	-- Where its animals were then: metres from the eye to the nearest, and the middle and the radius of a ball about them.
+	Near: number, MX: number, MY: number, MZ: number, Wide: number,
+	-- Its middle at a second and the number of its stop, for all that ask in the same frame, and whether it lies at that stop.
+	MidAt: number, MidX: number, MidZ: number, MidStop: number, Lies: boolean, LiesAt: number,
 	-- Where the plane's middle is in the frame of the points, and how it is turned there.
 	OX: number, OY: number, OZ: number, Cos: number, Sin: number,
 }
@@ -182,6 +195,15 @@ local function lying(herd: Herd, number: number): boolean
 	return Chance(herd.Home.Seed, number, 41) < (herd.Species.Lying or 0)
 end
 
+-- The same for all animals of the group in one frame.
+local function middleNow(herd: Herd, clock: number): (number, number, number)
+	if herd.MidAt ~= clock then
+		herd.MidX, herd.MidZ, herd.MidStop = middle(herd, clock)
+		herd.MidAt = clock
+	end
+	return herd.MidX, herd.MidZ, herd.MidStop
+end
+
 -- Seconds between two moves of an animal. In a file all move together, or they would run into each other.
 local function beat(herd: Herd, index: number): number
 	if herd.Species.File then
@@ -261,27 +283,6 @@ local function startLeg(herd: Herd, one: Member, leg: number)
 	dx, dz = place(herd, index, leg + 2)
 	one.AX, one.AZ, one.BX, one.BZ, one.CX, one.CZ, one.DX, one.DZ = ax, az, bx, bz, cx, cz, dx, dz
 	one.Leg = leg
-	local far = sqrt((cx - bx) ^ 2 + (cz - bz) ^ 2)
-	local seconds = beat(herd, index)
-	one.Length = far
-	one.Starts = (leg + late(herd, index)) * seconds
-	local speed = herd.Species.Speed[1] * one.Size
-	one.Flies = herd.Species.Way == "Flock" and far > max(herd.Species.Length * 8, 6)
-	if one.Flies then
-		speed = (herd.Species.Air :: any).Speed
-	end
-	one.Lasts = min(max(far * 1.12, 0.01) / (speed * (0.85 + 0.15 * Chance(herd.Home.Seed, index, 55))) + 0.7, seconds)
-end
-
--- Where an animal of the ground is by itself: its place, the way it looks, and how much of its move lies behind it.
-local function own(herd: Herd, one: Member, clock: number): (number, number, number, number)
-	local seconds = beat(herd, one.Index)
-	local leg = floor(clock / seconds - late(herd, one.Index))
-	if leg ~= one.Leg or not one.Placed then
-		startLeg(herd, one, leg)
-	end
-	local ax, az, bx, bz, cx, cz, dx, dz = one.AX, one.AZ, one.BX, one.BZ, one.CX, one.CZ, one.DX, one.DZ
-	-- The way it looks at both ends, as a line through three places has it.
 	local ux, uz, wx, wz = cx - ax, cz - az, dx - bx, dz - bz
 	local ul, wl = sqrt(ux * ux + uz * uz), sqrt(wx * wx + wz * wz)
 	if ul > 1e-3 then
@@ -294,16 +295,37 @@ local function own(herd: Herd, one: Member, clock: number): (number, number, num
 	else
 		wx, wz = ux, uz
 	end
-	local length = one.Length
+	one.UX, one.UZ, one.WX, one.WZ, one.Ends = ux, uz, wx, wz, atan2(-wx, -wz)
+	local far = sqrt((cx - bx) ^ 2 + (cz - bz) ^ 2)
+	local seconds = one.Beat
+	one.Length = far
+	one.Starts = (leg + one.Late) * seconds
+	local speed = herd.Species.Speed[1] * one.Size
+	one.Flies = herd.Species.Way == "Flock" and far > max(herd.Species.Length * 8, 6)
+	if one.Flies then
+		speed = (herd.Species.Air :: any).Speed
+	end
+	one.Lasts = min(max(far * 1.12, 0.01) / (speed * (0.85 + 0.15 * Chance(herd.Home.Seed, index, 55))) + 0.7, seconds)
+end
+
+-- Where an animal of the ground is by itself: its place, the way it looks, and how much of its move lies behind it.
+local function own(herd: Herd, one: Member, clock: number): (number, number, number, number)
+	local leg = floor(clock / one.Beat - one.Late)
+	if leg ~= one.Leg or not one.Placed then
+		startLeg(herd, one, leg)
+	end
+	local bx, bz, cx, cz, length = one.BX, one.BZ, one.CX, one.CZ, one.Length
 	if length < 0.05 then
-		return bx, bz, atan2(-ux, -uz), 1
+		return bx, bz, atan2(-one.UX, -one.UZ), 1
 	end
 	local t, lasts = clock - one.Starts, one.Lasts
+	if t >= lasts then
+		return cx, cz, one.Ends, 1
+	end
+	local ux, uz, wx, wz = one.UX, one.UZ, one.WX, one.WZ
 	local soft = min(0.7, lasts * 0.3)
 	local s
-	if t >= lasts then
-		return cx, cz, atan2(-wx, -wz), 1
-	elseif t < soft then
+	if t < soft then
 		s = t * t / (2 * soft)
 	elseif t > lasts - soft then
 		s = lasts - soft - (lasts - t) ^ 2 / (2 * soft)
@@ -331,7 +353,7 @@ local function aloft(herd: Herd, one: Member, clock: number): (number, number, n
 	local low, high = air.Height[1], air.Height[2]
 	if species.Way == "Circle" then
 		-- Rings that drift with the group, each bird on one of its own.
-		local mx, mz = middle(herd, clock)
+		local mx, mz = middleNow(herd, clock)
 		local wide = species.Spread * (0.45 + 0.55 * Chance(seed, index, 61))
 		local pace = air.Speed / wide * (if Chance(seed, 0, 62) < 0.5 then -1 else 1)
 		local turn = clock * pace + Chance(seed, index, 63) * TAU
@@ -392,11 +414,13 @@ local function steer(herd: Herd, one: Member, tx: number, tz: number, speed: num
 	local dx, dz = tx - one.X, tz - one.Z
 	local far = sqrt(dx * dx + dz * dz)
 	local off = near(one.Heading, atan2(-dx, -dz))
-	local most = 3.2 * delta
+	-- A horse needs longer to turn than a hare.
+	local most = clamp(3.6 / sqrt(herd.Species.Length), 1.2, 5) * delta
 	one.Heading += clamp(off, -most, most)
 	-- Slower while it turns, or it would slide sideways.
 	local wanted = speed * max(cos(clamp(off, -1.5, 1.5)), 0.12)
-	local quick = max(herd.Species.Speed[3] * 0.9, 2)
+	-- What grazes or lies has its head up and its legs under it before it is off.
+	local quick = max(herd.Species.Speed[3] * 0.9, 2) * (if one.Gait < Rig.Stands then 0.15 else 1)
 	one.Speed += clamp(wanted - one.Speed, -quick * delta, quick * delta)
 	local step = one.Speed * delta
 	one.X -= sin(one.Heading) * step
@@ -481,7 +505,7 @@ function Herds.Move(herd: Herd, one: Member, clock: number, delta: number, ex: n
 	end
 	local dx, dz = one.X - ex, one.Z - ez
 	local far = sqrt(dx * dx + dz * dz)
-	local shy = species.Shy * (0.75 + 0.5 * Chance(herd.Home.Seed, one.Index, 81))
+	local shy = one.Shy
 	if not one.Placed then
 		one.X, one.Z, one.Heading, one.High = x, z, heading, height
 		one.Gait = Rig.Stands
@@ -589,30 +613,29 @@ function Herds.Move(herd: Herd, one: Member, clock: number, delta: number, ex: n
 	elseif speed > 0.04 then
 		want = Rig.Gait(species.Speed, speed / one.Size)
 		if one.Gait < Rig.Stands then
-			one.Gait = min(one.Gait + 1.6 * delta, want)
+			one.Gait = min(one.Gait + delta, want)
 		else
 			one.Gait += clamp(want - one.Gait, -1.1 * delta, 1.1 * delta)
 		end
 		one.Turn = (one.Turn + speed * delta / (Rig.Stride(species.Stride, one.Gait) * one.Size)) % 1
 	else
-		local slot = floor(clock / 6.5 + Chance(herd.Home.Seed, one.Index, 86) * 5)
-		local _, _, number = middle(herd, clock)
-		if one.Free or clock < herd.Wake then
-			want = Rig.Stands
-		elseif lying(herd, number) then
-			want = Rig.Lies
-		elseif Chance(herd.Home.Seed, one.Index, slot % 1000000 + 4000) < (species.Feeding or 0.7) then
-			want = Rig.Feeds
-		else
-			want = Rig.Stands
+		local slot = floor(clock / 6.5 + one.Rests)
+		if slot ~= one.MoodAt then
+			one.MoodAt = slot
+			one.Mood = if Chance(herd.Home.Seed, one.Index, slot % 1000000 + 4000) < (species.Feeding or 0.7) then Rig.Feeds else Rig.Stands
 		end
+		local _, _, number = middleNow(herd, clock)
+		if number ~= herd.LiesAt then
+			herd.LiesAt, herd.Lies = number, lying(herd, number)
+		end
+		want = if one.Free or clock < herd.Wake then Rig.Stands elseif herd.Lies then Rig.Lies else one.Mood
 		one.Gait += clamp(want - one.Gait, -0.32 * delta, 0.32 * delta)
 	end
 	if not one.Placed then
 		one.Gait = want
 	end
 
-	local y, sx, sz = herd.Land:At(px, pz)
+	local y, sx, sz = herd.Land:Under(one, px, pz)
 	local above = min(one.High / 0.4, 1)
 	if above > 0 then
 		y += (herd.Land:Top(px, pz) - y) * above
@@ -636,7 +659,9 @@ function Herds.New(home: Cells.Home, land: Land.Land): Herd?
 		Home = home, Species = species, Land = land, Members = {}, Stops = {}, Straight = {}, Trunks = {},
 		Steepest = math.tan(math.rad(species.Slope or 22)), Wade = species.Wade or 0,
 		Every = (species.Stay or 70) + (if species.Way == "Flock" then 25 else species.Roam * 2 / (species.Speed[1] * 0.8)),
-		Ring = species.Roam, Wake = 0, Far = 0, Checked = 0, Shown = 0, Owed = 0,
+		Ring = species.Roam, Wake = 0, Far = 0, Checked = 0, Shown = 0, Owed = 0, Quick = 0,
+		Near = 0, MX = 0, MY = 0, MZ = 0, Wide = 0,
+		MidAt = -1, MidX = 0, MidZ = 0, MidStop = 0, Lies = false, LiesAt = math.huge,
 		OX = 0, OY = 0, OZ = 0, Cos = 1, Sin = 0,
 	}
 	if species.Way == "Swim" then
@@ -684,9 +709,12 @@ function Herds.New(home: Cells.Home, land: Land.Land): Herd?
 			Tint = 0.8 + 0.2 * Chance(home.Seed, index, 92),
 			X = 0, Z = 0, Heading = 0, Speed = 0, Gait = 0.4, Turn = Chance(home.Seed, index, 93), Pitch = 0, Bank = 0,
 			Leg = 0, AX = 0, AZ = 0, BX = 0, BZ = 0, CX = 0, CZ = 0, DX = 0, DZ = 0,
-			Length = 0, Starts = 0, Lasts = 0, Flies = false,
+			Length = 0, Starts = 0, Lasts = 0, Flies = false, UX = 0, UZ = -1, WX = 0, WZ = -1, Ends = 0,
+			Beat = beat(herd, index), Late = late(herd, index), Shy = species.Shy * (0.75 + 0.5 * Chance(home.Seed, index, 81)),
+			Rests = Chance(home.Seed, index, 86) * 5, Mood = Rig.Stands, MoodAt = math.huge,
+			KX = math.huge, KZ = 0, KA = 0, KB = 0, KC = 0, KD = 0,
 			Free = false, Runs = 0, Away = 0, High = 0, Placed = false,
-			PX = 0, PY = 0, PZ = 0, SX = 0, SZ = 0, Level = 0, Off = 0, Wants = 0, Asked = 0,
+			PX = 0, PY = 0, PZ = 0, SX = 0, SZ = 0, Level = 0, Off = 0, Wants = 0, Asked = 0, AskedX = 0, AskedZ = 0,
 		}
 	end
 	return herd
@@ -710,7 +738,7 @@ function Herds.Shun(herd: Herd, plants: Instance?, clock: number)
 			local off = plant.Position - land.Middle
 			table.insert(found, off:Dot(land.Right))
 			table.insert(found, off:Dot(land.Back))
-			table.insert(found, 0.25 + plant.Height * 0.02 + species.Length * 0.35)
+			table.insert(found, 0.25 + plant.Height * 0.02 + species.Length * 0.5)
 		end
 	end
 	herd.Trunks = found

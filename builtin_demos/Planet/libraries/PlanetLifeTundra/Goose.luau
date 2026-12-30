@@ -21,7 +21,7 @@ local Goose: Kinds.Species = {
 	Stride = { 0.32, 0.6, 1.0 },
 	Shy = 0,
 	Reach = 560,
-	Air = { Height = { 20, 38 }, Speed = 6.3, Beat = 2.3 },
+	Air = { Height = { 20, 38 }, Speed = 13, Beat = 2.3 },
 	Variants = { { Share = 0.86 }, { Share = 0.14, Size = 0.97 } },
 	Coat = {
 		Pattern = "Feathers",

@@ -23,7 +23,7 @@ local Frigatebird: Kinds.Species = {
 	Lie = 0.08,
 	Shy = 0,
 	Reach = 650,
-	Air = { Height = { 38, 80 }, Speed = 7.8, Beat = 1.6 },
+	Air = { Height = { 38, 80 }, Speed = 10, Beat = 1.6 },
 	Variants = { { Share = 0.5 }, { Share = 0.5, Size = 1.08 } },
 	Coat = {
 		Pattern = "Feathers",
