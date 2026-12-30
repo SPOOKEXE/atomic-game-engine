@@ -89,11 +89,14 @@ vec4 MouthAmbient(vec3 eye, vec3 ray, float sceneDistance) {
 	if (!(distanceToMouth > 1e-4 * lens) || distanceToMouth > pass.Ambient.y * lens) {
 		return vec4(-1.0);
 	}
-	// Straight through: the far side's chart direction, in its cube's axes.
+	// The point sees the mouth along -heading, and that ray carries on into the far world, here in
+	// the axes of its cube. A flat opening lets it go on as it went. A ball keeps it in the plane
+	// of its centre, so it leaves by the side of X and Y it came in at. Mouth B's chart has
+	// its frame's Z reflected.
 	vec3 heading = local / distanceToMouth;
-	float drawn = pass.Mode.y;
-	// The point sees the mouth along -heading, and that ray carries on into the far world.
-	vec3 far = drawn < 0.0 ? vec3(-heading.xy * pass.Texel.z, heading.z) : -heading;
+	bool ball = pass.Mode.x < 0.5;
+	bool sideB = pass.Mode.y > 0.0;
+	vec3 far = vec3((ball ? heading.xy : -heading.xy) * pass.Texel.z, sideB ? heading.z : -heading.z);
 	vec3 light = CubeStripAmbient(otherCube, far);
 	float radius = pass.Bounds.x;
 	float spread = max(distanceToMouth, radius);

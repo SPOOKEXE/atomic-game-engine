@@ -819,6 +819,92 @@ namespace {
 		CHECK(farSame == far);
 	}
 
+	// One bright wall beside the far mouth lights the ground on the side of the near mouth its light
+	// comes out at: through a flat opening it goes straight on, and a ball lets it out on the
+	// side of X it went in at.
+	void AmbientLightSide(WormholeDevice &device) {
+		INFO("light leaves a mouth on the side it goes to");
+		Renderer &renderer = device.Fixture.Render;
+		constexpr uint32_t SIDE = 64;
+		SceneTarget target{SIDE, SIDE};
+		View view;
+		view.World = 439;
+		view.WorldName = core::Name("wormhole.gpu.ambient-side.world");
+		view.Pipeline = device.Pipeline;
+		view.Target = &target;
+		view.Camera.FieldOfViewRadians = 1.0f;
+		view.Camera.NearPlane = 0.05f;
+		view.Camera.FarPlane = 400.0f;
+		view.OverrideLighting = true;
+		// From above, so both sides of the floor are in the picture. Its right is +X, its foot +Z.
+		view.CameraFrame = core::CFrame::LookAt({0.0f, 12.0f, 0.05f}, {0.0f, -2.5f, 0.0f});
+		const auto light = [&](scene::WormholeShape shape, bool nearIsB, core::Vector3 toWall) {
+			const core::Vector3 far{200.0f, 0.0f, 0.0f};
+			std::vector<scene::DrawInstance> instances(2);
+			scene::DrawInstance &floor = instances[0];
+			floor.Source = 30;
+			floor.Mesh = device.Card;
+			floor.Frame = core::CFrame(
+				core::Vector3{0.0f, -2.5f, 0.0f},
+				glm::angleAxis(-std::numbers::pi_v<float> / 2, glm::vec3(1, 0, 0))
+			);
+			floor.HalfExtent = {30.0f, 30.0f, 0.01f};
+			floor.Tint = {0.6f, 0.6f, 0.6f};
+			floor.CastShadow = false;
+			scene::DrawInstance &wall = instances[1];
+			wall = floor;
+			wall.Source = 40;
+			wall.Frame = core::CFrame(
+				far + toWall * 6.0f,
+				glm::rotation(glm::vec3(0, 0, 1), glm::vec3(-toWall.X, -toWall.Y, -toWall.Z))
+			);
+			wall.HalfExtent = {6.0f, 6.0f, 0.01f};
+			wall.Tint = wall.EmissiveTint = {1.0f, 0.05f, 0.05f};
+			wall.EmissiveStrength = 4.0f;
+			view.Instances = std::span(instances);
+			scene::WormholeState pair;
+			(nearIsB ? pair.FrameA : pair.FrameB) = core::CFrame{far};
+			pair.EntityA = 1;
+			pair.EntityB = 2;
+			pair.Shape = shape;
+			const bool ball = shape == scene::WormholeShape::Sphere;
+			pair.Size = {1.0f, 1.0f, ball ? 1.0f : 0.05f};
+			pair.Depth = ball ? 0.25f : 0.001f;
+			pair.Softness = ball ? 0.1f : 0.001f;
+			view.Lighting.Wormholes[0] = pair;
+			view.Lighting.WormholeCount = 1;
+			view.Damage.Scene = true;
+			OverlayImage overlay;
+			for (int frame = 0; frame < 3; ++frame)
+				(void)renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+			return CaptureHalf(renderer, OUTPUT, SIDE, SIDE);
+		};
+		// How much redder than green the floor is over one part of the picture.
+		const auto red = [](const std::vector<glm::vec4> &pixels, uint32_t x, uint32_t y) {
+			float sum = 0.0f;
+			for (uint32_t row = y; row < y + 8; ++row)
+				for (uint32_t column = x; column < x + 8; ++column)
+					sum += pixels[row * SIDE + column].r - pixels[row * SIDE + column].g;
+			return sum / 64.0f;
+		};
+		for (const scene::WormholeShape shape : {scene::WormholeShape::Box, scene::WormholeShape::Sphere})
+			for (const bool nearIsB : {false, true}) {
+				const bool ball = shape == scene::WormholeShape::Sphere;
+				INFO((ball ? "ball" : "opening") << ", the near mouth is " << (nearIsB ? "B" : "A"));
+				const auto ahead = light(shape, nearIsB, {0.0f, 0.0f, -1.0f});
+				const float front = red(ahead, 28, 42), back = red(ahead, 28, 14);
+				INFO("in front " << front << ", behind " << back);
+				CHECK(front > 0.004f);
+				CHECK(front > 3.0f * back);
+				if (!ball) continue;
+				const auto beside = light(shape, nearIsB, {1.0f, 0.0f, 0.0f});
+				const float right = red(beside, 42, 28), left = red(beside, 14, 28);
+				INFO("right " << right << ", left " << left);
+				CHECK(right > 0.004f);
+				CHECK(right > 3.0f * left);
+			}
+	}
+
 	// The light a mouth lets onto the ground beside it is seen through another mouth.
 	void LightThroughMouth(WormholeDevice &device) {
 		INFO("the light a mouth lets onto the ground beside it is seen through another mouth");
@@ -2439,6 +2525,7 @@ TEST_CASE(
 	SkyAndGlass(device);
 	Parallax(device);
 	AmbientLight(device);
+	AmbientLightSide(device);
 	LightThroughMouth(device);
 	OverlappingMouths(device);
 }
