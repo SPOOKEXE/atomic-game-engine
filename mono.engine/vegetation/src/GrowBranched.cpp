@@ -551,7 +551,7 @@ namespace engine::vegetation {
 		// The openness of a vertex from the share of the sky its place has. The outermost leaf
 		// still has half a crown behind it and counts as open.
 		float OpenOf(float sky) {
-			return std::clamp(0.06f + 1.3f * sky, 0.08f, 1.0f);
+			return std::clamp(0.17f + 1.17f * sky, 0.17f, 1.0f);
 		}
 
 		void MeshLimb(
@@ -577,9 +577,9 @@ namespace engine::vegetation {
 				// Below the crown the light comes in from the sides, and less of it the nearer a place is to
 				// the leaves over it. A trunk that stayed light up to them would end there like a sawn post.
 				const float within = std::clamp(
-					(centre.Y - skeleton.CrownCentre.Y) / skeleton.CrownHalf.Y * 1.1f + 1.95f, 0.0f, 1.0f
+					(centre.Y - skeleton.CrownCentre.Y) / skeleton.CrownHalf.Y * 0.9f + 1.95f, 0.0f, 1.0f
 				);
-				ring.Occlusion = 1.0f + (OpenOf(light.At(centre)) - 1.0f) * within;
+				ring.Occlusion = 1.0f + (0.7f * OpenOf(light.At(centre)) - 1.0f) * within;
 				// Young wood is lighter than the old bark of the stem.
 				ring.Colour =
 					limb.Order == 0

@@ -111,7 +111,7 @@ FoliagePlace FoliagePlaceAt(vec2 uv, vec2 wide, float full, float spray) {
 // The leaves of a spray whose place is known. `narrow` is the share of it that is covered once
 // its leaves are too small for the pixels.
 FoliageLeaflet FoliageLeavesAt(vec2 uv, FoliagePlace at, bool lobed, float narrow, float spray) {
-	float out_ = at.Out / ((0.84 + 0.16 * at.Own.x) * mix(narrow, 1.0, at.Apart));
+	float out_ = at.Out / ((0.7 + 0.3 * at.Own.x) * mix(narrow, 1.0, at.Apart));
 	// Round at the foot and pointed at the tip.
 	float bent = out_ * (1.6 - 0.6 * out_);
 	float half_ = 4.0 * bent * (1.0 - bent);
@@ -174,10 +174,10 @@ FoliageLeaflet FoliageFineSprayAt(vec2 uv, float spray) {
 }
 
 // How thick the leaves of a bough stand at a place on it, 0 to 1: a few tufts with gaps between them,
-// two and a half across and four along. A bough of even leaves is a kite, and from over a wood each
+// three and a half across and five and a half along. A bough of even leaves is a kite, and from over a wood each
 // of those looked like one leaf as long as a man.
 float FoliageTufts(vec2 uv, float spray) {
-	vec2 at = clamp(uv, 0.0, 1.0) * vec2(2.4, 4.0), cell = floor(at), part = at - cell;
+	vec2 at = clamp(uv, 0.0, 1.0) * vec2(3.4, 5.6), cell = floor(at), part = at - cell;
 	part = part * part * (3.0 - 2.0 * part);
 	vec2 low = FoliageLeafDraws(cell.y, 5.0 + cell.x, spray), high = FoliageLeafDraws(cell.y + 1.0, 5.0 + cell.x, spray);
 	vec2 nextLow = FoliageLeafDraws(cell.y, 6.0 + cell.x, spray), nextHigh = FoliageLeafDraws(cell.y + 1.0, 6.0 + cell.x, spray);

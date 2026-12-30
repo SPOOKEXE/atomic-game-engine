@@ -508,9 +508,9 @@ def smack(b):
     for side in (-1, 1):
         for t in (0.60, 0.72):
             x, y, z = section(t, 1)
-            b.tube("Rust", [(side * x, y, z), top], 0.015, 5)
-    b.tube("Rust", [(0, section(1, 1)[1], section(1, 1)[2] + 0.05), top], 0.015, 5)
-    b.tube("Rust", [boom[-1], top], 0.013, 5)
+            b.tube("RopeTarred", [(side * x, y, z), top], 0.015, 5)
+    b.tube("RopeTarred", [(0, section(1, 1)[1], section(1, 1)[2] + 0.05), top], 0.015, 5)
+    b.tube("RopeTarred", [boom[-1], top], 0.013, 5)
     # Old tyres would be too young for her: rope fenders.
     for side in (-1, 1):
         for t in (0.3, 0.55):

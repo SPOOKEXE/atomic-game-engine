@@ -1,7 +1,7 @@
 """What the sea leaves on a beach, and what a light is made of: driftwood, wrack, stones, a broken crate, the ball round a flame."""
 import math
 
-from kitlib import BARE, DARK, TAU, move, octaves, piece, turn, unit, vec
+from kitlib import BARE, DARK, KEPT, TAU, move, octaves, piece, turn, unit, vec
 
 
 def limb(b, start, way, long, thick, bend, sides=7, steps=6, tip=0.25):
@@ -114,7 +114,8 @@ def wrack(b, long, deep, count):
                 curl = 0.5 if math.cos(a) * z < 0 else -0.5
         wide = b.r.uniform(0.020, 0.052) if strap else b.r.uniform(0.007, 0.012)
         radii = [wide * math.sin(math.pi * (0.16 + 0.80 * n / steps)) ** 0.6 for n in range(steps + 1)]
-        b.tube("Kelp", path, radii, 5 if strap else 4, squash=0.16 if strap else 0.8, wander=0.16, tone=b.r.randrange(16), crease=80)
+        # What lies under the rest is in its shade, so the heap has a depth from every side.
+        b.tube("Kelp", path, radii, 5 if strap else 4, squash=0.34 if strap else 0.8, wander=0.16, kind=DARK if layer < 0.45 else KEPT, tone=b.r.randrange(16), crease=80)
         if k % 4 == 1:
             for n in (2, 4, 5):
                 size = b.r.uniform(0.018, 0.032)

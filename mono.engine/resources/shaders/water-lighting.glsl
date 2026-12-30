@@ -431,7 +431,7 @@ vec4 WaterFoam(
 							smoothstep(0.03, 0.15, washed)
 					  : 0.0;
 	// A shore the waves break on foams where they do, and not all along its edge.
-	float broken = over.IsShore ? max(WaterBreakerFoam(over), left.x) : 0.0;
+	float broken = over.IsShore ? max(WaterBreakerFoam(over) * WaterSpillShare(world.xz, over.Ground), left.x) : 0.0;
 	if (over.IsShore) shore = 0.0;
 	if (broken > 0.0) {
 		// Seen from low down a breaker is a strip as high as its front. One lower than a pixel or

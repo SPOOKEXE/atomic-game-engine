@@ -58,7 +58,7 @@ local RECIPES: { [string]: Recipe } = {
 		Crown = "Round",
 		Leaf = "Ovate",
 		Size = { Height = 20, Spread = 6.6, SizeVariation = 0.26 },
-		Stem = { StemRadius = 0.4, RootFlare = 0.9, BareStem = 0.42, Lean = 4, Crook = 0.24, BarkColor = "#7c786d", BarkAccent = "#4c4a42" },
+		Stem = { StemRadius = 0.4, RootFlare = 0.9, BareStem = 0.42, Lean = 4, Crook = 0.24, BarkColor = "#706d63", BarkAccent = "#6b685c" },
 		Branches = { BranchCount = 46, BranchAngleLow = 78, BranchAngleHigh = 24, BranchDroop = 0.16, LightSeeking = 0.4, TwigCount = 12, TwigLength = 0.46, TwigDroop = 0.1 },
 		Leaves = { LeafCount = 6800, LeafLength = 0.64, LeafWidth = 0.62, LeafDroop = 0.24, LeafColor = "#1f2e11", LeafAccent = "#394c1f", AutumnColor = "#b0702c", Translucency = 0.6 },
 		Niche = { Temperature = WARMTH, Fertility = HALL, Moisture = { 0.2, 0.35, 1, 1 }, WaterDistance = { 1.4, 3, 10000, 10000 }, Slope = { 0, 0, 34, 43 } },

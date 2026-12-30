@@ -93,7 +93,13 @@ FoliageClose FoliageDetail(vec3 albedo, vec3 normal, float roughness, float open
 		if (leaf.Twig) green = vec3(0.8, 0.5, 0.45);
 		close.Albedo *= mix(vec3(1.0), tone * green, leaf.Apart);
 		vec3 lies = vec3(leaf.Own, fract(leaf.Own.x * 7.3 + leaf.Own.y * 3.1)) - 0.5;
-		close.Normal = normalize(normal + lies * (bough ? 1.3 : 0.7) * leaf.Apart);
+		// The leaves of a real spray hang down at its sides and at its tip. The four corners are flat, and with
+		// one light over all of them they show for the sheet they are.
+		vec2 right = dFdx(uv), below = dFdy(uv);
+		float turned = right.x * below.y - right.y * below.x;
+		vec3 aside_ = (across * below.y - down * right.y) * sign(turned), along = (down * right.x - across * below.x) * sign(turned);
+		vec3 bent = aside_ / max(length(aside_), 1e-9) * (uv.x - 0.5) * 2.2 + along / max(length(along), 1e-9) * (uv.y - 0.42) * 1.1;
+		close.Normal = normalize(normal + lies * (bough ? 1.3 : 0.9) * leaf.Apart + bent);
 	} else if (tissue > 0.95 && tissue < 1.5) {
 		// A mesh without a place on its leaves has nowhere to put a rib.
 		float shows = leafPixel > 0.0 ? 1.0 - smoothstep(0.04, 0.12, leafPixel) : 0.0;
@@ -139,17 +145,22 @@ FoliageClose FoliageDetail(vec3 albedo, vec3 normal, float roughness, float open
 				float crack = smoothstep(0.0, 0.16 + 0.3 * wander, large.x), split = smoothstep(0.0, 0.3, small.x);
 				plate = crack * (0.72 + 0.28 * split) * (0.86 + 0.28 * large.y);
 				// Pale bark is smooth, as on a beech, and dark bark is deep.
-				deep = 1.0 - 0.78 * smoothstep(0.08, 0.2, dot(albedo, vec3(0.2126, 0.7152, 0.0722)));
+				deep = 1.0 - 0.93 * smoothstep(0.06, 0.13, dot(albedo, vec3(0.2126, 0.7152, 0.0722)));
 				mean = 0.771;
 			}
 			if (fineShows > 0.0) fine = LookNoise(place * vec3(75.0, 18.0, 75.0));
 			float cracked = 1.0 + deep * (mix(0.36, 1.2, plate) / mean - 1.0);
-			tone *= mix(1.0, cracked, shows) * (1.0 + (fine - 0.5) * 0.55 * fineShows);
+			// What smooth bark has in place of cracks: short dark marks across it.
+			if (deep < 1.0) {
+				float marks = smoothstep(0.62, 0.8, LookNoise(place * vec3(9.0, 55.0, 9.0) + 3.0));
+				cracked *= 1.0 - (1.0 - deep) * fineShows * 0.28 * (marks - 0.14);
+			}
+			tone *= mix(1.0, cracked, shows) * (1.0 + (fine - 0.5) * mix(0.25, 0.55, deep) * fineShows);
 			if (tissue > 0.0) {
 				float bands = smoothstep(0.6, 0.72, LookNoise(place * vec3(5.0, 26.0, 5.0) + 7.0));
 				tone = mix(tone, mix(1.1, 0.16, bands) / 0.9, shows * tissue / 0.9);
 			}
-			height = shows * (0.012 * deep * plate + 0.003 * (0.3 + 0.7 * deep) * fine * fineShows);
+			height = shows * (0.012 * deep * plate + 0.003 * (0.1 + 0.9 * deep) * fine * fineShows);
 			close.Roughness = mix(roughness, 0.92, shows);
 		}
 		close.Albedo *= tone;

@@ -8,7 +8,7 @@
 
 #include "half-round.glsl"
 #include "water-common.glsl"
-#include "water-micro-normal.glsl"
+#include "water-lace.glsl"
 #include "water-shore-memory.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -121,16 +121,25 @@ float StandsOut(vec2 place, float ground) {
 
 // What the pattern of the foam has drifted at `from`, and round it. Water that runs apart
 // between two rocks would draw the net out into hair, and water that meets would crush it.
-// Real bubbles part and close up anew, so where it is strained the net slips.
-vec2 DriftAt(vec2 from, vec2 size, float seconds) {
+// Real bubbles part and close up anew, so where it is strained the net slips. Clear water has no
+// pattern to keep: it takes on that of the foam beside it, or the two would be drawn out into a comb
+// across the one texel between them.
+//
+// @param foam How much of it is there, 0 to 1.
+vec2 DriftAt(vec2 from, vec2 size, float seconds, float foam) {
 	vec2 along = HOLDS / size;
-	vec2 west = textureLod(driftBefore, from - vec2(along.x, 0.0), 0.0).rg;
-	vec2 east = textureLod(driftBefore, from + vec2(along.x, 0.0), 0.0).rg;
-	vec2 north = textureLod(driftBefore, from - vec2(0.0, along.y), 0.0).rg;
-	vec2 south = textureLod(driftBefore, from + vec2(0.0, along.y), 0.0).rg;
-	vec2 here = textureLod(driftBefore, from, 0.0).rg, even = 0.25 * (west + east + north + south);
-	float strain = max(max(length(west - here), length(east - here)), max(length(north - here), length(south - here)));
-	return mix(here, even, smoothstep(SLIPS_FROM, SLIPS_FULLY, strain / HOLDS) * min(SLIPS * seconds, 0.8));
+	vec2 here = textureLod(driftBefore, from, 0.0).rg, even = vec2(0.0);
+	float strain = 0.0, white = 0.0;
+	for (int side = 0; side < 4; side++) {
+		vec2 at = from + (side < 2 ? vec2(along.x, 0.0) : vec2(0.0, along.y)) * (side % 2 == 0 ? 1.0 : -1.0);
+		vec2 beside = textureLod(driftBefore, at, 0.0).rg;
+		float share = 0.02 + textureLod(before, at, 0.0).r;
+		even += beside * share;
+		white += share;
+		strain = max(strain, length(beside - here));
+	}
+	float slips = smoothstep(SLIPS_FROM, SLIPS_FULLY, strain / HOLDS) * min(SLIPS * seconds, 0.8);
+	return mix(here, even / white, max(slips, 1.0 - smoothstep(0.02, 0.2, foam)));
 }
 
 void main() {
@@ -166,13 +175,9 @@ void main() {
 	float foam = textureLod(before, from, 0.0).r;
 	float crest = onLand > 0.0 ? StandsOut(place, over.Ground) * onLand : 0.0;
 	foam *= exp(-seconds / (mix(FOAM_LASTS, WASH_LASTS, isWet ? onLand : 1.0) * mix(1.0, CREST_LASTS, crest)));
-	// A crest breaks at some places before others, so what it leaves has no straight ends.
-	float patchy = RippleNoise(place * vec2(0.13) + 7.0, 0x50415443u).x * 0.65 + RippleNoise(place * 0.41, 0x48455321u).x * 0.35;
-	float spills = WaterBreakerFoam(over) * mix(1.0, smoothstep(0.36, 0.7, patchy), smoothstep(0.25, 0.9, -over.Ground));
+	float spills = WaterBreakerFoam(over) * WaterSpillShare(body.Row.Shore.Box.xy + place, over.Ground);
 	float fresh = isWet ? max(spills, beaten.z) * (1.0 - 0.7 * crest) : 0.0;
-	vec2 drifted = DriftAt(from, size, seconds) + drift * seconds;
-	// New foam starts a pattern of its own.
-	drifted *= exp(-seconds / DRIFT_LASTS) * (1.0 - clamp(fresh - foam, 0.0, 1.0));
+	vec2 drifted = (DriftAt(from, size, seconds, foam) + drift * seconds) * exp(-seconds / DRIFT_LASTS);
 	foam = max(foam, fresh);
 
 	// Down the steepest way, faster on a steeper one.

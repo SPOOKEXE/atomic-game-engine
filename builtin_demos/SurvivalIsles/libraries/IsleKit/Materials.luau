@@ -51,6 +51,8 @@ Materials.Looks = {
 	Plaster = { Picture = "mortar", Color = Color3.new(0.58, 0.54, 0.44), Values = { coat = 1, wear = 0.24, chalk = 0.95, moss = 0, tones = 0 } },
 	Rock = { Picture = "rock", Values = { moss = 0.62, tones = 0 } },
 	Rope = { Picture = "rope", Color = Color3.new(0.80, 0.78, 0.76), Values = { moss = 0.1, tones = 0.4 } },
+	-- Rope that was painted with tar.
+	RopeTarred = { Picture = "rope", Color = Color3.new(0.16, 0.13, 0.11), Values = { moss = 0, tones = 0.2 } },
 	Net = { Picture = "net", Color = Color3.new(0.10, 0.21, 0.19), Values = { cut = 1, moss = 0, tones = 0.3 } },
 	Cloth = { Picture = "cloth", Color = Color3.new(0.30, 0.28, 0.19), Values = { moss = 0.1, tones = 0.5 } },
 	Hay = { Picture = "hay", Values = { moss = 0, tones = 0.5 } },
@@ -70,7 +72,7 @@ Materials.Looks = {
 	-- Beach stones, each of another rock.
 	Shingle = { Picture = "rock", Color = Color3.new(0.82, 0.79, 0.74), Values = { moss = 0, tones = 1.5, relief = 0.5 } },
 	-- Kelp and bladder wrack of the last tide, still wet.
-	Kelp = { Picture = "cloth", Color = Color3.new(0.040, 0.030, 0.010), Values = { moss = 0, tones = 1.4, gloss = 0.75, relief = 0.5 } },
+	Kelp = { Picture = "wood", Color = Color3.new(0.105, 0.098, 0.030), Values = { moss = 0, tones = 1.9, gloss = 0.3 } },
 	Glass = { Color = Color3.new(0.20, 0.25, 0.24), Glass = true, Shadow = false },
 	Glow = { Color = Color3.new(1, 0.52, 0.16), Glow = 3, Shadow = false },
 	-- The same wick before anybody has lit it.

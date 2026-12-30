@@ -32,6 +32,16 @@ vec2 LaceHoles(vec2 place, uint salt) {
 	return vec2((next - near) / (next + near), luck);
 }
 
+// How much of its foam a breaking wave leaves at `place`, in metres of the world. A crest breaks at
+// some places before others, so what it leaves has rifts and no straight ends, and over a bar out in
+// the bay whole stretches of it stay clear.
+//
+// @param ground Height of the bed over still water there, below zero under it.
+float WaterSpillShare(vec2 place, float ground) {
+	float patchy = RippleNoise(place * 0.13 + 7.0, 0x50415443u).x * 0.65 + RippleNoise(place * 0.41, 0x48455321u).x * 0.35;
+	return mix(mix(0.42, 1.0, smoothstep(0.34, 0.6, patchy)), smoothstep(0.36, 0.7, patchy), smoothstep(0.25, 0.9, -ground));
+}
+
 // How much of the skin stands at a place `off` from the wall between two holes.
 //
 // @param wall How far a wall reaches into its holes: over 1 they are closed.
