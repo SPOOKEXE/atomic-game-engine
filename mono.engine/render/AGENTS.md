@@ -442,6 +442,10 @@ find what breaks them. What is there to use:
 - Its water likewise: `PrepareWaterPictures`, then `DrawWaterPicture` after everything opaque
   and before what blends. Both surfaces take their light and foam from `water-lighting.glsl`.
 
+- A place in the map of crowns comes from `CrownPlace` (`crown-frame.glsl`) alone, for the shader that draws
+  the map and for all that read it, or they part on a planet. `CrownStandOf` says where the map lies: it keeps
+  the last one until the eye has gone a step, and what it holds must not follow the eye's height.
+
 ## Impostors
 
 - `ImpostorLibrary` holds every atlas, for plants and parts alike. Whoever wants one

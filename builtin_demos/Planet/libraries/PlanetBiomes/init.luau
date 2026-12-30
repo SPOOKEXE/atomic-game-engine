@@ -40,6 +40,8 @@ function PlanetBiomes.Plant(ground: Terrain, invented: number, strangeness: numb
 	plants.FarDistance = 1600
 	plants.Invented = invented
 	plants.Strangeness = strangeness
+	-- Trunks and ground under a roof of leaves get less of the light of the sky.
+	plants.CrownShade = 0.45
 	plants.Parent = ground
 	return plants
 end

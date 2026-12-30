@@ -186,6 +186,14 @@ plant, a shade or a field changed or the eye went on 32 metres. A point looks up
 four rings of that map. A leaf takes the darker of this and its own crown's shade, not
 both.
 
+On a planet it works in the same way everywhere, near a pole and on the equator. The map lies
+level where the eye is, heights are measured along the way up at each place, and what stands
+under a crown on the round ground lies under it in the map. While the eye walks, the map goes
+along by whole steps and does not turn, so the shade neither swims nor jumps. On a body with
+a radius of some hundred metres the shade is right round the eye, and crowns further off than
+half that radius shade a little more than they should. A `VegetationLayer` starts with a
+`CrownShade` of 0 there too, so a wood on a planet has none of this until it is asked for.
+
 - It counts in every raster frame, and in its mirrors, doorways and glass. It is off in
   `RayTracedPerformance`, `RayTracedQuality` and `PathTraced`, where rays find the
   light of the sky themselves. A frame of your own has it unless it holds the `ray-trace`
