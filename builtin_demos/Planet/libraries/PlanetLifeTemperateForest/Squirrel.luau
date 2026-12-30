@@ -43,7 +43,7 @@ local Squirrel: Kinds.Species = {
 			local colour = red:Lerp(deep, uneven(p, 0.03) * 0.5)
 			if part == "Lock" then
 				colour = colour:Lerp(c(0.45, 0.20, 0.07), uneven(p * 13, 0.2) * 0.45)
-			elseif part == "Tail" then
+			elseif part == "Tail" or part == "TailRoot" or part == "TailLock" then
 				-- Darker along the stem, light at the edges where the sun comes through.
 				return colour:Lerp(c(0.46, 0.18, 0.05), soft(0.2, 0.9, math.abs(out.X)) * 0.6)
 			elseif part == "Ear" then
@@ -93,7 +93,7 @@ local Squirrel: Kinds.Species = {
 			{ 0.0000, 0.0200, 0.0065, 0.0035, 0.0035, 0.0235 },
 		} })
 		-- Up behind the rump, over the back, and out again at the tip.
-		body.Tail({ Sway = 0.35, Lift = 0, Rows = {
+		local brush = {
 			{ 0.0780, 0.0480, 0.0080, 0.0080, 0.0080 },
 			{ 0.1080, 0.0600, 0.0190, 0.0150, 0.0150 },
 			{ 0.1200, 0.0990, 0.0290, 0.0220, 0.0220 },
@@ -101,8 +101,18 @@ local Squirrel: Kinds.Species = {
 			{ 0.0960, 0.1760, 0.0310, 0.0240, 0.0240 },
 			{ 0.1160, 0.2060, 0.0240, 0.0190, 0.0190 },
 			{ 0.1480, 0.2080, 0.0040, 0.0040, 0.0040 },
-		} })
+		}
+		body.Tail({ Sway = 0.35, Lift = 0, Rows = brush })
+		Fur.Cover(body, brush, { Many = { 280, 0, 0 }, From = 2, To = 6.6, Low = -1, High = 1, Long = 0.030, Wide = 0.0065, Lift = 0.008, Out = 0.001, Fall = 0, Seed = 9, Part = "Tail", On = "Tail" })
 		body.Ears({ Foot = Vector3.new(0.0110, 0.1045, -0.0850), Tip = Vector3.new(0.0170, 0.1350, -0.0800), Wide = 0.0068 })
+		if level < 3 then
+			-- Tufts on the tips of the ears.
+			body.Horn({ Pair = true, On = "Ear", Part = "Ear", Skin = 0, Sides = 4, Rows = {
+				{ 0.0165, 0.1290, -0.0810, 0.0032 },
+				{ 0.0185, 0.1390, -0.0780, 0.0024 },
+				{ 0.0205, 0.1480, -0.0730, 0.0004 },
+			} })
+		end
 		body.Eyes({ At = Vector3.new(0.0168, 0.0935, -0.0990), Radius = 0.0046 })
 		Fur.Cover(body, rows, { Many = { 420, 0, 0 }, From = 5.4, To = 10.4, Low = -0.45, High = 1, Long = 0.017, Wide = 0.0055, Lift = 0.0018, Fall = 0.2, Seed = 3 })
 	end,

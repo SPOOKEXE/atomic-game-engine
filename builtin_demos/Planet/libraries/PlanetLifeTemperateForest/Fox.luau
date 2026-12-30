@@ -51,7 +51,7 @@ local Fox: Kinds.Species = {
 				return colour:Lerp(black, soft(top, top - 0.055, p.Y + 0.02 * math.noise(p.X * 50, p.Z * 50)))
 			elseif part == "Ear" then
 				return colour:Lerp(black, soft(0.505, 0.530, p.Y) * soft(-0.4, 0.2, out.Z)):Lerp(c(0.34, 0.255, 0.185), soft(-0.1, -0.6, out.Z) * 0.6)
-			elseif part == "Tail" then
+			elseif part == "Tail" or part == "TailRoot" or part == "TailLock" then
 				-- Smoky hairs over the red, and the white end.
 				colour = colour:Lerp(c(0.10, 0.045, 0.024), (0.25 + 0.5 * uneven(p, 0.05)) * soft(0.30, 0.40, p.Z))
 				return colour:Lerp(white, soft(0.535, 0.570, p.Z + 0.015 * math.noise(p.X * 60, p.Y * 60)))
@@ -111,17 +111,19 @@ local Fox: Kinds.Species = {
 			{ 0.012, 0.215, 0.0135, 0.0180, 0.0130, 0.035 },
 			{ 0.000, 0.213, 0.0135, 0.0220, 0.0100, 0.035 },
 		} })
-		body.Tail({ Sway = 0.5, Lift = 1.1, Rows = {
+		local brush = {
 			{ 0.250, 0.338, 0.0160, 0.0160, 0.0160 },
 			{ 0.305, 0.300, 0.0250, 0.0250, 0.0250 },
 			{ 0.372, 0.238, 0.0420, 0.0410, 0.0420 },
 			{ 0.450, 0.182, 0.0470, 0.0460, 0.0480 },
 			{ 0.530, 0.148, 0.0350, 0.0330, 0.0350 },
 			{ 0.612, 0.134, 0.0040, 0.0040, 0.0040 },
-		} })
+		}
+		body.Tail({ Sway = 0.5, Lift = 1.1, Rows = brush })
+		Fur.Cover(body, brush, { Many = { 210, 40, 0 }, From = 1.8, To = 5.6, Low = -1, High = 1, Long = 0.075, Wide = 0.016, Lift = 0.012, Out = 0.002, Fall = 0.15, Seed = 9, Part = "Tail", On = "Tail" })
 		body.Ears({ Foot = Vector3.new(0.030, 0.496, -0.290), Tip = Vector3.new(0.056, 0.580, -0.290), Wide = 0.027 })
 		body.Eyes({ At = Vector3.new(0.0245, 0.4705, -0.360), Radius = 0.0070 })
-		Fur.Cover(body, rows, { Many = { 560, 100, 0 }, From = 6.2, To = 13.4, Low = -0.95, High = 1, Long = 0.048, Wide = 0.014, Lift = 0.005, Out = 0.002, Fall = 0.3, Seed = 17 })
+		Fur.Cover(body, rows, { Many = { 460, 100, 0 }, From = 6.2, To = 13.4, Low = -0.95, High = 1, Long = 0.048, Wide = 0.014, Lift = 0.005, Out = 0.002, Fall = 0.3, Seed = 17 })
 	end,
 }
 

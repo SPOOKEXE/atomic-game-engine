@@ -214,7 +214,7 @@ local Peafowl: Kinds.Species = {
 					local b = body.Point(foot + way * long * 0.80 + across * 0.0095, out, "Crest")
 					local d = body.Point(foot + way * long * 0.80 - across * 0.0095, out, "Crest")
 					local tip = body.Point(foot + way * long, out, "Crest")
-					if side > 0 then
+					if side < 0 then
 						body.Triangle(a, b, d)
 						body.Triangle(b, tip, d)
 					else

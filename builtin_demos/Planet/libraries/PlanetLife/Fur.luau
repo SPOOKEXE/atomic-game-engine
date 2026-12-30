@@ -43,10 +43,12 @@ export type Coat = {
 	-- True for a curtain, which is seen from its inner side too.
 	Both: boolean?,
 	Part: string?,
+	-- What else than the trunk it grows on, "Tail" for one, whose rows it then goes by. See `Body.Point`.
+	On: string?,
 }
 
 -- One lock from `root` to `tip`, that looks along `out`.
-function Fur.Lock(body: any, root: Vector3, tip: Vector3, out: Vector3, wide: number, both: boolean?, part: string?)
+function Fur.Lock(body: any, root: Vector3, tip: Vector3, out: Vector3, wide: number, both: boolean?, part: string?, on: string?)
 	local name = part or ""
 	local across = (tip - root):Cross(out)
 	if across.Magnitude < 1e-6 then
@@ -55,9 +57,9 @@ function Fur.Lock(body: any, root: Vector3, tip: Vector3, out: Vector3, wide: nu
 	across = across.Unit * (wide / 2)
 	-- The tip looks a little down, as its hairs do.
 	local lower = (out - Vector3.yAxis * 0.25).Unit
-	local a = body.Point(root - across, out, name .. "Root")
-	local b = body.Point(root + across, out, name .. "Root")
-	local c = body.Point(tip, lower, name .. "Lock")
+	local a = body.Point(root - across, out, name .. "Root", nil, on)
+	local b = body.Point(root + across, out, name .. "Root", nil, on)
+	local c = body.Point(tip, lower, name .. "Lock", nil, on)
 	local outside = (across * 2):Cross(tip - root + across):Dot(out) > 0
 	if outside or both then
 		body.Triangle(a, b, c)
@@ -114,7 +116,7 @@ function Fur.Cover(body: any, rows: { Row }, coat: Coat)
 		end
 		local long = coat.Long * random:NextNumber(0.7, 1.25) * (0.5 + grows * 0.5)
 		local tip = root + flow.Unit * long + out * (coat.Lift * random:NextNumber(0.5, 1.5))
-		Fur.Lock(body, root - out * (coat.Long * 0.05 + (coat.Out or 0)), tip, out, coat.Wide * grows * random:NextNumber(0.75, 1.25), coat.Both, coat.Part)
+		Fur.Lock(body, root - out * (coat.Long * 0.05 + (coat.Out or 0)), tip, out, coat.Wide * grows * random:NextNumber(0.75, 1.25), coat.Both, coat.Part, coat.On)
 	end
 end
 
@@ -211,7 +213,7 @@ function Fur.Spots(body: any, at: Vector3, out: Vector3, radius: number, part: s
 			rim[index + 1] = body.Point(middle + (across * math.cos(angle) + up * math.sin(angle)) * radius, way, part)
 		end
 		for index = 2, 5 do
-			body.Triangle(rim[1], rim[index], rim[index + 1])
+			body.Triangle(rim[1], rim[index + 1], rim[index])
 		end
 	end
 end

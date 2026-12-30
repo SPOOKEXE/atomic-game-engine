@@ -92,6 +92,8 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 	local back: { Row } = {}
 	-- All rows of the spine, in which the tops of legs end.
 	local trunk: { Row } = {}
+	-- Places on what moves by itself, each with the free numbers of the skin there, for what grows on it.
+	local holds: { [string]: { { Place: Vector3, Own: { number } } } } = { Leg = {}, Tail = {}, Ear = {} }
 
 	local self = {}
 	self.Level = level
@@ -274,6 +276,32 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 		return { PART.Flesh, neck, head, neckPivot.Y, neckPivot.Z, headPivot.Y, headPivot.Z, 0, 0, 0, 0 }
 	end
 
+	-- Remembers places along the line of a limb. `free` is what `tube` gets.
+	local function hold(name: string, rows: { Row }, free: (t: number) -> { number })
+		for step = 0, 24 do
+			local t = 1 + (#rows - 1) * step / 24
+			table.insert(holds[name], { Place = Vector3.new(read(rows, t, 1), read(rows, t, 2), read(rows, t, 3)), Own = free(t) })
+		end
+	end
+
+	-- The free numbers of a point that grows on a part: "Trunk", which no turn of the neck takes along, "Leg", "Tail" or
+	-- "Ear", built before it. With none it goes with the nearest place of the spine.
+	local function held(at: Vector3, on: string?): { number }
+		if on == nil then
+			return flesh(at)
+		elseif on == "Trunk" then
+			return { PART.Flesh, 0, 0, neckPivot.Y, neckPivot.Z, headPivot.Y, headPivot.Z, 0, 0, 0, 0 }
+		end
+		local best, own = math.huge, nil :: { number }?
+		for _, one in holds[on] or {} do
+			local far = (one.Place - at).Magnitude
+			if far < best then
+				best, own = far, one.Own
+			end
+		end
+		return assert(own, `nothing to grow on: {on}`)
+	end
+
 	-- The skin from the muzzle over head, neck and back to the rump, in one piece. Each row is
 	-- {z, y, half the width, up, down}, from the muzzle on. `Head` is the number of the row at the back of the head, where
 	-- it turns on the neck, and `Neck` that of the row at the withers. The neck turns about that row, or about `Pivot`, {y, z}:
@@ -369,13 +397,15 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 			local which = (if of.Front then 0 else 2) + (if side < 0 then 0 else 1)
 			local hip, knee, ankle = rows[1], rows[of.Knee], rows[of.Ankle]
 			local first = count
-			tube(line, LIMB[level], of.Skin or Body.Skin.Coat, of.Part or "Leg", RINGS[level] * 0.8, function(t: number): { number }
+			local function free(t: number): { number }
 				local along = if t < of.Knee
 					then (t - 1) / (of.Knee - 1)
 					elseif t < of.Ankle then 1 + (t - of.Knee) / (of.Ankle - of.Knee)
 					else 2 + (t - of.Ankle) / math.max(#rows - of.Ankle, 1)
 				return { PART.Leg, along, which, hip[1], hip[2], knee[1], knee[2], ankle[1], ankle[2], last[2], of.Sprawl or 0 }
-			end)
+			end
+			hold("Leg", line, free)
+			tube(line, LIMB[level], of.Skin or Body.Skin.Coat, of.Part or "Leg", RINGS[level] * 0.8, free)
 			join(first)
 		end
 	end
@@ -404,9 +434,11 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 			end
 		end
 		round = if (species.Lie or 0) > 0 then round else 0
-		tube(rows, LIMB[level], Body.Skin.Coat, of.Part or "Tail", RINGS[level] * 0.7, function(t: number): { number }
+		local function free(t: number): { number }
 			return { PART.Tail, (t - 1) / (#rows - 1), of.Lift or 1, root[2], root[1], long, of.Sway or 1, round, 0, 0, 0 }
-		end)
+		end
+		hold("Tail", rows, free)
+		tube(rows, LIMB[level], Body.Skin.Coat, of.Part or "Tail", RINGS[level] * 0.7, free)
 	end
 
 	-- A pair of ears, each a leaf from `Foot` to `Tip`, that flick now and then. `Wide` and `Thick` are half of each.
@@ -424,6 +456,9 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 				end
 				local own = flesh(Vector3.new(rows[1][1], rows[1][2], rows[1][3]))
 				own[8], own[9], own[10], own[11] = rows[1][1], rows[1][2], rows[1][3], -(of.Fan or 1)
+				hold("Ear", rows, function(): { number }
+					return own
+				end)
 				tube(rows, of.Sides or ({ 8, 8, 4 })[level], Body.Skin.Coat, "Ear", RINGS[level] * 0.8, function(): { number }
 					return own
 				end)
@@ -444,6 +479,9 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 			local rings, sides = ({ 7, 4, 3 })[level], ({ 8, 4, 3 })[level]
 			local own = flesh(foot)
 			own[8], own[9], own[10], own[11] = foot.X, foot.Y, foot.Z, of.Flick or 1
+			hold("Ear", { { foot.X, foot.Y, foot.Z }, { tip.X, tip.Y, tip.Z } }, function(): { number }
+				return own
+			end)
 			lay(rings, sides, true, Body.Skin.Coat, "Ear", function(ring: number, s: number): Vector3
 				local t = ring / (rings - 1)
 				local wide = math.sin(math.clamp(0.12 + 0.88 * t ^ 0.8, 0, 1) * math.pi) ^ 0.8 * half
@@ -460,8 +498,9 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 	end
 
 	-- A horn, tusk, beak, claw or crest along {x, y, z, radius} rows, from its foot on. `Pair` makes another one on the
-	-- other side. Flat ones take a fifth number, half their height.
-	function self.Horn(of: { Rows: { Row }, Pair: boolean?, Skin: number?, Part: string?, Sides: number? })
+	-- other side. Flat ones take a fifth number, half their height. With `On` = "Ear" it goes with an ear, as a tuft on its tip
+	-- does; see `Point`.
+	function self.Horn(of: { Rows: { Row }, Pair: boolean?, Skin: number?, Part: string?, Sides: number?, On: string? })
 		for side = 1, if of.Pair then -1 else 1, -2 do
 			local rows: { Row } = {}
 			for index, row in of.Rows do
@@ -469,7 +508,7 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 				rows[index] = { row[1] * side, row[2], row[3], row[4], tall, tall }
 			end
 			local foot = Vector3.new(rows[1][1], rows[1][2], rows[1][3])
-			local own = flesh(foot)
+			local own = held(foot, of.On)
 			tube(rows, of.Sides or LIMB[level], of.Skin or Body.Skin.Horn, of.Part or "Horn", RINGS[level] * 0.8, function(): { number }
 				return own
 			end)
@@ -565,7 +604,8 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 			local z = from + (to - from) * (along + 0.05 * math.sin(deep * math.pi) * (1 - along))
 			local y, wide, up = section(z)
 			local angle = 0.62 + (deep - 0.5) * 1.9 * open - 0.25 * along
-			local gap = widest * (0.07 + 0.05 * over)
+			-- It begins in the shoulder, so that its front edge does not stand off.
+			local gap = widest * (-0.10 + (0.17 + 0.05 * over) * ramp(-0.02, 0.14, along))
 			local least = widest * 0.32
 			return Vector3.new(math.cos(angle) * (math.max(wide, least) + gap), y + math.sin(angle) * (math.max(up, least * 0.6) + gap), z), angle
 		end
@@ -678,9 +718,10 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 	end
 
 	-- For what none of these can make: a point of your own that moves with the skin nearest to it, and triangles,
-	-- counter-clockwise from outside.
-	function self.Point(at: Vector3, normal: Vector3, part: string, skin: number?): number
-		return point(at, normal, skin or Body.Skin.Coat, part, flesh(at))
+	-- counter-clockwise from outside: one the other way round is not drawn. `on` is "Trunk", "Leg", "Tail" or "Ear" for what
+	-- grows there: a hump that the neck shall not take along, or hair on a tail.
+	function self.Point(at: Vector3, normal: Vector3, part: string, skin: number?, on: string?): number
+		return point(at, normal, skin or Body.Skin.Coat, part, held(at, on))
 	end
 	self.Triangle = triangle
 

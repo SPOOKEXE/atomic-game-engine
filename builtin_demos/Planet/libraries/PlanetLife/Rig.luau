@@ -237,6 +237,8 @@ void Vertex(inout VertexInput v) {
 			float angle = acos(clamp((l1 * l1 + far * far - l2 * l2) / (2.0 * l1 * far), -1.0, 1.0)) * sideways;
 			way = normalize(way);
 			vec2 joint = from + TURN(way, cos(angle), sin(angle)) * l1;
+			// Folded under a lying trunk it would go into the ground.
+			joint.x = mix(joint.x, max(joint.x, 0.16 * hip.x), lies);
 			// Turns of the three pieces against how they were built.
 			vec2 r1 = BACK(normalize(knee - hip), normalize(joint - from)), r2 = BACK(normalize(ankle - knee), normalize(to - joint)), r3 = vec2(cos(-heel), sin(-heel));
 			vec2 p1 = from + TIMES(r1, q.yz - hip) * grow, p2 = joint + TIMES(r2, q.yz - knee) * grow, p3 = to + TIMES(r3, q.yz - ankle);
