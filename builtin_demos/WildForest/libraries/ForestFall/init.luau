@@ -44,7 +44,7 @@ local FALLS: { Fall } = {
 	{ At = -21, Half = 0.4, Low = 0.1, Depth = 0.12, Speed = 0.7, Way = { { 1.5, 0.1 }, { 4, 0.09 }, { 8, 0.08 } } },
 	{ At = 4, Half = 2.9, Low = 0, Depth = 0.26, Speed = 1.5, Way = FREE },
 	{ At = 27, Half = 0.45, Low = 0.8, Depth = 0.12, Speed = 0.7, Way = { { 1.5, 0.1 }, { 4, 0.09 }, { 8, 0.08 } } },
-	{ At = 49, Half = 1.4, Low = 0.3, Depth = 0.2, Speed = 1.2, Way = { { 1.3, 5.2 }, { 2.4, 5.1 }, { 3.3, 2.6 }, { 4.5, 2.5 }, { 5.4, 0.1 }, { 8, 0.09 }, { 12, 0.08 } } },
+	{ At = 49, Half = 1.4, Low = 0.3, Depth = 0.09, Speed = 1.1, Way = { { 1.3, 5.2 }, { 2.4, 5.1 }, { 3.3, 2.6 }, { 4.5, 2.5 }, { 5.4, 0.1 }, { 8, 0.09 }, { 12, 0.08 } } },
 }
 -- The water on the shelf that feeds them.
 local SHELF = { Middle = Vector3.new(0, 0, -24), Half = Vector2.new(17, 6.5) }
@@ -74,8 +74,14 @@ local STONES: { { any } } = {
 	{ "slab_3", -7.4, -0.35, 13.4, 28, 1, 0 }, { "block_1", -10.1, 0.1, 13, 100, 1.2, 0 }, { "block_2", -4.9, 0.15, 13.6, 250, 0.9, 0 },
 }
 
+-- Where bushes stand on the edge between the falls: the angle on the wall and metres in front of the edge.
+local BUSHES: { { number } } = {
+	{ -80, -1 }, { -72, -1.4 }, { -67, -0.5 }, { -52, -1.6 }, { -48, -0.4 }, { -45, -1.7 }, { -29, -1.2 }, { -14.5, -1.3 }, { -11, -0.4 },
+	{ 20, -1.3 }, { 34, -1.4 }, { 38, -0.4 }, { 62, -1 }, { 67, -0.2 }, { 73, -1 }, { 80, -0.8 },
+}
+
 -- What is painted for the plants of the banks and for those of the rock.
-local BANK, LEDGES = "Fall bank", "Fall ledges"
+local BANK, LEDGES, EDGE = "Fall bank", "Fall ledges", "Fall edge"
 local MILD = { 0, 6, 22, 30 }
 local ANY = { 0, 0, 1, 1 }
 local PLANTS: { [string]: { [string]: any } } = {
@@ -88,8 +94,21 @@ local PLANTS: { [string]: { [string]: any } } = {
 		Size = { Height = 12, Spread = 4.6, SizeVariation = 0 },
 		Stem = { StemRadius = 0.3, RootFlare = 0.8, BareStem = 0.5, Lean = 0, Crook = 0.6, BarkColor = "#4e463b", BarkAccent = "#2f2a24" },
 		Branches = { BranchCount = 34, BranchAngleLow = 100, BranchAngleHigh = 40, BranchDroop = 0.3, LightSeeking = 0.3, TwigCount = 9, TwigLength = 0.4, TwigDroop = 0.3 },
-		Leaves = { LeafCount = 12000, LeafLength = 0.15, LeafWidth = 0.6, LeafDroop = 0.4, LeafColor = "#2a401a", LeafAccent = "#4a6428", Translucency = 0.9 },
+		Leaves = { LeafCount = 12000, LeafLength = 0.15, LeafWidth = 0.6, LeafDroop = 0.4, LeafColor = "#36501f", LeafAccent = "#5c7a2f", Translucency = 1 },
 		Placement = { Abundance = 0 },
+	},
+	-- Round bushes of all sizes on the edge, with long shoots that hang over it.
+	["Fall Shrub"] = {
+		Form = "Shrub",
+		Stratum = "Understory",
+		Leaf = "Ovate",
+		Size = { Height = 1.5, Spread = 1.2, SizeVariation = 0.5, Stems = 9 },
+		Stem = { StemRadius = 0.016, BareStem = 0.03, Lean = 52, Crook = 0.4, BarkColor = "#5b4d3e", BarkAccent = "#3a3028" },
+		Branches = { BranchCount = 54, BranchAngleLow = 95, BranchAngleHigh = 45, BranchDroop = 0.5, TwigCount = 4, TwigDroop = 0.5 },
+		Leaves = { LeafCount = 2600, LeafLength = 0.09, LeafWidth = 0.6, LeafDroop = 0.5, LeafColor = "#31501d", LeafAccent = "#5f7e33", Translucency = 0.9 },
+		Niche = { Temperature = MILD, Moisture = ANY, Fertility = ANY, Light = ANY, Slope = { 0, 0, 50, 68 } },
+		Placement = { Abundance = 3, Spacing = 0.8, PatchStrength = 0, Collision = 0 },
+		Wind = { Flexibility = 0.7 },
 	},
 	-- White stars over dark leaves, in drifts.
 	["Fall Anemone"] = {
@@ -99,7 +118,7 @@ local PLANTS: { [string]: { [string]: any } } = {
 		Stem = { StemRadius = 0.002, Lean = 18 },
 		Blades = { BladeCount = 12, BladeWidth = 0.03, BladeBend = 0.8 },
 		Leaves = { LeafColor = "#2c4a1e", LeafAccent = "#4a6a2c" },
-		Flowers = { FlowerCount = 9, PetalCount = 7, PetalLength = 0.034, PetalWidth = 0.6, PetalCup = 24, PetalColor = "#e8eaea", PetalAccent = "#f4f2f4", CenterColor = "#c8b040", CenterSize = 0.28, BloomStart = 0, BloomEnd = 1 },
+		Flowers = { FlowerCount = 9, PetalCount = 7, PetalLength = 0.034, PetalWidth = 0.6, PetalCup = 24, PetalColor = "#d6d8d8", PetalAccent = "#e2e0e2", CenterColor = "#c8b040", CenterSize = 0.28, BloomStart = 0, BloomEnd = 1 },
 		Niche = { Temperature = MILD, Moisture = ANY, Fertility = ANY, Light = ANY, Slope = { 0, 0, 40, 55 } },
 		Placement = { Abundance = 0.9, Spacing = 0.22, PatchSize = 3.6, PatchStrength = 1, Collision = 0 },
 		Wind = { Flexibility = 0.8 },
@@ -125,7 +144,7 @@ local PLANTS: { [string]: { [string]: any } } = {
 		Stem = { StemRadius = 0.003, Lean = 18 },
 		Blades = { BladeCount = 18, BladeWidth = 0.05, BladeBend = 0.8 },
 		Leaves = { LeafColor = "#35521f", LeafAccent = "#56742f" },
-		Flowers = { FlowerCount = 60, FlowerSpike = 0.12, PetalCount = 5, PetalLength = 0.014, PetalWidth = 0.8, PetalCup = 24, PetalColor = "#e2e4dc", PetalAccent = "#f0f0ea", CenterColor = "#c8c890", CenterSize = 0.2, BloomStart = 0, BloomEnd = 1 },
+		Flowers = { FlowerCount = 60, FlowerSpike = 0.12, PetalCount = 5, PetalLength = 0.014, PetalWidth = 0.8, PetalCup = 24, PetalColor = "#cfd1c9", PetalAccent = "#dcdcd6", CenterColor = "#c8c890", CenterSize = 0.2, BloomStart = 0, BloomEnd = 1 },
 		Niche = { Temperature = MILD, Moisture = ANY, Fertility = ANY, Light = ANY, Slope = { 0, 0, 40, 55 } },
 		Placement = { Abundance = 0.5, Spacing = 0.6, PatchSize = 4, PatchStrength = 0.9, Collision = 0 },
 		Wind = { Flexibility = 0.8 },
@@ -492,8 +511,8 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 			local mist = Instance.new("FogVolume")
 			mist.Name = "Mist"
 			mist.Shape = Enum.VolumeShape.Ellipsoid
-			mist.Bounds = Vector3.new(fall.Half * 2 + 3.6, 3.6, 4.6)
-			mist.CFrame = home * CFrame.new(out(fall.At, foot[1] + 0.7, 0.5)) * CFrame.Angles(0, -math.rad(fall.At), 0)
+			mist.Bounds = Vector3.new(fall.Half * 2 + 2.4, 2.8, 6)
+			mist.CFrame = home * CFrame.new(out(fall.At, foot[1] + 2, 0.4)) * CFrame.Angles(0, -math.rad(fall.At), 0)
 			mist.Density = 0.05
 			mist.Extinction = 0.5
 			mist.Falloff = 1
@@ -571,6 +590,17 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 	local function floorAt(x: number, z: number): Vector3?
 		return ground:FindGround(home:PointToWorldSpace(Vector3.new(x, 6, z)), Vector3.new(0, -14, 0))
 	end
+	-- `up` is how the ground lies there.
+	local function bedAt(at: Vector3, up: Vector3, east: Vector3, size: number, mask: string, share: number)
+		local bed = Instance.new("Part")
+		bed.Size = Vector3.new(size, 0.05, size)
+		bed.CFrame = CFrame.fromMatrix(at - up * 0.05, east, up)
+		bed.Anchored = true
+		bed.CanCollide, bed.CanTouch, bed.CanQuery, bed.CastShadow = false, false, false, false
+		bed.Transparency = 1
+		bed.Parent = beds
+		MaskService:Fill(bed, mask, share, Vector3.yAxis)
+	end
 	for turn = 98, 252, 7 do
 		for ring = 0, 2 do
 			local a, away = math.rad(turn + 3 * ring), 13.4 + 2 * ring
@@ -579,18 +609,14 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 			if here == nil or east == nil or south == nil or home:PointToObjectSpace(here).Y < 0.12 then
 				continue
 			end
-			local up = (south - here):Cross(east - here).Unit
-			local bed = Instance.new("Part")
-			bed.Size = Vector3.new(2.1, 0.05, 2.1)
-			bed.CFrame = CFrame.fromMatrix(here - up * 0.05, (east - here).Unit, up)
-			bed.Anchored = true
-			bed.CanCollide, bed.CanTouch, bed.CanQuery, bed.CastShadow = false, false, false, false
-			bed.Transparency = 1
-			bed.Parent = beds
-			MaskService:Fill(bed, BANK, 1 - 0.3 * ring, Vector3.yAxis)
+			bedAt(here, (south - here):Cross(east - here).Unit, (east - here).Unit, 2.1, BANK, 1 - 0.3 * ring)
 		end
 	end
+	for _, bush in BUSHES do
+		bedAt(home:PointToWorldSpace(out(bush[1], bush[2], TOP + 0.1)), Vector3.yAxis, home.RightVector, 1.2, EDGE, 1)
+	end
 	grow("Fall flowers", BANK, "Fall Anemone, Fall Campion, Fall Spray", 1)
+	grow("Fall bushes", EDGE, "Fall Shrub", 1)
 	grow("Fall ferns", LEDGES, "Fall Fern, Fall Ivy, Lush Grass", 2.4)
 	folder:SetAttribute("Frame", CFrame.new(frame.Position) * frame.Rotation)
 	folder.Parent = workspace
