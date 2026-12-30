@@ -336,8 +336,9 @@ TEST_CASE("a client script lights the world for its own player", "[scripting][cl
 		language == script::Language::Luau
 			? "local l = game:GetService('Lighting') l.BouncedLight = Enum.BouncedLightQuality.Half "
 			  "assert(l.BouncedLight == Enum.BouncedLightQuality.Half)"
-			: "const l = game.GetService('Lighting'); l.BouncedLight = Enum.BouncedLightQuality.Half; "
-			  "if (l.BouncedLight !== Enum.BouncedLightQuality.Half) throw new Error('kept');"
+			: "const again = game.GetService('Lighting'); again.BouncedLight = "
+			  "Enum.BouncedLightQuality.Half; "
+			  "if (again.BouncedLight !== Enum.BouncedLightQuality.Half) throw new Error('kept');"
 	);
 	INFO(runtime->LastError());
 	REQUIRE(chosen);
