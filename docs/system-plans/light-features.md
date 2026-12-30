@@ -45,7 +45,7 @@ voice detector, and were read from pictures.
 
 ## Rules
 
-V1 to V10 of [the first set](video-features.md#rules) hold here too: one definition with many rows, batches for scripts,
+V1 to V10 of [the first set](video-features.md#rules-that-all-eight-plans-keep) hold here too: one definition with many rows, batches for scripts,
 hooks counted by rows and not by time, steps that can be replaced, equal seeds, near as far, counters before claims, three rounds of optimisation. For light there
 are six more:
 
