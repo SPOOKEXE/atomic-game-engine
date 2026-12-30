@@ -644,6 +644,7 @@ namespace studio {
 			Skinned("Material Graph", [&] { DrawMaterialGraph(); });
 			Skinned("Strand Editor", [&] { DrawStrandEditor(); });
 			Skinned("Biome Editor", [&] { DrawBiomeEditor(); });
+			Skinned("Planet", [&] { DrawPlanetPanel(); });
 			Skinned("Pipeline Profile", [&] { DrawPipelineProfile(); });
 			State->RenderPipelineFrames.EndPanels();
 			Skinned("Asset Pipeline", [&] { DrawAssetPipeline(); });
@@ -1791,6 +1792,7 @@ namespace studio {
 			{"materialGraph", "Material Graph", &ShowMaterialGraph},
 			{"strandEditor", "Strand Editor", &ShowStrandEditor},
 			{"biomeEditor", "Biome Editor", &ShowBiomeEditor},
+			{"planet", "Planet", &ShowPlanet},
 			{"network", "Network", &ShowNetwork},
 			{"control", "Control (MCP)", &ShowControl},
 			{"teamCreate", "Team Create", &ShowTeamCreate},

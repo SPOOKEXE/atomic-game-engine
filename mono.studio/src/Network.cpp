@@ -429,6 +429,7 @@ namespace studio {
 		(void)RefreshLiveImageGraphs();
 		PumpAssetExport();
 		PumpAssetImports();
+		PumpPlanets();
 
 		if (ContentUploads) {
 			ENGINE_PROFILE_CAT("content.upload", engine::core::ProfileCategory::Assets);
@@ -826,10 +827,7 @@ namespace studio {
 			ContentResident.Remember(name, asset.Kind, asset.Root);
 		} else if (asset.Planet != nullptr) {
 			// Kept for the worlds that open later, which share the one map.
-			engine::scene::SetPlanetMap(State->ContentPlanetMaps, name, asset.Planet);
-			EachOpenWorld([&](engine::ecs::Store &store) {
-				engine::scene::SetPlanetMap(store, name, asset.Planet);
-			});
+			KeepPlanetMap(name, asset.Planet);
 			const size_t held = asset.Planet->Cells().size_bytes();
 			RecordContentAssetFootprint(name, held, held, 0);
 			ContentResident.Remember(name, asset.Kind, asset.Root);

@@ -1265,6 +1265,7 @@ namespace studio {
 		State->WorldImport.reset();
 		State->RobloxImport = std::make_unique<RobloxImportJob>();
 		State->Vegetation.Plant.Stop();
+		State->Planets.End();
 		WorldImportActive = false;
 		if (State->CellWait) State->CellWait->Cancelled.store(true, std::memory_order_relaxed);
 		State->CellWait.reset();
@@ -5368,6 +5369,7 @@ namespace studio {
 		ClearSelection();
 		Trees.clear();
 		if (Commands != nullptr) Commands->Clear();
+		State->Planets.Forget({});
 
 		for (const WorldId existing : Universe->Worlds()) {
 			ReleaseWorldResidency(existing);
@@ -5689,6 +5691,7 @@ namespace studio {
 		ClearSelection();
 		Trees.clear();
 		if (Commands != nullptr) Commands->Clear();
+		State->Planets.Forget({});
 		Universe->ReplaceWith(candidate);
 
 		GameName = info.Name;
@@ -5818,6 +5821,7 @@ namespace studio {
 					SelectionWorld = kept;
 					ClearSelection();
 					if (Commands != nullptr) Commands->Clear();
+					State->Planets.Forget({});
 					GamePath.clear();
 					Modified = false;
 					Say("opened '" + std::string(Label(scope)) + "' alone; Save As writes it to a new file");
@@ -6656,6 +6660,7 @@ namespace studio {
 		const std::string name(Label(Universe->NameOf(world)));
 		ReleaseWorldResidency(world);
 		if (Commands != nullptr) Commands->Forget(world);
+		State->Planets.Forget(world);
 		for (ViewportState &viewport : Extras) {
 			if (viewport.World == world) viewport.World = {};
 		}

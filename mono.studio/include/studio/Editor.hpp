@@ -154,6 +154,7 @@ namespace engine::scene {
 	struct DrawInstance;
 	struct FlipbookFacts;
 	struct CollisionShapes;
+	class PlanetMap;
 	struct SurfaceAppearance;
 	struct ShaderSource;
 	struct MeshSource;
@@ -1663,6 +1664,19 @@ namespace studio {
 		void OpenBiomeEditor();
 		bool RenderBiomePreviewSlot();
 		//@}
+		// The window that bakes planets: `src/PlanetPanel.hpp`. `PumpPlanets` moves its work on
+		// each frame, drawn or not, and `LandPlanet` puts a bake that is done on its planet.
+		//@{
+		void DrawPlanetPanel();
+		void OpenPlanetPanel();
+		void PumpPlanets();
+		void PumpLocalPlanetMaps();
+		void LandPlanet();
+		//@}
+		// Gives a planet's map to every open world and those to come, or takes it away with null.
+		void KeepPlanetMap(
+			engine::core::Name content, const std::shared_ptr<const engine::scene::PlanetMap> &map
+		);
 		// Chooses the focused viewport's preview locale from `locales` or by name.
 		// Answers whether it changed.
 		bool DrawLocalePicker(const char *label, const std::vector<std::string> &locales);
@@ -7084,6 +7098,7 @@ namespace studio {
 		bool ShowVegetation = false;
 		bool ShowStrandEditor = false;
 		bool ShowBiomeEditor = false;
+		bool ShowPlanet = false;
 		bool ShowPhysicsSettings = false;
 		bool ShowSurfaceMasks = false;
 		bool ShowCdn = false;

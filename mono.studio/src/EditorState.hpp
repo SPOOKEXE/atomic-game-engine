@@ -22,6 +22,7 @@
 #include "FoliageBrush.hpp"
 #include "InputActionsPanel.hpp"
 #include "LightProbeBaking.hpp"
+#include "PlanetPanel.hpp"
 #include "LocalizationPanel.hpp"
 #include "MaterialGraphPanel.hpp"
 #include "NetworkTotals.hpp"
@@ -362,6 +363,7 @@ namespace studio {
 		VegetationPanel Vegetation;
 		StrandEditorPanel Strands;
 		BiomeEditorPanel Biomes;
+		PlanetPanel Planets;
 		PhysicsSettingsPanel PhysicsSettings;
 		SurfaceMaskPanel SurfaceMasks;
 		// The document the Render Pipeline panel edits. Its canvas is drawn by

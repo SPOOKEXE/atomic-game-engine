@@ -1355,6 +1355,9 @@ namespace studio {
 				OpenBiomeEditor();
 			if (Selection.size() == 1 && primaryClass == engine::scene::LightProbeVolumeClass())
 				DrawLightProbeBake(store, *primary);
+			if (Selection.size() == 1 && store.Has<engine::scene::TerrainPlanet>(*primary) &&
+				ImGui::Button("Bake planet"))
+				OpenPlanetPanel();
 
 			// A material graph's document is edited like a shader's source.
 			if (Selection.size() == 1 && oneClass &&
