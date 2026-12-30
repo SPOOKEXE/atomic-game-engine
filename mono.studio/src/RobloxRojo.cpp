@@ -73,7 +73,7 @@ namespace studio {
 		}
 
 		const engine::bake::RobloxValue *
-		PropertyValue(const engine::bake::RobloxInstance &instance, std::string_view name) {
+		ImportedProperty(const engine::bake::RobloxInstance &instance, std::string_view name) {
 			for (const engine::bake::RobloxProperty &property : instance.Properties) {
 				if (property.Name == name) {
 					return &property.Value;
@@ -118,12 +118,12 @@ namespace studio {
 		// this does not name.
 		nlohmann::json ScriptProperties(const engine::bake::RobloxInstance &script) {
 			nlohmann::json properties = nlohmann::json::object();
-			const engine::bake::RobloxValue *disabled = PropertyValue(script, "Disabled");
+			const engine::bake::RobloxValue *disabled = ImportedProperty(script, "Disabled");
 			if (disabled != nullptr && disabled->Kind() == engine::bake::RobloxValueKind::Bool &&
 				disabled->As<bool>()) {
 				properties["Disabled"] = true;
 			}
-			const engine::bake::RobloxValue *context = PropertyValue(script, "RunContext");
+			const engine::bake::RobloxValue *context = ImportedProperty(script, "RunContext");
 			if (context != nullptr && context->Kind() == engine::bake::RobloxValueKind::Text &&
 				context->As<std::string>() != "Legacy") {
 				properties["RunContext"] = context->As<std::string>();
@@ -201,7 +201,7 @@ namespace studio {
 			// The row of a script instance. Rows and instances both come in tree
 			// order, so scripts that share a path pair up by turn.
 			size_t TakeRow(const engine::bake::RobloxInstance &script, const std::string &path) {
-				const engine::bake::RobloxValue *source = PropertyValue(script, "Source");
+				const engine::bake::RobloxValue *source = ImportedProperty(script, "Source");
 				if (source == nullptr || source->Kind() != engine::bake::RobloxValueKind::Text) {
 					return NO_SCRIPT;
 				}
