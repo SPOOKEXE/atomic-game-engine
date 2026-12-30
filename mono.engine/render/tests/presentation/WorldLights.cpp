@@ -113,11 +113,12 @@ TEST_CASE("kept lamps follow every kind of change", "[render][world-lights]") {
 	SECTION("writes") {
 		light(5)->Brightness = 3.0f;
 		check(ALWAYS + 1);
+		// A row stays in the list of written ones until the tick clears it.
 		light(6)->Enabled = false;
-		check(ALWAYS + 1);
+		check(ALWAYS + 2);
 		light(6)->Enabled = true;
 		light(7)->Range = 0.0f;
-		check(ALWAYS + 2);
+		check(ALWAYS + 3);
 		store.GetMutable<scene::Transform>(parts[8])->Frame = turned({1.0f, 2.0f, 3.0f});
 		store.GetMutable<scene::Transform>(parts[12])->Frame = turned({4.0f, 2.0f, 3.0f});
 		check(ALWAYS + 4);
@@ -132,7 +133,8 @@ TEST_CASE("kept lamps follow every kind of change", "[render][world-lights]") {
 		check(300);
 		store.ClearChanges();
 		check(300);
-		check(ALWAYS);
+		// The three parts that were moved are on their way until a tick finds them at rest.
+		check(ALWAYS + 3);
 		// So many writes are looked at together.
 		for (size_t index = 0; index < lamps.size(); index++)
 			light(index)->Brightness = float(index);
@@ -199,27 +201,27 @@ TEST_CASE("kept lamps follow every kind of change", "[render][world-lights]") {
 		store.GetMutable<scene::Transform>(parts[41])->Frame = turned({5.0f, 5.0f, 5.0f});
 		check(ALWAYS + 2);
 		REQUIRE(store.SetParent(parts[50], ecs::NULL_ENTITY));
-		store.Destroy(parts[51]);
+		store.DestroyInstance(parts[51]);
 		(void)scene::SyncRendered(store);
 		check(300);
 		lamps.push_back(under("PointLight", parts[60]));
-		check(300);
+		check(lamps.size());
 		store.Remove<scene::Rendered>(parts[61]);
-		check(300);
+		check(lamps.size());
 
 		core::ByteWriter saved;
 		REQUIRE(store.Save(saved));
 		core::ByteReader reader(saved.Bytes());
 		REQUIRE(store.Load(reader));
 		(void)scene::SyncRendered(store);
-		check(300);
+		check(lamps.size());
 		store.GetMutable<scene::Light>(lamps[70])->Brightness = 5.0f;
-		check(300);
+		check(lamps.size());
 	}
 	SECTION("a world that loses most of them, and gets them back") {
 		std::vector<ecs::Entity> gone(parts.begin() + 100, parts.end());
 		for (const auto part : gone)
-			store.Destroy(part);
+			store.DestroyInstance(part);
 		light(1)->Brightness = 9.0f;
 		std::vector<render::SceneLight> lights, rest;
 		REQUIRE(render::CollectLights(store, {}, {}, lights, &rest) + rest.size() == 100);
