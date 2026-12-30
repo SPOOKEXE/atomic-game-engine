@@ -544,6 +544,47 @@ namespace engine::render {
 			}
 			return false;
 		}
+
+		// Finds entries of a list whose askers mostly want the last one again or one next to it, as
+		// commands, their ranges and their transforms all stand in paint order. A town has thousands
+		// of signs, and a look from the front for each command took the square of that.
+		template <typename Entry> class Nearby {
+		  public:
+			explicit Nearby(const std::vector<Entry> &list) : List(list) {}
+
+			// The entry `matches` holds for, or null.
+			template <typename Matches> const Entry *Find(const Matches &matches) {
+				for (const size_t at : {Last, Last + 1, Last - 1}) {
+					if (at >= List.size() || !matches(List[at])) continue;
+					Last = at;
+					return &List[at];
+				}
+				const auto found = std::ranges::find_if(List, matches);
+				if (found == List.end()) return nullptr;
+				Last = static_cast<size_t>(found - List.begin());
+				return &*found;
+			}
+
+		  private:
+			const std::vector<Entry> &List;
+			size_t Last = 0;
+		};
+
+		// The range a command is in, or null.
+		const gui::CollectorRange *RangeOf(Nearby<gui::CollectorRange> &ranges, size_t command) {
+			return ranges.Find([&](const gui::CollectorRange &range) {
+				return command >= range.First && command < range.First + range.Count;
+			});
+		}
+
+		// How far a collector's own canvas is stretched into the presentation one.
+		Vector2 ScaleOf(Nearby<gui::CollectorTransform> &transforms, ecs::Entity collector) {
+			const gui::CollectorTransform *const found =
+				transforms.Find([&](const gui::CollectorTransform &transform) {
+					return transform.Collector == collector;
+				});
+			return found != nullptr ? found->Scale : Vector2{1.0f, 1.0f};
+		}
 	}
 
 	void FindUnseenCommands(const gui::DrawList &list, float density, std::vector<uint8_t> &unseen) {
@@ -551,18 +592,14 @@ namespace engine::render {
 		const size_t count = list.Commands.size();
 		unseen.assign(count, 0);
 		// The target pixels to a canvas unit where a command lies. Those next to it mostly lie there too.
+		Nearby transforms(list.Transforms);
 		ecs::Entity scaled = ecs::NULL_ENTITY;
 		float pixels = density;
 		bool snapped = density == 1.0f;
 		const auto measure = [&](ecs::Entity collector) {
 			if (collector == scaled) return;
 			scaled = collector;
-			Vector2 scale{1.0f, 1.0f};
-			for (const gui::CollectorTransform &transform : list.Transforms) {
-				if (transform.Collector != collector) continue;
-				scale = transform.Scale;
-				break;
-			}
+			const Vector2 scale = ScaleOf(transforms, collector);
 			pixels = density * std::min(scale.X, scale.Y);
 			snapped = density == 1.0f && scale == Vector2{1.0f, 1.0f};
 		};
@@ -594,13 +631,7 @@ namespace engine::render {
 		size_t covering = 0, masks = 0;
 		operation = list.Operations.size();
 		const gui::CollectorRange *range = nullptr;
-		const auto rangeOf = [&](size_t index) {
-			const auto found =
-				std::ranges::find_if(list.CollectorRanges, [&](const gui::CollectorRange &one) {
-					return index >= one.First && index < one.First + one.Count;
-				});
-			return found == list.CollectorRanges.end() ? nullptr : &*found;
-		};
+		Nearby ranges(list.CollectorRanges);
 		for (size_t index = count; index-- > 0;) {
 			for (; operation > 0 && list.Operations[operation - 1].Command > index; --operation) {
 				const gui::DrawOperationKind kind = list.Operations[operation - 1].Kind;
@@ -610,12 +641,13 @@ namespace engine::render {
 			}
 			if (range == nullptr || index < range->First || index >= range->First + range->Count) {
 				covering = 0;
-				range = rangeOf(index);
+				range = RangeOf(ranges, index);
 			}
 			if (unseen[index] != 0) continue;
 			const gui::DrawCommand &command = list.Commands[index];
+			if (command.Spatial) continue;
 			measure(command.Collector);
-			if (command.Spatial || !(pixels > 0.0f)) continue;
+			if (!(pixels > 0.0f)) continue;
 			// Of two plain rectangles on whole pixels, the same edge falls on the same pixel.
 			const bool plain = command.Kind == gui::DrawKind::Rectangle && command.Rotation == 0.0f &&
 							   command.CornerRadius <= 0.0f;
@@ -663,19 +695,8 @@ namespace engine::render {
 		// The collector range the last batch belongs to. A retained range draws
 		// the batches that start inside it, so no batch may cross its edge.
 		size_t batchRange = noRange;
-		const auto rangeFirstFor = [&](size_t command) {
-			for (const gui::CollectorRange &range : list.CollectorRanges) {
-				if (command >= range.First && command < range.First + range.Count) return range.First;
-			}
-			return noRange;
-		};
-		// How far a collector's own canvas is stretched into the presentation one.
-		const auto scaleOf = [&](ecs::Entity collector) {
-			for (const gui::CollectorTransform &transform : list.Transforms) {
-				if (transform.Collector == collector) return transform.Scale;
-			}
-			return Vector2{1.0f, 1.0f};
-		};
+		Nearby ranges(list.CollectorRanges);
+		Nearby transforms(list.Transforms);
 		struct ActiveMask {
 			ecs::Entity Source;
 			ecs::Entity Collector;
@@ -722,7 +743,8 @@ namespace engine::render {
 			const bool viewport = command.Kind == gui::DrawKind::Viewport;
 			const bool particles = command.Kind == gui::DrawKind::Particles;
 			const core::Name image = textured ? command.Image : core::Name{};
-			const size_t rangeFirst = rangeFirstFor(commandIndex);
+			const gui::CollectorRange *const range = RangeOf(ranges, commandIndex);
+			const size_t rangeFirst = range != nullptr ? range->First : noRange;
 			InterfaceBatch maskState;
 			for (size_t index = 0; index < activeMaskCount; index++) {
 				const ActiveMask &mask = activeMasks[index];
@@ -804,8 +826,8 @@ namespace engine::render {
 				.Radius = command.CornerRadius,
 				.Underlap = command.Underlap,
 				.Turned = command.Rotation != 0.0f,
-				.Snap =
-					density == 1.0f && !command.Spatial && scaleOf(command.Collector) == Vector2{1.0f, 1.0f},
+				.Snap = density == 1.0f && !command.Spatial &&
+						ScaleOf(transforms, command.Collector) == Vector2{1.0f, 1.0f},
 			};
 
 			switch (command.Kind) {
@@ -968,7 +990,7 @@ namespace engine::render {
 				const bool shapedText = !command.Shaping.Glyphs.empty() || !command.Shaping.Lines.empty();
 				if (shapedAtlas != nullptr && fonts != nullptr && shapedText &&
 					command.Shaping.Status == gui::TextShapeStatus::Ok && command.TextSize > 0) {
-					const Vector2 stretch = scaleOf(command.Collector);
+					const Vector2 stretch = ScaleOf(transforms, command.Collector);
 					const std::vector<ShapedAtlasGlyph> glyphs = shapedAtlas->Resolve(
 						*fonts,
 						command.Shaping.Glyphs,

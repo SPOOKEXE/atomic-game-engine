@@ -226,17 +226,14 @@ namespace engine::render {
 		ecs::Store &store
 	) {
 		Pending = list;
-		BatchSigns.clear();
+		RunsKnown = ImagesListed = false;
 		SignatureValid = false;
 		MeshDirty = true;
 		PendingDamage.clear();
 		PendingDamageValid = false;
 		Canvas = canvas;
 		TargetPixels = targetPixels;
-		SpatialCollectors.clear();
-		store.Each<const gui::SpatialCanvas>([&](ecs::Entity collector, const gui::SpatialCanvas &spatial) {
-			SpatialCollectors.push_back(SpatialCollector{collector, spatial});
-		});
+		TakeCanvases(store);
 	}
 
 	void InterfacePass::Submit(
@@ -251,10 +248,69 @@ namespace engine::render {
 		SubmitCommands(list, canvas, targetPixels, signature);
 		PendingDamage.assign(damage.begin(), damage.end());
 		PendingDamageValid = damageValid;
-		SpatialCollectors.clear();
+		TakeCanvases(store);
+	}
+
+	void InterfacePass::TakeCanvases(ecs::Store &store) {
+		// Written over what was held, which shows whether a collector came, went or moved. A
+		// camera that flies only moves the canvases.
+		size_t count = 0;
+		bool same = true;
 		store.Each<const gui::SpatialCanvas>([&](ecs::Entity collector, const gui::SpatialCanvas &spatial) {
-			SpatialCollectors.push_back(SpatialCollector{collector, spatial});
+			if (count == SpatialCollectors.size()) SpatialCollectors.emplace_back();
+			SpatialCollector &held = SpatialCollectors[count++];
+			same = same && held.Collector == collector;
+			held = SpatialCollector{collector, spatial};
 		});
+		if (same && count == SpatialCollectors.size()) return;
+		SpatialCollectors.resize(count);
+		RunsKnown = PlacesKnown = false;
+	}
+
+	std::span<const InterfacePass::BatchRun> InterfacePass::Runs() {
+		if (RunsKnown) return BatchRuns;
+		if (!PlacesKnown) {
+			CanvasPlaces.clear();
+			CanvasPlaces.reserve(SpatialCollectors.size());
+			for (size_t at = 0; at < SpatialCollectors.size(); ++at)
+				CanvasPlaces.try_emplace(SpatialCollectors[at].Collector, static_cast<uint32_t>(at));
+			PlacesKnown = true;
+		}
+		BatchRuns.clear();
+		const std::vector<InterfaceBatch> &batches = Mesh.Batches();
+		// The transforms are in paint order too, so the next one wanted is mostly the next one.
+		size_t next = 0;
+		for (size_t at = 0; at < batches.size(); ++at) {
+			const InterfaceBatch &batch = batches[at];
+			if (at > 0 && batches[at - 1].Collector == batch.Collector) {
+				BatchRun &run = BatchRuns.back();
+				run.End = static_cast<uint32_t>(at + 1);
+				run.Clip = core::Rect{
+					{std::min(run.Clip.Min.X, batch.Clip.Min.X), std::min(run.Clip.Min.Y, batch.Clip.Min.Y)},
+					{std::max(run.Clip.Max.X, batch.Clip.Max.X), std::max(run.Clip.Max.Y, batch.Clip.Max.Y)},
+				};
+				continue;
+			}
+			BatchRun run;
+			run.First = static_cast<uint32_t>(at);
+			run.End = static_cast<uint32_t>(at + 1);
+			run.Clip = batch.Clip;
+			if (const auto place = CanvasPlaces.find(batch.Collector); place != CanvasPlaces.end())
+				run.Canvas = place->second;
+			const std::vector<gui::CollectorTransform> &transforms = Pending.Transforms;
+			if (next >= transforms.size() || transforms[next].Collector != batch.Collector)
+				next = static_cast<size_t>(
+					std::ranges::find(transforms, batch.Collector, &gui::CollectorTransform::Collector) -
+					transforms.begin()
+				);
+			if (next < transforms.size())
+				run.Transform = static_cast<uint32_t>(next++);
+			else
+				next = 0;
+			BatchRuns.push_back(run);
+		}
+		RunsKnown = true;
+		return BatchRuns;
 	}
 
 	void InterfacePass::Submit(
@@ -263,6 +319,14 @@ namespace engine::render {
 		SubmitCommands(frame.SpatialCommands, canvas, targetPixels, frame.Compiled.Signature());
 		PendingDamage.clear();
 		PendingDamageValid = false;
+		if (!std::ranges::equal(
+				SpatialCollectors,
+				frame.SpatialCollectors,
+				{},
+				&SpatialCollector::Collector,
+				&SpatialCollector::Collector
+			))
+			RunsKnown = PlacesKnown = false;
 		SpatialCollectors = frame.SpatialCollectors;
 		Particles = frame.InterfaceParticles;
 	}
@@ -279,7 +343,7 @@ namespace engine::render {
 	) {
 		if (!SignatureValid || PendingSignature != signature) {
 			Pending = list;
-			BatchSigns.clear();
+			RunsKnown = ImagesListed = false;
 			PendingSignature = signature;
 			SignatureValid = true;
 			MeshDirty = true;
@@ -471,41 +535,32 @@ namespace engine::render {
 
 		SDL_GPUDevice *const gpu = Gpu();
 
-		std::vector<ResolvedImage> previousImages = std::move(ResolvedImages);
-		ResolvedImages.clear();
-		for (const gui::DrawCommand &draw : Pending.Commands) {
-			const bool image = draw.Kind == gui::DrawKind::Image && draw.Image.IsValid();
-			const bool viewport = draw.Kind == gui::DrawKind::Viewport;
-			if (!image && !viewport) {
-				continue;
+		if (!ImagesListed) {
+			ResolvedImages.clear();
+			for (const gui::DrawCommand &draw : Pending.Commands) {
+				const bool image = draw.Kind == gui::DrawKind::Image && draw.Image.IsValid();
+				const bool viewport = draw.Kind == gui::DrawKind::Viewport;
+				if (!image && !viewport) continue;
+				const ecs::Entity source = viewport ? draw.Source : ecs::NULL_ENTITY;
+				if (std::ranges::none_of(ResolvedImages, [&](const ResolvedImage &entry) {
+						return entry.Viewport == source && (viewport || entry.Name == draw.Image);
+					}))
+					ResolvedImages.push_back({draw.Image, source, {}});
 			}
-
-			const auto found =
-				std::find_if(ResolvedImages.begin(), ResolvedImages.end(), [&](const ResolvedImage &entry) {
-					return viewport ? entry.Viewport == draw.Source
-									: entry.Viewport == ecs::NULL_ENTITY && entry.Name == draw.Image;
-				});
-			if (found == ResolvedImages.end()) {
-				ResolvedImage resolved;
-				resolved.Name = draw.Image;
-				resolved.Viewport = viewport ? draw.Source : ecs::NULL_ENTITY;
-				resolved.Value = viewport ? (Viewports ? Viewports(draw.Source) : InterfaceImage{})
-										  : (Images ? Images(draw.Image) : InterfaceImage{});
-				ResolvedImages.push_back(resolved);
-			}
-		}
-
-		const auto sameGeometry = [](const ResolvedImage &left, const ResolvedImage &right) {
-			return left.Name == right.Name && left.Viewport == right.Viewport &&
-				   left.Value.Cell.Scale == right.Value.Cell.Scale &&
-				   left.Value.Cell.OffsetU == right.Value.Cell.OffsetU &&
-				   left.Value.Cell.OffsetV == right.Value.Cell.OffsetV &&
-				   left.Value.UVMax == right.Value.UVMax && left.Value.Width == right.Value.Width &&
-				   left.Value.Height == right.Value.Height;
-		};
-		if (previousImages.size() != ResolvedImages.size() ||
-			!std::equal(previousImages.begin(), previousImages.end(), ResolvedImages.begin(), sameGeometry)) {
+			ImagesListed = true;
 			MeshDirty = true;
+		}
+		const auto sameGeometry = [](const InterfaceImage &left, const InterfaceImage &right) {
+			return left.Cell.Scale == right.Cell.Scale && left.Cell.OffsetU == right.Cell.OffsetU &&
+				   left.Cell.OffsetV == right.Cell.OffsetV && left.UVMax == right.UVMax &&
+				   left.Width == right.Width && left.Height == right.Height;
+		};
+		for (ResolvedImage &entry : ResolvedImages) {
+			const InterfaceImage now = entry.Viewport != ecs::NULL_ENTITY
+										   ? (Viewports ? Viewports(entry.Viewport) : InterfaceImage{})
+										   : (Images ? Images(entry.Name) : InterfaceImage{});
+			if (!sameGeometry(entry.Value, now)) MeshDirty = true;
+			entry.Value = now;
 		}
 
 		const bool sized =
@@ -568,6 +623,7 @@ namespace engine::render {
 			MeshDensity
 		);
 		MeshFonts = Kit->Fonts->Signature();
+		RunsKnown = false;
 		HeldPages.clear();
 		for (const InterfaceBatch &batch : Mesh.Batches()) {
 			if (batch.ShapedPage == UINT16_MAX ||
@@ -841,16 +897,18 @@ namespace engine::render {
 	OverlayLayerContent InterfacePass::LayerContent(OverlayLayer layer) const {
 		if (typeid(*this) != typeid(InterfacePass)) return OverlayLayerContent::Unknown;
 		bool present = false;
+		// Looked for once for each collector, and in order: a town has thousands of both.
+		std::vector<uint64_t> placed;
+		placed.reserve(SpatialCollectors.size());
+		for (const SpatialCollector &entry : SpatialCollectors)
+			placed.push_back(entry.Collector.Id);
+		std::ranges::sort(placed);
 		bool haveCollector = false;
 		bool spatial = false;
 		ecs::Entity lastCollector;
 		for (const gui::DrawCommand &command : Pending.Commands) {
 			if (!haveCollector || command.Collector != lastCollector) {
-				spatial = std::any_of(
-					SpatialCollectors.begin(), SpatialCollectors.end(), [&](const SpatialCollector &entry) {
-						return entry.Collector == command.Collector;
-					}
-				);
+				spatial = std::ranges::binary_search(placed, command.Collector.Id);
 				lastCollector = command.Collector;
 				haveCollector = true;
 			}
@@ -915,35 +973,32 @@ namespace engine::render {
 		const core::Vector2 localPixels = targetPixels != nullptr ? *targetPixels : TargetPixels;
 		const size_t endCommand = firstCommand + commandCount;
 		const std::vector<InterfaceBatch> &batches = Mesh.Batches();
-		for (size_t batchIndex = 0; batchIndex < batches.size(); batchIndex++) {
-			const InterfaceBatch &batch = batches[batchIndex];
-			if (batch.FirstCommand < firstCommand || batch.FirstCommand >= endCommand) {
-				continue;
-			}
+		const std::span<const BatchRun> runs = Runs();
+		const auto byCommand = [](const InterfaceBatch &batch) { return batch.FirstCommand; };
+		const auto begin = std::ranges::lower_bound(batches, firstCommand, {}, byCommand);
+		const auto end = std::ranges::lower_bound(begin, batches.end(), endCommand, {}, byCommand);
+		size_t run = 0;
+		for (auto at = begin; at != end; ++at) {
+			const InterfaceBatch &batch = *at;
+			const auto batchIndex = static_cast<size_t>(at - batches.begin());
+			if (at == begin)
+				run = RunOf(runs, batchIndex);
+			else if (batchIndex >= runs[run].End)
+				++run;
+			if (runs[run].Canvas != BatchRun::NONE) continue;
 			const ParticleDraw *particles = nullptr;
 			if (batch.Particles != ecs::NULL_ENTITY) {
 				particles = ParticlesOf(batchIndex);
 				if (particles == nullptr) continue;
 			}
-			const bool spatial = std::any_of(
-				SpatialCollectors.begin(), SpatialCollectors.end(), [&](const SpatialCollector &entry) {
-					return entry.Collector == batch.Collector;
-				}
-			);
-			if (spatial) {
-				continue;
-			}
-			const auto transform = std::find_if(
-				Pending.Transforms.begin(),
-				Pending.Transforms.end(),
-				[&](const gui::CollectorTransform &entry) { return entry.Collector == batch.Collector; }
-			);
-			const core::Vector2 origin = targetBounds != nullptr				 ? -localBounds.Min
-										 : transform != Pending.Transforms.end() ? transform->Origin
-																				 : core::Vector2::Zero;
-			const core::Vector2 scale = targetBounds != nullptr					? core::Vector2{1.0f, 1.0f}
-										: transform != Pending.Transforms.end() ? transform->Scale
-																				: core::Vector2{1.0f, 1.0f};
+			const gui::CollectorTransform *const transform =
+				runs[run].Transform != BatchRun::NONE ? &Pending.Transforms[runs[run].Transform] : nullptr;
+			const core::Vector2 origin = targetBounds != nullptr ? -localBounds.Min
+										 : transform != nullptr	 ? transform->Origin
+																 : core::Vector2::Zero;
+			const core::Vector2 scale = targetBounds == nullptr && transform != nullptr
+											? transform->Scale
+											: core::Vector2{1.0f, 1.0f};
 
 			// Screen collectors use their logical canvas while world collectors
 			// retain the display canvas submitted by the client. A shared list can
@@ -1553,6 +1608,13 @@ namespace engine::render {
 		});
 	}
 
+	size_t InterfacePass::RunOf(std::span<const BatchRun> runs, size_t batch) {
+		return static_cast<size_t>(
+				   std::ranges::upper_bound(runs, batch, {}, &BatchRun::First) - runs.begin()
+			   ) -
+			   1;
+	}
+
 	uint32_t InterfacePass::RecordWorldBatch(const WorldInterfaceCapture &capture, size_t batch) {
 		return RecordWorldRange(capture, false, WorldColourTarget::Hdr, batch, 1, true);
 	}
@@ -1612,46 +1674,18 @@ namespace engine::render {
 		const auto tiny =
 			graph::SmallestSeen::Of(viewProjection, static_cast<float>(height), graph::SMALLEST_PIXELS);
 		const auto endBatch = firstBatch + std::min(batchCount, batches.size() - firstBatch);
-		// Where a sign and its transform are in their lists. That is looked up once and kept, as
-		// a town has thousands of signs and this runs twice for each picture of it.
-		if (BatchSigns.size() != batches.size()) BatchSigns.assign(batches.size(), {});
-		std::unordered_map<ecs::Entity, BatchSign> places;
-		const auto signOf = [&](size_t batch) {
-			const ecs::Entity collector = batches[batch].Collector;
-			BatchSign &sign = BatchSigns[batch];
-			if (sign.Canvas >= SpatialCollectors.size() ||
-				SpatialCollectors[sign.Canvas].Collector != collector) {
-				if (places.empty()) {
-					places.reserve(SpatialCollectors.size());
-					for (size_t at = 0; at < SpatialCollectors.size(); ++at)
-						places.try_emplace(SpatialCollectors[at].Collector, BatchSign{uint32_t(at)});
-					for (size_t at = 0; at < Pending.Transforms.size(); ++at)
-						if (const auto place = places.find(Pending.Transforms[at].Collector);
-							place != places.end() && place->second.Transform == BatchSign::NONE)
-							place->second.Transform = uint32_t(at);
-				}
-				const auto place = places.find(collector);
-				sign = place != places.end() ? place->second : BatchSign{};
-			}
-			return std::pair{
-				sign.Canvas != BatchSign::NONE ? &SpatialCollectors[sign.Canvas] : nullptr,
-				sign.Transform != BatchSign::NONE ? &Pending.Transforms[sign.Transform] : nullptr
-			};
-		};
-		for (size_t batchIndex = firstBatch; batchIndex < endBatch; ++batchIndex) {
-			const auto &batch = batches[batchIndex];
-			const ParticleDraw *particles = nullptr;
-			if (batch.Particles != ecs::NULL_ENTITY) {
-				particles = ParticlesOf(batchIndex);
-				if (particles == nullptr) continue;
-			}
-			const auto [placed, transform] = signOf(batchIndex);
-			if (placed == nullptr || !placed->Canvas.Visible || placed->Canvas.AlwaysOnTop != alwaysOnTop ||
-				placed->Canvas.Size.X <= 0.0f || placed->Canvas.Size.Y <= 0.0f) {
+		const PassClip clip = PassClip::OfScene(viewProjection);
+		const std::span<const BatchRun> runs = Runs();
+		for (size_t next = RunOf(runs, firstBatch); next < runs.size() && runs[next].First < endBatch;
+			 ++next) {
+			const BatchRun &run = runs[next];
+			if (run.Canvas == BatchRun::NONE) continue;
+			const gui::SpatialCanvas &spatial = SpatialCollectors[run.Canvas].Canvas;
+			if (!spatial.Visible || spatial.AlwaysOnTop != alwaysOnTop || spatial.Size.X <= 0.0f ||
+				spatial.Size.Y <= 0.0f)
 				continue;
-			}
-
-			const gui::SpatialCanvas &spatial = placed->Canvas;
+			const gui::CollectorTransform *const transform =
+				run.Transform != BatchRun::NONE ? &Pending.Transforms[run.Transform] : nullptr;
 			const core::Vector2 transformOrigin =
 				transform != nullptr ? transform->Origin : core::Vector2::Zero;
 			const core::Vector2 transformScale =
@@ -1703,40 +1737,27 @@ namespace engine::render {
 					(transformOrigin.Y + at.Y * transformScale.Y) / size.Y
 				};
 			};
-			const core::Vector2 low = along(batch.Clip.Min), high = along(batch.Clip.Max);
-			const core::Vector3 corner = origin + axisX * low.X + axisY * low.Y;
-			const core::Vector3 across = axisX * (high.X - low.X), down = axisY * (high.Y - low.Y);
-			if (!MayBeSeen(viewProjection, corner, across, down)) continue;
 			// Nor is what looks smaller than a pixel, unless it is bright enough to glow.
-			if (spatial.Brightness * (1.0f - spatial.LightInfluence) <= 1.0f) {
+			const bool glows = spatial.Brightness * (1.0f - spatial.LightInfluence) > 1.0f;
+			const auto shows = [&](const core::Rect &area) {
+				const core::Vector2 low = along(area.Min), high = along(area.Max);
+				const core::Vector3 corner = origin + axisX * low.X + axisY * low.Y;
+				const core::Vector3 across = axisX * (high.X - low.X), down = axisY * (high.Y - low.Y);
+				if (!MayBeSeen(viewProjection, corner, across, down)) return false;
+				if (glows) return true;
 				const core::Vector3 reach{
 					std::abs(across.X) + std::abs(down.X),
 					std::abs(across.Y) + std::abs(down.Y),
 					std::abs(across.Z) + std::abs(down.Z)
 				};
 				const core::Vector3 middle = corner + across * 0.5f + down * 0.5f;
-				if (tiny.LeavesOut({middle - reach * 0.5f, middle + reach * 0.5f})) continue;
-			}
-
-			const InterfacePipelines *set = particles != nullptr ? &Pipelines(particles->Blend) : &plain;
-			if (batch.Shader.IsValid()) {
-				const auto shader = ShaderVariants.find(ShaderKey(batch.Shader, ContentOwner));
-				if (shader != ShaderVariants.end()) set = shader->second.Pipelines.get();
-			}
-			SDL_GPUGraphicsPipeline *const wantedPipeline =
-				set == nullptr ? nullptr
-				: captureDepth ? set->HdrCapture
-				: target == WorldColourTarget::Hdr
-					? (spatial.AlwaysOnTop ? set->HdrSpatialTop : set->HdrSpatial)
-					: (spatial.AlwaysOnTop ? set->SpatialTop : set->Spatial);
-			if (wantedPipeline == nullptr) {
-				if (complete) *complete = false;
-				continue;
-			}
-			if (boundPipeline != wantedPipeline) {
-				Kit->Graphics.Bind(pass, {wantedPipeline, builtFormats}, formats);
-				boundPipeline = wantedPipeline;
-			}
+				const core::AABB box{middle - reach * 0.5f, middle + reach * 0.5f};
+				// Of the whole sign: whether nothing in it, wherever it lies, is large enough.
+				return &area == &run.Clip ? !tiny.LeavesOutAll(box, reach.Magnitude()) : !tiny.LeavesOut(box);
+			};
+			// Most signs of a town are out of the picture, with all that is on them.
+			const bool several = run.End - run.First > 1;
+			if (several && !shows(run.Clip)) continue;
 
 			const core::Vector3 light =
 				sun.MagnitudeSquared() > 0.0f ? sun.Unit() * -1.0f : core::Vector3::YAxis;
@@ -1745,9 +1766,12 @@ namespace engine::render {
 			const float influence = std::clamp(spatial.LightInfluence, 0.0f, 1.0f);
 			const float fullbright = spatial.Brightness * (1.0f - influence);
 			const float scene = influence * (direct + bounce);
-			// Multiply is a filter over a picture that is lit already, and lighting the
-			// filter too would make white darken.
-			const bool filter = particles != nullptr && particles->Blend == effects::ParticleBlend::Multiply;
+			const glm::vec4 lit{
+				fullbright + influence * ambient.R + scene,
+				fullbright + influence * ambient.G + scene,
+				fullbright + influence * ambient.B + scene,
+				1.0f,
+			};
 
 			struct SpatialUniforms {
 				PassClip ViewProjection;
@@ -1759,75 +1783,113 @@ namespace engine::render {
 				glm::vec4 Transform;
 			};
 
-			const SpatialUniforms uniforms{
-				PassClip::OfScene(viewProjection),
+			SpatialUniforms uniforms{
+				clip,
 				glm::vec4{origin.X, origin.Y, origin.Z, 1.0f},
 				glm::vec4{axisX.X, axisX.Y, axisX.Z, 0.0f},
 				glm::vec4{axisY.X, axisY.Y, axisY.Z, 0.0f},
-				filter ? glm::vec4{1.0f}
-					   : glm::vec4{
-							 fullbright + influence * ambient.R + scene,
-							 fullbright + influence * ambient.G + scene,
-							 fullbright + influence * ambient.B + scene,
-							 1.0f,
-						 },
+				lit,
 				glm::vec4{spatial.Size.X, spatial.Size.Y, 0.0f, 0.0f},
 				glm::vec4{transformOrigin.X, transformOrigin.Y, transformScale.X, transformScale.Y},
 			};
-			SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
+			// What places and lights the sign goes up once, as the draws on it share it. A filter has a
+			// tint of its own.
+			enum class Pushed : uint8_t { Nothing, Lit, Filter } pushed = Pushed::Nothing;
 
-			SDL_GPUTexture *texture = atlas;
-			if (SDL_GPUTexture *const shaped = Kit->ShapedPage(batch.ShapedPage); shaped != nullptr) {
-				texture = shaped;
-			}
-			if (particles != nullptr && particles->Texture != nullptr) {
-				texture = static_cast<SDL_GPUTexture *>(particles->Texture);
-			}
-			if (batch.Image.IsValid() || batch.Viewport != ecs::NULL_ENTITY) {
-				const auto found = std::find_if(
-					ResolvedImages.begin(), ResolvedImages.end(), [&](const ResolvedImage &entry) {
-						return batch.Viewport != ecs::NULL_ENTITY
-								   ? entry.Viewport == batch.Viewport
-								   : entry.Viewport == ecs::NULL_ENTITY && entry.Name == batch.Image;
-					}
-				);
-				if (found != ResolvedImages.end() && found->Value.Texture != nullptr) {
-					texture = static_cast<SDL_GPUTexture *>(found->Value.Texture);
-				} else {
+			const size_t last = std::min<size_t>(run.End, endBatch);
+			for (size_t batchIndex = std::max<size_t>(run.First, firstBatch); batchIndex < last;
+				 ++batchIndex) {
+				const InterfaceBatch &batch = batches[batchIndex];
+				const ParticleDraw *particles = nullptr;
+				if (batch.Particles != ecs::NULL_ENTITY) {
+					particles = ParticlesOf(batchIndex);
+					if (particles == nullptr) continue;
+				}
+				if (!shows(batch.Clip)) continue;
+
+				const InterfacePipelines *set = particles != nullptr ? &Pipelines(particles->Blend) : &plain;
+				if (batch.Shader.IsValid()) {
+					const auto shader = ShaderVariants.find(ShaderKey(batch.Shader, ContentOwner));
+					if (shader != ShaderVariants.end()) set = shader->second.Pipelines.get();
+				}
+				SDL_GPUGraphicsPipeline *const wantedPipeline =
+					set == nullptr ? nullptr
+					: captureDepth ? set->HdrCapture
+					: target == WorldColourTarget::Hdr
+						? (spatial.AlwaysOnTop ? set->HdrSpatialTop : set->HdrSpatial)
+						: (spatial.AlwaysOnTop ? set->SpatialTop : set->Spatial);
+				if (wantedPipeline == nullptr) {
+					if (complete) *complete = false;
 					continue;
 				}
-			}
+				if (boundPipeline != wantedPipeline) {
+					Kit->Graphics.Bind(pass, {wantedPipeline, builtFormats}, formats);
+					boundPipeline = wantedPipeline;
+				}
 
-			if (texture == nullptr) {
-				if (complete) *complete = false;
-				continue;
-			}
-			SDL_GPUSampler *const sampler =
-				batch.Resample == gui::ResampleMode::Pixelated ? Kit->PixelSampler : Kit->Sampler;
-			if (texture != bound || sampler != boundSampler) {
-				const SDL_GPUTextureSamplerBinding binding{texture, sampler};
-				SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
-				bound = texture;
-				boundSampler = sampler;
-			}
+				// Multiply is a filter over a picture that is lit already, and lighting the
+				// filter too would make white darken.
+				const bool filter =
+					particles != nullptr && particles->Blend == effects::ParticleBlend::Multiply;
+				if (const Pushed wanted = filter ? Pushed::Filter : Pushed::Lit; pushed != wanted) {
+					uniforms.Tint = filter ? glm::vec4{1.0f} : lit;
+					SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
+					pushed = wanted;
+				}
 
-			FragmentUniforms fragmentUniforms = FragmentUniformsFor(batch);
-			if (particles != nullptr) particles->Mark(fragmentUniforms.MaskData[0]);
-			SDL_PushGPUFragmentUniformData(command, 0, &fragmentUniforms, sizeof(fragmentUniforms));
-			void *vertices = particles != nullptr ? ParticleVertexBuffer : VertexBuffer;
-			if (boundVertices != vertices) {
-				BindGeometry(pass, vertices, particles != nullptr ? ParticleIndexBuffer : IndexBuffer);
-				boundVertices = vertices;
+				SDL_GPUTexture *texture = atlas;
+				if (SDL_GPUTexture *const shaped = Kit->ShapedPage(batch.ShapedPage); shaped != nullptr) {
+					texture = shaped;
+				}
+				if (particles != nullptr && particles->Texture != nullptr) {
+					texture = static_cast<SDL_GPUTexture *>(particles->Texture);
+				}
+				if (batch.Image.IsValid() || batch.Viewport != ecs::NULL_ENTITY) {
+					const auto found = std::find_if(
+						ResolvedImages.begin(), ResolvedImages.end(), [&](const ResolvedImage &entry) {
+							return batch.Viewport != ecs::NULL_ENTITY
+									   ? entry.Viewport == batch.Viewport
+									   : entry.Viewport == ecs::NULL_ENTITY && entry.Name == batch.Image;
+						}
+					);
+					if (found != ResolvedImages.end() && found->Value.Texture != nullptr) {
+						texture = static_cast<SDL_GPUTexture *>(found->Value.Texture);
+					} else {
+						continue;
+					}
+				}
+
+				if (texture == nullptr) {
+					if (complete) *complete = false;
+					continue;
+				}
+				SDL_GPUSampler *const sampler =
+					batch.Resample == gui::ResampleMode::Pixelated ? Kit->PixelSampler : Kit->Sampler;
+				if (texture != bound || sampler != boundSampler) {
+					const SDL_GPUTextureSamplerBinding binding{texture, sampler};
+					SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+					bound = texture;
+					boundSampler = sampler;
+				}
+
+				FragmentUniforms fragmentUniforms = FragmentUniformsFor(batch);
+				if (particles != nullptr) particles->Mark(fragmentUniforms.MaskData[0]);
+				SDL_PushGPUFragmentUniformData(command, 0, &fragmentUniforms, sizeof(fragmentUniforms));
+				void *vertices = particles != nullptr ? ParticleVertexBuffer : VertexBuffer;
+				if (boundVertices != vertices) {
+					BindGeometry(pass, vertices, particles != nullptr ? ParticleIndexBuffer : IndexBuffer);
+					boundVertices = vertices;
+				}
+				SDL_DrawGPUIndexedPrimitives(
+					pass,
+					particles != nullptr ? particles->IndexCount : batch.IndexCount,
+					1,
+					particles != nullptr ? particles->FirstIndex : batch.FirstIndex,
+					0,
+					0
+				);
+				drawn++;
 			}
-			SDL_DrawGPUIndexedPrimitives(
-				pass,
-				particles != nullptr ? particles->IndexCount : batch.IndexCount,
-				1,
-				particles != nullptr ? particles->FirstIndex : batch.FirstIndex,
-				0,
-				0
-			);
-			drawn++;
 		}
 
 		return drawn;

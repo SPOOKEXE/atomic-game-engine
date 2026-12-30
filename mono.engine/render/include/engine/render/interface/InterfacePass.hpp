@@ -552,15 +552,28 @@ namespace engine::render {
 		// The attachment's real size in device pixels. See `Submit`.
 		core::Vector2 TargetPixels;
 		std::vector<SpatialCollector> SpatialCollectors;
-		// Where the canvas and the transform of a batch's collector were in `SpatialCollectors`
-		// and `Pending.Transforms`, one for each batch. Emptied when `Pending` is another list.
-		// A place in the first may be out of date, and is true when it holds that collector.
-		struct BatchSign {
+		// Batches next to each other in the mesh that one collector owns. A town has thousands of
+		// signs, each of a few batches, and what places or hides a sign is the same for all of them.
+		struct BatchRun {
 			static constexpr uint32_t NONE = UINT32_MAX;
-			uint32_t Canvas = NONE;
-			uint32_t Transform = NONE;
+			uint32_t First = 0;
+			uint32_t End = 0;
+			uint32_t Canvas = NONE;	   // In `SpatialCollectors`. None for a collector on the screen.
+			uint32_t Transform = NONE; // In `Pending.Transforms`.
+			core::Rect Clip;		   // Holds the clip of every batch.
 		};
-		std::vector<BatchSign> BatchSigns;
+		// The runs of the mesh in paint order, looked up again after the mesh, the transforms or
+		// which collectors have a canvas changed.
+		std::span<const BatchRun> Runs();
+		// The run a batch is in.
+		static size_t RunOf(std::span<const BatchRun> runs, size_t batch);
+		std::vector<BatchRun> BatchRuns;
+		bool RunsKnown = false;
+		// Takes the canvases of a store over.
+		void TakeCanvases(ecs::Store &store);
+		// Where each collector is in `SpatialCollectors`.
+		std::unordered_map<ecs::Entity, uint32_t> CanvasPlaces;
+		bool PlacesKnown = false;
 		InterfaceTargetCache Targets;
 		std::vector<InterfaceTargetKey> PendingTargetWrites;
 		std::vector<InterfaceTargetKey> DirectTargetRanges;
@@ -597,7 +610,9 @@ namespace engine::render {
 
 		std::function<InterfaceImage(const core::Name &)> Images;
 		std::function<InterfaceImage(ecs::Entity)> Viewports;
+		// Every picture and viewport of `Pending` once, in paint order, and what each is now.
 		std::vector<ResolvedImage> ResolvedImages;
+		bool ImagesListed = false;
 
 		size_t Recorded = 0;
 		uint64_t LastUploadBytes = 0;
