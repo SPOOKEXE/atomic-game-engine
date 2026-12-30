@@ -173,8 +173,7 @@ TEST_CASE("the sun's near map holds what is round an eye that flies on", "[rende
 			const auto &box = state->SlotBox[slot];
 			const bool picked = std::ranges::binary_search(picks.Slots, slot);
 			const bool casts = test.Casts(box.Frame, box.HalfExtent, box.Radius);
-			const bool reaches =
-				test.Reaches(graph::BoundsOf(state->SceneInstances[state->SceneOrder[slot]]));
+			const bool reaches = test.Reaches(graph::BoundsOf(stage.Rows[state->SceneOrder[slot]]));
 			missing += casts && reaches && !picked;
 			strangers += picked && !casts;
 		}
