@@ -477,6 +477,15 @@ function FireworkDesk.Start(options: Options)
 		RunService.RenderStepped:Connect(Desk.Step)
 		return
 	end
+	Theme.Grip = function()
+		local selected, rack = Desk.Selected, Desk.Rack
+		return function(run: () -> ())
+			local nowSelected, nowRack = Desk.Selected, Desk.Rack
+			Desk.Selected, Desk.Rack = selected, rack
+			run()
+			Desk.Selected, Desk.Rack = nowSelected, nowRack
+		end
+	end
 	main = Theme.Screen("FireworkEditor", 10)
 	BuildHelp()
 	BuildTop()

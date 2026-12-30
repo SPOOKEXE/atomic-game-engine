@@ -14,10 +14,10 @@ local Stage = {}
 
 -- Where to watch from, and what is in the middle of what no panel covers.
 local VIEWS = {
-	CFrame.lookAt(Vector3.new(0, 4, 122), Vector3.new(0, 40, 0)),
+	CFrame.lookAt(Vector3.new(0, 4, 150), Vector3.new(0, 48, 0)),
 	CFrame.lookAt(Vector3.new(0, 9, 30), Vector3.new(0, 2, 0)),
-	CFrame.lookAt(Vector3.new(-74, 44, 62), Vector3.new(0, 38, 0)),
-	CFrame.lookAt(Vector3.new(72, 6, 170), Vector3.new(0, 52, 0)),
+	CFrame.lookAt(Vector3.new(-92, 52, 78), Vector3.new(0, 50, 0)),
+	CFrame.lookAt(Vector3.new(80, 6, 200), Vector3.new(0, 64, 0)),
 }
 
 local camera: Camera
@@ -153,9 +153,10 @@ function Stage.Drop(at: Vector2, work: string)
 	end
 	local ground = Ground(at)
 	if ground ~= nil then
+		local group = `Drop {os.clock()}`
 		Desk.AddRack("SingleTube", ground, 0, function(id)
-			Desk.Add(id, Desk.Time(), work)
-		end)
+			Desk.Add(id, Desk.Time(), work, nil, group)
+		end, group)
 	else
 		Desk.Say("drop it on a rack or on the grass", false)
 	end

@@ -101,19 +101,18 @@ function Inspector.Build(parent: Frame)
 	local first = Theme.Make("Frame", body, { BackgroundTransparency = 1, Position = UDim2.fromOffset(EDGE, PICTURE + 47), Size = UDim2.fromOffset(INNER, 24) })
 	Theme.Button(first, "Add at playhead", { Size = UDim2.fromOffset(INNER / 2 - 2, 22) }, Library.AddHere)
 	Theme.Button(first, "Fire now", { Position = UDim2.fromOffset(INNER / 2 + 2, 0), Size = UDim2.fromOffset(INNER / 2 - 2, 22) }, function()
-		local cues, places = Desk.Cues(), Desk.Show.Places
+		local cues, place = Desk.Cues(), Desk.Target()
 		if #cues > 0 then
 			for _, cue in cues do
 				Desk.Fire(cue.Place, cue.Work, cue.Lean, cue.Near)
 			end
-		elseif #places > 0 then
-			Desk.Fire(Desk.Rack or places[(#places + 1) // 2].Id, Desk.Work, Desk.Lean, Desk.Near)
+		elseif place ~= nil then
+			Desk.Fire(place, Desk.Work, Desk.Lean, Desk.Near)
 		end
 	end)
 	local shown = ""
 	local function Picture()
-		local cues = Desk.Cues()
-		local work = Desk.Pointed or (if #cues > 0 then cues[1].Work else Desk.Work)
+		local work = Desk.Pointed or Desk.Current()
 		local entry = Desk.Catalogue.Get(work) :: Desk.Entry
 		if work ~= shown then
 			shown = work
@@ -240,7 +239,7 @@ function Inspector.Build(parent: Frame)
 	table.insert(nextRows, Of(nextNear))
 
 	-- --- a sequence --------------------------------------------------------------------
-	Head("Sequence of the picked firework")
+	Head("Sequence of this firework")
 	local count, every, from, to, way = 9, 0.5, -30, 30, 2
 	local countField = Theme.Number(body, "Shots", 0, 0.1, 1, 60, function(value)
 		count = math.round(value)
@@ -279,8 +278,7 @@ function Inspector.Build(parent: Frame)
 			Desk.Say("there is no rack to put it in", false)
 			return
 		end
-		local cues = Desk.Cues()
-		local mine = Desk.Rack or (if #cues > 0 then cues[1].Place else places[(#places + 1) // 2].Id)
+		local fired, mine = Desk.Current(), Desk.Target()
 		-- Left and right are as they stand in the world, not as they are listed.
 		local line = table.clone(places)
 		table.sort(line, function(a: Desk.Place, b: Desk.Place): boolean
@@ -293,13 +291,13 @@ function Inspector.Build(parent: Frame)
 			end
 		end
 		local order = WAYS[way].Order(#line, at)
-		local start = Desk.Light(Desk.Work, Desk.Time())
+		local start = Desk.Light(fired, Desk.Time())
 		local shots: { any } = {}
 		for index = 0, count - 1 do
 			local time = start + index * every * Desk.Beat()
 			if time <= Desk.Show.Seconds then
 				local share = if count > 1 then index / (count - 1) else 0.5
-				table.insert(shots, { Time = time, Work = Desk.Work, Place = line[order[index % #order + 1]].Id, Lean = from + (to - from) * share, Near = Desk.Near })
+				table.insert(shots, { Time = time, Work = fired, Place = line[order[index % #order + 1]].Id, Lean = from + (to - from) * share, Near = Desk.Near })
 			end
 		end
 		Desk.AddAll(shots)

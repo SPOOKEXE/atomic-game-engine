@@ -196,7 +196,7 @@ Assortment.Salute = Sized({
 				Blink = 17,
 				Stars = { Peony(70, { 30, 62 }, { 0.25, 0.6 }, SNOW, { Drag = 3.4, Size = 0.3, Light = 9, Jitter = 40, FadeFrom = 0.4, Glow = 0.5, GlowSize = 5 }) },
 				Noises = Boom(3, 60),
-				Lamp = Flare(SNOW, 15000),
+				Lamp = With(Flare(SNOW, 3500), { Fade = 0.3 }),
 			},
 		},
 	},
@@ -239,7 +239,7 @@ Assortment.Kamuro = Sized(
 			Lamps = Riding(14, AMBER, 320, 2.8, 1.8),
 			Pops = { { Burst = Presets.Glitter, Every = 3, At = { 0.8, 0.98 } } },
 		}),
-	}, Flare(AMBER, 8000), 0, 48),
+	}, Flare(AMBER, 4600), 0, 48),
 	1.45,
 	1.4
 )

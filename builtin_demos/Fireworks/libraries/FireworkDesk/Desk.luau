@@ -193,7 +193,8 @@ function Desk.Let()
 	local at = scrubbed
 	if at ~= nil then
 		since = 0
-		if resumes then
+		-- Played on from its end a show would begin again.
+		if resumes and at < Desk.Show.Seconds - 0.05 then
 			Desk.Play(at)
 		else
 			Desk.Pause(at)
@@ -252,6 +253,26 @@ function Desk.Change(op: Document.Op)
 	end
 end
 
+-- The rack that was worked on last, which new cues go into when none is selected.
+local last: number? = nil
+function Desk.Target(): number?
+	local cues, places = Desk.Cues(), Desk.Show.Places
+	if Desk.Rack ~= nil then
+		return Desk.Rack
+	elseif #cues > 0 then
+		return cues[1].Place
+	elseif last ~= nil and Document.Place(Desk.Show, last) ~= nil then
+		return last
+	end
+	return if #places > 0 then places[(#places + 1) // 2].Id else nil
+end
+-- What the panel on the right shows and its buttons use: the firework of what is selected, or the
+-- picked one.
+function Desk.Current(): string
+	local cues = Desk.Cues()
+	return if #cues > 0 then cues[1].Work else Desk.Work
+end
+
 -- Selects these cues and nothing else, or on top of what is.
 function Desk.Select(ids: { number }, more: boolean?)
 	local selected = if more then table.clone(Desk.Selected) else {}
@@ -259,6 +280,8 @@ function Desk.Select(ids: { number }, more: boolean?)
 		selected[id] = true
 	end
 	Desk.Selected, Desk.Rack = selected, nil
+	local cue = if ids[1] ~= nil then Desk.Show.Cues[ids[1]] else nil
+	last = if cue ~= nil then cue.Place else last
 	Desk.Tell("Select")
 end
 function Desk.Unselect(id: number)
@@ -268,7 +291,7 @@ function Desk.Unselect(id: number)
 end
 function Desk.SelectRack(place: number?)
 	if Desk.Rack ~= place or next(Desk.Selected) ~= nil then
-		Desk.Rack, Desk.Selected = place, {}
+		Desk.Rack, Desk.Selected, last = place, {}, place or last
 		Desk.Tell("Select")
 	end
 end
@@ -297,9 +320,10 @@ end
 -- --- edits that several parts make -------------------------------------------------
 
 -- Puts the picked firework, or `work`, into a rack so that it bursts at `burst`.
-function Desk.Add(place: number, burst: number, work: string?, loose: boolean?)
+-- An edit of the same `group` before it is one step of undo with it.
+function Desk.Add(place: number, burst: number, work: string?, loose: boolean?, group: string?)
 	local which = work or Desk.Work
-	Desk.Ask({ Op = "Add", Cues = { { Time = Desk.Light(which, burst, loose), Work = which, Place = place, Lean = Desk.Lean, Near = Desk.Near } } }, function(answer)
+	Desk.Ask({ Op = "Add", Group = group, Cues = { { Time = Desk.Light(which, burst, loose), Work = which, Place = place, Lean = Desk.Lean, Near = Desk.Near } } }, function(answer)
 		if answer.Ok and answer.Made ~= nil then
 			Desk.Select(answer.Made)
 		end
@@ -313,6 +337,7 @@ function Desk.Remove()
 	end
 end
 
+-- `Time` is when it bursts after the first of them did.
 type Copied = { Time: number, Work: string, Up: number, Lean: number, Near: number }
 local copied: { Copied } = {}
 local function Order(place: number): number
@@ -329,27 +354,42 @@ function Desk.Copy()
 		return
 	end
 	copied = {}
+	local first = math.huge
 	for _, cue in cues do
-		table.insert(copied, { Time = cue.Time - cues[1].Time, Work = cue.Work, Up = Order(cue.Place), Lean = cue.Lean, Near = cue.Near })
+		first = math.min(first, cue.Time + (Catalogue.Get(cue.Work) :: Entry).Lift)
+	end
+	for _, cue in cues do
+		table.insert(copied, { Time = cue.Time + (Catalogue.Get(cue.Work) :: Entry).Lift - first, Work = cue.Work, Up = Order(cue.Place), Lean = cue.Lean, Near = cue.Near })
 	end
 	Desk.Say(`{#cues} copied`)
 end
 function Desk.HasCopy(): boolean
 	return #copied > 0
 end
--- Puts what was copied down with its first cue at a second.
+-- Puts what was copied down so that the first burst of it is at a second, on a beat if it snaps.
 function Desk.Paste(at: number)
 	local places = Desk.Show.Places
 	if #copied == 0 or #places == 0 then
 		return
 	end
 	local rows: { any } = {}
+	local from = if Desk.Snap then Desk.Nearest(at) else at
 	for _, cue in copied do
-		if at + cue.Time <= Desk.Show.Seconds then
-			table.insert(rows, { Time = at + cue.Time, Work = cue.Work, Place = places[math.min(cue.Up, #places)].Id, Lean = cue.Lean, Near = cue.Near })
+		-- Nothing is lit before the show begins.
+		from = math.max(from, (Catalogue.Get(cue.Work) :: Entry).Lift - cue.Time)
+	end
+	for _, cue in copied do
+		local time = from + cue.Time - (Catalogue.Get(cue.Work) :: Entry).Lift
+		if time <= Desk.Show.Seconds then
+			table.insert(rows, { Time = time, Work = cue.Work, Place = places[math.min(cue.Up, #places)].Id, Lean = cue.Lean, Near = cue.Near })
 		end
 	end
-	Desk.AddAll(rows)
+	if #rows < #copied then
+		Desk.Say(`{#copied - #rows} would be after the end and were left out`, false)
+	end
+	if #rows > 0 then
+		Desk.AddAll(rows)
+	end
 end
 -- As many cues as one likes, in pieces that fit into a message.
 function Desk.AddAll(rows: { any })
@@ -379,13 +419,23 @@ function Desk.Duplicate()
 	end
 	Desk.AddAll(rows)
 end
+-- How far the selection can go up or down the list of racks, of `up`, with none of it left behind.
+function Desk.Reach(up: number): number
+	local least, most = #Desk.Show.Places, 1
+	for _, cue in Desk.Cues() do
+		local at = Order(cue.Place)
+		least = math.min(least, at)
+		most = math.max(most, at)
+	end
+	return math.clamp(up, 1 - least, math.max(#Desk.Show.Places - most, 1 - least))
+end
 -- Moves the selection in time and to racks further down the list. All of it stops where the
 -- first of it has to.
 function Desk.Nudge(by: number, up: number)
 	local cues = Desk.Cues()
 	if #cues > 0 then
 		local held = math.clamp(by, -cues[1].Time, math.max(Desk.Show.Seconds - cues[#cues].Time, 0))
-		Desk.Change({ Op = "Move", By = held, Up = up })
+		Desk.Change({ Op = "Move", By = held, Up = Desk.Reach(up) })
 	end
 end
 function Desk.Fire(place: number, work: string, lean: number, near: number)
@@ -402,7 +452,7 @@ function Desk.Clear()
 	remote:FireServer({ Op = "Clear" })
 end
 -- A rack of a kind at a place on the ground, named after how many there are.
-function Desk.AddRack(kind: string, at: Vector3, turn: number, done: ((id: number) -> ())?)
+function Desk.AddRack(kind: string, at: Vector3, turn: number, done: ((id: number) -> ())?, group: string?)
 	local taken: { [string]: boolean } = {}
 	for _, place in Desk.Show.Places do
 		taken[place.Name] = true
@@ -411,7 +461,7 @@ function Desk.AddRack(kind: string, at: Vector3, turn: number, done: ((id: numbe
 	while taken[`P{count}`] do
 		count += 1
 	end
-	Desk.Ask({ Op = "AddPlace", Name = `P{count}`, X = at.X, Z = at.Z, Turn = turn, Rack = kind }, function(answer)
+	Desk.Ask({ Op = "AddPlace", Group = group, Name = `P{count}`, X = at.X, Z = at.Z, Turn = turn, Rack = kind }, function(answer)
 		local made = answer.Made
 		if answer.Ok and made ~= nil then
 			Desk.SelectRack(made[1])

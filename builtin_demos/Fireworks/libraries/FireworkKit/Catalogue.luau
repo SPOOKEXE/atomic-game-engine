@@ -32,7 +32,21 @@ local entries: { Entry } = {}
 local byId: { [string]: Entry } = {}
 Catalogue.Entries = entries
 
-local function Add(id: number, kind: string, inches: number, cost: number, tint: { number }, preset: Presets.Preset)
+-- How high a shell of so many inches climbs, in metres. Large ones open over small ones, and the
+-- sky is filled in storeys.
+local CLIMBS: { [number]: number } = { [3] = 42, [4] = 54, [5] = 66, [6] = 76, [8] = 84 }
+local function Lifted(preset: Presets.Preset, inches: number): Presets.Preset
+	local high = CLIMBS[inches]
+	local launch = preset.Launch
+	local now = Shell.Size(preset)
+	-- It takes longer too, as the square root of how high it goes.
+	local more = math.sqrt(high / now)
+	return Presets.With(preset, { Launch = Presets.With(launch, { Speed = launch.Speed * more, Time = launch.Time * more }) })
+end
+
+local function Add(id: number, kind: string, inches: number, cost: number, tint: { number }, plain: Presets.Preset)
+	local shell = plain.Mine == nil and #plain.Pops > 0 and CLIMBS[inches] ~= nil
+	local preset = if shell then Lifted(plain, inches) else plain
 	local high, wide = Shell.Size(preset)
 	local lift, burn = Shell.Times(preset)
 	local entry: Entry = {

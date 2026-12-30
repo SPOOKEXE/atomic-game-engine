@@ -188,7 +188,7 @@ local LAUNCH: Launch = {
 
 -- A lamp of this colour as bright as the flash of a shell, and what is heard of one.
 local function Flare(tint: { number }, light: number?): Lamp
-	return { Tint = tint, Light = light or 5200, Reach = 170, Hold = 0.05, Fade = 1.5 }
+	return { Tint = tint, Light = light or 3200, Reach = 170, Hold = 0.05, Fade = 1.2 }
 end
 local function Boom(db: number, range: number): { Noise }
 	return { { Id = "burst", Db = db, Range = range }, { Id = "tail", Db = -12, Range = range, After = 0.45 } }
@@ -327,7 +327,7 @@ local CROSSETTE = Shot("Crossette", {
 		}),
 		Smoke = With(SMOKE, { Rate = 45.6, Life = { 6.6, 9.15 }, Size = 0.98, Growth = 1.98, FadeIn = 0.29, FadePower = 2, Wander = 0.41 }),
 	}),
-}, Flare(PEARL, 7000), 4, 64)
+}, Flare(PEARL, 4000), 4, 64)
 
 local COLOURS: Tints = { { 0, 0.08, 0.84, 1 }, { 0.3, 1, 0.65, 0.18 }, { 0.62, 1, 0.18, 0.57 }, { 1, 0.66, 0.14, 1 } }
 local BRIGHT: Stops = { { 0, 0.4 }, { 0.27, 1.75 }, { 0.55, 1.05 }, { 0.84, 0.62 }, { 1, 0.18 } }
@@ -542,7 +542,7 @@ local WILLOW = Shot("Brocade Willow", {
 		Lamps = Riding(13, AMBER, 300, 2.4, 1.6),
 		Pops = { { Burst = GLITTER, Every = 4, At = { 0.72, 0.95 } }, { Burst = GLITTER, Every = 4, Skip = 2 } },
 	}),
-}, Flare(AMBER, 6500), -2, 40)
+}, Flare(AMBER, 4000), -2, 40)
 
 -- A blue ball in a leaning ring of gold.
 local SATURN = Shot("Saturn", {

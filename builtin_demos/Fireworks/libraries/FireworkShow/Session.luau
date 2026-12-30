@@ -54,8 +54,17 @@ function Session.New(stock: Document.Stock, look: (id: string) -> any, first: Sh
 		Become(show)
 	end
 
+	-- Under which name the show was saved or opened last. Another one of that name is not written over.
+	local kept: string? = nil
 	local function Save(): (boolean, string?)
 		local show = self.Show
+		if show.Name ~= kept and table.find(names, show.Name) ~= nil then
+			local count = 2
+			while table.find(names, `{string.sub(show.Name, 1, 36)} {count}`) ~= nil do
+				count += 1
+			end
+			show = Document.Apply(show, stock, { Op = "Head", Name = `{string.sub(show.Name, 1, 36)} {count}` }) :: Show
+		end
 		local text = Document.ToText(show)
 		if #text > LARGEST then
 			return false, "the show is too large for the store: copy its text"
@@ -68,6 +77,11 @@ function Session.New(stock: Document.Stock, look: (id: string) -> any, first: Sh
 			table.insert(names, show.Name)
 			table.sort(names)
 			DataStoreService:SetAsync(LISTED, table.concat(names, "\n"))
+		end
+		kept = show.Name
+		if show ~= self.Show then
+			Step(show, nil)
+			return true, `that name was taken: saved as {show.Name}`
 		end
 		return true, `saved {show.Name}`
 	end
@@ -85,6 +99,7 @@ function Session.New(stock: Document.Stock, look: (id: string) -> any, first: Sh
 			Become(show)
 			return true, nil, {}
 		elseif kind == "New" then
+			kept = nil
 			Step(Starter.Empty(stock), nil)
 			return true, "a new show", {}
 		elseif kind == "Demo" then
@@ -92,6 +107,7 @@ function Session.New(stock: Document.Stock, look: (id: string) -> any, first: Sh
 			if entry == nil then
 				return false, `there is no show {op.Name}`, {}
 			end
+			kept = nil
 			Step(entry.Make(stock, look), nil)
 			return true, `opened {entry.Name}`, {}
 		elseif kind == "Save" then
@@ -106,6 +122,7 @@ function Session.New(stock: Document.Stock, look: (id: string) -> any, first: Sh
 			if show == nil then
 				return false, why, {}
 			end
+			kept = show.Name
 			Step(show, nil)
 			return true, `opened {show.Name}`, {}
 		elseif kind == "Text" then
@@ -129,6 +146,7 @@ function Session.New(stock: Document.Stock, look: (id: string) -> any, first: Sh
 			if show == nil then
 				return false, why, {}
 			end
+			kept = nil
 			Step(show, nil)
 			return true, `read {show.Name}`, {}
 		end

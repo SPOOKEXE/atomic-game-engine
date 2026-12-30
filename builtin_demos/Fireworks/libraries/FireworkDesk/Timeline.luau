@@ -15,10 +15,12 @@ local Desk = require(script.Parent.Desk)
 local Theme = require(script.Parent.Theme)
 type Cue = Desk.Cue
 
-local HEAD, RULER, WAVE, ROW, FOOT = 116, 20, 34, 16, 10
+local HEAD, RULER, WAVE, ROW, FOOT, SIDE = 116, 20, 34, 16, 10, 8
 -- More rows than this in a lane lie over each other.
 local DEEPEST = 6
-local MOST_BARS = 700
+local MOST_BARS = Desk.Document.MOST_CUES
+-- How near to an edge a drag scrolls, in pixels, and how fast at most, in pixels a second.
+local BRINK, FASTEST = 14, 900
 
 local Timeline = {}
 
@@ -37,6 +39,12 @@ local laneOf: { [number]: number } = {}
 local bars: { Bar } = {}
 -- Of a drag that is not let go yet.
 local shift, lift, ghosted = 0, 0, false
+-- Whether a drag is on that goes on past the edges.
+local reaching = false
+-- Whether what was just selected is to be brought into view.
+local seek = false
+-- What a marquee selects is where the pointer is, so nothing moves for it.
+local mine = false
 local drawn = false
 
 local function X(time: number): number
@@ -126,6 +134,7 @@ local wave: EditableImage
 local waveGui: ImageLabel
 local bar: Frame
 local thumb: Frame
+local thumbDown: Frame
 local ruler: Frame
 
 local function Bar(): Bar
@@ -314,7 +323,72 @@ local function DrawWave()
 	wave:FromBuffer(pixels)
 end
 
+-- Goes to what was selected, if none of it is in view, or to a rack.
+local function Reveal(place: number?)
+	local wide, high = Wide(), area.AbsoluteSize.Y
+	local top, tallness: number, number = 0, 0
+	if place ~= nil then
+		for _, lane in lanes do
+			if lane.Place.Id == place then
+				top, tallness = lane.Top, lane.High
+			end
+		end
+	else
+		local cues = Desk.Cues()
+		for _, cue in cues do
+			local x, y = X(cue.Time + Length(cue)), lanes[laneOf[cue.Id]].Top + (rowOf[cue.Id] - 1) * ROW - down
+			if x >= 0 and x < wide and y >= 0 and y + ROW <= high then
+				return
+			end
+		end
+		local cue = cues[1]
+		if cue == nil then
+			return
+		end
+		top, tallness = lanes[laneOf[cue.Id]].Top + (rowOf[cue.Id] - 1) * ROW, ROW + 5
+		local x = X(cue.Time + Length(cue))
+		if x < 0 or x > wide - 20 then
+			left = cue.Time - wide / scale * 0.2
+		end
+	end
+	if top < down or tallness > high then
+		down = top
+	elseif top + tallness > down + high then
+		down = top + tallness - high
+	end
+	Hold()
+	Timeline.Again()
+end
+
+local stepped = os.clock()
+-- Scrolls under a drag that is held at an edge.
+local function Reach(delta: number)
+	local at, from, size = Theme.Pointer(), area.AbsolutePosition, area.AbsoluteSize
+	local function Push(place: number, length: number): number
+		local out = if place < BRINK then place - BRINK elseif place > length - BRINK then place - length + BRINK else 0
+		return math.clamp(out / 40, -1, 1) * FASTEST * delta
+	end
+	local wasLeft, wasDown = left, down
+	left += Push(at.X - from.X, size.X) / scale
+	down += Push(at.Y - from.Y, size.Y)
+	Hold()
+	if left ~= wasLeft or down ~= wasDown then
+		Theme.Again()
+		Timeline.Again()
+	end
+end
+
 function Timeline.Step()
+	local now = os.clock()
+	if root.Visible and Wide() >= 20 then
+		if reaching and Theme.IsDragging() then
+			Reach(math.min(now - stepped, 0.1))
+		elseif seek then
+			seek = false
+			Reveal(Desk.Rack)
+		end
+	end
+	stepped = now
 	if drawn or not root.Visible or Wide() < 20 then
 		return
 	end
@@ -327,6 +401,9 @@ function Timeline.Step()
 	local whole = Desk.Show.Seconds * 1.04
 	thumb.Position = UDim2.new(left / whole, 0, 0, 3)
 	thumb.Size = UDim2.new(math.min(Wide() / scale / whole, 1), 0, 1, -6)
+	local high = area.AbsoluteSize.Y
+	thumbDown.Visible = tall > high
+	thumbDown.Position, thumbDown.Size = UDim2.new(0, 3, down / math.max(tall, 1), 0), UDim2.new(1, -4, math.min(high / math.max(tall, 1), 1), 0)
 end
 
 -- Where the playhead stands on the canvas, and whether it can be seen. It turns the page when the
@@ -363,15 +440,20 @@ local function CueAt(x: number, y: number): Cue?
 		return nil
 	end
 	local row = math.floor((y + down - lane.Top - 3) / ROW) + 1
-	local found: Cue? = nil
+	-- A block lies over the lines of those that go up under it.
+	local block: Cue?, line: Cue? = nil, nil
 	for _, cue in lane.Cues do
-		local up, burn = Length(cue)
-		local from = X(cue.Time)
-		if rowOf[cue.Id] == row and x >= from - 2 and x <= math.max(from + (up + burn) * scale, from + up * scale + 4) then
-			found = cue
+		if rowOf[cue.Id] == row then
+			local up, burn = Length(cue)
+			local from, burst = X(cue.Time), X(cue.Time + up)
+			if x >= burst - 1 and x <= math.max(burst + burn * scale, burst + 4) then
+				block = cue
+			elseif x >= from - 2 and x < burst then
+				line = cue
+			end
 		end
 	end
-	return found
+	return block or line
 end
 
 -- Whether a firework let go here goes into the show, and where. For the library's drags.
@@ -421,12 +503,13 @@ end
 local function DragCue(cue: Cue, start: Vector2)
 	local up = Length(cue)
 	local begun = false
+	local grabbed = At((Point(start))) - cue.Time
 	Theme.Drag(function(at)
 		if not begun and (at - start).Magnitude < 4 then
 			return
 		end
-		begun, ghosted = true, true
-		local time = cue.Time + (at.X - start.X) / scale
+		begun, ghosted, reaching = true, true, true
+		local time = At((Point(at))) - grabbed
 		if Desk.Snap and not Loose() then
 			time = Desk.Nearest(time + up) - up
 		end
@@ -434,11 +517,12 @@ local function DragCue(cue: Cue, start: Vector2)
 		local cues = Desk.Cues()
 		shift = math.clamp(time - cue.Time, -cues[1].Time, math.max(Desk.Show.Seconds - cues[#cues].Time, 0))
 		local _, y = Point(at)
-		lift = (LaneAt(math.clamp(y, 1 - down, tall - down - 1)) or laneOf[cue.Id]) - laneOf[cue.Id]
+		lift = Desk.Reach((LaneAt(math.clamp(y, 1 - down, tall - down - 1)) or laneOf[cue.Id]) - laneOf[cue.Id])
 		local lane = lanes[math.clamp(laneOf[cue.Id] + lift, 1, #lanes)]
 		Tip(at, `{Theme.Clock(cue.Time + shift + up)}  {lane.Place.Name}`)
 		Timeline.Again()
 	end, function(_, kept)
+		reaching = false
 		Tip(nil)
 		if begun and kept and (shift ~= 0 or lift ~= 0) then
 			-- The bars stay where they were let go until the server has moved them.
@@ -459,15 +543,18 @@ end
 local function Marquee(start: Vector2, more: boolean)
 	local before = Desk.Ids()
 	local begun = false
+	-- Where it began in the show and in the list of racks, as both may scroll under it.
+	local time, deep = At((Point(start))), select(2, Point(start)) + down
 	Theme.Drag(function(at)
 		if not begun and (at - start).Magnitude < 4 then
 			return
 		end
-		begun = true
-		local ax, ay = Point(start)
+		begun, reaching = true, true
+		local ax, ay = X(time), deep - down
 		local bx, by = Point(at)
 		local x0, x1 = math.clamp(math.min(ax, bx), 0, Wide()), math.clamp(math.max(ax, bx), 0, Wide())
-		local y0, y1 = math.max(math.min(ay, by), 0), math.clamp(math.max(ay, by), 0, area.AbsoluteSize.Y)
+		local y0, y1 = math.min(ay, by), math.max(ay, by)
+		local from, to = math.min(ax, bx), math.max(ax, bx)
 		bar.Visible = true
 		bar.Position, bar.Size = UDim2.fromOffset(x0, y0), UDim2.fromOffset(x1 - x0, y1 - y0)
 		local inside: { number } = if more then table.clone(before) else {}
@@ -475,13 +562,15 @@ local function Marquee(start: Vector2, more: boolean)
 			for _, cue in lane.Cues do
 				local up, burn = Length(cue)
 				local top = lane.Top - down + 3 + (rowOf[cue.Id] - 1) * ROW
-				if X(cue.Time + up) <= x1 and X(cue.Time + up + burn) >= x0 and top <= y1 and top + ROW >= y0 then
+				if X(cue.Time + up) <= to and X(cue.Time + up + burn) >= from and top <= y1 and top + ROW >= y0 then
 					table.insert(inside, cue.Id)
 				end
 			end
 		end
+		mine = true
 		Desk.Select(inside)
 	end, function(at)
+		reaching = false
 		bar.Visible = false
 		if not begun and not more then
 			Desk.Select({})
@@ -547,17 +636,19 @@ function Timeline.Build(parent: Instance): Frame
 	root = Theme.Make("Frame", parent, { Name = "Timeline", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) })
 	local side = Theme.Make("Frame", root, { Name = "Music", BackgroundTransparency = 1, Size = UDim2.fromOffset(HEAD, RULER + WAVE) })
 	local track = Theme.Label(side, "", { Position = UDim2.fromOffset(8, RULER), Size = UDim2.new(1, -10, 0, WAVE), TextColor3 = Theme.MUTED, TextWrapped = true })
-	ruler = Theme.Make("Frame", root, { Name = "Ruler", Active = true, BackgroundColor3 = Theme.BLACK, Position = UDim2.fromOffset(HEAD, 0), Size = UDim2.new(1, -HEAD, 0, RULER + WAVE), ClipsDescendants = true })
+	ruler = Theme.Make("Frame", root, { Name = "Ruler", Active = true, BackgroundColor3 = Theme.BLACK, Position = UDim2.fromOffset(HEAD, 0), Size = UDim2.new(1, -HEAD - SIDE, 0, RULER + WAVE), ClipsDescendants = true })
 	waveGui = Theme.Make("ImageLabel", ruler, { Name = "Wave", Position = UDim2.fromOffset(0, RULER), Size = UDim2.new(1, 0, 0, WAVE) })
 	wave = Theme.Make("EditableImage", ReplicatedStorage, { Name = "ShowWave" }) :: EditableImage
 	wave:Resize(8, WAVE)
 	waveGui.Image = wave.ContentId
 	heads = Theme.Make("Frame", root, { Name = "Racks", Active = true, BackgroundTransparency = 1, Position = UDim2.fromOffset(0, RULER + WAVE), Size = UDim2.new(0, HEAD, 1, -RULER - WAVE - FOOT), ClipsDescendants = true })
-	area = Theme.Make("Frame", root, { Name = "Lanes", Active = true, BackgroundColor3 = Theme.BLACK, Position = UDim2.fromOffset(HEAD, RULER + WAVE), Size = UDim2.new(1, -HEAD, 1, -RULER - WAVE - FOOT), ClipsDescendants = true })
+	area = Theme.Make("Frame", root, { Name = "Lanes", Active = true, BackgroundColor3 = Theme.BLACK, Position = UDim2.fromOffset(HEAD, RULER + WAVE), Size = UDim2.new(1, -HEAD - SIDE, 1, -RULER - WAVE - FOOT), ClipsDescendants = true })
 	Theme.Rule(root, true, UDim.new(0, RULER + WAVE - 1))
 	Theme.Rule(root, false, UDim.new(0, HEAD - 1))
 	bar = Theme.Make("Frame", area, { Name = "Marquee", BackgroundColor3 = Theme.ACCENT, BackgroundTransparency = 0.8, BorderSizePixel = 1, BorderColor3 = Theme.ACCENT, Visible = false, ZIndex = 6 })
-	local scroll = Theme.Make("Frame", root, { Name = "Scroll", Active = true, Position = UDim2.new(0, HEAD, 1, -FOOT), Size = UDim2.new(1, -HEAD, 0, FOOT) })
+	local scroll = Theme.Make("Frame", root, { Name = "Scroll", Active = true, Position = UDim2.new(0, HEAD, 1, -FOOT), Size = UDim2.new(1, -HEAD - SIDE, 0, FOOT) })
+	local scrollDown = Theme.Make("Frame", root, { Name = "ScrollDown", Active = true, Position = UDim2.new(1, -SIDE, 0, RULER + WAVE), Size = UDim2.new(0, SIDE, 1, -RULER - WAVE - FOOT) })
+	thumbDown = Theme.Make("Frame", scrollDown, { Name = "Thumb", BackgroundColor3 = Theme.EDGE, CornerSize = UDim.new(0, 2) })
 	thumb = Theme.Make("Frame", scroll, { Name = "Thumb", BackgroundColor3 = Theme.EDGE, CornerSize = UDim.new(0, 2) })
 	tip = Theme.Make("TextLabel", Theme.Over(), { Name = "Tip", BackgroundTransparency = 0, BackgroundColor3 = Theme.RAISED, Font = Theme.MONO, Size = UDim2.fromOffset(128, 18), PaddingLeft = UDim.new(0, 6), Visible = false })
 
@@ -621,6 +712,17 @@ function Timeline.Build(parent: Instance): Frame
 			Timeline.Again()
 		end, function() end)
 	end)
+	scrollDown.InputBegan:Connect(function(input: InputObject)
+		if input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+			return
+		end
+		local start, from = Theme.Pointer(input).Y, down
+		Theme.Drag(function(at)
+			down = from + (at.Y - start) / math.max(area.AbsoluteSize.Y, 1) * tall
+			Hold()
+			Timeline.Again()
+		end, function() end)
+	end)
 	local function Wheel(input: InputObject)
 		if input.UserInputType ~= Enum.UserInputType.MouseWheel then
 			return
@@ -654,7 +756,20 @@ function Timeline.Build(parent: Instance): Frame
 		track.Text = if music ~= nil then music.Name else "No music"
 		Timeline.Again()
 	end)
-	Desk.On({ "Select", "Point" }, Timeline.Again)
+	Desk.On({ "Select" }, function()
+		seek = seek or not mine
+		mine = false
+		Timeline.Again()
+	end)
+	local aimed: number? = nil
+	Desk.On({ "Point" }, function()
+		-- On foot the timeline shows the rack one stands before.
+		if Desk.Mode == "Walk" and Desk.Aimed ~= nil and Desk.Aimed ~= aimed then
+			Reveal(Desk.Aimed)
+		end
+		aimed = Desk.Aimed
+		Timeline.Again()
+	end)
 	Pack()
 	return root
 end

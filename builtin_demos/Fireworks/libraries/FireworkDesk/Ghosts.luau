@@ -16,7 +16,7 @@ local GRAND = 1.35
 local MOST = 7000
 
 -- The stars are far brighter than white and glow, and what they leave is not, or it had no colour.
-local stars, fire, plan = Pen.New("ShowStars", 12), Pen.New("ShowTrails", 1.5), Pen.New("ShowPlan", 1.1)
+local stars, fire, plan = Pen.New("ShowStars", 7), Pen.New("ShowTrails", 1.5), Pen.New("ShowPlan", 1.1)
 
 local function Hash(seed: number): number
 	local value = math.sin(seed * 12.9898 + 4.1414) * 43758.5453
@@ -220,8 +220,10 @@ local WHITE = Color3.new(0.5, 0.5, 0.52)
 export type Planned = { Mouth: CFrame, Work: string, Tint: Color3? }
 -- Draws the way of each of these, the ring it opens to, and a square round each of `feet`.
 function Ghosts.Plan(eye: Vector3, pixel: number, shots: { Planned }, feet: { { At: CFrame, Size: Vector3, Tint: Color3 } })
+	-- Where many go one sees their ways, and rings only of the first of them.
+	local RINGS = 6
 	plan.Begin(eye)
-	for _, shot in shots do
+	for index, shot in shots do
 		local entry = Desk.Catalogue.Get(shot.Work) :: Desk.Entry
 		local launch = entry.Preset.Launch
 		local tint = shot.Tint or WHITE
@@ -241,7 +243,7 @@ function Ghosts.Plan(eye: Vector3, pixel: number, shots: { Planned }, feet: { { 
 			at = from + shot.Mouth.UpVector * entry.High
 			plan.Line(from, at, Wide(from), tint)
 		end
-		if entry.Wide > 1 then
+		if entry.Wide > 1 and index <= RINGS then
 			local face = CFrame.lookAt(at, eye)
 			local before = at + face.RightVector * entry.Wide / 2
 			for step = 1, 40 do

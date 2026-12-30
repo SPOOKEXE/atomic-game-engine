@@ -146,16 +146,16 @@ TEST_CASE("shells climb, burst, leave trails and burst again at each star", "[ex
 
 	// The show opens within the first second, with the shell that has a red heart.
 	const std::string_view shown = "Gold Outer Red Inner";
-	field.Run(0.3f);
+	field.Run(0.1f);
 	CHECK(InScene(world, shown) == engine::ecs::NULL_ENTITY);
-	field.Run(1.0f);
+	field.Run(1.2f);
 	const Entity shell = InScene(world, shown);
 	REQUIRE(shell != engine::ecs::NULL_ENTITY);
 	CHECK(StringAttribute(world, "FireworksPreset") == shown);
 	CHECK(NumberAttribute(world, "FireworksShots") == 1.0);
 	CHECK(NumberAttribute(world, "FireworksBursts") == 0.0);
 
-	// It climbs for 1.45 seconds, and until then nothing but the shell is up there.
+	// It climbs for a second and a half, and until then nothing but the shell is up there.
 	const auto climbing = field.Places(shell, "Shell");
 	REQUIRE(climbing.size() == 1);
 	CHECK(climbing[0].Y > 20.0f);

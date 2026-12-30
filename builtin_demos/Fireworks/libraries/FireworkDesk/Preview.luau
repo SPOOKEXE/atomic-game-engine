@@ -13,6 +13,8 @@ local LENS = 40
 
 local camera: RenderCamera? = nil
 local templates: { [string]: VisualEffect } = {}
+-- How much further up than the ground each of them starts.
+local raised: { [string]: number } = {}
 local flying: VisualEffect? = nil
 local playing: string? = nil
 local since, length = 0, 0
@@ -56,6 +58,22 @@ local function Stop()
 	end
 end
 
+-- Of a shell only the end of its climb is shown, or the picture were empty half of the time.
+local RISE = 0.4
+local function Short(entry: Desk.Entry): boolean
+	return entry.Kind == "Shell" and #entry.Preset.Pops > 0
+end
+local function Built(entry: Desk.Entry): (VisualEffect, number)
+	if not Short(entry) then
+		return Shell.Build(entry.Preset), 0
+	end
+	local preset = table.clone(entry.Preset)
+	local launch = table.clone(preset.Launch)
+	launch.Time, launch.Speed, launch.Flash, launch.Hush = RISE, 14, 0, true
+	preset.Launch = launch
+	return Shell.Build(preset), entry.High - (Shell.Size(preset))
+end
+
 -- Shows this firework from now on, or nothing.
 function Preview.Show(work: string?)
 	if playing == work then
@@ -68,7 +86,7 @@ function Preview.Show(work: string?)
 	local entry = if work ~= nil then Desk.Catalogue.Get(work) else nil
 	if entry ~= nil then
 		watching.CFrame = CFrame.new(AT) * Preview.Frame(entry, 512 / 288)
-		length = entry.Lift + entry.Burn + 0.7
+		length = (if Short(entry) then RISE else entry.Lift) + entry.Burn + 0.3
 		since = -math.huge
 	end
 end
@@ -83,7 +101,7 @@ function Preview.Step()
 	Stop()
 	local template = templates[work]
 	if template == nil then
-		template = Shell.Build((Desk.Catalogue.Get(work) :: Desk.Entry).Preset)
+		template, raised[work] = Built(Desk.Catalogue.Get(work) :: Desk.Entry)
 		-- Nothing up there is lit by it, and nobody should hear it.
 		Shell.Lights(template, false)
 		for _, piece in template:GetDescendants() do
@@ -94,7 +112,7 @@ function Preview.Step()
 		templates[work] = template
 	end
 	local effect = template:Clone() :: VisualEffect
-	effect.CFrame = CFrame.new(AT)
+	effect.CFrame = CFrame.new(AT + Vector3.new(0, raised[work], 0))
 	effect.Parent = workspace
 	effect:Play()
 	flying = effect

@@ -117,6 +117,10 @@ function Library.Build(parent: Frame, drop: (at: Vector2, work: string) -> ())
 				local twice = pressedOn == entry.Id and os.clock() - pressed < 0.35
 				pressed, pressedOn = if twice then 0 else os.clock(), entry.Id
 				Desk.Pick(entry.Id)
+				-- What is shown and added from now on is this one, and not what was selected.
+				if next(Desk.Selected) ~= nil then
+					Desk.Select({})
+				end
 				if twice then
 					Library.AddHere()
 				else
@@ -154,16 +158,11 @@ function Library.Build(parent: Frame, drop: (at: Vector2, work: string) -> ())
 	Lay()
 end
 
--- Puts the picked firework into the selected rack, or the middle one, to burst at the playhead.
+-- Puts the firework that the panel shows into the rack that is worked on, to burst at the playhead.
 function Library.AddHere()
-	local places = Desk.Show.Places
-	local place = Desk.Rack
-	if place == nil then
-		local cues = Desk.Cues()
-		place = if #cues > 0 then cues[1].Place elseif #places > 0 then places[(#places + 1) // 2].Id else nil
-	end
+	local place = Desk.Target()
 	if place ~= nil then
-		Desk.Add(place, Desk.Time())
+		Desk.Add(place, Desk.Time(), Desk.Current())
 	else
 		Desk.Say("there is no rack to put it in", false)
 	end

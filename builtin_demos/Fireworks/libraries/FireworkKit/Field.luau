@@ -14,8 +14,8 @@ end
 local ZENITH, HORIZON = Lit(0.040, 0.059, 0.101), Lit(0.152, 0.198, 0.270)
 -- The sky here clears more slowly from the horizon up than the source's, so it starts darker.
 local HAZE = HORIZON:Lerp(ZENITH, 0.7)
--- Up and to the left of the bursts from where one starts to watch.
-Field.Moon = Vector3.new(-0.60, 0.50, -0.80).Unit
+-- Up and to the left, out of the way of the bursts from where one starts to watch.
+Field.Moon = Vector3.new(-0.78, 0.74, -0.80).Unit
 
 function Field.Sky()
 	-- The one light in the sky is the moon, so the clock and the latitude put it there.

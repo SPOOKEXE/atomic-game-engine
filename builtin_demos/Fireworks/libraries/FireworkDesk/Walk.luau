@@ -57,7 +57,7 @@ end
 -- A spot on the grass before the feet, and which way a rack there faces.
 local function Before(from: CFrame): (Vector3, number)
 	local ahead = Vector3.new(from.LookVector.X, 0, from.LookVector.Z).Unit
-	local at = from.Position + ahead * 1.9
+	local at = from.Position + ahead * 2.7
 	return Vector3.new(at.X, 0, at.Z), math.deg(math.atan2(ahead.X, -ahead.Z))
 end
 

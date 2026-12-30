@@ -87,8 +87,9 @@ function Playback.New(kit: Kit): Playback
 		if music.SoundId ~= id then
 			music.SoundId = id
 		end
-		if track ~= nil and self.Playing and at < track.Seconds then
-			music.TimePosition = at
+		local now = self.Clock()
+		if track ~= nil and self.Playing and now < track.Seconds then
+			music.TimePosition = now
 			music:Play()
 		else
 			music:Stop()
@@ -122,9 +123,7 @@ function Playback.New(kit: Kit): Playback
 			Find(self.Clock())
 		end
 		if old.Track ~= new.Track then
-			at, since = self.Clock(), workspace:GetServerTimeNow()
 			Music()
-			Tell()
 		else
 			music.Volume = new.Volume
 		end

@@ -175,6 +175,14 @@ function Theme.TextBox(parent: Instance, props: Props, commit: (text: string) ->
 	return box
 end
 
+-- Set by who knows what a field is about: remembers it now, and lets something run as if it still
+-- were that. A press on another cue is heard before the field that was typed in lets go.
+Theme.Grip = function(): (run: () -> ()) -> ()
+	return function(run)
+		run()
+	end
+end
+
 export type Field = { Gui: Frame, Set: (value: any) -> (), Shown: (shown: boolean) -> () }
 
 -- A number with its name before it. Type into it, or drag the name sideways: `step` is what a
@@ -183,18 +191,27 @@ function Theme.Number(parent: Instance, name: string, digits: number, step: numb
 	local gui = Theme.Make("Frame", parent, { Name = name, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 22) }) :: Frame
 	local label = Theme.Label(gui, name, { Size = UDim2.new(0.42, 0, 1, 0), TextColor3 = Theme.MUTED, Active = true })
 	local value: number? = nil
+	local before: number? = nil
+	local grip = Theme.Grip()
 	local box: TextBox
 	local function Show(text: number?)
 		box.Text = if text == nil then "" else string.format(`%.{digits}f`, text)
 	end
 	box = Theme.TextBox(gui, { Position = UDim2.fromScale(0.42, 0), Size = UDim2.new(0.58, 0, 1, -2), Font = Theme.MONO, PlaceholderText = "mixed" }, function(text)
 		local typed = tonumber((string.gsub(text, "[^%d%.%-]", "")))
-		if typed ~= nil and typed ~= value and text ~= "" then
+		if typed ~= nil and typed ~= before and text ~= "" then
 			local held = math.clamp(typed, least, most)
-			value = held
-			commit(held)
+			if value == before then
+				value = held
+			end
+			grip(function()
+				commit(held)
+			end)
 		end
 		Show(value)
+	end)
+	box.Focused:Connect(function()
+		before, grip = value, Theme.Grip()
 	end)
 	label.InputBegan:Connect(function(input: InputObject)
 		local from = value
@@ -236,11 +253,21 @@ end
 function Theme.Text(parent: Instance, name: string, commit: (text: string) -> ()): Field
 	local gui = Theme.Make("Frame", parent, { Name = name, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 22) }) :: Frame
 	Theme.Label(gui, name, { Size = UDim2.new(0.42, 0, 1, 0), TextColor3 = Theme.MUTED })
-	local shown = ""
-	local box = Theme.TextBox(gui, { Position = UDim2.fromScale(0.42, 0), Size = UDim2.new(0.58, 0, 1, -2) }, function(text)
-		if text ~= shown then
-			commit(text)
+	local shown, before = "", ""
+	local grip = Theme.Grip()
+	local box: TextBox
+	box = Theme.TextBox(gui, { Position = UDim2.fromScale(0.42, 0), Size = UDim2.new(0.58, 0, 1, -2) }, function(text)
+		if text ~= before then
+			grip(function()
+				commit(text)
+			end)
 		end
+		if shown ~= before then
+			box.Text = shown
+		end
+	end)
+	box.Focused:Connect(function()
+		before, grip = shown, Theme.Grip()
 	end)
 	return {
 		Gui = gui,
@@ -378,6 +405,10 @@ end
 function Theme.IsDragging(): boolean
 	return moving ~= nil
 end
+-- Has a drag look again though the pointer stands still, as what is under it moved.
+function Theme.Again()
+	movedTo = nil
+end
 -- Once a frame. A panel that was pressed keeps the pointer's moves to itself, so nobody else would
 -- hear of them.
 function Theme.Step()
@@ -425,11 +456,12 @@ export type Column = {
 	Key: ((row: any) -> any)?, -- what it is sorted by, if not its text
 	Tint: ((row: any) -> Color3?)?,
 }
-export type Table = { Gui: Frame, Rows: (rows: { any }) -> (), Again: () -> () }
+export type Table = { Gui: Frame, Rows: (rows: { any }) -> (), All: () -> { any }, Again: () -> () }
 
 local ROW = 22
--- Draws only the rows in view, however many there are. A press on a head sorts by it.
-function Theme.Table(parent: Instance, columns: { Column }, chosen: (row: any) -> boolean, press: (row: any, twice: boolean) -> (), first: number?): Table
+-- Draws only the rows in view, however many there are. A press on a head sorts by it. `press` hears
+-- which row was pressed, whether twice, and which one was before it.
+function Theme.Table(parent: Instance, columns: { Column }, chosen: (row: any) -> boolean, press: (row: any, twice: boolean, from: any) -> (), first: number?): Table
 	local gui = Theme.Make("Frame", parent, { Name = "Table", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ClipsDescendants = true }) :: Frame
 	local body = Theme.Make("ScrollingFrame", gui, {
 		Name = "Body",
@@ -509,9 +541,10 @@ function Theme.Table(parent: Instance, columns: { Column }, chosen: (row: any) -
 		line = { Gui = row, Cells = cells, Row = nil :: any }
 		row.MouseButton1Click:Connect(function()
 			if line.Row ~= nil then
-				local twice = lastAt == line.Row and os.clock() - lastPress < 0.4
+				local from = lastAt
+				local twice = from == line.Row and os.clock() - lastPress < 0.4
 				lastAt, lastPress = line.Row, os.clock()
-				press(line.Row, twice)
+				press(line.Row, twice, from)
 				again()
 			end
 		end)
@@ -586,6 +619,9 @@ function Theme.Table(parent: Instance, columns: { Column }, chosen: (row: any) -
 		Rows = function(new: { any })
 			rows = new
 			again()
+		end,
+		All = function()
+			return rows
 		end,
 		Again = again,
 	}

@@ -169,14 +169,21 @@ function Document.Apply(show: Show, stock: Stock, op: Op): (Show?, string?, { nu
 	elseif kind == "Set" or kind == "Move" or kind == "Remove" then
 		next.Cues = table.clone(show.Cues)
 		local ids = List(op.Ids)
-		local by, up = 0, 0
+		local by: number, up: number = 0, 0
+		local order: { [number]: number } = {}
+		for index, place in show.Places do
+			order[place.Id] = index
+		end
 		if kind == "Move" then
-			by, up = Finite(op.By) or 0, Finite(op.Up) or 0
+			by = Finite(op.By) or 0
+			up = math.round(Finite(op.Up) or 0)
 			-- All of them stop where the first of them has to, and so keep their distances.
 			for _, id in ids do
 				local cue = show.Cues[id]
 				if cue ~= nil then
 					by = math.clamp(by, -cue.Time, show.Seconds - cue.Time)
+					local at = order[cue.Place] :: number
+					up = math.clamp(up, 1 - at, #show.Places - at)
 				end
 			end
 		end
@@ -192,13 +199,7 @@ function Document.Apply(show: Show, stock: Stock, op: Op): (Show?, string?, { nu
 			else
 				local wish: Op = op
 				if kind == "Move" then
-					local at = 1
-					for index, place in show.Places do
-						if place.Id == cue.Place then
-							at = index
-						end
-					end
-					wish = { Time = cue.Time + by, Place = show.Places[math.clamp(at + up, 1, #show.Places)].Id }
+					wish = { Time = cue.Time + by, Place = show.Places[(order[cue.Place] :: number) + up].Id }
 				end
 				local changed = Checked(show, stock, wish, cue, id)
 				if changed == nil then

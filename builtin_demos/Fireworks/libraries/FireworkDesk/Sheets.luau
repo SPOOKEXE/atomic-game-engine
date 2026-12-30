@@ -2,6 +2,8 @@
 -- The two tables under the picture, the list of cues and the datasheet, and the sheet of text that
 -- a show or a table is copied from and read back in.
 
+local UserInputService = game:GetService("UserInputService")
+
 local Desk = require(script.Parent.Desk)
 local Theme = require(script.Parent.Theme)
 type Cue = Desk.Cue
@@ -116,8 +118,26 @@ function Sheets.Cues(parent: Instance): Frame
 	}
 	list = Theme.Table(parent, columns, function(row: Listed)
 		return Desk.Selected[row.Cue.Id] == true
-	end, function(row: Listed, twice)
-		if twice then
+	end, function(row: Listed, twice, from: Listed?)
+		if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
+			if Desk.Selected[row.Cue.Id] then
+				Desk.Unselect(row.Cue.Id)
+			else
+				Desk.Select({ row.Cue.Id }, true)
+			end
+		elseif UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) and from ~= nil then
+			-- All from the one pressed before to this one, as they are sorted now.
+			local ids: { number } = {}
+			local inside = false
+			for _, other: Listed in list.All() do
+				local ends = other.Cue.Id == row.Cue.Id or other.Cue.Id == from.Cue.Id
+				if ends or inside then
+					table.insert(ids, other.Cue.Id)
+				end
+				inside = inside ~= (ends and row.Cue.Id ~= from.Cue.Id)
+			end
+			Desk.Select(ids)
+		elseif twice then
 			Desk.Seek(row.Cue.Time)
 		else
 			Desk.Select({ row.Cue.Id })
