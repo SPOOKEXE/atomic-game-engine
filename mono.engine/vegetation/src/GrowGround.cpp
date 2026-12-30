@@ -303,6 +303,21 @@ namespace engine::vegetation {
 				for (uint32_t step = 0; step + 1 < corners; ++step)
 					builder.Both(middle, middle + 1 + step, middle + 2 + step);
 
+				// A leaf as wide as an arm is long hangs on a stalk one sees across a clearing.
+				if (recipe.BladeWidth > 0.25f && level < 3) {
+					std::array<Ring, 2> rings;
+					for (const size_t end : {size_t{0}, size_t{1}}) {
+						Ring &ring = rings[end];
+						ring.Centre = end == 0 ? out * (recipe.Spread * 0.05f) - UP * 0.05f : at;
+						ring.Radius = recipe.BladeWidth * (end == 0 ? 0.045f : 0.022f);
+						ring.Colour = green * (end == 0 ? 0.6f : 0.85f);
+						ring.Occlusion = end == 0 ? 0.35f : 0.7f;
+						ring.Sway = end == 0 ? 0.0f : std::clamp(at.Y / height, 0.0f, 1.0f);
+						ring.Phase = vertex.Phase;
+					}
+					builder.Tube(rings, 3, false, {.Lobes = 0.0f, .Depths = {}, .Tissue = PlantTissue::Leaf});
+					continue;
+				}
 				if (level > 0) continue;
 				LeafTraits stalk;
 				stalk.Colour = green * 0.7f;
@@ -312,8 +327,7 @@ namespace engine::vegetation {
 				stalk.Phase = vertex.Phase;
 				stalk.Outward = UP;
 				const std::array<Vector3, 2> path{out * (recipe.Spread * 0.05f), at};
-				// A leaf as wide as an arm is long hangs on more than a thread.
-				builder.Blade(path, side, std::max(0.005f, recipe.BladeWidth * 0.04f), stalk);
+				builder.Blade(path, side, 0.005f, stalk);
 			}
 		}
 

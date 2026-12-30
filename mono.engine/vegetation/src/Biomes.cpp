@@ -53,27 +53,144 @@ namespace engine::vegetation {
 			"Willow", "Birch", "Bulrush", "Sedge", "Meadow Grass", "Buttercup", "Fern", "Moss"
 		};
 
-		// Stand-ins of the climate next to theirs, until their own species are drawn.
+		// What stands in the biomes that came with planets, and in the older ones there. At most seven kinds
+		// with a stem each, since a view has room for the far pictures of ten.
+		constexpr std::array<std::string_view, 7> COLD_STEPPE{
+			"Steppe Elm", "Sagebrush", "Steppe Fescue", "Feather Grass", "Short Grass", "Sedge", "Cornflower"
+		};
+		constexpr std::array<std::string_view, 10> DRY_SCRUB{
+			"Olive",
+			"Juniper",
+			"Stone Pine",
+			"Dragon Tree",
+			"Rock Rose",
+			"Agave",
+			"Lavender",
+			"Feather Grass",
+			"Meadow Grass",
+			"Poppy"
+		};
+		constexpr std::array<std::string_view, 7> DRY_TROPICAL{
+			"Bottle Tree",
+			"Baobab",
+			"Flame Tree",
+			"Thorn Bush",
+			"Red Oat Grass",
+			"Feather Grass",
+			"Meadow Grass"
+		};
+		constexpr std::array<std::string_view, 8> RAIN_FOREST{
+			"Kapok",
+			"Meranti",
+			"Strangler Fig",
+			"Tree Fern",
+			"Elephant Ear",
+			"Fern",
+			"Red Ginger",
+			"Coltsfoot"
+		};
+		constexpr std::array<std::string_view, 10> TEMPERATE_RAIN{
+			"Redwood",
+			"Hemlock",
+			"Bigleaf Maple",
+			"Sword Fern",
+			"Fallen Log",
+			"Fern",
+			"Moss",
+			"Coltsfoot",
+			"Short Grass",
+			"Fly Agaric"
+		};
+		constexpr std::array<std::string_view, 9> TUNDRA{
+			"Wind Spruce",
+			"Dwarf Willow",
+			"Dwarf Birch",
+			"Heather",
+			"Cotton Grass",
+			"Reindeer Lichen",
+			"Moss",
+			"Sedge",
+			"Short Grass"
+		};
+		constexpr std::array<std::string_view, 6> DESERT_PLANET{
+			"Saguaro", "Joshua Tree", "Quiver Tree", "Barrel Cactus", "Agave", "Feather Grass"
+		};
+		constexpr std::array<std::string_view, 15> MEADOW_PLANET{
+			"Oak",
+			"Birch",
+			"Hazel",
+			"Meadow Grass",
+			"Short Grass",
+			"Coltsfoot",
+			"Feather Grass",
+			"Sedge",
+			"Daisy",
+			"Poppy",
+			"Cornflower",
+			"Buttercup",
+			"Lupin",
+			"Heather",
+			"Moss"
+		};
+		constexpr std::array<std::string_view, 7> SAVANNA_PLANET{
+			"Umbrella Thorn",
+			"Acacia",
+			"Baobab",
+			"Thorn Bush",
+			"Red Oat Grass",
+			"Feather Grass",
+			"Meadow Grass"
+		};
+		constexpr std::array<std::string_view, 8> TROPICAL_PLANET{
+			"Palm", "Mangrove", "Screw Pine", "Elephant Ear", "Fern", "Meadow Grass", "Short Grass", "Bulrush"
+		};
+		constexpr std::array<std::string_view, 9> WETLAND_PLANET{
+			"Swamp Cypress",
+			"Willow",
+			"Birch",
+			"Bulrush",
+			"Sedge",
+			"Meadow Grass",
+			"Buttercup",
+			"Fern",
+			"Moss"
+		};
+
 		constexpr std::array BIOMES{
 			Biome{"Boreal Forest", "Spruce, pine and birch over heather, fern and moss.", BOREAL, BOREAL},
-			Biome{"Cold Steppe", "Short pale grass with a lone low tree.", MEADOW, MEADOW},
-			Biome{"Desert", "Cactus and agave with sparse dry grass.", DESERT, DESERT},
-			Biome{"Dry Scrub", "Low crooked trees and bushes on pale earth.", SAVANNA, SAVANNA},
-			Biome{"Dry Tropical Forest", "Light crowns and swollen trunks over red earth.", SAVANNA, SAVANNA},
+			Biome{"Cold Steppe", "Short pale grass with a lone low tree.", COLD_STEPPE, COLD_STEPPE},
+			Biome{"Desert", "Cactus and agave with sparse dry grass.", DESERT, DESERT_PLANET},
+			Biome{"Dry Scrub", "Low crooked trees and bushes on pale earth.", DRY_SCRUB, DRY_SCRUB},
+			Biome{
+				"Dry Tropical Forest",
+				"Light crowns and swollen trunks over tall grass.",
+				DRY_TROPICAL,
+				DRY_TROPICAL
+			},
 			Biome{"Ice", "Bare ice, where nothing grows.", {}, {}},
-			Biome{"Meadow", "Grasses, flowers and moss with no trees.", MEADOW, MEADOW},
-			Biome{"Rain Forest", "Tall trunks on buttress roots under a closed roof.", TROPICAL, TROPICAL},
-			Biome{"Savanna", "Scattered acacia over tall dry grass.", SAVANNA, SAVANNA},
+			Biome{"Meadow", "Grasses, flowers and moss with no trees.", MEADOW, MEADOW_PLANET},
+			Biome{
+				"Rain Forest",
+				"Tall trunks on roots like walls under a closed roof.",
+				RAIN_FOREST,
+				RAIN_FOREST
+			},
+			Biome{"Savanna", "Scattered acacia over tall dry grass.", SAVANNA, SAVANNA_PLANET},
 			Biome{
 				"Temperate Forest",
 				"Broadleaf wood that opens into meadow where it is dry.",
 				TEMPERATE,
 				TEMPERATE
 			},
-			Biome{"Temperate Rain Forest", "Very tall trees with moss on them over fern.", BOREAL, BOREAL},
-			Biome{"Tropical Shore", "Palms, ferns and lush grass.", TROPICAL, TROPICAL},
-			Biome{"Tundra", "Heather and moss with trees no higher than a knee.", WETLAND, WETLAND},
-			Biome{"Wetland", "Willow and birch among reeds and sedge.", WETLAND, WETLAND},
+			Biome{
+				"Temperate Rain Forest",
+				"Very tall trees with moss on them over fern.",
+				TEMPERATE_RAIN,
+				TEMPERATE_RAIN
+			},
+			Biome{"Tropical Shore", "Palms, ferns and lush grass.", TROPICAL, TROPICAL_PLANET},
+			Biome{"Tundra", "Heather and moss with trees bent by the wind.", TUNDRA, TUNDRA},
+			Biome{"Wetland", "Willow and birch among reeds and sedge.", WETLAND, WETLAND_PLANET},
 		};
 	}
 

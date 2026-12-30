@@ -21,7 +21,7 @@ if(MONO_FUZZ_VEGETATION)
 		message(FATAL_ERROR "MONO_FUZZ_VEGETATION requires Clang with libFuzzer")
 	endif()
 	# Compile the parser directly so sanitizer and coverage checks reach it.
-	add_executable(fuzz_vegetation_species fuzz/Species.cpp src/SpeciesText.cpp src/Species.cpp src/SpeciesLibrary.cpp)
+	add_executable(fuzz_vegetation_species fuzz/Species.cpp src/SpeciesText.cpp src/Species.cpp src/SpeciesLibrary.cpp src/PlanetSpecies.cpp)
 	target_include_directories(fuzz_vegetation_species PRIVATE include src)
 	target_link_libraries(fuzz_vegetation_species PRIVATE Engine::vegetation Vendor::json)
 	target_compile_options(fuzz_vegetation_species PRIVATE -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -O1 -g)

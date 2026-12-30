@@ -161,6 +161,14 @@ namespace engine::vegetation {
 				to = boles.size();
 				length *= SHORTER;
 			}
+			// An arm that carries branches ends as thin as they do.
+			if (recipe.BranchCount > 0.0f)
+				for (size_t arm = from; arm < to; ++arm)
+					for (size_t point = 0; point < boles[arm].Radii.size(); ++point) {
+						const float t =
+							static_cast<float>(point) / static_cast<float>(boles[arm].Radii.size() - 1);
+						boles[arm].Radii[point] *= 1.0f - 0.75f * t * t * t;
+					}
 			Fit(boles, root + 1, foot, height, reach);
 		}
 	}
@@ -185,7 +193,7 @@ namespace engine::vegetation {
 		// The bare foot of a tree that forks is a stem of its own.
 		const float bare = std::max(recipe.BareStem, 0.06f);
 		const float risen = forks ? height * bare : height;
-		const Vector3 wind{request.Wind.X + recipe.WindLean, 0.0f, request.Wind.Y};
+		const Vector3 wind{request.Wind.X + 2.2f * recipe.WindLean, 0.0f, request.Wind.Y};
 		const auto stems = static_cast<size_t>(recipe.Stems);
 		Framework out;
 		for (size_t index = 0; index < stems; ++index) {

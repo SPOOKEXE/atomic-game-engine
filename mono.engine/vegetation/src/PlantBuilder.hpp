@@ -47,6 +47,8 @@ namespace engine::vegetation {
 		float Lobes = 0.0f;
 		// Depth of the lobes as a share of the radius, for each ring or for all.
 		std::span<const float> Depths;
+		// What it is made of: a green stalk is a leaf.
+		PlantTissue Tissue = PlantTissue::Wood;
 	};
 
 	// The traits every vertex of a leaf shares.
@@ -76,6 +78,8 @@ namespace engine::vegetation {
 		LeafCut Cut = LeafCut::None;
 		// Gives a plain leaf six corners where it has four, for a level seen from close by.
 		bool Round = false;
+		// How far its sides rise from its midrib, 1 as much as a broad leaf's.
+		float Fold = 1.0f;
 	};
 
 	// Writes pieces into one mesh.

@@ -51,6 +51,7 @@ namespace engine::vegetation {
 				const Vector3 out = side * std::cos(angle) + over * std::sin(angle);
 				const float wave = lobes > 0.0f ? std::cos(angle * shape.Lobes) : 0.0f;
 				PlantVertex vertex;
+				vertex.Tissue = shape.Tissue;
 				vertex.Position = ring.Centre + out * (ring.Radius * (1.0f + lobes * wave));
 				const float lean = lobes > 0.0f ? std::sin(angle * shape.Lobes) * lobes * shape.Lobes : 0.0f;
 				const Vector3 around = axis.Cross(out);
@@ -125,8 +126,8 @@ namespace engine::vegetation {
 		const Vector3 faced = traits.ShadedFacing.MagnitudeSquared() > 0.0f ? traits.ShadedFacing : up;
 		const auto corner = [&](float across, float reach, float raise, float tip) {
 			PlantVertex vertex;
-			vertex.Position =
-				base + along * (reach * length) + side * (across * width) + up * (raise * length);
+			vertex.Position = base + along * (reach * length) + side * (across * width) +
+							  up * (raise * length * traits.Fold);
 			// Leaves shade as one crown, with a little of their own plane so they
 			// still glitter apart.
 			const Vector3 own = (faced + side * (across * 0.6f)).Unit();

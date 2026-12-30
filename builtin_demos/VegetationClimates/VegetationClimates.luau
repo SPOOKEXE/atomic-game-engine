@@ -112,10 +112,20 @@ for _, across in { true, false } do
 	end
 end
 
+-- One species may be in several biomes.
+local grown: { string } = {}
+for _, biome in { "Boreal Forest", "Desert", "Meadow", "Savanna", "Temperate Forest", "Tropical Shore", "Wetland" } do
+	for _, species in vegetation:GetBiomes()[biome] do
+		if not table.find(grown, species) then
+			table.insert(grown, species)
+		end
+	end
+end
+
 local layer = Instance.new("VegetationLayer")
 layer.Name = "Every Climate"
 layer.Mask = MASK
-layer.Species = table.concat(vegetation:GetSpecies(), ", ")
+layer.Species = table.concat(grown, ", ")
 layer.Seed = 3
 layer.Temperature = 11
 layer.TemperatureVariation = 30

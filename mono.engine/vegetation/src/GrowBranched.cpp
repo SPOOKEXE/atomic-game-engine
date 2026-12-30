@@ -326,8 +326,9 @@ namespace engine::vegetation {
 				float reach = spread * CrownReach(recipe.Crown, u) * random.Range(0.8f, 1.12f);
 				if (recipe.WindLean > 0.0f) {
 					// Buds on the side the wind comes from die, and the others grow away from it.
-					reach *= 1.0f - 0.8f * recipe.WindLean * std::max(-direction.X, 0.0f);
-					direction = (direction + Vector3{0.8f * recipe.WindLean, 0.0f, 0.0f}).Unit();
+					reach *=
+						1.0f - 0.95f * recipe.WindLean * std::clamp(0.2f - 1.4f * direction.X, 0.0f, 1.0f);
+					direction = (direction + Vector3{1.1f * recipe.WindLean, 0.0f, 0.0f}).Unit();
 				}
 				const float limit = std::max(height * (1.12f - branch.At) * 1.1f, height * 0.12f);
 				const float length =
@@ -803,7 +804,10 @@ namespace engine::vegetation {
 			if (kept <= 0.0f) return;
 			// Fewer leaves of the same total area, up to where one leaf would
 			// stand out from the crown.
-			const float half = std::min({skeleton.CrownHalf.X, skeleton.CrownHalf.Y, skeleton.CrownHalf.Z});
+			const float across = std::min(skeleton.CrownHalf.X, skeleton.CrownHalf.Z);
+			// Leaves that lie flat stick out of no layer, however low it is.
+			const float half =
+				std::min(across, std::max(skeleton.CrownHalf.Y, across * 0.42f * recipe.Flatness));
 			const float full = LeafLengthOf(recipe, ageScale);
 			// A bush turns its leaves into sprays on the way, and those have holes. So have the sprays of a
 			// tree, and its boughs fewer.
@@ -817,7 +821,7 @@ namespace engine::vegetation {
 			// length. A young gorse covered a quarter less at the last level without it.
 			const bool needles = plan.Outer && shape == LeafShape::Needle;
 			// Four corners fill less of the box round a sword than eight.
-			const float slim = swords && !round ? 1.35f : 1.0f;
+			const float slim = !swords || round ? 1.0f : plan.Outer ? 1.55f : 1.2f;
 			const float widen = needles || swords ? slim * (whole * whole) / (length * length)
 								: broad			  ? BROAD_WIDEN
 												  : 1.0f;
@@ -858,6 +862,7 @@ namespace engine::vegetation {
 				traits.Outward = outward;
 				traits.Round = round;
 				if (ball) traits.Glitter = 0.2f;
+				if (swords) traits.Fold = std::min(2.0f * recipe.LeafWidth, 1.0f);
 				// The few boughs of the last level lie less over each other, so smaller ones cover as much.
 				const float size = length * leaf.Size * (ball && plan.Outer ? 0.94f : 1.0f);
 				Vector3 along = leaf.Along;

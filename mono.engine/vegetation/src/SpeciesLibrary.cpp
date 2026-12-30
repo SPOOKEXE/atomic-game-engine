@@ -1,7 +1,7 @@
 // The species that ship with the engine. Each row starts from the defaults and
 // says what makes it itself.
 
-#include <engine/vegetation/Species.hpp>
+#include "PlanetSpecies.hpp"
 
 #include <algorithm>
 #include <vector>
@@ -865,6 +865,7 @@ namespace engine::vegetation {
 				Coltsfoot(),  Sedge(),	   Reed(),		   Agave(),		  Daisy(),		Poppy(),
 				Cornflower(), Buttercup(), Lupin(),		   Heather(),	  Moss(),		FlyAgaric(),
 			};
+			AddPlanetSpecies(all);
 			for (SpeciesRecipe &recipe : all)
 				ClampSpecies(recipe);
 			std::ranges::sort(all, {}, &SpeciesRecipe::Name);
