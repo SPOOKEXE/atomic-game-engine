@@ -755,6 +755,8 @@ bool CachedLight(Surface surface, out vec3 light) {
 #ifdef RAY_CACHE_FILLS
 // The cells a path came to, what it carried and had gathered there, and what the surface gives back.
 const int MOST_FILLED = 4;
+// Surfaces past the limit of the picture's own paths that one of these may still come to.
+const uint FILL_BEYOND = 4u;
 int filled = 0;
 // Whether paths go on past cells that know their light.
 bool fillWhole = false;
@@ -1336,7 +1338,13 @@ vec3 Follow(
 #endif
 		}
 #endif
+#ifdef RAY_CACHE_FILLS
+		// What these miss, every path that ends at their cells misses too, and closed rooms were a
+		// tenth too dark. Not right after the lights changed, when the late light is still the old.
+		if (bounce >= trace.Counts.y + (fillWhole ? 0u : FILL_BEYOND)) {
+#else
 		if (bounce >= trace.Counts.y) {
+#endif
 			// In real time a path ends early. The surface it ends at is taken to be lit as the
 			// last one was, or rooms would come out dark. Once only: what would go round after
 			// that is not known, and to guess it makes a half open room too bright and noisy.

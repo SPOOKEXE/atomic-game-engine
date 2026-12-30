@@ -27,6 +27,7 @@
 #include <cmath>
 #include <limits>
 #include <string>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.raytrace.doors")
 TEST_DEPENDS("engine.render.raytrace.realtime")
@@ -650,6 +651,91 @@ TEST_CASE(
 	// A pane that is not there to see takes nothing from it, nor does one beside the doorway.
 	AddGlass(stage, {0.4f, 1.2f, -2}, AHEAD, {1, 3, 0.02f}, {1, 1, 1}, 1.0f).IndexOfRefraction = 1.0f;
 	look("room-pane", 0.04f);
+}
+
+TEST_CASE("a room lit through a mouth has no blotches", "[render][gpu][raytrace][portal][.]") {
+	// A closed room without a lamp. All of its light comes in at one mouth, from a bright room far off.
+	const scene::WormholeShape shape = GENERATE(
+		scene::WormholeShape::Box,
+		scene::WormholeShape::Disc,
+		scene::WormholeShape::Prism,
+		scene::WormholeShape::Sphere
+	);
+	const bool ball = shape == scene::WormholeShape::Sphere;
+	DoorStage stage;
+	stage.View.Lighting.Direct = stage.View.Lighting.Ambient = {0, 0, 0};
+	const float turned = HALF_TURN / 2;
+	const auto closed = [&](glm::vec3 at, core::Color3 colour) {
+		const auto side = [&](glm::vec3 off, glm::quat turn) { stage.Add(at + off, turn, {8, 8}, colour); };
+		side({0, 0, -4}, AHEAD);
+		side({0, 0, 4}, glm::angleAxis(HALF_TURN, UP));
+		side({-4, 0, 0}, glm::angleAxis(turned, UP));
+		side({4, 0, 0}, glm::angleAxis(-turned, UP));
+		side({0, -4, 0}, glm::angleAxis(-turned, glm::vec3(1, 0, 0)));
+		side({0, 4, 0}, glm::angleAxis(turned, glm::vec3(1, 0, 0)));
+	};
+	closed({0, 0, 0}, {0.7f, 0.7f, 0.7f});
+	closed({100, 0, 0}, {0.8f, 0.6f, 0.5f});
+	scene::DrawInstance &panel =
+		stage.Add({100, 3.9f, 0}, glm::angleAxis(turned, glm::vec3(1, 0, 0)), {4, 4}, {0.1f, 0.1f, 0.1f});
+	panel.EmissiveTint = {1.0f, 0.9f, 0.75f};
+	panel.EmissiveStrength = 14.0f;
+	// Beside the picture, so that all that is seen is what it lights.
+	stage.Pair(
+		shape,
+		{1.2f, 1.2f, 0.01f},
+		ball ? Place({2.7f, -2.2f, 2.7f}, 0.0f) : Place({3.9f, 0, 1}, -turned),
+		Place({ball ? 100.0f : 103.9f, 0, 0}, turned)
+	);
+	stage.LookFrom({2, 0.5f, 2.5f}, 0.6f);
+	const std::string name = "blotches-" + std::to_string(int(shape));
+	// Between what it is and what it was with every ray sent by chance.
+	const double most = shape == scene::WormholeShape::Disc	   ? 0.051
+						: shape == scene::WormholeShape::Prism ? 0.067
+						: ball								   ? 0.0375
+															   : 0.0455;
+	const HdrImage truth = stage.Truth(name, 256, 24);
+	constexpr int FRAMES = 40;
+	for (const char *preset : PRESETS) {
+		stage.Use(FullSize(preset));
+		const HdrImage seen = stage.Settled(name + "-" + preset, FRAMES);
+		// How far patches of 8 pixels are off by more than the ones around them. Finer noise is
+		// not a blotch, and what a whole corner is off by is none either.
+		constexpr int PATCH = 8, ACROSS = int(WIDTH) / PATCH, DOWN = int(HEIGHT) / PATCH, ROUND = 2;
+		std::vector<glm::vec3> off;
+		double light = 0.0;
+		for (int y = 0; y < DOWN; ++y)
+			for (int x = 0; x < ACROSS; ++x) {
+				const Part patch{x * PATCH, y * PATCH, (x + 1) * PATCH, (y + 1) * PATCH};
+				const glm::vec3 there = Mean(truth, patch);
+				off.push_back(Mean(seen, patch) - there);
+				light += double(glm::length(there));
+			}
+		double spots = 0.0;
+		for (int y = 0; y < DOWN; ++y)
+			for (int x = 0; x < ACROSS; ++x) {
+				glm::vec3 around{0.0f};
+				int count = 0;
+				for (int row = std::max(y - ROUND, 0); row <= std::min(y + ROUND, DOWN - 1); ++row)
+					for (int at = std::max(x - ROUND, 0); at <= std::min(x + ROUND, ACROSS - 1);
+						 ++at, ++count)
+						around += off[size_t(row * ACROSS + at)];
+				spots += double(glm::distance(off[size_t(y * ACROSS + x)], around / float(count)));
+			}
+		const double share = spots / light;
+		// Light that has gone round the room many times takes longer to come.
+		for (int frame = 0; frame < 200; ++frame)
+			stage.Draw();
+		const Part all{0, 0, int(WIDTH), int(HEIGHT)};
+		const double whole = double(glm::length(Mean(stage.Capture("image-export"), all))) /
+							 double(glm::length(Mean(truth, all)));
+		UNSCOPED_INFO(
+			name << " " << preset << " after " << FRAMES << " frames: blotches are " << share
+				 << " of the light, all of it is later " << whole << " of the true light"
+		);
+		CHECK(share < most);
+		CHECK(std::abs(whole - 1.0) < 0.1);
+	}
 }
 
 TEST_CASE("glass in the world leaves a ball's far side whole", "[render][gpu][wormhole][portal][.]") {

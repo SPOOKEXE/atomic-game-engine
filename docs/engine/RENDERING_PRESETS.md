@@ -283,7 +283,8 @@ paths end at the first cube that is known:
   distance doubles. It keeps the light of each of six ways to face apart.
 - 36,864 paths a frame look for that light, whatever the size of the picture: three of four
   off the surfaces in view, the rest round the eye. They end in cubes too, so the light in
-  them has come off any number of surfaces.
+  them has come off any number of surfaces. One that finds no known cube goes on for up to four
+  bounces more than the picture's own.
 - A path of the picture ends at a cube only where it stands for more than the cube holds, and
   never at a mirror or a very smooth surface. The surface the camera sees has none of its own
   light from there.
