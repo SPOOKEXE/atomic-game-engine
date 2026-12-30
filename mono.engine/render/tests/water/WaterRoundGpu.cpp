@@ -4,6 +4,7 @@
 
 #include "../RenderFixture.hpp"
 #include "water/RoundSea.hpp"
+#include "water/WaterGpu.hpp"
 
 #include <engine/msl/Translate.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
@@ -74,7 +75,8 @@ void main() {
 	vec2 from = index % 2u == 0u ? two.xy : two.zw, rest = from + inputs.Rows.Ball.zw;
 	int count = int(inputs.Setup.x);
 	RoundPlace place = RoundPlaceAt(from, inputs.Rows.Ball.x);
-	WATER_ROUND_WAVES(inputs.Rows, waves, place, rest, count)
+	for (int wave = 0; wave < count; wave++)
+		waves.Row[wave] = WaterRoundRow(inputs.Rows.Row[wave], inputs.Rows.Ball.x, place, rest);
 	WaterSurface surface = WaterWaves(rest, count, 1.0, 0.0);
 	results.Values[index].Offset = vec4(FromLevel(surface.Offset, place.Up), surface.Offset.y);
 	results.Values[index].Normal = vec4(FromLevel(surface.Normal, place.Up), 0.0);
@@ -178,6 +180,30 @@ void main() {
 	core::Vector3 VectorOf(const glm::dvec3 &way) {
 		return {float(way.x), float(way.y), float(way.z)};
 	}
+}
+
+// An eye that comes down past the height from which its horizon is as far as the grid goes evenly
+// saw no sea for as long as that took.
+TEST_CASE("a grid of water ends at its reach, however little that is past an even one", "[water][planets]") {
+	// `Stretched` of the vertex shaders.
+	const auto stretched = [](float unit, const glm::vec2 &stretch) {
+		return stretch.y < 1e-3f ? unit * stretch.x : stretch.x * (std::exp(unit * stretch.y) - 1.0f);
+	};
+	for (const uint32_t side : engine::render::WATER_GRID_SIDES)
+		for (const float spacing : {0.125f, 4.0f, 16384.0f}) {
+			const float even = spacing * float(side) * 0.5f;
+			std::vector<float> reaches{0.5f * even, even, std::nextafter(even, 2.0f * even)};
+			for (float past = 1e-7f; past < 20.0f; past *= 1.5f)
+				reaches.push_back(even * (1.0f + past));
+			for (const float reach : reaches) {
+				const glm::vec2 stretch = engine::render::WaterStretch(spacing, float(side), reach);
+				CAPTURE(side, spacing, reach, stretch.x, stretch.y);
+				CHECK(std::abs(stretched(1.0f, stretch) - reach) < 0.001f * reach);
+				CHECK(stretched(0.5f, stretch) < 0.501f * reach);
+				// Its first quad is about as wide as it was asked to be.
+				CHECK(stretched(2.0f / float(side), stretch) < 1.2f * spacing);
+			}
+		}
 }
 
 TEST_CASE(

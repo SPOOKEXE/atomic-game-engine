@@ -55,7 +55,7 @@ float WaterLostSlope(WaterShoreSurface over, int count, float fade, vec4 grain) 
 	if (over.IsShore) return over.Lost;
 	float lost = 0.0;
 	for (int index = 0; index < count; index++) {
-		vec4 shape = waves.Row[index].Shape;
+		vec4 shape = WATER_ROW(index).Shape;
 		float seen = WaterWaveSeen(shape.xy, shape.z, grain);
 		float slope = shape.z * shape.w * fade;
 		lost += slope * slope * 0.5 * (1.0 - seen * seen);
@@ -72,14 +72,14 @@ WaterFarSea WaterFarOver(vec3 world, float share, float lost) {
 	// With parallel rays there is no horizon.
 	if (int(body.Row.Extent.w) != WATER_OCEAN || count == 0 || lost <= 1e-6 || view.Row.Images.w > 0.0) return none;
 	// The share of a normal spread that is so many deviations up, as `WhiteCrestsFrom` has it.
-	float up = body.Row.Grid.w / max(sqrt(lost) * waves.Row[0].Motion.x, 1e-4);
+	float up = body.Row.Grid.w / max(sqrt(lost) * WATER_ROW(0).Motion.x, 1e-4);
 	float white = up < 5.0 ? exp(-0.5 * up * up) / (2.5066 * sqrt(up * up + 1.0)) : 0.0;
 	WaterFarSea sea = WaterFar(world - view.Row.Eye.xyz, view.Row.Images.z,
-		clamp(1.2566 / waves.Row[0].Shape.z, 2.0, 24.0), white * body.Row.Absorption.a, view.Row.Eye.w);
+		clamp(1.2566 / WATER_ROW(0).Shape.z, 2.0, 24.0), white * body.Row.Absorption.a, view.Row.Eye.w);
 	sea.Lean *= sqrt(lost) * sea.Share * share;
 #ifdef WATER_ROUND
 	// From high up a cell holds more crests than one can stand for: all that is left is their mean.
-	float crest = clamp(1.2566 / waves.Row[0].Shape.z, 2.0, 24.0);
+	float crest = clamp(1.2566 / WATER_ROW(0).Shape.z, 2.0, 24.0);
 	float single = smoothstep(0.15, 0.6, crest / (5.0 * distance(world, view.Row.Eye.xyz) * view.Row.Images.z));
 	sea.White = mix(white * body.Row.Absorption.a, sea.White, single);
 	sea.Lean *= single;

@@ -43,18 +43,14 @@ vec3 WaterRoundAt(RoundPlace place, float level) {
 	return place.Ground + place.Up * level;
 }
 
-// The waves of flat water that go as those of the ball do round one place.
+// The wave of flat water that goes as one of the ball does round a place.
 //
-// @param rest The place in the pattern, and `from` how far that is from the anchor.
-#define WATER_ROUND_WAVES(rows, waves_, place, rest, count) \
-	for (int index_ = 0; index_ < (count); index_++) { \
-		WaterWaveRow row_ = rows.Row[index_]; \
-		RoundWave wave_ = \
-			RoundWaveAtPlace(vec3(row_.Shape.x, row_.Motion.w, row_.Shape.y), row_.Shape.z, rows.Ball.x, place); \
-		waves_.Row[index_].Shape = vec4(wave_.Way, row_.Shape.z, \
-			row_.Shape.w * RoundWaveShare(row_.Shape.z, rows.Ball.x, wave_.Cosine)); \
-		waves_.Row[index_].Motion = vec4(row_.Motion.xy, \
-			row_.Motion.z + wave_.Further - row_.Shape.z * dot(wave_.Way, rest), 0.0); \
-	}
+// @param rest The place in the pattern.
+WaterWaveRow WaterRoundRow(WaterWaveRow row, float radius, RoundPlace place, vec2 rest) {
+	RoundWave wave = RoundWaveAtPlace(vec3(row.Shape.x, row.Motion.w, row.Shape.y), row.Shape.z, radius, place);
+	return WaterWaveRow(
+		vec4(wave.Way, row.Shape.z, row.Shape.w * RoundWaveShare(row.Shape.z, radius, wave.Cosine)),
+		vec4(row.Motion.xy, row.Motion.z + wave.Further - row.Shape.z * dot(wave.Way, rest), 0.0));
+}
 
 #endif

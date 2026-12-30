@@ -37,8 +37,8 @@ float WaterCausticsLines(vec2 entered, float width) {
 	vec2 bends = vec2(0.0);
 	float usual = 0.0;
 	for (int index = 0; index < int(body.Row.Flow.w); index++) {
-		vec4 wave = waves.Row[index].Shape;
-		float angle = wave.z * dot(wave.xy, entered) + waves.Row[index].Motion.z;
+		vec4 wave = WATER_ROW(index).Shape;
+		float angle = wave.z * dot(wave.xy, entered) + WATER_ROW(index).Motion.z;
 		float bend = wave.w * wave.z * wave.z;
 		usual += bend * bend;
 		// A line is far thinner than its wave is long.

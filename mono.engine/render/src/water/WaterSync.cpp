@@ -815,6 +815,8 @@ namespace engine::render {
 			const float middle = (low + high) * 0.5f;
 			(even / middle * std::expm1(middle) < reach ? low : high) = middle;
 		}
+		// `Stretched` of the shaders takes a curve this slight for none.
+		if (high < 1.0e-3f) return {reach, 0.0f};
 		return {reach / std::expm1(high), high};
 	}
 

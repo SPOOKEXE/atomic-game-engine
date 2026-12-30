@@ -6,7 +6,11 @@
 #ifndef WATER_WAVES_GLSL
 #define WATER_WAVES_GLSL
 
-#define WATER_WAVE(index) WaterWave(waves.Row[index].Shape, waves.Row[index].Motion)
+// Water round a ball has its own.
+#ifndef WATER_ROW
+#define WATER_ROW(index) waves.Row[index]
+#endif
+#define WATER_WAVE(index) WaterWave(WATER_ROW(index).Shape, WATER_ROW(index).Motion)
 #define WATER_SHORE_NOW shoreNow
 #define WATER_SHORE_LAST shoreLast
 #include "engine-water.glsl"

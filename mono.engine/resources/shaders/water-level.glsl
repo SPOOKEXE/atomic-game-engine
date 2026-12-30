@@ -22,7 +22,7 @@ const float LEVEL_LEAST = 0.05;
 float WaterLap(vec2 place) {
 	if (int(body.Row.Flow.w) < 1) return 0.0;
 	float late = 9.0 * LookNoise(vec3(place * 0.03, 17.0)) + 2.0 * LookNoise(vec3(place * 0.17, 29.0));
-	return LEVEL_LAPS * body.Row.Wind.z * sin(waves.Row[0].Motion.z + late);
+	return LEVEL_LAPS * body.Row.Wind.z * sin(WATER_ROW(0).Motion.z + late);
 }
 
 // How far the waves are seen and not the still water under them, 0 to 1, where they stand

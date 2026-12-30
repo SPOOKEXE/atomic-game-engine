@@ -59,7 +59,7 @@ void main() {
 	float radius = rows.Rows.Ball.x, level = rows.Rows.Ball.y;
 	RoundPlace place = RoundPlaceAt(rest - rows.Rows.Ball.zw, radius);
 	int count = int(body.Row.Flow.w);
-	WATER_ROUND_WAVES(rows.Rows, waves, place, rest, count)
+	for (int index = 0; index < count; index++) waves.Row[index] = WaterRoundRow(rows.Rows.Row[index], radius, place, rest);
 	vec3 offset = WaterWaves(rest, count, WaterLakeCalm(WaterLakeShare(place.Up)), spacing).Offset;
 	// So much a triangle this wide sags in its middle.
 	float bent = 0.75 * spacing / radius;

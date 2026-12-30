@@ -2,7 +2,8 @@
 //
 // Every pixel has a frame of its own in which the water at it is level and +Y is up. `WaterGoRound`
 // puts the view, the light and the waves into that frame, and from there on the shader is the one
-// flat water has. So `view`, `body` and `waves` are plain variables here, and not blocks.
+// flat water has. So `view` and `body` are plain variables here and not blocks, and `WATER_ROW` says a
+// wave.
 //
 // Before this, include water-common.glsl and declare the image `shoreNow`. After it, call
 // `WaterGoRound` first of all.
@@ -27,9 +28,16 @@ struct WaterViewHere {
 struct WaterBodyHere {
 	WaterBodyRow Row;
 } body;
-struct WaterWavesHere {
-	WaterWaveRow Row[WATER_MAXIMUM_WAVES];
-} waves;
+// Of each wave what is another at every pixel: the way it runs, its amplitude and its phase. A device
+// is slow with whole rows of them.
+vec4 wavesHere[WATER_MAXIMUM_WAVES];
+
+WaterWaveRow WaterRowHere(int index) {
+	WaterWaveRow row = rows.Rows.Row[index];
+	vec4 here = wavesHere[index];
+	return WaterWaveRow(vec4(here.xy, row.Shape.z, here.z), vec4(row.Motion.xy, here.w, 0.0));
+}
+#define WATER_ROW(index) WaterRowHere(index)
 
 #define AIR_HEAD(row) rows.Rows.PlaceHead[row]
 #define AIR_TABLE(row) rows.Rows.PlaceTable[row]
@@ -69,7 +77,11 @@ void WaterFrameAt(vec2 rest, RoundPlace place) {
 		view.Row.LampPlace[lamp].xyz = back * (viewThere.Row.LampPlace[lamp].xyz - there) + here;
 
 	body.Row = bodyThere.Row;
-	WATER_ROUND_WAVES(rows.Rows, waves, place, rest, int(body.Row.Flow.w))
+	int count = int(body.Row.Flow.w);
+	for (int index = 0; index < count; index++) {
+		WaterWaveRow row = WaterRoundRow(rows.Rows.Row[index], rows.Rows.Ball.x, place, rest);
+		wavesHere[index] = vec4(row.Shape.xyw, row.Motion.z);
+	}
 	RoundWave wind = RoundWaveAtPlace(rows.Rows.Wind.xyz, 1.0, rows.Rows.Ball.x, place);
 	body.Row.Wind.xy = wind.Way * rows.Rows.Wind.w;
 }

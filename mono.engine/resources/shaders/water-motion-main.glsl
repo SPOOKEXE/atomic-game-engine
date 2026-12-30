@@ -91,7 +91,7 @@ void main() {
 		slopes = dot(turned, turned) / (TURNED * TURNED);
 	}
 	for (int index = 0; !over.IsShore && index < int(body.Row.Flow.w); index++) {
-		vec4 shape = waves.Row[index].Shape, runs = waves.Row[index].Motion;
+		vec4 shape = WATER_ROW(index).Shape, runs = WATER_ROW(index).Motion;
 		float rise = shape.w * inWater.x * WaterWaveSeen(shape.xy, shape.z, grain);
 		float moves = shape.z * rise * Turned(runs.y);
 		slopes += 0.5 * moves * moves;
