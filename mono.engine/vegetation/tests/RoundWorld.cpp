@@ -923,7 +923,8 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 		if (wood.Stands == WoodStand::Closed) CHECK(cover > (light ? 0.25 : 0.5));
 		if (wood.Stands == WoodStand::None) CHECK(cover < 0.08);
 		if (wood.Stands == WoodStand::Thin || wood.Stands == WoodStand::Copses) CHECK(cover < 0.4);
-		if (seen.Under < 80.0 || wood.Stands == WoodStand::None) continue;
+		// Where trees stand in groups with much room between, that few crowns are those of a group or two.
+		if (seen.Under < 150.0 || wood.Stands == WoodStand::None) continue;
 		CHECK(std::abs(seen.Is.CrownWidth * is / (seen.Said.CrownWidth * said) - 1.0f) < 0.2f);
 		CHECK(std::abs(seen.Is.Height * is / (seen.Said.Height * said) - 1.0f) < 0.2f);
 		CHECK(std::abs(seen.Is.Colour.G * is / (seen.Said.Colour.G * said) - 1.0f) < 0.3f);
