@@ -216,6 +216,32 @@ by an "if", so one kind of land goes over into the next. Coasts choose beach or 
 and how softly it ends, and both read `ClimateAt`. Sand, dry grass, bush and forest then thin out into each other in the ground
 and in the plants at the same place. The far colour of a forest is the same density without its trees.
 
+A biome has a name all the same, for scripts, plant lists and maps. It is a wish for a temperature and a moisture with soft ends, like
+that of a species, so a place has shares of several and they add up to one. One table in `scene` holds them, and the ground, the
+plants and `GetBiomeAt` (new) read it. The numbers below are a first guess `[G]`: tune them until each covers 1 % of the land of
+seed 1 or more.
+
+| biome | mean °C | moisture | ground | what stands there |
+|---|---|---|---|---|
+| Ice | under -12 | any | ice, bare rock | nothing |
+| Tundra | -12 to -2 | any | moss, gravel | knee-high shrubs, moss, heather |
+| Boreal Forest | -4 to 6 | over 0.3 | needles, moss | narrow cones |
+| Cold Steppe | -2 to 10 | 0.12 to 0.35 | short pale grass | grass, lone low trees |
+| Temperate Forest | 6 to 18 | 0.4 to 0.75 | leaves, earth | wide round crowns |
+| Temperate Rain Forest | 6 to 18 | over 0.75 | moss, fern | very tall trees, moss on them |
+| Meadow | 5 to 20 | 0.25 to 0.45 | green grass | flowers, trees in groups |
+| Dry Scrub | 14 to 24 | 0.2 to 0.45 | pale earth | low crooked trees, bushes |
+| Desert | over 10 | under 0.15 | sand, stone | cactus, thick stems that hold water |
+| Savanna | over 20 | 0.15 to 0.45 | tall yellow grass | flat crowns far apart |
+| Dry Tropical Forest | over 20 | 0.4 to 0.7 | red earth | light crowns, swollen trunks |
+| Rain Forest | over 20 | over 0.7 | dark earth, fern | tall trunks with buttress roots, closed roof |
+| Wetland, Tropical Shore | by water | wet | mud, sand | reeds and stilt roots, palms |
+
+**Trees of its own.** A planet's seed also makes tree species that no other planet has. An invented species is a `SpeciesRecipe` like
+any other, a pure function of the seed, the biome and its number in that biome, and the biome bounds it: cold gives needles and
+narrow cones that shed snow, dry gives small leaves and thick stems, wet and warm gives height and wide leaves. Height, trunk, crown
+and spacing go together as they do in real trees, so none is a stick or a lollipop. The built-in species stay the default.
+
 **Rivers.** The map's flow gives the large rivers. The land they drain is cut along divides into basins of up to 100 km across, and
 a large river passes from one basin to the next at a place the map fixes. When one comes within 20 km of the ground, K11 works a
 basin out alone in a flat frame of its own. For that it learns three things: water may come in and go out at given places, the
@@ -333,6 +359,8 @@ Each picture gets pass or fail for each line, with what was seen. A fail is mend
 | P8 | Rivers by basin, large ones handed from basin to basin | every river falls all the way to sea or lake; no step over 0.1 m at a divide or a crossing; a basin is ready before its ground is shown; the eight pictures pass from 10 km over a crossing | `just test`, suite `engine.scene.planetrivers` (new) | 1 s a basin on 6 workers | U7 |
 | P9 | Cloud shell from the climate, seen from above and below, with shadows | the eight pictures pass from space, with no streak at the limb; clouds stay over their place as the eye goes from 243 km to 2 m; weather moves with the origin | `just test-pr`, suite `engine.render.planetclouds` (new) | 2 ms | over 4 ms: painted shell above 20 km |
 | P10 | Plants, stones and far forest on the ball | density by true area within 3 % at a face's middle and corner; trunk within 1 degree of up; no jump in colour over 10 of 255 where trees end; the eight pictures pass from 73 m at a forest's edge | `just test`, suite `engine.vegetation.roundworld` (new) | 16.7 ms a frame at 2 m | 6 chunks of plants a tick cannot keep up at 50 m a second |
+| P10b | Biomes by name: the table above, `GetBiomeAt` (new), plants chosen from it over a whole planet | shares add up to 1 within 0.001 and differ by under 0.05 over 100 m of level ground at 10,000 places; each biome covers 1 % of the land of seed 1 or more; one picture on foot and one from 300 m in each biome passes | `just test`, suite `engine.scene.planetbiomes` (new) | 1 µs a place | a border shows as a line |
+| P10c | More kinds of tree, and species invented from a seed | 1,000 seeds in each biome give recipes inside all bounds and `PLANT_TRIANGLES`; same bits on every machine; one sheet of trees a biome, in which a stranger can tell the biomes apart and no tree looks broken | `just test`, suite `engine.vegetation.invented` (new) | 2 ms a species, the leaf budget of today | over 64 atlases in one view |
 | P11 | Edits: sent only to who is near, read and written by scripts, saved in a file, a data store or a place | 200,000 edited bricks on disk with 65,536 in memory; a player who joins gets only those within reach; written, wiped, read back equal; hostile bytes refused | `just test`, suite `engine.scene.planetedits` (new) | 1 ms a tick | joining takes over 10 s |
 | P12 | Demo, docs, skills, three rounds of optimisation against the budgets, this page cut down | `just check-pr` passes, and all budgets of the first table are met in `release` | `just check-pr`; numbers from `just bench demo.planet` | the first table | three rounds gain under 5 % each |
 | P13 | Later: a world for each group of players far apart, with one store of edits | two players on two sides, each exact to 1 mm; they meet and see each other | `just test`, suite `engine.game.planetgroups` (new) | 10 ms a tick for 4 groups | the worlds disagree about an edit |

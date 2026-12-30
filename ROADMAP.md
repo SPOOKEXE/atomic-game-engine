@@ -145,7 +145,7 @@ DEMO:
 - [x] Was thinking for the `Screen Space Shadows and Micro Shadows test in the forest demo` and level-of-detail shadow system and adding it to the forest demo and engine as a whole too.
 - [x] Also `Custom Engine Forest Showcase [uR5EvBWxN14].webm` is another great demo.
 - [x] Building upon every demo idea listed above, I want to make a demo that generates realistic survival configurable islands with 7 days to die modular generation but super high quality realism. Trees, plants, grass, bushes, water, etc. They will all be polished. GPU driven interactable and non-interactable vegetation, seed-based, full gpu resident, bush trails (when things move through bushes leave trail), wind shaking in bushes and trees and whatnot, sunlight casting shadows in trees, water and foam on water, sun reflection in water, different sounds around those, smoothly mixing terrain/ground (seed-based, gpu mixing), etc.
-- [_] procedural planet demo: a planet, a moon and asteroids in one world, flown from space to the ground and walked on ([scene](docs/system-plans/FULL-PLANET-DEMO.md))
+- [_] procedural planet demo: a planet with named biomes and trees invented from its seed, a moon and asteroids in one world, flown from space to the ground and walked on ([scene](docs/system-plans/FULL-PLANET-DEMO.md))
 
 ### v0.29
 
