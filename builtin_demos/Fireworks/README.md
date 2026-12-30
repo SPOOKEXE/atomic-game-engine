@@ -13,12 +13,13 @@ made is in [the demo's document](../../docs/system-plans/fireworks-demo.md).
 | Library, on the left | 44 fireworks with a picture of each. Type a name or a number to find one. Drag a card onto the timeline, onto a rack or onto the grass, or press it twice. |
 | Inspector, on the right | Flies the picked firework alone, again and again. Under it are the numbers of what is selected, a tool that puts a sequence of shots over the racks, and the settings of the show. |
 | Timeline | The music, and a lane for each rack. A bar is a firework: the thin line is its way up, the block is from its burst until its last star is out. Drag bars to another time or rack. |
-| Cue list | The same as a table. |
+| Cue list | The same as a table. Shift takes all rows up to the one you press, Ctrl one more or less. |
 | Datasheet | Number, name, kind, calibre, height, width, times and approximate cost of each firework and rack, how many the show uses and what they come to. Type into a price to change it for this show. `Copy as CSV` gives it to a spreadsheet. |
 
 `File` opens the two shows the demo brings along, starts an empty one, saves, and shows a show as
 text that can be copied out and pasted back in. A show that is saved lasts as long as the server,
-or longer if the server keeps its data stores on a disk.
+or longer if the server keeps its data stores on a disk. A name that another saved show has gets a
+number behind it.
 
 Everything goes through the server, so several people can work on one show. Undo is one for all.
 
@@ -41,7 +42,7 @@ Everything goes through the server, so several people can work on one show. Undo
 | Press twice | add the picked firework so that it bursts there |
 | Drag a bar | another time or rack. Alt lets it off the beat. |
 | Drag nothing | select what is inside, with Shift on top of what is |
-| Wheel, Shift wheel, middle mouse | zoom, move |
+| Wheel, Shift wheel, middle mouse | zoom, move. Over the names of the racks the wheel goes up and down. |
 | Arrows | half a beat, or a rack up or down |
 | Ctrl C, V, D, A, Delete | copy, paste, duplicate, all, remove |
 
