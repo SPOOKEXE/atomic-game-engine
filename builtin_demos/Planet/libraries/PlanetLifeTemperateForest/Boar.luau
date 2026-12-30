@@ -30,7 +30,7 @@ local Boar: Kinds.Species = {
 	Reach = 260,
 	Slope = 30,
 	Wade = 0.3,
-	Variants = { { Share = 0.16, Size = 1.1 }, { Share = 0.4, Size = 0.92 }, { Share = 0.44, Size = 0.42 } },
+	Variants = { { Share = 0.16, Size = 1.1 }, { Share = 0.4, Size = 0.92 }, { Share = 0.44, Size = 0.5 } },
 	Coat = {
 		Roughness = 0.94,
 		Shag = 2,
