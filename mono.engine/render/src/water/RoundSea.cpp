@@ -5,6 +5,8 @@
 #include "../sky/PlanetClouds.hpp"
 
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/scene/terrain/TerrainSurface.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -135,6 +137,9 @@ namespace engine::render {
 			look.Row.Grid.w = WhiteCrestsFrom(dress.Waves, speed);
 			seas->Looks.push_back(look);
 		}
+		if (scene::HasSmoothTerrain(store))
+			seas->GroundCell = 1.0f / (float(scene::TERRAIN_CHUNK_CELLS) *
+									   std::max(scene::SmoothTerrainSettings(store).Detail, 1.0f));
 		if (held != nullptr) seas->Anchors = held->Anchors;
 		seas->Anchors.resize(water->Balls.size());
 		return seas;
@@ -143,7 +148,9 @@ namespace engine::render {
 	bool SameRoundSeas(const RoundSeas *a, const RoundSeas *b) {
 		if (a == nullptr || b == nullptr) return a == b;
 		const water::RoundWater &one = *a->Water, &other = *b->Water;
-		if (a->Looks.size() != b->Looks.size() || one.Balls.size() != other.Balls.size()) return false;
+		if (a->GroundCell != b->GroundCell || a->Looks.size() != b->Looks.size() ||
+			one.Balls.size() != other.Balls.size())
+			return false;
 		for (size_t index = 0; index < a->Looks.size(); ++index)
 			if (std::memcmp(&a->Looks[index].Row, &b->Looks[index].Row, sizeof(WaterBodyRow)) != 0 ||
 				a->Looks[index].Net != b->Looks[index].Net || a->Looks[index].Wind != b->Looks[index].Wind ||
@@ -356,7 +363,7 @@ namespace engine::render {
 			}
 			// Under water the mesh is all there is, for the ball is seen from inside.
 			const double mesh = over > 0.0 ? std::min(SEA_MESH_METRES, SEA_MESH_SHARE * ball.Radius) : 1.0e9;
-			out.Rows.Reach = {float(mesh), float(reach), 0.0f, 0.0f};
+			out.Rows.Reach = {float(mesh), float(reach), 0.0f, seas.GroundCell};
 
 			out.Row = look.Row;
 			out.Row.Place = {0.0f, float(level), 0.0f, SEA_DEEP};

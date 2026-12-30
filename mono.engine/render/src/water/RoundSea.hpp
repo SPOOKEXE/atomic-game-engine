@@ -81,6 +81,8 @@ namespace engine::render {
 		std::vector<RoundLook> Looks;
 		// One for each of `RoundWater::Balls`. Any view may roll it on.
 		std::vector<RoundAnchor> Anchors;
+		// How wide a cell of the ground may be for each metre it is from the eye.
+		float GroundCell = 0.0f;
 	};
 
 	// The round water of a world for its next picture, or null without any. What `held` has of the

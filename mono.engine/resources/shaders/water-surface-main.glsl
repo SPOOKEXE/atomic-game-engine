@@ -371,10 +371,14 @@ void main() {
 #ifdef WATER_ROUND
 	gl_FragDepth = WaterGoRound();
 	// Most of the ground of a planet lies over its sea, and hides it.
-	if (texelFetch(groundDepth, ivec2(gl_FragCoord.xy), 0).r < AxialDepth(inWorld)) discard;
+	float clears = WaterClearsGround(texelFetch(groundDepth, ivec2(gl_FragCoord.xy), 0).r, AxialDepth(inWorld));
+	if (clears <= 0.0) discard;
 #endif
 	vec2 uv = gl_FragCoord.xy * view.Row.Screen.xy;
 	float shown = WaterShown(inRest, inWater, inNormal.y, inWidth);
+#ifdef WATER_ROUND
+	shown *= clears;
+#endif
 	// What a fall beat up goes on over the lake it falls into: there the river gives way to the
 	// lake, and its foam alone is left. The banks and the last of it fade.
 	float carries = int(body.Row.Extent.w) == WATER_RIVER && shown < 1.0

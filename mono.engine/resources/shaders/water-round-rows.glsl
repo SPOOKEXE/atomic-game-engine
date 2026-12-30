@@ -17,7 +17,8 @@ struct WaterRoundRows {
 	// xyz the way up at the eye, w metres the eye is over the water.
 	vec4 Eye;
 	// x metres from the eye to which the mesh is what one sees, y metres along the ground to which it
-	// goes, z how much the picture is of a lake: 1 with `shoreNow` as its mask.
+	// goes, z how much the picture is of a lake: 1 with `shoreNow` as its mask, w how wide a cell of the
+	// ground may be for each metre it is from the eye.
 	vec4 Reach;
 	// Of a lake: xyz the two ways its mask lies along, in the frame of the anchor, and w one over how
 	// far it goes along them on a ball of radius one.

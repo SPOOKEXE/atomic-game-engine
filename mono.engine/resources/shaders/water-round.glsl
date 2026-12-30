@@ -133,6 +133,18 @@ vec4 inChannel = vec4(0.0);
 float inWidth = 0.0;
 //@}
 
+// How sure it is that a pixel shows water and no land, 0 to 1. Far off the ground is made of flat
+// triangles, whose middles hang metres under the ball, and low land there under the sea.
+//
+// @param ground, axial Metres along the view to what lies behind the water and to the water.
+float WaterClearsGround(float ground, float axial) {
+	vec3 ray = inWorld - view.Row.Eye.xyz;
+	float cell = length(ray) * rows.Rows.Reach.w;
+	float hangs = cell * cell / (2.0 * rows.Rows.Ball.x);
+	float over = (ground - axial) / max(axial, 1e-3) * abs(ray.y);
+	return ground < axial ? 0.0 : hangs < 1e-3 ? 1.0 : smoothstep(hangs, 1.5 * hangs, over);
+}
+
 // @return The depth to write.
 float WaterGoRound() {
 	vec3 at = meshWorld;
