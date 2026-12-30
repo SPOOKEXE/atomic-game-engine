@@ -1,13 +1,13 @@
 # Procedural planets plan
 
-**Status: being built since 2026-12-30, in v0.28.** P1 to P7, P9 and P11 are done, but for the Studio panel of P4 and the misses in the next paragraph.
-P8 and P10 are in part. Most of P12 is not begun. The `Planet` demo flies from space to the ground on F, and every slice is looked at on that flight. Branch: new.
+**Status: being built since 2026-12-30, in v0.28.** P1 to P9 and P11 are done, but for the Studio panel of P4, the look of rivers near by and the misses in the
+next paragraph. P10 is in part. Most of P12 is not begun. The `Planet` demo flies from space to the ground on F, and every slice is looked at on that flight. Branch: new.
 Checked against `7dfc03ad5` on 2026-12-30.
 
 Missed so far, for the rounds of optimisation in P12 `[M]`: a height on a map's mountain costs 1.1 µs (goal 1), the first view of one took
 5.6 and 6.7 s (goal 6), the sea near the eye costs 1.65 ms and 2.12 ms with a coast in the picture (goal 1.5). Sending edits
 costs 0.61 ms a tick on average with 64 players who walk and 2.2 ms at p95, and one tick stalls for 1 s if all of them jump at once. A ball of
-4 m dug on a planet costs 6 to 66 ms, one of 100 m 3.9 s.
+4 m dug on a planet costs 6 to 66 ms, one of 100 m 3.9 s. Rivers cost a height 0.09 µs on average and 0.18 on a mountain (goal 0.1), and their water takes 1.9 to 2.9 ms.
 
 [Terrain](terrain-system.md) owns flat ground and the node graph, and the [planet demo](FULL-PLANET-DEMO.md) owns
 the scene that shows this plan. Marks: `[M]` measured here, `[C]` read in the code, `[U]` said by the user, `[W]` from a
@@ -161,7 +161,7 @@ With the 64 rounds of K10, coarse to fine, that is about 20 s for faces of 2048 
 | join | bake | ground, plants, sky, water | `PlanetMap` (new), read only | an asset named by its content | at load | no map: a plain ball of noise, and a warning |
 | join | map, seed | fine ground | `GroundAt` (new), a pure function | `scene/terrain` | when a chunk is made | none, it has no state |
 | join | map | river net | the course, level, width and bed of each river | the map | when the ground is made | no map: no rivers |
-| join | river net | ground and water | one bed and one surface | `PlanetGround` | always, it is a pure function | cannot be late |
+| join | river net | ground and water | one bed and one surface | `PlanetGround` | always, it is a pure function | the net takes 0.9 s to make on 12 workers, once for a map, and the ground is awaited until then |
 | join | climate | layers, plants, clouds, snow | `ClimateAt` (new) on the CPU, the same map as a cube picture on the GPU | the map | always | temperate |
 | join | gravity | bodies, characters, water, cloth, particles, prediction | `GravityAt` (new) and `UpAt` (new) | `scene` | at the start of a tick, once a body | the world's vector |
 | join | up | K21, shores, plants | `UpAt` | `scene` | as each runs today | +Y |
