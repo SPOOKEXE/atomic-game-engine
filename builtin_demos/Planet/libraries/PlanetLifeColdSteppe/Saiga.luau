@@ -1,5 +1,5 @@
 --!strict
--- The saiga: a sand-coloured antelope no taller than a sheep, on thin legs, with a swollen nose that hangs over its
+-- The saiga: a sand-coloured antelope hardly taller than a sheep, here as large as they get, on thin legs, with a swollen nose that hangs over its
 -- mouth. The buck has ringed horns of clear amber. They live in large herds.
 
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
@@ -33,7 +33,7 @@ local Saiga: Kinds.Species = {
 	Spread = 26,
 	Roam = 130,
 	Length = 1.08,
-	Size = { 1.05, 1.22 },
+	Size = { 1.18, 1.34 },
 	Speed = { 1.0, 3.2, 14 },
 	Stride = { 0.86, 1.6, 3.4 },
 	Lift = 0.06,
@@ -58,8 +58,8 @@ local Saiga: Kinds.Species = {
 			elseif part == "Nostril" then
 				return c(0.030, 0.020, 0.017)
 			end
-			local back = if variant == 3 then c(0.32, 0.205, 0.11) else c(0.245, 0.142, 0.068)
-			local pale = c(0.50, 0.43, 0.33)
+			local back = if variant == 3 then c(0.40, 0.275, 0.16) else c(0.340, 0.215, 0.115)
+			local pale = c(0.60, 0.53, 0.42)
 			local colour = Hair.Worn(back, p, 0.13, 0.24)
 			if part == "Leg" then
 				colour = colour:Lerp(pale, soft(0.1, -0.6, out.X * math.sign(p.X)) * soft(0.25, 0.4, p.Y) * 0.8)

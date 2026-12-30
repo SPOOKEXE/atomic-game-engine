@@ -57,8 +57,8 @@ local Crane: Kinds.Species = {
 			end
 			local colour = Hair.Worn(GREY, p, 0.06, 0.12):Lerp(c(0.29, 0.31, 0.33), soft(0, -0.8, out.Y) * 0.5)
 			-- Black from the face down the front of the neck, with a grey crown and nape.
-			local nape = soft(0.1, 0.7, out.Z) * soft(0.88, 0.84, p.Y) + soft(0.3, 0.8, out.Y) * soft(0.88, 0.91, p.Y)
-			return colour:Lerp(BLACK, soft(-0.10, -0.135, p.Z) * soft(0.56, 0.62, p.Y) * (1 - 0.92 * math.clamp(nape, 0, 1)))
+			local nape = soft(0.55, 0.95, out.Z) * soft(0.88, 0.84, p.Y) + soft(0.3, 0.8, out.Y) * soft(0.88, 0.91, p.Y)
+			return colour:Lerp(BLACK, soft(-0.10, -0.135, p.Z) * soft(0.56, 0.62, p.Y) * (1 - 0.8 * math.clamp(nape, 0, 1)))
 		end,
 		Marks = function(p: Vector3, _out: Vector3, part: string): number
 			return if part == "Body" then soft(0.72, 0.60, p.Y) * 0.5 elseif part == "Wing" then 0.5 elseif part == "Tail" or part == "Plume" then 0.4 else 0
