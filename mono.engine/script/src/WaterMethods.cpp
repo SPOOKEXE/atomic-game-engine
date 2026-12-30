@@ -6,6 +6,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
 #include <engine/script/ScriptCall.hpp>
+#include <engine/water/RoundWater.hpp>
 #include <engine/water/WaterStep.hpp>
 
 #include <algorithm>
@@ -82,6 +83,10 @@ namespace engine::script {
 		std::optional<water::WaterSample> highest;
 		for (const water::CompiledWater &water : waters)
 			if (const auto sample = water.At(place); sample && (!highest || sample->Height > highest->Height))
+				highest = sample;
+		// Seas and lakes of planets, which it only speaks for.
+		if (const auto &round = water::CurrentWater(call.World()).Round; waters.empty() && round != nullptr)
+			if (const auto sample = round->At(place); sample && sample->Body == call.Subject())
 				highest = sample;
 		ReturnWater(call, highest);
 	}

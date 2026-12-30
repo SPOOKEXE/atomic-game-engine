@@ -10,6 +10,7 @@
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherVortex.hpp>
+#include <engine/water/RoundWater.hpp>
 #include <engine/water/WaterStep.hpp>
 #include <engine/weather/Runtime.hpp>
 
@@ -220,28 +221,60 @@ namespace engine::game {
 		// The world's water with its waves taken out. Waves move with a clock a
 		// replay does not have, and a level is the same on every machine.
 		water::WaterField StillWater(ecs::Store &store) {
-			if (store.CountMatching<scene::WaterBody>() == 0) return {};
+			if (store.CountMatching<scene::WaterBody>() == 0 && !water::HasRoundWater(store)) return {};
 			water::WaterField still = water::CurrentWater(store);
 			for (water::CompiledWater &body : still.Bodies)
 				body.Waves = {};
+			if (still.Round != nullptr) {
+				auto round = std::make_shared<water::RoundWater>(*still.Round);
+				for (water::RoundDress &dress : round->Dresses)
+					dress.Waves = {};
+				still.Round = std::move(round);
+			}
 			return still;
 		}
 
+		struct Afloat : water::WaterSample {
+			// How far under the surface the particle is.
+			int64_t Under = 0;
+			// Whether it is of a planet, whose heights are not along Y.
+			bool Round = false;
+		};
+
 		// The water a particle at `position` is in or on.
-		std::optional<water::WaterSample> WaterRound(const water::WaterField &still, const Q3 &position) {
-			if (still.Bodies.empty()) return std::nullopt;
-			const auto sample = still.At(FromQ(position));
-			return sample && position[1] <= ToQ(sample->Height) ? sample : std::nullopt;
+		std::optional<Afloat> WaterRound(const water::WaterField &still, const Q3 &position) {
+			if (still.Bodies.empty() && still.Round == nullptr) return std::nullopt;
+			const core::Vector3 place = FromQ(position);
+			const auto sample = still.At(place);
+			if (!sample) return std::nullopt;
+			Afloat afloat{*sample};
+			if (still.Round != nullptr && still.Round->Of(sample->Body) != nullptr) {
+				// Straight down to the ball, for no axis of the world tells heights there.
+				const water::LevelWater level = still.Round->LevelAt(place);
+				if (level.Field.Bodies.empty()) return std::nullopt;
+				afloat.Under = ToQ(level.Field.Bodies.front().SurfaceY);
+				afloat.Round = true;
+			} else {
+				afloat.Under = ToQ(sample->Height) - position[1];
+			}
+			return afloat.Under >= 0 ? std::optional(afloat) : std::nullopt;
 		}
 
 		// One step afloat: carried along by the water and up to its surface.
-		void Float(PhysicalParticle &particle, const water::WaterSample &sample, int64_t rate) {
+		void Float(PhysicalParticle &particle, const Afloat &sample, int64_t rate) {
 			const Q3 flow = Steadied(sample.Velocity);
 			const int64_t share = std::min(WATER_DRAG / rate, ONE);
+			const int64_t rise = std::min(sample.Under * FLOAT_RATE / ONE, FLOAT_SPEED);
+			if (sample.Round) {
+				const Q3 up = ToQ(sample.Up);
+				for (int axis = 0; axis < 3; ++axis)
+					particle.Velocity[axis] +=
+						(flow[axis] + up[axis] * rise / ONE - particle.Velocity[axis]) * share / ONE;
+				particle.Rolling = false;
+				return;
+			}
 			for (int axis = 0; axis < 3; axis += 2)
 				particle.Velocity[axis] += (flow[axis] - particle.Velocity[axis]) * share / ONE;
-			const int64_t under = ToQ(sample.Height) - particle.Position[1];
-			const int64_t rise = std::min(under * FLOAT_RATE / ONE, FLOAT_SPEED);
 			particle.Velocity[1] += (rise - particle.Velocity[1]) * share / ONE;
 			particle.Rolling = false;
 		}
@@ -443,11 +476,20 @@ namespace engine::game {
 				Q3 next = targets[slot];
 				const std::optional<physics::ColliderHit> &hit = sweepHits[slot];
 				// Water it falls into before it meets anything else.
-				if (const auto met = WaterRound(still, next); met &&
-															  particle.Position[1] > ToQ(met->Height) &&
-															  (!hit || hit->Position.Y < met->Height)) {
+				const auto met = WaterRound(still, next);
+				const bool level = met && !met->Round;
+				const bool fallsIn = met && (level ? particle.Position[1] > ToQ(met->Height) &&
+														 (!hit || hit->Position.Y < met->Height)
+												   : !WaterRound(still, particle.Position) &&
+														 (!hit || WaterRound(still, ToQ(hit->Position))));
+				if (fallsIn) {
 					if (!hit && particle.Rolling) ++probed;
-					next[1] = ToQ(met->Height);
+					const Q3 up = ToQ(met->Up);
+					if (level)
+						next[1] = ToQ(met->Height);
+					else
+						for (int axis = 0; axis < 3; ++axis)
+							next[axis] += up[axis] * met->Under / ONE;
 					log(particle, met->Body, FromQ(next), met->Normal);
 					particle.Position = next;
 					particle.Rolling = false;
