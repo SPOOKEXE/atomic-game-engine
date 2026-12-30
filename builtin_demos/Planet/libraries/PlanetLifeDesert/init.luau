@@ -8,7 +8,6 @@ local ANIMALS: { Kinds.Species } = {
 	require(script.Camel),
 	require(script.Oryx),
 	require(script.Fennec),
-	require(script.Monitor),
 	require(script.Vulture),
 }
 
