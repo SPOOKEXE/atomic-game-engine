@@ -407,6 +407,13 @@ namespace engine::render {
 			all.fill(1.0f);
 			return all;
 		}();
+		// `TerrainDetailsShown` of the set shown, and what it was asked for.
+		struct {
+			uint64_t Set = 0;
+			std::array<double, 3> Eye{};
+			float VoxelSize = 0.0f;
+			std::array<float, scene::TERRAIN_LEVELS> Details{};
+		} Reached;
 		// Whether all of the detail asked for has been shown since the eye came here. Until then
 		// each set is shown as it is, as soon as it is there.
 		bool Arrived = false;

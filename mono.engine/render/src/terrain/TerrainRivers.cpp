@@ -5,6 +5,7 @@
 #include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/water/RiverChannels.hpp>
@@ -74,6 +75,7 @@ namespace engine::render {
 
 	TerrainRiverTable PackTerrainRivers(const scene::RiverNetwork &network) {
 		ENGINE_PROFILE_CAT("pack terrain rivers", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.terrain.rivers.pack");
 		const std::span<const uint32_t> starts = network.SquareStarts(), entries = network.SquareEntries();
 		const std::span<const scene::RiverPoint> points = network.Points();
 		const std::span<const scene::RiverPond> ponds = network.Ponds();
@@ -118,6 +120,7 @@ namespace engine::render {
 		std::span<const water::ChannelPoint> points, std::span<const scene::RiverStretch> stretches
 	) {
 		ENGINE_PROFILE_CAT("pack terrain rivers", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.terrain.rivers.pack");
 		constexpr float SIDE = scene::RiverNetwork::SQUARE_METRES;
 		constexpr int ACROSS = int(scene::RiverNetwork::SQUARES_ACROSS);
 		std::vector<std::pair<uint32_t, uint32_t>> listed;
@@ -181,6 +184,7 @@ namespace engine::render {
 		if (!std::ranges::any_of(works.Roads(), covers) && !std::ranges::any_of(works.Pads(), covers))
 			return 0;
 		ENGINE_PROFILE_CAT("pack terrain works", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.terrain.works.pack");
 		const scene::TerrainWorks::Squares squares = works.CoverSquares();
 		const auto points = uint32_t(works.Points().size());
 		// By point: the layer and the wear of its road in 8 bits each, and which road it is.

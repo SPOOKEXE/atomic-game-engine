@@ -1,6 +1,7 @@
 #include "TerrainChunks.hpp"
 
 #include <engine/core/Clock.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -321,6 +322,7 @@ namespace engine::render {
 			}
 		lock.unlock();
 		Compare(set, samePlaces);
+		ENGINE_DELTA_ROWS("render.terrain.chunks.pick", set.Wishes->size(), set.Fresh.size());
 	}
 
 	void TerrainChunks::Compare(Set &set, bool samePlaces) {
@@ -471,6 +473,8 @@ namespace engine::render {
 		unwanted.reserve(wishes.size());
 		for (const Wish &wish : wishes)
 			unwanted.push_back(wish.Held->Unwanted);
+		// arch-waiver delta-name: only chunks that are not there yet are wished for
+		ENGINE_DELTA_ROWS("render.terrain.chunks.mesh", wishes.size(), wishes.size());
 		meshing->fetch_add(1, std::memory_order_relaxed);
 		Meshing.push_back(Scope.Start(
 			"terrain.mesh",
@@ -580,6 +584,7 @@ namespace engine::render {
 	void TerrainChunkPool::DropSome(std::vector<Wish> &wishes) {
 		if (wishes.empty()) return;
 		ENGINE_PROFILE_CAT("let terrain chunks go", core::ProfileCategory::Terrain);
+		ENGINE_DELTA("render.terrain.chunks.drop");
 		const uint64_t until = core::Clock::Nanoseconds() + LETTING_GO;
 		for (size_t index = 1; !wishes.empty(); ++index) {
 			if (index % 64 == 0 && wishes.size() < MOST_LEAVING && core::Clock::Nanoseconds() > until) return;
@@ -612,6 +617,7 @@ namespace engine::render {
 		}
 		if (Back->Checked < Back->Fresh.size()) return;
 		ENGINE_PROFILE_CAT("show terrain chunks", core::ProfileCategory::Terrain);
+		ENGINE_DELTA_ROWS("render.terrain.chunks.show", wishes.size(), Back->Fresh.size());
 		for (const Wish &wish : wishes)
 			if (!wish.Empty) Back->Drawn.push_back(wish.Held);
 		if (Back->Ground->Round != nullptr)
@@ -824,8 +830,17 @@ namespace engine::render {
 		for (size_t axis = 0; axis < 3 && since > 0.0 && !leapt; ++axis)
 			Going[axis] += ((request.Eye[axis] - before[axis]) / since - Going[axis]) * share;
 
-		std::array<float, scene::TERRAIN_LEVELS> shown =
-			TerrainDetailsShown(Front->Keys, request.Eye, request.Ground.VoxelSize, Front->Detail);
+		// A planet shows thousands of chunks, so an eye that stands asks none of them again.
+		if (Reached.Set != FrontSerial || Reached.Eye != request.Eye ||
+			Reached.VoxelSize != request.Ground.VoxelSize) {
+			Reached.Set = FrontSerial;
+			Reached.Eye = request.Eye;
+			Reached.VoxelSize = request.Ground.VoxelSize;
+			Reached.Details =
+				TerrainDetailsShown(Front->Keys, request.Eye, request.Ground.VoxelSize, Front->Detail);
+			ENGINE_DELTA("render.terrain.chunks.reach");
+		}
+		const std::array<float, scene::TERRAIN_LEVELS> &shown = Reached.Details;
 		// The next set may lack the finest of them, and has to be able to go on from here.
 		const size_t finest = !Arrived ? 0 : Picking ? Asked->Finest : Back ? Back->Finest : 0;
 		for (size_t level = 0; level < shown.size(); ++level) {

@@ -1,5 +1,6 @@
 #include "TerrainSight.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 
 #include <algorithm>
@@ -46,6 +47,7 @@ namespace engine::render {
 
 	void TerrainSight::Hold(std::span<const Place> places, float voxelSize, bool round) {
 		ENGINE_PROFILE_CAT("block terrain chunks", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.terrain.sight.block");
 		Places.assign(places.begin(), places.end());
 		Corners.clear();
 		Blocks.clear();

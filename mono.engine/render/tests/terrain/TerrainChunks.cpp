@@ -13,6 +13,7 @@
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/terrain/RoundGround.hpp>
+#include <engine/testing/CountedWork.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -466,6 +467,18 @@ TEST_CASE("coming down on a planet shows ground at every frame", "[render][terra
 	INFO(frames << " frames, " << sets << " sets, " << most << " chunks at most, " << behind << " behind");
 	core::FrameGraph::SetEnabled(counting);
 	CHECK(holes == 0);
+
+	// An eye that stands asks none of the chunks shown how near they are, and one that goes does.
+	const auto asked = [&] {
+		const auto frame = engine::testing::CountWork([&] { places.Frame(chunks, request(), 1000); });
+		return frame["render.terrain.chunks.reach"].Hits != 0;
+	};
+	places.Settle(chunks, request());
+	CHECK_FALSE(asked());
+	const std::array<double, 3> landed = eye;
+	eye = over(9.0, 0.0);
+	CHECK(asked());
+	eye = landed;
 	REQUIRE(counted.size() == 4);
 	CHECK(counted["planet.heights"] > 1000.0);
 	CHECK(counted["planet.height-time"] > 1.0);
@@ -521,8 +534,12 @@ TEST_CASE("coming down on a planet shows ground at every frame", "[render][terra
 		return TerrainDetailsShown(keys, eye, 8.0f, 1.0f);
 	};
 	const auto end = std::chrono::steady_clock::now() + std::chrono::minutes(1);
-	while (!full() && std::chrono::steady_clock::now() < end)
+	// When the last frame began, since the ground slides by the time from frame to frame.
+	auto began = std::chrono::steady_clock::now();
+	do {
+		began = std::chrono::steady_clock::now();
 		places.Frame(chunks, request(), 60);
+	} while (!full() && std::chrono::steady_clock::now() < end);
 	REQUIRE(full());
 	CHECK(std::ranges::min(details()) > WHOLE);
 	eye = over(8.0, 400.0);
@@ -530,7 +547,6 @@ TEST_CASE("coming down on a planet shows ground at every frame", "[render][terra
 	CHECK(details().back() == 1.0f);
 	const uint64_t stood = chunks.ShownSerial();
 	auto held = chunks.Slides();
-	auto began = std::chrono::steady_clock::now();
 	size_t jumps = 0;
 	float least = 1.0f;
 	do {

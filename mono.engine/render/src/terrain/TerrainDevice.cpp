@@ -7,6 +7,7 @@
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Clock.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/parallel/Process.hpp>
@@ -486,6 +487,7 @@ namespace engine::render {
 				MAXIMUM_TERRAIN_VERTICES
 			);
 		if (taken == 0) return;
+		ENGINE_DELTA_ROWS("render.terrain.chunks.upload", waiting.size(), taken);
 		// They are asked for again in the next frame when this one cannot carry them.
 		const auto giveBack = [&] {
 			for (const TerrainChunks::Chunk *const chunk : waiting.first(taken))
@@ -1021,6 +1023,7 @@ namespace engine::render {
 			written.push_back(slice);
 		}
 		Last.SlicesWritten += uint32_t(written.size());
+		ENGINE_DELTA_ROWS("render.terrain.cover.slices", count, written.size());
 		if (!written.empty()) {
 			SDL_GenerateMipmapsForGPUTexture(command, cover.Colours);
 			ShrinkReliefs(state, command, cover, written);
@@ -1102,6 +1105,7 @@ namespace engine::render {
 
 	void TerrainDevice::ListChunks(std::span<const TerrainLook> looks, Calls &calls) {
 		ENGINE_PROFILE_CAT("list terrain chunks", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.terrain.draws.list");
 		calls.Rows.clear();
 		calls.Runs.clear();
 		calls.Looks.assign(looks.size(), {});
@@ -1395,6 +1399,7 @@ namespace engine::render {
 				uploads.emplace_back(&list.Turf.Arguments, calls);
 			}
 		}
+		ENGINE_DELTA("render.terrain.lists.upload");
 		if (!Send(state.Device, command, uploads)) return false;
 		for (const auto &[to, bytes] : uploads)
 			Last.ListBytes += bytes.size();
@@ -1420,6 +1425,7 @@ namespace engine::render {
 		const Calls &camera = list.Own[size_t(TerrainEye::Camera)];
 		if (slices.Tall <= 0.0f || !camera.Draws(0)) return;
 		ENGINE_PROFILE_CAT("list terrain turf", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.terrain.turf.list");
 		Calls::Look &out = list.Turf.Looks.front();
 		const std::span<const TerrainChunks::Chunk *const> chunks = Shown->Chunks.Shown();
 		// The layers of roads and pads, which may go over any chunk.
@@ -1475,6 +1481,7 @@ namespace engine::render {
 		const Calls &camera = list.Own[size_t(TerrainEye::Camera)];
 		if (Woods.Eye.y <= 0.0f || !camera.Draws(0)) return;
 		ENGINE_PROFILE_CAT("list terrain woods", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.terrain.woods.list");
 		Calls::Look &out = list.Woods.Looks.front();
 		const std::span<const TerrainChunks::Chunk *const> chunks = Shown->Chunks.Shown();
 		for (const Run &run : camera.RunsOf(0)) {
@@ -1544,6 +1551,7 @@ namespace engine::render {
 			return;
 		}
 		own.Set = 0;
+		ENGINE_DELTA("render.terrain.pictures.list");
 		ListChunks(looks, own.Drawn);
 		const auto bytes = std::as_bytes(std::span<const SDL_GPUIndexedIndirectDrawCommand>(own.Drawn.Rows));
 		if (!bytes.empty()) {
