@@ -21,7 +21,7 @@
 
 namespace engine::script {
 	namespace {
-		constexpr const char *TERRAIN_CLASS = "Terrain";
+		constexpr const char *WORKED_TERRAIN_CLASS = "Terrain";
 		constexpr const char *ROAD_CLASS = "TerrainRoad";
 		// What one call reads at most, as `FillHeights` has it.
 		//@{
@@ -174,8 +174,8 @@ namespace engine::script {
 
 	std::span<const InstanceMethod> TerrainWorkInstanceMethods() {
 		static constexpr InstanceMethod METHODS[] = {
-			{"ReadHeights", ReadHeights, TERRAIN_CLASS},
-			{"ReadWater", ReadWater, TERRAIN_CLASS},
+			{"ReadHeights", ReadHeights, WORKED_TERRAIN_CLASS},
+			{"ReadWater", ReadWater, WORKED_TERRAIN_CLASS},
 			{"SetPoints", SetPoints, ROAD_CLASS},
 			{"GetPoints", GetPoints, ROAD_CLASS},
 			{"GetPath", GetPath, ROAD_CLASS},
