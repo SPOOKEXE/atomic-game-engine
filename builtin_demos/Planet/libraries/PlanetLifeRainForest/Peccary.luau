@@ -10,8 +10,8 @@ local Peccary: Kinds.Species = {
 	Name = "Rain Forest Peccary",
 	Rig = "Legs",
 	Way = "Herd",
-	PerKm2 = 13,
-	Count = { 9, 20 },
+	PerKm2 = 28,
+	Count = { 8, 18 },
 	Spread = 13,
 	Roam = 70,
 	Length = 0.95,
@@ -25,7 +25,7 @@ local Peccary: Kinds.Species = {
 	Feeding = 0.75,
 	Lying = 0.1,
 	Shy = 10,
-	Reach = 170,
+	Reach = 140,
 	Slope = 26,
 	Wade = 0.2,
 	Variants = { { Share = 0.8 }, { Share = 0.2, Size = 0.5 } },
@@ -39,16 +39,21 @@ local Peccary: Kinds.Species = {
 				return c(0.55, 0.48, 0.36)
 			end
 			-- The young are russet.
-			local dark = if variant == 2 then c(0.115, 0.055, 0.026) else c(0.042, 0.031, 0.024)
+			local dark = if variant == 2 then c(0.115, 0.055, 0.026) else c(0.115, 0.090, 0.068)
 			if part == "Mane" then
-				return dark:Lerp(c(0.008, 0.007, 0.006), 0.7)
+				return dark:Lerp(c(0.012, 0.010, 0.009), 0.85)
 			elseif part == "Ear" then
 				return dark:Lerp(c(0.2, 0.15, 0.11), soft(0.1, -0.5, out.Z) * 0.5)
 			elseif part == "Leg" then
-				return dark:Lerp(c(0.012, 0.010, 0.009), soft(0.24, 0.10, p.Y))
+				return dark:Lerp(c(0.012, 0.010, 0.009), soft(0.30, 0.14, p.Y))
 			end
-			local colour = dark:Lerp(c(0.014, 0.011, 0.010), soft(0.5, 0.95, out.Y))
-			colour = colour:Lerp(c(0.12, 0.085, 0.055), soft(-0.2, -0.8, out.Y) * 0.6)
+			local colour = dark:Lerp(c(0.024, 0.019, 0.016), soft(0.35, 0.95, out.Y))
+			-- Grizzled, with a pale half collar before the shoulder.
+			colour = colour:Lerp(c(0.19, 0.155, 0.12), soft(-0.1, 0.5, math.noise(p.X * 11, p.Y * 13, p.Z * 6)) * 0.5)
+			if variant == 1 then
+				colour = colour:Lerp(c(0.42, 0.36, 0.28), soft(0.045, 0.020, math.abs(p.Z + 0.135 + (p.Y - 0.42) * 0.35)) * soft(0.75, 0.35, out.Y) * 0.75)
+			end
+			colour = colour:Lerp(c(0.18, 0.13, 0.09), soft(-0.2, -0.8, out.Y) * 0.6)
 			-- White lips and cheeks, run out down the throat, and a bare pink nose.
 			local lip = soft(-0.15, -0.55, out.Y) * soft(-0.24, -0.33, p.Z)
 			colour = colour:Lerp(c(0.66, 0.60, 0.50), lip)

@@ -26,7 +26,7 @@ local Jaguar: Kinds.Species = {
 	Feeding = 0.18,
 	Lying = 0.35,
 	Shy = 14,
-	Reach = 240,
+	Reach = 170,
 	Slope = 32,
 	Wade = 0.4,
 	Coat = {
@@ -41,7 +41,7 @@ local Jaguar: Kinds.Species = {
 			end
 			local gold, white = c(0.36, 0.175, 0.055), c(0.56, 0.49, 0.37)
 			if part == "Ear" then
-				return c(0.015, 0.012, 0.010):Lerp(white, soft(0, -0.5, out.Z) * 0.6)
+				return c(0.015, 0.012, 0.010):Lerp(white, soft(0, -0.5, out.Z) * 0.35)
 			elseif part == "Tail" then
 				-- Ringed and black at its end.
 				local ring = soft(0.2, 0.6, math.sin(p.Z * 62)) * soft(0.80, 0.90, p.Z)
@@ -54,6 +54,8 @@ local Jaguar: Kinds.Species = {
 			colour = colour:Lerp(white, soft(-0.25, -0.72, out.Y))
 			-- White round the mouth and over the eyes, and a dark nose.
 			colour = colour:Lerp(white, soft(-0.725, -0.76, p.Z) * soft(0.600, 0.575, p.Y) * 0.9)
+			local eye = (Vector3.new(math.abs(p.X), p.Y, p.Z) - Vector3.new(0.063, 0.662, -0.712)).Magnitude
+			colour = colour:Lerp(c(0.03, 0.018, 0.012), soft(0.045, 0.020, eye) * 0.9)
 			return colour:Lerp(c(0.05, 0.022, 0.018), soft(-0.790, -0.800, p.Z) * soft(0.575, 0.585, p.Y))
 		end,
 		Marks = function(p: Vector3, out: Vector3, part: string): number
@@ -127,8 +129,8 @@ local Jaguar: Kinds.Species = {
 			{ 1.150, 0.210, 0.020, 0.020, 0.020 },
 			{ 1.175, 0.227, 0.004, 0.004, 0.004 },
 		} })
-		body.Ears({ Foot = Vector3.new(0.066, 0.707, -0.605), Tip = Vector3.new(0.104, 0.791, -0.595), Wide = 0.045, Thick = 0.016 })
-		body.Eyes({ At = Vector3.new(0.050, 0.659, -0.716), Radius = 0.0135 })
+		body.Ears({ Foot = Vector3.new(0.066, 0.707, -0.605), Tip = Vector3.new(0.100, 0.778, -0.595), Wide = 0.040, Thick = 0.016 })
+		body.Eyes({ At = Vector3.new(0.066, 0.664, -0.712), Radius = 0.0155 })
 	end,
 }
 

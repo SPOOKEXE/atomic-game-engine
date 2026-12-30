@@ -1,6 +1,6 @@
 --!strict
--- A tapir: a heavy, dark browser with a short trunk, higher at the rump than at the shoulder. Alone, or a cow with her
--- spotted calf.
+-- A tapir: a heavy browser with a short trunk, higher at the rump than at the shoulder. It is black with a white saddle,
+-- which is what the eye finds in the dark under the trees. Alone, or a cow with her spotted calf.
 
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
 local soft = require(script.Parent.Tones).Soft
@@ -11,7 +11,7 @@ local Tapir: Kinds.Species = {
 	Name = "Rain Forest Tapir",
 	Rig = "Legs",
 	Way = "Herd",
-	PerKm2 = 26,
+	PerKm2 = 48,
 	Count = { 1, 3 },
 	Spread = 6,
 	Roam = 60,
@@ -26,7 +26,7 @@ local Tapir: Kinds.Species = {
 	Feeding = 0.6,
 	Lying = 0.12,
 	Shy = 11,
-	Reach = 260,
+	Reach = 170,
 	Slope = 26,
 	Wade = 0.5,
 	Variants = { { Share = 0.64 }, { Share = 0.36, Size = 0.55 } },
@@ -41,30 +41,39 @@ local Tapir: Kinds.Species = {
 			if part == "Eye" then
 				return c(0.012, 0.009, 0.007)
 			end
-			local back = if variant == 2 then c(0.10, 0.048, 0.022) else c(0.075, 0.046, 0.030)
-			local ash = c(0.24, 0.185, 0.135)
+			local calf = variant == 2
+			local dark = if calf then c(0.115, 0.055, 0.025) else c(0.026, 0.022, 0.021)
+			local worn = math.noise(p.X * 5, p.Y * 6, p.Z * 3.3)
 			if part == "Ear" then
-				return back:Lerp(c(0.6, 0.56, 0.48), soft(1.030, 1.050, p.Y))
-			elseif part == "Mane" then
-				return c(0.018, 0.013, 0.010)
-			elseif part == "Leg" then
-				local colour = back:Lerp(c(0.024, 0.018, 0.015), soft(0.55, 0.30, p.Y))
-				return colour:Lerp(c(0.05, 0.043, 0.037), soft(0.05, 0.03, p.Y))
+				return dark:Lerp(c(0.6, 0.56, 0.48), soft(1.030, 1.050, p.Y))
 			end
-			-- Darker along the back, paler on the flank and below, and an ash throat and cheek.
-			local colour = back:Lerp(c(0.030, 0.020, 0.015), soft(0.45, 0.95, out.Y))
-			colour = colour:Lerp(c(0.115, 0.075, 0.048), soft(-0.1, -0.7, out.Y) * 0.7)
-			local throat = soft(-0.38, -0.60, p.Z) * soft(0.25, -0.55, out.Y)
-			colour = colour:Lerp(ash, throat * 0.85)
-			colour = colour:Lerp(c(0.05, 0.035, 0.028), soft(-0.99, -1.07, p.Z))
-			-- Worn and muddy in places.
-			return colour:Lerp(c(0.135, 0.092, 0.060), soft(0.05, 0.45, math.noise(p.X * 5, p.Y * 6, p.Z * 3.3)) * 0.45)
+			local white = c(0.60, 0.57, 0.51):Lerp(c(0.40, 0.34, 0.27), soft(0.0, 0.5, worn) * 0.6 + soft(0.2, -0.8, out.Y) * 0.35)
+			local colour = dark
+			if part == "Leg" then
+				-- The haunch takes the saddle's white, and its own dark comes up the thigh.
+				if not calf and p.Z > 0.1 then
+					colour = dark:Lerp(white, soft(0.66, 0.74, p.Y + 0.25 * (0.47 - p.Z)))
+				end
+				colour = colour:Lerp(c(0.05, 0.043, 0.037), soft(0.05, 0.03, p.Y))
+				-- Mud to the hocks.
+				return colour:Lerp(c(0.09, 0.062, 0.040), soft(0.30, 0.10, p.Y) * soft(0.10, 0.04, 0.04 - worn * 0.1) * 0.5)
+			end
+			if part == "Tail" then
+				return if calf then dark else white
+			end
+			if not calf then
+				-- The saddle: from behind the shoulder over the rump, open below.
+				colour = dark:Lerp(white, soft(-0.13, -0.07, p.Z + 0.05 * out.Y) * soft(-0.90, -0.62, out.Y))
+			end
+			-- Paler on the cheek and the throat, where the light comes from below.
+			colour = colour:Lerp(if calf then c(0.24, 0.185, 0.135) else c(0.060, 0.050, 0.045), soft(-0.45, -0.65, p.Z) * soft(0.25, -0.55, out.Y) * 0.8)
+			return colour:Lerp(dark:Lerp(c(0.10, 0.07, 0.05), 0.5), soft(0.05, 0.45, worn) * soft(-0.05, -0.25, p.Z) * 0.35)
 		end,
 		Marks = function(p: Vector3, out: Vector3, part: string, variant: number): number
 			return if variant == 2 and part == "Body" and p.Z > -0.6 then soft(-0.75, -0.3, out.Y) * soft(1, 0.8, out.Y) elseif variant == 2 and part == "Leg" then soft(0.35, 0.5, p.Y) else 0
 		end,
 	},
-	Build = function(body: any, level: number)
+	Build = function(body: any)
 		body.Spine({
 			Rows = {
 				{ -1.085, 0.572, 0.020, 0.020, 0.020 },
@@ -126,16 +135,6 @@ local Tapir: Kinds.Species = {
 			{ 0.790, 0.690, 0.020, 0.020, 0.020 },
 			{ 0.805, 0.650, 0.004, 0.004, 0.004 },
 		} })
-		if level < 3 then
-			-- A low crest of bristles from the brow to the withers.
-			body.Blade({ Part = "Mane", Thick = 0.022, Rows = {
-				{ -0.700, 0.905, 0.918, -0.690 },
-				{ -0.600, 0.935, 0.985, -0.585 },
-				{ -0.480, 0.935, 0.995, -0.460 },
-				{ -0.340, 0.925, 0.975, -0.315 },
-				{ -0.180, 0.920, 0.935, -0.150 },
-			} })
-		end
 		body.Ears({ Foot = Vector3.new(0.062, 0.915, -0.640), Tip = Vector3.new(0.122, 1.070, -0.620), Wide = 0.056 })
 		body.Eyes({ At = Vector3.new(0.082, 0.838, -0.815), Radius = 0.0145 })
 	end,
