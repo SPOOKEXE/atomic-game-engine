@@ -3,7 +3,7 @@
 --
 -- Every row names the temperatures in degrees and the moistures from 0 to 1 it likes, and how softly those end, so
 -- one kind of ground thins out into the next. Later rows lie over earlier ones. A Terrain has room for 16 layers, and
--- the last two are left for woods seen from afar.
+-- the last three are left for woods seen from afar.
 local PlanetGround = {}
 
 type Row = {
@@ -24,23 +24,22 @@ local ROWS: { Row } = {
 		Rules = { MaximumMoisture = 0.08, MoistureBlend = 0.24, MinimumTemperature = 10, TemperatureBlend = 6 } },
 	{ Name = "Desert stones", Material = "pebbles", Tile = 2.2, Color = c(0.95, 0.74, 0.56),
 		Rules = { MaximumMoisture = 0.08, MoistureBlend = 0.2, MinimumTemperature = 10, TemperatureBlend = 6, MinimumRock = 0.35, Cover = 0.45, PatchSize = 64 } },
-	{ Name = "Meadow", Material = "meadow", Tile = 3.4, Color = c(0.85, 0.9, 0.7),
+	{ Name = "Meadow", Material = "meadow", Tile = 3.4, Color = c(0.72, 1.05, 0.55),
 		Rules = { MinimumMoisture = 0.32, MoistureBlend = 0.2, MaximumTemperature = 21, TemperatureBlend = 6 } },
-	{ Name = "Wood floor", Material = "woodland", Tile = 3.2, Color = c(0.68, 0.86, 0.55),
+	{ Name = "Wood floor", Material = "woodland", Tile = 3.2, Color = c(0.42, 0.47, 0.33),
 		Rules = { MinimumMoisture = 0.6, MoistureBlend = 0.28 } },
 	{ Name = "Red earth", Material = "track", Tile = 3, Color = c(0.95, 0.66, 0.48),
-		Rules = { MinimumMoisture = 0.5, MoistureBlend = 0.22, MinimumTemperature = 23, TemperatureBlend = 6 } },
-	{ Name = "Rain forest", Material = "woodland", Tile = 3.2, Color = c(0.45, 0.72, 0.34),
-		Rules = { MinimumMoisture = 0.74, MoistureBlend = 0.2, MinimumTemperature = 23, TemperatureBlend = 6 } },
+		Rules = { MinimumMoisture = 0.5, MaximumMoisture = 0.68, MoistureBlend = 0.2, MinimumTemperature = 23, TemperatureBlend = 6 } },
 	{ Name = "Tundra", Material = "meadow", Tile = 5, Color = c(1.25, 0.95, 0.62),
 		Rules = { MaximumTemperature = -4, TemperatureBlend = 8 } },
-	{ Name = "Tundra gravel", Material = "stones", Tile = 2.9, Color = c(0.8, 0.8, 0.78),
-		Rules = { MaximumTemperature = -5, TemperatureBlend = 6, Cover = 0.3, PatchSize = 32 } },
 	{ Name = "Beach", Material = "beach", Tile = 9, Color = c(1, 0.95, 0.88), Rules = { MaximumHeight = 2.5, HeightBlend = 3 } },
 	{ Name = "Scree", Material = "stones", Tile = 2.9, Color = c(0.75, 0.68, 0.6),
 		Rules = { MinimumSlope = 30, SlopeBlend = 10, Cover = 0.55, PatchSize = 32 } },
 	{ Name = "Rock", Material = "crag", Tile = 30, Color = c(0.8, 0.76, 0.72), Rules = { MinimumSlope = 36, SlopeBlend = 10 } },
-	{ Name = "Snow", Color = c(0.86, 0.9, 0.95), Rules = { MaximumTemperature = -13, TemperatureBlend = 6, MaximumSlope = 48, SlopeBlend = 12, Roughness = 0.6 } },
+	-- Snow begins in patches some hundreds of metres below where it lies whole, and leaves steep rock bare.
+	{ Name = "Old snow", Color = c(0.74, 0.78, 0.83),
+		Rules = { MaximumTemperature = -11, TemperatureBlend = 6, MaximumSlope = 38, SlopeBlend = 8, Cover = 0.45, PatchSize = 128, Roughness = 0.7 } },
+	{ Name = "Snow", Color = c(0.86, 0.9, 0.95), Rules = { MaximumTemperature = -18, TemperatureBlend = 7, MaximumSlope = 42, SlopeBlend = 12, Roughness = 0.6 } },
 }
 
 -- Lays the rows on a Terrain.

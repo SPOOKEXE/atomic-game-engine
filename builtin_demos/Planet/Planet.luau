@@ -4,13 +4,14 @@
 -- The keys are in Planet.client.luau. F flies from space down to the ground, along it and out again.
 --
 -- Attributes: `Map` (another baked map, or "noise" for a ball without one), `Seed`, `Radius` and `Relief` (metres), `Latitude`,
--- `Longitude` and `Heading` (degrees, where the low part of the flight begins and which way it goes), and `View`,
--- `Second`, `Held` and `Labels`, which the client reads.
+-- `Longitude` and `Heading` (degrees, where the low part of the flight begins and which way it goes), `Plants` set to
+-- false for bare ground, and `View`, `Second`, `Held`, `Eye` and `Labels`, which the client reads.
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local WorldStreamingService = game:GetService("WorldStreamingService")
 
+local PlanetBiomes = require((script :: any).PlanetBiomes)
 local PlanetFlight = require((script :: any).PlanetFlight)
 local PlanetGround = require((script :: any).PlanetGround)
 
@@ -44,16 +45,14 @@ aurelia.Parent = ground
 
 -- Ice, moss, needles, leaves, grass, red earth and sand, each where the climate has it.
 PlanetGround.Cover(ground)
+if script:GetAttribute("Plants") ~= false then
+	PlanetBiomes.Plant(ground)
+end
 
 -- --- light -------------------------------------------------------------------
 
--- From behind and to the right of the flight, low enough to shape the land. The clock and the latitude that put the
--- sun there turn it about the world's own axes.
-local sun = PlanetFlight.Sun(course, 34, 118)
-local side = if sun.Y >= 0 then 1 else -1
-local across = math.sqrt(sun.Y ^ 2 + sun.Z ^ 2) * side
-Lighting.ClockTime = (12 + math.atan2(sun.X, across) * 12 / math.pi) % 24
-Lighting.GeographicLatitude = math.deg(math.atan2(sun.Z * side, sun.Y * side))
+-- From behind and to the right of the flight, low enough to shape the land.
+PlanetFlight.TurnSun(PlanetFlight.Sun(course, 34, 118))
 Lighting.Brightness = 1.6
 Lighting.Ambient = Color3.new(0.004, 0.005, 0.008)
 Lighting.OutdoorAmbient = Color3.new(0.2, 0.23, 0.28)
@@ -100,11 +99,12 @@ end)
 
 local shot = ((game:GetService("StarterPlayer") :: any).StarterPlayerScripts :: Instance):FindFirstChild("DemoCamera")
 if shot ~= nil then
-	(script :: any).PlanetFlight:Clone().Parent = shot
+	(script :: any).PlanetFlight:Clone().Parent = shot;
+	(script :: any).PlanetBiomes:Clone().Parent = shot
 	shot:SetAttribute("Latitude", course.Latitude)
 	shot:SetAttribute("Longitude", course.Longitude)
 	shot:SetAttribute("Heading", course.Heading)
-	for _, name in { "View", "Second", "Held", "Labels" } do
+	for _, name in { "View", "Second", "Held", "Eye", "Labels" } do
 		shot:SetAttribute(name, script:GetAttribute(name))
 	end
 end

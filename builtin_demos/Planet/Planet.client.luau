@@ -3,15 +3,18 @@
 --
 -- Keys: F flies from space down to the ground, along it and out again, always the same way in the same time. Space
 -- stops the flight where it is and lets it go on. 1 to 8 look at the ball from its eight sides, N to NW. 0 stands
--- on the ground below the eye.
+-- on the ground below the eye. B goes from one biome to the next, a step over its ground.
 --
--- Attributes: `View` is "Flight", or a side such as "NE". `Second` is where the flight begins, and `Held` true stops
--- it there. `Labels` set to false hides the lines of text.
+-- Attributes: `View` is "Flight", a side such as "NE", or a biome such as "Rain Forest". `Second` is where the flight
+-- begins, and `Held` true stops it there. `Eye` is how many metres over the ground a biome is seen from. `Labels` set to
+-- false hides the lines of text.
+local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
+local PlanetBiomes = require((script :: any).PlanetBiomes)
 local PlanetFlight = require((script :: any).PlanetFlight)
 
 local ground = workspace.Terrain
@@ -58,7 +61,7 @@ end
 
 -- --- the eye -----------------------------------------------------------------
 
-local mode = "" -- "Flight", the name of a side, or "On foot"
+local mode = "" -- "Flight", the name of a side or of a biome, or "On foot"
 local path: any = nil -- a `PlanetFlight.Path`, once there is one
 local seconds, held = 0, false
 local speed = 0
@@ -73,8 +76,19 @@ local function takeCamera(field: number)
 	camera.FieldOfView = field
 end
 
+-- The sun stands still over the land of the flight. A biome on the far side brings its own, or it would be seen at
+-- night.
+local function sunOver(latitude: number, longitude: number, heading: number)
+	PlanetFlight.TurnSun(PlanetFlight.Sun({ Latitude = latitude, Longitude = longitude, Heading = heading }, 34, 118))
+end
+
+local function sunOfFlight()
+	sunOver(script:GetAttribute("Latitude") :: number, script:GetAttribute("Longitude") :: number, script:GetAttribute("Heading") :: number)
+end
+
 local function showSide(side: Side)
 	mode, speed = side.Name, 0
+	sunOfFlight()
 	takeCamera(40)
 	-- From two and a half radii up the whole ball is in the picture.
 	local eye = aurelia:PointAt(side.Latitude, side.Longitude, radius * 2.5)
@@ -82,6 +96,42 @@ local function showSide(side: Side)
 	local north = if math.abs(side.Latitude) == 90 then Vector3.zAxis else Vector3.yAxis
 	camera.CFrame = CFrame.lookAt(eye, eye - up, north)
 	print(`Planet: side {side.Name}`)
+end
+
+-- Eyes get used to the shade of a wood within a second or two, and a wood lights itself from leaf to leaf.
+local BRIGHTNESS, AMBIENT, OUTDOOR = Lighting.Brightness, Lighting.Ambient, Lighting.OutdoorAmbient
+local shade, used = 0, 0
+
+local function adapt(part: number)
+	local next = shade + (used - shade) * part
+	if math.abs(next - shade) < 0.001 then
+		return
+	end
+	shade = next
+	Lighting.Brightness = BRIGHTNESS * (1 + 1.4 * shade)
+	Lighting.OutdoorAmbient = OUTDOOR:Lerp(Color3.new(0.55, 0.62, 0.66), shade)
+	Lighting.Ambient = AMBIENT:Lerp(Color3.new(0.14, 0.16, 0.12), shade)
+end
+
+local nextBiome = 1
+
+local function showBiome(index: number)
+	local place = PlanetBiomes.Places[index]
+	nextBiome = index % #PlanetBiomes.Places + 1
+	mode, speed = place.Name, 0
+	sunOver(place.Latitude, place.Longitude, place.Heading)
+	takeCamera(60)
+	local given = script:GetAttribute("Eye")
+	local over = if type(given) == "number" then given else 2.5
+	local eye = aurelia:PointAt(place.Latitude, place.Longitude, heightAt(place.Latitude, place.Longitude) + over)
+	local up = workspace:GetUpAt(eye)
+	local north = (Vector3.yAxis - up * up.Y).Unit
+	local heading = math.rad(place.Heading)
+	-- The higher the eye, the more it looks down, or a hill's height shows nothing but the horizon.
+	look(eye, north * math.cos(heading) + north:Cross(up) * math.sin(heading), up, -math.rad(math.min(over / 20, 14)))
+	used = PlanetBiomes.ShadeAt(aurelia, eye, over)
+	adapt(1)
+	print(`Planet: {place.Name}`)
 end
 
 local function showFlight()
@@ -111,6 +161,7 @@ local function fly(from: number)
 		print(`Planet: the map was there after {waited * 1000 // 1} ms`)
 	end
 	mode, seconds = "Flight", from
+	sunOfFlight()
 	takeCamera(60)
 	showFlight()
 	print("Planet: flight")
@@ -148,6 +199,8 @@ UserInputService.InputBegan:Connect(function(input: InputObject, processed: bool
 		held = not held
 	elseif input.KeyCode == Enum.KeyCode.Zero and mode ~= "On foot" then
 		stand()
+	elseif input.KeyCode == Enum.KeyCode.B then
+		showBiome(nextBiome)
 	else
 		for _, side in SIDES do
 			if side.Key == input.KeyCode then
@@ -185,9 +238,11 @@ local function tell(delta: number)
 	local latitude, longitude = math.deg(math.asin(math.clamp(way.Y, -1, 1))), math.deg(math.atan2(way.X, way.Z))
 	local over = if altitude < 100000 then altitude - heightAt(latitude, longitude) else altitude
 	local where = string.format("%.2f %s  %.2f %s", math.abs(latitude), if latitude < 0 then "S" else "N", math.abs(longitude), if longitude < 0 then "W" else "E")
-	reading.Text = `{metres(over)} over the ground   {metres(speed)}/s   {where}   {string.format("%.1f ms, worst %.1f", since / frames * 1000, worst * 1000)}\n`
-		.. `F fly from space   Space stop   1 to 8 sides   0 on foot   [{mode}{if held then ", stopped" else ""}]`
+	local biome = if altitude < 100000 then PlanetBiomes.NameAt(aurelia, eye) else ""
+	reading.Text = `{metres(over)} over the ground   {metres(speed)}/s   {where}   {biome}   {string.format("%.1f ms, worst %.1f", since / frames * 1000, worst * 1000)}\n`
+		.. `F fly from space   Space stop   1 to 8 sides   B biomes   0 on foot   [{mode}{if held then ", stopped" else ""}]`
 	since, frames, worst = 0, 0, 0
+	used = PlanetBiomes.ShadeAt(aurelia, eye, over)
 end
 
 if script:GetAttribute("Labels") ~= false then
@@ -211,9 +266,8 @@ RunService.Heartbeat:Connect(function(delta: number)
 		end
 		showFlight()
 	end
-	if reading.Parent ~= nil then
-		tell(delta)
-	end
+	tell(delta)
+	adapt(1 - math.exp(-delta * 1.5))
 end)
 
 local view = script:GetAttribute("View")
@@ -228,4 +282,14 @@ if view == "Flight" then
 	held = script:GetAttribute("Held") == true
 	local from = script:GetAttribute("Second")
 	fly(if type(from) == "number" then from else 0)
+end
+for index, place in PlanetBiomes.Places do
+	if place.Name == view then
+		-- Its height comes from the land, which is there once the map is.
+		local waited = 0
+		while aurelia:GetClimateAt(aurelia:PointAt(0, 0, 0)) == nil and waited < 30 do
+			waited += task.wait()
+		end
+		showBiome(index)
+	end
 end

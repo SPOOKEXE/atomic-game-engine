@@ -4,6 +4,8 @@
 --
 -- The whole way lies on one great circle, which goes through `Course.Latitude`, `Course.Longitude` with the
 -- compass at `Course.Heading`. That is where the low part of the flight begins.
+local Lighting = game:GetService("Lighting")
+
 local PlanetFlight = {}
 
 export type Course = { Latitude: number, Longitude: number, Heading: number }
@@ -160,6 +162,18 @@ function PlanetFlight.At(path: Path, seconds: number): Pose
 		Ahead = Vector3.new(ahead[1], ahead[2], ahead[3]),
 		Pitch = math.rad(read(path.Pitch, at)),
 	}
+end
+
+-- Where the sun stands since `TurnSun`.
+PlanetFlight.Sunward = Vector3.yAxis
+
+-- Puts the sun in a direction, by the clock and the latitude that turn it about the world's own axes.
+function PlanetFlight.TurnSun(sun: Vector3)
+	PlanetFlight.Sunward = sun
+	local side = if sun.Y >= 0 then 1 else -1
+	local across = math.sqrt(sun.Y ^ 2 + sun.Z ^ 2) * side
+	Lighting.ClockTime = (12 + math.atan2(sun.X, across) * 12 / math.pi) % 24
+	Lighting.GeographicLatitude = math.deg(math.atan2(sun.Z * side, sun.Y * side))
 end
 
 return PlanetFlight
