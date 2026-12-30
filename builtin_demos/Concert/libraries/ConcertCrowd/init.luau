@@ -129,7 +129,7 @@ local triangles: { number } = {}
 -- Rows that get looser towards the back, with room for the towers.
 local function strew(count: number)
 	local z, number = Places.Rail + 0.75, 0
-	while number < count and z < 130 do
+	while #people < count and z < 170 do
 		local apart = 0.60 + z * 0.0075
 		local half = math.min(19 + z * 0.75, 48)
 		local steps = math.floor(half * 2 / apart)
