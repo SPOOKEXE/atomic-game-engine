@@ -40,11 +40,12 @@ local Skua: Kinds.Species = {
 				return c(0.012, 0.011, 0.012)
 			elseif part == "Leg" then
 				return brown:Lerp(c(0.016, 0.015, 0.016), soft(0.125, 0.11, p.Y))
-			elseif part == "Wing" then
+			elseif part == "Wing" or part == "Far wing" then
 				local x = math.abs(p.X)
 				local colour = brown:Lerp(dark, math.max(soft(0.02, 0.06, p.Z), soft(0.28, 0.36, x)))
-				-- White at the roots of the long feathers.
-				return colour:Lerp(c(0.62, 0.6, 0.55), soft(0.335, 0.365, x) * soft(0.445, 0.41, x) * soft(-0.06, -0.03, p.Z))
+				-- White at the roots of the long feathers. The few points of the far mesh would make half a wing of it.
+				local much = if part == "Wing" then 1 else 0.35
+				return colour:Lerp(c(0.62, 0.6, 0.55), much * soft(0.335, 0.365, x) * soft(0.445, 0.41, x) * soft(-0.06, -0.03, p.Z))
 			elseif part == "Tail" then
 				return dark
 			end
@@ -91,6 +92,7 @@ local Skua: Kinds.Species = {
 			{ 0.335, 0.194, 0.042, 0.002, 0.002 },
 		} })
 		body.Wings({
+			Part = if level < 3 then "Wing" else "Far wing",
 			Shoulder = Vector3.new(0.046, 0.248, -0.055),
 			Elbow = { 0.175, 0.000 },
 			Wrist = { 0.310, -0.055 },

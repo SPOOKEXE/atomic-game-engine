@@ -71,8 +71,8 @@ local Emperor: Kinds.Species = {
 			-- Belly, black line, back.
 			local flank = out.Z + soft(0.25, 0.1, p.Y) * 0.3
 			local colour = WHITE:Lerp(c(0.72, 0.58, 0.24), soft(0.66, 0.9, p.Y) * 0.75)
-			colour = colour:Lerp(BLACK, soft(-0.02, 0.2, flank))
-			colour = colour:Lerp(back:Lerp(c(0.05, 0.058, 0.075), soft(0.5, 0.2, p.Y)), soft(0.35, 0.62, flank))
+			colour = colour:Lerp(BLACK, soft(-0.14, 0.1, flank))
+			colour = colour:Lerp(back:Lerp(c(0.05, 0.058, 0.075), soft(0.5, 0.2, p.Y)), soft(0.28, 0.56, flank))
 			-- The hood, with a drop of gold behind the cheek that runs out on the breast.
 			local hood = soft(0.93, 0.985, p.Y - 0.35 * math.max(p.Z, 0))
 			colour = colour:Lerp(BLACK, hood)
@@ -201,7 +201,7 @@ local Adelie: Kinds.Species = {
 				return BLACK:Lerp(WHITE, math.max(inner, soft(0.8, 0.97, out.Z)))
 			end
 			local flank = out.Z + soft(0.16, 0.06, p.Y) * 0.4
-			local colour = WHITE:Lerp(BLACK, soft(-0.04, 0.24, flank))
+			local colour = WHITE:Lerp(BLACK, soft(-0.14, 0.14, flank))
 			-- The hood ends in a clean line across the throat.
 			return colour:Lerp(BLACK, soft(0.575, 0.603, p.Y))
 		end,
