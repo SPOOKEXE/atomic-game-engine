@@ -105,7 +105,7 @@ function Coat.Values(species: Kinds.Species): (Rect, Rect, Rect)
 	local second = coat.PatternColour or Color3.new()
 	local packed = math.floor(second.R * 255 + 0.5) + math.floor(second.G * 255 + 0.5) * 256 + math.floor(second.B * 255 + 0.5) * 65536
 	return Rect.new(species.Stride[1], species.Stride[2], species.Stride[3], species.Lift or species.Stride[1] * 0.07),
-		Rect.new(feed[1], feed[2], species.Lie or 0, (Rig.Kinds :: { [string]: number })[species.Rig] + math.clamp(feed[3] or 0, 0, 0.99)),
+		Rect.new(feed[1], feed[2], species.Lie or 0, (Rig.Kinds :: { [string]: number })[species.Rig] + (if species.Hops then 8 else 0) + math.clamp(feed[3] or 0, 0, 0.99)),
 		Rect.new(
 			PATTERNS[coat.Pattern or "None"] + math.clamp(if species.Air ~= nil then species.Air.Neck or 0 else 0, 0, 1.9) / 2,
 			coat.PatternSize or 0.1,

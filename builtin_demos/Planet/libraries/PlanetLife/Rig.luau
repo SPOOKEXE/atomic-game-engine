@@ -64,7 +64,7 @@ void Vertex(inout VertexInput v) {
 	#define BACK(a, b) vec2((a).x * (b).x + (a).y * (b).y, (a).x * (b).y - (a).y * (b).x)
 	vec4 one = v.Attribute[1], two = v.Attribute[2], three = v.Attribute[3];
 	float word = floor(v.Value * 32767.0 + 0.5), go = floor(word / 256.0) / 127.0, turn = mod(word, 256.0) / 256.0;
-	float part = one.x, own = v.Random, t = v.Time, rig = floor(pose.w), bow = fract(pose.w), hips = v.UV.y;
+	float part = one.x, own = v.Random, t = v.Time, hops = floor(pose.w / 8.0), rig = floor(pose.w) - 8.0 * hops, bow = fract(pose.w), hips = v.UV.y;
 	float size = one.w > 1e-4 ? length(v.Rest) / one.w : 1.0;
 	vec3 q = v.Rest / size, n = v.RestNormal, rest = q;
 	// Shares of what it does.
@@ -89,6 +89,12 @@ void Vertex(inout VertexInput v) {
 			heave = -0.012 * metres * goes * (1.0 - c) + metres * (0.006 * sin(round_ * 2.0) * goes * (1.0 - c) + 0.016 * sin(round_ - 1.0) * c);
 			pitch = 0.075 * c * sin(round_ + 0.6);
 		} else heave = 0.012 * metres * sin(round_ * 2.0) * goes * (1.0 - flies);
+		if (hops > 0.0) {
+			// Up while no foot is down, nose first.
+			float leap = clamp((turn - 0.42) / 0.58, 0.0, 1.0) * goes * (1.0 - flies);
+			heave = 3.0 * stride.w * sin(3.14159 * leap);
+			pitch = -0.22 * sin(6.2831853 * leap) * (bird ? 0.0 : 1.0);
+		}
 		// A breath, and weight that goes from one side to the other.
 		float breath = stands * sin(t * 1.4 + own * 40.0);
 		if (part < 0.5) {
@@ -184,8 +190,10 @@ void Vertex(inout VertexInput v) {
 			float trot = bird ? walk : front ? (right ? 1.0 : 0.5) : (right ? 0.5 : 0.0);
 			float run = bird ? walk : front ? (right ? 0.64 : 0.5) : (right ? 0.14 : 0.0);
 			float p = fract(turn + mix(mix(walk, trot, b), run, c));
+			if (hops > 0.0) p = fract(turn + (front ? 0.12 : 0.0));
 			// The share of a turn that the foot is down, and never further from the hip than a leg can reach.
 			float down = min(mix(mix(0.64, 0.46, b), 0.3, c), 1.05 * hip.x / metres);
+			if (hops > 0.0) down = min(down, front ? 0.34 : 0.42);
 			float air = clamp((p - down) / (1.0 - down), 0.0, 1.0);
 			float along = p < down ? metres * (p - 0.5 * down) : metres * down * (0.5 - air * air * (3.0 - 2.0 * air));
 			float high = p < down ? 0.0 : sin(3.14159 * pow(air, 0.8)) * stride.w * (1.0 + 0.8 * b + 1.6 * c);
@@ -195,6 +203,7 @@ void Vertex(inout VertexInput v) {
 			// The trunk carries the hip with it.
 			vec2 from = pin + TURN(hip - pin, bows.x, bows.y) + vec2(sink + heave - pitch * hip.y, 0.0);
 			from.x = max(from.x, 0.12 * hip.x);
+			if (hops > 0.0) high = high / (1.0 + 0.8 * b + 1.6 * c) + max(heave - 0.6 * stride.w, 0.0);
 			vec2 foot = vec2(high, toe.y + along * (1.0 - sprawl));
 			// Lying: the feet are drawn in under it.
 			foot.y = mix(foot.y, mix(hip.y, toe.y, 0.4) - (front ? 0.12 : 0.05) * hip.x, lies);

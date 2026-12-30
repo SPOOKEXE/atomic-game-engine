@@ -72,6 +72,9 @@ export type Species = {
 	Stride: { number },
 	-- Metres that a foot is lifted at a walk.
 	Lift: number?,
+	-- True for what goes in leaps with both feet at once: a hare, a frog, a kangaroo, a sparrow. A leap is a stride long
+	-- and some three times `Lift` high.
+	Hops: boolean?,
 	-- Radians that the neck goes down to feed, that the head then turns back up (below 0), and, for one whose neck is too
 	-- short, that the body bows (0 to 0.99). Then metres that the body sinks to lie down. The muzzle has to reach the
 	-- ground: the sheet shows it and the check says how high it is.

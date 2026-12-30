@@ -560,7 +560,9 @@ local function showAnimal(name: string, metres: number): boolean
 	local up = workspace:GetUpAt(place)
 	-- From near by one animal fills the picture, from afar the group.
 	local aim = if metres > 15 then middle:Lerp(place, 0.5) else place
+	-- What swims or soars is looked at from its own height.
 	local wet = kind.Way == "Swim"
+	local aloft = kind.Way == "Circle" or kind.Way == "Wing"
 	aim += up * (if wet then 0 else kind.Length * 0.55)
 	-- Higher from afar, to look over the grass.
 	local low = math.clamp(metres * 0.11, math.min(2.1, kind.Length * 3), 8)
@@ -598,9 +600,9 @@ local function showAnimal(name: string, metres: number): boolean
 		local way = side * math.cos(turn) + ahead * math.sin(turn)
 		local from = place + way * metres
 		local foot = ground:FindGround(from + up * 40, up * -140)
-		if wet or foot ~= nil and workspace:GetWaterAt(foot + up * 0.05) == nil then
+		if wet or aloft or foot ~= nil and workspace:GetWaterAt(foot + up * 0.05) == nil then
 			-- Under water level with it, and never in the bed.
-			local at = if not wet then (foot :: Vector3) + up * low elseif foot ~= nil then from + up * math.max((foot - from):Dot(up) + 0.5, 0.1) else from
+			local at = if aloft then from - up * metres * 0.35 elseif not wet then (foot :: Vector3) + up * low elseif foot ~= nil then from + up * math.max((foot - from):Dot(up) + 0.5, 0.1) else from
 			-- Open ground between, the sun behind the eye, and a side view rather than a tail.
 			local worth = way:Dot(PlanetFlight.Sunward) * 1.2 + math.abs(math.cos(turn)) * 0.6 + math.sin(turn) * 0.3
 			local line = aim - at

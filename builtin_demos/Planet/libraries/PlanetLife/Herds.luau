@@ -164,8 +164,8 @@ local function place(herd: Herd, index: number, leg: number): (number, number)
 	end
 	if not lying(herd, number) and species.Way ~= "Burrow" then
 		-- It feeds on in a loop round its place, and leaves its neighbours theirs.
-		local loop = min(species.Length * 3, if count > 1 then species.Spread * 0.5 / sqrt(count) else species.Length * 3)
-		local turn = leg * 1.15 + seed % 6
+		local loop = min(species.Length * 3, if count > 1 then species.Spread * 0.6 / sqrt(count) else species.Length * 3)
+		local turn = leg * 0.85 + seed % 6
 		x += cos(turn) * loop
 		z += sin(turn) * loop
 	end

@@ -399,6 +399,8 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 		if stock ~= nil then
 			for _, one in herd.Members do
 				hide(stock, one)
+				-- Whoever meets it again finds it where it is by then.
+				one.Placed = false
 			end
 		end
 	end
