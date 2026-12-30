@@ -61,7 +61,7 @@ const float BED = 0.3;
 const float BANK = 0.7;
 
 void main() {
-	float shown = WaterShown(inRest, inWater, inWidth);
+	float shown = WaterShown(inRest, inWater, inNormal.y, inWidth);
 	if (shown < 0.004) discard;
 
 	vec3 toEye = view.Row.Eye.xyz - inWorld;
@@ -79,7 +79,7 @@ void main() {
 	vec4 grain = WaterGrain(distance_, eye, footprint);
 	WaterShoreSurface over = WaterWavesOver(inRest, inWater.x, grain, 0.0);
 	vec3 waveNormal = face ? inNormal : WaterWaveNormal(inNormal, over.Wave.Normal);
-	WaterSheet sheet = SheetAt(inNormal, inFlow, inChannel, inWater.y, inWater.x, WaterAway(distance_) * view.Row.Images.z);
+	WaterSheet sheet = SheetAt(inNormal, inFlow, inChannel, inWater.y, inWater.x, inWater.z, WaterAway(distance_) * view.Row.Images.z);
 	shown *= sheet.Cover;
 	if (shown < 0.004) discard;
 	bool under = face || painted ? !fromAir : WaterFromInside(waveNormal, eye, inWorld, inWater.y, sheet, below);

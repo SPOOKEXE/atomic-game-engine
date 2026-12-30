@@ -272,12 +272,12 @@ vec3 LampGlitter(vec3 normal, vec3 eye, float lit, float roughness) {
 
 void main() {
 	vec2 uv = gl_FragCoord.xy * view.Row.Screen.xy;
-	float shown = WaterShown(inRest, inWater, inWidth);
+	float shown = WaterShown(inRest, inWater, inNormal.y, inWidth);
 	// What a fall beat up goes on over the lake it falls into: there the river gives way to the
 	// lake, and its foam alone is left. The banks and the last of it fade.
 	float carries = int(body.Row.Extent.w) == WATER_RIVER && shown < 1.0
 						? smoothstep(0.02, 0.12, inChannel.w) *
-							  smoothstep(0.0, 0.3, inWater.x - 0.7 * LookNoise(vec3(inChannel.xy * 1.3, view.Row.Eye.w * 0.25)))
+							  smoothstep(0.0, 0.2, inWater.x)
 						: 0.0;
 	if (max(shown, carries) < 0.004) discard;
 
@@ -306,7 +306,7 @@ void main() {
 	vec4 grain = WaterGrain(distance_, eye, footprint);
 	WaterShoreSurface over = WaterWavesOver(inRest, inWater.x, grain, 0.0);
 	vec3 waveNormal = face ? inNormal : WaterWaveNormal(inNormal, over.Wave.Normal);
-	WaterSheet sheet = SheetAt(inNormal, inFlow, inChannel, inWater.y, inWater.x, WaterAway(distance_) * view.Row.Images.z);
+	WaterSheet sheet = SheetAt(inNormal, inFlow, inChannel, inWater.y, inWater.x, inWater.z, WaterAway(distance_) * view.Row.Images.z);
 	shown *= sheet.Cover;
 	carries *= 1.0 - sheet.Share;
 	if (max(shown, carries) < 0.004) discard;
@@ -440,6 +440,8 @@ void main() {
 			WaterLeft(over, inRest), footprint, shoreDepth, sunlight, toSun);
 		foam.a = max(foam.a * foamy * (1.0 - sideways), farSea.White);
 		carries *= foam.a;
+		// The foam of two falls lies one over the other, and the clear water of the upper would hide the lower.
+		if (shown < 0.004 && carries < 0.12) discard;
 		floating = foam.rgb;
 		// Thick foam hides the rest, which is then worked out no closer than it shows.
 		bool hidden = foam.a > 0.85;

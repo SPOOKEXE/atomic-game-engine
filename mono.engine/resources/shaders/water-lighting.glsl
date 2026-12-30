@@ -334,8 +334,9 @@ struct WaterSheet {
 // @param channel The fall's place in its river, as `water-surface.vert` hands it over.
 // @param depth Metres of water in the river there.
 // @param bank 0 at the sides of the river, 1 well inside.
+// @param height The height of the surface at rest there.
 // @param pixel Metres a pixel is wide there.
-WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank, float pixel) {
+WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank, float height, float pixel) {
 	WaterSheet sheet = WaterSheet(0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
 	if (int(body.Row.Extent.w) != WATER_RIVER) return sheet;
 	// Its strands reach the water one by one, in no line.
@@ -384,6 +385,17 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank
 	dense = max(dense * sheet.Thickness / (sheet.Thickness + mix(0.002, 0.02, broken)), 0.3 * broken);
 	// Its sides have the least water and fray first, each strand of them by itself.
 	dense *= smoothstep(0.0, 0.75, bank + (strands - 0.5) * 1.6 * smoothstep(0.0, 0.4, fallen) - 0.05);
+	// Where it strikes, it is thrown up as froth that hides what is behind it, here higher and
+	// there lower.
+	float above = 1.0 - smoothstep(0.25, 0.6, normal.y);
+	for (int end = 0; end < 2; end++) {
+		WaterJoin join = body.Row.Joins[end];
+		if (join.Shape.z > 0.5 && height > join.Shape.y - 0.2) above = min(above, height - join.Shape.y);
+	}
+	float froth = (1.0 - smoothstep(0.1, 0.5, above - 1.4 * (strands - 0.35))) * smoothstep(0.3, 1.0, fallen);
+	dense += 5.0 * froth * smoothstep(0.0, 0.3, bank);
+	sheet.White = max(sheet.White, froth);
+	sheet.Strands = mix(sheet.Strands, 0.62 + 0.38 * sheet.Strands, froth);
 	sheet.Cover = mix(1.0, 1.0 - exp(-dense), sheet.Share);
 	return sheet;
 }
@@ -474,11 +486,19 @@ vec4 WaterFoam(
 		float landing = channel.z > 0.0 ? smoothstep(0.25, 0.75, channel.w) * (1.0 - smoothstep(0.4, 0.9, flow.w)) : 0.0;
 		// What a fall has left floats on over calm water in one string, whatever is under it.
 		float whole = max(landing, 1.0 - smoothstep(0.1, 0.5, flow.w));
-		vec2 beaten = BeatenFoam(vec3(channel.xy, 0.0), length(flow.xyz), channel.w * mix(riffle, 1.0, whole), landing, footprint);
+		// Toward its sides it tears sooner, and in no line.
+		float sides = smoothstep(0.0, 0.75, share + 0.5 * (LookNoise(vec3(channel.xy * 1.1, view.Row.Eye.w * 0.2)) - 0.5) +
+			0.3 * (LookNoise(vec3(channel.xy * 3.7, view.Row.Eye.w * 0.3 + 9.0)) - 0.5) - 0.1);
+		landing *= smoothstep(0.35, 0.9, sides);
+		// From low down a pixel is long and narrow, and the holes still show from side to side.
+		vec3 toEye = view.Row.Eye.xyz - world;
+		float seen = min(footprint, sqrt(footprint * WaterAway(length(toEye)) * view.Row.Images.z));
+		vec2 beaten = BeatenFoam(vec3(channel.xy, 0.0), length(flow.xyz), channel.w * mix(riffle, 1.0, whole) * sides, landing, seen);
 		beaten.x *= min(body.Row.Absorption.a, 1.0);
 		if (beaten.x > foam) {
 			foam = beaten.x;
-			heaped = beaten.y;
+			// The face of a fall has its own light and shade.
+			heaped = mix(beaten.y, 1.0, sheet.Share);
 		}
 	}
 	if (broken > 0.01) {
