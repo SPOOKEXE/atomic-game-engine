@@ -84,7 +84,7 @@ Numbers with no run beside them are targets.
 
 **Patches of SDL.** SDL's graphics layer has indirect draws and no hardware rays, no mesh shaders, no picture for two eyes and no 64 bit
 atomics on images, and its authors
-[plan none soon](https://wiki.libsdl.org/SDL3/CategoryGPU). We keep patches already (`mono.vendor/patches/sdl`). One plan owns each new one: path light the rays, frame
+have no immediate plans for such features (`mono.vendor/sdl/include/SDL3/SDL_gpu.h:179`). We keep patches already (`mono.vendor/patches/sdl`). One plan owns each new one: path light the rays, frame
 budget the two eyes and the rate of shading, cluster geometry whatever its small triangles need. A patch is asked for only after the plan has measured the way
 without it, stands alone, and works on Vulkan first.
 
