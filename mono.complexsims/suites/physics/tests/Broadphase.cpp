@@ -642,7 +642,16 @@ TEST_CASE("still colliders that stay cost the static index no work", "[physics][
 	store.Set<Transform>(walls[7], Transform{CFrame{Vector3{0.0f, 9.0f, 0.0f}}});
 	const auto moved = engine::testing::CountWork([&] { Step(store); });
 	CHECK(moved["physics.broadphase.still.edit"].Visited == 1);
+	CHECK(moved["physics.broadphase.still.edit"].Changed == 1);
 	CHECK(moved["physics.broadphase.still.gather"].Hits == 0);
+
+	// One that is written as it was is looked at, and nothing of it is new.
+	store.ClearChanges();
+	Step(store);
+	store.Set<Transform>(walls[7], Transform{CFrame{Vector3{0.0f, 9.0f, 0.0f}}});
+	const auto same = engine::testing::CountWork([&] { Step(store); });
+	CHECK(same["physics.broadphase.still.edit"].Visited == 1);
+	CHECK(same["physics.broadphase.still.edit"].Changed == 0);
 }
 
 TEST_CASE("a collider that gains a motion leaves the static index", "[physics][broadphase]") {

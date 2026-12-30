@@ -75,6 +75,8 @@ namespace engine::physics {
 			std::vector<uint32_t> &Owed;
 			// Whether an edit reached a collider of the set.
 			bool Edited = false;
+			// How many came, went or are no longer as they were.
+			size_t Renewed = 0;
 
 			// Puts one entity right, whatever it was and whatever it is now. Its
 			// place in the index waits for `Index`.
@@ -98,11 +100,13 @@ namespace engine::physics {
 				if (!belongs) {
 					if (slot == core::IdMap::NOTHING) return false;
 					Edited = true;
+					Renewed++;
 					Remove(entity, slot);
 					return true;
 				}
 				Edited = true;
 				if (slot == core::IdMap::NOTHING) {
+					Renewed++;
 					Add(entity, *transform, *collider);
 					return true;
 				}
@@ -224,7 +228,10 @@ namespace engine::physics {
 				);
 				if (was.TouchDisabled != Shapes[slot].TouchDisabled)
 					PipelineInternals::Solver(World).Rest.Released.push_back(entity);
-				if (!SameEntry(wasRecord, was, Records[slot], Shapes[slot])) Disturbed.push_back(entity);
+				if (!SameEntry(wasRecord, was, Records[slot], Shapes[slot])) {
+					Disturbed.push_back(entity);
+					Renewed++;
+				}
 				if (!IsLoose(slot)) {
 					if (wasRecord.Layer != Records[slot].Layer || !Grid.Refit(slot, proxy.Bounds))
 						Owed.push_back(slot);
@@ -566,7 +573,7 @@ namespace engine::physics {
 			if (!whole) {
 				if (editor.Edited) PipelineInternals::StaticPatchCount(world)++;
 				if (!changed.empty())
-					ENGINE_DELTA_ROWS("physics.broadphase.still.edit", changed.size(), owed.size());
+					ENGINE_DELTA_ROWS("physics.broadphase.still.edit", changed.size(), editor.Renewed);
 				editor.Index();
 			}
 		}
