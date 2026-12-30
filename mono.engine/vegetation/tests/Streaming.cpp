@@ -780,9 +780,15 @@ TEST_CASE("plants of a painted mesh leave its box when its shape arrives", "[veg
 	CollisionShapes shapes;
 	if (const auto *held = CollisionShapesOf(store)) shapes = *held;
 	const std::array<Vector3, 6> corners{
-		Vector3{-1, 0, -1}, Vector3{1, 0, -1}, Vector3{1, 0, 1}, Vector3{-1, 0, 1}, Vector3{1, 1, -1}, Vector3{1, 1, 1}
+		Vector3{-1, 0, -1},
+		Vector3{1, 0, -1},
+		Vector3{1, 0, 1},
+		Vector3{-1, 0, 1},
+		Vector3{1, 1, -1},
+		Vector3{1, 1, 1}
 	};
-	const std::array<uint32_t, 24> triangles{0, 1, 2, 0, 2, 3, 0, 3, 5, 0, 5, 4, 1, 4, 5, 1, 5, 2, 0, 4, 1, 3, 2, 5};
+	const std::array<uint32_t, 24> triangles{0, 1, 2, 0, 2, 3, 0, 3, 5, 0, 5, 4,
+											 1, 4, 5, 1, 5, 2, 0, 4, 1, 3, 2, 5};
 	BakeCollisionShapes(shapes, mesh, corners, triangles);
 	store.SetResource(shapes);
 	for (int tick = 0; tick < 30; ++tick)
