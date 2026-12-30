@@ -1,6 +1,8 @@
 // Round ground: its meshes close on every side of a ball and over cliffs, a way down from
 // space never shows a hole, and it is dug, saved and stood on as flat ground is.
 
+#include "terrain/TerrainStreaming.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -8,6 +10,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
@@ -25,6 +28,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <map>
@@ -32,6 +36,7 @@
 #include <numbers>
 #include <random>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
@@ -249,6 +254,29 @@ namespace {
 		void Look(const PlanetPlace &from) {
 			Store.GetMutable<Transform>(Eye)->Frame =
 				core::CFrame({float(from[0]), float(from[1]), float(from[2])});
+		}
+
+		// Ticks until all that the eye wants stands, however long other threads take over it.
+		//
+		// @return How many cubes were built or taken away.
+		size_t Settle() {
+			size_t changed = 0;
+			const auto end = std::chrono::steady_clock::now() + std::chrono::minutes(3);
+			for (;;) {
+				REQUIRE(std::chrono::steady_clock::now() < end);
+				const size_t now = StreamTerrain(Store);
+				changed += now;
+				const auto &settled = Store.Resource<detail::TerrainHeightsHeld>()->Settled;
+				const core::Vector3 eye = Store.Get<Transform>(Eye)->Frame.Position;
+				if (now == 0 && !settled.Viewers.empty() &&
+					settled.Source.get() == TerrainSnapshotOf(Store).Volume.get() &&
+					settled.Chunks == Store.ComponentMutationVersion(ecs::Components::Of<TerrainChunk>()) &&
+					std::abs(settled.Viewers[0][0] - double(eye.X)) < 8.0 &&
+					std::abs(settled.Viewers[0][1] - double(eye.Y)) < 8.0 &&
+					std::abs(settled.Viewers[0][2] - double(eye.Z)) < 8.0)
+					return changed;
+				std::this_thread::sleep_for(std::chrono::microseconds(300));
+			}
 		}
 
 		ecs::Store Store{"terrain-planet"};
@@ -697,7 +725,7 @@ TEST_CASE("the cubes round somebody on a planet are solid, whoever works them ou
 				3'000.0 + TerrainSnapshotOf(world.Store).Round->Bodies()[0].Land->HeightAt(way);
 			INFO("side " << place);
 			world.Look(Along(middle, way, land + 3.0));
-			for (int tick = 0; tick < 200 && StreamTerrain(world.Store) != 0; ++tick) {}
+			(void)world.Settle();
 			Cubes stands = StandsIn(world.Store);
 			CHECK(stands.size() >= 9);
 			CHECK(stands.size() <= 512);
@@ -720,9 +748,7 @@ TEST_CASE("the cubes round somebody on a planet are solid, whoever works them ou
 				world.Store,
 				{.Kind = TerrainEditKind::Subtract, .Centre = Along(middle, way, land), .Extent = {8, 8, 8}}
 			));
-			size_t built = 0;
-			for (int tick = 0; tick < 40; ++tick)
-				built += StreamTerrain(world.Store);
+			const size_t built = world.Settle();
 			CHECK(built >= 1);
 			CHECK(built <= 24);
 			const Cubes dug = StandsIn(world.Store);
@@ -748,4 +774,78 @@ TEST_CASE("the cubes round somebody on a planet are solid, whoever works them ou
 	const std::vector<Cubes> many = walk();
 	if (idle) parallel::Jobs::Stop();
 	CHECK((one == many));
+}
+
+TEST_CASE("a camera that flies over a planet waits for no ground, and somebody does", "[scene][terrain]") {
+	const Hands hands;
+	TerrainPlanet planet;
+	planet.Radius = 3'000.0f;
+	planet.Relief = 60.0f;
+	planet.Position = {};
+	World world(planet);
+	const TerrainSnapshot ground = TerrainSnapshotOf(world.Store);
+	const auto over = [&](double angle, double height) {
+		const PlanetPlace way{std::sin(angle), std::cos(angle), 0.0};
+		return Along({}, way, 3'000.0 + ground.Round->Bodies()[0].Land->HeightAt(way) + height);
+	};
+	const auto held = [&] { return world.Store.Resource<detail::TerrainHeightsHeld>()->Settled.Standing; };
+	const auto lands = [&](const PlanetPlace &from) {
+		const PlanetPlace up = ground.Round->UpAt(from);
+		float metres = 0.0f;
+		return Lands(
+			StandsIn(world.Store),
+			{float(from[0]), float(from[1]), float(from[2])},
+			{float(-up[0]), float(-up[1]), float(-up[2])},
+			metres
+		);
+	};
+
+	// Too fast to stand on anything: nothing is begun, or what was begun is let go of.
+	for (int tick = 0; tick < 60; ++tick) {
+		world.Look(over(tick * 0.02, 20.0));
+		CHECK(StreamTerrain(world.Store) == 0);
+	}
+	CHECK(StandsIn(world.Store).empty());
+
+	// At a walk's pace and then still, no tick builds more than a few cubes, and all come.
+	size_t most = 0;
+	double angle = 1.2;
+	for (int tick = 0; tick < 200; ++tick) {
+		angle += 2.0 / 3'000.0;
+		world.Look(over(angle, 20.0));
+		const size_t before = StandsIn(world.Store).size();
+		(void)StreamTerrain(world.Store);
+		const size_t after = StandsIn(world.Store).size();
+		most = std::max(most, after - std::min(before, after));
+		// Now and then many are done at once.
+		std::this_thread::sleep_for(std::chrono::milliseconds(tick % 50 == 49 ? 300 : 1));
+	}
+	CHECK(most <= 2);
+	(void)world.Settle();
+	CHECK(lands(over(angle, 20.0)));
+	const size_t stood = held();
+	CHECK(stood >= 9);
+
+	// Gone far off, the old ground goes a few cubes at a time and none is left.
+	for (int tick = 0; tick < 40; ++tick) {
+		world.Look(over(angle + 0.5, 5'000.0));
+		CHECK(StreamTerrain(world.Store) <= 32);
+	}
+	CHECK(StandsIn(world.Store).empty());
+
+	// Somebody far from the camera has ground the moment they are there, whatever it does.
+	const PlanetPlace feet = over(-0.8, 1.0);
+	const ecs::Entity root = world.Store.Create();
+	world.Store.Set(root, Transform{core::CFrame({float(feet[0]), float(feet[1]), float(feet[2])})});
+	const ecs::Entity somebody = world.Store.Create();
+	world.Store.Set(somebody, Character{.Root = root, .Humanoid = {}});
+	world.Store.Set(somebody, RosterMember{});
+	world.Look(over(1.0, 20.0));
+	CHECK(StreamTerrain(world.Store) != 0);
+	CHECK(lands(feet));
+	// A camera beside them asks for nothing more.
+	(void)world.Settle();
+	world.Look(over(-0.8, 6.0));
+	(void)StreamTerrain(world.Store);
+	CHECK(lands(feet));
 }

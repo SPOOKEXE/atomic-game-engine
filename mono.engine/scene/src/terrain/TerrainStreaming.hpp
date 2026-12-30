@@ -54,6 +54,8 @@ namespace engine::scene::detail {
 		size_t Standing = 0;
 	};
 
+	struct GroundWanted;
+
 	// How ground is cut into squares and which of them are wanted.
 	struct GroundSquares {
 		// Metres.
@@ -89,6 +91,15 @@ namespace engine::scene::detail {
 		// Whether things collide with a chunk yet. The one it replaces stays until
 		// then. Empty is at once.
 		std::function<bool(ecs::Entity)> Solid{};
+		// For a camera with nobody near it, whose ground no tick waits for: the cubes round it, or
+		// null while they are not known. Empty where every viewer's ground is waited for.
+		//
+		// @param eye   Metres from the world's zero.
+		// @param wait  Set where these are not the last word, so that the next call has to ask again.
+		std::function<std::shared_ptr<const GroundWanted>(const std::array<double, 3> &eye, bool &wait)>
+			Flown{};
+		// Whether the work for a cube of `Flown` is done. Needed with it.
+		std::function<bool(const GroundSquare &, uint64_t signature)> Made{};
 		// Called when a square's old chunk has gone and its new one is solid.
 		std::function<void(const GroundSquare &)> Replaced{};
 	};

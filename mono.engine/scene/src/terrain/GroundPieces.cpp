@@ -185,7 +185,10 @@ namespace engine::scene::detail {
 	}
 
 	const GroundMesh &GroundPiece::Get(const TerrainSnapshot &ground, const TerrainEditedColumn *edited) {
-		std::call_once(Once, [&] { Mesh = MakeGround(ground, Made, edited); });
+		std::call_once(Once, [&] {
+			Mesh = MakeGround(ground, Made, edited);
+			Done.store(true, std::memory_order_release);
+		});
 		return Mesh;
 	}
 
@@ -205,10 +208,12 @@ namespace engine::scene::detail {
 		const TerrainSnapshot &ground,
 		const std::shared_ptr<const std::vector<TerrainEditedColumn>> &columns,
 		std::span<const GroundSquare> squares,
-		std::span<const uint64_t> signatures
+		std::span<const uint64_t> signatures,
+		bool alone
 	) {
+		ENGINE_PROFILE_CAT("begin ground ahead", core::ProfileCategory::Terrain);
 		// Without workers the tick itself would do it.
-		if (squares.empty() || parallel::Jobs::WorkerCount() == 0) return;
+		if (squares.empty() || (!alone && parallel::Jobs::WorkerCount() == 0)) return;
 		std::shared_ptr<const TerrainSnapshot> shared;
 		for (size_t index = 0; index < squares.size(); ++index) {
 			const GroundPiece *const before = [&]() -> const GroundPiece * {
@@ -223,23 +228,40 @@ namespace engine::scene::detail {
 			if (piece.get() == before) continue;
 			if (shared == nullptr) shared = std::make_shared<const TerrainSnapshot>(ground);
 			(void)Ahead.Start("ground.ahead", [piece, shared, columns] {
+				// Nobody wants it any more.
+				if (piece.use_count() == 1) return;
 				(void)piece->Get(*shared, EditedColumnAt(*columns, piece->Of().Square));
 			});
 		}
 	}
 
 	void GroundPiecesHeld::KeepOnly(std::span<const GroundSquare> squares) {
-		std::erase_if(Pieces, [&](const auto &piece) {
-			return !std::ranges::binary_search(squares, piece->Of().Square);
+		ENGINE_PROFILE_CAT("let ground ahead go", core::ProfileCategory::Terrain);
+		std::vector<std::shared_ptr<GroundPiece>> gone;
+		std::erase_if(Pieces, [&](std::shared_ptr<GroundPiece> &piece) {
+			if (std::ranges::binary_search(squares, piece->Of().Square)) return false;
+			// One that is still to be made is its task's alone, which then leaves it.
+			if (piece->Ready()) gone.push_back(std::move(piece));
+			return true;
 		});
+		// To give meshes back can wait for every other thread that asks for memory.
+		if (!gone.empty() && parallel::Jobs::WorkerCount() != 0)
+			(void)Ahead.Start("ground.let-go", [gone = std::move(gone)]() mutable { gone.clear(); });
 	}
 
 	void GroundPiecesHeld::Follow(const TerrainSnapshot &ground) {
 		// Cubes of places left long ago are worked out again if somebody comes back.
 		constexpr size_t MOST_KNOWN = 1u << 18;
-		if (Recipe != ground.Recipe || Grown.size() > MOST_KNOWN || Empties.size() > MOST_KNOWN) {
+		if (Recipe != ground.Recipe) {
 			Recipe = ground.Recipe;
 			Grown.clear();
+			Empties.clear();
+		}
+		if (Grown.size() > MOST_KNOWN || Empties.size() > MOST_KNOWN) {
+			decltype(Grown) near;
+			for (const std::shared_ptr<GroundPiece> &piece : Pieces)
+				if (const auto at = Grown.find(piece->Of().Square); at != Grown.end()) near.insert(*at);
+			Grown = std::move(near);
 			Empties.clear();
 		}
 		if (Volume == ground.Volume) return;
@@ -325,6 +347,119 @@ namespace engine::scene::detail {
 
 	void GroundPiecesHeld::Tend() {
 		if (Ahead.Outstanding() != 0) Ahead.Poll();
+	}
+
+	bool GroundPiecesHeld::Made(const GroundSquare &square, uint64_t signature) const {
+		const auto at = std::ranges::lower_bound(Pieces, PlaceOf(square), {}, [](const auto &piece) {
+			return PlaceOf(piece->Of().Square);
+		});
+		return at != Pieces.end() && (*at)->Of().Square == square && (*at)->Of().Signature == signature &&
+			   (*at)->Ready();
+	}
+
+	void GroundPiecesHeld::Look(Flight &flight, double extent, double reach, size_t most) {
+		ENGINE_PROFILE_CAT("look round a flight", core::ProfileCategory::Terrain);
+		// Cubes of places flown over are forgotten at so many.
+		constexpr size_t MOST_KNOWN = 1u << 17;
+		if (flight.Forget || flight.Known.size() > MOST_KNOWN) flight.Known.clear();
+		const TerrainSnapshot &ground = *flight.Ground;
+		const TerrainField field = ground.Field();
+		auto wanted = std::make_shared<GroundWanted>();
+		const bool built = ground.Volume != nullptr && !ground.Volume->Bricks().empty();
+		// Ground as steep as a mesh shows it comes no nearer than this, wherever it is.
+		constexpr double STEEP = 2.5;
+		if (built || std::abs(ground.Round->RoughAt(flight.Eye, reach * STEEP)) <= reach * STEEP) {
+			const auto radius = int64_t(std::ceil(reach / extent));
+			std::array<int64_t, 3> middle{};
+			for (size_t axis = 0; axis < 3; ++axis)
+				middle[axis] = int64_t(std::floor(flight.Eye[axis] / extent));
+			for (int64_t z = -radius; z <= radius; ++z)
+				for (int64_t y = -radius; y <= radius; ++y) {
+					if (flight.Stop.load(std::memory_order_relaxed)) return;
+					for (int64_t x = -radius; x <= radius; ++x) {
+						const std::array<int64_t, 3> key{middle[0] + x, middle[1] + y, middle[2] + z};
+						double away = 0.0;
+						bool fits = true;
+						for (size_t axis = 0; axis < 3; ++axis) {
+							const double low = double(key[axis]) * extent;
+							const double part =
+								std::max({low - flight.Eye[axis], 0.0, flight.Eye[axis] - low - extent});
+							away += part * part;
+							fits = fits && key[axis] > INT32_MIN / 64 && key[axis] < INT32_MAX / 64;
+						}
+						if (!fits || away > reach * reach) continue;
+						const TerrainChunkKey chunk{int32_t(key[0]), int32_t(key[1]), int32_t(key[2]), 0};
+						const GroundSquare cube{chunk.X, chunk.Z, chunk.Y};
+						const auto [known, fresh] = flight.Known.try_emplace(cube, false);
+						if (fresh) known->second = RoundGroundIn(field, chunk);
+						// A chunk reads two corners past its own.
+						const auto touched = [&] {
+							constexpr int32_t SIDE = TERRAIN_CHUNK_CELLS;
+							return ground.Volume->Touches(
+								{chunk.X * SIDE - 3, chunk.Y * SIDE - 3, chunk.Z * SIDE - 3},
+								{(chunk.X + 1) * SIDE + 3, (chunk.Y + 1) * SIDE + 3, (chunk.Z + 1) * SIDE + 3}
+							);
+						};
+						if (known->second || (built && touched())) wanted->Squares.push_back({cube, away});
+					}
+				}
+			const auto order = [](const GroundWanted::Square &of) {
+				return std::tuple(of.DistanceSquared, of.Key);
+			};
+			std::ranges::sort(wanted->Squares, {}, order);
+			if (wanted->Squares.size() > most) wanted->Squares.resize(most);
+		}
+		flight.Wanted = std::move(wanted);
+		flight.Found.store(true, std::memory_order_release);
+	}
+
+	std::shared_ptr<const GroundWanted> GroundPiecesHeld::Flown(
+		const TerrainSnapshot &ground,
+		const std::array<double, 3> &eye,
+		double extent,
+		double reach,
+		size_t most,
+		bool &wait
+	) {
+		ENGINE_PROFILE_CAT("follow a flight", core::ProfileCategory::Terrain);
+		const auto apart = [&](const std::array<double, 3> &from) {
+			return std::hypot(eye[0] - from[0], eye[1] - from[1], eye[2] - from[2]);
+		};
+		wait = true;
+		if (!std::isfinite(eye[0] + eye[1] + eye[2])) return nullptr;
+		const double step = apart(std::exchange(LastEye, eye));
+		if (Looking != nullptr && Looking->Found.load(std::memory_order_acquire)) {
+			Seen = std::exchange(Looking, nullptr);
+			for (const GroundWanted::Square &want : Seen->Wanted->Squares)
+				Grown.try_emplace(want.Key, Seen->Known.at(want.Key));
+		}
+		if (Looking != nullptr && (apart(Looking->Eye) > reach || Looking->Ground->Recipe != ground.Recipe)) {
+			Looking->Stop.store(true, std::memory_order_relaxed);
+			Looking = nullptr;
+		}
+		// Kept even so, for what it knows: to let go of that takes the tick too long.
+		const bool here =
+			Seen != nullptr && apart(Seen->Eye) <= reach && Seen->Ground->Recipe == ground.Recipe;
+		const bool current =
+			here && Seen->Ground->Volume == ground.Volume && apart(Seen->Eye) <= extent * 0.25;
+		wait = !current;
+		// It would be through all of it before the first cube is solid.
+		if (step > reach / 8.0) return nullptr;
+		if (!current && Looking == nullptr) {
+			Looking = std::make_shared<Flight>();
+			Looking->Ground = std::make_shared<const TerrainSnapshot>(ground);
+			Looking->Eye = eye;
+			if (Seen != nullptr) {
+				Looking->Known = std::move(Seen->Known);
+				Looking->Forget = Seen->Ground->Recipe != ground.Recipe;
+			}
+			(void)Ahead.Start("ground.look", [flight = Looking, extent, reach, most]() mutable {
+				Look(*flight, extent, reach, most);
+				// What nobody waits for any more goes here, and not at the end of a tick.
+				flight.reset();
+			});
+		}
+		return here ? Seen->Wanted : nullptr;
 	}
 
 	const TerrainEditedColumn *

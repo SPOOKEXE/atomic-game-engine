@@ -18,6 +18,7 @@
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -64,10 +65,17 @@ namespace engine::scene::detail {
 		const Key &Of() const {
 			return Made;
 		}
+		// Whether `Get` gives the mesh at once.
+		//
+		// @threadsafe
+		bool Ready() const {
+			return Done.load(std::memory_order_acquire);
+		}
 
 	  private:
 		Key Made;
 		std::once_flag Once;
+		std::atomic<bool> Done = false;
 		GroundMesh Mesh;
 	};
 
@@ -82,11 +90,14 @@ namespace engine::scene::detail {
 		// saves that tick the work: it makes what is not there by then itself.
 		//
 		// @param signatures Of the squares.
+		// @param alone      Whether no tick would do it itself, so that it is begun without other
+		//                   threads as well.
 		void MakeAhead(
 			const TerrainSnapshot &ground,
 			const std::shared_ptr<const std::vector<TerrainEditedColumn>> &columns,
 			std::span<const GroundSquare> squares,
-			std::span<const uint64_t> signatures
+			std::span<const uint64_t> signatures,
+			bool alone = false
 		);
 
 		// Lets go of every square that is not among these, in their order.
@@ -94,6 +105,25 @@ namespace engine::scene::detail {
 
 		// Lets the work begun ahead move on and end.
 		void Tend();
+
+		// The cubes round a camera that flies, for `GroundSquares::Flown`. They are looked for on
+		// another thread, one place at a time, and a place the camera has left is given up. Null
+		// until the first are found, and while it goes too fast to use any.
+		//
+		// @param extent Metres that a cube is wide.
+		// @param reach  Metres round the eye.
+		// @param most   How many at the most.
+		// @param wait   Set while better ones are on the way.
+		std::shared_ptr<const GroundWanted> Flown(
+			const TerrainSnapshot &ground,
+			const std::array<double, 3> &eye,
+			double extent,
+			double reach,
+			size_t most,
+			bool &wait
+		);
+		// Whether the piece of a cube is there and made.
+		bool Made(const GroundSquare &square, uint64_t signature) const;
 
 		size_t Count() const {
 			return Pieces.size();
@@ -135,6 +165,20 @@ namespace engine::scene::detail {
 		// Whether the ground as it grew may be in a cube, for those somebody was near.
 		std::unordered_map<GroundSquare, bool, SquareHash> Grown;
 		std::unordered_map<GroundSquare, uint64_t, SquareHash> Empties;
+		// One look round a camera that flies. The task has it until `Found` is set.
+		struct Flight {
+			std::shared_ptr<const TerrainSnapshot> Ground;
+			std::array<double, 3> Eye{};
+			std::shared_ptr<const GroundWanted> Wanted;
+			std::atomic<bool> Found = false, Stop = false;
+			// What `Grown` is to the ticks, handed from one look to the next, and whether it is of
+			// other ground.
+			bool Forget = false;
+			std::unordered_map<GroundSquare, bool, SquareHash> Known;
+		};
+		static void Look(Flight &flight, double extent, double reach, size_t most);
+		std::shared_ptr<Flight> Looking, Seen;
+		std::array<double, 3> LastEye{};
 		parallel::TaskScope Ahead{
 			"ground ahead", parallel::TaskLane::Background, core::ProfileCategory::Terrain
 		};

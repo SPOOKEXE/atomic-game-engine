@@ -12,6 +12,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/streaming/Viewers.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
@@ -112,6 +113,9 @@ namespace engine::scene {
 			}
 			return viewers;
 		}
+
+		// What one call builds and takes away for a camera that flies.
+		constexpr size_t FLOWN_BUILDS = 2, FLOWN_GONE = 32;
 
 		// Metres from a square within which somebody stands on it.
 		constexpr double STOOD_ON = 2.0;
@@ -475,6 +479,23 @@ namespace engine::scene {
 		if (terrain != ecs::NULL_ENTITY) {
 			viewers = Viewers(store, squares.Cubes);
 		}
+		// Those whose ground is there when the call returns. A camera is one of them unless it
+		// flies. One beside somebody sees their ground and needs none of its own.
+		std::vector<std::array<double, 3>> standers = viewers;
+		std::shared_ptr<const GroundWanted> flown;
+		const auto *const camera = store.Resource<ActiveCamera>();
+		const bool looks = squares.Flown && !viewers.empty() && camera != nullptr &&
+						   store.Alive(camera->Entity) && store.Has<Transform>(camera->Entity);
+		bool flies = false, unsure = false;
+		if (looks) {
+			// `ViewerPositions` has it first.
+			const std::array<double, 3> eye = viewers.front();
+			standers.erase(standers.begin());
+			flies = std::ranges::none_of(standers, [&](const auto &at) {
+				return std::hypot(at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]) < squares.Extent;
+			});
+			if (!flies) viewers = standers;
+		}
 		// Without a request to observe, which would move every row under whoever holds one.
 		const ecs::ComponentId rows = ecs::Components::Of<TerrainChunk>();
 		const auto standsOn = [&] {
@@ -500,18 +521,19 @@ namespace engine::scene {
 				);
 				return 0;
 			}
+			if (flies) flown = squares.Flown(viewers.front(), unsure);
 			if (const auto *held = store.Resource<TerrainHeightsHeld>()) nearest = held->Wanted;
-			if (nearest == nullptr || nearest->Viewers != viewers || nearest->Extent != squares.Extent ||
+			if (nearest == nullptr || nearest->Viewers != standers || nearest->Extent != squares.Extent ||
 				nearest->Reach != squares.Reach || nearest->Most != most || nearest->Recipe != passes ||
 				nearest->Source != edits) {
 				nearest = std::make_shared<const GroundWanted>(GroundWanted{
-					.Viewers = viewers,
+					.Viewers = standers,
 					.Extent = squares.Extent,
 					.Reach = squares.Reach,
 					.Most = most,
 					.Recipe = passes,
 					.Source = edits,
-					.Squares = WantedChunks(viewers, squares.Extent, squares.Reach, most, squares)
+					.Squares = WantedChunks(standers, squares.Extent, squares.Reach, most, squares)
 				});
 				if (!store.HasResource<TerrainHeightsHeld>()) store.SetResource(TerrainHeightsHeld{});
 				store.ResourceMutable<TerrainHeightsHeld>()->Wanted = nearest;
@@ -563,8 +585,13 @@ namespace engine::scene {
 			doomed.push_back(std::exchange(standing.Old, ecs::NULL_ENTITY));
 			replaced.push_back(key);
 		}
-		for (const ecs::Entity entity : doomed)
-			store.DestroyInstance(entity);
+		// What a flight has left behind is in nobody's way, and all of it at once takes long.
+		if (flies && replaced.empty() && doomed.size() > FLOWN_GONE) doomed.resize(FLOWN_GONE);
+		if (!doomed.empty()) {
+			ENGINE_PROFILE_CAT("let ground squares go", core::ProfileCategory::Terrain);
+			for (const ecs::Entity entity : doomed)
+				store.DestroyInstance(entity);
+		}
 		changed += doomed.size() - replaced.size();
 		if (terrain == ecs::NULL_ENTITY) return changed;
 		if (squares.Replaced)
@@ -597,6 +624,33 @@ namespace engine::scene {
 			signatures.push_back(signature);
 			held += replaces ? 0 : 1;
 		}
+		size_t waits = 0;
+		if (flown != nullptr) {
+			const double near = squares.Reach * squares.Reach;
+			size_t builds = 0;
+			for (const Wanted &want : flown->Squares) {
+				if (builds >= FLOWN_BUILDS || waits >= GROUND_SQUARES_AHEAD) break;
+				const auto standing = present.find(want.Key);
+				const bool replaces = standing != present.end();
+				if (replaces ? standing->second.Chunk != ecs::NULL_ENTITY : held >= squares.Most) continue;
+				if (std::ranges::any_of(standers, [&](const auto &at) {
+						return DistanceSquared(at, want.Key, squares.Extent) <= near;
+					}))
+					continue;
+				const uint64_t signature = squares.Signature(want.Key);
+				if (signature == 0) continue;
+				if (!squares.Made(want.Key, signature)) {
+					later.push_back(want.Key);
+					laterSignatures.push_back(signature);
+					++waits;
+					continue;
+				}
+				++builds;
+				missing.push_back(want.Key);
+				signatures.push_back(signature);
+				held += replaces ? 0 : 1;
+			}
+		}
 		if (squares.Prepare && !missing.empty()) squares.Prepare(missing, signatures);
 		size_t built = 0;
 		{
@@ -624,7 +678,7 @@ namespace engine::scene {
 			if (row.Old == ecs::NULL_ENTITY) continue;
 			(row.Chunk == ecs::NULL_ENTITY ? old : waiting)++;
 		}
-		if (changed + built + missing.size() + doomed.size() + waiting == 0 &&
+		if (changed + built + missing.size() + doomed.size() + waiting + waits == 0 && !unsure &&
 			!store.ComponentMutationEscaped(rows)) {
 			std::vector<ChunkKey> standing;
 			for (const auto &[key, row] : present)
@@ -633,10 +687,23 @@ namespace engine::scene {
 			// Squares that want no chunk, or a newer one, are among the nearest ones too,
 			// and which those are changes with every step.
 			const size_t full = old != 0 ? SIZE_MAX : squares.Most;
-			settled.Slack =
-				wanted.size() >= most && standing.size() < full
-					? 0.0
-					: SlackOf(viewers, standing, squares.Extent, squares.Reach, keep, full, squares.Cubes);
+			// What a flight wants stays as it is for so far, and is no matter of the others.
+			settled.Slack = squares.Extent * 0.25;
+			if (flies)
+				std::erase_if(standing, [&](const ChunkKey &key) {
+					return std::ranges::none_of(standers, [&](const auto &at) {
+						return DistanceSquared(at, key, squares.Extent) <= keepSquared;
+					});
+				});
+			if (!flies || !standers.empty()) {
+				const double slack =
+					wanted.size() >= most && standing.size() < full
+						? 0.0
+						: SlackOf(
+							  standers, standing, squares.Extent, squares.Reach, keep, full, squares.Cubes
+						  );
+				settled.Slack = flies ? std::min(settled.Slack, slack) : slack;
+			}
 			settled.Standing = present.size();
 			if (!store.HasResource<TerrainHeightsHeld>()) store.SetResource(TerrainHeightsHeld{});
 			store.ResourceMutable<TerrainHeightsHeld>()->Settled = std::move(settled);

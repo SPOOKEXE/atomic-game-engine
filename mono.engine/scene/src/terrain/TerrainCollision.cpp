@@ -163,9 +163,11 @@ namespace engine::scene::detail {
 			std::vector<std::shared_ptr<GroundPiece>> pieces;
 			std::vector<GroundSquare> later;
 			SolidChunks solid(store);
+			// Whether a camera flies here, whose ground is made behind the ticks.
+			bool flown = false;
 			// A cube knows its edits by itself.
 			static const auto NONE = std::make_shared<const std::vector<TerrainEditedColumn>>();
-			const GroundSquares squares{
+			GroundSquares squares{
 				.Extent = double(ground.VoxelSize) * TERRAIN_CHUNK_CELLS,
 				.Reach = TerrainSettings(store).ViewDistance,
 				.Most = MAXIMUM_SMOOTH_SQUARES,
@@ -200,6 +202,9 @@ namespace engine::scene::detail {
 						ENGINE_PROFILE_CAT("collide round terrain", core::ProfileCategory::Terrain);
 						for (size_t index = 0; index < missing.size(); ++index)
 							pieces.push_back(held.Hold(ground, missing[index], signatures[index]));
+						// Even so little would wait for threads that are busy with other work.
+						if (std::ranges::all_of(pieces, [](const auto &piece) { return piece->Ready(); }))
+							return;
 						parallel::Jobs::For(
 							pieces.size(),
 							1,
@@ -213,13 +218,21 @@ namespace engine::scene::detail {
 				.Ahead =
 					[&](std::span<const GroundSquare> cubes, std::span<const uint64_t> signatures) {
 						later.assign(cubes.begin(), cubes.end());
-						held.MakeAhead(ground, NONE, cubes, signatures);
+						held.MakeAhead(ground, NONE, cubes, signatures, flown);
 					},
 				.Solid = [&](ecs::Entity chunk) { return solid(chunk); },
 				.Replaced = [&](const GroundSquare &cube) { RaiseBuried(store, ground, cube); },
 			};
+			squares.Flown = [&](const std::array<double, 3> &eye, bool &wait) {
+				flown = true;
+				return held.Flown(ground, eye, squares.Extent, squares.Reach, squares.Most, wait);
+			};
+			squares.Made = [&](const GroundSquare &cube, uint64_t signature) {
+				return held.Made(cube, signature);
+			};
 			const size_t changed = StreamGround(store, terrain, squares, maxBuilds);
-			if (changed != 0) {
+			// A flight also lets go of what it began and has left behind.
+			if (changed != 0 || (flown && held.Count() != 0)) {
 				store.Each<const TerrainChunk>([&](ecs::Entity, const TerrainChunk &chunk) {
 					later.push_back({chunk.X, chunk.Z, chunk.Y});
 				});
