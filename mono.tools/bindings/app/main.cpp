@@ -2521,8 +2521,8 @@ export type VegetationPlant = { Layer: Instance, Species: string, Position: Vect
 export type VegetationClimate = { Temperature: number, Moisture: number, Fertility: number, Slope: number,
 	WaterDistance: number }
 export type VegetationArea = { Layer: Instance, Position: Vector3, Radius: number }
-export type VegetationStats = { Chunks: number, Tiles: number, Waiting: number, Trees: number, GroundPlants: number,
-	Trunks: number, Undrawn: number, Individuals: number, Triangles: number, MeshBytes: number,
+export type VegetationStats = { Chunks: number, Tiles: number, Waiting: number, NearestMissing: number, Trees: number,
+	GroundPlants: number, Trunks: number, Undrawn: number, Individuals: number, Triangles: number, MeshBytes: number,
 	PlantBytes: number, PlaceMilliseconds: number, GrowMilliseconds: number }
 
 -- Node graphs a script builds, runs and draws. The service works on handles;
@@ -7643,8 +7643,8 @@ interface VegetationPlant { Layer: Instance; Species: string; Position: Vector3;
 interface VegetationClimate { Temperature: number; Moisture: number; Fertility: number; Slope: number;
 	WaterDistance: number; }
 interface VegetationArea { Layer: Instance; Position: Vector3; Radius: number; }
-interface VegetationStats { Chunks: number; Tiles: number; Waiting: number; Trees: number; GroundPlants: number;
-	Trunks: number; Undrawn: number; Individuals: number; Triangles: number; MeshBytes: number;
+interface VegetationStats { Chunks: number; Tiles: number; Waiting: number; NearestMissing: number; Trees: number;
+	GroundPlants: number; Trunks: number; Undrawn: number; Individuals: number; Triangles: number; MeshBytes: number;
 	PlantBytes: number; PlaceMilliseconds: number; GrowMilliseconds: number; }
 )TS"
 		R"TS(
