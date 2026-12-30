@@ -11,6 +11,7 @@
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/ToolActivation.hpp>
+#include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/script/AffordanceService.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/ComputeBridge.hpp>
@@ -65,8 +66,9 @@ namespace engine::script {
 		  TextChatCursor(FirstTextChatRecord(store)), ToolActivationCursor(scene::FirstToolActivation(store)),
 		  ContactReportCursor(NextContactReport(store)), InputCursor(FirstInputActionNews(store)),
 		  CharacterCursor(scene::CharacterChangeCursor(store)), VideoEventCursor(gui::FirstVideoEvent(store)),
-		  SoundEventCursor(scene::FirstSoundEvent(store)), TagChangeCursor(scene::FirstTagChange(store)),
-		  MaskChangeCursor(scene::FirstMaskChange(store)) {
+		  SoundEventCursor(scene::FirstSoundEvent(store)),
+		  TerrainRegionCursor(scene::NextTerrainRegionChange(store)),
+		  TagChangeCursor(scene::FirstTagChange(store)), MaskChangeCursor(scene::FirstMaskChange(store)) {
 		ScriptProfile.SetEnabled(limits.ProfileSources);
 	}
 

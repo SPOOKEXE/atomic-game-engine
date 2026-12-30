@@ -634,6 +634,13 @@ namespace engine::script {
 		WebSocketError,
 		WebSocketClientConnected,
 		//@}
+
+		// `Terrain.RegionChanged(key)` - a brush or a script edited a region of the ground
+		// or of painted water, or took its edits away. Fired at the barrier, once a region.
+		// `WriteRegion` is not among them, and a client hears none.
+		//
+		// @since v0.28
+		TerrainRegionChanged,
 	};
 
 	// The signal a `VideoFrame` member name means, or nothing.

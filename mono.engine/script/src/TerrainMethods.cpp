@@ -7,12 +7,15 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace engine::script {
@@ -30,10 +33,9 @@ namespace engine::script {
 		}
 
 		// The ground replicates, so only the machine that owns the world edits it.
-		void RequireOwnGround(ScriptCall &call) {
+		void RequireOwnGround(ScriptCall &call, const char *why = "client scripts cannot change the ground") {
 			RequireTerrain(call);
-			if ((call.Role().Client && !call.Role().Server) || call.World().AdoptOnly())
-				call.Raise("client scripts cannot change the ground");
+			if ((call.Role().Client && !call.Role().Server) || call.World().AdoptOnly()) call.Raise(why);
 		}
 
 		core::Vector3 VectorArgument(ScriptCall &call, size_t index, const char *what) {
@@ -121,17 +123,6 @@ namespace engine::script {
 			Apply(call, edit, scene::TerrainMatter::Water);
 		}
 
-		// Takes away every edit of the ground or of the water, and says whether there was one.
-		bool
-		ClearMatter(ecs::Store &store, const scene::TerrainSnapshot &snapshot, scene::TerrainMatter matter) {
-			std::vector<scene::TerrainPlacedBrick> none;
-			if (snapshot.Volume != nullptr)
-				for (const scene::TerrainPlacedBrick &brick : snapshot.Volume->Bricks())
-					none.push_back({brick.Key, nullptr, 0});
-			scene::SetTerrainBricks(store, none, matter);
-			return !none.empty();
-		}
-
 		// A block whose top is a list of heights, over the floor at `corner`.
 		void FillHeights(ScriptCall &call) {
 			RequireOwnGround(call);
@@ -187,6 +178,7 @@ namespace engine::script {
 		void GetDistance(ScriptCall &call) {
 			RequireTerrain(call);
 			const std::array<double, 3> place = PlaceArgument(call, 0);
+			scene::BringTerrainEdits(call.World(), place, place);
 			const scene::TerrainSnapshot ground = scene::TerrainSnapshotOf(call.World());
 			call.ReturnNumber(scene::TerrainDistanceAt(ground.Field(), place));
 		}
@@ -197,28 +189,57 @@ namespace engine::script {
 			const core::Vector3 line = VectorArgument(call, 1, "FindGround needs a finite Vector3 direction");
 			const double length =
 				std::sqrt(double(line.X) * line.X + double(line.Y) * line.Y + double(line.Z) * line.Z);
+			if (!(length > 0.0)) return call.ReturnNil();
+			const core::Vector3 way{float(line.X / length), float(line.Y / length), float(line.Z / length)};
+			scene::BringTerrainEditsAlong(call.World(), from, way, length);
 			std::array<double, 3> hit{};
-			if (!(length > 0.0) ||
-				!scene::TerrainHit(
-					scene::TerrainSnapshotOf(call.World()),
-					from,
-					{float(line.X / length), float(line.Y / length), float(line.Z / length)},
-					length,
-					hit
-				))
+			if (!scene::TerrainHit(scene::TerrainSnapshotOf(call.World()), from, way, length, hit))
 				return call.ReturnNil();
 			ecs::AttributeValue place;
 			place.Type = ecs::PropertyType::Vector3;
 			place.Vector3 = world::LocalPositionOf(call.World(), {hit[0], hit[1], hit[2]});
 			call.ReturnAttribute(place);
 		}
+
+		constexpr const char *SERVER_KNOWS = "only the server knows what of the ground was edited";
+
+		void GetEditedRegions(ScriptCall &call) {
+			RequireOwnGround(call, SERVER_KNOWS);
+			std::vector<std::string> names;
+			for (const scene::TerrainRegionKey &key : scene::EditedTerrainRegions(call.World()))
+				names.push_back(scene::TerrainRegionName(key));
+			call.ReturnStrings(std::vector<std::string_view>(names.begin(), names.end()));
+		}
+
+		scene::TerrainRegionKey RegionArgument(ScriptCall &call) {
+			const auto key = scene::ParseTerrainRegionName(call.AsString(0));
+			if (!key) call.Raise("that is no key of a terrain region");
+			return *key;
+		}
+
+		void ReadRegion(ScriptCall &call) {
+			RequireOwnGround(call, SERVER_KNOWS);
+			std::vector<std::byte> bytes;
+			if (!scene::ReadTerrainRegion(call.World(), RegionArgument(call), bytes)) return call.ReturnNil();
+			call.ReturnBytes(bytes);
+		}
+
+		// The bytes may come from a data store, so they are looked through before anything changes.
+		void WriteRegion(ScriptCall &call) {
+			RequireOwnGround(call);
+			const scene::TerrainRegionKey key = RegionArgument(call);
+			const std::vector<std::byte> bytes = call.AsBytes(1, scene::MAXIMUM_TERRAIN_REGION_BYTES);
+			if (const char *const fault = scene::WriteTerrainRegion(call.World(), key, bytes))
+				call.Raise((std::string("WriteRegion: ") + fault).c_str());
+			call.ReturnNil();
+		}
 	}
 
 	void ClearTerrain(ScriptCall &call) {
 		RequireOwnGround(call);
 		ecs::Store &store = call.World();
-		const bool ground = ClearMatter(store, scene::TerrainSnapshotOf(store), scene::TerrainMatter::Ground);
-		const bool water = ClearMatter(store, scene::PaintedWaterOf(store), scene::TerrainMatter::Water);
+		const bool ground = scene::ClearTerrainEdits(store, scene::TerrainMatter::Ground);
+		const bool water = scene::ClearTerrainEdits(store, scene::TerrainMatter::Water);
 		call.ReturnBoolean(ground || water);
 	}
 
@@ -240,6 +261,9 @@ namespace engine::script {
 			{"PaintBall", PaintBall, TERRAIN_CLASS},
 			{"GetDistance", GetDistance, TERRAIN_CLASS},
 			{"FindGround", FindGround, TERRAIN_CLASS},
+			{"GetEditedRegions", GetEditedRegions, TERRAIN_CLASS},
+			{"ReadRegion", ReadRegion, TERRAIN_CLASS},
+			{"WriteRegion", WriteRegion, TERRAIN_CLASS},
 		};
 		return METHODS;
 	}

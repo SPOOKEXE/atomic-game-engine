@@ -1623,6 +1623,11 @@ namespace engine::script {
 	// @return The first handler's error, or empty.
 	std::string PumpStreamingEvents(lua_State *state, scene::StreamingEventCursor &cursor);
 
+	// Fires `Terrain.RegionChanged` for the regions edited since `cursor`.
+	//
+	// @return The first handler's error, or empty.
+	std::string PumpTerrainRegions(lua_State *state, uint64_t &cursor);
+
 	// Delivers what a pointer did to the 2D tree since the last beat.
 	//
 	// **Beside `PumpTree` and for the same reason one door along**: the events

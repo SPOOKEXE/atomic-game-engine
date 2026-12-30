@@ -1415,6 +1415,12 @@ declare extern type OriginMovedSignal with
 	function Once(self, handler: (shift: Vector3) -> ()): RBXScriptConnection
 end
 
+-- `Terrain.RegionChanged`, called with the key of the region.
+declare extern type TerrainRegionSignal with
+	function Connect(self, handler: (key: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (key: string) -> ()): RBXScriptConnection
+end
+
 -- `WorldStreamingService.CellSuspended`, called with the cell.
 declare extern type CellSignal with
 	function Connect(self, handler: (cell: string) -> ()): RBXScriptConnection
@@ -5451,6 +5457,14 @@ declare task: {
 				out << "\tfunction GetDistance(self, position: Vector3): number\n";
 				out << "\t-- Where a line as long as `direction` meets the ground, with no chunk needed.\n";
 				out << "\tfunction FindGround(self, origin: Vector3, direction: Vector3): Vector3?\n";
+				out << "\t-- The keys of all regions that were edited, each 32 voxels a side. Server only.\n";
+				out << "\tfunction GetEditedRegions(self): { string }\n";
+				out << "\t-- The edits of a region to keep somewhere, or nil where there are none.\n";
+				out << "\tfunction ReadRegion(self, key: string): buffer?\n";
+				out << "\t-- Puts them back, or takes them away for an empty buffer. Raises for damaged "
+					   "bytes.\n";
+				out << "\tfunction WriteRegion(self, key: string, data: buffer): ()\n";
+				out << "\tRegionChanged: TerrainRegionSignal\n";
 				out << "\t-- float32 metres over Y zero, `spacing` apart along X, then row after row along "
 					   "Z: "
 					   "the ground with its rivers, roads and pads, without what was dug or filled.\n";
@@ -5472,7 +5486,8 @@ declare task: {
 				out << "\t-- Nil while its `Map` is not loaded.\n";
 				out << "\tfunction GetClimateAt(self, position: Vector3): { Temperature: number, Moisture: "
 					   "number, Rock: number }?\n";
-				out << "\t-- The biomes of the ground there by name, whose shares add up to one. Nil likewise.\n";
+				out << "\t-- The biomes of the ground there by name, whose shares add up to one. Nil "
+					   "likewise.\n";
 				out << "\tfunction GetBiomeAt(self, position: Vector3): { [string]: number }?\n";
 			}
 			if (name == "TerrainRoad") {
@@ -8418,6 +8433,11 @@ declare interface OriginMovedSignal {
 	Once(handler: (shift: Vector3) => void): RBXScriptConnection;
 }
 
+declare interface TerrainRegionSignal {
+	Connect(handler: (key: string) => void): RBXScriptConnection;
+	Once(handler: (key: string) => void): RBXScriptConnection;
+}
+
 declare interface CellSignal {
 	Connect(handler: (cell: string) => void): RBXScriptConnection;
 	Once(handler: (cell: string) => void): RBXScriptConnection;
@@ -9876,6 +9896,14 @@ declare const task: {
 				out << "\tGetDistance(position: Vector3): number;\n";
 				out << "\t// Where a line as long as `direction` meets the ground, with no chunk needed.\n";
 				out << "\tFindGround(origin: Vector3, direction: Vector3): Vector3 | null;\n";
+				out << "\t// The keys of all regions that were edited, each 32 voxels a side. Server only.\n";
+				out << "\tGetEditedRegions(): string[];\n";
+				out << "\t// The edits of a region to keep somewhere, or null where there are none.\n";
+				out << "\tReadRegion(key: string): ArrayBuffer | null;\n";
+				out << "\t// Puts them back, or takes them away for an empty buffer. Raises for damaged "
+					   "bytes.\n";
+				out << "\tWriteRegion(key: string, data: ArrayBuffer): void;\n";
+				out << "\treadonly RegionChanged: TerrainRegionSignal;\n";
 				out << "\t// float32 metres over Y zero, `spacing` apart along X, then row after row along "
 					   "Z: "
 					   "the ground with its rivers, roads and pads, without what was dug or filled.\n";
@@ -9895,7 +9923,8 @@ declare const task: {
 				out << "\t// Null while its `Map` is not loaded.\n";
 				out << "\tGetClimateAt(position: Vector3): { Temperature: number; Moisture: number; Rock: "
 					   "number } | null;\n";
-				out << "\t// The biomes of the ground there by name, whose shares add up to one. Null likewise.\n";
+				out << "\t// The biomes of the ground there by name, whose shares add up to one. Null "
+					   "likewise.\n";
 				out << "\tGetBiomeAt(position: Vector3): Record<string, number> | null;\n";
 			}
 			if (name == "TerrainRoad") {

@@ -47,6 +47,8 @@
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/script/Capabilities.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/DataModel.hpp>
@@ -1820,6 +1822,24 @@ namespace engine::script {
 		return firstError;
 	}
 
+	std::string PumpJsTerrainRegions(JSContext *context, uint64_t &cursor) {
+		const ecs::Store &store = *JsOf(context).World;
+		std::string firstError;
+		std::vector<scene::TerrainRegionKey> changed;
+		scene::TakeTerrainRegionChanges(store, cursor, changed);
+		const ecs::Entity terrain = scene::TerrainInstanceOf(store);
+		if (!JsOf(context).Signals.Connected(SignalKind::TerrainRegionChanged, terrain)) return firstError;
+		for (const scene::TerrainRegionKey &key : changed) {
+			const std::string name = scene::TerrainRegionName(key);
+			JSValue argument = JS_NewStringLen(context, name.data(), name.size());
+			std::string failed =
+				FireJsSignal(context, SignalKind::TerrainRegionChanged, terrain, 1, &argument);
+			JS_FreeValue(context, argument);
+			if (firstError.empty()) firstError = std::move(failed);
+		}
+		return firstError;
+	}
+
 	std::string PumpJsGuiEvents(JSContext *context, std::span<const gui::GuiEvent> events) {
 		if (events.empty()) {
 			return {};
@@ -2158,6 +2178,8 @@ namespace engine::script {
 			JS_CGETSET_DEF("PlayerLeftRegion", InstanceTreeSignal<SignalKind::PlayerLeftRegion>, nullptr),
 			JS_CGETSET_DEF("RegionReady", InstanceTreeSignal<SignalKind::RegionReady>, nullptr),
 			JS_CGETSET_DEF("RegionLeaving", InstanceTreeSignal<SignalKind::RegionLeaving>, nullptr),
+			// `Terrain`'s.
+			JS_CGETSET_DEF("RegionChanged", InstanceTreeSignal<SignalKind::TerrainRegionChanged>, nullptr),
 			JS_CGETSET_DEF(
 				"BudgetPressureChanged", InstanceTreeSignal<SignalKind::BudgetPressureChanged>, nullptr
 			),

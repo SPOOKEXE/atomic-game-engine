@@ -367,6 +367,9 @@ namespace engine::script {
 	// The Luau `PumpStreamingEvents`' twin.
 	std::string PumpJsStreamingEvents(JSContext *context, scene::StreamingEventCursor &cursor);
 
+	// The Luau `PumpTerrainRegions`' twin.
+	std::string PumpJsTerrainRegions(JSContext *context, uint64_t &cursor);
+
 	// The JavaScript half of `PumpGuiEvents`, with the same argument rule:
 	// `MouseEnter`, `MouseLeave` and `MouseMoved` get `(x, y)`, and the three
 	// input signals get nothing until there is an `InputObject` to hand them.

@@ -1353,6 +1353,9 @@ namespace engine::script {
 		BreakNewsCursor BreakCursor;
 		// What this runtime has heard of `scene::StreamingEvents`.
 		scene::StreamingEventCursor StreamingCursor;
+		// The next change of `scene::TakeTerrainRegionChanges` this runtime has not delivered.
+		// Starts at the log's end when the runtime is made.
+		uint64_t TerrainRegionCursor = 1;
 		// Where the world's zero was when scripts last heard of it.
 		world::WorldPoint HeardOrigin = world::WorldPointOf(Store, {});
 		// What this runtime has heard of the world's tags. Starts at now when

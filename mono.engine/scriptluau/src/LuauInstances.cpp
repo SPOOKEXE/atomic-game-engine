@@ -10,6 +10,8 @@
 #include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/DataModel.hpp>
 #include <engine/script/InstanceShim.hpp>
@@ -245,6 +247,7 @@ namespace engine::script {
 			{"PlayerEnteredRegion", SignalKind::PlayerEnteredRegion},
 			{"PlayerLeftRegion", SignalKind::PlayerLeftRegion},
 			{"PlayerRemoving", SignalKind::PlayerRemoving},
+			{"RegionChanged", SignalKind::TerrainRegionChanged},
 			{"RegionLeaving", SignalKind::RegionLeaving},
 			{"RegionReady", SignalKind::RegionReady},
 			{"Running", SignalKind::HumanoidRunning},
@@ -1550,6 +1553,22 @@ namespace engine::script {
 		if (news.UnderPressure) {
 			lua_pushboolean(state, *news.UnderPressure);
 			fire(SignalKind::BudgetPressureChanged, 1);
+		}
+		return firstError;
+	}
+
+	std::string PumpTerrainRegions(lua_State *state, uint64_t &cursor) {
+		const ecs::Store &store = *ContextOf(state).World;
+		std::string firstError;
+		std::vector<scene::TerrainRegionKey> changed;
+		scene::TakeTerrainRegionChanges(store, cursor, changed);
+		const ecs::Entity terrain = scene::TerrainInstanceOf(store);
+		if (!ContextOf(state).Signals.Connected(SignalKind::TerrainRegionChanged, terrain)) return firstError;
+		for (const scene::TerrainRegionKey &key : changed) {
+			const std::string name = scene::TerrainRegionName(key);
+			lua_pushlstring(state, name.data(), name.size());
+			std::string failed = FireSignal(state, SignalKind::TerrainRegionChanged, terrain, 1);
+			if (firstError.empty()) firstError = std::move(failed);
 		}
 		return firstError;
 	}

@@ -34,6 +34,11 @@ namespace engine::script {
 	// - `GetDistance(position)` -> number: metres to the ground, negative inside.
 	// - `FindGround(origin, direction)` -> Vector3?: where a line of `direction`'s
 	//   length first meets the ground, however far from any viewer.
+	// - `GetEditedRegions()` -> {string}: the key of every region that was edited, each 32
+	//   voxels a side.
+	// - `ReadRegion(key)` -> buffer?: its edits, or nil where there are none.
+	// - `WriteRegion(key, buffer)`: puts them back. An empty buffer takes them away. Raises for
+	//   bytes that are not of that region or not whole, and changes nothing then.
 	std::span<const InstanceMethod> TerrainInstanceMethods();
 
 	// `Clear()` on a Terrain: puts the ground back as its recipe makes it and takes painted

@@ -1213,6 +1213,7 @@ namespace engine::script {
 
 		// Streaming cells that came and went, where the Luau side delivers them.
 		note(PumpJsStreamingEvents(Context, StreamingCursor));
+		note(PumpJsTerrainRegions(Context, TerrainRegionCursor));
 
 		// Painted masks, where the Luau side delivers them.
 		for (const scene::MaskChange &change : scene::TakeMaskChanges(Store, MaskChangeCursor)) {

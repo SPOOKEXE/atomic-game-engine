@@ -2128,6 +2128,10 @@ namespace engine::script {
 			note(PumpStreamingEvents(State, StreamingCursor));
 		}
 		{
+			ENGINE_PROFILE_CAT("script terrain regions", core::ProfileCategory::Script);
+			note(PumpTerrainRegions(State, TerrainRegionCursor));
+		}
+		{
 			// Painted masks, after the tree so a handler finds the instance where
 			// its tree signals already put it.
 			ENGINE_PROFILE_CAT("script surface masks", core::ProfileCategory::Script);
