@@ -8,8 +8,10 @@
 #include <engine/parallel/Jobs.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <limits>
 #include <type_traits>
 #include <utility>
 
@@ -18,6 +20,13 @@ namespace engine::graph {
 		constexpr size_t BLOCK_ROWS = 64;
 		constexpr size_t CHUNK_BLOCKS = detail::FILTER_GRAIN / BLOCK_ROWS;
 		static_assert(detail::FILTER_GRAIN % BLOCK_ROWS == 0);
+
+		// What is kept of a row beside its box.
+		constexpr uint8_t SKINNED = 1, SHOWS_SMALL = 2;
+
+		uint8_t TraitsOf(const scene::DrawInstance &row) {
+			return uint8_t((row.SkinCount != 0 ? SKINNED : 0) | (ShowsWhenSmall(row) ? SHOWS_SMALL : 0));
+		}
 
 		// Whether the tests over a block of boxes hold for this one too. The limit keeps
 		// every distance far from overflow, and a value that is no number fails it.
@@ -51,15 +60,15 @@ namespace engine::graph {
 		const scene::DrawInstance *const rows = instances.data();
 		Placement *const placements = Placements.data();
 		core::AABB *const boxes = Boxed.data();
-		uint8_t *const skinned = SkinnedRows.data();
+		uint8_t *const traits = Traits.data();
 		size_t made = 0;
-		bool skinChanged = false;
+		bool traitsChanged = false;
 		for (size_t index = begin; index < end; index++) {
 			const scene::DrawInstance &row = rows[index];
-			const uint8_t skin = row.SkinCount != 0 ? 1 : 0;
-			if (index >= known || skinned[index] != skin) {
-				skinned[index] = skin;
-				skinChanged = true;
+			const uint8_t has = TraitsOf(row);
+			if (index >= known || traits[index] != has) {
+				traits[index] = has;
+				traitsChanged = true;
 			}
 			if (index < known && std::memcmp(&placements[index], &row, sizeof(Placement)) == 0) continue;
 			placements[index] = {row.Frame, row.HalfExtent};
@@ -68,15 +77,20 @@ namespace engine::graph {
 		}
 		// A list that got shorter leaves its last block with fewer rows, and that block is
 		// passed here as unknown.
-		if (made == 0 && !skinChanged) return false;
+		if (made == 0 && !traitsChanged) return false;
 
 		Block &shared = Blocks[block];
-		shared = {boxes[begin], false, false};
+		shared = {boxes[begin]};
+		float widest = 0.0f;
 		for (size_t index = begin; index < end; index++) {
 			shared.Bounds = shared.Bounds.Union(boxes[index]);
-			shared.Skinned = shared.Skinned || skinned[index] != 0;
+			shared.Skinned = shared.Skinned || (traits[index] & SKINNED) != 0;
+			widest = (traits[index] & SHOWS_SMALL) != 0
+						 ? std::numeric_limits<float>::infinity()
+						 : std::max(widest, (boxes[index].Maximum - boxes[index].Minimum).MagnitudeSquared());
 			shared.Odd = shared.Odd || !IsPlain(boxes[index]);
 		}
+		shared.Widest = std::sqrt(widest);
 		chunk.Made += made;
 		return true;
 	}
@@ -84,6 +98,7 @@ namespace engine::graph {
 	void RowBounds::Look(
 		std::span<const scene::DrawInstance> instances,
 		const Frustum &frustum,
+		const SmallestSeen &smallest,
 		size_t firstBlock,
 		size_t endBlock,
 		std::vector<uint32_t> &visible
@@ -92,6 +107,8 @@ namespace engine::graph {
 		visible.reserve(std::min(endBlock * BLOCK_ROWS, instances.size()) - firstBlock * BLOCK_ROWS);
 		const scene::DrawInstance *const rows = instances.data();
 		const core::AABB *const boxes = Boxed.data();
+		const uint8_t *const traits = Traits.data();
+		const bool sizes = smallest.Width > 0.0f;
 		for (size_t block = firstBlock; block < endBlock; block++) {
 			const Block &shared = Blocks[block];
 			const size_t begin = block * BLOCK_ROWS;
@@ -100,10 +117,13 @@ namespace engine::graph {
 			// is nowhere further along a plane's normal than its block's, and rounding
 			// keeps that order through the products and the sums of a distance.
 			if (!shared.Skinned && !frustum.Intersects(shared.Bounds)) continue;
+			if (sizes && smallest.LeavesOutAll(shared.Bounds, shared.Widest)) continue;
 			const bool all = frustum.Contains(shared.Bounds);
-			for (size_t index = begin; index < end; index++)
+			for (size_t index = begin; index < end; index++) {
+				if (sizes && (traits[index] & SHOWS_SMALL) == 0 && smallest.LeavesOut(boxes[index])) continue;
 				if (all || MaySee(frustum, rows[index], boxes[index]))
 					visible.push_back(static_cast<uint32_t>(index));
+			}
 		}
 	}
 
@@ -112,7 +132,8 @@ namespace engine::graph {
 		const Frustum &frustum,
 		std::vector<uint32_t> &visible,
 		core::AABB &bounds,
-		uint64_t revision
+		uint64_t revision,
+		const SmallestSeen &smallest
 	) {
 		ENGINE_PROFILE_CAT("graph.cull-bound", core::ProfileCategory::Render);
 		MadeCount = 0;
@@ -132,10 +153,10 @@ namespace engine::graph {
 		// lists end in different places.
 		const size_t before = Placements.size();
 		const size_t known = before == rows ? rows : std::min(before, rows) / BLOCK_ROWS * BLOCK_ROWS;
-		const bool sameView = HaveSeen && SameView(Seen, frustum);
+		const bool sameView = HaveSeen && SameView(Seen, frustum) && SeenSmallest == smallest;
 		Placements.resize(rows);
 		Boxed.resize(rows);
-		SkinnedRows.resize(rows);
+		Traits.resize(rows);
 		Blocks.resize(blocks);
 		const size_t chunkCount = (blocks + CHUNK_BLOCKS - 1) / CHUNK_BLOCKS;
 		if (Chunks.size() < chunkCount) Chunks.resize(chunkCount);
@@ -159,13 +180,14 @@ namespace engine::graph {
 							chunk.Odd = chunk.Odd || Blocks[block].Odd;
 						}
 						if (sameView && !changed) continue;
-						if (!chunk.Odd) Look(instances, frustum, first, last, chunk.Visible);
+						if (!chunk.Odd) Look(instances, frustum, smallest, first, last, chunk.Visible);
 					}
 				},
 				detail::FILTER_PARALLEL_MINIMUM / detail::FILTER_GRAIN
 			);
 		}
 		Seen = frustum;
+		SeenSmallest = smallest;
 		HaveSeen = true;
 
 		bool odd = false;
@@ -178,7 +200,12 @@ namespace engine::graph {
 		if (odd) {
 			// The order such boxes are joined in shows in the bound, so the plain walk does it.
 			HaveSeen = false;
-			return graph::CullAndBound(instances, frustum, visible, bounds);
+			graph::CullAndBound(instances, frustum, visible, bounds);
+			if (smallest.Width > 0.0f)
+				std::erase_if(visible, [&](uint32_t index) {
+					return (Traits[index] & SHOWS_SMALL) == 0 && smallest.LeavesOut(Boxed[index]);
+				});
+			return visible.size();
 		}
 
 		{

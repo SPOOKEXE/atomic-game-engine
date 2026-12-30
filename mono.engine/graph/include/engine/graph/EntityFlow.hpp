@@ -164,6 +164,10 @@ namespace engine::graph {
 
 		// Whether `Projection` is what to use.
 		bool Fitted = false;
+
+		// How many pixels high the picture is, or zero when nobody said. `cull-frustum`
+		// leaves out what looks smaller than its `smallest` only where it is known.
+		float Height = 0.0f;
 	};
 
 	// Named viewpoints, for as long as a view's nodes run.

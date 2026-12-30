@@ -18,6 +18,11 @@ publishes, so this module cannot be `client`.
   view and aspect ratio kept apart.
 - The near plane is `z >= 0`, because `core` pins `GLM_FORCE_DEPTH_ZERO_TO_ONE`. The
   OpenGL form clips the whole scene, so check this first when nothing draws.
+- `cull-frustum` leaves out what looks smaller than its `smallest` pixels, where the
+  `Viewpoint` knows the picture's height. `SmallestSeen` measures the diagonal of the
+  whole box, so nothing that could cover a pixel goes, and `ShowsWhenSmall` names the
+  rows that stay at any size. The bound still counts every row, for shadows are fitted
+  to it.
 - `order-draw` orders what is see-through by `scene::OrderAlong` when rays are
   parallel, and by distance from the eye when they are not.
 - A nonzero revision passed to `CullAndBound` or `RunEntityNode` promises that the same

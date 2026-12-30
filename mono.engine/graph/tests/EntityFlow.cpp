@@ -364,6 +364,35 @@ TEST_CASE("authored entity nodes execute as one composable flow", "[graph][entit
 	CHECK_FALSE(filteredCull.BoundedAll);
 	CHECK_FALSE(entities.IsWholeDrawList(Name("culled")));
 
+	// A picture of a known height leaves out what is too small in it, from either kind of
+	// list, unless the node asks for everything.
+	{
+		std::vector<DrawInstance> crumbs = instances;
+		for (DrawInstance &row : crumbs) {
+			row.Frame.Position.Z = -50.0f;
+			row.HalfExtent = {1e-5f, 1e-5f, 1e-5f};
+		}
+		crumbs[2].EmissiveStrength = 1.0f;
+		for (const auto input : {all, tagged}) {
+			frustum.Reads = {input, camera};
+			const auto left = [&](float height, const char *smallest) {
+				Viewpoint viewpoint;
+				viewpoint.Height = height;
+				viewpoints.Set(Name("camera"), viewpoint);
+				frustum.Parameters.clear();
+				if (smallest != nullptr) frustum.Parameters = {NodeParameter{Name("smallest"), smallest}};
+				RunEntityNode(graph, frustum, crumbs, viewpoint, 1.0f, entities, viewpoints);
+				return Vec(entities.Get(Name("culled")));
+			};
+			const std::vector<uint32_t> plain = left(0.0f, nullptr);
+			CHECK(plain.size() >= 3);
+			CHECK(left(720.0f, "0") == plain);
+			CHECK(left(720.0f, nullptr) == (input == all ? std::vector<uint32_t>{2} : std::vector<uint32_t>{}));
+		}
+		viewpoints.Set(Name("camera"), fallback);
+		frustum.Parameters.clear();
+	}
+
 	// A camera's own tags narrow what it draws and nothing else: the bounds its
 	// shadows are fitted to still hold the whole world.
 	frustum.Name = Name("camera-tags");

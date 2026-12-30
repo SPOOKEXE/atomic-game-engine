@@ -18,6 +18,9 @@
 #include <engine/graph/Frustum.hpp>
 #include <engine/scene/DrawInstance.hpp>
 
+#include <glm/mat4x4.hpp>
+#include <glm/vec4.hpp>
+
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -43,6 +46,49 @@ namespace engine::graph {
 	// a raised arm is above it. A limb turned about any joint in the box stays within twice
 	// the box's own half diagonal of its middle, so that is the room it gets.
 	bool MaySee(const Frustum &frustum, const scene::DrawInstance &instance, const core::AABB &box);
+
+	// How many pixels across a thing has to look for `cull-frustum` to keep it, where the
+	// node does not say. Under this it covers one sample of the picture in five at the most.
+	inline constexpr float SMALLEST_PIXELS = 0.6f;
+
+	// How small a thing may look before a view leaves it out.
+	//
+	// An imported place holds a hundred thousand parts, and seen from its edge most of them
+	// are smaller than a pixel: they cover no sample, or one by luck, and cost what any
+	// other part costs.
+	//
+	// @since v0.28
+	struct SmallestSeen {
+		// How deep a point lies in the view: the last row of the view-projection.
+		glm::vec4 Depth{0.0f};
+
+		// The widest box left out at a depth of one, in world units. Zero leaves nothing out.
+		float Width = 0.0f;
+
+		// @param viewProjection What the view sees through.
+		// @param height         How many pixels high its picture is.
+		// @param pixels         What looks smaller across than this is left out. Zero or less,
+		//                       or a picture of no height, leaves nothing out.
+		static SmallestSeen Of(const glm::mat4 &viewProjection, float height, float pixels);
+
+		bool operator==(const SmallestSeen &) const = default;
+
+		// Whether a box looks smaller than the smallest one kept, by its diagonal, so from
+		// no side is it larger. A box beside or behind the eye never does.
+		bool LeavesOut(const core::AABB &box) const {
+			const core::Vector3 middle = (box.Minimum + box.Maximum) * 0.5f;
+			const float least =
+				Width * (Depth.x * middle.X + Depth.y * middle.Y + Depth.z * middle.Z + Depth.w);
+			return least > 0.0f && (box.Maximum - box.Minimum).MagnitudeSquared() < least * least;
+		}
+
+		// Whether every box inside `bounds` whose diagonal is at most `widest` is left out.
+		bool LeavesOutAll(const core::AABB &bounds, float widest) const;
+	};
+
+	// Whether a row shows more than its box does, so that no size on screen leaves it out:
+	// what glows shows through bloom, and bones, effects and its own shader may draw outside.
+	bool ShowsWhenSmall(const scene::DrawInstance &instance);
 
 	// Fills `visible` with the indices of the instances a frustum may see.
 	//

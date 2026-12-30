@@ -310,20 +310,35 @@ namespace engine::graph {
 		} else if (kind == "cull-frustum") {
 			const std::string *mode = node.Parameter(core::Name("culling"));
 			const Viewpoint viewpoint = viewpointFor(node.Reads);
+			const auto smallestFor = [&node](const Viewpoint &from, const glm::mat4 &sees) {
+				return SmallestSeen::Of(
+					sees, from.Height, node.Number(core::Name("smallest"), SMALLEST_PIXELS)
+				);
+			};
+			const auto leaveOut = [&](const SmallestSeen &smallest) {
+				if (smallest.Width <= 0.0f) return;
+				std::erase_if(into, [&](uint32_t index) {
+					return !ShowsWhenSmall(instances[index]) && smallest.LeavesOut(BoundsOf(instances[index]));
+				});
+			};
 			if (mode != nullptr && *mode == "none") {
 				into.assign(source.begin(), source.end());
 				wholeOutput = wholeSource;
 			} else if (wholeSource) {
 				result.BoundedAll = true;
-				const Frustum frustum = Frustum::FromViewProjection(ViewProjectionOf(viewpoint, aspect));
-				if (kept != nullptr)
-					kept->CullAndBound(instances, frustum, into, result.Bounds, revision);
-				else
+				const glm::mat4 sees = ViewProjectionOf(viewpoint, aspect);
+				const Frustum frustum = Frustum::FromViewProjection(sees);
+				const SmallestSeen smallest = smallestFor(viewpoint, sees);
+				if (kept != nullptr) {
+					kept->CullAndBound(instances, frustum, into, result.Bounds, revision, smallest);
+				} else {
 					CullAndBound(instances, frustum, into, result.Bounds);
+					leaveOut(smallest);
+				}
 			} else {
-				FilterByFrustum(
-					instances, source, Frustum::FromViewProjection(ViewProjectionOf(viewpoint, aspect)), into
-				);
+				const glm::mat4 sees = ViewProjectionOf(viewpoint, aspect);
+				FilterByFrustum(instances, source, Frustum::FromViewProjection(sees), into);
+				leaveOut(smallestFor(viewpoint, sees));
 			}
 			// Before the bounds are used, and after they are taken: what the camera
 			// leaves out is still part of the world its shadows are fitted to.

@@ -238,3 +238,77 @@ TEST_CASE("rows whose boxes are no boxes are walked plainly", "[graph][row-bound
 	Agree(kept, rows, view);
 	CHECK(Agree(kept, rows, view) == 0);
 }
+
+TEST_CASE("what looks smaller than asked is left out, and nothing that is larger", "[graph][row-bounds]") {
+	const RunningJobs jobs;
+	World world(21);
+	std::vector<DrawInstance> rows = world.Rows(20'000);
+	for (size_t index = 0; index < rows.size(); ++index) {
+		// Whole blocks of crumbs, and some of them among larger things.
+		const size_t block = index / 64 % 4;
+		if (block < 2 || index % 3 == 0) rows[index].HalfExtent = rows[index].HalfExtent * 0.01f;
+		if (block == 1 && index % 50 == 0) rows[index].EmissiveStrength = 2.0f;
+	}
+	constexpr float HEIGHT = 700.0f, PIXELS = 0.6f;
+	RowBounds kept;
+	size_t dropped = 0, glowing = 0;
+	for (int step = 0; step < 40; ++step) {
+		engine::scene::Camera camera;
+		camera.FarPlane = 900.0f;
+		if (step % 4 == 3) {
+			camera.Projection = engine::scene::CameraProjection::Orthographic;
+			camera.OrthographicSize = 200.0f;
+		}
+		const CFrame eye = world.Place(300.0f);
+		const auto matrices = engine::scene::ResolveCamera(eye, camera, 1.5f);
+		const Frustum view = Frustum::FromViewProjection(matrices.ViewProjection);
+		const auto smallest = engine::graph::SmallestSeen::Of(matrices.ViewProjection, HEIGHT, PIXELS);
+		if (step % 5 == 4) rows[world.Below(rows.size())].Frame = world.Place(200.0f);
+
+		std::vector<uint32_t> all, expected, visible;
+		AABB allBounds, bounds;
+		CullAndBound(rows, view, all, allBounds);
+		for (const uint32_t row : all) {
+			const AABB box = engine::graph::BoundsOf(rows[row]);
+			const bool shows = engine::graph::ShowsWhenSmall(rows[row]);
+			if (shows || !smallest.LeavesOut(box)) {
+				expected.push_back(row);
+				glowing += smallest.LeavesOut(box) ? 1 : 0;
+				continue;
+			}
+			++dropped;
+			// The corners of its box, on the picture, lie within the pixels asked for.
+			glm::vec2 low(std::numeric_limits<float>::max()), high(std::numeric_limits<float>::lowest());
+			for (int corner = 0; corner < 8; ++corner) {
+				const glm::vec4 at = matrices.ViewProjection * glm::vec4(
+																   corner & 1 ? box.Maximum.X : box.Minimum.X,
+																   corner & 2 ? box.Maximum.Y : box.Minimum.Y,
+																   corner & 4 ? box.Maximum.Z : box.Minimum.Z,
+																   1.0f
+															   );
+				const glm::vec2 pixel = glm::vec2(at) / at.w * glm::vec2(HEIGHT * 1.5f, HEIGHT) * 0.5f;
+				low = glm::min(low, pixel);
+				high = glm::max(high, pixel);
+			}
+			// Off to the side a thing is drawn wider, by no more than the view is.
+			REQUIRE(high.y - low.y < PIXELS * 1.5f);
+			REQUIRE(high.x - low.x < PIXELS * 2.0f);
+		}
+		kept.CullAndBound(rows, view, visible, bounds, 0, smallest);
+		REQUIRE(visible == expected);
+		REQUIRE(bounds == allBounds);
+		// The same view with another least size is another answer.
+		kept.CullAndBound(rows, view, visible, bounds);
+		REQUIRE(visible == all);
+	}
+	CHECK(dropped > 1000);
+	CHECK(glowing > 0);
+
+	// No size asked for, no picture, or a matrix of nothing: all of it stays.
+	const glm::mat4 plain = engine::scene::ResolveCamera(CFrame(), {}, 1.0f).ViewProjection;
+	const AABB crumb = AABB::FromCentre({0.0f, 0.0f, -500.0f}, {1e-6f, 1e-6f, 1e-6f});
+	CHECK(engine::graph::SmallestSeen::Of(plain, HEIGHT, PIXELS).LeavesOut(crumb));
+	CHECK_FALSE(engine::graph::SmallestSeen::Of(plain, HEIGHT, 0.0f).LeavesOut(crumb));
+	CHECK_FALSE(engine::graph::SmallestSeen::Of(plain, 0.0f, PIXELS).LeavesOut(crumb));
+	CHECK_FALSE(engine::graph::SmallestSeen::Of(glm::mat4(0.0f), HEIGHT, PIXELS).LeavesOut(crumb));
+}

@@ -7,13 +7,15 @@
 // again only for a row that moved. Sixty-four neighbours share one box, so a block that
 // lies wholly in or out of the view is settled by that one test.
 //
-// **The answer is `CullAndBound`'s to the last bit**, visible rows and bound alike. The
-// key is the rows' own content, so no caller has to say what changed.
+// **The answer is `CullAndBound`'s to the last bit**, visible rows and bound alike, less
+// the rows that look too small when a caller asks for that. The key is the rows' own
+// content, so no caller has to say what changed.
 //
 // @tier L9 · shared
 
 #include <engine/core/types/AABB.hpp>
 #include <engine/core/types/CFrame.hpp>
+#include <engine/graph/Cull.hpp>
 #include <engine/graph/Frustum.hpp>
 #include <engine/scene/DrawInstance.hpp>
 
@@ -38,13 +40,16 @@ namespace engine::graph {
 		// @param bounds    Set to the union of every row's box.
 		// @param revision  A number that promises the same rows while it and the span stay the
 		//                  same, so that they are not read again, or zero for no promise.
+		// @param smallest  What looks smaller than this is not visible, though it counts to
+		//                  the bound. See `ShowsWhenSmall` for the rows it never touches.
 		// @return How many are visible.
 		size_t CullAndBound(
 			std::span<const scene::DrawInstance> instances,
 			const Frustum &frustum,
 			std::vector<uint32_t> &visible,
 			core::AABB &bounds,
-			uint64_t revision = 0
+			uint64_t revision = 0,
+			const SmallestSeen &smallest = {}
 		);
 
 		// The box of each row of the last call, or nothing when they were not kept.
@@ -66,6 +71,8 @@ namespace engine::graph {
 
 		struct Block {
 			core::AABB Bounds;
+			// The widest diagonal of a row's box, or endless when a row shows when small.
+			float Widest = 0.0f;
 			// Bones may take a row out of its box, so each row is asked.
 			bool Skinned = false;
 			// Holds a box that is not finite, or has its corners crossed. The tests over a
@@ -86,6 +93,7 @@ namespace engine::graph {
 		void Look(
 			std::span<const scene::DrawInstance> instances,
 			const Frustum &frustum,
+			const SmallestSeen &smallest,
 			size_t firstBlock,
 			size_t endBlock,
 			std::vector<uint32_t> &visible
@@ -93,7 +101,8 @@ namespace engine::graph {
 
 		std::vector<Placement> Placements;
 		std::vector<core::AABB> Boxed;
-		std::vector<uint8_t> SkinnedRows;
+		// `SKINNED` and `SHOWS_SMALL` of each row.
+		std::vector<uint8_t> Traits;
 		std::vector<Block> Blocks;
 		std::vector<Chunk> Chunks;
 		// The list the boxes are of, as its caller promised it.
@@ -101,6 +110,7 @@ namespace engine::graph {
 		uint64_t PromisedRevision = 0;
 		// The view the chunks' visible rows are of.
 		Frustum Seen;
+		SmallestSeen SeenSmallest;
 		size_t MadeCount = 0;
 		bool HaveSeen = false;
 	};

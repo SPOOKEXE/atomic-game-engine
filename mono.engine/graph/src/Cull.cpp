@@ -22,6 +22,36 @@ namespace engine::graph {
 				frustum.Intersects(instance.Frame.Position, 2.0f * instance.HalfExtent.Magnitude()));
 	}
 
+	SmallestSeen SmallestSeen::Of(const glm::mat4 &viewProjection, float height, float pixels) {
+		SmallestSeen smallest;
+		// How much of the picture's half height a unit fills at a depth of one.
+		const float focal =
+			glm::length(glm::vec3(viewProjection[0][1], viewProjection[1][1], viewProjection[2][1]));
+		const float unit = focal * height * 0.5f;
+		if (!(pixels > 0.0f) || !(unit > 0.0f) || !std::isfinite(unit)) return smallest;
+		smallest.Depth = {
+			viewProjection[0][3], viewProjection[1][3], viewProjection[2][3], viewProjection[3][3]
+		};
+		smallest.Width = pixels / unit;
+		return smallest;
+	}
+
+	bool SmallestSeen::LeavesOutAll(const core::AABB &bounds, float widest) const {
+		// The least deep corner. The middle of no box inside lies nearer.
+		const auto nearest = [](float axis, float low, float high) { return axis * (axis > 0.0f ? low : high); };
+		const float depth = nearest(Depth.x, bounds.Minimum.X, bounds.Maximum.X) +
+							nearest(Depth.y, bounds.Minimum.Y, bounds.Maximum.Y) +
+							nearest(Depth.z, bounds.Minimum.Z, bounds.Maximum.Z) + Depth.w;
+		// A hair of room, as the sums here and in `LeavesOut` round apart.
+		return Width * depth * 0.999f > widest;
+	}
+
+	bool ShowsWhenSmall(const scene::DrawInstance &instance) {
+		return instance.SkinCount != 0 || instance.EmissiveStrength > 0.0f || instance.Effects.Count != 0 ||
+			   instance.Effect != scene::SurfaceEffect::None || instance.Shader.IsValid() ||
+			   instance.Surface >= 0 || instance.LodBillboard.IsValid();
+	}
+
 	size_t Cull(
 		std::span<const scene::DrawInstance> instances, const Frustum &frustum, std::vector<uint32_t> &visible
 	) {
