@@ -39,6 +39,11 @@ guide for someone using it.
 - `PlanetWoods` says how trees stand in each biome and where its copses are, for placement and for
   whoever draws woods from afar. Its numbers of cover, crown and colour are measured: a test that
   fails on them after a change of species says the new ones.
+- Trees and shrubs go by `PlanetWoods::WoodySharesOf`, grass by the plain shares. A small sum of
+  weights alone thins nothing, for the same reason as below.
+- `StandOf` thins what stands in groups, never the weights of the species: a place has a score of
+  sites, and with half of them gone the ground fills up as before. What gaps take, `SpacingFor`
+  gives back inside a group. The thickets are `scene::ThicketAt`, which a shader repeats.
 - A tree that falls to a neighbour still pushes out others, so a wide `Spacing` with much
   `Abundance` thins the whole wood: giants get a small `Abundance`.
 - Invented species follow from the planet's seed, the biome and two numbers of the layer, never from which

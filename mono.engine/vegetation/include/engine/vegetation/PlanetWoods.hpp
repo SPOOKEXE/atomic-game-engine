@@ -59,6 +59,11 @@ namespace engine::vegetation {
 		// @param seed Of the layer's placement: `PlacementOf(layer).Seed`.
 		explicit PlanetWoods(uint64_t seed) : Shift(scene::WoodShiftOf(seed)) {}
 
+		// The biomes there as trees and shrubs have them: of a biome with a small share fewer than that, and
+		// under a tenth none, for a few trees of the next land all over a meadow make another land of it. The
+		// others share its part, so that a wood is as dense where several biomes meet.
+		static scene::PlanetBiomeShares WoodySharesOf(const scene::PlanetBiomeShares &shares);
+
 		// The share of land under forests and copses, for a place with these biomes. What stands
 		// thinly is not in it.
 		static float PartOf(const scene::PlanetBiomeShares &shares);

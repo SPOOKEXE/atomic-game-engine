@@ -425,7 +425,7 @@ namespace engine::vegetation {
 			bool Inside(const Site &site) const {
 				return Area.Contains(site.Position);
 			}
-			static float SpacingFor(const SpeciesRecipe &recipe, float) {
+			static float SpacingFor(uint16_t, const SpeciesRecipe &recipe, float) {
 				return recipe.Spacing;
 			}
 			static uint8_t VariantOf(uint16_t, float drawn) {
@@ -460,6 +460,9 @@ namespace engine::vegetation {
 				);
 			}
 			static float ThinnedTo(uint16_t, const SpeciesRecipe &) {
+				return 1.0f;
+			}
+			static float StandOf(uint16_t, const SpeciesRecipe &) {
 				return 1.0f;
 			}
 			static bool Grows(uint16_t) {
@@ -558,6 +561,11 @@ namespace engine::vegetation {
 			//@{
 			static constexpr float DARKEST = 0.74f, LIGHTEST = 1.2f, WARMEST = 0.2f;
 			//@}
+			// The part of their shrubs that stands between the thickets, and what thickets and gaps have on
+			// average. The ground draws the shrubs far off by the same numbers.
+			static constexpr float LONE = 0.1f, THICK = LONE + (1.0f - LONE) * scene::THICKETS;
+			// What `scene::GroupedAt` is on average, beside its most.
+			static constexpr float GROUPS = 1.0f / 1.9f;
 
 			RoundSpace(
 				std::span<const SpeciesRecipe> species,
@@ -570,8 +578,8 @@ namespace engine::vegetation {
 				: Settings(settings), Biomes(biomes), Soil(soil), Gathered(std::move(sites)),
 				  Fertile(Combine(settings.Seed, SOILS), 3), Heights(Combine(settings.Seed, HEIGHTS), 3),
 				  Clumps(Combine(settings.Seed, CLUMPS), 2), Drifts(Combine(settings.Seed, DRIFTS), 3),
-				  Mottles(Combine(settings.Seed, MOTTLES), 2), Woods(settings.Seed), Patches(species.size()),
-				  Groves(species.size()), Names(species) {
+				  Mottles(Combine(settings.Seed, MOTTLES), 2), Shift(scene::WoodShiftOf(settings.Seed)),
+				  Woods(settings.Seed), Patches(species.size()), Groves(species.size()), Names(species) {
 				// Whoever asks for a chunk of a face looks at its plants along the same two axes.
 				const scene::PlanetFaceAxes axes =
 					scene::PlanetFaceAxesOf(static_cast<uint32_t>(key.Face) % scene::PLANET_FACES);
@@ -617,7 +625,9 @@ namespace engine::vegetation {
 			ClimateSample ClimateAt(const Site &site) {
 				Here = &site;
 				Shares = scene::PlanetBiomesOf(site.Climate, site.OverWater);
+				Woody = PlanetWoods::WoodySharesOf(Shares);
 				Wooded = -1.0f;
+				Thicket = -1.0f;
 				return SampleRound(Settings, site, NoiseAt(Fertile, site, Settings.Climate.Scale));
 			}
 			// Whether this body has the species at all, and whether its biomes are here.
@@ -626,26 +636,48 @@ namespace engine::vegetation {
 				return Biomes[index] != NO_BIOME;
 			}
 			bool Belongs(uint16_t index) const {
-				return BiomeShare(index) > 0.0f;
+				return ShareIn(Shares, index) > 0.0f;
 			}
 			//@}
 			float ShareOf(uint16_t index, const SpeciesRecipe &recipe) {
-				const float share = BiomeShare(index);
+				const float share = ShareIn(recipe.Layer == Stratum::Ground ? Shares : Woody, index);
 				if (recipe.PatchStrength <= 0.0f) return share;
 				std::optional<SolidMap> &patches = Patches[index];
 				if (!patches) patches.emplace(Combine(Settings.Seed, HashText(recipe.Name)), 2);
 				return share * PatchOf(recipe, NoiseAt(*patches, *Here, recipe.PatchSize));
 			}
+			// The share of a full stand that shrubs come to at a very place: all of it in a thicket and few
+			// between two. Each kind by its own patches alone, they fill each other's gaps and stand as
+			// evenly as if somebody had set them out. Under the roof of a wood they stand wherever light
+			// falls in, and are not thinned at all: that would leave more room to ferns than to hazels.
+			float ThicketHere() {
+				if (Thicket < 0.0f) {
+					float open = LONE + (1.0f - LONE) * scene::ThicketAt(Here->Foot, Shift);
+					Thicket = open + (1.0f - open) * Roofed();
+				}
+				return Thicket;
+			}
 			// How much of that the open land between copses and between groups of trees leaves.
 			float ThinnedTo(uint16_t index, const SpeciesRecipe &recipe) {
 				// What was named without a biome keeps to its own niche and to no copse.
 				if (recipe.Layer != Stratum::Canopy || Biomes[index] == 0) return 1.0f;
-				if (Wooded < 0.0f) {
-					Wooded = Woods.WoodedAt(Shares, Here->Foot);
-					Grouped = Woods.GroupedAt(Shares, Here->Foot);
-				}
-				const float thin = ThinShare(index) / BiomeShare(index);
-				return (thin + (1.0f - thin) * Wooded) * Grouped;
+				LookForWood();
+				const float thin = ThinPart(index);
+				return thin + (1.0f - thin) * Wooded * Grouped;
+			}
+			// The share of a full stand that shrubs and trees of open land come to at a very place, for they
+			// keep together and leave gaps. Weights cannot say that: every place has a score of sites, and
+			// where a few of those are left the ground is as full as with all.
+			float StandOf(uint16_t index, const SpeciesRecipe &recipe) {
+				if (Biomes[index] == 0) return 1.0f;
+				if (recipe.Layer == Stratum::Ground) return 1.0f;
+				if (recipe.Layer == Stratum::Understory)
+					return ThicketHere() * std::min(ShareIn(Woody, index) / ShareIn(Shares, index), 1.0f);
+				const float thin = ThinPart(index);
+				if (thin <= 0.0f) return 1.0f;
+				const float open =
+					ThinShareOf(~0u) * std::min(Woods.GroupedAt({}, Here->Foot) * GROUPS, 1.0f);
+				return 1.0f - thin + thin * open;
 			}
 			// A biome's share already says how well its climate is met. What a species wants of warmth
 			// and wet then only leans it to one side of its biome.
@@ -663,17 +695,23 @@ namespace engine::vegetation {
 				return suits;
 			}
 			// Metres to the next plant of a kind. In a closed wood trees stand crown to crown, however far
-			// apart their recipe has them in the open. Giants keep their distance.
+			// apart their recipe has them in the open. What stands in groups is closer there by what the gaps
+			// take, so that a wide land has as many as without them. Giants keep their distance.
 			//
 			// @param closest What sites are apart.
-			float SpacingFor(const SpeciesRecipe &recipe, float closest) const {
+			float SpacingFor(uint16_t index, const SpeciesRecipe &recipe, float closest) {
 				constexpr float CROWNS = 1.08f;
-				if (recipe.Layer != Stratum::Canopy || Wooded <= 0.0f || recipe.Spacing >= GIANT_SPACING)
+				if (recipe.Layer == Stratum::Ground || Biomes[index] == 0 || recipe.Spacing >= GIANT_SPACING)
 					return recipe.Spacing;
+				const auto grouped = [&](float share) {
+					return std::max(recipe.Spacing * std::sqrt(share), std::min(closest, recipe.Spacing));
+				};
+				if (recipe.Layer == Stratum::Understory) return grouped(THICK + (1.0f - THICK) * Roofed());
+				const float open = grouped(1.0f - (1.0f - GROUPS) * ThinPart(index));
+				if (Wooded <= 0.0f) return open;
 				const float packed =
 					std::clamp(recipe.Spread * CROWNS, closest, std::max(recipe.Spacing, closest));
-				const float closed = Wooded * PlanetWoods::ClosedIn(Shares);
-				return recipe.Spacing + (std::min(packed, recipe.Spacing) - recipe.Spacing) * closed;
+				return open + (std::min(packed, open) - open) * Shaded();
 			}
 			// Trees of one kind stand together in groves some hundred metres wide. Mixed tree by tree, a wood
 			// seen from above is speckle. Giants stand one by one over all of them. How many trees there are
@@ -730,21 +768,41 @@ namespace engine::vegetation {
 			}
 
 		  private:
-			// The share of a species' biomes in which trees stand thinly.
-			float ThinShare(uint16_t index) const {
+			void LookForWood() {
+				if (Wooded >= 0.0f) return;
+				Wooded = Woods.WoodedAt(Shares, Here->Foot);
+				Grouped = Woods.GroupedAt(Shares, Here->Foot);
+			}
+			// Whether a place is under the roof of a wood, as opposed to in a clearing or open land.
+			float Shaded() {
+				LookForWood();
+				return Wooded * PlanetWoods::ClosedIn(Shares);
+			}
+			// The same for shrubs, all of it already where land of another kind has a small part.
+			float Roofed() {
+				return Ramp(0.2f, 0.8f, Shaded());
+			}
+			// The share of the trees here that those of these biomes make in which trees stand thinly.
+			float ThinShareOf(uint32_t biomes) const {
 				float share = 0.0f;
-				for (uint32_t left = Biomes[index] & ~NO_BIOME; left != 0; left &= left - 1) {
+				for (uint32_t left = biomes & ((1u << scene::PLANET_BIOMES) - 1); left != 0;
+					 left &= left - 1) {
 					const auto biome = static_cast<size_t>(std::countr_zero(left));
-					if (BiomeWoods()[biome].Stands == WoodStand::Thin) share += Shares[biome];
+					if (BiomeWoods()[biome].Stands == WoodStand::Thin) share += Woody[biome];
 				}
 				return share;
 			}
-			float BiomeShare(uint16_t index) const {
+			// How much of a tree is one of open land and how little one of forests and copses.
+			float ThinPart(uint16_t index) const {
+				const float share = ShareIn(Woody, index);
+				return share > 0.0f ? ThinShareOf(Biomes[index]) / share : 0.0f;
+			}
+			float ShareIn(const scene::PlanetBiomeShares &shares, uint16_t index) const {
 				uint32_t left = Biomes[index];
 				if (left == 0) return 1.0f;
 				float share = 0.0f;
 				for (left &= ~NO_BIOME; left != 0; left &= left - 1)
-					share += Shares[static_cast<size_t>(std::countr_zero(left))];
+					share += shares[static_cast<size_t>(std::countr_zero(left))];
 				return share;
 			}
 
@@ -758,11 +816,16 @@ namespace engine::vegetation {
 			// The site whose climate was asked for last, and the biomes there.
 			const Site *Here = nullptr;
 			scene::PlanetBiomeShares Shares{};
+			// As `PlanetWoods::WoodySharesOf` has them, for trees and shrubs.
+			scene::PlanetBiomeShares Woody{};
 			// As `PlanetWoods::WoodedAt` has it, or less than zero until a tree asks.
 			float Wooded = -1.0f;
 			// As `PlanetWoods::GroupedAt` has it, since then.
 			float Grouped = 1.0f;
+			// As `ThicketHere` has it, or less than zero until a shrub asks.
+			float Thicket = -1.0f;
 			SolidMap Fertile, Heights, Clumps, Drifts, Mottles;
+			scene::WoodShift Shift;
 			PlanetWoods Woods;
 			// One for each species that somebody asked for.
 			std::vector<std::optional<SolidMap>> Patches, Groves;
@@ -857,12 +920,13 @@ namespace engine::vegetation {
 					if (chosen == weights.end()) continue;
 					const SpeciesRecipe &recipe = species[chosen->first];
 					// Never above `chance`, so the test before the climate lost no plant.
-					const float apart = space.SpacingFor(recipe, apartBy);
+					const float apart = space.SpacingFor(chosen->first, recipe, apartBy);
 					const float reachOver = apart / apartBy;
 					const float rivals =
 						std::numbers::pi_v<float> * reachOver * reachOver * std::min(total / shared, 1.0f);
 					const float paint = std::min(Space::WeightOf(site), 1.0f);
-					if (draw >= OfferFor(paint * chance, rivals) / paint) continue;
+					const float stands = paint * chance * space.StandOf(chosen->first, recipe);
+					if (draw >= OfferFor(stands, rivals) / paint) continue;
 					plant.Species = chosen->first;
 					plant.Health = space.SuitabilityFor(chosen->first, recipe, plant.Climate, plant.Light);
 					plant.Variant = space.VariantOf(chosen->first, random.Unit());

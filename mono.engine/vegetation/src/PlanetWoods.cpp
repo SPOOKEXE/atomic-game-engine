@@ -16,14 +16,14 @@ namespace engine::vegetation {
 			{WoodStand::None},
 			{WoodStand::None},
 			{WoodStand::Closed, 0.656f, 5.5f, 14.4f, {0.047f, 0.104f, 0.029f}},
-			{WoodStand::Thin, 0.088f, 5.6f, 11.1f, {0.097f, 0.160f, 0.034f}},
+			{WoodStand::Thin, 0.066f, 5.6f, 11.1f, {0.097f, 0.160f, 0.034f}},
 			{WoodStand::Closed, 0.613f, 8.1f, 14.9f, {0.085f, 0.176f, 0.028f}},
 			{WoodStand::Closed, 0.726f, 11.8f, 28.5f, {0.074f, 0.141f, 0.027f}},
 			{WoodStand::Copses, 0.799f, 9.1f, 12.5f, {0.072f, 0.145f, 0.024f}},
-			{WoodStand::Thin, 0.296f, 6.1f, 7.2f, {0.095f, 0.139f, 0.063f}},
-			{WoodStand::Thin, 0.049f, 4.0f, 5.8f, {0.144f, 0.207f, 0.080f}},
-			{WoodStand::Thin, 0.191f, 10.9f, 8.4f, {0.130f, 0.176f, 0.037f}},
-			{WoodStand::Closed, 0.287f, 9.7f, 10.7f, {0.127f, 0.198f, 0.031f}},
+			{WoodStand::Thin, 0.200f, 6.1f, 7.2f, {0.095f, 0.139f, 0.063f}},
+			{WoodStand::Thin, 0.038f, 4.0f, 5.8f, {0.144f, 0.207f, 0.080f}},
+			{WoodStand::Thin, 0.182f, 10.9f, 8.4f, {0.130f, 0.176f, 0.037f}},
+			{WoodStand::Closed, 0.365f, 9.7f, 10.7f, {0.127f, 0.198f, 0.031f}},
 			{WoodStand::Closed, 0.980f, 18.7f, 31.7f, {0.057f, 0.112f, 0.016f}},
 			{WoodStand::Copses, 0.693f, 6.7f, 11.2f, {0.121f, 0.195f, 0.042f}},
 			{WoodStand::Thin, 0.323f, 7.6f, 9.5f, {0.090f, 0.177f, 0.031f}},
@@ -32,6 +32,18 @@ namespace engine::vegetation {
 
 	std::span<const BiomeWood, scene::PLANET_BIOMES> BiomeWoods() {
 		return WOODS;
+	}
+
+	scene::PlanetBiomeShares PlanetWoods::WoodySharesOf(const scene::PlanetBiomeShares &shares) {
+		scene::PlanetBiomeShares woody;
+		float sum = 0.0f;
+		for (size_t biome = 0; biome < woody.size(); ++biome)
+			sum += woody[biome] = shares[biome] * Ramp(0.1f, 0.3f, shares[biome]);
+		// Ten biomes at one place, which no climate has.
+		if (sum <= 0.0f) return shares;
+		for (float &share : woody)
+			share /= sum;
+		return woody;
 	}
 
 	float PlanetWoods::PartOf(const scene::PlanetBiomeShares &shares) {
@@ -73,12 +85,13 @@ namespace engine::vegetation {
 		const float level = Suitability(SLOPE, slope);
 		WoodSample wood;
 		if (level <= 0.0f || overWater <= WET.Minimum) return wood;
-		const float whole = WoodedAt(shares, foot);
+		const float whole = WoodedAt(shares, foot) * GroupedAt(shares, foot), thin = GroupedAt({}, foot);
+		const scene::PlanetBiomeShares woody = WoodySharesOf(shares);
 		for (size_t biome = 0; biome < WOODS.size(); ++biome) {
 			const BiomeWood &own = WOODS[biome];
-			if (own.Stands == WoodStand::None || shares[biome] <= 0.0f) continue;
+			if (own.Stands == WoodStand::None || woody[biome] <= 0.0f) continue;
 			const bool wet = scene::PlanetBiomeTable()[biome].OverWater > 0.0f;
-			const float cover = shares[biome] * own.Cover * (own.Stands == WoodStand::Thin ? 1.0f : whole) *
+			const float cover = woody[biome] * own.Cover * (own.Stands == WoodStand::Thin ? thin : whole) *
 								level * Suitability(wet ? WET : DRY, overWater);
 			wood.Cover += cover;
 			wood.CrownWidth += own.CrownWidth * cover;
@@ -87,7 +100,6 @@ namespace engine::vegetation {
 		}
 		if (wood.Cover <= 0.0f) return wood;
 		const float by = 1.0f / wood.Cover;
-		wood.Cover *= GroupedAt(shares, foot);
 		wood.CrownWidth *= by;
 		wood.Height *= by;
 		wood.Colour = wood.Colour * by;

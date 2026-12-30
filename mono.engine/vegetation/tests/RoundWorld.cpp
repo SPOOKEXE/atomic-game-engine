@@ -819,7 +819,9 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 		double Points = 0.0, Under = 0.0, Told = 0.0;
 		WoodSample Is, Said;
 	};
-	std::array<Seen, scene::PLANET_BIOMES> biomes{};
+	// The last is for places where several biomes meet and none has much.
+	std::array<Seen, scene::PLANET_BIOMES + 1> biomes{};
+	size_t strangers = 0;
 	const auto add = [](WoodSample &sum, const WoodSample &one, double by) {
 		const auto weight = static_cast<float>(by);
 		sum.CrownWidth += one.CrownWidth * weight;
@@ -837,10 +839,11 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 		const double high = land.HeightAt(way);
 		if (high < 0.3) continue;
 		const scene::PlanetBiomeShares shares = scene::PlanetBiomesAt(land, way, high);
-		const size_t biome = size_t(std::ranges::max_element(shares) - shares.begin());
+		const size_t most = size_t(std::ranges::max_element(shares) - shares.begin()),
+					 biome = shares[most] < 0.35f ? scene::PLANET_BIOMES : most;
 		Seen &seen = biomes[biome];
-		const bool enough = seen.Under >= CROWNS || BiomeWoods()[biome].Stands == WoodStand::None;
-		if (shares[biome] < 0.5f || (seen.Places >= PLACES && enough)) continue;
+		const bool enough = seen.Under >= CROWNS || BiomeWoods()[most].Stands == WoodStand::None;
+		if ((biome == most && shares[most] < 0.5f) || (seen.Places >= PLACES && enough)) continue;
 		++seen.Places;
 		const scene::PlanetFacePlace place = scene::PlanetFaceAt(way);
 		const double side = double(cells.Side({}) >> SHIFT);
@@ -851,6 +854,17 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 		PlaceRoundPlants(
 			species.Recipes, species.Biomes, settings, soil, demands, key, SHIFT, plants, altitude, false
 		);
+		// Trees and shrubs of a biome that has a small part of the place.
+		strangers += static_cast<size_t>(std::ranges::count_if(plants, [&](const PlantInstance &plant) {
+			const uint32_t homes = species.Biomes[plant.Species];
+			if (plant.Layer == Stratum::Ground || homes == 0) return false;
+			const PlanetPlace foot = Unit({plant.Position.X, plant.Position.Y, plant.Position.Z});
+			const scene::PlanetBiomeShares there = scene::PlanetBiomesAt(land, foot, land.HeightAt(foot));
+			float share = 0.0f;
+			for (size_t home = 0; home < there.size(); ++home)
+				if ((homes >> home & 1u) != 0) share = std::max(share, there[home]);
+			return share < 0.09f;
+		}));
 		std::erase_if(plants, [](const PlantInstance &plant) { return plant.Layer != Stratum::Canopy; });
 		std::vector<PlanetPlace> feet;
 		for (const PlantInstance &plant : plants) {
@@ -908,14 +922,16 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 					1.0);
 			}
 	}
-	for (size_t biome = 0; biome < scene::PLANET_BIOMES; ++biome) {
+	CHECK(strangers == 0);
+	for (size_t biome = 0; biome < biomes.size(); ++biome) {
 		const Seen &seen = biomes[biome];
-		const BiomeWood &wood = BiomeWoods()[biome];
+		const bool border = biome == scene::PLANET_BIOMES;
+		const BiomeWood wood = border ? BiomeWood{WoodStand::Copses} : BiomeWoods()[biome];
 		const double cover = seen.Under / seen.Points, told = seen.Told / seen.Points;
 		const auto is = static_cast<float>(1.0 / std::max(seen.Under, 1.0)),
 				   said = static_cast<float>(1.0 / std::max(seen.Told, 1e-6));
 		INFO(
-			scene::PlanetBiomeTable()[biome].Name
+			(border ? "Where biomes meet" : scene::PlanetBiomeTable()[biome].Name)
 			<< ": " << seen.Places << " places, under crowns " << cover << ", told " << told << ". Crowns "
 			<< seen.Is.CrownWidth * is << " m wide, told " << seen.Said.CrownWidth * said << ", "
 			<< seen.Is.Height * is << " m high, told " << seen.Said.Height * said << ", colour "
@@ -936,6 +952,89 @@ TEST_CASE("forests of a planet close their roof, open land is open, and both are
 		CHECK(std::abs(seen.Is.CrownWidth * is / (seen.Said.CrownWidth * said) - 1.0f) < 0.2f);
 		CHECK(std::abs(seen.Is.Height * is / (seen.Said.Height * said) - 1.0f) < 0.2f);
 		CHECK(std::abs(seen.Is.Colour.G * is / (seen.Said.Colour.G * said) - 1.0f) < 0.3f);
+	}
+}
+
+TEST_CASE("low woody plants of a planet stand in groups with gaps between them") {
+	scene::TerrainPlanet planet = Ball::Bare();
+	planet.Seed = 4;
+	planet.Temperature = 14.0f;
+	planet.HasSea = true;
+	VegetationLayer layer = Ball::Near();
+	layer.Invented = 0.5f;
+	Ball ball(layer, planet);
+	const GeneratedGround ground{{}, ball.Ground()};
+	const RoundCells cells(ground.Smooth->Round);
+	const PlanetSpecies species = PlanetSpeciesOf(ball.World, layer);
+	const scene::PlanetGround &land = *ground.Smooth->Round->Bodies()[0].Land;
+	PlacementSettings settings;
+	settings.Density = 1.5f;
+	const auto demands = DemandOf(species.Recipes, settings.Density, false);
+
+	struct Seen {
+		int Places = 0;
+		size_t Plants = 0;
+		// Square metres inside the outlines of the plants.
+		double Outlines = 0.0;
+		// Of plants in cells of 16 m, and of the squares of those numbers about the mean of their place.
+		double Cells = 0.0, Spread = 0.0;
+	};
+	std::array<Seen, scene::PLANET_BIOMES> biomes{};
+	constexpr int SHIFT = 3, ACROSS = 1 << SHIFT, PLACES = 6;
+	for (uint64_t draw = 0; draw < 20000; ++draw) {
+		const auto axis = [&](uint64_t which) {
+			return double(core::math::noise::Mix(draw * 3 + which) >> 11) / 4503599627370496.0 - 1.0;
+		};
+		const PlanetPlace way = Unit({axis(0), axis(1), axis(2)});
+		const double high = land.HeightAt(way);
+		if (high < 0.3) continue;
+		const scene::PlanetBiomeShares shares = scene::PlanetBiomesAt(land, way, high);
+		const size_t biome = size_t(std::ranges::max_element(shares) - shares.begin());
+		Seen &seen = biomes[biome];
+		if (shares[biome] < 0.5f || seen.Places >= PLACES) continue;
+		++seen.Places;
+		const scene::PlanetFacePlace place = scene::PlanetFaceAt(way);
+		const double side = double(cells.Side({}) >> SHIFT);
+		const ChunkKey key{int64_t(place.Across * side), int64_t(place.Down * side), int32_t(place.Face)};
+		RoundSoil soil(ground, cells, settings.Zero, true);
+		std::vector<PlantInstance> plants;
+		float altitude = 0.0f;
+		PlaceRoundPlants(
+			species.Recipes, species.Biomes, settings, soil, demands, key, SHIFT, plants, altitude, false
+		);
+		std::erase_if(plants, [](const PlantInstance &plant) { return plant.Layer != Stratum::Understory; });
+		std::array<double, ACROSS * ACROSS> stood{};
+		for (const PlantInstance &plant : plants) {
+			++seen.Plants;
+			const double radius = CrownRadius(species.Recipes[plant.Species], plant.Variant, plant.Scale);
+			seen.Outlines += radius * radius * std::numbers::pi;
+			const scene::PlanetFacePlace foot =
+				scene::PlanetFaceAt(Unit({plant.Position.X, plant.Position.Y, plant.Position.Z}));
+			const auto cell = [&](double at, int64_t first) {
+				return std::clamp(int((at * side - double(first)) * ACROSS), 0, ACROSS - 1);
+			};
+			++stood[size_t(cell(foot.Down, key.Z) * ACROSS + cell(foot.Across, key.X))];
+		}
+		const double mean = double(plants.size()) / double(stood.size());
+		for (const double number : stood) {
+			seen.Cells += number;
+			seen.Spread += (number - mean) * (number - mean);
+		}
+	}
+	for (size_t biome = 0; biome < scene::PLANET_BIOMES; ++biome) {
+		const Seen &seen = biomes[biome];
+		// Placed without a thought for each other the squares would come to as much as the plants, and
+		// set out evenly to less.
+		const double grouped = seen.Spread / std::max(seen.Cells, 1.0);
+		INFO(
+			scene::PlanetBiomeTable()[biome].Name
+			<< ": " << seen.Plants << " low woody plants at " << seen.Places << " places, cover "
+			<< seen.Outlines / (seen.Places * 128.0 * 128.0) << ", grouped " << grouped
+		);
+		CHECK(seen.Places > 3);
+		// Under a roof they stand where light falls in.
+		if (seen.Plants < 300 || BiomeWoods()[biome].Stands == WoodStand::Closed) continue;
+		CHECK(grouped > 1.5);
 	}
 }
 

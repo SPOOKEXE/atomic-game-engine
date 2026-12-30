@@ -233,9 +233,13 @@ How trees stand follows the biome, for your own species as well:
 
 - Forests are closed. Towards open land they break up into copses.
 - A Meadow and a Wetland have copses with open land between them.
-- Savanna, Cold Steppe, Dry Scrub, Desert and Tropical Shore have trees all over, as far apart as
-  their `Spacing` says.
+- Savanna, Cold Steppe, Dry Scrub, Desert and Tropical Shore have trees all over, in loose groups some
+  100 metres apart.
 - Tundra has none, only shrubs and what is lower.
+- Where two biomes meet, each has as many trees and shrubs as its share of the place. One with less than a
+  fifth or so has few of them, and under a tenth none. Its grass still mixes in.
+- Shrubs stand in thickets some 50 metres wide with few of them between, closer together than their
+  `Spacing` says, so that there are as many in all.
 
 Trees of one kind gather in groves of about 190 metres. A tree whose `Spacing` is 12 metres or more
 stands by itself between the others, over the roof of the wood. A list without a biome keeps to
