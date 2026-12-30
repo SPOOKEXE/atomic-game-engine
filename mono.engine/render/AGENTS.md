@@ -147,6 +147,9 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 - Whoever calls `CollectLights` hands it the `LightReceivers` it collected with. Rows that stand
   give an empty list of boxes and answer from a tree, and without that answer the lamps are
   ordered by the eye alone.
+- `LampsOf` (`presentation/WorldLights.cpp`) keeps the lamps of a world with 256 or more, and resolves
+  again those whose row, parent or part was written. What moves or lights one without such a write has to
+  make `Follows` say so, or the lamp stays where it was.
 - Screen passes hand `DrawSlots` a zero tag filter: `Camera.ShowTags` and `HideTags`
   already left their list in `cull-frustum`. Only a surface camera filters as it draws.
 

@@ -6,6 +6,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
 
 #include <algorithm>
@@ -94,12 +95,20 @@ namespace engine::scene {
 			std::vector<Hanging> Points;
 			uint64_t Identity = 0;
 			uint64_t Layout = 0;
+			// The writes that the last pass has seen, zero where nobody counts them.
+			uint64_t Transforms = 0;
+			uint64_t Attachments = 0;
+			// Whether a part of one moves without a report: a limb is posed, and a body steps,
+			// by a write through a query.
+			bool Unreported = false;
 			bool Valid = false;
 		};
 		// One per thread, as `ResolveBones` has it.
 		thread_local Kept kept;
 		if (!kept.Valid || kept.Identity != store.Identity() || kept.Layout != store.LayoutRevision()) {
 			kept.Points.clear();
+			kept.Transforms = kept.Attachments = 0;
+			kept.Unreported = false;
 			// An attachment in storage (`Unpresented`) keeps its last world frame:
 			// nothing draws, emits or constrains from it there, and a script read of
 			// `WorldCFrame` computes on demand. A ViewportFrame's contents resolve.
@@ -108,12 +117,20 @@ namespace engine::scene {
 					core::CFrame local;
 					const ecs::Entity part = AttachmentPart(store, entity, local);
 					kept.Points.push_back({entity, part, store.ParentOf(entity) == part});
+					kept.Unreported =
+						kept.Unreported || store.Has<CharacterLimb>(part) || store.Has<Motion>(part);
 				}
 			);
 			kept.Identity = store.Identity();
 			kept.Layout = store.LayoutRevision();
 			kept.Valid = true;
 		}
+		// With no write to a part or to an attachment since the last pass, every point is where it was.
+		const uint64_t transforms = store.ComponentChangeVersion<Transform>();
+		const uint64_t attachments = store.ComponentChangeVersion<Attachment>();
+		if (!kept.Unreported && transforms != 0 && attachments != 0 && transforms == kept.Transforms &&
+			attachments == kept.Attachments)
+			return kept.Points.size();
 
 		// **What moved, gathered before anything is written.**
 		//
@@ -167,6 +184,9 @@ namespace engine::scene {
 		for (const auto &moved : std::span(found).first(ranges))
 			for (const auto &[entity, world] : moved)
 				if (Attachment *point = store.GetMutable<Attachment>(entity)) point->WorldFrame = world;
+		kept.Transforms = transforms;
+		// Its own writes are of what it works out, so they give it nothing to do.
+		kept.Attachments = store.ComponentChangeVersion<Attachment>();
 
 		return points.size();
 	}

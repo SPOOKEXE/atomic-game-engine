@@ -447,7 +447,7 @@ namespace engine::render {
 		std::span<const core::AABB> receivers,
 		std::vector<SceneLight> &lights,
 		std::vector<SceneLight> *rest = nullptr,
-		const LightReceivers *kept = nullptr
+		LightReceivers *kept = nullptr
 	);
 
 	// Whether `CollectLights` has more to order than fits, so that the visible receivers are
@@ -501,6 +501,23 @@ namespace engine::render {
 			return Answers ? &Tree : nullptr;
 		}
 
+		// How near a light is to the nearest receiver of all, seen or not. No camera brings it
+		// nearer, so most lights are ruled out by this alone.
+		struct Near {
+			// The bits of the two distances a light is ordered by, the first of them on top.
+			uint64_t Distances = 0;
+			// What they were measured for.
+			core::Vector3 Position;
+			float Range = 0.0f;
+			bool Known = false;
+		};
+
+		// That of each light, while `Index` answers. Measured only for those that changed.
+		//
+		// @param standing How many of `lights` are those of the last call if `revision` is too.
+		std::span<const Near>
+		NearestOf(std::span<const SceneLight> lights, size_t standing, uint64_t revision);
+
 	  private:
 		// Frames that rows have to stand still for a tree over them to be worth making.
 		static constexpr uint32_t STANDS = 8;
@@ -510,6 +527,8 @@ namespace engine::render {
 		std::vector<core::AABB> Boxes;
 		std::vector<uint32_t> Skinned;
 		scene::ReceiverIndex Tree;
+		std::vector<Near> NearLights;
+		uint64_t NearRevision = 0;
 		graph::Frustum Seen;
 		graph::SmallestSeen Smallest;
 		std::span<const scene::DrawInstance> Rows;

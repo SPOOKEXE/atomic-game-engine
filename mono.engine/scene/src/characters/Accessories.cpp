@@ -150,8 +150,31 @@ namespace engine::scene {
 
 	size_t UpdateAccessoryAttachments(ecs::Store &store) {
 		ENGINE_PROFILE("update accessory attachments");
-		std::vector<Entity> accessories;
-		store.Each<const Accessory>([&](Entity entity, const Accessory &) { accessories.push_back(entity); });
+		// Most accessories of an imported place are worn by nobody. One without points, under
+		// something that is no character, stays so until a row moves, so it is asked once.
+		struct Asked {
+			uint64_t Identity = 0;
+			uint64_t Layout = 0;
+			// By row, for those looked at since the layout moved.
+			std::vector<bool> Unworn;
+		};
+		static thread_local Asked asked;
+		const auto unpointed = [](const Accessory &points) {
+			return points.HandleAttachment == NULL_ENTITY && points.CharacterAttachment == NULL_ENTITY;
+		};
+		const uint64_t layout = store.LayoutRevision();
+		if (asked.Identity != store.Identity() || asked.Layout != layout) asked.Unworn.clear();
+		asked.Identity = store.Identity();
+		asked.Layout = layout;
+		static thread_local std::vector<Entity> accessories;
+		accessories.clear();
+		size_t row = 0;
+		store.Each<const Accessory>([&](Entity entity, const Accessory &points) {
+			const bool looked = row < asked.Unworn.size();
+			if (!looked) asked.Unworn.push_back(store.Get<Character>(store.ParentOf(entity)) == nullptr);
+			if (!looked || !asked.Unworn[row] || !unpointed(points)) accessories.push_back(entity);
+			row++;
+		});
 		size_t equipped = 0;
 		for (const Entity entity : accessories) {
 			const Accessory points = *store.Get<Accessory>(entity);
@@ -161,9 +184,7 @@ namespace engine::scene {
 			const bool bound = Bound(store, character, entity, points, limb);
 			// Established references stay exact. A destroyed target must not attach
 			// to a coincident replacement in the same update.
-			const bool fresh =
-				points.HandleAttachment == NULL_ENTITY && points.CharacterAttachment == NULL_ENTITY;
-			if (bound || (fresh && Match(store, character, entity, matched, limb))) {
+			if (bound || (unpointed(points) && Match(store, character, entity, matched, limb))) {
 				Carry(store, entity, matched, limb);
 				++equipped;
 			} else

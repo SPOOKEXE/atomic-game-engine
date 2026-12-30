@@ -20,6 +20,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -197,4 +198,54 @@ TEST_CASE("resolving a world that did not move reports nothing", "[scene][attach
 	CHECK(store.FlushSignals() == 0);
 	CHECK(heard.empty());
 	CHECK(store.ChangeVersion() == before);
+}
+
+// A pass leaves a world alone when no write was counted since the last one. So each way a point
+// moves has to be counted, or known to come without a count.
+TEST_CASE("a pass over a world at rest misses no kind of movement", "[scene][attachments]") {
+	Store store = Fresh("attachments-at-rest");
+	store.Observe<Attachment>();
+	store.Observe<Transform>();
+	Entity part, other;
+	const Entity point = Rig(store, {1.0f, 0.0f, 0.0f}, {0.0f, 2.0f, 0.0f}, part);
+	(void)Rig(store, {5.0f, 0.0f, 0.0f}, {0.0f, 2.0f, 0.0f}, other);
+	const auto check = [&] {
+		CHECK(ResolveAttachments(store) == 2);
+		const CFrame wanted = ResolveAttachment(store, point);
+		CHECK(store.Get<Attachment>(point)->WorldFrame.Position == wanted.Position);
+		const uint64_t writes = store.ComponentChangeVersion<Attachment>();
+		CHECK(ResolveAttachments(store) == 2);
+		CHECK(store.ComponentChangeVersion<Attachment>() == writes);
+	};
+	check();
+	store.GetMutable<Transform>(part)->Frame = CFrame(Vector3{2.0f, 0.0f, 0.0f});
+	check();
+	// Also when the write was cleared before the pass.
+	store.GetMutable<Transform>(part)->Frame = CFrame(Vector3{3.0f, 0.0f, 0.0f});
+	store.ClearChanges();
+	check();
+	store.GetMutable<Attachment>(point)->Frame = CFrame(Vector3{0.0f, 4.0f, 0.0f});
+	check();
+	REQUIRE(store.SetParent(point, other));
+	check();
+	REQUIRE(store.SetParent(point, part));
+	check();
+
+	// A body steps and a limb is posed by a write through a query, which nobody counts.
+	const auto step = [&](float along) {
+		const uint64_t writes = store.ComponentChangeVersion<Transform>();
+		store.Each<Transform>([&](Entity, Transform &placed) { placed.Frame.Position.X += along; });
+		CHECK(store.ComponentChangeVersion<Transform>() == writes);
+	};
+	store.Set(part, engine::scene::Motion{});
+	check();
+	step(1.0f);
+	check();
+	store.Remove<engine::scene::Motion>(part);
+	engine::scene::CharacterLimb limb;
+	limb.Root = other;
+	store.Set(part, limb);
+	check();
+	step(1.0f);
+	check();
 }

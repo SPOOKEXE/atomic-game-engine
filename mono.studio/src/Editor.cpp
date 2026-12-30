@@ -4008,26 +4008,35 @@ namespace studio {
 					}
 					{
 						ENGINE_PROFILE_CAT(
-							"effect lights and volumes.lights", engine::core::ProfileCategory::Render
+							"effect lights and volumes.volumes", engine::core::ProfileCategory::Render
 						);
-						(void)engine::render::CollectLights(
-							store, cullingEye.Position, receivers, Lights, &restOfLights, seen
+						visualLighting.VolumeCount = engine::scene::ResolveVolumes(
+							store,
+							engine::render::VolumeSightOf(
+								cullingEye,
+								lens,
+								target.Height > 0
+									? static_cast<float>(target.Width) / static_cast<float>(target.Height)
+									: 0.0f
+							),
+							visualLighting.Volumes
 						);
 					}
-					ENGINE_PROFILE_CAT(
-						"effect lights and volumes.volumes", engine::core::ProfileCategory::Render
-					);
-					visualLighting.VolumeCount = engine::scene::ResolveVolumes(
-						store,
-						engine::render::VolumeSightOf(
-							cullingEye,
-							lens,
-							target.Height > 0
-								? static_cast<float>(target.Width) / static_cast<float>(target.Height)
-								: 0.0f
-						),
-						visualLighting.Volumes
-					);
+					{
+						ENGINE_PROFILE_CAT(
+							"effect lights and volumes.lights", engine::core::ProfileCategory::Render
+						);
+						// Only fog asks for the lamps that do not fit.
+						restOfLights.clear();
+						(void)engine::render::CollectLights(
+							store,
+							cullingEye.Position,
+							receivers,
+							Lights,
+							visualLighting.VolumeCount > 0 ? &restOfLights : nullptr,
+							seen
+						);
+					}
 					view.Glow = State->Glows[viewport].Update(
 						restOfLights,
 						std::span(visualLighting.Volumes).first(visualLighting.VolumeCount),

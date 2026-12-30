@@ -4,6 +4,7 @@
 #include "presentation/PresentationSourceDamage.hpp"
 #include "presentation/PresentationSourceOrder.hpp"
 #include "presentation/PresentationSourceRows.hpp"
+#include "presentation/WorldLights.hpp"
 #include "weather/DomeCloudShadows.hpp"
 #include "weather/WeatherVortexGpu.hpp"
 
@@ -16,7 +17,6 @@
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
-#include <engine/effects/VisualEffects.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -40,9 +40,6 @@
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
-#include <engine/scene/environment/LightEmitter.hpp>
-#include <engine/scene/environment/LocalLight.hpp>
-#include <engine/scene/environment/ReceiverIndex.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/weather/Clock.hpp>
@@ -56,9 +53,6 @@
 #include <cstddef>
 #include <cstring>
 #include <format>
-#include <limits>
-#include <numbers>
-#include <numeric>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -122,201 +116,6 @@ namespace engine::render {
 	}
 
 	namespace {
-		struct LightInfluence {
-			float ReceiverDistance = 0.0f;
-			float ReceiverCentreDistance = 0.0f;
-			float EyeDistance = 0.0f;
-		};
-
-		// The GPU only sees a light where its range reaches a receiver. Ordering by its centre
-		// drops a far light even when its sphere reaches visible geometry, so this measures
-		// from the sphere's nearest receiver point. The eye is the receiver when there is none.
-		//
-		// @param likely The places of lights that are likely among the nearest. Any answer the
-		//     same, and good ones make it a short search. Sorted here.
-		void MeasureInfluences(
-			std::span<const SceneLight> lights,
-			const core::Vector3 &eye,
-			std::span<const core::AABB> receivers,
-			const LightReceivers *kept,
-			std::vector<size_t> &likely,
-			std::vector<LightInfluence> &influences
-		) {
-			ENGINE_PROFILE_CAT("lights.reach", core::ProfileCategory::Render);
-			influences.resize(lights.size());
-			for (size_t index = 0; index < lights.size(); index++) {
-				const float distance = (lights[index].Position - eye).Magnitude();
-				influences[index] = {
-					.ReceiverDistance = std::max(distance - lights[index].Range, 0.0f),
-					.ReceiverCentreDistance = distance,
-					.EyeDistance = distance,
-				};
-			}
-			static thread_local scene::ReceiverIndex own;
-			static thread_local std::vector<core::AABB> boxed;
-			static thread_local size_t asked = 0;
-			const scene::ReceiverIndex *index = kept != nullptr ? kept->Index() : nullptr;
-			std::optional<LightReceivers::SeenFilter> sees;
-			if (index != nullptr) sees.emplace(*kept);
-			const scene::ReceiverFilter *const filter = sees ? &*sees : nullptr;
-			if (index == nullptr) {
-				if (receivers.empty()) return;
-				// An eye that stands still sees the same boxes, and the tree over them is most of
-				// the work. Compared by their bytes, so the answers are those of a fresh tree.
-				const bool standing =
-					boxed.size() == receivers.size() && asked == lights.size() &&
-					std::memcmp(boxed.data(), receivers.data(), receivers.size_bytes()) == 0;
-				if (!standing) {
-					own.Build(receivers, lights.size());
-					boxed.assign(receivers.begin(), receivers.end());
-					asked = lights.size();
-				}
-				index = &own;
-			}
-
-			// Only the first few of thousands are wanted, so a light is searched for no farther
-			// than it takes to say that it is none of them. How far that is, is the two distances
-			// of the last one known to be in: they are never less than zero, so their bits in one
-			// number are in the order `LightInfluenceBefore` puts them.
-			const auto keyOf = [](const LightInfluence &influence) {
-				return uint64_t(std::bit_cast<uint32_t>(influence.ReceiverDistance + 0.0f)) << 32 |
-					   std::bit_cast<uint32_t>(influence.ReceiverCentreDistance + 0.0f);
-			};
-			std::atomic<uint64_t> last{std::numeric_limits<uint64_t>::max()};
-			const auto measure = [&, index, filter](size_t at) {
-				// A little farther than it has to be, for the rounding of a square and its root.
-				constexpr float ROOM = 1.001f;
-				const uint64_t key = last.load(std::memory_order_relaxed);
-				const float range = lights[at].Range;
-				// Less than any distance, so nothing is searched for it.
-				constexpr float NOTHING = -1.0f;
-				scene::ReceiverDistance limit, found;
-				bool settled = false;
-				if (key != std::numeric_limits<uint64_t>::max()) {
-					const float reach = (std::bit_cast<float>(uint32_t(key >> 32)) + range) * ROOM;
-					limit.NearestSquared = reach * reach;
-					if ((key >> 32) == 0) {
-						// The last one reaches what is seen. So one before it has a middle nearer
-						// than that one's, which is mostly a step away, where its range is a house.
-						const float centre = std::bit_cast<float>(uint32_t(key)) * ROOM;
-						limit.CentreSquared = centre * centre;
-						found = index->Nearest(lights[at].Position, filter, {NOTHING, limit.CentreSquared});
-						settled = found.CentreSquared > limit.CentreSquared ||
-								  found.NearestSquared <= range * range;
-					} else {
-						// Out of reach of all that is seen, so one that comes nearer is before it
-						// wherever the middles are.
-						found = index->Nearest(lights[at].Position, filter, {limit.NearestSquared, NOTHING});
-						settled = found.NearestSquared > limit.NearestSquared;
-					}
-				}
-				if (!settled) found = index->Nearest(lights[at].Position, filter, limit);
-				influences[at].ReceiverDistance = std::max(std::sqrt(found.NearestSquared) - range, 0.0f);
-				influences[at].ReceiverCentreDistance = std::sqrt(found.CentreSquared);
-			};
-
-			// A few that are likely among the ones wanted first: those of the picture before, or
-			// the ones nearest to the eye. Others would do too, and take longer.
-			static thread_local std::vector<uint32_t> order;
-			order.resize(lights.size());
-			std::iota(order.begin(), order.end(), 0u);
-			const size_t first = std::min(MAX_SCENE_LIGHTS, lights.size());
-			if (likely.size() == first && std::ranges::max(likely) < lights.size()) {
-				// Ascending, so each finds its number still at its own place.
-				std::ranges::sort(likely);
-				for (size_t at = 0; at < first; at++)
-					std::swap(order[at], order[likely[at]]);
-			} else
-				std::nth_element(
-					order.begin(),
-					order.begin() + ptrdiff_t(first - 1),
-					order.end(),
-					[&](uint32_t a, uint32_t b) {
-						return influences[a].EyeDistance < influences[b].EyeDistance;
-					}
-				);
-			// The first few so far, the last of them in front.
-			using Placed = std::pair<uint64_t, float>;
-			std::array<Placed, MAX_SCENE_LIGHTS> nearest;
-			nearest.fill({std::numeric_limits<uint64_t>::max(), 0.0f});
-			const auto enter = [&](std::array<Placed, MAX_SCENE_LIGHTS> &into, uint32_t at) {
-				const Placed placed{keyOf(influences[at]), influences[at].EyeDistance};
-				if (!(placed < into.front())) return false;
-				std::ranges::pop_heap(into);
-				into.back() = placed;
-				std::ranges::push_heap(into);
-				return true;
-			};
-			for (const uint32_t at : std::span(order).first(first)) {
-				const LightInfluence before = influences[at];
-				measure(at);
-				if (influences[at].ReceiverCentreDistance == std::numeric_limits<float>::infinity()) {
-					// Nothing at all is seen, so the eye stays what the lights are ordered by.
-					influences[at] = before;
-					return;
-				}
-				enter(nearest, at);
-			}
-			if (first < MAX_SCENE_LIGHTS) return;
-			std::span<uint32_t> others = std::span(order).subspan(first);
-			if (nearest.front().first != 0) {
-				// The eye has turned away from some of them. What takes their place is near it.
-				constexpr size_t NEXT = 64;
-				const size_t next = std::min(NEXT, others.size());
-				if (next < others.size())
-					std::ranges::nth_element(others, others.begin() + ptrdiff_t(next), {}, [&](uint32_t at) {
-						return influences[at].EyeDistance;
-					});
-				for (const uint32_t at : others.first(next)) {
-					last.store(nearest.front().first, std::memory_order_relaxed);
-					measure(at);
-					enter(nearest, at);
-				}
-				others = others.subspan(next);
-			}
-			last.store(nearest.front().first, std::memory_order_relaxed);
-			if (nearest.front().first == 0) {
-				// Lamps mostly stand in the middle of their part, so as many as are wanted are at no
-				// distance from what is seen. The eye is all that orders those, and one farther from
-				// it than the last of them is not wanted, wherever it is.
-				const float farthest = nearest.front().second;
-				const auto out = std::ranges::partition(others, [&](uint32_t at) {
-					return influences[at].EyeDistance <= farthest;
-				});
-				for (const uint32_t at : out)
-					influences[at].ReceiverDistance = std::numeric_limits<float>::infinity();
-				others = {others.begin(), out.begin()};
-			}
-			const size_t grain = std::max<size_t>(32, 4096 / std::max<size_t>(index->Effort(), 1));
-			parallel::Jobs::For(
-				others.size(),
-				grain,
-				[&, others](size_t begin, size_t end) {
-					// Those of this share, whose last one is no nearer than that of all.
-					std::array<Placed, MAX_SCENE_LIGHTS> own = nearest;
-					for (size_t at = begin; at < end; at++) {
-						measure(others[at]);
-						if (!enter(own, others[at])) continue;
-						uint64_t known = last.load(std::memory_order_relaxed);
-						while (
-							own.front().first < known &&
-							!last.compare_exchange_weak(known, own.front().first, std::memory_order_relaxed)
-						)
-							;
-					}
-				},
-				grain * 4
-			);
-		}
-
-		bool LightInfluenceBefore(const LightInfluence &left, const LightInfluence &right) {
-			if (left.ReceiverDistance != right.ReceiverDistance)
-				return left.ReceiverDistance < right.ReceiverDistance;
-			if (left.ReceiverCentreDistance != right.ReceiverCentreDistance)
-				return left.ReceiverCentreDistance < right.ReceiverCentreDistance;
-			return left.EyeDistance < right.EyeDistance;
-		}
-
 		bool BytewiseLess(std::string_view left, std::string_view right) {
 			return std::lexicographical_compare(
 				left.begin(), left.end(), right.begin(), right.end(), [](char a, char b) {
@@ -1964,243 +1763,6 @@ namespace engine::render {
 		return frame.Batches.size();
 	}
 
-	namespace {
-		// Keeps the part a light sits inside from shadowing it, and takes the light to be as
-		// big as that part.
-		void HouseLight(const ecs::Store &store, ecs::Entity parent, SceneLight &light) {
-			if (store.Has<scene::Attachment>(parent)) parent = store.ParentOf(parent);
-			const auto *bounds = store.Get<scene::Bounds>(parent);
-			core::CFrame placed;
-			if (bounds == nullptr || !scene::DrawnCarrier(store, parent, placed)) return;
-			const core::Vector3 &half = bounds->HalfExtent;
-			const core::Vector3 local = placed.PointToObjectSpace(light.Position);
-			if (std::abs(local.X) > half.X || std::abs(local.Y) > half.Y || std::abs(local.Z) > half.Z)
-				return;
-			light.ShadowNear = std::min(half.Magnitude() + 0.05f, std::max(light.Range * 0.5f, 0.05f));
-			light.Housing = placed.Position;
-			light.HousingReach = std::max(0.01f, 0.5f * std::min({half.X, half.Y, half.Z}));
-			// The ball that looks as big as the box does on average, seen from all sides. A part
-			// over a metre across is a wall or a room with a lamp in it.
-			const float faces = half.X * half.Y + half.Y * half.Z + half.Z * half.X;
-			light.Radius =
-				std::clamp(std::sqrt(faces * (2.0f / std::numbers::pi_v<float>)), light.Radius, 0.5f);
-		}
-	}
-
-	bool WantsLightReceivers(ecs::Store &store) {
-		const auto *effects = store.Resource<effects::EffectRuns>();
-		const size_t flashes = effects != nullptr ? effects->Flashes.size() : 0;
-		if (flashes + store.CountMatching<const scene::Light>() +
-				store.CountMatching<const scene::LightEmitter>() <=
-			MAX_SCENE_LIGHTS)
-			return false;
-		// A world can hold hundreds of lamps with a few of them lit. Never less than
-		// `CollectLights` finds: that also drops the ones with no place.
-		size_t lit = flashes;
-		store.Query<const scene::Light>().Without<scene::OutsideWorld>().Each([&](ecs::Entity entity,
-																				  const scene::Light &bulb) {
-			if (bulb.Brightness > 0.0f && bulb.Range > 0.0f &&
-				(bulb.Enabled || effects::EffectLevel(effects, entity) > 0.0f))
-				lit++;
-		});
-		store.Query<const scene::LightEmitter>().Without<scene::OutsideWorld>().Each(
-			[&](ecs::Entity, const scene::LightEmitter &emitter) { lit += emitter.Enabled ? 1 : 0; }
-		);
-		return lit > MAX_SCENE_LIGHTS;
-	}
-
-	std::span<const core::AABB> LightReceivers::Collect(
-		ecs::Store &store,
-		std::span<const scene::DrawInstance> instances,
-		const graph::Frustum &frustum,
-		uint64_t revision,
-		const graph::SmallestSeen &smallest
-	) {
-		Boxes.clear();
-		Answers = false;
-		if (instances.empty() || !WantsLightReceivers(store)) return {};
-		Seen = frustum;
-		Smallest = smallest;
-		const bool stands = revision != 0 && revision == Promise && instances.data() == Rows.data() &&
-							instances.size() == Rows.size();
-		if (stands && Stood == STANDS) {
-			Answers = true;
-			return {};
-		}
-		core::AABB all;
-		Bounds.CullAndBound(instances, frustum, Visible, all, revision, smallest);
-		const std::span<const core::AABB> kept = Bounds.Boxes();
-		Rows = instances;
-		Promise = revision;
-		Stood = stands ? Stood + 1 : 0;
-		if (Stood == STANDS) {
-			ENGINE_PROFILE_CAT("light receivers.tree", core::ProfileCategory::Render);
-			Bounds.GatherSkinned(Skinned);
-			Tree.Build(kept, std::numeric_limits<size_t>::max(), Skinned);
-		}
-		Boxes.reserve(Visible.size());
-		for (const uint32_t index : Visible)
-			Boxes.push_back(kept[index]);
-		return Boxes;
-	}
-
-	size_t CollectLights(
-		ecs::Store &store,
-		const core::Vector3 &eye,
-		std::span<const core::AABB> receivers,
-		std::vector<SceneLight> &lights,
-		std::vector<SceneLight> *rest,
-		const LightReceivers *kept
-	) {
-		lights.clear();
-		if (rest != nullptr) rest->clear();
-		// What only a light that is kept has to be asked, one for each of `lights`. The order
-		// does not depend on it, and a hall has far more lamps than are kept.
-		struct Origin {
-			// Whose factory id the light carries, or null.
-			ecs::Entity Named;
-			// The part that may house it, or null.
-			ecs::Entity House;
-		};
-		static thread_local std::vector<Origin> origins;
-		origins.clear();
-
-		// What a light is in this picture.
-		struct Found {
-			SceneLight Light;
-			Origin From;
-			bool Lit = false;
-		};
-		// @param level How far on an effect holds it, over its own `Enabled`.
-		// @param place Where it stands instead of at its parent, or null.
-		// @param scale How many times as far it reaches, as `EffectRuns::Flash::Scale` has it.
-		const auto find = [&store = std::as_const(store)](
-							  ecs::Entity entity,
-							  const scene::Light &authored,
-							  float level,
-							  const core::Vector3 *place,
-							  float scale
-						  ) {
-			Found found;
-			scene::Light bulb = authored;
-			if (level > 0.0f && (place != nullptr || !bulb.Enabled)) {
-				bulb.Enabled = true;
-				bulb.Brightness *= level * scale * scale;
-				bulb.Range *= scale;
-			}
-			scene::ResolvedLocalLight source;
-			if (scene::ResolveLocalLight(store, entity, bulb, source, scene::LightPlace::AsDrawn) !=
-				scene::LocalLightRejection::None)
-				return found;
-			SceneLight &light = found.Light;
-			light.Position = place != nullptr ? *place : source.Position;
-			light.Range = source.Range;
-			light.Colour = source.Colour;
-			light.Direction = source.Direction;
-			light.ConeCosine = source.ConeCosine;
-			light.Shadows = bulb.Shadows;
-			found.From = {entity, place != nullptr ? ecs::NULL_ENTITY : store.ParentOf(entity)};
-			found.Lit = true;
-			return found;
-		};
-		const auto add = [&](const Found &found) {
-			if (!found.Lit) return;
-			lights.push_back(found.Light);
-			origins.push_back(found.From);
-		};
-		const auto *effects = store.Resource<effects::EffectRuns>();
-		static thread_local std::vector<std::pair<ecs::Entity, const scene::Light *>> bulbs;
-		static thread_local std::vector<Found> found;
-		bulbs.clear();
-		store.Each<const scene::Light>([&](ecs::Entity entity, const scene::Light &bulb) {
-			bulbs.emplace_back(entity, &bulb);
-		});
-		found.resize(bulbs.size());
-		// A few lookups each, and an imported place has thousands.
-		constexpr size_t LIGHT_GRAIN = 128, LIGHT_FLOOR = 512;
-		{
-			ENGINE_PROFILE_CAT("lights.find", core::ProfileCategory::Render);
-			parallel::Jobs::For(
-				bulbs.size(),
-				LIGHT_GRAIN,
-				[&find, effects, asked = bulbs.data(), out = found.data()](size_t begin, size_t end) {
-					for (size_t at = begin; at < end; at++) {
-						const auto &[entity, bulb] = asked[at];
-						out[at] = find(entity, *bulb, effects::EffectLevel(effects, entity), nullptr, 1.0f);
-					}
-				},
-				LIGHT_FLOOR
-			);
-		}
-		std::ranges::for_each(found, add);
-		if (effects != nullptr)
-			for (const effects::EffectRuns::Flash &flash : effects->Flashes)
-				if (const scene::Light *bulb = store.Get<scene::Light>(flash.Light); bulb != nullptr)
-					add(find(flash.Light, *bulb, effects::FlashLevel(flash), &flash.Position, flash.Scale));
-
-		// A light field is also a real point light at its centre, so it lights
-		// fog, clouds, particles and surfaces and casts shadows.
-		store.Each<const scene::LightEmitter>([&](ecs::Entity entity, const scene::LightEmitter &emitter) {
-			scene::ShaderLensState field;
-			if (!scene::ResolveLightEmitter(store, entity, emitter, field)) return;
-			SceneLight light;
-			light.Position = field.Frame.Position;
-			light.Range = field.Radius;
-			light.Colour = core::Color3{
-				field.Colour.R * field.Strength,
-				field.Colour.G * field.Strength,
-				field.Colour.B * field.Strength
-			};
-			light.Shadows = true;
-			lights.push_back(light);
-			origins.push_back({ecs::NULL_ENTITY, store.ParentOf(entity)});
-		});
-
-		if (lights.size() > MAX_SCENE_LIGHTS) {
-			static thread_local std::vector<LightInfluence> influences;
-			static thread_local std::vector<size_t> order;
-			static thread_local std::vector<SceneLight> selected;
-			static thread_local std::vector<Origin> selectedOrigins;
-			// The ones chosen last, of whichever picture that was.
-			static thread_local std::vector<size_t> chosen;
-			MeasureInfluences(lights, eye, receivers, kept, chosen, influences);
-			order.resize(lights.size());
-			std::iota(order.begin(), order.end(), size_t{0});
-			// Equal ones keep the order they were found in.
-			std::partial_sort(
-				order.begin(), order.begin() + MAX_SCENE_LIGHTS, order.end(), [](size_t left, size_t right) {
-					if (LightInfluenceBefore(influences[left], influences[right])) return true;
-					if (LightInfluenceBefore(influences[right], influences[left])) return false;
-					return left < right;
-				}
-			);
-			chosen.assign(order.begin(), order.begin() + MAX_SCENE_LIGHTS);
-			selected.clear();
-			selectedOrigins.clear();
-			for (const size_t index : std::span(order).first(MAX_SCENE_LIGHTS)) {
-				selected.push_back(lights[index]);
-				selectedOrigins.push_back(origins[index]);
-			}
-			if (rest != nullptr)
-				for (const size_t index : std::span(order).subspan(MAX_SCENE_LIGHTS))
-					rest->push_back(lights[index]);
-			lights.assign(selected.begin(), selected.end());
-			origins.assign(selectedOrigins.begin(), selectedOrigins.end());
-		}
-
-		static const core::Name DATA_FACTORY_ID("DataFactoryId");
-		for (size_t index = 0; index < lights.size(); index++) {
-			const auto [named, house] = origins[index];
-			ecs::AttributeValue identifier;
-			if (named != ecs::NULL_ENTITY && ecs::GetAttribute(store, named, DATA_FACTORY_ID, identifier) &&
-				identifier.Type == ecs::PropertyType::String)
-				lights[index].DataFactoryId = core::Name(identifier.String);
-			if (house != ecs::NULL_ENTITY) HouseLight(store, house, lights[index]);
-		}
-
-		return lights.size();
-	}
-
 	core::Name WorldPipelineKey(core::Name profile, uint64_t world) {
 		if (!profile.IsValid()) return {};
 		return core::Name(std::format("{}#{}", profile.Text(), world));
@@ -2373,6 +1935,10 @@ namespace engine::render {
 		{"render.AnimationCatalogue",
 		 "Per-world singleton of clip data indexed for animation playback, rebuilt rather than saved.",
 		 true},
+		{"render.WorldLamps",
+		 "Per-world singleton of the lamps as they were last resolved, kept until what one of them reads "
+		 "is written.",
+		 true},
 	};
 
 	void RegisterPresentationComponents() {
@@ -2416,6 +1982,14 @@ namespace engine::render {
 					catalogues[index].Masks.clear();
 					catalogues[index].Inertial.clear();
 				}
+			}
+		);
+		ecs::Components::Register<WorldLamps>(
+			"render.WorldLamps",
+			[](core::ByteWriter &, const void *, size_t) {},
+			[](core::ByteReader &, void *destination, size_t count) {
+				for (size_t index = 0; index < count; index++)
+					static_cast<WorldLamps *>(destination)[index] = {};
 			}
 		);
 	}
