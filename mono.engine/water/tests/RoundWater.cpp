@@ -96,6 +96,8 @@ namespace {
 			if (map != nullptr) {
 				Row.Radius = map->About().Radius;
 				Row.Map = core::Name("test.planet");
+				// Lays its rivers here and now, where workers would and the ground would wait for them.
+				(void)scene::PlanetGround::Make(Row, map);
 				scene::SetPlanetMap(Store, Row.Map, std::move(map));
 				Store.GetMutable<scene::SmoothTerrain>(terrain)->Smooth = true;
 			}
