@@ -3,6 +3,7 @@
 #include "ShardTables.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -327,6 +328,7 @@ namespace engine::scene {
 		// every player's character.
 		void Look(const ecs::Store &store, const WorldShard &shard, uint32_t other, Reader &reader) {
 			ENGINE_PROFILE_CAT("scene.ShardGhosts.Look", core::ProfileCategory::ECS);
+			ENGINE_DELTA("scene.shards.ghosts.look");
 			const world::CellSpace space = StreamingSpaceOf(store);
 			const float margin = MarginOf(StreamingSettingsOf(store));
 			reader.Near.clear();
@@ -397,6 +399,7 @@ namespace engine::scene {
 			const auto *shard = store.Resource<WorldShard>();
 			if (shard == nullptr) return;
 			ENGINE_PROFILE_CAT("scene.ShardGhosts.Collect", core::ProfileCategory::ECS);
+			ENGINE_DELTA("scene.shards.ghosts.collect");
 			const StreamingSettings settings = StreamingSettingsOf(store);
 			const world::CellSpace space = StreamingSpaceOf(store);
 			const float margin = MarginOf(settings);
@@ -502,6 +505,7 @@ namespace engine::scene {
 				shard == nullptr ? std::nullopt : shard->Table.ShardNamed(request.Stamp.SourceWorld);
 			if (!other || *other == shard->Shard) return TickExchangeStatus::Refused;
 			ENGINE_PROFILE_CAT("scene.ShardGhosts.Serve", core::ProfileCategory::ECS);
+			ENGINE_DELTA("scene.shards.ghosts.serve");
 			core::ByteReader asked(request.Payload);
 			const uint8_t version = asked.ReadUInt8();
 			const uint32_t run = asked.ReadUInt32();
@@ -992,7 +996,7 @@ namespace engine::scene {
 		void Die(ecs::Store &store, Entity humanoid) {
 			const core::Name before = CharacterStateOf(store, humanoid);
 			if (before == core::Name(DEAD_STATE)) return;
-			if (auto *tuning = store.GetMutable<Humanoid>(humanoid)) tuning->Health = 0.0f;
+			if (auto *tuning = store.GetMutableImmediate<Humanoid>(humanoid)) tuning->Health = 0.0f;
 			const auto *held = store.Get<CharacterState>(humanoid);
 			CharacterState state = held == nullptr ? CharacterState{} : *held;
 			state.Previous = before;
@@ -1062,6 +1066,7 @@ namespace engine::scene {
 			const auto *shard = store.Resource<WorldShard>();
 			if (shard == nullptr) return;
 			ENGINE_PROFILE_CAT("scene.ShardGhosts.Apply", core::ProfileCategory::ECS);
+			ENGINE_DELTA("scene.shards.ghosts.apply");
 			// The driver orders replies by their stamp, which begins with the shard's name.
 			std::map<std::string_view, const world::TickExchangeReply *> ordered;
 			for (const world::TickExchangeReply &reply : replies)

@@ -2,6 +2,7 @@
 #include "CharacterDressing.hpp"
 #include "IntentLease.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -39,6 +40,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <optional>
 #include <string>
@@ -207,7 +209,7 @@ namespace engine::scene {
 				BodyIdentity identity;
 				if (!EnsureBodyIdentity(store, root, identity)) return false;
 			}
-			if (Humanoid *steering = store.GetMutable<Humanoid>(humanoid); steering != nullptr) {
+			if (Humanoid *steering = store.GetMutableImmediate<Humanoid>(humanoid); steering != nullptr) {
 				steering->RootPart = root == humanoid ? ecs::NULL_ENTITY : root;
 			}
 			const Character *held = store.Get<Character>(model);
@@ -341,7 +343,8 @@ namespace engine::scene {
 			}
 
 			RevokePlayerDriver(store, rig->Humanoid, player);
-			if (Humanoid *humanoid = store.GetMutable<Humanoid>(rig->Humanoid); humanoid != nullptr) {
+			if (Humanoid *humanoid = store.GetMutableImmediate<Humanoid>(rig->Humanoid);
+				humanoid != nullptr) {
 				humanoid->MoveDirection = Vector3{};
 			}
 		}
@@ -395,7 +398,7 @@ namespace engine::scene {
 			return false;
 		}
 
-		Humanoid *steering = store.GetMutable<Humanoid>(humanoid);
+		Humanoid *steering = store.GetMutableImmediate<Humanoid>(humanoid);
 		if (steering == nullptr) {
 			return false;
 		}
@@ -1342,6 +1345,10 @@ namespace engine::scene {
 
 		std::atomic<uint64_t> PosePasses{0};
 
+		bool SameBits(const CFrame &one, const CFrame &other) {
+			return std::memcmp(&one, &other, sizeof(CFrame)) == 0;
+		}
+
 		// `CharacterLimbFrame` with each bone's `Rest * Transform` and parent
 		// looked up once per character instead of once per limb. The products
 		// associate exactly as there, so the frames are the same bits.
@@ -1407,7 +1414,8 @@ namespace engine::scene {
 
 		// Each limb writes only its own Transform and reads its root's and its
 		// bones', and neither a root nor a bone is a limb, so limbs pose on workers.
-		std::atomic<size_t> placed{0};
+		std::atomic<size_t> placed{0}, moved{0};
+		const bool counts = core::DeltaProfile::IsEnabled();
 		const ecs::Store &reader = store;
 		const uint64_t pass = PosePasses.fetch_add(1, std::memory_order_relaxed) + 1;
 		// A rig in storage is not shown, so its limbs are not posed; one in a
@@ -1422,13 +1430,17 @@ namespace engine::scene {
 				}
 
 				thread_local ChainMemo memo;
-				placement.Frame = root->Frame * MemoLimbFrame(reader, limb, memo, pass);
+				const CFrame posed = root->Frame * MemoLimbFrame(reader, limb, memo, pass);
+				if (counts && !SameBits(posed, placement.Frame))
+					moved.fetch_add(1, std::memory_order_relaxed);
+				placement.Frame = posed;
 				placed.fetch_add(1, std::memory_order_relaxed);
 			},
 			LIMB_POSE_GRAIN
 		);
 
 		const size_t limbs = placed.load(std::memory_order_relaxed);
+		if (limbs != 0) ENGINE_DELTA_ROWS("scene.characters.limbs.pose", limbs, moved.load());
 		core::FrameGraph::Count("limbs posed", core::ProfileCategory::Bones, static_cast<double>(limbs));
 		return limbs;
 	}

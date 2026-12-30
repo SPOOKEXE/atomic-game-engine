@@ -75,7 +75,7 @@ namespace engine::scene {
 			Motion loose = motion == nullptr ? Motion{} : *motion;
 			loose.Linear = LoosenedVelocity(
 				store,
-				*store.GetMutable<Humanoid>(humanoid),
+				*store.GetMutableImmediate<Humanoid>(humanoid),
 				store.Get<Transform>(root)->Frame.Position,
 				loose.Linear
 			);
@@ -112,7 +112,7 @@ namespace engine::scene {
 		if (Transform *placed = store.GetMutable<Transform>(root)) placed->Frame = frame;
 		store.Set(root, Motion{velocity, core::Vector3::Zero});
 		// In the air until a step finds the ground, so the velocity is kept.
-		if (Humanoid *steering = store.GetMutable<Humanoid>(humanoid)) {
+		if (Humanoid *steering = store.GetMutableImmediate<Humanoid>(humanoid)) {
 			steering->Grounded = false;
 			steering->GroundEntity = ecs::NULL_ENTITY;
 		}
@@ -151,7 +151,7 @@ namespace engine::scene {
 	bool SetPlatformStand(ecs::Store &store, ecs::Entity humanoid, bool standing) {
 		Humanoid *row = store.AdoptOnly() && !ecs::Store::IsPredicted(humanoid)
 							? nullptr
-							: store.GetMutable<Humanoid>(humanoid);
+							: store.GetMutableImmediate<Humanoid>(humanoid);
 		if (row == nullptr) return false;
 		row->PlatformStand = standing;
 		const CharacterState *state = store.Get<CharacterState>(humanoid);

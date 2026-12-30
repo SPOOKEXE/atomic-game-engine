@@ -224,6 +224,35 @@ TEST_CASE("a dead character does not walk and Died fires once", "[game][characte
 	CHECK(world.Luau(R"(assert(workspace.Walker.Humanoid:GetAttribute("Deaths") == 1))"));
 }
 
+TEST_CASE(
+	"readers of changes may go on trusting what is written to a Humanoid", "[game][charactercontroller]"
+) {
+	using namespace game_character_controller_test;
+	World world;
+	const Walker walker(world, Vector3{0.0f, 0.0f, 0.0f});
+	world.Tick(90);
+	world.Store.Observe<scene::Motion>();
+	world.Store.ClearChanges();
+	world.Tick();
+	CHECK_FALSE(world.Store.Changed<scene::Motion>(walker.Root));
+	// Whoever trusts the write counts of `Humanoid` may still do so.
+	CHECK_FALSE(world.Store.ComponentMutationEscaped(ecs::Components::Of<scene::Humanoid>()));
+
+	// A row that came another way is still held inside its ceiling.
+	scene::Humanoid raw = walker.Row(world);
+	raw.Health = 2.0f * raw.MaxHealth;
+	world.Store.Set(walker.Humanoid, raw);
+	const uint64_t writes = world.Store.ComponentMutationVersion(ecs::Components::Of<scene::Humanoid>());
+	world.Tick();
+	CHECK(walker.Row(world).Health == walker.Row(world).MaxHealth);
+	CHECK(world.Store.ComponentMutationVersion(ecs::Components::Of<scene::Humanoid>()) > writes);
+
+	walker.Steer(world, Vector3{1.0f, 0.0f, 0.0f});
+	world.Store.ClearChanges();
+	world.Tick();
+	CHECK(world.Store.Changed<scene::Motion>(walker.Root));
+}
+
 TEST_CASE("requests and disabled states reach the policy", "[game][charactercontroller]") {
 	using namespace game_character_controller_test;
 	World world;

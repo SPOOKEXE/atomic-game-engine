@@ -1109,7 +1109,7 @@ namespace engine::physics {
 					core::Vector3 move = humanoid->MoveDirection;
 					if (!store.AdoptOnly()) {
 						move = humanoid->PlatformStand ? core::Vector3{} : scene::CommandOf(store, row).Move;
-						store.GetMutable<scene::Humanoid>(row)->MoveDirection = move;
+						store.GetMutableImmediate<scene::Humanoid>(row)->MoveDirection = move;
 						humanoid = store.Get<scene::Humanoid>(row);
 					}
 					SteerCharacter(*pair, entry, move, humanoid->WalkSpeed, seconds, axes, rider);

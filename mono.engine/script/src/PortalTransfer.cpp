@@ -719,7 +719,8 @@ namespace engine::script {
 			}
 			record.HeldPrepared.reset();
 			if (store.Alive(record.Humanoid)) {
-				if (auto *humanoid = frozen ? store.GetMutable<scene::Humanoid>(record.Humanoid) : nullptr)
+				if (auto *humanoid =
+						frozen ? store.GetMutableImmediate<scene::Humanoid>(record.Humanoid) : nullptr)
 					humanoid->Enabled = record.OriginalHumanoid.Enabled;
 				if (record.Move.Sequence != 0) {
 					WritePlayerMove(
@@ -1625,7 +1626,7 @@ namespace engine::script {
 					store.Remove<scene::Motion>(record.Root);
 					store.Remove<scene::Simulated>(record.Root);
 					store.Remove<scene::NetworkOwner>(record.Root);
-					if (auto *steering = store.GetMutable<scene::Humanoid>(record.Humanoid)) {
+					if (auto *steering = store.GetMutableImmediate<scene::Humanoid>(record.Humanoid)) {
 						record.OriginalHumanoid = *steering;
 						steering->Enabled = false;
 					}

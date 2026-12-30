@@ -859,7 +859,7 @@ namespace engine::scene::part_detail {
 			const float height = std::clamp(asked, 0.0f, MAXIMUM_HIP_HEIGHT);
 			if (store.AdoptOnly() && !ecs::Store::IsPredicted(instance))
 				return SetLocalHipHeight(store, instance, height);
-			store.GetMutable<Humanoid>(instance)->HipHeight = height;
+			store.GetMutableImmediate<Humanoid>(instance)->HipHeight = height;
 			return true;
 		};
 		return property;
@@ -1007,7 +1007,7 @@ namespace engine::scene::part_detail {
 		};
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Humanoid *humanoid = store.GetMutable<Humanoid>(instance);
+			Humanoid *humanoid = store.GetMutableImmediate<Humanoid>(instance);
 			if (humanoid == nullptr) {
 				return false;
 			}
@@ -1053,7 +1053,7 @@ namespace engine::scene::part_detail {
 		};
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Humanoid *humanoid = store.GetMutable<Humanoid>(instance);
+			Humanoid *humanoid = store.GetMutableImmediate<Humanoid>(instance);
 			if (humanoid == nullptr) {
 				return false;
 			}

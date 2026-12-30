@@ -184,7 +184,7 @@ namespace engine::scene {
 			}
 
 			if (holder != ecs::NULL_ENTITY) {
-				Humanoid *humanoid = store.GetMutable<Humanoid>(holder);
+				Humanoid *humanoid = store.GetMutableImmediate<Humanoid>(holder);
 				if (humanoid->RootPart == ecs::NULL_ENTITY) humanoid->RootPart = root;
 				StandOnCapsule(store, root, *humanoid, limbs);
 			}

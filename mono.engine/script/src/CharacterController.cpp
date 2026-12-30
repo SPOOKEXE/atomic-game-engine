@@ -1,5 +1,6 @@
 // See `CharacterController.hpp`.
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -506,10 +507,13 @@ namespace engine::script {
 		);
 		// A character in storage (a template rig under ReplicatedStorage,
 		// ServerStorage or StarterPlayer) is not simulated, so it does not step.
-		const auto consider = [&](ecs::Entity row, scene::Humanoid &humanoid) {
+		std::vector<ecs::Entity> outside;
+		const auto consider = [&](ecs::Entity row, const scene::Humanoid &humanoid) {
 			// A row that arrived another way (a delta, a file, a raw `Set`) is
-			// held inside its ceiling here, as every engine write is.
-			(void)scene::ClampHealth(humanoid);
+			// held inside its ceiling below, as every engine write is. Nearly none is
+			// outside, so the rows are read here: a walk that may write them has every
+			// reader of `Humanoid` compare all of them from then on.
+			if (scene::Humanoid held = humanoid; scene::ClampHealth(held)) outside.push_back(row);
 			if (!humanoid.Enabled) return;
 			const ecs::Entity root = humanoid.RootPart == ecs::NULL_ENTITY ? row : humanoid.RootPart;
 			// A rider parked in a wormhole throat is moved by the throat. Its
@@ -529,7 +533,9 @@ namespace engine::script {
 			}
 			due.push_back(character);
 		};
-		store.Query<scene::Humanoid>().Without<scene::OutsideWorld, scene::Suspended>().Each(consider);
+		store.Query<const scene::Humanoid>().Without<scene::OutsideWorld, scene::Suspended>().Each(consider);
+		for (const ecs::Entity row : outside)
+			(void)scene::ClampHealth(*store.GetMutableImmediate<scene::Humanoid>(row));
 
 		for (const ecs::Entity row : riding)
 			if (scene::CharacterFidelity *fidelity = store.GetMutable<scene::CharacterFidelity>(row))
@@ -567,10 +573,11 @@ namespace engine::script {
 			if (scene::Transform *placed = store.GetMutable<scene::Transform>(character.Root))
 				placed->Frame = ended;
 			const scene::Motion motion{frame.Velocity, SpinOf(frame, before, ended, delta)};
-			if (scene::Motion *current = store.GetMutable<scene::Motion>(character.Root))
-				*current = motion;
-			else
+			// One that stands is not written, or every reader of changes would hear of it.
+			if (const auto *current = store.Get<scene::Motion>(character.Root); current == nullptr)
 				store.Set(character.Root, motion);
+			else if (std::memcmp(current, &motion, sizeof(motion)) != 0)
+				*store.GetMutableImmediate<scene::Motion>(character.Root) = motion;
 
 			scene::Humanoid committed = frame.Tuning;
 			committed.Grounded = frame.Grounded;
@@ -609,6 +616,7 @@ namespace engine::script {
 		for (const Due &character : due)
 			if (!store.Has<scene::CharacterRoot>(character.Root))
 				store.Set(character.Root, scene::CharacterRoot{});
+		if (!due.empty()) ENGINE_DELTA_ROWS("script.characters.step", due.size(), stepped);
 		// The most ticks any step this tick covered: the movement staleness.
 		core::Metrics::SetGauge("character.step.staleness_ticks", stalest);
 		core::Metrics::SetGauge("character.step.stepped", static_cast<double>(stepped));

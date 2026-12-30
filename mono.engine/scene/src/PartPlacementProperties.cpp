@@ -616,7 +616,7 @@ namespace engine::scene::part_detail {
 			if (root != ecs::NULL_ENTITY && !store.Has<Transform>(root)) {
 				return false;
 			}
-			Humanoid *humanoid = store.GetMutable<Humanoid>(instance);
+			Humanoid *humanoid = store.GetMutableImmediate<Humanoid>(instance);
 			if (humanoid == nullptr) {
 				return false;
 			}
