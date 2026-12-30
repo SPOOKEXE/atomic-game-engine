@@ -66,6 +66,7 @@ set(same_bits "${CMAKE_CURRENT_SOURCE_DIR}/src/terrain/IslandGround.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/src/planets/bake/Rain.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/src/planets/bake/Shape.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/src/planets/PlanetMap.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/src/planets/PlanetRivers.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/src/planets/Planets.cpp")
 if(MSVC)
 	set_source_files_properties(${same_bits} PROPERTIES COMPILE_OPTIONS "/fp:precise")

@@ -15,6 +15,11 @@
 namespace engine::scene {
 	// What the bake left: see `PlanetMap.hpp`.
 	class PlanetMap;
+	// See `PlanetRivers.hpp`.
+	//@{
+	class PlanetRivers;
+	struct PlanetRiver;
+	//@}
 
 	// What grows and lies at a place.
 	struct PlanetClimate {
@@ -63,6 +68,15 @@ namespace engine::scene {
 		// Whether there is water is for `HeightAt` to say: where it is under the `Level`.
 		// @threadsafe
 		PlanetLake LakeAt(const PlanetPlace &way) const;
+		// The river whose water a place is in, or else the nearest one.
+		//
+		// `HeightAt` has its valley and its bed. A place is in its water where `Away` is below zero.
+		//
+		// @param within Metres from the edge of the water up to which to look. Less costs less, and
+		//               past the end of its valley, some hundred metres, none is found.
+		// @return False when there is none, and always for a ball of noise.
+		// @threadsafe
+		bool RiverAt(const PlanetPlace &way, double within, PlanetRiver &out) const;
 
 		// No land is higher and none deeper, in metres over the `Radius`.
 		double Highest() const {
@@ -81,14 +95,20 @@ namespace engine::scene {
 		const PlanetMap *Map() const {
 			return Baked.get();
 		}
+		// All of them, or null where none run.
+		const PlanetRivers *AllRivers() const {
+			return Rivers.get();
+		}
 
 	  private:
 		double BakedHeightAt(const PlanetPlace &way, double cell) const;
+		static std::shared_ptr<const PlanetRivers> RiversOf(const PlanetGround &ground);
 
 		// arch-waiver ecs-copy: the numbers this land was made from. It never changes once made, and
 		// jobs read it while the store moves on.
 		TerrainPlanet Of;
 		std::shared_ptr<const PlanetMap> Baked;
+		std::shared_ptr<const PlanetRivers> Rivers;
 		uint64_t Key = 1;
 		double Top = 0.0, Bottom = 0.0;
 		// Metres that a cell of the map is wide in the middle of a face.

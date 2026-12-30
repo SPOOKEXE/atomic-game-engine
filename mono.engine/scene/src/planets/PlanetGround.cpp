@@ -11,10 +11,13 @@
 
 #include <engine/scene/planets/PlanetGround.hpp>
 #include <engine/scene/planets/PlanetMap.hpp>
+#include <engine/scene/planets/PlanetRivers.hpp>
 #include <engine/scene/terrain/TerrainVolume.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
+#include <vector>
 
 namespace engine::scene {
 	namespace {
@@ -25,6 +28,8 @@ namespace engine::scene {
 		constexpr int MOST_OCTAVES = 20;
 		// The finest furrows, in metres.
 		constexpr double NARROWEST = 45.0;
+		// Counts up when the same numbers and map come to give other land.
+		constexpr uint64_t LAID = 1;
 		// How far the ground may lie off the map, as a share of its cell.
 		constexpr double OFF = 0.55;
 
@@ -55,17 +60,6 @@ namespace engine::scene {
 		PlanetPlace Unit(const PlanetPlace &a) {
 			return Times(a, 1.0 / std::sqrt(Dot(a, a)));
 		}
-		// A place of the map pushed about by less than a cell, or its shores and borders would
-		// be as smooth as the map between its cells.
-		PlanetPlace Wavered(uint64_t seed, const PlanetPlace &way, double cells) {
-			PlanetPlace out = way;
-			double wave = 1.9, far = 0.75;
-			for (uint64_t octave = 0; octave < 2; ++octave, wave *= 0.43, far *= 0.4) {
-				const double by = cells / wave;
-				Add(out, detail::Noises(seed + octave, way[0] * by, way[1] * by, way[2] * by), far / cells);
-			}
-			return Unit(out);
-		}
 		// A lattice of its own for each set of waves, or their lattices would show together.
 		PlanetPlace Turned(const PlanetPlace &at) {
 			return {
@@ -74,6 +68,42 @@ namespace engine::scene {
 				at[0] * 0.6 - at[1] * 0.48 + at[2] * 0.64,
 			};
 		}
+	}
+
+	// Everybody in a process that makes the same land shares its rivers, for they take a moment to lay.
+	std::shared_ptr<const PlanetRivers> PlanetGround::RiversOf(const PlanetGround &ground) {
+		struct Kept {
+			uint64_t Map = 0;
+			float Radius = 0.0f;
+			uint32_t Seed = 0;
+			std::weak_ptr<const PlanetRivers> Rivers;
+		};
+		static std::mutex guard;
+		static std::vector<Kept> kept;
+		const uint64_t map = ground.Baked->Signature();
+		const auto find = [&]() -> std::shared_ptr<const PlanetRivers> {
+			for (const Kept &row : kept)
+				if (row.Map == map && row.Radius == ground.Of.Radius && row.Seed == ground.Of.Seed)
+					if (auto rivers = row.Rivers.lock(); rivers != nullptr) return rivers;
+			return nullptr;
+		};
+		{
+			const std::scoped_lock lock(guard);
+			if (auto rivers = find(); rivers != nullptr) return rivers;
+		}
+		// Not under the lock, for this waits for workers, and one of those may want ground as well.
+		auto rivers = PlanetRivers::Make(
+			*ground.Baked,
+			double(ground.Of.Radius),
+			detail::PlacesSeed(ground.Of.Seed),
+			[&](const PlanetPlace &way) { return ground.BakedHeightAt(way, 60.0); }
+		);
+		if (rivers == nullptr) return nullptr;
+		const std::scoped_lock lock(guard);
+		if (auto other = find(); other != nullptr) return other;
+		std::erase_if(kept, [](const Kept &row) { return row.Rivers.expired(); });
+		kept.push_back({map, ground.Of.Radius, ground.Of.Seed, rivers});
+		return rivers;
 	}
 
 	std::shared_ptr<const PlanetGround>
@@ -89,8 +119,9 @@ namespace engine::scene {
 			const double most = double(ground->Of.Radius) * double(PLANET_RELIEF_SHARE);
 			ground->Top = std::min(double(about.Highest) + OFF * ground->Cell, most);
 			ground->Bottom = std::max(double(about.Lowest) - OFF * ground->Cell, -most);
-			ground->Key = std::max<uint64_t>(detail::Mix(ground->Key + map->Signature()), 1);
+			ground->Key = std::max<uint64_t>(detail::Mix(ground->Key + map->Signature() + LAID), 1);
 			ground->Baked = std::move(map);
+			ground->Rivers = RiversOf(*ground);
 		}
 		return ground;
 	}
@@ -110,10 +141,12 @@ namespace engine::scene {
 	}
 
 	double PlanetGround::BakedHeightAt(const PlanetPlace &way, double cell) const {
+		// The one that asks for the land without rivers is `PlanetRivers::Make`, before there are any.
 		using detail::Mix, detail::Step;
 		const uint64_t seed = detail::Mix(uint64_t(Of.Seed) + 3);
 		const double radius = double(Of.Radius);
-		const PlanetMapPlace place = Baked->At(Wavered(seed + 5, way, radius / Cell));
+		const PlanetMapPlace place =
+			Baked->At(detail::Wavered(detail::PlacesSeed(Of.Seed), way, radius / Cell));
 		const PlanetMapAbout &about = Baked->About();
 		const double sea = double(about.SeaLevel);
 		const PlanetPlace at = Times(way, radius);
@@ -263,15 +296,29 @@ namespace engine::scene {
 				height, place.Water + std::min(near, far) - fades, place.Water + std::max(near, far) + fades
 			);
 		}
+		// Last, for a river runs through the shore it comes to.
+		if (Rivers != nullptr && cell < Rivers->Reach())
+			height =
+				Rivers->Carve(way, Baked->CellAt(way), height, place.Rock, given, {place.Lake, place.Water});
 		return std::clamp(height, Bottom, Top);
+	}
+
+	bool PlanetGround::RiverAt(const PlanetPlace &way, double within, PlanetRiver &out) const {
+		return Rivers != nullptr && Rivers->At(way, Baked->CellAt(way), within, out);
 	}
 
 	PlanetLake PlanetGround::LakeAt(const PlanetPlace &way) const {
 		if (Baked == nullptr) return {};
 		// As `BakedHeightAt` asks, or the water would lie beside its hollow.
 		const PlanetMapPlace place =
-			Baked->At(Wavered(detail::Mix(uint64_t(Of.Seed) + 3) + 5, way, double(Of.Radius) / Cell));
-		return {place.Lake, place.Lake > 0.0 ? place.Water : 0.0};
+			Baked->At(detail::Wavered(detail::PlacesSeed(Of.Seed), way, double(Of.Radius) / Cell));
+		if (place.Lake <= 0.0) return {};
+		// Its water ends where a river that comes out of it begins to fall.
+		if (PlanetRiver river;
+			Rivers != nullptr && Rivers->At(way, Baked->CellAt(way), Rivers->Reach(), river) &&
+			std::abs(river.Source - place.Water) < 0.01 && river.Surface < place.Water - 0.02)
+			return {};
+		return {place.Lake, place.Water};
 	}
 
 	// `TerrainClimateAt` of `terrain-weights.glsl` is the same.
@@ -293,7 +340,7 @@ namespace engine::scene {
 			return climate;
 		}
 		const double cells = double(Of.Radius) / Cell;
-		const PlanetMapPlace place = Baked->At(Wavered(detail::Mix(uint64_t(Of.Seed) + 3) + 5, way, cells));
+		const PlanetMapPlace place = Baked->At(detail::Wavered(detail::PlacesSeed(Of.Seed), way, cells));
 		const uint64_t seed = detail::Mix(uint64_t(Of.Seed) + 4);
 		// Its borders are ragged, down to some hundred metres, or they would run as drawn.
 		const double ragged = detail::Rolling(seed, Times(way, 7.0), 5);

@@ -66,6 +66,30 @@ namespace engine::scene::detail {
 			return {sum[0] * 1.4, sum[1] * 1.4, sum[2] * 1.4};
 		}
 
+		// A place of the map pushed about by less than a cell, or its shores and borders would
+		// be as smooth as the map between its cells.
+		//
+		// @param seed  `PlacesSeed`.
+		// @param cells How many of the map lie on the length of the radius.
+		[[maybe_unused]] std::array<double, 3>
+		Wavered(uint64_t seed, const std::array<double, 3> &way, double cells) {
+			std::array<double, 3> out = way;
+			double wave = 1.9, far = 0.75;
+			for (uint64_t octave = 0; octave < 2; ++octave, wave *= 0.43, far *= 0.4) {
+				const double by = cells / wave;
+				const std::array<double, 3> off =
+					Noises(seed + octave, way[0] * by, way[1] * by, way[2] * by);
+				for (size_t axis = 0; axis < 3; ++axis)
+					out[axis] += off[axis] * (far / cells);
+			}
+			const double one = 1.0 / std::sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2]);
+			return {out[0] * one, out[1] * one, out[2] * one};
+		}
+		// @param seed Of the planet.
+		[[maybe_unused]] uint64_t PlacesSeed(uint32_t seed) {
+			return Mix(uint64_t(seed) + 3) + 5;
+		}
+
 		// Octaves of it, each turned, so the lattice does not show. -1 to 1.
 		//
 		// @param at In units of the widest wave.
