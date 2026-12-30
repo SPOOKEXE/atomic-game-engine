@@ -544,6 +544,12 @@ namespace engine::scene {
 		std::vector<uint32_t> coming;
 		std::vector<TerrainPack> packs;
 		size_t room = 0;
+		// In one go where it can be, so that those that leave are packed on every thread. The same
+		// ones would leave one after the other.
+		size_t all = 0;
+		for (const uint32_t number : keep)
+			if (edits.At(number).Pack != ecs::NULL_ENTITY) all += edits.At(number).PackedBricks;
+		(void)MakeRoom(store, edits, all, keep);
 		for (const uint32_t number : patches) {
 			const ecs::Entity pack = edits.At(number).Pack;
 			const size_t bricks = edits.At(number).PackedBricks;
