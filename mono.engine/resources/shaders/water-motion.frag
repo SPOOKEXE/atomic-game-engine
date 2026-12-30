@@ -61,7 +61,9 @@ float Turned(float rate) {
 }
 
 void main() {
-	if (WaterShown(inRest, inWater, inNormal.y, inWidth) < 0.004) discard;
+	// Of a river that has run into a lake the foam of its fall still floats on, and hides the lake.
+	bool floats = int(body.Row.Extent.w) == WATER_RIVER && inChannel.w > 0.02;
+	if (!floats && WaterShown(inRest, inWater, inNormal.y, inWidth) < 0.004) discard;
 	// Only the surface that was drawn here: the depth it wrote is its own.
 	float axial = dot(view.Row.CameraDepth, vec4(inWorld, 1.0));
 	if (abs(texelFetch(linearDepth, ivec2(gl_FragCoord.xy), 0).r - axial) > 0.001 + 0.0001 * axial) discard;

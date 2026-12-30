@@ -569,7 +569,8 @@ TEST_CASE("water is drawn over, through and under", "[render][gpu][water][.]") {
 	}
 	const uint64_t before = work[RenderCounter::WaterSurfaces];
 	const test::CapturedImage falls = scene.Draw("river");
-	CHECK(work[RenderCounter::WaterSurfaces] == before + 2);
+	// The river is drawn once more for the sea to mirror its fall.
+	CHECK(work[RenderCounter::WaterSurfaces] == before + 3);
 	CHECK(work[RenderCounter::WaterUploadBytes] > 0);
 	CHECK(Apart(sea, falls) > 0.5);
 }

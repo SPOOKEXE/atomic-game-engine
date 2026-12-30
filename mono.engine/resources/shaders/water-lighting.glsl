@@ -393,21 +393,24 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank
 		if (join.Shape.z > 0.5 && height > join.Shape.y - 0.2) above = min(above, height - join.Shape.y);
 	}
 	float now = view.Row.Eye.w, landed = (1.0 - smoothstep(0.7, 1.05, above)) * smoothstep(0.3, 1.0, fallen);
-	float froth = 0.0;
+	float froth = 0.0, ends = 1.0;
 	if (landed > 0.0) {
 		float heaves = StrandNoise(vec2(beside * 1.7, now * 1.5), 1536.0, 207u).x * 0.6 + StrandNoise(vec2(beside * 4.9, now * 3.0), 3072.0, 208u).y * 0.4;
 		float flecks = StrandNoise(vec2(beside * 9.0, now * 6.0 - above * 7.0), 6144.0, 209u).z - 0.5;
-		float inside = smoothstep(0.0, 0.8, bank + 0.7 * (heaves - 0.5) + 0.3 * flecks);
+		float inside = smoothstep(0.0, 0.8, bank + (0.9 * (heaves - 0.5) + 0.4 * flecks) * smoothstep(0.0, 0.4, bank));
 		float crown = (0.15 + 1.1 * smoothstep(0.25, 0.75, heaves)) * inside + 0.35 * flecks;
-		// Right at the water there are no holes in it.
-		float whole = max(1.0 - smoothstep(-0.2, 0.25, above - crown), 1.0 - smoothstep(0.15, 0.45, above));
-		froth = landed * whole * smoothstep(0.05, 0.35, inside);
+		// Right at the water there are no holes in it, less high up at its ends.
+		float whole = max(1.0 - smoothstep(-0.2, 0.25, above - crown), 1.0 - smoothstep(0.15, 0.45, above / max(inside, 0.05)));
+		ends = smoothstep(0.05, 0.35, inside);
+		froth = landed * whole * ends;
 		dense += 5.0 * froth;
 	}
 	sheet.White = max(sheet.White, froth);
 	sheet.Strands = mix(sheet.Strands, 0.62 + 0.38 * sheet.Strands, froth);
 	// Over the lip it is still whole water, and at its foot there is nothing but froth.
 	sheet.Cover = mix(1.0, 1.0 - exp(-dense), max(sheet.Share, sheet.Bent * landed));
+	// Nor does the last of the bend end straight, before it lies on the water.
+	sheet.Cover *= mix(1.0, ends, landed * (1.0 - smoothstep(0.9, 0.995, normal.y)));
 	return sheet;
 }
 
@@ -500,9 +503,11 @@ vec4 WaterFoam(
 		float landing = channel.z > 0.0 ? smoothstep(0.45, 0.9, channel.w + 0.5 * tears) * (1.0 - smoothstep(0.4, 0.9, flow.w)) : 0.0;
 		// What a fall has left floats on over calm water in one string, whatever is under it.
 		float whole = max(landing, 1.0 - smoothstep(0.1, 0.5, flow.w));
-		// Toward its sides it tears sooner, and in no line.
-		float sides = smoothstep(0.0, 0.75, share + 0.5 * (LookNoise(vec3(channel.xy * 1.1, view.Row.Eye.w * 0.2)) - 0.5) +
-			0.3 * (LookNoise(vec3(channel.xy * 3.7, view.Row.Eye.w * 0.3 + 9.0)) - 0.5) - 0.1);
+		// Toward its sides it tears sooner, and in no line: over metres of a wide stream, and
+		// nothing is left right at the edge, which would cut it straight.
+		float inner = width != 0.0 ? clamp((0.5 * abs(width) - abs(channel.y)) / clamp(0.4 * abs(width), 0.1, 2.0), 0.0, 1.0) : share;
+		float sides = smoothstep(0.1, 0.75, inner + (1.5 * (LookNoise(vec3(channel.xy * 1.1, view.Row.Eye.w * 0.2)) - 0.5) +
+			0.8 * (LookNoise(vec3(channel.xy * 3.7, view.Row.Eye.w * 0.3 + 9.0)) - 0.5)) * smoothstep(0.0, 0.4, inner));
 		landing *= smoothstep(0.35, 0.9, sides);
 		// From low down a pixel is long and narrow, and the holes still show from side to side.
 		vec3 toEye = view.Row.Eye.xyz - world;
@@ -514,8 +519,9 @@ vec4 WaterFoam(
 		beaten.x *= min(body.Row.Absorption.a, 1.0);
 		if (beaten.x > foam) {
 			foam = beaten.x;
-			// The face of a fall has its own light and shade.
-			heaped = mix(beaten.y, 1.0, sheet.Share);
+			// The face of a fall has its own light and shade. Where next to nothing of the pattern is
+			// left it has no shade to give to what else is white there.
+			heaped = mix(mix(1.0, beaten.y, smoothstep(0.0, 0.3, beaten.x)), 1.0, max(sheet.Share, sheet.Bent));
 		}
 	}
 	if (broken > 0.01) {
