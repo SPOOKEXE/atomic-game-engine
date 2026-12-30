@@ -298,9 +298,15 @@ TEST_CASE("nothing jumps on a flight through the clouds of a planet", "[render][
 		std::array<double, FRAMES + 1> means{};
 		for (int frame = 0; frame <= FRAMES; ++frame) {
 			stage.Sky().CloudTime = 5'000.0 + frame / 60.0;
-			stage.Eye(2.0 * std::pow(2'300'000.0 / 2.0, double(frame) / FRAMES), up);
+			const double metres = 2.0 * std::pow(2'300'000.0 / 2.0, double(frame) / FRAMES);
+			// As in a game, where the world's zero comes after the eye: 2,000 km from it no lens is exact.
+			stage.Move({0.0, -std::floor(metres / 1'024.0) * 1'024.0, 0.0});
+			stage.Eye(metres, up);
 			means[size_t(frame)] = MeanOf(stage.Capture("image-export"));
 		}
+		// Looking down they are there to the last.
+		stage.Sky().HasClouds = false;
+		if (up < 0.0f) CHECK(means[FRAMES] - MeanOf(stage.Shot("top without clouds", 2)) > 1.0);
 		// A step that its neighbours do not make.
 		double most = 0.0, where = 0.0;
 		for (int frame = 2; frame < FRAMES; ++frame) {
@@ -311,7 +317,7 @@ TEST_CASE("nothing jumps on a flight through the clouds of a planet", "[render][
 			if (jump > most) most = jump, where = 2.0 * std::pow(2'300'000.0 / 2.0, double(frame) / FRAMES);
 		}
 		INFO("looking " << up << " up: " << most << " of 255 at " << where << " m");
-		CHECK(most < 4.0);
+		CHECK(most < 1.5);
 		WARN("largest jump of the mean: " << most << " of 255 at " << where << " m");
 	}
 }

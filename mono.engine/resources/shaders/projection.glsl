@@ -116,11 +116,11 @@ vec3 PixelDirection(mat4 inverseViewProjection, vec4 cameraDepth, vec2 middle, v
 // Which way a pixel looks, one metre long, where the far plane may be thousands of kilometres out.
 //
 // A place near the lens is only as exact as the eye's distance from the world's zero, so the way is the
-// one to the far plane. That may come out behind the eye, which a place near the lens tells.
+// one to the far plane. That may come out behind the eye, which a place some hundred metres out tells.
 //
 // @param clipToEye Clip space to places from the eye.
 vec3 WayThrough(mat4 clipToEye, vec2 uv) {
-	vec4 near = clipToEye * vec4(ClipCoordinates(uv), 0.5, 1.0);
+	vec4 near = clipToEye * vec4(ClipCoordinates(uv), 0.001, 1.0);
 	vec3 way = normalize((clipToEye * vec4(ClipCoordinates(uv), DEPTH_FAR, 1.0)).xyz);
 	return dot(way, near.xyz) * near.w < 0.0 ? -way : way;
 }

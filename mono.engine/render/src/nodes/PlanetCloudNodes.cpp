@@ -25,8 +25,9 @@ namespace engine::render {
 			return {std::max(1u, uint32_t(width * share)), std::max(1u, uint32_t(height * share))};
 		}
 
+		// Through a place some hundred metres out: nearer ones are lost far from the world's zero.
 		glm::vec3 PlanetCloudRay(const glm::mat4 &clipToEye, float x, float y) {
-			const glm::vec4 at = clipToEye * glm::vec4{x, y, 0.5f, 1.0f};
+			const glm::vec4 at = clipToEye * glm::vec4{x, y, 0.001f, 1.0f};
 			return glm::normalize(glm::vec3(at) / at.w);
 		}
 	}
