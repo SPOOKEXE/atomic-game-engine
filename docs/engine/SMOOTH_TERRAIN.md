@@ -395,10 +395,23 @@ picture is there. Coarser ground shows before that:
 | 10 km | 0.4 s | 2.0 s | 1122 | 80 MiB |
 | 2 m | 0.8 s | 3.8 s | 2446 | 120 MiB |
 
+The same ball with a baked map, whose heights take longer to work out:
+
+| Eye above the ground | Ground shows | At full detail | Chunks | Memory for ground |
+|---|---|---|---|---|
+| 243 km | 0.2 s | 1.0 s | 371 | 20 MiB |
+| 10 km | 0.2 s | 2.3 s | 1433 | 120 MiB |
+| 2 m over a sea bed | 0.4 s | 3.3 s | 2904 | 160 MiB |
+| 2 m on a mountain | 0.4 to 0.5 s | 5.6 to 6.7 s | 3510 | 200 MiB |
+
 Four counts tell what a planet costs, in the group Terrain: `planet.heights`, how many heights of
 the land were worked out in a frame, `planet.height-time`, the nanoseconds for each with its share
 of the mesh, `planet.levels-behind`, how many sizes coarser than it should be the ground under the eye
-is, and `planet.behind-time`, for how many milliseconds that has been so.
+is, and `planet.behind-time`, for how many milliseconds that has been so. When it was so for a second
+or more, the log says for how long and by how many sizes once it is over.
+
+An eye that flies fast and low goes without the finest ground, which it would have passed before it is
+made. Each size of ground slides into the next, so none of this is seen as a jump.
 
 ## From a script
 
@@ -517,6 +530,9 @@ Terrain's `ViewDistance`. They have the shape that is drawn near by.
 - Where somebody appears with no ground made yet, that square is made in the same tick.
 - On a planet the squares are cubes, and up is away from its middle. The limit is 512 cubes, the
   nearest first.
+- On a planet the ground round a camera without a character is made in the background, so a fast
+  flight does not hold up the ticks. A raycast there may find no ground yet. `FindGround` does. Under
+  a loose part or a character the ground is there before they can fall through.
 - A character that new ground closes over is put on top of it. A loose part is not.
 
 Measured 2026-12-23 on a 24-thread desktop that was busy with other work, engine

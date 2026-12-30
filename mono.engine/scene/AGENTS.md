@@ -321,6 +321,8 @@ The guide is [SMOOTH_TERRAIN.md](../../docs/engine/SMOOTH_TERRAIN.md).
   and `pow`: a map is made once and shipped, never baked on each machine.
 - A changed ground changes the hashes in `tests/planets/PlanetGround.cpp`. Write new
   ones only when the change of shape is meant.
+- Round ground a body needs is baked in the tick that needs it (`StreamGround`). Only ground round a
+  lone camera may come late. Do not let a budget of time decide where something loose ends up.
 - `PlanetMap::Read` takes bytes from strangers. After a change to it run
   `just scene-fuzz`.
 

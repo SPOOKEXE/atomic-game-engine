@@ -166,6 +166,9 @@ find what breaks them. What is there to use:
   pointer still meets what is hidden.
 - Fog and the maps of lamps for it are skipped by `FogDraws`, which asks for a volume in view. One out of
   view still shades the ones in it, so do not drop single volumes.
+- A set of round ground takes over unseen only when `TerrainChunks::Slides` has already slid what the
+  next set lacks. So `TerrainChunks::Plan` moves `Finest` by one level at a time, and a pass that draws
+  chunks takes its uniforms from `TerrainDevice::PushDraw`.
 - Far grass has a draw only for chunks where `TerrainMayHaveTurf` holds. A new thing that grows it, a layer
   or a painted stroke, has to be known there.
 - The mirror rays of water end at once where `water-solids.comp` found only sky ahead. It counts tiles of the
