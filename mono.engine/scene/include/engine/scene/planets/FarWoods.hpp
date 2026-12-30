@@ -55,7 +55,7 @@ namespace engine::scene {
 		// Texels along the degrees, the moisture and the metres over the sea.
 		static constexpr uint32_t WARMTHS = 64, DAMPS = 32, WATERS = 8;
 		static constexpr size_t PAGE = size_t{WARMTHS} * DAMPS * WATERS;
-		static constexpr uint32_t PAGES = 8;
+		static constexpr uint32_t PAGES = 9;
 		// What the ends of the table stand for. Moisture goes from 0 to 1.
 		//@{
 		static constexpr float COLDEST = -20.0f, WARMEST = 44.0f;
@@ -86,7 +86,9 @@ namespace engine::scene {
 		// 6. the square root of their linear colour, and the share of the ground that the leaves of
 		//    ground cover hide;
 		// 7. the square root of that of the darker shrubs, and how much of the outlines are theirs;
-		// 8. the square root of that of ground cover, and its metres by `GRASS_TALLEST`.
+		// 8. the square root of that of ground cover, and its metres by `GRASS_TALLEST`;
+		// 9. how much of it is desert, how much is hot coast, whose beaches are bare in stretches, and
+		//    how much of the outlines of its shrubs gather in bushes.
 		std::shared_ptr<const std::vector<std::array<uint8_t, 4>>> Pages;
 		// Of all of that. Never zero.
 		uint64_t Signature = 0;

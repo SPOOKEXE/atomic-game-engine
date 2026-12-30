@@ -1,8 +1,10 @@
 #include "LowPlants.hpp"
 
+#include <engine/scene/planets/FarWoods.hpp>
 #include <engine/vegetation/Colour.hpp>
 #include <engine/vegetation/Growth.hpp>
 #include <engine/vegetation/Placement.hpp>
+#include <engine/vegetation/PlanetWoods.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -15,6 +17,13 @@ namespace engine::vegetation {
 		constexpr float PATCHES = 0.8f;
 		// And `SizeOf`, which leans ground cover to the low side.
 		constexpr float LEANS = -0.15f;
+
+		// `THICK` of `Placement.cpp`: what thickets and the land between have of a full stand, on average.
+		constexpr float LONE = 0.1f, THICK = LONE + (1.0f - LONE) * scene::THICKETS;
+
+		bool InBushes(const SpeciesRecipe &recipe) {
+			return recipe.Spacing >= 1.0f;
+		}
 
 		// Square metres of the ground that the leaves and the petals of a grown plant hide from straight
 		// above, if none lies over another.
@@ -93,6 +102,8 @@ namespace engine::vegetation {
 		sample.WaterDistance = 100.0f;
 		const core::Color3 ground = GroundColour(Settings.Palette, sample, 1.0f, 0.0f);
 		const auto layer = static_cast<size_t>(stratum);
+		const scene::PlanetBiomeShares mine =
+			stratum == Stratum::Ground ? shares : PlanetWoods::WoodySharesOf(shares);
 		struct Grown {
 			const Kind *Of;
 			float Weight, Health;
@@ -103,8 +114,8 @@ namespace engine::vegetation {
 		float whole = 0.0f;
 		for (const Kind &kind : Kinds[layer]) {
 			float share = 0.0f;
-			for (size_t biome = 0; biome < shares.size(); ++biome)
-				if ((kind.Biomes >> biome & 1) != 0) share += shares[biome];
+			for (size_t biome = 0; biome < mine.size(); ++biome)
+				if ((kind.Biomes >> biome & 1) != 0) share += mine[biome];
 			if (share <= 0.0f) continue;
 			const SpeciesRecipe &recipe = *kind.Recipe;
 			const float health = Suitability(recipe.Light, 1.0f) *
@@ -127,6 +138,11 @@ namespace engine::vegetation {
 		// Below one, part of the ground stays bare.
 		const float taken = std::min(whole, 1.0f);
 		const float stands = std::clamp(Settings.Density, 0.0f, 1.0f);
+		// Shrubs leave gaps and stand closer beside them, but no closer than sites do. `SpacingFor` there.
+		const auto grouped = [&](const Grown &plant) {
+			if (stratum == Stratum::Ground) return 1.0f;
+			return InBushes(*plant.Of->Recipe) ? THICK * scene::THICKETS : THICK;
+		};
 		const auto area = [](const Grown &plant) {
 			const float scale = 0.75f + 0.25f * plant.Health;
 			return plant.Of->Square * scale * scale * std::numbers::pi_v<float>;
@@ -136,12 +152,15 @@ namespace engine::vegetation {
 		for (size_t index = 0; index < grown.size(); ++index) {
 			const Grown &plant = grown[index];
 			// As many as are left when each site within the spacing of another has given way to it.
-			const float apart = std::max(plant.Of->Recipe->Spacing, 0.01f);
+			const float own = std::max(plant.Of->Recipe->Spacing, 0.01f);
+			const float apart = std::max(own * std::sqrt(grouped(plant)), std::min(Apart[layer], own));
 			const float round = std::numbers::pi_v<float> * apart * apart;
-			const float number = stands * (1.0f - std::exp(-round * taken / (Apart[layer] * Apart[layer]))) /
-								 round * plant.Weight / whole;
+			const float number = stands * grouped(plant) *
+								 (1.0f - std::exp(-round * taken / (Apart[layer] * Apart[layer]))) / round *
+								 plant.Weight / whole;
 			covers[index] = number * area(plant);
 			outlines += covers[index];
+			if (InBushes(*plant.Of->Recipe)) stand.Bushes += covers[index];
 			stand.Number += number;
 			const float scale = 0.75f + 0.25f * plant.Health;
 			leaves += number * plant.Of->Leaves * scale * scale;
@@ -150,6 +169,7 @@ namespace engine::vegetation {
 			stand.Colour = stand.Colour + plant.Leaves * covers[index];
 		}
 		const float by = 1.0f / std::max(outlines, 1e-9f);
+		stand.Bushes *= by;
 		stand.Width *= by;
 		stand.Height *= by;
 		stand.Colour = stand.Colour * by;

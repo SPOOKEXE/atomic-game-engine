@@ -1,6 +1,7 @@
 // Plants on round bodies: as many on each square metre everywhere, along the up of their place,
 // the same on a server and its clients, and none in water or where somebody dug.
 
+#include "../src/LowPlants.hpp"
 #include "../src/PlantGeometry.hpp"
 #include "../src/RoundPlacement.hpp"
 
@@ -1430,4 +1431,123 @@ TEST_CASE("ground of a planet says where its low plants have not come yet, also 
 	server.Tick(VegetationRole::Colliders);
 	const auto *const shown = server.World.Resource<scene::FarWoodsShown>();
 	CHECK((shown == nullptr || (shown->Woods == nullptr && shown->Bare == nullptr)));
+}
+
+TEST_CASE("shrubs and ground cover of a planet stand as LowPlants tells it to whoever draws them from afar") {
+	scene::TerrainPlanet planet = Ball::Bare();
+	planet.Seed = 4;
+	planet.Temperature = 14.0f;
+	planet.HasSea = true;
+	Ball ball(Ball::Near(), planet);
+	const GeneratedGround ground{{}, ball.Ground()};
+	const RoundCells cells(ground.Smooth->Round);
+	const PlanetSpecies species = PlanetSpeciesOf(ball.World, Ball::Near());
+	const scene::PlanetGround &land = *ground.Smooth->Round->Bodies()[0].Land;
+	const PlacementSettings settings;
+	const LowPlants low(species.Recipes, species.Biomes, settings);
+	const PlanetWoods woods(settings.Seed);
+	const scene::WoodShift shift = scene::WoodShiftOf(settings.Seed);
+	struct Seen {
+		int Places = 0;
+		double Points = 0.0, Under = 0.0, Told = 0.0;
+	};
+	for (const Stratum stratum : {Stratum::Understory, Stratum::Ground}) {
+		const bool cover = stratum == Stratum::Ground;
+		// Shrubs stand in thickets, so they need more ground than grass.
+		const int squares = cover ? 0 : 3, points = cover ? 16 : 48, places = cover ? 12 : 16;
+		// Crowns of the next square would hang in at the rim.
+		const int rim = cover ? 1 : 10;
+		const auto demands = DemandOf(species.Recipes, settings.Density, cover);
+		std::array<Seen, scene::PLANET_BIOMES> biomes{};
+		for (uint64_t draw = 0; draw < 40000; ++draw) {
+			const auto axis = [&](uint64_t which) {
+				return double(core::math::noise::Mix(draw * 3 + which) >> 11) / 4503599627370496.0 - 1.0;
+			};
+			const PlanetPlace way = Unit({axis(0), axis(1), axis(2)});
+			const double high = land.HeightAt(way);
+			if (high < 4.0) continue;
+			const scene::PlanetBiomeShares shares = scene::PlanetBiomesAt(land, way, high);
+			const size_t biome = size_t(std::ranges::max_element(shares) - shares.begin());
+			Seen &seen = biomes[biome];
+			if (shares[biome] < 0.6f || seen.Places >= places) continue;
+			++seen.Places;
+			const scene::PlanetFacePlace place = scene::PlanetFaceAt(way);
+			const double side = double(cells.Side({}) >> squares);
+			const ChunkKey key{int64_t(place.Across * side), int64_t(place.Down * side), int32_t(place.Face)};
+			RoundSoil soil(ground, cells, settings.Zero, true);
+			std::vector<PlantInstance> plants;
+			float altitude = 0.0f;
+			PlaceRoundPlants(
+				species.Recipes,
+				species.Biomes,
+				settings,
+				soil,
+				demands,
+				key,
+				squares,
+				plants,
+				altitude,
+				cover
+			);
+			struct Outline {
+				PlanetPlace Foot;
+				double Square;
+				bool Tree;
+			};
+			std::vector<Outline> outlines;
+			for (const PlantInstance &plant : plants) {
+				if (plant.Layer != stratum && plant.Layer != Stratum::Canopy) continue;
+				PlanetPlace foot = Unit({plant.Position.X, plant.Position.Y, plant.Position.Z});
+				for (double &at : foot)
+					at *= RADIUS;
+				const SpeciesRecipe &recipe = species.Recipes[plant.Species];
+				const double crown = CrownRadius(recipe, plant.Variant, plant.Scale);
+				const bool tree = plant.Layer == Stratum::Canopy;
+				outlines.push_back({foot, crown * crown * (tree ? 1.33 : 1.0), tree});
+			}
+			for (int z = rim; z < points - rim; ++z)
+				for (int x = rim; x < points - rim; ++x) {
+					PlanetPlace foot = cells.WayIn(key, squares, (x + 0.5) / points, (z + 0.5) / points);
+					for (double &at : foot)
+						at *= RADIUS;
+					bool shaded = false, under = false;
+					for (const Outline &one : outlines)
+						if ((one.Tree ? !shaded : !under) && SquaredBetween(one.Foot, foot) < one.Square)
+							(one.Tree ? shaded : under) = true;
+					// What is told is for the open.
+					if (shaded) continue;
+					const PlanetPlace here = Unit(foot);
+					const double height = land.HeightAt(here);
+					const auto thicket = [&](double by) {
+						return double(scene::ThicketAt({foot[0] * by, foot[1] * by, foot[2] * by}, shift));
+					};
+					const scene::PlanetBiomeShares there = scene::PlanetBiomesAt(land, here, height);
+					const double sand = there[size_t(scene::PlanetBiome::Desert)] * (1.0 - thicket(0.125));
+					const LowStand told = low.At(stratum, there, land.ClimateAt(here, height));
+					const double group =
+						woods.StrandAt(there, foot, scene::PlanetOverWaterAt(land, here, height)) *
+						(cover ? 1.0 - 0.88 * sand
+							   : (0.1 + 0.9 * thicket(1.0)) / 0.55 * (1.0 - sand) *
+									 (1.0 - told.Bushes + told.Bushes * thicket(12.0) / 0.5));
+					// Fewer tufts lie less over each other.
+					const double stood = cover ? 1.0 - std::pow(1.0 - told.Cover, group) : told.Cover * group;
+					++seen.Points;
+					seen.Under += under ? 1.0 : 0.0;
+					seen.Told += stood;
+				}
+		}
+		for (size_t biome = 0; biome < biomes.size(); ++biome) {
+			const Seen &seen = biomes[biome];
+			if (seen.Places < places || seen.Points < 1000.0) continue;
+			const double stands = seen.Under / seen.Points, told = seen.Told / seen.Points;
+			INFO(
+				scene::PlanetBiomeTable()[biome].Name << (cover ? ", ground cover: " : ", shrubs: ") << stands
+													  << " of the ground, told " << told
+			);
+			// The glades of a rain forest are so small that ferns of the shade beside them take some of the
+			// room.
+			const bool glades = !cover && biome == size_t(scene::PlanetBiome::RainForest);
+			CHECK(std::abs(stands - told) < (glades ? 0.18 : 0.075));
+		}
+	}
 }

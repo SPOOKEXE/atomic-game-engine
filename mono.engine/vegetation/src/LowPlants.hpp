@@ -31,6 +31,8 @@ namespace engine::vegetation {
 		//@{
 		core::Color3 Colour{0.0f, 0.0f, 0.0f}, Darker{0.0f, 0.0f, 0.0f};
 		//@}
+		// How much of the cover are shrubs that gather in bushes.
+		float Bushes = 0.0f;
 		// How much of the cover the darker ones are.
 		float Dark = 0.0f;
 	};

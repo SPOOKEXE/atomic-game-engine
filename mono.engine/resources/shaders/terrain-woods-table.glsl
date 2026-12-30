@@ -33,7 +33,7 @@ const vec3 WOOD_TEXELS = vec3(64.0, 32.0, 8.0);
 const float WOOD_GIANT = 1.25;
 
 vec4 WoodPage(vec3 at, float page) {
-	return textureLod(terrainWoodPages, vec3(at.xy, (at.z + page) / 8.0), 0.0);
+	return textureLod(terrainWoodPages, vec3(at.xy, (at.z + page) / 9.0), 0.0);
 }
 
 // What nearly every tree wants of slope: 1 on land up to 25 degrees steep, 0 from 40 on.

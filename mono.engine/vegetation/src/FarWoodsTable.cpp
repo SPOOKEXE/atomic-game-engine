@@ -159,6 +159,13 @@ namespace engine::vegetation {
 					(*pages)[at + FarWoods::PAGE * 6] = Texel(shrubs.Darker, shrubs.Dark);
 					(*pages)[at + FarWoods::PAGE * 7] =
 						Texel(grass.Colour, grass.Height / FarWoods::GRASS_TALLEST);
+					(*pages)[at + FarWoods::PAGE * 8] = {
+						Part(shares[size_t(scene::PlanetBiome::Desert)]),
+						Part(2.0f * shares[size_t(scene::PlanetBiome::TropicalShore)]),
+						Part(shrubs.Bushes),
+						0
+					};
+					const scene::PlanetBiomeShares woody = PlanetWoods::WoodySharesOf(shares);
 					float whole = 0.0f, open = 0.0f;
 					WoodSample wood;
 					// Of the darker and of the lighter trees.
@@ -167,7 +174,7 @@ namespace engine::vegetation {
 					for (size_t biome = 0; biome < shares.size(); ++biome) {
 						const Grown &of = grown[biome];
 						const BiomeWood &own = of.Wood;
-						const float cover = shares[biome] * own.Cover * stands;
+						const float cover = woody[biome] * own.Cover * stands;
 						if (own.Stands == WoodStand::None || cover <= 0.0f) continue;
 						whole += cover;
 						if (own.Stands == WoodStand::Thin) open += cover;
