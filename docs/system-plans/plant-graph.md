@@ -266,7 +266,7 @@ and cards on and off; P8: a life of ten minutes, then of 120 s, with the counter
 
 ## Not doing
 
-- Where plants stand: placement graph. How they are shaded and hidden: foliage look.
+- Where plants stand: placement graph. Their look: foliage look.
 - Exporting trees, reading Unreal assets, cuts at any place by a blade.
 - An age set by hand, competition between neighbours: hand edits belong to the layer that made the row.
 - Import of skeletons from glTF, though `bake` reads joints. The one named source is Megaplants, whose
@@ -274,7 +274,7 @@ and cards on and off; P8: a life of ten minutes, then of 120 s, with the counter
 
 ## Tried and rejected
 
-Judged on paper; none was tried.
+Judged on paper.
 
 | idea | number | why | reopen when |
 |---|---|---|---|
