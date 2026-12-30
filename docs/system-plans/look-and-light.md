@@ -13,7 +13,7 @@ An author names a look ("Cave", "Dusk"), and a world, a place, an hour or a came
 | rows | few | many | most | past it |
 |---|---|---|---|---|
 | zones, 16 views, CPU a frame | 1,000: 0.02 ms, 0.1 MB | 10,000: 0.03 ms, 2 MB | 100,000: 0.05 ms, 19 MB, 15 ms once when written. A made world with a zone for each cave | refused, counted, said once in the log |
-| lamps by kelvin, still, CPU a frame | 1,000: 0 ms | 100,000: 0 ms, 0.8 MB | no more: a view shades 16 (K9) | the 16 strongest, as today |
+| lamps by kelvin, still, CPU a frame | 1,000: 0 ms | 100,000: 0 ms, 0.8 MB | no more: a view shades 16 (K9) | the 16 whose range comes nearest to what is seen, as today, until [many lights](many-lights.md) |
 | shown views, each with a look that changes, GPU a frame | 1: 0.08 ms, 0.3 MB | 16: 1.3 ms, 4.2 MB | 81 (K8), 69 of them drawn a frame: 5.5 ms, 25 MB | the view keeps its last table, counted |
 
 | more budgets | limit | today |
