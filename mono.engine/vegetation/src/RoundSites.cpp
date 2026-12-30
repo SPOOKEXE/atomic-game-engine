@@ -28,8 +28,9 @@ namespace engine::vegetation {
 		constexpr double DEEP = 0.25;
 		// Where no water is: so far under the ground that nothing hears of it.
 		constexpr double DRY = 400.0;
-		// Metres over still water that waves reach.
-		constexpr float WET = 0.25f;
+		// Metres over still water from which on a site counts. What roots in shallow water has a
+		// `WaterDistance` for it, and everything else begins above the waves.
+		constexpr float WET = -1.4f;
 		// Steeper than this no trunk roots.
 		constexpr float CLIFF = 0.5f;
 		// Metres that the ground may be off from the generated one before it counts as dug or

@@ -125,14 +125,34 @@ namespace engine::vegetation {
 			r.Height = 0.09f;
 			r.Spread = 0.15f;
 			r.Tufted = 1.0f;
-			r.LeafColour = Color3::FromRGB(168, 174, 142);
-			r.LeafAccent = Color3::FromRGB(204, 206, 178);
-			r.AutumnColour = Color3::FromRGB(170, 172, 146);
+			r.LeafColour = Color3::FromRGB(106, 114, 84);
+			r.LeafAccent = Color3::FromRGB(134, 141, 108);
+			r.AutumnColour = Color3::FromRGB(118, 120, 92);
 			r.Temperature = {-24.0f, -14.0f, 0.0f, 6.0f};
 			r.Moisture = {0.1f, 0.2f, 0.8f, 1.0f};
 			r.Light = {0.2f, 0.45f, 1.0f, 1.0f};
 			r.Abundance = 2.4f;
-			r.GroundTint = 0.1f;
+			r.GroundTint = 0.3f;
+			return r;
+		}
+
+		// Green tussocks on mud, from the water's edge to where meadow grass begins.
+		SpeciesRecipe MarshSedge(SpeciesRecipe r) {
+			r.Name = "Marsh Sedge";
+			r.Height = 0.6f;
+			r.Spread = 0.42f;
+			r.BladeCount = 40.0f;
+			r.BladeWidth = 0.011f;
+			r.BladeBend = 0.7f;
+			r.LeafColour = Color3::FromRGB(74, 104, 42);
+			r.LeafAccent = Color3::FromRGB(132, 146, 66);
+			r.Temperature = {-10.0f, -3.0f, 24.0f, 30.0f};
+			r.Moisture = {0.4f, 0.6f, 1.0f, 1.0f};
+			r.WaterDistance = {-0.2f, -0.05f, 1.2f, 2.6f};
+			r.Abundance = 5.0f;
+			r.PatchSize = 5.0f;
+			r.PatchStrength = 0.55f;
+			r.GroundTint = 0.25f;
 			return r;
 		}
 
@@ -216,7 +236,7 @@ namespace engine::vegetation {
 			r.Spread = 5.6f;
 			r.StemRadius = 1.1f;
 			r.RootFlare = 0.9f;
-			r.BareStem = 0.38f;
+			r.BareStem = 0.45f;
 			r.Lean = 1.0f;
 			r.BarkColour = Color3::FromRGB(134, 84, 62);
 			r.BarkAccent = Color3::FromRGB(86, 52, 40);
@@ -236,7 +256,8 @@ namespace engine::vegetation {
 			r.LeafAccent = Color3::FromRGB(84, 112, 60);
 			r.Temperature = {2.0f, 7.0f, 16.0f, 20.0f};
 			r.Moisture = {0.62f, 0.76f, 1.0f, 1.0f};
-			r.Spacing = 9.5f;
+			r.SizeVariation = 0.35f;
+			r.Spacing = 6.0f;
 			r.Abundance = 0.8f;
 			r.Shade = 0.8f;
 			r.Sink = 0.4f;
@@ -250,7 +271,7 @@ namespace engine::vegetation {
 			r.Height = 29.0f;
 			r.Spread = 5.4f;
 			r.StemRadius = 0.46f;
-			r.BareStem = 0.14f;
+			r.BareStem = 0.34f;
 			r.BarkColour = Color3::FromRGB(96, 80, 68);
 			r.BarkAccent = Color3::FromRGB(60, 50, 44);
 			r.Moss = 0.55f;
@@ -270,7 +291,8 @@ namespace engine::vegetation {
 			r.LeafAccent = Color3::FromRGB(98, 126, 66);
 			r.Temperature = {0.0f, 5.0f, 15.0f, 20.0f};
 			r.Moisture = {0.6f, 0.74f, 1.0f, 1.0f};
-			r.Spacing = 6.5f;
+			r.SizeVariation = 0.4f;
+			r.Spacing = 4.6f;
 			r.Sink = 0.3f;
 			r.Flexibility = 0.14f;
 			return r;
@@ -300,10 +322,11 @@ namespace engine::vegetation {
 			r.AutumnColour = Color3::FromRGB(214, 160, 44);
 			r.Temperature = {2.0f, 6.0f, 17.0f, 22.0f};
 			r.Moisture = {0.6f, 0.74f, 1.0f, 1.0f};
-			r.CrownVariation = 0.6f;
-			r.Spacing = 9.0f;
+			r.SizeVariation = 0.35f;
+			r.Spacing = 5.6f;
 			r.Abundance = 0.45f;
 			r.Shade = 0.75f;
+			r.CrownVariation = 0.6f;
 			return r;
 		}
 
@@ -775,12 +798,12 @@ namespace engine::vegetation {
 			r.Evergreen = 0.9f;
 			r.Temperature = {18.0f, 22.0f, 34.0f, 40.0f};
 			r.Moisture = {0.6f, 0.72f, 1.0f, 1.0f};
-			r.CrownVariation = 0.6f;
-			r.Spacing = 19.0f;
-			r.Abundance = 0.5f;
+			r.Spacing = 15.0f;
+			r.Abundance = 0.12f;
 			r.Shade = 0.8f;
 			r.Sink = 0.4f;
 			r.Flexibility = 0.08f;
+			r.CrownVariation = 0.6f;
 			return r;
 		}
 
@@ -815,8 +838,9 @@ namespace engine::vegetation {
 			r.Temperature = {18.0f, 21.0f, 34.0f, 40.0f};
 			r.Moisture = {0.58f, 0.7f, 1.0f, 1.0f};
 			r.Fertility = {0.0f, 0.2f, 1.0f, 1.0f};
+			r.SizeVariation = 0.4f;
 			r.CrownVariation = 1.0f;
-			r.Spacing = 6.6f;
+			r.Spacing = 4.1f;
 			r.Abundance = 1.6f;
 			r.Shade = 0.9f;
 			r.Sink = 0.3f;
@@ -881,9 +905,10 @@ namespace engine::vegetation {
 			r.LeafCount = 6400.0f;
 			r.LeafColour = Color3::FromRGB(48, 84, 40);
 			r.LeafAccent = Color3::FromRGB(92, 124, 54);
-			r.CrownVariation = 0.7f;
-			r.Spacing = 14.0f;
+			r.SizeVariation = 0.35f;
+			r.Spacing = 8.0f;
 			r.Abundance = 0.35f;
+			r.CrownVariation = 0.7f;
 			return r;
 		}
 
@@ -1090,6 +1115,7 @@ namespace engine::vegetation {
 			{"Hazel", DwarfBirch},
 			{"Daisy", CottonGrass},
 			{"Moss", ReindeerLichen},
+			{"Meadow Grass", MarshSedge},
 			{"Acacia", SteppeElm},
 			{"Gorse", Sagebrush},
 			{"Meadow Grass", SteppeFescue},

@@ -145,11 +145,12 @@ namespace engine::vegetation {
 		constexpr std::array<std::string_view, 8> TROPICAL_PLANET{
 			"Palm", "Mangrove", "Screw Pine", "Elephant Ear", "Fern", "Meadow Grass", "Short Grass", "Bulrush"
 		};
-		constexpr std::array<std::string_view, 9> WETLAND_PLANET{
+		constexpr std::array<std::string_view, 10> WETLAND_PLANET{
 			"Swamp Cypress",
 			"Willow",
 			"Birch",
 			"Bulrush",
+			"Marsh Sedge",
 			"Sedge",
 			"Meadow Grass",
 			"Buttercup",

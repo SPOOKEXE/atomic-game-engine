@@ -32,6 +32,7 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <set>
 #include <string>
 #include <thread>
@@ -182,6 +183,8 @@ namespace {
 	// The plants of whole squares about the middle of a chunk, with its true area.
 	struct Stand {
 		std::array<size_t, STRATUM_COUNT> Count{};
+		// Square metres under the crowns of its trees, each counted whole.
+		double Crowns = 0.0;
 		double Area = 0.0;
 	};
 	Stand GrowAt(
@@ -214,8 +217,13 @@ namespace {
 					altitude,
 					cover
 				);
-				for (const PlantInstance &plant : plants)
+				for (const PlantInstance &plant : plants) {
 					++stand.Count[static_cast<size_t>(plant.Layer)];
+					if (plant.Layer != Stratum::Canopy) continue;
+					const double crown =
+						CrownRadius(species.Recipes[plant.Species], plant.Variant, plant.Scale);
+					stand.Crowns += std::numbers::pi * crown * crown;
+				}
 				// Two triangles on its corners.
 				std::array<PlanetPlace, 4> at{};
 				for (size_t corner = 0; corner < 4; ++corner) {
@@ -609,6 +617,61 @@ TEST_CASE("a layer of a whole planet grows each biome where the planet has it") 
 	const PlanetSpecies plain = PlanetSpeciesOf(ball.World, layer);
 	CHECK(plain.Recipes.size() == 2);
 	CHECK(plain.Biomes == std::vector<uint32_t>{0, 0});
+}
+
+// A forest shows no floor from the air, and open land is open.
+TEST_CASE("forests of a planet close their roof, a meadow has copses and tundra no trees") {
+	struct Wood {
+		const char *Biome;
+		// Mean degrees of the ball, so that the biome is found on it.
+		float Temperature;
+		// Of the biome, at a place that counts.
+		float Share;
+		// Square metres of crowns over one of land.
+		double Least, Most;
+	};
+	for (const Wood &wood : std::initializer_list<Wood>{
+			 {"Rain Forest", 26.0f, 0.95f, 1.3, 4.0},
+			 {"Temperate Rain Forest", 13.0f, 0.95f, 1.0, 4.0},
+			 {"Meadow", 11.0f, 0.62f, 0.02, 0.4},
+			 {"Tundra", -10.0f, 0.95f, 0.0, 0.0},
+			 {"Savanna", 27.0f, 0.95f, 0.05, 0.5}
+		 }) {
+		scene::TerrainPlanet planet = Ball::Bare();
+		planet.Temperature = wood.Temperature;
+		Ball ball(Ball::Near(), planet);
+		const GeneratedGround ground{{}, ball.Ground()};
+		const RoundCells cells(ground.Smooth->Round);
+		const PlanetSpecies species = PlanetSpeciesOf(ball.World, Ball::Near());
+		const scene::PlanetGround &land = *ground.Smooth->Round->Bodies()[0].Land;
+		const size_t biome = scene::FindPlanetBiome(wood.Biome);
+		REQUIRE(biome < scene::PLANET_BIOMES);
+		Stand sum;
+		int places = 0;
+		for (uint64_t draw = 0; draw < 20000 && places < 24; ++draw) {
+			const auto axis = [&](uint64_t which) {
+				return double(core::math::noise::Mix(draw * 3 + which) >> 11) / 4503599627370496.0 - 1.0;
+			};
+			const PlanetPlace way = Unit({axis(0), axis(1), axis(2)});
+			if (scene::PlanetBiomesAt(land, way, land.HeightAt(way))[biome] < wood.Share) continue;
+			const scene::PlanetFacePlace place = scene::PlanetFaceAt(way);
+			const double side = double(cells.Side({}) >> 3);
+			const ChunkKey key{int64_t(place.Across * side), int64_t(place.Down * side), int32_t(place.Face)};
+			const Stand here = GrowAt(ground, cells, species, {}, key, 3, 1, false);
+			for (size_t stratum = 0; stratum < STRATUM_COUNT; ++stratum)
+				sum.Count[stratum] += here.Count[stratum];
+			sum.Crowns += here.Crowns;
+			sum.Area += here.Area;
+			++places;
+		}
+		INFO(
+			wood.Biome << ": " << places << " places, " << sum.Crowns / sum.Area << " of crowns, "
+					   << double(sum.Count[0]) / sum.Area * 1e4 << " trees a hectare"
+		);
+		REQUIRE(places > 4);
+		CHECK(sum.Crowns / sum.Area >= wood.Least);
+		CHECK(sum.Crowns / sum.Area <= wood.Most);
+	}
 }
 
 TEST_CASE("plants of flat worlds stay where they stood before there were planets") {

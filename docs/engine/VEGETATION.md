@@ -160,6 +160,18 @@ layer.Species = "Savanna: Acacia, Sedge; Desert: Agave"
 A biome you do not name keeps its built-in species. A list without a biome before it grows
 wherever each species likes the climate.
 
+How trees stand follows the biome, for your own species as well:
+
+- Forests are closed. Towards open land they break up into copses.
+- A Meadow and a Wetland have copses with open land between them.
+- Savanna, Cold Steppe, Dry Scrub, Desert and Tropical Shore have trees all over, as far apart as
+  their `Spacing` says.
+- Tundra has none, only shrubs and what is lower.
+
+Trees of one kind gather in groves of about 190 metres. A tree whose `Spacing` is 12 metres or more
+stands by itself between the others, over the roof of the wood. A list without a biome keeps to
+none of these but the groves.
+
 What differs from flat ground:
 
 - `Temperature`, `Moisture`, their variation, `LapseRate`, `ClimateScale` and
