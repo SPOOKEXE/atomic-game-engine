@@ -2,6 +2,7 @@
 #include "Properties.hpp"
 #include "Surface.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/math/TriangleTree.hpp>
@@ -173,6 +174,7 @@ namespace engine::imagegraph {
 		const MeshMap &node, const MeshAttributeData &mesh, std::vector<float> &out, Diagnostic &diagnostic
 	) {
 		ENGINE_PROFILE_CAT("imagegraph mesh map bake", core::ProfileCategory::Images);
+		ENGINE_DELTA("imagegraph.meshes.map.bake");
 		const std::string failure = detail::Validate(node);
 		if (!failure.empty()) return RefuseMap(diagnostic, failure);
 		if (mesh.Indices.size() % 3 != 0) return RefuseMap(diagnostic, "mesh triangle list is incomplete");

@@ -3,6 +3,7 @@
 #include "Execution.hpp"
 #include "Properties.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/imagegraph/Reference.hpp>
 
@@ -73,6 +74,7 @@ namespace engine::imagegraph {
 		Diagnostic &diagnostic
 	) {
 		ENGINE_PROFILE_CAT("imagegraph input resolution", core::ProfileCategory::Images);
+		ENGINE_DELTA("imagegraph.inputs.resolve");
 		if (document.Nodes.size() > Limits::MaximumNodes ||
 			document.Outputs.size() > Limits::MaximumOutputs ||
 			document.Parameters.size() > Limits::MaximumParameters ||
@@ -176,6 +178,7 @@ namespace engine::imagegraph {
 		std::vector<size_t> &changed
 	) {
 		ENGINE_PROFILE_CAT("imagegraph input update", core::ProfileCategory::Images);
+		ENGINE_DELTA("imagegraph.inputs.update");
 		if (resolved.Nodes.size() != authored.Nodes.size() || !resolved.Bindings.empty()) return false;
 		try {
 			std::unordered_map<std::string_view, const InputValue *> values;
@@ -221,6 +224,7 @@ namespace engine::imagegraph {
 	}
 	bool Compile(const Document &document, Plan &out, Diagnostic &diagnostic) {
 		ENGINE_PROFILE_CAT("imagegraph compile", core::ProfileCategory::Images);
+		ENGINE_DELTA("imagegraph.documents.compile");
 		if (document.Parameters.empty() && document.Bindings.empty())
 			return detail::CompileResolved(document, out, diagnostic);
 		Document resolved;

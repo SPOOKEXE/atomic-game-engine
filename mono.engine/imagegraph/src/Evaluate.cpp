@@ -8,6 +8,7 @@
 #include "WaveNoise.hpp"
 
 #include <engine/ang/Runner.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Float16.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Metrics.hpp>
@@ -560,6 +561,7 @@ namespace engine::imagegraph {
 		Diagnostic &diagnostic
 	) {
 		ENGINE_PROFILE_CAT("imagegraph 2d evaluation", core::ProfileCategory::Images);
+		ENGINE_DELTA("imagegraph.documents.evaluate");
 		Document resolved;
 		const Document *document = &authored;
 		if (!authored.Parameters.empty() || !authored.Bindings.empty()) {
