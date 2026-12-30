@@ -76,6 +76,18 @@ namespace engine::vegetation {
 		return scene::GroupedAt(whole, foot, Shift);
 	}
 
+	float PlanetWoods::StrandAt(
+		const scene::PlanetBiomeShares &shares, const scene::PlanetPlace &foot, float overWater
+	) const {
+		// Four times as wide as thickets are.
+		constexpr double LONG = 0.25;
+		const float beach = std::min(2.0f * shares[size_t(scene::PlanetBiome::TropicalShore)], 1.0f) *
+							(1.0f - Ramp(1.5f, 3.5f, overWater));
+		if (beach <= 0.0f) return 1.0f;
+		const float stands = scene::ThicketAt({foot[0] * LONG, foot[1] * LONG, foot[2] * LONG}, Shift);
+		return 1.0f - beach * (1.0f - stands);
+	}
+
 	WoodSample PlanetWoods::At(
 		const scene::PlanetBiomeShares &shares, const scene::PlanetPlace &foot, float slope, float overWater
 	) const {
@@ -85,14 +97,15 @@ namespace engine::vegetation {
 		const float level = Suitability(SLOPE, slope);
 		WoodSample wood;
 		if (level <= 0.0f || overWater <= WET.Minimum) return wood;
-		const float whole = WoodedAt(shares, foot) * GroupedAt(shares, foot), thin = GroupedAt({}, foot);
+		const float whole = WoodedAt(shares, foot) * GroupedAt(shares, foot), thin = GroupedAt({}, foot),
+					strand = StrandAt(shares, foot, overWater);
 		const scene::PlanetBiomeShares woody = WoodySharesOf(shares);
 		for (size_t biome = 0; biome < WOODS.size(); ++biome) {
 			const BiomeWood &own = WOODS[biome];
 			if (own.Stands == WoodStand::None || woody[biome] <= 0.0f) continue;
 			const bool wet = scene::PlanetBiomeTable()[biome].OverWater > 0.0f;
 			const float cover = woody[biome] * own.Cover * (own.Stands == WoodStand::Thin ? thin : whole) *
-								level * Suitability(wet ? WET : DRY, overWater);
+								level * Suitability(wet ? WET : DRY, overWater) * strand;
 			wood.Cover += cover;
 			wood.CrownWidth += own.CrownWidth * cover;
 			wood.Height += own.Height * cover;

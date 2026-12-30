@@ -674,14 +674,17 @@ namespace engine::vegetation {
 			// where a few of those are left the ground is as full as with all.
 			float StandOf(uint16_t index, const SpeciesRecipe &recipe) {
 				if (Biomes[index] == 0) return 1.0f;
-				if (recipe.Layer == Stratum::Ground) return 1.0f - (1.0f - TUFTS) * OpenSand();
+				const float strand = Woods.StrandAt(Shares, Here->Foot, Here->OverWater);
+				if (strand <= 0.0f) return strand;
+				if (recipe.Layer == Stratum::Ground) return strand * (1.0f - (1.0f - TUFTS) * OpenSand());
 				if (recipe.Layer == Stratum::Understory)
-					return ThicketHere() * std::min(ShareIn(Woody, index) / ShareIn(Shares, index), 1.0f);
+					return strand * ThicketHere() *
+						   std::min(ShareIn(Woody, index) / ShareIn(Shares, index), 1.0f);
 				const float thin = ThinPart(index);
-				if (thin <= 0.0f) return 1.0f;
+				if (thin <= 0.0f) return strand;
 				const float open =
 					ThinShareOf(~0u) * std::min(Woods.GroupedAt({}, Here->Foot) * GROUPS, 1.0f);
-				return 1.0f - thin + thin * open;
+				return strand * (1.0f - thin + thin * open);
 			}
 			// A biome's share already says how well its climate is met. What a species wants of warmth
 			// and wet then only leans it to one side of its biome.

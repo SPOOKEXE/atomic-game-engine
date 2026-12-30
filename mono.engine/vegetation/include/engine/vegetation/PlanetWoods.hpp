@@ -81,6 +81,15 @@ namespace engine::vegetation {
 		// `scene::GroupedAt`.
 		float GroupedAt(const scene::PlanetBiomeShares &shares, const scene::PlanetPlace &foot) const;
 
+		// How much of what grows at the edge of the water stands there on a hot coast: all of it on some
+		// stretches 200 m long, and on as many others nothing, up to some three metres over the water. There
+		// the beach is bare. 1 everywhere else.
+		//
+		// @param overWater Metres, as `scene::PlanetOverWaterAt` has it.
+		float StrandAt(
+			const scene::PlanetBiomeShares &shares, const scene::PlanetPlace &foot, float overWater
+		) const;
+
 		// The wood at a place, as an eye far off sees it.
 		//
 		// @param slope     Degrees from level.
