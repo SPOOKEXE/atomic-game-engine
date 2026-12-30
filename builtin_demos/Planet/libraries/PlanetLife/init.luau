@@ -500,7 +500,7 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 			return false
 		end
 		if level ~= nil then
-			land.Shore, land.Level = species.Shore, level - own
+			land.Shore, land.Bank, land.Level = species.Shore, species.Bank, level - own
 		end
 		local herd = Herds.New(home, land)
 		if herd == nil then
@@ -559,9 +559,20 @@ function PlanetLife.new(planet: TerrainPlanet, ground: Terrain, only: string?): 
 			local bed = ground:FindGround(above, workspace:GetUpAt(above) * -3000)
 			local depth = depthAt(wetLat, wetLon)
 			if bed ~= nil and depth ~= nil then
-				-- A step up from the edge.
-				home.Latitude, home.Longitude = dryLat + toLat * 0.03, dryLon + toLon * 0.03
-				local herd = settle(home, planet:GetAltitudeAt(bed) + depth)
+				local level = planet:GetAltitudeAt(bed) + depth
+				-- A step up from the edge, or as many as the bank takes.
+				local far = 0.03
+				while home.Species.Bank ~= nil and far < 1.3 do
+					local over = planet:PointAt(dryLat + toLat * far, dryLon + toLon * far, altitude + 1500)
+					local foot = ground:FindGround(over, workspace:GetUpAt(over) * -3000)
+					Land.Probes += 12
+					if foot ~= nil and planet:GetAltitudeAt(foot) > level + home.Species.Bank + 0.1 then
+						break
+					end
+					far += 0.1
+				end
+				home.Latitude, home.Longitude = dryLat + toLat * far, dryLon + toLon * far
+				local herd = settle(home, level)
 				if herd then
 					return herd
 				end

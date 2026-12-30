@@ -18,8 +18,10 @@ export type Land = {
 	Along: (self: Land, x: number, z: number, toX: number, toZ: number, steepest: number, wade: number) -> number,
 	-- Whether there is water within some 40 m, and whether there is dry land.
 	Edge: (self: Land, x: number, z: number) -> (boolean, boolean),
-	-- For a kind of the shore: metres over the water it may live at, and how high that water stands on the plane.
+	-- For a kind of the shore: the most and the least metres over the water it may live at, and how high that water
+	-- stands on the plane.
 	Shore: number?,
+	Bank: number?,
 	Level: number,
 	Heights: { [number]: number },
 	Depths: { [number]: number },
@@ -109,8 +111,9 @@ local function Top(self: any, x: number, z: number): number
 	return y + near + (far - near) * fz
 end
 
--- Metres between two places that are asked for water, and how many of those lie within the 40 m of a shore.
-local ASKED, ASKS = 14, 3
+-- Metres between two places that are asked for water, and how many of those lie within the 40 m of a shore, or within
+-- the 55 m for what lives behind its edge.
+local ASKED, ASKS, ASKS_BANK = 14, 3, 4
 
 local function wet(self: any, ix: number, iz: number): boolean
 	local key = (ix + 2048) * 4096 + iz + 2048
@@ -128,9 +131,10 @@ local function Edge(self: any, x: number, z: number): (boolean, boolean)
 	local known = self.Edges[key]
 	if known == nil then
 		local water, land = 0, 0
-		for i = -ASKS, ASKS do
-			for j = -ASKS, ASKS do
-				if i * i + j * j > ASKS * ASKS then
+		local asks = if self.Bank ~= nil then ASKS_BANK else ASKS
+		for i = -asks, asks do
+			for j = -asks, asks do
+				if i * i + j * j > asks * asks then
 					continue
 				elseif wet(self, ix + i, iz + j) then
 					water = 1
@@ -157,9 +161,10 @@ local function Fit(self: any, x: number, z: number, steepest: number, wade: numb
 	end
 	local water = workspace:GetWaterAt(self.Middle + self.Right * x + self.Back * z + self.Up * (y + 0.05))
 	if water ~= nil then
-		return water.Depth <= wade
+		return water.Depth <= wade and self.Bank == nil
 	end
-	return self.Shore == nil or y <= self.Level + self.Shore and (Edge(self, x, z))
+	local high = y - self.Level
+	return self.Shore == nil or high <= self.Shore and high >= (self.Bank or 0) and (Edge(self, x, z))
 end
 
 local function Along(self: any, x: number, z: number, toX: number, toZ: number, steepest: number, wade: number): number
