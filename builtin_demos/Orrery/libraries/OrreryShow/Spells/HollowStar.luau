@@ -203,8 +203,8 @@ return {
 	Moves = {
 		{ At = 0, Pose = Acting.With(TAKE, { LeftAt = v(0.10, 1.40, 0.34), LeftCurl = 0.15 }) },
 		{ At = PINCH, Pose = Acting.With(TAKE, { LeftCurl = 0.25 }), Over = 0.7 },
-		{ At = PINCH + 0.5, Pose = Acting.With(TAKE, { LeftAt = v(0.27, 1.50, 0.36), LeftFingers = v(-0.35, 0.9, 0.2) }) },
-		{ At = SEND, Pose = Acting.With(TAKE, { LeftAt = v(0.29, 1.52, 0.34), LeftFingers = v(-0.3, 0.95, 0.1), Lids = 0.3 }) },
+		{ At = PINCH + 0.5, Pose = Acting.With(TAKE, { LeftAt = v(0.35, 1.42, 0.42), LeftFingers = v(-0.1, 0.95, 0.25) }) },
+		{ At = SEND, Pose = Acting.With(TAKE, { LeftAt = v(0.36, 1.45, 0.40), LeftFingers = v(-0.1, 1, 0.15), Lids = 0.3 }) },
 		{ At = SEND + 0.3, Pose = Acting.With(Acting.Push, { LeftFingers = v(-0.05, 0.5, 1), LeftPalm = v(0, 0.9, 0.4) }), Ease = "Out" },
 		{ At = OPEN + 0.4, Pose = BRACE },
 		{ At = SHUT - 0.45, Pose = Acting.With(BRACE, { LeftAt = v(0.13, 1.40, 0.52), Hips = v(0, -0.10, -0.10) }) },

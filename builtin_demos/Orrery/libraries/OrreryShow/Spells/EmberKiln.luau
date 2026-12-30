@@ -132,7 +132,7 @@ local function Make(stage: Stage.Stage)
 		ember.CFrame = stage.Frame.Rotation + at
 		ember.Size = Vector3.one * wide * math.max(lit, 0.01)
 		ember.Transparency = if lit <= 0 then 1 else 0
-		light.Brightness = lit * (if now < SEND then 0.75 + 0.9 * blown + 0.12 * math.sin(now * 23) else 7)
+		light.Brightness = lit * (if now < SEND then 0.75 + 0.9 * blown + 0.12 * math.sin(now * 23) else 1.6 + 5.4 * Stage.Step(SEND + 0.1, SEND + 0.35, now))
 		light.Range = if now < SEND then 5 else 14
 		mage.Glow = 1 - 0.7 * Stage.Hump(0.2, 0.9, 5, 6, now)
 
