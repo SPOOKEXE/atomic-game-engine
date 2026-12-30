@@ -69,6 +69,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec3 fall = vec3(0.0, -1.0, 0.0) + facing * facing.y;
 	fall = normalize(mix(CotangentFrame(facing, i.WorldPosition, i.MeshUV)[1], fall, smoothstep(0.15, 0.45, length(fall))) + 1e-4);
 	float strand = dot(o.Albedo, vec3(0.33));
+	o.Albedo *= 0.50 + 0.50 * smoothstep(0.45, 0.95, strand);
 	o.Custom[0] = vec4(normalize(fall + facing * (strand - 0.55) * 0.5), strand);
 	float edge = pow(1.0 - clamp(dot(facing, i.View), 0.0, 1.0), 2.5);
 	o.Emissive += o.Albedo * NightAir() * (0.55 + 1.2 * edge);

@@ -87,7 +87,7 @@ local function Make(stage: Stage.Stage)
 		{ CALL, function()
 			Trailing(slim, true)
 			tail.Rate, dust.Rate, gleam.Rate = 190, 60, 22
-			stage.Sound("rise")
+			stage.Sound("shimmer")
 		end },
 		{ CAUGHT, function()
 			dust:Emit(70)

@@ -56,6 +56,7 @@ export type Show = typeof(setmetatable(
 		_black: number,
 		_focus: DepthOfFieldEffect,
 		_bars: { Frame },
+		_list: Frame,
 		_bar: number,
 	},
 	Show
@@ -74,6 +75,42 @@ local function Sheet(name: string, order: number, colour: Color3, parent: Instan
 	frame.ZIndex = order
 	frame.Parent = parent
 	return frame
+end
+
+-- The spells and their keys, in one line at the foot of the screen.
+local function List(spells: { Stage.Spell }, screen: Instance): Frame
+	local list = Instance.new("Frame")
+	list.Name = "Spells"
+	list.BackgroundColor3 = Color3.new()
+	list.BackgroundTransparency = 0.35
+	list.BorderSizePixel = 0
+	list.AnchorPoint = Vector2.new(0, 1)
+	list.Position = UDim2.fromScale(0, 1)
+	list.Size = UDim2.new(1, 0, 0, 26)
+	local row = Instance.new("UIListLayout")
+	row.FillDirection = Enum.FillDirection.Horizontal
+	row.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	row.VerticalAlignment = Enum.VerticalAlignment.Center
+	row.SortOrder = Enum.SortOrder.LayoutOrder
+	row.Padding = UDim.new(0, 6)
+	row.Parent = list
+	local function Word(text: string, colour: Color3, order: number, after: number)
+		local word = Instance.new("TextLabel")
+		word.BackgroundTransparency = 1
+		word.Text = text
+		word.TextSize = 13
+		word.TextColor3 = colour
+		word.TextXAlignment = Enum.TextXAlignment.Left
+		word.LayoutOrder = order
+		word.Size = UDim2.fromOffset(math.ceil(#text * 6.8) + after, 18)
+		word.Parent = list
+	end
+	for index, spell in spells do
+		Word(tostring(index % 10), Color3.new(1, 1, 1), index * 2, 0)
+		Word(spell.Name, Color3.fromRGB(161, 161, 170), index * 2 + 1, 10)
+	end
+	list.Parent = screen
+	return list
 end
 
 function Show.new(options: Options): Show
@@ -95,6 +132,13 @@ function Show.new(options: Options): Show
 	local keyMount, rimMount = Shapes.Mount(CFrame.identity, workspace), Shapes.Mount(CFrame.identity, workspace)
 	local key, rim = Fx.Light(keyMount, WHITE, 1, 9), Fx.Light(rimMount, Color3.new(0.45, 0.65, 1), 1, 9)
 
+	local spells: { Stage.Spell } = {}
+	for index, name in NAMES do
+		local module = (script :: any).Spells:FindFirstChild(name)
+		if module then
+			spells[index] = (require :: any)(module)
+		end
+	end
 	local screen = Instance.new("ScreenGui")
 	screen.Name = "OrreryFilm"
 	screen.IgnoreGuiInset = true
@@ -103,6 +147,7 @@ function Show.new(options: Options): Show
 	local bars = { Sheet("Top", 2, Color3.new(), screen), Sheet("Bottom", 2, Color3.new(), screen) }
 	flash.BackgroundTransparency = 1
 	local cover = Sheet("Cover", 3, Color3.new(), screen)
+	local list = List(spells, screen)
 	screen.Parent = assert(Players.LocalPlayer:WaitForChild("PlayerGui", 60), "a player has no screen")
 
 	local ring = Shapes.Part("Block", Vector3.new(1.9, 0.01, 1.9), CFrame.new(0, 0.02, 0), "Glyph", workspace, true)
@@ -115,13 +160,6 @@ function Show.new(options: Options): Show
 	focus.Enabled = false
 	focus.Parent = Lighting
 
-	local spells: { Stage.Spell } = {}
-	for index, name in NAMES do
-		local module = (script :: any).Spells:FindFirstChild(name)
-		if module then
-			spells[index] = (require :: any)(module)
-		end
-	end
 	local self = setmetatable({
 		Set = set,
 		Mage = mage,
@@ -146,8 +184,10 @@ function Show.new(options: Options): Show
 		_black = 1,
 		_focus = focus,
 		_bars = bars,
+		_list = list,
 		_bar = 0,
 	}, Show) :: Show
+	Sounds.Night(workspace)
 	self:_Warm()
 	return self
 end
@@ -408,6 +448,7 @@ function Show.Step(self: Show, seconds: number)
 	end
 	self.Set:Step(seconds)
 	self._cover.BackgroundTransparency = 1 - self._black
+	self._list.Visible = self._playing == nil and not self._options.Eye
 	self._flashing *= math.exp(-7 * seconds)
 	self._flash.BackgroundTransparency = 1 - math.clamp(self._flashing, 0, 1)
 	-- A film is wider than a game.
