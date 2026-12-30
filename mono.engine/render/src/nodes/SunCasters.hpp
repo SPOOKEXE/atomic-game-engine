@@ -97,8 +97,9 @@ namespace engine::render {
 
 		// Points of a group that are shorter than this in a wide map do not end it by moving: the
 		// shade of a herd past the near map is a few grey texels, and all the woods and the
-		// ground about it would be drawn again in every frame for them.
-		static constexpr float MOVER_TEXELS = 8.0f;
+		// ground about it would be drawn again in every frame for them. The size is that of the
+		// mesh's box, which for an animal has room for its neck and its legs in every pose.
+		static constexpr float MOVER_TEXELS = 16.0f;
 
 		// What else than the eye fits a view's maps.
 		struct Scene {

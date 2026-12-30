@@ -314,10 +314,10 @@ namespace engine::render {
 			}
 
 			// How far a point's mesh reaches from it, whichever way it is turned.
-			const float scale =
-				group.LargestScale * std::max(std::abs(mesh.MinimumScale), std::abs(mesh.MaximumScale));
-			const float reach = look.HalfExtent.Magnitude() * scale * cull.CentreReach.w;
-			drawn.Across = 2.0f * std::max({look.HalfExtent.X, look.HalfExtent.Y, look.HalfExtent.Z}) * scale;
+			const float scale = std::max(std::abs(mesh.MinimumScale), std::abs(mesh.MaximumScale));
+			const float reach = look.HalfExtent.Magnitude() * group.LargestScale * scale * cull.CentreReach.w;
+			drawn.Across = 2.0f * std::max({look.HalfExtent.X, look.HalfExtent.Y, look.HalfExtent.Z}) *
+						   group.ScaleOf(index) * scale;
 			scene::DrawInstance carrier = look;
 			const scene::RenderEffects effects = look.Effects;
 			scene::ResetDrawRenderState(carrier);

@@ -46,11 +46,18 @@ namespace engine::render {
 		if (NamedOf != PointsKey) {
 			NamedOf = PointsKey;
 			Named = 0;
+			NamedScale = {};
 			for (const scene::InstanceBlock &block : Blocks)
 				if (block.Points != nullptr)
 					for (const scene::InstancePoint &point : *block.Points)
-						if (point.Mesh != scene::HIDDEN_INSTANCE_POINT)
-							Named |= uint64_t(1) << std::min(point.Mesh, 63u);
+						if (point.Mesh != scene::HIDDEN_INSTANCE_POINT) {
+							const uint32_t name = std::min(point.Mesh, 63u);
+							Named |= uint64_t(1) << name;
+							// A scale of nought is one.
+							const core::Vector3 size = point.Scale.Abs();
+							const float most = std::max({size.X, size.Y, size.Z});
+							NamedScale[name] = std::max(NamedScale[name], most == 0.0f ? 1.0f : most);
+						}
 		}
 		uint64_t whole = scene::MixSignature(PointsKey, Seed);
 		whole = scene::MixSignature(whole, std::bit_cast<uint32_t>(CullDistance));

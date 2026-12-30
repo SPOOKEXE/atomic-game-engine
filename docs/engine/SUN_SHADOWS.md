@@ -113,7 +113,8 @@ the near map alone, and one well inside the middle map is not in the outer one, 
 moves far off costs the outer map anything.
 
 The points of an `InstanceGroup` that change again and again, as those of a herd do, are left out
-of a wide map where the longest is under 8 of its texels, which is 7.8 metres in the middle map.
+of a wide map where the box of the mesh is under 16 of its texels, which is 15.6 metres in the
+middle map.
 So an animal has its shade in the near map, some 96 metres each way of the camera, and costs the
 wide maps nothing. 30 frames after the group's last change its points are in the wide maps again. Points that
 only a `Vertex` bends stay in them as they stood when the map was drawn. A longer mover, such as

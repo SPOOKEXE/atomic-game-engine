@@ -18,6 +18,8 @@
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/meshes/InstanceGroup.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -74,11 +76,19 @@ namespace engine::render {
 		uint64_t Named = 0;
 		uint64_t NamedOf = 0;
 		//@}
+		// The largest scale of the points of each name, found along with those.
+		std::array<float, 64> NamedScale{};
 
 		size_t Count() const {
 			return Blocks.empty()
 					   ? 0
 					   : (Blocks.size() - 1) * scene::INSTANCE_BLOCK_POINTS + Blocks.back().Count();
+		}
+
+		// The largest scale of the points that can be this one of the meshes.
+		float ScaleOf(size_t index) const {
+			const uint32_t name = std::min(Meshes[index].Choice.Index, 63u);
+			return std::max(NamedScale[0], NamedScale[name]);
 		}
 
 		// Whether any point can be this one of the meshes. One that none can be costs no draw.

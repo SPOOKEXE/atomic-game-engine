@@ -324,24 +324,34 @@ TEST_CASE(
 			low = {std::min(low.X, to.X), std::min(low.Y, to.Y), std::min(low.Z, to.Z)};
 			high = {std::max(high.X, to.X), std::max(high.Y, to.Y), std::max(high.Z, to.Z)};
 		}
-		block.LargestScale = 1.0f;
+		block.LargestScale = 20.0f;
 		block.Points = std::make_shared<const std::vector<scene::InstancePoint>>(std::move(all));
 		return block;
 	};
 	// One beside the eye and one far past the near map.
 	InstanceGroupView group;
 	group.Source = ecs::Entity{900};
+	group.Meshes.reserve(2);
 	InstanceMeshView &mesh = group.Meshes.emplace_back();
+	// The look of a part that stands beside it, which must not be drawn with the group's box.
 	mesh.Look = stage.Rows[WideStage::HOUSE];
 	mesh.Look.Frame = {};
 	mesh.Choice.Index = 1;
+	// Another kind in the same group, whose size does not count for the first.
+	InstanceMeshView &pebble = group.Meshes.emplace_back(mesh);
+	pebble.Look.HalfExtent = {0.05f, 0.05f, 0.05f};
+	pebble.Choice.Index = 2;
+	scene::InstancePoint boulder =
+		scene::MakeInstancePoint(core::CFrame({-10.0f, 0.5f, 440.0f}), {20.0f, 20.0f, 20.0f});
+	boulder.Mesh = 2;
 	float at = 0.0f;
-	const std::array<float, 1> weights{1.0f};
+	const std::array<float, 2> weights{1.0f, 0.0f};
 	const auto place = [&](core::Vector3 half) {
 		group.Meshes[0].Look.HalfExtent = half;
 		group.Blocks = {points(
 			{scene::MakeInstancePoint(core::CFrame({at, half.Y, 455.0f})),
-			 scene::MakeInstancePoint(core::CFrame({at - 40.0f, half.Y, 100.0f}))}
+			 scene::MakeInstancePoint(core::CFrame({at - 40.0f, half.Y, 100.0f})),
+			 boulder}
 		)};
 		group.Finish(weights);
 		stage.View.Groups = {&group, 1};
