@@ -1,6 +1,6 @@
 --!strict
--- Macaws: great parrots with tails longer than themselves, scarlet ones and blue and gold ones. Twos and threes of
--- them look for fallen fruit on the ground, where the crowns do not hide them, and fly on low between the trunks.
+-- Macaws: great parrots with tails longer than themselves, scarlet ones and blue and gold ones. A few
+-- together look for fallen fruit on the ground, where the crowns do not hide them, and fly on low between the trunks.
 
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
 local soft = require(script.Parent.Tones).Soft
@@ -12,11 +12,11 @@ local Macaw: Kinds.Species = {
 	Rig = "Bird",
 	Way = "Flock",
 	PerKm2 = 75,
-	Count = { 2, 4 },
-	Spread = 5,
+	Count = { 3, 6 },
+	Spread = 4,
 	Roam = 55,
 	Length = 0.45,
-	Size = { 1.2, 1.35 },
+	Size = { 1.3, 1.45 },
 	Speed = { 0.22, 0.5, 1.2 },
 	Stride = { 0.15, 0.25, 0.40 },
 	Lift = 0.03,
@@ -28,7 +28,7 @@ local Macaw: Kinds.Species = {
 	Reach = 170,
 	Slope = 30,
 	Air = { Height = { 3.5, 7 }, Speed = 6.8, Beat = 2.6 },
-	Variants = { { Share = 0.7 }, { Share = 0.3 } },
+	Variants = { { Share = 0.6 }, { Share = 0.4 } },
 	Coat = {
 		Pattern = "Feathers",
 		PatternSize = 0.028,

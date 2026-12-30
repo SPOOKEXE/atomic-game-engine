@@ -1,5 +1,6 @@
 --!strict
--- A white-lipped peccary: a small black bristly pig on thin legs, with a great wedge of a head. They go in bands.
+-- Peccaries: bristly grizzled pigs on thin legs, with a great wedge of a head, white lips and a pale collar. They go in
+-- close bands. A little larger than the real ones, or the ferns would hide them.
 
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
 local soft = require(script.Parent.Tones).Soft
@@ -12,10 +13,10 @@ local Peccary: Kinds.Species = {
 	Way = "Herd",
 	PerKm2 = 28,
 	Count = { 8, 18 },
-	Spread = 13,
+	Spread = 10,
 	Roam = 70,
 	Length = 0.95,
-	Size = { 1.05, 1.25 },
+	Size = { 1.25, 1.45 },
 	Speed = { 0.8, 2.4, 8 },
 	Stride = { 0.62, 1.15, 2.2 },
 	Lift = 0.05,
@@ -39,7 +40,7 @@ local Peccary: Kinds.Species = {
 				return c(0.55, 0.48, 0.36)
 			end
 			-- The young are russet.
-			local dark = if variant == 2 then c(0.115, 0.055, 0.026) else c(0.115, 0.090, 0.068)
+			local dark = if variant == 2 then c(0.115, 0.055, 0.026) else c(0.17, 0.135, 0.10)
 			if part == "Mane" then
 				return dark:Lerp(c(0.012, 0.010, 0.009), 0.85)
 			elseif part == "Ear" then
@@ -49,9 +50,9 @@ local Peccary: Kinds.Species = {
 			end
 			local colour = dark:Lerp(c(0.024, 0.019, 0.016), soft(0.35, 0.95, out.Y))
 			-- Grizzled, with a pale half collar before the shoulder.
-			colour = colour:Lerp(c(0.19, 0.155, 0.12), soft(-0.1, 0.5, math.noise(p.X * 11, p.Y * 13, p.Z * 6)) * 0.5)
+			colour = colour:Lerp(c(0.30, 0.25, 0.19), soft(-0.1, 0.5, math.noise(p.X * 11, p.Y * 13, p.Z * 6)) * 0.5)
 			if variant == 1 then
-				colour = colour:Lerp(c(0.42, 0.36, 0.28), soft(0.045, 0.020, math.abs(p.Z + 0.135 + (p.Y - 0.42) * 0.35)) * soft(0.75, 0.35, out.Y) * 0.75)
+				colour = colour:Lerp(c(0.62, 0.55, 0.43), soft(0.045, 0.020, math.abs(p.Z + 0.135 + (p.Y - 0.42) * 0.35)) * soft(0.75, 0.35, out.Y) * 0.75)
 			end
 			colour = colour:Lerp(c(0.18, 0.13, 0.09), soft(-0.2, -0.8, out.Y) * 0.6)
 			-- White lips and cheeks, run out down the throat, and a bare pink nose.
