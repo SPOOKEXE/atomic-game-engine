@@ -218,6 +218,51 @@ TEST_CASE(
 	}
 }
 
+TEST_CASE("an upscaler hears of foam that floats on over a lake", "[render][gpu][water][upscale][.]") {
+	Lake lake(0.0f, 0.0f);
+	Stage &stage = lake.Shown;
+	stage.View.CameraFrame = core::CFrame::LookAt({0, 5, 0}, {0, 0, -10});
+	stage.Use(Preset("Raster Upscaled", "") + ExportNode("mark-export", "water-mark"));
+	// The mean mark of the water about ten metres off.
+	const auto marked = [&](const char *name) {
+		for (int frame = 0; frame < 4; ++frame) {
+			lake.Step(true);
+			REQUIRE(stage.Draw().Submitted);
+		}
+		lake.Step(true);
+		const HdrImage image = stage.Capture("mark-export");
+		image.Save(name);
+		double sum = 0.0;
+		size_t count = 0;
+		for (uint32_t y = image.Height * 45 / 100; y < image.Height * 55 / 100; ++y)
+			for (uint32_t x = image.Width * 45 / 100; x < image.Width * 55 / 100; ++x, ++count)
+				sum += double(image.At(x, y).r);
+		return sum / double(count);
+	};
+	const double calm = marked("mark-calm");
+	// A fall whose foot is five metres further off, and whose water runs on over the lake to the eye.
+	const ecs::Entity river = lake.Store.CreateInstance(scene::WaterBodyClass(), "River");
+	lake.Store.GetMutable<scene::WaterBody>(river)->Shape = scene::WaterShape::River;
+	REQUIRE(lake.Store.SetParent(river, lake.Store.ParentOf(lake.Body)));
+	for (const core::Vector3 &place :
+		 {core::Vector3{0, 6.01f, -30},
+		  core::Vector3{0, 6, -16},
+		  core::Vector3{0, 0.1f, -15},
+		  core::Vector3{0, 0.09f, -11},
+		  core::Vector3{0, 0.08f, -4}}) {
+		const ecs::Entity point = lake.Store.CreateInstance(scene::WaterPointClass(), "Point");
+		lake.Store.GetMutable<scene::Transform>(point)->Frame.Position = place;
+		auto *shape = lake.Store.GetMutable<scene::WaterPoint>(point);
+		shape->Width = 6;
+		shape->Depth = 0.5f;
+		REQUIRE(lake.Store.SetParent(point, river));
+	}
+	const double foam = marked("mark-foam");
+	CAPTURE(calm, foam);
+	CHECK(calm < 0.02);
+	CHECK(foam > 0.1);
+}
+
 TEST_CASE("an upscaler hears how water moves", "[render][gpu][water][upscale][.]") {
 	const char *const name = GENERATE("Raster Upscaled", "Ray Traced Performance", "Path Traced");
 	INFO(name);
