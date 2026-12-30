@@ -11,6 +11,7 @@
 #include "water-micro-normal.glsl"
 #include "screen-motion.glsl"
 
+#ifndef WATER_ROUND
 layout(location = 0) in vec3 inWorld;
 layout(location = 1) in vec2 inRest;
 layout(location = 2) in vec4 inFlow;
@@ -18,6 +19,7 @@ layout(location = 3) in vec3 inWater;
 layout(location = 4) in vec3 inNormal;
 layout(location = 5) in vec4 inChannel;
 layout(location = 6) in float inWidth;
+#endif
 
 layout(location = 0) out float outMark;
 layout(location = 1) out vec2 outVelocity;
@@ -26,6 +28,9 @@ layout(set = 2, binding = 0) uniform sampler2D linearDepth;
 layout(set = 2, binding = 1) uniform sampler2DArray shoreNow;
 layout(set = 2, binding = 2) uniform sampler2DArray shoreLast;
 
+#ifdef WATER_ROUND
+#include "water-round.glsl"
+#else
 layout(set = 3, binding = 0) uniform View {
 	WaterView Row;
 } view;
@@ -35,8 +40,10 @@ layout(set = 3, binding = 1) uniform Body {
 layout(set = 3, binding = 2) uniform Waves {
 	WaterWaveRow Row[WATER_MAXIMUM_WAVES];
 } waves;
+#endif
 layout(set = 3, binding = 3) uniform Motion {
-	// This frame's camera and the last one's, neither jittered.
+	// This frame's camera and the last one's, neither jittered. Round a ball they see from the
+	// frame of the anchor.
 	mat4 Now;
 	mat4 Before;
 	// x seconds the water moved on since the last frame.
@@ -58,6 +65,9 @@ float Turned(float rate) {
 }
 
 void main() {
+#ifdef WATER_ROUND
+	WaterGoRound();
+#endif
 	// Of a river that has run into a lake the foam of its fall still floats on, and hides the lake.
 	bool floats = int(body.Row.Extent.w) == WATER_RIVER && inChannel.w > 0.02;
 	if (!floats && WaterShown(inRest, inWater, inNormal.y, inWidth) < 0.004) discard;
@@ -94,8 +104,13 @@ void main() {
 	// is on the map. So this is how far the surface rose here, not where its water went.
 	vec3 normal = WaterWaveNormal(inNormal, over.Wave.Normal);
 	float rose = moved.y + dot(normal.xz, moved.xz) / max(normal.y, 0.05);
+#ifdef WATER_ROUND
+	outVelocity = ScreenMotion(motion.Now * (waterThere * vec4(inWorld, 1.0)),
+		motion.Before * (waterThere * vec4(inWorld.x, inWorld.y - rose, inWorld.z, 1.0)));
+#else
 	outVelocity = ScreenMotion(motion.Now * vec4(inWorld, 1.0),
 		motion.Before * vec4(inWorld.x, inWorld.y - rose, inWorld.z, 1.0));
+#endif
 	outMark = 0.0;
 	if (motion.Clock.x <= 0.0) return;
 	// The ripples of `WaterMicroNormal`, with what a current stirs up.

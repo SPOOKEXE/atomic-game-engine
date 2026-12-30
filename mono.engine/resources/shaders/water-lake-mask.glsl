@@ -11,9 +11,11 @@
 const float LAKE_LEAST = 0.02, LAKE_CALM = 0.45, LAKE_WHOLE = 0.75;
 
 // One for a sea.
-float WaterLakeShare(vec2 rest) {
+//
+// @param up The way up at the place.
+float WaterLakeShare(vec3 up) {
 	if (rows.Rows.Reach.z < 0.5) return 1.0;
-	vec2 at = (rest - rows.Rows.Lake.xy) / rows.Rows.Lake.z;
+	vec2 at = vec2(dot(up, rows.Rows.LakeX.xyz), dot(up, rows.Rows.LakeZ.xyz)) * rows.Rows.LakeX.w;
 	if (max(abs(at.x), abs(at.y)) >= 1.0) return 0.0;
 	return textureLod(shoreNow, vec3(at * 0.5 + 0.5, 0.0), 0.0).r;
 }

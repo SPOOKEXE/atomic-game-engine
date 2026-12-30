@@ -19,8 +19,12 @@ struct WaterRoundRows {
 	// x metres from the eye to which the mesh is what one sees, y metres along the ground to which it
 	// goes, z how much the picture is of a lake: 1 with `shoreNow` as its mask.
 	vec4 Reach;
-	// Of a lake: xy its middle in the pattern, z half the metres its mask is wide.
-	vec4 Lake;
+	// Of a lake: xyz the two ways its mask lies along, in the frame of the anchor, and w one over how
+	// far it goes along them on a ball of radius one.
+	//@{
+	vec4 LakeX;
+	vec4 LakeZ;
+	//@}
 	// The wind over the sea: its axis like that of a wave, w metres a second.
 	vec4 Wind;
 	// The light before the air: of the sun, of what is the same everywhere, and of the sky.

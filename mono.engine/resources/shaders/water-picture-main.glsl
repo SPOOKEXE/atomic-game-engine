@@ -12,6 +12,7 @@
 #include "water-common.glsl"
 #include "water-micro-normal.glsl"
 
+#ifndef WATER_ROUND
 layout(location = 0) in vec3 inWorld;
 layout(location = 1) in vec2 inRest;
 layout(location = 2) in vec4 inFlow;
@@ -19,6 +20,7 @@ layout(location = 3) in vec3 inWater;
 layout(location = 4) in vec3 inNormal;
 layout(location = 5) in vec4 inChannel;
 layout(location = 6) in float inWidth;
+#endif
 
 // Premultiplied: a is the share of the picture behind that it hides.
 layout(location = 0) out vec4 outColour;
@@ -30,6 +32,9 @@ layout(set = 2, binding = 3) uniform sampler2DArray shoreLast;
 layout(set = 2, binding = 4) uniform sampler2D shoreMemory;
 layout(set = 2, binding = 5) uniform sampler2D shoreDrift;
 
+#ifdef WATER_ROUND
+#include "water-round.glsl"
+#else
 layout(set = 3, binding = 0) uniform View {
 	WaterView Row;
 } view;
@@ -39,11 +44,14 @@ layout(set = 3, binding = 1) uniform Body {
 layout(set = 3, binding = 2) uniform Waves {
 	WaterWaveRow Row[WATER_MAXIMUM_WAVES];
 } waves;
+#endif
 layout(set = 3, binding = 3) uniform Wakes {
 	WaterWake Row[WATER_MAXIMUM_WAKES];
 } wakes;
 
+#ifndef WATER_ROUND
 #define CROWN_ROWS_BINDING 6
+#endif
 #include "water-lighting.glsl"
 #include "water-shore-memory.glsl"
 #include "water-face.glsl"
@@ -61,6 +69,9 @@ const float BED = 0.3;
 const float BANK = 0.7;
 
 void main() {
+#ifdef WATER_ROUND
+	gl_FragDepth = WaterGoRound();
+#endif
 	float shown = WaterShown(inRest, inWater, inNormal.y, inWidth);
 	if (shown < 0.004) discard;
 

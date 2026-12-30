@@ -284,6 +284,9 @@ namespace engine::render {
 		core::Vector3 Position;
 	};
 
+	struct RoundSeas;
+	class LakeMasks;
+
 	// One world's water, as the last `SyncWater` found it.
 	struct WaterSet {
 		// The field the rows were packed from, which says when an eye is under.
@@ -301,6 +304,8 @@ namespace engine::render {
 		std::vector<WaterShoreMemory> Memories;
 		std::vector<WaterShoreShown> Shown;
 		//@}
+		// The seas and lakes of its round bodies, or null in a flat world.
+		std::shared_ptr<RoundSeas> Round;
 		WaterWakes Wakes{};
 		uint32_t WakeCount = 0;
 		// The water clock, wrapped at 1024 s.
@@ -370,8 +375,11 @@ namespace engine::render {
 	// The pipelines that every world with water draws with.
 	struct WaterPipelines {
 		TargetPipeline Surface;
+		// The same for the seas and lakes of round bodies.
+		TargetPipeline RoundSurface;
 		// The plainer surface of a mirror's or a doorway's picture.
 		TargetPipeline Picture;
+		TargetPipeline RoundPicture;
 		// The same two for water that was painted, whose vertices `TerrainDevice` has, and the
 		// depth of its far sides.
 		//@{
@@ -408,6 +416,8 @@ namespace engine::render {
 		uint64_t Revisions = 0;
 		std::vector<WaterScratch> Scratch;
 		std::vector<WaterShoreImage> Shores;
+		// Made when a planet's map is first drawn.
+		std::shared_ptr<LakeMasks> Lakes;
 		// Bound where a surface has no shore; never read.
 		SDL_GPUTexture *NoShore = nullptr;
 		// Bound where nothing remembers a shore; dry and without foam.
@@ -427,6 +437,7 @@ namespace engine::render {
 		SDL_GPUBuffer *NoRows = nullptr;
 		TargetPipeline Motion;
 		TargetPipeline PaintedMotion;
+		TargetPipeline RoundMotion;
 		TargetPipeline Absorb;
 		TargetPipeline Scatter;
 		SDL_GPUComputePipeline *Simulate = nullptr;
@@ -555,6 +566,9 @@ namespace engine::render {
 	// More than the crests of any waves are squeezed.
 	inline constexpr float NO_WHITE_CRESTS = 2.0f;
 
+	// The waves of level water for its shaders.
+	WaterWaveRows PackWaves(const water::WaveSet &waves);
+
 	// The `WavePoint::Crowding` from which on a crest breaks and is white, so that as much of
 	// the sea is as the wind would have.
 	//
@@ -616,6 +630,16 @@ namespace engine::render {
 	// @param eye What `WaterEye` gives.
 	// @return The index into `WATER_GRID_SIDES` to draw.
 	size_t PlaceWaterGrid(WaterBodyRow &row, WaterKind kind, const core::Vector3 &eye);
+
+	// One axis of `WaterBodyRow::Stretch`, for a grid that begins with `spacing` metres a quad in
+	// its middle and ends `reach` metres from there.
+	glm::vec2 WaterStretch(float spacing, float side, float reach);
+
+	// The part of a row that only says what the water of `body` looks like, and the picture that
+	// has for its light.
+	//
+	// @param seconds The water clock.
+	WaterBodyRow WaterLookOf(ecs::Store &store, ecs::Entity body, double seconds, core::Name &net);
 
 	// What water a view can have on screen.
 	class WaterSight {

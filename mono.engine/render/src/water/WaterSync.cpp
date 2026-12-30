@@ -5,6 +5,8 @@
 #include "../RendererState.hpp"
 #include "../diagnostics/GpuTransfers.hpp"
 #include "../resources/GpuHeap.hpp"
+#include "LakeMasks.hpp"
+#include "RoundSea.hpp"
 #include "WaterGpu.hpp"
 
 #include <engine/core/Profiling.hpp>
@@ -113,18 +115,6 @@ namespace engine::render {
 			row.NetWay = {std::cos(way) / size, std::sin(way) / size, 0.0f, 0.0f};
 		}
 
-		WaterWaveRows PackWaves(const water::WaveSet &waves) {
-			WaterWaveRows rows{};
-			for (int32_t index = 0; index < waves.Count; index++) {
-				const water::Wave &wave = waves.Waves[static_cast<size_t>(index)];
-				rows[static_cast<size_t>(index)] = {
-					{wave.DirectionX, wave.DirectionZ, wave.WaveNumber, wave.Amplitude},
-					{wave.Sharpness, wave.AngularFrequency, wave.Phase, 0.0f}
-				};
-			}
-			return rows;
-		}
-
 		WaterDraw Pack(const water::CompiledWater &body, const WaterBodyRow &look) {
 			WaterDraw draw;
 			draw.Kind = KindOf(body);
@@ -214,11 +204,25 @@ namespace engine::render {
 			return glm::vec2{std::cos(heading), std::sin(heading)} * Within(waves->WindSpeed, 0.0f, 100.0f);
 		}
 
+		double AltitudeOf(const water::RoundWater &round, const Vector3 &place) {
+			const water::RoundWater::Ball &ball = round.Nearest(place);
+			return std::hypot(
+					   double(place.X) - ball.Middle[0],
+					   double(place.Y) - ball.Middle[1],
+					   double(place.Z) - ball.Middle[2]
+				   ) -
+				   ball.Radius;
+		}
+
 		// The strongest wakes among the bodies in the water and the splashes of the last second,
 		// strongest first.
 		//
 		// @param seconds The water clock the picture is drawn at.
-		uint32_t PackWakes(const ecs::Store &store, double seconds, WaterWakes &wakes) {
+		// @param round Null in a flat world. Else no height is known of a wake but its place, and
+		//              `Motion.w` is its speed along Y, for `RoundWakesOf`.
+		uint32_t PackWakes(
+			const ecs::Store &store, double seconds, const water::RoundWater *round, WaterWakes &wakes
+		) {
 			const water::WaterState *state = water::WaterStateOf(store);
 			if (state == nullptr) return 0;
 			struct Candidate {
@@ -229,14 +233,19 @@ namespace engine::render {
 			std::vector<Candidate> candidates;
 			for (const water::WetBody &wet : state->Wet) {
 				// Deep things leave the surface alone.
-				if (wet.SurfaceY - wet.Position.Y > wet.Radius + 0.5f) continue;
-				const float speed = std::hypot(wet.Velocity.X, wet.Velocity.Z);
+				const double height = round != nullptr ? AltitudeOf(*round, wet.Position) : wet.Position.Y;
+				if (wet.SurfaceY - height > wet.Radius + 0.5f) continue;
+				const float speed =
+					round != nullptr ? wet.Velocity.Magnitude() : std::hypot(wet.Velocity.X, wet.Velocity.Z);
 				if (speed > 0.4f)
 					candidates.push_back(
 						{speed * wet.Radius,
 						 wet.Part.Id,
-						 {{wet.Position.X, wet.SurfaceY, wet.Position.Z, wet.Radius},
-						  {wet.Velocity.X, wet.Velocity.Z, 0.0f, 0.0f}}}
+						 {{wet.Position.X,
+						   round != nullptr ? wet.Position.Y : wet.SurfaceY,
+						   wet.Position.Z,
+						   wet.Radius},
+						  {wet.Velocity.X, wet.Velocity.Z, 0.0f, round != nullptr ? wet.Velocity.Y : 0.0f}}}
 					);
 			}
 			const world::WorldOrigin origin = world::WorldOriginOf(store);
@@ -314,6 +323,20 @@ namespace engine::render {
 				}
 			);
 		}
+	}
+
+	WaterBodyRow WaterLookOf(ecs::Store &store, ecs::Entity body, double seconds, core::Name &net) {
+		const auto *look = store.Get<scene::WaterAppearance>(body);
+		const auto *pattern = store.Get<scene::WaterCaustics>(body);
+		WaterBodyRow row = PackLook(look != nullptr ? *look : scene::WaterAppearance{});
+		PackNet(
+			row,
+			pattern != nullptr ? *pattern : scene::WaterCaustics{},
+			store.Get<scene::WaterWaves>(body),
+			seconds
+		);
+		net = pattern != nullptr ? pattern->Map : core::Name{};
+		return row;
 	}
 
 	WaterResources::~WaterResources() {
@@ -780,6 +803,19 @@ namespace engine::render {
 		return {middle.x, surface + std::max(high, 1.0e-3f), middle.z};
 	}
 
+	glm::vec2 WaterStretch(float spacing, float side, float reach) {
+		// `a * (exp(b * unit) - 1)` starts at `spacing` a quad and ends at the
+		// reach. Halving finds `b`: the left side only grows with it.
+		const float even = spacing * side * 0.5f;
+		if (reach <= even) return {std::max(reach, 0.001f), 0.0f};
+		float low = 0.0f, high = 30.0f;
+		for (int turn = 0; turn < 32; turn++) {
+			const float middle = (low + high) * 0.5f;
+			(even / middle * std::expm1(middle) < reach ? low : high) = middle;
+		}
+		return {reach / std::expm1(high), high};
+	}
+
 	size_t PlaceWaterGrid(WaterBodyRow &row, WaterKind kind, const Vector3 &eye) {
 		const glm::vec2 offset{eye.X - row.Place.x, eye.Z - row.Place.z};
 		glm::vec2 centre{
@@ -805,19 +841,8 @@ namespace engine::render {
 			   static_cast<float>(WATER_GRID_SIDES[grid]) * spacing * 0.5f < widest)
 			grid++;
 		const float side = static_cast<float>(WATER_GRID_SIDES[grid]);
-		// `a * (exp(b * unit) - 1)` starts at `spacing` a quad and ends at the
-		// reach. Halving finds `b`: the left side only grows with it.
-		const auto stretch = [&](float reach) {
-			const float even = spacing * side * 0.5f;
-			if (reach <= even) return glm::vec2{std::max(reach, 0.001f), 0.0f};
-			float low = 0.0f, high = 30.0f;
-			for (int turn = 0; turn < 32; turn++) {
-				const float middle = (low + high) * 0.5f;
-				(even / middle * std::expm1(middle) < reach ? low : high) = middle;
-			}
-			return glm::vec2{reach / std::expm1(high), high};
-		};
-		const glm::vec2 x = stretch(reachOf(0)), z = stretch(reachOf(1));
+		const glm::vec2 x = WaterStretch(spacing, side, reachOf(0)),
+						z = WaterStretch(spacing, side, reachOf(1));
 		row.Grid = {centre.x, centre.y, side, row.Grid.w};
 		row.Stretch = {x.x, x.y, z.x, z.y};
 		if (kind == WaterKind::Ocean) row.Extent.x = row.Extent.y = OCEAN_END_METRES;
@@ -978,6 +1003,18 @@ namespace engine::render {
 			   body.EdgeAt(place.X, place.Z) > 0.0f;
 	}
 
+	WaterWaveRows PackWaves(const water::WaveSet &waves) {
+		WaterWaveRows rows{};
+		for (int32_t index = 0; index < waves.Count; index++) {
+			const water::Wave &wave = waves.Waves[static_cast<size_t>(index)];
+			rows[static_cast<size_t>(index)] = {
+				{wave.DirectionX, wave.DirectionZ, wave.WaveNumber, wave.Amplitude},
+				{wave.Sharpness, wave.AngularFrequency, wave.Phase, 0.0f}
+			};
+		}
+		return rows;
+	}
+
 	float WhiteCrestsFrom(const water::WaveSet &waves, float windSpeed) {
 		float steep = 0.0f, energy = 0.0f;
 		for (int32_t index = 0; index < waves.Count; index++) {
@@ -1010,7 +1047,7 @@ namespace engine::render {
 		auto &state = RendererAccess::State(renderer);
 		if (!state || state->Device == nullptr) return 0;
 		RendererAccess::RequireOwningThread(renderer, "SyncWater");
-		if (store.CountMatching<scene::WaterBody>() == 0) {
+		if (store.CountMatching<scene::WaterBody>() == 0 && !water::HasRoundWater(store)) {
 			if (state->Water)
 				if (const auto held = state->Water->Worlds.find(owner.Id());
 					held != state->Water->Worlds.end()) {
@@ -1060,17 +1097,8 @@ namespace engine::render {
 			// Painted water has the waves of a depth of its own, and not those of the rivers.
 			const bool first = body.Body != seen || body.Painted != nullptr;
 			if (first) {
-				const auto *look = store.Get<scene::WaterAppearance>(body.Body);
-				shared = PackLook(look != nullptr ? *look : scene::WaterAppearance{});
+				shared = WaterLookOf(store, body.Body, next.Field.Seconds, net);
 				raising = store.Get<scene::WaterWaves>(body.Body);
-				const auto *pattern = store.Get<scene::WaterCaustics>(body.Body);
-				net = pattern != nullptr ? pattern->Map : core::Name{};
-				PackNet(
-					shared,
-					pattern != nullptr ? *pattern : scene::WaterCaustics{},
-					raising,
-					next.Field.Seconds
-				);
 				next.Waves.push_back(PackWaves(body.Waves));
 				wash = WashOf(body);
 				seen = body.Body;
@@ -1099,15 +1127,18 @@ namespace engine::render {
 			}
 			next.Bodies.push_back(draw);
 		}
+		if (resources.Lakes != nullptr) resources.Lakes->Sweep(state->FrameCounter);
+		next.Round = SyncRoundSeas(held.Round, next.Field.Round, store, next.Field.Seconds);
 		if (!LieAsBefore(held, next))
 			for (WaterRiver &river : next.Rivers)
 				river.Joins.clear();
-		next.WakeCount = PackWakes(store, next.Field.Seconds, next.Wakes);
+		next.WakeCount = PackWakes(store, next.Field.Seconds, next.Field.Round.get(), next.Wakes);
 		next.Seconds = static_cast<float>(std::fmod(next.Field.Seconds, WATER_CLOCK_SECONDS));
 
-		next.Moving = !SamePicture(held, next) ||
+		next.Moving = !SamePicture(held, next) || !SameRoundSeas(held.Round.get(), next.Round.get()) ||
 					  resources.IsFillingShores(next.Field, state->FrameCounter) ||
-					  resources.IsMakingMemories(held, state->FrameCounter);
+					  resources.IsMakingMemories(held, state->FrameCounter) ||
+					  (next.Round != nullptr && resources.Lakes != nullptr && resources.Lakes->Arriving());
 		next.Revision = next.Moving ? ++resources.Revisions : held.Revision;
 		// A second sync in one frame finds the clock where the first left it.
 		const double step = next.Field.Seconds - held.Field.Seconds;
@@ -1140,7 +1171,7 @@ namespace engine::render {
 		for (WaterCells &gone : held.Cells)
 			resources.Release(gone);
 		held = std::move(next);
-		return held.Bodies.size();
+		return held.Bodies.size() + (held.Round != nullptr ? held.Round->Water->Balls.size() : 0);
 	}
 
 	bool WaterMoving(const Renderer &renderer, core::Name owner) {
@@ -1153,7 +1184,7 @@ namespace engine::render {
 		if (WaterMoving(renderer, owner)) return true;
 		const auto &state = RendererAccess::State(renderer);
 		const WaterSet *set = state && state->Water ? state->Water->Find(owner) : nullptr;
-		return set != nullptr && !set->Bodies.empty() && slot < state->SceneSlots.size() &&
-			   state->SceneSlots[slot].WaterRevision != set->Revision;
+		return set != nullptr && (!set->Bodies.empty() || set->Round != nullptr) &&
+			   slot < state->SceneSlots.size() && state->SceneSlots[slot].WaterRevision != set->Revision;
 	}
 }

@@ -71,6 +71,12 @@ namespace engine::render {
 			return PassClip(glm::mat4(SceneDepth::Turned(viewProjection)));
 		}
 
+		// From places in a frame of its own, which may lie so far from the eye that the near plane
+		// is lost beside the way there.
+		static PassClip OfScene(const glm::mat4 &viewProjection, const glm::dmat4 &toWorld) {
+			return PassClip(glm::mat4(SceneDepth::Turned(viewProjection) * toWorld));
+		}
+
 		// For a pass with a depth image of its own, see `OwnDepth`.
 		static PassClip OfOwnDepth(const glm::mat4 &viewProjection) {
 			return PassClip(viewProjection);
@@ -92,6 +98,11 @@ namespace engine::render {
 
 		static PassUnclip OfScene(const glm::mat4 &viewProjection) {
 			return PassUnclip(glm::mat4(InDoubles(viewProjection)));
+		}
+
+		// To places in a frame of its own.
+		static PassUnclip OfScene(const glm::mat4 &viewProjection, const glm::dmat4 &toWorld) {
+			return PassUnclip(glm::mat4(glm::inverse(SceneDepth::Turned(viewProjection) * toWorld)));
 		}
 
 		// To places relative to an eye.

@@ -43,9 +43,10 @@ mat4 waterThere;
 float waterBall = 0.0;
 
 // Lays the frame round the water that rests at `rest`, a place in the pattern.
-void WaterFrameAt(vec2 rest) {
+//
+// @param place Where that is.
+void WaterFrameAt(vec2 rest, RoundPlace place) {
 	float level = rows.Rows.Ball.y;
-	RoundPlace place = RoundPlaceAt(rest - rows.Rows.Ball.zw, rows.Rows.Ball.x);
 	vec3 there = WaterRoundAt(place, level), here = vec3(rest.x, level, rest.y);
 	mat3 turn = mat3(FromLevel(vec3(1.0, 0.0, 0.0), place.Up), place.Up, FromLevel(vec3(0.0, 0.0, 1.0), place.Up));
 	mat3 back = transpose(turn);
@@ -74,14 +75,23 @@ void WaterFrameAt(vec2 rest) {
 }
 
 // Where the pixel's ray meets the ball the water is, seen from outside, or false where it goes by.
+// Then `at` is the horizon under it, for waves stand a little over that.
 //
 // @param way Of length one, from the eye.
 bool WaterOnBall(vec3 way, out vec3 at) {
-	at = vec3(0.0);
-	float far = BallAlong(rows.Rows.Eye.xyz, rows.Rows.Ball.x + rows.Rows.Ball.y, rows.Rows.Eye.w, way);
-	if (far < 0.0) return false;
-	at = viewThere.Row.Eye.xyz + way * far;
-	return true;
+	vec3 up = rows.Rows.Eye.xyz;
+	float shell = rows.Rows.Ball.x + rows.Rows.Ball.y, over = rows.Rows.Eye.w;
+	float far = BallAlong(up, shell, over, way);
+	bool meets = far > 0.0;
+	if (!meets) {
+		float sinks = -sqrt(over * (2.0 * shell + over)) / (shell + over);
+		vec3 level = way - up * dot(way, up);
+		// A little on this side of it, where water is still seen from above.
+		way = normalize(normalize(level) * sqrt(1.0 - sinks * sinks) + up * sinks * 1.0005);
+		far = BallAlong(up, shell, over, way);
+	}
+	at = viewThere.Row.Eye.xyz + way * max(far, 0.0);
+	return meets;
 }
 
 #ifndef WATER_ROUND_NO_SURFACE
@@ -108,16 +118,14 @@ float WaterGoRound() {
 	waterBall = smoothstep(near, 2.0 * near, far);
 	if (waterBall > 0.0) {
 		vec3 met;
-		if (WaterOnBall(from / far, met)) {
-			at = mix(at, met, waterBall);
-			rest = mix(rest, RoundFrom(met, rows.Rows.Ball.x) + rows.Rows.Ball.zw, waterBall);
-		} else if (waterBall > 0.5) {
-			discard;
-		}
+		if (!WaterOnBall(from / far, met) && waterBall > 0.5) discard;
+		at = mix(at, met, waterBall);
+		rest = mix(rest, RoundFrom(met, rows.Rows.Ball.x) + rows.Rows.Ball.zw, waterBall);
 	}
-	float share = WaterLakeShare(rest);
+	RoundPlace place = RoundPlaceAt(rest - rows.Rows.Ball.zw, rows.Rows.Ball.x);
+	float share = WaterLakeShare(place.Up);
 	if (share < LAKE_LEAST) discard;
-	WaterFrameAt(rest);
+	WaterFrameAt(rest, place);
 	inWorld = transpose(mat3(waterThere)) * (at - waterThere[3].xyz);
 	inRest = rest;
 	inFlow.xyz = body.Row.Flow.xyz;

@@ -77,6 +77,13 @@ WaterFarSea WaterFarOver(vec3 world, float share, float lost) {
 	WaterFarSea sea = WaterFar(world - view.Row.Eye.xyz, view.Row.Images.z,
 		clamp(1.2566 / waves.Row[0].Shape.z, 2.0, 24.0), white * body.Row.Absorption.a, view.Row.Eye.w);
 	sea.Lean *= sqrt(lost) * sea.Share * share;
+#ifdef WATER_ROUND
+	// From high up a cell holds more crests than one can stand for: all that is left is their mean.
+	float crest = clamp(1.2566 / waves.Row[0].Shape.z, 2.0, 24.0);
+	float single = smoothstep(0.15, 0.6, crest / (5.0 * distance(world, view.Row.Eye.xyz) * view.Row.Images.z));
+	sea.White = mix(white * body.Row.Absorption.a, sea.White, single);
+	sea.Lean *= single;
+#endif
 	return sea;
 }
 
@@ -433,6 +440,10 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank
 // Whether the triangle at `world` of a surface that nowhere hangs over is seen from below. Its
 // own slope says that where the sight only just grazes a far wave, and a blended normal does not.
 bool WaterSeenBelow(vec3 world, vec3 eye) {
+#ifdef WATER_ROUND
+	// The ball itself is only ever seen from outside, and at its rim the step to the next pixel is long.
+	if (waterBall > 0.0) return false;
+#endif
 	vec3 across = cross(dFdx(world), dFdy(world));
 	return dot(across, eye) * across.y < 0.0;
 }
