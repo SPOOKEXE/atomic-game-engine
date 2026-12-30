@@ -68,7 +68,9 @@ namespace engine::scene {
 			else if (under < -slack)
 				least = std::min(least, under);
 			else
-				least = std::min(least, out.Length - body.Radius - body.Land->HeightAt(OutOf(out)));
+				// Off by a twentieth of the slack at most.
+				least =
+					std::min(least, out.Length - body.Radius - body.Land->HeightAt(OutOf(out), slack * 0.5));
 		}
 		return least;
 	}

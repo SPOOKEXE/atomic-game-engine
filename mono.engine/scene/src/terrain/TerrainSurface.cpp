@@ -199,14 +199,15 @@ namespace engine::scene {
 		}
 
 		// Round ground at the corners of one level, asked for block by block: first blocks of
-		// 16 corners, then of 4, and a corner itself only where the ground is near its block.
+		// 16 corners, then of 4, then of 2, and a corner itself only where the ground is near
+		// its block.
 		//
 		// What a corner of a far block gets is a number on the right side of zero. Whether a
 		// block is far hangs on the block alone, so all chunks of a level that have a corner
 		// take it for the same, and they meet without a hole however steep the ground is.
 		class RoundBlocks {
 		  public:
-			static constexpr int32_t SMALL = 4, LARGE = 16;
+			static constexpr int32_t TINY = 2, SMALL = 4, LARGE = 16;
 
 			// @param step Voxels from corner to corner.
 			RoundBlocks(const TerrainField &field, int32_t step)
@@ -216,9 +217,10 @@ namespace engine::scene {
 			//
 			// @param block Counted in blocks of `side` corners from the world's zero.
 			double Far(const std::array<int32_t, 3> &block, int32_t side) {
-				// How far off the ground has to be, in blocks. A corner is at most 0.65 of a small
-				// one from its middle and 0.81 of a large one, so ground of 66 degrees is seen.
-				const double slack = (side == SMALL ? 1.5 : 2.0) * side * Cell;
+				// How far off the ground has to be, in blocks. A corner is at most 0.44 of a tiny
+				// one from its middle, 0.65 of a small one and 0.81 of a large one, so ground of
+				// 65 degrees is seen.
+				const double slack = (side == TINY ? 1.0 : side == SMALL ? 1.5 : 2.0) * side * Cell;
 				PlanetPlace middle{};
 				for (size_t axis = 0; axis < 3; ++axis)
 					middle[axis] = (double(block[axis]) * side + (side - 1) * 0.5) * Cell;
@@ -233,7 +235,7 @@ namespace engine::scene {
 			// The same for the block of a corner, counted in corners from the world's zero. For
 			// corners that lie together.
 			double FarAt(const std::array<int32_t, 3> &corner) {
-				for (const int32_t side : {LARGE, SMALL}) {
+				for (const int32_t side : {LARGE, SMALL, TINY}) {
 					std::array<int32_t, 3> block{};
 					for (size_t axis = 0; axis < 3; ++axis)
 						block[axis] = FloorDivide(corner[axis], side);
@@ -252,7 +254,7 @@ namespace engine::scene {
 			static constexpr double CLIFF = 40.0;
 
 			// Whether a small block at a shore is as far from the ground at its corners as in its
-			// middle. A large one leaves that to its small ones.
+			// middle. A large one leaves that to its small ones, and a tiny one to its corners.
 			bool Holds(const std::array<int32_t, 3> &block, int32_t side, double away) {
 				if (side != SMALL) return false;
 				for (int32_t corner = 0; corner < 8; ++corner) {
@@ -411,6 +413,17 @@ namespace engine::scene {
 							std::fill(row + low[0], row + high[0] + 1, away);
 						}
 				};
+				const auto corners = [&](const Row &tiny, const Row &low, const Row &high) {
+					if (const double away = blocks.Far(tiny, RoundBlocks::TINY); away != 0.0)
+						return fill(low, high, float(away));
+					any = true;
+					for (int32_t z = low[2]; z <= high[2]; ++z)
+						for (int32_t y = low[1]; y <= high[1]; ++y)
+							for (int32_t x = low[0]; x <= high[0]; ++x)
+								Corners
+									[(size_t(z + 1) * CORNER_SIDE + size_t(y + 1)) * CORNER_SIDE +
+									 size_t(x + 1)] = GrownAt(x, y, z);
+				};
 				// Only the chunk's own corners say where the surface is. A vertex asks for the values
 				// it needs itself.
 				each(
@@ -427,13 +440,7 @@ namespace engine::scene {
 							[&](const Row &small, const Row &low, const Row &high) {
 								if (const double away = blocks.Far(small, RoundBlocks::SMALL); away != 0.0)
 									return fill(low, high, float(away));
-								any = true;
-								for (int32_t z = low[2]; z <= high[2]; ++z)
-									for (int32_t y = low[1]; y <= high[1]; ++y)
-										for (int32_t x = low[0]; x <= high[0]; ++x)
-											Corners
-												[(size_t(z + 1) * CORNER_SIDE + size_t(y + 1)) * CORNER_SIDE +
-												 size_t(x + 1)] = GrownAt(x, y, z);
+								each(low, high, RoundBlocks::TINY, corners);
 							}
 						);
 					}

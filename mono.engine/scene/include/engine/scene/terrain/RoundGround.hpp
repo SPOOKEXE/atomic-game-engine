@@ -50,7 +50,8 @@ namespace engine::scene {
 		double DistanceAt(const PlanetPlace &place) const;
 
 		// The same where the ground may be within `slack` metres. Further off it may be any
-		// number that is as far on the right side, and costs no height.
+		// number that is as far on the right side, and costs no height. Off by a twentieth of `slack`
+		// at most, which costs less than the last word where that is much.
 		//
 		// @threadsafe
 		double RoughAt(const PlanetPlace &place, double slack) const;
