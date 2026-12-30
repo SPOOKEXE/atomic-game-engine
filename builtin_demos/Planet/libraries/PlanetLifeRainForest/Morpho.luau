@@ -1,6 +1,6 @@
 --!strict
 -- Blue morphos: butterflies wider than a hand, some together in the gaps between the trees. Above they are blue with
--- a black hem, below brown, so they flash as they fly.
+-- a black hem, below duller, so they flash as they fly. They keep low, where the eye looks down on the blue.
 
 local Kinds = require(script.Parent.Parent.PlanetLife.Kinds)
 
@@ -14,7 +14,7 @@ local HEM = {
 }
 local MIDDLE = Vector3.new(0.40, 0, 0)
 local WIDE, FLY = 0.12, 1.1
-local ROOM = Vector3.new(2.0, 0.6, 2.0)
+local ROOM = Vector3.new(2.0, 0.35, 2.0)
 -- What the shader calls a point of a swarm, and the bytes of a point before and within its free rows: see `Body`.
 local MOTE, STRIDE, FREE = 4, 96, 48
 
@@ -33,7 +33,7 @@ local Morpho: Kinds.Species = {
 	Shy = 0,
 	Reach = 90,
 	Slope = 35,
-	Air = { Height = { 1.6, 3.6 }, Speed = 1, Beat = 1 },
+	Air = { Height = { 1.5, 2.2 }, Speed = 1, Beat = 1 },
 	Coat = {
 		Roughness = 0.4,
 		Shag = 0,
@@ -41,7 +41,7 @@ local Morpho: Kinds.Species = {
 			if part == "Hem" then
 				return c(0.014, 0.014, 0.022)
 			end
-			return if out.Y > 0 then c(0.012, 0.23, 1.0) else c(0.36, 0.25, 0.155)
+			return if out.Y > 0 then c(0.012, 0.23, 1.0) else c(0.07, 0.17, 0.55)
 		end,
 	},
 	-- The kit's own motes are squares. These have the outline of a butterfly, and move by the same rows.
