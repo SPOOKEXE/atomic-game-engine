@@ -247,7 +247,6 @@ namespace engine::scene::detail {
 		// A replica is held up by its server, so it need not wait.
 		const TerrainSnapshot ground =
 			TerrainSnapshotOf(store, store.AdoptOnly() ? TerrainWait::Never : TerrainWait::Start);
-		const auto columns = TerrainEditedColumnsOf(store);
 		if (!store.HasResource<TerrainHeightsHeld>()) store.SetResource(TerrainHeightsHeld{});
 		// Its own hold, because a chunk may add a resource and move the one it is in.
 		std::shared_ptr<GroundPiecesHeld> held = store.Resource<TerrainHeightsHeld>()->Pieces;
@@ -257,6 +256,7 @@ namespace engine::scene::detail {
 		}
 		held->Tend();
 		if (ground.Round != nullptr) return StreamRoundTerrain(store, terrain, maxBuilds, ground, *held);
+		const auto columns = TerrainEditedColumnsOf(store);
 		// Those of this call, and which squares the next calls want.
 		std::vector<std::shared_ptr<GroundPiece>> pieces;
 		std::vector<GroundSquare> later;

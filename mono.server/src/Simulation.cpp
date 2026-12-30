@@ -106,10 +106,9 @@ namespace server {
 		// reads ownership yet, because the day something does is the day this
 		// being absent is a bug rather than a gap.
 		engine::scene::RegisterOwnershipSystem(scheduler);
-		engine::scene::RegisterCellSimulationSystem(
-			scheduler, {.Viewed = false, .Spill = std::make_shared<engine::world::CellSpill>(spill)}
-		);
-		engine::scene::RegisterTerrainSystem(scheduler);
+		const auto files = std::make_shared<engine::world::CellSpill>(spill);
+		engine::scene::RegisterCellSimulationSystem(scheduler, {.Viewed = false, .Spill = files});
+		engine::scene::RegisterTerrainSystem(scheduler, files);
 		engine::vegetation::RegisterVegetationSystem(
 			scheduler, engine::vegetation::VegetationRole::Colliders
 		);

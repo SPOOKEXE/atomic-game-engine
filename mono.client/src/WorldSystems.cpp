@@ -42,10 +42,9 @@ namespace client {
 		engine::deform::RegisterSoftBodySystem(systems, true);
 		engine::deform::RegisterStrandSystem(systems, true);
 		engine::scene::RegisterOwnershipSystem(systems);
-		engine::scene::RegisterCellSimulationSystem(
-			systems, {.Viewed = true, .Spill = std::make_shared<engine::world::CellSpill>()}
-		);
-		engine::scene::RegisterTerrainSystem(systems);
+		const auto files = std::make_shared<engine::world::CellSpill>();
+		engine::scene::RegisterCellSimulationSystem(systems, {.Viewed = true, .Spill = files});
+		engine::scene::RegisterTerrainSystem(systems, files);
 		engine::vegetation::RegisterVegetationSystem(systems, engine::vegetation::VegetationRole::Presented);
 		engine::weather::RegisterWeatherClockSystem(systems);
 		engine::game::RegisterWeatherGroundSystem(systems);

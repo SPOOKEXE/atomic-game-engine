@@ -1,0 +1,741 @@
+// See `engine/scene/terrain/TerrainEdits.hpp`.
+//
+// A patch is in the world or in its pack, whole. Which of them goes where is found in looks
+// round, some viewers a call, and carried out some regions a call, so a tick pays about the
+// same however much was edited. Packing is done by other threads and always taken in the same
+// number of calls later, ready or waited for, so a recording plays back the same.
+
+#include "EditedGround.hpp"
+
+#include <engine/core/Log.hpp>
+#include <engine/core/Metrics.hpp>
+#include <engine/core/Profiling.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Instance.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
+#include <engine/scene/planets/Planets.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/streaming/Viewers.hpp>
+#include <engine/scene/streaming/WorldStreaming.hpp>
+#include <engine/world/CellDemand.hpp>
+#include <engine/world/CellSpill.hpp>
+#include <engine/world/WorldOrigin.hpp>
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <tuple>
+#include <utility>
+
+namespace engine::scene {
+	namespace {
+		using detail::EditedGround;
+		using VoxelPlace = std::array<double, 3>;
+
+		// Calls between two looks round, and from the start of a job to its end.
+		constexpr uint64_t LOOK_CALLS = 15;
+		constexpr uint64_t JOB_CALLS = 8;
+		// Regions that go in, and that go out, in one call.
+		constexpr size_t MOVED_REGIONS = 64;
+		// Cubes of patches looked at in one call, and packs laid on the disk.
+		constexpr size_t PAGED_CUBES = 16384;
+		constexpr size_t LAID_PACKS = 8;
+		// The most patches one look puts on the list to go.
+		constexpr size_t MOST_TO_GO = 1024;
+		// What somebody has to be nearer by to push out a patch that is in the world already.
+		constexpr double STAYS = 0.75;
+
+		core::Name RegionClass() {
+			static const core::Name name("TerrainRegion");
+			return name;
+		}
+		core::Name PackClass() {
+			static const core::Name name("TerrainPack");
+			return name;
+		}
+
+		ecs::Entity MakeRegion(ecs::Store &store, ecs::Entity terrain, TerrainRegion region) {
+			const ecs::Entity made = store.CreateInstance(
+				ecs::Classes::Find(RegionClass()),
+				region.Matter == TerrainMatter::Ground ? "TerrainRegion" : "TerrainWater"
+			);
+			if (made == ecs::NULL_ENTITY) return made;
+			store.Set(made, std::move(region));
+			store.SetParent(made, terrain);
+			return made;
+		}
+
+		// Gives painted water something that says how it looks, unless the world has that.
+		void EnsurePaintedBody(ecs::Store &store, ecs::Entity terrain) {
+			bool any = false;
+			store.Each<const WaterBody>([&](ecs::Entity, const WaterBody &body) {
+				any |= body.Shape == WaterShape::Terrain;
+			});
+			if (any) return;
+			const ecs::Entity made = store.CreateInstance(WaterBodyClass(), "Water");
+			if (made == ecs::NULL_ENTITY) return;
+			store.GetMutable<WaterBody>(made)->Shape = WaterShape::Terrain;
+			// A pond's waves: a brush paints more of those than of seas.
+			auto *const waves = store.GetMutable<WaterWaves>(made);
+			waves->Height = 0.06f;
+			waves->Length = 5.0f;
+			waves->Steepness = 0.4f;
+			store.SetParent(made, terrain);
+		}
+
+		// The regions of a patch that stand, in order of their places, and what they are made of.
+		//
+		// @param from Every one of them with its key.
+		std::vector<TerrainRegion> StandingOf(
+			const ecs::Store &store,
+			const EditedGround &edits,
+			const EditedGround::Patch &patch,
+			std::vector<std::pair<ecs::Entity, uint64_t>> &from
+		) {
+			std::vector<TerrainRegion> regions;
+			for (const uint64_t id : patch.Standing) {
+				const ecs::Entity entity{id};
+				const TerrainRegion *const region = store.Get<TerrainRegion>(entity);
+				from.emplace_back(entity, region->Key);
+				// The second of two at one place counts for nothing, as in the world.
+				if (edits.StandingAt(detail::PlaceOf(*region)) == entity && detail::BricksIn(*region) != 0)
+					regions.push_back(*region);
+			}
+			std::ranges::sort(regions, {}, detail::PlaceOf);
+			return regions;
+		}
+
+		// Puts what `StandingOf` gave into a pack in place of the instances.
+		void PutAway(ecs::Store &store, EditedGround &edits, uint32_t number, detail::PackedPatch packed) {
+			std::vector<ecs::Entity> took;
+			if (!packed.Regions.empty()) {
+				TerrainPack pack;
+				pack.Patch = edits.Tree.KeyOf(number);
+				pack.Regions = std::move(packed.Regions);
+				pack.Bytes = std::make_shared<const TerrainPackBytes>(std::move(packed.Bytes));
+				detail::SignPack(pack);
+				const ecs::Entity made =
+					store.CreateInstance(ecs::Classes::Find(PackClass()), PackClass().Text());
+				if (made == ecs::NULL_ENTITY) return;
+				store.Set(made, std::move(pack));
+				store.SetParent(made, TerrainInstanceOf(store));
+				// First, so that the patch never stands without anything and keeps its number.
+				took.push_back(made);
+			}
+			for (const uint64_t id : edits.At(number).Standing) {
+				took.push_back(ecs::Entity{id});
+				store.DestroyInstance(ecs::Entity{id});
+			}
+			++edits.Pages.PutAwayTotal;
+			edits.Took(store, took, false);
+		}
+
+		// Puts the regions of a pack into the world in its place.
+		void
+		TakeOut(ecs::Store &store, EditedGround &edits, uint32_t number, std::vector<TerrainRegion> regions) {
+			const ecs::Entity pack = edits.At(number).Pack;
+			const ecs::Entity terrain = TerrainInstanceOf(store);
+			std::vector<ecs::Entity> took;
+			for (TerrainRegion &region : regions) {
+				// What stands was put there after the pack was made.
+				if (edits.StandingAt(detail::PlaceOf(region)) != ecs::NULL_ENTITY) continue;
+				const ecs::Entity made = MakeRegion(store, terrain, std::move(region));
+				if (made != ecs::NULL_ENTITY) took.push_back(made);
+			}
+			store.DestroyInstance(pack);
+			took.push_back(pack);
+			++edits.Pages.Brought;
+			edits.Took(store, took, false);
+		}
+
+		// The patches that stand and are longest without anybody near, until together they have
+		// some bricks.
+		std::vector<uint32_t>
+		LongestAlone(EditedGround &edits, size_t bricks, std::span<const uint32_t> keep) {
+			struct Row {
+				uint64_t Wanted;
+				detail::PatchKey Key;
+				uint32_t Patch;
+			};
+			std::vector<Row> rows;
+			for (uint32_t number = 0; number < uint32_t(edits.Tree.Numbers()); ++number) {
+				const EditedGround::Patch &patch = edits.At(number);
+				if (patch.Standing.empty() || patch.Pack != ecs::NULL_ENTITY || patch.Busy ||
+					std::ranges::binary_search(keep, number))
+					continue;
+				rows.push_back({patch.Wanted, edits.Tree.KeyOf(number), number});
+			}
+			const auto later = [](const Row &one, const Row &other) {
+				return std::tie(one.Wanted, one.Key) > std::tie(other.Wanted, other.Key);
+			};
+			// Only the first few of many are needed.
+			std::ranges::make_heap(rows, later);
+			std::vector<uint32_t> out;
+			size_t found = 0;
+			while (!rows.empty() && found < bricks && out.size() < MOST_TO_GO) {
+				std::ranges::pop_heap(rows, later);
+				out.push_back(rows.back().Patch);
+				found += edits.At(rows.back().Patch).Bricks;
+				rows.pop_back();
+			}
+			return out;
+		}
+
+		// Puts patches nobody is near into packs at once, until so many more bricks have room.
+		//
+		// @param keep Patches that stay, sorted.
+		// @return False when there is no room for them.
+		bool MakeRoom(ecs::Store &store, EditedGround &edits, size_t bricks, std::span<const uint32_t> keep) {
+			while (edits.Bricks() + bricks > MAX_TERRAIN_BRICKS) {
+				if (edits.Pages.Held || !detail::HasRoundGround(store)) return false;
+				const std::vector<uint32_t> go =
+					LongestAlone(edits, edits.Bricks() + bricks - MAX_TERRAIN_BRICKS, keep);
+				if (go.empty()) return false;
+				for (const uint32_t number : go) {
+					std::vector<std::pair<ecs::Entity, uint64_t>> from;
+					const auto regions = StandingOf(store, edits, edits.At(number), from);
+					PutAway(store, edits, number, detail::PackRegions(regions));
+				}
+			}
+			return true;
+		}
+
+		// The patches some regions are in, sorted.
+		std::vector<uint32_t> PatchesAt(const EditedGround &edits, std::span<const TerrainRegionKey> places) {
+			std::vector<uint32_t> patches;
+			for (const TerrainRegionKey &place : places)
+				if (const uint32_t patch = edits.PatchAt(place);
+					patch != EditedGround::NONE && (patches.empty() || patches.back() != patch))
+					patches.push_back(patch);
+			detail::SortOnce(patches);
+			return patches;
+		}
+
+		VoxelPlace VoxelsOf(const world::WorldPoint &point, float voxel) {
+			return {point.X / voxel, point.Y / voxel, point.Z / voxel};
+		}
+
+		std::vector<VoxelPlace> NearViewers(const ecs::Store &store, float voxel) {
+			std::vector<VoxelPlace> places;
+			for (const core::Vector3 &viewer : ViewerPositions(store))
+				places.push_back(VoxelsOf(world::WorldPointOf(store, viewer), voxel));
+			return places;
+		}
+
+		// Takes in the jobs that are due.
+		void FinishJobs(ecs::Store &store, EditedGround &edits) {
+			EditedGround::Paging &pages = edits.Pages;
+			while (!pages.Jobs.empty() && pages.Jobs.front().Due <= pages.Call) {
+				EditedGround::Job job = std::move(pages.Jobs.front());
+				pages.Jobs.pop_front();
+				job.Scope->Join();
+				// The patch may have gone or changed since, and then the work was for nothing.
+				if (edits.Tree.Find(job.At) != job.Patch) continue;
+				EditedGround::Patch &patch = edits.At(job.Patch);
+				if (!patch.Busy) continue;
+				patch.Busy = false;
+				if (job.Pack != ecs::NULL_ENTITY) {
+					if (patch.Pack != job.Pack || store.Get<TerrainPack>(job.Pack)->Key != job.PackKey ||
+						edits.Bricks() + patch.PackedBricks > MAX_TERRAIN_BRICKS)
+						continue;
+					TakeOut(store, edits, job.Patch, job.Unpacked->Take());
+					continue;
+				}
+				bool same = !pages.Held && patch.Wanted != pages.Call && patch.Pack == ecs::NULL_ENTITY &&
+							patch.Standing.size() == job.From.size();
+				for (size_t index = 0; same && index < job.From.size(); ++index)
+					same = patch.Standing[index] == job.From[index].first.Id &&
+						   edits.Find(job.From[index].first)->Key == job.From[index].second;
+				if (same) PutAway(store, edits, job.Patch, job.Packed->Take());
+			}
+		}
+
+		// Begins to move the next patches of the lists.
+		void StartJobs(ecs::Store &store, EditedGround &edits) {
+			EditedGround::Paging &pages = edits.Pages;
+			// Bricks there will be when all that was begun has ended.
+			size_t bricks = edits.Bricks();
+			for (const EditedGround::Job &job : pages.Jobs)
+				if (job.Pack != ecs::NULL_ENTITY && edits.Tree.Find(job.At) == job.Patch)
+					bricks += edits.At(job.Patch).PackedBricks;
+			const auto begin = [&](uint32_t number) -> EditedGround::Job & {
+				EditedGround::Job &job = pages.Jobs.emplace_back();
+				job.Patch = number;
+				job.At = edits.Tree.KeyOf(number);
+				job.Due = pages.Call + JOB_CALLS;
+				job.Scope = std::make_unique<parallel::TaskScope>(
+					"terrain edits", parallel::TaskLane::Background, core::ProfileCategory::Terrain
+				);
+				edits.At(number).Busy = true;
+				return job;
+			};
+			for (size_t moved = 0; moved < MOVED_REGIONS && !pages.Bring.empty();) {
+				const uint32_t number = pages.Bring.front();
+				const EditedGround::Patch &patch = edits.At(number);
+				if (patch.Pack == ecs::NULL_ENTITY || patch.Busy) {
+					pages.Bring.pop_front();
+					continue;
+				}
+				// It waits until others have gone.
+				if (bricks + patch.PackedBricks > MAX_TERRAIN_BRICKS) break;
+				pages.Bring.pop_front();
+				bricks += patch.PackedBricks;
+				const TerrainPack pack = *store.Get<TerrainPack>(patch.Pack);
+				moved += pack.Regions.size();
+				EditedGround::Job &job = begin(number);
+				job.Pack = patch.Pack;
+				job.PackKey = pack.Key;
+				job.Unpacked =
+					job.Scope->Start("terrain.unpack", [pack] { return detail::UnpackRegions(pack); });
+			}
+			for (size_t moved = 0; moved < MOVED_REGIONS && !pages.PutAway.empty();) {
+				const uint32_t number = pages.PutAway.front();
+				pages.PutAway.pop_front();
+				const EditedGround::Patch &patch = edits.At(number);
+				if (patch.Standing.empty() || patch.Pack != ecs::NULL_ENTITY || patch.Busy) continue;
+				moved += patch.Standing.size();
+				std::vector<std::pair<ecs::Entity, uint64_t>> from;
+				std::vector<TerrainRegion> regions = StandingOf(store, edits, patch, from);
+				EditedGround::Job &job = begin(number);
+				job.From = std::move(from);
+				job.Packed = job.Scope->Start("terrain.pack", [regions = std::move(regions)] {
+					return detail::PackRegions(regions);
+				});
+			}
+		}
+
+		// Makes the lists of what to bring and what to put away from what was seen.
+		void DecidePatches(EditedGround &edits) {
+			EditedGround::Paging &pages = edits.Pages;
+			struct Row {
+				double Near;
+				detail::PatchKey Key;
+				uint32_t Patch;
+			};
+			std::vector<Row> rows, bring;
+			size_t wanted = 0;
+			for (const auto &[number, near] : pages.Near) {
+				if (number >= edits.Tree.Numbers()) continue;
+				const EditedGround::Patch &patch = edits.At(number);
+				const bool packed = patch.Pack != ecs::NULL_ENTITY;
+				if (!packed && patch.Standing.empty()) continue;
+				wanted += patch.Bricks + patch.PackedBricks;
+				rows.push_back({packed ? near : near * STAYS, edits.Tree.KeyOf(number), number});
+			}
+			const auto nearer = [](const Row &one, const Row &other) {
+				return std::tie(one.Near, one.Key) < std::tie(other.Near, other.Key);
+			};
+			// More than there is room for: the nearest for their size.
+			const bool crowded = wanted > TERRAIN_BRICKS_KEPT;
+			if (crowded) std::ranges::sort(rows, nearer);
+			size_t taken = 0, coming = 0;
+			for (const Row &row : rows) {
+				EditedGround::Patch &patch = edits.At(row.Patch);
+				taken += patch.Bricks + patch.PackedBricks;
+				if (taken > TERRAIN_BRICKS_KEPT) break;
+				patch.Wanted = pages.Call;
+				if (patch.Pack == ecs::NULL_ENTITY || patch.Busy) continue;
+				coming += patch.PackedBricks;
+				bring.push_back(row);
+			}
+			if (!crowded) std::ranges::sort(bring, nearer);
+			pages.Bring.clear();
+			for (const Row &row : bring)
+				pages.Bring.push_back(row.Patch);
+			pages.PutAway.clear();
+			if (edits.Bricks() + coming <= TERRAIN_BRICKS_KEPT) return;
+			size_t over = edits.Bricks() + coming - TERRAIN_BRICKS_KEPT;
+			for (const uint32_t number : LongestAlone(edits, over, {})) {
+				const EditedGround::Patch &patch = edits.At(number);
+				// Those that somebody sees go only for others that are nearer.
+				if (patch.Wanted == pages.Call) break;
+				pages.PutAway.push_back(number);
+			}
+		}
+
+		// Looks round for the next few viewers, and decides once all had their turn.
+		void LookRound(ecs::Store &store, EditedGround &edits, const SmoothTerrain &settings) {
+			EditedGround::Paging &pages = edits.Pages;
+			if (pages.Viewers.empty()) {
+				if (pages.Call < pages.NextLook) return;
+				pages.Viewers = NearViewers(store, settings.VoxelSize);
+				std::vector<world::InterestSource> sources;
+				AppendSimulationInterest(store, StreamingSettingsOf(store), true, sources);
+				for (const world::InterestSource &source : sources)
+					pages.Viewers.push_back(
+						VoxelsOf(world::WorldPointOf(store, source.Position), settings.VoxelSize)
+					);
+				std::ranges::sort(pages.Viewers);
+				const auto twice = std::ranges::unique(pages.Viewers);
+				pages.Viewers.erase(twice.begin(), twice.end());
+				pages.Looked = 0;
+				pages.Near.clear();
+			}
+			const double seen = TerrainEditSeenFrom(1.0, settings.Detail);
+			for (size_t cubes = 0; pages.Looked < pages.Viewers.size() && cubes < PAGED_CUBES; ++pages.Looked)
+				cubes += edits.Tree.EachNear(
+					pages.Viewers[pages.Looked], seen, 1.0, [&](uint32_t patch, double near) {
+						const auto [row, fresh] = pages.Near.try_emplace(patch, near);
+						if (!fresh) row->second = std::min(row->second, near);
+					}
+				);
+			if (pages.Looked < pages.Viewers.size()) return;
+			DecidePatches(edits);
+			pages.Viewers.clear();
+			pages.NextLook = pages.Call + LOOK_CALLS;
+		}
+
+		// Lays packs that are still in memory on the disk.
+		void LayDown(ecs::Store &store, EditedGround &edits, world::CellSpill &spill) {
+			std::deque<ecs::Entity> &waiting = edits.Pages.Unlaid;
+			for (size_t count = 0; count < LAID_PACKS && !waiting.empty() && spill.Accepts(); ++count) {
+				const ecs::Entity entity = waiting.front();
+				waiting.pop_front();
+				const TerrainPack *const held =
+					store.Alive(entity) ? store.Get<TerrainPack>(entity) : nullptr;
+				std::vector<std::byte> bytes;
+				if (held == nullptr || held->Bytes == nullptr || held->Bytes->OnDisk() ||
+					!held->Bytes->Read(bytes))
+					continue;
+				TerrainPack laid = *held;
+				laid.Bytes = std::make_shared<const TerrainPackBytes>(std::move(bytes), &spill);
+				if (!laid.Bytes->OnDisk()) continue;
+				store.Set(entity, std::move(laid));
+				edits.Took(store, std::array{entity}, false);
+			}
+		}
+
+		// Brings all of it back into a world whose planet was taken away.
+		void BringAll(ecs::Store &store, EditedGround &edits) {
+			std::vector<uint32_t> patches;
+			size_t bricks = edits.Bricks(), regions = 0;
+			for (const auto &[entity, number] : edits.Packs) {
+				bricks += edits.At(number).PackedBricks;
+				if (bricks > MAX_TERRAIN_BRICKS || regions >= MOVED_REGIONS) break;
+				regions += edits.RowsOf(ecs::Entity{entity}).size();
+				patches.push_back(number);
+			}
+			detail::BringPatches(store, edits, patches);
+			if (!patches.empty() || edits.Pages.ToldFull) return;
+			edits.Pages.ToldFull = true;
+			ENGINE_WARN(
+				"terrain: flat ground has room for {} edited bricks, so {} of what was a planet's stay "
+				"packed",
+				MAX_TERRAIN_BRICKS,
+				edits.PackedBricks
+			);
+		}
+
+		void BringBox(ecs::Store &store, EditedGround &edits, const VoxelPlace &low, const VoxelPlace &high) {
+			std::vector<uint32_t> packed;
+			edits.Tree.EachIn(low, high, [&](uint32_t patch) {
+				if (edits.At(patch).Pack != ecs::NULL_ENTITY) packed.push_back(patch);
+			});
+			detail::BringPatches(store, edits, packed);
+		}
+	}
+
+	double TerrainEditSeenFrom(double size, double detail) {
+		// Cells are so many times smaller than their distance: a chunk is drawn finer from
+		// nearer than `detail` times its side.
+		const double cells = detail * TERRAIN_CHUNK_CELLS;
+		// Two cells across it is a dent, and one is nothing.
+		return size * cells / 2.0;
+	}
+
+	std::string TerrainRegionName(const TerrainRegionKey &key) {
+		std::string name = std::to_string(key.X) + ',' + std::to_string(key.Y) + ',' + std::to_string(key.Z);
+		if (key.Matter == TerrainMatter::Water) name += ",water";
+		return name;
+	}
+
+	std::optional<TerrainRegionKey> ParseTerrainRegionName(std::string_view name) {
+		TerrainRegionKey key;
+		if (name.ends_with(",water")) {
+			key.Matter = TerrainMatter::Water;
+			name.remove_suffix(6);
+		}
+		const char *at = name.data();
+		const char *const end = at + name.size();
+		for (int32_t *const part : {&key.X, &key.Y, &key.Z}) {
+			if (part != &key.X && (at == end || *at++ != ',')) return std::nullopt;
+			const auto [next, fault] = std::from_chars(at, end, *part);
+			if (fault != std::errc{}) return std::nullopt;
+			at = next;
+		}
+		// One name for one region, so `01` and `-0` are none.
+		if (at != end || !detail::InLattice(key)) return std::nullopt;
+		std::string written = TerrainRegionName(key);
+		if (key.Matter == TerrainMatter::Water) written.resize(written.size() - 6);
+		return written == name ? std::optional(key) : std::nullopt;
+	}
+
+	bool detail::HasRoundGround(const ecs::Store &store) {
+		return HasSmoothTerrain(store) && PlanetsOf(store).Any();
+	}
+
+	void detail::BringPatches(ecs::Store &store, EditedGround &edits, std::span<const uint32_t> patches) {
+		std::vector<uint32_t> keep(patches.begin(), patches.end());
+		detail::SortOnce(keep);
+		for (const uint32_t number : patches) {
+			const ecs::Entity pack = edits.At(number).Pack;
+			const size_t bricks = edits.At(number).PackedBricks;
+			if (pack == ecs::NULL_ENTITY) continue;
+			if (!MakeRoom(store, edits, bricks, keep)) {
+				if (!edits.Pages.ToldFull)
+					ENGINE_WARN(
+						"terrain: no room for {} edited bricks beside the {} that are there",
+						bricks,
+						edits.Bricks()
+					);
+				edits.Pages.ToldFull = true;
+				return;
+			}
+			edits.At(number).Busy = false;
+			TakeOut(store, edits, number, UnpackRegions(*store.Get<TerrainPack>(pack)));
+		}
+	}
+
+	void
+	detail::BringRegions(ecs::Store &store, EditedGround &edits, std::span<const TerrainRegionKey> places) {
+		BringPatches(store, edits, PatchesAt(edits, places));
+	}
+
+	const char *detail::PutRegions(ecs::Store &store, std::vector<TerrainRegion> regions, bool tells) {
+		if (store.AdoptOnly()) return "only the server's world may be edited";
+		const ecs::Entity terrain = TerrainInstanceOf(store);
+		if (terrain == ecs::NULL_ENTITY || !ecs::Classes::Find(RegionClass()).IsValid())
+			return "the world has no Terrain";
+		EditedGround &edits = EditedGround::Of(store);
+		std::vector<TerrainRegionKey> places;
+		for (const TerrainRegion &region : regions)
+			places.push_back(PlaceOf(region));
+		const std::vector<uint32_t> touched = PatchesAt(edits, places);
+		BringPatches(store, edits, touched);
+
+		// What is there more of afterwards.
+		size_t more = 0, less = 0;
+		for (const TerrainRegion &region : regions) {
+			const ecs::Entity held = edits.StandingAt(PlaceOf(region));
+			const size_t was = held != ecs::NULL_ENTITY ? edits.Find(held)->Bricks : 0;
+			const size_t now = BricksIn(region);
+			(now > was ? more : less) += now > was ? now - was : was - now;
+		}
+		more -= std::min(more, less);
+		constexpr const char *FULL = "the world has as many edits as it can hold";
+		if (edits.Bricks() + edits.PackedBricks + more > MAX_PACKED_TERRAIN_BRICKS) return FULL;
+		if (!MakeRoom(store, edits, more, touched)) return FULL;
+
+		std::vector<ecs::Entity> took;
+		bool paints = false;
+		for (TerrainRegion &region : regions) {
+			const ecs::Entity held = edits.StandingAt(PlaceOf(region));
+			const bool empty = BricksIn(region) == 0;
+			if (held != ecs::NULL_ENTITY) {
+				if (!empty && region.Key == edits.Find(held)->Key) continue;
+				if (empty)
+					store.DestroyInstance(held);
+				else
+					store.Set(held, std::move(region));
+				took.push_back(held);
+				continue;
+			}
+			if (empty) continue;
+			paints |= region.Matter == TerrainMatter::Water;
+			const ecs::Entity made = MakeRegion(store, terrain, std::move(region));
+			if (made == ecs::NULL_ENTITY) break;
+			took.push_back(made);
+		}
+		edits.Took(store, took, tells);
+		if (paints) EnsurePaintedBody(store, terrain);
+		return nullptr;
+	}
+
+	void PageTerrainEdits(ecs::Store &store, world::CellSpill *spill) {
+		if (store.AdoptOnly()) return;
+		EditedGround &edits = EditedGround::Of(store);
+		EditedGround::Paging &pages = edits.Pages;
+		++pages.Call;
+		if (edits.Packs.empty() && pages.Jobs.empty() && edits.Bricks() <= TERRAIN_BRICKS_KEPT) return;
+		ENGINE_PROFILE_CAT("page terrain edits", core::ProfileCategory::Terrain);
+		if (!detail::HasRoundGround(store)) {
+			// The work under way is for a planet that is gone.
+			pages.Jobs.clear();
+			if (!edits.Packs.empty()) BringAll(store, edits);
+			return;
+		}
+		const SmoothTerrain settings = SmoothTerrainSettings(store);
+		const double close = TERRAIN_EDITS_NEAR / settings.VoxelSize;
+		std::vector<uint32_t> packed;
+		for (const VoxelPlace &place : NearViewers(store, settings.VoxelSize))
+			edits.Tree.EachIn(
+				{place[0] - close, place[1] - close, place[2] - close},
+				{place[0] + close, place[1] + close, place[2] + close},
+				[&](uint32_t number) {
+					edits.At(number).Wanted = pages.Call;
+					if (edits.At(number).Pack != ecs::NULL_ENTITY) packed.push_back(number);
+				}
+			);
+		detail::SortOnce(packed);
+		pages.Waited += packed.size();
+		if (!packed.empty()) detail::BringPatches(store, edits, packed);
+		FinishJobs(store, edits);
+		if (!pages.Held) {
+			LookRound(store, edits, settings);
+			StartJobs(store, edits);
+		}
+		if (spill != nullptr) LayDown(store, edits, *spill);
+		core::Metrics::SetGauge("scene.terrain_edits.bricks", double(edits.Bricks()));
+		core::Metrics::SetGauge("scene.terrain_edits.packed_bricks", double(edits.PackedBricks));
+	}
+
+	void BringTerrainEdits(
+		ecs::Store &store, const std::array<double, 3> &low, const std::array<double, 3> &high
+	) {
+		if (store.AdoptOnly()) return;
+		EditedGround &edits = EditedGround::Of(store);
+		if (edits.Packs.empty()) return;
+		const float voxel = SmoothTerrainSettings(store).VoxelSize;
+		// A slope is read from the samples two voxels to each side.
+		constexpr double ROUND = 2.0;
+		VoxelPlace from, to;
+		for (size_t axis = 0; axis < 3; ++axis) {
+			from[axis] = low[axis] / voxel - ROUND;
+			to[axis] = high[axis] / voxel + ROUND;
+		}
+		BringBox(store, edits, from, to);
+	}
+
+	void BringTerrainEditsAlong(
+		ecs::Store &store, const std::array<double, 3> &from, const core::Vector3 &way, double reach
+	) {
+		if (store.AdoptOnly() || EditedGround::Of(store).Packs.empty()) return;
+		const std::array<double, 3> along{way.X, way.Y, way.Z};
+		// In boxes of so many metres, for a slanted line goes through few patches of the box
+		// round all of it.
+		const double step = 256.0 * SmoothTerrainSettings(store).VoxelSize;
+		const double far = std::clamp(reach, 0.0, double(MAXIMUM_TERRAIN_HORIZON));
+		for (double at = 0.0; at <= far; at += step) {
+			std::array<double, 3> low, high;
+			for (size_t axis = 0; axis < 3; ++axis) {
+				const double one = from[axis] + along[axis] * at;
+				const double other = from[axis] + along[axis] * std::min(at + step, far);
+				low[axis] = std::min(one, other);
+				high[axis] = std::max(one, other);
+			}
+			BringTerrainEdits(store, low, high);
+		}
+	}
+
+	void HoldTerrainEdits(ecs::Store &store, bool held) {
+		EditedGround::Of(store).Pages.Held = held;
+	}
+
+	std::vector<TerrainRegionKey> EditedTerrainRegions(ecs::Store &store) {
+		return EditedGround::Of(store).Everything();
+	}
+
+	bool ReadTerrainRegion(ecs::Store &store, const TerrainRegionKey &key, std::vector<std::byte> &out) {
+		EditedGround &edits = EditedGround::Of(store);
+		if (const ecs::Entity held = edits.StandingAt(key); held != ecs::NULL_ENTITY) {
+			const TerrainRegion &region = *store.Get<TerrainRegion>(held);
+			if (detail::BricksIn(region) == 0) return false;
+			out = detail::PackRegion(region);
+			return true;
+		}
+		const uint32_t patch = edits.PatchAt(key);
+		if (patch == EditedGround::NONE || edits.At(patch).Pack == ecs::NULL_ENTITY) return false;
+		const TerrainPack &pack = *store.Get<TerrainPack>(edits.At(patch).Pack);
+		const auto row = std::ranges::lower_bound(pack.Regions, key, {}, &TerrainPack::Region::Place);
+		if (row == pack.Regions.end() || row->Place != key) return false;
+		const std::vector<std::byte> *const bytes = edits.BytesOf(pack);
+		if (bytes == nullptr || size_t(row->Offset) + row->Size > bytes->size()) return false;
+		const auto first = bytes->begin() + std::ptrdiff_t(row->Offset);
+		out.assign(first, first + std::ptrdiff_t(row->Size));
+		return true;
+	}
+
+	const char *
+	WriteTerrainRegion(ecs::Store &store, const TerrainRegionKey &key, std::span<const std::byte> bytes) {
+		if (!detail::InLattice(key)) return "it is outside the ground";
+		TerrainRegion region;
+		if (bytes.empty()) {
+			region.X = key.X, region.Y = key.Y, region.Z = key.Z, region.Matter = key.Matter;
+		} else {
+			if (const char *const fault = detail::UnpackRegion(bytes, region)) return fault;
+			if (detail::PlaceOf(region) != key) return "its bytes are those of another region";
+		}
+		return detail::PutRegions(store, {std::move(region)}, false);
+	}
+
+	bool ClearTerrainEdits(ecs::Store &store, TerrainMatter matter) {
+		if (store.AdoptOnly()) return false;
+		EditedGround &edits = EditedGround::Of(store);
+		std::vector<ecs::Entity> took;
+		std::vector<ecs::Entity> packs;
+		for (const auto &[entity, number] : edits.Packs)
+			packs.push_back(ecs::Entity{entity});
+		for (const ecs::Entity entity : packs) {
+			TerrainPack pack = *store.Get<TerrainPack>(entity);
+			const auto goes = [&](const TerrainPack::Region &row) { return row.Place.Matter == matter; };
+			if (std::ranges::none_of(pack.Regions, goes)) continue;
+			took.push_back(entity);
+			const std::vector<std::byte> *const bytes = edits.BytesOf(pack);
+			if (bytes == nullptr || std::ranges::all_of(pack.Regions, goes)) {
+				store.DestroyInstance(entity);
+				continue;
+			}
+			// The other matter of the patch stays packed as it is.
+			std::vector<std::byte> stays;
+			std::erase_if(pack.Regions, goes);
+			for (TerrainPack::Region &row : pack.Regions) {
+				const auto first = bytes->begin() + std::ptrdiff_t(row.Offset);
+				row.Offset = uint32_t(stays.size());
+				stays.insert(stays.end(), first, first + std::ptrdiff_t(row.Size));
+			}
+			pack.Bytes = std::make_shared<const TerrainPackBytes>(std::move(stays));
+			detail::SignPack(pack);
+			store.Set(entity, std::move(pack));
+		}
+		store.Each<const TerrainRegion>([&](ecs::Entity entity, const TerrainRegion &region) {
+			if (region.Matter == matter) took.push_back(entity);
+		});
+		for (const ecs::Entity entity : took)
+			if (store.Alive(entity) && store.Has<TerrainRegion>(entity)) store.DestroyInstance(entity);
+		edits.Took(store, took, true);
+		return !took.empty();
+	}
+
+	void TakeTerrainRegionChanges(ecs::Store &store, uint64_t &next, std::vector<TerrainRegionKey> &out) {
+		out.clear();
+		EditedGround &edits = EditedGround::Of(store);
+		edits.Listened = true;
+		const uint64_t end = edits.FirstTold + edits.Told.size();
+		// A number of another world, or of this one before it was loaded, says nothing.
+		if (next != 0 && next < end) {
+			const uint64_t skip = std::max(next, edits.FirstTold) - edits.FirstTold;
+			out.assign(edits.Told.begin() + std::ptrdiff_t(skip), edits.Told.end());
+			std::ranges::sort(out);
+			const auto twice = std::ranges::unique(out);
+			out.erase(twice.begin(), twice.end());
+		}
+		next = end;
+	}
+
+	TerrainEditsStatistics TerrainEditsStatisticsOf(ecs::Store &store) {
+		const EditedGround &edits = EditedGround::Of(store);
+		return {
+			.Bricks = edits.Bricks(),
+			.Regions = edits.StandingRegions,
+			.PackedBricks = edits.PackedBricks,
+			.PackedRegions = edits.PackedRegions,
+			.Packs = edits.Packs.size(),
+			.PackedBytes = edits.PackedBytes,
+			.Brought = edits.Pages.Brought,
+			.Packed = edits.Pages.PutAwayTotal,
+			.Waited = edits.Pages.Waited,
+		};
+	}
+}

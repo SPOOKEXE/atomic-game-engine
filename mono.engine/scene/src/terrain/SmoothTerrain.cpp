@@ -2,7 +2,9 @@
 
 #include "../PropertyTags.hpp"
 #include "../editable/SavedBlob.hpp"
+#include "EditedGround.hpp"
 #include "GroundGrowth.hpp"
+#include "TerrainRegions.hpp"
 #include "TerrainStreaming.hpp"
 
 #include <engine/core/Bytes.hpp>
@@ -33,14 +35,8 @@
 
 namespace engine::scene {
 	namespace {
-		// By `TerrainMatter`: "TRG1" and "TRW1".
-		constexpr std::array<uint32_t, TERRAIN_MATTERS> REGION_FORMATS{0x31475254, 0x31575254};
-		constexpr uint32_t MAXIMUM_REGION_BYTES =
-			64 + uint32_t(TERRAIN_REGION_BRICKS) * MAXIMUM_TERRAIN_BRICK_BYTES;
 		constexpr std::string_view RAW_REGION = "atomic-terrain-raw-1:";
 		constexpr std::string_view PACKED_REGION = "atomic-terrain-1:";
-		// Regions further out than the lattice goes.
-		constexpr int32_t MAXIMUM_REGION = (1 << 27) / (TERRAIN_BRICK * TERRAIN_REGION);
 
 		// What a layer's numbers may be, from a script, a file or the wire.
 		//@{
@@ -67,29 +63,6 @@ namespace engine::scene {
 		// Metres up and down a recipe may reach.
 		constexpr float MAXIMUM_VERTICAL = 100000.0f;
 
-		// A region as it was when the ground was last gathered.
-		struct GatheredRegion {
-			uint64_t Entity = 0;
-			uint64_t Key = 0;
-			std::array<int32_t, 3> Place{};
-		};
-
-		// What the regions of the ground or of the water came to.
-		struct GatheredMatter {
-			std::shared_ptr<const TerrainVolume> Volume;
-			// Of the ground alone, which collides.
-			std::shared_ptr<const std::vector<detail::TerrainEditedColumn>> Columns;
-			// By entity.
-			std::shared_ptr<const std::vector<GatheredRegion>> Regions;
-		};
-
-		// The same of both when they were last gathered, by `TerrainMatter`.
-		struct TerrainGathered {
-			std::array<GatheredMatter, TERRAIN_MATTERS> Matters;
-			uint64_t Changes = 0;
-			uint64_t Members = 0;
-		};
-
 		// The islands and rivers of a world's ground: those it shows, and newer ones on their
 		// way.
 		struct TerrainRivers {
@@ -110,79 +83,16 @@ namespace engine::scene {
 			return name;
 		}
 
-		core::Name RegionName() {
-			static const core::Name name("TerrainRegion");
-			return name;
-		}
-
-		size_t BrickInRegion(const TerrainBrickKey &key) {
-			return size_t(key.X & 1) + size_t(key.Y & 1) * 2 + size_t(key.Z & 1) * 4;
-		}
-
-		TerrainBrickKey BrickOfRegion(const TerrainRegion &region, size_t index) {
-			return {
-				region.X * TERRAIN_REGION + int32_t(index & 1),
-				region.Y * TERRAIN_REGION + int32_t((index >> 1) & 1),
-				region.Z * TERRAIN_REGION + int32_t((index >> 2) & 1)
-			};
-		}
-
-		void Sign(TerrainRegion &region) {
-			uint64_t key = TerrainMix(uint32_t(region.X), uint32_t(region.Y));
-			key = TerrainMix(key, uint32_t(region.Z));
-			for (const uint64_t part : region.Signatures)
-				key = TerrainMix(key, part);
-			if (region.Matter != TerrainMatter::Ground) key = TerrainMix(key, uint64_t(region.Matter));
-			region.Key = key == 0 ? 1 : key;
-		}
-
-		void WriteRegion(core::ByteWriter &writer, const TerrainRegion &region) {
-			writer.WriteUInt32(REGION_FORMATS[size_t(region.Matter)]);
-			writer.WriteInt32(region.X);
-			writer.WriteInt32(region.Y);
-			writer.WriteInt32(region.Z);
-			uint8_t held = 0;
-			for (size_t index = 0; index < TERRAIN_REGION_BRICKS; ++index)
-				if (region.Bricks[index] != nullptr) held |= uint8_t(1u << index);
-			writer.WriteUInt8(held);
-			for (const auto &brick : region.Bricks)
-				if (brick != nullptr) WriteTerrainBrick(writer, *brick);
-		}
-
-		bool ReadRegion(core::ByteReader &reader, TerrainRegion &out) {
-			const auto format = std::ranges::find(REGION_FORMATS, reader.ReadUInt32());
-			if (format == REGION_FORMATS.end()) return false;
-			TerrainRegion region;
-			region.Matter = TerrainMatter(format - REGION_FORMATS.begin());
-			region.X = reader.ReadInt32();
-			region.Y = reader.ReadInt32();
-			region.Z = reader.ReadInt32();
-			for (const int32_t part : {region.X, region.Y, region.Z})
-				if (part < -MAXIMUM_REGION || part >= MAXIMUM_REGION) return false;
-			const uint8_t held = reader.ReadUInt8();
-			if (reader.Failed()) return false;
-			for (size_t index = 0; index < TERRAIN_REGION_BRICKS; ++index) {
-				if ((held >> index & 1) == 0) continue;
-				auto brick = std::make_shared<TerrainBrick>();
-				if (!ReadTerrainBrick(reader, *brick)) return false;
-				region.Signatures[index] = TerrainBrickSignature(*brick);
-				region.Bricks[index] = std::move(brick);
-			}
-			Sign(region);
-			out = std::move(region);
-			return true;
-		}
-
 		void WriteTerrainRegions(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *regions = static_cast<const TerrainRegion *>(source);
 			for (size_t index = 0; index < count; ++index)
-				WriteRegion(writer, regions[index]);
+				detail::WriteRegion(writer, regions[index]);
 		}
 
 		void ReadTerrainRegions(core::ByteReader &reader, void *destination, size_t count) {
 			auto *regions = static_cast<TerrainRegion *>(destination);
 			for (size_t index = 0; index < count; ++index)
-				if (!ReadRegion(reader, regions[index])) {
+				if (!detail::ReadRegion(reader, regions[index])) {
 					reader.Fail();
 					return;
 				}
@@ -302,7 +212,7 @@ namespace engine::scene {
 				const auto *region = store.Get<TerrainRegion>(instance);
 				if (region == nullptr) return false;
 				core::ByteWriter writer;
-				WriteRegion(writer, *region);
+				detail::WriteRegion(writer, *region);
 				*static_cast<std::string *>(out) = detail::EncodeSavedBlob(PACKED_REGION, writer.Bytes());
 				return true;
 			};
@@ -312,13 +222,13 @@ namespace engine::scene {
 						*static_cast<const std::string *>(value),
 						RAW_REGION,
 						PACKED_REGION,
-						MAXIMUM_REGION_BYTES,
+						detail::MAXIMUM_REGION_BYTES,
 						bytes
 					))
 					return false;
 				core::ByteReader reader(bytes);
 				TerrainRegion region;
-				if (!ReadRegion(reader, region) || reader.Remaining() != 0) return false;
+				if (!detail::ReadRegion(reader, region) || reader.Remaining() != 0) return false;
 				store.Set(instance, std::move(region));
 				return true;
 			};
@@ -359,214 +269,6 @@ namespace engine::scene {
 			return static_cast<const TerrainSnapshot *>(context)->Works->Shape(
 				x, z, GroundHeight(context, x, z)
 			);
-		}
-
-		// The squares of 32 voxels a brick reaches into, both ends included. A chunk
-		// reads two corners past its own.
-		//@{
-		constexpr int32_t SquareBelow(int32_t corner) {
-			constexpr int32_t SIDE = TERRAIN_CHUNK_CELLS;
-			return corner >= 0 ? corner / SIDE : (corner + 1) / SIDE - 1;
-		}
-		constexpr int32_t FirstSquare(int32_t brick) {
-			return SquareBelow(brick * TERRAIN_BRICK - 3);
-		}
-		constexpr int32_t LastSquare(int32_t brick) {
-			return SquareBelow((brick + 1) * TERRAIN_BRICK + 1);
-		}
-		//@}
-
-		// The columns of a world after some of its regions changed.
-		//
-		// @param bricks All of them.
-		// @param before The columns before, of which those no place reaches stay.
-		// @param places The regions that changed.
-		std::vector<detail::TerrainEditedColumn> EditedColumns(
-			const TerrainVolume::Range &bricks,
-			std::span<const detail::TerrainEditedColumn> before,
-			std::span<const std::array<int32_t, 3>> places
-		) {
-			using Square = detail::GroundSquare;
-			std::vector<Square> changed;
-			for (const auto &place : places)
-				for (int32_t x = FirstSquare(place[0] * 2); x <= LastSquare(place[0] * 2 + 1); ++x)
-					for (int32_t z = FirstSquare(place[2] * 2); z <= LastSquare(place[2] * 2 + 1); ++z)
-						changed.push_back({x, z});
-			std::ranges::sort(changed);
-			const auto twice = std::ranges::unique(changed);
-			changed.erase(twice.begin(), twice.end());
-
-			struct Work {
-				uint64_t Signature = 1;
-				std::vector<int32_t> Heights;
-			};
-			std::vector<Work> work(changed.size());
-			for (const TerrainPlacedBrick &brick : bricks) {
-				if (changed.empty() || LastSquare(brick.Key.X) < changed.front().X ||
-					FirstSquare(brick.Key.X) > changed.back().X)
-					continue;
-				for (int32_t x = FirstSquare(brick.Key.X); x <= LastSquare(brick.Key.X); ++x)
-					for (int32_t z = FirstSquare(brick.Key.Z); z <= LastSquare(brick.Key.Z); ++z) {
-						const auto at = std::ranges::lower_bound(changed, Square{x, z});
-						if (at == changed.end() || *at != Square{x, z}) continue;
-						Work &column = work[size_t(at - changed.begin())];
-						for (const int32_t height :
-							 {SquareBelow((brick.Key.Y - 1) * TERRAIN_BRICK),
-							  SquareBelow((brick.Key.Y + 1) * TERRAIN_BRICK)})
-							// Sorted and thinned below: a search here would take a tall stack
-							// the square of its bricks.
-							if (column.Heights.empty() || column.Heights.back() != height)
-								column.Heights.push_back(height);
-						uint64_t key = TerrainMix(column.Signature, brick.Signature);
-						key = TerrainMix(key, uint32_t(brick.Key.Y));
-						key = TerrainMix(key, uint64_t(uint32_t(brick.Key.X)) << 32 | uint32_t(brick.Key.Z));
-						column.Signature = key == 0 ? 1 : key;
-					}
-			}
-
-			std::vector<detail::TerrainEditedColumn> out;
-			out.reserve(before.size() + changed.size());
-			auto old = before.begin();
-			// Copies the old columns up to a square, and steps over one there.
-			const auto upTo = [&](const Square &square) {
-				const auto end =
-					std::ranges::lower_bound(old, before.end(), square, {}, [](const auto &column) {
-						return Square{column.X, column.Z};
-					});
-				out.insert(out.end(), old, end);
-				old = end != before.end() && Square{end->X, end->Z} == square ? end + 1 : end;
-			};
-			for (size_t index = 0; index < changed.size(); ++index) {
-				upTo(changed[index]);
-				std::vector<int32_t> &heights = work[index].Heights;
-				if (heights.empty()) continue;
-				std::ranges::sort(heights);
-				const auto repeats = std::ranges::unique(heights);
-				heights.erase(repeats.begin(), repeats.end());
-				detail::TerrainEditedColumn column{changed[index].X, changed[index].Z, work[index].Signature};
-				column.Count = uint32_t(std::min(heights.size(), column.Lowest.size()));
-				std::copy_n(heights.begin(), column.Count, column.Lowest.begin());
-				out.push_back(column);
-			}
-			out.insert(out.end(), old, before.end());
-			return out;
-		}
-
-		struct RegionRow {
-			uint64_t Entity;
-			const TerrainRegion *Region;
-		};
-
-		// The ground or the water from its regions. Only what a changed region reaches is
-		// worked out again, so a dab costs the same in a world with much built in it.
-		//
-		// @param rows Of one matter, by entity.
-		GatheredMatter GatherMatter(std::span<const RegionRow> rows, GatheredMatter old, bool collides) {
-			// A full world may have left bricks out, which only all of them together say.
-			if (old.Volume == nullptr || old.Volume->Bricks().size() >= MAX_TERRAIN_BRICKS)
-				old = {
-					std::make_shared<const TerrainVolume>(),
-					std::make_shared<const std::vector<detail::TerrainEditedColumn>>(),
-					std::make_shared<const std::vector<GatheredRegion>>()
-				};
-
-			// Where a region came, went or has other bricks.
-			using Place = std::array<int32_t, 3>;
-			std::vector<Place> changed;
-			auto regions = std::make_shared<std::vector<GatheredRegion>>();
-			regions->reserve(rows.size());
-			auto was = old.Regions->begin();
-			for (const RegionRow &row : rows) {
-				for (; was != old.Regions->end() && was->Entity < row.Entity; ++was)
-					changed.push_back(was->Place);
-				const GatheredRegion now{
-					row.Entity, row.Region->Key, {row.Region->X, row.Region->Y, row.Region->Z}
-				};
-				const bool known = was != old.Regions->end() && was->Entity == now.Entity;
-				if (!known || was->Key != now.Key || was->Place != now.Place) {
-					if (known) changed.push_back(was->Place);
-					changed.push_back(now.Place);
-				}
-				if (known) ++was;
-				regions->push_back(now);
-			}
-			for (; was != old.Regions->end(); ++was)
-				changed.push_back(was->Place);
-			std::ranges::sort(changed);
-			const auto twice = std::ranges::unique(changed);
-			changed.erase(twice.begin(), twice.end());
-
-			old.Regions = std::move(regions);
-			if (changed.empty()) return old;
-
-			// All regions at those places, because of two at one the first counts.
-			std::vector<TerrainPlacedBrick> fresh, bricks;
-			for (const RegionRow &row : rows) {
-				if (!std::ranges::binary_search(changed, Place{row.Region->X, row.Region->Y, row.Region->Z}))
-					continue;
-				for (size_t index = 0; index < TERRAIN_REGION_BRICKS; ++index)
-					if (row.Region->Bricks[index] != nullptr)
-						fresh.push_back(
-							{BrickOfRegion(*row.Region, index),
-							 row.Region->Bricks[index],
-							 row.Region->Signatures[index]}
-						);
-			}
-			std::ranges::stable_sort(fresh, {}, &TerrainPlacedBrick::Key);
-			bricks.reserve(old.Volume->Bricks().size() + fresh.size());
-			auto next = fresh.begin();
-			for (const TerrainPlacedBrick &brick : old.Volume->Bricks()) {
-				const Place place{brick.Key.X >> 1, brick.Key.Y >> 1, brick.Key.Z >> 1};
-				if (place[0] >= changed.front()[0] && place[0] <= changed.back()[0] &&
-					std::ranges::binary_search(changed, place))
-					continue;
-				for (; next != fresh.end() && next->Key < brick.Key; ++next)
-					bricks.push_back(std::move(*next));
-				bricks.push_back(brick);
-			}
-			std::ranges::move(next, fresh.end(), std::back_inserter(bricks));
-
-			auto volume = std::make_shared<TerrainVolume>();
-			volume->Assign(std::move(bricks));
-			if (collides)
-				old.Columns = std::make_shared<const std::vector<detail::TerrainEditedColumn>>(
-					EditedColumns(volume->Bricks(), *old.Columns, changed)
-				);
-			old.Volume = std::move(volume);
-			return old;
-		}
-
-		// All regions of the world, as they are now.
-		TerrainGathered GatherTerrain(ecs::Store &store) {
-			store.Observe<TerrainRegion>();
-			const uint64_t changes = store.ComponentChangeVersion<TerrainRegion>();
-			const uint64_t members = store.ComponentMembershipVersion<TerrainRegion>();
-			TerrainGathered gathered;
-			if (const auto *held = store.Resource<TerrainGathered>(); held != nullptr) gathered = *held;
-			if (gathered.Matters[0].Volume != nullptr && gathered.Changes == changes &&
-				gathered.Members == members)
-				return gathered;
-			ENGINE_PROFILE_CAT("gather terrain", core::ProfileCategory::Terrain);
-			std::array<std::vector<RegionRow>, TERRAIN_MATTERS> rows;
-			store.Each<const TerrainRegion>([&](ecs::Entity entity, const TerrainRegion &region) {
-				rows[size_t(region.Matter)].push_back({entity.Id, &region});
-			});
-			for (size_t matter = 0; matter < TERRAIN_MATTERS; ++matter) {
-				std::ranges::sort(rows[matter], {}, &RegionRow::Entity);
-				gathered.Matters[matter] = GatherMatter(
-					rows[matter],
-					std::move(gathered.Matters[matter]),
-					TerrainMatter(matter) == TerrainMatter::Ground
-				);
-			}
-			gathered.Changes = changes;
-			gathered.Members = members;
-			store.SetResource(TerrainGathered(gathered));
-			return gathered;
-		}
-
-		const GatheredMatter &Of(const TerrainGathered &gathered, TerrainMatter matter) {
-			return gathered.Matters[size_t(matter)];
 		}
 
 		// What an untouched world is made of: turf, with rock where it is steep,
@@ -829,7 +531,7 @@ namespace engine::scene {
 		const Terrain recipe = TerrainSettings(store);
 		const SmoothTerrain settings = SmoothTerrainSettings(store);
 		TerrainSnapshot snapshot;
-		snapshot.Volume = Of(GatherTerrain(store), TerrainMatter::Ground).Volume;
+		snapshot.Volume = detail::EditedGround::Of(store).Volume(store, TerrainMatter::Ground);
 		snapshot.Height = recipe.Enabled ? FindTerrainGenerator(recipe.Generator) : nullptr;
 		snapshot.Seed = recipe.Seed;
 		snapshot.VerticalExtent = std::min(recipe.VerticalExtent, MAXIMUM_VERTICAL);
@@ -876,7 +578,7 @@ namespace engine::scene {
 	TerrainSnapshot PaintedWaterOf(ecs::Store &store) {
 		TerrainSnapshot snapshot;
 		const SmoothTerrain settings = SmoothTerrainSettings(store);
-		snapshot.Volume = settings.Smooth ? Of(GatherTerrain(store), TerrainMatter::Water).Volume
+		snapshot.Volume = settings.Smooth ? detail::EditedGround::Of(store).Volume(store, TerrainMatter::Water)
 										  : std::make_shared<const TerrainVolume>();
 		snapshot.VoxelSize = settings.VoxelSize;
 		const uint64_t key =
@@ -885,115 +587,46 @@ namespace engine::scene {
 		return snapshot;
 	}
 
-	std::shared_ptr<const std::vector<detail::TerrainEditedColumn>>
-	detail::TerrainEditedColumnsOf(ecs::Store &store) {
-		return Of(GatherTerrain(store), TerrainMatter::Ground).Columns;
-	}
-
-	namespace {
-		// Gives painted water something that says how it looks, unless the world has that.
-		void EnsurePaintedBody(ecs::Store &store, ecs::Entity terrain) {
-			bool any = false;
-			store.Each<const WaterBody>([&](ecs::Entity, const WaterBody &body) {
-				any |= body.Shape == WaterShape::Terrain;
-			});
-			if (any) return;
-			const ecs::Entity made = store.CreateInstance(WaterBodyClass(), "Water");
-			if (made == ecs::NULL_ENTITY) return;
-			store.GetMutable<WaterBody>(made)->Shape = WaterShape::Terrain;
-			// A pond's waves: a brush paints more of those than of seas.
-			auto *const waves = store.GetMutable<WaterWaves>(made);
-			waves->Height = 0.06f;
-			waves->Length = 5.0f;
-			waves->Steepness = 0.4f;
-			store.SetParent(made, terrain);
-		}
-	}
-
 	bool
 	SetTerrainBricks(ecs::Store &store, std::span<const TerrainPlacedBrick> bricks, TerrainMatter matter) {
-		const ecs::Entity terrain = TerrainInstanceOf(store);
-		const ecs::ClassId regionClass = ecs::Classes::Find(RegionName());
-		if (terrain == ecs::NULL_ENTITY || !regionClass.IsValid() || store.AdoptOnly()) return false;
-		if (bricks.empty()) return true;
-
-		using Place = std::array<int32_t, 3>;
+		if (bricks.empty())
+			return !store.AdoptOnly() && TerrainInstanceOf(store) != ecs::NULL_ENTITY &&
+				   ecs::Classes::Find(core::Name("TerrainRegion")).IsValid();
 		// By region, and in one as they came: of two with one key the last counts.
-		std::vector<std::pair<Place, const TerrainPlacedBrick *>> rows;
+		std::vector<std::pair<TerrainRegionKey, const TerrainPlacedBrick *>> rows;
 		rows.reserve(bricks.size());
-		size_t more = 0;
 		for (const TerrainPlacedBrick &brick : bricks) {
-			const Place place{brick.Key.X >> 1, brick.Key.Y >> 1, brick.Key.Z >> 1};
-			for (const int32_t part : place)
-				if (part < -MAXIMUM_REGION || part >= MAXIMUM_REGION) return false;
-			rows.emplace_back(place, &brick);
-			more += brick.Brick != nullptr ? 1 : 0;
+			rows.emplace_back(detail::RegionOf(brick.Key, matter), &brick);
+			if (!detail::InLattice(rows.back().first)) return false;
 		}
 		std::ranges::stable_sort(rows, {}, [](const auto &row) { return row.first; });
-		struct Change {
-			Place At{};
-			// Its rows in `rows`.
-			size_t First = 0, Last = 0;
-			ecs::Entity Held = ecs::NULL_ENTITY;
-		};
-		std::vector<Change> changed;
-		for (size_t index = 0; index < rows.size(); ++index) {
-			if (changed.empty() || changed.back().At != rows[index].first)
-				changed.push_back({rows[index].first, index});
-			changed.back().Last = index + 1;
+		detail::EditedGround &edits = detail::EditedGround::Of(store);
+		// The other bricks of those regions have to be there to be kept.
+		if (!edits.Packs.empty() && !store.AdoptOnly()) {
+			std::vector<TerrainRegionKey> places;
+			for (const auto &[place, row] : rows)
+				places.push_back(place);
+			detail::BringRegions(store, edits, places);
 		}
-		store.Each<const TerrainRegion>([&](ecs::Entity entity, const TerrainRegion &region) {
-			if (region.Matter != matter) return;
-			const Place place{region.X, region.Y, region.Z};
-			const auto at = std::ranges::lower_bound(changed, place, {}, &Change::At);
-			if (at == changed.end() || at->At != place) return;
-			// The one `GatherTerrain` reads.
-			if (at->Held == ecs::NULL_ENTITY || entity.Id < at->Held.Id) at->Held = entity;
-		});
-		const auto volume = Of(GatherTerrain(store), matter).Volume;
-		if (volume->Bricks().size() + more > MAX_TERRAIN_BRICKS) {
-			for (const TerrainPlacedBrick &brick : bricks)
-				if (brick.Brick != nullptr && volume->Find(brick.Key) != nullptr) --more;
-			if (volume->Bricks().size() + more > MAX_TERRAIN_BRICKS) return false;
-		}
-
-		bool paints = false;
-		for (const auto &[place, begin, end, held] : changed) {
-			const bool stands = held != ecs::NULL_ENTITY;
-			TerrainRegion region;
-			if (stands)
-				region = *store.Get<TerrainRegion>(held);
-			else
-				region.X = place[0], region.Y = place[1], region.Z = place[2], region.Matter = matter;
-			for (size_t index = begin; index < end; ++index) {
-				const TerrainPlacedBrick *const row = rows[index].second;
-				const size_t slot = BrickInRegion(row->Key);
-				region.Bricks[slot] = row->Brick;
-				region.Signatures[slot] = row->Brick == nullptr ? 0
-										  : row->Signature != 0 ? row->Signature
-																: TerrainBrickSignature(*row->Brick);
+		std::vector<TerrainRegion> regions;
+		for (const auto &[place, row] : rows) {
+			if (regions.empty() || detail::PlaceOf(regions.back()) != place) {
+				TerrainRegion &region = regions.emplace_back();
+				if (const ecs::Entity held = edits.StandingAt(place); held != ecs::NULL_ENTITY)
+					region = *store.Get<TerrainRegion>(held);
+				else
+					region.X = place.X, region.Y = place.Y, region.Z = place.Z, region.Matter = matter;
 			}
-			Sign(region);
-			const bool empty =
-				std::ranges::all_of(region.Bricks, [](const auto &brick) { return brick == nullptr; });
-			if (stands) {
-				if (empty)
-					store.DestroyInstance(held);
-				else if (region.Key != store.Get<TerrainRegion>(held)->Key)
-					store.Set(held, std::move(region));
-				continue;
-			}
-			if (empty) continue;
-			const ecs::Entity made = store.CreateInstance(
-				regionClass, matter == TerrainMatter::Ground ? "TerrainRegion" : "TerrainWater"
-			);
-			if (made == ecs::NULL_ENTITY) return false;
-			store.Set(made, std::move(region));
-			store.SetParent(made, terrain);
-			paints |= matter == TerrainMatter::Water;
+			TerrainRegion &region = regions.back();
+			const size_t slot = detail::BrickInRegion(row->Key);
+			region.Bricks[slot] = row->Brick;
+			region.Signatures[slot] = row->Brick == nullptr ? 0
+									  : row->Signature != 0 ? row->Signature
+															: TerrainBrickSignature(*row->Brick);
 		}
-		if (paints) EnsurePaintedBody(store, terrain);
-		return true;
+		for (TerrainRegion &region : regions)
+			detail::SignRegion(region);
+		return detail::PutRegions(store, std::move(regions), true) == nullptr;
 	}
 
 	namespace {
@@ -1038,8 +671,24 @@ namespace engine::scene {
 		}
 	}
 
+	namespace {
+		// Has the ground an edit reads in the world, on a planet where nobody may be near it.
+		void BringEditedBox(ecs::Store &store, const TerrainEdit &edit) {
+			const float voxel = SmoothTerrainSettings(store).VoxelSize;
+			std::array<int32_t, 3> from{}, to{};
+			if (!TerrainEditReach(edit, voxel, from, to)) return;
+			std::array<double, 3> low{}, high{};
+			for (size_t axis = 0; axis < 3; ++axis) {
+				low[axis] = double(from[axis] - TERRAIN_BRICK) * voxel;
+				high[axis] = double(to[axis] + TERRAIN_BRICK) * voxel;
+			}
+			BringTerrainEdits(store, low, high);
+		}
+	}
+
 	bool EditTerrain(ecs::Store &store, const TerrainEdit &edit, TerrainMatter matter) {
 		ENGINE_PROFILE_CAT("edit terrain", core::ProfileCategory::Terrain);
+		BringEditedBox(store, edit);
 		const TerrainSnapshot snapshot =
 			matter == TerrainMatter::Ground ? TerrainSnapshotOf(store) : PaintedWaterOf(store);
 		std::vector<TerrainPlacedBrick> made;
@@ -1654,20 +1303,12 @@ namespace engine::scene {
 			"scene.TerrainRegion",
 			WriteTerrainRegions,
 			ReadTerrainRegions,
-			MAXIMUM_REGION_BYTES,
+			detail::MAXIMUM_REGION_BYTES,
 			RegionRevision
 		);
 		ecs::Components::Register<TerrainLayer>("scene.TerrainLayer", WriteLayers, ReadLayers);
-		// Gathered again wherever it is needed, so a snapshot holds none of it.
-		ecs::Components::Register<TerrainGathered>(
-			"scene.TerrainGathered",
-			[](core::ByteWriter &, const void *, size_t) {},
-			[](core::ByteReader &, void *destination, size_t count) {
-				auto *rows = static_cast<TerrainGathered *>(destination);
-				for (size_t index = 0; index < count; ++index)
-					rows[index] = {};
-			}
-		);
+		RegisterTerrainPackComponent();
+		detail::RegisterEditedGround();
 		detail::RegisterTerrainHeights();
 	}
 
@@ -1724,6 +1365,7 @@ namespace engine::scene {
 			 "file."},
 		};
 		Classes::Document(region, REGION_DOCS);
+		RegisterTerrainPackClass(instance);
 
 		const ecs::ClassId layer =
 			Classes::Register("TerrainLayer", instance, std::array{ecs::Components::Of<TerrainLayer>()});

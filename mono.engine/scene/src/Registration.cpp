@@ -3014,12 +3014,15 @@ namespace engine::scene {
 		{"scene.TerrainRegion",
 		 "On a `TerrainRegion`: the edited bricks of one cube of ground, 32 voxels a side, and the "
 		 "water painted in it. Everywhere else the ground is what the recipe makes."},
+		{"scene.TerrainPack",
+		 "On a `TerrainPack`: the edited ground of one patch of a planet that nobody is near, 128 voxels a "
+		 "side, packed. Saved with the world and never sent."},
 		{"scene.TerrainLayer",
 		 "On a `TerrainLayer`: the material or colour the ground is covered with, and the slopes and heights "
 		 "it covers."},
 		{"scene.TerrainGathered",
-		 "Resource: the regions of the world as one sorted volume, made again when one changes. Never saved "
-		 "or sent.",
+		 "Resource: what of the ground was edited, as one sorted volume and by place, kept in step with the "
+		 "regions and packs. Never saved or sent.",
 		 true},
 		{"scene.TerrainHeights",
 		 "Resource: the heights of the squares of ground last made solid, kept so that an edit builds them "

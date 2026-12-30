@@ -16,6 +16,7 @@
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/streaming/Viewers.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/scene/terrain/TerrainIsles.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
@@ -746,11 +747,14 @@ namespace engine::scene {
 		);
 	}
 
-	void RegisterTerrainSystem(ecs::Scheduler &scheduler) {
+	void RegisterTerrainSystem(ecs::Scheduler &scheduler, std::shared_ptr<world::CellSpill> spill) {
 		scheduler.Add(
 			"scene.terrain",
 			ecs::Phase::PreSimulation,
-			[](ecs::Store &store) { (void)StreamTerrain(store); },
+			[spill = std::move(spill)](ecs::Store &store) {
+				PageTerrainEdits(store, spill.get());
+				(void)StreamTerrain(store);
+			},
 			ecs::SystemOrder{{}, {}, {"physics.editable-mesh"}}
 		);
 		scheduler.SetCategory("scene.terrain", core::ProfileCategory::Terrain);

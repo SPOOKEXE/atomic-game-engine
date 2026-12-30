@@ -4568,7 +4568,8 @@ namespace studio {
 		engine::physics::PreparePhysicsWorld(store);
 		engine::physics::RegisterPhysicsSystems(systems);
 		engine::weather::RegisterWeatherClockSystem(systems);
-		engine::scene::RegisterTerrainSystem(systems);
+		const auto files = std::make_shared<engine::world::CellSpill>();
+		engine::scene::RegisterTerrainSystem(systems, files);
 		engine::vegetation::RegisterVegetationSystem(systems, engine::vegetation::VegetationRole::Presented);
 		engine::game::RegisterWeatherGroundSystem(systems);
 		engine::game::RegisterPhysicalParticleSystem(systems);
@@ -4604,9 +4605,7 @@ namespace studio {
 		// replicated in. A body handed to a player who then leaves would
 		// otherwise be owned by a dead entity for the rest of the session.
 		engine::scene::RegisterOwnershipSystem(systems);
-		engine::scene::RegisterCellSimulationSystem(
-			systems, {.Viewed = true, .Spill = std::make_shared<engine::world::CellSpill>()}
-		);
+		engine::scene::RegisterCellSimulationSystem(systems, {.Viewed = true, .Spill = files});
 
 		// **The teleport admitter is not registered here, and that is the
 		// correction.** It belongs to every world whether or not scripts run -

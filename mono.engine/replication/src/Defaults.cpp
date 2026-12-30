@@ -357,9 +357,9 @@ namespace engine::replication {
 			component == "scene.FootLocks" || component == "game.MotionLibraries")
 			return true;
 		// And so is the ground gathered from the regions, what is kept to make it solid, and
-		// its rivers.
+		// its rivers. A pack of edits is one no client is near.
 		if (component == "scene.TerrainGathered" || component == "scene.TerrainHeights" ||
-			component == "scene.TerrainRivers")
+			component == "scene.TerrainRivers" || component == "scene.TerrainPack")
 			return true;
 		// Each machine keeps its own lists of its own colliders.
 		if (component == "scene.ShapedColliders") return true;

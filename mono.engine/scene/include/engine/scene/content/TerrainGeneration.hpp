@@ -24,10 +24,15 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
 namespace engine::ecs {
 	class Scheduler;
 	class Store;
+}
+
+namespace engine::world {
+	class CellSpill;
 }
 
 namespace engine::scene {
@@ -117,7 +122,11 @@ namespace engine::scene {
 	// @return How many chunks were built or removed.
 	size_t StreamTerrain(ecs::Store &store, size_t maxBuilds = TERRAIN_CHUNK_BUILDS_PER_TICK);
 
-	// Runs `StreamTerrain` in `PreSimulation`, before `physics.editable-mesh`
-	// when that is registered, so a chunk built this tick is baked this tick.
-	void RegisterTerrainSystem(ecs::Scheduler &scheduler);
+	// Runs `PageTerrainEdits` and `StreamTerrain` in `PreSimulation`, before
+	// `physics.editable-mesh` when that is registered, so a chunk built this tick is baked this
+	// tick.
+	//
+	// @param spill Where the edits of a planet that nobody is near are laid down, or null to
+	//              keep them in memory.
+	void RegisterTerrainSystem(ecs::Scheduler &scheduler, std::shared_ptr<world::CellSpill> spill = {});
 }
