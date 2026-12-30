@@ -72,7 +72,9 @@ namespace studio {
 			// A client's own world and not its authority's: it holds the server's sounds
 			// and those its local scripts made.
 			Universe->Enter(shown, [&](engine::ecs::Store &store) {
-				if (State->Sounds.WantsDevice(store)) {
+				// It asks every sound of the world, so not once there is a device.
+				const bool open = WeatherAudio_ && WeatherAudio_->Device;
+				if (!open && State->Sounds.WantsDevice(store)) {
 					if (!WeatherAudio_) WeatherAudio_ = std::make_unique<WeatherAudio>();
 					(void)WeatherAudio_->Open();
 				}
