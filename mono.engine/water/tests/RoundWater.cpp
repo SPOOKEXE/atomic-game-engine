@@ -1,0 +1,321 @@
+// The sea and the lakes of round bodies: waves without a seam round the ball, lakes that stand
+// at their rim, and boats that float level on every side.
+
+#include "WaterWorld.hpp"
+
+#include <engine/ecs/Classes.hpp>
+#include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/planets/PlanetGround.hpp>
+#include <engine/scene/planets/PlanetMap.hpp>
+#include <engine/scene/planets/Planets.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/testing/Suite.hpp>
+#include <engine/water/RoundWater.hpp>
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <random>
+#include <vector>
+
+TEST_SUITE_ID("engine.water.roundworld")
+TEST_DEPENDS("engine.water.waterstep")
+TEST_DEPENDS("engine.scene.planetground")
+
+using namespace engine;
+using namespace engine::water;
+using core::CFrame;
+using core::Vector3;
+using scene::PlanetPlace;
+
+namespace {
+	PlanetPlace Unit(PlanetPlace way) {
+		const double length = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+		for (double &part : way)
+			part /= length;
+		return way;
+	}
+	double Dot(const PlanetPlace &a, const PlanetPlace &b) {
+		return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+	}
+	Vector3 At(const PlanetPlace &middle, const PlanetPlace &way, double out) {
+		return {
+			float(middle[0] + way[0] * out), float(middle[1] + way[1] * out), float(middle[2] + way[2] * out)
+		};
+	}
+
+	constexpr float RADIUS = 60'000.0f;
+	// Where the one lake of the map is, and how high it stands over the sea.
+	const PlanetPlace LAKE = Unit({0.3, -0.8, 0.52});
+	constexpr double LAKE_LEVEL = 400.0;
+
+	// Sea, but for one round land with a lake in it.
+	std::shared_ptr<const scene::PlanetMap> LakeMap() {
+		scene::PlanetMapAbout about;
+		about.Side = 64;
+		about.Radius = RADIUS;
+		about.Lowest = -1'000.0f;
+		about.Highest = 1'000.0f;
+		std::vector<scene::PlanetCell> cells(size_t(scene::PlanetMap::FACES) * about.Side * about.Side);
+		const auto plain = scene::PlanetMap::Make(about, cells);
+		REQUIRE(plain != nullptr);
+		const auto code = [&](double metres) {
+			return uint16_t(std::lround((metres - double(about.Lowest)) / 2'000.0 * 65'535.0));
+		};
+		for (uint32_t index = 0; index < cells.size(); ++index) {
+			scene::PlanetCell &cell = cells[index];
+			// In cells from the middle of the lake.
+			const double away = std::acos(std::clamp(Dot(plain->WayOf(index), LAKE), -1.0, 1.0)) * 64.0 /
+								(0.5 * std::numbers::pi);
+			const double height = away < 3.5 ? 330.0 : away < 9.0 ? 480.0 : -300.0;
+			cell.Height = code(height);
+			cell.Water = away < 5.5	   ? code(LAKE_LEVEL)
+						 : away >= 9.0 ? scene::PlanetCell::SEA
+									   : scene::PlanetCell::NO_WATER;
+		}
+		auto map = scene::PlanetMap::Make(about, std::move(cells));
+		REQUIRE(map != nullptr);
+		return map;
+	}
+
+	// A world with one planet and the ground of it.
+	struct SeaWorld : water::testing::WaterWorld {
+		ecs::Entity Planet;
+		scene::TerrainPlanet Row;
+
+		explicit SeaWorld(const Vector3 &middle, std::shared_ptr<const scene::PlanetMap> map) {
+			const ecs::Entity terrain = scene::TerrainInstanceOf(Store);
+			Row.Radius = RADIUS;
+			Row.Position = middle;
+			if (map != nullptr) {
+				Row.Map = core::Name("lake.planet");
+				scene::SetPlanetMap(Store, Row.Map, std::move(map));
+				Store.GetMutable<scene::SmoothTerrain>(terrain)->Smooth = true;
+			}
+			Planet = Store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")));
+			Store.Set(Planet, Row);
+			Store.SetParent(Planet, terrain);
+			// Worked out aside in a game, and here before anything asks.
+			if (Row.Map.IsValid()) REQUIRE(scene::TerrainSnapshotOf(Store).Round != nullptr);
+		}
+		PlanetPlace Middle() const {
+			return {Row.Position.X, Row.Position.Y, Row.Position.Z};
+		}
+	};
+}
+
+TEST_CASE("The waves of a round sea have no seam", "[water][planets]") {
+	scene::WaterWaves settings;
+	settings.Height = 1.6f;
+	settings.Length = 60.0f;
+	settings.Count = 14;
+	WaveConditions conditions;
+	conditions.Depth = 200.0f;
+	conditions.Seconds = 12'345.6;
+	const WaveSet waves = MakeWaves(settings, conditions);
+	std::mt19937 random(11);
+	const auto part = [&] { return double(random()) / double(std::mt19937::max()) * 2.0 - 1.0; };
+	for (const double radius : {500.0, 60'000.0, 1'000'000.0, 6'371'000.0}) {
+		INFO("a ball of " << radius << " m");
+		double worst = 0.0, energy = 0.0;
+		constexpr int PLACES = 3'000;
+		for (int index = 0; index < PLACES; ++index) {
+			PlanetPlace up = Unit({part(), part(), part()});
+			// The poles, places where a wave begins, and where the turn of the frame has its own edge.
+			if (index % 5 == 0) {
+				const Wave &wave = waves.Waves[size_t(index / 5 % waves.Count)];
+				const double off = part() * 200.0 / radius;
+				up = Unit({wave.DirectionX, off, wave.DirectionZ});
+			} else if (index % 5 == 1) {
+				up = Unit({part() * 3.0 / radius, index % 2 == 0 ? 1.0 : -1.0, part() * 3.0 / radius});
+			}
+			const CFrame frame = LevelFrame({}, up);
+			const WaveSet here = RoundWavesAt(waves, radius, up, frame);
+			for (int32_t wave = 0; wave < here.Count; ++wave)
+				energy +=
+					0.5 * double(here.Waves[size_t(wave)].Amplitude) * here.Waves[size_t(wave)].Amplitude;
+			// The same water from a frame some metres on. What the ball falls over them counts for nothing
+			// on a large one.
+			const float x = float(part() * 3.0), z = float(part() * 3.0);
+			const Vector3 to = frame.VectorToWorldSpace({x, 0.0f, z});
+			const PlanetPlace beside =
+				Unit({up[0] + to.X / radius, up[1] + to.Y / radius, up[2] + to.Z / radius});
+			const WaveSet there = RoundWavesAt(waves, radius, beside, LevelFrame({}, beside));
+			const double one = EvaluateWaves(here, x, z).Offset.Y,
+						 two = EvaluateWaves(there, 0.0f, 0.0f).Offset.Y;
+			worst = std::max(worst, std::abs(one - two));
+		}
+		// Of the height of the waves, 0.05 is where a seam would count as one.
+		CHECK(worst < 0.05 * double(settings.Height));
+		// And they are as high as asked for but where one of them begins.
+		const double height = 4.0 * std::sqrt(energy / PLACES);
+		CHECK(height > 0.8 * double(settings.Height));
+		CHECK(height < 1.001 * double(settings.Height));
+	}
+	// On top of the ball they are those of a flat sea.
+	const PlanetPlace top{0.0, 1.0, 0.0};
+	const WaveSet flat = RoundWavesAt(waves, 1.0e6, top, LevelFrame({}, top));
+	for (int32_t index = 0; index < waves.Count; ++index) {
+		CHECK(
+			flat.Waves[size_t(index)].Phase == Catch::Approx(waves.Waves[size_t(index)].Phase).margin(1e-5)
+		);
+		CHECK(flat.Waves[size_t(index)].DirectionX == Catch::Approx(waves.Waves[size_t(index)].DirectionX));
+	}
+}
+
+TEST_CASE("The sea and the lakes of a map stand where it says, on every side", "[water][planets]") {
+	SeaWorld world({0.0f, -RADIUS, 0.0f}, LakeMap());
+	const WaterField &field = CurrentWater(world.Store);
+	REQUIRE(field.Round != nullptr);
+	CHECK(field.Bodies.empty());
+	const PlanetPlace middle = world.Middle();
+	const RoundWater::Ball &ball = field.Round->Balls.front();
+	REQUIRE(ball.Land != nullptr);
+
+	// The sea is at its level all round, and has the depth of the ground under it.
+	for (const PlanetPlace &way :
+		 {PlanetPlace{0, 1, 0}, PlanetPlace{0, -0.2, -1}, PlanetPlace{1, 0, 0}, PlanetPlace{-1, 0.4, 0}}) {
+		const PlanetPlace up = Unit(way);
+		const auto sample = field.At(At(middle, up, double(RADIUS) - 5.0));
+		REQUIRE(sample);
+		CHECK(std::abs(sample->RestHeight) < 0.02f);
+		CHECK(sample->Depth == Catch::Approx(-ball.Land->HeightAt(up)).margin(0.05));
+		CHECK(
+			double(sample->Up.X) * up[0] + double(sample->Up.Y) * up[1] + double(sample->Up.Z) * up[2] >
+			0.999999
+		);
+		CHECK(sample->Normal.Dot(sample->Up) > 0.8f);
+		CHECK(sample->Body == world.Planet);
+	}
+	// From the lake outward: its water is level up to its rim, and past that there is dry land until
+	// the sea.
+	const PlanetPlace aside = Unit({LAKE[1], -LAKE[0], 0.0});
+	int wet = 0, dry = 0, sea = 0;
+	double rim = 0.0;
+	for (double away = 0.0; away < 20'000.0; away += 25.0) {
+		const double angle = away / double(RADIUS);
+		PlanetPlace up;
+		for (size_t axis = 0; axis < 3; ++axis)
+			up[axis] = LAKE[axis] * std::cos(angle) + aside[axis] * std::sin(angle);
+		const double ground = ball.Land->HeightAt(up);
+		const auto sample = field.At(At(middle, up, double(RADIUS) + ground + 1.0));
+		if (!sample) {
+			++dry;
+			continue;
+		}
+		if (dry == 0) {
+			++wet;
+			rim = away;
+			CHECK(std::abs(double(sample->RestHeight) - LAKE_LEVEL) < 0.05);
+			CHECK(double(sample->RestHeight) > ground);
+		} else {
+			++sea;
+			CHECK(std::abs(sample->RestHeight) < 0.02f);
+		}
+	}
+	INFO("the lake is wet for " << rim << " m");
+	CHECK(wet > 40);
+	CHECK(dry > 20);
+	CHECK(sea > 20);
+
+	// A body of water of a game says how it looks and how high it stands. One under a planet is
+	// before one that is not, and neither is an endless flat sea.
+	const ecs::Entity any = world.Store.CreateInstance(scene::WaterBodyClass(), "Seas");
+	world.Store.GetMutable<scene::WaterBody>(any)->Shape = scene::WaterShape::Ocean;
+	world.Store.SetParent(any, world.Workspace);
+	CHECK(CompileWater(world.Store, 0.0).Round->Dresses.front().Body == any);
+	const ecs::Entity own = world.Store.CreateInstance(scene::WaterBodyClass(), "Sea");
+	auto *said = world.Store.GetMutable<scene::WaterBody>(own);
+	said->Shape = scene::WaterShape::Ocean;
+	said->Level = 12.0f;
+	world.Store.SetParent(own, world.Planet);
+	const WaterField later = CompileWater(world.Store, 0.0);
+	CHECK(later.Bodies.empty());
+	const auto risen = later.At(At(middle, {1.0, 0.0, 0.0}, double(RADIUS)));
+	REQUIRE(risen);
+	CHECK(risen->Body == own);
+	CHECK(std::abs(risen->RestHeight - 12.0f) < 0.02f);
+
+	// Without a sea its bed is dry, and the lake stays.
+	world.Store.GetMutable<scene::TerrainPlanet>(world.Planet)->HasSea = false;
+	(void)scene::TerrainSnapshotOf(world.Store);
+	const WaterField bare = CompileWater(world.Store, 0.0);
+	CHECK_FALSE(bare.At(At(middle, {1.0, 0.0, 0.0}, double(RADIUS))));
+	CHECK(bare.At(At(middle, LAKE, double(RADIUS) + LAKE_LEVEL)));
+}
+
+TEST_CASE("A boat floats level on every side of a planet", "[water][planets]") {
+	// The world's zero stays close to the boat, as it does in a game, so the planet is moved.
+	for (const PlanetPlace &way :
+		 {PlanetPlace{0, 1, 0},
+		  PlanetPlace{0, -1, 0},
+		  PlanetPlace{1, 0, 0},
+		  PlanetPlace{0, 0, -1},
+		  PlanetPlace{-0.5, -0.6, 0.4}}) {
+		const PlanetPlace up = Unit(way);
+		INFO("at " << up[0] << ", " << up[1] << ", " << up[2]);
+		SeaWorld world(At({}, up, -double(RADIUS)), nullptr);
+		scene::WaterWaves calm;
+		calm.Model = scene::WaterWaveModel::Calm;
+		const ecs::Entity sea = world.Store.CreateInstance(scene::WaterBodyClass(), "Sea");
+		world.Store.GetMutable<scene::WaterBody>(sea)->Shape = scene::WaterShape::Ocean;
+		world.Store.Set(sea, calm);
+		world.Store.SetParent(sea, world.Planet);
+
+		// A wide hull of two parts, let go askew over the water, and a stone.
+		const CFrame level = LevelFrame({}, up);
+		const Vector3 over = level.UpVector();
+		const ecs::Entity hull = world.Box({}, {1.5f, 0.4f, 3.0f}, 350.0f);
+		const ecs::Entity cabin = world.Box({}, {1.0f, 0.4f, 1.0f}, 200.0f);
+		const ecs::Entity stone = world.Box({}, {0.3f, 0.3f, 0.3f}, 2'600.0f);
+		const CFrame lean = level * CFrame(Vector3{0.0f, 0.6f, 0.0f}) * CFrame::Angles(0.15f, 0.4f, -0.1f);
+		world.Store.Set(hull, scene::Transform{lean});
+		world.Store.Set(cabin, scene::Transform{lean * CFrame(Vector3{0.0f, 0.8f, 0.0f})});
+		world.Store.Set(stone, scene::Transform{level * CFrame(Vector3{8.0f, 0.5f, 0.0f})});
+		world.Weld(hull, cabin);
+		world.Run(12.0f);
+
+		const CFrame rests = world.Store.Get<scene::Transform>(hull)->Frame;
+		const float tilt = std::acos(std::clamp(rests.UpVector().Dot(over), -1.0f, 1.0f));
+		CHECK(tilt * 180.0f / std::numbers::pi_v<float> < 1.0f);
+		// It has sunk in as far as its weight asks for: its middle stands under the line.
+		const float high = rests.Position.Dot(over);
+		CHECK(high < 0.25f);
+		CHECK(high > -0.2f);
+		// It has not slid away along the ground of a ball.
+		CHECK((rests.Position - over * high).Magnitude() < 2.0f);
+		CHECK(world.At(stone).Dot(over) < -10.0f);
+		const WetBody *wet = WetBodyOf(world.Store, hull);
+		REQUIRE(wet != nullptr);
+		CHECK(std::abs(wet->SurfaceY) < 0.02f);
+		CHECK(wet->Body == sea);
+	}
+}
+
+TEST_CASE("Waves lift a boat the same at both poles", "[water][planets]") {
+	for (const double side : {1.0, -1.0}) {
+		const PlanetPlace up{0.0, side, 0.0};
+		SeaWorld world(At({}, up, -double(RADIUS)), nullptr);
+		const ecs::Entity float_ = world.Box({}, {0.5f, 0.25f, 0.5f}, 400.0f);
+		float worst = 0.0f, highest = -10.0f, lowest = 10.0f;
+		world.Run(3.0f);
+		for (int step = 0; step < 60 * 8; ++step) {
+			world.Run(water::testing::TICK);
+			const Vector3 at = world.At(float_);
+			const auto sample = CurrentWater(world.Store).At(at);
+			REQUIRE(sample);
+			const float high = at.Y * float(side),
+						surface = sample->Height -
+								  float(scene::LocalPlanetsOf(world.Store).AltitudeAt({at.X, at.Y, at.Z})) +
+								  high;
+			worst = std::max(worst, std::abs(high - surface));
+			highest = std::max(highest, high), lowest = std::min(lowest, high);
+		}
+		INFO("side " << side << " rose " << highest - lowest << " m, off " << worst);
+		CHECK(highest - lowest > 0.2f);
+		CHECK(worst < 0.4f);
+	}
+}
