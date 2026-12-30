@@ -4,16 +4,20 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/testing/CountedWork.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -32,11 +36,11 @@ namespace {
 		ecs::Entity Workspace;
 		std::vector<ecs::Entity> Parts;
 
-		World(const char *name, size_t parts) : Store(name) {
+		World(const char *name, size_t parts, size_t limbEach = 4) : Store(name) {
 			Store.SetResource(render::DrawList{});
 			Workspace = scene::InstallServices(Store);
 			for (size_t part = 0; part < parts; part++)
-				Add(part % 4 == 0);
+				Add(part % limbEach == 0);
 			Collect(1.0f);
 		}
 
@@ -67,7 +71,14 @@ namespace {
 		}
 	};
 
-	void CheckSame(const render::DrawList &kept, const render::DrawList &built) {
+	// The same rows, in whatever order: a body that wakes and sleeps changes its place in
+	// the tables of the world, which is no reason to make a list again.
+	void CheckSame(const render::DrawList &keptList, const render::DrawList &builtList) {
+		struct {
+			std::vector<scene::DrawInstance> Instances;
+		} kept{keptList.Instances}, built{builtList.Instances};
+		std::ranges::sort(kept.Instances, {}, &scene::DrawInstance::Source);
+		std::ranges::sort(built.Instances, {}, &scene::DrawInstance::Source);
 		REQUIRE(kept.Instances.size() == built.Instances.size());
 		REQUIRE(scene::SignatureOf(kept.Instances) == scene::SignatureOf(built.Instances));
 		// What the signature leaves out.
@@ -153,11 +164,80 @@ TEST_CASE(
 	CHECK(list.Instances.size() == PARTS);
 }
 
+TEST_CASE("one part that moves has no other placed", "[render][presentation][draw-list]") {
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	constexpr size_t PARTS = 1000, LIMBS = 5;
+	World world("draw-list-places", PARTS, PARTS / LIMBS);
+	render::DrawList &list = world.Collect(1.0f);
+	const auto placed = [&](float alpha) {
+		return engine::testing::CountWork([&] { world.Collect(alpha); })["render.draws.place"];
+	};
+	const auto put = [&](size_t part, float x) {
+		world.Write<scene::Transform>(part, [x](scene::Transform &at) { at.Frame.Position.X = x; });
+	};
+	const auto shown = [&](size_t part) {
+		const auto row =
+			std::ranges::find(list.Instances, world.Parts[part].Id, &scene::DrawInstance::Source);
+		REQUIRE(row != list.Instances.end());
+		return row->Frame.Position.X;
+	};
+	// The first movement has all of them looked at, as nobody listed any before.
+	put(30, 8.0f);
+	CHECK(placed(0.25f).Visited == PARTS);
+	CHECK(shown(30) == 2.0f);
+	// From then on the part, and the limbs, whose places nobody marks.
+	put(31, 4.0f);
+	CHECK(placed(0.5f).Visited == LIMBS + 2);
+	CHECK(shown(30) == 4.0f);
+	CHECK(shown(31) == 2.0f);
+	// A tick goes by, and only one of them goes on.
+	scene::CapturePreviousTransforms(world.Store);
+	world.Store.ClearChanges();
+	put(31, 8.0f);
+	CHECK(placed(0.5f).Visited == LIMBS + 2);
+	CHECK(shown(30) == 8.0f);
+	CHECK(shown(31) == 6.0f);
+	CHECK(placed(1.0f).Visited == 1);
+	CHECK(shown(31) == 8.0f);
+	// One that was written before the marks were cleared is not lost.
+	put(40, 3.0f);
+	world.Store.ClearChanges();
+	CHECK(placed(1.0f).Changed == 1);
+	CHECK(shown(40) == 3.0f);
+	// A body that falls asleep in the tick that moved it last has no mark either.
+	world.Store.Set(world.Parts[50], scene::Motion{});
+	put(60, 1.0f);
+	(void)placed(1.0f);
+	world.Store.GetUnobserved<scene::Transform>(world.Parts[50])->Frame.Position.X = 5.0f;
+	world.Store.Remove<scene::Motion>(world.Parts[50]);
+	put(60, 2.0f);
+	CHECK(placed(1.0f).Changed == 2);
+	CHECK(shown(50) == 5.0f);
+	// One that leaves the picture as another comes into it, which the count does not tell.
+	world.Add(false);
+	const ecs::Entity spare = world.Parts.back();
+	(void)world.Collect(1.0f);
+	world.Store.Remove<scene::Rendered>(spare);
+	render::CollectInstances(world.Store);
+	REQUIRE(list.Instances.size() == PARTS);
+	put(60, 2.5f);
+	render::CollectInstances(world.Store);
+	world.Store.Remove<scene::Rendered>(world.Parts[70]);
+	world.Store.Set(spare, scene::Rendered{});
+	put(60, 3.0f);
+	render::CollectInstances(world.Store);
+	CHECK(std::ranges::count(list.Instances, spare.Id, &scene::DrawInstance::Source) == 1);
+	CHECK(std::ranges::count(list.Instances, world.Parts[70].Id, &scene::DrawInstance::Source) == 0);
+}
+
 TEST_CASE("a list kept row by row is the one built from nothing", "[render][presentation][draw-list]") {
 	scene::RegisterSceneClasses();
 	render::RegisterPresentationComponents();
-	World kept("draw-list-kept", 300);
-	World built("draw-list-built", 300);
+	// With so many limbs that all rows are placed, and with so few that only some are.
+	const size_t limbEach = GENERATE(4, 150);
+	World kept("draw-list-kept", 300, limbEach);
+	World built("draw-list-built", 300, limbEach);
 	std::mt19937 random(20261227);
 	const auto pick = [&random](size_t below) { return static_cast<size_t>(random() % below); };
 
@@ -215,10 +295,21 @@ TEST_CASE("a list kept row by row is the one built from nothing", "[render][pres
 						effects.Count = static_cast<uint8_t>(value * 2.0f);
 					});
 				else if (kind < 94)
-					world->Add(value < 0.5f);
+					world->Add(value < (limbEach == 4 ? 0.5f : 0.02f));
 				else if (kind < 96) {
 					world->Store.DestroyInstance(world->Parts[part]);
 					world->Parts.erase(world->Parts.begin() + static_cast<std::ptrdiff_t>(part));
+				} else if (kind < 97) {
+					// Bodies, moved without a mark, are claimed all together after it.
+					const ecs::Entity body = world->Parts[part];
+					world->Store.Set(body, scene::Motion{});
+					world->Store.GetUnobserved<scene::Transform>(body)->Frame.Position.Y = value * 9.0f;
+					world->Store.MarkChangedWhere<scene::Transform, scene::Motion, scene::OutsideWorld>(
+						[](ecs::Entity) { return true; }
+					);
+					if (value < 0.8f) world->Store.Remove<scene::Motion>(body);
+				} else if (kind < 98) {
+					scene::CapturePreviousTransforms(world->Store);
 				} else
 					world->Store.ClearChanges();
 			}

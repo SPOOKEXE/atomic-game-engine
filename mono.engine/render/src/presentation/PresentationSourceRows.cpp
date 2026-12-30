@@ -3,13 +3,18 @@
 #include "presentation/PresentationSource.hpp"
 
 #include <engine/core/DeltaProfile.hpp>
+#include <engine/core/Name.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/ecs/Components.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -25,6 +30,63 @@ namespace engine::render {
 		// Rows looked up one at a time cost several times what a walk over the
 		// columns does, so past this share of the list the walk is taken.
 		constexpr size_t LOOKUP_SHARE = 8;
+
+		// Lists the sources that may stand somewhere else since the last call: those whose
+		// placement was written, those that joined or left what is drawn, the bodies or the
+		// limbs, and all bodies and limbs, which are moved by walks that mark no row.
+		//
+		// @return False when nobody kept that, or when it is no less work to look at all rows.
+		bool ListPlaced(ecs::Store &store, size_t rows, std::vector<ecs::Entity> &placed) {
+			static const core::Name READER("render.DrawPlaces");
+			const std::array placements{
+				ecs::Components::Of<scene::Transform>(), ecs::Components::Of<scene::PreviousTransform>()
+			};
+			const ecs::ComponentId motion = ecs::Components::Of<scene::Motion>();
+			const std::array joined{
+				motion, ecs::Components::Of<scene::CharacterLimb>(), ecs::Components::Of<scene::Rendered>()
+			};
+			const bool known = ecs::TakeMembership(store, READER, joined, placed, placements, motion);
+			const auto few = [&](size_t more) { return (placed.size() + more) * LOOKUP_SHARE < rows; };
+			const auto transforms = store.ChangedEntitiesOf<scene::Transform>();
+			const auto previous = store.ChangedEntitiesOf<scene::PreviousTransform>();
+			if (!known || !few(
+							  transforms.size() + previous.size() + store.CountMatching<scene::Motion>() +
+							  store.CountMatching<scene::CharacterLimb>()
+						  ))
+				return false;
+			placed.insert(placed.end(), transforms.begin(), transforms.end());
+			placed.insert(placed.end(), previous.begin(), previous.end());
+			store.Each<const scene::Motion>([&](ecs::Entity entity, const scene::Motion &) {
+				placed.push_back(entity);
+			});
+			store.Each<const scene::CharacterLimb>([&](ecs::Entity entity, const scene::CharacterLimb &) {
+				placed.push_back(entity);
+			});
+			return true;
+		}
+
+		// Has the places of these sources looked at as if they were on their way.
+		//
+		// @return False when one of them needs a row it does not have, or the other way round.
+		bool WatchPlaces(const ecs::Store &store, DrawList &drawList, std::span<const ecs::Entity> sources) {
+			const std::vector<uint64_t> &ids = drawList.DrawableSourceIds;
+			for (const ecs::Entity source : sources) {
+				const auto found = std::lower_bound(ids.begin(), ids.end(), source.Id);
+				const bool listed = found != ids.end() && *found == source.Id;
+				if (listed != PresentationSource::IsWorldDrawable(store, source)) return false;
+				if (!listed) continue;
+				const uint32_t place =
+					drawList.DrawableSourcePositions[static_cast<size_t>(found - ids.begin())];
+				const uint32_t slot = RowAt(drawList, place);
+				if (slot == DrawList::NO_ROW) continue;
+				// Limbs stand after all other rows, each with the rig it belongs to.
+				const auto *limb = store.Get<scene::CharacterLimb>(source);
+				if (drawList.Instances[slot].Rig != (limb == nullptr ? 0 : limb->Root.Id)) return false;
+				drawList.MovingSources += drawList.SourceMoves[place] == 0 ? 1 : 0;
+				drawList.SourceMoves[place] = 1;
+			}
+			return true;
+		}
 	}
 
 	bool RefreshPresentationSourceRows(
@@ -40,9 +102,17 @@ namespace engine::render {
 		using scene::Visual;
 
 		const size_t capacity = drawList.DrawableSourceOrder.size();
-		if (!moved && drawList.SourceMoves.size() == capacity &&
-			drawList.MovingSources * LOOKUP_SHARE < capacity) {
+		bool few =
+			drawList.SourceMoves.size() == capacity && drawList.MovingSources * LOOKUP_SHARE < capacity;
+		if (moved) {
+			static thread_local std::vector<ecs::Entity> placed;
+			// Asked for even if the walk is taken, so that what was seen does not pile up.
+			few = ListPlaced(store, capacity, placed) && few && drawList.DrawableSourcesReady;
+			if (few && !WatchPlaces(store, drawList, placed)) return false;
+		}
+		if (few) {
 			ENGINE_PROFILE_CAT("update draw frames.moving", core::ProfileCategory::Simulation);
+			const size_t looked = drawList.MovingSources;
 			size_t went = 0;
 			for (size_t place = 0; place < capacity; place++) {
 				if (drawList.SourceMoves[place] == 0) continue;
@@ -50,14 +120,22 @@ namespace engine::render {
 				const auto *transform = store.Get<Transform>(source);
 				const auto *previous = store.Get<PreviousTransform>(source);
 				if (transform == nullptr || previous == nullptr) return false;
-				core::CFrame &frame = drawList.Instances[RowAt(drawList, place)].Frame;
+				scene::DrawInstance &row = drawList.Instances[RowAt(drawList, place)];
+				if (row.Source != source.Id) return false;
 				const core::CFrame presented = PresentedFrame(previous->Frame, transform->Frame, alpha);
-				went += SamePresentedFrame(frame, presented) ? 0 : 1;
-				frame = presented;
+				went += SamePresentedFrame(row.Frame, presented) ? 0 : 1;
+				row.Frame = presented;
+				// Only a call that knows what was written may let go of a row: a limb that
+				// stands for a tick is moved on without a mark.
+				if (moved && SamePresentedFrame(previous->Frame, transform->Frame)) {
+					drawList.SourceMoves[place] = 0;
+					drawList.MovingSources--;
+				}
 			}
 			changed |= went > 0;
-			drawList.RowsPlaced += drawList.MovingSources;
-			ENGINE_DELTA_ROWS("render.draws.place", drawList.MovingSources, went);
+			drawList.HasInterpolation = drawList.MovingSources != 0;
+			drawList.RowsPlaced += looked;
+			ENGINE_DELTA_ROWS("render.draws.place", looked, went);
 			return true;
 		}
 
