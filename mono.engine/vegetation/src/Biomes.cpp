@@ -6,6 +6,13 @@
 namespace engine::vegetation {
 
 	namespace {
+		// The same list with Broom for Gorse, which is all yellow from afar.
+		template <size_t COUNT>
+		constexpr std::array<std::string_view, COUNT> WithBroom(std::array<std::string_view, COUNT> species) {
+			std::ranges::replace(species, std::string_view("Gorse"), std::string_view("Broom"));
+			return species;
+		}
+
 		constexpr std::array<std::string_view, 13> BOREAL{
 			"Spruce",
 			"Pine",
@@ -55,6 +62,8 @@ namespace engine::vegetation {
 
 		// What stands in the biomes that came with planets, and in the older ones there. At most seven kinds
 		// with a stem each, since a view has room for the far pictures of ten.
+		constexpr std::array<std::string_view, BOREAL.size()> BOREAL_PLANET = WithBroom(BOREAL);
+		constexpr std::array<std::string_view, TEMPERATE.size()> TEMPERATE_PLANET = WithBroom(TEMPERATE);
 		constexpr std::array<std::string_view, 8> COLD_STEPPE{
 			"Steppe Elm",
 			"Sagebrush",
@@ -186,7 +195,9 @@ namespace engine::vegetation {
 		};
 
 		constexpr std::array BIOMES{
-			Biome{"Boreal Forest", "Spruce, pine and birch over heather, fern and moss.", BOREAL, BOREAL},
+			Biome{
+				"Boreal Forest", "Spruce, pine and birch over heather, fern and moss.", BOREAL, BOREAL_PLANET
+			},
 			Biome{"Cold Steppe", "Short pale grass with a lone low tree.", COLD_STEPPE, COLD_STEPPE},
 			Biome{"Desert", "Cactus and agave with sparse dry grass.", DESERT, DESERT_PLANET},
 			Biome{"Dry Scrub", "Low crooked trees and bushes on pale earth.", DRY_SCRUB, DRY_SCRUB},
@@ -209,7 +220,7 @@ namespace engine::vegetation {
 				"Temperate Forest",
 				"Broadleaf wood that opens into meadow where it is dry.",
 				TEMPERATE,
-				TEMPERATE
+				TEMPERATE_PLANET
 			},
 			Biome{
 				"Temperate Rain Forest",

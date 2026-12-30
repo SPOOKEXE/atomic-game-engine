@@ -43,6 +43,7 @@ namespace engine::vegetation {
 
 		SpeciesRecipe DwarfWillow(SpeciesRecipe r) {
 			r.Name = "Dwarf Willow";
+			r.SizeVariation = 0.45f;
 			r.Height = 0.7f;
 			r.Spread = 0.5f;
 			r.Stems = 9.0f;
@@ -67,6 +68,7 @@ namespace engine::vegetation {
 
 		SpeciesRecipe DwarfBirch(SpeciesRecipe r) {
 			r.Name = "Dwarf Birch";
+			r.SizeVariation = 0.45f;
 			r.Height = 0.8f;
 			r.Spread = 0.45f;
 			r.Stems = 7.0f;
@@ -191,6 +193,7 @@ namespace engine::vegetation {
 
 		SpeciesRecipe Sagebrush(SpeciesRecipe r) {
 			r.Name = "Sagebrush";
+			r.SizeVariation = 0.5f;
 			r.Leaf = LeafShape::Ovate;
 			r.Height = 0.85f;
 			r.Spread = 0.5f;
@@ -207,8 +210,19 @@ namespace engine::vegetation {
 			r.Temperature = {-10.0f, -4.0f, 14.0f, 22.0f};
 			r.Moisture = {0.06f, 0.12f, 0.32f, 0.42f};
 			r.Fertility = {0.0f, 0.0f, 0.8f, 1.0f};
-			r.Spacing = 1.7f;
+			r.Spacing = 1.8f;
 			r.Abundance = 0.4f;
+			return r;
+		}
+
+		// Gorse that is green, for its yellow is all one sees of it from afar.
+		SpeciesRecipe Broom(SpeciesRecipe r) {
+			r.Name = "Broom";
+			r.SizeVariation = 0.5f;
+			r.LeafColour = Color3::FromRGB(58, 82, 38);
+			r.LeafAccent = Color3::FromRGB(98, 108, 44);
+			r.AutumnColour = Color3::FromRGB(104, 102, 50);
+			r.Abundance = 0.2f;
 			return r;
 		}
 
@@ -526,6 +540,7 @@ namespace engine::vegetation {
 
 		SpeciesRecipe RockRose(SpeciesRecipe r) {
 			r.Name = "Rock Rose";
+			r.SizeVariation = 0.5f;
 			r.Height = 1.0f;
 			r.Spread = 0.6f;
 			r.Stems = 8.0f;
@@ -543,7 +558,7 @@ namespace engine::vegetation {
 			r.Temperature = {8.0f, 13.0f, 26.0f, 33.0f};
 			r.Moisture = {0.1f, 0.18f, 0.45f, 0.56f};
 			r.Light = {0.4f, 0.65f, 1.0f, 1.0f};
-			r.Spacing = 1.6f;
+			r.Spacing = 1.75f;
 			r.Abundance = 0.7f;
 			return r;
 		}
@@ -780,6 +795,7 @@ namespace engine::vegetation {
 
 		SpeciesRecipe ThornBush(SpeciesRecipe r) {
 			r.Name = "Thorn Bush";
+			r.SizeVariation = 0.5f;
 			r.Height = 1.9f;
 			r.Spread = 1.0f;
 			r.Stems = 6.0f;
@@ -799,7 +815,7 @@ namespace engine::vegetation {
 			r.Temperature = {14.0f, 19.0f, 38.0f, 46.0f};
 			r.Moisture = {0.1f, 0.18f, 0.65f, 0.78f};
 			r.Light = {0.25f, 0.5f, 1.0f, 1.0f};
-			r.Spacing = 2.6f;
+			r.Spacing = 2.75f;
 			r.Abundance = 0.5f;
 			return r;
 		}
@@ -1224,6 +1240,7 @@ namespace engine::vegetation {
 			{"Meadow Grass", MarshSedge},
 			{"Acacia", SteppeElm},
 			{"Gorse", Sagebrush},
+			{"Gorse", Broom},
 			{"Meadow Grass", SteppeFescue},
 			{"Meadow Grass", TussockGrass},
 			{"Spruce", Redwood},

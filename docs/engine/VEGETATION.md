@@ -240,6 +240,7 @@ How trees stand follows the biome, for your own species as well:
   fifth or so has few of them, and under a tenth none. Its grass still mixes in.
 - Shrubs stand in thickets some 50 metres wide with few of them between, closer together than their
   `Spacing` says, so that there are as many in all. Desert has half as many, and wide stretches of sand.
+  Those with a `Spacing` of 1 metre or more gather in bushes of three to eight that touch.
 - On a Tropical Shore about half of the beach is bare, in stretches some 200 metres long.
 
 Trees of one kind gather in groves of about 190 metres. A tree whose `Spacing` is 12 metres or more

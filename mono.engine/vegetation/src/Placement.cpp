@@ -653,13 +653,23 @@ namespace engine::vegetation {
 			// between two. Each kind by its own patches alone, they fill each other's gaps and stand as
 			// evenly as if somebody had set them out. Under the roof of a wood they stand wherever light
 			// falls in, and are not thinned at all: that would leave more room to ferns than to hazels.
-			float ThicketHere() {
+			//
+			// In a thicket those that are more than a step apart gather in bushes of three to eight that
+			// touch, for one by one and as far from each other as they can be they look planted.
+			float ThicketFor(const SpeciesRecipe &recipe) {
 				if (Thicket < 0.0f) {
-					const float open =
-						(LONE + (1.0f - LONE) * scene::ThicketAt(Here->Foot, Shift)) * (1.0f - OpenSand());
-					Thicket = open + (1.0f - open) * Roofed();
+					constexpr double BUSH = 12.0;
+					const scene::PlanetPlace &foot = Here->Foot;
+					Thicket = (LONE + (1.0f - LONE) * scene::ThicketAt(foot, Shift)) * (1.0f - OpenSand());
+					Bush = Thicket > 0.0f
+							   ? scene::ThicketAt({foot[0] * BUSH, foot[1] * BUSH, foot[2] * BUSH}, Shift)
+							   : 0.0f;
 				}
-				return Thicket;
+				const float open = InBushes(recipe) ? Thicket * Bush : Thicket;
+				return open + (1.0f - open) * Roofed();
+			}
+			static bool InBushes(const SpeciesRecipe &recipe) {
+				return recipe.Spacing >= 1.0f;
 			}
 			// How much of that the open land between copses and between groups of trees leaves.
 			float ThinnedTo(uint16_t index, const SpeciesRecipe &recipe) {
@@ -678,7 +688,7 @@ namespace engine::vegetation {
 				if (strand <= 0.0f) return strand;
 				if (recipe.Layer == Stratum::Ground) return strand * (1.0f - (1.0f - TUFTS) * OpenSand());
 				if (recipe.Layer == Stratum::Understory)
-					return strand * ThicketHere() *
+					return strand * ThicketFor(recipe) *
 						   std::min(ShareIn(Woody, index) / ShareIn(Shares, index), 1.0f);
 				const float thin = ThinPart(index);
 				if (thin <= 0.0f) return strand;
@@ -713,7 +723,10 @@ namespace engine::vegetation {
 				const auto grouped = [&](float share) {
 					return std::max(recipe.Spacing * std::sqrt(share), std::min(closest, recipe.Spacing));
 				};
-				if (recipe.Layer == Stratum::Understory) return grouped(THICK + (1.0f - THICK) * Roofed());
+				if (recipe.Layer == Stratum::Understory) {
+					const float full = InBushes(recipe) ? THICK * scene::THICKETS : THICK;
+					return grouped(full + (1.0f - full) * Roofed());
+				}
 				const float open = grouped(1.0f - (1.0f - GROUPS) * ThinPart(index));
 				if (Wooded <= 0.0f) return open;
 				const float packed =
@@ -843,8 +856,8 @@ namespace engine::vegetation {
 			float Wooded = -1.0f;
 			// As `PlanetWoods::GroupedAt` has it, since then.
 			float Grouped = 1.0f;
-			// As `ThicketHere` has it, or less than zero until a shrub asks.
-			float Thicket = -1.0f;
+			// How much of a thicket and of a bush in it is here, or less than zero until a shrub asks.
+			float Thicket = -1.0f, Bush = 0.0f;
 			// As `OpenSand` has it, or less than zero until a plant asks.
 			float Sand = -1.0f;
 			SolidMap Fertile, Heights, Clumps, Drifts, Mottles;
