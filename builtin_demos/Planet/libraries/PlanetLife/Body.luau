@@ -90,6 +90,8 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 	local neckPivot, headPivot = Vector3.zero, Vector3.zero
 	-- The rows of the back, from the withers on, on which a wing lies when it is folded.
 	local back: { Row } = {}
+	-- All rows of the spine, in which the tops of legs end.
+	local trunk: { Row } = {}
 
 	local self = {}
 	self.Level = level
@@ -281,6 +283,7 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 		for index, row in of.Rows do
 			rows[index] = { 0, row[2], row[1], row[3], row[4], row[5] }
 		end
+		trunk = of.Rows
 		back = table.move(of.Rows, of.Neck, #of.Rows, 1, {} :: { Row })
 		headPivot = Vector3.new(0, of.Rows[of.Head][2], of.Rows[of.Head][1])
 		neckPivot = if of.Pivot ~= nil then Vector3.new(0, of.Pivot[1], of.Pivot[2]) else Vector3.new(0, of.Rows[of.Neck][2], of.Rows[of.Neck][1])
@@ -306,6 +309,47 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 		end)
 	end
 
+	-- Turns the skin of a leg, from the point `first` on, the way the trunk's looks where it comes out of that. So a
+	-- shoulder or a haunch is lit as one with the trunk and shows no edge.
+	local function join(first: number)
+		if #trunk < 2 then
+			return
+		end
+		local wide = species.Length * 0.075
+		for index = first, count - 1 do
+			local offset = index * STRIDE
+			local x, y, z = buffer.readf32(points, offset), buffer.readf32(points, offset + 4), buffer.readf32(points, offset + 8)
+			local t = 1
+			while t < #trunk and trunk[t + 1][1] < z do
+				t += 1
+			end
+			if t >= #trunk or z < trunk[1][1] then
+				continue
+			end
+			t += (z - trunk[t][1]) / (trunk[t + 1][1] - trunk[t][1])
+			local up = y - read(trunk, t, 2)
+			local half, tall = math.max(read(trunk, t, 3), 1e-3), math.max(read(trunk, t, if up > 0 then 4 else 5), 1e-3)
+			local round = math.sqrt((x / half) ^ 2 + (up / tall) ^ 2)
+			if round < 1e-3 then
+				continue
+			end
+			-- Metres outside the trunk.
+			local out = math.sqrt(x * x + up * up) * (1 - 1 / round)
+			local share = 1 - ramp(0, wide, out)
+			local own = Vector3.new(buffer.readf32(points, offset + 12), buffer.readf32(points, offset + 16), buffer.readf32(points, offset + 20))
+			local its = Vector3.new(x / (half * half), up / (tall * tall), 0).Unit
+			-- The inner side of a leg stays as it is.
+			share *= math.clamp(own.X * math.sign(x) * 2 + 0.6, 0, 1)
+			local normal = own:Lerp(its, share * 0.9)
+			if share > 0 and normal.Magnitude > 1e-3 then
+				normal = normal.Unit
+				buffer.writef32(points, offset + 12, normal.X)
+				buffer.writef32(points, offset + 16, normal.Y)
+				buffer.writef32(points, offset + 20, normal.Z)
+			end
+		end
+	end
+
 	-- A pair of legs. Each row is {y, z, half the width, front, back, x}, from the hip down to the toe at y 0; `x` is how
 	-- far the leg is from the middle there. `Knee` and `Ankle` are the rows of the two joints: the knee and the fetlock of
 	-- a front leg, the hock and the fetlock of a hind leg, the backward joint of a bird. The joint bends to the side it
@@ -324,6 +368,7 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 			table.insert(toes, Vector3.new(side * (last[6] or 0), last[1], last[2]))
 			local which = (if of.Front then 0 else 2) + (if side < 0 then 0 else 1)
 			local hip, knee, ankle = rows[1], rows[of.Knee], rows[of.Ankle]
+			local first = count
 			tube(line, LIMB[level], of.Skin or Body.Skin.Coat, of.Part or "Leg", RINGS[level] * 0.8, function(t: number): { number }
 				local along = if t < of.Knee
 					then (t - 1) / (of.Knee - 1)
@@ -331,6 +376,7 @@ function Body.New(species: Kinds.Species, level: number, variant: number)
 					else 2 + (t - of.Ankle) / math.max(#rows - of.Ankle, 1)
 				return { PART.Leg, along, which, hip[1], hip[2], knee[1], knee[2], ankle[1], ankle[2], last[2], of.Sprawl or 0 }
 			end)
+			join(first)
 		end
 	end
 
