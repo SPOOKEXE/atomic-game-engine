@@ -112,7 +112,7 @@ local function Make(stage: Stage.Stage)
 			smoke:Emit(math.floor(4 + 6 * size))
 			flare:Emit(2)
 			stage.Trauma = math.max(stage.Trauma, math.min(0.35 + 0.3 * size, 1))
-			stage.Sound(if size > 1 then "impact" else "blow", 0.5 + 0.35 * size, if size > 1 then 0.8 else random:NextNumber(0.85, 1.25))
+			stage.Sound("impact", 0.5 + 0.35 * size, if size > 1 then 0.8 else random:NextNumber(0.85, 1.25))
 			if misses <= 0 then
 				blows += 1
 				last[blows % 2 + 1] = { Way = rock.Way, At = hit }
