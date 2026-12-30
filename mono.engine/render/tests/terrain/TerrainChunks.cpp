@@ -193,6 +193,9 @@ TEST_CASE("walking and digging end at the chunks a fresh start has", "[render][t
 		INFO(shown << " chunks are shown and " << most << " were kept at once");
 		CHECK(most < shown * 4);
 		CHECK(asFresh());
+		// Flat ground is drawn by the detail of its set, and slides over nothing else.
+		CHECK(std::ranges::all_of(chunks.Slides(), [](float share) { return share == 1.0f; }));
+		CHECK(chunks.SlideDetail() == chunks.ShownDetail());
 	}
 
 	// Nothing is kept for good: only what is shown is left on the device.
@@ -468,12 +471,58 @@ TEST_CASE("coming down on a planet shows ground at every frame", "[render][terra
 		undone.push_back({brick.Key, nullptr, 0});
 	REQUIRE(scene::SetTerrainBricks(store, undone));
 	places.Settle(chunks, request());
+	// Once the eye has stood for a while it is the set for just that place.
+	std::this_thread::sleep_for(std::chrono::milliseconds(400));
+	places.Settle(chunks, request());
 	{
 		TerrainChunks fresh;
 		Places ofFresh;
 		ofFresh.Settle(fresh, request());
 		CHECK(SameShown(chunks, places, fresh, ofFresh));
 	}
+
+	// Where the finer chunks are late the ground slides to the coarser ones and back, and never
+	// jumps, also not in the frame that shows the next set.
+	// A set serves an eye within a quarter of its finest chunk, an eighth of the way to the next.
+	constexpr float WHOLE = 0.87f;
+	const auto full = [&] { return std::ranges::min(chunks.Slides()) > WHOLE; };
+	const auto details = [&] {
+		std::vector<scene::TerrainChunkKey> keys;
+		for (const TerrainChunks::Chunk *chunk : chunks.Shown())
+			keys.push_back(chunk->Key);
+		return TerrainDetailsShown(keys, eye, 8.0f, 1.0f);
+	};
+	const auto end = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+	while (!full() && std::chrono::steady_clock::now() < end)
+		places.Frame(chunks, request(), 60);
+	REQUIRE(full());
+	CHECK(std::ranges::min(details()) > WHOLE);
+	eye = over(8.0, 400.0);
+	CHECK(details()[0] < 0.7f);
+	CHECK(details().back() == 1.0f);
+	const uint64_t stood = chunks.ShownSerial();
+	auto held = chunks.Slides();
+	auto began = std::chrono::steady_clock::now();
+	size_t jumps = 0;
+	float least = 1.0f;
+	do {
+		const auto before = std::exchange(began, std::chrono::steady_clock::now());
+		places.Frame(chunks, request(), 60);
+		const double passed =
+			std::chrono::duration<double>(std::chrono::steady_clock::now() - before).count();
+		for (size_t level = 0; level < held.size(); ++level) {
+			const double doubled = std::log2(double(chunks.Slides()[level]) / double(held[level]));
+			const double more = double(chunks.Slides()[level]) - double(held[level]);
+			const bool up = doubled > passed / 0.5 + 1.0e-3 && more > passed / 2.0 + 1.0e-3;
+			jumps += up || doubled < -passed / 0.2 - 1.0e-3 ? 1 : 0;
+		}
+		held = chunks.Slides();
+		least = std::min(least, held[0]);
+	} while ((chunks.ShownSerial() == stood || !full()) && began < end);
+	CHECK(jumps == 0);
+	CHECK(least < 1.0f);
+	CHECK(full());
+	CHECK(std::ranges::min(details()) > WHOLE);
 }
 
 // A chunk that has slid all the way is the shape its parents make, whichever of its two

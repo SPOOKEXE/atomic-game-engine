@@ -353,6 +353,20 @@ namespace {
 				if (AwayFrom(key, eye) < MESHED) near.push_back(key), most = std::max(most, key.Level);
 			}
 			CHECK(most >= 2);
+			// Left whole from a level on, the same but for that, and the eye is told what it lacks.
+			TerrainReach rough = reach;
+			rough.Finest = 3;
+			std::vector<TerrainChunkKey> few, wider;
+			SelectTerrainChunks(eye, rough, few);
+			CHECK(std::ranges::min(few, {}, &TerrainChunkKey::Level).Level == 3);
+			std::ranges::copy_if(chunks, std::back_inserter(wider), [](const TerrainChunkKey &key) {
+				return key.Level > 3;
+			});
+			CHECK(std::ranges::includes(few, wider));
+			CHECK(std::ranges::count_if(few, [](const TerrainChunkKey &key) {
+					  return key.Level > 3;
+				  }) == std::ptrdiff_t(wider.size()));
+			CHECK(TerrainLevelsBehind(few, eye, reach) == 3);
 			const Mended made = Close(field, chunks, near, eye, CLOSED);
 			CHECK(made.Open == 0);
 			CHECK(made.Triangles > 15000);
