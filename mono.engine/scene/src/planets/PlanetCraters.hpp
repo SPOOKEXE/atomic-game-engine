@@ -49,6 +49,38 @@ namespace engine::scene::detail {
 		constexpr int RAYED = 3;
 		constexpr std::array<int, RAYED> RAYED_BEFORE{3, 4, 5};
 
+		// What a crater is wherever one stands: found once, and used for every place near it.
+		struct CraterShape {
+			// How a rim leans by the way from the middle.
+			std::array<double, 12> Leans{};
+			// Metres.
+			double Depth = 0.0, Rim = 0.0, Round = 0.0;
+			// 0 for a bowl, 1 for a flat floor with a hill.
+			double Flat = 0.0;
+			bool Known = false;
+		};
+
+		// The crater of a cell that has one.
+		struct CraterCell {
+			// Metres from the middle of the body.
+			std::array<double, 3> Middle{};
+			// The square of how far its middle is lifted or sunk, that of how far it reaches along the
+			// ground, and that reach.
+			double Lifted = 0.0, Reach = 0.0, Far = 0.0;
+			double Radius = 0.0, Age = 0.0;
+			uint64_t Own = 0;
+			CraterShape Shape;
+		};
+
+		// The craters of the eight cells of one lattice round a place.
+		struct CraterCells {
+			uint64_t Seed = 0;
+			double Body = 0.0, Relief = 0.0, Wide = 0.0, Share = -1.0;
+			std::array<int64_t, 3> Low{};
+			size_t Count = 0;
+			std::array<CraterCell, 8> Held{};
+		};
+
 		struct Crater {
 			// Metres.
 			double Radius = 0.0;
@@ -61,6 +93,8 @@ namespace engine::scene::detail {
 			// The way from its middle to the place, of length one, and a number of its own.
 			std::array<double, 3> Way{};
 			uint64_t Own = 0;
+			// Of the cell it is in, until this thread asks for others of its lattice.
+			CraterShape *Shape = nullptr;
 		};
 
 		// What of the craters of one lattice reaches a place, the oldest first.
@@ -76,12 +110,68 @@ namespace engine::scene::detail {
 			}
 		};
 
+		// The lattices a body can have: `RAYED` and one for each size.
+		constexpr size_t CRATER_LATTICES = 32;
+
+		// Ground is asked for place beside place, and cells are wide for that, so each thread keeps those it
+		// used last. What a place gives is the same with and without.
+		//
+		// @param lattice Which one it is. The others are those of `CratersOf`.
+		[[maybe_unused]] CraterCells &CraterCellsAt(
+			const CraterNumbers &body,
+			size_t lattice,
+			uint64_t seed,
+			const std::array<int64_t, 3> &low,
+			double wide,
+			double share,
+			double small,
+			double oldest
+		) {
+			thread_local std::array<CraterCells, CRATER_LATTICES> kept;
+			CraterCells &cells = kept[lattice % CRATER_LATTICES];
+			if (cells.Low == low && cells.Seed == seed && cells.Body == body.Radius &&
+				cells.Relief == body.Relief && cells.Wide == wide && cells.Share == share)
+				return cells;
+			cells.Seed = seed, cells.Body = body.Radius, cells.Relief = body.Relief, cells.Wide = wide,
+			cells.Share = share;
+			cells.Low = low, cells.Count = 0;
+			const double half = 0.5 * wide;
+			for (int corner = 0; corner < 8; ++corner) {
+				const std::array<int64_t, 3> cell{
+					low[0] + (corner & 1), low[1] + (corner >> 1 & 1), low[2] + (corner >> 2)
+				};
+				const uint64_t hash = Hash(seed, cell[0], cell[1], cell[2]);
+				std::array<double, 3> middle{};
+				double square = 0.0;
+				for (size_t axis = 0; axis < 3; ++axis) {
+					middle[axis] = (double(cell[axis]) + 0.5 + 0.5 * Part(hash, int(axis) * 21)) * wide;
+					square += middle[axis] * middle[axis];
+				}
+				// Its middle is lifted or sunk to the ground, and reaches less far for it.
+				const double off = std::sqrt(square) - body.Radius;
+				const double reach = half * half - off * off;
+				if (reach < 0.02 * wide * wide) continue;
+				const uint64_t own = Mix(hash);
+				if (0.5 + 0.5 * Part(own, 0) >= share) continue;
+				CraterCell &held = cells.Held[cells.Count++];
+				held.Middle = middle;
+				held.Lifted = off * off, held.Reach = reach, held.Far = std::sqrt(reach);
+				held.Radius = held.Far * small * (0.8 + 0.2 * Part(own, 20));
+				// Most are old.
+				held.Age = std::sqrt(0.5 + 0.5 * Part(own, 40)) * oldest;
+				held.Own = Mix(own + 1);
+				held.Shape.Known = false;
+			}
+			return cells;
+		}
+
 		// @param at    Metres from the middle, on the zero height.
 		// @param wide  Metres of a cell.
 		// @param share Of the cells, how many hold a crater.
 		// @param small How large a crater is for how far it reaches, and the oldest there is.
 		[[maybe_unused]] CratersHere CratersOf(
 			const CraterNumbers &body,
+			size_t lattice,
 			uint64_t seed,
 			const std::array<double, 3> &at,
 			double wide,
@@ -94,37 +184,26 @@ namespace engine::scene::detail {
 			std::array<int64_t, 3> low;
 			for (size_t axis = 0; axis < 3; ++axis)
 				low[axis] = int64_t(Floor(at[axis] * by - 0.5));
-			for (int corner = 0; corner < 8; ++corner) {
-				const std::array<int64_t, 3> cell{
-					low[0] + (corner & 1), low[1] + (corner >> 1 & 1), low[2] + (corner >> 2)
-				};
-				const uint64_t hash = Hash(seed, cell[0], cell[1], cell[2]);
-				std::array<double, 3> middle{}, from{};
-				double square = 0.0, away = 0.0;
+			CraterCells &cells = CraterCellsAt(body, lattice, seed, low, wide, share, small, oldest);
+			for (size_t index = 0; index < cells.Count; ++index) {
+				CraterCell &held = cells.Held[index];
+				std::array<double, 3> from{};
+				double away = 0.0;
 				for (size_t axis = 0; axis < 3; ++axis) {
-					middle[axis] = (double(cell[axis]) + 0.5 + 0.5 * Part(hash, int(axis) * 21)) * wide;
-					from[axis] = at[axis] - middle[axis];
-					square += middle[axis] * middle[axis];
+					from[axis] = at[axis] - held.Middle[axis];
 					away += from[axis] * from[axis];
 				}
-				if (away >= half * half) continue;
-				// Its middle is lifted or sunk to the ground, and reaches less far for it.
-				const double off = std::sqrt(square) - body.Radius;
-				const double reach = half * half - off * off, along = std::max(away - off * off, 0.0);
-				if (reach < 0.02 * wide * wide || along >= reach) continue;
-				const uint64_t own = Mix(hash);
-				if (0.5 + 0.5 * Part(own, 0) >= share) continue;
-				const double far = std::sqrt(reach), radius = far * small * (0.8 + 0.2 * Part(own, 20));
+				const double along = std::max(away - held.Lifted, 0.0);
+				if (away >= half * half || along >= held.Reach) continue;
 				const double metres = std::sqrt(along), one = 1.0 / std::max(std::sqrt(away), 1.0e-6);
-				// Most are old.
-				const double age = std::sqrt(0.5 + 0.5 * Part(own, 40)) * oldest;
 				here.Add(
-					{radius,
-					 metres / radius,
-					 age,
-					 far / radius,
+					{held.Radius,
+					 metres / held.Radius,
+					 held.Age,
+					 held.Far / held.Radius,
 					 {from[0] * one, from[1] * one, from[2] * one},
-					 Mix(own + 1)}
+					 held.Own,
+					 &held.Shape}
 				);
 			}
 			return here;
@@ -135,31 +214,42 @@ namespace engine::scene::detail {
 			// Metres it adds, and how much of older ground it takes away or buries, 0 to 1.
 			double Height = 0.0, Clears = 0.0;
 		};
-		[[maybe_unused]] CraterMark MarkOf(const CraterNumbers &body, const Crater &crater) {
-			// No crater reaches less far than 1.66 of its radii, and past that nobody asks for it.
-			if (crater.Away >= 1.65) return {};
+		[[maybe_unused]] void ShapeOf(const CraterNumbers &body, const Crater &crater, CraterShape &shape) {
 			// No rim is a circle: two and three bulges, by the way from the middle.
-			const auto lean = [&](int from) {
-				return crater.Way[0] * Part(crater.Own, from) + crater.Way[1] * Part(crater.Own, from + 7) +
-					   crater.Way[2] * Part(crater.Own, from + 14);
-			};
-			const double one = lean(0), two = lean(11), three = lean(22), four = lean(29);
-			const double x = crater.Away * (1.0 + 0.16 * one * two + 0.2 * two * three * four);
-
+			constexpr std::array<int, 4> LEANS{0, 11, 22, 29};
+			for (size_t lean = 0; lean < LEANS.size(); ++lean)
+				for (size_t axis = 0; axis < 3; ++axis)
+					shape.Leans[lean * 3 + axis] = Part(crater.Own, LEANS[lean] + int(axis) * 7);
 			// A small one is a bowl a fifth as deep as it is wide. A large one is shallower for its size:
 			// its floor is flat, its wall has slid and its middle has sprung back.
 			const double bowl = 0.38 * crater.Radius,
 						 much = bowl / std::max(0.55 * body.Relief, 1.0) * body.Heavy();
-			const double flat = Step(0.3, 1.5, much);
-			const double depth = bowl / (1.0 + much) * (1.0 - 0.62 * crater.Age);
-			const double rim = depth * (0.24 - 0.12 * crater.Age);
+			shape.Flat = Step(0.3, 1.5, much);
+			shape.Depth = bowl / (1.0 + much) * (1.0 - 0.62 * crater.Age);
+			shape.Rim = shape.Depth * (0.24 - 0.12 * crater.Age);
+			// The crest is sharp on a young one and round on an old one.
+			shape.Round = shape.Depth * (0.05 + 0.4 * crater.Age);
+			shape.Known = true;
+		}
+		[[maybe_unused]] CraterMark MarkOf(const CraterNumbers &body, const Crater &crater) {
+			// No crater reaches less far than 1.66 of its radii, and past that nobody asks for it.
+			if (crater.Away >= 1.65) return {};
+			CraterShape &shape = *crater.Shape;
+			if (!shape.Known) ShapeOf(body, crater, shape);
+			const auto lean = [&](size_t from) {
+				return crater.Way[0] * shape.Leans[from] + crater.Way[1] * shape.Leans[from + 1] +
+					   crater.Way[2] * shape.Leans[from + 2];
+			};
+			const double one = lean(0), two = lean(3), three = lean(6), four = lean(9);
+			const double x = crater.Away * (1.0 + 0.16 * one * two + 0.2 * two * three * four);
+
+			const double flat = shape.Flat, depth = shape.Depth, rim = shape.Rim, round = shape.Round;
 			const double wall = std::max(x - 0.55, 0.0) / 0.45;
 			const double slid = wall + 0.022 * Round(2.0 * wall + 0.5 * one) * (1.0 - Step(0.85, 1.0, wall));
 			const double inside = -depth + (depth + rim) * Mix(x * x, slid * slid, flat);
 			const double near = std::max(x, 0.4);
 			const double outside = rim / (near * near * near);
-			// The crest is sharp on a young one and round on an old one.
-			const double round = depth * (0.05 + 0.4 * crater.Age), between = inside - outside;
+			const double between = inside - outside;
 			double height = 0.5 * (inside + outside - std::sqrt(between * between + round * round));
 			const double hill = std::max(1.0 - x * x / 0.05, 0.0);
 			height += flat * depth * 0.38 * hill * hill * (1.0 - 0.6 * crater.Age);
@@ -251,6 +341,7 @@ namespace engine::scene::detail {
 					const std::array<double, RAYED> wides{1.1, 0.62, 0.35};
 					const CratersHere here = CratersOf(
 						body,
+						size_t(rayed),
 						body.Seed + 101 + uint64_t(rayed),
 						at,
 						wides[size_t(rayed)] * body.Radius,
@@ -265,6 +356,7 @@ namespace engine::scene::detail {
 				}
 				const CratersHere here = CratersOf(
 					body,
+					size_t(RAYED + size),
 					body.Seed + 201 + uint64_t(size) * 0x8ebc6af09c88c6e3ull,
 					at,
 					wide,

@@ -27,6 +27,23 @@ namespace engine::scene {
 				offset.Way[0] / offset.Length, offset.Way[1] / offset.Length, offset.Way[2] / offset.Length
 			};
 		}
+
+		// The least of what the bodies give for a place. The nearest first: that is less than how far
+		// off all the others are at least, so theirs, of which each may cost microseconds, are not
+		// worked out.
+		//
+		// @param reads What a body gives, from itself and where the place is from its middle.
+		template <class Reads>
+		double LeastOf(const RoundGround &ground, const PlanetPlace &place, Reads &&reads) {
+			const RoundGround::Body &nearest = ground.Nearest(place);
+			double least = reads(nearest, From(nearest.Middle, place));
+			for (const RoundGround::Body &body : ground.Bodies()) {
+				if (&body == &nearest) continue;
+				const Offset out = From(body.Middle, place);
+				if (out.Length - body.Outer < least) least = std::min(least, reads(body, out));
+			}
+			return least;
+		}
 	}
 
 	std::shared_ptr<const RoundGround>
@@ -47,32 +64,19 @@ namespace engine::scene {
 	}
 
 	double RoundGround::DistanceAt(const PlanetPlace &place) const {
-		double least = std::numeric_limits<double>::max();
-		for (const Body &body : Held) {
-			const Offset out = From(body.Middle, place);
-			// Its highest land is no nearer than what is known, so its height changes nothing.
-			if (out.Length - body.Outer >= least) continue;
-			least = std::min(least, out.Length - body.Radius - body.Land->HeightAt(OutOf(out)));
-		}
-		return least;
+		return LeastOf(*this, place, [](const Body &body, const Offset &out) {
+			return out.Length - body.Radius - body.Land->HeightAt(OutOf(out));
+		});
 	}
 
 	double RoundGround::RoughAt(const PlanetPlace &place, double slack) const {
-		double least = std::numeric_limits<double>::max();
-		for (const Body &body : Held) {
-			const Offset out = From(body.Middle, place);
+		return LeastOf(*this, place, [&](const Body &body, const Offset &out) {
 			const double over = out.Length - body.Outer, under = out.Length - body.Inner;
-			if (over >= least) continue;
-			if (over > slack)
-				least = over;
-			else if (under < -slack)
-				least = std::min(least, under);
-			else
-				// Off by a twentieth of the slack at most.
-				least =
-					std::min(least, out.Length - body.Radius - body.Land->HeightAt(OutOf(out), slack * 0.5));
-		}
-		return least;
+			if (over > slack) return over;
+			if (under < -slack) return under;
+			// Off by a twentieth of the slack at most.
+			return out.Length - body.Radius - body.Land->HeightAt(OutOf(out), slack * 0.5);
+		});
 	}
 
 	bool RoundGround::IsShore(const PlanetPlace &place, double away) const {

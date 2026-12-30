@@ -6,6 +6,7 @@
 #include <engine/scene/planets/PlanetGround.hpp>
 #include <engine/scene/planets/PlanetPicture.hpp>
 #include <engine/scene/planets/Planets.hpp>
+#include <engine/scene/terrain/RoundGround.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -16,6 +17,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -226,4 +228,38 @@ TEST_CASE("the picture of a moon has the slope of its ground", "[planets][crater
 	INFO(off / double(places) << " of " << all / double(places));
 	CHECK(off < 0.35 * all);
 	CHECK(all / double(places) > 0.01);
+}
+
+TEST_CASE("ground among many bodies is that of the nearest one, in any order of them", "[planets][craters]") {
+	// A moon that a rock nearly touches and one that lies far off.
+	PlanetSet set;
+	set.Bodies[0] = {{0.0, 270'900.0, 0.0}, Rock()};
+	set.Bodies[1] = {{0.0, 0.0, 0.0}, Moon()};
+	set.Bodies[2] = {{5.0e7, 0.0, 0.0}, Rock()};
+	set.Count = 3;
+	std::vector<std::shared_ptr<const PlanetGround>> lands;
+	for (const PlanetSet::Body &body : set.All())
+		lands.push_back(PlanetGround::Make(body.Planet, nullptr));
+	const auto ground = RoundGround::Make(set, lands);
+	REQUIRE(ground != nullptr);
+	size_t rocks = 0, wrong = 0;
+	for (const PlanetPlace &way : Ways(6))
+		for (const double off : {300.0, 480.0, 2'000.0}) {
+			const PlanetPlace place{way[0] * off, 270'900.0 + way[1] * off, way[2] * off};
+			std::array<double, 3> each{};
+			for (size_t index = 0; index < 3; ++index) {
+				const PlanetPlace &middle = set.Bodies[index].Middle;
+				PlanetPlace from{place[0] - middle[0], place[1] - middle[1], place[2] - middle[2]};
+				const double length = std::sqrt(from[0] * from[0] + from[1] * from[1] + from[2] * from[2]);
+				for (double &part : from)
+					part /= length;
+				each[index] = length - double(set.Bodies[index].Planet.Radius) - lands[index]->HeightAt(from);
+			}
+			wrong += ground->DistanceAt(place) != std::ranges::min(each);
+			wrong += std::abs(ground->RoughAt(place, 1.0e5) - std::ranges::min(each)) > 5.0e3;
+			rocks += each[0] < each[1];
+		}
+	CHECK(wrong == 0);
+	CHECK(rocks > 100);
+	CHECK(rocks < 640);
 }
