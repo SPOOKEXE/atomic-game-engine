@@ -2111,7 +2111,12 @@ namespace engine::render {
 		// Split owner commands use the controller's retained per-recorder queries;
 		// the ordinary pool cannot recycle after an unproven prefix failure.
 		if (State->BatchFirst || !State->BatchActive) {
-			State->FrameTimed = !State->GpuQueues.Active() && State->ProfileTier == ProfilingTier::Full &&
+			// A frame that draws no world takes no turn. An editor paints its panels many times
+			// for each picture of a still or slow world, and those would push it out of every
+			// reading of the last few frames.
+			const bool drawsWorld = Prepared.Damage.Scene || (State->BatchActive && State->BatchDrawsWorld);
+			State->FrameTimed = drawsWorld && !State->GpuQueues.Active() &&
+								State->ProfileTier == ProfilingTier::Full &&
 								State->ProfileTurns.Due(Input.TargetSlot, State->ProfileSampleRate);
 		}
 		const bool sampleGpu =

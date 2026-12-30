@@ -66,6 +66,9 @@ and the server all keep the last ten frames and read them four ways:
   scope around it. Linux alone says so: `FrameGraph` asks in each scope of a quarter of
   a millisecond or more once a program called `SetCoreWaitsRecorded`, as Studio and the
   client do. Without it, a long block in another place each frame is the same thing.
+- The GPU frame graph holds frames that drew a world. Repaints of Studio's own panels
+  are not timed. A still world is drawn for a moment when the graph opens, and then its
+  last reading stays.
 - Read a flame graph as a time-ordered hierarchy, not as a ranked bar chart.
   Use the retained history, an event-scheduler rule or a written snapshot for
   intermittent spikes. An interval average is useful for steady cost and can

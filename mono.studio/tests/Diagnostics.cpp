@@ -1,5 +1,6 @@
 #include "FrameGraphSampler.hpp"
 #include "FrameGraphSnapshot.hpp"
+#include "GpuGraphFrames.hpp"
 #include "PhysicsProfiler.hpp"
 #include "ProfilerFlame.hpp"
 #include "TimelineBar.hpp"
@@ -496,6 +497,24 @@ TEST_CASE("the profilers keep reported work and its ancestors", "[studio][diagno
 		CHECK(DescribeHeldFrames("Tuft", "", 7300.0) == "Tuft, 2 h ago, not what is shown now");
 		CHECK(DescribeHeldFrames("", "", -1.0) == "no world, 0 s ago");
 	}
+}
+
+TEST_CASE("a still world is drawn a few times for the GPU graph and then rests", "[studio][diagnostics]") {
+	studio::GpuGraphFrames wants;
+	const auto drawn = [&](bool recording, bool precise, size_t viewport) {
+		uint32_t frames = 0;
+		for (uint32_t frame = 0; frame < studio::GpuGraphFrames::FRAMES_ASKED * 2; frame++)
+			frames += wants.Next(recording, precise, viewport) ? 1 : 0;
+		return frames;
+	};
+	CHECK(drawn(false, false, 0) == 0);
+	CHECK(drawn(true, false, 0) == studio::GpuGraphFrames::FRAMES_ASKED);
+	CHECK(drawn(true, false, 0) == 0);
+	// Another range per pass, another viewport, and a pause that ended.
+	CHECK(drawn(true, true, 0) == studio::GpuGraphFrames::FRAMES_ASKED);
+	CHECK(drawn(true, true, 2) == studio::GpuGraphFrames::FRAMES_ASKED);
+	CHECK(drawn(false, true, 2) == 0);
+	CHECK(drawn(true, true, 2) == studio::GpuGraphFrames::FRAMES_ASKED);
 }
 
 TEST_CASE("averaging frames merges matching rows and keeps the rest", "[studio][diagnostics]") {

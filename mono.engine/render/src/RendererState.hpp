@@ -548,6 +548,8 @@ namespace engine::render {
 		bool BatchFirst = false;
 		bool BatchFinal = false;
 		bool BatchShared = false;
+		// Whether a view of this batch asked for its world to be drawn.
+		bool BatchDrawsWorld = false;
 		// What the sun's maps hold by now in this batch: which world, seen how. A further
 		// view reads them if it would have drawn the same, and draws its own if not.
 		struct SunMapsDrawn {

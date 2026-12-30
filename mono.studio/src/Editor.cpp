@@ -2590,6 +2590,8 @@ namespace studio {
 		const bool gpuGraph = GpuFrameGraphVisible && GpuFrameGraphEnabled && !GpuFrameGraphState.Paused;
 		engine::core::GpuFrameGraph::SetEnabled(gpuGraph);
 		engine::core::GpuFrameGraph::SetPrecise(GpuFrameGraphPrecise);
+		if (State->GpuGraphWants.Next(gpuGraph, GpuFrameGraphPrecise, FocusedViewport))
+			VisualResourceRevision++;
 
 		// **GPU traffic records only while its panel is drawn**, and one editor
 		// frame is one traffic frame: what the renderer moved since the last

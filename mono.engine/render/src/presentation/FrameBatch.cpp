@@ -435,6 +435,8 @@ namespace engine::render {
 			Render.State->WeatherViews.push_back({view.World, demand});
 		}
 		Render.State->BatchTimingSlot = VulkanTimestamps::NO_SLOT;
+		Render.State->BatchDrawsWorld =
+			std::ranges::any_of(views, [](const View &view) { return view.Damage.Scene; });
 
 		auto &restorations = scratch.Restorations;
 		size_t position = 0;

@@ -1556,7 +1556,8 @@ namespace studio {
 			ImGui::Checkbox("precise breakdown", &GpuFrameGraphPrecise);
 			if (ImGui::IsItemHovered()) {
 				ImGui::SetTooltip(
-					"A timestamp range per shader pass. Off, each frame carries one range (gpu frame)\n"
+					"A timestamp range per shader pass. A still world is drawn a few times for this and\n"
+					"then keeps its last reading. Off, each frame carries one range (gpu frame)\n"
 					"plus the compute producers' own totals, which costs the device two writes."
 				);
 			}

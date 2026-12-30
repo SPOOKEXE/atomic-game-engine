@@ -21,6 +21,7 @@
 #include "EffectGraph.hpp"
 #include "EffectTimeline.hpp"
 #include "FoliageBrush.hpp"
+#include "GpuGraphFrames.hpp"
 #include "InputActionsPanel.hpp"
 #include "LightProbeBaking.hpp"
 #include "LocalizationPanel.hpp"
@@ -222,6 +223,7 @@ namespace studio {
 		studio::RenderPipelineFrames RenderPipelineFrames{Renderer, RenderPipelineRecording};
 		// The viewport and the frame the Pipeline Profile panel measures.
 		PipelineProfileSource PipelineProfile{Renderer, RenderPipelineRecording};
+		GpuGraphFrames GpuGraphWants;
 		std::vector<engine::render::SurfaceView> Surfaces;
 		std::unordered_map<engine::core::Name, engine::render::ParticleFrame> ParticleFrames;
 		// Each drawn world's device bodies, kept so a quiet field is copied once.
