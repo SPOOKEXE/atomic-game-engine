@@ -3,6 +3,8 @@
 -- another sky. Returns what moves them.
 local DemoSet = require((script.Parent :: any).DemoSet)
 
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
 local v = Vector3.new
 
 local SHIP = v(-54, 17, 40)
@@ -11,6 +13,90 @@ local RING = 3.4
 local MOUTH = v(56, 16, 52)
 local MOUTH_RADIUS = 2.6
 local OTHER_SKY = v(0, -3000, 0)
+
+-- The sky round the other mouth: one ball seen from within, painted with a band of blue cloud and
+-- with stars. It glows, so that no lamp has to light it.
+local function skyDome(at: Vector3, size: number): MeshPart
+	local ACROSS, DOWN = 384, 192
+	local pixels = buffer.create(ACROSS * DOWN * 4)
+	local function cloud(way: Vector3, scale: number): number
+		local sum, weight = 0, 0.5
+		for octave = 1, 5 do
+			sum += weight * math.noise(way.X * scale + octave * 7.3, way.Y * scale, way.Z * scale)
+			scale, weight = scale * 2.1, weight * 0.55
+		end
+		return sum
+	end
+	local random = Random.new(11)
+	for row = 0, DOWN - 1 do
+		local up = math.pi * (0.5 - (row + 0.5) / DOWN)
+		for column = 0, ACROSS - 1 do
+			local round = (column + 0.5) / ACROSS * math.pi * 2
+			local way = v(math.cos(up) * math.cos(round), math.sin(up), math.cos(up) * math.sin(round))
+			local bend = cloud(way, 1.3)
+			local band = math.max(0, 1 - math.abs(way.Y + 0.35 * way.X + bend * 0.7) * 1.5) ^ 2
+			local thick = band * math.clamp(0.55 + cloud(way, 3.2) * 1.5, 0, 1)
+			local colour = Color3.fromRGB(4, 8, 24):Lerp(Color3.fromRGB(70, 130, 255), thick)
+			colour = colour:Lerp(Color3.fromRGB(190, 150, 255), math.clamp(cloud(way, 2) * 1.6, 0, 0.6) * band)
+			-- Rows near the poles are shorter, so they get fewer stars.
+			if random:NextNumber() < 0.004 * math.cos(up) then
+				colour = colour:Lerp(Color3.new(1, 1, 1), random:NextNumber(0.35, 1))
+			end
+			local place = (row * ACROSS + column) * 4
+			buffer.writeu8(pixels, place, math.floor(colour.R * 255))
+			buffer.writeu8(pixels, place + 1, math.floor(colour.G * 255))
+			buffer.writeu8(pixels, place + 2, math.floor(colour.B * 255))
+			buffer.writeu8(pixels, place + 3, 255)
+		end
+	end
+	local image = Instance.new("EditableImage")
+	image.Name = "OtherSkyImage"
+	image.Parent = ReplicatedStorage
+	assert(image:Resize(ACROSS, DOWN), "the sky's size was refused")
+	assert(image:FromBuffer(pixels), "the sky's buffer was refused")
+
+	local COLUMNS, ROWS = 48, 24
+	local mesh = Instance.new("EditableMesh")
+	mesh.Name = "OtherSkyMesh"
+	mesh.Parent = ReplicatedStorage
+	local ids: { number } = {}
+	for row = 0, ROWS do
+		local up = math.pi * (0.5 - row / ROWS)
+		for column = 0, COLUMNS do
+			local round = column / COLUMNS * math.pi * 2
+			local way = v(math.cos(up) * math.cos(round), math.sin(up), math.cos(up) * math.sin(round))
+			local id = assert(mesh:AddVertex(way * 0.5), "AddVertex refused a corner of the sky") :: number
+			mesh:SetVertexUV(id, Vector2.new(column / COLUMNS, row / ROWS))
+			mesh:SetVertexNormal(id, -way)
+			table.insert(ids, id)
+		end
+	end
+	for row = 0, ROWS - 1 do
+		for column = 0, COLUMNS - 1 do
+			local corner = row * (COLUMNS + 1) + column + 1
+			local below = corner + COLUMNS + 1
+			mesh:AddTriangle(ids[corner], ids[below], ids[corner + 1])
+			mesh:AddTriangle(ids[corner + 1], ids[below], ids[below + 1])
+		end
+	end
+
+	local dome = Instance.new("MeshPart")
+	dome.Name = "OtherSky"
+	dome.Anchored = true
+	dome.CanCollide = false
+	dome.CastShadow = false
+	dome.Size = Vector3.one * size
+	dome.CFrame = CFrame.new(at)
+	dome.MeshId = mesh.ContentId
+	dome.Color = Color3.new(1, 1, 1)
+	dome.EmissiveStrength = 1.2
+	local paint = Instance.new("Material")
+	paint.Name = "OtherSkyPaint"
+	paint.ColorMap = image.ContentId
+	paint.EmissiveMap = image.ContentId
+	paint.Parent = dome
+	return dome
+end
 
 return function(parent: Instance): (number) -> ()
 	local set = DemoSet.New(parent)
@@ -131,14 +217,7 @@ return function(parent: Instance): (number) -> ()
 	sun.Shadows = false
 	sun.Parent = set:Neon("SunLight", v(0.1, 0.1, 0.1), CFrame.new(other(v(-18, 14, -18))), Color3.new(), 0)
 
-	-- A blue cloud far behind it all.
-	for index = 0, 219 do
-		local up, round = math.asin(1 - 2 * (index + 0.5) / 220), index * 2.39996
-		local way = v(math.cos(up) * math.cos(round), math.sin(up), math.cos(up) * math.sin(round))
-		local thick = math.max(0, 1 - math.abs(way.Y + 0.35 * way.X)) ^ 3
-		local colour = Color3.fromRGB(10, 22, 60):Lerp(Color3.fromRGB(90, 150, 255), thick)
-		set:Neon("Cloud", v(44, 44, 1), CFrame.lookAt(other(way * 90), OTHER_SKY) * CFrame.Angles(0, 0, index), colour, 0.12 + thick * 0.9)
-	end
+	skyDome(OTHER_SKY, 180).Parent = parent
 
 	return function(seconds: number)
 		local ship = CFrame.new(SHIP + v(0, 0.4 * math.sin(seconds * 0.3), 0)) * CFrame.Angles(-0.25, -0.5, 0) * CFrame.Angles(0, 0, seconds * 0.35)
