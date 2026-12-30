@@ -273,7 +273,13 @@ vec3 LampGlitter(vec3 normal, vec3 eye, float lit, float roughness) {
 void main() {
 	vec2 uv = gl_FragCoord.xy * view.Row.Screen.xy;
 	float shown = WaterShown(inRest, inWater, inWidth);
-	if (shown < 0.004) discard;
+	// What a fall beat up goes on over the lake it falls into: there the river gives way to the
+	// lake, and its foam alone is left. The banks and the last of it fade.
+	float carries = int(body.Row.Extent.w) == WATER_RIVER && shown < 1.0
+						? smoothstep(0.02, 0.12, inChannel.w) *
+							  smoothstep(0.0, 0.3, inWater.x - 0.7 * LookNoise(vec3(inChannel.xy * 1.3, view.Row.Eye.w * 0.25)))
+						: 0.0;
+	if (max(shown, carries) < 0.004) discard;
 
 	vec3 toEye = view.Row.Eye.xyz - inWorld;
 	float distance_ = length(toEye);
@@ -300,9 +306,10 @@ void main() {
 	vec4 grain = WaterGrain(distance_, eye, footprint);
 	WaterShoreSurface over = WaterWavesOver(inRest, inWater.x, grain, 0.0);
 	vec3 waveNormal = face ? inNormal : WaterWaveNormal(inNormal, over.Wave.Normal);
-	WaterSheet sheet = SheetAt(inNormal, inFlow, inChannel, inWater.y, WaterAway(distance_) * view.Row.Images.z);
+	WaterSheet sheet = SheetAt(inNormal, inFlow, inChannel, inWater.y, inWater.x, WaterAway(distance_) * view.Row.Images.z);
 	shown *= sheet.Cover;
-	if (shown < 0.004) discard;
+	carries *= 1.0 - sheet.Share;
+	if (max(shown, carries) < 0.004) discard;
 	bool under = face || painted ? !fromAir : WaterFromInside(waveNormal, eye, inWorld, inWater.y, sheet, below);
 	if (enclosed && under && !eyeIn) discard;
 
@@ -340,7 +347,8 @@ void main() {
 
 	float refraction = body.Row.Look.x * (1.0 - view.Row.Wind.y);
 	// The light the water sends itself, which the fog in front of it lies over.
-	vec3 colour;
+	vec3 colour, floating = vec3(0.0);
+	if (under) carries = 0.0;
 	// What the finished picture shows through it and mirrored in it, and its share of the
 	// pixel. That has the fog of its whole way already.
 	vec3 pictured = vec3(0.0), clear = vec3(0.0);
@@ -431,6 +439,8 @@ void main() {
 		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, inChannel, sheet, waveNormal, over,
 			WaterLeft(over, inRest), footprint, shoreDepth, sunlight, toSun);
 		foam.a = max(foam.a * foamy * (1.0 - sideways), farSea.White);
+		carries *= foam.a;
+		floating = foam.rgb;
 		// Thick foam hides the rest, which is then worked out no closer than it shows.
 		bool hidden = foam.a > 0.85;
 
@@ -532,6 +542,13 @@ void main() {
 		clear *= 1.0 - foam.a;
 	}
 
-	outColour = vec4(mix(colour, view.Row.FogColour.rgb * (1.0 - clear), WaterHaze(distance_)) + pictured, shown);
+	float haze = WaterHaze(distance_);
+	colour = mix(colour, view.Row.FogColour.rgb * (1.0 - clear), haze) + pictured;
+	if (carries > 0.0) {
+		float covers = shown + (1.0 - shown) * carries;
+		colour = mix(mix(floating, view.Row.FogColour.rgb, haze), colour, shown / covers);
+		shown = covers;
+	}
+	outColour = vec4(colour, shown);
 	outDepth = vec4(axial, 0.0, 0.0, 1.0);
 }

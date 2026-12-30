@@ -11,6 +11,7 @@
 -- and only its place differs. Numbers here are in the frame of the glade: its origin is the middle of the pool at the
 -- height of its water, the wall stands at -Z and whoever looks at it stands at +Z. Call it on the server.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Lighting = game:GetService("Lighting")
 local MaskService = game:GetService("MaskService")
 local VegetationService = game:GetService("VegetationService")
 
@@ -35,14 +36,15 @@ local TOP = 8
 -- and its way below the edge as metres out from the wall and height over the pool.
 type Fall = { At: number, Half: number, Low: number, Depth: number, Speed: number, Way: { { number } } }
 local LEVEL = TOP - 0.3
-local FREE = { { 2.4, 0 }, { 5.5, 0 }, { 9, 0 } }
+-- Where a fall has landed its water lies a hand over the pool, or the pool would hide its foam.
+local FREE = { { 2.4, 0.1 }, { 6, 0.09 }, { 11, 0.08 } }
 local FALLS: { Fall } = {
-	{ At = -61, Half = 0.8, Low = 1.5, Depth = 0.3, Speed = 1.3, Way = FREE },
-	{ At = -37, Half = 1.3, Low = 0.55, Depth = 0.32, Speed = 1.4, Way = FREE },
-	{ At = -21, Half = 0.4, Low = 0.1, Depth = 0.12, Speed = 0.7, Way = { { 1.5, 0 }, { 4, 0 }, { 6.5, 0 } } },
-	{ At = 4, Half = 2.9, Low = 0, Depth = 0.4, Speed = 1.7, Way = FREE },
-	{ At = 27, Half = 0.45, Low = 0.35, Depth = 0.12, Speed = 0.7, Way = { { 1.5, 0 }, { 4, 0 }, { 6.5, 0 } } },
-	{ At = 49, Half = 1.4, Low = 0.3, Depth = 0.3, Speed = 1.2, Way = { { 1.3, 5.2 }, { 2.4, 5.1 }, { 3.3, 2.6 }, { 4.5, 2.5 }, { 5.4, 0 }, { 8, 0 }, { 10.5, 0 } } },
+	{ At = -61, Half = 0.8, Low = 1.5, Depth = 0.18, Speed = 1.2, Way = FREE },
+	{ At = -37, Half = 1.3, Low = 0.55, Depth = 0.2, Speed = 1.3, Way = FREE },
+	{ At = -21, Half = 0.4, Low = 0.1, Depth = 0.12, Speed = 0.7, Way = { { 1.5, 0.1 }, { 4, 0.09 }, { 8, 0.08 } } },
+	{ At = 4, Half = 2.9, Low = 0, Depth = 0.26, Speed = 1.5, Way = FREE },
+	{ At = 27, Half = 0.45, Low = 0.35, Depth = 0.12, Speed = 0.7, Way = { { 1.5, 0.1 }, { 4, 0.09 }, { 8, 0.08 } } },
+	{ At = 49, Half = 1.4, Low = 0.3, Depth = 0.2, Speed = 1.2, Way = { { 1.3, 5.2 }, { 2.4, 5.1 }, { 3.3, 2.6 }, { 4.5, 2.5 }, { 5.4, 0.1 }, { 8, 0.09 }, { 12, 0.08 } } },
 }
 -- The water on the shelf that feeds them.
 local SHELF = { Middle = Vector3.new(0, 0, -24), Half = Vector2.new(17, 6.5) }
@@ -53,13 +55,18 @@ local REACH = 44
 -- Stones that fell from the wall: the piece, where it lies, how it is turned, its size and its lean.
 local STONES: { { any } } = {
 	-- At the foot of the falls, where the water breaks on them.
-	{ "block_3", -8.6, 0.1, -5.6, 40, 0.9, 8 }, { "block_2", -5.6, 0.05, -8.6, 110, 0.9, -10 }, { "block_2", 3.9, 0, -10.2, 20, 1.1, 6 },
-	{ "block_3", 5.4, -0.25, -8.6, 200, 0.85, -6 }, { "block_1", -1.9, 0, -10.3, 75, 1, 0 }, { "block_1", 2.2, 0.1, -9.2, 300, 0.8, 12 },
+	{ "block_3", -9.6, 0.1, -3.4, 40, 1.1, 8 }, { "block_2", -7.1, 0.1, -6.6, 110, 1.2, -10 }, { "block_2", 4.6, 0.1, -9.6, 20, 1.5, 6 },
+	{ "block_3", 6.0, -0.1, -7.9, 200, 1.15, -6 }, { "block_3", -3.3, 0.05, -9.7, 75, 1.05, 0 }, { "block_2", 1.0, 0.1, -9.5, 300, 1.05, 12 },
+	{ "block_1", -1.6, 0, -8.6, 10, 1.2, 0 }, { "block_4", 3.2, 0, -8.3, 60, 1.5, 0 }, { "block_1", 9.6, 0.1, -3.2, 140, 1.4, 0 },
+	-- On the edge, between one lip and the next.
+	{ "block_3", -12.4, 6.9, -8.2, 20, 0.95, 6 }, { "block_2", -9.7, 7.9, -10.4, 75, 1.15, -8 }, { "block_3", -6.1, 8.2, -12.3, 150, 0.8, 5 },
+	{ "block_2", -2.9, 8.15, -13.6, 10, 1.1, 8 }, { "block_3", 4.6, 8.1, -12.9, 200, 0.85, -6 }, { "block_2", 7.9, 8.1, -10.9, 95, 1.05, 4 },
+	{ "block_1", -4.0, 8.3, -13.4, 60, 1.2, 0 }, { "block_1", 5.9, 8.3, -13.2, 130, 1.3, 0 },
 	-- In the pool and on its banks, as the last flood left them.
-	{ "block_3", -11.2, 0.15, 5.2, 15, 1.2, 5 }, { "block_2", -9.4, 0.05, 7.4, 160, 1, 0 }, { "block_4", -8.1, 0, 6.3, 70, 1.2, 0 },
-	{ "slab_1", 12.3, 0.1, 5.6, 25, 1.1, 4 }, { "block_2", 10.6, 0, 7.4, 230, 1, -5 }, { "block_4", 9.2, 0, 7.6, 130, 1.3, 0 },
-	{ "block_1", 4.2, 0.05, 12.0, 45, 1.1, 0 }, { "block_4", 5.7, 0.1, 12.2, 10, 1.2, 0 }, { "slab_2", 0.6, 0.02, 12.4, 80, 1, 3 },
-	{ "block_4", -1.4, 0.05, 12.1, 200, 1, 0 }, { "block_3", 13.2, 0.7, 9.0, 300, 0.9, 6 },
+	{ "block_3", -11.2, 0.25, 5.2, 15, 1.4, 5 }, { "block_2", -9.2, 0.1, 7.6, 160, 1.2, 0 }, { "block_4", -7.6, 0, 6.3, 70, 1.6, 0 },
+	{ "slab_1", 12.0, 0.2, 5.2, 25, 1.2, 4 }, { "block_3", 10.3, 0.25, 7.6, 230, 1.0, -5 }, { "block_4", 8.6, 0.05, 7.7, 130, 1.7, 0 },
+	{ "block_2", 3.4, 0.35, 11.9, 45, 1.15, 0 }, { "block_4", 5.2, 0.2, 11.2, 10, 1.5, 0 }, { "slab_2", 0.2, 0.2, 12.0, 80, 1.1, 3 },
+	{ "block_1", -1.9, 0.3, 12.2, 200, 1.3, 0 }, { "block_3", 13.6, 0.9, 9.4, 300, 0.9, 6 },
 	-- Steps in the mouth of the creek.
 	{ "slab_3", -7.4, -0.35, 13.4, 28, 1, 0 }, { "block_1", -10.1, 0.1, 13.0, 100, 1.2, 0 }, { "block_2", -4.9, 0.15, 13.6, 250, 0.9, 0 },
 }
@@ -69,6 +76,18 @@ local BANK, LEDGES = "Fall bank", "Fall ledges"
 local MILD = { 0, 6, 22, 30 }
 local ANY = { 0, 0, 1, 1 }
 local PLANTS: { [string]: { [string]: any } } = {
+	-- One stands alone and near the eye, so its leaves are leaves and no sprays of them.
+	["Fall Oak"] = {
+		Form = "Tree",
+		Stratum = "Canopy",
+		Crown = "Round",
+		Leaf = "Lobed",
+		Size = { Height = 11, Spread = 4.6, SizeVariation = 0 },
+		Stem = { StemRadius = 0.3, RootFlare = 0.8, BareStem = 0.42, Lean = 0, Crook = 0.6, BarkColor = "#4e463b", BarkAccent = "#2f2a24" },
+		Branches = { BranchCount = 34, BranchAngleLow = 100, BranchAngleHigh = 40, BranchDroop = 0.3, LightSeeking = 0.3, TwigCount = 9, TwigLength = 0.4, TwigDroop = 0.3 },
+		Leaves = { LeafCount = 7500, LeafLength = 0.21, LeafWidth = 0.6, LeafDroop = 0.4, LeafColor = "#2a401a", LeafAccent = "#4a6428", Translucency = 0.9 },
+		Placement = { Abundance = 0 },
+	},
 	-- White stars over dark leaves, in drifts.
 	["Fall Anemone"] = {
 		Form = "Flower",
@@ -79,7 +98,7 @@ local PLANTS: { [string]: { [string]: any } } = {
 		Leaves = { LeafColor = "#2c4a1e", LeafAccent = "#4a6a2c" },
 		Flowers = { FlowerCount = 9, PetalCount = 7, PetalLength = 0.034, PetalWidth = 0.6, PetalCup = 24, PetalColor = "#e8eaea", PetalAccent = "#f4f2f4", CenterColor = "#c8b040", CenterSize = 0.28, BloomStart = 0, BloomEnd = 1 },
 		Niche = { Temperature = MILD, Moisture = ANY, Fertility = ANY, Light = ANY, Slope = { 0, 0, 40, 55 } },
-		Placement = { Abundance = 2.4, Spacing = 0.2, PatchSize = 3.2, PatchStrength = 0.9, Collision = 0 },
+		Placement = { Abundance = 0.9, Spacing = 0.22, PatchSize = 3.6, PatchStrength = 1, Collision = 0 },
 		Wind = { Flexibility = 0.8 },
 	},
 	-- Pink and taller, a few together.
@@ -92,7 +111,7 @@ local PLANTS: { [string]: { [string]: any } } = {
 		Leaves = { LeafColor = "#34501f", LeafAccent = "#55702f" },
 		Flowers = { FlowerCount = 9, PetalCount = 5, PetalLength = 0.042, PetalWidth = 0.75, PetalCup = 30, PetalColor = "#d8749a", PetalAccent = "#eab0c4", CenterColor = "#e8dcc0", CenterSize = 0.22, BloomStart = 0, BloomEnd = 1 },
 		Niche = { Temperature = MILD, Moisture = ANY, Fertility = ANY, Light = ANY, Slope = { 0, 0, 40, 55 } },
-		Placement = { Abundance = 1.3, Spacing = 0.26, PatchSize = 2.6, PatchStrength = 0.95, Collision = 0 },
+		Placement = { Abundance = 0.8, Spacing = 0.26, PatchSize = 3, PatchStrength = 1, Collision = 0 },
 		Wind = { Flexibility = 0.8 },
 	},
 	-- Clouds of tiny white flowers over the rest.
@@ -371,7 +390,7 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 	local pool = water("Pool", Enum.WaterShape.Ellipse)
 	pool.Size = Vector3.new(38, 4, 38)
 	pool.Position = zero + frame.Position
-	pool.WaveHeight = 0.05
+	pool.WaveHeight = 0.03
 	pool.WaveLength = 3
 	pool.WaveSpread = 180
 	pool.Ripples = 1.8
@@ -384,11 +403,24 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 	spring.Parent = folder
 	for number, fall in FALLS do
 		local points = {}
-		for index, at in wayOf(fall) do
-			local lands = index > 4
-			table.insert(points, { At = frame:PointToWorldSpace(at), Width = fall.Half * (if index == 1 then 3 elseif lands then 2.15 else 1.9), Depth = if index == 1 then 0.6 else fall.Depth, Speed = if index < 3 then 0.6 else fall.Speed })
+		local way = wayOf(fall)
+		for index, at in way do
+			-- What has landed opens like a fan and carries its foam a few metres.
+			local after = index - (#way - 2)
+			local wide = if index == 1 then 3 elseif after > 0 then 2 + 0.9 * after else 1.9
+			table.insert(points, {
+				At = frame:PointToWorldSpace(at),
+				Width = fall.Half * wide,
+				-- In deep water, for a thin and fast sheet would shoot on as clear as glass and foam only where it stops.
+				Depth = if index == 1 then 0.6 elseif after >= 0 then 1.8 else fall.Depth,
+				Speed = if index < 3 then 0.6 elseif after == 0 then 2.2 elseif after == 1 then 1.2 elseif after == 2 then 0.8 else fall.Speed,
+			})
 		end
-		river(`Fall {number}`, points, folder).Spray = 2
+		local body = river(`Fall {number}`, points, folder)
+		body.Spray = 2
+		-- Its sides fray, and it is not so white that the sun burns out its strands.
+		body.ShoreFade = 0.7
+		body.FoamColor = Color3.fromRGB(178, 190, 200)
 	end
 	local creek = {}
 	for index, at in site.Creek do
@@ -406,6 +438,11 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 	rock.MaterialId = "demoassets/shared/image/ground/ledge.amat"
 	rock.Shader = "FallRock"
 	rock.Parent = ReplicatedStorage
+	local drenched = rock:Clone() :: Material
+	drenched.Name = "FallRockWet"
+	drenched.Parent = ReplicatedStorage
+	drenched:SetMaterialParameter("soak", 0.85)
+	drenched:SetMaterialParameter("moss", 0.02)
 	local pieces = require((script :: any).Rocks) :: { [string]: { Mesh: string, Middle: Vector3, Size: Vector3 } }
 	local home = CFrame.new(zero.X, zero.Y, zero.Z) * frame
 	local function lay(name: string, at: CFrame, scale: number): MeshPart
@@ -429,10 +466,22 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 		end
 	end
 	for _, stone in STONES do
-		lay(stone[1], CFrame.new(stone[2], stone[3], stone[4]) * CFrame.Angles(math.rad(stone[7] or 0), math.rad(stone[5]), 0), stone[6])
+		local part = lay(stone[1], CFrame.new(stone[2], stone[3], stone[4]) * CFrame.Angles(math.rad(stone[7]), math.rad(stone[5]), 0), stone[6])
+		-- Those near the falls never dry.
+		part.MaterialInstance = if stone[4] < -2 and stone[3] < 1 then drenched else rock
 	end
 
 	-- --- mist ----------------------------------------------------------------
+	-- A fog volume takes the sun whole, whatever stands before it, and would glow in the shade of the wood when the sun
+	-- is low. So its own colour goes down with the sun.
+	local mists = {} :: { FogVolume }
+	local function lit()
+		local high = math.cos((Lighting.ClockTime - 12) / 12 * math.pi) * math.cos(math.rad(Lighting.GeographicLatitude))
+		local share = 0.1 + 0.9 * smooth(0.25, 0.62, high)
+		for _, mist in mists do
+			mist.Color = Color3.new(0.80 * share, 0.88 * share, 0.95 * share)
+		end
+	end
 	for _, fall in FALLS do
 		if fall.Half > 0.6 then
 			local foot = fall.Way[#fall.Way - 2]
@@ -441,17 +490,31 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 			mist.Shape = Enum.VolumeShape.Ellipsoid
 			mist.Bounds = Vector3.new(fall.Half * 2 + 4.5, 5.5, 5.5)
 			mist.CFrame = home * CFrame.new(out(fall.At, foot[1] + 0.9, 1)) * CFrame.Angles(0, -math.rad(fall.At), 0)
-			mist.Color = Color3.fromRGB(226, 236, 244)
-			mist.Density = 0.035
+			mist.Density = 0.026
 			mist.Extinction = 0.5
 			mist.Falloff = 1
 			mist.NoiseScale = 0.45
 			mist.NoiseStrength = 0.7
 			mist.Parent = folder
+			table.insert(mists, mist)
 		end
 	end
+	Lighting:GetPropertyChangedSignal("ClockTime"):Connect(lit)
+	lit()
 
 	-- --- plants --------------------------------------------------------------
+	for name, recipe in PLANTS do
+		VegetationService:SetRecipe(name, recipe :: any)
+	end
+	-- An old oak on the right bank leans out over the pool to the light.
+	local root = Vector3.new(16.2, 0, 3.4)
+	local stand = ground:FindGround(home:PointToWorldSpace(root + Vector3.new(0, 12, 0)), Vector3.new(0, -24, 0))
+	if stand ~= nil then
+		local lean = home:VectorToWorldSpace(Vector3.new(-0.62, 1, 0.12)).Unit
+		local oak = VegetationService:CreatePlant("Fall Oak", { Seed = 11, Age = 1, Season = 0.25, CFrame = CFrame.fromMatrix(stand - lean * 0.3, home.RightVector:Cross(lean):Cross(lean).Unit, lean), Collide = true })
+		oak.Name = "Leaning oak"
+		oak.Parent = folder
+	end
 	local middle = zero + frame.Position
 	for _, wood in woods do
 		VegetationService:Clear(middle, 12.4, wood)
@@ -466,6 +529,15 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 			VegetationService:Clear(home:PointToWorldSpace(channel.Way[#channel.Way]), channel.Half + 1, wood)
 		end
 	end
+	-- No tree stands on the strip of rock between the shelf's water and the edge.
+	for _, wood in woods do
+		for _, plant in VegetationService:GetPlantsNear(home:PointToWorldSpace(Vector3.new(0, LEVEL, -21)), 21, wood, { Ground = false }) do
+			local at = home:PointToObjectSpace(plant.Position)
+			if plant.Height > 3 and math.abs(at.X) < 19 and at.Z > -31 then
+				VegetationService:Clear(plant.Position, 0.05, wood)
+			end
+		end
+	end
 	-- Nothing tall stands between the near bank and the falls.
 	for _, wood in woods do
 		for _, plant in VegetationService:GetPlantsNear(home:PointToWorldSpace(Vector3.new(4, 0, 8)), 15, wood, { Ground = false }) do
@@ -474,9 +546,6 @@ function ForestFall.Build(site: Site, land: Land, woods: { VegetationLayer }): F
 				VegetationService:Clear(plant.Position, 0.05, wood)
 			end
 		end
-	end
-	for name, recipe in PLANTS do
-		VegetationService:SetRecipe(name, recipe :: any)
 	end
 	local near = woods[1]
 	local function grow(name: string, mask: string, species: string, density: number)

@@ -244,32 +244,38 @@ float CarriedDown(vec3 channel, float speed) {
 }
 
 // The foam a fall beats into the water at its foot, in x, and the light it sends back, in y.
-// Where the fall lands all is white and boils. From there it floats off in strings, drawn
-// out by the current, and the further it is the fewer, smaller and softer they are.
+// Where the fall lands all is white and boils. From there it floats off as a skin of bubbles
+// that tears into a net, drawn out by the current, and in the end into a few strings.
 //
 // @param channel As `WaterChannel` has it.
 // @param left How much of the foam is left, 1 at the foot.
 // @param landing How near by the fall lands, 0 to 1.
 // @param footprint Metres of the surface under one pixel.
 vec2 BeatenFoam(vec3 channel, float speed, float left, float landing, float footprint) {
-	// Patches, flecks in them, and froth.
-	vec3 shares = mix(vec3(0.1, 0.4, 0.5), vec3(0.45, 0.35, 0.2), left);
-	float grain = 0.0;
+	// Slow water carries the skin as it is, and fast water pulls it long.
+	float pulled = mix(0.8, 0.35, smoothstep(0.6, 3.0, speed));
+	float white = 0.0, light = 0.0, boils = 0.0, share = clamp(0.2 + 0.9 * left, 0.0, 1.0);
 	for (int layer = 0; layer < 2; layer++) {
-		float age = fract(view.Row.Eye.w * 0.375 + 0.5 * float(layer));
+		float age = fract(view.Row.Eye.w * 0.375 + 0.5 * float(layer)), counts = 1.0 - abs(2.0 * age - 1.0);
 		vec2 at = vec2(channel.y, channel.x - speed * (age - 0.5) * 2.6666667);
-		uint salt = 230u + uint(layer) * 3u;
-		vec3 noise = vec3(StrandNoise(at * vec2(1.6, 0.75), CHANNEL_TURN * 0.75, salt).x,
-			StrandNoise(at * vec2(5.3, 2.0), CHANNEL_TURN * 2.0, salt + 1u).y,
-			mix(0.5, StrandNoise(at * vec2(17.0, 7.0), CHANNEL_TURN * 7.0, salt + 2u).z,
-				1.0 - smoothstep(0.03, 0.08, footprint)));
-		// The hills of the noise are heaps at the foot, and its middle draws the strings.
-		noise = mix(noise, 0.75 - abs(2.0 * noise - 1.0), 0.8 * (1.0 - landing));
-		grain += dot(noise, shares) * (1.0 - abs(2.0 * age - 1.0));
+		if (landing < 1.0) {
+			float here, net = WaterLace(at * vec2(1.0, pulled) + float(layer) * 23.0, share, footprint, here);
+			white += net * counts;
+			light += here * net * counts;
+		}
+		if (landing > 0.0) {
+			// Heaps, flecks on them, and froth.
+			uint salt = 230u + uint(layer) * 3u;
+			boils += (StrandNoise(at * vec2(1.6, 1.25), CHANNEL_TURN * 1.25, salt).x * 0.4 +
+						 StrandNoise(at * vec2(5.3, 4.0), CHANNEL_TURN * 4.0, salt + 1u).y * 0.35 +
+						 mix(0.5, StrandNoise(at * vec2(17.0, 13.0), CHANNEL_TURN * 13.0, salt + 2u).z,
+							 1.0 - smoothstep(0.03, 0.08, footprint)) * 0.25) * counts;
+		}
 	}
-	float bare = mix(mix(0.8, 0.46, left), 0.05, landing), soft = mix(mix(0.2, 0.09, left), 0.25, landing);
-	float white = smoothstep(bare - soft, bare + soft, grain) * mix(0.2, 1.0, left) * smoothstep(0.0, 0.1, left);
-	return vec2(white, mix(1.0, 0.6 + 0.4 * smoothstep(0.35, 0.65, grain), max(left, landing)));
+	light /= max(white, 1e-3);
+	white *= smoothstep(0.0, 0.1, left);
+	return vec2(mix(white, smoothstep(0.05, 0.4, boils + 0.2), landing),
+		mix(light, 0.55 + 0.45 * smoothstep(0.3, 0.68, boils), landing));
 }
 
 // White where `cover`, 0 to 1, says foam should be, broken up by `grain`.
@@ -327,8 +333,9 @@ struct WaterSheet {
 
 // @param channel The fall's place in its river, as `water-surface.vert` hands it over.
 // @param depth Metres of water in the river there.
+// @param bank 0 at the sides of the river, 1 well inside.
 // @param pixel Metres a pixel is wide there.
-WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float pixel) {
+WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float bank, float pixel) {
 	WaterSheet sheet = WaterSheet(0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
 	if (int(body.Row.Extent.w) != WATER_RIVER) return sheet;
 	// Its strands reach the water one by one, in no line.
@@ -343,20 +350,21 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float pixe
 	// where it is high little goes over and where it is low much, more so the shallower the river
 	// is. The place of a fall is in the pattern, or all falls of a wall would be one.
 	float over = max(speed * depth, 1e-3);
-	float beside = channel.y + mod(body.Row.Place.x + 1.7 * body.Row.Place.z, 64.0);
+	vec2 stands = body.Row.Place.xz - view.Row.Paint.xz;
+	float beside = channel.y + mod(stands.x + 1.7 * stands.y, 64.0);
 	float edge = StrandNoise(vec2(beside * 0.9, 0.5), 4096.0, 205u).x * 0.62 + StrandNoise(vec2(beside * 2.9, 0.5), 4096.0, 206u).y * 0.38;
 	float low = mix(smoothstep(0.32, 0.64, edge), 0.6, smoothstep(0.8, 2.5, over));
-	over *= mix(0.1, 1.6, low);
+	over *= mix(0.06, 1.6, low);
 	sheet.Thickness = over / max(falling, 0.1);
 	// Every drop leaves the lip at one moment and falls for so many seconds, so the
 	// pattern is drawn out as the water gains speed. The rates come out even when the
 	// clock wraps.
 	float left = view.Row.Eye.w - (falling - speed) / 9.81;
 	// Bodies that hold from the lip to the foot, strands in them, threads in those.
-	float strands = StrandNoise(vec2(beside * 1.3, left * 0.75), 768.0, 200u).x * 0.4 +
-					StrandNoise(vec2(beside * 4.1, left * 2.5), 2560.0, 201u).y * 0.35 +
-					mix(0.5, StrandNoise(vec2(beside * 13.0, left * 9.0), 9216.0, 202u).z,
-						1.0 - smoothstep(0.03, 0.08, pixel)) * 0.25;
+	float strands = StrandNoise(vec2(beside * 1.3, left * 0.75), 768.0, 200u).x * 0.26 +
+					StrandNoise(vec2(beside * 5.3, left * 2.5), 2560.0, 201u).y * 0.38 +
+					mix(0.5, StrandNoise(vec2(beside * 15.0, left * 9.0), 9216.0, 202u).z,
+						1.0 - smoothstep(0.025, 0.07, pixel)) * 0.36;
 	// A sheet has broken up after 6 q^0.32 metres (Horeni 1956, measured up to a
 	// quarter of a cubic metre a second for each metre, as Castillo and Carrillo cite it).
 	// That is off a smooth weir. A lip of rock tears the thin sheet of a creek, by eye, in half
@@ -367,13 +375,15 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float pixe
 	float drops = broken * (1.0 - smoothstep(0.02, 0.045, pixel));
 	if (drops > 0.0)
 		strands += (StrandNoise(vec2(beside * 33.0, left * 28.0), 28672.0, 203u).w - 0.5) * 0.4 * drops;
-	sheet.Strands = clamp(0.5 + (strands - 0.5) * 1.8, 0.0, 1.0);
+	sheet.Strands = clamp(0.5 + (strands - 0.5) * 2.3, 0.0, 1.0);
 	sheet.White = smoothstep(0.1, 0.42, torn + (strands - 0.5) * 0.5);
 	// The water draws together into strands and is thin between them, but nowhere quite gone,
 	// so no strand ends in the air. The thinner it is, the more shows through.
-	float dense = mix(6.0, mix(0.8, 2.6, low), broken) * exp((strands - 0.5) * 11.0 * broken);
-	// Its sides have the least water and fray first.
-	dense *= sheet.Thickness / (sheet.Thickness + mix(0.002, 0.02, broken));
+	float dense = mix(6.0, mix(0.16, 1.7, low), broken) * exp((strands - 0.5) * 14.0 * broken);
+	// Spray hangs between them, so no strand ends in the air.
+	dense = max(dense * sheet.Thickness / (sheet.Thickness + mix(0.002, 0.02, broken)), 0.3 * broken);
+	// Its sides have the least water and fray first, each strand of them by itself.
+	dense *= smoothstep(0.0, 0.75, bank + (strands - 0.5) * 1.6 * smoothstep(0.0, 0.4, fallen) - 0.05);
 	sheet.Cover = mix(1.0, 1.0 - exp(-dense), sheet.Share);
 	return sheet;
 }
@@ -503,7 +513,7 @@ vec4 WaterFoam(
 		foam = mix(foam, sheet.White * min(body.Row.Absorption.a, 1.0) * mix(riffle, 1.0, sheet.Share), max(sheet.Share, sheet.Bent));
 		grain = mix(grain, sheet.Strands, sheet.Share);
 		// The strands of a sheet stand out by their shade once all of it is white.
-		float lit = mix(smoothstep(0.15, 0.7, grain) * 0.45 + 0.55, smoothstep(0.15, 0.85, grain) * 0.62 + 0.38, sheet.Share);
+		float lit = mix(smoothstep(0.15, 0.7, grain) * 0.45 + 0.55, smoothstep(0.25, 0.9, grain) * 0.68 + 0.32, sheet.Share);
 		white *= mix(1.0, lit, flow.w);
 	}
 	return vec4(white, clamp(foam, 0.0, 1.0) * 0.92);

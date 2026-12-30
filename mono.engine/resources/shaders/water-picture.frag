@@ -79,7 +79,7 @@ void main() {
 	vec4 grain = WaterGrain(distance_, eye, footprint);
 	WaterShoreSurface over = WaterWavesOver(inRest, inWater.x, grain, 0.0);
 	vec3 waveNormal = face ? inNormal : WaterWaveNormal(inNormal, over.Wave.Normal);
-	WaterSheet sheet = SheetAt(inNormal, inFlow, inChannel, inWater.y, WaterAway(distance_) * view.Row.Images.z);
+	WaterSheet sheet = SheetAt(inNormal, inFlow, inChannel, inWater.y, inWater.x, WaterAway(distance_) * view.Row.Images.z);
 	shown *= sheet.Cover;
 	if (shown < 0.004) discard;
 	bool under = face || painted ? !fromAir : WaterFromInside(waveNormal, eye, inWorld, inWater.y, sheet, below);

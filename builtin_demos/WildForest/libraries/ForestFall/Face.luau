@@ -4,10 +4,10 @@
 return [==[
 #include "engine/look"
 #pragma parameter float moss = 0.5
-#pragma parameter float wetness = 1   // times what the mesh says
+#pragma parameter float soak = 0      // how wet it is all over, besides what the mesh says
 
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
-	float damp = clamp(floor(i.UV.x / 16.0) / 15.0, 0.0, 1.0) * wetness;
+	float damp = clamp(max(floor(i.UV.x / 16.0) / 15.0, soak), 0.0, 1.0);
 	vec3 at = i.WorldPosition;
 	float broad = LookNoise(at * vec3(0.45, 0.8, 0.45) + 7.0);
 	float mid = LookNoise(at * vec3(2.3, 2.9, 2.3) + 31.0);
@@ -42,7 +42,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float green = smoothstep(0.0, 0.2, grown);
 	if (green > 0.0) {
 		float tuft = LookNoise(at * 46.0) * 0.6 + LookNoise(at * 17.0) * 0.4;
-		vec3 leaf = mix(vec3(0.018, 0.030, 0.006), vec3(0.085, 0.125, 0.024), tuft * (0.5 + 0.5 * height));
+		vec3 leaf = mix(vec3(0.014, 0.025, 0.006), vec3(0.052, 0.088, 0.018), tuft * (0.5 + 0.5 * height));
 		leaf = mix(leaf, leaf * vec3(1.35, 1.12, 0.8), smoothstep(0.55, 0.85, LookNoise(at * 1.7 + 3.0)));
 		albedo = mix(albedo, leaf, green * 0.95);
 		normal = normalize(mix(normal, normalize(i.Normal + (LookHash3(floor(at * 90.0)) - 0.5) * 0.6), green * 0.6));
